@@ -61,10 +61,24 @@ Neither browser lets an extension run text as code, so a page is asked a `PageFu
 
 `Realm::Beet` is the browser's isolated world, over the same document and out of the page's reach. `Realm::Page` is the page's own.
 
-## What it lacks
+## What a page can do
 
-`ExtensionPage` has `PageAbility::IsolatedRealm` and no other. Its input is dispatched by script, `isTrusted` false, as `WindowPage`'s is.
+| `PageAbility` | `web_extension`, either browser | `web_extension_full`, Chromium |
+|---|---|---|
+| `IsolatedRealm` | yes | yes |
+| `TrustedInput`, `RoleLocator`, `Screenshot`, `Pdf` | no | until its user stops the debugger |
+| `Evaluate`, `Cookies`, `Viewport` | no | no |
+
+Input without `TrustedInput` is dispatched by script, `isTrusted` false, as `WindowPage`'s is. An adapter asks a page what it supports as it needs it, and never which runtime it is on.
+
+## The debugger
+
+Chromium gives an extension its debugger only as it is installed, and warns every user of it then, so an extension given one is another than the one without: the same package, built on a runtime of the `web_extension_full` feature (`beet build-extension garden --runtime=garden-extension-full`). The debugger reaches far more than a page needs, so the extension guards it from its own runtime and any agent in it:
+
+- **Only listed commands are sent**, any other refused by name. None reads a cookie, what a site stores or what it asks of the network.
+- **It holds a tab only while that is on the shared site its `Page` is of**, taken hold of as the page first needs it and let go of as the tab leaves.
+- **Cancel stops it.** Chromium shows a bar in every window for as long as any tab is held. Its `Cancel` stops the debugger in every tab, past a restart, until the user starts it again from `<DebuggerSwitch/>` in the panel, beside a `<StartDebugger/>` in the router. Each page carries on as one of an extension without it.
 
 ## Testing
 
-`just test-extension` builds two extensions and installs each in both browsers with `beet_net`'s WebDriver client. One holds a `<PageSuite/>` and runs `page_test`, the suite every provider passes. The other is a `Guestbook`'s, the example of an adapter: the test shares its site from the panel, reads it, replies, waits for the browser to stop the background, wakes it and takes the site back. A driver cannot press a browser's own prompt, so each is told its answer beforehand.
+`just test-extension` builds three extensions and installs them with `beet_net`'s WebDriver client. One holds a `<PageSuite/>` and runs `page_test`, the suite every provider passes, in both browsers. Another is the same given the debugger, in Chromium. The last is a `Guestbook`'s, the example of an adapter: the test shares its site from the panel, reads it, replies, waits for the browser to stop the background, wakes it and takes the site back. A driver cannot press a browser's own prompt, so each is told its answer beforehand.

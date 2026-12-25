@@ -2,6 +2,8 @@ use super::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+#[cfg(feature = "debugger")]
+use bytes::Bytes;
 use send_wrapper::SendWrapper;
 
 /// A [`PageProvider`] over a tab of the browser this runtime is an extension
@@ -9,8 +11,13 @@ use send_wrapper::SendWrapper;
 ///
 /// A page is asked only the functions the extension was built with
 /// ([`PageFunctions`]). Of the optional abilities it has
-/// [`IsolatedRealm`](PageAbility::IsolatedRealm) alone, its input dispatched by
-/// script as a [`WindowPage`]'s is.
+/// [`IsolatedRealm`](PageAbility::IsolatedRealm), its input dispatched by
+/// script as a [`WindowPage`]'s is. One built with the `debugger` feature, in
+/// Chromium, also has [`TrustedInput`](PageAbility::TrustedInput),
+/// [`RoleLocator`](PageAbility::RoleLocator),
+/// [`Screenshot`](PageAbility::Screenshot) and [`Pdf`](PageAbility::Pdf), until
+/// its user presses `Cancel` on the browser's bar. The page carries on without
+/// them, so what may be done is asked as it is done.
 #[derive(Debug, Clone)]
 pub struct ExtensionPage {
 	tab: i32,
@@ -46,6 +53,35 @@ impl ExtensionPage {
 
 	/// The tab's id.
 	pub(super) fn tab(&self) -> i32 { self.tab }
+
+	/// The match pattern of the one site it is of.
+	#[cfg(feature = "debugger")]
+	pub(super) fn site(&self) -> &str { &self.site }
+
+	/// Whether `tab` is on `site` and that is shared.
+	#[cfg(feature = "debugger")]
+	pub(super) async fn is_on(tab: i32, site: &str) -> Result<bool> {
+		let here = ExtensionApi::tab(tab)
+			.await
+			.and_then(|tab| tab.url)
+			.and_then(|url| ExtensionTabs::site(&url));
+		(here.as_deref() == Some(site) && ExtensionApi::is_shared(site).await?)
+			.xok()
+	}
+
+	/// Refuse a tab that has left the page's site, or whose site was taken back.
+	#[cfg(feature = "debugger")]
+	pub(super) async fn require_here(&self) -> Result {
+		if !ExtensionApi::is_shared(&self.site).await? {
+			return Err(BrowserError::TakenBack.into());
+		}
+		match Self::is_on(self.tab, &self.site).await? {
+			true => Ok(()),
+			false => {
+				bevybail!("{} has left {}", self.describe(), self.site)
+			}
+		}
+	}
 
 	/// Whether the tab has closed, or left for another shared site.
 	pub(super) async fn is_closed(&self) -> bool {
@@ -227,6 +263,50 @@ impl ExtensionPage {
 		}
 	}
 
+	/// The nodes the page named.
+	pub(super) fn nodes(names: &Value) -> Result<Vec<NodeRef>> {
+		names
+			.as_list()?
+			.iter()
+			.map(|node| NodeRef::new(node.as_str()?).xok())
+			.collect()
+	}
+
+	/// Every node matching `locator`, each with its text.
+	pub(super) async fn look(
+		&self,
+		locator: &Locator,
+	) -> Result<Vec<(NodeRef, String)>> {
+		#[cfg(feature = "debugger")]
+		if let Locator::Role { role, name } = locator {
+			let mut seen = Vec::new();
+			for node in
+				Debugger::locate_role(self, role, name.as_deref(), None, None)
+					.await?
+			{
+				let text = self
+					.ask(Realm::Beet, ExtensionPlugin::TEXT, Some(&node), default())
+					.await?;
+				seen.push((node, text.as_str()?.to_string()));
+			}
+			return seen.xok();
+		}
+		self.ask(Realm::Beet, ExtensionPlugin::LOOK, None, vec![
+			Self::locator(locator)?,
+		])
+		.await?
+		.as_list()?
+		.iter()
+		.map(|seen| {
+			(
+				NodeRef::new(seen[0].as_str()?),
+				seen[1].as_str()?.to_string(),
+			)
+				.xok()
+		})
+		.collect()
+	}
+
 	/// Run `func` on the page as a future that is [`Send`], as every future in
 	/// the one thread of a browser may claim to be.
 	fn run<T: 'static, Fut: 'static + Future<Output = Result<T>>>(
@@ -247,7 +327,16 @@ impl PageProvider for ExtensionPage {
 	}
 
 	fn supports(&self, ability: PageAbility) -> bool {
-		ability == PageAbility::IsolatedRealm
+		match ability {
+			PageAbility::IsolatedRealm => true,
+			#[cfg(feature = "debugger")]
+			ability => {
+				Debugger::ABILITIES.contains(&ability)
+					&& ExtensionApi::debugger_allowed()
+			}
+			#[cfg(not(feature = "debugger"))]
+			_ => false,
+		}
 	}
 
 	fn navigate(&self, url: &Url) -> SendBoxedFuture<Result> {
@@ -261,10 +350,23 @@ impl PageProvider for ExtensionPage {
 		within: Option<NodeRef>,
 		limit: Option<u32>,
 	) -> SendBoxedFuture<Result<Vec<NodeRef>>> {
-		if let Locator::Role { .. } = locator {
+		if let Locator::Role { .. } = locator
+			&& !self.supports(PageAbility::RoleLocator)
+		{
 			return BrowserError::refuse(self, PageAbility::RoleLocator);
 		}
 		self.run(|page| async move {
+			#[cfg(feature = "debugger")]
+			if let Locator::Role { role, name } = &locator {
+				return Debugger::locate_role(
+					&page,
+					role,
+					name.as_deref(),
+					within.as_ref(),
+					limit,
+				)
+				.await;
+			}
 			let args = vec![
 				Self::locator(&locator)?,
 				within
@@ -272,12 +374,11 @@ impl PageProvider for ExtensionPage {
 					.unwrap_or_default(),
 				limit.map(Value::from).unwrap_or_default(),
 			];
-			page.ask(Realm::Beet, ExtensionPlugin::LOCATE, None, args)
-				.await?
-				.as_list()?
-				.iter()
-				.map(|node| NodeRef::new(node.as_str()?).xok())
-				.collect()
+			Self::nodes(
+				&page
+					.ask(Realm::Beet, ExtensionPlugin::LOCATE, None, args)
+					.await?,
+			)
 		})
 	}
 
@@ -295,6 +396,10 @@ impl PageProvider for ExtensionPage {
 
 	fn input(&self, actions: Vec<InputAction>) -> SendBoxedFuture<Result> {
 		self.run(|page| async move {
+			#[cfg(feature = "debugger")]
+			if page.supports(PageAbility::TrustedInput) {
+				return Debugger::input(&page, actions).await;
+			}
 			for action in actions {
 				let (name, node, key) = action.into_synthetic();
 				let args =
@@ -311,8 +416,36 @@ impl PageProvider for ExtensionPage {
 		})
 	}
 
+	#[cfg(feature = "debugger")]
+	fn screenshot(
+		&self,
+		options: ScreenshotOptions,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		if !self.supports(PageAbility::Screenshot) {
+			return BrowserError::refuse(self, PageAbility::Screenshot);
+		}
+		self.run(|page| async move {
+			Debugger::screenshot(&page, options).await
+		})
+	}
+
+	#[cfg(feature = "debugger")]
+	fn export_pdf(
+		&self,
+		options: PdfOptions,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		if !self.supports(PageAbility::Pdf) {
+			return BrowserError::refuse(self, PageAbility::Pdf);
+		}
+		self.run(|page| async move {
+			Debugger::export_pdf(&page, options).await
+		})
+	}
+
 	fn watch(&self, locator: Locator) -> SendBoxedFuture<Result<PageChanges>> {
-		if let Locator::Role { .. } = locator {
+		if let Locator::Role { .. } = locator
+			&& !self.supports(PageAbility::RoleLocator)
+		{
 			return BrowserError::refuse(self, PageAbility::RoleLocator);
 		}
 		self.run(|page| async move {

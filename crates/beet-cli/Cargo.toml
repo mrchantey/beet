@@ -228,6 +228,11 @@ web_sw = ["web"]
 # Exports `run_extension`, which its script calls. Built by a package's
 # `beet build-extension`.
 web_extension = ["web", "beet/extension"]
+# The same given Chromium's debugger, for input a site cannot tell from a
+# person's, roles as the browser computes them and a picture of a tab behind the
+# user's. Chromium warns of it as the extension is installed, so it is one of its
+# own.
+web_extension_full = ["web_extension", "beet/extension_debugger"]
 # The same holding `<PageSuite/>`, what `just test-extension` installs.
 web_extension_test = ["web_extension", "beet/testing"]
 # `beet-ui.wasm`, the editor middle: the browser binary plus the scripting seam

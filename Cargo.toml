@@ -592,6 +592,8 @@ webdriver = ["page", "beet_net?/webdriver", "beet_router?/webdriver"]
 # A package as a browser extension (beet_browser): its declarations on every
 # target, in the browser its page and browser providers.
 extension = ["page", "router", "scene", "dep:beet_browser"]
+# Chromium's debugger beside them, for an extension given it.
+extension_debugger = ["extension", "beet_browser?/debugger"]
 # The build of one, `beet build-extension`. Native.
 extension_build = ["extension", "deploy", "beet_browser?/build"]
 ureq = ["net", "beet_net?/ureq"]

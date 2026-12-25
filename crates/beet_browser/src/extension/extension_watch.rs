@@ -48,22 +48,7 @@ impl ExtensionWatch {
 			self.port =
 				ApiPort::connect(self.page.tab(), self.ticker.clone())?.xsome();
 		}
-		let seen = self
-			.page
-			.ask(Realm::Beet, ExtensionPlugin::LOOK, None, vec![
-				ExtensionPage::locator(&self.locator)?,
-			])
-			.await?
-			.as_list()?
-			.iter()
-			.map(|seen| {
-				(
-					NodeRef::new(seen[0].as_str()?),
-					seen[1].as_str()?.to_string(),
-				)
-					.xok()
-			})
-			.collect::<Result<Vec<_>>>()?;
+		let seen = self.page.look(&self.locator).await?;
 		self.pending = self.watched.look(seen).into();
 		Ok(())
 	}

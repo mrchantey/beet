@@ -18,6 +18,8 @@ impl Plugin for ExtensionPlugin {
 			.register_type::<SitePattern>()
 			.register_type::<SiteList>()
 			.register_type::<TakeBackSite>()
+			.register_type::<DebuggerSwitch>()
+			.register_type::<StartDebugger>()
 			.install((
 				Self::LOCATE,
 				Self::LOOK,
@@ -25,6 +27,13 @@ impl Plugin for ExtensionPlugin {
 				Self::INPUT,
 				Self::PASS_NODE,
 			));
+		#[cfg(any(feature = "debugger", feature = "build"))]
+		app.install((
+			Self::CENTER,
+			Self::TEXT,
+			Self::AWAIT_NODES,
+			Self::TAKE_NODES,
+		));
 		#[cfg(any(test, feature = "testing"))]
 		app.register_type::<PageSuite>()
 			.register_type::<Guestbook>()
@@ -66,6 +75,55 @@ impl ExtensionPlugin {
 		"function(token){
 			document.addEventListener(token, () => this.dispatchEvent(
 				new Event(`${token}-node`, { bubbles: true, composed: true })), { once: true });
+		}",
+	);
+}
+
+/// What a page is asked beside the debugger.
+#[cfg(any(feature = "debugger", feature = "build"))]
+impl ExtensionPlugin {
+	/// The center of a node, refused where no pointer reaches it.
+	pub(crate) const CENTER: PageFunction = PageFunction::new(
+		"extension/center",
+		"function(){
+			const box = this.getBoundingClientRect();
+			const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+			if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight)
+				throw new Error('the pointer was moved out of view');
+			return [x, y];
+		}",
+	);
+	/// A node's text.
+	pub(crate) const TEXT: PageFunction = PageFunction::new(
+		"extension/text",
+		"function(){ return this.textContent; }",
+	);
+	/// Hold each node an event of this name is dispatched on, for
+	/// [`TAKE_NODES`](Self::TAKE_NODES).
+	pub(crate) const AWAIT_NODES: PageFunction = PageFunction::new(
+		"extension/await-nodes",
+		"function(token){
+			const found = [];
+			const hear = (ev) => { found.push(ev.composedPath()[0]); };
+			addEventListener(token, hear, true);
+			beet.awaited.set(token, () => {
+				removeEventListener(token, hear, true);
+				beet.awaited.delete(token);
+				return found;
+			});
+		}",
+	);
+	/// The nodes held under this name, in document order: those below the node
+	/// it is asked of where there is one, and how many to answer.
+	pub(crate) const TAKE_NODES: PageFunction = PageFunction::new(
+		"extension/take-nodes",
+		"function(token, limit){
+			'use strict';
+			return beet.awaited.get(token)()
+				.filter((node) => node instanceof Element && (!this || (node !== this && this.contains(node))))
+				.sort((left, right) => left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
+				.slice(0, limit ?? Infinity)
+				.map(beet.name);
 		}",
 	);
 }
