@@ -172,52 +172,12 @@ const HTML_ENTITY_PAIRS: &[(&str, &str)] = &[
 	("&trade;", "\u{2122}"),
 ];
 
-/// Look up the character replacement for an HTML entity.
-fn unescape_entity(entity: &str) -> Option<&'static str> {
-	HTML_ENTITY_PAIRS
-		.iter()
-		.find(|(ent, _)| *ent == entity)
-		.map(|(_, ch)| *ch)
-}
-
 /// Look up the HTML entity for a character.
 fn escape_char(ch: &str) -> Option<&'static str> {
 	HTML_ENTITY_PAIRS
 		.iter()
 		.find(|(_, c)| *c == ch)
 		.map(|(ent, _)| *ent)
-}
-
-/// Replace HTML entities with their corresponding characters.
-pub fn unescape_text(input: &str) -> String {
-	let mut result = String::with_capacity(input.len());
-	let mut remaining = input;
-
-	while let Some(amp_pos) = remaining.find('&') {
-		// Copy everything before the `&`.
-		result.push_str(&remaining[..amp_pos]);
-		remaining = &remaining[amp_pos..];
-
-		// Look for the closing `;`.
-		if let Some(semi_pos) = remaining.find(';') {
-			let entity = &remaining[..=semi_pos];
-			if let Some(replacement) = unescape_entity(entity) {
-				result.push_str(replacement);
-				remaining = &remaining[semi_pos + 1..];
-			} else {
-				// Unrecognized entity, copy the `&` literally and continue.
-				result.push('&');
-				remaining = &remaining[1..];
-			}
-		} else {
-			// No closing `;` found, copy the rest literally.
-			result.push_str(remaining);
-			return result;
-		}
-	}
-
-	result.push_str(remaining);
-	result
 }
 
 /// Replaces special characters with their HTML entity equivalents.
@@ -303,61 +263,49 @@ pub fn escape_attribute(input: &str) -> String {
 	result
 }
 
-/// Decode the standard XML/HTML named character references plus numeric
-/// (`&#NN;` / `&#xHH;`) references in prose text. An unrecognized `&name;` is
-/// left verbatim, matching lenient HTML behavior.
+/// Decode the character references of `input`: those [`escape_text`] writes and
+/// the numeric ones, `&#NN;` and `&#xHH;`. Any other `&` is left as it is, as
+/// HTML has it.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// html_ext::decode_references("it&#39;s Q&A &hellip;").xpect_eq("it's Q&A \u{2026}");
+/// ```
 pub fn decode_references(input: &str) -> String {
-	// fast path: no references present.
-	if !input.contains('&') {
-		return input.to_string();
-	}
 	let mut out = String::with_capacity(input.len());
 	let mut rest = input;
-	while let Some(amp) = rest.find('&') {
-		out.push_str(&rest[..amp]);
-		rest = &rest[amp..];
-		match rest.find(';') {
-			Some(semi) => {
-				let entity = &rest[..=semi];
-				match decode_reference(&entity[1..entity.len() - 1]) {
-					Some(decoded) => out.push_str(&decoded),
-					// unknown reference: keep it verbatim.
-					None => out.push_str(entity),
-				}
-				rest = &rest[semi + 1..];
-			}
-			// no closing `;`: copy the remainder literally.
-			None => {
-				out.push_str(rest);
-				return out;
-			}
-		}
+	while let Some(start) = rest.find('&') {
+		out.push_str(&rest[..start]);
+		rest = &rest[start..];
+		// one ends before the next `&`, so each byte is searched once
+		let decoded = rest[1..].find(['&', ';']).and_then(|end| {
+			let len = end + 2;
+			decode_reference(&rest[..len]).map(|char| (char, len))
+		});
+		let (char, len) = decoded.unwrap_or(('&', 1));
+		out.push(char);
+		rest = &rest[len..];
 	}
 	out.push_str(rest);
 	out
 }
 
-/// Decode one reference body (the text between `&` and `;`), or `None` if unknown.
-fn decode_reference(body: &str) -> Option<String> {
-	// numeric references: `&#NN;` (decimal) and `&#xHH;` (hex).
-	if let Some(num) = body.strip_prefix('#') {
-		let code = match num.strip_prefix(['x', 'X']) {
-			Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-			None => num.parse::<u32>().ok()?,
-		};
-		return char::from_u32(code).map(String::from);
+/// The character of a whole reference, its `&` and `;` among it, or `None` for
+/// what is none.
+fn decode_reference(reference: &str) -> Option<char> {
+	if let Some(number) = reference.strip_prefix("&#") {
+		let number = number.strip_suffix(';')?;
+		return match number.strip_prefix(['x', 'X']) {
+			Some(hex) => u32::from_str_radix(hex, 16),
+			None => number.parse::<u32>(),
+		}
+		.ok()
+		.and_then(char::from_u32);
 	}
-	// the structural XML5 named references, the ones the round-trip relies on.
-	let ch = match body {
-		"amp" => '&',
-		"lt" => '<',
-		"gt" => '>',
-		"quot" => '"',
-		"apos" => '\'',
-		"nbsp" => '\u{00A0}',
-		_ => return None,
-	};
-	Some(String::from(ch))
+	HTML_ENTITY_PAIRS
+		.iter()
+		.find(|(entity, _)| *entity == reference)
+		.and_then(|(_, char)| char.chars().next())
 }
 
 #[cfg(test)]
@@ -398,54 +346,61 @@ mod test {
 		escape_attribute("<b>bold</b>").xpect_eq("<b>bold</b>".to_string());
 	}
 
-	/// The unescape half rides the markdown parser's feature, like the
-	/// functions it exercises.
-	mod unescape {
+	mod decode {
 		use super::super::*;
 
 		#[crate::test]
 		fn structural_entities() {
-			unescape_text("&lt;div class=&quot;foo&quot;&gt;")
+			decode_references("&lt;div class=&quot;foo&quot;&gt;")
 				.xpect_eq("<div class=\"foo\">".to_string());
 		}
 
 		#[crate::test]
 		fn typographic_entities() {
-			unescape_text("&ldquo;hello&rdquo; &mdash; world")
+			decode_references("&ldquo;hello&rdquo; &mdash; world")
 				.xpect_eq("\u{201C}hello\u{201D} \u{2014} world".to_string());
 		}
 
 		#[crate::test]
 		fn preserves_unknown_entities() {
-			unescape_text("&unknownentity; text")
+			decode_references("&unknownentity; text")
 				.xpect_eq("&unknownentity; text".to_string());
 		}
 
 		#[crate::test]
 		fn bare_ampersand() {
-			unescape_text("AT&T").xpect_eq("AT&T".to_string());
+			decode_references("AT&T").xpect_eq("AT&T".to_string());
+			// which hides no reference after it
+			decode_references("AT&T it&apos;s &amp; &; &#; &#xD800;")
+				.xpect_eq("AT&T it's & &; &#; &#xD800;".to_string());
 		}
 
 		#[crate::test]
-		fn empty() { unescape_text("").xpect_eq("".to_string()); }
+		fn numeric_entities() {
+			decode_references("&#39;&#x27;&#X2026;&#128512;")
+				.xpect_eq("''\u{2026}\u{1F600}".to_string());
+		}
+
+		#[crate::test]
+		fn empty() { decode_references("").xpect_eq("".to_string()); }
 
 		#[crate::test]
 		fn roundtrip_escape_unescape() {
 			let original = "<p>\"Hello\" & 'goodbye' \u{2014} world</p>";
 			let escaped = escape_text(original);
-			unescape_text(&escaped).xpect_eq(original.to_string());
+			decode_references(&escaped).xpect_eq(original.to_string());
 		}
 
 		#[crate::test]
 		fn roundtrip_unescape_escape() {
 			let original = "&lt;p&gt;&quot;Hello&quot; &amp; &apos;goodbye&apos; &mdash; world&lt;/p&gt;";
-			let unescaped = unescape_text(original);
+			let unescaped = decode_references(original);
 			escape_text(&unescaped).xpect_eq(original.to_string());
 		}
 
 		#[crate::test]
 		fn attribute_structural() {
-			unescape_text("&quot;hello&quot; &amp; &apos;world&apos;")
+			decode_references("&quot;hello&quot; &amp; &apos;world&apos;")
 				.xpect_eq("\"hello\" & 'world'".to_string());
 		}
 
@@ -453,12 +408,12 @@ mod test {
 		fn roundtrip_attribute_escape_unescape() {
 			let original = r#"font-family: "Helvetica" & 'Arial'"#;
 			let escaped = escape_attribute(original);
-			unescape_text(&escaped).xpect_eq(original.to_string());
+			decode_references(&escaped).xpect_eq(original.to_string());
 		}
 
 		#[crate::test]
 		fn double_escaped_ampersand() {
-			unescape_text("&amp;amp;").xpect_eq("&amp;".to_string());
+			decode_references("&amp;amp;").xpect_eq("&amp;".to_string());
 		}
 	}
 
