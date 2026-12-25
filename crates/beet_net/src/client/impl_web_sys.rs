@@ -30,12 +30,18 @@ impl Request {
 	pub(crate) fn answers_a_page(
 		url: &str,
 	) -> impl Send + Future<Output = bool> {
+		let admitted = Url::parse(url)
+			.and_then(|url| OutboundHosts::admit(&url))
+			.is_ok();
 		let init = web_sys::RequestInit::new();
 		init.set_mode(web_sys::RequestMode::NoCors);
 		let request = web_sys::Request::new_with_str_and_init(url, &init);
 		// wasm is single threaded, so the js future never leaves its thread
 		send_wrapper::SendWrapper::new(async move {
-			let Ok(request) = request else {
+			let Ok(request) = request
+				.map_err(drop)
+				.and_then(|request| admitted.then_some(request).ok_or(()))
+			else {
 				return false;
 			};
 			wasm_bindgen_futures::JsFuture::from(global_fetch(&request))

@@ -60,6 +60,9 @@ impl DidResolver {
 				document.id
 			);
 		}
+		if let Ok(pds) = document.pds_endpoint() {
+			OutboundHosts::resolved(did, &pds);
+		}
 		document.xok()
 	}
 }
@@ -337,7 +340,7 @@ impl HandleResolver {
 	/// The hosts a provider that lent `handle` may be at: the handle's own,
 	/// which a provider's wildcard answers, and the name it is beneath, never
 	/// a top level domain.
-	fn lenders(handle: &str) -> Vec<&str> {
+	pub(super) fn lenders(handle: &str) -> Vec<&str> {
 		core::iter::once(handle)
 			.chain(
 				handle
