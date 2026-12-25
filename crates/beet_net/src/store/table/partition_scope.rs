@@ -82,6 +82,20 @@ impl PartitionScope {
 		)
 	}
 
+	/// Whether the partition is an account's of a package
+	/// ([`RuntimeTableStore::partition_id`]).
+	pub fn is_account(&self) -> bool {
+		cfg_if! {
+			if #[cfg(feature = "json")] {
+				self.id
+					.as_ref()
+					.is_some_and(|id| RuntimeTableStore::account_of(id).is_ok())
+			} else {
+				false
+			}
+		}
+	}
+
 	/// This scope with every read and write checked as `caller` against the
 	/// grants of `collections`, the package's: a verb `caller` holds on a
 	/// collection declared, refused with a [`GrantRefusal`] otherwise, and

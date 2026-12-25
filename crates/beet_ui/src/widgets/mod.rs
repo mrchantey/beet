@@ -94,6 +94,8 @@ mod record_list;
 pub(crate) mod scene_editor;
 mod schema_ui;
 mod user_account_control;
+#[cfg(feature = "scene")]
+mod user_records_control;
 // a drawing script runs on beet_action's `Script`
 #[cfg(feature = "scripting")]
 mod script_call;
@@ -143,6 +145,8 @@ pub use script_picture::*;
 pub use script_record::*;
 pub use toast::*;
 pub use user_account_control::*;
+#[cfg(feature = "scene")]
+pub use user_records_control::*;
 pub(crate) use widget_plugin::widget_plugin;
 // `button::Button` collides with bevy's deprecated `bevy::ui::widget::Button`,
 // which leaks in via the `beet_core::prelude` glob under `bevy_default`; the

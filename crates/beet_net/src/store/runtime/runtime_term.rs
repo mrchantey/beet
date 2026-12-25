@@ -179,6 +179,17 @@ impl RuntimeRecords {
 		self.feed().head().await?.0.standing().xok()
 	}
 
+	/// ## Errors
+	/// Errors with a [`RuntimeElsewhere`] where the account's records are not
+	/// kept here.
+	pub async fn assert_open(&self) -> Result {
+		let standing = self.standing().await?;
+		match standing.is_keeping() {
+			true => OK,
+			false => Err(RuntimeElsewhere { standing }.into()),
+		}
+	}
+
 	/// Do `verb`.
 	///
 	/// ## Errors

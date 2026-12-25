@@ -77,6 +77,13 @@ impl PartitionActionMiddleware {
 		let action = route.get_cloned::<PartitionAction>().await?;
 		if let Ok(scope) = PartitionScope::of(&request) {
 			let request = match action {
+				// an account may have named any of its own to run there, whose
+				// wakes come along as its records move
+				PartitionAction::Package if scope.is_account() => bevybail!(
+					"`{}` runs in its package's own partition, and was sent to \
+					 an account's",
+					request.path_string()
+				),
 				PartitionAction::Package => {
 					Self::granted(&route, scope, request).await?
 				}

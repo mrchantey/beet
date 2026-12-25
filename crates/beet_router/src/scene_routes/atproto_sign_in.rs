@@ -57,7 +57,7 @@ pub fn AtprotoSignInRoutes(
 				OAuthPublic::METADATA_PATH,
 				Action::<Request, Response>::new_async(
 					async move |cx: ActionContext<Request>| -> Result<Response> {
-						AtprotoSignInRoutes::metadata(&cx.caller).await
+						AtprotoSignInRoutes::metadata(&cx.caller, &cx.input).await
 					},
 				),
 			),
@@ -86,9 +86,16 @@ pub(crate) struct SignInAsks {
 }
 
 impl AtprotoSignInRoutes {
-	/// The client metadata of the site `route` is served by.
-	async fn metadata(route: &AsyncEntity) -> Result<Response> {
-		let scope = SignInScope::of(route).await?;
+	/// The client metadata of the site `route` is served by, `request` asking
+	/// for that of a client whose user keeps their records with the runtimes
+	/// it names ([`OAuthPublic::RUNTIME`]).
+	async fn metadata(
+		route: &AsyncEntity,
+		request: &Request,
+	) -> Result<Response> {
+		let elsewhere = OAuthPublic::runtimes_of(request.parts())?;
+		let scope =
+			SignInScope::of_runtimes(route, elsewhere.clone()).await?;
 		let (site, name) = route
 			.with_state::<Res<RuntimeConfig>, _>(|_, config| {
 				Ok::<_, BevyError>((
@@ -97,7 +104,7 @@ impl AtprotoSignInRoutes {
 				))
 			})
 			.await??;
-		OAuthPublic::metadata(&site, &name, &scope)
+		OAuthPublic::metadata(&site, &name, &scope, &elsewhere)
 			.xmap(|metadata| Response::ok_text(metadata.to_json_string()))
 			.with_content_type(MediaType::Json)
 			.xok()
@@ -264,7 +271,8 @@ impl AtprotoSignInRoutes {
 /// - their own part in groups ([`AtprotoOAuth::PARTICIPATE`]), where the
 ///   site's `<AtprotoSignInRoutes groups=true/>` says its pages act in them;
 /// - their own space for the package in their account, where a
-///   [`PackageSpaceStore`] keeps their records there;
+///   [`PackageSpaceStore`] keeps their records there, or the package's runtime
+///   keeps them, whose copy and whereabouts are there;
 /// - each method of the package's records service ([`RecordsClient`]), where
 ///   the package serves collections of its own at its homepage, so a change
 ///   there is made as the user, the one its runtime keeps their own records
@@ -288,13 +296,41 @@ impl SignInScope<'_, '_> {
 	/// ## Errors
 	/// Errors where no package is linked above it.
 	pub async fn of(entity: &AsyncEntity) -> Result<String> {
+		let elsewhere = async {
+			let records = PackageCollections::of(entity).await?.records;
+			records.runtime_sync()?.elsewhere().await
+		}
+		.await
+		// nobody is signed in, so whether they moved any is not known yet
+		.unwrap_or_default();
+		Self::of_runtimes(entity, elsewhere).await
+	}
+
+	/// See [`get_with`](Self::get_with).
+	async fn of_runtimes(
+		entity: &AsyncEntity,
+		elsewhere: Vec<SmolStr>,
+	) -> Result<String> {
 		entity
-			.with_state::<SignInScope, _>(|entity, query| query.get(entity))
+			.with_state::<SignInScope, _>(move |entity, query| {
+				query.get_with(entity, &elsewhere)
+			})
 			.await?
 	}
 
-	/// See [`of`](Self::of).
+	/// See [`of`](Self::of), the user's records kept with none but the
+	/// package's own runtime.
 	pub fn get(&self, entity: Entity) -> Result<String> {
+		self.get_with(entity, &[])
+	}
+
+	/// See [`of`](Self::of), the user's records kept, or to be, by the
+	/// runtimes at the records services `elsewhere` too.
+	fn get_with(
+		&self,
+		entity: Entity,
+		elsewhere: &[SmolStr],
+	) -> Result<String> {
 		let linked = self.linked.get(entity)?;
 		let collections = linked
 			.package()
@@ -316,7 +352,10 @@ impl SignInScope<'_, '_> {
 		if self.asks.iter().any(|asks| asks.home) {
 			scopes.push(AtprotoOAuth::HOME.to_string());
 		}
-		if self.spaces.iter().any(|store| self.accounts.is_user(store)) {
+		let is_runtime_kept = !collections.runtime_kept().0.is_empty();
+		if is_runtime_kept
+			|| self.spaces.iter().any(|store| self.accounts.is_user(store))
+		{
 			// where they kept it before the package moved, for it to go too
 			let moved = self
 				.moves
@@ -341,14 +380,15 @@ impl SignInScope<'_, '_> {
 					RecordsClient::CHANGE_RECORD,
 				]);
 			}
-			if !collections.runtime_kept().0.is_empty() {
-				methods.extend([
-					RecordsClient::SYNC_RECORDS,
-					RecordsClient::MANAGE_RUNTIME,
-				]);
-			}
 		}
-		methods.extend(
+		let mut account_methods = Vec::new();
+		if is_runtime_kept && !self.records.is_empty() {
+			account_methods.extend([
+				RecordsClient::SYNC_RECORDS,
+				RecordsClient::MANAGE_RUNTIME,
+			]);
+		}
+		account_methods.extend(
 			self.actions
 				.iter()
 				.filter(|(_, action)| **action == PartitionAction::Account)
@@ -363,10 +403,16 @@ impl SignInScope<'_, '_> {
 			.and_then(|homepage| homepage.authority());
 		if let Some(host) = host {
 			let service = RecordsClient::service(host);
+			methods.extend(account_methods.iter().cloned());
 			scopes.extend(methods.iter().map(|method| {
 				AtprotoOAuth::rpc_scope(method, &service).to_string()
 			}));
 		}
+		scopes.extend(elsewhere.iter().flat_map(|service| {
+			account_methods.iter().map(|method| {
+				AtprotoOAuth::rpc_scope(method, service).to_string()
+			})
+		}));
 		scopes.join(" ").xok()
 	}
 }
@@ -525,9 +571,11 @@ mod test {
 			("<ServeRecords/>".to_string(), vec![]),
 			(format!("<ServeRecords/>{note}"), vec![
 				"org.beet.records.syncRecords",
+				"org.beet.records.manageRuntime",
 			]),
 			(format!("<ServeRecords/>{note}{finish}"), vec![
 				"org.beet.records.syncRecords",
+				"org.beet.records.manageRuntime",
 				"org.beet.beetmania.finish",
 			]),
 		] {

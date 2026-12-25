@@ -83,7 +83,10 @@ impl AtprotoClient {
 ///   machine sign in through.
 /// - **hosted**, the address of the metadata document a site serves
 ///   ([`metadata`](Self::metadata)), one static file, which a page of that
-///   site signs in through with no server of its own behind it.
+///   site signs in through with no server of its own behind it. A server lets
+///   a client ask only for what its document lists, so a user who keeps their
+///   records with a runtime elsewhere signs in through one whose address names
+///   it ([`RUNTIME`](Self::RUNTIME)).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OAuthPublic {
 	client_id: SmolStr,
@@ -103,6 +106,11 @@ impl OAuthPublic {
 		"/oauth/public-client-metadata.json";
 	/// The page of a site its consent redirects to, its path.
 	pub const CALLBACK_PATH: &'static str = "/oauth/public-callback";
+	/// The param of a hosted client's address naming the host of a runtime
+	/// elsewhere it asks to call as its user, one for each.
+	pub const RUNTIME: &'static str = "runtime";
+	/// How many a client may name.
+	const MOST_RUNTIMES: usize = 4;
 
 	/// The localhost client asking for `scope`, redirected to a terminal's
 	/// loopback receiver.
@@ -133,8 +141,64 @@ impl OAuthPublic {
 	/// neither secure nor this machine's, and `http://localhost`, whose own
 	/// storage a redirect to `http://127.0.0.1` would not find.
 	pub fn of_origin(origin: &str, scope: &str) -> Result<(Self, SmolStr)> {
-		let pages = (Self::METADATA_PATH, Self::CALLBACK_PATH);
-		Self::of_pages(origin, pages, scope)
+		let own = origin
+			.split_once("://")
+			.map(|(_, host)| host.trim_end_matches('/'))
+			.unwrap_or_default();
+		let metadata = Self::metadata_path(
+			AtprotoOAuth::services(scope)
+				.iter()
+				.filter_map(|service| RecordsClient::host_of(service))
+				.filter(|host| host != own),
+		);
+		Self::of_pages(origin, (&metadata, Self::CALLBACK_PATH), scope)
+	}
+
+	/// The address within a site of the metadata of a client asking to call
+	/// the runtimes at `hosts` too.
+	fn metadata_path(hosts: impl IntoIterator<Item = SmolStr>) -> String {
+		let mut params = hosts
+			.into_iter()
+			.map(|host| (Self::RUNTIME, host))
+			.collect::<Vec<_>>();
+		params.sort();
+		params.dedup();
+		match serde_urlencoded::to_string(params) {
+			Ok(params) if !params.is_empty() => {
+				format!("{}?{params}", Self::METADATA_PATH)
+			}
+			_ => Self::METADATA_PATH.to_string(),
+		}
+	}
+
+	/// The records services of the runtimes elsewhere the client whose
+	/// metadata `request` reads asks to call.
+	///
+	/// ## Errors
+	/// Errors where one is named by anything but a host, or more are than a
+	/// client may name.
+	pub fn runtimes_of(request: &RequestParts) -> Result<Vec<SmolStr>> {
+		let hosts = request.get_params(Self::RUNTIME);
+		let is_host = |host: &&str| {
+			!host.is_empty()
+				&& host.chars().all(|letter| {
+					letter.is_ascii_alphanumeric()
+						|| matches!(letter, '.' | '-' | ':')
+				})
+		};
+		if hosts.len() > Self::MOST_RUNTIMES || !hosts.iter().all(is_host) {
+			return HttpError::bad_request(format!(
+				"`{}` names a runtime by its host, at most {} of them",
+				Self::RUNTIME,
+				Self::MOST_RUNTIMES
+			))
+			.xmap(|err| Err(err.into()));
+		}
+		hosts
+			.into_iter()
+			.map(RecordsClient::service)
+			.collect::<Vec<_>>()
+			.xok()
 	}
 
 	/// [`of_origin`](Self::of_origin) for a client whose metadata and
@@ -172,9 +236,20 @@ impl OAuthPublic {
 	}
 
 	/// The metadata document `site` serves at the client's id, for a client
-	/// named `name` asking for at most `scope`.
-	pub fn metadata(site: &str, name: &str, scope: &str) -> Value {
-		let pages = (Self::METADATA_PATH, Self::CALLBACK_PATH);
+	/// named `name` asking for at most `scope`, `elsewhere` each records
+	/// service its address names ([`runtimes_of`](Self::runtimes_of)).
+	pub fn metadata(
+		site: &str,
+		name: &str,
+		scope: &str,
+		elsewhere: &[SmolStr],
+	) -> Value {
+		let metadata = Self::metadata_path(
+			elsewhere
+				.iter()
+				.filter_map(|service| RecordsClient::host_of(service)),
+		);
+		let pages = (metadata.as_str(), Self::CALLBACK_PATH);
 		Self::metadata_of_pages(site, pages, name, scope)
 	}
 
@@ -346,7 +421,7 @@ mod test {
 		let (client, redirect) =
 			OAuthPublic::of_origin("https://beet.example", "atproto").unwrap();
 		let metadata =
-			OAuthPublic::metadata("https://beet.example/", "Beet", "atproto");
+			OAuthPublic::metadata("https://beet.example/", "Beet", "atproto", &[]);
 		let field = |value: &Value| value.as_str().unwrap().to_string();
 		field(&metadata["client_id"]).xpect_eq(client.client_id());
 		field(&metadata["redirect_uris"][0]).xpect_eq(redirect);

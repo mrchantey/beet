@@ -1,22 +1,31 @@
-//! The user's space's verbs, [`ResetSpace`] and [`SyncSpace`], each moving what is
-//! stored around every record shown, so each is read again.
+//! The user's space's verbs, [`ResetSpace`], [`SyncSpace`] and
+//! [`MoveUserRecords`], each moving what is stored around every record shown,
+//! so each is read again.
 use super::inline_record::LayeredRecord;
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 
-/// Answers [`ResetSpace`] and [`SyncSpace`] for the package an entity is
-/// under, then reads every record and layer shown again
+/// Answers [`ResetSpace`], [`SyncSpace`] and [`MoveUserRecords`] for the
+/// package an entity is under, then reads every record and layer shown again
 /// ([`read_again`](Self::read_again)).
 pub(crate) struct SpaceVerbs;
 
 /// Which of the user's space's verbs to run.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum SpaceOp {
 	/// [`Records::reset`].
 	Reset,
 	/// [`Records::sync`], and [`Records::sync_runtime`] where the package's
 	/// runtime keeps any of the user's records.
 	Sync,
+	/// [`RuntimeSync::move_to`].
+	Move {
+		/// The host of the next.
+		host: SmolStr,
+		/// Whether the one keeping them is out of reach.
+		is_gone: bool,
+	},
 }
 
 impl SpaceVerbs {
@@ -30,6 +39,19 @@ impl SpaceVerbs {
 	/// it designates ([`Records::sync`]).
 	pub(crate) fn sync(ev: On<SyncSpace>, mut commands: Commands) {
 		Self::run(&mut commands, ev.entity, &ev.reply, SpaceOp::Sync);
+	}
+
+	/// Move the records the user keeps with the package's runtime to another
+	/// ([`RuntimeSync::move_to`]).
+	pub(crate) fn move_records(
+		ev: On<MoveUserRecords>,
+		mut commands: Commands,
+	) {
+		let op = SpaceOp::Move {
+			host: ev.host.clone(),
+			is_gone: ev.is_gone,
+		};
+		Self::run(&mut commands, ev.entity, &ev.reply, op);
 	}
 
 	/// Run `op` over the records of `entity`'s package, then read what it
@@ -69,6 +91,12 @@ impl SpaceVerbs {
 								debug!("synced with the runtime: {report:?}");
 							}
 						}
+						SpaceOp::Move { host, is_gone } => {
+							let service = Self::records_service(&host)?;
+							let sync = records.runtime_sync()?;
+							sync.move_to(&service, is_gone).await?;
+							Self::moved(&entity, &sync).await?;
+						}
 					}
 					match refused.first() {
 						Some((table, key, reason)) => bevybail!(
@@ -85,6 +113,36 @@ impl SpaceVerbs {
 				reply.signal(outcome);
 			});
 		});
+	}
+
+	/// The records service at `host`, as a user types it.
+	fn records_service(host: &str) -> Result<SmolStr> {
+		let host = host
+			.trim()
+			.trim_start_matches("https://")
+			.trim_end_matches('/')
+			.to_lowercase();
+		if host.is_empty() || host.contains(['/', '#', '?', ' ']) {
+			bevybail!(
+				"`{host}` is no address of a site: type one as \
+				 `todos.example`"
+			);
+		}
+		RecordsClient::service(&host).xok()
+	}
+
+	/// The records moved: what the runtime before changed late is asked about
+	/// and the rest synced with the next.
+	async fn moved(entity: &AsyncEntity, sync: &RuntimeSync) -> Result {
+		let tables = entity
+			.with_state::<UserTableStoreQuery, _>(|entity, query| {
+				query.declaration(entity)
+			})
+			.await?;
+		if let Ok(tables) = tables {
+			LateRecords::raise(&entity.world().entity(tables), sync).await?;
+		}
+		sync.sync().await.map(|_| ())
 	}
 
 	/// Read every layer, list and record shown again from what is stored,

@@ -277,10 +277,6 @@ impl RuntimeRecords {
 	/// The records in the order they changed.
 	pub(super) fn feed(&self) -> &RecordFeed { &self.feed }
 
-	/// Say this partition was just brought back from a copy, whatever its
-	/// devices were told past its last place being lost.
-	pub(super) async fn begin_line(&self) -> Result { self.feed.begin_line().await }
-
 	/// Make what a device changed, each of its changes once, and answer what
 	/// became of each and what else changed since it last asked.
 	///

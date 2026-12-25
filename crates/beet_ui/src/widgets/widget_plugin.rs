@@ -152,7 +152,17 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		super::permission_prompt::PermissionPromptPlugin,
 		super::RequestPromptPlugin<beet_scene::prelude::MoveRequest>,
 		super::RequestPromptPlugin<beet_scene::prelude::HomeOffer>,
+		super::RequestPromptPlugin<beet_scene::prelude::LateRecords>,
 	)>();
+	// where a user's records are, and their move elsewhere
+	#[cfg(feature = "scene")]
+	app.install_types::<super::UserRecordsControl>()
+		.register_type_data::<super::UserRecordsControl, ReflectNeedsRuntime>()
+		.add_systems(
+			Update,
+			super::UserRecordsView::show
+				.run_if(any_with_component::<super::UserRecordsView>),
+		);
 	// the theme a user set on another device or in another tab, worn as it
 	// arrives
 	#[cfg(feature = "scene")]

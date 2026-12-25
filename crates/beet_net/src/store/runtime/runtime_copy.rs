@@ -67,10 +67,6 @@ impl CopyChain {
 }
 
 impl RuntimeCopy {
-	/// How long what a runtime keeps may go uncopied, and so what is lost
-	/// where it vanishes with every device that knew of it.
-	pub const EVERY: Duration = Duration::from_hours(1);
-
 	/// The copy kept in `space`, an account's repo in its space for the
 	/// package.
 	pub fn new(space: Pds) -> Self { Self { space } }

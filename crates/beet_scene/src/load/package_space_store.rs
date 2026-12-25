@@ -27,7 +27,9 @@ use beet_net::prelude::*;
 ///
 /// A launch from a published release reads a repo nobody writes, so a write
 /// there is refused by the repo, and an account's tables land once its space
-/// is created, a sync refused naming the store until then. Where the account
+/// is created, a sync refused naming the store until then. A user whose
+/// account's server keeps no spaces is told so and what still works
+/// ([`UserAccount::lacks`]), their records on the device as ever. Where the account
 /// is the signed-in user's, the tables follow them as they sign in or out
 /// ([`UserAccountChanged`]).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
@@ -80,6 +82,29 @@ impl PackageSpaceStore {
 		commands.queue(SpaceVerbs::read_again);
 	}
 
+	/// Tell the user their account's server keeps no private spaces, where
+	/// the account of `entity` is theirs.
+	async fn tell_spaceless(entity: &AsyncEntity) -> Result {
+		let is_user = entity
+			.with_state::<PdsQuery, _>(|entity, accounts| {
+				accounts.is_user(entity)
+			})
+			.await?;
+		if !is_user {
+			bevybail!("{}", UserAccount::NO_SPACE);
+		}
+		entity
+			.world()
+			.with(|world: &mut World| {
+				let mut global = world.global_mut();
+				if let Some(mut account) = global.get_mut::<UserAccount>() {
+					account.lacks = Some(UserAccount::NO_SPACE.into());
+				}
+			})
+			.await;
+		OK
+	}
+
 	/// Land the tables on `entity`, `landed` run once they are.
 	fn try_land(
 		entity: &mut EntityWorldMut,
@@ -109,7 +134,17 @@ impl PackageSpaceStore {
 		entity.run_async(async move |entity: AsyncEntity| -> Result {
 			let pds = entity.with_world(PdsQuery::resolve).await??;
 			let space = pds.space(upstream.space_of(pds.did().clone())?)?;
-			space.create_space().await?;
+			let created = match pds.keeps_spaces() {
+				true => space.create_space().await.map(|_| true),
+				false => false.xok(),
+			};
+			match created {
+				Ok(true) => {}
+				// the user is told, since a sync refused for want of a store
+				// says nothing of why
+				Err(err) if !Pds::is_spaceless(&err) => return Err(err),
+				_ => return Self::tell_spaceless(&entity).await,
+			}
 			let store = TableStore::new(PdsTableStore::new(space));
 			entity
 				.with(move |mut entity: EntityWorldMut| {

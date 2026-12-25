@@ -18,7 +18,8 @@ use beet_net::prelude::*;
 /// ie a handle naming nobody, a sign in the user turned down or a session
 /// that ended ([`UserAccount::failure`]). A terminal, which leaves for
 /// nowhere, shows the address to approve the sign in at until it is
-/// ([`UserAccount::consent`]).
+/// ([`UserAccount::consent`]). An account whose server cannot do what the
+/// package asks of it is told what still works ([`UserAccount::lacks`]).
 ///
 /// One with no account yet is offered one where its author names a provider:
 ///
@@ -113,6 +114,7 @@ pub fn UserAccountControl(
 					{OnSpawn::observe(UserAccountView::accept_change)}
 				>"That was me"</Button>
 			</div>
+			<p {(UserAccountPart::Lacks, Attribute::bundle("hidden", ""))}>""</p>
 			<p {(UserAccountPart::Consent, Attribute::bundle("hidden", ""))}>
 				"Approve the sign in in your browser, at "
 				<span {UserAccountPart::ConsentUrl}>""</span>
@@ -155,6 +157,8 @@ pub(crate) enum UserAccountPart {
 	Name,
 	/// What went wrong.
 	Failure,
+	/// What the account's server cannot do ([`UserAccount::lacks`]).
+	Lacks,
 	/// The user is asked to consent elsewhere, a terminal's.
 	Consent,
 	/// The address they do so at.
@@ -418,6 +422,7 @@ impl UserAccountView {
 						.into()
 					}),
 				),
+				UserAccountPart::Lacks => (account.lacks.is_some(), account.lacks),
 				UserAccountPart::Consent => (account.consent.is_some(), None),
 				UserAccountPart::ConsentUrl => (true, account.consent),
 			};
@@ -442,6 +447,7 @@ impl UserAccountView {
 					part,
 					UserAccountPart::Name
 						| UserAccountPart::Failure
+						| UserAccountPart::Lacks
 						| UserAccountPart::OfferProvider
 						| UserAccountPart::OfferAsks
 						| UserAccountPart::ChangedWhen
@@ -529,6 +535,12 @@ mod test {
 		text(&mut world, root)
 			.xpect_contains("Approve the sign in in your browser")
 			.xpect_contains("https://pds.example/oauth");
+		world.global_mut().insert(UserAccount {
+			lacks: Some(UserAccount::NO_SPACE.into()),
+			..default()
+		});
+		text(&mut world, root)
+			.xpect_contains("stays on this device and reaches no other");
 		world.global_mut().insert(UserAccount {
 			failure: Some("sign in again".into()),
 			..default()

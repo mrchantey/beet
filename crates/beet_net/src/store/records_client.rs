@@ -387,6 +387,16 @@ impl RecordsClient {
 		format!("did:web:{}{}", host.replace(':', "%3A"), Self::SERVICE).into()
 	}
 
+	/// The host whose records service `service` is, ie `beetmania.beet.org`,
+	/// the inverse of [`service`](Self::service), `None` where it names none.
+	pub fn host_of(service: &str) -> Option<SmolStr> {
+		service
+			.strip_prefix("did:web:")?
+			.strip_suffix(Self::SERVICE)
+			.filter(|host| !host.is_empty())
+			.map(|host| host.replace("%3A", ":").into())
+	}
+
 	/// The refusal a refused read or change answers, `403` with
 	/// [`REFUSED`](Self::REFUSED) and the [`GrantRefusal`] beside its
 	/// message.

@@ -2,6 +2,10 @@
 //! package, and their move to another.
 use crate::prelude::*;
 use alloc::sync::Arc;
+#[cfg(feature = "atproto")]
+use core::sync::atomic::AtomicBool;
+#[cfg(feature = "atproto")]
+use core::sync::atomic::Ordering;
 use beet_core::prelude::*;
 use serde::Deserialize;
 use serde::Serialize;
@@ -51,6 +55,23 @@ struct RuntimeSpace {
 	repo: Pds,
 	/// The copy.
 	copy: RuntimeCopy,
+	/// Whether the account's host answered that it has no such thing.
+	is_lacking: Arc<AtomicBool>,
+}
+
+#[cfg(feature = "atproto")]
+impl RuntimeSpace {
+	/// The space `repo` is of.
+	fn new(repo: Pds) -> Self {
+		Self {
+			copy: RuntimeCopy::new(repo.clone()),
+			repo,
+			is_lacking: default(),
+		}
+	}
+
+	/// Whether the account's host is known to keep no spaces.
+	fn is_lacking(&self) -> bool { self.is_lacking.load(Ordering::Relaxed) }
 }
 
 /// The one runtime `client` reaches, whose records never move.
@@ -104,8 +125,14 @@ impl AccountRuntime {
 		cfg_if! {
 			if #[cfg(feature = "atproto")] {
 				match &self.space {
-					Ok(space) => self.settle_at(space).await,
-					Err(_) => self.own().xok(),
+					Ok(space) if !space.is_lacking() => {
+						match self.settle_at(space).await {
+							// none ever moved, as nothing could say so
+							Err(_) if space.is_lacking() => self.own().xok(),
+							settled => settled,
+						}
+					}
+					_ => self.own().xok(),
 				}
 			} else {
 				self.own().xok()
@@ -134,10 +161,7 @@ impl AccountRuntime {
 			true => UpstreamRecord::new(package.unpinned())
 				.space_of(pds.did().clone())
 				.and_then(|space| pds.space(space))
-				.map(|repo| RuntimeSpace {
-					copy: RuntimeCopy::new(repo.clone()),
-					repo,
-				})
+				.map(RuntimeSpace::new)
 				.map_err(|_| Self::STAY.into()),
 		};
 		Self {
@@ -159,11 +183,22 @@ impl AccountRuntime {
 	}
 
 	fn space(&self) -> Result<&RuntimeSpace> {
-		self.space.as_ref().map_err(|err| bevyhow!("{err}"))
+		match (&self.space, self.stays()) {
+			(Ok(space), None) => space.xok(),
+			(_, stays) => bevybail!("{}", stays.unwrap_or_default()),
+		}
 	}
 
-	/// Why the records can neither move nor be copied, `None` where they can.
-	pub fn stays(&self) -> Option<&SmolStr> { self.space.as_ref().err() }
+	/// Why the records can neither move nor be copied, `None` where they can
+	/// as far as anything asked of the account's host has shown.
+	pub fn stays(&self) -> Option<SmolStr> {
+		match &self.space {
+			Ok(space) => {
+				space.is_lacking().then(|| Self::NO_SPACE.into())
+			}
+			Err(stays) => stays.clone().xsome(),
+		}
+	}
 
 	/// Which runtime the account says keeps them, the package's own where it
 	/// says nothing.
@@ -173,13 +208,14 @@ impl AccountRuntime {
 
 	/// Copy what the runtime at `active` keeps and is not yet at the account's
 	/// PDS, so another may go on from there ([`RuntimeCopy`]), answering the
-	/// place the copy has come to.
+	/// place the copy has come to, `None` where another of their devices is
+	/// copying it.
 	///
 	/// ## Errors
 	/// Errors where either cannot be reached, what was copied kept.
-	pub async fn copy(&self, active: &ActiveRuntime) -> Result<u64> {
+	pub async fn copy(&self, active: &ActiveRuntime) -> Result<Option<u64>> {
 		let space = self.space()?;
-		let place = space
+		let written = space
 			.copy
 			.write(active.term, async |place| {
 				let reply = self
@@ -190,14 +226,18 @@ impl AccountRuntime {
 					None => bevybail!("`{}` answered no records", active.service),
 				}
 			})
-			.await?;
+			.await;
+		let place = match written {
+			Err(err) if RecordConflict::of(&err).is_some() => return None.xok(),
+			written => written?,
+		};
 		// an earlier runtime's, unless what it changed late is undecided
 		if active.term > ActiveRuntimeRecord::FIRST
 			&& self.read(space).await?.0.copied.is_none()
 		{
 			space.copy.remove(|part| part.term < active.term).await?;
 		}
-		place.xok()
+		Some(place).xok()
 	}
 
 	/// Move the records to the runtime at `service`: the one keeping them takes
@@ -385,7 +425,11 @@ impl AccountRuntime {
 		space: &RuntimeSpace,
 	) -> Result<(ActiveRuntimeRecord, Precondition)> {
 		let rkey = ActiveRuntimeRecord::rkey();
-		match space.repo.get::<ActiveRuntimeRecord>(&rkey).await? {
+		let held = space.repo.get::<ActiveRuntimeRecord>(&rkey).await;
+		if held.as_ref().is_err_and(Pds::is_spaceless) {
+			space.is_lacking.store(true, Ordering::Relaxed);
+		}
+		match held? {
 			Some(entry) => (entry.value, Precondition::Matches(entry.cid)),
 			None => (
 				ActiveRuntimeRecord::new(self.own.clone()),
@@ -581,6 +625,49 @@ impl AccountRuntime {
 	}
 }
 
+/// The runtime of an account no PDS of which this build reaches, whose records
+/// stay where they are.
+#[cfg(not(feature = "atproto"))]
+impl AccountRuntime {
+	/// Why.
+	const STAY: &'static str = "these records stay where they are, since this \
+	                            runtime was built without `atproto`, which \
+	                            asks the account where that is";
+
+	/// Why the records can neither move nor be copied.
+	pub fn stays(&self) -> Option<SmolStr> { Some(Self::STAY.into()) }
+
+	/// Nothing, no PDS being reached.
+	pub async fn copy(&self, _active: &ActiveRuntime) -> Result<Option<u64>> {
+		None.xok()
+	}
+
+	/// ## Errors
+	/// Errors always, no PDS being reached to say where they went.
+	pub async fn move_to(&self, _service: &str) -> Result<ActiveRuntime> {
+		bevybail!("{}", Self::STAY)
+	}
+
+	/// ## Errors
+	/// Errors always, no PDS being reached to hold a copy.
+	pub async fn move_from_copy(&self, _service: &str) -> Result<ActiveRuntime> {
+		bevybail!("{}", Self::STAY)
+	}
+
+	/// None, nothing having moved.
+	pub async fn late(&self) -> Result<Vec<RuntimeRecord>> { default().xok() }
+
+	/// None, nothing having moved.
+	pub async fn take_late(
+		&self,
+	) -> Result<Vec<(RuntimeRecord, ChangeOutcome)>> {
+		default().xok()
+	}
+
+	/// Nothing, nothing having moved.
+	pub async fn leave_late(&self) -> Result { OK }
+}
+
 #[cfg(all(test, feature = "atproto"))]
 mod test {
 	use super::*;
@@ -750,6 +837,7 @@ mod test {
 					term,
 				})
 				.await
+				.unwrap()
 				.unwrap()
 		}
 

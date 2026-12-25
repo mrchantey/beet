@@ -89,7 +89,8 @@ impl AtprotoOAuth {
 		rpc:org.beet.records.getRecord?aud=* \
 		rpc:org.beet.records.listRecords?aud=* \
 		rpc:org.beet.records.changeRecord?aud=* \
-		rpc:org.beet.records.syncRecords?aud=*";
+		rpc:org.beet.records.syncRecords?aud=* \
+		rpc:org.beet.records.manageRuntime?aud=*";
 	/// The part of [`SCOPE`](Self::SCOPE) that is the public repo's, all that
 	/// publishing takes. It names no lexicon, so it is granted before any of
 	/// the account's own is published.
@@ -166,6 +167,21 @@ impl AtprotoOAuth {
 			.flat_map(|rpc| rpc.split(['?', '&']))
 			.filter_map(|param| param.strip_prefix("aud="))
 			.any(|granted| granted == "*" || granted == aud)
+	}
+
+	/// Each service `scope` asks to call, its did and `#fragment`.
+	pub(crate) fn services(scope: &str) -> Vec<SmolStr> {
+		let mut services = scope
+			.split_whitespace()
+			.filter_map(|scope| scope.strip_prefix("rpc:"))
+			.flat_map(|rpc| rpc.split(['?', '&']))
+			.filter_map(|param| param.strip_prefix("aud="))
+			.filter(|aud| *aud != "*")
+			.map(|aud| aud.replace("%23", "#").replace("%25", "%").into())
+			.collect::<Vec<_>>();
+		services.sort();
+		services.dedup();
+		services
 	}
 
 	/// `value` as a scope's parameter spells it, a url's query.

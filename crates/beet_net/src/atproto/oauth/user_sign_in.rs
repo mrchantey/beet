@@ -813,7 +813,7 @@ mod test {
 
 	async fn page_of(host: TestPds) -> (TestPds, UserSignIn, AsyncWorld) {
 		host.set_handle(&host.did, HANDLE).await;
-		host.publish_client(OAuthPublic::metadata(SITE, "Beetmania", SCOPE));
+		host.publish_client(OAuthPublic::metadata(SITE, "Beetmania", SCOPE, &[]));
 		let store = SecretStore::new(MemorySecretStore::default());
 		let sign_in = open(&host, store);
 		(host, sign_in, crate::oauth::threaded_world())
@@ -1174,7 +1174,7 @@ mod test {
 	async fn lands_the_home_its_scope_grants() {
 		let scope = format!("{SCOPE} {}", AtprotoOAuth::HOME);
 		let (host, page, world) = page().await;
-		host.publish_client(OAuthPublic::metadata(SITE, "Beetmania", &scope));
+		host.publish_client(OAuthPublic::metadata(SITE, "Beetmania", &scope, &[]));
 		let home = async |sign_in: &UserSignIn, scope: &str| {
 			let url = sign_in
 				.begin(HANDLE, scope, package(), "/todos")

@@ -604,6 +604,19 @@ impl Pds {
 		self.provider.clear_records().await
 	}
 
+	/// Whether `err` is the account's server saying it keeps no spaces at
+	/// all, rather than refusing this one.
+	pub fn is_spaceless(err: &BevyError) -> bool {
+		cfg_if! {
+			if #[cfg(feature = "atproto")] {
+				XrpcError::is_lacking(err)
+			} else {
+				let _ = err;
+				false
+			}
+		}
+	}
+
 	/// The policy of the space this handle is scoped within, `None` when
 	/// the space does not exist. The public repo refuses.
 	pub async fn get_space(&self) -> Result<Option<SpacePolicy>> {

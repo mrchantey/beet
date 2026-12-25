@@ -1715,6 +1715,14 @@ impl XrpcError {
 		self
 	}
 
+	/// Whether `err` is a server saying it has no such method.
+	pub fn is_lacking(err: &BevyError) -> bool {
+		err.downcast_ref::<Self>().is_some_and(|error| {
+			error.status == StatusCode::NOT_IMPLEMENTED
+				|| error.error == "MethodNotImplemented"
+		})
+	}
+
 	/// Whether `err` is an xrpc refusal named `name`.
 	pub fn is(err: &BevyError, name: &str) -> bool {
 		err.downcast_ref::<Self>()

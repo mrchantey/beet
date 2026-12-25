@@ -59,7 +59,7 @@ impl AccountTables {
 			_ => store.clone(),
 		};
 		// the last account's sync and offer end with it
-		entity.remove::<(HomeSync, HomeOffer)>();
+		entity.remove::<(HomeSync, HomeOffer, KeptRecords, LateRecords)>();
 		let (did, is_signed_in, upstream) = entity.world_scope(|world| {
 			let global = world.global_mut();
 			(
