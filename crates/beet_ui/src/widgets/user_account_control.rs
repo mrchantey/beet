@@ -280,13 +280,20 @@ mod test {
 		world.global_mut().insert(UserAccount {
 			did: Some(Did::parse(EmulatorPds::TEST_DID).unwrap()),
 			handle: Some("beetlover.example".into()),
-			failure: None,
+			..default()
 		});
 		text(&mut world, root)
 			.xpect_contains("<form hidden")
 			.xpect_contains("beetlover.example")
 			.xnot()
 			.xpect_contains("<span hidden");
+		world.global_mut().insert(UserAccount {
+			consent: Some("https://pds.example/oauth".into()),
+			..default()
+		});
+		text(&mut world, root)
+			.xpect_contains("Approve the sign in in your browser")
+			.xpect_contains("https://pds.example/oauth");
 		world.global_mut().insert(UserAccount {
 			failure: Some("sign in again".into()),
 			..default()
