@@ -384,15 +384,27 @@ impl SchemePin {
 			let fields = subject
 				.world()
 				.with(move |world: &mut World| {
-					UserFields::new(
-						world,
-						scope,
-						DefId::of::<Theme>(),
-						UserReach::Site,
-					)
+					// no scene built the runtime's own theme, so no
+					// patch of it can be a site's
+					SceneTarget::place(world, scope)
+						.is_ok()
+						.then(|| {
+							UserFields::new(
+								world,
+								scope,
+								DefId::of::<Theme>(),
+								UserReach::Site,
+							)
+						})
+						.transpose()
 				})
 				.await?;
-			let site = fields.read(&records).await?.get("scheme").ok().cloned();
+			let site = match fields {
+				Some(fields) => {
+					fields.read(&records).await?.get("scheme").ok().cloned()
+				}
+				None => None,
+			};
 			// a runtime with no home has only this site's
 			let home = match records.home(&UserTheme::collection()).await {
 				Ok(home) => home.and_then(|home| home.get("scheme").cloned()),
@@ -412,24 +424,32 @@ impl SchemePin {
 #[cfg(feature = "scene")]
 impl SchemePin {
 	/// Observer: copy the scheme again as every layer is read again, from
-	/// the theme the page wears, the outermost.
+	/// the theme the page wears, the outermost a scene declares, else the
+	/// runtime's own.
 	pub(crate) fn follow(
 		_ev: On<LayersRefreshed>,
 		themes: Query<(Entity, Option<&ChildOf>), With<Theme>>,
-		outer: AncestorQuery<&Theme>,
+		outer: AncestorQuery<Entity, With<Theme>>,
 		mut commands: Commands,
 	) {
 		if cfg!(not(target_arch = "wasm32")) {
 			return;
 		}
-		let outermost = themes.iter().find(|(_, parent)| {
-			parent.is_none_or(|parent| outer.get(parent.parent()).is_err())
-		});
-		if let Some((theme, _)) = outermost {
-			commands.entity(theme).queue_async_local(
-				async |theme: AsyncEntity| SchemePin::copy(&theme).await,
-			);
-		}
+		let global = outer.global_entity();
+		let outermost = themes
+			.iter()
+			.filter(|(theme, _)| *theme != global)
+			.find(|(_, parent)| {
+				parent.is_none_or(|parent| {
+					outer
+						.get(parent.parent())
+						.map_or(true, |theme| theme == global)
+				})
+			})
+			.map_or(global, |(theme, _)| theme);
+		commands.entity(outermost).queue_async_local(
+			async |theme: AsyncEntity| SchemePin::copy(&theme).await,
+		);
 	}
 
 	/// Release the page `toggle` sits in from its `?color-scheme` pin, a

@@ -2,8 +2,9 @@
 The sign in acceptance fixture: a site whose user signs in to their own atproto
 account from it, writes a beat to their public repo and signs out, and a
 checkout reading a profile from their public repo and another from their home,
-which the site syncs with their account. The site keeps nothing of theirs and runs nothing for them, so a host of plain
-files serves it as well as its own server does.
+which the site syncs with their account. The site keeps nothing of theirs and
+runs nothing for them, so a host of plain files serves it as well as its own
+server does.
 -->
 <Package name="sign-in" version="0.1.0">
 	<Runtime name="beet-ui" platform="browser" features=["web_ui", "atproto"]/>

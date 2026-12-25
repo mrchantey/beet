@@ -31,6 +31,10 @@ use beet_ui::prelude::*;
 /// The page's user then signs in with a [`SignIn`], ie a
 /// `<UserAccountControl/>` or a script's `target.sign_in(account)`.
 ///
+/// A terminal of the package, `--server=tui`, signs in whoever is at it the
+/// same way and needs neither file: the consent opens in the browser beside
+/// it ([`TerminalUser`]).
+///
 /// `groups` asks for the user's own part in atmosphere groups too, what a
 /// `<GroupMembership/>` or another of the group controls acts by.
 ///
@@ -46,10 +50,7 @@ pub fn AtprotoSignInRoutes(
 	#[prop] groups: bool,
 	#[prop] home: bool,
 ) -> impl Bundle {
-	(
-		OnSpawn::insert_option(groups.then_some(SignInGroups)),
-		OnSpawn::insert_option(home.then_some(SignInHome)),
-		children![
+	(SignInAsks { groups, home }, children![
 		(
 			route::exchange(
 				OAuthPublic::METADATA_PATH,
@@ -70,17 +71,18 @@ pub fn AtprotoSignInRoutes(
 			},
 			children![rsx! { <p>"Signing you in…"</p> }],
 		),
-	],
-	)
+	])
 }
 
-/// The site's pages act in its user's groups, so signing in asks for it.
+/// The package signs its user in, and what it asks them for beside its own
+/// records.
 #[derive(Debug, Clone, Copy, Component)]
-struct SignInGroups;
-
-/// The site syncs its user's home, so signing in asks for the whole of it.
-#[derive(Debug, Clone, Copy, Component)]
-struct SignInHome;
+pub(crate) struct SignInAsks {
+	/// Its pages act in its user's groups.
+	groups: bool,
+	/// It syncs its user's home, so asks for the whole of it.
+	home: bool,
+}
 
 impl AtprotoSignInRoutes {
 	/// The client metadata of the site `route` is served by.
@@ -101,7 +103,7 @@ impl AtprotoSignInRoutes {
 	}
 
 	/// Observer: sign the runtime's user in for the package a [`SignIn`]
-	/// reaches, leaving the page for their server.
+	/// reaches, a page leaving for their server.
 	pub(crate) fn sign_in(ev: On<SignIn>, mut commands: Commands) {
 		let account = ev.account.clone();
 		Self::answer(
@@ -115,6 +117,12 @@ impl AtprotoSignInRoutes {
 						linked.get(entity)?.address()
 					})
 					.await??;
+				#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+				if sign_in.is_terminal() {
+					return sign_in
+						.login(entity.world(), &account, &scope, package)
+						.await;
+				}
 				let url = sign_in
 					.begin(&account, &scope, package, Self::here()?)
 					.await?;
@@ -154,8 +162,9 @@ impl AtprotoSignInRoutes {
 			let Some(sign_in) = world.get_resource::<UserSignIn>().cloned()
 			else {
 				return reply.signal(Err(bevyhow!(
-					"this runtime signs nobody in: open the page in a browser, \
-					 whose runtime is one person's"
+					"this runtime signs nobody in, since it may be many \
+					 people's: open the page in a browser, or the package in \
+					 a terminal of your own with `--server=tui`"
 				)));
 			};
 			let Ok(mut entity) = world.get_entity_mut(entity) else {
@@ -220,8 +229,7 @@ pub struct SignInScope<'w, 's> {
 	spaces: Query<'w, 's, Entity, With<PackageSpaceStore>>,
 	records: Query<'w, 's, (), With<RecordsRoute>>,
 	moves: Query<'w, 's, &'static PackageMoves>,
-	groups: Query<'w, 's, (), With<SignInGroups>>,
-	homes: Query<'w, 's, (), With<SignInHome>>,
+	asks: Query<'w, 's, &'static SignInAsks>,
 	config: Option<Res<'w, RuntimeConfig>>,
 }
 
@@ -253,10 +261,10 @@ impl SignInScope<'_, '_> {
 				.flat_map(|decl| &decl.permissions)
 				.map(ToString::to_string),
 		);
-		if !self.groups.is_empty() {
+		if self.asks.iter().any(|asks| asks.groups) {
 			scopes.push(AtprotoOAuth::PARTICIPATE.to_string());
 		}
-		if !self.homes.is_empty() {
+		if self.asks.iter().any(|asks| asks.home) {
 			scopes.push(AtprotoOAuth::HOME.to_string());
 		}
 		if self.spaces.iter().any(|store| self.accounts.is_user(store)) {

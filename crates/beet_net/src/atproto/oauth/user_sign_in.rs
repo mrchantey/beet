@@ -3,8 +3,9 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// How a runtime signs its user in and keeps them so: a browser's, which
-/// talks to the user's PDS itself with no server of a site's between.
+/// How a runtime signs its user in and keeps them so, talking to their PDS
+/// itself with no server of a site's between. A browser's page leaves for the
+/// user's server and comes back:
 ///
 /// - **Begin.** [`begin`](Self::begin) keeps a [`PendingSignIn`] and answers
 ///   the address of the user's own server, which the page leaves for.
@@ -22,16 +23,25 @@ use beet_core::prelude::*;
 /// lapsed one signs the user out with a [`failure`](UserAccount::failure)
 /// saying to sign in again.
 ///
-/// A resource where a runtime keeps its user's account, which only a
-/// browser's does ([`open`](Self::open)).
+/// A terminal stays where it is ([`login`](Self::login)): the consent is in
+/// the browser beside it, its answer comes to a loopback address, and the
+/// session is kept in the user's own directory, so every terminal of theirs is
+/// signed in.
+///
+/// A resource where a runtime keeps its user's account: a browser's
+/// ([`open`](Self::open)), and a terminal's while it serves nobody else
+/// ([`terminal`](Self::terminal)).
 #[derive(Debug, Clone, Resource, SetWith)]
 pub struct UserSignIn {
 	/// Where the session and each sign in under way are kept.
 	#[set_with(skip)]
 	store: SecretStore,
-	/// The origin the runtime's pages are served from.
+	/// The origin the runtime's pages are served from, `None` for a
+	/// terminal, which has none.
 	#[set_with(skip)]
-	origin: SmolStr,
+	origin: Option<SmolStr>,
+	/// Opens the page a terminal's user consents on.
+	browser: SignInBrowser,
 	/// Resolves the handle a user types.
 	handles: HandleResolver,
 	/// Resolves the account it names.
@@ -39,6 +49,10 @@ pub struct UserSignIn {
 	/// Reads the time.
 	clock: fn() -> Timestamp,
 }
+
+/// Opens a url in the browser of a terminal's user, answering where it landed
+/// if that is not here.
+pub type SignInBrowser = fn(String) -> SendBoxedFuture<Result<Option<String>>>;
 
 /// A [`PendingSignIn`] as it is kept while its page is away.
 #[derive(Serialize, Deserialize)]
@@ -63,6 +77,8 @@ impl KeptSignIn {
 impl UserSignIn {
 	/// The channel a change of the kept session is told on.
 	pub const CHANNEL: &'static str = "beet:user-account";
+	/// What the user's session is kept under, apart from a package's own.
+	const FOLDER: &'static str = "user-account";
 	/// The user's session.
 	const SESSION: SecretRef = SecretRef::new_static("session");
 	/// Why the last sign in failed or the session ended.
@@ -78,13 +94,39 @@ impl UserSignIn {
 	/// Sign in from the pages of `origin`, keeping what is kept in `store`.
 	pub fn new(store: SecretStore, origin: impl Into<SmolStr>) -> Self {
 		Self {
+			origin: Some(origin.into()),
+			..Self::terminal(store)
+		}
+	}
+
+	/// Sign in at a terminal, keeping what is kept in `store`, ie
+	/// [`terminal_store`](Self::terminal_store).
+	pub fn terminal(store: SecretStore) -> Self {
+		Self {
 			store,
-			origin: origin.into(),
+			origin: None,
+			browser: |url| {
+				Box::pin(async move {
+					OAuthBrowser::launch(&url);
+					Ok(None)
+				})
+			},
 			handles: default(),
 			resolver: default(),
 			clock: Timestamp::now,
 		}
 	}
+
+	/// Where the session of this machine's user is kept, one for every
+	/// terminal they open.
+	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+	pub fn terminal_store() -> SecretStore {
+		SecretStore::new(UserSecretStore::default().with_folder(Self::FOLDER))
+	}
+
+	/// Whether the user is at a terminal, so signs in by
+	/// [`login`](Self::login) rather than leaving a page.
+	pub fn is_terminal(&self) -> bool { self.origin.is_none() }
 
 	/// The sign in of this device's user: a browser's, kept in its IndexedDB
 	/// ([`BrowserSecretStore`](crate::prelude::BrowserSecretStore)), `None`
@@ -101,7 +143,7 @@ impl UserSignIn {
 				let origin = js_runtime::origin()
 					.ok_or_else(|| bevyhow!("this page has no origin"))?;
 				let store = SecretStore::new(BrowserSecretStore::default())
-					.for_scope(&SecretScope::new(["user-account"]))?;
+					.for_scope(&SecretScope::new([Self::FOLDER]))?;
 				Self::new(store, origin).xsome().xok()
 			} else {
 				Ok(None)
@@ -173,7 +215,7 @@ impl UserSignIn {
 		UserAccount {
 			did: session.as_ref().map(|session| session.did.clone()),
 			handle: session.and_then(|session| session.handle),
-			failure: None,
+			..default()
 		}
 		.xok()
 	}
@@ -206,7 +248,8 @@ impl UserSignIn {
 	///
 	/// ## Errors
 	/// Errors where the account does not resolve, its server refuses, or no
-	/// server redirects to the origin ([`OAuthPublic::of_origin`]).
+	/// server redirects to the origin ([`OAuthPublic::of_origin`]), a
+	/// terminal having none.
 	pub async fn begin(
 		&self,
 		account: &str,
@@ -214,8 +257,11 @@ impl UserSignIn {
 		package: PackageAddress,
 		return_to: impl Into<SmolStr>,
 	) -> Result<String> {
+		let origin = self.origin.as_ref().ok_or_else(|| {
+			bevyhow!("a terminal has no page for a sign in to return to")
+		})?;
 		self.sweep().await?;
-		let (client, redirect) = OAuthPublic::of_origin(&self.origin, scope)?;
+		let (client, redirect) = OAuthPublic::of_origin(origin, scope)?;
 		let pending = AtprotoSignIn::public(account)
 			.with_scope(scope)
 			.with_handles(self.handles.clone())
@@ -267,27 +313,7 @@ impl UserSignIn {
 		};
 		let key = pending.clone();
 		match pending.finish(landed, (self.clock)()).await {
-			Ok(session) => {
-				let last = {
-					// a refresh under way would write the last over it
-					let _lock = self.store.lock(&Self::SESSION).await?;
-					let last = self.session().await?;
-					self.store
-						.overwrite(
-							&Self::SESSION,
-							&session.with_package(package).to_secret()?,
-							Some("the user's atproto session"),
-							None,
-						)
-						.await?;
-					last
-				};
-				self.store.delete(&[Self::FAILURE]).await?;
-				Self::announce();
-				if let Some(last) = last {
-					self.end(last).await;
-				}
-			}
+			Ok(session) => self.keep(session, package).await?,
 			Err(err) => {
 				key.abandon().await?;
 				self.fail(&err.to_string()).await?;
@@ -296,12 +322,92 @@ impl UserSignIn {
 		self.page(&return_to).xok()
 	}
 
+	/// Sign `account`, a handle or a did, in for `scope` at a terminal, asked
+	/// by `package`: `world` is told where the user consents
+	/// ([`UserAccount::consent`]) until they have, then lands who they are.
+	///
+	/// ## Errors
+	/// Errors where the account does not resolve, its server refuses or the
+	/// user does.
+	#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
+	pub async fn login(
+		&self,
+		world: &AsyncWorld,
+		account: &str,
+		scope: &str,
+		package: PackageAddress,
+	) -> Result {
+		let (browser, shown) = (self.browser, world.clone());
+		let session = AtprotoSignIn::public(account)
+			.with_scope(scope)
+			.with_handles(self.handles.clone())
+			.with_resolver(self.resolver.clone())
+			.with_clock(self.clock)
+			.with_presenter(move |url| {
+				let world = shown.clone();
+				Box::pin(async move {
+					Self::show_consent(&world, Some(url.as_str().into())).await;
+					browser(url).await
+				})
+			})
+			.login(world)
+			.await;
+		Self::show_consent(world, None).await;
+		self.keep(session?, package).await?;
+		self.restore(world).await
+	}
+
+	/// Tell `world`'s user where they consent, `None` once they have.
+	#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
+	async fn show_consent(world: &AsyncWorld, consent: Option<SmolStr>) {
+		world
+			.with(move |world: &mut World| {
+				let mut global = world.global_mut();
+				let account =
+					global.get::<UserAccount>().cloned().unwrap_or_default();
+				global.insert(UserAccount { consent, ..account });
+			})
+			.await;
+	}
+
+	/// Keep `session`, asked by `package`, in place of the last, which is
+	/// ended.
+	async fn keep(
+		&self,
+		session: AtprotoSession,
+		package: PackageAddress,
+	) -> Result {
+		let last = {
+			// a refresh under way would write the last over it
+			let _lock = self.store.lock(&Self::SESSION).await?;
+			let last = self.session().await?;
+			self.store
+				.overwrite(
+					&Self::SESSION,
+					&session.with_package(package).to_secret()?,
+					Some("the user's atproto session"),
+					None,
+				)
+				.await?;
+			last
+		};
+		self.store.delete(&[Self::FAILURE]).await?;
+		Self::announce();
+		if let Some(last) = last {
+			self.end(last).await;
+		}
+		OK
+	}
+
 	/// The address of the page at `path` of the origin, whatever `path`
 	/// spells: a location of `//elsewhere.example` alone is another host's.
 	fn page(&self, path: &str) -> SmolStr {
 		format!(
 			"{}/{}",
-			self.origin.trim_end_matches('/'),
+			self.origin
+				.as_deref()
+				.unwrap_or_default()
+				.trim_end_matches('/'),
 			path.strip_prefix('/').unwrap_or(path)
 		)
 		.into()
@@ -346,6 +452,7 @@ impl UserSignIn {
 			did: session.as_ref().map(|session| session.did.clone()),
 			handle: session.and_then(|session| session.handle),
 			failure,
+			..default()
 		};
 		let landed = LandedSession(signed_in);
 		// the rest of the scope is no record's
@@ -421,6 +528,18 @@ impl UserSignIn {
 			})
 			.await;
 		OK
+	}
+
+	/// Take the user's account from `world`, a visitor's from then on, the
+	/// session kept as it was.
+	pub fn forget(world: &mut World) {
+		world.global_mut().remove::<(
+			Pds,
+			AccountPublicTables,
+			AccountHomeTables,
+			LandedSession,
+		)>();
+		UserAccount::default().land(world);
 	}
 
 	/// Tell the user why, here and in every tab until the next sign in.
@@ -801,6 +920,55 @@ mod test {
 			.unwrap()
 			.as_str()
 			.xpect_eq("https://beetmania.beet.org//elsewhere.example/");
+	}
+
+	/// A terminal's user consents in the browser beside it, told where until
+	/// they have, and every terminal of theirs is signed in from then on.
+	#[beet_core::test]
+	async fn signs_in_at_a_terminal() {
+		let host = TestPds::spawn(did()).await;
+		host.set_handle(&host.did, HANDLE).await;
+		let world = crate::oauth::threaded_world();
+		let store = SecretStore::new(MemorySecretStore::default());
+		let terminal = || {
+			UserSignIn::terminal(store.clone())
+				.with_handles(host.handles())
+				.with_resolver(host.resolver())
+				.with_browser(|url| Box::pin(TestPds::approve(url)))
+		};
+		terminal()
+			.begin(HANDLE, SCOPE, package(), "/")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no page");
+
+		let (send, shown) = async_channel::unbounded();
+		world
+			.with(move |world: &mut World| {
+				world.add_observer(
+					move |ev: On<Insert<UserAccount>>,
+					      accounts: Query<&UserAccount>| {
+						let account = accounts.get(ev.entity).unwrap();
+						send.try_send(account.consent.is_some()).ok();
+					},
+				);
+			})
+			.await;
+		terminal()
+			.login(&world, HANDLE, SCOPE, package())
+			.await
+			.unwrap();
+		shown.recv().await.unwrap().xpect_true();
+		let (user, pds) = account(&world).await;
+		user.did.xpect_eq(Some(host.did.clone()));
+		user.consent.xpect_none();
+		pds.xpect_some();
+
+		// another terminal, over what the first kept
+		let other = crate::oauth::threaded_world();
+		terminal().restore(&other).await.unwrap();
+		account(&other).await.0.did.xpect_eq(Some(host.did.clone()));
 	}
 
 	/// A session granted the home lands it, a repo in a space of the

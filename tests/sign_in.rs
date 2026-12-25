@@ -14,6 +14,7 @@ beet::test_main!();
 use beet::exports::bevy::input::keyboard::Key;
 use beet::prelude::webdriver::*;
 use beet::prelude::*;
+use std::sync::Arc;
 
 /// The fixture's directory, the entry's source directory.
 const ENTRY_DIR: &str = "tests/sign_in";
@@ -88,6 +89,9 @@ impl SignInHost {
 		// a first visit asks for every file the site is
 		host.goto("/").await;
 		host.wait_for("Sign in").await;
+		host.quiesce().await;
+		host.goto("/checkout").await;
+		host.wait_for("Checkout").await;
 		host.quiesce().await;
 		host.serve_recorded(&[
 			OAuthPublic::METADATA_PATH,
@@ -392,7 +396,8 @@ async fn a_home_follows_its_person(driver: Driver) {
 		.await
 		.unwrap()
 		.as_str()
-		.xpect_eq(Some("dark"));
+		.unwrap()
+		.xpect_eq("dark");
 
 	// revoked from another device, the next page asks again
 	authorizations

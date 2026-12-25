@@ -369,6 +369,15 @@ impl Plugin for RouterPlugin {
 			// (`<Router {(TuiServer, ..)}>`); its `on_add` hook boots the
 			// terminal surface when the start walk selects `tui`.
 			#[cfg(feature = "tui")]
+			#[cfg(all(
+				feature = "atproto",
+				feature = "native",
+				not(target_arch = "wasm32")
+			))]
+			app.add_systems(
+				Update,
+				TerminalUser::close.run_if(resource_exists::<UserSignIn>),
+			);
 			app.register_type::<TuiServer>().install((
 				SubtreeParams::declare_on::<
 					TuiServer,

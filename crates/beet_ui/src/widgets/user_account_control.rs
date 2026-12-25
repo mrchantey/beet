@@ -16,7 +16,9 @@ use beet_net::prelude::*;
 /// button that signs them out ([`SignOut`]). The form says who can read what
 /// an account keeps, since signing in is where it starts. A refusal is shown beside either,
 /// ie a handle naming nobody, a sign in the user turned down or a session
-/// that ended ([`UserAccount::failure`]).
+/// that ended ([`UserAccount::failure`]). A terminal, which leaves for
+/// nowhere, shows the address to approve the sign in at until it is
+/// ([`UserAccount::consent`]).
 ///
 /// The site serves `<AtprotoSignInRoutes/>` for a sign in to return to. A page
 /// is served to everyone alike, so it arrives as a visitor's and shows its
@@ -47,6 +49,10 @@ pub fn UserAccountControl() -> impl Bundle {
 					{OnSpawn::observe(UserAccountView::sign_out)}
 				>"Sign out"</Button>
 			</span>
+			<p {(UserAccountPart::Consent, Attribute::bundle("hidden", ""))}>
+				"Approve the sign in in your browser, at "
+				<span {UserAccountPart::ConsentUrl}>""</span>
+			</p>
 			<p {(
 				UserAccountPart::Failure,
 				Attribute::bundle("hidden", ""),
@@ -85,6 +91,10 @@ pub(crate) enum UserAccountPart {
 	Name,
 	/// What went wrong.
 	Failure,
+	/// The user is asked to consent elsewhere, a terminal's.
+	Consent,
+	/// The address they do so at.
+	ConsentUrl,
 }
 
 /// On a [`UserAccountView`]: why the last [`SignIn`] or [`SignOut`] it asked
@@ -179,6 +189,8 @@ impl UserAccountView {
 					(true, account.handle.or(did))
 				}
 				UserAccountPart::Failure => (failure.is_some(), failure),
+				UserAccountPart::Consent => (account.consent.is_some(), None),
+				UserAccountPart::ConsentUrl => (true, account.consent),
 			};
 			if let Ok(mut element) = nodes.p0().get_mut(entity)
 				&& element.contains_attribute("hidden") == shown
@@ -196,7 +208,9 @@ impl UserAccountView {
 			for child in children.into_iter().flatten() {
 				if matches!(
 					part,
-					UserAccountPart::Name | UserAccountPart::Failure
+					UserAccountPart::Name
+						| UserAccountPart::Failure
+						| UserAccountPart::ConsentUrl
 				) && let Ok(mut value) = nodes.p1().get_mut(*child)
 				{
 					value.set_if_neq(Value::from(text.clone()));
