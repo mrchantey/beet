@@ -331,9 +331,10 @@ impl ScopeGrants {
 		}
 	}
 
-	/// What these let an app do, a line each as a person reads it.
-	pub fn words(&self) -> Vec<String> {
-		self.0.iter().map(ScopeGrant::words).collect()
+	/// What these let an app do as `account`, a line each as whoever acts as
+	/// it reads them.
+	pub fn words(&self, account: &Did) -> Vec<String> {
+		self.0.iter().map(|grant| grant.words(account)).collect()
 	}
 
 	/// Whether the public repo takes `action`, one of `create`, `update` and
@@ -550,8 +551,8 @@ impl ScopeGrants {
 }
 
 impl ScopeGrant {
-	/// What it lets an app do, as a person reads it.
-	fn words(&self) -> String {
+	/// What it lets an app do as `account`, as whoever acts as it reads it.
+	fn words(&self, account: &Did) -> String {
 		let list = |names: &[SmolStr], any: &str| match names
 			.iter()
 			.any(|name| name == "*")
@@ -614,16 +615,22 @@ impl ScopeGrant {
 				manage,
 				..
 			} => {
+				let spaces = match r#type.as_str() {
+					"*" => "private spaces".to_string(),
+					kind => format!("{kind} private spaces"),
+				};
 				let mut words = format!(
-					"{} what is in {} of {}",
+					"{} what is in {}",
 					verbs(actions),
-					match r#type.as_str() {
-						"*" => "every private space".to_string(),
-						kind => format!("the private spaces `{kind}`"),
-					},
 					match authority.as_str() {
-						"*" => "anyone you share one with",
-						authority => authority,
+						"*" => format!(
+							"the {spaces} of anyone who shares \
+							 one with you"
+						),
+						authority if authority == account.as_str() => {
+							format!("your own {spaces}")
+						}
+						authority => format!("the {spaces} of {authority}"),
 					}
 				);
 				if !collections.is_empty() {
@@ -935,6 +942,32 @@ mod test {
 		grants
 			.rpc("org.beet.records.getRecord", "did:web:x.example#records")
 			.xpect_true();
+	}
+
+	/// Who acts as an account is told of its spaces as theirs, and never by
+	/// its did.
+	#[beet_core::test]
+	fn says_whose_spaces() {
+		let words = |scope: &str| {
+			ScopeGrants::parse(&format!("atproto {scope}"), &did())
+				.unwrap()
+				.words(&did())
+				.join("; ")
+		};
+		words("space:com.example.team?skey=self&action=read").xpect_eq(
+			"read what is in your own com.example.team private spaces",
+		);
+		words("space:com.example.team?authority=*&action=read").xpect_eq(
+			"read what is in the com.example.team private spaces of anyone \
+			 who shares one with you",
+		);
+		words(
+			"space:com.example.team?authority=did:web:bob.example&action=read",
+		)
+		.xpect_eq(
+			"read what is in the com.example.team private spaces of \
+				 did:web:bob.example",
+		);
 	}
 
 	#[beet_core::test]
