@@ -639,6 +639,9 @@ impl PdsHost {
 	/// Make a password for one older program that signs in as `did`, telling
 	/// it this once. Only a `privileged` one reaches the person's private
 	/// messages.
+	///
+	/// ## Errors
+	/// Errors for a group, which nobody signs in to as itself.
 	pub async fn create_app_password(
 		&self,
 		did: &Did,
@@ -646,6 +649,14 @@ impl PdsHost {
 		privileged: bool,
 	) -> Result<(String, HostedAppPassword)> {
 		let account = self.account(did).await?;
+		if Pds::new(account.clone()).is_group().await? {
+			// whoever held it would act within nobody's roles
+			return Err(PdsRefusal::forbidden(
+				"Forbidden",
+				"a group has no password: its members sign in as themselves",
+			)
+			.into());
+		}
 		let table = account.rows().table::<HostedAppPassword>();
 		if table.get_all().await?.iter().any(|held| held.name == name) {
 			return Err(PdsRefusal::invalid(format!(
