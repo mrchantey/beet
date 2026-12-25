@@ -59,6 +59,10 @@ impl ServiceWorkerEntry {
 		// one navigation at a time has the world, so a burst builds it once
 		let mut turn = WORLD.lock().await;
 		if let Some(built) = turn.world() {
+			// each account's records are its own, so the page is rendered in
+			// those of whoever a tab signed in since
+			#[cfg(feature = "atproto")]
+			built.land_account(Self::account().await);
 			built.follow().await;
 		}
 		let fetch_world = turn.get_or_build(Self::build).await?;
@@ -72,6 +76,15 @@ impl ServiceWorkerEntry {
 			_ => None,
 		}
 		.xok()
+	}
+
+	/// Who a tab signed in, a visitor where that cannot be read.
+	#[cfg(feature = "atproto")]
+	async fn account() -> UserAccount {
+		UserSignIn::recognize().await.unwrap_or_else(|err| {
+			warn!("the user's account was not read: {err}");
+			UserAccount::default()
+		})
 	}
 
 	/// The world the worker's launch names, built and settled.
@@ -88,6 +101,8 @@ impl ServiceWorkerEntry {
 		if let Some(home) = HomeTableStore::device()? {
 			app.world_mut().global_mut().insert(home);
 		}
+		#[cfg(feature = "atproto")]
+		Self::account().await.land(app.world_mut());
 		FetchWorld::build(app, resolved).await
 	}
 }

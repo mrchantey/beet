@@ -55,9 +55,9 @@ impl OAuthBrowser {
 		OK
 	}
 
-	/// The platform's opener, best effort: a machine without one has the
-	/// printed url.
-	fn launch(url: &str) {
+	/// Open `url` with the platform's opener, best effort: a machine without
+	/// one has the url as it was shown.
+	pub fn launch(url: &str) {
 		cfg_if! {
 			if #[cfg(all(feature = "fs", not(target_arch = "wasm32")))] {
 				let opener = match cfg!(target_os = "macos") {

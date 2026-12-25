@@ -1,0 +1,9 @@
+<!-- a shop's checkout, reading two records of its user's another package
+     defined: their Bluesky profile from their public repo, read by anyone,
+     and their address from their home, read only once they allow it -->
+<main>
+	<h1>Checkout</h1>
+	<UserAccountControl/>
+	<p {Record{id:"app.bsky.actor.profile"}}>Hello {$record:displayName="stranger"}</p>
+	<p {Record{id:"org.beet.profile"}}>Shipping to {$record:city="your address"}</p>
+</main>

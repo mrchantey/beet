@@ -58,7 +58,8 @@ impl AtprotoOAuth {
 	/// blobs, for what is published; every package space of the account's
 	/// with its lifecycle, its collections listed so the grant resolves no
 	/// space type declaration, and of another account that let it in, to
-	/// read and to write its own repo there; what the atmosphere groups
+	/// read and to write its own repo there; the person's home
+	/// ([`HOME`](Self::HOME)); what the atmosphere groups
 	/// specification asks for a group ([`PermissionSet::ManageAdmin`]) and
 	/// for a person in groups ([`PermissionSet::Participate`]), with the
 	/// members and roles of any group they are in to read, their own to
@@ -74,6 +75,7 @@ impl AtprotoOAuth {
 	pub const SCOPE: &'static str = "atproto repo:* blob:*/* \
 		space:org.beet.space.package?skey=*&collection=*&manage=create&manage=update&manage=delete \
 		space:org.beet.space.package?authority=*&collection=* \
+		space:org.beet.space.home?skey=self&collection=*&manage=create \
 		include:org.atgrp.authManageAdmin include:org.atgrp.authParticipate \
 		space:org.atgrp.meta?skey=self&collection=*&manage=create \
 		space:org.atgrp.members?skey=self&collection=*&manage=create \
@@ -82,6 +84,11 @@ impl AtprotoOAuth {
 		rpc:org.beet.records.getRecord?aud=* \
 		rpc:org.beet.records.listRecords?aud=* \
 		rpc:org.beet.records.changeRecord?aud=*";
+	/// What syncing the person's home with their account takes beside
+	/// [`ATPROTO`](Self::ATPROTO): every collection of it, since a record
+	/// there is of whatever they set, and its making.
+	pub const HOME: &'static str =
+		"space:org.beet.space.home?skey=self&collection=*&manage=create";
 	/// What a person's own part in groups takes beside
 	/// [`ATPROTO`](Self::ATPROTO), all a page's user is asked for to join,
 	/// leave and see who is in one ([`UserGroup`]): the part of
@@ -101,6 +108,21 @@ impl AtprotoOAuth {
 			"space:{}?skey={key}&collection=*&manage=create",
 			SpaceRef::PACKAGE
 		)
+	}
+
+	/// Whether `scope` grants the whole of the person's home, what syncing
+	/// it takes ([`HOME`](Self::HOME)): a permission for one collection of
+	/// it is no part of that.
+	pub fn grants_home(scope: &str) -> bool {
+		scope
+			.split_whitespace()
+			.filter_map(|scope| scope.strip_prefix("space:"))
+			.filter_map(|scope| scope.split_once('?'))
+			.any(|(r#type, params)| {
+				let mut params = params.split('&');
+				r#type == SpaceRef::HOME.as_str()
+					&& params.any(|param| param == "collection=*")
+			})
 	}
 
 	/// The scope to call `method` at the service `aud`, a did and
@@ -332,6 +354,20 @@ mod test {
 				.any(|scope| scope == format!("rpc:{method}?aud=*"))
 				.xpect_true();
 		}
+	}
+
+	/// A login grants the whole home, and one collection of it is not that.
+	#[beet_core::test]
+	fn grants_the_home() {
+		AtprotoOAuth::SCOPE
+			.split(' ')
+			.any(|scope| scope == AtprotoOAuth::HOME)
+			.xpect_true();
+		AtprotoOAuth::grants_home(AtprotoOAuth::SCOPE).xpect_true();
+		AtprotoOAuth::grants_home(
+			"atproto space:org.beet.space.home?collection=org.beet.profile&action=read",
+		)
+		.xpect_false();
 	}
 
 	/// A grant is for the one service it names.

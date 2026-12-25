@@ -57,12 +57,15 @@ pub struct HomeTableStore;
 impl HomeTableStore {
 	/// The IndexedDB database a browser runtime keeps its user's home in.
 	pub const DEVICE_DB: &'static str = "beet:home";
+	/// The directory below the user's data directory a terminal keeps it in.
+	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+	const TERMINAL_DIR: &'static str = "beet/home";
 
 	/// The home a runtime keeps on its device, for the global entity: in a
 	/// browser, tables in IndexedDB, which the tab and its service worker
 	/// both read, held as tables alone so no blob lookup ever finds them.
-	/// `None` elsewhere, where a home is an account's, ie a signed in
-	/// runtime's root.
+	/// `None` elsewhere, a [`terminal`](Self::terminal)'s being asked for by
+	/// the terminal, once it knows it serves one person.
 	///
 	/// ## Errors
 	/// Errors as the tables do over their store.
@@ -81,6 +84,22 @@ impl HomeTableStore {
 				Ok(None)
 			}
 		}
+	}
+
+	/// The home of whoever is at a terminal, for the global entity of a
+	/// process serving nobody else: tables in the user's data directory
+	/// ([`fs_ext::data_dir`]), one home whichever package they open.
+	///
+	/// ## Errors
+	/// Errors where there is no data directory.
+	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+	pub fn terminal() -> Result<(TableStore, Self)> {
+		let dir = AbsPath::new(fs_ext::data_dir()?.join(Self::TERMINAL_DIR))?;
+		(
+			JsonTableStore::over(BlobStore::new(FsStore::new(dir)))?,
+			Self,
+		)
+			.xok()
 	}
 }
 
@@ -114,6 +133,16 @@ pub struct AccountPublicTables {
 	/// package asked for.
 	pub granted: Option<PublicGrant>,
 }
+
+/// The home the account a runtime's user is signed in as keeps, its own repo
+/// in its [`SpaceRef::home`], on the global entity beside its
+/// [`UserAccount`]: what the [`HomeTableStore`] on this device is synced
+/// with, so what they set on one device they find on another. Lent by a sign
+/// in granted the whole home (`AtprotoOAuth::HOME`), never authored, and
+/// never read by a page: the device's copy is what a runtime reads, online
+/// or not.
+#[derive(Debug, Clone, Component, Deref)]
+pub struct AccountHomeTables(pub TableStore);
 
 /// What a user granted one package of their public repo, at their own server
 /// as they signed in on its pages: an authorization needing no second one in

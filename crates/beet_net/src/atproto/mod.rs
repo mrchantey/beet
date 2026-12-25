@@ -43,9 +43,10 @@
 //! `bsky` module's, plain data like the rest; reading them from a Bluesky
 //! AppView (`AppView`) is behind `atproto`.
 //!
-//! A browser's own user signs in from its pages (`UserSignIn`), the
-//! [`UserAccount`] on the global entity saying who they are and its [`Pds`]
-//! beside it reaching everything that declares no account of its own.
+//! A runtime that is one person's, a browser's or a terminal serving nobody
+//! else, signs its user in (`UserSignIn`), the [`UserAccount`] on the global
+//! entity saying who they are and its [`Pds`] beside it reaching everything
+//! that declares no account of its own.
 //!
 //! Another account's repos are read through a [`PdsDirectory`], offline over
 //! the accounts it is given or over the network behind `atproto`. Behind

@@ -57,6 +57,16 @@ use web_sys::MouseEvent;
 use web_sys::Node;
 use web_sys::Window;
 
+/// The moments a page is worth bringing up to date: shown again after being
+/// hidden, ie its tab returned to or a phone woken, and back online.
+pub fn shown_listener() -> HtmlEventListener<Event> {
+	HtmlEventListener::queue()
+		.listen_filtered("visibilitychange", document(), |_| {
+			!document().hidden()
+		})
+		.listen("online", window())
+}
+
 /// Return the browser `Window` global.
 pub fn window() -> Window { web_sys::window().unwrap() }
 
