@@ -62,13 +62,29 @@ impl TestPlc {
 
 	/// Take `operation` as `did`'s latest, whether or not it follows.
 	pub fn seed(&self, did: &Did, operation: PlcOperation) {
-		let entry = PlcEntry::new(&operation, Timestamp::now()).unwrap();
+		let entry = PlcEntry::new(
+			Value::from_serde(&operation).unwrap(),
+			Timestamp::now(),
+		)
+		.unwrap();
 		self.operations
 			.lock()
 			.unwrap()
 			.entry(did.clone())
 			.or_default()
 			.push(entry);
+	}
+
+	/// Have `signer` end `did`, as a host's key may.
+	pub async fn end(&self, did: &Did, signer: &PlcSigner) {
+		let mut end = value!({
+			"type": (PlcOperation::TOMBSTONE),
+			"prev": (self.latest(did).cid().unwrap().to_string()),
+		});
+		let message = PlcOperation::block_of(&end).unwrap();
+		let sig = Es256Key::encode(&signer.sign(message).await.unwrap());
+		end.insert("sig", sig).unwrap();
+		PlcDirectory::new(&self.url).post(did, &end).await.unwrap();
 	}
 
 	/// The latest operation of `did`.
@@ -89,24 +105,26 @@ impl TestPlc {
 
 	/// Take `next` into `log`, following its last or, by a key stronger than
 	/// what signed whatever came since, undoing that.
-	fn follow(log: &mut Vec<PlcEntry>, next: PlcOperation) -> Result {
+	fn follow(log: &mut Vec<PlcEntry>, next: Value) -> Result {
 		let now = Timestamp::now();
+		let prev = Cid::parse(next["prev"].as_str()?)?;
+		let next = PlcEntry::new(next, now)?;
 		let after = log
 			.iter()
 			.position(|entry| {
-				!entry.nullified && next.prev.as_ref() == Some(&entry.cid)
+				!entry.nullified && prev == entry.cid
 			})
 			.ok_or_else(|| {
 				bevyhow!("the operation follows none that stands")
 			})?;
 		let keys = log[after].operation()?.rotation_keys;
-		let signer = next.verify(&keys)?;
+		let signer = next.signer(&keys)?;
 		let since = log[after + 1..]
 			.iter()
 			.position(|entry| !entry.nullified)
 			.map(|index| after + 1 + index);
 		if let Some(since) = since {
-			if log[since].operation()?.verify(&keys)? <= signer {
+			if log[since].signer(&keys)? <= signer {
 				bevybail!("a stronger key signed what this undoes");
 			}
 			if log[since].created + OwnKey::UNDO <= now {
@@ -116,7 +134,7 @@ impl TestPlc {
 				entry.nullified = true;
 			}
 		}
-		log.push(PlcEntry::new(&next, now)?);
+		log.push(next);
 		OK
 	}
 
@@ -134,16 +152,17 @@ impl TestPlc {
 		let path = request.url().path().clone();
 		let did = Did::parse(path.first().map_or("", |did| did.as_str()))?;
 		if request.method() == &HttpMethod::Post {
-			let next = request.deserialize::<PlcOperation>().await?;
+			let next = request.deserialize::<Value>().await?;
 			let mut held = held.lock().unwrap();
 			match held.get_mut(&did) {
 				Some(log) => Self::follow(log, next)?,
 				None => {
-					next.verify(&next.rotation_keys)?;
-					if next.genesis_did()? != did {
+					let first = PlcEntry::new(next, Timestamp::now())?;
+					let genesis = first.operation()?;
+					first.signer(&genesis.rotation_keys)?;
+					if genesis.genesis_did()? != did {
 						bevybail!("the operation begins another did");
 					}
-					let first = PlcEntry::new(&next, Timestamp::now())?;
 					held.insert(did, vec![first]);
 				}
 			}
@@ -158,11 +177,13 @@ impl TestPlc {
 		}
 		let last = log
 			.last()
-			.ok_or_else(|| bevyhow!("a log holds something"))?
-			.operation()?;
+			.ok_or_else(|| bevyhow!("a log holds something"))?;
 		match path.len() {
-			1 => Response::with_json(&last.document(&did)?),
-			_ => Response::with_json(&last),
+			1 if last.is_tombstone() => {
+				Response::from_status(StatusCode::GONE).xok()
+			}
+			1 => Response::with_json(&last.operation()?.document(&did)?),
+			_ => Response::with_json(last.raw()),
 		}
 	}
 }

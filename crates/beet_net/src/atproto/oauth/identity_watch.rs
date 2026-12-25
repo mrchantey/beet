@@ -32,17 +32,24 @@ struct SeenIdentity {
 	cid: SmolStr,
 	/// The one last found, theirs to be told of where it is another.
 	found: SmolStr,
-	/// When that was made.
+	/// When the first of those since what the user has seen was made, from
+	/// which the time to undo them all is counted.
 	changed: Timestamp,
-	/// Whether more than one key may change the did.
+	/// Whether more than one key could change the did as the user saw it, one
+	/// of them theirs. What it says since may have left that one off.
 	is_shared: bool,
 	/// When the directory was last asked.
 	checked: Timestamp,
 }
 
 impl SeenIdentity {
-	/// `did` as `directory` has it.
-	async fn read(directory: &str, did: &Did, now: Timestamp) -> Result<Self> {
+	/// `did` as `directory` has it, `seen` the operation the user has seen.
+	async fn read(
+		directory: &str,
+		did: &Did,
+		seen: Option<SmolStr>,
+		now: Timestamp,
+	) -> Result<Self> {
 		let log = Request::get(format!("{directory}/{did}/log/audit"))
 			.send()
 			.await?
@@ -50,22 +57,51 @@ impl SeenIdentity {
 			.await?
 			.json::<Value>()
 			.await?;
+		let log = log.as_list()?;
+		let stands = |entry: &&Value| {
+			!entry["nullified"].as_bool().unwrap_or_default()
+		};
 		let last = log
-			.as_list()?
 			.iter()
 			.rev()
-			.find(|entry| !entry["nullified"].as_bool().unwrap_or_default())
+			.find(stands)
 			.ok_or_else(|| bevyhow!("the directory has nothing of {did}"))?;
-		let cid = SmolStr::new(last["cid"].as_str()?);
+		let is_shared = |entry: &Value| {
+			entry["operation"]["rotationKeys"]
+				.as_list()
+				.is_ok_and(|keys| keys.len() > 1)
+		};
+		// one undone since is in the log still
+		let known = seen
+			.and_then(|seen| {
+				log.iter()
+					.position(|entry| entry["cid"].as_str().ok() == Some(&*seen))
+			})
+			.map_or(last, |index| {
+				// nothing done while a host's key was the only one is theirs
+				// to undo, so what is watched begins with a key of their own
+				log[index..]
+					.iter()
+					.enumerate()
+					.find(|(offset, entry)| {
+						(*offset == 0 || stands(entry)) && is_shared(entry)
+					})
+					.map_or(last, |(_, entry)| entry)
+			});
+		let first = log
+			.iter()
+			.skip_while(|entry| *entry != known)
+			.skip(1)
+			.find(stands)
+			.unwrap_or(last);
+		let cid = |entry: &Value| entry["cid"].as_str().map(SmolStr::new);
 		Self {
 			did: did.clone(),
-			found: cid.clone(),
-			cid,
-			changed: Timestamp::parse_rfc3339(last["createdAt"].as_str()?)
+			found: cid(last)?,
+			cid: cid(known)?,
+			changed: Timestamp::parse_rfc3339(first["createdAt"].as_str()?)
 				.ok_or_else(|| bevyhow!("{did} was changed at no time"))?,
-			is_shared: last["operation"]["rotationKeys"]
-				.as_list()
-				.is_ok_and(|keys| keys.len() > 1),
+			is_shared: is_shared(known),
 			checked: now,
 		}
 		.xok()
@@ -108,11 +144,13 @@ impl UserSignIn {
 		let seen = match seen {
 			Some(seen) if seen.checked + Self::IDENTITY_FRESH > now => seen,
 			seen => {
-				let mut found =
-					SeenIdentity::read(self.directory(), &did, now).await?;
-				if let Some(seen) = seen {
-					found.cid = seen.cid;
-				}
+				let found = SeenIdentity::read(
+					self.directory(),
+					&did,
+					seen.map(|seen| seen.cid),
+					now,
+				)
+				.await?;
 				self.keep_identity(&found).await?;
 				found
 			}
@@ -221,5 +259,30 @@ mod test {
 		look(&later).await.xpect_some();
 		later.accept_identity().await.unwrap();
 		look(&later).await.xpect_none();
+		// their own key taken off is what they most want told of, the time to
+		// undo it counted from then and not from what was done since
+		let code = host
+			.host
+			.create_code(&ada, CodePurpose::Identity)
+			.await
+			.unwrap();
+		host.host
+			.remove_own_key(&ada, &own.did_key().to_string(), &code)
+			.await
+			.unwrap();
+		host.host.settle(&ada).await.unwrap();
+		let taken = host.plc.latest(&ada).cid().unwrap();
+		host.plc.age(&ada, Duration::from_hours(5));
+		host.set_handle(&ada, "mal.pds.example").await;
+		let last = device(|| Timestamp::now() + Duration::from_hours(4));
+		let change = look(&last).await.unwrap();
+		let entry = PlcDirectory::new(&host.plc.url)
+			.log(&ada)
+			.await
+			.unwrap()
+			.into_iter()
+			.find(|entry| entry.cid == taken)
+			.unwrap();
+		change.changed.xpect_eq(entry.created);
 	}
 }

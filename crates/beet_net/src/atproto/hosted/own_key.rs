@@ -120,7 +120,8 @@ impl OwnKey {
 			.ok_or_else(|| {
 				bevyhow!("{did} did not name this key before that change")
 			})?;
-		if undone.operation()?.verify(keys)? <= own {
+		// whatever it is, ie the end of the did
+		if undone.signer(keys)? <= own {
 			bevybail!(
 				"that change to {did} was signed by this key or one before \
 				 it, so is changed again rather than undone"

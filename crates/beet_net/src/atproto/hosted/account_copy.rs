@@ -10,15 +10,14 @@ use bytes::Bytes;
 /// ([`OwnKey`]) they carry on elsewhere with their host gone.
 ///
 /// Nothing is copied until they ask, and each time afterwards adds what is
-/// new. A copy holds their private spaces as they are, sealed with nothing:
+/// new, the last one standing until the next is whole. A copy holds their private spaces as they are, sealed with nothing:
 /// whoever reads the store reads them. It is the account as last taken, so a
 /// store that keeps versions is what goes further back.
 ///
 /// ```text
-/// account.json        whose it is, when it was taken and what it holds
-/// repo.car            the public repo
-/// spaces/<id>/repo.car    the account's repo in a space
-/// spaces/<id>/space.car   a space of its own: who is in it, and its policy
+/// account.json        whose it is, when it was taken and what each below is
+/// archives/<cid>.car  the public repo, the account's repo in each space, and
+///                     who is in each space of its own and by what policy
 /// files/<cid>         each file any of them names
 /// ```
 #[derive(Debug, Clone)]
@@ -36,12 +35,17 @@ pub struct CopiedAccount {
 	pub host: SmolStr,
 	/// When it was last taken whole.
 	pub taken: Timestamp,
-	/// How many records its public repo has.
+	/// The archive of its public repo.
+	pub repo: Cid,
+	/// How many records that has.
 	pub records: u64,
 	/// Each private space it keeps a repo in.
 	pub spaces: Vec<CopiedSpace>,
 	/// Each file, once for each repo naming it.
 	pub files: Vec<CopiedFile>,
+	/// Each file a record names that the host had lost.
+	#[serde(default)]
+	pub missing: Vec<Cid>,
 	/// What its apps keep with its host.
 	pub preferences: Value,
 }
@@ -53,10 +57,10 @@ pub struct CopiedSpace {
 	pub space: SmolStr,
 	/// How many records the account has in it.
 	pub records: u64,
-	/// Whether the space itself is the account's, so is held too.
-	pub own: bool,
-	/// Whether the account ever wrote to it.
-	pub written: bool,
+	/// The archive of the space itself, for one of the account's own.
+	pub meta: Option<Cid>,
+	/// The archive of the account's repo in it, for one it ever wrote to.
+	pub repo: Option<Cid>,
 }
 
 /// One file of a [`CopiedAccount`].
@@ -76,6 +80,15 @@ impl CopiedAccount {
 	/// How many records its private spaces have.
 	pub fn private_records(&self) -> u64 {
 		self.spaces.iter().map(|space| space.records).sum()
+	}
+
+	/// Every archive it names.
+	fn archives(&self) -> impl Iterator<Item = &Cid> {
+		core::iter::once(&self.repo).chain(
+			self.spaces
+				.iter()
+				.flat_map(|space| space.meta.iter().chain(&space.repo)),
+		)
 	}
 
 	/// What is held, a line each of records, private spaces and files.
@@ -99,26 +112,49 @@ impl CopiedAccount {
 			self.files.iter().map(|file| file.size).sum::<u64>(),
 			self.taken.format_iso8601_mins(),
 			self.host
-		)
+		) + &match self.missing.len() {
+			0 => String::new(),
+			lost => format!(
+				"\nlost            {} your records name and {} had not",
+				count(lost, "file"),
+				self.host
+			),
+		}
 	}
 }
 
 impl AccountCopy {
 	const ACCOUNT: FwdPath = fwd_path!("account.json");
-	const REPO: &'static str = "repo.car";
-	const PUBLIC: FwdPath = fwd_path!("repo.car");
-	const SPACE: &'static str = "space.car";
 
 	/// The copy kept in `store`, which holds one account and nothing else.
 	pub fn new(store: BlobStore) -> Self { Self(store) }
 
-	fn space_path(space: &str, name: &str) -> Result<FwdPath> {
-		// a space's name is longer than some stores let a file's be
-		FwdPath::new(format!("spaces/{}/{name}", Cid::raw(space.as_bytes())))
+	fn archive_path(cid: &Cid) -> Result<FwdPath> {
+		FwdPath::new(format!("archives/{cid}.car"))
 	}
 
 	fn file_path(cid: &Cid) -> Result<FwdPath> {
 		FwdPath::new(format!("files/{cid}"))
+	}
+
+	/// Keep `archive`, answering what it is read by.
+	async fn keep(&self, archive: Bytes) -> Result<Cid> {
+		let cid = Cid::raw(&archive);
+		self.0.insert(&Self::archive_path(&cid)?, archive).await?;
+		cid.xok()
+	}
+
+	/// The bytes at `path`, those kept as `cid`.
+	async fn read(&self, path: FwdPath, cid: &Cid) -> Result<Bytes> {
+		let bytes = self.0.get(&path).await?;
+		if Cid::raw(&bytes) != *cid {
+			bevybail!("`{path}` of the copy was altered since it was taken");
+		}
+		bytes.xok()
+	}
+
+	async fn read_archive(&self, cid: &Cid) -> Result<Bytes> {
+		self.read(Self::archive_path(cid)?, cid).await
 	}
 
 	/// What it holds, `None` where nothing was copied yet.
@@ -147,41 +183,49 @@ impl AccountCopy {
 				held.did
 			);
 		}
-		// the files first, so an archive never names one that is not here
-		let files = self.take_files(account, &did).await?;
+		// the files after what names them, so none named is left out
+		let mut named = Vec::new();
+		let mut name_files =
+			|space: Option<&SpaceRef>, records: &[ArchiveRecord]| {
+				named.extend(
+					records
+						.iter()
+						.flat_map(|record| record.value.blob_refs())
+						.map(|file| (space.cloned(), file.cid)),
+				);
+				records.len() as u64
+			};
 		let repo = AccountMove::repo(account, &did).await?;
-		let records = RepoCar::read(&repo)?.records.len() as u64;
-		self.0.insert(&Self::PUBLIC, repo).await?;
+		let records = name_files(None, &RepoCar::read(&repo)?.records);
+		let repo = self.keep(repo).await?;
 		let mut spaces = Vec::new();
 		for space in AccountMove::spaces(account).await? {
 			let name = SmolStr::from(space.to_string());
-			let own = space.authority == did;
-			if own {
-				let meta = AccountMove::space_meta(account, &name).await?;
-				self.0
-					.insert(&Self::space_path(&name, Self::SPACE)?, meta)
-					.await?;
-			}
-			let archive = AccountMove::space_repo(account, &name, &did).await?;
-			let written = archive.is_some();
-			let records = match archive {
-				Some(archive) => {
-					let (_, records) =
-						RepoArchive::read(&archive, &did, &space)?;
-					self.0
-						.insert(&Self::space_path(&name, Self::REPO)?, archive)
-						.await?;
-					records.len() as u64
+			let meta = match space.authority == did {
+				true => {
+					let meta = AccountMove::space_meta(account, &name).await?;
+					Some(self.keep(meta).await?)
 				}
-				None => 0,
+				false => None,
 			};
+			let (repo, records) =
+				match AccountMove::space_repo(account, &name, &did).await? {
+					Some(archive) => {
+						let (_, records) =
+							RepoArchive::read(&archive, &did, &space)?;
+						let records = name_files(Some(&space), &records);
+						(Some(self.keep(archive).await?), records)
+					}
+					None => (None, 0),
+				};
 			spaces.push(CopiedSpace {
 				space: name,
 				records,
-				own,
-				written,
+				meta,
+				repo,
 			});
 		}
+		let (files, missing) = self.take_files(account, &did, named).await?;
 		let held = CopiedAccount {
 			handle: account
 				.resolver()
@@ -192,9 +236,11 @@ impl AccountCopy {
 			did,
 			host: account.endpoint().await?,
 			taken: Timestamp::now(),
+			repo,
 			records,
 			spaces,
 			files,
+			missing,
 			preferences: AccountMove::preferences(account)
 				.await?
 				.unwrap_or_default(),
@@ -205,14 +251,27 @@ impl AccountCopy {
 				Bytes::from(json_ext::to_vec_pretty(&held)?),
 			)
 			.await?;
+		// what the one before it named alone is read by nothing now
+		let named = held
+			.archives()
+			.map(Self::archive_path)
+			.collect::<Result<HashSet<_>>>()?;
+		for path in self.0.list().await? {
+			if path.starts_with("archives/") && !named.contains(&path) {
+				self.0.remove(&path).await?;
+			}
+		}
 		held.xok()
 	}
 
+	/// Copy each file the host lists, and each `named` by a record in the
+	/// space beside it, answering those it had and those it did not.
 	async fn take_files(
 		&self,
 		account: &XrpcPds,
 		did: &Did,
-	) -> Result<Vec<CopiedFile>> {
+		named: Vec<(Option<SpaceRef>, Cid)>,
+	) -> Result<(Vec<CopiedFile>, Vec<Cid>)> {
 		let last = self
 			.held()
 			.await?
@@ -221,84 +280,132 @@ impl AccountCopy {
 			.into_iter()
 			.map(|file| (file.cid.clone(), file))
 			.collect::<HashMap<_, _>>();
-		let mut files = Vec::new();
-		for (space, cids) in AccountMove::files(account).await? {
-			let name = space.as_ref().map(|space| space.to_string().into());
-			for cid in cids {
-				let path = Self::file_path(&cid)?;
-				let file = match last.get(&cid) {
-					Some(file) if self.0.exists(&path).await? => CopiedFile {
-						space: name.clone(),
-						..file.clone()
-					},
-					_ => {
-						let (bytes, media) = AccountMove::file_bytes(
-							account,
-							space.as_ref(),
-							did,
-							&cid,
-						)
-						.await?;
-						if Cid::raw(&bytes) != cid {
-							bevybail!(
-								"the host answered another file as {cid}"
-							);
-						}
-						let size = bytes.len() as u64;
-						self.0.insert(&path, bytes).await?;
-						CopiedFile {
-							cid,
-							media: media.to_string().into(),
-							size,
-							space: name.clone(),
-						}
-					}
-				};
-				files.push(file);
+		let listed = AccountMove::files(account).await?.into_iter().flat_map(
+			|(space, cids)| {
+				cids.into_iter().map(move |cid| (space.clone(), cid))
+			},
+		);
+		let mut seen = <HashSet<(Option<SmolStr>, Cid)>>::default();
+		let (mut files, mut missing) = (Vec::new(), Vec::new());
+		for (space, cid) in listed.chain(named).collect::<Vec<_>>() {
+			let name = space
+				.as_ref()
+				.map(|space| SmolStr::from(space.to_string()));
+			if !seen.insert((name.clone(), cid.clone())) {
+				continue;
 			}
+			let path = Self::file_path(&cid)?;
+			if let Some(file) = last.get(&cid)
+				&& self.0.exists(&path).await?
+			{
+				files.push(CopiedFile {
+					space: name,
+					..file.clone()
+				});
+				continue;
+			}
+			let (bytes, media) =
+				match AccountMove::file_bytes(account, space.as_ref(), did, &cid)
+					.await
+				{
+					Ok(file) => file,
+					Err(err) if Self::is_lost(&err) => {
+						missing.push(cid);
+						continue;
+					}
+					Err(err) => return Err(err),
+				};
+			if Cid::raw(&bytes) != cid {
+				bevybail!("the host answered another file as {cid}");
+			}
+			let size = bytes.len() as u64;
+			self.0.insert(&path, bytes).await?;
+			files.push(CopiedFile {
+				cid,
+				media: media.to_string().into(),
+				size,
+				space: name,
+			});
 		}
-		files.xok()
+		(files, missing).xok()
 	}
 
-	/// Write everything held into `account`, one arrived at another host and
-	/// not yet open there.
-	pub async fn write_to(&self, account: &XrpcPds) -> Result<CopiedAccount> {
+	/// Whether `err` is a host saying it has no such file, rather than that
+	/// it could not answer.
+	fn is_lost(err: &BevyError) -> bool {
+		err.downcast_ref::<XrpcError>().is_some_and(|err| {
+			[StatusCode::BAD_REQUEST, StatusCode::NOT_FOUND]
+				.contains(&err.status)
+		})
+	}
+
+	/// What it holds, every archive and file it names being here.
+	async fn whole(&self) -> Result<CopiedAccount> {
 		let held = self.held().await?.ok_or_else(|| {
 			bevyhow!("{} holds no copy of an account", self.0.describe())
 		})?;
-		let read = async |path: FwdPath| self.0.get(&path).await;
+		let paths = held
+			.archives()
+			.map(Self::archive_path)
+			.chain(held.files.iter().map(|file| Self::file_path(&file.cid)))
+			.collect::<Result<Vec<_>>>()?;
+		for path in paths {
+			if !self.0.exists(&path).await? {
+				bevybail!("{} has lost `{path}`", self.0.describe());
+			}
+		}
+		held.xok()
+	}
+
+	/// Make `account`, one arrived at another host and not yet open there,
+	/// everything held and nothing else, then compare the two.
+	pub async fn write_to(&self, account: &XrpcPds) -> Result<CopiedAccount> {
+		let held = self.whole().await?;
+		let repo = self.read_archive(&held.repo).await?;
+		let tree = RepoCar::read(&repo)?.commit.data;
 		AccountMove::write(
 			account,
 			"com.atproto.repo.importRepo",
-			read(Self::PUBLIC).await?,
+			repo,
 			MediaType::from_content_type(RepoCar::MEDIA_TYPE),
 		)
 		.await?;
+		let mut kept = Vec::new();
+		let mut digests = Vec::new();
 		for space in &held.spaces {
-			for (holds, name, method) in [
-				(space.own, Self::SPACE, "com.atproto.space.importSpaceMeta"),
-				(space.written, Self::REPO, "com.atproto.space.importRepo"),
-			] {
-				if holds {
-					let archive =
-						read(Self::space_path(&space.space, name)?).await?;
-					AccountMove::write(
-						account,
-						method,
-						archive,
-						MediaType::Star,
-					)
-					.await?;
-				}
+			let name = SpaceRef::parse(&space.space)?;
+			if let Some(meta) = &space.meta {
+				AccountMove::write(
+					account,
+					"com.atproto.space.importSpaceMeta",
+					self.read_archive(meta).await?,
+					MediaType::Star,
+				)
+				.await?;
 			}
+			if let Some(repo) = &space.repo {
+				let archive = self.read_archive(repo).await?;
+				let (commit, _) =
+					RepoArchive::read(&archive, &held.did, &name)?;
+				AccountMove::write(
+					account,
+					"com.atproto.space.importRepo",
+					archive,
+					MediaType::Star,
+				)
+				.await?;
+				digests.push((name.clone(), commit.data));
+			}
+			kept.push(name);
 		}
+		AccountMove::clear_stale(account, &kept).await?;
 		let mut written = <HashSet<Cid>>::default();
 		for file in &held.files {
 			if written.insert(file.cid.clone()) {
 				AccountMove::write(
 					account,
 					"com.atproto.repo.uploadBlob",
-					read(Self::file_path(&file.cid)?).await?,
+					self.read(Self::file_path(&file.cid)?, &file.cid).await?,
 					MediaType::from_content_type(&file.media),
 				)
 				.await?;
@@ -307,14 +414,48 @@ impl AccountCopy {
 		if !held.preferences.is_null() {
 			AccountMove::put_preferences(account, &held.preferences).await?;
 		}
+		let counts = AccountMove::counts(account).await?;
+		if counts.tree != tree
+			|| digests.iter().any(|space| !counts.spaces.contains(space))
+		{
+			bevybail!(
+				"{} did not take every record of the copy",
+				account.describe()
+			);
+		}
+		for file in &held.files {
+			let space =
+				file.space.as_deref().map(SpaceRef::parse).transpose()?;
+			if !AccountMove::holds(
+				account,
+				space.as_ref(),
+				&held.did,
+				&file.cid,
+			)
+			.await?
+			{
+				bevybail!(
+					"{} did not take the file {}",
+					account.describe(),
+					file.cid
+				);
+			}
+		}
 		held.xok()
 	}
 
 	/// Carry on at the host at `url` from this copy, `key` saying who they
 	/// are now the host they had does not: their did names the new host, and
 	/// the key stays first in its list, any other but the new host's gone from
-	/// it. Nothing the network sees changes
-	/// but at the end, and one interrupted is done again.
+	/// it.
+	///
+	/// The did names the new host only once everything is there. A host that
+	/// never had the account takes it on the word of a key the did names
+	/// until then, and one that did by the password they have there.
+	///
+	/// ## Errors
+	/// Errors, the did saying what it did, where the copy or the new host is
+	/// missing anything. Done again it carries on from there.
 	pub async fn restore(
 		&self,
 		resolver: &DidResolver,
@@ -322,72 +463,119 @@ impl AccountCopy {
 		url: &str,
 		arrival: &MoveArrival,
 	) -> Result<XrpcPds> {
-		let held = self.held().await?.ok_or_else(|| {
-			bevyhow!("{} holds no copy of an account", self.0.describe())
-		})?;
-		let did = held.did;
+		let did = self.whole().await?.did;
+		let url = url.trim_end_matches('/');
 		let directory = PlcDirectory::new(&resolver.plc_directory);
-		let sign =
-			async |change: &(dyn Sync + Fn(&mut PlcOperation) -> Result)| {
-				let last = directory.latest(&did).await?.ok_or_else(|| {
-					bevyhow!("the directory of dids knows nothing of {did}")
-				})?;
-				if !last
-					.rotation_keys
-					.iter()
-					.any(|held| *held == key.did_key().to_string())
-				{
-					bevybail!("{did} does not name this key as one of its own");
-				}
-				let mut next = last.clone();
-				change(&mut next)?;
-				let next = next.after(&last)?.sign(&key.signer()).await?;
-				directory.submit(&did, &next).await
-			};
+		let before = directory.latest(&did).await?.ok_or_else(|| {
+			bevyhow!("the directory of dids knows nothing of {did}")
+		})?;
+		let own = SmolStr::from(key.did_key().to_string());
+		if !before.rotation_keys.contains(&own) {
+			bevybail!("{did} does not name this key as one of its own");
+		}
+		let host = AccountMove::describe_host(&did, url).await?;
+		if AccountMove::is_known(&did, url).await? {
+			let arrived = AccountMove::returning(&did, url, arrival)
+				.await?
+				.ok_or_else(|| {
+					bevyhow!(
+						"{did} is at {url} already: sign in there, or give \
+						 the password it has there"
+					)
+				})?
+				.with_resolver(resolver.clone());
+			if !before.is_at(url) {
+				self.settle(&directory, key, &before, &arrived).await?;
+			}
+			AccountMove::activate(&arrived).await?;
+			return arrived.xok();
+		}
 		// the key names one more, which speaks for the account until it is in
 		let speaking = Es256Key::generate()?;
-		sign(&|operation| {
-			operation.verification_methods.insert(
-				PlcOperation::SIGNING.into(),
-				DidKey::of(&speaking).to_string().into(),
-			);
-			OK
-		})
-		.await?;
-		let host = AccountMove::describe_host(&did, url).await?;
-		let token = ServiceAuth::new(
-			did.clone(),
-			host.as_str(),
-			nsid!("com.atproto.server.createAccount"),
-			Timestamp::now(),
-		)
-		.sign(&speaking)?;
-		let arrived = AccountMove::arrive(
-			&did,
-			url,
-			token.trim_start_matches("Bearer "),
-			arrival,
-		)
-		.await?
-		.with_resolver(resolver.clone());
-		self.write_to(&arrived).await?;
-		let moving = AccountMove::over(arrived.clone(), arrived.clone());
-		let asked = moving.credentials().await?;
-		sign(&|operation| {
-			let read = |name: &str| asked[name].clone();
-			operation.also_known_as = read("alsoKnownAs").into_serde()?;
-			operation.verification_methods =
-				read("verificationMethods").into_serde()?;
-			operation.services = read("services").into_serde()?;
-			// any other is left off, a person's looking as the lost host's do
-			operation.rotation_keys =
-				core::iter::once(SmolStr::from(key.did_key().to_string()))
-					.chain(read("rotationKeys").into_serde::<Vec<SmolStr>>()?)
-					.collect();
-			OK
-		})
-		.await?;
-		moving.open().await?;
+		let mut spoken = before.clone();
+		spoken.verification_methods.insert(
+			PlcOperation::SIGNING.into(),
+			DidKey::of(&speaking).to_string().into(),
+		);
+		let spoken = spoken.after(&before)?.sign(&key.signer()).await?;
+		directory.submit(&did, &spoken).await?;
+		let arrive = async || {
+			let token = ServiceAuth::new(
+				did.clone(),
+				host.as_str(),
+				nsid!("com.atproto.server.createAccount"),
+				Timestamp::now(),
+			)
+			.sign(&speaking)?;
+			let arrived = AccountMove::arrive(
+				&did,
+				url,
+				token.trim_start_matches("Bearer "),
+				arrival,
+			)
+			.await?
+			.with_resolver(resolver.clone());
+			self.settle(&directory, key, &spoken, &arrived).await?;
+			arrived.xok()
+		};
+		let arrived = match arrive().await {
+			Ok(arrived) => arrived,
+			Err(err) => {
+				// what it said before, but for a key no one holds
+				let back = async {
+					before
+						.after(&spoken)?
+						.sign(&key.signer())
+						.await?
+						.xmap(async |back| directory.submit(&did, &back).await)
+						.await
+				};
+				return match back.await {
+					Ok(()) => Err(err),
+					Err(lost) => Err(bevyhow!(
+						"{err}\n\n{did} names a key nobody holds until this is \
+						 done again: {lost}"
+					)),
+				};
+			}
+		};
+		AccountMove::activate(&arrived).await?;
 		arrived.xok()
+	}
+
+	/// Write everything into `arrived`, then have the did, which says `last`,
+	/// name its host.
+	async fn settle(
+		&self,
+		directory: &PlcDirectory,
+		key: &OwnKey,
+		last: &PlcOperation,
+		arrived: &XrpcPds,
+	) -> Result {
+		let did = self.write_to(arrived).await?.did;
+		let asked = AccountMove::recommended(arrived).await?;
+		let read = |name: &str| asked[name].clone();
+		let next = PlcOperation {
+			also_known_as: read("alsoKnownAs").into_serde()?,
+			verification_methods: read("verificationMethods").into_serde()?,
+			services: read("services").into_serde()?,
+			// any other is left off, a person's looking as the lost host's do
+			rotation_keys: core::iter::once(SmolStr::from(
+				key.did_key().to_string(),
+			))
+			.chain(read("rotationKeys").into_serde::<Vec<SmolStr>>()?)
+			.collect(),
+			..last.clone()
+		}
+		.after(last)?
+		.sign(&key.signer())
+		.await?;
+		if let Err(err) = directory.submit(&did, &next).await
+			// one that failed only in answering was taken
+			&& directory.latest(&did).await?.as_ref() != Some(&next)
+		{
+			return Err(err);
+		}
+		OK
 	}
 }

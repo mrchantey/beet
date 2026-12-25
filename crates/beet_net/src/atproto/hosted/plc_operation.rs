@@ -44,6 +44,8 @@ pub struct PlcService {
 impl PlcOperation {
 	/// The type of an operation.
 	pub const TYPE: &'static str = "plc_operation";
+	/// The type of the operation that ends a did.
+	pub const TOMBSTONE: &'static str = "plc_tombstone";
 	/// The name of the key that signs a repo.
 	pub const SIGNING: &'static str = "atproto";
 	/// The name of the key a space's readers encapsulate to.
@@ -52,6 +54,13 @@ impl PlcOperation {
 	pub const PDS: &'static str = "atproto_pds";
 	/// The type of that service.
 	pub const PDS_TYPE: &'static str = "AtprotoPersonalDataServer";
+
+	/// Whether it names the PDS at `url`.
+	pub fn is_at(&self, url: &str) -> bool {
+		self.services.get(Self::PDS).is_some_and(|pds| {
+			pds.endpoint.trim_end_matches('/') == url.trim_end_matches('/')
+		})
+	}
 
 	/// This operation following `previous`, unsigned.
 	pub fn after(mut self, previous: &Self) -> Result<Self> {
@@ -87,15 +96,21 @@ impl PlcOperation {
 	/// Refuse an operation no one of `rotation_keys` signed, answering which
 	/// did.
 	pub fn verify(&self, rotation_keys: &[SmolStr]) -> Result<usize> {
-		let Some(sig) = &self.sig else {
+		Self::verify_value(&Value::from_serde(self)?, rotation_keys)
+	}
+
+	/// [`verify`](Self::verify) `operation` of any kind, ie one that ends a
+	/// did.
+	fn verify_value(
+		operation: &Value,
+		rotation_keys: &[SmolStr],
+	) -> Result<usize> {
+		let mut message = operation.as_map()?.clone();
+		let Some(sig) = message.remove("sig") else {
 			bevybail!("the operation is unsigned");
 		};
-		let signature = Es256Key::decode(sig)?;
-		let message = Self {
-			sig: None,
-			..self.clone()
-		}
-		.block()?;
+		let signature = Es256Key::decode(sig.as_str()?)?;
+		let message = Self::block_of(&Value::Map(message))?;
 		rotation_keys
 			.iter()
 			.position(|key| {
@@ -143,7 +158,12 @@ impl PlcOperation {
 	}
 
 	fn block(&self) -> Result<Vec<u8>> {
-		MediaType::DagCbor.serialize(&AtprotoValue::from_serde(self)?)
+		Self::block_of(&Value::from_serde(self)?)
+	}
+
+	/// The bytes a signature is over, and a cid the hash of.
+	pub(super) fn block_of(operation: &Value) -> Result<Vec<u8>> {
+		MediaType::DagCbor.serialize(&AtprotoValue::from_serde(operation)?)
 	}
 }
 
@@ -222,15 +242,34 @@ pub struct PlcEntry {
 }
 
 impl PlcEntry {
-	/// `operation` as taken at `created`.
-	pub fn new(operation: &PlcOperation, created: Timestamp) -> Result<Self> {
+	/// `operation`, of any kind, as taken at `created`.
+	pub fn new(operation: Value, created: Timestamp) -> Result<Self> {
 		Self {
-			cid: operation.cid()?,
+			cid: Cid::new(
+				Cid::DAG_CBOR,
+				&PlcOperation::block_of(&operation)?,
+			),
 			nullified: false,
 			created,
-			operation: Value::from_serde(operation)?,
+			operation,
 		}
 		.xok()
+	}
+
+	/// The operation as it was sent, whatever kind it is.
+	pub fn raw(&self) -> &Value { &self.operation }
+
+	/// Whether it ended the did.
+	pub fn is_tombstone(&self) -> bool {
+		self.operation["type"].as_str().ok() == Some(PlcOperation::TOMBSTONE)
+	}
+
+	/// Which of `rotation_keys` signed it, whatever kind it is.
+	///
+	/// ## Errors
+	/// Errors where none did.
+	pub fn signer(&self, rotation_keys: &[SmolStr]) -> Result<usize> {
+		PlcOperation::verify_value(&self.operation, rotation_keys)
 	}
 
 	/// The operation.
@@ -266,6 +305,10 @@ impl PlcDirectory {
 
 	/// The latest operation of `did`, `None` for one the directory never
 	/// saw.
+	///
+	/// ## Errors
+	/// Errors for a did that was ended, or last changed by an operation of an
+	/// older kind.
 	pub async fn latest(&self, did: &Did) -> Result<Option<PlcOperation>> {
 		let response = Request::get(format!("{}/{did}/log/last", self.url))
 			.send()
@@ -274,6 +317,12 @@ impl PlcDirectory {
 			return Ok(None);
 		}
 		let operation = response.into_result().await?.json::<Value>().await?;
+		if operation["type"].as_str().ok() == Some(PlcOperation::TOMBSTONE) {
+			bevybail!(
+				"{did} was ended, which for three days a key of its person's \
+				 own undoes with `account/undo`"
+			);
+		}
 		if operation["type"].as_str().ok() != Some(PlcOperation::TYPE) {
 			bevybail!(
 				"{did} was last changed by a `{}` operation, which this host \
@@ -297,6 +346,11 @@ impl PlcDirectory {
 
 	/// Submit `operation` as `did`'s next.
 	pub async fn submit(&self, did: &Did, operation: &PlcOperation) -> Result {
+		self.post(did, &Value::from_serde(operation)?).await
+	}
+
+	/// [`submit`](Self::submit) `operation`, of any kind.
+	pub(super) async fn post(&self, did: &Did, operation: &Value) -> Result {
 		Request::post(format!("{}/{did}", self.url))
 			.with_json_body(operation)?
 			.send()

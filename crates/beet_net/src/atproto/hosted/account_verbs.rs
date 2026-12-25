@@ -22,18 +22,28 @@ use beet_core::prelude::*;
 /// ```
 ///
 /// Each asks at the terminal for whatever is secret, a password, a code or a
-/// key, and takes none as a param, where a shell would keep it.
+/// key, and takes none as a param, where a shell would keep it. The copy alone
+/// may be taken with nobody there, by a `password` kept as a secret:
+///
+/// ```bsx
+/// <AccountVerbs copy=$entity:copy password="ACCOUNT_PASSWORD"/>
+/// ```
 #[template]
 pub fn AccountVerbs(
 	/// The store the copy is kept in, a folder or a bucket of their own.
 	#[prop(default)]
 	copy: Option<Entity>,
+	/// The secret holding their password, which the copy is taken by with
+	/// nobody asked.
+	#[prop(default)]
+	password: Option<SmolStr>,
 	/// The directory their did is in, the public one unless given.
 	#[prop(default)]
 	plc_directory: Option<Url>,
 ) -> impl Bundle {
 	let person = PersonAccount {
 		copy,
+		password,
 		plc_directory,
 	};
 	children![
@@ -54,6 +64,9 @@ pub struct PersonAccount {
 	#[entities]
 	#[reflect(default)]
 	pub copy: Option<Entity>,
+	/// The secret holding the password the copy is taken by.
+	#[reflect(default)]
+	pub password: Option<SmolStr>,
 	/// The directory their did is in, the public one where none is named.
 	#[reflect(default)]
 	pub plc_directory: Option<Url>,
@@ -73,6 +86,22 @@ impl PersonAccount {
 			.await?
 			.xmap(AccountCopy::new)
 			.xok()
+	}
+
+	/// The password the copy is taken by, `None` where the person is asked.
+	async fn password(verb: &AsyncEntity) -> Result<Option<SecretValue>> {
+		let Some(label) =
+			verb.get::<Self, _>(|this| this.password.clone()).await?
+		else {
+			return Ok(None);
+		};
+		verb.with_world(move |world, entity| {
+			StoredSecret::nearest(world, entity, &label)
+				.required(format!("`beet secrets/set {label}`"))
+		})
+		.await?
+		.get()
+		.await
 	}
 
 	/// The resolver of dids.
@@ -112,17 +141,33 @@ impl Person {
 		}
 	}
 
-	/// `account` signed in to at its host as its person, by the password they
-	/// type, which no app is given.
-	async fn sign_in(verb: &AsyncEntity, account: &str) -> Result<XrpcPds> {
+	/// `account` signed in to at its host as its person, by `password`, else
+	/// the one they type, which no app is given.
+	async fn sign_in(
+		verb: &AsyncEntity,
+		account: &str,
+		password: Option<SecretValue>,
+	) -> Result<XrpcPds> {
 		let resolver = PersonAccount::resolver(verb).await?;
 		let did = Self::did(account).await?;
 		let host = resolver.resolve(&did).await?.pds_endpoint()?;
-		let password = OperatorPrompt::ask(OperatorAsk::secret_line(
-			"the account's password",
-			format!("the password of {account} at {host}: "),
-		))
-		.await?;
+		let password = match password {
+			Some(password) => password.expose().to_string(),
+			None => {
+				OperatorPrompt::ask(
+					OperatorAsk::secret_line(
+						"the account's password",
+						format!("the password of {account} at {host}: "),
+					)
+					.with_instead(
+						"name the secret holding it, ie `<AccountVerbs \
+						 password=\"ACCOUNT_PASSWORD\"/>`, which \
+						 `account/copy` reads",
+					),
+				)
+				.await?
+			}
+		};
 		let session =
 			match PdsSession::sign_in(&host, did.as_str(), &password).await {
 				Err(err) if XrpcError::is(&err, PdsSession::ASKS_CODE) => {
@@ -142,6 +187,24 @@ impl Person {
 				session => session?,
 			};
 		session.with_resolver(resolver).xok()
+	}
+
+	/// The code the host `session` is of changes the account's did for,
+	/// `then` being what typing it does.
+	async fn code(session: &XrpcPds, then: &str) -> Result<String> {
+		let from = match AccountMove::ask_code(session).await {
+			Ok(()) => "the code your host sent you".to_string(),
+			// one that sends no mail says so, and there is a code all the same
+			Err(err) => match err.downcast_ref::<XrpcError>() {
+				Some(refused) => format!(
+					"your host sent no code, saying \"{}\", so ask whoever \
+					 runs it for one. The code",
+					refused.message
+				),
+				None => return Err(err),
+			},
+		};
+		Self::ask("the code your host sent", format!("{from}{then}: ")).await
 	}
 
 	/// The key of their own the person kept.
@@ -187,7 +250,7 @@ pub async fn AccountKeyVerb(
 	account: SmolStr,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let session = Person::sign_in(&cx.caller, &account).await?;
+	let session = Person::sign_in(&cx.caller, &account, None).await?;
 	let key = OwnKey::generate()?;
 	// kept before anything names it, so none is named that nobody holds
 	let typed = Person::ask(
@@ -203,12 +266,7 @@ pub async fn AccountKeyVerb(
 	if OwnKey::parse(&typed)? != key {
 		bevybail!("that is another key, so nothing was changed");
 	}
-	AccountMove::ask_code(&session).await?;
-	let code = Person::ask(
-		"the code your host sent",
-		"the code your host sent you, or its operator gives you: ".into(),
-	)
-	.await?;
+	let code = Person::code(&session, "").await?;
 	key.add_to(&session, &code).await?;
 	Response::ok_text(format!(
 		"{} is first in the list of {account}",
@@ -262,7 +320,8 @@ pub async fn AccountCopyVerb(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let copy = PersonAccount::copy(&cx.caller).await?;
-	let session = Person::sign_in(&cx.caller, &account).await?;
+	let password = PersonAccount::password(&cx.caller).await?;
+	let session = Person::sign_in(&cx.caller, &account, password).await?;
 	Response::ok_text(copy.take(&session).await?.describe()).xok()
 }
 
@@ -280,7 +339,7 @@ pub async fn AccountHeldVerb(cx: ActionContext<Request>) -> Result<Response> {
 }
 
 /// Move your account to another host with everything in it, your did and who
-/// follows you as they were.
+/// follows you as they were. One interrupted is finished by running it again.
 #[action(route = "move/:account")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -302,21 +361,25 @@ pub async fn AccountMoveVerb(
 	invite: Option<SmolStr>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let old = Person::sign_in(&cx.caller, &account).await?;
+	let old = Person::sign_in(&cx.caller, &account, None).await?;
+	if old.endpoint().await?.trim_end_matches('/') == pds.trim_end_matches('/') {
+		// it was stopped once the did was changed, so only this remains
+		AccountMove::activate(&old).await?;
+		return Response::ok_text(format!("{account} is at {pds}")).xok();
+	}
 	let arrival = Person::arrival(&pds, handle, email, invite).await?;
 	let moving = AccountMove::begin(&old, &pds, &arrival).await?;
 	let counts = moving.carry().await?;
-	moving.request_code().await?;
-	let code = Person::ask(
-		"the code your host sent",
+	OperatorPrompt::ask(OperatorAsk::notice(
+		"where the move is",
 		format!(
 			"all {} records are at {pds}, and nothing the network sees has \
-			 changed yet. The code your old host sent you, or its operator \
-			 gives you, moves you there: ",
+			 changed yet",
 			counts.records
 		),
-	)
+	))
 	.await?;
+	let code = Person::code(&old, ", which moves you there").await?;
 	moving.switch(&code).await?;
 	Response::ok_text(format!("{account} is at {pds}")).xok()
 }

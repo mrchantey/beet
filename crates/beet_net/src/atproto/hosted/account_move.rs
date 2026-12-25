@@ -152,9 +152,27 @@ impl AccountMove {
 		}
 	}
 
+	/// Whether the host at `url` has an account of `did`, open or closed.
+	pub(super) async fn is_known(did: &Did, url: &str) -> Result<bool> {
+		let status = XrpcPds::new(did.clone())
+			.with_endpoint(url)
+			.call("com.atproto.sync.getRepoStatus", false, |url| {
+				Request::get(url).with_param("did", did.as_str()).xok()
+			})
+			.await;
+		match status {
+			Ok(status) => {
+				let status = status.json::<Value>().await?;
+				(status["status"].as_str().ok() != Some("deleted")).xok()
+			}
+			Err(err) if err.is::<XrpcError>() => Ok(false),
+			Err(err) => Err(err),
+		}
+	}
+
 	/// The account `did` left closed at `url`, `None` where it is open there
 	/// or `arrival` holds no password to sign in with.
-	async fn returning(
+	pub(super) async fn returning(
 		did: &Did,
 		url: &str,
 		arrival: &MoveArrival,
@@ -213,7 +231,8 @@ impl AccountMove {
 				.await?;
 			}
 		}
-		self.clear_stale(&did).await?;
+		let kept = Self::spaces(&self.from).await?;
+		Self::clear_stale(&self.to, &kept).await?;
 		self.carry_files(&did).await?;
 		self.carry_preferences().await?;
 		self.check().await
@@ -255,11 +274,15 @@ impl AccountMove {
 		}
 	}
 
-	/// Remove from a host the account was at before whatever it removed
-	/// since: a space of its own, and its repo in another's.
-	async fn clear_stale(&self, did: &Did) -> Result {
-		let kept = Self::spaces(&self.from).await?;
-		for space in Self::spaces(&self.to).await? {
+	/// Remove from `host`, one the account was at before, whatever is not
+	/// among the spaces it has `kept` since: a space of its own, and its repo
+	/// in another's.
+	pub(super) async fn clear_stale(
+		host: &XrpcPds,
+		kept: &[SpaceRef],
+	) -> Result {
+		let did = PdsProvider::did(host);
+		for space in Self::spaces(host).await? {
 			if kept.contains(&space) {
 				continue;
 			}
@@ -267,8 +290,7 @@ impl AccountMove {
 				true => "com.atproto.space.deleteSpace",
 				false => "com.atproto.space.clearRecords",
 			};
-			self.to
-				.call(method, true, |url| {
+			host.call(method, true, |url| {
 					Request::post(url).with_json_body(&value!({
 						"space": (space.to_string()),
 						"repo": (did.as_str()),
@@ -293,7 +315,8 @@ impl AccountMove {
 			for cid in files {
 				if !seen.insert(cid.clone())
 					|| held.contains(&cid)
-						&& self.holds(space.as_ref(), did, &cid).await?
+						&& Self::holds(&self.to, space.as_ref(), did, &cid)
+							.await?
 				{
 					continue;
 				}
@@ -337,8 +360,11 @@ impl AccountMove {
 		}
 	}
 
-	/// What the account's apps keep with `host`, `None` for one with
-	/// nothing kept, or that keeps none.
+	/// What the account's apps keep with `host`, `None` where nothing is
+	/// kept or it is a host that keeps none.
+	///
+	/// ## Errors
+	/// Errors for any other refusal, which says nothing of what is kept.
 	pub(super) async fn preferences(host: &XrpcPds) -> Result<Option<Value>> {
 		let kept = match host
 			.call("app.bsky.actor.getPreferences", true, |url| {
@@ -347,7 +373,9 @@ impl AccountMove {
 			.await
 		{
 			Ok(response) => response.json::<Value>().await?,
-			Err(err) if err.is::<XrpcError>() => return Ok(None),
+			Err(err) if XrpcError::is(&err, "MethodNotImplemented") => {
+				return Ok(None);
+			}
 			Err(err) => return Err(err),
 		};
 		let empty = kept["preferences"].as_list().is_ok_and(Vec::is_empty);
@@ -391,7 +419,7 @@ impl AccountMove {
 		let did = PdsProvider::did(&self.from);
 		for (space, files) in &old.files {
 			for cid in files {
-				if !self.holds(space.as_ref(), did, cid).await? {
+				if !Self::holds(&self.to, space.as_ref(), did, cid).await? {
 					bevybail!(
 						"the file {cid} of {} is missing",
 						space.as_ref().map_or_else(
@@ -435,15 +463,24 @@ impl AccountMove {
 	/// ## Errors
 	/// Errors, the did unchanged and the old host open again, where the new
 	/// host is missing anything written since it was [carried](Self::carry).
+	/// Where neither can be told, the directory not answering, the old host
+	/// is left closed and the error says so.
 	pub async fn switch(&self, code: &str) -> Result {
 		if !self.has_switched().await? {
 			Self::close(&self.from).await?;
-			if let Err(err) = self.rename(code).await
+			if let Err(err) = self.rename(code).await {
+				let closed = |why: BevyError| {
+					bevyhow!(
+						"{err}\n\nthe account is closed at {} until this is \
+						 done again: {why}",
+						self.from.describe()
+					)
+				};
 				// one that failed only in answering has changed it
-				&& !self.has_switched().await?
-			{
-				Self::activate(&self.from).await?;
-				return Err(err);
+				if !self.has_switched().await.map_err(closed)? {
+					Self::activate(&self.from).await.map_err(closed)?;
+					return Err(err);
+				}
 			}
 		}
 		self.open().await?;
@@ -454,7 +491,14 @@ impl AccountMove {
 	/// Whether the account's did names the new host.
 	async fn has_switched(&self) -> Result<bool> {
 		let did = PdsProvider::did(&self.from);
-		let held = self.from.resolver().resolve(did).await?.pds_endpoint()?;
+		// one answer missed is no reason to leave an account closed
+		let held = Backoff::default()
+			.with_max_attempts(5)
+			.with_min(Duration::from_millis(100))
+			.with_max(Duration::from_secs(5))
+			.retry_async(|_| self.from.resolver().resolve(did))
+			.await?
+			.pds_endpoint()?;
 		(held == self.to.endpoint().await?.trim_end_matches('/')).xok()
 	}
 
@@ -534,7 +578,8 @@ impl AccountMove {
 		Self::recommended(&self.to).await
 	}
 
-	async fn recommended(host: &XrpcPds) -> Result<Value> {
+	/// What `host` asks the did of the account to say.
+	pub(super) async fn recommended(host: &XrpcPds) -> Result<Value> {
 		host.call(
 			"com.atproto.identity.getRecommendedDidCredentials",
 			true,
@@ -548,7 +593,8 @@ impl AccountMove {
 	/// Open the account at the new host, its did naming it.
 	pub async fn open(&self) -> Result { Self::activate(&self.to).await }
 
-	async fn activate(host: &XrpcPds) -> Result {
+	/// Open the account at `host`.
+	pub(super) async fn activate(host: &XrpcPds) -> Result {
 		host.call("com.atproto.server.activateAccount", true, |url| {
 			// it takes no input, and Bluesky's server refuses one given
 			Request::post(url).xok()
@@ -558,7 +604,7 @@ impl AccountMove {
 	}
 
 	/// What `host` holds of the account.
-	async fn counts(host: &XrpcPds) -> Result<MoveCounts> {
+	pub(super) async fn counts(host: &XrpcPds) -> Result<MoveCounts> {
 		let did = PdsProvider::did(host).clone();
 		let repo = Self::read(host, "com.atproto.sync.getRepo", &[(
 			"did",
@@ -653,14 +699,14 @@ impl AccountMove {
 		}
 	}
 
-	/// Whether the new host serves the file `cid` to its owner.
-	async fn holds(
-		&self,
+	/// Whether `host` serves the file `cid` to its owner.
+	pub(super) async fn holds(
+		host: &XrpcPds,
 		space: Option<&SpaceRef>,
 		did: &Did,
 		cid: &Cid,
 	) -> Result<bool> {
-		match Self::file(&self.to, space, did, cid).await {
+		match Self::file(host, space, did, cid).await {
 			Ok(response) => (Cid::raw(&response.bytes().await?) == *cid).xok(),
 			Err(err) if err.is::<XrpcError>() => Ok(false),
 			Err(err) => Err(err),

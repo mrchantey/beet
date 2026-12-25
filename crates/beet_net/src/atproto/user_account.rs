@@ -49,9 +49,9 @@ pub struct UserAccountChanged;
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component)]
 pub struct IdentityChange {
-	/// When it was changed last.
+	/// When it was changed first of any time since they last saw it.
 	pub changed: Timestamp,
-	/// Until when a stronger key undoes it.
+	/// Until when a stronger key undoes all of it.
 	pub undone_until: Timestamp,
 }
 

@@ -303,24 +303,27 @@ impl Person<'_> {
 /// Two hosts of one directory, each with an account of its own.
 async fn two_hosts() -> (TestPds, TestPds) {
 	let plc = TestPlc::spawn().await;
+	let passwords = || {
+		PasswordVerifier::new(PasswordKeys::generate().unwrap()).with_cost(
+			PasswordCost {
+				memory: 64,
+				passes: 1,
+			},
+		)
+	};
 	let first = TestPds::spawn_with(
 		Did::parse("did:plc:mockmockmockmockmockmock").unwrap(),
 		plc.clone(),
-		|options| {
-			options.keep_passwords(
-				PasswordVerifier::new(PasswordKeys::generate().unwrap())
-					.with_cost(PasswordCost {
-						memory: 64,
-						passes: 1,
-					}),
-			)
-		},
+		|options| options.keep_passwords(passwords()),
 	)
 	.await;
 	let second = TestPds::spawn_with(
 		Did::parse("did:plc:othrothrothrothrothrothr").unwrap(),
 		plc,
-		|options| options.handle_domains = vec!["other.example".into()],
+		|options| {
+			options.keep_passwords(passwords());
+			options.handle_domains = vec!["other.example".into()];
+		},
 	)
 	.await;
 	(first, second)
@@ -403,6 +406,10 @@ async fn moves_there_and_back() {
 		.unwrap()
 		.xpect_eq(first.url.clone());
 	let carried = moving.carry().await.unwrap();
+	// a directory that answers nothing leaves it closed, and said to be
+	first.plc.set_down(true);
+	moving.switch(&code).await.unwrap_err();
+	first.plc.set_down(false);
 	moving.switch(&code).await.unwrap();
 	// done again, as by one interrupted, it needs no code
 	moving.switch("spent").await.unwrap();
@@ -530,7 +537,8 @@ async fn rebuilt_from_a_persons_own() {
 		.put_record(&notes(), picture("img", &file))
 		.await
 		.unwrap();
-	let copy = AccountCopy::new(BlobStore::temp());
+	let store = BlobStore::temp();
+	let copy = AccountCopy::new(store.clone());
 	copy.held().await.unwrap().xpect_none();
 	copy.take(&session).await.unwrap();
 	// taken again it adds what is new
@@ -545,6 +553,13 @@ async fn rebuilt_from_a_persons_own() {
 		.xpect_contains("public records  1\n")
 		.xpect_contains("1 space, 2 records in them")
 		.xpect_contains("0 public, 1 private");
+	// what only the copy before it named is gone
+	let paths = store.list().await.unwrap();
+	paths
+		.iter()
+		.filter(|path| path.starts_with("archives/"))
+		.count()
+		.xpect_eq(3);
 	let commit = space.latest_commit().await.unwrap().unwrap();
 	drop((first, session, pds, space));
 
@@ -562,10 +577,53 @@ async fn rebuilt_from_a_persons_own() {
 	)
 	.await
 	.unwrap_err();
+	// nor is their did touched for a host that is not there, or that will not
+	// have them, or by a copy that lost something
+	let before = second.plc.latest(&did);
+	copy.restore(resolver, &own, "http://localhost:1", &arrival)
+		.await
+		.unwrap_err();
+	let path = FwdPath::new(format!("files/{}", file.cid)).unwrap();
+	let kept = store.get(&path).await.unwrap();
+	store.remove(&path).await.unwrap();
+	copy.restore(resolver, &own, &second.url, &arrival)
+		.await
+		.unwrap_err();
+	second.plc.latest(&did).xpect_eq(before.clone());
+	store.insert(&path, Bytes::from_static(b"other")).await.unwrap();
+	let password = "seven quiet lanterns";
+	let arrival = MoveArrival {
+		password: Some(password.into()),
+		..arrival
+	};
+	copy.restore(resolver, &own, &second.url, &arrival)
+		.await
+		.unwrap_err();
+	// stopped once the host had them, the did says again what it did
+	AccountMove::is_known(&did, &second.url)
+		.await
+		.unwrap()
+		.xpect_true();
+	let after = second.plc.latest(&did);
+	after.prev.xref().xpect_not_eq(before.prev.clone());
+	after.services.xpect_eq(before.services);
+	after
+		.verification_methods
+		.xpect_eq(before.verification_methods);
+	store.insert(&path, kept).await.unwrap();
 	let session = copy
 		.restore(resolver, &own, &second.url, &arrival)
 		.await
 		.unwrap();
+	let named = second.plc.latest(&did);
+	named.is_at(&second.url).xpect_true();
+	// done again it changes nothing
+	copy.restore(resolver, &own, &second.url, &arrival)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("already");
+	second.plc.latest(&did).xpect_eq(named);
 	second
 		.host
 		.own_keys(&did)
@@ -655,6 +713,11 @@ async fn undoes_what_a_host_did() {
 	let key_named = named.cid().unwrap();
 	own.undo(&directory, &did, Some(&key_named)).await.unwrap();
 	plc.latest(&did).rotation_keys.xpect_eq(named.rotation_keys);
+	// even the end of it
+	plc.end(&did, &host.options().signer).await;
+	directory.latest(&did).await.unwrap_err();
+	own.undo(&directory, &did, None).await.unwrap();
+	plc.latest(&did);
 	taken().await;
 	plc.age(&did, OwnKey::UNDO);
 	own.undo(&directory, &did, None)
