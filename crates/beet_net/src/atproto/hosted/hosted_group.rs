@@ -269,17 +269,20 @@ impl GroupBook {
 		}
 	}
 
-	/// Whether someone can still run the group: a member holding
-	/// [`PermissionSet::ManageAdmin`] who may give every role.
+	/// Whether someone can still run the group.
 	fn has_admin(&self) -> bool {
-		let whole = ScopeGrants::union(
-			&[PermissionSet::ManageAdmin.scope().into()],
-			&self.group,
-		);
-		self.members.keys().any(|member| {
-			let grants = self.grants(member);
-			grants.assigns(RoleRecord::ANY) && grants.scopes.covers(&whole)
-		})
+		self.members.keys().any(|member| self.is_admin(member))
+	}
+
+	/// Whether `member` runs the group: they hold
+	/// [`PermissionSet::ManageAdmin`] and may give every role.
+	pub fn is_admin(&self, member: &Did) -> bool {
+		let grants = self.grants(member);
+		grants.assigns(RoleRecord::ANY)
+			&& grants.scopes.covers(&ScopeGrants::union(
+				&[PermissionSet::ManageAdmin.scope().into()],
+				&self.group,
+			))
 	}
 
 	/// The spaces its index lists: each under its own policy that is not
@@ -523,7 +526,7 @@ impl HostedPds {
 
 	/// The most people who wait to join one group at once, so a stranger with
 	/// many accounts never fills its room.
-	const MAX_WAITING: usize = 1000;
+	pub(super) const MAX_WAITING: usize = 1000;
 
 	/// Let `person` into the group the account is, by an open policy or by
 	/// an invitation of the group's waiting in their inbox, `invite` where
@@ -681,6 +684,27 @@ impl HostedPds {
 			.filter(|_| more)
 			.map(|request| SmolStr::new(request.member.as_str()));
 		(requests, next).xok()
+	}
+
+	/// Keep `requests` as waiting to join the group the account is, which
+	/// arrives with them.
+	pub(super) async fn import_join_requests(
+		&self,
+		requests: Vec<JoinRequest>,
+	) -> Result {
+		let table = self.rows.table::<HostedJoinRequest>();
+		for request in requests.into_iter().take(Self::MAX_WAITING) {
+			table.put(HostedJoinRequest { request }).await?;
+		}
+		OK
+	}
+
+	/// Whether `person` runs the group the account is, by its own records.
+	pub(super) async fn is_run_by(&self, person: &Did) -> Result<bool> {
+		GroupBook::of_member(self, person)
+			.await?
+			.is_some_and(|book| book.is_admin(person))
+			.xok()
 	}
 
 	/// Drop what `person` asked of the group the account is, they or it

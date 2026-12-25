@@ -1135,9 +1135,18 @@ impl HostedPds {
 			.table::<HostedBlobUse>()
 			.scan_first(Self::beneath(&format!("{repo}/{cid}")), 1)
 			.await?;
-		if used.is_empty() {
-			return Ok(None);
+		match used.is_empty() {
+			true => Ok(None),
+			false => self.held_file(cid).await,
 		}
+	}
+
+	/// The file at `cid` and what it was uploaded as, whichever repo of the
+	/// account's references it.
+	pub(super) async fn held_file(
+		&self,
+		cid: &Cid,
+	) -> Result<Option<(HostedBlob, BlobSource)>> {
 		let Some(blob) =
 			self.rows.table::<HostedBlob>().get(cid.as_str()).await?
 		else {

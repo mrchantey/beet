@@ -146,6 +146,10 @@ pub struct HostedArrival {
 	/// The group it is to be, `None` for a person's.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub group: Option<NewGroup>,
+	/// Whether it takes the place of what is here of the account, an earlier
+	/// copy that never opened or one from before it left.
+	#[serde(default)]
+	pub replaces: bool,
 }
 
 impl TableStoreRow for HostedArrival {

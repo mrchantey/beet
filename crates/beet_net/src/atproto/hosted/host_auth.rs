@@ -545,6 +545,19 @@ impl PdsHost {
 		.into()
 	}
 
+	/// Whether `did` is an account of this host open to the network: one that
+	/// is closed may live elsewhere, its copy here no longer true of it.
+	pub(super) async fn is_open(&self, did: &Did) -> Result<bool> {
+		let Ok(account) = self.account(did).await else {
+			return Ok(false);
+		};
+		account
+			.account()
+			.await?
+			.is_some_and(|account| account.status.is_active())
+			.xok()
+	}
+
 	/// The account `did`, refused by its standing's own name unless it is
 	/// open to the network.
 	pub(super) async fn open_account(&self, did: &Did) -> Result<HostedPds> {

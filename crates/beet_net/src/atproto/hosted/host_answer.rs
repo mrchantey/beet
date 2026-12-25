@@ -184,6 +184,12 @@ impl PdsHost {
 		let nsid = Nsid::parse(name).map_err(|_| Self::no_method(name))?;
 		// said to be another's to answer, so never this host's
 		if let Some(service) = call.header(XrpcPds::PROXY_HEADER) {
+			// but for a group's own methods, which its session calls here
+			if self.is_own_group_call(service, &nsid)?
+				&& let Some(response) = self.group_call(&nsid, call).await?
+			{
+				return response.xok();
+			}
 			return self.forward(service, nsid, call).await;
 		}
 		let answered = match name.rsplit_once('.') {
@@ -208,6 +214,9 @@ impl PdsHost {
 						self.preferences_call(method, call).await?
 					}
 					"org.atgrp" => self.group_call(&nsid, call).await?,
+					"org.atgrp.internal" => {
+						self.group_move_call(&nsid, call).await?
+					}
 					_ => None,
 				}
 			}
@@ -227,7 +236,8 @@ impl PdsHost {
 	fn check_verb(namespace: &str, method: &str, call: &PdsCall) -> Result {
 		let reads = ["get", "list", "describe", "resolve", "check", "export"]
 			.iter()
-			.any(|verb| method.starts_with(verb));
+			.any(|verb| method.starts_with(verb))
+			|| method == "migrateExport";
 		let posts = call.parts.method() == &HttpMethod::Post;
 		match reads == posts {
 			true => Err(PdsRefusal::invalid(format!(
@@ -277,7 +287,7 @@ impl PdsHost {
 		let mut request = Request::new(*call.parts.method(), url)
 			.with_header_raw(
 				"authorization",
-				&self.service_auth(&caller.did, service, lxm, None).await?,
+				&self.service_auth(&caller.did, service, lxm).await?,
 			);
 		for name in [
 			"accept",

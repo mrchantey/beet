@@ -347,3 +347,44 @@ impl TableStoreRow for OwedRevocation {
 	fn table_name() -> SmolStr { "pds_owed_revocation".into() }
 	fn key(&self) -> TableKey { format!("{}/{}", self.id, self.repo).into() }
 }
+
+/// Leave for the host a group moves to, to pull it from here, the one row
+/// [`migratePrepare`](GroupMoveMethod::PREPARE) replaces.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedExport {
+	/// The MAC of the token it is pulled with.
+	pub mac: SmolStr,
+	/// When the token lapses.
+	pub expiry: Timestamp,
+	/// What the group held as it was given, so one written to since is not
+	/// left behind in part.
+	pub held: Cid,
+}
+
+impl HostedExport {
+	/// The key of the one row.
+	pub const KEY: &'static str = "self";
+}
+
+impl TableStoreRow for HostedExport {
+	fn table_name() -> SmolStr { "pds_export".into() }
+	fn key(&self) -> TableKey { Self::KEY.into() }
+}
+
+/// A group taken in whole from another host and not yet opened, the one row
+/// of its kind.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedReceipt {
+	/// When the last of it arrived.
+	pub received: Timestamp,
+}
+
+impl HostedReceipt {
+	/// The key of the one row.
+	pub const KEY: &'static str = "self";
+}
+
+impl TableStoreRow for HostedReceipt {
+	fn table_name() -> SmolStr { "pds_receipt".into() }
+	fn key(&self) -> TableKey { Self::KEY.into() }
+}

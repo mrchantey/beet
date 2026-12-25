@@ -49,6 +49,7 @@ mod host_account;
 mod host_answer;
 mod host_auth;
 mod host_group;
+mod host_move;
 mod host_oauth;
 mod host_repo;
 mod host_rows;

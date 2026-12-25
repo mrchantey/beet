@@ -16,20 +16,20 @@ use beet_core::prelude::*;
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct GroupHost {
-	/// Who may found a group here, whoever runs the host unless given.
+	/// Whether anyone with an account on the network may found a group here
+	/// or bring one.
 	#[reflect(default)]
-	pub founders: GroupFounders,
+	pub open: bool,
+	/// Who else may, beside whoever runs the host.
+	#[reflect(default)]
+	pub founders: Vec<Did>,
 }
 
-/// Who may found a group on a [`GroupHost`].
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
-#[reflect(Default)]
-pub enum GroupFounders {
-	/// Whoever runs the host, with its `group/create` command.
-	#[default]
-	Operator,
-	/// Anyone with an account on the network, by signing in.
-	Anyone,
+impl GroupHost {
+	/// Whether `person` may found a group here or bring one.
+	pub fn is_founder(&self, person: &Did) -> bool {
+		self.open || self.founders.contains(person)
+	}
 }
 
 /// A group to be made: its first admin and what it is called.
@@ -171,12 +171,7 @@ impl PdsHost {
 		{
 			return Ok(None);
 		}
-		let (host, service) = (self.did()?, self.group_service()?);
-		let (person, _) = self
-			.service_caller(call, method.clone(), |aud| {
-				aud == service || aud == host.as_str()
-			})
-			.await?;
+		let person = self.group_caller(call, method).await?;
 		let input = call.input()?;
 		let group = self.group(&input.need("group", Did::parse)?).await?;
 		if method == &GroupMethod::REQUEST_JOIN {
@@ -187,15 +182,44 @@ impl PdsHost {
 			let answer = group
 				.request_join(&person, invite.as_ref(), input.text("message"))
 				.await?;
-			return PdsAnswer::json(Value::from_serde(&answer)?)
-				.xsome()
-				.xok();
+			return PdsAnswer::json(Value::from_serde(&answer)?).xsome().xok();
 		}
 		match method == &GroupMethod::LEAVE_GROUP {
 			true => group.leave_group(&person).await?,
 			false => group.end_join_request(&person).await?,
 		}
 		PdsAnswer::done().xsome().xok()
+	}
+
+	/// The person whose PDS makes a `call` of `method` for them.
+	pub(super) async fn group_caller(
+		&self,
+		call: &PdsCall,
+		method: &Nsid,
+	) -> Result<Did> {
+		let (host, service) = (self.did()?, self.group_service()?);
+		let (person, _) = self
+			.service_caller(call, method.clone(), |aud| {
+				aud == service || aud == host.as_str()
+			})
+			.await?;
+		person.xok()
+	}
+
+	/// Whether a call of `method` at `service` is a group's own here, asked
+	/// of its host as of any other service.
+	pub(super) fn is_own_group_call(
+		&self,
+		service: &str,
+		method: &Nsid,
+	) -> Result<bool> {
+		([
+			GroupMethod::LIST_JOIN_REQUESTS,
+			GroupMethod::DENY_JOIN_REQUEST,
+		]
+		.contains(method)
+			&& self.group_service()?.as_str() == service)
+			.xok()
 	}
 
 	/// The group whose session makes a `call` of `method`.
@@ -216,10 +240,14 @@ impl PdsHost {
 		{
 			return account.xok();
 		}
-		Err(PdsRefusal::new(
+		Err(Self::no_group(did))
+	}
+
+	pub(super) fn no_group(did: &Did) -> BevyError {
+		PdsRefusal::new(
 			"GroupNotFound",
 			format!("{did} is no group of this host"),
 		)
-		.into())
+		.into()
 	}
 }

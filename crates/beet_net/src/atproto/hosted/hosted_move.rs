@@ -132,13 +132,7 @@ impl HostedPds {
 			.members(&space)
 			.await?
 			.into_iter()
-			.map(|member| {
-				(
-					format!("member/{}", member.did).into(),
-					AtprotoValue::from_serde(&member)?,
-				)
-					.xok()
-			})
+			.map(|member| member.to_state())
 			.collect::<Result<Vec<_>>>()?;
 		SpaceMetaArchive {
 			space,
@@ -177,15 +171,18 @@ impl HostedPds {
 					batch.remove::<HostedWriter>(key);
 				}
 				for (key, value) in &archive.policy_state {
-					if key.starts_with("member/") {
-						let member =
-							value.clone().into_serde::<SpaceMember>()?;
-						batch.weigh(None, Some(&member))?;
-						batch.put(HostedMember {
-							space: space.clone(),
-							member,
-						})?;
-					}
+					let Some(member) = SpaceMember::of_state(key, value)?
+					else {
+						bevybail!(
+							"the archive of `{space}` holds `{key}`, which is \
+							 no member"
+						);
+					};
+					batch.weigh(None, Some(&member))?;
+					batch.put(HostedMember {
+						space: space.clone(),
+						member,
+					})?;
 				}
 				let mut row =
 					HostedSpace::new(space.clone(), archive.policy.clone());

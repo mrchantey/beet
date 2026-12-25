@@ -98,7 +98,10 @@ impl TestPds {
 		);
 		options.handle_domains = vec![Self::DOMAIN.into()];
 		options.resolver = plc.resolver();
-		options.groups = Some(default());
+		options.groups = Some(GroupHost {
+			open: true,
+			..default()
+		});
 		change(&mut options);
 		let host = PdsHost::new(options).unwrap();
 		cell.set(host.clone()).unwrap();

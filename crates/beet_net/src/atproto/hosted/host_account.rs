@@ -191,20 +191,7 @@ impl PdsHost {
 			}
 			"getRecommendedDidCredentials" => {
 				let caller = self.caller(call).await?;
-				let handle = self.listing(&caller.did).await?.handle;
-				let keys = self.keys(&caller.did).await?;
-				PdsAnswer::json(value!({
-					"rotationKeys": [(self.options().signer.did_key().as_str())],
-					"alsoKnownAs": (Value::List(
-						handle
-							.into_iter()
-							.map(|handle| Value::from(format!("at://{handle}")))
-							.collect()
-					)),
-					"verificationMethods":
-						(Value::from_serde(&keys.verification_methods())?),
-					"services": (Value::from_serde(&self.services())?),
-				}))
+				PdsAnswer::json(self.recommended(&caller.did).await?)
 			}
 			"requestPlcOperationSignature" => {
 				self.caller(call).await?.person()?;
@@ -219,6 +206,25 @@ impl PdsHost {
 			_ => return Ok(None),
 		}
 		.xmap(Some)
+		.xok()
+	}
+
+	/// What the did document of `did` names for the account to live here.
+	pub(super) async fn recommended(&self, did: &Did) -> Result<Value> {
+		let handles = self
+			.listing(did)
+			.await?
+			.handle
+			.into_iter()
+			.map(|handle| Value::from(format!("at://{handle}")))
+			.collect();
+		let keys = self.keys(did).await?.verification_methods();
+		value!({
+			"rotationKeys": [(self.options().signer.did_key().as_str())],
+			"alsoKnownAs": (Value::List(handles)),
+			"verificationMethods": (Value::from_serde(&keys)?),
+			"services": (Value::from_serde(&self.services())?),
+		})
 		.xok()
 	}
 
@@ -510,11 +516,7 @@ impl PdsHost {
 			)
 			.into());
 		}
-		let header = self.service_auth(&caller.did, aud, lxm, exp).await?;
-		let token = header
-			.trim_start_matches(ServiceAuth::SCHEME)
-			.trim_start()
-			.to_string();
+		let token = self.service_token(&caller.did, aud, lxm, exp).await?;
 		PdsAnswer::json(value!({ "token": token })).xok()
 	}
 
@@ -765,7 +767,7 @@ impl PdsHost {
 	}
 
 	/// What a password or a code is held as.
-	fn password_mac(&self, text: &str) -> SmolStr {
+	pub(super) fn password_mac(&self, text: &str) -> SmolStr {
 		Es256Key::encode(
 			&self.options().secret.mac(
 				HostSecretUse::Password,

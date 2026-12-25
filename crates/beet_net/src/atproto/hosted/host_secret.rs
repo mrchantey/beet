@@ -28,6 +28,8 @@ pub enum HostSecretUse {
 	Password,
 	/// The nonces a DPoP proof must carry.
 	DpopNonce,
+	/// Hashing the token a group moving away is pulled with.
+	ExportToken,
 }
 
 impl HostSecretUse {
@@ -37,6 +39,7 @@ impl HostSecretUse {
 			Self::SessionToken => b"beet pds session token",
 			Self::Password => b"beet pds password",
 			Self::DpopNonce => b"beet pds dpop nonce",
+			Self::ExportToken => b"beet pds export token",
 		}
 	}
 }

@@ -240,8 +240,7 @@ impl PdsHost {
 	/// accounts whose policy does not let them. Anywhere else, the space's
 	/// own host leaves their repo out of it.
 	async fn check_writer(&self, space: &SpaceRef, writer: &Did) -> Result {
-		if &space.authority == writer
-			|| self.listing(&space.authority).await.is_err()
+		if &space.authority == writer || !self.is_open(&space.authority).await?
 		{
 			return OK;
 		}
