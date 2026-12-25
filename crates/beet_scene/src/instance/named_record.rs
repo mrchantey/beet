@@ -15,7 +15,7 @@ pub struct PackageCollections {
 	/// The collections the package declares.
 	pub collections: Collections,
 	/// The package declaring them, by account and name.
-	package: PackageAddress,
+	pub package: PackageAddress,
 }
 
 /// The records a package keeps for its users where it designates no table

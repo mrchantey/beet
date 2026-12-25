@@ -48,6 +48,9 @@ pub struct LayerSync {
 	upstream: TableStore,
 	/// Each table's counter fields, by path.
 	counters: BTreeMap<SmolStr, Vec<SmolStr>>,
+	/// Records of the tables synced that are no part of the layer, by table
+	/// and key.
+	left: BTreeSet<(SmolStr, TableKey)>,
 }
 
 /// What one [`LayerSync::sync`] did, each record by its table and key.
@@ -81,7 +84,18 @@ impl LayerSync {
 			local,
 			upstream,
 			counters: default(),
+			left: default(),
 		}
+	}
+
+	/// This sync leaving the record at `key` of `table` as each side has it.
+	pub fn without_record(
+		mut self,
+		table: impl Into<SmolStr>,
+		key: impl Into<TableKey>,
+	) -> Self {
+		self.left.insert((table.into(), key.into()));
+		self
 	}
 
 	/// This sync summing the counter `fields` of each record of `table`
@@ -118,6 +132,9 @@ impl LayerSync {
 				.cloned()
 				.collect::<BTreeSet<_>>();
 			for key in keys {
+				if self.left.contains(&(table.clone(), key.clone())) {
+					continue;
+				}
 				let (local, upstream, base) =
 					(local.get(&key), upstream.get(&key), base.get(&key));
 				let synced = match Self::cids(local) == Self::cids(upstream) {

@@ -97,6 +97,12 @@ pub struct Records {
 	/// The package's server, where a visitor sends the verbs its changes to
 	/// the package's records make, `None` where this process writes them.
 	package_client: Option<RecordsClient>,
+	/// The package's runtime as the account signed in reaches it, which keeps
+	/// the user's records of each collection `kept="runtime"`, or why it is
+	/// not reached.
+	runtime: Result<RecordsClient, SmolStr>,
+	/// What brings those together with this device's, told of each write.
+	nudge: Option<RuntimeNudge>,
 	/// Who changes the package's records, the package's own process unless
 	/// its server serves a caller ([`with_caller`](Self::with_caller)).
 	caller: Caller,
@@ -293,6 +299,12 @@ impl Records {
 	const NO_SYNC: &'static str = "the user's space syncs with nothing: nothing \
 	                               designates a `SyncTableStore`";
 
+	/// Why the user's records a runtime keeps go no further than this device,
+	/// where nobody is signed in or the runtime names no records service.
+	const NO_RUNTIME: &'static str = "the user's records are kept on this \
+	                                  device alone: no account is signed in \
+	                                  that the package's runtime knows";
+
 	/// The records `subject` reads and writes, `None` where nothing
 	/// designates a table store for any of its layers.
 	pub async fn of(subject: &AsyncEntity) -> Result<Option<Self>> {
@@ -318,9 +330,18 @@ impl Records {
 			sync: Err(Self::NO_SYNC.into()),
 			collections: default(),
 			package_client: None,
+			runtime: Err(Self::NO_RUNTIME.into()),
+			nudge: None,
 			caller: Caller::Package,
 			standing: default(),
 		}
+	}
+
+	/// These records with the user's of each collection `kept="runtime"`
+	/// kept with the runtime `client` reaches as their account.
+	pub fn with_runtime(mut self, client: RecordsClient) -> Self {
+		self.runtime = Ok(client);
+		self
 	}
 
 	/// These records with the user's space syncing with `store`.
@@ -1694,10 +1715,24 @@ impl Records {
 				.collect::<Vec<_>>();
 			table_writes.extend(self.seed_writes(store, &written).await?);
 		}
+		let mut is_edited = false;
 		if layer == Layer::User {
-			table_writes.extend(self.space_writes(store).await?);
+			let edits = RuntimeSync::edits(
+				store,
+				&self.runtime_collections(),
+				&table_writes,
+			)?;
+			// the user's space is created by a record it keeps
+			if edits.len() < table_writes.len() {
+				table_writes.extend(self.space_writes(store).await?);
+			}
+			is_edited = !edits.is_empty();
+			table_writes.extend(edits);
 		}
 		store.apply(table_writes).await?;
+		if is_edited {
+			self.nudge_runtime();
+		}
 		RecordsChannel::announce().await;
 		OK
 	}
@@ -2054,6 +2089,13 @@ impl Records {
 		let store = self.space_store()?;
 		let mut tables = self.space_tables();
 		tables.push(LayerSync::BASE.into());
+		tables.extend(
+			self.runtime_collections()
+				.0
+				.iter()
+				.map(|decl| decl.name.as_str().into()),
+		);
+		tables.extend(RuntimeSync::tables());
 		let mut writes = Vec::new();
 		for table in tables {
 			let mut scan = Scan::default();
@@ -2087,22 +2129,107 @@ impl Records {
 	/// it syncs with, and as the sync does.
 	pub async fn sync(&self) -> Result<LayerSyncReport> {
 		let upstream = self.sync.as_ref().map_err(|err| bevyhow!("{err}"))?;
+		let sync = self.runtime_collections().0.iter().try_fold(
+			LayerSync::new(self.space_store()?.clone(), upstream.clone()),
+			|sync, decl| {
+				sync.without_record(
+					SeededMark::COLLECTION.as_str(),
+					Self::mark_key(&decl.name)?,
+				)
+				.xok::<BevyError>()
+			},
+		)?;
 		self.collections
 			.iter()
 			.filter_map(|(collection, declared)| {
 				declared.decl.as_ref().map(|decl| (collection, decl))
 			})
-			.fold(
-				LayerSync::new(self.space_store()?.clone(), upstream.clone()),
-				|sync, (collection, decl)| {
-					sync.with_counters(
-						collection.as_str(),
-						decl.grants.counters().cloned(),
-					)
-				},
-			)
+			.fold(sync, |sync, (collection, decl)| {
+				sync.with_counters(
+					collection.as_str(),
+					decl.grants.counters().cloned(),
+				)
+			})
 			.sync(&self.space_tables())
 			.await
+	}
+
+	/// Bring the user's records here of each collection `kept="runtime"`
+	/// together with those the package's runtime keeps for their account
+	/// ([`RuntimeSync`]). Nothing where the package declares none.
+	///
+	/// ## Errors
+	/// Errors where no account is signed in or the runtime cannot be reached,
+	/// every change made here kept for the next, and as the sync does.
+	pub async fn sync_runtime(&self) -> Result<RuntimeSyncReport> {
+		let collections = self.runtime_collections();
+		if collections.0.is_empty() {
+			return default::<RuntimeSyncReport>().xok();
+		}
+		let client = self.runtime.as_ref().map_err(|err| bevyhow!("{err}"))?;
+		RuntimeSync::new(
+			self.space_store()?.clone(),
+			client.clone(),
+			&collections,
+		)
+		.sync()
+		.await
+	}
+
+	/// Call the package's action `method` as the account signed in, which runs
+	/// where the package's runtime keeps that account's records and over them
+	/// (`PartitionAction::Account`): what changed on this device is there
+	/// before it runs, and what it changed is here once it answers.
+	///
+	/// ## Errors
+	/// Errors as [`sync_runtime`](Self::sync_runtime) does, and where the
+	/// action refuses the call.
+	pub async fn call_runtime(
+		&self,
+		method: &Nsid,
+		body: &Value,
+	) -> Result<Response> {
+		let client = self.runtime.as_ref().map_err(|err| bevyhow!("{err}"))?;
+		self.sync_runtime().await?;
+		let answer = client.call(method, body).await?;
+		self.sync_runtime().await?;
+		self.nudge_runtime();
+		answer.xok()
+	}
+
+	/// Say to whatever brings this device's records together with the
+	/// runtime's that they changed.
+	fn nudge_runtime(&self) {
+		if let Some(nudge) = &self.nudge {
+			nudge.nudge();
+		}
+	}
+
+	/// Whether the package's runtime keeps any records for its users.
+	pub fn has_runtime_records(&self) -> bool {
+		!self.runtime_collections().0.is_empty()
+	}
+
+	/// Whether the user's records are kept with a runtime this device reaches
+	/// as their account, so are worth bringing together with it.
+	pub fn is_runtime_synced(&self) -> bool {
+		self.runtime.is_ok()
+			&& self.user_store().is_some()
+			&& self.has_runtime_records()
+	}
+
+	/// Whether the user's space syncs with anything.
+	pub fn is_space_synced(&self) -> bool { self.sync.is_ok() }
+
+	/// Each collection of the user's the package's runtime keeps.
+	fn runtime_collections(&self) -> Collections {
+		self.collections
+			.values()
+			.filter_map(|declared| declared.decl.as_ref())
+			.filter(|decl| decl.is_runtime_kept())
+			.cloned()
+			.collect::<Vec<_>>()
+			.xmap(Collections)
 	}
 
 	/// The user's space's tables, refused where nothing keeps them.
@@ -2129,6 +2256,10 @@ impl Records {
 				.filter(|(_, declared)| {
 					declared.owner == Owner::User
 						&& declared.requested.is_none()
+						&& !declared
+							.decl
+							.as_ref()
+							.is_some_and(CollectionDecl::is_runtime_kept)
 				})
 				.map(|(collection, _)| collection.clone()),
 		)
@@ -2494,6 +2625,7 @@ pub struct RecordsQuery<'w, 's> {
 	/// nothing designates another.
 	account_public: AncestorQuery<'w, 's, &'static AccountPublicTables>,
 	upstream: AncestorQuery<'w, 's, &'static UpstreamRecord>,
+	nudges: Query<'w, 's, &'static RuntimeNudge>,
 	sync: SyncTableStoreQuery<'w, 's>,
 	/// Whether a subject's runtime holds its package's runtime keys, else
 	/// is a visitor's.
@@ -2655,6 +2787,17 @@ impl RecordsQuery<'_, '_> {
 				None => Err(Records::NO_SYNC.into()),
 			},
 			collections: default(),
+			runtime: package_client
+				.as_ref()
+				.filter(|client| client.account().is_some())
+				.cloned()
+				.ok_or_else(|| Records::NO_RUNTIME.into()),
+			nudge: self
+				.user
+				.declaration(subject)
+				.ok()
+				.and_then(|tables| self.nudges.get(tables).ok())
+				.cloned(),
 			package_client,
 			caller: Caller::Package,
 			standing: default(),

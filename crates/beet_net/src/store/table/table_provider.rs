@@ -413,6 +413,23 @@ impl PartitionId {
 		Self(text.into()).xok()
 	}
 
+	/// The partition named for the account `did`, the one character of a did
+	/// no partition's name has spelled by one no did has.
+	///
+	/// ## Errors
+	/// Errors where the did is longer than a name may be.
+	pub fn of_account(did: &Did) -> Result<Self> {
+		Self::parse(&did.as_str().replace('%', "~"))
+	}
+
+	/// The account `segment` of this partition's name names
+	/// ([`of_account`](Self::of_account)).
+	pub(crate) fn account_segment(&self, segment: &str) -> Result<Did> {
+		Did::parse(&segment.replace('~', "%")).map_err(|err| {
+			bevyhow!("the partition `{self}` names no account: {err}")
+		})
+	}
+
 	/// This partition's child `id`.
 	pub fn join(&self, id: &PartitionId) -> Self {
 		Self(format!("{}/{}", self.0, id.0).into())

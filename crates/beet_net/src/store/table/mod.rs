@@ -42,7 +42,6 @@ mod durable_object_worker;
 mod faulty_table_store;
 mod table_index;
 // something a partition's writes pass through on their way down
-#[cfg(feature = "sqlite")]
 mod table_layer;
 mod table_provider;
 // every change shipped to a bucket, and a partition restored from one
@@ -90,7 +89,6 @@ pub use table_copy::*;
 #[cfg(feature = "sqlite")]
 pub use table_export::*;
 pub use table_index::*;
-#[cfg(feature = "sqlite")]
 pub(crate) use table_layer::*;
 pub use table_provider::*;
 #[cfg(feature = "sqlite")]

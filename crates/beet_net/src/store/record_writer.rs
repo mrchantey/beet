@@ -226,6 +226,7 @@ impl RecordWriter {
 			name: nsid!("org.beet.example.visits"),
 			owner: Owner::Package,
 			from: None,
+			kept: default(),
 			permissions: default(),
 			key: RecordKeyKind::Literal(Rkey::SELF),
 			grants,
@@ -441,7 +442,7 @@ impl RecordWriter {
 
 	/// The record `ops` make of `held`, each checked against the grants,
 	/// `None` once deleted.
-	fn make(
+	pub(super) fn make(
 		&self,
 		key: &Rkey,
 		ops: &[RecordOp],
@@ -515,7 +516,7 @@ impl RecordWriter {
 	}
 
 	/// Refuse a record the collection's fields refuse.
-	async fn validate(&self, record: &StoredRecord) -> Result {
+	pub(super) async fn validate(&self, record: &StoredRecord) -> Result {
 		let Some(fields) = &self.decl.fields else {
 			return OK;
 		};
@@ -645,6 +646,7 @@ mod test {
 			name: Nsid::parse(name).unwrap(),
 			owner: Owner::Package,
 			from: None,
+			kept: default(),
 			permissions: default(),
 			key: RecordKeyKind::Tid,
 			grants,

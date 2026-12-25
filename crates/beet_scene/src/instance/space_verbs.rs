@@ -14,7 +14,8 @@ pub(crate) struct SpaceVerbs;
 enum SpaceOp {
 	/// [`Records::reset`].
 	Reset,
-	/// [`Records::sync`].
+	/// [`Records::sync`], and [`Records::sync_runtime`] where the package's
+	/// runtime keeps any of the user's records.
 	Sync,
 }
 
@@ -56,8 +57,15 @@ impl SpaceVerbs {
 					match op {
 						SpaceOp::Reset => records.reset().await?,
 						SpaceOp::Sync => {
-							let report = records.sync().await?;
-							debug!("synced the user's space: {report:?}");
+							let has_runtime = records.has_runtime_records();
+							if records.is_space_synced() || !has_runtime {
+								let report = records.sync().await?;
+								debug!("synced the user's space: {report:?}");
+							}
+							if has_runtime {
+								let report = records.sync_runtime().await?;
+								debug!("synced with the runtime: {report:?}");
+							}
 						}
 					}
 					entity.world().with(Self::read_again).await;

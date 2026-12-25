@@ -166,6 +166,7 @@ impl Plugin for SceneStorePlugin {
 		app.register_type::<PackageSpaceStore>()
 			.add_observer(PackageSpaceStore::user_account_changed)
 			.add_observer(AccountTables::landed)
+			.add_observer(RuntimeFollower::landed)
 			.add_observer(MoveRequest::carry)
 			.add_observer(PackageMoves::space_landed)
 			.add_observer(PackageMoves::user_account_changed);

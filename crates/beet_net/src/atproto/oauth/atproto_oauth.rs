@@ -81,7 +81,8 @@ impl AtprotoOAuth {
 		space:org.atgrp.inbox?skey=self&manage=update \
 		rpc:org.beet.records.getRecord?aud=* \
 		rpc:org.beet.records.listRecords?aud=* \
-		rpc:org.beet.records.changeRecord?aud=*";
+		rpc:org.beet.records.changeRecord?aud=* \
+		rpc:org.beet.records.syncRecords?aud=*";
 	/// What a person's own part in groups takes beside
 	/// [`ATPROTO`](Self::ATPROTO), all a page's user is asked for to join,
 	/// leave and see who is in one ([`UserGroup`]): the part of
@@ -326,6 +327,7 @@ mod test {
 			RecordsClient::GET_RECORD,
 			RecordsClient::LIST_RECORDS,
 			RecordsClient::CHANGE_RECORD,
+			RecordsClient::SYNC_RECORDS,
 		] {
 			AtprotoOAuth::SCOPE
 				.split(' ')

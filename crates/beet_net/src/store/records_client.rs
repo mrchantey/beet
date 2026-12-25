@@ -14,7 +14,7 @@ use bevy::platform::sync::Mutex;
 /// makes ([`RecordOp`]) for the package's server to check against the
 /// collection's grants and apply.
 ///
-/// The protocol is three xrpc methods at the origin's `/xrpc`, so a
+/// The protocol is four xrpc methods at the origin's `/xrpc`, so a
 /// signed-in visitor's account calls them through its own PDS
 /// ([`through`](Self::through)), which proxies each to the package's
 /// records service, its did `did:web:<host>` and its `#fragment`
@@ -24,6 +24,7 @@ use bevy::platform::sync::Mutex;
 /// |---|---|
 /// | `GET` [`GET_RECORD`](Self::GET_RECORD)`?collection=..&rkey=..` | a [`RecordReply`], its record absent where none is held |
 /// | `GET` [`LIST_RECORDS`](Self::LIST_RECORDS)`?collection=..&cursor=..` | a page, `{ records, cursor }`, of the records after the cursor |
+/// | `POST` [`SYNC_RECORDS`](Self::SYNC_RECORDS), a [`RuntimeSyncRequest`] | a [`RuntimeSyncReply`], the caller's own records where the runtime keeps them |
 /// | `POST` [`CHANGE_RECORD`](Self::CHANGE_RECORD)`?collection=..&rkey=..`, a [`RecordChange`] | a [`RecordReply`] of the record made, absent once deleted, or the island it names |
 ///
 /// A refused read or change answers `403`, an xrpc error `GrantRefused`
@@ -253,6 +254,10 @@ impl RecordsClient {
 	/// The method changing one record by the verbs a [`RecordChange`]
 	/// sends.
 	pub const CHANGE_RECORD: Nsid = nsid!("org.beet.records.changeRecord");
+	/// The method bringing a device's copy of its account's records and the
+	/// runtime's together ([`RuntimeRecords::sync`]), for collections
+	/// `kept="runtime"`.
+	pub const SYNC_RECORDS: Nsid = nsid!("org.beet.records.syncRecords");
 	/// The method writing a file of the package as its author's commit
 	/// ([`FileCommit`]), answered by its source launch alone.
 	pub const COMMIT_FILE: Nsid = nsid!("org.beet.records.commitFile");
@@ -459,6 +464,9 @@ impl RecordsClient {
 		reply.record.xok()
 	}
 
+	/// The account this client's calls go through, `None` for anyone's.
+	pub fn account(&self) -> Option<&Did> { self.account.as_ref() }
+
 	/// Who the package's server knows this client's calls of `collection`
 	/// by: the account it answered, else the one the calls go through.
 	pub fn caller(&self, collection: &Nsid) -> Caller {
@@ -596,6 +604,43 @@ impl RecordsClient {
 			.await?;
 		self.learn(collection, reply.member, [(key, reply.record.as_ref())]);
 		reply.record.xok()
+	}
+
+	/// Tell the account's runtime what this device changed, answering what
+	/// changed there since it last asked ([`RuntimeRecords::sync`]).
+	///
+	/// ## Errors
+	/// Errors where the client is no account's, and where the runtime cannot
+	/// be reached or refuses the call.
+	pub async fn sync_records(
+		&self,
+		request: &RuntimeSyncRequest,
+	) -> Result<RuntimeSyncReply> {
+		self.exchange(
+			Request::post(self.url(&Self::SYNC_RECORDS))
+				.with_body(MediaType::Json.serialize(request)?)
+				.with_content_type(MediaType::Json)
+				.with_accept(MediaType::Json),
+		)
+		.await?
+		.json::<RuntimeSyncReply>()
+		.await
+	}
+
+	/// Call `method`, one of the package's own xrpc methods beside the
+	/// records', ie an account's action (`PartitionAction::Account`), with
+	/// `body` as json.
+	///
+	/// ## Errors
+	/// Errors where the package cannot be reached or refuses the call.
+	pub async fn call(&self, method: &Nsid, body: &Value) -> Result<Response> {
+		self.exchange(
+			Request::post(self.url(method))
+				.with_body(MediaType::Json.serialize(body)?)
+				.with_content_type(MediaType::Json)
+				.with_accept(MediaType::Json),
+		)
+		.await
 	}
 
 	/// Write `commit`'s document as a file of the package, its author's

@@ -63,7 +63,10 @@ impl AccountTables {
 					.get::<UserAccount>()
 					.and_then(|account| account.did.clone())
 			})
-			.map(|did| visitor.partition(Self::partition_id(&did)));
+			.map(|did| {
+				PartitionId::of_account(&did)
+					.and_then(|id| visitor.partition(id))
+			});
 		match account {
 			Some(Ok(account)) => {
 				entity.insert((
@@ -91,10 +94,6 @@ impl AccountTables {
 			}
 		}
 	}
-
-	/// The partition `did`'s records are kept in, the one character of a did
-	/// no partition's name has spelled by one no did has.
-	fn partition_id(did: &Did) -> String { did.as_str().replace('%', "~") }
 
 	/// Move the rows of `visitor` to `account`, answering whether any was,
 	/// one the account holds another version of left where it is.

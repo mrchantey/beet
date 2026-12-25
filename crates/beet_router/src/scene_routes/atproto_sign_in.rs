@@ -234,7 +234,9 @@ impl AtprotoSignInRoutes {
 ///   [`PackageSpaceStore`] keeps their records there;
 /// - each method of the package's records service ([`RecordsClient`]), where
 ///   the package serves collections of its own at its homepage, so a change
-///   there is made as the user.
+///   there is made as the user, the one its runtime keeps their own records
+///   by, where it keeps any, and each action run as the user
+///   ([`PartitionAction::Account`]).
 #[derive(SystemParam)]
 pub struct SignInScope<'w, 's> {
 	linked: LinkedPackageQuery<'w, 's>,
@@ -243,6 +245,7 @@ pub struct SignInScope<'w, 's> {
 	records: Query<'w, 's, (), With<RecordsRoute>>,
 	moves: Query<'w, 's, &'static PackageMoves>,
 	groups: Query<'w, 's, (), With<SignInGroups>>,
+	actions: Query<'w, 's, (&'static PathPattern, &'static PartitionAction)>,
 	config: Option<Res<'w, RuntimeConfig>>,
 }
 
@@ -289,28 +292,41 @@ impl SignInScope<'_, '_> {
 					.push(AtprotoOAuth::package_scope(&upstream.space_key()?));
 			}
 		}
-		let serves_records = !self.records.is_empty()
-			&& collections
+		let mut methods = Vec::new();
+		if !self.records.is_empty() {
+			if collections
 				.0
 				.iter()
-				.any(|decl| decl.owner == Owner::Package);
+				.any(|decl| decl.owner == Owner::Package)
+			{
+				methods.extend([
+					RecordsClient::GET_RECORD,
+					RecordsClient::LIST_RECORDS,
+					RecordsClient::CHANGE_RECORD,
+				]);
+			}
+			if !collections.runtime_kept().0.is_empty() {
+				methods.push(RecordsClient::SYNC_RECORDS);
+			}
+		}
+		methods.extend(
+			self.actions
+				.iter()
+				.filter(|(_, action)| **action == PartitionAction::Account)
+				.filter_map(|(path, _)| {
+					PartitionActionMiddleware::method_of(path)
+				}),
+		);
 		let host = self
 			.config
 			.as_ref()
 			.and_then(|config| config.homepage.as_ref())
 			.and_then(|homepage| homepage.authority());
-		if let Some(host) = host.filter(|_| serves_records) {
+		if let Some(host) = host {
 			let service = RecordsClient::service(host);
-			scopes.extend(
-				[
-					RecordsClient::GET_RECORD,
-					RecordsClient::LIST_RECORDS,
-					RecordsClient::CHANGE_RECORD,
-				]
-				.map(|method| {
-					AtprotoOAuth::rpc_scope(&method, &service).to_string()
-				}),
-			);
+			scopes.extend(methods.iter().map(|method| {
+				AtprotoOAuth::rpc_scope(method, &service).to_string()
+			}));
 		}
 		scopes.join(" ").xok()
 	}
