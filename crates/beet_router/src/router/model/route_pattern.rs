@@ -84,6 +84,7 @@ impl RouteMountQuery<'_, '_> {
 #[derive(Debug, Clone, PartialEq)]
 enum RouteMount {
 	/// A `<Route>`, written at this place in its document.
+	#[cfg(feature = "scene")]
 	Scene(SmolStr),
 	/// The component of this name, which mounts itself.
 	Component(SmolStr),
@@ -178,6 +179,7 @@ impl core::fmt::Display for SegmentAuthor {
 				path,
 				mount,
 			} => match mount {
+				#[cfg(feature = "scene")]
 				RouteMount::Scene(position) => {
 					write!(f, "`<Route path=\"{path}\">` ({position})")
 				}
