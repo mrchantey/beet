@@ -1943,11 +1943,11 @@ impl Records {
 			if matches!(write, TableWrite::Put { .. })
 				&& let Some(begun) =
 					begun.get(BegunRecord::key_of(table, key)).await?
-				&& !begun.is_remade
+				&& !begun.is_user_made
 				&& store.get(table, key.clone()).await?.is_none()
 			{
 				remade.push(BegunRecord {
-					is_remade: true,
+					is_user_made: true,
 					..begun
 				});
 			}
@@ -4173,6 +4173,39 @@ mod test {
 		for _ in 0..2 {
 			laptop.sync().await.unwrap();
 			laptop.stored(&plant).await.unwrap().xpect_some();
+		}
+	}
+
+	/// A seed record removed elsewhere stays removed where a device is first
+	/// given the seed as it syncs, however far it is.
+	#[beet_core::test]
+	async fn a_seed_copied_as_a_sync_runs_stays_removed() {
+		let plant = todo("3lf2a7kq3xc2a");
+		let water = todo("3lf2a7kq3xc2b");
+		for steps in 0..24 {
+			let upstream = tables();
+			let laptop = seeded(&tables(), "plant").with_sync(upstream.clone());
+			laptop.remove(&plant).await.unwrap();
+			laptop.sync().await.unwrap();
+			// each step of a sync giving way to the write
+			let yielding =
+				TableStore::new(FaultyTableStore::over(upstream).yielding());
+			let phone = seeded(&tables(), "plant").with_sync(yielding);
+			let (synced, written) =
+				futures_lite::future::zip(phone.sync(), async {
+					for _ in 0..steps {
+						futures_lite::future::yield_now().await;
+					}
+					phone.put(&water, value!({ "title": "water" })).await
+				})
+				.await;
+			synced.unwrap();
+			written.unwrap();
+			for device in [&phone, &laptop] {
+				device.sync().await.unwrap();
+				device.stored(&plant).await.unwrap().xpect_none();
+				device.stored(&water).await.unwrap().xpect_some();
+			}
 		}
 	}
 

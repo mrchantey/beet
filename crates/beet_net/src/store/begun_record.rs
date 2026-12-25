@@ -17,9 +17,9 @@ pub(crate) struct BegunRecord {
 	pub record: TableKey,
 	/// The version.
 	pub row: Row,
-	/// Whether the user removed it and then put it back, so it is theirs
-	/// though it equals what they were given.
-	pub is_remade: bool,
+	/// Whether the record is its user's though it equals this: one they
+	/// removed and put back, or that their space held.
+	pub is_user_made: bool,
 }
 
 impl TableStoreRow for BegunRecord {
@@ -34,7 +34,7 @@ impl BegunRecord {
 			table: table.into(),
 			record: key,
 			row,
-			is_remade: false,
+			is_user_made: false,
 		}
 	}
 

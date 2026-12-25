@@ -174,31 +174,18 @@ impl LayeredRecord {
 	/// Name the inline record on `entity` by its place, and read what is
 	/// stored over its default where its user's records are stored.
 	pub(super) fn place(world: &mut World, entity: Entity) {
-		let Some(id) = Self::inline_id(world, entity) else {
-			return;
-		};
-		let RecordId::Inline { scene, .. } = &id else {
-			return;
-		};
-		let scene = scene.clone();
-		// naming it is no edit, so nothing bound to it syncs again
-		match world.get_mut::<Record>(entity) {
-			Some(mut record) => {
-				record.bypass_change_detection().id = Some(id.clone())
+		let Some((id, records)) = Self::placement(world, entity) else {
+			// a read this ends the wait for has nowhere to land either
+			if let Ok(mut entity) = world.get_entity_mut(entity) {
+				Loading::release::<LayeredRecord>(&mut entity);
 			}
-			None => return,
-		}
-		let Some(records) =
-			world.with_state::<RecordsQuery, _>(|query| query.of(entity))
-		else {
 			return;
 		};
-		if records.in_memory(&id) {
-			return;
+		if let RecordId::Inline { scene, .. } = &id {
+			world
+				.resource_mut::<RecordOrphans>()
+				.recheck(scene.clone(), &records);
 		}
-		world
-			.resource_mut::<RecordOrphans>()
-			.recheck(scene, &records);
 		// its surface's first paint waits for the read, past a seed file's
 		// own clear, so a server never paints the default under an edit
 		let mut entity_mut = world.entity_mut(entity);
@@ -237,6 +224,24 @@ impl LayeredRecord {
 					.await
 			},
 		);
+	}
+
+	/// The id the inline record on `entity` is named by, now that it is, and
+	/// the records storing it, `None` where it has no place or nothing stores
+	/// it.
+	fn placement(
+		world: &mut World,
+		entity: Entity,
+	) -> Option<(RecordId, Records)> {
+		let id = Self::inline_id(world, entity)?;
+		// naming it is no edit, so nothing bound to it syncs again
+		world
+			.get_mut::<Record>(entity)?
+			.bypass_change_detection()
+			.id = Some(id.clone());
+		let records =
+			world.with_state::<RecordsQuery, _>(|query| query.of(entity))?;
+		(!records.in_memory(&id)).then_some((id, records))
 	}
 
 	/// Read the record on `entity` again from its layers, inline or named, so
@@ -1345,6 +1350,31 @@ pub(super) mod test {
 		stored_value(&device, ROOT)
 			.await
 			.xpect_eq(Some(value!({ "count": 9, "other": 4 })));
+	}
+
+	/// A record whose store goes as it is read again is waited for no longer.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_store_gone_mid_read_is_not_waited_for() {
+		let slow = FaultyTableStore::new(Device::default().0);
+		let mut world = try_boot(
+			&[("main.bsx", COUNTER)],
+			(UserTableStore, TableStore::new(slow.clone())),
+		)
+		.await
+		.unwrap();
+		let root = layered(&mut world, ROOT);
+		let held = slow.hold();
+		LayeredRecord::read_again(&mut world, root);
+		world.get::<Loading>(root).xpect_some();
+		let user = world
+			.query_filtered::<Entity, With<UserTableStore>>()
+			.single(&world)
+			.unwrap();
+		world.entity_mut(user).remove::<UserTableStore>();
+		LayeredRecord::read_again(&mut world, root);
+		drop(held);
+		settle(&mut world).await;
+		world.get::<Loading>(root).xpect_none();
 	}
 
 	/// An edit outlives the page it was made on, as a click then a

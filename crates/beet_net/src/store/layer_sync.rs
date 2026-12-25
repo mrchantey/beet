@@ -233,6 +233,12 @@ impl LayerSync {
 		for table in ordered {
 			let is_seeded =
 				seeded.contains_key(&TableKey::from(table.as_str()));
+			// before the records, since a seed copied meanwhile is no record
+			// neither side holds
+			let begun = match is_seeded {
+				true => self.kept(&BegunRecord::table_name(), table).await?,
+				false => default(),
+			};
 			let mut local = match *table == seeds {
 				true => core::mem::take(&mut given),
 				false => Self::rows(&self.local, table, default()).await?,
@@ -254,8 +260,10 @@ impl LayerSync {
 				.chain(base.keys())
 				.cloned()
 				.collect::<BTreeSet<_>>();
-			if is_seeded {
-				self.forget_absent(table, &keys).await?;
+			// upstream was given the whole seed, so one of it that comes there
+			// later was put back by another device
+			for key in begun.keys().filter(|key| !keys.contains(key)) {
+				self.forget_begun(table, key).await?;
 			}
 			for key in keys {
 				let is_waiting = *table == seeds
@@ -446,8 +454,8 @@ impl LayerSync {
 			None => self.begun(table, key).await?,
 		};
 		// one put back since is this device's own, given or not
-		let is_seeded =
-			is_seeded && !begun.as_ref().is_some_and(|begun| begun.is_remade);
+		let is_seeded = is_seeded
+			&& !begun.as_ref().is_some_and(|begun| begun.is_user_made);
 		let begun = begun.map(|begun| begun.stored()).transpose()?;
 		let from = base.or(begun.as_ref());
 		// upstream never having had one is no removal of it there
@@ -662,23 +670,6 @@ impl LayerSync {
 			.table::<BegunRecord>()
 			.get(BegunRecord::key_of(table, key))
 			.await
-	}
-
-	/// Forget what each record of `table` neither side holds, none of `held`,
-	/// was begun from: upstream was given the whole seed, so one of it that
-	/// comes there later was put back by another device.
-	async fn forget_absent(
-		&self,
-		table: &str,
-		held: &BTreeSet<TableKey>,
-	) -> Result {
-		let begun = BegunRecord::table_name();
-		for key in self.kept(&begun, table).await?.into_keys() {
-			if !held.contains(&key) {
-				self.forget_begun(table, &key).await?;
-			}
-		}
-		OK
 	}
 
 	/// Forget what the record at `key` of `table` was begun from, now that

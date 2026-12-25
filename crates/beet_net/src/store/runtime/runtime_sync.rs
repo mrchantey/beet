@@ -517,11 +517,14 @@ impl RuntimeSync {
 					self.local.get(LayerSync::BASE, place.clone()).await?
 				{
 					writes.push(self.local.table().put_write(
-						BegunRecord::new(
-							table.clone(),
-							row.key().clone(),
-							space.into_row(),
-						),
+						BegunRecord {
+							is_user_made: true,
+							..BegunRecord::new(
+								table.clone(),
+								row.key().clone(),
+								space.into_row(),
+							)
+						},
 						Precondition::Any,
 					)?);
 				}
@@ -616,8 +619,7 @@ impl RuntimeSync {
 
 	/// Whether the record `edit` marks, held as its collection's seed gave it
 	/// to every device alike, is one another device removed: the runtime was
-	/// given the whole seed and has it no longer. One from before the runtime
-	/// kept its collection was never the seed's to it.
+	/// given the whole seed and has it no longer.
 	async fn is_removed_there(
 		&self,
 		edit: &RuntimeEdit,
@@ -626,7 +628,7 @@ impl RuntimeSync {
 		let begun = rows
 			.begun
 			.as_ref()
-			.filter(|begun| !begun.is_remade && !edit.is_from_before())
+			.filter(|begun| !begun.is_user_made)
 			.map(BegunRecord::stored)
 			.transpose()?;
 		if rows.base.is_some()
@@ -1542,28 +1544,34 @@ mod test {
 	/// the runtime is no seed's, so another device's seed removes it nowhere.
 	#[beet_core::test]
 	async fn a_record_from_a_space_outlives_a_seed() {
-		let runtime = Runtime::new();
-		let mut decl = notes();
-		decl.kept = RecordsKept::Space;
-		let Device(moved) = runtime.seeded();
-		let store = moved.stores()[0].1.clone();
-		let space = Records::user(store.clone())
-			.with_collections(&Collections(vec![decl]))
-			.with_sync(tables());
-		space.put(&id(KEY), note("water", false, 0)).await.unwrap();
-		space.sync().await.unwrap();
-		let laptop = runtime.seeded();
-		laptop.change(RecordOp::Delete).await;
-		laptop.sync().await;
-		let phone = Device(
-			Records::user(store)
-				.with_collections(&collections())
-				.with_runtime(runtime.client()),
-		);
-		phone.sync().await;
-		phone.held().await.xpect_eq(Some(note("water", false, 0)));
-		laptop.sync().await;
-		laptop.held().await.xpect_eq(Some(note("water", false, 0)));
+		for is_touched in [false, true] {
+			let runtime = Runtime::new();
+			let mut decl = notes();
+			decl.kept = RecordsKept::Space;
+			let Device(moved) = runtime.seeded();
+			let store = moved.stores()[0].1.clone();
+			let space = Records::user(store.clone())
+				.with_collections(&Collections(vec![decl]))
+				.with_sync(tables());
+			space.put(&id(KEY), note("water", false, 0)).await.unwrap();
+			space.sync().await.unwrap();
+			let laptop = runtime.seeded();
+			laptop.change(RecordOp::Delete).await;
+			laptop.sync().await;
+			let phone = Device(
+				Records::user(store)
+					.with_collections(&collections())
+					.with_runtime(runtime.client()),
+			);
+			if is_touched {
+				phone.set(value!({ "done": true })).await;
+				phone.set(value!({ "done": false })).await;
+			}
+			phone.sync().await;
+			phone.held().await.xpect_eq(Some(note("water", false, 0)));
+			laptop.sync().await;
+			laptop.held().await.xpect_eq(Some(note("water", false, 0)));
+		}
 	}
 
 	/// A change of a collection the package keeps with its runtime no longer
