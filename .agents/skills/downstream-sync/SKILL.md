@@ -7,7 +7,7 @@ description: Refresh every downstream, each repository beside this checkout that
 
 A downstream is its own git repository building on beet through a path dependency, `../beet`. It inherits beet's conventions rather than fracturing into its own: beet's instructions and skills are read in place, so a change to them reaches every downstream with no sync, and its licenses and shared config files are copied, which this skill refreshes. `downstream-create` scaffolds a new one.
 
-A downstream is known by its manifest, never by a list or its name: `sync.sh` finds each repository beside this checkout whose root `Cargo.toml` names `../beet`, so a new one needs no registering.
+A downstream is known by its manifests, never by a list or its name: `downstreams.sh` prints each repository beside this checkout with a path dependency into it, the facade or any crate of it, so a new one needs no registering. Every skill that needs the downstreams asks it.
 
 ## Run it
 
