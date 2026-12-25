@@ -1,5 +1,6 @@
 use crate::commands::AccountParams;
 use crate::commands::CompileRun;
+use crate::commands::PackagePath;
 use beet::prelude::*;
 
 /// Lists the members of a package's space: on a person's account each it
@@ -14,10 +15,7 @@ use beet::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersList(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// Whose package it is.
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
@@ -75,10 +73,7 @@ pub async fn MembersList(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersAdd(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The account let in.
 	#[param]
 	did: Did,
@@ -133,10 +128,7 @@ pub async fn MembersAdd(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersRemove(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The account removed.
 	#[param]
 	did: Did,
@@ -164,10 +156,7 @@ pub async fn MembersRemove(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersInvite(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The account invited.
 	#[param]
 	did: Did,
@@ -207,10 +196,7 @@ pub async fn MembersInvite(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersRequests(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// Whose package it is.
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
@@ -249,10 +235,7 @@ pub async fn MembersRequests(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersDeny(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The account turned down.
 	#[param]
 	did: Did,
@@ -277,10 +260,7 @@ pub async fn MembersDeny(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RolesList(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// Whose package it is.
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
@@ -327,10 +307,7 @@ pub async fn RolesList(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RolesSet(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The role's id, ie `moderator`.
 	#[param]
 	role: RoleId,
@@ -383,10 +360,7 @@ pub async fn RolesSet(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RolesRemove(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The role removed.
 	#[param]
 	role: RoleId,
@@ -439,10 +413,7 @@ pub async fn RolesRemove(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RolesGrant(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The role given it.
 	#[param]
 	role: RoleId,

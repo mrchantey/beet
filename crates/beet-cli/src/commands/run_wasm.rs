@@ -56,11 +56,22 @@ impl FromStr for WasmHost {
 }
 
 impl RunWasm {
-	/// The positional this command answers to. The runner hosts the module in a
-	/// child runtime, so the `--entry`/`--package` on its argv belong to the module
-	/// rather than to this process: the binary declares it as an
-	/// [`ArgvPassthrough`] so the entry loader leaves those flags alone.
-	pub const COMMAND: &'static str = "run-wasm";
+	/// Whether `args` hands a module to this command, whatever path the entry
+	/// mounts it at: a `.wasm` binary after the command's own name. The runner
+	/// hosts the module in a child runtime, so the `--entry`/`--package` there
+	/// belong to the module rather than to this process: the binary declares
+	/// this as its [`ArgvPassthrough`] so the entry loader leaves them alone.
+	pub fn hosts_module(args: &CliArgs) -> bool {
+		Self::module_index(&args.path).is_some_and(|index| index > 0)
+	}
+
+	/// The segment ending the module's path, those after it being the
+	/// module's own positionals.
+	fn module_index(segments: &[SmolStr]) -> Option<usize> {
+		segments
+			.iter()
+			.position(|segment| segment.ends_with(".wasm"))
+	}
 
 	/// The browser host's extra chromium flags, each `--chrome-args` value
 	/// split on whitespace so one flag can carry several.
@@ -144,14 +155,11 @@ pub async fn RunWasm(
 ) -> Result<Response> {
 	// the binary path ends at the `.wasm` segment; segments after it are positional
 	// module args (the filter), so the path is not over-joined into them.
-	let wasm_idx = run_wasm_args
-		.iter()
-		.position(|segment| segment.ends_with(".wasm"))
-		.ok_or_else(|| {
-			HttpError::bad_request(
-				"usage: beet run-wasm <binary-path>.wasm [args..]",
-			)
-		})?;
+	let wasm_idx = RunWasm::module_index(&run_wasm_args).ok_or_else(|| {
+		HttpError::bad_request(
+			"name the module to run, a path ending in `.wasm`, then its args",
+		)
+	})?;
 	let exe_path = run_wasm_args[..=wasm_idx].join("/");
 	let trailing = &run_wasm_args[wasm_idx + 1..];
 
@@ -292,6 +300,21 @@ website:    https://docs.deno.com/runtime/getting_started/installation/
 #[cfg(test)]
 mod test {
 	use super::*;
+
+	/// The runner's argv is the module's wherever the entry mounts the
+	/// command, and any other command's is this process's own.
+	#[beet::test]
+	fn hosts_a_module_at_any_mount() {
+		for (args, hosts) in [
+			("run-wasm /tmp/module.wasm --entry=main.bsx", true),
+			("tools/wasm run target/module.wasm filter --package=fs", true),
+			("serve --entry=main.bsx", false),
+			("run-wasm", false),
+			("", false),
+		] {
+			RunWasm::hosts_module(&CliArgs::parse(args)).xpect_eq(hosts);
+		}
+	}
 
 	/// The module receives only what the route does not declare, in the
 	/// order written: the runner's own flags and the launch knobs stay

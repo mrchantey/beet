@@ -185,14 +185,37 @@ impl OpenBook {
 	}
 }
 
-/// The panel: the sites, what is kept of the guestbook, and a reply to it.
+/// The panel: the sites, what is kept of the guestbook, and a reply to it,
+/// each form posting to the route its scene mounted.
 #[template]
-pub fn GuestbookPanel() -> impl Bundle {
-	render_action::async_route("", GuestbookPanel::page)
+pub fn GuestbookPanel(
+	/// The path of the scene's [`GuestbookReply`].
+	#[prop(required)]
+	reply: FwdPath,
+	/// The path of the scene's [`TakeBackSite`].
+	#[prop(required)]
+	take_back: FwdPath,
+	/// The path of the scene's [`StartDebugger`].
+	#[prop(required)]
+	start_debugger: FwdPath,
+) -> impl Bundle {
+	render_action::async_route("", move |cx: ActionContext<Request>| {
+		GuestbookPanel::page(
+			cx,
+			reply.clone(),
+			take_back.clone(),
+			start_debugger.clone(),
+		)
+	})
 }
 
 impl GuestbookPanel {
-	async fn page(cx: ActionContext<Request>) -> impl Bundle {
+	async fn page(
+		cx: ActionContext<Request>,
+		reply: FwdPath,
+		take_back: FwdPath,
+		start_debugger: FwdPath,
+	) -> impl Bundle {
 		let (messages, replies) =
 			Self::kept(&cx.caller).await.unwrap_or_else(|err| {
 				debug!("the guestbook has nothing to show: {err}");
@@ -212,10 +235,10 @@ impl GuestbookPanel {
 			.collect::<Vec<_>>();
 		rsx! {
 			<main>
-				<section id="sites"><SiteList/><DebuggerSwitch/></section>
+				<section id="sites"><SiteList take_back=take_back/><DebuggerSwitch start=start_debugger/></section>
 				<ol id="messages">{messages}</ol>
 				<ol id="replies">{replies}</ol>
-				<form id="reply" method="post" action=GuestbookReply::PATH>
+				<form id="reply" method="post" action={reply.with_leading_slash()}>
 					<input name="text"/>
 					<button>"Reply"</button>
 				</form>
@@ -245,15 +268,13 @@ impl GuestbookPanel {
 
 /// Signs the open guestbook through its page.
 ///
-/// Its path is its own rather than its scene's, since the form of a
-/// [`GuestbookPanel`] posts to it.
+/// ```bsx
+/// <Route path="reply" {GuestbookReply}/>
+/// ```
 #[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(
-	HttpMethod = HttpMethod::Post,
-	PathPartial = PathPartial::new(GuestbookReply::PATH)
-)]
+#[require(HttpMethod = HttpMethod::Post)]
 pub async fn GuestbookReply(
 	/// What to sign.
 	#[param]
@@ -276,8 +297,4 @@ pub async fn GuestbookReply(
 	})
 	.await?;
 	Response::see_other("/").xok()
-}
-
-impl GuestbookReply {
-	const PATH: &'static str = "/reply";
 }

@@ -24,6 +24,8 @@
 //! after its defaults, ie a route adapter fixing a document field its inline
 //! props give.
 
+use super::decode;
+use super::decode::Target;
 use crate::prelude::*;
 use bevy::reflect::NamedField;
 use bevy::reflect::TypeInfo;
@@ -217,10 +219,7 @@ impl ParamContract {
 		types: &bevy::reflect::TypeRegistry,
 		named: &mut Vec<(SchemaRef, ParamType)>,
 	) {
-		match schema {
-			ValueSchema::Optional(inner) => {
-				Self::collect_named(inner, types, named)
-			}
+		match schema.through_optional() {
 			ValueSchema::Ref(schema_ref) => {
 				if let Some(info) = schema.named_type(types)
 					&& !named.iter().any(|(held, _)| held == schema_ref)
@@ -250,8 +249,7 @@ impl ParamContract {
 		&self,
 		schema: &ValueSchema,
 	) -> Option<&'static TypeInfo> {
-		match schema {
-			ValueSchema::Optional(inner) => self.named_type(inner),
+		match schema.through_optional() {
 			ValueSchema::Ref(schema_ref) => self
 				.named
 				.iter()
@@ -385,12 +383,23 @@ impl ParamContract {
 
 	/// Mark the param `name` names, if any, as captured from the path under
 	/// `modifier`, see [`ParamField::with_path`].
-	pub fn capture(&mut self, name: &str, modifier: PathPatternModifier) {
+	///
+	/// ## Errors
+	///
+	/// Errors where the param cannot be read from such a capture, see
+	/// [`ParamField::assert_captured`].
+	pub fn capture(
+		&mut self,
+		name: &str,
+		modifier: PathPatternModifier,
+	) -> Result {
 		for field in &mut self.fields {
 			if field.matches(name) {
+				field.assert_captured(modifier)?;
 				*field = field.clone().with_path(modifier);
 			}
 		}
+		Ok(())
 	}
 
 	/// Each param, in declaration order.
@@ -511,14 +520,17 @@ impl ParamField {
 			true => Some(Self::path_modifier(&mut schema, options)?),
 			false => None,
 		};
-		Self {
+		let param = Self {
 			field: schema,
 			target,
 			short: options.short,
 			leaf: field.type_info().map(ParamType),
 			path,
+		};
+		if let Some(modifier) = path {
+			param.assert_captured(modifier)?;
 		}
-		.xok()
+		param.xok()
 	}
 
 	/// The segment a path param of `field`'s type captures, `field` left
@@ -528,11 +540,9 @@ impl ParamField {
 		field: &mut NamedFieldSchema,
 		options: &ParamOptions,
 	) -> Result<PathPatternModifier> {
-		let (schema, optional) = match &field.schema {
-			ValueSchema::Optional(inner) => (inner.as_ref(), true),
-			schema => (schema, false),
-		};
-		let is_list = matches!(schema, ValueSchema::List(_));
+		let optional = matches!(field.schema, ValueSchema::Optional(_));
+		let is_list =
+			matches!(field.schema.through_optional(), ValueSchema::List(_));
 		if options.rest && is_list {
 			bevybail!(
 				"path param `{}` takes the rest of the path as one value, so its type is no list",
@@ -611,6 +621,100 @@ impl ParamField {
 		self
 	}
 
+	/// Refuse a capture under `modifier` this param's value cannot be read
+	/// from.
+	///
+	/// ## Errors
+	///
+	/// Errors where a segment supplies no value of its type, ie a struct or a
+	/// list under `:name`, every remaining one does not, ie a number under
+	/// `*name`, or an optional capture would leave a required param out.
+	pub fn assert_captured(&self, modifier: PathPatternModifier) -> Result {
+		let flag = self.flag();
+		let target = self.decode_target(&flag);
+		if modifier.is_optional() && self.is_required() {
+			bevybail!(
+				"`{}` is required, and `{}` may capture nothing",
+				self.key(),
+				modifier.annotate(&flag)
+			);
+		}
+		if target.reads_capture(modifier) {
+			return Ok(());
+		}
+		// what the param can be read from instead, if anything
+		let other = PathPatternModifier::capture(
+			!modifier.is_greedy(),
+			modifier.is_optional(),
+		);
+		bevybail!(
+			"`{}` is {}, which `{}` cannot supply{}",
+			self.key(),
+			self.kind(),
+			modifier.annotate(&flag),
+			match target.reads_capture(other) {
+				true => format!(", capture it as `{}`", other.annotate(&flag)),
+				false => ", nor can any segment of a path".into(),
+			}
+		)
+	}
+
+	/// The segments this path param captures `value` from, the inverse of its
+	/// capture: an item each for a list, the text split at each `/` for one
+	/// read whole from every remaining segment, else the text. None for a
+	/// null or an empty text.
+	///
+	/// ## Errors
+	///
+	/// Errors where `value` is not of the param's type.
+	pub fn segments(&self, value: Value) -> Result<Vec<SmolStr>> {
+		let flag = self.flag();
+		let value = decode::typed(value, self.decode_target(&flag))
+			.map_err(|reason| bevyhow!("{reason}"))?;
+		let text = |value: &Value, info: Option<&'static TypeInfo>| {
+			info.and_then(|info| LiteralParser::get(info.type_id()))
+				.and_then(|parser| parser.format(value))
+				.unwrap_or_else(|| match value {
+					Value::Null => default(),
+					Value::Str(string) => string.clone(),
+					value => value.to_json_string().into(),
+				})
+		};
+		let segments = match &value {
+			Value::List(items) if !self.is_rest() => {
+				let item = self.leaf_inner().and_then(|info| match info {
+					TypeInfo::List(list) => list.item_info(),
+					_ => None,
+				});
+				items.iter().map(|value| text(value, item)).collect()
+			}
+			value => {
+				let text = text(value, self.leaf_inner());
+				let split = text.split('/').collect::<Vec<_>>();
+				// a `/` splitting off an empty segment, ie a url's scheme, is
+				// kept by the one segment holding the text whole
+				match self.is_rest() && !split.contains(&"") {
+					true => split.into_iter().map(SmolStr::from).collect(),
+					false => vec![text],
+				}
+			}
+		};
+		segments
+			.into_iter()
+			.filter(|segment| !segment.is_empty())
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// What a decode of this param reads into, `flag` its spelling.
+	fn decode_target<'a>(&'a self, flag: &'a str) -> Target<'a> {
+		Target {
+			schema: self.schema(),
+			info: self.leaf(),
+			path: flag,
+		}
+	}
+
 	/// This param defaulting to `value` when absent.
 	pub fn with_default(mut self, value: impl Into<Value>) -> Self {
 		self.field.on_missing = Some(OnMissing::Default(value.into()));
@@ -648,12 +752,8 @@ impl ParamField {
 	/// Whether this is a path param reading every remaining segment as one
 	/// value joined by `/`, see [`ParamOptions::rest`].
 	pub fn is_rest(&self) -> bool {
-		let schema = match self.schema() {
-			ValueSchema::Optional(inner) => inner.as_ref(),
-			schema => schema,
-		};
 		self.path.is_some_and(|path| path.is_greedy())
-			&& !matches!(schema, ValueSchema::List(_))
+			&& !matches!(self.schema().through_optional(), ValueSchema::List(_))
 	}
 
 	/// How a caller names the param: a flag's `` `--out-dir` ``, a path
@@ -741,10 +841,7 @@ impl ParamField {
 		{
 			return hint.into();
 		}
-		let schema = match self.schema() {
-			ValueSchema::Optional(inner) => inner.as_ref(),
-			schema => schema,
-		};
+		let schema = self.schema().through_optional();
 		if let Some(variants) = Self::unit_variants(schema) {
 			return format!("one of: {variants}").into();
 		}
@@ -947,6 +1044,99 @@ mod test {
 			.to_string()
 			.xpect_contains("`stemAt` is not a field name")
 			.xpect_contains("`stem_at`");
+	}
+
+	/// A path param of a type no segment supplies is refused as it is
+	/// declared, and a capture is as its param's type can be read from.
+	#[crate::test]
+	fn a_capture_supplies_what_its_type_reads() {
+		#[derive(Reflect)]
+		#[allow(dead_code)]
+		struct Card {
+			title: String,
+			count: u32,
+			tags: Vec<String>,
+			accent: Accent,
+			since: Option<Duration>,
+		}
+		#[derive(Reflect)]
+		#[allow(dead_code)]
+		struct Accent {
+			hue: f32,
+		}
+		let contract = ParamContract::of::<Card>().unwrap();
+		let capture = |name: &str, modifier: PathPatternModifier| {
+			contract.clone().capture(name, modifier)
+		};
+		use PathPatternModifier::*;
+		for (name, modifier) in [
+			("title", Required),
+			("title", OneOrMore),
+			("count", Required),
+			("tags", OneOrMore),
+			("tags", ZeroOrMore),
+			("since", Optional),
+		] {
+			capture(name, modifier).unwrap();
+		}
+		for (name, modifier, reason) in [
+			("count", OneOrMore, "capture it as `:count`"),
+			("tags", Required, "capture it as `*tags`"),
+			("accent", Required, "nor can any segment"),
+			("title", Optional, "`title` is required"),
+		] {
+			capture(name, modifier)
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(reason);
+		}
+
+		#[derive(Reflect)]
+		#[allow(dead_code)]
+		struct Path {
+			#[reflect(@ParamOptions::path())]
+			accent: Accent,
+		}
+		ParamContract::of::<Path>()
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("which `:accent` cannot supply");
+	}
+
+	/// A value written as segments is what capturing them reads.
+	#[crate::test]
+	fn segments_round_trip() {
+		let segments = |modifier: PathPatternModifier, field: ParamField, value: Value| {
+			let field = field.with_path(modifier);
+			let segments = field.segments(value.clone()).unwrap();
+			let mut captures = PathCaptures::default();
+			captures.push(field.key(), segments.clone());
+			let contract = ParamContract::new([field.clone()]);
+			contract
+				.resolver()
+				.with_captures(&captures)
+				.resolve(&default())
+				.unwrap()
+				.value
+				.get(field.key())
+				.unwrap()
+				.xpect_eq(value);
+			segments
+				.iter()
+				.map(SmolStr::to_string)
+				.collect::<Vec<_>>()
+		};
+		use PathPatternModifier::*;
+		let count = ParamField::of_type::<u32>("count").unwrap();
+		segments(Required, count, value!(4)).xpect_eq(vec!["4"]);
+		let tags = ParamField::of_type::<Vec<String>>("tags").unwrap();
+		segments(OneOrMore, tags, value!(["a/b", "c"]))
+			.xpect_eq(vec!["a/b", "c"]);
+		let target = ParamField::of_type::<String>("target").unwrap();
+		segments(OneOrMore, target.clone(), value!("a/b"))
+			.xpect_eq(vec!["a", "b"]);
+		segments(OneOrMore, target, value!("http://a.example/b"))
+			.xpect_eq(vec!["http://a.example/b"]);
 	}
 
 	/// The `--` tail is a list of strings.

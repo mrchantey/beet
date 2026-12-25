@@ -15,7 +15,7 @@ use beet_core::prelude::*;
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct ParamsPattern {
 	/// Each flag once, sorted by key.
-	items: Vec<PatternParam>,
+	flags: Vec<PatternParam>,
 	/// Each path param once, in declaration order.
 	path_params: Vec<PatternParam>,
 	/// Every extractor, in the order the collector supplied them.
@@ -100,7 +100,7 @@ impl ParamsPattern {
 			}
 		}
 		pattern
-			.items
+			.flags
 			.sort_by(|left, right| left.meta.key().cmp(right.meta.key()));
 		pattern.xok()
 	}
@@ -113,7 +113,7 @@ impl ParamsPattern {
 	) -> Result {
 		let list = match field.path() {
 			Some(_) => &mut self.path_params,
-			None => &mut self.items,
+			None => &mut self.flags,
 		};
 		let Some(item) =
 			list.iter_mut().find(|item| item.meta.key() == field.key())
@@ -141,7 +141,7 @@ impl ParamsPattern {
 	}
 
 	/// Each flag once, sorted by key, beside its extractors.
-	pub fn items(&self) -> &[PatternParam] { &self.items }
+	pub fn flags(&self) -> &[PatternParam] { &self.flags }
 
 	/// Each path param once, in declaration order, beside its extractors.
 	pub fn path_params(&self) -> &[PatternParam] { &self.path_params }
@@ -155,8 +155,8 @@ impl ParamsPattern {
 	}
 
 	/// Each declared flag once, sorted by key.
-	pub fn params(&self) -> impl Iterator<Item = &ParamField> {
-		self.items.iter().map(|item| &item.meta)
+	pub fn flag_fields(&self) -> impl Iterator<Item = &ParamField> {
+		self.flags.iter().map(|item| &item.meta)
 	}
 
 	/// Whether any extractor takes any param, so no param is unknown, see
@@ -165,8 +165,8 @@ impl ParamsPattern {
 
 	/// The flags the route itself takes, its own extractors' and its steps'
 	/// ([`ParamsScope::Route`]), sorted by key.
-	pub fn own(&self) -> impl Iterator<Item = &ParamField> {
-		self.items
+	pub fn own_flags(&self) -> impl Iterator<Item = &ParamField> {
+		self.flags
 			.iter()
 			.filter(|item| {
 				item.extractors
@@ -186,7 +186,7 @@ impl ParamsPattern {
 			.filter(|extractor| extractor.scope == ParamsScope::Subtree)
 			.map(|extractor| {
 				let params = self
-					.items
+					.flags
 					.iter()
 					.filter(|item| item.extractors.contains(extractor))
 					.map(|item| &item.meta)
@@ -197,16 +197,16 @@ impl ParamsPattern {
 
 	/// The declared flag the request `key` names at its root, ie `stem` for
 	/// `stem.height`: by its name, flag spelling or short alias.
-	pub fn find(&self, key: &str) -> Option<&ParamField> {
+	pub fn flag(&self, key: &str) -> Option<&ParamField> {
 		let root = key.split('.').next().unwrap_or_default();
-		self.params().find(|field| field.matches(root))
+		self.flag_fields().find(|field| field.matches(root))
 	}
 
 	/// Whether the request `key` names a declared flag at its root, or
 	/// reaches a pinned value, which its declaration refuses by name rather
 	/// than as unknown.
-	pub fn declares(&self, key: &str) -> bool {
-		self.find(key).is_some()
+	pub fn declares_flag(&self, key: &str) -> bool {
+		self.flag(key).is_some()
 			|| self
 				.declarations
 				.iter()
@@ -300,7 +300,7 @@ impl ParamsPattern {
 		let unknown = params
 			.keys()
 			.into_iter()
-			.filter(|key| !self.declares(key))
+			.filter(|key| !self.declares_flag(key))
 			.map(|key| self.describe_unknown(key))
 			.collect::<Vec<_>>();
 		match unknown.as_slice() {
@@ -325,7 +325,7 @@ impl ParamsPattern {
 			.map(|issue| {
 				match self
 					.path_param(issue.root())
-					.or_else(|| self.find(issue.root()))
+					.or_else(|| self.flag(issue.root()))
 				{
 					Some(field) => format!("{issue}\n{}", field.summary()),
 					None => issue.to_string(),
@@ -341,7 +341,7 @@ impl ParamsPattern {
 	/// all.
 	pub fn recognised(&self, params: &RequestParams) -> RequestParams {
 		let mut params = params.clone();
-		params.retain(|entry| self.takes_any || self.declares(&entry.key));
+		params.retain(|entry| self.takes_any || self.declares_flag(&entry.key));
 		params
 	}
 
@@ -352,7 +352,7 @@ impl ParamsPattern {
 			1 => "-",
 			_ => "--",
 		};
-		let flags = self.params().map(ParamField::flag).collect::<Vec<_>>();
+		let flags = self.flag_fields().map(ParamField::flag).collect::<Vec<_>>();
 		match str_ext::closest(
 			&field_name_ext::flag(&key.replace('_', "-")),
 			flags.iter().map(SmolStr::as_str),
@@ -633,8 +633,8 @@ mod test {
 		let pattern =
 			pattern(&[port::<u16>("HttpServer"), port::<u16>("TuiServer")])
 				.unwrap();
-		pattern.items().len().xpect_eq(1);
-		pattern.items()[0]
+		pattern.flags().len().xpect_eq(1);
+		pattern.flags()[0]
 			.extractors
 			.iter()
 			.map(|extractor| extractor.name.as_str())

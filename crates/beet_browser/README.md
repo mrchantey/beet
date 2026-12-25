@@ -12,8 +12,8 @@ An extension is a package like any other. Its entry declares the browser runtime
 <IndexedDbStore db_name="garden" {(JsonTableStore, UserTableStore)}/>
 <ExtensionBrowser/>
 <Router {Layout(Template("PageShell"))}>
-	<Route path="" {PrefabPage}><template><SiteList/></template></Route>
-	<TakeBackSite/>
+	<Route path="" {PrefabPage}><template><SiteList take_back="sites/take-back"/></template></Route>
+	<Route path="sites/take-back" {TakeBackSite}/>
 </Router>
 ```
 
@@ -35,7 +35,7 @@ flowchart TD
 
 ## Sharing a site
 
-An extension is installed holding no site. The entry names the ones its user may share (`sites`), the only ones a browser will ever let it have, and `<SiteList/>` offers each in the panel. A click there brings up the browser's own prompt, and `<TakeBackSite/>` gives one up again.
+An extension is installed holding no site. The entry names the ones its user may share (`sites`), the only ones a browser will ever let it have, and `<SiteList/>` offers each in the panel. A click there brings up the browser's own prompt, and the `{TakeBackSite}` route it is given (`take_back`) gives one up again.
 
 - **The browser holds which are shared.** `SharedSites` reads them as the world starts and at each change, so one missed while the extension was stopped is not needed.
 - **A `Page` is of one site.** A tab that leaves for another is closed to it, even where that one is shared too, and one taken back is closed at once.
@@ -77,7 +77,7 @@ Chromium gives an extension its debugger only as it is installed, and warns ever
 
 - **Only listed commands are sent**, any other refused by name. None reads a cookie, what a site stores or what it asks of the network.
 - **It holds a tab only while that is on the shared site its `Page` is of**, taken hold of as the page first needs it and let go of as the tab leaves. The browser goes on holding what a background held as it died, so each lets go of that before its world starts.
-- **Cancel stops it.** Chromium shows a bar in every window for as long as any tab is held. Its `Cancel` stops the debugger in every tab, past a restart, until the user starts it again from `<DebuggerSwitch/>` in the panel, beside a `<StartDebugger/>` in the router. Each page carries on as one of an extension without it.
+- **Cancel stops it.** Chromium shows a bar in every window for as long as any tab is held. Its `Cancel` stops the debugger in every tab, past a restart, until the user starts it again from `<DebuggerSwitch start="debugger/start"/>` in the panel, which posts to the `{StartDebugger}` route at that path. Each page carries on as one of an extension without it.
 
 ## Testing
 

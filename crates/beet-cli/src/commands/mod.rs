@@ -20,7 +20,8 @@ mod groups;
 mod members;
 mod move_package;
 mod package_account;
-mod package_arg;
+mod package_params;
+mod package_server;
 #[cfg(feature = "pdf")]
 pub mod pdf_ext;
 mod permissions;
@@ -63,7 +64,8 @@ pub use groups::*;
 pub use members::*;
 pub use move_package::*;
 pub(crate) use package_account::*;
-pub(crate) use package_arg::*;
+pub(crate) use package_params::*;
+pub(crate) use package_server::*;
 pub use permissions::*;
 #[cfg(feature = "qrcode")]
 pub use qrcode::*;

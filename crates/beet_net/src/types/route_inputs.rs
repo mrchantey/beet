@@ -5,8 +5,9 @@ use beet_core::prelude::*;
 /// What a caller supplies a route, the one projection of its declared params
 /// that a generated route form edits and an agent tool describes, so neither
 /// disagrees with its `--help`: the route's own params less those pinned,
-/// and a string per dynamic segment after its static prefix, the path a
-/// caller names it by.
+/// and an argument per dynamic segment after its static prefix, the path a
+/// caller names it by, typed as the action's path param is and a string for
+/// one the scene alone names.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -40,8 +41,8 @@ pub struct RouteInputs {
 	takes_any: bool,
 }
 
-/// A dynamic segment of a route after its static prefix: a string argument
-/// filled into the path.
+/// A dynamic segment of a route after its static prefix: an argument filled
+/// into the path.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteCapture {
 	/// The segment's name, the argument's key.
@@ -50,9 +51,9 @@ pub struct RouteCapture {
 	pub optional: bool,
 	/// Whether it takes the rest of the path.
 	pub greedy: bool,
-	/// What the action's path param of its name says it is, `None` for one
-	/// the scene alone names.
-	pub description: Option<SmolStr>,
+	/// The path param reading it, its type and description, `None` for one
+	/// the scene alone names, a string.
+	pub param: Option<ParamField>,
 }
 
 /// How [`RouteInputs::request`] writes each argument as a param.
@@ -83,7 +84,7 @@ impl RouteInputs {
 		Self {
 			prefix: prefix.trim_matches('/').into(),
 			params: params
-				.own()
+				.own_flags()
 				.filter(|param| {
 					!pinned.iter().any(|entry| param.matches(&entry.key))
 				})
@@ -96,10 +97,7 @@ impl RouteInputs {
 					name: segment.name().into(),
 					optional: segment.modifier().is_optional(),
 					greedy: segment.is_greedy(),
-					description: params
-						.path_param(segment.name())
-						.and_then(ParamField::description)
-						.map(SmolStr::from),
+					param: params.path_param(segment.name()).cloned(),
 				})
 				.collect(),
 			pinned,
@@ -118,8 +116,9 @@ impl RouteInputs {
 
 	/// The arguments as one struct: each param keyed by its name, required
 	/// only where a call must supply it, and described by its doc line and,
-	/// where its type is written some particular way, how; each capture a
-	/// string; any other key allowed where the route takes any param.
+	/// where its type is written some particular way, how; each capture as
+	/// its path param declares it; any other key allowed where the route takes
+	/// any param.
 	pub fn schema(&self) -> StructSchema {
 		StructSchema {
 			allow_additional: self.takes_any,
@@ -165,8 +164,8 @@ impl RouteInputs {
 	/// ## Errors
 	///
 	/// Errors, a bad request, when an argument names a pinned param, a
-	/// required capture is missing or not a string, or an argument names
-	/// nothing the route takes.
+	/// required capture is missing or no value a path holds, or an argument
+	/// names nothing the route takes.
 	pub fn request(
 		&self,
 		mut arguments: Map,
@@ -182,29 +181,27 @@ impl RouteInputs {
 				self.prefix
 			)));
 		}
-		let mut path = format!("/{}", self.prefix);
+		let mut request = Request::get(format!("/{}", self.prefix));
+		let mut path = request.path().clone();
 		for capture in &self.captures {
-			match arguments.shift_remove(capture.name.as_str()) {
-				Some(Value::Str(value)) => {
-					path.push('/');
-					path.push_str(value.trim_matches('/'));
-				}
-				Some(Value::Null) | None if capture.optional => {}
-				Some(other) => {
-					return Err(Self::refuse(format!(
-						"`{}` of `{}` is a path, a string, not {other}",
+			let segments = match arguments.shift_remove(capture.name.as_str()) {
+				Some(value) => capture.segments(value).map_err(|err| {
+					Self::refuse(format!(
+						"`{}` of `{}`: {err}",
 						capture.name, self.prefix
-					)));
-				}
-				None => {
-					return Err(Self::refuse(format!(
-						"`{}` needs the argument `{}`",
-						self.prefix, capture.name
-					)));
-				}
+					))
+				})?,
+				None => Vec::new(),
+			};
+			if segments.is_empty() && !capture.optional {
+				return Err(Self::refuse(format!(
+					"`{}` needs the argument `{}`",
+					self.prefix, capture.name
+				)));
 			}
+			path.extend(segments);
 		}
-		let mut request = Request::get(path.as_str());
+		request.request_parts_mut().url_mut().set_path(path);
 		let params = request.request_parts_mut().params_mut();
 		match encoding {
 			ArgumentEncoding::Json => {
@@ -311,12 +308,42 @@ impl RouteInputs {
 }
 
 impl RouteCapture {
-	/// This capture as a string argument.
+	/// The segments supplying `value`, a string's own where the scene alone
+	/// names the capture.
+	fn segments(&self, value: Value) -> Result<Vec<SmolStr>> {
+		match (&self.param, value) {
+			(_, Value::Null) => Vec::new().xok(),
+			(Some(param), value) => param.segments(value),
+			(None, Value::Str(text)) if self.greedy => text
+				.split('/')
+				.filter(|segment| !segment.is_empty())
+				.map(SmolStr::from)
+				.collect::<Vec<_>>()
+				.xok(),
+			(None, Value::Str(text)) => vec![text].xok(),
+			(None, other) => bevybail!("expected a string, found {other}"),
+		}
+	}
+
+	/// This capture as an argument.
 	fn argument(&self) -> NamedFieldSchema {
-		let what = match self.greedy {
-			true => "a path, its segments joined by `/`",
-			false => "one path segment",
+		let is_list = self.greedy
+			&& self.param.as_ref().is_some_and(|param| !param.is_rest());
+		let what = match (self.greedy, is_list) {
+			(true, true) => "each one path segment",
+			(true, false) => "a path, its segments joined by `/`",
+			(false, _) => "one path segment",
 		};
+		if let Some(param) = &self.param {
+			let mut field = RouteInputs::argument(param);
+			field.description = match &field.description {
+				Some(description) => format!("{description} ({what})"),
+				None => format!("The `{}`, {what}.", self.name),
+			}
+			.xmap(SmolStr::from)
+			.xsome();
+			return field;
+		}
 		let string = ValueSchema::String(default());
 		let mut field = match self.optional {
 			true => NamedFieldSchema::new(
@@ -326,12 +353,8 @@ impl RouteCapture {
 			.optional(),
 			false => NamedFieldSchema::new(self.name.clone(), string),
 		};
-		field.description = match &self.description {
-			Some(description) => format!("{description} ({what})"),
-			None => format!("The `{}`, {what}.", self.name),
-		}
-		.xmap(SmolStr::from)
-		.xsome();
+		field.description =
+			Some(format!("The `{}`, {what}.", self.name).into());
 		field
 	}
 }
@@ -416,6 +439,70 @@ mod test {
 			.params()
 			.to_query()
 			.xpect_eq("dry=true&limit=5&table_name=claims");
+	}
+
+	/// A capture is an argument of the type its path param is, written into
+	/// the path as that type reads it.
+	#[beet_core::test]
+	fn a_capture_keeps_its_type() {
+		#[derive(Reflect)]
+		#[allow(dead_code)]
+		struct Page {
+			/// The page to turn to.
+			#[reflect(@ParamOptions::path())]
+			page: u32,
+			#[reflect(@ParamOptions::path())]
+			tags: Vec<String>,
+		}
+		let declaration = ParamsDeclaration::new::<Page, Page>();
+		let pattern = ParamsPattern::from_declarations([(
+			Entity::PLACEHOLDER,
+			ParamsScope::Route,
+			&declaration,
+		)])
+		.unwrap();
+		let inputs = RouteInputs::new(
+			&pattern,
+			&PathPattern::new("read/:book/:page/*tags").unwrap(),
+			"read",
+			default(),
+		);
+		let schema = inputs.schema();
+		schema
+			.fields
+			.iter()
+			.map(|field| (field.key.as_str(), field.schema.variant_name()))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				("book", "String"),
+				("page", "U64"),
+				("tags", "List"),
+			]);
+		schema.fields[1]
+			.description
+			.as_deref()
+			.unwrap()
+			.xpect_eq("The page to turn to. (one path segment)");
+		let request = |value: Value| {
+			inputs.request(arguments(value), ArgumentEncoding::Text)
+		};
+		request(value!({ "book": "a?b", "page": 4, "tags": ["x/y", "z"] }))
+			.unwrap()
+			.path()
+			.xpect_eq(vec!["read", "a?b", "4", "x/y", "z"]);
+		for (value, reason) in [
+			(value!({ "book": 1, "page": 4, "tags": ["x"] }), "a string"),
+			(value!({ "book": "a", "page": "x", "tags": ["x"] }), "`page` of"),
+			(
+				value!({ "book": "a", "page": 4, "tags": [] }),
+				"needs the argument `tags`",
+			),
+		] {
+			request(value)
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(reason);
+		}
 	}
 
 	#[beet_core::test]

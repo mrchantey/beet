@@ -106,6 +106,15 @@ impl ValueSchema {
 		}
 	}
 
+	/// This schema with any `Optional` seen through: what a value present
+	/// where it stands is described by.
+	pub fn through_optional(&self) -> &Self {
+		match self {
+			Self::Optional(inner) => inner.through_optional(),
+			schema => schema,
+		}
+	}
+
 	/// The Rust type this schema stands for by name, seen through
 	/// `Optional`: a bevy `Color` by [`COLOR`](Self::COLOR), a
 	/// [`SchemaRef::Def`] its registered type. What reads the authored
@@ -115,8 +124,7 @@ impl ValueSchema {
 		&self,
 		types: &bevy::reflect::TypeRegistry,
 	) -> Option<&'static bevy::reflect::TypeInfo> {
-		match self {
-			Self::Optional(inner) => inner.named_type(types),
+		match self.through_optional() {
 			#[cfg(feature = "bevy_color")]
 			Self::Ref(SchemaRef::Name(name)) if name == Self::COLOR => {
 				use bevy::reflect::Typed;

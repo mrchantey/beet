@@ -287,7 +287,7 @@ mod tests {
 		let pattern = world
 			.with_state::<ParamsQuery, _>(|query| query.of(entity))
 			.unwrap();
-		pattern.declares("features").xpect_true();
-		pattern.declares("out").xpect_true();
+		pattern.declares_flag("features").xpect_true();
+		pattern.declares_flag("out").xpect_true();
 	}
 }

@@ -1,5 +1,6 @@
 use crate::commands::AccountParams;
 use crate::commands::CompileRun;
+use crate::commands::PackagePath;
 use beet::prelude::*;
 
 /// Says a package went to another account, a person's to a group ie, once it
@@ -17,10 +18,7 @@ use beet::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MovePackage(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// Where the package is now, `@<account>/<name>`, by handle or did.
 	#[param]
 	to: PackageAddress,

@@ -20,6 +20,8 @@ pub struct RouteTreeBuilder<'w, 's> {
 	composed: Query<'w, 's, (Entity, &'static PathPattern)>,
 	patterns: RoutePatternQuery<'w, 's>,
 	params: ParamsQuery<'w, 's>,
+	// the members a `RunGroup` runs, wherever they are authored
+	members: Query<'w, 's, (), With<MemberOf>>,
 	existing_trees: Query<'w, 's, Entity, With<RouteTree>>,
 	commands: Commands<'w, 's>,
 }
@@ -106,7 +108,7 @@ impl RouteTreeBuilder<'_, '_> {
 					item.1.signatures(),
 				);
 			}
-			let params = self.params.of_pattern(route, &pattern, &path)?;
+			let params = self.params.of_pattern(route, &pattern)?;
 			let node = ActionNode::from_query(item, path, params);
 			let space_root = self.namespace_of(route);
 			match spaces.iter_mut().find(|(space, _)| *space == space_root) {
@@ -143,6 +145,44 @@ impl RouteTreeBuilder<'_, '_> {
 	pub(crate) fn is_route(&self, entity: Entity) -> bool {
 		self.actions.contains(entity)
 			&& self.paths.get(entity).is_ok_and(|path| !path.is_root)
+	}
+
+	/// Each action under `root` that answers a request at no path, by its
+	/// name: a tag missing its `<Route path>`, ie a bare `<ServePackage/>`.
+	/// Read once a tree has settled, since a route's path may land after its
+	/// action.
+	pub fn unmounted(&self, root: Entity) -> Vec<(Entity, SmolStr)> {
+		self.actions
+			.iter()
+			.filter(|item| {
+				item.1.matches::<Request, Response>()
+					&& self.is_at_or_under(item.0, root)
+					&& self.answers_nowhere(item.0)
+			})
+			.map(|item| (item.0, item.1.name().short()))
+			.collect()
+	}
+
+	/// Whether the action at `entity`, no route itself, is run by nothing in
+	/// the url space it sits in: no step, since no action is above it, no
+	/// member of a group a route runs, and not hidden.
+	fn answers_nowhere(&self, entity: Entity) -> bool {
+		if self.paths.contains(entity)
+			|| self.hidden.contains(entity)
+			|| self.members.contains(entity)
+		{
+			return false;
+		}
+		// the nearest action above, which runs it unless it is the router
+		self.ancestors
+			.iter_ancestors(entity)
+			.find(|ancestor| {
+				self.actions.contains(*ancestor)
+					|| self.paths.get(*ancestor).is_ok_and(|path| path.is_root)
+			})
+			.is_some_and(|above| {
+				self.paths.get(above).is_ok_and(|path| path.is_root)
+			})
 	}
 
 	/// Whether `entity` is `root` or sits anywhere beneath it.

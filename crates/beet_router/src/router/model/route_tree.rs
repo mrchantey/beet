@@ -36,7 +36,9 @@ pub struct PageRoute;
 /// Collects all routes (actions and scene routes) in an entity hierarchy and
 /// arranges them into a validated tree.
 ///
-/// Inserted on the root ancestor whenever a [`PathPattern`] is set.
+/// Inserted on each url space's root as its routes rebuild, woken by a
+/// [`PathPartial`], a route's action or the params either declares landing or
+/// leaving; the rebuild writes each route's [`PathPattern`].
 /// Ensures there is only a single route for any given path pattern and
 /// detects conflicts between dynamic and greedy segments that would
 /// cause ambiguous routing.
@@ -377,7 +379,7 @@ impl RouteTree {
 	) -> Option<(&ActionNode, Vec<SmolStr>)> {
 		let takes_tail = |node: &ActionNode| {
 			node.params.takes_any()
-				|| node.params.declares(RequestParams::NESTED_ARGS)
+				|| node.params.declares_flag(RequestParams::NESTED_ARGS)
 		};
 		let found = self.find(path);
 		if nested.is_empty() || found.is_some_and(takes_tail) {
@@ -539,7 +541,7 @@ impl core::fmt::Display for RouteTree {
 					writeln!(f, "    input:  {}", input)?;
 					writeln!(f, "    output: {}", output)?;
 				}
-				for param in action.params.params() {
+				for param in action.params.flag_fields() {
 					writeln!(f, "    {}", param.summary())?;
 				}
 			}
