@@ -25,10 +25,14 @@ testing = ["beet_core/testing", "beet_net/testing"]
 webdriver = ["build", "testing", "beet_net/webdriver", "beet_net/server"]
 
 [dependencies]
+beet_action = { workspace = true, features = ["std"] }
 beet_core = { workspace = true, features = ["std", "json"] }
 beet_net = { workspace = true, features = ["std", "json", "page"] }
+beet_router = { workspace = true, features = ["std", "json"] }
 beet_scene = { workspace = true, features = ["std", "json"] }
+beet_ui = { workspace = true, features = ["net", "rsx", "template", "style", "action"] }
 bevy = { workspace = true }
+serde = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 beet_infra = { workspace = true, optional = true }

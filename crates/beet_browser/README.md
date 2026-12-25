@@ -8,9 +8,12 @@ An extension is a package like any other. Its entry declares the browser runtime
 <Package name="garden" version="0.1.0">
 	<Runtime name="garden-extension" platform="browser" features=["web_extension"]/>
 </Package>
-<BrowserExtension title="Garden" gecko_id="garden@example.org"/>
-<Router>
-	<ExtensionBrowser/>
+<BrowserExtension title="Garden" gecko_id="garden@example.org" sites=["https://www.example.org/*"]/>
+<IndexedDbStore db_name="garden" {(JsonTableStore, UserTableStore)}/>
+<ExtensionBrowser/>
+<Router {Layout(Template("PageShell"))}>
+	<Route path="" {PrefabPage}><template><SiteList/></template></Route>
+	<TakeBackSite/>
 </Router>
 ```
 
@@ -27,7 +30,30 @@ flowchart TD
 	build --> folder["the extension's folder"]
 	folder --> background["the background, a running world"]
 	background -->|executeScript| page["page.js, in a shared page"]
+	background -->|"the pages of its router"| panel["panel.js, beside the user's page"]
 ```
+
+## Sharing a site
+
+An extension is installed holding no site. The entry names the ones its user may share (`sites`), the only ones a browser will ever let it have, and `<SiteList/>` offers each in the panel. A click there brings up the browser's own prompt, and `<TakeBackSite/>` gives one up again.
+
+- **The browser holds which are shared.** `SharedSites` reads them as the world starts and at each change, so one missed while the extension was stopped is not needed.
+- **A `Page` is of one site.** A tab that leaves for another is closed to it, even where that one is shared too, and one taken back is closed at once.
+- **What is read of a site is kept apart** (`SharedSites::with_tables`), in the package's `UserTableStore`, and removed whole as the site is taken back.
+
+A browser stops an extension's background after half a minute with nothing to do, and starts it again as a site is shared or taken back, a shared page loads or changes, or the panel is shown. So nothing lives in the world alone: a site's adapter reads the page again as it starts.
+
+## The panel
+
+The button opens it, a side panel in Chromium and a sidebar in Firefox, both `panel.html` showing the pages of the entry's `Router`. Its links and forms go to the running world, a form's fields as the params of the route it names. `SharedSites::announce` has it show itself again, and what its user was typing is kept.
+
+## What leaves
+
+The runtime reads the whole of a shared page and sends none of it but what a route declares with `Sends`: what kind of thing, a conversation or a page, and to which hosts. Two checks come from the one declaration. `Sends::send` refuses the rest, and the build writes the hosts into the policy the browser itself enforces, so an extension whose entry declares none can reach nothing.
+
+## A reply
+
+`SiteReplies::press` writes a reply down before the press that sends it. One cut short is looked for in its thread on the next start (`SiteReplies::recover`) and is `Unknown` where it is not there. Nothing sends it again but its user.
 
 ## What a page is asked
 
@@ -41,4 +67,4 @@ Neither browser lets an extension run text as code, so a page is asked a `PageFu
 
 ## Testing
 
-`just test-extension` builds an extension whose entry holds a `<PageSuite/>`, installs it in each browser with `beet_net`'s WebDriver client and has it run `page_test`, the suite every provider passes.
+`just test-extension` builds two extensions and installs each in both browsers with `beet_net`'s WebDriver client. One holds a `<PageSuite/>` and runs `page_test`, the suite every provider passes. The other is a `Guestbook`'s, the example of an adapter: the test shares its site from the panel, reads it, replies, waits for the browser to stop the background, wakes it and takes the site back. A driver cannot press a browser's own prompt, so each is told its answer beforehand.

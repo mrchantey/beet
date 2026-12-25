@@ -1,3 +1,4 @@
+use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -12,6 +13,8 @@ impl ExtensionScripts {
 	const PAGE: &'static str = include_str!("../../static/page.js");
 	const PAGE_REALM: &'static str = include_str!("../../static/page_realm.js");
 	const BACKGROUND: &'static str = include_str!("../../static/background.js");
+	const PANEL: &'static str = include_str!("../../static/panel.js");
+	const PANEL_HTML: &'static str = include_str!("../../static/panel.html");
 
 	/// `page.js`, a page's half, put into one as it is first asked something.
 	pub fn page() -> String {
@@ -29,9 +32,9 @@ impl ExtensionScripts {
 			.iter()
 			.map(|function| {
 				format!(
-					"\t{name}: {{\n\t\tbeet: (self, args) => globalThis.beet \
-					 ? beet.call({source}, self, args) : \"unprepared\",\n\t\t\
-					 page: {page_realm},\n\t}},\n",
+					"\t{name}: {{\n\t\tbeet: (self, args, site) => \
+					 globalThis.beet ? beet.call({source}, self, args, site) \
+					 : \"unprepared\",\n\t\tpage: {page_realm},\n\t}},\n",
 					name = Value::from(function.name()).to_json_string(),
 					source = function.source(),
 					page_realm = Self::PAGE_REALM
@@ -45,6 +48,14 @@ impl ExtensionScripts {
 				format!("{}export default {{\n{functions}}};\n", Self::HEADER)
 			})
 	}
+
+	/// `panel.js`, the panel's half, showing it again as the world says to.
+	pub fn panel() -> String {
+		Self::PANEL.replace("BEET_CHANNEL", SharedSites::CHANNEL)
+	}
+
+	/// `panel.html`, the page a browser opens the panel at.
+	pub fn panel_html() -> &'static str { Self::PANEL_HTML }
 
 	/// `background.js`, starting the runtime at `runtime`, its path less its
 	/// extension, on the package `package` names.
@@ -71,13 +82,15 @@ mod test {
 		ExtensionScripts::functions(&functions)
 			.xpect_contains("\"garden/rows\": {")
 			.xpect_contains(
-				"beet.call(function(){ return this.rows.length; }, self, args)",
+				"beet.call(function(){ return this.rows.length; }, self, args, site)",
 			)
 			.xpect_contains(
 				"(function(){ return this.rows.length; }).apply(self, args)",
 			)
 			.xnot()
 			.xpect_contains("BEET_");
-		ExtensionScripts::page().xnot().xpect_contains("BEET_");
+		for script in [ExtensionScripts::page(), ExtensionScripts::panel()] {
+			script.xnot().xpect_contains("BEET_");
+		}
 	}
 }

@@ -5,7 +5,7 @@ use beet_core::prelude::*;
 /// A session and the driver process started for it. Dropped, it closes the
 /// browser, then kills the driver: a driver killed alone leaves Firefox running
 /// and holding its profile.
-pub(super) struct DriverSession {
+pub struct DriverSession {
 	session: Session,
 	/// `None` once killed.
 	process: Option<ClientProcess>,

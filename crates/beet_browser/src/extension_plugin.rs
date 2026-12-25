@@ -13,6 +13,11 @@ impl Plugin for ExtensionPlugin {
 		app.install_types::<PagePlugin>()
 			.register_type::<BrowserExtension>()
 			.register_type::<ExtensionBrowser>()
+			.register_type::<SharedSites>()
+			.register_type::<Sends>()
+			.register_type::<SitePattern>()
+			.register_type::<SiteList>()
+			.register_type::<TakeBackSite>()
 			.install((
 				Self::LOCATE,
 				Self::LOOK,
@@ -21,7 +26,12 @@ impl Plugin for ExtensionPlugin {
 				Self::PASS_NODE,
 			));
 		#[cfg(any(test, feature = "testing"))]
-		app.register_type::<PageSuite>();
+		app.register_type::<PageSuite>()
+			.register_type::<Guestbook>()
+			.register_type::<GuestbookReply>()
+			.install_types::<GuestbookPanel>()
+			.install(Guestbook::MESSAGES)
+			.add_observer(Guestbook::follow);
 	}
 }
 

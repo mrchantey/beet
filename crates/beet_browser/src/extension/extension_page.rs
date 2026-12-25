@@ -14,6 +14,9 @@ use send_wrapper::SendWrapper;
 #[derive(Debug, Clone)]
 pub struct ExtensionPage {
 	tab: i32,
+	/// The one site it is of. Asked of no other, though its tab goes to one
+	/// that is shared too.
+	site: SmolStr,
 }
 
 impl ExtensionPage {
@@ -23,16 +26,34 @@ impl ExtensionPage {
 	const INTERVAL: Duration = Duration::from_millis(10);
 	/// What a page answers before `page.js` is in it.
 	const UNPREPARED: &'static str = "unprepared";
+	/// What a page of another site answers.
+	const ELSEWHERE: &'static str = "elsewhere";
 
-	/// The page of the tab the browser calls `tab`.
-	pub(crate) fn new(tab: i32) -> Self { Self { tab } }
+	/// The page of the tab the browser calls `tab`, on the site `url` is of.
+	///
+	/// ## Errors
+	/// Errors where no extension reaches such a url.
+	pub(crate) fn new(tab: i32, url: &str) -> Result<Self> {
+		match ExtensionTabs::site(url) {
+			Some(site) => Self {
+				tab,
+				site: site.into(),
+			}
+			.xok(),
+			None => bevybail!("an extension reaches no `{url}`"),
+		}
+	}
 
 	/// The tab's id.
 	pub(super) fn tab(&self) -> i32 { self.tab }
 
-	/// Whether the tab has closed.
+	/// Whether the tab has closed, or left for another shared site.
 	pub(super) async fn is_closed(&self) -> bool {
-		ExtensionApi::tab(self.tab).await.is_none()
+		ExtensionApi::tab(self.tab).await.is_none_or(|tab| {
+			tab.url
+				.and_then(|url| ExtensionTabs::site(&url))
+				.is_some_and(|site| site != self.site.as_str())
+		})
 	}
 
 	/// Ask the page `function` in `realm`, of `node` where there is one.
@@ -69,7 +90,11 @@ impl ExtensionPage {
 			}
 			Some(node) => node.as_str().into(),
 		};
-		let args = Value::List(vec![node, Value::List(args)]);
+		let args = Value::List(vec![
+			node,
+			Value::List(args),
+			self.site.as_str().into(),
+		]);
 		// asked again once, a document new to the extension given its script
 		for _ in 0..2 {
 			let answer =
@@ -82,6 +107,9 @@ impl ExtensionPage {
 					{
 						return self.unreached(err).await.xerr();
 					}
+				}
+				Ok(Some(answer)) if answer == Self::ELSEWHERE => {
+					bevybail!("{} has left {}", self.describe(), self.site)
 				}
 				Ok(Some(answer)) => return Self::read(&answer),
 				Ok(None) => break,
@@ -158,6 +186,13 @@ impl ExtensionPage {
 	async fn go(&self, url: &Url) -> Result {
 		ExtensionTabs::require_shared(url).await?;
 		let url = url.to_string();
+		if ExtensionTabs::site(&url).as_deref() != Some(self.site.as_str()) {
+			bevybail!(
+				"{} is a page of {}: open {url} in another",
+				self.describe(),
+				self.site
+			);
+		}
 		let last = self.place().await.ok();
 		ExtensionApi::navigate(self.tab, &url).await?;
 		let page = |url: &str| url.split('#').next().map(str::to_string);

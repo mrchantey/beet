@@ -1,4 +1,5 @@
-async (token, args) => {
+async (token, args, site) => {
+	if (`${location.protocol}//${location.hostname}/*` !== site) return "elsewhere";
 	const plain = BEET_PLAIN;
 	try {
 		let self;

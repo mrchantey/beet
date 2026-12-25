@@ -19,7 +19,7 @@ use beet_core::prelude::*;
 /// declaring none is refused with what to declare.
 ///
 /// A consumer resolves them relative to itself
-/// ([`PackageTableStoreQuery`], [`resolve`](Self::resolve)), never by a
+/// ([`PackageTableStoreQuery`], [`resolve`](TableDesignation::resolve)), never by a
 /// world-wide lookup, and only when it belongs to the package the runtime
 /// runs, the one whose root carries the [`PackageStore`]. A package loaded
 /// beside it (a command rendering another entry, a hosted package) never
@@ -42,32 +42,6 @@ impl PackageTableStore {
 	                                       reaches its package's records \
 	                                       through its origin's routes, never \
 	                                       its tables";
-
-	/// The tables of the package `entity` belongs to, waiting out a
-	/// designated declaration whose table store is still attaching.
-	///
-	/// ## Errors
-	/// Errors as [`PackageTableStoreQuery::get`] refuses, once the wait is
-	/// over.
-	#[cfg(feature = "std")]
-	pub async fn resolve(entity: &AsyncEntity) -> Result<TableStore> {
-		let mut backoff = Backoff::default().with_max_attempts(5).stream();
-		while backoff.next().await.is_some() {
-			if let Some(store) = entity
-				.with_state::<PackageTableStoreQuery, _>(|entity, query| {
-					query.find(entity)
-				})
-				.await??
-			{
-				return Ok(store);
-			}
-		}
-		entity
-			.with_state::<PackageTableStoreQuery, _>(|entity, query| {
-				query.get(entity)
-			})
-			.await?
-	}
 }
 
 impl TableDesignation for PackageTableStore {

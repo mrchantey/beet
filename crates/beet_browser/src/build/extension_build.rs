@@ -12,6 +12,7 @@ use beet_scene::prelude::*;
 /// background.js            starts the runtime
 /// functions.js             what a page may be asked, by name
 /// page.js                  a page's half
+/// panel.html, panel.js     the panel, showing what the runtime renders
 /// package/                 the package's release, a PDS in files
 /// runtime/<name>/browser/  the runtime it runs on
 /// ```
@@ -58,7 +59,8 @@ impl ExtensionBuild {
 		let source = BlobStore::new(FsStore::new(dir.clone()));
 		let entry =
 			PackageCompiler::entry_in(&parsers, &source, &default()).await?;
-		let extension = Self::declared(&parsers, &source, &entry).await?;
+		let (extension, sends) =
+			Self::declared(&parsers, &source, &entry).await?;
 		let runtimes = RuntimeBuild::declared(
 			world,
 			dir,
@@ -100,7 +102,8 @@ impl ExtensionBuild {
 		for (name, text) in [
 			(
 				"manifest.json",
-				ExtensionManifest::new(&package, &extension).to_json_string(),
+				ExtensionManifest::new(&package, &extension, &sends)
+					.to_json_string(),
 			),
 			(
 				"background.js",
@@ -110,6 +113,8 @@ impl ExtensionBuild {
 				),
 			),
 			("page.js", ExtensionScripts::page()),
+			("panel.js", ExtensionScripts::panel()),
+			("panel.html", ExtensionScripts::panel_html().into()),
 		] {
 			fs_ext::write(out.join(name), text)?;
 		}
@@ -159,12 +164,12 @@ impl ExtensionBuild {
 		.xok()
 	}
 
-	/// The extension the entry at `entry` declares.
+	/// The extension the entry at `entry` declares, and all its routes send.
 	async fn declared(
 		parsers: &DocParsers,
 		source: &BlobStore,
 		entry: &FwdPath,
-	) -> Result<BrowserExtension> {
+	) -> Result<(BrowserExtension, Vec<Sends>)> {
 		let document =
 			parsers.read(&source.get_media(entry).await?, Some(entry))?;
 		let found = SceneMetaHoist::components::<BrowserExtension>(
@@ -172,8 +177,16 @@ impl ExtensionBuild {
 			parsers.def_ids(),
 			document.body(),
 		)?;
+		let sends = SceneMetaHoist::components::<Sends>(
+			&parsers.types().read(),
+			parsers.def_ids(),
+			document.body(),
+		)?
+		.into_iter()
+		.map(|(_, sends)| sends)
+		.collect();
 		match found.as_slice() {
-			[(_, extension)] => extension.clone().xok(),
+			[(_, extension)] => (extension.clone(), sends).xok(),
 			[] => bevybail!("`{entry}` declares no <BrowserExtension/>"),
 			_ => bevybail!("`{entry}` declares several <BrowserExtension/>"),
 		}
