@@ -1,8 +1,10 @@
 <!--
-The sign in acceptance fixture: a site of one page whose user signs in to their
-own atproto account from it, writes a beat to their public repo and signs out.
-The site keeps nothing of theirs and runs nothing for them, so a host of plain
-files serves it as well as its own server does.
+The sign in acceptance fixture: a site whose user signs in to their own atproto
+account from it, writes a beat to their public repo and signs out, and a
+checkout reading a profile from their public repo and another from their home,
+which the site syncs with their account. The site keeps nothing of theirs and
+runs nothing for them, so a host of plain files serves it as well as its own
+server does.
 -->
 <Package name="sign-in" version="0.1.0">
 	<Runtime name="beet-ui" platform="browser" features=["web_ui", "atproto"]/>
@@ -13,13 +15,16 @@ files serves it as well as its own server does.
 	from="public"
 	permissions=["repo:org.beet.beetmania.beat?action=create"]
 />
+<Collection name="app.bsky.actor.profile" from="public" key="literal:self"/>
+<Collection name="org.beet.profile" from="home" key="literal:self"/>
 <CallOnReady {(HttpServer, DomServer, SweepDescendants)}>
 	<RequireCfg cfg="feature:tui || feature:web"/>
 	<LocalStorageStore store_name="sign-in" {(JsonTableStore{path:".records"}, UserTableStore)}/>
 	<Router {Layout(Document("templates/Shell.bsx"))}>
 		<ServePackage/>
 		<ServeRuntimes/>
-		<Entity bx:cfg="feature:atproto"><AtprotoSignInRoutes/></Entity>
+		<Entity bx:cfg="feature:atproto"><AtprotoSignInRoutes home=true/></Entity>
 		<Route path="/" {ScenePage{document:"beats.bsx"}}/>
+		<Route path="checkout" {ScenePage{document:"checkout.bsx"}}/>
 	</Router>
 </CallOnReady>

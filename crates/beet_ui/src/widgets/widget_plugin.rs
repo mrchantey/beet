@@ -145,12 +145,20 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// a page's user joining, leaving and seeing who is in a group
 	#[cfg(feature = "scene")]
 	app.install_types::<super::group_controls::GroupControlsPlugin>();
-	// the consent control, drawn wherever a package's ask lands
+	// the consent control, drawn wherever a package's ask lands, and what the
+	// runtime itself asks
 	#[cfg(feature = "scene")]
 	app.install_types::<(
 		super::permission_prompt::PermissionPromptPlugin,
-		super::move_prompt::MovePromptPlugin,
+		super::RequestPromptPlugin<beet_scene::prelude::MoveRequest>,
+		super::RequestPromptPlugin<beet_scene::prelude::HomeOffer>,
 	)>();
+	// the theme a user set on another device or in another tab, worn as it
+	// arrives
+	#[cfg(feature = "scene")]
+	app.add_observer(super::SchemeToggle::follow)
+		.add_observer(super::SchemePin::follow)
+		.add_observer(crate::style::material::UserTheme::follow);
 	// a list of records' row labels and its delete's undo
 	#[cfg(feature = "scene")]
 	app.install_types::<super::record_list::RecordListPlugin>();

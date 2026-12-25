@@ -127,6 +127,21 @@ impl UserTheme {
 		OK
 	}
 
+	/// Observer: read each surface's layers again as every layer is, ie what
+	/// its user set on another device.
+	#[cfg(feature = "scene")]
+	pub(crate) fn follow(
+		_ev: On<beet_scene::prelude::LayersRefreshed>,
+		surfaces: Query<Entity, With<UserTheme>>,
+		mut commands: Commands,
+	) {
+		for surface in surfaces.iter() {
+			commands.entity(surface).queue_async_local(
+				async |surface: AsyncEntity| Self::read(&surface).await,
+			);
+		}
+	}
+
 	/// The records `surface`'s user keeps, the theme's collection declared
 	/// theirs.
 	///

@@ -1,10 +1,12 @@
 //! Beet's own lexicons: the record family, the scene body, the float and the
-//! package space type, generated from the types that write them.
+//! space types, generated from the types that write them.
 use crate::prelude::*;
 
 impl LexiconSet {
 	/// What a consent screen calls a package space.
 	pub const PACKAGE_SPACE_TITLE: &'static str = "Beet package";
+	/// What a consent screen calls a person's home.
+	pub const HOME_SPACE_TITLE: &'static str = "Beet home";
 
 	/// Beet's lexicons, published by the account whose `_lexicon.<domain>`
 	/// records name it ([`lexicon_records`](Self::lexicon_records)), named
@@ -17,8 +19,9 @@ impl LexiconSet {
 	/// [`AuthorizationRecord`]'s and [`MovedRecord`]'s,
 	/// the scene body a standard site document's `content` carries inline
 	/// and the [`SceneLink`] its `links` carries, the float every record
-	/// writes a float as, and the package space type,
-	/// `org.beet.space.package`, which defines no schema.
+	/// writes a float as, and the two space types, a package's
+	/// `org.beet.space.package` and a person's home, `org.beet.space.home`,
+	/// which define no schema.
 	///
 	/// `tables` are the typed tables of crates this one cannot name, each a
 	/// collection under [`BEET`](Self::BEET) whose lexicon its fields
@@ -93,6 +96,13 @@ impl LexiconSet {
 				AuthorizationRecord::COLLECTION,
 				MovedRecord::COLLECTION,
 			],
+		})?;
+		// a home also holds a record of any component type its owner sets
+		// everywhere, ie a theme, whose crates this one cannot name
+		set.insert(&SpaceRef::HOME.main(), LexiconSchema::Space {
+			key: "literal:self".into(),
+			title: Some(Self::HOME_SPACE_TITLE.into()),
+			collections: vec![AuthorizationRecord::COLLECTION],
 		})?;
 		let authority = domain.split('.').rev().collect::<Vec<_>>().join(".");
 		match authority.as_str() {

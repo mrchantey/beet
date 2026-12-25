@@ -30,6 +30,8 @@ pub struct UserSecretStore {
 	/// The directory and identity, `None` for this user's own, found on
 	/// each use.
 	location: Option<UserSecretDir>,
+	/// The folder below the directory, `None` for the directory itself.
+	folder: Option<SmolStr>,
 }
 
 /// Where a [`UserSecretStore`] keeps its secrets, and who opens them.
@@ -64,7 +66,15 @@ impl UserSecretStore {
 	pub fn new(dir: AbsPath, identity: AgeIdentityFile) -> Self {
 		Self {
 			location: Some(UserSecretDir { dir, identity }),
+			folder: None,
 		}
+	}
+
+	/// Keep the secrets in `folder` below the directory, apart from every
+	/// other's, ie the session of a terminal's user.
+	pub fn with_folder(mut self, folder: impl Into<SmolStr>) -> Self {
+		self.folder = Some(folder.into());
+		self
 	}
 
 	/// Whether `secret` is kept, without opening it.
@@ -98,10 +108,15 @@ impl UserSecretStore {
 
 	/// The directory holding the secrets.
 	fn dir(&self) -> Result<AbsPath> {
-		match &self.location {
-			Some(location) => location.dir.clone().xok(),
-			None => AbsPath::new(fs_ext::data_dir()?.join(Self::DIR))?.xok(),
+		let dir = match &self.location {
+			Some(location) => location.dir.clone(),
+			None => AbsPath::new(fs_ext::data_dir()?.join(Self::DIR))?,
+		};
+		match &self.folder {
+			Some(folder) => dir.join(folder.as_str()),
+			None => dir,
 		}
+		.xok()
 	}
 
 	/// The identity each secret is sealed to.

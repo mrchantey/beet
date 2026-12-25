@@ -57,7 +57,10 @@ impl PackageSpaceStore {
 		stores: Query<Entity, With<PackageSpaceStore>>,
 		device: Query<
 			Entity,
-			(With<UserTableStore>, Without<PackageSpaceStore>),
+			(
+				Or<(With<UserTableStore>, With<HomeTableStore>)>,
+				Without<PackageSpaceStore>,
+			),
 		>,
 		accounts: PdsQuery,
 		mut commands: Commands,

@@ -580,7 +580,16 @@ impl CollectionDecl {
 
 /// Where a collection another package or app defined lives.
 #[derive(
-	Debug, Clone, Copy, PartialEq, Eq, Reflect, Serialize, Deserialize,
+	Debug,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	PartialOrd,
+	Ord,
+	Reflect,
+	Serialize,
+	Deserialize,
 )]
 #[reflect(
 	Serialize,

@@ -141,6 +141,47 @@ impl Map {
 			.collect()
 	}
 
+	/// `ours` and `theirs`, two versions of one map, merged three ways
+	/// against `base`, the version both came from, `None` where they came
+	/// from none: each key from the side that changed it, and where both
+	/// changed one, `ours` where `prefer_ours`, else `theirs`. A value is
+	/// taken whole, a nested map or a list among them.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let base = Map::new([("hue", 1), ("contrast", 1)]);
+	/// let ours = Map::new([("hue", 2), ("contrast", 1)]);
+	/// let theirs = Map::new([("hue", 1), ("contrast", 2)]);
+	/// Map::merge_three_way(Some(&base), &ours, &theirs, true)
+	/// 	.xpect_eq(Map::new([("hue", 2), ("contrast", 2)]));
+	/// ```
+	pub fn merge_three_way(
+		base: Option<&Self>,
+		ours: &Self,
+		theirs: &Self,
+		prefer_ours: bool,
+	) -> Self {
+		let mut merged = Self::default();
+		for key in ours.0.keys().chain(theirs.0.keys()) {
+			let (our_value, their_value, base_value) = (
+				ours.0.get(key),
+				theirs.0.get(key),
+				base.and_then(|base| base.0.get(key)),
+			);
+			let value = match () {
+				_ if our_value == their_value => our_value,
+				_ if our_value == base_value => their_value,
+				_ if their_value == base_value => our_value,
+				_ if prefer_ours => our_value,
+				_ => their_value,
+			};
+			if let Some(value) = value {
+				merged.0.insert(key.clone(), value.clone());
+			}
+		}
+		merged
+	}
+
 	/// Gets a value by key.
 	///
 	/// ## Errors

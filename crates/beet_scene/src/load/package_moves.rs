@@ -56,15 +56,6 @@ impl MoveRequest {
 		}
 	}
 
-	/// The request as the user reads it.
-	pub fn summary(&self) -> String {
-		format!(
-			"{} moved to {}. Take what you saved for it, and what you \
-			 allowed it, along?",
-			self.from, self.to
-		)
-	}
-
 	/// Observer: carry what the request on the entity a [`CarrySpace`] names
 	/// asks for, then read everything shown again from where it is now.
 	pub(crate) fn carry(
@@ -87,6 +78,24 @@ impl MoveRequest {
 		);
 		OK
 	}
+}
+
+impl UserRequest for MoveRequest {
+	const CLASS: &'static str = "move-prompt";
+	const AGREE: &'static str = "Take it along";
+	const DECLINE: &'static str = "Not now";
+	fn summary(&self) -> String {
+		format!(
+			"{} moved to {}. Take what you saved for it, and what you \
+			 allowed it, along?",
+			self.from, self.to
+		)
+	}
+	fn agree(entity: &mut EntityCommands) {
+		entity.trigger(|entity| CarrySpace { entity });
+	}
+	/// Writes nothing, so the next visit asks again.
+	fn decline(entity: &mut EntityCommands) { entity.try_remove::<Self>(); }
 }
 
 /// What the user of a runtime keeps for the package an entity is under.
