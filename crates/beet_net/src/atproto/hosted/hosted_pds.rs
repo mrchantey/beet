@@ -317,6 +317,10 @@ impl HostedPds {
 
 	/// The public repo's latest signed commit.
 	pub async fn commit(&self) -> Result<Option<RepoCommit>> {
+		self.whole(|| self.commit_now()).await
+	}
+
+	async fn commit_now(&self) -> Result<Option<RepoCommit>> {
 		let Some(HostedRepo {
 			head: RepoHead::Tree { commit, .. },
 			..
@@ -669,7 +673,7 @@ impl HostedPds {
 		collection: &Nsid,
 		rkey: &Rkey,
 	) -> Result<Vec<u8>> {
-		let Some(commit) = self.commit().await? else {
+		let Some(commit) = self.commit_now().await? else {
 			return Err(self.missing_repo());
 		};
 		let (root, block) = commit.block()?;
@@ -1912,6 +1916,40 @@ mod test {
 		.await
 		.unwrap();
 		verified(&hosted).await.records.len().xpect_eq(6);
+	}
+
+	/// A write overtaken between any two of its reads is made again, as one
+	/// overtaken before it lands is, and whoever reads the commit meanwhile
+	/// reads one.
+	///
+	/// REGRESSION: one reading the tree as another write retired its blocks
+	/// was refused, the repo said to lack a block.
+	#[beet_core::test]
+	async fn an_overtaken_write_is_made_again() {
+		let hosted =
+			over(FaultyTableStore::new(InMemoryTableStore::new()).yielding())
+				.await;
+		let pds = public(&hosted);
+		for steps in 0..24 {
+			let put = async |name: &str| {
+				let record =
+					note(&format!("{name}{steps}"), value!({ "n": steps }));
+				pds.put_record(&collection(), record).await
+			};
+			let late = async {
+				for _ in 0..steps {
+					futures_lite::future::yield_now().await;
+				}
+				futures_lite::future::try_zip(put("late"), async {
+					hosted.commit().await?.unwrap().xok()
+				})
+				.await
+			};
+			futures_lite::future::try_zip(put("early"), late)
+				.await
+				.unwrap();
+		}
+		verified(&hosted).await.records.len().xpect_eq(48);
 	}
 
 	#[beet_core::test]

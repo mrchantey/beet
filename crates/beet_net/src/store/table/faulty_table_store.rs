@@ -2,6 +2,7 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
+use core::sync::atomic::AtomicBool;
 use core::sync::atomic::AtomicU8;
 use core::sync::atomic::AtomicUsize;
 use core::sync::atomic::Ordering;
@@ -43,6 +44,9 @@ pub struct FaultyTableStore {
 	/// The writes left before the machine stops, see
 	/// [`stop_after`](FaultyTableStore::stop_after).
 	writes_left: Arc<AtomicUsize>,
+	/// Whether a read lets others go first, see
+	/// [`yielding`](FaultyTableStore::yielding).
+	yields: Arc<AtomicBool>,
 }
 
 /// An operation of a [`TableProvider`] a [`FaultyTableStore`] can fail.
@@ -103,7 +107,15 @@ impl FaultyTableStore {
 			spared: default(),
 			gate: default(),
 			writes_left: Arc::new(AtomicUsize::new(usize::MAX)),
+			yields: default(),
 		}
+	}
+
+	/// Let whatever else runs take a step before each read is served: for a
+	/// test landing one caller's write between another's reads.
+	pub fn yielding(self) -> Self {
+		self.yields.store(true, Ordering::SeqCst);
+		self
 	}
 
 	/// Land `writes` more puts, removals and batches, then fail every
@@ -154,6 +166,13 @@ impl FaultyTableStore {
 	/// Panics while one is already in flight.
 	pub fn hold(&self) -> async_lock::RwLockWriteGuardArc<()> {
 		self.gate.try_write_arc().expect("the store is in use")
+	}
+
+	async fn before_read(&self) {
+		if self.yields.load(Ordering::SeqCst) {
+			futures_lite::future::yield_now().await;
+		}
+		self.gate.read().await;
 	}
 
 	/// How many times `op` was called, failed or not.
@@ -226,6 +245,7 @@ impl TableProvider for FaultyTableStore {
 			spared: self.spared.clone(),
 			gate: self.gate.clone(),
 			writes_left: self.writes_left.clone(),
+			yields: self.yields.clone(),
 		}))
 	}
 	fn supports(&self, capability: Capability) -> bool {
@@ -247,7 +267,7 @@ impl TableProvider for FaultyTableStore {
 				let (this, table, key) =
 					(self.clone(), table.clone(), key.clone());
 				Box::pin(async move {
-					this.gate.read().await;
+					this.before_read().await;
 					this.inner.provider().get_row(&table, &key).await
 				})
 			}
@@ -292,7 +312,7 @@ impl TableProvider for FaultyTableStore {
 			None => {
 				let (this, table) = (self.clone(), table.clone());
 				Box::pin(async move {
-					this.gate.read().await;
+					this.before_read().await;
 					this.inner.provider().scan_rows(&table, scan).await
 				})
 			}
