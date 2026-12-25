@@ -377,6 +377,13 @@ mod test {
 			.xpect_eq(JoinPolicy::Invite);
 		// founding it again changes nothing
 		garden.found(account).await.unwrap();
+		// a password would act within nobody's roles
+		host.host
+			.create_app_password(&did, "phone", false)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("a group has no password");
 
 		// the account made, then the host stopped before any of its spaces
 		let half = Did::parse("did:plc:halfhalfhalfhalfhalfhalf").unwrap();
