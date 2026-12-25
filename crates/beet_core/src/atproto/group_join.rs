@@ -191,8 +191,9 @@ pub enum JoinAnswer {
 }
 
 /// The specification's methods a group's host serves, each named by its
-/// lexicon. The first three are a person's own, called as their account
-/// through its PDS, and the rest the group's.
+/// lexicon. [`PERSONAL`](Self::PERSONAL) are a person's own, called as their
+/// account through its PDS, and the rest the group's, called by a session
+/// signed in as it.
 pub struct GroupMethod;
 
 impl GroupMethod {
@@ -207,6 +208,38 @@ impl GroupMethod {
 	pub const LIST_JOIN_REQUESTS: Nsid = nsid!("org.atgrp.listJoinRequests");
 	/// Turn one of them down.
 	pub const DENY_JOIN_REQUEST: Nsid = nsid!("org.atgrp.denyJoinRequest");
+	/// Report something, a [`ModReport`] beside the group.
+	pub const SUBMIT_REPORT: Nsid = nsid!("org.atgrp.mod.submitReport");
+	/// Ask for a label or an ejection to be looked at again.
+	pub const SUBMIT_APPEAL: Nsid = nsid!("org.atgrp.mod.submitAppeal");
+	/// List what the group did about oneself, each a [`ModEventView`].
+	pub const QUERY_SELF_HISTORY: Nsid =
+		nsid!("org.atgrp.mod.querySelfHistory");
+	/// List the queue, each a [`SubjectView`].
+	pub const QUERY_SUBJECTS: Nsid = nsid!("org.atgrp.mod.querySubjects");
+	/// List what happened to one subject, each a [`ModEventView`].
+	pub const QUERY_SUBJECT_HISTORY: Nsid =
+		nsid!("org.atgrp.mod.querySubjectHistory");
+	/// Change one subject, a [`SubjectUpdate`].
+	pub const UPDATE_SUBJECT: Nsid = nsid!("org.atgrp.mod.updateSubject");
+
+	/// The methods a person calls as themselves.
+	pub const PERSONAL: [Nsid; 6] = [
+		Self::REQUEST_JOIN,
+		Self::CANCEL_JOIN_REQUEST,
+		Self::LEAVE_GROUP,
+		Self::SUBMIT_REPORT,
+		Self::SUBMIT_APPEAL,
+		Self::QUERY_SELF_HISTORY,
+	];
+	/// The methods a session signed in as the group calls.
+	pub const OF_GROUP: [Nsid; 5] = [
+		Self::LIST_JOIN_REQUESTS,
+		Self::DENY_JOIN_REQUEST,
+		Self::QUERY_SUBJECTS,
+		Self::QUERY_SUBJECT_HISTORY,
+		Self::UPDATE_SUBJECT,
+	];
 }
 
 #[cfg(test)]

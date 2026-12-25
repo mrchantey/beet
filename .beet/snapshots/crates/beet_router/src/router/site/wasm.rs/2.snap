@@ -1,0 +1,89 @@
+{
+  "contract": 1,
+  "store": {
+    "database": "todos",
+    "path": ".records"
+  },
+  "upstream": {
+    "package": "@did:web:localhost/todos#main",
+    "$type": "org.beet.upstream"
+  },
+  "sandbox": "/_script-sandbox",
+  "subjects": [
+    {
+      "target": "routes/page.bsx#0/org.beet.core#value",
+      "key": "rrv24f2udyxq22k3amax24vba2",
+      "default": {
+        "user": {
+          "name": "Ada"
+        },
+        "tone": "warm",
+        "count": {
+          "$type": "org.beet.core#float",
+          "value": "1.5"
+        }
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "node": "body/0",
+      "slot": {
+        "attribute": {
+          "name": "class",
+          "classes": [
+            "inline-fd2554f90c9983d7"
+          ]
+        }
+      },
+      "subject": 0,
+      "field": "tone",
+      "served": "warm inline-fd2554f90c9983d7"
+    },
+    {
+      "node": "body/0",
+      "slot": {
+        "attribute": {
+          "name": "title"
+        }
+      },
+      "subject": 0,
+      "field": "user.name",
+      "served": "Ada"
+    },
+    {
+      "node": "body/0/0",
+      "slot": {
+        "text": {
+          "offset": 0
+        }
+      },
+      "subject": 0,
+      "field": "user.name",
+      "served": "Ada"
+    },
+    {
+      "node": "body/0/0",
+      "slot": {
+        "text": {
+          "offset": 8
+        }
+      },
+      "subject": 0,
+      "field": "count",
+      "served": "1.5"
+    },
+    {
+      "node": "body/1/0",
+      "slot": {
+        "text": {
+          "offset": 0
+        }
+      },
+      "subject": 0,
+      "field": "user.name",
+      "served": "Ada"
+    }
+  ],
+  "scripts": []
+}

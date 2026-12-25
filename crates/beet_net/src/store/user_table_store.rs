@@ -59,13 +59,12 @@ mod test {
 	fn resolves_per_package() {
 		let mut world = StorePlugin.into_world();
 		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
-		let user = tables();
-		world.spawn((ChildOf(root), user.clone(), UserTableStore));
+		let user = world.spawn((ChildOf(root), tables(), UserTableStore)).id();
 		let router = world.spawn(ChildOf(root)).id();
 		let route = world.spawn(ChildOf(router)).id();
 		designated(&mut world, route)
 			.unwrap()
-			.same(&user)
+			.same(world.entity(user).get::<TableStore>().unwrap())
 			.xpect_true();
 		world
 			.with_state::<AncestorQuery<&TableStore>, _>(|query| {

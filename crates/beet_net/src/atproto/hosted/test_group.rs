@@ -224,6 +224,266 @@ mod test {
 		}
 	}
 
+	/// The garden's package, its members writing in it, where Bob, let in,
+	/// wrote the post answered.
+	async fn bobs_post(garden: &Pds, bob_account: &Pds) -> AtUri {
+		let space = package(garden).await;
+		let mut policy = GroupPolicy::package();
+		policy.set_grant(
+			RoleGrant::new(RoleId::MEMBER)
+				.with_read(true)
+				.with_write(true),
+		);
+		garden
+			.space(space.clone())
+			.unwrap()
+			.update_space(SpacePolicy::of_group(&policy))
+			.await
+			.unwrap();
+		GroupRoster::new(garden.clone())
+			.admit(&bob(), vec![RoleId::MEMBER])
+			.await
+			.unwrap();
+		bob_account
+			.space(space)
+			.unwrap()
+			.put_record(
+				&nsid!("com.example.post"),
+				Rkeyed::new(
+					Rkey::parse("a").unwrap(),
+					value!({ "text": "buy" }).try_into().unwrap(),
+				),
+			)
+			.await
+			.unwrap()
+			.uri
+	}
+
+	/// A post reported waits for a moderator, who learns who reported it and
+	/// labels it, which its author appeals, learning what was done and never
+	/// by whom: each step in the queue and none of it a record but the label.
+	#[beet_core::test]
+	async fn a_report_is_settled_and_appealed() {
+		let host = garden().await;
+		host.set_join_policy(&group(), JoinPolicy::Open)
+			.await
+			.unwrap();
+		let garden = account(&host, &group()).await;
+		let moderation = GroupModeration::new(garden.clone());
+		let bob_account = account(&host, &bob()).await;
+		let bob_groups = PersonGroups::new(bob_account.clone())
+			.with_resolver(host.resolver());
+		let ada_groups = person(&host, &ada()).await;
+		let post = LabelSubject::Record(bobs_post(&garden, &bob_account).await);
+
+		// nothing done yet, so nothing to appeal
+		bob_groups
+			.appeal(&group(), &post, None)
+			.await
+			.unwrap_err()
+			.xmap(|err| XrpcError::is(&err, "NotAppealable"))
+			.xpect_true();
+		let rule = moderation
+			.add_rule(RuleRecord::new("No selling", "Swap instead"))
+			.await
+			.unwrap();
+		let report = ModReport::new(post.clone(), ReportReason::Violation)
+			.with_rule(rule)
+			.with_reason("again");
+		ada_groups.report(&group(), &report).await.unwrap();
+		ada_groups.report(&group(), &report).await.unwrap();
+		let open =
+			async || moderation.queue(Some(SubjectStatus::Open)).await.unwrap();
+		let waiting = open().await;
+		waiting.len().xpect_eq(1);
+		waiting[0].report_count.xpect_eq(2);
+		moderation.history(&post).await.unwrap()[0]
+			.created_by
+			.clone()
+			.xpect_eq(Some(ada()));
+
+		// labeled twice is labeled once
+		let label =
+			moderation.label(&post, LabelValue::TAKEDOWN).await.unwrap();
+		moderation
+			.label(&post, LabelValue::TAKEDOWN)
+			.await
+			.unwrap()
+			.xpect_eq(label);
+		moderation.resolve(&post, Some("sold")).await.unwrap();
+		open().await.xpect_empty();
+		let told = bob_groups.moderation(&group()).await.unwrap();
+		told.iter()
+			.map(|event| (event.created_by.clone(), event.event.clone()))
+			.collect::<Vec<_>>()
+			.xmap(|events| match events.as_slice() {
+				[
+					(
+						None,
+						ModEvent::Status {
+							status: SubjectStatus::Resolved,
+							note: None,
+						},
+					),
+					(None, ModEvent::Label { deleted: false, .. }),
+				] => true,
+				other => panic!("{other:?}"),
+			})
+			.xpect_true();
+		// nobody appeals for them
+		ada_groups
+			.appeal(&group(), &post, None)
+			.await
+			.unwrap_err()
+			.xmap(|err| XrpcError::is(&err, "InvalidSubject"))
+			.xpect_true();
+		bob_groups
+			.appeal(&group(), &post, Some("a gift"))
+			.await
+			.unwrap();
+		open().await[0].subject.clone().xpect_eq(post.clone());
+		moderation
+			.unlabel(&post, &LabelValue::TAKEDOWN)
+			.await
+			.unwrap()
+			.xpect_eq(1);
+		moderation.labels_of(&post).await.unwrap().xpect_empty();
+		// a member has no say, nor sees the queue
+		let read = GroupModeration::read_by(bob_account, group());
+		read.rules().await.unwrap().len().xpect_eq(1);
+		read.label(&post, LabelValue::TAKEDOWN).await.unwrap_err();
+		read.queue(None).await.unwrap_err();
+	}
+
+	/// Whoever is put out appeals it though they are out, reaching the queue,
+	/// where one who left has nothing to appeal.
+	#[beet_core::test]
+	async fn an_ejected_member_appeals() {
+		let host = garden().await;
+		host.set_join_policy(&group(), JoinPolicy::Open)
+			.await
+			.unwrap();
+		let garden = account(&host, &group()).await;
+		let moderation = GroupModeration::new(garden.clone());
+		let groups = person(&host, &bob()).await;
+		let me = LabelSubject::Account(bob());
+		groups.join(&group(), None).await.unwrap();
+		groups.leave(&group()).await.unwrap();
+		groups.appeal(&group(), &me, None).await.unwrap_err();
+
+		groups.join(&group(), None).await.unwrap();
+		GroupRoster::new(garden).remove(&bob()).await.unwrap();
+		moderation
+			.queue(Some(SubjectStatus::Open))
+			.await
+			.unwrap()
+			.xpect_empty();
+		groups
+			.appeal(&group(), &me, Some("I only asked"))
+			.await
+			.unwrap();
+		let open = moderation.queue(Some(SubjectStatus::Open)).await.unwrap();
+		open.len().xpect_eq(1);
+		open[0].subject.clone().xpect_eq(me.clone());
+		moderation
+			.history(&me)
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|event| event.event)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				ModEvent::Appeal {
+					note: Some("I only asked".into()),
+				},
+				ModEvent::Eject {},
+			]);
+	}
+
+	/// Only what a person reads can they report, of the kinds the group
+	/// takes, and a label goes only beside what it is of.
+	#[beet_core::test]
+	async fn refuses_what_is_not_its_own() {
+		let host = garden().await;
+		let garden = account(&host, &group()).await;
+		let bob_account = account(&host, &bob()).await;
+		let moderation = GroupModeration::new(garden.clone());
+		let bob_groups = PersonGroups::new(bob_account.clone())
+			.with_resolver(host.resolver());
+		let uri = bobs_post(&garden, &bob_account).await;
+		let post = LabelSubject::Record(uri.clone());
+		let refused = async |groups: &PersonGroups, subject: &LabelSubject| {
+			let report = ModReport::new(subject.clone(), ReportReason::Spam);
+			let err = groups.report(&group(), &report).await.unwrap_err();
+			err.downcast_ref::<XrpcError>()
+				.unwrap()
+				.error
+				.as_str()
+				.xpect_eq("InvalidSubject");
+		};
+		let cat = Did::parse("did:plc:dddddddddddddddddddddddd").unwrap();
+		host.add_account(&cat).await;
+		refused(&person(&host, &cat).await, &post).await;
+		refused(&bob_groups, &LabelSubject::Account(cat.clone())).await;
+		moderation
+			.put_labeler(
+				LabelerRecord::default()
+					.with_subject_types(vec!["account".into()]),
+			)
+			.await
+			.unwrap();
+		refused(&bob_groups, &post).await;
+
+		// a label of the post in the members space, where more may read it
+		garden
+			.group_members(&group())
+			.unwrap()
+			.put(&Rkeyed::new(
+				Rkey::from(Tid::now()),
+				LabelRecord::new(post, LabelValue::TAKEDOWN),
+			))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("written in the space of its subject");
+	}
+
+	/// Whoever is taken down leaves the writer set each space's syncers are
+	/// told, but for the members space, and is back in it once they are not.
+	#[beet_core::test]
+	async fn holds_out_who_is_taken_down() {
+		let host = garden().await;
+		let garden = account(&host, &group()).await;
+		let bob_account = account(&host, &bob()).await;
+		let moderation = GroupModeration::new(garden.clone());
+		let uri = bobs_post(&garden, &bob_account).await;
+		let space = garden
+			.space(uri.scope().space_ref().unwrap().clone())
+			.unwrap();
+		let writers = async || {
+			space
+				.list_writers()
+				.await
+				.unwrap()
+				.into_iter()
+				.map(|writer| writer.repo)
+				.collect::<HashSet<_>>()
+				.contains(&bob())
+		};
+		let account = LabelSubject::Account(bob());
+		writers().await.xpect_true();
+		moderation
+			.label(&account, LabelValue::TAKEDOWN)
+			.await
+			.unwrap();
+		writers().await.xpect_false();
+		moderation
+			.unlabel(&account, &LabelValue::TAKEDOWN)
+			.await
+			.unwrap();
+		writers().await.xpect_true();
+	}
+
 	/// An open group lets anyone in, one approving keeps them waiting until
 	/// a member who may lets them in or turns them down, and one inviting
 	/// lets in nobody else.

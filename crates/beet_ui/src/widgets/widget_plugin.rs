@@ -84,6 +84,8 @@ pub(crate) fn widget_plugin(app: &mut App) {
 			super::SchemeToggle::label
 				.run_if(any_with_component::<super::SchemeToggle>),
 		);
+	// a view follows the record it reads
+	app.register_type_data::<DynamicView, ReflectNeedsRuntime>();
 	// the account control shows who its user is as its page opens
 	app.register_type_data::<UserAccountControl, ReflectNeedsRuntime>()
 		.add_systems(
@@ -145,6 +147,10 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// a page's user joining, leaving and seeing who is in a group
 	#[cfg(feature = "scene")]
 	app.install_types::<super::group_controls::GroupControlsPlugin>();
+	// a page's user reporting what a group's members write, and its moderators
+	// answering
+	#[cfg(feature = "scene")]
+	app.install_types::<super::moderation_controls::ModerationControlsPlugin>();
 	// the consent control, drawn wherever a package's ask lands, and what the
 	// runtime itself asks
 	#[cfg(feature = "scene")]

@@ -1,0 +1,166 @@
+[
+	{
+		"name": "a field over a field",
+		"given": {
+			"under": {
+				"count": 0,
+				"name": "Ada"
+			},
+			"over": {
+				"count": 1
+			}
+		},
+		"expect": {
+			"count": 1,
+			"name": "Ada"
+		}
+	},
+	{
+		"name": "maps by key",
+		"given": {
+			"under": {
+				"user": {
+					"name": "Ada",
+					"age": 36
+				}
+			},
+			"over": {
+				"user": {
+					"age": 37
+				}
+			}
+		},
+		"expect": {
+			"user": {
+				"name": "Ada",
+				"age": 37
+			}
+		}
+	},
+	{
+		"name": "a list whole",
+		"given": {
+			"under": {
+				"tags": [
+					"a",
+					"b"
+				]
+			},
+			"over": {
+				"tags": [
+					"c"
+				]
+			}
+		},
+		"expect": {
+			"tags": [
+				"c"
+			]
+		}
+	},
+	{
+		"name": "a null is a value",
+		"given": {
+			"under": {
+				"count": 1
+			},
+			"over": {
+				"count": null
+			}
+		},
+		"expect": {
+			"count": null
+		}
+	},
+	{
+		"name": "a map over a scalar",
+		"given": {
+			"under": {
+				"user": "Ada"
+			},
+			"over": {
+				"user": {
+					"name": "Ada"
+				}
+			}
+		},
+		"expect": {
+			"user": {
+				"name": "Ada"
+			}
+		}
+	},
+	{
+		"name": "a float over a float",
+		"given": {
+			"under": {
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				}
+			},
+			"over": {
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "2.5"
+				}
+			}
+		},
+		"expect": {
+			"weight": {
+				"$type": "org.beet.core#float",
+				"value": "2.5"
+			}
+		}
+	},
+	{
+		"name": "an integer over a float",
+		"given": {
+			"under": {
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				}
+			},
+			"over": {
+				"weight": 2
+			}
+		},
+		"expect": {
+			"weight": 2
+		}
+	},
+	{
+		"name": "a scalar over a scalar",
+		"given": {
+			"under": 1,
+			"over": 2
+		},
+		"expect": 2
+	},
+	{
+		"name": "a key a prototype has",
+		"given": {
+			"under": {
+				"a": 1
+			},
+			"over": {
+				"constructor": {
+					"b": 2
+				},
+				"__proto__": {
+					"c": 3
+				}
+			}
+		},
+		"expect": {
+			"a": 1,
+			"constructor": {
+				"b": 2
+			},
+			"__proto__": {
+				"c": 3
+			}
+		}
+	}
+]

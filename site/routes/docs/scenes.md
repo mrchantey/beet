@@ -195,6 +195,24 @@ The user's home follows them between devices where the site declares `<AtprotoSi
 
 A page puts its user's part in a group in reach with three controls, drawn alike on the page and in the terminal. `<GroupMembership/>` shows how they stand in it and joins or leaves, asking the group where it lets in only who it approves. `<GroupMembers/>` lists who is in it, for a user who is in it too. `<GroupInvitations/>` lists every group's invitation waiting for them, and placing it is what makes them an inbox to be invited in. The group is the account the page's package belongs to, or the did a control's `group` names, and a site asks its users for their part in groups with `<AtprotoSignInRoutes groups=true/>`.
 
+What a group's members write is moderated from the same pages. `<ReportControl/>` inside a record reports it to the group's moderators, for one of the reasons they take and the rule it breaks, who alone learn who reported it. `<ModerationQueue/>` shows what waits to a user signed in as the group, each member of it by the roles they hold there, and takes it down, puts it back or puts its author out, and a site holding one asks for that with `<AtprotoSignInRoutes moderation=true/>`. Something taken down is gone from every list but its author's and the moderators' own, where `<RecordLabels/>` says so and lets its author ask for another look, and `<ModerationNotices/>` shows someone what was done about them and theirs, after they were put out too.
+
+A record in a group's space is labeled by the group's own record beside it. A row the package keeps in its tables is labeled by another collection of the package's, which says whose rows it labels and which roles may:
+
+```html
+<Collection name="org.beet.beetmania.message" owner="package" key="tid" read="anyone" create="members" delete="author">
+	<StringField name="text"/>
+</Collection>
+<Collection name="org.beet.beetmania.messageLabel" owner="package"
+	labels="org.beet.beetmania.message"
+	create="role:admin, role:moderator" delete="role:admin, role:moderator"/>
+<ul bx:for="$collection:org.beet.beetmania.message">
+	<li>{$record:text} <RecordLabels/> <ReportControl/></li>
+</ul>
+```
+
+A user signed in as the group is its `admin` there, so the queue takes a row down where that role may label it.
+
 A package that goes to another account, a person's to a group ie, is opened where it is now from the address it had, once its author says so with `beet move`. What a user saved for it and allowed it stays where it was until they agree to take it along, asked in a box over the page, and a release named exactly is opened where it was.
 
 A named record is checked against its collection's fields as it is read, after laying it over their defaults: a field added since it was written reads its default with nothing written, and a key the fields no longer declare is hidden, kept through every write, so a newer release's field written on another device survives an older one. A create omitting a `required` field is refused naming it. A collection's fields change only by a release, which is refused where the change would strand a stored record, by atproto's rule: a field's kind changed, a bound tightened, a field added or made required, or a required one removed. The fix is atproto's, a new field under a new name beside the old, or a new collection. An inline record has no schema to evolve against and is never invalid.

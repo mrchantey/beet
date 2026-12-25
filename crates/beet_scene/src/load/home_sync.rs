@@ -65,7 +65,7 @@ impl HomeSync {
 			let synced = Self::sync(&sync, &upstream, &mut report).await;
 			// one that failed may have written some of it here
 			if report.is_pulled() {
-				RecordsChannel::announce().await;
+				RecordsChannel::announce();
 				entity.world().with(SpaceVerbs::read_again).await;
 			}
 			for (table, key, reason) in &report.refused {
@@ -193,7 +193,7 @@ impl HomeOffer {
 			if is_taken
 				&& AccountTables::bring(&offer.visitor, &offer.account).await?
 			{
-				RecordsChannel::announce().await;
+				RecordsChannel::announce();
 				entity.world().with(SpaceVerbs::read_again).await;
 			}
 			offer.answered().await

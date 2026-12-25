@@ -1,5 +1,5 @@
 //! [`UserGroup`]: an atmosphere group as the runtime's user stands in it, and
-//! the events a page asks and changes that with.
+//! [`AskGroups`], the event a page asks and changes that with.
 use beet_core::prelude::*;
 
 /// How the runtime's user stands in a group.
@@ -75,89 +75,97 @@ pub enum GroupOp {
 	Leave,
 }
 
-/// Read a group as the runtime's user stands in it. Refused in a runtime
-/// signed in as nobody.
-#[derive(Debug, Clone, EntityEvent)]
-pub struct ReadGroup {
-	/// Any entity of the page asking.
-	pub entity: Entity,
-	/// The group.
-	pub group: Did,
-	/// Where the outcome goes.
-	pub reply: EventReply<Result<UserGroup>>,
+/// Something a page asks of its user's groups by an [`AskGroups`], its
+/// answer's type its own.
+pub trait GroupAsk: 'static + Send + Sync + core::fmt::Debug + Clone {
+	/// What it is answered with.
+	type Answer: 'static + Send + Sync;
 }
 
-impl ReadGroup {
-	/// A read of `group` asked from `entity`, and the receiver awaiting it.
+/// Ask `ask` of the groups of the runtime's user, as them. Refused in a
+/// runtime signed in as nobody, and where the group's host refuses.
+///
+/// - [`ReadGroup`], [`ReadInvitations`] and [`ChangeGroup`], how they stand
+///   in one
+/// - [`ReadGroupTerms`], [`ReportToGroup`], [`AppealToGroup`],
+///   [`ReadGroupNotices`] and [`ReadGroupLabels`], how one moderates what
+///   they read and write
+/// - [`ReadGroupReviews`] and [`ReviewInGroup`], its moderators' part, for a
+///   user signed in as the group
+#[derive(Debug, Clone, EntityEvent)]
+pub struct AskGroups<Ask: GroupAsk> {
+	/// Any entity of the page asking.
+	pub entity: Entity,
+	/// What is asked.
+	pub ask: Ask,
+	/// Where the outcome goes.
+	pub reply: EventReply<Result<Ask::Answer>>,
+}
+
+impl<Ask: GroupAsk> AskGroups<Ask> {
+	/// `ask` asked from `entity`, and the receiver awaiting its answer.
 	pub fn new(
 		entity: Entity,
-		group: Did,
-	) -> (Self, OnceValueRx<Result<UserGroup>>) {
+		ask: Ask,
+	) -> (Self, OnceValueRx<Result<Ask::Answer>>) {
 		let (reply, receiver) = EventReply::new();
-		(
-			Self {
-				entity,
-				group,
-				reply,
-			},
-			receiver,
-		)
+		(Self { entity, ask, reply }, receiver)
 	}
+
+	/// Ask `ask` from `entity` and await its answer.
+	///
+	/// ## Errors
+	/// Errors as it is refused, and where nothing in the runtime answers it.
+	pub async fn ask(entity: &AsyncEntity, ask: Ask) -> Result<Ask::Answer> {
+		let (event, answer) = Self::new(entity.id(), ask);
+		entity
+			.with(move |mut entity: EntityWorldMut| {
+				let reply = event.reply.clone();
+				entity.trigger(|_| event);
+				if let Some(reply) = reply.claim() {
+					reply.signal(Err(bevyhow!(
+						"this runtime reads no groups: its build has no \
+						 `atproto`"
+					)));
+				}
+			})
+			.await?;
+		answer.wait().await
+	}
+}
+
+/// Read a group as the runtime's user stands in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadGroup {
+	/// The group.
+	pub group: Did,
+}
+
+impl GroupAsk for ReadGroup {
+	type Answer = UserGroup;
 }
 
 /// Read the invitations waiting for the runtime's user, making the inbox
-/// they are written in the first time. Refused as [`ReadGroup`] is.
-#[derive(Debug, Clone, EntityEvent)]
-pub struct ReadInvitations {
-	/// Any entity of the page asking.
-	pub entity: Entity,
-	/// Where the outcome goes.
-	pub reply: EventReply<Result<Vec<UserInvitation>>>,
-}
+/// they are written in the first time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadInvitations;
 
-impl ReadInvitations {
-	/// A read asked from `entity`, and the receiver awaiting it.
-	pub fn new(
-		entity: Entity,
-	) -> (Self, OnceValueRx<Result<Vec<UserInvitation>>>) {
-		let (reply, receiver) = EventReply::new();
-		(Self { entity, reply }, receiver)
-	}
+impl GroupAsk for ReadInvitations {
+	type Answer = Vec<UserInvitation>;
 }
 
 /// Join, leave or turn down a group as the runtime's user, answered with how
 /// they stand in it from then on and followed by a [`UserGroupChanged`].
-/// Refused as [`ReadGroup`] is, and where the group's host refuses.
-#[derive(Debug, Clone, EntityEvent)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeGroup {
-	/// Any entity of the page asking.
-	pub entity: Entity,
 	/// The group.
 	pub group: Did,
 	/// What the user does.
 	pub op: GroupOp,
-	/// Where the outcome goes.
-	pub reply: EventReply<Result<GroupStanding>>,
 }
 
-impl ChangeGroup {
-	/// `op` on `group` asked from `entity`, and the receiver awaiting it.
-	pub fn new(
-		entity: Entity,
-		group: Did,
-		op: GroupOp,
-	) -> (Self, OnceValueRx<Result<GroupStanding>>) {
-		let (reply, receiver) = EventReply::new();
-		(
-			Self {
-				entity,
-				group,
-				op,
-				reply,
-			},
-			receiver,
-		)
-	}
+impl GroupAsk for ChangeGroup {
+	type Answer = GroupStanding;
 }
 
 /// The runtime's user stands in `group` as `standing` from now on, so

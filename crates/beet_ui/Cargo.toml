@@ -219,6 +219,8 @@ beet_net = { workspace = true, features = ["std", "serde", "fs", "http", "server
 # the in-browser reactivity test drives the fixture through the webdriver
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 beet_net = { workspace = true, features = ["webdriver", "testing"] }
+# what a script a page carries weighs, compressed as a server sends it
+brotli = { workspace = true }
 
 # the DOM render target (`render/dom`): the browser's document as a sink over
 # the same walk the string sink reads, painted and patched through `web_sys`,
@@ -229,6 +231,7 @@ beet_net = { workspace = true, features = ["webdriver", "testing"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = [
 	"Attr",
 	"CharacterData",

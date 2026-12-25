@@ -4,7 +4,7 @@ use alloc::borrow::Cow;
 use beet_core::prelude::*;
 
 /// A body to prune to one binary.
-pub(super) struct CfgPrune<'a> {
+pub(crate) struct CfgPrune<'a> {
 	body: &'a SceneBody,
 }
 
@@ -99,7 +99,7 @@ impl<'a> CfgPrune<'a> {
 
 	/// The condition an entity's components carry, by def id or the name a
 	/// document lowered with no registry wrote.
-	fn cfg(components: &EntityBody) -> Option<Cfg> {
+	pub fn cfg(components: &EntityBody) -> Option<Cfg> {
 		let value = components.get(components.key_of::<Cfg>()?).ok()?;
 		Cfg {
 			cfg: Self::str_field(value, "cfg").unwrap_or_default(),
@@ -127,7 +127,7 @@ impl<'a> CfgPrune<'a> {
 		let mut found = Vec::new();
 		let mut stack = vec![key.clone()];
 		while let Some(next) = stack.pop() {
-			match self.addressed(&next) {
+			match self.addressed(&next, (next == *key).then_some(&cfg.tag)) {
 				Some((tag, path)) => found.push(CfgExcluded {
 					condition: cfg.cfg.clone(),
 					tag: match next == *key && !cfg.tag.is_empty() {
@@ -155,16 +155,29 @@ impl<'a> CfgPrune<'a> {
 	}
 
 	/// The component of the entity keyed `key` declaring a `path`, by its
-	/// [label](EntityBody::type_label), and the path, if any does.
-	fn addressed(&self, key: &EntityKey) -> Option<(SmolStr, SmolStr)> {
-		self.body
+	/// [label](EntityBody::type_label), and the path, if any does. Where `tag`
+	/// is one of its components it alone is asked: the path of a table store
+	/// spread on an `<IndexedDbStore>` is the store's, and addresses nothing.
+	fn addressed(
+		&self,
+		key: &EntityKey,
+		tag: Option<&SmolStr>,
+	) -> Option<(SmolStr, SmolStr)> {
+		let components = self
+			.body
 			.entities
 			.get(key)?
 			.iter()
-			.find_map(|(name, value)| {
-				Self::str_field(value, "path")
-					.map(|path| (EntityBody::type_label(name), path))
-			})
+			.map(|(name, value)| (EntityBody::type_label(name), value))
+			.collect::<Vec<_>>();
+		let head = components.iter().find(|(label, _)| Some(label) == tag);
+		let path_of = |(label, value): &(SmolStr, &Value)| {
+			Self::str_field(value, "path").map(|path| (label.clone(), path))
+		};
+		match head {
+			Some(head) => path_of(head),
+			None => components.iter().find_map(path_of),
+		}
 	}
 
 	/// The children of each entity, in document order.
@@ -367,6 +380,18 @@ mod test {
 		excluded.path.as_str().xpect_eq("site");
 		excluded.tag.as_str().xpect_eq("Route");
 		excluded.message().contains("feature:lambda").xpect_true();
+	}
+
+	/// A path of something spread on an excluded element, ie the file a table
+	/// store keeps, addresses nothing.
+	#[beet_core::test]
+	fn a_spread_path_addresses_nothing() {
+		let (world, root) =
+			build(r#"<Extent bx:cfg="feature:lambda" {Route{path:"site"}}/>"#);
+		let tombstone = world.entity(root).get::<Children>().unwrap()[0];
+		let excluded = world.entity(tombstone).get::<CfgExcluded>().unwrap();
+		excluded.tag.as_str().xpect_eq("Extent");
+		excluded.path.is_empty().xpect_true();
 	}
 
 	/// Gating a GROUP is equivalent to gating each member: a `<Entity>` that

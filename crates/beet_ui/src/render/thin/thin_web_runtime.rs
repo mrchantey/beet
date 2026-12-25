@@ -1,0 +1,376 @@
+//! [`ThinWebRuntime`]: the script serving a page that needs no world.
+use super::PageTable;
+use crate::prelude::*;
+use beet_action::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+use bevy::platform::sync::LazyLock;
+
+/// The script a package ships as its
+/// [`ThinWebRuntime`](beet_core::prelude::Platform::ThinWebRuntime), written by
+/// hand and held by the binary that builds it.
+///
+/// ```bsx
+/// <Package name="todos" version="0.1.0">
+/// 	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
+/// 	<Runtime name="beet-thin" platform="thin-web"/>
+/// </Package>
+/// ```
+///
+/// It is two halves over one [`PageTable`]. The [head](Self::head) is in the
+/// page itself, after its table: it shows what the [`PaintReplica`] holds of
+/// the user's records before anything paints. The [body](Self::body) is the
+/// runtime's own file, the same for every page: it shows what their store
+/// holds, corrects the replica by it, follows what other tabs write
+/// ([`RecordsChannel`]), and answers a click with the page's own scripts. Either
+/// leaves a page that is not as its table says to a full runtime.
+///
+/// ## A click
+///
+/// Each script a click reaches runs in the page's [`ScriptSandbox`], one click
+/// at a time, reading and writing the records the table gives it. Its writes are
+/// held until every script of that click has answered, then stored in the one
+/// transaction they are read again in, so two tabs lose nothing of each other's
+/// and a click is stored whole or not at all. A call only a full runtime answers
+/// ends the run with nothing stored, and boots one with the click still queued
+/// ([`PreBoot`]).
+///
+/// Each file is written against the names Rust gives it here, so no address,
+/// collection or bound is spelled twice, and `value.js` and `write.js` are held
+/// to what a full runtime does by the cases in `conformance/`.
+pub struct ThinWebRuntime;
+
+impl ThinWebRuntime {
+	/// The runtime's one file ([`Platform::JS`]), a module.
+	pub fn body() -> &'static str {
+		static BODY: LazyLock<String> = LazyLock::new(|| {
+			[
+				ThinWebRuntime::names(&[
+					("GLOBAL", PreBoot::GLOBAL),
+					("RECORDS", RecordsChannel::NAME),
+					("WRITTEN", RecordsChannel::WRITTEN),
+					("UPSTREAM", UpstreamRecord::COLLECTION.as_str()),
+					("BLOBS", IndexedDbProtocol::OBJECT_STORE),
+					("FILE", JsonTableStore::FILE),
+					("EXTENSION", JsonTableStore::EXTENSION),
+					("SANDBOX", ScriptSandbox::SANDBOX),
+					("READY", ScriptSandbox::READY),
+				]),
+				ThinWebRuntime::value_names(),
+				format!(
+					"const CONTRACT={},REPLICA_BYTES={};",
+					PageTable::CONTRACT,
+					PaintReplica::MAX_BYTES
+				),
+				js_ext::compact(&IndexedDbProtocol::script()),
+				js_ext::compact(include_str!("write.js")),
+				js_ext::compact(include_str!("run.js")),
+				js_ext::compact(include_str!("body.js")),
+			]
+			.join("\n")
+		});
+		&BODY
+	}
+
+	/// The classic script of a page's head, after its [`PageTable`] and the
+	/// [`PreBoot`] script.
+	pub fn head() -> &'static str {
+		static HEAD: LazyLock<String> = LazyLock::new(|| {
+			format!(
+				"(()=>{{{}\n{}\n{}\n{}}})()",
+				ThinWebRuntime::names(&[
+					("GLOBAL", PreBoot::GLOBAL),
+					("TABLE", PageTable::SCRIPT_TYPE),
+					("REPLICA", PaintReplica::PREFIX),
+					("PARTITION", PaintReplica::PARTITION),
+				]),
+				ThinWebRuntime::value_names(),
+				js_ext::compact(include_str!("value.js")),
+				js_ext::compact(include_str!("head.js")),
+			)
+		});
+		&HEAD
+	}
+
+	/// What `value.js` and what is written over it read.
+	fn value_names() -> String {
+		Self::names(&[
+			("FLOAT", AtprotoValue::FLOAT.as_str()),
+			("PATCHES", PatchRecord::COLLECTION.as_str()),
+		])
+	}
+
+	/// Each name declared with its text.
+	fn names(names: &[(&str, &str)]) -> String {
+		names
+			.iter()
+			.map(|(name, text)| format!("{name}={text:?}"))
+			.collect::<Vec<_>>()
+			.join(",")
+			.xmap(|names| format!("const {names};"))
+	}
+}
+
+/// What a full runtime and `value.js` and `write.js` do with one case, in the
+/// embedded engine, so no browser is needed to hold the two alike.
+#[cfg(all(test, feature = "quickjs", not(target_arch = "wasm32")))]
+mod test {
+	use super::*;
+
+	/// The length of `text`, and compressed as a server sends it.
+	fn weigh(text: &str) -> (usize, usize) {
+		let mut sent = Vec::new();
+		brotli::BrotliCompress(&mut text.as_bytes(), &mut sent, &default())
+			.unwrap();
+		(text.len(), sent.len())
+	}
+
+	/// A page of prose is no heavier than it was with a script of its own for
+	/// its color scheme, and the runtime no heavier than what it does is worth.
+	#[beet_core::test]
+	fn keeps_its_budget() {
+		// a loader as a page carries it, its runtime's files named by content
+		let [glue, module] = [b"glue", b"wasm"].map(|bytes| Cid::raw(bytes));
+		let loader = format!(
+			"const mod = await import(\"/runtime/beet-ui/browser/main.js?build={glue}\");\n\
+			 await mod.default({{ module_or_path: fetch(\"/runtime/beet-ui/browser/main.wasm?build={module}\", {{ integrity: {:?} }}) }});\n\
+			 await mod.start?.();",
+			module.integrity().unwrap()
+		);
+		let pre_boot = PreBoot::script(BootPolicy::Never, Some(&loader));
+		let (raw, sent) =
+			weigh(&format!("{pre_boot}{}", ThinWebRuntime::head()));
+		raw.xpect_less_than(6073);
+		sent.xpect_less_than(2056);
+		let (raw, sent) = weigh(ThinWebRuntime::body());
+		raw.xpect_less_than(12289);
+		sent.xpect_less_than(4097);
+	}
+
+	/// What each case of `text` is answered with, by its name: `func` over what
+	/// it was `given`, run as the runtime runs it, beside what is expected.
+	/// `value` is absent for nothing, and `escalates` stands in for it where the
+	/// case is a full runtime's.
+	async fn thin(text: &str, func: &str) -> (Value, Value) {
+		let mut cases = Value::parse_json(text).unwrap();
+		let Value::List(items) = &mut cases else {
+			panic!("the cases are a list");
+		};
+		let mut expected = Vec::new();
+		for case in items.iter() {
+			let mut answer =
+				value!({ "name": (case.get("name").unwrap().clone()) });
+			for (from, name) in
+				[("expect", "value"), ("escalates", "escalates")]
+			{
+				if let (Some(expect), Ok(answer)) =
+					(case.get(from), answer.as_map_mut())
+				{
+					answer.insert(name, expect.clone());
+				}
+			}
+			expected.push(answer);
+		}
+		let script = Script::<Value, Value>::new(format!(
+			"(() => {{ {}\n{}\n{}\nconst func = {func};\n\
+			 return input.map(({{ name, given }}) => {{\n\
+			 try {{ return {{ name, value: func(given) }}; }}\n\
+			 catch (err) {{\n\
+			 if (err !== ESCALATE) throw err;\n\
+			 return {{ name, escalates: true }};\n\
+			 }} }}); }})()",
+			ThinWebRuntime::value_names(),
+			ThinWebRuntime::names(&[(
+				"UPSTREAM",
+				UpstreamRecord::COLLECTION.as_str()
+			)]),
+			[include_str!("value.js"), include_str!("write.js")]
+				.map(js_ext::compact)
+				.join("\n"),
+		));
+		let answers = AsyncPlugin::world()
+			.run_async_local_then(move |world| async move {
+				script.run(cases, world, &ScriptConfig::default()).await
+			})
+			.await
+			.unwrap();
+		(answers, Value::List(expected))
+	}
+
+	/// Hold `func` and `full` both to the cases of `text`.
+	async fn conform(
+		text: &str,
+		func: &str,
+		full: impl Fn(&Value) -> Option<Value>,
+	) {
+		let (answers, expected) = thin(text, func).await;
+		answers.xpect_eq(expected);
+		for case in Value::parse_json(text).unwrap().as_list().unwrap() {
+			let answer = full(case.get("given").unwrap());
+			(case.get("name").unwrap(), answer.as_ref())
+				.xpect_eq((case.get("name").unwrap(), case.get("expect")));
+		}
+	}
+
+	/// The `name` a case was given, as a runtime holds it.
+	fn given(case: &Value, name: &str) -> Value {
+		AtprotoValue::from_wire(case.get(name).unwrap().clone())
+			.unwrap()
+			.decode()
+	}
+
+	/// `value` in its wire form, as the cases are written.
+	fn wire(value: Value) -> Value {
+		AtprotoValue::try_from(value).unwrap().into_wire()
+	}
+
+	#[beet_core::test]
+	async fn shows_what_a_full_runtime_does() {
+		conform(include_str!("conformance/shown.json"), "shown", |value| {
+			AtprotoValue::from_wire(value.clone())
+				.unwrap()
+				.decode()
+				.to_string()
+				.xinto::<Value>()
+				.xsome()
+		})
+		.await;
+	}
+
+	#[beet_core::test]
+	async fn reads_what_a_full_runtime_does() {
+		conform(
+			include_str!("conformance/path.json"),
+			"({ value, path }) => read(value, path)",
+			|case| {
+				let path = given(case, "path").to_string();
+				given(case, "value")
+					.get_path(&FieldPath::parse(&path).into_inner())
+					.cloned()
+					.map(wire)
+			},
+		)
+		.await;
+	}
+
+	#[beet_core::test]
+	async fn merges_as_a_full_runtime_does() {
+		conform(
+			include_str!("conformance/merge.json"),
+			"({ under, over }) => lay(under, over)",
+			|case| {
+				given(case, "under")
+					.xtap(|under| under.merge(given(case, "over")))
+					.xmap(wire)
+					.xsome()
+			},
+		)
+		.await;
+	}
+
+	#[beet_core::test]
+	async fn stores_the_difference_a_full_runtime_does() {
+		conform(
+			include_str!("conformance/difference.json"),
+			"({ value, base }) => difference(value, base)",
+			|case| given(case, "value").diff(&given(case, "base")).map(wire),
+		)
+		.await;
+	}
+
+	/// A run's writes leave the file a full runtime's own leave, every byte of
+	/// it, and touch no row but their own.
+	#[beet_core::test]
+	async fn writes_the_file_a_full_runtime_does() {
+		let text = include_str!("conformance/write.json");
+		let (answers, expected) = thin(
+			text,
+			"({ file, upstream, written, changes }) =>
+				commit(file ?? undefined, upstream, written, changes)",
+		)
+		.await;
+		answers.xpect_eq(expected);
+		for case in Value::parse_json(text).unwrap().as_list().unwrap() {
+			if case.get("escalates").is_some() {
+				continue;
+			}
+			let given = case.get("given").unwrap();
+			(case.get("name").unwrap(), full_write(given).await.as_ref())
+				.xpect_eq((case.get("name").unwrap(), case.get("expect")));
+		}
+	}
+
+	/// The file a full runtime leaves making the changes of `given`, its clock
+	/// read as the case's.
+	async fn full_write(given: &Value) -> Option<Value> {
+		let field = |name: &str| given.get(name).unwrap().clone();
+		let file = FwdPath::from_canonical(JsonTableStore::FILE);
+		let blobs = BlobStore::new(InMemoryBlobStore::new());
+		if let Value::Str(text) = field("file") {
+			blobs.insert(&file, text.to_string()).await.unwrap();
+		}
+		let upstream = AtprotoValue::from_wire(field("upstream"))
+			.unwrap()
+			.into_serde::<UpstreamRecord>()
+			.unwrap();
+		let records =
+			Records::user(JsonTableStore::over(blobs.clone()).unwrap())
+				.with_upstream(upstream);
+		let started = Timestamp::now();
+		for change in field("changes").as_list().unwrap() {
+			let [subject, writes] = change.as_list().unwrap().as_slice() else {
+				panic!("a change is a subject and its writes");
+			};
+			let id = RecordId::parse(
+				subject.get("target").unwrap().as_str().unwrap(),
+			)
+			.unwrap();
+			let default = AtprotoValue::from_wire(
+				subject.get("default").unwrap().clone(),
+			)
+			.unwrap()
+			.decode();
+			for write in writes.as_list().unwrap() {
+				let [path, to] = write.as_list().unwrap().as_slice() else {
+					panic!("a write is a path and a value");
+				};
+				let stored = records.stored(&id).await.unwrap();
+				let mut value = default.clone();
+				if let Some(set) = stored.clone() {
+					value.merge(set);
+				}
+				let path =
+					FieldPath::parse(path.as_str().unwrap()).into_inner();
+				value.set_path(&path, to.clone()).unwrap();
+				match value.diff(&default) {
+					set if set == stored => {}
+					Some(set) => records.put(&id, set).await.unwrap(),
+					None => records.remove(&id).await.unwrap(),
+				}
+			}
+		}
+		let bytes = blobs.get(&file).await.ok()?;
+		let text = String::from_utf8(bytes.to_vec()).unwrap();
+		// the one thing a case cannot give it: when it was written
+		let written = field("written").to_string();
+		text.lines()
+			.map(|line| {
+				let stamp = line
+					.trim()
+					.strip_prefix("\"written\": \"")
+					.and_then(|line| line.strip_suffix('"'));
+				match stamp.map(|stamp| {
+					(stamp, Timestamp::parse_rfc3339(stamp).unwrap())
+				}) {
+					Some((stamp, time)) if time >= started => {
+						line.replace(stamp, &written)
+					}
+					_ => line.to_string(),
+				}
+			})
+			.map(|line| line + "\n")
+			.collect::<String>()
+			.xinto::<Value>()
+			.xsome()
+	}
+}

@@ -51,7 +51,12 @@ impl AccountTables {
 	/// Open the tables on `entity` of the account signed in, a visitor's
 	/// where none is.
 	pub(crate) fn open(mut entity: EntityWorldMut) {
-		let Some(store) = entity.get::<TableStore>().cloned() else {
+		// tables a page copies from land again as the ones it does
+		let Some(store) = entity
+			.get::<TableStore>()
+			.filter(|store| !PaintedTableStore::is_due(entity.world(), store))
+			.cloned()
+		else {
 			return;
 		};
 		let visitor = match entity.take::<AccountTables>() {
@@ -107,7 +112,7 @@ impl AccountTables {
 				));
 				entity.run_async(async move |entity: AsyncEntity| -> Result {
 					if Self::bring(&visitor, &account).await? {
-						RecordsChannel::announce().await;
+						RecordsChannel::announce();
 						entity.world().with(SpaceVerbs::read_again).await;
 					}
 					OK

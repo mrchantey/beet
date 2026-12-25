@@ -316,7 +316,8 @@ mod test {
 
 	/// A group moves whole to another host and back again: its records, files
 	/// and members, whoever waits to be let in, and an invitation nobody has
-	/// taken up, which lets them in at its new host.
+	/// taken up, which lets them in at its new host, and what its moderators
+	/// were asked and did.
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn a_group_moves_there_and_back() {
 		let (old, new) = hosts(vec![ada()]).await;
@@ -369,6 +370,23 @@ mod test {
 		cat_groups.inbox().await.unwrap();
 		members.invite(&cat(), InviteRecord::new()).await.unwrap();
 		old.deliver().await.unwrap();
+		// Ada is reported, and labeled for it
+		let subject = LabelSubject::Account(ada());
+		let label = LabelValue::parse("off-topic").unwrap();
+		person(&old, &ada())
+			.await
+			.report(
+				&group(),
+				&ModReport::new(subject.clone(), ReportReason::Spam),
+			)
+			.await
+			.unwrap();
+		let moderation = GroupModeration::new(garden.clone());
+		moderation.label(&subject, label.clone()).await.unwrap();
+		let queue = moderation.queue(None).await.unwrap();
+		queue[0].status.xpect_eq(SubjectStatus::Open);
+		let history = moderation.history(&subject).await.unwrap();
+		history.len().xpect_eq(2);
 		let before = holds(&old).await;
 
 		let moved = mover(&old, &ada())
@@ -395,6 +413,25 @@ mod test {
 		new.approve_as(&group(), &ada());
 		let members = GroupRoster::new(account(&new, &group()).await);
 		members.requests().await.unwrap().len().xpect_eq(1);
+		let moderation = GroupModeration::new(account(&new, &group()).await);
+		moderation.queue(None).await.unwrap().xpect_eq(queue);
+		moderation
+			.history(&subject)
+			.await
+			.unwrap()
+			.xpect_eq(history);
+		moderation
+			.unlabel(&subject, &label)
+			.await
+			.unwrap()
+			.xpect_eq(1);
+		moderation.history(&subject).await.unwrap()[0]
+			.event
+			.clone()
+			.xmap(|event| {
+				matches!(event, ModEvent::Label { deleted: true, .. })
+			})
+			.xpect_true();
 		cat_groups
 			.join(&group(), None)
 			.await

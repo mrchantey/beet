@@ -409,12 +409,12 @@ impl Plugin for RouterPlugin {
 				// layer sets, on every page it opens
 				PageClasses::declare_scheme_on::<SshTuiServer>(),
 			));
+			// the document a page runs scripts in, and where it is served
+			app.register_type::<ScriptSandbox>()
+				.install_types::<ServeScriptSandbox>();
 			// files a script derives from resources, ie the logo svgs
 			#[cfg(feature = "scripting")]
-			app.register_type::<ScriptDerivation>()
-				// the document a page runs scripts in, and where it is served
-				.register_type::<ScriptSandbox>()
-				.install_types::<ServeScriptSandbox>();
+			app.register_type::<ScriptDerivation>();
 			// a document's picture written as an animated svg
 			#[cfg(feature = "vector")]
 			app.register_type::<AnimatedSvgDerivation>();

@@ -349,6 +349,7 @@ impl RuntimeRecords {
 				key: key.clone(),
 				value,
 				author: None,
+				labels: Vec::new(),
 			},
 		);
 		// the account holds every verb of its own records

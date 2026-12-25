@@ -147,7 +147,8 @@
         "from",
         "fields",
         "fields_document",
-        "seed"
+        "seed",
+        "labels"
       ],
       "properties": {
         "fields": {
@@ -175,6 +176,10 @@
           "type": "string"
         },
         "key": {
+          "type": "string"
+        },
+        "labels": {
+          "format": "nsid",
           "type": "string"
         },
         "name": {
@@ -331,6 +336,20 @@
         "type": "ref"
       },
       "type": "array"
+    },
+    "entryUserStore": {
+      "properties": {
+        "database": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "database"
+      ],
+      "type": "object"
     },
     "exportRuntimes": {
       "items": {
@@ -550,13 +569,9 @@
           },
           "type": "array"
         },
-        "boot": {
-          "knownValues": [
-            "Never",
-            "Intent",
-            "Immediate"
-          ],
-          "type": "string"
+        "need": {
+          "ref": "org.beet.core#runtimeNeed",
+          "type": "ref"
         },
         "requires": {
           "type": "string"
@@ -703,6 +718,7 @@
         "platform": {
           "knownValues": [
             "browser",
+            "thin-web",
             "linux-x64",
             "linux-arm64",
             "macos-arm64",
@@ -738,12 +754,29 @@
       "type": "object"
     },
     "runtimeNeed": {
-      "knownValues": [
-        "Never",
-        "Intent",
-        "Immediate"
+      "properties": {
+        "full": {
+          "knownValues": [
+            "Never",
+            "Intent",
+            "Immediate"
+          ],
+          "type": "string"
+        },
+        "thin": {
+          "knownValues": [
+            "Never",
+            "Intent",
+            "Immediate"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "full",
+        "thin"
       ],
-      "type": "string"
+      "type": "object"
     },
     "runtimeRef": {
       "nullable": [
@@ -1024,6 +1057,10 @@
             "ref": "org.beet.core#entrySecrets",
             "type": "ref"
           },
+          "org.beet.core#entryUserStore": {
+            "ref": "org.beet.core#entryUserStore",
+            "type": "ref"
+          },
           "org.beet.core#exportRuntimes": {
             "ref": "org.beet.core#exportRuntimes",
             "type": "ref"
@@ -1195,6 +1232,10 @@
           },
           "org.beet.core#entrySecrets": {
             "ref": "org.beet.core#entrySecrets",
+            "type": "ref"
+          },
+          "org.beet.core#entryUserStore": {
+            "ref": "org.beet.core#entryUserStore",
             "type": "ref"
           },
           "org.beet.core#exportRuntimes": {

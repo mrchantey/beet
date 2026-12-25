@@ -9,6 +9,11 @@
 //! in its [`FileIndex`] by content, so whatever serves or runs it reads
 //! bytes that hash to the cid the record names, or refuses.
 //!
+//! A package may ship a second runtime for a tab,
+//! [`Platform::ThinWebRuntime`], a script serving what its pages claim it can
+//! ([`RuntimeNeed::thin`]) in place of a wasm module. It is no build of a
+//! crate, so it lists none, and it is an entry's own alone.
+//!
 //! ```mermaid
 //! flowchart TD
 //! 	declared["&lt;Runtime name platform features/&gt;"] --> hoist[ExportRuntimes, crates from the compiler's registration]
@@ -33,6 +38,7 @@ use bevy::reflect::CreateTypeData;
 /// ```text
 /// runtime/beet-ui/browser/main.wasm   the module
 /// runtime/beet-ui/browser/main.js     its wasm-bindgen glue
+/// runtime/beet-thin/thin-web/main.js  the thin runtime's script
 /// runtime/beet/linux-x64/main         a native binary
 /// runtime/beet-esp/esp32/main.bin     firmware
 /// ```
@@ -100,11 +106,15 @@ impl Runtime {
 
 	/// This runtime with its [`crates`](Self::crates) written: `binary`, the
 	/// compiling binary's own registration, built at this runtime's
-	/// [`features`](Self::features) ([`CrateRegistration::built_with`]).
+	/// [`features`](Self::features) ([`CrateRegistration::built_with`]), or as
+	/// it is where it is no build of a crate ([`Platform::is_crate`]).
 	///
 	/// ## Errors
 	/// Errors naming the runtime when a feature is none of `binary`'s.
 	pub fn with_crates(mut self, binary: &CrateRegistration) -> Result<Self> {
+		if !self.platform.is_crate() {
+			return self.xok();
+		}
 		let built = binary.built_with(&self.features).map_err(|err| {
 			bevyhow!(
 				"the runtime `{}` for `{}`: {err}",
@@ -145,6 +155,13 @@ impl SceneMeta for Runtime {
 	fn apply(cx: &mut SceneMetaContext) -> Result {
 		Package::parent_of(cx, "Runtime")?;
 		let runtime = cx.get::<Self>()?.clone();
+		if !runtime.platform.is_crate() && !runtime.features.is_empty() {
+			return Err(cx.error(format!(
+				"the runtime `{}` for `{}` is built from no crate, so it takes \
+				 no `features`",
+				runtime.name, runtime.platform
+			)));
+		}
 		let error = cx.error(format!(
 			"the runtime `{}` is declared twice for `{}`",
 			runtime.name, runtime.platform
@@ -207,8 +224,8 @@ impl RuntimeCrate {
 
 /// What a [`Runtime`] runs on: one variant per target, so an arm64 and an
 /// x64 linux are two runtimes, as they are two binaries. Written as its
-/// folder is named, `browser`, `linux-x64`, `linux-arm64`, `macos-arm64`
-/// or `esp32`.
+/// folder is named, `browser`, `thin-web`, `linux-x64`, `linux-arm64`,
+/// `macos-arm64` or `esp32`.
 #[derive(
 	Debug,
 	Clone,
@@ -227,6 +244,10 @@ impl RuntimeCrate {
 pub enum Platform {
 	/// A browser: a wasm module and its js glue.
 	Browser,
+	/// A browser, by a script in place of a wasm module: it serves the
+	/// bindings and event scripts of a page that need no world
+	/// ([`RuntimeNeed::thin`]).
+	ThinWebRuntime,
 	/// `x86_64-unknown-linux-gnu`.
 	LinuxX64,
 	/// `aarch64-unknown-linux-gnu`.
@@ -239,8 +260,9 @@ pub enum Platform {
 
 impl Platform {
 	/// Every platform.
-	pub const ALL: [Self; 5] = [
+	pub const ALL: [Self; 6] = [
 		Self::Browser,
+		Self::ThinWebRuntime,
 		Self::LinuxX64,
 		Self::LinuxArm64,
 		Self::MacosArm64,
@@ -248,7 +270,7 @@ impl Platform {
 	];
 	/// A browser runtime's wasm module.
 	pub const WASM: &'static str = "main.wasm";
-	/// A browser runtime's wasm-bindgen glue.
+	/// A browser runtime's wasm-bindgen glue, or the whole of a thin one.
 	pub const JS: &'static str = "main.js";
 
 	/// Whether a build for this platform is an operating system's binary,
@@ -256,6 +278,15 @@ impl Platform {
 	/// metal.
 	pub fn is_native(&self) -> bool {
 		matches!(self, Self::LinuxX64 | Self::LinuxArm64 | Self::MacosArm64)
+	}
+
+	/// Whether a runtime for this platform is a build of a crate, with cargo
+	/// features and a registration to check a requirement against.
+	pub fn is_crate(&self) -> bool { self.triple().is_some() }
+
+	/// Whether a runtime for this platform runs in a tab.
+	pub fn is_web(&self) -> bool {
+		matches!(self, Self::Browser | Self::ThinWebRuntime)
 	}
 
 	/// The platform of the machine this binary was built for, `None` for
@@ -276,14 +307,16 @@ impl Platform {
 		}
 	}
 
-	/// The target triple the variant builds for.
-	pub fn triple(&self) -> &'static str {
+	/// The target triple the variant builds for, `None` for one that is no
+	/// build of a crate.
+	pub fn triple(&self) -> Option<&'static str> {
 		match self {
-			Self::Browser => "wasm32-unknown-unknown",
-			Self::LinuxX64 => "x86_64-unknown-linux-gnu",
-			Self::LinuxArm64 => "aarch64-unknown-linux-gnu",
-			Self::MacosArm64 => "aarch64-apple-darwin",
-			Self::Esp32 => "xtensa-esp32-none-elf",
+			Self::Browser => Some("wasm32-unknown-unknown"),
+			Self::ThinWebRuntime => None,
+			Self::LinuxX64 => Some("x86_64-unknown-linux-gnu"),
+			Self::LinuxArm64 => Some("aarch64-unknown-linux-gnu"),
+			Self::MacosArm64 => Some("aarch64-apple-darwin"),
+			Self::Esp32 => Some("xtensa-esp32-none-elf"),
 		}
 	}
 
@@ -300,6 +333,7 @@ impl Platform {
 	pub fn as_str(&self) -> &'static str {
 		match self {
 			Self::Browser => "browser",
+			Self::ThinWebRuntime => "thin-web",
 			Self::LinuxX64 => "linux-x64",
 			Self::LinuxArm64 => "linux-arm64",
 			Self::MacosArm64 => "macos-arm64",
@@ -308,10 +342,12 @@ impl Platform {
 	}
 
 	/// The files a build for this platform holds, by name in its runtime's
-	/// folder: a browser's module and glue, else the one binary.
+	/// folder: a browser's module and glue, a thin runtime's script, else
+	/// the one binary.
 	pub fn files(&self) -> &'static [&'static str] {
 		match self {
 			Self::Browser => &[Self::WASM, Self::JS],
+			Self::ThinWebRuntime => &[Self::JS],
 			Self::Esp32 => &["main.bin"],
 			Self::LinuxX64 | Self::LinuxArm64 | Self::MacosArm64 => &["main"],
 		}
@@ -383,7 +419,8 @@ impl ExportRuntimes {
 /// load set's [`LoadSet::requires`]) against the package's own runtimes in
 /// declaration order, then each direct dependency's in declaration order, a
 /// dependency with [`runtime_priority`](Dependency::runtime_priority) ahead
-/// of the rest, never further. A default rather than a demand: a page loads
+/// of the rest, never further. A thin web runtime is the package's own alone,
+/// so a package is served thin only where it says so. A default rather than a demand: a page loads
 /// the browser's, and a launch on a platform names its binary itself.
 #[derive(
 	Debug,
@@ -424,7 +461,7 @@ pub struct RuntimeRef {
 /// ordered so the eagerest need wins a union.
 ///
 /// A page's policy is the eagerest its load set's members need
-/// ([`LoadSet::boot`]), each type saying what it needs through
+/// ([`LoadSet::need`]), each type saying what it needs through
 /// [`NeedsRuntime`], unless the page, its route or an ancestor route places
 /// one itself, which wins: a page needing none ships no loader at all.
 #[derive(
@@ -466,40 +503,61 @@ impl BootPolicy {
 /// holding it, so a page holding none ships no loader. Asked of the value, so
 /// one type may need a runtime in one instance and none in another, a binding to
 /// a document's props needing none.
+///
+/// A type saying nothing more needs a full runtime at once: what a thin
+/// runtime may serve is claimed, never assumed ([`RuntimeNeed::thin`]).
 pub trait NeedsRuntime: FromReflect {
-	/// How soon this value needs one.
-	fn boot(&self) -> BootPolicy { BootPolicy::Immediate }
+	/// Which runtime this value needs, and how soon.
+	fn need(&self) -> RuntimeNeed { RuntimeNeed::full(BootPolicy::Immediate) }
+	/// Whether this value does more with what is bound to it than show the text
+	/// of a node or an attribute, ie a control writing it back. A binding on
+	/// the same entity is then a full runtime's to serve, whatever the binding
+	/// claims.
+	fn follows(&self) -> bool { false }
 }
 
 /// The type data of [`NeedsRuntime`], read by the compiler's hoist.
 #[derive(Debug, Clone, Copy)]
 pub struct ReflectNeedsRuntime {
-	boot: fn(&dyn PartialReflect) -> BootPolicy,
+	need: fn(&dyn PartialReflect) -> RuntimeNeed,
+	follows: fn(&dyn PartialReflect) -> bool,
 }
 
 impl ReflectNeedsRuntime {
-	/// How soon `value`, one of the type, needs a runtime: at once where it
-	/// does not read as one.
-	pub fn boot(&self, value: &dyn PartialReflect) -> BootPolicy {
-		(self.boot)(value)
+	/// What `value`, one of the type, needs ([`NeedsRuntime::need`]): a full
+	/// runtime at once where it does not read as one.
+	pub fn need(&self, value: &dyn PartialReflect) -> RuntimeNeed {
+		(self.need)(value)
+	}
+	/// Whether `value`, one of the type, follows the binding beside it
+	/// ([`NeedsRuntime::follows`]), as one that does not read as its type is
+	/// taken to.
+	pub fn follows(&self, value: &dyn PartialReflect) -> bool {
+		(self.follows)(value)
 	}
 }
 
 impl<T: NeedsRuntime> CreateTypeData<T> for ReflectNeedsRuntime {
 	fn create_type_data(_input: ()) -> Self {
 		Self {
-			boot: |value| {
+			need: |value| {
 				T::from_reflect(value)
-					.map(|value| value.boot())
-					.unwrap_or(BootPolicy::Immediate)
+					.map(|value| value.need())
+					.unwrap_or(RuntimeNeed::full(BootPolicy::Immediate))
+			},
+			follows: |value| {
+				T::from_reflect(value).is_none_or(|value| value.follows())
 			},
 		}
 	}
 }
 
-/// `org.beet.core#runtimeNeed`, scene meta: the eagerest [`BootPolicy`] any
-/// type the scene holds needs ([`NeedsRuntime`]), absent for none, unioned
-/// over a load set into [`LoadSet::boot`].
+/// `org.beet.core#runtimeNeed`, scene meta: the eagerest runtime any type the
+/// scene holds needs ([`NeedsRuntime`]), absent for none, unioned over a load
+/// set into [`LoadSet::need`].
+///
+/// Two policies, since one page may hold both a binding a thin runtime serves
+/// at once and a control only a full one serves, on intent.
 #[derive(
 	Debug,
 	Default,
@@ -514,4 +572,56 @@ impl<T: NeedsRuntime> CreateTypeData<T> for ReflectNeedsRuntime {
 	Deserialize,
 )]
 #[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
-pub struct RuntimeNeed(pub BootPolicy);
+pub struct RuntimeNeed {
+	/// How soon a full runtime boots for what only it can serve.
+	#[serde(default, skip_serializing_if = "BootPolicy::is_never")]
+	#[reflect(default)]
+	pub full: BootPolicy,
+	/// How soon one boots for what a thin runtime can serve, where the
+	/// package ships none.
+	#[serde(default, skip_serializing_if = "BootPolicy::is_never")]
+	#[reflect(default)]
+	pub thin: BootPolicy,
+}
+
+impl RuntimeNeed {
+	/// The need of nothing.
+	pub const NEVER: Self = Self {
+		full: BootPolicy::Never,
+		thin: BootPolicy::Never,
+	};
+
+	/// The need of a full runtime, as soon as `boot`.
+	pub const fn full(boot: BootPolicy) -> Self {
+		Self {
+			full: boot,
+			..Self::NEVER
+		}
+	}
+
+	/// The need of a runtime a thin one satisfies, as soon as `boot`.
+	pub const fn thin(boot: BootPolicy) -> Self {
+		Self {
+			thin: boot,
+			..Self::NEVER
+		}
+	}
+
+	/// Whether nothing is needed.
+	pub fn is_never(&self) -> bool { *self == Self::NEVER }
+
+	/// The eagerest of this and `other`, policy by policy.
+	pub fn union(self, other: Self) -> Self {
+		Self {
+			full: self.full.max(other.full),
+			thin: self.thin.max(other.thin),
+		}
+	}
+
+	/// When a full runtime boots where no thin one is shipped, so it serves
+	/// both.
+	pub fn boot(&self) -> BootPolicy { self.full.max(self.thin) }
+
+	/// This need with no thin runtime able to serve any of it.
+	pub fn into_full(self) -> Self { Self::full(self.boot()) }
+}

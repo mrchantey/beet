@@ -1,0 +1,8 @@
+<!-- a counter beside what only a full runtime serves: a button into the scene
+     editor, booting one as it is clicked, and an island of the server's -->
+<main>
+	<p>planted {$record:count=0} beets</p>
+	<button bx:event:click="target.with_field('count', count => count + 1)">Plant</button>
+	<EditButton>Point and edit</EditButton>
+	<ServerIsland name="season"><p>It is beet season</p></ServerIsland>
+</main>

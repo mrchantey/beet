@@ -114,9 +114,13 @@ impl<'a> SceneMetaHoist<'a> {
 		let mut applies = Vec::new();
 		let mut frontmatter =
 			Vec::<(TypeId, ReflectComponent, Box<dyn PartialReflect>)>::new();
-		let mut need = BootPolicy::Never;
+		// what each entity binds, and those holding what follows a binding
+		let mut bounds = Vec::<(&EntityKey, RuntimeNeed)>::new();
+		let mut followers = HashSet::<EntityKey>::default();
 		let mut derived = DerivedFolders::default();
 		for (key, entity_body) in &body.entities {
+			let mut bound = RuntimeNeed::NEVER;
+			let mut follows = false;
 			for (name, value) in entity_body.iter() {
 				let Some(registration) =
 					def_ids.resolve_key(&registry, name)?
@@ -128,7 +132,8 @@ impl<'a> SceneMetaHoist<'a> {
 					let reflected = keys
 						.deserialize(registration, &registry, value)
 						.map_err(|err| SceneMetaError::new(key.clone(), err))?;
-					need = need.max(needs.boot(reflected.as_ref()));
+					bound = bound.union(needs.need(reflected.as_ref()));
+					follows |= needs.follows(reflected.as_ref());
 				}
 				if let Some(declares) =
 					registration.data::<ReflectDerivedOutput>()
@@ -181,7 +186,31 @@ impl<'a> SceneMetaHoist<'a> {
 				}
 				applies.push((key.clone(), entities[key], apply.clone()));
 			}
+			bounds.push((key, bound));
+			if follows {
+				followers.insert(key.clone());
+			}
 		}
+		// a binding a component follows, beside it or on the element it is an
+		// attribute of, shows as no text, so it is no thin runtime's
+		let need = bounds.into_iter().fold(
+			RuntimeNeed::NEVER,
+			|need, (key, bound)| {
+				let attribute_of = body.entities.get(key).and_then(|entity| {
+					entity
+						.key_of::<AttributeOf>()
+						.and_then(|name| entity.get(name).ok())
+						.and_then(EntityKey::of_reference)
+				});
+				let is_followed = followers.contains(key)
+					|| attribute_of
+						.is_some_and(|element| followers.contains(&element));
+				need.union(match is_followed {
+					true => bound.into_full(),
+					false => bound,
+				})
+			},
+		);
 
 		let meta = world.spawn_empty().id();
 		for (_, component, reflected) in frontmatter {
@@ -234,7 +263,7 @@ impl<'a> SceneMetaHoist<'a> {
 				})?;
 		}
 		if !need.is_never() {
-			world.entity_mut(meta).insert(RuntimeNeed(need));
+			world.entity_mut(meta).insert(need);
 		}
 		if !derived.0.is_empty() {
 			world.entity_mut(meta).insert(derived);

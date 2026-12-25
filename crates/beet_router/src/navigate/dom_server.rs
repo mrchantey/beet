@@ -5,6 +5,8 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+#[cfg(target_arch = "wasm32")]
+use beet_ui::prelude::PreBoot;
 
 /// The browser's server, the twin of [`TuiServer`](crate::prelude::TuiServer):
 /// a facet on its entity's [`RunningSet`] whose `--server=dom` boots the page
@@ -137,6 +139,9 @@ async fn start_dom(entity: AsyncEntity) -> Result<Option<Entity>> {
 	// opening route resolves on the first load. The served page is already
 	// painted, so nothing shows a placeholder meanwhile.
 	TemplatePending::settle(entity.world()).await;
+	// it served the page until now, and an event made from here is queued
+	#[cfg(target_arch = "wasm32")]
+	PreBoot::settle().await?;
 	let server = entity.id();
 	entity
 		.world()
@@ -147,7 +152,14 @@ async fn start_dom(entity: AsyncEntity) -> Result<Option<Entity>> {
 					// the web target: the page negotiates html, so the layout
 					// renders its document chrome rather than the terminal's
 					Navigator::in_world(router, home)
-						.with_accepts(vec![MediaType::Html]),
+						.with_accepts(vec![MediaType::Html])
+						// a hosted page's url carries its host's mount
+						.with_mount(
+							BootstrapConfig::get()
+								.url_mount
+								.as_deref()
+								.and_then(UrlMount::new),
+						),
 					ChildOf(server),
 				))
 				.id()

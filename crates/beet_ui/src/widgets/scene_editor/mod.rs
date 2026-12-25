@@ -129,6 +129,7 @@ fn editor_systems()
 		rebuild_inspectors,
 		sync_tree_selection,
 		rebuild_edit_statuses,
+		mark_unwritten_edits,
 		disable_history_ends,
 		portal_previews,
 	)

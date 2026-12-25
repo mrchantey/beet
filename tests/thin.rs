@@ -1,0 +1,597 @@
+//! The acceptance suite for the thin web runtime, over the `tests/thin`
+//! fixture: pages whose every value a script can show and every click a script
+//! can answer, served as the binary serves them to a real tab, which shows its
+//! user's records and writes them with no wasm asked for. The same documents
+//! under a full runtime, in a tab of the same browser, write what the thin pages
+//! show and show what they write.
+//!
+//! ```sh
+//! just test-thin-browser   # building the fixture's runtimes first
+//! ```
+beet::test_main!();
+
+use beet::net::prelude::webdriver::NewSessionOptions;
+use beet::prelude::*;
+
+/// What a store must hold: the entry, its documents and both runtimes.
+const SEEDED: &[&str] = &[
+	"main.bsx",
+	"garden.bsx",
+	"moved.bsx",
+	"prose.bsx",
+	"scripts.bsx",
+	"live.bsx",
+	"shows.bsx",
+	"alone.bsx",
+	"templates/Shell.bsx",
+	"runtime/beet-ui/browser/main.wasm",
+	"runtime/beet-ui/browser/main.js",
+	"runtime/beet-thin/thin-web/main.js",
+];
+
+/// The fixture served to a browser launched with `opts`.
+async fn serve(opts: NewSessionOptions) -> BrowserHost {
+	let store = ExampleStore::seeded("tests/thin", SEEDED).await;
+	BrowserHost::serve_with(store, "main.bsx", "", opts).await
+}
+
+/// The fixture in a tab whose user has planted a beet, prefers carrots and
+/// looks fancy, all written by a full runtime, then left on the thin page.
+async fn returning() -> BrowserHost {
+	let mut host = serve(default()).await;
+	host.load("/full").await;
+	host.painted("/full").await;
+	host.click_text("Plant").await;
+	host.wait_for("planted 1 of 10 beets").await;
+	host.click_text("Prefer carrots").await;
+	host.click_text("Look fancy").await;
+	wait_until(&host, "Object.keys(localStorage).length === 2").await;
+	host.quiesce().await;
+	host.requested();
+	host.load("/").await;
+	host
+}
+
+/// Wait for the script expression `expr` to hold in the tab.
+async fn wait_until(host: &BrowserHost, expr: &str) {
+	let held = BrowserHost::poll_work(async || {
+		match host.evaluate(expr).await?.as_bool()? {
+			true => ControlFlow::Break(()),
+			false => ControlFlow::Continue(()),
+		}
+		.xok()
+	})
+	.await;
+	if let Err(err) = held {
+		let shown = host.evaluate("document.body.innerText").await;
+		panic!("`{expr}` never held: {err}\nthe page: {shown:?}");
+	}
+}
+
+/// Whether the page asked for any wasm since the last take.
+fn fetched_wasm(host: &mut BrowserHost) -> bool {
+	host.requested().iter().any(|url| url.contains(".wasm"))
+}
+
+/// Everything a returning user's page shows of theirs, in the tab's document.
+const SHOWN: &str = "document.documentElement.className === 'fancy' \
+	&& document.querySelector('main a').title === 'carrots' \
+	&& document.querySelector('main p').textContent === 'planted 1 of 10 beets'";
+
+/// What a user left is on the page they come back to, in a text, an attribute
+/// and a class, and no wasm is asked for it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_returning_user_is_shown_their_values() {
+	let mut host = returning().await;
+	wait_until(&host, SHOWN).await;
+	host.load("/prose").await;
+	wait_until(&host, "document.documentElement.className === 'fancy'").await;
+	host.quiesce().await;
+	fetched_wasm(&mut host).xpect_false();
+	host.close().await;
+}
+
+/// No frame of a page arriving slowly shows another value than the user's, on
+/// the root or below it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn no_frame_shows_the_default() {
+	let host = returning().await;
+	// the page written into a frame as a slow network would deliver it, cut
+	// after the text and again before its end
+	host.evaluate(
+		r#"(async () => {
+			const html = await (await fetch("/")).text();
+			const wait = () => new Promise((done) => setTimeout(done, 200));
+			const frame = document.createElement("iframe");
+			document.body.append(frame);
+			const page = frame.contentDocument;
+			const seen = new Set();
+			const tick = () => {
+				const text = page.querySelector("main p")?.textContent;
+				if (text) seen.add(`${page.documentElement.className}: ${text}`);
+				frame.contentWindow?.requestAnimationFrame(tick);
+			};
+			page.open();
+			tick();
+			const cut = html.indexOf("a titled link");
+			for (const part of [html.slice(0, cut), html.slice(cut)]) {
+				page.write(part);
+				await wait();
+			}
+			page.close();
+			await wait();
+			return [...seen].join("\n");
+		})()"#,
+	)
+	.await
+	.unwrap()
+	.to_string()
+	.xpect_eq("fancy: planted 1 of 10 beets");
+	host.close().await;
+}
+
+/// A write in another tab is shown as it lands.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn follows_another_tab() {
+	let host = returning().await;
+	wait_until(&host, SHOWN).await;
+	host.evaluate(
+		r#"(() => {
+			const frame = document.createElement("iframe");
+			frame.src = "/full";
+			document.body.append(frame);
+			return true;
+		})()"#,
+	)
+	.await
+	.unwrap();
+	let other = "document.querySelector('iframe').contentDocument";
+	wait_until(
+		&host,
+		&format!(
+			"!!{other}?.querySelector('main p') \
+			 && {other}.querySelector('main p').textContent.includes('1 of') \
+			 && !{other}.defaultView.{}",
+			PreBoot::GLOBAL
+		),
+	)
+	.await;
+	host.evaluate(&format!(
+		"[...{other}.querySelectorAll('button')] \
+		 .find((button) => button.textContent === 'Plant').click()"
+	))
+	.await
+	.unwrap();
+	wait_until(
+		&host,
+		"document.querySelector('main p').textContent === 'planted 2 of 10 beets'",
+	)
+	.await;
+	host.close().await;
+}
+
+/// A browser that lost its replica shows the user's values all the same, and
+/// has a replica again.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_lost_replica_is_repaired() {
+	let mut host = returning().await;
+	wait_until(&host, SHOWN).await;
+	host.evaluate("localStorage.clear()").await.unwrap();
+	host.load("/").await;
+	wait_until(&host, SHOWN).await;
+	wait_until(&host, "Object.keys(localStorage).length === 2").await;
+	host.quiesce().await;
+	fetched_wasm(&mut host).xpect_false();
+	host.close().await;
+}
+
+/// A page its own script changed under a value is left to a full runtime.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_changed_page_boots_a_full_runtime() {
+	let mut host = returning().await;
+	host.quiesce().await;
+	fetched_wasm(&mut host).xpect_false();
+	host.load("/moved").await;
+	host.painted("/moved").await;
+	fetched_wasm(&mut host).xpect_true();
+	host.close().await;
+}
+
+/// With scripts disabled the page is what its author wrote.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn without_scripts_the_defaults_show() {
+	let mut host =
+		serve(NewSessionOptions::default().with_extra_args(vec![
+			"--blink-settings=scriptEnabled=false".into(),
+		]))
+		.await;
+	host.load("/").await;
+	host.wait_for("planted 0 of 10 beets").await;
+	host.close().await;
+}
+
+/// The page at `path` in a tab whose user has written nothing.
+async fn fresh(path: &str) -> BrowserHost {
+	let mut host = serve(default()).await;
+	host.load(path).await;
+	host.quiesce().await;
+	host
+}
+
+/// Wait for the page to say `text`.
+async fn wait_says(host: &BrowserHost, text: &str) {
+	wait_until(
+		host,
+		&format!(
+			"document.querySelector('main').textContent.includes({text:?})"
+		),
+	)
+	.await;
+}
+
+/// Whether the page says `text` now.
+async fn says(host: &BrowserHost, text: &str) -> bool {
+	host.evaluate(&format!(
+		"document.querySelector('main').textContent.includes({text:?})"
+	))
+	.await
+	.unwrap()
+	.as_bool()
+	.unwrap()
+}
+
+/// Click the button saying `label` in `document`, as many `times` as fit in one
+/// turn of the page.
+async fn click(host: &BrowserHost, document: &str, label: &str, times: usize) {
+	host.evaluate(&format!(
+		"(() => {{ const button = [...{document}.querySelectorAll('button')] \
+		 .find((button) => button.textContent === {label:?}); \
+		 for (let i = 0; i < {times}; i++) button.click(); return true; }})()"
+	))
+	.await
+	.unwrap();
+}
+
+/// The page at `path` in frame `name` beside the page, another tab of the same
+/// browser, once its script has read the store.
+async fn beside(host: &BrowserHost, name: &str, path: &str) -> String {
+	host.evaluate(&format!(
+		"new Promise((done) => {{ const frame = document.createElement('iframe'); \
+		 frame.name = {name:?}; frame.onload = () => done(true); \
+		 frame.src = {path:?}; document.body.append(frame); }})"
+	))
+	.await
+	.unwrap();
+	format!("document.querySelector('iframe[name={name}]').contentDocument")
+}
+
+/// The counter counts, keeps its count across a load, and marks nothing a
+/// worker would fetch a runtime for, with no wasm asked for in any of it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn counts_with_no_wasm() {
+	let mut host = fresh("/scripts").await;
+	click(&host, "document", "Plant", 1).await;
+	wait_says(&host, "planted 1 beets").await;
+	host.load("/scripts").await;
+	wait_says(&host, "planted 1 beets").await;
+	// made in one turn, the second waits for the first
+	click(&host, "document", "Plant", 2).await;
+	wait_says(&host, "planted 3 beets").await;
+	host.is_marked(RecordsMark::NAME).await.xpect_false();
+	host.quiesce().await;
+	fetched_wasm(&mut host).xpect_false();
+	host.close().await;
+}
+
+/// A click made before the page's own script has arrived is answered once it
+/// has.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn answers_a_click_made_early() {
+	let mut host = fresh("/scripts").await;
+	// the head's scripts and the nodes, the module not yet run
+	host.evaluate(
+		r#"(async () => {
+			const html = await (await fetch("/scripts")).text();
+			const frame = document.createElement("iframe");
+			document.body.append(frame);
+			const page = frame.contentDocument;
+			page.open();
+			page.write(html);
+			[...page.querySelectorAll("button")]
+				.find((button) => button.textContent === "Plant").click();
+			page.close();
+			return true;
+		})()"#,
+	)
+	.await
+	.unwrap();
+	wait_says(&host, "planted 1 beets").await;
+	host.quiesce().await;
+	fetched_wasm(&mut host).xpect_false();
+	host.close().await;
+}
+
+/// A tab on either runtime follows what a thin one writes.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn another_tab_follows_a_thin_write() {
+	let host = fresh("/").await;
+	let thin = beside(&host, "thin", "/").await;
+	let full = beside(&host, "full", "/full").await;
+	wait_until(&host, &format!("!{full}.defaultView.{}", PreBoot::GLOBAL))
+		.await;
+	click(&host, "document", "Plant", 1).await;
+	for document in [thin, full] {
+		wait_until(
+			&host,
+			&format!(
+				"{document}.querySelector('main p').textContent \
+				 === 'planted 1 of 10 beets'"
+			),
+		)
+		.await;
+	}
+	host.close().await;
+}
+
+/// An account signed in keeps its records apart from a visitor's of the same
+/// browser: a thin page shows and writes the ones a full runtime opened last,
+/// and follows another being opened.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_thin_page_keeps_accounts_apart() {
+	let mut host = fresh("/").await;
+	let planted = async |host: &BrowserHost, count: usize| {
+		wait_until(
+			host,
+			&format!(
+				"document.querySelector('main p').textContent \
+				 === 'planted {count} of 10 beets'"
+			),
+		)
+		.await;
+	};
+	// as a full runtime signing them in or out does
+	let open = async |host: &BrowserHost, account: Option<&str>| {
+		let item = format!("{}beet-test-thin", PaintReplica::PARTITION);
+		let edit = match account {
+			Some(did) => format!("setItem({item:?}, {did:?})"),
+			None => format!("removeItem({item:?})"),
+		};
+		host.evaluate(&format!(
+			"(() => {{ localStorage.{edit}; \
+			 new BroadcastChannel({:?}).postMessage({:?}); return true; }})()",
+			RecordsChannel::NAME,
+			RecordsChannel::WRITTEN,
+		))
+		.await
+		.unwrap();
+	};
+	let lover = "did:plc:xfhml5eyathkdgloyiresv4d";
+	click(&host, "document", "Plant", 1).await;
+	planted(&host, 1).await;
+	open(&host, Some(lover)).await;
+	planted(&host, 0).await;
+	click(&host, "document", "Plant", 3).await;
+	planted(&host, 3).await;
+	host.load("/").await;
+	planted(&host, 3).await;
+	open(&host, None).await;
+	planted(&host, 1).await;
+	// a full runtime with nobody signed in opens the visitor's
+	open(&host, Some(lover)).await;
+	host.load("/full").await;
+	host.painted("/full").await;
+	planted(&host, 1).await;
+	host.load("/").await;
+	planted(&host, 1).await;
+	host.close().await;
+}
+
+/// Two tabs writing at once lose nothing of each other's.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn two_tabs_writing_at_once_lose_nothing() {
+	let host = fresh("/").await;
+	let other = beside(&host, "other", "/").await;
+	wait_until(&host, "document.querySelector('main') !== null").await;
+	host.evaluate(&format!(
+		"(() => {{ const click = (page, label) => \
+		 [...page.querySelectorAll('button')] \
+		 .find((button) => button.textContent === label).click(); \
+		 for (let i = 0; i < 5; i++) {{ click(document, 'Plant'); \
+		 click({other}, 'Prefer carrots'); }} return true; }})()"
+	))
+	.await
+	.unwrap();
+	let shown = |document: &str| {
+		format!(
+			"{document}.querySelector('main p').textContent \
+			 === 'planted 5 of 10 beets' \
+			 && {document}.querySelector('main a').title === 'carrots'"
+		)
+	};
+	wait_until(&host, &shown("document")).await;
+	wait_until(&host, &shown(&other)).await;
+	host.close().await;
+}
+
+/// A write its script may not make is refused where the script can catch it, in
+/// the words a full runtime uses.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_refused_write_is_catchable() {
+	let mut host = fresh("/scripts").await;
+	host.evaluate("(console.log = (line) => { document.title = line; }, true)")
+		.await
+		.unwrap();
+	click(&host, "document", "Steal", 1).await;
+	wait_until(
+		&host,
+		"document.title.includes('script may not write `org.beet.core#record`')",
+	)
+	.await;
+	wait_says(&host, "last none").await;
+	host.quiesce().await;
+	fetched_wasm(&mut host).xpect_false();
+	host.close().await;
+}
+
+/// A script that never ends is stopped at its limit, the page live meanwhile and
+/// the next click answered. One that throws stores nothing it wrote.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_failed_script_costs_its_own_click() {
+	let mut host = fresh("/scripts").await;
+	host.evaluate(
+		"(() => { window.ticks = 0; setInterval(() => window.ticks++, 20); \
+		 return true; })()",
+	)
+	.await
+	.unwrap();
+	for label in ["Dig forever", "Drop", "Plant"] {
+		click(&host, "document", label, 1).await;
+	}
+	wait_says(&host, "planted 1 beets").await;
+	wait_says(&host, "last none").await;
+	// none at all where the script held the page's thread
+	wait_until(&host, "window.ticks > 5").await;
+	host.quiesce().await;
+	host.claim_faults("script timed out").len().xpect_eq(1);
+	host.claim_faults("dropped").len().xpect_eq(1);
+	fetched_wasm(&mut host).xpect_false();
+	host.close().await;
+}
+
+/// One click reaches the script of each element it is in, outwards, each seeing
+/// what the one before it wrote.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_click_reaches_outwards() {
+	let host = fresh("/scripts").await;
+	click(&host, "document", "Nest", 1).await;
+	wait_says(&host, "last inner, outer").await;
+	host.close().await;
+}
+
+/// A call only a full runtime answers boots one, which answers the click from
+/// its start: what the script wrote before the call is written once and what it
+/// spawned is there once.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_call_beyond_it_boots_a_full_runtime() {
+	let mut host = fresh("/scripts").await;
+	fetched_wasm(&mut host).xpect_false();
+	click(&host, "document", "Dig a bed", 1).await;
+	// waiting behind the one the runtime boots for
+	click(&host, "document", "Plant", 1).await;
+	host.painted("/scripts").await;
+	fetched_wasm(&mut host).xpect_true();
+	wait_says(&host, "planted 2 beets, last 1 bed").await;
+	host.quiesce().await;
+	says(&host, "planted 2 beets, last 1 bed")
+		.await
+		.xpect_true();
+	host.close().await;
+}
+
+/// A write to a field something else on the page follows is stored, then boots
+/// the runtime which shows it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_write_no_script_shows_boots_a_full_runtime() {
+	let mut host = fresh("/shows").await;
+	fetched_wasm(&mut host).xpect_false();
+	says(&host, "The bed is planted").await.xpect_false();
+	click(&host, "document", "Plant", 1).await;
+	wait_says(&host, "planted 1 beets").await;
+	host.painted("/shows").await;
+	wait_says(&host, "The bed is planted").await;
+	says(&host, "planted 1 beets").await.xpect_true();
+	host.close().await;
+}
+
+/// A package shipping no full runtime counts all the same, and refuses a call
+/// beyond a script's page by name, storing nothing its script wrote.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_package_with_no_full_runtime_refuses_the_call() {
+	let store = ExampleStore::seeded("tests/thin", SEEDED).await;
+	let mut host = BrowserHost::serve(store, "alone.bsx", "").await;
+	host.load("/scripts").await;
+	host.quiesce().await;
+	host.evaluate(
+		"(console.error = (...said) => { document.title = said.join(' '); }, true)",
+	)
+	.await
+	.unwrap();
+	click(&host, "document", "Dig a bed", 1).await;
+	wait_until(
+		&host,
+		"document.title.includes('needs a full runtime, and this package ships \
+		 none for the browser')",
+	)
+	.await;
+	click(&host, "document", "Plant", 1).await;
+	wait_says(&host, "planted 1 beets, last none").await;
+	host.close().await;
+}
+
+/// A click made while a full runtime boots is answered once, by the script
+/// serving the page or by the world that adopts it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_click_made_while_booting_is_answered_once() {
+	let mut host = serve(default()).await;
+	host.load("/full").await;
+	// one at each look at the page, through its whole boot
+	let clicks = Store::<usize>::default();
+	host.painted_with("/full", async |page| {
+		page.evaluate(
+			"([...document.querySelectorAll('button')] \
+			 .find((button) => button.textContent === 'Plant').click(), true)",
+		)
+		.await
+		.unwrap();
+		clicks.set(clicks.get() + 1);
+	})
+	.await;
+	let clicks = clicks.get();
+	wait_says(&host, &format!("planted {clicks} of 10 beets")).await;
+	host.quiesce().await;
+	says(&host, &format!("planted {clicks} of 10 beets"))
+		.await
+		.xpect_true();
+	host.close().await;
+}
+
+/// A full runtime adopts a page a thin one ran and wrote on as it stands, an
+/// island the server filled beside it, once someone reaches for what boots it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_page_it_wrote_on_is_adopted_clean() {
+	let mut host = fresh("/live").await;
+	wait_says(&host, "It is beet season").await;
+	click(&host, "document", "Plant", 2).await;
+	wait_says(&host, "planted 2 beets").await;
+	fetched_wasm(&mut host).xpect_false();
+	// the intent without the gesture, so the editor is not what answers next
+	host.evaluate(&format!(
+		"document.querySelector('[{}]').dispatchEvent(new Event('toggle'))",
+		PreBoot::INTENT
+	))
+	.await
+	.unwrap();
+	host.painted_clean("/live").await;
+	click(&host, "document", "Plant", 1).await;
+	wait_says(&host, "planted 3 beets").await;
+	host.close().await;
+}

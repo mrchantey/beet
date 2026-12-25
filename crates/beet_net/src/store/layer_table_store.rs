@@ -210,8 +210,9 @@ mod test {
 	#[beet_core::test]
 	fn finds_the_nearest() {
 		let mut world = StorePlugin.into_world();
-		let home = tables();
-		world.global_mut().insert((home.clone(), HomeTableStore));
+		world.global_mut().insert((tables(), HomeTableStore));
+		// as it landed, which a browser's tab wraps
+		let home = world.global().get::<TableStore>().cloned().unwrap();
 		let root = world.spawn_empty().id();
 		let section = world.spawn((ChildOf(root), SessionTableStore)).id();
 		let inside = world.spawn(ChildOf(section)).id();

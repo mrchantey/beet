@@ -457,7 +457,7 @@ impl TableStoreRow for SyncDevice {
 /// each device landing in one batch with whatever it writes, so the space's
 /// log says whose each write is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
-struct WriteReceipt {
+pub(super) struct WriteReceipt {
 	#[serde(rename = "$type")]
 	collection: SmolStr,
 	/// The device.

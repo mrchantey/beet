@@ -142,28 +142,29 @@ async fn counter_page_renders_its_bindings() {
 		.xpect_contains("bx:click");
 }
 
-/// A page holding something a live world runs boots the runtime its package
-/// declares on load, and one whose only live part is the header's scheme
-/// toggle holds its loader until its user reaches for it, both from the one
-/// layout: the counter's stored document and event scripts against the home
-/// page's prose.
+/// No page boots the browser runtime on load, both from the one layout: the
+/// counter carries the table its thin runtime shows and answers it by, the home
+/// page's prose none, and each holds the loader until its user asks for more.
 #[beet::test]
-async fn only_a_live_page_boots_on_load() {
+async fn a_page_holds_its_loader() {
 	let (mut world, _root, router) = site_world().await;
+	let is_table = r#"<script type="application/vnd.beet.page+json">"#;
 	render(&mut world, router, "counter")
 		.await
+		.xpect_contains(is_table)
 		.xpect_contains(PreBoot::GLOBAL)
-		.xpect_contains("<script type=\"module\">")
-		.xpect_contains("import(\"/runtime/beet-ui/browser/main.js")
+		.xpect_contains("import(\\\"/runtime/beet-ui/browser/main.js")
 		.xpect_contains(
 			">serve --entry=main.bsx --package=http:package --server=dom<",
-		);
+		)
+		.xnot()
+		.xpect_contains("await import(\"/runtime/beet-ui");
 	render(&mut world, router, "")
 		.await
 		.xpect_contains("The home of the humble beet")
 		.xpect_contains(PreBoot::INTENT)
 		.xnot()
-		.xpect_contains("<script type=\"module\">");
+		.xpect_contains(is_table);
 }
 
 #[beet::test]

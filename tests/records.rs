@@ -735,6 +735,64 @@ impl DeviceHost for BrowserHost {
 	}
 }
 
+/// Two tabs of one browser are one user's: what either counts, the other
+/// shows, and counts on from.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-records` + chromedriver"]
+async fn two_tabs_hold_one_count() {
+	let mut host = browser().await;
+	host.wait_for("beets counted 0").await;
+	host.painted("/").await;
+	// the other tab, a frame of this one, so one driver reaches both
+	host.evaluate(
+		r#"(() => {
+			const frame = document.createElement("iframe");
+			frame.src = "/";
+			document.body.append(frame);
+			return true;
+		})()"#,
+	)
+	.await
+	.unwrap();
+	let shows = async |host: &BrowserHost, tab: &str, text: &str| {
+		BrowserHost::poll_work(async || {
+			let shown = host
+				.evaluate(&format!(
+					"!{tab}.defaultView?.{} && {tab}.body?.innerText.includes({text:?})",
+					PreBoot::GLOBAL
+				))
+				.await?
+				.as_bool()?;
+			Ok(match shown {
+				true => ControlFlow::Break(()),
+				false => ControlFlow::Continue(()),
+			})
+		})
+		.await
+		.unwrap_or_else(|err| panic!("`{tab}` never showed `{text}`: {err}"))
+	};
+	let click = async |host: &BrowserHost, tab: &str| {
+		host.evaluate(&format!(
+			"[...{tab}.querySelectorAll('button')]\
+			 .find((button) => button.textContent.includes('More beets')).click()"
+		))
+		.await
+		.unwrap();
+	};
+	let [first, second] = [
+		"document",
+		"document.querySelector('iframe').contentDocument",
+	];
+	shows(&host, second, "beets counted 0").await;
+	for (count, tab) in [(1, first), (2, second), (3, first)] {
+		click(&host, tab).await;
+		let counted = format!("beets counted {count}");
+		shows(&host, first, &counted).await;
+		shows(&host, second, &counted).await;
+	}
+	host.close().await;
+}
+
 /// What only a terminal shows: the world holding the records, and the
 /// checkout, whose home and public repo the runtime above the package
 /// designates, which only a terminal's host stands in for.

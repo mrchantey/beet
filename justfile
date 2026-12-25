@@ -730,6 +730,7 @@ test-browser *args:
 	just _test-island-browser {{ args }}
 	just build-wasm-records
 	just _test-records-browser {{ args }}
+	just test-thin-browser {{ args }}
 	just test-sign-in-browser {{ args }}
 	just build-wasm-site
 	just _test-site-browser {{ args }}
@@ -856,6 +857,15 @@ test-records-browser *args:
 _test-records-browser *args:
 	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored
 
+# The thin runtime's fixture: build both its runtimes, then each case in a tab
+# that asks for no wasm.
+test-thin-browser *args:
+	just build-wasm-thin
+	just _test-thin-browser {{ args }}
+
+_test-thin-browser *args:
+	cargo test --test thin --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored
+
 # A site's user signed in from its pages: build the fixture's runtime, then each
 # case in Chromium and in Firefox (`firefox` and `geckodriver` on the PATH).
 test-sign-in-browser *args:
@@ -898,10 +908,13 @@ build-wasm-min: (build-runtimes "examples/wasm" "--name=beet-min")
 # page edits its own scene and its `bx:<event>` scripts run through the iframe
 # backend, with no JavaScript engine compiled in; see the `web_ui` comment in
 # crates/beet-cli/Cargo.toml.
-build-wasm-ui: (build-runtimes "examples/ui/scene_editor.bsx" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-ui")
+build-wasm-ui: (build-runtimes "examples/ui/scene_editor.bsx" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-thin")
 
 # The records acceptance fixture's runtime, `beet-ui` built into `tests/records`.
 build-wasm-records: (build-runtimes "tests/records" "--name=beet-ui")
+
+# The thin runtime fixture's two, the full one writing what the thin one shows.
+build-wasm-thin: (build-runtimes "tests/thin")
 
 # beet.org's runtimes: `beet-site`, the editor middle with the embedded
 # JavaScript engine, so the site's scripts run in the one engine its build

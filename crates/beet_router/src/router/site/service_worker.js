@@ -1,12 +1,13 @@
-// The service worker `<ServeRuntimes>` serves for a `<ServiceWorker>`, after the lines it
-// prepends: the import of the build's glue (`init`, `respond`), the launch
-// (`globalThis.beetBootstrap`), the build's wasm url (`WASM`), and the keys
-// this browser's own writes are marked under (`MARKS`, `MARK_DB`,
-// `MARK_STORE`): the replica's, where the launch reads one, and the user's
-// records', and `IndexedDbProtocol`'s `openIndexedDb`, the one way it opens a
-// database. Only navigations are answered here, every other
-// request reaching the network untouched, and every decision about a page is
-// the world's: this script reads one bit and routes.
+// The service worker `<ServeRuntimes>` serves for a `<ServiceWorker>`, after
+// the lines it prepends: the import of the build's glue (`init`, `respond`),
+// the launch (`globalThis.beetBootstrap`), the build's wasm url (`WASM`),
+// whether a page visited is to serve offline (`OFFLINE`), the keys this
+// browser's own writes are marked under (`MARKS`, `MARK_DB`, `MARK_STORE`): the
+// replica's, where the launch reads one, and the user's records', and
+// `IndexedDbProtocol`'s `openIndexedDb`, the one way it opens a database. Only
+// navigations are answered here, every other request reaching the network
+// untouched, and every decision about a page is the world's: this script reads
+// one bit and routes.
 
 let booted;
 /** Instantiate the build once per worker. */
@@ -83,7 +84,7 @@ self.addEventListener("fetch", (ev) => {
 
 /**
  * A navigation: a first visitor's from the network, the world warming behind
- * it so a page visited serves offline; a returning editor's, or any the
+ * it where a page visited is to serve offline; a returning editor's, or any the
  * network cannot answer, from the world, which passes what it does not serve
  * back to the network.
  */
@@ -91,12 +92,17 @@ async function answer(ev) {
 	const request = ev.request;
 	if (!(await isEdited())) {
 		try {
-			const response = (await ev.preloadResponse) ?? (await fetch(request));
-			ev.waitUntil(
-				boot()
-					.then(() => respond(request, true))
-					.catch((err) => console.warn("beet service worker:", err)),
-			);
+			const preloaded = await ev.preloadResponse;
+			// turned off for writes since discarded: on again for the next
+			if (!preloaded) ev.waitUntil(preload());
+			const response = preloaded ?? (await fetch(request));
+			if (OFFLINE) {
+				ev.waitUntil(
+					boot()
+						.then(() => respond(request, true))
+						.catch((err) => console.warn("beet service worker:", err)),
+				);
+			}
 			return response;
 		} catch {
 			// unreachable: the world answers from what this browser holds

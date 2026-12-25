@@ -56,7 +56,7 @@ impl RuntimeFollower {
 		loop {
 			match Self::sync(&entity, &mut seen).await {
 				Ok(true) => {
-					RecordsChannel::announce().await;
+					RecordsChannel::announce();
 					entity.world().with(SpaceVerbs::read_again).await;
 				}
 				Ok(false) => {}

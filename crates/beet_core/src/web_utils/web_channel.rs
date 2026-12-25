@@ -12,14 +12,19 @@ use wasm_bindgen::JsValue;
 pub struct WebChannel;
 
 impl WebChannel {
-	/// Tell every listener of `name` in this origin, this runtime's own
-	/// included.
-	pub fn announce(name: &str) {
+	/// Said of what one runtime wrote and the rest may read.
+	pub const WRITTEN: &'static str = "written";
+	/// Said once nothing of what was written is left.
+	pub const RESET: &'static str = "reset";
+
+	/// Tell every listener of `name` in this origin `word`, this runtime's
+	/// own included.
+	pub fn announce(name: &str, word: &str) {
 		if !js_runtime::environment().is_browser() {
 			return;
 		}
 		if let Ok(channel) = web_sys::BroadcastChannel::new(name) {
-			channel.post_message(&JsValue::from_str("changed")).ok();
+			channel.post_message(&JsValue::from_str(word)).ok();
 			channel.close();
 		}
 	}
@@ -55,6 +60,6 @@ mod test {
 	fn outside_a_browser_hears_nothing() {
 		js_runtime::environment().is_browser().xpect_false();
 		WebChannel::listen("beet-test").unwrap().is_none().xpect_true();
-		WebChannel::announce("beet-test");
+		WebChannel::announce("beet-test", WebChannel::WRITTEN);
 	}
 }

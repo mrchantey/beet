@@ -1,6 +1,9 @@
 //! [`PreBoot`]: what a served page runs before its wasm arrives, and what
 //! the world does with it once it has.
 use beet_core::prelude::*;
+use bevy::platform::sync::LazyLock;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::JsValue;
 
 /// The pieces of a served page that run before the world exists, and their
 /// counterparts once it does.
@@ -9,9 +12,10 @@ use beet_core::prelude::*;
 /// [`script`](Self::script), does only what must happen before the first
 /// paint:
 ///
-/// - it installs one capture listener queueing every `click` and `submit`
-///   (the latter prevented, so a form never navigates away from the page
-///   about to serve it) under `globalThis.beetPreBoot`, replayed against the
+/// - it installs one capture listener queueing every `click`, and every
+///   `submit` of a page a full runtime is coming to (prevented, so a form
+///   never navigates away from the page about to serve it), under
+///   `globalThis.beetPreBoot`, replayed against the
 ///   bound nodes once the world has adopted the page
 ///   ([`take_queue`](Self::take_queue)); a typed value needs no replay,
 ///   adoption reads it;
@@ -38,35 +42,78 @@ impl PreBoot {
 	/// served text under, its formula shown in its place.
 	pub const SERVED: &'static str = "beetServed";
 
-	/// The inline script: the capture queue always and, booting on intent,
-	/// the module `loader` body to inject on the first marked click or
-	/// toggle.
-	pub fn script(loader: Option<&str>) -> String {
-		let global = Self::GLOBAL;
-		let served = Self::SERVED;
-		let formula = html_ext::FORMULA_ATTRIBUTE;
-		let mut script = format!(
-			"const q=[],c=e=>q.push(e),s=e=>{{e.preventDefault();q.push(e)}},\
-			t=e=>e.target?.matches?.(\"td[contenteditable=plaintext-only],th[contenteditable=plaintext-only]\")?e.target:null,\
-			v=d=>{{const o=d.getAttribute(\"{formula}\");return o===null||o.trimStart().startsWith(\"=\")?o:\"=\"+o}},\
-			f=e=>{{const d=t(e);if(!d||d.{served}!==undefined)return;d.{served}=d.textContent;\
-			const o=v(d);if(o!==null){{d.textContent=o;getSelection().selectAllChildren(d);getSelection().collapseToEnd()}}}},\
-			o=e=>{{const d=t(e);if(d&&d.textContent===(v(d)??d.{served})){{d.textContent=d.{served};delete d.{served}}}}},\
-			k=e=>{{if(e.key===\"Enter\"&&!e.isComposing&&t(e)){{e.preventDefault();e.target.blur()}}}},\
-			l=[[\"click\",c],[\"submit\",s],[\"focusin\",f],[\"focusout\",o],[\"keydown\",k]];\
-			for(const[n,h]of l)addEventListener(n,h,true);\
-			globalThis.{global}={{q,off(){{for(const[n,h]of l)removeEventListener(n,h,true)}}}};"
-		);
-		if let Some(loader) = loader {
-			let intent = Self::INTENT;
-			script.push_str(&format!(
-				"const b=()=>{{removeEventListener(\"click\",i,true);removeEventListener(\"toggle\",i,true);removeEventListener(\"focusin\",i,true);\
-				const m=document.createElement(\"script\");m.type=\"module\";m.textContent={loader:?};document.head.appendChild(m)}},\
-				i=e=>{{(e.target?.closest?.(\"[{intent}]\")||t(e))&&b()}};\
-				addEventListener(\"click\",i,true);addEventListener(\"toggle\",i,true);addEventListener(\"focusin\",i,true)"
-			));
+	/// The inline script of a page booting by `boot`: the queue, the cells
+	/// where a full runtime serves any, and `loader`, the body of the module
+	/// that boots it, `None` where the page has none. A page booting at once
+	/// carries the module itself.
+	pub fn script(boot: BootPolicy, loader: Option<&str>) -> String {
+		static QUEUE: LazyLock<String> =
+			LazyLock::new(|| js_ext::compact(include_str!("pre_boot.js")));
+		static CELLS: LazyLock<String> = LazyLock::new(|| {
+			format!(
+				"const SERVED={:?},FORMULA={:?};\n{}",
+				PreBoot::SERVED,
+				html_ext::FORMULA_ATTRIBUTE,
+				js_ext::compact(include_str!("pre_boot_cells.js"))
+			)
+		});
+		let loader = match (boot, loader) {
+			(BootPolicy::Immediate, _) => "\"\"".into(),
+			(_, Some(module)) => js_ext::literal(module),
+			(_, None) => "null".into(),
+		};
+		let cells = match boot {
+			BootPolicy::Never => "const cells={};",
+			_ => CELLS.as_str(),
+		};
+		format!(
+			"(()=>{{const INTENT={intent:?},GLOBAL={global:?},LOADER={loader};\n\
+			 {cells}\n{queue}}})()",
+			intent = Self::INTENT,
+			global = Self::GLOBAL,
+			queue = *QUEUE,
+		)
+	}
+
+	/// Have the page's thin runtime leave it, resolving once it has: what it was
+	/// storing is stored, and any event it had not finished answering is on the
+	/// queue for the world. A page it has not started on is never its own.
+	///
+	/// Awaited before the page is adopted, which nothing else changes from here.
+	#[cfg(target_arch = "wasm32")]
+	pub async fn settle() -> Result {
+		use wasm_bindgen::JsCast;
+		let page = JsValue::from_str("page");
+		let Some(pre_boot) = Self::global() else {
+			return Ok(());
+		};
+		let left = js_sys::Reflect::get(&pre_boot, &page).map_jserr()?;
+		js_sys::Reflect::delete_property(&pre_boot, &page).map_jserr()?;
+		if !left.is_object() {
+			return Ok(());
 		}
-		format!("(()=>{{{script}}})()")
+		let Ok(stop) = js_sys::Reflect::get(&left, &"stop".into())
+			.map_jserr()?
+			.dyn_into::<js_sys::Function>()
+		else {
+			return Ok(());
+		};
+		js_sys::Promise::from(stop.call0(&left).map_jserr()?)
+			.xmap(wasm_bindgen_futures::JsFuture::from)
+			.await
+			.map_jserr()?;
+		Ok(())
+	}
+
+	/// What the page's script left on [`GLOBAL`](Self::GLOBAL), `None` once
+	/// taken or on a page with none.
+	#[cfg(target_arch = "wasm32")]
+	fn global() -> Option<js_sys::Object> {
+		use wasm_bindgen::JsCast;
+		js_sys::Reflect::get(&js_sys::global(), &Self::GLOBAL.into())
+			.ok()?
+			.dyn_into()
+			.ok()
 	}
 
 	/// The events the page queued before the world existed, its capture
@@ -75,28 +122,15 @@ impl PreBoot {
 	#[cfg(target_arch = "wasm32")]
 	pub fn take_queue() -> Vec<web_sys::Event> {
 		use wasm_bindgen::JsCast;
-		use wasm_bindgen::JsValue;
-		let global = js_sys::global();
-		let key = JsValue::from_str(Self::GLOBAL);
-		let Some(pre_boot) = js_sys::Reflect::get(&global, &key)
-			.ok()
-			.filter(|value| value.is_object())
-		else {
+		let Some(pre_boot) = Self::global() else {
 			return Vec::new();
 		};
-		if let Ok(off) = js_sys::Reflect::get(&pre_boot, &"off".into())
-			&& let Some(off) = off.dyn_ref::<js_sys::Function>()
-		{
-			off.call0(&pre_boot).ok();
-		}
-		let queue = js_sys::Reflect::get(&pre_boot, &"q".into())
+		let queue = js_sys::Reflect::get(&pre_boot, &"take".into())
+			.ok()
+			.and_then(|take| take.dyn_into::<js_sys::Function>().ok())
+			.and_then(|take| take.call0(&pre_boot).ok())
 			.map(|queue| js_sys::Array::from(&queue))
 			.unwrap_or_default();
-		js_sys::Reflect::delete_property(
-			global.unchecked_ref::<js_sys::Object>(),
-			&key,
-		)
-		.ok();
 		queue
 			.iter()
 			.filter_map(|ev| ev.dyn_into::<web_sys::Event>().ok())
@@ -108,21 +142,23 @@ impl PreBoot {
 mod test {
 	use super::*;
 
-	/// The script carries the queue always, and the loader only on intent.
+	/// Each script names what boots the page, whatever the module holds.
 	#[beet_core::test]
-	fn the_script_carries_what_the_page_names() {
-		PreBoot::script(None)
-			.as_str()
-			.xpect_contains("globalThis.beetPreBoot=")
-			.xpect_contains("[\"submit\",s]")
-			.xnot()
-			.xpect_contains("toggle");
-		PreBoot::script(Some("await 1;"))
-			.as_str()
-			.xpect_contains("m.textContent=\"await 1;\"")
-			.xpect_contains("[data-beet-boot]")
-			.xpect_contains("addEventListener(\"toggle\",i,true)")
-			.xnot()
-			.xpect_contains("localStorage");
+	fn names_what_boots_the_page() {
+		for (boot, loader, literal) in [
+			(BootPolicy::Never, None, "LOADER=null;"),
+			(BootPolicy::Immediate, None, "LOADER=\"\";"),
+			(
+				BootPolicy::Intent,
+				Some("await \"</script>\";"),
+				"LOADER=\"await \\\"\\u003c/script>\\\";\";",
+			),
+		] {
+			PreBoot::script(boot, loader)
+				.as_str()
+				.xpect_contains("GLOBAL=\"beetPreBoot\"")
+				.xpect_contains("INTENT=\"data-beet-boot\"")
+				.xpect_contains(literal);
+		}
 	}
 }

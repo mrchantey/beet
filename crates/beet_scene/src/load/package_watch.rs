@@ -56,7 +56,7 @@ impl PackageWatchPlugin {
 	pub fn is_settled(world: &mut World) -> bool {
 		world
 			.get_resource::<PackageReloading>()
-			.is_none_or(|reloading| reloading.0 == 0)
+			.is_none_or(|reloading| reloading.running == 0)
 			&& world
 				.query_filtered::<(), With<PackageChanged>>()
 				.iter(world)
@@ -159,9 +159,30 @@ struct PackageChanged {
 	compile: bool,
 }
 
-/// How many package reloads are running, none starting while one is.
+/// The package reloads of a world and the editors' writes that overtake them.
 #[derive(Debug, Default, Resource)]
-struct PackageReloading(usize);
+pub(crate) struct PackageReloading {
+	/// How many are running, none starting while one is.
+	running: usize,
+	/// How many writes of an editor's have been sent. A reload that finds it
+	/// moved read a record some edit has since replaced.
+	writes: u64,
+}
+
+impl PackageReloading {
+	/// An editor's write is on its way, so no reload already reading lands.
+	pub(crate) fn overtake(world: &mut World) {
+		world.get_resource_or_init::<Self>().writes += 1;
+	}
+
+	/// The writes sent so far.
+	fn writes(world: &World) -> u64 {
+		world
+			.get_resource::<Self>()
+			.map(|reloading| reloading.writes)
+			.unwrap_or_default()
+	}
+}
 
 /// Observer: latch [`PackageChanged`] on every entry root whose package the
 /// change concerns, a source of a package compiled here or the record one
@@ -224,7 +245,7 @@ fn latch_package_changes(
 fn reload_changed_packages(world: &mut World) {
 	// none while another runs, nor while an editor's write is in flight: the
 	// reload reads what the write is writing, and follows it once it lands
-	if world.resource::<PackageReloading>().0 > 0
+	if world.resource::<PackageReloading>().running > 0
 		|| !unwritten_documents(world).is_empty()
 	{
 		return;
@@ -242,7 +263,7 @@ fn reload_changed_packages(world: &mut World) {
 		else {
 			continue;
 		};
-		world.resource_mut::<PackageReloading>().0 += 1;
+		world.resource_mut::<PackageReloading>().running += 1;
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
 			let reloaded = reload_package(&world, root, changed.compile).await;
 			let retry = PackageChanged::moved_mid_compile(&reloaded);
@@ -280,7 +301,7 @@ impl PackageChanged {
 
 	/// A reload of `root` ended, latching it to compile again where `retry`.
 	fn reloaded(world: &mut World, root: Entity, retry: bool) {
-		world.resource_mut::<PackageReloading>().0 -= 1;
+		world.resource_mut::<PackageReloading>().running -= 1;
 		let Ok(mut root) = world.get_entity_mut(root) else {
 			return;
 		};
@@ -350,173 +371,240 @@ async fn reload_package(
 	}
 	#[cfg(not(feature = "compile"))]
 	let _ = compile;
-	let Some(linked) = world
-		.with(move |world: &mut World| {
-			world.get::<LinkedPackage>(root).cloned()
-		})
-		.await
-	else {
-		return Ok(root);
-	};
-	let Some(relinked) = linked.reread().await? else {
-		return Ok(root);
-	};
-	// each package of the graph by its key, what changed in it
-	let graph = relinked.graph();
-	let changed = graph
-		.iter()
-		.map(|new| {
-			let paths = match linked
-				.graph()
-				.into_iter()
-				.find(|old| old.key() == new.key())
-			{
-				Some(old) => changed_paths(old.package(), new.package()),
-				None => new
-					.package()
-					.files()
-					.scenes()
-					.map(|(path, _)| path.clone())
-					.collect(),
-			};
-			(new.key(), paths)
-		})
-		.collect::<HashMap<_, _>>();
-	let member =
-		|key: &PackageKey| graph.iter().find(|linked| &linked.key() == key);
+	match PackageReload::read(world, root).await? {
+		Some(reload) => {
+			world
+				.with(move |world: &mut World| reload.land(world))
+				.await
+		}
+		None => Ok(root),
+	}
+}
 
-	// every live use of a changed document, or of one referencing a changed
-	// plain file, but one whose document an editor is still writing: that
-	// editor's next write brings the record to what the instance shows, so a
-	// record read between two of its writes is already behind it
-	let (live, editing) = world
-		.with(move |world: &mut World| {
-			(live_activations(world, root), unwritten_documents(world))
-		})
-		.await;
-	let mut imports = HashMap::<(PackageKey, FwdPath), bool>::default();
-	let mut targets = Vec::new();
-	for (site, package, path, cid) in live {
-		let key = (package, path);
-		let Some(owner) = member(&key.0) else {
-			continue;
-		};
-		if editing.contains(&key) {
-			continue;
-		}
-		let Ok((_, new_cid)) =
-			owner.package().scene(&DocPath::from(key.1.clone()))
-		else {
-			continue;
-		};
-		let reload = match new_cid != cid {
-			true => true,
-			false => match imports.get(&key) {
-				Some(references) => *references,
-				None => {
-					let references = owner
-						.loader()
-						.imports(owner.package(), &key.1)
-						.await?
-						.0
-						.iter()
-						.any(|(import, _)| {
-							changed[&key.0].contains(import)
-								&& !owner.package().is_document(import)
-						});
-					imports.insert(key.clone(), references);
-					references
-				}
-			},
-		};
-		if reload {
-			targets.push((site, key));
-		}
-	}
-	let mut prefabs =
-		HashMap::<(PackageKey, FwdPath), Arc<InstancePrefab>>::default();
-	for (_, key) in &targets {
-		if !prefabs.contains_key(key) {
-			let prefab = member(&key.0)
-				.expect("a target's package is in the graph")
-				.prefab(world, &DocPath::from(key.1.clone()))
-				.await?;
-			prefabs.insert(key.clone(), prefab);
-		}
-	}
-	// a changed document the located index holds loads again, a schema-only
-	// one nothing instantiates among them, so a seed validating
-	// against it follows the change
-	let own = relinked.key();
-	let located = {
-		let (changed, editing, own) =
-			(changed[&own].clone(), editing.clone(), own.clone());
-		world
+/// What a package's store holds now its record moved, read off the world and
+/// landed on it in one go.
+struct PackageReload {
+	/// The entry's root.
+	root: Entity,
+	/// The editors' writes sent as this began to read
+	/// ([`PackageReloading::overtake`]).
+	writes: u64,
+	/// The package as read.
+	relinked: LinkedPackage,
+	/// Every live instance to reload, with the document it shows.
+	targets: Vec<(Entity, (PackageKey, FwdPath))>,
+	/// The scene each of those documents now compiles to.
+	prefabs: HashMap<(PackageKey, FwdPath), Arc<InstancePrefab>>,
+	/// Every path that changed, a dependency's beneath its prefix.
+	changed: Vec<FwdPath>,
+}
+
+impl PackageReload {
+	/// Read the package of `root` again and every scene it changed, `None`
+	/// where it holds none or nothing moved.
+	async fn read(world: &AsyncWorld, root: Entity) -> Result<Option<Self>> {
+		let (linked, writes) = world
 			.with(move |world: &mut World| {
-				let registry = world.get_resource_or_init::<SchemaRegistry>();
-				changed
+				(
+					world.get::<LinkedPackage>(root).cloned(),
+					PackageReloading::writes(world),
+				)
+			})
+			.await;
+		let Some(linked) = linked else {
+			return Ok(None);
+		};
+		let Some(relinked) = linked.reread().await? else {
+			return Ok(None);
+		};
+		// each package of the graph by its key, what changed in it
+		let graph = relinked.graph();
+		let changed = graph
+			.iter()
+			.map(|new| {
+				let paths = match linked
+					.graph()
 					.into_iter()
-					.filter(|path| {
-						registry.is_located(path)
-							&& !editing.contains(&(own.clone(), path.clone()))
+					.find(|old| old.key() == new.key())
+				{
+					Some(old) => changed_paths(old.package(), new.package()),
+					None => new
+						.package()
+						.files()
+						.scenes()
+						.map(|(path, _)| path.clone())
+						.collect(),
+				};
+				(new.key(), paths)
+			})
+			.collect::<HashMap<_, _>>();
+		let member =
+			|key: &PackageKey| graph.iter().find(|linked| &linked.key() == key);
+
+		// every live use of a changed document, or of one referencing a changed
+		// plain file, but one whose document an editor is still writing: that
+		// editor's next write brings the record to what the instance shows, so a
+		// record read between two of its writes is already behind it
+		let (live, editing) = world
+			.with(move |world: &mut World| {
+				(live_activations(world, root), unwritten_documents(world))
+			})
+			.await;
+		let mut imports = HashMap::<(PackageKey, FwdPath), bool>::default();
+		let mut targets = Vec::new();
+		for (site, package, path, cid) in live {
+			let key = (package, path);
+			let Some(owner) = member(&key.0) else {
+				continue;
+			};
+			if editing.contains(&key) {
+				continue;
+			}
+			let Ok((_, new_cid)) =
+				owner.package().scene(&DocPath::from(key.1.clone()))
+			else {
+				continue;
+			};
+			let reload = match new_cid != cid {
+				true => true,
+				false => match imports.get(&key) {
+					Some(references) => *references,
+					None => {
+						let references = owner
+							.loader()
+							.imports(owner.package(), &key.1)
+							.await?
+							.0
+							.iter()
+							.any(|(import, _)| {
+								changed[&key.0].contains(import)
+									&& !owner.package().is_document(import)
+							});
+						imports.insert(key.clone(), references);
+						references
+					}
+				},
+			};
+			if reload {
+				targets.push((site, key));
+			}
+		}
+		let mut prefabs =
+			HashMap::<(PackageKey, FwdPath), Arc<InstancePrefab>>::default();
+		for (_, key) in &targets {
+			if !prefabs.contains_key(key) {
+				let prefab = member(&key.0)
+					.expect("a target's package is in the graph")
+					.prefab(world, &DocPath::from(key.1.clone()))
+					.await?;
+				prefabs.insert(key.clone(), prefab);
+			}
+		}
+		// a changed document the located index holds loads again, a schema-only
+		// one nothing instantiates among them, so a seed validating
+		// against it follows the change
+		let own = relinked.key();
+		let located = {
+			let (changed, editing, own) =
+				(changed[&own].clone(), editing.clone(), own.clone());
+			world
+				.with(move |world: &mut World| {
+					let registry =
+						world.get_resource_or_init::<SchemaRegistry>();
+					changed
+						.into_iter()
+						.filter(|path| {
+							registry.is_located(path)
+								&& !editing
+									.contains(&(own.clone(), path.clone()))
+						})
+						.collect::<Vec<_>>()
+				})
+				.await
+		};
+		for path in located
+			.into_iter()
+			.filter(|path| relinked.package().is_document(path))
+		{
+			relinked.prefab(world, &DocPath::from(path)).await?;
+		}
+		// what changed, a dependency's paths beneath its prefix
+		let named = relinked
+			.dependency_keys()
+			.into_iter()
+			.flat_map(|(prefix, key)| {
+				changed
+					.get(&key)
+					.into_iter()
+					.flatten()
+					.filter_map(move |path| {
+						FwdPath::new(prefix.as_str())
+							.ok()
+							.map(|folder| folder.join(path))
 					})
 					.collect::<Vec<_>>()
 			})
-			.await
-	};
-	for path in located
-		.into_iter()
-		.filter(|path| relinked.package().is_document(path))
-	{
-		relinked.prefab(world, &DocPath::from(path)).await?;
+			.chain(changed[&own].iter().cloned())
+			.collect::<Vec<_>>();
+		Self {
+			root,
+			writes,
+			relinked,
+			targets,
+			prefabs,
+			changed: named,
+		}
+		.xsome()
+		.xok()
 	}
-	// what changed, a dependency's paths beneath its prefix
-	let named = relinked
-		.dependency_keys()
-		.into_iter()
-		.flat_map(|(prefix, key)| {
-			changed
-				.get(&key)
-				.into_iter()
-				.flatten()
-				.filter_map(move |path| {
-					FwdPath::new(prefix.as_str())
-						.ok()
-						.map(|folder| folder.join(path))
-				})
-				.collect::<Vec<_>>()
-		})
-		.chain(changed[&own].iter().cloned())
-		.collect::<Vec<_>>();
 
-	world
-		.with(move |world: &mut World| -> Result<Entity> {
-			// one batch, so what the relinked package and the reloaded
-			// activations wake, ie every page declaring its params again,
-			// settles once as it ends rather than once a page
-			let root = WorldBatch::scoped(world, |world| -> Result<Entity> {
-				world.entity_mut(root).insert(relinked);
-				let sites = targets.iter().map(|(site, _)| *site).collect();
-				let mut root = root;
-				for (site, key) in targets {
-					if !outermost(world, site, &sites) {
-						continue;
-					}
-					let reloaded =
-						Activation::reload(world, site, prefabs[&key].clone())?;
-					if site == root {
-						root = reloaded;
-					}
+	/// Relink the package and reload every instance of what changed, unless
+	/// an editor's write overtook the read, answering the entry's root after
+	/// it.
+	fn land(self, world: &mut World) -> Result<Entity> {
+		let Self {
+			root,
+			writes,
+			relinked,
+			targets,
+			prefabs,
+			changed,
+		} = self;
+		// an editor wrote since the record was read, which may be behind
+		// what its scene shows: read again once the write has landed
+		if PackageReloading::writes(world) != writes {
+			if let Ok(mut root) = world.get_entity_mut(root)
+				&& !root.contains::<PackageChanged>()
+			{
+				root.insert(PackageChanged::default());
+			}
+			return Ok(root);
+		}
+		// one batch, so what the relinked package and the reloaded
+		// activations wake, ie every page declaring its params again,
+		// settles once as it ends rather than once a page
+		let root = WorldBatch::scoped(world, |world| -> Result<Entity> {
+			world.entity_mut(root).insert(relinked);
+			let sites = targets.iter().map(|(site, _)| *site).collect();
+			let mut root = root;
+			for (site, key) in targets {
+				if !outermost(world, site, &sites) {
+					continue;
 				}
-				world.flush();
-				Ok(root)
-			})?;
-			world
-				.entity_mut(root)
-				.trigger_target(PackageReloaded { changed: named });
+				let reloaded =
+					Activation::reload(world, site, prefabs[&key].clone())?;
+				if site == root {
+					root = reloaded;
+				}
+			}
+			world.flush();
 			Ok(root)
-		})
-		.await
+		})?;
+		world
+			.entity_mut(root)
+			.trigger_target(PackageReloaded { changed });
+		Ok(root)
+	}
 }
 
 /// Every path whose scene, what it shows or blob differs between `old` and
@@ -596,6 +684,7 @@ fn outermost(world: &World, site: Entity, sites: &HashSet<Entity>) -> bool {
 #[cfg(all(test, feature = "compile", feature = "bsx"))]
 mod test {
 	use super::PackageChanged;
+	use super::PackageReload;
 	use super::PackageReloading;
 	use crate::instance::instance::test::outline;
 	use crate::prelude::*;
@@ -683,7 +772,7 @@ mod test {
 		PackageChanged::moved_mid_compile(&moved).xpect_true();
 		PackageChanged::moved_mid_compile::<()>(&Err(bevyhow!("no such file")))
 			.xpect_false();
-		world.resource_mut::<PackageReloading>().0 += 1;
+		world.resource_mut::<PackageReloading>().running += 1;
 		PackageChanged::reloaded(&mut world, root, true);
 		world
 			.get::<PackageChanged>(root)
@@ -691,7 +780,7 @@ mod test {
 			.compile
 			.xpect_true();
 		settle(&mut world).await;
-		world.resource::<PackageReloading>().0.xpect_eq(0);
+		world.resource::<PackageReloading>().running.xpect_eq(0);
 	}
 
 	/// A package that fails to reload keeps serving what it last loaded, its
@@ -721,7 +810,7 @@ mod test {
 		for _ in 0..40 {
 			world.update_local();
 			AsyncRunner::settle_async_tasks(world).await;
-			let idle = world.resource::<PackageReloading>().0 == 0
+			let idle = world.resource::<PackageReloading>().running == 0
 				&& world.query_once::<&PackageChanged>().is_empty();
 			if idle {
 				world.update_local();
@@ -1103,6 +1192,71 @@ mod test {
 			);
 	}
 
+	/// An edit made and written while a reload runs is not reverted by what
+	/// that reload read before it, which lands nothing and reads again.
+	#[beet_core::test]
+	async fn an_edit_written_during_a_reload_outlives_it() {
+		let (mut world, _, root) = load(
+			&[
+				("Card.bsx", "<i>one</i>"),
+				("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
+			],
+			Launched,
+		)
+		.await;
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let card = DocPath::from(fwd_path!("Card.bsx"));
+		let prefab = linked.held(&mut world, &card).unwrap().unwrap();
+		let host = world.spawn(ChildOf(root)).id();
+		SceneDocument::open(&mut world, host, &prefab).unwrap();
+		let write =
+			async |linked: LinkedPackage, parsers: DocParsers, text: &str| {
+				let body = parsers.body(&MediaBytes::new_bsx(text)).unwrap();
+				linked
+					.write_patches(&parsers, &fwd_path!("Card.bsx"), &body)
+					.await
+					.unwrap();
+			};
+		// another runtime moves the record, and the reload reads it
+		let body = DocParsers::of(&world)
+			.body(&MediaBytes::new_bsx("<i>three</i>"))
+			.unwrap();
+		let parsers = DocParsers::of(&world);
+		let reload = world
+			.run_async_local_then(async move |world| {
+				linked
+					.write_patches(&parsers, &fwd_path!("Card.bsx"), &body)
+					.await
+					.unwrap();
+				PackageReload::read(&world, root).await
+			})
+			.await
+			.unwrap()
+			.unwrap();
+		// an edit made and written since
+		let scene = &mut world.get_mut::<Record>(host).unwrap().value;
+		let text = SceneEntities::of(scene)
+			.unwrap()
+			.keys()
+			.unwrap()
+			.into_iter()
+			.find(|key| key.as_str().contains("#text"))
+			.unwrap();
+		SceneEntities::of_mut(scene)
+			.unwrap()
+			.insert_component(text, &DefId::of::<Value>(), "two")
+			.unwrap();
+		RecordSync::settle(&mut world);
+		SceneDocument::hold_write(&mut world, host);
+		SceneDocument::land_write(&mut world, host);
+
+		reload.land(&mut world).unwrap();
+		outline(&world, root).xpect_eq("<main><i>two</i></main>");
+		// what the package holds is read again, this edit never reaching it
+		settle(&mut world).await;
+		outline(&world, root).xpect_eq("<main><i>three</i></main>");
+	}
+
 	/// An instance whose document an editor is still writing sits a reload out,
 	/// since the editor's next write brings the record to what the instance
 	/// shows: a record read between two of its writes is already behind it,
@@ -1150,7 +1304,7 @@ mod test {
 			.insert_component(text, &DefId::of::<Value>(), "two")
 			.unwrap();
 		RecordSync::settle(&mut world);
-		world.get_mut::<SceneDocument>(host).unwrap().hold_write();
+		SceneDocument::hold_write(&mut world, host);
 		outline(&world, root).xpect_eq("<main><i>two</i></main>");
 
 		// the reload reads the record behind the edit

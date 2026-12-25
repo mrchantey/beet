@@ -1,0 +1,12 @@
+<!-- the page shell, its root wearing a class of the user's -->
+<html lang="en" class=$record:look="plain">
+	<head>
+		<meta charset="utf-8"/>
+		<title>Garden</title>
+		<Wasm package="/package" server="dom"/>
+	</head>
+	<body>
+		<button bx:event:click="target.set_field('look', 'fancy')">Look fancy</button>
+		<slot/>
+	</body>
+</html>

@@ -896,6 +896,7 @@ impl RuntimeSync {
 					key,
 					value: merged,
 					author: None,
+					labels: Vec::new(),
 				}
 				.into_row(&Nsid::parse(&place.0)?)?;
 				// what it was refused for may be mended by the other's change

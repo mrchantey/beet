@@ -223,7 +223,7 @@ where
 	where
 		Sink: 'static + Send + FnMut(ConsoleStream, &str),
 	{
-		let source = Self::async_body(&self.content);
+		let source = ScriptBody::wrap(&self.content);
 		let input = Value::from_serde(input)
 			.map_err(|err| bevyhow!("failed to encode input: {err}"))?;
 		// the bridge exists only where the config grants a world, so a
@@ -333,42 +333,6 @@ where
 			return err;
 		};
 		bevyhow!("{text}\nhint: {hint}")
-	}
-
-	/// The authored body as a JavaScript statement list.
-	///
-	/// A body whose trimmed source starts with `{` is a block and is taken
-	/// verbatim; any other body is an expression, and becomes `return (..)`.
-	/// That is an arrow function's rule, which is the point: the contract is one
-	/// every JavaScript author already holds, not a beet invention, and it needs
-	/// no second parse to apply.
-	///
-	/// Public because a host that binds names for the body to use (an event
-	/// handler's `target`) composes its own prelude around the result, and must
-	/// apply the rule through here rather than reimplementing it.
-	pub fn statements(content: &str) -> String {
-		match content.trim_start().starts_with('{') {
-			true => content.to_string(),
-			// the newline before the closer keeps a body ending in a `//`
-			// comment from swallowing it
-			false => format!("return ({content}\n);"),
-		}
-	}
-
-	/// Wrap a script body so its top-level `await` is legal.
-	///
-	/// Every backend evaluates a script as an expression, not a module, so a bare
-	/// `await world.spawn(..)` is a syntax error. Wrapping the body in an async
-	/// IIFE once, here, is what makes every script an async *function body*: the
-	/// embedded engine settles the promise it returns and the host runner awaits
-	/// it, and both receive character-identical source. Doing it per backend is
-	/// exactly the drift the one-eval-path design forbids.
-	///
-	/// The async function is also what makes an expression body need no `await`
-	/// of its own: returning a promise from an async function adopts it, so the
-	/// value the host awaits is already the resolved one.
-	pub(crate) fn async_body(content: &str) -> String {
-		format!("(async () => {{\n{}\n}})()", Self::statements(content))
 	}
 }
 

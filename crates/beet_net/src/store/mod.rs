@@ -148,6 +148,9 @@ pub use records_client::*;
 mod records_channel;
 pub use records_channel::*;
 #[cfg(feature = "json")]
+mod paint_replica;
+#[cfg(feature = "json")]
+pub use paint_replica::*;
 mod begun_record;
 #[cfg(feature = "json")]
 mod layer_races;
@@ -166,6 +169,8 @@ pub use collection_lexicons::*;
 mod analytics;
 #[cfg(feature = "json")]
 mod document_store;
+#[cfg(feature = "json")]
+mod row_takedowns;
 #[cfg(feature = "json")]
 mod seed_file;
 #[cfg(feature = "json")]
@@ -348,6 +353,14 @@ impl Plugin for StorePlugin {
 			.add_observer(on_parent_json_tables)
 			.add_observer(on_remove_json_table_blobs)
 			.add_observer(on_remove_json_tables);
+
+		// a user's tables tell the origin's other runtimes what lands, and
+		// the next page what to paint
+		#[cfg(all(target_arch = "wasm32", feature = "std", feature = "json"))]
+		app.init_resource::<PaintClaims>()
+			.add_observer(paint_user_tables::<TableStore>)
+			.add_observer(paint_user_tables::<UserTableStore>)
+			.add_observer(paint_user_tables::<HomeTableStore>);
 
 		// a visitor's package layer, one store over the records route of the
 		// origin the launch opened its package from; a launch from no origin

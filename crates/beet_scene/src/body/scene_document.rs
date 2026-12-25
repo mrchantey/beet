@@ -120,7 +120,18 @@ impl SceneDocument {
 	/// Hold a write in flight that never lands: how a test stands in the
 	/// window between an editor's writes.
 	#[cfg(test)]
-	pub(crate) fn hold_write(&mut self) { self.writing = true; }
+	pub(crate) fn hold_write(world: &mut World, host: Entity) {
+		world.get_mut::<Self>(host).unwrap().writing = true;
+		PackageReloading::overtake(world);
+	}
+
+	/// Land every write of the scene, [held](Self::hold_write) or waiting.
+	#[cfg(test)]
+	pub(crate) fn land_write(world: &mut World, host: Entity) {
+		let mut scene = world.get_mut::<Self>(host).unwrap();
+		scene.writing = false;
+		scene.unwritten = false;
+	}
 
 	/// The scene as it stands, every applied edit in it.
 	///
@@ -362,7 +373,8 @@ pub(crate) fn sync_scene_documents(world: &mut World) -> Result {
 /// a burst of keystrokes is a write or two and never one per key. Each write
 /// is followed as a store change is ([`PackageWatchPlugin::changed_above`]),
 /// so the package relinks and reads the patches, the instances already
-/// showing them sitting the reload out.
+/// showing them sitting the reload out, and a reload already reading lands
+/// nothing and reads again.
 pub(crate) fn write_scene_documents(world: &mut World) {
 	let due = world
 		.query::<(Entity, &SceneDocument)>()
@@ -397,6 +409,8 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 		};
 		scene.writing = true;
 		let edited = scene.cid.clone();
+		// a reload already reading may read what this replaces
+		PackageReloading::overtake(world);
 		let parsers = DocParsers::of(world);
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
 			let written =

@@ -49,6 +49,7 @@ pub async fn ServeHandles(
 	let parts = request.request_parts_mut();
 	parts.push_mount(&format!("@{handle}"));
 	parts.url_mut().set_path(path);
+	let mount = UrlMount::of(parts);
 	let world = route.world();
 	let router = world
 		.with(move |world: &mut World| {
@@ -62,6 +63,10 @@ pub async fn ServeHandles(
 		.entity(router)
 		.call::<Request, Response>(request)
 		.await
+		.map(|response| match mount {
+			Some(mount) => mount.rebase_response(response),
+			None => response,
+		})
 }
 
 /// The accounts [`ServeHandles`] resolves a handle through, and each handle's
@@ -256,7 +261,7 @@ mod test {
 			(
 				"main.bsx",
 				format!(
-					r#"<Package name="beetmania" version="{version}"/><Router><Route path="growing" {{ScenePage{{document:"growing.bsx"}}}}/></Router>"#
+					r#"<Package name="beetmania" version="{version}"/><Router><Route path="growing" {{ScenePage{{document:"growing.bsx"}}}}/><Redirect path="grow" redirect="/growing"/></Router>"#
 				),
 			),
 			(
@@ -345,6 +350,21 @@ mod test {
 				.status()
 				.xpect_eq(StatusCode::NOT_FOUND);
 		}
+	}
+
+	/// A hosted package's redirect stays below its handle.
+	#[beet_core::test]
+	async fn a_redirect_stays_below_the_handle() {
+		let (mut world, router, _source) =
+			host("serve-handles-redirect", Duration::from_secs(60)).await;
+		get(&mut world, router, "/@beetmania.beet.org/grow")
+			.await
+			.response_parts()
+			.headers()
+			.get::<header::Location>()
+			.unwrap()
+			.unwrap()
+			.xpect_eq("/@beetmania.beet.org/growing");
 	}
 
 	/// Two first requests arriving together load the package once.

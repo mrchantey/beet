@@ -13,7 +13,9 @@ use beet_scene::prelude::*;
 /// compile warns of them, ie a moved patch reaching its entity by a counted
 /// key, an orphaned patch or an instance they leave failing, beside a button discarding the patches: the package then shows
 /// what the source compiles to, and every instance of it reloads. Empty
-/// while the open scene is unpatched.
+/// while the open scene is unpatched, and
+/// [busy](html_ext::BUSY_ATTRIBUTE) while an edit to it is still being
+/// written, so leaving the page would lose it.
 #[template]
 pub fn SceneEditStatus() -> impl Bundle {
 	rsx! { <div {(EditStatusHolder::default(), Classes::new([SCENE_EDIT_STATUS]))}/> }
@@ -82,6 +84,28 @@ impl EditShown {
 		}
 		Some(shown).xok()
 	}
+}
+
+/// System: mark each status busy while its editor's open scene holds an edit
+/// not yet written ([`SceneDocument::is_written`]).
+pub(super) fn mark_unwritten_edits(
+	holders: Query<Entity, With<EditStatusHolder>>,
+	scene: SceneQuery,
+	scenes: Query<&SceneDocument>,
+	mut elements: ElementQueryMut,
+) -> Result {
+	for holder in holders.iter() {
+		let busy = scene
+			.host(holder)
+			.and_then(|host| scenes.get(host).ok())
+			.is_some_and(|scene| !scene.is_written());
+		elements.get_mut(holder)?.set_attribute_with(
+			html_ext::BUSY_ATTRIBUTE,
+			busy.to_string(),
+			Derived,
+		);
+	}
+	Ok(())
 }
 
 /// The [`SceneEditStatus`] button discarding the open scene's patches.
@@ -184,6 +208,21 @@ mod test {
 	use super::*;
 	use crate::widgets::scene_editor::test_ext;
 
+	/// Whether the editor's status says an edit is still being written.
+	fn is_busy(world: &mut World) -> bool {
+		let holder = world
+			.query_filtered::<Entity, With<EditStatusHolder>>()
+			.single(world)
+			.unwrap();
+		world.with_state::<ElementQueryMut, _>(|elements| {
+			elements
+				.get(holder)
+				.unwrap()
+				.attribute_str(html_ext::BUSY_ATTRIBUTE)
+				== Some("true")
+		})
+	}
+
 	/// An edit the editor writes is listed as the user's, and discarding it
 	/// restores what the source compiles to: the open scene reopens on it
 	/// and the live page follows.
@@ -197,14 +236,19 @@ mod test {
 		let text = test_ext::key(&world, host, "\"Garden\"");
 		let live = test_ext::live(&mut world, &text);
 		let edited = text.clone();
-		test_ext::edit(&mut world, host, move |scene| {
-			SceneEntities::of_mut(scene)
-				.unwrap()
-				.insert_component(edited, &DefId::of::<Value>(), "Party")
-				.unwrap();
-		});
+		SceneEntities::of_mut(
+			&mut world.get_mut::<Record>(host).unwrap().value,
+		)
+		.unwrap()
+		.insert_component(edited, &DefId::of::<Value>(), "Party")
+		.unwrap();
+		// busy from the edit until it is written
+		RecordSync::settle(&mut world);
+		world.flush();
+		is_busy(&mut world).xpect_true();
 		test_ext::settle(&mut world).await;
 		test_ext::settle(&mut world).await;
+		is_busy(&mut world).xpect_false();
 		world.query_once::<&DiscardEdit>().len().xpect_eq(1);
 		test_ext::render_charcell(&mut world).xpect_contains("Discard");
 		world

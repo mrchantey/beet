@@ -27,10 +27,10 @@
 //!
 //! ## The source travels as data
 //!
-//! The frame's document and the worker's own source are both fixed, with nothing
-//! interpolated into either: each announces itself or waits, and is handed the
-//! source over the channel a bridged run needs anyway. So no fragment of a script
-//! or its input is ever embedded in markup or in another script.
+//! The frame's document is fixed, its worker's source within it: it announces
+//! itself and is handed the request over the channel a bridged run needs anyway.
+//! So no fragment of a script or its input is ever embedded in markup or in
+//! another script.
 //!
 //! ## Serving the world
 //!
@@ -47,19 +47,6 @@ use beet_core::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use web_sys::MessageEvent;
-
-/// This transport's `emit`: one protocol line per message, over the channel the
-/// worker's own source leaves for the program to take.
-const EMIT: &str = r#"
-const { post, listen } = globalThis.__sandbox;
-delete globalThis.__sandbox;
-const emit = (event) => post(JSON.stringify(event));
-"#;
-
-/// This transport's receive half: each [`WorldReply`] line, handed to the shim.
-const RECEIVE: &str = r#"
-listen((line) => globalThis.__world_reply(JSON.parse(line)));
-"#;
 
 /// How long after its document loads a frame has to announce itself. Its script
 /// runs before the load event does, so this covers only a message overtaken by
@@ -81,9 +68,11 @@ where
 {
 	let document = match sandbox {
 		Some(sandbox) => FrameDocument::Served(sandbox.src),
-		None => FrameDocument::Inline(ScriptSandbox::inline_document()?),
+		None => {
+			FrameDocument::Inline(SandboxDocument::default().inline_html()?)
+		}
 	};
-	run_in(document, ScriptSandbox::WORKER, request, sink, bridge).await
+	run_in(document, request, sink, bridge).await
 }
 
 /// What a frame loads.
@@ -111,10 +100,9 @@ whose own policy forbids `eval` or inline script: declare \
 	}
 }
 
-/// [`run_iframe`], over any document and worker source.
+/// [`run_iframe`], over any document.
 async fn run_in<Sink>(
 	document: FrameDocument,
-	worker: &str,
 	request: ScriptRequest,
 	mut sink: Sink,
 	bridge: Option<&WorldBridge>,
@@ -123,7 +111,7 @@ where
 	Sink: FnMut(ConsoleStream, &str),
 {
 	let timeout = request.limits.timeout;
-	let source = request.to_js_source(EMIT, RECEIVE)?;
+	let request = request.to_line()?;
 	// a frame's messages are delivered by the event loop, so none arrives before
 	// this function first yields
 	let frame = FrameGuard::attach(&document)?;
@@ -131,7 +119,7 @@ where
 
 	let run = async {
 		frame.announced(&mut messages, &document).await?;
-		frame.post_program(worker, &source)?;
+		frame.post(&request)?;
 		while let Some(event) = messages.next_event().await {
 			let Some(line) = event.data().as_string() else {
 				continue;
@@ -142,9 +130,7 @@ where
 					// a call with no bridge can only be the script posting the
 					// protocol itself, which there is nothing to answer.
 					let Some(bridge) = bridge else { continue };
-					frame.post(&JsValue::from_str(
-						&bridge.serve_line(call).await?,
-					))?;
+					frame.post(&bridge.serve_line(call).await?)?;
 				}
 				protocol::Received::Done(result) => {
 					return result.map_err(|err| bevyhow!("iframe: {err}"));
@@ -247,20 +233,10 @@ impl FrameGuard {
 		}
 	}
 
-	/// Hand the frame the worker to make and the program to run in it.
-	fn post_program(&self, worker: &str, source: &str) -> Result<()> {
-		let message = js_sys::Object::new();
-		for (key, value) in [("worker", worker), ("source", source)] {
-			js_sys::Reflect::set(&message, &key.into(), &value.into())
-				.map_err(|err| bevyhow!("iframe: build program: {err:?}"))?;
-		}
-		self.post(&message)
-	}
-
-	/// Post one message into the frame.
-	fn post(&self, message: &JsValue) -> Result<()> {
+	/// Post one line into the frame.
+	fn post(&self, line: &str) -> Result<()> {
 		self.window()?
-			.post_message(message, "*")
+			.post_message(&line.into(), "*")
 			.map_err(|err| bevyhow!("iframe: post: {err:?}"))
 	}
 }
@@ -419,29 +395,20 @@ mod test {
 		})
 	}
 
-	/// A worker over the same channel with every host global left in place: what
-	/// the walls hold back from a script that found a way to any of them.
-	const OPEN_WORKER: &str = r#"
-	const post = postMessage.bind(self);
-	addEventListener("message", ({ data }) => {
-		self.__sandbox = { post, listen: () => {} };
-		(0, eval)(data);
-	}, { once: true });
-	"#;
-
-	/// The script's answer under [`OPEN_WORKER`], `walled` by the policy or in
-	/// the same frame with none.
+	/// The script's answer in a worker with every host global left in place, what
+	/// the walls hold back from a script that found a way to any of them: `walled`
+	/// by the policy or in the same frame with none.
 	async fn run_open(walled: bool, source: &str) -> Value {
+		let document = SandboxDocument::new(&open_worker());
 		let document = match walled {
-			true => ScriptSandbox::inline_document().unwrap(),
-			false => ScriptSandbox::document(),
+			true => document.inline_html().unwrap(),
+			false => document.html(),
 		};
 		let origin = web_sys::window().unwrap().origin();
 		super::run_in(
 			super::FrameDocument::Inline(document),
-			OPEN_WORKER,
 			ScriptRequest {
-				source: Script::<(), ()>::async_body(source),
+				source: ScriptBody::wrap(source),
 				input: Value::Str(origin.into()),
 				limits: within(5_000).limits,
 				world: false,
@@ -608,7 +575,7 @@ mod test {
 				.await
 				.map(|_| world.query::<&Name>().iter(&world).count())
 		};
-		run(&ScriptSandbox::inline_document().unwrap())
+		run(&SandboxDocument::default().inline_html().unwrap())
 			.await
 			.unwrap()
 			.xpect_eq(1);

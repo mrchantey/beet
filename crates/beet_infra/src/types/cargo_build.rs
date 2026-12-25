@@ -28,7 +28,7 @@ impl BuildTarget {
 			BuildTarget::Native => None,
 			BuildTarget::Wasm => Some("wasm32-unknown-unknown"),
 			BuildTarget::Zigbuild(platform) | BuildTarget::Cross(platform) => {
-				Some(platform.triple())
+				platform.triple()
 			}
 		}
 	}

@@ -128,7 +128,10 @@ impl SceneMeta for Secrets {
 		let body = cx.body.entities.get(cx.key);
 		let elsewhere = body.is_some_and(|body| {
 			body.contains_typed::<Cfg>()
-				|| body.0.keys().any(|key| key.ends_with("::StoreRef"))
+				|| body
+					.0
+					.keys()
+					.any(|key| EntityBody::type_label(key) == "StoreRef")
 		});
 		if !elsewhere {
 			let secrets = cx.get::<Self>()?.clone();

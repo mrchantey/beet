@@ -34,6 +34,9 @@ struct GroupSnapshot {
 	/// How many people wait to join it.
 	#[serde(default)]
 	requests: usize,
+	/// How much its moderators have been asked about or acted on.
+	#[serde(default)]
+	moderated: usize,
 }
 
 /// One of the files a group brings.
@@ -114,6 +117,15 @@ impl GroupSource<'_> {
 			.await
 			.map_err(Self::unreadable)
 	}
+	/// [`pull`](Self::pull) of a part that is json.
+	async fn pull_json(&self, part: &str) -> Result<Value> {
+		let answer = self.pull(part, None).await?;
+		core::str::from_utf8(&answer)
+			.map_err(Self::unreadable)
+			.map(Value::parse_json)?
+			.map_err(Self::unreadable)
+	}
+
 
 	fn unreadable(why: impl core::fmt::Display) -> BevyError {
 		PdsRefusal::new(
@@ -222,6 +234,7 @@ impl PdsHost {
 			"writers": (Value::from_serde(&rows.table::<HostedWriter>().get_all().await?)?),
 			"members": (Value::from_serde(&rows.table::<HostedMember>().get_all().await?)?),
 			"requests": (Value::from_serde(&rows.table::<HostedJoinRequest>().get_all().await?)?),
+			"moderation": (Value::from_serde(&group.moderation_kept().await?)?),
 		});
 		Cid::raw(held.to_json_string().as_bytes()).xok()
 	}
@@ -263,6 +276,7 @@ impl PdsHost {
 			spaces,
 			repos,
 			requests: requests.len(),
+			moderated: group.moderation_kept().await?.subjects.len(),
 		};
 
 		let expiry = Timestamp::now() + Self::EXPORT_AGE;
@@ -392,6 +406,9 @@ impl PdsHost {
 					value!({ "requests": (Value::from_serde(&requests)?) }),
 				)
 			}
+			"moderation" => PdsAnswer::json(Value::from_serde(
+				&group.moderation_kept().await?,
+			)?),
 			part => {
 				return Err(PdsRefusal::invalid(format!(
 					"a group has no part `{part}`"
@@ -627,10 +644,12 @@ impl PdsHost {
 		if !group.is_run_by(person).await? {
 			return Err(Self::not_its_admin(did));
 		}
+		if snapshot.moderated > 0 {
+			let kept = source.pull_json("moderation").await?.into_serde()?;
+			group.import_moderation(kept).await?;
+		}
 		if snapshot.requests > 0 {
-			let answer = source.pull("requests", None).await?;
-			let answer = Value::parse_json(core::str::from_utf8(&answer)?)
-				.map_err(GroupSource::unreadable)?;
+			let answer = source.pull_json("requests").await?;
 			group
 				.import_join_requests(answer["requests"].clone().into_serde()?)
 				.await?;
@@ -664,9 +683,7 @@ impl PdsHost {
 		if missing.is_empty() {
 			return Ok(0);
 		}
-		let listed = source.pull("blobs", None).await?;
-		let types = Value::parse_json(core::str::from_utf8(&listed)?)
-			.map_err(GroupSource::unreadable)?["blobs"]
+		let types = source.pull_json("blobs").await?["blobs"]
 			.clone()
 			.into_serde::<Vec<SnapshotFile>>()?
 			.into_iter()

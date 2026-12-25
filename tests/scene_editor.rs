@@ -387,29 +387,9 @@ async fn an_added_child_indents_under_its_parent() {
 
 // ── The browser alone ───────────────────────────────────────────────────────
 
-/// Whether the browser's store holds a write of its own: its edited state,
-/// where the service worker reads it.
-async fn is_marked(host: &BrowserHost) -> bool {
-	host.evaluate(&format!(
-		"new Promise((done) => {{ const open = indexedDB.open({db:?}); \
-		open.onupgradeneeded = () => open.transaction.abort(); open.onerror = () => done(false); \
-		open.onsuccess = () => {{ const db = open.result; try {{ \
-		const get = db.transaction({store:?}).objectStore({store:?}).get({REPLICA_MARK:?}); \
-		get.onsuccess = () => {{ db.close(); done(get.result != null); }}; \
-		get.onerror = () => {{ db.close(); done(false); }}; \
-		}} catch {{ db.close(); done(false); }} }}; }})",
-		db = StoreReplica::MARK_DB,
-		store = StoreReplica::MARK_STORE,
-	))
-	.await
-	.unwrap()
-	.as_bool()
-	.unwrap_or_default()
-}
-
 /// Wait until the browser's store holds a write of its own.
 async fn marked(host: &BrowserHost) {
-	BrowserHost::poll_work(async || match is_marked(host).await {
+	BrowserHost::poll_work(async || match host.is_marked(REPLICA_MARK).await {
 		true => Ok(ControlFlow::Break(())),
 		false => Ok(ControlFlow::Continue(())),
 	})
@@ -449,7 +429,7 @@ async fn the_edit_button_boots_on_intent() {
 		.await
 		.xpect_contains_text("carrots")
 		.await;
-	is_marked(&host).await.xpect_false();
+	host.is_marked(REPLICA_MARK).await.xpect_false();
 	host.close().await;
 }
 
@@ -605,7 +585,7 @@ async fn a_first_visitor_is_answered_by_the_preload() {
 	host.load("/").await;
 	host.wait_for("Garden").await;
 	reached_origin(&mut host, "/").xpect_true();
-	is_marked(&host).await.xpect_false();
+	host.is_marked(REPLICA_MARK).await.xpect_false();
 	host.close().await;
 }
 
@@ -627,14 +607,18 @@ async fn a_new_build_replaces_the_worker() {
 	// new bytes and the served runtime follows it
 	host.store.insert(&wasm, bytes).await.unwrap();
 	host.evaluate(
-		"globalThis.beetWorkerChanged = false; navigator.serviceWorker.addEventListener('controllerchange', () => { globalThis.beetWorkerChanged = true; }); navigator.serviceWorker.ready.then((registration) => registration.update())",
+		"globalThis.beetWorkerChanged = false; navigator.serviceWorker.addEventListener('controllerchange', () => { globalThis.beetWorkerChanged = true; })",
 	)
 	.await
 	.unwrap();
+	// asked again each time, since the check that finds the script unchanged
+	// ran before the package compiled the build
 	BrowserHost::poll_work(async || {
 		Ok(
 			match host
-				.evaluate("globalThis.beetWorkerChanged")
+				.evaluate(
+					"navigator.serviceWorker.ready.then((registration) => registration.update()).catch(() => {}).then(() => globalThis.beetWorkerChanged)",
+				)
 				.await?
 				.as_bool()
 				.unwrap_or_default()

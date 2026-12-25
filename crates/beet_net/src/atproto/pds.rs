@@ -1,4 +1,5 @@
 //! The provider-agnostic seam an account's PDS lives behind.
+use super::takedown::*;
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
@@ -48,6 +49,11 @@ use core::fmt;
 #[derive(Clone, Component)]
 pub struct Pds {
 	provider: Arc<dyn PdsProvider>,
+	/// What the account last read of each space's labels.
+	pub(super) space_labels: SpaceLabels,
+	/// Whether what is taken down is read too, see
+	/// [`reviewing`](Self::reviewing).
+	pub(super) is_reviewing: bool,
 }
 
 impl fmt::Debug for Pds {
@@ -81,6 +87,8 @@ impl Pds {
 	pub fn new(provider: impl PdsProvider) -> Self {
 		Self {
 			provider: Arc::new(provider),
+			space_labels: default(),
+			is_reviewing: false,
 		}
 	}
 
@@ -148,6 +156,7 @@ impl Pds {
 	pub fn scoped(&self, scope: RepoScope) -> Result<Self> {
 		Self {
 			provider: Arc::from(self.provider.scoped(scope)?),
+			..self.clone()
 		}
 		.xok()
 	}
@@ -203,15 +212,31 @@ impl Pds {
 		)
 	}
 
-	/// The record at `rkey`, `None` when there is none.
+	/// The record at `rkey`, `None` when there is none, and in another
+	/// member's repo when the space's authority took it down
+	/// ([`takedowns`](Self::takedowns)).
 	pub async fn get_record(
 		&self,
 		collection: &Nsid,
 		rkey: &Rkey,
 	) -> Result<Option<RecordEntry>> {
-		self.provider
+		let Some(entry) = self
+			.provider
 			.get_record(collection.clone(), rkey.clone())
-			.await
+			.await?
+		else {
+			return Ok(None);
+		};
+		let down = self.hidden_here().await?;
+		(!Self::is_hidden(down.as_ref(), &entry))
+			.then_some(entry)
+			.xok()
+	}
+
+	fn is_hidden(down: Option<&Takedowns>, entry: &RecordEntry) -> bool {
+		down.is_some_and(|down| {
+			down.hides(&entry.uri, Some(&entry.cid), Timestamp::now())
+		})
 	}
 
 	/// The package this repo's [`HomeRecord`] names, `None` where it holds
@@ -271,9 +296,26 @@ impl Pds {
 				Self::MAX_BODY_SIZE
 			);
 		}
-		self.provider
+		let written = self
+			.provider
 			.put_record(collection.clone(), record, precondition)
-			.await
+			.await?;
+		self.forget_labels([collection]);
+		written.xok()
+	}
+
+	/// Read the space's labels again after a write to `collections` holding
+	/// them.
+	fn forget_labels<'a>(
+		&self,
+		collections: impl IntoIterator<Item = &'a Nsid>,
+	) {
+		if collections
+			.into_iter()
+			.any(|collection| collection == &LabelRecord::COLLECTION)
+		{
+			self.space_labels.forget();
+		}
 	}
 
 	/// Every folder record of the tree at `root`, where this repo's other end
@@ -308,15 +350,26 @@ impl Pds {
 	) -> Result {
 		self.provider
 			.delete_record(collection.clone(), rkey.clone(), precondition)
-			.await
+			.await?;
+		self.forget_labels([collection]);
+		OK
 	}
 
-	/// Every record in `collection`, paginated to exhaustion, in rkey order.
+	/// Every record in `collection`, paginated to exhaustion, in rkey order,
+	/// without what the space's authority took down of another member's repo
+	/// ([`takedowns`](Self::takedowns)).
 	pub async fn list_records(
 		&self,
 		collection: &Nsid,
 	) -> Result<Vec<RecordEntry>> {
-		self.provider.list_records(collection.clone()).await
+		let mut entries =
+			self.provider.list_records(collection.clone()).await?;
+		if !entries.is_empty()
+			&& let Some(down) = self.hidden_here().await?
+		{
+			entries.retain(|entry| !Self::is_hidden(Some(&down), entry));
+		}
+		entries.xok()
 	}
 
 	/// Upload `bytes` as a blob, answering the reference a record embeds to
@@ -541,7 +594,13 @@ impl Pds {
 				Self::MAX_BODY_SIZE
 			);
 		}
-		self.provider.apply_writes(writes).await
+		let collections = writes
+			.iter()
+			.map(|write| write.collection().clone())
+			.collect::<Vec<_>>();
+		let written = self.provider.apply_writes(writes).await?;
+		self.forget_labels(&collections);
+		written.xok()
 	}
 
 	/// Write each of `records`, all named by their content, that is not
@@ -927,7 +986,7 @@ impl Pds {
 
 	/// The space this handle is scoped within, else an error saying it
 	/// cannot `act` on the public repo.
-	fn space_of(&self, act: &str) -> Result<&SpaceRef> {
+	pub(super) fn space_of(&self, act: &str) -> Result<&SpaceRef> {
 		self.scope().space_ref().ok_or_else(|| {
 			bevyhow!(
 				"{} cannot {act}: it is scoped to the public repo, not a space",
