@@ -115,6 +115,16 @@ pub struct AccountPublicTables {
 	pub granted: Option<PublicGrant>,
 }
 
+/// The home the account a runtime's user is signed in as keeps, its own repo
+/// in its [`SpaceRef::home`], on the global entity beside its
+/// [`UserAccount`]: what the [`HomeTableStore`] on this device is synced
+/// with, so what they set on one device they find on another. Lent by a sign
+/// in granted the whole home (`AtprotoOAuth::HOME`), never authored, and
+/// never read by a page: the device's copy is what a runtime reads, online
+/// or not.
+#[derive(Debug, Clone, Component, Deref)]
+pub struct AccountHomeTables(pub TableStore);
+
 /// What a user granted one package of their public repo, at their own server
 /// as they signed in on its pages: an authorization needing no second one in
 /// their home. Another package in the same page, ie a dependency's, has none

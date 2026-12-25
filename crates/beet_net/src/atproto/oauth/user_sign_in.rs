@@ -158,6 +158,26 @@ impl UserSignIn {
 		Ok(true)
 	}
 
+	/// Who this device's user is and nothing of their session, a visitor
+	/// where nobody is signed in, for a runtime that reads only what the
+	/// device keeps, ie a service worker, which opens each account's records
+	/// ([`UserAccount::land`]) and asks no server for more.
+	///
+	/// ## Errors
+	/// Errors where the device's store cannot be read.
+	pub async fn recognize() -> Result<UserAccount> {
+		let session = match Self::device()? {
+			Some(sign_in) => sign_in.session().await?,
+			None => None,
+		};
+		UserAccount {
+			did: session.as_ref().map(|session| session.did.clone()),
+			handle: session.and_then(|session| session.handle),
+			failure: None,
+		}
+		.xok()
+	}
+
 	/// Restore the session each time a tab, this one among them, changes it.
 	fn follow(self, world: &mut World) {
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
@@ -347,6 +367,8 @@ impl UserSignIn {
 						.with_clock(self.clock),
 					sign_in: self.clone(),
 				};
+				let grants_home = AtprotoOAuth::grants_home(&scope);
+				let home = SpaceRef::home(did.clone());
 				let pds = Pds::new(
 					XrpcPds::new(did)
 						.with_resolver(self.resolver.clone())
@@ -354,10 +376,22 @@ impl UserSignIn {
 						.with_auth(Some(auth)),
 				);
 				let public = TableStore::new(PdsTableStore::new(pds.public()?));
-				Ok::<_, BevyError>((pds, AccountPublicTables {
-					tables: public,
-					granted,
-				}))
+				let home = grants_home
+					.then(|| pds.space(home))
+					.transpose()?
+					.map(|home| {
+						AccountHomeTables(TableStore::new(PdsTableStore::new(
+							home,
+						)))
+					});
+				Ok::<_, BevyError>((
+					pds,
+					AccountPublicTables {
+						tables: public,
+						granted,
+					},
+					home,
+				))
 			})
 			.transpose()?;
 		world
@@ -371,10 +405,14 @@ impl UserSignIn {
 				if same {
 					return;
 				}
-				global.remove::<(Pds, AccountPublicTables)>();
+				global
+					.remove::<(Pds, AccountPublicTables, AccountHomeTables)>();
 				global.insert(landed);
-				if let Some(pds) = pds {
-					global.insert(pds);
+				if let Some((pds, public, home)) = pds {
+					global.insert((pds, public));
+					if let Some(home) = home {
+						global.insert(home);
+					}
 				}
 				if let Some(origin) = world.get_resource::<OriginRecords>() {
 					origin.forget_accounts();

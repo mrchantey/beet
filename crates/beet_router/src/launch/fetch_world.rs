@@ -426,6 +426,13 @@ impl FetchWorld {
 		}
 	}
 
+	/// Answer as `account`'s, or a visitor's, from the next request on, whose
+	/// records the device keeps apart: call [`follow`](Self::follow) after,
+	/// which settles what is read again.
+	pub fn land_account(&mut self, account: UserAccount) {
+		account.land(&mut self.world);
+	}
+
 	/// Answer `request` through the host's router.
 	pub async fn exchange(&mut self, request: Request) -> Response {
 		self.world.entity_mut(self.host).exchange(request).await

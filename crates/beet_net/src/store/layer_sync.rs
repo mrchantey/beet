@@ -249,24 +249,24 @@ impl LayerSync {
 		);
 		if Self::cids(local) == Self::cids(upstream) {
 			if Self::cids(local) != Self::cids(base) {
-				self.write_base(table, key, local).await?;
+				self.write_base(table, key, local, base).await?;
 			}
 			return Ok(None);
 		}
 		if Self::cids(local) == Self::cids(base) {
-			self.pull(table, key, local, upstream, upstream).await?;
+			self.pull(table, key, &read, upstream).await?;
 			return Ok(Some(RecordMove::Pulled));
 		}
 		if Self::cids(upstream) == Self::cids(base) {
-			self.push(table, key, local, upstream).await?;
+			self.push(table, key, local, upstream, base).await?;
 			return Ok(Some(RecordMove::Pushed));
 		}
 		let merged = self.merge(table, key, base, local, upstream)?;
 		let merged = merged.as_ref();
-		self.pull(table, key, local, merged, upstream).await?;
+		self.pull(table, key, &read, merged).await?;
 		is_merged.store(true, Ordering::Relaxed);
 		if Self::cids(merged) != Self::cids(upstream) {
-			self.push(table, key, merged, upstream).await?;
+			self.push(table, key, merged, upstream, upstream).await?;
 		}
 		Ok(Some(RecordMove::Merged))
 	}
@@ -428,39 +428,44 @@ impl LayerSync {
 		OK
 	}
 
-	/// Write `row` here at `key` over `read`, the row this sync read here,
-	/// removing what is there where it is `None`, with `base` as what last
+	/// Write `row` here at `key` over what this sync read here, removing what
+	/// is there where it is `None`, with the row read upstream as what last
 	/// synced, both or neither: refused where the user wrote it since.
 	async fn pull(
 		&self,
 		table: &str,
 		key: &TableKey,
-		read: Option<&StoredRow>,
+		read: &ReadRecord,
 		row: Option<&StoredRow>,
-		base: Option<&StoredRow>,
 	) -> Result {
 		self.local
 			.apply(vec![
-				Self::write(table, key.clone(), row, Self::unmoved(read)),
 				Self::write(
-					Self::BASE,
-					Self::base_key(table, key),
-					Self::base_row(table, key, base)?.as_ref(),
-					Precondition::Any,
+					table,
+					key.clone(),
+					row,
+					Self::unmoved(read.local.as_ref()),
 				),
+				Self::base_write(
+					table,
+					key,
+					read.upstream.as_ref(),
+					read.base.as_ref(),
+				)?,
 			])
 			.await
 	}
 
 	/// Write `row` upstream at `key` over `read`, the row this sync read
-	/// there, then keep it as what last synced: refused where upstream moved
-	/// since.
+	/// there, then keep it as what last synced over `base`: refused where
+	/// upstream moved since.
 	async fn push(
 		&self,
 		table: &str,
 		key: &TableKey,
 		row: Option<&StoredRow>,
 		read: Option<&StoredRow>,
+		base: Option<&StoredRow>,
 	) -> Result {
 		let precondition = Self::unmoved(read);
 		match row {
@@ -473,30 +478,38 @@ impl LayerSync {
 					.await?
 			}
 		}
-		self.write_base(table, key, row).await
+		self.write_base(table, key, row, base).await
 	}
 
-	/// Keep `synced` as the record at `key` last synced.
+	/// Keep `synced` as what the record at `key` last synced as, over
+	/// `base`: refused where another sync here, ie another tab's, moved it
+	/// since.
 	async fn write_base(
 		&self,
 		table: &str,
 		key: &TableKey,
 		synced: Option<&StoredRow>,
+		base: Option<&StoredRow>,
 	) -> Result {
-		match Self::base_row(table, key, synced)? {
-			Some(row) => {
-				self.local.put(Self::BASE, row, Precondition::Any).await
-			}
-			None => {
-				self.local
-					.remove(
-						Self::BASE,
-						Self::base_key(table, key),
-						Precondition::Any,
-					)
-					.await
-			}
-		}
+		self.local
+			.apply(vec![Self::base_write(table, key, synced, base)?])
+			.await
+	}
+
+	/// The write of [`write_base`](Self::write_base).
+	fn base_write(
+		table: &str,
+		key: &TableKey,
+		synced: Option<&StoredRow>,
+		base: Option<&StoredRow>,
+	) -> Result<TableWrite> {
+		Self::write(
+			Self::BASE,
+			Self::base_key(table, key),
+			Self::base_row(table, key, synced)?.as_ref(),
+			Self::unmoved(Self::base_row(table, key, base)?.as_ref()),
+		)
+		.xok()
 	}
 
 	/// The key [`BASE`](Self::BASE) keeps the record at `key` of `table` at.

@@ -152,6 +152,18 @@ impl SchemeToggle {
 		}
 	}
 
+	/// Observer: read the scheme set again as every layer is, ie another
+	/// tab's or another device's change of it.
+	#[cfg(feature = "scene")]
+	pub(crate) fn follow(
+		_ev: On<LayersRefreshed>,
+		mut toggles: Query<&mut SchemeToggle>,
+	) {
+		for mut toggle in toggles.iter_mut() {
+			toggle.read = false;
+		}
+	}
+
 	/// Observer: a click sets the scheme after the one set, read again from
 	/// where its user's writes land, so a click a served page queued
 	/// before its runtime booted cycles from what the record holds. The
@@ -399,6 +411,27 @@ impl SchemePin {
 
 #[cfg(feature = "scene")]
 impl SchemePin {
+	/// Observer: copy the scheme again as every layer is read again, from
+	/// the theme the page wears, the outermost.
+	pub(crate) fn follow(
+		_ev: On<LayersRefreshed>,
+		themes: Query<(Entity, Option<&ChildOf>), With<Theme>>,
+		outer: AncestorQuery<&Theme>,
+		mut commands: Commands,
+	) {
+		if cfg!(not(target_arch = "wasm32")) {
+			return;
+		}
+		let outermost = themes.iter().find(|(_, parent)| {
+			parent.is_none_or(|parent| outer.get(parent.parent()).is_err())
+		});
+		if let Some((theme, _)) = outermost {
+			commands.entity(theme).queue_async_local(
+				async |theme: AsyncEntity| SchemePin::copy(&theme).await,
+			);
+		}
+	}
+
 	/// Release the page `toggle` sits in from its `?color-scheme` pin, a
 	/// click being its user changing their mind: the param leaves the
 	/// address, so `ColorSchemeScript` applies the pin again, and the scheme

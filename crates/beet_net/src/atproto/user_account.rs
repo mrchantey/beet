@@ -30,6 +30,20 @@ pub struct UserAccount {
 	pub failure: Option<SmolStr>,
 }
 
+impl UserAccount {
+	/// Land this as who `world`'s user is, whatever is theirs read again
+	/// where it is another account ([`UserAccountChanged`]).
+	pub fn land(self, world: &mut World) {
+		let mut global = world.global_mut();
+		let last = global.get::<Self>().and_then(|last| last.did.clone());
+		let is_changed = last != self.did;
+		global.insert(self);
+		if is_changed {
+			world.trigger(UserAccountChanged);
+		}
+	}
+}
+
 /// The [`UserAccount`] is another account or none, or the same signed in
 /// afresh, its [`Pds`](crate::prelude::Pds) already landed or gone, so
 /// whatever was read through the last is read again.
