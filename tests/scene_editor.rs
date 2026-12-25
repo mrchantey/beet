@@ -607,14 +607,18 @@ async fn a_new_build_replaces_the_worker() {
 	// new bytes and the served runtime follows it
 	host.store.insert(&wasm, bytes).await.unwrap();
 	host.evaluate(
-		"globalThis.beetWorkerChanged = false; navigator.serviceWorker.addEventListener('controllerchange', () => { globalThis.beetWorkerChanged = true; }); navigator.serviceWorker.ready.then((registration) => registration.update())",
+		"globalThis.beetWorkerChanged = false; navigator.serviceWorker.addEventListener('controllerchange', () => { globalThis.beetWorkerChanged = true; })",
 	)
 	.await
 	.unwrap();
+	// asked again each time, since the check that finds the script unchanged
+	// ran before the package compiled the build
 	BrowserHost::poll_work(async || {
 		Ok(
 			match host
-				.evaluate("globalThis.beetWorkerChanged")
+				.evaluate(
+					"navigator.serviceWorker.ready.then((registration) => registration.update()).catch(() => {}).then(() => globalThis.beetWorkerChanged)",
+				)
 				.await?
 				.as_bool()
 				.unwrap_or_default()
