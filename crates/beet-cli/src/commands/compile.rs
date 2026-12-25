@@ -1,5 +1,6 @@
 use crate::commands::AccountParams;
 use crate::commands::PackageAccount;
+use crate::commands::PackagePath;
 use beet::prelude::*;
 
 /// Compiles a package's branch into scene records and a package record, in
@@ -28,10 +29,7 @@ use beet::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Compile(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The branch compiled, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
@@ -70,10 +68,7 @@ pub async fn Compile(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Pull(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The branch pulled, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
@@ -113,10 +108,7 @@ pub async fn Pull(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Release(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The branch released, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
@@ -144,10 +136,7 @@ pub async fn Release(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Publish(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The branch published, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
@@ -185,10 +174,7 @@ pub async fn Publish(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Prune(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// How many of the newest releases stay.
 	#[param]
 	keep: usize,
@@ -231,10 +217,7 @@ pub async fn Prune(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Verify(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The release compared, its version or its record's cid.
 	#[param]
 	release: String,

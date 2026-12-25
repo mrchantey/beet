@@ -1063,7 +1063,7 @@ mod test {
 			.entity(deploy.entity)
 			.contains::<DeployGate>()
 			.xpect_true();
-		deploy.params.declares("elevated").xpect_true();
+		deploy.params.declares_flag("elevated").xpect_true();
 		world
 			.entity(tree.find(&["all", "plan"]).unwrap().entity)
 			.contains::<DeployGate>()

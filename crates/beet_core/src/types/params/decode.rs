@@ -99,6 +99,57 @@ impl<'a> Target<'a> {
 		LiteralParser::get(id).map(|parser| (id, parser))
 	}
 
+	/// This list target's item.
+	fn item(self, list: &'a ListSchema) -> Self {
+		self.with(
+			&list.item,
+			self.info.and_then(|info| match info {
+				TypeInfo::List(list) => list.item_info(),
+				TypeInfo::Array(array) => array.item_info(),
+				_ => None,
+			}),
+		)
+	}
+
+	/// Whether a segment of a path supplies a value here, or, `joined`, every
+	/// remaining one as text holding a `/`, which no number, boolean or enum
+	/// reads from.
+	fn reads_segment(self, joined: bool) -> bool {
+		let target = self.unwrap();
+		if target.parser().is_some() {
+			return true;
+		}
+		match target.schema {
+			ValueSchema::String(_) | ValueSchema::Any | ValueSchema::Ref(_) => {
+				true
+			}
+			ValueSchema::Bool(_)
+			| ValueSchema::I64(_)
+			| ValueSchema::U64(_)
+			| ValueSchema::F64(_) => !joined,
+			ValueSchema::Enum(schema) => {
+				!joined
+					&& schema
+						.variants
+						.iter()
+						.any(|variant| variant.payload.is_none())
+			}
+			_ => false,
+		}
+	}
+
+	/// Whether a capture under `modifier` supplies a value here: a list its
+	/// items from every remaining segment, anything else one text.
+	pub fn reads_capture(self, modifier: PathPatternModifier) -> bool {
+		let target = self.unwrap();
+		match target.schema {
+			ValueSchema::List(list) if target.parser().is_none() => {
+				modifier.is_greedy() && target.item(list).reads_segment(false)
+			}
+			_ => target.reads_segment(modifier.is_greedy()),
+		}
+	}
+
 	/// How a value here is written, for a `needs a value` message: the
 	/// parser's hint, the type's short name, else the schema's kind.
 	pub fn kind(&self) -> SmolStr {
@@ -211,12 +262,7 @@ fn decode_text(text: &str, target: Target) -> Result<Decoded, ParamProblem> {
 				.map(Decoded::Whole)
 		}
 		ValueSchema::List(list) => {
-			let item_info = target.info.and_then(|info| match info {
-				TypeInfo::List(list) => list.item_info(),
-				TypeInfo::Array(array) => array.item_info(),
-				_ => None,
-			});
-			let item = target.with(&list.item, item_info);
+			let item = target.item(list);
 			match item.unwrap().schema {
 				ValueSchema::List(_) | ValueSchema::Tuple(_) => {
 					Err(invalid(format!(

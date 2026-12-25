@@ -62,17 +62,16 @@ impl ParamsQuery<'_, '_> {
 	/// launch only knob.
 	pub fn of(&self, route: Entity) -> Result<ParamsPattern> {
 		let pattern = self.patterns.of(route);
-		let path = pattern.path()?;
-		self.of_pattern(route, &pattern, &path)
+		pattern.path()?;
+		self.of_pattern(route, &pattern)
 	}
 
-	/// [`of`](Self::of) the route at `route`, whose composed `pattern` checked
-	/// to `path`.
+	/// [`of`](Self::of) the route at `route`, whose composed `pattern` is
+	/// checked.
 	pub(crate) fn of_pattern(
 		&self,
 		route: Entity,
 		pattern: &RoutePattern,
-		path: &PathPattern,
 	) -> Result<ParamsPattern> {
 		let own = core::iter::once(route).chain(self.steps(route)).filter_map(
 			|entity| {
@@ -94,10 +93,13 @@ impl ParamsQuery<'_, '_> {
 			.chain(middleware)
 			.flat_map(|(entity, scope, list)| {
 				list.iter().map(move |declaration| {
-					(entity, scope, declaration.clone().with_captured(path))
+					pattern
+						.captured(entity, declaration)?
+						.xmap(|declaration| (entity, scope, declaration))
+						.xok()
 				})
 			})
-			.collect::<Vec<_>>();
+			.collect::<Result<Vec<_>>>()?;
 		for (entity, scope, declaration) in &declarations {
 			pattern.assert_agrees(*entity, *scope, declaration)?;
 		}
@@ -124,7 +126,7 @@ impl ParamsQuery<'_, '_> {
 	/// request never carries.
 	fn reject_launch_knobs(pattern: &ParamsPattern) -> Result {
 		let Some(item) = pattern
-			.items()
+			.flags()
 			.iter()
 			.find(|item| BootstrapConfig::is_launch_only(item.meta.key()))
 		else {
@@ -206,7 +208,7 @@ mod test {
 			query
 				.of(route)
 				.unwrap()
-				.params()
+				.flag_fields()
 				.map(|field| field.flag().to_string())
 				.collect()
 		})

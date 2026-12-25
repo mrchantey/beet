@@ -542,8 +542,7 @@ impl RecordParams {
 
 	/// Whether `schema` is a sensitive string, seen through `Optional`.
 	fn is_sensitive(schema: &ValueSchema) -> bool {
-		match schema {
-			ValueSchema::Optional(inner) => Self::is_sensitive(inner),
+		match schema.through_optional() {
 			ValueSchema::String(string) => string.sensitive,
 			_ => false,
 		}

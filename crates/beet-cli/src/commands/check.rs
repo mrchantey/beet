@@ -29,13 +29,10 @@ use beet::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Check(
-	/// The package: its entry document, or the folder holding one.
-	#[param(path, rest)]
-	package: SmolPath,
-	package_params: Params<PackageParams>,
+	package: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<DataPage<Vec<Diagnostic>>> {
-	let root = package_params.load(&cx.caller, &package).await?;
+	let root = package.load(&cx.caller).await?;
 	let mut report = CheckReport::check_routes(&cx.world(), root).await?;
 	report.check_release(&cx.world(), root).await;
 	report.log();

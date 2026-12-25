@@ -1,5 +1,6 @@
 use crate::commands::CompileRun;
 use crate::commands::PackageParams;
+use crate::commands::PackagePath;
 use beet::prelude::*;
 
 /// What changed between two versions of a package: each file, scene and
@@ -51,10 +52,7 @@ use beet::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Diff(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The package as it was: a release by version or record cid, or the
 	/// store uri of another copy of its sources, ie `fs:../main`; required
 	/// unless `--resolved`.

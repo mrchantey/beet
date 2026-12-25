@@ -1,3 +1,4 @@
+use crate::commands::PackagePath;
 use beet::prelude::*;
 
 /// Builds the runtimes a package declares into the package, each at
@@ -14,10 +15,7 @@ use beet::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn BuildRuntimes(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The one runtime to build, every one declared when absent.
 	#[param]
 	name: Option<RuntimeName>,

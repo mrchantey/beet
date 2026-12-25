@@ -34,9 +34,6 @@ use beet::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RenderPackage(
-	/// The package: its entry document, or the folder holding one.
-	#[param(path, rest)]
-	package: SmolPath,
 	/// The page to render, ie `--route=/recipes/borscht`, or a glob of
 	/// public pages to sweep, ie `--route="recipes/*"`; unset, every public
 	/// page.
@@ -57,10 +54,10 @@ pub async fn RenderPackage(
 	// takes it, each forwarded to the page by `PageRender`
 	_render: Params<RenderParams>,
 	_scheme: Params<ColorSchemeParams>,
-	package_params: Params<PackageParams>,
+	package: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	let root = package_params.load(&cx.caller, &package).await?;
+	let root = package.load(&cx.caller).await?;
 	let router = cx
 		.world()
 		.with(move |world: &mut World| {
@@ -122,7 +119,7 @@ pub async fn RenderPackage(
 	}
 	let out = match out {
 		Some(out) => AbsPath::new(out)?,
-		None => AbsPath::new(format!("{}-render", package_name(&package)?))?,
+		None => AbsPath::new(format!("{}-render", package.name()?))?,
 	};
 	let mut written = String::new();
 	for path in paths {
