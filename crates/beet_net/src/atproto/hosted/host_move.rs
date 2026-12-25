@@ -545,7 +545,7 @@ impl PdsHost {
 		self.begin(&handle, HostedArrival {
 			replaces: before.is_some(),
 			..self.arrival(did, &keys)?
-		})
+		}, GroupLogin::person()?)
 		.await?;
 		before.is_none().xok()
 	}
@@ -826,12 +826,8 @@ impl PdsHost {
 		let Err(err) = self.directory().submit(did, &next).await else {
 			return Ok(None);
 		};
-		// taken, and the answer lost
-		let held = self.directory().latest(did).await?;
-		if let Some(held) = held
-			&& held.cid()? == next.cid()?
-		{
-			return Ok(None);
+		if self.directory().latest(did).await?.as_ref() != Some(last) {
+			return Err(err);
 		}
 		PdsRefusal::new(
 			"InvalidOperation",

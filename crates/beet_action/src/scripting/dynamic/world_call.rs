@@ -222,6 +222,16 @@ pub enum WorldOp {
 		/// The account's handle or did.
 		account: SmolStr,
 	},
+	/// `await world.create_account(entity, provider)`, replying with no value:
+	/// the page left for `provider`, where its user begins an account and is
+	/// signed in to it, a refusal rejecting the call.
+	CreateAccount {
+		/// Any entity under the package, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+		/// The provider's address.
+		provider: SmolStr,
+	},
 	/// `await world.sign_out(entity)`, replying with no value: the runtime's
 	/// user signed out of their account, a refusal rejecting the call.
 	SignOut {
@@ -517,6 +527,14 @@ impl WorldOp {
 			Self::SignIn { entity, account } => world
 				.with(move |world| {
 					WorldWrite::sign_in(world, entity, account, &config)
+				})
+				.await?
+				.wait()
+				.await
+				.map(|_| None),
+			Self::CreateAccount { entity, provider } => world
+				.with(move |world| {
+					WorldWrite::create_account(world, entity, provider, &config)
 				})
 				.await?
 				.wait()

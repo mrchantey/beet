@@ -29,7 +29,8 @@ use beet_ui::prelude::*;
 /// the protocol keeps for development.
 ///
 /// The page's user then signs in with a [`SignIn`], ie a
-/// `<UserAccountControl/>` or a script's `target.sign_in(account)`.
+/// `<UserAccountControl/>` or a script's `target.sign_in(account)`, or begins
+/// an account at a provider with a [`CreateAccount`].
 ///
 /// `groups` asks for the user's own part in atmosphere groups too, what a
 /// `<GroupMembership/>` or another of the group controls acts by.
@@ -93,18 +94,57 @@ impl AtprotoSignInRoutes {
 			ev.entity,
 			&ev.reply,
 			async move |entity, sign_in| {
-				let scope = SignInScope::of(&entity).await?;
-				let package = entity
-					.with_state::<LinkedPackageQuery, _>(|entity, linked| {
-						linked.get(entity)?.address()
-					})
-					.await??;
+				let (scope, package) = Self::asked(&entity).await?;
 				let url = sign_in
 					.begin(&account, &scope, package, Self::here()?)
 					.await?;
 				Self::leave(&url)
 			},
 		);
+	}
+
+	/// Observer: ask a provider what it says of the accounts it gives.
+	pub(crate) fn offer_account(ev: On<OfferAccount>, mut commands: Commands) {
+		let Some(reply) = ev.reply.claim() else {
+			return;
+		};
+		let provider = ev.provider.clone();
+		commands.queue_async_local(async move |_: AsyncWorld| -> Result {
+			reply.signal(AtprotoSignIn::offer(&provider).await);
+			OK
+		});
+	}
+
+	/// Observer: send the runtime's user to a provider to begin an account,
+	/// for the package a [`CreateAccount`] reaches.
+	pub(crate) fn create_account(
+		ev: On<CreateAccount>,
+		mut commands: Commands,
+	) {
+		let provider = ev.provider.clone();
+		Self::answer(
+			&mut commands,
+			ev.entity,
+			&ev.reply,
+			async move |entity, sign_in| {
+				let (scope, package) = Self::asked(&entity).await?;
+				let url = sign_in
+					.begin_account(&provider, &scope, package, Self::here()?)
+					.await?;
+				Self::leave(&url)
+			},
+		);
+	}
+
+	/// What the package `entity` is under asks of its user, and its address.
+	async fn asked(entity: &AsyncEntity) -> Result<(String, PackageAddress)> {
+		let scope = SignInScope::of(entity).await?;
+		let package = entity
+			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
+				linked.get(entity)?.address()
+			})
+			.await??;
+		(scope, package).xok()
 	}
 
 	/// Observer: sign the runtime's user out, every page of the origin

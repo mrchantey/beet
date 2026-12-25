@@ -157,7 +157,6 @@ impl BlobContent {
 	}
 
 	/// The blob a chunk at a time.
-	#[cfg(feature = "std")]
 	pub fn into_body(self) -> Body {
 		match self {
 			Self::File(source) => source.into_body(),

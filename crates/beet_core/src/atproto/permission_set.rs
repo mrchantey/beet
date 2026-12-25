@@ -63,6 +63,40 @@ impl PermissionSet {
 		}
 	}
 
+	/// The set whose lexicon is `name`, `None` for one of anyone else's.
+	pub fn named(name: &Nsid) -> Option<Self> {
+		Self::ALL.into_iter().find(|set| set.nsid() == *name)
+	}
+
+	/// What a person is told the set is.
+	pub const fn title(self) -> &'static str {
+		match self {
+			Self::ManageBasic => "Group profile",
+			Self::ManageMembers => "Group members",
+			Self::Moderate => "Group moderation",
+			Self::ManageAdmin => "Group administration",
+			Self::Participate => "Groups",
+		}
+	}
+
+	/// What a person is told it lets whoever holds it do.
+	pub const fn detail(self) -> &'static str {
+		match self {
+			Self::ManageBasic => "Edit the group's profile and rules.",
+			Self::ManageMembers => {
+				"Manage the group's members, their roles, and invites."
+			}
+			Self::Moderate => {
+				"Label content, remove members, and review reports."
+			}
+			Self::ManageAdmin => {
+				"Manage everything in the group's info and member list, \
+				 including its roles and what each role can do."
+			}
+			Self::Participate => "View and interact with your groups.",
+		}
+	}
+
 	/// Each permission the set holds, as a scope spells one.
 	pub const fn permissions(self) -> &'static [&'static str] {
 		match self {
@@ -183,7 +217,11 @@ mod test {
 				.iter()
 				.find(|doc| doc["id"].as_str().unwrap() == set.nsid().as_str())
 				.unwrap();
-			doc["defs"]["main"]["permissions"]
+			let main = &doc["defs"]["main"];
+			main["title"].as_str().unwrap().xpect_eq(set.title());
+			main["detail"].as_str().unwrap().xpect_eq(set.detail());
+			PermissionSet::named(&set.nsid()).unwrap().xpect_eq(set);
+			main["permissions"]
 				.as_list()
 				.unwrap()
 				.iter()

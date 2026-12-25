@@ -125,8 +125,9 @@ pub async fn PdsAppPassword(
 ) -> Result<Response> {
 	let host = PdsService::host(&cx.caller).await?;
 	let did = host.find(&account).await?;
-	let (password, _) =
-		host.create_app_password(&did, &name, privileged).await?;
+	let (password, _) = host
+		.create_app_password(&did, &name, privileged, &SignInProof::Operator)
+		.await?;
 	Response::ok_text(password).xok()
 }
 
@@ -274,7 +275,7 @@ pub async fn PdsApproveApp(
 	/// The account, by handle or did.
 	#[param]
 	account: SmolStr,
-	/// What the app asked, the `request_uri` its sign in page shows.
+	/// What the app asked, the `request_uri` it sends the browser with.
 	#[param]
 	request: SmolStr,
 	/// The member acting, where the account is a group, by handle or did.
@@ -286,8 +287,8 @@ pub async fn PdsApproveApp(
 	let did = host.find(&account).await?;
 	let is_group = Pds::new(host.account(&did).await?).is_group().await?;
 	let approver = match (member, is_group) {
-		(Some(member), true) => host.find_anywhere(&member).await?.to_string(),
-		(None, false) => "operator".to_string(),
+		(Some(member), true) => host.find_anywhere(&member).await?.into(),
+		(None, false) => "operator".into(),
 		(None, true) => bevybail!(
 			"{account} is a group: name the member acting as it with `--member`"
 		),
@@ -295,7 +296,15 @@ pub async fn PdsApproveApp(
 			bevybail!("{account} is a person's account, which has no member")
 		}
 	};
-	Response::ok_text(host.approve_app(&request, &did, &approver).await?).xok()
+	Response::ok_text(
+		host.approve_app(&request, &ProvenSignIn {
+			did,
+			approver,
+			proof: SignInProof::Operator,
+		})
+		.await?,
+	)
+	.xok()
 }
 
 /// Hand on whatever the accounts still owe and remove what has lapsed, what

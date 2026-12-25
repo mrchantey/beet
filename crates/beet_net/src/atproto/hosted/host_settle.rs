@@ -59,7 +59,9 @@ impl PdsHost {
 	/// server does once it has answered.
 	pub async fn settle_owed(&self) -> Result {
 		let owing = core::mem::take(&mut *lock(&self.memory.unsettled));
-		self.settle_all(owing).await
+		let settled = self.settle_all(owing).await;
+		self.send_resets().await;
+		settled
 	}
 
 	/// What a host does each minute, whatever it is asked: settle every
@@ -555,6 +557,10 @@ impl PdsHost {
 			self.log().trim(now).await?;
 			let rows = self.rows();
 			Self::sweep_table::<AppRequest>(rows, |row| row.expiry <= now)
+				.await?;
+			Self::sweep_table::<HostedCode>(rows, |row| row.expiry <= now)
+				.await?;
+			Self::sweep_table::<HostedTries>(rows, |row| row.expiry <= now)
 				.await?;
 			return Self::sweep_table::<AppCode>(rows, |row| row.expiry <= now)
 				.await;

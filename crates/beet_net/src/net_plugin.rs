@@ -44,6 +44,9 @@ impl Plugin for NetPlugin {
 		// account declarations load in every build; their PDS needs `atproto`
 		#[cfg(feature = "dag_cbor")]
 		app.install_types::<AtprotoPlugin>();
+		// whoever carries a runtime's mail, ie `<SesMail from="hi@example.com"/>`
+		#[cfg(feature = "std")]
+		app.install_types::<MailPlugin>();
 		#[cfg(feature = "vault")]
 		app.install_types::<SecretsPlugin>();
 		// a package's runtime key, so a stack declares `<RuntimeKey/>` and a

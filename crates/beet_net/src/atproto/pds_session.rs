@@ -35,13 +35,32 @@ impl PdsSession {
 		name: &str,
 		password: &str,
 	) -> Result<XrpcPds> {
+		Self::sign_in_with(url, name, password, None).await
+	}
+
+	/// The name a host refuses a password by which wants the code it just
+	/// emailed beside it.
+	pub const ASKS_CODE: &'static str = "AuthFactorTokenRequired";
+
+	/// [`sign_in`](Self::sign_in), `code` being the one the host emailed as it
+	/// refused the password alone ([`ASKS_CODE`](Self::ASKS_CODE)).
+	pub async fn sign_in_with(
+		url: &str,
+		name: &str,
+		password: &str,
+		code: Option<&str>,
+	) -> Result<XrpcPds> {
 		let method = "com.atproto.server.createSession";
 		let url = url.trim_end_matches('/');
+		let mut asked = value!({
+			"identifier": name,
+			"password": password,
+		});
+		if let Some(code) = code {
+			asked.insert("authFactorToken", code)?;
+		}
 		let response = Request::post(format!("{url}/xrpc/{method}"))
-			.with_json_body(&value!({
-				"identifier": name,
-				"password": password,
-			}))?
+			.with_json_body(&asked)?
 			.send()
 			.await?;
 		if !response.status().is_ok() {

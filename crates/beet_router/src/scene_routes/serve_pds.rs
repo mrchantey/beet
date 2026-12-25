@@ -1,7 +1,6 @@
 //! [`ServePds`] and [`PdsVerbs`] beneath a router and over a real server, as
 //! a document declares them.
-use crate::prelude::*;
-use alloc::sync::Arc;
+use crate::testing::ServedPds;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_net::sockets::Message;
@@ -10,159 +9,11 @@ use beet_scene::prelude::*;
 use bevy::tasks::futures_lite::StreamExt;
 use std::sync::Mutex;
 
-/// A PDS served as an entry serves one: SQLite tables, a folder of files, and
-/// its operator's verbs, mounted for the test to call.
-pub(super) struct Served {
-	pub url: String,
-	/// The world serving it.
-	pub world: AsyncWorld,
-	plc: TestPlc,
-	_dir: TempDir,
-}
-
-impl Served {
-	pub async fn new(
-		change: impl 'static + Send + FnOnce(&mut PdsService),
-	) -> Self {
-		let dir = TempDir::new_ws().unwrap();
-		let plc = TestPlc::spawn().await;
-		let mut service = PdsService {
-			handle_domains: vec!["pds.example".into()],
-			plc_directory: Url::parse(&plc.url).unwrap().xsome(),
-			..default()
-		};
-		let path = dir.path().clone();
-		let (send, recv) = std::sync::mpsc::channel();
-		let url = HttpServer::spawn_test_world(move |app, server| {
-			app.add_plugins((
-				WakeRunnerPlugin::minimal(),
-				ServerPlugin,
-				RouterPlugin,
-			));
-			let world = app.world_mut();
-			service.url = Url::parse(&server.0.local_url()).unwrap().xsome();
-			send.send(world.resource::<AsyncWorld>().clone()).unwrap();
-			service.tables = world
-				.spawn(SqliteStore::new(path.join("accounts.db")))
-				.id()
-				.xsome();
-			service.files =
-				world.spawn(FsStore::new(path.join("files"))).id().xsome();
-			change(&mut service);
-			world.spawn((
-				SecretStore::new(MemorySecretStore::default()),
-				service,
-				GroupHost::default(),
-				children![(server, children![(Router, children![
-					ServePds.into_snippet_bundle(),
-					(route::new("pds", ()), children![
-						PdsVerbs.into_snippet_bundle()
-					]),
-				])])],
-			));
-		})
-		.await;
-		Self {
-			url,
-			world: recv.recv().unwrap(),
-			plc,
-			_dir: dir,
-		}
-	}
-
-	/// The answer of one of the operator's verbs.
-	pub async fn verb(&self, verb: &str) -> String {
-		Request::post(format!("{}/pds/{verb}", self.url))
-			.send()
-			.await
-			.unwrap()
-			.into_result()
-			.await
-			.unwrap()
-			.text()
-			.await
-			.unwrap()
-	}
-
-	/// The account `did` signed in to by an app its operator lets in.
-	async fn sign_in(&self, did: &Did) -> Pds {
-		self.sign_in_by(did, None).await.unwrap()
-	}
-
-	/// [`sign_in`](Self::sign_in), `member` the one acting where `did` is a
-	/// group.
-	async fn sign_in_by(&self, did: &Did, member: Option<&Did>) -> Result<Pds> {
-		let (send, recv) = std::sync::mpsc::channel();
-		std::thread::spawn(move || {
-			let mut app = App::new();
-			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin));
-			send.send(app.world().resource::<AsyncWorld>().clone()).ok();
-			app.run();
-		});
-		let mut approve =
-			Request::post(format!("{}/pds/app/approve", self.url))
-				.with_param("account", did.as_str());
-		if let Some(member) = member {
-			approve = approve.with_param("member", member.as_str());
-		}
-		let approve = Arc::new(Mutex::new(Some(approve)));
-		let session = AtprotoSignIn::public(did.as_str())
-			.with_pds(self.url.as_str())
-			.with_presenter(move |page| {
-				let approve = approve.clone();
-				Box::pin(async move {
-					// the page says how an operator lets the app in
-					let notice = Request::get(page)
-						.send()
-						.await?
-						.into_result()
-						.await?
-						.text()
-						.await?;
-					let request = notice
-						.split("&request=")
-						.nth(1)
-						.and_then(|said| said.split_whitespace().next())
-						.unwrap();
-					let approve = approve.lock().unwrap().take().unwrap();
-					let landing = approve
-						.with_param("request", request)
-						.send()
-						.await?
-						.into_result()
-						.await?
-						.text()
-						.await?;
-					Request::get(landing).send().await?.into_result().await?;
-					Ok(None)
-				})
-			})
-			.login(&recv.recv().unwrap())
-			.await?;
-		let store = SecretStore::new(MemorySecretStore::default());
-		let secret = SecretRef::new_static("ATPROTO");
-		store
-			.overwrite(&secret, &session.to_secret().unwrap(), None, None)
-			.await
-			.unwrap();
-		Pds::new(
-			XrpcPds::new(did.clone())
-				.with_endpoint(&self.url)
-				.with_resolver(self.plc.resolver())
-				.with_auth(Some(AtprotoOAuth::new(
-					did.clone(),
-					StoredSecret::new(store, secret),
-				))),
-		)
-		.xok()
-	}
-}
-
 /// A group its operator founds is signed in to as one of its members, whose
 /// roles hold what is done as it.
 #[beet_core::test(timeout_ms = 60_000)]
 async fn hosts_a_group() {
-	let served = Served::new(|_| {}).await;
+	let served = ServedPds::spawn().await;
 	let ada = Did::parse(&served.verb("account/create/ada.pds.example").await)
 		.unwrap();
 	let group = Did::parse(
@@ -171,7 +22,7 @@ async fn hosts_a_group() {
 			.await,
 	)
 	.unwrap();
-	let garden = served.sign_in_by(&group, Some(&ada)).await.unwrap();
+	let garden = served.sign_in_as(&group, Some(&ada)).await.unwrap();
 	GroupRoster::new(garden.clone())
 		.list()
 		.await
@@ -197,13 +48,13 @@ async fn hosts_a_group() {
 		.xpect_eq("Garden club");
 	// nobody acts as a group but one of its members, named
 	served
-		.sign_in_by(&group, None)
+		.sign_in_as(&group, None)
 		.await
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("--member");
 	served
-		.sign_in_by(&ada, Some(&ada))
+		.sign_in_as(&ada, Some(&ada))
 		.await
 		.unwrap_err()
 		.to_string()
@@ -215,7 +66,7 @@ async fn hosts_a_group() {
 /// every PDS passes passes over the wire.
 #[beet_core::test(timeout_ms = 60_000)]
 async fn conforms() {
-	let served = Served::new(|_| {}).await;
+	let served = ServedPds::spawn().await;
 	let did = Did::parse(&served.verb("account/create/ada.pds.example").await)
 		.unwrap();
 	served
@@ -238,7 +89,7 @@ async fn conforms() {
 /// carrying on from the last number it saw.
 #[beet_core::test(timeout_ms = 60_000)]
 async fn tells_a_relay() {
-	let served = Served::new(|_| {}).await;
+	let served = ServedPds::spawn().await;
 	let did = Did::parse(&served.verb("account/create/ada.pds.example").await)
 		.unwrap();
 	let listen = async |cursor: u64| {
@@ -290,7 +141,10 @@ async fn tells_a_relay() {
 /// What a PDS says of itself, at the addresses the network asks.
 #[beet_core::test(timeout_ms = 60_000)]
 async fn says_who_it_is() {
-	let served = Served::new(|service| service.invite_only = true).await;
+	let served = ServedPds::spawn_with(TestPlc::spawn().await, |service| {
+		service.invite_only = true
+	})
+	.await;
 	let did = served.verb("account/create/ada.pds.example").await;
 	let get = async |path: &str, host: Option<&str>| {
 		let mut request = Request::get(format!("{}/{path}", served.url));
@@ -332,7 +186,7 @@ async fn says_who_it_is() {
 /// account is kept beside why.
 #[beet_core::test(timeout_ms = 60_000)]
 async fn answers_its_operator() {
-	let served = Served::new(|_| {}).await;
+	let served = ServedPds::spawn().await;
 	let did = served.verb("account/create/ada.pds.example").await;
 	served
 		.verb("account/standing/ada.pds.example?to=takendown&reason=spam")

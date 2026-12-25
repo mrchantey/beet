@@ -5,7 +5,7 @@
 //! [`CommitRecord`], [`ApplyRecord`] and [`CaptureRecord`], a draft's,
 //! [`SaveDraft`] and [`DiscardDraft`], a params-bound record's, [`ShareUrl`],
 //! the user's space's, [`ResetSpace`] and [`SyncSpace`], and the user's
-//! account's, [`SignIn`] and [`SignOut`]:
+//! account's, [`SignIn`], [`OfferAccount`], [`CreateAccount`] and [`SignOut`]:
 //! triggered by whatever asks (a script's `target.create_record(..)`, a
 //! test, a widget) and answered by the runtime that keeps the package's
 //! records, which reads each changed record again.
@@ -279,6 +279,90 @@ impl SignIn {
 			Self {
 				entity,
 				account,
+				reply,
+			},
+			receiver,
+		)
+	}
+}
+
+/// What a provider says of the accounts it gives, for a person to read
+/// before they leave for its page to begin one.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AccountOffer {
+	/// The provider's host, ie `pds.example`, which keeps the account.
+	pub provider: SmolStr,
+	/// Whether it asks for an invitation.
+	pub invited: bool,
+	/// Whether it asks for a phone number.
+	pub phone: bool,
+	/// What a handle it gives ends in, ie `.pds.example`.
+	pub domains: Vec<SmolStr>,
+	/// Where its terms are.
+	pub terms: Option<SmolStr>,
+	/// Where it says what it does with what it is told.
+	pub privacy: Option<SmolStr>,
+}
+
+/// Ask what `provider` says of the accounts it gives, refused where it gives
+/// none to somebody sent there by a page.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct OfferAccount {
+	/// Any entity of the page asking.
+	pub entity: Entity,
+	/// The provider's address, ie `pds.example`.
+	pub provider: SmolStr,
+	/// Where its answer goes.
+	pub reply: EventReply<Result<AccountOffer>>,
+}
+
+impl OfferAccount {
+	/// The question asked of `provider` from `entity`, and the receiver
+	/// awaiting its answer.
+	pub fn new(
+		entity: Entity,
+		provider: impl Into<SmolStr>,
+	) -> (Self, OnceValueRx<Result<AccountOffer>>) {
+		let (reply, receiver) = EventReply::new();
+		let provider = provider.into();
+		(
+			Self {
+				entity,
+				provider,
+				reply,
+			},
+			receiver,
+		)
+	}
+}
+
+/// Send the runtime's user to `provider` to begin an account there, signed in
+/// to it for the package `entity` is under as they return, what
+/// [`SignIn`] does for one they have. Who will keep it and what that takes is
+/// theirs to know before they leave ([`OfferAccount`]).
+#[derive(Debug, Clone, EntityEvent)]
+pub struct CreateAccount {
+	/// Any entity under the package.
+	pub entity: Entity,
+	/// The provider's address, ie `pds.example`.
+	pub provider: SmolStr,
+	/// Where the outcome goes.
+	pub reply: EventReply<Result>,
+}
+
+impl CreateAccount {
+	/// An account begun at `provider` for `entity`'s package, and the
+	/// receiver awaiting its outcome.
+	pub fn new(
+		entity: Entity,
+		provider: impl Into<SmolStr>,
+	) -> (Self, OnceValueRx<Result>) {
+		let (reply, receiver) = EventReply::new();
+		let provider = provider.into();
+		(
+			Self {
+				entity,
+				provider,
 				reply,
 			},
 			receiver,

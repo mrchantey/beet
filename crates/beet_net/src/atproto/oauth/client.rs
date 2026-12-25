@@ -133,15 +133,28 @@ impl OAuthPublic {
 	/// neither secure nor this machine's, and `http://localhost`, whose own
 	/// storage a redirect to `http://127.0.0.1` would not find.
 	pub fn of_origin(origin: &str, scope: &str) -> Result<(Self, SmolStr)> {
+		let pages = (Self::METADATA_PATH, Self::CALLBACK_PATH);
+		Self::of_pages(origin, pages, scope)
+	}
+
+	/// [`of_origin`](Self::of_origin) for a client whose metadata and
+	/// callback are at `pages` rather than the usual two, ie beside another
+	/// of the same origin.
+	pub fn of_pages(
+		origin: &str,
+		pages: (&str, &str),
+		scope: &str,
+	) -> Result<(Self, SmolStr)> {
+		let (metadata, callback) = pages;
 		let origin = origin.trim_end_matches('/');
-		let redirect = format!("{origin}{}", Self::CALLBACK_PATH).into();
+		let redirect = format!("{origin}{callback}").into();
 		let port = origin.strip_prefix(Self::LOOPBACK);
 		if origin.starts_with("https://") {
-			let client_id = format!("{origin}{}", Self::METADATA_PATH).into();
+			let client_id = format!("{origin}{metadata}").into();
 			return (Self { client_id }, redirect).xok();
 		}
 		if port.is_some_and(|port| port.is_empty() || port.starts_with(':')) {
-			let declared = format!("{}{}", Self::LOOPBACK, Self::CALLBACK_PATH);
+			let declared = format!("{}{callback}", Self::LOOPBACK);
 			return (Self::localhost(&declared, scope), redirect).xok();
 		}
 		if origin.starts_with(Self::ORIGIN) {
@@ -161,10 +174,22 @@ impl OAuthPublic {
 	/// The metadata document `site` serves at the client's id, for a client
 	/// named `name` asking for at most `scope`.
 	pub fn metadata(site: &str, name: &str, scope: &str) -> Value {
+		let pages = (Self::METADATA_PATH, Self::CALLBACK_PATH);
+		Self::metadata_of_pages(site, pages, name, scope)
+	}
+
+	/// [`metadata`](Self::metadata) of a client at `pages`, see
+	/// [`of_pages`](Self::of_pages).
+	pub fn metadata_of_pages(
+		site: &str,
+		pages: (&str, &str),
+		name: &str,
+		scope: &str,
+	) -> Value {
 		AtprotoClient::metadata(
 			site,
-			Self::METADATA_PATH,
-			Self::CALLBACK_PATH,
+			pages.0,
+			pages.1,
 			name,
 			scope,
 			[("token_endpoint_auth_method", "none".into())],

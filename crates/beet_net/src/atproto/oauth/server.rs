@@ -159,8 +159,24 @@ impl AuthorizationServer {
 	/// ## Errors
 	/// Errors with a [`ProviderLack`] where either lacks what a sign in needs.
 	pub async fn discover(pds: &str) -> Result<Self> {
+		Self::discover_by(pds, None).await
+	}
+
+	/// [`discover`](Self::discover) for a server signing in whoever asks,
+	/// which `outbound` keeps to addresses it may be sent to.
+	pub(super) async fn discover_by(
+		pds: &str,
+		outbound: Option<Outbound>,
+	) -> Result<Self> {
+		let check_address = |provider: &str, url: &str| {
+			Self::check_address(provider, url)?;
+			match outbound {
+				Some(outbound) => outbound.check(&Url::parse(url)?),
+				None => OK,
+			}
+		};
 		let pds = pds.trim_end_matches('/');
-		Self::check_address(pds, pds)?;
+		check_address(pds, pds)?;
 		let resource = Self::document(
 			format!("{pds}/.well-known/oauth-protected-resource"),
 			"offers no OAuth sign in",
@@ -175,7 +191,7 @@ impl AuthorizationServer {
 			.into());
 		};
 		let issuer = issuer.trim_end_matches('/');
-		Self::check_address(pds, issuer)?;
+		check_address(pds, issuer)?;
 		let metadata = Self::document(
 			format!("{issuer}/.well-known/oauth-authorization-server"),
 			"describes no OAuth sign in",
@@ -199,7 +215,7 @@ impl AuthorizationServer {
 		.into_iter()
 		.chain(&server.revocation_endpoint)
 		{
-			Self::check_address(issuer, url)?;
+			check_address(issuer, url)?;
 		}
 		server.xok()
 	}
@@ -227,7 +243,8 @@ impl AuthorizationServer {
 	async fn document(url: String, lack: &'static str) -> Result<Value> {
 		let request = Request::get(url.as_str())
 			.with_header_raw("accept", "application/json");
-		let response = ProviderLack::send(request).await?;
+		let response =
+			ProviderLack::send(Outbound::bounded(request)).await?;
 		if response.status() == StatusCode::NOT_FOUND {
 			return Err(ProviderLack::new(&url, lack).into());
 		}
@@ -353,7 +370,8 @@ impl AuthorizationServer {
 				.with_body(body.clone())
 				.with_content_type(MediaType::FormUrlEncoded)
 				.with_header_raw("DPoP", &proof);
-			let response = ProviderLack::send(request).await?;
+			let response =
+				ProviderLack::send(Outbound::bounded(request)).await?;
 			let fresh = nonce.update(response.headers());
 			if response.status().is_ok() {
 				return Ok(response);

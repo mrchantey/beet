@@ -119,7 +119,7 @@ impl PdsCaller {
 
 	fn refusal(&self, who: &str) -> BevyError {
 		let means = match &self.sign_in.means {
-			SignInMeans::Person => "this sign in",
+			SignInMeans::Person | SignInMeans::Browser => "this sign in",
 			SignInMeans::AppPassword { .. } => "an app password",
 			SignInMeans::App { .. } => "the scopes this app was granted",
 		};
@@ -234,9 +234,11 @@ impl PdsHost {
 			.table::<HostedSignIn>()
 			.get(token.sign_in.as_str())
 			.await?;
-		let Some(sign_in) =
-			sign_in.filter(|sign_in| sign_in.expiry > Timestamp::now())
-		else {
+		let Some(sign_in) = sign_in.filter(|sign_in| {
+			sign_in.expiry > Timestamp::now()
+				// one of the host's own pages, which its cookie alone presents
+				&& sign_in.means != SignInMeans::Browser
+		}) else {
 			return Err(ended("the sign in has ended"));
 		};
 		let holder = match &sign_in.means {

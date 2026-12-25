@@ -58,14 +58,14 @@ pub enum SpaceAct<'a> {
 }
 
 /// A scope's text, split.
-struct ScopeText {
+pub(super) struct ScopeText {
 	prefix: String,
 	positional: Option<SmolStr>,
 	params: Vec<(String, String)>,
 }
 
 impl ScopeText {
-	fn parse(scope: &str) -> Result<Self> {
+	pub fn parse(scope: &str) -> Result<Self> {
 		let (head, query) = scope.split_once('?').unwrap_or((scope, ""));
 		let (prefix, positional) = match head.split_once(':') {
 			Some((prefix, rest)) => {
@@ -90,7 +90,7 @@ impl ScopeText {
 	}
 
 	/// Every value of `name`, `positional` its short spelling.
-	fn all(&self, name: &str, positional: bool) -> Vec<SmolStr> {
+	pub fn all(&self, name: &str, positional: bool) -> Vec<SmolStr> {
 		self.positional
 			.iter()
 			.filter(|_| positional)
@@ -105,7 +105,7 @@ impl ScopeText {
 	}
 
 	/// The one value of `name`, or `default`.
-	fn one(
+	pub fn one(
 		&self,
 		name: &str,
 		positional: bool,
@@ -162,8 +162,10 @@ impl ScopeGrants {
 				AtprotoOAuth::ATPROTO => atproto = true,
 				"transition:generic" => grants.push(ScopeGrant::Generic),
 				"transition:chat.bsky" => grants.push(ScopeGrant::Chat),
-				// an account here has no email to read yet asking is harmless
-				"transition:email" => {}
+				"transition:email" => grants.push(ScopeGrant::Account {
+					attr: "email".into(),
+					manage: false,
+				}),
 				_ => grants.push(ScopeGrant::parse(text, did)?),
 			}
 		}
@@ -313,6 +315,25 @@ impl ScopeGrants {
 			ScopeGrant::Account { attr, manage } => self.account(attr, *manage),
 			ScopeGrant::Identity { attr } => self.identity(attr),
 		}
+	}
+
+	/// Whether everything `scope` names is beneath `group`, ie
+	/// `com.example.calendar.`.
+	pub(super) fn is_within(scope: &str, group: &str, did: &Did) -> bool {
+		let all = |names: &[SmolStr]| {
+			names.iter().all(|name| name.starts_with(group))
+		};
+		match ScopeGrant::parse(scope, did) {
+			Ok(ScopeGrant::Repo { collections, .. }) => all(&collections),
+			Ok(ScopeGrant::Rpc { lxm, .. }) => all(&lxm),
+			Ok(ScopeGrant::Space { r#type, .. }) => all(&[r#type]),
+			_ => false,
+		}
+	}
+
+	/// What these let an app do, a line each as a person reads it.
+	pub fn words(&self) -> Vec<String> {
+		self.0.iter().map(ScopeGrant::words).collect()
 	}
 
 	/// Whether the public repo takes `action`, one of `create`, `update` and
@@ -497,6 +518,13 @@ impl ScopeGrants {
 		})
 	}
 
+	/// Whether the address the account is written to at may be read.
+	pub fn email(&self) -> bool {
+		self.0.iter().any(
+			|grant| matches!(grant, ScopeGrant::Account { attr, .. } if attr == "email"),
+		)
+	}
+
 	/// Whether the did's `attr` may be changed, `*` the whole document.
 	pub fn identity(&self, attr: &str) -> bool {
 		self.0.iter().any(|grant| {
@@ -522,6 +550,116 @@ impl ScopeGrants {
 }
 
 impl ScopeGrant {
+	/// What it lets an app do, as a person reads it.
+	fn words(&self) -> String {
+		let list = |names: &[SmolStr], any: &str| match names
+			.iter()
+			.any(|name| name == "*")
+		{
+			true => any.to_string(),
+			false => names.join(", "),
+		};
+		let verbs = |actions: &[SmolStr]| {
+			let mut words = actions
+				.iter()
+				.map(|action| match action.as_str() {
+					"read_self" | "read" => "read",
+					"update" => "change",
+					"delete" => "remove",
+					other => other,
+				})
+				.collect::<Vec<_>>();
+			words.dedup();
+			match words.pop() {
+				Some(last) if words.is_empty() => last.to_string(),
+				Some(last) => format!("{} and {last}", words.join(", ")),
+				None => String::new(),
+			}
+		};
+		match self {
+			Self::Generic => "create, change and remove anything in your \
+				public records, upload files, and use other services as you"
+				.into(),
+			Self::Chat => "read and send your Bluesky messages".into(),
+			Self::Repo {
+				collections,
+				actions,
+			} => format!(
+				"{} public records of {}",
+				verbs(actions),
+				list(collections, "any kind")
+			),
+			Self::Blob { accept } => {
+				format!("upload files of {}", match accept
+					.iter()
+					.any(|accept| accept == "*/*")
+				{
+					true => "any kind".to_string(),
+					false => accept.join(", "),
+				})
+			}
+			Self::Rpc { lxm, aud } => format!(
+				"call {} of {} as you",
+				list(lxm, "anything"),
+				match aud.as_str() {
+					"*" => "any service",
+					aud => aud,
+				}
+			),
+			Self::Space {
+				r#type,
+				authority,
+				actions,
+				collections,
+				manage,
+				..
+			} => {
+				let mut words = format!(
+					"{} what is in {} of {}",
+					verbs(actions),
+					match r#type.as_str() {
+						"*" => "every private space".to_string(),
+						kind => format!("the private spaces `{kind}`"),
+					},
+					match authority.as_str() {
+						"*" => "anyone you share one with",
+						authority => authority,
+					}
+				);
+				if !collections.is_empty() {
+					words.push_str(&format!(
+						", writing {}",
+						list(collections, "records of any kind")
+					));
+				}
+				if !manage.is_empty() {
+					words.push_str(&format!(
+						", and {} the spaces themselves",
+						verbs(manage)
+					));
+				}
+				words
+			}
+			Self::Account { attr, manage } => match (attr.as_str(), manage) {
+				("email", false) => "read your email address",
+				("email", true) => "read and change your email address",
+				("repo", false) => "take a copy of your public records",
+				("repo", true) => "replace all your public records",
+				(_, false) => "read whether your account is open",
+				(_, true) => "close your account, and open it again",
+			}
+			.into(),
+			Self::Identity { attr } => match attr.as_str() {
+				"handle" => "change your handle",
+				_ => {
+					"change who you are: your handle, your keys and where \
+					your account is, once a code sent to you is given"
+				}
+			}
+			.into(),
+		}
+	}
+
 	fn parse(scope: &str, did: &Did) -> Result<Self> {
 		let text = ScopeText::parse(scope)?;
 		let writes = ScopeGrants::WRITES;

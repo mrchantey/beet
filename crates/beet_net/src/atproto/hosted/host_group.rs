@@ -130,7 +130,11 @@ impl PdsHost {
 				 `<PdsService/>`"
 			);
 		}
-		self.issue_account(handle, Vec::new(), Some(group)).await
+		self.create_account_of(handle, Vec::new(), AccountPerson {
+			group: Some(group),
+			..GroupLogin::person()?
+		})
+		.await
 	}
 
 	/// The answer to the group method `method`, `None` for one this host

@@ -32,6 +32,9 @@ pub struct AtprotoSignIn {
 	handles: HandleResolver,
 	pds: Option<SmolStr>,
 	fragment: bool,
+	/// Which addresses it may be sent to, `None` for any a person's own
+	/// device may.
+	outbound: Option<Outbound>,
 	present: LoginPresenter,
 	clock: fn() -> Timestamp,
 }
@@ -66,6 +69,7 @@ impl AtprotoSignIn {
 			handles: default(),
 			pds: None,
 			fragment: false,
+			outbound: None,
 			present: Arc::new(|url| Box::pin(Self::open(url, false))),
 			clock: Timestamp::now,
 		}
@@ -78,6 +82,62 @@ impl AtprotoSignIn {
 		Self {
 			subject: SignInSubject::New(host.into()),
 			..Self::public("")
+		}
+	}
+
+	/// What `provider` says of the accounts it gives.
+	///
+	/// ## Errors
+	/// Errors with a [`ProviderLack`] where it begins none for a person sent
+	/// there by an app.
+	pub async fn offer(provider: &str) -> Result<AccountOffer> {
+		let pds = ProviderLack::address(provider)?;
+		Self::beginner(&pds).await?;
+		let request = Request::get(format!(
+			"{pds}/xrpc/com.atproto.server.describeServer"
+		));
+		let described = ProviderLack::send(request)
+			.await?
+			.into_result()
+			.await?
+			.json::<Value>()
+			.await?;
+		let asks = |name: &str| described[name].as_bool().unwrap_or_default();
+		// a page follows these, so nothing but a page's address will do
+		let link = |name: &str| {
+			described["links"][name]
+				.as_str()
+				.ok()
+				.filter(|url| url.starts_with("https://"))
+				.map(SmolStr::new)
+		};
+		AccountOffer {
+			provider: ProviderLack::host(&pds),
+			invited: asks("inviteCodeRequired"),
+			phone: asks("phoneVerificationRequired"),
+			domains: described["availableUserDomains"]
+				.as_list()
+				.into_iter()
+				.flatten()
+				.filter_map(|domain| domain.as_str().ok().map(SmolStr::new))
+				.collect(),
+			terms: link("termsOfService"),
+			privacy: link("privacyPolicy"),
+		}
+		.xok()
+	}
+
+	/// The authorization server of `pds`, which begins accounts.
+	async fn beginner(pds: &str) -> Result<AuthorizationServer> {
+		let server = AuthorizationServer::discover(pds).await?;
+		match server.creates_accounts() {
+			true => server.xok(),
+			false => Err(ProviderLack::new(
+				pds,
+				"begins no account for someone sent by an app, so begin one \
+				 on its own site and sign in with its handle",
+			)
+			.into()),
 		}
 	}
 
@@ -110,6 +170,14 @@ impl AtprotoSignIn {
 	/// to no host, where the server offers it.
 	pub fn with_fragment(mut self) -> Self {
 		self.fragment = true;
+		self
+	}
+
+	/// Be sent only where `outbound` allows, for a server signing in whoever
+	/// asks.
+	#[cfg(feature = "pds_host")]
+	pub(crate) fn with_outbound(mut self, outbound: Outbound) -> Self {
+		self.outbound = Some(outbound);
 		self
 	}
 
@@ -199,21 +267,18 @@ impl AtprotoSignIn {
 		client: AtprotoClient,
 		redirect_uri: impl Into<SmolStr>,
 	) -> Result<PendingSignIn> {
-		let (did, handle, pds) = match &self.subject {
+		let (did, handle, server) = match &self.subject {
 			SignInSubject::Account(account) => {
 				let (did, handle, pds) = self.identity(account).await?;
-				(Some(did), handle, pds)
+				let server =
+					AuthorizationServer::discover_by(&pds, self.outbound)
+						.await?;
+				(Some(did), handle, server)
 			}
-			SignInSubject::New(host) => (None, None, host.clone()),
+			SignInSubject::New(host) => {
+				(None, None, Self::beginner(host).await?)
+			}
 		};
-		let server = AuthorizationServer::discover(&pds).await?;
-		if did.is_none() && !server.creates_accounts() {
-			bevybail!(
-				"{pds} makes no account as it signs one in (its \
-				 `prompt_values_supported` has no `create`): make it on the \
-				 host's own page, then sign in to it by its handle"
-			);
-		}
 		let dpop_key = DpopKey::generate().await?;
 		let pkce = Pkce::new()?;
 		let state = OAuthState::new()?;

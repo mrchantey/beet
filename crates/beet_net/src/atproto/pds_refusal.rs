@@ -12,7 +12,7 @@ pub struct PdsRefusal {
 	pub status: StatusCode,
 	/// The protocol's name for it.
 	pub name: SmolStr,
-	/// Why, for whoever asked.
+	/// Why, for whoever asked, so never where in the code.
 	pub message: String,
 	/// Headers its answer carries, ie the nonce to ask again with.
 	pub headers: Vec<(SmolStr, SmolStr)>,
@@ -24,7 +24,7 @@ impl PdsRefusal {
 		Self {
 			status: StatusCode::BAD_REQUEST,
 			name: name.into(),
-			message: message.into(),
+			message: BevyhowError::unlocated(&message.into()),
 			headers: Vec::new(),
 		}
 	}

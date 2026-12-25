@@ -17,7 +17,7 @@ files serves it as well as its own server does.
 	<RequireCfg cfg="feature:tui || feature:web"/>
 	<LocalStorageStore store_name="sign-in" {(JsonTableStore{path:".records"}, UserTableStore)}/>
 	<Router {Layout(Document("templates/Shell.bsx"))}>
-		<ServePackage/>
+		<Route path="package" {ServePackage}/>
 		<ServeRuntimes/>
 		<Entity bx:cfg="feature:atproto"><AtprotoSignInRoutes/></Entity>
 		<Route path="/" {ScenePage{document:"beats.bsx"}}/>

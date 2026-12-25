@@ -150,6 +150,13 @@ pub struct HostedArrival {
 	/// copy that never opened or one from before it left.
 	#[serde(default)]
 	pub replaces: bool,
+	/// How it is signed in to from the first, so one finished later is no
+	/// account that nobody can enter.
+	#[serde(default)]
+	pub login: Option<HostedLogin>,
+	/// Where it is written to, sealed.
+	#[serde(default)]
+	pub email: Option<HostedEmail>,
 }
 
 impl TableStoreRow for HostedArrival {
