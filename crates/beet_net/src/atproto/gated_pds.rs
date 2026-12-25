@@ -189,8 +189,10 @@ impl PdsProvider for GatedPds {
 		&self,
 		collection: Nsid,
 		rkey: Rkey,
+		precondition: Precondition,
 	) -> SendBoxedFuture<Result> {
-		self.provider().delete_record(collection, rkey)
+		self.provider()
+			.delete_record(collection, rkey, precondition)
 	}
 
 	fn list_records(

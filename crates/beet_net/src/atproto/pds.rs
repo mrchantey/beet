@@ -293,8 +293,21 @@ impl Pds {
 		collection: &Nsid,
 		rkey: &Rkey,
 	) -> Result {
+		self.delete_record_if(collection, rkey, Precondition::Any)
+			.await
+	}
+
+	/// [`delete_record`](Self::delete_record) when `precondition` holds of
+	/// the record at `rkey`, as [`put_record_if`](Self::put_record_if)
+	/// writes one.
+	pub async fn delete_record_if(
+		&self,
+		collection: &Nsid,
+		rkey: &Rkey,
+		precondition: Precondition,
+	) -> Result {
 		self.provider
-			.delete_record(collection.clone(), rkey.clone())
+			.delete_record(collection.clone(), rkey.clone(), precondition)
 			.await
 	}
 
@@ -1059,11 +1072,13 @@ pub trait PdsProvider: 'static + Send + Sync {
 		precondition: Precondition,
 	) -> SendBoxedFuture<Result<StrongRef>>;
 
-	/// See [`Pds::delete_record`].
+	/// See [`Pds::delete_record_if`]. A failed `precondition` is a
+	/// [`RecordConflict`].
 	fn delete_record(
 		&self,
 		collection: Nsid,
 		rkey: Rkey,
+		precondition: Precondition,
 	) -> SendBoxedFuture<Result>;
 
 	/// See [`Pds::list_records`].

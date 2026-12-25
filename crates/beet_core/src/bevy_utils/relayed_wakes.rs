@@ -1,5 +1,7 @@
 //! [`RelayedWakes`]: a task on a pool thread's local executor that yields to
 //! the pool's shared queue.
+use crate::prelude::*;
+#[cfg(all(feature = "bevy_multithreaded", not(target_arch = "wasm32")))]
 use bevy::tasks::IoTaskPool;
 use core::future::Future;
 use core::pin::Pin;
@@ -18,6 +20,12 @@ use std::task::Wake;
 /// the thread for good. With one io thread the task it waits on may be in
 /// that queue, never to run. Relayed, its next poll queues behind everything
 /// already waiting there.
+///
+/// A single threaded pool has no shared queue, each thread's executor its
+/// own, so there a wake goes straight to it. Its `spawn` also runs whatever
+/// is ready before returning, which a waker must never do: a lock wakes its
+/// waiters while holding its own list of them, and a waiter polled then waits
+/// on that list for good.
 pub(crate) struct RelayedWakes<Fut> {
 	fut: Fut,
 	/// The executor's last waker and the one relaying to it, rebuilt only
@@ -59,10 +67,16 @@ impl Wake for RelayWake {
 	fn wake(self: Arc<Self>) { self.wake_by_ref(); }
 
 	fn wake_by_ref(self: &Arc<Self>) {
-		let inner = self.0.clone();
-		IoTaskPool::get()
-			.spawn(async move { inner.wake() })
-			.detach();
+		cfg_if! {
+			if #[cfg(all(feature = "bevy_multithreaded", not(target_arch = "wasm32")))] {
+				let inner = self.0.clone();
+				IoTaskPool::get()
+					.spawn(async move { inner.wake() })
+					.detach();
+			} else {
+				self.0.wake_by_ref();
+			}
+		}
 	}
 }
 

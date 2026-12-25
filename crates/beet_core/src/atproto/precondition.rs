@@ -25,6 +25,14 @@ pub enum Precondition {
 }
 
 impl Precondition {
+	/// That the record is still as it was read, at `cid` or absent.
+	pub fn over(cid: Option<&Cid>) -> Self {
+		match cid {
+			Some(cid) => Self::Matches(cid.clone()),
+			None => Self::Absent,
+		}
+	}
+
 	/// Whether this holds of the version whose cid is `found`, `None` for
 	/// nothing there.
 	pub fn holds(&self, found: Option<&Cid>) -> bool {

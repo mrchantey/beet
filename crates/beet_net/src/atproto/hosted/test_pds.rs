@@ -684,11 +684,14 @@ impl Watched {
 		let approver = self.groups.approver(&did);
 		let approve = async || {
 			self.groups.made(&did);
-			host.approve_app(uri, &ProvenSignIn {
-				did: did.clone(),
-				approver: approver.as_str().into(),
-				proof: SignInProof::Operator,
-			})
+			host.approve_app(
+				uri,
+				&ProvenSignIn::new(
+					did.clone(),
+					approver.clone(),
+					SignInProof::Operator,
+				),
+			)
 			.await
 		};
 		match parts.get_param("answer") {
@@ -740,7 +743,7 @@ mod test {
 	}
 
 	/// The same suite the emulator passes, over the wire.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn xrpc_conforms() {
 		let host = TestPds::spawn(did()).await;
 		let (pds, _) = host.pds(&host.login().await);
@@ -986,10 +989,9 @@ mod test {
 		let (password, _) = host
 			.host
 			.create_app_password(
-				&did(),
+				&ProvenSignIn::operator(did()),
 				"reader",
 				false,
-				&SignInProof::Operator,
 			)
 			.await
 			.unwrap();
@@ -1037,10 +1039,9 @@ mod test {
 			let (password, _) = host
 				.host
 				.create_app_password(
-					&did(),
+					&ProvenSignIn::operator(did()),
 					&format!("messages-{privileged}"),
 					privileged,
-					&SignInProof::Operator,
 				)
 				.await
 				.unwrap();

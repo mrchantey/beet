@@ -84,6 +84,7 @@ pub enum RecordOp {
 	/// Create the record holding `value`, refused where it exists.
 	Create {
 		/// The record, each counter at its default.
+		#[serde(with = "atproto_value_serde")]
 		value: Value,
 	},
 	/// Delete the record.
@@ -92,6 +93,7 @@ pub enum RecordOp {
 	/// group's fields by field and anything else replaced whole.
 	Set {
 		/// The fields set, a map of the record's shape.
+		#[serde(with = "atproto_value_serde")]
 		value: Value,
 	},
 	/// Add `by` to the counter `field`.
@@ -178,6 +180,77 @@ impl RecordOp {
 		}
 		Self::diff_counters(grants, from, next, &mut ops)?;
 		ops.xok()
+	}
+
+	/// A record of `decl` two devices changed since `base`, the one they both
+	/// started from: `upstream` with each field `local` changed laid over it,
+	/// one both changed as the later has it, `local` where `is_later`, and
+	/// every counter moved by both. The rule [`PatchRecord::merge`] keeps for a
+	/// patch, over a record's own fields.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let fields = ValueSchema::Struct(StructSchema::default());
+	/// let decl =
+	/// 	CollectionDecl::table(nsid!("org.example.note"), RecordKeyKind::Tid, fields);
+	/// let base = value!({ "title": "plant", "done": false });
+	/// let local = value!({ "title": "plant the beans", "done": false });
+	/// let upstream = value!({ "title": "plant", "done": true });
+	/// RecordOp::merge(&decl, Some(&base), &local, &upstream, false)
+	/// 	.unwrap()
+	/// 	.xpect_eq(value!({ "title": "plant the beans", "done": true }));
+	/// ```
+	///
+	/// ## Errors
+	/// Errors where a counter holds no integer or leaves the `i64` range.
+	pub fn merge(
+		decl: &CollectionDecl,
+		base: Option<&Value>,
+		local: &Value,
+		upstream: &Value,
+		is_later: bool,
+	) -> Result<Value> {
+		let grants = &decl.grants;
+		let default = decl.default_value().unwrap_or(Value::Map(default()));
+		// one neither had was begun by each from its default, a field either
+		// left out being no change to it
+		let is_begun = base.is_none();
+		let base = base.unwrap_or(&default);
+		let changed = |next: &Value| {
+			let mut set = Map::default();
+			Self::diff_fields(grants, base, next, "", &mut set);
+			let set = Value::Map(set);
+			let mut fields = grants.fields_set(&set);
+			fields.retain(|field| {
+				!is_begun
+					|| !matches!(
+						set.get_path(FieldPath::parse(field).as_slice()),
+						Some(Value::Null)
+					)
+			});
+			(set, fields)
+		};
+		let (set, fields) = changed(local);
+		let (_, elsewhere) = changed(upstream);
+		let mut merged = upstream.clone();
+		for field in fields {
+			if !is_later && elsewhere.contains(&field) {
+				continue;
+			}
+			let path = FieldPath::parse(&field);
+			match set.get_path(path.as_slice()) {
+				Some(value) => {
+					merged.set_path(path.as_slice(), value.clone())?
+				}
+				None => {}
+			}
+		}
+		let mut moves = Vec::new();
+		Self::diff_counters(grants, base, local, &mut moves)?;
+		for op in moves {
+			op.make_on(&mut merged, grants)?;
+		}
+		merged.xok()
 	}
 
 	/// Into `set`, each field other than a counter that `next` changes from
@@ -302,6 +375,11 @@ impl RecordOp {
 			}
 			Self::Create { .. } | Self::Delete => OK,
 		}
+	}
+
+	/// Whether it only moves a counter, so sums with another's in any order.
+	pub fn is_move(&self) -> bool {
+		matches!(self, Self::Increment { .. } | Self::Decrement { .. })
 	}
 
 	/// The verb it is.
@@ -983,6 +1061,7 @@ mod test {
 			name: nsid!("org.beet.test.todo"),
 			owner: Owner::Package,
 			from: None,
+			kept: default(),
 			permissions: default(),
 			key,
 			grants: grants(),

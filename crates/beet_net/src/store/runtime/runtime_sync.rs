@@ -1,0 +1,1743 @@
+//! [`RuntimeSync`]: this device's copy of an account's records and the
+//! runtime keeping them, brought together.
+use crate::prelude::*;
+use crate::store::begun_record::BegunRecord;
+use beet_core::prelude::*;
+use serde::Deserialize;
+use serde::Serialize;
+
+/// This device's copy of the records an account's runtime keeps
+/// ([`RuntimeRecords`]) brought together with them, over the
+/// [`UserTableStore`] a page reads and writes at once, whether the runtime can
+/// be reached or not.
+///
+/// Every write here leaves a mark saying when it was made ([`edits`]). A sync
+/// sends each marked record as the verbs that change what both sides last had
+/// into what this device has now, and lays over the device's copy everything
+/// changed there since it last asked:
+///
+/// - a record only the runtime's side changed takes that;
+/// - one both changed is merged field by field ([`RecordOp::merge`]), the
+///   later write winning only where both changed one field, and every counter
+///   moved by both, then sent again;
+/// - one side removed and the other changed keeps the change.
+///
+/// Which write is the later is a record's own to say and not each field's: a
+/// device's last change of it against the last the runtime made.
+///
+/// What it is about to send is kept until it is answered, and sent again
+/// exactly as it was where no answer came, so the runtime makes it once however
+/// long that takes. Two tabs of one browser share the copy and may sync at
+/// once: each step lands only over the state it was worked out from.
+///
+/// [`edits`]: Self::edits
+#[derive(Debug, Clone)]
+pub struct RuntimeSync {
+	/// The device's copy, which also keeps what it last synced.
+	local: TableStore,
+	/// The runtime, as the account.
+	client: RecordsClient,
+	/// The collections the runtime keeps.
+	collections: Collections,
+	/// How a step another tab overtook is worked out again.
+	retry: ConflictRetry,
+}
+
+/// What one [`RuntimeSync::sync`] did, each record by its table and key.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct RuntimeSyncReport {
+	/// Records the runtime had changed, written here.
+	pub pulled: Vec<(SmolStr, TableKey)>,
+	/// Records this device changed, made there.
+	pub pushed: Vec<(SmolStr, TableKey)>,
+	/// Records both changed, merged.
+	pub merged: Vec<(SmolStr, TableKey)>,
+	/// Records the runtime refuses as this device has them, with why: kept
+	/// here as they are, and sent again once they change.
+	pub refused: Vec<(SmolStr, TableKey, SmolStr)>,
+	/// The place this device's copy came to, one on for each record changed
+	/// there since it began.
+	pub seq: u64,
+}
+
+impl RuntimeSyncReport {
+	/// Whether neither side had anything the other lacked.
+	pub fn is_quiet(&self) -> bool {
+		self.is_unchanged_here()
+			&& self.pushed.is_empty()
+			&& self.refused.is_empty()
+	}
+
+	/// Whether nothing shown on this device changed.
+	pub fn is_unchanged_here(&self) -> bool {
+		self.pulled.is_empty() && self.merged.is_empty()
+	}
+}
+
+/// A record changed here and not yet made by the runtime.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+struct RuntimeEdit {
+	/// The table.
+	table: SmolStr,
+	/// The record's key in it.
+	record: TableKey,
+	/// When it was last changed.
+	written: Timestamp,
+	/// The version that change left, so a mark says which change it is of.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	left: Option<Cid>,
+	/// Why the runtime refuses it as it is.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	refused: Option<SmolStr>,
+}
+
+impl RuntimeEdit {
+	/// When one is said to have been changed that was here before anything
+	/// marked a change.
+	const FROM_BEFORE: Timestamp = Timestamp::from_secs(0);
+
+	/// The mark of `row` of `table`, here before anything marked a change.
+	fn from_before(table: SmolStr, row: &StoredRow) -> Self {
+		Self {
+			table,
+			record: row.key().clone(),
+			written: Self::FROM_BEFORE,
+			left: Some(row.cid().clone()),
+			refused: None,
+		}
+	}
+
+	/// Whether its record was here before anything marked a change.
+	fn is_from_before(&self) -> bool { self.written == Self::FROM_BEFORE }
+
+	/// Whether its record is a seed's mark.
+	fn is_mark(&self) -> bool { self.table == SeededMark::COLLECTION.as_str() }
+}
+
+impl TableStoreRow for RuntimeEdit {
+	fn table_name() -> SmolStr { "runtime-edits".into() }
+	fn key(&self) -> TableKey { RuntimeSync::place(&self.table, &self.record) }
+}
+
+/// Where this device has come to with the runtime, the one row of its table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+struct RuntimeCursor {
+	/// The name this copy goes by, made up with it.
+	device: Uuid,
+	/// The number of its last call making changes.
+	number: u64,
+	/// The place it last saw.
+	since: u64,
+	/// The collections it has asked after, so one a newer release declares is
+	/// asked after from the start.
+	collections: BTreeSet<Nsid>,
+	/// What it sent under `number` and has had no answer to.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	sent: Vec<SentRecord>,
+}
+
+impl TableStoreRow for RuntimeCursor {
+	fn table_name() -> SmolStr { "runtime-cursor".into() }
+	fn key(&self) -> TableKey { Self::KEY.into() }
+}
+
+impl RuntimeCursor {
+	const KEY: &'static str = "cursor";
+
+	/// Whether the call `other` makes is this one's: one of a number, sent
+	/// once from a place, however its records read back.
+	fn is_call(&self, other: &Self) -> bool {
+		(self.device, self.number, self.since, self.sent.len())
+			== (other.device, other.number, other.since, other.sent.len())
+	}
+}
+
+/// One record as it was sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct SentRecord {
+	/// The change.
+	change: DeviceChange,
+	/// The record it makes, its row's wire form, `None` for a removal.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	row: Option<Value>,
+}
+
+/// One record of this device's copy while an answer is laid over it: each row
+/// as it was read, and as it is to be.
+struct LocalRecord {
+	table: SmolStr,
+	key: TableKey,
+	read: LocalRows,
+	next: LocalRows,
+}
+
+/// What this device keeps of one record.
+#[derive(Default, Clone)]
+struct LocalRows {
+	/// The record.
+	record: Option<StoredRow>,
+	/// The record as both sides last had it.
+	base: Option<StoredRow>,
+	/// What it was begun from where both sides have none in common
+	/// ([`BegunRecord`]).
+	begun: Option<BegunRecord>,
+	/// The mark of its change.
+	edit: Option<RuntimeEdit>,
+}
+
+impl RuntimeSync {
+	/// The table of the device's copy keeping each record as both sides last
+	/// had it, keyed `<table>/<key>`.
+	pub const BASE: &'static str = "runtime-base";
+	/// The most bytes of changes one call sends, so a call holding more than
+	/// one record is never refused for its size.
+	const SEND_BYTES: usize = RuntimeRecords::MAX_BYTES / 4;
+
+	/// The sync of `local`, this device's copy, with the runtime `client`
+	/// reaches as the account, for each of `collections` it keeps.
+	pub fn new(
+		local: TableStore,
+		client: RecordsClient,
+		collections: &Collections,
+	) -> Self {
+		Self {
+			local,
+			client,
+			collections: collections.runtime_kept(),
+			retry: default(),
+		}
+	}
+
+	/// What `from`, a copy on this device, had yet to send of `row` of
+	/// `table` and what that was begun from, as the writes telling `to`,
+	/// another copy, to land with the record there: a visitor's records go to
+	/// whoever signs in, and so to their runtime, one from before anything
+	/// marked a change among them.
+	///
+	/// ## Errors
+	/// Errors where either copy cannot be read.
+	pub async fn handed_over(
+		from: &TableStore,
+		to: &TableStore,
+		table: &str,
+		row: &StoredRow,
+	) -> Result<Vec<TableWrite>> {
+		let place = Self::place(table, row.key());
+		let mut writes = Vec::new();
+		let edits = from.table::<RuntimeEdit>();
+		if !edits.exists(place.clone()).await?
+			&& Self::is_asked_after(to, table, row.key()).await?
+		{
+			writes.push(edits.put_write(
+				RuntimeEdit::from_before(table.into(), row),
+				Precondition::Any,
+			)?);
+		}
+		for table_kept in Self::handed_tables() {
+			let row = from.get(table_kept.as_str(), place.clone()).await?;
+			if let Some(row) = row {
+				writes.push(TableWrite::Put {
+					table: table_kept.into(),
+					row,
+					precondition: Precondition::Any,
+				});
+			}
+		}
+		writes.xok()
+	}
+
+	/// Whether the copy `local` has asked its runtime after the collection the
+	/// record at `key` of `table` is of, or marks the seed of, so marks its
+	/// records to be sent no more.
+	async fn is_asked_after(
+		local: &TableStore,
+		table: &str,
+		key: &TableKey,
+	) -> Result<bool> {
+		let collection = match table == SeededMark::COLLECTION.as_str() {
+			true => key.as_str(),
+			false => table,
+		};
+		local
+			.table::<RuntimeCursor>()
+			.get(RuntimeCursor::KEY)
+			.await?
+			.is_some_and(|cursor| {
+				cursor
+					.collections
+					.iter()
+					.any(|asked| asked.as_str() == collection)
+			})
+			.xok()
+	}
+
+	/// The writes forgetting what [`handed_over`](Self::handed_over) tells.
+	pub fn forgotten(table: &str, key: &TableKey) -> Vec<TableWrite> {
+		Self::handed_tables()
+			.into_iter()
+			.map(|table_kept| TableWrite::Remove {
+				table: table_kept.into(),
+				key: Self::place(table, key),
+				precondition: Precondition::Any,
+			})
+			.collect()
+	}
+
+	/// The tables a record's change goes to another copy with.
+	fn handed_tables() -> [SmolStr; 2] {
+		[RuntimeEdit::table_name(), BegunRecord::table_name()]
+	}
+
+	/// The tables of the device's copy a sync keeps for itself.
+	pub fn tables() -> [SmolStr; 4] {
+		[
+			Self::BASE.into(),
+			RuntimeEdit::table_name(),
+			RuntimeCursor::table_name(),
+			BegunRecord::table_name(),
+		]
+	}
+
+	/// The mark each of `writes` of a record the runtime keeps lands with, so
+	/// the next sync sends it.
+	pub(crate) fn edits(
+		local: &TableStore,
+		collections: &Collections,
+		writes: &[TableWrite],
+	) -> Result<Vec<TableWrite>> {
+		let now = Timestamp::now();
+		let edits = local.table::<RuntimeEdit>();
+		writes
+			.iter()
+			.filter(|write| {
+				Self::is_kept(collections, &write.table().name, write.key())
+			})
+			.map(|write| {
+				edits.put_write(
+					RuntimeEdit {
+						table: write.table().name.clone(),
+						record: write.key().clone(),
+						written: now,
+						left: match write {
+							TableWrite::Put { row, .. } => {
+								Some(row.cid().clone())
+							}
+							TableWrite::Remove { .. } => None,
+						},
+						refused: None,
+					},
+					Precondition::Any,
+				)
+			})
+			.collect()
+	}
+
+	/// Whether the runtime keeps the record at `key` of `table`.
+	fn is_kept(
+		collections: &Collections,
+		table: &SmolStr,
+		key: &TableKey,
+	) -> bool {
+		Nsid::parse(table)
+			.and_then(|collection| {
+				RuntimeRecords::decl(
+					collections,
+					&collection,
+					&Rkey::parse(key.as_str())?,
+				)
+			})
+			.is_ok()
+	}
+
+	/// The key of the record at `key` of `table` in the sync's own tables.
+	fn place(table: &str, key: &TableKey) -> TableKey {
+		format!("{table}/{key}").into()
+	}
+
+	/// Send everything changed here, and lay everything changed there over
+	/// this device's copy, until neither has anything the other lacks.
+	///
+	/// ## Errors
+	/// Errors where the runtime cannot be reached or refuses the call, what it
+	/// was sent kept to be sent again, and where the device's copy cannot be
+	/// read or written.
+	pub async fn sync(&self) -> Result<RuntimeSyncReport> {
+		let mut report = RuntimeSyncReport::default();
+		let (mut more, mut is_pulled) = (false, false);
+		loop {
+			let (cursor, removed) = self
+				.retry
+				.run(|| async { self.send(!more, is_pulled).await })
+				.await?;
+			report.pulled.extend(removed);
+			let reply = self
+				.client
+				.sync_records(&RuntimeSyncRequest {
+					device: cursor.device,
+					number: cursor.number,
+					changes: cursor
+						.sent
+						.iter()
+						.map(|sent| sent.change.clone())
+						.collect(),
+					since: cursor.since,
+				})
+				.await?;
+			self.retry
+				.run(|| async { self.land(&cursor, &reply).await })
+				.await?
+				.xmap(|landed| report.extend(landed));
+			more = reply.more;
+			is_pulled = !more;
+			report.seq = reply.seq;
+			if !more && !self.is_pending().await? {
+				return report.xok();
+			}
+		}
+	}
+
+	/// Whether a change made here waits to be sent.
+	async fn is_pending(&self) -> Result<bool> {
+		self.edits_waiting().await.map(|edits| !edits.is_empty())
+	}
+
+	/// The changes made here to send, each seed's mark after its records, so
+	/// one the runtime has says it was given every record of the seed. One the
+	/// runtime refused, or that it keeps the collection of no longer, waits,
+	/// as does the mark of a collection with a record refused.
+	async fn edits_waiting(&self) -> Result<Vec<RuntimeEdit>> {
+		let mut edits = self
+			.local
+			.table::<RuntimeEdit>()
+			.scan_all(default())
+			.await?;
+		let refused = edits
+			.iter()
+			.filter(|edit| edit.refused.is_some())
+			.map(|edit| edit.table.clone())
+			.collect::<BTreeSet<_>>();
+		edits.retain(|edit| {
+			edit.refused.is_none()
+				&& !(edit.is_mark() && refused.contains(edit.record.as_str()))
+				&& Self::is_kept(&self.collections, &edit.table, &edit.record)
+		});
+		edits.sort_by_key(RuntimeEdit::is_mark);
+		edits.xok()
+	}
+
+	/// The call to make now: the last again where no answer came to it, else
+	/// one of what changed here since where `is_sending`, kept before it is
+	/// made, with the records found removed there as it was made. A device
+	/// given a seed, or new to a collection, asks what the runtime has before
+	/// it says what it holds, unless that `is_pulled`.
+	async fn send(
+		&self,
+		is_sending: bool,
+		is_pulled: bool,
+	) -> Result<(RuntimeCursor, Vec<(SmolStr, TableKey)>)> {
+		let cursors = self.local.table::<RuntimeCursor>();
+		let held = cursors.get_with_cid(RuntimeCursor::KEY).await?;
+		let precondition = match &held {
+			Some((_, cid)) => Precondition::Matches(cid.clone()),
+			None => Precondition::Absent,
+		};
+		let mut cursor = match held {
+			Some((cursor, _)) => cursor,
+			None => RuntimeCursor {
+				device: uuid_ext::now_v7(),
+				number: 0,
+				since: 0,
+				collections: default(),
+				sent: default(),
+			},
+		};
+		let mut removed = Vec::new();
+		if !cursor.sent.is_empty() {
+			return (cursor, removed).xok();
+		}
+		let mut writes = self.begin(&mut cursor).await?;
+		let is_told = is_pulled
+			|| (cursor.since > 0
+				&& !self
+					.edits_waiting()
+					.await?
+					.iter()
+					.any(RuntimeEdit::is_mark));
+		if is_sending && is_told && writes.is_empty() {
+			let (sent, settled);
+			(sent, settled, removed) = self.changes().await?;
+			if !sent.is_empty() {
+				cursor.number += 1;
+				cursor.sent = sent;
+			}
+			writes.extend(settled);
+		}
+		if writes.is_empty()
+			&& cursor.sent.is_empty()
+			&& precondition != Precondition::Absent
+		{
+			return (cursor, removed).xok();
+		}
+		writes.push(cursors.put_write(cursor.clone(), precondition)?);
+		self.local.apply(writes).await?;
+		(cursor, removed).xok()
+	}
+
+	/// Ask after each collection `cursor` has not before from the start, what
+	/// this device already holds of it, ie from before the runtime kept it,
+	/// marked to be sent.
+	async fn begin(
+		&self,
+		cursor: &mut RuntimeCursor,
+	) -> Result<Vec<TableWrite>> {
+		let edits = self.local.table::<RuntimeEdit>();
+		let mut writes = Vec::new();
+		for decl in &self.collections.0 {
+			if !cursor.collections.insert(decl.name.clone()) {
+				continue;
+			}
+			cursor.since = 0;
+			let table = SmolStr::from(decl.name.as_str());
+			let mark = self
+				.local
+				.get(SeededMark::COLLECTION.as_str(), decl.name.as_str())
+				.await?
+				.map(|row| (SeededMark::COLLECTION.as_str().into(), row));
+			let held = self
+				.local
+				.scan_all(table.as_str(), default())
+				.await?
+				.into_iter()
+				.map(|row| (table.clone(), row));
+			for (table, row) in held.chain(mark) {
+				let place = Self::place(&table, row.key());
+				// one kept in the user's space until now began, on each of
+				// their devices, as that last had it
+				if let Some(space) =
+					self.local.get(LayerSync::BASE, place.clone()).await?
+				{
+					writes.push(self.local.table().put_write(
+						BegunRecord {
+							is_user_made: true,
+							..BegunRecord::new(
+								table.clone(),
+								row.key().clone(),
+								space.into_row(),
+							)
+						},
+						Precondition::Any,
+					)?);
+				}
+				if edits.exists(place).await? {
+					continue;
+				}
+				writes.push(edits.put_write(
+					RuntimeEdit::from_before(table, &row),
+					Precondition::Absent,
+				)?);
+			}
+		}
+		writes.xok()
+	}
+
+	/// The next of what changed here to send, the writes settling each mark
+	/// of a record that says nothing new, and each record removed here since
+	/// it was there.
+	async fn changes(
+		&self,
+	) -> Result<(Vec<SentRecord>, Vec<TableWrite>, Vec<(SmolStr, TableKey)>)> {
+		let edits = self.local.table::<RuntimeEdit>();
+		let (mut sent, mut settled) = (Vec::new(), Vec::new());
+		let mut removed = Vec::new();
+		let mut refused = BTreeSet::new();
+		let mut bytes = 0;
+		for edit in self.edits_waiting().await? {
+			if sent.len() == RuntimeRecords::MAX_CHANGES {
+				break;
+			}
+			// a mark is sent once every record of its collection was taken
+			if edit.is_mark()
+				&& (refused.contains(edit.record.as_str())
+					|| sent.iter().any(|sent: &SentRecord| {
+						sent.change.collection.as_str() == edit.record.as_str()
+					})) {
+				continue;
+			}
+			let rows = self.rows(&edit.table, &edit.record).await?;
+			if self.is_removed_there(&edit, &rows).await? {
+				removed.push((edit.table.clone(), edit.record.clone()));
+				settled.extend(self.writes(LocalRecord {
+					table: edit.table,
+					key: edit.record,
+					read: rows,
+					next: default(),
+				})?);
+				continue;
+			}
+			let ops = self.ops(&edit, &rows)?;
+			let mark = Precondition::Matches(
+				edits.stored(edit.clone())?.cid().clone(),
+			);
+			if ops.is_empty() {
+				settled.push(edits.remove_write(
+					Self::place(&edit.table, &edit.record),
+					mark,
+				));
+				continue;
+			}
+			let change = SentRecord {
+				change: DeviceChange {
+					collection: Nsid::parse(&edit.table)?,
+					key: Rkey::parse(edit.record.as_str())?,
+					ops,
+					saw: rows.base.as_ref().map(|row| row.cid().clone()),
+					written: edit.written,
+				},
+				row: rows.record.map(|row| row.into_row().into_json_form()),
+			};
+			let size = MediaType::Json.serialize(&change.change)?.len();
+			if size > RuntimeRecords::MAX_RECORD {
+				refused.insert(edit.table.clone());
+				let reason = RuntimeRecords::too_large(size).to_string();
+				settled.push(edits.put_write(
+					RuntimeEdit {
+						refused: Some(reason.trim().into()),
+						..edit
+					},
+					mark,
+				)?);
+				continue;
+			}
+			bytes += size;
+			if !sent.is_empty() && bytes > Self::SEND_BYTES {
+				break;
+			}
+			sent.push(change);
+		}
+		(sent, settled, removed).xok()
+	}
+
+	/// Whether the record `edit` marks, held as its collection's seed gave it
+	/// to every device alike, is one another device removed: the runtime was
+	/// given the whole seed and has it no longer.
+	async fn is_removed_there(
+		&self,
+		edit: &RuntimeEdit,
+		rows: &LocalRows,
+	) -> Result<bool> {
+		let begun = rows
+			.begun
+			.as_ref()
+			.filter(|begun| !begun.is_user_made)
+			.map(BegunRecord::stored)
+			.transpose()?;
+		if rows.base.is_some()
+			|| begun.is_none()
+			|| Self::cid(&rows.record) != Self::cid(&begun)
+		{
+			return Ok(false);
+		}
+		let mark = TableKey::from(edit.table.as_str());
+		self.local
+			.get(
+				Self::BASE,
+				Self::place(SeededMark::COLLECTION.as_str(), &mark),
+			)
+			.await?
+			.is_some()
+			.xok()
+	}
+
+	/// The verbs making the record as both sides last had it the one here.
+	fn ops(
+		&self,
+		edit: &RuntimeEdit,
+		rows: &LocalRows,
+	) -> Result<Vec<RecordOp>> {
+		let (decl, rkey) = self.decl(&edit.table, &edit.record)?;
+		let base = Self::value(&rkey, rows.base.as_ref())?;
+		let record = Self::value(&rkey, rows.record.as_ref())?;
+		let mut ops = RecordOp::diff(&decl, base.as_ref(), record.as_ref())?;
+		// one kept as its default says nothing of its fields, and is there all
+		// the same; and one not begun here moves its counters from what
+		// another device may have sent already, so is made only where none is
+		if rows.base.is_none()
+			&& rows.record.is_some()
+			&& ops.iter().all(RecordOp::is_move)
+			&& (ops.is_empty() || rows.begun.is_some() || edit.is_from_before())
+		{
+			ops.insert(0, RecordOp::Set {
+				value: Value::Map(default()),
+			});
+		}
+		ops.xok()
+	}
+
+	fn decl(
+		&self,
+		table: &SmolStr,
+		key: &TableKey,
+	) -> Result<(CollectionDecl, Rkey)> {
+		let key = Rkey::parse(key.as_str())?;
+		let decl = RuntimeRecords::decl(
+			&self.collections,
+			&Nsid::parse(table)?,
+			&key,
+		)?;
+		(decl, key).xok()
+	}
+
+	fn value(key: &Rkey, row: Option<&StoredRow>) -> Result<Option<Value>> {
+		row.map(|row| RuntimeRecords::value_of(key, row.clone()))
+			.transpose()
+	}
+
+	/// What this device keeps of the record at `key` of `table`.
+	async fn rows(&self, table: &SmolStr, key: &TableKey) -> Result<LocalRows> {
+		let place = Self::place(table, key);
+		LocalRows {
+			record: self.local.get(table.as_str(), key.clone()).await?,
+			base: self
+				.local
+				.get(Self::BASE, place.clone())
+				.await?
+				.map(|row| StoredRow::new(key.clone(), row.into_row()))
+				.transpose()?,
+			begun: self.local.table::<BegunRecord>().get(place.clone()).await?,
+			edit: self.local.table::<RuntimeEdit>().get(place).await?,
+		}
+		.xok()
+	}
+
+	/// Lay `reply`, the answer to the call `sent`, over the device's copy,
+	/// every record of it and the place it comes to as one.
+	async fn land(
+		&self,
+		sent: &RuntimeCursor,
+		reply: &RuntimeSyncReply,
+	) -> Result<RuntimeSyncReport> {
+		let mut report = RuntimeSyncReport::default();
+		let cursors = self.local.table::<RuntimeCursor>();
+		let held = cursors.get_with_cid(RuntimeCursor::KEY).await?;
+		let Some((held, cid)) = held.filter(|(held, _)| held.is_call(sent))
+		else {
+			// another tab has landed this or a later one
+			return report.xok();
+		};
+		if reply.outcomes.len() != sent.sent.len() {
+			bevybail!(
+				"the runtime was sent {} changes and answered for {}",
+				sent.sent.len(),
+				reply.outcomes.len()
+			);
+		}
+		let mut records = Vec::<LocalRecord>::new();
+		for (sent, outcome) in sent.sent.iter().zip(&reply.outcomes) {
+			let change = &sent.change;
+			let table = SmolStr::from(change.collection.as_str());
+			let key = TableKey::from(change.key.as_str());
+			let place = (table.clone(), key.clone());
+			let mut record = self.read(table, key).await?;
+			match outcome {
+				ChangeOutcome::Made => {
+					// the version both now have is among those answered
+					record.next.base =
+						Self::row_of(&change.key, sent.row.as_ref())?;
+					if Self::cid(&record.next.base)
+						== Self::cid(&record.next.record)
+					{
+						record.next.edit = None;
+					}
+					report.pushed.push(place);
+				}
+				ChangeOutcome::Overtaken => {}
+				ChangeOutcome::Refused(reason) => {
+					// unless it was changed since
+					if let Some(edit) = &mut record.next.edit
+						&& edit.written == change.written
+					{
+						edit.refused = Some(reason.clone());
+					}
+					report.refused.push((place.0, place.1, reason.clone()));
+				}
+			}
+			records.push(record);
+		}
+		for upstream in &reply.records {
+			let table = SmolStr::from(upstream.collection.as_str());
+			let key = TableKey::from(upstream.key.as_str());
+			// one a newer release declares, asked after once this one does
+			if !Self::is_kept(&self.collections, &table, &key) {
+				continue;
+			}
+			let row = Self::row_of(&upstream.key, upstream.record.as_ref())?;
+			let idx = match records
+				.iter()
+				.position(|record| record.table == table && record.key == key)
+			{
+				Some(idx) => idx,
+				None => {
+					records.push(self.read(table.clone(), key.clone()).await?);
+					records.len() - 1
+				}
+			};
+			self.lay(&mut records[idx], row, upstream.written, &mut report)?;
+		}
+		let mut writes = Vec::new();
+		for record in records {
+			writes.extend(self.writes(record)?);
+		}
+		let next = RuntimeCursor {
+			since: reply.seq,
+			number: reply.number,
+			sent: default(),
+			..held.clone()
+		};
+		if writes.is_empty() && next == held {
+			return report.xok();
+		}
+		writes.push(cursors.put_write(next, Precondition::Matches(cid))?);
+		self.local.apply(writes).await?;
+		report.xok()
+	}
+
+	async fn read(&self, table: SmolStr, key: TableKey) -> Result<LocalRecord> {
+		let read = self.rows(&table, &key).await?;
+		LocalRecord {
+			table,
+			key,
+			next: read.clone(),
+			read,
+		}
+		.xok()
+	}
+
+	/// Lay `upstream`, the record as the runtime has it since `written`, over
+	/// `record`.
+	fn lay(
+		&self,
+		record: &mut LocalRecord,
+		upstream: Option<StoredRow>,
+		written: Timestamp,
+		report: &mut RuntimeSyncReport,
+	) -> Result {
+		let place = (record.table.clone(), record.key.clone());
+		let next = &mut record.next;
+		let is_new = Self::cid(&upstream) != Self::cid(&next.base);
+		let is_same = Self::cid(&upstream) == Self::cid(&next.record);
+		let base = core::mem::replace(&mut next.base, upstream.clone());
+		let Some(edit) = &mut next.edit else {
+			if !is_same {
+				next.record = upstream;
+				report.pulled.push(place);
+			}
+			return OK;
+		};
+		if !is_new {
+			if is_same {
+				next.edit = None;
+			}
+			return OK;
+		}
+		match (&next.record, &upstream) {
+			(None, None) => {
+				next.edit = None;
+				return OK;
+			}
+			// removed there and changed here, so made again, of what it was
+			(Some(_), None) => {
+				if let Some(base) = base {
+					next.begun = Some(BegunRecord::new(
+						place.0.clone(),
+						place.1.clone(),
+						base.into_row(),
+					));
+				}
+			}
+			// removed here, and there as every device was given it
+			(None, Some(there))
+				if base.is_none()
+					&& next
+						.begun
+						.as_ref()
+						.map(BegunRecord::stored)
+						.transpose()?
+						.is_some_and(|begun| begun.cid() == there.cid()) =>
+			{
+				return OK;
+			}
+			// changed there and removed here, so it stays
+			(None, _) => {
+				next.record = upstream;
+				next.edit = None;
+			}
+			(Some(local), Some(there)) => {
+				let base = match (base, &next.begun) {
+					(None, Some(begun)) => Some(StoredRow::new(
+						place.1.clone(),
+						begun.row.clone(),
+					)?),
+					(base, _) => base,
+				};
+				// two copies of one record, from before either was told of
+				if is_same && base.is_none() && edit.is_from_before() {
+					next.edit = None;
+					return OK;
+				}
+				let (decl, key) = self.decl(&place.0, &place.1)?;
+				let merged = RecordOp::merge(
+					&decl,
+					Self::value(&key, base.as_ref())?.as_ref(),
+					&RuntimeRecords::value_of(&key, local.clone())?,
+					&RuntimeRecords::value_of(&key, there.clone())?,
+					edit.written > written,
+				)?;
+				let merged = StoredRecord {
+					key,
+					value: merged,
+					author: None,
+				}
+				.into_row(&Nsid::parse(&place.0)?)?;
+				// what it was refused for may be mended by the other's change
+				edit.refused = None;
+				edit.left = Some(merged.cid().clone());
+				let is_quiet = is_same && merged.cid() == there.cid();
+				if merged.cid() == there.cid() {
+					next.edit = None;
+				}
+				next.record = Some(merged);
+				if is_quiet {
+					return OK;
+				}
+			}
+		}
+		report.merged.push(place);
+		OK
+	}
+
+	/// The writes making `record` what it is to be, each over what was read.
+	fn writes(&self, record: LocalRecord) -> Result<Vec<TableWrite>> {
+		let LocalRecord {
+			table,
+			key,
+			read,
+			next,
+		} = record;
+		let place = Self::place(&table, &key);
+		let write = |table: SmolStr,
+		             key: TableKey,
+		             read: Option<StoredRow>,
+		             next: Option<StoredRow>| {
+			let precondition = Precondition::over(Self::cid(&read));
+			match (Self::cid(&read) == Self::cid(&next), next) {
+				(true, _) => None,
+				(false, Some(row)) => Some(TableWrite::Put {
+					table: table.into(),
+					row,
+					precondition,
+				}),
+				(false, None) => Some(TableWrite::Remove {
+					table: table.into(),
+					key,
+					precondition,
+				}),
+			}
+		};
+		let based = |row: Option<StoredRow>| {
+			row.map(|row| StoredRow::new(place.clone(), row.into_row()))
+				.transpose()
+		};
+		let edits = self.local.table::<RuntimeEdit>();
+		let marked = |edit: Option<RuntimeEdit>| {
+			edit.map(|edit| edits.stored(edit)).transpose()
+		};
+		let begins = self.local.table::<BegunRecord>();
+		let begun = |begun: Option<BegunRecord>| {
+			begun.map(|begun| begins.stored(begun)).transpose()
+		};
+		// one both sides have begins anew only once removed
+		let next_begun = next.begun.filter(|_| next.base.is_none());
+		[
+			write(table, key, read.record, next.record),
+			write(
+				Self::BASE.into(),
+				place.clone(),
+				based(read.base)?,
+				based(next.base)?,
+			),
+			write(
+				RuntimeEdit::table_name(),
+				place.clone(),
+				marked(read.edit)?,
+				marked(next.edit)?,
+			),
+			write(
+				BegunRecord::table_name(),
+				place.clone(),
+				begun(read.begun)?,
+				begun(next_begun)?,
+			),
+		]
+		.into_iter()
+		.flatten()
+		.collect::<Vec<_>>()
+		.xok()
+	}
+
+	fn cid(row: &Option<StoredRow>) -> Option<&Cid> {
+		row.as_ref().map(StoredRow::cid)
+	}
+
+	fn row_of(key: &Rkey, row: Option<&Value>) -> Result<Option<StoredRow>> {
+		row.map(|row| {
+			StoredRow::new(key.as_str(), Row::from_json_form(row.clone())?)
+		})
+		.transpose()
+	}
+}
+
+impl RuntimeSyncReport {
+	/// This report with what the next call of the same sync did.
+	fn extend(&mut self, next: Self) {
+		self.pulled.extend(next.pulled);
+		self.pushed.extend(next.pushed);
+		self.merged.extend(next.merged);
+		self.refused.extend(next.refused);
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+	use alloc::sync::Arc;
+	use core::sync::atomic::AtomicBool;
+	use core::sync::atomic::AtomicU32;
+	use core::sync::atomic::Ordering;
+	use std::sync::Mutex;
+
+	const NOTE: Nsid = nsid!("org.beet.beetmania.note");
+	const KEY: &str = "3lf2a7kq3xc2a";
+
+	/// A note of a title and whether it is done, counting its visits.
+	fn notes() -> CollectionDecl {
+		let field = |name: &str, schema: ValueSchema| {
+			NamedFieldSchema::new(name, schema).with_on_missing(OnMissing::Zero)
+		};
+		let mut decl = CollectionDecl::table(
+			NOTE,
+			RecordKeyKind::Tid,
+			ValueSchema::Struct(StructSchema {
+				fields: vec![
+					field("title", ValueSchema::String(default())),
+					field("done", ValueSchema::Bool(default())),
+					field("visits", ValueSchema::I64(default())),
+				],
+				..default()
+			}),
+		);
+		decl.owner = Owner::User;
+		decl.kept = RecordsKept::Runtime;
+		let nobody = || Some(vec![Grantee::Nobody]);
+		decl.grants.fields.insert("visits".into(), FieldGrants {
+			set: None,
+			increment: nobody(),
+			decrement: nobody(),
+		});
+		decl
+	}
+
+	const BEET: Nsid = nsid!("org.beet.beetmania.beet");
+
+	/// A beet weighed and scanned, what json alone has no exact form for.
+	fn beets() -> CollectionDecl {
+		let mut decl = CollectionDecl::table(
+			BEET,
+			RecordKeyKind::Tid,
+			ValueSchema::Struct(StructSchema {
+				fields: vec![
+					NamedFieldSchema::new(
+						"weight",
+						ValueSchema::F64(default()),
+					),
+					NamedFieldSchema::new(
+						"scan",
+						ValueSchema::Bytes(default()),
+					),
+				],
+				..default()
+			}),
+		);
+		decl.owner = Owner::User;
+		decl.kept = RecordsKept::Runtime;
+		decl
+	}
+
+	fn collections() -> Collections { Collections(vec![notes(), beets()]) }
+
+	fn tables() -> TableStore { TableStore::new(InMemoryTableStore::new()) }
+
+	fn id(key: &str) -> RecordId {
+		RecordId::named(NOTE, Rkey::parse(key).unwrap())
+	}
+
+	/// An account's runtime, and how its answers fail to arrive.
+	#[derive(Clone)]
+	struct Runtime {
+		records: RuntimeRecords,
+		/// Whether the next answer is lost after the call was made.
+		is_losing: Arc<AtomicBool>,
+		calls: Arc<AtomicU32>,
+		/// What comes before the call of a number, counted from the first.
+		before: Arc<Mutex<Option<(u32, SendBoxedFuture<()>)>>>,
+	}
+
+	impl Runtime {
+		fn new() -> Self { Self::over(tables()) }
+
+		fn over(tables: TableStore) -> Self {
+			Self {
+				records: RuntimeRecords::new(tables, &collections()),
+				is_losing: default(),
+				calls: default(),
+				before: default(),
+			}
+		}
+
+		fn client(&self) -> RecordsClient {
+			let runtime = self.clone();
+			RecordsClient::new("runtime:test", move |request: Request| {
+				let runtime = runtime.clone();
+				Box::pin(async move {
+					let call = runtime.calls.fetch_add(1, Ordering::SeqCst);
+					let before = runtime
+						.before
+						.lock()
+						.unwrap()
+						.take_if(|(number, _)| *number == call);
+					if let Some((_, before)) = before {
+						before.await;
+					}
+					let bytes = request.into_parts().1.into_bytes().await?;
+					let reply = runtime
+						.records
+						.sync(MediaType::Json.deserialize(&bytes)?)
+						.await?;
+					if runtime.is_losing.swap(false, Ordering::SeqCst) {
+						bevybail!("the connection dropped");
+					}
+					Response::with_json(&reply)
+				})
+			})
+		}
+
+		/// A device of the account's, holding nothing yet.
+		fn device(&self) -> Device {
+			Device(
+				Records::user(tables())
+					.with_collections(&collections())
+					.with_runtime(self.client()),
+			)
+		}
+
+		/// [`device`](Self::device) of a release whose seed holds one note.
+		fn seeded(&self) -> Device {
+			let seed = value!({ (KEY): (note("plant", false, 0)) });
+			let Device(records) = self.device();
+			Device(
+				records
+					.with_seed(&NOTE, Seed::new("bafyseed", seed).unwrap())
+					.unwrap(),
+			)
+		}
+
+		/// The record at `key` here.
+		async fn held(&self, key: &str) -> Option<Value> {
+			let key = Rkey::parse(key).unwrap();
+			self.records
+				.store()
+				.get(NOTE.as_str(), &key)
+				.await
+				.unwrap()
+				.map(|row| RuntimeRecords::value_of(&key, row).unwrap())
+		}
+	}
+
+	#[derive(Clone)]
+	struct Device(Records);
+
+	impl Device {
+		async fn change(&self, op: RecordOp) {
+			self.0.change(&id(KEY), vec![op]).await.unwrap();
+		}
+		async fn set(&self, value: Value) {
+			self.change(RecordOp::Set { value }).await;
+		}
+		async fn sync(&self) -> RuntimeSyncReport {
+			self.0.sync_runtime().await.unwrap()
+		}
+		async fn held(&self) -> Option<Value> {
+			self.0.stored(&id(KEY)).await.unwrap()
+		}
+	}
+
+	fn note(title: &str, done: bool, visits: i64) -> Value {
+		value!({ "title": title, "done": done, "visits": visits })
+	}
+
+	/// A float and bytes are the same on both sides, a whole float a float
+	/// still, so nothing moves again.
+	#[beet_core::test]
+	async fn carries_floats_and_bytes_exactly() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.device(), runtime.device());
+		let beet = RecordId::named(BEET, Rkey::parse(KEY).unwrap());
+		let value = |weight: f64| {
+			value!({
+				"weight": weight,
+				"scan": (Value::Bytes(vec![0, 159, 146, 150].into())),
+			})
+		};
+		let change = async |device: &Device, op: RecordOp| {
+			device.0.change(&beet, vec![op]).await.unwrap();
+		};
+		change(&laptop, RecordOp::Create { value: value(2.0) }).await;
+		laptop.sync().await.pushed.len().xpect_eq(1);
+		phone.sync().await.pulled.len().xpect_eq(1);
+		phone
+			.0
+			.stored(&beet)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value(2.0)));
+		let set = value!({ "weight": 0.1 });
+		change(&phone, RecordOp::Set { value: set }).await;
+		phone.sync().await.pushed.len().xpect_eq(1);
+		laptop.sync().await.pulled.len().xpect_eq(1);
+		laptop
+			.0
+			.stored(&beet)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value(0.1)));
+		for device in [&laptop, &phone] {
+			device.sync().await.is_quiet().xpect_true();
+		}
+	}
+
+	/// Two devices change one record apart: a field each changed is kept, the
+	/// later has a field both did, and a counter counts both.
+	#[beet_core::test]
+	async fn merges_two_devices() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.device(), runtime.device());
+		laptop
+			.change(RecordOp::Create {
+				value: value!({ "title": "plant" }),
+			})
+			.await;
+		laptop.sync().await.pushed.len().xpect_eq(1);
+		phone.sync().await.pulled.len().xpect_eq(1);
+		phone.held().await.xpect_eq(Some(note("plant", false, 0)));
+
+		phone.set(value!({ "done": true, "title": "water" })).await;
+		phone.change(RecordOp::increment("visits")).await;
+		time_ext::sleep_millis(5).await;
+		laptop.set(value!({ "title": "plant the beans" })).await;
+		laptop.change(RecordOp::increment("visits")).await;
+		laptop.change(RecordOp::increment("visits")).await;
+
+		phone.sync().await;
+		laptop.sync().await.merged.len().xpect_eq(1);
+		phone.sync().await;
+		let merged = Some(note("plant the beans", true, 3));
+		laptop.held().await.xpect_eq(merged.clone());
+		phone.held().await.xpect_eq(merged.clone());
+		runtime.held(KEY).await.xpect_eq(merged);
+		// and nothing is left to say
+		for device in [&laptop, &phone] {
+			device.sync().await.is_quiet().xpect_true();
+		}
+	}
+
+	/// The earlier write of a field both changed loses, though it is synced
+	/// last.
+	#[beet_core::test]
+	async fn the_later_write_wins_whichever_syncs_last() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.device(), runtime.device());
+		laptop
+			.change(RecordOp::Create {
+				value: value!({ "title": "plant" }),
+			})
+			.await;
+		laptop.sync().await;
+		phone.sync().await;
+		laptop.set(value!({ "title": "earlier" })).await;
+		time_ext::sleep_millis(5).await;
+		phone.set(value!({ "title": "later" })).await;
+		phone.sync().await;
+		laptop.sync().await;
+		laptop.held().await.xpect_eq(Some(note("later", false, 0)));
+	}
+
+	/// A removal is kept unless the other device changed the record.
+	#[beet_core::test]
+	async fn a_change_is_kept_over_a_removal() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.device(), runtime.device());
+		laptop
+			.change(RecordOp::Create {
+				value: value!({ "title": "plant" }),
+			})
+			.await;
+		laptop.sync().await;
+		phone.sync().await;
+		// each way round
+		for (removing, changing, title) in
+			[(&laptop, &phone, "water"), (&phone, &laptop, "weed")]
+		{
+			removing.change(RecordOp::Delete).await;
+			changing.set(value!({ "title": title })).await;
+			removing.sync().await;
+			changing.sync().await;
+			removing.sync().await;
+			for device in [removing, changing] {
+				device.held().await.xpect_eq(Some(note(title, false, 0)));
+			}
+		}
+		laptop.change(RecordOp::Delete).await;
+		laptop.sync().await;
+		phone.sync().await.pulled.len().xpect_eq(1);
+		phone.held().await.xpect_none();
+		runtime.held(KEY).await.xpect_none();
+	}
+
+	/// A counter moved keeps a record as any other change does, whole, and is
+	/// counted once by each device that did, though both learn of the removal
+	/// before either makes it again.
+	#[beet_core::test]
+	async fn a_count_is_kept_over_a_removal() {
+		for is_together in [false, true] {
+			let runtime = Runtime::new();
+			let [laptop, phone, tablet] =
+				core::array::from_fn(|_| runtime.device());
+			laptop
+				.change(RecordOp::Create {
+					value: value!({ "title": "plant" }),
+				})
+				.await;
+			laptop
+				.change(RecordOp::Increment {
+					field: "visits".into(),
+					by: 5,
+				})
+				.await;
+			for device in [&laptop, &phone, &tablet] {
+				device.sync().await;
+			}
+			laptop.change(RecordOp::Delete).await;
+			laptop.sync().await;
+			phone.change(RecordOp::increment("visits")).await;
+			tablet.change(RecordOp::increment("visits")).await;
+			if is_together {
+				// the phone is told, then the tablet is told and makes it
+				let next = runtime.calls.load(Ordering::SeqCst) + 1;
+				let tablet = tablet.clone();
+				*runtime.before.lock().unwrap() = Some((
+					next,
+					Box::pin(async move { drop(tablet.sync().await) }),
+				));
+			}
+			phone.sync().await;
+			runtime.before.lock().unwrap().is_none().xpect_true();
+			for device in [&tablet, &laptop, &phone] {
+				device.sync().await;
+			}
+			for device in [&laptop, &phone, &tablet] {
+				device.held().await.xpect_eq(Some(note("plant", false, 7)));
+				device.sync().await.is_quiet().xpect_true();
+			}
+		}
+	}
+
+	/// Two devices making the same change moved a counter twice.
+	#[beet_core::test]
+	async fn the_same_count_on_two_devices_is_two() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.device(), runtime.device());
+		laptop
+			.change(RecordOp::Create {
+				value: value!({ "title": "plant" }),
+			})
+			.await;
+		laptop.sync().await;
+		phone.sync().await;
+		for device in [&laptop, &phone] {
+			device.set(value!({ "done": true })).await;
+			device.change(RecordOp::increment("visits")).await;
+		}
+		for device in [&laptop, &phone, &laptop] {
+			device.sync().await;
+		}
+		for device in [&laptop, &phone] {
+			device.held().await.xpect_eq(Some(note("plant", true, 2)));
+		}
+		// one made while the answer bringing the same is on its way
+		laptop.change(RecordOp::increment("visits")).await;
+		laptop.sync().await;
+		let user = phone.clone();
+		let next = runtime.calls.load(Ordering::SeqCst);
+		*runtime.before.lock().unwrap() = Some((
+			next,
+			Box::pin(async move {
+				user.change(RecordOp::increment("visits")).await
+			}),
+		));
+		phone.sync().await;
+		runtime.before.lock().unwrap().is_none().xpect_true();
+		laptop.sync().await;
+		for device in [&laptop, &phone] {
+			device.held().await.xpect_eq(Some(note("plant", true, 4)));
+		}
+	}
+
+	/// A page still showing what was stored before a sync changes only what
+	/// its user did, and makes again one removed under it.
+	#[beet_core::test]
+	async fn a_stale_page_changes_only_what_its_user_did() {
+		let device = Runtime::new().device();
+		let shown = note("old", false, 0);
+		device
+			.change(RecordOp::Create {
+				value: value!({ "title": "new", "done": true }),
+			})
+			.await;
+		device
+			.change(RecordOp::Increment {
+				field: "visits".into(),
+				by: 3,
+			})
+			.await;
+		let next = note("old", false, 1);
+		let change = async || {
+			device
+				.0
+				.change_from(&id(KEY), Some(&shown), Some(next.clone()))
+				.await
+				.unwrap()
+		};
+		change().await;
+		device.held().await.xpect_eq(Some(note("new", true, 4)));
+		device.change(RecordOp::Delete).await;
+		change().await;
+		device.held().await.xpect_eq(Some(next.clone()));
+	}
+
+	/// What a device never touched of the record its seed gave it is no
+	/// change, however late it touched the rest.
+	#[beet_core::test]
+	async fn a_seed_is_no_change() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.seeded(), runtime.seeded());
+		phone.set(value!({ "title": "beans" })).await;
+		time_ext::sleep_millis(5).await;
+		laptop.set(value!({ "done": true })).await;
+		for device in [&laptop, &phone, &laptop] {
+			device.sync().await;
+		}
+		for device in [&laptop, &phone] {
+			device.held().await.xpect_eq(Some(note("beans", true, 0)));
+		}
+	}
+
+	/// A record a seed gave each device alike is removed by the one that
+	/// removed it, whichever syncs first, and a change of it is kept.
+	#[beet_core::test]
+	async fn a_removed_seed_record_stays_removed() {
+		let other = "3lf2a7kq3xc2b";
+		for is_changed in [false, true] {
+			for is_removed_first in [true, false] {
+				let runtime = Runtime::new();
+				let (laptop, phone) = (runtime.seeded(), runtime.seeded());
+				laptop.change(RecordOp::Delete).await;
+				let changed = match is_changed {
+					true => KEY,
+					false => other,
+				};
+				phone
+					.0
+					.put(&id(changed), note("water", false, 0))
+					.await
+					.unwrap();
+				let order = match is_removed_first {
+					true => [&laptop, &phone, &laptop],
+					false => [&phone, &laptop, &phone],
+				};
+				for device in order {
+					device.sync().await;
+				}
+				for device in [&laptop, &phone] {
+					for (key, is_there) in
+						[(KEY, is_changed), (other, !is_changed)]
+					{
+						device
+							.0
+							.stored(&id(key))
+							.await
+							.unwrap()
+							.is_some()
+							.xpect_eq(is_there);
+					}
+					device.sync().await.is_quiet().xpect_true();
+				}
+			}
+		}
+	}
+
+	/// A seed record its user removed and put back is theirs, and removed by
+	/// no sync.
+	#[beet_core::test]
+	async fn a_seed_record_put_back_stays() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.seeded(), runtime.seeded());
+		laptop.change(RecordOp::Delete).await;
+		laptop.sync().await;
+		laptop
+			.0
+			.put(&id(KEY), note("plant", false, 0))
+			.await
+			.unwrap();
+		for device in [&laptop, &phone, &laptop, &phone] {
+			device.sync().await;
+			device.held().await.xpect_some();
+		}
+	}
+
+	/// A seed's mark is sent once the runtime has its every record, so none
+	/// it refused is removed for having never got there.
+	#[beet_core::test]
+	async fn a_seed_refused_in_part_is_not_marked() {
+		let runtime = Runtime::new();
+		let device = runtime.seeded();
+		let other = id("3lf2a7kq3xc2b");
+		let long = "beans ".repeat(RuntimeRecords::MAX_RECORD / 6);
+		device.0.put(&other, note(&long, false, 0)).await.unwrap();
+		device.sync().await;
+		runtime.held(KEY).await.xpect_some();
+		let is_marked = async || {
+			runtime
+				.records
+				.store()
+				.get(SeededMark::COLLECTION.as_str(), NOTE.as_str())
+				.await
+				.unwrap()
+				.is_some()
+		};
+		is_marked().await.xpect_false();
+		device.0.put(&other, note("beans", false, 0)).await.unwrap();
+		device.sync().await;
+		is_marked().await.xpect_true();
+		device.sync().await.is_quiet().xpect_true();
+	}
+
+	/// A record the space of one device alone held as the collection moved to
+	/// the runtime is no seed's, so another device's seed removes it nowhere.
+	#[beet_core::test]
+	async fn a_record_from_a_space_outlives_a_seed() {
+		for is_touched in [false, true] {
+			let runtime = Runtime::new();
+			let mut decl = notes();
+			decl.kept = RecordsKept::Space;
+			let Device(moved) = runtime.seeded();
+			let store = moved.stores()[0].1.clone();
+			let space = Records::user(store.clone())
+				.with_collections(&Collections(vec![decl]))
+				.with_sync(tables());
+			space.put(&id(KEY), note("water", false, 0)).await.unwrap();
+			space.sync().await.unwrap();
+			let laptop = runtime.seeded();
+			laptop.change(RecordOp::Delete).await;
+			laptop.sync().await;
+			let phone = Device(
+				Records::user(store)
+					.with_collections(&collections())
+					.with_runtime(runtime.client()),
+			);
+			if is_touched {
+				phone.set(value!({ "done": true })).await;
+				phone.set(value!({ "done": false })).await;
+			}
+			phone.sync().await;
+			phone.held().await.xpect_eq(Some(note("water", false, 0)));
+			laptop.sync().await;
+			laptop.held().await.xpect_eq(Some(note("water", false, 0)));
+		}
+	}
+
+	/// A change of a collection the package keeps with its runtime no longer
+	/// holds back no other.
+	#[beet_core::test]
+	async fn a_collection_kept_elsewhere_holds_back_no_other() {
+		let runtime = Runtime::new();
+		let device = runtime.device();
+		let beet = RecordId::named(BEET, Rkey::parse(KEY).unwrap());
+		device
+			.0
+			.put(
+				&beet,
+				value!({ "weight": 1.5, "scan": (Value::Bytes(vec![0].into())) }),
+			)
+			.await
+			.unwrap();
+		device
+			.change(RecordOp::Create {
+				value: value!({ "title": "plant" }),
+			})
+			.await;
+		// its next release
+		let device = Device(
+			Records::user(device.0.stores()[0].1.clone())
+				.with_collections(&Collections(vec![notes()]))
+				.with_runtime(runtime.client()),
+		);
+		device.sync().await.pushed.len().xpect_eq(1);
+		runtime
+			.held(KEY)
+			.await
+			.xpect_eq(Some(note("plant", false, 0)));
+		device.sync().await.is_quiet().xpect_true();
+	}
+
+	/// A call whose answer is lost is made once, however much later it is
+	/// made again and whatever changed meanwhile.
+	#[beet_core::test]
+	async fn a_call_made_again_changes_nothing() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.device(), runtime.device());
+		laptop
+			.change(RecordOp::Create {
+				value: value!({ "title": "plant" }),
+			})
+			.await;
+		laptop.change(RecordOp::increment("visits")).await;
+		runtime.is_losing.store(true, Ordering::SeqCst);
+		laptop.0.sync_runtime().await.unwrap_err();
+		// a month of the other device's changes later
+		phone.sync().await;
+		for _ in 0..3 {
+			phone.change(RecordOp::increment("visits")).await;
+			phone.sync().await;
+		}
+		// this one's go on too, offline
+		laptop.change(RecordOp::increment("visits")).await;
+		laptop.sync().await;
+		laptop.held().await.xpect_eq(Some(note("plant", false, 5)));
+		runtime
+			.held(KEY)
+			.await
+			.xpect_eq(Some(note("plant", false, 5)));
+	}
+
+	/// A record the runtime refuses stays as it is here, is said once and
+	/// holds back no other, and goes once it is mended.
+	#[beet_core::test]
+	async fn a_refused_record_holds_back_no_other() {
+		let runtime = Runtime::new();
+		let device = runtime.device();
+		// written around the fields' own check, ie by a release declaring them
+		// otherwise
+		let unchecked = Records::user(device.0.stores()[0].1.clone())
+			.with_collections(&Collections(vec![CollectionDecl {
+				fields: None,
+				..notes()
+			}]));
+		unchecked
+			.put(&id(KEY), value!({ "title": 3 }))
+			.await
+			.unwrap();
+		let other = "3lf2a7kq3xc2b";
+		device
+			.0
+			.put(&id(other), note("water", false, 0))
+			.await
+			.unwrap();
+		let report = device.sync().await;
+		report.pushed.len().xpect_eq(1);
+		report.refused.len().xpect_eq(1);
+		report.refused[0].2.as_str().xpect_contains("title");
+		runtime.held(other).await.xpect_some();
+		device.sync().await.is_quiet().xpect_true();
+		device.0.put(&id(KEY), note("3", false, 0)).await.unwrap();
+		device.sync().await.pushed.len().xpect_eq(1);
+		runtime.held(KEY).await.xpect_some();
+	}
+
+	/// What a device held before the runtime kept it is sent, and a device
+	/// that lets go of its copy takes the runtime's.
+	#[beet_core::test]
+	async fn takes_what_a_device_held_before() {
+		let runtime = Runtime::new();
+		let store = tables();
+		Records::user(store.clone())
+			.with_collections(&Collections(vec![CollectionDecl {
+				kept: RecordsKept::Space,
+				..notes()
+			}]))
+			.put(&id(KEY), note("plant", false, 0))
+			.await
+			.unwrap();
+		let device = Device(
+			Records::user(store)
+				.with_collections(&collections())
+				.with_runtime(runtime.client()),
+		);
+		device.sync().await.pushed.len().xpect_eq(1);
+		runtime.held(KEY).await.xpect_some();
+		device.0.reset().await.unwrap();
+		device.held().await.xpect_none();
+		device.sync().await.pulled.len().xpect_eq(1);
+		device.held().await.xpect_some();
+	}
+
+	/// Two tabs of one copy syncing at once send each change once.
+	#[beet_core::test]
+	async fn two_tabs_send_each_change_once() {
+		let runtime = Runtime::new();
+		let device = runtime.device();
+		device
+			.change(RecordOp::Create {
+				value: value!({ "title": "plant" }),
+			})
+			.await;
+		device.sync().await;
+		for _ in 0..4 {
+			device.change(RecordOp::increment("visits")).await;
+			let tabs = [&device, &device, &device]
+				.map(|device| device.0.sync_runtime());
+			async_ext::try_join_all(tabs).await.unwrap();
+		}
+		let held = Some(note("plant", false, 4));
+		device.held().await.xpect_eq(held.clone());
+		runtime.held(KEY).await.xpect_eq(held);
+	}
+
+	/// More records than one call or one page holds all go and all come.
+	#[beet_core::test]
+	async fn moves_more_than_a_page() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.device(), runtime.device());
+		let count = RuntimeRecords::PAGE + 5;
+		for idx in 0..count {
+			let key: Rkey =
+				Tid::from_parts(1_700_000_000_000_000 + idx as u64, 0).into();
+			laptop
+				.0
+				.put(&RecordId::named(NOTE, key), note("plant", false, 0))
+				.await
+				.unwrap();
+		}
+		laptop.sync().await.pushed.len().xpect_eq(count);
+		phone.sync().await.pulled.len().xpect_eq(count);
+		phone.0.list(&NOTE).await.unwrap().len().xpect_eq(count);
+	}
+}

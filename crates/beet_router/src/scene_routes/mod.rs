@@ -133,15 +133,33 @@ pub use pds_pages::*;
 	not(target_arch = "wasm32")
 ))]
 mod serve_pds;
+// its accounts' records kept by a package's runtime
+#[cfg(all(
+	test,
+	feature = "testing",
+	feature = "pds_host",
+	feature = "sqlite",
+	feature = "compile",
+	not(target_arch = "wasm32")
+))]
+mod runtime_records_test;
 // and among servers beet did not write
 #[cfg(all(
 	test,
 	feature = "testing",
 	feature = "pds_host",
 	feature = "sqlite",
+	feature = "compile",
 	not(target_arch = "wasm32")
 ))]
 mod pds_peers;
 // and served from a Worker
-#[cfg(all(test, feature = "pds_host", not(target_arch = "wasm32")))]
+#[cfg(all(
+	test,
+	feature = "testing",
+	feature = "pds_host",
+	feature = "sqlite",
+	feature = "compile",
+	not(target_arch = "wasm32")
+))]
 mod pds_worker;

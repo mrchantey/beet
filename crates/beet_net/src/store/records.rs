@@ -1,6 +1,7 @@
 //! [`Records`]: the one way a record is read and written, through the
 //! layers it may live in.
 use crate::prelude::*;
+use crate::store::begun_record::BegunRecord;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
 
@@ -97,6 +98,12 @@ pub struct Records {
 	/// The package's server, where a visitor sends the verbs its changes to
 	/// the package's records make, `None` where this process writes them.
 	package_client: Option<RecordsClient>,
+	/// The package's runtime as the account signed in reaches it, which keeps
+	/// the user's records of each collection `kept="runtime"`, or why it is
+	/// not reached.
+	runtime: Result<RecordsClient, SmolStr>,
+	/// What brings those together with this device's, told of each write.
+	nudge: Option<RuntimeNudge>,
 	/// Who changes the package's records, the package's own process unless
 	/// its server serves a caller ([`with_caller`](Self::with_caller)).
 	caller: Caller,
@@ -293,6 +300,12 @@ impl Records {
 	const NO_SYNC: &'static str = "the user's space syncs with nothing: nothing \
 	                               designates a `SyncTableStore`";
 
+	/// Why the user's records a runtime keeps go no further than this device,
+	/// where nobody is signed in or the runtime names no records service.
+	const NO_RUNTIME: &'static str = "the user's records are kept on this \
+	                                  device alone: no account is signed in \
+	                                  that the package's runtime knows";
+
 	/// The records `subject` reads and writes, `None` where nothing
 	/// designates a table store for any of its layers.
 	pub async fn of(subject: &AsyncEntity) -> Result<Option<Self>> {
@@ -318,9 +331,18 @@ impl Records {
 			sync: Err(Self::NO_SYNC.into()),
 			collections: default(),
 			package_client: None,
+			runtime: Err(Self::NO_RUNTIME.into()),
+			nudge: None,
 			caller: Caller::Package,
 			standing: default(),
 		}
+	}
+
+	/// These records with the user's of each collection `kept="runtime"`
+	/// kept with the runtime `client` reaches as their account.
+	pub fn with_runtime(mut self, client: RecordsClient) -> Self {
+		self.runtime = Ok(client);
+		self
 	}
 
 	/// These records with the user's space syncing with `store`.
@@ -871,12 +893,142 @@ impl Records {
 	/// fields do not declare is written as it is, so one a newer release
 	/// declares survives a write by an older one.
 	pub async fn put(&self, id: &RecordId, value: Value) -> Result {
+		self.put_over(id, value, None).await
+	}
+
+	/// [`put`](Self::put) over the row `precondition` holds of, where it is
+	/// given ([`user_version`](Self::user_version)).
+	async fn put_over(
+		&self,
+		id: &RecordId,
+		value: Value,
+		precondition: Option<Precondition>,
+	) -> Result {
 		if let Some(fields) = self.fields(id) {
 			let mut declared = value.clone();
 			Self::hide_undeclared(fields, &mut declared);
 			self.validate(id, fields, &mut declared).await?;
 		}
-		self.apply(vec![LayerWrite::Put(id.clone(), value)]).await
+		self.apply_over(vec![LayerWrite::Put(id.clone(), value)], precondition)
+			.await
+	}
+
+	/// Write `next` as the record `id` for whoever last read it as `read`,
+	/// `None` where it was absent: a sync or another tab may have changed it
+	/// since, so what is written of a record of the user's is what they
+	/// changed, laid over what is there now, a declared collection's by its
+	/// fields ([`RecordOp::merge`]) and any other field by field
+	/// ([`Map::merge_three_way`]). A draft's or a package's is written whole.
+	///
+	/// ## Errors
+	/// Errors as [`put`](Self::put) and [`remove`](Self::remove) do.
+	pub async fn change_from(
+		&self,
+		id: &RecordId,
+		read: Option<&Value>,
+		next: Option<Value>,
+	) -> Result {
+		ConflictRetry::default()
+			.run(|| async {
+				let version = self.user_version(id).await?;
+				let held = match &version {
+					Some(Precondition::Matches(_)) => self.stored(id).await?,
+					// one setting nothing is kept as none, so what another tab
+					// unset stays so
+					Some(_) if id.is_inline() && read.is_some() => {
+						Value::Map(default()).xsome()
+					}
+					_ => None,
+				};
+				let value = match held {
+					Some(held) if Some(&held) != read => {
+						self.merged(id, read, next.as_ref(), held)?
+					}
+					_ => next.clone(),
+				};
+				match value {
+					Some(value) => self.put_over(id, value, version).await,
+					None => self.remove(id).await,
+				}
+			})
+			.await
+	}
+
+	/// `shown`, an edit of the record `id` made over its `default` while it was
+	/// being read, made over `read` instead: each counter moved from what is
+	/// there and each other field set over it. `None` where nothing declares
+	/// its collection here, or they do not merge.
+	pub fn rebased(
+		&self,
+		id: &RecordId,
+		default: &Value,
+		shown: &Value,
+		read: &Value,
+	) -> Option<Value> {
+		self.decl(id).and_then(|decl| {
+			RecordOp::merge(decl, Some(default), shown, read, true).ok()
+		})
+	}
+
+	/// `held`, what is stored of `id`, with what was changed between `read`
+	/// and `next` laid over it, `None` where nothing is left: an inline record
+	/// holds what is set over its default, so one setting nothing is none.
+	fn merged(
+		&self,
+		id: &RecordId,
+		read: Option<&Value>,
+		next: Option<&Value>,
+		held: Value,
+	) -> Result<Option<Value>> {
+		if let (Some(decl), Some(next)) = (self.decl(id), next) {
+			return RecordOp::merge(decl, read, next, &held, true).map(Some);
+		}
+		let unset = Map::default();
+		let (next, Value::Map(held)) = (
+			match next {
+				None if id.is_inline() => &unset,
+				Some(Value::Map(next)) => next,
+				next => return next.cloned().xok(),
+			},
+			&held,
+		) else {
+			return next.cloned().xok();
+		};
+		let read = read.and_then(|read| read.as_map().ok());
+		let merged = Map::merge_three_way(read, next, held, true);
+		(!merged.is_empty() || !id.is_inline())
+			.then_some(Value::Map(merged))
+			.xok()
+	}
+
+	/// What a write of `id` made from what is read now rests on, where it
+	/// lands in the user's own space on this device, their home or their
+	/// public repo, which a sync or another tab writes too. `None` anywhere
+	/// else.
+	async fn user_version(
+		&self,
+		id: &RecordId,
+	) -> Result<Option<Precondition>> {
+		let store = match self.requested(id) {
+			Some(_) if self.is_signed_out(&Self::table_key(id).0) => {
+				return Ok(None);
+			}
+			Some((_, requested)) => self.source_store(requested.from)?,
+			None if self.layer(id)? != Layer::User => return Ok(None),
+			None => match self.user_store() {
+				Some(store) => store,
+				None => return Ok(None),
+			},
+		};
+		let (table, key) = Self::table_key(id);
+		store
+			.get(table.as_str(), key)
+			.await?
+			.as_ref()
+			.map(StoredRow::cid)
+			.xmap(Precondition::over)
+			.xsome()
+			.xok()
 	}
 
 	/// Remove the record `id` from the layer its writes land in, its reads
@@ -1466,23 +1618,35 @@ impl Records {
 	/// ## Errors
 	/// Errors when no home is read, and as the write does.
 	pub async fn put_home(&self, collection: &Nsid, value: Value) -> Result {
-		let id = RecordId::named(collection.clone(), Rkey::SELF);
-		self.home_store()?
-			.apply(vec![Self::table_write(LayerWrite::Put(id, value))?])
-			.await?;
-		RecordsChannel::announce().await;
-		OK
+		self.change_home(collection, |_| Some(value.clone())).await
 	}
 
-	/// Remove my home's record of `collection`, every component of its
-	/// type showing what its package lays again.
+	/// [`put_home`](Self::put_home) of what `change` makes of the record held,
+	/// `None` removing it, so every component of its type shows what its
+	/// package lays again. Asked again of what is there where a sync or
+	/// another tab wrote it meanwhile.
 	///
 	/// ## Errors
 	/// Errors when no home is read, and as the write does.
-	pub async fn remove_home(&self, collection: &Nsid) -> Result {
+	pub async fn change_home(
+		&self,
+		collection: &Nsid,
+		change: impl Fn(Option<Value>) -> Option<Value>,
+	) -> Result {
 		let id = RecordId::named(collection.clone(), Rkey::SELF);
-		self.home_store()?
-			.apply(vec![Self::table_write(LayerWrite::Remove(id))?])
+		let home = self.home_store()?;
+		ConflictRetry::default()
+			.run(|| async {
+				let row = home.get(collection.as_str(), Rkey::SELF).await?;
+				let over = Precondition::over(row.as_ref().map(StoredRow::cid));
+				let held = self.home(collection).await?;
+				let write = match change(held.clone()) {
+					changed if changed == held => return OK,
+					Some(value) => LayerWrite::Put(id.clone(), value),
+					None => LayerWrite::Remove(id.clone()),
+				};
+				home.apply(vec![Self::table_write(write)?.over(over)]).await
+			})
 			.await?;
 		RecordsChannel::announce().await;
 		OK
@@ -1661,16 +1825,27 @@ impl Records {
 	/// the user's space writes the [`UpstreamRecord`] it follows beside it. Every
 	/// write here is announced ([`RecordsChannel::announce`]).
 	pub async fn apply(&self, writes: Vec<LayerWrite>) -> Result {
+		self.apply_over(writes, None).await
+	}
+
+	/// [`apply`](Self::apply), the first write over the row `precondition`
+	/// holds of, where it is given.
+	async fn apply_over(
+		&self,
+		writes: Vec<LayerWrite>,
+		mut precondition: Option<Precondition>,
+	) -> Result {
 		let Some(first) = writes.first() else {
 			return OK;
 		};
 		if let Some(from) = self.write_source(first) {
-			return self.apply_requested(from, writes).await;
+			return self.apply_requested(from, writes, precondition).await;
 		}
 		let layer = self.write_layer(first)?;
 		if layer == Layer::Package {
 			return self.apply_package(writes).await;
 		}
+		let is_over = precondition.is_some();
 		let mut table_writes = Vec::with_capacity(writes.len());
 		for write in writes {
 			if self.write_layer(&write)? != layer {
@@ -1679,9 +1854,40 @@ impl Records {
 					 the {layer:?} layer as the first write is"
 				);
 			}
-			table_writes.push(Self::table_write(write)?);
+			let write = Self::table_write(write)?;
+			table_writes.push(match precondition.take() {
+				Some(precondition) => write.over(precondition),
+				None => write,
+			});
 		}
+		let is_edited = match is_over {
+			// whoever read what it rests on reads again
+			true => self.apply_layer(layer, table_writes).await?,
+			// a seed copied over what landed meanwhile would undo it
+			false => {
+				ConflictRetry::default()
+					.run(|| self.apply_layer(layer, table_writes.clone()))
+					.await?
+			}
+		};
+		if is_edited {
+			self.nudge_runtime();
+		}
+		RecordsChannel::announce().await;
+		OK
+	}
+
+	/// Apply `table_writes` to `layer`, never the package's, with what lands
+	/// beside them: the seed of each collection first written, the edit each
+	/// write is to the runtime and what each record was begun from. Answers
+	/// whether the runtime keeps any of them.
+	async fn apply_layer(
+		&self,
+		layer: Layer,
+		mut table_writes: Vec<TableWrite>,
+	) -> Result<bool> {
 		let store = self.layer_store(layer)?;
+		let mut begun = Vec::new();
 		if layer != Layer::Session {
 			let written = table_writes
 				.iter()
@@ -1692,14 +1898,61 @@ impl Records {
 					)
 				})
 				.collect::<Vec<_>>();
-			table_writes.extend(self.seed_writes(store, &written).await?);
+			let (seeded, begins) = self.seed_writes(store, &written).await?;
+			begun = begins;
+			if layer == Layer::User && !store.is_records_only() {
+				begun.extend(Self::remade(store, &table_writes).await?);
+			}
+			table_writes.extend(seeded);
 		}
+		let mut is_edited = false;
 		if layer == Layer::User {
-			table_writes.extend(self.space_writes(store).await?);
+			let edits = RuntimeSync::edits(
+				store,
+				&self.runtime_collections(),
+				&table_writes,
+			)?;
+			// the user's space is created by a record it keeps
+			if edits.len() < table_writes.len() {
+				table_writes.extend(self.space_writes(store).await?);
+			}
+			is_edited = !edits.is_empty();
+			table_writes.extend(edits);
+			// each device is given the seed alike, so what one changed of it
+			// is told from what it was given
+			for record in begun.into_iter().filter(|_| !store.is_records_only())
+			{
+				table_writes
+					.push(store.table().put_write(record, Precondition::Any)?);
+			}
 		}
 		store.apply(table_writes).await?;
-		RecordsChannel::announce().await;
-		OK
+		is_edited.xok()
+	}
+
+	/// What each record `writes` put back in `store` was begun from, marked
+	/// put back: one the user was given, removed and now makes again.
+	async fn remade(
+		store: &TableStore,
+		writes: &[TableWrite],
+	) -> Result<Vec<BegunRecord>> {
+		let begun = store.table::<BegunRecord>();
+		let mut remade = Vec::new();
+		for write in writes {
+			let (table, key) = (write.table().name.as_str(), write.key());
+			if matches!(write, TableWrite::Put { .. })
+				&& let Some(begun) =
+					begun.get(BegunRecord::key_of(table, key)).await?
+				&& !begun.is_user_made
+				&& store.get(table, key.clone()).await?.is_none()
+			{
+				remade.push(BegunRecord {
+					is_user_made: true,
+					..begun
+				});
+			}
+		}
+		remade.xok()
 	}
 
 	/// Make `ops` on the record `id` as one change: a package's record's
@@ -1724,6 +1977,15 @@ impl Records {
 				.await
 				.map(drop);
 		}
+		ConflictRetry::default()
+			.run(|| self.change_user(id, &ops))
+			.await
+	}
+
+	/// [`change`](Self::change) of the user's own record, over the version it
+	/// read.
+	async fn change_user(&self, id: &RecordId, ops: &[RecordOp]) -> Result {
+		let version = self.user_version(id).await?;
 		let grants = self
 			.decl(id)
 			.map(|decl| decl.grants.clone())
@@ -1738,7 +2000,7 @@ impl Records {
 			value.merge(stored);
 			value
 		});
-		for op in &ops {
+		for op in ops {
 			next = match (op, next) {
 				(RecordOp::Create { .. }, Some(_)) => {
 					bevybail!("`{id}` exists, so it is created by no one")
@@ -1757,7 +2019,7 @@ impl Records {
 			};
 		}
 		match next {
-			Some(value) => self.put(id, value).await,
+			Some(value) => self.put_over(id, value, version).await,
 			None => self.remove(id).await,
 		}
 	}
@@ -1815,15 +2077,18 @@ impl Records {
 			);
 		}
 		let store = self.layer_store(Layer::Package)?;
-		let mut table_writes = vec![Self::table_write(match next {
+		let write = Self::table_write(match next {
 			Some(value) => LayerWrite::Put(id.clone(), value),
 			None => LayerWrite::Remove(id.clone()),
-		})?];
-		table_writes.extend(
-			self.seed_writes(store, &Self::written(collection, key))
-				.await?,
-		);
-		store.apply(table_writes).await?;
+		})?;
+		let written = Self::written(collection, key);
+		ConflictRetry::default()
+			.run(|| async {
+				let mut writes = vec![write.clone()];
+				writes.extend(self.seed_writes(store, &written).await?.0);
+				store.apply(writes).await
+			})
+			.await?;
 		RecordsChannel::announce().await;
 		OK
 	}
@@ -1983,9 +2248,12 @@ impl Records {
 			None => {
 				let writer = self.package_writer(collection).await?;
 				let store = self.layer_store(Layer::Package)?;
-				let also = self
-					.seed_writes(store, &Self::written(collection, key))
-					.await?;
+				let written = Self::written(collection, key);
+				let seeded = || async {
+					self.seed_writes(store, &written)
+						.await
+						.map(|(also, _)| also)
+				};
 				let ops = match change {
 					PackageChange::Ops(ops) => ops,
 					PackageChange::To(next) => {
@@ -2000,7 +2268,7 @@ impl Records {
 				if ops.is_empty() {
 					return writer.held_record(key).await;
 				}
-				writer.apply_with(key, ops, token, also).await?
+				writer.apply_with(key, ops, token, seeded).await?
 			}
 		};
 		RecordsChannel::announce().await;
@@ -2011,6 +2279,48 @@ impl Records {
 	/// the session, replacing one at its target.
 	pub async fn put_patch(&self, patch: PatchRecord) -> Result {
 		self.apply(vec![LayerWrite::Patch(patch)]).await
+	}
+
+	/// Lay what `change` makes of the patch at `target`, in the layer the
+	/// user's writes land in, over the scene, `None` discarding it. Asked again
+	/// of what is there where a sync or another tab wrote it meanwhile.
+	///
+	/// ## Errors
+	/// Errors as [`put_patch`](Self::put_patch) does.
+	pub async fn change_patch(
+		&self,
+		target: &SceneAddress,
+		change: impl Fn(Option<PatchRecord>) -> Option<PatchRecord>,
+	) -> Result {
+		let unpatch = LayerWrite::Unpatch(target.clone());
+		let shared = match self.write_layer(&unpatch)? {
+			Layer::User => self.user_store(),
+			_ => None,
+		};
+		ConflictRetry::default()
+			.run(|| async {
+				let over = match shared {
+					Some(store) => store
+						.get(
+							PatchRecord::COLLECTION.as_str(),
+							PatchRecord::rkey_of(target, &None),
+						)
+						.await?
+						.as_ref()
+						.map(StoredRow::cid)
+						.xmap(Precondition::over)
+						.xsome(),
+					None => None,
+				};
+				let held = self.patch_at(target).await?;
+				let write = match change(held.clone()) {
+					changed if changed == held => return OK,
+					Some(patch) => LayerWrite::Patch(patch),
+					None => unpatch.clone(),
+				};
+				self.apply_over(vec![write], over).await
+			})
+			.await
 	}
 
 	/// Discard the patch at `target` from the layer the user's writes land in, the
@@ -2053,7 +2363,14 @@ impl Records {
 	pub async fn reset(&self) -> Result {
 		let store = self.space_store()?;
 		let mut tables = self.space_tables();
-		tables.push(LayerSync::BASE.into());
+		tables.extend(LayerSync::tables());
+		tables.extend(
+			self.runtime_collections()
+				.0
+				.iter()
+				.map(|decl| decl.name.as_str().into()),
+		);
+		tables.extend(RuntimeSync::tables());
 		let mut writes = Vec::new();
 		for table in tables {
 			let mut scan = Scan::default();
@@ -2087,22 +2404,101 @@ impl Records {
 	/// it syncs with, and as the sync does.
 	pub async fn sync(&self) -> Result<LayerSyncReport> {
 		let upstream = self.sync.as_ref().map_err(|err| bevyhow!("{err}"))?;
+
+		let sync = self.runtime_collections().0.iter().try_fold(
+			LayerSync::new(self.space_store()?.clone(), upstream.clone()),
+			|sync, decl| {
+				sync.without_record(
+					SeededMark::COLLECTION.as_str(),
+					Self::mark_key(&decl.name)?,
+				)
+				.xok::<BevyError>()
+			},
+		)?;
 		self.collections
-			.iter()
-			.filter_map(|(collection, declared)| {
-				declared.decl.as_ref().map(|decl| (collection, decl))
-			})
-			.fold(
-				LayerSync::new(self.space_store()?.clone(), upstream.clone()),
-				|sync, (collection, decl)| {
-					sync.with_counters(
-						collection.as_str(),
-						decl.grants.counters().cloned(),
-					)
-				},
-			)
+			.values()
+			.filter_map(|declared| declared.decl.clone())
+			.fold(sync, LayerSync::with_collection)
 			.sync(&self.space_tables())
 			.await
+	}
+
+	/// Bring the user's records here of each collection `kept="runtime"`
+	/// together with those the package's runtime keeps for their account
+	/// ([`RuntimeSync`]). Nothing where the package declares none.
+	///
+	/// ## Errors
+	/// Errors where no account is signed in or the runtime cannot be reached,
+	/// every change made here kept for the next, and as the sync does.
+	pub async fn sync_runtime(&self) -> Result<RuntimeSyncReport> {
+		let collections = self.runtime_collections();
+		if collections.0.is_empty() {
+			return default::<RuntimeSyncReport>().xok();
+		}
+		let client = self.runtime.as_ref().map_err(|err| bevyhow!("{err}"))?;
+		RuntimeSync::new(
+			self.space_store()?.clone(),
+			client.clone(),
+			&collections,
+		)
+		.sync()
+		.await
+	}
+
+	/// Call the package's action `method` as the account signed in, which runs
+	/// where the package's runtime keeps that account's records and over them
+	/// (`PartitionAction::Account`): what changed on this device is there
+	/// before it runs, and what it changed is here once it answers.
+	///
+	/// ## Errors
+	/// Errors as [`sync_runtime`](Self::sync_runtime) does, and where the
+	/// action refuses the call.
+	pub async fn call_runtime(
+		&self,
+		method: &Nsid,
+		body: &Value,
+	) -> Result<Response> {
+		let client = self.runtime.as_ref().map_err(|err| bevyhow!("{err}"))?;
+		self.sync_runtime().await?;
+		let answer = client.call(method, body).await?;
+		self.sync_runtime().await?;
+		self.nudge_runtime();
+		answer.xok()
+	}
+
+	/// Say to whatever brings this device's records together with the
+	/// runtime's that they changed.
+	fn nudge_runtime(&self) {
+		if let Some(nudge) = &self.nudge {
+			nudge.nudge();
+		}
+	}
+
+	/// Whether the package's runtime keeps any records for its users.
+	pub fn has_runtime_records(&self) -> bool {
+		!self.runtime_collections().0.is_empty()
+	}
+
+	/// Whether the user's records are kept with a runtime this device reaches
+	/// as their account, so are worth bringing together with it.
+	pub fn is_runtime_synced(&self) -> bool {
+		self.runtime.is_ok()
+			&& self.user_store().is_some()
+			&& self.has_runtime_records()
+	}
+
+	/// Whether the user's space syncs with anything.
+	pub fn is_space_synced(&self) -> bool { self.sync.is_ok() }
+
+	/// Each collection of the user's the package's runtime keeps.
+	fn runtime_collections(&self) -> Collections {
+		self.collections
+			.values()
+			.filter_map(|declared| declared.decl.as_ref())
+			.filter(|decl| decl.is_runtime_kept())
+			.cloned()
+			.collect::<Vec<_>>()
+			.xmap(Collections)
 	}
 
 	/// The user's space's tables, refused where nothing keeps them.
@@ -2129,6 +2525,10 @@ impl Records {
 				.filter(|(_, declared)| {
 					declared.owner == Owner::User
 						&& declared.requested.is_none()
+						&& !declared
+							.decl
+							.as_ref()
+							.is_some_and(CollectionDecl::is_runtime_kept)
 				})
 				.map(|(collection, _)| collection.clone()),
 		)
@@ -2150,11 +2550,13 @@ impl Records {
 	/// Apply `writes` to the user's home or public repo, `from`, each by
 	/// the action it is, a create for a record not yet held, an update for
 	/// one held and a delete for a removal, refused whole by the first the
-	/// package may not make ([`PermissionRefusal`]).
+	/// package may not make ([`PermissionRefusal`]), the first over the row
+	/// `precondition` holds of, where it is given.
 	async fn apply_requested(
 		&self,
 		from: CollectionSource,
 		writes: Vec<LayerWrite>,
+		mut precondition: Option<Precondition>,
 	) -> Result {
 		let store = self.source_store(from)?;
 		let mut table_writes = Vec::with_capacity(writes.len());
@@ -2186,7 +2588,11 @@ impl Records {
 			{
 				return Err(refusal.into());
 			}
-			table_writes.push(Self::table_write(write)?);
+			let write = Self::table_write(write)?;
+			table_writes.push(match precondition.take() {
+				Some(precondition) => write.over(precondition),
+				None => write,
+			});
 		}
 		store.apply(table_writes).await
 	}
@@ -2258,13 +2664,16 @@ impl Records {
 	/// records copying every seed record it does not itself write, so a
 	/// layer holding records and no mark, written before the seed was
 	/// declared, is marked by its next write and never shows the seed once
-	/// emptied.
+	/// emptied. Each lands only where none is, so a sync or another tab
+	/// landing one meanwhile conflicts. Beside them each seed record now begun
+	/// there, whichever write is of it.
 	async fn seed_writes(
 		&self,
 		store: &TableStore,
 		written: &[(SmolStr, SmolStr)],
-	) -> Result<Vec<TableWrite>> {
+	) -> Result<(Vec<TableWrite>, Vec<BegunRecord>)> {
 		let mut writes = Vec::new();
+		let mut begun = Vec::new();
 		let tables = written
 			.iter()
 			.map(|(table, _)| table.clone())
@@ -2287,15 +2696,23 @@ impl Records {
 				true => &[][..],
 				false => &seed.records[..],
 			};
-			for (key, record) in copies.iter().filter(|(key, _)| {
-				!written.iter().any(|(written_table, written_key)| {
-					*written_table == table && written_key == key.as_str()
-				})
-			}) {
-				writes.push(Self::table_write(LayerWrite::Put(
+			for (key, record) in copies {
+				let copy = Self::table_write(LayerWrite::Put(
 					RecordId::named(collection.clone(), key.clone()),
 					record.clone(),
-				))?);
+				))?;
+				if let TableWrite::Put { row, .. } = &copy {
+					begun.push(BegunRecord::new(
+						table.clone(),
+						row.key().clone(),
+						row.row().clone(),
+					));
+				}
+				if !written.iter().any(|(written_table, written_key)| {
+					*written_table == table && written_key == key.as_str()
+				}) {
+					writes.push(copy.over(Precondition::Absent));
+				}
 			}
 			let mark =
 				AtprotoValue::try_from(Value::from_serde(&SeededMark {
@@ -2307,10 +2724,10 @@ impl Records {
 			writes.push(TableWrite::Put {
 				table: SeededMark::COLLECTION.as_str().into(),
 				row: StoredRow::new(Self::mark_key(&collection)?, mark)?,
-				precondition: Precondition::Any,
+				precondition: Precondition::Absent,
 			});
 		}
-		writes.xok()
+		(writes, begun).xok()
 	}
 
 	/// The table and key `id` is a row at.
@@ -2494,6 +2911,7 @@ pub struct RecordsQuery<'w, 's> {
 	/// nothing designates another.
 	account_public: AncestorQuery<'w, 's, &'static AccountPublicTables>,
 	upstream: AncestorQuery<'w, 's, &'static UpstreamRecord>,
+	nudges: Query<'w, 's, &'static RuntimeNudge>,
 	sync: SyncTableStoreQuery<'w, 's>,
 	/// Whether a subject's runtime holds its package's runtime keys, else
 	/// is a visitor's.
@@ -2655,6 +3073,17 @@ impl RecordsQuery<'_, '_> {
 				None => Err(Records::NO_SYNC.into()),
 			},
 			collections: default(),
+			runtime: package_client
+				.as_ref()
+				.filter(|client| client.account().is_some())
+				.cloned()
+				.ok_or_else(|| Records::NO_RUNTIME.into()),
+			nudge: self
+				.user
+				.declaration(subject)
+				.ok()
+				.and_then(|tables| self.nudges.get(tables).ok())
+				.cloned(),
 			package_client,
 			caller: Caller::Package,
 			standing: default(),
@@ -3657,6 +4086,240 @@ mod test {
 		titles(&second).await.xpect_eq(vec!["plant"]);
 		second.sync().await.unwrap().pushed.xpect_empty();
 		titles(&second).await.xpect_eq(vec!["plant", "water"]);
+	}
+
+	/// A record a seed gave each device alike is removed by the one that
+	/// removed it, whichever syncs first, and a change of it is kept.
+	#[beet_core::test]
+	async fn a_removed_seed_record_stays_removed() {
+		let plant = todo("3lf2a7kq3xc2a");
+		for is_changed in [false, true] {
+			for is_removed_first in [true, false] {
+				let upstream = tables();
+				let device = |store: TableStore| {
+					seeded(&store, "plant").with_sync(upstream.clone())
+				};
+				let (laptop, phone) = (device(tables()), device(tables()));
+				laptop.remove(&plant).await.unwrap();
+				let changed = match is_changed {
+					true => plant.clone(),
+					false => todo("3lf2a7kq3xc2b"),
+				};
+				phone
+					.put(&changed, value!({ "title": "water" }))
+					.await
+					.unwrap();
+				let order = match is_removed_first {
+					true => [&laptop, &phone, &laptop],
+					false => [&phone, &laptop, &phone],
+				};
+				for device in order {
+					device.sync().await.unwrap();
+				}
+				for device in [&laptop, &phone] {
+					device.stored(&changed).await.unwrap().xpect_some();
+					device
+						.stored(&plant)
+						.await
+						.unwrap()
+						.is_some()
+						.xpect_eq(is_changed);
+					device.sync().await.unwrap().is_empty().xpect_true();
+				}
+			}
+		}
+	}
+
+	/// A seed record its user removed and put back is theirs, so no sync
+	/// removes it, neither here nor from another device that knew it removed.
+	#[beet_core::test]
+	async fn a_seed_record_put_back_stays() {
+		let plant = todo("3lf2a7kq3xc2a");
+		let upstream = tables();
+		let device = |store: TableStore| {
+			seeded(&store, "plant").with_sync(upstream.clone())
+		};
+		let (laptop, phone) = (device(tables()), device(tables()));
+		let value = laptop.stored(&plant).await.unwrap().unwrap();
+		laptop.remove(&plant).await.unwrap();
+		laptop.sync().await.unwrap();
+		phone
+			.put(&todo("3lf2a7kq3xc2b"), value!({ "title": "water" }))
+			.await
+			.unwrap();
+		for device in [&phone, &laptop, &phone] {
+			device.sync().await.unwrap();
+		}
+		phone.stored(&plant).await.unwrap().xpect_none();
+		for (from, to) in [(&laptop, &phone), (&phone, &laptop)] {
+			from.put(&plant, value.clone()).await.unwrap();
+			for device in [from, to, from, to] {
+				device.sync().await.unwrap();
+				from.stored(&plant).await.unwrap().xpect_some();
+			}
+			to.stored(&plant).await.unwrap().xpect_some();
+			to.remove(&plant).await.unwrap();
+			for device in [to, from] {
+				device.sync().await.unwrap();
+				device.stored(&plant).await.unwrap().xpect_none();
+			}
+		}
+		// and one put back before the sync that next finds it gone
+		let (laptop, upstream) = (tables(), tables());
+		let laptop = seeded(&laptop, "plant").with_sync(upstream);
+		laptop.remove(&plant).await.unwrap();
+		laptop.sync().await.unwrap();
+		laptop.put(&plant, value).await.unwrap();
+		for _ in 0..2 {
+			laptop.sync().await.unwrap();
+			laptop.stored(&plant).await.unwrap().xpect_some();
+		}
+	}
+
+	/// A seed record removed elsewhere stays removed where a device is first
+	/// given the seed as it syncs, however far it is.
+	#[beet_core::test]
+	async fn a_seed_copied_as_a_sync_runs_stays_removed() {
+		let plant = todo("3lf2a7kq3xc2a");
+		let water = todo("3lf2a7kq3xc2b");
+		for steps in 0..24 {
+			let upstream = tables();
+			let laptop = seeded(&tables(), "plant").with_sync(upstream.clone());
+			laptop.remove(&plant).await.unwrap();
+			laptop.sync().await.unwrap();
+			// each step of a sync giving way to the write
+			let yielding =
+				TableStore::new(FaultyTableStore::over(upstream).yielding());
+			let phone = seeded(&tables(), "plant").with_sync(yielding);
+			let (synced, written) =
+				futures_lite::future::zip(phone.sync(), async {
+					for _ in 0..steps {
+						futures_lite::future::yield_now().await;
+					}
+					phone.put(&water, value!({ "title": "water" })).await
+				})
+				.await;
+			synced.unwrap();
+			written.unwrap();
+			for device in [&phone, &laptop] {
+				device.sync().await.unwrap();
+				device.stored(&plant).await.unwrap().xpect_none();
+				device.stored(&water).await.unwrap().xpect_some();
+			}
+		}
+	}
+
+	/// Two tabs each writing a collection first keep both writes, the seed one
+	/// copies never laid over what the other wrote.
+	#[beet_core::test]
+	async fn a_seed_is_copied_over_nothing() {
+		let store = TableStore::new(
+			FaultyTableStore::new(InMemoryTableStore::new()).yielding(),
+		);
+		let (first, second) =
+			(seeded(&store, "plant"), seeded(&store, "plant"));
+		let (plant, water) = (todo("3lf2a7kq3xc2a"), todo("3lf2a7kq3xc2b"));
+		let (changed, added) = futures_lite::future::zip(
+			first.put(&plant, value!({ "title": "plant the beans" })),
+			second.put(&water, value!({ "title": "water" })),
+		)
+		.await;
+		changed.unwrap();
+		added.unwrap();
+		for (id, title) in [(plant, "plant the beans"), (water, "water")] {
+			first
+				.stored(&id)
+				.await
+				.unwrap()
+				.unwrap()
+				.get_path(&[FieldSegment::key("title")])
+				.unwrap()
+				.xpect_eq(Value::from(title));
+		}
+	}
+
+	/// A tab that read a record before another changed it writes back only
+	/// what its user did, whichever store keeps it.
+	#[beet_core::test]
+	async fn a_stale_page_undoes_nothing() {
+		let records = records();
+		let id = RecordId::parse("main.bsx#0/org.beet.core#value").unwrap();
+		let read = value!({ "count": 1, "title": "beans" });
+		records.put(&id, read.clone()).await.unwrap();
+		records
+			.change_from(
+				&id,
+				Some(&read),
+				value!({ "count": 2, "title": "beans" }).xsome(),
+			)
+			.await
+			.unwrap();
+		// the other tab, unsetting its title
+		records
+			.change_from(&id, Some(&read), value!({ "count": 1 }).xsome())
+			.await
+			.unwrap();
+		records
+			.stored(&id)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "count": 2 })));
+		// and setting nothing any more, over what the first set
+		records
+			.change_from(&id, value!({ "title": "beans" }).xref().xsome(), None)
+			.await
+			.unwrap();
+		records
+			.stored(&id)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "count": 2 })));
+		records
+			.change_from(&id, value!({ "count": 2 }).xref().xsome(), None)
+			.await
+			.unwrap();
+		records.stored(&id).await.unwrap().xpect_none();
+		// what one unset last stays unset, whatever a stale page still shows
+		records
+			.change_from(
+				&id,
+				Some(&read),
+				value!({ "count": 1, "title": "leeks" }).xsome(),
+			)
+			.await
+			.unwrap();
+		records
+			.stored(&id)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "title": "leeks" })));
+	}
+
+	/// A sync landing as a home's record is changed is changed too.
+	#[beet_core::test]
+	async fn a_home_changed_meanwhile_keeps_both() {
+		let home = FaultyTableStore::over(tables()).yielding();
+		let records =
+			Records::user(tables()).with_home(TableStore::new(home.clone()));
+		let theme = nsid!("org.beet.ui.theme");
+		let set = async |key: &str, value: &str| {
+			records
+				.change_home(&theme, |held| {
+					let mut held = held.unwrap_or(Value::Map(default()));
+					held.set_path(&[FieldSegment::key(key)], value).unwrap();
+					Some(held)
+				})
+				.await
+				.unwrap()
+		};
+		futures_lite::future::zip(set("scheme", "Dark"), set("accent", "beet"))
+			.await;
+		records
+			.home(&theme)
+			.await
+			.unwrap()
+			.unwrap()
+			.xpect_eq(value!({ "accent": "beet", "scheme": "Dark" }));
 	}
 
 	/// A space syncing with nothing is refused by name.

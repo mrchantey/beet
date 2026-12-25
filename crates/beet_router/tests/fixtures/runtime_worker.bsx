@@ -1,0 +1,29 @@
+<!--
+# A package's runtime in a Worker, under wrangler dev
+
+The document a Worker built with `testing` serves to prove it keeps its users'
+records as a native runtime does (`runtime_records.bsx`): each account's in a
+Durable Object of their own, an action over them run there. It resolves its
+callers by a directory on this machine, so this document stays local.
+
+## Usage
+
+`just test-pds-worker` builds the Worker, starts it on `127.0.0.1:8788` beside
+the PDS its callers come through, and runs the tests of `beet_router`'s
+`pds_worker`.
+-->
+<Router>
+	<RuntimeKey/>
+	<RuntimeConfig homepage="http://localhost:8788"/>
+	<PartitionTestDirectory url="http://127.0.0.1:2582"/>
+	<DurableObjectStore binding="TABLES" {RuntimeTableStore}/>
+	<Collection name="org.beet.beetmania.note" kept="runtime" key="tid">
+		<StringField name="title"/>
+		<BoolField name="done"/>
+	</Collection>
+	<Collection name="org.beet.beetmania.draft" kept="runtime" key="tid">
+		<StringField name="text"/>
+	</Collection>
+	<ServeRecords/>
+	<Route path="xrpc/org.beet.beetmania.finish" {PartitionTestFinish}/>
+</Router>

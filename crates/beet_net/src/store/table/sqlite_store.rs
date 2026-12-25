@@ -214,9 +214,26 @@ impl SqliteStore {
 		.await
 	}
 
-	/// Get or open the pooled connection for this store's path.
+	/// The most databases held open, each a few files of the many or few a
+	/// process may have: a host keeps one for each of its partitions, whose
+	/// number is up to whoever calls it.
+	const MOST_OPEN: usize = 128;
+
+	/// Get or open the pooled connection for this store's path, closing those
+	/// longest unused where too many are open.
 	async fn connection(&self) -> Result<SharedConnection> {
-		POOL.try_get(&self.path).await
+		let conn = POOL.try_get(&self.path).await?;
+		let idle = POOL
+			.trim(Self::MOST_OPEN, |path, conn| {
+				// one held in memory lives in its connection
+				!Self::new(path.clone()).in_memory()
+					&& Arc::strong_count(conn) == 1
+			})
+			.await;
+		if !idle.is_empty() {
+			Self::offload(move || Ok(drop(idle))).await?;
+		}
+		conn.xok()
 	}
 
 	/// Evict this path's pooled connection, closing it, so the next operation

@@ -1454,7 +1454,11 @@ mod test {
 		let sign_in = |approver: &Did| {
 			HostedSignIn::new(
 				SignInMeans::Person,
-				approver.as_str(),
+				&ProvenSignIn::new(
+					hosted.did.clone(),
+					approver.clone(),
+					SignInProof::Operator,
+				),
 				Timestamp::now(),
 			)
 			.unwrap()

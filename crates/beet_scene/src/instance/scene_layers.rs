@@ -150,34 +150,37 @@ impl SceneLayers {
 		Self::read_again(subject.world(), records).await
 	}
 
-	/// Write `value` as my home's record of `collection`, laid over every
-	/// component of its type ([`Records::put_home`]), then read it again.
+	/// Lay what `change` makes of the patch at `target` in the layer
+	/// `subject`'s writes land in ([`Records::change_patch`]), then read that
+	/// layer again.
 	///
 	/// ## Errors
 	/// Errors when nothing keeps `subject`'s records, and as the write
 	/// does.
-	pub async fn put_home(
+	pub async fn change_patch(
 		subject: &AsyncEntity,
-		collection: &Nsid,
-		value: Value,
+		target: &SceneAddress,
+		change: impl Fn(Option<PatchRecord>) -> Option<PatchRecord>,
 	) -> Result {
 		let records = Self::records(subject).await?;
-		records.put_home(collection, value).await?;
-		Self::read_home_again(subject.world(), collection.clone()).await;
-		OK
+		records.change_patch(target, change).await?;
+		Self::read_again(subject.world(), records).await
 	}
 
-	/// Remove my home's record of `collection`, then read it again.
+	/// Write what `change` makes of my home's record of `collection`, laid
+	/// over every component of its type ([`Records::change_home`]), then read
+	/// it again.
 	///
 	/// ## Errors
 	/// Errors when nothing keeps `subject`'s records, and as the write
 	/// does.
-	pub async fn remove_home(
+	pub async fn change_home(
 		subject: &AsyncEntity,
 		collection: &Nsid,
+		change: impl Fn(Option<Value>) -> Option<Value>,
 	) -> Result {
 		let records = Self::records(subject).await?;
-		records.remove_home(collection).await?;
+		records.change_home(collection, change).await?;
 		Self::read_home_again(subject.world(), collection.clone()).await;
 		OK
 	}

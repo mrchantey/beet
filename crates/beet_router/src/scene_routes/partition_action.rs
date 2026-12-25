@@ -25,6 +25,11 @@ use beet_scene::prelude::*;
 /// package declares ([`PartitionScope::with_grants`]), so it reaches only
 /// what they grant it. Beneath none, no collection is declared and it runs
 /// as the process's own.
+///
+/// An action of [`PartitionAction::Account`] is sent instead to the partition
+/// of the account its caller proves it is, as [`ServeRecords`] is proved one,
+/// and holds every verb on the records that account keeps with the package's
+/// runtime, reaching nothing else.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component)]
@@ -69,8 +74,16 @@ impl PartitionActionMiddleware {
 		request: Request,
 		next: Next<Request, Response>,
 	) -> Result<Response> {
+		let action = route.get_cloned::<PartitionAction>().await?;
 		if let Ok(scope) = PartitionScope::of(&request) {
-			let request = Self::granted(&route, scope, request).await?;
+			let request = match action {
+				PartitionAction::Package => {
+					Self::granted(&route, scope, request).await?
+				}
+				PartitionAction::Account => {
+					Self::account_records(&route, scope, request).await?
+				}
+			};
 			return next.call(request).await;
 		}
 		// the action's own entity refuses its tables, so resolve them above it
@@ -85,10 +98,131 @@ impl PartitionActionMiddleware {
 						request.path_string()
 					)
 				})?;
-		PackageTableStore::resolve(&route.world().entity(parent))
+		let parent = route.world().entity(parent);
+		match action {
+			PartitionAction::Package => {
+				PackageTableStore::resolve(&parent)
+					.await?
+					.call(request)
+					.await
+			}
+			PartitionAction::Account => {
+				Self::call_as_account(&parent, request).await
+			}
+		}
+	}
+}
+
+#[cfg(all(feature = "json", feature = "scene"))]
+impl PartitionActionMiddleware {
+	/// The xrpc method at the path of `segments`, `xrpc/<nsid>`, which is what
+	/// an account's proof of who it is names.
+	fn method<'a>(segments: impl IntoIterator<Item = &'a str>) -> Option<Nsid> {
+		let mut segments = segments.into_iter();
+		let mount = segments.next()?;
+		let method = segments.next()?;
+		(mount == RecordsClient::PATH.trim_start_matches('/')
+			&& segments.next().is_none())
+		.then(|| Nsid::parse(method).ok())
+		.flatten()
+	}
+
+	/// The xrpc method a route at `path` answers, `None` where it answers
+	/// none.
+	#[cfg(feature = "atproto")]
+	pub(crate) fn method_of(path: &PathPattern) -> Option<Nsid> {
+		path.is_static()
+			.then(|| Self::method(path.iter().map(PathPatternSegment::as_str)))
+			.flatten()
+	}
+
+	/// Send `request` to the partition the account it proves has of the tables
+	/// `parent`'s package keeps its users' records in, any proof left behind.
+	async fn call_as_account(
+		parent: &AsyncEntity,
+		request: Request,
+	) -> Result<Response> {
+		SameOrigin::check(request.parts())?;
+		let method = Self::method(request.path().iter().map(SmolStr::as_str))
+			.ok_or_else(|| {
+			bevyhow!(
+				"`{}` runs as the account calling it, so its route is an \
+					 xrpc method's, `xrpc/<nsid>`",
+				request.path_string()
+			)
+		})?;
+		let (did, mut request) =
+			match ServeRecords::calling_account(parent, &method, request)
+				.await?
+			{
+				Ok(proved) => proved,
+				Err(refusal) => return refusal.xok(),
+			};
+		request.headers_mut().remove::<header::Authorization>();
+		let package = PackageCollections::of(parent).await?.package;
+		RuntimeTableStore::resolve(parent)
 			.await?
+			.partition(RuntimeTableStore::partition_id(&did, &package)?)?
 			.call(request)
 			.await
+	}
+
+	/// `request` carrying `scope` over the records its account keeps with the
+	/// package linked above `route`.
+	///
+	/// ## Errors
+	/// Errors where `scope` is no account's partition, ie the action was sent
+	/// to the package's own.
+	async fn account_records(
+		route: &AsyncEntity,
+		scope: PartitionScope,
+		mut request: Request,
+	) -> Result<Request> {
+		let Some(id) = scope.id() else {
+			bevybail!(
+				"`{}` runs in the partition of the account calling it, and was \
+				 sent to its package's own",
+				request.path_string()
+			);
+		};
+		RuntimeTableStore::account_of(id)?;
+		let collections = route
+			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
+				linked.get(entity).and_then(|linked| {
+					linked.package().body().try_get::<Collections>()
+				})
+			})
+			.await??
+			.unwrap_or_default();
+		request
+			.extensions
+			.insert(scope.with_account_records(&collections));
+		request.xok()
+	}
+}
+
+#[cfg(not(all(feature = "json", feature = "scene")))]
+impl PartitionActionMiddleware {
+	/// The refusal of a build linking no package to find an account's records
+	/// by, or proving no account.
+	const NO_PACKAGE: &'static str = "an action run as the account calling it \
+	                                  needs the `scene` feature, which links \
+	                                  the package keeping its records, and \
+	                                  `json`, which proves the account";
+
+	async fn call_as_account(
+		_parent: &AsyncEntity,
+		_request: Request,
+	) -> Result<Response> {
+		bevybail!("{}", Self::NO_PACKAGE)
+	}
+
+	async fn account_records(
+		_route: &AsyncEntity,
+		_scope: PartitionScope,
+		_request: Request,
+	) -> Result<Request> {
+		bevybail!("{}", Self::NO_PACKAGE)
 	}
 }
 

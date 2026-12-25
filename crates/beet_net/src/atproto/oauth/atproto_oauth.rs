@@ -88,7 +88,8 @@ impl AtprotoOAuth {
 		space:org.atgrp.inbox?skey=self&manage=update \
 		rpc:org.beet.records.getRecord?aud=* \
 		rpc:org.beet.records.listRecords?aud=* \
-		rpc:org.beet.records.changeRecord?aud=*";
+		rpc:org.beet.records.changeRecord?aud=* \
+		rpc:org.beet.records.syncRecords?aud=*";
 	/// The part of [`SCOPE`](Self::SCOPE) that is the public repo's, all that
 	/// publishing takes. It names no lexicon, so it is granted before any of
 	/// the account's own is published.
@@ -357,6 +358,7 @@ mod test {
 			RecordsClient::GET_RECORD,
 			RecordsClient::LIST_RECORDS,
 			RecordsClient::CHANGE_RECORD,
+			RecordsClient::SYNC_RECORDS,
 		] {
 			AtprotoOAuth::SCOPE
 				.split(' ')

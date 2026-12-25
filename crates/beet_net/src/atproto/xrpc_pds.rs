@@ -18,13 +18,15 @@ use beet_core::prelude::*;
 ///
 /// ## Writes under a precondition
 ///
-/// In the public repo a precondition is `putRecord`'s `swapRecord`, checked
-/// and written in one step. A space write carries no swap, so
-/// [`Precondition::Absent`] is `createRecord` (its `RecordAlreadyExists` the
-/// [`RecordConflict`]) and [`Precondition::Matches`] reads the record,
-/// compares its cid and puts: **not atomic** against a real PDS, the window
-/// being the account's own concurrent writers, where [`EmulatorPds`] stays
-/// atomic.
+/// A precondition is the write's `swapRecord`, checked and written in one
+/// step in the public repo. In a space [`Precondition::Absent`] is
+/// `createRecord` (its `RecordAlreadyExists` the [`RecordConflict`]), which is
+/// one step too, while a write over a version is sent with a `swapRecord` that
+/// a beet host checks and the protocol's space methods have no word for. So
+/// the record is read and compared first, and at a host that ignores the swap
+/// one of the account's other writers may still come between: the log names
+/// what a write replaced ([`Pds::list_repo_ops`]), which [`LayerSync`] reads
+/// to give the other its change back.
 ///
 /// ## Spaces
 ///
@@ -618,21 +620,10 @@ impl XrpcPds {
 				"com.atproto.space.createRecord",
 				Some("RecordAlreadyExists"),
 			),
-			(Some(_), Precondition::Matches(_)) => {
-				// the lexicon has no swap in a space, so a host may not check
-				// the one sent: read and compare first
-				let found = self
-					.get(collection.clone(), record.rkey().clone())
-					.await?
-					.map(|entry| entry.cid);
-				RecordConflict::check(
-					&precondition,
-					&self.uri(&collection, record.rkey()),
-					found.as_ref(),
-				)?;
-				if let Precondition::Matches(cid) = &precondition {
-					body.insert("swapRecord", cid.as_str())?;
-				}
+			(Some(_), Precondition::Matches(cid)) => {
+				self.check(&collection, record.rkey(), &precondition)
+					.await?;
+				body.insert("swapRecord", cid.as_str())?;
 				("com.atproto.space.putRecord", Some("InvalidSwap"))
 			}
 		};
@@ -655,6 +646,22 @@ impl XrpcPds {
 		}
 	}
 
+	/// Refuse where `precondition` does not hold of the record at `rkey` as
+	/// it reads now, for a write whose host may not check it.
+	async fn check(
+		&self,
+		collection: &Nsid,
+		rkey: &Rkey,
+		precondition: &Precondition,
+	) -> Result {
+		let found = self.get(collection.clone(), rkey.clone()).await?;
+		RecordConflict::check(
+			precondition,
+			&self.uri(collection, rkey),
+			found.map(|entry| entry.cid).as_ref(),
+		)
+	}
+
 	fn uri(&self, collection: &Nsid, rkey: &Rkey) -> AtUri {
 		AtUri::scoped(
 			self.did.clone(),
@@ -664,7 +671,12 @@ impl XrpcPds {
 		)
 	}
 
-	async fn delete(&self, collection: Nsid, rkey: Rkey) -> Result {
+	async fn delete(
+		&self,
+		collection: Nsid,
+		rkey: Rkey,
+		precondition: Precondition,
+	) -> Result {
 		let mut body = value!({
 			"collection": (collection.as_str()),
 			"rkey": (rkey.as_str()),
@@ -672,15 +684,37 @@ impl XrpcPds {
 		if self.space().is_none() {
 			body.insert("repo", self.did.as_str())?;
 		}
-		self.procedure(
-			self.method(
-				"com.atproto.repo.deleteRecord",
-				"com.atproto.space.deleteRecord",
-			),
-			body,
-		)
-		.await?;
-		OK
+		match &precondition {
+			Precondition::Any => {}
+			// nothing to delete, or not the nothing it was to be
+			Precondition::Absent => {
+				return self.check(&collection, &rkey, &precondition).await;
+			}
+			Precondition::Matches(cid) => {
+				if self.space().is_some() {
+					self.check(&collection, &rkey, &precondition).await?;
+				}
+				body.insert("swapRecord", cid.as_str())?;
+			}
+		}
+		let method = self.method(
+			"com.atproto.repo.deleteRecord",
+			"com.atproto.space.deleteRecord",
+		);
+		match self.procedure(method, body).await {
+			Err(err) if XrpcError::is(&err, "InvalidSwap") => {
+				Err(RecordConflict {
+					uri: self.uri(&collection, &rkey),
+					found: self
+						.get(collection, rkey)
+						.await?
+						.map(|entry| entry.cid),
+					expected: precondition,
+				}
+				.into())
+			}
+			deleted => deleted.map(|_| ()),
+		}
 	}
 
 	/// Every page of a listing of `P`, cursored to exhaustion.
@@ -1271,12 +1305,13 @@ impl PdsProvider for XrpcPds {
 		&self,
 		collection: Nsid,
 		rkey: Rkey,
+		precondition: Precondition,
 	) -> SendBoxedFuture<Result> {
 		let this = self.clone();
 		Box::pin(async move {
 			this.own("delete a record")?;
 			let deleted = collection.clone();
-			this.delete(collection, rkey)
+			this.delete(collection, rkey, precondition)
 				.await
 				.map_err(|err| this.lacks(err, "action", "delete", &[deleted]))
 		})
@@ -1639,6 +1674,13 @@ impl XrpcError {
 	pub fn is_unreadable(err: &BevyError) -> bool {
 		err.downcast_ref::<Self>()
 			.is_some_and(|err| Self::UNREADABLE.contains(&err.error.as_str()))
+	}
+
+	/// Whether the server refuses the record written as it is, which says
+	/// nothing of any other.
+	pub fn is_of_record(&self) -> bool {
+		["InvalidRequest", "InvalidRecord"].contains(&self.error.as_str())
+			|| self.status == StatusCode::CONTENT_TOO_LARGE
 	}
 
 	/// This refusal, `message` said after the server's own.

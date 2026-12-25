@@ -88,21 +88,27 @@ impl UserFields {
 	/// ## Errors
 	/// Errors as the read does.
 	pub async fn read(&self, records: &Records) -> Result<Map> {
-		let value = match &self.target {
-			Some(target) => match records.patch_at(target).await? {
-				Some(patch) => match patch.op() {
-					PatchOp::Set(value) => Some(value.clone()),
-					_ => None,
-				},
-				None => None,
-			},
-			None => records.home(&self.collection()).await?,
-		};
+		match &self.target {
+			Some(target) => Self::of_patch(records.patch_at(target).await?),
+			None => Self::of_value(records.home(&self.collection()).await?),
+		}
+		.xok()
+	}
+
+	/// The fields `patch` sets.
+	fn of_patch(patch: Option<PatchRecord>) -> Map {
+		Self::of_value(patch.and_then(|patch| match patch.op() {
+			PatchOp::Set(value) => Some(value.clone()),
+			_ => None,
+		}))
+	}
+
+	/// The fields `value` holds.
+	fn of_value(value: Option<Value>) -> Map {
 		match value {
 			Some(Value::Map(map)) => map,
 			_ => Map::default(),
 		}
-		.xok()
 	}
 
 	/// Set each of `fields` over what is set, the rest kept.
@@ -110,12 +116,13 @@ impl UserFields {
 	/// ## Errors
 	/// Errors when nothing keeps `subject`'s records, and as the write does.
 	pub async fn set(&self, subject: &AsyncEntity, fields: Map) -> Result {
-		let records = Self::records(subject).await?;
-		let mut set = self.read(&records).await?;
-		for (key, value) in fields {
-			set.insert(key, value);
-		}
-		self.write(subject, set).await
+		self.change(subject, |mut set| {
+			for (key, value) in fields.clone() {
+				set.insert(key, value);
+			}
+			Some(set)
+		})
+		.await
 	}
 
 	/// Unset each of `keys`, so the layers below show there again.
@@ -127,16 +134,15 @@ impl UserFields {
 		subject: &AsyncEntity,
 		keys: impl IntoIterator<Item = SmolStr>,
 	) -> Result {
-		let records = Self::records(subject).await?;
-		let mut set = self.read(&records).await?;
-		let before = set.len();
-		for key in keys {
-			set.remove(key.as_str());
-		}
-		match set.len() == before {
-			true => OK,
-			false => self.write(subject, set).await,
-		}
+		let keys = keys.into_iter().collect::<Vec<_>>();
+		self.change(subject, |mut set| {
+			let before = set.len();
+			for key in &keys {
+				set.remove(key.as_str());
+			}
+			(set.len() != before).then_some(set)
+		})
+		.await
 	}
 
 	/// Set `fields` as the whole of what is set, every other field unset, in
@@ -145,8 +151,7 @@ impl UserFields {
 	/// ## Errors
 	/// Errors when nothing keeps `subject`'s records, and as the write does.
 	pub async fn replace(&self, subject: &AsyncEntity, fields: Map) -> Result {
-		Self::records(subject).await?;
-		self.write(subject, fields).await
+		self.change(subject, |_| Some(fields.clone())).await
 	}
 
 	/// Unset every field, the patch or the home record removed.
@@ -154,46 +159,41 @@ impl UserFields {
 	/// ## Errors
 	/// Errors when nothing keeps `subject`'s records, and as the write does.
 	pub async fn clear(&self, subject: &AsyncEntity) -> Result {
-		let records = Self::records(subject).await?;
-		match self.read(&records).await?.is_empty() {
-			true => OK,
-			false => self.write(subject, Map::default()).await,
-		}
+		self.change(subject, |set| (!set.is_empty()).then_some(Map::default()))
+			.await
 	}
 
-	/// Write `set` whole, an empty one removing what holds it.
-	async fn write(&self, subject: &AsyncEntity, set: Map) -> Result {
-		match (&self.target, set.is_empty()) {
-			(Some(target), true) => {
-				SceneLayers::remove_patch(subject, target).await
+	/// Write what `change` makes of the fields set, `None` leaving them and
+	/// none left removing what holds them, asked again where another write of
+	/// them landed meanwhile.
+	async fn change(
+		&self,
+		subject: &AsyncEntity,
+		change: impl Fn(Map) -> Option<Map>,
+	) -> Result {
+		let Some(target) = &self.target else {
+			return SceneLayers::change_home(
+				subject,
+				&self.collection(),
+				|held| match change(Self::of_value(held.clone())) {
+					Some(set) => (!set.is_empty()).then_some(Value::Map(set)),
+					None => held,
+				},
+			)
+			.await;
+		};
+		SceneLayers::change_patch(subject, target, |held| {
+			match change(Self::of_patch(held.clone())) {
+				Some(set) => (!set.is_empty()).then(|| {
+					PatchRecord::new(
+						target.clone(),
+						PatchOp::Set(Value::Map(set)),
+					)
+				}),
+				None => held,
 			}
-			(Some(target), false) => {
-				let patch = PatchRecord::new(
-					target.clone(),
-					PatchOp::Set(Value::Map(set)),
-				);
-				SceneLayers::put_patch(subject, patch).await
-			}
-			(None, true) => {
-				SceneLayers::remove_home(subject, &self.collection()).await
-			}
-			(None, false) => {
-				SceneLayers::put_home(
-					subject,
-					&self.collection(),
-					Value::Map(set),
-				)
-				.await
-			}
-		}
-	}
-
-	/// The records `subject` reads, refused where nothing keeps them.
-	async fn records(subject: &AsyncEntity) -> Result<Records> {
-		let id = subject.id();
-		Records::of(subject).await?.ok_or_else(|| {
-			bevyhow!("nothing keeps the records of {id}, so no field is set")
 		})
+		.await
 	}
 }
 

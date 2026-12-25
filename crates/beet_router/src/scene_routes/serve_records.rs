@@ -6,9 +6,10 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
 
-/// The package's own records as three xrpc methods at `/xrpc`
-/// ([`RecordsClient`] holds the protocol), the one way a visitor's runtime
-/// reads and changes them, declared once at a router's root:
+/// The package's own records and its users' that its runtime keeps, as four
+/// xrpc methods at `/xrpc` ([`RecordsClient`] holds the protocol), the one way
+/// a visitor's runtime reads and changes them, declared once at a router's
+/// root:
 ///
 /// ```bsx
 /// <ServeRecords/>
@@ -40,14 +41,20 @@ use beet_scene::prelude::*;
 /// ([`SpaceMembers`]), and where it cannot be read a change granted to
 /// members or a role is refused saying why, every other going on.
 ///
-/// Only a collection the package owns is served, a user's own records
-/// never leaving the user's devices this way, beside the package's own
+/// A user's records of a collection `kept="runtime"` are their own account's
+/// alone ([`RecordsClient::SYNC_RECORDS`]): the caller proves which account it
+/// is, and is answered from that account's partition of the package's
+/// [`RuntimeTableStore`] and never told of another
+/// ([`RuntimeRecords`]). No other record of a user's leaves their devices this
+/// way.
+///
+/// Only a collection the package owns is served by the rest, beside its own
 /// patches (`org.beet.patch`), which every visitor's runtime lays over the
 /// package's scenes, read alone. A browser request from
 /// another site's page is a `403` ([`SameOrigin`]), and a body longer than
 /// [`Self::MAX_BODY`] a `413`.
 ///
-/// Where the package runs from its author's source, a fourth method writes a
+/// Where the package runs from its author's source, a fifth method writes a
 /// file of the package as their commit ([`RecordsClient::COMMIT_FILE`]),
 /// so a page it served commits where its author works: answered for a caller
 /// on this machine alone ([`ServeRecords::assert_author`]), and refused by
@@ -58,6 +65,7 @@ pub fn ServeRecords() -> impl Bundle {
 		ServeRecords::method(&RecordsClient::GET_RECORD),
 		ServeRecords::method(&RecordsClient::LIST_RECORDS),
 		ServeRecords::method(&RecordsClient::CHANGE_RECORD),
+		ServeRecords::method(&RecordsClient::SYNC_RECORDS),
 		(
 			route::exchange(
 				&format!(
@@ -144,26 +152,34 @@ impl ServeRecords {
 
 	/// The host of the package's homepage, its records service's did
 	/// `did:web:<host>`, `None` where it declares none.
+	#[cfg(feature = "atproto")]
 	pub(crate) async fn host(route: &AsyncEntity) -> Result<Option<SmolStr>> {
+		Self::homepage(route)
+			.await
+			.and_then(|homepage| homepage.authority().map(SmolStr::from))
+			.xok()
+	}
+
+	/// The package's homepage, `None` where it declares none.
+	async fn homepage(route: &AsyncEntity) -> Option<Url> {
 		route
 			.world()
 			.with(|world: &mut World| {
 				world
 					.get_resource::<RuntimeConfig>()
-					.and_then(|config| config.homepage.as_ref())
-					.and_then(|homepage| {
-						homepage.authority().map(SmolStr::from)
-					})
+					.and_then(|config| config.homepage.clone())
 			})
 			.await
-			.xok()
 	}
 
 	/// The did document of the package's records service, `did:web:<host>`
 	/// naming the service at the homepage, so an account's PDS proxies a
 	/// call to it; `404` where the package declares no homepage.
 	async fn did_document(route: &AsyncEntity) -> Result<Response> {
-		let Some(host) = Self::host(route).await? else {
+		let homepage = Self::homepage(route).await;
+		let Some((homepage, host)) = homepage.as_ref().and_then(|homepage| {
+			homepage.authority().map(|host| (homepage, host))
+		}) else {
 			return Err(HttpError::new(
 				StatusCode::NOT_FOUND,
 				"the package declares no homepage (`<RuntimeConfig \
@@ -171,7 +187,7 @@ impl ServeRecords {
 			)
 			.into());
 		};
-		let service = RecordsClient::service(&host);
+		let service = RecordsClient::service(host);
 		let did = service.trim_end_matches(RecordsClient::SERVICE);
 		Response::with_json(&value!({
 			"@context": ["https://www.w3.org/ns/did/v1"],
@@ -179,7 +195,7 @@ impl ServeRecords {
 			"service": [{
 				"id": (RecordsClient::SERVICE),
 				"type": (Self::SERVICE_TYPE),
-				"serviceEndpoint": (format!("https://{host}")),
+				"serviceEndpoint": (format!("{}://{host}", homepage.scheme())),
 			}],
 		}))
 	}
@@ -320,6 +336,9 @@ impl ServeRecords {
 			.map(|method| Nsid::parse(method))
 			.transpose()?
 			.ok_or_else(|| HttpError::bad_request("names no xrpc method"))?;
+		if method == RecordsClient::SYNC_RECORDS {
+			return Self::sync(route, &method, request).await;
+		}
 		let param = |name: &str| request.params().get(name).map(SmolStr::from);
 		let collection = param("collection")
 			.ok_or_else(|| {
@@ -424,6 +443,72 @@ impl ServeRecords {
 			},
 		};
 		Self::no_store(response).xok()
+	}
+
+	/// Bring the calling account's device and its records here together
+	/// ([`RuntimeRecords::sync`]).
+	async fn sync(
+		route: &AsyncEntity,
+		method: &Nsid,
+		request: Request,
+	) -> Result<Response> {
+		if *request.method() != HttpMethod::Post {
+			return Err(HttpError::new(
+				StatusCode::METHOD_NOT_ALLOWED,
+				format!("`{method}` is called by POST"),
+			)
+			.into());
+		}
+		let (did, request) =
+			match Self::calling_account(route, method, request).await? {
+				Ok(proved) => proved,
+				Err(refusal) => return refusal.xok(),
+			};
+		let (_, body) = request.into_parts();
+		let sync: RuntimeSyncRequest = MediaType::Json
+			.deserialize(
+				&body.into_bytes_within(RuntimeRecords::MAX_BYTES).await?,
+			)
+			.map_err(|err| {
+				HttpError::bad_request(format!("sync body: {err}"))
+			})?;
+		let package = PackageCollections::of(route).await?;
+		if package.collections.runtime_kept().0.is_empty() {
+			return Err(HttpError::new(
+				StatusCode::NOT_FOUND,
+				"the package keeps no records for an account: it declares no \
+				 `<Collection kept=\"runtime\">`",
+			)
+			.into());
+		}
+		let tables = RuntimeTableStore::resolve(route).await?.partition(
+			RuntimeTableStore::partition_id(&did, &package.package)?,
+		)?;
+		RuntimeRecords::new(tables, &package.collections)
+			.sync(sync)
+			.await?
+			.xmap(|reply| Response::with_json(&reply))?
+			.xmap(Self::no_store)
+			.xok()
+	}
+
+	/// The account `request` proves it is, and the request with its body
+	/// buffered where a signature covered it, or the refusal: a `401` where it
+	/// proves none.
+	pub(crate) async fn calling_account(
+		route: &AsyncEntity,
+		method: &Nsid,
+		request: Request,
+	) -> Result<Result<(Did, Request), Response>> {
+		match Self::caller(route, method, request).await? {
+			Ok((Caller::Account(did), request)) => Ok((did, request)),
+			Ok(_) => Err(Self::unauthorized(&format!(
+				"`{method}` answers an account about its own records, and \
+				 this call proves none"
+			))),
+			Err(refusal) => Err(refusal),
+		}
+		.xok()
 	}
 
 	/// `response`, never stored by a cache, as every answer here is.

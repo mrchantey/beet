@@ -315,7 +315,9 @@ impl PdsService {
 	async fn answer(cx: ActionContext<Request>) -> Result<Response> {
 		let route = cx.caller.clone();
 		let host = Self::host(&route).await?;
-		let response = host.answer(cx.take()).await;
+		// boxed, else every future holding this one carries the whole of a
+		// host's answer on the stack
+		let response = Box::pin(host.answer(cx.take())).await;
 		Self::settle_after(&route, host).await;
 		response.xok()
 	}

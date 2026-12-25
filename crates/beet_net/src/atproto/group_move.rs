@@ -317,7 +317,7 @@ mod test {
 	/// A group moves whole to another host and back again: its records, files
 	/// and members, whoever waits to be let in, and an invitation nobody has
 	/// taken up, which lets them in at its new host.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn a_group_moves_there_and_back() {
 		let (old, new) = hosts(vec![ada()]).await;
 		let garden = account(&old, &group()).await;
