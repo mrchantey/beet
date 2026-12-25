@@ -6,9 +6,13 @@ use crate::sockets::SocketAdopter;
 use beet_core::prelude::*;
 
 impl PdsHost {
-	/// The most bytes of a repo brought here at once, held in memory while it
-	/// is read.
+	/// The most bytes of a repo brought here at once. One is held whole while
+	/// it is read, at up to ten times its size where its records are small,
+	/// and a Worker has 128 MB for everything.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) const MAX_ARCHIVE: usize = 100_000_000;
+	#[cfg(target_arch = "wasm32")]
+	pub(super) const MAX_ARCHIVE: usize = 8_000_000;
 	/// The stream of everything this host tells the network.
 	const SUBSCRIBE_REPOS: &'static str = "com.atproto.sync.subscribeRepos";
 

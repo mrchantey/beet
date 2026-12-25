@@ -132,9 +132,7 @@ impl EditRefusal {
 	fn of(outcome: &ChangeOutcome) -> Option<Self> {
 		match outcome {
 			ChangeOutcome::Full(room) => Self::full(*room).xsome(),
-			ChangeOutcome::Refused(reason) => {
-				Self::new(reason.clone()).xsome()
-			}
+			ChangeOutcome::Refused(reason) => Self::new(reason.clone()).xsome(),
 			ChangeOutcome::Made | ChangeOutcome::Overtaken => None,
 		}
 	}
@@ -518,8 +516,8 @@ impl RuntimeSync {
 					}
 					Err(err) => return Err(err),
 				};
-				let is_moved = settled != active
-					|| RuntimeElsewhere::of(&err).is_some();
+				let is_moved =
+					settled != active || RuntimeElsewhere::of(&err).is_some();
 				match is_moved {
 					true => self.sync_with(&settled).await,
 					false => Err(err),
@@ -573,8 +571,8 @@ impl RuntimeSync {
 				let held = cursors.get_with_cid(RuntimeCursor::KEY).await?;
 				let precondition =
 					Precondition::over(held.as_ref().map(|(_, cid)| cid));
-				let held = held
-					.map_or_else(RuntimeCursor::new, |(cursor, _)| cursor);
+				let held =
+					held.map_or_else(RuntimeCursor::new, |(cursor, _)| cursor);
 				let mut next = held.clone();
 				change(&mut next);
 				if next == held {
@@ -821,8 +819,7 @@ impl RuntimeSync {
 				lost,
 			};
 			let reply = client.sync_records(&request).await?;
-			if reply.cut.is_none()
-				|| reply.outcomes.len() != request.lost.len()
+			if reply.cut.is_none() || reply.outcomes.len() != request.lost.len()
 			{
 				bevybail!(
 					"the runtime said it lost what this device knows, and \
@@ -1813,7 +1810,10 @@ mod test {
 		laptop.sync().await;
 		phone.sync().await;
 		let copy = tables();
-		TableCopy::new(tables_kept, copy.clone()).run().await.unwrap();
+		TableCopy::new(tables_kept, copy.clone())
+			.run()
+			.await
+			.unwrap();
 
 		// what the copy lacks: two counts, a record begun and another's title
 		laptop.change(RecordOp::increment("visits")).await;
@@ -1943,7 +1943,8 @@ mod test {
 		let runtime = Runtime::holding(1_200);
 		let (laptop, phone) = (runtime.device(), runtime.device());
 		let long = |key: &str| (id(key), "x".repeat(600));
-		let create = async |device: &Device, (id, title): (RecordId, String)| {
+		let create = async |device: &Device,
+		                    (id, title): (RecordId, String)| {
 			let value = value!({ "title": (title.as_str()) });
 			device
 				.0

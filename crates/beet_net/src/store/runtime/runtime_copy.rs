@@ -115,12 +115,15 @@ impl RuntimeCopy {
 	/// Errors where its file is gone or is no part.
 	pub async fn read(&self, part: &SnapshotRecord) -> Result<RuntimePart> {
 		let bytes =
-			self.space.get_blob(&part.content.cid).await?.ok_or_else(|| {
-				bevyhow!(
-					"the file of a runtime's copy is gone from {}",
-					self.space.describe()
-				)
-			})?;
+			self.space
+				.get_blob(&part.content.cid)
+				.await?
+				.ok_or_else(|| {
+					bevyhow!(
+						"the file of a runtime's copy is gone from {}",
+						self.space.describe()
+					)
+				})?;
 		MediaType::Json.deserialize(&bytes)
 	}
 
@@ -138,7 +141,8 @@ impl RuntimeCopy {
 	) -> Result<u64> {
 		let mut chains = self.chains().await?;
 		chains.retain(|chain| chain.term() == term);
-		let mut parts = chains.pop().map(|chain| chain.parts).unwrap_or_default();
+		let mut parts =
+			chains.pop().map(|chain| chain.parts).unwrap_or_default();
 		let after = parts.last().map_or(0, |part| part.place);
 		let mut next = read(after).await?;
 		if (CopyChain {

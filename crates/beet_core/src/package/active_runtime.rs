@@ -116,9 +116,7 @@ impl ActiveRuntimeRecord {
 					"createdAt",
 					ValueSchema::string_format(StringFormat::Datetime),
 				)
-				.with_description(SmolStr::from(
-					"When it became the user's.",
-				)),
+				.with_description(SmolStr::from("When it became the user's.")),
 			],
 		})
 	}

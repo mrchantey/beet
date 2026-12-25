@@ -483,7 +483,8 @@ impl ServeRecords {
 				Response::with_json(&records.sync(request).await?)
 			}
 			false => {
-				let verb = MediaType::Json.deserialize(&body).map_err(refuse)?;
+				let verb =
+					MediaType::Json.deserialize(&body).map_err(refuse)?;
 				Response::with_json(&records.manage(verb).await?)
 			}
 		}?

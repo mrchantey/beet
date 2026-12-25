@@ -141,10 +141,7 @@ pub async fn ServeDidDocument(cx: ActionContext<Request>) -> Result<Response> {
 	for (entity, part) in parts {
 		served.extend(part.0(cx.caller.world().entity(entity)).await?);
 	}
-	let host = cx
-		.headers()
-		.get::<header::Host>()
-		.and_then(Result::ok);
+	let host = cx.headers().get::<header::Host>().and_then(Result::ok);
 	match ServedDid::at(host.as_deref(), served) {
 		Some(served) => served.document(),
 		None => Err(HttpError::new(

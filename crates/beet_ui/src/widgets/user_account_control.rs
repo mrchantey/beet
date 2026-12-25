@@ -422,7 +422,9 @@ impl UserAccountView {
 						.into()
 					}),
 				),
-				UserAccountPart::Lacks => (account.lacks.is_some(), account.lacks),
+				UserAccountPart::Lacks => {
+					(account.lacks.is_some(), account.lacks)
+				}
 				UserAccountPart::Consent => (account.consent.is_some(), None),
 				UserAccountPart::ConsentUrl => (true, account.consent),
 			};

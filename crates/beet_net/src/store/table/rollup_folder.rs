@@ -134,9 +134,7 @@ pub(crate) struct RollupRun {
 impl RollupRun {
 	/// The files of a run whole.
 	pub fn paths(&self, epoch: u64) -> Result<Vec<FwdPath>> {
-		(0..self.parts)
-			.map(|part| self.path(epoch, part))
-			.collect()
+		(0..self.parts).map(|part| self.path(epoch, part)).collect()
 	}
 
 	fn path(&self, epoch: u64, part: u32) -> Result<FwdPath> {
@@ -381,7 +379,9 @@ impl RollupFolder {
 					held.spent.push(run.span.path(epoch, part, false)?);
 				}
 				held.spent.push(run.path(epoch, run.parts.max(1) - 1)?);
-			} else if is_base && run.parts > 0 && parts.len() as u32 == run.parts
+			} else if is_base
+				&& run.parts > 0
+				&& parts.len() as u32 == run.parts
 			{
 				held.begun = Some(run);
 			}
@@ -537,10 +537,7 @@ impl RollupFolder {
 			Some((run, source)) => {
 				let mut writer = self.write(to, run.span);
 				let last = self.part(to, &run.span, run.parts - 1, false);
-				let resume = last
-					.await?
-					.last()
-					.map(MergedWrites::place);
+				let resume = last.await?.last().map(MergedWrites::place);
 				writer.run.parts = run.parts;
 				(writer, source, resume)
 			}
@@ -611,8 +608,7 @@ pub(crate) struct RollupWriter {
 impl RollupWriter {
 	pub async fn push(&mut self, write: TableWrite) -> Result {
 		let write = MediaType::Json.serialize(&write)?;
-		if !self.part.is_empty()
-			&& self.size + write.len() > RollupFolder::PART
+		if !self.part.is_empty() && self.size + write.len() > RollupFolder::PART
 		{
 			self.put(false).await?;
 		}

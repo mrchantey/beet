@@ -149,9 +149,9 @@ pub use sync::*;
 pub use user_account::*;
 pub use user_group::*;
 #[cfg(feature = "atproto")]
-mod did_services;
-#[cfg(feature = "atproto")]
 mod account_key;
+#[cfg(feature = "atproto")]
+mod did_services;
 #[cfg(all(
 	test,
 	feature = "atproto",
@@ -194,9 +194,9 @@ mod xrpc_pds;
 #[cfg(feature = "atproto")]
 pub use account_key::*;
 #[cfg(feature = "atproto")]
-pub use group_move::*;
-#[cfg(feature = "atproto")]
 pub use did_services::*;
+#[cfg(feature = "atproto")]
+pub use group_move::*;
 #[cfg(feature = "atproto")]
 pub use groups::*;
 #[cfg(feature = "pds_host")]

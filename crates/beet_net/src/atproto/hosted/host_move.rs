@@ -339,7 +339,7 @@ impl PdsHost {
 		};
 		match call.required("part")? {
 			"public" => PdsAnswer::bytes(
-				group.export().await?,
+				group.export_body().await?,
 				MediaType::from_content_type(RepoCar::MEDIA_TYPE),
 			),
 			"meta" => PdsAnswer::bytes(

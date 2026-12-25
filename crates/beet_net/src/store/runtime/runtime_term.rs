@@ -492,9 +492,8 @@ impl RuntimeRecords {
 						precondition: Precondition::Any,
 					})
 					.collect::<Vec<_>>();
-				writes.push(
-					heads.put_write(head.clone(), precondition.clone())?,
-				);
+				writes
+					.push(heads.put_write(head.clone(), precondition.clone())?);
 				tables.apply(writes).await?;
 			}
 		}

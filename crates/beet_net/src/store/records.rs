@@ -340,10 +340,7 @@ impl Records {
 
 	/// These records with the user's of each collection `kept="runtime"`
 	/// kept with their account's `runtime`.
-	pub fn with_runtime(
-		mut self,
-		runtime: impl Into<AccountRuntime>,
-	) -> Self {
+	pub fn with_runtime(mut self, runtime: impl Into<AccountRuntime>) -> Self {
 		self.runtime = Ok(runtime.into());
 		self
 	}

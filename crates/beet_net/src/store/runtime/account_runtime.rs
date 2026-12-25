@@ -2,11 +2,11 @@
 //! package, and their move to another.
 use crate::prelude::*;
 use alloc::sync::Arc;
+use beet_core::prelude::*;
 #[cfg(feature = "atproto")]
 use core::sync::atomic::AtomicBool;
 #[cfg(feature = "atproto")]
 use core::sync::atomic::Ordering;
-use beet_core::prelude::*;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -193,9 +193,7 @@ impl AccountRuntime {
 	/// as far as anything asked of the account's host has shown.
 	pub fn stays(&self) -> Option<SmolStr> {
 		match &self.space {
-			Ok(space) => {
-				space.is_lacking().then(|| Self::NO_SPACE.into())
-			}
+			Ok(space) => space.is_lacking().then(|| Self::NO_SPACE.into()),
 			Err(stays) => stays.clone().xsome(),
 		}
 	}
@@ -223,12 +221,16 @@ impl AccountRuntime {
 					.await?;
 				match reply.part {
 					Some(part) => (part, reply.bytes).xok(),
-					None => bevybail!("`{}` answered no records", active.service),
+					None => {
+						bevybail!("`{}` answered no records", active.service)
+					}
 				}
 			})
 			.await;
 		let place = match written {
-			Err(err) if RecordConflict::of(&err).is_some() => return None.xok(),
+			Err(err) if RecordConflict::of(&err).is_some() => {
+				return None.xok();
+			}
 			written => written?,
 		};
 		// an earlier runtime's, unless what it changed late is undecided
@@ -588,12 +590,8 @@ impl AccountRuntime {
 				let end = chain.as_ref().map_or(0, CopyChain::place);
 				if record.copied != Some(end) {
 					// it was copied once more before this was read
-					self.write(
-						space,
-						record.clone().copied(end),
-						precondition,
-					)
-					.await?;
+					self.write(space, record.clone().copied(end), precondition)
+						.await?;
 					return OK;
 				}
 				let parts = chain.iter().flat_map(CopyChain::parts);
@@ -650,7 +648,10 @@ impl AccountRuntime {
 
 	/// ## Errors
 	/// Errors always, no PDS being reached to hold a copy.
-	pub async fn move_from_copy(&self, _service: &str) -> Result<ActiveRuntime> {
+	pub async fn move_from_copy(
+		&self,
+		_service: &str,
+	) -> Result<ActiveRuntime> {
 		bevybail!("{}", Self::STAY)
 	}
 
@@ -796,9 +797,8 @@ mod test {
 			if is_lost && !self.is_made {
 				bevybail!("the call was never made");
 			}
-			let reply = records
-				.manage(MediaType::Json.deserialize(&bytes)?)
-				.await?;
+			let reply =
+				records.manage(MediaType::Json.deserialize(&bytes)?).await?;
 			if is_lost {
 				bevybail!("the answer was lost");
 			}
@@ -914,22 +914,23 @@ mod test {
 		let [laptop, phone] = begun(&providers).await;
 		// changed on a device that has yet to hear of the move
 		phone.visit("plant").await;
-		laptop
-			.runtime()
-			.move_to(SECOND)
-			.await
-			.unwrap()
-			.xpect_eq(ActiveRuntime {
+		laptop.runtime().move_to(SECOND).await.unwrap().xpect_eq(
+			ActiveRuntime {
 				service: SECOND.into(),
 				term: 2,
-			});
+			},
+		);
 		phone.sync().await;
 		laptop.sync().await;
 		providers.held(SECOND).await.xpect_eq(vec![
 			("plant".into(), note("plant", 2)),
 			("water".into(), note("water", 0)),
 		]);
-		laptop.held("plant").await.unwrap().xpect_eq(note("plant", 2));
+		laptop
+			.held("plant")
+			.await
+			.unwrap()
+			.xpect_eq(note("plant", 2));
 		providers.held(FIRST).await[0]
 			.1
 			.clone()
@@ -968,8 +969,7 @@ mod test {
 					.ok();
 				phone.visit("plant").await;
 				phone.sync().await;
-				let active =
-					phone.runtime().settle().await.unwrap().service;
+				let active = phone.runtime().settle().await.unwrap().service;
 				providers.held(&active).await.xpect_eq(vec![
 					("plant".into(), note("plant", 2)),
 					("water".into(), note("water", 0)),
@@ -1012,12 +1012,7 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(note("weed again", 0));
-		phone
-			.runtime()
-			.late()
-			.await
-			.unwrap()
-			.xpect_empty();
+		phone.runtime().late().await.unwrap().xpect_empty();
 	}
 
 	/// What a runtime left by force changes meanwhile is kept apart, and
@@ -1077,8 +1072,7 @@ mod test {
 			device.set(&format!("note{index}"), &long).await;
 		}
 		device.sync().await;
-		let copy =
-			providers.runtime().space().unwrap().copy.clone();
+		let copy = providers.runtime().space().unwrap().copy.clone();
 		let place = providers.copy(FIRST, 1).await;
 		let first = copy.chains().await.unwrap();
 		first.len().xpect_eq(1);

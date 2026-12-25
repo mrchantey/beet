@@ -1273,7 +1273,9 @@ mod test {
 	async fn fill(store: &TableStore, first: i64, count: i64, size: usize) {
 		let text = "x".repeat(size);
 		for value in first..first + count {
-			put(store, &format!("{value:03}-{text}"), value).await.unwrap();
+			put(store, &format!("{value:03}-{text}"), value)
+				.await
+				.unwrap();
 		}
 	}
 

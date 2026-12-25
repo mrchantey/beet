@@ -153,14 +153,11 @@ impl RuntimeFollower {
 			seen + report.pushed.len() as u64 != report.seq
 		});
 		*seen = Some(report.seq);
-		let mut refused = report
-			.refused
-			.iter()
-			.map(|(_, _, reason)| reason.clone())
-			.collect::<Vec<_>>();
-		refused.sort();
-		refused.dedup();
-		(is_moved || !report.is_unchanged_here(), refused).xok()
+		(
+			is_moved || !report.is_unchanged_here(),
+			KeptRecords::reasons(&report),
+		)
+			.xok()
 	}
 }
 
@@ -239,8 +236,20 @@ pub struct KeptRecords {
 }
 
 impl KeptRecords {
+	/// Why any record of `report` is on this device alone, each reason once.
+	pub(crate) fn reasons(report: &RuntimeSyncReport) -> Vec<SmolStr> {
+		let mut reasons = report
+			.refused
+			.iter()
+			.map(|(_, _, reason)| reason.clone())
+			.collect::<Vec<_>>();
+		reasons.sort();
+		reasons.dedup();
+		reasons
+	}
+
 	/// Say how the last sync went, `synced` why any record was refused.
-	async fn tell(
+	pub(crate) async fn tell(
 		entity: &AsyncEntity,
 		synced: Result<Vec<SmolStr>>,
 	) -> Result {
@@ -314,13 +323,20 @@ impl LateRecords {
 	fn name(record: &RuntimeRecord) -> String {
 		let row = record.stored().ok().flatten();
 		let words = row.as_ref().and_then(|row| {
-			row.row().clone().into_map().values().find_map(|field| {
-				field
-					.as_str()
-					.ok()
-					.filter(|words| !words.trim().is_empty())
-					.map(|words| words.chars().take(40).collect::<String>())
-			})
+			row.row()
+				.clone()
+				.into_map()
+				.iter()
+				.find_map(|(name, field)| {
+					field
+						.as_str()
+						.ok()
+						.filter(|words| {
+							// `$type` and its like are the protocol's words
+							!name.starts_with('$') && !words.trim().is_empty()
+						})
+						.map(|words| words.chars().take(40).collect::<String>())
+				})
 		});
 		match (words, row) {
 			(Some(words), _) => format!("\"{words}\""),
@@ -351,10 +367,17 @@ impl UserRequest for LateRecords {
 	const AGREE: &'static str = "Take them";
 	const DECLINE: &'static str = "Leave them out";
 	fn summary(&self) -> String {
-		let mut named =
-			self.0.iter().take(Self::NAMED).map(Self::name).collect::<Vec<_>>();
-		if let Some(more) =
-			self.0.len().checked_sub(Self::NAMED).filter(|more| *more > 0)
+		let mut named = self
+			.0
+			.iter()
+			.take(Self::NAMED)
+			.map(Self::name)
+			.collect::<Vec<_>>();
+		if let Some(more) = self
+			.0
+			.len()
+			.checked_sub(Self::NAMED)
+			.filter(|more| *more > 0)
 		{
 			named.push(format!("{more} more"));
 		}

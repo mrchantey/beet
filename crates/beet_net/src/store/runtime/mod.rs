@@ -18,7 +18,7 @@
 //! - [`RuntimeSync`]: the device's half, over the copy it reads and writes
 //! - [`AccountRuntime`]: which runtime has them, and their move to another, a
 //!   [`RuntimePart`] at a time
-//! - [`RuntimeCopy`]: the copy it makes at the account's own PDS
+//! - [`RuntimeCopy`]: the copy its devices make at the account's own PDS
 //! - [`RuntimeNudge`]: how a write asks to be sent
 mod account_runtime;
 mod record_feed;

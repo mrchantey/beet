@@ -151,6 +151,27 @@ impl Device {
 		}
 	}
 
+	/// One of the account `pds`, which may move its records off the package's
+	/// own runtime, the service `own`.
+	fn moving(pds: &Pds, own: &str) -> Self {
+		Self::new(pds, own).through(pds, own)
+	}
+
+	/// This device signed in to `pds`, whatever it holds held still.
+	fn through(self, pds: &Pds, own: &str) -> Self {
+		let package =
+			PackageAddress::parse("@did:web:garden.example/notes").unwrap();
+		Self {
+			records: self.records.with_runtime(AccountRuntime::new(
+				pds.clone(),
+				&package,
+				own,
+			)),
+		}
+	}
+
+	fn runtime(&self) -> RuntimeSync { self.records.runtime_sync().unwrap() }
+
 	async fn put(&self, collection: Nsid, value: Value) {
 		self.records
 			.put(&Self::id(collection), value)
@@ -265,6 +286,141 @@ pub(super) async fn suite(url: &str, service: &str, ada: &Pds, ben: &Pds) {
 		.xpect_false();
 }
 
+/// What every runtime does as an account moves its records to it, off it and
+/// back from a copy, the package's own at the service `own` and another at
+/// `other`, for a person signed in to the PDS at `pds`: every change either
+/// kept is there after, no device of theirs told of it, and nothing of it is
+/// read by anyone from the PDS.
+pub(super) async fn moving_suite(pds: &str, ada: &Pds, own: &str, other: &str) {
+	let note = |title: &str| value!({ "title": title, "done": false });
+	let laptop = Device::moving(ada, own);
+	let phone = Device::moving(ada, own);
+	laptop.put(NOTE, note("plant")).await;
+	laptop.sync().await.pushed.len().xpect_eq(1);
+	phone.sync().await.pulled.len().xpect_eq(1);
+
+	// a planned move, which the other device finds out by itself
+	let active = laptop.runtime().move_to(other, false).await.unwrap();
+	(active.service.as_str(), active.term).xpect_eq((other, 2));
+	phone.put(NOTE, note("water")).await;
+	phone.sync().await.pushed.len().xpect_eq(1);
+	phone
+		.runtime()
+		.kept()
+		.await
+		.unwrap()
+		.active
+		.xpect_eq(active);
+	laptop.sync().await.pulled.len().xpect_eq(1);
+	laptop.held(NOTE).await.xpect_eq(Some(note("water")));
+
+	// a copy, then a change it does not have
+	laptop.runtime().copy_due().await.unwrap();
+	laptop
+		.runtime()
+		.kept()
+		.await
+		.unwrap()
+		.copied
+		.is_some()
+		.xpect_true();
+	let draft = value!({ "text": "past the copy" });
+	phone.put(DRAFT, draft.clone()).await;
+	phone.sync().await.pushed.len().xpect_eq(1);
+
+	// the other is given up on without being asked
+	let active = laptop.runtime().move_to(own, true).await.unwrap();
+	(active.service.as_str(), active.term).xpect_eq((own, 3));
+	laptop.sync().await;
+	laptop.held(NOTE).await.xpect_eq(Some(note("water")));
+	laptop.held(DRAFT).await.xpect_none();
+	let late = laptop.runtime().late().await.unwrap();
+	late.len().xpect_eq(1);
+	late[0].collection.xpect_eq(DRAFT);
+	// what the device knew it was told is told again
+	phone.sync().await;
+	phone
+		.runtime()
+		.kept()
+		.await
+		.unwrap()
+		.active
+		.xpect_eq(active);
+	laptop.sync().await;
+	laptop.held(DRAFT).await.xpect_eq(Some(draft.clone()));
+	laptop.runtime().late().await.unwrap().xpect_empty();
+	laptop.runtime().answer_late(false).await.unwrap();
+
+	let tablet = Device::moving(ada, own);
+	tablet.sync().await.pulled.len().xpect_eq(2);
+	tablet.held(NOTE).await.xpect_eq(Some(note("water")));
+	tablet.held(DRAFT).await.xpect_eq(Some(draft));
+	nothing_is_public(pds, ada).await;
+}
+
+/// Nobody reads a record a runtime keeps for `account`, nor the copy of it,
+/// from its PDS at `pds`: not by asking for either nor in the public archive.
+async fn nothing_is_public(pds: &str, account: &Pds) {
+	let did = account.did().clone();
+	let space = UpstreamRecord::new(
+		PackageAddress::parse("@did:web:garden.example/notes").unwrap(),
+	)
+	.space_of(did.clone())
+	.unwrap();
+	let copies = account
+		.space(space)
+		.unwrap()
+		.list::<SnapshotRecord>()
+		.await
+		.unwrap();
+	copies.is_empty().xpect_false();
+	let ask = async |method: &str, params: &[(&str, &str)]| {
+		let mut request = Request::get(format!("{pds}/xrpc/{method}"));
+		for (name, value) in params {
+			request = request.with_param(name, *value);
+		}
+		let response = request.send().await.unwrap();
+		let is_ok = response.status().is_ok();
+		(is_ok, response.bytes().await.unwrap())
+	};
+	let holds = |bytes: &[u8], text: &str| {
+		bytes
+			.windows(text.len())
+			.any(|part| part == text.as_bytes())
+	};
+	let (is_ok, archive) =
+		ask("com.atproto.sync.getRepo", &[("did", did.as_str())]).await;
+	is_ok.xpect_true();
+	for private in ["past the copy", "org.beet.snapshot", "org.beet.runtime"] {
+		holds(&archive, private).xpect_false();
+	}
+	let (_, blobs) =
+		ask("com.atproto.sync.listBlobs", &[("did", did.as_str())]).await;
+	for copy in copies {
+		let cid = copy.value.content.cid.to_string();
+		holds(&blobs, &cid).xpect_false();
+		ask("com.atproto.sync.getBlob", &[
+			("did", did.as_str()),
+			("cid", &cid),
+		])
+		.await
+		.0
+		.xpect_false();
+	}
+	for collection in [
+		SnapshotRecord::COLLECTION,
+		ActiveRuntimeRecord::COLLECTION,
+		NOTE,
+	] {
+		let (_, records) = ask("com.atproto.repo.listRecords", &[
+			("repo", did.as_str()),
+			("collection", collection.as_str()),
+		])
+		.await;
+		holds(&records, "at://").xpect_false();
+	}
+}
+
 /// Two people signed in to a PDS of beet's.
 pub(super) async fn people(served: &ServedPds) -> [Pds; 2] {
 	let mut people = Vec::new();
@@ -300,6 +456,84 @@ async fn a_native_runtime_keeps_them() {
 	)
 	.await;
 	suite(&runtime.url, &runtime.service, &ada, &ben).await;
+}
+
+/// Records moved between native runtimes, and back from their copy.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn native_runtimes_hand_them_over() {
+	let served = ServedPds::spawn().await;
+	let [ada, _] = people(&served).await;
+	let [(_own_dir, own), (_other_dir, other)] =
+		[runtime_of(&served).await, runtime_of(&served).await];
+	moving_suite(&served.url, &ada, &own.service, &other.service).await;
+}
+
+/// A runtime of its own for people of `served`, with where its files are.
+async fn runtime_of(served: &ServedPds) -> (TempDir, ServedRuntime) {
+	let dir = TempDir::new_ws().unwrap();
+	let runtime = ServedRuntime::spawn(
+		document("notes"),
+		&BlobStore::temp(),
+		&dir,
+		served.plc.resolver(),
+	)
+	.await;
+	(dir, runtime)
+}
+
+/// A person whose account moves to another PDS signs in there once, and their
+/// records are where they were: with the runtime they moved them to, their
+/// copy gone along.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_pds_move_keeps_the_runtime() {
+	let served = ServedPds::spawn().await;
+	let next = ServedPds::spawn_with(served.plc.clone(), |_, _| {}).await;
+	let (_own_dir, own) = runtime_of(&served).await;
+	let (_other_dir, other) = runtime_of(&served).await;
+	let did = Did::parse(&served.verb("account/create/ada.pds.example").await)
+		.unwrap();
+	let sign_in = async |served: &ServedPds| {
+		let code = served.verb(&format!("account/code/{did}")).await;
+		PdsSession::sign_in(&served.url, did.as_str(), &code)
+			.await
+			.unwrap()
+			.with_resolver(served.plc.resolver())
+	};
+	let from = sign_in(&served).await;
+	let laptop = Device::moving(&Pds::new(from.clone()), &own.service);
+	let note = |title: &str| value!({ "title": title, "done": false });
+	laptop.put(NOTE, note("plant")).await;
+	laptop.sync().await;
+	let active = laptop
+		.runtime()
+		.move_to(&other.service, false)
+		.await
+		.unwrap();
+	laptop.sync().await;
+	laptop.runtime().copy_due().await.unwrap();
+
+	let moving = AccountMove::begin(&from, &next.url, &MoveArrival {
+		handle: "ada-there.pds.example".into(),
+		..default()
+	})
+	.await
+	.unwrap();
+	moving.carry().await.unwrap();
+	let code = served
+		.verb(&format!("account/code/{did}?for=identity"))
+		.await;
+	moving.switch(&code).await.unwrap();
+
+	let there = Pds::new(sign_in(&next).await);
+	let laptop = laptop.through(&there, &own.service);
+	laptop.runtime().settle().await.unwrap().xpect_eq(active);
+	laptop.sync().await.is_quiet().xpect_true();
+	laptop.put(NOTE, note("water")).await;
+	laptop.sync().await.pushed.len().xpect_eq(1);
+	let tablet = Device::moving(&there, &own.service);
+	tablet.sync().await;
+	tablet.held(NOTE).await.xpect_eq(Some(note("water")));
+	nothing_is_public(&next.url, &there).await;
 }
 
 /// A runtime started again over its files holds every record, and a device
@@ -480,4 +714,91 @@ async fn one_page_keeps_them_either_way() {
 			]);
 		}
 	}
+}
+
+/// What a page tells its user of where their records are.
+fn kept(world: &mut World) -> KeptRecords {
+	world.query_once::<&KeptRecords>()[0].clone()
+}
+
+/// Move the user's records to the runtime `to` from a page, the one keeping
+/// them given up on where it `is_gone`.
+async fn move_to(world: &mut World, to: &ServedRuntime, is_gone: bool) {
+	let entity = list(world);
+	let host = RecordsClient::host_of(&to.service).unwrap();
+	let (event, outcome) = MoveUserRecords::new(entity, host, is_gone);
+	world.entity_mut(entity).trigger(|_| event);
+	settle(world).await;
+	outcome.wait().await.unwrap();
+	settle(world).await;
+}
+
+/// A user moves their records from a page, and another of their devices opening
+/// it shows them from where they went. What the runtime given up on had
+/// changed since is offered to them, and taken in.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_page_moves_its_users_records() {
+	let served = ServedPds::spawn().await;
+	let [ada, _] = people(&served).await;
+	let page = r#"<Router>
+	<Package name="notes" version="0.1.0"/>
+	<Collection name="org.beet.beetmania.note" kept="runtime" key="tid">
+		<StringField name="title"/>
+		<BoolField name="done"/>
+	</Collection>
+	<ul bx:for="$collection:org.beet.beetmania.note"><li>{$record:title}</li></ul>
+	<InMemoryTableStore {UserTableStore}/>
+	<DurableObjectStore binding="TABLES" {(PackageTableStore, RuntimeTableStore)}/>
+	<ServeRecords/>
+</Router>"#;
+	let mut runtimes = Vec::new();
+	for _ in 0..2 {
+		let dir = TempDir::new_ws().unwrap();
+		let runtime = ServedRuntime::spawn(
+			page.to_string(),
+			&BlobStore::temp(),
+			&dir,
+			served.plc.resolver(),
+		)
+		.await;
+		runtimes.push((dir, runtime));
+	}
+	let (own, other) = (&runtimes[0].1, &runtimes[1].1);
+	let host =
+		|runtime: &ServedRuntime| RecordsClient::host_of(&runtime.service);
+	let mut phone = open_page(page, own).await;
+	sign_in(&mut phone, &ada).await;
+	create(&mut phone, "plant").await;
+	let told = kept(&mut phone);
+	told.keeper.xpect_eq(host(own));
+	told.stays.xpect_none();
+	told.unreached.xpect_none();
+	told.copied.is_some().xpect_true();
+	move_to(&mut phone, other, false).await;
+	kept(&mut phone).keeper.xpect_eq(host(other));
+	create(&mut phone, "water").await;
+
+	let mut laptop = open_page(page, own).await;
+	sign_in(&mut laptop, &ada).await;
+	titles(&mut laptop).xpect_eq(vec!["plant", "water"]);
+	kept(&mut laptop).keeper.xpect_eq(host(other));
+
+	// a change the copy has not got, by a device that never returns
+	create(&mut laptop, "weed").await;
+	drop(laptop);
+	move_to(&mut phone, own, true).await;
+	kept(&mut phone).keeper.xpect_eq(host(own));
+	titles(&mut phone)
+		.contains(&"weed".to_string())
+		.xpect_false();
+	let asking = phone.query_once::<(Entity, &LateRecords)>()[0].0;
+	phone
+		.get::<LateRecords>(asking)
+		.unwrap()
+		.summary()
+		.xpect_contains("\"weed\"");
+	LateRecords::agree(&mut phone.commands().entity(asking));
+	settle(&mut phone).await;
+	titles(&mut phone).xpect_eq(vec!["plant", "water", "weed"]);
+	phone.query_once::<&LateRecords>().is_empty().xpect_true();
 }

@@ -374,8 +374,7 @@ impl RecordsClient {
 						return Err(ServiceUngranted(aud).into());
 					}
 					pds.proxy(&aud, request).await
-				})
-					as SendBoxedFuture<Result<Response>>
+				}) as SendBoxedFuture<Result<Response>>
 			}),
 		}
 	}

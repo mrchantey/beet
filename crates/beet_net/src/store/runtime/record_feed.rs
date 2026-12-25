@@ -378,7 +378,11 @@ impl RecordFeed {
 				precondition,
 			},
 		};
-		[record, self.tables.table().put_write(entry, Precondition::Any)?].xok()
+		[
+			record,
+			self.tables.table().put_write(entry, Precondition::Any)?,
+		]
+		.xok()
 	}
 
 	/// The bytes of records it may still take.
@@ -629,9 +633,8 @@ impl RecordFeed {
 		writes: Vec<TableWrite>,
 		marks: HashMap<(SmolStr, TableKey), ChangeMark>,
 	) -> Result {
-		let is_waking = writes.iter().any(|write| {
-			write.table().name == Wake::TABLE
-		});
+		let is_waking =
+			writes.iter().any(|write| write.table().name == Wake::TABLE);
 		let changed = writes
 			.iter()
 			.filter(|write| self.fed.contains(&write.table().name))

@@ -139,10 +139,17 @@ impl SpaceVerbs {
 				query.declaration(entity)
 			})
 			.await?;
+		let synced = sync.sync().await;
 		if let Ok(tables) = tables {
-			LateRecords::raise(&entity.world().entity(tables), sync).await?;
+			let tables = entity.world().entity(tables);
+			LateRecords::raise(&tables, sync).await?;
+			KeptRecords::tell(&tables, match &synced {
+				Ok(report) => KeptRecords::reasons(report).xok(),
+				Err(err) => Err(bevyhow!("{err}")),
+			})
+			.await?;
 		}
-		sync.sync().await.map(|_| ())
+		synced.map(|_| ())
 	}
 
 	/// Read every layer, list and record shown again from what is stored,

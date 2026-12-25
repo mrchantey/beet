@@ -167,7 +167,8 @@ impl UserRecordsView {
 		let view = views.get(ev.form)?;
 		let kept = kept.get(tables.declaration(view)?)?;
 		let is_gone = kept.unreached.is_some();
-		let (event, outcome) = MoveUserRecords::new(view, site.clone(), is_gone);
+		let (event, outcome) =
+			MoveUserRecords::new(view, site.clone(), is_gone);
 		let reply = event.reply.clone();
 		commands
 			.entity(view)

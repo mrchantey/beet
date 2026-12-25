@@ -94,8 +94,7 @@ impl AtprotoSignInRoutes {
 		request: &Request,
 	) -> Result<Response> {
 		let elsewhere = OAuthPublic::runtimes_of(request.parts())?;
-		let scope =
-			SignInScope::of_runtimes(route, elsewhere.clone()).await?;
+		let scope = SignInScope::of_runtimes(route, elsewhere.clone()).await?;
 		let (site, name) = route
 			.with_state::<Res<RuntimeConfig>, _>(|_, config| {
 				Ok::<_, BevyError>((
@@ -556,6 +555,65 @@ mod test {
 			scope.contains(AtprotoOAuth::PARTICIPATE).xpect_eq(groups);
 			AtprotoOAuth::grants_home(&scope).xpect_eq(home);
 		}
+	}
+
+	/// The metadata of a client whose user keeps their records elsewhere lists
+	/// the methods of the runtime its address names, and no other's.
+	#[beet_core::test]
+	async fn a_client_names_the_runtime_elsewhere() {
+		let group = Did::parse("did:plc:gardengardengardengarden").unwrap();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		world.insert_resource(RuntimeConfig {
+			homepage: Some(Url::coerce("https://garden.example")),
+			..default()
+		});
+		site(
+			&mut world,
+			&group,
+			r#"<AtprotoSignInRoutes/><ServeRecords/><Collection name="org.beet.beetmania.note" kept="runtime" key="tid">
+	<StringField name="title"/>
+</Collection>"#,
+		)
+		.await;
+		let router = world.query_filtered_once::<Entity, With<Router>>()[0];
+		let ask = async |world: &mut World, query: &str| {
+			world
+				.entity_mut(router)
+				.exchange(Request::get(format!(
+					"{}{query}",
+					OAuthPublic::METADATA_PATH
+				)))
+				.await
+		};
+		let own = ask(&mut world, "").await.json::<Value>().await.unwrap();
+		own["scope"]
+			.as_str()
+			.unwrap()
+			.xpect_contains("manageRuntime?aud=did:web:garden.example%23")
+			.xpect_contains("space:org.beet.space.package?skey=")
+			.xnot()
+			.xpect_contains("shed.example");
+		let elsewhere = ask(&mut world, "?runtime=shed.example")
+			.await
+			.json::<Value>()
+			.await
+			.unwrap();
+		let scope = elsewhere["scope"].as_str().unwrap().to_string();
+		scope
+			.as_str()
+			.xpect_contains("syncRecords?aud=did:web:shed.example%23")
+			.xpect_contains("manageRuntime?aud=did:web:shed.example%23");
+		// the very address the client signs in by
+		let (client, _) =
+			OAuthPublic::of_origin("https://garden.example", &scope).unwrap();
+		elsewhere["client_id"]
+			.as_str()
+			.unwrap()
+			.xpect_eq(client.client_id());
+		ask(&mut world, "?runtime=shed.example/other")
+			.await
+			.status()
+			.xpect_eq(StatusCode::BAD_REQUEST);
 	}
 
 	/// A site asks for each method of its runtime its pages call as the user,
