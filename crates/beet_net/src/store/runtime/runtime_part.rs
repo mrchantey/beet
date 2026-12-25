@@ -115,6 +115,14 @@ impl RuntimePart {
 		})
 	}
 
+	/// Leave out each wake it brings that `is_kept` refuses, ie one of an
+	/// action the runtime taking it never runs for an account.
+	pub fn retain_wakes(&mut self, is_kept: impl FnMut(&Wake) -> bool) {
+		if let Some(whole) = &mut self.whole {
+			whole.wakes.retain(is_kept);
+		}
+	}
+
 	pub(super) fn whole(&self) -> Option<&WholePart> { self.whole.as_ref() }
 }
 

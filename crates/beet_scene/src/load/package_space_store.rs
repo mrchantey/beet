@@ -98,7 +98,7 @@ impl PackageSpaceStore {
 		}
 		entity
 			.world()
-			.with(|world: &mut World| {
+			.with(move |world: &mut World| {
 				let mut global = world.global_mut();
 				// another may have signed in as this was asked
 				if let Some(mut account) = global.get_mut::<UserAccount>()

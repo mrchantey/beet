@@ -506,7 +506,7 @@ impl ServeRecords {
 					MediaType::Json.deserialize(&body).map_err(refuse)?;
 				if let RuntimeVerb::Load { part, .. } = &mut verb {
 					let paths = Self::account_actions(route).await?;
-					part.wakes.retain(|wake| {
+					part.retain_wakes(|wake| {
 						paths.contains(wake.action.trim_matches('/'))
 					});
 				}

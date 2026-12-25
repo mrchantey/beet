@@ -43,7 +43,7 @@ mod scene_edits;
 mod scene_set;
 mod user_request;
 #[cfg(feature = "json")]
-pub(crate) use account_tables::*;
+pub use account_tables::*;
 #[cfg(feature = "json")]
 pub use home_sync::*;
 pub use linked_package::*;

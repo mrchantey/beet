@@ -151,7 +151,7 @@ impl Device {
 	fn of(name: &str, pds: &Pds, service: &str) -> Self {
 		pds.proxies(service).xpect_true();
 		let package =
-			PackageAddress::parse(&format!("@did:web:garden.example/{name}"))
+			PackageAddress::parse(&format!("@did:web:localhost/{name}"))
 				.unwrap();
 		Self {
 			records: Records::user(TableStore::new(InMemoryTableStore::new()))
@@ -173,7 +173,7 @@ impl Device {
 	/// This device signed in to `pds`, whatever it holds held still.
 	fn through(self, pds: &Pds, own: &str) -> Self {
 		let package =
-			PackageAddress::parse("@did:web:garden.example/notes").unwrap();
+			PackageAddress::parse("@did:web:localhost/notes").unwrap();
 		Self {
 			records: self.records.with_runtime(AccountRuntime::new(
 				pds.clone(),
@@ -376,7 +376,7 @@ pub(super) async fn moving_suite(pds: &str, ada: &Pds, own: &str, other: &str) {
 async fn nothing_is_public(pds: &str, account: &Pds) {
 	let did = account.did().clone();
 	let space = UpstreamRecord::new(
-		PackageAddress::parse("@did:web:garden.example/notes").unwrap(),
+		PackageAddress::parse("@did:web:localhost/notes").unwrap(),
 	)
 	.space_of(did.clone())
 	.unwrap();
@@ -519,7 +519,7 @@ async fn a_pds_move_keeps_the_runtime() {
 	laptop.sync().await;
 	let active = laptop
 		.runtime()
-		.move_to(&other.service, false)
+		.move_to(&other.service)
 		.await
 		.unwrap();
 	laptop.sync().await;
