@@ -683,9 +683,9 @@ impl BrowserHost {
 			.await;
 	}
 
-	/// Wait until the tab's console has been quiet a while, so the writes
-	/// its world had in flight (an editor's, written off a task one at a
-	/// time) have landed before a session ends.
+	/// Wait until the page says nothing in it is busy, ie an editor's edits
+	/// are written, and the tab's console has been quiet a while, so what its
+	/// world had in flight has landed before a session ends.
 	pub async fn quiesce(&mut self) {
 		let deadline = Instant::now() + Self::TEXT_DEADLINE;
 		let mut heard = self.log.len();
@@ -695,11 +695,24 @@ impl BrowserHost {
 		{
 			time_ext::sleep(Duration::from_millis(100)).await;
 			self.drain();
-			if self.log.len() != heard {
+			if self.log.len() != heard || self.is_busy().await {
 				heard = self.log.len();
 				quiet_since = Instant::now();
 			}
 		}
+	}
+
+	/// Whether anything in the page is marked busy, nothing where the page is
+	/// being replaced.
+	async fn is_busy(&self) -> bool {
+		self.evaluate(&format!(
+			"!!document.querySelector('[{}=true]')",
+			html_ext::BUSY_ATTRIBUTE
+		))
+		.await
+		.ok()
+		.and_then(|busy| busy.as_bool().ok())
+		.unwrap_or_default()
 	}
 
 	/// Wait until a page that boots a runtime has painted, its loader in the
