@@ -58,7 +58,7 @@ It asks for your key and puts your did back as it was before the last change, or
 ## Move
 
 ```sh
-beet account/move ada.example.com --host=https://pds.example.com --handle=ada.pds.example.com
+beet account/move ada.example.com --pds=https://pds.example.com --handle=ada.pds.example.com
 ```
 
 Everything is carried to the new host first, your private spaces and their files too, and only then does it ask for the code your old host sends. Until you type it nothing the network sees has changed. Your key stays first in the list, and whoever follows you still does. A new host that asks for an invitation or an address takes `--invite` and `--email`.
@@ -66,7 +66,7 @@ Everything is carried to the new host first, your private spaces and their files
 ## Carry on after a host is gone
 
 ```sh
-beet account/restore --host=https://pds.example.com --handle=ada.pds.example.com
+beet account/restore --pds=https://pds.example.com --handle=ada.pds.example.com
 ```
 
 With the old host gone there is nobody to ask for a code, so it asks for your key instead, and builds the account at the new host out of the copy. The list of keys is then yours and the new host's, and any other is left off, since nothing tells one of yours from the lost host's. Whatever you wrote since the last copy is lost with the host.

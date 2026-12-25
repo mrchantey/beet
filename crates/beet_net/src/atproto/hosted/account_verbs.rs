@@ -17,8 +17,8 @@ use beet_core::prelude::*;
 /// beet account/copy ada.pds.example      # copy all of it here
 /// beet account/held                      # what the copy has
 /// beet account/undo ada.pds.example      # undo the last change to my did
-/// beet account/move ada.pds.example --host=https://pds.example.com --handle=ada.pds.example.com
-/// beet account/restore --host=https://pds.example.com --handle=ada.pds.example.com
+/// beet account/move ada.pds.example --pds=https://pds.example.com --handle=ada.pds.example.com
+/// beet account/restore --pds=https://pds.example.com --handle=ada.pds.example.com
 /// ```
 ///
 /// Each asks at the terminal for whatever is secret, a password, a code or a
@@ -288,7 +288,7 @@ pub async fn AccountMoveVerb(
 	account: SmolStr,
 	/// The address of the host it moves to.
 	#[param]
-	host: SmolStr,
+	pds: SmolStr,
 	/// The handle it has there: one that host gives, or a domain of your own.
 	#[param]
 	handle: SmolStr,
@@ -301,14 +301,14 @@ pub async fn AccountMoveVerb(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let old = Person::sign_in(&cx.caller, &account).await?;
-	let arrival = Person::arrival(&host, handle, email, invite).await?;
-	let moving = AccountMove::begin(&old, &host, &arrival).await?;
+	let arrival = Person::arrival(&pds, handle, email, invite).await?;
+	let moving = AccountMove::begin(&old, &pds, &arrival).await?;
 	let counts = moving.carry().await?;
 	moving.request_code().await?;
 	let code = Person::ask(
 		"the code your host sent",
 		format!(
-			"all {} records are at {host}, and nothing the network sees has \
+			"all {} records are at {pds}, and nothing the network sees has \
 			 changed yet. The code your old host sent you, or its operator \
 			 gives you, moves you there: ",
 			counts.records
@@ -316,7 +316,7 @@ pub async fn AccountMoveVerb(
 	)
 	.await?;
 	moving.switch(&code).await?;
-	Response::ok_text(format!("{account} is at {host}")).xok()
+	Response::ok_text(format!("{account} is at {pds}")).xok()
 }
 
 /// Carry on at another host from the copy, with a key of your own, the host
@@ -327,7 +327,7 @@ pub async fn AccountMoveVerb(
 pub async fn AccountRestoreVerb(
 	/// The address of the host it goes to.
 	#[param]
-	host: SmolStr,
+	pds: SmolStr,
 	/// The handle it has there: one that host gives, or a domain of your own.
 	#[param]
 	handle: SmolStr,
@@ -341,8 +341,8 @@ pub async fn AccountRestoreVerb(
 ) -> Result<Response> {
 	let copy = PersonAccount::copy(&cx.caller).await?;
 	let key = Person::key().await?;
-	let arrival = Person::arrival(&host, handle, email, invite).await?;
+	let arrival = Person::arrival(&pds, handle, email, invite).await?;
 	let resolver = PersonAccount::resolver(&cx.caller).await?;
-	copy.restore(&resolver, &key, &host, &arrival).await?;
-	Response::ok_text(format!("your account is at {host}")).xok()
+	copy.restore(&resolver, &key, &pds, &arrival).await?;
+	Response::ok_text(format!("your account is at {pds}")).xok()
 }

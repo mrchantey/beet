@@ -134,11 +134,11 @@ impl PasswordVerifier {
 	fn keep_as(
 		&self,
 		password: &str,
-		(id, key): (&SmolStr, &PasswordKey),
+		key: &PasswordKey,
 	) -> Result<KeptPassword> {
 		let salt = SecureRandom::new()?.bytes::<16>();
 		KeptPassword {
-			key: id.clone(),
+			key: key.id(),
 			cost: self.cost,
 			salt: URL_SAFE_NO_PAD.encode(&salt).into(),
 			mac: URL_SAFE_NO_PAD
@@ -173,7 +173,7 @@ impl PasswordVerifier {
 		let newest = self.keys.newest();
 		match key.verify(&hash, &URL_SAFE_NO_PAD.decode(kept.mac.as_str())?) {
 			false => PasswordCheck::Wrong,
-			true if &kept.key == newest.0 && kept.cost == self.cost => {
+			true if kept.key == newest.id() && kept.cost == self.cost => {
 				PasswordCheck::Right
 			}
 			true => PasswordCheck::Moved(self.keep_as(password, newest)?),
@@ -208,14 +208,21 @@ impl PasswordCost {
 }
 
 /// The keys of a [`PasswordVerifier`], newest first, kept in a
-/// [`SecretStore`] as `id:key` apart by spaces. [`Debug`] shows no key.
+/// [`SecretStore`] as each one's 32 bytes in hex, apart by spaces: one is made
+/// as any secret is, `openssl rand -hex 32`, and replaced by writing another
+/// ahead of it. [`Debug`] shows no key.
 #[derive(Clone, PartialEq, Eq)]
-pub struct PasswordKeys(Vec<(SmolStr, PasswordKey)>);
+pub struct PasswordKeys(Vec<PasswordKey>);
 
 #[derive(Clone, PartialEq, Eq)]
 struct PasswordKey([u8; 32]);
 
 impl PasswordKey {
+	/// What a row names it by, which says nothing of the key.
+	fn id(&self) -> SmolStr {
+		digest_ext::to_hex(&HmacSha256::sign(&self.0, b"password key id")[..6])
+			.into()
+	}
 	fn sign(&self, hash: &[u8]) -> [u8; 32] { HmacSha256::sign(&self.0, hash) }
 	fn verify(&self, hash: &[u8], mac: &[u8]) -> bool {
 		HmacSha256::verify(&self.0, hash, mac)
@@ -228,38 +235,31 @@ impl PasswordKeys {
 
 	/// These with a new one ahead of them.
 	pub fn rolled(mut self) -> Result<Self> {
-		let mut random = SecureRandom::new()?;
-		let id = URL_SAFE_NO_PAD.encode(&random.bytes::<6>()).into();
-		self.0.insert(0, (id, PasswordKey(random.bytes())));
+		self.0
+			.insert(0, PasswordKey(SecureRandom::new()?.bytes()));
 		self.xok()
 	}
 
-	fn newest(&self) -> (&SmolStr, &PasswordKey) {
-		let (id, key) = &self.0[0];
-		(id, key)
-	}
+	fn newest(&self) -> &PasswordKey { &self.0[0] }
 
 	fn get(&self, id: &str) -> Option<&PasswordKey> {
-		self.0
-			.iter()
-			.find(|(held, _)| held == id)
-			.map(|(_, key)| key)
+		self.0.iter().find(|key| key.id() == id)
 	}
 }
 
 impl core::fmt::Debug for PasswordKeys {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		f.debug_list()
-			.entries(self.0.iter().map(|(id, _)| id))
+			.entries(self.0.iter().map(PasswordKey::id))
 			.finish()
 	}
 }
 
 impl core::fmt::Display for PasswordKeys {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-		for (index, (id, key)) in self.0.iter().enumerate() {
+		for (index, key) in self.0.iter().enumerate() {
 			let gap = if index == 0 { "" } else { " " };
-			write!(f, "{gap}{id}:{}", URL_SAFE_NO_PAD.encode(&key.0))?;
+			write!(f, "{gap}{}", digest_ext::to_hex(&key.0))?;
 		}
 		Ok(())
 	}
@@ -270,16 +270,19 @@ impl core::str::FromStr for PasswordKeys {
 	fn from_str(text: &str) -> Result<Self> {
 		let keys = text
 			.split_whitespace()
-			.map(|entry| {
-				let (id, key) = entry.split_once(':')?;
-				let key = URL_SAFE_NO_PAD.decode(key).ok()?.try_into().ok()?;
-				Some((SmolStr::new(id), PasswordKey(key)))
+			.map(|key| {
+				digest_ext::from_hex(key)
+					.ok()?
+					.try_into()
+					.ok()
+					.map(PasswordKey)
 			})
 			.collect::<Option<Vec<_>>>()
 			.filter(|keys| !keys.is_empty())
 			.ok_or_else(|| {
 				bevyhow!(
-					"the keys of a `PasswordVerifier` read `id:key`, apart by \
+					"the keys of a `PasswordVerifier` are each 32 random \
+					 bytes in hex, ie `openssl rand -hex 32`, apart by \
 					 spaces, the newest first"
 				)
 			})?;

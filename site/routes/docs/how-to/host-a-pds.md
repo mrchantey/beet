@@ -21,15 +21,16 @@ Copy `examples/pds/main.bsx` into a folder of its own, ie `my-pds/main.bsx`, and
 
 ## Make its three secrets
 
-`PDS_SECRET` seals every account's signing key, `PDS_ROTATION_KEY` is what the server changes its accounts' identities with, and `PDS_PASSWORD_KEYS` is mixed into every password before it is kept, so whoever takes the accounts alone has nothing to guess against. Make the first two once and keep a copy of all three somewhere else: without the first no account here signs again, without the second none can be moved by this server, and without the third everyone chooses their password again.
+`PDS_SECRET` seals every account's signing key, `PDS_ROTATION_KEY` is what the server changes its accounts' identities with, and `PDS_PASSWORD_KEYS` is mixed into every password before it is kept, so whoever takes the accounts alone has nothing to guess against. Make each once and keep a copy of all three somewhere else: without the first no account here signs again, without the second none can be moved by this server, and without the third everyone chooses their password again.
 
 ```sh
 beet vault/keygen
 openssl rand -hex 32 | beet secrets/set PDS_SECRET --role=env_var
 openssl rand -hex 32 | beet secrets/set PDS_ROTATION_KEY --role=env_var
+openssl rand -hex 32 | beet secrets/set PDS_PASSWORD_KEYS --role=env_var
 ```
 
-The server makes the third itself the first time it starts. They are sealed in `secrets.toml` beside the entry, as the [secrets](/docs/secrets) tutorial explains. To keep the rotation key where no one on the machine can copy it, make an AWS KMS key of spec `ECC_NIST_P256` and usage `SIGN_VERIFY` instead and name its ARN on the declaration: `<PdsService rotation_kms="arn:aws:kms:.."/>`.
+They are sealed in `secrets.toml` beside the entry, as the [secrets](/docs/secrets) tutorial explains. To keep the rotation key where no one on the machine can copy it, make an AWS KMS key of spec `ECC_NIST_P256` and usage `SIGN_VERIFY` instead and name its ARN on the declaration: `<PdsService rotation_kms="arn:aws:kms:.."/>`.
 
 ## Name it
 
