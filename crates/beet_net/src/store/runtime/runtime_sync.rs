@@ -88,7 +88,47 @@ struct RuntimeEdit {
 	left: Option<Cid>,
 	/// Why the runtime refuses it as it is.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	refused: Option<SmolStr>,
+	refused: Option<EditRefusal>,
+}
+
+/// Why a runtime refuses a record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct EditRefusal {
+	/// The reason, as a person reads it.
+	reason: SmolStr,
+	/// Where it was for want of room, the bytes there were: it is sent again
+	/// once there are more.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	room: Option<u64>,
+}
+
+impl EditRefusal {
+	/// Refused for `reason` until it changes.
+	fn new(reason: impl Into<SmolStr>) -> Self {
+		Self {
+			reason: reason.into(),
+			room: None,
+		}
+	}
+
+	/// Refused where only `room` bytes were left.
+	fn full(room: u64) -> Self {
+		Self {
+			reason: format!(
+				"your account may keep {room} more bytes there, which is less \
+				 than it takes, so it waits on this device until you remove \
+				 something"
+			)
+			.into(),
+			room: Some(room),
+		}
+	}
+
+	/// Whether `room` bytes are more than there were when it was refused for
+	/// want of them.
+	fn is_over(&self, room: u64) -> bool {
+		self.room.is_some_and(|before| before < room)
+	}
 }
 
 impl RuntimeEdit {
@@ -601,7 +641,7 @@ impl RuntimeSync {
 				let reason = RuntimeRecords::too_large(size).to_string();
 				settled.push(edits.put_write(
 					RuntimeEdit {
-						refused: Some(reason.trim().into()),
+						refused: Some(EditRefusal::new(reason.trim())),
 						..edit
 					},
 					mark,
@@ -751,14 +791,25 @@ impl RuntimeSync {
 					report.pushed.push(place);
 				}
 				ChangeOutcome::Overtaken => {}
-				ChangeOutcome::Refused(reason) => {
+				ChangeOutcome::Full(_) | ChangeOutcome::Refused(_) => {
+					let refusal = match outcome {
+						ChangeOutcome::Full(room) => EditRefusal::full(*room),
+						ChangeOutcome::Refused(reason) => {
+							EditRefusal::new(reason.clone())
+						}
+						_ => continue,
+					};
+					report.refused.push((
+						place.0,
+						place.1,
+						refusal.reason.clone(),
+					));
 					// unless it was changed since
 					if let Some(edit) = &mut record.next.edit
 						&& edit.written == change.written
 					{
-						edit.refused = Some(reason.clone());
+						edit.refused = Some(refusal);
 					}
-					report.refused.push((place.0, place.1, reason.clone()));
 				}
 			}
 			records.push(record);
@@ -783,6 +834,7 @@ impl RuntimeSync {
 			};
 			self.lay(&mut records[idx], row, upstream.written, &mut report)?;
 		}
+		self.make_room(&mut records, reply.room).await?;
 		let mut writes = Vec::new();
 		for record in records {
 			writes.extend(self.writes(record)?);
@@ -799,6 +851,37 @@ impl RuntimeSync {
 		writes.push(cursors.put_write(next, Precondition::Matches(cid))?);
 		self.local.apply(writes).await?;
 		report.xok()
+	}
+
+	/// Send again each record refused where there was less than `room`, those
+	/// not among `records` joining them.
+	async fn make_room(
+		&self,
+		records: &mut Vec<LocalRecord>,
+		room: u64,
+	) -> Result {
+		let is_over = |edit: &RuntimeEdit| {
+			edit.refused
+				.as_ref()
+				.is_some_and(|refusal| refusal.is_over(room))
+		};
+		let edits = self.local.table::<RuntimeEdit>();
+		for edit in edits.scan_all(default()).await? {
+			let is_read = records.iter().any(|record| {
+				record.table == edit.table && record.key == edit.record
+			});
+			if is_over(&edit) && !is_read {
+				records.push(self.read(edit.table, edit.record).await?);
+			}
+		}
+		for edit in records
+			.iter_mut()
+			.filter_map(|record| record.next.edit.as_mut())
+			.filter(|edit| is_over(edit))
+		{
+			edit.refused = None;
+		}
+		OK
 	}
 
 	async fn read(&self, table: SmolStr, key: TableKey) -> Result<LocalRecord> {
@@ -1094,6 +1177,13 @@ mod test {
 	impl Runtime {
 		fn new() -> Self { Self::over(tables()) }
 
+		/// One of an account that may keep `bytes`.
+		fn holding(bytes: u64) -> Self {
+			let mut runtime = Self::new();
+			runtime.records = runtime.records.with_limit(bytes);
+			runtime
+		}
+
 		fn over(tables: TableStore) -> Self {
 			Self {
 				records: RuntimeRecords::new(tables, &collections()),
@@ -1257,6 +1347,42 @@ mod test {
 		for device in [&laptop, &phone] {
 			device.sync().await.is_quiet().xpect_true();
 		}
+	}
+
+	/// A record there is no room for stays on its device, whatever is with it
+	/// made, and is made by itself once another device removes something.
+	#[beet_core::test]
+	async fn a_full_account_keeps_its_change_until_there_is_room() {
+		let runtime = Runtime::holding(1_200);
+		let (laptop, phone) = (runtime.device(), runtime.device());
+		let long = |key: &str| (id(key), "x".repeat(600));
+		let create = async |device: &Device, (id, title): (RecordId, String)| {
+			let value = value!({ "title": (title.as_str()) });
+			device
+				.0
+				.change(&id, vec![RecordOp::Create { value }])
+				.await
+				.unwrap();
+		};
+		create(&laptop, long(KEY)).await;
+		laptop.sync().await.pushed.len().xpect_eq(1);
+		phone.sync().await;
+		let (second, small) = ("3lf2a7kq3xc2b", "3lf2a7kq3xc2c");
+		create(&phone, long(second)).await;
+		create(&phone, (id(small), "small".into())).await;
+		let report = phone.sync().await;
+		report.pushed.len().xpect_eq(1);
+		report.refused.len().xpect_eq(1);
+		report.refused[0].2.as_str().xpect_contains("more bytes");
+		runtime.held(second).await.xpect_none();
+		phone.0.stored(&id(second)).await.unwrap().xpect_some();
+		// asked again it says nothing new, and a full one may still remove
+		phone.sync().await.is_quiet().xpect_true();
+		laptop.change(RecordOp::Delete).await;
+		laptop.sync().await.pushed.len().xpect_eq(1);
+		phone.sync().await.pushed.len().xpect_eq(1);
+		runtime.held(second).await.xpect_some();
+		phone.sync().await.is_quiet().xpect_true();
 	}
 
 	/// The earlier write of a field both changed loses, though it is synced

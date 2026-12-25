@@ -12,6 +12,22 @@ impl PdsHost {
 	/// The stream of everything this host tells the network.
 	const SUBSCRIBE_REPOS: &'static str = "com.atproto.sync.subscribeRepos";
 
+	/// What this host is known as: a PDS, and the host of groups where it is
+	/// one.
+	pub fn served(&self) -> Result<ServedDid> {
+		let groups = self
+			.options()
+			.groups
+			.is_some()
+			.then_some((Self::GROUP_SERVICE, Self::GROUP_SERVICE_TYPE));
+		ServedDid::new(
+			self.url(),
+			[(PlcOperation::PDS, PlcOperation::PDS_TYPE)]
+				.into_iter()
+				.chain(groups),
+		)
+	}
+
 	/// The answer to `request`, whatever was asked. The server then calls
 	/// [`settle_owed`](Self::settle_owed), once the answer is on its way,
 	/// and [`tend`](Self::tend) each minute.
@@ -89,31 +105,7 @@ impl PdsHost {
 				self.authorization_server().xok()
 			}
 			("/.well-known/atproto-did", false) => self.handle_did(&call).await,
-			("/.well-known/did.json", false) => {
-				let did = self.did()?;
-				let mut services =
-					vec![(PlcOperation::PDS, PlcOperation::PDS_TYPE)];
-				if self.options().groups.is_some() {
-					services
-						.push((Self::GROUP_SERVICE, Self::GROUP_SERVICE_TYPE));
-				}
-				let services = services
-					.into_iter()
-					.map(|(fragment, r#type)| {
-						value!({
-							"id": (format!("#{fragment}")),
-							"type": r#type,
-							"serviceEndpoint": (self.url()),
-						})
-					})
-					.collect();
-				PdsAnswer::json(value!({
-					"@context": ["https://www.w3.org/ns/did/v1"],
-					"id": (did.as_str()),
-					"service": (Value::List(services)),
-				}))
-				.xok()
-			}
+			(DidServices::PATH, false) => self.served()?.document(),
 			("/oauth/par", true) => self.push_request(&call).await,
 			("/oauth/token", true) => self.token(&call).await,
 			("/oauth/revoke", true) => self.revoke(&call).await,

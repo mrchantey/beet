@@ -104,13 +104,19 @@ impl PartitionScope {
 	/// `kept="runtime"` and nothing else, every write of one told to the
 	/// account's devices, a [`direct`](Self::direct) one too. Its writes are
 	/// held in the same transaction, so the host committing this scope lands
-	/// them so.
+	/// them so, at most `account_bytes` of records among them
+	/// ([`RuntimeTableStore::account_bytes`]).
 	#[cfg(feature = "json")]
-	pub fn with_account_records(self, collections: &Collections) -> Self {
+	pub fn with_account_records(
+		self,
+		collections: &Collections,
+		account_bytes: u64,
+	) -> Self {
 		let records = RuntimeRecords::new(
 			TableStore::from_box(self.inner.box_clone_table()),
 			collections,
-		);
+		)
+		.with_limit(account_bytes);
 		let inner: Arc<dyn TableProvider> =
 			records.store().provider().box_clone_table().into();
 		self.transaction

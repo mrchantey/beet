@@ -196,7 +196,10 @@ impl PartitionActionMiddleware {
 			.unwrap_or_default();
 		request
 			.extensions
-			.insert(scope.with_account_records(&collections));
+			.insert(scope.with_account_records(
+				&collections,
+				RuntimeTableStore::of(route).await?.account_bytes,
+			));
 		request.xok()
 	}
 }

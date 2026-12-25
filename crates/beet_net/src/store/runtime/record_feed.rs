@@ -48,6 +48,8 @@ pub struct RecordFeed {
 	tables: TableStore,
 	/// The tables fed.
 	fed: Arc<BTreeSet<SmolStr>>,
+	/// The most bytes of records it holds.
+	limit: u64,
 }
 
 /// Where a feed has come to, one row beside it.
@@ -57,6 +59,8 @@ pub struct RecordFeed {
 struct FeedHead {
 	/// The place of the last change.
 	seq: u64,
+	/// The bytes of every record there is and was ([`FeedEntry::bytes`]).
+	bytes: u64,
 }
 
 impl TableStoreRow for FeedHead {
@@ -75,18 +79,38 @@ struct FeedEntry {
 	record: TableKey,
 	/// When it was changed, as whoever changed it says.
 	written: Timestamp,
+	/// The bytes it takes, those of its row, none once removed, and those of
+	/// its place here.
+	bytes: u64,
 }
 
 impl FeedEntry {
+	/// What a record's place is counted as, so that records made and removed
+	/// without end come to a limit too.
+	const PLACE_BYTES: u64 = 128;
+
+	fn place(table: &str, record: &TableKey) -> TableKey {
+		format!("{table}/{record}").into()
+	}
+
+	/// The bytes the record `write` leaves takes.
+	fn bytes_of(write: &TableWrite) -> Result<u64> {
+		let row = match write {
+			TableWrite::Put { row, .. } => {
+				MediaType::Json.serialize(row.row())?.len() as u64
+			}
+			TableWrite::Remove { .. } => 0,
+		};
+		(row + Self::PLACE_BYTES).xok()
+	}
+
 	/// The index of [`seq`](Self::seq).
 	const SEQ: &'static str = "seq";
 }
 
 impl TableStoreRow for FeedEntry {
 	fn table_name() -> SmolStr { "feed".into() }
-	fn key(&self) -> TableKey {
-		format!("{}/{}", self.table, self.record).into()
-	}
+	fn key(&self) -> TableKey { Self::place(&self.table, &self.record) }
 	fn indexes() -> Vec<TableIndex> {
 		vec![TableIndex::new(Self::SEQ, ["seq"])]
 	}
@@ -126,7 +150,33 @@ impl RecordFeed {
 		Self {
 			tables,
 			fed: Arc::new(fed.into_iter().map(Into::into).collect()),
+			limit: u64::MAX,
 		}
+	}
+
+	/// This feed holding at most `limit` bytes of records: a write of more is
+	/// refused, a [`TableError::Limit`], and a removal never is.
+	pub fn with_limit(mut self, limit: u64) -> Self {
+		self.limit = limit;
+		self
+	}
+
+	/// The bytes of records it may still take.
+	pub async fn room(&self) -> Result<u64> {
+		self.head()
+			.await
+			.map(|(head, _)| self.limit.saturating_sub(head.bytes))
+	}
+
+	/// How many bytes more than now `write` takes, fewer where negative.
+	pub(super) async fn growth(&self, write: &TableWrite) -> Result<i64> {
+		let held = self
+			.tables
+			.table::<FeedEntry>()
+			.get(FeedEntry::place(&write.table().name, write.key()))
+			.await?
+			.map_or(0, |entry| entry.bytes);
+		(FeedEntry::bytes_of(write)? as i64 - held as i64).xok()
 	}
 
 	/// The feed of `tables`' records of each of `collections` a runtime keeps
@@ -218,11 +268,17 @@ impl RecordFeed {
 		let changed = writes
 			.iter()
 			.filter(|write| self.fed.contains(&write.table().name))
-			.map(|write| (write.table().name.clone(), write.key().clone()))
-			.collect::<BTreeSet<_>>();
+			.map(|write| {
+				let place = (write.table().name.clone(), write.key().clone());
+				(place, FeedEntry::bytes_of(write)?).xok()
+			})
+			.collect::<Result<BTreeMap<_, _>>>()?;
 		if changed.is_empty() {
 			return self.tables.apply(writes).await;
 		}
+		let is_put = writes
+			.iter()
+			.any(|write| matches!(write, TableWrite::Put { .. }));
 		let now = Timestamp::now();
 		let entries = self.tables.table::<FeedEntry>();
 		let heads = self.tables.table::<FeedHead>();
@@ -232,24 +288,31 @@ impl RecordFeed {
 			.run(|| async {
 				let (mut head, precondition) = self.head().await?;
 				let mut writes = writes.clone();
-				for (table, record) in &changed {
+				let before = head.bytes;
+				for (place, bytes) in &changed {
+					let (table, record) = place;
 					head.seq += 1;
-					let place = (table.clone(), record.clone());
-					let mut entry = FeedEntry {
+					let held =
+						entries.get(FeedEntry::place(table, record)).await?;
+					let entry = FeedEntry {
 						seq: head.seq,
 						table: table.clone(),
 						record: record.clone(),
-						written: now,
-					};
-					if let Some(written) = written.get(&place) {
-						entry.written = entries
-							.get(entry.key())
-							.await?
-							.map_or(*written, |held| {
+						written: match (written.get(place), &held) {
+							(Some(written), Some(held)) => {
 								held.written.max(*written)
-							});
-					}
+							}
+							(Some(written), None) => *written,
+							(None, _) => now,
+						},
+						bytes: *bytes,
+					};
+					head.bytes = (head.bytes + bytes)
+						.saturating_sub(held.map_or(0, |held| held.bytes));
 					writes.push(entries.put_write(entry, Precondition::Any)?);
+				}
+				if is_put && head.bytes > self.limit.max(before) {
+					return Ok(Err(self.refusal(head.bytes).into()));
 				}
 				writes.push(heads.put_write(head, precondition)?);
 				match self.tables.apply(writes).await {
@@ -258,6 +321,17 @@ impl RecordFeed {
 				}
 			})
 			.await?
+	}
+
+	/// The refusal of `bytes` of records, more than the limit.
+	fn refusal(&self, bytes: u64) -> TableError {
+		let whole = |bytes: u64| usize::try_from(bytes).unwrap_or(usize::MAX);
+		TableError::Limit {
+			backend: self.tables.describe().into(),
+			what: "bytes of records kept for one account".into(),
+			limit: whole(self.limit),
+			found: whole(bytes),
+		}
 	}
 
 	/// Whether `err` is a conflict of a write as it was asked for, rather than
@@ -291,6 +365,7 @@ impl TableLayer for RecordFeed {
 		Self {
 			tables: self.tables.partition(id)?,
 			fed: self.fed.clone(),
+			limit: self.limit,
 		}
 		.xok()
 	}
@@ -390,6 +465,40 @@ mod test {
 			}
 		}
 		told.xpect_eq(vec![1, 2]);
+	}
+
+	/// What would take it past its limit is refused whole, a smaller version
+	/// and a removal never, and what is removed makes room but for its place.
+	#[beet_core::test]
+	async fn holds_only_so_much() {
+		let feed =
+			RecordFeed::new(TableStore::new(InMemoryTableStore::new()), [NOTE])
+				.with_limit(1_000);
+		let store = feed.store();
+		let put = async |key: &str, size: usize| {
+			store
+				.put(NOTE, row(key, &"x".repeat(size)), Precondition::Any)
+				.await
+		};
+		put("a", 500).await.unwrap();
+		let left = feed.room().await.unwrap();
+		put("b", 400)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("bytes of records kept for one account");
+		feed.room().await.unwrap().xpect_eq(left);
+		let brim = left as usize - 200;
+		put("b", brim).await.unwrap();
+		feed.clone()
+			.with_limit(10)
+			.store()
+			.put(NOTE, row("a", "less"), Precondition::Any)
+			.await
+			.unwrap();
+		store.remove(NOTE, "a", Precondition::Any).await.unwrap();
+		store.remove(NOTE, "b", Precondition::Any).await.unwrap();
+		feed.room().await.unwrap().xpect_eq(1_000 - 2 * 128);
 	}
 
 	/// Two writers at once each have a place, and a write refused by what it

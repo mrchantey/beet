@@ -32,7 +32,7 @@ use beet_scene::prelude::*;
 /// its extensions, anyone else anonymous. The service is
 /// `did:web:<host>#beet_records` ([`RecordsClient::service`]), its host the
 /// package's homepage (`<RuntimeConfig homepage>`), whose did document it
-/// serves at [`DID_DOCUMENT`](Self::DID_DOCUMENT) so a PDS finds it; a
+/// serves ([`DidServices`]) so a PDS finds it; a
 /// package declaring no homepage names no service and admits no account.
 /// What the caller is in the package's space ([`MemberAccess`]) is read
 /// only for a collection granting members or a role a verb, and answered
@@ -82,15 +82,7 @@ pub fn ServeRecords() -> impl Bundle {
 			),
 			CommitFileRoute,
 		),
-		route::exchange(
-			ServeRecords::DID_DOCUMENT,
-			Action::<Request, Response>::new_async(
-				async move |cx: ActionContext<Request>| -> Result<Response> {
-					let route = cx.caller.clone();
-					ServeRecords::did_document(&route).await
-				},
-			),
-		),
+		ServeRecords::did_services(),
 	]
 }
 
@@ -129,8 +121,6 @@ pub struct CommitFileRoute;
 impl ServeRecords {
 	/// The longest change body read.
 	pub const MAX_BODY: usize = 16 * 1024;
-	/// Where the records service's did document is served.
-	pub const DID_DOCUMENT: &'static str = "/.well-known/did.json";
 	/// The type the did document names the records service by.
 	pub const SERVICE_TYPE: &'static str = "BeetRecords";
 
@@ -172,32 +162,25 @@ impl ServeRecords {
 			.await
 	}
 
-	/// The did document of the package's records service, `did:web:<host>`
-	/// naming the service at the homepage, so an account's PDS proxies a
-	/// call to it; `404` where the package declares no homepage.
-	async fn did_document(route: &AsyncEntity) -> Result<Response> {
-		let homepage = Self::homepage(route).await;
-		let Some((homepage, host)) = homepage.as_ref().and_then(|homepage| {
-			homepage.authority().map(|host| (homepage, host))
-		}) else {
-			return Err(HttpError::new(
-				StatusCode::NOT_FOUND,
-				"the package declares no homepage (`<RuntimeConfig \
-				 homepage>`), so names no records service",
-			)
-			.into());
-		};
-		let service = RecordsClient::service(host);
-		let did = service.trim_end_matches(RecordsClient::SERVICE);
-		Response::with_json(&value!({
-			"@context": ["https://www.w3.org/ns/did/v1"],
-			"id": (did),
-			"service": [{
-				"id": (RecordsClient::SERVICE),
-				"type": (Self::SERVICE_TYPE),
-				"serviceEndpoint": (format!("{}://{host}", homepage.scheme())),
-			}],
-		}))
+	/// The package's records service, `did:web:<host>` naming it at the
+	/// homepage so an account's PDS proxies a call to it, none where the
+	/// package declares no homepage or the build proves no account.
+	fn did_services() -> impl Bundle {
+		cfg_if! {
+			if #[cfg(feature = "atproto")] {
+				DidServices::new(async |route| {
+					Self::homepage(&route)
+						.await
+						.map(|homepage| {
+							ServedDid::new(&homepage.to_string(), [(
+								RecordsClient::SERVICE,
+								Self::SERVICE_TYPE,
+							)])
+						})
+						.transpose()
+				})
+			}
+		}
 	}
 
 	/// Write the file a [`FileCommit`] names as its author's commit, as a
@@ -485,6 +468,7 @@ impl ServeRecords {
 			RuntimeTableStore::partition_id(&did, &package.package)?,
 		)?;
 		RuntimeRecords::new(tables, &package.collections)
+			.with_limit(RuntimeTableStore::of(route).await?.account_bytes)
 			.sync(sync)
 			.await?
 			.xmap(|reply| Response::with_json(&reply))?
@@ -1680,24 +1664,54 @@ mod test {
 		}
 
 		/// The records service's did document names the site's homepage, so
-		/// an account's PDS finds where to proxy a call.
+		/// an account's PDS finds where to proxy a call, and whatever else is
+		/// served at that address with it.
 		#[beet_core::test]
 		async fn serves_its_service_document() {
 			let (mut world, router) = signed_site(&[]).await;
-			send(&mut world, router, Request::get(ServeRecords::DID_DOCUMENT))
+			let records = value!({
+				"id": "#beet_records",
+				"type": "BeetRecords",
+				"serviceEndpoint": "https://beetmania.beet.org",
+			});
+			let document = |services: Vec<Value>| {
+				value!({
+					"@context": ["https://www.w3.org/ns/did/v1"],
+					"id": "did:web:beetmania.beet.org",
+					"service": (Value::List(services)),
+				})
+			};
+			let get = || Request::get(DidServices::PATH);
+			send(&mut world, router, get())
 				.await
 				.json::<Value>()
 				.await
 				.unwrap()
-				.xpect_eq(value!({
-					"@context": ["https://www.w3.org/ns/did/v1"],
-					"id": "did:web:beetmania.beet.org",
-					"service": [{
-						"id": "#beet_records",
-						"type": "BeetRecords",
-						"serviceEndpoint": "https://beetmania.beet.org",
-					}],
-				}));
+				.xpect_eq(document(vec![records.clone()]));
+			// a PDS beside it
+			world.spawn((
+				ChildOf(router),
+				DidServices::new(async |_| {
+					ServedDid::new(HOMEPAGE, [(
+						"atproto_pds",
+						"AtprotoPersonalDataServer",
+					)])?
+					.xsome()
+					.xok()
+				}),
+			));
+			world.flush();
+			let pds = value!({
+				"id": "#atproto_pds",
+				"type": "AtprotoPersonalDataServer",
+				"serviceEndpoint": "https://beetmania.beet.org",
+			});
+			send(&mut world, router, get())
+				.await
+				.json::<Value>()
+				.await
+				.unwrap()
+				.xpect_eq(document(vec![records, pds]));
 		}
 	}
 }

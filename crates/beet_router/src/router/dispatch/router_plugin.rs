@@ -110,6 +110,7 @@ impl Plugin for RouterPlugin {
 		app.register_type::<InterruptOnRun>()
 			.register_type::<InterruptOnEnd>()
 			.register_type::<PathPartial>()
+			.register_type::<SharedRoute>()
 			.register_type::<PathPattern>()
 			// what `--help` says a route does, for the routes that share a
 			// handler and differ by what they carry

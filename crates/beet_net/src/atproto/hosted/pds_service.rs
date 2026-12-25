@@ -371,7 +371,9 @@ pub fn ServePds() -> impl Bundle {
 			PdsAuthorizationServer
 		),
 		(PathPartial::new(".well-known/atproto-did"), PdsHandleDid),
-		(PathPartial::new(".well-known/did.json"), PdsDidDocument),
+		DidServices::new(async |route| {
+			PdsService::host(&route).await?.served()?.xsome().xok()
+		}),
 	]
 }
 
@@ -432,13 +434,5 @@ pub async fn PdsAuthorizationServer(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsHandleDid(cx: ActionContext<Request>) -> Result<Response> {
-	PdsService::answer(cx).await
-}
-
-/// The host's own document, which its did is read from.
-#[action]
-#[derive(Component, Reflect)]
-#[reflect(Component)]
-pub async fn PdsDidDocument(cx: ActionContext<Request>) -> Result<Response> {
 	PdsService::answer(cx).await
 }

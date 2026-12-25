@@ -73,6 +73,9 @@ pub enum ChangeOutcome {
 	/// It was not: the record is no longer the one it was made of, and what it
 	/// is now is among those sent back.
 	Overtaken,
+	/// It was not, the account keeping all it may here
+	/// ([`RuntimeTableStore::account_bytes`]) but for this many bytes.
+	Full(u64),
 	/// It was not, and as it stands never will be, ie a value its collection's
 	/// fields refuse, for this reason.
 	Refused(SmolStr),
@@ -93,6 +96,8 @@ pub struct RuntimeSyncReply {
 	/// Whether more follow it.
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
 	pub more: bool,
+	/// The bytes of records the account may still keep here.
+	pub room: u64,
 }
 
 /// One record as an account's runtime holds it.
@@ -158,12 +163,21 @@ impl RuntimeRecords {
 	pub const PAGE: usize = 100;
 
 	/// The records `tables`, an account's partition, holds of each of
-	/// `collections` kept by the runtime.
+	/// `collections` kept by the runtime, at most
+	/// [`RuntimeTableStore::ACCOUNT_BYTES`] of them.
 	pub fn new(tables: TableStore, collections: &Collections) -> Self {
 		Self {
-			feed: RecordFeed::of(tables, collections),
+			feed: RecordFeed::of(tables, collections)
+				.with_limit(RuntimeTableStore::ACCOUNT_BYTES),
 			collections: collections.runtime_kept(),
 		}
+	}
+
+	/// These records at most `bytes` of them
+	/// ([`RuntimeTableStore::account_bytes`]).
+	pub fn with_limit(mut self, bytes: u64) -> Self {
+		self.feed = self.feed.with_limit(bytes);
+		self
 	}
 
 	/// The collections kept here.
@@ -208,6 +222,7 @@ impl RuntimeRecords {
 			records,
 			seq: page.seq,
 			more: page.more,
+			room: self.feed.room().await?,
 		}
 		.xok()
 	}
@@ -256,8 +271,26 @@ impl RuntimeRecords {
 				let mut writes = Vec::new();
 				let mut written = HashMap::default();
 				let now = Timestamp::now();
+				let mut room = self.feed.room().await?;
 				for change in &request.changes {
-					match self.make(change).await? {
+					let made = match self.make(change).await? {
+						Ok(write) => {
+							let growth = self.feed.growth(&write).await?;
+							match write {
+								TableWrite::Put { .. }
+									if growth > room as i64 && growth > 0 =>
+								{
+									Err(ChangeOutcome::Full(room))
+								}
+								write => {
+									room = room.saturating_add_signed(-growth);
+									Ok(write)
+								}
+							}
+						}
+						refused => refused,
+					};
+					match made {
 						Ok(write) => {
 							written.insert(
 								(

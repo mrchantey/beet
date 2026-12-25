@@ -97,20 +97,9 @@ impl RollupTo {
 		tables: TableStore,
 		bucket: Option<BlobStore>,
 	) -> Result<TableStore> {
-		let Some(bucket) = bucket else {
-			return tables.xok();
-		};
-		cfg_if! {
-			if #[cfg(feature = "sqlite")] {
-				TableRollup::new(tables, bucket)?.store().xok()
-			} else {
-				bevybail!(
-					"`{}` cannot be kept in `{}`: a rollup's base is a SQLite \
-					 file, and this build has no `sqlite` feature",
-					tables.describe(),
-					bucket.describe()
-				)
-			}
+		match bucket {
+			Some(bucket) => TableRollup::new(tables, bucket)?.store().xok(),
+			None => tables.xok(),
 		}
 	}
 }

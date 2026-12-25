@@ -21,9 +21,11 @@ use serde::Serialize;
 /// writes in one transaction, numbered; the copies are shipped together as a
 /// segment within a second, or at once for a caller waiting on
 /// [`kept`](TableStore::kept), then removed. Segments merge as they gather,
-/// and a base, the whole partition as one SQLite file, stands for them after
-/// a day, which is when a removed row leaves the bucket
-/// ([`compact`](TableStore::compact) makes one now).
+/// and a base, every row there is, stands for them after a day, which is when
+/// a removed row leaves the bucket ([`compact`](TableStore::compact) makes one
+/// now). Each is in parts of a megabyte, its rows in order, so none is ever
+/// held whole: a partition may be larger than the memory of whatever keeps or
+/// restores it, and a base cut short goes on from its last part.
 ///
 /// ## One owner
 /// A partition is written by one machine, which the bucket decides: opening a
@@ -40,9 +42,6 @@ use serde::Serialize;
 ///
 /// ## What a dead machine loses
 /// The last second of writes, none of which were called kept.
-///
-/// A rebuild holds the whole partition in memory, so a partition is no larger
-/// than that.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -394,7 +393,7 @@ impl KeptPartition {
 	/// How many segments of a level are merged into one of the next.
 	const FAN: usize = 16;
 	/// The most batches' text shipped as one segment.
-	const SEGMENT: usize = 8 * 1024 * 1024;
+	const SEGMENT: usize = 4 * 1024 * 1024;
 	/// The oldest a base grows before another stands for it and what
 	/// followed.
 	const BASE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -455,7 +454,7 @@ impl KeptPartition {
 	/// Whether the rollup holds batches of `state`'s epoch this database does
 	/// not, which only a machine that came back older than it was finds.
 	async fn is_behind(&self, state: &RollupState) -> Result<bool> {
-		let shipped = self.folder.epoch(state.owner.epoch).await?.seq();
+		let shipped = self.folder.epoch(&state.owner.name()).await?.seq();
 		// read after the bucket was, another process perhaps shipping
 		// meanwhile what it had landed
 		let landed = self
@@ -505,7 +504,13 @@ impl KeptPartition {
 			}
 			_ => {
 				let bare = self.tables.tables().await?.is_empty();
-				let held = self.folder.before(u64::MAX).await?;
+				let epochs = self
+					.folder
+					.owner()
+					.await?
+					.map(|(owner, _)| owner.epochs())
+					.unwrap_or_default();
+				let held = self.folder.first_held(epochs).await?;
 				if !bare && held.is_some() {
 					bevybail!(
 						"the partition `{}` has rows in {} and a rollup of \
@@ -518,9 +523,10 @@ impl KeptPartition {
 				}
 				let owner = self.folder.claim(holder()).await?;
 				// read once it is claimed, so nothing more is added to it
-				let seq = match self.folder.before(owner.epoch).await? {
+				let held = self.folder.first_held(owner.after.clone());
+				let seq = match held.await? {
 					Some((epoch, held)) => {
-						self.restore(&owner, epoch, &held).await?
+						self.restore(&owner, &epoch, held).await?
 					}
 					None if bare => 0,
 					None => {
@@ -556,25 +562,38 @@ impl KeptPartition {
 				phase: RollupPhase::Adopting,
 			})
 			.await?;
-		let tables = self
-			.tables
-			.tables()
-			.await?
-			.into_iter()
-			.filter(|name| name != RollupState::TABLE)
-			.map(TableSpec::new)
-			.collect::<Vec<_>>();
-		let built = RollupFolder::scratch();
-		let made = async {
-			TableCopy::new(self.tables.clone(), TableStore::new(built.clone()))
-				.with_tables(tables)
-				.run()
-				.await?;
-			self.put_base(owner, 0, &built).await
+		let mut names = self.tables.tables().await?;
+		names.sort();
+		let mut writer = self.folder.write(&owner.name(), RollupSpan::Base {
+			seq: 0,
+			made: Timestamp::now(),
+		});
+		for name in names {
+			if name == RollupState::TABLE {
+				continue;
+			}
+			let table = TableSpec::new(name);
+			let mut scan = Scan::default().limit(TableCopy::BATCH);
+			loop {
+				let page =
+					self.tables.scan(table.clone(), scan.clone()).await?;
+				for row in page.rows {
+					writer
+						.push(TableWrite::Put {
+							table: table.clone(),
+							row,
+							precondition: Precondition::Any,
+						})
+						.await?;
+				}
+				match page.cursor {
+					Some(cursor) => scan.cursor = Some(cursor),
+					None => break,
+				}
+			}
 		}
-		.await;
-		built.store_remove().await?;
-		made.map(|_| ())
+		writer.finish().await?;
+		OK
 	}
 
 	/// Bring back the partition as `held` of `epoch` leaves it, a base of
@@ -583,8 +602,8 @@ impl KeptPartition {
 	async fn restore(
 		&self,
 		owner: &RollupOwner,
-		epoch: u64,
-		held: &RollupEpoch,
+		epoch: &EpochName,
+		mut held: RollupEpoch,
 	) -> Result<u64> {
 		let seq = held.seq();
 		self.state()
@@ -594,39 +613,19 @@ impl KeptPartition {
 				phase: RollupPhase::Restoring,
 			})
 			.await?;
-		let built = self.folder.build(epoch, held).await?;
-		let restored = async {
-			self.put_base(owner, seq, &built).await?;
-			TableCopy::new(TableStore::new(built.clone()), self.tables.clone())
-				.run()
-				.await?;
-			seq.xok()
+		let own = owner.name();
+		let base = self.folder.rebase(epoch, &mut held, &own).await?;
+		let mut rows = self.folder.read(&own, &RollupEpoch {
+			base: Some(base),
+			..default()
+		});
+		loop {
+			let page = rows.page(TableCopy::BATCH).await?;
+			if page.is_empty() {
+				return seq.xok();
+			}
+			self.tables.apply(page).await?;
 		}
-		.await;
-		built.store_remove().await?;
-		restored
-	}
-
-	/// Write the database `built`, the partition as of the batch `seq`, as a
-	/// base.
-	async fn put_base(
-		&self,
-		owner: &RollupOwner,
-		seq: u64,
-		built: &SqliteStore,
-	) -> Result<RollupBase> {
-		let base = RollupBase {
-			seq,
-			made: Timestamp::now(),
-		};
-		// a database never written to has no bytes: any table makes it one
-		if TableStore::new(built.clone()).tables().await?.is_empty() {
-			built.ensure_table(TableSpec::new("rollup_empty")).await?;
-		}
-		self.folder
-			.put_base(owner.epoch, &base, built.to_bytes().await?)
-			.await?;
-		base.xok()
 	}
 
 	/// Remove every row held here, the state saying so until the last is
@@ -787,7 +786,7 @@ impl KeptPartition {
 		if shipping.as_ref().is_none_or(|held| held.owner != *owner) {
 			*shipping = Some(Shipping {
 				owner: owner.clone(),
-				held: self.folder.epoch(owner.epoch).await?,
+				held: self.folder.epoch(&owner.name()).await?,
 			});
 		}
 		shipping
@@ -810,20 +809,22 @@ impl KeptPartition {
 				return OK;
 			};
 			let held = self.held(owner, shipping).await?;
-			self.folder
-				.put_segment(owner.epoch, &segment, &writes)
-				.await?;
+			let mut writer = self.folder.write(&owner.name(), segment);
+			for write in writes.into_writes() {
+				writer.push(write).await?;
+			}
+			let run = writer.finish().await?;
 			self.still_owned(owner).await?;
 			// put there, and there while the partition was this machine's: so
 			// whoever takes it next finds it
-			self.shipped.fetch_max(segment.to, Ordering::SeqCst);
+			self.shipped.fetch_max(segment.to(), Ordering::SeqCst);
 			self.tables
 				.expire(
 					TableSpec::of::<RollupBatch>(),
 					self.batches()
 						.scan_stored(
 							Scan::default()
-								.before(RollupBatch::after(segment.to)),
+								.before(RollupBatch::after(segment.to())),
 						)
 						.await?
 						.into_iter()
@@ -833,11 +834,11 @@ impl KeptPartition {
 				.await?;
 			// another process of this machine shipped some since the folder
 			// was read, and what follows a gap is never merged over it
-			if segment.from != held.seq() + 1 {
+			if segment.from() != held.seq() + 1 {
 				*shipping = None;
 				continue;
 			}
-			held.segments.push(segment);
+			held.segments.push(run);
 			if let Err(err) = self.tidy(owner, held).await {
 				// what was shipped stays shipped, the folder read again
 				*shipping = None;
@@ -853,14 +854,13 @@ impl KeptPartition {
 	}
 
 	/// The next batches to ship, as one segment's writes.
-	async fn waiting(
-		&self,
-	) -> Result<Option<(RollupSegment, Vec<TableWrite>)>> {
+	async fn waiting(&self) -> Result<Option<(RollupSpan, MergedWrites)>> {
 		let table = self.batches();
-		let mut segment: Option<RollupSegment> = None;
+		// the first and the last batch
+		let mut span: Option<(u64, u64)> = None;
 		let mut merged = MergedWrites::default();
 		let (mut text, mut size) = (String::new(), 0);
-		let mut scan = Scan::default().limit(16);
+		let mut scan = Scan::default().limit(4);
 		loop {
 			let page = table.scan(scan.clone()).await?;
 			for part in page.rows {
@@ -874,28 +874,26 @@ impl KeptPartition {
 						.deserialize::<Vec<TableWrite>>(text.as_bytes())?,
 				);
 				text.clear();
-				segment
-					.get_or_insert(RollupSegment {
-						from: part.seq,
-						to: part.seq,
-						level: 0,
-					})
-					.to = part.seq;
+				span.get_or_insert((part.seq, part.seq)).1 = part.seq;
 				if size >= Self::SEGMENT {
-					return segment
-						.map(|segment| (segment, merged.into_writes()))
-						.xok();
+					return Self::segment(span, merged).xok();
 				}
 			}
 			match page.cursor {
 				Some(cursor) => scan.cursor = Some(cursor),
-				None => {
-					return segment
-						.map(|segment| (segment, merged.into_writes()))
-						.xok();
-				}
+				None => return Self::segment(span, merged).xok(),
 			}
 		}
+	}
+
+	/// The segment of the batches `span`, whose writes are `merged`.
+	fn segment(
+		span: Option<(u64, u64)>,
+		merged: MergedWrites,
+	) -> Option<(RollupSpan, MergedWrites)> {
+		let (from, to) = span?;
+		let level = 0;
+		Some((RollupSpan::Segment { from, to, level }, merged))
 	}
 
 	/// Merge segments that have gathered, and make a base once one is due.
@@ -904,54 +902,39 @@ impl KeptPartition {
 		owner: &RollupOwner,
 		held: &mut RollupEpoch,
 	) -> Result {
-		let made = held.base.map_or(owner.since, |base| base.made);
-		if Timestamp::now() >= made + Self::BASE_AGE {
+		let made = held.made().unwrap_or(owner.since);
+		if held.begun.is_some() || Timestamp::now() >= made + Self::BASE_AGE {
 			return self.rebase(owner, held).await;
 		}
-		while let Some(merged) = held.gathered(Self::FAN) {
-			let first = held.segments.len() - Self::FAN;
-			let mut writes = MergedWrites::default();
-			for segment in &held.segments[first..] {
-				writes.extend(self.folder.segment(owner.epoch, segment).await?);
-			}
-			self.folder
-				.put_segment(owner.epoch, &merged, &writes.into_writes())
-				.await?;
+		while held.is_gathered(Self::FAN) {
+			self.folder.merge(&owner.name(), held, Self::FAN).await?;
 			self.still_owned(owner).await?;
-			for segment in held.segments.drain(first..) {
-				held.spent
-					.push(RollupFolder::segment_path(owner.epoch, &segment)?);
-			}
-			held.segments.push(merged);
 			self.folder.remove(&held.spent).await?;
 			held.spent.clear();
 		}
 		OK
 	}
 
-	/// A base in place of everything `held`, built from what is in the
-	/// bucket, so it is of one moment whatever lands meanwhile.
+	/// A base in place of everything `held`, or of what one cut short was to
+	/// stand for, made of what is in the bucket, so it is of one moment
+	/// whatever lands meanwhile.
 	async fn rebase(
 		&self,
 		owner: &RollupOwner,
 		held: &mut RollupEpoch,
 	) -> Result {
-		let built = self.folder.build(owner.epoch, held).await?;
-		let base = self.put_base(owner, held.seq(), &built).await;
-		built.store_remove().await?;
-		let base = base?;
+		let epoch = owner.name();
+		let base = self.folder.rebase(&epoch, held, &epoch).await?;
 		self.still_owned(owner).await?;
-		for segment in held.segments.drain(..) {
-			held.spent
-				.push(RollupFolder::segment_path(owner.epoch, &segment)?);
-		}
+		let seq = base.span.to();
+		held.begun = None;
+		held.segments.retain(|run| run.span.to() > seq);
 		if let Some(before) = held.base.replace(base) {
-			held.spent
-				.push(RollupFolder::base_path(owner.epoch, &before)?);
+			held.spent.extend(before.paths(&epoch)?);
 		}
 		self.folder.remove(&held.spent).await?;
 		held.spent.clear();
-		self.folder.forget_before(owner.epoch).await
+		self.folder.forget_before(owner).await
 	}
 
 	/// Ship what is waiting, then make a base of it all where anything has
@@ -961,14 +944,14 @@ impl KeptPartition {
 		let owner = self.opened().await?.state.owner;
 		let mut shipping = self.shipping.lock().await;
 		let held = self.held(&owner, &mut shipping).await?;
-		if held.segments.is_empty() {
-			return OK;
+		// again where a base cut short was finished first
+		while !held.segments.is_empty() {
+			if let Err(err) = self.rebase(&owner, held).await {
+				*shipping = None;
+				return Err(err);
+			}
 		}
-		let made = self.rebase(&owner, held).await;
-		if made.is_err() {
-			*shipping = None;
-		}
-		made
+		OK
 	}
 
 	/// The partition is this machine's as of now, else it writes no more.
@@ -1007,32 +990,7 @@ impl RollupState {
 	}
 }
 
-/// The writes of several batches as the fewest leaving the same rows: the
-/// last of each row, in the order the rows were first written.
-#[derive(Default)]
-struct MergedWrites {
-	writes: Vec<TableWrite>,
-	places: HashMap<(SmolStr, TableKey), usize>,
-}
-
-impl MergedWrites {
-	fn extend(&mut self, writes: Vec<TableWrite>) {
-		for write in writes {
-			let slot = (write.table().name.clone(), write.key().clone());
-			match self.places.get(&slot) {
-				Some(place) => self.writes[*place] = write,
-				None => {
-					self.places.insert(slot, self.writes.len());
-					self.writes.push(write);
-				}
-			}
-		}
-	}
-
-	fn into_writes(self) -> Vec<TableWrite> { self.writes }
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "sqlite"))]
 mod test {
 	use super::*;
 	use table_test::NamedRow;
@@ -1076,7 +1034,17 @@ mod test {
 			.await
 			.unwrap()
 			.into_iter()
-			.map(|path| path.to_string())
+			.map(|path| {
+				// a holder's name is made up
+				path.as_str()
+					.split('/')
+					.map(|part| match part.split_once('-') {
+						Some((epoch, _)) if epoch.len() == 10 => epoch,
+						_ => part,
+					})
+					.collect::<Vec<_>>()
+					.join("/")
+			})
 			.collect::<Vec<_>>();
 		files.sort();
 		files
@@ -1297,8 +1265,8 @@ mod test {
 			store.kept().await.unwrap();
 		}
 		files(&bucket).await.xpect_eq(vec![
-			"+rollup/0000000001/00000000000000000001-00000000000000000016-1.json",
-			"+rollup/0000000001/00000000000000000017-00000000000000000017-0.json",
+			"+rollup/0000000001/00000000000000000001-00000000000000000016-1-000000-end.json",
+			"+rollup/0000000001/00000000000000000017-00000000000000000017-0-000000-end.json",
 			"+rollup/owner.json",
 		]);
 		rows(&machine("gathering-reader", &bucket).store())
@@ -1318,6 +1286,122 @@ mod test {
 		rows(&machine("gathering-last", &bucket).store())
 			.await
 			.xpect_eq("row1=16 row2=14");
+	}
+
+	/// Rows of `size` bytes, `count` of them from `first`.
+	async fn fill(store: &TableStore, first: i64, count: i64, size: usize) {
+		let text = "x".repeat(size);
+		for value in first..first + count {
+			put(store, &format!("{value:03}-{text}"), value).await.unwrap();
+		}
+	}
+
+	/// A partition of many parts is kept, folded and restored with no file
+	/// larger than one, each row as it was last written and a removed one in
+	/// none.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn kept_in_parts() {
+		let bucket = BlobStore::temp();
+		let store = machine("in-parts", &bucket).store();
+		let size = 100_000;
+		fill(&store, 0, 25, size).await;
+		store.kept().await.unwrap();
+		store.compact().await.unwrap();
+		// one written again, one removed, and some after
+		let long = "x".repeat(size);
+		put(&store, &format!("003-{long}"), 1_003).await.unwrap();
+		store
+			.table::<NamedRow>()
+			.remove(format!("004-{long}"))
+			.await
+			.unwrap();
+		fill(&store, 25, 15, size).await;
+		store.kept().await.unwrap();
+		for path in bucket.list().await.unwrap() {
+			let bytes = bucket.get(&path).await.unwrap().len();
+			bytes.xpect_less_or_equal_to(RollupFolder::PART + 2);
+		}
+		let read = |name: &'static str| {
+			let bucket = bucket.clone();
+			async move {
+				machine(name, &bucket)
+					.store()
+					.table::<NamedRow>()
+					.get_all()
+					.await
+					.unwrap()
+					.into_iter()
+					.map(|row| row.value)
+					.collect::<Vec<_>>()
+			}
+		};
+		let expected = (0..40)
+			.filter(|value| *value != 4)
+			.map(|value| if value == 3 { 1_003 } else { value })
+			.collect::<Vec<_>>();
+		read("in-parts-reader").await.xpect_eq(expected.clone());
+		files(&bucket)
+			.await
+			.iter()
+			.filter(|file| file.contains("/base-"))
+			.count()
+			.xpect_greater_than(3);
+		read("in-parts-again").await.xpect_eq(expected);
+	}
+
+	/// A base cut short at any of its parts counts for nothing, and is gone on
+	/// with from there.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn goes_on_with_a_base_cut_short() {
+		let size = 100_000;
+		for parts in [1, 4] {
+			let bucket = BlobStore::temp();
+			let store = machine(&format!("cut-{parts}"), &bucket).store();
+			fill(&store, 0, 25, size).await;
+			store.kept().await.unwrap();
+			let folder = RollupFolder::new(&bucket, None).unwrap();
+			let epoch = folder.owner().await.unwrap().unwrap().0.name();
+			let mut held = folder.epoch(&epoch).await.unwrap();
+			// as a machine stopped after some of its parts leaves it
+			let whole = folder.rebase(&epoch, &mut held, &epoch).await.unwrap();
+			let paths = whole.paths(&epoch).unwrap();
+			paths.len().xpect_eq(5);
+			folder.remove(&paths[parts..]).await.unwrap();
+			let begun = folder.epoch(&epoch).await.unwrap();
+			begun.base.is_none().xpect_true();
+			begun.begun.unwrap().parts.xpect_eq(parts as u32);
+			let first = bucket
+				.with_subfolder(FwdPath::new("+rollup").unwrap())
+				.get_versioned(&paths[0])
+				.await
+				.unwrap()
+				.unwrap()
+				.1;
+
+			let store = machine(&format!("cut-{parts}"), &bucket).store();
+			fill(&store, 25, 1, 1).await;
+			store.kept().await.unwrap();
+			let based = folder.epoch(&epoch).await.unwrap();
+			based.base.xpect_eq(Some(whole));
+			based.begun.is_none().xpect_true();
+			based.seq().xpect_eq(26);
+			bucket
+				.with_subfolder(FwdPath::new("+rollup").unwrap())
+				.get_versioned(&paths[0])
+				.await
+				.unwrap()
+				.unwrap()
+				.1
+				.xpect_eq(first);
+			machine(&format!("cut-reader-{parts}"), &bucket)
+				.store()
+				.table::<NamedRow>()
+				.get_all()
+				.await
+				.unwrap()
+				.len()
+				.xpect_eq(26);
+		}
 	}
 
 	/// A bucket out of reach refuses what asks to be kept and loses nothing:
