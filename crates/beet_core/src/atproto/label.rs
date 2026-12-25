@@ -88,7 +88,7 @@ impl LabelValue {
 /// let post =
 /// 	LabelSubject::parse("at://did:web:ada.example/com.example.post/a")
 /// 		.unwrap();
-/// post.account().xpect_eq(account.account());
+/// post.account().xpect_eq(account.account().clone());
 /// LabelSubject::parse("https://ada.example").unwrap_err();
 /// ```
 #[derive(
