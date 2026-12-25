@@ -194,12 +194,14 @@ impl PartitionActionMiddleware {
 			})
 			.await??
 			.unwrap_or_default();
+		let account_bytes = RuntimeTableStore::of(route).await?.account_bytes;
+		// one whose records went elsewhere is told so, not shown what it left
+		RuntimeRecords::new(scope.direct().clone(), &collections)
+			.assert_open()
+			.await?;
 		request
 			.extensions
-			.insert(scope.with_account_records(
-				&collections,
-				RuntimeTableStore::of(route).await?.account_bytes,
-			));
+			.insert(scope.with_account_records(&collections, account_bytes));
 		request.xok()
 	}
 }

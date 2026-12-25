@@ -66,15 +66,27 @@ pub struct RecordFeed {
 #[derive(
 	Debug, Default, Clone, PartialEq, Serialize, Deserialize, TypePath,
 )]
-struct FeedHead {
+pub(super) struct FeedHead {
 	/// The place of the last change.
-	seq: u64,
+	pub seq: u64,
 	/// The bytes of every record there is and was ([`FeedEntry::bytes`]).
-	bytes: u64,
+	pub bytes: u64,
 	/// Each line of places there was, the last the one written now, none
 	/// before anything is.
 	#[serde(default)]
-	lines: Vec<FeedLine>,
+	pub lines: Vec<FeedLine>,
+	/// What the partition is to its account's records, `None` for the first
+	/// runtime a package names. Kept here, so a change landing as it closes
+	/// is refused with it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub standing: Option<RuntimeStanding>,
+	/// What waits to be woken once it opens.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub wakes: Vec<Wake>,
+	/// How many times records began arriving from another, so only the last
+	/// to begin goes on.
+	#[serde(default)]
+	pub loads: u32,
 }
 
 /// One line of a [`RecordFeed`]'s places.
@@ -107,7 +119,7 @@ impl FeedLine {
 
 impl FeedHead {
 	/// Begin a new line, the one written until now cut where it came to.
-	fn begin_line(&mut self) {
+	pub(super) fn begin_line(&mut self) {
 		match self.lines.last_mut() {
 			Some(line) => line.end = Some(self.seq),
 			// whatever came before the partition was, came to nothing here
@@ -254,13 +266,10 @@ impl FeedEntry {
 
 	/// The bytes the record `write` leaves takes.
 	fn bytes_of(write: &TableWrite) -> Result<u64> {
-		let row = match write {
-			TableWrite::Put { row, .. } => {
-				MediaType::Json.serialize(row.row())?.len() as u64
-			}
-			TableWrite::Remove { .. } => 0,
-		};
-		(row + Self::PLACE_BYTES).xok()
+		match write {
+			TableWrite::Put { row, .. } => RecordFeed::bytes_of(Some(row)),
+			TableWrite::Remove { .. } => RecordFeed::bytes_of(None),
+		}
 	}
 
 	/// The index of [`seq`](Self::seq).
@@ -322,6 +331,54 @@ impl RecordFeed {
 	pub fn with_limit(mut self, limit: u64) -> Self {
 		self.limit = limit;
 		self
+	}
+
+	/// The partition's own tables, a write of them fed to nobody.
+	pub(super) fn tables(&self) -> &TableStore { &self.tables }
+
+	/// The most bytes of records it holds.
+	pub(super) fn limit(&self) -> u64 { self.limit }
+
+	/// The bytes a record of `row` takes, `None` one removed.
+	pub(super) fn bytes_of(row: Option<&StoredRow>) -> Result<u64> {
+		let row = match row {
+			Some(row) => MediaType::Json.serialize(row.row())?.len() as u64,
+			None => 0,
+		};
+		(row + FeedEntry::PLACE_BYTES).xok()
+	}
+
+	/// The writes putting `record` here at the place it had elsewhere.
+	pub(super) fn restored(
+		&self,
+		record: &RuntimeRecord,
+	) -> Result<[TableWrite; 2]> {
+		let table = SmolStr::from(record.collection.as_str());
+		let key = TableKey::from(record.key.as_str());
+		let row = record.stored()?;
+		let entry = FeedEntry {
+			seq: record.place,
+			table: table.clone(),
+			record: key.clone(),
+			written: record.written,
+			bytes: Self::bytes_of(row.as_ref())?,
+			call: record.call,
+		};
+		let precondition = Precondition::Any;
+		let table = table.into();
+		let record = match row {
+			Some(row) => TableWrite::Put {
+				table,
+				row,
+				precondition,
+			},
+			None => TableWrite::Remove {
+				table,
+				key,
+				precondition,
+			},
+		};
+		[record, self.tables.table().put_write(entry, Precondition::Any)?].xok()
 	}
 
 	/// The bytes of records it may still take.
@@ -440,9 +497,7 @@ impl RecordFeed {
 		}
 		KnownVersion {
 			version: self
-				.tables
-				.table::<FeedVersion>()
-				.scan_all(FeedVersion::scan(table, record))
+				.versions(table, record)
 				.await?
 				.into_iter()
 				.filter(|version| version.place <= end)
@@ -477,7 +532,19 @@ impl RecordFeed {
 		self.tables.table().put_write(version, Precondition::Any)
 	}
 
-	/// The device's call that last changed the record at `record` of `table`,
+	/// Every version kept of the record at `record` of `table`.
+	pub(super) async fn versions(
+		&self,
+		table: &str,
+		record: &TableKey,
+	) -> Result<Vec<FeedVersion>> {
+		self.tables
+			.table::<FeedVersion>()
+			.scan_all(FeedVersion::scan(table, record))
+			.await
+	}
+
+	/// The device's calls that last changed the record at `record` of `table`,
 	/// in any line.
 	pub(super) async fn calls(
 		&self,
@@ -490,9 +557,7 @@ impl RecordFeed {
 			.get(FeedEntry::place(table, record))
 			.await?
 			.and_then(|entry| entry.call);
-		self.tables
-			.table::<FeedVersion>()
-			.scan_all(FeedVersion::scan(table, record))
+		self.versions(table, record)
 			.await?
 			.into_iter()
 			.filter_map(|version| version.call)
@@ -589,6 +654,10 @@ impl RecordFeed {
 		ConflictRetry::default()
 			.run(|| async {
 				let (mut head, precondition) = self.head().await?;
+				let standing = head.standing();
+				if !standing.is_keeping() {
+					return Ok(Err(RuntimeElsewhere { standing }.into()));
+				}
 				let mut writes = writes.clone();
 				let before = head.bytes;
 				let line = head.line();
@@ -660,7 +729,7 @@ impl RecordFeed {
 	}
 
 	/// The head, and what a write moving it rests on.
-	async fn head(&self) -> Result<(FeedHead, Precondition)> {
+	pub(super) async fn head(&self) -> Result<(FeedHead, Precondition)> {
 		match self
 			.tables
 			.table::<FeedHead>()
@@ -693,6 +762,7 @@ impl TableLayer for RecordFeed {
 			FeedHead::table_name(),
 			FeedEntry::table_name(),
 			FeedVersion::table_name(),
+			RuntimeRecords::DEVICES.into(),
 		]
 		.iter()
 		.any(|table| table == name)

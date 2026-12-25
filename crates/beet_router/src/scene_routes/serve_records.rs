@@ -54,7 +54,7 @@ use beet_scene::prelude::*;
 /// another site's page is a `403` ([`SameOrigin`]), and a body longer than
 /// [`Self::MAX_BODY`] a `413`.
 ///
-/// Where the package runs from its author's source, a fifth method writes a
+/// Where the package runs from its author's source, one more method writes a
 /// file of the package as their commit ([`RecordsClient::COMMIT_FILE`]),
 /// so a page it served commits where its author works: answered for a caller
 /// on this machine alone ([`ServeRecords::assert_author`]), and refused by
@@ -66,6 +66,7 @@ pub fn ServeRecords() -> impl Bundle {
 		ServeRecords::method(&RecordsClient::LIST_RECORDS),
 		ServeRecords::method(&RecordsClient::CHANGE_RECORD),
 		ServeRecords::method(&RecordsClient::SYNC_RECORDS),
+		ServeRecords::method(&RecordsClient::MANAGE_RUNTIME),
 		(
 			route::exchange(
 				&format!(
@@ -319,8 +320,10 @@ impl ServeRecords {
 			.map(|method| Nsid::parse(method))
 			.transpose()?
 			.ok_or_else(|| HttpError::bad_request("names no xrpc method"))?;
-		if method == RecordsClient::SYNC_RECORDS {
-			return Self::sync(route, &method, request).await;
+		if [RecordsClient::SYNC_RECORDS, RecordsClient::MANAGE_RUNTIME]
+			.contains(&method)
+		{
+			return Self::runtime(route, &method, request).await;
 		}
 		let param = |name: &str| request.params().get(name).map(SmolStr::from);
 		let collection = param("collection")
@@ -428,9 +431,10 @@ impl ServeRecords {
 		Self::no_store(response).xok()
 	}
 
-	/// Bring the calling account's device and its records here together
-	/// ([`RuntimeRecords::sync`]).
-	async fn sync(
+	/// Answer `method`, one of the calling account's about its own records
+	/// here: a device's brought together with them ([`RuntimeRecords::sync`]),
+	/// or their move to or from another runtime ([`RuntimeRecords::manage`]).
+	async fn runtime(
 		route: &AsyncEntity,
 		method: &Nsid,
 		request: Request,
@@ -447,14 +451,14 @@ impl ServeRecords {
 				Ok(proved) => proved,
 				Err(refusal) => return refusal.xok(),
 			};
+		let is_sync = *method == RecordsClient::SYNC_RECORDS;
 		let (_, body) = request.into_parts();
-		let sync: RuntimeSyncRequest = MediaType::Json
-			.deserialize(
-				&body.into_bytes_within(RuntimeRecords::MAX_BYTES).await?,
-			)
-			.map_err(|err| {
-				HttpError::bad_request(format!("sync body: {err}"))
-			})?;
+		let body = body
+			.into_bytes_within(match is_sync {
+				true => RuntimeRecords::MAX_BYTES,
+				false => RuntimePart::MAX_BODY,
+			})
+			.await?;
 		let package = PackageCollections::of(route).await?;
 		if package.collections.runtime_kept().0.is_empty() {
 			return Err(HttpError::new(
@@ -467,13 +471,24 @@ impl ServeRecords {
 		let tables = RuntimeTableStore::resolve(route).await?.partition(
 			RuntimeTableStore::partition_id(&did, &package.package)?,
 		)?;
-		RuntimeRecords::new(tables, &package.collections)
-			.with_limit(RuntimeTableStore::of(route).await?.account_bytes)
-			.sync(sync)
-			.await?
-			.xmap(|reply| Response::with_json(&reply))?
-			.xmap(Self::no_store)
-			.xok()
+		let records = RuntimeRecords::new(tables, &package.collections)
+			.with_limit(RuntimeTableStore::of(route).await?.account_bytes);
+		let refuse = |err: BevyError| {
+			HttpError::bad_request(format!("`{method}` body: {err}"))
+		};
+		match is_sync {
+			true => {
+				let request =
+					MediaType::Json.deserialize(&body).map_err(refuse)?;
+				Response::with_json(&records.sync(request).await?)
+			}
+			false => {
+				let verb = MediaType::Json.deserialize(&body).map_err(refuse)?;
+				Response::with_json(&records.manage(verb).await?)
+			}
+		}?
+		.xmap(Self::no_store)
+		.xok()
 	}
 
 	/// The account `request` proves it is, and the request with its body

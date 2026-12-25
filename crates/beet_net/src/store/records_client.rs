@@ -14,7 +14,7 @@ use bevy::platform::sync::Mutex;
 /// makes ([`RecordOp`]) for the package's server to check against the
 /// collection's grants and apply.
 ///
-/// The protocol is four xrpc methods at the origin's `/xrpc`, so a
+/// The protocol is five xrpc methods at the origin's `/xrpc`, so a
 /// signed-in visitor's account calls them through its own PDS
 /// ([`through`](Self::through)), which proxies each to the package's
 /// records service, its did `did:web:<host>` and its `#fragment`
@@ -25,6 +25,7 @@ use bevy::platform::sync::Mutex;
 /// | `GET` [`GET_RECORD`](Self::GET_RECORD)`?collection=..&rkey=..` | a [`RecordReply`], its record absent where none is held |
 /// | `GET` [`LIST_RECORDS`](Self::LIST_RECORDS)`?collection=..&cursor=..` | a page, `{ records, cursor }`, of the records after the cursor |
 /// | `POST` [`SYNC_RECORDS`](Self::SYNC_RECORDS), a [`RuntimeSyncRequest`] | a [`RuntimeSyncReply`], the caller's own records where the runtime keeps them |
+/// | `POST` [`MANAGE_RUNTIME`](Self::MANAGE_RUNTIME), a [`RuntimeVerb`] | a [`RuntimeVerbReply`], what the runtime is to the caller's records |
 /// | `POST` [`CHANGE_RECORD`](Self::CHANGE_RECORD)`?collection=..&rkey=..`, a [`RecordChange`] | a [`RecordReply`] of the record made, absent once deleted, or the island it names |
 ///
 /// A refused read or change answers `403`, an xrpc error `GrantRefused`
@@ -190,6 +191,9 @@ impl OriginRecords {
 			.clear();
 	}
 
+	/// The records service the origin names, `None` where it names none.
+	pub fn service(&self) -> Option<&SmolStr> { self.service.as_ref() }
+
 	/// The store and client `account` reaches these records through, its
 	/// calls sent through its PDS to the origin's records service, held
 	/// once per account; the anonymous ones where the account's PDS
@@ -258,6 +262,9 @@ impl RecordsClient {
 	/// runtime's together ([`RuntimeRecords::sync`]), for collections
 	/// `kept="runtime"`.
 	pub const SYNC_RECORDS: Nsid = nsid!("org.beet.records.syncRecords");
+	/// The method answering what the caller's account's runtime is to its
+	/// records and moving them to another ([`RuntimeVerb`]), called by POST.
+	pub const MANAGE_RUNTIME: Nsid = nsid!("org.beet.records.manageRuntime");
 	/// The method writing a file of the package as its author's commit
 	/// ([`FileCommit`]), answered by its source launch alone.
 	pub const COMMIT_FILE: Nsid = nsid!("org.beet.records.commitFile");
@@ -624,6 +631,27 @@ impl RecordsClient {
 		)
 		.await?
 		.json::<RuntimeSyncReply>()
+		.await
+	}
+
+	/// Ask the account's runtime what it is to the account's records, or to
+	/// do its part of moving them ([`RuntimeRecords::manage`]).
+	///
+	/// ## Errors
+	/// Errors where the client is no account's, and where the runtime cannot
+	/// be reached or refuses the call.
+	pub async fn manage_runtime(
+		&self,
+		verb: &RuntimeVerb,
+	) -> Result<RuntimeVerbReply> {
+		self.exchange(
+			Request::post(self.url(&Self::MANAGE_RUNTIME))
+				.with_body(MediaType::Json.serialize(verb)?)
+				.with_content_type(MediaType::Json)
+				.with_accept(MediaType::Json),
+		)
+		.await?
+		.json::<RuntimeVerbReply>()
 		.await
 	}
 

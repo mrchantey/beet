@@ -46,6 +46,8 @@ pub struct RuntimeRecords {
 pub struct RuntimeSyncRequest {
 	/// The device, a name it made up for its copy.
 	pub device: Uuid,
+	/// The term of the runtime it takes this for ([`ActiveRuntimeRecord`]).
+	pub term: u64,
 	/// Which of the device's calls making changes this is, from one, the last
 	/// it made where it makes none.
 	pub number: u64,
@@ -111,6 +113,10 @@ pub struct RuntimeSyncReply {
 	/// it. Nothing else was done.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub cut: Option<u64>,
+	/// What the runtime is to the account's records, where it does not keep
+	/// them under the term asked. Nothing else was done.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub elsewhere: Option<RuntimeStanding>,
 	/// The number of the last call of this device's to make changes.
 	pub number: u64,
 	/// Each record changed since the place asked after, this call's among them.
@@ -146,7 +152,7 @@ pub struct RuntimeRecord {
 
 /// The last a partition heard of one device.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
-struct DeviceCursor {
+pub(super) struct DeviceCursor {
 	/// The device.
 	device: Uuid,
 	/// The number of its last call making changes.
@@ -161,7 +167,7 @@ struct DeviceCursor {
 }
 
 impl TableStoreRow for DeviceCursor {
-	fn table_name() -> SmolStr { "devices".into() }
+	fn table_name() -> SmolStr { RuntimeRecords::DEVICES.into() }
 	fn key(&self) -> TableKey { self.device.to_string().into() }
 }
 
@@ -178,6 +184,54 @@ impl RuntimeSyncRequest {
 	}
 }
 
+impl RuntimeRecord {
+	/// The record `change` tells of.
+	pub(super) fn of(change: FeedChange) -> Result<Self> {
+		Self {
+			collection: Nsid::parse(&change.table)?,
+			key: Rkey::parse(change.key.as_str())?,
+			place: change.place,
+			written: change.written,
+			call: change.call,
+			record: change.row.map(|row| row.into_row().into_json_form()),
+		}
+		.xok()
+	}
+
+	/// `records` in calls each of which a runtime takes.
+	pub(super) fn batches(records: Vec<Self>) -> Result<Vec<Vec<Self>>> {
+		let mut batches = Vec::<Vec<Self>>::new();
+		let mut bytes = 0;
+		for record in records {
+			let size = MediaType::Json.serialize(&record)?.len();
+			match batches.last_mut() {
+				Some(batch)
+					if batch.len() < RuntimeRecords::MAX_CHANGES
+						&& bytes + size <= RuntimeRecords::SEND_BYTES =>
+				{
+					bytes += size;
+					batch.push(record);
+				}
+				_ => {
+					bytes = size;
+					batches.push(vec![record]);
+				}
+			}
+		}
+		batches.xok()
+	}
+
+	/// The row it is, `None` once removed.
+	pub fn stored(&self) -> Result<Option<StoredRow>> {
+		self.record
+			.clone()
+			.map(|row| {
+				StoredRow::new(self.key.as_str(), Row::from_json_form(row)?)
+			})
+			.transpose()
+	}
+}
+
 impl RuntimeRecords {
 	/// The most records one call changes, each its row and its place in the
 	/// feed, so all land in one apply of any backend's.
@@ -186,6 +240,11 @@ impl RuntimeRecords {
 	pub const MAX_RECORD: usize = Self::MAX_BYTES - 1024;
 	/// The most bytes the body of one call holds.
 	pub const MAX_BYTES: usize = 1 << 20;
+	/// The most bytes of records one call sends, so a call holding more than
+	/// one is never refused for its size.
+	pub(super) const SEND_BYTES: usize = Self::MAX_BYTES / 4;
+	/// The table keeping the last heard of each device.
+	pub(super) const DEVICES: &'static str = "devices";
 	/// The most characters of why a change is refused.
 	const MAX_REASON: usize = 500;
 	/// The most records one answer holds.
@@ -215,9 +274,18 @@ impl RuntimeRecords {
 	/// The partition's tables, a write of any record told to every device.
 	pub fn store(&self) -> TableStore { self.feed.store() }
 
+	/// The bytes of records this partition keeps, one removed counted as its
+	/// place.
+	pub async fn bytes(&self) -> Result<u64> {
+		self.feed.head().await?.0.bytes.xok()
+	}
+
+	/// The records in the order they changed.
+	pub(super) fn feed(&self) -> &RecordFeed { &self.feed }
+
 	/// Say this partition was just brought back from a copy, whatever its
 	/// devices were told past its last place being lost.
-	pub async fn begin_line(&self) -> Result { self.feed.begin_line().await }
+	pub(super) async fn begin_line(&self) -> Result { self.feed.begin_line().await }
 
 	/// Make what a device changed, each of its changes once, and answer what
 	/// became of each and what else changed since it last asked.
@@ -230,15 +298,29 @@ impl RuntimeRecords {
 		&self,
 		request: RuntimeSyncRequest,
 	) -> Result<RuntimeSyncReply> {
+		let nothing = RuntimeSyncReply {
+			outcomes: Vec::new(),
+			cut: None,
+			elsewhere: None,
+			number: request.number,
+			records: Vec::new(),
+			seq: request.since,
+			more: false,
+			room: 0,
+		};
+		if let Some(standing) = self.admit(request.term).await? {
+			return RuntimeSyncReply {
+				elsewhere: Some(standing),
+				..nothing
+			}
+			.xok();
+		}
 		if let Some(cut) = self.feed.cut_before(request.seen).await? {
 			return RuntimeSyncReply {
 				outcomes: self.take_back(&request.lost).await?,
 				cut: Some(cut),
-				number: request.number,
-				records: Vec::new(),
-				seq: request.since,
-				more: false,
 				room: self.feed.room().await?,
+				..nothing
 			}
 			.xok();
 		}
@@ -258,23 +340,12 @@ impl RuntimeRecords {
 		let records = page
 			.changes
 			.into_iter()
-			.map(|change| {
-				RuntimeRecord {
-					collection: Nsid::parse(&change.table)?,
-					key: Rkey::parse(change.key.as_str())?,
-					place: change.place,
-					written: change.written,
-					call: change.call,
-					record: change
-						.row
-						.map(|row| row.into_row().into_json_form()),
-				}
-				.xok()
-			})
+			.map(RuntimeRecord::of)
 			.collect::<Result<Vec<_>>>()?;
 		RuntimeSyncReply {
 			outcomes,
 			cut: None,
+			elsewhere: None,
 			number,
 			records,
 			seq: page.seq,
@@ -421,7 +492,7 @@ impl RuntimeRecords {
 	/// Take back `lost`, records a device was told of by a line of this
 	/// partition's since cut, answering what became of each: each merged into
 	/// what is here from the version last known here of that line.
-	async fn take_back(
+	pub(super) async fn take_back(
 		&self,
 		lost: &[RuntimeRecord],
 	) -> Result<Vec<ChangeOutcome>> {
@@ -488,13 +559,7 @@ impl RuntimeRecords {
 		{
 			return Ok(Ok(None));
 		}
-		let row = lost
-			.record
-			.clone()
-			.map(|row| {
-				StoredRow::new(key.clone(), Row::from_json_form(row)?)
-			})
-			.transpose()?;
+		let row = lost.stored()?;
 		let value = |row: Option<StoredRow>| {
 			row.map(|row| Self::value_of(&lost.key, row)).transpose()
 		};
@@ -734,6 +799,7 @@ mod test {
 				saw: None,
 				written: Timestamp::from_secs(1),
 			}],
+			term: ActiveRuntimeRecord::FIRST,
 			since: 0,
 			seen: 0,
 			lost: Vec::new(),

@@ -39,8 +39,8 @@ use serde::Serialize;
 pub struct RuntimeSync {
 	/// The device's copy, which also keeps what it last synced.
 	local: TableStore,
-	/// The runtime, as the account.
-	client: RecordsClient,
+	/// The account's runtime.
+	runtime: AccountRuntime,
 	/// The collections the runtime keeps.
 	collections: Collections,
 	/// How a step another tab overtook is worked out again.
@@ -193,6 +193,10 @@ struct RuntimeCursor {
 	/// What it sent under `number` and has had no answer to.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	sent: Vec<SentRecord>,
+	/// The runtime last found keeping the account's records, `None` for the
+	/// package's own.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	active: Option<ActiveRuntime>,
 }
 
 impl TableStoreRow for RuntimeCursor {
@@ -202,6 +206,19 @@ impl TableStoreRow for RuntimeCursor {
 
 impl RuntimeCursor {
 	const KEY: &'static str = "cursor";
+
+	/// The cursor of a copy that has seen nothing.
+	fn new() -> Self {
+		Self {
+			device: uuid_ext::now_v7(),
+			number: 0,
+			since: 0,
+			seen: 0,
+			collections: default(),
+			sent: default(),
+			active: None,
+		}
+	}
 
 	/// Whether the call `other` makes is this one's: one of a number, sent
 	/// once from a place, however its records read back.
@@ -273,20 +290,17 @@ impl RuntimeSync {
 	/// The table of the device's copy keeping each record as both sides last
 	/// had it, keyed `<table>/<key>`.
 	pub const BASE: &'static str = "runtime-base";
-	/// The most bytes of changes one call sends, so a call holding more than
-	/// one record is never refused for its size.
-	const SEND_BYTES: usize = RuntimeRecords::MAX_BYTES / 4;
 
-	/// The sync of `local`, this device's copy, with the runtime `client`
-	/// reaches as the account, for each of `collections` it keeps.
+	/// The sync of `local`, this device's copy, with the account's `runtime`,
+	/// for each of `collections` it keeps.
 	pub fn new(
 		local: TableStore,
-		client: RecordsClient,
+		runtime: impl Into<AccountRuntime>,
 		collections: &Collections,
 	) -> Self {
 		Self {
 			local,
-			client,
+			runtime: runtime.into(),
 			collections: collections.runtime_kept(),
 			retry: default(),
 		}
@@ -444,9 +458,75 @@ impl RuntimeSync {
 	///
 	/// ## Errors
 	/// Errors where the runtime cannot be reached or refuses the call, what it
-	/// was sent kept to be sent again, and where the device's copy cannot be
+	/// was sent kept to be sent again, with a [`RuntimeElsewhere`] where the
+	/// records are no longer kept there, and where the device's copy cannot be
 	/// read or written.
 	pub async fn sync(&self) -> Result<RuntimeSyncReport> {
+		let active = self.active().await?;
+		match self.sync_with(&active).await {
+			Ok(report) => report.xok(),
+			Err(err) => {
+				// it may have moved, which the account's home knows
+				let settled = match self.settle().await {
+					Ok(settled) => settled,
+					Err(_) if RuntimeElsewhere::of(&err).is_none() => {
+						return Err(err);
+					}
+					Err(err) => return Err(err),
+				};
+				let is_moved = settled != active
+					|| RuntimeElsewhere::of(&err).is_some();
+				match is_moved {
+					true => self.sync_with(&settled).await,
+					false => Err(err),
+				}
+			}
+		}
+	}
+
+	/// The runtime this device last found keeping the account's records.
+	pub async fn active(&self) -> Result<ActiveRuntime> {
+		self.local
+			.table::<RuntimeCursor>()
+			.get(RuntimeCursor::KEY)
+			.await?
+			.and_then(|cursor| cursor.active)
+			.unwrap_or_else(|| self.runtime.own())
+			.xok()
+	}
+
+	/// Find which runtime keeps the account's records
+	/// ([`AccountRuntime::settle`]) and keep to it from here.
+	pub async fn settle(&self) -> Result<ActiveRuntime> {
+		let active = self.runtime.settle().await?;
+		let cursors = self.local.table::<RuntimeCursor>();
+		self.retry
+			.run(|| async {
+				let held = cursors.get_with_cid(RuntimeCursor::KEY).await?;
+				let precondition =
+					Precondition::over(held.as_ref().map(|(_, cid)| cid));
+				let mut cursor = match held {
+					Some((cursor, _)) => cursor,
+					None => RuntimeCursor::new(),
+				};
+				let active = (active != self.runtime.own())
+					.then(|| active.clone());
+				if cursor.active == active {
+					return OK;
+				}
+				cursor.active = active;
+				cursors.put_if(cursor, precondition).await.map(|_| ())
+			})
+			.await?;
+		active.xok()
+	}
+
+	/// See [`sync`](Self::sync), with the runtime at `active`.
+	async fn sync_with(
+		&self,
+		active: &ActiveRuntime,
+	) -> Result<RuntimeSyncReport> {
+		let client = self.runtime.client(active);
 		let mut report = RuntimeSyncReport::default();
 		let (mut more, mut is_pulled) = (false, false);
 		loop {
@@ -455,9 +535,9 @@ impl RuntimeSync {
 				.run(|| async { self.send(!more, is_pulled).await })
 				.await?;
 			report.pulled.extend(removed);
-			let reply = self
-				.client
+			let reply = client
 				.sync_records(&RuntimeSyncRequest {
+					term: active.term,
 					device: cursor.device,
 					number: cursor.number,
 					changes: cursor
@@ -470,8 +550,12 @@ impl RuntimeSync {
 					lost: Vec::new(),
 				})
 				.await?;
+			if let Some(standing) = reply.elsewhere {
+				return Err(RuntimeElsewhere { standing }.into());
+			}
 			if let Some(cut) = reply.cut {
-				self.send_back(&cursor, cut, &mut report).await?;
+				self.send_back((active, &client), &cursor, cut, &mut report)
+					.await?;
 				// asked again from there, what was sent and never answered
 				// sent once more
 				(more, is_pulled) = (true, false);
@@ -494,6 +578,7 @@ impl RuntimeSync {
 	/// and restored came back to, then go on from there.
 	async fn send_back(
 		&self,
+		(active, client): (&ActiveRuntime, &RecordsClient),
 		cursor: &RuntimeCursor,
 		cut: u64,
 		report: &mut RuntimeSyncReport,
@@ -508,33 +593,24 @@ impl RuntimeSync {
 				&& Self::is_kept(&self.collections, &known.table, &known.record)
 		});
 		known.sort_by_key(|known| known.place);
-		let mut known = known.into_iter().peekable();
-		while known.peek().is_some() {
-			let (mut lost, mut bytes) = (Vec::new(), 0);
-			while lost.len() < RuntimeRecords::MAX_CHANGES
-				&& let Some(next) = known.peek()
-			{
-				let place = Self::place(&next.table, &next.record);
-				let record = RuntimeRecord {
-					collection: Nsid::parse(&next.table)?,
-					key: Rkey::parse(next.record.as_str())?,
-					place: next.place,
-					written: next.written,
-					call: next.call,
-					record: self
-						.local
-						.get(Self::BASE, place)
-						.await?
-						.map(|row| row.into_row().into_json_form()),
-				};
-				bytes += MediaType::Json.serialize(&record)?.len();
-				if !lost.is_empty() && bytes > Self::SEND_BYTES {
-					break;
-				}
-				lost.push(record);
-				known.next();
-			}
+		let mut lost = Vec::with_capacity(known.len());
+		for known in known {
+			let base = self
+				.local
+				.get(Self::BASE, Self::place(&known.table, &known.record))
+				.await?;
+			lost.push(RuntimeRecord {
+				collection: Nsid::parse(&known.table)?,
+				key: Rkey::parse(known.record.as_str())?,
+				place: known.place,
+				written: known.written,
+				call: known.call,
+				record: base.map(|row| row.into_row().into_json_form()),
+			});
+		}
+		for lost in RuntimeRecord::batches(lost)? {
 			let request = RuntimeSyncRequest {
+				term: active.term,
 				device: cursor.device,
 				number: cursor.number,
 				changes: Vec::new(),
@@ -542,7 +618,7 @@ impl RuntimeSync {
 				seen: cursor.seen,
 				lost,
 			};
-			let reply = self.client.sync_records(&request).await?;
+			let reply = client.sync_records(&request).await?;
 			if reply.cut.is_none()
 				|| reply.outcomes.len() != request.lost.len()
 			{
@@ -658,14 +734,7 @@ impl RuntimeSync {
 		};
 		let mut cursor = match held {
 			Some((cursor, _)) => cursor,
-			None => RuntimeCursor {
-				device: uuid_ext::now_v7(),
-				number: 0,
-				since: 0,
-				seen: 0,
-				collections: default(),
-				sent: default(),
-			},
+			None => RuntimeCursor::new(),
 		};
 		let mut removed = Vec::new();
 		if !cursor.sent.is_empty() {
@@ -828,7 +897,7 @@ impl RuntimeSync {
 				continue;
 			}
 			bytes += size;
-			if !sent.is_empty() && bytes > Self::SEND_BYTES {
+			if !sent.is_empty() && bytes > RuntimeRecords::SEND_BYTES {
 				break;
 			}
 			sent.push(change);

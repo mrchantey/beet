@@ -101,7 +101,7 @@ pub struct Records {
 	/// The package's runtime as the account signed in reaches it, which keeps
 	/// the user's records of each collection `kept="runtime"`, or why it is
 	/// not reached.
-	runtime: Result<RecordsClient, SmolStr>,
+	runtime: Result<AccountRuntime, SmolStr>,
 	/// What brings those together with this device's, told of each write.
 	nudge: Option<RuntimeNudge>,
 	/// Who changes the package's records, the package's own process unless
@@ -339,9 +339,12 @@ impl Records {
 	}
 
 	/// These records with the user's of each collection `kept="runtime"`
-	/// kept with the runtime `client` reaches as their account.
-	pub fn with_runtime(mut self, client: RecordsClient) -> Self {
-		self.runtime = Ok(client);
+	/// kept with their account's `runtime`.
+	pub fn with_runtime(
+		mut self,
+		runtime: impl Into<AccountRuntime>,
+	) -> Self {
+		self.runtime = Ok(runtime.into());
 		self
 	}
 
@@ -2435,14 +2438,37 @@ impl Records {
 		if collections.0.is_empty() {
 			return default::<RuntimeSyncReport>().xok();
 		}
-		let client = self.runtime.as_ref().map_err(|err| bevyhow!("{err}"))?;
+		self.runtime_sync()?.sync().await
+	}
+
+	/// Find which runtime keeps the user's records, finishing a move another
+	/// of their devices began, and keep to it from here
+	/// ([`RuntimeSync::settle`]).
+	///
+	/// ## Errors
+	/// Errors where no account is signed in, and as
+	/// [`AccountRuntime::settle`] does.
+	pub async fn settle_runtime(&self) -> Result<ActiveRuntime> {
+		self.runtime_sync()?.settle().await
+	}
+
+	/// The runtime keeping the user's records, to move them or say what
+	/// becomes of what a move kept apart.
+	///
+	/// ## Errors
+	/// Errors where no account is signed in.
+	pub fn account_runtime(&self) -> Result<&AccountRuntime> {
+		self.runtime.as_ref().map_err(|err| bevyhow!("{err}"))
+	}
+
+	/// The sync of the user's records here with their runtime's.
+	fn runtime_sync(&self) -> Result<RuntimeSync> {
 		RuntimeSync::new(
 			self.space_store()?.clone(),
-			client.clone(),
-			&collections,
+			self.account_runtime()?.clone(),
+			&self.runtime_collections(),
 		)
-		.sync()
-		.await
+		.xok()
 	}
 
 	/// Call the package's action `method` as the account signed in, which runs
@@ -2458,9 +2484,13 @@ impl Records {
 		method: &Nsid,
 		body: &Value,
 	) -> Result<Response> {
-		let client = self.runtime.as_ref().map_err(|err| bevyhow!("{err}"))?;
 		self.sync_runtime().await?;
-		let answer = client.call(method, body).await?;
+		let active = self.runtime_sync()?.active().await?;
+		let answer = self
+			.account_runtime()?
+			.client(&active)
+			.call(method, body)
+			.await?;
 		self.sync_runtime().await?;
 		self.nudge_runtime();
 		answer.xok()
@@ -2942,6 +2972,32 @@ impl RecordsQuery<'_, '_> {
 		let _ = subject;
 		(origin.store().clone(), origin.client().clone())
 	}
+
+	/// The runtime keeping the records of the account `client` calls as, of
+	/// the package `upstream` names: the origin's own, or the one its account
+	/// moved them to.
+	fn account_runtime(
+		&self,
+		subject: Entity,
+		client: &RecordsClient,
+		upstream: Option<&UpstreamRecord>,
+	) -> Result<AccountRuntime, SmolStr> {
+		#[cfg(feature = "atproto")]
+		if let (Some(service), Some(upstream), Ok(account)) = (
+			self.origin.as_ref().and_then(|origin| origin.service()),
+			upstream,
+			self.accounts.get(subject),
+		) {
+			return AccountRuntime::new(
+				account.clone(),
+				&upstream.package,
+				service.clone(),
+			)
+			.map_err(|err| err.to_string().into());
+		}
+		let _ = (subject, upstream);
+		Ok(client.clone().into())
+	}
 }
 
 /// The runtime keys a [`RecordsQuery`] asks a subject's runtime holds.
@@ -3051,6 +3107,13 @@ impl RecordsQuery<'_, '_> {
 					None,
 				),
 			};
+		let runtime = package_client
+			.as_ref()
+			.filter(|client| client.account().is_some())
+			.ok_or_else(|| Records::NO_RUNTIME.into())
+			.and_then(|client| {
+				self.account_runtime(subject, client, upstream.as_ref())
+			});
 		Records {
 			// an anonymous session keeps its user's records where the
 			// package designates no tables for them
@@ -3073,11 +3136,7 @@ impl RecordsQuery<'_, '_> {
 				None => Err(Records::NO_SYNC.into()),
 			},
 			collections: default(),
-			runtime: package_client
-				.as_ref()
-				.filter(|client| client.account().is_some())
-				.cloned()
-				.ok_or_else(|| Records::NO_RUNTIME.into()),
+			runtime,
 			nudge: self
 				.user
 				.declaration(subject)

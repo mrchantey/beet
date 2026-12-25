@@ -359,6 +359,7 @@ mod test {
 			RecordsClient::LIST_RECORDS,
 			RecordsClient::CHANGE_RECORD,
 			RecordsClient::SYNC_RECORDS,
+			RecordsClient::MANAGE_RUNTIME,
 		] {
 			AtprotoOAuth::SCOPE
 				.split(' ')

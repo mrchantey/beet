@@ -342,7 +342,10 @@ impl SignInScope<'_, '_> {
 				]);
 			}
 			if !collections.runtime_kept().0.is_empty() {
-				methods.push(RecordsClient::SYNC_RECORDS);
+				methods.extend([
+					RecordsClient::SYNC_RECORDS,
+					RecordsClient::MANAGE_RUNTIME,
+				]);
 			}
 		}
 		methods.extend(
