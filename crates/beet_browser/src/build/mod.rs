@@ -2,6 +2,8 @@
 
 mod extension_build;
 mod extension_scripts;
+#[cfg(all(test, feature = "webdriver"))]
+mod guestbook_test;
 mod manifest;
 #[cfg(all(test, feature = "webdriver"))]
 mod page_suite_test;

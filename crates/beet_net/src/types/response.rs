@@ -127,6 +127,18 @@ impl Response {
 		}
 	}
 
+	/// Creates a See Other (303) response with the given location, which a
+	/// client asks for with a `GET` whatever this answers: a form's way on
+	/// from what it posted.
+	pub fn see_other(location: impl Into<String>) -> Self {
+		let mut parts = ResponseParts::new(StatusCode::SEE_OTHER);
+		parts.headers.set::<header::Location>(location.into());
+		Self {
+			parts,
+			body: Default::default(),
+		}
+	}
+
 	/// Creates a Permanent Redirect (301) response with the given location
 	pub fn permanent_redirect(location: impl Into<String>) -> Self {
 		let mut parts = ResponseParts::new(StatusCode::MOVED_PERMANENTLY);

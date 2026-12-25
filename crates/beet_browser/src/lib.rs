@@ -11,7 +11,14 @@ mod extension;
 mod extension_browser;
 mod extension_plugin;
 #[cfg(any(test, feature = "testing"))]
+mod guestbook;
+#[cfg(any(test, feature = "testing"))]
 mod page_suite;
+mod sends;
+mod shared_sites;
+mod site_list;
+mod site_pattern;
+mod site_reply;
 
 /// The beet_browser prelude.
 pub mod prelude {
@@ -23,5 +30,12 @@ pub mod prelude {
 	pub use crate::extension_browser::*;
 	pub use crate::extension_plugin::*;
 	#[cfg(any(test, feature = "testing"))]
+	pub use crate::guestbook::*;
+	#[cfg(any(test, feature = "testing"))]
 	pub use crate::page_suite::*;
+	pub use crate::sends::*;
+	pub use crate::shared_sites::*;
+	pub use crate::site_list::*;
+	pub use crate::site_pattern::*;
+	pub use crate::site_reply::*;
 }

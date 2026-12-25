@@ -31,7 +31,9 @@ globalThis.beet ??= (() => {
 			: [...(root ?? document).querySelectorAll(css)];
 		return found.slice(0, limit ?? Infinity);
 	};
-	const call = async (func, self, args) => {
+	const call = async (func, self, args, site) => {
+		// asked for another site, which this tab has left
+		if (`${location.protocol}//${location.hostname}/*` !== site) return "elsewhere";
 		try {
 			const bound = self == null ? undefined : node(self);
 			return `{"ok":${plain(await func.apply(bound, args))}}`;
@@ -39,18 +41,33 @@ globalThis.beet ??= (() => {
 			return JSON.stringify({ err: String(err), stale: !!err?.stale });
 		}
 	};
+	const { runtime } = globalThis.browser ?? chrome;
+	// the browser starts a stopped background to be told so, which then looks. One
+	// installed anew has left this script behind, and has its own
+	const wake = async () => { try { await runtime.sendMessage("wake"); } catch {} };
 	// a watch listens for as long as its port is open, closed as the page is left:
 	// a browser keeping the page to come back to would otherwise keep it open
-	(globalThis.browser ?? chrome).runtime.onConnect.addListener((port) => {
-		const observer = new MutationObserver(() => port.postMessage(null));
+	runtime.onConnect.addListener((port) => {
+		let ended = false;
+		let cut = false;
+		const observer = new MutationObserver(() => {
+			if (!cut) return port.postMessage(null);
+			observer.disconnect();
+			wake();
+		});
 		observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
 		const leave = () => { observer.disconnect(); port.disconnect(); };
 		addEventListener("pagehide", leave, { once: true });
+		// a watch says as it ends. One that did not was cut off with the background,
+		// and is owed the next change
+		port.onMessage.addListener(() => { ended = true; });
 		port.onDisconnect.addListener(() => {
 			removeEventListener("pagehide", leave);
-			observer.disconnect();
+			if (ended) observer.disconnect();
+			else cut = true;
 		});
 	});
+	wake();
 	return {
 		key,
 		call,

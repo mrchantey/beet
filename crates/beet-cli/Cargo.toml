@@ -383,6 +383,8 @@ serde.workspace = true
 beet = { workspace = true, features = ["router"] }
 worker = { workspace = true, optional = true }
 console_error_panic_hook = { workspace = true }
+# an extension's running world, held for its panel to ask
+async-lock = { workspace = true }
 # the service worker's fetch, handed to `respond`
 web-sys = { workspace = true, features = ["Request", "Response"] }
 # the binary's exported async `start` entry the host (deno.ts / the browser

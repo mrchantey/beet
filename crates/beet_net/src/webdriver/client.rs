@@ -23,6 +23,9 @@ pub struct Client {
 	driver_port: u16,
 	/// Log verbosity for the driver process.
 	log_level: LogLevel,
+	/// Whether a session may open Firefox's own pages and an extension's, which
+	/// Chromium's always may. Default `false`.
+	system_access: bool,
 }
 
 /// Log level configuration for the WebDriver process.
@@ -48,6 +51,7 @@ impl Default for Client {
 			host: SmolStr::new_static("http://127.0.0.1"),
 			driver: default(),
 			log_level: LogLevel::Warn,
+			system_access: false,
 		}
 	}
 }
@@ -419,6 +423,7 @@ impl ClientProcess {
 				LogLevel::Error => "error",
 				LogLevel::Off => "fatal",
 			}))
+			.args(opts.system_access.then_some("--allow-system-access"))
 			// the driver's banner and log are a log, never the answer
 			.stdout(std::io::stderr())
 			.kill_on_drop(true);

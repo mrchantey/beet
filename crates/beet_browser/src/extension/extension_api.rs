@@ -48,6 +48,16 @@ extern "C" {
 	#[wasm_bindgen(js_namespace = ["browser", "permissions"], js_name = contains, catch)]
 	async fn permissions_contains(filter: &JsValue)
 	-> Result<JsValue, JsValue>;
+	#[wasm_bindgen(js_namespace = ["browser", "permissions"], js_name = getAll, catch)]
+	async fn permissions_get_all() -> Result<JsValue, JsValue>;
+	#[wasm_bindgen(js_namespace = ["browser", "permissions"], js_name = remove, catch)]
+	async fn permissions_remove(filter: &JsValue) -> Result<JsValue, JsValue>;
+	#[wasm_bindgen(js_namespace = ["browser", "scripting"], js_name = getRegisteredContentScripts, catch)]
+	async fn registered_scripts(filter: &JsValue) -> Result<JsValue, JsValue>;
+	#[wasm_bindgen(js_namespace = ["browser", "scripting"], js_name = unregisterContentScripts, catch)]
+	async fn unregister_scripts(filter: &JsValue) -> Result<JsValue, JsValue>;
+	#[wasm_bindgen(js_namespace = ["browser", "scripting"], js_name = registerContentScripts, catch)]
+	async fn register_scripts(scripts: &JsValue) -> Result<JsValue, JsValue>;
 	#[wasm_bindgen(js_namespace = ["browser", "scripting"], js_name = executeScript, catch)]
 	async fn execute_script(options: &JsValue) -> Result<JsValue, JsValue>;
 
@@ -57,12 +67,14 @@ extern "C" {
 	fn on_message(this: &Port) -> ApiEvent;
 	#[wasm_bindgen(method, getter, js_name = onDisconnect)]
 	fn on_disconnect(this: &Port) -> ApiEvent;
+	#[wasm_bindgen(method, js_name = postMessage, catch)]
+	fn post_message(this: &Port, message: &JsValue) -> Result<(), JsValue>;
 	#[wasm_bindgen(method)]
 	fn disconnect(this: &Port);
 }
 
 /// The browsers' extension apis, each value plain data.
-pub(super) struct ExtensionApi;
+pub(crate) struct ExtensionApi;
 
 impl ExtensionApi {
 	/// Whether this runtime is an extension's.
@@ -115,6 +127,50 @@ impl ExtensionApi {
 			.xok()
 	}
 
+	/// Every site the extension holds, each its match pattern.
+	pub async fn shared() -> Result<Vec<SmolStr>> {
+		let held = answer(permissions_get_all().await)?;
+		js_sys::Array::from(
+			&Reflect::get(&held, &"origins".into()).map_jserr()?,
+		)
+		.iter()
+		.filter_map(|site| site.as_string())
+		// the policy's own words, which name no site
+		.filter(|site| site.starts_with("http"))
+		.map(SmolStr::from)
+		.collect::<Vec<_>>()
+		.xok()
+	}
+
+	/// Give up `pattern`, a site's match pattern, answering whether it was
+	/// held. One held since the extension was installed is refused.
+	pub async fn take_back(pattern: &str) -> Result<bool> {
+		let filter = to_js(&value!({ "origins": [pattern] }))?;
+		answer(permissions_remove(&filter).await)?.is_truthy().xok()
+	}
+
+	/// Have the browser put the extension's file `path` in every page of
+	/// `sites` as it loads, in place of the sites it was told before.
+	pub async fn register_file(path: &str, sites: &[SmolStr]) -> Result {
+		let filter = to_js(&value!({ "ids": [path] }))?;
+		let registered =
+			js_sys::Array::from(&answer(registered_scripts(&filter).await)?);
+		if registered.length() > 0 {
+			answer(unregister_scripts(&filter).await)?;
+		}
+		if !sites.is_empty() {
+			let scripts = to_js(&value!([{
+				"id": path,
+				"js": [path],
+				"matches": Value::new_list(sites.iter().map(SmolStr::to_string)),
+				"runAt": "document_idle",
+				"persistAcrossSessions": true
+			}]))?;
+			answer(register_scripts(&scripts).await)?;
+		}
+		Ok(())
+	}
+
 	/// Put the extension's file `path` in `tab`'s page, in the isolated world.
 	pub async fn execute_file(tab: i32, path: &str) -> Result {
 		let options =
@@ -164,18 +220,26 @@ impl ExtensionApi {
 			TAB_CREATED.with(Clone::clone),
 			TAB_UPDATED.with(Clone::clone),
 			TAB_REMOVED.with(Clone::clone),
-			SITE_ADDED.with(Clone::clone),
-			SITE_REMOVED.with(Clone::clone),
 		]
 		.into_iter()
 		.map(|event| ApiListener::new(event, func.clone()))
+		.chain(Self::on_sites(func.clone()))
 		.collect()
+	}
+
+	/// Call `func` as any site is shared or taken back.
+	pub fn on_sites(func: impl 'static + Clone + Fn()) -> [ApiListener; 2] {
+		[
+			SITE_ADDED.with(Clone::clone),
+			SITE_REMOVED.with(Clone::clone),
+		]
+		.map(|event| ApiListener::new(event, func.clone()))
 	}
 }
 
 /// A tab as its browser tells of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ApiTab {
+pub(crate) struct ApiTab {
 	pub id: i32,
 	/// Where it is, `None` on a site the extension does not hold.
 	pub url: Option<SmolStr>,
@@ -204,7 +268,7 @@ impl ApiTab {
 }
 
 /// A listener on one of the browser's events, taken off on drop.
-pub(super) struct ApiListener {
+pub(crate) struct ApiListener {
 	event: ApiEvent,
 	closure: Closure<dyn Fn()>,
 }
@@ -226,7 +290,7 @@ impl Drop for ApiListener {
 
 /// A channel to the script in a tab's page, which tells of each change to the
 /// document it is in. Closed on drop, and by the page as that document goes.
-pub(super) struct ApiPort {
+pub(crate) struct ApiPort {
 	port: Port,
 	closed: Rc<Cell<bool>>,
 	_listeners: [ApiListener; 2],
@@ -269,7 +333,13 @@ impl ApiPort {
 }
 
 impl Drop for ApiPort {
-	fn drop(&mut self) { self.port.disconnect(); }
+	fn drop(&mut self) {
+		// told that the watch ended, where one cut off with the background is not
+		if !self.is_closed() {
+			self.port.post_message(&JsValue::NULL).ok();
+		}
+		self.port.disconnect();
+	}
 }
 
 fn to_js(value: &Value) -> Result<JsValue> {

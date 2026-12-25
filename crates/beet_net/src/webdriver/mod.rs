@@ -34,7 +34,7 @@ pub use bidi_page::*;
 pub use client::*;
 pub use collector::*;
 pub use driven_page::*;
-use driver_session::*;
+pub use driver_session::*;
 #[cfg(all(any(test, feature = "testing"), feature = "server"))]
 pub use harness::*;
 pub use session::*;
