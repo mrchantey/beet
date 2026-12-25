@@ -125,6 +125,7 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<GroupsInvites>()
 			.register_type::<GroupsJoin>()
 			.register_type::<GroupsLeave>()
+			.register_type::<GroupsMove>()
 			.register_type::<RolesList>()
 			.register_type::<RolesSet>()
 			.register_type::<RolesRemove>()

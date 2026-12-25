@@ -56,8 +56,7 @@ impl AtprotoOAuth {
 	pub const ATPROTO: &'static str = "atproto";
 	/// The scope a beet login asks for: the public repo's collections and
 	/// blobs, for what is published; every package space of the account's
-	/// with its lifecycle, its collections listed so the grant resolves no
-	/// space type declaration, and of another account that let it in, to
+	/// with its lifecycle, and of another account that let it in, to
 	/// read and to write its own repo there; the person's home
 	/// ([`HOME`](Self::HOME)); what the atmosphere groups
 	/// specification asks for a group ([`PermissionSet::ManageAdmin`]) and
@@ -72,6 +71,12 @@ impl AtprotoOAuth {
 	/// it signs in to only from the account's own repo: a server grants what
 	/// applies, and a group's host narrows it to the roles of the member who
 	/// approves it.
+	///
+	/// A server draws its consent from the lexicon of every space type and
+	/// permission set a scope names, and refuses the sign in
+	/// (`invalid_scope`) where one is not published, so a type is published
+	/// (`<AtprotoLexiconPublish/>`) before a runtime asks for it, by a sign in
+	/// for [`PUBLIC_REPO`](Self::PUBLIC_REPO) where the publisher has none.
 	pub const SCOPE: &'static str = "atproto repo:* blob:*/* \
 		space:org.beet.space.package?skey=*&collection=*&manage=create&manage=update&manage=delete \
 		space:org.beet.space.package?authority=*&collection=* \
@@ -84,6 +89,10 @@ impl AtprotoOAuth {
 		rpc:org.beet.records.getRecord?aud=* \
 		rpc:org.beet.records.listRecords?aud=* \
 		rpc:org.beet.records.changeRecord?aud=*";
+	/// The part of [`SCOPE`](Self::SCOPE) that is the public repo's, all that
+	/// publishing takes. It names no lexicon, so it is granted before any of
+	/// the account's own is published.
+	pub const PUBLIC_REPO: &'static str = "atproto repo:* blob:*/*";
 	/// What syncing the person's home with their account takes beside
 	/// [`ATPROTO`](Self::ATPROTO): every collection of it, since a record
 	/// there is of whatever they set, and its making.
@@ -368,6 +377,18 @@ mod test {
 			"atproto space:org.beet.space.home?collection=org.beet.profile&action=read",
 		)
 		.xpect_false();
+	}
+
+	/// Publishing a lexicon asks for none, and for nothing a client declaring
+	/// the whole scope has not declared.
+	#[beet_core::test]
+	fn publishes_by_no_lexicon() {
+		let whole = AtprotoOAuth::SCOPE.split_whitespace().collect::<Vec<_>>();
+		for scope in AtprotoOAuth::PUBLIC_REPO.split(' ') {
+			whole.contains(&scope).xpect_true();
+			scope.starts_with("space:").xpect_false();
+			scope.starts_with("include:").xpect_false();
+		}
 	}
 
 	/// A grant is for the one service it names.

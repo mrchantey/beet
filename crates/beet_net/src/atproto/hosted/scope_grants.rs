@@ -52,9 +52,9 @@ pub enum SpaceAct<'a> {
 	/// Read every repo in it.
 	Read,
 	/// Write records of a collection: `create`, `update` or `delete`.
-	Write(&'static str, &'a str),
+	Write(&'a str, &'a str),
 	/// Change the space itself: `create`, `update` or `delete`.
-	Manage(&'static str),
+	Manage(&'a str),
 }
 
 /// A scope's text, split.
@@ -175,6 +175,148 @@ impl ScopeGrants {
 		Self(grants).xok()
 	}
 
+	/// What `permission`, or each one a set holds, grants acting as the
+	/// account `did`, whom `self` means.
+	///
+	/// ## Errors
+	/// Errors where this host does not understand it.
+	pub fn permission(permission: &str, did: &Did) -> Result<Self> {
+		PermissionSet::expand(permission)
+			.split_whitespace()
+			.map(|text| ScopeGrant::parse(text, did))
+			.collect::<Result<Vec<_>>>()
+			.map(Self)
+	}
+
+	/// What `permissions` add up to, one this host does not understand
+	/// granting nothing.
+	pub fn union<'a>(
+		permissions: impl IntoIterator<Item = &'a SmolStr>,
+		did: &Did,
+	) -> Self {
+		permissions
+			.into_iter()
+			.filter_map(|permission| Self::permission(permission, did).ok())
+			.flat_map(|grants| grants.0)
+			.collect::<Vec<_>>()
+			.xmap(Self)
+	}
+
+	/// Reading every repo in `space`.
+	pub fn reading(space: &SpaceRef) -> Self {
+		Self(vec![ScopeGrant::Space {
+			r#type: space.r#type.as_str().into(),
+			authority: space.authority.as_str().into(),
+			key: space.key.as_str().into(),
+			collections: Vec::new(),
+			actions: vec!["read".into()],
+			manage: Vec::new(),
+		}])
+	}
+
+	/// These and `others`.
+	pub fn and(mut self, others: Self) -> Self {
+		self.0.extend(others.0);
+		self
+	}
+
+	/// What of these reaches `space`, and nothing else.
+	pub fn within(&self, space: &SpaceRef) -> Self {
+		let [named_type, named_authority, named_key] = [
+			space.r#type.as_str(),
+			space.authority.as_str(),
+			space.key.as_str(),
+		];
+		self.0
+			.iter()
+			.filter_map(|grant| match grant {
+				ScopeGrant::Space {
+					r#type,
+					authority,
+					key,
+					collections,
+					actions,
+					manage,
+				} if Self::named(r#type, named_type)
+					&& Self::named(authority, named_authority)
+					&& Self::named(key, named_key) =>
+				{
+					Some(ScopeGrant::Space {
+						r#type: named_type.into(),
+						authority: named_authority.into(),
+						key: named_key.into(),
+						collections: collections.clone(),
+						actions: actions.clone(),
+						manage: manage.clone(),
+					})
+				}
+				_ => None,
+			})
+			.collect::<Vec<_>>()
+			.xmap(Self)
+	}
+
+	/// Whether these let their holder do everything `other` would, so whoever
+	/// holds them may give it: each thing it names is named by one of these,
+	/// `*` by a `*` alone.
+	pub fn covers(&self, other: &Self) -> bool {
+		other.0.iter().all(|asked| self.covers_grant(asked))
+	}
+
+	fn covers_grant(&self, asked: &ScopeGrant) -> bool {
+		let any =
+			|covers: &dyn Fn(&ScopeGrant) -> bool| self.0.iter().any(covers);
+		match asked {
+			ScopeGrant::Generic | ScopeGrant::Chat => {
+				any(&|grant| grant == asked)
+			}
+			ScopeGrant::Repo {
+				collections,
+				actions,
+			} => collections.iter().all(|collection| {
+				actions.iter().all(|action| self.writes(action, collection))
+			}),
+			ScopeGrant::Blob { accept } => {
+				accept.iter().all(|media| self.accepts(media))
+			}
+			ScopeGrant::Rpc { lxm, aud } => {
+				lxm.iter().all(|lxm| match lxm == "*" {
+					// `transition:generic` leaves some methods out
+					true => any(&|grant| {
+						matches!(
+							grant,
+							ScopeGrant::Rpc { lxm: granted, aud: to }
+								if Self::has(granted, "*")
+									&& Self::named(to, aud)
+						)
+					}),
+					false => self.rpc(lxm, aud),
+				})
+			}
+			ScopeGrant::Space {
+				r#type,
+				authority,
+				key,
+				collections,
+				actions,
+				manage,
+			} => {
+				let space = |act: &SpaceAct| {
+					self.reaches([r#type, authority, key], act)
+				};
+				actions.iter().all(|action| match action.as_str() {
+					"read" => space(&SpaceAct::Read),
+					"read_self" => space(&SpaceAct::ReadSelf),
+					action => collections.iter().all(|collection| {
+						space(&SpaceAct::Write(action, collection))
+					}),
+				}) && manage.iter().all(|act| space(&SpaceAct::Manage(act)))
+			}
+			ScopeGrant::Account { attr, manage } => self.account(attr, *manage),
+			ScopeGrant::Identity { attr } => self.identity(attr),
+		}
+	}
+
 	/// Whether everything `scope` names is beneath `group`, ie
 	/// `com.example.calendar.`.
 	pub(super) fn is_within(scope: &str, group: &str, did: &Did) -> bool {
@@ -189,14 +331,19 @@ impl ScopeGrants {
 		}
 	}
 
-	/// What these let an app do, a line each as a person reads it.
-	pub fn words(&self) -> Vec<String> {
-		self.0.iter().map(ScopeGrant::words).collect()
+	/// What these let an app do as `account`, a line each as whoever acts as
+	/// it reads them.
+	pub fn words(&self, account: &Did) -> Vec<String> {
+		self.0.iter().map(|grant| grant.words(account)).collect()
 	}
 
 	/// Whether the public repo takes `action`, one of `create`, `update` and
 	/// `delete`, on a record of `collection`.
 	pub fn repo(&self, action: &str, collection: &Nsid) -> bool {
+		self.writes(action, collection.as_str())
+	}
+
+	fn writes(&self, action: &str, collection: &str) -> bool {
 		self.0.iter().any(|grant| match grant {
 			ScopeGrant::Generic => true,
 			ScopeGrant::Repo {
@@ -204,7 +351,7 @@ impl ScopeGrants {
 				actions,
 			} => {
 				Self::has(actions, action)
-					&& Self::covers(collections, collection.as_str())
+					&& Self::names(collections, collection)
 			}
 			_ => false,
 		})
@@ -212,7 +359,11 @@ impl ScopeGrants {
 
 	/// Whether a file of `media` may be uploaded.
 	pub fn blob(&self, media: &MediaType) -> bool {
-		let media = media.to_string().to_ascii_lowercase();
+		self.accepts(&media.to_string())
+	}
+
+	fn accepts(&self, media: &str) -> bool {
+		let media = media.to_ascii_lowercase();
 		let kind = media.split('/').next().unwrap_or_default();
 		self.0.iter().any(|grant| match grant {
 			ScopeGrant::Generic => true,
@@ -253,7 +404,25 @@ impl ScopeGrants {
 			ScopeGrant::Rpc {
 				lxm: granted,
 				aud: to,
-			} => Self::covers(granted, lxm) && (to == "*" || to == aud),
+			} => Self::names(granted, lxm) && (to == "*" || to == aud),
+			_ => false,
+		})
+	}
+
+	/// Whether any record may be written, in the public repo or a space.
+	pub fn has_write(&self) -> bool {
+		self.0.iter().any(|grant| match grant {
+			ScopeGrant::Generic | ScopeGrant::Repo { .. } => true,
+			ScopeGrant::Space {
+				collections,
+				actions,
+				..
+			} => {
+				!collections.is_empty()
+					&& actions
+						.iter()
+						.any(|action| Self::WRITES.contains(&action.as_str()))
+			}
 			_ => false,
 		})
 	}
@@ -267,6 +436,19 @@ impl ScopeGrants {
 
 	/// Whether `act` may be done to `space`.
 	pub fn space(&self, space: &SpaceRef, act: &SpaceAct) -> bool {
+		self.reaches(
+			[
+				space.r#type.as_str(),
+				space.authority.as_str(),
+				space.key.as_str(),
+			],
+			act,
+		)
+	}
+
+	/// Whether `act` may be done to a space of this type, authority and key.
+	fn reaches(&self, space: [&str; 3], act: &SpaceAct) -> bool {
+		let [of_type, of_authority, of_key] = space;
 		self.0.iter().any(|grant| {
 			let ScopeGrant::Space {
 				r#type,
@@ -279,12 +461,9 @@ impl ScopeGrants {
 			else {
 				return false;
 			};
-			let named = |granted: &SmolStr, value: &str| {
-				granted == "*" || granted == value
-			};
-			named(r#type, space.r#type.as_str())
-				&& named(authority, space.authority.as_str())
-				&& named(key, space.key.as_str())
+			Self::named(r#type, of_type)
+				&& Self::named(authority, of_authority)
+				&& Self::named(key, of_key)
 				&& match act {
 					SpaceAct::Read => Self::has(actions, "read"),
 					SpaceAct::ReadSelf => {
@@ -293,7 +472,7 @@ impl ScopeGrants {
 					}
 					SpaceAct::Write(action, collection) => {
 						Self::has(actions, action)
-							&& Self::covers(collections, collection)
+							&& Self::names(collections, collection)
 					}
 					SpaceAct::Manage(act) => Self::has(manage, act),
 				}
@@ -362,14 +541,18 @@ impl ScopeGrants {
 		granted.iter().any(|granted| granted == value)
 	}
 
-	fn covers(granted: &[SmolStr], value: &str) -> bool {
-		Self::has(granted, "*") || Self::has(granted, value)
+	fn named(granted: &str, value: &str) -> bool {
+		granted == "*" || granted == value
+	}
+
+	fn names(granted: &[SmolStr], value: &str) -> bool {
+		granted.iter().any(|granted| Self::named(granted, value))
 	}
 }
 
 impl ScopeGrant {
-	/// What it lets an app do, as a person reads it.
-	fn words(&self) -> String {
+	/// What it lets an app do as `account`, as whoever acts as it reads it.
+	fn words(&self, account: &Did) -> String {
 		let list = |names: &[SmolStr], any: &str| match names
 			.iter()
 			.any(|name| name == "*")
@@ -432,16 +615,22 @@ impl ScopeGrant {
 				manage,
 				..
 			} => {
+				let spaces = match r#type.as_str() {
+					"*" => "private spaces".to_string(),
+					kind => format!("{kind} private spaces"),
+				};
 				let mut words = format!(
-					"{} what is in {} of {}",
+					"{} what is in {}",
 					verbs(actions),
-					match r#type.as_str() {
-						"*" => "every private space".to_string(),
-						kind => format!("the private spaces `{kind}`"),
-					},
 					match authority.as_str() {
-						"*" => "anyone you share one with",
-						authority => authority,
+						"*" => format!(
+							"the {spaces} of anyone who shares \
+							 one with you"
+						),
+						authority if authority == account.as_str() => {
+							format!("your own {spaces}")
+						}
+						authority => format!("the {spaces} of {authority}"),
 					}
 				);
 				if !collections.is_empty() {
@@ -634,6 +823,89 @@ mod test {
 			.xpect_contains("com.example.authAll");
 	}
 
+	/// Everything one permission names must be named by those held, a `*` by
+	/// a `*` alone.
+	#[beet_core::test]
+	fn covers_another() {
+		let covers = |held: &str, asked: &str| {
+			let held = held.split(' ').map(SmolStr::new).collect::<Vec<_>>();
+			ScopeGrants::union(&held, &did())
+				.covers(&ScopeGrants::permission(asked, &did()).unwrap())
+		};
+		for (held, asked, covered) in [
+			("repo:*", "repo:com.example.note", true),
+			("repo:com.example.note", "repo:*", false),
+			(
+				"repo:com.example.note?action=create",
+				"repo:com.example.note",
+				false,
+			),
+			// two may cover what neither does
+			(
+				"repo:com.example.note?action=create \
+				 repo:com.example.note?action=update&action=delete",
+				"repo:com.example.note",
+				true,
+			),
+			("blob:image/*", "blob:image/png", true),
+			("blob:image/*", "blob:*/*", false),
+			(
+				"rpc:*?aud=did:web:a.example",
+				"rpc:com.example.go?aud=*",
+				false,
+			),
+			("rpc:com.example.go?aud=*", "rpc:com.example.go?aud=x", true),
+			("space:*?manage=update", "space:*?manage=delete", false),
+			// one naming no collection writes none
+			(
+				"space:*?action=read",
+				"space:com.example.a?action=read",
+				true,
+			),
+			("space:*", "space:*?collection=com.example.note", false),
+			("space:*?collection=*", "space:*?authority=*", false),
+			("space:*?collection=*", "space:*?action=read_self", true),
+			("identity:handle", "identity:*", false),
+			("account:repo?action=manage", "account:repo", true),
+			(
+				PermissionSet::ManageAdmin.scope(),
+				PermissionSet::ManageMembers.scope(),
+				true,
+			),
+			(
+				PermissionSet::ManageMembers.scope(),
+				PermissionSet::ManageAdmin.scope(),
+				false,
+			),
+			// a permission this host has no word for grants nothing
+			("telepathy:*", "repo:com.example.note", false),
+		] {
+			covers(held, asked)
+				.xmap(|found| (held, asked, found))
+				.xpect_eq((held, asked, covered));
+		}
+	}
+
+	/// A permission granted in one space reaches no other.
+	#[beet_core::test]
+	fn within_a_space() {
+		let own = space("did:web:ada.example");
+		let granted = ScopeGrants::permission(
+			"space:*?collection=*&manage=update repo:*",
+			&did(),
+		)
+		.unwrap()
+		.within(&own);
+		let write = SpaceAct::Write("create", "com.example.note");
+		granted.space(&own, &write).xpect_true();
+		granted
+			.space(&SpaceRef::members(did()), &write)
+			.xpect_false();
+		granted
+			.repo("create", &nsid!("com.example.note"))
+			.xpect_false();
+	}
+
 	/// What came before these scopes reaches no space.
 	#[beet_core::test]
 	fn transitional() {
@@ -670,6 +942,32 @@ mod test {
 		grants
 			.rpc("org.beet.records.getRecord", "did:web:x.example#records")
 			.xpect_true();
+	}
+
+	/// Who acts as an account is told of its spaces as theirs, and never by
+	/// its did.
+	#[beet_core::test]
+	fn says_whose_spaces() {
+		let words = |scope: &str| {
+			ScopeGrants::parse(&format!("atproto {scope}"), &did())
+				.unwrap()
+				.words(&did())
+				.join("; ")
+		};
+		words("space:com.example.team?skey=self&action=read").xpect_eq(
+			"read what is in your own com.example.team private spaces",
+		);
+		words("space:com.example.team?authority=*&action=read").xpect_eq(
+			"read what is in the com.example.team private spaces of anyone \
+			 who shares one with you",
+		);
+		words(
+			"space:com.example.team?authority=did:web:bob.example&action=read",
+		)
+		.xpect_eq(
+			"read what is in the com.example.team private spaces of \
+				 did:web:bob.example",
+		);
 	}
 
 	#[beet_core::test]

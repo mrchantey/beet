@@ -1,6 +1,5 @@
 //! Reading another member's repo in a space, every answer authenticated.
 use crate::prelude::*;
-use alloc::sync::Arc;
 use beet_core::prelude::*;
 
 /// A read of `author`'s repo in a space through a [`SpaceAccess`]: what
@@ -14,7 +13,8 @@ use beet_core::prelude::*;
 /// MAC verifies and covers exactly what was answered ([`SpaceMac`]). A
 /// credential the host refuses is replaced and the call sent once more; a
 /// MAC that does not match refreshes the author's did document, its KEM
-/// key having perhaps rotated, and sends once more.
+/// key having perhaps rotated, and sends once more, as does an author who
+/// moved, to where they are now.
 ///
 /// A listing (`listRecords`, `listBlobs`) carries no MAC: it is the host's
 /// word, each value checked against the cid listed beside it, and a copy is
@@ -23,11 +23,9 @@ use beet_core::prelude::*;
 #[derive(Debug, Clone)]
 pub struct SpaceRepoReader {
 	access: SpaceAccess,
-	author: Did,
-	/// The author's PDS, resolved on first use.
-	endpoint: Arc<RwLock<Option<SmolStr>>>,
-	/// The author's KEM key, resolved on first use and on a mismatch.
-	kem: Arc<RwLock<Option<DidKey>>>,
+	/// The author, whose PDS keeps the repo and whose KEM key a MAC is asked
+	/// under.
+	author: KeptIdentity,
 }
 
 /// The secret one request's MAC is keyed by, and the share that derives it.
@@ -44,83 +42,43 @@ impl SpaceRepoReader {
 	/// `author`'s repo in the space `access` reaches.
 	pub fn new(access: SpaceAccess, author: Did) -> Self {
 		Self {
+			author: KeptIdentity::new(author, access.resolver().clone()),
 			access,
-			author,
-			endpoint: default(),
-			kem: default(),
 		}
 	}
 
 	/// The author whose repo this reads.
-	pub fn author(&self) -> &Did { &self.author }
+	pub fn author(&self) -> &Did { self.author.did() }
 
 	/// The access this reads through.
 	pub fn access(&self) -> &SpaceAccess { &self.access }
 
 	fn scope(&self) -> RepoScope {
-		RepoScope::space(self.access.space().clone(), self.author.clone())
+		RepoScope::space(self.access.space().clone(), self.author().clone())
 	}
 
 	fn uri(&self, collection: &Nsid, rkey: &Rkey) -> AtUri {
 		AtUri::scoped(
-			self.author.clone(),
+			self.author().clone(),
 			self.scope(),
 			collection.clone(),
 			rkey.clone(),
 		)
 	}
 
-	async fn endpoint(&self) -> Result<SmolStr> {
-		let held = self
-			.endpoint
-			.read()
-			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
-			.clone();
-		if let Some(endpoint) = held {
-			return Ok(endpoint);
-		}
-		let document = self.access.resolver().resolve(&self.author).await?;
-		let endpoint = document.pds_endpoint()?;
-		self.remember(&document)?;
-		*self
-			.endpoint
-			.write()
-			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner) =
-			Some(endpoint.clone());
-		endpoint.xok()
-	}
-
-	fn remember(&self, document: &DidDocument) -> Result {
-		*self
-			.kem
-			.write()
-			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner) =
-			Some(document.kem_key()?);
-		OK
-	}
-
 	/// The author's KEM key, its did document resolved afresh when
 	/// `refresh`.
 	async fn kem_key(&self, refresh: bool) -> Result<DidKey> {
-		let held = self
-			.kem
-			.read()
-			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
-			.clone();
-		match (held, refresh) {
-			(Some(key), false) => key.xok(),
-			_ => {
-				let document =
-					self.access.resolver().resolve(&self.author).await?;
-				self.remember(&document)?;
-				document.kem_key()
-			}
+		match refresh {
+			true => self.author.refresh().await?,
+			false => self.author.document().await?,
 		}
+		.kem_key()
 	}
 
 	/// Call `method` with `params` beside the space and the repo, asking
 	/// for `profile`'s MAC, and read the answer through `parse`. See the
-	/// type docs for the two retries.
+	/// type docs for the retries.
 	async fn read<T>(
 		&self,
 		method: &str,
@@ -152,7 +110,7 @@ impl SpaceRepoReader {
 		profile: Option<MacProfile>,
 		rekeyed: &mut bool,
 	) -> Result<(Response, Option<MacKey>)> {
-		let url = format!("{}/xrpc/{method}", self.endpoint().await?);
+		let mut host = self.author.host().await?;
 		let space = self.access.space().to_string();
 		let mut reauthorized = false;
 		loop {
@@ -168,9 +126,9 @@ impl SpaceRepoReader {
 				}
 				None => None,
 			};
-			let mut request = Request::get(url.as_str())
+			let mut request = Request::get(format!("{host}/xrpc/{method}"))
 				.with_param("space", &space)
-				.with_param("repo", self.author.as_str());
+				.with_param("repo", self.author().as_str());
 			for (key, value) in params {
 				request = request.with_param(key, value);
 			}
@@ -182,7 +140,7 @@ impl SpaceRepoReader {
 			}
 			let response = self
 				.access
-				.sign(request, &self.author)
+				.sign(request, self.author())
 				.await?
 				.send()
 				.await?;
@@ -198,7 +156,12 @@ impl SpaceRepoReader {
 					*rekeyed = true;
 					continue;
 				}
-				return Err(error.into());
+				let error = error.into();
+				if self.author.has_moved(&host, &error).await {
+					host = self.author.host().await?;
+					continue;
+				}
+				return Err(error);
 			}
 			return (response, mac).xok();
 		}
@@ -401,7 +364,7 @@ impl SpaceRepoReader {
 		mac: Option<&MacKey>,
 	) -> Result<SpaceCommit> {
 		let commit = SpaceCommit::from_value(&body["commit"])?;
-		commit.check(&self.author, self.access.space())?;
+		commit.check(self.author(), self.access.space())?;
 		let mac =
 			mac.ok_or_else(|| bevyhow!("a commit read asks for a MAC"))?;
 		SpaceMac::verify_commit(&commit, &mac.share, &mac.secret, headers)?;
@@ -499,7 +462,7 @@ impl SpaceRepoReader {
 				|headers, body, mac| {
 					let (commit, records) = RepoArchive::read(
 						body,
-						&self.author,
+						self.author(),
 						self.access.space(),
 					)?;
 					let mac = mac.ok_or_else(|| {

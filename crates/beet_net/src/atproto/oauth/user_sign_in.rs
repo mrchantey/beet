@@ -78,6 +78,10 @@ impl UserSignIn {
 	/// The channel a change of the kept session is told on.
 	pub const CHANNEL: &'static str = "beet:user-account";
 	/// What the user's session is kept under, apart from a package's own.
+	#[cfg(any(
+		all(feature = "vault", feature = "fs", not(target_arch = "wasm32")),
+		all(feature = "std", target_arch = "wasm32")
+	))]
 	const FOLDER: &'static str = "user-account";
 	/// The user's session.
 	const SESSION: SecretRef = SecretRef::new_static("session");

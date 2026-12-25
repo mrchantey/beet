@@ -119,6 +119,21 @@ impl PdsField {
 		)
 	}
 
+	/// The handle of an account to be made, `help` saying what it is.
+	pub fn new_handle(visitor: &PdsVisitor, help: &str) -> Self {
+		let domains = visitor
+			.host
+			.options()
+			.handle_domains
+			.iter()
+			.map(|domain| format!(".{domain}"))
+			.collect::<Vec<_>>()
+			.join(" or ");
+		Self::new("Handle", "handle")
+			.with_value(visitor.field("handle"))
+			.with_help(format!("{help} It ends in {domains}."))
+	}
+
 	pub fn with_autocomplete(mut self, autocomplete: &'static str) -> Self {
 		self.autocomplete = autocomplete;
 		self
@@ -237,4 +252,67 @@ pub(super) fn sign_in_form(
 		<p><a href=reset>"Forgot your password?"</a></p>
 	}
 	.xok()
+}
+
+/// The way to found a group, on a host of them.
+pub(super) fn group_link(
+	visitor: &PdsVisitor,
+) -> Result<Option<impl Bundle + use<>>> {
+	if visitor.host.options().groups.is_none() {
+		return Ok(None);
+	}
+	let link = visitor.link(PdsVisitor::GROUP)?;
+	rsx! { <p><a href=link>"Make a group"</a></p> }
+		.xsome()
+		.xok()
+}
+
+/// The forms that sign a person in to act as a group, on the page at `path`:
+/// one for whoever has an account here, one for whoever has theirs elsewhere.
+pub(super) fn member_forms(
+	visitor: &PdsVisitor,
+	path: &str,
+) -> impl Bundle + use<> {
+	let hidden = [
+		("request_uri", visitor.request_uri()),
+		("group", visitor.field("group")),
+	];
+	let host = visitor.host.name().to_string();
+	let here = form(
+		path,
+		"sign-in",
+		&hidden,
+		vec![
+			PdsField::new("Your handle or email address", "name")
+				.with_autocomplete("username")
+				.with_value(visitor.field("name")),
+			PdsField::password("Password", "password", "current-password"),
+		],
+		("Sign in", ButtonVariant::Filled),
+	);
+	let elsewhere = form(
+		path,
+		PdsVisitor::ELSEWHERE,
+		&hidden,
+		vec![
+			PdsField::new("Your handle", "person")
+				.with_autocomplete("username")
+				.with_value(visitor.field("person"))
+				.with_help(
+					"You sign in at your own host and come back here, which is \
+					 told who you are and nothing else.",
+				),
+		],
+		("Continue at my host", ButtonVariant::Outlined),
+	);
+	rsx! {
+		<section>
+			<h2>"Your account is kept by "{host}</h2>
+			{here}
+		</section>
+		<section>
+			<h2>"Your account is kept by another host"</h2>
+			{elsewhere}
+		</section>
+	}
 }

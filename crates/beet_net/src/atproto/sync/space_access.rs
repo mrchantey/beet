@@ -28,9 +28,8 @@ pub struct SpaceAccess {
 	/// The reader's public repo handle, whose session asks for delegation
 	/// tokens; `None` reads anonymously.
 	reader: Option<Arc<XrpcPds>>,
-	resolver: DidResolver,
-	/// The authority's PDS, resolved on first use.
-	host: Arc<RwLock<Option<SmolStr>>>,
+	/// The space's authority, whose PDS hosts the space.
+	authority: KeptIdentity,
 	registration: Arc<RwLock<Option<SyncRegistration>>>,
 	held: Arc<async_lock::Mutex<Option<HeldCredential>>>,
 	clock: fn() -> Timestamp,
@@ -62,10 +61,9 @@ impl SpaceAccess {
 	/// Anonymous access to `space`, resolving dids through `resolver`.
 	pub fn new(space: SpaceRef, resolver: DidResolver) -> Self {
 		Self {
+			authority: KeptIdentity::new(space.authority.clone(), resolver),
 			space,
 			reader: None,
-			resolver,
-			host: default(),
 			registration: default(),
 			held: default(),
 			clock: Timestamp::now,
@@ -88,7 +86,7 @@ impl SpaceAccess {
 	pub fn space(&self) -> &SpaceRef { &self.space }
 
 	/// The resolver dids are resolved through.
-	pub fn resolver(&self) -> &DidResolver { &self.resolver }
+	pub fn resolver(&self) -> &DidResolver { self.authority.resolver() }
 
 	/// Pass `registration` with every authorization from now on, and
 	/// authorize again so the host registers it now.
@@ -110,27 +108,7 @@ impl SpaceAccess {
 	}
 
 	/// The space's host, the authority's PDS.
-	pub async fn host(&self) -> Result<SmolStr> {
-		let resolved = self
-			.host
-			.read()
-			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
-			.clone();
-		if let Some(host) = resolved {
-			return Ok(host);
-		}
-		let host = self
-			.resolver
-			.resolve(&self.space.authority)
-			.await?
-			.pds_endpoint()?;
-		*self
-			.host
-			.write()
-			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner) =
-			Some(host.clone());
-		host.xok()
-	}
+	pub async fn host(&self) -> Result<SmolStr> { self.authority.host().await }
 
 	/// Drop the held credential, so the next request mints a fresh one: a
 	/// host refused it, or it was revoked.
@@ -168,8 +146,19 @@ impl SpaceAccess {
 			.map(|held| SmolStr::new(held.token.jti()))
 	}
 
-	/// Ask the space's host for a credential bound to a fresh key.
+	/// Ask the space's host for a credential bound to a fresh key, its new
+	/// one where the authority has moved.
 	async fn authorize(&self) -> Result<HeldCredential> {
+		loop {
+			let host = self.host().await?;
+			match self.authorize_at(&host).await {
+				Err(err) if self.authority.has_moved(&host, &err).await => {}
+				answer => return answer,
+			}
+		}
+	}
+
+	async fn authorize_at(&self, host: &str) -> Result<HeldCredential> {
 		let key = Es256Key::generate()?;
 		let bound = DidKey::of(&key);
 		let mut body = value!({
@@ -183,13 +172,20 @@ impl SpaceAccess {
 			body.insert("notify", registration.to_value())?;
 		}
 		let method = "com.atproto.space.authorizeSpaceSync";
-		let response =
-			Request::post(format!("{}/xrpc/{method}", self.host().await?))
-				.with_json_body(&body)?
-				.send()
-				.await?;
+		let response = Request::post(format!("{host}/xrpc/{method}"))
+			.with_json_body(&body)?
+			.send()
+			.await?;
 		if !response.status().is_ok() {
-			return Err(XrpcError::read(method, response).await.into());
+			let refusal = XrpcError::read(method, response).await;
+			return Err(match refusal.error.as_str() {
+				"SpaceNotFound" => refusal.with_message(
+					"a space that does not let this reader in answers as one \
+					 that is not there",
+				),
+				_ => refusal,
+			}
+			.into());
 		}
 		let answer = response.json::<AuthorizeAnswer>().await?;
 		let token =
@@ -244,8 +240,18 @@ impl SpaceAccess {
 	/// The space's writer set (`listWriters` at the space's host),
 	/// cursored to exhaustion.
 	pub async fn list_writers(&self) -> Result<Vec<WriterState>> {
+		loop {
+			let host = self.host().await?;
+			match self.list_writers_at(&host).await {
+				Err(err) if self.authority.has_moved(&host, &err).await => {}
+				answer => return answer,
+			}
+		}
+	}
+
+	async fn list_writers_at(&self, host: &str) -> Result<Vec<WriterState>> {
 		let method = "com.atproto.space.listWriters";
-		let url = format!("{}/xrpc/{method}", self.host().await?);
+		let url = format!("{host}/xrpc/{method}");
 		let space = self.space.to_string();
 		let mut writers = Vec::new();
 		let mut cursor: Option<SmolStr> = None;

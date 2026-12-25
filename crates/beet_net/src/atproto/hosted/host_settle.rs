@@ -226,12 +226,17 @@ impl PdsHost {
 		near: bool,
 	) -> Result<Option<Timestamp>> {
 		let table = rows.table::<OwedUpdate>();
+		let owed = table.get_all().await?;
+		if owed.is_empty() {
+			return Ok(None);
+		}
 		let now = Timestamp::now();
 		let mut next = None;
-		for owed in table.get_all().await? {
+		for owed in owed {
 			let authority = &owed.space.authority;
-			let here = self.listing(authority).await.is_ok();
-			if near && !here {
+			let here = self.is_open(authority).await?;
+			// one not open here is not yet this host's to speak for
+			if !here && (near || !self.is_open(&owed.repo).await?) {
 				continue;
 			}
 			if owed.delivery.due > now {
@@ -349,8 +354,13 @@ impl PdsHost {
 				Self::sooner(&mut next, owed.delivery.due);
 				continue;
 			}
-			let handed =
-				self.tell_revoked(did, &owed).await.unwrap_or(Handed::Later);
+			let handed = match self.is_open(&owed.repo).await? {
+				// the row that ended them is asked of each read here
+				true => Handed::Done,
+				false => {
+					self.tell_revoked(did, &owed).await.unwrap_or(Handed::Later)
+				}
+			};
 			let retry = Self::handed(&table, &owed, handed, |delivery| {
 				OwedRevocation {
 					delivery,
@@ -376,9 +386,7 @@ impl PdsHost {
 		let request = Request::post(format!("{endpoint}/xrpc/{lxm}"))
 			.with_header_raw(
 				"authorization",
-				&self
-					.service_auth(did, owed.repo.as_str(), lxm, None)
-					.await?,
+				&self.service_auth(did, owed.repo.as_str(), lxm).await?,
 			)
 			.with_json_body(&value!({
 				"space": (owed.space.to_string()),
@@ -399,15 +407,30 @@ impl PdsHost {
 		let request = Request::post(format!("{endpoint}/xrpc/{lxm}"))
 			.with_header_raw(
 				"authorization",
-				&self.service_auth(did, service, lxm, None).await?,
+				&self.service_auth(did, service, lxm).await?,
 			)
 			.with_json_body(&body)?;
 		self.hand(request).await.xok()
 	}
 
-	/// The header `did` calls `lxm` at `aud` with, good until `exp` or a
-	/// minute.
+	/// The header `did` calls `lxm` at `aud` with, good for a minute.
 	pub(super) async fn service_auth(
+		&self,
+		did: &Did,
+		aud: &str,
+		lxm: Nsid,
+	) -> Result<String> {
+		format!(
+			"{} {}",
+			ServiceAuth::SCHEME,
+			self.service_token(did, aud, lxm, None).await?
+		)
+		.xok()
+	}
+
+	/// The token `did` calls `lxm` at `aud` with, good until `exp` or a
+	/// minute.
+	pub(super) async fn service_token(
 		&self,
 		did: &Did,
 		aud: &str,
@@ -419,12 +442,7 @@ impl PdsHost {
 		if let Some(exp) = exp {
 			auth.exp = exp;
 		}
-		format!(
-			"{} {}",
-			ServiceAuth::SCHEME,
-			auth.sign(&self.keys(did).await?.signing)?
-		)
-		.xok()
+		auth.sign(&self.keys(did).await?.signing)
 	}
 
 	async fn hand(&self, request: Request) -> Handed {
@@ -554,7 +572,11 @@ impl PdsHost {
 		Self::sweep_table::<HostedCode>(rows, |row| row.expiry <= now).await?;
 		Self::sweep_table::<HostedCredential>(rows, |row| row.expiry <= now)
 			.await?;
+		Self::sweep_table::<HostedDelegation>(rows, |row| row.expiry <= now)
+			.await?;
 		Self::sweep_table::<SpentToken>(rows, |row| row.expiry <= now).await?;
+		Self::sweep_table::<HostedExport>(rows, |row| row.expiry <= now)
+			.await?;
 		// kept until a space's next write would have said it lapsed
 		let lapsed = now - Duration::from_hours(72);
 		Self::sweep_table::<HostedRegistration>(rows, |row| {

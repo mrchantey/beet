@@ -1064,6 +1064,38 @@ async fn signs_up() {
 		.await
 		.unwrap_err();
 	write(access).await.unwrap();
+	// a record written with no type is kept, and answered, as its collection's
+	let kept = nsid!("com.example.note");
+	for (method, body) in [
+		(
+			"com.atproto.repo.createRecord",
+			value!({ "record": { "text": "hi" }, "rkey": "one" }),
+		),
+		(
+			"com.atproto.repo.putRecord",
+			value!({ "record": { "text": "hi" }, "rkey": "two" }),
+		),
+	] {
+		let rkey = Rkey::parse(body["rkey"].as_str().unwrap()).unwrap();
+		let mut body = body;
+		body.insert("repo", did.as_str()).unwrap();
+		body.insert("collection", kept.as_str()).unwrap();
+		let answer = post(method, Some(access), body).await.unwrap();
+		let record = Pds::new(host.host.account(&did).await.unwrap())
+			.get_record(&kept, &rkey)
+			.await
+			.unwrap()
+			.unwrap();
+		record
+			.value
+			.cid()
+			.as_str()
+			.xpect_eq(answer["cid"].as_str().unwrap());
+		record
+			.value
+			.decode()
+			.xpect_eq(value!({ "$type": "com.example.note", "text": "hi" }));
+	}
 	// a code signs in once
 	let code = host
 		.host
