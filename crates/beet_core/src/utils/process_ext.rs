@@ -10,7 +10,12 @@ use crate::prelude::*;
 /// compiling one of bevy's async pipelines segfaults when a short-lived scene
 /// exits mid-compile. Like `std::process::exit`, no Rust destructor runs either
 /// way, so the stdio flush is all the teardown an exit performs.
+///
+/// A test suite exited before it has reported fails, naming the test, whatever
+/// `exit_code` says: see [`exit_child`] for a test that means to.
 pub fn exit(exit_code: i32) {
+	#[cfg(feature = "testing")]
+	let exit_code = crate::testing::SuiteGuard::exit_code(exit_code);
 	cfg_if! {
 		if #[cfg(target_arch = "wasm32")] {
 			js_runtime::exit(exit_code);
@@ -44,6 +49,15 @@ pub fn this_test(
 	}
 	cmd.args(args);
 	cmd.xok()
+}
+
+/// [`exit`] from a test in a [`this_test`] child, whose suite is only there to
+/// run it and is meant to go no further.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn exit_child(exit_code: i32) {
+	#[cfg(feature = "testing")]
+	crate::testing::SuiteGuard::release();
+	exit(exit_code);
 }
 
 #[cfg(all(test, unix))]
@@ -82,7 +96,7 @@ mod test {
 			// SAFETY: registers a plain `extern "C"` fn
 			unsafe { libc::atexit(on_exit) };
 			std::io::stdout().write_all(b"answer").unwrap();
-			process_ext::exit(3);
+			process_ext::exit_child(3);
 		}
 		let output = process_ext::this_test([
 			"exit_skips_library_teardown",
