@@ -514,6 +514,7 @@ impl PdsHost {
 							.map(|(address, _)| address.clone()),
 						pending: None,
 					},
+					group: None,
 				};
 				self.create_account_of(&asked.handle, Vec::new(), person)
 					.await

@@ -379,7 +379,7 @@ mod test {
 		garden.found(account).await.unwrap();
 		// a password would act within nobody's roles
 		host.host
-			.create_app_password(&did, "phone", false)
+			.create_app_password(&did, "phone", false, &SignInProof::Operator)
 			.await
 			.unwrap_err()
 			.to_string()

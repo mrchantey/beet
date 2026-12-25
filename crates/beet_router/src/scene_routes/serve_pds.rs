@@ -141,7 +141,7 @@ async fn tells_a_relay() {
 /// What a PDS says of itself, at the addresses the network asks.
 #[beet_core::test(timeout_ms = 60_000)]
 async fn says_who_it_is() {
-	let served = ServedPds::spawn_with(TestPlc::spawn().await, |service| {
+	let served = ServedPds::spawn_with(TestPlc::spawn().await, |service, _| {
 		service.invite_only = true
 	})
 	.await;

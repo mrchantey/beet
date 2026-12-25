@@ -401,6 +401,7 @@ impl PdsHost {
 				address: None,
 				pending: email.clone(),
 			},
+			group: None,
 		};
 		let did = self
 			.by_invitation(

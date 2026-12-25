@@ -92,12 +92,12 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
-	/// A browser at a host, holding the cookie it is given and following
+	/// A browser at a host, holding the cookies it is given and following
 	/// nothing by itself.
 	#[derive(Clone)]
 	struct Browser {
 		host: String,
-		cookie: Arc<std::sync::Mutex<Option<String>>>,
+		cookies: Arc<std::sync::Mutex<HashMap<String, String>>>,
 	}
 
 	/// What a page answered.
@@ -113,15 +113,22 @@ mod test {
 		fn new(served: &ServedPds) -> Self {
 			Self {
 				host: served.url.clone(),
-				cookie: default(),
+				cookies: default(),
 			}
 		}
 
 		async fn send(&self, mut request: Request) -> Page {
 			let headers = request.request_parts_mut().headers_mut();
 			headers.set_raw("accept", "text/html");
-			if let Some(cookie) = self.cookie.lock().unwrap().as_ref() {
-				headers.set_raw("cookie", cookie);
+			let cookies = self
+				.cookies
+				.lock()
+				.unwrap()
+				.iter()
+				.map(|(name, text)| format!("{name}={text}"))
+				.collect::<Vec<_>>();
+			if !cookies.is_empty() {
+				headers.set_raw("cookie", cookies.join("; "));
 			}
 			let response = request
 				.with_redirects(Redirects::None)
@@ -130,9 +137,10 @@ mod test {
 				.unwrap();
 			let status = response.status();
 			let headers = response.response_parts().headers.clone();
-			if let Some(cookie) = headers.first_raw("set-cookie") {
-				*self.cookie.lock().unwrap() =
-					cookie.split(';').next().map(str::to_string);
+			for cookie in headers.get_raw("set-cookie").into_iter().flatten() {
+				let held = cookie.split(';').next().unwrap();
+				let (name, text) = held.split_once('=').unwrap();
+				self.cookies.lock().unwrap().insert(name.into(), text.into());
 			}
 			Page {
 				status,
@@ -460,5 +468,300 @@ mod test {
 				.contains(&key)
 				.xpect_eq(held);
 		}
+	}
+
+	const GARDEN: &str = "garden.pds.example";
+
+	/// The did of an account the operator begins, or a group they found, by
+	/// `verb`.
+	async fn made(served: &ServedPds, verb: &str) -> Did {
+		Did::parse(&served.verb(verb).await).unwrap()
+	}
+
+	/// An app asking to act as a group is let in by one of its members, signed
+	/// in as themself, and by nobody else.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_member_lets_an_app_act_as_a_group() {
+		let served = ServedPds::spawn().await;
+		for name in ["ada", "bob"] {
+			Browser::new(&served)
+				.sign_up(&served, &format!("{name}@example.com"), name, PASSWORD)
+				.await;
+		}
+		let group = made(
+			&served,
+			&format!("group/create/{GARDEN}?founder=ada.pds.example&name=Garden"),
+		)
+		.await;
+		// nobody is ever signed in as the group itself
+		let browser = Browser::new(&served);
+		let sign_in = async |path: &str, uri: &str, name: &str| {
+			browser
+				.post(path, "sign-in", &[
+					("request_uri", uri),
+					("name", name),
+					("password", PASSWORD),
+				])
+				.await
+		};
+		let page = sign_in(PdsVisitor::ACCOUNT, "", GARDEN).await;
+		page.status.xpect_eq(StatusCode::FORBIDDEN);
+		page.text
+			.xpect_contains("is a group, which nobody signs in to");
+
+		let (visitor, asked) = (browser.clone(), group.clone());
+		let garden = served
+			.sign_in_by(&group, move |page| {
+				let (visitor, group) = (visitor.clone(), asked.clone());
+				Box::pin(async move {
+					let uri = Url::parse(&page)?
+						.get_param("request_uri")
+						.unwrap()
+						.to_string();
+					let member = async |name: &str| {
+						let next = visitor
+							.post(PdsHost::AUTHORIZE_PATH, "sign-in", &[
+								("request_uri", &uri),
+								("name", name),
+								("password", PASSWORD),
+							])
+							.await
+							.location;
+						visitor.open(&next).await.text
+					};
+					let allow = async |did: &str| {
+						visitor
+							.post(PdsHost::AUTHORIZE_PATH, "allow", &[
+								("request_uri", &uri),
+								("account", group.as_str()),
+								("member", did),
+							])
+							.await
+					};
+					visitor
+						.open(&page)
+						.await
+						.text
+						.xpect_contains("It asks to act as")
+						.xpect_contains(GARDEN)
+						.xpect_contains("kept by another host");
+					// one who is no member is told so, and lets nothing in
+					member("bob.pds.example")
+						.await
+						.xpect_contains("who is not one of them")
+						.contains("It asks to:")
+						.xpect_false();
+					let page = allow("did:plc:someoneelse").await;
+					page.status.xpect_eq(StatusCode::BAD_REQUEST);
+					let page = member("ada.pds.example").await;
+					page.as_str()
+						.xpect_contains("a group, as its member ada.pds.example")
+						.xpect_contains("It asks to:");
+					let ada = page
+						.split(r#"name="member" value=""#)
+						.nth(1)
+						.and_then(|text| text.split('"').next())
+						.unwrap();
+					let allowed = allow(ada).await;
+					allowed.status.xpect_eq(StatusCode::SEE_OTHER);
+					allowed.location.xok()
+				})
+			})
+			.await;
+		GroupRoster::new(garden).list().await.unwrap().len().xpect_eq(1);
+		// and the browser is still ada's own
+		browser
+			.open(PdsVisitor::ACCOUNT)
+			.await
+			.text
+			.xpect_contains("ada.pds.example")
+			.contains(GARDEN)
+			.xpect_false();
+	}
+
+	/// A member whose account another host keeps signs in there, and is back
+	/// where they were with the host told who they are.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_member_signs_in_at_their_own_host() {
+		let home = ServedPds::spawn().await;
+		let club = ServedPds::spawn_with(home.plc.clone(), |service, _| {
+			service.handle_domains = vec!["club.example".into()];
+		})
+		.await;
+		let at_home = Browser::new(&home);
+		at_home.sign_up(&home, EMAIL, "ada", PASSWORD).await;
+		let ada = home
+			.verb("account/list")
+			.await
+			.split_whitespace()
+			.find(|word| word.starts_with("did:"))
+			.map(|did| Did::parse(did).unwrap())
+			.unwrap();
+		let group = made(
+			&club,
+			&format!("group/create/garden.club.example?founder={ada}&name=Garden"),
+		)
+		.await;
+		let visitor = Browser::new(&club);
+		let (asked, member) = (group.clone(), ada.clone());
+		let garden = club
+			.sign_in_by(&group, move |page| {
+				let (visitor, at_home) = (visitor.clone(), at_home.clone());
+				let (group, ada) = (asked.clone(), member.clone());
+				Box::pin(async move {
+					let uri = Url::parse(&page)?
+						.get_param("request_uri")
+						.unwrap()
+						.to_string();
+					let sent = visitor
+						.post(PdsHost::AUTHORIZE_PATH, "elsewhere", &[
+							("request_uri", &uri),
+							("person", ada.as_str()),
+						])
+						.await;
+					sent.status.xpect_eq(StatusCode::SEE_OTHER);
+					sent.location.as_str().xpect_starts_with(&at_home.host);
+					// their own host asks them for who they are alone
+					let asks = at_home.open(&sent.location).await.text;
+					asks.as_str().xpect_contains("know who you are");
+					let own = Url::parse(&sent.location)?
+						.get_param("request_uri")
+						.unwrap()
+						.to_string();
+					let answer = async |act: &str| {
+						at_home
+							.post(PdsHost::AUTHORIZE_PATH, act, &[
+								("request_uri", &own),
+								("account", ada.as_str()),
+							])
+							.await
+							.location
+					};
+					let back = answer("allow").await;
+					back.as_str().xpect_starts_with(&visitor.host);
+					// no other browser comes back in their place
+					Browser {
+						cookies: default(),
+						..visitor.clone()
+					}
+					.open(&back)
+					.await
+					.status
+					.xpect_eq(StatusCode::BAD_REQUEST);
+					let returned = visitor.open(&back).await;
+					returned.status.xpect_eq(StatusCode::SEE_OTHER);
+					visitor
+						.open(&returned.location)
+						.await
+						.text
+						.xpect_contains("a group, as its member")
+						.xpect_contains(ada.as_str());
+					visitor
+						.post(PdsHost::AUTHORIZE_PATH, "allow", &[
+							("request_uri", &uri),
+							("account", group.as_str()),
+							("member", ada.as_str()),
+						])
+						.await
+						.location
+						.xok()
+				})
+			})
+			.await;
+		GroupRoster::new(garden)
+			.list()
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|member| member.did)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![ada.clone()]);
+		// the sign in there was only to say who they are
+		home.sign_in(&ada).await;
+	}
+
+	/// Whoever the host lets founds a group on the way in to an app, and acts
+	/// as it from the first.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn founds_a_group_for_an_app() {
+		let served =
+			ServedPds::spawn_with(TestPlc::spawn().await, |_, groups| {
+				groups.open = true;
+			})
+			.await;
+		let browser = Browser::new(&served);
+		browser
+			.open(PdsVisitor::GROUP)
+			.await
+			.text
+			.xpect_contains("Make a group")
+			.xpect_contains("kept by another host");
+		browser.sign_up(&served, EMAIL, "ada", PASSWORD).await;
+		let pending = AtprotoSignIn::create(served.url.as_str())
+			.with_resolver(served.plc.resolver())
+			.begin(
+				AtprotoClient::OauthPublic(OAuthPublic::new(
+					AtprotoOAuth::SCOPE,
+				)),
+				OAuthPublic::REDIRECT,
+			)
+			.await
+			.unwrap();
+		let page = browser.open(&pending.url()).await.text;
+		let link = page
+			.split('"')
+			.find(|text| text.starts_with(PdsVisitor::GROUP))
+			.unwrap()
+			.replace("&amp;", "&");
+		let page = browser.open(&link).await.text;
+		page.as_str().xpect_contains("will be its first admin");
+		let hidden = |page: &str, name: &str| {
+			page.split(&format!(r#"name="{name}" value=""#))
+				.nth(1)
+				.and_then(|text| text.split('"').next())
+				.unwrap()
+				.to_string()
+		};
+		let found = browser
+			.post(PdsVisitor::GROUP, "found", &[
+				("request_uri", &hidden(&page, "request_uri")),
+				("member", &hidden(&page, "member")),
+				("title", "Garden club"),
+				("handle", "garden"),
+			])
+			.await;
+		found.status.xpect_eq(StatusCode::SEE_OTHER);
+		let page = browser.open(&found.location).await.text;
+		page.as_str()
+			.xpect_contains("garden.pds.example, a group, as its member");
+		let fields = ["request_uri", "account", "group", "member"]
+			.map(|name| (name, hidden(&page, name)));
+		let allowed = browser
+			.post(
+				PdsHost::AUTHORIZE_PATH,
+				"allow",
+				&fields.each_ref().map(|(name, value)| (*name, &**value)),
+			)
+			.await;
+		let session = pending
+			.finish(&allowed.location, Timestamp::now())
+			.await
+			.unwrap();
+		session.handle.unwrap().as_str().xpect_eq(GARDEN);
+	}
+
+	/// A host founds groups for those it names, and says so to anyone else.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn founds_no_group_for_a_stranger() {
+		let served = ServedPds::spawn().await;
+		let browser = Browser::new(&served);
+		browser.sign_up(&served, EMAIL, "ada", PASSWORD).await;
+		browser
+			.open(PdsVisitor::GROUP)
+			.await
+			.text
+			.xpect_contains("is not among them")
+			.contains("Make the group")
+			.xpect_false();
 	}
 }

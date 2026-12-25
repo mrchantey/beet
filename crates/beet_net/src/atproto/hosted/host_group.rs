@@ -1,5 +1,6 @@
 //! A [`PdsHost`] as an atmosphere group host: groups founded, and the
 //! methods people join and leave them by.
+use super::account_mail::AccountPerson;
 use super::pds_call::*;
 use super::pds_host::*;
 use crate::prelude::*;

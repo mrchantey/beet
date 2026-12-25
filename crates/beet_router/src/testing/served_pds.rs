@@ -24,13 +24,14 @@ impl ServedPds {
 
 	/// One with a directory of its own.
 	pub async fn spawn() -> Self {
-		Self::spawn_with(TestPlc::spawn().await, |_| {}).await
+		Self::spawn_with(TestPlc::spawn().await, |_, _| {}).await
 	}
 
-	/// One whose accounts `plc` lists, its service changed by `change`.
+	/// One whose accounts `plc` lists, its service and how it hosts groups
+	/// changed by `change`.
 	pub async fn spawn_with(
 		plc: TestPlc,
-		change: impl 'static + Send + FnOnce(&mut PdsService),
+		change: impl 'static + Send + FnOnce(&mut PdsService, &mut GroupHost),
 	) -> Self {
 		let dir = TempDir::new_ws().unwrap();
 		let mut service = PdsService {
@@ -58,11 +59,12 @@ impl ServedPds {
 			service.files =
 				world.spawn(FsStore::new(path.join("files"))).id().xsome();
 			service.mail = world.spawn(sender).id().xsome();
-			change(&mut service);
+			let mut groups = GroupHost::default();
+			change(&mut service, &mut groups);
 			world.spawn((
 				SecretStore::new(MemorySecretStore::default()),
 				service,
-				GroupHost::default(),
+				groups,
 				children![(server, children![(
 					Router,
 					Layout::of::<PageShell>(),
