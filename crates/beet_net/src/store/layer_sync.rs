@@ -205,9 +205,8 @@ impl LayerSync {
 						(local.cloned(), base, Some(&mut report.pushed))
 					}
 					false => {
-						let merged = self.merge(
-							table, &key, base, local, upstream, true,
-						)?;
+						let merged = self
+							.merge(table, &key, base, local, upstream, true)?;
 						// theirs is in it, so a sync stopping here merges
 						// it no second time
 						self.write_merged(
@@ -378,8 +377,7 @@ impl LayerSync {
 			.map(|record| record.value)
 		};
 		let value = if table == PatchRecord::COLLECTION.as_str() {
-			let patch =
-				|row: &StoredRow| PatchRecord::read(&rkey, value(row)?);
+			let patch = |row: &StoredRow| PatchRecord::read(&rkey, value(row)?);
 			PatchRecord::merge(
 				base.map(patch).transpose()?.as_ref(),
 				&patch(local)?,
@@ -748,13 +746,11 @@ mod test {
 			}),
 		);
 		decl.owner = Owner::User;
-		decl.grants
-			.fields
-			.insert("count".into(), FieldGrants {
-				set: None,
-				increment: Some(vec![Grantee::Nobody]),
-				decrement: Some(vec![Grantee::Nobody]),
-			});
+		decl.grants.fields.insert("count".into(), FieldGrants {
+			set: None,
+			increment: Some(vec![Grantee::Nobody]),
+			decrement: Some(vec![Grantee::Nobody]),
+		});
 		decl
 	}
 
@@ -924,9 +920,9 @@ mod test {
 		like(phone, value!({ "count": 3, "note": "phone", "title": "" })).await;
 		racing.race(phone, laptop).await;
 		// the laptop's is gone until it syncs
-		likes(phone).await.xpect_eq(
-			value!({ "count": 3, "note": "phone", "title": "" }),
-		);
+		likes(phone)
+			.await
+			.xpect_eq(value!({ "count": 3, "note": "phone", "title": "" }));
 		racing.sync(laptop).await.merged.len().xpect_eq(1);
 		racing.sync(phone).await.pulled.len().xpect_eq(1);
 		racing.settled().await.xpect_eq(
@@ -1031,8 +1027,10 @@ mod test {
 					futures_lite::future::yield_now().await;
 				}
 			};
-			let (is_written, is_checked) =
-				(Arc::new(AtomicBool::default()), Arc::new(AtomicBool::default()));
+			let (is_written, is_checked) = (
+				Arc::new(AtomicBool::default()),
+				Arc::new(AtomicBool::default()),
+			);
 			// the laptop writes and the phone's write waits, checked, until the
 			// laptop's next is checked too
 			upstream.race({
@@ -1047,7 +1045,8 @@ mod test {
 			});
 			let changes_again = async {
 				wait(is_written).await;
-				let next = value!({ "count": 3, "note": "", "title": "beets!" });
+				let next =
+					value!({ "count": 3, "note": "", "title": "beets!" });
 				like(laptop, next).await;
 				let there = TableStore::new(upstream.clone());
 				upstream.race(async move {

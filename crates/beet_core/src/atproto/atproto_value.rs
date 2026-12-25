@@ -315,6 +315,34 @@ impl<'de> Deserialize<'de> for AtprotoValue {
 	}
 }
 
+/// Serde for a field holding a plain [`Value`] that crosses a wire as its
+/// [`AtprotoValue`], so its floats and bytes arrive as they left whatever the
+/// format: `#[serde(with = "beet_core::prelude::atproto_value_serde")]`.
+/// Reads either form, as an [`AtprotoValue`] does.
+#[cfg(feature = "serde")]
+pub mod atproto_value_serde {
+	use super::*;
+	use serde::Deserializer;
+	use serde::Serializer;
+
+	/// Writes `value` in the data model.
+	pub fn serialize<S: Serializer>(
+		value: &Value,
+		serializer: S,
+	) -> Result<S::Ok, S::Error> {
+		AtprotoValue::try_from(value.clone())
+			.map_err(serde::ser::Error::custom)?
+			.serialize(serializer)
+	}
+
+	/// Reads a value in either form.
+	pub fn deserialize<'de, D: Deserializer<'de>>(
+		deserializer: D,
+	) -> Result<Value, D::Error> {
+		AtprotoValue::deserialize(deserializer).map(AtprotoValue::decode)
+	}
+}
+
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;

@@ -393,12 +393,9 @@ async fn devices_racing_in_a_space_keep_every_change() {
 		.unwrap()
 	{
 		Some(row) => {
-			StoredRecord::from_row(
-				key.clone(),
-				row.into_row().into_json_form(),
-			)
-			.unwrap()
-			.value
+			StoredRecord::from_row(key.clone(), row.into_row().into_json_form())
+				.unwrap()
+				.value
 		}
 		None => value!({ "visits": 0, "laptop": 0, "phone": 0 }),
 	};
@@ -422,11 +419,9 @@ async fn devices_racing_in_a_space_keep_every_change() {
 			.unwrap();
 	};
 	let sync = |device: &TableStore| {
-		let sync = LayerSync::new(
-			device.clone(),
-			TableStore::new(upstream.clone()),
-		)
-		.with_collection(decl.clone());
+		let sync =
+			LayerSync::new(device.clone(), TableStore::new(upstream.clone()))
+				.with_collection(decl.clone());
 		async move { sync.sync(&[notes().as_str().into()]).await.unwrap() }
 	};
 	let device = || TableStore::new(InMemoryTableStore::new());

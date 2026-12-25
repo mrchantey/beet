@@ -15,9 +15,7 @@ pub struct HostedVisit {
 
 impl HostedVisit {
 	/// What it shows of who they are, for as long as it lasts.
-	pub fn proven(&self) -> ProvenSignIn {
-		self.sign_in.proven(&self.did)
-	}
+	pub fn proven(&self) -> ProvenSignIn { self.sign_in.proven(&self.did) }
 }
 
 impl PdsHost {

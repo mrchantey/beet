@@ -471,4 +471,51 @@ mod test {
 				.xpect_eq(asks);
 		}
 	}
+
+	/// A site asks for each method of its runtime its pages call as the user,
+	/// and none where nothing of theirs is kept there.
+	#[beet_core::test]
+	async fn asks_for_the_runtimes_methods_where_used() {
+		let group = Did::parse("did:plc:gardengardengardengarden").unwrap();
+		let note = r#"<Collection name="org.beet.beetmania.note" kept="runtime" key="tid">
+	<StringField name="title"/>
+</Collection>"#;
+		let finish = r#"<Route path="xrpc/org.beet.beetmania.finish" {PartitionTestFinish}/>"#;
+		for (routes, methods) in [
+			("<ServeRecords/>".to_string(), vec![]),
+			(format!("<ServeRecords/>{note}"), vec![
+				"org.beet.records.syncRecords",
+			]),
+			(format!("<ServeRecords/>{note}{finish}"), vec![
+				"org.beet.records.syncRecords",
+				"org.beet.beetmania.finish",
+			]),
+		] {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			world.insert_resource(RuntimeConfig {
+				homepage: Some(Url::coerce("https://garden.example")),
+				..default()
+			});
+			let root = site(&mut world, &group, &routes).await;
+			world
+				.with_state::<SignInScope, _>(|scope| scope.get(root))
+				.unwrap()
+				.split(' ')
+				.map(str::to_string)
+				.filter(|scope| scope.starts_with("rpc:"))
+				.collect::<Vec<_>>()
+				.xpect_eq(
+					methods
+						.into_iter()
+						.map(|method| {
+							AtprotoOAuth::rpc_scope(
+								&Nsid::parse(method).unwrap(),
+								"did:web:garden.example#beet_records",
+							)
+							.to_string()
+						})
+						.collect::<Vec<_>>(),
+				);
+		}
+	}
 }

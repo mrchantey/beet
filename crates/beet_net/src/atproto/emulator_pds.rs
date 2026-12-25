@@ -1389,7 +1389,9 @@ impl PdsProvider for EmulatorPds {
 		precondition: Precondition,
 	) -> SendBoxedFuture<Result> {
 		let this = self.clone();
-		Box::pin(async move { this.delete(collection, rkey, precondition).await })
+		Box::pin(
+			async move { this.delete(collection, rkey, precondition).await },
+		)
 	}
 
 	fn list_records(

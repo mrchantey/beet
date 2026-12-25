@@ -84,6 +84,7 @@ pub enum RecordOp {
 	/// Create the record holding `value`, refused where it exists.
 	Create {
 		/// The record, each counter at its default.
+		#[serde(with = "atproto_value_serde")]
 		value: Value,
 	},
 	/// Delete the record.
@@ -92,6 +93,7 @@ pub enum RecordOp {
 	/// group's fields by field and anything else replaced whole.
 	Set {
 		/// The fields set, a map of the record's shape.
+		#[serde(with = "atproto_value_serde")]
 		value: Value,
 	},
 	/// Add `by` to the counter `field`.

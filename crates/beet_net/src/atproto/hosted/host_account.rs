@@ -417,7 +417,7 @@ impl PdsHost {
 		}
 		// its own maker is handed the first sign in to it
 		self.begin_session(SignInMeans::Person, &ProvenSignIn::operator(did))
-		.await
+			.await
 	}
 
 	/// Begin an account by `begin`, spending one use of `invite` where this
@@ -564,9 +564,7 @@ impl PdsHost {
 			.spend_code(account.rows(), text, CodePurpose::SignIn)
 			.await
 		{
-			Ok(_) => {
-				Some((ProvenSignIn::operator(did), SignInMeans::Person))
-			},
+			Ok(_) => Some((ProvenSignIn::operator(did), SignInMeans::Person)),
 			Err(err) if PdsRefusal::of(&err).is_some() => None,
 			Err(err) => return Err(err),
 		}
@@ -820,7 +818,8 @@ impl PdsHost {
 		};
 		ConflictRetry::default()
 			.run(|| async {
-				let mut writes = Self::standing(account.rows(), &by.proof).await?;
+				let mut writes =
+					Self::standing(account.rows(), &by.proof).await?;
 				writes
 					.push(table.put_write(row.clone(), Precondition::Absent)?);
 				account.rows().apply(writes).await

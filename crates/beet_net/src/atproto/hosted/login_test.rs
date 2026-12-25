@@ -478,13 +478,18 @@ async fn a_new_password_ends_what_it_approved_elsewhere() {
 	let own = visit("ada.pds.example", PASSWORD, None).await.unwrap();
 	let bobs = visit("bob.pds.example", PASSWORD, None).await.unwrap();
 	let in_club = visit("club.pds.example", "", Some(&own)).await.unwrap();
-	visit("league.pds.example", "", Some(&in_club)).await.unwrap();
+	visit("league.pds.example", "", Some(&in_club))
+		.await
+		.unwrap();
 	let stays = visit("club.pds.example", "", Some(&bobs)).await.unwrap();
 	let (password, _) = host
 		.create_app_password(&in_club.proven(), "laptop", false)
 		.await
 		.unwrap();
-	mailing.session("club.pds.example", &password).await.unwrap();
+	mailing
+		.session("club.pds.example", &password)
+		.await
+		.unwrap();
 
 	host.set_password(&ada, "another password", Some(&own.sign_in.id))
 		.await
@@ -549,8 +554,7 @@ async fn a_new_password_ends_the_last() {
 			"AuthenticationRequired",
 		);
 		refused(
-			host.create_app_password(proven, "late", false)
-				.await,
+			host.create_app_password(proven, "late", false).await,
 			"AuthenticationRequired",
 		);
 	}

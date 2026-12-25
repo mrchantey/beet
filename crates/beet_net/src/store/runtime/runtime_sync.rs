@@ -803,7 +803,33 @@ mod test {
 		decl
 	}
 
-	fn collections() -> Collections { Collections(vec![notes()]) }
+	const BEET: Nsid = nsid!("org.beet.beetmania.beet");
+
+	/// A beet weighed and scanned, what json alone has no exact form for.
+	fn beets() -> CollectionDecl {
+		let mut decl = CollectionDecl::table(
+			BEET,
+			RecordKeyKind::Tid,
+			ValueSchema::Struct(StructSchema {
+				fields: vec![
+					NamedFieldSchema::new(
+						"weight",
+						ValueSchema::F64(default()),
+					),
+					NamedFieldSchema::new(
+						"scan",
+						ValueSchema::Bytes(default()),
+					),
+				],
+				..default()
+			}),
+		);
+		decl.owner = Owner::User;
+		decl.kept = RecordsKept::Runtime;
+		decl
+	}
+
+	fn collections() -> Collections { Collections(vec![notes(), beets()]) }
 
 	fn tables() -> TableStore { TableStore::new(InMemoryTableStore::new()) }
 
@@ -890,6 +916,46 @@ mod test {
 
 	fn note(title: &str, done: bool, visits: i64) -> Value {
 		value!({ "title": title, "done": done, "visits": visits })
+	}
+
+	/// A float and bytes are the same on both sides, a whole float a float
+	/// still, so nothing moves again.
+	#[beet_core::test]
+	async fn carries_floats_and_bytes_exactly() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.device(), runtime.device());
+		let beet = RecordId::named(BEET, Rkey::parse(KEY).unwrap());
+		let value = |weight: f64| {
+			value!({
+				"weight": weight,
+				"scan": (Value::Bytes(vec![0, 159, 146, 150].into())),
+			})
+		};
+		let change = async |device: &Device, op: RecordOp| {
+			device.0.change(&beet, vec![op]).await.unwrap();
+		};
+		change(&laptop, RecordOp::Create { value: value(2.0) }).await;
+		laptop.sync().await.pushed.len().xpect_eq(1);
+		phone.sync().await.pulled.len().xpect_eq(1);
+		phone
+			.0
+			.stored(&beet)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value(2.0)));
+		let set = value!({ "weight": 0.1 });
+		change(&phone, RecordOp::Set { value: set }).await;
+		phone.sync().await.pushed.len().xpect_eq(1);
+		laptop.sync().await.pulled.len().xpect_eq(1);
+		laptop
+			.0
+			.stored(&beet)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value(0.1)));
+		for device in [&laptop, &phone] {
+			device.sync().await.is_quiet().xpect_true();
+		}
 	}
 
 	/// Two devices change one record apart: a field each changed is kept, the

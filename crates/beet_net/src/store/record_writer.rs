@@ -126,6 +126,7 @@ pub struct StoredRecord {
 	/// The record key.
 	pub key: Rkey,
 	/// The record, its `$type` dropped.
+	#[serde(with = "atproto_value_serde")]
 	pub value: Value,
 	/// The account that created it, `None` where the package did or none
 	/// signed in.

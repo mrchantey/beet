@@ -192,8 +192,8 @@ impl LayerRaces {
 		there: Option<&StoredRow>,
 	) -> Result<bool> {
 		let marks = self.upstream.table::<ReplacedMark>();
-		let answered = marks
-			.remove_write(mark.key(), Precondition::Matches(cid.clone()));
+		let answered =
+			marks.remove_write(mark.key(), Precondition::Matches(cid.clone()));
 		if there.map(StoredRow::cid) == Some(merged.cid()) {
 			self.upstream.apply(vec![answered]).await?;
 			return Ok(false);
@@ -252,7 +252,8 @@ impl TableStoreRow for ReplacedMark {
 	fn table_name() -> SmolStr { "org.beet.core.replaced".into() }
 	/// One of each write, so a mark left again is the same one.
 	fn key(&self) -> TableKey {
-		let write = format!("{}/{}/{}", self.place, self.collection, self.record);
+		let write =
+			format!("{}/{}/{}", self.place, self.collection, self.record);
 		TableKey::from(Cid::raw(write.as_bytes()).as_str())
 	}
 }
@@ -326,16 +327,16 @@ impl UpstreamWrite {
 	}
 
 	/// The mark this leaves, having `landed`, `None` where it replaced what
-	/// it was made from or nothing.
+	/// it was made from, itself or nothing.
 	fn mark(
 		&self,
 		mut landed: Vec<&LoggedTableWrite>,
 	) -> Result<Option<ReplacedMark>> {
 		let read = self.read.as_ref().map(Row::cid).transpose()?;
-		// another device may have left the same version, whose write this is
-		// then not known from
+		// another device may have left the same version, so whose write this
+		// is may not be known, and one replaced by the same loses nothing
 		if landed.iter().any(|logged| {
-			logged.replaced == read || logged.replaced.is_none()
+			[&None, &read, &logged.cid].contains(&&logged.replaced)
 		}) {
 			return Ok(None);
 		}
