@@ -20,6 +20,11 @@ impl Plugin for ExtensionPlugin {
 			.register_type::<TakeBackSite>()
 			.register_type::<DebuggerSwitch>()
 			.register_type::<StartDebugger>()
+			.register_type::<SiteTableStore>()
+			.register_type::<ExtensionSignIn>()
+			.register_type::<ExtensionAccount>()
+			.register_type::<StartSignIn>()
+			.register_type::<EndSignIn>()
 			.install((
 				Self::LOCATE,
 				Self::LOOK,
@@ -27,6 +32,12 @@ impl Plugin for ExtensionPlugin {
 				Self::INPUT,
 				Self::PASS_NODE,
 			));
+		// the panel shows whose extension it is
+		app.add_observer(|_: On<UserAccountChanged>| SharedSites::announce());
+		#[cfg(all(target_arch = "wasm32", feature = "atproto"))]
+		if let Some(window) = crate::extension::ExtensionApi::sign_in_window() {
+			app.insert_resource(window);
+		}
 		#[cfg(any(feature = "debugger", feature = "build"))]
 		app.install((
 			Self::CENTER,

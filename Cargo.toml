@@ -455,7 +455,7 @@ vault = ["beet_core/vault", "beet_net?/vault", "beet_router?/vault", "beet_infra
 # article's comments (`beet_router/atproto`); with `infra` the handle block
 # and its probe (`beet_infra/atproto`). The data model and the `Pds` family
 # need none of it: they ride `dag_cbor`.
-atproto = ["net", "json", "dag_cbor", "beet_net?/atproto", "beet_router?/atproto", "beet_infra?/atproto"]
+atproto = ["net", "json", "dag_cbor", "beet_net?/atproto", "beet_router?/atproto", "beet_infra?/atproto", "beet_browser?/atproto"]
 # A PDS of this runtime's own: accounts, their repos, spaces and files served
 # to the network (`<PdsService/>`, `<ServePds/>`), for the binary that hosts
 # them.
