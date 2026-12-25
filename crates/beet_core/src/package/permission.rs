@@ -11,7 +11,7 @@ use crate::prelude::*;
 /// - `repo:<collection>`, the collection in the user's public repo, its
 ///   `action`s `create`, `update` and `delete`, every one where none is
 ///   named. Reading a public repo needs no permission.
-/// - `space:org.beet.space.home`, the user's home ([`HOME_SPACE`]), its
+/// - `space:org.beet.space.home`, the user's home ([`SpaceRef::HOME`]), its
 ///   `collection` the one requested, its `action`s `read`, `create`,
 ///   `update` and `delete`, every one where none is named.
 ///
@@ -34,8 +34,6 @@ use crate::prelude::*;
 /// 	.actions()
 /// 	.xpect_eq(vec![PermissionAction::Read, PermissionAction::Update]);
 /// ```
-///
-/// [`HOME_SPACE`]: Self::HOME_SPACE
 #[derive(
 	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect, StringPrimitive,
 )]
@@ -73,10 +71,6 @@ pub enum PermissionAction {
 }
 
 impl Permission {
-	/// The space type of the user's home, the records every package they
-	/// open may be authorized to read.
-	pub const HOME_SPACE: Nsid = nsid!("org.beet.space.home");
-
 	/// Parse a permission a package may request: a `repo:` or a
 	/// `space:org.beet.space.home` resource naming its collection.
 	///
@@ -121,7 +115,7 @@ impl Permission {
 			CollectionSource::Public => format!("repo:{collection}?{params}"),
 			CollectionSource::Home => format!(
 				"space:{}?collection={collection}&{params}",
-				Self::HOME_SPACE
+				SpaceRef::HOME
 			),
 		}
 		.xmap(|text| Self(text.into()))
@@ -268,13 +262,11 @@ impl PermissionParts {
 		let (source, collection) = match resource {
 			"repo" => (CollectionSource::Public, collection),
 			"space" => {
-				if collection.as_deref()
-					!= Some(Permission::HOME_SPACE.as_str())
-				{
+				if collection.as_deref() != Some(SpaceRef::HOME.as_str()) {
 					return refuse(&format!(
 						"names a space a package may not request: the user's \
 						 home is `space:{}`",
-						Permission::HOME_SPACE
+						SpaceRef::HOME
 					));
 				}
 				(CollectionSource::Home, space_collection)

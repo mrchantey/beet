@@ -310,8 +310,8 @@ types that write the records (`LexiconSet::beet`), the analytics tables'
 one `com.atproto.lexicon.schema` record per lexicon in `beet.org`'s public
 repo. An NSID resolves through its authority alone, never a parent domain, so
 the social stack's `<AtprotoLexiconBlock/>` declares `_lexicon.beet.org`, for
-the analytics tables `_lexicon.net.beet.org` and for the package space type
-`org.beet.space.package` `_lexicon.space.beet.org`, each naming `beet.org`. `social/publish` converges the lexicons before the
+the analytics tables `_lexicon.net.beet.org` and for the space types
+`org.beet.space.package` and `org.beet.space.home` `_lexicon.space.beet.org`, each naming `beet.org`. `social/publish` converges the lexicons before the
 blog's records, and `social/probe` resolves each as a stranger does. A change
 to them is rehearsed on `examples/beetmania` first, under
 `org.beet.beetmania.*`.
