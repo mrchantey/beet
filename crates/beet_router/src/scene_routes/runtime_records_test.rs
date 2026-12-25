@@ -143,11 +143,24 @@ struct Device {
 impl Device {
 	/// One of the account `pds`, its runtime the service `service`.
 	fn new(pds: &Pds, service: &str) -> Self {
+		Self::of("notes", pds, service)
+	}
+
+	/// One of the account `pds`, over the suite's package called `name`, its
+	/// runtime the service `service`.
+	fn of(name: &str, pds: &Pds, service: &str) -> Self {
 		pds.proxies(service).xpect_true();
+		let package =
+			PackageAddress::parse(&format!("@did:web:garden.example/{name}"))
+				.unwrap();
 		Self {
 			records: Records::user(TableStore::new(InMemoryTableStore::new()))
 				.with_collections(&collections())
-				.with_runtime(RecordsClient::through(pds.clone(), service)),
+				.with_runtime(
+					RecordsClient::through(pds.clone(), service)
+						.of_package(&package)
+						.unwrap(),
+				),
 		}
 	}
 
@@ -300,7 +313,7 @@ pub(super) async fn moving_suite(pds: &str, ada: &Pds, own: &str, other: &str) {
 	phone.sync().await.pulled.len().xpect_eq(1);
 
 	// a planned move, which the other device finds out by itself
-	let active = laptop.runtime().move_to(other, false).await.unwrap();
+	let active = laptop.runtime().move_to(other).await.unwrap();
 	(active.service.as_str(), active.term).xpect_eq((other, 2));
 	phone.put(NOTE, note("water")).await;
 	phone.sync().await.pushed.len().xpect_eq(1);
@@ -329,7 +342,7 @@ pub(super) async fn moving_suite(pds: &str, ada: &Pds, own: &str, other: &str) {
 	phone.sync().await.pushed.len().xpect_eq(1);
 
 	// the other is given up on without being asked
-	let active = laptop.runtime().move_to(own, true).await.unwrap();
+	let active = laptop.runtime().move_from_copy(own).await.unwrap();
 	(active.service.as_str(), active.term).xpect_eq((own, 3));
 	laptop.sync().await;
 	laptop.held(NOTE).await.xpect_eq(Some(note("water")));
@@ -557,12 +570,7 @@ async fn a_restart_loses_nothing_and_another_package_reads_nothing() {
 	let again =
 		ServedRuntime::spawn(document("notes"), &store, &dir, resolver.clone())
 			.await;
-	let laptop = Device {
-		records: laptop.records.with_runtime(RecordsClient::through(
-			ada.clone(),
-			again.service.clone(),
-		)),
-	};
+	let laptop = laptop.through(&ada, &again.service);
 	laptop.sync().await.is_quiet().xpect_true();
 	laptop.put(NOTE, note("water")).await;
 	laptop.sync().await.pushed.len().xpect_eq(1);
@@ -577,7 +585,15 @@ async fn a_restart_loses_nothing_and_another_package_reads_nothing() {
 		resolver,
 	)
 	.await;
-	let other = Device::new(&ada, &other.service);
+	// a host is asked for the package a device has, and no other's
+	Device::new(&ada, &other.service)
+		.records
+		.sync_runtime()
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("keeps records for the package");
+	let other = Device::of("journal", &ada, &other.service);
 	other.sync().await.is_quiet().xpect_true();
 	other.put(NOTE, note("write")).await;
 	other.sync().await.pushed.len().xpect_eq(1);
@@ -722,25 +738,26 @@ fn kept(world: &mut World) -> KeptRecords {
 }
 
 /// Move the user's records to the runtime `to` from a page, the one keeping
-/// them given up on where it `is_gone`.
-async fn move_to(world: &mut World, to: &ServedRuntime, is_gone: bool) {
-	let entity = list(world);
+/// them given up on where it `is_from_copy`.
+async fn move_to(world: &mut World, to: &ServedRuntime, is_from_copy: bool) {
 	let host = RecordsClient::host_of(&to.service).unwrap();
-	let (event, outcome) = MoveUserRecords::new(entity, host, is_gone);
-	world.entity_mut(entity).trigger(|_| event);
-	settle(world).await;
-	outcome.wait().await.unwrap();
-	settle(world).await;
+	ask_move(world, &host, is_from_copy).await.unwrap();
 }
 
-/// A user moves their records from a page, and another of their devices opening
-/// it shows them from where they went. What the runtime given up on had
-/// changed since is offered to them, and taken in.
-#[beet_core::test(timeout_ms = 120_000)]
-async fn a_page_moves_its_users_records() {
-	let served = ServedPds::spawn().await;
-	let [ada, _] = people(&served).await;
-	let page = r#"<Router>
+/// Ask from a page for the user's records to move to `host`, answering how it
+/// went.
+async fn ask_move(world: &mut World, host: &str, is_from_copy: bool) -> Result {
+	let entity = list(world);
+	let (event, outcome) = MoveUserRecords::new(entity, host, is_from_copy);
+	world.entity_mut(entity).trigger(|_| event);
+	settle(world).await;
+	let outcome = outcome.wait().await;
+	settle(world).await;
+	outcome
+}
+
+/// A page listing the notes a package's runtime keeps for its user.
+const MOVING: &str = r#"<Router>
 	<Package name="notes" version="0.1.0"/>
 	<Collection name="org.beet.beetmania.note" kept="runtime" key="tid">
 		<StringField name="title"/>
@@ -751,11 +768,14 @@ async fn a_page_moves_its_users_records() {
 	<DurableObjectStore binding="TABLES" {(PackageTableStore, RuntimeTableStore)}/>
 	<ServeRecords/>
 </Router>"#;
+
+/// Two runtimes serving [`MOVING`].
+async fn moving_runtimes(served: &ServedPds) -> Vec<(TempDir, ServedRuntime)> {
 	let mut runtimes = Vec::new();
 	for _ in 0..2 {
 		let dir = TempDir::new_ws().unwrap();
 		let runtime = ServedRuntime::spawn(
-			page.to_string(),
+			MOVING.to_string(),
 			&BlobStore::temp(),
 			&dir,
 			served.plc.resolver(),
@@ -763,6 +783,18 @@ async fn a_page_moves_its_users_records() {
 		.await;
 		runtimes.push((dir, runtime));
 	}
+	runtimes
+}
+
+/// A user moves their records from a page, and another of their devices opening
+/// it shows them from where they went. What the runtime given up on had
+/// changed since is offered to them, and taken in.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_page_moves_its_users_records() {
+	let served = ServedPds::spawn().await;
+	let [ada, _] = people(&served).await;
+	let page = MOVING;
+	let runtimes = moving_runtimes(&served).await;
 	let (own, other) = (&runtimes[0].1, &runtimes[1].1);
 	let host =
 		|runtime: &ServedRuntime| RecordsClient::host_of(&runtime.service);
@@ -801,4 +833,117 @@ async fn a_page_moves_its_users_records() {
 	settle(&mut phone).await;
 	titles(&mut phone).xpect_eq(vec!["plant", "water", "weed"]);
 	phone.query_once::<&LateRecords>().is_empty().xpect_true();
+}
+
+/// A page whose sign in lets it reach the package's own runtime alone is told
+/// so as its user moves their records to another, one it could not is refused
+/// before anything is asked for, and the next sign in asks for the other,
+/// known before they are signed in.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_page_says_to_sign_in_again() {
+	let served = ServedPds::spawn().await;
+	let did = served.verb("account/create/ada.pds.example").await;
+	let code = served.verb(&format!("account/code/{did}")).await;
+	let session = PdsSession::sign_in(&served.url, &did, &code)
+		.await
+		.unwrap()
+		.with_resolver(served.plc.resolver());
+	let runtimes = moving_runtimes(&served).await;
+	let (own, other) = (&runtimes[0].1, &runtimes[1].1);
+	// as a sign in on this device was granted
+	let granted = async |phone: &mut World| {
+		let router = phone.query_filtered_once::<Entity, With<Router>>()[0];
+		let did = Did::parse(&did).unwrap();
+		let entity = phone.resource::<AsyncWorld>().entity(router);
+		let asked = phone
+			.run_async_local_then(async move |_| {
+				SignInScope::of(&entity, Some(&did)).await
+			})
+			.await
+			.unwrap();
+		Pds::new(session.clone().with_granted(asked))
+	};
+	let mut phone = open_page(MOVING, own).await;
+	let homepage = Url::parse(&own.url).unwrap();
+	phone.resource_mut::<RuntimeConfig>().homepage = Some(homepage);
+	let account = granted(&mut phone).await;
+	account.proxies(&own.service).xpect_true();
+	account.proxies(&other.service).xpect_false();
+	sign_in(&mut phone, &account).await;
+	create(&mut phone, "plant").await;
+
+	for (host, refusal) in [
+		("not a host", "is no address of a site"),
+		// a PDS keeps no package's records
+		(
+			served.url.trim_start_matches("http://"),
+			"answers as no `#beet_records`",
+		),
+	] {
+		ask_move(&mut phone, host, false)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(refusal);
+		kept(&mut phone).ungranted.xpect_none();
+	}
+	let host = RecordsClient::host_of(&other.service).unwrap();
+	let refused = ask_move(&mut phone, &host, false).await.unwrap_err();
+	ServiceUngranted::of(&refused).is_some().xpect_true();
+	let told = kept(&mut phone);
+	told.ungranted.xpect_eq(Some(host.clone()));
+	told.unreached.xpect_none();
+	told.keeper.xpect_eq(RecordsClient::host_of(&own.service));
+
+	// signed out, as a page sent back from the user's server is
+	phone.global_mut().insert(UserAccount::default());
+	phone.global_mut().remove::<Pds>();
+	phone.trigger(UserAccountChanged);
+	settle(&mut phone).await;
+	phone.query_once::<&KeptRecords>().is_empty().xpect_true();
+	let account = granted(&mut phone).await;
+	account.proxies(&other.service).xpect_true();
+	sign_in(&mut phone, &account).await;
+	ask_move(&mut phone, &host, false).await.unwrap();
+	let told = kept(&mut phone);
+	told.keeper.xpect_eq(Some(host));
+	told.ungranted.xpect_none();
+	titles(&mut phone).xpect_eq(vec!["plant"]);
+}
+
+/// A page whose records are kept in its user's space alone says nothing they
+/// change is saved, where the account's host keeps no space.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_page_says_when_nothing_is_saved() {
+	let served = ServedPds::spawn().await;
+	let did = served.verb("account/create/ada.pds.example").await;
+	let code = served.verb(&format!("account/code/{did}")).await;
+	let account = PdsSession::sign_in(&served.url, &did, &code)
+		.await
+		.unwrap()
+		.with_resolver(served.plc.resolver())
+		.with_granted("atproto");
+	for (stores, said) in [
+		("<PackageSpaceStore {UserTableStore}/>", UserAccount::NO_STORE),
+		(
+			"<InMemoryTableStore {UserTableStore}/>
+			<PackageSpaceStore {SyncTableStore}/>",
+			UserAccount::NO_SPACE,
+		),
+	] {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let page = format!(
+			r#"<Router><Package name="notes" version="0.1.0"/>{stores}</Router>"#
+		);
+		test_package::load_own_files(&mut world, &[("main.bsx", &page)]).await;
+		settle(&mut world).await;
+		sign_in(&mut world, &Pds::new(account.clone())).await;
+		world
+			.global_mut()
+			.get::<UserAccount>()
+			.unwrap()
+			.lacks
+			.as_deref()
+			.xpect_eq(Some(said));
+	}
 }

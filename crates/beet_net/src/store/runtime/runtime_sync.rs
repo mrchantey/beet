@@ -2210,7 +2210,7 @@ mod test {
 	/// made, and is made by itself once another device removes something.
 	#[beet_core::test]
 	async fn a_full_account_keeps_its_change_until_there_is_room() {
-		let runtime = Runtime::holding(1_200);
+		let runtime = Runtime::holding(1_500);
 		let (laptop, phone) = (runtime.device(), runtime.device());
 		let long = |key: &str| (id(key), "x".repeat(600));
 		let create = async |device: &Device,

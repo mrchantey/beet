@@ -354,7 +354,7 @@ impl KeptRecords {
 pub struct LateRecords {
 	/// Each as that runtime last had it.
 	pub records: Vec<RuntimeRecord>,
-	/// Why the last answer changed nothing.
+	/// Why the last answer left these.
 	pub failure: Option<SmolStr>,
 	/// The account's records they are of, so an answer is never taken for
 	/// another's.
@@ -493,7 +493,9 @@ impl UserRequest for LateRecords {
 			named.push(format!("{more} more"));
 		}
 		let failure = match &self.failure {
-			Some(failure) => format!(" The last try changed nothing: {failure}."),
+			Some(failure) => {
+				format!(" The last try left these: {failure}.")
+			}
 			None => String::new(),
 		};
 		format!(
@@ -504,4 +506,50 @@ impl UserRequest for LateRecords {
 	}
 	fn agree(entity: &mut EntityCommands) { Self::answer(entity, true); }
 	fn decline(entity: &mut EntityCommands) { Self::answer(entity, false); }
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// What was changed late of one account's records is asked about while the
+	/// tables are its own, and of nobody signed in since.
+	#[beet_core::test]
+	async fn asks_no_other_account() {
+		let mut world = ScenePlugin::world();
+		let nudge = RuntimeNudge::default();
+		let tables = world
+			.spawn((TableStore::new(InMemoryTableStore::new()), UserTableStore))
+			.insert(nudge.clone())
+			.id();
+		let records = world
+			.with_state::<RecordsQuery, _>(|query| query.of(tables))
+			.unwrap();
+		records.is_followed_by(&nudge).xpect_true();
+		let ask = async |world: &mut World| {
+			let late = LateRecords {
+				records: vec![RuntimeRecord {
+					collection: nsid!("org.beet.beetmania.note"),
+					key: Rkey::SELF,
+					place: default(),
+					written: Timestamp::from_secs(0),
+					calls: default(),
+					record: None,
+				}],
+				failure: None,
+				of: records.clone(),
+			};
+			let entity = world.resource::<AsyncWorld>().entity(tables);
+			world
+				.run_async_local_then(async move |_| late.ask(&entity).await)
+				.await
+				.unwrap();
+			world.entity(tables).contains::<LateRecords>()
+		};
+		ask(&mut world).await.xpect_true();
+		world.entity_mut(tables).remove::<LateRecords>();
+		// the tables landed anew for whoever signed in
+		world.entity_mut(tables).insert(RuntimeNudge::default());
+		ask(&mut world).await.xpect_false();
+	}
 }

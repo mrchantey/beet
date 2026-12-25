@@ -698,11 +698,6 @@ impl RecordFeed {
 			.await
 	}
 
-	/// Whether an earlier line of this partition was cut.
-	pub(super) async fn is_cut(&self) -> Result<bool> {
-		self.head().await.map(|(head, _)| head.lines.is_cut())
-	}
-
 	/// What this partition has of `lost`, a record a device knows which came
 	/// through `lines`, `entry` saying when it last changed here.
 	pub(super) async fn lost_base(
@@ -1183,7 +1178,7 @@ mod test {
 		.await
 		.unwrap();
 		let page = feed.after(0, 10).await.unwrap();
-		let first = page.changes[0].place;
+		let first = page.changes[0].place.seq;
 		page.changes
 			.iter()
 			.map(|change| change.place.seq - first)

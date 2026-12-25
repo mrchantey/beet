@@ -16,11 +16,13 @@ use beet_scene::prelude::*;
 /// A signed-in user is shown who keeps them, when they were last copied to
 /// the user's own account, and a form taking the address of another site
 /// serving the package, which they move to for every device of the user's
-/// ([`MoveUserRecords`]). Where the one keeping them is out of reach it says
-/// so, and a move then begins from that copy. What is amiss is said beside,
-/// ie an account whose host keeps no private space, with what still works. A
-/// visitor's records are nowhere but on their device, so they are shown
-/// nothing.
+/// ([`MoveUserRecords`]). Where the one keeping them does not answer the move
+/// is refused, and the user may then choose to make it from that copy, told
+/// when it was made or that there is none. A site their sign in lets the page
+/// reach only once they sign in again is said so, with a button that does.
+/// What else is amiss is said beside, ie an account whose host keeps no private
+/// space, with what still works. A visitor's records are nowhere but on their
+/// device, so they are shown nothing.
 ///
 /// An author wanting other words reads [`KeptRecords`], and calls the event.
 #[template]
@@ -43,6 +45,18 @@ pub fn UserRecordsControl() -> impl Bundle {
 				Attribute::bundle("hidden", ""),
 				Attribute::bundle("role", "alert"),
 			)}>""</p>
+			<div {(
+				UserRecordsPart::Ungranted,
+				Attribute::bundle("hidden", ""),
+				Attribute::bundle("role", "status"),
+			)}>
+				<p {UserRecordsPart::UngrantedHost}>""</p>
+				<Button
+					variant=ButtonVariant::Text
+					action=true
+					{OnSpawn::observe(UserRecordsView::sign_in_again)}
+				>"Sign in again"</Button>
+			</div>
 			<p {(UserRecordsPart::Stays, Attribute::bundle("hidden", ""))}>""</p>
 			<Form {(UserRecordsPart::Move, OnSpawn::observe(UserRecordsView::ask))}>
 				<TextField
@@ -57,6 +71,14 @@ pub fn UserRecordsControl() -> impl Bundle {
 				Attribute::bundle("hidden", ""),
 				Attribute::bundle("role", "status"),
 			)}>""</p>
+			<div {(UserRecordsPart::Forced, Attribute::bundle("hidden", ""))}>
+				<p {UserRecordsPart::ForcedFrom}>""</p>
+				<Button
+					variant=ButtonVariant::Text
+					action=true
+					{OnSpawn::observe(UserRecordsView::ask_from_copy)}
+				>"Move them without it"</Button>
+			</div>
 		</div>
 	}
 }
@@ -86,19 +108,91 @@ pub(crate) enum UserRecordsPart {
 	Unreached,
 	/// Why some are on this device alone.
 	Refused,
+	/// That the user is to sign in again, and the button doing so.
+	Ungranted,
+	/// To reach which site.
+	UngrantedHost,
 	/// Why they can neither move nor be copied.
 	Stays,
 	/// The form moving them.
 	Move,
 	/// How the last move asked for here went.
 	Outcome,
+	/// The offer to make it from the copy, the one keeping them having not
+	/// answered.
+	Forced,
+	/// What that begins from.
+	ForcedFrom,
 }
 
 /// On a [`UserRecordsView`]: how the last move asked for here went.
 #[derive(Debug, Clone, Component)]
-pub(crate) struct UserRecordsOutcome(SmolStr);
+pub(crate) struct UserRecordsOutcome {
+	/// In words for the user.
+	said: SmolStr,
+	/// The move the one keeping them did not answer, which may be made from
+	/// the copy.
+	forced: Option<ForcedMove>,
+}
+
+/// A move that would begin without the runtime keeping the records.
+#[derive(Debug, Clone)]
+struct ForcedMove {
+	/// Where to.
+	site: SmolStr,
+	/// What does not answer, and what the move begins from.
+	from: SmolStr,
+}
+
+impl UserRecordsOutcome {
+	fn new(said: impl Into<SmolStr>) -> Self {
+		Self {
+			said: said.into(),
+			forced: None,
+		}
+	}
+
+	/// How the move to `site` went.
+	fn of(site: &str, outcome: Result) -> Self {
+		let Err(err) = outcome else {
+			return Self::new(format!("{site} keeps them now."));
+		};
+		#[cfg(feature = "json")]
+		if let Some(unreached) = RuntimeUnreached::of(&err) {
+			let from = match unreached.copied {
+				Some(copied) => format!(
+					"They can move without it, beginning from the copy made at \
+					 {}. What it changed after that is asked about once it \
+					 answers again.",
+					copied.format_iso8601_mins()
+				),
+				None => "They can move without it, though no copy of them was \
+				         made: they begin with what this device and your \
+				         others hold. What it alone has is asked about once it \
+				         answers again."
+					.into(),
+			};
+			return Self {
+				said: format!("{} does not answer.", unreached.host).into(),
+				forced: Some(ForcedMove {
+					site: site.into(),
+					from: from.into(),
+				}),
+			};
+		}
+		Self::new(err.to_string())
+	}
+}
 
 impl UserRecordsPart {
+	/// Whether it holds other parts, so has no words of its own.
+	fn is_group(self) -> bool {
+		matches!(
+			self,
+			Self::Whole | Self::Move | Self::Ungranted | Self::Forced
+		)
+	}
+
 	/// What the part says of `kept`, `None` where it is not shown.
 	fn text(
 		self,
@@ -121,15 +215,19 @@ impl UserRecordsPart {
 				})
 			}
 			Self::Unreached => kept.unreached.as_ref().map(|reason| {
-				let next = match (&kept.stays, kept.copied) {
-					(None, Some(_)) => {
-						" Moving them now begins from the last copy."
-					}
-					_ => "",
-				};
 				format!(
 					"It is out of reach, so what you change waits on this \
-					 device ({reason}).{next}"
+					 device ({reason})."
+				)
+				.into()
+			}),
+			Self::Ungranted => {
+				kept.ungranted.is_some().then(SmolStr::default)
+			}
+			Self::UngrantedHost => kept.ungranted.as_ref().map(|host| {
+				format!(
+					"Your sign in does not let this page reach {host} yet. \
+					 Sign in again to let it."
 				)
 				.into()
 			}),
@@ -144,35 +242,58 @@ impl UserRecordsPart {
 				let first = letters.next().unwrap_or_default();
 				format!("{}{}.", first.to_uppercase(), letters.as_str()).into()
 			}),
-			Self::Outcome => outcome.map(|outcome| outcome.0.clone()),
+			Self::Outcome => outcome.map(|outcome| outcome.said.clone()),
+			Self::Forced => outcome
+				.is_some_and(|outcome| outcome.forced.is_some())
+				.then(SmolStr::default),
+			Self::ForcedFrom => outcome
+				.and_then(|outcome| outcome.forced.as_ref())
+				.map(|forced| forced.from.clone()),
 		}
 	}
 }
 
 impl UserRecordsView {
-	/// Observer: the form asks for the move, from the copy where the one
-	/// keeping them is out of reach.
+	/// Observer: the form asks for the move.
 	fn ask(
 		ev: On<Submit>,
 		views: AncestorQuery<Entity, With<UserRecordsView>>,
-		tables: UserTableStoreQuery,
-		kept: Query<&KeptRecords>,
 		mut commands: Commands,
 	) -> Result {
 		let site = ev.values[UserRecordsControl::FIELD]
 			.as_str()
 			.unwrap_or_default()
-			.trim()
-			.to_string();
-		let view = views.get(ev.form)?;
-		let kept = kept.get(tables.declaration(view)?)?;
-		let is_gone = kept.unreached.is_some();
+			.trim();
+		Self::begin(&mut commands, views.get(ev.form)?, site.into(), false);
+		OK
+	}
+
+	/// Observer: the user chose to move them without the one keeping them.
+	fn ask_from_copy(
+		ev: On<PointerUp>,
+		views: AncestorQuery<(Entity, &'static UserRecordsOutcome)>,
+		mut commands: Commands,
+	) -> Result {
+		let (view, outcome) = views.get(ev.event_target())?;
+		if let Some(forced) = &outcome.forced {
+			Self::begin(&mut commands, view, forced.site.clone(), true);
+		}
+		OK
+	}
+
+	/// Move them to `site`, said on `view`.
+	fn begin(
+		commands: &mut Commands,
+		view: Entity,
+		site: SmolStr,
+		is_from_copy: bool,
+	) {
 		let (event, outcome) =
-			MoveUserRecords::new(view, site.clone(), is_gone);
+			MoveUserRecords::new(view, site.clone(), is_from_copy);
 		let reply = event.reply.clone();
 		commands
 			.entity(view)
-			.insert(UserRecordsOutcome("Moving them…".into()))
+			.insert(UserRecordsOutcome::new("Moving them…"))
 			.trigger(|_| event)
 			.queue(move |_: EntityWorldMut| {
 				if let Some(reply) = reply.claim() {
@@ -182,11 +303,42 @@ impl UserRecordsView {
 				}
 			})
 			.queue_async(async move |view: AsyncEntity| -> Result {
-				let outcome = match outcome.wait().await {
-					Ok(()) => format!("{site} keeps them now."),
-					Err(err) => err.to_string(),
-				};
-				view.insert(UserRecordsOutcome(outcome.into())).await.ok();
+				let outcome =
+					UserRecordsOutcome::of(&site, outcome.wait().await);
+				view.insert(outcome).await.ok();
+				OK
+			});
+	}
+
+	/// Observer: the user signs in again, the page leaving for their server.
+	fn sign_in_again(
+		ev: On<PointerUp>,
+		views: AncestorQuery<Entity, With<UserRecordsView>>,
+		accounts: Query<&UserAccount>,
+		mut commands: Commands,
+	) -> Result {
+		let view = views.get(ev.event_target())?;
+		let Some(did) =
+			accounts.iter().find_map(|account| account.did.clone())
+		else {
+			return OK;
+		};
+		let (event, outcome) = SignIn::new(view, did.as_str());
+		let reply = event.reply.clone();
+		commands
+			.entity(view)
+			.trigger(|_| event)
+			.queue(move |_: EntityWorldMut| {
+				if let Some(reply) = reply.claim() {
+					reply.signal(Err(bevyhow!("this runtime signs nobody in")));
+				}
+			})
+			.queue_async(async move |view: AsyncEntity| -> Result {
+				if let Err(err) = outcome.wait().await {
+					view.insert(UserRecordsOutcome::new(err.to_string()))
+						.await
+						.ok();
+				}
 				OK
 			});
 		OK
@@ -219,7 +371,7 @@ impl UserRecordsView {
 					}
 				}
 			}
-			if matches!(part, UserRecordsPart::Whole | UserRecordsPart::Move) {
+			if part.is_group() {
 				continue;
 			}
 			let text = text.unwrap_or_default();
@@ -243,7 +395,7 @@ mod test {
 	/// each move answered by `answer`.
 	fn world(
 		kept: Option<KeptRecords>,
-		answer: fn(&MoveUserRecords) -> Result,
+		answer: impl 'static + Send + Sync + Fn(&MoveUserRecords) -> Result,
 	) -> (World, Entity) {
 		let mut world = (
 			TemplatePlugin,
@@ -320,7 +472,7 @@ mod test {
 			.xpect_contains("keeps your records");
 
 		let (mut world, page) = self::world(Some(kept()), |ev| {
-			ev.is_gone.xpect_false();
+			ev.is_from_copy.xpect_false();
 			match ev.host.as_str() {
 				"shed.example" => OK,
 				host => bevybail!("`{host}` serves no such package"),
@@ -339,8 +491,101 @@ mod test {
 			.xpect_contains("shed.example keeps them now.");
 	}
 
-	/// One out of reach is said so and moved from by the copy, and records
-	/// that cannot move are offered no form.
+	/// Press the button under `part`.
+	async fn press(
+		world: &mut World,
+		page: Entity,
+		part: UserRecordsPart,
+	) -> String {
+		let group = world
+			.query_once::<(Entity, &UserRecordsPart)>()
+			.into_iter()
+			.find(|(_, held)| **held == part)
+			.unwrap()
+			.0;
+		let button = world
+			.entity(group)
+			.get::<Children>()
+			.unwrap()
+			.last()
+			.copied()
+			.unwrap();
+		world.entity_mut(button).trigger(PointerUp::new(button));
+		AsyncRunner::settle_async_tasks(world).await;
+		text(world, page)
+	}
+
+	/// Where the one keeping them does not answer nothing moves until the user
+	/// says to do without it, told what that begins from.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn moves_without_it_once_told_what_from() {
+		for (copied, from) in [
+			(
+				Some(Timestamp::from_secs(1_760_000_000)),
+				"the copy made at 2025-10-09",
+			),
+			(None, "no copy of them was made"),
+		] {
+			let (mut world, page) =
+				self::world(Some(kept()), move |ev| match ev.is_from_copy {
+					true => OK,
+					false => Err(RuntimeUnreached {
+						host: "todos.example".into(),
+						reason: "no answer".into(),
+						copied,
+					}
+					.into()),
+				});
+			text(&mut world, page).xnot().xpect_contains("without it,");
+			submit(&mut world, page, "shed.example")
+				.await
+				.xpect_contains("todos.example does not answer.")
+				.xpect_contains(from)
+				.xnot()
+				.xpect_contains("shed.example keeps them now.");
+			press(&mut world, page, UserRecordsPart::Forced)
+				.await
+				.xpect_contains("shed.example keeps them now.")
+				.xnot()
+				.xpect_contains(from);
+		}
+	}
+
+	/// A site the sign in lets the page reach no more is said, with a button
+	/// signing the same account in again.
+	#[beet_core::test]
+	async fn signs_in_again_to_reach_it() {
+		let (mut world, page) = self::world(
+			Some(KeptRecords {
+				ungranted: Some("shed.example".into()),
+				..kept()
+			}),
+			|_| OK,
+		);
+		let did = Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap();
+		world.global_mut().insert(UserAccount {
+			did: Some(did.clone()),
+			..default()
+		});
+		world.add_observer(move |ev: On<SignIn>| {
+			ev.account.as_str().xpect_eq(did.as_str());
+			ev.reply
+				.claim()
+				.unwrap()
+				.signal(Err(bevyhow!("your server is asleep")));
+		});
+		text(&mut world, page)
+			.xpect_contains("reach shed.example yet")
+			.xnot()
+			.xpect_contains("out of reach");
+		press(&mut world, page, UserRecordsPart::Ungranted)
+			.await
+			.xpect_contains("your server is asleep");
+	}
+
+	/// One out of reach is said so, and records that cannot move are offered
+	/// no form.
 	#[beet_core::test]
 	async fn says_what_is_amiss() {
 		let (mut world, page) = world(
@@ -349,16 +594,11 @@ mod test {
 				refused: vec!["it is too large".into()],
 				..kept()
 			}),
-			|ev| {
-				ev.is_gone.xpect_true();
-				OK
-			},
+			|_| OK,
 		);
 		text(&mut world, page)
 			.xpect_contains("waits on this device (no answer)")
-			.xpect_contains("begins from the last copy")
 			.xpect_contains("Some are on this device alone: it is too large.");
-		submit(&mut world, page, "shed.example").await;
 
 		let (mut world, page) = self::world(
 			Some(KeptRecords {
