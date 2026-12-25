@@ -18,6 +18,8 @@ use beet_core::prelude::*;
 /// - **One session per origin.** Every tab shares one store, so a refresh
 ///   token, good once, is redeemed by one of them ([`AtprotoOAuth`]), and a
 ///   sign in or out in one is told to the rest.
+/// - **By a window.** A runtime of no page, ie an extension's background,
+///   begins and finishes in one call ([`by_window`](Self::by_window)).
 ///
 /// The session is a public client's, so it lasts two weeks at most and a
 /// lapsed one signs the user out with a [`failure`](UserAccount::failure)
@@ -48,6 +50,9 @@ pub struct UserSignIn {
 	resolver: DidResolver,
 	/// Reads the time.
 	clock: fn() -> Timestamp,
+	/// Where its user is shown their server, `None` where a page leaves for
+	/// it.
+	window: Option<SignInWindow>,
 }
 
 /// Opens a url in the browser of a terminal's user, answering where it landed
@@ -118,6 +123,7 @@ impl UserSignIn {
 		Self {
 			store,
 			origin: None,
+			window: None,
 			browser: |url| {
 				Box::pin(async move {
 					OAuthBrowser::launch(&url);
@@ -140,6 +146,10 @@ impl UserSignIn {
 	/// Whether the user is at a terminal, so signs in by
 	/// [`login`](Self::login) rather than leaving a page.
 	pub fn is_terminal(&self) -> bool { self.origin.is_none() }
+
+	/// Where its user is shown their server, `None` where a page leaves for
+	/// it.
+	pub fn window(&self) -> Option<&SignInWindow> { self.window.as_ref() }
 
 	/// The sign in of this device's user: a browser's, kept in its IndexedDB
 	/// ([`BrowserSecretStore`](crate::prelude::BrowserSecretStore)), `None`
@@ -194,6 +204,12 @@ impl UserSignIn {
 		let Some(sign_in) = Self::device()? else {
 			return Ok(true);
 		};
+		let window = world
+			.with(|world: &mut World| {
+				world.get_resource::<SignInWindow>().cloned()
+			})
+			.await;
+		let sign_in = sign_in.with_window(window);
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
 		if js_runtime::environment() == js_runtime::JsEnvironment::Browser
 			&& Url::from(document_ext::location_path()).path_string()
@@ -311,8 +327,82 @@ impl UserSignIn {
 		let origin = self.origin.as_ref().ok_or_else(|| {
 			bevyhow!("a terminal has no page for a sign in to return to")
 		})?;
-		self.sweep().await?;
 		let (client, redirect) = OAuthPublic::of_origin(origin, scope)?;
+		self.begin_as(sign_in, client, redirect, scope, package, return_to)
+			.await?
+			.0
+			.xok()
+	}
+
+	/// Finish `sign_in`, to an account or to one begun, by the runtime's
+	/// [`window`](Self::window), as the client of the https site at `site`. What
+	/// stops it is told to the user as the [`UserAccount::failure`], `Ok` either
+	/// way, since no page is left showing it.
+	///
+	/// ## Errors
+	/// Errors where the runtime has no window, or the store cannot be read or
+	/// written.
+	pub async fn by_window(
+		&self,
+		sign_in: AtprotoSignIn,
+		site: &str,
+		scope: &str,
+		package: PackageAddress,
+	) -> Result {
+		let Some(window) = &self.window else {
+			bevybail!("this runtime has no window to sign in by");
+		};
+		let begun = match OAuthPublic::of_site(site) {
+			Ok(client) => {
+				let redirect = window.redirect().clone();
+				self.begin_as(
+					sign_in,
+					client,
+					redirect,
+					scope,
+					package,
+					"/".into(),
+				)
+				.await
+			}
+			Err(err) => Err(err),
+		};
+		let (url, pending) = match begun {
+			Ok(begun) => begun,
+			Err(err) => return self.fail(&err.to_string()).await,
+		};
+		match window.open(url).await {
+			Ok(landed) => {
+				self.finish(&landed).await?;
+				OK
+			}
+			Err(err) => {
+				// closed, so nothing can finish it
+				let kept = self.store.get(&pending).await?;
+				self.store.delete(&[pending]).await?;
+				if let Some(kept) =
+					kept.and_then(|kept| KeptSignIn::parse(&kept))
+				{
+					kept.pending.abandon().await?;
+				}
+				self.fail(&format!("the sign in did not finish: {err}"))
+					.await
+			}
+		}
+	}
+
+	/// Begin `sign_in` as `client`, sent back to `redirect`, answering where the
+	/// user consents and what it is kept by.
+	async fn begin_as(
+		&self,
+		sign_in: AtprotoSignIn,
+		client: OAuthPublic,
+		redirect: SmolStr,
+		scope: &str,
+		package: PackageAddress,
+		return_to: SmolStr,
+	) -> Result<(String, SecretRef)> {
+		self.sweep().await?;
 		let pending = sign_in
 			.with_scope(scope)
 			.with_handles(self.handles.clone())
@@ -332,7 +422,7 @@ impl UserSignIn {
 			.overwrite(&secret, &json_ext::to_string(&kept)?, None, None)
 			.await?;
 		self.store.delete(&[Self::FAILURE]).await?;
-		url.xok()
+		(url, secret).xok()
 	}
 
 	/// Finish the sign in `landed`, the callback's whole address, answers,
@@ -544,6 +634,10 @@ impl UserSignIn {
 			.await?
 			.map(|failure| SmolStr::new(failure.expose()));
 		let session = self.session().await?;
+		if let Some(session) = &session {
+			OutboundHosts::account(&session.did);
+			session.server.found();
+		}
 		let signed_in = session
 			.as_ref()
 			.map(|session| session.tokens().signed_in_at());
@@ -781,6 +875,8 @@ mod test {
 	const HANDLE: &str = "beetlover.pds.example";
 
 	const TODOS: &str = "https://beetmania.beet.org/todos";
+	/// Where a browser ends the window of an extension's sign in.
+	const WINDOW: &str = "https://garden.extensions.example/";
 
 	fn package() -> PackageAddress {
 		PackageAddress::parse("@did:plc:beet/todos").unwrap()
@@ -795,7 +891,12 @@ mod test {
 
 	async fn page_of(host: TestPds) -> (TestPds, UserSignIn, AsyncWorld) {
 		host.set_handle(&host.did, HANDLE).await;
-		host.publish_client(OAuthPublic::metadata(SITE, "Beetmania", SCOPE));
+		host.publish_client(OAuthPublic::metadata(
+			SITE,
+			"Beetmania",
+			SCOPE,
+			&[WINDOW.into()],
+		));
 		let store = SecretStore::new(MemorySecretStore::default());
 		let sign_in = open(&host, store);
 		(host, sign_in, crate::oauth::threaded_world())
@@ -942,6 +1043,61 @@ mod test {
 		user.failure.xpect_none();
 		user.did.xpect_eq(Some(ada));
 		user.handle.as_deref().xpect_eq(Some("ada.pds.example"));
+	}
+
+	/// A runtime of no page signs its user in by a window, as the client of its
+	/// package's site, and one closed first is told of and leaves nothing
+	/// under way.
+	#[beet_core::test]
+	async fn signs_in_by_a_window() {
+		let (host, page, world) = page().await;
+		let by = |window: SignInWindow| page.clone().with_window(Some(window));
+		let signs_in = async |sign_in: &UserSignIn, site: &str| {
+			sign_in
+				.by_window(
+					AtprotoSignIn::public(HANDLE),
+					site,
+					SCOPE,
+					package(),
+				)
+				.await
+				.unwrap();
+			sign_in.restore(&world).await.unwrap();
+			account(&world).await.0
+		};
+		let closed = by(SignInWindow::new(WINDOW, |_| {
+			Box::pin(async { bevybail!("its user closed it") })
+		}));
+		signs_in(&closed, SITE)
+			.await
+			.failure
+			.unwrap()
+			.as_str()
+			.xpect_contains("its user closed it");
+		page.store
+			.list()
+			.await
+			.unwrap()
+			.iter()
+			.any(|kept| kept.secret.label().starts_with(UserSignIn::PENDING))
+			.xpect_false();
+
+		let approves = by(SignInWindow::new(WINDOW, |url| {
+			Box::pin(async move {
+				let landed = TestPds::approve(url).await?.unwrap();
+				landed.as_str().xpect_starts_with(&format!("{WINDOW}#"));
+				landed.to_string().xok()
+			})
+		}));
+		signs_in(&approves, "http://garden.example")
+			.await
+			.failure
+			.unwrap()
+			.as_str()
+			.xpect_contains("`https` address");
+		let user = signs_in(&approves, SITE).await;
+		user.did.xpect_eq(Some(host.did.clone()));
+		user.failure.xpect_none();
 	}
 
 	/// What a user is not let do, or chose not to, is told on the page they
@@ -1160,7 +1316,12 @@ mod test {
 	async fn lands_the_home_its_scope_grants() {
 		let scope = format!("{SCOPE} {}", AtprotoOAuth::HOME);
 		let (host, page, world) = page().await;
-		host.publish_client(OAuthPublic::metadata(SITE, "Beetmania", &scope));
+		host.publish_client(OAuthPublic::metadata(
+			SITE,
+			"Beetmania",
+			&scope,
+			&[],
+		));
 		let home = async |sign_in: &UserSignIn, scope: &str| {
 			let url = sign_in
 				.begin(HANDLE, scope, package(), "/todos")

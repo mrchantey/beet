@@ -52,7 +52,7 @@ impl SharedSites {
 	}
 
 	/// Run `func` over what is kept of the shared site `site` is one of, the
-	/// user's tables ([`UserTableStore`]) of the package `browser` is of, a
+	/// site tables ([`SiteTableStore`]) of the package `browser` is of, a
 	/// partition of its own.
 	///
 	/// A browser tells of a tab and of its site at once, so a site not yet read is
@@ -70,7 +70,7 @@ impl SharedSites {
 	where
 		Fut: Future<Output = Result<T>>,
 	{
-		let user = UserTableStore::resolve(browser).await?;
+		let kept = SiteTableStore::resolve(browser).await?;
 		let mut backoff = Backoff::default().with_max_attempts(5).stream();
 		let mut sites = browser.get_cloned::<Self>().await?;
 		while !sites.holds(site) && backoff.next().await.is_some() {
@@ -79,7 +79,7 @@ impl SharedSites {
 		let Some(shared) = sites.find(site) else {
 			bevybail!("{site} is not shared with this extension");
 		};
-		let tables = user.partition(shared.partition())?;
+		let tables = kept.partition(shared.partition())?;
 		let answer = func(tables.clone()).await;
 		// the sites are told of before any is cleared, so a write lands before
 		// the clearing or is seen here
@@ -146,7 +146,7 @@ mod follow {
 					.map(|site| SitePattern::parse(site))
 					.collect::<Result<Vec<_>>>()?
 					.xmap(Self);
-				match UserTableStore::resolve(&browser).await {
+				match SiteTableStore::resolve(&browser).await {
 					Ok(tables) => {
 						shared.note(&tables).await?;
 						// told of before any is cleared, see `with_tables`
@@ -177,12 +177,12 @@ mod test {
 		SharedSites(patterns.map(SitePattern::new).into())
 	}
 
-	/// A browser holding both sites, and the user's tables of its package.
+	/// A browser holding both sites, and the site tables of its package.
 	fn browser() -> (World, Entity, TableStore) {
 		let mut world = (AsyncPlugin, StorePlugin).into_world();
 		let tables = TableStore::new(InMemoryTableStore::new());
 		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
-		world.spawn((ChildOf(root), tables.clone(), UserTableStore));
+		world.spawn((ChildOf(root), tables.clone(), SiteTableStore));
 		let browser =
 			world.spawn((ChildOf(root), sites([GARDEN, MARKET]))).id();
 		(world, browser, tables)

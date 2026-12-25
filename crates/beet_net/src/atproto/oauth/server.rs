@@ -192,6 +192,7 @@ impl AuthorizationServer {
 		};
 		let issuer = issuer.trim_end_matches('/');
 		check_address(pds, issuer)?;
+		OutboundHosts::found([issuer]);
 		let metadata = Self::document(
 			format!("{issuer}/.well-known/oauth-authorization-server"),
 			"describes no OAuth sign in",
@@ -217,7 +218,23 @@ impl AuthorizationServer {
 		{
 			check_address(issuer, url)?;
 		}
+		server.found();
 		server.xok()
+	}
+
+	/// Let its endpoints through where this process is held to any hosts
+	/// ([`OutboundHosts`]).
+	pub(super) fn found(&self) {
+		OutboundHosts::found(
+			[
+				&self.issuer,
+				&self.token_endpoint,
+				&self.pushed_authorization_request_endpoint,
+			]
+			.into_iter()
+			.chain(&self.revocation_endpoint)
+			.map(SmolStr::as_str),
+		);
 	}
 
 	/// Refuse `url`, an address `provider` gives, unless it is https or this

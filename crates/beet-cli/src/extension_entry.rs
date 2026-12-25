@@ -21,10 +21,12 @@ pub struct ExtensionEntry;
 
 impl ExtensionEntry {
 	/// Run the package at the uri `package` for as long as the browser keeps
-	/// this script. A package that does not load is logged, nothing running.
-	pub async fn run(package: &str) {
+	/// this script, sending to `hosts` and no other but those its user signs in
+	/// through ([`OutboundHosts`]). A package that does not load is logged,
+	/// nothing running.
+	pub async fn run(package: &str, hosts: &[String]) {
 		console_error_panic_hook::set_once();
-		match Self::build(package).await {
+		match Self::build(package, hosts).await {
 			Ok(world) => {
 				let (router, running) = world.into_running();
 				ROUTER.set(Ok(router)).await.ok();
@@ -52,10 +54,18 @@ impl ExtensionEntry {
 	}
 
 	/// The world of the package at `package`, built and settled.
-	async fn build(package: &str) -> Result<FetchWorld> {
+	async fn build(package: &str, hosts: &[String]) -> Result<FetchWorld> {
+		// before anything is sent, or could be
+		hosts
+			.iter()
+			.map(|host| HostPattern::parse(host))
+			.collect::<Result<Vec<_>>>()?
+			.xmap(OutboundHosts::new)
+			.hold()?;
 		let uri = StoreUri::parse(package)?;
 		let resolved =
 			entry_build::resolve_entry(Some(&uri), None, None).await?;
-		FetchWorld::build(CliApp::new(FetchRuntimePlugin), resolved).await
+		FetchWorld::build_for_user(CliApp::new(FetchRuntimePlugin), resolved)
+			.await
 	}
 }
