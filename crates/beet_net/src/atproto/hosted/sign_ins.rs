@@ -91,6 +91,16 @@ impl HostedSignIn {
 		.xok()
 	}
 
+	/// What it shows of who is signed in to `did` by it, for as long as it
+	/// lasts.
+	pub fn proven(&self, did: &Did) -> ProvenSignIn {
+		ProvenSignIn {
+			did: did.clone(),
+			approver: self.approver.clone(),
+			proof: SignInProof::SignIn(self.id.clone()),
+		}
+	}
+
 	/// It as refreshed at `now`, its refresh token replaced.
 	pub fn refreshed(mut self, now: Timestamp) -> Result<Self> {
 		self.refresh =
@@ -154,6 +164,8 @@ pub struct HostedAppPassword {
 	pub mac: SmolStr,
 	/// Whether it reaches the person's private messages.
 	pub privileged: bool,
+	/// Who made it, as a [`HostedSignIn`] says who approved it.
+	pub approver: SmolStr,
 	/// When it was made.
 	pub created: Timestamp,
 }

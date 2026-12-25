@@ -16,11 +16,7 @@ pub struct HostedVisit {
 impl HostedVisit {
 	/// What it shows of who they are, for as long as it lasts.
 	pub fn proven(&self) -> ProvenSignIn {
-		ProvenSignIn {
-			did: self.did.clone(),
-			approver: self.sign_in.approver.clone(),
-			proof: SignInProof::SignIn(self.sign_in.id.clone()),
-		}
+		self.sign_in.proven(&self.did)
 	}
 }
 
@@ -237,7 +233,28 @@ impl PdsHost {
 			)
 			.into());
 		}
-		self.begin_visit(&proven).await
+		let begun = self.begin_visit(&proven).await?;
+		// one that ended meanwhile, its own account's sign ins ending, lets
+		// nobody in: whatever ended them looked before this was kept
+		if let Some(visit) = visit
+			&& proven.did != visit.did
+			&& proven.approver == visit.did.as_str()
+			&& !self.stands(visit).await?
+		{
+			self.end_sign_in(&proven.did, &begun.0.sign_in.id).await?;
+			return Err(Self::no_sign_in());
+		}
+		begun.xok()
+	}
+
+	/// Whether `visit` has not ended.
+	async fn stands(&self, visit: &HostedVisit) -> Result<bool> {
+		self.account(&visit.did)
+			.await?
+			.rows()
+			.table::<HostedSignIn>()
+			.exists(visit.sign_in.id.as_str())
+			.await
 	}
 
 	/// The fields of a form one of the host's own pages sent.

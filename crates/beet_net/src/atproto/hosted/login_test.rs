@@ -152,7 +152,11 @@ async fn gets_back_in_by_email() {
 	session["email"].as_str().unwrap().xpect_eq(ADA);
 	session["emailConfirmed"].as_bool().unwrap().xpect_true();
 	let (app, _) = host
-		.create_app_password(&did, "laptop", false, &SignInProof::Operator)
+		.create_app_password(
+			&ProvenSignIn::operator(did.clone()),
+			"laptop",
+			false,
+		)
 		.await
 		.unwrap();
 	mailing.session("ada.pds.example", &app).await.unwrap();
@@ -437,6 +441,77 @@ async fn signs_in_as_another() {
 	mailing.mail.sent().len().xpect_eq(sent);
 }
 
+/// Someone in to a shared account as one of its people is out of it once
+/// that person chooses another password, with whatever they made there and
+/// wherever it let them in to in turn, while another of its people stays.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn a_new_password_ends_what_it_approved_elsewhere() {
+	let mailing = Mailing::new().await;
+	let host = mailing.host();
+	let ada = mailing.sign_up("ada.pds.example", ADA).await;
+	let bob = mailing.sign_up("bob.pds.example", "bob@example.com").await;
+	let mut shared = Vec::new();
+	for (name, people) in [
+		("club.pds.example", vec![ada.clone(), bob.clone()]),
+		("league.pds.example", Vec::new()),
+	] {
+		let did = host.create_account(name, Vec::new()).await.unwrap();
+		let people = match people.is_empty() {
+			// the league's one member is the club
+			true => shared.clone(),
+			false => people,
+		};
+		host.set_login(&did, AccountsLogin::login(&people).unwrap(), None)
+			.await
+			.unwrap();
+		shared.push(did);
+	}
+	let [club, league] = &shared[..] else {
+		unreachable!()
+	};
+	let parts = Request::get(host.url()).parts().clone();
+	let visit = async |name: &str, password: &str, by: Option<&HostedVisit>| {
+		host.sign_in_visitor(&parts, name, password, by)
+			.await
+			.map(|(visit, _)| visit)
+	};
+	let own = visit("ada.pds.example", PASSWORD, None).await.unwrap();
+	let bobs = visit("bob.pds.example", PASSWORD, None).await.unwrap();
+	let in_club = visit("club.pds.example", "", Some(&own)).await.unwrap();
+	visit("league.pds.example", "", Some(&in_club)).await.unwrap();
+	let stays = visit("club.pds.example", "", Some(&bobs)).await.unwrap();
+	let (password, _) = host
+		.create_app_password(&in_club.proven(), "laptop", false)
+		.await
+		.unwrap();
+	mailing.session("club.pds.example", &password).await.unwrap();
+
+	host.set_password(&ada, "another password", Some(&own.sign_in.id))
+		.await
+		.unwrap();
+	host.sign_ins(&ada).await.unwrap().len().xpect_eq(1);
+	host.sign_ins(league).await.unwrap().len().xpect_eq(0);
+	host.sign_ins(club)
+		.await
+		.unwrap()
+		.into_iter()
+		.map(|sign_in| sign_in.id)
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![stays.sign_in.id]);
+	refused(
+		mailing.session("club.pds.example", &password).await,
+		"AuthenticationRequired",
+	);
+	// nor does a sign in that has ended let anyone in anywhere
+	visit("club.pds.example", "", Some(&own)).await.unwrap();
+	host.end_sign_ins(&ada, None).await.unwrap();
+	refused(
+		visit("club.pds.example", "", Some(&own)).await,
+		"AuthenticationRequired",
+	);
+	host.sign_ins(club).await.unwrap().len().xpect_eq(1);
+}
+
 /// Whatever rested on a password ends with it: a sign in just proven and not
 /// yet kept, an app let in and not yet arrived, a code sent before.
 #[beet_core::test(timeout_ms = 60_000)]
@@ -474,7 +549,7 @@ async fn a_new_password_ends_the_last() {
 			"AuthenticationRequired",
 		);
 		refused(
-			host.create_app_password(&did, "late", false, &proven.proof)
+			host.create_app_password(proven, "late", false)
 				.await,
 			"AuthenticationRequired",
 		);

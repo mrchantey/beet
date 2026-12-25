@@ -989,10 +989,9 @@ mod test {
 		let (password, _) = host
 			.host
 			.create_app_password(
-				&did(),
+				&ProvenSignIn::operator(did()),
 				"reader",
 				false,
-				&SignInProof::Operator,
 			)
 			.await
 			.unwrap();
@@ -1040,10 +1039,9 @@ mod test {
 			let (password, _) = host
 				.host
 				.create_app_password(
-					&did(),
+					&ProvenSignIn::operator(did()),
 					&format!("messages-{privileged}"),
 					privileged,
-					&SignInProof::Operator,
 				)
 				.await
 				.unwrap();

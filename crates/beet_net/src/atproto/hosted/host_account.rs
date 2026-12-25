@@ -170,10 +170,9 @@ impl PdsHost {
 					input.0["privileged"].as_bool().unwrap_or(false);
 				let (password, row) = self
 					.create_app_password(
-						&caller.did,
+						&caller.sign_in.proven(&caller.did),
 						name,
 						privileged,
-						&SignInProof::SignIn(caller.sign_in.id.clone()),
 					)
 					.await?;
 				PdsAnswer::json(value!({
@@ -417,11 +416,7 @@ impl PdsHost {
 			debug!("a new account's address was not written to: {err}");
 		}
 		// its own maker is handed the first sign in to it
-		self.begin_session(SignInMeans::Person, &ProvenSignIn {
-			approver: did.as_str().into(),
-			did,
-			proof: SignInProof::Operator,
-		})
+		self.begin_session(SignInMeans::Person, &ProvenSignIn::operator(did))
 		.await
 	}
 
@@ -552,14 +547,13 @@ impl PdsHost {
 			.table::<HostedAppPassword>()
 			.get(self.password_mac(text).as_str())
 			.await?;
-		let proven = |proof| ProvenSignIn {
-			approver: did.as_str().into(),
-			did: did.clone(),
-			proof,
-		};
 		if let Some(app) = app {
 			return Ok(Some((
-				proven(SignInProof::AppPassword(app.mac)),
+				ProvenSignIn {
+					did,
+					approver: app.approver,
+					proof: SignInProof::AppPassword(app.mac),
+				},
 				SignInMeans::AppPassword {
 					name: app.name,
 					privileged: app.privileged,
@@ -570,7 +564,9 @@ impl PdsHost {
 			.spend_code(account.rows(), text, CodePurpose::SignIn)
 			.await
 		{
-			Ok(_) => Some((proven(SignInProof::Operator), SignInMeans::Person)),
+			Ok(_) => {
+				Some((ProvenSignIn::operator(did), SignInMeans::Person))
+			},
 			Err(err) if PdsRefusal::of(&err).is_some() => None,
 			Err(err) => return Err(err),
 		}
@@ -782,6 +778,10 @@ impl PdsHost {
 		self.expects(did).await?;
 		let account = self.account(did).await?;
 		let events = vec![RepoEvent::account(did, status)?];
+		// one that only moved elsewhere is its person's still
+		if status != AccountStatus::Deactivated {
+			self.end_approved(did).await?;
+		}
 		match status {
 			AccountStatus::Deleted => {
 				self.forget_email(did).await?;
@@ -793,17 +793,16 @@ impl PdsHost {
 		OK
 	}
 
-	/// Make a password for one older program that signs in as `did`, telling
-	/// it this once. Only a `privileged` one reaches the person's private
+	/// Make a password for one older program that signs in to the account
+	/// `by` is, telling it this once. Only a `privileged` one reaches the person's private
 	/// messages.
 	pub async fn create_app_password(
 		&self,
-		did: &Did,
+		by: &ProvenSignIn,
 		name: &str,
 		privileged: bool,
-		by: &SignInProof,
 	) -> Result<(String, HostedAppPassword)> {
-		let account = self.account(did).await?;
+		let account = self.account(&by.did).await?;
 		let table = account.rows().table::<HostedAppPassword>();
 		if table.get_all().await?.iter().any(|held| held.name == name) {
 			return Err(PdsRefusal::invalid(format!(
@@ -816,11 +815,12 @@ impl PdsHost {
 			name: name.into(),
 			mac: self.password_mac(&password),
 			privileged,
+			approver: by.approver.clone(),
 			created: Timestamp::now(),
 		};
 		ConflictRetry::default()
 			.run(|| async {
-				let mut writes = Self::standing(account.rows(), by).await?;
+				let mut writes = Self::standing(account.rows(), &by.proof).await?;
 				writes
 					.push(table.put_write(row.clone(), Precondition::Absent)?);
 				account.rows().apply(writes).await
