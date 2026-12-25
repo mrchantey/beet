@@ -9,7 +9,7 @@ use bevy::platform::sync::Arc;
 /// user takes it back. Once the browser itself closes they go, and so does this
 /// component.
 ///
-/// A declaration lands it, ie `<WebDriverBrowser/>`, and a caller reaches it
+/// A declaration lands it, ie `<WebDriverBrowser/>`, whose browser starts with its first tab, and a caller reaches it
 /// from the entity it is given or by ancestry, an `AncestorQuery<&Browser>`.
 #[derive(Clone, Component)]
 #[component(on_add = hook_ext::entity_hook(|entity| entity.queue_async(Browser::follow_tabs)))]
