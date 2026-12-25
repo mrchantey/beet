@@ -244,8 +244,10 @@ mod test {
 			},
 		);
 
+		// the two land in either order where the response is parallel
 		app_ext::update_until(&mut app, move |world| {
 			world.get::<LoggedDrive>(drive_entity).is_some()
+				&& world.get::<DisplayedImage>(image_entity).is_some()
 		})
 		.await
 		.xpect_true();
