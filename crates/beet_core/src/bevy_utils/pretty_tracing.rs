@@ -555,7 +555,7 @@ mod test {
 			tracing::dispatcher::with_default(&dispatch, || {
 				tracing::error!("nobody is listening");
 			});
-			process_ext::exit(0);
+			process_ext::exit_child(0);
 		}
 		process_ext::this_test([
 			"tolerates_a_closed_stream",
