@@ -21,6 +21,8 @@ beet_router = { workspace = true, features = ["scene"] }
 beet_scene = { workspace = true, features = ["std", "markdown"] }
 beet_ui = { workspace = true, features = ["std", "rsx", "style", "template", "scene"] }
 bevy = { workspace = true }
+# a goal's frontmatter, read and written
+serde = { workspace = true }
 # a session's turns, its thread's actions
 beet_action = { workspace = true }
 # a session's thread store and the command starting one

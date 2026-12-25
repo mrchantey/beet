@@ -1465,6 +1465,7 @@ dependencies = [
  "beet_thread",
  "beet_ui",
  "bevy",
+ "serde",
 ]
 
 [[package]]

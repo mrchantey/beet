@@ -1,8 +1,9 @@
 # beet_factory
 
-The software factory's own model: a phase's review and its turns, each plan's state and Next, its parent and child goals, the runners an agent works in, and the sessions held there with the window they are talked to in, served by the factory's inbox and its pages.
+The software factory's own model: a phase's review and its turns, each goal's state, a `[Goal]` table of its document's frontmatter (`Goal`), what is ready (`Goals`), the runners an agent works in, and the sessions held there with the window they are talked to in, served by the factory's inbox and its pages.
 
 ```html
+<GoalBoard/>
 <OpenReviews/>
 <PlanNexts/>
 <Runners/>
