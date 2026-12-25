@@ -59,10 +59,11 @@ async fn SignGuestbook(cx: ActionContext<Entry>) -> Result<String> {
 	let book = cx
 		.caller
 		.with_state::<RecordQuery, _>(move |entity, mut records| {
-			records.with_field(entity, &book_field(), move |entries| -> Result {
+			let sign = |entries: &mut Value| -> Result {
 				entries.as_list_mut()?.push(entry);
 				Ok(())
-			})??;
+			};
+			records.with_field(entity, &book_field(), sign)??;
 			records.get(entity, &RecordPath::Ancestor).cloned()
 		})
 		.await??;
