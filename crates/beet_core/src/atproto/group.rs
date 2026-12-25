@@ -146,6 +146,10 @@ impl RoleRecord {
 				"space:*?manage=create&manage=update&manage=delete".into(),
 				"repo:*".into(),
 				"blob:*/*".into(),
+				// a package's own records, read and changed as the group
+				"rpc:org.beet.records.getRecord?aud=*".into(),
+				"rpc:org.beet.records.listRecords?aud=*".into(),
+				"rpc:org.beet.records.changeRecord?aud=*".into(),
 			],
 			can_assign: vec![Self::ANY.into()],
 			..default()

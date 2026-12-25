@@ -991,6 +991,21 @@ impl RecordRows {
 		}
 	}
 
+	/// Observer: list a collection again as a record of it is labeled, which
+	/// takes one its moderators took down out of every list but theirs and
+	/// its author's.
+	pub(crate) fn list_on_labels(
+		ev: On<LabelsChanged>,
+		mut commands: Commands,
+	) {
+		let Some(uri) = ev.subject.record() else {
+			return;
+		};
+		let collection = uri.collection().clone();
+		commands
+			.queue(move |world: &mut World| Self::list_all(world, &collection));
+	}
+
 	/// List again every [`RecordRows`] of `collection`.
 	pub(super) fn list_all(world: &mut World, collection: &Nsid) {
 		let lists = world

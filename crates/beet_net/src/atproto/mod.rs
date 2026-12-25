@@ -126,6 +126,7 @@ mod sync;
 mod takedown;
 mod user_account;
 mod user_group;
+mod user_moderation;
 pub use atproto_account::*;
 pub use atproto_plugin::*;
 pub use blob_cache::*;
@@ -149,6 +150,7 @@ pub use space::*;
 pub use sync::*;
 pub use user_account::*;
 pub use user_group::*;
+pub use user_moderation::*;
 #[cfg(feature = "atproto")]
 mod account_key;
 #[cfg(all(

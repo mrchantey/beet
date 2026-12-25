@@ -65,6 +65,138 @@ impl PersonGroups {
 		)
 		.await
 	}
+
+	/// How `group` is moderated, as it where the person is signed in as it,
+	/// else as they read it.
+	fn moderates(&self, group: &Did) -> GroupModeration {
+		GroupModeration::read_by(self.account.clone(), group.clone())
+	}
+
+	/// What `group` moderates by, as far as the person may read it.
+	pub async fn terms(&self, group: &Did) -> Result<GroupTerms> {
+		fn readable<T: Default>(read: Result<T>) -> Result<T> {
+			match read {
+				Err(err) if XrpcError::is_unreadable(&err) => {
+					T::default().xok()
+				}
+				read => read,
+			}
+		}
+		let moderation = self.moderates(group);
+		GroupTerms {
+			name: self.name(group).await,
+			labeler: readable(moderation.labeler().await)?,
+			rules: readable(moderation.rules().await)?,
+		}
+		.xok()
+	}
+
+	/// What `group` labels `subject` that is in force, none where the person
+	/// may not read it.
+	pub async fn labels(
+		&self,
+		group: &Did,
+		subject: &LabelSubject,
+	) -> Result<Vec<LabelValue>> {
+		match self.moderates(group).labels_of(subject).await {
+			Ok(labels) => {
+				let mut values = labels
+					.into_iter()
+					.map(|(_, label)| label.val)
+					.collect::<Vec<_>>();
+				values.sort();
+				values.dedup();
+				values.xok()
+			}
+			Err(err) if XrpcError::is_unreadable(&err) => Vec::new().xok(),
+			Err(err) => Err(err),
+		}
+	}
+
+	/// What waits for the moderators of `group`, read as it.
+	pub async fn reviews(&self, group: &Did) -> Result<GroupReviews> {
+		let name = self.name(group).await;
+		if self.account.did() != group {
+			return GroupReviews {
+				name,
+				reviews: None,
+				more: 0,
+				rules: Vec::new(),
+			}
+			.xok();
+		}
+		let moderation = self.moderates(group);
+		let waiting = moderation.queue(Some(SubjectStatus::Open)).await?;
+		let more = waiting.len().saturating_sub(GroupReviews::MAX);
+		let mut reviews = Vec::new();
+		for view in waiting.into_iter().take(GroupReviews::MAX) {
+			let mut events = Vec::new();
+			for event in moderation.history(&view.subject).await? {
+				events.push(GroupReviewEvent {
+					by: match &event.created_by {
+						Some(by) => self.handle(by).await,
+						None => name.clone(),
+					},
+					event: event.event,
+				});
+			}
+			reviews.push(GroupReview {
+				author: self.handle(view.subject.account()).await,
+				events,
+				labels: self.labels(group, &view.subject).await?,
+				record: self.reviewed(&view.subject).await,
+				subject: view,
+			});
+		}
+		GroupReviews {
+			name,
+			reviews: Some(reviews),
+			more,
+			rules: moderation.rules().await?,
+		}
+		.xok()
+	}
+
+	/// The record `subject` is, taken down or not, `None` where the person
+	/// does not read it.
+	async fn reviewed(&self, subject: &LabelSubject) -> Option<Value> {
+		let uri = subject.record()?;
+		self.account
+			.scoped(uri.scope().clone())
+			.ok()?
+			.reviewing()
+			.get_record(uri.collection(), uri.rkey())
+			.await
+			.ok()?
+			.map(|entry| entry.value.decode())
+	}
+
+	/// Do `op` about `subject`, waiting for the moderators of `group`, as it,
+	/// and settle it.
+	pub async fn review(
+		&self,
+		group: &Did,
+		subject: &LabelSubject,
+		op: ReviewOp,
+	) -> Result {
+		let moderation = self.moderates(group);
+		match op {
+			ReviewOp::TakeDown => {
+				moderation.label(subject, LabelValue::TAKEDOWN).await?;
+			}
+			ReviewOp::PutBack => {
+				moderation.unlabel(subject, &LabelValue::TAKEDOWN).await?;
+			}
+			ReviewOp::PutOut => {
+				GroupRoster::new(self.account.clone())
+					.remove(subject.account())
+					.await?
+			}
+			ReviewOp::Settle => {}
+		}
+		moderation.resolve(subject, None).await?;
+		OK
+	}
 }
 
 /// How a group is moderated, through a session signed in as it: the queue its
@@ -75,15 +207,6 @@ impl PersonGroups {
 pub struct GroupModeration {
 	account: Pds,
 	group: Did,
-}
-
-/// A rule of a group and where it is, which a report cites.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GroupRule {
-	/// Its address.
-	pub uri: AtUri,
-	/// What it says.
-	pub rule: RuleRecord,
 }
 
 impl GroupModeration {

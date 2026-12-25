@@ -1,4 +1,4 @@
-//! [`RowLabel`]: a label on a row a package keeps itself, which is no record
+//! [`RecordLabel`]: a label on a row a package keeps itself, which is no record
 //! of a space for a [`LabelRecord`] to name.
 use crate::prelude::*;
 
@@ -28,7 +28,7 @@ use crate::prelude::*;
 /// - Its key starts with its subject's ([`key_of`](Self::key_of)), so the
 ///   labels of one row are read together.
 #[derive(Debug, Clone, PartialEq, Eq, SetWith, Serialize, Deserialize)]
-pub struct RowLabel {
+pub struct RecordLabel {
 	/// The record key of the row labeled.
 	#[set_with(skip)]
 	pub subject: Rkey,
@@ -49,7 +49,7 @@ pub struct RowLabel {
 	pub exp: Option<Timestamp>,
 }
 
-impl RowLabel {
+impl RecordLabel {
 	/// The row at `subject` labeled `val` from now on.
 	pub fn new(subject: Rkey, val: LabelValue) -> Self {
 		Self {
@@ -131,11 +131,11 @@ mod test {
 	#[crate::test]
 	fn keeps_beside_its_subject() {
 		let subject = Rkey::parse("a").unwrap();
-		let label = RowLabel::new(subject.clone(), LabelValue::TAKEDOWN);
-		let key = RowLabel::key_of(&subject).unwrap();
+		let label = RecordLabel::new(subject.clone(), LabelValue::TAKEDOWN);
+		let key = RecordLabel::key_of(&subject).unwrap();
 		label.is_kept_at(&key).xpect_true();
 		// a row whose key starts with another's is not that other
-		RowLabel::new(Rkey::parse("a:b").unwrap(), LabelValue::TAKEDOWN)
+		RecordLabel::new(Rkey::parse("a:b").unwrap(), LabelValue::TAKEDOWN)
 			.is_kept_at(&key)
 			.xpect_false();
 		label.is_kept_at(&subject).xpect_false();
@@ -143,10 +143,10 @@ mod test {
 
 	#[crate::test]
 	async fn its_fields_take_it() {
-		let label = RowLabel::new(Rkey::SELF, LabelValue::TAKEDOWN)
+		let label = RecordLabel::new(Rkey::SELF, LabelValue::TAKEDOWN)
 			.with_exp(Timestamp::now());
-		let fields = RowLabel::fields();
-		for label in [label.clone(), RowLabel { exp: None, ..label }] {
+		let fields = RecordLabel::fields();
+		for label in [label.clone(), RecordLabel { exp: None, ..label }] {
 			fields
 				.validate(&mut Value::from_serde(&label).unwrap())
 				.await

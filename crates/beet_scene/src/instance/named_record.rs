@@ -93,6 +93,132 @@ impl PackageCollections {
 		.xok()
 	}
 
+	/// The space `group` keeps the package in, where its moderators know its
+	/// rows by.
+	fn space_of(&self, group: &Did) -> Result<SpaceRef> {
+		match self.package.parts().name {
+			Some(name) => SpaceRef::package(group.clone(), name.as_str()),
+			None => bevybail!("the package has no name"),
+		}
+	}
+
+	/// The record `id` as `group` is asked to moderate it: one of the
+	/// package's own, by who made it, or by the group where that is not
+	/// known.
+	///
+	/// ## Errors
+	/// Errors for a record of its user's, which nobody else reads, for an
+	/// inline one, and where the package's server answers no record.
+	pub async fn subject_of(
+		&self,
+		group: &Did,
+		id: &RecordId,
+	) -> Result<LabelSubject> {
+		let RecordId::Named { collection, key } = id else {
+			bevybail!("a group moderates a record of a declared collection");
+		};
+		if !self.decl(collection)?.is_package_kept() {
+			bevybail!(
+				"`{collection}` is its user's own, which no group moderates"
+			);
+		}
+		let author = self
+			.records
+			.known(collection, key)
+			.await?
+			.author
+			.unwrap_or_else(|| group.clone());
+		AtUri::scoped(
+			author.clone(),
+			RepoScope::space(self.space_of(group)?, author),
+			collection.clone(),
+			key.clone(),
+		)
+		.xmap(LabelSubject::Record)
+		.xok()
+	}
+
+	/// The record of the package's own `subject` is, as
+	/// [`subject_of`](Self::subject_of) names it, `None` for anything else.
+	pub fn row_of(
+		&self,
+		group: &Did,
+		subject: &LabelSubject,
+	) -> Option<RecordId> {
+		let uri = subject.record()?;
+		let is_row = uri.scope().space_ref()
+			== Some(&self.space_of(group).ok()?)
+			&& self
+				.collections
+				.get(uri.collection())
+				.is_some_and(CollectionDecl::is_package_kept);
+		is_row.then(|| {
+			RecordId::named(uri.collection().clone(), uri.rkey().clone())
+		})
+	}
+
+	/// Label the package's own record `id` `val` or, where not
+	/// `is_labeled`, take each label saying so back, as the runtime's user.
+	///
+	/// ## Errors
+	/// Errors where nothing labels its collection (`<Collection labels=..>`),
+	/// and where the user holds no grant to.
+	pub async fn label(
+		&self,
+		id: &RecordId,
+		val: LabelValue,
+		is_labeled: bool,
+	) -> Result {
+		let RecordId::Named { collection, key } = id else {
+			bevybail!("a record of a declared collection is labeled");
+		};
+		let Some(labels) = self.collections.labels_of(collection) else {
+			bevybail!(
+				"nothing labels `{collection}`: declare a \
+				 `<Collection name=\"..\" labels=\"{collection}\">`"
+			);
+		};
+		let labels = &labels.name;
+		let changes = match is_labeled {
+			true => {
+				let label = RecordLabel::new(key.clone(), val);
+				let value = Value::from_serde(&label)?;
+				vec![(RecordLabel::key_of(key)?, RecordOp::Create { value })]
+			}
+			false => self
+				.records
+				.list(labels)
+				.await?
+				.into_iter()
+				.filter(|(_, label)| {
+					label
+						.as_ref()
+						.ok()
+						.and_then(|label| {
+							label.clone().into_serde::<RecordLabel>().ok()
+						})
+						.is_some_and(|label| {
+							&label.subject == key && label.val == val
+						})
+				})
+				.map(|(label_key, _)| (label_key, RecordOp::Delete))
+				.collect(),
+		};
+		for (label_key, op) in changes {
+			self.records
+				.change_package(
+					labels,
+					&label_key,
+					vec![op],
+					Some(Uuid::new_v4()),
+				)
+				.await?;
+		}
+		// what the server answers beside a record is kept from its last read
+		self.records.stored(id).await?;
+		OK
+	}
+
 	/// The permissions the package requests for `collection`, the user's
 	/// and defined by another, `None` for one of its own; `fields` the
 	/// record's, whose description says what the collection is.

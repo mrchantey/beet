@@ -741,6 +741,9 @@ mod test {
 		<StringField name="text"/>
 		<CounterField name="visits" increment="anyone"/>
 	</Collection>
+	<Collection name="org.beet.beetmania.messageLabel" owner="package"
+		labels="org.beet.beetmania.message"
+		create="role:moderator" delete="role:moderator"/>
 	<InMemoryTableStore {PackageTableStore}/>
 	<ServeRecords/>
 </Router>"#;
@@ -1089,6 +1092,105 @@ mod test {
 		.xpect_eq(StatusCode::BAD_REQUEST);
 	}
 
+	/// A message is taken down by a label its moderators alone write: gone for
+	/// everyone but them and its author, each told what it is labeled and
+	/// never by whom, and back as the label goes.
+	#[beet_core::test]
+	async fn a_moderator_labels_a_message() {
+		const LABEL: &str = "org.beet.beetmania.messageLabel";
+		let author = member();
+		let (mut world, router) = group(&[
+			(&author, RoleId::MEMBER),
+			(&moderator(), RoleId::parse("moderator").unwrap()),
+		])
+		.await;
+		send(
+			&mut world,
+			router,
+			by(&author, change(MESSAGE, create("text", "buy my beets"))),
+		)
+		.await
+		.into_result()
+		.await
+		.unwrap();
+		let label =
+			RecordLabel::new(Rkey::parse(KEY).unwrap(), LabelValue::TAKEDOWN);
+		let label_key = RecordLabel::key_of(&label.subject).unwrap();
+		let labeling = |ops: Vec<RecordOp>| {
+			call(
+				&RecordsClient::CHANGE_RECORD,
+				LABEL,
+				Some(label_key.as_str()),
+			)
+			.with_body(
+				MediaType::Json.serialize(&RecordChange::new(ops)).unwrap(),
+			)
+			.with_content_type(MediaType::Json)
+		};
+		let take_down = || {
+			labeling(vec![RecordOp::Create {
+				value: Value::from_serde(&label).unwrap(),
+			}])
+		};
+		refusal(send(&mut world, router, by(&author, take_down())).await)
+			.await
+			.kind
+			.xpect_eq(GrantRefusalKind::NotHeld {
+				holders: vec![Grantee::Role(
+					RoleId::parse("moderator").unwrap(),
+				)],
+			});
+		send(&mut world, router, by(&moderator(), take_down()))
+			.await
+			.status()
+			.xpect_eq(StatusCode::OK);
+		let shown = async |world: &mut World, caller: &Caller| {
+			let read =
+				record(send(world, router, by(caller, get(MESSAGE))).await)
+					.await
+					.map(|record| record.labels);
+			let listed = send(world, router, by(caller, list(MESSAGE)))
+				.await
+				.json::<RecordsPage>()
+				.await
+				.unwrap()
+				.records;
+			listed
+				.first()
+				.map(|record| record.labels.clone())
+				.xpect_eq(read.clone());
+			read
+		};
+		for caller in [Caller::Anonymous, stranger()] {
+			shown(&mut world, &caller).await.xpect_none();
+		}
+		for caller in [&author, &moderator()] {
+			shown(&mut world, caller)
+				.await
+				.xpect_eq(Some(vec![LabelValue::TAKEDOWN]));
+		}
+		send(&mut world, router, by(&author, list(LABEL)))
+			.await
+			.json::<RecordsPage>()
+			.await
+			.unwrap()
+			.records
+			.first()
+			.map(|record| record.author.clone())
+			.xpect_eq(Some(None));
+		send(
+			&mut world,
+			router,
+			by(&moderator(), labeling(vec![RecordOp::Delete])),
+		)
+		.await
+		.status()
+		.xpect_eq(StatusCode::OK);
+		shown(&mut world, &Caller::Anonymous)
+			.await
+			.xpect_eq(Some(Vec::new()));
+	}
+
 	/// The package's own patches are served to anyone, read alone, so a
 	/// visitor's runtime lays the package's layer over its scenes.
 	#[beet_core::test]
@@ -1111,6 +1213,7 @@ mod test {
 					key: Rkey::parse(KEY).unwrap(),
 					value: patch.clone(),
 					author: None,
+					labels: Vec::new(),
 				}
 				.into_row(&PatchRecord::COLLECTION)
 				.unwrap(),

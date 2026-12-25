@@ -18,7 +18,7 @@ use beet_core::prelude::*;
 /// record it made, so the same change sent again answers that record and
 /// changes nothing, for a day and the day after.
 ///
-/// A row the package's moderators took down ([`RowLabel`]) is there for its
+/// A row the package's moderators took down ([`RecordLabel`]) is there for its
 /// author and for them alone, and takes no change but theirs, its author
 /// still removing it.
 ///
@@ -138,6 +138,11 @@ pub struct StoredRecord {
 	/// signed in.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub author: Option<Did>,
+	/// What the package's moderators label it now ([`RecordLabel`]), read
+	/// beside it from the collection labeling its own and never stored with
+	/// it.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub labels: Vec<LabelValue>,
 }
 
 impl StoredRecord {
@@ -163,7 +168,13 @@ impl StoredRecord {
 		if let Value::Map(map) = &mut value {
 			map.remove("$type");
 		}
-		Self { key, value, author }.xok()
+		Self {
+			key,
+			value,
+			author,
+			labels: Vec::new(),
+		}
+		.xok()
 	}
 
 	/// This record as the row of `collection` holding it.
@@ -272,10 +283,11 @@ impl RecordWriter {
 		}
 	}
 
-	/// Whether the caller reads `record` though it is taken down: its author
-	/// and who says what is.
-	fn reads_hidden(&self, record: &StoredRecord) -> bool {
-		self.takedowns.is_reviewed_by(&self.context(None))
+	/// Whether the caller reads `record`: anyone one that is not taken down,
+	/// and one that is its author and who says what is.
+	fn is_shown(&self, record: &StoredRecord) -> bool {
+		!self.takedowns.hides(record)
+			|| self.takedowns.is_reviewed_by(&self.context(None))
 			|| self
 				.caller
 				.did()
@@ -304,16 +316,11 @@ impl RecordWriter {
 			Some(key),
 			&self.context(None),
 		)?;
-		let Some(record) = self.held(key).await?.0 else {
-			return Ok(None);
-		};
-		match self.reads_hidden(&record)
-			|| !self.takedowns.hides(&self.store, &record).await?
-		{
-			true => Some(self.answered(record)),
-			false => None,
-		}
-		.xok()
+		self.labeled(key)
+			.await?
+			.filter(|record| self.is_shown(record))
+			.map(|record| self.answered(record))
+			.xok()
 	}
 
 	/// Every record of the collection but what is taken down, in key order,
@@ -349,16 +356,15 @@ impl RecordWriter {
 					key: key.clone(),
 					value: value.clone(),
 					author: None,
+					labels: Vec::new(),
 				})
 				.collect();
 		}
 		self.takedowns
-			.retain(&self.store, &mut records, |record| {
-				self.reads_hidden(record)
-			})
-			.await?;
-		records
+			.all_labeled(&self.store, records)
+			.await?
 			.into_iter()
+			.filter(|record| self.is_shown(record))
 			.map(|record| self.answered(record))
 			.collect::<Vec<_>>()
 			.xok()
@@ -378,6 +384,7 @@ impl RecordWriter {
 						key: key.clone(),
 						value: value.clone(),
 						author: None,
+						labels: Vec::new(),
 					},
 				);
 			return Ok((seeded, Precondition::Absent));
@@ -402,12 +409,25 @@ impl RecordWriter {
 	/// Whether any record may be taken down.
 	pub(super) fn is_moderated(&self) -> bool { !self.takedowns.is_empty() }
 
+	/// The record at `key` with what it is labeled, whoever asks.
+	pub(super) async fn labeled(
+		&self,
+		key: &Rkey,
+	) -> Result<Option<StoredRecord>> {
+		match self.held(key).await?.0 {
+			Some(record) => {
+				self.takedowns.labeled(&self.store, record).await.map(Some)
+			}
+			None => Ok(None),
+		}
+	}
+
 	/// Whether the record at `key` is taken down, whoever asks.
 	pub(super) async fn is_taken_down(&self, key: &Rkey) -> Result<bool> {
-		match self.held(key).await?.0 {
-			Some(record) => self.takedowns.hides(&self.store, &record).await,
-			None => Ok(false),
-		}
+		self.labeled(key)
+			.await?
+			.is_some_and(|record| self.takedowns.hides(&record))
+			.xok()
 	}
 
 	/// The key of every record taken down, whoever asks.
@@ -510,7 +530,13 @@ impl RecordWriter {
 		{
 			warn!("verb receipts were not expired: {err}");
 		}
-		answer.xok()
+		match answer {
+			Some(record) => {
+				self.takedowns.labeled(&self.store, record).await?.xsome()
+			}
+			None => None,
+		}
+		.xok()
 	}
 
 	/// The record `ops` make of `held`, each checked against the grants,
@@ -548,6 +574,7 @@ impl RecordWriter {
 						key: key.clone(),
 						value: made,
 						author: self.caller.did().cloned(),
+						labels: Vec::new(),
 					}
 					.xsome()
 				}
@@ -558,6 +585,7 @@ impl RecordWriter {
 						key: key.clone(),
 						value: default(),
 						author: None,
+						labels: Vec::new(),
 					});
 					op.make_on(&mut record.value, &self.decl.grants)?;
 					record.xsome()
@@ -591,8 +619,9 @@ impl RecordWriter {
 	/// Refuse a change of `held` where it is taken down and the caller has no
 	/// say in that.
 	async fn refuse_hidden(&self, held: &StoredRecord) -> Result {
+		let held = self.takedowns.labeled(&self.store, held.clone()).await?;
 		match self.takedowns.is_reviewed_by(&self.context(None))
-			|| !self.takedowns.hides(&self.store, held).await?
+			|| !self.takedowns.hides(&held)
 		{
 			true => OK,
 			false => Err(HttpError::new(
@@ -614,13 +643,13 @@ impl RecordWriter {
 		let Some(subject) = &self.decl.labels else {
 			return OK;
 		};
-		let label = record.value.clone().into_serde::<RowLabel>()?;
+		let label = record.value.clone().into_serde::<RecordLabel>()?;
 		match label.is_kept_at(&record.key) {
 			true => OK,
 			false => bevybail!(
 				"a label of `{subject}/{}` is keyed `{}<tid>`, never `{}`",
 				label.subject,
-				RowLabel::prefix(&label.subject),
+				RecordLabel::prefix(&label.subject),
 				record.key
 			),
 		}
@@ -1130,13 +1159,13 @@ mod test {
 				.unwrap();
 		}
 
-		let label = RowLabel::new(key(), LabelValue::TAKEDOWN);
+		let label = RecordLabel::new(key(), LabelValue::TAKEDOWN);
 		let labeled = || {
 			vec![RecordOp::Create {
 				value: Value::from_serde(&label).unwrap(),
 			}]
 		};
-		let label_key = RowLabel::key_of(&key()).unwrap();
+		let label_key = RecordLabel::key_of(&key()).unwrap();
 		refusal(
 			author(&labels.name)
 				.await
@@ -1146,7 +1175,7 @@ mod test {
 		// beside another row it would never be found
 		moderator(&labels.name)
 			.await
-			.apply(&RowLabel::key_of(&other).unwrap(), labeled(), None)
+			.apply(&RecordLabel::key_of(&other).unwrap(), labeled(), None)
 			.await
 			.unwrap_err()
 			.to_string()
@@ -1165,8 +1194,8 @@ mod test {
 				.read(&key())
 				.await
 				.unwrap()
-				.is_some()
-				.xpect_eq(is_shown);
+				.map(|record| record.labels)
+				.xpect_eq(is_shown.then(|| vec![LabelValue::TAKEDOWN]));
 			writer
 				.list()
 				.await

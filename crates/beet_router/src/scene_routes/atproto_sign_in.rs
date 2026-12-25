@@ -39,6 +39,11 @@ use beet_ui::prelude::*;
 /// `groups` asks for the user's own part in atmosphere groups too, what a
 /// `<GroupMembership/>` or another of the group controls acts by.
 ///
+/// `moderation` asks for what a group's moderator does as the group beside
+/// that, what a `<ModerationQueue/>` acts by, of a user signing in as their
+/// group: whose host grants them no more than their own roles in it do. A
+/// server grants a person signing in as themselves none of it.
+///
 /// `home` asks for the user's whole home, so what they set everywhere on this
 /// device and what they allowed each package is on their every other
 /// ([`AccountHomeTables`]). Declared only by a site its users trust as they
@@ -49,9 +54,15 @@ use beet_ui::prelude::*;
 #[template]
 pub fn AtprotoSignInRoutes(
 	#[prop] groups: bool,
+	#[prop] moderation: bool,
 	#[prop] home: bool,
 ) -> impl Bundle {
-	(SignInAsks { groups, home }, children![
+	let asks = SignInAsks {
+		groups: groups || moderation,
+		moderation,
+		home,
+	};
+	(asks, children![
 		(
 			route::exchange(
 				OAuthPublic::METADATA_PATH,
@@ -81,6 +92,8 @@ pub fn AtprotoSignInRoutes(
 pub(crate) struct SignInAsks {
 	/// Its pages act in its user's groups.
 	groups: bool,
+	/// Its pages moderate a group, as it.
+	moderation: bool,
 	/// It syncs its user's home, so asks for the whole of it.
 	home: bool,
 }
@@ -263,6 +276,8 @@ impl AtprotoSignInRoutes {
 ///   `<AtprotoSignInRoutes home=true/>` says it syncs it with their account;
 /// - their own part in groups ([`AtprotoOAuth::PARTICIPATE`]), where the
 ///   site's `<AtprotoSignInRoutes groups=true/>` says its pages act in them;
+/// - moderating a group as it ([`AtprotoOAuth::MODERATE`]), where
+///   `moderation=true` says a page does;
 /// - their own space for the package in their account, where a
 ///   [`PackageSpaceStore`] keeps their records there;
 /// - each method of the package's records service ([`RecordsClient`]), where
@@ -309,6 +324,9 @@ impl SignInScope<'_, '_> {
 		);
 		if self.asks.iter().any(|asks| asks.groups) {
 			scopes.push(AtprotoOAuth::PARTICIPATE.to_string());
+		}
+		if self.asks.iter().any(|asks| asks.moderation) {
+			scopes.push(AtprotoOAuth::MODERATE.to_string());
 		}
 		if self.asks.iter().any(|asks| asks.home) {
 			scopes.push(AtprotoOAuth::HOME.to_string());
@@ -363,6 +381,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_scene::prelude::*;
 	use beet_ui::prelude::*;
 
 	/// A site whose page is about a group, as a package.
@@ -473,15 +492,151 @@ mod test {
 			.xpect_false();
 	}
 
-	/// A site asks for its user's part in groups, and for their home, only
-	/// where it says its pages use them.
+	/// A message is reported where it is read, waits for the group's
+	/// moderators, whose session as the group takes it down, and is gone from
+	/// the page.
+	#[beet_core::test]
+	async fn a_message_is_reported_and_taken_down() {
+		let did = |did: &str| Did::parse(did).unwrap();
+		let garden = did("did:plc:gardengardengardengarden");
+		let ada = did("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb");
+		let bob = did("did:plc:cccccccccccccccccccccccc");
+		let host = TestPds::spawn(bob.clone()).await;
+		host.add_account(&ada).await;
+		host.set_handle(&bob, "bob.pds.example").await;
+		host.add_group(&garden, &ada).await.unwrap();
+		let group = host.pds(&host.login_as(&garden).await).0;
+		let account = host.pds(&host.login_as(&bob).await).0;
+		group
+			.package_space("garden")
+			.unwrap()
+			.create_space_under(SpacePolicy::of_group(&GroupPolicy::package()))
+			.await
+			.unwrap();
+		let persons =
+			PersonGroups::new(account.clone()).with_resolver(host.resolver());
+		persons.inbox().await.unwrap();
+		GroupRoster::new(group.clone())
+			.invite(&bob, InviteRecord::new())
+			.await
+			.unwrap();
+		persons.join(&garden, None).await.unwrap();
+
+		let entry = format!(
+			r#"<Package name="garden" version="0.1.0"/>
+<Router>
+<Collection name="org.beet.beetmania.message" owner="package" key="tid"
+	read="anyone" create="members">
+	<StringField name="text"/>
+</Collection>
+<Collection name="org.beet.beetmania.messageLabel" owner="package"
+	labels="org.beet.beetmania.message" create="role:admin" delete="role:admin"/>
+<InMemoryTableStore {{PackageTableStore}}/>
+<main>
+	<ul bx:for="$collection:org.beet.beetmania.message">
+		<li>{{$record:text}} <RecordLabels group="{garden}"/> <ReportControl group="{garden}"/></li>
+	</ul>
+	<ModerationQueue group="{garden}"/>
+</main>
+</Router>"#
+		);
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		world.insert_resource(host.resolver());
+		let root =
+			test_package::load_own_files(&mut world, &[("main.bsx", &entry)])
+				.await;
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world
+			.run_async_local_then(async move |world| {
+				PackageCollections::of(&world.entity(root))
+					.await?
+					.records
+					.change_package(
+						&nsid!("org.beet.beetmania.message"),
+						&Rkey::parse("3lf2a7kq3xc2a")?,
+						vec![RecordOp::Create {
+							value: value!({ "text": "buy my beets" }),
+						}],
+						None,
+					)
+					.await?;
+				world.with(SceneLayers::refresh).await;
+				OK
+			})
+			.await
+			.unwrap();
+		let shown = |world: &mut World| {
+			HtmlRenderer::new()
+				.render(&mut RenderContext::new(
+					world,
+					root,
+					&RequestParts::default(),
+				))
+				.unwrap()
+				.to_string()
+		};
+		let sign_in = async |world: &mut World, account: &Pds| {
+			world.global_mut().insert((account.clone(), UserAccount {
+				did: Some(account.did().clone()),
+				..default()
+			}));
+			world.trigger(UserAccountChanged);
+			AsyncRunner::settle_async_tasks(world).await;
+		};
+		let press = async |world: &mut World, words: &str| {
+			let button = world
+				.query_once::<(&Value, &ChildOf)>()
+				.into_iter()
+				.find(|(value, _)| **value == Value::str(words))
+				.unwrap()
+				.1
+				.parent();
+			world.entity_mut(button).trigger(PointerUp::new(button));
+			AsyncRunner::settle_async_tasks(world).await;
+		};
+
+		sign_in(&mut world, &account).await;
+		shown(&mut world)
+			.xpect_contains("buy my beets")
+			.xpect_contains("to moderate it");
+		press(&mut world, "Report").await;
+		let form = world
+			.query_once::<(Entity, &Element)>()
+			.into_iter()
+			.find(|(_, element)| element.tag() == "form")
+			.unwrap()
+			.0;
+		let values = value!({
+			"reason": (ReportReason::Spam.as_str()),
+			"note": "again",
+		});
+		world
+			.entity_mut(form)
+			.trigger(|form| Submit { form, values });
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		shown(&mut world).xpect_contains("will look at it");
+
+		sign_in(&mut world, &group).await;
+		shown(&mut world)
+			.xpect_contains("message, reported once")
+			.xpect_contains("bob.pds.example: Spam: again");
+		press(&mut world, "Take it down").await;
+		shown(&mut world)
+			.xpect_contains("Nothing waits for the moderators")
+			.xnot()
+			.xpect_contains("buy my beets");
+	}
+
+	/// A site asks for its user's part in groups, for moderating one and for
+	/// their home, only where it says its pages use them.
 	#[beet_core::test]
 	async fn asks_for_what_is_declared() {
 		let group = Did::parse("did:plc:gardengardengardengarden").unwrap();
-		for (routes, groups, home) in [
-			("<AtprotoSignInRoutes/>", false, false),
-			("<AtprotoSignInRoutes groups=true/>", true, false),
-			("<AtprotoSignInRoutes home=true/>", false, true),
+		for (routes, groups, moderation, home) in [
+			("<AtprotoSignInRoutes/>", false, false, false),
+			("<AtprotoSignInRoutes groups=true/>", true, false, false),
+			("<AtprotoSignInRoutes moderation=true/>", true, true, false),
+			("<AtprotoSignInRoutes home=true/>", false, false, true),
 		] {
 			let mut world = (AsyncPlugin, RouterPlugin).into_world();
 			let root = site(&mut world, &group, routes).await;
@@ -489,6 +644,7 @@ mod test {
 				.with_state::<SignInScope, _>(|scope| scope.get(root))
 				.unwrap();
 			scope.contains(AtprotoOAuth::PARTICIPATE).xpect_eq(groups);
+			scope.contains(AtprotoOAuth::MODERATE).xpect_eq(moderation);
 			AtprotoOAuth::grants_home(&scope).xpect_eq(home);
 		}
 	}

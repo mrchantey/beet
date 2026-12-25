@@ -1536,4 +1536,21 @@ mod test {
 			.unwrap();
 		held.xpect_eq(ScopeGrants::default());
 	}
+
+	/// Whoever runs a group changes its packages' own records as it, at
+	/// whichever site serves them.
+	#[beet_core::test]
+	fn an_admin_changes_a_packages_records() {
+		let grants =
+			ScopeGrants::union(&RoleRecord::admin().permissions, &ada());
+		for method in [
+			RecordsClient::GET_RECORD,
+			RecordsClient::LIST_RECORDS,
+			RecordsClient::CHANGE_RECORD,
+		] {
+			grants
+				.rpc(method.as_str(), "did:web:garden.example#beet_records")
+				.xpect_true();
+		}
+	}
 }

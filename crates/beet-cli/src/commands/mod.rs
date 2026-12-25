@@ -129,7 +129,10 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<RolesList>()
 			.register_type::<RolesSet>()
 			.register_type::<RolesRemove>()
-			.register_type::<RolesGrant>();
+			.register_type::<RolesGrant>()
+			.register_type::<RulesList>()
+			.register_type::<RulesAdd>()
+			.register_type::<RulesRemove>();
 		#[cfg(feature = "qrcode")]
 		app.register_type::<QrCode>();
 		#[cfg(all(feature = "vector", not(target_arch = "wasm32")))]

@@ -73,7 +73,11 @@ mod designer;
 // a group is its page's package's where none is named, `beet_scene`'s
 #[cfg(feature = "scene")]
 mod group_controls;
+#[cfg(feature = "scene")]
+mod group_view;
 mod icon;
+#[cfg(feature = "scene")]
+mod moderation_controls;
 // `<InlineSvg src>` reads through `beet_net`'s package files.
 #[cfg(all(feature = "net", feature = "scene"))]
 mod inline_svg;
@@ -127,6 +131,8 @@ pub use icon::*;
 pub use inline_svg::*;
 #[cfg(all(feature = "net", feature = "mermaid"))]
 pub use mermaid::*;
+#[cfg(feature = "scene")]
+pub use moderation_controls::*;
 #[cfg(feature = "scene")]
 pub use permission_prompt::*;
 pub use record_action::*;

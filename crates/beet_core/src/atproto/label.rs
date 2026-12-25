@@ -62,6 +62,15 @@ impl LabelValue {
 		}
 	}
 
+	/// What it is called where nobody defines it: the words of one the
+	/// protocol does, else itself.
+	pub fn title(&self) -> &str {
+		match *self == Self::TAKEDOWN {
+			true => "Taken down",
+			false => &self.0,
+		}
+	}
+
 	/// Whether it is spelled as one an account defines for itself, as a
 	/// moderator's tag is too.
 	pub fn is_custom(&self) -> bool {
@@ -365,7 +374,7 @@ pub struct LabelerPolicies {
 
 impl LabelerPolicies {
 	/// What `value` is called, in `lang` where the group says so in it: its
-	/// definition's name, else the value itself.
+	/// definition's name, else its own [`title`](LabelValue::title).
 	pub fn name(&self, value: &LabelValue, lang: &str) -> SmolStr {
 		self.label_value_definitions
 			.iter()
@@ -378,7 +387,7 @@ impl LabelerPolicies {
 					.or_else(|| definition.locales.first())
 			})
 			.map(|locale| locale.name.clone())
-			.unwrap_or_else(|| value.as_str().into())
+			.unwrap_or_else(|| value.title().into())
 	}
 }
 

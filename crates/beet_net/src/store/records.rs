@@ -1993,6 +1993,35 @@ impl Records {
 			.xok()
 	}
 
+	/// What is known of the package's own record `key` of `collection` beside
+	/// its value, its creator and its labels: as a visitor's server last
+	/// answered it, else as it is held here.
+	///
+	/// ## Errors
+	/// Errors where the collection is not declared here, or the package's
+	/// server answers no record.
+	pub async fn known(
+		&self,
+		collection: &Nsid,
+		key: &Rkey,
+	) -> Result<KnownRecord> {
+		match &self.package_client {
+			Some(client) => client.known(collection, Some(key)).await,
+			None => self
+				.package_writer(collection)
+				.await?
+				.labeled(key)
+				.await?
+				.map(|record| KnownRecord {
+					author: record.author,
+					labels: record.labels,
+					member: None,
+				})
+				.unwrap_or_default()
+				.xok(),
+		}
+	}
+
 	/// Make `ops` on the package's record `key` of `collection` as one
 	/// change named by `token`, so the same change sent again changes it
 	/// once, answering the record made, `None` once deleted: sent to the

@@ -211,7 +211,7 @@ impl PersonGroups {
 	}
 
 	/// The handle `account` goes by, else its did.
-	async fn handle(&self, account: &Did) -> SmolStr {
+	pub(super) async fn handle(&self, account: &Did) -> SmolStr {
 		self.resolver
 			.resolve(account)
 			.await

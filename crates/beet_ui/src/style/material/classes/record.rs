@@ -19,6 +19,18 @@ use beet_core::prelude::*;
 use beet_net::prelude::RecordParamsFault;
 use beet_net::prelude::RecordParamsStale;
 
+/// What a record or an account is labeled by its group's moderators
+/// ([`RecordLabels`](crate::prelude::RecordLabels)).
+pub const RECORD_LABEL: ClassName = ClassName::new_static("record-label");
+
+/// A moderator's label, the error color's text.
+pub fn record_label() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(RECORD_LABEL))
+		.with_token(style::properties::ForegroundColor, colors::Error).unwrap()
+		.with_token(style::properties::FontWeightProp, typography::WeightMedium).unwrap()
+}
+
 /// A failed record's elements, underlined wavy in the error color.
 pub fn record_failed() -> Rule {
 	Rule::new()

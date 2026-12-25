@@ -3,7 +3,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// What was taken out of one of a package's own collections: each row its
-/// moderators labeled so in the collection labeling it ([`RowLabel`]), and
+/// moderators labeled so in the collection labeling it ([`RecordLabel`]), and
 /// all an account taken down in the package's space wrote.
 #[derive(Debug, Default, Clone)]
 pub(super) struct RowTakedowns {
@@ -30,46 +30,51 @@ impl RowTakedowns {
 			.any(|verb| labels.grants.holds(verb, None, cx))
 	}
 
-	/// Whether `record`, a row of the collection kept in `store`, is.
+	/// `record`, a row of the collection kept in `store`, with what it is
+	/// labeled.
 	///
 	/// ## Errors
 	/// Errors where the store fails.
-	pub async fn hides(
+	pub async fn labeled(
 		&self,
 		store: &TableStore,
-		record: &StoredRecord,
-	) -> Result<bool> {
-		if self.hides_author(record) {
-			return true.xok();
-		}
-		let prefix = RowLabel::prefix(&record.key);
+		mut record: StoredRecord,
+	) -> Result<StoredRecord> {
 		// the row's own labels alone, `;` following `:`
 		let scan = Scan::default()
-			.from(prefix.as_str())
+			.from(RecordLabel::prefix(&record.key))
 			.before(format!("{};", record.key));
-		self.labeled(store, scan).await?.contains(&record.key).xok()
+		record.labels = self
+			.labels_in(store, scan)
+			.await?
+			.remove(&record.key)
+			.unwrap_or_default();
+		record.xok()
 	}
 
-	/// `records`, every row of the collection kept in `store`, without what
-	/// is, but for each `keep` holds of.
+	/// Whether `record`, [labeled](Self::labeled), is.
+	pub fn hides(&self, record: &StoredRecord) -> bool {
+		record.labels.contains(&LabelValue::TAKEDOWN)
+			|| self.hides_author(record)
+	}
+
+	/// `records`, every row of the collection kept in `store`, each with
+	/// what it is labeled.
 	///
 	/// ## Errors
 	/// Errors where the store fails.
-	pub async fn retain(
+	pub async fn all_labeled(
 		&self,
 		store: &TableStore,
-		records: &mut Vec<StoredRecord>,
-		keep: impl Fn(&StoredRecord) -> bool,
-	) -> Result {
-		if records.is_empty() {
-			return OK;
+		mut records: Vec<StoredRecord>,
+	) -> Result<Vec<StoredRecord>> {
+		if !records.is_empty() {
+			let mut labels = self.labels_in(store, Scan::default()).await?;
+			for record in &mut records {
+				record.labels = labels.remove(&record.key).unwrap_or_default();
+			}
 		}
-		let labeled = self.labeled(store, Scan::default()).await?;
-		records.retain(|record| {
-			keep(record)
-				|| !(labeled.contains(&record.key) || self.hides_author(record))
-		});
-		OK
+		records.xok()
 	}
 
 	/// The key of each row of `collection`, kept in `store`, that is.
@@ -81,7 +86,13 @@ impl RowTakedowns {
 		store: &TableStore,
 		collection: &Nsid,
 	) -> Result<HashSet<Rkey>> {
-		let mut keys = self.labeled(store, Scan::default()).await?;
+		let mut keys = self
+			.labels_in(store, Scan::default())
+			.await?
+			.into_iter()
+			.filter(|(_, labels)| labels.contains(&LabelValue::TAKEDOWN))
+			.map(|(key, _)| key)
+			.collect::<HashSet<_>>();
 		if !self.accounts.is_empty() {
 			for row in
 				store.scan_all(collection.as_str(), Scan::default()).await?
@@ -110,33 +121,33 @@ impl RowTakedowns {
 		})
 	}
 
-	/// The rows a label of `scan` takes down. One that does not read says
-	/// nothing.
-	async fn labeled(
+	/// What each row the labels of `scan` are of is labeled, once each and
+	/// in force now. One that does not read says nothing.
+	async fn labels_in(
 		&self,
 		store: &TableStore,
 		scan: Scan,
-	) -> Result<HashSet<Rkey>> {
+	) -> Result<HashMap<Rkey, Vec<LabelValue>>> {
+		let mut labeled = HashMap::<Rkey, Vec<LabelValue>>::default();
 		let Some(labels) = &self.labels else {
-			return HashSet::default().xok();
+			return labeled.xok();
 		};
 		let now = Timestamp::now();
-		store
-			.scan_all(labels.name.as_str(), scan)
-			.await?
-			.into_iter()
-			.filter_map(|row| {
-				let (key, _, row) = row.into_parts();
-				let key = Rkey::parse(key.as_str()).ok()?;
-				StoredRecord::from_row(key, row.into_json_form())
-					.ok()?
-					.value
-					.into_serde::<RowLabel>()
-					.ok()
-			})
-			.filter(|label| label.is_takedown(now))
-			.map(|label| label.subject)
-			.collect::<HashSet<_>>()
-			.xok()
+		for row in store.scan_all(labels.name.as_str(), scan).await? {
+			let (key, _, row) = row.into_parts();
+			let Ok(label) = Rkey::parse(key.as_str())
+				.and_then(|key| {
+					StoredRecord::from_row(key, row.into_json_form())
+				})
+				.and_then(|record| record.value.into_serde::<RecordLabel>())
+			else {
+				continue;
+			};
+			let said = labeled.entry(label.subject.clone()).or_default();
+			if !label.is_expired(now) && !said.contains(&label.val) {
+				said.push(label.val);
+			}
+		}
+		labeled.xok()
 	}
 }
