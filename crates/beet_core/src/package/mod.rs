@@ -50,7 +50,8 @@
 //!   lexicon, or the [`Permission`]s one of the user's requests; a package
 //!   collection's six [`RecordVerb`]s, a change to one of its records as its client
 //!   sends it ([`RecordOp`]), from a [`Caller`], and the [`GrantRefusal`] of a
-//!   verb its grants do not give the caller
+//!   verb its grants do not give the caller; and a [`RecordLabel`], what one
+//!   declared to label another holds
 //! - [`AuthorizationRecord`], the permissions the user authorized a
 //!   package, kept in their home
 //! - [`Home`], an account's home package by name
@@ -102,6 +103,8 @@ mod patch;
 #[cfg(feature = "serde")]
 mod permission;
 #[cfg(feature = "serde")]
+mod record_label;
+#[cfg(feature = "serde")]
 mod record_verb;
 #[cfg(feature = "serde")]
 mod records;
@@ -149,6 +152,8 @@ pub use paint_fields::*;
 pub use patch::*;
 #[cfg(feature = "serde")]
 pub use permission::*;
+#[cfg(feature = "serde")]
+pub use record_label::*;
 #[cfg(feature = "serde")]
 pub use record_verb::*;
 #[cfg(feature = "serde")]

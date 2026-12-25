@@ -162,8 +162,9 @@ mod analytics;
 #[cfg(feature = "json")]
 mod document_store;
 #[cfg(feature = "json")]
-mod seed_file;
+mod row_takedowns;
 #[cfg(feature = "json")]
+mod seed_file;
 mod space_members;
 // a file computed from declared sources, regenerated when stale: the store
 // side of `Provenance`, its producer an action.

@@ -621,6 +621,7 @@ impl HostedPds {
 					}
 					RepoScope::Space { .. } => {
 						batch.settle_group_records(self, &deltas).await?;
+						batch.settle_moderation(self, &deltas).await?;
 						batch.change_space(self, deltas);
 						None
 					}
@@ -765,6 +766,7 @@ impl HostedPds {
 					.collect::<Vec<_>>();
 				self.check_policy(&deltas).await?;
 				batch.settle_group_records(self, &deltas).await?;
+				batch.settle_moderation(self, &deltas).await?;
 				batch.change_space(self, deltas);
 				batch.land().await
 			})
@@ -956,6 +958,7 @@ impl HostedPds {
 			return Err(RepoDuties::not_a_writer(space, author));
 		}
 		self.check_group_records(deltas).await?;
+		self.check_labels(deltas).await?;
 		self.policies
 			.of(&row.policy)?
 			.check_write(SpaceWrite {
@@ -1369,7 +1372,8 @@ impl HostedPds {
 	}
 
 	/// The writer set of this scope's space, one the account created: every
-	/// repo in it as last heard of.
+	/// repo in it as last heard of, who is taken down among them, as
+	/// [`told_writers`](Self::told_writers) are not.
 	pub(super) async fn writers(&self) -> Result<Vec<WriterState>> {
 		let space = self.scoped_space("list writers")?;
 		self.rows
@@ -1786,7 +1790,7 @@ impl PdsProvider for HostedPds {
 
 	fn list_writers(&self) -> SendBoxedFuture<Result<Vec<WriterState>>> {
 		let this = self.clone();
-		Box::pin(async move { this.writers().await })
+		Box::pin(async move { this.told_writers().await })
 	}
 
 	fn put_members(

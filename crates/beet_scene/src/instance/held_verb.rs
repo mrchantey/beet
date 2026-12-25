@@ -196,6 +196,7 @@ mod test {
 				key: Rkey::parse("3lf2a7kq3xc2a").unwrap(),
 				value: value!({ "text": "hi" }),
 				author: Some(ada()),
+				labels: Vec::new(),
 			};
 			let is_list = request.url().path().last().map(SmolStr::as_str)
 				== Some(RecordsClient::LIST_RECORDS.as_str());

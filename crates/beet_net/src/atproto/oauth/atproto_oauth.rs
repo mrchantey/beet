@@ -105,6 +105,14 @@ impl AtprotoOAuth {
 	pub const PARTICIPATE: &'static str = "include:org.atgrp.authParticipate \
 		space:org.atgrp.members?authority=*&action=read \
 		space:org.atgrp.inbox?skey=self&manage=update";
+	/// What moderating a group as it takes beside
+	/// [`PARTICIPATE`](Self::PARTICIPATE), which a page signing its user in
+	/// as their group asks for ([`GroupModeration`]): its queue, its members
+	/// and its labels ([`PermissionSet::Moderate`]), and what its package
+	/// spaces hold, to read and to label.
+	pub const MODERATE: &'static str = "include:org.atgrp.authModerate \
+		space:org.beet.space.package?skey=*&collection=*&action=read \
+		space:org.beet.space.package?skey=*&collection=com.atproto.label.record&action=create&action=delete";
 	/// The error a resource server refuses a lapsed token with.
 	const EXPIRED: [&'static str; 3] =
 		["ExpiredToken", "InvalidToken", "invalid_token"];

@@ -446,7 +446,7 @@ impl GroupBook {
 
 impl HostedPds {
 	/// Every record of `T` in `scope`'s repo.
-	async fn collection<T: AtprotoRecord>(
+	pub(super) async fn collection<T: AtprotoRecord>(
 		&self,
 		scope: &HostedPds,
 	) -> Result<Vec<ArchiveRecord>> {
@@ -466,7 +466,7 @@ impl HostedPds {
 
 	/// Whether this scope is the group's own repo of its members space,
 	/// whose records say who may do what.
-	fn is_group_book(&self) -> bool {
+	pub(super) fn is_group_book(&self) -> bool {
 		self.scope.space_ref().is_some_and(|space| {
 			space == &SpaceRef::members(self.did.clone())
 				&& self.scope.repo(&self.did) == &self.did
@@ -538,14 +538,7 @@ impl HostedPds {
 		invite: Option<&AtUri>,
 		message: Option<&str>,
 	) -> Result<JoinAnswer> {
-		if message.is_some_and(|message| {
-			message.len() > 20_000 || message.chars().count() > 2_000
-		}) {
-			return Err(PdsRefusal::invalid(
-				"what is said to the group is at most 2000 characters",
-			)
-			.into());
-		}
+		Self::check_words(message)?;
 		let refuse = |name: &str, message: &str| -> BevyError {
 			PdsRefusal::new(name, message).into()
 		};
@@ -721,22 +714,35 @@ impl HostedPds {
 		table.remove(person.as_str()).await
 	}
 
-	/// Take `person` out of the group the account is, as they ask.
+	/// Take `person` out of the group the account is, as they ask, which is
+	/// no history of theirs as being put out is.
 	pub(super) async fn leave_group(&self, person: &Did) -> Result {
 		let members = GroupBook::members_repo(self);
 		let rkey = MembershipRecord::rkey_of(person)?;
 		let collection = MembershipRecord::COLLECTION;
-		if members.value(&collection, &rkey).await?.is_none() {
-			return Err(PdsRefusal::new(
-				"NotAMember",
-				format!("{person} is not in the group"),
-			)
-			.into());
-		}
-		members
-			.write(&[(RecordWrite::Delete { collection, rkey }, None)], None)
-			.await?;
-		OK
+		ConflictRetry::default()
+			.run(|| async {
+				let mut batch = members.open_active().await?;
+				let Some(held) = members.value(&collection, &rkey).await?
+				else {
+					return Err(PdsRefusal::new(
+						"NotAMember",
+						format!("{person} is not in the group"),
+					)
+					.into());
+				};
+				let delta = [RecordDelta {
+					collection: collection.clone(),
+					rkey: rkey.clone(),
+					previous: Some(held),
+					value: None,
+				}];
+				members.check_group_records(&delta).await?;
+				batch.settle_group_records(&members, &delta).await?;
+				batch.change_space(&members, delta);
+				batch.land().await
+			})
+			.await
 	}
 
 	/// Whether any of `deltas` says who may do what in a group, or which
@@ -1529,5 +1535,22 @@ mod test {
 			.unwrap()
 			.unwrap();
 		held.xpect_eq(ScopeGrants::default());
+	}
+
+	/// Whoever runs a group changes its packages' own records as it, at
+	/// whichever site serves them.
+	#[beet_core::test]
+	fn an_admin_changes_a_packages_records() {
+		let grants =
+			ScopeGrants::union(&RoleRecord::admin().permissions, &ada());
+		for method in [
+			RecordsClient::GET_RECORD,
+			RecordsClient::LIST_RECORDS,
+			RecordsClient::CHANGE_RECORD,
+		] {
+			grants
+				.rpc(method.as_str(), "did:web:garden.example#beet_records")
+				.xpect_true();
+		}
 	}
 }

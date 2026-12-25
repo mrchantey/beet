@@ -132,6 +132,9 @@ stays, an inert tag in a lean build.
 	<Route path="roles/set" {RolesSet}/>
 	<Route path="roles/remove" {RolesRemove}/>
 	<Route path="roles/grant" {RolesGrant}/>
+	<Route path="rules/list" {RulesList}/>
+	<Route path="rules/add" {RulesAdd}/>
+	<Route path="rules/remove" {RulesRemove}/>
 	<Route path="branches" {Branches}/>
 	<Route path="merge" {MergeBranch}/>
 	<Route path="release" {Release}/>

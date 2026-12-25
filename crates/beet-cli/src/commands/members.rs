@@ -463,6 +463,97 @@ fn list_roles(roles: &[RoleId]) -> String {
 	}
 }
 
+/// Lists the rules of the group whose package is named, in its order, each
+/// by the key it is removed by. A report cites the one it breaks.
+///
+/// ```sh
+/// beet rules/list site --account=garden.example.com
+/// ```
+#[action(exchange)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn RulesList(
+	package: Params<PackagePath>,
+	/// Whose package it is.
+	account: Params<AccountParams>,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &package, &account).await?;
+	space.assert_group("a rule is read")?;
+	space
+		.moderation()
+		.rules()
+		.await?
+		.iter()
+		.map(|rule| {
+			let RuleRecord { title, text, .. } = &rule.rule;
+			format!("{} {title}: {text}\n", rule.uri.rkey())
+		})
+		.collect::<String>()
+		.xok()
+}
+
+/// Adds a rule to the group whose package is named, for its members to read
+/// and a report to cite.
+///
+/// ```sh
+/// beet rules/add site --account=garden.example.com --title="Be kind" --text="To everyone, the slugs too"
+/// ```
+#[action(exchange)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn RulesAdd(
+	package: Params<PackagePath>,
+	/// What the rule is called.
+	#[param]
+	title: SmolStr,
+	/// What it asks.
+	#[param]
+	text: SmolStr,
+	/// Where it stands among the others, the least first, last when absent.
+	#[param]
+	order: Option<u32>,
+	/// Whose package it is.
+	account: Params<AccountParams>,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &package, &account).await?;
+	space.assert_group("a rule is made")?;
+	let mut rule = RuleRecord::new(title, text);
+	rule.order = order.map(u64::from);
+	let uri = space.moderation().add_rule(rule).await?;
+	format!("added {}\n", uri.rkey()).xok()
+}
+
+/// Removes a rule of the group whose package is named, by its key
+/// (`beet rules/list`). A report that cited it stays.
+///
+/// ```sh
+/// beet rules/remove site --account=garden.example.com --rule=3lf2a7kq3xc2a
+/// ```
+#[action(exchange)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn RulesRemove(
+	package: Params<PackagePath>,
+	/// The rule's key.
+	#[param]
+	rule: Rkey,
+	/// Whose package it is.
+	account: Params<AccountParams>,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &package, &account).await?;
+	space.assert_group("a rule is removed")?;
+	let moderation = space.moderation();
+	let rules = moderation.rules().await?;
+	if !rules.iter().any(|held| held.uri.rkey() == &rule) {
+		bevybail!("the group has no rule `{rule}` (`beet rules/list`)");
+	}
+	moderation.remove_rule(&rule).await?;
+	format!("removed {rule}\n").xok()
+}
+
 /// The space of the package a members or roles verb names.
 struct MemberSpace {
 	/// This account's own repo within it.
@@ -506,6 +597,11 @@ impl MemberSpace {
 
 	/// Who is in the group.
 	fn roster(&self) -> GroupRoster { GroupRoster::new(self.package.clone()) }
+
+	/// How the group is moderated.
+	fn moderation(&self) -> GroupModeration {
+		GroupModeration::new(self.package.clone())
+	}
 
 	/// Who a person's account shares the package with.
 	async fn shared(&self) -> Result<Vec<SpaceMember>> {
