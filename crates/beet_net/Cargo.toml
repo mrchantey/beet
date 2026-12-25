@@ -373,10 +373,15 @@ async-trait = { version = "0.1", optional = true }
 # which the rest of this crate's rustls stack deliberately avoids (see `rustls-tls`).
 reqwest = { version = "0.12", default-features = false, optional = true, features = [
 	"stream",
+	"gzip",
 ] }
 # `~`: the pinned tls connector implements ureq's `unversioned` transport,
 # which a minor release may change
-ureq = { version = "~3.6", default-features = false, optional = true }
+# `gzip`: a reply compressed is read as every browser reads it, some servers
+# sending no other
+ureq = { version = "~3.6", default-features = false, features = [
+	"gzip",
+], optional = true }
 # the request builder's `header_raw`, which keeps a header name's casing: its
 # casing record is matched by type, so this is the one ureq links
 ureq-proto = { version = "0.7.2", default-features = false, features = [
@@ -485,6 +490,8 @@ beet_core = { workspace = true, features = ["testing"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 rcgen = { version = "0.14" }
+# a compressed reply for the client to read
+flate2 = { workspace = true }
 futures-lite = { workspace = true }
 
 
