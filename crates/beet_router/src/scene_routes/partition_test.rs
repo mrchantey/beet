@@ -167,6 +167,33 @@ pub async fn PartitionTestInterleave(
 		.xok()
 }
 
+/// Marks every note its caller keeps with the runtime as done, answering how
+/// many were not: an action run as an account, over its records alone.
+#[action]
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+#[require(PartitionAction = PartitionAction::Account)]
+pub async fn PartitionTestFinish(
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	const NOTES: &str = "org.beet.beetmania.note";
+	let store = PartitionScope::of(&cx.input)?.store().clone();
+	let mut finished = 0;
+	for stored in store.scan_all(NOTES, default()).await? {
+		let (key, _, row) = stored.into_parts();
+		if row.field("done") == Some(&Value::Bool(true)) {
+			continue;
+		}
+		let mut fields = row.into_map();
+		fields.insert("done", true);
+		store
+			.put(NOTES, StoredRow::new(key, Row::new(fields))?, default())
+			.await?;
+		finished += 1;
+	}
+	Response::ok_text(finished.to_string()).xok()
+}
+
 /// Keeping its row, the action hoists its collection.
 impl SceneMeta for PartitionTestCount {
 	fn apply(cx: &mut SceneMetaContext) -> Result {
@@ -187,6 +214,7 @@ pub(crate) fn install(app: &mut App) {
 		.register_type::<PartitionTestOwn>()
 		.register_type::<PartitionTestOther>()
 		.register_type::<PartitionTestWrites>()
+		.register_type::<PartitionTestFinish>()
 		.register_type::<PartitionTestInterleave>();
 }
 

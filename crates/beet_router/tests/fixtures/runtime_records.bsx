@@ -1,0 +1,9 @@
+<Collection name="org.beet.beetmania.note" kept="runtime" key="tid">
+	<StringField name="title"/>
+	<BoolField name="done"/>
+</Collection>
+<Collection name="org.beet.beetmania.draft" kept="runtime" key="tid">
+	<StringField name="text"/>
+</Collection>
+<ServeRecords/>
+<Route path="xrpc/org.beet.beetmania.finish" {PartitionTestFinish}/>

@@ -37,12 +37,14 @@ impl DidResolver {
 		let url = match did.method() {
 			DidMethod::Plc => format!("{}/{did}", self.plc_directory),
 			DidMethod::Web => {
+				let host = did.identifier().replace("%3A", ":");
+				let outbound = Outbound::of(&self.plc_directory);
 				let url = format!(
-					"https://{}/.well-known/did.json",
-					did.identifier().replace("%3A", ":")
+					"{}://{host}/.well-known/did.json",
+					outbound.scheme(&host)
 				);
 				// whoever named the did chose where this asks
-				Outbound::of(&self.plc_directory).check(&Url::parse(&url)?)?;
+				outbound.check(&Url::parse(&url)?)?;
 				url
 			}
 		};

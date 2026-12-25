@@ -132,6 +132,15 @@ impl Outbound {
 		}
 	}
 
+	/// The scheme `authority` is asked by: `http` for this machine's own where
+	/// that is let through, as atproto's development servers are, else `https`.
+	pub fn scheme(&self, authority: &str) -> &'static str {
+		match self.local && Self::is_loopback(authority) {
+			true => "http",
+			false => "https",
+		}
+	}
+
 	fn host(authority: &str) -> &str {
 		match authority.strip_prefix('[') {
 			Some(rest) => rest.split(']').next().unwrap_or_default(),

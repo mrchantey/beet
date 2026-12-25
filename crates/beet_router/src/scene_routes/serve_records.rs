@@ -153,25 +153,32 @@ impl ServeRecords {
 	/// The host of the package's homepage, its records service's did
 	/// `did:web:<host>`, `None` where it declares none.
 	pub(crate) async fn host(route: &AsyncEntity) -> Result<Option<SmolStr>> {
+		Self::homepage(route)
+			.await
+			.and_then(|homepage| homepage.authority().map(SmolStr::from))
+			.xok()
+	}
+
+	/// The package's homepage, `None` where it declares none.
+	async fn homepage(route: &AsyncEntity) -> Option<Url> {
 		route
 			.world()
 			.with(|world: &mut World| {
 				world
 					.get_resource::<RuntimeConfig>()
-					.and_then(|config| config.homepage.as_ref())
-					.and_then(|homepage| {
-						homepage.authority().map(SmolStr::from)
-					})
+					.and_then(|config| config.homepage.clone())
 			})
 			.await
-			.xok()
 	}
 
 	/// The did document of the package's records service, `did:web:<host>`
 	/// naming the service at the homepage, so an account's PDS proxies a
 	/// call to it; `404` where the package declares no homepage.
 	async fn did_document(route: &AsyncEntity) -> Result<Response> {
-		let Some(host) = Self::host(route).await? else {
+		let homepage = Self::homepage(route).await;
+		let Some((homepage, host)) = homepage.as_ref().and_then(|homepage| {
+			homepage.authority().map(|host| (homepage, host))
+		}) else {
 			return Err(HttpError::new(
 				StatusCode::NOT_FOUND,
 				"the package declares no homepage (`<RuntimeConfig \
@@ -179,7 +186,7 @@ impl ServeRecords {
 			)
 			.into());
 		};
-		let service = RecordsClient::service(&host);
+		let service = RecordsClient::service(host);
 		let did = service.trim_end_matches(RecordsClient::SERVICE);
 		Response::with_json(&value!({
 			"@context": ["https://www.w3.org/ns/did/v1"],
@@ -187,7 +194,7 @@ impl ServeRecords {
 			"service": [{
 				"id": (RecordsClient::SERVICE),
 				"type": (Self::SERVICE_TYPE),
-				"serviceEndpoint": (format!("https://{host}")),
+				"serviceEndpoint": (format!("{}://{host}", homepage.scheme())),
 			}],
 		}))
 	}
