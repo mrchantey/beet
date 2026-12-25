@@ -373,11 +373,7 @@ impl EntityKeys {
 		err: BevyError,
 	) -> BevyError {
 		let schema = ValueSchema::from_type_info(registration.type_info());
-		let scalar = match &schema {
-			ValueSchema::Optional(inner) => inner.as_ref(),
-			schema => schema,
-		};
-		match scalar {
+		match schema.through_optional() {
 			ValueSchema::Bool(_)
 			| ValueSchema::I64(_)
 			| ValueSchema::U64(_)

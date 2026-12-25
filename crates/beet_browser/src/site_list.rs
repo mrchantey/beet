@@ -4,7 +4,11 @@ use beet_net::prelude::*;
 use beet_ui::prelude::*;
 
 /// Every site this extension may be shared, each with a button that shares it
-/// or takes it back, beside a [`TakeBackSite`] in the same router.
+/// or takes it back, by the scene's [`TakeBackSite`] route:
+///
+/// ```bsx
+/// <SiteList take_back="sites/take-back"/>
+/// ```
 ///
 /// A browser shares one only from a click on one of the extension's own pages,
 /// so `panel.js` asks as a button holding `data-share` is clicked, and the user
@@ -12,13 +16,23 @@ use beet_ui::prelude::*;
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_add = hook_ext::entity_hook(SiteList::show))]
-pub struct SiteList;
+pub struct SiteList {
+	/// The path of the [`TakeBackSite`] a site is taken back at.
+	pub take_back: FwdPath,
+}
 
 impl SiteList {
 	/// Fill a list with the sites as they are now, on add since each request
 	/// adds its own.
 	fn show(entity: &mut EntityCommands) {
-		entity.queue(|mut entity: EntityWorldMut| {
+		entity.queue(|mut entity: EntityWorldMut| -> Result {
+			let take_back = &entity.get_or_else::<Self>()?.take_back;
+			if take_back.is_empty() {
+				bevybail!(
+					"`<SiteList/>` posts nowhere: give `take_back` the path of the scene's `{{TakeBackSite}}` route"
+				);
+			}
+			let take_back = take_back.with_leading_slash();
 			let rows = entity.world_scope(|world| {
 				world
 					.with_state::<(Query<&BrowserExtension>, Query<&SharedSites>), _>(
@@ -30,17 +44,22 @@ impl SiteList {
 									let held = shared
 										.iter()
 										.any(|shared| shared.holds(site));
-									Self::row(site, held)
+									Self::row(site, held, &take_back)
 								})
 								.collect::<Vec<_>>()
 						},
 					)
 			});
 			entity.with_child(rsx! { <ul>{rows}</ul> });
+			Ok(())
 		});
 	}
 
-	fn row(site: &SitePattern, held: bool) -> impl Bundle + use<> {
+	fn row(
+		site: &SitePattern,
+		held: bool,
+		take_back: &str,
+	) -> impl Bundle + use<> {
 		let share = (!held).then(|| {
 			rsx! {
 				<button
@@ -52,7 +71,7 @@ impl SiteList {
 		});
 		let take_back = held.then(|| {
 			rsx! {
-				<form method="post" action=TakeBackSite::PATH>
+				<form method="post" action={take_back.to_string()}>
 					<input type="hidden" name="site" value={site.to_string()}/>
 					<button {Classes::new([classes::BTN, classes::BTN_OUTLINED])}>"Take back"</button>
 				</form>
@@ -67,15 +86,13 @@ impl SiteList {
 /// page. What was kept of it goes as the browser says that it has
 /// ([`SharedSites`]).
 ///
-/// Its path is its own rather than its scene's, since the form of a
-/// [`SiteList`] posts to it.
+/// ```bsx
+/// <Route path="sites/take-back" {TakeBackSite}/>
+/// ```
 #[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(
-	HttpMethod = HttpMethod::Post,
-	PathPartial = PathPartial::new(TakeBackSite::PATH)
-)]
+#[require(HttpMethod = HttpMethod::Post)]
 pub async fn TakeBackSite(
 	/// The site's match pattern, ie `https://www.example.org/*`.
 	#[param]
@@ -87,9 +104,6 @@ pub async fn TakeBackSite(
 }
 
 impl TakeBackSite {
-	/// Where it is asked.
-	pub const PATH: &'static str = "/sites/take-back";
-
 	#[cfg(target_arch = "wasm32")]
 	async fn take_back(site: &SitePattern) -> Result {
 		let site = site.clone();
@@ -131,7 +145,10 @@ mod test {
 		let browser = world.spawn(SharedSites::default()).id();
 		let router = world
 			.spawn((Router::with_defaults(), children![
-				render_action::fixed_func_route("", || rsx! { <SiteList/> })
+				render_action::fixed_func_route(
+					"",
+					|| rsx! { <SiteList take_back="sites/take-back"/> }
+				)
 			]))
 			.id();
 		let mut page = async |shared: Vec<SitePattern>| {
@@ -152,6 +169,7 @@ mod test {
 		page(vec![garden])
 			.await
 			.xpect_contains("Take back")
+			.xpect_contains("action=\"/sites/take-back\"")
 			.xpect_contains("data-share=\"https://*.market.example/*\"")
 			.xnot()
 			.xpect_contains("data-share=\"https://garden.example/*\"");

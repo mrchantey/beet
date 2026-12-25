@@ -59,6 +59,10 @@ pub enum DiagnosticKind {
 	/// component/resource/template/tag-resolver ([`Unregistered`]), incl a
 	/// build [`TemplateError`].
 	Unregistered,
+	/// An action answering a request that nothing names a path for, ie a bare
+	/// `<ServePackage/>` where a `<Route path="package" {ServePackage}/>` was
+	/// meant ([`RouteTreeBuilder::unmounted`]).
+	UnmountedRoute,
 	/// An internal `href="/.."` with no matching route in the route tree.
 	BrokenHref,
 	/// A url a standard.site document was ever published at, as the site's
@@ -141,8 +145,8 @@ impl From<&CompileWarning> for DiagnosticKind {
 /// [`RuntimeConfig`](beet_core::prelude::RuntimeConfig) (it is a reflected
 /// resource, patchable from markup).
 ///
-/// Defaults recover the typed-build guarantees: an unknown tag, a broken
-/// internal href and a published url that no longer routes or redirects are
+/// Defaults recover the typed-build guarantees: an unknown tag, a route
+/// mounted at no path, a broken internal href and a published url that no longer routes or redirects are
 /// hard [`Error`](DiagnosticSeverity::Error)s, while an unknown class is
 /// a [`Warn`](DiagnosticSeverity::Warn) (a one-off marker class with no rule is sometimes
 /// intentional; classes carry no rule-existence guarantee even in Rust). A
@@ -170,6 +174,8 @@ impl From<&CompileWarning> for DiagnosticKind {
 pub struct RenderDiagnostics {
 	/// A tag, spread or body key resolving to nothing. Default [`Error`](DiagnosticSeverity::Error).
 	pub unregistered: DiagnosticSeverity,
+	/// An action answering at no path. Default [`Error`](DiagnosticSeverity::Error).
+	pub unmounted_route: DiagnosticSeverity,
 	/// An internal href with no matching route. Default [`Error`](DiagnosticSeverity::Error).
 	pub broken_href: DiagnosticSeverity,
 	/// A url ever published that neither routes nor redirects. Default [`Error`](DiagnosticSeverity::Error).
@@ -208,6 +214,7 @@ impl Default for RenderDiagnostics {
 	fn default() -> Self {
 		Self {
 			unregistered: DiagnosticSeverity::Error,
+			unmounted_route: DiagnosticSeverity::Error,
 			broken_href: DiagnosticSeverity::Error,
 			dead_published_url: DiagnosticSeverity::Error,
 			unknown_class: DiagnosticSeverity::Warn,
@@ -233,6 +240,7 @@ impl RenderDiagnostics {
 	pub fn severity(&self, kind: DiagnosticKind) -> DiagnosticSeverity {
 		match kind {
 			DiagnosticKind::Unregistered => self.unregistered,
+			DiagnosticKind::UnmountedRoute => self.unmounted_route,
 			DiagnosticKind::BrokenHref => self.broken_href,
 			DiagnosticKind::DeadPublishedUrl => self.dead_published_url,
 			DiagnosticKind::UnknownClass => self.unknown_class,

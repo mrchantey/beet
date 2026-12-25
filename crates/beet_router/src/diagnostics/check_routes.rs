@@ -258,7 +258,8 @@ impl CheckReport {
 						(node.entity, node.path.annotated_path().clone())
 					})
 					.collect::<Vec<_>>();
-				let unserved = unregistered_tags(world, root, &config);
+				let mut unserved = unregistered_tags(world, root, &config);
+				unserved.extend(unmounted_routes(world, root, &config));
 				Ok((route_entities, Arc::new(route_tree), config, unserved))
 			})
 			.await?;
@@ -325,6 +326,37 @@ fn unregistered_tags(
 	world.with_state::<DiagnosticsQuery, _>(|query| {
 		query.unregistered(root, severity)
 	})
+}
+
+/// Every action under `root` answering a request at no path, as an
+/// [`UnmountedRoute`](DiagnosticKind::UnmountedRoute) diagnostic.
+fn unmounted_routes(
+	world: &mut World,
+	root: Entity,
+	config: &RenderDiagnostics,
+) -> Vec<Diagnostic> {
+	let severity = config.severity(DiagnosticKind::UnmountedRoute);
+	if severity == DiagnosticSeverity::Off {
+		return Vec::new();
+	}
+	world.with_state::<(RouteTreeBuilder, SourceQuery), _>(
+		|(routes, sources)| {
+			routes
+				.unmounted(root)
+				.into_iter()
+				.map(|(entity, name)| {
+					Diagnostic::new(
+						DiagnosticKind::UnmountedRoute,
+						severity,
+						format!(
+							"the action `{name}` answers a request at no path: spread the tag written here on the route mounting it, `<Route path=\"..\" {{Tag}}/>`"
+						),
+					)
+					.with_position(sources.position(entity))
+				})
+				.collect()
+		},
+	)
 }
 
 /// A [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile),
@@ -1229,6 +1261,36 @@ mod test {
 				})
 				.xpect_true();
 		}
+	}
+
+	/// An action written as a bare tag answers nowhere, which this pass says
+	/// of it alone: a mounted one, a step and a hidden route are as meant.
+	#[beet_core::test]
+	async fn an_unmounted_route_errors() {
+		let mut world = check_world();
+		let router = world.spawn(Router).id();
+		ParseContext::new(
+			&mut world.entity_mut(router),
+			&MediaBytes::new_bsx(
+				r#"<ServePackage/><Route path="package" {ServePackage}/><Route path="run" {ExchangeSequence}><Status/></Route>"#,
+			),
+		)
+		.parse()
+		.unwrap();
+		world.flush();
+		let report = check(&mut world, router).await;
+		report
+			.diagnostics
+			.iter()
+			.filter(|diagnostic| {
+				diagnostic.kind == DiagnosticKind::UnmountedRoute
+			})
+			.map(|diagnostic| diagnostic.message.as_str())
+			.collect::<Vec<_>>()
+			.join("\n")
+			.xpect_contains("the action `ServeBlobsHandler` answers")
+			.xnot()
+			.xpect_contains("Status");
 	}
 
 	/// A scene body naming a component this binary never registered spawns its

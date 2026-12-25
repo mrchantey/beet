@@ -486,7 +486,7 @@ mod test {
 			.find(&["all", "destroy"])
 			.unwrap()
 			.params
-			.declares("force")
+			.declares_flag("force")
 			.xpect_true();
 	}
 

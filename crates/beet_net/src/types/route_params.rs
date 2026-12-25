@@ -53,10 +53,13 @@ pub struct ParamsDeclaration {
 	/// Whether the extractor takes any param, see [`AnyParams`].
 	#[get(copy)]
 	takes_any: bool,
-	/// Whether the declaration is a document's, whose inputs a segment of
-	/// its route's path may supply by name, see
-	/// [`with_captured`](Self::with_captured).
-	is_document: bool,
+	/// Whether a Rust type declares the params, so its author may take one
+	/// from the path instead.
+	#[get(copy)]
+	is_typed: bool,
+	/// The keys of the inputs a capture the scene names may supply, see
+	/// [`with_capture`](Self::with_capture).
+	capturable: Vec<SmolStr>,
 }
 
 impl ParamsDeclaration {
@@ -73,7 +76,8 @@ impl ParamsDeclaration {
 			name: TypeName::of::<Extractor>().short(),
 			contracts: Vec::new(),
 			takes_any: false,
-			is_document: false,
+			is_typed: true,
+			capturable: Vec::new(),
 		};
 		declaration.read(T::type_info()).unwrap_or_else(|err| {
 			panic!(
@@ -112,7 +116,8 @@ impl ParamsDeclaration {
 			name: name.into(),
 			contracts: vec![ParamContract::new(fields)],
 			takes_any,
-			is_document: false,
+			is_typed: false,
+			capturable: Vec::new(),
 		}
 	}
 
@@ -129,22 +134,32 @@ impl ParamsDeclaration {
 		self.fields().filter(|field| field.path().is_some())
 	}
 
-	/// This declaration on a route whose path is `pattern`: a document's
-	/// input a capture names is that capture's value, so it is a path param
-	/// there rather than a flag. A document is mounted by the scene that
-	/// names the route, so the two agree on a name as a template and its
-	/// caller do; an extractor in Rust declares its captures itself, and
-	/// is left as it is.
-	pub fn with_captured(mut self, pattern: &PathPattern) -> Self {
-		if !self.is_document {
-			return self;
-		}
-		for contract in &mut self.contracts {
-			for segment in pattern.iter().filter(|part| !part.is_static()) {
-				contract.capture(segment.name(), segment.modifier());
+	/// This declaration on a route whose scene captures `name` under
+	/// `modifier`: a [`capturable`](Self::with_capturable) input of that name
+	/// is the capture's value there, a path param rather than a flag. A
+	/// document is mounted by the scene naming the route, so the two agree on
+	/// a name as a template and its caller do, where an extractor in Rust
+	/// declares its captures itself and is left as it is.
+	///
+	/// ## Errors
+	///
+	/// Errors where the input cannot be read from such a capture, see
+	/// [`ParamField::assert_captured`].
+	pub fn with_capture(
+		mut self,
+		name: &str,
+		modifier: PathPatternModifier,
+	) -> Result<Self> {
+		if self
+			.capturable
+			.iter()
+			.any(|key| field_name_ext::same_key(key, name))
+		{
+			for contract in &mut self.contracts {
+				contract.capture(name, modifier)?;
 			}
 		}
-		self
+		self.xok()
 	}
 
 	/// Whether the dotted request `key` reaches a value one of the
@@ -187,9 +202,8 @@ impl ParamsDeclaration {
 		}
 	}
 
-	/// The params `contract` declares, read by a document under `name`, ie a
-	/// [`RequestProps`] over its document's schema, whose inputs a capture
-	/// may supply ([`with_captured`](Self::with_captured)).
+	/// The params `contract` declares, read under `name` by what a document
+	/// declares, ie a [`RecordParams`] over its collection's fields.
 	pub fn of_contract(
 		name: impl Into<SmolStr>,
 		contract: ParamContract,
@@ -198,8 +212,20 @@ impl ParamsDeclaration {
 			name: name.into(),
 			contracts: vec![contract],
 			takes_any: false,
-			is_document: true,
+			is_typed: false,
+			capturable: Vec::new(),
 		}
+	}
+
+	/// This declaration with the inputs `keys` name readable from a capture
+	/// too, ie those of a [`RequestProps`], which resolves the route's
+	/// captures beside its params.
+	pub fn with_capturable(
+		mut self,
+		keys: impl IntoIterator<Item = SmolStr>,
+	) -> Self {
+		self.capturable.extend(keys);
+		self
 	}
 
 	/// A declaration of nothing, by `Extractor`.
@@ -214,7 +240,8 @@ impl ParamsDeclaration {
 
 	/// This declaration with `other`'s params added, keeping this name.
 	pub fn with(mut self, other: Self) -> Self {
-		self.is_document |= other.is_document;
+		self.is_typed |= other.is_typed;
+		self.capturable.extend(other.capturable);
 		self.contracts.extend(other.contracts);
 		self.takes_any |= other.takes_any;
 		self
@@ -441,7 +468,7 @@ impl AnyParams {
 	/// path names.
 	pub fn undeclared(&self, pattern: &ParamsPattern) -> RequestParams {
 		let mut params = self.0.clone();
-		params.retain(|entry| !pattern.declares(&entry.key));
+		params.retain(|entry| !pattern.declares_flag(&entry.key));
 		params
 	}
 

@@ -26,9 +26,6 @@ use beet::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn ExportPdf(
-	/// The package: its entry document, or the folder holding one.
-	#[param(path, rest)]
-	package: SmolPath,
 	/// Page width in `--unit`s (default A4 width).
 	#[param]
 	width: Option<f64>,
@@ -68,10 +65,10 @@ pub async fn ExportPdf(
 	/// Disable page margins.
 	#[param]
 	no_margin: bool,
-	package_params: Params<PackageParams>,
+	package: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	let root = package_params.load(&cx.caller, &package).await?;
+	let root = package.load(&cx.caller).await?;
 
 	// validate before exporting, like `check`: a broken package fails with a
 	// non-zero exit rather than shipping a broken PDF.
@@ -155,7 +152,7 @@ pub async fn ExportPdf(
 	let output = match output {
 		Some(output) => AbsPath::new(output)?,
 		None => {
-			let name = package_name(&package)?;
+			let name = package.name()?;
 			AbsPath::new(match separate {
 				true => format!("{name}-pdf"),
 				false => format!("{name}.pdf"),

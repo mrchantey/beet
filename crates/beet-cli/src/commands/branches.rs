@@ -1,6 +1,7 @@
 //! `branches` and `merge`: the branches of a package across its members.
 use crate::commands::AccountParams;
 use crate::commands::CompileRun;
+use crate::commands::PackagePath;
 use beet::prelude::*;
 
 /// Lists a package's branches across every member of its space
@@ -13,10 +14,7 @@ use beet::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Branches(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// Whose package it is.
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
@@ -45,10 +43,7 @@ pub async fn Branches(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MergeBranch(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The member whose branch is merged.
 	#[param]
 	author: Did,

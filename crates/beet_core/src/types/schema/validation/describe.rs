@@ -79,10 +79,7 @@ impl ValueSchema {
 		let numeric = |schema: &Self| {
 			matches!(schema, Self::I64(_) | Self::U64(_) | Self::F64(_))
 		};
-		let schema = match self {
-			Self::Optional(inner) => inner.as_ref(),
-			schema => schema,
-		};
+		let schema = self.through_optional();
 		let found = match value {
 			Value::Int(_) | Value::Uint(_) | Value::Float(_)
 				if numeric(schema) =>

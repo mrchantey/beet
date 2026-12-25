@@ -120,7 +120,8 @@ impl DocumentInputs {
 	}
 
 	/// The declaration a route serving the document makes of these inputs,
-	/// by the name [`RequestProps`] declares under.
+	/// by the name [`RequestProps`] declares under, a capture supplying each
+	/// but one a [`RecordParams`] owns, which writes it back as a flag.
 	///
 	/// ## Errors
 	/// Errors as [`contract`](Self::contract) does.
@@ -131,6 +132,12 @@ impl DocumentInputs {
 		ParamsDeclaration::of_contract(
 			RequestProps::NAME,
 			self.contract(types)?,
+		)
+		.with_capturable(
+			self.fields
+				.iter()
+				.map(|field| field.key.clone())
+				.filter(|key| !self.owned.contains(key)),
 		)
 		.xok()
 	}
