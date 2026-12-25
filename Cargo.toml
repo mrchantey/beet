@@ -589,7 +589,7 @@ ooxml = ["ui", "beet_ui?/ooxml", "beet_router?/ooxml"]
 tungstenite = ["net", "beet_net?/tungstenite"]
 # A web page being worked, whoever drives it (`Page`, `WebElement`, `Browser`), for
 # every target. `webdriver` adds the native provider.
-page = ["net", "beet_net?/page"]
+page = ["net", "beet_net?/page", "beet_thread?/page"]
 webdriver = ["page", "beet_net?/webdriver", "beet_router?/webdriver"]
 # A package as a browser extension (beet_browser): its declarations on every
 # target, in the browser its page and browser providers.

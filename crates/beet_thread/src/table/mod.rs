@@ -100,7 +100,9 @@
 //!   `text`, `url` or `media` post replies to.
 //! - **Origin.** What a post said elsewhere was brought from, ie a chat
 //!   product's message, unique to it and shared by the posts it became
-//!   ([`Post::origin`]). A post said here has none, and its row no field.
+//!   ([`Post::origin`]), or the call whose tool answers with words from outside
+//!   ([`AnswersFromElsewhere`](crate::prelude::AnswersFromElsewhere)). A post
+//!   said here has none, and its row no field.
 //! - **Index.** Three serve the reads: `by_subject` over `subject`,
 //!   `by_kind` over `kind` then `author`, and `by_origin` over `origin`.
 //! - **Kind.** What the post is, from the closed list below. A post of any

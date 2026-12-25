@@ -65,6 +65,7 @@ impl Plugin for ThreadPlugin {
 			.register_type::<InterruptOnPost>()
 			// choices: a permission before a tool runs, an agent's own
 			// question, each answered from any window
+			.register_type::<AnswersFromElsewhere>()
 			.register_type::<AskPermission>()
 			.register_type::<AskChoice>()
 			// compaction: on the agent, its compactor's seed and its one tool
@@ -94,6 +95,10 @@ impl Plugin for ThreadPlugin {
 					.after(sync_windows),
 			)
 			.add_observer(insert_tool_definition);
+
+		// an agent's reads and acts of the browser it is in
+		#[cfg(feature = "page")]
+		app.install_types::<BrowserToolset>();
 
 		// an agent of the Agent Client Protocol, each session's thread sent
 		// to its client before its prompt is settled
