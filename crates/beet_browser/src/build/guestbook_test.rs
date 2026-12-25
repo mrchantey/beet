@@ -22,6 +22,7 @@ async fn shares_reads_replies_and_takes_back() {
 			let out = out.clone();
 			async move |world| {
 				ExtensionBuild::default()
+					.with_runtime(RuntimeName::parse("guestbook")?)
 					.build(
 						&world,
 						&AbsPath::new_workspace_rel(

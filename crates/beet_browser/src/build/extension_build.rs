@@ -102,7 +102,9 @@ impl ExtensionBuild {
 		for (name, text) in [
 			(
 				"manifest.json",
-				ExtensionManifest::new(&package, &extension, &sends)
+				ExtensionManifest::new(
+					&package, &extension, runtime, &sends,
+				)
 					.to_json_string(),
 			),
 			(
