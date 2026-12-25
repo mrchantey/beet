@@ -6,11 +6,12 @@ use crate::prelude::*;
 use crate::testing::ServedPds;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_scene::prelude::*;
 use bevy::tasks::futures_lite;
 
 /// The document of the package the suite runs: notes and drafts kept with its
 /// runtime, each account's finished by an action.
-fn document(name: &str) -> String {
+pub(super) fn document(name: &str) -> String {
 	format!(
 		r#"<Router>
 	<Package name="{name}" version="0.1.0"/>
@@ -65,16 +66,16 @@ pub(super) struct ServedRuntime {
 }
 
 impl ServedRuntime {
-	/// One of the package `name`, from the sources in `store`, keeping its
+	/// One of the package `document` declares, its source in `store`, keeping its
 	/// tables in `dir`, its callers' dids resolved by `resolver`.
 	pub async fn spawn(
-		name: &str,
+		document: String,
 		store: &BlobStore,
 		dir: &TempDir,
 		resolver: DidResolver,
 	) -> Self {
 		store
-			.insert(&fwd_path!("main.bsx"), document(name))
+			.insert(&fwd_path!("main.bsx"), document)
 			.await
 			.unwrap();
 		let (send, recv) = std::sync::mpsc::channel();
@@ -259,7 +260,7 @@ pub(super) async fn suite(url: &str, service: &str, ada: &Pds, ben: &Pds) {
 }
 
 /// Two people signed in to a PDS of beet's.
-async fn people(served: &ServedPds) -> [Pds; 2] {
+pub(super) async fn people(served: &ServedPds) -> [Pds; 2] {
 	let mut people = Vec::new();
 	for name in ["ada", "ben"] {
 		let did = Did::parse(
@@ -286,7 +287,7 @@ async fn a_native_runtime_keeps_them() {
 	let [ada, ben] = people(&served).await;
 	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
 	let runtime =
-		ServedRuntime::spawn("notes", &store, &dir, served.plc.resolver())
+		ServedRuntime::spawn(document("notes"), &store, &dir, served.plc.resolver())
 			.await;
 	suite(&runtime.url, &runtime.service, &ada, &ben).await;
 }
@@ -301,7 +302,7 @@ async fn a_restart_loses_nothing_and_another_package_reads_nothing() {
 	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
 	let resolver = served.plc.resolver();
 	let first =
-		ServedRuntime::spawn("notes", &store, &dir, resolver.clone()).await;
+		ServedRuntime::spawn(document("notes"), &store, &dir, resolver.clone()).await;
 	let laptop = Device::new(&ada, &first.service);
 	let note = |title: &str| value!({ "title": title, "done": false });
 	laptop.put(NOTE, note("plant")).await;
@@ -309,7 +310,7 @@ async fn a_restart_loses_nothing_and_another_package_reads_nothing() {
 	first.stop().await;
 
 	let again =
-		ServedRuntime::spawn("notes", &store, &dir, resolver.clone()).await;
+		ServedRuntime::spawn(document("notes"), &store, &dir, resolver.clone()).await;
 	let laptop = Device {
 		records: laptop.records.with_runtime(RecordsClient::through(
 			ada.clone(),
@@ -324,11 +325,134 @@ async fn a_restart_loses_nothing_and_another_package_reads_nothing() {
 	phone.held(NOTE).await.xpect_eq(Some(note("water")));
 
 	let other =
-		ServedRuntime::spawn("journal", &BlobStore::temp(), &dir, resolver)
+		ServedRuntime::spawn(document("journal"), &BlobStore::temp(), &dir, resolver)
 			.await;
 	let other = Device::new(&ada, &other.service);
 	other.sync().await.is_quiet().xpect_true();
 	other.put(NOTE, note("write")).await;
 	other.sync().await.pushed.len().xpect_eq(1);
 	phone.sync().await.is_quiet().xpect_true();
+}
+
+/// The titles of the notes a page shows, sorted.
+fn titles(world: &mut World) -> Vec<String> {
+	let mut titles = world
+		.query_once::<(&RecordRow, &Record)>()
+		.into_iter()
+		.map(|(_, record)| record.value["title"].as_str().unwrap().to_string())
+		.collect::<Vec<_>>();
+	titles.sort();
+	titles
+}
+
+async fn settle(world: &mut World) {
+	for _ in 0..4 {
+		AsyncRunner::settle_async_tasks(world).await;
+		world.update_local();
+	}
+}
+
+/// The page at `runtime` opened by a browser `account` is signed in to on a
+/// device holding nothing, its document `document`.
+async fn open_page(
+	document: &str,
+	runtime: &ServedRuntime,
+	account: &Pds,
+) -> World {
+	let mut world = (AsyncPlugin, RouterPlugin).into_world();
+	let user = UserAccount {
+		did: Some(account.did().clone()),
+		..default()
+	};
+	world.global_mut().insert((user, account.clone()));
+	world.insert_resource(
+		OriginRecords::new(
+			RecordsClient::http(format!("{}/xrpc", runtime.url)).unwrap(),
+		)
+		.with_service(runtime.service.clone()),
+	);
+	let page =
+		test_package::load_own_files(&mut world, &[("main.bsx", document)])
+			.await;
+	// a browser holds no key of the package's
+	let key = world.spawn((ChildOf(page), RuntimeKey::default())).id();
+	world
+		.entity_mut(key)
+		.insert(RuntimeKeyring::refusing(RuntimeKey::LABEL, "a browser"));
+	world.trigger(UserAccountChanged);
+	settle(&mut world).await;
+	world
+}
+
+/// The list of notes a page shows.
+fn list(world: &mut World) -> Entity {
+	world.query_once::<(Entity, &RecordRows)>()[0].0
+}
+
+async fn create(world: &mut World, title: &str) {
+	let (entity, title) = (list(world), title.to_string());
+	world.entity_mut(entity).trigger(|entity| CreateRecord {
+		entity,
+		collection: NOTE,
+		value: value!({ "title": title, "done": false }),
+		key: None,
+	});
+	settle(world).await;
+}
+
+async fn sync(world: &mut World) {
+	let entity = list(world);
+	let (event, outcome) = SyncSpace::new(entity);
+	world.entity_mut(entity).trigger(|_| event);
+	settle(world).await;
+	outcome.wait().await.unwrap();
+}
+
+/// One page keeps its user's notes in their space or with its runtime by the
+/// collection's declaration alone: what one device writes another shows,
+/// whichever it is. Where the runtime keeps them a write reaches it with no
+/// one asking, and a page opens with what the others wrote.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn one_page_keeps_them_either_way() {
+	let served = ServedPds::spawn().await;
+	let [ada, ben] = people(&served).await;
+	for (kept, account) in [("space", &ada), ("runtime", &ben)] {
+		let page = format!(
+			r#"<Router>
+	<Package name="notes" version="0.1.0"/>
+	<Collection name="org.beet.beetmania.note" kept="{kept}" key="tid">
+		<StringField name="title"/>
+		<BoolField name="done"/>
+	</Collection>
+	<ul bx:for="$collection:org.beet.beetmania.note"><li>{{$record:title}}</li></ul>
+	<InMemoryTableStore {{UserTableStore}}/>
+	<PackageSpaceStore {{SyncTableStore}}/>
+	<DurableObjectStore binding="TABLES" {{(PackageTableStore, RuntimeTableStore)}}/>
+	<ServeRecords/>
+</Router>"#
+		);
+		let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
+		let runtime = ServedRuntime::spawn(
+			page.clone(),
+			&store,
+			&dir,
+			served.plc.resolver(),
+		)
+		.await;
+		let mut phone = open_page(&page, &runtime, account).await;
+		create(&mut phone, "plant").await;
+		let mut laptop = open_page(&page, &runtime, account).await;
+		titles(&mut laptop).xpect_eq(match kept {
+			"runtime" => vec!["plant".to_string()],
+			_ => Vec::new(),
+		});
+		sync(&mut phone).await;
+		sync(&mut laptop).await;
+		create(&mut laptop, "water").await;
+		sync(&mut laptop).await;
+		sync(&mut phone).await;
+		for device in [&mut phone, &mut laptop] {
+			titles(device).xpect_eq(vec!["plant", "water"]);
+		}
+	}
 }

@@ -149,9 +149,17 @@ mod runtime_records_test;
 	feature = "testing",
 	feature = "pds_host",
 	feature = "sqlite",
+	feature = "compile",
 	not(target_arch = "wasm32")
 ))]
 mod pds_peers;
 // and served from a Worker
-#[cfg(all(test, feature = "pds_host", not(target_arch = "wasm32")))]
+#[cfg(all(
+	test,
+	feature = "testing",
+	feature = "pds_host",
+	feature = "sqlite",
+	feature = "compile",
+	not(target_arch = "wasm32")
+))]
 mod pds_worker;

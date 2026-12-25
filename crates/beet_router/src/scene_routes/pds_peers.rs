@@ -2,6 +2,7 @@
 //! relay and the reference directory of dids, each on its fixed local port.
 //! `just test-pds-peers` builds and starts them (`tests/fixtures/pds_peers`)
 //! and runs these.
+use super::runtime_records_test;
 use crate::testing::ServedPds;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -81,7 +82,7 @@ async fn sign_in(served: &ServedPds, did: &Did) -> XrpcPds {
 }
 
 /// An account begun at Bluesky's PDS.
-async fn peer_account(name: &str) -> XrpcPds {
+pub(super) async fn peer_account(name: &str) -> XrpcPds {
 	Request::post(format!("{PEER}/xrpc/com.atproto.server.createAccount"))
 		.with_json_body(&value!({
 			"handle": (format!("{name}.peer.test")),
@@ -328,4 +329,26 @@ async fn moves_to_blueskys_and_back() {
 		.put_record(&notes(), note("home", value!({ "n": 2 })))
 		.await
 		.unwrap();
+}
+
+/// A runtime keeps the records of accounts whose PDS is Bluesky's as it does
+/// those of beet's, each reaching it through their own.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the servers `just test-pds-peers` starts"]
+async fn their_accounts_keep_records_with_a_runtime() {
+	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
+	let runtime = runtime_records_test::ServedRuntime::spawn(
+		runtime_records_test::document("notes"),
+		&store,
+		&dir,
+		resolver(),
+	)
+	.await;
+	runtime_records_test::suite(
+		&runtime.url,
+		&runtime.service,
+		&Pds::new(peer_account("keeper").await),
+		&Pds::new(peer_account("other-keeper").await),
+	)
+	.await;
 }

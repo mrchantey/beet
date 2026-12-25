@@ -202,9 +202,9 @@ mod test {
 			"did:web:127.0.0.1%3A8337",
 		] {
 			store()
-				.partition(AccountTables::partition_id(
-					&Did::parse(did).unwrap(),
-				))
+				.partition(
+					PartitionId::of_account(&Did::parse(did).unwrap()).unwrap(),
+				)
 				.unwrap();
 		}
 	}

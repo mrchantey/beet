@@ -167,6 +167,26 @@ pub async fn PartitionTestInterleave(
 		.xok()
 }
 
+/// Names the directory of dids a Worker's document resolves its callers by,
+/// one on this machine.
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+#[component(on_add = PartitionTestDirectory::on_add)]
+pub struct PartitionTestDirectory {
+	/// Where it answers.
+	pub url: SmolStr,
+}
+
+impl PartitionTestDirectory {
+	fn on_add(mut world: DeferredWorld, cx: HookContext) {
+		let plc_directory =
+			world.get::<Self>(cx.entity).unwrap().url.clone();
+		world
+			.commands()
+			.insert_resource(DidResolver { plc_directory });
+	}
+}
+
 /// Marks every note its caller keeps with the runtime as done, answering how
 /// many were not: an action run as an account, over its records alone.
 #[action]
@@ -215,6 +235,7 @@ pub(crate) fn install(app: &mut App) {
 		.register_type::<PartitionTestOther>()
 		.register_type::<PartitionTestWrites>()
 		.register_type::<PartitionTestFinish>()
+		.register_type::<PartitionTestDirectory>()
 		.register_type::<PartitionTestInterleave>();
 }
 
