@@ -237,15 +237,19 @@ impl PostPartialMap {
 					author, thread, call, call_id, output, status,
 				)
 			}
-			PartialContent::ReasoningContent(text) => {
-				AgentPost::new_reasoning(author, thread, text, status)
+			PartialContent::ReasoningContent { text, replay } => {
+				let post =
+					AgentPost::new_reasoning(author, thread, text, status);
+				match replay {
+					Some(replay) => post.with_replay(&replay)?,
+					None => post,
+				}
+			}
+			PartialContent::ModelChanged(change) => {
+				Post::new_log(author, thread, &change)?
 			}
 			PartialContent::ReasoningSummary(text) => {
 				AgentPost::new_reasoning_summary(author, thread, text, status)
-			}
-			PartialContent::Reasoning { text, replay } => {
-				AgentPost::new_reasoning(author, thread, text, status)
-					.with_replay(&replay)?
 			}
 			PartialContent::Delta(delta) => {
 				// During streaming, a delta may arrive before the post
@@ -370,15 +374,17 @@ impl PostPartialMap {
 			}
 
 			// ── ReasoningContent/Summary replace in place ───────────
-			PartialContent::ReasoningContent(text) => {
+			PartialContent::ReasoningContent { text, replay } => {
 				post.set_text(text);
+				if let Some(replay) = replay {
+					post.set_replay(&replay)?;
+				}
 			}
 			PartialContent::ReasoningSummary(text) => {
 				post.set_text(text);
 			}
-			PartialContent::Reasoning { text, replay } => {
-				post.set_text(text);
-				post.set_replay(&replay)?;
+			PartialContent::ModelChanged(_) => {
+				bevybail!("a change of model is posted once, whole")
 			}
 
 			// ── Deltas append to the appropriate post type ──────────

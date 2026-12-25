@@ -117,14 +117,14 @@ pub enum PostKind {
 	Refusal,
 	/// `{text}`: a response failed.
 	Error,
-	/// `{text}`: a model's reasoning.
+	/// `{text, replay?}`: a model's reasoning ([`PostReplay`]).
 	Reasoning,
 	/// `{text}`: a summary of a model's reasoning.
 	ReasoningSummary,
 	/// `{name, call_id, arguments}`: a tool called.
 	ToolCall,
-	/// `{call_id, text, files?}`, its subject the call: what a tool
-	/// answered, each file of `files` `{blob, file_stem?}`, its bytes by
+	/// `{call_id, text, failed?, files?}`, its subject the call: what a tool
+	/// answered, `failed` where it is why it could not, each file of `files` `{blob, file_stem?}`, its bytes by
 	/// reference.
 	ToolOutput,
 	/// A log: an actor joined ([`SessionOpened`]).
@@ -142,6 +142,9 @@ pub enum PostKind {
 	/// A log: an agent's voice connection reopening on a compacted context
 	/// ([`VoiceReconnecting`]).
 	VoiceReconnecting,
+	/// A log: a model refused and another answers in its place
+	/// ([`ModelChanged`]).
+	ModelChanged,
 	/// A log: a choice put to the people of the thread, its subject what it
 	/// is about ([`Choice`]).
 	Choice,
@@ -171,6 +174,7 @@ impl PostKind {
 			Self::VoiceOpened => "voice_opened",
 			Self::VoiceClosed => "voice_closed",
 			Self::VoiceReconnecting => "voice_reconnecting",
+			Self::ModelChanged => "model_changed",
 			Self::Choice => "choice",
 			Self::Chosen => "chosen",
 			Self::Other(name) => name,
@@ -197,6 +201,7 @@ impl PostKind {
 			"voice_opened" => Self::VoiceOpened,
 			"voice_closed" => Self::VoiceClosed,
 			"voice_reconnecting" => Self::VoiceReconnecting,
+			"model_changed" => Self::ModelChanged,
 			"choice" => Self::Choice,
 			"chosen" => Self::Chosen,
 			other => Self::Other(other.into()),
@@ -215,6 +220,7 @@ impl PostKind {
 				| Self::VoiceOpened
 				| Self::VoiceClosed
 				| Self::VoiceReconnecting
+				| Self::ModelChanged
 				| Self::Choice
 				| Self::Chosen
 				| Self::Other(_)
@@ -401,7 +407,7 @@ impl Post {
 	}
 
 	/// Whether the post is reasoning with no words of it told, ie kept for its
-	/// provider alone ([`ReasoningReplay`]), so a view has nothing to show.
+	/// provider alone ([`PostReplay`]), so a view has nothing to show.
 	pub fn is_untold(&self) -> bool {
 		matches!(self.kind, PostKind::Reasoning | PostKind::ReasoningSummary)
 			&& self.text().is_none_or(str::is_empty)

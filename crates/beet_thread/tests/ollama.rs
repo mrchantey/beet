@@ -44,6 +44,12 @@ async fn tool_calling() {
 
 #[ignore = "requires Ollama running locally"]
 #[beet_core::test(timeout_ms = 60_000)]
+async fn reads_a_tools_answer() {
+	post_streamer::reads_a_tools_answer(streamer_non_streaming()).await;
+}
+
+#[ignore = "requires Ollama running locally"]
+#[beet_core::test(timeout_ms = 60_000)]
 async fn image_input() {
 	post_streamer::image_input(streamer_non_streaming()).await;
 }
@@ -91,6 +97,13 @@ async fn cs_system_prompt() {
 #[beet_core::test(timeout_ms = 60_000)]
 async fn cs_tool_calling() {
 	post_streamer::tool_calling(completions_streamer_non_streaming()).await;
+}
+
+#[ignore = "requires Ollama running locally"]
+#[beet_core::test(timeout_ms = 60_000)]
+async fn cs_reads_a_tools_answer() {
+	post_streamer::reads_a_tools_answer(completions_streamer_non_streaming())
+		.await;
 }
 
 #[ignore = "requires Ollama running locally"]

@@ -87,8 +87,9 @@ impl ToolAnswer {
 		// tool of optional fields would read what is left as a whole call
 		if let Err(err) = call.check_arguments() {
 			return Self::Failed(format!(
-				"Function call failed '{}', its arguments are not JSON: {err}",
-				call.name()
+				"Function call failed '{}', its arguments are not JSON: {err}\nThey were: {}",
+				call.name(),
+				call.arguments()
 			));
 		}
 		match router {
@@ -232,11 +233,10 @@ impl ToolAnswer {
 			.and_then(|media_type| media_type.ok());
 		match media_type {
 			Some(media_type) if media_type == MediaType::Json => {
-				ToolAnswer::Text(res.body.into_string().await.unwrap_or_else(
-					|err| {
-						format!("Failed to read response body as string: {err}")
-					},
-				))
+				match res.body.into_string().await {
+					Ok(body) => ToolAnswer::Text(body),
+					Err(err) => ToolAnswer::unread(call, err),
+				}
 			}
 			// bytes, ie an image or a pdf
 			Some(media_type) if !media_type.is_text() => {
@@ -248,23 +248,27 @@ impl ToolAnswer {
 							call.file_stem(),
 						)],
 					},
-					Err(err) => ToolAnswer::Failed(format!(
-						"Failed to read response body: {err}"
-					)),
+					Err(err) => ToolAnswer::unread(call, err),
 				}
 			}
-			_ => {
-				let body = res.body.into_string().await.unwrap_or_else(|err| {
-					format!("Failed to read response body as string: {err}")
-				});
+			_ => match res.body.into_string().await {
 				// wrap a text body as a JSON string value
-				ToolAnswer::Text(
+				Ok(body) => ToolAnswer::Text(
 					MediaBytes::serialize(MediaType::Json, &body)
 						.and_then(|bytes| bytes.as_utf8().map(str::to_string))
 						.unwrap_or(body),
-				)
-			}
+				),
+				Err(err) => ToolAnswer::unread(call, err),
+			},
 		}
+	}
+
+	/// The answer of `call` broke off with `err` as it was read.
+	fn unread(call: &OwnedFunctionCall, err: BevyError) -> Self {
+		Self::Failed(format!(
+			"Failed to read the answer of '{}': {err}",
+			call.name()
+		))
 	}
 }
 

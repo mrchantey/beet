@@ -1,5 +1,8 @@
 //! Anthropic's provider, Claude over the Messages API.
+use crate::o11s::ReasoningEffort;
 use crate::prelude::*;
+use anthropic::types::beta::messages::BetaEffortLevel;
+use anthropic::types::messages::Model;
 use beet_core::prelude::*;
 
 /// Claude, over Anthropic's own [Messages API][docs] ([`MessagesStreamer`]).
@@ -57,63 +60,136 @@ impl AnthropicProvider {
 	}
 }
 
-/// What the Messages API takes for one model, each list as its docs give it.
-/// A model in none is sent only what every model takes.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ClaudeModel<'a>(pub &'a str);
+/// What the Messages API takes for one model, each list as its own page gives
+/// it. A model the `anthropic` crate does not know is in none, so it is sent
+/// only what every model takes, and an effort as it was pinned.
+#[derive(Debug, Clone)]
+pub(crate) struct ClaudeModel(Model);
 
-impl ClaudeModel<'_> {
+impl ClaudeModel {
+	pub fn new(slug: &str) -> Self { Self(slug.into()) }
+
 	/// Whether a refused request may be retried on another model
 	/// ([docs](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/server-side-fallback)).
 	pub fn falls_back(&self) -> bool {
 		matches!(
 			self.0,
-			"claude-fable-5-2"
-				| "claude-mythos-5-2"
-				| "claude-fable-5-1"
-				| "claude-mythos-5-1"
-				| "claude-fable-5"
-				| "claude-opus-5-6"
-				| "claude-opus-5-5"
-				| "claude-opus-5"
-				| "claude-sonnet-5-6"
-				| "claude-sonnet-5-5"
+			Model::ClaudeFable5_2
+				| Model::ClaudeMythos5_2
+				| Model::ClaudeFable5_1
+				| Model::ClaudeMythos5_1
+				| Model::ClaudeFable5
+				| Model::ClaudeOpus5_6
+				| Model::ClaudeOpus5_5
+				| Model::ClaudeOpus5
+				| Model::ClaudeSonnet5_6
+				| Model::ClaudeSonnet5_5
 		)
 	}
 
-	/// Whether a system message may stand between turns
+	/// Whether a system message may stand between two others
 	/// ([docs](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)).
 	pub fn reads_system_messages(&self) -> bool {
-		self.falls_back()
-			|| matches!(
-				self.0,
-				"claude-mythos-5" | "claude-haiku-5-5" | "claude-opus-4-8"
-			)
+		matches!(
+			self.0,
+			Model::ClaudeFable5_2
+				| Model::ClaudeMythos5_2
+				| Model::ClaudeFable5_1
+				| Model::ClaudeMythos5_1
+				| Model::ClaudeFable5
+				| Model::ClaudeMythos5
+				| Model::ClaudeOpus5_6
+				| Model::ClaudeOpus5_5
+				| Model::ClaudeOpus5
+				| Model::ClaudeOpus4_8
+				| Model::ClaudeSonnet5_6
+				| Model::ClaudeSonnet5_5
+				| Model::ClaudeHaiku5_5
+		)
 	}
 
 	/// Whether it takes adaptive thinking
-	/// ([docs](https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking)).
-	pub fn thinks_adaptively(&self) -> bool { self.reads_system_messages() }
+	/// ([docs](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration)).
+	pub fn thinks_adaptively(&self) -> bool {
+		matches!(
+			self.0,
+			Model::ClaudeFable5_2
+				| Model::ClaudeMythos5_2
+				| Model::ClaudeFable5_1
+				| Model::ClaudeMythos5_1
+				| Model::ClaudeFable5
+				| Model::ClaudeMythos5
+				| Model::ClaudeOpus5_6
+				| Model::ClaudeOpus5_5
+				| Model::ClaudeOpus5
+				| Model::ClaudeOpus4_8
+				| Model::ClaudeOpus4_7
+				| Model::ClaudeOpus4_6
+				| Model::ClaudeSonnet5_6
+				| Model::ClaudeSonnet5_5
+				| Model::ClaudeSonnet5
+				| Model::ClaudeSonnet4_6
+				| Model::ClaudeHaiku5_5
+		)
+	}
 
 	/// Whether its thinking is bound to the conversation it was written in
 	/// ([docs](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking)).
 	pub fn binds_thinking(&self) -> bool {
-		self.0 == "claude-haiku-5-5" || !self.takes_forced_tools()
+		matches!(
+			self.0,
+			Model::ClaudeFable5_2
+				| Model::ClaudeMythos5_2
+				| Model::ClaudeFable5_1
+				| Model::ClaudeMythos5_1
+				| Model::ClaudeOpus5_6
+				| Model::ClaudeOpus5_5
+				| Model::ClaudeSonnet5_6
+				| Model::ClaudeSonnet5_5
+				| Model::ClaudeHaiku5_5
+		)
 	}
 
-	/// Whether it can be made to call a tool
+	/// Whether it refuses to be made to call a tool
 	/// ([docs](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools#forcing-tool-use)).
-	pub fn takes_forced_tools(&self) -> bool {
-		!matches!(
+	pub fn refuses_forced_tools(&self) -> bool {
+		matches!(
 			self.0,
-			"claude-fable-5-2"
-				| "claude-mythos-5-2"
-				| "claude-fable-5-1"
-				| "claude-mythos-5-1"
-				| "claude-opus-5-6"
-				| "claude-opus-5-5"
-				| "claude-sonnet-5-6"
-				| "claude-sonnet-5-5"
+			Model::ClaudeFable5_2
+				| Model::ClaudeMythos5_2
+				| Model::ClaudeFable5_1
+				| Model::ClaudeMythos5_1
+				| Model::ClaudeOpus5_6
+				| Model::ClaudeOpus5_5
+				| Model::ClaudeSonnet5_6
+				| Model::ClaudeSonnet5_5
 		)
+	}
+
+	/// The api's level for `effort`, `None` where the model takes none
+	/// ([docs](https://platform.claude.com/docs/en/build-with-claude/effort)).
+	/// Its models cannot all stop thinking, so [`ReasoningEffort::None`] is
+	/// the lowest they take, and one without the highest is sent the next.
+	#[expect(deprecated, reason = "still served, and takes no xhigh")]
+	pub fn effort(&self, effort: ReasoningEffort) -> Option<BetaEffortLevel> {
+		match (&self.0, effort) {
+			(Model::ClaudeHaiku4_5 | Model::ClaudeHaiku4_5_20251001, _) => {
+				return None;
+			}
+			(
+				Model::ClaudeOpus4_6
+				| Model::ClaudeSonnet4_6
+				| Model::ClaudeOpus4_5
+				| Model::ClaudeOpus4_5_20251101,
+				ReasoningEffort::Xhigh,
+			) => BetaEffortLevel::High,
+			(_, ReasoningEffort::None | ReasoningEffort::Low) => {
+				BetaEffortLevel::Low
+			}
+			(_, ReasoningEffort::Medium) => BetaEffortLevel::Medium,
+			(_, ReasoningEffort::High) => BetaEffortLevel::High,
+			(_, ReasoningEffort::Xhigh) => BetaEffortLevel::XHigh,
+		}
+		.xsome()
 	}
 }

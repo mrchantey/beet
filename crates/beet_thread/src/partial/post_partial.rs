@@ -128,7 +128,10 @@ impl PostPartial {
 							content_index: index as u32,
 						},
 						status,
-						content: PartialContent::ReasoningContent(content.text),
+						content: PartialContent::ReasoningContent {
+							text: content.text,
+							replay: None,
+						},
 					});
 				}
 				for (index, summary) in
@@ -200,12 +203,13 @@ pub enum PartialContent {
 		output: String,
 	},
 	/// - [`OutputItem::Reasoning`] - content
-	ReasoningContent(String),
-	/// Reasoning its provider reads again, with what it needs to.
-	Reasoning {
+	ReasoningContent {
 		text: String,
-		replay: ReasoningReplay,
+		/// What its provider needs to read it again, once it is whole.
+		replay: Option<PostReplay>,
 	},
+	/// Another model takes the response over.
+	ModelChanged(ModelChanged),
 	/// - [`OutputItem::Reasoning`] - summary
 	/// - [`StreamingEvent::ReasoningSummaryTextDone`](crate::o11s::StreamingEvent::ReasoningSummaryTextDone)
 	ReasoningSummary(String),

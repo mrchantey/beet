@@ -43,9 +43,28 @@ pub enum AuthScheme {
 }
 
 impl ModelDef {
+	/// The answer to `request`, sent with the key of the agent at `caller`.
+	///
+	/// ## Errors
+	///
+	/// Errors where the provider answers with one, naming what it said.
+	pub async fn send(
+		&self,
+		caller: &AsyncEntity,
+		request: Request,
+	) -> Result<Response> {
+		self.authorize(caller, request)
+			.await?
+			.send()
+			.await?
+			.into_result()
+			.await?
+			.xok()
+	}
+
 	/// `request` carrying the key of the agent at `caller`, by the model's
 	/// [`AuthScheme`].
-	pub async fn authorize(
+	async fn authorize(
 		&self,
 		caller: &AsyncEntity,
 		request: Request,

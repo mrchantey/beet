@@ -394,7 +394,8 @@ pub fn response_to_partial(
 // ═══════════════════════════════════════════════════════════════════════
 
 /// Maps a single streaming chunk into a [`ResponsePartial`].
-/// The `accumulated` state tracks tool calls that span multiple chunks.
+/// The `accumulated` state holds what the response has written so far, which
+/// the chunk finishing it settles.
 pub fn stream_chunk_to_partial(
 	chunk: CreateChatCompletionStreamResponse,
 	accumulated: &mut StreamAccumulator,
@@ -404,7 +405,7 @@ pub fn stream_chunk_to_partial(
 	let finish_reason = choice.as_ref().and_then(|choice| choice.finish_reason);
 
 	let status = finish_reason_to_response_status(finish_reason);
-	let is_done = finish_reason.is_some();
+	let post_status = finish_reason_to_post_status(finish_reason);
 
 	let token_usage = chunk.usage.map(|usage| TokenUsage {
 		input_tokens: usage.prompt_tokens,
@@ -426,6 +427,7 @@ pub fn stream_chunk_to_partial(
 		// Text content delta
 		if let Some(content) = delta.content {
 			if !content.is_empty() {
+				accumulated.text.push_str(&content);
 				posts.push(PostPartial {
 					key: PostPartialKey::Content {
 						responses_id: chunk.id.clone(),
@@ -437,16 +439,19 @@ pub fn stream_chunk_to_partial(
 			}
 		}
 
-		// Refusal delta
+		// Refusal so far, whole since a bare delta reads as text
 		if let Some(refusal) = delta.refusal {
 			if !refusal.is_empty() {
+				accumulated.refusal.push_str(&refusal);
 				posts.push(PostPartial {
 					key: PostPartialKey::Content {
 						responses_id: chunk.id.clone(),
 						content_index: 1,
 					},
 					status: PostStatus::InProgress,
-					content: PartialContent::Delta(refusal),
+					content: PartialContent::RefusalDone {
+						refusal: accumulated.refusal.clone(),
+					},
 				});
 			}
 		}
@@ -468,37 +473,74 @@ pub fn stream_chunk_to_partial(
 					}
 				}
 
-				// Emit a delta for the arguments fragment
+				// a call opens its post as it is first named, and later
+				// fragments of its arguments append to it
 				let args_delta = tc_chunk
 					.function
 					.and_then(|func| func.arguments)
 					.unwrap_or_default();
-				if !args_delta.is_empty() {
-					posts.push(PostPartial {
-						key: PostPartialKey::Single {
-							responses_id: acc.id.clone(),
-						},
-						status: PostStatus::InProgress,
-						content: PartialContent::Delta(args_delta),
-					});
-				}
+				let content = match acc.is_open {
+					true if args_delta.is_empty() => continue,
+					true => PartialContent::Delta(args_delta),
+					false if acc.id.is_empty() => continue,
+					false => PartialContent::FunctionCall {
+						name: acc.name.clone(),
+						call_id: acc.id.clone(),
+						arguments: acc.arguments.clone(),
+					},
+				};
+				acc.is_open = true;
+				posts.push(PostPartial {
+					key: PostPartialKey::Single {
+						responses_id: acc.id.clone(),
+					},
+					status: PostStatus::InProgress,
+					content,
+				});
 			}
 		}
 	}
 
-	// On finish, emit completed tool call partials from accumulator
-	if is_done {
-		for acc_tc in accumulated.tool_calls.drain(..) {
-			if !acc_tc.id.is_empty() {
+	// the finish settles every post the response made, and a call is only
+	// whole where the response was
+	if finish_reason.is_some() {
+		let accumulated = std::mem::take(accumulated);
+		if !accumulated.text.is_empty() {
+			posts.push(PostPartial {
+				key: PostPartialKey::Content {
+					responses_id: chunk.id.clone(),
+					content_index: 0,
+				},
+				status: post_status,
+				content: PartialContent::TextDone {
+					text: accumulated.text,
+					logprobs: Vec::new(),
+				},
+			});
+		}
+		if !accumulated.refusal.is_empty() {
+			posts.push(PostPartial {
+				key: PostPartialKey::Content {
+					responses_id: chunk.id.clone(),
+					content_index: 1,
+				},
+				status: post_status,
+				content: PartialContent::RefusalDone {
+					refusal: accumulated.refusal,
+				},
+			});
+		}
+		for call in accumulated.tool_calls {
+			if !call.id.is_empty() {
 				posts.push(PostPartial {
 					key: PostPartialKey::Single {
-						responses_id: acc_tc.id.clone(),
+						responses_id: call.id.clone(),
 					},
-					status: PostStatus::Completed,
+					status: post_status,
 					content: PartialContent::FunctionCall {
-						name: acc_tc.name,
-						call_id: acc_tc.id,
-						arguments: acc_tc.arguments,
+						name: call.name,
+						call_id: call.id,
+						arguments: call.arguments,
 					},
 				});
 			}
