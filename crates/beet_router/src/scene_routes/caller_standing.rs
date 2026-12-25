@@ -14,19 +14,27 @@ use beet_scene::prelude::*;
 pub(crate) struct CallerStanding;
 
 impl CallerStanding {
-	/// What `caller` is in the space of the package `route` serves, an
-	/// anonymous one and the package's own process nothing.
+	/// What `caller` is in `space`, an anonymous one and the package's own
+	/// process nothing.
 	///
 	/// ## Errors
 	/// Errors where the package's tables fail; its space's host failing is
 	/// [`MemberStanding::Unread`].
 	pub async fn resolve(
-		route: &AsyncEntity,
+		space: &SpaceMembers,
 		caller: &Caller,
 	) -> Result<MemberStanding> {
-		let Some(did) = caller.did() else {
-			return MemberStanding::None.xok();
-		};
+		match caller.did() {
+			Some(did) => space.standing(did).await,
+			None => MemberStanding::None.xok(),
+		}
+	}
+
+	/// The space of the package `route` serves, watched from here on.
+	///
+	/// ## Errors
+	/// Errors where no package is linked above the route.
+	pub async fn space(route: &AsyncEntity) -> Result<SpaceMembers> {
 		let (space, tables) = route
 			.with_state::<(PackageSpaceQuery, PackageTableStoreQuery), _>(
 				|entity,
@@ -47,10 +55,7 @@ impl CallerStanding {
 				let changed = None;
 			}
 		}
-		SpaceMembers::new(space, tables)
-			.with_changed(changed)
-			.standing(did)
-			.await
+		SpaceMembers::new(space, tables).with_changed(changed).xok()
 	}
 }
 

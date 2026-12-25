@@ -1,7 +1,6 @@
 //! [`RowLabel`]: a label on a row a package keeps itself, which is no record
 //! of a space for a [`LabelRecord`] to name.
 use crate::prelude::*;
-use alloc::collections::BTreeMap;
 
 /// One label a package's moderators put on a row of its own, a record of the
 /// collection declared to label that row's, in the same words a
@@ -122,19 +121,6 @@ impl RowLabel {
 			],
 			..default()
 		})
-	}
-
-	/// What each of its fields grants: none is changed once it is made.
-	pub(super) fn field_grants() -> BTreeMap<SmolStr, FieldGrants> {
-		["subject", "val", "cts", "exp"]
-			.into_iter()
-			.map(|field| {
-				(field.into(), FieldGrants {
-					set: Some(vec![Grantee::Nobody]),
-					..default()
-				})
-			})
-			.collect()
 	}
 }
 

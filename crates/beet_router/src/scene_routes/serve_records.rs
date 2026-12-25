@@ -367,12 +367,22 @@ impl ServeRecords {
 					format!("the package serves no collection `{collection}`"),
 				)
 			})?;
-		let standing = match decl.grants.needs_standing() {
-			true => CallerStanding::resolve(route, &caller).await?,
+		let space = CallerStanding::space(route).await?;
+		// whoever labels what was taken down reads it, so their role counts
+		let needs_standing = decl.grants.needs_standing()
+			|| package
+				.collections
+				.labels_of(&collection)
+				.is_some_and(|labels| labels.grants.needs_standing());
+		let standing = match needs_standing {
+			true => CallerStanding::resolve(&space, &caller).await?,
 			false => MemberStanding::None,
 		};
 		let member = standing.access().cloned();
-		let records = package.records.with_caller(caller, standing);
+		let records = package
+			.records
+			.with_space(space)
+			.with_caller(caller, standing);
 		let answer = match (method, key) {
 			(method, Some(key)) if method == RecordsClient::GET_RECORD => {
 				records

@@ -253,22 +253,11 @@ impl Collection {
 				 labels, and holds what every label does"
 			)));
 		}
-		let mut grants = Grants::declared(cx, declared)?;
-		grants.fields = RowLabel::field_grants();
-		CollectionDecl {
-			name,
-			owner: Owner::Package,
-			from: None,
-			permissions: Vec::new(),
-			key: RecordKeyKind::Any,
-			grants: grants.closed(),
-			fields: Some(RowLabel::fields()),
-			fields_document: None,
-			seed: None,
-			typed: false,
-			labels: Some(subject),
-		}
-		.xok()
+		let grants = Grants::declared(cx, declared)?.closed();
+		CollectionDecl::labeling(name, subject)
+			.with_grant(RecordVerb::Create, grants.create)
+			.with_grant(RecordVerb::Delete, grants.delete)
+			.xok()
 	}
 
 	/// The fields of the registered component type whose collection is
@@ -611,6 +600,19 @@ impl CollectionDecl {
 			seed: None,
 			typed: true,
 			labels: None,
+		}
+	}
+
+	/// The collection `name` of the package's own whose records, each a
+	/// [`RowLabel`], label the rows of `subject`: every verb held by the
+	/// package's own process alone until [`with_grant`](Self::with_grant)
+	/// extends one, `read` as its subject's is read
+	/// ([`Collections::fill_labels`]).
+	pub fn labeling(name: Nsid, subject: Nsid) -> Self {
+		Self {
+			typed: false,
+			labels: Some(subject),
+			..Self::table(name, RecordKeyKind::Any, RowLabel::fields())
 		}
 	}
 
@@ -1051,6 +1053,53 @@ mod test {
 				.xpect_eq(text);
 		}
 		RecordKeyKind::parse("uuid").unwrap_err();
+	}
+
+	/// A label is read by exactly who reads what it is of, whatever the
+	/// order the two are declared in.
+	#[crate::test]
+	fn labels_are_read_as_their_subject_is() {
+		let message = CollectionDecl::table(
+			nsid!("com.example.message"),
+			RecordKeyKind::Tid,
+			ValueSchema::of::<String>(),
+		)
+		.with_grant(RecordVerb::Read, [Grantee::Members]);
+		let labels = CollectionDecl::labeling;
+		let label =
+			labels(nsid!("com.example.messageLabel"), message.name.clone());
+		let mut collections = Collections(vec![label.clone(), message.clone()]);
+		collections.fill_labels().unwrap();
+		collections
+			.labels_of(&message.name)
+			.unwrap()
+			.grants
+			.read
+			.clone()
+			.xpect_eq(vec![Grantee::Members]);
+
+		let refused = |collections: Vec<CollectionDecl>, why: &str| {
+			Collections(collections)
+				.fill_labels()
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(why);
+		};
+		refused(vec![label.clone()], "does not declare");
+		refused(
+			vec![label.clone(), CollectionDecl {
+				owner: Owner::User,
+				..message.clone()
+			}],
+			"its user's",
+		);
+		let of_label = labels(nsid!("com.example.other"), label.name.clone());
+		refused(
+			vec![message.clone(), label.clone(), of_label],
+			"holds labels itself",
+		);
+		let second = labels(nsid!("com.example.other"), message.name.clone());
+		refused(vec![message, label, second], "both label");
 	}
 
 	#[crate::test]

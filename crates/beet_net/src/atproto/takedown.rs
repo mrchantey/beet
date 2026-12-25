@@ -91,6 +91,15 @@ impl Pds {
 		Takedowns::new(labels).xok()
 	}
 
+	/// [`takedowns`](Self::takedowns), asked of the authority's host now.
+	///
+	/// ## Errors
+	/// Errors where it is out of reach.
+	pub async fn read_takedowns(&self) -> Result<Takedowns> {
+		self.space_labels.forget();
+		self.takedowns().await
+	}
+
 	async fn labels_kept(&self, space: &SpaceRef) -> Result<Vec<LabelRecord>> {
 		let held = self.space_labels.held(space);
 		if let Some(held) = &held
