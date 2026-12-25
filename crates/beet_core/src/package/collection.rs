@@ -321,12 +321,6 @@ impl Collection {
 				 written by the user alone and never requested"
 			));
 		}
-		if *name == ActiveRuntimeRecord::COLLECTION {
-			return Err(format!(
-				"the collection `{name}` says which runtime keeps the user's \
-				 records, changed by moving them and never requested"
-			));
-		}
 		for permission in &declared.permissions {
 			if permission.collection() != *name || permission.source() != from {
 				return Err(format!(

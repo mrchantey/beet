@@ -1225,6 +1225,12 @@ impl PdsProvider for XrpcPds {
 
 	fn did(&self) -> &Did { &self.did }
 
+	fn keeps_spaces(&self) -> bool {
+		self.granted.as_deref().is_none_or(|granted| {
+			granted.split(' ').any(|scope| scope.starts_with("space:"))
+		})
+	}
+
 	/// Only a signed-in account's own repo proxies, never a read-only one
 	/// or another member's.
 	fn proxies(&self, aud: &str) -> bool {

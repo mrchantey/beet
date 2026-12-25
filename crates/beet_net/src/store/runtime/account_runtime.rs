@@ -18,7 +18,7 @@ pub struct ActiveRuntime {
 
 /// The runtime keeping the records of one account's of a package, as the
 /// account's devices reach it: the package's own, or the one the account moved
-/// them to, which its home names ([`ActiveRuntimeRecord`]).
+/// them to, which its space for the package names ([`ActiveRuntimeRecord`]).
 ///
 /// A move is finished by whichever of the account's devices next asks
 /// ([`settle`](Self::settle)), one stopped at any step going on from there, as
@@ -29,9 +29,9 @@ pub struct AccountRuntime {
 	own: SmolStr,
 	/// The runtime at a service, as the account.
 	reach: Arc<dyn 'static + Send + Sync + Fn(&str) -> RecordsClient>,
-	/// Where the account says which, `None` for one that cannot move.
+	/// Where the account says which, or why they stay with that one.
 	#[cfg(feature = "atproto")]
-	home: Option<RuntimeHome>,
+	space: Result<RuntimeSpace, SmolStr>,
 }
 
 impl core::fmt::Debug for AccountRuntime {
@@ -42,16 +42,14 @@ impl core::fmt::Debug for AccountRuntime {
 	}
 }
 
-/// Where an account says which runtime keeps its records of a package, and
-/// where that one copies them.
+/// An account's space for a package, where it says which runtime keeps its
+/// records of it and where they are copied.
 #[cfg(feature = "atproto")]
 #[derive(Clone)]
-struct RuntimeHome {
-	/// The account's repo in its home.
-	home: Pds,
-	/// The package.
-	package: PackageAddress,
-	/// The copy its runtimes make.
+struct RuntimeSpace {
+	/// The account's repo there.
+	repo: Pds,
+	/// The copy.
 	copy: RuntimeCopy,
 }
 
@@ -62,12 +60,27 @@ impl From<RecordsClient> for AccountRuntime {
 			own: SmolStr::default(),
 			reach: Arc::new(move |_| client.clone()),
 			#[cfg(feature = "atproto")]
-			home: None,
+			space: Err(Self::STAY.into()),
 		}
 	}
 }
 
 impl AccountRuntime {
+	/// Why the records of a package no account published stay where they are.
+	#[cfg(feature = "atproto")]
+	const STAY: &'static str = "these records stay with the package's own \
+	                            runtime: only a package an account published \
+	                            can have another";
+
+	/// Why the records of an account whose host grants no private space stay
+	/// where they are.
+	#[cfg(feature = "atproto")]
+	const NO_SPACE: &'static str = "your account's host gives this package no \
+	                                private space, so these records are not \
+	                                copied there and cannot move to another \
+	                                runtime. The runtime and your devices keep \
+	                                them as before";
+
 	/// The package's own runtime, the first.
 	pub fn own(&self) -> ActiveRuntime {
 		ActiveRuntime {
@@ -85,14 +98,14 @@ impl AccountRuntime {
 	/// finished first.
 	///
 	/// ## Errors
-	/// Errors where the account's home or a runtime the move is between cannot
+	/// Errors where the account's PDS or a runtime the move is between cannot
 	/// be reached, for the next to go on with.
 	pub async fn settle(&self) -> Result<ActiveRuntime> {
 		cfg_if! {
 			if #[cfg(feature = "atproto")] {
-				match &self.home {
-					Some(home) => self.settle_at(home).await,
-					None => self.own().xok(),
+				match &self.space {
+					Ok(space) => self.settle_at(space).await,
+					Err(_) => self.own().xok(),
 				}
 			} else {
 				self.own().xok()
@@ -109,31 +122,31 @@ impl AccountRuntime {
 
 	/// The runtime of `package` the account `pds` reaches, the package's own
 	/// at the records service `own`. The records of a package no did names, ie
-	/// one never published, stay with that one.
+	/// one never published, stay with that one, and those of an account whose
+	/// PDS keeps no private spaces.
 	pub fn new(
 		pds: Pds,
 		package: &PackageAddress,
 		own: impl Into<SmolStr>,
-	) -> Result<Self> {
-		let package = package.unpinned();
-		let own = own.into();
-		let home = match ActiveRuntimeRecord::new(package.clone(), own.clone())
-		{
-			Ok(_) => Some(RuntimeHome {
-				home: pds.space(SpaceRef::home(pds.did().clone()))?,
-				copy: RuntimeCopy::of(&pds, &package)?,
-				package,
-			}),
-			Err(_) => None,
+	) -> Self {
+		let space = match pds.keeps_spaces() {
+			false => Err(Self::NO_SPACE.into()),
+			true => UpstreamRecord::new(package.unpinned())
+				.space_of(pds.did().clone())
+				.and_then(|space| pds.space(space))
+				.map(|repo| RuntimeSpace {
+					copy: RuntimeCopy::new(repo.clone()),
+					repo,
+				})
+				.map_err(|_| Self::STAY.into()),
 		};
 		Self {
-			own,
+			own: own.into(),
 			reach: Arc::new(move |service| {
 				RecordsClient::through(pds.clone(), service)
 			}),
-			home,
+			space,
 		}
-		.xok()
 	}
 
 	/// This, each runtime reached by `reach`.
@@ -145,18 +158,46 @@ impl AccountRuntime {
 		self
 	}
 
-	fn home(&self) -> Result<&RuntimeHome> {
-		self.home.as_ref().ok_or_else(|| {
-			bevyhow!(
-				"these records stay with the package's own runtime: only a \
-				 package published by an account can have another"
-			)
-		})
+	fn space(&self) -> Result<&RuntimeSpace> {
+		self.space.as_ref().map_err(|err| bevyhow!("{err}"))
 	}
 
-	/// Which runtime the account's home names, the package's own where none.
+	/// Why the records can neither move nor be copied, `None` where they can.
+	pub fn stays(&self) -> Option<&SmolStr> { self.space.as_ref().err() }
+
+	/// Which runtime the account says keeps them, the package's own where it
+	/// says nothing.
 	pub async fn active(&self) -> Result<ActiveRuntimeRecord> {
-		self.read(self.home()?).await.map(|(record, _)| record)
+		self.read(self.space()?).await.map(|(record, _)| record)
+	}
+
+	/// Copy what the runtime at `active` keeps and is not yet at the account's
+	/// PDS, so another may go on from there ([`RuntimeCopy`]), answering the
+	/// place the copy has come to.
+	///
+	/// ## Errors
+	/// Errors where either cannot be reached, what was copied kept.
+	pub async fn copy(&self, active: &ActiveRuntime) -> Result<u64> {
+		let space = self.space()?;
+		let place = space
+			.copy
+			.write(active.term, async |place| {
+				let reply = self
+					.manage(&active.service, RuntimeVerb::Read(place))
+					.await?;
+				match reply.part {
+					Some(part) => (part, reply.bytes).xok(),
+					None => bevybail!("`{}` answered no records", active.service),
+				}
+			})
+			.await?;
+		// an earlier runtime's, unless what it changed late is undecided
+		if active.term > ActiveRuntimeRecord::FIRST
+			&& self.read(space).await?.0.copied.is_none()
+		{
+			space.copy.remove(|part| part.term < active.term).await?;
+		}
+		place.xok()
 	}
 
 	/// Move the records to the runtime at `service`: the one keeping them takes
@@ -167,8 +208,8 @@ impl AccountRuntime {
 	/// [`settle`](Self::settle) to go on with once it can, and where the
 	/// records are already moving to another.
 	pub async fn move_to(&self, service: &str) -> Result<ActiveRuntime> {
-		let home = self.home()?;
-		let active = self.settle_at(home).await?;
+		let space = self.space()?;
+		let active = self.settle_at(space).await?;
 		if active.service == service {
 			return active.xok();
 		}
@@ -185,7 +226,7 @@ impl AccountRuntime {
 		{
 			bevybail!("these records are already moving to `{next}`");
 		}
-		self.settle_at(home).await
+		self.settle_at(space).await
 	}
 
 	/// Move the records to the runtime at `service` from the copy the one
@@ -195,11 +236,11 @@ impl AccountRuntime {
 	/// ([`late`](Self::late)).
 	///
 	/// ## Errors
-	/// Errors where the next or the account's home cannot be reached, and
+	/// Errors where the next or the account's space cannot be reached, and
 	/// where what an earlier such move kept apart is still to be decided.
 	pub async fn move_from_copy(&self, service: &str) -> Result<ActiveRuntime> {
-		let home = self.home()?;
-		let (record, precondition) = self.read(home).await?;
+		let space = self.space()?;
+		let (record, precondition) = self.read(space).await?;
 		if record.copied.is_some() && !self.late().await?.is_empty() {
 			bevybail!(
 				"an earlier move kept changes apart, to be taken or left first"
@@ -212,17 +253,17 @@ impl AccountRuntime {
 		let standing =
 			self.manage(service, RuntimeVerb::Standing).await?.standing;
 		if service == record.service && standing.state == RuntimeState::Open {
-			return self.settle_at(home).await;
+			return self.settle_at(space).await;
 		}
 		self.free(service, &active).await?;
-		let place = home
+		let place = space
 			.copy
 			.latest(record.term)
 			.await?
 			.map_or(0, |chain| chain.place());
-		self.write(home, record.next(service).copied(place), precondition)
+		self.write(space, record.next(service).copied(place), precondition)
 			.await?;
-		self.settle_at(home).await
+		self.settle_at(space).await
 	}
 
 	/// What the runtime before this one changed past the copy this one began
@@ -230,10 +271,10 @@ impl AccountRuntime {
 	/// where it can be reached, else as it last copied it.
 	///
 	/// ## Errors
-	/// Errors where the account's home cannot be reached.
+	/// Errors where the account's space cannot be reached.
 	pub async fn late(&self) -> Result<Vec<RuntimeRecord>> {
-		let home = self.home()?;
-		let (record, _) = self.read(home).await?;
+		let space = self.space()?;
+		let (record, _) = self.read(space).await?;
 		let (Some(copied), Some(former)) = (record.copied, &record.former)
 		else {
 			return Vec::new().xok();
@@ -246,10 +287,10 @@ impl AccountRuntime {
 			Some(late) => late,
 			None => {
 				let mut late = Vec::new();
-				let chain = home.copy.latest(record.term - 1).await?;
+				let chain = space.copy.latest(record.term - 1).await?;
 				for part in chain.iter().flat_map(CopyChain::parts) {
 					if part.place > copied {
-						let part = home.copy.read(part).await?;
+						let part = space.copy.read(part).await?;
 						late.extend(part.records().cloned());
 					}
 				}
@@ -303,7 +344,7 @@ impl AccountRuntime {
 	/// answering what became of each.
 	///
 	/// ## Errors
-	/// Errors where a runtime or the account's home cannot be reached, none of
+	/// Errors where a runtime or the account's space cannot be reached, none of
 	/// it forgotten.
 	pub async fn take_late(
 		&self,
@@ -329,35 +370,25 @@ impl AccountRuntime {
 
 	/// Forget what was kept apart ([`late`](Self::late)).
 	pub async fn leave_late(&self) -> Result {
-		let home = self.home()?;
-		let (mut record, precondition) = self.read(home).await?;
+		let space = self.space()?;
+		let (mut record, precondition) = self.read(space).await?;
 		if record.copied.take().is_none() {
 			return OK;
 		}
-		let term = record.term;
-		self.write(home, record, precondition).await?;
-		// this term's own copy replaces it, so it stays until there is one
-		if home.copy.latest(term).await?.is_some_and(|copy| {
-			copy.term() == term
-		}) {
-			home.copy.remove(|part| part.term < term).await?;
-		}
-		OK
+		// the copy it was in goes once this runtime's own replaces it
+		self.write(space, record, precondition).await
 	}
 
 	/// The record as it is, and what a write of it rests on.
 	async fn read(
 		&self,
-		home: &RuntimeHome,
+		space: &RuntimeSpace,
 	) -> Result<(ActiveRuntimeRecord, Precondition)> {
-		let rkey = ActiveRuntimeRecord::rkey_of(&home.package);
-		match home.home.get::<ActiveRuntimeRecord>(&rkey).await? {
+		let rkey = ActiveRuntimeRecord::rkey();
+		match space.repo.get::<ActiveRuntimeRecord>(&rkey).await? {
 			Some(entry) => (entry.value, Precondition::Matches(entry.cid)),
 			None => (
-				ActiveRuntimeRecord::new(
-					home.package.clone(),
-					self.own.clone(),
-				)?,
+				ActiveRuntimeRecord::new(self.own.clone()),
 				Precondition::Absent,
 			),
 		}
@@ -366,15 +397,19 @@ impl AccountRuntime {
 
 	async fn write(
 		&self,
-		home: &RuntimeHome,
+		space: &RuntimeSpace,
 		record: ActiveRuntimeRecord,
 		precondition: Precondition,
 	) -> Result {
 		if precondition == Precondition::Absent {
-			home.home.create_space().await?;
+			space.repo.create_space().await?;
 		}
-		home.home
-			.put_if(&Rkeyed::new(record.rkey(), record), precondition)
+		space
+			.repo
+			.put_if(
+				&Rkeyed::new(ActiveRuntimeRecord::rkey(), record),
+				precondition,
+			)
 			.await?;
 		OK
 	}
@@ -419,9 +454,9 @@ impl AccountRuntime {
 	}
 
 	/// See [`settle`](Self::settle).
-	async fn settle_at(&self, home: &RuntimeHome) -> Result<ActiveRuntime> {
+	async fn settle_at(&self, space: &RuntimeSpace) -> Result<ActiveRuntime> {
 		for _ in 0..Self::MOST_STEPS {
-			let (record, precondition) = self.read(home).await?;
+			let (record, precondition) = self.read(space).await?;
 			let RuntimeStanding { term, state } = self
 				.manage(&record.service, RuntimeVerb::Standing)
 				.await?
@@ -447,7 +482,7 @@ impl AccountRuntime {
 					if term == record.term =>
 				{
 					let written = self
-						.write(home, record.next(next), precondition)
+						.write(space, record.next(next), precondition)
 						.await;
 					// another device wrote as much
 					if let Err(err) = written
@@ -461,13 +496,13 @@ impl AccountRuntime {
 				{
 					bevybail!(
 						"`{}` kept these records as runtime {term}, and the \
-						 account's home says it is runtime {}",
+						 account says it is runtime {}",
 						record.service,
 						record.term
 					)
 				}
 				state => {
-					self.carry(home, &record, precondition, state).await?
+					self.carry(space, &record, precondition, state).await?
 				}
 			}
 		}
@@ -478,7 +513,7 @@ impl AccountRuntime {
 	/// `state`, and open it.
 	async fn carry(
 		&self,
-		home: &RuntimeHome,
+		space: &RuntimeSpace,
 		record: &ActiveRuntimeRecord,
 		precondition: Precondition,
 		state: RuntimeState,
@@ -505,12 +540,12 @@ impl AccountRuntime {
 		};
 		match (record.copied, &record.former) {
 			(Some(_), _) => {
-				let chain = home.copy.latest(record.term - 1).await?;
+				let chain = space.copy.latest(record.term - 1).await?;
 				let end = chain.as_ref().map_or(0, CopyChain::place);
 				if record.copied != Some(end) {
 					// it was copied once more before this was read
 					self.write(
-						home,
+						space,
 						record.clone().copied(end),
 						precondition,
 					)
@@ -521,7 +556,7 @@ impl AccountRuntime {
 				let is_begun = parts.clone().any(|part| part.place == place);
 				for part in parts {
 					if !is_begun || part.place > place {
-						let part = home.copy.read(part).await?;
+						let part = space.copy.read(part).await?;
 						load(part).await?;
 					}
 				}
@@ -533,7 +568,7 @@ impl AccountRuntime {
 				}
 			}
 			(None, None) => bevybail!(
-				"the account's home names `{service}` and nothing to take its \
+				"the account's space names `{service}` and nothing to take its \
 				 records from"
 			),
 		}
@@ -686,7 +721,6 @@ mod test {
 		fn runtime(&self) -> AccountRuntime {
 			let providers = self.clone();
 			AccountRuntime::new(self.pds.clone(), &Self::package(), FIRST)
-				.unwrap()
 				.with_reach(move |service| {
 					let (providers, service) =
 						(providers.clone(), SmolStr::from(service));
@@ -705,13 +739,16 @@ mod test {
 				Records::user(tables())
 					.with_collections(&collections())
 					.with_runtime(self.runtime()),
+				self.runtime(),
 			)
 		}
 
 		async fn copy(&self, service: &str, term: u64) -> u64 {
-			RuntimeCopy::of(&self.pds, &Self::package())
-				.unwrap()
-				.write(&self.records(service), term)
+			self.runtime()
+				.copy(&ActiveRuntime {
+					service: service.into(),
+					term,
+				})
 				.await
 				.unwrap()
 		}
@@ -733,9 +770,10 @@ mod test {
 		}
 	}
 
-	struct Device(Records);
+	struct Device(Records, AccountRuntime);
 
 	impl Device {
+		fn runtime(&self) -> AccountRuntime { self.1.clone() }
 		async fn set(&self, key: &str, title: &str) {
 			self.change(key, RecordOp::Set {
 				value: value!({ "title": title }),
@@ -789,9 +827,7 @@ mod test {
 		// changed on a device that has yet to hear of the move
 		phone.visit("plant").await;
 		laptop
-			.0
-			.account_runtime()
-			.unwrap()
+			.runtime()
 			.move_to(SECOND)
 			.await
 			.unwrap()
@@ -812,9 +848,7 @@ mod test {
 			.xpect_eq(note("plant", 1));
 		// and back, the runtime they left taking them as they are now
 		laptop
-			.0
-			.account_runtime()
-			.unwrap()
+			.runtime()
 			.move_to(FIRST)
 			.await
 			.unwrap()
@@ -847,7 +881,7 @@ mod test {
 				phone.visit("plant").await;
 				phone.sync().await;
 				let active =
-					phone.0.settle_runtime().await.unwrap().service;
+					phone.runtime().settle().await.unwrap().service;
 				providers.held(&active).await.xpect_eq(vec![
 					("plant".into(), note("plant", 2)),
 					("water".into(), note("water", 0)),
@@ -871,9 +905,7 @@ mod test {
 		providers.vanish(FIRST);
 		phone.0.sync_runtime().await.unwrap_err();
 		phone
-			.0
-			.account_runtime()
-			.unwrap()
+			.runtime()
 			.move_from_copy(SECOND)
 			.await
 			.unwrap()
@@ -893,9 +925,7 @@ mod test {
 			.unwrap()
 			.xpect_eq(note("weed again", 0));
 		phone
-			.0
-			.account_runtime()
-			.unwrap()
+			.runtime()
 			.late()
 			.await
 			.unwrap()
@@ -909,7 +939,7 @@ mod test {
 		for is_taken in [true, false] {
 			let providers = Providers::new();
 			let [laptop, phone] = begun(&providers).await;
-			let runtime = phone.0.account_runtime().unwrap().clone();
+			let runtime = phone.runtime();
 			providers.copy(FIRST, 1).await;
 			providers.vanish(FIRST);
 			runtime.move_from_copy(SECOND).await.unwrap();
@@ -960,7 +990,7 @@ mod test {
 		}
 		device.sync().await;
 		let copy =
-			RuntimeCopy::of(&providers.pds, &Providers::package()).unwrap();
+			providers.runtime().space().unwrap().copy.clone();
 		let place = providers.copy(FIRST, 1).await;
 		let first = copy.chains().await.unwrap();
 		first.len().xpect_eq(1);

@@ -2,10 +2,12 @@
 //! person's records for a package, and the copy it makes at their PDS.
 use crate::prelude::*;
 
-/// `org.beet.runtime`, in the user's home: the one runtime keeping their
-/// records of a package (`<Collection kept="runtime">`), keyed by the digest of
-/// the package's address ([`rkey_of`](Self::rkey_of)). None is written until
-/// the user moves off the package's own.
+/// `org.beet.runtime`, key `self`, in the user's space for a package: the one
+/// runtime keeping their records of it (`<Collection kept="runtime">`). None
+/// is written until the user moves off the package's own.
+///
+/// It is beside what the user saves for the package, so a page of any other,
+/// granted that one's space and not this, never says where these go.
 ///
 /// Each move counts its [`term`](Self::term) up, and every call names the term
 /// it was made under, so a runtime that slept through a move is told it is no
@@ -13,17 +15,13 @@ use crate::prelude::*;
 ///
 /// ```
 /// # use beet_core::prelude::*;
-/// let package = PackageAddress::parse("@did:web:garden.example/todos").unwrap();
-/// let own = "did:web:todos.example#beet_records";
-/// let first = ActiveRuntimeRecord::new(package, own).unwrap();
+/// let first = ActiveRuntimeRecord::new("did:web:todos.example#beet_records");
 /// first.term.xpect_eq(1);
 /// first.next("did:web:shed.example#beet_records").term.xpect_eq(2);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveRuntimeRecord {
-	/// The package, by account and name, never a version.
-	pub package: PackageAddress,
 	/// The runtime's records service, its did and `#fragment`.
 	pub service: SmolStr,
 	/// Which of the runtimes there were it is, from one.
@@ -49,45 +47,21 @@ impl ActiveRuntimeRecord {
 	/// The term of the runtime a package names itself, before any move.
 	pub const FIRST: u64 = 1;
 
-	/// The runtime `service` as the first of `package`'s, what is so where no
-	/// record says otherwise.
-	///
-	/// ## Errors
-	/// Errors where the address names no account by did and package, or a
-	/// version or a branch.
-	pub fn new(
-		package: PackageAddress,
-		service: impl Into<SmolStr>,
-	) -> Result<Self> {
-		let parts = package.parts();
-		if parts.name.is_none()
-			|| !parts
-				.account
-				.as_ref()
-				.is_some_and(|account| account.starts_with("did:"))
-			|| parts.requirement.is_some()
-			|| parts.branch.is_some()
-		{
-			bevybail!(
-				"`{package}` is not a package named by its account's did and \
-				 no version, which a runtime keeps records for"
-			);
-		}
+	/// The runtime `service` as the first, what is so where no record says
+	/// otherwise.
+	pub fn new(service: impl Into<SmolStr>) -> Self {
 		Self {
-			package,
 			service: service.into(),
 			term: Self::FIRST,
 			former: None,
 			copied: None,
 			created_at: Timestamp::now(),
 		}
-		.xok()
 	}
 
 	/// The runtime `service` after this one, taking the records from it.
 	pub fn next(&self, service: impl Into<SmolStr>) -> Self {
 		Self {
-			package: self.package.clone(),
 			service: service.into(),
 			term: self.term + 1,
 			former: Some(self.service.clone()),
@@ -102,33 +76,20 @@ impl ActiveRuntimeRecord {
 		self
 	}
 
-	/// The key the runtime of `package` is kept at, the digest of its address.
-	pub fn rkey_of(package: &PackageAddress) -> Rkey {
-		Rkey::digest(package.as_str())
-	}
-
-	/// The key this is kept at.
-	pub fn rkey(&self) -> Rkey { Self::rkey_of(&self.package) }
+	/// The one key the record lives at.
+	pub fn rkey() -> Rkey { Rkey::SELF }
 
 	/// The lexicon form of the record.
 	pub fn value_schema() -> ValueSchema {
 		ValueSchema::Struct(StructSchema {
 			name: Some("ActiveRuntimeRecord".into()),
 			description: Some(
-				"The one runtime keeping the user's records of a package, \
-				 keyed by the digest of the package's address."
+				"The one runtime keeping the user's records of the package \
+				 the space is for, key self."
 					.into(),
 			),
 			allow_additional: false,
 			fields: vec![
-				NamedFieldSchema::new(
-					"package",
-					ValueSchema::String(default()),
-				)
-				.with_description(SmolStr::from(
-					"The package, by did, in the address grammar a dependency \
-					 uses.",
-				)),
 				NamedFieldSchema::new(
 					"service",
 					ValueSchema::String(default()),
@@ -282,18 +243,5 @@ mod test {
 		let mut sorted = keys.clone();
 		sorted.sort();
 		sorted.xpect_eq(keys);
-	}
-
-	#[crate::test]
-	fn refuses_a_package_it_cannot_follow() {
-		for address in
-			["todos", "@garden.example/todos", "@did:web:garden.example/todos@1"]
-		{
-			ActiveRuntimeRecord::new(
-				PackageAddress::parse(address).unwrap(),
-				"did:web:todos.example#beet_records",
-			)
-			.unwrap_err();
-		}
 	}
 }

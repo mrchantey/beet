@@ -274,12 +274,6 @@ impl RuntimeRecords {
 	/// The partition's tables, a write of any record told to every device.
 	pub fn store(&self) -> TableStore { self.feed.store() }
 
-	/// The bytes of records this partition keeps, one removed counted as its
-	/// place.
-	pub async fn bytes(&self) -> Result<u64> {
-		self.feed.head().await?.0.bytes.xok()
-	}
-
 	/// The records in the order they changed.
 	pub(super) fn feed(&self) -> &RecordFeed { &self.feed }
 

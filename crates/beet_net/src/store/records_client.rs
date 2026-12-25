@@ -369,7 +369,12 @@ impl RecordsClient {
 			known: default(),
 			send: Arc::new(move |request: Request| {
 				let (pds, aud) = (pds.clone(), aud.clone());
-				Box::pin(async move { pds.proxy(&aud, request).await })
+				Box::pin(async move {
+					if !pds.proxies(&aud) {
+						return Err(ServiceUngranted(aud).into());
+					}
+					pds.proxy(&aud, request).await
+				})
 					as SendBoxedFuture<Result<Response>>
 			}),
 		}
@@ -827,6 +832,21 @@ impl TableProvider for RecordsClient {
 		let _ = index;
 		Box::pin(async move { Err(refusal.into()) })
 	}
+}
+
+/// A records service the account's sign in did not say this package may call
+/// as it, ie one the user moved their records to on another device: asked for
+/// by the next sign in.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("sign in again to let this package reach `{0}` for you")]
+pub struct ServiceUngranted(
+	/// The service, its did and `#fragment`.
+	pub SmolStr,
+);
+
+impl ServiceUngranted {
+	/// The refusal `err` is, `None` for any other error.
+	pub fn of(err: &BevyError) -> Option<&Self> { err.downcast_ref() }
 }
 
 #[cfg(all(

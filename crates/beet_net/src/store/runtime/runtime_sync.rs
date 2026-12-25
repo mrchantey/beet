@@ -197,6 +197,36 @@ struct RuntimeCursor {
 	/// package's own.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	active: Option<ActiveRuntime>,
+	/// A records service the last sign in let nobody reach, asked for by the
+	/// next ([`ServiceUngranted`]).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	ungranted: Option<SmolStr>,
+	/// The copy at the account's PDS as this device last knew it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	copied: Option<CopiedPlace>,
+}
+
+/// How far a runtime's records were copied to the account's PDS.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct CopiedPlace {
+	/// The runtime.
+	runtime: ActiveRuntime,
+	/// The place its copy had come to.
+	place: u64,
+	/// When.
+	copied: Timestamp,
+}
+
+/// Where this device last found an account's records of a package kept
+/// ([`RuntimeSync::kept`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuntimeKept {
+	/// The runtime.
+	pub active: ActiveRuntime,
+	/// A records service the user is to sign in again to reach.
+	pub ungranted: Option<SmolStr>,
+	/// When the runtime's records were last copied to the account's PDS.
+	pub copied: Option<Timestamp>,
 }
 
 impl TableStoreRow for RuntimeCursor {
@@ -217,6 +247,8 @@ impl RuntimeCursor {
 			collections: default(),
 			sent: default(),
 			active: None,
+			ungranted: None,
+			copied: None,
 		}
 	}
 
@@ -463,7 +495,7 @@ impl RuntimeSync {
 	/// read or written.
 	pub async fn sync(&self) -> Result<RuntimeSyncReport> {
 		let active = self.active().await?;
-		match self.sync_with(&active).await {
+		match self.noting(self.sync_with(&active).await).await {
 			Ok(report) => report.xok(),
 			Err(err) => {
 				// it may have moved, which the account's home knows
@@ -485,39 +517,178 @@ impl RuntimeSync {
 	}
 
 	/// The runtime this device last found keeping the account's records.
-	pub async fn active(&self) -> Result<ActiveRuntime> {
-		self.local
+	async fn active(&self) -> Result<ActiveRuntime> {
+		self.kept().await.map(|kept| kept.active)
+	}
+
+	/// What this device last knew of where the account's records are kept.
+	pub async fn kept(&self) -> Result<RuntimeKept> {
+		let cursor = self
+			.local
 			.table::<RuntimeCursor>()
 			.get(RuntimeCursor::KEY)
 			.await?
-			.and_then(|cursor| cursor.active)
-			.unwrap_or_else(|| self.runtime.own())
-			.xok()
+			.unwrap_or_else(RuntimeCursor::new);
+		RuntimeKept {
+			active: cursor.active.unwrap_or_else(|| self.runtime.own()),
+			ungranted: cursor.ungranted,
+			copied: cursor.copied.map(|copied| copied.copied),
+		}
+		.xok()
 	}
 
-	/// Find which runtime keeps the account's records
-	/// ([`AccountRuntime::settle`]) and keep to it from here.
-	pub async fn settle(&self) -> Result<ActiveRuntime> {
-		let active = self.runtime.settle().await?;
+	/// Keep what `change` makes of the cursor.
+	async fn change_cursor(
+		&self,
+		change: impl Fn(&mut RuntimeCursor),
+	) -> Result {
 		let cursors = self.local.table::<RuntimeCursor>();
 		self.retry
 			.run(|| async {
 				let held = cursors.get_with_cid(RuntimeCursor::KEY).await?;
 				let precondition =
 					Precondition::over(held.as_ref().map(|(_, cid)| cid));
-				let mut cursor = match held {
-					Some((cursor, _)) => cursor,
-					None => RuntimeCursor::new(),
-				};
-				let active = (active != self.runtime.own())
-					.then(|| active.clone());
-				if cursor.active == active {
+				let held = held
+					.map_or_else(RuntimeCursor::new, |(cursor, _)| cursor);
+				let mut next = held.clone();
+				change(&mut next);
+				if next == held {
 					return OK;
 				}
-				cursor.active = active;
-				cursors.put_if(cursor, precondition).await.map(|_| ())
+				cursors.put_if(next, precondition).await.map(|_| ())
+			})
+			.await
+	}
+
+	/// `called`, what a runtime answered, a service the sign in let nobody
+	/// reach remembered for the next.
+	async fn noting<T>(&self, called: Result<T>) -> Result<T> {
+		if let Err(err) = &called
+			&& let Some(ServiceUngranted(service)) = ServiceUngranted::of(err)
+		{
+			self.change_cursor(|cursor| {
+				cursor.ungranted = Some(service.clone());
 			})
 			.await?;
+		}
+		called
+	}
+
+	/// Copy what the runtime keeps to the account's PDS
+	/// ([`AccountRuntime::copy`]) where it is due: records changed since the
+	/// last, no more than once in [`RuntimeCopy::EVERY`]. A runtime left alone
+	/// changes only as its devices say, so the device changing them copies
+	/// them.
+	///
+	/// ## Errors
+	/// Errors where either cannot be reached.
+	#[cfg(feature = "atproto")]
+	pub async fn copy_due(&self) -> Result {
+		let Some(cursor) = self
+			.local
+			.table::<RuntimeCursor>()
+			.get(RuntimeCursor::KEY)
+			.await?
+			.filter(|cursor| {
+				cursor.since > 0 && self.runtime.stays().is_none()
+			})
+		else {
+			return OK;
+		};
+		let runtime = cursor.active.unwrap_or_else(|| self.runtime.own());
+		let is_due = cursor.copied.is_none_or(|copied| {
+			copied.runtime != runtime
+				|| (copied.place < cursor.since
+					&& copied.copied + RuntimeCopy::EVERY <= Timestamp::now())
+		});
+		if !is_due {
+			return OK;
+		}
+		let copied = CopiedPlace {
+			place: self.runtime.copy(&runtime).await?,
+			copied: Timestamp::now(),
+			runtime,
+		};
+		self.change_cursor(|cursor| cursor.copied = Some(copied.clone()))
+			.await
+	}
+
+	/// Move the account's records to the runtime at `service`
+	/// ([`AccountRuntime::move_to`]), from the copy at its PDS where
+	/// `is_gone` says the one keeping them is no longer to be reached
+	/// ([`AccountRuntime::move_from_copy`]), and keep to it from here.
+	///
+	/// ## Errors
+	/// Errors as those do, and with a [`ServiceUngranted`] where the sign in
+	/// lets the package reach no such service, for the next to ask.
+	#[cfg(feature = "atproto")]
+	pub async fn move_to(
+		&self,
+		service: &str,
+		is_gone: bool,
+	) -> Result<ActiveRuntime> {
+		if !is_gone {
+			// what this device alone knows goes with the rest
+			self.sync().await?;
+		}
+		self.noting(match is_gone {
+			true => self.runtime.move_from_copy(service).await,
+			false => self.runtime.move_to(service).await,
+		})
+		.await?;
+		self.settle().await
+	}
+
+	/// What a runtime left by [`move_to`](Self::move_to) changed past the copy
+	/// ([`AccountRuntime::late`]) and this device has no copy of.
+	///
+	/// ## Errors
+	/// Errors where the account's PDS cannot be reached.
+	#[cfg(feature = "atproto")]
+	pub async fn late(&self) -> Result<Vec<RuntimeRecord>> {
+		let mut late = Vec::new();
+		if self.runtime.stays().is_some() {
+			return late.xok();
+		}
+		for record in self.runtime.late().await? {
+			let place = Self::place(
+				record.collection.as_str(),
+				&record.key.as_str().into(),
+			);
+			let base = self.local.get(Self::BASE, place).await?;
+			if Self::cid(&base) != Self::cid(&record.stored()?) {
+				late.push(record);
+			}
+		}
+		late.xok()
+	}
+
+	/// Say what becomes of what was changed late ([`late`](Self::late)): merged
+	/// in and brought here where `is_taken`, else forgotten.
+	///
+	/// ## Errors
+	/// Errors where the account's PDS or its runtime cannot be reached.
+	#[cfg(feature = "atproto")]
+	pub async fn answer_late(&self, is_taken: bool) -> Result {
+		match is_taken {
+			true => {
+				self.runtime.take_late().await?;
+				self.sync().await.map(|_| ())
+			}
+			false => self.runtime.leave_late().await,
+		}
+	}
+
+	/// Find which runtime keeps the account's records
+	/// ([`AccountRuntime::settle`]) and keep to it from here.
+	pub async fn settle(&self) -> Result<ActiveRuntime> {
+		let active = self.noting(self.runtime.settle().await).await?;
+		self.change_cursor(|cursor| {
+			cursor.active =
+				(active != self.runtime.own()).then(|| active.clone());
+			cursor.ungranted = None;
+		})
+		.await?;
 		active.xok()
 	}
 

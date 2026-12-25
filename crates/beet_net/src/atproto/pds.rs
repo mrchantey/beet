@@ -117,6 +117,10 @@ impl Pds {
 	/// granted that.
 	pub fn proxies(&self, aud: &str) -> bool { self.provider.proxies(aud) }
 
+	/// Whether this account may keep private spaces here, as far as its
+	/// session says: one signed in without them reaches none.
+	pub fn keeps_spaces(&self) -> bool { self.provider.keeps_spaces() }
+
 	/// Send `request`, an xrpc call, to the service `aud` names (its did
 	/// and `#fragment`) through this account's PDS, which forwards it with a
 	/// service auth token it signs for the account ([`ServiceAuth`]),
@@ -1018,6 +1022,9 @@ pub trait PdsProvider: 'static + Send + Sync {
 
 	/// See [`Pds::proxies`].
 	fn proxies(&self, _aud: &str) -> bool { false }
+
+	/// See [`Pds::keeps_spaces`].
+	fn keeps_spaces(&self) -> bool { true }
 
 	/// See [`Pds::proxy`]; only an account's PDS proxies a call.
 	fn proxy(

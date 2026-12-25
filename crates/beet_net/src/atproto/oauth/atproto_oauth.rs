@@ -141,6 +141,22 @@ impl AtprotoOAuth {
 		format!("rpc:{method}?aud={}", Self::scope_param(aud)).into()
 	}
 
+	/// `scope` without a private space, what is asked of a server that grants
+	/// none: `None` where it asks for none, or for nothing else worth signing
+	/// in for.
+	pub(crate) fn without_spaces(scope: &str) -> Option<String> {
+		let is_space = |scope: &&str| {
+			scope.starts_with("space:") || scope.starts_with("include:")
+		};
+		let kept = scope
+			.split_whitespace()
+			.filter(|scope| !is_space(scope))
+			.collect::<Vec<_>>();
+		(kept.len() < scope.split_whitespace().count()
+			&& kept.iter().any(|scope| *scope != Self::ATPROTO))
+		.then(|| kept.join(" "))
+	}
+
 	/// Whether `scope` grants a call of the service `aud`.
 	pub(crate) fn grants_rpc(scope: &str, aud: &str) -> bool {
 		let aud = Self::scope_param(aud);

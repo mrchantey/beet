@@ -265,7 +265,8 @@ impl UserSignIn {
 		let _ = world;
 	}
 
-	/// Begin signing `account`, a handle or a did, in for `scope`, asked by
+	/// Begin signing `account`, a handle or a did, in for `scope`, or for as
+	/// much of it as needs no private space where its server grants none, asked by
 	/// `package`, from the page `return_to`, a path within the origin,
 	/// answering where the user consents.
 	///
@@ -312,15 +313,32 @@ impl UserSignIn {
 			bevyhow!("a terminal has no page for a sign in to return to")
 		})?;
 		self.sweep().await?;
-		let (client, redirect) = OAuthPublic::of_origin(origin, scope)?;
-		let pending = sign_in
-			.with_scope(scope)
+		let sign_in = sign_in
 			.with_handles(self.handles.clone())
 			.with_resolver(self.resolver.clone())
 			.with_clock(self.clock)
-			.with_fragment()
-			.begin(AtprotoClient::OauthPublic(client), redirect)
-			.await?;
+			.with_fragment();
+		let begin = async |scope: &str| {
+			let (client, redirect) = OAuthPublic::of_origin(origin, scope)?;
+			sign_in
+				.clone()
+				.with_scope(scope)
+				.begin(AtprotoClient::OauthPublic(client), redirect)
+				.await
+		};
+		// a server granting no private space signs in for the rest, and what
+		// is kept in one stays on the device
+		let pending = match begin(scope).await {
+			Err(err) if TokenRefusal::is_of_scope(&err) => {
+				match AtprotoOAuth::without_spaces(scope) {
+					Some(lesser) => {
+						begin(&lesser).await.map_err(|_| err)?
+					}
+					None => return Err(err),
+				}
+			}
+			begun => begun?,
+		};
 		let url = pending.url();
 		let secret = Self::pending(pending.state().as_str());
 		let kept = KeptSignIn {

@@ -81,7 +81,7 @@ impl LexiconSet {
 		)?;
 		set.insert_collection(
 			&ActiveRuntimeRecord::COLLECTION,
-			"any",
+			"literal:self",
 			&ActiveRuntimeRecord::value_schema(),
 		)?;
 		set.insert_collection(
@@ -106,6 +106,7 @@ impl LexiconSet {
 				UpstreamRecord::COLLECTION,
 				AuthorizationRecord::COLLECTION,
 				MovedRecord::COLLECTION,
+				ActiveRuntimeRecord::COLLECTION,
 				SnapshotRecord::COLLECTION,
 			],
 		})?;
@@ -114,10 +115,7 @@ impl LexiconSet {
 		set.insert(&SpaceRef::HOME.main(), LexiconSchema::Space {
 			key: "literal:self".into(),
 			title: Some(Self::HOME_SPACE_TITLE.into()),
-			collections: vec![
-				AuthorizationRecord::COLLECTION,
-				ActiveRuntimeRecord::COLLECTION,
-			],
+			collections: vec![AuthorizationRecord::COLLECTION],
 		})?;
 		let authority = domain.split('.').rev().collect::<Vec<_>>().join(".");
 		match authority.as_str() {

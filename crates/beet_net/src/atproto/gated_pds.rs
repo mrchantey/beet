@@ -132,6 +132,8 @@ impl PdsProvider for GatedPds {
 
 	fn proxies(&self, aud: &str) -> bool { self.repo.proxies(aud) }
 
+	fn keeps_spaces(&self) -> bool { self.repo.keeps_spaces() }
+
 	fn proxy(
 		&self,
 		aud: SmolStr,

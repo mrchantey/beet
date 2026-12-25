@@ -186,6 +186,13 @@ impl SpaceMove {
 		spaces
 	}
 
+	/// What a space holds of itself, and so never goes with a package.
+	const STAYS: [Nsid; 3] = [
+		UpstreamRecord::COLLECTION,
+		ActiveRuntimeRecord::COLLECTION,
+		SnapshotRecord::COLLECTION,
+	];
+
 	/// Copy every record of the space `old` into the one following the
 	/// package now, but those it already holds, each with its blobs.
 	async fn carry_space(&self, old: &Pds) -> Result {
@@ -195,7 +202,9 @@ impl SpaceMove {
 		let mut report = ConvergeReport::default();
 		for named in old.list_refs().await? {
 			let (collection, rkey) = (named.uri.collection(), named.uri.rkey());
-			if collection == &UpstreamRecord::COLLECTION
+			// which runtime kept its records was the package's as it was named,
+			// and each device tells the runtime of the one it is now
+			if Self::STAYS.contains(collection)
 				|| new.get_record(collection, rkey).await?.is_some()
 			{
 				continue;

@@ -67,19 +67,13 @@ impl CopyChain {
 }
 
 impl RuntimeCopy {
+	/// How long what a runtime keeps may go uncopied, and so what is lost
+	/// where it vanishes with every device that knew of it.
+	pub const EVERY: Duration = Duration::from_hours(1);
+
 	/// The copy kept in `space`, an account's repo in its space for the
 	/// package.
 	pub fn new(space: Pds) -> Self { Self { space } }
-
-	/// The copy in the space of the account `pds` for `package`
-	/// ([`UpstreamRecord::space_of`]).
-	pub fn of(pds: &Pds, package: &PackageAddress) -> Result<Self> {
-		UpstreamRecord::new(package.clone())
-			.space_of(pds.did().clone())?
-			.xmap(|space| pds.space(space))?
-			.xmap(Self::new)
-			.xok()
-	}
 
 	/// Every chain there, by the term of its runtime and then by when it was
 	/// begun.
@@ -134,25 +128,31 @@ impl RuntimeCopy {
 		MediaType::Json.deserialize(&bytes)
 	}
 
-	/// Copy what `records` keeps under `term` and is not there yet, answering
-	/// the place the copy has come to.
+	/// Copy what the runtime of `term` keeps and is not there yet, answering
+	/// the place the copy has come to: `read` answers the part after a place
+	/// ([`RuntimeRecords::part`]) and the bytes of all there is.
 	///
 	/// ## Errors
 	/// Errors where the PDS cannot be reached or refuses a part, those before
 	/// it kept, and where another copy is made at once.
 	pub async fn write(
 		&self,
-		records: &RuntimeRecords,
 		term: u64,
+		read: impl AsyncFn(u64) -> Result<(RuntimePart, u64)>,
 	) -> Result<u64> {
-		let live = records.bytes().await?;
 		let mut chains = self.chains().await?;
 		chains.retain(|chain| chain.term() == term);
-		let mut parts = chains
-			.pop()
-			.filter(|chain| !chain.is_worn(live))
-			.map(|chain| chain.parts)
-			.unwrap_or_default();
+		let mut parts = chains.pop().map(|chain| chain.parts).unwrap_or_default();
+		let after = parts.last().map_or(0, |part| part.place);
+		let mut next = read(after).await?;
+		if (CopyChain {
+			parts: parts.clone(),
+		})
+		.is_worn(next.1)
+		{
+			parts.clear();
+			next = read(0).await?;
+		}
 		if parts.is_empty() {
 			self.space.create_space().await?;
 		}
@@ -160,7 +160,7 @@ impl RuntimeCopy {
 		loop {
 			let after = parts.last().map_or(0, |part| part.place);
 			let is_whole = parts.last().is_some_and(|part| part.whole);
-			let part = records.part(after).await?;
+			let part = next.0;
 			if part.is_whole() && is_whole && part.place() == after {
 				break;
 			}
@@ -191,6 +191,7 @@ impl RuntimeCopy {
 			if is_last {
 				break;
 			}
+			next = read(parts.last().map_or(0, |part| part.place)).await?;
 		}
 		// what this one replaces, now that it is whole
 		self.remove(|part| part.term == term && part.chain != chain)

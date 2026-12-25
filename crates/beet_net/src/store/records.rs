@@ -2441,31 +2441,19 @@ impl Records {
 		self.runtime_sync()?.sync().await
 	}
 
-	/// Find which runtime keeps the user's records, finishing a move another
-	/// of their devices began, and keep to it from here
-	/// ([`RuntimeSync::settle`]).
-	///
-	/// ## Errors
-	/// Errors where no account is signed in, and as
-	/// [`AccountRuntime::settle`] does.
-	pub async fn settle_runtime(&self) -> Result<ActiveRuntime> {
-		self.runtime_sync()?.settle().await
-	}
-
-	/// The runtime keeping the user's records, to move them or say what
-	/// becomes of what a move kept apart.
-	///
-	/// ## Errors
-	/// Errors where no account is signed in.
-	pub fn account_runtime(&self) -> Result<&AccountRuntime> {
-		self.runtime.as_ref().map_err(|err| bevyhow!("{err}"))
+	/// The runtime keeping the user's records.
+	fn account_runtime(&self) -> Result<AccountRuntime> {
+		self.runtime.clone().map_err(|err| bevyhow!("{err}"))
 	}
 
 	/// The sync of the user's records here with their runtime's.
-	fn runtime_sync(&self) -> Result<RuntimeSync> {
+	///
+	/// ## Errors
+	/// Errors where no account is signed in.
+	pub fn runtime_sync(&self) -> Result<RuntimeSync> {
 		RuntimeSync::new(
 			self.space_store()?.clone(),
-			self.account_runtime()?.clone(),
+			self.account_runtime()?,
 			&self.runtime_collections(),
 		)
 		.xok()
@@ -2485,7 +2473,7 @@ impl Records {
 		body: &Value,
 	) -> Result<Response> {
 		self.sync_runtime().await?;
-		let active = self.runtime_sync()?.active().await?;
+		let active = self.runtime_sync()?.kept().await?.active;
 		let answer = self
 			.account_runtime()?
 			.client(&active)
@@ -2993,7 +2981,7 @@ impl RecordsQuery<'_, '_> {
 				&upstream.package,
 				service.clone(),
 			)
-			.map_err(|err| err.to_string().into());
+			.xok();
 		}
 		let _ = (subject, upstream);
 		Ok(client.clone().into())

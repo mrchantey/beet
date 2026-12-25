@@ -102,6 +102,8 @@ pub enum RuntimeVerb {
 pub struct RuntimeVerbReply {
 	/// What it is to the records now.
 	pub standing: RuntimeStanding,
+	/// The bytes of records it keeps.
+	pub bytes: u64,
 	/// The part asked for.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub part: Option<RuntimePart>,
@@ -184,29 +186,31 @@ impl RuntimeRecords {
 	/// is more than an account may keep here.
 	pub async fn manage(&self, verb: RuntimeVerb) -> Result<RuntimeVerbReply> {
 		let (mut part, mut outcomes) = (None, Vec::new());
-		let standing = match verb {
-			RuntimeVerb::Standing => self.standing().await?,
+		match verb {
+			RuntimeVerb::Standing => {}
 			RuntimeVerb::Close { term, next } => {
-				self.close(term, next.xsome()).await?
+				self.close(term, next.xsome()).await?;
 			}
 			RuntimeVerb::Read(after) => {
 				part = self.part(after).await?.xsome();
-				self.standing().await?
 			}
-			RuntimeVerb::Load { term, part } => self.load(term, part).await?,
+			RuntimeVerb::Load { term, part } => {
+				self.load(term, part).await?;
+			}
 			RuntimeVerb::Take { term, records } => {
 				if let Some(standing) = self.admit(term).await? {
 					return Err(RuntimeElsewhere { standing }.into());
 				}
 				outcomes = self.take_back(&records).await?;
-				self.standing().await?
 			}
 			RuntimeVerb::Open { term, is_copy } => {
-				self.open(term, is_copy).await?
+				self.open(term, is_copy).await?;
 			}
-		};
+		}
+		let (head, _) = self.feed().head().await?;
 		RuntimeVerbReply {
-			standing,
+			standing: head.standing(),
+			bytes: head.bytes,
 			part,
 			outcomes,
 		}
