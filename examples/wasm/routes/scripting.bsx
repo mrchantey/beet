@@ -7,16 +7,11 @@ whose leaves are JavaScript, needs both the engine and the `<NumberScript>` /
 `<TextScript>` templates that ride it. Build it with `just build-wasm-full`; until
 then the page loads and the module fetch 404s.
 
-Structurally identical to `/` (a full `<HtmlDocument>`, `<RenderConsole>` before
+Structurally identical to `/` (a `<PageShell>`, `<RenderConsole>` before
 `<Wasm>` so the console wrap installs first), differing only in which artifact and
 which entry it names.
 -->
-<HtmlDocument>
-	<Entity slot="head">
-		<Stylesheet/>
-		<ColorSchemeScript/>
-		<ClientIoScript/>
-	</Entity>
+<PageShell flow=ShellFlow::Document>
 	<h1>Scripting in the browser</h1>
 	<p>
 		A behavior tree whose leaves are JavaScript, running in your browser. The
@@ -31,4 +26,4 @@ which entry it names.
 	</p>
 	<RenderConsole/>
 	<Wasm runtime="beet-full" package="/examples/action" entry="scripting.bsx"/>
-</HtmlDocument>
+</PageShell>

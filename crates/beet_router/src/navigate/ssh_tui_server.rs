@@ -1243,18 +1243,22 @@ mod test {
 		primary(&mut app, toggled).xpect_eq(dark);
 		// auto to light, on the page already shown
 		let page = bound_page(&app, toggled);
-		let toggle =
-			app.world_mut()
-				.with_state::<(RenderTreeQuery, Query<(), With<SchemeToggle>>), _>(
-					|(tree, toggles)| {
-						tree.iter_descendants_inclusive(page)
-							.find(|entity| toggles.contains(*entity))
-							.expect("the page shows the toggle")
-					},
-				);
+		let toggle = app
+			.world_mut()
+			.with_state::<(RenderTreeQuery, Query<&Element>), _>(
+				|(tree, elements)| {
+					tree.iter_descendants_inclusive(page)
+						.find(|entity| {
+							elements
+								.get(*entity)
+								.is_ok_and(|element| element.tag() == "button")
+						})
+						.expect("the page shows the toggle")
+				},
+			);
 		app.world_mut()
 			.entity_mut(toggle)
-			.trigger(PointerUp::new(toggle));
+			.trigger(PointerDown::new(toggle));
 		for _ in 0..200 {
 			app.update();
 			if primary(&mut app, toggled) == light {

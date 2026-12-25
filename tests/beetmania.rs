@@ -142,9 +142,10 @@ async fn counter_page_renders_its_bindings() {
 		.xpect_contains("bx:click");
 }
 
-/// No page boots the browser runtime on load, both from the one layout: the
-/// counter carries the table its thin runtime shows and answers it by, the home
-/// page's prose none, and each holds the loader until its user asks for more.
+/// No page boots the browser runtime on load, each from the one layout: it
+/// carries the table its thin runtime shows and answers it by, the home page's
+/// for its scheme toggle alone, and holds the loader until its user asks for
+/// more.
 #[beet::test]
 async fn a_page_holds_its_loader() {
 	let (mut world, _root, router) = site_world().await;
@@ -162,9 +163,10 @@ async fn a_page_holds_its_loader() {
 	render(&mut world, router, "")
 		.await
 		.xpect_contains("The home of the humble beet")
-		.xpect_contains(PreBoot::INTENT)
+		.xpect_contains(is_table)
+		.xpect_contains(r#""name":"data-color-scheme-toggle""#)
 		.xnot()
-		.xpect_contains(is_table);
+		.xpect_contains("await import(\"/runtime/beet-ui");
 }
 
 #[beet::test]

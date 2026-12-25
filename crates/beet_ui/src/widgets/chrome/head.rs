@@ -24,9 +24,9 @@
 //!
 //! The brand tint is read off the [`ThemeTones`] its scope resolves, the tones the page's
 //! own css bakes from, so the browser chrome and the page cannot disagree: a
-//! `theme-color` per scheme the OS prefers, each naming its `data-scheme` so
-//! [`ColorSchemeScript`] can point the browser at a scheme the page pins, and the light one
-//! as the `msapplication-TileColor`, which has no media query.
+//! `theme-color` per scheme, each worn by the OS's until the user sets one
+//! ([`ColorScheme::user_media`]), and the light one as the
+//! `msapplication-TileColor`, which has no media query.
 //!
 //! `og:site_name` is bound to [`RuntimeConfig::title`] through a
 //! [`ResourceFieldRef`] (the rsx counterpart of a bsx `$res:RuntimeConfig.title`
@@ -88,6 +88,10 @@ pub fn Head(
 	/// one.
 	#[prop]
 	social_image_alt: Option<String>,
+	/// The scheme the page's address pins ([`ColorSchemeParams`]), its tint
+	/// worn over the user's.
+	#[prop]
+	pinned_scheme: Option<ColorScheme>,
 	entity: Entity,
 	pkg_config: Res<RuntimeConfig>,
 	tones: AncestorQuery<&ThemeTones>,
@@ -163,6 +167,12 @@ pub fn Head(
 		"width=device-width, initial-scale=1"
 	};
 
+	let tint = |scheme: ColorScheme| {
+		scheme
+			.user_media()
+			.into_attribute("media", pinned_scheme.map(ColorScheme::into_pin))
+	};
+
 	rsx! {
 		<head>
 			<meta charset="UTF-8"/>
@@ -177,8 +187,8 @@ pub fn Head(
 			<meta name="description" content={&card_description}/>
 			<meta name="version" content={&version}/>
 			<meta name="application-name" content={&title}/>
-			<meta name="theme-color" media="(prefers-color-scheme: light)" content={&tints.light} data-scheme="light"/>
-			<meta name="theme-color" media="(prefers-color-scheme: dark)" content={&tints.dark} data-scheme="dark"/>
+			<meta name="theme-color" content={&tints.light} {tint(ColorScheme::Light)}/>
+			<meta name="theme-color" content={&tints.dark} {tint(ColorScheme::Dark)}/>
 			// Open Graph
 			<meta property="og:title" content={&card_title}/>
 			<meta property="og:type" content={og_type}/>

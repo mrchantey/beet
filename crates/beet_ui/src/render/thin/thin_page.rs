@@ -141,7 +141,7 @@ impl ThinPage {
 		match (self.loader, boot) {
 			(_, BootPolicy::Never) => Vec::new(),
 			(Some(loader), _) => loader
-				.scripts(boot)
+				.scripts(boot, false)
 				.iter()
 				.map(PageScriptElement::to_html)
 				.collect(),

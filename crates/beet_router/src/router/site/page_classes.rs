@@ -32,8 +32,8 @@ impl PageClasses {
 	/// An explicit `?color-scheme=light|dark` pins the scheme on both targets;
 	/// absent it, a non-html target uses the [`Theme::scheme`] of the page's
 	/// scope, which its user's then replaces as it changes
-	/// ([`user_scheme`](Self::user_scheme)), and the web adds no class so its
-	/// `color_scheme.js` follows the OS or its user's pin. A bare-rendered
+	/// ([`user_scheme`](Self::user_scheme)), and the web adds no class, following
+	/// the OS. A bare-rendered
 	/// page (eg the dev CLI help, with no layout) is themed the same.
 	///
 	/// ## Errors
@@ -64,8 +64,8 @@ impl PageClasses {
 	/// The [`UserScheme`] of a page body `parts` requests: a terminal page
 	/// its request pins no scheme for wears the scheme its user's theme
 	/// sets, live, so a scheme its session sets after the page is built
-	/// shows on it. `None` on the web, whose scheme its `color_scheme.js`
-	/// applies to the document.
+	/// shows on it. `None` on the web, whose scheme is a class of the
+	/// document's root ([`ColorScheme::user_class`]).
 	pub fn user_scheme(parts: &RequestParts) -> Option<UserScheme> {
 		(!parts.accepts(MediaType::Html)
 			&& ColorSchemeParams::of(parts).is_none())
@@ -129,7 +129,7 @@ mod test {
 		.unwrap();
 		has(&terminal, &classes::PAGE).xpect_true();
 		has(&terminal, &classes::DARK_SCHEME).xpect_true();
-		// the web adds no scheme class, leaving the OS to drive `color_scheme.js`
+		// the web adds no scheme class, leaving it to the OS
 		let web =
 			PageClasses::resolve(&request("", MediaType::Html), Some(&theme))
 				.unwrap();
