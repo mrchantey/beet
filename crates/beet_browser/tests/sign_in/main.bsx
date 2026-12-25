@@ -1,0 +1,25 @@
+<!--
+A guestbook whose user also signs in to their own atproto account, from the
+extension. The account's records and the guestbook's messages are kept apart.
+-->
+<Package name="sign-in" version="0.0.1">
+	<Runtime name="guestbook-sign-in" platform="browser" features=["web_extension_test", "atproto"]/>
+</Package>
+<RuntimeConfig title="Garden" homepage="https://garden.example"/>
+<BrowserExtension
+	title="Guestbook"
+	gecko_id="guestbook@example.org"
+	sites=["http://127.0.0.1/*"]
+/>
+<ExtensionSignIn providers=["127.0.0.1"]/>
+<IndexedDbStore db_name="guestbook" {(JsonTableStore, SiteTableStore)}/>
+<IndexedDbStore db_name="account" {(JsonTableStore, UserTableStore)}/>
+<ExtensionBrowser {Guestbook}/>
+<Router {Layout(Template("PageShell"))}>
+	<GuestbookPanel/>
+	<GuestbookReply/>
+	<TakeBackSite/>
+	<Route path="account" {PrefabPage}><template><ExtensionAccount/></template></Route>
+	<StartSignIn/>
+	<EndSignIn/>
+</Router>

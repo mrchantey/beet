@@ -59,7 +59,7 @@ impl ExtensionBuild {
 		let source = BlobStore::new(FsStore::new(dir.clone()));
 		let entry =
 			PackageCompiler::entry_in(&parsers, &source, &default()).await?;
-		let (extension, sends) =
+		let (extension, sends, sign_in) =
 			Self::declared(&parsers, &source, &entry).await?;
 		let runtimes = RuntimeBuild::declared(
 			world,
@@ -102,8 +102,14 @@ impl ExtensionBuild {
 		for (name, text) in [
 			(
 				"manifest.json",
-				ExtensionManifest::new(&package, &extension, runtime, &sends)
-					.to_json_string(),
+				ExtensionManifest::new(
+					&package,
+					&extension,
+					runtime,
+					&sends,
+					sign_in.as_ref(),
+				)
+				.to_json_string(),
 			),
 			(
 				"background.js",
@@ -164,12 +170,13 @@ impl ExtensionBuild {
 		.xok()
 	}
 
-	/// The extension the entry at `entry` declares, and all its routes send.
+	/// The extension the entry at `entry` declares, all its routes send and how
+	/// its user signs in.
 	async fn declared(
 		parsers: &DocParsers,
 		source: &BlobStore,
 		entry: &FwdPath,
-	) -> Result<(BrowserExtension, Vec<Sends>)> {
+	) -> Result<(BrowserExtension, Vec<Sends>, Option<ExtensionSignIn>)> {
 		let document =
 			parsers.read(&source.get_media(entry).await?, Some(entry))?;
 		let found = SceneMetaHoist::components::<BrowserExtension>(
@@ -185,8 +192,17 @@ impl ExtensionBuild {
 		.into_iter()
 		.map(|(_, sends)| sends)
 		.collect();
+		let sign_in = SceneMetaHoist::components::<ExtensionSignIn>(
+			&parsers.types().read(),
+			parsers.def_ids(),
+			document.body(),
+		)?;
+		if sign_in.len() > 1 {
+			bevybail!("`{entry}` declares several <ExtensionSignIn/>");
+		}
+		let sign_in = sign_in.into_iter().next().map(|(_, sign_in)| sign_in);
 		match found.as_slice() {
-			[(_, extension)] => (extension.clone(), sends).xok(),
+			[(_, extension)] => (extension.clone(), sends, sign_in).xok(),
 			[] => bevybail!("`{entry}` declares no <BrowserExtension/>"),
 			_ => bevybail!("`{entry}` declares several <BrowserExtension/>"),
 		}

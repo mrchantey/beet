@@ -31,10 +31,18 @@ use beet_ui::prelude::*;
 /// The page's user then signs in with a [`SignIn`], ie a
 /// `<UserAccountControl/>` or a script's `target.sign_in(account)`.
 ///
+/// A browser extension of the package signs its user in as the same client, its
+/// own address beside the callback's: `extensions` lists each, what a browser
+/// calls `identity.getRedirectURL()`, ie
+/// `https://<id>.chromiumapp.org/`.
+///
 /// `groups` asks for the user's own part in atmosphere groups too, what a
 /// `<GroupMembership/>` or another of the group controls acts by.
 #[template]
-pub fn AtprotoSignInRoutes(#[prop] groups: bool) -> impl Bundle {
+pub fn AtprotoSignInRoutes(
+	#[prop] groups: bool,
+	#[prop] extensions: Vec<SmolStr>,
+) -> impl Bundle {
 	(
 		OnSpawn::insert_option(groups.then_some(SignInGroups)),
 		children![
@@ -43,7 +51,7 @@ pub fn AtprotoSignInRoutes(#[prop] groups: bool) -> impl Bundle {
 				OAuthPublic::METADATA_PATH,
 				Action::<Request, Response>::new_async(
 					async move |cx: ActionContext<Request>| -> Result<Response> {
-						AtprotoSignInRoutes::metadata(&cx.caller).await
+						AtprotoSignInRoutes::metadata(&cx.caller, &extensions).await
 					},
 				),
 			),
@@ -68,7 +76,10 @@ struct SignInGroups;
 
 impl AtprotoSignInRoutes {
 	/// The client metadata of the site `route` is served by.
-	async fn metadata(route: &AsyncEntity) -> Result<Response> {
+	async fn metadata(
+		route: &AsyncEntity,
+		extensions: &[SmolStr],
+	) -> Result<Response> {
 		let scope = SignInScope::of(route).await?;
 		let (site, name) = route
 			.with_state::<Res<RuntimeConfig>, _>(|_, config| {
@@ -78,14 +89,15 @@ impl AtprotoSignInRoutes {
 				))
 			})
 			.await??;
-		OAuthPublic::metadata(&site, &name, &scope)
+		OAuthPublic::metadata(&site, &name, &scope, extensions)
 			.xmap(|metadata| Response::ok_text(metadata.to_json_string()))
 			.with_content_type(MediaType::Json)
 			.xok()
 	}
 
 	/// Observer: sign the runtime's user in for the package a [`SignIn`]
-	/// reaches, leaving the page for their server.
+	/// reaches, leaving the page for their server or showing it in the
+	/// runtime's [`SignInWindow`].
 	pub(crate) fn sign_in(ev: On<SignIn>, mut commands: Commands) {
 		let account = ev.account.clone();
 		Self::answer(
@@ -99,12 +111,35 @@ impl AtprotoSignInRoutes {
 						linked.get(entity)?.address()
 					})
 					.await??;
+				if sign_in.window().is_some() {
+					let site = Self::homepage(&entity).await?;
+					sign_in.by_window(&site, &account, &scope, package).await?;
+					return sign_in.restore(entity.world()).await;
+				}
 				let url = sign_in
 					.begin(&account, &scope, package, Self::here()?)
 					.await?;
 				Self::leave(&url)
 			},
 		);
+	}
+
+	/// The address of the package's site, whose client a runtime on no page of
+	/// it signs in as.
+	async fn homepage(entity: &AsyncEntity) -> Result<SmolStr> {
+		entity
+			.with_state::<Option<Res<RuntimeConfig>>, _>(|_, config| {
+				config
+					.and_then(|config| config.homepage.clone())
+					.map(|homepage| SmolStr::new(homepage.to_string()))
+					.ok_or_else(|| {
+						bevyhow!(
+							"a user signs in as their site's client, and this \
+							 package names none: `<RuntimeConfig homepage>`"
+						)
+					})
+			})
+			.await?
 	}
 
 	/// Observer: sign the runtime's user out, every page of the origin
