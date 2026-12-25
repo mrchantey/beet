@@ -66,6 +66,10 @@ use alloc::collections::BTreeMap;
 ///   roles ([`RoleRecord`]) and a person's `admin` and `member`, so
 ///   `delete="author, role:moderator"` lets a moderator delete what another
 ///   wrote.
+/// - `labels` names another collection the package keeps itself, whose rows
+///   its moderators label in this one ([`RecordLabel`]), declaring who may as
+///   its `create` and `delete` and nothing more:
+///   `<Collection name="org.beet.beetmania.messageLabel" labels="org.beet.beetmania.message" create="role:moderator" delete="role:moderator"/>`.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default, SceneMeta)]
 pub struct Collection {
@@ -92,6 +96,8 @@ pub struct Collection {
 	pub set: Option<SmolStr>,
 	/// The permissions a `from` collection requests of the user.
 	pub permissions: Vec<Permission>,
+	/// The collection of the package's whose rows its records label.
+	pub labels: Option<SmolStr>,
 }
 
 impl SceneMeta for Collection {
@@ -103,14 +109,15 @@ impl SceneMeta for Collection {
 			));
 		}
 		let declared = cx.get::<Self>()?.clone();
-		let component = match (&declared.from, &declared.fields) {
-			(None, None) => Nsid::parse(&declared.name)
-				.ok()
-				.map(|name| Self::component_fields(cx.world, &name))
-				.transpose()?
-				.flatten(),
-			_ => None,
-		};
+		let component =
+			match (&declared.from, &declared.fields, &declared.labels) {
+				(None, None, None) => Nsid::parse(&declared.name)
+					.ok()
+					.map(|name| Self::component_fields(cx.world, &name))
+					.transpose()?
+					.flatten(),
+				_ => None,
+			};
 		let decl = Self::decl(cx, declared, component)?;
 		Collections::hoist(cx, decl)
 	}
@@ -129,6 +136,9 @@ impl Collection {
 		let name = Nsid::parse(&declared.name).map_err(|err| {
 			error(format!("the collection name `{}` {err}", declared.name))
 		})?;
+		if let Some(subject) = &declared.labels {
+			return Self::label_decl(cx, &declared, name, subject);
+		}
 		let key = declared
 			.key
 			.as_deref()
@@ -206,8 +216,48 @@ impl Collection {
 			fields_document: declared.fields,
 			seed: declared.seed,
 			typed: false,
+			labels: None,
 		}
 		.xok()
+	}
+
+	/// The declaration of `name`, whose records label the rows of `subject`:
+	/// the package's own and [`RecordLabel`]s, `read` the subject's once
+	/// [filled](Collections::fill_labels).
+	fn label_decl(
+		cx: &SceneMetaContext,
+		declared: &Collection,
+		name: Nsid,
+		subject: &str,
+	) -> Result<CollectionDecl> {
+		let subject = Nsid::parse(subject).map_err(|err| {
+			cx.error(format!("`{name}` labels `{subject}`, which {err}"))
+		})?;
+		let written = [
+			("from", declared.from.is_some()),
+			("key", declared.key.is_some()),
+			("seed", declared.seed.is_some()),
+			("read", declared.read.is_some()),
+			("set", declared.set.is_some()),
+			("permissions", !declared.permissions.is_empty()),
+			(
+				"fields",
+				declared.fields.is_some()
+					|| FieldFold::collection(cx, cx.entity)?.is_some(),
+			),
+		];
+		if let Some((written, _)) = written.iter().find(|(_, is)| *is) {
+			return Err(cx.error(format!(
+				"the collection `{name}` labels `{subject}`, so declares no \
+				 `{written}`: a label is read by whoever reads what it \
+				 labels, and holds what every label does"
+			)));
+		}
+		let grants = Grants::declared(cx, declared)?.closed();
+		CollectionDecl::labeling(name, subject)
+			.with_grant(RecordVerb::Create, grants.create)
+			.with_grant(RecordVerb::Delete, grants.delete)
+			.xok()
 	}
 
 	/// The fields of the registered component type whose collection is
@@ -345,6 +395,56 @@ impl Collections {
 		self.0.iter().find(|decl| decl.name == *name)
 	}
 
+	/// The collection whose records label the rows of `subject`.
+	pub fn labels_of(&self, subject: &Nsid) -> Option<&CollectionDecl> {
+		self.0
+			.iter()
+			.find(|decl| decl.labels.as_ref() == Some(subject))
+	}
+
+	/// Give each collection of labels its subject's `read`, so a label is
+	/// read by exactly who reads the row it is of.
+	///
+	/// ## Errors
+	/// Errors where one labels a collection the package does not declare or
+	/// does not keep itself, or that holds labels, and where two label one.
+	pub fn fill_labels(&mut self) -> Result {
+		for index in 0..self.0.len() {
+			let Some(subject) = self.0[index].labels.clone() else {
+				continue;
+			};
+			let name = &self.0[index].name;
+			if let Some(other) =
+				self.labels_of(&subject).filter(|decl| decl.name != *name)
+			{
+				bevybail!(
+					"the collections `{}` and `{name}` both label `{subject}`, \
+					 which one alone does",
+					other.name
+				);
+			}
+			let read = match self.get(&subject) {
+				None => bevybail!(
+					"the collection `{name}` labels `{subject}`, which the \
+					 package does not declare"
+				),
+				Some(decl) if !decl.is_package_kept() => bevybail!(
+					"the collection `{name}` labels `{subject}`, whose \
+					 records are its user's: a package labels what it keeps \
+					 itself, and what a member wrote in its space is labeled \
+					 there"
+				),
+				Some(decl) if decl.labels.is_some() => bevybail!(
+					"the collection `{name}` labels `{subject}`, which holds \
+					 labels itself"
+				),
+				Some(decl) => decl.grants.read.clone(),
+			};
+			self.0[index].grants.read = read;
+		}
+		OK
+	}
+
 	/// Add `decl`, a typed declaration equal to one held already adding
 	/// nothing, so every component keeping one typed row table hoists it
 	/// alike.
@@ -439,6 +539,10 @@ pub struct CollectionDecl {
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
 	#[reflect(@OnMissing::Zero)]
 	pub typed: bool,
+	/// The collection whose rows its records label, each a [`RecordLabel`],
+	/// `None` for any other.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub labels: Option<Nsid>,
 }
 
 impl CollectionDecl {
@@ -495,6 +599,20 @@ impl CollectionDecl {
 			fields_document: None,
 			seed: None,
 			typed: true,
+			labels: None,
+		}
+	}
+
+	/// The collection `name` of the package's own whose records, each a
+	/// [`RecordLabel`], label the rows of `subject`: every verb held by the
+	/// package's own process alone until [`with_grant`](Self::with_grant)
+	/// extends one, `read` as its subject's is read
+	/// ([`Collections::fill_labels`]).
+	pub fn labeling(name: Nsid, subject: Nsid) -> Self {
+		Self {
+			typed: false,
+			labels: Some(subject),
+			..Self::table(name, RecordKeyKind::Any, RecordLabel::fields())
 		}
 	}
 
@@ -935,6 +1053,53 @@ mod test {
 				.xpect_eq(text);
 		}
 		RecordKeyKind::parse("uuid").unwrap_err();
+	}
+
+	/// A label is read by exactly who reads what it is of, whatever the
+	/// order the two are declared in.
+	#[crate::test]
+	fn labels_are_read_as_their_subject_is() {
+		let message = CollectionDecl::table(
+			nsid!("com.example.message"),
+			RecordKeyKind::Tid,
+			ValueSchema::of::<String>(),
+		)
+		.with_grant(RecordVerb::Read, [Grantee::Members]);
+		let labels = CollectionDecl::labeling;
+		let label =
+			labels(nsid!("com.example.messageLabel"), message.name.clone());
+		let mut collections = Collections(vec![label.clone(), message.clone()]);
+		collections.fill_labels().unwrap();
+		collections
+			.labels_of(&message.name)
+			.unwrap()
+			.grants
+			.read
+			.clone()
+			.xpect_eq(vec![Grantee::Members]);
+
+		let refused = |collections: Vec<CollectionDecl>, why: &str| {
+			Collections(collections)
+				.fill_labels()
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(why);
+		};
+		refused(vec![label.clone()], "does not declare");
+		refused(
+			vec![label.clone(), CollectionDecl {
+				owner: Owner::User,
+				..message.clone()
+			}],
+			"its user's",
+		);
+		let of_label = labels(nsid!("com.example.other"), label.name.clone());
+		refused(
+			vec![message.clone(), label.clone(), of_label],
+			"holds labels itself",
+		);
+		let second = labels(nsid!("com.example.other"), message.name.clone());
+		refused(vec![message, label, second], "both label");
 	}
 
 	#[crate::test]

@@ -1,6 +1,7 @@
 //! A [`PdsHost`] as an atmosphere group host: groups founded, and the
-//! methods people join and leave them by.
+//! methods people join, leave and moderate them by.
 use super::account_mail::AccountPerson;
+use super::hosted_moderation::*;
 use super::pds_call::*;
 use super::pds_host::*;
 use crate::prelude::*;
@@ -8,7 +9,7 @@ use beet_core::prelude::*;
 
 /// Beside a [`PdsService`], has it host atmosphere groups too, ie
 /// `<PdsService .. {GroupHost}/>`: it says so to the network, founds groups
-/// and serves the methods people join and leave them by.
+/// and serves the methods people join, leave and moderate them by.
 ///
 /// A group is an account with no password, signed in to by its members as
 /// themselves and acting, at every request, within the roles they hold then.
@@ -153,12 +154,9 @@ impl PdsHost {
 			let (requests, cursor) = group
 				.join_requests(call.limit(50, 100)?, call.param("cursor"))
 				.await?;
-			let mut answer =
-				value!({ "requests": (Value::from_serde(&requests)?) });
-			if let Some(cursor) = cursor {
-				answer.insert("cursor", cursor.to_string())?;
-			}
-			return PdsAnswer::json(answer).xsome().xok();
+			return Self::list_page("requests", (requests, cursor))?
+				.xsome()
+				.xok();
 		}
 		if method == &GroupMethod::DENY_JOIN_REQUEST {
 			let group = self.acting_group(method, call).await?;
@@ -167,16 +165,25 @@ impl PdsHost {
 				.await?;
 			return PdsAnswer::done().xsome().xok();
 		}
-		if ![
-			GroupMethod::REQUEST_JOIN,
-			GroupMethod::CANCEL_JOIN_REQUEST,
-			GroupMethod::LEAVE_GROUP,
-		]
-		.contains(method)
-		{
+		if GroupMethod::OF_GROUP.contains(method) {
+			let group = self.acting_group(method, call).await?;
+			return Self::queue_call(&group, method, call).await?.xsome().xok();
+		}
+		if !GroupMethod::PERSONAL.contains(method) {
 			return Ok(None);
 		}
 		let person = self.group_caller(call, method).await?;
+		if method == &GroupMethod::QUERY_SELF_HISTORY {
+			let group = self.group(&call.need("group", Did::parse)?).await?;
+			let events = group
+				.own_history(
+					&person,
+					call.parsed("subject", LabelSubject::parse)?.as_ref(),
+					Self::event_page(call)?,
+				)
+				.await?;
+			return Self::list_page("events", events)?.xsome().xok();
+		}
 		let input = call.input()?;
 		let group = self.group(&input.need("group", Did::parse)?).await?;
 		if method == &GroupMethod::REQUEST_JOIN {
@@ -189,11 +196,103 @@ impl PdsHost {
 				.await?;
 			return PdsAnswer::json(Value::from_serde(&answer)?).xsome().xok();
 		}
+		let filed = match method == &GroupMethod::SUBMIT_REPORT {
+			true => {
+				let report = input.whole::<ModReport>()?;
+				group.submit_report(&person, &report).await?.xsome()
+			}
+			false if method == &GroupMethod::SUBMIT_APPEAL => group
+				.submit_appeal(
+					&person,
+					&input.need("subject", LabelSubject::parse)?,
+					input.text("note").map(SmolStr::new),
+				)
+				.await?
+				.xsome(),
+			false => None,
+		};
+		if let Some(event) = filed {
+			return PdsAnswer::json(value!({
+				"eventId": (event.event_id.as_str()),
+				"createdAt": (event.created_at.format_iso8601()),
+			}))
+			.xsome()
+			.xok();
+		}
 		match method == &GroupMethod::LEAVE_GROUP {
 			true => group.leave_group(&person).await?,
 			false => group.end_join_request(&person).await?,
 		}
 		PdsAnswer::done().xsome().xok()
+	}
+
+	/// The answer to `method` of `group`'s queue, called by it.
+	async fn queue_call(
+		group: &HostedPds,
+		method: &Nsid,
+		call: &PdsCall,
+	) -> Result<Response> {
+		if method == &GroupMethod::QUERY_SUBJECTS {
+			let page = group
+				.mod_subjects(SubjectPage {
+					status: call.parsed("status", |status| {
+						Value::from(status).into_serde::<SubjectStatus>()?.xok()
+					})?,
+					tags: call
+						.parts
+						.get_params("tags")
+						.into_iter()
+						.map(LabelValue::parse)
+						.collect::<Result<Vec<_>>>()
+						.map_err(|err| PdsRefusal::invalid(err.to_string()))?,
+					sort: SubjectSort::parse(call.param("sort"))?,
+					limit: call.limit(50, 100)?,
+					cursor: call.param("cursor"),
+				})
+				.await?;
+			return Self::list_page("subjects", page);
+		}
+		if method == &GroupMethod::QUERY_SUBJECT_HISTORY {
+			let page = group
+				.mod_history(
+					&call.need("subject", LabelSubject::parse)?,
+					call.parsed("cid", Cid::parse)?.as_ref(),
+					Self::event_page(call)?,
+				)
+				.await?;
+			return Self::list_page("events", page);
+		}
+		let update = call.input()?.whole::<SubjectUpdate>()?;
+		// a session of the group's own is nobody else's doing
+		let moderator = group.approver.as_ref().unwrap_or(&group.did);
+		group
+			.update_subject(moderator, &update)
+			.await?
+			.xmap(Value::from_serde)?
+			.xmap(PdsAnswer::json)
+			.xok()
+	}
+
+	fn event_page(call: &PdsCall) -> Result<EventPage<'_>> {
+		EventPage {
+			newest: EventPage::is_newest(call.param("sort"))?,
+			limit: call.limit(50, 100)?,
+			cursor: call.param("cursor"),
+		}
+		.xok()
+	}
+
+	/// One page of a list, `name`d, and where the next begins.
+	fn list_page<T: Serialize>(
+		name: &str,
+		(items, cursor): (Vec<T>, Option<SmolStr>),
+	) -> Result<Response> {
+		let mut answer = Map::default();
+		answer.insert(name, Value::from_serde(&items)?);
+		if let Some(cursor) = cursor {
+			answer.insert("cursor", cursor.as_str());
+		}
+		PdsAnswer::json(Value::Map(answer)).xok()
 	}
 
 	/// The person whose PDS makes a `call` of `method` for them.
@@ -218,11 +317,7 @@ impl PdsHost {
 		service: &str,
 		method: &Nsid,
 	) -> Result<bool> {
-		([
-			GroupMethod::LIST_JOIN_REQUESTS,
-			GroupMethod::DENY_JOIN_REQUEST,
-		]
-		.contains(method)
+		(GroupMethod::OF_GROUP.contains(method)
 			&& self.group_service()?.as_str() == service)
 			.xok()
 	}
@@ -235,7 +330,10 @@ impl PdsHost {
 	) -> Result<HostedPds> {
 		let caller = self.caller(call).await?;
 		caller.rpc(method.as_str(), &self.group_service()?)?;
-		self.group(&caller.did).await
+		self.group(&caller.did)
+			.await?
+			.with_approver(caller.approver().cloned())
+			.xok()
 	}
 
 	/// The group `did`, open here.

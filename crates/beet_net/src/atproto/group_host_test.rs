@@ -169,6 +169,52 @@ async fn beet_host(world: &GroupHostWorld) -> PdsHost {
 	host
 }
 
+/// `person` reports `subject` to `group`, wherever each is kept.
+async fn reports(person: &PersonGroups, group: &Did, subject: &LabelSubject) {
+	person
+		.report(
+			group,
+			&ModReport::new(subject.clone(), ReportReason::Spam)
+				.with_reason("again"),
+		)
+		.await
+		.unwrap();
+}
+
+/// `person`, whose account is `did`, reads that `group` labeled it and asks
+/// for another look, and once the label is gone has nothing left to ask about.
+async fn is_labeled_and_appeals(
+	person: &PersonGroups,
+	moderation: &GroupModeration,
+	group: &Did,
+	did: &Did,
+) {
+	let subject = LabelSubject::Account(did.clone());
+	let label = LabelValue::parse("off-topic").unwrap();
+	person.appeal(group, &subject, None).await.unwrap_err();
+	moderation.label(&subject, label.clone()).await.unwrap();
+	person
+		.labels(group, &subject)
+		.await
+		.unwrap()
+		.xpect_eq(vec![label.clone()]);
+	let done = person.moderation(group).await.unwrap();
+	done.is_empty().xpect_false();
+	done.iter()
+		.all(|event| event.created_by.is_none())
+		.xpect_true();
+	person
+		.appeal(group, &subject, Some("I was on topic"))
+		.await
+		.unwrap();
+	moderation
+		.unlabel(&subject, &label)
+		.await
+		.unwrap()
+		.xpect_eq(1);
+	person.appeal(group, &subject, None).await.unwrap_err();
+}
+
 /// A login is granted on a PDS that resolves the permission sets it asks by,
 /// and keeps the person's inbox and their packages.
 #[ignore = "live: needs the world `just test-group-host` runs"]
@@ -196,7 +242,13 @@ async fn a_person_signs_in_to_the_reference_pds() {
 #[beet_core::test(timeout_ms = 120_000)]
 async fn joins_and_leaves_a_group_on_the_reference_host() {
 	let world = GroupHostWorld::read().await;
-	let group = world.sign_in(&world.riders, "alice").await;
+	let group = world
+		.sign_in_for(
+			&world.riders,
+			"alice",
+			&format!("{} {}", AtprotoOAuth::SCOPE, AtprotoOAuth::MODERATE),
+		)
+		.await;
 	let bob = world.sign_in(&world.bob, "bob").await;
 	let person = PersonGroups::new(bob.clone()).with_resolver(world.resolver());
 	let roster = GroupRoster::new(group.clone());
@@ -246,6 +298,27 @@ async fn joins_and_leaves_a_group_on_the_reference_host() {
 		.await
 		.unwrap()
 		.xpect_some();
+
+	// what he reports waits for the moderators, who settle it
+	let moderation = GroupModeration::new(group.clone());
+	let alice = LabelSubject::Account(world.alice.clone());
+	reports(&person, &world.riders, &alice).await;
+	let waiting = moderation.queue(Some(SubjectStatus::Open)).await.unwrap();
+	waiting.len().xpect_eq(1);
+	waiting[0].subject.clone().xpect_eq(alice.clone());
+	waiting[0].report_count.xpect_eq(1);
+	moderation.history(&alice).await.unwrap()[0]
+		.created_by
+		.clone()
+		.xpect_eq(Some(world.bob.clone()));
+	moderation.resolve(&alice, Some("a joke")).await.unwrap();
+	moderation
+		.queue(Some(SubjectStatus::Open))
+		.await
+		.unwrap()
+		.xpect_empty();
+	is_labeled_and_appeals(&person, &moderation, &world.riders, &world.bob)
+		.await;
 
 	person.leave(&world.riders).await.unwrap();
 	read.get::<SpacePolicyRecord>(&Rkey::SELF)
@@ -325,6 +398,15 @@ async fn beet_hosts_a_group_of_the_reference_pds() {
 		.iter()
 		.any(|listed| listed.did == world.erin)
 		.xpect_true();
+	reports(
+		&person,
+		&garden,
+		&LabelSubject::Account(world.alice.clone()),
+	)
+	.await;
+	let moderation =
+		GroupModeration::new(Pds::new(host.account(&garden).await.unwrap()));
+	is_labeled_and_appeals(&person, &moderation, &garden, &world.erin).await;
 	person.leave(&garden).await.unwrap();
 	person
 		.standing(&garden)

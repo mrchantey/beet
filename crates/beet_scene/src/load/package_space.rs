@@ -46,6 +46,31 @@ impl PackageSpaceQuery<'_, '_> {
 		.map(Some)
 	}
 
+	/// The account `entity`'s package is of, `None` where only the
+	/// placeholder has it and the document declares no account above it: a
+	/// site's page loads its package from the site, which says nothing of
+	/// whose it is.
+	///
+	/// ## Errors
+	/// Errors where no package is linked above `entity`.
+	pub fn authority(&self, entity: Entity) -> Result<Option<Did>> {
+		let linked = self.linked.get(entity)?;
+		let did = linked.package().record().uri.did();
+		if did.as_str() != PackageLoader::LOCAL_DID {
+			return did.clone().xsome().xok();
+		}
+		// the user's own account is who is looking, not whose it is
+		match self.accounts.is_user(entity) {
+			true => None,
+			false => self
+				.accounts
+				.get(entity)
+				.ok()
+				.map(|account| account.did().clone()),
+		}
+		.xok()
+	}
+
 	/// The space of `entity`'s package, the placeholder's where it is given
 	/// no account.
 	///

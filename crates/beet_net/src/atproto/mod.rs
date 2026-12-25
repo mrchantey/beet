@@ -123,8 +123,10 @@ pub mod pds_test;
 mod repo_duties;
 mod space;
 mod sync;
+mod takedown;
 mod user_account;
 mod user_group;
+mod user_moderation;
 pub use atproto_account::*;
 pub use atproto_plugin::*;
 pub use blob_cache::*;
@@ -148,6 +150,7 @@ pub use space::*;
 pub use sync::*;
 pub use user_account::*;
 pub use user_group::*;
+pub use user_moderation::*;
 #[cfg(feature = "atproto")]
 mod account_key;
 #[cfg(all(
@@ -158,6 +161,8 @@ mod account_key;
 	not(target_arch = "wasm32")
 ))]
 mod group_host_test;
+#[cfg(feature = "atproto")]
+mod group_moderation;
 #[cfg(feature = "atproto")]
 mod group_move;
 #[cfg(feature = "atproto")]
@@ -191,6 +196,8 @@ mod user_groups;
 mod xrpc_pds;
 #[cfg(feature = "atproto")]
 pub use account_key::*;
+#[cfg(feature = "atproto")]
+pub use group_moderation::*;
 #[cfg(feature = "atproto")]
 pub use group_move::*;
 #[cfg(feature = "atproto")]

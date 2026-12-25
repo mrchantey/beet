@@ -162,6 +162,8 @@ mod analytics;
 #[cfg(feature = "json")]
 mod document_store;
 #[cfg(feature = "json")]
+mod row_takedowns;
+#[cfg(feature = "json")]
 mod seed_file;
 #[cfg(feature = "json")]
 mod space_members;

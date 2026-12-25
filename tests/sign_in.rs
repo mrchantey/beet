@@ -349,7 +349,8 @@ async fn a_provider_lacking_something_is_named(driver: Driver) {
 async fn a_person_begins_an_account_and_gets_back_in(driver: Driver) {
 	const EMAIL: &str = "bea@example.com";
 	let publisher = TestPds::spawn(did()).await;
-	let provider = ServedPds::spawn_with(publisher.plc.clone(), |_, _| {}).await;
+	let provider =
+		ServedPds::spawn_with(publisher.plc.clone(), |_, _| {}).await;
 	let mut host =
 		SignInHost::open_at(driver, publisher, provider.url.clone()).await;
 	let name = provider.url.replace("http://", "");

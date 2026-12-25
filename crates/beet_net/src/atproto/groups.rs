@@ -31,6 +31,41 @@ pub(super) async fn answered(
 /// The path a call of `method` is made at.
 pub(super) fn path(method: &Nsid) -> String { format!("/xrpc/{method}") }
 
+/// Every item of the list `name` that `method` answers, asked with `params`
+/// a page at a time through `send`.
+pub(super) async fn listed<T: DeserializeOwned, Fut>(
+	method: &Nsid,
+	name: &str,
+	params: &[(&str, String)],
+	send: impl Fn(Request) -> Fut,
+) -> Result<Vec<T>>
+where
+	Fut: Future<Output = Result<Response>>,
+{
+	let mut items = Vec::new();
+	let mut cursor = None::<String>;
+	loop {
+		let mut request = Request::get(path(method));
+		for (param, value) in params {
+			request = request.with_param(param, value);
+		}
+		if let Some(cursor) = &cursor {
+			request = request.with_param("cursor", cursor);
+		}
+		let answer = answered(method, send(request).await?)
+			.await?
+			.json::<Value>()
+			.await?;
+		let page = answer[name].clone().into_serde::<Vec<T>>()?;
+		cursor = answer["cursor"].as_str().ok().map(String::from);
+		let is_last = page.is_empty() || cursor.is_none();
+		items.extend(page);
+		if is_last {
+			return items.xok();
+		}
+	}
+}
+
 /// A person's own side of the groups they are in, asked to or would join,
 /// through their account: their inbox, their confirmations and the calls
 /// their PDS signs to a group's host.
@@ -176,7 +211,7 @@ impl PersonGroups {
 	}
 
 	/// The handle `account` goes by, else its did.
-	async fn handle(&self, account: &Did) -> SmolStr {
+	pub(super) async fn handle(&self, account: &Did) -> SmolStr {
 		self.resolver
 			.resolve(account)
 			.await
@@ -398,7 +433,7 @@ impl PersonGroups {
 	}
 
 	/// The service `group`'s host takes a person's calls at.
-	async fn host(&self, group: &Did) -> Result<SmolStr> {
+	pub(super) async fn host(&self, group: &Did) -> Result<SmolStr> {
 		let pds = self.resolver.resolve(group).await?.pds_endpoint()?;
 		Self::group_service(&Self::described(&pds).await?).xok()
 	}
@@ -428,7 +463,7 @@ impl PersonGroups {
 	}
 
 	/// Call `method` at `group`'s host as this person, through their PDS.
-	async fn call(
+	pub(super) async fn call(
 		&self,
 		group: &Did,
 		method: Nsid,
@@ -584,32 +619,15 @@ impl GroupRoster {
 
 	/// Who waits to be let in, oldest first.
 	pub async fn requests(&self) -> Result<Vec<JoinRequest>> {
-		#[derive(Deserialize)]
-		struct Page {
-			requests: Vec<JoinRequest>,
-			#[serde(default)]
-			cursor: Option<SmolStr>,
-		}
-		let method = GroupMethod::LIST_JOIN_REQUESTS;
-		let mut requests = Vec::new();
-		let mut cursor = None::<SmolStr>;
-		loop {
-			let mut request = Request::get(path(&method));
-			if let Some(cursor) = &cursor {
-				request = request.with_param("cursor", cursor);
-			}
-			let page = answered(&method, self.account.xrpc(request).await?)
-				.await?
-				.json::<Page>()
-				.await?;
-			let done = page.requests.is_empty() || page.cursor.is_none();
-			requests.extend(page.requests);
-			cursor = page.cursor;
-			if done {
-				requests.sort_by_key(|request| request.created_at);
-				return requests.xok();
-			}
-		}
+		let mut requests = listed::<JoinRequest, _>(
+			&GroupMethod::LIST_JOIN_REQUESTS,
+			"requests",
+			&[],
+			|request| self.account.xrpc(request),
+		)
+		.await?;
+		requests.sort_by_key(|request| request.created_at);
+		requests.xok()
 	}
 
 	/// Turn `did` down: their request denied, and any invitation this group

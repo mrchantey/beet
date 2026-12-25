@@ -556,6 +556,35 @@ mod test {
 			))
 			.xpect_contains(&format!("{bob} member\n"));
 
+		// its rules are its admins' to make and every member's to read
+		let as_ada = format!("--account={GARDEN} --member={ADA}");
+		let added = garden
+			.run(&format!(
+				"rules/add . {as_ada} --title=Kindness --text=slugs"
+			))
+			.await;
+		let rule = added.trim().strip_prefix("added ").unwrap();
+		garden
+			.run(&format!("rules/list . --account={GARDEN} --member={BOB}"))
+			.await
+			.xpect_eq(format!("{rule} Kindness: slugs\n"));
+		// acting as the group is held to the roles of whoever approved it
+		garden.provider.approve_as(&did(GARDEN), &bob);
+		garden.sign_in(GARDEN).await;
+		garden
+			.refused(&format!("rules/remove . {as_ada} --rule={rule}"))
+			.await
+			.xpect_contains("collection=org.atgrp.rule&action=delete");
+		garden.provider.approve_as(&did(GARDEN), &did(ADA));
+		garden.sign_in(GARDEN).await;
+		garden
+			.run(&format!("rules/remove . {as_ada} --rule={rule}"))
+			.await;
+		garden
+			.run(&format!("rules/list . {as_ada}"))
+			.await
+			.xpect_eq("");
+
 		// a member reads the package, and writes no branch until a role may
 		garden
 			.refused(&compile)

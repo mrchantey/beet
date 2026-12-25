@@ -147,7 +147,8 @@
         "from",
         "fields",
         "fields_document",
-        "seed"
+        "seed",
+        "labels"
       ],
       "properties": {
         "fields": {
@@ -168,6 +169,10 @@
           "type": "ref"
         },
         "key": {
+          "type": "string"
+        },
+        "labels": {
+          "format": "nsid",
           "type": "string"
         },
         "name": {

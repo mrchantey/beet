@@ -2111,6 +2111,7 @@ mod test {
 		<StringField name="page" set="action:visits/create"/>
 		<CounterField name="count" increment="anyone"/>
 	</Collection>
+	<Collection name="org.beet.beetmania.visitLabel" owner="package" labels="org.beet.beetmania.visit" create="role:moderator"/>
 	<Collection name="app.bsky.actor.profile" from="public"/>
 	<Instance document="./pages/Card" props={title:"One"}/>
 	<Instance document="pages/About.bsx" {LoadRoot}/>

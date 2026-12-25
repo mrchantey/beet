@@ -135,10 +135,11 @@ impl LexiconSet {
 			(LexiconSchema::Union { .. }, _) => refuse(path, "a union member"),
 			(LexiconSchema::Unknown { .. }, Value::Map(_)) => Ok(()),
 			(LexiconSchema::Unknown { .. }, _) => refuse(path, "an object"),
-			(LexiconSchema::Space { .. }, _) => {
+			(LexiconSchema::Space { .. } | LexiconSchema::Token { .. }, _) => {
 				bevybail!(
-					"{}: a space type describes no value",
-					Self::location(path)
+					"{}: a `{}` describes no value",
+					Self::location(path),
+					schema.kind()
 				)
 			}
 		}

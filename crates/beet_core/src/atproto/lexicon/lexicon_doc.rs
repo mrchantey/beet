@@ -145,6 +145,13 @@ pub enum LexiconSchema {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		description: Option<SmolStr>,
 	},
+	/// A word that means itself alone: no value has this shape, a string holds
+	/// its id, ie a report's `org.atgrp.mod.defs#reasonSpam`.
+	Token {
+		/// What the word means.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		description: Option<SmolStr>,
+	},
 	/// A space type, only ever a lexicon's `main`: a declaration defining no
 	/// schema, the consent boundary a space's access is granted by.
 	Space {
@@ -287,6 +294,7 @@ impl LexiconSchema {
 			Self::Ref { .. } => "ref",
 			Self::Union { .. } => "union",
 			Self::Unknown { .. } => "unknown",
+			Self::Token { .. } => "token",
 			Self::Space { .. } => "space",
 		}
 	}
@@ -321,7 +329,8 @@ impl LexiconSchema {
 			| Self::Bytes
 			| Self::CidLink
 			| Self::Blob
-			| Self::Unknown { .. } => {}
+			| Self::Unknown { .. }
+			| Self::Token { .. } => {}
 		}
 		Ok(())
 	}

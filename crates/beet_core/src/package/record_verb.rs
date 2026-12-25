@@ -1001,6 +1001,7 @@ mod test {
 			fields_document: None,
 			seed: None,
 			typed: false,
+			labels: None,
 		}
 	}
 

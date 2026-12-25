@@ -145,6 +145,8 @@ beet groups/move/garden.example.com --host=https://pds.example.com --account=ada
 
 Whoever you name, `{GroupHost{founders:["did:plc:.."]}}`, may bring a group here or found one at `/account/create-group`, and with `{GroupHost{open:true}}` anyone may. Everything the group holds moves, its people sign in to it again, and an invitation nobody has taken up comes along where both hosts are beet's. A move that stops partway is finished by running it again.
 
+What a member reports waits in a queue the server keeps for the group's moderators, private to it, and no record of the group's: a page shows it to them with `<ModerationQueue/>`, see [Scenes](/docs/scenes). A group moving to another host of beet's takes it along, and leaves it behind where it moves to any other.
+
 ## Move an account in or out
 
 The protocol's own account migration works both ways, so a tool written for any PDS moves an account here and away. The one thing such a tool may leave behind is the files of a person's private spaces, which it is told nothing of: beet's own [`account/move`](/docs/how-to/keep-your-account) asks for each space's list and carries them. The code a move asks for is sent to the person, or comes from you where the server sends no mail.

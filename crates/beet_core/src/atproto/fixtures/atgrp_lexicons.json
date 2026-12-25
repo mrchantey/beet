@@ -575,6 +575,81 @@
 		},
 		{
 			"lexicon": 1,
+			"id": "org.atgrp.labeler",
+			"defs": {
+				"main": {
+					"type": "record",
+					"description": "The group's label values and the reports it accepts. Written by the group in the members space.",
+					"key": "literal:self",
+					"record": {
+						"type": "object",
+						"required": [
+							"policies"
+						],
+						"properties": {
+							"policies": {
+								"type": "ref",
+								"ref": "#policies"
+							},
+							"reasonTypes": {
+								"type": "array",
+								"description": "Accepted report reasons. Omit to accept all.",
+								"items": {
+									"type": "ref",
+									"ref": "org.atgrp.mod.defs#reasonType"
+								}
+							},
+							"subjectTypes": {
+								"type": "array",
+								"description": "Accepted report subject types. Omit to accept all.",
+								"items": {
+									"type": "string",
+									"knownValues": [
+										"account",
+										"record"
+									]
+								}
+							},
+							"subjectCollections": {
+								"type": "array",
+								"description": "Accepted report record types. Omit to accept all.",
+								"items": {
+									"type": "string",
+									"format": "nsid"
+								}
+							}
+						}
+					}
+				},
+				"policies": {
+					"type": "object",
+					"description": "The group's label values and their definitions.",
+					"required": [
+						"labelValues"
+					],
+					"properties": {
+						"labelValues": {
+							"type": "array",
+							"description": "Label values the group applies.",
+							"items": {
+								"type": "ref",
+								"ref": "com.atproto.label.defs#labelValue"
+							}
+						},
+						"labelValueDefinitions": {
+							"type": "array",
+							"description": "Definitions for group-defined label values.",
+							"items": {
+								"type": "ref",
+								"ref": "com.atproto.label.defs#labelValueDefinition"
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"lexicon": 1,
 			"id": "org.atgrp.leaveGroup",
 			"defs": {
 				"main": {
@@ -722,6 +797,712 @@
 						"org.atgrp.config",
 						"com.atproto.label.record",
 						"com.atproto.space.policy"
+					]
+				}
+			}
+		},
+		{
+			"lexicon": 1,
+			"id": "org.atgrp.mod.defs",
+			"defs": {
+				"reasonType": {
+					"type": "string",
+					"knownValues": [
+						"org.atgrp.mod.defs#reasonSpam",
+						"org.atgrp.mod.defs#reasonViolation",
+						"org.atgrp.mod.defs#reasonMisleading",
+						"org.atgrp.mod.defs#reasonNsfw",
+						"org.atgrp.mod.defs#reasonRude",
+						"org.atgrp.mod.defs#reasonOther"
+					]
+				},
+				"reasonSpam": {
+					"type": "token",
+					"description": "Spam or unwanted promotion."
+				},
+				"reasonViolation": {
+					"type": "token",
+					"description": "Breaks a group rule."
+				},
+				"reasonMisleading": {
+					"type": "token",
+					"description": "Misleading content, impersonation, or scams."
+				},
+				"reasonNsfw": {
+					"type": "token",
+					"description": "Unwanted or unlabeled NSFW content."
+				},
+				"reasonRude": {
+					"type": "token",
+					"description": "Rude, harassing, or hateful content."
+				},
+				"reasonOther": {
+					"type": "token",
+					"description": "Anything else."
+				},
+				"subjectView": {
+					"type": "object",
+					"description": "A subject in the moderation queue.",
+					"required": [
+						"subject",
+						"status",
+						"createdAt",
+						"updatedAt"
+					],
+					"properties": {
+						"subject": {
+							"type": "string",
+							"format": "uri",
+							"description": "An account DID or record URI."
+						},
+						"cid": {
+							"type": "string",
+							"format": "cid",
+							"description": "If set, a specific version of the record."
+						},
+						"status": {
+							"type": "string",
+							"enum": [
+								"open",
+								"resolved"
+							]
+						},
+						"createdAt": {
+							"type": "string",
+							"format": "datetime"
+						},
+						"updatedAt": {
+							"type": "string",
+							"format": "datetime"
+						},
+						"reportCount": {
+							"type": "integer",
+							"minimum": 0
+						},
+						"tags": {
+							"type": "array",
+							"description": "Free-form moderator tags in label value syntax ([a-z-]+).",
+							"items": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 128
+							}
+						}
+					}
+				},
+				"eventView": {
+					"type": "object",
+					"description": "An event in a subject's moderation history.",
+					"required": [
+						"eventId",
+						"createdAt",
+						"subject",
+						"event"
+					],
+					"properties": {
+						"eventId": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 512
+						},
+						"createdAt": {
+							"type": "string",
+							"format": "datetime"
+						},
+						"subject": {
+							"type": "string",
+							"format": "uri",
+							"description": "An account DID or record URI."
+						},
+						"cid": {
+							"type": "string",
+							"format": "cid",
+							"description": "If set, a specific version of the record."
+						},
+						"createdBy": {
+							"type": "string",
+							"format": "did",
+							"description": "May be withheld to protect reporters and moderators."
+						},
+						"event": {
+							"type": "union",
+							"refs": [
+								"#reportEvent",
+								"#appealEvent",
+								"#statusEvent",
+								"#tagEvent",
+								"#labelEvent",
+								"#ejectEvent"
+							]
+						}
+					}
+				},
+				"reportEvent": {
+					"type": "object",
+					"description": "A report was filed.",
+					"required": [
+						"reasonType"
+					],
+					"properties": {
+						"reasonType": {
+							"type": "ref",
+							"ref": "#reasonType"
+						},
+						"reason": {
+							"type": "string",
+							"maxGraphemes": 2000,
+							"maxLength": 20000
+						},
+						"rule": {
+							"type": "string",
+							"format": "at-uri"
+						}
+					}
+				},
+				"appealEvent": {
+					"type": "object",
+					"description": "An appeal was filed.",
+					"properties": {
+						"note": {
+							"type": "string",
+							"maxGraphemes": 2000,
+							"maxLength": 20000
+						}
+					}
+				},
+				"statusEvent": {
+					"type": "object",
+					"description": "A moderator changed the subject's status or added a note.",
+					"required": [
+						"status"
+					],
+					"properties": {
+						"status": {
+							"type": "string",
+							"enum": [
+								"open",
+								"resolved"
+							],
+							"description": "The status after this event."
+						},
+						"note": {
+							"type": "string",
+							"maxGraphemes": 2000,
+							"maxLength": 20000,
+							"description": "Only visible to moderators."
+						}
+					}
+				},
+				"tagEvent": {
+					"type": "object",
+					"description": "A moderator added or removed tags.",
+					"properties": {
+						"add": {
+							"type": "array",
+							"items": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 128
+							}
+						},
+						"remove": {
+							"type": "array",
+							"items": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 128
+							}
+						}
+					}
+				},
+				"labelEvent": {
+					"type": "object",
+					"description": "A label record was written or deleted.",
+					"required": [
+						"uri",
+						"val"
+					],
+					"properties": {
+						"uri": {
+							"type": "string",
+							"format": "at-uri",
+							"description": "The label record."
+						},
+						"val": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 128
+						},
+						"deleted": {
+							"type": "boolean",
+							"default": false
+						}
+					}
+				},
+				"ejectEvent": {
+					"type": "object",
+					"description": "The subject was ejected from the group.",
+					"properties": {}
+				}
+			}
+		},
+		{
+			"lexicon": 1,
+			"id": "org.atgrp.mod.querySelfHistory",
+			"defs": {
+				"main": {
+					"type": "query",
+					"description": "Get moderation history for the caller's account and records. Omits reports, notes, tags, and who acted. Works for former members. Requires service auth.",
+					"parameters": {
+						"type": "params",
+						"required": [
+							"group"
+						],
+						"properties": {
+							"group": {
+								"type": "string",
+								"format": "did"
+							},
+							"subject": {
+								"type": "string",
+								"format": "uri",
+								"description": "The caller's DID or one of their record URIs. Omit for all."
+							},
+							"sort": {
+								"type": "string",
+								"knownValues": [
+									"newest",
+									"oldest"
+								],
+								"default": "newest"
+							},
+							"limit": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 100,
+								"default": 50
+							},
+							"cursor": {
+								"type": "string"
+							}
+						}
+					},
+					"output": {
+						"encoding": "application/json",
+						"schema": {
+							"type": "object",
+							"required": [
+								"events"
+							],
+							"properties": {
+								"cursor": {
+									"type": "string"
+								},
+								"events": {
+									"type": "array",
+									"items": {
+										"type": "ref",
+										"ref": "org.atgrp.mod.defs#eventView"
+									}
+								}
+							}
+						}
+					},
+					"errors": [
+						{
+							"name": "GroupNotFound"
+						},
+						{
+							"name": "InvalidSubject",
+							"description": "The subject isn't the caller's account or record."
+						},
+						{
+							"name": "InvalidCursor"
+						}
+					]
+				}
+			}
+		},
+		{
+			"lexicon": 1,
+			"id": "org.atgrp.mod.querySubjectHistory",
+			"defs": {
+				"main": {
+					"type": "query",
+					"description": "Get a subject's moderation history. Requires auth as the group.",
+					"parameters": {
+						"type": "params",
+						"required": [
+							"subject"
+						],
+						"properties": {
+							"subject": {
+								"type": "string",
+								"format": "uri",
+								"description": "An account DID or record URI."
+							},
+							"cid": {
+								"type": "string",
+								"format": "cid",
+								"description": "If set, only this version of the record."
+							},
+							"sort": {
+								"type": "string",
+								"knownValues": [
+									"newest",
+									"oldest"
+								],
+								"default": "newest"
+							},
+							"limit": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 100,
+								"default": 50
+							},
+							"cursor": {
+								"type": "string"
+							}
+						}
+					},
+					"output": {
+						"encoding": "application/json",
+						"schema": {
+							"type": "object",
+							"required": [
+								"events"
+							],
+							"properties": {
+								"cursor": {
+									"type": "string"
+								},
+								"events": {
+									"type": "array",
+									"items": {
+										"type": "ref",
+										"ref": "org.atgrp.mod.defs#eventView"
+									}
+								}
+							}
+						}
+					},
+					"errors": [
+						{
+							"name": "InvalidSubject",
+							"description": "The subject isn't in this group."
+						},
+						{
+							"name": "InvalidCursor"
+						}
+					]
+				}
+			}
+		},
+		{
+			"lexicon": 1,
+			"id": "org.atgrp.mod.querySubjects",
+			"defs": {
+				"main": {
+					"type": "query",
+					"description": "List subjects in the moderation queue. Requires auth as the group.",
+					"parameters": {
+						"type": "params",
+						"properties": {
+							"status": {
+								"type": "string",
+								"enum": [
+									"open",
+									"resolved"
+								],
+								"description": "Omit for all."
+							},
+							"tags": {
+								"type": "array",
+								"maxLength": 25,
+								"description": "Only subjects with any of these tags.",
+								"items": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 128
+								}
+							},
+							"sort": {
+								"type": "string",
+								"knownValues": [
+									"oldest",
+									"newest",
+									"updated"
+								],
+								"default": "oldest",
+								"description": "oldest and newest go by createdAt. updated puts the latest updatedAt first."
+							},
+							"limit": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 100,
+								"default": 50
+							},
+							"cursor": {
+								"type": "string"
+							}
+						}
+					},
+					"output": {
+						"encoding": "application/json",
+						"schema": {
+							"type": "object",
+							"required": [
+								"subjects"
+							],
+							"properties": {
+								"cursor": {
+									"type": "string"
+								},
+								"subjects": {
+									"type": "array",
+									"items": {
+										"type": "ref",
+										"ref": "org.atgrp.mod.defs#subjectView"
+									}
+								}
+							}
+						}
+					},
+					"errors": [
+						{
+							"name": "InvalidCursor"
+						}
+					]
+				}
+			}
+		},
+		{
+			"lexicon": 1,
+			"id": "org.atgrp.mod.submitAppeal",
+			"defs": {
+				"main": {
+					"type": "procedure",
+					"description": "Appeal a label or ejection on the caller's account or one of their records, reopening it in the moderation queue. Works for former members. Requires service auth.",
+					"input": {
+						"encoding": "application/json",
+						"schema": {
+							"type": "object",
+							"required": [
+								"group",
+								"subject"
+							],
+							"properties": {
+								"group": {
+									"type": "string",
+									"format": "did"
+								},
+								"subject": {
+									"type": "string",
+									"format": "uri",
+									"description": "The caller's DID or one of their record URIs."
+								},
+								"note": {
+									"type": "string",
+									"maxGraphemes": 2000,
+									"maxLength": 20000
+								}
+							}
+						}
+					},
+					"output": {
+						"encoding": "application/json",
+						"schema": {
+							"type": "object",
+							"required": [
+								"eventId",
+								"createdAt"
+							],
+							"properties": {
+								"eventId": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 512
+								},
+								"createdAt": {
+									"type": "string",
+									"format": "datetime"
+								}
+							}
+						}
+					},
+					"errors": [
+						{
+							"name": "GroupNotFound"
+						},
+						{
+							"name": "InvalidSubject",
+							"description": "The subject isn't the caller's account or record."
+						},
+						{
+							"name": "NotAppealable",
+							"description": "The subject has no label or ejection."
+						}
+					]
+				}
+			}
+		},
+		{
+			"lexicon": 1,
+			"id": "org.atgrp.mod.submitReport",
+			"defs": {
+				"main": {
+					"type": "procedure",
+					"description": "Report an account or record in a group, opening or reopening it in the moderation queue. The caller must be able to read the subject's space. Requires service auth.",
+					"input": {
+						"encoding": "application/json",
+						"schema": {
+							"type": "object",
+							"required": [
+								"group",
+								"subject",
+								"reasonType"
+							],
+							"properties": {
+								"group": {
+									"type": "string",
+									"format": "did"
+								},
+								"subject": {
+									"type": "string",
+									"format": "uri",
+									"description": "An account DID or record URI."
+								},
+								"cid": {
+									"type": "string",
+									"format": "cid",
+									"description": "If set, a specific version of the record."
+								},
+								"reasonType": {
+									"type": "ref",
+									"ref": "org.atgrp.mod.defs#reasonType",
+									"description": "For reasonViolation, cite the broken rule in rule."
+								},
+								"reason": {
+									"type": "string",
+									"maxGraphemes": 2000,
+									"maxLength": 20000
+								},
+								"rule": {
+									"type": "string",
+									"format": "at-uri",
+									"description": "The group rule the subject breaks."
+								}
+							}
+						}
+					},
+					"output": {
+						"encoding": "application/json",
+						"schema": {
+							"type": "object",
+							"required": [
+								"eventId",
+								"createdAt"
+							],
+							"properties": {
+								"eventId": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 512
+								},
+								"createdAt": {
+									"type": "string",
+									"format": "datetime"
+								}
+							}
+						}
+					},
+					"errors": [
+						{
+							"name": "GroupNotFound"
+						},
+						{
+							"name": "InvalidSubject",
+							"description": "The subject isn't in this group."
+						}
+					]
+				}
+			}
+		},
+		{
+			"lexicon": 1,
+			"id": "org.atgrp.mod.updateSubject",
+			"defs": {
+				"main": {
+					"type": "procedure",
+					"description": "Change a subject's status or tags, or add a note. Omitted fields are left as they are. Requires auth as the group.",
+					"input": {
+						"encoding": "application/json",
+						"schema": {
+							"type": "object",
+							"required": [
+								"subject"
+							],
+							"properties": {
+								"subject": {
+									"type": "string",
+									"format": "uri",
+									"description": "An account DID or record URI."
+								},
+								"cid": {
+									"type": "string",
+									"format": "cid",
+									"description": "If set, a specific version of the record."
+								},
+								"status": {
+									"type": "string",
+									"enum": [
+										"open",
+										"resolved"
+									]
+								},
+								"note": {
+									"type": "string",
+									"maxGraphemes": 2000,
+									"maxLength": 20000
+								},
+								"addTags": {
+									"type": "array",
+									"maxLength": 25,
+									"description": "Tags follow label value syntax ([a-z-]+).",
+									"items": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 128
+									}
+								},
+								"removeTags": {
+									"type": "array",
+									"maxLength": 25,
+									"items": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 128
+									}
+								}
+							}
+						}
+					},
+					"output": {
+						"encoding": "application/json",
+						"schema": {
+							"type": "ref",
+							"ref": "org.atgrp.mod.defs#subjectView"
+						}
+					},
+					"errors": [
+						{
+							"name": "InvalidSubject",
+							"description": "The subject isn't in this group."
+						},
+						{
+							"name": "SubjectNotFound",
+							"description": "The subject has never been reported."
+						}
 					]
 				}
 			}
@@ -916,6 +1697,41 @@
 									"minLength": 1,
 									"maxLength": 512
 								}
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"lexicon": 1,
+			"id": "org.atgrp.rule",
+			"defs": {
+				"main": {
+					"type": "record",
+					"description": "A group rule, written by the group in the members space. Reports can cite it by URI.",
+					"key": "tid",
+					"record": {
+						"type": "object",
+						"required": [
+							"title",
+							"text"
+						],
+						"properties": {
+							"title": {
+								"type": "string",
+								"maxGraphemes": 64,
+								"maxLength": 640
+							},
+							"text": {
+								"type": "string",
+								"maxGraphemes": 2000,
+								"maxLength": 20000
+							},
+							"order": {
+								"type": "integer",
+								"minimum": 0,
+								"description": "Display order, ascending."
 							}
 						}
 					}
