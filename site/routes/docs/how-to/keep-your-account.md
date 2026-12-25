@@ -61,7 +61,7 @@ It asks for your key and puts your did back as it was before the last change, or
 beet account/move ada.example.com --pds=https://pds.example.com --handle=ada.pds.example.com
 ```
 
-Everything is carried to the new host first, your private spaces and their files too, and only then does it ask for the code your old host sends. Until you type it nothing the network sees has changed. Your key stays first in the list, and whoever follows you still does. A new host that asks for an invitation or an address takes `--invite` and `--email`.
+Everything is carried to the new host first, your private spaces and their files too, and only then does it ask for the code your old host sends. Until you type it nothing the network sees has changed. Your key stays first in the list, and whoever follows you still does. A new host that asks for an invitation or an address takes `--invite` and `--email`. To go back to a host you left, which still holds the account closed, move there the same way and give the password you had.
 
 ## Carry on after a host is gone
 

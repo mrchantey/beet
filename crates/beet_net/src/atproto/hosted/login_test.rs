@@ -406,6 +406,35 @@ async fn a_stolen_partition_says_nothing() {
 		.unwrap_err();
 }
 
+/// The host's key for passwords lost, everyone is answered as for a wrong one
+/// and gets back in by choosing another.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn outlives_its_password_key() {
+	let mailing = Mailing::new().await;
+	let host = mailing.host();
+	let did = mailing.sign_up("ada.pds.example", ADA).await;
+	let lost = PasswordVerifier::new(PasswordKeys::generate().unwrap());
+	let login = PasswordLogin::login(&lost, PASSWORD).unwrap();
+	host.set_login(&did, login, None).await.unwrap();
+	let err = mailing
+		.session("ada.pds.example", PASSWORD)
+		.await
+		.unwrap_err();
+	XrpcError::is(&err, "AuthenticationRequired").xpect_true();
+	let address = MailAddress::parse(ADA).unwrap();
+	host.send_password_reset(&address).await.unwrap();
+	host.settle_owed().await.unwrap();
+	let code = mailing.code(ADA);
+	// what a person is told is words alone, never where in the code
+	let short = host.reset_password(&code, "short").await.unwrap_err();
+	PdsRefusal::of(&short)
+		.unwrap()
+		.message
+		.xpect_eq("a password is at least 8 characters");
+	host.reset_password(&code, PASSWORD).await.unwrap();
+	mailing.session("ada.pds.example", PASSWORD).await.unwrap();
+}
+
 /// A set an app names is read from the repo of whoever its name's domain
 /// says publishes it, wherever that is, and written out in full.
 #[beet_core::test(timeout_ms = 60_000)]

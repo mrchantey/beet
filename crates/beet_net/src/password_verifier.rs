@@ -299,6 +299,21 @@ mod test {
 
 	fn keys() -> PasswordKeys { PasswordKeys::generate().unwrap() }
 
+	/// Each is made by `openssl rand -hex 32`, and never shown.
+	#[beet_core::test]
+	fn reads_plain_keys() {
+		let one = "0f".repeat(32);
+		let held = format!("{}\n{one} ", "a1".repeat(32))
+			.parse::<PasswordKeys>()
+			.unwrap();
+		held.to_string()
+			.xpect_eq(format!("{} {one}", "a1".repeat(32)));
+		format!("{held:?}").xnot().xpect_contains(&one);
+		for none in ["", "0f0f", "one:short"] {
+			none.parse::<PasswordKeys>().unwrap_err();
+		}
+	}
+
 	/// One password twice is kept as two rows alike in nothing, and never
 	/// checks under another's key.
 	#[beet_core::test]

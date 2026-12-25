@@ -304,8 +304,8 @@ impl PdsAnswer {
 	}
 
 	/// The answer `err` is: a refusal under its own name, a lost race and a
-	/// missing file under the protocol's, and anything else as the request's fault where its
-	/// message is safe to say.
+	/// missing file under the protocol's, and anything else as the request's
+	/// fault, in its own words.
 	pub fn refusal(err: BevyError) -> Response {
 		let (status, name, message, headers) = match PdsRefusal::of(&err) {
 			Some(refusal) => (
@@ -326,7 +326,7 @@ impl PdsAnswer {
 				(
 					StatusCode::BAD_REQUEST,
 					name.into(),
-					err.to_string(),
+					BevyhowError::unlocated(&err.to_string()),
 					Vec::new(),
 				)
 			}

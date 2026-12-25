@@ -523,7 +523,9 @@ impl PdsHost {
 		}) {
 			return Err(PdsRefusal::new(
 				"AlreadyExists",
-				format!("{did} is an account of this host already"),
+				format!(
+					"{did} is an account of this host already, sign in to it"
+				),
 			)
 			.into());
 		}

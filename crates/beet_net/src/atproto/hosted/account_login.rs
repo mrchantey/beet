@@ -331,7 +331,18 @@ impl PdsHost {
 			self.pretend(&proof)?;
 			return Ok(None);
 		};
-		let approval = provider.check(account.clone(), login, proof).await?;
+		let checked =
+			provider.check(account.clone(), login, proof.clone()).await;
+		let approval = match checked {
+			Ok(approval) => approval,
+			// theirs to mend who runs this, ie by a key put back, and never
+			// told apart by whoever is trying names
+			Err(err) => {
+				error!("{did} cannot be signed in to: {err}");
+				self.pretend(&proof)?;
+				None
+			}
+		};
 		if let Some(login) =
 			approval.as_ref().and_then(|approval| approval.login.clone())
 		{
