@@ -3,38 +3,40 @@
 A site can be authored entirely in markup — no crate, no `main.rs`, no codegen — and served by the prebuilt `beet` CLI (`beet --entry=<dir> serve`). `site/` is the real example; `examples/beetmania` is a smaller one. The same parser, widget library, Material rule set, and multi-target renderer back it as a compiled site.
 
 ## The host (`main.bsx`)
-A `<Router>` whose middleware/server attach as component spreads, then the site config as child tags. The whole site, declared in markup:
+A `<Router>` whose middleware attach as component spreads, then what it serves as child tags. The whole site, declared in markup:
 ```html
-<Router {(RequestLogger, HelpHandler, NavigateHandler, Layout{template:"Layout"}, HttpServer{port:8339})}>
-  <PackageConfig title="Beet" description="..." version="0.0.9-dev.16"/>
-  <Theme color=Srgba(Srgba{red:0.0,green:1.0,blue:0.75,alpha:1.0})/>
-  <Styles/>            <!-- templates/Styles.bsx: the site's <Rule>s -->
-  <DefaultAppRoutes/>  <!-- /app-info, /health, /assets/*, ... -->
-  <RoutesDir src="routes"/>   <!-- file-based routing, scans frontmatter -->
-  <AssetsDir src="assets"/>   <!-- static file mount (favicon, images) -->
+<Router {HelpHandler}>
+  <RuntimeConfig title="Beet" package="beet-site" description="..." homepage="https://beet.org"/>
+  <Route path="serve" {(HttpServer, TuiServer)}>
+    <Router {(RequestLogger, NavigateHandler, Layout(Document("templates/Layout.bsx")), Theme{color:"#006c4f"})}>
+      <Instance document="templates/Styles.bsx"/>   <!-- the site's <Rule>s -->
+      <Route path="status" {Status}/>
+      <RoutesFolder src="routes"/>                  <!-- file-based routing, scans frontmatter -->
+      <Route path="assets" {AssetsFolder{src:"assets", cache:"1h"}}/>   <!-- favicon, images -->
+    </Router>
+  </Route>
 </Router>
 ```
-`templates/Layout.bsx` is a thin `<SiteLayout/>` (the shipped shell). No typed `routes::` module exists; internal links are string hrefs, validated by `beet check`.
+`templates/Layout.bsx` composes the site's own header, sidebar and footer inside `<PageShell flow=ShellFlow::Document>`, which owns only the document around them (`site/templates/Layout.bsx`). No typed `routes::` module exists; internal links are string hrefs, validated by `beet check`.
 
-A `Layout` names a `.bsx` template or a rust `#[template]` registered by short type path, and layouts nest: a declaration on a child route wraps *inside* its ancestors', so a subtree gets its own chrome without repeating the shell. `site/` splits its blog out that way, the root dir excluding what the scoped one serves:
+A `Layout` names a document or a rust `#[template]` by its type path, and layouts nest: a declaration on a child route wraps *inside* its ancestors', so a subtree gets its own chrome without repeating the shell. `site/` splits its blog out that way, the root dir excluding what the scoped one serves:
 ```html
-<RoutesDir src="routes" filter=GlobFilter{exclude:["blog/**"]}/>
-<Route path="blog" {Layout{template:"ArticleLayout"}}>
-  <RoutesDir src="routes/blog"/>
+<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**"]}/>
+<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>
+  <RoutesFolder src="routes/blog"/>
 </Route>
 ```
 
 ## Markup analogues of the typed primitives
 | Typed (Rust) | No-code (markup) |
 |---|---|
-| `BeetLayout` doc shell | `<SiteLayout>` (slot-driven; defaults = full beet chrome) |
-| `MaterialStylePlugin::new(color)` | `<Theme color=Srgba(Srgba{..})/>` (patches the live `Theme` resource) |
-| a typed `Rule` (eg `design_row_rule`) | `<Rule class="design-row" display=Flex column-gap=Rem(1.0) .../>` in a `styles.bsx` |
+| `MaterialStylePlugin::new(color)` | `{Theme{color:"#006c4f"}}` on the `<Router>` it covers |
+| a typed `Rule` (eg `design_row_rule`) | `<Rule class="design-row" display=Flex column-gap=Rem(1.0) .../>` in `templates/Styles.bsx` |
 | `inline_class![(MaxWidth, Rem(40.))]` | `bx:style="max-width=Rem(40.0)"` on the element |
-| `BlobStore`/`serve_store` endpoints | `<RoutesDir>` / `<AssetsDir>` |
+| `BlobStore` endpoints | `<RoutesFolder>`, `{AssetsFolder}`, `{ServeBlobs}` |
 | typed route checking (dropped) | `beet check <site>` (broken-href/unknown-tag/unknown-class) |
 
-`<Rule>`/`bx:style` values are the **enum-variant grammar**, identical to the typed API: `Rem(1.0)`, `Flex`, `Vertical` (CSS `column`), `ButtonVariant::Filled`, `Center` — NOT CSS shorthand (`1rem`/`flex`/`column` choke). A token binding is `"$token:Primary"` (quoted). A `Color` literal is the brace-wrapped nested tuple-variant `{Srgba(Srgba{red:..,green:..,blue:..,alpha:..})}`.
+`<Rule>`/`bx:style` values are the **enum-variant grammar**, identical to the typed API: `Rem(1.0)`, `Flex`, `Vertical` (CSS `column`), `ButtonVariant::Filled`, `Center` — NOT CSS shorthand (`1rem`/`flex`/`column` choke). A token binding is `"$token:Primary"` (quoted). A `Color` is a hex string, `"#006c4f"`.
 
 ## `.mdx` vs `.bsx` (the one that bites)
 - `.md`/`.mdx` go through the **fragment** parser (markdown + embedded BSX tags). Markdown prose does NOT interpolate `{...}` — `{$doc:count=0}` renders literally.
@@ -55,8 +57,8 @@ Serve with `--stage=prod` for `tests/site_browser.rs`: a dev server lists the un
 A script that builds DOM clones `data-prototype` widgets the page renders inside a `class="hidden"` box (`<NumberField data-prototype="value" class="..."/>`, a template forwards extra attributes and merges `class`), so the script names no class and `beet check` sees every one (`site/routes/docs/design/logo.bsx`). A `<fieldset>` is `min-width: min-content` by default: give it `min-width=Rem(0.0)` or it overflows a phone.
 
 ## Parity verification (matching a reference)
-When a page must match a reference render (a golden screenshot, the previous site in `.agents/references/beet_old`):
-- **Web (pixel gate):** screenshot both, `compare -metric AE golden.png new.png null:` (0 = identical). Drive each diff to AE=0; reduce a diff to its ONE upstream cause (often a cascade across many routes — eg an incomplete sidebar subtree, a missing rule), fix the cause. `.agents/tmp/shot.cjs` shoots one URL.
+When a page must match a reference render (a golden screenshot):
+- **Web (pixel gate):** screenshot both, `compare -metric AE golden.png new.png null:` (0 = identical). Drive each diff to AE=0; reduce a diff to its ONE upstream cause (often a cascade across many routes — eg an incomplete sidebar subtree, a missing rule), fix the cause. `beet screenshot <url>` shoots one.
 - **Terminal (charcell gate):** `Accept: text/ansi-term`, strip escapes, diff the stripped `.txt` (layout) — its own gate, different engine; a web fix can break it.
 - **Reference integrity:** a framework fix can change the COMPILED site's rendering too (the charcell whitespace/comment corrections did, on the terminal only). The golden snapshot then goes stale; re-capture it from the current reference (which the no-code site, using the same framework, matches). Re-verify the web is unchanged (rebuild the reference, re-diff vs golden — AE must stay 0).
-- A `.bsx` page with a leading `<!--comment-->` is multi-root; the layout middleware forwards the body into a template-invocation-root layout (`<SiteLayout/>`) via `anchor_pre_slot_children` (spawn_template.rs).
+- A `.bsx` page with a leading `<!--comment-->` is multi-root; the layout middleware forwards the body into a template-invocation-root layout (`<PageShell>`) via `anchor_pre_slot_children` (spawn_template.rs).
