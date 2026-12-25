@@ -129,12 +129,6 @@ fn factory() -> Result<web_sys::IdbFactory> {
 		.map_err(|_| bevyhow!("idb: `indexedDB` is not a factory"))
 }
 
-/// The lock a conditional write holds while it checks then writes, one for
-/// every database in this tab: a check and a write span two idb transactions,
-/// which another write could land between. Per tab, so two tabs writing one
-/// object conditionally are not serialized.
-static CONDITIONAL_LOCK: async_lock::Mutex<()> = async_lock::Mutex::new(());
-
 impl IndexedDbStore {
 	/// This runtime's open connection to `db_name`, a closed one dropped.
 	fn cached(db_name: &str) -> Option<IdbDatabase> {
@@ -262,17 +256,30 @@ impl IndexedDbStore {
 		}
 	}
 
-	/// Await `req`'s `success`, as its result, its `error` or a `blocked`,
-	/// both errors.
-	async fn settle(db_name: &str, req: &IdbRequest) -> Result<JsValue> {
-		let mut events = HtmlEventListener::<web_sys::Event>::queue()
+	/// Hear `req`'s end from now on, for [`settled`](Self::settled).
+	fn listen(req: &IdbRequest) -> HtmlEventListener<web_sys::Event> {
+		HtmlEventListener::<web_sys::Event>::queue()
 			.listen("success", req.clone())
 			// handled here, so it never reaches the global handler
 			.listen_filtered("error", req.clone(), |ev: &web_sys::Event| {
 				ev.prevent_default();
 				true
 			})
-			.listen("blocked", req.clone());
+			.listen("blocked", req.clone())
+	}
+
+	/// Await `req`'s `success`, as its result, its `error` or a `blocked`,
+	/// both errors.
+	async fn settle(db_name: &str, req: &IdbRequest) -> Result<JsValue> {
+		Self::settled(db_name, req, Self::listen(req)).await
+	}
+
+	/// As [`settle`](Self::settle), the end heard by `events` already.
+	async fn settled(
+		db_name: &str,
+		req: &IdbRequest,
+		mut events: HtmlEventListener<web_sys::Event>,
+	) -> Result<JsValue> {
 		let ev = events.next_event().await.ok_or_else(|| {
 			bevyhow!("idb: `{db_name}`'s request was cancelled")
 		})?;
@@ -394,6 +401,71 @@ impl IndexedDbStore {
 			None => store.delete(&JsValue::from_str(key)).map_jserr()?,
 		};
 		Self::settle(db_name, &req).await?;
+		Ok(())
+	}
+
+	/// Write `body` at `path`, held at `key` in `db_name`, or delete it for
+	/// `None`, where what is there holds to `condition`: one transaction, so
+	/// no other tab or worker writes between the check and the write.
+	///
+	/// ## Errors
+	/// Errors with a [`BlobConflict`] where the condition does not hold.
+	async fn write_if(
+		db_name: &str,
+		key: &str,
+		path: &FwdPath,
+		body: Option<&[u8]>,
+		condition: BlobCondition,
+	) -> Result {
+		let store =
+			Self::object_store(db_name, IdbTransactionMode::Readwrite).await?;
+		let key = JsValue::from_str(key);
+		let body = body.map(Uint8Array::from);
+		let path = path.clone();
+		let read = store.get(&key).map_jserr()?;
+		let checked = read.clone();
+		// `Ok(None)` for a delete of nothing
+		let write = move || -> Result<Option<IdbRequest>> {
+			let found = checked.result().map_jserr()?;
+			let found = (!found.is_undefined() && !found.is_null())
+				.then(|| Uint8Array::new(&found).to_vec());
+			BlobConflict::check(
+				&condition,
+				&path,
+				found.as_deref().map(BlobVersion::of).as_ref(),
+			)?;
+			match (&body, found) {
+				(Some(body), _) => {
+					store.put_with_key(body, &key).map_jserr()?.xsome()
+				}
+				(None, Some(_)) => store.delete(&key).map_jserr()?.xsome(),
+				(None, None) => None,
+			}
+			.xok()
+		};
+		// written in the event the read answers with, which the transaction
+		// is open for and closes after
+		let written = Rc::new(RefCell::new(None));
+		let _handler =
+			HtmlEventHandler::<web_sys::Event>::new("success", read.clone(), {
+				let written = written.clone();
+				move |_| {
+					let write = write().map(|req| {
+						req.map(|req| {
+							let events = Self::listen(&req);
+							(req, events)
+						})
+					});
+					written.replace(Some(write));
+				}
+			});
+		Self::settle(db_name, &read).await?;
+		let written = written.take().ok_or_else(|| {
+			bevyhow!("idb: `{db_name}` answered a read unheard")
+		})??;
+		if let Some((req, events)) = written {
+			Self::settled(db_name, &req, events).await?;
+		}
 		Ok(())
 	}
 }
@@ -556,8 +628,8 @@ impl BlobProvider for IndexedDbStore {
 		}))
 	}
 
-	/// Checked and written under the tab's conditional lock, the version the
-	/// content's digest.
+	/// Checked and written in one transaction, the version the content's
+	/// digest.
 	fn insert_if(
 		&self,
 		path: &FwdPath,
@@ -568,14 +640,8 @@ impl BlobProvider for IndexedDbStore {
 		let key = self.effective_key(path);
 		let path = path.clone();
 		Box::pin(SendWrapper::new(async move {
-			let _guard = CONDITIONAL_LOCK.lock().await;
-			let found = Self::read(&db_name, &key).await?;
-			BlobConflict::check(
-				&condition,
-				&path,
-				found.as_deref().map(BlobVersion::of).as_ref(),
-			)?;
-			Self::write(&db_name, &key, Some(&body)).await?;
+			Self::write_if(&db_name, &key, &path, Some(&body), condition)
+				.await?;
 			BlobVersion::of(&body).xok()
 		}))
 	}
@@ -589,17 +655,7 @@ impl BlobProvider for IndexedDbStore {
 		let key = self.effective_key(path);
 		let path = path.clone();
 		Box::pin(SendWrapper::new(async move {
-			let _guard = CONDITIONAL_LOCK.lock().await;
-			let found = Self::read(&db_name, &key).await?;
-			BlobConflict::check(
-				&condition,
-				&path,
-				found.as_deref().map(BlobVersion::of).as_ref(),
-			)?;
-			if found.is_some() {
-				Self::write(&db_name, &key, None).await?;
-			}
-			Ok(())
+			Self::write_if(&db_name, &key, &path, None, condition).await
 		}))
 	}
 
@@ -632,6 +688,27 @@ mod test {
 			.unwrap(),
 		)
 		.await;
+	}
+
+	/// Of writes racing for one object only one finds it absent, as many tabs
+	/// as they come from: nothing but the database orders them.
+	#[beet_core::test(browser)]
+	async fn one_conditional_write_wins() {
+		let store = IndexedDbStore::new("test-conditional");
+		let path = FwdPath::new("a").unwrap();
+		store.store_create().await.unwrap();
+		async_ext::join_all((0..8).map(|_| {
+			store.insert_if(
+				&path,
+				Bytes::from_static(b"1"),
+				BlobCondition::Absent,
+			)
+		}))
+		.await
+		.into_iter()
+		.filter(|written| written.is_ok())
+		.count()
+		.xpect_eq(1);
 	}
 
 	/// A bare delete of `db_name`, as another opener's: `blocked` an error.
