@@ -746,7 +746,10 @@ impl UpdateMapper {
 					posts.push(PostPartial {
 						key: key.clone(),
 						status: PostStatus::InProgress,
-						content: PartialContent::ReasoningContent(String::new()),
+						content: PartialContent::ReasoningContent {
+							text: String::new(),
+							replay: None,
+						},
 					});
 				}
 				self.open.insert(OpenChunk {

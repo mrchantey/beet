@@ -4,6 +4,7 @@ use beet_action::prelude::*;
 use beet_core::prelude::*;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 /// A window's records: the actors, posts and response metadata of the
@@ -322,10 +323,10 @@ impl ThreadRecords {
 	}
 
 	/// The whole of what a request of `reader` sends of `shown`
-	/// ([`Self::model_posts`]) to a provider reading its own reasoning again:
-	/// each `reasoning` post of `reader`'s holding a [`ReasoningReplay`] is
-	/// read too, and each response of its stands whole, its reasoning and
-	/// text between two calls before both their outputs.
+	/// ([`Self::model_posts`]) to a provider having its own blocks back: each
+	/// post of `reader`'s holding a [`PostReplay`] is read too, and each
+	/// response of its stands whole, whatever was posted while it was written
+	/// read after it and its calls' outputs.
 	pub fn replayed_posts<'a>(
 		&'a self,
 		shown: &'a ShownPosts,
@@ -344,7 +345,7 @@ impl ThreadRecords {
 	) -> Vec<ModelPost<'a>> {
 		let bounds = self.context_bounds(shown, reader);
 		let ordered = self
-			.model_order(shown, replays)
+			.model_order(shown, replays.then_some(reader))
 			.into_iter()
 			.filter(|view| Self::in_context(view.post, bounds))
 			.collect::<Vec<_>>();
@@ -391,16 +392,16 @@ impl ThreadRecords {
 				noted.push(view);
 				continue;
 			}
+			let foreign = view.post.author() != reader;
+			if replays && !foreign && view.post.replay().is_some() {
+				self.push_note(&mut items, &mut noted);
+				items.push(ModelPost::Post(view));
+				continue;
+			}
 			let Some(content) = view.post.as_agent_post() else {
 				continue;
 			};
-			let foreign = view.post.author() != reader;
 			let item = match content {
-				AgentPost::ReasoningContent(_)
-					if replays && !foreign && view.post.replay().is_some() =>
-				{
-					ModelPost::Post(view)
-				}
 				_ if !content.is_model_input() => continue,
 				AgentPost::FunctionCall(_) if foreign => ModelPost::Call {
 					call: view,
@@ -526,55 +527,77 @@ impl ThreadRecords {
 	/// subject it is, so a post landing between the two, ie a person's note
 	/// typed mid tool call, is read after the output and never breaks a
 	/// provider's pairing of call and output. A call with no output yet holds
-	/// nothing back. Where `whole`, the rest of the response that made a call
-	/// is not held either.
+	/// nothing back. Each response of `whole` stands together too, a post
+	/// landing within it read after it and its calls' outputs.
 	fn model_order<'a>(
 		&'a self,
 		shown: &'a ShownPosts,
-		whole: bool,
+		whole: Option<&ActorId>,
 	) -> Vec<AuthoredPost<'a>> {
+		let response_of = |post: &Post| {
+			(Some(post.author()) == whole)
+				.then(|| self.response_of(post.id()))
+				.flatten()
+		};
+		// the last post of each response standing together
+		let ends = shown
+			.iter()
+			.filter_map(|post| Some((response_of(post)?, post.id())))
+			.collect::<HashMap<_, _>>();
 		let answered = shown
 			.iter()
 			.filter(|post| post.kind() == &PostKind::ToolOutput)
 			.filter_map(|post| post.subject())
 			.collect::<HashSet<_>>();
-		let mut ordered = Vec::with_capacity(shown.len());
-		let mut held = Vec::new();
+		let mut unread = shown
+			.iter()
+			.filter_map(|post| {
+				self.actor(post.author())
+					.ok()
+					.map(|actor| AuthoredPost::new(post, actor))
+			})
+			.collect::<VecDeque<_>>();
+		let mut ordered = Vec::with_capacity(unread.len());
+		let mut held = Vec::<AuthoredPost>::new();
 		let mut pending = HashSet::<PostId>::default();
-		for view in shown.iter().filter_map(|post| {
-			self.actor(post.author())
-				.ok()
-				.map(|actor| AuthoredPost::new(post, actor))
-		}) {
-			match view.post.kind() {
-				PostKind::ToolCall => {
-					if answered.contains(&view.post.id()) {
-						pending.insert(view.post.id());
-					}
-					ordered.push(view);
-				}
+		// the response being read, until its last post
+		let mut open = None::<&str>;
+		while let Some(view) = unread.pop_front() {
+			let response = response_of(view.post);
+			let is_held = match view.post.kind() {
+				// with its call
 				PostKind::ToolOutput => {
-					if let Some(call) = view.post.subject() {
-						pending.remove(&call);
-					}
-					ordered.push(view);
-					if pending.is_empty() {
-						ordered.append(&mut held);
-					}
+					view.post.subject().is_some_and(|call| {
+						held.iter().any(|view| view.post.id() == call)
+					})
 				}
-				_ if pending.is_empty() => ordered.push(view),
-				_ if whole
-					&& self.response_of(view.post.id()).is_some_and(
-						|response| {
-							pending.iter().any(|call| {
-								self.response_of(*call) == Some(response)
-							})
-						},
-					) =>
-				{
-					ordered.push(view)
+				_ if open.is_some() => response != open,
+				PostKind::ToolCall => false,
+				_ => !pending.is_empty(),
+			};
+			if is_held {
+				held.push(view);
+				continue;
+			}
+			match view.post.kind() {
+				PostKind::ToolOutput => {
+					view.post.subject().map(|call| pending.remove(&call));
 				}
-				_ => held.push(view),
+				PostKind::ToolCall if answered.contains(&view.post.id()) => {
+					pending.insert(view.post.id());
+				}
+				_ => {}
+			}
+			ordered.push(view);
+			if let Some(response) = response {
+				open = (ends.get(response) != Some(&view.post.id()))
+					.then_some(response);
+			}
+			// what was held is read next, itself ordered
+			if pending.is_empty() && open.is_none() {
+				for view in held.drain(..).rev() {
+					unread.push_front(view);
+				}
 			}
 		}
 		ordered.append(&mut held);
@@ -1511,6 +1534,103 @@ mod test {
 			.to_string()
 			.xpect_eq("hello".to_string());
 		records.last_post().unwrap().in_progress().xpect_false();
+	}
+
+	/// A response stands whole for the provider that has its own blocks back:
+	/// a note and another agent's call landing while it was written are read
+	/// after it and its call's output, that call still beside its own output.
+	#[beet_core::test]
+	fn a_response_stands_whole_for_its_provider() {
+		let thread = ThreadId::now();
+		let [person, agent, other] =
+			[actor_id!("person"), actor_id!("agent"), actor_id!("other")];
+		let mut records = ThreadRecords::new();
+		for (id, name, kind) in [
+			(&person, "Cam", ActorKind::User),
+			(&agent, "Bot", ActorKind::Agent),
+			(&other, "Rob", ActorKind::Agent),
+		] {
+			records.insert_actor(Actor::new_with_id(id.clone(), name, kind));
+		}
+		let text = |author: &ActorId, text: &str| {
+			AgentPost::new_text(
+				author.clone(),
+				thread,
+				text,
+				PostStatus::Completed,
+			)
+		};
+		let call = |author: &ActorId, call_id: &str| {
+			AgentPost::new_function_call(
+				author.clone(),
+				thread,
+				"look",
+				call_id,
+				"{}",
+				PostStatus::Completed,
+			)
+		};
+		let output = |call: &Post| {
+			AgentPost::new_function_call_output(
+				call.author().clone(),
+				thread,
+				call.id(),
+				call.field("call_id").unwrap_or_default(),
+				"done",
+				PostStatus::Completed,
+			)
+		};
+		// each minted in turn, so ids follow the conversation
+		let go = text(&person, "go");
+		let opening = text(&agent, "looking");
+		let note = text(&person, "by the way");
+		let others_call = call(&other, "theirs");
+		let own_call = call(&agent, "own");
+		for post in [&opening, &own_call] {
+			records.set_meta(ResponseMeta {
+				post_id: post.id(),
+				response_id: "response-1".into(),
+				..default()
+			});
+		}
+		let [others_output, own_output] =
+			[output(&others_call), output(&own_call)];
+		for post in [
+			&go,
+			&opening,
+			&note,
+			&others_call,
+			&own_call,
+			&others_output,
+			&own_output,
+		] {
+			records.upsert_post(post.clone());
+		}
+		let shown = records.shown(..);
+		let ids = |whole| {
+			records
+				.model_order(&shown, whole)
+				.into_iter()
+				.map(|view| view.post.id())
+				.collect::<Vec<_>>()
+		};
+		ids(Some(&agent)).xpect_eq(
+			[
+				&go,
+				&opening,
+				&own_call,
+				&own_output,
+				&note,
+				&others_call,
+				&others_output,
+			]
+			.map(Post::id)
+			.to_vec(),
+		);
+		// to anyone else only a call and its output stand together
+		ids(None)[..3]
+			.to_vec()
+			.xpect_eq([&go, &opening, &note].map(Post::id).to_vec());
 	}
 
 	/// A function call is followed at once by its output in what a model

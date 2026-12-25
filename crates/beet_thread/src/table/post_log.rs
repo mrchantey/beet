@@ -39,6 +39,25 @@ impl LogKind for VoiceReconnecting {
 	const KIND: &'static str = "voice_reconnecting";
 }
 
+/// The log of a model refusing partway through its response and another
+/// answering in its place, authored by their agent: a view shows it as a
+/// divider, and the provider that changed them has it back
+/// ([`Self::replay`]), no other model reading it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelChanged {
+	/// The model that refused.
+	pub from: SmolStr,
+	/// The model writing what follows.
+	pub to: SmolStr,
+	/// What the provider needs to have it back.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub replay: Option<PostReplay>,
+}
+
+impl LogKind for ModelChanged {
+	const KIND: &'static str = "model_changed";
+}
+
 /// A kind of log post, its fields the post's body.
 pub trait LogKind: Serialize + serde::de::DeserializeOwned {
 	/// The kind's name, a [`PostKind`]. A kind outside beet_thread prefixes

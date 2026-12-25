@@ -1,5 +1,7 @@
 //! Claude's own cases, `just test-anthropic-live`, on the smallest model,
 //! whose thinking is bound to its conversation as the larger ones' is.
+use beet_core::prelude::*;
+use beet_thread::o11s::ReasoningEffort;
 use beet_thread::prelude::*;
 
 use crate::post_streamer;
@@ -35,6 +37,12 @@ async fn tool_calling() {
 }
 
 #[ignore = "requires Anthropic API key"]
+#[beet_core::test(timeout_ms = 60_000)]
+async fn reads_a_tools_answer() {
+	post_streamer::reads_a_tools_answer(streamer()).await;
+}
+
+#[ignore = "requires Anthropic API key"]
 #[beet_core::test(timeout_ms = 30_000)]
 async fn image_input() {
 	post_streamer::image_input(streamer_non_streaming()).await;
@@ -66,7 +74,16 @@ async fn image_roundtrip() {
 
 #[ignore = "requires Anthropic API key"]
 #[beet_core::test(timeout_ms = 60_000)]
-async fn edited_thread() { post_streamer::edited_thread(streamer()).await; }
+async fn edited_thread() {
+	// it thought, or no thinking was sent back
+	post_streamer::edited_thread(
+		streamer().with_reasoning_effort(ReasoningEffort::High),
+	)
+	.await
+	.iter()
+	.any(|post| post.kind() == &PostKind::Reasoning && post.replay().is_some())
+	.xpect_true();
+}
 
 #[ignore = "requires Anthropic API key"]
 #[beet_core::test(timeout_ms = 60_000)]

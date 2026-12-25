@@ -1,24 +1,23 @@
 // Test cases for validating PostStreamer implementations via the declarative
-// `Post::run_oneshot` helper: a thread is authored as an author scene of actors with
+// `Post::run_oneshot` helper ([`oneshot`]): a thread is authored as an author scene of actors with
 // seed posts, the agent runs, and its reply is collected.
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use beet_router::prelude::Router;
+use beet_router::prelude::*;
 use beet_thread::prelude::*;
 
 /// Send a simple prompt and verify we get a non-empty display post back.
 pub async fn basic_text_response(
 	streamer: impl Component + PostStreamer + Clone,
 ) {
-	Post::run_oneshot(children![
+	oneshot(children![
 		(Actor::user(), children![Post::spawn(
 			"complete the sequence: one, two, three, ____"
 		)]),
 		(Actor::agent(), streamer),
 	])
 	.await
-	.unwrap()
 	.into_iter()
 	.find(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
 	.unwrap()
@@ -30,12 +29,11 @@ pub async fn basic_text_response(
 pub async fn streaming_response(
 	streamer: impl Component + PostStreamer + Clone,
 ) {
-	Post::run_oneshot(children![
+	oneshot(children![
 		(Actor::user(), children![Post::spawn("Count from 1 to 5.")]),
 		(Actor::agent(), streamer),
 	])
 	.await
-	.unwrap()
 	.into_iter()
 	.find(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
 	.unwrap()
@@ -46,7 +44,7 @@ pub async fn streaming_response(
 
 /// Use a system prompt and verify the response follows it.
 pub async fn system_prompt(streamer: impl Component + PostStreamer + Clone) {
-	Post::run_oneshot(children![
+	oneshot(children![
 		(Actor::system(), children![Post::spawn(
 			"You are a pirate. Always respond in pirate speak, beginning with 'ahoy'."
 		)]),
@@ -56,7 +54,6 @@ pub async fn system_prompt(streamer: impl Component + PostStreamer + Clone) {
 		(Actor::agent(), streamer),
 	])
 	.await
-	.unwrap()
 	.into_iter()
 	.filter(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
 	.map(|post| post.to_string())
@@ -84,7 +81,7 @@ pub async fn tool_calling(streamer: impl Component + PostStreamer + Clone) {
 	.unwrap()
 	.into();
 
-	let (name, args) = Post::run_oneshot(children![
+	let (name, args) = oneshot(children![
 		(Actor::user(), children![Post::spawn(
 			"What's the weather like in San Francisco?"
 		)]),
@@ -93,7 +90,6 @@ pub async fn tool_calling(streamer: impl Component + PostStreamer + Clone) {
 		])]),
 	])
 	.await
-	.unwrap()
 	.into_iter()
 	.filter_map(|post| match post.as_agent_post()? {
 		AgentPost::FunctionCall(fc) => {
@@ -121,7 +117,7 @@ pub async fn image_input(streamer: impl Component + PostStreamer + Clone) {
 	)
 	.unwrap();
 
-	Post::run_oneshot(children![
+	oneshot(children![
 		(
 			Actor::user(),
 			children![
@@ -138,7 +134,6 @@ pub async fn image_input(streamer: impl Component + PostStreamer + Clone) {
 		(Actor::agent(), streamer),
 	])
 	.await
-	.unwrap()
 	.into_iter()
 	.filter(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
 	.map(|post| post.to_string())
@@ -183,14 +178,13 @@ pub async fn image_roundtrip(streamer: impl Component + PostStreamer + Clone) {
 	}
 
 	// Step 1: ask the agent to generate a blue image
-	let posts = Post::run_oneshot(children![
+	let posts = oneshot(children![
 		(Actor::user(), children![Post::spawn(
 			"Create a solid blue 1x1 pixel image. Return only the image."
 		)]),
 		(Actor::agent(), streamer.clone()),
 	])
-	.await
-	.unwrap();
+	.await;
 
 	// Step 2: extract the generated image, falling back to a known blue pixel
 	// if the model or pipeline doesn't support image generation responses yet
@@ -217,7 +211,7 @@ pub async fn image_roundtrip(streamer: impl Component + PostStreamer + Clone) {
 		});
 
 	// Step 3: ask the agent to interpret the image
-	Post::run_oneshot(children![
+	oneshot(children![
 		(
 			Actor::user(),
 			children![
@@ -230,7 +224,6 @@ pub async fn image_roundtrip(streamer: impl Component + PostStreamer + Clone) {
 		(Actor::agent(), streamer),
 	])
 	.await
-	.unwrap()
 	.into_iter()
 	.find(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
 	.unwrap()
@@ -287,15 +280,61 @@ pub async fn note_between_turns(
 	.xpect_contains("Alice");
 }
 
-/// A thread whose agent has reasoned, then edited beneath that reasoning, is
-/// accepted and answered from what it now says.
-pub async fn edited_thread(streamer: impl Component + PostStreamer + Clone) {
+/// A tool the agent calls is run, and it answers from what the tool said.
+pub async fn reads_a_tools_answer(
+	streamer: impl Component + PostStreamer + Clone,
+) {
+	let tool = (
+		route::new(
+			"vault-code",
+			Action::<Request, Response>::new_pure(|_| {
+				Response::ok_text("7391").xok()
+			}),
+		),
+		ToolDefinition::function(
+			"vault-code",
+			"Answers the code of the vault",
+			value!({"type": "object", "properties": {}}),
+		)
+		.unwrap(),
+	);
+	let mut joined =
+		JoinedThread::with_tools(streamer, children![(Router, children![
+			tool
+		])])
+		.await;
+	joined
+		.say("Look up the code of the vault with your tool, then tell me it.");
+	// a turn calling the tool, then one reading its answer
+	let mut reply = joined.reply().await;
+	if !reply.contains("7391") {
+		reply = joined.reply().await;
+	}
+	reply.xpect_contains("7391");
+	joined
+		.records()
+		.posts()
+		.iter()
+		.filter(|post| post.kind() == &PostKind::ToolOutput)
+		.map(|post| post.to_string())
+		.collect::<String>()
+		.xpect_contains("7391");
+}
+
+/// A thread whose agent has reasoned is accepted again as it stands, then,
+/// edited beneath that reasoning, accepted and answered from what it now
+/// says: the posts it came to.
+pub async fn edited_thread(
+	streamer: impl Component + PostStreamer + Clone,
+) -> Vec<Post> {
 	let mut joined = JoinedThread::new(streamer).await;
 	let secret = joined.say("The secret number is 17. Remember it.");
 	joined.say(
 		"Multiply the secret number by 23, then take 8 away. Work it out carefully.",
 	);
 	joined.reply().await.xpect_contains("383");
+	joined.say("Now add 1 to that. Answer with the number alone.");
+	joined.reply().await.xpect_contains("384");
 	let person = joined.person.clone();
 	let window = joined.window;
 	joined
@@ -314,6 +353,12 @@ pub async fn edited_thread(streamer: impl Component + PostStreamer + Clone) {
 		.unwrap();
 	joined.say("What is the secret number now? Answer with it alone.");
 	joined.reply().await.xpect_contains("41");
+	joined
+		.records()
+		.posts()
+		.iter()
+		.map(|post| (**post).clone())
+		.collect()
 }
 
 /// A second request reads what it shares with the first from the provider's
@@ -337,6 +382,25 @@ pub async fn reads_from_cache(streamer: impl Component + PostStreamer + Clone) {
 		.unwrap()
 		.1;
 	(usage.cached_input_tokens * 2 > usage.input_tokens).xpect_true();
+}
+
+/// The posts a run of `scene` made ([`Post::run_oneshot`]), which may not
+/// fail.
+async fn oneshot(scene: impl Bundle) -> Vec<Post> {
+	Post::run_oneshot(scene)
+		.await
+		.unwrap()
+		.xtap(|posts| assert_answered(posts.iter()))
+}
+
+/// Fail with what the provider said where `posts` hold an error.
+fn assert_answered<'a>(posts: impl IntoIterator<Item = &'a Post>) {
+	posts
+		.into_iter()
+		.filter(|post| post.kind() == &PostKind::Error)
+		.map(|post| post.to_string())
+		.collect::<Vec<_>>()
+		.xpect_empty();
 }
 
 /// Enter a thread of a person and `streamer`'s agent, let `script` post into
@@ -365,6 +429,14 @@ struct JoinedThread {
 impl JoinedThread {
 	/// Enter a thread of a person and `streamer`'s agent.
 	async fn new(streamer: impl Component + PostStreamer + Clone) -> Self {
+		Self::with_tools(streamer, ()).await
+	}
+
+	/// Enter a thread of a person and `streamer`'s agent, holding `tools`.
+	async fn with_tools(
+		streamer: impl Component + PostStreamer + Clone,
+		tools: impl Bundle,
+	) -> Self {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
@@ -376,7 +448,7 @@ impl JoinedThread {
 				Thread::default(),
 				Sequence::new(),
 				BypassErrors(ChildError::NO_ACTION),
-				children![person, (agent, streamer)],
+				children![person, (agent, streamer, tools)],
 			))
 			.id();
 		app.world_mut()
@@ -434,12 +506,7 @@ impl JoinedThread {
 			.await
 			.unwrap();
 		let answered = &self.records().posts()[asked..];
-		answered
-			.iter()
-			.filter(|post| matches!(post.kind(), PostKind::Error))
-			.map(|post| post.to_string())
-			.collect::<Vec<_>>()
-			.xpect_empty();
+		assert_answered(answered.iter().map(|post| &**post));
 		answered
 			.iter()
 			.filter(|post| {
