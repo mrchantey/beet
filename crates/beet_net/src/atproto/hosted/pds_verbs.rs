@@ -254,9 +254,8 @@ pub async fn PdsApproveApp(
 	let did = host.find(&account).await?;
 	Response::ok_text(
 		host.approve_app(&request, &ProvenSignIn {
-			did,
 			approver: "operator".into(),
-			proof: SignInProof::Operator,
+			..ProvenSignIn::operator(did)
 		})
 		.await?,
 	)

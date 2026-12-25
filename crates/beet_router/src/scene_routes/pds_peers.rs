@@ -399,13 +399,14 @@ async fn devices_racing_in_a_space_keep_every_change() {
 		}
 		None => value!({ "visits": 0, "laptop": 0, "phone": 0 }),
 	};
-	let change = async |device: &TableStore, name: &str| {
+	let change = async |device: &TableStore, name: Option<&str>| {
 		let mut value = read(device).await;
 		let count = value["visits"].as_i64().unwrap();
 		value.insert("visits", count + 1).unwrap();
-		value
-			.insert(name, value[name].as_i64().unwrap() + 1)
-			.unwrap();
+		if let Some(name) = name {
+			let count = value[name].as_i64().unwrap();
+			value.insert(name, count + 1).unwrap();
+		}
 		let row = StoredRecord {
 			key: key.clone(),
 			value,
@@ -427,8 +428,10 @@ async fn devices_racing_in_a_space_keep_every_change() {
 	let device = || TableStore::new(InMemoryTableStore::new());
 	let (laptop, phone) = (device(), device());
 	for round in 0..ROUNDS {
-		change(&laptop, "laptop").await;
-		change(&phone, "phone").await;
+		// and a third of the time to the very same content
+		let is_named = round % 3 != 2;
+		change(&laptop, is_named.then_some("laptop")).await;
+		change(&phone, is_named.then_some("phone")).await;
 		match round % 2 {
 			// however their requests fall
 			0 => {
@@ -452,11 +455,21 @@ async fn devices_racing_in_a_space_keep_every_change() {
 		}
 	}
 	let every = value!({
-		"visits": (2 * ROUNDS), "laptop": ROUNDS, "phone": ROUNDS
+		"visits": (2 * ROUNDS),
+		"laptop": (ROUNDS * 2 / 3),
+		"phone": (ROUNDS * 2 / 3)
 	});
 	for store in [&laptop, &phone, &TableStore::new(upstream.clone())] {
 		read(store).await.xpect_eq(every.clone());
 	}
+	// a mark is removed once: a second device answering it is refused whole
+	space
+		.apply_writes(vec![RecordWrite::Delete {
+			collection: Nsid::parse("org.beet.core.replaced").unwrap(),
+			rkey: Rkey::parse("nothing").unwrap(),
+		}])
+		.await
+		.unwrap_err();
 	// it was raced: a version was replaced unread, and marked
 	space
 		.list_repo_ops(None)

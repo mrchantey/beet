@@ -170,6 +170,10 @@ pub trait TableProvider: StoreBackend {
 	/// it writes, as most do.
 	fn write_log(&self) -> Option<Box<dyn TableWriteLog>> { None }
 
+	/// Whether each table is a collection of records named by its [`Nsid`], so
+	/// one kept beside them for a device's own sake has no place here.
+	fn is_records_only(&self) -> bool { false }
+
 	/// Whether `event` is of a blob these tables are kept in, which a watcher
 	/// of the blob store around them does not take for content. None for a
 	/// backend keeping no blobs.

@@ -233,18 +233,23 @@ impl PartitionHost {
 		}
 	}
 
+	/// How many partitions' locks are kept before those unused are let go.
+	const MOST_LOCKS: usize = 1024;
+
 	/// The partition `id` to one caller at a time.
 	async fn hold(
 		&self,
 		id: &Option<PartitionId>,
 	) -> async_lock::MutexGuardArc<()> {
-		let lock = self
-			.locks
-			.lock()
-			.unwrap_or_else(|err| err.into_inner())
-			.entry(id.clone())
-			.or_default()
-			.clone();
+		let lock = {
+			let mut locks =
+				self.locks.lock().unwrap_or_else(|err| err.into_inner());
+			// one nobody holds or waits for is made again when next asked for
+			if locks.len() >= Self::MOST_LOCKS {
+				locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+			}
+			locks.entry(id.clone()).or_default().clone()
+		};
 		lock.lock_arc().await
 	}
 

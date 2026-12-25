@@ -190,6 +190,9 @@ impl TableStore {
 	/// [`kept`](Self::kept) are lost.
 	pub async fn take(&self) -> Result { self.provider.take().await }
 
+	/// See [`TableProvider::is_records_only`].
+	pub fn is_records_only(&self) -> bool { self.provider.is_records_only() }
+
 	/// See [`TableProvider::write_log`].
 	pub fn write_log(&self) -> Option<Box<dyn TableWriteLog>> {
 		self.provider.write_log()

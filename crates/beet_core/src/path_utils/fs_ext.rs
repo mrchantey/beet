@@ -124,16 +124,15 @@ pub fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> FsResult<u64> {
 	}
 }
 
-/// Move the file at `from` to `to`, replacing any file there: atomic within
-/// one filesystem natively, a copy then a remove on wasm, whose runner has no
-/// rename.
+/// Move the file or directory at `from` to `to`, atomic within one filesystem
+/// and refused across two. A file replaces any file there.
 pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> FsResult {
 	let from = from.as_ref();
 	let to = to.as_ref();
 	cfg_if! {
 		if #[cfg(target_arch = "wasm32")] {
-			fs_ext::copy(from, to)?;
-			fs_ext::remove(from)
+			js_runtime::rename(&from.to_string_lossy(), &to.to_string_lossy())
+				.map_err(|err| FsError::io(from, err))
 		} else {
 			fs::rename(from, to).map_err(|err| FsError::io(from, err))
 		}
@@ -1160,8 +1159,8 @@ mod test {
 	/// A file is copied, moved and refused alike on either target, one that
 	/// cannot be written left where it was.
 	///
-	/// REGRESSION: the runner's filesystem on wasm has neither copy nor
-	/// rename, and the write standing in for them dropped its error.
+	/// REGRESSION: the runner's filesystem on wasm has no copy, and the write
+	/// standing in for it dropped its error.
 	#[cfg(feature = "uuid")]
 	#[crate::test]
 	fn copies_and_moves_a_file() {
@@ -1177,6 +1176,30 @@ mod test {
 		// a folder is no place to write a file
 		fs_ext::rename(&moved, dir.join("folder")).unwrap_err();
 		fs_ext::read_to_string(&moved).unwrap().xpect_eq("bytes");
+		// what is not there is told apart from any other failure
+		matches!(
+			fs_ext::rename(&copy, &moved),
+			Err(FsError::FileNotFound { .. })
+		)
+		.xpect_true();
+	}
+
+	/// A directory moves whole, as a file does.
+	///
+	/// REGRESSION: a move on wasm was a file's copy then its remove, so a
+	/// directory was refused as a file not found.
+	#[cfg(feature = "uuid")]
+	#[crate::test]
+	fn moves_a_directory() {
+		let dir = TempDir::new_ws().unwrap();
+		let from = dir.join("bucket");
+		let to = dir.join("elsewhere");
+		fs_ext::write(from.join("folder/blob"), "bytes").unwrap();
+		fs_ext::rename(&from, &to).unwrap();
+		fs_ext::exists(&from).unwrap().xpect_false();
+		fs_ext::read_to_string(to.join("folder/blob"))
+			.unwrap()
+			.xpect_eq("bytes");
 	}
 
 	/// A held lock is shared within its process and released with its last

@@ -129,11 +129,7 @@ impl PdsHost {
 	) -> Result<(HostedVisit, Vec<String>)> {
 		let now = Timestamp::now();
 		let did = &proven.did;
-		let sign_in = HostedSignIn::new(
-			SignInMeans::Browser,
-			proven.approver.clone(),
-			now,
-		)?;
+		let sign_in = HostedSignIn::new(SignInMeans::Browser, proven, now)?;
 		self.keep_sign_in(did, &sign_in, &proven.proof).await?;
 		let token = SessionToken {
 			did: did.clone(),
@@ -210,7 +206,17 @@ impl PdsHost {
 			&& let Some(visit) = visit
 		{
 			let proof = LoginProof::Account(visit.did.clone());
-			self.sign_in(name, proof).await?
+			let mut proven = self.sign_in(name, proof).await?;
+			// back in to where it began, it rests on the others alone
+			proven.rests_on.extend(
+				visit
+					.sign_in
+					.rests_on
+					.iter()
+					.filter(|account| **account != proven.did)
+					.cloned(),
+			);
+			proven
 		} else {
 			match self.issued(name, password).await? {
 				Some((proven, SignInMeans::Person)) => proven,
@@ -232,8 +238,8 @@ impl PdsHost {
 			.into());
 		}
 		let begun = self.begin_visit(&proven).await?;
-		// one that ended meanwhile, its own account's sign ins ending, lets
-		// nobody in: whatever ended them looked before this was kept
+		// one that ended meanwhile lets nobody in, nor does one to an account
+		// since closed: whatever ended it looked before this was kept
 		if let Some(visit) = visit
 			&& proven.did != visit.did
 			&& proven.approver == visit.did.as_str()
@@ -245,10 +251,23 @@ impl PdsHost {
 		begun.xok()
 	}
 
-	/// Whether `visit` has not ended.
+	/// Whether `visit` has not ended, nor its account been closed by its
+	/// person or the host.
 	async fn stands(&self, visit: &HostedVisit) -> Result<bool> {
-		self.account(&visit.did)
+		let account = match self.account(&visit.did).await {
+			Ok(account) => account,
+			Err(err) if PdsRefusal::of(&err).is_some() => return false.xok(),
+			Err(err) => return Err(err),
+		};
+		// its own row, which a listing follows
+		if !account
+			.account()
 			.await?
+			.is_some_and(|account| account.status.takes_writes())
+		{
+			return false.xok();
+		}
+		account
 			.rows()
 			.table::<HostedSignIn>()
 			.exists(visit.sign_in.id.as_str())

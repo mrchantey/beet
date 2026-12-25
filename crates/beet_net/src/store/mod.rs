@@ -146,6 +146,8 @@ pub use records_client::*;
 mod records_channel;
 pub use records_channel::*;
 #[cfg(feature = "json")]
+mod begun_record;
+#[cfg(feature = "json")]
 mod layer_races;
 #[cfg(feature = "json")]
 mod layer_sync;

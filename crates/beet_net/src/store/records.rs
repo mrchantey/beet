@@ -1,6 +1,7 @@
 //! [`Records`]: the one way a record is read and written, through the
 //! layers it may live in.
 use crate::prelude::*;
+use crate::store::begun_record::BegunRecord;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
 
@@ -892,12 +893,84 @@ impl Records {
 	/// fields do not declare is written as it is, so one a newer release
 	/// declares survives a write by an older one.
 	pub async fn put(&self, id: &RecordId, value: Value) -> Result {
+		self.put_over(id, value, None).await
+	}
+
+	/// [`put`](Self::put) over the row `precondition` holds of, where it is
+	/// given ([`user_version`](Self::user_version)).
+	async fn put_over(
+		&self,
+		id: &RecordId,
+		value: Value,
+		precondition: Option<Precondition>,
+	) -> Result {
 		if let Some(fields) = self.fields(id) {
 			let mut declared = value.clone();
 			Self::hide_undeclared(fields, &mut declared);
 			self.validate(id, fields, &mut declared).await?;
 		}
-		self.apply(vec![LayerWrite::Put(id.clone(), value)]).await
+		self.apply_over(vec![LayerWrite::Put(id.clone(), value)], precondition)
+			.await
+	}
+
+	/// Write `next` as the record `id` for whoever last read it as `read`,
+	/// `None` where it was absent: a sync or another tab may have changed it
+	/// since, so what is written of a declared record of the user's is what
+	/// they changed, laid over what is there now ([`RecordOp::merge`]). Any
+	/// other is written whole.
+	///
+	/// ## Errors
+	/// Errors as [`put`](Self::put) and [`remove`](Self::remove) do.
+	pub async fn change_from(
+		&self,
+		id: &RecordId,
+		read: Option<&Value>,
+		next: Option<Value>,
+	) -> Result {
+		let Some(next) = next else {
+			return self.remove(id).await;
+		};
+		ConflictRetry::default()
+			.run(|| async {
+				let version = self.user_version(id).await?;
+				let value = match (self.decl(id), &version) {
+					(Some(decl), Some(_)) => {
+						match self.stored_below(id).await? {
+							Some(held) if Some(&held) != read => {
+								RecordOp::merge(decl, read, &next, &held, true)?
+							}
+							_ => next.clone(),
+						}
+					}
+					_ => next.clone(),
+				};
+				self.put_over(id, value, version).await
+			})
+			.await
+	}
+
+	/// What a write of `id` made from what is read now rests on, where it
+	/// lands in the user's own space on this device, which a sync or another
+	/// tab writes too. `None` anywhere else.
+	async fn user_version(
+		&self,
+		id: &RecordId,
+	) -> Result<Option<Precondition>> {
+		if self.requested(id).is_some() || self.layer(id)? != Layer::User {
+			return Ok(None);
+		}
+		let Some(store) = self.user_store() else {
+			return Ok(None);
+		};
+		let (table, key) = Self::table_key(id);
+		store
+			.get(table.as_str(), key)
+			.await?
+			.as_ref()
+			.map(StoredRow::cid)
+			.xmap(Precondition::over)
+			.xsome()
+			.xok()
 	}
 
 	/// Remove the record `id` from the layer its writes land in, its reads
@@ -1682,6 +1755,16 @@ impl Records {
 	/// the user's space writes the [`UpstreamRecord`] it follows beside it. Every
 	/// write here is announced ([`RecordsChannel::announce`]).
 	pub async fn apply(&self, writes: Vec<LayerWrite>) -> Result {
+		self.apply_over(writes, None).await
+	}
+
+	/// [`apply`](Self::apply), the first write over the row `precondition`
+	/// holds of, where it is given.
+	async fn apply_over(
+		&self,
+		writes: Vec<LayerWrite>,
+		precondition: Option<Precondition>,
+	) -> Result {
 		let Some(first) = writes.first() else {
 			return OK;
 		};
@@ -1692,6 +1775,7 @@ impl Records {
 		if layer == Layer::Package {
 			return self.apply_package(writes).await;
 		}
+		let mut begun = Vec::new();
 		let mut table_writes = Vec::with_capacity(writes.len());
 		for write in writes {
 			if self.write_layer(&write)? != layer {
@@ -1701,6 +1785,13 @@ impl Records {
 				);
 			}
 			table_writes.push(Self::table_write(write)?);
+		}
+		if let (Some(over), Some(first)) =
+			(precondition, table_writes.first_mut())
+		{
+			let (TableWrite::Put { precondition, .. }
+			| TableWrite::Remove { precondition, .. }) = first;
+			*precondition = over;
 		}
 		let store = self.layer_store(layer)?;
 		if layer != Layer::Session {
@@ -1713,7 +1804,9 @@ impl Records {
 					)
 				})
 				.collect::<Vec<_>>();
-			table_writes.extend(self.seed_writes(store, &written).await?);
+			let (seeded, begins) = self.seed_writes(store, &written).await?;
+			table_writes.extend(seeded);
+			begun = begins;
 		}
 		let mut is_edited = false;
 		if layer == Layer::User {
@@ -1728,6 +1821,13 @@ impl Records {
 			}
 			is_edited = !edits.is_empty();
 			table_writes.extend(edits);
+			// each device is given the seed alike, so what one changed of it
+			// is told from what it was given
+			for record in begun.into_iter().filter(|_| !store.is_records_only())
+			{
+				table_writes
+					.push(store.table().put_write(record, Precondition::Any)?);
+			}
 		}
 		store.apply(table_writes).await?;
 		if is_edited {
@@ -1759,6 +1859,15 @@ impl Records {
 				.await
 				.map(drop);
 		}
+		ConflictRetry::default()
+			.run(|| self.change_user(id, &ops))
+			.await
+	}
+
+	/// [`change`](Self::change) of the user's own record, over the version it
+	/// read.
+	async fn change_user(&self, id: &RecordId, ops: &[RecordOp]) -> Result {
+		let version = self.user_version(id).await?;
 		let grants = self
 			.decl(id)
 			.map(|decl| decl.grants.clone())
@@ -1773,7 +1882,7 @@ impl Records {
 			value.merge(stored);
 			value
 		});
-		for op in &ops {
+		for op in ops {
 			next = match (op, next) {
 				(RecordOp::Create { .. }, Some(_)) => {
 					bevybail!("`{id}` exists, so it is created by no one")
@@ -1792,7 +1901,7 @@ impl Records {
 			};
 		}
 		match next {
-			Some(value) => self.put(id, value).await,
+			Some(value) => self.put_over(id, value, version).await,
 			None => self.remove(id).await,
 		}
 	}
@@ -1856,7 +1965,8 @@ impl Records {
 		})?];
 		table_writes.extend(
 			self.seed_writes(store, &Self::written(collection, key))
-				.await?,
+				.await?
+				.0,
 		);
 		store.apply(table_writes).await?;
 		RecordsChannel::announce().await;
@@ -2020,7 +2130,8 @@ impl Records {
 				let store = self.layer_store(Layer::Package)?;
 				let also = self
 					.seed_writes(store, &Self::written(collection, key))
-					.await?;
+					.await?
+					.0;
 				let ops = match change {
 					PackageChange::Ops(ops) => ops,
 					PackageChange::To(next) => {
@@ -2129,6 +2240,12 @@ impl Records {
 	/// it syncs with, and as the sync does.
 	pub async fn sync(&self) -> Result<LayerSyncReport> {
 		let upstream = self.sync.as_ref().map_err(|err| bevyhow!("{err}"))?;
+		// another tab of this browser shares the space it would sync
+		#[cfg(target_arch = "wasm32")]
+		let _held = match WebLock::is_supported() {
+			true => Some(WebLock::acquire("beet-space-sync").await?),
+			false => None,
+		};
 		let sync = self.runtime_collections().0.iter().try_fold(
 			LayerSync::new(self.space_store()?.clone(), upstream.clone()),
 			|sync, decl| {
@@ -2382,13 +2499,15 @@ impl Records {
 	/// records copying every seed record it does not itself write, so a
 	/// layer holding records and no mark, written before the seed was
 	/// declared, is marked by its next write and never shows the seed once
-	/// emptied.
+	/// emptied. Beside them each seed record now begun there, whichever write
+	/// is of it.
 	async fn seed_writes(
 		&self,
 		store: &TableStore,
 		written: &[(SmolStr, SmolStr)],
-	) -> Result<Vec<TableWrite>> {
+	) -> Result<(Vec<TableWrite>, Vec<BegunRecord>)> {
 		let mut writes = Vec::new();
+		let mut begun = Vec::new();
 		let tables = written
 			.iter()
 			.map(|(table, _)| table.clone())
@@ -2411,15 +2530,23 @@ impl Records {
 				true => &[][..],
 				false => &seed.records[..],
 			};
-			for (key, record) in copies.iter().filter(|(key, _)| {
-				!written.iter().any(|(written_table, written_key)| {
-					*written_table == table && written_key == key.as_str()
-				})
-			}) {
-				writes.push(Self::table_write(LayerWrite::Put(
+			for (key, record) in copies {
+				let copy = Self::table_write(LayerWrite::Put(
 					RecordId::named(collection.clone(), key.clone()),
 					record.clone(),
-				))?);
+				))?;
+				if let TableWrite::Put { row, .. } = &copy {
+					begun.push(BegunRecord {
+						table: table.clone(),
+						record: row.key().clone(),
+						row: row.row().clone(),
+					});
+				}
+				if !written.iter().any(|(written_table, written_key)| {
+					*written_table == table && written_key == key.as_str()
+				}) {
+					writes.push(copy);
+				}
 			}
 			let mark =
 				AtprotoValue::try_from(Value::from_serde(&SeededMark {
@@ -2434,7 +2561,7 @@ impl Records {
 				precondition: Precondition::Any,
 			});
 		}
-		writes.xok()
+		(writes, begun).xok()
 	}
 
 	/// The table and key `id` is a row at.

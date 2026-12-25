@@ -112,11 +112,28 @@ impl AccountTables {
 			}
 			for row in visitor.scan_all(table.as_str(), default()).await? {
 				let (key, cid) = (row.key().clone(), row.cid().clone());
+				let mut gone = vec![TableWrite::Remove {
+					table: table.clone().into(),
+					key: key.clone(),
+					precondition: Precondition::Matches(cid.clone()),
+				}];
 				if !synced.contains(&table) {
-					match account
-						.put(table.as_str(), row, Precondition::Absent)
-						.await
+					let mut brought = vec![TableWrite::Put {
+						table: table.clone().into(),
+						row,
+						precondition: Precondition::Absent,
+					}];
+					// with what its runtime has yet to hear of it, so a sync
+					// begun meanwhile never takes it for one it had
+					#[cfg(feature = "json")]
 					{
+						brought.extend(
+							RuntimeSync::handed_over(visitor, &table, &key)
+								.await?,
+						);
+						gone.extend(RuntimeSync::forgotten(&table, &key));
+					}
+					match account.apply(brought).await {
 						Ok(_) => is_moved = true,
 						Err(err) if TableError::is_conflict(&err) => {
 							let held = account
@@ -128,15 +145,9 @@ impl AccountTables {
 						}
 						Err(err) => return Err(err),
 					}
-					#[cfg(feature = "json")]
-					RuntimeSync::hand_over(&visitor, &account, &table, &key)
-						.await?;
 				}
 				// another tab signed in at once may have taken it already
-				match visitor
-					.remove(table.as_str(), key, Precondition::Matches(cid))
-					.await
-				{
+				match visitor.apply(gone).await {
 					Err(err) if !TableError::is_conflict(&err) => {
 						return Err(err);
 					}
@@ -203,6 +214,47 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_false();
+	}
+
+	/// What a visitor made of a collection its runtime keeps is their
+	/// account's to tell the runtime of, and the visitor's no longer.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn brings_what_a_runtime_has_yet_to_hear() {
+		let visitor = store();
+		let account = visitor
+			.partition("did:plc:xfhml5eyathkdgloyiresv4d")
+			.unwrap();
+		let note = Nsid::parse("org.beet.beetmania.note").unwrap();
+		let mut decl = CollectionDecl::table(
+			note.clone(),
+			RecordKeyKind::Any,
+			ValueSchema::Any,
+		);
+		decl.owner = Owner::User;
+		decl.kept = RecordsKept::Runtime;
+		Records::user(visitor.clone())
+			.with_collections(&Collections(vec![decl]))
+			.put(
+				&RecordId::named(note.clone(), Rkey::SELF),
+				value!({ "title": "plant" }),
+			)
+			.await
+			.unwrap();
+		AccountTables::bring(&visitor, &account)
+			.await
+			.unwrap()
+			.xpect_true();
+		for (store, count) in [(&visitor, 0), (&account, 1)] {
+			for table in [note.as_str(), "runtime-edits"] {
+				store
+					.scan_all(table, default())
+					.await
+					.unwrap()
+					.len()
+					.xpect_eq(count);
+			}
+		}
 	}
 
 	/// Every did names a partition, a port's escape included.

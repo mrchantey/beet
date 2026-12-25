@@ -59,6 +59,7 @@ mod locator;
 mod matchers;
 mod page;
 mod page_function;
+mod page_outline;
 mod page_provider;
 #[cfg(any(test, feature = "testing"))]
 pub mod page_test;
@@ -79,6 +80,7 @@ pub use input::*;
 pub use locator::*;
 pub use page::*;
 pub use page_function::*;
+pub use page_outline::*;
 pub use page_provider::*;
 pub use screenshot::*;
 pub use watched_nodes::*;

@@ -455,7 +455,7 @@ impl PdsHost {
 			.await?
 			.map_or(AccountStatus::Deleted, |account| account.status);
 		let now = Timestamp::now();
-		let sign_in = HostedSignIn::new(means, proven.approver.clone(), now)?;
+		let sign_in = HostedSignIn::new(means, proven, now)?;
 		self.keep_sign_in(did, &sign_in, &proven.proof).await?;
 		self.session_with_tokens(did, status, &sign_in, now).await
 	}
@@ -552,6 +552,7 @@ impl PdsHost {
 				ProvenSignIn {
 					did,
 					approver: app.approver,
+					rests_on: app.rests_on,
 					proof: SignInProof::AppPassword(app.mac),
 				},
 				SignInMeans::AppPassword {
@@ -776,19 +777,23 @@ impl PdsHost {
 		self.expects(did).await?;
 		let account = self.account(did).await?;
 		let events = vec![RepoEvent::account(did, status)?];
-		// one that only moved elsewhere is its person's still
-		if status != AccountStatus::Deactivated {
-			self.end_approved(did).await?;
-		}
 		match status {
 			AccountStatus::Deleted => {
+				// a deletion stopped after it is not done again, so what is
+				// known of now ends first
+				self.end_approved(did).await?;
 				self.forget_email(did).await?;
 				account.delete_account(events).await?;
 				self.forget_keys(did);
 			}
 			status => account.set_status(status, events).await?,
 		}
-		OK
+		// one that only moved elsewhere is its person's still, and no other
+		// lets anyone in from here on
+		match status {
+			AccountStatus::Deactivated => OK,
+			_ => self.end_approved(did).await,
+		}
 	}
 
 	/// Make a password for one older program that signs in to the account
@@ -814,6 +819,7 @@ impl PdsHost {
 			mac: self.password_mac(&password),
 			privileged,
 			approver: by.approver.clone(),
+			rests_on: by.rests_on.clone(),
 			created: Timestamp::now(),
 		};
 		ConflictRetry::default()

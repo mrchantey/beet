@@ -305,6 +305,8 @@ impl TableProvider for PdsTableStore {
 		})
 	}
 
+	fn is_records_only(&self) -> bool { true }
+
 	/// A space's own log, since a host may write to one without checking the
 	/// precondition it was sent ([`XrpcPds`]). The public repo's is checked
 	/// everywhere.

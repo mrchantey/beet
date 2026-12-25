@@ -63,7 +63,7 @@ impl Timestamp {
 	pub fn millis(&self) -> i64 { self.0 }
 
 	/// An instant `secs` after the Unix epoch, negative before it.
-	pub fn from_secs(secs: i64) -> Self { Self(secs * 1_000) }
+	pub const fn from_secs(secs: i64) -> Self { Self(secs * 1_000) }
 
 	/// Whole seconds since the Unix epoch, rounded towards the epoch's past so
 	/// that an instant always belongs to the second it falls in.

@@ -1,14 +1,18 @@
-//! [`LayerRaces`]: what a [`LayerSync`] does about a write its upstream let
-//! past a precondition.
+//! [`LayerRaces`]: what a [`LayerSync`] does about a write it was never
+//! answered for, and one its upstream let past a precondition.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use std::sync::OnceLock;
 
-/// The races a [`LayerSync`] repairs, where its upstream may write over a
-/// version nobody read ([`TableProvider::write_log`]).
+/// What a [`LayerSync`] keeps of each write it makes upstream until it knows
+/// what became of it: whether one it stopped after landed, and the races it
+/// repairs where its upstream may write over a version nobody read
+/// ([`TableProvider::write_log`]).
 ///
-/// The log is read after a device writes. Where a write of its replaced a
-/// version it never read, it leaves a [`ReplacedMark`] upstream, naming that
+/// There each write lands in one batch with a [`WriteReceipt`], so the log
+/// tells it from another device's leaving the same content. The log is read
+/// after a device writes. Where a write of its replaced a version it never
+/// read, it leaves a [`ReplacedMark`] upstream, naming that
 /// version and holding the one the write was made from. A device still
 /// holding the version replaced, the one that wrote it above all, merges it
 /// back into what is there now and removes the mark in one batch, so it is
@@ -20,7 +24,9 @@ use std::sync::OnceLock;
 pub(super) struct LayerRaces {
 	local: TableStore,
 	upstream: TableStore,
-	log: Box<dyn TableWriteLog>,
+	/// The log of the writes made upstream, `None` where each precondition
+	/// holds as a write lands.
+	log: Option<Box<dyn TableWriteLog>>,
 	/// Where the log was before this sync wrote, asked once it does.
 	place: OnceLock<SmolStr>,
 }
@@ -34,24 +40,28 @@ impl LayerRaces {
 	/// How long a record's older marks wait for its newer.
 	const NEWER: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-	/// The races of `local` with `upstream`, `None` where each precondition
-	/// holds as a write lands.
-	pub fn new(local: &TableStore, upstream: &TableStore) -> Option<Self> {
-		upstream.write_log().map(|log| Self {
+	/// The races of `local` with `upstream`.
+	pub fn new(local: &TableStore, upstream: &TableStore) -> Self {
+		Self {
 			local: local.clone(),
 			upstream: upstream.clone(),
-			log,
+			log: upstream.write_log(),
 			place: default(),
-		})
+		}
 	}
 
 	/// The tables of the local store this keeps.
-	pub fn tables() -> [SmolStr; 2] {
-		[UpstreamWrite::table_name(), ReplacedRow::table_name()]
+	pub fn tables() -> [SmolStr; 3] {
+		[
+			UpstreamWrite::table_name(),
+			ReplacedRow::table_name(),
+			SyncDevice::table_name(),
+		]
 	}
 
 	/// Note the write about to be made upstream of `row` at `key`, over
-	/// `read`, this device's own record already it where `is_held`.
+	/// `read`, this device's own record already it where `is_held`, answering
+	/// the receipt to land with it where there is a log to find it in.
 	pub async fn note(
 		&self,
 		table: &str,
@@ -59,14 +69,22 @@ impl LayerRaces {
 		row: Option<&StoredRow>,
 		read: Option<&StoredRow>,
 		is_held: bool,
-	) -> Result {
-		let place = match self.place.get() {
-			Some(place) => place.clone(),
-			None => {
-				let place = self.log.place().await?;
-				self.place.get_or_init(|| place).clone()
-			}
-		};
+	) -> Result<Option<TableWrite>> {
+		let mut place = SmolStr::default();
+		let mut receipt = None;
+		if let Some(log) = &self.log {
+			place = match self.place.get() {
+				Some(place) => place.clone(),
+				None => {
+					let place = log.place().await?;
+					self.place.get_or_init(|| place).clone()
+				}
+			};
+			let receipts = self.upstream.table::<WriteReceipt>();
+			receipt = receipts
+				.stored(WriteReceipt::new(self.device().await?))?
+				.xsome();
+		}
 		self.local
 			.table()
 			.put(UpstreamWrite {
@@ -76,12 +94,44 @@ impl LayerRaces {
 				wrote: row.map(|row| row.row().clone()),
 				is_held,
 				place,
+				receipt: receipt.as_ref().map(|row| row.cid().clone()),
 			})
 			.await?;
-		OK
+		receipt
+			.map(|row| TableWrite::Put {
+				table: WriteReceipt::table_name().into(),
+				row,
+				precondition: Precondition::Any,
+			})
+			.xok()
 	}
 
-	/// Read the log of every write noted, leaving a mark for each that
+	/// The write forgetting that of `key` noted, now answered, `None` where a
+	/// log has yet to be read of it.
+	pub fn answered(&self, table: &str, key: &TableKey) -> Option<TableWrite> {
+		self.log.is_none().then(|| {
+			self.local.table::<UpstreamWrite>().remove_write(
+				UpstreamWrite::place_of(table, key),
+				Precondition::Any,
+			)
+		})
+	}
+
+	/// The name this device's receipts go by, made up as it first writes.
+	async fn device(&self) -> Result<Uuid> {
+		let devices = self.local.table::<SyncDevice>();
+		match devices.get(SyncDevice::KEY).await? {
+			Some(device) => device.id,
+			None => {
+				let id = uuid_ext::now_v7();
+				devices.put(SyncDevice { id }).await?;
+				id
+			}
+		}
+		.xok()
+	}
+
+	/// Find what became of every write noted, leaving a mark for each that
 	/// replaced a version it was not made from, and `sync` knowing each that
 	/// landed as last synced, so one it stopped after is not taken for a
 	/// change made since.
@@ -91,16 +141,46 @@ impl LayerRaces {
 		let Some(place) = writes.iter().map(|write| &write.place).min() else {
 			return OK;
 		};
-		let log = self.log.since(place.clone()).await?;
+		let log = match &self.log {
+			Some(log) => log.since(place.clone()).await?,
+			None => Vec::new(),
+		};
 		let marks = self.upstream.table::<ReplacedMark>();
 		for write in writes {
 			let wrote = write.wrote()?;
-			let landed = write.landed(&log, wrote.as_ref());
-			if write.is_held && !landed.is_empty() {
-				sync.landed(self, &write.table, &write.record, wrote.as_ref())
+			let landed = match &self.log {
+				Some(_) => write.landed(&log)?,
+				// the precondition held, so with this there and nothing noted
+				// since, it was this device's
+				None => {
+					let there = self
+						.upstream
+						.get(write.table.as_str(), write.record.clone())
+						.await?;
+					(there.as_ref().map(StoredRow::cid)
+						== wrote.as_ref().map(StoredRow::cid))
+					.then(|| LandedWrite::over(&write))
+					.transpose()?
+				}
+			};
+			match (&landed, &wrote) {
+				(Some(_), _) if write.is_held => {
+					sync.landed(
+						self,
+						&write.table,
+						&write.record,
+						wrote.as_ref(),
+					)
 					.await?;
+				}
+				// in no other copy until it is next read
+				(Some(_), Some(wrote)) => {
+					self.hold(&write.table, wrote).await?;
+				}
+				_ => {}
 			}
-			if let Some(mark) = write.mark(landed)?
+			if let Some(mark) =
+				landed.map(|landed| write.mark(landed)).transpose()?.flatten()
 				// left already, by a sync that stopped before it forgot the
 				// write, and maybe merged since
 				&& !log.iter().any(|logged| {
@@ -117,6 +197,9 @@ impl LayerRaces {
 	/// The marks upstream, the newest first, each with its row's version. One
 	/// nobody answered in time is removed.
 	pub async fn marks(&self) -> Result<Vec<(Cid, ReplacedMark)>> {
+		if self.log.is_none() {
+			return Ok(Vec::new());
+		}
 		let table = self.upstream.table::<ReplacedMark>();
 		let expired = Timestamp::now() - Self::MARKED;
 		let mut marks = Vec::new();
@@ -157,6 +240,9 @@ impl LayerRaces {
 
 	/// Hold `row` of `table`, replaced here as it last synced.
 	pub async fn hold(&self, table: &str, row: &StoredRow) -> Result {
+		if self.log.is_none() {
+			return OK;
+		}
 		self.local
 			.table()
 			.put(ReplacedRow {
@@ -172,6 +258,9 @@ impl LayerRaces {
 
 	/// Let go of every version replaced too long ago for a mark to name.
 	pub async fn release(&self) -> Result {
+		if self.log.is_none() {
+			return OK;
+		}
 		let table = self.local.table::<ReplacedRow>();
 		let expired = Timestamp::now() - Self::KEPT;
 		for held in table.get_all().await? {
@@ -199,17 +288,16 @@ impl LayerRaces {
 			return Ok(false);
 		}
 		let table = mark.collection.as_str();
-		self.note(table, merged.key(), Some(merged), there, false)
+		let receipt = self
+			.note(table, merged.key(), Some(merged), there, false)
 			.await?;
 		let put = TableWrite::Put {
 			table: table.into(),
 			row: merged.clone(),
-			precondition: match there {
-				Some(there) => Precondition::Matches(there.cid().clone()),
-				None => Precondition::Absent,
-			},
+			precondition: Precondition::over(there.map(StoredRow::cid)),
 		};
-		match self.upstream.apply(vec![put, answered.clone()]).await {
+		let writes = [put, answered.clone()].into_iter().chain(receipt);
+		match self.upstream.apply(writes.collect()).await {
 			Err(err) if RecordBlobMissing::of(&err).is_some() => {
 				warn!(
 					"a change to {table}/{} two devices raced to make is \
@@ -286,21 +374,93 @@ struct UpstreamWrite {
 	is_held: bool,
 	/// Where the log was before it.
 	place: SmolStr,
+	/// The [`WriteReceipt`] it was sent with, `None` where there is no log.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	receipt: Option<Cid>,
+}
+
+/// What became of an [`UpstreamWrite`] that landed.
+struct LandedWrite {
+	/// Its place in the log.
+	place: SmolStr,
+	/// The version it replaced.
+	replaced: Option<Cid>,
+}
+
+impl LandedWrite {
+	/// `write` landed over what it was made from.
+	fn over(write: &UpstreamWrite) -> Result<Self> {
+		Self {
+			place: write.place.clone(),
+			replaced: write.read.as_ref().map(Row::cid).transpose()?,
+		}
+		.xok()
+	}
+}
+
+/// The name this device writes its receipts under, the one row of its table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+struct SyncDevice {
+	id: Uuid,
+}
+
+impl SyncDevice {
+	const KEY: &'static str = "device";
+}
+
+impl TableStoreRow for SyncDevice {
+	fn table_name() -> SmolStr { "sync-device".into() }
+	fn key(&self) -> TableKey { Self::KEY.into() }
+}
+
+/// `org.beet.core.receipt`, a device's last write to a space, one record of
+/// each device landing in one batch with whatever it writes, so the space's
+/// log says whose each write is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+struct WriteReceipt {
+	#[serde(rename = "$type")]
+	collection: SmolStr,
+	/// The device.
+	device: Uuid,
+	/// The write, one no other has.
+	write: Uuid,
+}
+
+impl WriteReceipt {
+	/// The receipt of `device`'s next write.
+	fn new(device: Uuid) -> Self {
+		Self {
+			collection: Self::table_name(),
+			device,
+			write: uuid_ext::now_v7(),
+		}
+	}
+}
+
+impl TableStoreRow for WriteReceipt {
+	fn table_name() -> SmolStr { "org.beet.core.receipt".into() }
+	fn key(&self) -> TableKey { self.device.to_string().into() }
 }
 
 impl TableStoreRow for UpstreamWrite {
 	fn table_name() -> SmolStr { "sync-written".into() }
 	fn key(&self) -> TableKey {
-		// one record may be repaired and then changed in one sync
-		let act = match self.is_held {
-			true => "changed",
-			false => "repaired",
-		};
-		format!("{}/{}/{act}", self.table, self.record).into()
+		// one record may be repaired, by each of its marks, and then changed
+		// in one sync
+		let place = Self::place_of(&self.table, &self.record);
+		match (self.is_held, &self.receipt) {
+			(false, Some(receipt)) => format!("{place}/{receipt}").into(),
+			_ => place,
+		}
 	}
 }
 
 impl UpstreamWrite {
+	/// The key of the write at `record` of `table`.
+	fn place_of(table: &str, record: &TableKey) -> TableKey {
+		format!("{table}/{record}").into()
+	}
+
 	/// The row it leaves, `None` for a removal.
 	fn wrote(&self) -> Result<Option<StoredRow>> {
 		self.wrote
@@ -309,40 +469,35 @@ impl UpstreamWrite {
 			.transpose()
 	}
 
-	/// The writes of `log` this may be, each leaving `wrote`, none where it
-	/// never landed.
-	fn landed<'a>(
-		&self,
-		log: &'a [LoggedTableWrite],
-		wrote: Option<&StoredRow>,
-	) -> Vec<&'a LoggedTableWrite> {
-		log.iter()
-			.filter(|logged| {
-				logged.place > self.place
-					&& logged.table == self.table
-					&& logged.key == self.record
-					&& logged.cid.as_ref() == wrote.map(StoredRow::cid)
-			})
-			.collect()
+	/// This write as `log` has it, `None` where it never landed.
+	fn landed(&self, log: &[LoggedTableWrite]) -> Result<Option<LandedWrite>> {
+		let Some(receipt) = log.iter().find(|logged| {
+			logged.table == WriteReceipt::table_name()
+				&& logged.cid.is_some()
+				&& logged.cid == self.receipt
+		}) else {
+			return Ok(None);
+		};
+		let place = receipt.place.clone();
+		let replaced = match log.iter().find(|logged| {
+			logged.place == place
+				&& logged.table == self.table
+				&& logged.key == self.record
+		}) {
+			Some(logged) => logged.replaced.clone(),
+			// a write leaving what was there already may go unsaid
+			None => self.wrote.as_ref().map(Row::cid).transpose()?,
+		};
+		LandedWrite { place, replaced }.xsome().xok()
 	}
 
 	/// The mark this leaves, having `landed`, `None` where it replaced what
-	/// it was made from, itself or nothing.
-	fn mark(
-		&self,
-		mut landed: Vec<&LoggedTableWrite>,
-	) -> Result<Option<ReplacedMark>> {
+	/// it was made from or nothing.
+	fn mark(&self, landed: LandedWrite) -> Result<Option<ReplacedMark>> {
 		let read = self.read.as_ref().map(Row::cid).transpose()?;
-		// another device may have left the same version, so whose write this
-		// is may not be known, and one replaced by the same loses nothing
-		if landed.iter().any(|logged| {
-			[&None, &read, &logged.cid].contains(&&logged.replaced)
-		}) {
-			return Ok(None);
-		}
-		let Some((place, cid)) = landed.pop().and_then(|logged| {
-			logged.replaced.clone().map(|cid| (&logged.place, cid))
-		}) else {
+		let Some(cid) =
+			landed.replaced.filter(|cid| Some(cid) != read.as_ref())
+		else {
 			return Ok(None);
 		};
 		ReplacedMark {
@@ -350,7 +505,7 @@ impl UpstreamWrite {
 			record: self.record.clone(),
 			cid,
 			base: self.read.as_ref().map(Row::to_json_string),
-			place: place.clone(),
+			place: landed.place,
 			created_at: Timestamp::now(),
 		}
 		.xsome()

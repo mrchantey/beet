@@ -377,6 +377,11 @@ impl RecordOp {
 		}
 	}
 
+	/// Whether it only moves a counter, so sums with another's in any order.
+	pub fn is_move(&self) -> bool {
+		matches!(self, Self::Increment { .. } | Self::Decrement { .. })
+	}
+
 	/// The verb it is.
 	pub fn verb(&self) -> RecordVerb {
 		match self {

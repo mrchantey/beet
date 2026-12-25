@@ -335,7 +335,9 @@ pub enum PartitionAction {
 	/// ([`PartitionScope::with_account_records`]), whose account
 	/// [`RuntimeTableStore::account_of`] reads off the scope's id. Its route
 	/// is an xrpc method's, `xrpc/<nsid>`, since that is what an account's
-	/// proof of who it is names; anyone proving none is refused.
+	/// proof of who it is names; anyone proving none is refused. A proof holds
+	/// for a minute, so whoever sees one may send it again in that time: such
+	/// an action is one safe to repeat.
 	Account,
 }
 

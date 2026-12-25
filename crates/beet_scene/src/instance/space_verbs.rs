@@ -82,6 +82,8 @@ impl SpaceVerbs {
 	/// bound record read over its default, no edit of it kept, since what
 	/// is stored now holds every edit made before.
 	pub(crate) fn read_again(world: &mut World) {
+		// an edit made since the last run is no part of what is stored yet
+		world.run_system_cached(LayeredRecord::store_changed).ok();
 		SceneLayers::refresh(world);
 		let rows = world
 			.query_filtered::<Entity, With<RecordRow>>()
@@ -114,6 +116,7 @@ impl SpaceVerbs {
 			if let Some(mut record) = world.get_mut::<Record>(entity) {
 				record.bypass_change_detection().value = default;
 			}
+			LayeredRecord::set_aside(world, entity);
 			match id {
 				RecordId::Inline { .. } => LayeredRecord::place(world, entity),
 				RecordId::Named { .. } => {
@@ -252,6 +255,60 @@ mod test {
 		run(&mut second, ResetSpace::new).await.unwrap();
 		titles(&mut second).xpect_eq(vec!["plant"]);
 		count(&mut second).xpect_eq(0);
+	}
+
+	/// While a sync has what is shown read again, a page stores nothing of
+	/// it, its defaults least of all, and keeps an edit made as it began.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_read_again_stores_no_default() {
+		let main = r#"<main>
+	<Collection name="org.beet.beetmania.look" key="literal:self">
+		<StringField name="title"/>
+		<BoolField name="done"/>
+	</Collection>
+	<p {Record{id:"org.beet.beetmania.look"}}>{$record:title}</p>
+</main>"#;
+		let id = RecordId::named(
+			Nsid::parse("org.beet.beetmania.look").unwrap(),
+			Rkey::SELF,
+		);
+		let device = FaultyTableStore::new(InMemoryTableStore::new());
+		let records = Records::user(TableStore::new(device.clone()))
+			.with_collection(
+				Nsid::parse("org.beet.beetmania.look").unwrap(),
+				Owner::User,
+			);
+		let stored = value!({ "title": "beans", "done": true });
+		records.put(&id, stored).await.unwrap();
+		let mut world = try_boot(
+			&[("main.bsx", main)],
+			(UserTableStore, TableStore::new(device.clone())),
+		)
+		.await
+		.unwrap();
+		let entity =
+			world.query_filtered_once::<Entity, With<LayeredRecord>>()[0];
+		let expected = value!({ "title": "plant", "done": true });
+		world
+			.get_mut::<Record>(entity)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key("title")], "plant")
+			.unwrap();
+		let held = device.hold();
+		SpaceVerbs::read_again(&mut world);
+		for _ in 0..4 {
+			world.update_local();
+		}
+		drop(held);
+		settle(&mut world).await;
+		world
+			.get::<Record>(entity)
+			.unwrap()
+			.value
+			.clone()
+			.xpect_eq(expected.clone());
+		records.stored(&id).await.unwrap().xpect_eq(Some(expected));
 	}
 
 	/// A sync refused, the package's space syncing with nothing, answers its

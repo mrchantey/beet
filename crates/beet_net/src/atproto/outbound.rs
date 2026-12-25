@@ -56,6 +56,7 @@ impl Outbound {
 	}
 
 	/// Send `request` for the bytes it answers.
+	#[cfg(feature = "pds_host")]
 	pub async fn bytes(&self, request: Request) -> Result<Bytes> {
 		let url = request.url().to_string();
 		Self::answered(&url, self.send(request).await?).await

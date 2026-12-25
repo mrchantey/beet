@@ -7,6 +7,10 @@ mod agent_call;
 #[cfg(feature = "action")]
 pub use agent_call::*;
 #[cfg(feature = "action")]
+mod answers_from_elsewhere;
+#[cfg(feature = "action")]
+pub use answers_from_elsewhere::*;
+#[cfg(feature = "action")]
 mod ask_choice;
 #[cfg(feature = "action")]
 pub use ask_choice::*;
@@ -14,6 +18,10 @@ pub use ask_choice::*;
 mod ask_permission;
 #[cfg(feature = "action")]
 pub use ask_permission::*;
+#[cfg(feature = "page")]
+mod browser_toolset;
+#[cfg(feature = "page")]
+pub use browser_toolset::*;
 #[cfg(feature = "action")]
 mod permission_details;
 #[cfg(feature = "action")]

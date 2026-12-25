@@ -687,11 +687,14 @@ impl Watched {
 		let approver = self.groups.approver(&did);
 		let approve = async || {
 			self.groups.made(&did);
-			host.approve_app(uri, &ProvenSignIn {
-				did: did.clone(),
-				approver: approver.as_str().into(),
-				proof: SignInProof::Operator,
-			})
+			host.approve_app(
+				uri,
+				&ProvenSignIn::new(
+					did.clone(),
+					approver.clone(),
+					SignInProof::Operator,
+				),
+			)
 			.await
 		};
 		match parts.get_param("answer") {

@@ -83,8 +83,8 @@ pub struct SourceCompile {
 
 #[cfg(feature = "compile")]
 impl SourceCompile {
-	/// Compile the entry at `entry` in `source` through `compiler`, fetching
-	/// through `cache`.
+	/// Compile the entry at `entry` in `source` through `compiler` to run it
+	/// on this machine, fetching through `cache`.
 	pub fn new(
 		compiler: PackageCompiler,
 		source: BlobStore,
@@ -92,7 +92,7 @@ impl SourceCompile {
 		cache: BlobCache,
 	) -> Self {
 		Self {
-			compiler,
+			compiler: compiler.with_runs_on(Platform::host()),
 			source,
 			entry,
 			cache,

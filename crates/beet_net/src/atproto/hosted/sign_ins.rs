@@ -15,6 +15,9 @@ pub struct HostedSignIn {
 	/// Who approved it: the account itself, or the member of a group signing
 	/// in as it.
 	pub approver: SmolStr,
+	/// Every other account whose sign in this one rests on: its approver's,
+	/// whoever's let that one in, and so on. It ends as any of theirs do.
+	pub rests_on: BTreeSet<Did>,
 	/// When it was made.
 	pub created: Timestamp,
 	/// When it lapses unless refreshed.
@@ -72,10 +75,10 @@ impl SignInMeans {
 }
 
 impl HostedSignIn {
-	/// A sign in by `means`, `approver` having let it in at `now`.
+	/// A sign in by `means` of whoever `proven` is, let in at `now`.
 	pub fn new(
 		means: SignInMeans,
-		approver: impl Into<SmolStr>,
+		proven: &ProvenSignIn,
 		now: Timestamp,
 	) -> Result<Self> {
 		let mut random = SecureRandom::new()?;
@@ -85,7 +88,8 @@ impl HostedSignIn {
 			refresh: id(),
 			expiry: now + means.lifetime(),
 			means,
-			approver: approver.into(),
+			approver: proven.approver.clone(),
+			rests_on: proven.rests_on.clone(),
 			created: now,
 		}
 		.xok()
@@ -97,6 +101,7 @@ impl HostedSignIn {
 		ProvenSignIn {
 			did: did.clone(),
 			approver: self.approver.clone(),
+			rests_on: self.rests_on.clone(),
 			proof: SignInProof::SignIn(self.id.clone()),
 		}
 	}
@@ -166,6 +171,9 @@ pub struct HostedAppPassword {
 	pub privileged: bool,
 	/// Who made it, as a [`HostedSignIn`] says who approved it.
 	pub approver: SmolStr,
+	/// Every other account whose sign in it was made by the way of, as a
+	/// [`HostedSignIn`] says.
+	pub rests_on: BTreeSet<Did>,
 	/// When it was made.
 	pub created: Timestamp,
 }

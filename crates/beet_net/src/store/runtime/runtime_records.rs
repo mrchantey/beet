@@ -16,10 +16,11 @@ use serde::Serialize;
 /// heard changes nothing when it is made again, a month later as a second
 /// later.
 ///
-/// An increment or a decrement is always made. Every other change says which
-/// version of the record it was made of, and where that is not the one here it
-/// is not made ([`ChangeOutcome::Overtaken`]): the device has the version it
-/// started from, so it is the one that merges the two ([`RuntimeSync`]).
+/// An increment or a decrement is made of whatever version is here. Every other
+/// change says which version of the record it was made of, and where that is
+/// not the one here, or a record moved is here no longer, it is not made
+/// ([`ChangeOutcome::Overtaken`]): the device has the version it started from,
+/// so it is the one that merges the two ([`RuntimeSync`]).
 #[derive(Debug, Clone)]
 pub struct RuntimeRecords {
 	/// The partition's records, every change of them fed.
@@ -131,10 +132,13 @@ impl TableStoreRow for DeviceCursor {
 }
 
 impl RuntimeSyncRequest {
-	/// The changes asked for, digested.
+	/// The changes asked for, digested, however a device's store orders the
+	/// fields it keeps them in.
 	fn digest(&self) -> Result<SmolStr> {
+		let mut changes = Value::from_serde(&self.changes)?;
+		changes.sort_maps();
 		MediaType::Json
-			.serialize(&self.changes)?
+			.serialize(&changes)?
 			.xmap(|bytes| digest_ext::stable_id(&bytes))
 			.xok()
 	}
@@ -144,8 +148,12 @@ impl RuntimeRecords {
 	/// The most records one call changes, each its row and its place in the
 	/// feed, so all land in one apply of any backend's.
 	pub const MAX_CHANGES: usize = 40;
+	/// The most bytes of one record.
+	pub const MAX_RECORD: usize = Self::MAX_BYTES - 1024;
 	/// The most bytes the body of one call holds.
 	pub const MAX_BYTES: usize = 1 << 20;
+	/// The most characters of why a change is refused.
+	const MAX_REASON: usize = 500;
 	/// The most records one answer holds.
 	pub const PAGE: usize = 100;
 
@@ -312,7 +320,11 @@ impl RuntimeRecords {
 		change: &DeviceChange,
 	) -> Result<Result<TableWrite, ChangeOutcome>> {
 		let refused = |err: BevyError| {
-			Ok(Err(ChangeOutcome::Refused(err.to_string().trim().into())))
+			let reason = err.to_string();
+			let reason = reason.trim().chars().take(Self::MAX_REASON);
+			Ok(Err(ChangeOutcome::Refused(
+				reason.collect::<String>().into(),
+			)))
 		};
 		let DeviceChange {
 			collection, key, ..
@@ -326,14 +338,10 @@ impl RuntimeRecords {
 		}
 		let held = self.feed.store().get(collection.as_str(), key).await?;
 		let version = held.as_ref().map(StoredRow::cid).cloned();
-		let is_moves = !change.ops.is_empty()
-			&& change.ops.iter().all(|op| {
-				matches!(
-					op.verb(),
-					RecordVerb::Increment | RecordVerb::Decrement
-				)
-			});
-		if version != change.saw && !is_moves {
+		let is_moves =
+			!change.ops.is_empty() && change.ops.iter().all(RecordOp::is_move);
+		// a move of a record removed since would begin it again as a blank one
+		if version != change.saw && !(is_moves && version.is_some()) {
 			return Ok(Err(ChangeOutcome::Overtaken));
 		}
 		let held = held.map(|row| Self::value_of(key, row)).transpose()?.map(
@@ -364,11 +372,23 @@ impl RuntimeRecords {
 		if let Err(err) = writer.validate(&made).await {
 			return refused(err);
 		}
+		let size = MediaType::Json.serialize(&made)?.len();
+		if size > Self::MAX_RECORD {
+			return refused(Self::too_large(size));
+		}
 		Ok(Ok(TableWrite::Put {
 			table: collection.as_str().into(),
 			row: made.into_row(collection)?,
 			precondition,
 		}))
+	}
+
+	/// The refusal of a record of `size` bytes.
+	pub(super) fn too_large(size: usize) -> BevyError {
+		bevyhow!(
+			"it is {size} bytes, and one record is at most {}",
+			Self::MAX_RECORD
+		)
 	}
 
 	/// The declaration a record of `collection` is checked against, a seed's
@@ -413,5 +433,34 @@ impl RuntimeRecords {
 	pub(super) fn value_of(key: &Rkey, row: StoredRow) -> Result<Value> {
 		StoredRecord::from_row(key.clone(), row.into_row().into_json_form())
 			.map(|record| record.value)
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A call is the same one whatever order a device's store gives the
+	/// fields it kept back in.
+	#[beet_core::test]
+	fn a_call_made_again_is_the_same() {
+		let call = |value: Value| RuntimeSyncRequest {
+			device: Uuid::nil(),
+			number: 1,
+			changes: vec![DeviceChange {
+				collection: nsid!("org.beet.beetmania.note"),
+				key: Rkey::SELF,
+				ops: vec![RecordOp::Set { value }],
+				saw: None,
+				written: Timestamp::from_secs(1),
+			}],
+			since: 0,
+		};
+		let made = value!({ "title": "plant", "author": null });
+		let again = value!({ "author": null, "title": "plant" });
+		call(made)
+			.digest()
+			.unwrap()
+			.xpect_eq(call(again).digest().unwrap());
 	}
 }

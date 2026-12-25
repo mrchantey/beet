@@ -155,7 +155,12 @@ impl RecordFeed {
 		self.head().await.map(|(head, _)| head.seq)
 	}
 
-	/// At most `limit` records changed after `seq`, the longest ago first.
+	/// The most bytes of records a page holds past its first, so one is read
+	/// whole within the little memory a Worker has.
+	const PAGE_BYTES: usize = 1 << 20;
+
+	/// At most `limit` records changed after `seq`, the longest ago first,
+	/// fewer where they are large.
 	///
 	/// ## Errors
 	/// Errors where the tables cannot be read or keep no index.
@@ -171,14 +176,23 @@ impl RecordFeed {
 			)
 			.await?;
 		let mut changes = Vec::with_capacity(page.rows.len());
-		let mut last = seq;
+		let (mut last, mut bytes, mut is_full) = (seq, 0, false);
 		for entry in page.rows {
+			let row = self
+				.tables
+				.get(entry.table.as_str(), entry.record.clone())
+				.await?;
+			bytes += match &row {
+				Some(row) => MediaType::Json.serialize(row.row())?.len(),
+				None => 0,
+			};
+			if bytes > Self::PAGE_BYTES && !changes.is_empty() {
+				is_full = true;
+				break;
+			}
 			last = entry.seq;
 			changes.push(FeedChange {
-				row: self
-					.tables
-					.get(entry.table.as_str(), entry.record.clone())
-					.await?,
+				row,
 				table: entry.table,
 				key: entry.record,
 				written: entry.written,
@@ -187,13 +201,15 @@ impl RecordFeed {
 		FeedPage {
 			changes,
 			seq: last,
-			more: page.cursor.is_some(),
+			more: is_full || page.cursor.is_some(),
 		}
 		.xok()
 	}
 
 	/// Land `writes`, every one or none, each of a record moved to the end of
-	/// the feed, changed when `written` says and now where it says nothing.
+	/// the feed, changed when `written` says and now where it says nothing,
+	/// never earlier than it last was: a change made long ago and heard of
+	/// now makes none after it older.
 	pub(super) async fn land_written(
 		&self,
 		writes: Vec<TableWrite>,
@@ -219,16 +235,21 @@ impl RecordFeed {
 				for (table, record) in &changed {
 					head.seq += 1;
 					let place = (table.clone(), record.clone());
-					writes.push(entries.put_write(
-						FeedEntry {
-							seq: head.seq,
-							table: table.clone(),
-							record: record.clone(),
-							written:
-								written.get(&place).copied().unwrap_or(now),
-						},
-						Precondition::Any,
-					)?);
+					let mut entry = FeedEntry {
+						seq: head.seq,
+						table: table.clone(),
+						record: record.clone(),
+						written: now,
+					};
+					if let Some(written) = written.get(&place) {
+						entry.written = entries
+							.get(entry.key())
+							.await?
+							.map_or(*written, |held| {
+								held.written.max(*written)
+							});
+					}
+					writes.push(entries.put_write(entry, Precondition::Any)?);
 				}
 				writes.push(heads.put_write(head, precondition)?);
 				match self.tables.apply(writes).await {
@@ -343,6 +364,32 @@ mod test {
 		let mut tables = store.tables().await.unwrap();
 		tables.sort();
 		tables.xpect_eq(vec![SmolStr::from("jobs"), NOTE.into()]);
+	}
+
+	/// A page ends at its bytes too, one record larger than those by itself.
+	#[beet_core::test]
+	async fn a_page_holds_only_so_much() {
+		let feed =
+			RecordFeed::new(TableStore::new(InMemoryTableStore::new()), [NOTE]);
+		let store = feed.store();
+		for (key, size) in [("a", 2), ("b", 1), ("c", 1)] {
+			let text = "x".repeat(size * RecordFeed::PAGE_BYTES * 2 / 5);
+			store
+				.put(NOTE, row(key, &text), Precondition::Any)
+				.await
+				.unwrap();
+		}
+		let mut told = Vec::new();
+		let mut seq = 0;
+		loop {
+			let page = feed.after(seq, 10).await.unwrap();
+			told.push(page.changes.len());
+			seq = page.seq;
+			if !page.more {
+				break;
+			}
+		}
+		told.xpect_eq(vec![1, 2]);
 	}
 
 	/// Two writers at once each have a place, and a write refused by what it

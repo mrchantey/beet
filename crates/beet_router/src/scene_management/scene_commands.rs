@@ -141,8 +141,8 @@ pub async fn SceneDump(target: Params<SceneTargetParams>) -> Result<Response> {
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub async fn SceneRun(
-	/// The device's route, ie `led-script`.
-	#[param(path)]
+	/// The device's route, ie `led-script` or `drive/forward`.
+	#[param(path, rest)]
 	route: SmolStr,
 	target: Params<SceneTargetParams>,
 	any: AnyParams,
@@ -159,4 +159,31 @@ pub async fn SceneRun(
 	*parts.url_mut() = parts.url().forward(&target);
 	*parts.params_mut() = any.undeclared(&pattern);
 	Request::from_parts(parts, body).send().await
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	/// A device's route of several segments is forwarded whole, with every
+	/// param but the command's own.
+	#[beet_core::test]
+	async fn runs_a_nested_route() {
+		let device = HttpServer::spawn_test(exchange_ext::handler(|cx| {
+			Response::ok_text(cx.input.url().to_string())
+		}))
+		.await;
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		world
+			.spawn((Router, children![route::new("run", SceneRun)]))
+			.exchange(Request::from_cli_str(&format!(
+				"run drive/forward --url={device} --speed=2"
+			)))
+			.await
+			.unwrap_str()
+			.await
+			.xpect_ends_with("/drive/forward?speed=2");
+	}
 }

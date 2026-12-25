@@ -98,8 +98,9 @@ pub struct PackageCompiler {
 	/// The compiling binary's own registration, which a declared runtime's
 	/// crates are expanded through ([`Runtime::with_crates`]).
 	registration: Option<CrateRegistration>,
-	/// The platform it compiles on, this machine's.
-	platform: Option<Platform>,
+	/// The platform the package runs on once compiled, `None` for a compile
+	/// that may be released ([`Self::with_runs_on`]).
+	runs_on: Option<Platform>,
 	/// The account whose package spaces it compiles into, the handle's own
 	/// when `None`.
 	authority: Option<Did>,
@@ -151,7 +152,7 @@ impl PackageCompiler {
 			directory: default(),
 			update: false,
 			registration: None,
-			platform: Platform::host(),
+			runs_on: None,
 			authority: None,
 			author: None,
 			compiled: default(),
@@ -210,12 +211,19 @@ impl PackageCompiler {
 		self
 	}
 
-	/// Whether this compile reads `runtime`'s build. A browser's leaves a
-	/// native one out: a tab compiles only the package it runs, never one it
-	/// releases, and would fetch a whole server binary to hash it.
+	/// Compile the package to run it on `platform` and never to release it,
+	/// so a build that platform has no use for may be left out. A compile
+	/// reads every build otherwise, whichever machine it is made on.
+	pub fn with_runs_on(mut self, platform: Option<Platform>) -> Self {
+		self.runs_on = platform;
+		self
+	}
+
+	/// Whether this compile reads `runtime`'s build. One that runs in a
+	/// browser leaves a native one out, where a tab would fetch a whole
+	/// server binary to hash it.
 	fn reads_build(&self, runtime: &Runtime) -> bool {
-		self.platform != Some(Platform::Browser)
-			|| !runtime.platform.is_native()
+		self.runs_on != Some(Platform::Browser) || !runtime.platform.is_native()
 	}
 
 	/// Read another account's repos, a dependency's, through `directory`.
@@ -3409,9 +3417,10 @@ pub(super) mod test {
 	}
 
 	/// REGRESSION: a tab serving a package from its source fetched the whole
-	/// native server binary to hash it, and refused to boot without it.
+	/// native server binary to hash it, and refused to boot without it. Then
+	/// every compile made under wasm left it out, a release's among them.
 	#[beet_core::test]
-	async fn a_browser_compile_leaves_native_builds_out() {
+	async fn a_compile_run_in_a_browser_leaves_native_builds_out() {
 		let source = source(&[
 			(
 				"todos/main.bsx",
@@ -3427,11 +3436,23 @@ pub(super) mod test {
 		.await;
 		let entry = fwd_path!("todos/main.bsx");
 		let server = fwd_path!("runtime/server/linux-x64/main");
-		for (platform, ships_server) in
-			[(Platform::LinuxX64, true), (Platform::Browser, false)]
-		{
-			let mut compiler = compiler(&source);
-			compiler.platform = Some(platform);
+		let to_release = compiler(&source);
+		let to_run = SourceCompile::new(
+			compiler(&source),
+			source.clone(),
+			entry.clone(),
+			BlobCache::new(BlobStore::temp()),
+		)
+		.compiler;
+		for (compiler, ships_server) in [
+			(to_release.clone(), true),
+			(to_run, Platform::host() != Some(Platform::Browser)),
+			(
+				to_release.clone().with_runs_on(Some(Platform::LinuxX64)),
+				true,
+			),
+			(to_release.with_runs_on(Some(Platform::Browser)), false),
+		] {
 			compiler.compile(&source, &entry).await.unwrap();
 			let package = package_record(&source, "todos:main").await;
 			package

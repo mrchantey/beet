@@ -47,6 +47,7 @@ mod raw {
 		pub fn file_size(path: &str) -> Option<f64>;
 		pub fn write_file(path: &str, content: &[u8]) -> Option<String>;
 		pub fn remove(path: &str) -> Option<String>;
+		pub fn rename(from: &str, to: &str) -> Option<String>;
 		pub fn env_args() -> js_sys::Array;
 		pub fn env_var(key: &str) -> Option<String>;
 		pub fn set_env(key: &str, value: &str);
@@ -84,6 +85,8 @@ mod raw {
 		pub fn write_file(path: &str, content: &[u8]) -> Option<String>;
 		#[wasm_bindgen(js_name = "test_remove")]
 		pub fn remove(path: &str) -> Option<String>;
+		#[wasm_bindgen(js_name = "test_rename")]
+		pub fn rename(from: &str, to: &str) -> Option<String>;
 		#[wasm_bindgen(js_name = "test_env_args")]
 		pub fn env_args() -> js_sys::Array;
 		#[wasm_bindgen(js_name = "test_env_var")]
@@ -404,6 +407,27 @@ pub fn write_file(path: &str, content: &[u8]) -> Option<String> {
 pub fn remove(path: &str) -> FsResult {
 	match has_global("remove").then(|| raw::remove(path)).flatten() {
 		Some(err) => Err(FsError::other(path, err)),
+		None => Ok(()),
+	}
+}
+
+/// Move a file or directory, ie `Deno.renameSync()`, its error of the kind the
+/// native one is. Unsupported where the fs global is absent.
+pub fn rename(from: &str, to: &str) -> std::io::Result<()> {
+	use std::io::Error;
+	use std::io::ErrorKind;
+	if !has_global("rename") {
+		return Err(ErrorKind::Unsupported.into());
+	}
+	match raw::rename(from, to) {
+		Some(err) => {
+			let kind = match err.split(' ').next() {
+				Some("ENOENT") => ErrorKind::NotFound,
+				Some("EXDEV") => ErrorKind::CrossesDevices,
+				_ => ErrorKind::Other,
+			};
+			Err(Error::new(kind, err))
+		}
 		None => Ok(()),
 	}
 }

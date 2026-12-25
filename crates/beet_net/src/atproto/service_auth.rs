@@ -150,7 +150,7 @@ impl ServiceAuth {
 		let exp = claims_value["exp"]
 			.as_u64()
 			.map_err(|_| bevyhow!("a service auth token names its `exp`"))?;
-		if SpaceToken::secs(now) >= exp + Self::CLOCK_SKEW {
+		if SpaceToken::secs(now) >= exp.saturating_add(Self::CLOCK_SKEW) {
 			bevybail!("the service auth token has expired");
 		}
 		let iss = claim("iss")?;

@@ -491,6 +491,9 @@ async fn a_new_password_ends_what_it_approved_elsewhere() {
 		.await
 		.unwrap();
 
+	// what it let in stands on ada's sign in still, with the club's own gone
+	host.end_visit(&in_club).await.unwrap();
+	host.sign_ins(league).await.unwrap().len().xpect_eq(1);
 	host.set_password(&ada, "another password", Some(&own.sign_in.id))
 		.await
 		.unwrap();
@@ -515,6 +518,15 @@ async fn a_new_password_ends_what_it_approved_elsewhere() {
 		"AuthenticationRequired",
 	);
 	host.sign_ins(club).await.unwrap().len().xpect_eq(1);
+	// nor does one to an account the host has closed
+	let bobs = visit("bob.pds.example", PASSWORD, None).await.unwrap();
+	host.close(&bob, AccountStatus::Takendown).await.unwrap();
+	host.sign_ins(club).await.unwrap().len().xpect_eq(0);
+	refused(
+		visit("club.pds.example", "", Some(&bobs)).await,
+		"AuthenticationRequired",
+	);
+	host.sign_ins(club).await.unwrap().len().xpect_eq(0);
 }
 
 /// Whatever rested on a password ends with it: a sign in just proven and not
@@ -530,12 +542,8 @@ async fn a_new_password_ends_the_last() {
 		.unwrap();
 	let (visit, _) = mailing.visit(None, PASSWORD).await.unwrap();
 	let sign_in = |proven: &ProvenSignIn| {
-		HostedSignIn::new(
-			SignInMeans::Browser,
-			proven.approver.clone(),
-			Timestamp::now(),
-		)
-		.unwrap()
+		HostedSignIn::new(SignInMeans::Browser, proven, Timestamp::now())
+			.unwrap()
 	};
 	for proven in [&proven, &visit.proven()] {
 		host.keep_sign_in(&did, &sign_in(proven), &proven.proof)
