@@ -374,6 +374,7 @@ mod test {
 			pushed_authorization_request_endpoint: default(),
 			revocation_endpoint: None,
 			response_modes_supported: default(),
+			prompt_values_supported: Vec::new(),
 		};
 		let (header, claims) = Es256Key::verify_jwt(
 			&jwk,

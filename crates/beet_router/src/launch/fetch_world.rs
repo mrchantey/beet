@@ -440,17 +440,21 @@ impl FetchWorld {
 		self.world.entity_mut(self.commands).exchange(request).await
 	}
 
-	/// Run the world for as long as this is polled, where the host keeps a
-	/// world running rather than handing it each fetch, ie a browser
-	/// extension's background.
-	pub async fn run(mut self) {
-		let spawner = self.world.resource::<AsyncSpawner>().clone();
-		AsyncRunner::poll_and_update(
-			spawner,
-			|| self.world.update_local(),
-			core::future::pending::<()>(),
-		)
-		.await
+	/// The host's router and what runs the world for as long as it is polled,
+	/// where a host keeps a world running rather than handing it each fetch, ie
+	/// a browser extension's background. Each exchange with the router is its
+	/// own, so none waits behind another.
+	pub fn into_running(mut self) -> (AsyncEntity, impl Future<Output = ()>) {
+		let router = self.world.resource::<AsyncWorld>().entity(self.host);
+		(router, async move {
+			let spawner = self.world.resource::<AsyncSpawner>().clone();
+			AsyncRunner::poll_and_update(
+				spawner,
+				|| self.world.update_local(),
+				core::future::pending::<()>(),
+			)
+			.await
+		})
 	}
 
 	/// The url space nearest `root`, at or under it, breadth first.

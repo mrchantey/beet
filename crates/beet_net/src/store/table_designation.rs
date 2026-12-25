@@ -18,6 +18,39 @@ pub trait TableDesignation: Component {
 	const TABLES: &'static str;
 	/// A declaration designating them, as an error suggests it.
 	const EXAMPLE: &'static str;
+
+	/// The tables of the package `entity` belongs to, waiting out a
+	/// designated declaration whose table store is still attaching.
+	///
+	/// ## Errors
+	/// Errors as [`DesignatedTablesQuery::get`] refuses, once the wait is
+	/// over.
+	#[cfg(feature = "std")]
+	fn resolve(
+		entity: &AsyncEntity,
+	) -> impl MaybeSend + Future<Output = Result<TableStore>>
+	where
+		Self: Sized,
+	{
+		async move {
+			let mut backoff = Backoff::default().with_max_attempts(5).stream();
+			while backoff.next().await.is_some() {
+				if let Some(store) = entity
+					.with_state::<DesignatedTablesQuery<Self>, _>(
+						|entity, query| query.find(entity),
+					)
+					.await??
+				{
+					return Ok(store);
+				}
+			}
+			entity
+				.with_state::<DesignatedTablesQuery<Self>, _>(
+					|entity, query| query.get(entity),
+				)
+				.await?
+		}
+	}
 }
 
 /// Resolves the tables a [`TableDesignation`] marks for the package an

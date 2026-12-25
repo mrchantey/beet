@@ -140,6 +140,10 @@ impl PdsProvider for GatedPds {
 		self.provider().proxy(aud, request)
 	}
 
+	fn xrpc(&self, request: Request) -> SendBoxedFuture<Result<Response>> {
+		self.provider().xrpc(request)
+	}
+
 	fn scoped(&self, scope: RepoScope) -> Result<Box<dyn PdsProvider>> {
 		let scoped: Box<dyn PdsProvider> = Box::new(Self {
 			repo: self.repo.scoped(scope)?,
@@ -271,6 +275,13 @@ impl PdsProvider for GatedPds {
 		self.provider().list_spaces(r#type)
 	}
 
+	fn written_spaces(
+		&self,
+		r#type: Nsid,
+	) -> SendBoxedFuture<Result<Vec<SpaceRef>>> {
+		self.provider().written_spaces(r#type)
+	}
+
 	fn latest_commit(&self) -> SendBoxedFuture<Result<Option<SpaceCommit>>> {
 		self.provider().latest_commit()
 	}
@@ -305,6 +316,10 @@ impl PdsProvider for GatedPds {
 
 	fn remove_members(&self, members: Vec<Did>) -> SendBoxedFuture<Result> {
 		self.provider().remove_members(members)
+	}
+
+	fn remove_writer(&self, repo: Did) -> SendBoxedFuture<Result> {
+		self.provider().remove_writer(repo)
 	}
 
 	fn list_members(&self) -> SendBoxedFuture<Result<Vec<SpaceMember>>> {

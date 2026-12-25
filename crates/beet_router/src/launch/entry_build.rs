@@ -54,6 +54,9 @@ pub struct ResolvedEntry {
 	/// The package uri a launch from records named, where its records are an
 	/// emulated repo's a page can publish ([`PackageRepo`]).
 	pub repo: Option<PackageUri>,
+	/// Each address the package was at before the one it is read from
+	/// ([`followed`](Self::followed)).
+	pub moves: PackageMoves,
 }
 
 /// Where a launch's package comes from.
@@ -74,6 +77,7 @@ impl ResolvedEntry {
 			source: EntrySource::Source(entry),
 			pin: None,
 			repo: None,
+			moves: default(),
 		}
 	}
 
@@ -84,6 +88,7 @@ impl ResolvedEntry {
 			source: EntrySource::Records(store),
 			pin: None,
 			repo: None,
+			moves: default(),
 		}
 	}
 
@@ -120,6 +125,63 @@ impl ResolvedEntry {
 		}
 		self.pin = Some(cid.clone());
 		self.xok()
+	}
+
+	/// This entry read from the account its package is at now, where the one
+	/// named says it moved ([`MovedRecord`]). One that names a release, pins a
+	/// cid or reads an emulated repo runs exactly what it names, moved or not,
+	/// and so does one whose new address does not read, with a warning, since
+	/// what a package released where it was stays readable.
+	pub async fn followed(mut self, directory: &PdsDirectory) -> Self {
+		let EntrySource::Records(store) = &self.source else {
+			return self;
+		};
+		if self.pin.is_some()
+			|| self.repo.is_some()
+			|| matches!(store.variant(), PackageVariant::Version(_))
+		{
+			return self;
+		}
+		let followed: Result<Option<(FollowedPackage, PdsStore)>> = async {
+			let found = directory
+				.follow(store.pds().clone(), store.name().clone())
+				.await?;
+			if found.moved_from.is_empty() {
+				return Ok(None);
+			}
+			let moved = PdsStore::new(
+				found.pds.clone(),
+				found.name.clone(),
+				store.variant().clone(),
+			);
+			moved.refresh().await?;
+			Ok(Some((found, moved)))
+		}
+		.await;
+		match followed {
+			Ok(None) => self,
+			Ok(Some((found, moved))) => {
+				if let Ok(address) = found.address() {
+					info!(
+						"`{}` moved to `{address}`, which this opens",
+						found.moved_from[0]
+					);
+				}
+				self.moves.0.extend(found.moved_from);
+				Self {
+					moves: self.moves,
+					..Self::records(moved)
+				}
+			}
+			Err(err) => {
+				warn!(
+					"where `{}` moved does not open, so it opens where it \
+					 was: {err}",
+					store.record_uri()
+				);
+				self
+			}
+		}
 	}
 
 	/// The entry document's path in the package store, `None` for a package
@@ -375,6 +437,11 @@ pub struct EntryLink {
 }
 
 impl EntryLink {
+	/// How many compiles a load tries where an edit overtakes each, so a file
+	/// that never stops changing is reported rather than waited on for ever.
+	#[cfg(feature = "compile")]
+	const COMPILES: usize = 5;
+
 	/// Decide how `resolved` links, reading a compiled form a read-only
 	/// source store holds.
 	///
@@ -483,7 +550,8 @@ impl EntryLink {
 		}
 	}
 
-	/// The linked package, compiling first where it was not read compiled.
+	/// The linked package, compiling first where it was not read compiled, and
+	/// again where a source was edited beneath the compile.
 	///
 	/// ## Errors
 	/// Errors when the package does not compile, or its record does not read.
@@ -492,7 +560,19 @@ impl EntryLink {
 			Some(linked) => linked.xok(),
 			#[cfg(feature = "compile")]
 			None => match self.compile {
-				Some(compile) => compile.link().await,
+				Some(compile) => {
+					for _ in 1..Self::COMPILES {
+						let linked = compile.link().await;
+						let Some(path) = SourceMoved::of(&linked) else {
+							return linked;
+						};
+						debug!(
+							"`{path}` was edited as its package loaded, \
+							 compiling again"
+						);
+					}
+					compile.link().await
+				}
 				None => bevybail!("no compiled form and no compile to link"),
 			},
 			#[cfg(not(feature = "compile"))]
@@ -592,7 +672,9 @@ pub fn compile_pds(store: &BlobStore) -> Result<Pds> {
 /// Load a resolved entry: link its package ([`EntryLink`]), load the secrets
 /// its entry declares into the process environment, then build the entry
 /// onto a fresh root carrying `extra`, the package store, its files
-/// ([`PackageFiles`]) and the linked package, answering the root.
+/// ([`PackageFiles`]) and the linked package, answering the root. A package
+/// that moved is opened where it is now ([`ResolvedEntry::followed`]), its
+/// user asked before what they keep for it goes too ([`MoveRequest`]).
 ///
 /// The entry runs itself: its own `CallOnReady` verbs act on their `Ready`, so
 /// a render-only command (`check`, the Worker) passes
@@ -618,6 +700,12 @@ pub async fn load_entry(
 	cache: BlobCache,
 	extra: impl Bundle,
 ) -> Result<Entity> {
+	let resolved = resolved
+		.clone()
+		.followed(&PdsDirectory::network_or_offline())
+		.await;
+	let resolved = &resolved;
+	let moves = resolved.moves.clone();
 	let package_store = resolved.package_store.clone();
 	// the repo a launch from records read, which its pages publish
 	let repo = resolved
@@ -633,6 +721,7 @@ pub async fn load_entry(
 					extra,
 					package_store,
 					PackageLoading,
+					moves,
 					OnSpawn::insert_option(repo),
 				))
 				.id()
@@ -691,7 +780,16 @@ async fn load_onto(
 	linked
 		.build_entry(world, root)
 		.await
-		.map_err(|err| bevyhow!("failed to load entry `{entry}`: {err}"))
+		.map_err(|err| bevyhow!("failed to load entry `{entry}`: {err}"))?;
+	// asked once the entry's own stores are declared, and waited on by nobody
+	world
+		.with(move |world: &mut World| {
+			world.entity_mut(root).run_async_local(
+				async |root: AsyncEntity| PackageMoves::offer(&root).await,
+			);
+		})
+		.await;
+	OK
 }
 
 /// What a launch loads, the whole of what `beet` runs after resolving its
@@ -1354,6 +1452,164 @@ mod test {
 		.xpect_contains("names its own entry");
 	}
 
+	/// A package that went to another account opens there from the address it
+	/// had, the theme its user saved for it and what they allowed it going
+	/// too once they agree, and not before. A release named exactly, and one
+	/// whose new address does not read, open where they were.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn a_users_saved_theme_follows_a_moved_package() {
+		const ENTRY: &str = r#"<Package name="site" version="1.0.0"/>
+<PackageSpaceStore {UserTableStore}/>
+<main>
+	<Collection name="org.beet.beetmania.theme" key="any"><StringField name="primary"/></Collection>
+	<ul bx:for="$collection:org.beet.beetmania.theme"><li>{$record:primary}</li></ul>
+</main>"#;
+		let account = |did: &str| {
+			Pds::new(EmulatorPds::new(
+				Did::parse(did).unwrap(),
+				BlobStore::temp(),
+			))
+		};
+		let ada = account("did:web:ada.example");
+		let garden = account("did:web:garden.example");
+		let user = account(EmulatorPds::TEST_DID);
+		let home = TableStore::new(InMemoryTableStore::new());
+		let directory = PdsDirectory::default()
+			.with_account("ada.example", ada.clone())
+			.with_account("garden.example", garden.clone());
+		let name = PackageName::parse("site").unwrap();
+		let theme = Nsid::parse("org.beet.beetmania.theme").unwrap();
+
+		let publish = async |pds: &Pds| {
+			let source = BlobStore::temp();
+			source
+				.insert(&fwd_path!("main.bsx"), ENTRY.to_string())
+				.await
+				.unwrap();
+			let world = (AsyncPlugin, RouterPlugin).into_world();
+			let compiler =
+				PackageCompiler::new(DocParsers::of(&world), pds.clone());
+			let compiled = compiler
+				.compile(&source, &fwd_path!("main.bsx"))
+				.await
+				.unwrap();
+			let releaser = compiler.releaser();
+			let released =
+				releaser.release(&compiled.package_record).await.unwrap();
+			releaser.publish(&released.record, false).await.unwrap();
+		};
+		let open = async |variant: PackageVariant| {
+			ResolvedEntry::records(PdsStore::new(
+				ada.clone(),
+				name.clone(),
+				variant,
+			))
+			.followed(&directory)
+			.await
+		};
+		let launch = async || {
+			let resolved = open(PackageVariant::Latest).await;
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			world.global_mut().insert((
+				user.clone(),
+				home.clone(),
+				HomeTableStore,
+			));
+			let root = load(&mut world, resolved).await.unwrap();
+			TemplatePending::settle_owned(&mut world).await;
+			AsyncRunner::settle_async_tasks(&mut world).await;
+			(world, root)
+		};
+		let shown = |world: &mut World| {
+			world
+				.query_once::<(&Value, &ChildOf)>()
+				.into_iter()
+				.any(|(value, _)| *value == Value::str("rebecca"))
+		};
+
+		// her site, a theme saved for it and a permission given it
+		publish(&ada).await;
+		let (mut world, root) = launch().await;
+		world.get::<PackageMoves>(root).unwrap().0.xpect_empty();
+		let main = world
+			.query_once::<(Entity, &Element)>()
+			.into_iter()
+			.find(|(_, element)| element.tag() == "main")
+			.unwrap()
+			.0;
+		world.entity_mut(main).trigger(|entity| CreateRecord {
+			entity,
+			collection: theme.clone(),
+			value: value!({ "primary": "rebecca" }),
+			key: Some(Rkey::parse("dusk").unwrap()),
+		});
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		shown(&mut world).xpect_true();
+		let address = |pds: &Pds| {
+			PackageAddress::parse(&format!("@{}/site", pds.did())).unwrap()
+		};
+		let authorizations = Authorizations::new(home.clone());
+		authorizations
+			.authorize(&address(&ada), &[Permission::new(
+				&Nsid::parse("org.beet.profile").unwrap(),
+				CollectionSource::Home,
+				&[PermissionAction::Read],
+			)
+			.unwrap()])
+			.await
+			.unwrap();
+
+		// it goes to the garden, whose release does not read yet
+		ada.put(&Rkeyed::new(
+			MovedRecord::rkey(&name),
+			MovedRecord::new(address(&garden)).unwrap(),
+		))
+		.await
+		.unwrap();
+		open(PackageVariant::Latest).await.moves.0.xpect_empty();
+		publish(&garden).await;
+		open(PackageVariant::Version(Version::new(1, 0, 0)))
+			.await
+			.moves
+			.0
+			.xpect_empty();
+
+		let (mut world, root) = launch().await;
+		world
+			.get::<LinkedPackage>(root)
+			.unwrap()
+			.address()
+			.unwrap()
+			.xpect_eq(address(&garden));
+		shown(&mut world).xpect_false();
+		let request = world.get::<MoveRequest>(root).unwrap().clone();
+		request.from.xpect_eq(address(&ada));
+		request.to.xpect_eq(address(&garden));
+		authorizations
+			.get(&address(&garden))
+			.await
+			.unwrap()
+			.xpect_none();
+
+		world
+			.entity_mut(root)
+			.trigger(|entity| CarrySpace { entity });
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		shown(&mut world).xpect_true();
+		world.get::<MoveRequest>(root).xpect_none();
+		authorizations
+			.get(&address(&garden))
+			.await
+			.unwrap()
+			.xpect_some();
+
+		// asked once
+		let (mut world, root) = launch().await;
+		shown(&mut world).xpect_true();
+		world.get::<MoveRequest>(root).xpect_none();
+	}
+
 	/// A seed file of a package booted from its release reads the file's
 	/// value through the release's records, never the scene the compiler
 	/// made of the same file, its schema the fields of the document it names.
@@ -1727,6 +1983,12 @@ mod test {
 				for _ in 0..5 {
 					AsyncRunner::settle_async_tasks(&mut world).await;
 					world.update_local();
+				}
+				if !loaded.get() {
+					panic!(
+						"replicated {replicated}, edited {calls} calls into the \
+						 load, the load failed"
+					);
 				}
 				let shown = world
 					.query_once::<&Value>()

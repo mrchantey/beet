@@ -6,6 +6,7 @@ use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
 use beet_core::prelude::*;
 use bevy_reflect::TypeRegistry;
+use bytes::Bytes;
 use core::any::TypeId;
 
 /// One document compiled: the scene body with every reference package
@@ -14,10 +15,11 @@ use core::any::TypeId;
 pub(super) struct CompiledDocument {
 	/// The document's path in its package.
 	pub path: FwdPath,
-	/// The document as it was read, for an error's position.
-	pub source: DocumentSource,
-	/// The scene body's blob, postcard bytes of the resolved body.
-	pub blob: Vec<u8>,
+	/// Where its entities were written, for an error's position.
+	pub positions: DocumentPositions,
+	/// The scene body's blob, postcard bytes of the resolved body: the one
+	/// form of the document kept, a later read of its scene decoding it.
+	pub blob: Bytes,
 	/// The record over that blob, scene meta and all, written as it stands:
 	/// a compiled scene carries no [`Provenance`].
 	pub record: EntityBodyRecord,
@@ -90,7 +92,7 @@ impl CompiledDocument {
 	/// Where the entity at `key` was written, its document's path where it
 	/// has none.
 	pub fn position(&self, key: &EntityKey) -> String {
-		self.source
+		self.positions
 			.position(key)
 			.map(|position| position.to_string())
 			.unwrap_or_else(|| format!("{} at `{key}`", self.path))
@@ -317,13 +319,13 @@ impl CompiledDocument {
 		path: &FwdPath,
 		bytes: &MediaBytes,
 	) -> Result<Self> {
-		let source = parsers.read(bytes, Some(path))?;
-		let mut body = source.body().clone();
+		let (mut body, positions) =
+			parsers.read(bytes, Some(path))?.into_parts();
 		let types = parsers.types().clone();
 		let def_ids = parsers.def_ids();
 		let registry = types.read();
 		let located =
-			|key: &EntityKey, err: BevyError| match source.position(key) {
+			|key: &EntityKey, err: BevyError| match positions.position(key) {
 				Some(position) => bevyhow!("{position}: {err}"),
 				None => bevyhow!("{path} at `{key}`: {err}"),
 			};
@@ -355,7 +357,7 @@ impl CompiledDocument {
 		// resolved above, extensions completed
 		let mut record = SceneMetaHoist::new(&types, def_ids)
 			.meta(&body, path)
-			.map_err(|err| Self::placed(&source, path, err))?;
+			.map_err(|err| Self::placed(&positions, path, err))?;
 		let missing = imports
 			.0
 			.keys()
@@ -382,12 +384,16 @@ impl CompiledDocument {
 		})
 		.collect();
 		let types = Self::types(&registry, def_ids, &body)?;
-		let blob = MediaType::Postcard.serialize(&body)?;
+		// boxed, so what it grew past its length is given back
+		let blob = MediaType::Postcard
+			.serialize(&body)?
+			.into_boxed_slice()
+			.xmap(Bytes::from);
 		record.insert(&BlobRef::of(&blob, MediaType::Postcard))?;
 		let heads = Self::heads(bytes)?;
 		Self {
 			path: path.clone(),
-			source,
+			positions,
 			blob,
 			record,
 			instances,
@@ -428,7 +434,7 @@ impl CompiledDocument {
 		let source = parsers.read(bytes, Some(path))?;
 		let record = SceneMetaHoist::new(parsers.types(), parsers.def_ids())
 			.meta(source.body(), path)
-			.map_err(|err| Self::placed(&source, path, err))?;
+			.map_err(|err| Self::placed(source.positions(), path, err))?;
 		(record, source).xok()
 	}
 
@@ -462,7 +468,7 @@ impl CompiledDocument {
 	/// `err` placed where the entity it names was written, when a
 	/// [`SceneMetaError`] names one.
 	pub fn placed(
-		source: &DocumentSource,
+		positions: &DocumentPositions,
 		path: &FwdPath,
 		err: BevyError,
 	) -> BevyError {
@@ -470,7 +476,7 @@ impl CompiledDocument {
 			.downcast_ref::<SceneMetaError>()
 			.map(|meta| meta.key.clone())
 		{
-			Some(key) => match source.position(&key) {
+			Some(key) => match positions.position(&key) {
 				Some(position) => bevyhow!("{position}: {err}"),
 				None => bevyhow!("{path} at `{key}`: {err}"),
 			},

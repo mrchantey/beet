@@ -629,6 +629,127 @@ mod test {
 			.unwrap_or_default()
 	}
 
+	/// The html of the page's one view.
+	fn view_html(app: &mut App) -> String {
+		let view = app
+			.world_mut()
+			.query_filtered::<Entity, With<ThreadView>>()
+			.single(app.world())
+			.unwrap();
+		HtmlRenderer::new()
+			.render(&mut RenderContext::new(
+				app.world_mut(),
+				view,
+				&RequestParts::default(),
+			))
+			.unwrap()
+			.to_string()
+	}
+
+	/// A message is drawn as markdown and drawn again as it streams, its
+	/// markup the text it is, and a tool call and its output each fold to a
+	/// line naming the tool, opened by a click.
+	#[beet_core::test]
+	async fn draws_markdown_and_folds_tool_calls() {
+		let (mut app, surface, thread) = serve_thread(
+			UVec2::new(60, 30),
+			(Thread::default(), children![Actor::user(), Actor::agent()]),
+		)
+		.await;
+		drive_until(&mut app, surface, "Send");
+		let id = app.world().get::<Thread>(thread).unwrap().id();
+		let upsert = |app: &mut App, post: Post| {
+			app.world_mut()
+				.get_mut::<ThreadRecords>(thread)
+				.unwrap()
+				.upsert_post(post);
+		};
+		let mut reply = AgentPost::new_text(
+			ActorId::AGENT,
+			id,
+			"a **bol",
+			PostStatus::InProgress,
+		);
+		upsert(&mut app, reply.clone());
+		drive_until(&mut app, surface, "a **bol");
+		reply.set_text("a **bold** Vec<String>\n\n- <script>x</script>");
+		reply.set_status(PostStatus::Completed);
+		upsert(&mut app, reply);
+		drive_until(&mut app, surface, "a bold Vec<String>");
+		let call = AgentPost::new_function_call(
+			ActorId::AGENT,
+			id,
+			"read_file",
+			"c1",
+			"THE-ARGUMENTS",
+			PostStatus::Completed,
+		);
+		let output = AgentPost::new_function_call_output(
+			ActorId::AGENT,
+			id,
+			call.id(),
+			"c1",
+			"THE-OUTPUT",
+			PostStatus::Completed,
+		);
+		upsert(&mut app, call);
+		upsert(&mut app, output);
+		drive_until(&mut app, surface, "read_file output")
+			.xnot()
+			.xpect_contains("THE-ARGUMENTS")
+			.xnot()
+			.xpect_contains("THE-OUTPUT");
+		view_html(&mut app)
+			.xpect_contains("<strong>bold</strong>")
+			.xpect_contains("THE-ARGUMENTS")
+			.xnot()
+			.xpect_contains("<script>");
+
+		let summary = element_by_tag(&mut app, "summary").unwrap();
+		click(&mut app, summary);
+		drive_until(&mut app, surface, "THE-ARGUMENTS")
+			.xnot()
+			.xpect_contains("THE-OUTPUT");
+	}
+
+	/// A choice offers its options as buttons, a click answers it as the
+	/// composer's actor, and the row then says what was chosen, offering
+	/// nothing more.
+	#[beet_core::test]
+	async fn a_click_answers_a_choice() {
+		let (mut app, surface, thread) = serve_thread(
+			UVec2::new(60, 20),
+			(Thread::default(), children![Actor::user(), Actor::agent()]),
+		)
+		.await;
+		drive_until(&mut app, surface, "Send");
+		let id = app.world().get::<Thread>(thread).unwrap().id();
+		let choice = Choice::new("Which?", [
+			ChoiceOption::new("a", "Apples"),
+			ChoiceOption::new("b", "Beets"),
+		])
+		.into_post(ActorId::AGENT, id, None)
+		.unwrap();
+		let asked = choice.id();
+		app.world_mut()
+			.get_mut::<ThreadRecords>(thread)
+			.unwrap()
+			.upsert_post(choice);
+		drive_until(&mut app, surface, "Beets")
+			.xpect_contains("asks: Which? ──");
+		let buttons = row_buttons(&mut app);
+		buttons.len().xpect_eq(2);
+		click(&mut app, buttons[1]);
+		drive_until(&mut app, surface, "User chose b")
+			.xpect_contains("Which? [Apples | Beets]");
+		row_buttons(&mut app).xpect_empty();
+		app.world()
+			.get::<ThreadRecords>(thread)
+			.unwrap()
+			.chosen(asked)
+			.xpect_eq(Some("b".into()));
+	}
+
 	/// A person's own posts carry `edit` and `delete` on the terminal, and
 	/// nobody else's do. `edit` hands the text to the composer, whose submit
 	/// edits the post and whose Escape leaves the edit; `delete` leaves a

@@ -78,8 +78,14 @@ mod suite {
 	/// opens.
 	async fn refuses_what_it_was_not_given(browser: &Browser, origin: &str) {
 		let start = Url::coerce(format!("{origin}{}", PageSuite::START));
-		let tab = browser.open(start, false).await.unwrap();
-		let page = Page::new(ExtensionPage::new(tab.as_str().parse().unwrap()));
+		let tab = browser.open(start.clone(), false).await.unwrap();
+		let page = Page::new(
+			ExtensionPage::new(
+				tab.as_str().parse().unwrap(),
+				&start.to_string(),
+			)
+			.unwrap(),
+		);
 		let undeclared = PageFunction::new("suite/undeclared", "function(){}");
 		for realm in [Realm::Page, Realm::Beet] {
 			page.call(realm, undeclared, default())

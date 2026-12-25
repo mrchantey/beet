@@ -5,7 +5,10 @@
 //! through a [`FieldRef`]. The view draws only what changed since it last
 //! looked ([`ThreadRecords::changed_since`](crate::prelude::ThreadRecords::changed_since)),
 //! so an appended post spawns one row and a growing in-progress body writes
-//! that row's document alone, however long the thread. The view + composer are host-agnostic
+//! that row's document alone, however long the thread. A message is drawn as
+//! the markdown it is ([`Prose`]), a tool call and its output each fold to a
+//! line, and a choice offers its options as buttons beside a composer. The
+//! view + composer are host-agnostic
 //! ([`ThreadView`] / [`CreatePostForm`]), and a thread whose agent speaks has
 //! its voice bar beside the composer ([`VoiceControls`]); hosting is the server's job, and a thread
 //! scene wraps its routes in `beet_router`'s chrome-free `PageShell`. A page each
@@ -22,6 +25,8 @@ mod input;
 #[cfg(test)]
 pub(crate) mod test_ext;
 pub use input::*;
+mod prose;
+pub use prose::*;
 mod thread_ref;
 pub use thread_ref::*;
 mod thread_view;

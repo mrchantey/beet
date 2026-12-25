@@ -1231,6 +1231,20 @@ mod test {
 			.xpect_eq("- alpha\n- beta");
 	}
 
+	/// A nested item stands in as far as the text of the one around it, which
+	/// a number puts further in than a bullet.
+	#[beet_core::test]
+	fn nests_under_the_text_of_an_item() {
+		let above = (1..10)
+			.map(|item| format!("{item}. above"))
+			.collect::<Vec<_>>()
+			.join("\n");
+		let nested = format!(
+			"{above}\n   - one\n     1. deep\n10. ten\n    1. last\n    2. least"
+		);
+		roundtrip(&nested).trim().xpect_eq(nested.as_str());
+	}
+
 	#[beet_core::test]
 	fn render_code_block() {
 		roundtrip("```rust\nfn main() {}\n```")

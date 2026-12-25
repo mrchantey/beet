@@ -1,5 +1,6 @@
 //! [`TestPds`]: a [`PdsHost`] on a local port and what a test does to it.
 use super::pds_host::*;
+use super::test_group::*;
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
@@ -42,6 +43,8 @@ struct Watched {
 	lapses_upload: AtomicBool,
 	/// Whether a file is altered on its way, up or down.
 	alters_files: AtomicBool,
+	/// The atmosphere groups among its accounts.
+	groups: TestGroups,
 }
 
 /// What a test reads back of a [`TestPds`].
@@ -374,6 +377,9 @@ impl TestPds {
 		.unwrap();
 	}
 
+	/// The atmosphere groups among its accounts.
+	pub(super) fn groups(&self) -> &TestGroups { &self.watched.groups }
+
 	/// What it saw.
 	pub fn seen(&self) -> PdsSeen { self.watched.seen.lock().unwrap().clone() }
 
@@ -444,14 +450,12 @@ impl TestPds {
 	}
 
 	/// The session a public app signs in for the first account.
-	#[cfg(test)]
 	pub async fn login(&self) -> AtprotoSession {
 		self.login_as(&self.did).await
 	}
 
 	/// The session a public app signs in for `did`, its loopback receiver in
 	/// a world of its own.
-	#[cfg(test)]
 	pub async fn login_as(&self, did: &Did) -> AtprotoSession {
 		AtprotoSignIn::public(did.as_str())
 			.with_pds(self.url.as_str())
@@ -534,7 +538,7 @@ impl Watched {
 			return Response::from_status(StatusCode::NOT_FOUND);
 		}
 		if path == PdsHost::AUTHORIZE_PATH {
-			return Self::approve(host, &parts).await.unwrap();
+			return self.approve(host, &parts).await.unwrap();
 		}
 		let body = body.into_bytes_within(Self::MAX_BODY).await.unwrap();
 		let uploads = path == Self::UPLOAD && !asks_leave;
@@ -562,7 +566,14 @@ impl Watched {
 			)),
 			false => body.clone().into(),
 		};
-		let response = host.answer(Request::from_parts(parts, passed)).await;
+		let asked = parts.method().clone();
+		let response = match self.groups.answer(host, &parts, &body).await {
+			Some(response) => response,
+			None => host.answer(Request::from_parts(parts, passed)).await,
+		};
+		if asked == HttpMethod::Post {
+			self.groups.settle(host).await.unwrap();
+		}
 		let (mut head, answer) = response.into_parts();
 		let answer = answer.into_bytes().await.unwrap();
 		let mut answer = self.altered(path.ends_with(".getBlob"), answer);
@@ -577,6 +588,19 @@ impl Watched {
 		{
 			let servers = value!({ "authorization_servers": [(issuer.url())] });
 			answer = servers.to_json_string().into();
+		}
+		if self.groups.makes().is_some()
+			&& path == "/.well-known/oauth-authorization-server"
+		{
+			let mut metadata =
+				Value::parse_json(&String::from_utf8_lossy(&answer)).unwrap();
+			metadata
+				.insert(
+					"prompt_values_supported",
+					value!([(AuthorizationServer::CREATE)]),
+				)
+				.unwrap();
+			answer = metadata.to_json_string().into();
 		}
 		let text = String::from_utf8_lossy(&answer);
 		// a browser asking leave for a call has done nothing yet
@@ -639,11 +663,22 @@ impl Watched {
 
 	/// The account's answer to the app asking: a browser's own, by the link it
 	/// follows, else yes, told as where to go next.
-	async fn approve(host: &PdsHost, parts: &RequestParts) -> Result<Response> {
+	async fn approve(
+		&self,
+		host: &PdsHost,
+		parts: &RequestParts,
+	) -> Result<Response> {
 		let uri = parts.get_param("request_uri").unwrap();
-		let hint = host.app_request(uri).await?.hint.unwrap();
-		let did = host.find(&hint).await?;
-		let approve = async || host.approve_app(uri, &did, did.as_str()).await;
+		// one naming no account asks for a new one
+		let did = match host.app_request(uri).await?.hint {
+			Some(hint) => host.find(&hint).await?,
+			None => self.groups.makes().unwrap(),
+		};
+		let approver = self.groups.approver(&did);
+		let approve = async || {
+			self.groups.made(&did);
+			host.approve_app(uri, &did, approver.as_str()).await
+		};
 		match parts.get_param("answer") {
 			Some("approve") => {
 				return Response::temporary_redirect(approve().await?).xok();

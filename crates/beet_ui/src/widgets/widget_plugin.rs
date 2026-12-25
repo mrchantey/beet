@@ -142,9 +142,15 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// scene's selection
 	#[cfg(feature = "scene")]
 	super::scene_editor::scene_editor_plugin(app);
+	// a page's user joining, leaving and seeing who is in a group
+	#[cfg(feature = "scene")]
+	app.install_types::<super::group_controls::GroupControlsPlugin>();
 	// the consent control, drawn wherever a package's ask lands
 	#[cfg(feature = "scene")]
-	app.install_types::<super::permission_prompt::PermissionPromptPlugin>();
+	app.install_types::<(
+		super::permission_prompt::PermissionPromptPlugin,
+		super::move_prompt::MovePromptPlugin,
+	)>();
 	// a list of records' row labels and its delete's undo
 	#[cfg(feature = "scene")]
 	app.install_types::<super::record_list::RecordListPlugin>();

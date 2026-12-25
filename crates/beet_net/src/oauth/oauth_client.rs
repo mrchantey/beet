@@ -60,6 +60,9 @@ pub struct OAuthDialect {
 	/// The parameters of a token's request put in its address rather than its
 	/// body, ie Employment Hero's `grant_type`.
 	pub token_params: &'static [&'static str],
+	/// Whether a client proving itself by HTTP Basic says its id in the body
+	/// too, ie SmartThings'.
+	pub names_basic: bool,
 }
 
 impl Default for OAuthDialect {
@@ -72,6 +75,7 @@ impl Default for OAuthDialect {
 			code_scopes: false,
 			refused: &[],
 			token_params: &[],
+			names_basic: false,
 		}
 	}
 }

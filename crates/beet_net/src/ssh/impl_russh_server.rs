@@ -5,6 +5,8 @@ use bytes::Bytes;
 use russh::Channel;
 use russh::ChannelId;
 use russh::keys::PrivateKey;
+use russh::keys::PublicKey;
+use russh::keys::ssh_key::AuthorizedKeys;
 use russh::server::Auth;
 use russh::server::ChannelOpenHandle;
 use russh::server::Msg;
@@ -44,10 +46,11 @@ pub(crate) async fn start_russh_server_with_tcp(
 		.local_addr()
 		.map_err(|e| bevyhow!("Failed to get local address: {}", e))?;
 
-	let (credentials, idle_timeout, pty_timeout, declared) = entity
+	let (credentials, authorized, idle_timeout, pty_timeout, declared) = entity
 		.get::<SshServer, _>(|server| {
 			(
 				server.credentials.clone(),
+				server.authorized_keys.clone(),
 				server.idle_timeout,
 				server.pty_timeout,
 				server.host_key.clone(),
@@ -61,6 +64,18 @@ pub(crate) async fn start_russh_server_with_tcp(
 		None => SshHostKey::resolve(&entity).await?,
 	};
 	let host_key = host_key(declared.as_ref())?;
+	// likewise, so keys that cannot be read never leave the server open
+	let authorized = match authorized {
+		Some(text) => Some(text),
+		None => SshAuthorizedKeys::resolve(&entity).await?,
+	};
+	let login = SshLogin {
+		credentials,
+		keys: match authorized {
+			Some(text) => Some(parse_authorized_keys(&text)?),
+			None => None,
+		},
+	};
 
 	let (new_conn_tx, new_conn_rx) =
 		async_channel::unbounded::<NewConnectionInfo>();
@@ -69,7 +84,7 @@ pub(crate) async fn start_russh_server_with_tcp(
 	async_ext::tokio().spawn(run_russh_server_inner(
 		listener,
 		new_conn_tx,
-		credentials,
+		login,
 		idle_timeout,
 		host_key,
 	));
@@ -170,7 +185,7 @@ async fn handle_connection(
 async fn run_russh_server_inner(
 	listener: std::net::TcpListener,
 	new_conn_tx: async_channel::Sender<NewConnectionInfo>,
-	credentials: Option<SshCredentials>,
+	login: SshLogin,
 	idle_timeout: Duration,
 	host_key: PrivateKey,
 ) {
@@ -191,7 +206,7 @@ async fn run_russh_server_inner(
 
 	let mut server = BeetSshServer {
 		new_conn_tx,
-		credentials,
+		login: Arc::new(login),
 	};
 	if let Err(err) = server.run_on_socket(config, &tokio_listener).await {
 		error!("SSH server error: {:?}", err);
@@ -246,11 +261,78 @@ pub(crate) fn parse_host_key(value: &str) -> Result<PrivateKey> {
 	.xok()
 }
 
+/// The public keys an `authorized_keys` file names.
+///
+/// ## Errors
+///
+/// Errors when a line does not parse or has options, none of which is
+/// enforced, and when the file names no key.
+pub(crate) fn parse_authorized_keys(text: &str) -> Result<Vec<PublicKey>> {
+	let mut keys = Vec::new();
+	for entry in AuthorizedKeys::new(text) {
+		let entry = entry?;
+		if !entry.config_opts().is_empty() {
+			bevybail!(
+				"the options of a key are not enforced, so it is refused: {}",
+				entry.config_opts()
+			);
+		}
+		keys.push(entry.public_key().clone());
+	}
+	if keys.is_empty() {
+		bevybail!("no key is named");
+	}
+	keys.xok()
+}
+
+/// Who may log in: anyone where it holds neither, else whoever has either.
+struct SshLogin {
+	credentials: Option<SshCredentials>,
+	keys: Option<Vec<PublicKey>>,
+}
+
+impl SshLogin {
+	/// Whether anyone may log in, with a key, a password or neither.
+	fn is_open(&self) -> bool {
+		self.credentials.is_none() && self.keys.is_none()
+	}
+
+	/// Whether the holder of `key` may log in.
+	fn accepts_key(&self, key: &PublicKey) -> bool {
+		// the key alone, since its comment is whatever each side calls it
+		self.is_open()
+			|| self
+				.keys
+				.iter()
+				.flatten()
+				.any(|authorized| authorized.key_data() == key.key_data())
+	}
+
+	/// Whether `user` may log in with `password`.
+	fn accepts_password(&self, user: &str, password: &str) -> bool {
+		self.is_open()
+			|| self.credentials.as_ref().is_some_and(|credentials| {
+				credentials.username == user && credentials.password == password
+			})
+	}
+
+	/// The answer to a login.
+	fn answer(accepted: bool) -> Auth {
+		match accepted {
+			true => Auth::Accept,
+			false => Auth::Reject {
+				proceed_with_methods: None,
+				partial_success: false,
+			},
+		}
+	}
+}
+
 /// Per-server state shared across connection handlers.
 #[derive(Clone)]
 struct BeetSshServer {
 	new_conn_tx: async_channel::Sender<NewConnectionInfo>,
-	credentials: Option<SshCredentials>,
+	login: Arc<SshLogin>,
 }
 
 impl RusshServer for BeetSshServer {
@@ -262,7 +344,7 @@ impl RusshServer for BeetSshServer {
 	) -> BeetSshHandler {
 		BeetSshHandler {
 			new_conn_tx: self.new_conn_tx.clone(),
-			credentials: self.credentials.clone(),
+			login: self.login.clone(),
 			authenticated_user: None,
 			from_client_tx: None,
 			client_closed_tx: None,
@@ -307,7 +389,7 @@ impl RusshServer for BeetSshServer {
 /// Per-connection handler state.
 struct BeetSshHandler {
 	new_conn_tx: async_channel::Sender<NewConnectionInfo>,
-	credentials: Option<SshCredentials>,
+	login: Arc<SshLogin>,
 	authenticated_user: Option<String>,
 	from_client_tx: Option<async_channel::Sender<SshEvent>>,
 	/// Dropped when the client answers a close with its own (or the session
@@ -422,32 +504,32 @@ impl russh::server::Handler for BeetSshHandler {
 		&mut self,
 		user: &str,
 	) -> std::result::Result<Auth, Self::Error> {
-		// Accept anonymous login when no credentials are required.
-		if self.credentials.is_none() {
+		let accepted = self.login.is_open();
+		if accepted {
 			self.authenticated_user = Some(user.to_owned());
-			Ok(Auth::Accept)
-		} else {
-			Ok(Auth::Reject {
-				proceed_with_methods: None,
-				partial_success: false,
-			})
 		}
+		Ok(SshLogin::answer(accepted))
+	}
+
+	async fn auth_publickey_offered(
+		&mut self,
+		_user: &str,
+		key: &PublicKey,
+	) -> std::result::Result<Auth, Self::Error> {
+		// refused before the client signs, so it tries its next key
+		Ok(SshLogin::answer(self.login.accepts_key(key)))
 	}
 
 	async fn auth_publickey(
 		&mut self,
-		_user: &str,
-		_key: &russh::keys::ssh_key::PublicKey,
+		user: &str,
+		key: &PublicKey,
 	) -> std::result::Result<Auth, Self::Error> {
-		// Accept public key auth only when no password credentials are required.
-		if self.credentials.is_none() {
-			Ok(Auth::Accept)
-		} else {
-			Ok(Auth::Reject {
-				proceed_with_methods: None,
-				partial_success: false,
-			})
+		let accepted = self.login.accepts_key(key);
+		if accepted {
+			self.authenticated_user = Some(user.to_owned());
 		}
+		Ok(SshLogin::answer(accepted))
 	}
 
 	async fn auth_password(
@@ -455,19 +537,11 @@ impl russh::server::Handler for BeetSshHandler {
 		user: &str,
 		password: &str,
 	) -> std::result::Result<Auth, Self::Error> {
-		let accepted = match &self.credentials {
-			None => true,
-			Some(creds) => creds.username == user && creds.password == password,
-		};
+		let accepted = self.login.accepts_password(user, password);
 		if accepted {
 			self.authenticated_user = Some(user.to_owned());
-			Ok(Auth::Accept)
-		} else {
-			Ok(Auth::Reject {
-				proceed_with_methods: None,
-				partial_success: false,
-			})
 		}
+		Ok(SshLogin::answer(accepted))
 	}
 
 	async fn pty_request(

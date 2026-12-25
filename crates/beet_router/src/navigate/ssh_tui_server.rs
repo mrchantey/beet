@@ -32,7 +32,8 @@ use bevy::math::UVec2;
 /// to add `-t`.
 /// Presents the key an [`SshHostKeyRef`] beside it declares, failing the run
 /// when that key cannot be read (see [`SshHostKey`] for the default without
-/// one). Add [`SshTuiPlugin`] once for the per-connection behavior. Coexists with an
+/// one). Anyone may log in unless an [`SshAuthorizedKeys`] beside it names the
+/// keys that may. Add [`SshTuiPlugin`] once for the per-connection behavior. Coexists with an
 /// [`HttpServer`] on the same root, so one process answers http and ssh at once.
 #[derive(Component, Reflect)]
 #[reflect(Default, Component)]
@@ -120,6 +121,9 @@ async fn serve_ssh_tui(
 	// whole run: a deployed box exits and its unit restarts loudly, rather
 	// than serving http beside a dead ssh listener.
 	server.host_key = SshHostKey::resolve(&entity).await?;
+	// likewise the keys that may log in, so a file that cannot be read never
+	// leaves the server open
+	server.authorized_keys = SshAuthorizedKeys::resolve(&entity).await?;
 	// the opening route each session navigates to, recorded on the server (the
 	// shared mechanism the local TUI server also reads), resolved against this
 	// server's own url space.

@@ -665,7 +665,6 @@ impl BlobProvider for FsStore {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
-	use bytes::Bytes;
 
 	// cross-platform: `FsStore` reads/writes through `fs_ext`, which routes to the
 	// deno runner's fs globals on wasm, so the same suite runs under both. On wasm
@@ -748,7 +747,8 @@ mod test {
 		left_as_it_was().await;
 		// 2. dropped once it has begun, its next part never sent
 		let (part, parts) = async_channel::unbounded();
-		part.try_send(Ok(Bytes::from_static(b"part"))).unwrap();
+		part.try_send(Ok(bytes::Bytes::from_static(b"part")))
+			.unwrap();
 		let mut transfer =
 			Box::pin(store.insert_body(&path, Body::stream(parts)));
 		while ReadDir::files(dir.path()).unwrap().len() == 1 {
