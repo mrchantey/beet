@@ -156,6 +156,34 @@ mod test {
 			.await
 	}
 
+	/// A command line is strict of its help too, whatever server it asks: a
+	/// router listing nothing refuses it, rather than running its root route.
+	#[beet_core::test]
+	async fn help_nobody_lists_is_refused() {
+		let ran = Store::<Vec<&'static str>>::default();
+		let (served, routed) = (ran.clone(), ran.clone());
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin, RouterPlugin));
+		app.world_mut().spawn((
+			HttpServer::default().with_backend(move |_, _| {
+				served.push("served");
+				Box::pin(async { Ok(()) })
+			}),
+			OnSpawn::new_async_local(|entity| {
+				CallOnReady::call(entity, Request::from_cli_str("--help"))
+			}),
+			children![(Router, children![(
+				PathPartial::new(""),
+				exchange_ext::handler(move |_| {
+					routed.push("routed");
+					Response::ok()
+				})
+			)])],
+		));
+		app.run_async().await.is_error().xpect_true();
+		ran.get().xpect_empty();
+	}
+
 	#[beet_core::test]
 	async fn rejects_an_unknown_param_naming_the_closest() {
 		let mut world = router_world();
