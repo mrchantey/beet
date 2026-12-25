@@ -299,6 +299,19 @@ impl ThreadRecords {
 			));
 			return;
 		}
+		self.close_unfinished(actor, thread, since, |_| true);
+	}
+
+	/// Close each post of `actor` in progress as interrupted, and give each
+	/// of its calls after `since` that is `unrun` and has no output one
+	/// saying it was interrupted.
+	pub(crate) fn close_unfinished(
+		&mut self,
+		actor: &ActorId,
+		thread: ThreadId,
+		since: Option<PostId>,
+		unrun: impl Fn(&Post) -> bool,
+	) {
 		let in_progress = self
 			.in_progress()
 			.filter(|post| post.author() == actor)
@@ -319,7 +332,8 @@ impl ThreadRecords {
 		let unanswered = turn
 			.iter()
 			.filter(|post| {
-				post.author() == actor && !answered.contains(&post.id())
+				post.author() == actor
+					&& unrun(post) && !answered.contains(&post.id())
 			})
 			.filter_map(|post| match AgentPost::new(post)? {
 				AgentPost::FunctionCall(call) => (

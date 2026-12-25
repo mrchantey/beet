@@ -6,8 +6,8 @@ beet_core::test_main!();
 pub mod acp;
 pub mod o11s;
 mod partial;
-// Every provider is a set of constructors for the two streamers, one of which is
-// the async-openai-backed `CompletionsStreamer`.
+// Every provider is a set of constructors for the streamers, two of which are over
+// published types: `CompletionsStreamer` async-openai's, `MessagesStreamer` Anthropic's.
 #[cfg(feature = "agent")]
 mod providers;
 pub mod realtime;

@@ -6,7 +6,7 @@ A [`Thread`] is a conversation: [`Post`]s by [`Actor`]s, people, agents or the s
 
 A thread entity is a window onto one stored thread, named by its store path, `<Thread {(Sequence, MountThreadStore{path:"threads/chat"})}>`, its rows in the table store declared above it, ie `<FsStore path="target/chat" {JsonTableStore}>`. A [`RunThread`] holds one for a runtime's life, a [`ThreadRoute`] runs one as a function, a request in and an answer out, and a [`HoldThread`] holds one for the url a person navigates to, its behavior running while anyone sits in it, as `examples/thread/held_chat.bsx` does. A page's [`PageWindow`] is a window onto the thread its request selects, so every surface on the url has its own view and composer, and an http `GET` of it reads the store and changes nothing. An agent's tools are the routes of its own [`Router`], each named by its route path, and a [`RouteTool`] makes a tool of a route in the surrounding url space. An agent holding a conversation longer than its model's context carries a [`Compact`], another thread summarising for it, as `examples/thread/long_chat.bsx` does. Voice, an actor taking its turn spoken over a realtime conversation with a provider, is audio on these same words: an agent carrying a [`RealtimeStreamer`] beside its text streamer speaks while voice is on in its thread, turned on by `--voice`, a page's `voice` param or the voice bar beside the composer, as the [`realtime`] module docs define. Speech outside a conversation, a line spoken or a clip transcribed, is `beet_av`'s speech seam, which [`ModelSpeechSynth`] and [`ModelSpeechRecognizer`] implement over OpenAI's audio api and any server speaking it, a local Kokoro among them.
 
-Providers: OpenAI, Gemini, Ollama, plus a mock provider for tests. Replies can be streamed or collected.
+Providers: OpenAI, Claude, Gemini and Ollama, plus a mock provider for tests, each named by one word of the same scene, `<ModelStreamer provider="Anthropic"/>`, its key a record of the secret store ([`ModelStreamer`]). Claude is driven over Anthropic's own Messages API ([`MessagesStreamer`]), so its thinking is kept and read again, a conversation is read from its prompt cache and a refused request is retried on another model, the reply's record naming the one that wrote it. Replies can be streamed or collected.
 
 ```rust
 use beet_core::prelude::*;
@@ -36,5 +36,7 @@ replies[0].to_string().xpect_eq("you said: hi");
 [`table`]: crate::table
 [`RealtimeStreamer`]: crate::prelude::RealtimeStreamer
 [`realtime`]: crate::realtime
+[`ModelStreamer`]: crate::prelude::ModelStreamer
+[`MessagesStreamer`]: crate::prelude::MessagesStreamer
 [`ModelSpeechSynth`]: crate::prelude::ModelSpeechSynth
 [`ModelSpeechRecognizer`]: crate::prelude::ModelSpeechRecognizer

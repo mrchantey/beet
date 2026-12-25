@@ -36,6 +36,7 @@ impl GeminiProvider {
 			model_slug: Self::GEMINI_2_5_FLASH.into(),
 			url: Self::COMPLETIONS_URL.into(),
 			auth: Some(SecretRef::new(Self::AUTH_ENV)),
+			auth_scheme: default(),
 		})
 	}
 }

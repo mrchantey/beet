@@ -41,6 +41,7 @@ impl OpenAiProvider {
 			model_slug: Self::GPT_5_4_MINI.into(),
 			url: Self::RESPONSES_URL.into(),
 			auth: Some(SecretRef::new(Self::AUTH_ENV)),
+			auth_scheme: default(),
 		})
 	}
 
@@ -52,6 +53,7 @@ impl OpenAiProvider {
 			model_slug: Self::GPT_5_4_MINI.into(),
 			url: Self::COMPLETIONS_URL.into(),
 			auth: Some(SecretRef::new(Self::AUTH_ENV)),
+			auth_scheme: default(),
 		})
 	}
 }

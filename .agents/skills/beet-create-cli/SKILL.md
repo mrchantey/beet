@@ -155,7 +155,7 @@ A positional arg is a capture, taken with `#[param(path)]`. Its type decides the
 
 - A directory, a file or a url is a `rest`, since its slashes split it into segments: `beet check examples/beetmania`, `beet screenshot http://localhost:8337/docs`.
 - A path param is never a flag: `beet secrets/get --name=x` is refused as positional. A missing required one answers `400` (exit `64`) naming it.
-- Text opening with `--` follows a bare `--`, which ends the flags: `beet post -- '--new is a flag'` fills a route's greedy capture. On a route with none the tail is its `nested-args`, how `secrets/exec` receives the command it runs.
+- Text opening with `--` follows a bare `--`, which ends the flags: `beet post -- '--new is a flag'` fills a route's greedy capture whole. A route taking the tail itself, as `nested_args` or `AnyParams`, keeps it whatever it captures, how `secrets/exec` receives the command it runs.
 - Never read `cx.input.path()` by position: where a command is mounted is the entry's to choose, so a segment's index means nothing to it.
 
 To hand flags on to a program the command runs, take `any: AnyParams` (section 5), as `RunWasm` does beside its `Vec` capture.

@@ -253,10 +253,12 @@ impl LayeredRecord {
 			return;
 		};
 		// a write still on its way is newer than what the store answered
-		let read = world
-			.resource::<RecordWrites>()
-			.latest(id, &layered.records)
-			.unwrap_or(read);
+		let records = layered.records.clone();
+		let mut writes = world.resource_mut::<RecordWrites>();
+		let read = writes.latest(id, &records).unwrap_or(read);
+		// and one that failed is no part of it, so what is written next
+		// changes what was read now
+		writes.forget_failed(id, &records);
 		let default = world
 			.get::<RecordDefault>(entity)
 			.cloned()
@@ -267,25 +269,32 @@ impl LayeredRecord {
 		let Some(mut record) = entity.get_mut::<Record>() else {
 			return;
 		};
-		let set = record.value.diff(&default);
-		let mut value = default;
+		let shown = record.value.clone();
+		let set = shown.diff(&default);
+		let mut unset = default.clone();
 		for over in read.iter().cloned() {
-			value.merge(over);
+			unset.merge(over);
 		}
-		// what is stored before the edits made meanwhile, which a draft holds
-		// whole
-		let unset = value.clone();
-		if let Some(set) = set {
-			value.merge(set);
-		}
-		record.value = value.clone();
+		// what is stored before the edits made meanwhile, which a draft and a
+		// named record hold whole
+		let value = match set {
+			Some(set) => records
+				.rebased(id, &default, &shown, &unset)
+				.unwrap_or_else(|| {
+					let mut value = unset.clone();
+					value.merge(set);
+					value
+				}),
+			None => unset.clone(),
+		};
+		record.value = value;
 		if let Some(mut layered) = entity.get_mut::<Self>() {
 			layered.loaded = true;
-			// a named record stores itself whole, so reading one is no write
 			layered.stored = match id.is_inline() {
 				true if layered.in_draft(id) => unset.xsome(),
 				true => read,
-				false => Self::over(layered.stored.take(), value).xsome(),
+				// reading one is no write of it
+				false => Self::over(layered.stored.take(), unset).xsome(),
 			};
 		}
 	}
@@ -429,6 +438,7 @@ impl RecordWrites {
 		set: Option<Value>,
 	) {
 		let mut writes = world.resource_mut::<Self>();
+		let read = writes.forget_failed(&id, &records).unwrap_or(read);
 		if let Some(write) = writes.find(&id, &records) {
 			if !write.waiting {
 				write.read = read;
@@ -437,13 +447,6 @@ impl RecordWrites {
 			write.waiting = true;
 			return;
 		}
-		let read = writes
-			.failed
-			.extract_if(.., |(failed, by, _)| {
-				*failed == id && by.same_user(&records)
-			})
-			.last()
-			.map_or(read, |(.., read)| read);
 		writes.writing.push(RecordWriting {
 			id: id.clone(),
 			records: records.clone(),
@@ -483,6 +486,21 @@ impl RecordWrites {
 			Some(write) if write.waiting => write.read = read,
 			_ => self.failed.push((id, records, read)),
 		}
+	}
+
+	/// Forget that the last write of `id` failed, answering what it is still
+	/// known to be stored as where it did.
+	fn forget_failed(
+		&mut self,
+		id: &RecordId,
+		records: &Records,
+	) -> Option<Option<Value>> {
+		self.failed
+			.extract_if(.., |(failed, by, _)| {
+				failed == id && by.same_user(records)
+			})
+			.last()
+			.map(|(.., read)| read)
 	}
 
 	/// Take the write of `id` waiting to be sent, forgetting the record once

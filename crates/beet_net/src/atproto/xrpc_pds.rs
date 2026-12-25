@@ -1645,6 +1645,13 @@ impl XrpcError {
 		Self::FORBIDDEN.contains(&self.error.as_str())
 	}
 
+	/// Whether the server refuses the record written as it is, which says
+	/// nothing of any other.
+	pub fn is_of_record(&self) -> bool {
+		["InvalidRequest", "InvalidRecord"].contains(&self.error.as_str())
+			|| self.status == StatusCode::CONTENT_TOO_LARGE
+	}
+
 	/// This refusal, `message` said after the server's own.
 	fn with_message(mut self, message: impl core::fmt::Display) -> Self {
 		self.message = format!("{} ({message})", self.message);

@@ -27,29 +27,26 @@ impl Plugin for LaunchPlugin {
 	fn build(&self, app: &mut App) { app.add_systems(Startup, load_entry); }
 }
 
-/// Positional commands that run ANOTHER program, so the `--entry`, `--package` and
-/// `--replica` on this process's argv belong to that program and are forwarded
-/// untouched rather than read as this launch's own.
+/// The action that runs ANOTHER program, by how it reads an argv as its own, so
+/// the `--entry`, `--package` and `--replica` there belong to that program and
+/// are forwarded untouched rather than read as this launch's own.
 ///
-/// Absent by default: a binary whose commands all run in-process has nothing to
-/// forward. `beet run-wasm <module>` is the one beet ships, and the crate that
-/// owns that command is the one that inserts this.
-#[derive(Debug, Default, Clone, Resource)]
-pub struct ArgvPassthrough(Vec<SmolStr>);
+/// Asked before any entry is loaded, so of the argv rather than of the path a
+/// scene mounts the action at, which only the entry says.
+///
+/// Absent by default: a binary whose actions all run in-process has nothing to
+/// forward. `{RunWasm}` is the one beet ships, and the crate that owns it is
+/// the one that inserts this.
+#[derive(Debug, Clone, Resource)]
+pub struct ArgvPassthrough(fn(&CliArgs) -> bool);
 
 impl ArgvPassthrough {
-	/// Declare the commands whose argv belongs to a child program.
-	pub fn new(commands: impl IntoIterator<Item = impl Into<SmolStr>>) -> Self {
-		Self(commands.into_iter().map(Into::into).collect())
-	}
+	/// Declare `forwards`, whether an argv is one the action hands on.
+	pub fn new(forwards: fn(&CliArgs) -> bool) -> Self { Self(forwards) }
 
-	/// Whether `args` names one of them, ie whether this launch's `--entry`,
-	/// `--package` and `--replica` are somebody else's.
-	pub fn forwards(&self, args: &CliArgs) -> bool {
-		args.path
-			.first()
-			.is_some_and(|command| self.0.contains(command))
-	}
+	/// Whether `args` runs another program, ie whether this launch's
+	/// `--entry`, `--package` and `--replica` are somebody else's.
+	pub fn forwards(&self, args: &CliArgs) -> bool { (self.0)(args) }
 }
 
 /// `Startup`: resolve the package store and load the entry, all on the async
@@ -88,7 +85,7 @@ fn load_entry(world: &mut World) {
 		// the wasm runner forwards the *module's* flags on this same argv, so a
 		// `beet run-wasm <module> --entry=<wasm-entry> --package=fs ...` invocation
 		// carries a `--entry`/`--package` meant for the wasm module, not this native
-		// runner. When acting as the runner (first positional `run-wasm`), drop
+		// runner. When acting as the runner ([`ArgvPassthrough`]), drop
 		// them and discover the workspace command entry; the `{RunWasm}` route
 		// forwards the module's own config on via `ChildProcess::with_bootstrap`.
 		let (package_uri, replica, entry) = match forwards_argv {

@@ -4,6 +4,8 @@ use super::begun_record::BegunRecord;
 use super::layer_races::LayerRaces;
 use super::layer_races::ReplacedMark;
 use crate::prelude::*;
+use alloc::sync::Arc;
+use alloc::sync::Weak;
 use beet_core::prelude::*;
 use bevy::platform::sync::Mutex;
 use core::ops::Bound;
@@ -25,6 +27,9 @@ use core::sync::atomic::Ordering;
 ///   so two devices' offline increments both count ([`RecordOp::merge`]);
 /// - one side removed and the other changed keeps the change, since a
 ///   removal leaves no time to say which came later;
+/// - one a package's seed gave each device alike counts as changed only by
+///   the device that changed it, so one removed on the first stays removed
+///   when the next first syncs;
 /// - an [`AuthorizationRecord`] merges action by action, one either side
 ///   revoked staying revoked ([`AuthorizationRecord::merge`]).
 ///
@@ -40,6 +45,10 @@ use core::sync::atomic::Ordering;
 /// after it writes, leaves a mark for each version it replaced without
 /// reading, and a device still holding that version merges it back at its
 /// next sync.
+///
+/// A record that does not read, or that upstream refuses as it is, is left as
+/// each side has it and reported ([`LayerSyncReport::refused`]), the rest
+/// synced all the same.
 ///
 /// One sync of a local store runs at a time, in a browser across its tabs:
 /// two would each take the other's writes for their own.
@@ -81,6 +90,9 @@ pub struct LayerSyncReport {
 	pub pushed: Vec<(SmolStr, TableKey)>,
 	/// Records both changed, merged and written to both.
 	pub merged: Vec<(SmolStr, TableKey)>,
+	/// Records left as each side has them, each with why: one that does not
+	/// read, or that upstream refuses as it is.
+	pub refused: Vec<(SmolStr, TableKey, SmolStr)>,
 }
 
 /// One record as a sync read it: on this device, upstream, and as it last
@@ -91,6 +103,17 @@ struct ReadRecord {
 	upstream: Option<StoredRow>,
 	base: Option<StoredRow>,
 }
+
+/// A record whose versions could not be merged, one not reading, for this
+/// reason.
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{0}")]
+struct UnmergedRecord(SmolStr);
+
+/// The syncs running in this process, a lock for each local store by its
+/// [`identity`](TableStore::identity).
+static RUNNING: Mutex<BTreeMap<usize, Weak<async_lock::Mutex<()>>>> =
+	Mutex::new(BTreeMap::new());
 
 /// Which way a record went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +138,7 @@ impl LayerSyncReport {
 		self.pulled.is_empty()
 			&& self.pushed.is_empty()
 			&& self.merged.is_empty()
+			&& self.refused.is_empty()
 	}
 }
 
@@ -162,21 +186,50 @@ impl LayerSync {
 	/// Sync every record of `tables` both ways.
 	///
 	/// ## Errors
-	/// Errors when a store cannot be read or written, a record both changed
-	/// does not read, or one keeps moving beneath the sync.
+	/// Errors when a store cannot be read or written, or a record keeps
+	/// moving beneath the sync.
 	pub async fn sync(&self, tables: &[SmolStr]) -> Result<LayerSyncReport> {
+		let mut report = LayerSyncReport::default();
+		self.sync_into(tables, &mut report).await?;
+		report.xok()
+	}
+
+	/// [`sync`](Self::sync) adding what it did to `report`, which says so of
+	/// one that failed too.
+	///
+	/// ## Errors
+	/// Errors as [`sync`](Self::sync) does.
+	pub async fn sync_into(
+		&self,
+		tables: &[SmolStr],
+		report: &mut LayerSyncReport,
+	) -> Result {
+		let running = self.running();
+		let _running = running.lock().await;
 		// another tab of this browser shares the store
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
 		let _held = match WebLock::is_supported() {
 			true => Some(WebLock::acquire("beet-layer-sync").await?),
 			false => None,
 		};
-		let mut report = LayerSyncReport::default();
 		let races = &LayerRaces::new(&self.local, &self.upstream);
 		// what a sync that stopped short wrote
 		races.settle(self).await?;
 		let mut marks = races.marks().await?;
-		for table in tables {
+		// a seed's mark goes up after its records, so one there says every
+		// record of the seed was
+		let seeds = SmolStr::from(SeededMark::COLLECTION.as_str());
+		let seeded = match tables.contains(&seeds) {
+			true => Self::rows(&self.upstream, &seeds, default()).await?,
+			false => default(),
+		};
+		let ordered = tables
+			.iter()
+			.filter(|table| **table != seeds)
+			.chain(tables.contains(&seeds).then_some(&seeds));
+		for table in ordered {
+			let is_seeded =
+				seeded.contains_key(&TableKey::from(table.as_str()));
 			let mut local =
 				Self::rows(&self.local, table, Scan::default()).await?;
 			let mut upstream =
@@ -205,21 +258,55 @@ impl LayerSync {
 					upstream: upstream.remove(&key),
 					base: base.remove(&key),
 				};
-				let moved = self.sync_record(races, table, &key, read).await?;
+				let moved =
+					self.sync_record(races, table, &key, read, is_seeded).await;
 				let moved = match (repaired.contains(&key), moved) {
-					(true, _) | (_, Some(RecordMove::Merged)) => {
+					(_, Err(err)) => {
+						let reason = Self::refusal(&err).ok_or(err)?;
+						report.refused.push((table.clone(), key, reason));
+						continue;
+					}
+					(true, _) | (_, Ok(Some(RecordMove::Merged))) => {
 						&mut report.merged
 					}
-					(_, Some(RecordMove::Pulled)) => &mut report.pulled,
-					(_, Some(RecordMove::Pushed)) => &mut report.pushed,
-					(_, None) => continue,
+					(_, Ok(Some(RecordMove::Pulled))) => &mut report.pulled,
+					(_, Ok(Some(RecordMove::Pushed))) => &mut report.pushed,
+					(_, Ok(None)) => continue,
 				};
 				moved.push((table.clone(), key));
 			}
 		}
 		races.settle(self).await?;
-		races.release().await?;
-		report.xok()
+		races.release().await
+	}
+
+	/// The lock a sync of this local store holds while it runs.
+	fn running(&self) -> Arc<async_lock::Mutex<()>> {
+		let mut running = RUNNING.lock().unwrap();
+		running.retain(|_, lock| lock.strong_count() > 0);
+		let held = running.entry(self.local.identity()).or_default();
+		held.upgrade().unwrap_or_else(|| {
+			let lock = Arc::new(async_lock::Mutex::new(()));
+			*held = Arc::downgrade(&lock);
+			lock
+		})
+	}
+
+	/// Why the one record `err` was met syncing is not synced, `None` where
+	/// it says nothing of that record, ie upstream out of reach.
+	fn refusal(err: &BevyError) -> Option<SmolStr> {
+		let is_refused = err.is::<UnmergedRecord>()
+			|| RecordBlobMissing::of(err).is_some()
+			|| matches!(
+				err.downcast_ref::<TableError>(),
+				Some(TableError::Limit { .. })
+			);
+		#[cfg(feature = "atproto")]
+		let is_refused = is_refused
+			|| err
+				.downcast_ref::<XrpcError>()
+				.is_some_and(XrpcError::is_of_record);
+		is_refused.then(|| err.to_string().trim().into())
 	}
 
 	/// Sync every collection either copy holds a record of, both ways, a
@@ -230,6 +317,17 @@ impl LayerSync {
 	/// Errors where either copy cannot list its tables, and as
 	/// [`sync`](Self::sync) does.
 	pub async fn sync_all(&self) -> Result<LayerSyncReport> {
+		let mut report = LayerSyncReport::default();
+		self.sync_all_into(&mut report).await?;
+		report.xok()
+	}
+
+	/// [`sync_all`](Self::sync_all) adding what it did to `report`, which says
+	/// so of one that failed too.
+	///
+	/// ## Errors
+	/// Errors as [`sync_all`](Self::sync_all) does.
+	pub async fn sync_all_into(&self, report: &mut LayerSyncReport) -> Result {
 		let kept = LayerRaces::upstream_tables();
 		let tables = self
 			.local
@@ -239,17 +337,20 @@ impl LayerSync {
 			.chain(self.upstream.tables().await?)
 			.filter(|table| Nsid::parse(table).is_ok() && !kept.contains(table))
 			.collect::<BTreeSet<_>>();
-		self.sync(&tables.into_iter().collect::<Vec<_>>()).await
+		self.sync_into(&tables.into_iter().collect::<Vec<_>>(), report)
+			.await
 	}
 
 	/// Sync the record at `key` of `table`, `read` what the sync read of it,
-	/// read again for as long as either side moves beneath it.
+	/// read again for as long as either side moves beneath it. Where
+	/// `is_seeded`, upstream was given every record of the collection's seed.
 	async fn sync_record(
 		&self,
 		races: &LayerRaces,
 		table: &str,
 		key: &TableKey,
 		read: ReadRecord,
+		is_seeded: bool,
 	) -> Result<Option<RecordMove>> {
 		let first = Mutex::new(Some(read));
 		// a merge landed here before upstream refused it stays a merge
@@ -261,7 +362,8 @@ impl LayerSync {
 					Some(read) => read,
 					None => self.read_record(table, key).await?,
 				};
-				self.try_record(races, table, key, read, &is_merged).await
+				self.try_record(races, table, key, read, is_seeded, &is_merged)
+					.await
 			})
 			.await?;
 		match is_merged.into_inner() {
@@ -306,6 +408,7 @@ impl LayerSync {
 		table: &str,
 		key: &TableKey,
 		read: ReadRecord,
+		is_seeded: bool,
 		is_merged: &AtomicBool,
 	) -> Result<Option<RecordMove>> {
 		let (local, upstream, base) = (
@@ -319,31 +422,36 @@ impl LayerSync {
 			self.write_base(races, table, key, local, base).await?;
 			return Ok(None);
 		}
-		if !is_same && Self::cids(local) == Self::cids(base) {
-			self.lay(races, table, key, upstream, local, [upstream, base])
-				.await?;
-			return Ok(Some(RecordMove::Pulled));
-		}
-		if !is_same && Self::cids(upstream) == Self::cids(base) {
-			self.write_upstream(races, table, key, local, upstream)
-				.await?;
-			self.write_base(races, table, key, local, base).await?;
-			return Ok(Some(RecordMove::Pushed));
-		}
-		// both changed, and to the same content each may have moved a counter
-		// by as much
 		let begun = match base {
 			Some(_) => None,
 			None => self.begun(table, key).await?,
 		};
-		let merged = self.merge(
-			table,
-			key,
-			base.or(begun.as_ref()),
-			local,
-			upstream,
-			true,
-		)?;
+		let from = base.or(begun.as_ref());
+		// upstream never having had one is no removal of it there
+		let is_new = base.is_none() && upstream.is_none();
+		if !is_same
+			&& Self::cids(local) == Self::cids(from)
+			&& (!is_new || is_seeded)
+		{
+			self.lay(races, table, key, upstream, local, [upstream, base])
+				.await?;
+			if upstream.is_none() && begun.is_some() {
+				self.forget_begun(table, key).await?;
+			}
+			return Ok(Some(RecordMove::Pulled));
+		}
+		if !is_same && (is_new || Self::cids(upstream) == Self::cids(from)) {
+			self.write_upstream(races, table, key, local, upstream)
+				.await?;
+			self.write_base(races, table, key, local, base).await?;
+			if local.is_none() && begun.is_some() {
+				self.forget_begun(table, key).await?;
+			}
+			return Ok(Some(RecordMove::Pushed));
+		}
+		// both changed, and to the same content each may have moved a counter
+		// by as much
+		let merged = self.merge(table, key, from, local, upstream, true)?;
 		let merged = merged.as_ref();
 		// one removed there has nothing in it to merge twice, so what both
 		// last had stays the base until this is there again
@@ -408,14 +516,24 @@ impl LayerSync {
 			let answered = ConflictRetry::default()
 				.run(|| async {
 					let read = there.lock().unwrap().clone();
-					let merged = self.merge(
+					let (base, current) = (mark.base()?, read.as_ref());
+					let mut merged = self.merge(
 						table,
 						key,
-						mark.base()?.as_ref(),
+						base.as_ref(),
 						Some(&held),
-						read.as_ref(),
+						current,
 						false,
 					)?;
+					// a mark may come long after, so gives back no permission
+					// there is none of now, revoked since or never read
+					if table == AuthorizationRecord::COLLECTION.as_str() {
+						let of = |base: Option<&StoredRow>| {
+							let merged = merged.as_ref();
+							self.merge(table, key, base, merged, current, false)
+						};
+						merged = of(of(None)?.as_ref())?;
+					}
 					let answered = races
 						.answer(&named, merged.as_ref(), read.as_ref())
 						.await;
@@ -434,8 +552,20 @@ impl LayerSync {
 							.map(|is_written| is_written.then_some(merged)),
 					}
 				})
-				.await?;
+				.await;
 			let there = there.into_inner().unwrap();
+			let answered = match answered {
+				Ok(answered) => answered,
+				Err(err) => {
+					let reason = Self::refusal(&err).ok_or(err)?;
+					warn!(
+						"a change to {table}/{key} two devices raced to make \
+						 is yet to be put back: {reason}"
+					);
+					waiting.insert(key.clone());
+					None
+				}
+			};
 			let there = match answered {
 				Some(merged) => {
 					repaired.insert(key.clone());
@@ -503,6 +633,15 @@ impl LayerSync {
 			.transpose()
 	}
 
+	/// Forget what the record at `key` of `table` was begun from, now that
+	/// neither side has it.
+	async fn forget_begun(&self, table: &str, key: &TableKey) -> Result {
+		self.local
+			.table::<BegunRecord>()
+			.remove(Self::base_key(table, key))
+			.await
+	}
+
 	/// The cid of `row`, `None` where it is absent.
 	fn cids(row: Option<&StoredRow>) -> Option<&Cid> { row.map(StoredRow::cid) }
 
@@ -510,6 +649,19 @@ impl LayerSync {
 	/// type's docs say, the local value of a field both set where
 	/// `is_local_later`, `None` where nothing is left of it.
 	fn merge(
+		&self,
+		table: &str,
+		key: &TableKey,
+		base: Option<&StoredRow>,
+		local: Option<&StoredRow>,
+		upstream: Option<&StoredRow>,
+		is_local_later: bool,
+	) -> Result<Option<StoredRow>> {
+		self.try_merge(table, key, base, local, upstream, is_local_later)
+			.map_err(|err| UnmergedRecord(err.to_string().trim().into()).into())
+	}
+
+	fn try_merge(
 		&self,
 		table: &str,
 		key: &TableKey,
@@ -699,7 +851,9 @@ impl LayerSync {
 				None,
 			) => self.upstream.remove(table, key, precondition).await,
 		};
-		if written.as_ref().is_err_and(TableError::is_conflict) {
+		if written.as_ref().is_err_and(|err| {
+			TableError::is_conflict(err) || Self::refusal(err).is_some()
+		}) {
 			races.refused(table, key).await?;
 		}
 		written
@@ -1347,7 +1501,7 @@ mod test {
 		like(&laptop, value!({ "count": 2, "note": "" })).await;
 		// refused once, the laptop's second like landing before it retries
 		let moving = FaultyTableStore::over(upstream.clone())
-			.with_fault(TableOp::Put, TableFault::Conflict);
+			.with_fault(TableOp::Apply, TableFault::Conflict);
 		LayerSync::new(phone.clone(), TableStore::new(moving))
 			.with_collection(likes_decl())
 			.sync(&[LIKES.into()])
@@ -1507,6 +1661,7 @@ mod test {
 				LIKES,
 				&key,
 				read,
+				false,
 			)
 			.await
 			.unwrap()
@@ -1519,8 +1674,9 @@ mod test {
 		}
 	}
 
-	/// A permission revoked over a version nobody here read keeps what that
-	/// one allowed, and stays revoked itself.
+	/// A permission revoked over a version nobody here read stays revoked, and
+	/// what that one allowed is asked for again rather than given back, since
+	/// it may have been revoked since.
 	#[beet_core::test]
 	async fn a_raced_revocation_stays_revoked() {
 		let Racing {
@@ -1560,14 +1716,123 @@ mod test {
 			sync(device).await;
 		}
 		for device in [&laptop, &phone] {
-			on(device)
-				.get(&shop)
-				.await
-				.unwrap()
-				.unwrap()
-				.permissions
-				.xpect_eq(vec![diary.clone()]);
+			on(device).get(&shop).await.unwrap().xpect_none();
 			sync(device).await.is_empty().xpect_true();
+		}
+	}
+
+	/// A write whose answer never came counts once, though another device
+	/// wrote over it before this one learned that it landed.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_write_never_answered_counts_once() {
+		for writes in 1..8 {
+			let upstream = store();
+			let (laptop, phone) = (store(), store());
+			let sync = async |device: TableStore| {
+				LayerSync::new(device, upstream.clone())
+					.with_collection(likes_decl())
+					.sync(&[LIKES.into()])
+					.await
+			};
+			let like_once = async |device: &TableStore| {
+				let count = likes(device).await["count"].as_i64().unwrap();
+				like(device, value!({ "count": (count + 1), "note": "" }))
+					.await;
+			};
+			like(&laptop, value!({ "count": 0, "note": "" })).await;
+			sync(laptop.clone()).await.unwrap();
+			sync(phone.clone()).await.unwrap();
+			like_once(&phone).await;
+			let stopping =
+				FaultyTableStore::over(phone.clone()).stop_after(writes);
+			sync(TableStore::new(stopping)).await.ok();
+			// the laptop likes what the phone's stopped sync left there
+			sync(laptop.clone()).await.unwrap();
+			like_once(&laptop).await;
+			for device in [&laptop, &phone, &laptop] {
+				sync(device.clone()).await.unwrap();
+			}
+			for device in [&laptop, &phone, &upstream] {
+				likes(device)
+					.await
+					.xpect_eq(value!({ "count": 2, "note": "" }));
+			}
+		}
+	}
+
+	/// A record that does not read is left as each side has it and said, and
+	/// every other syncs.
+	#[beet_core::test]
+	async fn a_record_that_does_not_read_holds_back_no_other() {
+		let upstream = store();
+		let device = store();
+		let patch = |value: Value| {
+			StoredRow::new("unreadable", Row::from_value(value).unwrap())
+				.unwrap()
+		};
+		let patches = PatchRecord::COLLECTION;
+		for (side, value) in [
+			(&device, value!({ "$type": "org.beet.patch", "target": 1 })),
+			(
+				&upstream,
+				value!({ "$type": "org.beet.patch", "target": 2 }),
+			),
+		] {
+			side.put(patches.as_str(), patch(value), Precondition::Any)
+				.await
+				.unwrap();
+		}
+		like(&device, value!({ "count": 1, "note": "" })).await;
+		let report = LayerSync::new(device.clone(), upstream.clone())
+			.with_collection(likes_decl())
+			.sync(&[patches.as_str().into(), LIKES.into()])
+			.await
+			.unwrap();
+		report.refused.len().xpect_eq(1);
+		report.refused[0].1.as_str().xpect_eq("unreadable");
+		report.pushed.len().xpect_eq(1);
+		likes(&upstream)
+			.await
+			.xpect_eq(value!({ "count": 1, "note": "" }));
+	}
+
+	/// Two syncs of one copy running at once count each like once, however far
+	/// the one is as the other begins.
+	#[beet_core::test]
+	async fn two_syncs_at_once_count_once() {
+		for steps in 0..24 {
+			let upstream = store();
+			let (laptop, phone) = (store(), store());
+			// each step of a sync giving way to the other
+			let yielding = TableStore::new(
+				FaultyTableStore::over(upstream.clone()).yielding(),
+			);
+			let sync = async |device: &TableStore| {
+				LayerSync::new(device.clone(), yielding.clone())
+					.with_collection(likes_decl())
+					.sync(&[LIKES.into()])
+					.await
+					.unwrap()
+			};
+			like(&laptop, value!({ "count": 0, "note": "" })).await;
+			sync(&laptop).await;
+			sync(&phone).await;
+			like(&laptop, value!({ "count": 1, "note": "" })).await;
+			like(&phone, value!({ "count": 1, "note": "" })).await;
+			sync(&laptop).await;
+			futures_lite::future::zip(sync(&phone), async {
+				for _ in 0..steps {
+					futures_lite::future::yield_now().await;
+				}
+				sync(&phone).await;
+			})
+			.await;
+			sync(&laptop).await;
+			for device in [&laptop, &phone, &upstream] {
+				likes(device)
+					.await
+					.xpect_eq(value!({ "count": 2, "note": "" }));
+			}
 		}
 	}
 

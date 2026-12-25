@@ -112,10 +112,11 @@ impl Plugin for ThreadPlugin {
 					.after(sync_windows),
 			);
 
-		// the async-openai-backed completions streamer, plus the model selection
+		// the streamers over a provider's published types, plus the model selection
 		// driven by the provider constructors beside it
 		#[cfg(feature = "agent")]
 		app.register_type::<CompletionsStreamer>()
+			.register_type::<MessagesStreamer>()
 			.register_type::<Provider>()
 			.register_type::<ModelApi>()
 			.register_type::<ModelSize>()

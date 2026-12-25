@@ -97,12 +97,17 @@ impl Router {
 				let world = cx.world();
 				let mut request = cx.input;
 				let path = request.path().clone();
-				let nested = request
-					.params()
-					.nested_args()
-					.into_iter()
-					.map(SmolStr::from)
-					.collect();
+				// a url spells its whole path, so only a command line's tail
+				// joins it
+				let nested = match request.arrived_by() {
+					ArrivedBy::CommandLine => request
+						.params()
+						.nested_args()
+						.into_iter()
+						.map(SmolStr::from)
+						.collect(),
+					ArrivedBy::InProcess | ArrivedBy::Server => Vec::new(),
+				};
 
 				// find the matching route in the tree, holding it in flight in
 				// the same access so a swap landing before the handler answers
@@ -848,10 +853,8 @@ mod test {
 			.xpect_eq(StatusCode::NOT_FOUND);
 	}
 
-	/// A route despawned after its tree was built drops out of dispatch. The
-	/// despawn is invisible to a plain `Changed` query; it is
-	/// `RemovedComponents<PathPattern>` in `rebuild_dirty_route_trees` that
-	/// makes it visible at all, waking a rebuild that prunes the dead route
+	/// A route despawned after its tree was built drops out of dispatch: its
+	/// [`PathPartial`] leaving wakes the rebuild that prunes the dead route,
 	/// rather than leaving it dispatchable from a stale tree.
 	#[beet_core::test]
 	async fn despawned_route_not_found() {

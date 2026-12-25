@@ -44,9 +44,10 @@ where
 	Ok(Pass(()))
 }
 
-/// Append `err` to the records as an error post by the agent at `caller`,
-/// having read what its turn began with, so a person waits to speak again
-/// rather than the failed call being made again.
+/// Close what the failed turn of the agent at `caller` left unfinished, then
+/// append `err` to the records as its error post, having read what its turn
+/// began with, so a person waits to speak again rather than the failed call
+/// being made again.
 async fn push_error_post(caller: &AsyncEntity, err: BevyError) -> Result {
 	let message = err.to_string();
 	// also log for headless/non-TUI runs where the thread view isn't visible
@@ -54,16 +55,23 @@ async fn push_error_post(caller: &AsyncEntity, err: BevyError) -> Result {
 	caller
 		.with_state::<(ThreadRecordsQuery, Query<&AgentTurn>), _>(
 			move |entity, (mut query, turns)| -> Result {
+				let actor = query.actor_id(entity)?;
+				let thread = query.thread_id(entity)?;
+				let turn = turns.get(entity).ok();
+				let read = turn.and_then(AgentTurn::since);
+				let mut records = query.records_mut(entity)?;
+				if turn.is_some() {
+					records.close_unfinished(&actor, thread, read, |_| true);
+				}
 				let post = AgentPost::new_error(
-					query.actor_id(entity)?,
-					query.thread_id(entity)?,
+					actor,
+					thread,
 					message,
 					PostStatus::Completed,
 				);
-				let mut records = query.records_mut(entity)?;
 				records.set_meta(ResponseMeta {
 					post_id: post.id(),
-					read: turns.get(entity).ok().and_then(AgentTurn::since),
+					read,
 					..default()
 				});
 				records.upsert_post(post);
@@ -160,8 +168,33 @@ where
 		}
 	}
 	if !streamer.runs_own_tools() {
+		answer_cut_calls(&cx.caller).await?;
 		call_functions(cx.caller, function_calls.into_values()).await?;
 	}
 
 	Ok(())
+}
+
+/// Answer each call of the turn of the agent at `caller` its response cut
+/// short, ie by its token limit, as interrupted: it is never run, and its
+/// provider still reads every call answered.
+async fn answer_cut_calls(caller: &AsyncEntity) -> Result {
+	caller
+		.with_state::<(ThreadRecordsQuery, Query<&AgentTurn>), _>(
+			|entity, (mut query, turns)| -> Result {
+				let Ok(turn) = turns.get(entity) else {
+					return Ok(());
+				};
+				let actor = query.actor_id(entity)?;
+				let thread = query.thread_id(entity)?;
+				query.records_mut(entity)?.close_unfinished(
+					&actor,
+					thread,
+					turn.since(),
+					|call| call.status() != PostStatus::Completed,
+				);
+				Ok(())
+			},
+		)
+		.await?
 }

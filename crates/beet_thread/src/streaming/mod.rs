@@ -7,6 +7,12 @@ mod call_functions;
 pub mod completions_mapper;
 #[cfg(feature = "agent")]
 mod completions_streamer;
+#[cfg(feature = "agent")]
+pub mod messages_mapper;
+#[cfg(feature = "agent")]
+mod messages_reader;
+#[cfg(feature = "agent")]
+mod messages_streamer;
 pub mod o11s_mapper;
 #[cfg(feature = "action")]
 mod o11s_streamer;
@@ -23,6 +29,8 @@ pub(crate) mod request_test;
 pub(crate) use call_functions::*;
 #[cfg(feature = "agent")]
 pub use completions_streamer::*;
+#[cfg(feature = "agent")]
+pub use messages_streamer::*;
 #[cfg(feature = "action")]
 pub use o11s_streamer::*;
 pub use post_streamer::*;

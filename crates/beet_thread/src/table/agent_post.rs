@@ -372,6 +372,14 @@ impl OwnedFunctionCall {
 	pub fn name(&self) -> &str { &self.name }
 	pub fn call_id(&self) -> &str { &self.call_id }
 	pub fn arguments(&self) -> &str { &self.arguments }
+	/// Check the arguments are whole JSON, or empty as a provider spells a
+	/// call of none.
+	pub fn check_arguments(&self) -> Result {
+		if !self.arguments.trim().is_empty() {
+			Value::parse_json(&self.arguments)?;
+		}
+		Ok(())
+	}
 	/// The stem of a file the tool answers: the last segment of its route
 	/// path, ie `take-photo`.
 	pub fn file_stem(&self) -> Option<String> {
@@ -398,6 +406,16 @@ impl<'a> FunctionCallOutputView<'a> {
 	/// The answer's text, beside any files it holds.
 	pub fn output(&self) -> &'a str {
 		self.post.field("text").unwrap_or_default()
+	}
+	/// Whether the call failed rather than answered: its tool refused or
+	/// errored, or it was cut short before it ran to its end.
+	pub fn failed(&self) -> bool {
+		self.post.status() == PostStatus::Interrupted
+			|| self
+				.post
+				.body()
+				.get("failed")
+				.is_ok_and(|failed| failed == &Value::Bool(true))
 	}
 	/// The files the tool answered.
 	pub fn files(&self) -> Vec<PostFile> { self.post.files() }

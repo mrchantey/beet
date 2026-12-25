@@ -21,9 +21,6 @@ use beet::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn ExportVideo(
-	/// The package: its entry document, or the folder holding one.
-	#[param(path, rest)]
-	package: SmolPath,
 	/// The document exported, ie `--document=splash.bsx`.
 	#[param]
 	document: String,
@@ -42,10 +39,10 @@ pub async fn ExportVideo(
 	output: Option<SmolPath>,
 	// declared so `--help` lists `--color-scheme`, read from the request
 	_scheme: Params<ColorSchemeParams>,
-	package_params: Params<PackageParams>,
+	package: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	let root = package_params.load(&cx.caller, &package).await?;
+	let root = package.load(&cx.caller).await?;
 	let router = cx
 		.world()
 		.with(move |world: &mut World| {

@@ -541,6 +541,7 @@ impl MockPostStreamer {
 		ResponsePartial {
 			response_id,
 			response_stored: false,
+			model_slug: None,
 			status: ResponseStatus::Completed,
 			token_usage: Some(TokenUsage {
 				input_tokens: input,

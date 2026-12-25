@@ -9,9 +9,9 @@ use std::sync::OnceLock;
 /// repairs where its upstream may write over a version nobody read
 /// ([`TableProvider::write_log`]).
 ///
-/// There each write lands in one batch with a [`WriteReceipt`], so the log
-/// tells it from another device's leaving the same content. The log is read
-/// after a device writes. Where a write of its replaced a version it never
+/// Each write lands in one batch with a [`WriteReceipt`], where upstream takes
+/// batches, so one that landed is told from another device's leaving the same
+/// content. Where there is a log, it is read after a device writes. Where a write of its replaced a version it never
 /// read, it leaves a [`ReplacedMark`] upstream, naming that
 /// version and holding the one the write was made from. A device still
 /// holding the version replaced, the one that wrote it above all, merges it
@@ -67,7 +67,7 @@ impl LayerRaces {
 
 	/// Note the write about to be made upstream of `row` at `key`, over
 	/// `read`, this device's own record already it where `is_held`, answering
-	/// the receipt to land with it where there is a log to find it in.
+	/// the receipt to land with it where upstream takes the two as one.
 	pub async fn note(
 		&self,
 		table: &str,
@@ -76,21 +76,22 @@ impl LayerRaces {
 		read: Option<&StoredRow>,
 		is_held: bool,
 	) -> Result<Option<TableWrite>> {
-		let mut place = SmolStr::default();
-		let mut receipt = None;
-		if let Some(log) = &self.log {
-			place = match self.place.get() {
-				Some(place) => place.clone(),
-				None => {
-					let place = log.place().await?;
-					self.place.get_or_init(|| place).clone()
-				}
-			};
-			let receipts = self.upstream.table::<WriteReceipt>();
-			receipt = receipts
+		let place = match (&self.log, self.place.get()) {
+			(None, _) => default(),
+			(Some(_), Some(place)) => place.clone(),
+			(Some(log), None) => {
+				let place = log.place().await?;
+				self.place.get_or_init(|| place).clone()
+			}
+		};
+		let receipt = match self.upstream.supports(Capability::AtomicApply) {
+			true => self
+				.upstream
+				.table::<WriteReceipt>()
 				.stored(WriteReceipt::new(self.device().await?))?
-				.xsome();
-		}
+				.xsome(),
+			false => None,
+		};
 		self.local
 			.table()
 			.put(UpstreamWrite {
@@ -145,6 +146,16 @@ impl LayerRaces {
 		.xok()
 	}
 
+	/// The version of the receipt upstream holds of this device's last write.
+	async fn receipt(&self) -> Result<Option<Cid>> {
+		let device = TableKey::from(self.device().await?.to_string());
+		self.upstream
+			.get(WriteReceipt::table_name().as_str(), device)
+			.await?
+			.map(|row| row.cid().clone())
+			.xok()
+	}
+
 	/// Find what became of every write noted, leaving a mark for each that
 	/// replaced a version it was not made from, and `sync` knowing each that
 	/// landed as last synced, so one it stopped after is not taken for a
@@ -162,11 +173,19 @@ impl LayerRaces {
 		let marks = self.upstream.table::<ReplacedMark>();
 		for write in writes {
 			let wrote = write.wrote()?;
-			let landed = match &self.log {
-				Some(_) => write.landed(&log)?,
+			let landed = match (&self.log, &write.receipt) {
+				(Some(_), _) => write.landed(&log)?,
+				// a device writes nothing more until it has settled this, so
+				// its receipt there is this one's only where it landed
+				(None, Some(receipt)) => self
+					.receipt()
+					.await?
+					.is_some_and(|there| there == *receipt)
+					.then(|| LandedWrite::over(&write))
+					.transpose()?,
 				// the precondition held, so with this there and nothing noted
 				// since, it was this device's
-				None => {
+				(None, None) => {
 					let there = self
 						.upstream
 						.get(write.table.as_str(), write.record.clone())
@@ -394,7 +413,8 @@ struct UpstreamWrite {
 	is_held: bool,
 	/// Where the log was before it.
 	place: SmolStr,
-	/// The [`WriteReceipt`] it was sent with, `None` where there is no log.
+	/// The [`WriteReceipt`] it was sent with, `None` where upstream takes no
+	/// batch.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	receipt: Option<Cid>,
 }

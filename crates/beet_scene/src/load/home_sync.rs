@@ -61,12 +61,21 @@ impl HomeSync {
 			.is_browser()
 			.then(document_ext::shown_listener);
 		loop {
-			match Self::sync(&sync, &upstream).await {
-				Ok(report) => {
-					if report.is_pulled() {
-						RecordsChannel::announce().await;
-						entity.world().with(SpaceVerbs::read_again).await;
-					}
+			let mut report = LayerSyncReport::default();
+			let synced = Self::sync(&sync, &upstream, &mut report).await;
+			// one that failed may have written some of it here
+			if report.is_pulled() {
+				RecordsChannel::announce().await;
+				entity.world().with(SpaceVerbs::read_again).await;
+			}
+			for (table, key, reason) in &report.refused {
+				warn!(
+					"`{table}/{key}` of the user's home was not synced: \
+					 {reason}"
+				);
+			}
+			match synced {
+				Ok(()) => {
 					if let Some(offer) = offer.take() {
 						offer.raise(entity).await?;
 					}
@@ -94,9 +103,10 @@ impl HomeSync {
 	async fn sync(
 		sync: &LayerSync,
 		upstream: &TableStore,
-	) -> Result<LayerSyncReport> {
+		report: &mut LayerSyncReport,
+	) -> Result {
 		upstream.store_create().await?;
-		sync.sync_all().await
+		sync.sync_all_into(report).await
 	}
 }
 
@@ -422,6 +432,10 @@ mod test {
 			.tables()
 			.await
 			.unwrap()
+			.into_iter()
+			// what the sync itself keeps there
+			.filter(|table| table != "org.beet.core.receipt")
+			.collect::<Vec<_>>()
 			.xpect_eq(vec![SmolStr::from(THEME.as_str())]);
 		device.sign_out().await.theme().await.xpect_none();
 	}

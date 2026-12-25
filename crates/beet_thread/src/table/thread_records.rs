@@ -318,9 +318,33 @@ impl ThreadRecords {
 		reader: &ActorId,
 		after: Option<PostId>,
 	) -> Vec<ModelPost<'a>> {
+		self.read_posts(shown, reader, after, false)
+	}
+
+	/// The whole of what a request of `reader` sends of `shown`
+	/// ([`Self::model_posts`]) to a provider reading its own reasoning again:
+	/// each `reasoning` post of `reader`'s holding a [`ReasoningReplay`] is
+	/// read too, and each response of its stands whole, its reasoning and
+	/// text between two calls before both their outputs.
+	pub fn replayed_posts<'a>(
+		&'a self,
+		shown: &'a ShownPosts,
+		reader: &ActorId,
+	) -> Vec<ModelPost<'a>> {
+		self.read_posts(shown, reader, None, true)
+	}
+
+	/// [`Self::model_posts`], or [`Self::replayed_posts`] where `replays`.
+	fn read_posts<'a>(
+		&'a self,
+		shown: &'a ShownPosts,
+		reader: &ActorId,
+		after: Option<PostId>,
+		replays: bool,
+	) -> Vec<ModelPost<'a>> {
 		let bounds = self.context_bounds(shown, reader);
 		let ordered = self
-			.model_order(shown)
+			.model_order(shown, replays)
 			.into_iter()
 			.filter(|view| Self::in_context(view.post, bounds))
 			.collect::<Vec<_>>();
@@ -372,6 +396,11 @@ impl ThreadRecords {
 			};
 			let foreign = view.post.author() != reader;
 			let item = match content {
+				AgentPost::ReasoningContent(_)
+					if replays && !foreign && view.post.replay().is_some() =>
+				{
+					ModelPost::Post(view)
+				}
 				_ if !content.is_model_input() => continue,
 				AgentPost::FunctionCall(_) if foreign => ModelPost::Call {
 					call: view,
@@ -497,10 +526,12 @@ impl ThreadRecords {
 	/// subject it is, so a post landing between the two, ie a person's note
 	/// typed mid tool call, is read after the output and never breaks a
 	/// provider's pairing of call and output. A call with no output yet holds
-	/// nothing back.
+	/// nothing back. Where `whole`, the rest of the response that made a call
+	/// is not held either.
 	fn model_order<'a>(
 		&'a self,
 		shown: &'a ShownPosts,
+		whole: bool,
 	) -> Vec<AuthoredPost<'a>> {
 		let answered = shown
 			.iter()
@@ -532,11 +563,30 @@ impl ThreadRecords {
 					}
 				}
 				_ if pending.is_empty() => ordered.push(view),
+				_ if whole
+					&& self.response_of(view.post.id()).is_some_and(
+						|response| {
+							pending.iter().any(|call| {
+								self.response_of(*call) == Some(response)
+							})
+						},
+					) =>
+				{
+					ordered.push(view)
+				}
 				_ => held.push(view),
 			}
 		}
 		ordered.append(&mut held);
 		ordered
+	}
+
+	/// The response the post `id` is part of, by its provider's id, `None`
+	/// for one no response made.
+	pub fn response_of(&self, id: PostId) -> Option<&str> {
+		self.meta(id)
+			.map(ResponseMeta::response_id)
+			.filter(|response| !response.is_empty())
 	}
 
 	/// The note an interrupted text is read with, after it: the text stands

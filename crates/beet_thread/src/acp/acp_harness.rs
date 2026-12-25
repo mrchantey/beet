@@ -625,6 +625,7 @@ impl HarnessTurn {
 		ResponsePartial {
 			response_id: self.session.0.to_string(),
 			response_stored: true,
+			model_slug: None,
 			status,
 			token_usage: None,
 			posts,

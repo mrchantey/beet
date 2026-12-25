@@ -287,56 +287,165 @@ pub async fn note_between_turns(
 	.xpect_contains("Alice");
 }
 
-/// Enter a thread of a person and `streamer`'s agent, so both join, let
-/// `script` post into its records, given the thread, the person and the
-/// agent, then run the agent's turn: what it said.
-async fn reply_after_joining(
-	streamer: impl Component + PostStreamer + Clone,
-	script: impl 'static
-	+ Send
-	+ FnOnce(&mut ThreadRecords, ThreadId, ActorId, ActorId) -> Result,
-) -> String {
-	let mut app = App::new();
-	app.add_plugins(MinimalPlugins)
-		.install_types::<ThreadPlugin>();
-	let (person, agent) = (Actor::user(), Actor::agent());
-	let (person_id, agent_id) = (person.id().clone(), agent.id().clone());
-	let thread = app
+/// A thread whose agent has reasoned, then edited beneath that reasoning, is
+/// accepted and answered from what it now says.
+pub async fn edited_thread(streamer: impl Component + PostStreamer + Clone) {
+	let mut joined = JoinedThread::new(streamer).await;
+	let secret = joined.say("The secret number is 17. Remember it.");
+	joined.say(
+		"Multiply the secret number by 23, then take 8 away. Work it out carefully.",
+	);
+	joined.reply().await.xpect_contains("383");
+	let person = joined.person.clone();
+	let window = joined.window;
+	joined
+		.app
 		.world_mut()
-		.spawn((
-			Thread::default(),
-			Sequence::new(),
-			BypassErrors(ChildError::NO_ACTION),
-			children![person, (agent, streamer)],
-		))
-		.id();
-	app.world_mut()
-		.run_async_local_then(async move |world: AsyncWorld| -> Result {
-			Thread::enter(
-				world.clone(),
-				thread,
-				ThreadEntry::parse(Request::get("chat").parts().clone())?,
+		.run_async_local_then(async move |world: AsyncWorld| {
+			EditPost::new(
+				person,
+				secret,
+				"The secret number is 41. Remember it.",
 			)
+			.apply(&world.entity(window))
 			.await
 		})
 		.await
 		.unwrap();
-	let mut window = app.world_mut().entity_mut(thread);
-	let id = window.get::<Thread>().unwrap().id();
-	script(
-		&mut window.get_mut::<ThreadRecords>().unwrap(),
-		id,
-		person_id,
-		agent_id,
-	)
-	.unwrap();
-	let asked = window.get::<ThreadRecords>().unwrap().posts().len();
-	window.call::<(), Outcome>(()).await.unwrap();
-	app.world().get::<ThreadRecords>(thread).unwrap().posts()[asked..]
-		.iter()
-		.filter(|post| {
-			matches!(post.kind(), PostKind::Text | PostKind::Refusal)
-		})
-		.map(|post| post.to_string())
-		.collect()
+	joined.say("What is the secret number now? Answer with it alone.");
+	joined.reply().await.xpect_contains("41");
+}
+
+/// A second request reads what it shares with the first from the provider's
+/// prompt cache.
+pub async fn reads_from_cache(streamer: impl Component + PostStreamer + Clone) {
+	let mut joined = JoinedThread::new(streamer).await;
+	let facts = (0..400)
+		.map(|index| format!("Shelf {index} holds {} jars.", index * 7 % 31))
+		.collect::<Vec<_>>()
+		.join(" ");
+	joined.say(&facts);
+	joined.say("How many jars does shelf 1 hold? Answer with the number.");
+	joined.reply().await.xpect_contains("7");
+	joined.say("And shelf 2? Answer with the number.");
+	joined.reply().await.xpect_contains("14");
+	let usage = joined
+		.records()
+		.metas()
+		.filter_map(|meta| Some((meta.post_id, meta.usage?)))
+		.max_by_key(|(post, _)| *post)
+		.unwrap()
+		.1;
+	(usage.cached_input_tokens * 2 > usage.input_tokens).xpect_true();
+}
+
+/// Enter a thread of a person and `streamer`'s agent, let `script` post into
+/// its records, given the thread, the person and the agent, then run the
+/// agent's turn: what it said.
+async fn reply_after_joining(
+	streamer: impl Component + PostStreamer + Clone,
+	script: impl FnOnce(&mut ThreadRecords, ThreadId, ActorId, ActorId) -> Result,
+) -> String {
+	let mut joined = JoinedThread::new(streamer).await;
+	let (thread, person, agent) =
+		(joined.thread, joined.person.clone(), joined.agent.clone());
+	script(&mut joined.records_mut(), thread, person, agent).unwrap();
+	joined.reply().await
+}
+
+/// A window onto a thread its person and its agent have joined.
+struct JoinedThread {
+	app: App,
+	window: Entity,
+	thread: ThreadId,
+	person: ActorId,
+	agent: ActorId,
+}
+
+impl JoinedThread {
+	/// Enter a thread of a person and `streamer`'s agent.
+	async fn new(streamer: impl Component + PostStreamer + Clone) -> Self {
+		let mut app = App::new();
+		app.add_plugins(MinimalPlugins)
+			.install_types::<ThreadPlugin>();
+		let (person, agent) = (Actor::user(), Actor::agent());
+		let (person_id, agent_id) = (person.id().clone(), agent.id().clone());
+		let window = app
+			.world_mut()
+			.spawn((
+				Thread::default(),
+				Sequence::new(),
+				BypassErrors(ChildError::NO_ACTION),
+				children![person, (agent, streamer)],
+			))
+			.id();
+		app.world_mut()
+			.run_async_local_then(async move |world: AsyncWorld| -> Result {
+				Thread::enter(
+					world.clone(),
+					window,
+					ThreadEntry::parse(Request::get("chat").parts().clone())?,
+				)
+				.await
+			})
+			.await
+			.unwrap();
+		let thread = app.world().get::<Thread>(window).unwrap().id();
+		Self {
+			app,
+			window,
+			thread,
+			person: person_id,
+			agent: agent_id,
+		}
+	}
+
+	fn records(&self) -> &ThreadRecords {
+		self.app.world().get::<ThreadRecords>(self.window).unwrap()
+	}
+
+	fn records_mut(&mut self) -> Mut<'_, ThreadRecords> {
+		self.app
+			.world_mut()
+			.get_mut::<ThreadRecords>(self.window)
+			.unwrap()
+	}
+
+	/// Post `text` as the person.
+	fn say(&mut self, text: &str) -> PostId {
+		let post = AgentPost::new_text(
+			self.person.clone(),
+			self.thread,
+			text,
+			PostStatus::Completed,
+		);
+		let id = post.id();
+		self.records_mut().upsert_post(post);
+		id
+	}
+
+	/// Run the agent's turn, which may not fail: what it said.
+	async fn reply(&mut self) -> String {
+		let asked = self.records().posts().len();
+		self.app
+			.world_mut()
+			.entity_mut(self.window)
+			.call::<(), Outcome>(())
+			.await
+			.unwrap();
+		let answered = &self.records().posts()[asked..];
+		answered
+			.iter()
+			.filter(|post| matches!(post.kind(), PostKind::Error))
+			.map(|post| post.to_string())
+			.collect::<Vec<_>>()
+			.xpect_empty();
+		answered
+			.iter()
+			.filter(|post| {
+				matches!(post.kind(), PostKind::Text | PostKind::Refusal)
+			})
+			.map(|post| post.to_string())
+			.collect()
+	}
 }

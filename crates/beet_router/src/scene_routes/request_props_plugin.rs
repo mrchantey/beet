@@ -570,6 +570,59 @@ mod test {
 			.xpect_contains("<h2>Hi</h2>");
 	}
 
+	/// A runtime whose one route, `mount` over [`PrefabPage`], instances the
+	/// card per request, beside what its loading raised.
+	async fn serve_at(mount: &str) -> (World, Entity) {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		// a refused route raises as it builds, so log rather than panic
+		world.insert_resource(bevy::ecs::error::FallbackErrorHandler(
+			bevy::ecs::error::warn,
+		));
+		let main = format!(
+			r#"<Router><Route path="{mount}" {{PrefabPage}}><template><Instance document="./Card" props={{title:"Hi"}} {{RequestProps}}/></template></Route></Router>"#
+		);
+		let root = test_package::load_files(&mut world, &[
+			("Card.bsx", CARD),
+			("main.bsx", &main),
+		])
+		.await;
+		(world, root)
+	}
+
+	/// A capture the scene names is the document's input of that name, read as
+	/// the input's own type and no longer a flag.
+	#[beet_core::test]
+	async fn a_capture_supplies_an_input() {
+		let (mut world, root) = serve_at("card/:title/:count?").await;
+		text(&mut world, root, Request::get("card/Yo/4"))
+			.await
+			.xpect_contains("<h2>Yo</h2>")
+			.xpect_contains("<b>4</b>");
+		text(&mut world, root, Request::get("card/Yo?mode=dark"))
+			.await
+			.xpect_contains("<i>dark</i>")
+			.xpect_contains("<b>1</b>");
+		refusal(&mut world, root, Request::get("card/Yo?title=Hey"))
+			.await
+			.xpect_contains("`--title` is positional");
+		refusal(&mut world, root, Request::get("card/Yo/many"))
+			.await
+			.xpect_contains("count");
+	}
+
+	/// A capture its input could never read is refused as the route builds.
+	#[beet_core::test]
+	async fn a_capture_an_input_cannot_read_is_refused() {
+		let (mut world, root) = serve_at("card/*count").await;
+		world
+			.run_system_cached_with::<_, Result, _, _>(RouteTree::rebuild, root)
+			.unwrap()
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`*count` from `<Route path=\"card/*count\">`")
+			.xpect_contains("supplies an input of `RequestProps`");
+	}
+
 	#[beet_core::test]
 	async fn help_lists_the_inputs() {
 		let (mut world, root) =
@@ -707,7 +760,7 @@ mod test {
 			.map(|field| field.key.clone())
 			.collect::<Vec<_>>();
 		node.params
-			.own()
+			.own_flags()
 			.map(|param| SmolStr::from(param.key()))
 			.collect::<Vec<_>>()
 			.xpect_eq(keys.clone());
@@ -724,11 +777,7 @@ mod test {
 				field_name_ext::flag(&field.key)
 			));
 			// a value is one named control, a list its rows under a legend
-			let schema = match &field.schema {
-				ValueSchema::Optional(inner) => inner.as_ref(),
-				schema => schema,
-			};
-			match schema {
+			match field.schema.through_optional() {
 				ValueSchema::List(_) => form.as_str().xpect_contains(format!(
 					">{}</legend>",
 					field_name_ext::humanize(&field.key)

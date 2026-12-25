@@ -200,8 +200,9 @@ impl FaultyTableStore {
 		self.inner.apply(landing).await
 	}
 
-	/// Let whatever else runs take a step before each read is served: for a
-	/// test landing one caller's write between another's reads.
+	/// Let whatever else runs take a step before each read is served and
+	/// after: for a test landing one caller's write between another's reads,
+	/// or between its read and the write it makes from it.
 	pub fn yielding(self) -> Self {
 		self.yields.store(true, Ordering::SeqCst);
 		self
@@ -257,11 +258,19 @@ impl FaultyTableStore {
 		self.gate.try_write_arc().expect("the store is in use")
 	}
 
-	async fn before_read(&self) {
-		if self.yields.load(Ordering::SeqCst) {
-			futures_lite::future::yield_now().await;
-		}
+	/// Answer `read` once the [`gate`](Self::hold) is open, giving way on each
+	/// side of it where this is [`yielding`](Self::yielding).
+	async fn serve_read<O>(&self, read: impl Future<Output = O>) -> O {
+		let give_way = async || {
+			if self.yields.load(Ordering::SeqCst) {
+				futures_lite::future::yield_now().await;
+			}
+		};
+		give_way().await;
 		self.gate.read().await;
+		let answer = read.await;
+		give_way().await;
+		answer
 	}
 
 	/// How many times `op` was called, failed or not.
@@ -362,8 +371,8 @@ impl TableProvider for FaultyTableStore {
 				let (this, table, key) =
 					(self.clone(), table.clone(), key.clone());
 				Box::pin(async move {
-					this.before_read().await;
-					this.inner.provider().get_row(&table, &key).await
+					let read = this.inner.provider().get_row(&table, &key);
+					this.serve_read(read).await
 				})
 			}
 		}
@@ -427,8 +436,8 @@ impl TableProvider for FaultyTableStore {
 			None => {
 				let (this, table) = (self.clone(), table.clone());
 				Box::pin(async move {
-					this.before_read().await;
-					this.inner.provider().scan_rows(&table, scan).await
+					let read = this.inner.provider().scan_rows(&table, scan);
+					this.serve_read(read).await
 				})
 			}
 		}

@@ -1,6 +1,7 @@
 //! `edits/list`, `edits/set` and `edits/discard`: the patches a branch lays
 //! over a package's sources.
 use crate::commands::CompileRun;
+use crate::commands::PackagePath;
 use beet::prelude::*;
 
 /// Lists the patches a package's branch lays over its sources
@@ -18,10 +19,7 @@ use beet::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn EditsList(
-	/// The package, a path in the package store: its entry document, or the
-	/// folder holding one.
-	#[param(path, rest)]
-	package: FwdPath,
+	package: Params<PackagePath>,
 	/// The branch whose patches are listed, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,

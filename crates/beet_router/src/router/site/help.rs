@@ -266,7 +266,7 @@ impl RouteEntry {
 		}
 
 		// its own params and its steps', once each by name
-		let own = node.params.own().collect::<Vec<_>>();
+		let own = node.params.own_flags().collect::<Vec<_>>();
 		listed.extend(own.iter().map(|field| field.flag().to_string()));
 		let inherited = ParamsGroup::collect(
 			node.params
@@ -835,7 +835,7 @@ mod test {
 			.map(|node| {
 				let names = node
 					.params
-					.params()
+					.flag_fields()
 					.map(|field| field.flag().to_string())
 					.collect::<Vec<_>>();
 				(node.path.annotated_path().to_string(), names)

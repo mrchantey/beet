@@ -96,8 +96,22 @@ impl RuntimeEdit {
 	/// marked a change.
 	const FROM_BEFORE: Timestamp = Timestamp::from_secs(0);
 
+	/// The mark of `row` of `table`, here before anything marked a change.
+	fn from_before(table: SmolStr, row: &StoredRow) -> Self {
+		Self {
+			table,
+			record: row.key().clone(),
+			written: Self::FROM_BEFORE,
+			left: Some(row.cid().clone()),
+			refused: None,
+		}
+	}
+
 	/// Whether its record was here before anything marked a change.
 	fn is_from_before(&self) -> bool { self.written == Self::FROM_BEFORE }
+
+	/// Whether its record is a seed's mark.
+	fn is_mark(&self) -> bool { self.table == SeededMark::COLLECTION.as_str() }
 }
 
 impl TableStoreRow for RuntimeEdit {
@@ -158,7 +172,7 @@ struct LocalRecord {
 }
 
 /// What this device keeps of one record.
-#[derive(Clone)]
+#[derive(Default, Clone)]
 struct LocalRows {
 	/// The record.
 	record: Option<StoredRow>,
@@ -194,23 +208,33 @@ impl RuntimeSync {
 		}
 	}
 
-	/// What `from`, a copy on this device, had yet to send of the record at
-	/// `key` of `table` and what that was begun from, as the writes telling
+	/// What `from`, a copy on this device, had yet to send of `row` of
+	/// `table` and what that was begun from, as the writes telling `to`,
 	/// another copy, to land with the record there: a visitor's records go to
-	/// whoever signs in, and so to their runtime.
+	/// whoever signs in, and so to their runtime, one from before anything
+	/// marked a change among them.
 	///
 	/// ## Errors
-	/// Errors where the copy cannot be read.
+	/// Errors where either copy cannot be read.
 	pub async fn handed_over(
 		from: &TableStore,
+		to: &TableStore,
 		table: &str,
-		key: &TableKey,
+		row: &StoredRow,
 	) -> Result<Vec<TableWrite>> {
+		let place = Self::place(table, row.key());
 		let mut writes = Vec::new();
+		let edits = from.table::<RuntimeEdit>();
+		if !edits.exists(place.clone()).await?
+			&& Self::is_asked_after(to, table, row.key()).await?
+		{
+			writes.push(edits.put_write(
+				RuntimeEdit::from_before(table.into(), row),
+				Precondition::Any,
+			)?);
+		}
 		for table_kept in Self::handed_tables() {
-			let row = from
-				.get(table_kept.as_str(), Self::place(table, key))
-				.await?;
+			let row = from.get(table_kept.as_str(), place.clone()).await?;
 			if let Some(row) = row {
 				writes.push(TableWrite::Put {
 					table: table_kept.into(),
@@ -220,6 +244,31 @@ impl RuntimeSync {
 			}
 		}
 		writes.xok()
+	}
+
+	/// Whether the copy `local` has asked its runtime after the collection the
+	/// record at `key` of `table` is of, or marks the seed of, so marks its
+	/// records to be sent no more.
+	async fn is_asked_after(
+		local: &TableStore,
+		table: &str,
+		key: &TableKey,
+	) -> Result<bool> {
+		let collection = match table == SeededMark::COLLECTION.as_str() {
+			true => key.as_str(),
+			false => table,
+		};
+		local
+			.table::<RuntimeCursor>()
+			.get(RuntimeCursor::KEY)
+			.await?
+			.is_some_and(|cursor| {
+				cursor
+					.collections
+					.iter()
+					.any(|asked| asked.as_str() == collection)
+			})
+			.xok()
 	}
 
 	/// The writes forgetting what [`handed_over`](Self::handed_over) tells.
@@ -314,10 +363,13 @@ impl RuntimeSync {
 	/// read or written.
 	pub async fn sync(&self) -> Result<RuntimeSyncReport> {
 		let mut report = RuntimeSyncReport::default();
-		let mut more = false;
+		let (mut more, mut is_pulled) = (false, false);
 		loop {
-			let cursor =
-				self.retry.run(|| async { self.send(!more).await }).await?;
+			let (cursor, removed) = self
+				.retry
+				.run(|| async { self.send(!more, is_pulled).await })
+				.await?;
+			report.pulled.extend(removed);
 			let reply = self
 				.client
 				.sync_records(&RuntimeSyncRequest {
@@ -336,6 +388,7 @@ impl RuntimeSync {
 				.await?
 				.xmap(|landed| report.extend(landed));
 			more = reply.more;
+			is_pulled = !more;
 			report.seq = reply.seq;
 			if !more && !self.is_pending().await? {
 				return report.xok();
@@ -345,19 +398,36 @@ impl RuntimeSync {
 
 	/// Whether a change made here waits to be sent.
 	async fn is_pending(&self) -> Result<bool> {
-		self.edits_waiting()
-			.await
-			.map(|edits| edits.iter().any(|edit| edit.refused.is_none()))
+		self.edits_waiting().await.map(|edits| !edits.is_empty())
 	}
 
+	/// The changes made here to send, each seed's mark after its records, so
+	/// one the runtime has says it was given every record of the seed. One the
+	/// runtime refused, or that it keeps the collection of no longer, waits.
 	async fn edits_waiting(&self) -> Result<Vec<RuntimeEdit>> {
-		self.local.table::<RuntimeEdit>().scan_all(default()).await
+		let mut edits = self
+			.local
+			.table::<RuntimeEdit>()
+			.scan_all(default())
+			.await?;
+		edits.retain(|edit| {
+			edit.refused.is_none()
+				&& Self::is_kept(&self.collections, &edit.table, &edit.record)
+		});
+		edits.sort_by_key(RuntimeEdit::is_mark);
+		edits.xok()
 	}
 
 	/// The call to make now: the last again where no answer came to it, else
 	/// one of what changed here since where `is_sending`, kept before it is
-	/// made.
-	async fn send(&self, is_sending: bool) -> Result<RuntimeCursor> {
+	/// made, with the records found removed there as it was made. A device
+	/// given a seed, or new to a collection, asks what the runtime has before
+	/// it says what it holds, unless that `is_pulled`.
+	async fn send(
+		&self,
+		is_sending: bool,
+		is_pulled: bool,
+	) -> Result<(RuntimeCursor, Vec<(SmolStr, TableKey)>)> {
 		let cursors = self.local.table::<RuntimeCursor>();
 		let held = cursors.get_with_cid(RuntimeCursor::KEY).await?;
 		let precondition = match &held {
@@ -374,12 +444,21 @@ impl RuntimeSync {
 				sent: default(),
 			},
 		};
+		let mut removed = Vec::new();
 		if !cursor.sent.is_empty() {
-			return cursor.xok();
+			return (cursor, removed).xok();
 		}
 		let mut writes = self.begin(&mut cursor).await?;
-		if is_sending && writes.is_empty() {
-			let (sent, settled) = self.changes().await?;
+		let is_told = is_pulled
+			|| (cursor.since > 0
+				&& !self
+					.edits_waiting()
+					.await?
+					.iter()
+					.any(RuntimeEdit::is_mark));
+		if is_sending && is_told && writes.is_empty() {
+			let (sent, settled);
+			(sent, settled, removed) = self.changes().await?;
 			if !sent.is_empty() {
 				cursor.number += 1;
 				cursor.sent = sent;
@@ -390,11 +469,11 @@ impl RuntimeSync {
 			&& cursor.sent.is_empty()
 			&& precondition != Precondition::Absent
 		{
-			return cursor.xok();
+			return (cursor, removed).xok();
 		}
 		writes.push(cursors.put_write(cursor.clone(), precondition)?);
 		self.local.apply(writes).await?;
-		cursor.xok()
+		(cursor, removed).xok()
 	}
 
 	/// Ask after each collection `cursor` has not before from the start, what
@@ -443,13 +522,7 @@ impl RuntimeSync {
 					continue;
 				}
 				writes.push(edits.put_write(
-					RuntimeEdit {
-						table,
-						record: row.key().clone(),
-						written: RuntimeEdit::FROM_BEFORE,
-						left: Some(row.cid().clone()),
-						refused: None,
-					},
+					RuntimeEdit::from_before(table, &row),
 					Precondition::Absent,
 				)?);
 			}
@@ -457,20 +530,31 @@ impl RuntimeSync {
 		writes.xok()
 	}
 
-	/// The next of what changed here to send, and the writes settling each
-	/// mark of a record that says nothing new.
-	async fn changes(&self) -> Result<(Vec<SentRecord>, Vec<TableWrite>)> {
+	/// The next of what changed here to send, the writes settling each mark
+	/// of a record that says nothing new, and each record removed here since
+	/// it was there.
+	async fn changes(
+		&self,
+	) -> Result<(Vec<SentRecord>, Vec<TableWrite>, Vec<(SmolStr, TableKey)>)> {
 		let edits = self.local.table::<RuntimeEdit>();
 		let (mut sent, mut settled) = (Vec::new(), Vec::new());
+		let mut removed = Vec::new();
 		let mut bytes = 0;
 		for edit in self.edits_waiting().await? {
-			if edit.refused.is_some() {
-				continue;
-			}
 			if sent.len() == RuntimeRecords::MAX_CHANGES {
 				break;
 			}
 			let rows = self.rows(&edit.table, &edit.record).await?;
+			if self.is_removed_there(&edit, &rows).await? {
+				removed.push((edit.table.clone(), edit.record.clone()));
+				settled.extend(self.writes(LocalRecord {
+					table: edit.table,
+					key: edit.record,
+					read: rows,
+					next: default(),
+				})?);
+				continue;
+			}
 			let ops = self.ops(&edit, &rows)?;
 			let mark = Precondition::Matches(
 				edits.stored(edit.clone())?.cid().clone(),
@@ -510,7 +594,33 @@ impl RuntimeSync {
 			}
 			sent.push(change);
 		}
-		(sent, settled).xok()
+		(sent, settled, removed).xok()
+	}
+
+	/// Whether the record `edit` marks, held as its collection's seed gave it
+	/// to every device alike, is one another device removed: the runtime was
+	/// given the whole seed and has it no longer.
+	async fn is_removed_there(
+		&self,
+		edit: &RuntimeEdit,
+		rows: &LocalRows,
+	) -> Result<bool> {
+		let begun = rows.begun.as_ref().map(BegunRecord::stored).transpose()?;
+		if rows.base.is_some()
+			|| begun.is_none()
+			|| Self::cid(&rows.record) != Self::cid(&begun)
+		{
+			return Ok(false);
+		}
+		let mark = TableKey::from(edit.table.as_str());
+		self.local
+			.get(
+				Self::BASE,
+				Self::place(SeededMark::COLLECTION.as_str(), &mark),
+			)
+			.await?
+			.is_some()
+			.xok()
 	}
 
 	/// The verbs making the record as both sides last had it the one here.
@@ -718,6 +828,18 @@ impl RuntimeSync {
 						row: base.into_row(),
 					});
 				}
+			}
+			// removed here, and there as every device was given it
+			(None, Some(there))
+				if base.is_none()
+					&& next
+						.begun
+						.as_ref()
+						.map(BegunRecord::stored)
+						.transpose()?
+						.is_some_and(|begun| begun.cid() == there.cid()) =>
+			{
+				return OK;
 			}
 			// changed there and removed here, so it stays
 			(None, _) => {
@@ -989,6 +1111,17 @@ mod test {
 				Records::user(tables())
 					.with_collections(&collections())
 					.with_runtime(self.client()),
+			)
+		}
+
+		/// [`device`](Self::device) of a release whose seed holds one note.
+		fn seeded(&self) -> Device {
+			let seed = value!({ (KEY): (note("plant", false, 0)) });
+			let Device(records) = self.device();
+			Device(
+				records
+					.with_seed(&NOTE, Seed::new("bafyseed", seed).unwrap())
+					.unwrap(),
 			)
 		}
 
@@ -1280,16 +1413,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_seed_is_no_change() {
 		let runtime = Runtime::new();
-		let seeded = || {
-			let seed = value!({ (KEY): { "title": "plant", "done": false, "visits": 0 } });
-			let Device(records) = runtime.device();
-			Device(
-				records
-					.with_seed(&NOTE, Seed::new("bafyseed", seed).unwrap())
-					.unwrap(),
-			)
-		};
-		let (laptop, phone) = (seeded(), seeded());
+		let (laptop, phone) = (runtime.seeded(), runtime.seeded());
 		phone.set(value!({ "title": "beans" })).await;
 		time_ext::sleep_millis(5).await;
 		laptop.set(value!({ "done": true })).await;
@@ -1299,6 +1423,84 @@ mod test {
 		for device in [&laptop, &phone] {
 			device.held().await.xpect_eq(Some(note("beans", true, 0)));
 		}
+	}
+
+	/// A record a seed gave each device alike is removed by the one that
+	/// removed it, whichever syncs first, and a change of it is kept.
+	#[beet_core::test]
+	async fn a_removed_seed_record_stays_removed() {
+		let other = "3lf2a7kq3xc2b";
+		for is_changed in [false, true] {
+			for is_removed_first in [true, false] {
+				let runtime = Runtime::new();
+				let (laptop, phone) = (runtime.seeded(), runtime.seeded());
+				laptop.change(RecordOp::Delete).await;
+				let changed = match is_changed {
+					true => KEY,
+					false => other,
+				};
+				phone
+					.0
+					.put(&id(changed), note("water", false, 0))
+					.await
+					.unwrap();
+				let order = match is_removed_first {
+					true => [&laptop, &phone, &laptop],
+					false => [&phone, &laptop, &phone],
+				};
+				for device in order {
+					device.sync().await;
+				}
+				for device in [&laptop, &phone] {
+					for (key, is_there) in
+						[(KEY, is_changed), (other, !is_changed)]
+					{
+						device
+							.0
+							.stored(&id(key))
+							.await
+							.unwrap()
+							.is_some()
+							.xpect_eq(is_there);
+					}
+					device.sync().await.is_quiet().xpect_true();
+				}
+			}
+		}
+	}
+
+	/// A change of a collection the package keeps with its runtime no longer
+	/// holds back no other.
+	#[beet_core::test]
+	async fn a_collection_kept_elsewhere_holds_back_no_other() {
+		let runtime = Runtime::new();
+		let device = runtime.device();
+		let beet = RecordId::named(BEET, Rkey::parse(KEY).unwrap());
+		device
+			.0
+			.put(
+				&beet,
+				value!({ "weight": 1.5, "scan": (Value::Bytes(vec![0].into())) }),
+			)
+			.await
+			.unwrap();
+		device
+			.change(RecordOp::Create {
+				value: value!({ "title": "plant" }),
+			})
+			.await;
+		// its next release
+		let device = Device(
+			Records::user(device.0.stores()[0].1.clone())
+				.with_collections(&Collections(vec![notes()]))
+				.with_runtime(runtime.client()),
+		);
+		device.sync().await.pushed.len().xpect_eq(1);
+		runtime
+			.held(KEY)
+			.await
+			.xpect_eq(Some(note("plant", false, 0)));
+		device.sync().await.is_quiet().xpect_true();
 	}
 
 	/// A call whose answer is lost is made once, however much later it is

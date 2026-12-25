@@ -51,10 +51,13 @@ pub fn AtprotoRoutes() -> impl Bundle {
 pub fn AtprotoClientRoutes() -> impl Bundle {
 	children![
 		(
-			PathPartial::new("oauth/client-metadata.json"),
+			PathPartial::new(OAuthConfidential::METADATA_PATH),
 			AtprotoClientMetadata
 		),
-		(PathPartial::new("oauth/callback"), AtprotoCallback)
+		(
+			PathPartial::new(OAuthConfidential::CALLBACK_PATH),
+			AtprotoCallback
+		)
 	]
 }
 
@@ -189,7 +192,7 @@ pub async fn AtprotoClientKey(
 }
 
 /// The client metadata document a confidential client's site serves at
-/// `/oauth/client-metadata.json`, built from the declared account naming
+/// [`OAuthConfidential::METADATA_PATH`], built from the declared account naming
 /// this site as its `client` and the public key set `client-key` wrote to
 /// the package store, so the site holds no secret.
 #[action]

@@ -1146,7 +1146,7 @@ impl RealtimeCall {
 					Ok(request) => Some(request),
 					Err(err) => {
 						now(
-							ToolAnswer::Text(format!(
+							ToolAnswer::Failed(format!(
 								"Function call refused '{}': {err}",
 								call.name()
 							)),

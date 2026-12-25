@@ -152,7 +152,7 @@ impl AccountTables {
 				if !synced.contains(&table) {
 					let mut brought = vec![TableWrite::Put {
 						table: table.clone().into(),
-						row,
+						row: row.clone(),
 						precondition: Precondition::Absent,
 					}];
 					// with what its runtime has yet to hear of it, so a sync
@@ -160,8 +160,10 @@ impl AccountTables {
 					#[cfg(feature = "json")]
 					{
 						brought.extend(
-							RuntimeSync::handed_over(visitor, &table, &key)
-								.await?,
+							RuntimeSync::handed_over(
+								visitor, account, &table, &row,
+							)
+							.await?,
 						);
 						gone.extend(RuntimeSync::forgotten(&table, &key));
 					}
@@ -287,6 +289,59 @@ mod test {
 					.xpect_eq(count);
 			}
 		}
+	}
+
+	/// What a visitor made before the package's runtime kept its collection
+	/// reaches the runtime of an account that asked after it already.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn brings_what_no_change_was_marked_of() {
+		let visitor = store();
+		let account = visitor
+			.partition("did:plc:xfhml5eyathkdgloyiresv4d")
+			.unwrap();
+		let note = Nsid::parse("org.beet.beetmania.note").unwrap();
+		let mut decl = CollectionDecl::table(
+			note.clone(),
+			RecordKeyKind::Any,
+			ValueSchema::Any,
+		);
+		decl.owner = Owner::User;
+		let id = RecordId::named(note, Rkey::SELF);
+		Records::user(visitor.clone())
+			.with_collections(&Collections(vec![decl.clone()]))
+			.put(&id, value!({ "title": "plant" }))
+			.await
+			.unwrap();
+
+		decl.kept = RecordsKept::Runtime;
+		let collections = Collections(vec![decl]);
+		let runtime = RuntimeRecords::new(store(), &collections);
+		let client = RecordsClient::new("runtime:test", move |request| {
+			let runtime = runtime.clone();
+			Box::pin(async move {
+				let bytes = request.into_parts().1.into_bytes().await?;
+				runtime
+					.sync(MediaType::Json.deserialize(&bytes)?)
+					.await?
+					.xmap(|reply| Response::with_json(&reply))
+			})
+		});
+		let records = Records::user(account.clone())
+			.with_collections(&collections)
+			.with_runtime(client);
+		records.sync_runtime().await.unwrap();
+		AccountTables::bring(&visitor, &account)
+			.await
+			.unwrap()
+			.xpect_true();
+		records
+			.sync_runtime()
+			.await
+			.unwrap()
+			.pushed
+			.len()
+			.xpect_eq(1);
 	}
 
 	/// Every did names a partition, a port's escape included.
