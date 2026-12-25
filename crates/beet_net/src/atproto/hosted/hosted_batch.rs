@@ -205,7 +205,14 @@ impl<'a> HostedBatch<'a> {
 					.collect::<Vec<_>>(),
 				|cids| pds.blocks(cids),
 			)
-			.await?;
+			.await;
+		let write = match write {
+			Ok(write) => write,
+			Err(err) => {
+				self.check_current().await?;
+				return Err(err);
+			}
+		};
 		let signed = RepoCommit::sign(
 			pds.did.clone(),
 			Tid::after(self.after.map_or(rev, |after| rev.max(after))),
@@ -521,6 +528,30 @@ impl<'a> HostedBatch<'a> {
 	) -> Result {
 		let id = self.account_mut()?.next_owed();
 		self.put(OwedNotice::new(id, registration, notice))
+	}
+
+	/// A [`TableError::Conflict`] when the account was written since it was
+	/// read, as [`land`](Self::land) would answer: what was read of its tree
+	/// is then of two moments, and a block of it may be gone.
+	async fn check_current(&self) -> Result {
+		let Some((_, precondition)) = &self.account else {
+			return OK;
+		};
+		let table = self.pds.rows.table::<HostedAccount>();
+		let found = table
+			.get_with_cid(HostedAccount::KEY)
+			.await?
+			.map(|(_, cid)| cid);
+		if precondition.holds(found.as_ref()) {
+			return OK;
+		}
+		Err(TableError::Conflict {
+			table: table.spec().name.clone(),
+			key: HostedAccount::KEY.into(),
+			expected: precondition.clone(),
+			found,
+		}
+		.into())
 	}
 
 	/// Land every row, or none: a [`TableError::Conflict`] when the account

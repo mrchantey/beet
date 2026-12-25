@@ -77,7 +77,8 @@ pub impl AsyncEntity {
 	///
 	/// A server parks on its own boot action and holds no dispatch, so it hands
 	/// each request to a child instead. Non-action children (config blocks) and
-	/// differently-shaped ones are skipped, so the router need not be first.
+	/// differently-shaped ones are skipped, so the router need not be first,
+	/// and one inside a scope is reached, ie `<FsStore><Router/></FsStore>`.
 	///
 	/// A missing child maps to [`Response::internal_error`], like a failed
 	/// [`exchange`](Self::exchange).

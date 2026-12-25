@@ -91,6 +91,10 @@ impl CallOnReady {
 	///   `error_on_fail`
 	/// - `() -> ()`, a plain action, always zero
 	///
+	/// A command line asking a server for its help (`--help`) is answered by the
+	/// server's dispatch and exits, no server having started: an entry says what
+	/// it takes without binding a port, polling a feed or opening a browser.
+	///
 	/// A long-running action (a parked [`RunningSet`], an endless `Repeat`)
 	/// never resolves, so the await parks here and the process stays up; a
 	/// one-shot resolves, streams, and exits.
@@ -195,7 +199,11 @@ impl CallOnReady {
 		entity: &AsyncEntity,
 		request: Request,
 	) -> Result<Response> {
-		if entity
+		if Self::asks_for_help(&request)
+			&& entity.contains::<RunningSet<Request, Response>>().await
+		{
+			CliServer::answer_help(entity, request).await
+		} else if entity
 			.get(|meta: &ActionMeta| meta.matches::<Request, Response>())
 			.await
 			.unwrap_or(false)
@@ -205,6 +213,20 @@ impl CallOnReady {
 			RunOnReady::call(entity).await?;
 			Response::ok().xok()
 		}
+	}
+
+	/// Whether `request` is a command line asking what an entry takes. A browser
+	/// tab's request is its page's address, so a `?help` there is a page to open.
+	fn asks_for_help(request: &Request) -> bool {
+		cfg_if! {
+			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
+				let is_command_line = js_runtime::environment()
+					!= js_runtime::JsEnvironment::Browser;
+			} else {
+				let is_command_line = true;
+			}
+		}
+		is_command_line && request.has_param("help")
 	}
 }
 
@@ -490,6 +512,35 @@ mod test {
 			})
 			.unwrap()
 			.xpect_eq(0);
+	}
+
+	/// Asked for its help, a server says what its dispatch does and starts
+	/// nothing, a dispatch inside a store included. It booted all the same, so
+	/// listing an entry's routes bound a port, or opened a browser at a site.
+	#[beet_core::test]
+	async fn help_starts_no_server() {
+		let started = Store::<Vec<&'static str>>::default();
+		let asked = Store::<Vec<bool>>::default();
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, ServerPlugin));
+		app.world_mut().spawn((
+			crate::server::http_server::tests::stub_server(0, started.clone()),
+			OnSpawn::new_async_local(|entity| {
+				CallOnReady::call(entity, Request::from_cli_str("--help"))
+			}),
+			children![(Name::new("a store"), children![
+				exchange_ext::handler({
+					let asked = asked.clone();
+					move |cx| {
+						asked.push(cx.input.has_param("help"));
+						Response::ok()
+					}
+				})
+			])],
+		));
+		app.run_async().await.xpect_eq(AppExit::Success);
+		asked.get().xpect_eq(vec![true]);
+		started.get().xpect_empty();
 	}
 
 	/// The exit an `entity`'s load ends with.

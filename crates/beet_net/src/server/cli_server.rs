@@ -123,6 +123,60 @@ impl CliServer {
 			);
 		}
 	}
+
+	/// Answer a command line asking `server` for its help, as a [`CliServer`]
+	/// would whichever servers it holds: once, strictly, starting none of them.
+	pub(crate) async fn answer_help(
+		server: &AsyncEntity,
+		request: Request,
+	) -> Result<Response> {
+		// a router that lists nothing refuses `--help` rather than running
+		// whatever it was asked of
+		server.insert(RejectUnknownParams).await?;
+		let accept = server
+			.get(|cli: &CliServer| cli.accept.clone())
+			.await
+			.unwrap_or_default();
+		Self::answer(server, request, accept).await
+	}
+
+	/// Route the request through the host's dispatch once its scene settles,
+	/// negotiating `--accept`, else `accept`, else what stdout is.
+	async fn answer(
+		server: &AsyncEntity,
+		request: Request,
+		accept: Vec<MediaType>,
+	) -> Result<Response> {
+		// `--accept` may repeat, each value a comma separated list, so gather
+		// every value's media types.
+		let requested = request
+			.parse_params::<CliParams>()?
+			.accept
+			.iter()
+			.flat_map(|value| MediaType::from_accepts(value))
+			.collect::<Vec<_>>();
+		let accept = [requested, accept]
+			.into_iter()
+			.find(|accept| !accept.is_empty())
+			.unwrap_or_else(default_accept);
+		// a one-shot answers with what its scene settles to, ie a reader's first
+		// answer landed, rather than what it shows the instant it loads; one
+		// never settling fails the run, naming what it waited on
+		#[cfg(feature = "std")]
+		if let Err(err) = TemplatePending::settle_before(
+			server.world(),
+			Self::SETTLE_DEADLINE,
+		)
+		.await
+		{
+			return Response::from(err).xok();
+		}
+		// a server holds no dispatch of its own: hop down to the router child.
+		server
+			.exchange_child(request.with_header::<header::Accept>(accept))
+			.await
+			.xok()
+	}
 }
 
 /// The params a [`CliServer`] reads off its request.
@@ -166,34 +220,7 @@ async fn route_and_end(
 	request: Request,
 	accept: Vec<MediaType>,
 ) -> Result {
-	// `--accept` may repeat, each value a comma separated list, so gather
-	// every value's media types.
-	let requested = request
-		.parse_params::<CliParams>()?
-		.accept
-		.iter()
-		.flat_map(|value| MediaType::from_accepts(value))
-		.collect::<Vec<_>>();
-	let accept = [requested, accept]
-		.into_iter()
-		.find(|accept| !accept.is_empty())
-		.unwrap_or_else(default_accept);
-	// a one-shot answers with what its scene settles to, ie a reader's first
-	// answer landed, rather than what it shows the instant it loads; one
-	// never settling fails the run, naming what it waited on
-	#[cfg(feature = "std")]
-	if let Err(err) = TemplatePending::settle_before(
-		server.world(),
-		CliServer::SETTLE_DEADLINE,
-	)
-	.await
-	{
-		return server.queue(EndRun(Response::from(err))).await?;
-	}
-	// a server holds no dispatch of its own: hop down to the router child.
-	let response = server
-		.exchange_child(request.with_header::<header::Accept>(accept))
-		.await;
+	let response = CliServer::answer(&server, request, accept).await?;
 	server.queue(EndRun(response)).await?
 }
 
