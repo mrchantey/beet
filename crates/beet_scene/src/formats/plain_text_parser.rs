@@ -32,6 +32,9 @@ impl PlainTextParser {
 impl DocParser for PlainTextParser {
 	fn media_types(&self) -> Vec<MediaType> { vec![MediaType::Text] }
 
+	/// Held as one value, copied into its scene and its blob.
+	const MEMORY_PER_BYTE: u64 = 5;
+
 	fn parse(
 		&mut self,
 		bytes: &MediaBytes,
