@@ -37,6 +37,9 @@ use bytes::Bytes;
 /// [`with_storage_format`](Self::with_storage_format) selects
 /// [`MediaType::Json`] for a bucket meant to be read by eye.
 ///
+/// Every system takes the names: a `:` of a did or a key is written `@`, which
+/// neither holds, so the package record `todos:main` is `todos@main.cbor`.
+///
 /// And authoritative on the PDS's duties on write, so a repo here and one on a
 /// real PDS cannot drift apart:
 ///
@@ -185,8 +188,22 @@ impl EmulatorPds {
 	fn folder_of(&self, did: &Did) -> PathSegment {
 		match did == &self.did {
 			true => Self::SELF_FOLDER,
-			false => PathSegment::of(did),
+			false => Self::name_of(did),
 		}
+	}
+
+	/// The file or folder name `value` takes: its text with each `:` an `@`,
+	/// since a Windows path holds no `:` and an rkey or a did no `@`, so
+	/// [`text_of`](Self::text_of) reads it back.
+	pub(crate) fn name_of(value: &impl SegmentText) -> PathSegment {
+		PathSegment::parse(&value.to_string().replace(':', "@"))
+			.expect("a segment is still one with its colons replaced")
+	}
+
+	/// The text [`name_of`](Self::name_of) named `name` for, `None` for a name
+	/// it never answers, one holding a `:`.
+	fn text_of(name: &str) -> Option<String> {
+		(!name.contains(':')).then(|| name.replace('@', ":"))
 	}
 
 	/// The folder `space` sits in beneath the root.
@@ -194,7 +211,7 @@ impl EmulatorPds {
 		Self::SPACES
 			.join_segment(&self.folder_of(&space.authority))
 			.join_segment(&PathSegment::of(&space.r#type))
-			.join_segment(&PathSegment::of(&space.key))
+			.join_segment(&Self::name_of(&space.key))
 	}
 
 	/// Where `space`'s policy is stored once it is created.
@@ -332,7 +349,19 @@ impl EmulatorPds {
 	}
 
 	fn record_path(&self, collection: &Nsid, rkey: &Rkey) -> Result<FwdPath> {
-		Self::RECORDS.try_join(format!("{collection}/{rkey}{}", self.suffix()))
+		Self::RECORDS.try_join(format!(
+			"{collection}/{}{}",
+			Self::name_of(rkey),
+			self.suffix()
+		))
+	}
+
+	/// The rkey of the record in `file`, `None` for a file that is no record
+	/// of this layout.
+	fn rkey_of(&self, file: &str) -> Option<Result<Rkey>> {
+		file.strip_suffix(self.suffix().as_str())
+			.and_then(Self::text_of)
+			.map(|rkey| Rkey::parse(&rkey))
 	}
 
 	fn blob_path(cid: &Cid) -> FwdPath { Self::blob_key(cid) }
@@ -686,16 +715,13 @@ impl EmulatorPds {
 	}
 
 	async fn list(&self, collection: &Nsid) -> Result<Vec<RecordEntry>> {
-		let suffix = self.suffix();
 		let mut rkeys = self
 			.store
 			.list_folder(&Self::RECORDS.try_join(collection.to_string())?)
 			.await?
 			.files
 			.into_iter()
-			.filter_map(|file| {
-				file.strip_suffix(suffix.as_str()).map(Rkey::parse)
-			})
+			.filter_map(|file| self.rkey_of(&file))
 			.collect::<Result<Vec<_>>>()?;
 		rkeys.sort();
 		let mut entries = Vec::with_capacity(rkeys.len());
@@ -856,7 +882,6 @@ impl EmulatorPds {
 	/// Every record of this scope across its collections, in strict path
 	/// order, the order a repo archive keeps.
 	async fn records(&self) -> Result<Vec<ArchiveRecord>> {
-		let suffix = self.suffix();
 		let mut records = Vec::new();
 		for path in self.store.list().await? {
 			let Some(relative) = path.strip_prefix(&Self::RECORDS) else {
@@ -866,13 +891,13 @@ impl EmulatorPds {
 			let Some((collection, file)) = relative.split_once('/') else {
 				continue;
 			};
-			let Some(rkey) = file.strip_suffix(suffix.as_str()) else {
+			let Some(rkey) = self.rkey_of(file) else {
 				continue;
 			};
 			if let Some(value) = self.read(&path).await? {
 				records.push(ArchiveRecord::new(
 					Nsid::parse(collection)?,
-					Rkey::parse(rkey)?,
+					rkey?,
 					value,
 				));
 			}
@@ -1013,9 +1038,10 @@ impl EmulatorPds {
 			.folders;
 		let mut writers = Vec::new();
 		for folder in folders {
-			let author = match folder == Self::SELF_FOLDER.as_str() {
-				true => self.did.clone(),
-				false => Did::parse(&folder)?,
+			let author = match Self::text_of(&folder) {
+				_ if folder == Self::SELF_FOLDER.as_str() => self.did.clone(),
+				Some(did) => Did::parse(&did)?,
+				None => continue,
 			};
 			if let Some(commit) = self
 				.with_scope(RepoScope::space(space.clone(), author))
@@ -1150,7 +1176,7 @@ impl EmulatorPds {
 			.await?
 			.folders;
 		let mut spaces = Vec::with_capacity(keys.len());
-		for key in keys {
+		for key in keys.iter().filter_map(|key| Self::text_of(key)) {
 			let space =
 				SpaceRef::keyed(self.did.clone(), r#type.clone(), &key)?;
 			if self.root.exists(&self.policy_path(&space)?).await? {
@@ -1864,6 +1890,7 @@ mod test {
 		// the account's repo in another authority's space is written by its
 		// first write, beneath that authority
 		let other = Did::parse("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+		let other_folder = EmulatorPds::name_of(&other);
 		let theirs = public
 			.space(SpaceRef::package(other.clone(), "todos").unwrap())
 			.unwrap();
@@ -1875,7 +1902,7 @@ mod test {
 			.store()
 			.exists(
 				&FwdPath::new(format!(
-					"space/{other}/org.beet.space.package/todos/self/records/com.example.card/b.cbor"
+					"space/{other_folder}/org.beet.space.package/todos/self/records/com.example.card/b.cbor"
 				))
 				.unwrap(),
 			)
@@ -1893,6 +1920,42 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_none();
+	}
+
+	#[beet_core::test]
+	async fn names_every_file_as_windows_takes_it() {
+		for emulator in emulators() {
+			let pds = Pds::new(emulator.clone());
+			let other = Did::parse("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+			let space = pds
+				.space(SpaceRef::package(other.clone(), "todos").unwrap())
+				.unwrap();
+			for repo in [&pds, &space] {
+				repo.put_record(&collection(), record("a:1.0.0", value!({})))
+					.await
+					.unwrap();
+				repo.list_records(&collection())
+					.await
+					.unwrap()
+					.into_iter()
+					.map(|entry| entry.uri.rkey().to_string())
+					.collect::<Vec<_>>()
+					.xpect_eq(vec!["a:1.0.0".to_string()]);
+			}
+			space.get_repo().await.unwrap().1.len().xpect_eq(1);
+			let files = emulator.store().list().await.unwrap();
+			files
+				.iter()
+				.filter(|path| path.as_str().contains("/a@1.0.0."))
+				.count()
+				.xpect_eq(2);
+			files
+				.iter()
+				.any(|path| {
+					path.as_str().contains([':', '<', '>', '"', '|', '?', '*'])
+				})
+				.xpect_false();
+		}
 	}
 
 	#[beet_core::test]
@@ -1917,7 +1980,7 @@ mod test {
 				.await
 				.unwrap()
 				.iter()
-				.map(|entry| entry.rkey().to_string())
+				.map(|entry| entry.uri.rkey().to_string())
 				.collect::<Vec<_>>()
 				.xpect_eq(vec!["a", "b", "c"]);
 			pds.delete_record(&collection(), &rkey("missing"))
