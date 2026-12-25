@@ -264,10 +264,7 @@ impl RuntimeRecords {
 			}
 			head.bytes = head.bytes.saturating_add_signed(growth);
 			if head.bytes > most {
-				bevybail!(
-					"these records take over {most} bytes, more than an \
-					 account may keep here"
-				);
+				bevybail!("{}", Self::too_many(most));
 			}
 			let row = heads.stored(head.clone())?;
 			let next = Precondition::Matches(row.cid().clone());
@@ -275,6 +272,16 @@ impl RuntimeRecords {
 			tables.apply(writes).await?;
 			precondition = next;
 		}
+		if head.bytes > most {
+			bevybail!("{}", Self::too_many(most));
+		}
 		(head, precondition).xok()
+	}
+
+	fn too_many(most: u64) -> String {
+		format!(
+			"these records take over {most} bytes, more than an account may \
+			 keep here"
+		)
 	}
 }

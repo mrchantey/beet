@@ -42,14 +42,32 @@ pub struct ActiveRuntimeRecord {
 	/// ([`SnapshotRecord::chain`]).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub chain: Option<Tid>,
-	/// The place that had come to, where the former could not be asked: what
-	/// that one changed past it is kept apart until the user says what becomes
-	/// of it.
+	/// The place that had come to, where the former could not be asked.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub copied: Option<u64>,
+	/// Whether it began to keep them, so a device may know of a change made
+	/// there that what it takes them from never had.
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	pub opened: bool,
+	/// Each runtime left without being asked, until it has said what it changed
+	/// since and the user what becomes of that.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub left: Vec<LeftRuntime>,
 	/// When it became the user's.
 	#[serde(with = "timestamp_iso8601")]
 	pub created_at: Timestamp,
+}
+
+/// A runtime left without being asked ([`ActiveRuntimeRecord::left`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftRuntime {
+	/// Its records service.
+	pub service: SmolStr,
+	/// The term it kept the records under.
+	pub term: u64,
+	/// The place up to which what it changed was taken along, or was since
+	/// taken or left.
+	pub place: u64,
 }
 
 impl AtprotoRecord for ActiveRuntimeRecord {
@@ -71,6 +89,8 @@ impl ActiveRuntimeRecord {
 			source: None,
 			chain: None,
 			copied: None,
+			opened: false,
+			left: Vec::new(),
 			created_at: Timestamp::now(),
 		}
 	}
@@ -80,6 +100,7 @@ impl ActiveRuntimeRecord {
 		Self {
 			term: self.term + 1,
 			former: Some(self.service.clone()),
+			left: self.left.clone(),
 			..Self::new(service)
 		}
 	}
@@ -93,6 +114,8 @@ impl ActiveRuntimeRecord {
 			source: self.source.clone(),
 			chain: self.chain,
 			copied: self.copied,
+			opened: self.opened,
+			left: self.left.clone(),
 			..Self::new(service)
 		}
 	}
@@ -173,12 +196,61 @@ impl ActiveRuntimeRecord {
 						"The place what it began from had come to, where the \
 						 one before could not be asked.",
 					)),
+				NamedFieldSchema::new("opened", ValueSchema::Bool(default()))
+					.optional()
+					.with_description(SmolStr::from(
+						"Whether it began to keep them.",
+					)),
+				NamedFieldSchema::new(
+					"left",
+					ValueSchema::List(ListSchema {
+						item: Box::new(LeftRuntime::value_schema()),
+						..default()
+					}),
+				)
+				.optional()
+				.with_description(SmolStr::from(
+					"Each runtime left without being asked, until what it \
+					 changed since is taken or left.",
+				)),
 				NamedFieldSchema::new(
 					"createdAt",
 					ValueSchema::string_format(StringFormat::Datetime),
 				)
 				.with_description(SmolStr::from("When it became the user's.")),
 			],
+		})
+	}
+}
+
+impl LeftRuntime {
+	/// The lexicon form.
+	fn value_schema() -> ValueSchema {
+		let field = |name: &str, schema: ValueSchema, description: &str| {
+			NamedFieldSchema::new(name, schema)
+				.with_description(SmolStr::from(description))
+		};
+		ValueSchema::Struct(StructSchema {
+			name: Some("LeftRuntime".into()),
+			allow_additional: false,
+			fields: vec![
+				field(
+					"service",
+					ValueSchema::String(default()),
+					"The runtime's records service.",
+				),
+				field(
+					"term",
+					ValueSchema::U64(default()),
+					"Which of the runtimes there were it was.",
+				),
+				field(
+					"place",
+					ValueSchema::U64(default()),
+					"The place up to which its changes were taken or left.",
+				),
+			],
+			..default()
 		})
 	}
 }
@@ -296,6 +368,7 @@ mod test {
 				chain,
 				part,
 				place: 0,
+				line: chain,
 				whole: false,
 				bytes: 0,
 				content: BlobRef::of(b"", MediaType::Json),

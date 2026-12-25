@@ -117,6 +117,16 @@ impl Pds {
 	/// granted that.
 	pub fn proxies(&self, aud: &str) -> bool { self.provider.proxies(aud) }
 
+	/// [`proxies`](Self::proxies) for a call of `method` alone, which an older
+	/// session may not have been granted.
+	pub fn proxies_call(&self, aud: &str, method: &str) -> bool {
+		self.provider.proxies_call(aud, method)
+	}
+
+	/// Whether this is the session of an account signed in, whatever it was
+	/// granted.
+	pub fn is_session(&self) -> bool { self.provider.is_session() }
+
 	/// Whether this account may keep private spaces here, as far as its
 	/// session says: one signed in without them reaches none.
 	pub fn keeps_spaces(&self) -> bool { self.provider.keeps_spaces() }
@@ -1045,6 +1055,14 @@ pub trait PdsProvider: 'static + Send + Sync {
 
 	/// See [`Pds::proxies`].
 	fn proxies(&self, _aud: &str) -> bool { false }
+
+	/// See [`Pds::proxies_call`].
+	fn proxies_call(&self, aud: &str, _method: &str) -> bool {
+		self.proxies(aud)
+	}
+
+	/// See [`Pds::is_session`].
+	fn is_session(&self) -> bool { false }
 
 	/// See [`Pds::find_service`]; a repo reaching no network finds each.
 	fn find_service(&self, _aud: SmolStr) -> SendBoxedFuture<Result> {

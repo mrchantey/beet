@@ -146,6 +146,23 @@ pub struct RuntimeSyncReply {
 	pub room: u64,
 }
 
+impl RuntimeSyncReply {
+	/// ## Errors
+	/// Errors where it numbers calls or places past any there may be, which
+	/// this device would then have to go on from.
+	pub(super) fn check(&self) -> Result {
+		let is_place = |place: u64| place <= FeedLines::LAST;
+		let is_sound = is_place(self.number)
+			&& is_place(self.seq)
+			&& self.cut.is_none_or(is_place)
+			&& self.records.iter().all(|record| is_place(record.place.seq));
+		match is_sound {
+			true => OK,
+			false => bevybail!("the runtime numbers its answer past any end"),
+		}
+	}
+}
+
 /// One record as an account's runtime holds it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RuntimeRecord {
@@ -182,6 +199,8 @@ pub(super) struct DeviceCursor {
 	seen: Timestamp,
 	/// The line of places it was made in ([`FeedLine::id`]).
 	line: Tid,
+	/// The last place before it.
+	place: u64,
 }
 
 impl TableStoreRow for DeviceCursor {
@@ -263,8 +282,11 @@ impl RuntimeRecords {
 	pub const MAX_CHANGES: usize = 40;
 	/// The most bytes of one record.
 	pub const MAX_RECORD: usize = Self::MAX_BYTES - 1024;
-	/// The most bytes the body of one call holds.
+	/// The most bytes of changes one call holds.
 	pub const MAX_BYTES: usize = 1 << 20;
+	/// The most bytes the body of one call holds, what is said of the changes
+	/// and of the device beside them.
+	pub const MAX_BODY: usize = Self::MAX_BYTES + 64 * 1024;
 	/// The most bytes of records one call sends, so a call holding more than
 	/// one is never refused for its size.
 	pub(super) const SEND_BYTES: usize = Self::MAX_BYTES / 4;
@@ -367,9 +389,14 @@ impl RuntimeRecords {
 				request.lost.len()
 			);
 		}
-		let (outcomes, number) = match request.changes.is_empty() {
-			true => (Vec::new(), request.number),
+		let changed = match request.changes.is_empty() {
+			true => (Vec::new(), request.number).xsome(),
 			false => self.change(&request).await?,
+		};
+		let Some((outcomes, number)) = changed else {
+			// told further than this is now known to have come, or as far, so
+			// it goes on in the new line
+			return Box::pin(self.answer(request)).await;
 		};
 		let page = self.feed.after(request.since, Self::PAGE).await?;
 		let mut records = page
@@ -425,11 +452,13 @@ impl RuntimeRecords {
 	}
 
 	/// Make the changes of `request`, answering what became of each and the
-	/// last number heard of its device.
+	/// last number heard of its device. `None` where it was answered calls this
+	/// never heard of: this partition was brought back as it was before them,
+	/// and now writes a new line from there.
 	async fn change(
 		&self,
 		request: &RuntimeSyncRequest,
-	) -> Result<(Vec<ChangeOutcome>, u64)> {
+	) -> Result<Option<(Vec<ChangeOutcome>, u64)>> {
 		Self::check(request)?;
 		let asked = request.digest()?;
 		let devices = self.feed.store().table::<DeviceCursor>();
@@ -453,30 +482,28 @@ impl RuntimeRecords {
 							request.changes.len()
 						],
 					};
-					return (outcomes, last).xok();
+					return (outcomes, last).xsome().xok();
 				}
 				let (head, _) = self.feed.head().await?;
-				let is_cut = head.lines.is_cut();
-				// the calls between were answered, so what they made is
-				// among what their device knew and sent back
-				if held.is_some() && request.number != last + 1 && !is_cut {
-					bevybail!(
-						"the device {} makes its call {} and the last heard \
-						 here was {last}, so this runtime lost some of what it \
-						 was told",
-						request.device,
-						request.number
-					);
-				}
 				let line =
 					head.lines.last().map(|line| line.id).unwrap_or_default();
+				// the calls between were answered, so what they made is
+				// among what their device knew, and sends back where it was
+				// told further
+				if let Some((held, _)) = &held
+					&& request.number > last + 1
+					&& held.line == line
+				{
+					self.feed.begin_line_from(held.line, held.place).await?;
+					return Ok(None);
+				}
 				let call = DeviceCall {
 					device: request.device,
 					number: request.number,
 				};
 				// the one call that may be one made before, never answered
-				let is_first = is_cut
-					&& held.as_ref().is_none_or(|(held, _)| held.line != line);
+				let is_first =
+					held.as_ref().is_none_or(|(held, _)| held.line != line);
 				let mut outcomes = Vec::with_capacity(request.changes.len());
 				let mut writes = Vec::new();
 				let mut landing = Landing {
@@ -484,13 +511,13 @@ impl RuntimeRecords {
 					..default()
 				};
 				let now = Timestamp::now();
-				let mut room = self.feed.room().await? as i64;
+				let mut room = self.feed.spare().await?;
 				for change in &request.changes {
 					let table = SmolStr::from(change.collection.as_str());
 					let key = TableKey::from(change.key.as_str());
-					// made in a line since cut, its answer never heard, and
-					// sent back by another device that was told of it
-					if is_cut && self.feed.is_made(&table, &key, &call).await? {
+					// made before this partition was brought back, its answer
+					// never heard, and sent back by another device told of it
+					if self.feed.is_made(&table, &key, &call).await? {
 						outcomes.push(ChangeOutcome::Made);
 						continue;
 					}
@@ -546,6 +573,7 @@ impl RuntimeRecords {
 					outcomes: outcomes.iter().map(Self::brief).collect(),
 					seen: now,
 					line,
+					place: head.seq,
 				};
 				let before = match &held {
 					Some((held, _)) => held.bytes()?,
@@ -568,7 +596,7 @@ impl RuntimeRecords {
 					},
 				)?);
 				self.feed.land_marked(writes, landing).await?;
-				(outcomes, request.number).xok()
+				(outcomes, request.number).xsome().xok()
 			})
 			.await
 	}
@@ -613,9 +641,9 @@ impl RuntimeRecords {
 					branch: Some(lines.clone()),
 					..default()
 				};
-				let mut room = self.feed.room().await? as i64;
+				let mut room = self.feed.spare().await?;
 				for index in order.iter().copied() {
-					let (write, mark) =
+					let (write, mut mark) =
 						match self.merge_back(&lost[index], lines).await? {
 							Ok(Some(merged)) => merged,
 							Ok(None) => continue,
@@ -626,13 +654,19 @@ impl RuntimeRecords {
 						};
 					let table = write.table().name.clone();
 					let key = write.key().clone();
-					let growth = self.feed.growth(&write, &mark).await?;
+					let mut growth = self.feed.growth(&write, &mark).await?;
 					let is_known =
 						self.feed.entry(&table, &key).await?.is_some();
 					let is_removal =
 						matches!(write, TableWrite::Remove { .. });
-					if growth > 0 && growth > room && !(is_removal && is_known)
-					{
+					let is_over =
+						|growth: i64| growth > 0 && growth > room;
+					// a removal always lands, and is remembered as this
+					// line's own where there is no room to say whose it was
+					if is_over(growth) && is_removal && is_known {
+						mark.version = None;
+						growth = self.feed.growth(&write, &mark).await?;
+					} else if is_over(growth) {
 						outcomes[index] =
 							ChangeOutcome::Full(room.max(0) as u64);
 						continue;

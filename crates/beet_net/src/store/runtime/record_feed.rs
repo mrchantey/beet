@@ -96,13 +96,19 @@ impl FeedHead {
 
 	/// Begin a new line, the one written until now cut where it came to.
 	pub(super) fn begin_line(&mut self) -> Result {
+		self.begin_line_from(self.seq)
+	}
+
+	/// [`begin_line`](Self::begin_line), the one until now known no further
+	/// than `end`.
+	fn begin_line_from(&mut self, end: u64) -> Result {
 		if self.lines.is_full() {
 			bevybail!(
 				"these records were brought back more often than they are kept \
 				 track of"
 			);
 		}
-		self.seq = self.lines.begin(self.seq);
+		self.seq = self.lines.begin_from(self.seq, end);
 		OK
 	}
 
@@ -126,6 +132,12 @@ impl FeedHead {
 		self.branches.push(lines.clone());
 		let spare = self.branches.len().saturating_sub(Self::BRANCHES);
 		self.branches.drain(..spare);
+	}
+
+	/// The last of the [`branches`](Self::branches), as many as are kept.
+	pub(super) fn branches_kept(&self) -> Vec<FeedLines> {
+		let spare = self.branches.len().saturating_sub(Self::BRANCHES);
+		self.branches[spare..].to_vec()
 	}
 
 	/// Whether what is at `later` came through `place`.
@@ -181,8 +193,13 @@ pub struct DeviceCall {
 /// The last call of each device's that a record is made of, so two versions of
 /// it are told apart by what each includes.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(from = "Vec<DeviceCall>")]
 pub struct DeviceCalls(Vec<DeviceCall>);
+
+/// The calls another says a record is made of, no more kept than are here.
+impl From<Vec<DeviceCall>> for DeviceCalls {
+	fn from(calls: Vec<DeviceCall>) -> Self { calls.into_iter().collect() }
+}
 
 impl DeviceCalls {
 	/// The most devices kept, whichever changed the record last.
@@ -285,7 +302,8 @@ impl TableStoreRow for FeedRemade {
 	fn table_name() -> SmolStr { "feed_remade".into() }
 	fn key(&self) -> TableKey {
 		let place = FeedEntry::place(&self.table, &self.record);
-		format!("{place}/{}", self.call.device).into()
+		let DeviceCall { device, number } = &self.call;
+		format!("{place}/{device}/{number:020}").into()
 	}
 }
 
@@ -314,7 +332,8 @@ impl FeedVersion {
 			Some(row) => MediaType::Json.serialize(row)?.len() as u64,
 			None => 0,
 		};
-		(row + FeedEntry::PLACE_BYTES).xok()
+		let calls = MediaType::Json.serialize(&self.calls)?.len() as u64;
+		(row + calls + FeedEntry::PLACE_BYTES).xok()
 	}
 
 	/// What it held.
@@ -474,7 +493,22 @@ impl RecordFeed {
 			kept += Self::bytes_of_remade(remade)?;
 		}
 		let bytes = Self::bytes_of(row.as_ref())? + kept;
-		let growth = bytes as i64 - self.bytes_held(&table, &key).await? as i64;
+		let held = self.entry(&table, &key).await?;
+		let growth =
+			bytes as i64 - held.as_ref().map_or(0, |held| held.bytes) as i64;
+		// one that came before takes what was kept beside it along
+		let mut spent = Vec::new();
+		if held.is_some_and(|held| held.kept > 0) {
+			for name in [FeedVersion::table_name(), FeedRemade::table_name()] {
+				let beside = self
+					.tables
+					.scan_all(name.as_str(), FeedEntry::beside(&table, &key))
+					.await?;
+				spent.extend(beside.into_iter().map(|row| {
+					(name.clone(), row.key().clone())
+				}));
+			}
+		}
 		let entry = FeedEntry {
 			seq: record.place.seq,
 			table: table.clone(),
@@ -507,6 +541,18 @@ impl RecordFeed {
 		for remade in remade {
 			writes.push(self.keep(remade.clone())?);
 		}
+		spent.retain(|(name, key)| {
+			!writes.iter().any(|write| {
+				write.table().name == *name && write.key() == key
+			})
+		});
+		writes.extend(spent.into_iter().map(|(name, key)| {
+			TableWrite::Remove {
+				table: name.into(),
+				key,
+				precondition: Precondition::Any,
+			}
+		}));
 		(writes, growth).xok()
 	}
 
@@ -517,14 +563,6 @@ impl RecordFeed {
 
 	fn bytes_of_remade(remade: &FeedRemade) -> Result<u64> {
 		(MediaType::Json.serialize(remade)?.len() as u64).xok()
-	}
-
-	/// The bytes the record at `record` of `table` takes.
-	async fn bytes_held(&self, table: &str, record: &TableKey) -> Result<u64> {
-		self.entry(table, record)
-			.await?
-			.map_or(0, |entry| entry.bytes)
-			.xok()
 	}
 
 	/// When the record at `record` of `table` last changed, `None` where it
@@ -542,9 +580,15 @@ impl RecordFeed {
 
 	/// The bytes of records it may still take.
 	pub async fn room(&self) -> Result<u64> {
+		self.spare().await.map(|spare| spare.max(0) as u64)
+	}
+
+	/// The [`room`](Self::room), below zero where it holds more than it may.
+	pub(super) async fn spare(&self) -> Result<i64> {
+		let whole = |bytes: u64| i64::try_from(bytes).unwrap_or(i64::MAX);
 		self.head()
 			.await
-			.map(|(head, _)| self.limit.saturating_sub(head.bytes))
+			.map(|(head, _)| whole(self.limit) - whole(head.bytes))
 	}
 
 	/// How many bytes more than now `write`, landed as `mark` says, takes,
@@ -687,11 +731,38 @@ impl RecordFeed {
 	/// Begin a new line, this partition brought back as it was at its last
 	/// place.
 	pub(super) async fn begin_line(&self) -> Result {
+		self.begin_line_where(|head| Some(head.seq)).await
+	}
+
+	/// Begin a new line, this partition brought back as it was at `place` of
+	/// the line `line` and gone on from there unlike it did before, unless
+	/// another call did.
+	pub(super) async fn begin_line_from(
+		&self,
+		line: Tid,
+		place: u64,
+	) -> Result {
+		self.begin_line_where(|head| {
+			head.lines
+				.last()
+				.is_some_and(|written| written.id == line)
+				.then_some(place)
+		})
+		.await
+	}
+
+	/// Begin a new line, the one until now known up to where `end` says,
+	/// `None` to begin none.
+	async fn begin_line_where(
+		&self,
+		end: impl Send + Sync + Fn(&FeedHead) -> Option<u64>,
+	) -> Result {
 		let heads = self.tables.table::<FeedHead>();
 		ConflictRetry::default()
 			.run(|| async {
 				let (mut head, precondition) = self.head().await?;
-				head.begin_line()?;
+				let Some(end) = end(&head) else { return OK };
+				head.begin_line_from(end)?;
 				heads.put_if(head, precondition).await?;
 				OK
 			})
@@ -722,7 +793,11 @@ impl RecordFeed {
 			return LostBase::Known.xok();
 		}
 		let through = lines.before(&lost.place);
-		if through.is_empty() {
+		// nor is it known what was made of what, past where a line is known
+		let is_apart = versions
+			.iter()
+			.any(|version| version.place.line == Tid::default());
+		if through.is_empty() || is_apart {
 			return LostBase::Unknown.xok();
 		}
 		for place in through {
@@ -784,7 +859,7 @@ impl RecordFeed {
 			.await
 	}
 
-	/// What each device's first call in a new line moved of the record at
+	/// What each device's first call in a line moved of the record at
 	/// `record` of `table`.
 	pub(super) async fn remade(
 		&self,
@@ -918,6 +993,23 @@ impl RecordFeed {
 			.collect::<Result<BTreeMap<_, _>>>()?;
 		if changed.is_empty() && !is_waking && landing.beside == 0 {
 			return self.tables.apply(writes).await;
+		}
+		for write in writes
+			.iter()
+			.filter(|write| self.fed.contains(&write.table().name))
+		{
+			// past what one call of a device's holds it would reach none
+			let found = FeedEntry::bytes_of(write)? as usize;
+			let limit = RuntimeRecords::MAX_RECORD;
+			if found > limit + FeedEntry::PLACE_BYTES as usize {
+				return Err(TableError::Limit {
+					backend: self.tables.describe().into(),
+					what: "bytes of one record kept for an account".into(),
+					limit,
+					found,
+				}
+				.into());
+			}
 		}
 		let is_put = writes
 			.iter()

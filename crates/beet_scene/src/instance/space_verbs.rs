@@ -23,7 +23,8 @@ enum SpaceOp {
 	Move {
 		/// The host of the next.
 		host: SmolStr,
-		/// [`RuntimeSync::move_from_copy`] instead.
+		/// [`RuntimeSync::move_from_copy`] where the one keeping them still
+		/// does not answer.
 		is_from_copy: bool,
 	},
 }
@@ -94,9 +95,15 @@ impl SpaceVerbs {
 						SpaceOp::Move { host, is_from_copy } => {
 							let service = RecordsClient::service_at(&host)?;
 							let sync = records.runtime_sync()?;
-							let moved = match is_from_copy {
-								true => sync.move_from_copy(&service).await,
-								false => sync.move_to(&service).await,
+							let moved = match sync.move_to(&service).await {
+								Err(err)
+									if is_from_copy
+										&& RuntimeUnreached::of(&err)
+											.is_some() =>
+								{
+									sync.move_from_copy(&service).await
+								}
+								moved => moved,
 							};
 							Self::moved(&entity, &records, moved.is_ok())
 								.await?;

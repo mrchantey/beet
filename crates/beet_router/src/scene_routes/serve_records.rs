@@ -459,7 +459,7 @@ impl ServeRecords {
 		let (_, body) = request.into_parts();
 		let body = body
 			.into_bytes_within(match is_sync {
-				true => RuntimeRecords::MAX_BYTES,
+				true => RuntimeRecords::MAX_BODY,
 				false => RuntimePart::MAX_BODY,
 			})
 			.await?;

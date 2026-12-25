@@ -99,9 +99,12 @@ pub enum RuntimeVerb {
 	Open {
 		/// The term.
 		term: u64,
-		/// Whether what was loaded is a copy older than what devices were
-		/// told.
+		/// Whether what was loaded may be older than what devices were told.
 		is_copy: bool,
+		/// Whether what has come of them is all there will be, what they came
+		/// from being gone.
+		#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+		is_partial: bool,
 	},
 }
 
@@ -251,8 +254,19 @@ impl RuntimeRecords {
 				}
 				outcomes = self.take_back(&records, &lines).await?;
 			}
-			RuntimeVerb::Open { term, is_copy } => {
+			RuntimeVerb::Open {
+				term,
+				is_copy,
+				is_partial: false,
+			} => {
 				self.open(term, is_copy).await?;
+			}
+			RuntimeVerb::Open {
+				term,
+				is_partial: true,
+				..
+			} => {
+				self.open_partial(term).await?;
 			}
 		}
 		let (head, _) = self.feed().head().await?;
@@ -405,6 +419,23 @@ impl RuntimeRecords {
 				is_whole,
 			},
 		};
+		let place = match (&standing.state, index) {
+			(RuntimeState::Loading { place, .. }, 1..) => *place,
+			_ => 0,
+		};
+		if part.after() != place || part.place() < place {
+			bevybail!(
+				"these records came to {place}, and this part of them is from \
+				 {} to {}",
+				part.after(),
+				part.place()
+			);
+		}
+		if part.place() > FeedLines::LAST
+			|| part.records().any(|record| record.place.seq > part.place())
+		{
+			bevybail!("a part of these records comes past where it ends");
+		}
 		if index == 0 {
 			let begun = FeedHead {
 				standing: Some(loading(0, 0, false)),
@@ -437,7 +468,7 @@ impl RuntimeRecords {
 			bytes: head.bytes,
 			lines: part.lines().clone(),
 			branches: whole
-				.map(|whole| whole.head.branches.clone())
+				.map(|whole| whole.head.branches_kept())
 				.unwrap_or_default(),
 			standing: Some(standing.clone()),
 			wakes: whole.map(|whole| whole.wakes.clone()).unwrap_or_default(),
@@ -458,12 +489,27 @@ impl RuntimeRecords {
 		term: u64,
 		is_copy: bool,
 	) -> Result<RuntimeStanding> {
+		self.open_with(term, is_copy, false).await
+	}
+
+	/// [`open`](Self::open) with what has come of them, what the rest was to
+	/// come from being gone: the devices are asked for it.
+	pub async fn open_partial(&self, term: u64) -> Result<RuntimeStanding> {
+		self.open_with(term, true, true).await
+	}
+
+	async fn open_with(
+		&self,
+		term: u64,
+		is_copy: bool,
+		is_partial: bool,
+	) -> Result<RuntimeStanding> {
 		let wakes = self.feed().tables().table::<Wake>();
 		self.change_head(|mut head, _| {
 			let standing = head.standing();
 			match standing.state {
 				RuntimeState::Loading { is_whole, .. }
-					if !is_whole || term != standing.term =>
+					if !(is_whole || is_partial) || term != standing.term =>
 				{
 					bevybail!("only some of these records are here")
 				}
@@ -471,7 +517,7 @@ impl RuntimeRecords {
 				RuntimeState::Closed { .. } if term <= standing.term => {
 					return Ok(None);
 				}
-				RuntimeState::Closed { is_whole: false } => {
+				RuntimeState::Closed { is_whole: false } if !is_partial => {
 					bevybail!("only some of these records are here")
 				}
 				_ => {}

@@ -145,11 +145,29 @@ impl RuntimeCopy {
 
 	/// The last chain of the runtime of `term`, whole or not.
 	pub async fn last(&self, term: u64) -> Result<Option<CopyChain>> {
-		self.chains()
+		self.last_of(term).await.map(|mut chains| chains.pop())
+	}
+
+	/// The last whole chain of the runtime of `term`, and the last where that
+	/// is another: between them everything any copy of it holds.
+	pub(super) async fn last_of(&self, term: u64) -> Result<Vec<CopyChain>> {
+		let chains = self
+			.chains()
 			.await?
 			.into_iter()
-			.rev()
-			.find(|chain| chain.term() == term)
+			.filter(|chain| chain.term() == term)
+			.collect::<Vec<_>>();
+		let whole = chains
+			.iter()
+			.rposition(|chain| chain.clone().whole().is_some())
+			.unwrap_or(chains.len());
+		let last = chains.len().saturating_sub(1);
+		chains
+			.into_iter()
+			.enumerate()
+			.filter(|(index, _)| *index == whole || *index == last)
+			.map(|(_, chain)| chain)
+			.collect::<Vec<_>>()
 			.xok()
 	}
 
@@ -216,22 +234,30 @@ impl RuntimeCopy {
 	}
 
 	/// Remove whatever of the runtime of `term` is older than its last whole
-	/// chain, and of those before it too where `is_decided`, nothing they hold
-	/// being waited on.
-	pub async fn tidy(&self, term: u64, is_decided: bool) -> Result {
-		let whole = self
-			.chains()
-			.await?
-			.into_iter()
+	/// chain, and those before it but for one of a runtime of `left` holding
+	/// more than was decided of that.
+	pub async fn tidy(&self, term: u64, left: &[LeftRuntime]) -> Result {
+		let chains = self.chains().await?;
+		let whole = chains
+			.iter()
 			.rev()
 			.filter(|chain| chain.term() == term)
-			.find_map(CopyChain::whole);
+			.find_map(|chain| chain.clone().whole());
 		let Some(whole) = whole else {
 			return OK;
 		};
+		let awaited = chains
+			.iter()
+			.filter(|chain| {
+				left.iter().any(|left| {
+					left.term == chain.term() && left.place < chain.place()
+				})
+			})
+			.map(CopyChain::id)
+			.collect::<Vec<_>>();
 		self.remove(|part| match part.term == term {
 			true => part.chain < whole.id(),
-			false => part.term < term && is_decided,
+			false => part.term < term && !awaited.contains(&part.chain),
 		})
 		.await
 	}

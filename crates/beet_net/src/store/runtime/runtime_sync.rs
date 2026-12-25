@@ -198,10 +198,10 @@ struct RuntimeCursor {
 	/// package's own.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	active: Option<ActiveRuntime>,
-	/// The runtime before it, where what that changed late is yet to be taken
-	/// or left ([`SettledRuntime::former`]).
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	former: Option<SmolStr>,
+	/// The runtimes left without being asked, what each changed since yet to be
+	/// taken or left ([`SettledRuntime::left`]).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	left: Vec<SmolStr>,
 	/// A records service the last sign in let nobody reach, asked for by the
 	/// next ([`ServiceUngranted`]).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -232,9 +232,9 @@ struct CopiedPlace {
 pub struct RuntimeKept {
 	/// The runtime.
 	pub active: ActiveRuntime,
-	/// The records service of the one before it, where what that changed late
-	/// is yet to be taken or left.
-	pub former: Option<SmolStr>,
+	/// The records service of each left without being asked, what that changed
+	/// since yet to be taken or left.
+	pub left: Vec<SmolStr>,
 	/// A records service the user is to sign in again to reach.
 	pub ungranted: Option<SmolStr>,
 	/// When the runtime's records were last copied to the account's PDS, as
@@ -258,7 +258,7 @@ impl RuntimeCursor {
 			.active
 			.map(|active| active.service)
 			.into_iter()
-			.chain(self.former)
+			.chain(self.left)
 			.chain(self.ungranted)
 			.filter(|service| service != own)
 			.collect::<Vec<_>>();
@@ -278,7 +278,7 @@ impl RuntimeCursor {
 			collections: default(),
 			sent: default(),
 			active: None,
-			former: None,
+			left: Vec::new(),
 			ungranted: None,
 			stays: None,
 			copied: None,
@@ -568,8 +568,10 @@ impl RuntimeSync {
 			.unwrap_or_else(RuntimeCursor::new);
 		RuntimeKept {
 			active: cursor.active.unwrap_or_else(|| self.runtime.own()),
-			former: cursor.former,
-			ungranted: cursor.ungranted,
+			left: cursor.left,
+			ungranted: cursor
+				.ungranted
+				.filter(|service| !self.runtime.is_granted(service)),
 			copied: cursor.copied.map(|copied| copied.copied),
 			stays: cursor.stays,
 		}
@@ -690,9 +692,13 @@ impl RuntimeSync {
 	/// them does not answer, and with a [`ServiceUngranted`] where the sign in
 	/// lets the package reach no such service, for the next to ask.
 	pub async fn move_to(&self, service: &str) -> Result<ActiveRuntime> {
-		// what this device alone knows goes with the rest, or follows
+		// what this device alone knows goes with the rest, or follows, and what
+		// the next changed as it was left may be here already
 		if let Err(err) = self.sync().await {
 			debug!("moving records this device has yet to send: {err}");
+		}
+		if self.kept().await?.left.iter().any(|left| left == service) {
+			self.late().await?;
 		}
 		self.moving(service, self.runtime.move_to(service).await)
 			.await
@@ -739,32 +745,64 @@ impl RuntimeSync {
 	/// ## Errors
 	/// Errors where the account's PDS cannot be reached.
 	pub async fn late(&self) -> Result<Vec<RuntimeRecord>> {
-		let mut late = Vec::new();
-		if self.runtime.stays().is_some() {
-			return late.xok();
-		}
-		for record in self.noting(self.runtime.late().await).await?.records {
-			let place = Self::place(
-				record.collection.as_str(),
-				&record.key.as_str().into(),
-			);
-			let base = self.local.get(Self::BASE, place).await?;
-			if Self::cid(&base) != Self::cid(&record.stored()?) {
-				late.push(record);
-			}
-		}
-		late.xok()
+		self.late_apart().await.map(|late| {
+			late.into_iter().flat_map(|(_, records)| records).collect()
+		})
 	}
 
-	/// Say what becomes of what was changed late ([`late`](Self::late)): merged
-	/// in and brought here where `is_taken`, else forgotten. Answers why any of
-	/// it was refused, each kept apart still.
+	/// Each runtime with changes made late, and those of them this device has
+	/// no copy of: where it has one of each, so does the runtime keeping them
+	/// now, and they are asked about no more.
+	async fn late_apart(
+		&self,
+	) -> Result<Vec<(LateRuntime, Vec<RuntimeRecord>)>> {
+		let mut apart = Vec::new();
+		if self.runtime.stays().is_some() {
+			return apart.xok();
+		}
+		for late in self.noting(self.runtime.late().await).await? {
+			let mut records = Vec::new();
+			for record in &late.changes.records {
+				let place = Self::place(
+					record.collection.as_str(),
+					&record.key.as_str().into(),
+				);
+				let base = self.local.get(Self::BASE, place).await?;
+				if Self::cid(&base) != Self::cid(&record.stored()?) {
+					records.push(record.clone());
+				}
+			}
+			match records.is_empty() {
+				true => self.runtime.leave_late(&[late]).await?,
+				false => apart.push((late, records)),
+			}
+		}
+		apart.xok()
+	}
+
+	/// Say what becomes of `asked`, what was changed late
+	/// ([`late`](Self::late)): merged in and brought here where `is_taken`,
+	/// else forgotten. Answers why any of it was refused, each kept apart
+	/// still, as is what came since it was asked about.
 	///
 	/// ## Errors
 	/// Errors where the account's PDS or its runtime cannot be reached.
-	pub async fn answer_late(&self, is_taken: bool) -> Result<Vec<SmolStr>> {
+	pub async fn answer_late(
+		&self,
+		asked: &[RuntimeRecord],
+		is_taken: bool,
+	) -> Result<Vec<SmolStr>> {
 		if !is_taken {
-			self.runtime.leave_late().await?;
+			let left = self
+				.late_apart()
+				.await?
+				.into_iter()
+				.filter(|(_, records)| {
+					records.iter().all(|record| asked.contains(record))
+				})
+				.map(|(late, _)| late)
+				.collect::<Vec<_>>();
+			self.runtime.leave_late(&left).await?;
 			self.settle().await?;
 			return Vec::new().xok();
 		}
@@ -783,23 +821,39 @@ impl RuntimeSync {
 	}
 
 	/// Find which runtime keeps the account's records
-	/// ([`AccountRuntime::settle`]) and keep to it from here.
+	/// ([`AccountRuntime::settle`]) and keep to it from here. Where a move is
+	/// not finished, or the sign in reaches it not, the one the account's
+	/// space names is kept to all the same, and no other is told anything.
+	///
+	/// ## Errors
+	/// Errors where the account's PDS or a runtime cannot be reached.
 	pub async fn settle(&self) -> Result<ActiveRuntime> {
-		let SettledRuntime { active, former } =
-			self.noting(self.runtime.settle().await).await?;
+		let settled = self.noting(self.runtime.settle().await).await;
 		let stays = self.runtime.stays();
+		let named = match &settled {
+			// nothing said where they are, so they are where they were
+			_ if stays.is_some() => None,
+			Ok(settled) => settled.clone().xsome(),
+			Err(_) => self.runtime.named().await.ok(),
+		};
 		self.change_cursor(|cursor| {
-			cursor.active =
-				(active != self.runtime.own()).then(|| active.clone());
-			cursor.former = former.clone();
 			cursor.stays = stays.clone();
+			let Some(SettledRuntime { active, left }) = &named else {
+				return;
+			};
+			cursor.active =
+				(*active != self.runtime.own()).then(|| active.clone());
+			cursor.left = left.clone();
 			// it was reached, and is asked for as the one keeping them
-			if cursor.ungranted.as_ref() == Some(&active.service) {
+			if settled.is_ok()
+				&& cursor.ungranted.as_ref() == Some(&active.service)
+			{
 				cursor.ungranted = None;
 			}
 		})
 		.await?;
-		active.xok()
+		settled?;
+		self.active().await
 	}
 
 	/// See [`sync`](Self::sync), with the runtime at `active`.
@@ -810,7 +864,8 @@ impl RuntimeSync {
 		let client = self.runtime.client(active);
 		let mut report = RuntimeSyncReport::default();
 		let (mut more, mut is_pulled) = (false, false);
-		loop {
+		let mut cuts = 0;
+		for _ in 0..Self::MOST_CALLS {
 			let (cursor, removed) = self
 				.retry
 				.run(|| async { self.send(!more, is_pulled).await })
@@ -835,7 +890,14 @@ impl RuntimeSync {
 			if let Some(standing) = reply.elsewhere {
 				return Err(RuntimeElsewhere { standing }.into());
 			}
+			reply.check()?;
 			if let Some(cut) = reply.cut {
+				cuts += 1;
+				if cuts > Self::MOST_CUTS {
+					bevybail!(
+						"the runtime loses what it is told as it is told it"
+					);
+				}
 				self.send_back(
 					(active, &client),
 					(&cursor, cut, reply.lines),
@@ -858,7 +920,13 @@ impl RuntimeSync {
 				return report.xok();
 			}
 		}
+		bevybail!("the runtime answers without end")
 	}
+
+	/// The most calls one sync makes, for a runtime answering without end.
+	const MOST_CALLS: usize = 100_000;
+	/// The most times it is told in one that the runtime lost something.
+	const MOST_CUTS: usize = 8;
 
 	/// Send back what this device knows past `cut`, the place a runtime lost
 	/// and restored came back to, then go on from there.
@@ -2037,6 +2105,175 @@ mod test {
 		for device in [&laptop, &phone, &tablet] {
 			device.held().await.xpect_eq(Some(note("plant", false, 2)));
 		}
+	}
+
+	/// A call made just before a runtime lost everything it had, and told of to
+	/// another device, counts once whichever of them comes back first.
+	#[beet_core::test]
+	async fn a_call_made_before_all_was_lost_counts_once() {
+		for is_first in [true, false] {
+			let runtime = Runtime::new();
+			let devices = [runtime.device(), runtime.device()];
+			let [laptop, phone] = &devices;
+			laptop
+				.change(RecordOp::Create {
+					value: value!({ "title": "plant" }),
+				})
+				.await;
+			laptop.sync().await;
+			phone.sync().await;
+			runtime.is_losing.store(true, Ordering::SeqCst);
+			laptop.change(RecordOp::increment("visits")).await;
+			laptop.0.sync_runtime().await.unwrap_err();
+			phone.sync().await;
+
+			let begun = Runtime::new();
+			let mut devices = devices.map(|device| follow(device, &begun));
+			if !is_first {
+				devices.reverse();
+			}
+			for device in devices.iter().chain(&devices) {
+				device.sync().await;
+			}
+			for device in &devices {
+				device.held().await.xpect_eq(Some(note("plant", false, 1)));
+			}
+		}
+	}
+
+	/// Nor does a second runtime lost make a call count twice, its device
+	/// having made another since.
+	#[beet_core::test]
+	async fn a_call_made_in_three_counts_once() {
+		let runtime = Runtime::new();
+		let devices = [runtime.device(), runtime.device()];
+		let [laptop, phone] = &devices;
+		laptop
+			.change(RecordOp::Create {
+				value: value!({ "title": "plant" }),
+			})
+			.await;
+		laptop.sync().await;
+		phone.sync().await;
+		let second = copied(&runtime).await;
+		runtime.is_losing.store(true, Ordering::SeqCst);
+		laptop.change(RecordOp::increment("visits")).await;
+		laptop.0.sync_runtime().await.unwrap_err();
+		phone.sync().await;
+		let [laptop, phone] = devices;
+		let laptop = follow(laptop, &second);
+		laptop.sync().await;
+		let third = copied(&second).await;
+		let (laptop, phone) = (follow(laptop, &third), follow(phone, &third));
+		laptop.change(RecordOp::increment("visits")).await;
+		for device in [&laptop, &phone, &laptop] {
+			device.sync().await;
+		}
+		for device in [&laptop, &phone] {
+			device.held().await.xpect_eq(Some(note("plant", false, 2)));
+		}
+	}
+
+	/// A runtime whose disk was put back as it was, saying so to nobody, finds
+	/// it out from a device that went on calling it, and is told what it lost
+	/// though others changed as much since.
+	#[beet_core::test]
+	async fn a_disk_put_back_is_found_out() {
+		let runtime = Runtime::new();
+		let devices = [runtime.device(), runtime.device()];
+		let [laptop, phone] = &devices;
+		laptop
+			.change(RecordOp::Create {
+				value: value!({ "title": "plant" }),
+			})
+			.await;
+		laptop.sync().await;
+		phone.sync().await;
+		let before = tables();
+		TableCopy::new(
+			runtime.records.feed().tables().clone(),
+			before.clone(),
+		)
+		.run()
+		.await
+		.unwrap();
+		laptop.change(RecordOp::increment("visits")).await;
+		laptop.sync().await;
+
+		let restored = Runtime::over(before);
+		let [laptop, phone] = devices.map(|device| follow(device, &restored));
+		let second = id("3lf2a7kq3xc2b");
+		for title in ["one", "two", "three"] {
+			let value = value!({ "title": title });
+			phone
+				.0
+				.change(&second, vec![RecordOp::Set { value }])
+				.await
+				.unwrap();
+			phone.sync().await;
+		}
+		laptop.change(RecordOp::increment("visits")).await;
+		for device in [&laptop, &phone, &laptop] {
+			device.sync().await;
+		}
+		for device in [&laptop, &phone] {
+			device.held().await.xpect_eq(Some(note("plant", false, 2)));
+			device
+				.0
+				.stored(&second)
+				.await
+				.unwrap()
+				.xpect_eq(Some(note("three", false, 0)));
+		}
+	}
+
+	/// An account cannot be made to keep more by devices without end, nor a
+	/// runtime by lists without end.
+	#[beet_core::test]
+	async fn what_is_beside_the_records_is_bounded() {
+		let runtime = Runtime::holding(1_000);
+		let unknown = "org.beet.beetmania.".to_string() + &"a".repeat(60);
+		let changes = (0..RuntimeRecords::MAX_CHANGES)
+			.map(|index| DeviceChange {
+				collection: Nsid::parse(&unknown).unwrap(),
+				key: Rkey::parse(&format!("key{index}")).unwrap(),
+				ops: vec![RecordOp::Delete],
+				saw: None,
+				written: Timestamp::now(),
+			})
+			.collect::<Vec<_>>();
+		let mut refused = None;
+		for _ in 0..1_000 {
+			let request = RuntimeSyncRequest {
+				term: 1,
+				device: uuid_ext::now_v7(),
+				number: 1,
+				changes: changes.clone(),
+				since: 0,
+				lines: default(),
+				seen: 0,
+				lost: Vec::new(),
+			};
+			if let Err(err) = runtime.records.sync(request).await {
+				refused = Some(err);
+				break;
+			}
+		}
+		refused
+			.unwrap()
+			.to_string()
+			.xpect_contains("no other device can be added");
+		let lines = |count: usize| {
+			let line = FeedLine {
+				id: Tid::now(),
+				start: 0,
+				end: None,
+			};
+			let lines = MediaType::Json.serialize(&vec![line; count]).unwrap();
+			MediaType::Json.deserialize::<FeedLines>(&lines)
+		};
+		lines(64).unwrap();
+		lines(65).unwrap_err();
 	}
 
 	/// What a device knows that a runtime brought back has no room for is kept

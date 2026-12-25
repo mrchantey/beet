@@ -41,6 +41,11 @@ pub fn UserRecordsControl() -> impl Bundle {
 				Attribute::bundle("role", "status"),
 			)}>""</p>
 			<p {(
+				UserRecordsPart::Uncopied,
+				Attribute::bundle("hidden", ""),
+				Attribute::bundle("role", "status"),
+			)}>""</p>
+			<p {(
 				UserRecordsPart::Refused,
 				Attribute::bundle("hidden", ""),
 				Attribute::bundle("role", "alert"),
@@ -106,6 +111,8 @@ pub(crate) enum UserRecordsPart {
 	Keeper,
 	/// That the one keeping them is out of reach.
 	Unreached,
+	/// Why they are not being copied.
+	Uncopied,
 	/// Why some are on this device alone.
 	Refused,
 	/// That the user is to sign in again, and the button doing so.
@@ -128,6 +135,8 @@ pub(crate) enum UserRecordsPart {
 /// On a [`UserRecordsView`]: how the last move asked for here went.
 #[derive(Debug, Clone, Component)]
 pub(crate) struct UserRecordsOutcome {
+	/// Whose records it was of, so nobody signing in after is told it.
+	user: Option<Did>,
 	/// In words for the user.
 	said: SmolStr,
 	/// The move the one keeping them did not answer, which may be made from
@@ -145,17 +154,27 @@ struct ForcedMove {
 }
 
 impl UserRecordsOutcome {
-	fn new(said: impl Into<SmolStr>) -> Self {
+	fn new(user: Option<Did>, said: impl Into<SmolStr>) -> Self {
 		Self {
+			user,
 			said: said.into(),
 			forced: None,
 		}
 	}
 
-	/// How the move to `site` went.
-	fn of(site: &str, outcome: Result) -> Self {
+	/// Who is signed in.
+	fn user<'a>(
+		accounts: impl IntoIterator<Item = &'a UserAccount>,
+	) -> Option<Did> {
+		accounts
+			.into_iter()
+			.find_map(|account| account.did.clone())
+	}
+
+	/// How the move of `user`'s to `site` went.
+	fn of(user: Option<Did>, site: &str, outcome: Result) -> Self {
 		let Err(err) = outcome else {
-			return Self::new(format!("{site} keeps them now."));
+			return Self::new(user, format!("{site} keeps them now."));
 		};
 		#[cfg(feature = "json")]
 		if let Some(unreached) = RuntimeUnreached::of(&err) {
@@ -173,6 +192,7 @@ impl UserRecordsOutcome {
 					.into(),
 			};
 			return Self {
+				user,
 				said: format!("{} does not answer.", unreached.host).into(),
 				forced: Some(ForcedMove {
 					site: site.into(),
@@ -180,7 +200,7 @@ impl UserRecordsOutcome {
 				}),
 			};
 		}
-		Self::new(err.to_string())
+		Self::new(user, err.to_string())
 	}
 }
 
@@ -221,6 +241,13 @@ impl UserRecordsPart {
 				)
 				.into()
 			}),
+			Self::Uncopied => kept.uncopied.as_ref().map(|reason| {
+				format!(
+					"The last try to copy them to your own account failed, and \
+					 is made again soon ({reason})."
+				)
+				.into()
+			}),
 			Self::Ungranted => {
 				kept.ungranted.is_some().then(SmolStr::default)
 			}
@@ -258,13 +285,16 @@ impl UserRecordsView {
 	fn ask(
 		ev: On<Submit>,
 		views: AncestorQuery<Entity, With<UserRecordsView>>,
+		accounts: Query<&UserAccount>,
 		mut commands: Commands,
 	) -> Result {
+		let user = UserRecordsOutcome::user(&accounts);
 		let site = ev.values[UserRecordsControl::FIELD]
 			.as_str()
 			.unwrap_or_default()
 			.trim();
-		Self::begin(&mut commands, views.get(ev.form)?, site.into(), false);
+		let view = views.get(ev.form)?;
+		Self::begin(&mut commands, view, user, site.into(), false);
 		OK
 	}
 
@@ -272,19 +302,24 @@ impl UserRecordsView {
 	fn ask_from_copy(
 		ev: On<PointerUp>,
 		views: AncestorQuery<(Entity, &'static UserRecordsOutcome)>,
+		accounts: Query<&UserAccount>,
 		mut commands: Commands,
 	) -> Result {
 		let (view, outcome) = views.get(ev.event_target())?;
-		if let Some(forced) = &outcome.forced {
-			Self::begin(&mut commands, view, forced.site.clone(), true);
+		let user = UserRecordsOutcome::user(&accounts);
+		if let Some(forced) = &outcome.forced
+			&& outcome.user == user
+		{
+			Self::begin(&mut commands, view, user, forced.site.clone(), true);
 		}
 		OK
 	}
 
-	/// Move them to `site`, said on `view`.
+	/// Move `user`'s to `site`, said on `view`.
 	fn begin(
 		commands: &mut Commands,
 		view: Entity,
+		user: Option<Did>,
 		site: SmolStr,
 		is_from_copy: bool,
 	) {
@@ -293,7 +328,7 @@ impl UserRecordsView {
 		let reply = event.reply.clone();
 		commands
 			.entity(view)
-			.insert(UserRecordsOutcome::new("Moving them…"))
+			.insert(UserRecordsOutcome::new(user.clone(), "Moving them…"))
 			.trigger(|_| event)
 			.queue(move |_: EntityWorldMut| {
 				if let Some(reply) = reply.claim() {
@@ -304,7 +339,7 @@ impl UserRecordsView {
 			})
 			.queue_async(async move |view: AsyncEntity| -> Result {
 				let outcome =
-					UserRecordsOutcome::of(&site, outcome.wait().await);
+					UserRecordsOutcome::of(user, &site, outcome.wait().await);
 				view.insert(outcome).await.ok();
 				OK
 			});
@@ -318,9 +353,7 @@ impl UserRecordsView {
 		mut commands: Commands,
 	) -> Result {
 		let view = views.get(ev.event_target())?;
-		let Some(did) =
-			accounts.iter().find_map(|account| account.did.clone())
-		else {
+		let Some(did) = UserRecordsOutcome::user(&accounts) else {
 			return OK;
 		};
 		let (event, outcome) = SignIn::new(view, did.as_str());
@@ -335,7 +368,8 @@ impl UserRecordsView {
 			})
 			.queue_async(async move |view: AsyncEntity| -> Result {
 				if let Err(err) = outcome.wait().await {
-					view.insert(UserRecordsOutcome::new(err.to_string()))
+					let said = err.to_string();
+					view.insert(UserRecordsOutcome::new(Some(did), said))
 						.await
 						.ok();
 				}
@@ -351,14 +385,20 @@ impl UserRecordsView {
 		tables: UserTableStoreQuery,
 		kept: Query<&KeptRecords>,
 		outcomes: AncestorQuery<&'static UserRecordsOutcome>,
+		accounts: Query<&UserAccount>,
 		mut nodes: ParamSet<(ElementQueryMut, Query<&mut Value>)>,
 	) {
+		let user = UserRecordsOutcome::user(&accounts);
 		for (entity, part, children) in parts.iter() {
+			let outcome = outcomes
+				.get(entity)
+				.ok()
+				.filter(|outcome| outcome.user == user);
 			let text = tables
 				.declaration(entity)
 				.ok()
 				.and_then(|tables| kept.get(tables).ok())
-				.and_then(|kept| part.text(kept, outcomes.get(entity).ok()));
+				.and_then(|kept| part.text(kept, outcome));
 			if let Ok(mut element) = nodes.p0().get_mut(entity)
 				&& element.contains_attribute("hidden") == text.is_some()
 			{
@@ -467,7 +507,7 @@ mod test {
 	async fn moves_them_where_the_user_says() {
 		let (mut world, page) = world(None, |_| OK);
 		text(&mut world, page)
-			.xpect_contains(r#"class="user-records" hidden"#)
+			.xpect_contains(r#"<div hidden="" class="user-records">"#)
 			.xnot()
 			.xpect_contains("keeps your records");
 
@@ -544,6 +584,18 @@ mod test {
 				.xpect_contains(from)
 				.xnot()
 				.xpect_contains("shed.example keeps them now.");
+			// nobody signing in after them is told of it, or offered it
+			let did = Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap();
+			world.global_mut().insert(UserAccount {
+				did: Some(did),
+				..default()
+			});
+			text(&mut world, page).xnot().xpect_contains(from);
+			press(&mut world, page, UserRecordsPart::Forced)
+				.await
+				.xnot()
+				.xpect_contains("shed.example keeps them now.");
+			world.global_mut().insert(UserAccount::default());
 			press(&mut world, page, UserRecordsPart::Forced)
 				.await
 				.xpect_contains("shed.example keeps them now.")

@@ -378,7 +378,8 @@ impl RecordsClient {
 			send: Arc::new(move |request: Request| {
 				let (pds, aud) = (pds.clone(), aud.clone());
 				Box::pin(async move {
-					if !pds.proxies(&aud) {
+					let method = request.path().last().cloned();
+					if !pds.proxies_call(&aud, &method.unwrap_or_default()) {
 						return Err(ServiceUngranted(aud).into());
 					}
 					pds.proxy(&aud, request).await

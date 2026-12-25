@@ -138,7 +138,17 @@ impl AccountTables {
 					account.clone(),
 				));
 				entity.run_async(async move |entity: AsyncEntity| -> Result {
-					if Self::bring(&visitor, &account).await? {
+					// whoever signs in next takes what the visitor makes then
+					let held = account.clone();
+					let is_signed_in = async || {
+						entity
+							.get_cloned::<AccountTables>()
+							.await
+							.is_ok_and(|tables| tables.account.same(&held))
+					};
+					if Self::bring_while(&visitor, &account, is_signed_in)
+						.await?
+					{
 						RecordsChannel::announce().await;
 						entity.world().with(SpaceVerbs::read_again).await;
 					}
@@ -162,6 +172,16 @@ impl AccountTables {
 		visitor: &TableStore,
 		account: &TableStore,
 	) -> Result<bool> {
+		Self::bring_while(visitor, account, async || true).await
+	}
+
+	/// [`bring`](Self::bring) while `is_signed_in`, so nothing made once the
+	/// account signed out goes with it.
+	async fn bring_while(
+		visitor: &TableStore,
+		account: &TableStore,
+		is_signed_in: impl AsyncFn() -> bool,
+	) -> Result<bool> {
 		let synced = LayerSync::tables();
 		let mut is_moved = false;
 		// what a visitor last synced says nothing of an account's sync, and
@@ -179,7 +199,11 @@ impl AccountTables {
 			if kept.contains(&table) {
 				continue;
 			}
-			for row in visitor.scan_all(table.as_str(), default()).await? {
+			let rows = visitor.scan_all(table.as_str(), default()).await?;
+			if !is_signed_in().await {
+				break;
+			}
+			for row in rows {
 				let (key, cid) = (row.key().clone(), row.cid().clone());
 				let mut gone = vec![TableWrite::Remove {
 					table: table.clone().into(),

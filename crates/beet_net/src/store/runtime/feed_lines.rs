@@ -52,14 +52,35 @@ pub struct FeedLine {
 /// copy.shared(copied + 1, &lines, begun + 9).xpect_eq(copied);
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "Vec<FeedLine>")]
 pub struct FeedLines(Vec<FeedLine>);
+
+/// The lines another says there are, refused where they are more than any feed
+/// has or of places past any.
+impl TryFrom<Vec<FeedLine>> for FeedLines {
+	type Error = SmolStr;
+	fn try_from(lines: Vec<FeedLine>) -> Result<Self, SmolStr> {
+		if lines.len() > Self::MOST {
+			return Err("a feed has fewer lines".into());
+		}
+		let is_place = |place: u64| place <= Self::LAST;
+		if !lines.iter().all(|line| {
+			is_place(line.start) && line.end.is_none_or(is_place)
+		}) {
+			return Err("a feed's places end before that".into());
+		}
+		Ok(Self(lines))
+	}
+}
 
 impl FeedLines {
 	/// How many places a second has.
 	const ROOM: u64 = 1 << 20;
 	/// The most lines one feed has, each a time it was brought back.
 	const MOST: usize = 64;
+
+	/// The last place there may be, what a javascript number holds exactly.
+	pub const LAST: u64 = (1 << 53) - 1;
 
 	/// Each line, the first begun first.
 	pub fn iter(&self) -> impl DoubleEndedIterator<Item = &FeedLine> {
@@ -69,21 +90,19 @@ impl FeedLines {
 	/// The line written now, `None` before anything is.
 	pub fn last(&self) -> Option<&FeedLine> { self.0.last() }
 
-	/// Whether an earlier line was cut.
-	pub fn is_cut(&self) -> bool { self.0.len() > 1 }
-
 	/// Whether there are as many as there may be.
 	pub(super) fn is_full(&self) -> bool { self.0.len() >= Self::MOST }
 
 	/// Begin a line past `seq`, the last place there was, answering where it
-	/// starts.
+	/// starts. The one before is known up to `end`, which is short of `seq`
+	/// where it went on from there unlike another did.
 	///
 	/// That is the second it is begun in, with room for a million changes each
 	/// second, under what a javascript number holds exactly, and past whatever
 	/// the last came to unknown here.
-	pub fn begin(&mut self, seq: u64) -> u64 {
+	pub fn begin_from(&mut self, seq: u64, end: u64) -> u64 {
 		if let Some(line) = self.0.last_mut() {
-			line.end = Some(seq);
+			line.end = Some(end.min(seq));
 		}
 		let now = u64::try_from(Timestamp::now().secs()).unwrap_or_default();
 		let start = (now * Self::ROOM).max(seq + Self::ROOM);
@@ -95,13 +114,18 @@ impl FeedLines {
 		start
 	}
 
-	/// The place `seq` of these, where any line has it.
+	/// [`begin_from`](Self::begin_from), all of the one before being known.
+	pub fn begin(&mut self, seq: u64) -> u64 { self.begin_from(seq, seq) }
+
+	/// The place `seq` of these, of no line where none has it or the one it was
+	/// written in is not known so far.
 	pub fn place(&self, seq: u64) -> FeedPlace {
 		FeedPlace {
 			line: self
 				.iter()
 				.rev()
 				.find(|line| line.start < seq)
+				.filter(|line| line.end.is_none_or(|end| seq <= end))
 				.map(|line| line.id)
 				.unwrap_or_default(),
 			seq,

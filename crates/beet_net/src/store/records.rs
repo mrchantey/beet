@@ -2966,7 +2966,8 @@ impl RecordsQuery<'_, '_> {
 
 	/// The runtime keeping the records of the account `client` calls as, of
 	/// the package `upstream` names: the origin's own, or the one its account
-	/// moved them to.
+	/// moved them to. An account whose sign in lets nobody reach it has one
+	/// all the same, refused until they sign in again ([`ServiceUngranted`]).
 	fn account_runtime(
 		&self,
 		subject: Entity,
@@ -2978,7 +2979,8 @@ impl RecordsQuery<'_, '_> {
 			self.origin.as_ref().and_then(|origin| origin.service()),
 			upstream,
 			self.accounts.get(subject),
-		) {
+		) && (account.is_session() || account.proxies(service))
+		{
 			return AccountRuntime::new(
 				account.clone(),
 				&upstream.package,
@@ -2987,7 +2989,10 @@ impl RecordsQuery<'_, '_> {
 			.xok();
 		}
 		let _ = (subject, upstream);
-		Ok(client.clone().into())
+		match client.account() {
+			Some(_) => Ok(client.clone().into()),
+			None => Err(Records::NO_RUNTIME.into()),
+		}
 	}
 }
 
@@ -3100,7 +3105,6 @@ impl RecordsQuery<'_, '_> {
 			};
 		let runtime = package_client
 			.as_ref()
-			.filter(|client| client.account().is_some())
 			.ok_or_else(|| Records::NO_RUNTIME.into())
 			.and_then(|client| {
 				self.account_runtime(subject, client, upstream.as_ref())

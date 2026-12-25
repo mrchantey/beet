@@ -27,9 +27,10 @@ pub(super) struct RepoExport {
 impl RepoExport {
 	/// About how many bytes of records a page is read for.
 	const PAGE: usize = 1_000_000;
-	/// The most records in a page, and how many the first asks for.
-	const MAX_ROWS: usize = 1000;
-	const FIRST_ROWS: usize = 100;
+	/// The most records in a page, however short those before it were, since
+	/// each may be of [`Pds::MAX_RECORD_SIZE`], and how many the first asks for.
+	const MAX_ROWS: usize = 24;
+	const FIRST_ROWS: usize = 8;
 	/// How much is read before any of it is sent: a write overtaking a repo of
 	/// no more than this is never seen, the reading begun again.
 	const HELD: usize = 4_000_000;

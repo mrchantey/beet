@@ -8,6 +8,9 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use bevy::tasks::futures_lite;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 /// The document of the package the suite runs: notes and drafts kept with its
 /// runtime, each account's finished by an action.
@@ -63,6 +66,8 @@ pub(super) struct ServedRuntime {
 	pub url: String,
 	/// The world serving it.
 	world: AsyncWorld,
+	/// Whether it answers nobody.
+	down: Arc<AtomicBool>,
 }
 
 impl ServedRuntime {
@@ -102,10 +107,18 @@ impl ServedRuntime {
 		});
 		let (world, router) = recv.recv().unwrap();
 		let served = world.entity(router);
+		let down = Arc::new(AtomicBool::new(false));
+		let is_down = down.clone();
 		let url = HttpServer::spawn_test(exchange_ext::handler_async(
 			move |request: Request| {
 				let served = served.clone();
-				async move { served.exchange(request).await }
+				let is_down = is_down.load(Ordering::SeqCst);
+				async move {
+					match is_down {
+						true => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+						false => served.exchange(request).await,
+					}
+				}
 			},
 		))
 		.await
@@ -122,10 +135,16 @@ impl ServedRuntime {
 			service,
 			url,
 			world,
+			down,
 		}
 	}
 
 	/// Stop serving, as a runtime restarted elsewhere over its files was.
+	/// Whether it answers nobody from here, as one out of reach.
+	fn set_down(&self, is_down: bool) {
+		self.down.store(is_down, Ordering::SeqCst);
+	}
+
 	async fn stop(self) {
 		self.world
 			.with(|world: &mut World| {
@@ -362,7 +381,13 @@ pub(super) async fn moving_suite(pds: &str, ada: &Pds, own: &str, other: &str) {
 	laptop.sync().await;
 	laptop.held(DRAFT).await.xpect_eq(Some(draft.clone()));
 	laptop.runtime().late().await.unwrap().xpect_empty();
-	laptop.runtime().answer_late(false).await.unwrap();
+	laptop
+		.runtime()
+		.answer_late(&[], false)
+		.await
+		.unwrap()
+		.xpect_empty();
+	laptop.runtime().kept().await.unwrap().left.xpect_empty();
 
 	let tablet = Device::moving(ada, own);
 	tablet.sync().await.pulled.len().xpect_eq(2);
@@ -818,11 +843,23 @@ async fn a_page_moves_its_users_records() {
 	// a change the copy has not got, by a device that never returns
 	create(&mut laptop, "weed").await;
 	drop(laptop);
+	other.set_down(true);
+	let refused = ask_move(&mut phone, &host(own).unwrap(), false)
+		.await
+		.unwrap_err();
+	RuntimeUnreached::of(&refused).is_some().xpect_true();
 	move_to(&mut phone, own, true).await;
 	kept(&mut phone).keeper.xpect_eq(host(own));
 	titles(&mut phone)
 		.contains(&"weed".to_string())
 		.xpect_false();
+	phone.query_once::<&LateRecords>().is_empty().xpect_true();
+
+	// asked about once the one given up on answers again
+	other.set_down(false);
+	drop(phone);
+	let mut phone = open_page(page, own).await;
+	sign_in(&mut phone, &ada).await;
 	let asking = phone.query_once::<(Entity, &LateRecords)>()[0].0;
 	phone
 		.get::<LateRecords>(asking)
@@ -904,11 +941,34 @@ async fn a_page_says_to_sign_in_again() {
 	let account = granted(&mut phone).await;
 	account.proxies(&other.service).xpect_true();
 	sign_in(&mut phone, &account).await;
+	// asked for nothing more, whether they go on with the move or not
+	let told = kept(&mut phone);
+	told.ungranted.xpect_none();
+	told.keeper.xpect_eq(RecordsClient::host_of(&own.service));
 	ask_move(&mut phone, &host, false).await.unwrap();
 	let told = kept(&mut phone);
 	told.keeper.xpect_eq(Some(host));
 	told.ungranted.xpect_none();
 	titles(&mut phone).xpect_eq(vec!["plant"]);
+
+	// a new device, which no one told where they went, says so and asks no
+	// other for them
+	let mut tablet = open_page(MOVING, own).await;
+	let homepage = Url::parse(&own.url).unwrap();
+	tablet.resource_mut::<RuntimeConfig>().homepage = Some(homepage);
+	let account = granted(&mut tablet).await;
+	account.proxies(&other.service).xpect_false();
+	sign_in(&mut tablet, &account).await;
+	let host = RecordsClient::host_of(&other.service);
+	let told = kept(&mut tablet);
+	told.ungranted.xpect_eq(host.clone());
+	told.keeper.xpect_eq(host);
+	told.synced.xpect_none();
+	titles(&mut tablet).xpect_empty();
+	let account = granted(&mut tablet).await;
+	sign_in(&mut tablet, &account).await;
+	titles(&mut tablet).xpect_eq(vec!["plant"]);
+	kept(&mut tablet).ungranted.xpect_none();
 }
 
 /// A page whose records are kept in its user's space alone says nothing they

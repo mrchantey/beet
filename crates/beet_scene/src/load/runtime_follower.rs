@@ -220,13 +220,21 @@ impl CopyTurn {
 				let copied: Result = async {
 					let records =
 						PackageCollections::of(&entity).await?.records;
-					records.runtime_sync()?.copy_due().await?;
-					KeptRecords::tell_kept(&entity, &records).await
+					let copied = records.runtime_sync()?.copy_due().await;
+					let failure = copied
+						.as_ref()
+						.err()
+						// said of itself, since signing in again mends it
+						.filter(|err| ServiceUngranted::of(err).is_none())
+						.map(|err| err.to_string().into());
+					KeptRecords::tell_copied(&entity, &records, failure)
+						.await?;
+					copied
 				}
 				.await;
 				let again = match &copied {
 					Err(err) => {
-						debug!("the user's records were not copied: {err}");
+						warn!("the user's records were not copied: {err}");
 						Some(Timestamp::now() + RuntimeFollower::COPY_AGAIN)
 					}
 					Ok(()) => None,
@@ -255,6 +263,8 @@ pub struct KeptRecords {
 	/// When they were last copied to the user's own server, from which another
 	/// runtime goes on where this one vanishes.
 	pub copied: Option<Timestamp>,
+	/// Why the last copy failed, so the one there is grows older.
+	pub uncopied: Option<SmolStr>,
 	/// Why the runtime is out of reach, what changes here kept until it is.
 	pub unreached: Option<SmolStr>,
 	/// The host of a runtime the user's sign in lets this page reach only once
@@ -302,6 +312,18 @@ impl KeptRecords {
 			Err(err) => kept.unreached = Some(err.to_string().into()),
 		})
 		.await
+	}
+
+	/// Say how the last copy went, `failure` why it was not made.
+	async fn tell_copied(
+		entity: &AsyncEntity,
+		records: &Records,
+		failure: Option<SmolStr>,
+	) -> Result {
+		if !records.is_runtime_synced() {
+			return OK;
+		}
+		Self::change(entity, records, |kept| kept.uncopied = failure).await
 	}
 
 	/// Say what this device knows of where `records` are.
@@ -441,7 +463,10 @@ impl LateRecords {
 			entity.run_async_local(
 				async move |entity: AsyncEntity| -> Result {
 					let answered = async {
-						late.of.runtime_sync()?.answer_late(is_taken).await
+						late.of
+							.runtime_sync()?
+							.answer_late(&late.records, is_taken)
+							.await
 					}
 					.await;
 					if is_taken {
@@ -518,8 +543,13 @@ mod test {
 	async fn asks_no_other_account() {
 		let mut world = ScenePlugin::world();
 		let nudge = RuntimeNudge::default();
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
 		let tables = world
-			.spawn((TableStore::new(InMemoryTableStore::new()), UserTableStore))
+			.spawn((
+				ChildOf(root),
+				TableStore::new(InMemoryTableStore::new()),
+				UserTableStore,
+			))
 			.insert(nudge.clone())
 			.id();
 		let records = world
