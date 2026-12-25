@@ -4,6 +4,8 @@
 //! runs nothing throughout, and two tabs of theirs refresh a lapsed session once
 //! between them. Their provider is one no page has heard of, found from their
 //! handle alone, and one that lacks what a page needs is named with it.
+//! A person with no account begins one from the same page, on the pages of a
+//! whole PDS, and gets back in to it when they forget their password.
 //!
 //! ```sh
 //! just test-sign-in-browser   # building the fixture's runtime first
@@ -37,7 +39,11 @@ const BEAT: &str = "org.beet.beetmania.beat";
 /// The site open in a tab, and the PDS its user's account is on.
 struct SignInHost {
 	host: BrowserHost,
+	/// Where the beat's lexicon is published, and the user's account is but
+	/// for one begun from the page.
 	pds: TestPds,
+	/// Where the user's provider listens.
+	provider: String,
 }
 
 impl core::ops::Deref for SignInHost {
@@ -53,6 +59,13 @@ impl SignInHost {
 	/// The site served by a host that runs nothing to a tab of the browser `driver`
 	/// drives, its user's provider `pds`.
 	async fn open(driver: Driver, pds: TestPds) -> Self {
+		let provider = pds.url.clone();
+		Self::open_at(driver, pds, provider).await
+	}
+
+	/// [`open`](Self::open) where the user's provider is another, listening
+	/// at `provider`.
+	async fn open_at(driver: Driver, pds: TestPds, provider: String) -> Self {
 		let did = pds.did.clone();
 		pds.set_handle(&did, HANDLE).await;
 		let beat = Nsid::parse(BEAT).unwrap();
@@ -67,7 +80,7 @@ impl SignInHost {
 
 		let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
 		let mut host = BrowserHost::serve_in(driver, store, ENTRY, "").await;
-		host.add_preload_script(&Self::stand_in(&pds, &beat))
+		host.add_preload_script(&Self::stand_in(&pds, &provider, &beat))
 			.await
 			.unwrap();
 		// a first visit asks for every file the site is
@@ -81,7 +94,11 @@ impl SignInHost {
 		.await;
 		host.goto("/").await;
 		host.wait_for("Sign in").await;
-		Self { host, pds }
+		Self {
+			host,
+			pds,
+			provider,
+		}
 	}
 
 	/// The lexicon of a beat, a title.
@@ -106,7 +123,7 @@ impl SignInHost {
 	/// of names' TXT records, holding only the lexicon's, the PLC directory
 	/// and the user's provider. No other host
 	/// answers, so a sign in needs none.
-	fn stand_in(pds: &TestPds, collection: &Nsid) -> String {
+	fn stand_in(pds: &TestPds, provider: &str, collection: &Nsid) -> String {
 		format!(
 			"() => {{
 				const real = globalThis.fetch;
@@ -120,7 +137,7 @@ impl SignInHost {
 							headers: {{ 'content-type': 'application/dns-json' }},
 						}}));
 					}}
-					for (const [service, local] of [['https://{PROVIDER}', '{pds}'], ['{plc}', '{directory}']]) {{
+					for (const [service, local] of [['https://{PROVIDER}', '{provider}'], ['{plc}', '{directory}']]) {{
 						if (url.href.startsWith(service)) {{
 							return real(local + url.href.slice(service.length), init);
 						}}
@@ -133,7 +150,6 @@ impl SignInHost {
 			did = pds.did,
 			doh = DohResolver::CLOUDFLARE,
 			plc = DidResolver::PLC_DIRECTORY,
-			pds = pds.url,
 			directory = pds.plc.url,
 		)
 	}
@@ -163,6 +179,7 @@ impl SignInHost {
 		let expected = [
 			self.pds.url.clone(),
 			self.pds.issuer(),
+			self.provider.clone(),
 			"/favicon.ico".into(),
 		];
 		self.host
@@ -181,19 +198,22 @@ impl SignInHost {
 
 	/// The titles of the beats in the user's repo.
 	async fn beats(&self) -> Vec<String> {
-		TableStore::new(PdsTableStore::new(
-			self.pds.repo(&self.pds.did).await.public().unwrap(),
-		))
-		.scan(BEAT, default())
-		.await
-		.unwrap()
-		.rows
-		.into_iter()
-		.map(|row| {
-			let (_, _, row) = row.into_parts();
-			row.into_json_form()["title"].as_str().unwrap().to_string()
-		})
-		.collect()
+		Self::beats_of(self.pds.repo(&self.pds.did).await).await
+	}
+
+	/// The titles of the beats in the repo of `account`.
+	async fn beats_of(account: Pds) -> Vec<String> {
+		TableStore::new(PdsTableStore::new(account.public().unwrap()))
+			.scan(BEAT, default())
+			.await
+			.unwrap()
+			.rows
+			.into_iter()
+			.map(|row| {
+				let (_, _, row) = row.into_parts();
+				row.into_json_form()["title"].as_str().unwrap().to_string()
+			})
+			.collect()
 	}
 }
 
@@ -249,6 +269,120 @@ async fn a_provider_lacking_something_is_named(driver: Driver) {
 	host.wait_for("answers no cross-origin request at `/oauth/par`")
 		.await;
 	host.close(&["/oauth/par"]).await;
+}
+
+/// A person with no account begins one from the page and is signed in to it:
+/// they read what the provider asks before they leave, are sent a code, and
+/// let the page in. Having forgotten their password they return by another
+/// code, which ends the sign in the page held, and they hold a key of their
+/// own, made in their browser, that the provider is told the public half of.
+async fn a_person_begins_an_account_and_gets_back_in(driver: Driver) {
+	const EMAIL: &str = "bea@example.com";
+	let publisher = TestPds::spawn(did()).await;
+	let provider = ServedPds::spawn_with(publisher.plc.clone(), |_| {}).await;
+	let mut host =
+		SignInHost::open_at(driver, publisher, provider.url.clone()).await;
+	let name = provider.url.replace("http://", "");
+
+	host.click_text("Create an account").await;
+	host.wait_for("would keep your account").await;
+	host.wait_for(
+		"Anyone may begin one. The name it gives you ends in .pds.example.",
+	)
+	.await;
+	host.click_text("Go there to begin").await;
+	host.wait_for(&format!("Your account is kept by {name}"))
+		.await;
+	host.click_link("Create an account").await;
+	fill(&mut host, "Email address", EMAIL).await;
+	host.click_text("Send me a code").await;
+	host.wait_for("A message is on its way").await;
+	let code = provider.code_for(EMAIL).await;
+	fill(&mut host, "The code you were sent", &code).await;
+	fill(&mut host, "Handle", "bea").await;
+	fill(&mut host, "New password", "seven quiet lanterns").await;
+	host.click_text("Create my account").await;
+	host.wait_for("You are bea.pds.example").await;
+	host.click_text("Allow").await;
+	host.wait_for("Signed in as bea.pds.example").await;
+
+	host.click_text("Add kick").await;
+	host.wait_for("beat kick").await;
+	let did = HandleResolver::service(&provider.url)
+		.resolve("bea.pds.example")
+		.await
+		.unwrap();
+	let account = Pds::new(
+		XrpcPds::new(did.clone())
+			.with_endpoint(&provider.url)
+			.with_resolver(provider.plc.resolver()),
+	);
+	SignInHost::beats_of(account)
+		.await
+		.xpect_eq(vec!["kick".to_string()]);
+
+	let site = host.route_url("/").to_string();
+	visit(&host, &format!("{}/account/reset", provider.url)).await;
+	fill(&mut host, "Email address", EMAIL).await;
+	let sent = provider.mail.sent().len();
+	host.click_text("Send me a code").await;
+	host.wait_for("a code is on its way").await;
+	poll_ext::poll_async(async || {
+		Ok(match provider.mail.sent().len() > sent {
+			true => ControlFlow::Break(()),
+			false => ControlFlow::Continue(()),
+		})
+	})
+	.await
+	.unwrap();
+	let code = provider.code_for(EMAIL).await;
+	fill(&mut host, "The code you were sent", &code).await;
+	fill(&mut host, "New password", "eight loud lanterns").await;
+	host.click_text("Use this password").await;
+	host.wait_for("Your account at").await;
+
+	let sent = provider.mail.sent().len();
+	host.click_text("Add or remove a key").await;
+	host.wait_for("Make a key on this device").await;
+	provider.mail.sent().len().xpect_eq(sent + 1);
+	host.click_text("Make a key on this device").await;
+	host.wait_for("Keep it somewhere").await;
+	let shown = host
+		.evaluate(
+			"document.querySelector('[data-own-key-kept] textarea').value",
+		)
+		.await
+		.unwrap();
+	let key = OwnKey::parse(shown.as_str().unwrap()).unwrap();
+	let code = provider.code_for(EMAIL).await;
+	fill(&mut host, "The code you were sent", &code).await;
+	host.click_text("I have kept it, use it").await;
+	host.wait_for("Add or remove a key").await;
+	provider.plc.latest(&did).rotation_keys[0]
+		.as_str()
+		.xpect_eq(key.did_key().to_string());
+
+	// the page's own sign in was ended by the new password
+	visit(&host, &site).await;
+	host.wait_for("Sign in").await;
+	host.click_text("Add kick").await;
+	host.wait_for_absence("Signed in as").await;
+	host.close(&["the sign in has ended", "holds no session that works"])
+		.await;
+}
+
+/// Type `text` in the field the open page labels `label`.
+async fn fill(host: &mut SignInHost, label: &str, text: &str) {
+	host.wait_for(label).await;
+	host.click_control_of(label, 0).await;
+	host.type_text(text).await;
+}
+
+/// Open `url`, of any site, in the tab.
+async fn visit(host: &SignInHost, url: &str) {
+	host.evaluate(&format!("location.href = {url:?}"))
+		.await
+		.ok();
 }
 
 /// Two tabs of one lapsed session each write, one refresh between them, and
@@ -339,6 +473,13 @@ macro_rules! browser_cases {
 			#[ignore = "drives a browser booting the built runtime"]
 			async fn a_provider_lacking_something_is_named() {
 				super::a_provider_lacking_something_is_named($driver).await;
+			}
+
+			#[beet_core::test(timeout_ms = 300_000)]
+			#[ignore = "drives a browser booting the built runtime"]
+			async fn a_person_begins_an_account_and_gets_back_in() {
+				super::a_person_begins_an_account_and_gets_back_in($driver)
+					.await;
 			}
 
 			#[beet_core::test(timeout_ms = 300_000)]

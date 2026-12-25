@@ -88,7 +88,7 @@ impl EnvSecretStore {
 		let err = bevyhow!(
 			"the launch's environment is a read-only secret store and cannot \
 			{verb}: a record is set in the entry's secrets document \
-			(`beet secrets/set NAME`), which the launch loads"
+			(`beet secrets/set NAME --role=env_var`), which the launch loads"
 		);
 		Box::pin(async move { Err(err) })
 	}

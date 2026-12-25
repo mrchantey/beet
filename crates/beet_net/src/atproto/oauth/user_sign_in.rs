@@ -75,6 +75,15 @@ impl UserSignIn {
 	/// What a user is told of a session that lapsed.
 	const LAPSED: &'static str = "your sign in has ended, sign in again";
 
+	/// Where what it keeps is kept.
+	pub(super) fn store(&self) -> &SecretStore { &self.store }
+
+	/// The directory an account's did is read from.
+	pub(super) fn directory(&self) -> &str { &self.resolver.plc_directory }
+
+	/// The time.
+	pub(super) fn now(&self) -> Timestamp { (self.clock)() }
+
 	/// Sign in from the pages of `origin`, keeping what is kept in `store`.
 	pub fn new(store: SecretStore, origin: impl Into<SmolStr>) -> Self {
 		Self {
@@ -151,6 +160,16 @@ impl UserSignIn {
 		sign_in.restore(world).await?;
 		world
 			.with(move |world: &mut World| {
+				let watch = sign_in.clone();
+				// no page waits on the directory
+				world.commands().queue_async_local(
+					async move |world: AsyncWorld| -> Result {
+						if let Err(err) = watch.watch_identity(&world).await {
+							debug!("the user's did was not looked at: {err}");
+						}
+						OK
+					},
+				);
 				sign_in.clone().follow(world);
 				world.insert_resource(sign_in);
 			})
@@ -194,9 +213,37 @@ impl UserSignIn {
 		package: PackageAddress,
 		return_to: impl Into<SmolStr>,
 	) -> Result<String> {
+		let sign_in = AtprotoSignIn::public(account);
+		self.leave(sign_in, scope, package, return_to.into()).await
+	}
+
+	/// Begin an account at `provider`, ie `pds.example`, signed in to as its
+	/// person returns, all else as [`begin`](Self::begin) has it.
+	///
+	/// ## Errors
+	/// Errors as [`begin`](Self::begin) does, and where the provider begins no
+	/// account for an app ([`ProviderLack`]).
+	pub async fn begin_account(
+		&self,
+		provider: &str,
+		scope: &str,
+		package: PackageAddress,
+		return_to: impl Into<SmolStr>,
+	) -> Result<String> {
+		let sign_in = AtprotoSignIn::create(ProviderLack::address(provider)?);
+		self.leave(sign_in, scope, package, return_to.into()).await
+	}
+
+	async fn leave(
+		&self,
+		sign_in: AtprotoSignIn,
+		scope: &str,
+		package: PackageAddress,
+		return_to: SmolStr,
+	) -> Result<String> {
 		self.sweep().await?;
 		let (client, redirect) = OAuthPublic::of_origin(&self.origin, scope)?;
-		let pending = AtprotoSignIn::public(account)
+		let pending = sign_in
 			.with_scope(scope)
 			.with_handles(self.handles.clone())
 			.with_resolver(self.resolver.clone())
@@ -209,7 +256,7 @@ impl UserSignIn {
 		let kept = KeptSignIn {
 			pending,
 			package,
-			return_to: return_to.into(),
+			return_to,
 		};
 		self.store
 			.overwrite(&secret, &json_ext::to_string(&kept)?, None, None)
@@ -248,6 +295,7 @@ impl UserSignIn {
 		let key = pending.clone();
 		match pending.finish(landed, (self.clock)()).await {
 			Ok(session) => {
+				let session = self.named(session).await;
 				let last = {
 					// a refresh under way would write the last over it
 					let _lock = self.store.lock(&Self::SESSION).await?;
@@ -274,6 +322,28 @@ impl UserSignIn {
 			}
 		}
 		self.page(&return_to).xok()
+	}
+
+	/// `session` with the handle of its account, one just begun being known by
+	/// its did alone, where both agree on it.
+	async fn named(&self, session: AtprotoSession) -> AtprotoSession {
+		if session.handle.is_some() {
+			return session;
+		}
+		let handle = async {
+			let document = self.resolver.resolve(&session.did).await?;
+			let Some(handle) = document.handle() else {
+				return Ok(None);
+			};
+			let named = self.handles.resolve(handle).await?;
+			(named == session.did).then(|| handle.into()).xok()
+		}
+		.await
+		.unwrap_or_else(|err: BevyError| {
+			debug!("{} is shown by its did: {err}", session.did);
+			None
+		});
+		session.with_handle(handle)
 	}
 
 	/// The address of the page at `path` of the origin, whatever `path`
@@ -371,7 +441,7 @@ impl UserSignIn {
 				if same {
 					return;
 				}
-				global.remove::<(Pds, AccountPublicTables)>();
+				global.remove::<(Pds, AccountPublicTables, IdentityChange)>();
 				global.insert(landed);
 				if let Some(pds) = pds {
 					global.insert(pds);
@@ -621,6 +691,61 @@ mod test {
 		visitor.failure.xpect_none();
 		pds.xpect_none();
 		host.seen().revocations.xpect_eq(1);
+	}
+
+	/// A visitor with no account begins one at a provider, told first what it
+	/// asks, and returns signed in to it.
+	#[beet_core::test]
+	async fn begins_an_account() {
+		let host =
+			TestPds::spawn_with(did(), TestPlc::spawn().await, |options| {
+				options.invite_only = true;
+			})
+			.await;
+		let (host, page, world) = page_of(host).await;
+		let offer = AtprotoSignIn::offer(&host.url).await.unwrap();
+		offer.invited.xpect_true();
+		offer.domains.xpect_eq(vec![SmolStr::from(".pds.example")]);
+		let url = page
+			.begin_account(&host.url, SCOPE, package(), "/todos")
+			.await
+			.unwrap();
+		let request = Url::parse(&url)
+			.unwrap()
+			.get_param("request_uri")
+			.unwrap()
+			.to_string();
+		host.host
+			.app_request(&request)
+			.await
+			.unwrap()
+			.prompt
+			.xpect_eq(Some(AppPrompt::Create));
+		let ada = host
+			.host
+			.sign_up(&SignUp {
+				handle: "ada.pds.example".into(),
+				password: None,
+				invite: Some(host.host.create_invite(1).await.unwrap().into()),
+				email: None,
+			})
+			.await
+			.unwrap();
+		let landed = host
+			.host
+			.approve_app(&request, &ProvenSignIn {
+				approver: ada.as_str().into(),
+				did: ada.clone(),
+				proof: SignInProof::Operator,
+			})
+			.await
+			.unwrap();
+		page.finish(&landed).await.unwrap().as_str().xpect_eq(TODOS);
+		page.restore(&world).await.unwrap();
+		let (user, _) = account(&world).await;
+		user.failure.xpect_none();
+		user.did.xpect_eq(Some(ada));
+		user.handle.as_deref().xpect_eq(Some("ada.pds.example"));
 	}
 
 	/// What a user is not let do, or chose not to, is told on the page they

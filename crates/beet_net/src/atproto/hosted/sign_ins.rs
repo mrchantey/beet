@@ -29,6 +29,9 @@ pub struct HostedSignIn {
 pub enum SignInMeans {
 	/// The person themself, with what only they hold: everything.
 	Person,
+	/// The person themself on the host's own pages, by a cookie no other
+	/// site's page sends and no call to the protocol takes.
+	Browser,
 	/// An app password: the public repo, its files and services, and never a
 	/// space, the account's settings or its did.
 	AppPassword {
@@ -170,6 +173,16 @@ pub struct HostedCode {
 	pub purpose: CodePurpose,
 	/// When it lapses.
 	pub expiry: Timestamp,
+	/// The account it is of, for one kept in the host's own partition.
+	#[serde(default)]
+	pub did: Option<Did>,
+	/// The MAC of the address it was sent to, for one that proves it.
+	#[serde(default)]
+	pub address: Option<SmolStr>,
+	/// How the account was signed in to as it was sent, by
+	/// [`round`](HostedLogin::round), for one that changes that.
+	#[serde(default)]
+	pub login: Option<SmolStr>,
 }
 
 /// Text a person copies: letters and digits nothing else looks like, in
@@ -212,11 +225,31 @@ pub enum CodePurpose {
 	Identity,
 	/// Deleting the account.
 	Delete,
+	/// Giving the account another address.
+	Email,
+	/// Confirming the address it was sent to.
+	Confirm,
+	/// Choosing a new password.
+	Reset,
+	/// Beginning an account.
+	SignUp,
 }
 
 impl HostedCode {
 	/// How long one is good for.
 	pub const LIFETIME: Duration = Duration::from_mins(15);
+
+	/// One for `purpose` from now, kept once it has a MAC.
+	pub(super) fn new(purpose: CodePurpose) -> Self {
+		Self {
+			mac: default(),
+			purpose,
+			expiry: Timestamp::now() + Self::LIFETIME,
+			did: None,
+			address: None,
+			login: None,
+		}
+	}
 }
 
 impl TableStoreRow for HostedCode {

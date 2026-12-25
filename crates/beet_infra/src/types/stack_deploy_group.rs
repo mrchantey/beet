@@ -21,7 +21,7 @@ pub struct StackDeployGroup<'w, 's> {
 		),
 		With<ExchangeGroup>,
 	>,
-	members: GroupMembers<'w, 's>,
+	members: GroupMemberQuery<'w, 's>,
 }
 
 impl StackDeployGroup<'_, '_> {

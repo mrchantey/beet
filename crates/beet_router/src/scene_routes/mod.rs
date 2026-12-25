@@ -119,11 +119,28 @@ pub use serve_records::*;
 mod table_verbs;
 #[cfg(feature = "json")]
 pub use table_verbs::*;
+// the pages of a PDS, where a person signs in and begins an account
+#[cfg(feature = "pds_host")]
+mod pds_pages;
+#[cfg(feature = "pds_host")]
+pub use pds_pages::*;
 // a PDS declared in a document, served over a real server
-#[cfg(all(test, feature = "pds_host", not(target_arch = "wasm32")))]
+#[cfg(all(
+	test,
+	feature = "testing",
+	feature = "pds_host",
+	feature = "sqlite",
+	not(target_arch = "wasm32")
+))]
 mod serve_pds;
 // and among servers beet did not write
-#[cfg(all(test, feature = "pds_host", not(target_arch = "wasm32")))]
+#[cfg(all(
+	test,
+	feature = "testing",
+	feature = "pds_host",
+	feature = "sqlite",
+	not(target_arch = "wasm32")
+))]
 mod pds_peers;
 // and served from a Worker
 #[cfg(all(test, feature = "pds_host", not(target_arch = "wasm32")))]

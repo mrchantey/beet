@@ -111,6 +111,7 @@ impl TestPds {
 	/// asks for a new account, which the server says it takes.
 	pub async fn make_next(&self, did: &Did, founder: &Did) -> Result {
 		self.add_group(did, founder).await?;
+		self.begin_accounts(true);
 		*lock(&self.groups().makes) = Some(did.clone());
 		OK
 	}
@@ -883,6 +884,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_sign_in_makes_a_group() {
 		let host = TestPds::spawn(ada()).await;
+		host.begin_accounts(false);
 		let sign_in = AtprotoSignIn::create(host.url.as_str())
 			.with_resolver(host.resolver())
 			.with_presenter(|url| Box::pin(TestPds::approve(url)));
@@ -892,7 +894,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("makes no account");
+			.xpect_contains("begins no account");
 		host.make_next(&group(), &ada()).await.unwrap();
 		host.set_handle(&group(), "garden.pds.example").await;
 		let session = sign_in.login(&world).await.unwrap();

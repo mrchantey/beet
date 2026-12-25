@@ -43,6 +43,8 @@ struct Watched {
 	lapses_upload: AtomicBool,
 	/// Whether a file is altered on its way, up or down.
 	alters_files: AtomicBool,
+	/// Whether it says it begins no account for someone an app sends.
+	begins_none: AtomicBool,
 	/// The atmosphere groups among its accounts.
 	groups: TestGroups,
 }
@@ -174,6 +176,12 @@ impl TestPds {
 			.insert(path.to_string());
 	}
 
+	/// Say from here on whether an account is `begun` for someone an app
+	/// sends, as a provider that never thought of it does not.
+	pub fn begin_accounts(&self, begun: bool) {
+		self.watched.begins_none.store(!begun, Ordering::Relaxed);
+	}
+
 	/// Have `did` go by `handle`, beneath [`DOMAIN`](Self::DOMAIN), which
 	/// resolves to it and which its document claims.
 	pub async fn set_handle(&self, did: &Did, handle: &str) {
@@ -217,7 +225,10 @@ impl TestPds {
 		let label = Cid::raw(did.as_str().as_bytes()).to_string();
 		let domain = &self.host.options().handle_domains[0];
 		let handle = format!("{}.{domain}", &label[label.len() - 12..]);
-		self.host.adopt_account(did, &handle).await.unwrap();
+		self.host
+			.adopt_account(did, &handle, default())
+			.await
+			.unwrap();
 		self.name_here(did).await;
 		self.host.activate(did).await.unwrap();
 	}
@@ -589,16 +600,13 @@ impl Watched {
 			let servers = value!({ "authorization_servers": [(issuer.url())] });
 			answer = servers.to_json_string().into();
 		}
-		if self.groups.makes().is_some()
+		if self.begins_none.load(Ordering::Relaxed)
 			&& path == "/.well-known/oauth-authorization-server"
 		{
 			let mut metadata =
 				Value::parse_json(&String::from_utf8_lossy(&answer)).unwrap();
 			metadata
-				.insert(
-					"prompt_values_supported",
-					value!([(AuthorizationServer::CREATE)]),
-				)
+				.insert("prompt_values_supported", value!(["login"]))
 				.unwrap();
 			answer = metadata.to_json_string().into();
 		}
@@ -672,12 +680,19 @@ impl Watched {
 		// one naming no account asks for a new one
 		let did = match host.app_request(uri).await?.hint {
 			Some(hint) => host.find(&hint).await?,
-			None => self.groups.makes().unwrap(),
+			None => self.groups.makes().ok_or_else(|| {
+				bevyhow!("this sign in was told of no account to make")
+			})?,
 		};
 		let approver = self.groups.approver(&did);
 		let approve = async || {
 			self.groups.made(&did);
-			host.approve_app(uri, &did, approver.as_str()).await
+			host.approve_app(uri, &ProvenSignIn {
+				did: did.clone(),
+				approver: approver.as_str().into(),
+				proof: SignInProof::Operator,
+			})
+			.await
 		};
 		match parts.get_param("answer") {
 			Some("approve") => {
@@ -973,7 +988,12 @@ mod test {
 		let host = TestPds::spawn(did()).await;
 		let (password, _) = host
 			.host
-			.create_app_password(&did(), "reader", false)
+			.create_app_password(
+				&did(),
+				"reader",
+				false,
+				&SignInProof::Operator,
+			)
 			.await
 			.unwrap();
 		let session = Request::post(format!(
@@ -1023,6 +1043,7 @@ mod test {
 					&did(),
 					&format!("messages-{privileged}"),
 					privileged,
+					&SignInProof::Operator,
 				)
 				.await
 				.unwrap();

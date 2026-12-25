@@ -19,14 +19,15 @@ cargo install beet-cli --features pds_host
 
 Copy `examples/pds/main.bsx` into a folder of its own, ie `my-pds/main.bsx`, and run the rest from there, since `data/` and `backups/` are made wherever the server is started.
 
-## Make its two secrets
+## Make its three secrets
 
-`PDS_SECRET` seals every account's signing key, and `PDS_ROTATION_KEY` is what the server changes its accounts' identities with. Make each once and keep a copy of both somewhere else: without the first no account here signs again, and without the second none can be moved by this server.
+`PDS_SECRET` seals every account's signing key, `PDS_ROTATION_KEY` is what the server changes its accounts' identities with, and `PDS_PASSWORD_KEYS` is mixed into every password before it is kept, so whoever takes the accounts alone has nothing to guess against. Make each once and keep a copy of all three somewhere else: without the first no account here signs again, without the second none can be moved by this server, and without the third everyone chooses their password again.
 
 ```sh
 beet vault/keygen
 openssl rand -hex 32 | beet secrets/set PDS_SECRET --role=env_var
 openssl rand -hex 32 | beet secrets/set PDS_ROTATION_KEY --role=env_var
+openssl rand -hex 32 | beet secrets/set PDS_PASSWORD_KEYS --role=env_var
 ```
 
 They are sealed in `secrets.toml` beside the entry, as the [secrets](/docs/secrets) tutorial explains. To keep the rotation key where no one on the machine can copy it, make an AWS KMS key of spec `ECC_NIST_P256` and usage `SIGN_VERIFY` instead and name its ARN on the declaration: `<PdsService rotation_kms="arn:aws:kms:.."/>`.
@@ -58,6 +59,17 @@ Everything written is copied to `backups` within a second or two, and nothing is
 
 Any store that writes on a condition will do for `backups`, S3 and R2 among them. One machine holds the accounts at a time: a second started over the same bucket takes them over, and the first, should it wake, is refused rather than allowed to disagree. A machine whose own disk comes back older than the copy, restored from a snapshot, catches up from the copy as it starts.
 
+## Send mail
+
+A person who gives an address gets back in by it when they forget their password. Name whoever sends your mail already, any provider that takes it over SMTP:
+
+```html
+<SmtpMail bx:ref="mail" host="smtp.example.com" user="accounts@pds.example.com" from="accounts@pds.example.com"/>
+<PdsService mail=$entity:mail .. />
+```
+
+Its password is one more secret, `beet secrets/set SMTP_PASSWORD --role=env_var`. On AWS, `<SesMail from="accounts@pds.example.com" region="us-west-2"/>` in its place takes no password. With no mail declared nothing asks for an address, and you hand out each code yourself: `pds account/code/ada.pds.example.com` for someone who forgot their password, who signs in with it in place of one, and the same with `?for=identity` for a move or a key.
+
 ## Serve it
 
 ```sh
@@ -70,18 +82,25 @@ The server answers you on a socket of its own, `data/operator.sock`, which only 
 pds() { curl --silent --show-error --header "Accept: text/markdown" --unix-socket data/operator.sock -X POST "http://pds/$1"; echo; }
 ```
 
-Then begin an account, and make a password for an app that asks for one:
+Then make an invitation, and give it to whoever is to have an account, yourself first:
 
 ```sh
-pds account/create/ada.pds.example.com
-pds "account/app-password/ada.pds.example.com?name=phone"
+pds invite
 ```
 
-Such a password reaches the account's posts and never its private spaces, nor its private messages unless it was made with `&privileged`.
+They begin at `https://pds.example.com/account/create`, or from any app that offers to begin an account here. Remove `invite_only` from the entry to let anyone. An account for a program, which has no one to sign in, you begin yourself: `pds account/create/club.pds.example.com`.
 
-An app that signs in through the browser instead shows a page naming the request, which you let in with `pds "app/approve?.."`, as the page says.
+## What each person does for themselves
 
-Someone who would rather hold their own identity gives you the public half of a key they keep, and it is named first in their account, ahead of the server's: `pds "account/create/ada.pds.example.com?rotation-key=did:key:.."`. With it they can undo anything this server does to their account, or move it away once the server is gone.
+`<PdsPages/>` serves the pages a person uses, wearing whatever layout the router around it has, so yours look as the rest of your site does:
+
+- `/oauth/authorize` is where an app sends them to be let in, saying which app it is and what it asks.
+- `/account` lists everything signed in, each ended there, and has their address, their password and a password for any app that cannot send them here. Such a password reaches their posts and never their private spaces, nor their private messages unless they allow it.
+- `/account/reset` is how they get back in. A new password ends every sign in and every app password.
+
+Your own part is `pds account/list`, and `pds "app/approve?.."` for an account with no one to sign in.
+
+They may also hold a key of their own, made on their device from the same page and named ahead of the server's. With it they can undo anything this server does to their identity, or leave once it is gone, which [How to keep your account your own](/docs/how-to/keep-your-account) shows. Nothing at sign up mentions it.
 
 ## Tell the network
 
@@ -104,4 +123,4 @@ Check that your account is found: `https://pds.example.com/xrpc/com.atproto.serv
 
 ## Move an account in or out
 
-The protocol's own account migration works both ways, so a tool written for any PDS moves an account here and away. The one thing such a tool may leave behind is the files of a person's private spaces, which it is told nothing of: beet's own `AccountMove` asks for each space's list and carries them. The code a move asks for comes from you, since the server sends no mail: `pds "account/code/ada.pds.example.com?for=identity"`.
+The protocol's own account migration works both ways, so a tool written for any PDS moves an account here and away. The one thing such a tool may leave behind is the files of a person's private spaces, which it is told nothing of: beet's own [`account/move`](/docs/how-to/keep-your-account) asks for each space's list and carries them. The code a move asks for is sent to the person, or comes from you where the server sends no mail.

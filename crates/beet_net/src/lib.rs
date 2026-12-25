@@ -38,6 +38,9 @@ mod actions;
 // runtime key are built on it.
 #[cfg(feature = "http_signature")]
 mod http_signature;
+// mail a runtime sends a person, whoever carries it
+#[cfg(feature = "std")]
+mod mail;
 mod net_plugin;
 // a web page being worked, whoever drives it, for every target
 #[cfg(feature = "page")]
@@ -46,6 +49,9 @@ mod page;
 // signature code and the mint `json` brings, and a process to read from.
 #[cfg(feature = "oauth")]
 mod oauth;
+// the passwords of whoever a package signs in, kept as nothing to guess against
+#[cfg(feature = "password")]
+mod password_verifier;
 #[cfg(all(feature = "std", feature = "json"))]
 mod runtime_key;
 #[cfg(feature = "vault")]
@@ -132,6 +138,8 @@ pub mod prelude {
 	pub use crate::client::*;
 	#[cfg(feature = "http_signature")]
 	pub use crate::http_signature::*;
+	#[cfg(feature = "std")]
+	pub use crate::mail::*;
 	#[cfg(feature = "mdns")]
 	pub use crate::mdns::*;
 	pub use crate::net_plugin::*;
@@ -139,6 +147,8 @@ pub mod prelude {
 	pub use crate::oauth::*;
 	#[cfg(feature = "page")]
 	pub use crate::page::*;
+	#[cfg(feature = "password")]
+	pub use crate::password_verifier::*;
 	#[cfg(all(feature = "webrtc", not(target_arch = "wasm32")))]
 	pub use crate::peer::*;
 	#[cfg(feature = "proxy")]
