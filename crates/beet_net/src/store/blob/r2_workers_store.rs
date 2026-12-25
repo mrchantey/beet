@@ -18,6 +18,10 @@ use send_wrapper::SendWrapper;
 /// Every async method runs inside a [`SendWrapper`] since the underlying
 /// `worker::Bucket` JS handles are `!Send`; the Worker runtime is single-threaded
 /// so this never actually crosses a thread.
+///
+/// ## Large files
+/// A file is held whole to be written, up to 32 MiB, and a longer one refused
+/// by name. It is read a part at a time.
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component)]
 #[component(on_insert = BlobStore::on_insert::<Self>)]
