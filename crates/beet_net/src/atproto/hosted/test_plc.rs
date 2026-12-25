@@ -17,6 +17,8 @@ pub struct TestPlc {
 	operations: PlcLogs,
 	/// Whether it answers nothing.
 	is_down: Arc<AtomicBool>,
+	/// Whether it takes the next operation and fails in answering.
+	loses: Arc<AtomicBool>,
 }
 
 impl TestPlc {
@@ -26,18 +28,27 @@ impl TestPlc {
 		let held = operations.clone();
 		let is_down = Arc::<AtomicBool>::default();
 		let down = is_down.clone();
+		let loses = Arc::<AtomicBool>::default();
+		let losing = loses.clone();
 		let url = HttpServer::spawn_test(exchange_ext::handler_async(
 			move |request: Request| {
 				let held = held.clone();
 				let is_down = down.load(Ordering::Relaxed);
+				let is_lost = request.method() == &HttpMethod::Post
+					&& losing.swap(false, Ordering::Relaxed);
 				async move {
 					if is_down {
 						return Response::from_status(
 							StatusCode::SERVICE_UNAVAILABLE,
 						);
 					}
-					Self::answer(&held, request)
-						.await
+					let answer = Self::answer(&held, request).await;
+					if is_lost {
+						return Response::from_status(
+							StatusCode::GATEWAY_TIMEOUT,
+						);
+					}
+					answer
 						.unwrap_or_else(|err| {
 							Response::from_status(StatusCode::BAD_REQUEST)
 								.with_body(err.to_string())
@@ -52,6 +63,7 @@ impl TestPlc {
 			url,
 			operations,
 			is_down,
+			loses,
 		}
 	}
 
@@ -59,6 +71,9 @@ impl TestPlc {
 	pub fn set_down(&self, is_down: bool) {
 		self.is_down.store(is_down, Ordering::Relaxed);
 	}
+
+	/// Take the next operation, and lose the answer to it.
+	pub fn lose_answer(&self) { self.loses.store(true, Ordering::Relaxed); }
 
 	/// Take `operation` as `did`'s latest, whether or not it follows.
 	pub fn seed(&self, did: &Did, operation: PlcOperation) {

@@ -18,7 +18,10 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// An xrpc call's answer, a refusal its [`XrpcError`].
-async fn answered(method: &Nsid, response: Response) -> Result<Response> {
+pub(super) async fn answered(
+	method: &Nsid,
+	response: Response,
+) -> Result<Response> {
 	match response.status().is_ok() {
 		true => response.xok(),
 		false => Err(XrpcError::read(method.as_str(), response).await.into()),
@@ -26,15 +29,15 @@ async fn answered(method: &Nsid, response: Response) -> Result<Response> {
 }
 
 /// The path a call of `method` is made at.
-fn path(method: &Nsid) -> String { format!("/xrpc/{method}") }
+pub(super) fn path(method: &Nsid) -> String { format!("/xrpc/{method}") }
 
 /// A person's own side of the groups they are in, asked to or would join,
 /// through their account: their inbox, their confirmations and the calls
 /// their PDS signs to a group's host.
 #[derive(Clone)]
 pub struct PersonGroups {
-	account: Pds,
-	resolver: DidResolver,
+	pub(super) account: Pds,
+	pub(super) resolver: DidResolver,
 }
 
 /// An invitation in a person's inbox.
@@ -197,9 +200,7 @@ impl PersonGroups {
 				membership.map(|membership| membership.value.roles).xok()
 			}
 			// only who is in it may read who is
-			Err(err) if XrpcError::is(&err, "AccountNotAuthorized") => {
-				None.xok()
-			}
+			Err(err) if XrpcError::is_unreadable(&err) => None.xok(),
 			Err(err) => Err(err),
 		}
 	}
@@ -396,23 +397,34 @@ impl PersonGroups {
 		groups.xok()
 	}
 
-	/// The service `group`'s host takes a person's calls at: the did the
-	/// group's PDS says it is, and the specification's fragment.
+	/// The service `group`'s host takes a person's calls at.
 	async fn host(&self, group: &Did) -> Result<SmolStr> {
+		let pds = self.resolver.resolve(group).await?.pds_endpoint()?;
+		Self::group_service(&Self::described(&pds).await?).xok()
+	}
+
+	/// The service of the host `did` groups are called at, the
+	/// specification's fragment of it.
+	pub(super) fn group_service(did: &Did) -> SmolStr {
+		format!("{did}#atgrp").into()
+	}
+
+	/// The did the host at `pds` says it is.
+	pub(super) async fn described(pds: &str) -> Result<Did> {
 		#[derive(Deserialize)]
 		struct Described {
 			did: Did,
 		}
-		let pds = self.resolver.resolve(group).await?.pds_endpoint()?;
 		let method = nsid!("com.atproto.server.describeServer");
 		let response = Request::get(format!("{pds}{}", path(&method)))
 			.send()
 			.await?;
-		let described = answered(&method, response)
+		answered(&method, response)
 			.await?
 			.json::<Described>()
-			.await?;
-		format!("{}#atgrp", described.did).xmap(SmolStr::from).xok()
+			.await?
+			.did
+			.xok()
 	}
 
 	/// Call `method` at `group`'s host as this person, through their PDS.

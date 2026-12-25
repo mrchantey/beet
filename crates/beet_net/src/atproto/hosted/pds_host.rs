@@ -70,6 +70,8 @@ pub struct PdsHostOptions {
 	pub passwords: Option<PasswordVerifier>,
 	/// What carries the codes it sends, `None` for a host that sends none.
 	pub mail: Option<MailSender>,
+	/// How it hosts atmosphere groups, `None` where it does not.
+	pub groups: Option<GroupHost>,
 }
 
 impl PdsHostOptions {
@@ -106,6 +108,7 @@ impl PdsHostOptions {
 			logins: default(),
 			passwords: None,
 			mail: None,
+			groups: None,
 		}
 	}
 
@@ -138,6 +141,8 @@ pub(super) struct HostMemory {
 	pub unsettled: Mutex<HashSet<Did>>,
 	/// When each account written to lately was noted as [`HostedDue`].
 	pub noted: Mutex<HashMap<Did, Timestamp>>,
+	/// The groups being taken in just now, one try at a time.
+	pub copying: Mutex<HashSet<Did>>,
 	/// When the relays were last told of this host.
 	pub crawled: Mutex<Option<Timestamp>>,
 	/// How many windows ahead of the clock its nonces are.
@@ -387,9 +392,7 @@ impl PdsHost {
 		did: &Did,
 		fresh: bool,
 	) -> Result<AccountKey> {
-		if let Ok(listing) = self.listing(did).await
-			&& listing.status.is_active()
-		{
+		if self.is_open(did).await? {
 			return AccountKey::P256(
 				self.keys(did).await?.signing.public_key(),
 			)
@@ -502,8 +505,11 @@ impl PdsHost {
 		.sign(signer)
 		.await?;
 		let did = genesis.genesis_did()?;
-		self.begin(&did, &handle, &keys, Some(genesis), person)
-			.await?;
+		let arrival = HostedArrival {
+			genesis: Some(genesis),
+			..self.arrival(&did, &keys)?
+		};
+		self.begin(&handle, arrival, person).await?;
 		did.xok()
 	}
 
@@ -521,8 +527,26 @@ impl PdsHost {
 		person: AccountPerson,
 	) -> Result {
 		let handle = self.check_handle_of(did, handle).await?;
-		self.begin(did, &handle, &AccountKeys::generate()?, None, person)
-			.await
+		let arrival = self.arrival(did, &AccountKeys::generate()?)?;
+		self.begin(&handle, arrival, person).await
+	}
+
+	/// The account `did` arriving here with a did of its own, under `keys`.
+	pub(super) fn arrival(
+		&self,
+		did: &Did,
+		keys: &AccountKeys,
+	) -> Result<HostedArrival> {
+		HostedArrival {
+			did: did.clone(),
+			keys: HostedKeys::seal(&self.options.secret, did, keys)?,
+			genesis: None,
+			group: None,
+			replaces: false,
+			login: None,
+			email: None,
+		}
+		.xok()
 	}
 
 	/// Claim an account's did, handle and address, its keys and how it is
@@ -531,19 +555,18 @@ impl PdsHost {
 	/// ## Errors
 	/// Errors with [`PENDING`](Self::PENDING) where it is claimed and could
 	/// not be made at once.
-	async fn begin(
+	pub(super) async fn begin(
 		&self,
-		did: &Did,
 		handle: &str,
-		keys: &AccountKeys,
-		genesis: Option<PlcOperation>,
+		arrival: HostedArrival,
 		person: AccountPerson,
 	) -> Result {
+		let did = &arrival.did.clone();
 		let rows = self.rows();
 		let listings = rows.table::<HostedListing>();
 		let held = listings.get_with_cid(did.as_str()).await?;
 		if held.as_ref().is_some_and(|(listing, _)| {
-			listing.status != AccountStatus::Deleted
+			listing.status != AccountStatus::Deleted && !arrival.replaces
 		}) {
 			return Err(PdsRefusal::new(
 				"AlreadyExists",
@@ -569,11 +592,10 @@ impl PdsHost {
 			)?,
 			rows.table::<HostedArrival>().put_write(
 				HostedArrival {
-					did: did.clone(),
-					keys: HostedKeys::seal(&self.options.secret, did, keys)?,
-					genesis,
+					group: person.group,
 					login: person.login,
 					email: self.seal_email(did, &person.email)?.xsome(),
+					..arrival
 				},
 				Precondition::Any,
 			)?,
@@ -662,11 +684,9 @@ impl PdsHost {
 		self.rows().kept().await?;
 		let keys = arrival.keys.open(&self.options.secret, did)?;
 		let account = self.with_keys(did, &keys)?;
-		if account
-			.account()
-			.await?
-			.is_some_and(|account| account.status == AccountStatus::Deleted)
-		{
+		if account.account().await?.is_some_and(|account| {
+			account.status == AccountStatus::Deleted || arrival.replaces
+		}) {
 			// deleted since the claim was read, it stays so
 			if !table.exists(did.as_str()).await? {
 				return OK;
@@ -707,6 +727,9 @@ impl PdsHost {
 					status == AccountStatus::Deactivated
 				})
 				.await?;
+		}
+		if let Some(group) = &arrival.group {
+			group.found(self.account(did).await?).await?;
 		}
 		account.rows().kept().await?;
 		table.remove(did.as_str()).await
@@ -852,7 +875,7 @@ impl PdsHost {
 
 	/// [`check_handle`](Self::check_handle), or a name of the person's own
 	/// that already resolves to `did`.
-	async fn check_handle_of(
+	pub(super) async fn check_handle_of(
 		&self,
 		did: &Did,
 		handle: &str,

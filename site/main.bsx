@@ -316,6 +316,19 @@ blog's records, and `social/probe` resolves each as a stranger does. A change
 to them is rehearsed on `examples/beetmania` first, under
 `org.beet.beetmania.*`.
 
+A PDS draws its consent from the lexicon of every space type a sign in names
+and refuses one it cannot read, so a new space type is published before
+anything asks for it. A session signed in before still publishes, and where
+there is none a sign in for the public repo alone names no space:
+
+    just beet-site atproto/login beet.org --public-repo
+    just beet-site social/publish --stage=prod --dry-run
+    just beet-site social/publish --stage=prod
+    just beet-site social/probe --stage=prod
+
+Then deploy, since a sign in asks only for what the live site's client
+metadata declares, and sign in whole with `atproto/login beet.org`.
+
 ## The publication
 
 The site is a standard.site publication on `beet.org`'s public repo,
