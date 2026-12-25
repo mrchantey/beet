@@ -434,8 +434,7 @@ async fn reads_a_set_where_it_is_published() {
 					}]),
 					false => value!([]),
 				};
-				Response::ok()
-					.with_json_body(&value!({ "Status": 0u32, "Answer": answer }))
+				Response::with_json(&value!({ "Status": 0u32, "Answer": answer }))
 					.unwrap()
 			}
 		},
