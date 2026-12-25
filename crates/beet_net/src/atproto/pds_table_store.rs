@@ -245,15 +245,29 @@ impl TableProvider for PdsTableStore {
 		})
 	}
 
-	/// Refused: a repo's tables are its collections, which the [`Pds`]
-	/// seam lists none of.
+	/// The collections a repo within a space holds a record of, which its
+	/// listing names. Refused for a public repo, whose listing answers one
+	/// collection at a time.
 	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
-		let refusal = bevyhow!(
-			"{} cannot list its collections: name the tables, ie \
-			 `TableCopy::with_tables`",
-			self.describe()
-		);
-		Box::pin(async move { Err(refusal) })
+		if self.pds.scope().space_ref().is_none() {
+			let refusal = bevyhow!(
+				"{} cannot list its collections: name the tables, ie \
+				 `TableCopy::with_tables`",
+				self.describe()
+			);
+			return Box::pin(async move { Err(refusal) });
+		}
+		let pds = self.pds.clone();
+		Box::pin(async move {
+			pds.list_refs()
+				.await?
+				.into_iter()
+				.map(|found| SmolStr::from(found.uri.collection().as_str()))
+				.collect::<BTreeSet<_>>()
+				.into_iter()
+				.collect::<Vec<_>>()
+				.xok()
+		})
 	}
 
 	fn scan_rows(

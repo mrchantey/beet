@@ -56,6 +56,22 @@ mod record_params_sync;
 #[cfg(feature = "std")]
 pub use record_params_sync::*;
 // terminal-only: the live-TUI server entry (needs beet_ui StdioTerminal).
+#[cfg(all(
+	feature = "tui",
+	feature = "atproto",
+	feature = "native",
+	feature = "vault",
+	not(target_arch = "wasm32")
+))]
+mod terminal_user;
+#[cfg(all(
+	feature = "tui",
+	feature = "atproto",
+	feature = "native",
+	feature = "vault",
+	not(target_arch = "wasm32")
+))]
+pub(crate) use terminal_user::*;
 #[cfg(feature = "tui")]
 mod tui_server;
 #[cfg(feature = "tui")]

@@ -13,9 +13,12 @@ use beet_net::prelude::*;
 ///
 /// A visitor is shown a form taking their atproto handle, which leaves for
 /// their own server ([`SignIn`]), and a signed-in user who they are and the
-/// button that signs them out ([`SignOut`]). A refusal is shown beside either,
+/// button that signs them out ([`SignOut`]). The form says who can read what
+/// an account keeps, since signing in is where it starts. A refusal is shown beside either,
 /// ie a handle naming nobody, a sign in the user turned down or a session
-/// that ended ([`UserAccount::failure`]).
+/// that ended ([`UserAccount::failure`]). A terminal, which leaves for
+/// nowhere, shows the address to approve the sign in at until it is
+/// ([`UserAccount::consent`]).
 ///
 /// The site serves `<AtprotoSignInRoutes/>` for a sign in to return to. A page
 /// is served to everyone alike, so it arrives as a visitor's and shows its
@@ -37,6 +40,7 @@ pub fn UserAccountControl() -> impl Bundle {
 				/>
 				<Button variant=ButtonVariant::Text>"Sign in"</Button>
 			</Form>
+			<p {UserAccountPart::Visitor}>{UserAccountControl::PRIVACY}</p>
 			<span {(UserAccountPart::User, Attribute::bundle("hidden", ""))}>
 				"Signed in as "<strong {UserAccountPart::Name}>""</strong>" "
 				<Button
@@ -45,6 +49,10 @@ pub fn UserAccountControl() -> impl Bundle {
 					{OnSpawn::observe(UserAccountView::sign_out)}
 				>"Sign out"</Button>
 			</span>
+			<p {(UserAccountPart::Consent, Attribute::bundle("hidden", ""))}>
+				"Approve the sign in in your browser, at "
+				<span {UserAccountPart::ConsentUrl}>""</span>
+			</p>
 			<p {(
 				UserAccountPart::Failure,
 				Attribute::bundle("hidden", ""),
@@ -57,6 +65,10 @@ pub fn UserAccountControl() -> impl Bundle {
 impl UserAccountControl {
 	/// The class the control carries.
 	pub const CLASS: ClassName = ClassName::new_static("user-account");
+	/// What a user ought to know of where their account keeps things, said
+	/// where they sign in: a space is private by permission alone.
+	const PRIVACY: &'static str = "What you save to your account is private but not encrypted: the server \
+		 hosting your account can read it.";
 	/// The name of the field taking the handle.
 	const FIELD: &'static str = "account";
 }
@@ -79,6 +91,10 @@ pub(crate) enum UserAccountPart {
 	Name,
 	/// What went wrong.
 	Failure,
+	/// The user is asked to consent elsewhere, a terminal's.
+	Consent,
+	/// The address they do so at.
+	ConsentUrl,
 }
 
 /// On a [`UserAccountView`]: why the last [`SignIn`] or [`SignOut`] it asked
@@ -173,6 +189,8 @@ impl UserAccountView {
 					(true, account.handle.or(did))
 				}
 				UserAccountPart::Failure => (failure.is_some(), failure),
+				UserAccountPart::Consent => (account.consent.is_some(), None),
+				UserAccountPart::ConsentUrl => (true, account.consent),
 			};
 			if let Ok(mut element) = nodes.p0().get_mut(entity)
 				&& element.contains_attribute("hidden") == shown
@@ -190,7 +208,9 @@ impl UserAccountView {
 			for child in children.into_iter().flatten() {
 				if matches!(
 					part,
-					UserAccountPart::Name | UserAccountPart::Failure
+					UserAccountPart::Name
+						| UserAccountPart::Failure
+						| UserAccountPart::ConsentUrl
 				) && let Ok(mut value) = nodes.p1().get_mut(*child)
 				{
 					value.set_if_neq(Value::from(text.clone()));
@@ -260,13 +280,20 @@ mod test {
 		world.global_mut().insert(UserAccount {
 			did: Some(Did::parse(EmulatorPds::TEST_DID).unwrap()),
 			handle: Some("beetlover.example".into()),
-			failure: None,
+			..default()
 		});
 		text(&mut world, root)
 			.xpect_contains("<form hidden")
 			.xpect_contains("beetlover.example")
 			.xnot()
 			.xpect_contains("<span hidden");
+		world.global_mut().insert(UserAccount {
+			consent: Some("https://pds.example/oauth".into()),
+			..default()
+		});
+		text(&mut world, root)
+			.xpect_contains("Approve the sign in in your browser")
+			.xpect_contains("https://pds.example/oauth");
 		world.global_mut().insert(UserAccount {
 			failure: Some("sign in again".into()),
 			..default()

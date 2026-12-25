@@ -154,24 +154,12 @@ impl PatchRecord {
 			Some(PatchOp::Set(Value::Map(fields))) => Some(fields),
 			_ => None,
 		};
-		let mut fields = Map::default();
-		for key in our_fields.keys().chain(their_fields.keys()) {
-			let (ours_field, theirs_field, base_field) = (
-				our_fields.get(key).ok(),
-				their_fields.get(key).ok(),
-				base_fields.and_then(|fields| fields.get(key).ok()),
-			);
-			let merged = match () {
-				_ if ours_field == theirs_field => ours_field,
-				_ if ours_field == base_field => theirs_field,
-				_ if theirs_field == base_field => ours_field,
-				_ if core::ptr::eq(later, ours) => ours_field,
-				_ => theirs_field,
-			};
-			if let Some(value) = merged {
-				fields.insert(key.clone(), value.clone());
-			}
-		}
+		let fields = Map::merge_three_way(
+			base_fields,
+			our_fields,
+			their_fields,
+			core::ptr::eq(later, ours),
+		);
 		Self {
 			op: PatchOp::Set(Value::Map(fields)),
 			written: ours.written.max(theirs.written),

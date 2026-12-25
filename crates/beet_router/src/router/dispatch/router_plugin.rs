@@ -373,6 +373,18 @@ impl Plugin for RouterPlugin {
 				PageClasses::declare_scheme_on::<TuiServer>(),
 				SessionTheme::declare_on::<TuiServer>(),
 			));
+			// whoever is at the terminal let go once anybody else is served
+			#[cfg(all(
+				feature = "tui",
+				feature = "atproto",
+				feature = "native",
+				feature = "vault",
+				not(target_arch = "wasm32")
+			))]
+			app.add_systems(
+				Update,
+				TerminalUser::close.run_if(resource_exists::<UserSignIn>),
+			);
 			// the multi-tenant SSH-TUI server, likewise declarable in a markup
 			// spread. Registered by feature rather than by `SshTuiPlugin` (which
 			// adds the per-connection behavior), so an entry naming it resolves in
