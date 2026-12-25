@@ -6,15 +6,22 @@
 //! (`tests/group_host/world.mjs`) and opts in.
 use crate::prelude::*;
 use beet_core::prelude::*;
+#[cfg(feature = "pds_host")]
+use std::sync::OnceLock;
 
 /// Where everything of the recipe's world is, as it writes it.
 #[derive(Deserialize)]
 struct GroupHostWorld {
 	plc: SmolStr,
+	/// The reference PDS.
+	pds: String,
+	/// Bluesky's group host.
+	host: String,
 	/// Who signs a person in on the pages a browser would show them.
 	approver: String,
 	alice: Did,
 	bob: Did,
+	carol: Did,
 	/// Alice's group.
 	riders: Did,
 }
@@ -30,6 +37,34 @@ impl GroupHostWorld {
 			.unwrap()
 	}
 
+	/// What Bluesky's own client says to `atgrp group <args>`, run as Alice
+	/// against the host at `host`, whose did is `did` or its usual one.
+	#[cfg(feature = "pds_host")]
+	async fn atgrp(
+		&self,
+		host: &str,
+		did: Option<&Did>,
+		args: &[&str],
+	) -> String {
+		let client = AbsPath::new_workspace_rel(
+			"target/group_host/image/usr/local/bin/atgrp",
+		)
+		.unwrap();
+		let client = ChildProcess::new(client.to_string())
+			.with_args([&["group"], args].concat())
+			.with_env("ATGRP_HOST", host)
+			.with_env("ATGRP_AS", "alice.test")
+			.with_env("ATGRP_PASSWORD", "password")
+			.with_env("PDS_URL", &self.pds);
+		match did {
+			Some(did) => client.with_env("ATGRP_HOST_DID", did.as_str()),
+			None => client,
+		}
+		.run_async_stdout()
+		.await
+		.unwrap()
+	}
+
 	fn resolver(&self) -> DidResolver {
 		DidResolver {
 			plc_directory: self.plc.clone(),
@@ -38,8 +73,19 @@ impl GroupHostWorld {
 
 	/// The account `did` signed in as beet signs any in, `name` approving it.
 	async fn sign_in(&self, did: &Did, name: &'static str) -> Pds {
+		self.sign_in_for(did, name, AtprotoOAuth::SCOPE).await
+	}
+
+	/// [`sign_in`](Self::sign_in) for `scope`.
+	async fn sign_in_for(
+		&self,
+		did: &Did,
+		name: &'static str,
+		scope: &str,
+	) -> Pds {
 		let approver = self.approver.clone();
 		let session = AtprotoSignIn::public(did.as_str())
+			.with_scope(scope)
 			.with_resolver(self.resolver())
 			.with_presenter(move |url| {
 				let approver = approver.clone();
@@ -71,6 +117,39 @@ impl GroupHostWorld {
 				))),
 		)
 	}
+}
+
+/// Beet's own host on this machine, in the directory of `world`, its founder
+/// Alice.
+#[cfg(feature = "pds_host")]
+async fn beet_host(world: &GroupHostWorld) -> PdsHost {
+	let cell = Arc::new(OnceLock::<PdsHost>::new());
+	let served = cell.clone();
+	let url = HttpServer::spawn_test(exchange_ext::handler_async(
+		move |request: Request| {
+			let host = served.get().unwrap().clone();
+			async move { host.answer(request).await }
+		},
+	))
+	.await
+	// the one name a PDS takes a `did:web` without TLS from
+	.replace("127.0.0.1", "localhost");
+	let mut options = PdsHostOptions::new(
+		&url,
+		TableStore::new(InMemoryTableStore::new()),
+		BlobStore::temp(),
+		HostSecret::generate().unwrap(),
+		PlcSigner::new(Es256Key::generate().unwrap()),
+	);
+	options.handle_domains = vec!["clubs.test".into()];
+	options.resolver = world.resolver();
+	options.groups = Some(GroupHost {
+		founders: vec![world.alice.clone()],
+		..default()
+	});
+	let host = PdsHost::new(options).unwrap();
+	cell.set(host.clone()).unwrap_or_else(|_| unreachable!());
+	host
 }
 
 /// A login is granted on a PDS that resolves the permission sets it asks by,
@@ -181,4 +260,143 @@ async fn joins_and_leaves_a_group_on_the_reference_host() {
 		.await
 		.unwrap()
 		.xpect_eq(GroupStanding::Outside);
+}
+
+/// A group leaves Bluesky's host for beet's, where a person of the reference
+/// PDS asks to join it, is let in, reads it and leaves, an invitation they
+/// had not taken up having stayed behind.
+#[cfg(feature = "pds_host")]
+#[ignore = "live: needs the world `just test-group-host` runs"]
+#[beet_core::test(timeout_ms = 180_000)]
+async fn a_group_moves_from_the_reference_host() {
+	let world = GroupHostWorld::read();
+	let host = beet_host(&world).await;
+	let carol = world.sign_in(&world.carol, "carol").await;
+	let person = PersonGroups::new(carol).with_resolver(world.resolver());
+	person.inbox().await.unwrap();
+
+	// one of its own, since moving it takes it from every other case
+	let relay = world
+		.atgrp(&world.host, None, &["create", "relay.groups.test"])
+		.await
+		.xmap(|said| Did::parse(said.split_whitespace().find(|word| word.starts_with("did:plc:")).unwrap()))
+		.unwrap();
+	let group = world.sign_in(&relay, "alice").await;
+	let roster = GroupRoster::new(group.clone());
+	let members = async |roster: &GroupRoster| {
+		roster
+			.list()
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|member| (member.did, member.roles))
+			.collect::<Vec<_>>()
+	};
+	let before = members(&roster).await;
+	roster
+		.invite(&world.carol, InviteRecord::new())
+		.await
+		.unwrap();
+
+	let mover = world
+		.sign_in_for(&world.alice, "alice", GroupMoveMethod::SCOPE)
+		.await;
+	let moved = PersonGroups::new(mover)
+		.with_resolver(world.resolver())
+		.move_group(&relay, host.url())
+		.await
+		.unwrap();
+	// its old host has no word for what stayed
+	moved.left.xpect_none();
+	world
+		.resolver()
+		.resolve(&relay)
+		.await
+		.unwrap()
+		.pds_endpoint()
+		.unwrap()
+		.xpect_eq(host.url());
+
+	let group = Pds::new(host.account(&relay).await.unwrap());
+	let roster = GroupRoster::new(group);
+	members(&roster).await.xpect_eq(before);
+	person
+		.join(&relay, Some("Carol from the corner"))
+		.await
+		.unwrap()
+		.xpect_eq(JoinOutcome::Waiting);
+	roster
+		.admit(&world.carol, vec![RoleId::MEMBER])
+		.await
+		.unwrap();
+	person
+		.join(&relay, None)
+		.await
+		.unwrap()
+		.xpect_eq(JoinOutcome::Joined);
+	let joined = person.read(&relay).await.unwrap();
+	joined.standing.xpect_eq(GroupStanding::Member {
+		roles: vec![RoleId::MEMBER],
+	});
+	person.leave(&relay).await.unwrap();
+	person
+		.standing(&relay)
+		.await
+		.unwrap()
+		.xpect_eq(GroupStanding::Outside);
+}
+
+/// A group founded on beet's host moves to Bluesky's by Bluesky's own client,
+/// and is read there as it was.
+#[cfg(feature = "pds_host")]
+#[ignore = "live: needs the world `just test-group-host` runs"]
+#[beet_core::test(timeout_ms = 180_000)]
+async fn the_reference_client_moves_a_group_from_beet() {
+	let world = GroupHostWorld::read();
+	let host = beet_host(&world).await;
+	let choir = host
+		.create_group("choir.clubs.test", NewGroup {
+			founder: world.alice.clone(),
+			name: "Choir".into(),
+		})
+		.await
+		.unwrap();
+	let group = Pds::new(host.account(&choir).await.unwrap());
+	let songs = nsid!("com.example.song");
+	let song = Rkeyed::new(
+		Rkey::parse("first").unwrap(),
+		value!({ "title": "Down the river" }).try_into().unwrap(),
+	);
+	group.put_record(&songs, song.clone()).await.unwrap();
+
+	let moves = ["move", choir.as_str(), "--to", &world.host];
+	world
+		.atgrp(host.url(), Some(&host.did().unwrap()), &moves)
+		.await
+		.xpect_contains("switched on");
+
+	world
+		.resolver()
+		.resolve(&choir)
+		.await
+		.unwrap()
+		.pds_endpoint()
+		.unwrap()
+		.xpect_eq(world.host.as_str());
+	let group = world.sign_in(&choir, "alice").await;
+	group
+		.get_record(&songs, &song.rkey)
+		.await
+		.unwrap()
+		.unwrap()
+		.value
+		.xpect_eq(song.value);
+	GroupRoster::new(group)
+		.list()
+		.await
+		.unwrap()
+		.into_iter()
+		.map(|member| member.did)
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![world.alice.clone()]);
 }
