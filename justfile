@@ -644,7 +644,7 @@ test-acceptance *args:
 	done
 
 # Browser extensions driven in Chromium and in Firefox, those given the debugger in
-# Chromium alone: builds `crates/beet_browser/tests/page_suite` and `guestbook` into
+# Chromium alone: builds `crates/beet_browser/tests/page_suite`, `guestbook` and `sign_in` into
 # `target/extension/<runtime>`, then has each browser install and run them. Needs the test-browser PATH deps and
 # `wasm-opt`.
 test-extension *args:

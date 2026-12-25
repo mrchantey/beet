@@ -1,0 +1,33 @@
+<!--
+A guestbook whose user also signs in to their own atproto account, from the
+extension. The account's records and the guestbook's messages are kept apart.
+-->
+<Package name="sign-in" version="0.0.1">
+	<Runtime name="guestbook-sign-in" platform="browser" features=["web_extension_test", "atproto"]/>
+</Package>
+<RuntimeConfig title="Garden" homepage="https://garden.example"/>
+<BrowserExtension
+	title="Guestbook"
+	gecko_id="guestbook@example.org"
+	sites=["http://127.0.0.1/*"]
+/>
+<ExtensionSignIn providers=["127.0.0.1"] any_provider=true/>
+<IndexedDbStore db_name="guestbook" {(JsonTableStore, SiteTableStore)}/>
+<IndexedDbStore db_name="account" {(JsonTableStore, UserTableStore)}/>
+<ExtensionBrowser {Guestbook}/>
+<Router {Layout(Template("PageShell"))}>
+	<GuestbookPanel
+		reply="reply"
+		take_back="sites/take-back"
+		start_debugger="debugger/start"
+		sign_in="account/sign-in"
+		sign_out="account/sign-out"
+	/>
+	<Route path="reply" {GuestbookReply}/>
+	<Route path="sites/take-back" {TakeBackSite}/>
+	<Route path="debugger/start" {StartDebugger}/>
+	<Route path="account/sign-in" {StartSignIn}/>
+	<Route path="account/sign-out" {EndSignIn}/>
+	<Route path="forward" {(GuestbookForward, Sends{conversations:["model.example"]})}/>
+	<Route path="elsewhere"><Instance document="elsewhere.bsx"/></Route>
+</Router>

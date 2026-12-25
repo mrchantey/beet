@@ -53,11 +53,11 @@ pub async fn respond(
 }
 
 /// A browser extension's entry, exported for its background script to call once
-/// ([`ExtensionEntry::run`]).
+/// with the hosts it may send to ([`ExtensionEntry::run`]).
 #[cfg(all(target_arch = "wasm32", feature = "web_extension"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub async fn run_extension(package: String) {
-	ExtensionEntry::run(&package).await
+pub async fn run_extension(package: String, hosts: Vec<String>) {
+	ExtensionEntry::run(&package, &hosts).await
 }
 
 /// What a browser extension's running world answers its panel

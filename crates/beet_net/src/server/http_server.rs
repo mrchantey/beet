@@ -360,7 +360,7 @@ mod std_impl {
 		/// provider. The server runs until the process exits.
 		pub async fn spawn_test(handler: Action<Request, Response>) -> String {
 			Self::spawn_test_world(|app, server| {
-				app.add_plugins((MinimalPlugins, ServerPlugin))
+				app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 					.spawn((server, children![handler]));
 			})
 			.await
@@ -369,6 +369,10 @@ mod std_impl {
 		/// [`spawn_test`](Self::spawn_test) with the world built by `build`,
 		/// handed the server and its listener to spawn wherever the test
 		/// needs it, ie beneath a package root with a router beneath it.
+		///
+		/// Its thread outlives the test, so `build` adds a runner that rests
+		/// ([`WakeRunnerPlugin::minimal`]), where bevy's own takes a core from
+		/// every test after it.
 		pub async fn spawn_test_world(
 			build: impl 'static + Send + FnOnce(&mut App, (Self, OnSpawn)),
 		) -> String {
