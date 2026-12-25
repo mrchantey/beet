@@ -483,6 +483,14 @@ impl Selector {
 	pub fn tag(tag: impl Into<SmolStr>) -> Self { Self::Tag(tag.into()) }
 	pub fn state(state: ElementState) -> Self { Self::State(state) }
 
+	/// The scheme whose class alone this selects, `.light-scheme` or
+	/// `.dark-scheme`, `None` for any other.
+	pub fn as_scheme(&self) -> Option<ColorScheme> {
+		[ColorScheme::Light, ColorScheme::Dark]
+			.into_iter()
+			.find(|scheme| *self == Self::class(scheme.class()))
+	}
+
 	/// Match any of the given tags, eg `Selector::any_tag(["h1", "h2"])`. A
 	/// single tag collapses to a plain [`Tag`](Self::Tag); multiple to an
 	/// [`AnyOf`](Self::AnyOf).
@@ -499,6 +507,17 @@ impl Selector {
 			key: key.into(),
 			value,
 		}
+	}
+	/// An element holding the attribute `key` at any value but `value`.
+	pub fn other_attribute(
+		key: impl Into<SmolStr>,
+		value: impl Into<Value>,
+	) -> Self {
+		let key = key.into();
+		Self::AllOf(vec![
+			Self::attribute(key.clone(), None),
+			Self::not(Self::attribute(key, Some(value.into()))),
+		])
 	}
 	pub fn not(inner: Selector) -> Self { Self::Not(Arc::new(inner)) }
 

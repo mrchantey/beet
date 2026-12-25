@@ -22,11 +22,9 @@ const fieldOf = (map, key) => (Object.hasOwn(map, key) ? map[key] : undefined);
  * U+FFFF.
  */
 const byPoint = (left, right) => {
-	const [first, second] = [left, right].map((text) =>
-		// a string of the bytes
-		unescape(encodeURIComponent(text))
-	);
-	return first < second ? -1 : 1;
+	// a string of the bytes
+	const bytes = (text) => unescape(encodeURIComponent(text));
+	return bytes(left) < bytes(right) ? -1 : 1;
 };
 
 /** The text a value shows as. */
@@ -39,10 +37,9 @@ const shown = (value) =>
 
 /** A dotted path's segments, `[n]` an index and anything else a key. */
 const steps = (path) =>
-	path.split(".").filter(Boolean).map((step) => {
-		const index = /^\[(\d+)\]$/.exec(step);
-		return index ? +index[1] : step;
-	});
+	path.split(".").filter(Boolean).map((step) =>
+		/^\[\d+\]$/.test(step) ? +step.slice(1, -1) : step
+	);
 
 /** The value at a path, `undefined` where there is none. */
 const read = (value, path) =>

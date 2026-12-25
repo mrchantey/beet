@@ -102,7 +102,8 @@ impl DomNode {
 	}
 
 	/// Hook: a despawned entity takes its node or its attribute with it; a
-	/// document element stays.
+	/// document element stays, as does its attribute once another page's
+	/// element is painted there.
 	fn on_remove(world: DeferredWorld, cx: HookContext) {
 		let Some(binding) = world.get::<DomNode>(cx.entity) else {
 			return;
@@ -114,6 +115,10 @@ impl DomNode {
 				}
 			}
 			Self::Attribute(element) => {
+				let owner = world.get::<AttributeOf>(cx.entity).map(|of| **of);
+				if owner.is_some() && Self::painted_by(element) != owner {
+					return;
+				}
 				let Some(name) = world
 					.get::<Attribute>(cx.entity)
 					.map(|attribute| attribute.to_string())
@@ -123,9 +128,9 @@ impl DomNode {
 				// the `class` attribute merges with the element's `Classes`,
 				// which keep painting once the attribute is gone
 				let classes = (name == "class")
-					.then(|| world.get::<AttributeOf>(cx.entity))
+					.then_some(owner)
 					.flatten()
-					.and_then(|of| world.get::<Classes>(**of))
+					.and_then(|owner| world.get::<Classes>(owner))
 					.and_then(|classes| {
 						ElementView::join_classes(
 							classes.iter().map(ClassName::as_selector),

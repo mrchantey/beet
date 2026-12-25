@@ -75,6 +75,27 @@ const assign = (value, path, to) => {
 	return set(value, all);
 };
 
+/**
+ * `value` with nothing of the user's at a path, `base` being what is under it:
+ * what `base` holds there, and where it holds nothing the key gone, with each
+ * map that leaves empty.
+ */
+const unset = (value, base, [step, ...rest]) => {
+	if (step === undefined) return base;
+	if (typeof step === "number") throw ESCALATE;
+	if (!isMap(value)) return value;
+	const { [step]: held, ...others } = value;
+	const left = unset(held, isMap(base) ? fieldOf(base, step) : undefined, rest);
+	const all = left === undefined ? others : { ...others, [step]: left };
+	return base === undefined && !Object.keys(all).length ? undefined : all;
+};
+
+/** A subject's value with a script's write made, `undefined` unsetting. */
+const change = (value, subject, path, to) =>
+	to === undefined
+		? unset(value, subject.default, steps(path))
+		: assign(value, path, fromScript(to));
+
 /** Whether a change at one path is a change at another, either within the other. */
 const overlaps = (left, right) => {
 	const [one, other] = [left, right].map((path) =>
@@ -186,7 +207,7 @@ const commit = (file, upstream, now, changes) => {
 	const put = changes.reduce((text, [subject, writes]) => {
 		const row = tables?.[PATCHES]?.[subject.key];
 		const value = writes.reduce(
-			(value, [path, to]) => assign(value, path, fromScript(to)),
+			(value, [path, to]) => change(value, subject, path, to),
 			valueOf(row, subject),
 		);
 		const set = difference(value, subject.default);

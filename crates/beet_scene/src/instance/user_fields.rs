@@ -48,7 +48,6 @@ pub struct UserFields {
 	reach: UserReach,
 	/// The component where it stands, the patch's target, at
 	/// [`UserReach::Site`].
-	#[get(skip)]
 	target: Option<SceneAddress>,
 }
 

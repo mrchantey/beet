@@ -20,7 +20,9 @@
 ///
 /// `world.entity(id)` narrows the same API to one entity, the JS face of an
 /// [`AsyncEntity`]: `get`/`insert`/`remove`/`despawn` with the entity already
-/// supplied, plus the `get_field`/`set_field`/`with_field` record helpers and
+/// supplied, plus the `get_field`/`set_field`/`unset_field`/`with_field`
+/// record helpers, `user(component)` answering the same four over what the
+/// user set of the nearest component, and
 /// a record's verbs, `create_record`/`delete_record`, a listed row's
 /// `open_record`/`rename_record`/`save_record_as`/`revert_record`/
 /// `commit_record`, the recovery pair `reset_record`/`export_record`, a

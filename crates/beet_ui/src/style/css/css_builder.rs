@@ -170,6 +170,13 @@ impl CssBuilder {
 			})
 			.collect::<Result<Vec<_>>>()?
 			.into_iter()
+			// a page naming no scheme wears the one the system prefers
+			.flat_map(|(kept, rule)| {
+				let preferred = rule.preferred();
+				core::iter::once(rule)
+					.chain(preferred)
+					.map(move |rule| (kept, rule))
+			})
 			.unzip();
 		let css_rules =
 			Self::prune_on_demand(css_map, &self.markup_variables, css_rules);
@@ -254,7 +261,19 @@ impl CssBuilder {
 		declared: &mut HashMap<CssVariable, CssVariable>,
 		css_rule: &CssRule,
 	) -> Result<String, CollisionFound> {
-		let selector = css_rule.selector_to_css();
+		// the root of a page naming no scheme
+		let unnamed = || {
+			format!(
+				":root:not(.{}, .{})",
+				ColorScheme::Light.class(),
+				ColorScheme::Dark.class()
+			)
+		};
+		let is_preferred = css_rule.is_preferred();
+		let selector = match is_preferred && css_rule.scheme().is_none() {
+			true => unnamed(),
+			false => css_rule.selector_to_css(),
+		};
 		// a direct look outranks every author rule, as a `style` attribute
 		// does, and a user's rule every declaration of the document
 		let important = match css_rule.origin() {
@@ -298,12 +317,22 @@ impl CssBuilder {
 			None => rule,
 			Some(scheme) => self.wrap(
 				&format!(
-					"@scope (.{}) to (.{})",
-					scheme.class(),
+					"@scope ({}) to (.{})",
+					match is_preferred {
+						true => unnamed(),
+						false => format!(".{}", scheme.class()),
+					},
 					scheme.other().class()
 				),
 				rule,
 			),
+		};
+		let rule = match css_rule.in_scheme() {
+			Some(scheme) if is_preferred => self.wrap(
+				&format!("@media (prefers-color-scheme: {})", scheme.keyword()),
+				rule,
+			),
+			_ => rule,
 		};
 		// gate behind an `@media (…)` at-rule when the rule carries a media query
 		// with a CSS equivalent (`Terminal` has none and is filtered out before
@@ -770,6 +799,41 @@ mod tests {
 			})
 			.xunwrap()
 			.xpect_snapshot();
+	}
+
+	/// A scheme's rule applies under its class and, where the page names no
+	/// scheme, where the system prefers it, a rule it gates the same.
+	#[beet_core::test]
+	fn a_page_naming_no_scheme_follows_the_system() {
+		let mut world = CorePlugin::world();
+		world.insert_resource(
+			CssTokenMap::default().insert(style::properties::ForegroundColor),
+		);
+		let color = |rule: Rule| {
+			rule.with_value(style::properties::ForegroundColor, Color::BLACK)
+		};
+		let root =
+			world
+				.global_mut()
+				.insert((RuleSet::default().with_rules([
+					color(Rule::new().with_selector(Selector::class(
+						ColorScheme::Dark.class(),
+					))),
+					color(Rule::tag("em").with_scheme(ColorScheme::Light)),
+				]),))
+				.id();
+		world
+			.with_state::<StyleQuery, _>(|query| {
+				query.build_css(root, &test_builder())
+			})
+			.unwrap()
+			.xpect_contains("\n.dark-scheme {\n  color: ")
+			.xpect_contains(
+				"@media (prefers-color-scheme: dark) {\n  :root:not(.light-scheme, .dark-scheme) {\n    color: ",
+			)
+			.xpect_contains(
+				"@media (prefers-color-scheme: light) {\n  @scope (:root:not(.light-scheme, .dark-scheme)) to (.dark-scheme) {\n    em {\n",
+			);
 	}
 
 	/// A user agent rule serializes inside `@layer user-agent`, its `@media`

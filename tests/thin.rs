@@ -23,6 +23,7 @@ const SEEDED: &[&str] = &[
 	"live.bsx",
 	"shows.bsx",
 	"alone.bsx",
+	"theme.bsx",
 	"templates/Shell.bsx",
 	"runtime/beet-ui/browser/main.wasm",
 	"runtime/beet-ui/browser/main.js",
@@ -594,4 +595,56 @@ async fn a_page_it_wrote_on_is_adopted_clean() {
 	click(&host, "document", "Plant", 1).await;
 	wait_says(&host, "planted 3 beets").await;
 	host.close().await;
+}
+
+/// The user's file as the tab keeps it, null where nothing is kept, the time of
+/// each write left out.
+async fn stored(host: &BrowserHost) -> Value {
+	host.evaluate(&format!(
+		"new Promise((done, fail) => {{ \
+		 const open = indexedDB.open('beet-test-thin'); \
+		 open.onerror = () => fail(open.error); \
+		 open.onsuccess = () => {{ \
+		 const get = open.result.transaction({blobs:?}).objectStore({blobs:?}) \
+		 .get('.records/{file}'); \
+		 get.onerror = () => fail(get.error); \
+		 get.onsuccess = () => {{ open.result.close(); \
+		 done(get.result ? new TextDecoder().decode(get.result) \
+		 .replace(/\"written\": \"[^\"]*\"/g, '') : null); }}; }}; }})",
+		blobs = IndexedDbProtocol::OBJECT_STORE,
+		file = JsonTableStore::FILE,
+	))
+	.await
+	.unwrap()
+}
+
+/// One script setting and unsetting its user's theme leaves the same file
+/// whichever runtime answers it, a thin one with no wasm asked for.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_theme_is_set_alike_by_either_runtime() {
+	let mut left = Vec::new();
+	for path in ["/theme", "/theme-full"] {
+		let mut host = serve(default()).await;
+		host.load(path).await;
+		let is_full = path == "/theme-full";
+		if is_full {
+			host.painted(path).await;
+		}
+		host.quiesce().await;
+		// the author's own is no choice of the user's
+		says(&host, "Dark").await.xpect_false();
+		click(&host, "document", "Light", 1).await;
+		wait_says(&host, "scheme Light").await;
+		host.quiesce().await;
+		let set = stored(&host).await;
+		set.to_string().xpect_contains("org.beet.ui#theme");
+		click(&host, "document", "Auto", 1).await;
+		wait_says(&host, "scheme null").await;
+		host.quiesce().await;
+		left.push((set, stored(&host).await));
+		fetched_wasm(&mut host).xpect_eq(is_full);
+		host.close().await;
+	}
+	left[0].clone().xpect_eq(left[1].clone());
 }

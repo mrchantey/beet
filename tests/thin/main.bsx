@@ -23,6 +23,8 @@ the browser's own storage, as a site declares them.
 		<Route path="shows" {(ScenePage{document:"shows.bsx"}, BootPolicy::Intent)}/>
 		<Route path="live" {ScenePage{document:"live.bsx"}}/>
 		<Route path="prose" {ScenePage{document:"prose.bsx"}}/>
+		<Route path="theme" {ScenePage{document:"theme.bsx"}}/>
+		<Route path="theme-full" {(ScenePage{document:"theme.bsx"}, BootPolicy::Immediate)}/>
 		<Route path="full" {(ScenePage{document:"garden.bsx"}, BootPolicy::Immediate)}/>
 	</Router>
 </CallOnReady>

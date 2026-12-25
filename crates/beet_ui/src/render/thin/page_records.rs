@@ -5,6 +5,7 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_scene::prelude::*;
 
 /// Works out the [`PageTable`] of a rendered page.
 ///
@@ -30,6 +31,15 @@ pub(super) struct PageRecords<'w, 's> {
 		),
 	>,
 	any_record: Query<'w, 's, (), With<Record>>,
+	user_fields: Query<
+		'w,
+		's,
+		(
+			&'static UserFieldRef,
+			&'static Value,
+			Option<&'static UserFieldPin>,
+		),
+	>,
 	layers: RecordsQuery<'w, 's>,
 	elements: ElementQuery<'w, 's>,
 	classes: Query<'w, 's, &'static Classes>,
@@ -50,6 +60,9 @@ struct TableBuilder<'a> {
 	/// The index of each record met in the table's subjects, `None` for one
 	/// the table cannot hold.
 	subjects: HashMap<Entity, Option<u32>>,
+	/// The index of what the user set of the component each binding of it
+	/// reads, `None` for one the table cannot hold.
+	user_subjects: HashMap<Entity, Option<u32>>,
 	nodes: &'a PageNodes,
 	/// The class each element's own style is declared under.
 	inline_classes: &'a HashMap<Entity, ClassName>,
@@ -74,9 +87,11 @@ impl PageTable {
 			},
 			needs_full: false,
 			subjects: default(),
+			user_subjects: default(),
 			nodes,
 			inline_classes,
 		};
+		let components = builder.push_components(world);
 		let handlers = world.with_state::<PageRecords, _>(|records| {
 			for entity in nodes.walked() {
 				records.push_bindings(&mut builder, *entity);
@@ -92,6 +107,7 @@ impl PageTable {
 					records.push_script(&mut builder, &record, handler);
 				}
 			});
+			builder.push_user_reaches(world, &components, &handlers)?;
 		}
 		builder.push_followers(world);
 		(builder.table, builder.needs_full).xok()
@@ -168,6 +184,15 @@ impl PageRecords<'_, '_> {
 		bound: Entity,
 		element: Option<Entity>,
 	) {
+		if let Ok((field, value, pin)) = self.user_fields.get(bound) {
+			// the address's until the user sets it, which gives the pin up
+			// and so is a full runtime's
+			if pin.is_some() {
+				return;
+			}
+			return self
+				.push_user_binding(builder, bound, element, field, value);
+		}
 		let Ok((field, value, is_passed)) = self.fields.get(bound) else {
 			return;
 		};
@@ -181,12 +206,7 @@ impl PageRecords<'_, '_> {
 			FieldOrigin::Several => None,
 			FieldOrigin::Record { record, path } => self
 				.shows_field(*record, path, value)
-				.then(|| match element {
-					Some(element) => {
-						self.attribute_slot(builder, element, bound)
-					}
-					None => self.text_slot(builder, bound, value),
-				})
+				.then(|| self.slot(builder, bound, element, value))
 				.flatten()
 				.and_then(|(node, slot, served)| {
 					PageBinding {
@@ -194,6 +214,7 @@ impl PageRecords<'_, '_> {
 						slot,
 						subject: self.subject(builder, *record)?,
 						field: path.to_string().into(),
+						words: default(),
 						served,
 					}
 					.xsome()
@@ -202,6 +223,47 @@ impl PageRecords<'_, '_> {
 		match binding {
 			Some(binding) => builder.table.bindings.push(binding),
 			None => self.push_follower(builder, origin),
+		}
+	}
+
+	/// Add the binding `field` on `bound`, as [`push_binding`](Self::push_binding)
+	/// does one of a record.
+	fn push_user_binding(
+		&self,
+		builder: &mut TableBuilder,
+		bound: Entity,
+		element: Option<Entity>,
+		field: &UserFieldRef,
+		value: &Value,
+	) {
+		let subject = builder.user_subjects.get(&bound).copied().flatten();
+		match (subject, self.slot(builder, bound, element, value)) {
+			(Some(subject), Some((node, slot, served))) => {
+				builder.table.bindings.push(PageBinding {
+					node,
+					slot,
+					subject,
+					field: field.field.to_string().into(),
+					words: field.shown.clone(),
+					served,
+				})
+			}
+			_ => builder.needs_full = true,
+		}
+	}
+
+	/// Where what `bound` holds is shown, an attribute of `element` or a node
+	/// of its own.
+	fn slot(
+		&self,
+		builder: &TableBuilder,
+		bound: Entity,
+		element: Option<Entity>,
+		value: &Value,
+	) -> Option<(NodePath, BoundSlot, SmolStr)> {
+		match element {
+			Some(element) => self.attribute_slot(builder, element, bound),
+			None => self.text_slot(builder, bound, value),
 		}
 	}
 
@@ -344,6 +406,7 @@ impl PageRecords<'_, '_> {
 			declared: AtprotoValue::try_from(default.0.clone())
 				.ok()?
 				.into_wire(),
+			home: None,
 			full: Vec::new(),
 		}
 		.xsome()
@@ -414,11 +477,143 @@ impl PageRecords<'_, '_> {
 			console: config.console,
 			record: subject.map(|subject| PageReach {
 				subject,
+				fields: Vec::new(),
 				read: refusal(config.assert_readable(ident)),
 				write: refusal(config.assert_writable(ident)),
 			}),
 			scope,
+			user: default(),
 		});
+	}
+}
+
+/// What the user sets of components, which the world must be read for.
+impl TableBuilder<'_> {
+	/// Find the subject of each binding to what the user set of a component,
+	/// answering each component bound.
+	fn push_components(&mut self, world: &mut World) -> HashSet<DefId> {
+		let bound = self
+			.nodes
+			.walked()
+			.iter()
+			.flat_map(|entity| {
+				core::iter::once(*entity).chain(
+					world
+						.get::<Attributes>(*entity)
+						.into_iter()
+						.flat_map(|attributes| attributes.iter()),
+				)
+			})
+			.filter_map(|entity| {
+				let field = world.get::<UserFieldRef>(entity)?;
+				(entity, field.component.clone()).xsome()
+			})
+			.collect::<Vec<_>>();
+		for (entity, component) in &bound {
+			let subject = self.component(world, *entity, component);
+			self.user_subjects.insert(*entity, subject);
+		}
+		bound.into_iter().map(|(_, component)| component).collect()
+	}
+
+	/// The index of what the user sets of the `component` nearest `entity`,
+	/// added the first time it is met, `None` where no tab keeps it.
+	fn component(
+		&mut self,
+		world: &World,
+		entity: Entity,
+		component: &DefId,
+	) -> Option<u32> {
+		self.table.store.as_ref()?;
+		let holder = UserPlace::holder(world, entity, component)?;
+		let target =
+			UserFields::new(world, holder, component.clone(), UserReach::Site)
+				.ok()?
+				.target()
+				.clone()?;
+		let subject = PageSubject {
+			key: PatchRecord::rkey_of(&target, &None).as_str().into(),
+			target: target.to_string().into(),
+			declared: Value::Map(default()),
+			home: Some(component.collection().as_str().into()),
+			full: Vec::new(),
+		};
+		let subjects = &mut self.table.subjects;
+		let index = subjects
+			.iter()
+			.position(|held| held.key == subject.key)
+			.unwrap_or_else(|| {
+				subjects.push(subject);
+				subjects.len() - 1
+			});
+		Some(index as u32)
+	}
+
+	/// Say what each script may do with what the user set of each of
+	/// `components`, `handlers` being the page's.
+	fn push_user_reaches(
+		&mut self,
+		world: &mut World,
+		components: &HashSet<DefId>,
+		handlers: &[ClickHandler],
+	) -> Result {
+		let registry = world.resource::<AppTypeRegistry>().clone();
+		for component in components {
+			let ident = ComponentIdent::resolve(world, component.as_str())?;
+			let (Some(short), Some(type_id)) =
+				(ident.short.clone(), ident.type_id)
+			else {
+				continue;
+			};
+			let pinned = world
+				.query_filtered::<&UserFieldRef, With<UserFieldPin>>()
+				.iter(world)
+				.filter(|binding| binding.component == *component)
+				.map(|binding| binding.field.to_string())
+				.collect::<HashSet<_>>();
+			let fields = registry
+				.read()
+				.get_type_data::<ReflectPaintFields>(type_id)
+				.map(ReflectPaintFields::painted)
+				.unwrap_or_default()
+				.iter()
+				.filter(|field| !pinned.contains(**field))
+				.map(|field| SmolStr::new_static(field))
+				.collect::<Vec<_>>();
+			for handler in handlers {
+				let node = self
+					.nodes
+					.place(handler.host)
+					.and_then(|place| place.path.clone());
+				let Some(subject) =
+					self.component(world, handler.host, component)
+				else {
+					continue;
+				};
+				let config = world
+					.get::<ScriptConfig>(handler.host)
+					.cloned()
+					.unwrap_or_default();
+				let refusal = |result: Result| {
+					result.err().map(|err| err.to_string().into())
+				};
+				let reach = PageReach {
+					subject,
+					fields: fields.clone(),
+					read: refusal(config.assert_readable(&ident)),
+					write: refusal(config.assert_writable(&ident)),
+				};
+				for script in self
+					.table
+					.scripts
+					.iter_mut()
+					.filter(|script| Some(&script.node) == node.as_ref())
+				{
+					script.user.insert(short.clone(), reach.clone());
+				}
+			}
+		}
+		OK
 	}
 }
 

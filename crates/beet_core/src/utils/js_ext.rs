@@ -93,6 +93,32 @@ impl Compact {
 			_ => {}
 		}
 		self.out.push_str(token);
+		self.bare_param();
+	}
+
+	/// An arrow just written takes its one plain param bare, `(one)=>` as
+	/// `one=>`.
+	fn bare_param(&mut self) {
+		let is_name = |char: char| {
+			char.is_ascii_alphanumeric() || matches!(char, '_' | '$')
+		};
+		let Some(params) = self.out.strip_suffix(")=>") else {
+			return;
+		};
+		let before = params.trim_end_matches(is_name);
+		let name = &params[before.len()..];
+		let Some(before) = before.strip_suffix('(') else {
+			return;
+		};
+		if name.is_empty() {
+			return;
+		}
+		// `async (one) =>` still says two words
+		let apart = match before.ends_with(is_name) {
+			true => " ",
+			false => "",
+		};
+		self.out = format!("{before}{apart}{name}=>");
 	}
 
 	/// Whether a value may start here, so a `/` opens a pattern and divides
@@ -195,7 +221,7 @@ mod test {
 			("return a + +b - -c", "return a + +b - -c"),
 			(
 				"async (one) => {\n\tawait one;\n}",
-				"async(one)=>{await one;}",
+				"async one=>{await one;}",
 			),
 			// a literal is no code
 			(

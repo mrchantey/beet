@@ -70,6 +70,10 @@ pub enum WorldOp {
 	Despawn(EntityArgs),
 	/// `await world.get_field(entity, path)`, replying with the document field's
 	/// [`Value`], or with no value when the document or field is absent.
+	///
+	/// Given a `component`, as `world.user(entity, component).get_field(path)`
+	/// gives it, the field is the user's own of the nearest one
+	/// ([`EditUserField`]), no value where they set none.
 	GetField {
 		/// The entity the binding resolves from, in [`entity_id`] form.
 		#[serde(with = "entity_id")]
@@ -77,6 +81,24 @@ pub enum WorldOp {
 		/// The field, dotted on the wire, eg `count` or `user.name`.
 		#[serde(with = "dotted")]
 		path: FieldPath,
+		/// The component the user's own field is of, as the script named it,
+		/// a record's where absent.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		component: Option<ReflectName>,
+	},
+	/// `await world.unset_field(entity, path)`, replying with no value: what
+	/// the record's default holds is put back, and of a `component` nothing of
+	/// the user's is left at the field, so what is beneath shows.
+	UnsetField {
+		/// The entity the binding resolves from, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+		/// The field, dotted on the wire, eg `count` or `user.name`.
+		#[serde(with = "dotted")]
+		path: FieldPath,
+		/// As [`GetField`](Self::GetField)'s.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		component: Option<ReflectName>,
 	},
 	/// `await world.set_field(entity, path, value)`, replying with no value.
 	SetField {
@@ -88,6 +110,9 @@ pub enum WorldOp {
 		path: FieldPath,
 		/// The value to write.
 		value: Value,
+		/// As [`GetField`](Self::GetField)'s.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		component: Option<ReflectName>,
 	},
 	/// `await world.create_record(entity, collection, value, key)`, replying
 	/// with no value: a record of `collection` created, under `key` where
@@ -381,7 +406,57 @@ impl WorldOp {
 				.with(move |world| WorldWrite::despawn(world, entity))
 				.await
 				.map(|_| None),
-			Self::GetField { entity, path } => {
+			Self::GetField {
+				entity,
+				path,
+				component: Some(component),
+			} => {
+				Self::user_field(
+					&world,
+					config,
+					entity,
+					component,
+					path,
+					UserFieldOp::Get,
+				)
+				.await
+			}
+			Self::SetField {
+				entity,
+				path,
+				value,
+				component: Some(component),
+			} => {
+				Self::user_field(
+					&world,
+					config,
+					entity,
+					component,
+					path,
+					UserFieldOp::Set(value),
+				)
+				.await
+			}
+			Self::UnsetField {
+				entity,
+				path,
+				component: Some(component),
+			} => {
+				Self::user_field(
+					&world,
+					config,
+					entity,
+					component,
+					path,
+					UserFieldOp::Unset,
+				)
+				.await
+			}
+			Self::GetField {
+				entity,
+				path,
+				component: None,
+			} => {
 				world
 					.with(move |world| {
 						WorldRead::get_field(world, entity, path, &config)
@@ -392,9 +467,20 @@ impl WorldOp {
 				entity,
 				path,
 				value,
+				component: None,
 			} => world
 				.with(move |world| {
 					WorldWrite::set_field(world, entity, path, value, &config)
+				})
+				.await
+				.map(|_| None),
+			Self::UnsetField {
+				entity,
+				path,
+				component: None,
+			} => world
+				.with(move |world| {
+					WorldWrite::unset_field(world, entity, path, &config)
 				})
 				.await
 				.map(|_| None),
@@ -520,6 +606,27 @@ impl WorldOp {
 				.await
 				.map(Some),
 		}
+	}
+
+	/// Do `op` to the user's own `path` of the nearest `component` above
+	/// `entity`, waiting with no world access held.
+	async fn user_field(
+		world: &AsyncWorld,
+		config: ScriptConfig,
+		entity: Entity,
+		component: ReflectName,
+		path: FieldPath,
+		op: UserFieldOp,
+	) -> Result<Option<Value>> {
+		world
+			.with(move |world| {
+				WorldWrite::edit_user_field(
+					world, entity, &component, path, op, &config,
+				)
+			})
+			.await?
+			.wait()
+			.await
 	}
 
 	/// Check `value` against whatever `ident` declared, coercing it where the
