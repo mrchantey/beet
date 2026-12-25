@@ -592,6 +592,8 @@ impl RecordRows {
 	/// Keep the rows still listed, marked as they now stand, despawn the
 	/// rest, and clone a row for each entry new to the list. A collection
 	/// that failed to list keeps its rows as they were, and marks the list.
+	/// Nothing is left to do for a list its page has let go of, ie one
+	/// replaced as the user signs out.
 	fn reconcile(
 		world: &mut World,
 		entity: Entity,
@@ -599,6 +601,12 @@ impl RecordRows {
 		files: Vec<ListedFile>,
 		records: Option<ListedRecords>,
 	) -> Result {
+		// despawning a row runs what is queued, the despawn of the list and
+		// every row of it among them, so that runs first
+		world.flush();
+		if world.get_entity(entity).is_err() {
+			return OK;
+		}
 		let children = world
 			.get::<Children>(entity)
 			.map(|children| children.iter().collect::<Vec<_>>())
@@ -1654,6 +1662,21 @@ mod test {
 		.unwrap();
 		settle(&mut world).await;
 		world
+	}
+
+	/// A list whose page is let go of as its rows change, ie by a sign out,
+	/// is left to go.
+	#[beet_core::test]
+	async fn a_list_let_go_of_is_not_reconciled() {
+		let mut world = boot_swatches(&Device::default()).await;
+		rows(&mut world).len().xpect_eq(2);
+		let list = list(&mut world);
+		let listing = world.get::<RecordRows>(list).unwrap().clone();
+		world.commands().entity(list).despawn();
+		// both rows are gone from the listing, and from the world
+		RecordRows::reconcile(&mut world, list, &listing, Vec::new(), None)
+			.unwrap();
+		world.get_entity(list).is_err().xpect_true();
 	}
 
 	/// Each row's name, mark and what it shows, in list order.
