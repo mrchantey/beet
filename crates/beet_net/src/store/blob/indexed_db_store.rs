@@ -23,6 +23,10 @@ use web_sys::IdbTransactionMode;
 /// with a single object store keyed by [`FwdPath`] strings, opened as
 /// [`IndexedDbProtocol`] says: under its lock, one connection per database
 /// for this runtime.
+///
+/// ## Large files
+/// A file is one value under its key, so it is held whole to write or read any
+/// of it: one is taken up to 128 MiB, and a longer one refused by name.
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component)]
 #[component(on_insert = BlobStore::on_insert::<Self>)]

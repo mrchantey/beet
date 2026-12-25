@@ -211,7 +211,11 @@ mod test {
 		let served = source.clone();
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, ServerPlugin, RouterPlugin));
+			app.add_plugins((
+				WakeRunnerPlugin::minimal(),
+				ServerPlugin,
+				RouterPlugin,
+			));
 			app.world_mut().spawn(memory);
 			app.world_mut().run_async_local(async move |world| {
 				entry_build::load_entry(
