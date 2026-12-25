@@ -128,6 +128,7 @@ async fn start_tui(
 	#[cfg(all(
 		feature = "atproto",
 		feature = "native",
+		feature = "vault",
 		not(target_arch = "wasm32")
 	))]
 	TerminalUser::open(entity.world()).await?;

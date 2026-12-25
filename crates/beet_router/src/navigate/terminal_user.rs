@@ -199,11 +199,26 @@ mod test {
 					.ok();
 			},
 		);
-		AsyncRunner::settle_async_tasks(&mut world).await;
-		world.update_local();
+		// the server parks its task, so there is no settling to wait for
+		world
+			.run_async_local_then(async move |world| {
+				poll_ext::poll_async(async || {
+					let is_open = world
+						.with(|world: &mut World| {
+							world.contains_resource::<UserSignIn>()
+						})
+						.await;
+					Ok(match is_open {
+						true => ControlFlow::Continue(()),
+						false => ControlFlow::Break(()),
+					})
+				})
+				.await
+			})
+			.await
+			.unwrap();
 		user(&world).xpect_none();
 		world.global().contains::<HomeTableStore>().xpect_false();
-		world.contains_resource::<UserSignIn>().xpect_false();
 	}
 
 	/// A package that signs nobody in opens nobody's account.

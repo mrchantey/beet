@@ -60,6 +60,7 @@ pub use record_params_sync::*;
 	feature = "tui",
 	feature = "atproto",
 	feature = "native",
+	feature = "vault",
 	not(target_arch = "wasm32")
 ))]
 mod terminal_user;
@@ -67,6 +68,7 @@ mod terminal_user;
 	feature = "tui",
 	feature = "atproto",
 	feature = "native",
+	feature = "vault",
 	not(target_arch = "wasm32")
 ))]
 pub(crate) use terminal_user::*;

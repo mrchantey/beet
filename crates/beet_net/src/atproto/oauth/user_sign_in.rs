@@ -119,7 +119,7 @@ impl UserSignIn {
 
 	/// Where the session of this machine's user is kept, one for every
 	/// terminal they open.
-	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+	#[cfg(all(feature = "vault", feature = "fs", not(target_arch = "wasm32")))]
 	pub fn terminal_store() -> SecretStore {
 		SecretStore::new(UserSecretStore::default().with_folder(Self::FOLDER))
 	}
