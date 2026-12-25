@@ -95,6 +95,10 @@ impl Plugin for ThreadPlugin {
 			)
 			.add_observer(insert_tool_definition);
 
+		// an agent's reads and acts of the browser it is in
+		#[cfg(feature = "page")]
+		app.install_types::<BrowserToolset>();
+
 		// an agent of the Agent Client Protocol, each session's thread sent
 		// to its client before its prompt is settled
 		#[cfg(feature = "acp")]

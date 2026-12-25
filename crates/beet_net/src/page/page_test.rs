@@ -14,6 +14,7 @@ pub async fn run(browser: Browser, serve: impl Fn(&str) -> Url) {
 	suite.evaluates().await;
 	suite.locates().await;
 	suite.keeps_beets_realm_apart().await;
+	suite.outlines().await;
 	suite.clicks_and_navigates().await;
 	suite.types_text().await;
 	suite.typing_appends().await;
@@ -459,6 +460,61 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 			.await
 			.unwrap()
 			.xpect_eq(value!("beet"));
+		self.close(tab).await;
+	}
+
+	async fn outlines(&mut self) {
+		let (tab, page) = self
+			.open(
+				r#"<h1>Guest <em>book</em></h1>
+				<p>Is there <b>parking</b>?</p><p style="display:none">Unseen</p>
+				<div style="visibility:hidden">Hidden<i style="visibility:visible">Shown</i></div>
+				<a href="/rules">The rules</a>
+				<form><label>Reply <textarea id="reply">Yes</textarea></label>
+				<input type="password" value="hunter2" aria-label="Password">
+				<input autocomplete="one-time-code" value="123456" placeholder="Code">
+				<label><input type="checkbox" checked> Tell me</label>
+				<select aria-label="Room"><option>One</option><option selected>Two</option></select>
+				<button disabled>Send</button></form>
+				<iframe title="Another page" srcdoc="Within"></iframe>
+				<script>const unread = "script";</script>"#,
+			)
+			.await;
+		let outline = page.outline().await.unwrap();
+		outline
+			.iter()
+			.map(|item| {
+				(
+					item.role.as_str(),
+					item.name.as_str(),
+					item.value.as_deref(),
+					item.secret,
+					item.node.is_some(),
+				)
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				("heading", "Guest book", None, false, false),
+				("text", "Is there parking?", None, false, false),
+				("text", "Shown", None, false, false),
+				("link", "The rules", None, false, true),
+				("textbox", "Reply", Some("Yes"), false, true),
+				("textbox", "Password", None, true, true),
+				("textbox", "Code", None, true, true),
+				("checkbox", "Tell me", Some("checked"), false, true),
+				("combobox", "Room", Some("Two"), false, true),
+				("button", "Send", None, false, true),
+				("frame", "Another page", None, false, false),
+			]);
+		outline.iter().filter(|item| item.disabled).count().xpect_eq(1);
+		// each names the element it is of, whose line is the same asked alone
+		for item in outline.iter().filter(|item| item.node.is_some()) {
+			page.element(item.node.clone().unwrap())
+				.outline()
+				.await
+				.unwrap()
+				.xpect_eq(item.clone());
+		}
 		self.close(tab).await;
 	}
 
