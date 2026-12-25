@@ -7,7 +7,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::reflect::serde::TypedReflectDeserializer;
-use serde::de::DeserializeSeed;
 
 /// The world mutations a script can express, and the schema lookup that
 /// precedes one.
@@ -407,8 +406,11 @@ impl WorldWrite {
 					// straight off the `Value`, no JSON hop: `ValueDeserializer`
 					// is a real serde data format, so the reflect boundary reads
 					// the same currency the rest of the bridge speaks.
-					TypedReflectDeserializer::new(registration, &registry)
-						.deserialize(ValueDeserializer::new(value.clone()))
+					ValueDeserializer::new(value.clone())
+						.read_seed(TypedReflectDeserializer::new(
+							registration,
+							&registry,
+						))
 						.map_err(|err| {
 							bevyhow!(
 								"failed to read `{}` from {value}: {err}",

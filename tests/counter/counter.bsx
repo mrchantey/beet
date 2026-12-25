@@ -1,0 +1,6 @@
+<main bx:scope="counter">
+	<h1>Counter</h1>
+	<p>counted {$record:count=0}</p>
+	<button class="btn btn-filled" bx:event:click="target.with_field('count', count => count + 1)">More</button>
+	<button class="btn btn-tonal" bx:event:click="target.with_field('count', count => count - 1)">Less</button>
+</main>

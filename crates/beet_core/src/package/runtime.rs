@@ -24,6 +24,7 @@
 //! ```
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
+use alloc::collections::BTreeSet;
 use bevy::reflect::CreateTypeData;
 
 /// One binary the package ships, a child of [`Package`], hoisted into
@@ -44,7 +45,10 @@ use bevy::reflect::CreateTypeData;
 /// ```
 ///
 /// `features` are the cargo features of the binary crate the runtime is
-/// built from, default features off: what its build passes cargo, and what
+/// built from, default features off, those written being exactly what it holds.
+/// Left out, they are derived: the platform's [floor](Platform::floor) and
+/// what the types in the package's documents need ([`ReflectCargoFeature`]).
+/// They are what its build passes cargo, and what
 /// the compiler expands into its [`crates`](Self::crates) through the
 /// compiling binary's own registration, so a requirement is checked against
 /// a runtime before it is ever built.
@@ -63,11 +67,19 @@ pub struct Runtime {
 	pub name: RuntimeName,
 	/// What it runs on, which fixes its files.
 	pub platform: Platform,
-	/// The binary crate's cargo features it is built with.
+	/// The binary crate's cargo features it is built with, derived from the
+	/// package's documents by the compile where none are written.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	#[reflect(@OnMissing::Zero)]
 	#[reflect(default)]
 	pub features: Vec<SmolStr>,
+	/// The most KiB its build may be, past which the build is refused: a
+	/// browser's module as the wire carries it, brotli compressed, any other
+	/// platform's binary as it is.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[reflect(@OnMissing::Zero)]
+	#[reflect(default)]
+	pub size_budget_kib: Option<u32>,
 	/// The crates a document may verify against, the shape
 	/// [`CrateRegistration`] carries, written by the compiler.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -104,6 +116,22 @@ impl Runtime {
 			.collect()
 	}
 
+	/// Refuse a build of `size` bytes over the
+	/// [`size_budget_kib`](Self::size_budget_kib), naming both.
+	pub fn check_budget(&self, size: usize) -> Result {
+		match self.size_budget_kib {
+			Some(budget) if size > budget as usize * 1024 => bevybail!(
+				"the runtime `{}` for `{}` is {} KiB, over its {budget} KiB \
+				 budget (`size_budget_kib`): cut what it holds, or raise the \
+				 budget",
+				self.name,
+				self.platform,
+				size.div_ceil(1024)
+			),
+			_ => OK,
+		}
+	}
+
 	/// This runtime with its [`crates`](Self::crates) written: `binary`, the
 	/// compiling binary's own registration, built at this runtime's
 	/// [`features`](Self::features) ([`CrateRegistration::built_with`]), or as
@@ -127,6 +155,20 @@ impl Runtime {
 			RuntimeCrate::of(&built),
 		)]);
 		self.xok()
+	}
+
+	/// This runtime with the features it leaves out derived, its platform's
+	/// [floor](Platform::floor) and each of `needs`: unchanged where it
+	/// writes its own, or its platform has no floor.
+	pub fn with_derived_features(mut self, needs: &BTreeSet<SmolStr>) -> Self {
+		if self.features.is_empty()
+			&& let Some(floor) = self.platform.floor()
+		{
+			self.features = core::iter::once(SmolStr::new_static(floor))
+				.chain(needs.iter().cloned())
+				.collect();
+		}
+		self
 	}
 
 	/// The registrations a binary of this runtime spawns, read off its
@@ -272,6 +314,13 @@ impl Platform {
 	pub const WASM: &'static str = "main.wasm";
 	/// A browser runtime's wasm-bindgen glue, or the whole of a thin one.
 	pub const JS: &'static str = "main.js";
+
+	/// The feature of the least binary that runs a document on this
+	/// platform, what a [`Runtime`] writing no features starts from: a
+	/// browser's alone, a native binary and firmware naming their own.
+	pub fn floor(&self) -> Option<&'static str> {
+		matches!(self, Self::Browser).then_some("web")
+	}
 
 	/// Whether a build for this platform is an operating system's binary,
 	/// built by cargo for its triple rather than for a browser or bare
@@ -624,4 +673,30 @@ impl RuntimeNeed {
 
 	/// This need with no thin runtime able to serve any of it.
 	pub fn into_full(self) -> Self { Self::full(self.boot()) }
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+
+	/// A build over its budget is refused naming both sizes, one within it or
+	/// with none passes.
+	#[crate::test]
+	fn refuses_a_build_over_its_budget() {
+		let mut runtime = Runtime {
+			name: RuntimeName::parse("counter").unwrap(),
+			platform: Platform::Browser,
+			features: default(),
+			size_budget_kib: Some(2),
+			crates: default(),
+		};
+		runtime.check_budget(2048).xpect_ok();
+		runtime
+			.check_budget(2049)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`counter` for `browser` is 3 KiB, over its 2 KiB");
+		runtime.size_budget_kib = None;
+		runtime.check_budget(usize::MAX).xpect_ok();
+	}
 }

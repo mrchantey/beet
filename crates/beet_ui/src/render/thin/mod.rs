@@ -8,11 +8,14 @@
 //! there that a script would get wrong raises the page to a full runtime
 //! instead, so a page is never served by halves.
 //!
+//! Writing one is what serves pages, so rides the `thin` feature: a build
+//! without it writes each such page for a full runtime.
+//!
 //! [`RuntimeNeed`]: beet_core::prelude::RuntimeNeed
 //! [`Platform::ThinWebRuntime`]: beet_core::prelude::Platform::ThinWebRuntime
 mod node_path;
 pub use node_path::*;
-#[cfg(all(feature = "json", feature = "action"))]
+#[cfg(feature = "thin")]
 mod page_records;
 #[cfg(feature = "json")]
 mod page_table;
@@ -20,7 +23,7 @@ mod page_table;
 pub use page_table::*;
 mod thin_page;
 pub use thin_page::*;
-#[cfg(all(feature = "json", feature = "action"))]
+#[cfg(feature = "thin")]
 mod thin_web_runtime;
-#[cfg(all(feature = "json", feature = "action"))]
+#[cfg(feature = "thin")]
 pub use thin_web_runtime::*;

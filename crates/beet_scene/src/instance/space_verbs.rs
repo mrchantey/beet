@@ -89,13 +89,23 @@ impl SpaceVerbs {
 		for list in lists {
 			RecordRows::list(world, list);
 		}
+		// one still on its first read, or failed, holds no layers yet and is
+		// read again too, what it asks for being from before the change
 		let bound = world
-			.query_filtered::<(Entity, &Record), With<LayeredRecord>>()
+			.query::<(Entity, &Record, Has<LayeredRecord>)>()
 			.iter(world)
-			.filter_map(|(entity, record)| (entity, record.id.clone()?).xsome())
+			.filter_map(|(entity, record, is_layered)| {
+				let id = record.id.clone()?;
+				(is_layered || matches!(id, RecordId::Named { .. }))
+					.then_some((entity, id, is_layered))
+			})
 			.collect::<Vec<_>>();
-		for (entity, id) in bound {
-			LayeredRecord::set_aside(world, entity);
+		for (entity, id, is_layered) in bound {
+			// what one never loaded holds was never sent, and is laid over
+			// what is read
+			if is_layered {
+				LayeredRecord::set_aside(world, entity);
+			}
 			LayeredRecord::read(world, entity, id);
 		}
 	}
@@ -318,6 +328,89 @@ mod test {
 		world.trigger(UserAccountChanged);
 		settle(&mut world).await;
 		titles(&mut world).xpect_eq(vec!["plant"]);
+	}
+
+	/// A record still on its first read as its user signs in shows what is
+	/// theirs, the read begun before never landing over it, which would store
+	/// what is theirs in the space it was read from.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_read_in_flight_is_overtaken() {
+		const SETTINGS: &str = "org.beet.beetmania.settings";
+		let store = async |motto: &str| {
+			let store = InMemoryTableStore::new();
+			TableStore::new(store.clone())
+				.put(
+					SETTINGS,
+					StoredRow::new(
+						"self",
+						Row::from_value(value!({
+							"$type": SETTINGS,
+							"motto": motto
+						}))
+						.unwrap(),
+					)
+					.unwrap(),
+					Precondition::Any,
+				)
+				.await
+				.unwrap();
+			store
+		};
+		let motto = |world: &mut World| {
+			world
+				.query_once::<&Record>()
+				.into_iter()
+				.find(|record| !record.is_inline())
+				.and_then(|record| {
+					record.value["motto"].as_str().ok().map(str::to_string)
+				})
+		};
+		let entry = r#"<main>
+	<Collection name="org.beet.beetmania.settings">
+		<StringField name="motto" default="none"/>
+	</Collection>
+	<p {Record{id:"org.beet.beetmania.settings"}}>{$record:motto}</p>
+</main>"#;
+		let visitor = FaultyTableStore::new(store("a visitor's").await);
+		let held = visitor.hold();
+		let mut world = unsettled(
+			&[("main.bsx", entry)],
+			(UserTableStore, TableStore::new(visitor.clone())),
+		)
+		.await
+		.unwrap();
+		// turns enough for the first read to reach the store and park there
+		let turns = async |world: &mut World| {
+			for _ in 0..100 {
+				world.update_local();
+				time_ext::sleep_millis(1).await;
+			}
+		};
+		turns(&mut world).await;
+		visitor.calls(TableOp::Get).xpect_greater_than(0);
+
+		let user =
+			world.query_filtered_once::<Entity, With<UserTableStore>>()[0];
+		world
+			.entity_mut(user)
+			.insert(TableStore::new(store("the user's").await));
+		world.trigger(UserAccountChanged);
+		turns(&mut world).await;
+		motto(&mut world).unwrap().xpect_eq("the user's");
+		drop(held);
+		settle(&mut world).await;
+		motto(&mut world).unwrap().xpect_eq("the user's");
+		TableStore::new(visitor)
+			.get(SETTINGS, "self")
+			.await
+			.unwrap()
+			.unwrap()
+			.into_row()
+			.field("motto")
+			.unwrap()
+			.as_str()
+			.unwrap()
+			.xpect_eq("a visitor's");
 	}
 
 	/// Two people of one device keep their records apart, what a visitor made

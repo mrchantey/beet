@@ -67,7 +67,7 @@ impl Plugin for DomInputPlugin {
 			// the frame's first thing, so a control's write reaches its document
 			// in this frame's sync pass rather than the next
 			.add_systems(First, drain_dom_input);
-		#[cfg(feature = "template")]
+		#[cfg(feature = "controls")]
 		app.install_types::<FormPlugin>();
 	}
 }

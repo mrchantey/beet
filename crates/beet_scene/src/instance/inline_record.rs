@@ -49,6 +49,36 @@ pub struct LayeredRecord {
 	stored: Option<Value>,
 }
 
+/// How many times a [`Record`] was read from its layers, so only its latest
+/// read lands, never one begun before its user signed in, and never cloned, so
+/// a record cloned from a prefab counts its own.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+#[component(clone_behavior = Ignore)]
+pub(super) struct RecordReads(u64);
+
+impl RecordReads {
+	/// Begin a read of the record on `entity`, overtaking any in flight, its
+	/// surface held until it lands ([`Loading::hold`]).
+	pub(super) fn begin(entity: &mut EntityWorldMut) -> Self {
+		let read = Self(entity.get::<Self>().map_or(0, |reads| reads.0 + 1));
+		entity.insert(read);
+		Loading::hold::<LayeredRecord>(entity);
+		read
+	}
+
+	/// Whether no later read of the record on `entity` has begun.
+	pub(super) fn is_latest(self, world: &World, entity: Entity) -> bool {
+		world.get::<Self>(entity) == Some(&self)
+	}
+
+	/// End this read, its surface released unless a later one holds it.
+	pub(super) fn end(self, entity: &mut EntityWorldMut) {
+		if entity.get::<Self>() == Some(&self) {
+			Loading::release::<LayeredRecord>(entity);
+		}
+	}
+}
+
 impl LayeredRecord {
 	/// Whether the stored value has been read over the default. Nothing is
 	/// stored before it, what the user set meanwhile kept over what is read.
@@ -175,8 +205,8 @@ impl LayeredRecord {
 			loaded: false,
 			stored: None,
 		});
-		Loading::hold::<LayeredRecord>(&mut entity_mut);
-		world.entity_mut(entity).run_async_local(
+		let reading = RecordReads::begin(&mut entity_mut);
+		entity_mut.run_async_local(
 			async move |entity: AsyncEntity| -> Result {
 				let read = async {
 					Ok::<_, RecordFailure>((
@@ -187,6 +217,10 @@ impl LayeredRecord {
 				.await;
 				entity
 					.with_world(move |world, entity| {
+						// a later read asked the layers after this one did
+						if !reading.is_latest(world, entity) {
+							return;
+						}
 						match read {
 							Ok((stored, drafted)) => {
 								Self::load(world, entity, &id, stored);
@@ -195,7 +229,7 @@ impl LayeredRecord {
 							Err(failure) => Self::fail(world, entity, failure),
 						}
 						if let Ok(mut entity) = world.get_entity_mut(entity) {
-							Loading::release::<LayeredRecord>(&mut entity);
+							reading.end(&mut entity);
 						}
 					})
 					.await

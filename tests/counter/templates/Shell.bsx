@@ -1,0 +1,4 @@
+<!-- the page shell, booting this entry in the tab at once -->
+<PageShell>
+	<Wasm package="/package" server="dom" slot="head"/>
+</PageShell>

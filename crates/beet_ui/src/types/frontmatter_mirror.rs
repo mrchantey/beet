@@ -23,7 +23,6 @@ use bevy::reflect::PartialReflect;
 use bevy::reflect::Reflect;
 use bevy::reflect::TypeRegistry;
 use bevy::reflect::serde::TypedReflectDeserializer;
-use serde::de::DeserializeSeed;
 
 /// One document's frontmatter components, read off its package record entry,
 /// see the module docs.
@@ -89,8 +88,11 @@ impl FrontmatterMirror {
 				continue;
 			};
 			let name = registration.type_info().type_path_table().short_path();
-			let patch = TypedReflectDeserializer::new(registration, registry)
-				.deserialize(ValueDeserializer::new(value.clone()))
+			let patch = ValueDeserializer::new(value.clone())
+				.read_seed(TypedReflectDeserializer::new(
+					registration,
+					registry,
+				))
 				.map_err(|err| {
 					bevyhow!(
 						"`{path}` declares `{name}`, which does not read: {err}"

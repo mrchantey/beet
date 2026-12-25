@@ -30,7 +30,9 @@
 //!   a file the patch holds lands on the hunk holding its line instead.
 mod parser;
 mod patch;
+mod patch_plugin;
 mod view;
 pub use parser::*;
 pub use patch::*;
+pub use patch_plugin::*;
 pub use view::*;

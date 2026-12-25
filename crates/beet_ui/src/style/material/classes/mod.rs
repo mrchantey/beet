@@ -42,9 +42,14 @@ pub use table::*;
 pub use typography::*;
 pub use utilities::*;
 
-/// Returns all Material Design component rules.
+/// Every Material Design component rule, a widget family's with its feature. A
+/// rule for a plain element (`<table>`, `<form>`, `<main>`) is always held, as
+/// a document writes one with no widget.
+///
+/// The order is the cascade's: a later rule wins a tie.
 pub fn all_rules() -> Vec<Rule> {
-	let mut rules = vec![
+	let mut rules = Vec::new();
+	rules.extend([
 		button_base(),
 		button_filled(),
 		button_outlined(),
@@ -92,15 +97,10 @@ pub fn all_rules() -> Vec<Rule> {
 		elevation_3(),
 		elevation_4(),
 		elevation_5(),
-		app_bar(),
-		app_bar_scrolled(),
-		app_bar_nav(),
-		app_bar_nav_link(),
-		app_bar_leading(),
-		app_bar_title(),
-		app_bar_terminal(),
-		// the `@media screen` narrow-screen app-bar wrap, ignored by charcell
-		app_bar_web(),
+	]);
+	#[cfg(feature = "chrome")]
+	rules.extend(page_bar_rules());
+	rules.extend([
 		footer(),
 		footer_side(),
 		container(),
@@ -119,48 +119,18 @@ pub fn all_rules() -> Vec<Rule> {
 		hr_prose(),
 		// terminal-only heading hue, gated behind `@media` Terminal
 		terminal_headings(),
+		// a page's main column
 		main_content(),
 		main_content_basis(),
 		main_content_measure(),
 		page(),
-		// form controls — state/compound rules first so they win the cascade
-		input_focus(),
-		checkbox_focus(),
-		slider_focus(),
-		select_focus(),
-		form_layout(),
-		narrow_form(),
-		form_button(),
-		label_field(),
-		input_base(),
-		input_outlined(),
-		input_filled(),
-		input_text(),
-		checkbox_base(),
-		checkbox_size_screen(),
-		slider_base(),
-		color_field(),
-		color_swatch_screen(),
-		select_base(),
-		select_outlined(),
-		select_filled(),
-		select_text(),
-		// trails both control bases so the terminal padding trim wins over them
-		control_terminal(),
-		// trail `.input` so a color's hex and a slider's number keep their
-		// narrower widths
-		color_hex(),
-		slider_field(),
-		slider_field_number(),
-		slider_field_slider_screen(),
-		// the dropdown state rules trail their base so they win the cascade
-		select_dropdown(),
-		select_filter(),
-		select_option(),
-		select_option_active(),
-		select_option_selected(),
-		error_text(),
-		error_box(),
+	]);
+	#[cfg(feature = "controls")]
+	rules.extend(control_focus_rules());
+	rules.extend([form_layout(), narrow_form(), form_button(), label_field()]);
+	#[cfg(feature = "controls")]
+	rules.extend(control_rules());
+	rules.extend([
 		// table (the `.table-vertical-borders` column dividers are drawn per target:
 		// an adjacent-sibling rule in `browser_overrides.css` on the web, the
 		// `apply_table_vertical_borders` decorate system on the terminal)
@@ -170,43 +140,12 @@ pub fn all_rules() -> Vec<Rule> {
 		table_th(),
 		table_td(),
 		table_cell_focus(),
-		// a record's marks, failed after unsaved so a record both reads failed
-		record_unsaved(),
-		record_failed(),
-		record_params_stale(),
-		record_params_failed(),
-		record_changed(),
-		record_open(),
-		record_label(),
-		row_marks(),
-		// sidebar (the generic disclosure rules live in `style::elements`)
-		sidebar_summary(),
-		sidebar_branch(),
-		sidebar_caret(),
-		sidebar_caret_web(),
-		sidebar_caret_closed(),
-		sidebar_caret_collapsed(),
-		sidebar_list(),
-		sidebar(),
-		sidebar_web(),
-		sidebar_terminal(),
-		// responsive: the narrow-screen drawer overlay (after the width rules so
-		// its `max-width` cap wins the tie), the collapse, and the header toggle
-		// that drives them
-		sidebar_overlay(),
-		sidebar_hidden(),
-		menu_button(),
-		menu_button_visible(),
-		sidebar_link(),
-		sidebar_active(),
-		// keeps the active pill on hover (the dark-scheme hover state layer would
-		// otherwise clear it); higher specificity than the shared `:hover` layer.
-		sidebar_active_hover(),
-		sidebar_item(),
-		sidebar_label(),
-		// terminal padding-strip last so it wins the tie over both the web
-		// `.sidebar-link` and `.sidebar-label` padding (later rule wins ties)
-		sidebar_link_terminal(),
+	]);
+	#[cfg(feature = "controls")]
+	rules.extend(record_rules());
+	#[cfg(feature = "chrome")]
+	rules.extend(sidebar_rules());
+	rules.extend([
 		// utilities
 		hidden(),
 		text_align(TEXT_LEFT, TextAlign::Left),
@@ -241,22 +180,148 @@ pub fn all_rules() -> Vec<Rule> {
 		hover_surface_light(),
 		// accessibility — global state rules
 		disabled_state(),
-		// the `@media screen` app-bar override, ignored by charcell
-		app_bar_nav_web(),
-		// after the nav's display rules so the narrow-viewport hide wins ties
-		app_bar_nav_hidden(),
+	]);
+	#[cfg(feature = "chrome")]
+	rules.extend(page_bar_nav_rules());
+	rules.extend([
 		// viewport-fill: both targets fill the window so the footer pins to the
 		// bottom (charcell resolves `100vh` against the cell viewport)
 		page_fill_viewport(),
 		container_grow(),
-	];
+	]);
 	// prose heading sizes (the MD3 type scale per `<h1>`..`<h6>`); appended so
 	// these tag rules win the cascade over the user-agent heading defaults.
 	rules.extend(heading_sizes());
 	// the terminal's collapsed caret, outranking `sidebar_caret_closed` by
 	// specificity rather than order
+	#[cfg(feature = "chrome")]
 	rules.extend(sidebar_caret_collapsed_terminal());
 	rules
+}
+
+/// The app bar's.
+#[cfg(feature = "chrome")]
+fn page_bar_rules() -> Vec<Rule> {
+	vec![
+		app_bar(),
+		app_bar_scrolled(),
+		app_bar_nav(),
+		app_bar_nav_link(),
+		app_bar_leading(),
+		app_bar_title(),
+		app_bar_terminal(),
+		// the `@media screen` narrow-screen app-bar wrap, ignored by charcell
+		app_bar_web(),
+	]
+}
+
+/// The form controls' focus rings, state rules ahead of the bases they
+/// outrank.
+#[cfg(feature = "controls")]
+fn control_focus_rules() -> Vec<Rule> {
+	vec![
+		input_focus(),
+		checkbox_focus(),
+		slider_focus(),
+		select_focus(),
+	]
+}
+
+/// The form controls'.
+#[cfg(feature = "controls")]
+fn control_rules() -> Vec<Rule> {
+	vec![
+		input_base(),
+		input_outlined(),
+		input_filled(),
+		input_text(),
+		checkbox_base(),
+		checkbox_size_screen(),
+		slider_base(),
+		color_field(),
+		color_swatch_screen(),
+		select_base(),
+		select_outlined(),
+		select_filled(),
+		select_text(),
+		// trails both control bases so the terminal padding trim wins over them
+		control_terminal(),
+		// trail `.input` so a color's hex and a slider's number keep their
+		// narrower widths
+		color_hex(),
+		slider_field(),
+		slider_field_number(),
+		slider_field_slider_screen(),
+		// the dropdown state rules trail their base so they win the cascade
+		select_dropdown(),
+		select_filter(),
+		select_option(),
+		select_option_active(),
+		select_option_selected(),
+		error_text(),
+		error_box(),
+	]
+}
+
+/// A record's marks, on the controls and rows showing it.
+#[cfg(feature = "controls")]
+fn record_rules() -> Vec<Rule> {
+	vec![
+		// a record's marks, failed after unsaved so a record both reads failed
+		record_unsaved(),
+		record_failed(),
+		record_params_stale(),
+		record_params_failed(),
+		record_changed(),
+		record_open(),
+		record_label(),
+		row_marks(),
+	]
+}
+
+/// The sidebar's, the generic disclosure rules living in `style::elements`.
+#[cfg(feature = "chrome")]
+fn sidebar_rules() -> Vec<Rule> {
+	vec![
+		sidebar_summary(),
+		sidebar_branch(),
+		sidebar_caret(),
+		sidebar_caret_web(),
+		sidebar_caret_closed(),
+		sidebar_caret_collapsed(),
+		sidebar_list(),
+		sidebar(),
+		sidebar_web(),
+		sidebar_terminal(),
+		// responsive: the narrow-screen drawer overlay (after the width rules so
+		// its `max-width` cap wins the tie), the collapse, and the header toggle
+		// that drives them
+		sidebar_overlay(),
+		sidebar_hidden(),
+		menu_button(),
+		menu_button_visible(),
+		sidebar_link(),
+		sidebar_active(),
+		// keeps the active pill on hover (the dark-scheme hover state layer would
+		// otherwise clear it); higher specificity than the shared `:hover` layer.
+		sidebar_active_hover(),
+		sidebar_item(),
+		sidebar_label(),
+		// terminal padding-strip last so it wins the tie over both the web
+		// `.sidebar-link` and `.sidebar-label` padding (later rule wins ties)
+		sidebar_link_terminal(),
+	]
+}
+
+/// The app bar's navigation per viewport, after the hover and state rules it outranks.
+#[cfg(feature = "chrome")]
+fn page_bar_nav_rules() -> Vec<Rule> {
+	vec![
+		// the `@media screen` app-bar override, ignored by charcell
+		app_bar_nav_web(),
+		// after the nav's display rules so the narrow-viewport hide wins ties
+		app_bar_nav_hidden(),
+	]
 }
 
 #[cfg(test)]

@@ -18,7 +18,6 @@ use bevy_reflect::TypeRegistration;
 use bevy_reflect::TypeRegistry;
 use bevy_reflect::serde::TypedReflectSerializer;
 use core::any::TypeId;
-use serde::Serialize;
 
 /// Builds a [`SceneBody`] from a [`World`] by extracting some entities and
 /// resources as resolved values.
@@ -475,8 +474,7 @@ impl<'w> TemplateBuilder<'w> {
 		registration: &TypeRegistration,
 		registry: &TypeRegistry,
 	) -> Result<Value> {
-		TypedReflectSerializer::new(value, registry)
-			.serialize(ValueSerializer)
+		ValueSerializer::write(&TypedReflectSerializer::new(value, registry))
 			.map_err(|err| {
 				bevyhow!("`{}`: {err}", registration.type_info().type_path())
 			})

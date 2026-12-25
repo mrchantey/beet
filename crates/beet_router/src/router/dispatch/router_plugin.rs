@@ -23,42 +23,13 @@ impl Plugin for RouterPlugin {
 	fn build(&self, app: &mut App) {
 		// stores, secrets, themes and rules resolve by ancestry
 		app.install_types::<CorePlugin>();
-		// the table wire protocol over a route (`<Route path="tables"
-		// {ServeTables}/>`), the table twin of `ServeBlobs`, gated as its
-		// std-only `scene_routes` module is
 		// a route run inside its package's tables (`PartitionAction`), and
 		// the handler its host runs it with
 		#[cfg(feature = "std")]
 		app.install_types::<PartitionActionMiddleware>();
-		#[cfg(all(feature = "std", feature = "json"))]
-		app.register_type::<ServeTables>()
-			.register_type::<RequireRuntimeKey>()
-			// a partition moved between table stores and proved moved
-			.register_type::<CopyTables>()
-			.register_type::<VerifyTables>()
-			.register_type::<VerifyStores>()
-			.register_type::<ExportTables>();
-		// check g's run through a deployed stage's mount
-		#[cfg(all(feature = "std", feature = "json", feature = "testing"))]
-		app.register_type::<TableConformance>();
-		// a package's own records served to its visitors (`<ServeRecords/>`)
-		#[cfg(all(feature = "std", feature = "json", feature = "scene"))]
-		app.install_types::<ServeRecords>();
-		// a site's user signed in to their own account from its pages
-		// (`<AtprotoSignInRoutes/>`)
-		#[cfg(feature = "atproto")]
-		app.install_types::<(AtprotoPlugin, AtprotoSignInRoutes)>()
-			.add_observer(AtprotoSignInRoutes::sign_in)
-			.add_observer(AtprotoSignInRoutes::offer_account)
-			.add_observer(AtprotoSignInRoutes::create_account)
-			.add_observer(AtprotoSignInRoutes::sign_out);
 		// the pages of a PDS (`<PdsPages/>`)
 		#[cfg(feature = "pds_host")]
 		app.install_types::<PdsPages>();
-		// the signed purge of a Worker's cache (`<PurgeCache path=".."/>`)
-		#[cfg(all(feature = "std", feature = "json"))]
-		app.install_types::<PurgeCache>()
-			.register_type::<PurgeCacheHandler>();
 		app.install_types::<(
 			ActionPlugin,
 			AsyncPlugin,
@@ -67,35 +38,12 @@ impl Plugin for RouterPlugin {
 			// routerless runtime can author one too.
 			BootstrapPlugin,
 		)>()
-		// the eight triggers that dirty a `RouteTree`: a path landing or
-		// leaving (a `PathPartial` insert/remove, a root one included, so a
-		// routeless router still owns a tree), an action landing on a path
-		// (`ActionMeta` insert), a route being hidden or unhidden (`RouteHidden`
-		// insert/remove), a reader declaring its params (a `RouteParams` or
-		// `SubtreeParams` insert, which can land after its route joined
-		// the tree, ie a `children!` step spawned behind the route), and a
-		// template build settling its slots (`SpawnTemplate`, which
-		// reparents routes without touching any of those). Each just wakes
-		// `rebuild_dirty_route_trees`, which resolves what actually changed.
-		.add_observer(queue_route_tree_rebuild_on_insert::<PathPartial>)
-		.add_observer(queue_route_tree_rebuild_on_remove::<PathPartial>)
-		.add_observer(queue_route_tree_rebuild_on_action)
-		.add_observer(queue_route_tree_rebuild_on_insert::<RouteHidden>)
-		.add_observer(queue_route_tree_rebuild_on_remove::<RouteHidden>)
-		.add_observer(queue_route_tree_rebuild_on_insert::<RouteParams>)
-		.add_observer(queue_route_tree_rebuild_on_insert::<SubtreeParams>)
-		.add_observer(rebuild_route_tree_on_build)
-		// a build's wakes wait for it to end, so its routes rebuild once
-		.init_resource::<DeferredRouteTreeWakes>()
-		.add_observer(rebuild_route_trees_on_batch_end)
-		// a replaced route outlives the swap while a request holds it
-		.add_systems(Update, despawn_idle_retired);
+		.install_types::<(RouteTreePlugin, PackageTypesPlugin)>();
 		// documents read as scenes, and a loaded scene's routes settle their
 		// parents after the load, on every target that loads scenes (the esp
 		// scene server among them).
 		#[cfg(feature = "scene")]
-		app.install_types::<ScenePlugin>()
-			.add_observer(rebuild_route_trees_on_load);
+		app.install_types::<ScenePlugin>();
 		// `CfgExcluded` (a beet_core component) is reported here, where
 		// dispatch lives: an unmet declaration fails any call at or under it
 		// naming the missing features.
@@ -185,6 +133,9 @@ impl Plugin for RouterPlugin {
 			// registry, and every scene route renders through the render
 			// target registry
 			app.install_types::<(ParsePlugin, RenderPlugin)>();
+			// the widgets and click scripts a routed document names
+			#[cfg(feature = "scene")]
+			app.install_types::<BsxDefaultsPlugin>();
 			// the Office formats a route serves and writes
 			#[cfg(feature = "ooxml")]
 			app.install_types::<OoxmlPlugin>();
@@ -232,10 +183,8 @@ impl Plugin for RouterPlugin {
 				.register_type::<Layout>()
 				.register_type::<ServerIsland>()
 				.register_type::<ServerIslandsRoute>()
-				// the declared icon set `RouteHead` links, deriving its own files,
-				// and the social cards it points each page's preview at
+				// the declared icon set `RouteHead` links, deriving its own files
 				.register_type::<IconSet>()
-				.install_types::<SocialCards>()
 				// what a `<FolderIndex item=..>` card reads beside its entry's frontmatter
 				.register_type::<FolderEntry>()
 				.install(PageClasses::declare_scheme_on::<Layout>())
@@ -257,30 +206,10 @@ impl Plugin for RouterPlugin {
 					// site's under its own chrome
 					// (`<PageShell flow=ShellFlow::Document>`)
 					PageShell,
-					// the machine-readable faces of a site, each an opt-in static
-					// route scoped by where it is declared
-					Robots,
-					Sitemap,
-					RssFeed,
 					// the island route, declared once at a router's root, and the
 					// live region of a page it answers
 					ServerIslands,
-					// the standard blob-store agent toolset, for agent scenes (eg a
-					// thread's `<StoreToolset/>`); the store itself is mounted with a
-					// plain `{FsStore{path:..}}`.
-					StoreToolset,
 				)>();
-			// the search index is a json document, so it rides the format's
-			// feature
-			#[cfg(feature = "json")]
-			app.install_types::<SearchIndex>();
-			// the runtime's own state at `/status`, html for a person and json
-			// for a probe, opted into like any other route
-			app.register_type::<Status>();
-			// the analytics beacon at `/analytics`, opted into beside the
-			// middleware recording page views
-			#[cfg(feature = "json")]
-			app.register_type::<AnalyticsBeacon>();
 			// `<RoutesFolder src=".."/>`: its pages read off the package record's
 			// metadata as it lands, and again as its package is linked again
 			app.register_type::<RoutesFolder>()
@@ -328,12 +257,6 @@ impl Plugin for RouterPlugin {
 			// page's tab boots (`<Route path="package" {ServePackage}/>`)
 			.install_types::<(ServeBlobs, ServePackage)>()
 			.register_type::<ServeBlobsHandler>()
-			// each account's home package at `/@<handle>`, a route of the
-			// host's (`<ServeHandles/>`)
-			.register_type::<ServeHandles>()
-			// any document in the store a request names, rendered as it
-			// accepts (`{DocumentView}`, `view docs/plan.docx`)
-			.register_type::<DocumentView>()
 			// `ServeBlobs` scoped to a subfolder of the inherited store
 			// (`<Route path="assets" {AssetsFolder{src:"assets"}}/>`)
 			.install_types::<(
@@ -409,62 +332,50 @@ impl Plugin for RouterPlugin {
 				// layer sets, on every page it opens
 				PageClasses::declare_scheme_on::<SshTuiServer>(),
 			));
-			// the document a page runs scripts in, and where it is served
-			app.register_type::<ScriptSandbox>()
-				.install_types::<ServeScriptSandbox>();
-			// files a script derives from resources, ie the logo svgs
-			#[cfg(feature = "scripting")]
-			app.register_type::<ScriptDerivation>();
-			// a document's picture written as an animated svg
-			#[cfg(feature = "vector")]
-			app.register_type::<AnimatedSvgDerivation>();
-			// a spoken line and its cue, and a short tone, each a wav
-			#[cfg(feature = "vector_audio")]
-			app.register_type::<SpeechDerivation>()
-				.register_type::<ToneDerivation>();
-			// a document's sound and its cues, the files a static player plays
-			#[cfg(all(feature = "vector_audio", not(target_arch = "wasm32")))]
-			app.register_type::<AudioMixDerivation>();
-			// a document's timeline exported as an mp4
-			#[cfg(all(feature = "vector_video", not(target_arch = "wasm32")))]
-			app.register_type::<VideoDerivation>();
-
-			// cross-transport analytics: the request-middleware type is serde/std,
-			// registered so `<AnalyticsMiddleware/>` can author it. The storage +
-			// persistence observer need the json store surface, and are inert until
-			// an `<AnalyticsConfig/>` is spawned, so nothing records until a site
-			// opts in with that on-switch.
-			app.register_type::<AnalyticsMiddleware>();
-			// a site's standard.site declaration, the folder declaration it
-			// finds its publications by, its index and the well-known routes
-			// it serves
-			#[cfg(feature = "dag_cbor")]
-			app.install_types::<StandardSite>();
-			// an article's comments and the link to reply, registered with
-			// the records so a build without `atproto` fails the comments
-			// island over to its fallback rather than swapping in nothing
-			#[cfg(feature = "dag_cbor")]
-			app.install_types::<(StandardSiteComments, StandardSiteReplyLink)>(
-			);
-			// the publish sequence's steps, which write to a public repo and fetch
-			// the live site; the route declaring them is gated on the same
-			// feature, so no build loads them inert
-			#[cfg(feature = "atproto")]
-			app.register_type::<StandardSitePublish>()
-				.register_type::<StandardSiteAnnounce>()
-				.register_type::<StandardSiteIndexWrite>()
-				.register_type::<StandardSiteProbe>();
-			// the optional standard site `content` formats, Leaflet today
-			#[cfg(feature = "standard_site_extra")]
-			app.install((LeafletRenderer, LeafletParser::all()));
-			#[cfg(feature = "json")]
-			app.add_plugins(analytics_plugin);
-			// a site's page-load count: each live terminal recording its own,
-			// the control a layout mounts and the count a page shows
-			#[cfg(all(feature = "json", feature = "scene"))]
-			app.add_observer(record_terminal_load)
-				.install_types::<(VisitRecorder, VisitCount)>();
 		}
+		// last, so each is marked as registering only what nothing above does.
+		// A site's user signed in to their own account from its pages
+		// (`<AtprotoSignInRoutes/>`)
+		#[cfg(feature = "atproto")]
+		app.install(CargoFeature::<AtprotoSignInPlugin>::new("atproto"));
+		#[cfg(feature = "site")]
+		app.install(CargoFeature::<SitePlugin>::new("site"));
+	}
+}
+
+/// Collects each route under a url space root into its [`RouteTree`], and
+/// nothing else, all a server of a few routes needs.
+#[derive(Default)]
+pub struct RouteTreePlugin;
+
+impl Plugin for RouteTreePlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<(CorePlugin, AsyncPlugin)>()
+			// the eight triggers that dirty a `RouteTree`: a path landing or
+			// leaving (a `PathPartial` insert/remove, a root one included, so a
+			// routeless router still owns a tree), an action landing on a path
+			// (`ActionMeta` insert), a route being hidden or unhidden (`RouteHidden`
+			// insert/remove), a reader declaring its params (a `RouteParams` or
+			// `SubtreeParams` insert, which can land after its route joined
+			// the tree, ie a `children!` step spawned behind the route), and a
+			// template build settling its slots (`SpawnTemplate`, which
+			// reparents routes without touching any of those). Each just wakes
+			// `rebuild_dirty_route_trees`, which resolves what actually changed.
+			.add_observer(queue_route_tree_rebuild_on_insert::<PathPartial>)
+			.add_observer(queue_route_tree_rebuild_on_remove::<PathPartial>)
+			.add_observer(queue_route_tree_rebuild_on_action)
+			.add_observer(queue_route_tree_rebuild_on_insert::<RouteHidden>)
+			.add_observer(queue_route_tree_rebuild_on_remove::<RouteHidden>)
+			.add_observer(queue_route_tree_rebuild_on_insert::<RouteParams>)
+			.add_observer(queue_route_tree_rebuild_on_insert::<SubtreeParams>)
+			.add_observer(rebuild_route_tree_on_build)
+			// a build's wakes wait for it to end, so its routes rebuild once
+			.init_resource::<DeferredRouteTreeWakes>()
+			.add_observer(rebuild_route_trees_on_batch_end)
+			// a replaced route outlives the swap while a request holds it
+			.add_systems(Update, despawn_idle_retired);
+		#[cfg(feature = "scene")]
+		app.add_observer(rebuild_route_trees_on_load);
 	}
 }
 

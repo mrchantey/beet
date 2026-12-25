@@ -190,7 +190,7 @@ lambda = ["scene", "beet/lambda", "aws"]
 # published release, so it carries no compiler, and its stores are its
 # bindings, so no AWS client: a Worker serving a document from source, ie a
 # test Worker, adds `beet/compile`, and one reaching AWS adds `aws`.
-cloudflare = ["scene", "beet/cloudflare", "dep:worker"]
+cloudflare = ["scene", "shapes", "automerge", "beet/cloudflare", "dep:worker"]
 # The browser-wasm target (wasm32-only): builds the standalone `beet` binary for
 # the browser, which boots the launch its page's `<Wasm package entry server>`
 # describes (an http package store forked into IndexedDB, resolved through the one
@@ -200,34 +200,60 @@ cloudflare = ["scene", "beet/cloudflare", "dep:worker"]
 # Build with: `cargo build --target wasm32-unknown-unknown -p beet-cli --bin beet \
 # --no-default-features --features web --profile wasm-release`.
 web = ["scene", "beet/web"]
+# What a document may name beyond the `web` base, a feature each, composed onto a
+# runtime by its `<Runtime>` or, where that names none, by what the package's
+# documents hold (`CargoFeature`): the widgets framing a page, its fields and
+# forms, the editors, and the scripts behind `bx:event:<event>`.
+# The editors bring the compiler, since what they write compiles in the tab.
+widgets = ["chrome", "controls", "editors", "patches"]
+chrome = ["beet/chrome"]
+controls = ["beet/controls"]
+editors = ["controls", "beet/editors", "beet/compile"]
+scripting = ["beet/scripting"]
+# Typed shapes and timelines (`<ShapeView>`).
+shapes = ["beet/vector"]
+# Figures drawn from a table or a scene (`<Chart>`).
+charts = ["shapes", "beet/vector_chart"]
+# A table's formulas worked out where it is shown, and its cells typed into
+# (`data-formula`, `EditableCells`).
+formulas = ["beet/formulas"]
+# A patch document drawn as a page of its changes (`changes.patch`).
+patches = ["beet/patches"]
+# What a site answers and derives beyond its pages: feeds, tables, analytics.
+site = ["beet/site"]
+# Automerge documents read and written.
+automerge = ["beet/automerge"]
+# What beet's own page runtimes share over the `web` base, whatever page they
+# are mounted by.
+web_page = ["web", "widgets", "charts", "site", "automerge"]
 # The browser-wasm target plus the wasm-safe action/behavior/utility-AI example
 # types (`ActionExamplesPlugin` via `extra`), so the browser binary runs the
 # richer `examples/action/*.bsx` programs (eg malenia.bsx), not just the
 # Sequence/Log core. Stays wasm-clean: `beet/extra` pulls no winit/wgpu/bevy_default.
-web_examples = ["web", "beet/compile", "extra"]
+web_examples = ["web_page", "beet/compile", "extra"]
 # The browser-wasm target plus the perceive-act wasm head (`<WebHead>` + its webcam /
 # speech / face handlers, via `beet/perceive_act_web`), so the browser binary serves as
 # the perceive-act head client (v3). Wasm-safe: no `thread` (the native LLM agent runs in
 # the separate native binary serving this head over a socket). Build with:
 # `beet build-wasm --cargo-package=beet-cli --bin=beet --features=web_head --out=<path>.wasm`.
-web_head = ["web", "beet/compile", "beet/perceive_act_web"]
+web_head = ["web_page", "beet/compile", "beet/perceive_act_web"]
 # `beet-min.wasm`, the floor: the smallest binary that is still a beet runtime in
 # the browser, ie the `web` base and the compiler, so it boots a source entry
 # its page names and runs it. A page whose entry sticks to the core vocabulary
 # (`<Sequence>`, `<Log>`, `CallOnReady`) mounts this. Anything an entry names beyond
-# that needs a larger set. Build with: `just build-wasm-min`.
+# that needs a larger set, a widget among them. Build with: `just build-wasm-min`.
 web_min = ["web", "beet/compile"]
 # `beet-sw.wasm`, the service worker: the `web` base answering its origin's
 # navigations from the fork its tabs write (`<ServiceWorkerRoute>`), linking
 # and rendering a package someone compiled and never compiling or writing, so
 # it carries no compiler. Exports `respond`, which its script calls. Build with:
 # `just build-wasm-sw`.
-web_sw = ["web"]
-# A browser extension's background: the `web` base linking a package its build
+web_sw = ["web", "chrome", "controls", "beet/editors", "patches", "charts", "site", "automerge"]
+# A browser extension's background: the `web_page` surface linking a package its build
 # compiled, so no compiler, and the providers over the browser's extension apis.
 # Exports `run_extension`, which its script calls. Built by a package's
 # `beet build-extension`.
-web_extension = ["web", "beet/extension"]
+web_extension = ["web_page", "beet/extension"]
 # The same given Chromium's debugger, for input a site cannot tell from a
 # person's, roles as the browser computes them and a picture of a tab behind the
 # user's. Chromium warns of it as the extension is installed, so it is one of its
@@ -251,7 +277,7 @@ web_extension_test = ["web_extension", "beet/testing"]
 # entry), `web_examples`/`web_head` (example vocabularies a page names on its
 # own artifact), `vault` (a page holds no identity, so it opens no vault).
 # Build with: `just build-wasm-ui`.
-web_ui = ["web", "beet/scripting", "beet/compile"]
+web_ui = ["web_page", "scripting", "beet/compile"]
 # The embedded QuickJS engine in a browser runtime, composed onto a set by the
 # `<Runtime>` declaring it (`features={["web_ui", "quickjs"]}`), so a page's
 # scripts run in the one engine the build and the terminal run them in, in
@@ -276,7 +302,7 @@ player = ["static_player", "beet/vector_player", "beet/av_media_devices"]
 # wasm runner; `beet/webgpu` compiles the one backend that can grant a windowless
 # adapter (the entry probes `navigator.gpu`, booting GPU-less on refusal). Build
 # with: `just build-wasm-render`.
-web_render = ["web", "beet/compile", "winit", "beet/webgpu"]
+web_render = ["web_page", "beet/compile", "winit", "beet/webgpu"]
 # `beet-full.wasm`, the ceiling: every feature a browser binary can actually boot
 # with, so any `.bsx` whose types are wasm-safe runs from it — the example surface,
 # the render stack and the burn ml backend, the perceive-act head, the agent thread
@@ -325,16 +351,9 @@ beet = { workspace = true, features = [
 	"markdown",
 	"style",
 	"template",
-	# typed shapes and timelines, so a page draws with `<ShapeView>`
-	"vector",
-	# and charts its figures with `<Chart>`
-	"vector_chart",
 	# plaintext `MediaType::Text` serialization, so a scripted route's `String`
 	# output streams raw (`result: 7`) instead of JSON-quoted under the cli accept.
 	"serde_plain",
-	# automerge documents, so a source directory syncs a structured file
-	# several devices edit, and every build reads one
-	"automerge",
 ] }
 
 # the native binary's full surface: the std router + server, the dev-command
@@ -344,6 +363,13 @@ beet = { workspace = true, features = [
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 beet = { workspace = true, features = [
 	"router",
+	# typed shapes and timelines, so a page draws with `<ShapeView>`
+	"vector",
+	# and charts its figures with `<Chart>`
+	"vector_chart",
+	# automerge documents, so a source directory syncs a structured file
+	# several devices edit
+	"automerge",
 	# `beet compile`, and a source launch compiling as it loads
 	"compile",
 	"fs",
@@ -376,16 +402,13 @@ image = { workspace = true, optional = true, features = ["png"] }
 # the data a command answers beside the page showing it (`beet schema`)
 serde.workspace = true
 
-# the wasm target's extra deps. The portable render router rides every wasm build
-# (both the standalone `beet` binary and the Cloudflare Worker): `beet/router` is
-# the cross-platform render/server stack the cloudflare build already proves
-# wasm-clean, and cargo merges these features with the base `beet` dep, so the wasm
-# bin gets json/scene/markdown/style/template/serde_plain *plus* router.
+# the wasm target's extra deps. What a wasm build holds of beet is its feature's
+# alone (`web`, `cloudflare`), over the base `beet` dep above: a feature named
+# here would be in every runtime, whatever its `<Runtime>` says.
 # The Workers SDK + a panic hook stay optional, pulled only by the `cloudflare`
 # feature; the standalone binary uses `console_error_panic_hook` directly so it is
 # not optional here.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-beet = { workspace = true, features = ["router"] }
 worker = { workspace = true, optional = true }
 console_error_panic_hook = { workspace = true }
 # an extension's running world, held for its panel to ask

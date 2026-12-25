@@ -53,23 +53,29 @@ impl Plugin for ActionPlugin {
 		.register_type::<RunLoop>()
 		.register_type::<RunNext>()
 		.register_type::<NoInterrupt>()
-		// every run has a clock, the global entity's where none is above it
-		.add_plugins(|app: &mut App| {
-			app.world_mut().global_mut().insert(RunClock::default());
-		})
-		// long-running action lifecycle: the clocks, ending the runs due
-		.add_message::<RequestFrame>()
-		.add_systems(Update, RunClock::advance.in_set(RunClockSet))
-		.add_plugins(running_plugin::<(), Outcome>)
-		// what a scene grants a script, held by every runtime: one with no
-		// engine still says what a page's script may reach
-		.register_type::<ScriptConfig>();
+		.install_types::<RunPlugin>();
 		// the behavior-tree leaf every `RunScript` is where scripting is built
 		// in, `RunScript` itself being core data
 		#[cfg(feature = "scripting")]
-		app.register_type::<OutcomeScript<Value, Value>>()
+		app.register_type::<ScriptConfig>()
+			.register_type::<OutcomeScript<Value, Value>>()
 			.register_type::<RunScript>()
 			.register_required_components::<RunScript, OutcomeScript>();
+	}
+}
+
+/// Runs an action's calls: the clock every run reads, the global entity's
+/// where none is above it, and ending the runs due.
+#[derive(Default)]
+pub struct RunPlugin;
+
+impl Plugin for RunPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<(CorePlugin, AsyncPlugin)>()
+			.add_message::<RequestFrame>()
+			.add_systems(Update, RunClock::advance.in_set(RunClockSet))
+			.add_plugins(running_plugin::<(), Outcome>);
+		app.world_mut().global_mut().insert(RunClock::default());
 	}
 }
 

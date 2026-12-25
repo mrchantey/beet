@@ -78,6 +78,7 @@ pub fn form_app() -> App {
 		bevy::input::InputPlugin,
 		CharcellPlugin,
 		RealtimeParsePlugin,
+		BsxDefaultsPlugin,
 		RecordPlugin,
 		FocusPlugin,
 		FormPlugin,

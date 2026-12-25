@@ -87,5 +87,6 @@ beet_core = { workspace = true, features = ["testing", "json", "postcard"] }
 beet_net = { workspace = true }
 # the documents a spawn test compiles and instances
 beet_scene = { workspace = true, features = ["std", "compile", "bsx"] }
-# a frame's png snapshot and the agreement matchers
-beet_ui = { workspace = true, features = ["testing"] }
+# a frame's png snapshot and the agreement matchers, and the formulas a chart
+# reads from its table
+beet_ui = { workspace = true, features = ["formulas", "testing"] }

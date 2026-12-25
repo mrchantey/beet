@@ -53,6 +53,10 @@ impl ScenePlugin {
 
 impl Plugin for ScenePlugin {
 	fn build(&self, app: &mut App) {
+		// a compile reads the entry's `<Package>`, which would otherwise be held
+		// unregistered and publish a package of no version or runtimes
+		#[cfg(feature = "compile")]
+		app.install_types::<PackageTypesPlugin>();
 		app.install_types::<(CorePlugin, TemplatePlugin)>()
 			.init_resource::<BsxConditions>()
 			.insert_resource(SceneBodyBuilder::new(|body, path, cx| {
@@ -98,7 +102,7 @@ pub struct SceneStorePlugin;
 
 impl Plugin for SceneStorePlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<ScenePlugin>()
+		app.install_types::<(ScenePlugin, PackageTypesPlugin)>()
 			.install_types::<AsyncPlugin>()
 			.install_types::<PackageWatchPlugin>()
 			.init_resource::<PrefabCache>()

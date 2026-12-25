@@ -123,14 +123,13 @@ fn console_level(class: ClassName, color: impl Into<Token>) -> Rule {
 mod test {
 	use super::*;
 
-	/// End-to-end: `widget_plugin` (pulled in transitively by `StylePlugin` via
-	/// `BsxDefaultsPlugin`) registers the console rules into the global rule set at
+	/// End-to-end: `widget_plugin` (installed by `BsxDefaultsPlugin`) registers the console rules into the global rule set at
 	/// build, so a `<Stylesheet>` emits them with the material color roles resolved
 	/// - even though they no longer live in `classes::all_rules`.
 	#[beet_core::test]
 	fn stylesheet_emits_console_css() {
 		let mut world =
-			(TemplatePlugin, MaterialStylePlugin, StylePlugin).into_world();
+			(MaterialStylePlugin, StylePlugin, BsxDefaultsPlugin).into_world();
 		let root = world.spawn_template(rsx! { <Stylesheet/> }).unwrap().id();
 		world.with_state::<ElementQuery, _>(|query| {
 			query

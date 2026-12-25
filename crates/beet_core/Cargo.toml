@@ -172,6 +172,7 @@ bsx = []
 serde = [
 	"bevy/serialize",
 	"dep:serde",
+	"dep:erased-serde",
 	"smol_str/serde",
 	# `Map` and a scene body's entities serialize in insertion order
 	"indexmap/serde",
@@ -298,6 +299,7 @@ semver = { version = "1", default-features = false }
 # Workspace serde is no_std (default-features off); `std` builds re-enable
 # `serde/std` via the `std` feature. `alloc`/`rc` add the no_std collection impls.
 serde = { workspace = true, optional = true, features = ["alloc", "rc"] }
+erased-serde = { workspace = true, optional = true }
 serde_plain = { version = "1", optional = true }
 postcard = { workspace = true, optional = true }
 automerge = { workspace = true, optional = true }

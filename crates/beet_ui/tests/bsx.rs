@@ -921,7 +921,7 @@ async fn counter_bsx_repaints_in_live_tui() {
 	use bevy::math::UVec2;
 
 	let mut app = App::new();
-	app.add_plugins((MinimalPlugins, CharcellTuiPlugin))
+	app.add_plugins((MinimalPlugins, CharcellTuiPlugin, BsxDefaultsPlugin))
 		.install_types::<AsyncPlugin>()
 		.install_types::<SceneStorePlugin>();
 	// the site-local card the counter instantiates

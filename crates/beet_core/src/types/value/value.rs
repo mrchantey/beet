@@ -583,20 +583,16 @@ impl Value {
 	/// Convert from any serializable type.
 	#[cfg(feature = "serde")]
 	pub fn from_serde<T: ::serde::Serialize>(foo: T) -> Result<Self> {
-		::serde::Serialize::serialize(
-			&foo,
-			crate::types::value::serde::ValueSerializer,
-		)
-		.map_err(|e| bevyhow!("failed to serialize into Value: {e}"))
+		crate::types::value::serde::ValueSerializer::write(&foo)
+			.map_err(|e| bevyhow!("failed to serialize into Value: {e}"))
 	}
 
 	/// Convert into any deserializable type.
 	#[cfg(feature = "serde")]
 	pub fn into_serde<T: ::serde::de::DeserializeOwned>(self) -> Result<T> {
-		<T as ::serde::Deserialize>::deserialize(
-			crate::types::value::serde::ValueDeserializer::new(self),
-		)
-		.map_err(|e| bevyhow!("failed to deserialize from Value: {e}"))
+		crate::types::value::serde::ValueDeserializer::new(self)
+			.read()
+			.map_err(|e| bevyhow!("failed to deserialize from Value: {e}"))
 	}
 }
 

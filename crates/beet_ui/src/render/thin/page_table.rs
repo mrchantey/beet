@@ -162,9 +162,10 @@ impl PageTable {
 	/// The table an element's text holds.
 	pub fn from_script(text: &str) -> Result<Self> { json_ext::from_str(text) }
 
-	/// The table of the page this runtime is on, `None` where it has none.
+	/// The [`claims`](Self::claims) of the page this runtime is on, none where
+	/// it has no table.
 	#[cfg(target_arch = "wasm32")]
-	pub fn of_document() -> Result<Option<Self>> {
+	pub fn document_claims() -> Result<PaintClaims> {
 		let selector = format!("script[type=\"{}\"]", Self::SCRIPT_TYPE);
 		web_sys::window()
 			.and_then(|window| window.document())
@@ -172,20 +173,42 @@ impl PageTable {
 			.transpose()?
 			.flatten()
 			.and_then(|script| script.text_content())
-			.map(|text| Self::from_script(&text))
-			.transpose()
+			.map(|text| Self::claims(&Value::parse_json(&text)?))
+			.transpose()?
+			.unwrap_or_default()
+			.xok()
 	}
 
-	/// The user's records this page shows with no world: each inline one
-	/// nothing but its bindings follows.
-	pub fn claims(&self) -> PaintClaims {
-		self.bindings
-			.iter()
-			.filter_map(|binding| self.subjects.get(binding.subject as usize))
-			.filter(|subject| subject.full.is_empty())
-			.fold(PaintClaims::default(), |claims, subject| {
-				claims.with_record(subject.target.clone())
-			})
+	/// The user's records a page shows with no world, `table` its table as
+	/// data: each inline one nothing but its bindings follows.
+	///
+	/// Not read as a [`PageTable`], since a tab asks nothing else of one and
+	/// would carry the reader of every type in it.
+	///
+	/// ## Errors
+	/// Errors where `table` is not the shape of one.
+	pub fn claims(table: &Value) -> Result<PaintClaims> {
+		let list = |key: &str| {
+			table
+				.get(key)
+				.ok_or_else(|| bevyhow!("a page's table has no `{key}`"))?
+				.as_list()?
+				.xok::<BevyError>()
+		};
+		let subjects = list("subjects")?;
+		list("bindings")?.iter().try_fold(
+			PaintClaims::default(),
+			|claims, binding| {
+				let subject = binding["subject"].as_u64()? as usize;
+				match subjects.get(subject) {
+					Some(subject) if subject.get("full").is_none() => {
+						claims.with_record(subject["target"].as_str()?)
+					}
+					_ => claims,
+				}
+				.xok()
+			},
+		)
 	}
 }
 
@@ -208,5 +231,37 @@ mod test {
 		let text = table.to_script().unwrap();
 		text.as_str().xnot().xpect_contains("<");
 		PageTable::from_script(&text).unwrap().xpect_eq(table);
+	}
+
+	/// A page claims the records it shows and nothing else follows, read off
+	/// the table as it is written.
+	#[beet_core::test]
+	fn claims_what_only_its_bindings_follow() {
+		let subject = |target: &str, full: Vec<SmolStr>| PageSubject {
+			target: target.into(),
+			full,
+			..default()
+		};
+		let binding = |subject| PageBinding {
+			subject,
+			..default()
+		};
+		let table = PageTable {
+			subjects: vec![
+				subject("shown", default()),
+				subject("followed", vec!["count".into()]),
+				subject("written", default()),
+			],
+			bindings: vec![binding(0), binding(1)],
+			..default()
+		}
+		.to_script()
+		.unwrap();
+		let claims =
+			PageTable::claims(&Value::parse_json(&table).unwrap()).unwrap();
+		claims.claims_record("shown").xpect_true();
+		claims.claims_record("followed").xpect_false();
+		claims.claims_record("written").xpect_false();
+		PageTable::claims(&value!({ "bindings": [] })).xpect_err();
 	}
 }

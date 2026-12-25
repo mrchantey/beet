@@ -19,7 +19,7 @@ beet_core = { workspace = true, features = ["std", "fs"] }
 beet_router = { workspace = true, features = ["scene"] }
 # the package's documents a widget lists, and the markdown it loads
 beet_scene = { workspace = true, features = ["std", "markdown"] }
-beet_ui = { workspace = true, features = ["std", "rsx", "style", "template", "scene"] }
+beet_ui = { workspace = true, features = ["std", "rsx", "style", "template", "scene", "widgets"] }
 bevy = { workspace = true }
 # a goal's frontmatter, read and written
 serde = { workspace = true }

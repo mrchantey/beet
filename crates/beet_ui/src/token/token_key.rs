@@ -1,6 +1,7 @@
 use beet_core::prelude::*;
 use bevy::platform::sync::LazyLock;
 use bevy::platform::sync::PoisonError;
+use bevy::reflect::TypePathTable;
 use core::any::TypeId;
 
 /// Identifies a token instance.
@@ -84,9 +85,16 @@ impl<T: TypePath> TypedTokenKey for T {
 	/// Built from the def id once per type, since a cascade asks for the
 	/// same keys on every lookup.
 	fn token_key() -> TokenKey {
+		TokenKey::cached(TypeId::of::<T>(), TypePathTable::of::<T>)
+	}
+}
+
+impl TokenKey {
+	/// The key of the type `type_id`, whose path is `table`. Every token is a
+	/// type of its own, so this one body is what each shares.
+	fn cached(type_id: TypeId, table: fn() -> TypePathTable) -> Self {
 		static KEYS: LazyLock<RwLock<HashMap<TypeId, TokenKey>>> =
 			LazyLock::new(default);
-		let type_id = TypeId::of::<T>();
 		if let Some(key) = KEYS
 			.read()
 			.unwrap_or_else(PoisonError::into_inner)
@@ -94,7 +102,7 @@ impl<T: TypePath> TypedTokenKey for T {
 		{
 			return key.clone();
 		}
-		let key = TokenKey::Def(DefId::of::<T>());
+		let key = Self::Def(DefId::of_table(&table()));
 		KEYS.write()
 			.unwrap_or_else(PoisonError::into_inner)
 			.insert(type_id, key.clone());

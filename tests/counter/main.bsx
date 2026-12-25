@@ -1,0 +1,15 @@
+<!--
+The derived runtime's acceptance fixture: a counter whose runtime writes no
+features, so its build holds what its documents name and nothing more, and
+is held to a size budget.
+-->
+<Package name="counter" version="0.1.0">
+	<Runtime name="counter" platform="browser" size_budget_kib=3750/>
+</Package>
+<CallOnReady {(HttpServer, DomServer, SweepDescendants)}>
+	<Router {Layout(Document("templates/Shell.bsx"))}>
+		<Route path="package" {ServePackage}/>
+		<ServeRuntimes/>
+		<Route path="/" {ScenePage{document:"counter.bsx"}}/>
+	</Router>
+</CallOnReady>

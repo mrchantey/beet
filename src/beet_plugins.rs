@@ -139,7 +139,12 @@ impl PluginGroup for BeetPlugins {
 		// interpolated
 		#[cfg(feature = "vector")]
 		{
-			builder = builder.add(beet_vector::prelude::VectorPlugin);
+			builder =
+				builder.add(|app: &mut App| {
+					app.install(CargoFeature::<
+						beet_vector::prelude::VectorPlugin,
+					>::new("shapes"));
+				});
 		}
 		// a browser extension's declarations, its page functions and its build
 		#[cfg(feature = "extension")]

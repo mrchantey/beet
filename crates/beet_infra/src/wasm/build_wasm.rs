@@ -75,7 +75,30 @@ pub async fn BuildWasmAction(cx: ActionContext<Request>) -> Result<String> {
 		.await
 		.unwrap_or_default();
 	cx.input.apply_params(&mut params)?;
-	params.build().await
+	params.build().await?.to_string().xok()
+}
+
+/// The size of a built wasm module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WasmSize {
+	/// The module's file name.
+	pub name: String,
+	/// Its bytes.
+	pub raw: usize,
+	/// Its bytes brotli-compressed, as a static host sends it.
+	pub brotli: usize,
+}
+
+impl core::fmt::Display for WasmSize {
+	fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		write!(
+			fmt,
+			"🌱 wasm size: {} KB raw, {} KB brotli ({})",
+			self.raw / 1024,
+			self.brotli / 1024,
+			self.name
+		)
+	}
 }
 
 impl BuildWasm {
@@ -90,14 +113,14 @@ impl BuildWasm {
 		"--enable-sign-ext",
 	];
 
-	/// Run the build these settings describe, returning the size report.
+	/// Run the build these settings describe, returning the module's size.
 	///
 	/// Runs `cargo build --target wasm32-unknown-unknown` (`--no-default-features`
 	/// plus the selected features), then `wasm-bindgen --target web`, then for
 	/// an optimized build (`release` or a `profile`) `wasm-opt -Oz`, and finally renames the `<name>_bg.wasm`/`<name>.js`
 	/// pair to the exact [`out`](Self::out) names (patching the glue's wasm URL to
 	/// match). A relative `out` resolves against the cwd.
-	pub async fn build(&self) -> Result<String> {
+	pub async fn build(&self) -> Result<WasmSize> {
 		// the cargo build, fully driven by the settings.
 		let mut cargo = CargoBuild::default()
 			.with_release(self.release)
@@ -219,14 +242,13 @@ impl BuildWasm {
 		// 5. the report: the artifact raw and as the wire carries it. Compressing
 		// the larger artifacts takes seconds, so it runs off the executor.
 		let raw = fs_ext::read(&out_wasm)?;
-		let raw_kb = raw.len() / 1024;
-		let brotli_kb =
-			blocking::unblock(move || brotli_size(&raw)).await? / 1024;
-		let report = format!(
-			"🌱 wasm size: {raw_kb} KB raw, {brotli_kb} KB brotli ({wasm_name})"
-		);
-		info!("{report}");
-		Ok(report)
+		let size = WasmSize {
+			name: wasm_name,
+			raw: raw.len(),
+			brotli: blocking::unblock(move || brotli_size(&raw)).await?,
+		};
+		info!("{size}");
+		size.xok()
 	}
 }
 

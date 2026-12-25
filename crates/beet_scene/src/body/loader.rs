@@ -59,10 +59,17 @@ impl<'a> TemplateLoader<'a> {
 	/// Loads a document's [`MediaBytes`] into the world through its
 	/// [`DocParsers`].
 	pub fn load(self, bytes: &MediaBytes) -> Result<Vec<Entity>> {
+		let template = self.read(bytes)?;
+		self.load_template(template)
+	}
+
+	/// Reads `bytes` as [`load`](Self::load) would, building nothing, so a
+	/// caller checks a document before it makes room for it
+	/// ([`load_template`](Self::load_template)).
+	pub fn read(&self, bytes: &MediaBytes) -> Result<DynamicTemplate> {
 		let source =
 			DocParsers::of(self.world).read(bytes, self.path.as_ref())?;
-		let template = DynamicTemplate::read(self.world, Arc::new(source))?;
-		self.load_template(template)
+		DynamicTemplate::read(self.world, Arc::new(source))
 	}
 
 	/// Builds `body`, retaining its file keys on its first spawned root, so a
@@ -73,7 +80,10 @@ impl<'a> TemplateLoader<'a> {
 	}
 
 	/// [`load_body`](Self::load_body) for a body already reflected.
-	fn load_template(self, template: DynamicTemplate) -> Result<Vec<Entity>> {
+	pub fn load_template(
+		self,
+		template: DynamicTemplate,
+	) -> Result<Vec<Entity>> {
 		let placement = match self.entity {
 			Some(parent) => Placement::Under(parent),
 			None => Placement::Root,

@@ -8,7 +8,6 @@ use beet_core::prelude::*;
 use bevy::reflect::Type;
 use bevy::reflect::TypeInfo;
 use bevy::reflect::serde::TypedReflectSerializer;
-use serde::Serialize;
 
 /// The world read methods a script can express.
 pub struct WorldRead;
@@ -77,11 +76,10 @@ impl WorldRead {
 				// straight into a `Value`, the currency the whole bridge speaks:
 				// `ValueSerializer` is a real serde data format, so a registered
 				// component needs no JSON hop to reach the wire.
-				TypedReflectSerializer::new(
+				ValueSerializer::write(&TypedReflectSerializer::new(
 					value.as_partial_reflect(),
 					&registry,
-				)
-				.serialize(ValueSerializer)
+				))
 				.map_err(|err| {
 					bevyhow!("failed to serialize `{}`: {err}", ident.name)
 				})

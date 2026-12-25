@@ -7,12 +7,8 @@ pub struct StylePlugin;
 
 impl Plugin for StylePlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(
-			TokenPlugin,
-			ParsePlugin,
-			CssPlugin,
-			IntentTokensPlugin,
-		)>()
+		app.install_types::<(TokenPlugin, CssPlugin, IntentTokensPlugin)>()
+			.init_schedule(PostParseTree)
 			.register_type::<FontFace>()
 			.register_type::<Paint>()
 			.add_plugins((
@@ -74,16 +70,8 @@ impl Plugin for StylePlugin {
 		.add_systems(PostParseTree, resolve_styles.in_set(ResolveStylesSet));
 
 		// a patch's view, its hunks highlighted like any `diff` fence
-		#[cfg(feature = "scene")]
-		{
-			app.install(PatchParser)
-				.register_type::<Patch>()
-				.add_systems(PostParseTree, draw_patches.in_set(DrawSet));
-			app.world_mut()
-				.global_mut()
-				.get_or_init::<RuleSet>()
-				.extend_rules(patch_rules());
-		}
+		#[cfg(feature = "patches")]
+		app.install(CargoFeature::<PatchPlugin>::new("patches"));
 
 		#[cfg(feature = "mermaid")]
 		{
