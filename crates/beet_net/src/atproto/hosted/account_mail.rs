@@ -89,7 +89,10 @@ impl PdsHost {
 		}
 	}
 
-	pub(super) async fn find_mailbox(&self, address: &MailAddress) -> Result<Option<Did>> {
+	pub(super) async fn find_mailbox(
+		&self,
+		address: &MailAddress,
+	) -> Result<Option<Did>> {
 		self.rows()
 			.table::<HostedMailbox>()
 			.get(self.mailbox_mac(address).as_str())
@@ -327,25 +330,27 @@ impl PdsHost {
 			)
 			.into());
 		}
-		let old = email.address.replace(address.clone()).filter(|old| {
-			self.mailbox_mac(old) != mac
-		});
+		let old = email
+			.address
+			.replace(address.clone())
+			.filter(|old| self.mailbox_mac(old) != mac);
 		// the old one leads nowhere from the moment the new one leads here
 		self.claim_mailbox(did, &address, old.as_ref()).await?;
 		self.put_email(did, &email).await?;
 		if let Some(old) = old {
-			let told = self.send(
-				&old,
-				&format!("Your address for {} was changed", self.name()),
-				format!(
-					"Your account at {} is written to at another address from \
+			let told = self
+				.send(
+					&old,
+					&format!("Your address for {} was changed", self.name()),
+					format!(
+						"Your account at {} is written to at another address from \
 					 now on. If this was not you, someone else can sign in to \
 					 it: write to whoever runs {} at once.\n",
-					self.name(),
-					self.name()
-				),
-			)
-			.await;
+						self.name(),
+						self.name()
+					),
+				)
+				.await;
 			// it was changed all the same
 			if let Err(err) = told {
 				warn!("{did} was not told its address was changed: {err}");

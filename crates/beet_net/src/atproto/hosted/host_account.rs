@@ -1,9 +1,9 @@
 //! A [`PdsHost`]'s accounts: beginning one, signing in, moving, and the did
 //! behind it.
+use super::account_mail::AccountPerson;
 use super::host_auth::*;
 use super::pds_call::*;
 use super::sign_ins::CopiedText;
-use super::account_mail::AccountPerson;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -82,8 +82,7 @@ impl PdsHost {
 					let proof = LoginProof::Password(password.to_string());
 					self.sign_in(did.as_str(), proof).await?;
 				}
-				self.delete_account(&did, input.required("token")?)
-				.await?;
+				self.delete_account(&did, input.required("token")?).await?;
 				PdsAnswer::done()
 			}
 			"requestAccountDelete" => {
@@ -571,9 +570,7 @@ impl PdsHost {
 			.spend_code(account.rows(), text, CodePurpose::SignIn)
 			.await
 		{
-			Ok(_) => {
-				Some((proven(SignInProof::Operator), SignInMeans::Person))
-			}
+			Ok(_) => Some((proven(SignInProof::Operator), SignInMeans::Person)),
 			Err(err) if PdsRefusal::of(&err).is_some() => None,
 			Err(err) => return Err(err),
 		}

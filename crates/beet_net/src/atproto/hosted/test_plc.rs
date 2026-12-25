@@ -111,9 +111,7 @@ impl TestPlc {
 		let next = PlcEntry::new(next, now)?;
 		let after = log
 			.iter()
-			.position(|entry| {
-				!entry.nullified && prev == entry.cid
-			})
+			.position(|entry| !entry.nullified && prev == entry.cid)
 			.ok_or_else(|| {
 				bevyhow!("the operation follows none that stands")
 			})?;

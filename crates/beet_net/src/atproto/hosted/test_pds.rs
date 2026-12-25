@@ -988,7 +988,12 @@ mod test {
 		let host = TestPds::spawn(did()).await;
 		let (password, _) = host
 			.host
-			.create_app_password(&did(), "reader", false, &SignInProof::Operator)
+			.create_app_password(
+				&did(),
+				"reader",
+				false,
+				&SignInProof::Operator,
+			)
 			.await
 			.unwrap();
 		let session = Request::post(format!(

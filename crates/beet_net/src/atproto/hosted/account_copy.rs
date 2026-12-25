@@ -288,9 +288,8 @@ impl AccountCopy {
 		let mut seen = <HashSet<(Option<SmolStr>, Cid)>>::default();
 		let (mut files, mut missing) = (Vec::new(), Vec::new());
 		for (space, cid) in listed.chain(named).collect::<Vec<_>>() {
-			let name = space
-				.as_ref()
-				.map(|space| SmolStr::from(space.to_string()));
+			let name =
+				space.as_ref().map(|space| SmolStr::from(space.to_string()));
 			if !seen.insert((name.clone(), cid.clone())) {
 				continue;
 			}
@@ -304,17 +303,21 @@ impl AccountCopy {
 				});
 				continue;
 			}
-			let (bytes, media) =
-				match AccountMove::file_bytes(account, space.as_ref(), did, &cid)
-					.await
-				{
-					Ok(file) => file,
-					Err(err) if Self::is_lost(&err) => {
-						missing.push(cid);
-						continue;
-					}
-					Err(err) => return Err(err),
-				};
+			let (bytes, media) = match AccountMove::file_bytes(
+				account,
+				space.as_ref(),
+				did,
+				&cid,
+			)
+			.await
+			{
+				Ok(file) => file,
+				Err(err) if Self::is_lost(&err) => {
+					missing.push(cid);
+					continue;
+				}
+				Err(err) => return Err(err),
+			};
 			if Cid::raw(&bytes) != cid {
 				bevybail!("the host answered another file as {cid}");
 			}

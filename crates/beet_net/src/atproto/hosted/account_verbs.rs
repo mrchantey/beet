@@ -97,7 +97,7 @@ impl PersonAccount {
 		};
 		verb.with_world(move |world, entity| {
 			StoredSecret::nearest(world, entity, &label)
-				.required(format!("`beet secrets/set {label}`"))
+				.required(format!("`beet secrets/set {label} --role=env_var`"))
 		})
 		.await?
 		.get()
@@ -362,7 +362,8 @@ pub async fn AccountMoveVerb(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let old = Person::sign_in(&cx.caller, &account, None).await?;
-	if old.endpoint().await?.trim_end_matches('/') == pds.trim_end_matches('/') {
+	if old.endpoint().await?.trim_end_matches('/') == pds.trim_end_matches('/')
+	{
 		// it was stopped once the did was changed, so only this remains
 		AccountMove::activate(&old).await?;
 		return Response::ok_text(format!("{account} is at {pds}")).xok();

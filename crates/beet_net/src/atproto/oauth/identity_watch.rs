@@ -58,14 +58,12 @@ impl SeenIdentity {
 			.json::<Value>()
 			.await?;
 		let log = log.as_list()?;
-		let stands = |entry: &&Value| {
-			!entry["nullified"].as_bool().unwrap_or_default()
-		};
-		let last = log
-			.iter()
-			.rev()
-			.find(stands)
-			.ok_or_else(|| bevyhow!("the directory has nothing of {did}"))?;
+		let stands =
+			|entry: &&Value| !entry["nullified"].as_bool().unwrap_or_default();
+		let last =
+			log.iter().rev().find(stands).ok_or_else(|| {
+				bevyhow!("the directory has nothing of {did}")
+			})?;
 		let is_shared = |entry: &Value| {
 			entry["operation"]["rotationKeys"]
 				.as_list()
@@ -74,8 +72,9 @@ impl SeenIdentity {
 		// one undone since is in the log still
 		let known = seen
 			.and_then(|seen| {
-				log.iter()
-					.position(|entry| entry["cid"].as_str().ok() == Some(&*seen))
+				log.iter().position(|entry| {
+					entry["cid"].as_str().ok() == Some(&*seen)
+				})
 			})
 			.map_or(last, |index| {
 				// nothing done while a host's key was the only one is theirs

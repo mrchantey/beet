@@ -590,7 +590,10 @@ async fn rebuilt_from_a_persons_own() {
 		.await
 		.unwrap_err();
 	second.plc.latest(&did).xpect_eq(before.clone());
-	store.insert(&path, Bytes::from_static(b"other")).await.unwrap();
+	store
+		.insert(&path, Bytes::from_static(b"other"))
+		.await
+		.unwrap();
 	let password = "seven quiet lanterns";
 	let arrival = MoveArrival {
 		password: Some(password.into()),

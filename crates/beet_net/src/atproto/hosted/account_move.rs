@@ -291,12 +291,12 @@ impl AccountMove {
 				false => "com.atproto.space.clearRecords",
 			};
 			host.call(method, true, |url| {
-					Request::post(url).with_json_body(&value!({
-						"space": (space.to_string()),
-						"repo": (did.as_str()),
-					}))
-				})
-				.await?;
+				Request::post(url).with_json_body(&value!({
+					"space": (space.to_string()),
+					"repo": (did.as_str()),
+				}))
+			})
+			.await?;
 		}
 		OK
 	}

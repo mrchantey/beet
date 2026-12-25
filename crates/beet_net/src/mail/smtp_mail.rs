@@ -78,8 +78,9 @@ impl SmtpMail {
 			let password = entity
 				.world_scope(|world| StoredSecret::nearest(world, id, &label));
 			entity.insert(MailSender::new(SmtpSender {
-				password: password
-					.required(format!("`beet secrets/set {label}`")),
+				password: password.required(format!(
+					"`beet secrets/set {label} --role=env_var`"
+				)),
 				mail,
 				trust: PeerTrust::PublicRoots,
 			}));

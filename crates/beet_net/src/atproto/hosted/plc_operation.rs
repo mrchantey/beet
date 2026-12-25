@@ -245,10 +245,7 @@ impl PlcEntry {
 	/// `operation`, of any kind, as taken at `created`.
 	pub fn new(operation: Value, created: Timestamp) -> Result<Self> {
 		Self {
-			cid: Cid::new(
-				Cid::DAG_CBOR,
-				&PlcOperation::block_of(&operation)?,
-			),
+			cid: Cid::new(Cid::DAG_CBOR, &PlcOperation::block_of(&operation)?),
 			nullified: false,
 			created,
 			operation,

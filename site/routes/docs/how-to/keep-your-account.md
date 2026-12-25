@@ -45,17 +45,24 @@ beet account/held
 
 The first copies what is public, each private space and every file, and run again adds only what is new, the last copy standing until the new one is whole. The second says what the copy has of each, and names any file your records mention that the host itself had lost.
 
-Nothing takes the copy but you. To have your machine do it each night with nobody there to type, keep the password as a secret and name it, then schedule `beet account/copy ada.example.com` with whatever runs things on your machine:
-
-```sh
-beet secrets/set ACCOUNT_PASSWORD
-```
+Nothing takes the copy but you. To have your machine do it each night with nobody there to type, let the entry hold your password as a secret, sealed to an identity of that machine's ([how secrets work](/docs/secrets)):
 
 ```html
-<AccountVerbs copy=$entity:copy password="ACCOUNT_PASSWORD"/>
+<Router {HelpHandler}>
+	<Secrets/>
+	<Route path="secrets"><SecretsRoutes/></Route>
+	<FsStore bx:ref="copy" path="copy"/>
+	<Route path="account">
+		<AccountVerbs copy=$entity:copy password="ACCOUNT_PASSWORD"/>
+	</Route>
+</Router>
 ```
 
-It has to be your own password, as an app password does not reach what is private, so do this only on a machine you would sign in on. A host that emails you a code at each sign in cannot be copied this way.
+```sh
+beet secrets/set ACCOUNT_PASSWORD --role=env_var
+```
+
+Then schedule `beet account/copy ada.example.com` with whatever runs things on your machine. It has to be your own password, as an app password does not reach what is private, so do this only on a machine you would sign in on. A host that emails you a code at each sign in cannot be copied this way.
 
 ## Undo a change
 

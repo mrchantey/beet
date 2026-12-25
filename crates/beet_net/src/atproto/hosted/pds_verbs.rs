@@ -93,13 +93,8 @@ pub async fn PdsAppPassword(
 ) -> Result<Response> {
 	let host = PdsService::host(&cx.caller).await?;
 	let did = host.find(&account).await?;
-	let (password, _) =
-		host.create_app_password(
-			&did,
-			&name,
-			privileged,
-			&SignInProof::Operator,
-		)
+	let (password, _) = host
+		.create_app_password(&did, &name, privileged, &SignInProof::Operator)
 		.await?;
 	Response::ok_text(password).xok()
 }

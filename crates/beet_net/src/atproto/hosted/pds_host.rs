@@ -600,7 +600,11 @@ impl PdsHost {
 			writes.push(handles.remove_write(old, Precondition::Any));
 		}
 		if let Some(address) = &person.email.address {
-			writes.push(self.mailbox_write(did, address, Precondition::Absent)?);
+			writes.push(self.mailbox_write(
+				did,
+				address,
+				Precondition::Absent,
+			)?);
 		}
 		self.expects(did).await?;
 		match rows.apply(writes).await {
