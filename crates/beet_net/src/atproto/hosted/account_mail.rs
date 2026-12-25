@@ -331,16 +331,20 @@ impl PdsHost {
 			Err(err) if TableError::is_conflict(&err) => {
 				match table.get(row.key()).await? {
 					Some(held) if held == row => OK,
-					_ => Err(PdsRefusal::new(
-						"EmailNotAvailable",
-						"another account here has that address",
-					)
-					.into()),
+					_ => Err(Self::mailbox_taken()),
 				}
 			}
 			Err(err) => Err(err),
 			Ok(_) => OK,
 		}
+	}
+
+	fn mailbox_taken() -> BevyError {
+		PdsRefusal::new(
+			"EmailNotAvailable",
+			"another account here has that address",
+		)
+		.into()
 	}
 
 	/// Let go of the address `did` confirmed, its account deleted.
@@ -417,6 +421,11 @@ impl PdsHost {
 						"the code was sent to another address",
 					)
 					.into());
+				}
+				// two codes may have gone to one address before either began
+				// an account, and only its reader is told it has one
+				if self.find_mailbox(address).await?.is_some() {
+					return Err(Self::mailbox_taken());
 				}
 				Some(spent)
 			}

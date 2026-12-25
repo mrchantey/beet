@@ -40,7 +40,8 @@ pub struct MoveArrival {
 	pub handle: SmolStr,
 	/// Where the host writes to the person, for one that asks.
 	pub email: Option<SmolStr>,
-	/// What they sign in there with, for one that keeps passwords.
+	/// What they sign in there with, for one that keeps passwords, and what
+	/// they did for one they left before.
 	pub password: Option<SmolStr>,
 	/// Their invitation, for one that asks.
 	pub invite_code: Option<SmolStr>,
@@ -109,7 +110,8 @@ impl AccountMove {
 	}
 
 	/// Bring `did` to the host at `url` on the word of `token`, its own
-	/// service auth.
+	/// service auth. One it left before still holds it closed, so is signed
+	/// in to by the password it has there, and it keeps the handle it had.
 	pub(super) async fn arrive(
 		did: &Did,
 		url: &str,
@@ -130,17 +132,46 @@ impl AccountMove {
 				body.insert(name, value.as_str())?;
 			}
 		}
-		XrpcPds::new(did.clone())
+		let begun = XrpcPds::new(did.clone())
 			.with_endpoint(url)
 			.call("com.atproto.server.createAccount", false, |url| {
 				Request::post(url)
 					.with_auth_bearer(token)
 					.with_json_body(&body)
 			})
+			.await;
+		match begun {
+			Ok(response) => {
+				response.json::<PdsSession>().await?.open(url).xok()
+			}
+			// hosts word this refusal each their own way, so it is tried
+			Err(refused) => match Self::returning(did, url, arrival).await {
+				Ok(Some(session)) => session.xok(),
+				_ => Err(refused),
+			},
+		}
+	}
+
+	/// The account `did` left closed at `url`, `None` where it is open there
+	/// or `arrival` holds no password to sign in with.
+	async fn returning(
+		did: &Did,
+		url: &str,
+		arrival: &MoveArrival,
+	) -> Result<Option<XrpcPds>> {
+		let Some(password) = &arrival.password else {
+			return Ok(None);
+		};
+		let session = PdsSession::sign_in(url, did.as_str(), password).await?;
+		let status = session
+			.call("com.atproto.server.checkAccountStatus", true, |url| {
+				Request::get(url).xok()
+			})
 			.await?
-			.json::<PdsSession>()
-			.await?
-			.open(url)
+			.json::<Value>()
+			.await?;
+		(status["activated"].as_bool().ok() == Some(false))
+			.then_some(session)
 			.xok()
 	}
 

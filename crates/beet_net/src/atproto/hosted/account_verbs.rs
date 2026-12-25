@@ -160,8 +160,8 @@ impl Person {
 		invite_code: Option<SmolStr>,
 	) -> Result<MoveArrival> {
 		let password = OperatorPrompt::ask(OperatorAsk::secret_line(
-			"a new password",
-			format!("a password for {host}: "),
+			"the password there",
+			format!("a password for {host}, or yours where you left it before: "),
 		))
 		.await?;
 		MoveArrival {

@@ -306,7 +306,15 @@ async fn two_hosts() -> (TestPds, TestPds) {
 	let first = TestPds::spawn_with(
 		Did::parse("did:plc:mockmockmockmockmockmock").unwrap(),
 		plc.clone(),
-		|_| {},
+		|options| {
+			options.keep_passwords(
+				PasswordVerifier::new(PasswordKeys::generate().unwrap())
+					.with_cost(PasswordCost {
+						memory: 64,
+						passes: 1,
+					}),
+			)
+		},
 	)
 	.await;
 	let second = TestPds::spawn_with(
@@ -444,7 +452,21 @@ async fn moves_there_and_back() {
 		.delete_space()
 		.await
 		.unwrap();
-	let back = AccountMove::over(there, at_first.sign_in().await);
+	// the host it left still holds it closed, and takes it back by its
+	// password there, telling anyone without that only that it has it
+	let password = "seven quiet lanterns";
+	first.host.set_password(&did, password, None).await.unwrap();
+	let arrival = |password: &str| MoveArrival {
+		handle: "ada.pds.example".into(),
+		password: Some(password.into()),
+		..default()
+	};
+	let refused =
+		AccountMove::begin(&there, &first.url, &arrival("not the one")).await;
+	XrpcError::is(&refused.err().unwrap(), "AlreadyExists").xpect_true();
+	let back = AccountMove::begin(&there, &first.url, &arrival(password))
+		.await
+		.unwrap();
 	let returned = back.carry().await.unwrap();
 	returned.records.xpect_eq(4);
 	returned.spaces.len().xpect_eq(1);

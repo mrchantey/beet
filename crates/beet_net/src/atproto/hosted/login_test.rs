@@ -293,6 +293,8 @@ async fn begins_whole_or_not_at_all() {
 	let mailing = Mailing::new().await;
 	let address = MailAddress::parse(ADA).unwrap();
 	mailing.host().send_sign_up(&address).await.unwrap();
+	let first = mailing.code(ADA);
+	mailing.host().send_sign_up(&address).await.unwrap();
 	let code = mailing.code(ADA);
 	let ask = async |handle: &str, email: &str, password: &str| {
 		mailing
@@ -319,6 +321,22 @@ async fn begins_whole_or_not_at_all() {
 		ask("another.pds.example", ADA, PASSWORD).await,
 		"InvalidToken",
 	);
+	// a code sent before that account began begins no second
+	let second = mailing
+		.host()
+		.sign_up(&SignUp {
+			handle: "another.pds.example".into(),
+			email: Some((address, first)),
+			password: Some(PASSWORD.into()),
+			invite: None,
+		})
+		.await;
+	refused(second, "EmailNotAvailable");
+	mailing
+		.host()
+		.find("another.pds.example")
+		.await
+		.unwrap_err();
 }
 
 /// An account no one person is behind is signed in to as another, which the
