@@ -90,32 +90,13 @@ impl SpaceVerbs {
 			RecordRows::list(world, list);
 		}
 		let bound = world
-			.query_filtered::<
-				(Entity, &Record, Option<&RecordDefault>),
-				With<LayeredRecord>,
-			>()
+			.query_filtered::<(Entity, &Record), With<LayeredRecord>>()
 			.iter(world)
-			.filter_map(|(entity, record, default)| {
-				let default = default.map(|default| default.0.clone());
-				(entity, record.id.clone()?, default.unwrap_or_default())
-					.xsome()
-			})
+			.filter_map(|(entity, record)| (entity, record.id.clone()?).xsome())
 			.collect::<Vec<_>>();
-		for (entity, id, default) in bound {
-			// reading the default back is no edit, so nothing writes it
-			if let Some(mut record) = world.get_mut::<Record>(entity) {
-				record.bypass_change_detection().value = default;
-			}
-			match id {
-				RecordId::Inline { .. } => LayeredRecord::place(world, entity),
-				RecordId::Named { .. } => {
-					world.entity_mut(entity).run_async_local(
-						async move |entity: AsyncEntity| -> Result {
-							NamedRecords::place(&entity, id).await
-						},
-					);
-				}
-			}
+		for (entity, id) in bound {
+			LayeredRecord::set_aside(world, entity);
+			LayeredRecord::read(world, entity, id);
 		}
 	}
 }

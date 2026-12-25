@@ -214,13 +214,30 @@ impl LayeredRecord {
 		else {
 			return;
 		};
-		if !world.entity(entity).contains::<RecordFailure>()
-			&& let Some(default) = world.get::<RecordDefault>(entity).cloned()
-			&& let Some(mut record) = world.get_mut::<Record>(entity)
-		{
-			// set aside, no edit: the read lays what is stored over it
+		if !world.entity(entity).contains::<RecordFailure>() {
+			Self::set_aside(world, entity);
+		}
+		Self::read(world, entity, id);
+	}
+
+	/// Show the record on `entity` at its default until it is read again. No
+	/// edit, so nothing stores it, nor anything shown meanwhile: it is not
+	/// loaded until the read lands, which lays an edit made since over what it
+	/// read and stores that.
+	pub(super) fn set_aside(world: &mut World, entity: Entity) {
+		let Some(default) = world.get::<RecordDefault>(entity).cloned() else {
+			return;
+		};
+		if let Some(mut record) = world.get_mut::<Record>(entity) {
 			record.bypass_change_detection().value = default.0;
 		}
+		if let Some(mut layered) = world.get_mut::<Self>(entity) {
+			layered.loaded = false;
+		}
+	}
+
+	/// Read the record `id` on `entity` from its layers.
+	pub(super) fn read(world: &mut World, entity: Entity, id: RecordId) {
 		match id {
 			RecordId::Inline { .. } => Self::place(world, entity),
 			RecordId::Named { .. } => {
@@ -356,14 +373,15 @@ impl LayeredRecord {
 		if let Some(set) = set {
 			value.merge(set);
 		}
-		record.value = value.clone();
+		record.value = value;
 		if let Some(mut layered) = entity.get_mut::<Self>() {
 			layered.loaded = true;
 			// a named record stores itself whole, so reading one is no write
+			// and an edit made meanwhile is
 			layered.stored = match id.is_inline() {
 				true if layered.in_draft(id) => unset.xsome(),
 				true => read,
-				false => Self::over(layered.stored.take(), value).xsome(),
+				false => Self::over(layered.stored.take(), unset).xsome(),
 			};
 		}
 	}

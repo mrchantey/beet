@@ -425,6 +425,7 @@ impl NamedRecords {
 #[cfg(all(test, feature = "compile", feature = "bsx"))]
 mod test {
 	use super::super::inline_record::test::*;
+	use super::super::space_verbs::SpaceVerbs;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
@@ -1004,6 +1005,55 @@ mod test {
 		let mut world = boot(&[("main.bsx", entry)], &device).await;
 		title(&mut world).xpect_eq("");
 		stored(&device).await.xpect_empty();
+	}
+
+	/// A record being read again shows its default meanwhile and stores none
+	/// of it, whatever else of the page changes, where an edit made meanwhile
+	/// is its user's and lands on what was stored.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_record_read_again_stores_no_default() {
+		let entry = r#"<main>
+	<Collection name="org.beet.beetmania.todo">
+		<StringField name="title"/>
+		<BoolField name="done"/>
+	</Collection>
+	<p {Record{id:"org.beet.beetmania.todo"}}>{$record:title="untitled"}</p>
+</main>"#;
+		let device = Device::default();
+		let water = value!({ "$type": TODO, "title": "water", "done": true });
+		plant(&device, &todo("self"), water.clone()).await;
+		let mut world = boot(&[("main.bsx", entry)], &device).await;
+		let entity = world.query_once::<(Entity, &Record)>()[0].0;
+
+		let verbs: [fn(&mut World, Entity); 2] = [
+			|world, _| SpaceVerbs::read_again(world),
+			LayeredRecord::read_again,
+		];
+		for read_again in verbs {
+			read_again(&mut world, entity);
+			// a read of it had landed on the same frame
+			world.get_mut::<Record>(entity).unwrap().set_changed();
+			world
+				.run_system_cached(LayeredRecord::store_changed)
+				.unwrap();
+			settle(&mut world).await;
+			row(&device, &todo("self"))
+				.await
+				.unwrap()
+				.xpect_eq(water.clone());
+		}
+
+		SpaceVerbs::read_again(&mut world);
+		world
+			.get_mut::<Record>(entity)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key("title")], "compost")
+			.unwrap();
+		settle(&mut world).await;
+		row(&device, &todo("self")).await.unwrap().xpect_eq(
+			value!({ "$type": TODO, "title": "compost", "done": true }),
+		);
 	}
 
 	/// What a declaration refuses at compile.
