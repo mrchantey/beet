@@ -93,6 +93,8 @@ impl SignInHost {
 		host.goto("/checkout").await;
 		host.wait_for("Checkout").await;
 		host.quiesce().await;
+		// the address no visitor has allowed yet
+		host.claim_faults("is unauthorized");
 		host.serve_recorded(&[
 			OAuthPublic::METADATA_PATH,
 			OAuthPublic::CALLBACK_PATH,
@@ -110,10 +112,13 @@ impl SignInHost {
 			collection,
 			key,
 			&ValueSchema::Struct(StructSchema {
-				fields: vec![NamedFieldSchema::new(
-					field,
-					ValueSchema::String(default()),
-				)],
+				fields: vec![
+					NamedFieldSchema::new(
+						field,
+						ValueSchema::String(default()),
+					)
+					.optional(),
+				],
 				..default()
 			}),
 		)
@@ -424,8 +429,9 @@ async fn a_home_follows_its_person(driver: Driver) {
 	laptop.wait_for_absence("Not now").await;
 	laptop.shows("Shipping to your address").await.xpect_true();
 	authorizations.list().await.unwrap().xpect_empty();
-	laptop.close(&[]).await;
-	phone.close(&[]).await;
+	// what is not yet allowed is said on the console too
+	laptop.close(&["is unauthorized"]).await;
+	phone.close(&["is unauthorized"]).await;
 }
 
 /// The rendered text of `tab`.
