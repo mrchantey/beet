@@ -70,7 +70,7 @@ pub fn PdsPages() -> impl Bundle {
 			Action::<Request, Response>::new_async(
 				async move |cx: ActionContext<Request>| {
 					let host = PdsService::host(&cx.caller).await?;
-					Response::ok_json(&host.member_metadata())
+					Response::with_json(&host.member_metadata())
 				},
 			),
 		),
@@ -140,7 +140,10 @@ mod test {
 			for cookie in headers.get_raw("set-cookie").into_iter().flatten() {
 				let held = cookie.split(';').next().unwrap();
 				let (name, text) = held.split_once('=').unwrap();
-				self.cookies.lock().unwrap().insert(name.into(), text.into());
+				self.cookies
+					.lock()
+					.unwrap()
+					.insert(name.into(), text.into());
 			}
 			Page {
 				status,
@@ -485,12 +488,19 @@ mod test {
 		let served = ServedPds::spawn().await;
 		for name in ["ada", "bob"] {
 			Browser::new(&served)
-				.sign_up(&served, &format!("{name}@example.com"), name, PASSWORD)
+				.sign_up(
+					&served,
+					&format!("{name}@example.com"),
+					name,
+					PASSWORD,
+				)
 				.await;
 		}
 		let group = made(
 			&served,
-			&format!("group/create/{GARDEN}?founder=ada.pds.example&name=Garden"),
+			&format!(
+				"group/create/{GARDEN}?founder=ada.pds.example&name=Garden"
+			),
 		)
 		.await;
 		// nobody is ever signed in as the group itself
@@ -555,7 +565,9 @@ mod test {
 					page.status.xpect_eq(StatusCode::BAD_REQUEST);
 					let page = member("ada.pds.example").await;
 					page.as_str()
-						.xpect_contains("a group, as its member ada.pds.example")
+						.xpect_contains(
+							"a group, as its member ada.pds.example",
+						)
 						.xpect_contains("It asks to:");
 					let ada = page
 						.split(r#"name="member" value=""#)
@@ -568,7 +580,12 @@ mod test {
 				})
 			})
 			.await;
-		GroupRoster::new(garden).list().await.unwrap().len().xpect_eq(1);
+		GroupRoster::new(garden)
+			.list()
+			.await
+			.unwrap()
+			.len()
+			.xpect_eq(1);
 		// and the browser is still ada's own
 		browser
 			.open(PdsVisitor::ACCOUNT)
@@ -599,7 +616,9 @@ mod test {
 			.unwrap();
 		let group = made(
 			&club,
-			&format!("group/create/garden.club.example?founder={ada}&name=Garden"),
+			&format!(
+				"group/create/garden.club.example?founder={ada}&name=Garden"
+			),
 		)
 		.await;
 		let visitor = Browser::new(&club);

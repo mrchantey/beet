@@ -135,12 +135,12 @@ impl ServedPds {
 					}
 					None => approve,
 				}
-					.send()
-					.await?
-					.into_result()
-					.await?
-					.text()
-					.await
+				.send()
+				.await?
+				.into_result()
+				.await?
+				.text()
+				.await
 			})
 		})
 		.await

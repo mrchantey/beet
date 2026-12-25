@@ -176,7 +176,7 @@ impl PdsVisitor {
 			false => back.with_param("refused", "1"),
 		};
 		let response = Response::from_status(StatusCode::SEE_OTHER)
-			.with_header("location", back.to_string());
+			.with_header("location", &back.to_string());
 		Self {
 			visit: None,
 			host,
@@ -365,7 +365,7 @@ impl PdsVisitor {
 			.field("domain")
 			.unwrap_or(&self.host.options().handle_domains[0]);
 		match label.contains('.') {
-			true => label.into(),
+			true => SmolStr::from(label),
 			false => format!("{label}.{domain}").into(),
 		}
 		.xok()

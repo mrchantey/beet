@@ -186,14 +186,10 @@ impl OAuthPublic {
 		name: &str,
 		scope: &str,
 	) -> Value {
-		AtprotoClient::metadata(
-			site,
-			pages.0,
-			pages.1,
-			name,
-			scope,
-			[("token_endpoint_auth_method", "none".into())],
-		)
+		AtprotoClient::metadata(site, pages.0, pages.1, name, scope, [(
+			"token_endpoint_auth_method",
+			"none".into(),
+		)])
 	}
 
 	/// The client id, the metadata document's address, a virtual one for a

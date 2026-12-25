@@ -262,7 +262,9 @@ pub(super) fn group_link(
 		return Ok(None);
 	}
 	let link = visitor.link(PdsVisitor::GROUP)?;
-	rsx! { <p><a href=link>"Make a group"</a></p> }.xsome().xok()
+	rsx! { <p><a href=link>"Make a group"</a></p> }
+		.xsome()
+		.xok()
 }
 
 /// The forms that sign a person in to act as a group, on the page at `path`:

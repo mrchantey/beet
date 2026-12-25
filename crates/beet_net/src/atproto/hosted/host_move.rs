@@ -542,10 +542,14 @@ impl PdsHost {
 			true => (*self.keys(did).await?).clone(),
 			false => AccountKeys::generate()?,
 		};
-		self.begin(&handle, HostedArrival {
-			replaces: before.is_some(),
-			..self.arrival(did, &keys)?
-		}, GroupLogin::person()?)
+		self.begin(
+			&handle,
+			HostedArrival {
+				replaces: before.is_some(),
+				..self.arrival(did, &keys)?
+			},
+			GroupLogin::person()?,
+		)
 		.await?;
 		before.is_none().xok()
 	}

@@ -243,8 +243,7 @@ impl AuthorizationServer {
 	async fn document(url: String, lack: &'static str) -> Result<Value> {
 		let request = Request::get(url.as_str())
 			.with_header_raw("accept", "application/json");
-		let response =
-			ProviderLack::send(Outbound::bounded(request)).await?;
+		let response = ProviderLack::send(Outbound::bounded(request)).await?;
 		if response.status() == StatusCode::NOT_FOUND {
 			return Err(ProviderLack::new(&url, lack).into());
 		}
@@ -527,6 +526,24 @@ mod test {
 				.unwrap_err()
 				.to_string()
 				.xpect_starts_with("pds.example cannot sign you in here");
+		}
+	}
+
+	/// A server signing in whoever asks is sent to no address of its own
+	/// network, which a person's own device may be.
+	#[beet_core::test]
+	async fn a_server_is_kept_to_public_addresses() {
+		let outbound = Outbound::of("https://pds.example");
+		for pds in [
+			"http://127.0.0.1:1",
+			"https://10.0.0.8",
+			"https://db.internal",
+		] {
+			AuthorizationServer::discover_by(pds, Some(outbound))
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("is no public https url");
 		}
 	}
 }

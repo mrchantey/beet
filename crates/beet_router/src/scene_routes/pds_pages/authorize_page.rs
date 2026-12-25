@@ -69,12 +69,7 @@ impl AuthorizePage {
 			(None, Some(group)) => visitor.host.find(group).await?,
 			(None, None) => return Ok(None),
 		};
-		visitor
-			.host
-			.is_group(&group)
-			.await?
-			.then_some(group)
-			.xok()
+		visitor.host.is_group(&group).await?.then_some(group).xok()
 	}
 
 	/// Whoever is here that may act as `group`, and what shows it.
@@ -136,10 +131,9 @@ impl AuthorizePage {
 					.xok()
 			}
 			Some("allow") if let Some(group) = &group => {
-				let (person, proven) =
-					Self::member(visitor, &request, group)
-						.await?
-						.ok_or_else(someone_else)?;
+				let (person, proven) = Self::member(visitor, &request, group)
+					.await?
+					.ok_or_else(someone_else)?;
 				if visitor.field("account") != Some(group.as_str())
 					|| visitor.field("member") != Some(person.did.as_str())
 				{
@@ -186,53 +180,49 @@ impl AuthorizePage {
 			None => None,
 		};
 		let ready = Self::ready(visitor, &request, expected.as_ref());
-		let (consent, sign_in) =
-			match ready {
-				_ if group.is_some() => (None, None),
-				Some(visit) => {
-					let acting = Acting {
-						account: &visit.did,
-						member: None,
-					};
-					(Some(Self::consent(visitor, &request, acting).await?), None)
-				}
-				None => {
-					let host = visitor.host.name().to_string();
-					// a person who came to begin an account is shown how first
-					let create = (request.prompt == Some(AppPrompt::Create)
-						&& visitor.form.is_empty())
-					.then(|| visitor.link(PdsVisitor::CREATE))
-					.transpose()?
-					.map(|link| -> Result<_> {
-						let group = group_link(visitor)?;
-						rsx! {
-							<p>
-								<Link href=link variant=ButtonVariant::Filled>
-									"Create an account"
-								</Link>
-							</p>
-							{group}
-							<p>"Or sign in to one you have:"</p>
-						}
-						.xok()
-					})
-					.transpose()?;
-					let form = sign_in_form(
-						visitor,
-						Self::PATH,
-						request.hint.as_deref(),
-					)?;
-					(
-						None,
-						Some(rsx! {
-							<p>"Your account is kept by "<strong>{host}</strong>
-								". Only type its password on this page."</p>
-							{create}
-							{form}
-						}),
-					)
-				}
-			};
+		let (consent, sign_in) = match ready {
+			_ if group.is_some() => (None, None),
+			Some(visit) => {
+				let acting = Acting {
+					account: &visit.did,
+					member: None,
+				};
+				(Some(Self::consent(visitor, &request, acting).await?), None)
+			}
+			None => {
+				let host = visitor.host.name().to_string();
+				// a person who came to begin an account is shown how first
+				let create = (request.prompt == Some(AppPrompt::Create)
+					&& visitor.form.is_empty())
+				.then(|| visitor.link(PdsVisitor::CREATE))
+				.transpose()?
+				.map(|link| -> Result<_> {
+					let group = group_link(visitor)?;
+					rsx! {
+						<p>
+							<Link href=link variant=ButtonVariant::Filled>
+								"Create an account"
+							</Link>
+						</p>
+						{group}
+						<p>"Or sign in to one you have:"</p>
+					}
+					.xok()
+				})
+				.transpose()?;
+				let form =
+					sign_in_form(visitor, Self::PATH, request.hint.as_deref())?;
+				(
+					None,
+					Some(rsx! {
+						<p>"Your account is kept by "<strong>{host}</strong>
+							". Only type its password on this page."</p>
+						{create}
+						{form}
+					}),
+				)
+			}
+		};
 		let message = notice(&message);
 		rsx! {
 			<main {Classes::new([PDS_MAIN])}><div {Classes::new([PDS_PAGE])}>

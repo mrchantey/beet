@@ -132,8 +132,7 @@ impl PdsHost {
 					 browser, so begin it again from the app",
 				)
 			})?;
-		let mut cookies =
-			vec![self.set_cookie(Self::SENT, "", Duration::ZERO)];
+		let mut cookies = vec![self.set_cookie(Self::SENT, "", Duration::ZERO)];
 		let landed = parts.url().to_string();
 		let session = match sent.pending.finish(&landed, now).await {
 			Ok(session) => session,

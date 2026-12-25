@@ -68,9 +68,9 @@ impl GroupPage {
 			})
 			.await?;
 		match visitor.request_uri() {
-			Some(_) => {
-				PdsOutcome::Go(visitor.link_as(PdsHost::AUTHORIZE_PATH, &group)?)
-			}
+			Some(_) => PdsOutcome::Go(
+				visitor.link_as(PdsHost::AUTHORIZE_PATH, &group)?,
+			),
 			None => PdsOutcome::Show(PdsNotice::new(format!(
 				"{name} is made, and {handle} is its handle. Sign in to an app \
 				 with that to act as it."
@@ -108,10 +108,8 @@ impl GroupPage {
 		};
 		let person = person
 			.map(|person| -> Result<_> {
-				let other =
-					format!("{}?other=1", Self::PATH).xmap(|path| {
-						visitor.link(&path)
-					})?;
+				let other = format!("{}?other=1", Self::PATH)
+					.xmap(|path| visitor.link(&path))?;
 				let (form, refusal) = match groups.is_founder(&person.did) {
 					true => (Some(Self::form(visitor, &person)), None),
 					false => (None, Some(Self::not_founder(visitor, &person))),
@@ -143,10 +141,7 @@ impl GroupPage {
 		.xok()
 	}
 
-	fn form(
-		visitor: &PdsVisitor,
-		person: &PdsPerson,
-	) -> impl Bundle + use<> {
+	fn form(visitor: &PdsVisitor, person: &PdsPerson) -> impl Bundle + use<> {
 		form(
 			Self::PATH,
 			Self::FOUND,

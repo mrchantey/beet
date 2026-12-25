@@ -135,7 +135,7 @@ Found one by naming its first admin, whose own account may be here or on any oth
 pds "group/create/garden.pds.example.com?founder=ada.example.com&name=Garden%20club"
 ```
 
-It lets in whoever it invites until an admin changes that. A group has no password. An app signing in to it shows the same page as any account, and you let it in as the member who asked, once you know it was them: `pds "app/approve?account=garden.pds.example.com&member=ada.example.com&request=.."`. What that sign in may do is what Ada's roles allow at each request, so it narrows as they do and ends when Ada leaves.
+It lets in whoever it invites until an admin changes that. A group has no password and nobody signs in to it. Where an app asks to act as one, `<PdsPages/>` has the member sign in as themself: here, or at their own server, which tells this one who they are and nothing else. What the app may then do is what Ada's roles allow at each request, so it narrows as they do and ends when Ada leaves. On a server with no pages you let the app in for the member who asked, once you know it was them: `pds "app/approve?account=garden.pds.example.com&member=ada.example.com&request=.."`.
 
 An admin brings a group from another host, or takes one away, with their own sign in:
 
@@ -143,7 +143,7 @@ An admin brings a group from another host, or takes one away, with their own sig
 beet groups/move/garden.example.com --host=https://pds.example.com --account=ada.example.com
 ```
 
-This server takes in the groups of whoever you name, `{GroupHost{founders:["did:plc:.."]}}`, or of anyone with `{GroupHost{open:true}}`. Everything the group holds moves, its people sign in to it again, and an invitation nobody has taken up comes along where both hosts are beet's. A move that stops partway is finished by running it again.
+Whoever you name, `{GroupHost{founders:["did:plc:.."]}}`, may bring a group here or found one at `/account/create-group`, and with `{GroupHost{open:true}}` anyone may. Everything the group holds moves, its people sign in to it again, and an invitation nobody has taken up comes along where both hosts are beet's. A move that stops partway is finished by running it again.
 
 ## Move an account in or out
 

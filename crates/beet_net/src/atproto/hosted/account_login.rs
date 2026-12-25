@@ -106,7 +106,9 @@ impl core::fmt::Debug for AccountLogins {
 }
 
 impl Default for AccountLogins {
-	fn default() -> Self { Self(vec![Arc::new(AccountsLogin), Arc::new(GroupLogin)]) }
+	fn default() -> Self {
+		Self(vec![Arc::new(AccountsLogin), Arc::new(GroupLogin)])
+	}
 }
 
 impl AccountLogins {
