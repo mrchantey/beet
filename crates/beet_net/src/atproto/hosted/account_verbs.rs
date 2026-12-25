@@ -28,29 +28,40 @@ pub fn AccountVerbs(
 	/// The store the copy is kept in, a folder or a bucket of their own.
 	#[prop(default)]
 	copy: Option<Entity>,
+	/// The directory their did is in, the public one unless given.
+	#[prop(default)]
+	plc_directory: Option<Url>,
 ) -> impl Bundle {
-	let copy = move || AccountCopyRef { copy };
+	let person = PersonAccount {
+		copy,
+		plc_directory,
+	};
 	children![
-		AccountKeyVerb,
-		AccountUndoVerb,
-		AccountMoveVerb,
-		(AccountCopyVerb, copy()),
-		(AccountHeldVerb, copy()),
-		(AccountRestoreVerb, copy()),
+		(AccountKeyVerb, person.clone()),
+		(AccountUndoVerb, person.clone()),
+		(AccountMoveVerb, person.clone()),
+		(AccountCopyVerb, person.clone()),
+		(AccountHeldVerb, person.clone()),
+		(AccountRestoreVerb, person),
 	]
 }
 
-/// Where the copy a verb reads or writes is.
-#[derive(Debug, Clone, Copy, Component, Reflect)]
-#[reflect(Component)]
-pub struct AccountCopyRef {
-	/// The store's declaration.
+/// On each of the [`AccountVerbs`]: what they were declared with.
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct PersonAccount {
+	/// The declaration of the store the copy is kept in.
 	#[entities]
+	#[reflect(default)]
 	pub copy: Option<Entity>,
+	/// The directory their did is in, the public one where none is named.
+	#[reflect(default)]
+	pub plc_directory: Option<Url>,
 }
 
-impl AccountCopyRef {
-	async fn of(verb: &AsyncEntity) -> Result<AccountCopy> {
+impl PersonAccount {
+	/// The copy.
+	async fn copy(verb: &AsyncEntity) -> Result<AccountCopy> {
 		let Some(copy) = verb.get::<Self, _>(|this| this.copy).await? else {
 			bevybail!(
 				"no store is named to keep the copy in, ie \
@@ -61,6 +72,20 @@ impl AccountCopyRef {
 		StoreRef::resolve::<BlobStore>(verb.world(), copy)
 			.await?
 			.xmap(AccountCopy::new)
+			.xok()
+	}
+
+	/// The resolver of dids.
+	async fn resolver(verb: &AsyncEntity) -> Result<DidResolver> {
+		verb.get::<Self, _>(|this| this.plc_directory.clone())
+			.await?
+			.map(|directory| DidResolver {
+				plc_directory: directory
+					.to_string()
+					.trim_end_matches('/')
+					.into(),
+			})
+			.unwrap_or_default()
 			.xok()
 	}
 }
@@ -78,18 +103,6 @@ impl Person {
 			.xok()
 	}
 
-	/// The resolver of dids of the world `verb` is in.
-	async fn resolver(verb: &AsyncEntity) -> DidResolver {
-		verb.world()
-			.with(|world: &mut World| {
-				world
-					.get_resource::<DidResolver>()
-					.cloned()
-					.unwrap_or_default()
-			})
-			.await
-	}
-
 	/// The did of `account`, a handle or a did.
 	async fn did(account: &str) -> Result<Did> {
 		let account = account.trim().trim_start_matches('@');
@@ -102,7 +115,7 @@ impl Person {
 	/// `account` signed in to at its host as its person, by the password they
 	/// type, which no app is given.
 	async fn sign_in(verb: &AsyncEntity, account: &str) -> Result<XrpcPds> {
-		let resolver = Self::resolver(verb).await;
+		let resolver = PersonAccount::resolver(verb).await?;
 		let did = Self::did(account).await?;
 		let host = resolver.resolve(&did).await?.pds_endpoint()?;
 		let password = OperatorPrompt::ask(OperatorAsk::secret_line(
@@ -110,10 +123,25 @@ impl Person {
 			format!("the password of {account} at {host}: "),
 		))
 		.await?;
-		PdsSession::sign_in(&host, did.as_str(), &password)
-			.await?
-			.with_resolver(resolver)
-			.xok()
+		let session =
+			match PdsSession::sign_in(&host, did.as_str(), &password).await {
+				Err(err) if XrpcError::is(&err, PdsSession::ASKS_CODE) => {
+					let code = Self::ask(
+						"the code your host sent",
+						"the code your host just sent you: ".into(),
+					)
+					.await?;
+					PdsSession::sign_in_with(
+						&host,
+						did.as_str(),
+						&password,
+						Some(&code),
+					)
+					.await?
+				}
+				session => session?,
+			};
+		session.with_resolver(resolver).xok()
 	}
 
 	/// The key of their own the person kept.
@@ -202,7 +230,7 @@ pub async fn AccountUndoVerb(
 	to: Option<SmolStr>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let resolver = Person::resolver(&cx.caller).await;
+	let resolver = PersonAccount::resolver(&cx.caller).await?;
 	let did = Person::did(&account).await?;
 	let to = to.map(|cid| Cid::parse(&cid)).transpose()?;
 	let back = Person::key()
@@ -231,7 +259,7 @@ pub async fn AccountCopyVerb(
 	account: SmolStr,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let copy = AccountCopyRef::of(&cx.caller).await?;
+	let copy = PersonAccount::copy(&cx.caller).await?;
 	let session = Person::sign_in(&cx.caller, &account).await?;
 	Response::ok_text(copy.take(&session).await?.describe()).xok()
 }
@@ -241,7 +269,7 @@ pub async fn AccountCopyVerb(
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AccountHeldVerb(cx: ActionContext<Request>) -> Result<Response> {
-	match AccountCopyRef::of(&cx.caller).await?.held().await? {
+	match PersonAccount::copy(&cx.caller).await?.held().await? {
 		Some(held) => held.describe(),
 		None => "no copy was taken here yet".into(),
 	}
@@ -311,10 +339,10 @@ pub async fn AccountRestoreVerb(
 	invite: Option<SmolStr>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let copy = AccountCopyRef::of(&cx.caller).await?;
+	let copy = PersonAccount::copy(&cx.caller).await?;
 	let key = Person::key().await?;
 	let arrival = Person::arrival(&host, handle, email, invite).await?;
-	let resolver = Person::resolver(&cx.caller).await;
+	let resolver = PersonAccount::resolver(&cx.caller).await?;
 	copy.restore(&resolver, &key, &host, &arrival).await?;
 	Response::ok_text(format!("your account is at {host}")).xok()
 }

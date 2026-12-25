@@ -25,7 +25,7 @@ impl Plugin for AtprotoPlugin {
 			.add_observer(super::atproto_account::attach_account);
 		#[cfg(feature = "pds_host")]
 		app.install_types::<(ServePds, PdsVerbs, AccountVerbs)>()
-			.register_type::<AccountCopyRef>()
+			.register_type::<PersonAccount>()
 			.register_type::<PdsService>();
 		#[cfg(all(
 			feature = "pds_host",
