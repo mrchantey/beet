@@ -151,6 +151,9 @@ impl MarkdownParser {
 impl DocParser for MarkdownParser {
 	fn media_types(&self) -> Vec<MediaType> { vec![self.media_type.clone()] }
 
+	/// An entity for each block, each run of marked text and each link.
+	const MEMORY_PER_BYTE: u64 = 144;
+
 	fn parse(
 		&mut self,
 		bytes: &MediaBytes,

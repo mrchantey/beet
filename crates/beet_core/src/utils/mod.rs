@@ -49,6 +49,8 @@ pub mod json_ext;
 pub mod jsonl_ext;
 /// Float math with no `std`, ported from `libm` as callers need it.
 pub mod math_ext;
+// what this process may still allocate, a file read on linux
+pub mod memory_ext;
 /// A string's length and its limits, in each unit one is counted in.
 mod text_limit;
 mod throttle;

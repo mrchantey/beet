@@ -22,6 +22,18 @@ pub struct StructuredParser;
 impl DocParser for StructuredParser {
 	fn media_types(&self) -> Vec<MediaType> { MediaType::structured() }
 
+	/// A value of its own for each field, toml the most of the text formats.
+	const MEMORY_PER_BYTE: u64 = 48;
+
+	fn memory(&self, bytes: &MediaBytes) -> Result<u64, ParseError> {
+		let per_byte = match bytes.media_type() {
+			// compressed, and read into a history before a value
+			MediaType::Automerge => 400,
+			_ => Self::MEMORY_PER_BYTE,
+		};
+		(bytes.len() as u64 * per_byte).xok()
+	}
+
 	fn parse(
 		&mut self,
 		bytes: &MediaBytes,

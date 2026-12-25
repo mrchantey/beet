@@ -292,6 +292,10 @@ impl OpcPackage {
 		.xmap(Self::write_entries)
 	}
 
+	/// How many bytes of memory a byte of a picture takes, or of any part that
+	/// is no xml.
+	const MEDIA_MEMORY_PER_BYTE: u64 = 8;
+
 	/// Every file of the zip `bytes` hold, by its path without a leading
 	/// `/`, in archive order: the parts, the content types and every
 	/// relationships part alike, as they are stored, so a package can be
@@ -310,6 +314,26 @@ impl OpcPackage {
 			entries.push((name, data));
 		}
 		entries.xok()
+	}
+
+	/// How many bytes of memory reading the package `bytes` hold takes, at
+	/// `per_byte` for its xml: read from the sizes its archive lists, nothing
+	/// unpacked.
+	pub(super) fn memory(bytes: &[u8], per_byte: u64) -> Result<u64> {
+		let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
+		let mut memory = 0u64;
+		for index in 0..archive.len() {
+			let file = archive.by_index_raw(index)?;
+			let name = file.name()?;
+			let per_byte =
+				match name.ends_with(".xml") || name.ends_with(".rels") {
+					true => per_byte,
+					false => Self::MEDIA_MEMORY_PER_BYTE,
+				};
+			memory =
+				memory.saturating_add(file.size().saturating_mul(per_byte));
+		}
+		memory.xok()
 	}
 
 	/// The zip of `entries`, deflated, in the order given; an Office file
@@ -744,5 +768,35 @@ mod test {
 		read.related(Some("xl/drawings/drawing1.xml"), OpcRelationship::IMAGE)
 			.xpect_eq(Some("xl/media/image1.png"));
 		OpcPackage::read(b"not a zip").xpect_err();
+	}
+
+	/// A package's cost is read from the sizes its archive lists, its xml
+	/// costing more than a picture, and one listing less than it holds is
+	/// refused rather than unpacked past it.
+	#[beet_core::test]
+	fn a_package_unpacks_to_what_it_lists() {
+		let bytes = OpcPackage::write_entries([
+			("word/document.xml", vec![b'x'; 5000]),
+			("word/media/image1.png", vec![0; 3000]),
+		])
+		.unwrap();
+		OpcPackage::memory(&bytes, 100)
+			.unwrap()
+			.xpect_eq(5000 * 100 + 3000 * OpcPackage::MEDIA_MEMORY_PER_BYTE);
+		// the length is listed in the entry's own header and the directory's
+		let listed = 5000u32.to_le_bytes();
+		let mut lying = bytes.clone();
+		for index in 0..lying.len() - listed.len() {
+			if lying[index..].starts_with(&listed) {
+				lying[index..index + 4].copy_from_slice(&50u32.to_le_bytes());
+			}
+		}
+		OpcPackage::memory(&lying, 100)
+			.unwrap()
+			.xpect_eq(50 * 100 + 3000 * OpcPackage::MEDIA_MEMORY_PER_BYTE);
+		OpcPackage::read_entries(&lying)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("larger than its declared uncompressed size");
 	}
 }

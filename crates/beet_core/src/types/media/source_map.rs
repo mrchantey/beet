@@ -96,15 +96,10 @@ impl From<SceneBody> for ParsedDocument {
 
 /// A document as it was read, and what it was read from, so whatever it
 /// becomes answers where it was written.
-#[derive(Debug, Clone, Get)]
+#[derive(Debug, Clone)]
 pub struct DocumentSource {
-	/// The document's path in its package, if it has one.
-	#[get(skip)]
-	path: Option<FwdPath>,
-	/// What it was read from.
-	bytes: MediaBytes,
-	#[get(skip)]
-	document: ParsedDocument,
+	body: SceneBody,
+	positions: DocumentPositions,
 }
 
 impl DocumentSource {
@@ -115,26 +110,66 @@ impl DocumentSource {
 		document: ParsedDocument,
 	) -> Self {
 		Self {
-			path,
-			bytes,
-			document,
+			body: document.body,
+			positions: DocumentPositions {
+				path,
+				bytes,
+				spans: document.spans,
+			},
 		}
 	}
 
 	/// The document's path in its package, if it has one.
-	pub fn path(&self) -> Option<&FwdPath> { self.path.as_ref() }
+	pub fn path(&self) -> Option<&FwdPath> { self.positions.path.as_ref() }
+
+	/// What it was read from.
+	pub fn bytes(&self) -> &MediaBytes { &self.positions.bytes }
 
 	/// The scene the document is.
-	pub fn body(&self) -> &SceneBody { &self.document.body }
+	pub fn body(&self) -> &SceneBody { &self.body }
 
 	/// Where its entities were written.
-	pub fn spans(&self) -> &SourceMap { &self.document.spans }
+	pub fn spans(&self) -> &SourceMap { &self.positions.spans }
 
 	/// Where the entity keyed `key` was written, `None` when the format says
 	/// nothing of it.
 	pub fn position(&self, key: &EntityKey) -> Option<SourcePosition> {
-		self.spans().get(key).map(|span| {
-			SourcePosition::new(self.path(), &self.bytes, span.start)
+		self.positions.position(key)
+	}
+
+	/// Where the document was written, whatever its scene.
+	pub fn positions(&self) -> &DocumentPositions { &self.positions }
+
+	/// The scene the document is, and where it was written, for a reader that
+	/// changes the scene and still places its errors.
+	pub fn into_parts(self) -> (SceneBody, DocumentPositions) {
+		let Self {
+			body,
+			mut positions,
+		} = self;
+		// nothing is placed in a format with no positions
+		if positions.spans.spans.is_empty() {
+			positions.bytes = default();
+		}
+		(body, positions)
+	}
+}
+
+/// Where each entity of a document was written, with the text a line and
+/// column are counted in: a [`DocumentSource`] less its scene.
+#[derive(Debug, Clone)]
+pub struct DocumentPositions {
+	path: Option<FwdPath>,
+	bytes: MediaBytes,
+	spans: SourceMap,
+}
+
+impl DocumentPositions {
+	/// Where the entity keyed `key` was written, `None` when the format says
+	/// nothing of it.
+	pub fn position(&self, key: &EntityKey) -> Option<SourcePosition> {
+		self.spans.get(key).map(|span| {
+			SourcePosition::new(self.path.as_ref(), &self.bytes, span.start)
 		})
 	}
 }
