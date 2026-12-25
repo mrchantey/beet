@@ -100,22 +100,31 @@ where
 fn spawn_render_step<B: 'static + Send + Sync + Bundle>()
 -> Action<B, PageRequest> {
 	Action::new_async(|cx: ActionContext<B>| async move {
-		let (caller, bundle) = (cx.caller, cx.input);
-		let route = caller.id();
-		caller
-			.world()
-			.with(move |world: &mut World| -> Result<PageRequest> {
-				// a scope of the route it answers for, so it reads that
-				// route's store, package and theme
-				let mut entity = world.spawn_template(Snippet::from_bundle(
-					(ScopeOf(route), bundle),
-				))?;
-				let id = entity.id();
-				PageRoot::insert(&mut entity, vec![id]);
-				Ok(PageRequest(id))
-			})
-			.await
+		spawn_page(&cx.caller, cx.input).await
 	})
+}
+
+/// Build `bundle` as the page `route` answers with, an ephemeral render root
+/// despawned once rendered.
+pub(crate) async fn spawn_page(
+	route: &AsyncEntity,
+	bundle: impl Bundle,
+) -> Result<PageRequest> {
+	let scope = route.id();
+	route
+		.world()
+		.with(move |world: &mut World| -> Result<PageRequest> {
+			// a scope of the route it answers for, so it reads that
+			// route's store, package and theme
+			let mut entity = world.spawn_template(Snippet::from_bundle((
+				ScopeOf(scope),
+				bundle,
+			)))?;
+			let id = entity.id();
+			PageRoot::insert(&mut entity, vec![id]);
+			Ok(PageRequest(id))
+		})
+		.await
 }
 
 /// Shorthand for a route whose handler is a plain constructor that ignores the

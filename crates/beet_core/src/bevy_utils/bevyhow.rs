@@ -120,6 +120,36 @@ impl BevyhowError {
 		}
 	}
 
+	/// `text`, made of the messages of errors, without the line each says its
+	/// [`location`](Self::location) on: what may be told to someone who only
+	/// called.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let err = bevyhow!("reading: {}", bevyhow!("no such file"));
+	/// BevyhowError::unlocated(&err.to_string()).xpect_eq("reading: no such file");
+	/// ```
+	pub fn unlocated(text: &str) -> String {
+		let is_location = |line: &str| {
+			line.strip_prefix("  at ").is_some_and(|place| {
+				let mut parts = place.trim_end().rsplitn(3, ':');
+				let mut is_number = || {
+					parts.next().is_some_and(|part| part.parse::<u32>().is_ok())
+				};
+				is_number()
+					&& is_number() && parts
+					.next()
+					.is_some_and(|file| file.ends_with(".rs"))
+			})
+		};
+		text.split('\n')
+			.filter(|line| !is_location(line))
+			.collect::<Vec<_>>()
+			.join("\n")
+			.trim_end()
+			.into()
+	}
+
 	/// Converts this error into a [`BevyError`].
 	pub fn into_bevy(self) -> BevyError { self.into() }
 }

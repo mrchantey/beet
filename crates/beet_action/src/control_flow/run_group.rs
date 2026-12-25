@@ -68,13 +68,11 @@ where
 {
 	let group = group.unwrap_or(cx.id());
 	let world = cx.world();
-	let mut members =
-		GroupMembers::flatten_for::<Input, Outcome<Input, Output>>(
-			&world,
-			group,
-			cx.id(),
-		)
-		.await?;
+	let mut members = GroupMemberQuery::flatten_for::<
+		Input,
+		Outcome<Input, Output>,
+	>(&world, group, cx.id())
+	.await?;
 	if reverse {
 		members.reverse();
 	}
@@ -150,7 +148,7 @@ where
 /// A `SystemParam` cannot be held across an await, so the action reaches it
 /// through [`flatten_for`](Self::flatten_for)'s cached system.
 #[derive(SystemParam)]
-pub struct GroupMembers<'w, 's> {
+pub struct GroupMemberQuery<'w, 's> {
 	members: Query<'w, 's, &'static Members>,
 	groups: Query<'w, 's, (), With<Group>>,
 	/// The step rules every control-flow node shares: what counts as a step at
@@ -158,7 +156,7 @@ pub struct GroupMembers<'w, 's> {
 	steps: BehaviorChildren<'w, 's>,
 }
 
-impl GroupMembers<'_, '_> {
+impl GroupMemberQuery<'_, '_> {
 	/// The depth-first run order of `group`: every member in enrollment order,
 	/// with a member that is itself a group replaced in place by its own.
 	///
@@ -274,7 +272,7 @@ impl GroupMembers<'_, '_> {
 /// [`BypassErrors`] the default for any group that declared none of its own.
 fn flatten_group_system<Input, Out>(
 	In((group, runner)): In<(Entity, Entity)>,
-	members: GroupMembers,
+	members: GroupMemberQuery,
 ) -> Result<Vec<Entity>>
 where
 	Input: 'static,

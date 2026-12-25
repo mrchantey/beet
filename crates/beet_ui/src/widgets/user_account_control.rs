@@ -17,15 +17,66 @@ use beet_net::prelude::*;
 /// ie a handle naming nobody, a sign in the user turned down or a session
 /// that ended ([`UserAccount::failure`]).
 ///
+/// One with no account yet is offered one where its author names a provider:
+///
+/// ```html
+/// <UserAccountControl provider="pds.example"/>
+/// ```
+///
+/// They read who would keep the account, what it asks of them and that they may
+/// move, as the provider says it at that moment ([`OfferAccount`]), and leave
+/// for its page only then ([`CreateAccount`]), returning signed in.
+///
+/// A user whose identity changed since this device last looked is told when,
+/// and until when it may be undone ([`IdentityChange`]).
+///
 /// The site serves `<AtprotoSignInRoutes/>` for a sign in to return to. A page
 /// is served to everyone alike, so it arrives as a visitor's and shows its
 /// user as its runtime boots, which a page holding one does at once. An author
 /// wanting other words binds `$entity:UserAccount/UserAccount.did` and calls
-/// `target.sign_in(account)` and `target.sign_out()` from a script.
+/// `target.sign_in(account)`, `target.create_account(provider)` and
+/// `target.sign_out()` from a script.
 #[template]
-pub fn UserAccountControl() -> impl Bundle {
+pub fn UserAccountControl(
+	/// Where a visitor with no account may begin one, ie `pds.example`.
+	#[prop(default)]
+	provider: Option<SmolStr>,
+) -> impl Bundle {
+	let create = provider.is_some().then(|| {
+		rsx! {
+			<span {UserAccountPart::Visitor}>
+				<Button
+					variant=ButtonVariant::Text
+					action=true
+					{OnSpawn::observe(UserAccountView::ask_offer)}
+				>"Create an account"</Button>
+			</span>
+			<section {(UserAccountPart::Offer, Attribute::bundle("hidden", ""))}>
+				<p>
+					<strong {UserAccountPart::OfferProvider}>""</strong>
+					" would keep your account. It works in every app of the same open network, this one among them."
+				</p>
+				<p {UserAccountPart::OfferAsks}>""</p>
+				<p>"You can move to another provider whenever you like, with everything you made and everyone who follows you."</p>
+				<p>
+					<a {(UserAccountPart::OfferTerms, Attribute::bundle("hidden", ""))}>"Its terms"</a>" "
+					<a {(UserAccountPart::OfferPrivacy, Attribute::bundle("hidden", ""))}>"Its privacy policy"</a>
+				</p>
+				<Button
+					action=true
+					{OnSpawn::observe(UserAccountView::create_account)}
+				>"Go there to begin"</Button>
+				<Button
+					variant=ButtonVariant::Text
+					action=true
+					{OnSpawn::observe(UserAccountView::decline_offer)}
+				>"Not now"</Button>
+			</section>
+		}
+	});
+	let provider = OnSpawn::insert_option(provider.map(UserAccountProvider));
 	rsx! {
-		<div {(UserAccountView, Classes::new([UserAccountControl::CLASS]))}>
+		<div {(UserAccountView, provider, Classes::new([UserAccountControl::CLASS]))}>
 			<Form {(UserAccountPart::Visitor, OnSpawn::observe(UserAccountView::sign_in))}>
 				<TextField
 					name={UserAccountControl::FIELD}
@@ -37,6 +88,7 @@ pub fn UserAccountControl() -> impl Bundle {
 				/>
 				<Button variant=ButtonVariant::Text>"Sign in"</Button>
 			</Form>
+			{create}
 			<span {(UserAccountPart::User, Attribute::bundle("hidden", ""))}>
 				"Signed in as "<strong {UserAccountPart::Name}>""</strong>" "
 				<Button
@@ -45,6 +97,18 @@ pub fn UserAccountControl() -> impl Bundle {
 					{OnSpawn::observe(UserAccountView::sign_out)}
 				>"Sign out"</Button>
 			</span>
+			<div {(
+				UserAccountPart::Changed,
+				Attribute::bundle("hidden", ""),
+				Attribute::bundle("role", "alert"),
+			)}>
+				<p {UserAccountPart::ChangedWhen}>""</p>
+				<Button
+					variant=ButtonVariant::Text
+					action=true
+					{OnSpawn::observe(UserAccountView::accept_change)}
+				>"That was me"</Button>
+			</div>
 			<p {(
 				UserAccountPart::Failure,
 				Attribute::bundle("hidden", ""),
@@ -79,6 +143,57 @@ pub(crate) enum UserAccountPart {
 	Name,
 	/// What went wrong.
 	Failure,
+	/// What the provider says of an account there, a visitor's who asked.
+	Offer,
+	/// The provider.
+	OfferProvider,
+	/// What it asks for.
+	OfferAsks,
+	/// The link to its terms.
+	OfferTerms,
+	/// The link to what it does with what it is told.
+	OfferPrivacy,
+	/// That who the user is was changed ([`IdentityChange`]).
+	Changed,
+	/// When, and until when it is undone.
+	ChangedWhen,
+}
+
+/// On a [`UserAccountView`]: where a visitor may begin an account.
+#[derive(Debug, Clone, Component)]
+pub(crate) struct UserAccountProvider(SmolStr);
+
+/// On a [`UserAccountView`]: the offer its visitor is reading.
+#[derive(Debug, Clone, Component)]
+pub(crate) struct UserAccountOffer(AccountOffer);
+
+impl UserAccountOffer {
+	/// What the provider asks for, in a sentence.
+	fn asks(&self) -> String {
+		let asks = [
+			(self.0.invited, "an invitation from whoever runs it"),
+			(self.0.phone, "a phone number"),
+		]
+		.into_iter()
+		.filter_map(|(asked, what)| asked.then_some(what))
+		.collect::<Vec<_>>();
+		let asks = match asks.is_empty() {
+			true => "Anyone may begin one.".to_string(),
+			false => format!("To begin one you need {}.", asks.join(" and ")),
+		};
+		match self.0.domains.is_empty() {
+			true => asks,
+			false => format!(
+				"{asks} The name it gives you ends in {}.",
+				self.0
+					.domains
+					.iter()
+					.map(SmolStr::as_str)
+					.collect::<Vec<_>>()
+					.join(" or ")
+			),
+		}
+	}
 }
 
 /// On a [`UserAccountView`]: why the last [`SignIn`] or [`SignOut`] it asked
@@ -122,6 +237,63 @@ impl UserAccountView {
 		OK
 	}
 
+	/// Observer: a visitor asks what the provider offers.
+	fn ask_offer(
+		ev: On<PointerUp>,
+		views: AncestorQuery<(Entity, &'static UserAccountProvider)>,
+		mut commands: Commands,
+	) -> Result {
+		let (view, provider) = views.get(ev.event_target())?;
+		let (event, offer) = OfferAccount::new(view, provider.0.clone());
+		let reply = event.reply.clone();
+		Self::trigger(&mut commands, view, reply, event);
+		commands.entity(view).queue_async(
+			async move |view: AsyncEntity| -> Result {
+				match offer.wait().await {
+					Ok(offer) => view.insert(UserAccountOffer(offer)).await,
+					Err(err) => {
+						view.insert(UserAccountRefusal(err.to_string().into()))
+							.await
+					}
+				}
+				.ok();
+				OK
+			},
+		);
+		OK
+	}
+
+	/// Observer: the visitor who read the offer leaves to begin.
+	fn create_account(
+		ev: On<PointerUp>,
+		views: AncestorQuery<(Entity, &'static UserAccountProvider)>,
+		mut commands: Commands,
+	) -> Result {
+		let (view, provider) = views.get(ev.event_target())?;
+		let (event, outcome) = CreateAccount::new(view, provider.0.clone());
+		Self::ask(&mut commands, view, event.reply.clone(), event, outcome);
+		OK
+	}
+
+	/// Observer: the visitor who read the offer stays.
+	fn decline_offer(
+		ev: On<PointerUp>,
+		views: AncestorQuery<Entity, With<UserAccountView>>,
+		mut commands: Commands,
+	) -> Result {
+		commands
+			.entity(views.get(ev.event_target())?)
+			.remove::<(UserAccountOffer, UserAccountRefusal)>();
+		OK
+	}
+
+	/// Observer: the user knows of the change they are told of.
+	fn accept_change(ev: On<PointerUp>, mut commands: Commands) {
+		commands
+			.entity(ev.event_target())
+			.trigger(|entity| AcceptIdentityChange { entity });
+	}
+
 	/// Trigger `event` and show its refusal on `view`, one nothing in the
 	/// runtime answers refused here.
 	fn ask<E: for<'a> EntityEvent<Trigger<'a>: Default>>(
@@ -130,6 +302,30 @@ impl UserAccountView {
 		reply: EventReply<Result>,
 		event: E,
 		outcome: OnceValueRx<Result>,
+	) {
+		Self::trigger(commands, view, reply, event);
+		commands.entity(view).queue_async(
+			async move |view: AsyncEntity| -> Result {
+				if let Err(err) = outcome.wait().await {
+					view.insert(UserAccountRefusal(err.to_string().into()))
+						.await
+						.ok();
+				}
+				OK
+			},
+		);
+	}
+
+	/// Trigger `event`, its `reply` refused where nothing in the runtime
+	/// answers, what `view` showed of the last one gone.
+	fn trigger<
+		T: 'static + Send + Sync,
+		E: for<'a> EntityEvent<Trigger<'a>: Default>,
+	>(
+		commands: &mut Commands,
+		view: Entity,
+		reply: EventReply<Result<T>>,
+		event: E,
 	) {
 		commands
 			.entity(view)
@@ -142,14 +338,6 @@ impl UserAccountView {
 						 `atproto`"
 					)));
 				}
-			})
-			.queue_async(async move |view: AsyncEntity| -> Result {
-				if let Err(err) = outcome.wait().await {
-					view.insert(UserAccountRefusal(err.to_string().into()))
-						.await
-						.ok();
-				}
-				OK
 			});
 	}
 
@@ -159,24 +347,68 @@ impl UserAccountView {
 		parts: Query<(Entity, &UserAccountPart, Option<&Children>)>,
 		accounts: AncestorQuery<&'static UserAccount>,
 		refusals: AncestorQuery<&'static UserAccountRefusal>,
+		offers: AncestorQuery<&'static UserAccountOffer>,
+		changes: AncestorQuery<&'static IdentityChange>,
 		mut nodes: ParamSet<(ElementQueryMut, Query<&mut Value>)>,
 	) {
 		for (entity, part, children) in parts.iter() {
 			let account = accounts.get(entity).cloned().unwrap_or_default();
 			let refusal = refusals.get(entity).ok().map(|held| held.0.clone());
 			let failure = refusal.or(account.failure.clone());
+			let is_visitor = account.did.is_none();
+			let offer = offers.get(entity).ok().filter(|_| is_visitor);
+			let link = match (part, offer) {
+				(UserAccountPart::OfferTerms, Some(offer)) => {
+					offer.0.terms.clone()
+				}
+				(UserAccountPart::OfferPrivacy, Some(offer)) => {
+					offer.0.privacy.clone()
+				}
+				_ => None,
+			};
 			let (shown, text) = match part {
-				UserAccountPart::Visitor => (account.did.is_none(), None),
+				UserAccountPart::Visitor => {
+					(is_visitor && offer.is_none(), None)
+				}
 				UserAccountPart::User => (account.did.is_some(), None),
 				UserAccountPart::Name => {
 					let did = account.did.map(|did| SmolStr::new(did.as_str()));
 					(true, account.handle.or(did))
 				}
 				UserAccountPart::Failure => (failure.is_some(), failure),
+				UserAccountPart::Offer => (offer.is_some(), None),
+				UserAccountPart::OfferProvider => {
+					(true, offer.map(|offer| offer.0.provider.clone()))
+				}
+				UserAccountPart::OfferAsks => {
+					(true, offer.map(|offer| offer.asks().into()))
+				}
+				UserAccountPart::OfferTerms | UserAccountPart::OfferPrivacy => {
+					(link.is_some(), None)
+				}
+				UserAccountPart::Changed => {
+					(!is_visitor && changes.contains(entity), None)
+				}
+				UserAccountPart::ChangedWhen => (
+					true,
+					changes.get(entity).ok().map(|change| {
+						format!(
+							"Who you are on the network was changed at {}. If \
+							 that was not you, a key of your own undoes it \
+							 until {}.",
+							change.changed.format_iso8601_mins(),
+							change.undone_until.format_iso8601_mins()
+						)
+						.into()
+					}),
+				),
 			};
 			if let Ok(mut element) = nodes.p0().get_mut(entity)
 				&& element.contains_attribute("hidden") == shown
 			{
+				if let Some(link) = link {
+					element.set_attribute("href", link);
+				}
 				match shown {
 					true => {
 						element.remove_attribute("hidden");
@@ -190,7 +422,11 @@ impl UserAccountView {
 			for child in children.into_iter().flatten() {
 				if matches!(
 					part,
-					UserAccountPart::Name | UserAccountPart::Failure
+					UserAccountPart::Name
+						| UserAccountPart::Failure
+						| UserAccountPart::OfferProvider
+						| UserAccountPart::OfferAsks
+						| UserAccountPart::ChangedWhen
 				) && let Ok(mut value) = nodes.p1().get_mut(*child)
 				{
 					value.set_if_neq(Value::from(text.clone()));
@@ -274,6 +510,64 @@ mod test {
 		text(&mut world, root)
 			.xpect_contains("sign in again")
 			.xpect_contains("<span hidden");
+	}
+
+	/// A visitor reads who would keep their account and what it asks before
+	/// they are sent anywhere, and may stay.
+	#[beet_core::test]
+	async fn offers_an_account() {
+		let mut world =
+			(TemplatePlugin, RecordPlugin, BsxDefaultsPlugin, FormPlugin)
+				.into_world();
+		world.add_observer(|ev: On<OfferAccount>| {
+			ev.provider.as_str().xpect_eq("pds.example");
+			ev.reply.claim().unwrap().signal(Ok(AccountOffer {
+				provider: "pds.example".into(),
+				invited: true,
+				domains: vec![".pds.example".into()],
+				terms: Some("https://pds.example/terms".into()),
+				..default()
+			}));
+		});
+		world.add_observer(|ev: On<CreateAccount>| {
+			ev.reply
+				.claim()
+				.unwrap()
+				.signal(Err(bevyhow!("left for it")));
+		});
+		let root = world
+			.spawn_template(rsx! {
+				<main><UserAccountControl provider="pds.example"/></main>
+			})
+			.unwrap()
+			.id();
+		text(&mut world, root)
+			.xpect_contains("<section hidden")
+			.xpect_contains("Create an account");
+		let press = async |world: &mut World, words: &str| {
+			let words = Value::from(words);
+			let button = world
+				.query_once::<(Entity, &Value)>()
+				.into_iter()
+				.find(|(_, value)| **value == words)
+				.unwrap()
+				.0;
+			let button = world.entity(button).get::<ChildOf>().unwrap().0;
+			world.entity_mut(button).trigger(PointerUp::new(button));
+			AsyncRunner::settle_async_tasks(world).await;
+		};
+		press(&mut world, "Create an account").await;
+		text(&mut world, root)
+			.xpect_contains("<form hidden")
+			.xpect_contains("an invitation from whoever runs it")
+			.xpect_contains("ends in .pds.example")
+			.xpect_contains(r#"href="https://pds.example/terms""#)
+			.contains("<section hidden")
+			.xpect_false();
+		press(&mut world, "Go there to begin").await;
+		text(&mut world, root).xpect_contains("left for it");
+		press(&mut world, "Not now").await;
+		text(&mut world, root).xpect_contains("<section hidden");
 	}
 
 	/// A refusal is shown where it was asked, a runtime answering nothing

@@ -281,11 +281,21 @@ impl HostedPds {
 	/// Make the account active, owing the network who it is, that it is here
 	/// and where its repo stands, in that order; `false` for one already so.
 	pub async fn activate(&self, handle: Option<&str>) -> Result<bool> {
+		self.activate_from(handle, |_| true).await
+	}
+
+	/// [`activate`](Self::activate) an account whose status `may` be left,
+	/// `false` for any other.
+	pub(super) async fn activate_from(
+		&self,
+		handle: Option<&str>,
+		may: impl Fn(AccountStatus) -> bool,
+	) -> Result<bool> {
 		ConflictRetry::default()
 			.run(|| async {
 				let mut batch = self.open().await?;
 				let account = batch.account_mut()?;
-				if account.status.is_active() {
+				if account.status.is_active() || !may(account.status) {
 					return Ok(false);
 				}
 				account.status = AccountStatus::Active;

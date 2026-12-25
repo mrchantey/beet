@@ -141,7 +141,7 @@ mod test {
 	/// and then reversed.
 	fn teardown_order(world: &mut World, group: Entity) -> Vec<Entity> {
 		let mut order = world
-			.with_state::<GroupMembers, _>(|members| {
+			.with_state::<GroupMemberQuery, _>(|members| {
 				members.flatten::<Request, Outcome<Request, Response>>(
 					group,
 					BypassErrors(

@@ -49,7 +49,12 @@ impl Plugin for RouterPlugin {
 		#[cfg(feature = "atproto")]
 		app.install_types::<(AtprotoPlugin, AtprotoSignInRoutes)>()
 			.add_observer(AtprotoSignInRoutes::sign_in)
+			.add_observer(AtprotoSignInRoutes::offer_account)
+			.add_observer(AtprotoSignInRoutes::create_account)
 			.add_observer(AtprotoSignInRoutes::sign_out);
+		// the pages of a PDS (`<PdsPages/>`)
+		#[cfg(feature = "pds_host")]
+		app.install_types::<PdsPages>();
 		// the signed purge of a Worker's cache (`<PurgeCache path=".."/>`)
 		#[cfg(all(feature = "std", feature = "json"))]
 		app.install_types::<PurgeCache>()
@@ -356,6 +361,11 @@ impl Plugin for RouterPlugin {
 				.get_or_init::<RuleSet>()
 				.extend_rules(page_shell_rules())
 				.extend_rules(folder_index_rules());
+			#[cfg(feature = "pds_host")]
+			app.world_mut()
+				.global_mut()
+				.get_or_init::<RuleSet>()
+				.extend_rules(pds_page_rules());
 			// the browser's server, declarable beside the others
 			// (`<CallOnReady {(HttpServer, TuiServer, DomServer, ..)}>`) on every
 			// target so an entry keeps its shape; its facet boots the DOM host

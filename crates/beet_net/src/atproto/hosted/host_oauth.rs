@@ -16,10 +16,18 @@ pub struct AppRequest {
 	pub client: SmolStr,
 	/// What it calls itself, which nothing vouches for.
 	pub name: Option<SmolStr>,
-	/// What it asks for.
+	/// What it asks for, each set of permissions written out.
 	pub scope: String,
+	/// The sets it asked for by name.
+	#[serde(default)]
+	pub sets: Vec<PublishedSet>,
+	/// How it asks for the person to be met.
+	#[serde(default)]
+	pub prompt: Option<AppPrompt>,
 	/// The account it expects, a did or a handle.
 	pub hint: Option<SmolStr>,
+	/// When it was asked.
+	pub created: Timestamp,
 	/// When it lapses.
 	pub expiry: Timestamp,
 	/// Where the person is sent back to.
@@ -36,9 +44,59 @@ pub struct AppRequest {
 	client_key: Option<SmolStr>,
 }
 
+/// How an app asks for a person to be met as it signs them in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppPrompt {
+	/// Signing in anew, whoever is signed in already.
+	Login,
+	/// Being asked again, whatever they said before.
+	Consent,
+	/// Choosing the account.
+	SelectAccount,
+	/// Beginning an account.
+	Create,
+}
+
+impl AppPrompt {
+	const ALL: [(&'static str, Self); 4] = [
+		("login", Self::Login),
+		("consent", Self::Consent),
+		("select_account", Self::SelectAccount),
+		("create", Self::Create),
+	];
+
+	/// The one `text` names, `None` for one this host does not have.
+	fn parse(text: &str) -> Option<Self> {
+		Self::ALL
+			.iter()
+			.find(|(name, _)| *name == text)
+			.map(|(_, prompt)| *prompt)
+	}
+}
+
 impl AppRequest {
-	/// How long the person has to say yes.
+	/// The app as a person knows it: the name it gives itself, and where it
+	/// is, which nobody else can be.
+	pub fn describe(&self) -> (SmolStr, SmolStr) {
+		let place = Url::parse(&self.client)
+			.ok()
+			.and_then(|url| url.authority().map(SmolStr::from))
+			.unwrap_or_else(|| self.client.clone());
+		(
+			self.name
+				.as_ref()
+				.map(|name| name.chars().take(60).collect::<String>().into())
+				.unwrap_or_else(|| place.clone()),
+			place,
+		)
+	}
+
+	/// How long the app has to send the person here.
 	pub const LIFETIME: Duration = Duration::from_mins(5);
+	/// How long they have once they are here, time enough to begin an
+	/// account.
+	pub const VISIT: Duration = Duration::from_hours(1);
 	const SCHEME: &'static str = "urn:ietf:params:oauth:request_uri:";
 
 	/// Where the person is sent with `answer`.
@@ -78,10 +136,9 @@ pub struct AppCode {
 	pub mac: SmolStr,
 	/// What was asked.
 	pub request: AppRequest,
-	/// The account.
-	pub did: Did,
-	/// Who said yes.
-	pub approver: SmolStr,
+	/// Who said yes, and what they were signed in by, which must stand still
+	/// as the code is redeemed.
+	pub proven: ProvenSignIn,
 	/// The sign in it was redeemed for: one redeemed again was stolen, so
 	/// ends it.
 	pub sign_in: Option<SmolStr>,
@@ -128,7 +185,13 @@ impl PdsHost {
 			"revocation_endpoint": (format!("{url}/oauth/revoke")),
 			"pushed_authorization_request_endpoint": (format!("{url}/oauth/par")),
 			"require_pushed_authorization_requests": true,
-			"scopes_supported": ["atproto", "transition:generic", "transition:chat.bsky"],
+			"scopes_supported": ["atproto", "transition:generic", "transition:chat.bsky", "transition:email"],
+			"prompt_values_supported": (Value::List(
+				AppPrompt::ALL
+					.iter()
+					.map(|(name, _)| Value::from(*name))
+					.collect()
+			)),
 			"response_types_supported": ["code"],
 			"response_modes_supported": ["query", "fragment"],
 			"grant_types_supported": ["authorization_code", "refresh_token"],
@@ -284,19 +347,29 @@ impl PdsHost {
 				refuse("the call must carry an S256 `code_challenge`".into())
 			})?;
 		let scope = field("scope").unwrap_or(AtprotoOAuth::ATPROTO.into());
-		let unreadable = ScopeGrants::parse(
-			&scope,
-			// what an app may ask is the same of anyone
-			&self.did()?,
-		)
-		.err();
-		if unreadable.is_some() || !app.metadata.may_ask(&scope) {
-			return Err(PdsRefusal::new("invalid_scope", match unreadable {
-				Some(err) => err.to_string(),
-				None => "the client never said it asks for this scope".into(),
-			})
-			.into());
+		let refuse_scope = |message: String| -> BevyError {
+			PdsRefusal::new("invalid_scope", message).into()
+		};
+		if !app.metadata.may_ask(&scope) {
+			return Err(refuse_scope(
+				"the client never said it asks for this scope".into(),
+			));
 		}
+		let prompt = match field("prompt") {
+			Some(text) => Some(AppPrompt::parse(&text).ok_or_else(|| {
+				refuse(format!("this host has no `prompt` of `{text}`"))
+			})?),
+			None => None,
+		};
+		// asked before a set is read from whoever publishes it
+		self.memory.ask()?;
+		let (scope, sets) = self
+			.expand_scope(&scope)
+			.await
+			.map_err(|err| refuse_scope(err.to_string()))?;
+		// what an app may ask is the same of anyone
+		ScopeGrants::parse(&scope, &self.did()?)
+			.map_err(|err| refuse_scope(err.to_string()))?;
 		let request = AppRequest {
 			uri: format!(
 				"{}{}",
@@ -306,8 +379,11 @@ impl PdsHost {
 			.into(),
 			client: app.metadata.client_id,
 			name: app.metadata.name,
-			scope: scope.into(),
+			scope,
+			sets,
+			prompt,
 			hint: field("login_hint"),
+			created: Timestamp::now(),
 			expiry: Timestamp::now() + AppRequest::LIFETIME,
 			redirect,
 			fragment: field("response_mode").as_deref() == Some("fragment"),
@@ -320,7 +396,6 @@ impl PdsHost {
 			"request_uri": (request.uri.as_str()),
 			"expires_in": (AppRequest::LIFETIME.as_secs()),
 		});
-		self.memory.ask()?;
 		self.rows().table().put(request).await?;
 		PdsAnswer::json(answer)
 			.with_status(StatusCode::CREATED)
@@ -343,19 +418,40 @@ impl PdsHost {
 			})
 	}
 
-	/// Let the app that asked at `uri` in as `did`, `approver` having said
-	/// so, answering where to send them. What proved it was them is the
-	/// caller's to have asked.
+	/// [`app_request`](Self::app_request) for the `client` that sent a person
+	/// here with it, who has from now to answer.
+	pub async fn meet_app(
+		&self,
+		uri: &str,
+		client: Option<&str>,
+	) -> Result<AppRequest> {
+		let mut request = self.app_request(uri).await?;
+		if client.is_some_and(|client| client != request.client) {
+			return Err(PdsRefusal::new(
+				"invalid_request",
+				"the request is another client's",
+			)
+			.into());
+		}
+		let expiry = request.created + AppRequest::VISIT;
+		if request.expiry < expiry {
+			request.expiry = expiry;
+			self.rows().table().put(request.clone()).await?;
+		}
+		request.xok()
+	}
+
+	/// Let the app that asked at `uri` in as the account of whoever `proven`
+	/// is, who has said so, answering where to send them.
 	pub async fn approve_app(
 		&self,
 		uri: &str,
-		did: &Did,
-		approver: &str,
+		proven: &ProvenSignIn,
 	) -> Result<String> {
 		let request = self.take_request(uri).await?;
-		self.listing(did).await?;
+		self.listing(&proven.did).await?;
 		// each scope read as this account's
-		ScopeGrants::parse(&request.scope, did)?;
+		ScopeGrants::parse(&request.scope, &proven.did)?;
 		let code = Es256Key::encode(&SecureRandom::new()?.bytes::<32>());
 		let redirect = request.redirect(self.url(), &[("code", &code)])?;
 		self.rows()
@@ -363,8 +459,7 @@ impl PdsHost {
 			.put(AppCode {
 				mac: self.code_mac(&code),
 				request,
-				did: did.clone(),
-				approver: approver.into(),
+				proven: proven.clone(),
 				sign_in: None,
 				expiry: Timestamp::now() + Self::CODE_LIFETIME,
 			})
@@ -394,31 +489,6 @@ impl PdsHost {
 				.mac(HostSecretUse::Password, code.as_bytes()),
 		)
 		.into()
-	}
-
-	/// What a browser sent here to say yes is told: whatever serves the host
-	/// with a page of its own answers before this does.
-	pub(super) async fn authorize_notice(
-		&self,
-		call: &PdsCall,
-	) -> Result<Response> {
-		let request = self.app_request(call.required("request_uri")?).await?;
-		if call.param("client_id") != Some(request.client.as_str()) {
-			return Err(PdsRefusal::new(
-				"invalid_request",
-				"the request is another client's",
-			)
-			.into());
-		}
-		Response::ok_text(format!(
-			"{} asks to sign in as you, for `{}`.\n\n\
-			 This host has no page to say yes on. Whoever runs it lets the app \
-			 in with\n\n\tapp/approve?account=<you>&request={}\n",
-			request.name.as_ref().unwrap_or(&request.client),
-			request.scope,
-			request.uri
-		))
-		.xok()
 	}
 
 	/// Redeem a code or a refresh token for the next pair.
@@ -486,10 +556,8 @@ impl PdsHost {
 		else {
 			return Err(Self::invalid_grant("the code is unknown"));
 		};
-		let account = self.account(&row.did).await?;
-		let sign_ins = account.rows().table::<HostedSignIn>();
 		if let Some(sign_in) = &row.sign_in {
-			sign_ins.remove(sign_in.as_str()).await?;
+			self.end_sign_in(&row.proven.did, sign_in).await?;
 			return Err(Self::invalid_grant(
 				"the code was redeemed before, so its sign in has ended",
 			));
@@ -519,22 +587,29 @@ impl PdsHost {
 				thumbprint,
 				client_key: app.key.clone(),
 			},
-			row.approver.clone(),
+			row.proven.approver.clone(),
 			now,
 		)?;
 		// spent before the sign in is made, so only one redeemer makes one
 		row.sign_in = Some(sign_in.id.clone());
 		// kept until whoever stole it would have tried
 		row.expiry = now + AppRequest::LIFETIME;
-		let did = row.did.clone();
+		let proven = row.proven.clone();
 		match table.put_if(row, Precondition::Matches(cid)).await {
 			Err(err) if TableError::is_conflict(&err) => {
 				return Err(Self::invalid_grant("the code is being redeemed"));
 			}
 			other => other?,
 		};
-		sign_ins.put(sign_in.clone()).await?;
-		(did, sign_in).xok()
+		self.keep_sign_in(&proven.did, &sign_in, &proven.proof)
+			.await
+			.map_err(|err| match PdsRefusal::of(&err) {
+				Some(_) => Self::invalid_grant(
+					"whoever let the app in has been signed out since",
+				),
+				None => err,
+			})?;
+		(proven.did, sign_in).xok()
 	}
 
 	async fn redeem_refresh(

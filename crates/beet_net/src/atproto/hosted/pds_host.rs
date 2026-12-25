@@ -1,4 +1,5 @@
 //! [`PdsHost`]: a PDS of many accounts.
+use super::account_mail::AccountPerson;
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
@@ -46,6 +47,9 @@ pub struct PdsHostOptions {
 	pub resolver: DidResolver,
 	/// How a handle beneath no domain of its own is resolved.
 	pub handles: HandleResolver,
+	/// Where a lexicon's name is looked up, for the permissions an app asks
+	/// for by one.
+	pub dns: DohResolver,
 	/// The kinds of space it keeps.
 	pub policies: SpacePolicies,
 	/// What an account given none of its own may use.
@@ -60,6 +64,12 @@ pub struct PdsHostOptions {
 	pub proxy: Option<SmolStr>,
 	/// The collections it keeps out of every public repo.
 	pub private: PrivateCollections,
+	/// How accounts are signed in to.
+	pub logins: AccountLogins,
+	/// What keeps a password chosen here, `None` for a host with none.
+	pub passwords: Option<PasswordVerifier>,
+	/// What carries the codes it sends, `None` for a host that sends none.
+	pub mail: Option<MailSender>,
 }
 
 impl PdsHostOptions {
@@ -86,13 +96,23 @@ impl PdsHostOptions {
 			signer,
 			resolver: default(),
 			handles: default(),
+			dns: default(),
 			policies: default(),
 			limits: default(),
 			invite_only: false,
 			relays: Vec::new(),
 			proxy: None,
 			private: default(),
+			logins: default(),
+			passwords: None,
+			mail: None,
 		}
+	}
+
+	/// Sign people in by a password, kept by `verifier`.
+	pub fn keep_passwords(&mut self, verifier: PasswordVerifier) {
+		self.logins.add(PasswordLogin(verifier.clone()));
+		self.passwords = Some(verifier);
 	}
 }
 
@@ -106,10 +126,14 @@ pub(super) struct HostMemory {
 	documents: Mutex<HashMap<Did, (DidDocument, Timestamp)>>,
 	/// What each app says of itself, and when it was read.
 	pub clients: Mutex<HashMap<SmolStr, (OAuthClientMetadata, Timestamp)>>,
+	/// Each permission set read, and when it was.
+	pub sets: Mutex<HashMap<SmolStr, (Value, Timestamp)>>,
 	/// The ids of proofs and assertions seen.
 	pub seen: Mutex<SeenIds>,
 	/// The minute since the epoch, and what apps asked in it.
 	pub asked: Mutex<(i64, u32)>,
+	/// The addresses a new password was asked for by and not yet written to.
+	pub resets: Mutex<Vec<MailAddress>>,
 	/// The accounts written to since they were last settled.
 	pub unsettled: Mutex<HashSet<Did>>,
 	/// When each account written to lately was noted as [`HostedDue`].
@@ -445,6 +469,18 @@ impl PdsHost {
 		handle: &str,
 		rotation_keys: Vec<SmolStr>,
 	) -> Result<Did> {
+		self.create_account_of(handle, rotation_keys, default())
+			.await
+	}
+
+	/// [`create_account`](Self::create_account), `person` able to enter it
+	/// from the first.
+	pub(super) async fn create_account_of(
+		&self,
+		handle: &str,
+		rotation_keys: Vec<SmolStr>,
+		person: AccountPerson,
+	) -> Result<Did> {
 		let handle = self.check_handle(handle)?;
 		for key in &rotation_keys {
 			AccountKey::parse(key)?;
@@ -466,7 +502,8 @@ impl PdsHost {
 		.sign(signer)
 		.await?;
 		let did = genesis.genesis_did()?;
-		self.begin(&did, &handle, &keys, Some(genesis)).await?;
+		self.begin(&did, &handle, &keys, Some(genesis), person)
+			.await?;
 		did.xok()
 	}
 
@@ -477,20 +514,30 @@ impl PdsHost {
 	/// ## Errors
 	/// Errors where the handle is taken, or neither a name this host gives
 	/// nor one resolving to `did`.
-	pub async fn adopt_account(&self, did: &Did, handle: &str) -> Result {
+	pub(super) async fn adopt_account(
+		&self,
+		did: &Did,
+		handle: &str,
+		person: AccountPerson,
+	) -> Result {
 		let handle = self.check_handle_of(did, handle).await?;
-		self.begin(did, &handle, &AccountKeys::generate()?, None)
+		self.begin(did, &handle, &AccountKeys::generate()?, None, person)
 			.await
 	}
 
-	/// Claim an account's did and handle, its keys beside the claim, then
-	/// make it.
+	/// Claim an account's did, handle and address, its keys and how it is
+	/// entered beside the claim, then make it.
+	///
+	/// ## Errors
+	/// Errors with [`PENDING`](Self::PENDING) where it is claimed and could
+	/// not be made at once.
 	async fn begin(
 		&self,
 		did: &Did,
 		handle: &str,
 		keys: &AccountKeys,
 		genesis: Option<PlcOperation>,
+		person: AccountPerson,
 	) -> Result {
 		let rows = self.rows();
 		let listings = rows.table::<HostedListing>();
@@ -500,7 +547,9 @@ impl PdsHost {
 		}) {
 			return Err(PdsRefusal::new(
 				"AlreadyExists",
-				format!("{did} is an account of this host already"),
+				format!(
+					"{did} is an account of this host already, sign in to it"
+				),
 			)
 			.into());
 		}
@@ -523,6 +572,8 @@ impl PdsHost {
 					did: did.clone(),
 					keys: HostedKeys::seal(&self.options.secret, did, keys)?,
 					genesis,
+					login: person.login,
+					email: self.seal_email(did, &person.email)?.xsome(),
 				},
 				Precondition::Any,
 			)?,
@@ -548,14 +599,55 @@ impl PdsHost {
 		{
 			writes.push(handles.remove_write(old, Precondition::Any));
 		}
+		if let Some(address) = &person.email.address {
+			writes.push(self.mailbox_write(
+				did,
+				address,
+				Precondition::Absent,
+			)?);
+		}
 		self.expects(did).await?;
 		match rows.apply(writes).await {
 			Err(err) if TableError::is_conflict(&err) => {
-				return Err(Self::handle_taken(handle));
+				return Err(match &person.email.address {
+					Some(address)
+						if self.find_mailbox(address).await?.is_some() =>
+					{
+						Self::mailbox_taken()
+					}
+					_ => Self::handle_taken(handle),
+				});
 			}
 			other => other?,
 		}
-		self.finish(did).await
+		self.finish_now(did).await
+	}
+
+	/// [`finish`](Self::finish) `did` for someone waiting on it.
+	///
+	/// ## Errors
+	/// Errors with `AccountPending` where the directory does not answer.
+	pub(super) async fn finish_now(&self, did: &Did) -> Result {
+		self.finish(did).await.map_err(|err| {
+			error!("{did} is claimed and not yet made: {err}");
+			PdsRefusal::new(
+				Self::PENDING,
+				format!(
+					"the directory of accounts did not answer, so {did} is \
+					 finished as soon as it does: sign in in a few minutes"
+				),
+			)
+			.with_status(StatusCode::SERVICE_UNAVAILABLE)
+			.into()
+		})
+	}
+
+	/// The refusal of an account that is begun all the same.
+	const PENDING: &'static str = "AccountPending";
+
+	/// Whether `err` says an account was refused and nothing kept of it.
+	pub(super) fn is_refused_whole(err: &BevyError) -> bool {
+		PdsRefusal::of(err).is_some_and(|refusal| refusal.name != Self::PENDING)
 	}
 
 	/// Make the account `did` claimed here, and where its did is new tell
@@ -575,6 +667,10 @@ impl PdsHost {
 			.await?
 			.is_some_and(|account| account.status == AccountStatus::Deleted)
 		{
+			// deleted since the claim was read, it stays so
+			if !table.exists(did.as_str()).await? {
+				return OK;
+			}
 			// one deleted here and come back starts from nothing
 			account.forget().await?;
 		}
@@ -587,12 +683,30 @@ impl PdsHost {
 			.create_account(AccountStatus::Deactivated, Vec::new())
 			.await?;
 		lock(&self.memory.keys).insert(did.clone(), Arc::new(keys));
+		// one changed since this was first tried stands
+		let first = |put: Result<_>| match put {
+			Err(err) if !TableError::is_conflict(&err) => Err(err),
+			_ => OK,
+		};
+		let rows = account.rows();
+		if let Some(login) = arrival.login {
+			first(rows.table().put_if(login, Precondition::Absent).await)?;
+		}
+		if let Some(email) = arrival.email {
+			first(rows.table().put_if(email, Precondition::Absent).await)?;
+		}
 		if let Some(genesis) = &arrival.genesis {
 			let directory = self.directory();
 			if directory.latest(did).await?.is_none() {
 				directory.submit(did, genesis).await?;
 			}
-			self.activate(did).await?;
+			// one closed meanwhile stays closed
+			let handle = self.listing(did).await?.handle;
+			account
+				.activate_from(handle.as_deref(), |status| {
+					status == AccountStatus::Deactivated
+				})
+				.await?;
 		}
 		account.rows().kept().await?;
 		table.remove(did.as_str()).await

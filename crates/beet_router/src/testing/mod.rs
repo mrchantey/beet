@@ -25,12 +25,24 @@
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 mod browser_host;
 mod example_store;
+#[cfg(all(
+	feature = "pds_host",
+	feature = "sqlite",
+	not(target_arch = "wasm32")
+))]
+mod served_pds;
 mod surface_host;
 #[cfg(feature = "tui")]
 mod tui_host;
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 pub use browser_host::*;
 pub use example_store::*;
+#[cfg(all(
+	feature = "pds_host",
+	feature = "sqlite",
+	not(target_arch = "wasm32")
+))]
+pub use served_pds::*;
 pub use surface_host::*;
 #[cfg(feature = "tui")]
 pub use tui_host::*;

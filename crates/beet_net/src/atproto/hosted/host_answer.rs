@@ -103,7 +103,6 @@ impl PdsHost {
 				.xok()
 			}
 			("/oauth/par", true) => self.push_request(&call).await,
-			(Self::AUTHORIZE_PATH, false) => self.authorize_notice(&call).await,
 			("/oauth/token", true) => self.token(&call).await,
 			("/oauth/revoke", true) => self.revoke(&call).await,
 			_ => Err(PdsRefusal::new(

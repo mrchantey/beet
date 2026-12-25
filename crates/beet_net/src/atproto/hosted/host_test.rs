@@ -303,16 +303,27 @@ impl Person<'_> {
 /// Two hosts of one directory, each with an account of its own.
 async fn two_hosts() -> (TestPds, TestPds) {
 	let plc = TestPlc::spawn().await;
+	let passwords = || {
+		PasswordVerifier::new(PasswordKeys::generate().unwrap()).with_cost(
+			PasswordCost {
+				memory: 64,
+				passes: 1,
+			},
+		)
+	};
 	let first = TestPds::spawn_with(
 		Did::parse("did:plc:mockmockmockmockmockmock").unwrap(),
 		plc.clone(),
-		|_| {},
+		|options| options.keep_passwords(passwords()),
 	)
 	.await;
 	let second = TestPds::spawn_with(
 		Did::parse("did:plc:othrothrothrothrothrothr").unwrap(),
 		plc,
-		|options| options.handle_domains = vec!["other.example".into()],
+		|options| {
+			options.keep_passwords(passwords());
+			options.handle_domains = vec!["other.example".into()];
+		},
 	)
 	.await;
 	(first, second)
@@ -395,6 +406,10 @@ async fn moves_there_and_back() {
 		.unwrap()
 		.xpect_eq(first.url.clone());
 	let carried = moving.carry().await.unwrap();
+	// a directory that answers nothing leaves it closed, and said to be
+	first.plc.set_down(true);
+	moving.switch(&code).await.unwrap_err();
+	first.plc.set_down(false);
 	moving.switch(&code).await.unwrap();
 	// done again, as by one interrupted, it needs no code
 	moving.switch("spent").await.unwrap();
@@ -444,7 +459,21 @@ async fn moves_there_and_back() {
 		.delete_space()
 		.await
 		.unwrap();
-	let back = AccountMove::over(there, at_first.sign_in().await);
+	// the host it left still holds it closed, and takes it back by its
+	// password there, telling anyone without that only that it has it
+	let password = "seven quiet lanterns";
+	first.host.set_password(&did, password, None).await.unwrap();
+	let arrival = |password: &str| MoveArrival {
+		handle: "ada.pds.example".into(),
+		password: Some(password.into()),
+		..default()
+	};
+	let refused =
+		AccountMove::begin(&there, &first.url, &arrival("not the one")).await;
+	XrpcError::is(&refused.err().unwrap(), "AlreadyExists").xpect_true();
+	let back = AccountMove::begin(&there, &first.url, &arrival(password))
+		.await
+		.unwrap();
 	let returned = back.carry().await.unwrap();
 	returned.records.xpect_eq(4);
 	returned.spaces.len().xpect_eq(1);
@@ -480,10 +509,12 @@ async fn moves_there_and_back() {
 #[beet_core::test(timeout_ms = 60_000)]
 async fn rebuilt_from_a_persons_own() {
 	let (first, second) = two_hosts().await;
-	let own = PlcSigner::new(Es256Key::generate().unwrap());
+	let own = OwnKey::generate().unwrap();
 	let did = first
 		.host
-		.create_account("ada.pds.example", vec![own.did_key()])
+		.create_account("ada.pds.example", vec![
+			own.did_key().to_string().into(),
+		])
 		.await
 		.unwrap();
 	let session = Person {
@@ -506,95 +537,137 @@ async fn rebuilt_from_a_persons_own() {
 		.put_record(&notes(), picture("img", &file))
 		.await
 		.unwrap();
-	let account = first.host.account(&did).await.unwrap();
-	let scoped = account.with_scope(space.scope().clone());
-	let repo = account.export().await.unwrap();
-	let meta = scoped.export_space().await.unwrap().write().unwrap();
-	let (commit, records) = space.get_repo().await.unwrap().unwrap();
-	let archive = RepoArchive::write(&commit, &records).unwrap();
-	drop((first, session, pds, space, account, scoped));
+	let store = BlobStore::temp();
+	let copy = AccountCopy::new(store.clone());
+	copy.held().await.unwrap().xpect_none();
+	copy.take(&session).await.unwrap();
+	// taken again it adds what is new
+	space
+		.put_record(&notes(), note("b", value!({})))
+		.await
+		.unwrap();
+	let held = copy.take(&session).await.unwrap();
+	held.records.xpect_eq(1);
+	held.private_records().xpect_eq(2);
+	held.describe()
+		.xpect_contains("public records  1\n")
+		.xpect_contains("1 space, 2 records in them")
+		.xpect_contains("0 public, 1 private");
+	// what only the copy before it named is gone
+	let paths = store.list().await.unwrap();
+	paths
+		.iter()
+		.filter(|path| path.starts_with("archives/"))
+		.count()
+		.xpect_eq(3);
+	let commit = space.latest_commit().await.unwrap().unwrap();
+	drop((first, session, pds, space));
 
-	// their key names one more, which speaks for them until they are in
-	let directory = second.host.directory();
-	let speaking = Es256Key::generate().unwrap();
-	let sign = async |change: &dyn Fn(&mut PlcOperation)| {
-		let last = directory.latest(&did).await.unwrap().unwrap();
-		let mut next = last.clone();
-		change(&mut next);
-		let next = next.after(&last).unwrap().sign(&own).await.unwrap();
-		directory.submit(&did, &next).await.unwrap();
+	let resolver = &second.host.options().resolver;
+	let arrival = MoveArrival {
+		handle: "ada.other.example".into(),
+		..default()
 	};
-	sign(&|operation| {
-		operation.verification_methods.insert(
-			PlcOperation::SIGNING.into(),
-			DidKey::of(&speaking).to_string().into(),
-		);
-	})
-	.await;
-	let token = ServiceAuth::new(
-		did.clone(),
-		second.host.did().unwrap().as_str(),
-		nsid!("com.atproto.server.createAccount"),
-		Timestamp::now(),
+	// a stranger with the copy is not them
+	copy.restore(
+		resolver,
+		&OwnKey::generate().unwrap(),
+		&second.url,
+		&arrival,
 	)
-	.sign(&speaking)
-	.unwrap();
-	let session = Request::post(format!(
-		"{}/xrpc/com.atproto.server.createAccount",
-		second.url
-	))
-	.with_auth_bearer(token.trim_start_matches("Bearer "))
-	.with_json_body(&value!({
-		"did": (did.as_str()),
-		"handle": "ada.other.example",
-	}))
-	.unwrap()
-	.send()
 	.await
-	.unwrap()
-	.into_result()
-	.await
-	.unwrap()
-	.json::<PdsSession>()
-	.await
-	.unwrap()
-	.open(&second.url);
-	for (method, body, media) in [
-		(
-			"com.atproto.repo.importRepo",
-			repo,
-			MediaType::from_content_type(RepoCar::MEDIA_TYPE),
-		),
-		("com.atproto.space.importSpaceMeta", meta, MediaType::Star),
-		("com.atproto.space.importRepo", archive, MediaType::Star),
-		("com.atproto.repo.uploadBlob", PNG.to_vec(), MediaType::Png),
-	] {
-		session
-			.call(method, true, |url| {
-				Request::post(url)
-					.with_body(body.clone())
-					.with_content_type(media.clone())
-					.xok()
-			})
-			.await
-			.unwrap();
-	}
-	let moving = AccountMove::over(session.clone(), session.clone());
-	// not open until their did names it
-	moving.open().await.unwrap_err();
-	let asked = moving.credentials().await.unwrap();
-	sign(&|operation| {
-		let read = |name: &str| asked[name].clone();
-		operation.also_known_as = read("alsoKnownAs").into_serde().unwrap();
-		operation.verification_methods =
-			read("verificationMethods").into_serde().unwrap();
-		operation.services = read("services").into_serde().unwrap();
-		operation.rotation_keys = core::iter::once(own.did_key())
-			.chain(read("rotationKeys").into_serde::<Vec<SmolStr>>().unwrap())
-			.collect();
-	})
-	.await;
-	moving.open().await.unwrap();
+	.unwrap_err();
+	// nor is their did touched for a host that is not there, or that will not
+	// have them, or by a copy that lost something
+	let before = second.plc.latest(&did);
+	copy.restore(resolver, &own, "http://localhost:1", &arrival)
+		.await
+		.unwrap_err();
+	// one stopped as it spoke for them says again what it did, whatever
+	// comes of the next
+	let mut spoken = before.clone();
+	spoken.verification_methods.insert(
+		PlcOperation::SIGNING.into(),
+		OwnKey::generate().unwrap().did_key().to_string().into(),
+	);
+	let spoken = spoken
+		.after(&before)
+		.unwrap()
+		.sign(&own.signer())
+		.await
+		.unwrap();
+	let directory = second.host.directory();
+	directory.submit(&did, &spoken).await.unwrap();
+	let speaking = FwdPath::new("restoring.json").unwrap();
+	let stopped = value!({
+		"before": (Value::from_serde(&before).unwrap()),
+		"spoken": (Value::from_serde(&spoken).unwrap()),
+	});
+	store
+		.insert(&speaking, json_ext::to_vec(&stopped).unwrap())
+		.await
+		.unwrap();
+	copy.restore(resolver, &own, "http://localhost:1", &arrival)
+		.await
+		.unwrap_err();
+	let before = {
+		let said = second.plc.latest(&did);
+		said.verification_methods
+			.xref()
+			.xpect_eq(before.verification_methods);
+		said
+	};
+	let path = FwdPath::new(format!("files/{}", file.cid)).unwrap();
+	let kept = store.get(&path).await.unwrap();
+	store.remove(&path).await.unwrap();
+	copy.restore(resolver, &own, &second.url, &arrival)
+		.await
+		.unwrap_err();
+	second.plc.latest(&did).xpect_eq(before.clone());
+	store
+		.insert(&path, Bytes::from_static(b"other"))
+		.await
+		.unwrap();
+	let password = "seven quiet lanterns";
+	let arrival = MoveArrival {
+		password: Some(password.into()),
+		..arrival
+	};
+	copy.restore(resolver, &own, &second.url, &arrival)
+		.await
+		.unwrap_err();
+	// stopped once the host had them, the did says again what it did
+	AccountMove::is_known(&did, &second.url)
+		.await
+		.unwrap()
+		.xpect_true();
+	let after = second.plc.latest(&did);
+	after.prev.xref().xpect_not_eq(before.prev.clone());
+	after.services.xpect_eq(before.services);
+	after
+		.verification_methods
+		.xpect_eq(before.verification_methods);
+	store.insert(&path, kept).await.unwrap();
+	let session = copy
+		.restore(resolver, &own, &second.url, &arrival)
+		.await
+		.unwrap()
+		.account;
+	let named = second.plc.latest(&did);
+	named.is_at(&second.url).xpect_true();
+	// done again it changes nothing
+	copy.restore(resolver, &own, &second.url, &arrival)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("already");
+	second.plc.latest(&did).xpect_eq(named);
+	second
+		.host
+		.own_keys(&did)
+		.await
+		.unwrap()
+		.xpect_eq(vec![SmolStr::from(own.did_key().to_string())]);
 	let pds = Pds::new(session);
 	pds.list_records(&notes()).await.unwrap().len().xpect_eq(1);
 	let space = pds.package_space("todos").unwrap();
@@ -614,6 +687,168 @@ async fn rebuilt_from_a_persons_own() {
 		.put_record(&notes(), note("after", value!({})))
 		.await
 		.unwrap();
+}
+
+/// Carried on at a host left since the copy was taken, an account keeps what
+/// it has there, which the copy does not hold.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn restores_to_a_later_host() {
+	let (first, second) = two_hosts().await;
+	let own = OwnKey::generate().unwrap();
+	let did = first
+		.host
+		.create_account("ada.pds.example", vec![
+			own.did_key().to_string().into(),
+		])
+		.await
+		.unwrap();
+	let password = "seven quiet lanterns";
+	first.host.set_password(&did, password, None).await.unwrap();
+	let person = Person {
+		host: &first,
+		did: did.clone(),
+	};
+	let session = person.sign_in().await;
+	let pds = Pds::new(session.clone());
+	pds.put_record(&notes(), note("a", value!({})))
+		.await
+		.unwrap();
+	let copy = AccountCopy::new(BlobStore::temp());
+	copy.take(&session).await.unwrap();
+	// written since: a record, then a space alone
+	let space = pds.package_space("todos").unwrap();
+	space.create_space().await.unwrap();
+	space
+		.put_record(&notes(), note("b", value!({})))
+		.await
+		.unwrap();
+	let arrival = |handle: &str| MoveArrival {
+		handle: handle.into(),
+		password: Some(password.into()),
+		..default()
+	};
+	let moving = AccountMove::begin(
+		&session,
+		&second.url,
+		&arrival("ada.other.example"),
+	)
+	.await
+	.unwrap();
+	moving.carry().await.unwrap();
+	moving.switch(&person.code().await).await.unwrap();
+	let moved = second.plc.latest(&did);
+	let restored = copy
+		.restore(
+			&first.host.options().resolver,
+			&own,
+			&first.url,
+			&arrival("ada.pds.example"),
+		)
+		.await
+		.unwrap();
+	restored.is_later.xpect_true();
+	let named = first.plc.latest(&did);
+	named.is_at(&first.url).xpect_true();
+	named.xpect_not_eq(moved);
+	let written = async |account: XrpcPds| {
+		Pds::new(account)
+			.package_space("todos")
+			.unwrap()
+			.list_records(&notes())
+			.await
+			.unwrap()
+			.len()
+	};
+	written(restored.account).await.xpect_eq(1);
+	// the other, out of reach until now, still has it open
+	let restored = copy
+		.restore(
+			&first.host.options().resolver,
+			&own,
+			&second.url,
+			&arrival("ada.other.example"),
+		)
+		.await
+		.unwrap();
+	restored.is_later.xpect_true();
+	first.plc.latest(&did).is_at(&second.url).xpect_true();
+	written(restored.account).await.xpect_eq(1);
+}
+
+/// With a key of their own first in the list, a person takes back what their
+/// host's key did to their did, for three days.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn undoes_what_a_host_did() {
+	let plc = TestPlc::spawn().await;
+	let pds = TestPds::spawn_with(
+		Did::parse(EmulatorPds::TEST_DID).unwrap(),
+		plc.clone(),
+		|_| {},
+	)
+	.await;
+	let host = &pds.host;
+	let did = host
+		.create_account("ada.pds.example", Vec::new())
+		.await
+		.unwrap();
+	let directory = host.directory();
+	let own = OwnKey::generate().unwrap();
+	let taken = async || {
+		host.change_did(&did, |operation| {
+			operation.also_known_as = vec!["at://eve.example".into()];
+			operation.rotation_keys =
+				vec![host.options().signer.did_key().to_string().into()];
+		})
+		.await
+		.unwrap()
+	};
+	// before the did names it, it undoes nothing
+	taken().await;
+	own.undo(&directory, &did, None).await.unwrap_err();
+	host.change_did(&did, |operation| {
+		operation.also_known_as = vec!["at://ada.pds.example".into()];
+	})
+	.await
+	.unwrap();
+	// added as at any host, by the calls every one of them answers
+	let sign_in = host.create_code(&did, CodePurpose::SignIn).await.unwrap();
+	let person = PdsSession::sign_in(&pds.url, did.as_str(), &sign_in)
+		.await
+		.unwrap()
+		.with_resolver(pds.resolver());
+	let code = host.create_code(&did, CodePurpose::Identity).await.unwrap();
+	own.add_to(&person, &code).await.unwrap();
+	let named = plc.latest(&did);
+	named.rotation_keys[0]
+		.as_str()
+		.xpect_eq(own.did_key().to_string());
+	host.change_did(&did, |operation| {
+		operation.also_known_as = vec!["at://ada.example".into()];
+	})
+	.await
+	.unwrap();
+	taken().await;
+	// each of the host's changes since, the last first, then all at once
+	own.undo(&directory, &did, None).await.unwrap();
+	plc.latest(&did)
+		.also_known_as
+		.xpect_eq(vec![SmolStr::from("at://ada.example")]);
+	taken().await;
+	let key_named = named.cid().unwrap();
+	own.undo(&directory, &did, Some(&key_named)).await.unwrap();
+	plc.latest(&did).rotation_keys.xpect_eq(named.rotation_keys);
+	// even the end of it
+	plc.end(&did, &host.options().signer).await;
+	directory.latest(&did).await.unwrap_err();
+	own.undo(&directory, &did, None).await.unwrap();
+	plc.latest(&did);
+	taken().await;
+	plc.age(&did, OwnKey::UNDO);
+	own.undo(&directory, &did, None)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("three days");
 }
 
 /// A file of a space is refused to a stranger, and to another account, by

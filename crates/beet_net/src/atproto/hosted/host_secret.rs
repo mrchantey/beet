@@ -28,6 +28,11 @@ pub enum HostSecretUse {
 	Password,
 	/// The nonces a DPoP proof must carry.
 	DpopNonce,
+	/// Sealing the address a person is written to at, and finding their
+	/// account by it.
+	Email,
+	/// Naming who something was tried on.
+	Tries,
 }
 
 impl HostSecretUse {
@@ -37,6 +42,8 @@ impl HostSecretUse {
 			Self::SessionToken => b"beet pds session token",
 			Self::Password => b"beet pds password",
 			Self::DpopNonce => b"beet pds dpop nonce",
+			Self::Email => b"beet pds email",
+			Self::Tries => b"beet pds tries",
 		}
 	}
 }

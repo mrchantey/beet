@@ -2,7 +2,7 @@
 //! relay and the reference directory of dids, each on its fixed local port.
 //! `just test-pds-peers` builds and starts them (`tests/fixtures/pds_peers`)
 //! and runs these.
-use super::serve_pds::Served;
+use crate::testing::ServedPds;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_net::sockets::Message;
@@ -43,8 +43,8 @@ fn resolver() -> DidResolver {
 /// A PDS of beet's by the name the peers know this machine by, made known to
 /// the relay by its administrator, from whom alone it takes a host on its own
 /// machine.
-async fn served() -> Served {
-	let served = Served::new(|service| {
+async fn served() -> ServedPds {
+	let served = ServedPds::spawn_with(TestPlc::spawn().await, |service| {
 		let url = service.url.take().unwrap().to_string();
 		service.url = Url::parse(&url.replace("127.0.0.1", "localhost"))
 			.unwrap()
@@ -72,7 +72,7 @@ async fn served() -> Served {
 }
 
 /// The person `did` signed in to `served` by a code of its operator's.
-async fn sign_in(served: &Served, did: &Did) -> XrpcPds {
+async fn sign_in(served: &ServedPds, did: &Did) -> XrpcPds {
 	let code = served.verb(&format!("account/code/{did}")).await;
 	PdsSession::sign_in(&served.url, did.as_str(), &code)
 		.await
@@ -121,7 +121,7 @@ async fn latest(url: &str, did: &Did) -> Option<(SmolStr, SmolStr)> {
 }
 
 /// Wait until the relay has of `did` what its host does.
-async fn relay_agrees(served: &Served, did: &Did) {
+async fn relay_agrees(served: &ServedPds, did: &Did) {
 	let held = latest(&served.url, did).await;
 	held.is_some().xpect_true();
 	for _ in 0..300 {

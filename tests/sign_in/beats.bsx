@@ -1,7 +1,7 @@
 <!-- a user's beats, listed once they are signed in -->
 <main>
 	<h1>Beats</h1>
-	<UserAccountControl/>
+	<UserAccountControl provider="pds.example"/>
 	<Show when=$entity:UserAccount/UserAccount.did>
 		<template>
 			<ul bx:for="$collection:org.beet.beetmania.beat">

@@ -25,8 +25,34 @@ impl ProviderLack {
 		}
 	}
 
+	/// The address of the provider a person or a page names, ie
+	/// `pds.example`, over https but on this machine.
+	///
+	/// ## Errors
+	/// Errors where `provider` is no address.
+	pub(super) fn address(provider: &str) -> Result<SmolStr> {
+		let provider = provider.trim().trim_end_matches('/');
+		let url = match provider.contains("://") {
+			true => Url::parse(provider)?,
+			false => {
+				let url = Url::parse_absolute(format!("https://{provider}"))?;
+				match url.is_loopback() {
+					true => Url::parse(format!("http://{provider}"))?,
+					false => url,
+				}
+			}
+		};
+		if url.host().is_none_or(|host| host.is_empty()) {
+			bevybail!("`{provider}` is no address of a provider");
+		}
+		url.to_string()
+			.trim_end_matches('/')
+			.xmap(SmolStr::new)
+			.xok()
+	}
+
 	/// The host of `url`, the whole of one that names none.
-	fn host(url: &str) -> SmolStr {
+	pub(super) fn host(url: &str) -> SmolStr {
 		Url::parse(url)
 			.ok()
 			.and_then(|url| url.authority().map(SmolStr::new))
