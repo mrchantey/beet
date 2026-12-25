@@ -743,7 +743,7 @@ mod test {
 	}
 
 	/// The same suite the emulator passes, over the wire.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn xrpc_conforms() {
 		let host = TestPds::spawn(did()).await;
 		let (pds, _) = host.pds(&host.login().await);

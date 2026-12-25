@@ -286,9 +286,15 @@ pub async fn PdsApproveApp(
 	let host = PdsService::host(&cx.caller).await?;
 	let did = host.find(&account).await?;
 	let is_group = Pds::new(host.account(&did).await?).is_group().await?;
-	let approver = match (member, is_group) {
-		(Some(member), true) => host.find_anywhere(&member).await?.into(),
-		(None, false) => "operator".into(),
+	let proven = match (member, is_group) {
+		(Some(member), true) => {
+			let member = host.find_anywhere(&member).await?;
+			ProvenSignIn::new(did, member, SignInProof::Operator)
+		}
+		(None, false) => ProvenSignIn {
+			approver: "operator".into(),
+			..ProvenSignIn::operator(did)
+		},
 		(None, true) => bevybail!(
 			"{account} is a group: name the member acting as it with `--member`"
 		),
@@ -296,14 +302,7 @@ pub async fn PdsApproveApp(
 			bevybail!("{account} is a person's account, which has no member")
 		}
 	};
-	Response::ok_text(
-		host.approve_app(&request, &ProvenSignIn {
-			approver,
-			..ProvenSignIn::operator(did)
-		})
-		.await?,
-	)
-	.xok()
+	Response::ok_text(host.approve_app(&request, &proven).await?).xok()
 }
 
 /// Hand on whatever the accounts still owe and remove what has lapsed, what

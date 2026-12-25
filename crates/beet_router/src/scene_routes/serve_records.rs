@@ -152,6 +152,7 @@ impl ServeRecords {
 
 	/// The host of the package's homepage, its records service's did
 	/// `did:web:<host>`, `None` where it declares none.
+	#[cfg(feature = "atproto")]
 	pub(crate) async fn host(route: &AsyncEntity) -> Result<Option<SmolStr>> {
 		Self::homepage(route)
 			.await
