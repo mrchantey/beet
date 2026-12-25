@@ -1,0 +1,7 @@
+<!--
+The hosts beetmania's pages reach, the one file naming them: its router
+includes it for each page's `Content-Security-Policy`, and a device showing the
+site includes it from this package's export, so its gateway allows the same.
+-->
+<!-- its own origin, and Bluesky's image CDN for a post's author avatar -->
+<AllowedHosts hosts=["beetmania.beet.org", "cdn.bsky.app"]/>

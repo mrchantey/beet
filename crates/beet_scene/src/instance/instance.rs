@@ -478,8 +478,8 @@ impl Activation {
 	/// Where `prefab`, the scene `document` names, is a dependency's rather
 	/// than one of the package linked above `site`, scope what it builds on
 	/// `root` to the dependency, so its references bind and its paths
-	/// resolve there, and each slot child `site` holds to the package above,
-	/// whose author wrote it.
+	/// resolve there and its processes run there ([`SourceDirectory`]). What
+	/// its slots take is scoped back to its author ([`scope_slotted`]).
 	fn scope(
 		world: &mut World,
 		site: Entity,
@@ -506,25 +506,12 @@ impl Activation {
 		let files = world
 			.with_state::<PackageFilesQuery, _>(|files| files.get(site))
 			.ok();
-		let slotted = world
-			.get::<Children>(site)
-			.map(|children| {
-				children
-					.iter()
-					.filter(|child| *child != root)
-					.collect::<Vec<_>>()
-			})
-			.unwrap_or_default();
-		for child in slotted {
-			let mut child = world.entity_mut(child);
-			child.insert_if_new(PackageScope(above.clone()));
-			if let Some(files) = &files {
-				child.insert_if_new(files.clone());
-			}
-		}
 		let mut root = world.entity_mut(root);
 		if let Some(files) = &files {
 			root.insert(owner.files_within(files));
+		}
+		if let Some(directory) = owner.source_directory() {
+			root.insert(directory);
 		}
 		root.insert(PackageScope(owner));
 	}
@@ -688,6 +675,56 @@ pub(crate) fn activate_on_insert(
 		EntityBuild::when_whole(world, site, move |world| {
 			activate_site(world, site, author)
 		});
+	});
+}
+
+/// Scope what a dependency's document took into a slot back to the package
+/// its author wrote it in: its references, paths and processes. Read as the
+/// slot takes it, since an instance whose scene is held activates before its
+/// slot children land.
+pub(crate) fn scope_slotted(ev: On<Insert<Slotted>>, mut commands: Commands) {
+	let child = ev.entity;
+	commands.queue(move |world: &mut World| {
+		let Some(site) =
+			world.get::<Slotted>(child).map(|slotted| slotted.scope)
+		else {
+			return;
+		};
+		let is_dependency = world
+			.get::<Activation>(site)
+			.is_some_and(|site| world.get::<PackageScope>(site.root).is_some());
+		if !is_dependency {
+			return;
+		}
+		let (package, files, directory) = world.with_state::<(
+			LinkedPackageQuery,
+			PackageFilesQuery,
+			SourceDirectoryQuery,
+		), _>(
+			|(packages, files, directories)| {
+				(
+					packages.get(site).ok(),
+					files.get(site).ok(),
+					directories.get(site),
+				)
+			},
+		);
+		let Ok(mut child) = world.get_entity_mut(child) else {
+			return;
+		};
+		// the first slot to take it knew its author, a relay's only passes it
+		if let Some(package) = package {
+			child.insert_if_new(PackageScope(package));
+		}
+		if let Some(files) = files {
+			child.insert_if_new(files);
+		}
+		// a store of the child's own is nearer already
+		if let Some(directory) = directory
+			&& !child.contains::<BlobStore>()
+		{
+			child.insert_if_new(SourceDirectory(directory));
+		}
 	});
 }
 
@@ -881,6 +918,86 @@ pub(crate) mod test {
 			}
 			_ => children(),
 		}
+	}
+
+	/// A path dependency's document runs its processes in the dependency's
+	/// checkout, and what the entry slots into it in the entry's, whose
+	/// author wrote it.
+	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn each_author_runs_in_its_own_directory() {
+		let dir = TempDir::new_ws().unwrap();
+		for (path, text) in [
+			(
+				"todos/main.bsx",
+				r#"<Package name="todos" version="0.1.0"><Dependency path="../widgets"/></Package>
+<main><b>entry</b><Instance document="widgets/Card.bsx"><i>slotted</i></Instance></main>"#,
+			),
+			(
+				"widgets/main.bsx",
+				r#"<Package name="widgets" version="0.1.0"><Export path="Card.bsx"/></Package>"#,
+			),
+			(
+				"widgets/Card.bsx",
+				"<section><h2>card</h2><slot/></section>",
+			),
+		] {
+			fs_ext::write(dir.join(path), text).unwrap();
+		}
+		let source = BlobStore::new(FsStore::new(dir.join("todos")));
+		let mut world = world();
+		let root = world.spawn(source.clone()).id();
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::compile(
+					&world,
+					&source,
+					&fwd_path!("main.bsx"),
+					BlobCache::new(BlobStore::temp()),
+				)
+				.await?
+				.build_entry(&world, root)
+				.await
+			})
+			.await
+			.unwrap();
+		settle(&mut world).await;
+		let elements = world
+			.query_once::<(Entity, &Element)>()
+			.into_iter()
+			.map(|(entity, element)| (element.tag().to_string(), entity))
+			.collect::<Vec<_>>();
+		let mut directory = |tag: &str| {
+			let entity =
+				elements.iter().find(|(name, _)| name == tag).unwrap().1;
+			world
+				.with_state::<SourceDirectoryQuery, _>(|directories| {
+					directories.get(entity)
+				})
+				.unwrap()
+				.local_path(&FwdPath::default())
+				.unwrap()
+				.to_string()
+				.trim_end_matches('/')
+				.to_string()
+		};
+		directory("b").xpect_ends_with("/todos");
+		directory("h2").xpect_ends_with("/widgets");
+		directory("i").xpect_ends_with("/todos");
+		// the slotted content's references bind in its author's package too
+		let mut package = |tag: &str| {
+			let entity =
+				elements.iter().find(|(name, _)| name == tag).unwrap().1;
+			world
+				.with_state::<LinkedPackageQuery, _>(|packages| {
+					packages.get(entity)
+				})
+				.unwrap()
+				.key()
+		};
+		let entry = package("b");
+		package("i").xpect_eq(entry.clone());
+		(package("h2") == entry).xpect_false();
 	}
 
 	const CARD: &str = "<!-- a card --><StringField name=\"title\" nullable default=null/><section><h2>{$prop:title}</h2><slot/><footer><slot name=\"foot\">none</slot></footer></section>";

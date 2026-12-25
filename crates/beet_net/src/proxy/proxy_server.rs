@@ -31,7 +31,8 @@ impl Plugin for ProxyServerPlugin {
 /// once at start through the entity's [`ProxyCredentialRef`], or its listener,
 /// which must then be a unix socket. A proxy without what its admission
 /// needs fails to start rather than serving open. Each tunnel is put to its
-/// [`decider`](Self::decider), else to [`AllowedPorts`] of its
+/// [`decider`](Self::decider), else to the [`AllowedHosts`] the entity
+/// declares, else to [`AllowedPorts`] of its
 /// [`allowed_ports`](Self::allowed_ports). The backend is the entity's own
 /// ([`ProxyServer::backend`]), else the one installed with
 /// [`ProxyServer::set_backend`] (a bare target's, which listens on one
@@ -55,8 +56,8 @@ pub struct ProxyServer {
 	pub default_boot: bool,
 	/// The protection space the credential was hashed in.
 	pub realm: SmolStr,
-	/// The only ports a CONNECT may name, where the proxy declares no
-	/// [`decider`](Self::decider) of its own.
+	/// The only ports a CONNECT may name, where the proxy has no
+	/// [`decider`](Self::decider) and its entity no [`AllowedHosts`].
 	pub allowed_ports: Vec<u16>,
 	/// Whether a target may be on a private network, which the proxy
 	/// refuses by default.
@@ -247,9 +248,14 @@ impl ProxyServer {
 				entity.id()
 			),
 		};
-		let decider = server.decider.clone().unwrap_or_else(|| {
-			SharedDecider::new(AllowedPorts(server.allowed_ports.clone()))
-		});
+		let declared = entity.get::<AllowedHosts, _>(Clone::clone).await.ok();
+		let decider = match (server.decider.clone(), declared) {
+			(Some(decider), _) => decider,
+			(None, Some(hosts)) => SharedDecider::new(hosts),
+			(None, None) => {
+				SharedDecider::new(AllowedPorts(server.allowed_ports.clone()))
+			}
+		};
 		ForwardProxy::new(admission)?
 			.with_realm(server.realm)
 			.with_shared_decider(decider)
@@ -476,6 +482,53 @@ mod test {
 		)
 		.await;
 		echoed.get().xpect_eq(Some(b"hello".to_vec()));
+	}
+
+	/// The hosts the proxy's entity declares decide each tunnel in place of
+	/// its ports, so a target on an allowed port is still refused.
+	#[beet_core::test]
+	async fn refuses_a_host_its_entity_does_not_declare() {
+		let target = AsyncIoListener::bind_loopback().unwrap();
+		let port = target.local_addr().unwrap().socket_addr().unwrap().port();
+		let credential = DigestCredential::new("kiosk", "proxy", "hunter2");
+		let (mut app, entity) = proxy_app(port, Some(&credential));
+		app.world_mut().entity_mut(entity).insert(
+			AllowedHosts::new([HostPattern::new("example.org")])
+				.with_ports(AllowedPorts(vec![port])),
+		);
+		boot(&mut app, entity);
+		app_ext::update_until(&mut app, |world| {
+			world.entity(entity).contains::<Listening>()
+		})
+		.await
+		.xpect_true();
+		let addr = app
+			.world()
+			.entity(entity)
+			.get::<Listening>()
+			.unwrap()
+			.socket_addr()
+			.unwrap();
+		let refused = Store::<Option<bool>>::default();
+		let client = async {
+			let dialer = ProxyDialer::new(
+				AsyncIoDialer,
+				ConnectTarget::parse(&addr.to_string()).unwrap(),
+				"kiosk",
+				"hunter2".into(),
+			);
+			refused.set(Some(dialer.dial("127.0.0.1", port).await.is_err()));
+		};
+		future::zip(
+			client,
+			app_ext::update_until_timeout(
+				&mut app,
+				|_| refused.get().is_some(),
+				Duration::from_secs(10),
+			),
+		)
+		.await;
+		refused.get().xpect_eq(Some(true));
 	}
 
 	#[beet_core::test]

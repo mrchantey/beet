@@ -1338,22 +1338,13 @@ impl PackageCompiler {
 		path: &SmolPath,
 		visiting: &[VisitedEntry],
 	) -> Result<DependencyPackage> {
-		let joined = folder.as_smol_path().join(path.as_str());
-		// a package beside this one shares its source directory, and one in
-		// another checkout is a source directory of its own
 		let (dependency_directory, dependency_folder) =
-			match joined.first_segment() == Some("..") {
-				false => (directory.clone(), FwdPath::new(joined.as_str())?),
-				true => (
-					directory.reroot_at(joined.as_str()).map_err(|err| {
-						bevyhow!(
-							"the dependency `{key}` at `{path}` is in another \
-							 source directory, which this one cannot reach: {err}"
-						)
-					})?,
-					FwdPath::default(),
-				),
-			};
+			directory.package_at(folder, path).map_err(|err| {
+				bevyhow!(
+					"the dependency `{key}` at `{path}` is in another \
+					 source directory, which this one cannot reach: {err}"
+				)
+			})?;
 		let dependency_entry = Self::find_entry(
 			&dependency_directory,
 			&dependency_folder,
@@ -1960,10 +1951,11 @@ impl PackageSource {
 		self.held.get(path).map(|(file, document)| (file, document))
 	}
 
-	/// The ignore file `ignore` names, read where `store` has a directory in
-	/// the workspace beneath the file's, its patterns matched as the file
-	/// sees the package's paths; none where the source has no such directory
-	/// (memory, a bucket, an http mount) or the file is missing.
+	/// The ignore file `ignore` names, in the workspace or else in the
+	/// package's own checkout, ie a path dependency's beside this one, read
+	/// where `store` has a directory beneath the file's, its patterns matched
+	/// as the file sees the package's paths; none where the source has no such
+	/// directory (memory, a bucket, an http mount) or the file is missing.
 	fn gitignore(
 		store: &BlobStore,
 		ignore: &PackageIgnore,
@@ -1974,24 +1966,44 @@ impl PackageSource {
 					return GitIgnore::default().xok();
 				};
 				let package = base.join(store.subfolder().as_str());
-				let file =
-					AbsPath::workspace_root().join(ignore.gitignore.to_string());
-				let (Some(dir), true) = (file.parent(), fs_ext::exists(&file)?)
-				else {
-					return GitIgnore::default().xok();
-				};
-				let Some(prefix) = package.strip_prefix(&dir) else {
-					return GitIgnore::default().xok();
-				};
-				String::from_utf8_lossy(&fs_ext::read(&file)?)
-					.xmap(|text| GitIgnore::parse(&text))
-					.with_prefix(prefix)
-					.xok()
+				let roots = AbsPath::workspace_root()
+					.xsome()
+					.into_iter()
+					.chain(Self::checkout_root(&package)?);
+				for root in roots {
+					let file = root.join(ignore.gitignore.to_string());
+					let Some(prefix) =
+						file.parent().and_then(|dir| package.strip_prefix(&dir))
+					else {
+						continue;
+					};
+					if fs_ext::exists(&file)? {
+						return String::from_utf8_lossy(&fs_ext::read(&file)?)
+							.xmap(|text| GitIgnore::parse(&text))
+							.with_prefix(prefix)
+							.xok();
+					}
+				}
+				GitIgnore::default().xok()
 			} else {
 				let _ = (store, ignore);
 				GitIgnore::default().xok()
 			}
 		}
+	}
+
+	/// The nearest directory at or above `package` holding a `.git`, a
+	/// worktree's file included.
+	#[cfg(feature = "std")]
+	fn checkout_root(package: &AbsPath) -> Result<Option<AbsPath>> {
+		let mut next = Some(package.clone());
+		while let Some(dir) = next {
+			if fs_ext::exists(dir.join(".git"))? {
+				return Some(dir).xok();
+			}
+			next = dir.parent();
+		}
+		None.xok()
 	}
 
 	/// The manifest marking a folder as a crate of its own.
@@ -3289,6 +3301,35 @@ pub(super) mod test {
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
 				"drafts/kept.md".to_string(),
+				"main.bsx".to_string(),
+				"routes/index.md".to_string(),
+			]);
+	}
+
+	/// A package in a checkout outside the workspace, as a path dependency
+	/// beside it is, reads that checkout's own ignore file.
+	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn reads_its_own_checkouts_ignore_file() {
+		let dir = TempDir::new().unwrap();
+		for (path, text) in [
+			(".git/HEAD", "ref: refs/heads/main"),
+			(".gitignore", "/todos/out/\n"),
+			("todos/main.bsx", "<p/>"),
+			("todos/routes/index.md", "# home"),
+			("todos/out/report.html", "<p/>"),
+		] {
+			fs_ext::write(dir.join(path), text).unwrap();
+		}
+		let store = BlobStore::new(FsStore::new((*dir).clone()));
+		compile(&store).await.unwrap();
+		files_of(&store, &package_record(&store, "todos:main").await)
+			.await
+			.0
+			.into_keys()
+			.map(|path| path.to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
 				"main.bsx".to_string(),
 				"routes/index.md".to_string(),
 			]);

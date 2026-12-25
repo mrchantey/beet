@@ -31,9 +31,10 @@ use crate::prelude::*;
 pub struct PackageIgnore {
 	/// The ignore file read first, a path in the workspace, its patterns
 	/// relative to its own directory so they reach a package beneath it:
-	/// [`DEFAULT_GITIGNORE`](Self::DEFAULT_GITIGNORE) by default. Read where
-	/// the package's source has a directory in the workspace, and missing is
-	/// none.
+	/// [`DEFAULT_GITIGNORE`](Self::DEFAULT_GITIGNORE) by default. Where the
+	/// workspace holds none above the package, ie a path dependency in
+	/// another checkout, it is a path in the package's own checkout. Read
+	/// where the package's source has a directory, and missing is none.
 	#[serde(default = "PackageIgnore::default_gitignore")]
 	pub gitignore: WsPath,
 	/// More patterns in `.gitignore`'s grammar, relative to the package's

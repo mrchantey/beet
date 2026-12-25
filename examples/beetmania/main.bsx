@@ -60,11 +60,12 @@ production stage alone publishes, so the example deploys as `--stage=prod` of
 its own app; any other stage answers only at its gateway url. The deploy machinery sits behind
 `bx:cfg`, absent from a lean binary that only serves.
 
-The site declares the hosts its pages reach, its own and Bluesky's image
-CDN for a post's author avatar (`AllowedHosts`), and `AllowedHostsPolicy`
-answers each page with a `Content-Security-Policy` naming them, so the browser
-refuses a fetch to any other. A device showing the site behind a gateway reads
-the same declaration for its own rules.
+The site declares the hosts its pages reach in `hosts.bsx`, its own and
+Bluesky's image CDN for a post's author avatar (`AllowedHosts`), and
+`AllowedHostsPolicy` answers each page with a `Content-Security-Policy` naming
+them, so the browser refuses a fetch to any other. The package exports the
+file, so a device showing the site behind a gateway includes the same
+declaration for its own rules.
 
 Cloudflare's edge caches what the origin's `Cache-Control` allows:
 `CacheHeadersMiddleware` + `CacheHeaders` mark html edge-cacheable for a week,
@@ -159,6 +160,8 @@ judge or delete.
 <!-- the package, and the browser runtime its page boots, built under
      `runtime/` (`just build-wasm-ui`, or the deploy's `<WasmRuntime/>`) -->
 <Package name="beetmania" version="0.1.0">
+	<!-- the hosts its pages reach, which a device showing it includes -->
+	<Export path="hosts.bsx"/>
 	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
 	<!-- the server every compute deploying this package runs, the function
 	     below and the infra examples' box and task, a lambda-featured binary
@@ -209,8 +212,9 @@ judge or delete.
 	<IndexedDbStore bx:cfg="feature:web" db_name="beetmania" {(JsonTableStore{path:".records"}, UserTableStore)}/>
 	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer)}>
 		<!-- the theme covers every page the router serves -->
-		<Router {(RequestLogger, CacheHeadersMiddleware, CacheHeaders, AllowedHostsPolicy, AllowedHosts{hosts:["beetmania.beet.org", "cdn.bsky.app"]}, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")), Theme{color:"#9c1f4a"})}>
+		<Router {(RequestLogger, CacheHeadersMiddleware, CacheHeaders, AllowedHostsPolicy, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")), Theme{color:"#9c1f4a"})}>
 			<Instance document="templates/Styles.bsx"/>
+			<Instance document="hosts.bsx"/>
 			<Route path="status" {Status}/>
 			<Entity bx:cfg="feature:client_io"><ClientIoRoute/></Entity>
 			<Sitemap/>

@@ -42,6 +42,44 @@ impl AllowedHosts {
 		}
 	}
 
+	/// Allow the comma separated `list` on port `443` alone, the form a
+	/// setting carries, ie a board's `ALLOWED_HOSTS` ([`host_list`](Self::host_list)).
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// let hosts = AllowedHosts::parse_list("example.org, *.example.com").unwrap();
+	/// hosts.allows_host("www.example.com").xpect_true();
+	/// hosts.host_list().xpect_eq("example.org,*.example.com");
+	/// ```
+	///
+	/// ## Errors
+	///
+	/// Errors on a malformed pattern, and where `list` names no host, so a
+	/// gateway never serves a list it misread.
+	pub fn parse_list(list: &str) -> Result<Self> {
+		let hosts = list
+			.split(',')
+			.map(str::trim)
+			.filter(|host| !host.is_empty())
+			.map(HostPattern::parse)
+			.collect::<Result<Vec<_>>>()?;
+		if hosts.is_empty() {
+			bevybail!("the host list `{list}` names no host");
+		}
+		Self::new(hosts).xok()
+	}
+
+	/// The hosts as a comma separated list, the form
+	/// [`parse_list`](Self::parse_list) reads, ports aside.
+	pub fn host_list(&self) -> String {
+		self.hosts
+			.iter()
+			.map(HostPattern::as_str)
+			.collect::<Vec<_>>()
+			.join(",")
+	}
+
 	/// Whether a rule matches `host`.
 	pub fn allows_host(&self, host: &str) -> bool {
 		self.hosts.iter().any(|pattern| pattern.matches(host))

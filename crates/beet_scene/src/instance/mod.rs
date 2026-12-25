@@ -28,6 +28,7 @@ pub use instance::Activation;
 pub use instance::InstanceTemplate;
 pub use instance::TransientScene;
 pub(crate) use instance::activate_on_insert;
+pub(crate) use instance::scope_slotted;
 pub(crate) use named_record::NamedRecords;
 pub use named_record::PackageCollections;
 pub use permission_request::*;

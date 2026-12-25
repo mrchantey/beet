@@ -43,6 +43,10 @@ pub struct LinkedPackage {
 	/// The package's source files where they are at hand, a source launch's
 	/// directory, which a held scene reads its positions from.
 	sources: Option<PackageFiles>,
+	/// The source directory the package was compiled from and its folder
+	/// there, where it was compiled here: a source launch's own, and each path
+	/// dependency's of it.
+	directory: Option<(BlobStore, FwdPath)>,
 	/// Each dependency, linked from its pin, by the prefix documents name it
 	/// by.
 	dependencies: Arc<BTreeMap<PackageName, LinkedDependency>>,
@@ -117,7 +121,10 @@ impl SourceCompile {
 		)
 		.await?
 		.with_sources(PackageFiles::of_entry(&self.source, &self.entry))
-		.xok()
+		.with_directory(
+			self.source.clone(),
+			self.entry.parent().unwrap_or_default(),
+		)
 	}
 
 	/// Whether `event` changed one of the sources: a path of the source
@@ -199,6 +206,7 @@ impl LinkedPackage {
 				loader,
 				package: Arc::new(package),
 				sources: None,
+				directory: None,
 				dependencies: Arc::new(dependencies),
 			}
 			.xok()
@@ -222,6 +230,9 @@ impl LinkedPackage {
 		}
 		let mut relinked = Self::link(self.loader.clone(), package).await?;
 		relinked.sources = self.sources.clone();
+		if let Some((directory, folder)) = self.directory.clone() {
+			relinked = relinked.with_directory(directory, folder)?;
+		}
 		relinked.xsome().xok()
 	}
 
@@ -231,6 +242,47 @@ impl LinkedPackage {
 	pub fn with_sources(mut self, sources: PackageFiles) -> Self {
 		self.sources = Some(sources);
 		self
+	}
+
+	/// With the source directory the package was compiled from, its own at
+	/// `folder`, and so each path dependency's, located as the compile did.
+	///
+	/// ## Errors
+	/// Errors where a path dependency is in a directory `directory` cannot
+	/// reach.
+	pub fn with_directory(
+		mut self,
+		directory: BlobStore,
+		folder: FwdPath,
+	) -> Result<Self> {
+		let mut dependencies = self.dependencies.as_ref().clone();
+		for (prefix, declared) in self.package.dependencies()?.0 {
+			let (Some(path), Some(dependency)) =
+				(&declared.path, dependencies.get_mut(&prefix))
+			else {
+				continue;
+			};
+			let (directory, folder) = directory.package_at(&folder, path)?;
+			dependency.linked = dependency
+				.linked
+				.clone()
+				.with_directory(directory, folder)?;
+		}
+		self.dependencies = Arc::new(dependencies);
+		self.directory = Some((directory, folder));
+		self.xok()
+	}
+
+	/// Where the package's documents run their processes, `None` where it was
+	/// not compiled from a source directory.
+	pub(crate) fn source_directory(&self) -> Option<SourceDirectory> {
+		let (directory, folder) = self.directory.as_ref()?;
+		match folder.is_empty() {
+			true => directory.clone(),
+			false => directory.with_subfolder(folder.clone()),
+		}
+		.xmap(SourceDirectory)
+		.xsome()
 	}
 
 	/// Read the package `name` at its `variant` through `loader`, and link
