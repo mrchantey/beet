@@ -180,3 +180,30 @@ impl TableStoreRow for HostedInvite {
 	fn table_name() -> SmolStr { "pds_invite".into() }
 	fn key(&self) -> TableKey { self.mac.clone().into() }
 }
+
+/// That someone let a [`HostedSignIn`] in to an account other than their own,
+/// ie an app acting as a group, so they are shown it where they look after
+/// their own. The sign in is the truth of it: one of these it has outlived is
+/// forgotten when next read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedApproval {
+	/// The sign in's id.
+	pub sign_in: SmolStr,
+	/// The account it is to.
+	pub account: Did,
+	/// Who let it in.
+	pub approver: Did,
+}
+
+impl HostedApproval {
+	/// The index someone's own are found by.
+	pub const APPROVER: &'static str = "approver";
+}
+
+impl TableStoreRow for HostedApproval {
+	fn table_name() -> SmolStr { "pds_approval".into() }
+	fn key(&self) -> TableKey { self.sign_in.clone().into() }
+	fn indexes() -> Vec<TableIndex> {
+		vec![TableIndex::new(Self::APPROVER, ["approver"])]
+	}
+}

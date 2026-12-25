@@ -102,7 +102,7 @@ pub struct Records {
 	/// its server serves a caller ([`with_caller`](Self::with_caller)).
 	caller: Caller,
 	/// What the caller is in the package's space.
-	standing: MemberStanding,
+	access: CallerAccess,
 	/// The package's space, which takes accounts out of its records, `None`
 	/// where its server is who reads them.
 	space: Option<SpaceMembers>,
@@ -323,7 +323,7 @@ impl Records {
 			collections: default(),
 			package_client: None,
 			caller: Caller::Package,
-			standing: default(),
+			access: default(),
 			space: None,
 		}
 	}
@@ -350,16 +350,12 @@ impl Records {
 		self
 	}
 
-	/// These records changing the package's for `caller`, `standing` what it
+	/// These records changing the package's for `caller`, `access` what it
 	/// is in the package's space: what its server does for each request,
 	/// checking each change against the collection's grants for them.
-	pub fn with_caller(
-		mut self,
-		caller: Caller,
-		standing: MemberStanding,
-	) -> Self {
+	pub fn with_caller(mut self, caller: Caller, access: CallerAccess) -> Self {
 		self.caller = caller;
-		self.standing = standing;
+		self.access = access;
 		self
 	}
 
@@ -1939,7 +1935,7 @@ impl Records {
 			.map(|seed| seed.records.clone())
 			.unwrap_or_default();
 		RecordWriter::new(store.clone(), decl.clone(), self.caller.clone())
-			.with_standing(self.standing.clone())
+			.with_access(self.access.clone())
 			.with_takedowns(self.takedowns(collection).await?)
 			.with_seed(seed)
 			.xok()
@@ -1985,9 +1981,9 @@ impl Records {
 			.holds(verb, field, &GrantContext {
 				caller: &user,
 				author: known.author.as_ref(),
-				standing: &known
+				access: &known
 					.member
-					.map(MemberStanding::from)
+					.map(CallerAccess::from)
 					.unwrap_or_default(),
 			})
 			.xok()
@@ -2755,7 +2751,7 @@ impl RecordsQuery<'_, '_> {
 			collections: default(),
 			package_client,
 			caller: Caller::Package,
-			standing: default(),
+			access: default(),
 			space: None,
 		}
 		.xsome()

@@ -367,22 +367,22 @@ impl ServeRecords {
 					format!("the package serves no collection `{collection}`"),
 				)
 			})?;
-		let space = CallerStanding::space(route).await?;
+		let space = CallerAccessResolver::space(route).await?;
 		// whoever labels what was taken down reads it, so their role counts
-		let needs_standing = decl.grants.needs_standing()
+		let needs_access = decl.grants.needs_access()
 			|| package
 				.collections
 				.labels_of(&collection)
-				.is_some_and(|labels| labels.grants.needs_standing());
-		let standing = match needs_standing {
-			true => CallerStanding::resolve(&space, &caller).await?,
-			false => MemberStanding::None,
+				.is_some_and(|labels| labels.grants.needs_access());
+		let access = match needs_access {
+			true => CallerAccessResolver::resolve(&space, &caller).await?,
+			false => CallerAccess::None,
 		};
-		let member = standing.access().cloned();
+		let member = access.known().cloned();
 		let records = package
 			.records
 			.with_space(space)
-			.with_caller(caller, standing);
+			.with_caller(caller, access);
 		let answer = match (method, key) {
 			(method, Some(key)) if method == RecordsClient::GET_RECORD => {
 				records
@@ -1114,8 +1114,8 @@ mod test {
 		.await
 		.unwrap();
 		let label =
-			RecordLabel::new(Rkey::parse(KEY).unwrap(), LabelValue::TAKEDOWN);
-		let label_key = RecordLabel::key_of(&label.subject).unwrap();
+			LabelRow::new(Rkey::parse(KEY).unwrap(), LabelValue::TAKEDOWN);
+		let label_key = LabelRow::key_of(&label.subject).unwrap();
 		let labeling = |ops: Vec<RecordOp>| {
 			call(
 				&RecordsClient::CHANGE_RECORD,
