@@ -1,7 +1,10 @@
 //! [`RuntimeRecords`]: an account's records as its package's runtime holds
 //! them, each device's changes made once.
 use super::record_feed::ChangeMark;
+use super::record_feed::FeedRemade;
 use super::record_feed::FeedVersion;
+use super::record_feed::Landing;
+use super::record_feed::LostBase;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use serde::Deserialize;
@@ -24,13 +27,19 @@ use serde::Serialize;
 /// ([`ChangeOutcome::Overtaken`]): the device has the version it started from,
 /// so it is the one that merges the two ([`RuntimeSync`]).
 ///
+/// Nothing is answered before the tables say it is kept
+/// ([`TableStore::kept`]), so a machine that dies loses nothing a device was
+/// told of.
+///
 /// ## Brought back
-/// A runtime lost and restored from a copy lacks what came after it, some of
-/// which its devices were told. A device whose place is past where the copy
-/// ended is told so ([`RuntimeSyncReply::cut`]) and sends back what it knows
-/// from there on, each record as it was at its place. Those are merged from the
-/// version this partition last knew of the lost line, so a change two devices
-/// both knew is made once, and one that knew more adds only the rest.
+/// A runtime that vanished and was begun again from the copy at the account's
+/// PDS lacks what came after it, some of which its devices were told. A device
+/// told of more than this partition shares with it is answered so
+/// ([`RuntimeSyncReply::cut`]) and sends back what it knows from there on, each
+/// record as it was at its place. Those are merged from the last version both
+/// came through ([`FeedLines`]), so a change two devices both knew is made
+/// once, and one that knew more adds only the rest. Where that version is kept
+/// no longer the later written of the two stands.
 #[derive(Debug, Clone)]
 pub struct RuntimeRecords {
 	/// The partition's records, every change of them fed.
@@ -56,6 +65,9 @@ pub struct RuntimeSyncRequest {
 	pub changes: Vec<DeviceChange>,
 	/// The place it last saw ([`RuntimeSyncReply::seq`]), zero for nothing.
 	pub since: u64,
+	/// The lines of the places it was told of ([`RuntimeSyncReply::lines`]).
+	#[serde(default)]
+	pub lines: FeedLines,
 	/// The furthest place it was ever told of, past [`since`](Self::since)
 	/// where it asks for some of it again.
 	pub seen: u64,
@@ -107,10 +119,10 @@ pub struct RuntimeSyncReply {
 	/// was [`cut`](Self::cut) of each lost record sent back.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub outcomes: Vec<ChangeOutcome>,
-	/// The last place still known here of the line the device was told of,
-	/// where it saw further: the runtime was lost and restored, so the device
-	/// sends back what it knows past this place, and then asks again from
-	/// it. Nothing else was done.
+	/// The last place both the device and this runtime came through, where
+	/// the device was told further: the runtime it knew was lost, so it sends
+	/// back what it knows past this place, and then asks again from it.
+	/// Nothing else was done.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub cut: Option<u64>,
 	/// What the runtime is to the account's records, where it does not keep
@@ -119,10 +131,14 @@ pub struct RuntimeSyncReply {
 	pub elsewhere: Option<RuntimeStanding>,
 	/// The number of the last call of this device's to make changes.
 	pub number: u64,
-	/// Each record changed since the place asked after, this call's among them.
+	/// Each record changed since the place asked after, and each this call
+	/// asked to change as it is now, wherever its place.
 	pub records: Vec<RuntimeRecord>,
 	/// The place these come to.
 	pub seq: u64,
+	/// The lines the places are of.
+	#[serde(default)]
+	pub lines: FeedLines,
 	/// Whether more follow it.
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
 	pub more: bool,
@@ -137,13 +153,13 @@ pub struct RuntimeRecord {
 	pub collection: Nsid,
 	/// The record's key.
 	pub key: Rkey,
-	/// The place of its last change.
-	pub place: u64,
+	/// The place of its last change, the default where it never was here.
+	pub place: FeedPlace,
 	/// When it was last changed.
 	pub written: Timestamp,
-	/// The device's call that changed it, `None` where no device did.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub call: Option<DeviceCall>,
+	/// The devices' calls it is made of.
+	#[serde(default, skip_serializing_if = "DeviceCalls::is_empty")]
+	pub calls: DeviceCalls,
 	/// Its row in the form tables cross the wire in, so its version is the
 	/// same on both sides, `None` once removed.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -164,11 +180,20 @@ pub(super) struct DeviceCursor {
 	outcomes: Vec<ChangeOutcome>,
 	/// When it was made.
 	seen: Timestamp,
+	/// The line of places it was made in ([`FeedLine::id`]).
+	line: Tid,
 }
 
 impl TableStoreRow for DeviceCursor {
 	fn table_name() -> SmolStr { RuntimeRecords::DEVICES.into() }
 	fn key(&self) -> TableKey { self.device.to_string().into() }
+}
+
+impl DeviceCursor {
+	/// The bytes it takes, counted among its account's.
+	pub fn bytes(&self) -> Result<i64> {
+		(MediaType::Json.serialize(self)?.len() as i64).xok()
+	}
 }
 
 impl RuntimeSyncRequest {
@@ -192,7 +217,7 @@ impl RuntimeRecord {
 			key: Rkey::parse(change.key.as_str())?,
 			place: change.place,
 			written: change.written,
-			call: change.call,
+			calls: change.calls,
 			record: change.row.map(|row| row.into_row().into_json_form()),
 		}
 		.xok()
@@ -247,6 +272,11 @@ impl RuntimeRecords {
 	pub(super) const DEVICES: &'static str = "devices";
 	/// The most characters of why a change is refused.
 	const MAX_REASON: usize = 500;
+	/// The most of those kept, for a call made again.
+	const KEPT_REASON: usize = 80;
+	/// What a device new to an account may take past its limit, so one can
+	/// still remove what it has too much of.
+	const DEVICE_ROOM: u64 = 1024 * 1024;
 	/// The most records one answer holds.
 	pub const PAGE: usize = 100;
 
@@ -288,6 +318,15 @@ impl RuntimeRecords {
 		&self,
 		request: RuntimeSyncRequest,
 	) -> Result<RuntimeSyncReply> {
+		let reply = self.answer(request).await?;
+		self.feed.tables().kept().await?;
+		reply.xok()
+	}
+
+	async fn answer(
+		&self,
+		request: RuntimeSyncRequest,
+	) -> Result<RuntimeSyncReply> {
 		let nothing = RuntimeSyncReply {
 			outcomes: Vec::new(),
 			cut: None,
@@ -295,6 +334,7 @@ impl RuntimeRecords {
 			number: request.number,
 			records: Vec::new(),
 			seq: request.since,
+			lines: default(),
 			more: false,
 			room: 0,
 		};
@@ -305,10 +345,15 @@ impl RuntimeRecords {
 			}
 			.xok();
 		}
-		if let Some(cut) = self.feed.cut_before(request.seen).await? {
+		if let Some(cut) =
+			self.feed.cut_before(&request.lines, request.seen).await?
+		{
 			return RuntimeSyncReply {
-				outcomes: self.take_back(&request.lost).await?,
+				outcomes: self
+					.take_back(&request.lost, &request.lines)
+					.await?,
 				cut: Some(cut),
+				lines: self.feed.head().await?.0.lines,
 				room: self.feed.room().await?,
 				..nothing
 			}
@@ -327,11 +372,24 @@ impl RuntimeRecords {
 			false => self.change(&request).await?,
 		};
 		let page = self.feed.after(request.since, Self::PAGE).await?;
-		let records = page
+		let mut records = page
 			.changes
 			.into_iter()
 			.map(RuntimeRecord::of)
 			.collect::<Result<Vec<_>>>()?;
+		for (change, outcome) in request.changes.iter().zip(&outcomes) {
+			let is_told = records.iter().any(|record| {
+				record.collection == change.collection
+					&& record.key == change.key
+			});
+			if !is_told
+				&& matches!(
+					outcome,
+					ChangeOutcome::Made | ChangeOutcome::Overtaken
+				) {
+				records.push(self.record(change).await?);
+			}
+		}
 		RuntimeSyncReply {
 			outcomes,
 			cut: None,
@@ -339,10 +397,31 @@ impl RuntimeRecords {
 			number,
 			records,
 			seq: page.seq,
+			lines: page.lines,
 			more: page.more,
 			room: self.feed.room().await?,
 		}
 		.xok()
+	}
+
+	/// The record `change` asks to change, as it is.
+	async fn record(&self, change: &DeviceChange) -> Result<RuntimeRecord> {
+		let found = self
+			.feed
+			.record(change.collection.as_str(), &change.key.as_str().into())
+			.await?;
+		match found {
+			Some(found) => RuntimeRecord::of(found),
+			None => RuntimeRecord {
+				collection: change.collection.clone(),
+				key: change.key.clone(),
+				place: default(),
+				written: change.written,
+				calls: default(),
+				record: None,
+			}
+			.xok(),
+		}
 	}
 
 	/// Make the changes of `request`, answering what became of each and the
@@ -376,9 +455,11 @@ impl RuntimeRecords {
 					};
 					return (outcomes, last).xok();
 				}
+				let (head, _) = self.feed.head().await?;
+				let is_cut = head.lines.is_cut();
 				// the calls between were answered, so what they made is
 				// among what their device knew and sent back
-				if request.number != last + 1 && !self.feed.is_cut().await? {
+				if held.is_some() && request.number != last + 1 && !is_cut {
 					bevybail!(
 						"the device {} makes its call {} and the last heard \
 						 here was {last}, so this runtime lost some of what it \
@@ -387,104 +468,133 @@ impl RuntimeRecords {
 						request.number
 					);
 				}
+				let line =
+					head.lines.last().map(|line| line.id).unwrap_or_default();
+				let call = DeviceCall {
+					device: request.device,
+					number: request.number,
+				};
+				// the one call that may be one made before, never answered
+				let is_first = is_cut
+					&& held.as_ref().is_none_or(|(held, _)| held.line != line);
 				let mut outcomes = Vec::with_capacity(request.changes.len());
 				let mut writes = Vec::new();
-				let mut marks = HashMap::default();
+				let mut landing = Landing {
+					is_measured: true,
+					..default()
+				};
 				let now = Timestamp::now();
-				let mut room = self.feed.room().await?;
+				let mut room = self.feed.room().await? as i64;
 				for change in &request.changes {
-					// made in a line since lost, its answer never heard, and
+					let table = SmolStr::from(change.collection.as_str());
+					let key = TableKey::from(change.key.as_str());
+					// made in a line since cut, its answer never heard, and
 					// sent back by another device that was told of it
-					if self.is_made(change, request).await? {
+					if is_cut && self.feed.is_made(&table, &key, &call).await? {
 						outcomes.push(ChangeOutcome::Made);
 						continue;
 					}
-					let made = match self.make(change).await? {
-						Ok(write) => {
-							let growth = self.feed.growth(&write).await?;
-							match write {
-								TableWrite::Put { .. }
-									if growth > room as i64 && growth > 0 =>
-								{
-									Err(ChangeOutcome::Full(room))
-								}
-								write => {
-									room = room.saturating_add_signed(-growth);
-									Ok(write)
-								}
-							}
+					let write = match self.make(change).await? {
+						Ok(write) => write,
+						Err(outcome) => {
+							outcomes.push(outcome);
+							continue;
 						}
-						refused => refused,
 					};
-					match made {
-						Ok(write) => {
-							marks.insert(
-								(
-									write.table().name.clone(),
-									write.key().clone(),
-								),
-								ChangeMark {
-									// a clock ahead of this one wins no merge
-									// by it
-									written: Some(change.written.min(now)),
-									call: Some(DeviceCall {
-										device: request.device,
-										number: request.number,
-									}),
-								},
-							);
-							writes.push(write);
-							outcomes.push(ChangeOutcome::Made);
-						}
-						Err(outcome) => outcomes.push(outcome),
+					// one never here is removed by saying so
+					if matches!(write, TableWrite::Remove { .. })
+						&& self.feed.entry(&table, &key).await?.is_none()
+					{
+						outcomes.push(ChangeOutcome::Made);
+						continue;
 					}
+					let mark = ChangeMark {
+						// a clock ahead of this one wins no merge by it
+						written: Some(change.written.min(now)),
+						calls: DeviceCalls::from_iter([call]),
+						version: None,
+						remade: (is_first
+							&& change.ops.iter().any(RecordOp::is_move))
+						.then(|| FeedRemade {
+							table: table.clone(),
+							record: key.clone(),
+							call,
+							ops: change
+								.ops
+								.iter()
+								.filter(|op| op.is_move())
+								.cloned()
+								.collect(),
+						}),
+					};
+					let growth = self.feed.growth(&write, &mark).await?;
+					if matches!(write, TableWrite::Put { .. })
+						&& growth > 0 && growth > room
+					{
+						outcomes.push(ChangeOutcome::Full(room.max(0) as u64));
+						continue;
+					}
+					room -= growth;
+					landing.marks.insert((table, key), mark);
+					writes.push(write);
+					outcomes.push(ChangeOutcome::Made);
+				}
+				let cursor = DeviceCursor {
+					device: request.device,
+					number: request.number,
+					asked: asked.clone(),
+					outcomes: outcomes.iter().map(Self::brief).collect(),
+					seen: now,
+					line,
+				};
+				let before = match &held {
+					Some((held, _)) => held.bytes()?,
+					None => 0,
+				};
+				landing.beside = cursor.bytes()? - before;
+				if held.is_none()
+					&& landing.beside > room + Self::DEVICE_ROOM as i64
+				{
+					bevybail!(
+						"this account keeps all it may here, so no other \
+						 device can be added until something is removed"
+					);
 				}
 				writes.push(devices.put_write(
-					DeviceCursor {
-						device: request.device,
-						number: request.number,
-						asked: asked.clone(),
-						outcomes: outcomes.clone(),
-						seen: now,
-					},
+					cursor,
 					match held {
 						Some((_, cid)) => Precondition::Matches(cid),
 						None => Precondition::Absent,
 					},
 				)?);
-				self.feed.land_marked(writes, marks).await?;
+				self.feed.land_marked(writes, landing).await?;
 				(outcomes, request.number).xok()
 			})
 			.await
 	}
 
-	/// Whether `change`, asked for in `request`, was made already in a line of
-	/// this partition's since lost.
-	async fn is_made(
-		&self,
-		change: &DeviceChange,
-		request: &RuntimeSyncRequest,
-	) -> Result<bool> {
-		let call = DeviceCall {
-			device: request.device,
-			number: request.number,
-		};
-		if !self.feed.is_cut().await? {
-			return Ok(false);
+	/// `outcome` as it is kept for a call made again.
+	fn brief(outcome: &ChangeOutcome) -> ChangeOutcome {
+		match outcome {
+			ChangeOutcome::Refused(reason) => ChangeOutcome::Refused(
+				reason
+					.chars()
+					.take(Self::KEPT_REASON)
+					.collect::<String>()
+					.into(),
+			),
+			outcome => outcome.clone(),
 		}
-		self.feed
-			.calls(change.collection.as_str(), &change.key.as_str().into())
-			.await?
-			.contains(&call)
-			.xok()
 	}
 
-	/// Take back `lost`, records a device was told of by a line of this
-	/// partition's since cut, answering what became of each: each merged into
-	/// what is here from the version last known here of that line.
+	/// Take back `lost`, records known to a device or an earlier runtime which
+	/// came through `lines`, answering what became of each: each merged into
+	/// what is here from the last version both came through, a removal first,
+	/// for the room it makes.
 	pub(super) async fn take_back(
 		&self,
 		lost: &[RuntimeRecord],
+		lines: &FeedLines,
 	) -> Result<Vec<ChangeOutcome>> {
 		if lost.is_empty() {
 			return Vec::new().xok();
@@ -492,48 +602,61 @@ impl RuntimeRecords {
 		Self::check_records(
 			lost.iter().map(|lost| (&lost.collection, &lost.key)),
 		)?;
+		let mut order = (0..lost.len()).collect::<Vec<_>>();
+		order.sort_by_key(|index| lost[*index].record.is_some());
 		ConflictRetry::default()
 			.run(|| async {
-				let mut outcomes = Vec::with_capacity(lost.len());
+				let mut outcomes = vec![ChangeOutcome::Made; lost.len()];
 				let mut writes = Vec::new();
-				let mut marks = HashMap::default();
-				let now = Timestamp::now();
-				for lost in lost {
-					let merged = match self.merge_back(lost).await? {
-						Ok(merged) => merged,
-						Err(outcome) => {
-							outcomes.push(outcome);
-							continue;
-						}
-					};
-					outcomes.push(ChangeOutcome::Made);
-					let Some([record, version]) = merged else {
+				let mut landing = Landing {
+					is_measured: true,
+					branch: Some(lines.clone()),
+					..default()
+				};
+				let mut room = self.feed.room().await? as i64;
+				for index in order.iter().copied() {
+					let (write, mark) =
+						match self.merge_back(&lost[index], lines).await? {
+							Ok(Some(merged)) => merged,
+							Ok(None) => continue,
+							Err(outcome) => {
+								outcomes[index] = outcome;
+								continue;
+							}
+						};
+					let table = write.table().name.clone();
+					let key = write.key().clone();
+					let growth = self.feed.growth(&write, &mark).await?;
+					let is_known =
+						self.feed.entry(&table, &key).await?.is_some();
+					let is_removal =
+						matches!(write, TableWrite::Remove { .. });
+					if growth > 0 && growth > room && !(is_removal && is_known)
+					{
+						outcomes[index] =
+							ChangeOutcome::Full(room.max(0) as u64);
 						continue;
-					};
-					marks.insert(
-						(record.table().name.clone(), record.key().clone()),
-						ChangeMark {
-							written: Some(lost.written.min(now)),
-							call: lost.call,
-						},
-					);
-					writes.extend([record, version]);
+					}
+					room -= growth;
+					landing.marks.insert((table, key), mark);
+					writes.push(write);
 				}
 				if !writes.is_empty() {
-					self.feed.land_marked(writes, marks).await?;
+					self.feed.land_marked(writes, landing).await?;
 				}
 				outcomes.xok()
 			})
 			.await
 	}
 
-	/// The writes making the record what it is with `lost` merged into it and
-	/// keeping `lost` as what is now known of its line, `None` where as much
-	/// was known already, else why it is refused.
+	/// The write making the record what it is with `lost` merged into it, and
+	/// what to say of it, `lost` itself kept beside it, `None` where all of it
+	/// was here already, else why it is refused.
 	async fn merge_back(
 		&self,
 		lost: &RuntimeRecord,
-	) -> Result<Result<Option<[TableWrite; 2]>, ChangeOutcome>> {
+		lines: &FeedLines,
+	) -> Result<Result<Option<(TableWrite, ChangeMark)>, ChangeOutcome>> {
 		let table = SmolStr::from(lost.collection.as_str());
 		let key = TableKey::from(lost.key.as_str());
 		let decl =
@@ -541,63 +664,90 @@ impl RuntimeRecords {
 				Ok(decl) => decl,
 				Err(err) => return Ok(Err(Self::refused(&err))),
 			};
-		let known = self.feed.known_in_line(&table, &key, lost.place).await?;
-		if known
-			.version
-			.as_ref()
-			.is_some_and(|version| version.place >= lost.place)
-		{
-			return Ok(Ok(None));
-		}
-		let row = lost.stored()?;
-		let value = |row: Option<StoredRow>| {
-			row.map(|row| Self::value_of(&lost.key, row)).transpose()
-		};
+		let entry = self.feed.entry(&table, &key).await?;
+		let base = self.feed.lost_base(lost, lines, entry.as_ref()).await?;
 		let held = self.feed.store().get(table.as_str(), key.clone()).await?;
 		let precondition =
 			Precondition::over(held.as_ref().map(StoredRow::cid));
-		let base = match &known.version {
-			Some(version) => version.stored()?,
-			None => None,
-		};
-		// as it was in that line, untouched or only brought back to it
-		let is_unchanged = known.is_now
-			|| base.as_ref().map(StoredRow::cid)
-				== held.as_ref().map(StoredRow::cid);
-		let next = match (is_unchanged, &row, held) {
-			(true, _, _) | (_, Some(_), None) => row.clone(),
-			// changed since and removed then, so it stays
-			(false, None, held) => held,
-			(false, Some(row), Some(held)) => {
-				let merged = RecordOp::merge(
-					&decl,
-					value(base)?.as_ref(),
-					&Self::value_of(&lost.key, row.clone())?,
-					&Self::value_of(&lost.key, held)?,
-					known.written.is_some_and(|written| lost.written > written),
-				)?;
-				StoredRecord {
-					key: lost.key.clone(),
-					value: merged,
-					author: None,
+		let row = lost.stored()?;
+		let is_later = entry
+			.as_ref()
+			.is_none_or(|entry| lost.written > entry.written);
+		let writer =
+			RecordWriter::new(self.feed.store(), decl.clone(), Caller::Package);
+		let next = match base {
+			LostBase::Known => return Ok(Ok(None)),
+			LostBase::Unknown if is_later => row,
+			LostBase::Unknown => held,
+			LostBase::Version(base) => {
+				let calls = base
+					.as_ref()
+					.map(|base| base.calls.clone())
+					.unwrap_or_default();
+				let base =
+					base.as_ref().map(FeedVersion::stored).transpose()?.flatten();
+				let is_unchanged = base.as_ref().map(StoredRow::cid)
+					== held.as_ref().map(StoredRow::cid);
+				match (is_unchanged, row, held) {
+					(true, row, _) | (_, row @ Some(_), None) => row,
+					// changed since and removed then, so it stays
+					(false, None, held) => held,
+					(false, Some(row), Some(held)) => {
+						let mut base = base
+							.map(|row| Self::value_of(&lost.key, row))
+							.transpose()?;
+						// what a call made in both moved is in both
+						for remade in self.feed.remade(&table, &key).await? {
+							if lost.calls.includes(&remade.call)
+								&& !calls.includes(&remade.call)
+								&& let Some(value) = base.take()
+							{
+								base = writer
+									.make(
+										&lost.key,
+										&remade.ops,
+										Some(&StoredRecord {
+											key: lost.key.clone(),
+											value,
+											author: None,
+										}),
+									)?
+									.map(|made| made.value);
+							}
+						}
+						let merged = RecordOp::merge(
+							&decl,
+							base.as_ref(),
+							&Self::value_of(&lost.key, row)?,
+							&Self::value_of(&lost.key, held)?,
+							is_later,
+						)?;
+						StoredRecord {
+							key: lost.key.clone(),
+							value: merged,
+							author: None,
+						}
+						.into_row(&lost.collection)?
+						.xsome()
+					}
 				}
-				.into_row(&lost.collection)?
-				.xsome()
 			}
 		};
-		if let Some(value) = value(next.clone())?
-			&& let Err(err) =
-				RecordWriter::new(self.feed.store(), decl, Caller::Package)
-					.validate(&StoredRecord {
-						key: lost.key.clone(),
-						value,
-						author: None,
-					})
-					.await
-		{
-			return Ok(Err(Self::refused(&err)));
+		if let Some(row) = &next {
+			let made = StoredRecord {
+				key: lost.key.clone(),
+				value: Self::value_of(&lost.key, row.clone())?,
+				author: None,
+			};
+			if let Err(err) = writer.validate(&made).await {
+				return Ok(Err(Self::refused(&err)));
+			}
+			let size = MediaType::Json.serialize(&made)?.len();
+			if size > Self::MAX_RECORD {
+				return Ok(Err(Self::refused(&Self::too_large(size))));
+			}
 		}
-		let record = match next {
+		let write = match next {
 			Some(row) => TableWrite::Put {
 				table: table.as_str().into(),
 				row,
@@ -609,14 +759,19 @@ impl RuntimeRecords {
 				precondition,
 			},
 		};
-		let version = self.feed.keep_version(FeedVersion {
-			table,
-			record: key,
-			place: lost.place,
-			call: lost.call,
-			row: lost.record.clone(),
-		})?;
-		Ok(Ok(Some([record, version])))
+		let mark = ChangeMark {
+			written: Some(lost.written.min(Timestamp::now())),
+			calls: lost.calls.clone(),
+			version: Some(FeedVersion {
+				table,
+				record: key,
+				place: lost.place,
+				calls: lost.calls.clone(),
+				row: lost.record.clone(),
+			}),
+			remade: None,
+		};
+		Ok(Ok(Some((write, mark))))
 	}
 
 	/// Refuse a call asking more than one may, or of one record twice.
@@ -791,6 +946,7 @@ mod test {
 			}],
 			term: ActiveRuntimeRecord::FIRST,
 			since: 0,
+			lines: default(),
 			seen: 0,
 			lost: Vec::new(),
 		};

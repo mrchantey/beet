@@ -92,7 +92,7 @@ impl RuntimeTableStore {
 		did: &Did,
 		package: &PackageAddress,
 	) -> Result<PartitionId> {
-		let package = UpstreamRecord::new(package.unpinned()).space_key()?;
+		let package = RecordsClient::package_key(package)?;
 		PartitionId::parse(&format!(
 			"{}/{package}",
 			PartitionId::of_account(did)?

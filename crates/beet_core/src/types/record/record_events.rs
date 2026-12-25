@@ -252,16 +252,18 @@ impl SyncSpace {
 
 /// Move the records the user keeps with the runtime of the package `entity`
 /// is under (`<Collection kept="runtime">`) to the one at `host`, for every
-/// device of theirs. Its refusal is answered to whatever asked, never raised.
+/// device of theirs. Its refusal is answered to whatever asked, never raised:
+/// where the one keeping them does not answer it is `beet_net`'s
+/// `RuntimeUnreached`, and the user may choose to move them from the copy.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct MoveUserRecords {
 	/// Any entity under the package.
 	pub entity: Entity,
 	/// Where the other serves the package, ie `todos.example`.
 	pub host: SmolStr,
-	/// Whether the one keeping them can no longer be reached, so the other
-	/// begins from the last copy at the user's own account.
-	pub is_gone: bool,
+	/// Whether the user gave up on the one keeping them, so the other begins
+	/// from the last copy at their own account.
+	pub is_from_copy: bool,
 	/// Where the outcome goes.
 	pub reply: EventReply<Result>,
 }
@@ -272,7 +274,7 @@ impl MoveUserRecords {
 	pub fn new(
 		entity: Entity,
 		host: impl Into<SmolStr>,
-		is_gone: bool,
+		is_from_copy: bool,
 	) -> (Self, OnceValueRx<Result>) {
 		let (reply, receiver) = EventReply::new();
 		let host = host.into();
@@ -280,7 +282,7 @@ impl MoveUserRecords {
 			Self {
 				entity,
 				host,
-				is_gone,
+				is_from_copy,
 				reply,
 			},
 			receiver,

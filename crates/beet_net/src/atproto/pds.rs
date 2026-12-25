@@ -121,6 +121,16 @@ impl Pds {
 	/// session says: one signed in without them reaches none.
 	pub fn keeps_spaces(&self) -> bool { self.provider.keeps_spaces() }
 
+	/// Check that `aud`, a did and `#fragment`, is a service its did document
+	/// names, so an address mistyped is refused before the account is asked
+	/// to grant it anything.
+	///
+	/// ## Errors
+	/// Errors where the did does not resolve or names no such service.
+	pub async fn find_service(&self, aud: &str) -> Result {
+		self.provider.find_service(aud.into()).await
+	}
+
 	/// Send `request`, an xrpc call, to the service `aud` names (its did
 	/// and `#fragment`) through this account's PDS, which forwards it with a
 	/// service auth token it signs for the account ([`ServiceAuth`]),
@@ -1035,6 +1045,11 @@ pub trait PdsProvider: 'static + Send + Sync {
 
 	/// See [`Pds::proxies`].
 	fn proxies(&self, _aud: &str) -> bool { false }
+
+	/// See [`Pds::find_service`]; a repo reaching no network finds each.
+	fn find_service(&self, _aud: SmolStr) -> SendBoxedFuture<Result> {
+		Box::pin(async { OK })
+	}
 
 	/// See [`Pds::keeps_spaces`].
 	fn keeps_spaces(&self) -> bool { true }

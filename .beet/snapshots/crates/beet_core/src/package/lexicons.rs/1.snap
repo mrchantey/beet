@@ -1257,6 +1257,45 @@
 }
 {
   "defs": {
+    "main": {
+      "description": "The one runtime keeping the user's records of the package the space is for, key self.",
+      "key": "literal:self",
+      "record": {
+        "properties": {
+          "copied": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "createdAt": {
+            "format": "datetime",
+            "type": "string"
+          },
+          "former": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "term": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "service",
+          "term",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.runtime",
+  "lexicon": 1
+}
+{
+  "defs": {
     "body": {
       "description": "A beet scene: its resources and entities, each a map of components keyed by def id.",
       "properties": {
@@ -1363,6 +1402,62 @@
 {
   "defs": {
     "main": {
+      "description": "One part of the copy a runtime makes of the records it keeps for the user.",
+      "key": "any",
+      "record": {
+        "properties": {
+          "bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "chain": {
+            "format": "tid",
+            "type": "string"
+          },
+          "content": {
+            "type": "blob"
+          },
+          "createdAt": {
+            "format": "datetime",
+            "type": "string"
+          },
+          "part": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "place": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "term": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "whole": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "term",
+          "chain",
+          "part",
+          "place",
+          "whole",
+          "bytes",
+          "content",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.snapshot",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
       "collections": [
         "org.beet.authorization"
       ],
@@ -1387,7 +1482,9 @@
         "org.beet.patch",
         "org.beet.upstream",
         "org.beet.authorization",
-        "org.beet.moved"
+        "org.beet.moved",
+        "org.beet.runtime",
+        "org.beet.snapshot"
       ],
       "key": "any",
       "title": "Beet package",

@@ -118,7 +118,10 @@ impl AtprotoSignInRoutes {
 			ev.entity,
 			&ev.reply,
 			async move |entity, sign_in| {
-				let (scope, package) = Self::asked(&entity).await?;
+				// one that does not resolve is refused as it begins
+				let did = sign_in.account_of(&account).await.ok();
+				let (scope, package) =
+					Self::asked(&entity, did.as_ref()).await?;
 				#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 				if sign_in.is_terminal() {
 					return sign_in
@@ -157,7 +160,7 @@ impl AtprotoSignInRoutes {
 			ev.entity,
 			&ev.reply,
 			async move |entity, sign_in| {
-				let (scope, package) = Self::asked(&entity).await?;
+				let (scope, package) = Self::asked(&entity, None).await?;
 				#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 				if sign_in.is_terminal() {
 					return sign_in
@@ -172,9 +175,13 @@ impl AtprotoSignInRoutes {
 		);
 	}
 
-	/// What the package `entity` is under asks of its user, and its address.
-	async fn asked(entity: &AsyncEntity) -> Result<(String, PackageAddress)> {
-		let scope = SignInScope::of(entity).await?;
+	/// What the package `entity` is under asks of its user, `did` where they
+	/// are known, and its address.
+	async fn asked(
+		entity: &AsyncEntity,
+		did: Option<&Did>,
+	) -> Result<(String, PackageAddress)> {
+		let scope = SignInScope::of(entity, did).await?;
 		let package = entity
 			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
 				linked.get(entity)?.address()
@@ -290,18 +297,27 @@ pub struct SignInScope<'w, 's> {
 }
 
 impl SignInScope<'_, '_> {
-	/// The scope asked by the package `entity` is under.
+	/// The scope asked by the package `entity` is under of `did`, `None` for
+	/// one yet to be known: with each runtime elsewhere this device last found
+	/// keeping their records, or that they were to sign in again to reach.
 	///
 	/// ## Errors
 	/// Errors where no package is linked above it.
-	pub async fn of(entity: &AsyncEntity) -> Result<String> {
-		let elsewhere = async {
-			let records = PackageCollections::of(entity).await?.records;
-			records.runtime_sync()?.elsewhere().await
-		}
-		.await
-		// nobody is signed in, so whether they moved any is not known yet
-		.unwrap_or_default();
+	pub async fn of(entity: &AsyncEntity, did: Option<&Did>) -> Result<String> {
+		let tables = match did.cloned() {
+			Some(did) => {
+				entity
+					.with_state::<DeviceTablesQuery, _>(move |entity, tables| {
+						tables.get(entity, &did)
+					})
+					.await?
+			}
+			None => None,
+		};
+		let elsewhere = match tables {
+			Some(tables) => RuntimeSync::elsewhere_in(&tables, "").await?,
+			None => Vec::new(),
+		};
 		Self::of_runtimes(entity, elsewhere).await
 	}
 
@@ -400,14 +416,17 @@ impl SignInScope<'_, '_> {
 			.as_ref()
 			.and_then(|config| config.homepage.as_ref())
 			.and_then(|homepage| homepage.authority());
-		if let Some(host) = host {
-			let service = RecordsClient::service(host);
+		let own = host.map(RecordsClient::service);
+		if let Some(service) = &own {
 			methods.extend(account_methods.iter().cloned());
 			scopes.extend(methods.iter().map(|method| {
-				AtprotoOAuth::rpc_scope(method, &service).to_string()
+				AtprotoOAuth::rpc_scope(method, service).to_string()
 			}));
 		}
-		scopes.extend(elsewhere.iter().flat_map(|service| {
+		let elsewhere = elsewhere
+			.iter()
+			.filter(|service| Some(*service) != own.as_ref());
+		scopes.extend(elsewhere.flat_map(|service| {
 			account_methods.iter().map(|method| {
 				AtprotoOAuth::rpc_scope(method, service).to_string()
 			})

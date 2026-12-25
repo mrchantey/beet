@@ -16,7 +16,8 @@ use beet_core::prelude::*;
 /// ```
 ///
 /// A chain only grows, so a copy cut short goes on from its last part, and an
-/// unchanged account costs nothing.
+/// unchanged account costs nothing. Two devices beginning one at once each
+/// write their own, and the later begun stands ([`tidy`](Self::tidy)).
 #[derive(Clone)]
 pub struct RuntimeCopy {
 	/// The account's repo in its space for the package.
@@ -36,11 +37,26 @@ impl CopyChain {
 
 	/// The term of the runtime it is of.
 	pub fn term(&self) -> u64 { self.parts[0].term }
+	/// Which chain it is, by when it was begun.
+	pub fn id(&self) -> Tid { self.parts[0].chain }
 	/// Its parts, first to last.
 	pub fn parts(&self) -> &[SnapshotRecord] { &self.parts }
 	/// The place it comes to.
 	pub fn place(&self) -> u64 {
 		self.parts.last().map_or(0, |part| part.place)
+	}
+
+	/// The line the last of it is of.
+	pub fn line(&self) -> Tid {
+		self.parts.last().map(|part| part.line).unwrap_or_default()
+	}
+
+	/// The parts of it up to `place`, `None` where it has no part ending
+	/// there.
+	pub fn up_to(mut self, place: u64) -> Option<Self> {
+		let end = self.parts.iter().rposition(|part| part.place == place)?;
+		self.parts.truncate(end + 1);
+		Some(self)
 	}
 
 	/// The parts of it that are everything there was at one moment, none
@@ -60,7 +76,7 @@ impl CopyChain {
 	}
 
 	/// Whether it holds too much that `live` bytes of records are no longer.
-	fn is_worn(&self, live: u64) -> bool {
+	pub(super) fn is_worn(&self, live: u64) -> bool {
 		self.parts.iter().map(|part| part.bytes).sum::<u64>()
 			> live + live / 2 + Self::WASTE
 	}
@@ -127,48 +143,52 @@ impl RuntimeCopy {
 		MediaType::Json.deserialize(&bytes)
 	}
 
-	/// Copy what the runtime of `term` keeps and is not there yet, answering
-	/// the place the copy has come to: `read` answers the part after a place
-	/// ([`RuntimeRecords::part`]) and the bytes of all there is.
+	/// The last chain of the runtime of `term`, whole or not.
+	pub async fn last(&self, term: u64) -> Result<Option<CopyChain>> {
+		self.chains()
+			.await?
+			.into_iter()
+			.rev()
+			.find(|chain| chain.term() == term)
+			.xok()
+	}
+
+	/// Copy what the runtime of `term` keeps past `chain`, one after every
+	/// other from its start where that is `None`, answering the place the copy
+	/// has come to: `read` answers the part after a place
+	/// ([`RuntimeRecords::part`]).
 	///
 	/// ## Errors
 	/// Errors where the PDS cannot be reached or refuses a part, those before
-	/// it kept, and where another copy is made at once.
+	/// it kept, and where another copy goes on with the chain at once.
 	pub async fn write(
 		&self,
 		term: u64,
-		read: impl AsyncFn(u64) -> Result<(RuntimePart, u64)>,
+		chain: Option<CopyChain>,
+		read: impl AsyncFn(u64) -> Result<RuntimePart>,
 	) -> Result<u64> {
-		let mut chains = self.chains().await?;
-		chains.retain(|chain| chain.term() == term);
-		let mut parts =
-			chains.pop().map(|chain| chain.parts).unwrap_or_default();
-		let after = parts.last().map_or(0, |part| part.place);
-		let mut next = read(after).await?;
-		if (CopyChain {
-			parts: parts.clone(),
-		})
-		.is_worn(next.1)
-		{
-			parts.clear();
-			next = read(0).await?;
-		}
-		if parts.is_empty() {
-			self.space.create_space().await?;
-		}
-		let chain = parts.first().map_or_else(Tid::now, |part| part.chain);
+		let (id, mut parts) = match chain {
+			Some(chain) => (chain.id(), chain.parts),
+			None => {
+				self.space.create_space().await?;
+				let last = self.last(term).await?;
+				// after the last whatever this device's clock says
+				(last.map_or_else(Tid::now, |last| Tid::after(last.id())), Vec::new())
+			}
+		};
 		loop {
 			let after = parts.last().map_or(0, |part| part.place);
 			let is_whole = parts.last().is_some_and(|part| part.whole);
-			let part = next.0;
+			let part = read(after).await?;
 			if part.is_whole() && is_whole && part.place() == after {
 				break;
 			}
 			let record = SnapshotRecord {
 				term,
-				chain,
+				chain: id,
 				part: parts.len() as u32,
 				place: part.place(),
+				line: part.lines().place(part.place()).line,
 				whole: part.is_whole(),
 				bytes: part.bytes()?,
 				content: self
@@ -191,16 +211,33 @@ impl RuntimeCopy {
 			if is_last {
 				break;
 			}
-			next = read(parts.last().map_or(0, |part| part.place)).await?;
 		}
-		// what this one replaces, now that it is whole
-		self.remove(|part| part.term == term && part.chain != chain)
-			.await?;
 		parts.last().map_or(0, |part| part.place).xok()
 	}
 
+	/// Remove whatever of the runtime of `term` is older than its last whole
+	/// chain, and of those before it too where `is_decided`, nothing they hold
+	/// being waited on.
+	pub async fn tidy(&self, term: u64, is_decided: bool) -> Result {
+		let whole = self
+			.chains()
+			.await?
+			.into_iter()
+			.rev()
+			.filter(|chain| chain.term() == term)
+			.find_map(CopyChain::whole);
+		let Some(whole) = whole else {
+			return OK;
+		};
+		self.remove(|part| match part.term == term {
+			true => part.chain < whole.id(),
+			false => part.term < term && is_decided,
+		})
+		.await
+	}
+
 	/// Remove every part `is_gone` says is.
-	pub async fn remove(
+	async fn remove(
 		&self,
 		is_gone: impl Fn(&SnapshotRecord) -> bool,
 	) -> Result {

@@ -337,7 +337,9 @@ impl RollupFolder {
 				span,
 				parts: whole.unwrap_or(first as u32),
 			};
-			let is_whole = whole.is_some_and(|whole| first as u32 + 1 == whole);
+			// the last is put there once the others are, over whatever a
+			// longer one cut short left at their places and past them
+			let is_whole = whole.is_some_and(|whole| first as u32 + 1 >= whole);
 			match (is_whole, span) {
 				(false, _) => begun.push((run, parts)),
 				(true, RollupSpan::Segment { .. }) => segments.push(run),

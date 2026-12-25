@@ -47,6 +47,13 @@ impl UserAccount {
 	                                    no other of yours. Everything else \
 	                                    works.";
 
+	/// What it says there where the account is the only place for them.
+	pub const NO_STORE: &'static str = "The server keeping your account has no \
+	                                    private spaces yet, which is where this \
+	                                    page keeps what you make, so nothing \
+	                                    you change here is saved. Everything \
+	                                    you can read still works.";
+
 	/// Land this as who `world`'s user is, whatever is theirs read again
 	/// where it is another account ([`UserAccountChanged`]).
 	pub fn land(self, world: &mut World) {

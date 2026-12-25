@@ -23,8 +23,8 @@ enum SpaceOp {
 	Move {
 		/// The host of the next.
 		host: SmolStr,
-		/// Whether the one keeping them is out of reach.
-		is_gone: bool,
+		/// [`RuntimeSync::move_from_copy`] instead.
+		is_from_copy: bool,
 	},
 }
 
@@ -49,7 +49,7 @@ impl SpaceVerbs {
 	) {
 		let op = SpaceOp::Move {
 			host: ev.host.clone(),
-			is_gone: ev.is_gone,
+			is_from_copy: ev.is_from_copy,
 		};
 		Self::run(&mut commands, ev.entity, &ev.reply, op);
 	}
@@ -91,11 +91,16 @@ impl SpaceVerbs {
 								debug!("synced with the runtime: {report:?}");
 							}
 						}
-						SpaceOp::Move { host, is_gone } => {
-							let service = Self::records_service(&host)?;
+						SpaceOp::Move { host, is_from_copy } => {
+							let service = RecordsClient::service_at(&host)?;
 							let sync = records.runtime_sync()?;
-							sync.move_to(&service, is_gone).await?;
-							Self::moved(&entity, &sync).await?;
+							let moved = match is_from_copy {
+								true => sync.move_from_copy(&service).await,
+								false => sync.move_to(&service).await,
+							};
+							Self::moved(&entity, &records, moved.is_ok())
+								.await?;
+							moved?;
 						}
 					}
 					match refused.first() {
@@ -115,41 +120,36 @@ impl SpaceVerbs {
 		});
 	}
 
-	/// The records service at `host`, as a user types it.
-	fn records_service(host: &str) -> Result<SmolStr> {
-		let host = host
-			.trim()
-			.trim_start_matches("https://")
-			.trim_end_matches('/')
-			.to_lowercase();
-		if host.is_empty() || host.contains(['/', '#', '?', ' ']) {
-			bevybail!(
-				"`{host}` is no address of a site: type one as \
-				 `todos.example`"
-			);
-		}
-		RecordsClient::service(&host).xok()
-	}
-
-	/// The records moved: what the runtime before changed late is asked about
-	/// and the rest synced with the next.
-	async fn moved(entity: &AsyncEntity, sync: &RuntimeSync) -> Result {
+	/// Say where the user's `records` are now, and where a move of them was
+	/// made bring the rest together with the next, what the runtime before
+	/// changed late asked about.
+	async fn moved(
+		entity: &AsyncEntity,
+		records: &Records,
+		is_moved: bool,
+	) -> Result {
 		let tables = entity
 			.with_state::<UserTableStoreQuery, _>(|entity, query| {
 				query.declaration(entity)
 			})
 			.await?;
-		let synced = sync.sync().await;
-		if let Ok(tables) = tables {
-			let tables = entity.world().entity(tables);
-			LateRecords::raise(&tables, sync).await?;
-			KeptRecords::tell(&tables, match &synced {
-				Ok(report) => KeptRecords::reasons(report).xok(),
-				Err(err) => Err(bevyhow!("{err}")),
-			})
-			.await?;
+		let Ok(tables) = tables else {
+			return OK;
+		};
+		let tables = entity.world().entity(tables);
+		if !is_moved {
+			return KeptRecords::tell_kept(&tables, records).await;
 		}
-		synced.map(|_| ())
+		// the runtime has them, and what is left of this follows as the page
+		// next syncs
+		let synced = records
+			.sync_runtime()
+			.await
+			.map(|report| KeptRecords::reasons(&report));
+		if let Err(err) = LateRecords::raise(&tables, records).await {
+			debug!("what the runtime before changed late is unknown: {err}");
+		}
+		KeptRecords::tell(&tables, records, synced).await
 	}
 
 	/// Read every layer, list and record shown again from what is stored,

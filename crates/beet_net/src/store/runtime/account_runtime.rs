@@ -20,6 +20,67 @@ pub struct ActiveRuntime {
 	pub term: u64,
 }
 
+/// Which runtime keeps an account's records of a package, as its space says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettledRuntime {
+	/// The runtime.
+	pub active: ActiveRuntime,
+	/// The records service of the one before it, where what it changed late is
+	/// yet to be taken or left ([`AccountRuntime::late`]).
+	pub former: Option<SmolStr>,
+}
+
+/// What a runtime left without being asked changed past the copy the next
+/// began from ([`AccountRuntime::late`]).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct LateChanges {
+	/// The lines they came through.
+	pub lines: FeedLines,
+	/// Each record as that runtime last had it.
+	pub records: Vec<RuntimeRecord>,
+}
+
+/// The runtime keeping an account's records did not answer, so they can only be
+/// moved from the last copy of them ([`AccountRuntime::move_from_copy`]).
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error(
+	"`{host}`, which keeps these records, does not answer ({reason}), so they \
+	 can only be moved from {}",
+	Self::said_of(copied)
+)]
+pub struct RuntimeUnreached {
+	/// The host of the runtime.
+	pub host: SmolStr,
+	/// Why it does not answer.
+	pub reason: SmolStr,
+	/// When the last copy was made, `None` where there is none and the next
+	/// begins with what the devices hold.
+	pub copied: Option<Timestamp>,
+}
+
+impl RuntimeUnreached {
+	/// The refusal `err` is, `None` for any other error.
+	pub fn of(err: &BevyError) -> Option<&Self> { err.downcast_ref() }
+
+	fn said_of(copied: &Option<Timestamp>) -> String {
+		match copied {
+			Some(copied) => {
+				format!("the copy made at {}", copied.format_iso8601_mins())
+			}
+			None => "what your devices hold, no copy having been made".into(),
+		}
+	}
+}
+
+impl From<ActiveRuntime> for SettledRuntime {
+	fn from(active: ActiveRuntime) -> Self {
+		Self {
+			active,
+			former: None,
+		}
+	}
+}
+
 /// The runtime keeping the records of one account's of a package, as the
 /// account's devices reach it: the package's own, or the one the account moved
 /// them to, which its space for the package names ([`ActiveRuntimeRecord`]).
@@ -121,21 +182,21 @@ impl AccountRuntime {
 	/// ## Errors
 	/// Errors where the account's PDS or a runtime the move is between cannot
 	/// be reached, for the next to go on with.
-	pub async fn settle(&self) -> Result<ActiveRuntime> {
+	pub async fn settle(&self) -> Result<SettledRuntime> {
 		cfg_if! {
 			if #[cfg(feature = "atproto")] {
 				match &self.space {
 					Ok(space) if !space.is_lacking() => {
 						match self.settle_at(space).await {
 							// none ever moved, as nothing could say so
-							Err(_) if space.is_lacking() => self.own().xok(),
+							Err(_) if space.is_lacking() => SettledRuntime::from(self.own()).xok(),
 							settled => settled,
 						}
 					}
-					_ => self.own().xok(),
+					_ => SettledRuntime::from(self.own()).xok(),
 				}
 			} else {
-				self.own().xok()
+				SettledRuntime::from(self.own()).xok()
 			}
 		}
 	}
@@ -156,6 +217,7 @@ impl AccountRuntime {
 		package: &PackageAddress,
 		own: impl Into<SmolStr>,
 	) -> Self {
+		let package = package.clone();
 		let space = match pds.keeps_spaces() {
 			false => Err(Self::NO_SPACE.into()),
 			true => UpstreamRecord::new(package.unpinned())
@@ -167,7 +229,9 @@ impl AccountRuntime {
 		Self {
 			own: own.into(),
 			reach: Arc::new(move |service| {
-				RecordsClient::through(pds.clone(), service)
+				let client = RecordsClient::through(pds.clone(), service);
+				// one no did names is kept by its own runtime alone
+				client.clone().of_package(&package).unwrap_or(client)
 			}),
 			space,
 		}
@@ -207,24 +271,37 @@ impl AccountRuntime {
 	/// Copy what the runtime at `active` keeps and is not yet at the account's
 	/// PDS, so another may go on from there ([`RuntimeCopy`]), answering the
 	/// place the copy has come to, `None` where another of their devices is
-	/// copying it.
+	/// copying it or they have moved.
+	///
+	/// A runtime that came back with less than the copy holds takes that in
+	/// first, so what is replaced is never the only one there is.
 	///
 	/// ## Errors
-	/// Errors where either cannot be reached, what was copied kept.
+	/// Errors where either cannot be reached, what was copied kept, and where
+	/// the runtime has no room for what the copy alone holds.
 	pub async fn copy(&self, active: &ActiveRuntime) -> Result<Option<u64>> {
 		let space = self.space()?;
+		if !self.is_kept_by(space, active).await? {
+			return None.xok();
+		}
+		let reply = self.manage(&active.service, RuntimeVerb::Standing).await?;
+		let mut chain = space.copy.last(active.term).await?;
+		if let Some(held) = &chain {
+			let is_told = reply.lines.iter().any(|line| {
+				line.id == held.line()
+					&& line.end.unwrap_or(reply.place) >= held.place()
+			});
+			if !is_told {
+				self.take_copy(space, active, held).await?;
+			}
+			if !is_told || held.is_worn(reply.bytes) {
+				chain = None;
+			}
+		}
 		let written = space
 			.copy
-			.write(active.term, async |place| {
-				let reply = self
-					.manage(&active.service, RuntimeVerb::Read(place))
-					.await?;
-				match reply.part {
-					Some(part) => (part, reply.bytes).xok(),
-					None => {
-						bevybail!("`{}` answered no records", active.service)
-					}
-				}
+			.write(active.term, chain, async |place| {
+				self.part(&active.service, place).await
 			})
 			.await;
 		let place = match written {
@@ -233,170 +310,68 @@ impl AccountRuntime {
 			}
 			written => written?,
 		};
-		// an earlier runtime's, unless what it changed late is undecided
-		if active.term > ActiveRuntimeRecord::FIRST
-			&& self.read(space).await?.0.copied.is_none()
-		{
-			space.copy.remove(|part| part.term < active.term).await?;
+		// one they moved from since is what the next begins with
+		let (record, _) = self.read(space).await?;
+		if !active.is_kept_to(&record) {
+			return None.xok();
 		}
+		space
+			.copy
+			.tidy(active.term, record.copied.is_none())
+			.await?;
 		Some(place).xok()
 	}
 
-	/// Move the records to the runtime at `service`: the one keeping them takes
-	/// no more changes, the next is named, and it takes them.
-	///
-	/// ## Errors
-	/// Errors where either cannot be reached, for
-	/// [`settle`](Self::settle) to go on with once it can, and where the
-	/// records are already moving to another.
-	pub async fn move_to(&self, service: &str) -> Result<ActiveRuntime> {
-		let space = self.space()?;
-		let active = self.settle_at(space).await?;
-		if active.service == service {
-			return active.xok();
-		}
-		self.free(service, &active).await?;
-		let standing = self
-			.manage(&active.service, RuntimeVerb::Close {
-				term: active.term,
-				next: service.into(),
-			})
-			.await?
-			.standing;
-		if let RuntimeState::Closed { next: Some(next) } = &standing.state
-			&& next != service
-		{
-			bevybail!("these records are already moving to `{next}`");
-		}
-		self.settle_at(space).await
-	}
-
-	/// Move the records to the runtime at `service` from the copy the one
-	/// keeping them last made at the account's PDS, for one that cannot be
-	/// reached. What only the devices know is told to the next as they sync,
-	/// and what the former changed since is kept apart
-	/// ([`late`](Self::late)).
-	///
-	/// ## Errors
-	/// Errors where the next or the account's space cannot be reached, and
-	/// where what an earlier such move kept apart is still to be decided.
-	pub async fn move_from_copy(&self, service: &str) -> Result<ActiveRuntime> {
-		let space = self.space()?;
-		let (record, precondition) = self.read(space).await?;
-		if record.copied.is_some() && !self.late().await?.is_empty() {
-			bevybail!(
-				"an earlier move kept changes apart, to be taken or left first"
-			);
-		}
-		let active = ActiveRuntime {
-			service: record.service.clone(),
-			term: record.term,
-		};
-		let standing =
-			self.manage(service, RuntimeVerb::Standing).await?.standing;
-		if service == record.service && standing.state == RuntimeState::Open {
-			return self.settle_at(space).await;
-		}
-		self.free(service, &active).await?;
-		let place = space
-			.copy
-			.latest(record.term)
-			.await?
-			.map_or(0, |chain| chain.place());
-		self.write(space, record.next(service).copied(place), precondition)
-			.await?;
-		self.settle_at(space).await
-	}
-
-	/// What the runtime before this one changed past the copy this one began
-	/// from ([`move_from_copy`](Self::move_from_copy)): as that runtime says
-	/// where it can be reached, else as it last copied it.
-	///
-	/// ## Errors
-	/// Errors where the account's space cannot be reached.
-	pub async fn late(&self) -> Result<Vec<RuntimeRecord>> {
-		let space = self.space()?;
-		let (record, _) = self.read(space).await?;
-		let (Some(copied), Some(former)) = (record.copied, &record.former)
-		else {
-			return Vec::new().xok();
-		};
-		let late = match former == &record.service {
-			true => None,
-			false => self.late_there(&record, former).await.ok(),
-		};
-		let mut late = match late {
-			Some(late) => late,
-			None => {
-				let mut late = Vec::new();
-				let chain = space.copy.latest(record.term - 1).await?;
-				for part in chain.iter().flat_map(CopyChain::parts) {
-					if part.place > copied {
-						let part = space.copy.read(part).await?;
-						late.extend(part.records().cloned());
-					}
-				}
-				late
-			}
-		};
-		late.retain(|record| record.place > copied);
-		// each as it was last
-		let mut last = HashMap::<(Nsid, Rkey), RuntimeRecord>::default();
-		for record in late {
-			last.insert(
-				(record.collection.clone(), record.key.clone()),
-				record,
-			);
-		}
-		let mut late = last.into_values().collect::<Vec<_>>();
-		late.sort_by_key(|record| record.place);
-		late.xok()
-	}
-
-	/// The changes of the runtime at `former` past the place `record` names,
-	/// that one closed first where it never heard of the move.
-	async fn late_there(
+	/// Whether the account says the runtime at `active` keeps its records.
+	async fn is_kept_by(
 		&self,
-		record: &ActiveRuntimeRecord,
-		former: &str,
-	) -> Result<Vec<RuntimeRecord>> {
-		let standing =
-			self.manage(former, RuntimeVerb::Standing).await?.standing;
-		if standing.state == RuntimeState::Open && standing.term < record.term {
-			self.manage(former, RuntimeVerb::Close {
-				term: standing.term,
-				next: record.service.clone(),
-			})
-			.await?;
+		space: &RuntimeSpace,
+		active: &ActiveRuntime,
+	) -> Result<bool> {
+		active.is_kept_to(&self.read(space).await?.0).xok()
+	}
+
+	/// Tell the runtime at `active` what `chain`, a copy of it, holds and it
+	/// no longer does.
+	async fn take_copy(
+		&self,
+		space: &RuntimeSpace,
+		active: &ActiveRuntime,
+		chain: &CopyChain,
+	) -> Result {
+		let mut held = LateChanges::default();
+		for part in chain.parts() {
+			let part = space.copy.read(part).await?;
+			held.add(&part);
 		}
-		let mut late = Vec::new();
-		let mut place = record.copied.unwrap_or_default();
-		loop {
-			let part = self.part(former, place).await?;
-			place = part.place();
-			late.extend(part.records().cloned());
-			if part.is_whole() {
-				return late.xok();
+		for (record, outcome) in self.take(active, held).await? {
+			if let ChangeOutcome::Full(room) = outcome {
+				bevybail!(
+					"`{}` lost some of these records, and has room for {room} \
+					 more bytes, too few to take `{}/{}` back from the copy",
+					active.service,
+					record.collection,
+					record.key
+				);
 			}
 		}
+		OK
 	}
 
-	/// Merge what was kept apart ([`late`](Self::late)) into what the runtime
-	/// keeps now, each change once however a device told of it already,
-	/// answering what became of each.
-	///
-	/// ## Errors
-	/// Errors where a runtime or the account's space cannot be reached, none of
-	/// it forgotten.
-	pub async fn take_late(
+	/// Merge `held` into what the runtime at `active` keeps, answering what
+	/// became of each.
+	async fn take(
 		&self,
+		active: &ActiveRuntime,
+		held: LateChanges,
 	) -> Result<Vec<(RuntimeRecord, ChangeOutcome)>> {
-		let active = self.settle().await?;
-		let mut taken = Vec::new();
-		for records in RuntimeRecord::batches(self.late().await?)? {
+		let LateChanges { lines, records } = held.last_of_each();
+		let mut taken = Vec::with_capacity(records.len());
+		for records in RuntimeRecord::batches(records)? {
 			let outcomes = self
 				.manage(&active.service, RuntimeVerb::Take {
 					term: active.term,
+					lines: lines.clone(),
 					records: records.clone(),
 				})
 				.await?
@@ -406,19 +381,335 @@ impl AccountRuntime {
 			}
 			taken.extend(records.into_iter().zip(outcomes));
 		}
-		self.leave_late().await?;
+		taken.xok()
+	}
+
+	/// Move the records to the runtime at `service`: the account's space names
+	/// it, the one keeping them takes no more changes, and it takes them. One
+	/// that was to take them and never did is given up for it.
+	///
+	/// ## Errors
+	/// Errors with a [`RuntimeUnreached`] where the one keeping them does not
+	/// answer, where the next cannot be reached or has no room for them, and
+	/// where what an earlier one changed late is still to be decided.
+	pub async fn move_to(&self, service: &str) -> Result<SettledRuntime> {
+		let space = self.space()?;
+		space.repo.find_service(service).await?;
+		for _ in 0..Self::MOST_STEPS {
+			let (record, precondition) = self.read(space).await?;
+			if record.service == service && record.next.is_none() {
+				return match self.settle_at(space).await {
+					Err(err) if ServiceUngranted::of(&err).is_none() => {
+						Err(self.source_unreached(space, &record, err).await?)
+					}
+					settled => settled,
+				};
+			}
+			self.assert_decided(&record).await?;
+			let holder =
+				match self.manage(&record.service, RuntimeVerb::Standing).await
+				{
+					Ok(holder) => holder,
+					Err(err) if ServiceUngranted::of(&err).is_some() => {
+						return Err(err);
+					}
+					Err(err) => {
+						return Err(self
+							.unreached(space, &record, &record.service, err)
+							.await?
+							.into());
+					}
+				};
+			let is_there = holder.standing.holds(record.term);
+			let next = if is_there {
+				self.free(service, &record, holder.bytes).await?;
+				match record.service == service {
+					// back to the one that has stopped, or a move given up
+					true if holder.standing.is_keeping() => {
+						ActiveRuntimeRecord {
+							next: None,
+							..record.clone()
+						}
+					}
+					true => record.next(service),
+					false => ActiveRuntimeRecord {
+						next: Some(service.into()),
+						..record.clone()
+					},
+				}
+			} else {
+				let bytes = match record.taken_from() {
+					Some(source) => {
+						match self.manage(source, RuntimeVerb::Standing).await {
+							Ok(held) => held.bytes,
+							Err(err) => {
+								return Err(self
+									.source_unreached(space, &record, err)
+									.await?);
+							}
+						}
+					}
+					None => 0,
+				};
+				self.free(service, &record, bytes).await?;
+				let given_up = self
+					.manage(&record.service, RuntimeVerb::Forgo(record.term))
+					.await?
+					.standing;
+				if given_up.state == RuntimeState::Open {
+					// another device was faster, so it is moved from
+					continue;
+				}
+				record.instead(service)
+			};
+			if self.write(space, next, precondition).await? {
+				return self.settle_at(space).await;
+			}
+		}
+		bevybail!("these records are being moved by another device at once")
+	}
+
+	/// `err`, or that the runtime `record` takes the records from does not
+	/// answer, where that is why.
+	async fn source_unreached(
+		&self,
+		space: &RuntimeSpace,
+		record: &ActiveRuntimeRecord,
+		err: BevyError,
+	) -> Result<BevyError> {
+		let Some(source) = record
+			.taken_from()
+			.filter(|source| **source != record.service)
+		else {
+			return err.xok();
+		};
+		match self.manage(source, RuntimeVerb::Standing).await {
+			Err(gone) if ServiceUngranted::of(&gone).is_some() => gone,
+			Err(gone) => {
+				self.unreached(space, record, source, gone).await?.into()
+			}
+			Ok(_) => err,
+		}
+		.xok()
+	}
+
+	/// What says that the runtime at `service`, which `record` names, does not
+	/// answer, for `err`.
+	async fn unreached(
+		&self,
+		space: &RuntimeSpace,
+		record: &ActiveRuntimeRecord,
+		service: &SmolStr,
+		err: BevyError,
+	) -> Result<RuntimeUnreached> {
+		RuntimeUnreached {
+			host: RecordsClient::host_of(service)
+				.unwrap_or_else(|| service.clone()),
+			reason: err.to_string().trim().into(),
+			copied: space
+				.copy
+				.latest(record.term)
+				.await?
+				.and_then(|chain| chain.parts().last().cloned())
+				.map(|part| part.created_at),
+		}
+		.xok()
+	}
+
+	/// Move the records to the runtime at `service` from the last copy of them
+	/// at the account's PDS, for where [`move_to`](Self::move_to) says the one
+	/// keeping them does not answer. What only the devices know is told to the
+	/// next as they sync, and what the former changed since is kept apart
+	/// ([`late`](Self::late)).
+	///
+	/// ## Errors
+	/// Errors where the next or the account's space cannot be reached, and
+	/// where what an earlier such move kept apart is still to be decided.
+	pub async fn move_from_copy(&self, service: &str) -> Result<SettledRuntime> {
+		let space = self.space()?;
+		space.repo.find_service(service).await?;
+		let (record, precondition) = self.read(space).await?;
+		// one that answers and never took them is given up, and any other may
+		// have changed some since
+		let standing = self
+			.manage(&record.service, RuntimeVerb::Standing)
+			.await
+			.ok()
+			.map(|reply| reply.standing);
+		let is_given_up = standing
+			.as_ref()
+			.is_some_and(|standing| !standing.holds(record.term));
+		if record.service == service && !is_given_up {
+			return self.settle_at(space).await;
+		}
+		self.assert_decided(&record).await?;
+		self.free(service, &record, 0).await?;
+		let after = match is_given_up {
+			true => {
+				self.manage(&record.service, RuntimeVerb::Forgo(record.term))
+					.await?;
+				ActiveRuntimeRecord {
+					source: None,
+					..record.instead(service)
+				}
+			}
+			false => record.next(service),
+		};
+		let chain = space.copy.latest(record.term).await?;
+		// one that was to take them, and may have, was to take them from one
+		// that has more than any copy made before it
+		let is_copied =
+			chain.as_ref().is_some_and(|chain| chain.term() == record.term);
+		let before = match record.taken_from().filter(|_| !is_copied) {
+			Some(source) => self
+				.manage(source, RuntimeVerb::Standing)
+				.await
+				.ok()
+				.filter(|held| {
+					held.standing.state
+						== RuntimeState::Closed { is_whole: true }
+				})
+				.map(|held| (source.clone(), held.place)),
+			None => None,
+		};
+		let next = match (before, chain) {
+			(Some((source, place)), _) => ActiveRuntimeRecord {
+				source: Some(source),
+				..after.copied(None, place)
+			},
+			(None, Some(chain)) => {
+				after.copied(Some(chain.id()), chain.place())
+			}
+			(None, None) => after.copied(None, 0),
+		};
+		if !self.write(space, next, precondition).await? {
+			bevybail!("these records are being moved by another device at once");
+		}
+		self.settle_at(space).await
+	}
+
+	/// ## Errors
+	/// Errors where an earlier move kept changes apart that are still to be
+	/// taken or left.
+	async fn assert_decided(&self, record: &ActiveRuntimeRecord) -> Result {
+		if record.copied.is_some()
+			&& !self.late_of(record).await?.records.is_empty()
+		{
+			bevybail!(
+				"an earlier move kept changes apart, to be taken or left first"
+			);
+		}
+		OK
+	}
+
+	/// What the runtime before this one changed past the copy this one began
+	/// from ([`move_from_copy`](Self::move_from_copy)): as that runtime says
+	/// where it can be reached, else as it last copied it.
+	///
+	/// ## Errors
+	/// Errors where the account's space cannot be reached, and with a
+	/// [`ServiceUngranted`] where the sign in lets that runtime be asked by
+	/// nobody.
+	pub async fn late(&self) -> Result<LateChanges> {
+		let (record, _) = self.read(self.space()?).await?;
+		self.late_of(&record).await
+	}
+
+	/// See [`late`](Self::late), where the account's space says `record`.
+	async fn late_of(
+		&self,
+		record: &ActiveRuntimeRecord,
+	) -> Result<LateChanges> {
+		let space = self.space()?;
+		let (Some(copied), Some(former)) = (record.copied, &record.former)
+		else {
+			return default::<LateChanges>().xok();
+		};
+		let there = match former == &record.service {
+			true => None,
+			false => match self.late_there(record, former).await {
+				Err(err) if ServiceUngranted::of(&err).is_some() => {
+					return Err(err);
+				}
+				there => there.ok(),
+			},
+		};
+		let mut late = match there {
+			Some(late) => late,
+			None => {
+				let mut late = LateChanges::default();
+				let chain = space.copy.latest(record.term - 1).await?;
+				for part in chain.iter().flat_map(CopyChain::parts) {
+					if part.place > copied {
+						late.add(&space.copy.read(part).await?);
+					}
+				}
+				late
+			}
+		};
+		late.records.retain(|record| record.place.seq > copied);
+		late.last_of_each().xok()
+	}
+
+	/// The changes of the runtime at `former` past the place `record` names,
+	/// that one closed first where it never heard of the move.
+	async fn late_there(
+		&self,
+		record: &ActiveRuntimeRecord,
+		former: &str,
+	) -> Result<LateChanges> {
+		let standing =
+			self.manage(former, RuntimeVerb::Standing).await?.standing;
+		if standing.is_keeping() && standing.term < record.term {
+			self.manage(former, RuntimeVerb::Close(standing.term))
+				.await?;
+		}
+		let mut late = LateChanges::default();
+		let mut place = record.copied.unwrap_or_default();
+		loop {
+			let part = self.part(former, place).await?;
+			place = part.place();
+			late.add(&part);
+			if part.is_whole() {
+				return late.xok();
+			}
+		}
+	}
+
+	/// Merge what was kept apart ([`late`](Self::late)) into what the runtime
+	/// keeps now, each change once however a device told of it already,
+	/// answering what became of each. None of it is forgotten until all of it
+	/// is there or the user leaves the rest ([`leave_late`](Self::leave_late)).
+	///
+	/// ## Errors
+	/// Errors where a runtime or the account's space cannot be reached.
+	pub async fn take_late(
+		&self,
+	) -> Result<Vec<(RuntimeRecord, ChangeOutcome)>> {
+		let active = self.settle().await?.active;
+		let taken = self.take(&active, self.late().await?).await?;
+		if taken
+			.iter()
+			.all(|(_, outcome)| *outcome == ChangeOutcome::Made)
+		{
+			self.leave_late().await?;
+		}
 		taken.xok()
 	}
 
 	/// Forget what was kept apart ([`late`](Self::late)).
 	pub async fn leave_late(&self) -> Result {
 		let space = self.space()?;
-		let (mut record, precondition) = self.read(space).await?;
-		if record.copied.take().is_none() {
-			return OK;
+		for _ in 0..Self::MOST_STEPS {
+			let (mut record, precondition) = self.read(space).await?;
+			// the copy it was in goes once this runtime's own replaces it
+			if record.copied.take().is_none()
+				|| self.write(space, record, precondition).await?
+			{
+				return OK;
+			}
 		}
-		// the copy it was in goes once this runtime's own replaces it
-		self.write(space, record, precondition).await
+		bevybail!("these records are being moved by another device at once")
 	}
 
 	/// The record as it is, and what a write of it rests on.
@@ -441,23 +732,31 @@ impl AccountRuntime {
 		.xok()
 	}
 
+	/// Keep `record`, `false` where another device wrote it since.
 	async fn write(
 		&self,
 		space: &RuntimeSpace,
 		record: ActiveRuntimeRecord,
 		precondition: Precondition,
-	) -> Result {
+	) -> Result<bool> {
 		if precondition == Precondition::Absent {
 			space.repo.create_space().await?;
 		}
-		space
+		let written = space
 			.repo
 			.put_if(
 				&Rkeyed::new(ActiveRuntimeRecord::rkey(), record),
 				precondition,
 			)
-			.await?;
-		OK
+			.await;
+		match written {
+			Err(err) if RecordConflict::of(&err).is_some() => false,
+			written => {
+				written?;
+				true
+			}
+		}
+		.xok()
 	}
 
 	async fn manage(
@@ -476,74 +775,90 @@ impl AccountRuntime {
 			.ok_or_else(|| bevyhow!("`{service}` answered no records"))
 	}
 
-	/// Make the runtime at `service` ready to take the records from `active`:
-	/// one keeping them still under an earlier term, never having heard of the
-	/// move from it, tells `active` what it changed since and closes.
-	async fn free(&self, service: &str, active: &ActiveRuntime) -> Result {
-		let standing =
-			self.manage(service, RuntimeVerb::Standing).await?.standing;
-		if standing.state != RuntimeState::Open {
+	/// Make the runtime at `service` ready to take `bytes` of records from the
+	/// one `record` names: where it kept them before that one, never having
+	/// heard of the move, it closes.
+	///
+	/// ## Errors
+	/// Errors where it has no room for them, and where it keeps some for the
+	/// account that nothing here knows of.
+	async fn free(
+		&self,
+		service: &str,
+		record: &ActiveRuntimeRecord,
+		bytes: u64,
+	) -> Result {
+		if service == record.service {
 			return OK;
 		}
-		if !self.late().await?.is_empty() {
+		let next = self.manage(service, RuntimeVerb::Standing).await?;
+		if bytes > next.limit {
 			bevybail!(
-				"`{service}` has changes made there since the records moved \
-				 from it, to be taken or left first"
+				"these records take {bytes} bytes, and `{service}` keeps at \
+				 most {} for an account",
+				next.limit
 			);
 		}
-		self.manage(service, RuntimeVerb::Close {
-			term: standing.term,
-			next: active.service.clone(),
-		})
-		.await?;
+		if next.standing.state != RuntimeState::Open {
+			return OK;
+		}
+		if record.former.as_deref() != Some(service)
+			|| next.standing.term >= record.term
+		{
+			bevybail!(
+				"`{service}` already keeps records of yours for this package, \
+				 which these would replace"
+			);
+		}
+		self.manage(service, RuntimeVerb::Close(next.standing.term))
+			.await?;
 		OK
 	}
 
 	/// See [`settle`](Self::settle).
-	async fn settle_at(&self, space: &RuntimeSpace) -> Result<ActiveRuntime> {
+	async fn settle_at(&self, space: &RuntimeSpace) -> Result<SettledRuntime> {
 		for _ in 0..Self::MOST_STEPS {
 			let (record, precondition) = self.read(space).await?;
 			let RuntimeStanding { term, state } = self
 				.manage(&record.service, RuntimeVerb::Standing)
 				.await?
 				.standing;
+			let is_there = RuntimeStanding {
+				term,
+				state: state.clone(),
+			}
+			.holds(record.term);
+			if is_there && let Some(next) = &record.next {
+				self.manage(&record.service, RuntimeVerb::Close(record.term))
+					.await?;
+				// or another device wrote as much, or another next
+				self.write(space, record.next(next.clone()), precondition)
+					.await?;
+				continue;
+			}
 			match state {
-				RuntimeState::Open if term == record.term => {
-					return ActiveRuntime {
-						service: record.service,
-						term,
+				RuntimeState::Open | RuntimeState::Empty if is_there => {
+					return SettledRuntime {
+						former: record.copied.and(record.former),
+						active: ActiveRuntime {
+							service: record.service,
+							term: record.term,
+						},
 					}
 					.xok();
 				}
-				RuntimeState::Empty
-					if record.term == ActiveRuntimeRecord::FIRST =>
-				{
-					return ActiveRuntime {
-						service: record.service,
-						term: record.term,
-					}
-					.xok();
-				}
-				RuntimeState::Closed { next: Some(next) }
-					if term == record.term =>
-				{
-					let written = self
-						.write(space, record.next(next), precondition)
-						.await;
-					// another device wrote as much
-					if let Err(err) = written
-						&& RecordConflict::of(&err).is_none()
-					{
-						return Err(err);
-					}
+				RuntimeState::Open if term < record.term => {
+					self.manage(&record.service, RuntimeVerb::Close(term))
+						.await?;
 				}
 				RuntimeState::Open | RuntimeState::Closed { .. }
 					if term >= record.term =>
 				{
 					bevybail!(
-						"`{}` kept these records as runtime {term}, and the \
-						 account says it is runtime {}",
+						"`{}` has {}, and the account says it keeps them as \
+						 runtime {}, so they are to be moved to another",
 						record.service,
+						RuntimeStanding { term, state },
 						record.term
 					)
 				}
@@ -565,61 +880,151 @@ impl AccountRuntime {
 		state: RuntimeState,
 	) -> Result {
 		let service = record.service.as_str();
-		let (mut place, mut is_whole) = match state {
-			RuntimeState::Loading { place, is_whole } => (place, is_whole),
-			_ => (0, false),
+		// what the source sends from its start, or goes on with
+		let begun = |source: &SmolStr| match &state {
+			RuntimeState::Loading {
+				source: held,
+				parts,
+				place,
+				is_whole,
+			} if held == source => (*parts, *place, *is_whole),
+			_ => (0, 0, false),
 		};
-		let load = async |part: RuntimePart| {
+		let load = async |source: &SmolStr, index: u32, part: RuntimePart| {
 			let standing = self
 				.manage(service, RuntimeVerb::Load {
 					term: record.term,
+					source: source.clone(),
+					index,
 					part,
 				})
 				.await?
 				.standing;
 			match standing.state {
-				RuntimeState::Loading { place, is_whole } => (place, is_whole),
+				RuntimeState::Loading {
+					parts,
+					place,
+					is_whole,
+					..
+				} => (parts, place, is_whole),
 				// another device was faster
-				_ => (u64::MAX, true),
+				_ => (u32::MAX, u64::MAX, true),
 			}
 			.xok::<BevyError>()
 		};
-		match (record.copied, &record.former) {
-			(Some(_), _) => {
-				let chain = space.copy.latest(record.term - 1).await?;
-				let end = chain.as_ref().map_or(0, CopyChain::place);
-				if record.copied != Some(end) {
-					// it was copied once more before this was read
-					self.write(space, record.clone().copied(end), precondition)
-						.await?;
-					return OK;
+		// one it made itself, having kept them and lost them since
+		let kept = space
+			.copy
+			.latest(record.term)
+			.await?
+			.filter(|chain| chain.term() == record.term);
+		let chain = match (&kept, record.chain, record.copied) {
+			(Some(_), ..) => kept.clone(),
+			(None, Some(id), Some(copied)) => {
+				let chains = space.copy.chains().await?;
+				let named = chains
+					.into_iter()
+					.find(|chain| chain.id() == id)
+					.and_then(|chain| chain.up_to(copied));
+				if named.is_none() {
+					// it was replaced as this was written
+					return self.recopy(space, record, precondition).await;
 				}
-				let parts = chain.iter().flat_map(CopyChain::parts);
-				let is_begun = parts.clone().any(|part| part.place == place);
-				for part in parts {
-					if !is_begun || part.place > place {
-						let part = space.copy.read(part).await?;
-						load(part).await?;
-					}
-				}
+				named
 			}
-			(None, Some(former)) => {
-				while !is_whole {
-					(place, is_whole) =
-						load(self.part(former, place).await?).await?;
-				}
+			_ => None,
+		};
+		if let Some(chain) = &chain {
+			let source = SmolStr::from(chain.id().to_string());
+			let (parts, ..) = begun(&source);
+			for part in chain.parts().iter().skip(parts as usize) {
+				let content = space.copy.read(part).await?;
+				load(&source, part.part, content).await?;
 			}
-			(None, None) => bevybail!(
-				"the account's space names `{service}` and nothing to take its \
-				 records from"
-			),
+		} else if let Some(source) = record.taken_from() {
+			let held = self.manage(source, RuntimeVerb::Standing).await?;
+			if held.standing.state != (RuntimeState::Closed { is_whole: true })
+			{
+				// it lost them, so the copy has more
+				return self.recopy(space, record, precondition).await;
+			}
+		}
+		if let Some(source) = record
+			.taken_from()
+			.filter(|source| chain.is_none() && *source != service)
+		{
+			let (mut parts, mut place, mut is_whole) = begun(source);
+			while !is_whole {
+				let part = self.part(source, place).await?;
+				(parts, place, is_whole) = load(source, parts, part).await?;
+			}
 		}
 		self.manage(service, RuntimeVerb::Open {
 			term: record.term,
-			is_copy: record.copied.is_some(),
+			is_copy: kept.is_some() || record.copied.is_some(),
 		})
 		.await?;
 		OK
+	}
+}
+
+#[cfg(feature = "atproto")]
+impl AccountRuntime {
+	/// Say that what `record` names begins with the last copy there is, what
+	/// it was to begin with being gone.
+	async fn recopy(
+		&self,
+		space: &RuntimeSpace,
+		record: &ActiveRuntimeRecord,
+		precondition: Precondition,
+	) -> Result {
+		let chain = space.copy.latest(record.term - 1).await?;
+		let next = ActiveRuntimeRecord {
+			source: None,
+			..record.clone().copied(
+				chain.as_ref().map(CopyChain::id),
+				chain.as_ref().map_or(0, CopyChain::place),
+			)
+		};
+		self.write(space, next, precondition).await.map(|_| ())
+	}
+}
+
+#[cfg(feature = "atproto")]
+impl ActiveRuntime {
+	/// Whether `record` says this one keeps the records, with no move away
+	/// asked for.
+	fn is_kept_to(&self, record: &ActiveRuntimeRecord) -> bool {
+		self.service == record.service
+			&& self.term == record.term
+			&& record.next.is_none()
+	}
+}
+
+impl LateChanges {
+	/// Add what `part` holds, read after every part before it.
+	#[cfg(feature = "atproto")]
+	fn add(&mut self, part: &RuntimePart) {
+		self.lines = part.lines().clone();
+		self.records.extend(part.records().cloned());
+	}
+
+	/// These, each record as it was last.
+	#[cfg(feature = "atproto")]
+	fn last_of_each(self) -> Self {
+		let mut last = HashMap::<(Nsid, Rkey), RuntimeRecord>::default();
+		for record in self.records {
+			last.insert(
+				(record.collection.clone(), record.key.clone()),
+				record,
+			);
+		}
+		let mut records = last.into_values().collect::<Vec<_>>();
+		records.sort_by_key(|record| record.place.seq);
+		Self {
+			lines: self.lines,
+			records,
+		}
 	}
 }
 
@@ -642,7 +1047,7 @@ impl AccountRuntime {
 
 	/// ## Errors
 	/// Errors always, no PDS being reached to say where they went.
-	pub async fn move_to(&self, _service: &str) -> Result<ActiveRuntime> {
+	pub async fn move_to(&self, _service: &str) -> Result<SettledRuntime> {
 		bevybail!("{}", Self::STAY)
 	}
 
@@ -651,18 +1056,20 @@ impl AccountRuntime {
 	pub async fn move_from_copy(
 		&self,
 		_service: &str,
-	) -> Result<ActiveRuntime> {
+	) -> Result<SettledRuntime> {
 		bevybail!("{}", Self::STAY)
 	}
 
 	/// None, nothing having moved.
-	pub async fn late(&self) -> Result<Vec<RuntimeRecord>> { default().xok() }
+	pub async fn late(&self) -> Result<LateChanges> {
+		LateChanges::default().xok()
+	}
 
 	/// None, nothing having moved.
 	pub async fn take_late(
 		&self,
 	) -> Result<Vec<(RuntimeRecord, ChangeOutcome)>> {
-		default().xok()
+		Vec::new().xok()
 	}
 
 	/// Nothing, nothing having moved.
@@ -679,11 +1086,12 @@ mod test {
 	const NOTE: Nsid = nsid!("org.beet.beetmania.note");
 	const FIRST: &str = "did:web:todos.example#beet_records";
 	const SECOND: &str = "did:web:shed.example#beet_records";
+	const THIRD: &str = "did:web:barn.example#beet_records";
 
 	/// Two providers' runtimes of one package, for one account.
 	#[derive(Clone)]
 	struct Providers {
-		runtimes: Arc<Vec<(SmolStr, RuntimeRecords)>>,
+		runtimes: Arc<Mutex<Vec<(SmolStr, RuntimeRecords)>>>,
 		pds: Pds,
 		/// The services no longer reached.
 		gone: Arc<Mutex<Vec<SmolStr>>>,
@@ -725,8 +1133,8 @@ mod test {
 	impl Providers {
 		fn new() -> Self {
 			Self {
-				runtimes: Arc::new(
-					[FIRST, SECOND]
+				runtimes: Arc::new(Mutex::new(
+					[FIRST, SECOND, THIRD]
 						.map(|service| {
 							(
 								service.into(),
@@ -734,7 +1142,7 @@ mod test {
 							)
 						})
 						.to_vec(),
-				),
+				)),
 				pds: Pds::temp(),
 				gone: default(),
 				until_lost: Arc::new(AtomicU32::new(u32::MAX)),
@@ -756,11 +1164,33 @@ mod test {
 
 		fn records(&self, service: &str) -> RuntimeRecords {
 			self.runtimes
+				.lock()
+				.unwrap()
 				.iter()
 				.find(|(name, _)| name == service)
 				.unwrap()
 				.1
 				.clone()
+		}
+
+		/// The runtime at `service` is made what `change` makes of it.
+		fn change(
+			&self,
+			service: &str,
+			change: impl Fn(RuntimeRecords) -> RuntimeRecords,
+		) {
+			for (name, records) in self.runtimes.lock().unwrap().iter_mut() {
+				if name == service {
+					*records = change(records.clone());
+				}
+			}
+		}
+
+		/// The runtime at `service` loses everything.
+		fn wipe(&self, service: &str) {
+			self.change(service, |_| {
+				RuntimeRecords::new(tables(), &collections())
+			});
 		}
 
 		fn vanish(&self, service: &str) {
@@ -914,12 +1344,16 @@ mod test {
 		let [laptop, phone] = begun(&providers).await;
 		// changed on a device that has yet to hear of the move
 		phone.visit("plant").await;
-		laptop.runtime().move_to(SECOND).await.unwrap().xpect_eq(
-			ActiveRuntime {
+		laptop
+			.runtime()
+			.move_to(SECOND)
+			.await
+			.unwrap()
+			.active
+			.xpect_eq(ActiveRuntime {
 				service: SECOND.into(),
 				term: 2,
-			},
-		);
+			});
 		phone.sync().await;
 		laptop.sync().await;
 		providers.held(SECOND).await.xpect_eq(vec![
@@ -941,6 +1375,7 @@ mod test {
 			.move_to(FIRST)
 			.await
 			.unwrap()
+			.active
 			.term
 			.xpect_eq(3);
 		phone.sync().await;
@@ -957,7 +1392,7 @@ mod test {
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn a_move_stopped_anywhere_is_finished() {
 		for is_made in [false, true] {
-			for calls in 0..12 {
+			for calls in 0..14 {
 				let providers = Providers::new();
 				let [_, phone] = begun(&providers).await;
 				providers
@@ -969,7 +1404,13 @@ mod test {
 					.ok();
 				phone.visit("plant").await;
 				phone.sync().await;
-				let active = phone.runtime().settle().await.unwrap().service;
+				let active = phone
+					.runtime()
+					.settle()
+					.await
+					.unwrap()
+					.active
+					.service;
 				providers.held(&active).await.xpect_eq(vec![
 					("plant".into(), note("plant", 2)),
 					("water".into(), note("water", 0)),
@@ -992,11 +1433,20 @@ mod test {
 		phone.visit("water").await;
 		providers.vanish(FIRST);
 		phone.0.sync_runtime().await.unwrap_err();
+		// asked first, so none is left for a copy while it answers
+		let refused = phone.runtime().move_to(SECOND).await.unwrap_err();
+		RuntimeUnreached::of(&refused)
+			.unwrap()
+			.xtap(|unreached| {
+				unreached.host.as_str().xpect_eq("todos.example");
+				unreached.copied.xpect_some();
+			});
 		phone
 			.runtime()
 			.move_from_copy(SECOND)
 			.await
 			.unwrap()
+			.active
 			.term
 			.xpect_eq(2);
 		for device in [&phone, &laptop, &phone] {
@@ -1012,7 +1462,13 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(note("weed again", 0));
-		phone.runtime().late().await.unwrap().xpect_empty();
+		phone
+			.runtime()
+			.late()
+			.await
+			.unwrap()
+			.records
+			.xpect_empty();
 	}
 
 	/// What a runtime left by force changes meanwhile is kept apart, and
@@ -1034,20 +1490,22 @@ mod test {
 			laptop.set("weed", "late").await;
 			laptop.sync().await;
 			let late = runtime.late().await.unwrap();
-			late.iter()
+			late.records
+				.iter()
 				.map(|record| record.key.to_string())
 				.collect::<Vec<_>>()
 				.xpect_eq(vec!["plant", "weed"]);
-			// it keeps no more, and another forced move waits on these
+			// it keeps no more, and another move waits on these
 			laptop.visit("water").await;
 			runtime.move_from_copy(FIRST).await.unwrap_err();
+			runtime.move_to(THIRD).await.unwrap_err();
 			match is_taken {
 				true => {
 					runtime.take_late().await.unwrap().len().xpect_eq(2);
 				}
 				false => runtime.leave_late().await.unwrap(),
 			}
-			runtime.late().await.unwrap().xpect_empty();
+			runtime.late().await.unwrap().records.xpect_empty();
 			laptop.sync().await;
 			phone.sync().await;
 			// the device that made them tells of them itself
@@ -1103,5 +1561,221 @@ mod test {
 			.unwrap()
 			.chain
 			.xpect_not_eq(first[0].parts()[0].chain);
+	}
+
+	/// The first runtime keeping one note of `size` characters and another.
+	async fn with_long(providers: &Providers, size: usize) -> Device {
+		let device = providers.device();
+		device.set("plant", "plant").await;
+		device.sync().await;
+		device.set("long", &"a".repeat(size)).await;
+		device.sync().await;
+		device
+	}
+
+	/// A part ending exactly where the records do is followed by one of none,
+	/// which ends the move and a copy alike.
+	#[beet_core::test]
+	async fn the_last_record_may_fill_a_part() {
+		for is_copied in [false, true] {
+			let providers = Providers::new();
+			let device = with_long(&providers, 600_000).await;
+			let runtime = device.runtime();
+			match is_copied {
+				false => runtime.move_to(SECOND).await.unwrap(),
+				true => {
+					providers.copy(FIRST, 1).await;
+					providers.vanish(FIRST);
+					runtime.move_from_copy(SECOND).await.unwrap()
+				}
+			}
+			.active
+			.term
+			.xpect_eq(2);
+			providers.held(SECOND).await.len().xpect_eq(2);
+		}
+	}
+
+	/// One with no room for the records is refused before the one keeping
+	/// them stops, and one keeping others of the account's is not cleared.
+	#[beet_core::test]
+	async fn moves_only_where_there_is_room() {
+		let providers = Providers::new();
+		let device = with_long(&providers, 5_000).await;
+		let runtime = device.runtime();
+		providers.change(SECOND, |records| records.with_limit(2_000));
+		runtime
+			.move_to(SECOND)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("keeps at most 2000");
+		providers
+			.records(FIRST)
+			.standing()
+			.await
+			.unwrap()
+			.state
+			.xpect_eq(RuntimeState::Open);
+		// another device keeps some there, this package's own runtime to it
+		let other = Records::user(tables())
+			.with_collections(&collections())
+			.with_runtime(runtime.client(&ActiveRuntime {
+				service: THIRD.into(),
+				term: 1,
+			}));
+		let id = RecordId::named(NOTE, Rkey::parse("shed").unwrap());
+		let ops = vec![RecordOp::Set {
+			value: value!({ "title": "shed" }),
+		}];
+		other.change(&id, ops).await.unwrap();
+		other.sync_runtime().await.unwrap();
+		runtime
+			.move_to(THIRD)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("already keeps records of yours");
+		device.visit("plant").await;
+		device.sync().await;
+		providers.held(FIRST).await.len().xpect_eq(2);
+	}
+
+	/// A move that cannot finish is given up for another, or for the runtime
+	/// that still holds everything, and nothing is lost by it.
+	#[beet_core::test]
+	async fn a_move_is_given_up_for_another() {
+		for service in [FIRST, THIRD] {
+			let providers = Providers::new();
+			let [laptop, phone] = begun(&providers).await;
+			let runtime = laptop.runtime();
+			// stopped once the next is named and has begun to take them
+			providers
+				.clone()
+				.losing(6, false)
+				.runtime()
+				.move_to(SECOND)
+				.await
+				.unwrap_err();
+			runtime
+				.active()
+				.await
+				.unwrap()
+				.service
+				.as_str()
+				.xpect_eq(SECOND);
+			phone.visit("plant").await;
+			runtime.move_to(service).await.unwrap().active.xpect_eq(
+				ActiveRuntime {
+					service: service.into(),
+					term: 3,
+				},
+			);
+			phone.sync().await;
+			providers.held(service).await.xpect_eq(vec![
+				("plant".into(), note("plant", 2)),
+				("water".into(), note("water", 0)),
+			]);
+		}
+	}
+
+	/// The runtime the records were to come from vanishing midway, they come
+	/// from the copy, to the one they were to go to or another.
+	#[beet_core::test]
+	async fn a_source_may_vanish_midway() {
+		for service in [SECOND, THIRD] {
+			let providers = Providers::new();
+			let [laptop, phone] = begun(&providers).await;
+			let runtime = laptop.runtime();
+			providers.copy(FIRST, 1).await;
+			providers
+				.clone()
+				.losing(6, false)
+				.runtime()
+				.move_to(SECOND)
+				.await
+				.unwrap_err();
+			providers.vanish(FIRST);
+			phone.visit("plant").await;
+			let refused = runtime.move_to(service).await.unwrap_err();
+			RuntimeUnreached::of(&refused)
+				.unwrap()
+				.host
+				.as_str()
+				.xpect_eq("todos.example");
+			runtime
+				.move_from_copy(service)
+				.await
+				.unwrap()
+				.active
+				.service
+				.as_str()
+				.xpect_eq(service);
+			phone.sync().await;
+			laptop.sync().await;
+			providers.held(service).await.xpect_eq(vec![
+				("plant".into(), note("plant", 2)),
+				("water".into(), note("water", 0)),
+			]);
+		}
+	}
+
+	/// A runtime that lost everything takes it back from the copy before that
+	/// is replaced, whichever device copies next, and after a move it is
+	/// loaded with it again.
+	#[beet_core::test]
+	async fn a_wiped_runtime_takes_the_copy_back() {
+		let providers = Providers::new();
+		begun(&providers).await;
+		providers.copy(FIRST, 1).await;
+		providers.wipe(FIRST);
+		// a device that knows none of it
+		let tablet = providers.device();
+		tablet.set("tablet", "tablet").await;
+		tablet.sync().await;
+		providers.copy(FIRST, 1).await;
+		let everything = vec![
+			("plant".into(), note("plant", 1)),
+			("tablet".into(), note("tablet", 0)),
+			("water".into(), note("water", 0)),
+		];
+		providers.held(FIRST).await.xpect_eq(everything.clone());
+		tablet.sync().await;
+		tablet.held("plant").await.unwrap().xpect_eq(note("plant", 1));
+
+		tablet.runtime().move_to(SECOND).await.unwrap();
+		tablet.visit("tablet").await;
+		tablet.sync().await;
+		providers.copy(SECOND, 2).await;
+		providers.wipe(SECOND);
+		providers.device().sync().await;
+		providers.held(SECOND).await.xpect_eq(vec![
+			everything[0].clone(),
+			("tablet".into(), note("tablet", 1)),
+			everything[2].clone(),
+		]);
+	}
+
+	/// Two devices copying at once leave a whole copy, however they meet.
+	#[beet_core::test]
+	async fn two_copies_at_once_leave_one() {
+		let providers = Providers::new();
+		with_long(&providers, 600_000).await;
+		let runtimes = [providers.runtime(), providers.runtime()];
+		let first = ActiveRuntime {
+			service: FIRST.into(),
+			term: 1,
+		};
+		async_ext::try_join_all(runtimes.iter().map(|runtime| {
+			let first = &first;
+			async move { runtime.copy(first).await }
+		}))
+		.await
+		.unwrap();
+		let copy = providers.runtime().space().unwrap().copy.clone();
+		let place = providers.copy(FIRST, 1).await;
+		let whole = copy.latest(1).await.unwrap().unwrap();
+		whole.place().xpect_eq(place);
+		copy.chains().await.unwrap().len().xpect_eq(1);
 	}
 }

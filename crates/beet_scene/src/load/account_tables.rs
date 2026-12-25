@@ -4,6 +4,24 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
+/// The tables an account has on this device, whether or not it is signed in
+/// ([`get`](Self::get)).
+#[derive(SystemParam)]
+pub struct DeviceTablesQuery<'w, 's> {
+	designated: UserTableStoreQuery<'w, 's>,
+	stores: Query<'w, 's, (&'static TableStore, Option<&'static AccountTables>)>,
+}
+
+impl DeviceTablesQuery<'_, '_> {
+	/// Those of `did` for the package `entity` is under, `None` where the
+	/// device keeps none.
+	pub fn get(&self, entity: Entity, did: &Did) -> Option<TableStore> {
+		let declared = self.designated.declaration(entity).ok()?;
+		let (store, tables) = self.stores.get(declared).ok()?;
+		AccountTables::of_account(store, tables, did)
+	}
+}
+
 /// On a [`UserTableStore`] or a [`HomeTableStore`] while an account is signed
 /// in ([`UserAccount`]): the entity's [`TableStore`] is that account's own
 /// partition of the tables declared there, so two people of one device read,
@@ -32,6 +50,20 @@ pub(crate) struct AccountTables {
 }
 
 impl AccountTables {
+	/// The tables `did` has on this device of those `store` and `tables`, on
+	/// one entity, are of, whoever is signed in, `None` where they are
+	/// declared for one account alone.
+	fn of_account(
+		store: &TableStore,
+		tables: Option<&Self>,
+		did: &Did,
+	) -> Option<TableStore> {
+		let visitor = tables.map_or(store, |tables| &tables.visitor);
+		PartitionId::of_account(did)
+			.and_then(|id| visitor.partition(id))
+			.ok()
+	}
+
 	/// Observer: keep tables designated by a `Designation`, a
 	/// [`UserTableStore`] or a [`HomeTableStore`], for whoever is signed in
 	/// as they land, ie once a page's package loads or its store is declared

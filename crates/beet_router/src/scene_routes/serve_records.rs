@@ -452,6 +452,10 @@ impl ServeRecords {
 				Err(refusal) => return refusal.xok(),
 			};
 		let is_sync = *method == RecordsClient::SYNC_RECORDS;
+		let asked = request
+			.params()
+			.get(RecordsClient::PACKAGE)
+			.map(SmolStr::from);
 		let (_, body) = request.into_parts();
 		let body = body
 			.into_bytes_within(match is_sync {
@@ -465,6 +469,21 @@ impl ServeRecords {
 				StatusCode::NOT_FOUND,
 				"the package keeps no records for an account: it declares no \
 				 `<Collection kept=\"runtime\">`",
+			)
+			.into());
+		}
+		// another package's records are never brought here, nor these cleared
+		// for them, by an address mistyped or since given to this one
+		let key = RecordsClient::package_key(&package.package)?;
+		if asked.as_deref() != Some(key.as_str()) {
+			return Err(HttpError::new(
+				StatusCode::NOT_FOUND,
+				format!(
+					"this site keeps records for the package `{}`, and was \
+					 asked for those of `{}`",
+					package.package,
+					asked.unwrap_or_default()
+				),
 			)
 			.into());
 		}
@@ -483,13 +502,39 @@ impl ServeRecords {
 				Response::with_json(&records.sync(request).await?)
 			}
 			false => {
-				let verb =
+				let mut verb =
 					MediaType::Json.deserialize(&body).map_err(refuse)?;
+				if let RuntimeVerb::Load { part, .. } = &mut verb {
+					let paths = Self::account_actions(route).await?;
+					part.wakes.retain(|wake| {
+						paths.contains(wake.action.trim_matches('/'))
+					});
+				}
 				Response::with_json(&records.manage(verb).await?)
 			}
 		}?
 		.xmap(Self::no_store)
 		.xok()
+	}
+
+	/// The path of each action here run over an account's own records, the only
+	/// ones an account brings a wake of.
+	async fn account_actions(route: &AsyncEntity) -> Result<HashSet<SmolStr>> {
+		route
+			.with_state::<Query<(&PathPattern, &PartitionAction)>, _>(
+				|_, actions| {
+					actions
+						.iter()
+						.filter(|(_, action)| {
+							**action == PartitionAction::Account
+						})
+						.map(|(path, _)| {
+							path.to_string().trim_matches('/').into()
+						})
+						.collect()
+				},
+			)
+			.await
 	}
 
 	/// The account `request` proves it is, and the request with its body

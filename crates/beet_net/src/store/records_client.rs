@@ -44,6 +44,9 @@ pub struct RecordsClient {
 	describe: SmolStr,
 	/// The account the calls are proved as, `None` for an anonymous client.
 	account: Option<Did>,
+	/// The package named in a call about the account's own records
+	/// ([`PACKAGE`](Self::PACKAGE)).
+	package: Option<Rkey>,
 	/// What the server answered beside the records it last answered.
 	known: Arc<RwLock<KnownRecords>>,
 }
@@ -265,6 +268,8 @@ impl RecordsClient {
 	/// The method answering what the caller's account's runtime is to its
 	/// records and moving them to another ([`RuntimeVerb`]), called by POST.
 	pub const MANAGE_RUNTIME: Nsid = nsid!("org.beet.records.manageRuntime");
+	/// The parameter naming the package whose records those two are about.
+	pub const PACKAGE: &'static str = "package";
 	/// The method writing a file of the package as its author's commit
 	/// ([`FileCommit`]), answered by its source launch alone.
 	pub const COMMIT_FILE: Nsid = nsid!("org.beet.records.commitFile");
@@ -292,6 +297,7 @@ impl RecordsClient {
 					as SendBoxedFuture<Result<Response>>
 			}),
 			account: None,
+			package: None,
 			known: default(),
 		}
 		.xok()
@@ -351,6 +357,7 @@ impl RecordsClient {
 			send: Arc::new(send),
 			describe: describe.into(),
 			account: None,
+			package: None,
 			known: default(),
 		}
 	}
@@ -366,6 +373,7 @@ impl RecordsClient {
 			base: Url::parse(Self::PATH).expect("the records path parses"),
 			describe: format!("records:{aud} as {}", pds.did()).into(),
 			account: Some(pds.did().clone()),
+			package: None,
 			known: default(),
 			send: Arc::new(move |request: Request| {
 				let (pds, aud) = (pds.clone(), aud.clone());
@@ -379,11 +387,73 @@ impl RecordsClient {
 		}
 	}
 
+	/// These records of `package`, named in each call about the account's own
+	/// ([`PACKAGE`](Self::PACKAGE)), so a host serving another refuses it.
+	///
+	/// ## Errors
+	/// Errors where `package` is named by no did.
+	pub fn of_package(mut self, package: &PackageAddress) -> Result<Self> {
+		self.package = Some(Self::package_key(package)?);
+		self.xok()
+	}
+
+	/// What [`PACKAGE`](Self::PACKAGE) says for `package`: the key of an
+	/// account's space for it ([`UpstreamRecord::space_key`]).
+	///
+	/// ## Errors
+	/// Errors where it is named by no did.
+	pub fn package_key(package: &PackageAddress) -> Result<Rkey> {
+		UpstreamRecord::new(package.unpinned()).space_key()
+	}
+
+	/// The url of `method`, one about the account's own records.
+	fn account_url(&self, method: &Nsid) -> Url {
+		let url = self.url(method);
+		match &self.package {
+			Some(package) => url.with_param(Self::PACKAGE, package.as_str()),
+			None => url,
+		}
+	}
+
 	/// The records service of the package served at `host`, its did and
 	/// [`SERVICE`](Self::SERVICE), ie
 	/// `did:web:beetmania.beet.org#beet_records`.
 	pub fn service(host: &str) -> SmolStr {
 		format!("did:web:{}{}", host.replace(':', "%3A"), Self::SERVICE).into()
+	}
+
+	/// The records service at `host` as a person types it, ie
+	/// `https://Todos.example/`.
+	///
+	/// ## Errors
+	/// Errors where it is the address of no host.
+	pub fn service_at(host: &str) -> Result<SmolStr> {
+		let host = host
+			.trim()
+			.trim_start_matches("https://")
+			.trim_end_matches('/')
+			.to_lowercase();
+		if !Self::is_host(&host) {
+			bevybail!(
+				"`{host}` is no address of a site: type one as \
+				 `todos.example`"
+			);
+		}
+		Self::service(&host).xok()
+	}
+
+	/// Whether `host` is one, a port with it or none.
+	pub(crate) fn is_host(host: &str) -> bool {
+		let (name, port) = host.split_once(':').unwrap_or((host, "443"));
+		port.parse::<u16>().is_ok()
+			&& name.split('.').all(|label| {
+				!label.is_empty()
+					&& !label.starts_with('-')
+					&& !label.ends_with('-')
+					&& label.chars().all(|letter| {
+						letter.is_ascii_alphanumeric() || letter == '-'
+					})
+			})
 	}
 
 	/// The host whose records service `service` is, ie `beetmania.beet.org`,
@@ -438,10 +508,14 @@ impl RecordsClient {
 	/// [`GrantRefusal`].
 	async fn exchange(&self, request: Request) -> Result<Response> {
 		let response = (self.send)(request).await.map_err(|err| {
-			bevyhow!(
-				"the records at {} answered no request: {err}",
-				self.describe
-			)
+			// a refusal the next sign in mends, told apart by its type
+			match ServiceUngranted::of(&err).is_some() {
+				true => err,
+				false => bevyhow!(
+					"the records at {} answered no request: {err}",
+					self.describe
+				),
+			}
 		})?;
 		if response.status() == StatusCode::FORBIDDEN {
 			let err = response.into_error().await;
@@ -638,7 +712,7 @@ impl RecordsClient {
 		request: &RuntimeSyncRequest,
 	) -> Result<RuntimeSyncReply> {
 		self.exchange(
-			Request::post(self.url(&Self::SYNC_RECORDS))
+			Request::post(self.account_url(&Self::SYNC_RECORDS))
 				.with_body(MediaType::Json.serialize(request)?)
 				.with_content_type(MediaType::Json)
 				.with_accept(MediaType::Json),
@@ -659,7 +733,7 @@ impl RecordsClient {
 		verb: &RuntimeVerb,
 	) -> Result<RuntimeVerbReply> {
 		self.exchange(
-			Request::post(self.url(&Self::MANAGE_RUNTIME))
+			Request::post(self.account_url(&Self::MANAGE_RUNTIME))
 				.with_body(MediaType::Json.serialize(verb)?)
 				.with_content_type(MediaType::Json)
 				.with_accept(MediaType::Json),

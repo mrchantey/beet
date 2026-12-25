@@ -31,6 +31,9 @@ pub(crate) struct RuntimeFollower;
 impl RuntimeFollower {
 	/// How long between asking the runtime what changed.
 	const EVERY: Duration = Duration::from_secs(60);
+	/// How long between asking the account's own server which runtime keeps
+	/// them, and one left behind what it changed late.
+	const SETTLE_EVERY: Duration = Duration::from_secs(60 * 60);
 	/// How long after a copy that failed another is tried.
 	const COPY_AGAIN: Duration = Duration::from_secs(5 * 60);
 
@@ -59,19 +62,32 @@ impl RuntimeFollower {
 	/// Sync until the tables of `entity` are followed by another than `nudge`.
 	async fn follow(entity: AsyncEntity, nudge: RuntimeNudge) -> Result {
 		// tables of no linked package, ie a test's, belong to no runtime's
-		let Ok(package) = PackageCollections::of(&entity).await else {
-			return OK;
-		};
-		if package.collections.runtime_kept().0.is_empty() {
+		let is_linked = entity
+			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
+				linked.get(entity).is_ok()
+			})
+			.await?;
+		if !is_linked {
 			return OK;
 		}
 		let mut seen = None;
-		// another device may have moved them since this one last looked
-		if package.records.is_runtime_synced() {
-			Self::settle(&entity, &package.records).await;
-		}
+		let mut settled = None;
 		let copying = CopyTurn::default();
 		loop {
+			// one read that fails is no word on what the package keeps
+			let has_runtime = PackageCollections::of(&entity)
+				.await
+				.map(|package| package.records.has_runtime_records());
+			if let Ok(false) = has_runtime {
+				return OK;
+			}
+			// another device may have moved them since this one last looked
+			let is_due = settled.is_none_or(|settled| {
+				Timestamp::now() >= settled + Self::SETTLE_EVERY
+			});
+			if is_due && Self::settle(&entity, &nudge).await {
+				settled = Some(Timestamp::now());
+			}
 			let synced = Self::sync(&entity, &mut seen).await;
 			match &synced {
 				Ok((true, _)) => {
@@ -86,9 +102,17 @@ impl RuntimeFollower {
 				),
 			}
 			let is_synced = synced.is_ok();
-			KeptRecords::tell(&entity, synced.map(|(_, refused)| refused))
+			if let Ok(package) = PackageCollections::of(&entity).await
+				&& package.records.is_followed_by(&nudge)
+			{
+				KeptRecords::tell(
+					&entity,
+					&package.records,
+					synced.map(|(_, refused)| refused),
+				)
 				.await
 				.ok();
+			}
 			if is_synced {
 				copying.begin(&entity).await;
 			}
@@ -107,18 +131,23 @@ impl RuntimeFollower {
 		}
 	}
 
-	/// Find the runtime keeping `records`, and ask about what the one before
-	/// it changed late.
-	async fn settle(entity: &AsyncEntity, records: &Records) {
-		let settled: Result = async {
-			let sync = records.runtime_sync()?;
-			sync.settle().await?;
-			LateRecords::raise(entity, &sync).await
+	/// Find the runtime keeping the user's records and ask about what the one
+	/// before it changed late, answering whether both could be.
+	async fn settle(entity: &AsyncEntity, nudge: &RuntimeNudge) -> bool {
+		let settled: Result<bool> = async {
+			let records = PackageCollections::of(entity).await?.records;
+			if !records.is_runtime_synced() || !records.is_followed_by(nudge) {
+				return false.xok();
+			}
+			records.runtime_sync()?.settle().await?;
+			LateRecords::raise(entity, &records).await?;
+			true.xok()
 		}
 		.await;
-		if let Err(err) = settled {
+		settled.unwrap_or_else(|err| {
 			debug!("which runtime keeps the user's records is unknown: {err}");
-		}
+			false
+		})
 	}
 
 	/// Sync once, answering whether what is shown changed and why any record
@@ -192,7 +221,7 @@ impl CopyTurn {
 					let records =
 						PackageCollections::of(&entity).await?.records;
 					records.runtime_sync()?.copy_due().await?;
-					KeptRecords::tell_copied(&entity, &records).await
+					KeptRecords::tell_kept(&entity, &records).await
 				}
 				.await;
 				let again = match &copied {
@@ -228,6 +257,9 @@ pub struct KeptRecords {
 	pub copied: Option<Timestamp>,
 	/// Why the runtime is out of reach, what changes here kept until it is.
 	pub unreached: Option<SmolStr>,
+	/// The host of a runtime the user's sign in lets this page reach only once
+	/// they sign in again: the one keeping them, or one they are to move to.
+	pub ungranted: Option<SmolStr>,
 	/// Why any of them are kept on this device alone.
 	pub refused: Vec<SmolStr>,
 	/// Why they can neither move nor be copied, ie an account whose host keeps
@@ -251,42 +283,63 @@ impl KeptRecords {
 	/// Say how the last sync went, `synced` why any record was refused.
 	pub(crate) async fn tell(
 		entity: &AsyncEntity,
+		records: &Records,
 		synced: Result<Vec<SmolStr>>,
 	) -> Result {
-		let records = PackageCollections::of(entity).await?.records;
 		if !records.is_runtime_synced() {
 			return OK;
 		}
-		Self::change(entity, &records, move |kept| match synced {
+		Self::change(entity, records, move |kept| match synced {
 			Ok(refused) => {
 				kept.synced = Some(Timestamp::now());
 				kept.unreached = None;
 				kept.refused = refused;
+			}
+			// said of itself, since signing in again mends it
+			Err(err) if ServiceUngranted::of(&err).is_some() => {
+				kept.unreached = None;
 			}
 			Err(err) => kept.unreached = Some(err.to_string().into()),
 		})
 		.await
 	}
 
-	/// Say when `records` were last copied.
-	async fn tell_copied(entity: &AsyncEntity, records: &Records) -> Result {
+	/// Say what this device knows of where `records` are.
+	pub(crate) async fn tell_kept(
+		entity: &AsyncEntity,
+		records: &Records,
+	) -> Result {
+		if !records.is_runtime_synced() {
+			return OK;
+		}
 		Self::change(entity, records, |_| {}).await
 	}
 
 	/// Keep what `change` makes of what is told on `entity`, with what this
-	/// device knows of where `records` are.
+	/// device knows of where `records` are, unless the tables there are
+	/// another account's by now.
 	async fn change(
 		entity: &AsyncEntity,
 		records: &Records,
 		change: impl 'static + Send + FnOnce(&mut Self),
 	) -> Result {
 		let kept = records.runtime_sync()?.kept().await?;
+		let records = records.clone();
 		entity
 			.with(move |mut entity: EntityWorldMut| {
+				if !entity
+					.get::<RuntimeNudge>()
+					.is_some_and(|nudge| records.is_followed_by(nudge))
+				{
+					return;
+				}
 				let mut told = entity.take::<Self>().unwrap_or_default();
 				told.keeper = RecordsClient::host_of(&kept.active.service);
 				told.copied = kept.copied;
 				told.stays = kept.stays;
+				told.ungranted = kept
+					.ungranted
+					.and_then(|service| RecordsClient::host_of(&service));
 				change(&mut told);
 				entity.insert(told);
 			})
@@ -297,26 +350,59 @@ impl KeptRecords {
 /// On a [`UserTableStore`]: the runtime the user's records were moved from
 /// without being reached changed some past the copy the next began from
 /// ([`AccountRuntime::late`]), so the user is asked whether to take them.
-#[derive(Debug, Clone, PartialEq, Component)]
-pub struct LateRecords(
+#[derive(Debug, Clone, Component)]
+pub struct LateRecords {
 	/// Each as that runtime last had it.
-	pub Vec<RuntimeRecord>,
-);
+	pub records: Vec<RuntimeRecord>,
+	/// Why the last answer changed nothing.
+	pub failure: Option<SmolStr>,
+	/// The account's records they are of, so an answer is never taken for
+	/// another's.
+	of: Records,
+}
 
 impl LateRecords {
 	/// How many are named in asking.
 	const NAMED: usize = 3;
 
-	/// Ask on `entity`, where there is anything to ask about.
+	/// Ask on `entity` about what was changed late of `records`, where there is
+	/// anything to ask about.
+	///
+	/// ## Errors
+	/// Errors where the account's PDS cannot be reached.
 	pub(crate) async fn raise(
 		entity: &AsyncEntity,
-		sync: &RuntimeSync,
+		records: &Records,
 	) -> Result {
-		let late = sync.late().await?;
-		if !late.is_empty() {
-			entity.insert(Self(late)).await?;
+		let late = records.runtime_sync()?.late().await?;
+		Self {
+			records: late,
+			failure: None,
+			of: records.clone(),
 		}
-		OK
+		.ask(entity)
+		.await
+	}
+
+	/// Ask on `entity`, unless the tables there are another account's by now,
+	/// or ask no more where nothing is left to ask about.
+	async fn ask(self, entity: &AsyncEntity) -> Result {
+		entity
+			.with(move |mut entity: EntityWorldMut| {
+				let is_theirs = entity
+					.get::<RuntimeNudge>()
+					.is_some_and(|nudge| self.of.is_followed_by(nudge));
+				match (is_theirs, self.records.is_empty()) {
+					(false, _) => {}
+					(true, true) => {
+						entity.remove::<Self>();
+					}
+					(true, false) => {
+						entity.insert(self);
+					}
+				}
+			})
+			.await
 	}
 
 	/// What a user would know `record` by: its first words, else its key.
@@ -345,20 +431,45 @@ impl LateRecords {
 		}
 	}
 
-	/// Take them in where they are `is_taken`, else forget them. A runtime out
-	/// of reach is asked again as a page next opens.
+	/// Take them in where they are `is_taken`, else forget them, what could not
+	/// be said why and asked about again.
 	fn answer(entity: &mut EntityCommands, is_taken: bool) {
-		entity.remove::<Self>().queue_async_local(
-			async move |entity: AsyncEntity| -> Result {
-				let records = PackageCollections::of(&entity).await?.records;
-				records.runtime_sync()?.answer_late(is_taken).await?;
-				if is_taken {
-					RecordsChannel::announce().await;
-					entity.world().with(SpaceVerbs::read_again).await;
-				}
-				OK
-			},
-		);
+		entity.queue(move |mut entity: EntityWorldMut| {
+			let Some(late) = entity.take::<Self>() else {
+				return;
+			};
+			entity.run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					let answered = async {
+						late.of.runtime_sync()?.answer_late(is_taken).await
+					}
+					.await;
+					if is_taken {
+						RecordsChannel::announce().await;
+						entity.world().with(SpaceVerbs::read_again).await;
+					}
+					let failure = match answered {
+						Ok(reasons) if reasons.is_empty() => return OK,
+						Ok(reasons) => reasons.join("; "),
+						Err(err) => err.to_string(),
+					};
+					// what was taken is no longer asked about
+					let records = late
+						.of
+						.runtime_sync()?
+						.late()
+						.await
+						.unwrap_or(late.records);
+					Self {
+						records,
+						failure: Some(failure.into()),
+						of: late.of,
+					}
+					.ask(&entity)
+					.await
+				},
+			);
+		});
 	}
 }
 
@@ -368,22 +479,26 @@ impl UserRequest for LateRecords {
 	const DECLINE: &'static str = "Leave them out";
 	fn summary(&self) -> String {
 		let mut named = self
-			.0
+			.records
 			.iter()
 			.take(Self::NAMED)
 			.map(Self::name)
 			.collect::<Vec<_>>();
 		if let Some(more) = self
-			.0
+			.records
 			.len()
 			.checked_sub(Self::NAMED)
 			.filter(|more| *more > 0)
 		{
 			named.push(format!("{more} more"));
 		}
+		let failure = match &self.failure {
+			Some(failure) => format!(" The last try changed nothing: {failure}."),
+			None => String::new(),
+		};
 		format!(
 			"The server that kept your records before had changes the last copy \
-			 of them did not: {}. Take them in with the rest?",
+			 of them did not: {}. Take them in with the rest?{failure}",
 			named.join(", ")
 		)
 	}

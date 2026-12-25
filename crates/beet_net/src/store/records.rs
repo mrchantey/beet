@@ -2489,6 +2489,12 @@ impl Records {
 		}
 	}
 
+	/// Whether `nudge` is what brings these together with the runtime's, so
+	/// nothing learned of one account's is told of the next's.
+	pub fn is_followed_by(&self, nudge: &RuntimeNudge) -> bool {
+		self.nudge.as_ref().is_some_and(|held| held.same(nudge))
+	}
+
 	/// Whether the package's runtime keeps any records for its users.
 	pub fn has_runtime_records(&self) -> bool {
 		!self.runtime_collections().0.is_empty()

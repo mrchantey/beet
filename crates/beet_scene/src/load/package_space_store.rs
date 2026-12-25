@@ -29,7 +29,8 @@ use beet_net::prelude::*;
 /// there is refused by the repo, and an account's tables land once its space
 /// is created, a sync refused naming the store until then. A user whose
 /// account's server keeps no spaces is told so and what still works
-/// ([`UserAccount::lacks`]), their records on the device as ever. Where the account
+/// ([`UserAccount::lacks`]): their records are on the device as ever, or where
+/// this is the only place for them nothing they make is saved. Where the account
 /// is the signed-in user's, the tables follow them as they sign in or out
 /// ([`UserAccountChanged`]).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
@@ -82,13 +83,15 @@ impl PackageSpaceStore {
 		commands.queue(SpaceVerbs::read_again);
 	}
 
-	/// Tell the user their account's server keeps no private spaces, where
-	/// the account of `entity` is theirs.
-	async fn tell_spaceless(entity: &AsyncEntity) -> Result {
-		let is_user = entity
-			.with_state::<PdsQuery, _>(|entity, accounts| {
-				accounts.is_user(entity)
-			})
+	/// Tell the user `did` their account's server keeps no private spaces,
+	/// where the account of `entity` is theirs.
+	async fn tell_spaceless(entity: &AsyncEntity, did: Did) -> Result {
+		let (is_user, is_only) = entity
+			.with_state::<(PdsQuery, Query<(), With<UserTableStore>>), _>(
+				|entity, (accounts, stores)| {
+					(accounts.is_user(entity), stores.contains(entity))
+				},
+			)
 			.await?;
 		if !is_user {
 			bevybail!("{}", UserAccount::NO_SPACE);
@@ -97,8 +100,14 @@ impl PackageSpaceStore {
 			.world()
 			.with(|world: &mut World| {
 				let mut global = world.global_mut();
-				if let Some(mut account) = global.get_mut::<UserAccount>() {
-					account.lacks = Some(UserAccount::NO_SPACE.into());
+				// another may have signed in as this was asked
+				if let Some(mut account) = global.get_mut::<UserAccount>()
+					&& account.did.as_ref() == Some(&did)
+				{
+					account.lacks = Some(match is_only {
+						true => UserAccount::NO_STORE.into(),
+						false => UserAccount::NO_SPACE.into(),
+					});
 				}
 			})
 			.await;
@@ -143,7 +152,10 @@ impl PackageSpaceStore {
 				// the user is told, since a sync refused for want of a store
 				// says nothing of why
 				Err(err) if !Pds::is_spaceless(&err) => return Err(err),
-				_ => return Self::tell_spaceless(&entity).await,
+				_ => {
+					let did = pds.did().clone();
+					return Self::tell_spaceless(&entity, did).await;
+				}
 			}
 			let store = TableStore::new(PdsTableStore::new(space));
 			entity

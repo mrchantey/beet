@@ -14,15 +14,17 @@ use serde::Serialize;
 ///
 /// ```mermaid
 /// flowchart TD
-/// 	open[The old one is open] -->|Close, naming the next| closed[It takes no more changes]
-/// 	closed --> record[The next is written in the user's home]
-/// 	record -->|Read from the old, Load in the new| loaded[The new one holds every part]
-/// 	loaded -->|Open| open2[The new one is open]
+/// 	open[The old one is open] -->|the next is named in the user's space| named[A move was asked for]
+/// 	named -->|Close| closed[The old one takes no more changes]
+/// 	closed --> record[The space says the next one keeps them]
+/// 	record -->|Read from the old, Load in the next| loaded[The next holds every part]
+/// 	loaded -->|Open| open2[The next is open]
 /// ```
 ///
-/// Where the old one cannot be reached its last copy is loaded instead
-/// ([`SnapshotRecord`]), and the new one begins a new line of places
-/// ([`RecordFeed`]), so the devices tell it what the copy lacks.
+/// Only what the space names is followed, never a runtime's word for where the
+/// records went. Where the old one cannot be reached its last copy is loaded
+/// instead ([`SnapshotRecord`]), and the new one begins a new line of places
+/// ([`FeedLines`]), so the devices tell it what the copy lacks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuntimeStanding {
 	/// The term it keeps or kept them under, zero before any.
@@ -37,21 +39,24 @@ pub struct RuntimeStanding {
 pub enum RuntimeState {
 	/// It keeps none.
 	Empty,
-	/// They are arriving, and have come to this place.
+	/// They are arriving.
 	Loading {
-		/// The place.
+		/// What they come from, ie the copy or the runtime read.
+		source: SmolStr,
+		/// How many parts of it have come.
+		parts: u32,
+		/// The place those come to.
 		place: u64,
-		/// Whether they are all there.
+		/// Whether they are everything there was at one moment.
 		is_whole: bool,
 	},
 	/// It is the one keeping them.
 	Open,
-	/// It was, and takes no change.
+	/// It takes no change under its term.
 	Closed {
-		/// The records service of the one they were to go to, `None` where
-		/// it only learned that another has them.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		next: Option<SmolStr>,
+		/// Whether it holds them all as they were when it last kept them, so
+		/// another takes them from here, or it does again under a later term.
+		is_whole: bool,
 	},
 }
 
@@ -62,20 +67,21 @@ pub enum RuntimeState {
 pub enum RuntimeVerb {
 	/// Say what it is to them.
 	Standing,
-	/// Take no more changes under `term`, the runtime `next` to keep them. One
-	/// closed already answers the next it was given first.
-	Close {
-		/// The term.
-		term: u64,
-		/// The next one's records service.
-		next: SmolStr,
-	},
+	/// Take no more changes under this term.
+	Close(u64),
+	/// Never keep them under this term where it does not yet, whatever of them
+	/// has come.
+	Forgo(u64),
 	/// Answer the part after this place.
 	Read(u64),
 	/// Take a part, to keep them under `term`.
 	Load {
 		/// The term.
 		term: u64,
+		/// What the parts come from.
+		source: SmolStr,
+		/// Which part of it this is, from zero.
+		index: u32,
 		/// The part.
 		part: RuntimePart,
 	},
@@ -84,6 +90,8 @@ pub enum RuntimeVerb {
 	Take {
 		/// The term.
 		term: u64,
+		/// The lines the records came through.
+		lines: FeedLines,
 		/// Each record as that one last had it.
 		records: Vec<RuntimeRecord>,
 	},
@@ -104,6 +112,13 @@ pub struct RuntimeVerbReply {
 	pub standing: RuntimeStanding,
 	/// The bytes of records it keeps.
 	pub bytes: u64,
+	/// The most it would.
+	pub limit: u64,
+	/// The place of the last change there.
+	pub place: u64,
+	/// The lines its places are of.
+	#[serde(default)]
+	pub lines: FeedLines,
 	/// The part asked for.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub part: Option<RuntimePart>,
@@ -139,21 +154,24 @@ impl core::fmt::Display for RuntimeStanding {
 			RuntimeState::Open => {
 				write!(f, "kept them since as runtime {}", self.term)
 			}
-			RuntimeState::Closed { next: Some(next) } => write!(
-				f,
-				"kept them as runtime {} until they went to `{next}`",
-				self.term
-			),
-			RuntimeState::Closed { next: None } => write!(
-				f,
-				"kept them as runtime {} until another took over",
-				self.term
-			),
+			RuntimeState::Closed { .. } => {
+				write!(f, "stopped keeping them as runtime {}", self.term)
+			}
 		}
 	}
 }
 
 impl RuntimeStanding {
+	/// Whether it holds everything there was of them under `term`.
+	pub fn holds(&self, term: u64) -> bool {
+		match self.state {
+			RuntimeState::Empty => term == ActiveRuntimeRecord::FIRST,
+			RuntimeState::Open => term == self.term,
+			RuntimeState::Closed { is_whole } => is_whole && term == self.term,
+			RuntimeState::Loading { .. } => false,
+		}
+	}
+
 	/// Whether the records are kept there, or may be.
 	pub fn is_keeping(&self) -> bool {
 		matches!(self.state, RuntimeState::Empty | RuntimeState::Open)
@@ -196,23 +214,42 @@ impl RuntimeRecords {
 	/// Errors where a step before it was not done, and where what is loaded
 	/// is more than an account may keep here.
 	pub async fn manage(&self, verb: RuntimeVerb) -> Result<RuntimeVerbReply> {
+		let reply = self.do_verb(verb).await?;
+		// a step another rests on is never taken back by a machine that dies
+		self.feed().tables().kept().await?;
+		reply.xok()
+	}
+
+	async fn do_verb(&self, verb: RuntimeVerb) -> Result<RuntimeVerbReply> {
 		let (mut part, mut outcomes) = (None, Vec::new());
 		match verb {
 			RuntimeVerb::Standing => {}
-			RuntimeVerb::Close { term, next } => {
-				self.close(term, next.xsome()).await?;
+			RuntimeVerb::Close(term) => {
+				self.close(term).await?;
+			}
+			RuntimeVerb::Forgo(term) => {
+				self.forgo(term).await?;
 			}
 			RuntimeVerb::Read(after) => {
 				part = self.part(after).await?.xsome();
 			}
-			RuntimeVerb::Load { term, part } => {
-				self.load(term, part).await?;
+			RuntimeVerb::Load {
+				term,
+				source,
+				index,
+				part,
+			} => {
+				self.load(term, source, index, part).await?;
 			}
-			RuntimeVerb::Take { term, records } => {
+			RuntimeVerb::Take {
+				term,
+				lines,
+				records,
+			} => {
 				if let Some(standing) = self.admit(term).await? {
 					return Err(RuntimeElsewhere { standing }.into());
 				}
-				outcomes = self.take_back(&records).await?;
+				outcomes = self.take_back(&records, &lines).await?;
 			}
 			RuntimeVerb::Open { term, is_copy } => {
 				self.open(term, is_copy).await?;
@@ -222,6 +259,9 @@ impl RuntimeRecords {
 		RuntimeVerbReply {
 			standing: head.standing(),
 			bytes: head.bytes,
+			limit: self.feed().limit(),
+			place: head.seq,
+			lines: head.lines,
 			part,
 			outcomes,
 		}
@@ -241,35 +281,25 @@ impl RuntimeRecords {
 			}
 			RuntimeState::Open if term == standing.term => Ok(None),
 			RuntimeState::Open if term > standing.term => {
-				self.close(standing.term, None).await.map(Some)
+				self.close(standing.term).await.map(Some)
 			}
 			_ => Ok(Some(standing)),
 		}
 	}
 
-	/// Take no more changes where the records are kept here under `term`, for
-	/// them to go to `next` where it is known. What waits to be woken waits
-	/// for the next.
-	pub async fn close(
-		&self,
-		term: u64,
-		next: Option<SmolStr>,
-	) -> Result<RuntimeStanding> {
+	/// Take no more changes where the records are kept here under `term`. What
+	/// waits to be woken waits for the next.
+	pub async fn close(&self, term: u64) -> Result<RuntimeStanding> {
 		let wakes = self.feed().tables().table::<Wake>();
 		self.change_head(|mut head, waiting| {
 			let standing = head.standing();
-			let is_kept = match standing.state {
-				RuntimeState::Empty => term == ActiveRuntimeRecord::FIRST,
-				RuntimeState::Open => term == standing.term,
-				_ => false,
-			};
-			if !is_kept {
+			if !standing.is_keeping() || !standing.holds(term) {
 				return Ok(None);
 			}
 			head.wakes = waiting;
 			head.standing = Some(RuntimeStanding {
 				term,
-				state: RuntimeState::Closed { next: next.clone() },
+				state: RuntimeState::Closed { is_whole: true },
 			});
 			let gone = head
 				.wakes
@@ -281,9 +311,33 @@ impl RuntimeRecords {
 		.await
 	}
 
-	/// Take `part`, to keep the records under `term`: the first replaces
-	/// whatever an earlier term left here. Answers how far they have come,
-	/// which another device's loading may have taken further.
+	/// Never keep the records under `term` or one before, unless this does
+	/// already: a move there was given up for another.
+	pub async fn forgo(&self, term: u64) -> Result<RuntimeStanding> {
+		self.change_head(|mut head, _| {
+			let standing = head.standing();
+			let is_whole = match standing.state {
+				_ if standing.term > term => return Ok(None),
+				RuntimeState::Open => return Ok(None),
+				RuntimeState::Empty if term == ActiveRuntimeRecord::FIRST => {
+					return Ok(None);
+				}
+				RuntimeState::Closed { is_whole } => is_whole,
+				RuntimeState::Empty | RuntimeState::Loading { .. } => false,
+			};
+			head.standing = Some(RuntimeStanding {
+				term,
+				state: RuntimeState::Closed { is_whole },
+			});
+			(head, Vec::new()).xsome().xok()
+		})
+		.await
+	}
+
+	/// Take `part`, the one at `index` of those of `source`, to keep the
+	/// records under `term`: the first replaces whatever an earlier term, or
+	/// another source, left here. Answers how far they have come, which another
+	/// device's loading may have taken further.
 	///
 	/// ## Errors
 	/// Errors where the part before it is not here, and where it holds more
@@ -291,9 +345,11 @@ impl RuntimeRecords {
 	pub async fn load(
 		&self,
 		term: u64,
+		source: impl Into<SmolStr>,
+		index: u32,
 		part: RuntimePart,
 	) -> Result<RuntimeStanding> {
-		match self.load_part(term, &part).await {
+		match self.load_part(term, source.into(), index, &part).await {
 			// another device took it further, or began again
 			Err(err) if TableError::is_conflict(&err) => self.standing().await,
 			loaded => loaded,
@@ -303,15 +359,21 @@ impl RuntimeRecords {
 	async fn load_part(
 		&self,
 		term: u64,
+		source: SmolStr,
+		index: u32,
 		part: &RuntimePart,
 	) -> Result<RuntimeStanding> {
 		let heads = self.feed().tables().table::<FeedHead>();
 		let mut held = self.feed().head().await?;
 		let standing = held.0.standing();
-		let place = match standing.state {
-			RuntimeState::Loading { place, .. } if standing.term == term => {
-				place
-			}
+		let parts = match &standing.state {
+			RuntimeState::Loading {
+				source: begun,
+				parts,
+				..
+			} if standing.term == term && *begun == source => *parts,
+			// another source, which its first part begins
+			RuntimeState::Loading { .. } if standing.term == term => 0,
 			RuntimeState::Open if term == standing.term => {
 				return standing.xok();
 			}
@@ -325,71 +387,63 @@ impl RuntimeRecords {
 			),
 			_ => 0,
 		};
-		if part.after() == 0 && place == 0 {
-			// begun, or begun again after one cut short
+		if index < parts {
+			// one that came already, its answer never heard
+			return standing.xok();
+		} else if index > parts {
+			bevybail!(
+				"{parts} parts of these records have come, and this is the one \
+				 after {index}"
+			);
+		}
+		let loading = |parts, place, is_whole| RuntimeStanding {
+			term,
+			state: RuntimeState::Loading {
+				source: source.clone(),
+				parts,
+				place,
+				is_whole,
+			},
+		};
+		if index == 0 {
 			let begun = FeedHead {
-				standing: Some(RuntimeStanding {
-					term,
-					state: RuntimeState::Loading {
-						place: 0,
-						is_whole: false,
-					},
-				}),
+				standing: Some(loading(0, 0, false)),
 				loads: held.0.loads + 1,
 				..default()
 			};
 			heads.put_if(begun, held.1).await?;
 			held = self.feed().head().await?;
 			self.erase(&held).await?;
-		} else if part.place() <= place {
-			// one that came already, its answer never heard
-			return standing.xok();
-		} else if part.after() != place {
-			bevybail!(
-				"these records have come to place {place}, and the part loaded \
-				 follows {}",
-				part.after()
-			);
 		}
-		// a record in two parts is counted twice until the last says how many
-		// there are
+		// between two moments it may hold what neither did
 		let limit = self.feed().limit();
-		let (bytes, most) = match part.whole() {
-			Some(whole) => (whole.head.bytes, limit),
-			None => (held.0.bytes + part.bytes()?, limit.saturating_mul(2)),
+		let most = match part.is_whole() {
+			true => limit,
+			false => limit.saturating_mul(2),
 		};
-		if bytes > most {
+		let (head, precondition) = self.land_part(part, held, most).await?;
+		let standing = loading(index + 1, part.place(), part.is_whole());
+		let whole = part.whole();
+		if whole.is_some_and(|whole| {
+			whole.wakes.len() > RuntimePart::MOST_WAKES
+		}) {
 			bevybail!(
-				"these records take {bytes} bytes, and an account may keep \
-				 {limit} here"
+				"these records ask to be woken more than {} times",
+				RuntimePart::MOST_WAKES
 			);
 		}
-		self.land_part(part, &held).await?;
-		let (head, precondition) = held;
-		let standing = RuntimeStanding {
-			term,
-			state: RuntimeState::Loading {
-				place: part.place(),
-				is_whole: part.is_whole(),
-			},
+		let next = FeedHead {
+			seq: part.place(),
+			bytes: head.bytes,
+			lines: part.lines().clone(),
+			branches: whole
+				.map(|whole| whole.head.branches.clone())
+				.unwrap_or_default(),
+			standing: Some(standing.clone()),
+			wakes: whole.map(|whole| whole.wakes.clone()).unwrap_or_default(),
+			loads: head.loads,
 		};
-		let (lines, wakes) = match part.whole() {
-			Some(whole) => (whole.head.lines.clone(), whole.wakes.clone()),
-			None => default(),
-		};
-		heads
-			.put_if(
-				FeedHead {
-					seq: part.place(),
-					bytes,
-					lines,
-					standing: Some(standing.clone()),
-					wakes,
-					loads: head.loads,
-				},
-				precondition,
-			)
-			.await?;
+		heads.put_if(next, precondition).await?;
 		standing.xok()
 	}
 
@@ -417,10 +471,13 @@ impl RuntimeRecords {
 				RuntimeState::Closed { .. } if term <= standing.term => {
 					return Ok(None);
 				}
+				RuntimeState::Closed { is_whole: false } => {
+					bevybail!("only some of these records are here")
+				}
 				_ => {}
 			}
 			if is_copy {
-				head.begin_line();
+				head.begin_line()?;
 			}
 			head.standing = Some(RuntimeStanding {
 				term,

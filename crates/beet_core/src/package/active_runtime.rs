@@ -26,12 +26,25 @@ pub struct ActiveRuntimeRecord {
 	pub service: SmolStr,
 	/// Which of the runtimes there were it is, from one.
 	pub term: u64,
-	/// The records service of the one before it, which it takes them from.
+	/// The records service of the runtime they are to go to next, a move the
+	/// user asked for and no device has finished.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub next: Option<SmolStr>,
+	/// The records service of the one before it, which it takes them from
+	/// where nothing below says otherwise.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub former: Option<SmolStr>,
-	/// The place the copy it began from had come to, where the one before
-	/// could not be asked ([`SnapshotRecord::place`]): what that one changed
-	/// past it is kept apart until the user says what becomes of it.
+	/// The records service of the runtime it takes them from, where that is an
+	/// earlier one the former never took them all from.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub source: Option<SmolStr>,
+	/// The copy it takes them from, where no runtime could be asked
+	/// ([`SnapshotRecord::chain`]).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub chain: Option<Tid>,
+	/// The place that had come to, where the former could not be asked: what
+	/// that one changed past it is kept apart until the user says what becomes
+	/// of it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub copied: Option<u64>,
 	/// When it became the user's.
@@ -53,7 +66,10 @@ impl ActiveRuntimeRecord {
 		Self {
 			service: service.into(),
 			term: Self::FIRST,
+			next: None,
 			former: None,
+			source: None,
+			chain: None,
 			copied: None,
 			created_at: Timestamp::now(),
 		}
@@ -62,18 +78,42 @@ impl ActiveRuntimeRecord {
 	/// The runtime `service` after this one, taking the records from it.
 	pub fn next(&self, service: impl Into<SmolStr>) -> Self {
 		Self {
-			service: service.into(),
 			term: self.term + 1,
 			former: Some(self.service.clone()),
-			copied: None,
-			created_at: Timestamp::now(),
+			..Self::new(service)
 		}
 	}
 
-	/// This, begun from the former's copy as it was at `place`.
-	pub fn copied(mut self, place: u64) -> Self {
+	/// The runtime `service` in place of this one, which never took the
+	/// records: they come from wherever they were to come to it.
+	pub fn instead(&self, service: impl Into<SmolStr>) -> Self {
+		Self {
+			term: self.term + 1,
+			former: self.former.clone(),
+			source: self.source.clone(),
+			chain: self.chain,
+			copied: self.copied,
+			..Self::new(service)
+		}
+	}
+
+	/// This, begun from what was kept up to `place` in the copy `chain`, or
+	/// where there is none by [`source`](Self::source), as far as it goes.
+	pub fn copied(mut self, chain: Option<Tid>, place: u64) -> Self {
+		self.chain = chain;
 		self.copied = Some(place);
 		self
+	}
+
+	/// The runtime the records are taken from, `None` where a copy or nothing
+	/// is.
+	pub fn taken_from(&self) -> Option<&SmolStr> {
+		match (&self.chain, &self.source, self.copied) {
+			(Some(_), ..) => None,
+			(None, Some(source), _) => Some(source),
+			(None, None, Some(_)) => None,
+			(None, None, None) => self.former.as_ref(),
+		}
 	}
 
 	/// The one key the record lives at.
@@ -101,16 +141,37 @@ impl ActiveRuntimeRecord {
 					.with_description(SmolStr::from(
 						"Which of the runtimes there were it is, from one.",
 					)),
+				NamedFieldSchema::new("next", ValueSchema::String(default()))
+					.optional()
+					.with_description(SmolStr::from(
+						"The records service of the runtime they are to go to \
+						 next.",
+					)),
 				NamedFieldSchema::new("former", ValueSchema::String(default()))
 					.optional()
 					.with_description(SmolStr::from(
 						"The records service of the one before it.",
 					)),
+				NamedFieldSchema::new("source", ValueSchema::String(default()))
+					.optional()
+					.with_description(SmolStr::from(
+						"The records service of the runtime it takes them \
+						 from, where that is not the one before it.",
+					)),
+				NamedFieldSchema::new(
+					"chain",
+					ValueSchema::string_format(StringFormat::Tid),
+				)
+				.optional()
+				.with_description(SmolStr::from(
+					"The copy it takes them from, where no runtime could be \
+					 asked.",
+				)),
 				NamedFieldSchema::new("copied", ValueSchema::U64(default()))
 					.optional()
 					.with_description(SmolStr::from(
-						"The place the copy it began from had come to, where \
-						 the one before could not be asked.",
+						"The place what it began from had come to, where the \
+						 one before could not be asked.",
 					)),
 				NamedFieldSchema::new(
 					"createdAt",
@@ -141,6 +202,9 @@ pub struct SnapshotRecord {
 	pub part: u32,
 	/// The place of the last change in it.
 	pub place: u64,
+	/// The line of places it is of, which tells a runtime begun again from
+	/// the one it was made of.
+	pub line: Tid,
 	/// Whether the parts up to here are everything there was at one moment.
 	pub whole: bool,
 	/// The bytes of records it holds.
@@ -191,6 +255,13 @@ impl SnapshotRecord {
 				)),
 				number("part", "Which of the chain's parts it is, from zero."),
 				number("place", "The place of the last change in it."),
+				NamedFieldSchema::new(
+					"line",
+					ValueSchema::string_format(StringFormat::Tid),
+				)
+				.with_description(SmolStr::from(
+					"The line of places it is of.",
+				)),
 				NamedFieldSchema::new("whole", ValueSchema::Bool(default()))
 					.with_description(SmolStr::from(
 						"Whether the parts up to here are everything there was \

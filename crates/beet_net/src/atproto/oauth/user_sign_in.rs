@@ -351,6 +351,18 @@ impl UserSignIn {
 		url.xok()
 	}
 
+	/// The did `account` is, a handle or a did as a user types it.
+	///
+	/// ## Errors
+	/// Errors where the handle does not resolve.
+	pub async fn account_of(&self, account: &str) -> Result<Did> {
+		let account = account.trim().trim_start_matches('@');
+		match account.starts_with("did:") {
+			true => Did::parse(account),
+			false => self.handles.resolve(&account.to_ascii_lowercase()).await,
+		}
+	}
+
 	/// Finish the sign in `landed`, the callback's whole address, answers,
 	/// answering the address of the page it began on. One that fails is told there too, as
 	/// the [`UserAccount::failure`], since that is the page the user knows.
@@ -629,6 +641,13 @@ impl UserSignIn {
 					&& global
 						.get::<UserAccount>()
 						.is_some_and(|held| held.did == account.did);
+				let mut account = account;
+				if same {
+					// found out as its tables landed, which they do once
+					account.lacks = global
+						.get::<UserAccount>()
+						.and_then(|held| held.lacks.clone());
+				}
 				global.insert(account);
 				if same {
 					return;
