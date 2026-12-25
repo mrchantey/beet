@@ -709,6 +709,11 @@ mod test {
 		garden
 			.refused(&format!("{policy} --join=anyone"))
 			.await
+			.xpect_contains("`anyone` names no variant");
+		// a word of another host's, which beet reads and never writes
+		garden
+			.refused(&format!("{policy} --join=other"))
+			.await
 			.xpect_contains("`approval`");
 		garden
 			.refused(&format!("groups/policy/{BOB}"))
