@@ -159,6 +159,8 @@ mod account_key;
 ))]
 mod group_host_test;
 #[cfg(feature = "atproto")]
+mod group_move;
+#[cfg(feature = "atproto")]
 mod groups;
 #[cfg(feature = "pds_host")]
 pub(crate) mod hosted;
@@ -187,6 +189,8 @@ mod user_groups;
 mod xrpc_pds;
 #[cfg(feature = "atproto")]
 pub use account_key::*;
+#[cfg(feature = "atproto")]
+pub use group_move::*;
 #[cfg(feature = "atproto")]
 pub use groups::*;
 #[cfg(feature = "pds_host")]

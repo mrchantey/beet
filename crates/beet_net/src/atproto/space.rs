@@ -151,6 +151,42 @@ pub struct SpaceMember {
 }
 
 impl SpaceMember {
+	/// The record a member is in a space's archive, by their did.
+	pub const RECORD: Nsid = nsid!("com.atproto.memberspace.member");
+
+	/// The member as their memberspace's archive holds them
+	/// ([`SpaceMetaArchive::policy_state`]).
+	pub fn to_state(&self) -> Result<(SmolStr, AtprotoValue)> {
+		let state = value!({
+			"$type": (Self::RECORD.as_str()),
+			"read": (self.read),
+			"write": (self.write),
+		});
+		(
+			format!("{}/{}", Self::RECORD, self.did).into(),
+			state.try_into()?,
+		)
+			.xok()
+	}
+
+	/// The member the archive's `key` and `state` are, `None` for a key that
+	/// is of something else.
+	pub fn of_state(key: &str, state: &AtprotoValue) -> Result<Option<Self>> {
+		let Some(did) = key
+			.strip_prefix(Self::RECORD.as_str())
+			.and_then(|did| did.strip_prefix('/'))
+		else {
+			return Ok(None);
+		};
+		Self {
+			did: Did::parse(did)?,
+			read: state["read"].as_bool()?,
+			write: state["write"].as_bool()?,
+		}
+		.xsome()
+		.xok()
+	}
+
 	/// `did`, reading and writing: a collaborator on a package.
 	pub fn writer(did: Did) -> Self {
 		Self {

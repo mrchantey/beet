@@ -760,11 +760,14 @@ mod test {
 		let (commit, ..) = reference();
 		let archive = SpaceMetaArchive {
 			space: commit.space.clone(),
-			policy: SpacePolicy::personal(),
-			policy_state: vec![(
-				"member/did:plc:bbbbbbbbbbbbbbbbbbbbbbbb".into(),
-				AtprotoValue::from_wire(value!({ "role": "member" })).unwrap(),
-			)],
+			policy: SpacePolicy::member(false),
+			policy_state: vec![
+				SpaceMember::writer(
+					Did::parse("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb").unwrap(),
+				)
+				.to_state()
+				.unwrap(),
+			],
 			writers: vec![WriterState {
 				repo: commit.repo.clone(),
 				repo_rev: commit.rev,

@@ -18,7 +18,7 @@ const [checkout, web, out] = process.argv.slice(2).map((path) => resolve(path));
 process.env.GROUP_HOST_DEV_ENV ??= resolve('node_modules/@atproto/dev-env');
 const { start, tlsFront, resolving } = await import(join(checkout, 'harness/world.mjs'));
 
-const world = await start({ accounts: ['alice', 'bob'], front: tlsFront, web });
+const world = await start({ accounts: ['alice', 'bob', 'carol'], front: tlsFront, web });
 const { net } = world;
 
 const xrpc = async (method, body, token) => {
@@ -161,6 +161,7 @@ writeFileSync(
     approver: `http://127.0.0.1:${approver.address().port}`,
     alice: did('alice'),
     bob: did('bob'),
+    carol: did('carol'),
     riders: world.riders
   })
 );
