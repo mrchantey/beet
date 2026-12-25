@@ -296,7 +296,7 @@ impl AuthorizePage {
 		let Acting { account, member } = acting;
 		let handle = visitor.handle(account).await?.to_string();
 		let approver = member.map(|person| &person.did).unwrap_or(account);
-		let asked = visitor.host.asked_of(request, account, approver).await?;
+		let asked = visitor.host.asked_of(request, account, approver.as_str()).await?;
 		let mut words = ScopeGrants::parse(&asked, account)?.words(account);
 		words.insert(0, match member {
 			Some(_) => "know which group it acts as".into(),

@@ -1,5 +1,5 @@
 //! How a [`HostedPds`] moderates the atmosphere group it is: where its labels
-//! may be, the queue of what was reported, and what is held out of its spaces.
+//! may be, the queue of what was reported, and what is taken down in its spaces.
 //!
 //! The queue is the host's own, private and no record: a group that moves
 //! between two of beet's hosts takes it along ([`KeptModeration`]), and
@@ -169,7 +169,7 @@ impl HostedPds {
 	}
 
 	/// What the group the account is takes down by its members space: whole
-	/// accounts, held out of all its other spaces.
+	/// accounts, down in all its other spaces.
 	async fn taken_down(&self) -> Result<Takedowns> {
 		self.labels_in(&SpaceRef::members(self.did.clone()))
 			.await?
@@ -179,7 +179,7 @@ impl HostedPds {
 			.xok()
 	}
 
-	/// Whether `account` is held out of `space`, one the account created.
+	/// Whether `account` is taken down in `space`, one the account created.
 	pub(super) async fn is_taken_down_in(
 		&self,
 		space: &SpaceRef,

@@ -485,7 +485,7 @@ impl<'a> HostedBatch<'a> {
 	}
 
 	/// Tell `space`'s syncers that `repo`, where it is in the writer set, is
-	/// held out of it from now, or back in it as it is now.
+	/// taken down there from now, or restored as it is now.
 	pub async fn tell_taken_down(
 		&mut self,
 		space: &SpaceRef,
