@@ -12,7 +12,8 @@ use beet_core::prelude::*;
 use bevy::math::IVec2;
 use bevy::math::UVec2;
 
-/// The scroll offset of an overflow container, in cells, persisted across frames.
+/// The scroll offset of an overflow container, in cells, or in CSS pixels where
+/// a browser's document scrolls it, persisted across frames.
 ///
 /// `offset` is how far the content has scrolled: a positive `y` moves content up
 /// (later rows come into view), a positive `x` moves it left. The paint and

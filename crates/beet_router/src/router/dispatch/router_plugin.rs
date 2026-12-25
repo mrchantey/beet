@@ -27,6 +27,17 @@ impl Plugin for RouterPlugin {
 		// the handler its host runs it with
 		#[cfg(feature = "std")]
 		app.install_types::<PartitionActionMiddleware>();
+		// the login of the person running the process
+		#[cfg(all(
+			feature = "std",
+			feature = "json",
+			not(target_arch = "wasm32")
+		))]
+		app.register_type::<OperatorLogin>()
+			.register_type::<OperatorOnly>()
+			.register_type::<OperatorLink>()
+			.register_type::<OperatorSignIn>()
+			.register_type::<OperatorSignOut>();
 		// the pages of a PDS (`<PdsPages/>`)
 		#[cfg(feature = "pds_host")]
 		app.install_types::<PdsPages>();

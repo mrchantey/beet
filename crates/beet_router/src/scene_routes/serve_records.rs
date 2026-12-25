@@ -300,27 +300,10 @@ impl ServeRecords {
 		if !PeerAddr::is_local(request) {
 			return refuse("this request came from elsewhere");
 		}
-		let host = request
-			.headers()
-			.get::<header::Host>()
-			.and_then(Result::ok)
-			.unwrap_or_default();
-		match Self::is_loopback_host(&host) {
+		match SameOrigin::is_loopback(request.parts()) {
 			true => OK,
-			false => refuse(&format!("`{host}` is no name of this machine")),
+			false => refuse("its `Host` is no name of this machine"),
 		}
-	}
-
-	/// Whether `host`, a `Host` header with any port, names this machine:
-	/// `localhost`, a name beneath it or a loopback address.
-	fn is_loopback_host(host: &str) -> bool {
-		let name = match host.strip_prefix('[') {
-			Some(bracketed) => bracketed
-				.split_once(']')
-				.map_or(bracketed, |(name, _)| name),
-			None => host.rsplit_once(':').map_or(host, |(name, _)| name),
-		};
-		Url::is_loopback_host(name)
 	}
 
 	/// Answer `request`, a call of one of the records' methods.

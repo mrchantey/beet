@@ -16,7 +16,13 @@ pub struct DomRenderPlugin;
 
 impl Plugin for DomRenderPlugin {
 	fn build(&self, app: &mut App) {
-		app.add_systems(PostUpdate, sync_dom.in_set(DomRenderSet));
+		app.add_systems(PostUpdate, sync_dom.in_set(DomRenderSet))
+			// read before the frame decides, written once it has painted
+			.add_systems(PreUpdate, super::dom_scroll::read_dom_scroll)
+			.add_systems(
+				PostUpdate,
+				super::dom_scroll::write_dom_scroll.after(DomRenderSet),
+			);
 		// before any of its user's tables land, which copy what it claims
 		#[cfg(feature = "json")]
 		match PageTable::document_claims() {

@@ -3,8 +3,9 @@
 //! its required features with, a strict url space's
 //! refusal of undeclared params, a mutation route's refusal of another
 //! site's page, the refusal of an agent by a route that is its user's alone, a
-//! mount's refusal of what its runtime key did not sign, and the signed purge
-//! of a Worker's cache.
+//! mount's refusal of what its runtime key did not sign, the signed purge of a
+//! Worker's cache, and the login of the person running the process with the
+//! routes it keeps to them.
 
 mod allowed_hosts_policy;
 mod cache_headers;
@@ -14,6 +15,9 @@ mod cors;
 mod interrupt;
 mod middleware;
 mod no_cache;
+// `OperatorLogin`: a browser known as the person running the process
+#[cfg(all(feature = "std", feature = "json", not(target_arch = "wasm32")))]
+mod operator_login;
 mod redirect;
 mod reject_unknown_params;
 mod request_logger;
@@ -35,6 +39,12 @@ pub use cors::*;
 pub use interrupt::*;
 pub use middleware::*;
 pub use no_cache::*;
+#[cfg(all(
+	feature = "std",
+	feature = "json",
+	not(target_arch = "wasm32")
+))]
+pub use operator_login::*;
 #[cfg(all(feature = "std", feature = "json"))]
 pub use purge_cache::*;
 pub use redirect::*;

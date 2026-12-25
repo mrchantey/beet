@@ -114,7 +114,7 @@ members = [
 ## internal
 
 beet = { path = "", version = "0.0.9" }
-beet_thread = { path = "crates/beet_thread", version = "0.0.9" }
+beet_thread = { path = "crates/beet_thread", version = "0.0.9", default-features = false }
 beet_core_macros = { path = "crates/beet_core/macros", version = "0.0.9" }
 beet_core_shared = { path = "crates/beet_core/shared", version = "0.0.9", default-features = false }
 # no_std by default; std-only consumers add `features = ["std"]`.
@@ -624,7 +624,11 @@ ssh_tui = ["ssh_server", "tui_server", "beet_router?/ssh"]
 # wiring (`beet_extra/thread`, the `ThreadExamplesPlugin`) plus the QuickJS scripting
 # example (`beet_extra/scripting`) so `BeetExtraPlugin` adds them; the `?` keeps them
 # inert when `beet_extra` is not a dep.
-thread = ["dep:beet_thread","net","action","beet_extra?/thread","beet_extra?/scripting"]
+thread = ["thread_view","beet_thread/fs","beet_thread/agent","beet_thread/acp","beet_extra?/thread","beet_extra?/scripting"]
+# A thread's records and, with `ui`, its view and composer, with no model
+# provider or agent protocol: what a browser showing a thread its server holds
+# runs (`<TabWindow>`).
+thread_view = ["dep:beet_thread","net","action"]
 
 # The wasm browser head for the perceive-act demo (v3). Pairs the `web` render base
 # (the socket/router/action surface the head client rides) with `beet_extra`'s wasm-safe
@@ -652,7 +656,7 @@ scripting = ["action","serde","beet_action/scripting", "beet_extra?/scripting", 
 # `thread` uses, so a binary with the engine can run `examples/action/scripting.bsx`.
 quickjs = ["scripting", "beet_action/quickjs","beet_router?/quickjs","beet_ui?/quickjs"]
 # turning on `ui` also lights up beet_thread's chat UI (`ThreadView`,
-# `CreatePostForm`, `ThreadUiPlugin`) when `thread` is present. `net` because
+# `CreatePostForm`, `ThreadUiPlugin`) when `thread_view` is present. `net` because
 # every render answers a request (`RequestParts`), which beet_ui always depends
 # on.
 ui = ["dep:beet_ui", "net", "beet_ui?/rsx", "beet_ui?/style", "beet_ui?/template", "beet_ui?/scene", "beet_thread?/ui"]
@@ -1072,6 +1076,15 @@ name = "site_browser"
 path = "tests/site_browser.rs"
 harness = false
 required-features = ["router", "json", "testing", "webdriver"]
+
+# a thread posted to from real tabs beside the server holding it, over the
+# on-disk `examples/thread/group_chat.bsx`. A smoketest built and run by
+# `just test-thread-browser`.
+[[test]]
+name = "thread_browser"
+path = "tests/thread_browser.rs"
+harness = false
+required-features = ["thread", "router", "json", "fs", "http_server", "tui_server", "ssh_tui", "client_io", "scene", "compile", "testing", "webdriver"]
 
 # live reload round-tripped through a real browser: a `PageHarness`-served
 # watched site, edited on disk, reloads the open page into the new content.

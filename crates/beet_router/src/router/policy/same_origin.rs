@@ -57,6 +57,27 @@ impl SameOrigin {
 		}
 	}
 
+	/// Whether `parts` addresses this machine by its own name, `localhost`, a
+	/// name beneath it or a loopback address, with any port: another site's
+	/// name rebound to this machine is none, though its page is of the
+	/// origin it asks.
+	pub fn is_loopback(parts: &RequestParts) -> bool {
+		let host = parts
+			.headers()
+			.get::<header::Host>()
+			.and_then(Result::ok)
+			.unwrap_or_default();
+		let name = match host.strip_prefix('[') {
+			Some(bracketed) => bracketed
+				.split_once(']')
+				.map_or(bracketed, |(name, _)| name),
+			None => host
+				.rsplit_once(':')
+				.map_or(host.as_str(), |(name, _)| name),
+		};
+		Url::is_loopback_host(name)
+	}
+
 	fn refuse(from: String) -> Result {
 		Err(HttpError::new(
 			StatusCode::FORBIDDEN,

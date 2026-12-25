@@ -66,7 +66,7 @@ beet_action = { workspace = true, features = ["std", "reflect"] }
 beet_ml = { workspace = true, optional = true }
 beet_spatial = { workspace = true, features = ["std"], optional = true }
 beet_core = { workspace = true, features = ["std", "rand", "bevy_keyboard", "rsx"] }
-beet_thread = { workspace = true, features = ["ui"], optional = true }
+beet_thread = { workspace = true, features = ["fs", "agent", "acp", "ui"], optional = true }
 beet_net = { workspace = true, features = ["std", "serde", "json"], optional = true }
 beet_router = { workspace = true, features = ["json"], optional = true }
 beet_infra = { workspace = true, optional = true }

@@ -11,6 +11,9 @@ use beet_net::sockets::*;
 /// it ([`ClientIoWatch`]). Its path is its own rather than its scene's, since
 /// those clients hold the same [`ClientIo::PATH`].
 ///
+/// A page of another origin is refused before the upgrade ([`SameOrigin`]),
+/// since a browser opens a socket to any site for any page.
+///
 /// ```bsx
 /// <ClientIoRoute/>
 /// ```
@@ -22,31 +25,48 @@ use beet_net::sockets::*;
 	CacheHeaders = CacheHeaders::no_store(),
 	PathPartial = PathPartial::new(ClientIo::PATH)
 )]
-pub fn ClientIoRoute(cx: ActionContext<Request>) -> Response {
-	WebSocketUpgrade::from_request(&cx).into()
+pub fn ClientIoRoute(cx: ActionContext<Request>) -> Result<Response> {
+	SameOrigin::check(cx.parts())?;
+	let world = cx.caller.world().clone();
+	let client = ClientIoClient {
+		request: cx.parts().clone(),
+		route: cx.caller.id(),
+	};
+	let mut response = WebSocketUpgrade::from_request(&cx).into_response();
+	response
+		.extensions
+		.insert(SocketAdopter::new(move |socket| {
+			let (world, client) = (world.clone(), client.clone());
+			async move {
+				world
+					.with(move |world: &mut World| {
+						ClientIo::adopt(world, (client, socket));
+					})
+					.await
+					.xok()
+			}
+		}));
+	response.xok()
 }
 
-/// Observer: adopt a [`Socket`] the backend upgraded (through
-/// [`ClientIoRoute`]) into the [`ClientIo`] channel, spawning the channel for
-/// the first client, beside the entry so a client outlives an entry reloading
-/// under it, and despawning the socket on [`SocketClosed`] so a dropped
-/// client leaves no dead socket in the registry.
-pub(crate) fn adopt_client_io_socket(
-	ev: On<OnWebSocketUpgrade>,
-	channels: Query<Entity, With<ClientIo>>,
-	mut commands: Commands,
-) {
-	let socket = ev.event().socket;
-	let channel = channels
-		.iter()
-		.next()
-		.unwrap_or_else(|| commands.spawn(ClientIo).id());
-	commands
-		.entity(socket)
-		.insert(ChildOf(channel))
-		.observe_any(move |_ev: On<SocketClosed>, mut commands: Commands| {
-			commands.entity(socket).try_despawn();
-		});
+impl ClientIo {
+	/// Join `socket` to the channel as a client, spawning the channel for the
+	/// first, beside the entry so a client outlives an entry reloading under
+	/// it. A client leaves the channel as its connection closes.
+	fn adopt(world: &mut World, socket: impl Bundle) -> Entity {
+		let channel = world
+			.query_filtered::<Entity, With<Self>>()
+			.iter(world)
+			.next()
+			.unwrap_or_else(|| world.spawn(Self).id());
+		let client = world.spawn((socket, ChildOf(channel))).id();
+		world.entity_mut(client).observe_any(
+			move |_ev: On<SocketClosed>, mut commands: Commands| {
+				commands.entity(client).try_despawn();
+			},
+		);
+		client
+	}
 }
 
 #[cfg(test)]
@@ -55,39 +75,63 @@ mod test {
 	// explicit: `sockets::Message` must win over bevy's `Message` trait
 	use beet_net::sockets::Message;
 
-	/// The first client spawns the channel, the next joins it.
+	/// The first client spawns the channel, the next joins it, and one whose
+	/// connection closes leaves it.
 	#[beet_core::test]
-	fn adopts_an_upgraded_socket_into_the_channel() {
+	fn clients_join_and_leave_the_channel() {
 		let mut world = World::new();
-		world.add_observer(adopt_client_io_socket);
-		let first = world.spawn_empty().id();
-		world.trigger(OnWebSocketUpgrade { socket: first });
-		world.flush();
+		let first = ClientIo::adopt(&mut world, ());
 		let channel = world.get::<ChildOf>(first).unwrap().parent();
 		world.entity(channel).contains::<ClientIo>().xpect_true();
-		let second = world.spawn_empty().id();
-		world.trigger(OnWebSocketUpgrade { socket: second });
-		world.flush();
+		let second = ClientIo::adopt(&mut world, ());
 		world
 			.get::<ChildOf>(second)
 			.unwrap()
 			.parent()
 			.xpect_eq(channel);
+		world.entity_mut(first).trigger_target(SocketClosed);
+		world.flush();
+		world.get_entity(first).is_err().xpect_true();
+		world
+			.get::<Children>(channel)
+			.unwrap()
+			.to_vec()
+			.xpect_eq(vec![second]);
 	}
 
-	/// A dropped client is despawned rather than left in the channel.
+	/// An upgrade from another origin's page is refused, one from its own or
+	/// from no browser is not.
 	#[beet_core::test]
-	fn despawns_adopted_socket_on_close() {
-		let mut world = World::new();
-		world.add_observer(adopt_client_io_socket);
-		let socket = world.spawn_empty().id();
-		world.trigger(OnWebSocketUpgrade { socket });
-		world.flush();
-		let channel = world.get::<ChildOf>(socket).unwrap().parent();
-		world.entity_mut(socket).trigger_target(SocketClosed);
-		world.flush();
-		world.get_entity(socket).is_err().xpect_true();
-		world.entity(channel).get::<Children>().xpect_none();
+	async fn refuses_a_foreign_page() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let router = world.spawn((Router, children![ClientIoRoute])).id();
+		for (origin, status) in [
+			(Some("https://elsewhere.example"), StatusCode::FORBIDDEN),
+			(
+				Some("http://rainbow-cat:7337"),
+				StatusCode::SWITCHING_PROTOCOLS,
+			),
+			(None, StatusCode::SWITCHING_PROTOCOLS),
+		] {
+			let mut request = Request::get(ClientIo::PATH)
+				.with_header_raw("host", "rainbow-cat:7337")
+				.with_header_raw("connection", "Upgrade")
+				.with_header_raw("upgrade", "websocket")
+				.with_header_raw("sec-websocket-version", "13")
+				.with_header_raw(
+					"sec-websocket-key",
+					"dGhlIHNhbXBsZSBub25jZQ==",
+				);
+			if let Some(origin) = origin {
+				request = request.with_header_raw("origin", origin);
+			}
+			world
+				.entity_mut(router)
+				.exchange(request)
+				.await
+				.status()
+				.xpect_eq(status);
+		}
 	}
 
 	/// End to end over the main HTTP port: a client upgrades at
@@ -99,7 +143,7 @@ mod test {
 		let (server, on_spawn) =
 			HttpServer::bind_loopback(HttpServer::start_mini_on);
 		let port = server.port.unwrap();
-		let message = ClientIoBroadcast::new(&StoreChange {
+		let message = ClientIoSend::new(&StoreChange {
 			path: fwd_path!("main.bsx"),
 			kind: BlobEventKind::Changed,
 		})

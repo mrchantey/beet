@@ -70,6 +70,15 @@ impl PageHost {
 		(Self::bundle(size), Navigator::in_world(router, url))
 	}
 
+	/// As [`Self::open`], painting nothing: its pages are built as live and
+	/// nobody here sees them, ie the page a browser tab shows, held where its
+	/// thread runs.
+	pub fn open_unpainted(router: Entity, url: impl Into<Url>) -> impl Bundle {
+		(PageHost, Navigator::in_world(router, url), children![
+			PageSlot
+		])
+	}
+
 	/// The page bound to `host`, waiting until its navigator binds one, ie
 	/// the first page of a surface [opened](Self::open). A page that failed
 	/// to load is answered too, the error page in its place carrying the

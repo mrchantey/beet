@@ -729,6 +729,7 @@ test-browser *args:
 	just _test-live-reload-browser {{ args }}
 	just _test-island-browser {{ args }}
 	just test-counter-browser {{ args }}
+	just test-thread-browser {{ args }}
 	just build-wasm-records
 	just _test-records-browser {{ args }}
 	just test-thin-browser {{ args }}
@@ -809,6 +810,12 @@ test-live-reload-browser *args:
 
 _test-live-reload-browser *args:
 	cargo test --test live_reload_browser --features "router markdown json fs rand client_io scene compile testing webdriver" {{ args }} -- --include-ignored
+
+# A thread posted to from real tabs: `examples/thread/group_chat.bsx`, its tabs
+# running `beet-thread.wasm`.
+test-thread-browser *args:
+	just build-wasm-thread
+	cargo test --test thread_browser --features "thread router json fs http_server tui_server ssh_tui client_io scene compile testing webdriver" {{ args }} -- --include-ignored
 
 # beet.org's suite in an in-process terminal: the counter counting through
 # its scripts, and each kind of page rendering. One case at a time, since
@@ -916,6 +923,11 @@ build-wasm-min: (build-runtimes "examples/wasm" "--name=beet-min")
 # backend, with no JavaScript engine compiled in; see the `web_ui` comment in
 # crates/beet-cli/Cargo.toml.
 build-wasm-ui: (build-runtimes "examples/ui/scene_editor.bsx" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-thin")
+
+# A thread shown in a tab (`beet-thread`): the floor with a thread's records, view
+# and composer, the thread itself held by the server; see the `web_thread` comment
+# in crates/beet-cli/Cargo.toml.
+build-wasm-thread: (build-runtimes "examples/thread/group_chat.bsx" "--name=beet-thread")
 
 # The records acceptance fixture's runtime, `beet-ui` built into `tests/records`.
 build-wasm-records: (build-runtimes "tests/records" "--name=beet-ui")

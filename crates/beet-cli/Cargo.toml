@@ -273,11 +273,16 @@ web_extension_test = ["web_extension", "beet/testing"]
 # already has, unless the runtime composes `quickjs` onto it (beet.org's does).
 # Excluded, each for its reason: `winit`/`ml` (a page is not a wgpu scene), `tui`
 # (charcell paints a terminal; the DOM paints itself), `thread` (the agent runtime
-# is a native process), `infra` (deploy definitions are authored in a deploy
+# is a native process, its view a runtime of its own, `web_thread`), `infra` (deploy definitions are authored in a deploy
 # entry), `web_examples`/`web_head` (example vocabularies a page names on its
 # own artifact), `vault` (a page holds no identity, so it opens no vault).
 # Build with: `just build-wasm-ui`.
 web_ui = ["web_page", "scripting", "beet/compile"]
+# `beet-thread.wasm`, the smallest runtime showing a thread its server holds
+# (`<TabWindow>`): `web_min` with a thread's records, its view and its composer,
+# and no model provider, agent protocol or store of threads.
+# Build with: `just build-wasm-thread`.
+web_thread = ["web_min", "beet/thread_view"]
 # The embedded QuickJS engine in a browser runtime, composed onto a set by the
 # `<Runtime>` declaring it (`features={["web_ui", "quickjs"]}`), so a page's
 # scripts run in the one engine the build and the terminal run them in, in
@@ -315,11 +320,12 @@ web_render = ["web_page", "beet/compile", "winit", "beet/webgpu"]
 #   away in beet_net on wasm) and `qrcode`/`pdf` (whose deps sit in this manifest's
 #   own `not(wasm32)` table): all compile, and all add exactly zero packages to the
 #   wasm graph, so naming them would claim a capability the runtime does not have.
-# Between the ends is where narrower sets belong (`web_ui`, `web_render`, a
+# Between the ends is where narrower sets belong (`web_ui`, `web_thread`, `web_render`, a
 # head-only build); add them as runtimes of their own rather than widening `min`.
 web_full = [
 	"web_min",
 	"web_ui",
+	"web_thread",
 	"web_render",
 	"ml",
 	"web_examples",

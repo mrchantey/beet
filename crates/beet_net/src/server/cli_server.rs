@@ -173,7 +173,9 @@ impl CliServer {
 		}
 		// a server holds no dispatch of its own: hop down to the router child.
 		server
-			.exchange_child(request.with_header::<header::Accept>(accept))
+			.exchange_child(Operator::stamp(
+				request.with_header::<header::Accept>(accept),
+			))
 			.await
 			.xok()
 	}

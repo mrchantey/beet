@@ -55,7 +55,7 @@ pub use beet_router as router;
 pub use beet_scene as scene;
 #[cfg(feature = "spatial")]
 pub use beet_spatial as spatial;
-#[cfg(feature = "thread")]
+#[cfg(feature = "thread_view")]
 pub use beet_thread as thread;
 #[cfg(any(feature = "ui", feature = "pixel"))]
 pub use beet_ui as ui;
@@ -83,11 +83,11 @@ pub mod prelude {
 	#[cfg(feature = "infra")]
 	pub use crate::infra::prelude::*;
 	// `TableStore` overlaps: `beet_net`'s store struct (json+std) vs
-	// `beet_thread`'s trait. `thread` transitively compiles beet_net with
+	// `beet_thread`'s trait. `thread_view` transitively compiles beet_net with
 	// json+std, so cover it too; prefer the net store.
 	#[cfg(all(
 		feature = "net",
-		any(all(feature = "json", feature = "std"), feature = "thread")
+		any(all(feature = "json", feature = "std"), feature = "thread_view")
 	))]
 	pub use crate::net::prelude::TableStore;
 	#[cfg(feature = "net")]
@@ -112,7 +112,7 @@ pub mod prelude {
 	pub use beet_core::value;
 	#[cfg(feature = "scene")]
 	pub use crate::scene::prelude::*;
-	#[cfg(feature = "thread")]
+	#[cfg(feature = "thread_view")]
 	pub use crate::thread::prelude::*;
 	#[cfg(feature = "extra")]
 	pub use crate::extra::prelude::*;

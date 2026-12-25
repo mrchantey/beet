@@ -13,7 +13,7 @@ use std::path::Path;
 /// <Route path="sessions" {PrefabPage}>
 ///     <template><SessionWindow/></template>
 /// </Route>
-/// <Route path="sessions/:runner/:plan" {(PrefabPage, MountThreadStore{path:"sessions/{runner}/{plan}"})}>
+/// <Route path="sessions/:runner/:plan" {(PrefabPage, MountThreadStore{path:"sessions/{runner}/{plan}"}, ThreadTabs)}>
 ///     <template>
 ///         <SessionWindow>
 ///             <Thread bx:ref="session" {PageWindow}/>
@@ -27,7 +27,10 @@ use std::path::Path;
 ///
 /// Its routes sit in the runtime holding the sessions ([`RunnerSessions`]),
 /// under the store it keeps their threads in, so the thread beside the list
-/// is the one the harness is speaking in.
+/// is the one the harness is speaking in. A browser reads the page, and its
+/// tab takes part in the thread ([`ThreadTabs`]) for the operator alone,
+/// signed in by the [`OperatorLogin`] on the router above, since a session
+/// acts as them.
 #[template]
 pub fn SessionWindow() -> impl Bundle {
 	rsx! {
@@ -315,7 +318,7 @@ mod test {
 	<Route path="sessions" {PrefabPage}>
 		<template><SessionWindow/></template>
 	</Route>
-	<Route path="sessions/:runner/:plan" {(PrefabPage, MountThreadStore{path:"sessions/{runner}/{plan}"})}>
+	<Route path="sessions/:runner/:plan" {(PrefabPage, MountThreadStore{path:"sessions/{runner}/{plan}"}, ThreadTabs)}>
 		<template>
 			<SessionWindow>
 				<Thread bx:ref="session" {PageWindow}/>

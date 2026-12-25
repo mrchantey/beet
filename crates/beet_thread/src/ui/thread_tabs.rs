@@ -1,0 +1,867 @@
+//! [`ThreadTabs`]: the server's side of a thread shown in a browser tab.
+use super::thread_wire::*;
+use crate::prelude::*;
+use beet_core::prelude::*;
+use beet_net::sockets::*;
+use beet_router::prelude::*;
+use beet_ui::prelude::SurfaceQuery;
+// explicit: `sockets::Message` must win over bevy's `Message` trait
+use beet_net::sockets::Message;
+
+/// Lets browser tabs take part in the thread of a page: declared on a route
+/// building a page with a [`PageWindow`], whose tab runs a [`TabWindow`] for
+/// it, over the entry's [`ClientIoRoute`].
+///
+/// A tab names the page it shows and nothing else. The server opens that page
+/// for it as it does for an ssh session, painting nothing
+/// ([`PageHost::open_unpainted`]), for as long as the tab is connected, so the
+/// page's window decides the thread and its composer the actor. The tab is
+/// sent the window's posts as shown, a reply as it grows, the next once it has
+/// drawn the last, and asks what a person there asks ([`ThreadIntent`]).
+///
+/// ```bsx
+/// <Route path="chat" {(PrefabPage, MountThreadStore{path:"chat"}, ThreadTabs)}>
+/// ```
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct ThreadTabs {
+	/// Whose tabs take part. Anyone else's shows the page as it was served.
+	#[reflect(default)]
+	pub admits: TabAdmits,
+}
+
+/// Whose tabs a [`ThreadTabs`] admits.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
+pub enum TabAdmits {
+	/// The person running the process, by the [`OperatorLogin`] above the
+	/// route, asked again at each thing they ask, so signing out ends an open
+	/// tab.
+	#[default]
+	Operator,
+	/// Anyone on this machine, by its own name ([`SameOrigin::is_loopback`]).
+	Local,
+}
+
+impl TabAdmits {
+	/// Refuse a `client` of a route declaring this.
+	async fn check(
+		self,
+		world: &AsyncWorld,
+		client: &ClientIoClient,
+	) -> Result {
+		let admitted = match self {
+			Self::Operator => OperatorLogin::of(&world.entity(client.route))
+				.await?
+				.knows(&client.request)?,
+			Self::Local => SameOrigin::is_loopback(&client.request),
+		};
+		match (admitted, self) {
+			(true, _) => Ok(()),
+			(false, Self::Operator) => {
+				bevybail!("this browser is not signed in")
+			}
+			(false, Self::Local) => {
+				bevybail!("this page takes posts from its own machine alone")
+			}
+		}
+	}
+}
+
+/// A client showing a thread, beside its socket.
+#[derive(Debug, Component)]
+pub(super) struct ServedTab {
+	admits: TabAdmits,
+	/// The window of the page held for it.
+	window: Entity,
+	/// The composer beside that window, where the page has one.
+	composer: Option<Entity>,
+	/// The revision of the window's records it was last sent.
+	sent: Option<Revision>,
+	/// Whether it has yet to draw what it was last sent.
+	drawing: bool,
+}
+
+/// Marks a client whose page is opening or open, since it shows one.
+#[derive(Debug, Component)]
+pub(super) struct JoiningTab;
+
+/// Something a tab asked, awaiting its [`ThreadAnswer`], under its socket.
+#[derive(Debug, Component)]
+pub(super) struct AskedByTab(u32);
+
+/// Observer: open the page a client asks to show.
+pub(super) fn join_tab(
+	ev: On<JoinThread>,
+	clients: Query<&ClientIoClient, Without<JoiningTab>>,
+	mut commands: AsyncCommands,
+) {
+	let socket = ev.target();
+	let Ok(client) = clients.get(socket).cloned() else {
+		debug!("the client {socket} may not join a thread, or did already");
+		return;
+	};
+	commands.commands.entity(socket).try_insert(JoiningTab);
+	let path = ev.event().path.clone();
+	commands.run_local(async move |world: AsyncWorld| -> Result {
+		let entity = world.entity(socket);
+		match ServedTab::open(&entity, client, path).await {
+			// the tab left meanwhile, its page with it
+			_ if !entity.is_alive().await => Ok(()),
+			Ok(tab) => entity.insert(tab).await,
+			Err(err) => {
+				let refused = JoinRefused {
+					reason: err.to_string(),
+				};
+				entity.trigger_target(ClientIoSend::new(&refused)?).await
+			}
+		}
+	});
+}
+
+impl ServedTab {
+	/// Open the page at `path` for the client at `socket`, a surface under it.
+	async fn open(
+		socket: &AsyncEntity,
+		client: ClientIoClient,
+		path: String,
+	) -> Result<Self> {
+		let world = socket.world();
+		let url = Url::parse(&path)?;
+		let node = LivePage::find_route(
+			&world.entity(client.route),
+			url.path().clone(),
+		)
+		.await?
+		.ok_or_else(|| bevyhow!("no page is served at `{path}`"))?;
+		let admits = world
+			.entity(node.entity)
+			.get_cloned::<ThreadTabs>()
+			.await
+			.map_err(|_| bevyhow!("the page at `{path}` takes no tabs"))?
+			.admits;
+		admits.check(world, &client).await?;
+		let (parent, route) = (socket.id(), client.route);
+		let surface = world
+			.with(move |world: &mut World| -> Result<Entity> {
+				let router = world
+					.with_state::<(Query<&ChildOf>, Query<(), With<RouteTree>>), _>(
+						|(parents, trees)| {
+							parents
+								.iter_ancestors_inclusive(route)
+								.find(|entity| trees.contains(*entity))
+						},
+					)
+					.ok_or_else(|| {
+						bevyhow!("the channel's route is under no router")
+					})?;
+				world.get_entity(parent)?;
+				world
+					.spawn((
+						ChildOf(parent),
+						PageHost::open_unpainted(router, url),
+					))
+					.id()
+					.xok()
+			})
+			.await?;
+		PageHost::bound_page(&world.entity(surface)).await?;
+		world
+			.with(move |world: &mut World| {
+				Self::on_page(world, surface, admits, &path)
+			})
+			.await
+	}
+
+	/// The tab of the page `surface` shows.
+	fn on_page(
+		world: &mut World,
+		surface: Entity,
+		admits: TabAdmits,
+		path: &str,
+	) -> Result<Self> {
+		let windows = world
+			.with_state::<(Query<Entity, With<PageWindow>>, SurfaceQuery), _>(
+				|(windows, surfaces)| {
+					windows
+						.iter()
+						.filter(|window| {
+							surfaces.surface_of(*window) == Some(surface)
+						})
+						.collect::<Vec<_>>()
+				},
+			);
+		let [window] = windows[..] else {
+			bevybail!(
+				"the page at `{path}` has {} windows onto a thread, and a tab shows one",
+				windows.len()
+			);
+		};
+		let composer = world
+			.query_filtered::<(Entity, &ThreadRef), With<CreatePostForm>>()
+			.iter(world)
+			.find(|(_, thread)| thread.thread() == window)
+			.map(|(entity, _)| entity);
+		Self {
+			admits,
+			window,
+			composer,
+			sent: None,
+			drawing: false,
+		}
+		.xok()
+	}
+}
+
+/// System: send each tab what changed in its window since it was last sent
+/// some, once it has drawn that, so a slow one is owed one message however
+/// long the reply.
+pub(super) fn send_tab_posts(
+	mut tabs: Query<(Entity, &mut ServedTab)>,
+	windows: Query<(&Thread, &ThreadRecords)>,
+	mut commands: Commands,
+) -> Result {
+	for (socket, mut tab) in tabs.iter_mut() {
+		let Ok((thread, records)) = windows.get(tab.window) else {
+			// its page went, ie the entry reloaded: closed, it joins afresh
+			commands
+				.entity(socket)
+				.remove::<ServedTab>()
+				.trigger_target(MessageSend(Message::Close(None)));
+			continue;
+		};
+		let revision = records.revision();
+		if tab.drawing || tab.sent == Some(revision) {
+			continue;
+		}
+		let posts = ThreadPosts::since(thread.id(), records, tab.sent);
+		tab.sent = Some(revision);
+		tab.drawing = true;
+		commands
+			.entity(socket)
+			.trigger_target(ClientIoSend::new(&posts)?);
+	}
+	Ok(())
+}
+
+/// Observer: a tab drew what it was sent.
+pub(super) fn tab_drew(ev: On<GotPosts>, mut tabs: Query<&mut ServedTab>) {
+	if let Ok(mut tab) = tabs.get_mut(ev.target()) {
+		tab.drawing = false;
+	}
+}
+
+/// Observer: ask what a tab asks of the window held for it, as its composer's
+/// actor, whoever the tab is judged again first.
+pub(super) fn tab_asked(
+	ev: On<TabAsk>,
+	tabs: Query<(&ServedTab, &ClientIoClient)>,
+	composers: Query<&CreatePostForm>,
+	mut commands: AsyncCommands,
+) -> Result {
+	let socket = ev.target();
+	let TabAsk { number, intent } = ev.event().clone();
+	let Ok((tab, client)) = tabs.get(socket) else {
+		commands
+			.commands
+			.entity(socket)
+			.trigger_target(ClientIoSend::new(&TabAnswer {
+				number,
+				refused: Some("this tab has joined no thread".into()),
+			})?);
+		return Ok(());
+	};
+	let (admits, window, client) = (tab.admits, tab.window, client.clone());
+	let actor = tab
+		.composer
+		.and_then(|composer| composers.get(composer).ok())
+		.map(|composer| composer.actor.clone());
+	commands.run(async move |world: AsyncWorld| -> Result {
+		let entity = world.entity(socket);
+		if let Err(err) = admits.check(&world, &client).await {
+			let refused = Some(err.to_string());
+			entity
+				.trigger_target(ClientIoSend::new(&TabAnswer {
+					number,
+					refused,
+				})?)
+				.await
+				.ok();
+			entity
+				.trigger_target(MessageSend(Message::Close(None)))
+				.await
+				.ok();
+			return Ok(());
+		}
+		world
+			.with(move |world: &mut World| -> Result {
+				if world.get_entity(socket).is_err() {
+					return Ok(());
+				}
+				let asker =
+					world.spawn((ChildOf(socket), AskedByTab(number))).id();
+				let ask = AskThread {
+					window,
+					asker,
+					actor: actor.clone().flatten(),
+					intent,
+				};
+				// a page that draws no composer offers nothing to write
+				match actor.is_some() || ask.intent == ThreadIntent::ReadOlder {
+					true => world.trigger(ask),
+					false => world.trigger(
+						ask.answer(Err(bevyhow!("this page takes no posts"))),
+					),
+				}
+				Ok(())
+			})
+			.await
+	});
+	Ok(())
+}
+
+/// Observer: tell a tab what became of what it asked.
+pub(super) fn answer_tab(
+	ev: On<ThreadAnswer>,
+	asked: Query<(&AskedByTab, &ChildOf)>,
+	mut commands: Commands,
+) -> Result {
+	let Ok((AskedByTab(number), socket)) = asked.get(ev.asker) else {
+		return Ok(());
+	};
+	let answer = ClientIoSend::new(&TabAnswer {
+		number: *number,
+		refused: ev.refused.clone(),
+	})?;
+	commands.entity(socket.parent()).trigger_target(answer);
+	commands.entity(ev.asker).try_despawn();
+	Ok(())
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+	use crate::types::hold_thread::held_test::*;
+	use crate::types::page_window::page_test::*;
+	use crate::ui::tab_window::TabConnection;
+	use crate::ui::test_ext::*;
+	use beet_net::prelude::*;
+	use beet_scene::prelude::*;
+	// explicit: `sockets::Message` must win over the preludes'
+	use beet_net::sockets::Message;
+	use bevy::math::UVec2;
+
+	/// A server's pages, each taking the tabs of its own machine, and the
+	/// router a browser runs for the same ones, in one world.
+	struct Tabs {
+		app: App,
+		server: Entity,
+		browser: Entity,
+	}
+
+	/// One tab: its window and connection in the browser and its client in
+	/// the server, with the frames the server sent it.
+	#[derive(Clone)]
+	struct Tab {
+		window: Entity,
+		connection: Entity,
+		client: Entity,
+		frames: Store<Vec<String>>,
+		/// Whether what the browser sends reaches the server.
+		heard: Store<bool>,
+	}
+
+	/// The request a tab's socket opens with, holding one header.
+	fn opened_with(header: &str, value: &str) -> RequestParts {
+		Request::get(ClientIo::PATH)
+			.with_header_raw(header, value)
+			.parts()
+			.clone()
+	}
+
+	impl Tabs {
+		async fn new() -> Self {
+			let (mut app, server, _) = pages().await;
+			let routes = app
+				.world_mut()
+				.query_filtered::<Entity, With<MountThreadStore>>()
+				.iter(app.world())
+				.collect::<Vec<_>>();
+			for route in routes {
+				app.world_mut().entity_mut(route).insert(ThreadTabs {
+					admits: TabAdmits::Local,
+				});
+			}
+			let page = |path: &str, actor: &str| {
+				format!(
+					r#"<Route path="{path}" {{PrefabPage}}><template>
+	<Thread bx:ref="{path}" {{TabWindow{{server:"http://127.0.0.1:1"}}}}/>
+	<ThreadView {{ThreadRef($entity:{path})}}/>
+	<CreatePostForm {actor} {{ThreadRef($entity:{path})}}/>
+</template></Route>"#
+				)
+				.replace("stream\"", "stream/:topic\"")
+				.replace("bx:ref=\"stream/:topic\"", "bx:ref=\"stream\"")
+			};
+			let routes = [
+				page("ann", r#"actor="ann""#),
+				page("bob", r#"actor="bob""#),
+				page("stream", ""),
+			]
+			.join("\n");
+			let body = BsxParser::body(
+				app.world(),
+				&format!("<Router>{routes}</Router>"),
+			)
+			.unwrap();
+			let browser = app.world_mut().spawn_template(body).unwrap().id();
+			Self {
+				app,
+				server,
+				browser,
+			}
+		}
+
+		/// Open a tab at `path`, joined to its server as a socket opening
+		/// does, its request saying it came from this machine.
+		async fn open(&mut self, path: &str) -> Tab {
+			let tab = self.connect(path).await;
+			let connection = tab.connection;
+			pump_until_yielding(&mut self.app, "joined", |world| {
+				world.get::<TabConnection>(connection).unwrap().joined()
+			})
+			.await;
+			tab
+		}
+
+		/// As [`Self::open`], whatever the server answers.
+		async fn connect(&mut self, path: &str) -> Tab {
+			let known = self.connections();
+			open_surface(&mut self.app, self.browser, path, UVec2::new(48, 16));
+			pump_until_yielding(&mut self.app, "built", |world| {
+				world
+					.query_filtered::<Entity, With<TabConnection>>()
+					.iter(world)
+					.any(|entity| !known.contains(&entity))
+			})
+			.await;
+			let connection = self
+				.connections()
+				.into_iter()
+				.find(|entity| !known.contains(entity))
+				.unwrap();
+			let window = self
+				.app
+				.world()
+				.get::<ChildOf>(connection)
+				.unwrap()
+				.parent();
+			let request = opened_with("host", "localhost:1");
+			self.dial(window, connection, request)
+		}
+
+		fn connections(&mut self) -> Vec<Entity> {
+			self.app
+				.world_mut()
+				.query_filtered::<Entity, With<TabConnection>>()
+				.iter(self.app.world())
+				.collect()
+		}
+
+		/// Join `connection` to a client of the server opened by `request`.
+		fn dial(
+			&mut self,
+			window: Entity,
+			connection: Entity,
+			request: RequestParts,
+		) -> Tab {
+			let route = self.server;
+			let world = self.app.world_mut();
+			let channel = world.spawn(ClientIo).id();
+			let client = world
+				.spawn((ChildOf(channel), ClientIoClient { request, route }))
+				.id();
+			let frames = Store::<Vec<String>>::default();
+			let heard = Store::new(true);
+			let (sent, hears) = (frames.clone(), heard.clone());
+			world.entity_mut(client).observe_any(
+				move |ev: On<MessageSend>, mut commands: Commands| {
+					if let Message::Text(text) = ev.event().inner() {
+						sent.push(text.to_string());
+					}
+					commands.entity(connection).trigger_target(MessageRecv(
+						ev.event().inner().clone(),
+					));
+				},
+			);
+			world.entity_mut(connection).observe_any(
+				move |ev: On<MessageSend>, mut commands: Commands| {
+					if hears.get() {
+						commands.entity(client).trigger_target(MessageRecv(
+							ev.event().inner().clone(),
+						));
+					}
+				},
+			);
+			world.entity_mut(connection).trigger_target(SocketReady);
+			world.flush();
+			Tab {
+				window,
+				connection,
+				client,
+				frames,
+				heard,
+			}
+		}
+
+		/// Pump until `tab` shows `text`.
+		async fn shows(&mut self, tab: &Tab, text: &str) {
+			let window = tab.window;
+			pump_until_yielding(&mut self.app, text, |world| {
+				window_texts(world, window)
+					.iter()
+					.any(|shown| shown == text)
+			})
+			.await;
+		}
+
+		/// Submit `text` on the composer of `window`.
+		fn submit(&mut self, window: Entity, text: &str) -> Entity {
+			let form = self
+				.app
+				.world_mut()
+				.query_filtered::<(Entity, &ThreadRef), With<CreatePostForm>>()
+				.iter(self.app.world())
+				.find(|(_, thread)| thread.thread() == window)
+				.unwrap()
+				.0;
+			submit_on(&mut self.app, form, text);
+			form
+		}
+
+		/// What the server answers `intent`, sent by `tab` with no composer.
+		async fn asked(
+			&mut self,
+			tab: &Tab,
+			intent: ThreadIntent,
+		) -> Option<String> {
+			let before = tab.frames.get().len();
+			let ask = ClientIoSend::new(&TabAsk {
+				number: 7_000,
+				intent,
+			})
+			.unwrap();
+			self.app
+				.world_mut()
+				.entity_mut(tab.connection)
+				.trigger_target(ask);
+			let frames = tab.frames.clone();
+			let answer = move || {
+				frames.get().into_iter().skip(before).find_map(|frame| {
+					Value::parse_json(&frame)
+						.ok()?
+						.into_serde::<TabAnswer>()
+						.ok()
+						.filter(|answer| answer.number == 7_000)
+				})
+			};
+			let answered = answer.clone();
+			pump_until_yielding(&mut self.app, "answered", move |_| {
+				answered().is_some()
+			})
+			.await;
+			answer().unwrap().refused
+		}
+	}
+
+	/// Two tabs and a terminal on one thread each see what the others post,
+	/// each posting as its page's composer says.
+	#[beet_core::test]
+	async fn tabs_and_a_terminal_share_a_thread() {
+		let mut tabs = Tabs::new().await;
+		let server = tabs.server;
+		let terminal = open_page(&mut tabs.app, server, "ann").await;
+		let terminal = window_of(tabs.app.world_mut(), terminal);
+		let ann = tabs.open("ann").await;
+		let bob = tabs.open("bob").await;
+		tabs.submit(terminal, "from the terminal");
+		tabs.shows(&ann, "from the terminal").await;
+		tabs.shows(&bob, "from the terminal").await;
+		tabs.submit(bob.window, "from a tab");
+		tabs.shows(&ann, "from a tab").await;
+		tabs.shows(&bob, "from a tab").await;
+		let records = tabs.app.world().get::<ThreadRecords>(terminal).unwrap();
+		records
+			.posts()
+			.iter()
+			.find(|post| post.text() == Some("from a tab"))
+			.unwrap()
+			.author()
+			.clone()
+			.xpect_eq(actor_id!("bob"));
+	}
+
+	/// A reply grows in a tab as it streams, and the thread stops being held
+	/// once its last tab leaves.
+	#[beet_core::test]
+	async fn a_reply_grows_in_a_tab() {
+		let mut tabs = Tabs::new().await;
+		let tab = tabs.open("stream/rust").await;
+		let window = tab.window;
+		pump_until_yielding(&mut tabs.app, "streamed", |world| {
+			world.get::<ThreadRecords>(window).is_some()
+				&& streams(world, window, "thinking")
+		})
+		.await;
+		tabs.app.world_mut().entity_mut(tab.client).despawn();
+		pump_until_yielding(&mut tabs.app, "torn down", |world| {
+			held(world).is_empty()
+		})
+		.await;
+	}
+
+	/// A tab that has yet to draw what it was sent is sent no more, then all
+	/// it missed at once.
+	#[beet_core::test]
+	async fn a_slow_tab_is_owed_one_frame() {
+		let mut tabs = Tabs::new().await;
+		let server = tabs.server;
+		let terminal = open_page(&mut tabs.app, server, "ann").await;
+		let terminal = window_of(tabs.app.world_mut(), terminal);
+		let tab = tabs.open("bob").await;
+		tabs.submit(terminal, "first");
+		tabs.shows(&tab, "first").await;
+		pump_for(&mut tabs.app, Duration::from_millis(20));
+		tab.heard.set(false);
+		let before = tab.frames.get().len();
+		for text in ["second", "third", "fourth"] {
+			tabs.submit(terminal, text);
+			pump_for(&mut tabs.app, Duration::from_millis(20));
+		}
+		(tab.frames.get().len() - before).xpect_eq(1);
+		tab.heard.set(true);
+		let drew = ClientIoSend::new(&GotPosts {}).unwrap();
+		tabs.app
+			.world_mut()
+			.entity_mut(tab.connection)
+			.trigger_target(drew);
+		tabs.shows(&tab, "fourth").await;
+		(tab.frames.get().len() - before).xpect_eq(2);
+	}
+
+	/// What was deleted or edited away is in nothing sent to a tab joining
+	/// after.
+	#[beet_core::test]
+	async fn a_tab_is_sent_what_is_shown() {
+		let mut tabs = Tabs::new().await;
+		let first = tabs.open("ann").await;
+		tabs.submit(first.window, "a secret");
+		tabs.shows(&first, "a secret").await;
+		tabs.submit(first.window, "a mistake");
+		tabs.shows(&first, "a mistake").await;
+		let id = |tabs: &Tabs, text: &str| {
+			tabs.app
+				.world()
+				.get::<ThreadRecords>(first.window)
+				.unwrap()
+				.posts()
+				.iter()
+				.find(|post| post.text() == Some(text))
+				.unwrap()
+				.id()
+		};
+		let (secret, mistake) = (id(&tabs, "a secret"), id(&tabs, "a mistake"));
+		tabs.asked(&first, ThreadIntent::Delete { post: secret })
+			.await
+			.xpect_none();
+		tabs.asked(&first, ThreadIntent::Edit {
+			post: mistake,
+			text: "corrected".into(),
+		})
+		.await
+		.xpect_none();
+		tabs.shows(&first, "corrected").await;
+		let second = tabs.open("bob").await;
+		tabs.shows(&second, "corrected").await;
+		let frames = second.frames.get().join("\n");
+		frames.contains("a secret").xpect_false();
+		frames.contains("a mistake").xpect_false();
+	}
+
+	/// The server refuses what the page does not offer, whatever the tab
+	/// sends, and changes nothing.
+	#[beet_core::test]
+	async fn refuses_what_the_page_does_not_offer() {
+		let mut tabs = Tabs::new().await;
+		let ann = tabs.open("ann").await;
+		let bob = tabs.open("bob").await;
+		tabs.submit(ann.window, "mine");
+		tabs.shows(&bob, "mine").await;
+		let records = |tabs: &Tabs| {
+			tabs.app
+				.world()
+				.get::<ThreadRecords>(bob.window)
+				.unwrap()
+				.posts()
+				.to_vec()
+		};
+		let before = records(&tabs);
+		let post = before
+			.iter()
+			.find(|post| post.text() == Some("mine"))
+			.unwrap()
+			.id();
+		for (intent, why) in [
+			(
+				ThreadIntent::Edit {
+					post,
+					text: "yours".into(),
+				},
+				"only its author",
+			),
+			(ThreadIntent::Delete { post }, "only its author"),
+			(
+				ThreadIntent::Choose {
+					choice: post,
+					option: "allow_once".into(),
+				},
+				"is no choice",
+			),
+			(ThreadIntent::Post { text: " ".into() }, "says something"),
+			(
+				ThreadIntent::Post {
+					text: "long".repeat(ThreadIntent::MAX_TEXT),
+				},
+				"at most 64 KB",
+			),
+		] {
+			tabs.asked(&bob, intent).await.unwrap().xpect_contains(why);
+		}
+		records(&tabs).xpect_eq(before);
+		// a refusal is shown beneath the composer, which keeps the text
+		let form =
+			tabs.submit(bob.window, &"long".repeat(ThreadIntent::MAX_TEXT));
+		pump_until_yielding(&mut tabs.app, "refused", |world| {
+			world
+				.query_filtered::<&ChildOf, With<ComposerRefusal>>()
+				.iter(world)
+				.any(|parent| parent.parent() == form)
+		})
+		.await;
+	}
+
+	/// A page declaring no tabs, and one for the operator alone, refuse a
+	/// stranger's, and one that knew its operator hears nothing more of them
+	/// once they sign out.
+	#[beet_core::test]
+	async fn admits_whom_the_page_says() {
+		let mut tabs = Tabs::new().await;
+		let temp = TempDir::new().unwrap();
+		let login = OperatorLogin {
+			path: temp.join("operator.json").to_string().into(),
+			..default()
+		};
+		let server = tabs.server;
+		let link = login.link().unwrap();
+		tabs.app.world_mut().entity_mut(server).insert(login);
+		tabs.app.world_mut().spawn((ChildOf(server), children![
+			OperatorSignIn,
+			(PathPartial::new("operator/sign-out"), OperatorSignOut)
+		]));
+		let routes = tabs
+			.app
+			.world_mut()
+			.query_filtered::<Entity, With<ThreadTabs>>()
+			.iter(tabs.app.world())
+			.collect::<Vec<_>>();
+		for route in &routes {
+			tabs.app
+				.world_mut()
+				.entity_mut(*route)
+				.insert(ThreadTabs::default());
+		}
+		let refused = |tab: &Tab| tab.frames.get().join("\n");
+		let stranger = tabs.connect("ann").await;
+		let frames = stranger.frames.clone();
+		pump_until_yielding(&mut tabs.app, "refused", move |_| {
+			!frames.get().is_empty()
+		})
+		.await;
+		refused(&stranger).as_str().xpect_contains("not signed in");
+
+		let signed_in = tabs
+			.app
+			.world_mut()
+			.entity_mut(server)
+			.exchange(Request::post(link.path_and_query()))
+			.await;
+		let cookie = signed_in
+			.headers()
+			.first_raw("set-cookie")
+			.and_then(|cookie| cookie.split(';').next())
+			.unwrap()
+			.to_string();
+		let request = opened_with("cookie", &cookie);
+		let known = tabs.dial(stranger.window, stranger.connection, request);
+		tabs.asked_once_joined(&known, "signed in").await;
+		tabs.app
+			.world_mut()
+			.entity_mut(server)
+			.exchange(Operator::stamp(Request::get("operator/sign-out")))
+			.await
+			.status()
+			.xpect_eq(StatusCode::OK);
+		tabs.asked(&known, ThreadIntent::Post {
+			text: "signed out".into(),
+		})
+		.await
+		.unwrap()
+		.xpect_contains("not signed in");
+	}
+
+	impl Tabs {
+		/// Post `text` from `tab` once its thread has landed.
+		async fn asked_once_joined(&mut self, tab: &Tab, text: &str) {
+			let client = tab.client;
+			pump_until_yielding(&mut self.app, "joined", |world| {
+				world.get::<ServedTab>(client).is_some()
+			})
+			.await;
+			self.asked(tab, ThreadIntent::Post { text: text.into() })
+				.await
+				.xpect_none();
+			self.shows(tab, text).await;
+		}
+	}
+
+	/// A tab whose connection closes refuses what is asked, keeping its text,
+	/// and joins afresh with nothing shown twice once redialed.
+	#[beet_core::test]
+	async fn a_redialed_tab_joins_afresh() {
+		let mut tabs = Tabs::new().await;
+		let tab = tabs.open("ann").await;
+		tabs.submit(tab.window, "before");
+		tabs.shows(&tab, "before").await;
+		// the socket is gone at both ends, so nothing more crosses it
+		tab.heard.set(false);
+		let world = tabs.app.world_mut();
+		world.entity_mut(tab.client).despawn();
+		world
+			.entity_mut(tab.connection)
+			.trigger_target(SocketClosed);
+		world.flush();
+		let form = tabs.submit(tab.window, "while away");
+		tabs.app.update();
+		tabs.app
+			.world_mut()
+			.query_filtered::<&ChildOf, With<ComposerRefusal>>()
+			.iter(tabs.app.world())
+			.any(|parent| parent.parent() == form)
+			.xpect_true();
+		let request = opened_with("host", "localhost:1");
+		let again = tabs.dial(tab.window, tab.connection, request);
+		tabs.asked_once_joined(&again, "after").await;
+		window_texts(tabs.app.world(), tab.window)
+			.xpect_eq(["before", "after"].map(String::from).to_vec());
+	}
+}

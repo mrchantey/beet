@@ -34,8 +34,9 @@ page = ["action", "beet_net/page"]
 acp = ["action", "dep:agent-client-protocol-schema"]
 # Reactive chat UI on top of beet_ui: the `ThreadView` charcell widget and the
 # `ThreadRecords` -> `Document` projection. Pulls beet_ui's template + charcell
-# (`tui`) stack plus the reactive document chain.
-ui = ["dep:beet_ui", "dep:beet_scene", "action"]
+# (`tui`) stack plus the reactive document chain, and the channel a browser's
+# window of a thread is served over.
+ui = ["dep:beet_ui", "dep:beet_scene", "action", "beet_router/client_io"]
 # A native realtime connection (`NativeRealtime`): `beet_net`'s WebRTC peer
 # joined to `beet_av`'s microphone and speaker through its capture and playout,
 # installed as the default transport. Native only; it needs what `beet_av`'s

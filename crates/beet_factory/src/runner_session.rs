@@ -28,6 +28,7 @@
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_net::prelude::*;
+use beet_router::prelude::OperatorOnly;
 use beet_thread::prelude::*;
 use std::path::Path;
 use std::path::PathBuf;
@@ -736,9 +737,13 @@ pub(crate) fn sync_factory(
 /// beet start factory-chat
 /// beet start factory-chat --urgent    # r1 and r2 first
 /// ```
+///
+/// It starts a program as the operator, so it takes nobody else's request
+/// ([`OperatorOnly`]).
 #[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
+#[require(OperatorOnly)]
 pub async fn StartPlan(
 	/// The plan to start, an approved plan's folder name.
 	#[param(path)]

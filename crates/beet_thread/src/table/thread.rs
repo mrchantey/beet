@@ -83,6 +83,9 @@ impl Thread {
 	/// Mint this record a new id, for a thread whose id another already took.
 	#[cfg(any(test, feature = "action"))]
 	pub(crate) fn remint(&mut self) { self.id = ThreadId::now(); }
+	/// Name this record another's id, as a tab's takes its server's.
+	#[cfg(feature = "ui")]
+	pub(crate) fn set_id(&mut self, id: ThreadId) { self.id = id; }
 	pub fn name(&self) -> &str { &self.name }
 
 	/// The post whose action started this thread.

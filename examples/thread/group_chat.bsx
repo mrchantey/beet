@@ -13,18 +13,36 @@ view and composer, both posting as Bob. A post in any window shows in every othe
 once (window sync) and is stored once, as rows of the json file under
 `target/group_chat` that `{JsonTableStore}` keeps, so a re-run continues the chat.
 
-Adding `http` to the servers serves the same pages to a browser, to read: an http `GET`
-opens the thread, renders the stored posts and changes nothing, so it draws no composer.
+Adding `http` to the servers serves the same pages to a browser, once its runtime is
+built:
+
+    just build-wasm-thread
+    beet --entry=examples/thread/group_chat.bsx --server=tui,ssh,http
+    # then open http://localhost:8337 and http://localhost:8337/guest
+
+The served page holds the stored posts and no composer, and boots `group_chat/main.bsx` in
+the tab, an entry of its own whose window takes the thread from this one (`<TabWindow>`),
+so the tab reads and posts beside the terminals, as whoever this page's composer says.
+Only that directory is served to it, never a thread's rows. `{ThreadTabs}` says whose tabs
+take part, here any on this machine, addressing it as `localhost`.
 
 There is nothing to run: people post whenever they like, so neither route holds a
 behavior. Each actor's id is its name in kebab-case, `ann` and `bob`, which is how
 each composer names its author and each window finds the stored thread's actors.
 -->
+<Package name="group-chat" version="0.1.0">
+	<Runtime name="beet-thread" platform="browser" features=["web_thread"]/>
+</Package>
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
-	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
-	<Router {Layout(Template("PageShell"))}>
+	<!-- the server's binary, or the runtime a tab boots -->
+	<RequireCfg cfg="feature:web_thread || (feature:thread && feature:tui && feature:ssh)"/>
+	<Router {Layout(Document("templates/TabShell.bsx"))}>
+		<!-- what a tab boots: its runtime, its entry and the channel to its thread -->
+		<ServeRuntimes/>
+		<Route path="tab" {ServeBlobs} {FsStore{path:"examples/thread/group_chat"}}/>
+		<ClientIoRoute/>
 		<FsStore path="target/group_chat" {JsonTableStore}>
-			<Route path="/" {(PrefabPage, MountThreadStore{path:"group_chat"})}>
+			<Route path="/" {(PrefabPage, MountThreadStore{path:"group_chat"}, ThreadTabs{admits:Local})}>
 				<template>
 					<Thread bx:ref="home" {PageWindow}>
 						<CreateActor name="Ann" kind="User"/>
@@ -33,7 +51,7 @@ each composer names its author and each window finds the stored thread's actors.
 					<CreatePostForm actor="ann" {ThreadRef($entity:home)}/>
 				</template>
 			</Route>
-			<Route path="guest" {(PrefabPage, MountThreadStore{path:"group_chat"})}>
+			<Route path="guest" {(PrefabPage, MountThreadStore{path:"group_chat"}, ThreadTabs{admits:Local})}>
 				<template>
 					<Thread bx:ref="guest" {PageWindow}>
 						<CreateActor name="Bob" kind="User"/>

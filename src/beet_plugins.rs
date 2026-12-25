@@ -118,14 +118,14 @@ impl PluginGroup for BeetPlugins {
 			}
 		}
 		// the agent-thread runtime (+ its chat UI under `ui`): beet_thread's own
-		// capability, linked by the `thread` feature independent of the example
+		// capability, linked by the `thread_view` feature independent of the example
 		// wiring, so a `<Thread>` entry runs without `extra`.
-		#[cfg(feature = "thread")]
+		#[cfg(feature = "thread_view")]
 		{
 			builder =
 				builder.add(beet_thread::prelude::ThreadPlugin::default());
 		}
-		#[cfg(all(feature = "thread", feature = "ui"))]
+		#[cfg(all(feature = "thread_view", feature = "ui"))]
 		{
 			builder = builder.add(beet_thread::prelude::ThreadUiPlugin);
 		}

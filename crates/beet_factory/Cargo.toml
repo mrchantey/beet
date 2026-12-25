@@ -28,7 +28,7 @@ beet_action = { workspace = true }
 # a session's thread store and the command starting one
 beet_net = { workspace = true }
 # a session's thread, its harness speaking ACP, and the window onto it
-beet_thread = { workspace = true, features = ["fs", "acp", "ui"] }
+beet_thread = { workspace = true, features = ["fs", "agent", "acp", "ui"] }
 
 [dev-dependencies]
 beet_core = { workspace = true, features = ["testing"] }

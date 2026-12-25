@@ -799,10 +799,17 @@ mod test {
 
 		click(&mut app, buttons[0]);
 		composer_text(&mut app).xpect_eq("helo");
+		let input = element_by_tag(&mut app, "input").unwrap();
+		app.world_mut()
+			.entity_mut(input)
+			.insert(Value::str("hello"));
 		submit(&mut app, "hello");
-		// `helo` is no part of `hello`, so the original is nowhere on screen
-		drive_until(&mut app, surface, "(edited)")
-			.xpect_contains("hello")
+		drive_until(&mut app, surface, "(edited)").xpect_contains("hello");
+		// the composer empties once it hears the edit is made; `helo` is no
+		// part of `hello`, so the original is then nowhere on screen
+		app.update();
+		composer_text(&mut app).xpect_eq("");
+		surface_frame(&mut app, surface)
 			.xnot()
 			.xpect_contains("helo");
 
