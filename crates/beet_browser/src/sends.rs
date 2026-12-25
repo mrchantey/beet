@@ -5,8 +5,12 @@ use beet_net::prelude::*;
 /// reads the whole of a shared page and sends only this.
 ///
 /// It is checked twice, neither check relying on the other: by
-/// [`send`](Self::send), and by the browser, whose policy the extension's build
-/// writes from every one its entry declares.
+/// [`send`](Self::send) against what this route declares, and as anything leaves
+/// the runtime against every one the entry declared as it was built
+/// ([`OutboundHosts`]), which nothing loaded since can add to. The browser holds
+/// an extension to those too, by the policy its build writes, unless its users
+/// sign in at any provider
+/// ([`ExtensionSignIn`](crate::prelude::ExtensionSignIn)).
 ///
 /// ```bsx
 /// <AnswerWithModel {Sends{conversations:["model.example.org"]}}/>
@@ -67,12 +71,9 @@ impl Sends {
 			SentContent::Page => ("a page", &self.pages),
 		};
 		let host = url.host().unwrap_or_default();
-		let safe = *url.scheme() == Scheme::Https || url.is_loopback();
-		// what a browser may read as another host than this names no host
-		let plain = url
-			.authority()
-			.is_some_and(|authority| !authority.contains(['@', '\\']));
-		if safe && plain && hosts.iter().any(|pattern| pattern.matches(host)) {
+		if OutboundHosts::secured_host(url).is_some_and(|host| {
+			hosts.iter().any(|pattern| pattern.matches(host))
+		}) {
 			return Ok(());
 		}
 		HttpError::new(

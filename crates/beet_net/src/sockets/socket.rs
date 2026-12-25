@@ -1,3 +1,5 @@
+#[cfg(feature = "std")]
+use crate::prelude::OutboundHosts;
 use crate::prelude::PeerTrust;
 use beet_core::prelude::Url;
 use beet_core::prelude::*;
@@ -263,7 +265,10 @@ impl Socket {
 		url: impl Into<Url>,
 		trust: PeerTrust,
 	) -> Result<Socket> {
-		Self::try_install_default_client()?(url.into(), trust).await
+		let url = url.into();
+		#[cfg(feature = "std")]
+		OutboundHosts::admit(&url)?;
+		Self::try_install_default_client()?(url, trust).await
 	}
 	/// Returns an [`OnSpawn`] callback that connects to the URL and inserts the socket.
 	pub fn insert_on_connect(url: impl Into<Url>) -> OnSpawn {
