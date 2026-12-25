@@ -347,8 +347,13 @@ impl PdsHost {
 				Self::sooner(&mut next, owed.delivery.due);
 				continue;
 			}
-			let handed =
-				self.tell_revoked(did, &owed).await.unwrap_or(Handed::Later);
+			let handed = match self.listing(&owed.repo).await {
+				// the row that ended them is asked of each read here
+				Ok(_) => Handed::Done,
+				Err(_) => {
+					self.tell_revoked(did, &owed).await.unwrap_or(Handed::Later)
+				}
+			};
 			let retry = Self::handed(&table, &owed, handed, |delivery| {
 				OwedRevocation {
 					delivery,
@@ -547,6 +552,8 @@ impl PdsHost {
 			.await?;
 		Self::sweep_table::<HostedCode>(rows, |row| row.expiry <= now).await?;
 		Self::sweep_table::<HostedCredential>(rows, |row| row.expiry <= now)
+			.await?;
+		Self::sweep_table::<HostedDelegation>(rows, |row| row.expiry <= now)
 			.await?;
 		Self::sweep_table::<SpentToken>(rows, |row| row.expiry <= now).await?;
 		// kept until a space's next write would have said it lapsed

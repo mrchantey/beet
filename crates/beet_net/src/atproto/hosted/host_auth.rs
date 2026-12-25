@@ -15,6 +15,10 @@ pub(super) struct PdsCaller {
 	pub sign_in: HostedSignIn,
 	/// What an app holding it was granted, `None` for no app's.
 	grants: Option<ScopeGrants>,
+	/// The member who approved the sign in to a group and what their roles
+	/// hold now, which bounds whatever the app was granted, `None` for a
+	/// sign in to any other account and for the group's own.
+	member: Option<(Did, ScopeGrants)>,
 	/// The account's standing.
 	pub status: AccountStatus,
 }
@@ -24,7 +28,7 @@ impl PdsCaller {
 	/// app password.
 	pub fn person(&self) -> Result {
 		match &self.sign_in.means {
-			SignInMeans::Person => OK,
+			SignInMeans::Person if self.member.is_none() => OK,
 			_ => Err(self.refusal("only the person signed in themself")),
 		}
 	}
@@ -33,8 +37,9 @@ impl PdsCaller {
 	pub fn trusted(
 		&self,
 		what: &str,
-		allowed: impl FnOnce(&ScopeGrants) -> bool,
+		allowed: impl Fn(&ScopeGrants) -> bool,
 	) -> Result {
+		self.held(&allowed)?;
 		match (&self.sign_in.means, &self.grants) {
 			(SignInMeans::Person, _) => OK,
 			(SignInMeans::App { .. }, Some(grants)) if allowed(grants) => OK,
@@ -46,10 +51,42 @@ impl PdsCaller {
 	pub fn granted(
 		&self,
 		what: &str,
-		allowed: impl FnOnce(&ScopeGrants) -> bool,
+		allowed: impl Fn(&ScopeGrants) -> bool,
 	) -> Result {
+		self.held(&allowed)?;
 		match &self.grants {
 			Some(grants) if !allowed(grants) => Err(self.refusal(what)),
+			_ => OK,
+		}
+	}
+
+	/// The member a group's sign in was approved by, `None` for any other.
+	pub fn approver(&self) -> Option<&Did> {
+		self.member.as_ref().map(|(member, _)| member)
+	}
+
+	/// Refuse what `allowed` refuses of the roles of the member acting as a
+	/// group.
+	fn held(&self, allowed: &impl Fn(&ScopeGrants) -> bool) -> Result {
+		match &self.member {
+			Some((_, held)) if !allowed(held) => Err(PdsRefusal::forbidden(
+				"Forbidden",
+				"your roles in the group don't allow this",
+			)
+			.into()),
+			_ => OK,
+		}
+	}
+
+	/// Refuse a file of `media` this caller may not upload. Whoever may write
+	/// any record as a group may upload what it names: no permission set can
+	/// hold a `blob` scope, and a file no record names reaches nobody.
+	pub fn blob(&self, media: &MediaType) -> Result {
+		self.held(&|held| held.blob(media) || held.has_write())?;
+		match &self.grants {
+			Some(grants) if !grants.blob(media) => {
+				Err(self.refusal("one granted files of this type"))
+			}
 			_ => OK,
 		}
 	}
@@ -222,6 +259,7 @@ impl PdsHost {
 		}
 		PdsCaller {
 			grants: sign_in.grants(&token.did)?,
+			member: account.approving_member(&sign_in.approver).await?,
 			did: token.did,
 			sign_in,
 			status,

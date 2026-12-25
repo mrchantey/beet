@@ -118,6 +118,19 @@ impl PdsHost {
 		.xok()
 	}
 
+	/// `caller`'s repo in `space`, each write held to what a member acting as
+	/// a group may do.
+	async fn callers_repo(
+		&self,
+		caller: &PdsCaller,
+		space: &SpaceRef,
+	) -> Result<HostedPds> {
+		self.space_repo(&caller.did, space)
+			.await?
+			.with_approver(caller.approver().cloned())
+			.xok()
+	}
+
 	/// The account's repo in `space`.
 	async fn space_repo(
 		&self,
@@ -147,7 +160,7 @@ impl PdsHost {
 				Self::check_authority(caller, space)?;
 			}
 		}
-		self.space_repo(&caller.did, space).await
+		self.callers_repo(caller, space).await
 	}
 
 	fn check_authority(caller: &PdsCaller, space: &SpaceRef) -> Result {
@@ -206,7 +219,7 @@ impl PdsHost {
 			self.check_writer(&space, &caller.did).await?;
 		}
 		let written = self
-			.space_repo(&caller.did, &space)
+			.callers_repo(&caller, &space)
 			.await?
 			.write(&asked.writes, None)
 			.await
@@ -256,10 +269,8 @@ impl PdsHost {
 			self.check_own(&caller, repo).await?;
 		}
 		caller.space(&space, SpaceAct::Write("delete", "*"))?;
-		PdsProvider::clear_records(
-			&self.space_repo(&caller.did, &space).await?,
-		)
-		.await?;
+		PdsProvider::clear_records(&self.callers_repo(&caller, &space).await?)
+			.await?;
 		self.tell_neighbors(&caller.did).await?;
 		PdsAnswer::done().xok()
 	}
@@ -650,7 +661,7 @@ impl PdsHost {
 		let (commit, records) =
 			RepoArchive::read(&archive, &caller.did, &commit.space)
 				.map_err(malformed)?;
-		self.space_repo(&caller.did, &commit.space)
+		self.callers_repo(&caller, &commit.space)
 			.await?
 			.import_repo(&commit, records)
 			.await?;
@@ -685,6 +696,17 @@ impl PdsHost {
 			&self.keys(&caller.did).await?.signing,
 			Timestamp::now(),
 		)?;
+		if let Some(approver) = caller.approver() {
+			self.partition(&caller.did)?
+				.table()
+				.put(HostedDelegation {
+					id: token.jti().into(),
+					approver: approver.clone(),
+					expiry: Timestamp::from_secs(token.exp()? as i64)
+						+ Duration::from_secs(SpaceToken::CLOCK_SKEW),
+				})
+				.await?;
+		}
 		PdsAnswer::json(value!({ "token": (token.jwt.as_str()) })).xok()
 	}
 
@@ -713,11 +735,13 @@ impl PdsHost {
 			)
 			.into());
 		}
-		let reader = match input.text("delegationToken") {
+		let (reader, approver) = match input.text("delegationToken") {
 			Some(jwt) => {
-				Some(self.spend_delegation(jwt, &space, &authority).await?)
+				let (reader, approver) =
+					self.spend_delegation(jwt, &space, &authority).await?;
+				(Some(reader), approver)
 			}
-			None => None,
+			None => (None, None),
 		};
 		let notify = &input.0["notify"];
 		let registration = match notify {
@@ -734,7 +758,12 @@ impl PdsHost {
 		let path = registration
 			.as_ref()
 			.map(|asked| HostedRegistration::path_of(&space, asked));
-		if !authority.rights(&space, reader.as_ref()).await?.read {
+		let reads = async || {
+			authority
+				.may_read(&space, reader.as_ref(), approver.as_ref())
+				.await
+		};
+		if !reads().await? {
 			// whoever may no longer read is no longer told
 			if let Some(path) = &path {
 				registered.remove(path.as_str()).await?;
@@ -764,15 +793,26 @@ impl PdsHost {
 		)?;
 		let expiry =
 			now + Duration::from_secs(SpaceTokenKind::Credential.lifetime());
-		rows.table()
-			.put(HostedCredential {
-				id: credential.jti().into(),
-				space: space.clone(),
-				reader,
-				expiry,
-				revoked: false,
-			})
-			.await?;
+		let mut row = HostedCredential {
+			id: credential.jti().into(),
+			space: space.clone(),
+			reader: reader.clone(),
+			approver: approver.clone(),
+			expiry,
+			revoked: false,
+		};
+		rows.table().put(row.clone()).await?;
+		// asked again once it is there to be ended: a write that shut them
+		// out meanwhile looked for it too soon
+		if !reads().await? {
+			row.revoked = true;
+			rows.table().put(row).await?;
+			return Err(PdsRefusal::new(
+				"AccountNotAuthorized",
+				format!("the policy of `{space}` does not admit this reader"),
+			)
+			.into());
+		}
 		if let Some(asked) = &registration {
 			registered
 				.put(HostedRegistration::new(&space, asked, expiry))
@@ -789,13 +829,14 @@ impl PdsHost {
 		PdsAnswer::json(answer).xok()
 	}
 
-	/// Whom the delegation `jwt` lets read `space`, taken once.
+	/// Whom the delegation `jwt` lets read `space`, and the member who asked
+	/// where they are a group here, taken once.
 	async fn spend_delegation(
 		&self,
 		jwt: &str,
 		space: &SpaceRef,
 		authority: &HostedPds,
-	) -> Result<Did> {
+	) -> Result<(Did, Option<Did>)> {
 		let refuse = |message: String| -> BevyError {
 			PdsRefusal::new("InvalidDelegationToken", message).into()
 		};
@@ -830,7 +871,17 @@ impl PdsHost {
 			}
 			other => {
 				other?;
-				iss.xok()
+				let asked = match iss == space.authority {
+					true => {
+						authority
+							.rows()
+							.table::<HostedDelegation>()
+							.get(token.jti())
+							.await?
+					}
+					false => None,
+				};
+				(iss, asked.map(|asked| asked.approver)).xok()
 			}
 		}
 	}
@@ -1048,48 +1099,10 @@ impl PdsHost {
 		space: &SpaceRef,
 		reader: Option<&Did>,
 	) -> Result<usize> {
-		let account = self.account(&space.authority).await?;
 		self.expects(&space.authority).await?;
-		let table = account.rows().table::<HostedCredential>();
-		let now = Timestamp::now();
-		let mut ended = Vec::new();
-		for mut row in table.get_all().await? {
-			if &row.space == space
-				&& !row.revoked
-				&& row.expiry > now
-				&& reader
-					.is_none_or(|reader| row.reader.as_ref() == Some(reader))
-			{
-				ended.push(row.id.clone());
-				row.revoked = true;
-				table.put(row).await?;
-			}
-		}
-		if ended.is_empty() {
-			return Ok(0);
-		}
-		let scoped = account.with_scope(RepoScope::space(
-			space.clone(),
-			space.authority.clone(),
-		));
-		for writer in scoped.writers().await? {
-			if self.listing(&writer.repo).await.is_ok() {
-				continue;
-			}
-			account
-				.rows()
-				.table()
-				.put(OwedRevocation {
-					space: space.clone(),
-					repo: writer.repo,
-					id: Tid::now(),
-					credentials: ended.clone(),
-					delivery: Delivery::new(Duration::from_secs(
-						SpaceToken::MAX_AGE,
-					)),
-				})
-				.await?;
-		}
-		ended.len().xok()
+		self.account(&space.authority)
+			.await?
+			.end_credentials(space, reader)
+			.await
 	}
 }

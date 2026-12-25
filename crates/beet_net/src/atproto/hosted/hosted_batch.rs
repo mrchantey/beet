@@ -1,5 +1,6 @@
 //! [`HostedBatch`]: one write of a [`HostedPds`], landing whole or not at all.
 use crate::prelude::*;
+use alloc::collections::BTreeMap;
 use beet_core::prelude::*;
 use bytes::Bytes;
 
@@ -34,9 +35,11 @@ pub(super) enum Announce {
 pub(super) struct HostedBatch<'a> {
 	pds: &'a HostedPds,
 	pub account: Option<(HostedAccount, Precondition)>,
-	/// This scope's space as the batch leaves it, where it changes the space
-	/// itself: what a write of its writer set then moves on from.
-	pub space: Option<HostedSpace>,
+	/// Each space the batch changes, by path, as it leaves it.
+	spaces: BTreeMap<SmolStr, HostedSpace>,
+	/// What the batch does to each of the account's own repos in a space, by
+	/// path, committed once as it lands.
+	changes: BTreeMap<SmolStr, (HostedPds, Vec<RecordDelta>)>,
 	/// A revision the public repo's next must follow too, an import's.
 	pub after: Option<Tid>,
 	writes: Vec<TableWrite>,
@@ -47,7 +50,8 @@ impl<'a> HostedBatch<'a> {
 		Self {
 			pds,
 			account: None,
-			space: None,
+			spaces: default(),
+			changes: default(),
 			after: None,
 			writes: Vec::new(),
 		}
@@ -286,16 +290,32 @@ impl<'a> HostedBatch<'a> {
 		})
 	}
 
-	/// Fold `deltas` into a space repo's hash at one new revision, and log
-	/// them.
-	pub async fn commit_space(
+	/// Change `scope`'s repo, one of the account's own in a space, by
+	/// `deltas`, at the one revision the batch leaves it at.
+	pub fn change_space(
 		&mut self,
-		repo: &SmolStr,
+		scope: &HostedPds,
+		deltas: impl IntoIterator<Item = RecordDelta>,
+	) {
+		self.changes
+			.entry(HostedRepo::path_of(&scope.scope))
+			.or_insert_with(|| (scope.clone(), Vec::new()))
+			.1
+			.extend(deltas.into_iter().filter(|delta| {
+				let (previous, value) = delta.cids();
+				previous != value
+			}));
+	}
+
+	/// Fold `deltas` into `scope`'s hash at one new revision, and log them.
+	async fn commit_space(
+		&mut self,
+		scope: &HostedPds,
 		deltas: &[RecordDelta],
 	) -> Result {
-		let state = self
-			.pds
-			.repo_row(repo)
+		let repo = HostedRepo::path_of(&scope.scope);
+		let state = scope
+			.repo_row(&repo)
 			.await?
 			.map(|row| row.hash())
 			.transpose()?;
@@ -320,9 +340,9 @@ impl<'a> HostedBatch<'a> {
 				op,
 			})?;
 		}
-		self.tell_authority(rev, &hash).await?;
+		self.tell_authority(scope, rev, &hash).await?;
 		self.put(HostedRepo {
-			repo: repo.clone(),
+			repo,
 			rev,
 			head: RepoHead::Hash {
 				state: Value::Bytes(hash.to_bytes()),
@@ -330,39 +350,56 @@ impl<'a> HostedBatch<'a> {
 		})
 	}
 
-	/// Leave this scope's space as `row`, its authority's repo there, which
-	/// this scope is, holding what the policy publishes to the space's
-	/// readers: itself, or nothing.
-	pub async fn put_space(&mut self, row: HostedSpace) -> Result {
+	/// Leave the space of `scope`, its authority's repo there, as `row`,
+	/// holding what the policy publishes to the space's readers: itself, or
+	/// nothing.
+	pub async fn put_space(
+		&mut self,
+		scope: &HostedPds,
+		row: HostedSpace,
+	) -> Result {
 		let (collection, rkey) = (SpacePolicyRecord::COLLECTION, Rkey::SELF);
 		let delta = RecordDelta {
-			previous: self.pds.value(&collection, &rkey).await?,
+			previous: scope.value(&collection, &rkey).await?,
 			value: row.published_policy()?,
 			collection,
 			rkey,
 		};
-		self.space = Some(row);
-		let (previous, value) = delta.cids();
-		if previous == value {
-			return OK;
-		}
-		let repo = HostedRepo::path_of(&self.pds.scope);
-		self.records(&repo, core::slice::from_ref(&delta))?;
-		self.commit_space(&repo, &[delta]).await
+		self.change_space(scope, [delta]);
+		self.spaces.insert(HostedSpace::path_of(&row.space), row);
+		OK
 	}
 
-	/// Tell this scope's space of its repo at `rev`: here and now where the
-	/// account created it, else owed to the host of whoever did.
-	pub async fn tell_authority(&mut self, rev: Tid, hash: &LtHash) -> Result {
-		let pds = self.pds;
-		let space = pds.scoped_space("tell a space of a write")?.clone();
+	/// `space` as the batch leaves it so far.
+	async fn space(&mut self, space: &SpaceRef) -> Result<&mut HostedSpace> {
+		let path = HostedSpace::path_of(space);
+		if !self.spaces.contains_key(&path) {
+			let Some(row) = self.pds.space_row(space).await? else {
+				return Err(RepoDuties::space_not_found(space));
+			};
+			self.spaces.insert(path.clone(), row);
+		}
+		self.spaces
+			.get_mut(&path)
+			.ok_or_else(|| RepoDuties::space_not_found(space))
+	}
+
+	/// Tell the space of `scope` of its repo at `rev`: here and now where
+	/// the account created it, else owed to the host of whoever did.
+	pub async fn tell_authority(
+		&mut self,
+		scope: &HostedPds,
+		rev: Tid,
+		hash: &LtHash,
+	) -> Result {
+		let space = scope.scoped_space("tell a space of a write")?.clone();
 		let writer = WriterState {
-			repo: pds.scope.repo(&pds.did).clone(),
+			repo: scope.scope.repo(&scope.did).clone(),
 			repo_rev: rev,
 			data: hash.digest(),
 			space_rev: None,
 		};
-		match space.authority == pds.did {
+		match space.authority == scope.did {
 			true => {
 				self.note_writer(&space, writer).await?;
 				OK
@@ -395,30 +432,23 @@ impl<'a> HostedBatch<'a> {
 		space: &SpaceRef,
 		writer: WriterState,
 	) -> Result<bool> {
-		let pds = self.pds;
-		let row = match self.space.take() {
-			Some(row) => Some(row),
-			None => pds.space_row(space).await?,
-		};
-		let Some(mut row) = row else {
-			return Err(RepoDuties::space_not_found(space));
-		};
-		let held = pds
+		self.space(space).await?;
+		let held = self
+			.pds
 			.rows
 			.table::<HostedWriter>()
 			.get(HostedWriter::path_of(space, &writer.repo).as_str())
 			.await?;
 		if held.is_some_and(|held| held.rev >= writer.repo_rev) {
-			self.space = Some(row);
 			return Ok(false);
 		}
+		let row = self.space(space).await?;
 		let prev_space_rev = row.rev;
 		let space_rev = row.next_rev();
 		let writer = WriterState {
 			space_rev: Some(space_rev),
 			..writer
 		};
-		self.put(row)?;
 		self.put(HostedWriter::new(space, &writer))?;
 		self.notify(space, space_rev, SpaceNotice::RepoWrite {
 			writer,
@@ -435,12 +465,10 @@ impl<'a> HostedBatch<'a> {
 		space: &SpaceRef,
 		repo: &Did,
 	) -> Result<bool> {
-		let pds = self.pds;
-		let Some(mut row) = pds.space_row(space).await? else {
-			return Err(RepoDuties::space_not_found(space));
-		};
+		self.space(space).await?;
 		let path = HostedWriter::path_of(space, repo);
-		if !pds
+		if !self
+			.pds
 			.rows
 			.table::<HostedWriter>()
 			.exists(path.as_str())
@@ -448,9 +476,9 @@ impl<'a> HostedBatch<'a> {
 		{
 			return Ok(false);
 		}
+		let row = self.space(space).await?;
 		let prev_space_rev = row.rev;
 		let space_rev = row.next_rev();
-		self.put(row)?;
 		self.remove::<HostedWriter>(path);
 		self.notify(space, space_rev, SpaceNotice::RepoRemoved {
 			repo: repo.clone(),
@@ -499,11 +527,15 @@ impl<'a> HostedBatch<'a> {
 	/// was written since it was read. A batch with nothing to say writes
 	/// nothing.
 	pub async fn land(mut self) -> Result {
+		for (repo, (scope, deltas)) in core::mem::take(&mut self.changes) {
+			self.records(&repo, &deltas)?;
+			self.commit_space(&scope, &deltas).await?;
+		}
 		let Some((mut account, precondition)) = self.account.take() else {
 			bevybail!("a write holds the account it is to");
 		};
 		account.writes += 1;
-		if let Some(space) = self.space.take() {
+		for space in core::mem::take(&mut self.spaces).into_values() {
 			self.put(space)?;
 		}
 		self.writes.push(

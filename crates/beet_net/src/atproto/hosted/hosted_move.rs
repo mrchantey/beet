@@ -284,7 +284,7 @@ impl HostedPds {
 				for key in self.keys::<HostedOp>(&repo).await? {
 					batch.remove::<HostedOp>(key);
 				}
-				batch.tell_authority(commit.rev, &hash).await?;
+				batch.tell_authority(self, commit.rev, &hash).await?;
 				batch.put(HostedRepo {
 					repo: repo.clone(),
 					rev: commit.rev,

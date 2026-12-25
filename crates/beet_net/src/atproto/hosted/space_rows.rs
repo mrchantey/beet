@@ -139,6 +139,9 @@ pub struct HostedCredential {
 	/// Whom it was issued to, `None` for a reader of a public space who did
 	/// not say.
 	pub reader: Option<Did>,
+	/// The member of the group the reader is who asked in its name.
+	#[serde(default)]
+	pub approver: Option<Did>,
 	/// When it lapses.
 	pub expiry: Timestamp,
 	/// Whether it was ended.
@@ -148,6 +151,37 @@ pub struct HostedCredential {
 impl TableStoreRow for HostedCredential {
 	fn table_name() -> SmolStr { "pds_credential".into() }
 	fn key(&self) -> TableKey { self.id.clone().into() }
+}
+
+/// A token asking for a space's credential in the name of the group the
+/// account is, kept until it lapses so what is given for it is known to be
+/// the member's who asked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedDelegation {
+	/// Its `jti`.
+	pub id: SmolStr,
+	/// The member.
+	pub approver: Did,
+	/// When it lapses.
+	pub expiry: Timestamp,
+}
+
+impl TableStoreRow for HostedDelegation {
+	fn table_name() -> SmolStr { "pds_delegation".into() }
+	fn key(&self) -> TableKey { self.id.clone().into() }
+}
+
+/// Someone waiting to be let into the group the account is, told to nobody
+/// but those who may let them in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedJoinRequest {
+	/// What they asked.
+	pub request: JoinRequest,
+}
+
+impl TableStoreRow for HostedJoinRequest {
+	fn table_name() -> SmolStr { "pds_join_request".into() }
+	fn key(&self) -> TableKey { self.request.member.as_str().into() }
 }
 
 /// A token presented to the account that is never taken twice, or a
