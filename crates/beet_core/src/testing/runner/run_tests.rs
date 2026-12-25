@@ -20,6 +20,7 @@ pub(super) fn run_tests_series(
 	mut commands: Commands,
 	async_commands: AsyncCommands,
 	stalls: Res<RunnerStalls>,
+	#[cfg(feature = "testing")] guard: Option<Res<SuiteGuard>>,
 	slots: TestSlots,
 	query: Populated<
 		(Entity, &Test, &TestFunc, &ChildOf),
@@ -35,6 +36,8 @@ pub(super) fn run_tests_series(
 			commands.reborrow(),
 			&async_commands,
 			&stalls,
+			#[cfg(feature = "testing")]
+			guard.as_deref(),
 			suite.config,
 			entity,
 			test,
@@ -51,6 +54,7 @@ pub(super) fn run_non_send_tests_series(
 	mut commands: Commands,
 	async_commands: AsyncCommands,
 	stalls: Res<RunnerStalls>,
+	#[cfg(feature = "testing")] guard: Option<Res<SuiteGuard>>,
 	slots: TestSlots,
 	mut query: Populated<
 		(Entity, &Test, &mut NonSendTestFunc, &ChildOf),
@@ -72,6 +76,8 @@ pub(super) fn run_non_send_tests_series(
 			commands.reborrow(),
 			&async_commands,
 			&stalls,
+			#[cfg(feature = "testing")]
+			guard.as_deref(),
 			suite.config,
 			entity,
 			test,
@@ -163,6 +169,7 @@ fn run_test(
 	mut commands: Commands,
 	async_commands: &AsyncCommands,
 	stalls: &RunnerStalls,
+	#[cfg(feature = "testing")] guard: Option<&SuiteGuard>,
 	config: &TestRunnerConfig,
 	entity: Entity,
 	test: &Test,
@@ -180,6 +187,10 @@ fn run_test(
 	let scope = TestScope::new();
 	#[cfg(all(feature = "std", feature = "testing"))]
 	let func = move || TestScope::enter(Some(scope), func);
+	#[cfg(feature = "testing")]
+	if let Some(guard) = guard {
+		guard.started(scope, test);
+	}
 	// a sync test runs to its end here, on the thread every test shares
 	let TestRunResult {
 		maybe_async,
@@ -195,6 +206,8 @@ fn run_test(
 
 	match maybe_async {
 		MaybeAsync::Sync(panic_result) => {
+			#[cfg(feature = "testing")]
+			SuiteGuard::ended(scope);
 			let outcome =
 				TestOutcome::from_panic_result(panic_result, should_panic);
 			#[cfg(all(feature = "std", feature = "testing"))]
@@ -211,6 +224,8 @@ fn run_test(
 			// queued (entity-scoped) command, and a test entity never despawns.
 			async_commands.run_local(async move |world| {
 				let result = panic_result_fut.await;
+				#[cfg(feature = "testing")]
+				SuiteGuard::ended(scope);
 				let outcome =
 					TestOutcome::from_panic_result(result, should_panic);
 				#[cfg(all(feature = "std", feature = "testing"))]

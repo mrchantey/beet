@@ -375,7 +375,7 @@ mod test {
 				AppExit::Success => 0,
 				AppExit::Error(code) => code.get() as i32,
 			};
-			process_ext::exit(code);
+			process_ext::exit_child(code);
 		}
 		process_ext::this_test([test, "--quiet", CHILD])
 			.unwrap()
