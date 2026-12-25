@@ -135,7 +135,7 @@ Found one by naming its first admin, whose own account may be here or on any oth
 pds "group/create/garden.pds.example.com?founder=ada.example.com&name=Garden%20club"
 ```
 
-It lets in whoever it invites until an admin changes that. A group has no password and nobody signs in to it. Where an app asks to act as one, `<PdsPages/>` has the member sign in as themself: here, or at their own server, which tells this one who they are and nothing else. What the app may then do is what Ada's roles allow at each request, so it narrows as they do and ends when Ada leaves. On a server with no pages you let the app in for the member who asked, once you know it was them: `pds "app/approve?account=garden.pds.example.com&member=ada.example.com&request=.."`.
+It lets in whoever it invites until an admin changes that. A group has no password and nobody signs in to it. Where an app asks to act as one, `<PdsPages/>` has the member sign in as themself: here, or at their own server, which tells this one who they are and nothing else. What the app may then do is what Ada's roles allow at each request, so it narrows as they do and ends when Ada leaves, or when she ends it at `/account`, as a member with an account elsewhere does there too. On a server with no pages you let the app in for the member who asked, once you know it was them: `pds "app/approve?account=garden.pds.example.com&member=ada.example.com&request=.."`.
 
 An admin brings a group from another host, or takes one away, with their own sign in:
 

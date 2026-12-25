@@ -31,9 +31,9 @@ pub(crate) use widgets::pds_page_rules;
 /// - `/account/create-group`, where they found a group, on a host of groups
 ///   ([`GroupHost`])
 /// - `/account/reset`, where they choose a new password by email
-/// - `/account`, where they see and end each sign in, make app passwords,
-///   change their password and address, hold a key of their own, move out
-///   and delete it all
+/// - `/account`, where they see and end each sign in, their own account's and
+///   any they let act as a group, make app passwords, change their password
+///   and address, hold a key of their own, move out and delete it all
 ///
 /// Nobody signs in to a group: where an app asks to act as one, a member
 /// signs in as themself, at their own host where that is another
@@ -580,20 +580,61 @@ mod test {
 				})
 			})
 			.await;
-		GroupRoster::new(garden)
-			.list()
+		let roster = GroupRoster::new(garden);
+		roster.list().await.unwrap().len().xpect_eq(1);
+		// the browser is still ada's own, whose page says what acts as the
+		// group for her
+		let page = browser.open(PdsVisitor::ACCOUNT).await.text;
+		page.as_str()
+			.xpect_contains("You are <strong>ada.pds.example")
+			.xpect_contains("ada.pds.example to act as a group")
+			.xpect_contains(GARDEN);
+		let hidden = |name: &str| {
+			page.split("ada.pds.example to act as a group")
+				.nth(1)
+				.and_then(|text| {
+					text.split(&format!(r#"name="{name}" value=""#)).nth(1)
+				})
+				.and_then(|text| text.split('"').next())
+				.unwrap()
+				.to_string()
+		};
+		let (id, ada) = (hidden("id"), hidden("member"));
+		let end = [("id", id.as_str()), ("member", ada.as_str())];
+		// nobody else ends it, by her name or their own
+		let bob = Browser::new(&served);
+		bob.post(PdsVisitor::ACCOUNT, "sign-in", &[
+			("name", "bob.pds.example"),
+			("password", PASSWORD),
+		])
+		.await;
+		bob.post(PdsVisitor::ACCOUNT, "end-approved", &end)
 			.await
-			.unwrap()
-			.len()
-			.xpect_eq(1);
-		// and the browser is still ada's own
+			.status
+			.xpect_eq(StatusCode::UNAUTHORIZED);
+		let page = bob.open(PdsVisitor::ACCOUNT).await.text;
+		let did = page
+			.split("<code>")
+			.nth(1)
+			.and_then(|text| text.split('<').next())
+			.unwrap();
+		let refused = bob
+			.post(PdsVisitor::ACCOUNT, "end-approved", &[
+				("id", &id),
+				("member", did),
+			])
+			.await;
+		refused.status.xpect_eq(StatusCode::BAD_REQUEST);
+		refused.text.xpect_contains("you let in no such sign in");
+		roster.list().await.unwrap().len().xpect_eq(1);
+		// she does, at once
 		browser
-			.open(PdsVisitor::ACCOUNT)
+			.post(PdsVisitor::ACCOUNT, "end-approved", &end)
 			.await
 			.text
-			.xpect_contains("ada.pds.example")
-			.contains(GARDEN)
-			.xpect_false();
+			.xpect_contains("That sign in has ended.")
+			.xpect_contains("You have let nothing act as a group.");
+		roster.list().await.unwrap_err();
 	}
 
 	/// A member whose account another host keeps signs in there, and is back
@@ -622,6 +663,7 @@ mod test {
 		)
 		.await;
 		let visitor = Browser::new(&club);
+		let browser_of_club = visitor.clone();
 		let (asked, member) = (group.clone(), ada.clone());
 		let garden = club
 			.sign_in_by(&group, move |page| {
@@ -695,6 +737,13 @@ mod test {
 			.map(|member| member.did)
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![ada.clone()]);
+		// what they let in is listed for them here, where they have no account
+		browser_of_club
+			.open(PdsVisitor::ACCOUNT)
+			.await
+			.text
+			.xpect_contains("to act as a group")
+			.xpect_contains("garden.club.example");
 		// the sign in there was only to say who they are
 		home.sign_in(&ada).await;
 	}

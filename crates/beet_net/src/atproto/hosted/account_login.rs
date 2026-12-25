@@ -413,6 +413,19 @@ impl PdsHost {
 		proof: &SignInProof,
 	) -> Result {
 		let account = self.account(did).await?;
+		// first, so there is no sign in its approver cannot see
+		if let Ok(approver) = Did::parse(&sign_in.approver)
+			&& approver != *did
+		{
+			self.rows()
+				.table()
+				.put(HostedApproval {
+					sign_in: sign_in.id.clone(),
+					account: did.clone(),
+					approver,
+				})
+				.await?;
+		}
 		let rows = account.rows();
 		ConflictRetry::default()
 			.run(|| async {
@@ -645,6 +658,80 @@ impl PdsHost {
 			.rows()
 			.table::<HostedSignIn>()
 			.remove(id)
+			.await
+	}
+
+	/// Every sign in `approver` let in to an account other than their own, ie
+	/// an app acting as a group, each with that account, the latest first.
+	/// One stays listed once they are no member of the group, when it can do
+	/// nothing.
+	pub async fn approved_sign_ins(
+		&self,
+		approver: &Did,
+	) -> Result<Vec<(Did, HostedSignIn)>> {
+		let approvals = self.rows().table::<HostedApproval>();
+		let now = Timestamp::now();
+		let mut held = Vec::new();
+		let mut cursor = None;
+		loop {
+			let scan = IndexScan::default()
+				.eq([approver.as_str()])
+				.with_cursor(cursor);
+			let page =
+				approvals.scan_index(HostedApproval::APPROVER, scan).await?;
+			for approval in page.rows {
+				match self.approved(&approval).await? {
+					Some(sign_in) if sign_in.expiry > now => {
+						held.push((approval.account, sign_in));
+					}
+					// ended or lapsed since
+					_ => approvals.remove(approval.key()).await?,
+				}
+			}
+			cursor = page.cursor;
+			if cursor.is_none() {
+				break;
+			}
+		}
+		held.sort_by(|(_, first), (_, second)| {
+			second.created.cmp(&first.created)
+		});
+		held.xok()
+	}
+
+	/// End the sign in `id` that `approver` let in to another account.
+	///
+	/// ## Errors
+	/// Errors where it is none of theirs.
+	pub async fn end_approved(&self, approver: &Did, id: &str) -> Result {
+		let approvals = self.rows().table::<HostedApproval>();
+		let approval = approvals
+			.get(id)
+			.await?
+			.filter(|approval| approval.approver == *approver)
+			.ok_or_else(|| {
+				PdsRefusal::invalid("you let in no such sign in, or it ended")
+			})?;
+		if self.approved(&approval).await?.is_some() {
+			self.end_sign_in(&approval.account, id).await?;
+		}
+		approvals.remove(id).await
+	}
+
+	/// The sign in `approval` is of, `None` once it or its account is gone.
+	async fn approved(
+		&self,
+		approval: &HostedApproval,
+	) -> Result<Option<HostedSignIn>> {
+		let account = match self.account(&approval.account).await {
+			Ok(account) => account,
+			Err(err) if PdsRefusal::of(&err).is_some() => return Ok(None),
+			Err(err) => return Err(err),
+		};
+		account
+			.rows()
+			.table::<HostedSignIn>()
+			.get(approval.sign_in.as_str())
 			.await
 	}
 
