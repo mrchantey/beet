@@ -84,8 +84,11 @@ impl CopiedAccount {
 			1 => format!("1 {one}"),
 			count => format!("{count} {one}s"),
 		};
-		let private =
-			self.files.iter().filter(|file| file.space.is_some()).count();
+		let private = self
+			.files
+			.iter()
+			.filter(|file| file.space.is_some())
+			.count();
 		format!(
 			"public records  {}\nprivate spaces  {}, {} in them\nfiles           \
 			 {} public, {private} private, {} bytes\ntaken           {} from {}",
@@ -114,7 +117,9 @@ impl AccountCopy {
 		FwdPath::new(format!("spaces/{}/{name}", Cid::raw(space.as_bytes())))
 	}
 
-	fn file_path(cid: &Cid) -> Result<FwdPath> { FwdPath::new(format!("files/{cid}")) }
+	fn file_path(cid: &Cid) -> Result<FwdPath> {
+		FwdPath::new(format!("files/{cid}"))
+	}
 
 	/// What it holds, `None` where nothing was copied yet.
 	pub async fn held(&self) -> Result<Option<CopiedAccount>> {
@@ -157,12 +162,12 @@ impl AccountCopy {
 					.insert(&Self::space_path(&name, Self::SPACE)?, meta)
 					.await?;
 			}
-			let archive =
-				AccountMove::space_repo(account, &name, &did).await?;
+			let archive = AccountMove::space_repo(account, &name, &did).await?;
 			let written = archive.is_some();
 			let records = match archive {
 				Some(archive) => {
-					let (_, records) = RepoArchive::read(&archive, &did, &space)?;
+					let (_, records) =
+						RepoArchive::read(&archive, &did, &space)?;
 					self.0
 						.insert(&Self::space_path(&name, Self::REPO)?, archive)
 						.await?;
@@ -235,7 +240,9 @@ impl AccountCopy {
 						)
 						.await?;
 						if Cid::raw(&bytes) != cid {
-							bevybail!("the host answered another file as {cid}");
+							bevybail!(
+								"the host answered another file as {cid}"
+							);
 						}
 						let size = bytes.len() as u64;
 						self.0.insert(&path, bytes).await?;
@@ -320,22 +327,23 @@ impl AccountCopy {
 		})?;
 		let did = held.did;
 		let directory = PlcDirectory::new(&resolver.plc_directory);
-		let sign = async |change: &(dyn Sync + Fn(&mut PlcOperation) -> Result)| {
-			let last = directory.latest(&did).await?.ok_or_else(|| {
-				bevyhow!("the directory of dids knows nothing of {did}")
-			})?;
-			if !last
-				.rotation_keys
-				.iter()
-				.any(|held| *held == key.did_key().to_string())
-			{
-				bevybail!("{did} does not name this key as one of its own");
-			}
-			let mut next = last.clone();
-			change(&mut next)?;
-			let next = next.after(&last)?.sign(&key.signer()).await?;
-			directory.submit(&did, &next).await
-		};
+		let sign =
+			async |change: &(dyn Sync + Fn(&mut PlcOperation) -> Result)| {
+				let last = directory.latest(&did).await?.ok_or_else(|| {
+					bevyhow!("the directory of dids knows nothing of {did}")
+				})?;
+				if !last
+					.rotation_keys
+					.iter()
+					.any(|held| *held == key.did_key().to_string())
+				{
+					bevybail!("{did} does not name this key as one of its own");
+				}
+				let mut next = last.clone();
+				change(&mut next)?;
+				let next = next.after(&last)?.sign(&key.signer()).await?;
+				directory.submit(&did, &next).await
+			};
 		// the key names one more, which speaks for the account until it is in
 		let speaking = Es256Key::generate()?;
 		sign(&|operation| {

@@ -11,7 +11,8 @@ impl AuthorizePage {
 	const PATH: &'static str = PdsHost::AUTHORIZE_PATH;
 
 	async fn request(visitor: &PdsVisitor) -> Result<AppRequest> {
-		let uri = visitor.need("request_uri", "nothing here: begin from the app")?;
+		let uri =
+			visitor.need("request_uri", "nothing here: begin from the app")?;
 		visitor
 			.host
 			.meet_app(uri, visitor.parts.get_param("client_id"))
@@ -41,7 +42,10 @@ impl AuthorizePage {
 	}
 
 	/// The account the app expects, where it is one here.
-	async fn expected(visitor: &PdsVisitor, request: &AppRequest) -> Option<Did> {
+	async fn expected(
+		visitor: &PdsVisitor,
+		request: &AppRequest,
+	) -> Option<Did> {
 		visitor.host.find(request.hint.as_deref()?).await.ok()
 	}
 
@@ -90,10 +94,9 @@ impl AuthorizePage {
 		let (name, place) = request.describe();
 		let (consent, sign_in) =
 			match Self::ready(visitor, &request, expected.as_ref()) {
-				Some(visit) => (
-					Some(Self::consent(visitor, &request, visit).await?),
-					None,
-				),
+				Some(visit) => {
+					(Some(Self::consent(visitor, &request, visit).await?), None)
+				}
 				None => {
 					let host = visitor.host.name().to_string();
 					// a person who came to begin an account is shown how first
@@ -146,8 +149,7 @@ impl AuthorizePage {
 		visit: &HostedVisit,
 	) -> Result<impl Bundle + use<>> {
 		let handle = visitor.handle(&visit.did).await?.to_string();
-		let mut words =
-			ScopeGrants::parse(&request.scope, &visit.did)?.words();
+		let mut words = ScopeGrants::parse(&request.scope, &visit.did)?.words();
 		words.insert(0, "know who you are".into());
 		let words = words
 			.into_iter()

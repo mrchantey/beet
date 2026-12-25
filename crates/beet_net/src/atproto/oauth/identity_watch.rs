@@ -216,8 +216,7 @@ mod test {
 		host.set_handle(&ada, "eve.pds.example").await;
 		// asked of the directory no more than once an hour
 		look(&device(Timestamp::now)).await.xpect_none();
-		let later =
-			device(|| Timestamp::now() + Duration::from_hours(2));
+		let later = device(|| Timestamp::now() + Duration::from_hours(2));
 		look(&later).await.xpect_some();
 		look(&later).await.xpect_some();
 		later.accept_identity().await.unwrap();

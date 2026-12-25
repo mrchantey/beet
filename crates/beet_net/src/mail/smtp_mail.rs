@@ -75,9 +75,8 @@ impl SmtpMail {
 				return;
 			};
 			let (id, label) = (entity.id(), mail.password.clone());
-			let password = entity.world_scope(|world| {
-				StoredSecret::nearest(world, id, &label)
-			});
+			let password = entity
+				.world_scope(|world| StoredSecret::nearest(world, id, &label));
 			entity.insert(MailSender::new(SmtpSender {
 				password: password
 					.required(format!("`beet secrets/set {label}`")),
@@ -254,7 +253,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SmtpSession<S> {
 
 	async fn line(&mut self) -> Result<String> {
 		loop {
-			if let Some(end) = self.unread.iter().position(|byte| *byte == b'\n')
+			if let Some(end) =
+				self.unread.iter().position(|byte| *byte == b'\n')
 			{
 				let line = self.unread.drain(..=end).collect::<Vec<_>>();
 				return String::from_utf8_lossy(&line)
@@ -276,7 +276,8 @@ impl Mail {
 	/// The message as a server takes it, RFC 5322, through the lone dot that
 	/// ends one.
 	fn to_message(&self, from: &MailAddress, now: Timestamp) -> Result<String> {
-		let domain = from.as_str().rsplit_once('@').map_or("", |(_, last)| last);
+		let domain =
+			from.as_str().rsplit_once('@').map_or("", |(_, last)| last);
 		let id = digest_ext::to_hex(&SecureRandom::new()?.bytes::<16>());
 		let subject = match self.subject.is_ascii() {
 			true => self.subject.clone(),
@@ -327,9 +328,8 @@ mod test {
 	fn serve(
 		encrypt: bool,
 	) -> (u16, PeerTrust, std::thread::JoinHandle<Vec<String>>) {
-		let made =
-			rcgen::generate_simple_self_signed(vec!["localhost".into()])
-				.unwrap();
+		let made = rcgen::generate_simple_self_signed(vec!["localhost".into()])
+			.unwrap();
 		let trust = PeerTrust::PinnedKey(PublicKeyPin::of_spki(
 			&made.signing_key.subject_public_key_info(),
 		));
@@ -435,7 +435,9 @@ mod test {
 			"AUTH PLAIN {}",
 			STANDARD.encode("\0ada\0hunter2")
 		));
-		told[2].as_str().xpect_eq("MAIL FROM:<accounts@pds.example>");
+		told[2]
+			.as_str()
+			.xpect_eq("MAIL FROM:<accounts@pds.example>");
 		told[3].as_str().xpect_eq("RCPT TO:<bob@example.com>");
 		let blank = told.iter().position(String::is_empty).unwrap();
 		let body = told[blank + 1..told.len() - 1].concat();

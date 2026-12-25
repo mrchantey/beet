@@ -87,7 +87,10 @@ async fn tells_a_relay() {
 /// What a PDS says of itself, at the addresses the network asks.
 #[beet_core::test(timeout_ms = 60_000)]
 async fn says_who_it_is() {
-	let served = ServedPds::spawn_with(TestPlc::spawn().await, |service| service.invite_only = true).await;
+	let served = ServedPds::spawn_with(TestPlc::spawn().await, |service| {
+		service.invite_only = true
+	})
+	.await;
 	let did = served.verb("account/create/ada.pds.example").await;
 	let get = async |path: &str, host: Option<&str>| {
 		let mut request = Request::get(format!("{}/{path}", served.url));

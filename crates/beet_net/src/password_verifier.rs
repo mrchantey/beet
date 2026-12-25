@@ -192,9 +192,8 @@ impl PasswordVerifier {
 
 impl PasswordCost {
 	fn hash(&self, password: &str, salt: &[u8]) -> Result<[u8; 32]> {
-		let params =
-			argon2::Params::new(self.memory, self.passes, 1, Some(32))
-				.map_err(|err| bevyhow!("no such password cost: {err}"))?;
+		let params = argon2::Params::new(self.memory, self.passes, 1, Some(32))
+			.map_err(|err| bevyhow!("no such password cost: {err}"))?;
 		let mut hash = [0; 32];
 		argon2::Argon2::new(
 			argon2::Algorithm::Argon2id,
@@ -235,8 +234,7 @@ impl PasswordKeys {
 
 	/// These with a new one ahead of them.
 	pub fn rolled(mut self) -> Result<Self> {
-		self.0
-			.insert(0, PasswordKey(SecureRandom::new()?.bytes()));
+		self.0.insert(0, PasswordKey(SecureRandom::new()?.bytes()));
 		self.xok()
 	}
 
@@ -320,10 +318,7 @@ mod test {
 	fn keeps_nothing_to_guess_against() {
 		let verifier = PasswordVerifier::new(keys());
 		let kept = verifier.keep(PASSWORD).unwrap();
-		verifier
-			.keep(PASSWORD)
-			.unwrap()
-			.xpect_not_eq(kept.clone());
+		verifier.keep(PASSWORD).unwrap().xpect_not_eq(kept.clone());
 		verifier
 			.check(&kept, PASSWORD)
 			.unwrap()
@@ -343,9 +338,7 @@ mod test {
 	#[beet_core::test]
 	fn moves_to_a_new_key() {
 		let old = keys();
-		let kept = PasswordVerifier::new(old.clone())
-			.keep(PASSWORD)
-			.unwrap();
+		let kept = PasswordVerifier::new(old.clone()).keep(PASSWORD).unwrap();
 		let rolled = old
 			.rolled()
 			.unwrap()

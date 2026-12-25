@@ -145,10 +145,9 @@ impl AccountPage {
 				return PdsOutcome::Go(Self::PATH.into()).xok();
 			}
 			_ => {
-				return Err(PdsRefusal::invalid(
-					"the form asks for nothing",
-				)
-				.into());
+				return Err(
+					PdsRefusal::invalid("the form asks for nothing").into()
+				);
 			}
 		}
 		.xmap(PdsOutcome::Show)
@@ -161,23 +160,20 @@ impl AccountPage {
 	) -> Result<impl Bundle + use<>> {
 		// one just ended by the form is no longer signed in
 		let visit = match &visitor.visit {
-			Some(visit) => {
-				visitor
-					.host
-					.sign_ins(&visit.did)
-					.await?
-					.into_iter()
-					.any(|held| held.id == visit.sign_in.id)
-					.then_some(visit)
-			}
+			Some(visit) => visitor
+				.host
+				.sign_ins(&visit.did)
+				.await?
+				.into_iter()
+				.any(|held| held.id == visit.sign_in.id)
+				.then_some(visit),
 			None => None,
 		};
 		let host = visitor.host.name().to_string();
 		let (settings, sign_in) = match visit {
-			Some(visit) => (
-				Some(Self::settings(visitor, visit, &message).await?),
-				None,
-			),
+			Some(visit) => {
+				(Some(Self::settings(visitor, visit, &message).await?), None)
+			}
 			None => (None, Some(sign_in_form(visitor, Self::PATH, None)?)),
 		};
 		let message = notice(&message);
@@ -350,9 +346,7 @@ impl AccountPage {
 			);
 			rsx! { <p>{words}</p>{form} }
 		});
-		let change = match email.address.is_some()
-			&& !message.asks("address")
-		{
+		let change = match email.address.is_some() && !message.asks("address") {
 			true => form(
 				Self::PATH,
 				"send-address",
@@ -392,9 +386,10 @@ impl AccountPage {
 	) -> Result<Option<impl Bundle + use<>>> {
 		let login = visitor.host.login(did).await?;
 		// one signed in to as others has no password to change
-		if login.as_ref().is_some_and(|login| {
-			login.provider != PasswordLogin::NAME
-		}) {
+		if login
+			.as_ref()
+			.is_some_and(|login| login.provider != PasswordLogin::NAME)
+		{
 			return Ok(None);
 		}
 		let mut fields = vec![PdsField::new_password()];
@@ -506,9 +501,8 @@ impl AccountPage {
 				PdsField::password("Password", "current", "current-password"),
 			);
 		}
-		let send = (!message.asks("delete")).then(|| {
-			Self::code_from(visitor, "send-delete", "Send me a code")
-		});
+		let send = (!message.asks("delete"))
+			.then(|| Self::code_from(visitor, "send-delete", "Send me a code"));
 		let has_code = !visitor.host.sends_mail() || message.asks("delete");
 		let delete = has_code.then(|| {
 			form(

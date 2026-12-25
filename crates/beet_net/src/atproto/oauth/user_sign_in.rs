@@ -293,10 +293,7 @@ impl UserSignIn {
 			return self.page("/").xok();
 		};
 		let key = pending.clone();
-		match pending
-			.finish(landed, (self.clock)())
-			.await
-		{
+		match pending.finish(landed, (self.clock)()).await {
 			Ok(session) => {
 				let session = self.named(session).await;
 				let last = {
@@ -444,8 +441,7 @@ impl UserSignIn {
 				if same {
 					return;
 				}
-				global
-					.remove::<(Pds, AccountPublicTables, IdentityChange)>();
+				global.remove::<(Pds, AccountPublicTables, IdentityChange)>();
 				global.insert(landed);
 				if let Some(pds) = pds {
 					global.insert(pds);
@@ -701,16 +697,15 @@ mod test {
 	/// asks, and returns signed in to it.
 	#[beet_core::test]
 	async fn begins_an_account() {
-		let host = TestPds::spawn_with(did(), TestPlc::spawn().await, |options| {
-			options.invite_only = true;
-		})
-		.await;
+		let host =
+			TestPds::spawn_with(did(), TestPlc::spawn().await, |options| {
+				options.invite_only = true;
+			})
+			.await;
 		let (host, page, world) = page_of(host).await;
 		let offer = AtprotoSignIn::offer(&host.url).await.unwrap();
 		offer.invited.xpect_true();
-		offer
-			.domains
-			.xpect_eq(vec![SmolStr::from(".pds.example")]);
+		offer.domains.xpect_eq(vec![SmolStr::from(".pds.example")]);
 		let url = page
 			.begin_account(&host.url, SCOPE, package(), "/todos")
 			.await

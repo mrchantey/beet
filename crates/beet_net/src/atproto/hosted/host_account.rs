@@ -311,9 +311,11 @@ impl PdsHost {
 		// just begun is found by whoever it signs in to next
 		if let Ok(did) = self.find(handle).await
 			&& let Ok(account) = self.account(&did).await
-			&& account.account().await?.is_some_and(|account| {
-				account.status.refusal().is_none()
-			}) {
+			&& account
+				.account()
+				.await?
+				.is_some_and(|account| account.status.refusal().is_none())
+		{
 			return Ok(did);
 		}
 		let missing = || {
@@ -821,8 +823,11 @@ impl PdsHost {
 		did: &Did,
 		purpose: CodePurpose,
 	) -> Result<String> {
-		self.keep_code(self.account(did).await?.rows(), HostedCode::new(purpose))
-			.await
+		self.keep_code(
+			self.account(did).await?.rows(),
+			HostedCode::new(purpose),
+		)
+		.await
 	}
 
 	/// Spend the code `code` for `purpose` kept in `rows`, answering what was

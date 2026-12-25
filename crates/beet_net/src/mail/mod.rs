@@ -15,6 +15,7 @@ mod ses_mail;
 	not(target_arch = "wasm32")
 ))]
 mod smtp_mail;
+use beet_core::prelude::*;
 pub use mail_sender::*;
 pub use memory_mail::*;
 #[cfg(feature = "aws")]
@@ -25,7 +26,6 @@ pub use ses_mail::*;
 	not(target_arch = "wasm32")
 ))]
 pub use smtp_mail::*;
-use beet_core::prelude::*;
 
 /// Registers every [`MailProvider`] this build has, each a tag.
 #[derive(Default)]

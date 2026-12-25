@@ -161,7 +161,9 @@ impl Person {
 	) -> Result<MoveArrival> {
 		let password = OperatorPrompt::ask(OperatorAsk::secret_line(
 			"the password there",
-			format!("a password for {host}, or yours where you left it before: "),
+			format!(
+				"a password for {host}, or yours where you left it before: "
+			),
 		))
 		.await?;
 		MoveArrival {

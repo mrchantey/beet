@@ -235,19 +235,18 @@ impl PdsService {
 			options.resolver.plc_directory =
 				directory.to_string().trim_end_matches('/').into();
 		}
-		options
-			.keep_passwords(PasswordVerifier::ensure(&password_keys).await?);
+		options.keep_passwords(PasswordVerifier::ensure(&password_keys).await?);
 		options.mail = match self.mail {
 			Some(mail) => Some(
-				StoreRef::resolve::<MailSender>(world, mail)
-					.await
-					.map_err(|_| {
+				StoreRef::resolve::<MailSender>(world, mail).await.map_err(
+					|_| {
 						bevyhow!(
 							"a `<PdsService/>`'s `mail` names what carries \
 							 it, ie `mail=$entity:mail` beside a \
 							 `<SmtpMail bx:ref=\"mail\"/>`"
 						)
-					})?,
+					},
+				)?,
 			),
 			None => None,
 		};

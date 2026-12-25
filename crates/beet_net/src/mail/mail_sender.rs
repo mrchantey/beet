@@ -143,7 +143,5 @@ impl MailSender {
 	///
 	/// ## Errors
 	/// Errors where it was not taken. One taken may still not arrive.
-	pub async fn send(&self, mail: Mail) -> Result {
-		self.0.send(mail).await
-	}
+	pub async fn send(&self, mail: Mail) -> Result { self.0.send(mail).await }
 }

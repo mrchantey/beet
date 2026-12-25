@@ -267,9 +267,13 @@ mod test {
 		let mut scopes = set.scopes;
 		scopes.sort();
 		scopes.len().xpect_eq(3);
-		scopes[0].xref().xpect_contains("com.example.calendar.event");
+		scopes[0]
+			.xref()
+			.xpect_contains("com.example.calendar.event");
 		scopes[1].xref().xpect_contains("cal.example%23api");
-		scopes[2].xref().xpect_contains("com.example.calendar.shared");
+		scopes[2]
+			.xref()
+			.xpect_contains("com.example.calendar.shared");
 		// with no service named there is none to call
 		read("include:com.example.calendar.auth")
 			.scopes

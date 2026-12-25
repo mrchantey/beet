@@ -70,6 +70,11 @@ mod host_space;
 	not(target_arch = "wasm32")
 ))]
 mod host_test;
+mod hosted_batch;
+mod hosted_move;
+mod hosted_pds;
+#[cfg(feature = "aws")]
+mod kms_signer;
 #[cfg(all(
 	test,
 	feature = "server",
@@ -77,11 +82,6 @@ mod host_test;
 	not(target_arch = "wasm32")
 ))]
 mod login_test;
-mod hosted_batch;
-mod hosted_move;
-mod hosted_pds;
-#[cfg(feature = "aws")]
-mod kms_signer;
 mod oauth_client_metadata;
 mod own_key;
 mod pds_call;
@@ -142,9 +142,9 @@ pub use pds_host::*;
 pub use pds_limits::*;
 pub use pds_service::*;
 pub use pds_verbs::*;
-pub use published_set::*;
 pub use plc_operation::*;
 pub use private_collections::*;
+pub use published_set::*;
 pub use repo_car::*;
 pub use repo_commit::*;
 pub use repo_event::*;

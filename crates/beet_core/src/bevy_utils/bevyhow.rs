@@ -133,8 +133,9 @@ impl BevyhowError {
 		let is_location = |line: &str| {
 			line.strip_prefix("  at ").is_some_and(|place| {
 				let mut parts = place.trim_end().rsplitn(3, ':');
-				let mut is_number =
-					|| parts.next().is_some_and(|part| part.parse::<u32>().is_ok());
+				let mut is_number = || {
+					parts.next().is_some_and(|part| part.parse::<u32>().is_ok())
+				};
 				is_number()
 					&& is_number() && parts
 					.next()

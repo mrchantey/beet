@@ -318,7 +318,10 @@ impl UserAccountView {
 
 	/// Trigger `event`, its `reply` refused where nothing in the runtime
 	/// answers, what `view` showed of the last one gone.
-	fn trigger<T: 'static + Send + Sync, E: for<'a> EntityEvent<Trigger<'a>: Default>>(
+	fn trigger<
+		T: 'static + Send + Sync,
+		E: for<'a> EntityEvent<Trigger<'a>: Default>,
+	>(
 		commands: &mut Commands,
 		view: Entity,
 		reply: EventReply<Result<T>>,
@@ -527,7 +530,10 @@ mod test {
 			}));
 		});
 		world.add_observer(|ev: On<CreateAccount>| {
-			ev.reply.claim().unwrap().signal(Err(bevyhow!("left for it")));
+			ev.reply
+				.claim()
+				.unwrap()
+				.signal(Err(bevyhow!("left for it")));
 		});
 		let root = world
 			.spawn_template(rsx! {

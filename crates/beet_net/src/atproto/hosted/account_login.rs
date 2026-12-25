@@ -117,7 +117,10 @@ impl PasswordLogin {
 	///
 	/// ## Errors
 	/// Errors, in words for whoever chose it, where it is too short or long.
-	pub fn login(verifier: &PasswordVerifier, password: &str) -> Result<HostedLogin> {
+	pub fn login(
+		verifier: &PasswordVerifier,
+		password: &str,
+	) -> Result<HostedLogin> {
 		Self::keep(verifier.keep(password)?)
 	}
 
@@ -324,9 +327,9 @@ impl PdsHost {
 		let account = self.account(did).await?;
 		let table = account.rows().table::<HostedLogin>();
 		let held = table.get_with_cid(HostedLogin::KEY).await?;
-		let provider = held.as_ref().and_then(|(login, _)| {
-			self.options().logins.get(&login.provider)
-		});
+		let provider = held
+			.as_ref()
+			.and_then(|(login, _)| self.options().logins.get(&login.provider));
 		let (Some((login, cid)), Some(provider)) = (held, provider) else {
 			self.pretend(&proof)?;
 			return Ok(None);
@@ -343,8 +346,9 @@ impl PdsHost {
 				None
 			}
 		};
-		if let Some(login) =
-			approval.as_ref().and_then(|approval| approval.login.clone())
+		if let Some(login) = approval
+			.as_ref()
+			.and_then(|approval| approval.login.clone())
 		{
 			// one changed meanwhile is newer than this
 			match table.put_if(login, Precondition::Matches(cid)).await {

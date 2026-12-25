@@ -342,9 +342,9 @@ impl ScopeGrants {
 
 	/// Whether the address the account is written to at may be read.
 	pub fn email(&self) -> bool {
-		self.0.iter().any(|grant| {
-			matches!(grant, ScopeGrant::Account { attr, .. } if attr == "email")
-		})
+		self.0.iter().any(
+			|grant| matches!(grant, ScopeGrant::Account { attr, .. } if attr == "email"),
+		)
 	}
 
 	/// Whether the did's `attr` may be changed, `*` the whole document.
@@ -370,11 +370,12 @@ impl ScopeGrants {
 impl ScopeGrant {
 	/// What it lets an app do, as a person reads it.
 	fn words(&self) -> String {
-		let list = |names: &[SmolStr], any: &str| {
-			match names.iter().any(|name| name == "*") {
-				true => any.to_string(),
-				false => names.join(", "),
-			}
+		let list = |names: &[SmolStr], any: &str| match names
+			.iter()
+			.any(|name| name == "*")
+		{
+			true => any.to_string(),
+			false => names.join(", "),
 		};
 		let verbs = |actions: &[SmolStr]| {
 			let mut words = actions
@@ -468,8 +469,10 @@ impl ScopeGrant {
 			.into(),
 			Self::Identity { attr } => match attr.as_str() {
 				"handle" => "change your handle",
-				_ => "change who you are: your handle, your keys and where \
-					your account is, once a code sent to you is given",
+				_ => {
+					"change who you are: your handle, your keys and where \
+					your account is, once a code sent to you is given"
+				}
 			}
 			.into(),
 		}

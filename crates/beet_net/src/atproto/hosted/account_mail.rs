@@ -8,7 +8,9 @@ use beet_core::prelude::*;
 
 /// Where an account's host writes to whoever is behind it, a row of the
 /// account's partition, each address sealed with the host's secret.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+#[derive(
+	Debug, Default, Clone, PartialEq, Serialize, Deserialize, TypePath,
+)]
 pub struct HostedEmail {
 	address: Option<Value>,
 	pending: Option<Value>,
@@ -162,7 +164,12 @@ impl PdsHost {
 	pub fn sends_mail(&self) -> bool { self.options().mail.is_some() }
 
 	/// Send `text` to `to`, no more often than is of use to anyone.
-	async fn send(&self, to: &MailAddress, subject: &str, text: String) -> Result {
+	async fn send(
+		&self,
+		to: &MailAddress,
+		subject: &str,
+		text: String,
+	) -> Result {
 		let sender = self.options().mail.as_ref().ok_or_else(|| {
 			PdsRefusal::invalid("this host sends no mail, ask whoever runs it")
 		})?;

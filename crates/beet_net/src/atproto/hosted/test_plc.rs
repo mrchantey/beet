@@ -18,8 +18,7 @@ pub struct TestPlc {
 impl TestPlc {
 	/// A directory knowing no one.
 	pub async fn spawn() -> Self {
-		let operations =
-			PlcLogs::default();
+		let operations = PlcLogs::default();
 		let held = operations.clone();
 		let url = HttpServer::spawn_test(exchange_ext::handler_async(
 			move |request: Request| {
@@ -76,7 +75,9 @@ impl TestPlc {
 			.position(|entry| {
 				!entry.nullified && next.prev.as_ref() == Some(&entry.cid)
 			})
-			.ok_or_else(|| bevyhow!("the operation follows none that stands"))?;
+			.ok_or_else(|| {
+				bevyhow!("the operation follows none that stands")
+			})?;
 		let keys = log[after].operation()?.rotation_keys;
 		let signer = next.verify(&keys)?;
 		let since = log[after + 1..]

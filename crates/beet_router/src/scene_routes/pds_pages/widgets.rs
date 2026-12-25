@@ -24,16 +24,10 @@ pub(crate) fn pds_page_rules() -> Vec<Rule> {
 				style::properties::FlexDirectionProp,
 				style::Direction::Vertical,
 			)
-			.with_value(
-				style::properties::RowGapProp,
-				style::Length::Rem(gap),
-			)
+			.with_value(style::properties::RowGapProp, style::Length::Rem(gap))
 	};
 	let width = |rule: Rule| {
-		rule.with_value(
-			style::properties::Width,
-			style::Length::Percent(100.),
-		)
+		rule.with_value(style::properties::Width, style::Length::Percent(100.))
 	};
 	vec![
 		Rule::new()
@@ -60,10 +54,8 @@ pub(crate) fn pds_page_rules() -> Vec<Rule> {
 	.into_iter()
 	// spaced by the columns alone
 	.chain(["h1", "h2", "p", "ul"].map(|tag| {
-		within(tag).with_value(
-			style::properties::MarginProp,
-			style::Spacing::DEFAULT,
-		)
+		within(tag)
+			.with_value(style::properties::MarginProp, style::Spacing::DEFAULT)
 	}))
 	.collect()
 }
@@ -181,10 +173,7 @@ pub(super) fn form(
 			rsx! { <input type="hidden" name=*name value=value/> }.xsome()
 		})
 		.collect::<Vec<_>>();
-	let fields = fields
-		.into_iter()
-		.map(PdsField::render)
-		.collect::<Vec<_>>();
+	let fields = fields.into_iter().map(PdsField::render).collect::<Vec<_>>();
 	let (words, variant) = button;
 	let action = path.to_string();
 	rsx! {

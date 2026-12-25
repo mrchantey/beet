@@ -154,13 +154,10 @@ mod test {
 				})
 				.collect::<Vec<_>>()
 				.join("&");
-			let mut request =
-				Request::post(self.url(path)).with_body(body);
+			let mut request = Request::post(self.url(path)).with_body(body);
 			let headers = request.request_parts_mut().headers_mut();
-			headers.set_raw(
-				"content-type",
-				"application/x-www-form-urlencoded",
-			);
+			headers
+				.set_raw("content-type", "application/x-www-form-urlencoded");
 			headers.set_raw("origin", origin);
 			self.send(request).await
 		}
@@ -425,10 +422,9 @@ mod test {
 				.text
 				.xpect_contains("Make a key on this device");
 			served.mail.sent().len().xpect_eq(sent + 1);
-			let fields = |code: &'static str| [("key", key.clone()), (
-				"code",
-				code.to_string(),
-			)];
+			let fields = |code: &'static str| {
+				[("key", key.clone()), ("code", code.to_string())]
+			};
 			let post = async |fields: [(&str, String); 2]| {
 				let fields =
 					fields.each_ref().map(|(name, value)| (*name, &**value));

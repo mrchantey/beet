@@ -136,9 +136,11 @@ impl PdsVisitor {
 	/// A page that is no more than what went wrong.
 	fn refusal(err: BevyError) -> Result<Response> {
 		match PdsRefusal::of(&err) {
-			Some(refusal) => Response::ok_text(format!("{}\n", refusal.message))
-				.with_status(refusal.status)
-				.xok(),
+			Some(refusal) => {
+				Response::ok_text(format!("{}\n", refusal.message))
+					.with_status(refusal.status)
+					.xok()
+			}
 			None => Err(err),
 		}
 	}
@@ -248,9 +250,8 @@ impl PdsVisitor {
 
 	/// [`field`](Self::field), refused in words where it is empty.
 	pub fn need(&self, name: &str, what: &str) -> Result<&str> {
-		self.field(name).ok_or_else(|| {
-			PdsRefusal::invalid(format!("type {what}")).into()
-		})
+		self.field(name)
+			.ok_or_else(|| PdsRefusal::invalid(format!("type {what}")).into())
 	}
 
 	/// The password at `name`, every letter of it as it was typed.

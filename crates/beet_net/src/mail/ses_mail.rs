@@ -28,11 +28,7 @@ pub struct SesMail {
 
 impl SesMail {
 	/// Send `mail` through `client`, signed as whoever it is signed as.
-	pub async fn send_through(
-		&self,
-		client: &AwsClient,
-		mail: Mail,
-	) -> Result {
+	pub async fn send_through(&self, client: &AwsClient, mail: Mail) -> Result {
 		let text = |text: &str| value!({ "Data": text, "Charset": "UTF-8" });
 		let mut body = value!({
 			"FromEmailAddress": (self.from.as_str()),
@@ -110,10 +106,7 @@ mod test {
 								StatusCode::BAD_REQUEST,
 								echo,
 							)
-							.with_header(
-								"x-amzn-errortype",
-								"MessageRejected",
-							)
+							.with_header("x-amzn-errortype", "MessageRejected")
 							.xok();
 						}
 						sent.set(Some((path, body)));

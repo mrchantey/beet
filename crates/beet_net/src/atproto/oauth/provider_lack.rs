@@ -45,7 +45,10 @@ impl ProviderLack {
 		if url.host().is_none_or(|host| host.is_empty()) {
 			bevybail!("`{provider}` is no address of a provider");
 		}
-		url.to_string().trim_end_matches('/').xmap(SmolStr::new).xok()
+		url.to_string()
+			.trim_end_matches('/')
+			.xmap(SmolStr::new)
+			.xok()
 	}
 
 	/// The host of `url`, the whole of one that names none.

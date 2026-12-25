@@ -149,7 +149,9 @@ async fn gets_back_in_by_email() {
 			.call(
 				None,
 				"com.atproto.server.resetPassword",
-				Some(value!({ "token": (code.as_str()), "password": password })),
+				Some(
+					value!({ "token": (code.as_str()), "password": password }),
+				),
 			)
 			.await
 	};
@@ -193,10 +195,7 @@ async fn limits_guesses() {
 				"AuthenticationRequired",
 			);
 		}
-		refused(
-			mailing.session(name, PASSWORD).await,
-			"RateLimitExceeded",
-		);
+		refused(mailing.session(name, PASSWORD).await, "RateLimitExceeded");
 	}
 	// by whichever name it is guessed at
 	refused(mailing.session(ADA, PASSWORD).await, "RateLimitExceeded");
@@ -283,7 +282,11 @@ async fn proves_an_address() {
 		.set_standing(&ada, AccountStatus::Deleted, None)
 		.await
 		.unwrap();
-	mailing.host().find_person(taken.as_str()).await.unwrap_err();
+	mailing
+		.host()
+		.find_person(taken.as_str())
+		.await
+		.unwrap_err();
 }
 
 /// A code opens an account for the address it was sent to alone, and a name
@@ -301,10 +304,7 @@ async fn begins_whole_or_not_at_all() {
 			.host()
 			.sign_up(&SignUp {
 				handle: handle.into(),
-				email: Some((
-					MailAddress::parse(email).unwrap(),
-					code.clone(),
-				)),
+				email: Some((MailAddress::parse(email).unwrap(), code.clone())),
 				password: Some(password.into()),
 				invite: None,
 			})
@@ -314,8 +314,14 @@ async fn begins_whole_or_not_at_all() {
 		ask("ada.pds.example", "eve@example.com", PASSWORD).await,
 		"InvalidToken",
 	);
-	refused(ask("ada.pds.example", ADA, "short").await, "InvalidPassword");
-	refused(ask("admin.pds.example", ADA, PASSWORD).await, "InvalidHandle");
+	refused(
+		ask("ada.pds.example", ADA, "short").await,
+		"InvalidPassword",
+	);
+	refused(
+		ask("admin.pds.example", ADA, PASSWORD).await,
+		"InvalidHandle",
+	);
 	ask("ada.pds.example", ADA, PASSWORD).await.unwrap();
 	refused(
 		ask("another.pds.example", ADA, PASSWORD).await,
@@ -481,8 +487,10 @@ async fn reads_a_set_where_it_is_published() {
 					}]),
 					false => value!([]),
 				};
-				Response::with_json(&value!({ "Status": 0u32, "Answer": answer }))
-					.unwrap()
+				Response::with_json(
+					&value!({ "Status": 0u32, "Answer": answer }),
+				)
+				.unwrap()
 			}
 		},
 	))

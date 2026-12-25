@@ -251,7 +251,10 @@ impl PdsHost {
 			Some(origin) if origin.eq_ignore_ascii_case(self.url()) => OK,
 			_ => Err(PdsRefusal::forbidden(
 				"NotAuthorized",
-				format!("this form is sent from a page of {} alone", self.name()),
+				format!(
+					"this form is sent from a page of {} alone",
+					self.name()
+				),
 			)
 			.into()),
 		}

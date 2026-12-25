@@ -39,8 +39,7 @@ impl OwnKey {
 			text.trim().strip_prefix('z').ok_or_else(refuse)?,
 		)
 		.map_err(|_| refuse())?;
-		let secret =
-			bytes.strip_prefix(&Self::P256_PRIV).ok_or_else(refuse)?;
+		let secret = bytes.strip_prefix(&Self::P256_PRIV).ok_or_else(refuse)?;
 		Es256Key::from_secret(&Es256Key::encode(secret))
 			.map_err(|_| refuse())?
 			.xmap(Self)
@@ -106,9 +105,7 @@ impl OwnKey {
 			.filter(|entry| !entry.nullified)
 			.collect::<Vec<_>>();
 		let index = match cid {
-			Some(cid) => {
-				standing.iter().position(|entry| &entry.cid == cid)
-			}
+			Some(cid) => standing.iter().position(|entry| &entry.cid == cid),
 			None => standing.len().checked_sub(2),
 		}
 		.filter(|index| index + 1 < standing.len())

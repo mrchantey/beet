@@ -62,12 +62,13 @@ impl ServedPds {
 					Router,
 					Layout::of::<PageShell>(),
 					children![
-					ServePds.into_snippet_bundle(),
-					PdsPages.into_snippet_bundle(),
-					(route::new("pds", ()), children![
-						PdsVerbs.into_snippet_bundle()
-					]),
-				])])],
+						ServePds.into_snippet_bundle(),
+						PdsPages.into_snippet_bundle(),
+						(route::new("pds", ()), children![
+							PdsVerbs.into_snippet_bundle()
+						]),
+					]
+				)])],
 			));
 		})
 		.await;

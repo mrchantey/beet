@@ -123,11 +123,7 @@ impl SignInHost {
 	/// of names' TXT records, holding only the lexicon's, the PLC directory
 	/// and the user's provider. No other host
 	/// answers, so a sign in needs none.
-	fn stand_in(
-		pds: &TestPds,
-		provider: &str,
-		collection: &Nsid,
-	) -> String {
+	fn stand_in(pds: &TestPds, provider: &str, collection: &Nsid) -> String {
 		format!(
 			"() => {{
 				const real = globalThis.fetch;
@@ -208,16 +204,16 @@ impl SignInHost {
 	/// The titles of the beats in the repo of `account`.
 	async fn beats_of(account: Pds) -> Vec<String> {
 		TableStore::new(PdsTableStore::new(account.public().unwrap()))
-		.scan(BEAT, default())
-		.await
-		.unwrap()
-		.rows
-		.into_iter()
-		.map(|row| {
-			let (_, _, row) = row.into_parts();
-			row.into_json_form()["title"].as_str().unwrap().to_string()
-		})
-		.collect()
+			.scan(BEAT, default())
+			.await
+			.unwrap()
+			.rows
+			.into_iter()
+			.map(|row| {
+				let (_, _, row) = row.into_parts();
+				row.into_json_form()["title"].as_str().unwrap().to_string()
+			})
+			.collect()
 	}
 }
 
@@ -290,10 +286,13 @@ async fn a_person_begins_an_account_and_gets_back_in(driver: Driver) {
 
 	host.click_text("Create an account").await;
 	host.wait_for("would keep your account").await;
-	host.wait_for("Anyone may begin one. The name it gives you ends in .pds.example.")
-		.await;
+	host.wait_for(
+		"Anyone may begin one. The name it gives you ends in .pds.example.",
+	)
+	.await;
 	host.click_text("Go there to begin").await;
-	host.wait_for(&format!("Your account is kept by {name}")).await;
+	host.wait_for(&format!("Your account is kept by {name}"))
+		.await;
 	host.click_link("Create an account").await;
 	fill(&mut host, "Email address", EMAIL).await;
 	host.click_text("Send me a code").await;
@@ -349,7 +348,9 @@ async fn a_person_begins_an_account_and_gets_back_in(driver: Driver) {
 	host.click_text("Make a key on this device").await;
 	host.wait_for("Keep it somewhere").await;
 	let shown = host
-		.evaluate("document.querySelector('[data-own-key-kept] textarea').value")
+		.evaluate(
+			"document.querySelector('[data-own-key-kept] textarea').value",
+		)
 		.await
 		.unwrap();
 	let key = OwnKey::parse(shown.as_str().unwrap()).unwrap();
@@ -379,7 +380,9 @@ async fn fill(host: &mut SignInHost, label: &str, text: &str) {
 
 /// Open `url`, of any site, in the tab.
 async fn visit(host: &SignInHost, url: &str) {
-	host.evaluate(&format!("location.href = {url:?}")).await.ok();
+	host.evaluate(&format!("location.href = {url:?}"))
+		.await
+		.ok();
 }
 
 /// Two tabs of one lapsed session each write, one refresh between them, and
