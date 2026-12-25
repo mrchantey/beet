@@ -695,12 +695,12 @@ impl PdsHost {
 			&self.keys(&caller.did).await?.signing,
 			Timestamp::now(),
 		)?;
-		if let Some(approver) = caller.approver() {
+		if space.authority == caller.did {
 			self.partition(&caller.did)?
 				.table()
 				.put(HostedDelegation {
 					id: token.jti().into(),
-					approver: approver.clone(),
+					approver: caller.approver().cloned(),
 					expiry: Timestamp::from_secs(token.exp()? as i64)
 						+ Duration::from_secs(SpaceToken::CLOCK_SKEW),
 				})
@@ -860,17 +860,25 @@ impl PdsHost {
 			}
 			other => {
 				other?;
-				let asked = match iss == space.authority {
+				let approver = match iss == space.authority {
+					// given out here, so one this host does not know of is
+					// never taken for the account's own
 					true => {
 						authority
 							.rows()
 							.table::<HostedDelegation>()
 							.get(token.jti())
 							.await?
+							.ok_or_else(|| {
+								refuse(
+									"this host gave no such delegation".into(),
+								)
+							})?
+							.approver
 					}
 					false => None,
 				};
-				(iss, asked.map(|asked| asked.approver)).xok()
+				(iss, approver).xok()
 			}
 		}
 	}

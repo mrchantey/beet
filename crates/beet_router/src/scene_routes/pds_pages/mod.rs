@@ -64,13 +64,13 @@ pub fn PdsPages() -> impl Bundle {
 		page(PdsHost::AUTHORIZE_PATH, PdsPageKind::Authorize),
 		page(PdsVisitor::CREATE, PdsPageKind::Create),
 		page(PdsVisitor::GROUP, PdsPageKind::Group),
-		page(PdsHost::MEMBER_CALLBACK_PATH, PdsPageKind::Returned),
+		page(PdsHost::ELSEWHERE_CALLBACK_PATH, PdsPageKind::Returned),
 		route::exchange(
-			PdsHost::MEMBER_METADATA_PATH,
+			PdsHost::ELSEWHERE_METADATA_PATH,
 			Action::<Request, Response>::new_async(
 				async move |cx: ActionContext<Request>| {
 					let host = PdsService::host(&cx.caller).await?;
-					Response::with_json(&host.member_metadata())
+					Response::with_json(&host.elsewhere_metadata())
 				},
 			),
 		),

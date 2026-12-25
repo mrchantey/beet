@@ -430,7 +430,7 @@ impl PdsHost {
 			.options()
 			.groups
 			.as_ref()
-			.is_some_and(|groups| groups.is_founder(person))
+			.is_some_and(|groups| groups.may_found(person))
 		{
 			return Err(PdsRefusal::forbidden(
 				"NotAllowed",
@@ -779,10 +779,7 @@ impl PdsHost {
 				.set_status(AccountStatus::Deactivated, Vec::new())
 				.await?;
 		}
-		let sign_ins = group.rows().table::<HostedSignIn>();
-		for sign_in in sign_ins.list().await? {
-			sign_ins.remove(sign_in).await?;
-		}
+		self.end_sign_ins(&did, None).await?;
 		let refused = match Self::check_held(&group).await {
 			Ok(()) => self.point_did(&did, &last, next).await?,
 			Err(err) => Some(err),

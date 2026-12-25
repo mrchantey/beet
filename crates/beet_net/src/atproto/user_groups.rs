@@ -197,7 +197,7 @@ impl AnswerGroups for ReadGroupReviews {
 		_: &AsyncEntity,
 		groups: &PersonGroups,
 	) -> Result<GroupReviews> {
-		groups.reviews(&self.group).await
+		groups.moderates(&self.group).reviews(groups).await
 	}
 }
 
@@ -207,7 +207,10 @@ impl AnswerGroups for ReviewInGroup {
 		entity: &AsyncEntity,
 		groups: &PersonGroups,
 	) -> Result {
-		groups.review(&self.group, &self.subject, self.op).await?;
+		groups
+			.moderates(&self.group)
+			.review(&self.subject, self.op)
+			.await?;
 		UserGroupsPlugin::tell(entity, LabelsChanged {
 			subject: self.subject,
 		})

@@ -534,7 +534,7 @@ mod test {
 <InMemoryTableStore {{PackageTableStore}}/>
 <main>
 	<ul bx:for="$collection:org.beet.beetmania.message">
-		<li>{{$record:text}} <RecordLabels group="{garden}"/> <ReportControl group="{garden}"/></li>
+		<li>{{$record:text}} <ModerationLabels group="{garden}"/> <ReportControl group="{garden}"/></li>
 	</ul>
 	<ModerationQueue group="{garden}"/>
 </main>

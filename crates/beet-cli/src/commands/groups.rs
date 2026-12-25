@@ -1,5 +1,6 @@
 //! `groups/*`: a person's own side of the groups they are in, asked to or
 //! make.
+use crate::commands::declared_account;
 use beet::prelude::*;
 
 /// Whose groups a verb is about.
@@ -218,24 +219,22 @@ async fn make_group(
 	// kept before anything else is asked of it, so a failure below leaves a
 	// group its founder can still sign in as
 	let reference = SecretRef::new(secret.clone());
-	store
-		.overwrite(
-			&reference,
-			&session.to_secret()?,
-			Some("atproto OAuth session, rotated on refresh"),
-			Some(SecretRoll::manual("beet atproto/login")),
-		)
-		.await?;
+	let (store, unkept) = match session.keep(&store, &reference).await? {
+		None => (store, default()),
+		// held for what is left to do, and said
+		Some(session) => {
+			let held = SecretStore::new(MemorySecretStore::default());
+			held.overwrite(&reference, &session, None, None).await?;
+			(held, format!("its session, kept nowhere:\n{session}\n"))
+		}
+	};
 	let group = session_account(did.clone(), resolver, store, reference);
 	let declaration = format!(
 		"<AtprotoAccount handle=\"{handle}\" did=\"{did}\" \
-		 secret=\"{secret}\" session_store=\"User\"/>"
+		 secret=\"{secret}\" session_store=\"User\"/>\n{unkept}"
 	);
-	group
-		.space(SpaceRef::meta(did.clone()))?
-		.put(&Rkeyed::new(Rkey::SELF, GroupConfigRecord {
-			join_policy: JoinPolicy::Invite,
-		}))
+	GroupRoster::new(group)
+		.set_join_policy(JoinPolicy::Invite)
 		.await
 		.map_err(|err| {
 			bevyhow!(
@@ -244,8 +243,54 @@ async fn make_group(
 			)
 		})?;
 	format!(
-		"made {handle}, which lets in who it invites. Declare it:\n{declaration}\n"
+		"made {handle}, which lets in who it invites until \
+		 `beet groups/policy` says otherwise. Declare it:\n{declaration}"
 	)
+	.xok()
+}
+
+/// Says how a group lets people in, or changes it with `--join`: `open` to
+/// anyone, by `approval` of whoever may admit a member, or `invite` alone
+/// ([`GroupRoster::set_join_policy`]). The group is a declared
+/// `<AtprotoAccount/>`, signed in to by a member whose roles hold it.
+///
+/// ```sh
+/// beet groups/policy/garden.example.com --join=approval
+/// ```
+#[action(exchange)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn GroupsPolicy(
+	/// The group, by its did or handle.
+	#[param(path)]
+	group: SmolStr,
+	/// How it lets people in from here on.
+	#[param]
+	join: Option<JoinPolicy>,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let account = declared_account(&cx, group.clone()).await?;
+	if !account.is_group().await? {
+		bevybail!("{group} is no group");
+	}
+	let roster = GroupRoster::new(account);
+	match join {
+		Some(JoinPolicy::Other) => bevybail!(
+			"a group lets people in by `open`, `approval` or `invite`"
+		),
+		Some(join) => roster.set_join_policy(join).await?,
+		None => {}
+	}
+	match roster.join_policy().await? {
+		Some(JoinPolicy::Open) => "lets in anyone who asks",
+		Some(JoinPolicy::Approval) => "lets in who a member approves",
+		Some(JoinPolicy::Invite) => "lets in only who it invites",
+		Some(JoinPolicy::Other) => {
+			"lets people in by a policy beet has no word for"
+		}
+		None => "says nothing of who it lets in, so its host decides",
+	}
+	.xmap(|words| format!("{group} {words}\n"))
 	.xok()
 }
 
@@ -652,11 +697,23 @@ mod test {
 	#[beet::test]
 	async fn a_request_is_answered() {
 		let mut garden = Garden::new().await;
+		let policy = format!("groups/policy/{GARDEN}");
 		garden
-			.provider
-			.set_join_policy(&did(GARDEN), JoinPolicy::Approval)
+			.run(&policy)
 			.await
-			.unwrap();
+			.xpect_contains("only who it invites");
+		garden
+			.run(&format!("{policy} --join=approval"))
+			.await
+			.xpect_contains("who a member approves");
+		garden
+			.refused(&format!("{policy} --join=anyone"))
+			.await
+			.xpect_contains("`approval`");
+		garden
+			.refused(&format!("groups/policy/{BOB}"))
+			.await
+			.xpect_contains("is no group");
 		garden
 			.run(&format!("compile . --account={GARDEN} --member={ADA}"))
 			.await;
@@ -768,14 +825,7 @@ mod test {
 			options.handle_domains = vec!["clubs.example".into()];
 		})
 		.await;
-		for host in [&old, &new] {
-			for named in [&old, &new] {
-				host.add_service(
-					&named.host.group_service().unwrap(),
-					&named.url,
-				);
-			}
-		}
+		old.meet(&new).unwrap();
 		let mut world = crate::commands::render_world();
 		world.insert_resource(old.resolver());
 		let sign_in = AtprotoSignIn::public(did(ADA).as_str())

@@ -276,6 +276,21 @@ impl TryLimit {
 		most: 6,
 		window: Duration::from_hours(1),
 	};
+
+	/// Refuse what was done too often at `now`, saying `why`, until
+	/// `until`.
+	pub fn exceeded(why: &str, until: Timestamp, now: Timestamp) -> BevyError {
+		let wait = SpaceToken::secs(until)
+			.saturating_sub(SpaceToken::secs(now))
+			.max(1);
+		PdsRefusal::new(
+			"RateLimitExceeded",
+			format!("{why}, try again in {} minutes", wait.div_ceil(60)),
+		)
+		.with_status(StatusCode::TOO_MANY_REQUESTS)
+		.with_header("retry-after", wait.to_string())
+		.into()
+	}
 }
 
 /// How often one thing was tried lately, in the host's partition.
@@ -778,19 +793,11 @@ impl PdsHost {
 						expiry: now + limit.window,
 					});
 				if row.count >= limit.most {
-					let wait = SpaceToken::secs(row.expiry)
-						.saturating_sub(SpaceToken::secs(now))
-						.max(1);
-					return Err(PdsRefusal::new(
-						"RateLimitExceeded",
-						format!(
-							"too many tries, try again in {} minutes",
-							wait.div_ceil(60)
-						),
-					)
-					.with_status(StatusCode::TOO_MANY_REQUESTS)
-					.with_header("retry-after", wait.to_string())
-					.into());
+					return Err(TryLimit::exceeded(
+						"too many tries",
+						row.expiry,
+						now,
+					));
 				}
 				row.count += 1;
 				table.put_if(row, precondition).await?;

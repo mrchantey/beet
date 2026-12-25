@@ -124,7 +124,7 @@ impl AuthorizationRecord {
 		self.permissions.len() != before
 	}
 
-	/// `ours` and `theirs`, two devices' versions of one package's
+	/// `local` and `other`, two devices' versions of one package's
 	/// authorization, merged three ways against `base`, the version both
 	/// last synced, action by action: one either gave since stays given and
 	/// one either revoked is revoked, whatever else the other changed, so no
@@ -141,10 +141,10 @@ impl AuthorizationRecord {
 	/// };
 	/// let mut base = AuthorizationRecord::new(shop).unwrap();
 	/// base.authorize(&[read("org.beet.profile")]);
-	/// let mut theirs = base.clone();
-	/// theirs.authorize(&[read("org.beet.diary")]);
+	/// let mut other = base.clone();
+	/// other.authorize(&[read("org.beet.diary")]);
 	/// // revoked here, while another device allowed the diary
-	/// AuthorizationRecord::merge(Some(&base), None, Some(&theirs))
+	/// AuthorizationRecord::merge(Some(&base), None, Some(&other))
 	/// 	.unwrap()
 	/// 	.unwrap()
 	/// 	.permissions
@@ -155,8 +155,8 @@ impl AuthorizationRecord {
 	/// Errors as [`Permission::new`] does.
 	pub fn merge(
 		base: Option<&Self>,
-		ours: Option<&Self>,
-		theirs: Option<&Self>,
+		local: Option<&Self>,
+		other: Option<&Self>,
 	) -> Result<Option<Self>> {
 		let given = |side: Option<&Self>| {
 			side.into_iter()
@@ -171,16 +171,16 @@ impl AuthorizationRecord {
 				})
 				.collect::<BTreeSet<_>>()
 		};
-		let Some(package) = ours.or(theirs).map(|side| side.package.clone())
+		let Some(package) = local.or(other).map(|side| side.package.clone())
 		else {
 			return Ok(None);
 		};
-		let (base, ours, theirs) = (given(base), given(ours), given(theirs));
+		let (base, local, other) = (given(base), given(local), given(other));
 		let mut merged =
 			BTreeMap::<(CollectionSource, Nsid), Vec<PermissionAction>>::new();
-		for held in ours.union(&theirs) {
+		for held in local.union(&other) {
 			let is_revoked = base.contains(held)
-				&& !(ours.contains(held) && theirs.contains(held));
+				&& !(local.contains(held) && other.contains(held));
 			if !is_revoked {
 				let (source, collection, action) = held.clone();
 				merged.entry((source, collection)).or_default().push(action);

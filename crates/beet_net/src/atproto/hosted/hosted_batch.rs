@@ -450,7 +450,7 @@ impl<'a> HostedBatch<'a> {
 			return Ok(false);
 		}
 		// who is taken down is kept, to be let back as they then are
-		if self.pds.is_held_out(space, &writer.repo).await? {
+		if self.pds.is_taken_down_in(space, &writer.repo).await? {
 			let space_rev = self.space(space).await?.rev;
 			self.put(HostedWriter::new(space, &WriterState {
 				space_rev,
@@ -486,11 +486,11 @@ impl<'a> HostedBatch<'a> {
 
 	/// Tell `space`'s syncers that `repo`, where it is in the writer set, is
 	/// held out of it from now, or back in it as it is now.
-	pub async fn tell_held_out(
+	pub async fn tell_taken_down(
 		&mut self,
 		space: &SpaceRef,
 		repo: &Did,
-		is_held_out: bool,
+		is_taken_down_in: bool,
 	) -> Result {
 		let Some(held) = self
 			.pds
@@ -501,7 +501,7 @@ impl<'a> HostedBatch<'a> {
 		else {
 			return OK;
 		};
-		match is_held_out {
+		match is_taken_down_in {
 			true => self.tell_removed(space, repo).await,
 			false => self.tell_writer(space, held.state()?).await,
 		}
