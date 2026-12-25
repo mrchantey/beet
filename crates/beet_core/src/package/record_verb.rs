@@ -210,13 +210,22 @@ impl RecordOp {
 	) -> Result<Value> {
 		let grants = &decl.grants;
 		let default = decl.default_value().unwrap_or(Value::Map(default()));
-		// one neither had was begun by each from its default
+		// one neither had was begun by each from its default, a field either
+		// left out being no change to it
+		let is_begun = base.is_none();
 		let base = base.unwrap_or(&default);
 		let changed = |next: &Value| {
 			let mut set = Map::default();
 			Self::diff_fields(grants, base, next, "", &mut set);
 			let set = Value::Map(set);
-			let fields = grants.fields_set(&set);
+			let mut fields = grants.fields_set(&set);
+			fields.retain(|field| {
+				!is_begun
+					|| !matches!(
+						set.get_path(FieldPath::parse(field).as_slice()),
+						Some(Value::Null)
+					)
+			});
 			(set, fields)
 		};
 		let (set, fields) = changed(local);
