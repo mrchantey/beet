@@ -67,6 +67,8 @@ mod suite {
 		})
 		.await;
 		refuses_what_it_was_not_given(&browser, &origin).await;
+		#[cfg(feature = "debugger")]
+		holds_the_debugger(&browser, &origin).await;
 		browser
 			.open(Url::coerce(format!("{origin}{}", PageSuite::PASSED)), false)
 			.await?;
@@ -114,6 +116,56 @@ mod suite {
 					.xpect_contains("elsewhere.example.org/* is not shared");
 			}
 		}
+		browser.close(&tab).await.unwrap();
+	}
+
+	/// The debugger is sent nothing off its list and reaches no tab that has
+	/// left its site, and a page whose user stops it carries on without it.
+	#[cfg(feature = "debugger")]
+	async fn holds_the_debugger(browser: &Browser, origin: &str) {
+		let html = "<button onclick=\"this.textContent = event.isTrusted\">\
+			Press</button>";
+		let url = Url::coerce(format!("{origin}/{}", hex(html)));
+		let tab = browser.open(url.clone(), false).await.unwrap();
+		let id = tab.as_str().parse::<i32>().unwrap();
+		let extension = ExtensionPage::new(id, &url.to_string()).unwrap();
+		let page = Page::new(extension.clone());
+		for method in ["Network.getCookies", "Runtime.evaluate"] {
+			Debugger::send(&extension, method, value!({}))
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(method)
+				.xpect_contains("not a command");
+		}
+		// a page of a site its tab is not on
+		Debugger::send(
+			&ExtensionPage::new(id, "http://elsewhere.example.org/").unwrap(),
+			"Page.captureScreenshot",
+			value!({}),
+		)
+		.await
+		.unwrap_err();
+
+		page.supports(PageAbility::TrustedInput).xpect_true();
+		page.click(Locator::role("button").named("Press"))
+			.await
+			.unwrap();
+		page.find("button").await.xpect_text("true").await;
+
+		// as `Cancel` on the browser's bar does
+		ExtensionApi::stop_debugger(true).await.unwrap();
+		Debugger::let_go(id).await;
+		for ability in Debugger::ABILITIES {
+			page.supports(ability).xpect_false();
+		}
+		page.screenshot().await.unwrap_err();
+		page.click("button").await.unwrap();
+		page.find("button").await.xpect_text("false").await;
+
+		ExtensionApi::stop_debugger(false).await.unwrap();
+		page.click("button").await.unwrap();
+		page.find("button").await.xpect_text("true").await;
 		browser.close(&tab).await.unwrap();
 	}
 

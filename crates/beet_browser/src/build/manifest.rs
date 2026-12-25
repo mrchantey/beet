@@ -13,14 +13,19 @@ impl ExtensionManifest {
 	/// installed.
 	const FIREFOX: &'static str = "128.0";
 
-	/// The manifest of `package`, declared as `extension`, whose routes send
-	/// what `sends` declare.
+	/// The feature of a runtime that is given Chromium's debugger, which a
+	/// browser warns of as the extension is installed.
+	pub const DEBUGGER: &'static str = "web_extension_full";
+
+	/// The manifest of `package`, declared as `extension`, run by `runtime`,
+	/// whose routes send what `sends` declare.
 	///
 	/// Its policy lets the extension reach itself and the hosts those name, and
 	/// nothing else: no scene widens what the browser was told here.
 	pub fn new(
 		package: &Package,
 		extension: &BrowserExtension,
+		runtime: &Runtime,
 		sends: &[Sends],
 	) -> Value {
 		let title = match extension.title.is_empty() {
@@ -51,7 +56,7 @@ impl ExtensionManifest {
 				"service_worker": "background.js",
 				"scripts": ["background.js"]
 			},
-			"permissions": ["scripting", "sidePanel"],
+			"permissions": Self::permissions(runtime),
 			"optional_host_permissions": Self::sites(&extension.sites),
 			"host_permissions": Self::sites(&extension.granted_sites),
 			"action": { "default_title": title.clone() },
@@ -72,6 +77,21 @@ impl ExtensionManifest {
 				)
 			}
 		})
+	}
+
+	/// What it is given as it is installed. Whether its user stopped the
+	/// debugger is stored, beside it alone.
+	fn permissions(runtime: &Runtime) -> Value {
+		let debugger = runtime
+			.features
+			.iter()
+			.any(|feature| feature == Self::DEBUGGER)
+			.then_some(["debugger", "storage"]);
+		Value::new_list(
+			["scripting", "sidePanel"]
+				.into_iter()
+				.chain(debugger.into_iter().flatten()),
+		)
 	}
 
 	fn sites(sites: &[SitePattern]) -> Value {
@@ -121,6 +141,15 @@ mod test {
 	use super::*;
 	use beet_net::prelude::*;
 
+	fn runtime(features: &[&str]) -> Runtime {
+		Runtime {
+			name: RuntimeName::parse("garden").unwrap(),
+			platform: Platform::Browser,
+			features: features.iter().map(|name| (*name).into()).collect(),
+			crates: default(),
+		}
+	}
+
 	#[beet_core::test]
 	fn reaches_nothing_by_default() {
 		let manifest = ExtensionManifest::new(
@@ -132,8 +161,12 @@ mod test {
 				gecko_id: "garden@example.org".into(),
 				..default()
 			},
+			&runtime(&["web_extension"]),
 			&[],
 		);
+		manifest["permissions"]
+			.clone()
+			.xpect_eq(value!(["scripting", "sidePanel"]));
 		manifest["name"].as_str().unwrap().xpect_eq("garden");
 		manifest["version"].as_str().unwrap().xpect_eq("0.1.0");
 		manifest["version_name"]
@@ -170,8 +203,15 @@ mod test {
 				sites: vec![SitePattern::new("https://www.example.org/*")],
 				..default()
 			},
+			&runtime(&["web_extension_full"]),
 			&[sends.clone(), sends],
 		);
+		manifest["permissions"].clone().xpect_eq(value!([
+			"scripting",
+			"sidePanel",
+			"debugger",
+			"storage"
+		]));
 		manifest["content_security_policy"]["extension_pages"]
 			.as_str()
 			.unwrap()

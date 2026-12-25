@@ -1,5 +1,6 @@
 <Package name="guestbook" version="0.0.1">
 	<Runtime name="guestbook" platform="browser" features=["web_extension_test"]/>
+	<Runtime name="guestbook-full" platform="browser" features=["web_extension_full", "web_extension_test"]/>
 </Package>
 <BrowserExtension
 	title="Guestbook"
@@ -12,4 +13,5 @@
 	<GuestbookPanel/>
 	<GuestbookReply/>
 	<TakeBackSite/>
+	<StartDebugger/>
 </Router>

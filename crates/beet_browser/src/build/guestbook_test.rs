@@ -15,13 +15,90 @@ const SITE: &str = "http://127.0.0.1/*";
 #[beet_core::test(timeout_ms = 3_600_000)]
 #[ignore = "builds a browser runtime"]
 async fn shares_reads_replies_and_takes_back() {
-	let out = AbsPath::new_workspace_rel("target/extension/guestbook").unwrap();
+	let out = build("guestbook").await;
+	// Windows, where most users unpack one, holds no such name
+	for path in ReadDir::files_recursive(&*out).unwrap() {
+		path.strip_prefix(&*out)
+			.unwrap()
+			.to_string_lossy()
+			.contains([':', '<', '>', '"', '|', '?', '*'])
+			.xpect_false();
+	}
+	for driver in [Driver::Chromedriver, Driver::Geckodriver] {
+		drive(driver, &out).await;
+	}
+}
+
+/// A tab the debugger holds as its background dies is let go by the next, which
+/// would otherwise neither know of it nor be able to take hold of it.
+#[beet_core::test(timeout_ms = 3_600_000)]
+#[ignore = "builds a browser runtime"]
+async fn lets_go_of_what_a_dead_background_held() {
+	let out = build("guestbook-full").await;
+	let (origin, _) = serve();
+	let guestbook = Installed::new(Driver::Chromedriver, &out).await;
+	guestbook.open(format!("{origin}/")).await;
+	let panel = guestbook.panel().await;
+	panel.click(Installed::share()).await.unwrap();
+	until(&panel, "Welcome").await;
+	reply(&panel, "Held").await;
+	is_held(&panel).await.xpect_true();
+
+	guestbook.kill_background().await;
+	is_held(&panel).await.xpect_true();
+	// asked for anything, the browser starts another
+	panel
+		.evaluate(
+			"chrome.runtime.sendMessage({ method: 'GET', path: '/' })\
+			 .then(() => null)",
+		)
+		.await
+		.unwrap();
+	is_held(&panel).await.xpect_false();
+	reply(&panel, "Held again").await;
+	is_held(&panel).await.xpect_true();
+	guestbook.driven.kill().await.unwrap();
+}
+
+/// Whether the debugger holds the guestbook's tab, which any page of the
+/// extension may ask.
+async fn is_held(panel: &Page) -> bool {
+	panel
+		.evaluate(&format!(
+			"chrome.tabs.query({{ url: '{SITE}' }}).then(([{{ id }}]) => \
+			 chrome.debugger.sendCommand({{ tabId: id }}, \
+			 'Page.getLayoutMetrics')).then(() => true, () => false)"
+		))
+		.await
+		.unwrap()
+		.as_bool()
+		.unwrap()
+}
+
+/// Reply from the panel, waiting for the book to show it.
+async fn reply(panel: &Page, text: &str) {
+	panel
+		.find("#reply input")
+		.await
+		.type_text(text)
+		.await
+		.unwrap();
+	panel.click("#reply button").await.unwrap();
+	until(panel, text).await;
+}
+
+/// Build the guestbook's extension on `runtime`.
+async fn build(runtime: &str) -> AbsPath {
+	let out = AbsPath::new_workspace_rel(format!("target/extension/{runtime}"))
+		.unwrap();
 	(AsyncPlugin, InfraPlugin, ExtensionPlugin)
 		.into_world()
 		.run_async_local_then({
 			let out = out.clone();
+			let runtime = RuntimeName::parse(runtime).unwrap();
 			async move |world| {
 				ExtensionBuild::default()
+					.with_runtime(runtime)
 					.build(
 						&world,
 						&AbsPath::new_workspace_rel(
@@ -34,66 +111,70 @@ async fn shares_reads_replies_and_takes_back() {
 		})
 		.await
 		.unwrap();
-	// Windows, where most users unpack one, holds no such name
-	for path in ReadDir::files_recursive(&*out).unwrap() {
-		path.strip_prefix(&*out)
-			.unwrap()
-			.to_string_lossy()
-			.contains([':', '<', '>', '"', '|', '?', '*'])
-			.xpect_false();
-	}
-	for driver in [Driver::Chromedriver, Driver::Geckodriver] {
-		ClientProcess::check_installed(driver).await.unwrap();
-		drive(driver, &out).await;
-	}
+	out
 }
 
-async fn drive(driver: Driver, extension: &AbsPath) {
-	let (origin, signed) = serve();
-	let profile = TempDir::new().unwrap();
-	let (scheme, args) = match driver {
-		Driver::Chromedriver => ("chrome-extension", vec![
-			"--enable-unsafe-extension-debugging".to_string(),
-		]),
-		Driver::Geckodriver => {
-			let uuids = format!(
-				"{{\\\"guestbook@example.org\\\":\\\"{GECKO_UUID}\\\"}}"
-			);
-			fs_ext::write(
-				profile.join("user.js"),
-				format!(
-					"user_pref(\"extensions.webextensions.uuids\", \"{uuids}\");\n\
-					 user_pref(\"extensions.webextOptionalPermissionPrompts\", false);\n\
-					 user_pref(\"extensions.background.idle.timeout\", 3000);\n"
-				),
-			)
-			.unwrap();
-			("moz-extension", vec![])
-		}
-	};
-	let driven = DriverSession::launch(
-		Client::unique()
-			.unwrap()
-			.with_driver(driver)
-			.with_system_access(true),
-		NewSessionOptions::default()
-			.with_extra_args(args)
-			.with_user_data_dir(profile.path().clone()),
-	)
-	.await
-	.unwrap();
-	let session = driven.session().clone();
-	let id = session.install_extension(extension).await.unwrap();
-	let browser = Browser::new(BidiBrowser::new(session.clone()));
-	let open = async |url: String| {
-		let tab = browser.open(Url::coerce(url), true).await.unwrap();
-		Page::new(BidiPage::new(session.clone(), tab.as_str()))
-	};
-	let id = match driver {
-		Driver::Geckodriver => GECKO_UUID.into(),
-		Driver::Chromedriver => {
+/// A browser of its own with the guestbook's extension in it.
+struct Installed {
+	driven: DriverSession,
+	browser: Browser,
+	/// The extension's page, which its panel shows.
+	panel: String,
+	/// Removed as it drops.
+	_profile: TempDir,
+}
+
+impl Installed {
+	/// Install `extension`, its browser told what to answer its prompt.
+	async fn new(driver: Driver, extension: &AbsPath) -> Self {
+		ClientProcess::check_installed(driver).await.unwrap();
+		let profile = TempDir::new().unwrap();
+		let (scheme, args) = match driver {
+			Driver::Chromedriver => ("chrome-extension", vec![
+				"--enable-unsafe-extension-debugging".to_string(),
+			]),
+			Driver::Geckodriver => {
+				let uuids = format!(
+					"{{\\\"guestbook@example.org\\\":\\\"{GECKO_UUID}\\\"}}"
+				);
+				fs_ext::write(
+					profile.join("user.js"),
+					format!(
+						"user_pref(\"extensions.webextensions.uuids\", \"{uuids}\");\n\
+						 user_pref(\"extensions.webextOptionalPermissionPrompts\", false);\n\
+						 user_pref(\"extensions.background.idle.timeout\", 3000);\n"
+					),
+				)
+				.unwrap();
+				("moz-extension", vec![])
+			}
+		};
+		let driven = DriverSession::launch(
+			Client::unique()
+				.unwrap()
+				.with_driver(driver)
+				.with_system_access(true),
+			NewSessionOptions::default()
+				.with_extra_args(args)
+				.with_user_data_dir(profile.path().clone()),
+		)
+		.await
+		.unwrap();
+		let session = driven.session().clone();
+		let id = session.install_extension(extension).await.unwrap();
+		let guestbook = Self {
+			browser: Browser::new(BidiBrowser::new(session)),
+			panel: format!("{scheme}://{}/panel.html", match driver {
+				Driver::Geckodriver => GECKO_UUID,
+				Driver::Chromedriver => &id,
+			}),
+			driven,
+			_profile: profile,
+		};
+		if let Driver::Chromedriver = driver {
 			// what the prompt would answer, which no driver can press
-			open("chrome://extensions/".into())
+			guestbook
+				.open("chrome://extensions/".into())
 				.await
 				.evaluate(&format!(
 					"chrome.developerPrivate.addHostPermission('{id}', \
@@ -101,17 +182,58 @@ async fn drive(driver: Driver, extension: &AbsPath) {
 				))
 				.await
 				.unwrap();
-			id
 		}
-	};
-	let book = open(format!("{origin}/")).await;
+		guestbook
+	}
+
+	/// The button that shares the guestbook's site.
+	fn share() -> Locator { Locator::css(format!("[data-share='{SITE}']")) }
+
+	async fn open(&self, url: String) -> Page {
+		let tab = self.browser.open(Url::coerce(url), true).await.unwrap();
+		Page::new(BidiPage::new(self.driven.session().clone(), tab.as_str()))
+	}
+
+	async fn panel(&self) -> Page { self.open(self.panel.clone()).await }
+
+	/// End the background as a crash does, in Chromium.
+	async fn kill_background(&self) {
+		let send = async |method: &str, params: Value| {
+			self.driven
+				.session()
+				.command(
+					"goog:cdp.sendCommand",
+					value!({ "method": method, "params": params }),
+				)
+				.await
+				.unwrap()["result"]["result"]
+				.clone()
+		};
+		let targets = send("Target.getTargets", value!({})).await;
+		let worker = targets["targetInfos"]
+			.as_list()
+			.unwrap()
+			.iter()
+			.find(|target| target["type"] == Value::from("service_worker"))
+			.unwrap()["targetId"]
+			.clone();
+		send("Target.closeTarget", value!({ "targetId": worker })).await;
+	}
+}
+
+async fn drive(driver: Driver, extension: &AbsPath) {
+	let (origin, signed) = serve();
+	let guestbook = Installed::new(driver, extension).await;
+	let book = guestbook.open(format!("{origin}/")).await;
 	// a site its user never shares
-	let elsewhere = open(origin.replace("127.0.0.1", "localhost") + "/").await;
+	let elsewhere = guestbook
+		.open(origin.replace("127.0.0.1", "localhost") + "/")
+		.await;
 	elsewhere.find_text("Not shared").await;
-	let panel = open(format!("{scheme}://{id}/panel.html")).await;
+	let panel = guestbook.panel().await;
 
 	// nothing is read before it is shared
-	let share = Locator::css(format!("[data-share='{SITE}']"));
+	let share = Installed::share();
 	panel.find(share.clone()).await;
 	kept(&panel).await.xpect_eq(Vec::<String>::new());
 	panel.click(share.clone()).await.unwrap();
@@ -128,14 +250,7 @@ async fn drive(driver: Driver, extension: &AbsPath) {
 		.xpect_eq(Value::from("refused"));
 
 	// a reply is signed through the page and seen there
-	panel
-		.find("#reply input")
-		.await
-		.type_text("From the panel")
-		.await
-		.unwrap();
-	panel.click("#reply button").await.unwrap();
-	until(&panel, "From the panel").await;
+	reply(&panel, "From the panel").await;
 	panel.find_text("Sent").await;
 	signed
 		.lock()
@@ -168,7 +283,7 @@ async fn drive(driver: Driver, extension: &AbsPath) {
 	.await
 	.unwrap();
 	stored(&panel, "Not shared").await.xpect_false();
-	driven.kill().await.unwrap();
+	guestbook.driven.kill().await.unwrap();
 }
 
 /// What the panel shows of the book.

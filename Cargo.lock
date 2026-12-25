@@ -1312,6 +1312,8 @@ dependencies = [
 name = "beet_browser"
 version = "0.0.9"
 dependencies = [
+ "async-lock",
+ "base64 0.22.1",
  "beet_action",
  "beet_core",
  "beet_infra",
@@ -1320,6 +1322,7 @@ dependencies = [
  "beet_scene",
  "beet_ui",
  "bevy",
+ "bytes",
  "js-sys",
  "send_wrapper",
  "serde",
