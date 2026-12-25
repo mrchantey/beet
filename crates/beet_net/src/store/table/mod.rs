@@ -42,7 +42,6 @@ mod durable_object_worker;
 mod faulty_table_store;
 mod table_index;
 // something a partition's writes pass through on their way down
-#[cfg(feature = "sqlite")]
 mod table_layer;
 mod table_provider;
 // every change shipped to a bucket, and a partition restored from one
@@ -52,6 +51,7 @@ mod rollup_to;
 #[cfg(feature = "sqlite")]
 mod table_rollup;
 mod table_store;
+mod table_writes;
 // a partition action run at a time
 mod wake;
 // the one retry policy of a read-modify-write, and the typed key-value view
@@ -90,7 +90,6 @@ pub use table_copy::*;
 #[cfg(feature = "sqlite")]
 pub use table_export::*;
 pub use table_index::*;
-#[cfg(feature = "sqlite")]
 pub(crate) use table_layer::*;
 pub use table_provider::*;
 #[cfg(feature = "sqlite")]
@@ -98,4 +97,5 @@ pub use table_rollup::*;
 pub use table_store::*;
 pub use table_verify::*;
 pub use table_wire::*;
+pub use table_writes::*;
 pub use wake::*;

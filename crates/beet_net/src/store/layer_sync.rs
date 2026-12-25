@@ -2,7 +2,10 @@
 //! copy of them.
 use crate::prelude::*;
 use beet_core::prelude::*;
+use bevy::platform::sync::Mutex;
 use core::ops::Bound;
+use core::sync::atomic::AtomicBool;
+use core::sync::atomic::Ordering;
 
 /// A layer's records on this device synced with an upstream copy of them,
 /// ie the user's space for a package kept in this device's [`UserTableStore`] with
@@ -11,19 +14,22 @@ use core::ops::Bound;
 ///
 /// - a record only one side changed since takes that side's, a removal
 ///   being a change like any other;
-/// - one both changed merges: a patch record field by field
-///   ([`PatchRecord::merge`]), the later write only where both changed one
-///   field, and every other record is replaced whole by this device's, since
-///   atproto replaces a record whole and nothing finer is kept of it, but
-///   for each counter ([`with_counters`](Self::with_counters)), which sums
-///   both sides' moves since the base, so two devices' offline increments
-///   both count;
+/// - one both changed merges field by field, each field from the side that
+///   changed it: where both changed one, a patch record's takes the later
+///   write ([`PatchRecord::merge`]) and any other record's this device's,
+///   since nothing says which came later, but for each counter
+///   ([`with_counters`](Self::with_counters)), which sums both sides' moves
+///   since the base, so two devices' offline increments both count;
 /// - one side removed and the other changed keeps the change, since a
-///   removal leaves no time to say which came later.
+///   removal leaves no time to say which came later;
+/// - an [`AuthorizationRecord`] merges action by action, one either side
+///   revoked staying revoked ([`AuthorizationRecord::merge`]).
 ///
-/// Each upstream write is conditional on the row the sync read, so a sync
-/// racing another device's is refused ([`RecordConflict`]) rather than lose
-/// a write, and the next sync merges it.
+/// Each write, here or upstream, is conditional on the row the sync read, so
+/// another device's sync and what the user writes here meanwhile are never
+/// lost: a record that moved is read and merged again ([`ConflictRetry`]). A
+/// merge lands here first, with what it merged from upstream as its base, so
+/// one cut off before it reached upstream merges nothing twice.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -61,7 +67,33 @@ pub struct LayerSyncReport {
 	pub merged: Vec<(SmolStr, TableKey)>,
 }
 
+/// One record as a sync read it: on this device, upstream, and as it last
+/// synced.
+#[derive(Debug)]
+struct ReadRecord {
+	local: Option<StoredRow>,
+	upstream: Option<StoredRow>,
+	base: Option<StoredRow>,
+}
+
+/// Which way a record went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RecordMove {
+	/// Written here.
+	Pulled,
+	/// Written upstream.
+	Pushed,
+	/// Merged and written to both.
+	Merged,
+}
+
 impl LayerSyncReport {
+	/// Whether the sync wrote anything here, so what was read of it is
+	/// stale.
+	pub fn is_pulled(&self) -> bool {
+		!self.pulled.is_empty() || !self.merged.is_empty()
+	}
+
 	/// Whether the sync found nothing to move.
 	pub fn is_empty(&self) -> bool {
 		self.pulled.is_empty()
@@ -101,16 +133,16 @@ impl LayerSync {
 	/// Sync every record of `tables` both ways.
 	///
 	/// ## Errors
-	/// Errors when a store cannot be read or written, a patch record does
-	/// not read, or upstream moved since this sync read it
-	/// ([`RecordConflict`]).
+	/// Errors when a store cannot be read or written, a record both changed
+	/// does not read, or one keeps moving beneath the sync.
 	pub async fn sync(&self, tables: &[SmolStr]) -> Result<LayerSyncReport> {
 		let mut report = LayerSyncReport::default();
 		for table in tables {
-			let local = Self::rows(&self.local, table, Scan::default()).await?;
-			let upstream =
+			let mut local =
+				Self::rows(&self.local, table, Scan::default()).await?;
+			let mut upstream =
 				Self::rows(&self.upstream, table, Scan::default()).await?;
-			let base = self.bases(table).await?;
+			let mut base = self.bases(table).await?;
 			let keys = local
 				.keys()
 				.chain(upstream.keys())
@@ -118,40 +150,125 @@ impl LayerSync {
 				.cloned()
 				.collect::<BTreeSet<_>>();
 			for key in keys {
-				let (local, upstream, base) =
-					(local.get(&key), upstream.get(&key), base.get(&key));
-				let synced = match Self::cids(local) == Self::cids(upstream) {
-					true => local.cloned(),
-					false if Self::cids(local) == Self::cids(base) => {
-						self.write_local(table, &key, upstream).await?;
-						report.pulled.push((table.clone(), key.clone()));
-						upstream.cloned()
-					}
-					false if Self::cids(upstream) == Self::cids(base) => {
-						self.write_upstream(table, &key, local, upstream)
-							.await?;
-						report.pushed.push((table.clone(), key.clone()));
-						local.cloned()
-					}
-					false => {
-						let merged =
-							self.merge(table, &key, base, local, upstream)?;
-						self.write_local(table, &key, merged.as_ref()).await?;
-						self.write_upstream(
-							table,
-							&key,
-							merged.as_ref(),
-							upstream,
-						)
-						.await?;
-						report.merged.push((table.clone(), key.clone()));
-						merged
-					}
+				let read = ReadRecord {
+					local: local.remove(&key),
+					upstream: upstream.remove(&key),
+					base: base.remove(&key),
 				};
-				self.write_base(table, &key, synced.as_ref(), base).await?;
+				let moved = match self.sync_record(table, &key, read).await? {
+					Some(RecordMove::Pulled) => &mut report.pulled,
+					Some(RecordMove::Pushed) => &mut report.pushed,
+					Some(RecordMove::Merged) => &mut report.merged,
+					None => continue,
+				};
+				moved.push((table.clone(), key));
 			}
 		}
 		report.xok()
+	}
+
+	/// Sync every collection either copy holds a record of, both ways, a
+	/// table named by no NSID staying on this device.
+	///
+	/// ## Errors
+	/// Errors where either copy cannot list its tables, and as
+	/// [`sync`](Self::sync) does.
+	pub async fn sync_all(&self) -> Result<LayerSyncReport> {
+		let tables = self
+			.local
+			.tables()
+			.await?
+			.into_iter()
+			.chain(self.upstream.tables().await?)
+			.filter(|table| Nsid::parse(table).is_ok())
+			.collect::<BTreeSet<_>>();
+		self.sync(&tables.into_iter().collect::<Vec<_>>()).await
+	}
+
+	/// Sync the record at `key` of `table`, `read` what the sync read of it,
+	/// read again for as long as either side moves beneath it.
+	async fn sync_record(
+		&self,
+		table: &str,
+		key: &TableKey,
+		read: ReadRecord,
+	) -> Result<Option<RecordMove>> {
+		let first = Mutex::new(Some(read));
+		// a merge landed here before upstream refused it stays a merge
+		let is_merged = AtomicBool::new(false);
+		let moved = ConflictRetry::default()
+			.run(|| async {
+				let first = first.lock().unwrap().take();
+				let read = match first {
+					Some(read) => read,
+					None => self.read_record(table, key).await?,
+				};
+				self.try_record(table, key, read, &is_merged).await
+			})
+			.await?;
+		match is_merged.into_inner() {
+			true => Some(RecordMove::Merged),
+			false => moved,
+		}
+		.xok()
+	}
+
+	/// What each side holds of the record at `key` of `table`.
+	async fn read_record(
+		&self,
+		table: &str,
+		key: &TableKey,
+	) -> Result<ReadRecord> {
+		let base = self
+			.local
+			.get(Self::BASE, Self::base_key(table, key))
+			.await?
+			.map(|row| StoredRow::new(key.clone(), row.into_row()))
+			.transpose()?;
+		ReadRecord {
+			local: self.local.get(table, key.clone()).await?,
+			upstream: self.upstream.get(table, key.clone()).await?,
+			base,
+		}
+		.xok()
+	}
+
+	/// Sync the record at `key` of `table` over `read`, refused where either
+	/// side moved since.
+	async fn try_record(
+		&self,
+		table: &str,
+		key: &TableKey,
+		read: ReadRecord,
+		is_merged: &AtomicBool,
+	) -> Result<Option<RecordMove>> {
+		let (local, upstream, base) = (
+			read.local.as_ref(),
+			read.upstream.as_ref(),
+			read.base.as_ref(),
+		);
+		if Self::cids(local) == Self::cids(upstream) {
+			if Self::cids(local) != Self::cids(base) {
+				self.write_base(table, key, local, base).await?;
+			}
+			return Ok(None);
+		}
+		if Self::cids(local) == Self::cids(base) {
+			self.pull(table, key, &read, upstream).await?;
+			return Ok(Some(RecordMove::Pulled));
+		}
+		if Self::cids(upstream) == Self::cids(base) {
+			self.push(table, key, local, upstream, base).await?;
+			return Ok(Some(RecordMove::Pushed));
+		}
+		let merged = self.merge(table, key, base, local, upstream)?;
+		let merged = merged.as_ref();
+		self.pull(table, key, &read, merged).await?;
+		is_merged.store(true, Ordering::Relaxed);
+		if Self::cids(merged) != Self::cids(upstream) {
+			self.push(table, key, merged, upstream, upstream).await?;
+		}
+		Ok(Some(RecordMove::Merged))
 	}
 
 	/// The rows of `table` in `store` within `scan`, by key.
@@ -194,10 +311,8 @@ impl LayerSync {
 	/// The cid of `row`, `None` where it is absent.
 	fn cids(row: Option<&StoredRow>) -> Option<&Cid> { row.map(StoredRow::cid) }
 
-	/// `local` and `upstream`, both changed since `base`, merged: a patch
-	/// record field by field, any other record this device's whole but for
-	/// its counters, each summing both sides' moves, a change kept over a
-	/// removal.
+	/// `local` and `upstream`, both changed since `base`, merged as the
+	/// type's docs say, `None` where nothing is left of it.
 	fn merge(
 		&self,
 		table: &str,
@@ -206,72 +321,101 @@ impl LayerSync {
 		local: Option<&StoredRow>,
 		upstream: Option<&StoredRow>,
 	) -> Result<Option<StoredRow>> {
+		if table == AuthorizationRecord::COLLECTION.as_str() {
+			let read = |row: Option<&StoredRow>| {
+				row.map(|row| {
+					Self::decode(row)?.into_serde::<AuthorizationRecord>()
+				})
+				.transpose()
+			};
+			return AuthorizationRecord::merge(
+				read(base)?.as_ref(),
+				read(local)?.as_ref(),
+				read(upstream)?.as_ref(),
+			)?
+			.map(|merged| Self::encode(table, key, Value::from_serde(&merged)?))
+			.transpose();
+		}
 		let (Some(local), Some(upstream)) = (local, upstream) else {
 			return local.or(upstream).cloned().xok();
 		};
-		if table != PatchRecord::COLLECTION.as_str() {
-			return Self::sum_counters(
-				table,
-				self.counters.get(table).map_or(&[][..], Vec::as_slice),
-				base,
-				local,
-				upstream,
-			)
-			.map(Some);
+		if table == PatchRecord::COLLECTION.as_str() {
+			let rkey = Rkey::parse(key.as_str())?;
+			let patch =
+				|row: &StoredRow| PatchRecord::read(&rkey, Self::decode(row)?);
+			let merged = PatchRecord::merge(
+				base.map(patch).transpose()?.as_ref(),
+				&patch(local)?,
+				&patch(upstream)?,
+			);
+			return Self::encode(table, key, Value::from_serde(&merged)?)
+				.map(Some);
 		}
-		let rkey = Rkey::parse(key.as_str())?;
-		let patch = |row: &StoredRow| {
-			AtprotoValue::from_wire(row.row().clone().into_json_form())?
-				.decode()
-				.xmap(|value| PatchRecord::read(&rkey, value))
+		let base = base.map(Self::decode).transpose()?;
+		let (local, upstream) = (Self::decode(local)?, Self::decode(upstream)?);
+		let (Value::Map(ours), Value::Map(theirs)) = (&local, &upstream) else {
+			bevybail!("a record of `{table}` is no map");
 		};
-		let merged = PatchRecord::merge(
-			base.map(patch).transpose()?.as_ref(),
-			&patch(local)?,
-			&patch(upstream)?,
-		);
-		AtprotoValue::try_from(Value::from_serde(&merged)?)?
-			.into_record(&PatchRecord::COLLECTION)?
-			.into_wire()
-			.xmap(Row::from_value)?
-			.xmap(|row| StoredRow::new(key.clone(), row))?
-			.xsome()
+		let mut merged = Value::Map(Map::merge_three_way(
+			base.as_ref().and_then(|base| base.as_map().ok()),
+			ours,
+			theirs,
+			true,
+		));
+		Self::sum_counters(
+			table,
+			self.counters.get(table).map_or(&[][..], Vec::as_slice),
+			&mut merged,
+			base.as_ref().unwrap_or(&Value::Null),
+			&local,
+			&upstream,
+		)?;
+		Self::encode(table, key, merged).map(Some)
+	}
+
+	/// The record `row` holds.
+	fn decode(row: &StoredRow) -> Result<Value> {
+		AtprotoValue::from_wire(row.row().clone().into_json_form())?
+			.decode()
 			.xok()
 	}
 
-	/// `local` with each counter of `fields` moved by both sides since
-	/// `base`, `local + upstream - base`, a counter absent from a row
-	/// reading zero.
+	/// The row of `table` holding `record` at `key`.
+	fn encode(table: &str, key: &TableKey, record: Value) -> Result<StoredRow> {
+		let mut record = record;
+		if let Value::Map(map) = &mut record {
+			map.remove("$type");
+		}
+		AtprotoValue::try_from(record)?
+			.into_record(&Nsid::parse(table)?)?
+			.into_wire()
+			.xmap(Row::from_value)?
+			.xmap(|row| StoredRow::new(key.clone(), row))
+	}
+
+	/// Set each counter of `fields` in `merged` to what both sides moved it
+	/// to since `base`, `local + upstream - base`, a counter absent from a
+	/// record reading zero.
 	fn sum_counters(
 		table: &str,
 		fields: &[SmolStr],
-		base: Option<&StoredRow>,
-		local: &StoredRow,
-		upstream: &StoredRow,
-	) -> Result<StoredRow> {
-		if fields.is_empty() {
-			return local.clone().xok();
-		}
-		let decode = |row: &StoredRow| -> Result<Value> {
-			AtprotoValue::from_wire(row.row().clone().into_json_form())?
-				.decode()
-				.xok()
-		};
+		merged: &mut Value,
+		base: &Value,
+		local: &Value,
+		upstream: &Value,
+	) -> Result {
 		let count = |value: &Value, path: &FieldPath| -> Result<i64> {
 			match value.get_path(path.as_slice()) {
 				None | Some(Value::Null) => 0.xok(),
 				Some(count) => count.as_i64(),
 			}
 		};
-		let base = base.map(decode).transpose()?.unwrap_or(Value::Null);
-		let upstream = decode(upstream)?;
-		let mut merged = decode(local)?;
 		for field in fields {
 			let path = FieldPath::parse(field);
 			let (moved_here, moved_there, synced) = (
-				count(&merged, &path)?,
-				count(&upstream, &path)?,
-				count(&base, &path)?,
+				count(local, &path)?,
+				count(upstream, &path)?,
+				count(base, &path)?,
 			);
 			let sum = moved_here
 				.checked_add(moved_there)
@@ -281,59 +425,65 @@ impl LayerSync {
 				})?;
 			merged.set_path(path.as_slice(), sum)?;
 		}
-		if let Value::Map(map) = &mut merged {
-			map.remove("$type");
-		}
-		AtprotoValue::try_from(merged)?
-			.into_record(&Nsid::parse(table)?)?
-			.into_wire()
-			.xmap(Row::from_value)?
-			.xmap(|row| StoredRow::new(local.key().clone(), row))
+		OK
 	}
 
-	/// Write `row` here at `key`, removing what is there where it is `None`.
-	async fn write_local(
+	/// Write `row` here at `key` over what this sync read here, removing what
+	/// is there where it is `None`, with the row read upstream as what last
+	/// synced, both or neither: refused where the user wrote it since.
+	async fn pull(
 		&self,
 		table: &str,
 		key: &TableKey,
+		read: &ReadRecord,
 		row: Option<&StoredRow>,
 	) -> Result {
-		match row {
-			Some(row) => {
-				self.local.put(table, row.clone(), Precondition::Any).await
-			}
-			None => {
-				self.local
-					.remove(table, key.clone(), Precondition::Any)
-					.await
-			}
-		}
+		self.local
+			.apply(vec![
+				Self::write(
+					table,
+					key.clone(),
+					row,
+					Self::unmoved(read.local.as_ref()),
+				),
+				Self::base_write(
+					table,
+					key,
+					read.upstream.as_ref(),
+					read.base.as_ref(),
+				)?,
+			])
+			.await
 	}
 
 	/// Write `row` upstream at `key` over `read`, the row this sync read
-	/// there, refused where upstream moved since.
-	async fn write_upstream(
+	/// there, then keep it as what last synced over `base`: refused where
+	/// upstream moved since.
+	async fn push(
 		&self,
 		table: &str,
 		key: &TableKey,
 		row: Option<&StoredRow>,
 		read: Option<&StoredRow>,
+		base: Option<&StoredRow>,
 	) -> Result {
-		let precondition = match read {
-			Some(read) => Precondition::Matches(read.cid().clone()),
-			None => Precondition::Absent,
-		};
+		let precondition = Self::unmoved(read);
 		match row {
 			Some(row) => {
-				self.upstream.put(table, row.clone(), precondition).await
+				self.upstream.put(table, row.clone(), precondition).await?
 			}
 			None => {
-				self.upstream.remove(table, key.clone(), precondition).await
+				self.upstream
+					.remove(table, key.clone(), precondition)
+					.await?
 			}
 		}
+		self.write_base(table, key, row, base).await
 	}
 
-	/// Keep `synced` as the record at `key` last synced, over `base`.
+	/// Keep `synced` as what the record at `key` last synced as, over
+	/// `base`: refused where another sync here, ie another tab's, moved it
+	/// since.
 	async fn write_base(
 		&self,
 		table: &str,
@@ -341,33 +491,78 @@ impl LayerSync {
 		synced: Option<&StoredRow>,
 		base: Option<&StoredRow>,
 	) -> Result {
-		if Self::cids(synced) == Self::cids(base) {
-			return OK;
+		self.local
+			.apply(vec![Self::base_write(table, key, synced, base)?])
+			.await
+	}
+
+	/// The write of [`write_base`](Self::write_base).
+	fn base_write(
+		table: &str,
+		key: &TableKey,
+		synced: Option<&StoredRow>,
+		base: Option<&StoredRow>,
+	) -> Result<TableWrite> {
+		Self::write(
+			Self::BASE,
+			Self::base_key(table, key),
+			Self::base_row(table, key, synced)?.as_ref(),
+			Self::unmoved(Self::base_row(table, key, base)?.as_ref()),
+		)
+		.xok()
+	}
+
+	/// The key [`BASE`](Self::BASE) keeps the record at `key` of `table` at.
+	fn base_key(table: &str, key: &TableKey) -> TableKey {
+		TableKey::from(format!("{table}/{key}").as_str())
+	}
+
+	/// `row` as [`BASE`](Self::BASE) keeps it.
+	fn base_row(
+		table: &str,
+		key: &TableKey,
+		row: Option<&StoredRow>,
+	) -> Result<Option<StoredRow>> {
+		row.map(|row| {
+			StoredRow::new(Self::base_key(table, key), row.row().clone())
+		})
+		.transpose()
+	}
+
+	/// What a write over `read` requires: that nothing moved it since.
+	fn unmoved(read: Option<&StoredRow>) -> Precondition {
+		match read {
+			Some(read) => Precondition::Matches(read.cid().clone()),
+			None => Precondition::Absent,
 		}
-		let base_key = TableKey::from(format!("{table}/{key}").as_str());
-		match synced {
-			Some(row) => {
-				self.local
-					.put(
-						Self::BASE,
-						StoredRow::new(base_key, row.row().clone())?,
-						Precondition::Any,
-					)
-					.await
-			}
-			None => {
-				self.local
-					.remove(Self::BASE, base_key, Precondition::Any)
-					.await
-			}
+	}
+
+	/// The write of `row` at `key` of `table`, its removal where `None`.
+	fn write(
+		table: &str,
+		key: TableKey,
+		row: Option<&StoredRow>,
+		precondition: Precondition,
+	) -> TableWrite {
+		let table = TableSpec::new(table);
+		match row {
+			Some(row) => TableWrite::Put {
+				table,
+				row: row.clone(),
+				precondition,
+			},
+			None => TableWrite::Remove {
+				table,
+				key,
+				precondition,
+			},
 		}
 	}
 }
 
 #[cfg(test)]
 mod test {
-	use crate::prelude::*;
-	use beet_core::prelude::*;
+	use super::*;
 
 	fn tables() -> Vec<SmolStr> {
 		vec![PatchRecord::COLLECTION.as_str().into()]
@@ -607,5 +802,136 @@ mod test {
 				.await
 				.xpect_eq(value!({ "count": 5, "note": "phone" }));
 		}
+	}
+
+	/// Two devices offline each set one field of one plain record, and both
+	/// fields land, where both set one the device syncing last winning it.
+	#[beet_core::test]
+	async fn two_devices_change_one_record() {
+		let upstream = store();
+		let (laptop, phone) = (store(), store());
+		let sync = |device: &TableStore| {
+			LayerSync::new(device.clone(), upstream.clone())
+		};
+		like(&laptop, value!({ "note": "", "hue": 0.5, "size": 1 })).await;
+		sync(&laptop).sync_all().await.unwrap();
+		sync(&phone).sync_all().await.unwrap();
+		like(
+			&laptop,
+			value!({ "note": "laptop", "hue": 0.25, "size": 1 }),
+		)
+		.await;
+		like(&phone, value!({ "note": "phone", "hue": 0.5, "size": 2 })).await;
+		sync(&laptop).sync_all().await.unwrap();
+		sync(&phone)
+			.sync_all()
+			.await
+			.unwrap()
+			.merged
+			.len()
+			.xpect_eq(1);
+		sync(&laptop).sync_all().await.unwrap();
+		for device in [&laptop, &phone, &upstream] {
+			likes(device)
+				.await
+				.xpect_eq(value!({ "note": "phone", "hue": 0.25, "size": 2 }));
+		}
+	}
+
+	/// A write landing upstream between a sync's read and its write is
+	/// merged, counted once, rather than lost or refused.
+	#[beet_core::test]
+	async fn a_record_moving_beneath_a_sync_is_merged() {
+		let upstream = store();
+		let (laptop, phone) = (store(), store());
+		like(&phone, value!({ "count": 0 })).await;
+		let tables = vec![SmolStr::from(LIKES)];
+		let sync = |device: &TableStore, upstream: TableStore| {
+			LayerSync::new(device.clone(), upstream)
+				.with_counters(LIKES, ["count".into()])
+		};
+		sync(&phone, upstream.clone()).sync(&tables).await.unwrap();
+		sync(&laptop, upstream.clone()).sync(&tables).await.unwrap();
+		like(&phone, value!({ "count": 1 })).await;
+		sync(&phone, upstream.clone()).sync(&tables).await.unwrap();
+
+		// the laptop likes twice, and has read both before the phone's
+		// second like lands upstream and a third of its own lands here
+		like(&laptop, value!({ "count": 2 })).await;
+		let running = sync(&laptop, upstream.clone());
+		let key = TableKey::from(Rkey::SELF);
+		let read = running.read_record(LIKES, &key).await.unwrap();
+		like(&phone, value!({ "count": 2 })).await;
+		sync(&phone, upstream.clone()).sync(&tables).await.unwrap();
+		like(&laptop, value!({ "count": 3 })).await;
+		running
+			.sync_record(LIKES, &key, read)
+			.await
+			.unwrap()
+			.xpect_eq(Some(RecordMove::Merged));
+		sync(&phone, upstream.clone()).sync(&tables).await.unwrap();
+		for device in [&laptop, &phone, &upstream] {
+			likes(device).await.xpect_eq(value!({ "count": 5 }));
+		}
+	}
+
+	/// A permission revoked on one device stays revoked, though another
+	/// offline authorized more meanwhile.
+	#[beet_core::test]
+	async fn a_revoked_permission_stays_revoked() {
+		let upstream = store();
+		let (laptop, phone) = (store(), store());
+		let sync = |device: &TableStore| {
+			LayerSync::new(device.clone(), upstream.clone())
+		};
+		let shop = PackageAddress::parse("@did:plc:beet/shop").unwrap();
+		let read = |collection: &str| {
+			Permission::new(
+				&Nsid::parse(collection).unwrap(),
+				CollectionSource::Home,
+				&[PermissionAction::Read],
+			)
+			.unwrap()
+		};
+		let (profile, diary) =
+			(read("org.beet.profile"), read("org.beet.diary"));
+		Authorizations::new(laptop.clone())
+			.authorize(&shop, &[profile.clone()])
+			.await
+			.unwrap();
+		sync(&laptop).sync_all().await.unwrap();
+		sync(&phone).sync_all().await.unwrap();
+		Authorizations::new(laptop.clone())
+			.revoke(&shop, None)
+			.await
+			.unwrap();
+		Authorizations::new(phone.clone())
+			.authorize(&shop, &[diary.clone()])
+			.await
+			.unwrap();
+		sync(&laptop).sync_all().await.unwrap();
+		sync(&phone).sync_all().await.unwrap();
+		sync(&laptop).sync_all().await.unwrap();
+		for device in [&laptop, &phone] {
+			Authorizations::new(device.clone())
+				.get(&shop)
+				.await
+				.unwrap()
+				.unwrap()
+				.permissions
+				.xpect_eq(vec![diary.clone()]);
+		}
+		// revoked everywhere, nothing of it is left upstream
+		Authorizations::new(phone.clone())
+			.revoke(&shop, None)
+			.await
+			.unwrap();
+		sync(&phone).sync_all().await.unwrap();
+		sync(&laptop).sync_all().await.unwrap();
+		Authorizations::new(laptop)
+			.list()
+			.await
+			.unwrap()
+			.xpect_empty();
 	}
 }

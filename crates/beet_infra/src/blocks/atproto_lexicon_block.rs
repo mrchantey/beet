@@ -6,7 +6,7 @@
 //! account whose public repo holds the lexicon as a
 //! `com.atproto.lexicon.schema` record. A resolver never walks up to a parent
 //! domain, so every authority a set's lexicons are named under takes its own
-//! record, `org.beet.space.package`'s `_lexicon.space.beet.org` and the
+//! record, the space types' `_lexicon.space.beet.org` and the
 //! analytics tables' `_lexicon.net.beet.org` beside it.
 //! The block declares them, `<AtprotoLexiconPublish/>` writes the lexicons,
 //! and `<AtprotoLexiconProbe/>` resolves each the way a stranger does.
@@ -373,6 +373,7 @@ mod test {
 		}
 		for id in [
 			"org.beet.beetmania.space.package",
+			"org.beet.beetmania.space.home",
 			"org.beet.beetmania.net.analyticsEvent",
 			"org.beet.beetmania.net.analyticsRollup",
 		] {
