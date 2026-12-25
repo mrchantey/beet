@@ -153,30 +153,40 @@ impl BehaviorChildren<'_, '_> {
 	/// downward dispatch hop: a parent hands its call to the first child that
 	/// can take it, ignoring config-only and differently-shaped children.
 	///
+	/// A step with no action of its own may be the scope of one that has, ie
+	/// the store around a router, so where no step matches, what is beneath
+	/// those is looked through, the nearest first.
+	///
 	/// # Errors
-	/// Errors when no step matches the signature, listing each one's signatures.
+	/// Errors when nothing matches the signature, listing each step's
+	/// signatures.
 	pub fn first_matching<Input, Out>(&self, parent: Entity) -> Result<Entity>
 	where
 		Input: 'static,
 		Out: 'static,
 	{
-		let steps = self.steps(parent);
-		steps
-			.iter()
-			.copied()
-			.find(|step| {
+		let mut steps = self.steps(parent);
+		while !steps.is_empty() {
+			let found = steps.iter().copied().find(|step| {
 				self.metas
 					.get(*step)
 					.is_ok_and(|meta| meta.matches::<Input, Out>())
-			})
-			.ok_or_else(|| {
-				bevyhow!(
-					"no child of {parent} matches Action<{}, {}>:{}",
-					TypeName::of::<Input>(),
-					TypeName::of::<Out>(),
-					self.describe(steps.iter().copied())
-				)
-			})
+			});
+			if let Some(found) = found {
+				return found.xok();
+			}
+			steps = steps
+				.into_iter()
+				.filter(|step| !self.metas.contains(*step))
+				.flat_map(|step| self.steps(step))
+				.collect();
+		}
+		bevybail!(
+			"no child of {parent} matches Action<{}, {}>:{}",
+			TypeName::of::<Input>(),
+			TypeName::of::<Out>(),
+			self.describe(self.steps(parent).into_iter())
+		)
 	}
 
 	/// The single step of `parent`, for a node that drives one child.
@@ -304,8 +314,8 @@ fn only_behavior_child(
 	children.only(parent)
 }
 
-/// Selects the first child whose [`ActionMeta`] [`matches`](ActionMeta::matches)
-/// `(Input, Out)`, as a cached system.
+/// [`BehaviorChildren::first_matching`] as a cached system: the first child whose
+/// [`ActionMeta`] [`matches`](ActionMeta::matches) `(Input, Out)`.
 ///
 /// # Errors
 /// Errors when no child matches the signature, listing each child's signatures.
@@ -357,6 +367,38 @@ mod test {
 			)
 			.unwrap();
 		steps.unwrap().xpect_empty();
+	}
+
+	/// A call is handed through a scope with no action of its own, ie the store
+	/// around a router, a direct child still first.
+	#[beet_core::test]
+	fn looks_through_a_scope() {
+		let mut world = World::new();
+		let pass = || {
+			Action::<(), Outcome>::new_pure(|_: ActionContext| {
+				Outcome::PASS.xok()
+			})
+		};
+		let other = Action::<u32, u32>::new_pure(|cx: ActionContext<u32>| {
+			cx.input.xok()
+		});
+		let find = |world: &mut World, parent| -> Result<Entity> {
+			world
+				.run_system_once_with(
+					super::first_matching_child::<(), Outcome>,
+					parent,
+				)
+				.unwrap()
+		};
+		let parent = world.spawn_empty().id();
+		// nor through a step of another shape, whose children are its own
+		world.spawn((ChildOf(parent), other, children![pass()]));
+		find(&mut world, parent).xpect_err();
+		let scope = world.spawn(ChildOf(parent)).id();
+		let scoped = world.spawn((ChildOf(scope), pass())).id();
+		find(&mut world, parent).unwrap().xpect_eq(scoped);
+		let direct = world.spawn((ChildOf(parent), pass())).id();
+		find(&mut world, parent).unwrap().xpect_eq(direct);
 	}
 
 	/// Every step has started by the time the calls are answered, before any
