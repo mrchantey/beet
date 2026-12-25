@@ -249,6 +249,8 @@ strum = { version = "0.28", default-features = false, features = ["derive"] }
 extend = "1"
 
 #💡 io
+# deflate, the pure rust `miniz_oxide` rather than a zlib link
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 libc = "0.2"
 bytes = { version = "1", default-features = false }
 smol_str = { version = "0.2", default-features = false }
