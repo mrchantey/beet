@@ -208,6 +208,47 @@ impl PlcSigner {
 	}
 }
 
+/// An operation as its directory logged it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlcEntry {
+	/// What the next names it by.
+	pub cid: Cid,
+	/// Whether a stronger key undid it.
+	pub nullified: bool,
+	/// When the directory took it.
+	#[serde(rename = "createdAt", with = "timestamp_iso8601")]
+	pub created: Timestamp,
+	operation: Value,
+}
+
+impl PlcEntry {
+	/// `operation` as taken at `created`.
+	pub fn new(operation: &PlcOperation, created: Timestamp) -> Result<Self> {
+		Self {
+			cid: operation.cid()?,
+			nullified: false,
+			created,
+			operation: Value::from_serde(operation)?,
+		}
+		.xok()
+	}
+
+	/// The operation.
+	///
+	/// ## Errors
+	/// Errors for one of another kind, ie of a did begun before there was
+	/// one kind, or ended.
+	pub fn operation(&self) -> Result<PlcOperation> {
+		if self.operation["type"].as_str().ok() != Some(PlcOperation::TYPE) {
+			bevybail!(
+				"a `{}` operation is none this host can follow",
+				self.operation["type"].as_str().unwrap_or("nameless")
+			);
+		}
+		self.operation.clone().into_serde::<PlcOperation>()?.xok()
+	}
+}
+
 /// The directory a `did:plc` is changed and resolved through.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlcDirectory {
@@ -241,6 +282,17 @@ impl PlcDirectory {
 			);
 		}
 		operation.into_serde::<PlcOperation>()?.xmap(Some).xok()
+	}
+
+	/// Every operation of `did`, the first first, those undone among them.
+	pub async fn log(&self, did: &Did) -> Result<Vec<PlcEntry>> {
+		Request::get(format!("{}/{did}/log/audit", self.url))
+			.send()
+			.await?
+			.into_result()
+			.await?
+			.json::<Vec<PlcEntry>>()
+			.await
 	}
 
 	/// Submit `operation` as `did`'s next.

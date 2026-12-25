@@ -75,25 +75,48 @@ impl AccountMove {
 		arrival: &MoveArrival,
 	) -> Result<Self> {
 		let did = PdsProvider::did(from).clone();
-		let url = url.trim_end_matches('/');
-		let anyone = XrpcPds::new(did.clone()).with_endpoint(url);
-		let host = anyone
-			.call("com.atproto.server.describeServer", false, |url| {
-				Request::get(url).xok()
-			})
-			.await?
-			.json::<Value>()
-			.await?;
+		let host = Self::describe_host(&did, url).await?;
 		let token = from
 			.call("com.atproto.server.getServiceAuth", true, |url| {
 				Request::get(url)
-					.with_param("aud", host["did"].as_str()?)
+					.with_param("aud", host.as_str())
 					.with_param("lxm", "com.atproto.server.createAccount")
 					.xok()
 			})
 			.await?
 			.json::<Value>()
 			.await?;
+		Self {
+			from: from.clone(),
+			to: Self::arrive(&did, url, token["token"].as_str()?, arrival)
+				.await?
+				.with_resolver(from.resolver().clone()),
+		}
+		.xok()
+	}
+
+	/// The did of the host at `url`.
+	pub(super) async fn describe_host(did: &Did, url: &str) -> Result<Did> {
+		let host = XrpcPds::new(did.clone())
+			.with_endpoint(url.trim_end_matches('/'))
+			.call("com.atproto.server.describeServer", false, |url| {
+				Request::get(url).xok()
+			})
+			.await?
+			.json::<Value>()
+			.await?;
+		Did::parse(host["did"].as_str()?)
+	}
+
+	/// Bring `did` to the host at `url` on the word of `token`, its own
+	/// service auth.
+	pub(super) async fn arrive(
+		did: &Did,
+		url: &str,
+		token: &str,
+		arrival: &MoveArrival,
+	) -> Result<XrpcPds> {
+		let url = url.trim_end_matches('/');
 		let mut body = value!({
 			"did": (did.as_str()),
 			"handle": (arrival.handle.as_str()),
@@ -107,20 +130,18 @@ impl AccountMove {
 				body.insert(name, value.as_str())?;
 			}
 		}
-		let session = anyone
+		XrpcPds::new(did.clone())
+			.with_endpoint(url)
 			.call("com.atproto.server.createAccount", false, |url| {
 				Request::post(url)
-					.with_auth_bearer(token["token"].as_str()?)
+					.with_auth_bearer(token)
 					.with_json_body(&body)
 			})
 			.await?
 			.json::<PdsSession>()
-			.await?;
-		Self {
-			from: from.clone(),
-			to: session.open(url).with_resolver(from.resolver().clone()),
-		}
-		.xok()
+			.await?
+			.open(url)
+			.xok()
 	}
 
 	/// The account at the host it arrives at.
@@ -131,56 +152,76 @@ impl AccountMove {
 	/// file they name and what its apps keep.
 	pub async fn carry(&self) -> Result<MoveCounts> {
 		let did = PdsProvider::did(&self.from).clone();
-		let repo = Self::read(&self.from, "com.atproto.sync.getRepo", &[(
-			"did",
-			did.as_str(),
-		)])
-		.await?;
-		self.write(
+		Self::write(
+			&self.to,
 			"com.atproto.repo.importRepo",
-			repo,
+			Self::repo(&self.from, &did).await?,
 			MediaType::from_content_type(RepoCar::MEDIA_TYPE),
 		)
 		.await?;
 		for space in Self::spaces(&self.from).await? {
 			let name = space.to_string();
 			if space.authority == did {
-				let meta = Self::read(
-					&self.from,
-					"com.atproto.space.exportSpaceMeta",
-					&[("space", name.as_str())],
-				)
-				.await?;
-				self.write(
+				Self::write(
+					&self.to,
 					"com.atproto.space.importSpaceMeta",
-					meta,
+					Self::space_meta(&self.from, &name).await?,
 					MediaType::Star,
 				)
 				.await?;
 			}
-			match Self::read(&self.from, "com.atproto.space.getRepo", &[
-				("space", name.as_str()),
-				("repo", did.as_str()),
-			])
-			.await
+			if let Some(archive) =
+				Self::space_repo(&self.from, &name, &did).await?
 			{
-				Ok(archive) => {
-					self.write(
-						"com.atproto.space.importRepo",
-						archive,
-						MediaType::Star,
-					)
-					.await?
-				}
-				// one created and never written to
-				Err(err) if XrpcError::is(&err, "RepoNotFound") => {}
-				Err(err) => return Err(err),
+				Self::write(
+					&self.to,
+					"com.atproto.space.importRepo",
+					archive,
+					MediaType::Star,
+				)
+				.await?;
 			}
 		}
 		self.clear_stale(&did).await?;
 		self.carry_files(&did).await?;
 		self.carry_preferences().await?;
 		self.check().await
+	}
+
+	/// The archive of `did`'s public repo.
+	pub(super) async fn repo(host: &XrpcPds, did: &Did) -> Result<Bytes> {
+		Self::read(host, "com.atproto.sync.getRepo", &[("did", did.as_str())])
+			.await
+	}
+
+	/// The archive of `space`, one of the account's own.
+	pub(super) async fn space_meta(
+		host: &XrpcPds,
+		space: &str,
+	) -> Result<Bytes> {
+		Self::read(host, "com.atproto.space.exportSpaceMeta", &[(
+			"space", space,
+		)])
+		.await
+	}
+
+	/// The archive of `did`'s repo in `space`, `None` for one never written
+	/// to.
+	pub(super) async fn space_repo(
+		host: &XrpcPds,
+		space: &str,
+		did: &Did,
+	) -> Result<Option<Bytes>> {
+		match Self::read(host, "com.atproto.space.getRepo", &[
+			("space", space),
+			("repo", did.as_str()),
+		])
+		.await
+		{
+			Ok(archive) => archive.xsome().xok(),
+			Err(err) if XrpcError::is(&err, "RepoNotFound") => Ok(None),
+			Err(err) => Err(err),
+		}
 	}
 
 	/// Remove from a host the account was at before whatever it removed
@@ -225,43 +266,72 @@ impl AccountMove {
 				{
 					continue;
 				}
-				let response =
-					Self::file(&self.from, space.as_ref(), did, &cid).await?;
-				let media = response
-					.headers()
-					.first_raw("content-type")
-					.map(MediaType::from_content_type)
-					.unwrap_or_default();
-				let bytes = response.bytes().await?;
-				self.write("com.atproto.repo.uploadBlob", bytes, media)
-					.await?;
+				let (bytes, media) =
+					Self::file_bytes(&self.from, space.as_ref(), did, &cid)
+						.await?;
+				Self::write(
+					&self.to,
+					"com.atproto.repo.uploadBlob",
+					bytes,
+					media,
+				)
+				.await?;
 			}
 		}
 		OK
 	}
 
+	/// The file `cid` and its media type.
+	pub(super) async fn file_bytes(
+		host: &XrpcPds,
+		space: Option<&SpaceRef>,
+		did: &Did,
+		cid: &Cid,
+	) -> Result<(Bytes, MediaType)> {
+		let response = Self::file(host, space, did, cid).await?;
+		let media = response
+			.headers()
+			.first_raw("content-type")
+			.map(MediaType::from_content_type)
+			.unwrap_or_default();
+		(response.bytes().await?, media).xok()
+	}
+
 	/// Copy what the account's apps keep with its host, where both hosts
 	/// keep it.
 	async fn carry_preferences(&self) -> Result {
-		let kept = match self
-			.from
+		match Self::preferences(&self.from).await? {
+			Some(kept) => Self::put_preferences(&self.to, &kept).await,
+			None => OK,
+		}
+	}
+
+	/// What the account's apps keep with `host`, `None` for one with
+	/// nothing kept, or that keeps none.
+	pub(super) async fn preferences(host: &XrpcPds) -> Result<Option<Value>> {
+		let kept = match host
 			.call("app.bsky.actor.getPreferences", true, |url| {
 				Request::get(url).xok()
 			})
 			.await
 		{
 			Ok(response) => response.json::<Value>().await?,
-			Err(err) if err.is::<XrpcError>() => return OK,
+			Err(err) if err.is::<XrpcError>() => return Ok(None),
 			Err(err) => return Err(err),
 		};
-		if kept["preferences"].as_list().is_ok_and(Vec::is_empty) {
-			return OK;
-		}
-		self.to
-			.call("app.bsky.actor.putPreferences", true, |url| {
-				Request::post(url).with_json_body(&kept)
-			})
-			.await?;
+		let empty = kept["preferences"].as_list().is_ok_and(Vec::is_empty);
+		(!empty).then_some(kept).xok()
+	}
+
+	/// Keep `kept` with `host` for the account's apps.
+	pub(super) async fn put_preferences(
+		host: &XrpcPds,
+		kept: &Value,
+	) -> Result {
+		host.call("app.bsky.actor.putPreferences", true, |url| {
+			Request::post(url).with_json_body(kept)
+		})
+		.await?;
 		OK
 	}
 
@@ -308,13 +378,17 @@ impl AccountMove {
 	/// answering whether it sends one itself: one sending no mail says how
 	/// its operator gives it.
 	pub async fn request_code(&self) -> Result {
-		self.from
-			.call(
-				"com.atproto.identity.requestPlcOperationSignature",
-				true,
-				|url| Request::post(url).xok(),
-			)
-			.await?;
+		Self::ask_code(&self.from).await
+	}
+
+	/// Ask `host` for the code it changes the account's did for.
+	pub(super) async fn ask_code(host: &XrpcPds) -> Result {
+		host.call(
+			"com.atproto.identity.requestPlcOperationSignature",
+			true,
+			|url| Request::post(url).xok(),
+		)
+		.await?;
 		OK
 	}
 
@@ -363,19 +437,33 @@ impl AccountMove {
 			asked["rotationKeys"].clone().into_serde::<Vec<SmolStr>>()?,
 		);
 		asked.insert("rotationKeys", Value::from_serde(&keys)?)?;
-		let signed = self
-			.from
-			.call("com.atproto.identity.signPlcOperation", true, |url| {
-				Request::post(url).with_json_body(&asked)
-			})
-			.await?
-			.json::<Value>()
-			.await?;
-		self.to
-			.call("com.atproto.identity.submitPlcOperation", true, |url| {
-				Request::post(url).with_json_body(&signed)
-			})
-			.await?;
+		let signed = Self::sign_change(&self.from, &asked).await?;
+		Self::submit_change(&self.to, &signed).await
+	}
+
+	/// The change `asked` of the account's did, signed by `host` for the code
+	/// in it.
+	pub(super) async fn sign_change(
+		host: &XrpcPds,
+		asked: &Value,
+	) -> Result<Value> {
+		host.call("com.atproto.identity.signPlcOperation", true, |url| {
+			Request::post(url).with_json_body(asked)
+		})
+		.await?
+		.json::<Value>()
+		.await
+	}
+
+	/// Enter the change `signed` in the directory, by `host`.
+	pub(super) async fn submit_change(
+		host: &XrpcPds,
+		signed: &Value,
+	) -> Result {
+		host.call("com.atproto.identity.submitPlcOperation", true, |url| {
+			Request::post(url).with_json_body(signed)
+		})
+		.await?;
 		OK
 	}
 
@@ -479,7 +567,7 @@ impl AccountMove {
 	}
 
 	/// Every space the account created or keeps a repo in.
-	async fn spaces(host: &XrpcPds) -> Result<Vec<SpaceRef>> {
+	pub(super) async fn spaces(host: &XrpcPds) -> Result<Vec<SpaceRef>> {
 		Self::pages(host, "com.atproto.space.listSpaces", &[], "spaces")
 			.await?
 			.iter()
@@ -488,7 +576,7 @@ impl AccountMove {
 	}
 
 	/// The files of the public repo and of each space.
-	async fn files(
+	pub(super) async fn files(
 		host: &XrpcPds,
 	) -> Result<Vec<(Option<SpaceRef>, Vec<Cid>)>> {
 		let mut files = vec![(None, Self::files_of(host, None).await?)];
@@ -623,21 +711,20 @@ impl AccountMove {
 		}
 	}
 
-	/// Give the new host `body`.
-	async fn write(
-		&self,
+	/// Give `host` `body`.
+	pub(super) async fn write(
+		host: &XrpcPds,
 		method: &str,
 		body: Bytes,
 		media: MediaType,
 	) -> Result {
-		self.to
-			.call(method, true, |url| {
-				Request::post(url)
-					.with_body(body.clone())
-					.with_content_type(media.clone())
-					.xok()
-			})
-			.await?;
+		host.call(method, true, |url| {
+			Request::post(url)
+				.with_body(body.clone())
+				.with_content_type(media.clone())
+				.xok()
+		})
+		.await?;
 		OK
 	}
 }

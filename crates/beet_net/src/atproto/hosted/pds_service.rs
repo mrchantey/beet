@@ -17,10 +17,11 @@ use beet_core::prelude::*;
 /// Its tables and files are named and never the nearest: a package's own
 /// store is served to anyone, and these hold what people keep private.
 ///
-/// Its two secrets are made the first time it runs, where its nearest
-/// [`SecretStore`] may write, and both are kept as long as any account is:
-/// without [`secret`](Self::secret) no account's key opens again, and
-/// without its rotation key it can change no account's did.
+/// Its three secrets are made the first time it runs, where its nearest
+/// [`SecretStore`] may write, and each is kept as long as any account is:
+/// without [`secret`](Self::secret) no account's key opens again, without its
+/// rotation key it can change no account's did, and without its
+/// [`password_keys`](Self::password_keys) nobody's password is known.
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(PdsHostCell)]
@@ -48,6 +49,15 @@ pub struct PdsService {
 	/// AWS ([`KmsSigner`]).
 	#[reflect(default)]
 	pub rotation_kms: Option<SmolStr>,
+	/// The record of what its accounts' passwords are keyed with.
+	#[reflect(default = "PdsService::default_password_keys")]
+	pub password_keys: SmolStr,
+	/// The declaration carrying the codes it sends, ie a `<SesMail/>` or a
+	/// `<SmtpMail/>`: without one an account is begun with no address, and
+	/// whoever forgets their password asks its operator.
+	#[entities]
+	#[reflect(default)]
+	pub mail: Option<Entity>,
 	/// The domains it gives handles beneath, its own name where empty.
 	#[reflect(default)]
 	pub handle_domains: Vec<SmolStr>,
@@ -85,6 +95,8 @@ impl Default for PdsService {
 			secret: Self::default_secret(),
 			rotation_key: Self::default_rotation_key(),
 			rotation_kms: None,
+			password_keys: Self::default_password_keys(),
+			mail: None,
 			handle_domains: Vec::new(),
 			invite_only: false,
 			relays: Vec::new(),
@@ -120,6 +132,7 @@ impl PdsService {
 
 	fn default_secret() -> SmolStr { "PDS_SECRET".into() }
 	fn default_rotation_key() -> SmolStr { "PDS_ROTATION_KEY".into() }
+	fn default_password_keys() -> SmolStr { "PDS_PASSWORD_KEYS".into() }
 
 	/// The entity of the PDS `entity` speaks for: the one declared at or
 	/// above it, else the only one there is.
@@ -181,15 +194,19 @@ impl PdsService {
 			.tables
 			.ok_or_else(|| missing("tables", "SqliteStore"))?;
 		let files = self.files.ok_or_else(|| missing("files", "FsStore"))?;
-		let (homepage, secret, rotation_key) = declared
+		let (homepage, secret, rotation_key, password_keys) = declared
 			.with_state::<(Option<Res<RuntimeConfig>>, SecretQuery), _>({
-				let (secret, rotation_key) =
-					(self.secret.clone(), self.rotation_key.clone());
+				let (secret, rotation_key, password_keys) = (
+					self.secret.clone(),
+					self.rotation_key.clone(),
+					self.password_keys.clone(),
+				);
 				move |entity, (config, secrets)| {
 					(
 						config.and_then(|config| config.homepage.clone()),
 						secrets.nearest(entity, &secret),
 						secrets.nearest(entity, &rotation_key),
+						secrets.nearest(entity, &password_keys),
 					)
 				}
 			})
@@ -218,6 +235,22 @@ impl PdsService {
 			options.resolver.plc_directory =
 				directory.to_string().trim_end_matches('/').into();
 		}
+		options
+			.keep_passwords(PasswordVerifier::ensure(&password_keys).await?);
+		options.mail = match self.mail {
+			Some(mail) => Some(
+				StoreRef::resolve::<MailSender>(world, mail)
+					.await
+					.map_err(|_| {
+						bevyhow!(
+							"a `<PdsService/>`'s `mail` names what carries \
+							 it, ie `mail=$entity:mail` beside a \
+							 `<SmtpMail bx:ref=\"mail\"/>`"
+						)
+					})?,
+			),
+			None => None,
+		};
 		options.invite_only = self.invite_only;
 		options.relays = self.relays;
 		options.proxy = self.proxy;
@@ -278,6 +311,13 @@ impl PdsService {
 		let route = cx.caller.clone();
 		let host = Self::host(&route).await?;
 		let response = host.answer(cx.take()).await;
+		Self::settle_after(&route, host).await;
+		response.xok()
+	}
+
+	/// Hand on what a call `route` answered left `host` owing, once the
+	/// answer is on its way.
+	pub async fn settle_after(route: &AsyncEntity, host: PdsHost) {
 		route
 			.world()
 			.run_async_local(async move |_| {
@@ -287,7 +327,6 @@ impl PdsService {
 				}
 			})
 			.await;
-		response.xok()
 	}
 }
 
@@ -307,13 +346,15 @@ impl PdsService {
 /// the one without the `hyper` feature reads, and each upload holds one of
 /// the server's [`max_in_flight`](ServerLimits::max_in_flight) as it arrives.
 ///
-/// A page of its own at `/oauth/authorize` is where a person lets an app in;
-/// without one, the address says how its operator does.
+/// Where a person lets an app in and begins an account are `<PdsPages/>`
+/// beside it, without which only its operator does either.
 #[template]
 pub fn ServePds() -> impl Bundle {
 	children![
 		PdsXrpcRoute,
-		PdsOAuthRoute,
+		PdsRequestSignIn,
+		PdsToken,
+		PdsRevokeToken,
 		PdsProtectedResource,
 		PdsAuthorizationServer,
 		PdsHandleDid,
@@ -329,11 +370,27 @@ pub async fn PdsXrpcRoute(cx: ActionContext<Request>) -> Result<Response> {
 	PdsService::answer(cx).await
 }
 
-/// Where an app signs a person in.
-#[action(route = "oauth/*step")]
+/// Where an app asks to sign a person in, before it sends them to do so.
+#[action(route = "oauth/par")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-pub async fn PdsOAuthRoute(cx: ActionContext<Request>) -> Result<Response> {
+pub async fn PdsRequestSignIn(cx: ActionContext<Request>) -> Result<Response> {
+	PdsService::answer(cx).await
+}
+
+/// Where an app a person let in takes and renews its tokens.
+#[action(route = "oauth/token")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsToken(cx: ActionContext<Request>) -> Result<Response> {
+	PdsService::answer(cx).await
+}
+
+/// Where an app gives its tokens up.
+#[action(route = "oauth/revoke")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsRevokeToken(cx: ActionContext<Request>) -> Result<Response> {
 	PdsService::answer(cx).await
 }
 

@@ -116,6 +116,8 @@
 		sync_space: (entity) => call({ op: "sync_space", entity: id(entity) }),
 		sign_in: (entity, account) =>
 			call({ op: "sign_in", entity: id(entity), account }),
+		create_account: (entity, provider) =>
+			call({ op: "create_account", entity: id(entity), provider }),
 		sign_out: (entity) => call({ op: "sign_out", entity: id(entity) }),
 		entity: (entity) => handle(entity),
 	};
@@ -151,6 +153,8 @@
 		reset_space: () => globalThis.world.reset_space(entity),
 		sync_space: () => globalThis.world.sync_space(entity),
 		sign_in: (account) => globalThis.world.sign_in(entity, account),
+		create_account: (provider) =>
+			globalThis.world.create_account(entity, provider),
 		sign_out: () => globalThis.world.sign_out(entity),
 	});
 })();

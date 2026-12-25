@@ -6,7 +6,8 @@ use beet_core::prelude::*;
 /// [`AppView`] a subtree reads Bluesky through, the OAuth verbs and
 /// routes (`<AtprotoRoutes/>`, `<AtprotoClientRoutes/>`), and a space
 /// syncer's routes (`<SpaceSyncRoutes/>`); under `pds_host` a PDS of this
-/// runtime's own ([`PdsService`], `<ServePds/>`, `<PdsVerbs/>`).
+/// runtime's own ([`PdsService`], `<ServePds/>`, `<PdsVerbs/>`), and a person's own commands over their
+/// account (`<AccountVerbs/>`).
 #[derive(Default)]
 pub struct AtprotoPlugin;
 
@@ -15,13 +16,16 @@ impl Plugin for AtprotoPlugin {
 		app.register_type::<AtprotoAccount>()
 			.register_type::<AccountRef>()
 			.register_type::<UserAccount>()
+			.register_type::<IdentityChange>()
 			.register_type::<Did>();
 		#[cfg(feature = "atproto")]
 		app.install_types::<(AtprotoRoutes, AtprotoClientRoutes, SpaceSyncRoutes)>()
 			.register_type::<AppView>()
+			.add_observer(IdentityChange::accept)
 			.add_observer(super::atproto_account::attach_account);
 		#[cfg(feature = "pds_host")]
-		app.install_types::<(ServePds, PdsVerbs)>()
+		app.install_types::<(ServePds, PdsVerbs, AccountVerbs)>()
+			.register_type::<AccountCopyRef>()
 			.register_type::<PdsService>();
 		#[cfg(all(
 			feature = "pds_host",

@@ -28,6 +28,9 @@ pub struct AuthorizationServer {
 	/// How the server may answer a redirect, empty where it does not say.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub response_modes_supported: Vec<SmolStr>,
+	/// What it may be asked to begin with, empty where it does not say.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub prompt_values_supported: Vec<SmolStr>,
 }
 
 /// The token endpoint's answer.
@@ -62,10 +65,13 @@ impl TokenResponse {
 			.unwrap_or(Self::DEFAULT_LIFETIME)
 	}
 
-	/// Refuse a session for another account than `did`, or one granted
-	/// without the `atproto` scope, as the spec requires of every client.
-	pub fn check(&self, did: &Did) -> Result {
-		if &self.sub != did {
+	/// Refuse a session for another account than `did`, where one was asked
+	/// for, or one granted without the `atproto` scope, as the spec requires
+	/// of every client.
+	pub fn check(&self, did: Option<&Did>) -> Result {
+		if let Some(did) = did
+			&& &self.sub != did
+		{
 			bevybail!(
 				"the authorization server signed in {}, not the {did} asked for",
 				self.sub
@@ -272,6 +278,16 @@ impl AuthorizationServer {
 			.iter()
 			.any(|mode| mode == Self::FRAGMENT)
 	}
+
+	/// Whether it begins an account for a person an app sends it.
+	pub fn begins_accounts(&self) -> bool {
+		self.prompt_values_supported
+			.iter()
+			.any(|prompt| prompt == Self::CREATE)
+	}
+
+	/// The `prompt` asking to begin an account.
+	pub const CREATE: &'static str = "create";
 
 	/// The `response_mode` answering in the redirect's fragment.
 	pub const FRAGMENT: &'static str = "fragment";

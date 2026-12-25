@@ -46,6 +46,9 @@ pub struct PdsHostOptions {
 	pub resolver: DidResolver,
 	/// How a handle beneath no domain of its own is resolved.
 	pub handles: HandleResolver,
+	/// Where a lexicon's name is looked up, for the permissions an app asks
+	/// for by one.
+	pub dns: DohResolver,
 	/// The kinds of space it keeps.
 	pub policies: SpacePolicies,
 	/// What an account given none of its own may use.
@@ -60,6 +63,12 @@ pub struct PdsHostOptions {
 	pub proxy: Option<SmolStr>,
 	/// The collections it keeps out of every public repo.
 	pub private: PrivateCollections,
+	/// How accounts are signed in to.
+	pub logins: AccountLogins,
+	/// What keeps a password chosen here, `None` for a host with none.
+	pub passwords: Option<PasswordVerifier>,
+	/// What carries the codes it sends, `None` for a host that sends none.
+	pub mail: Option<MailSender>,
 }
 
 impl PdsHostOptions {
@@ -86,13 +95,23 @@ impl PdsHostOptions {
 			signer,
 			resolver: default(),
 			handles: default(),
+			dns: default(),
 			policies: default(),
 			limits: default(),
 			invite_only: false,
 			relays: Vec::new(),
 			proxy: None,
 			private: default(),
+			logins: default(),
+			passwords: None,
+			mail: None,
 		}
+	}
+
+	/// Sign people in by a password, kept by `verifier`.
+	pub fn keep_passwords(&mut self, verifier: PasswordVerifier) {
+		self.logins.add(PasswordLogin(verifier.clone()));
+		self.passwords = Some(verifier);
 	}
 }
 
@@ -106,10 +125,14 @@ pub(super) struct HostMemory {
 	documents: Mutex<HashMap<Did, (DidDocument, Timestamp)>>,
 	/// What each app says of itself, and when it was read.
 	pub clients: Mutex<HashMap<SmolStr, (OAuthClientMetadata, Timestamp)>>,
+	/// Each permission set read, and when it was.
+	pub sets: Mutex<HashMap<SmolStr, (Value, Timestamp)>>,
 	/// The ids of proofs and assertions seen.
 	pub seen: Mutex<SeenIds>,
 	/// The minute since the epoch, and what apps asked in it.
 	pub asked: Mutex<(i64, u32)>,
+	/// The addresses a new password was asked for by and not yet written to.
+	pub resets: Mutex<Vec<MailAddress>>,
 	/// The accounts written to since they were last settled.
 	pub unsettled: Mutex<HashSet<Did>>,
 	/// When each account written to lately was noted as [`HostedDue`].

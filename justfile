@@ -494,6 +494,7 @@ test-pds-worker *args:
 		--var "BEET_RUNTIME_KEY:$BEET_RUNTIME_KEY" \
 		--var "PDS_SECRET:$(openssl rand -hex 32)" \
 		--var "PDS_ROTATION_KEY:$(openssl rand -hex 32)" \
+		--var "PDS_PASSWORD_KEYS:one:$(openssl rand 32 | basenc --base64url -w0 | tr -d =)" \
 		> "$dir/worker.log" 2>&1 &
 	just _await-url http://127.0.0.1:8787
 	cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored pds_worker
@@ -831,7 +832,7 @@ test-sign-in-browser *args:
 	just _test-sign-in-browser {{ args }}
 
 _test-sign-in-browser *args:
-	cargo test --test sign_in --features "{{ _surface-features }} quickjs pds_host" {{ args }} -- --include-ignored
+	cargo test --test sign_in --features "{{ _surface-features }} quickjs pds_host sqlite" {{ args }} -- --include-ignored
 
 # The `Script` backends are mutually exclusive at compile time, so the browser
 # fallback needs its own invocation: `test-core`/`test-core-wasm` enumerate

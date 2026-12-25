@@ -30,6 +30,8 @@ pub struct AtprotoSignIn {
 	resolver: DidResolver,
 	handles: HandleResolver,
 	pds: Option<SmolStr>,
+	/// Whether the account is one the person begins there.
+	begins: bool,
 	fragment: bool,
 	present: LoginPresenter,
 	clock: fn() -> Timestamp,
@@ -55,9 +57,80 @@ impl AtprotoSignIn {
 			resolver: default(),
 			handles: default(),
 			pds: None,
+			begins: false,
 			fragment: false,
 			present: Arc::new(|url| Box::pin(Self::open(url, false))),
 			clock: Timestamp::now,
+		}
+	}
+
+	/// A person's sign in to the account they begin at `provider`, ie
+	/// `pds.example`, as an [`OAuthPublic`] client.
+	///
+	/// ## Errors
+	/// Errors where `provider` is no address.
+	pub fn beginning(provider: &str) -> Result<Self> {
+		Self {
+			pds: Some(ProviderLack::address(provider)?),
+			begins: true,
+			..Self::public("")
+		}
+		.xok()
+	}
+
+	/// What `provider` says of the accounts it gives.
+	///
+	/// ## Errors
+	/// Errors with a [`ProviderLack`] where it begins none for a person sent
+	/// there by an app.
+	pub async fn offer(provider: &str) -> Result<AccountOffer> {
+		let pds = ProviderLack::address(provider)?;
+		Self::beginner(&pds).await?;
+		let request = Request::get(format!(
+			"{pds}/xrpc/com.atproto.server.describeServer"
+		));
+		let described = ProviderLack::send(request)
+			.await?
+			.into_result()
+			.await?
+			.json::<Value>()
+			.await?;
+		let asks = |name: &str| described[name].as_bool().unwrap_or_default();
+		// a page follows these, so nothing but a page's address will do
+		let link = |name: &str| {
+			described["links"][name]
+				.as_str()
+				.ok()
+				.filter(|url| url.starts_with("https://"))
+				.map(SmolStr::new)
+		};
+		AccountOffer {
+			provider: ProviderLack::host(&pds),
+			invited: asks("inviteCodeRequired"),
+			phone: asks("phoneVerificationRequired"),
+			domains: described["availableUserDomains"]
+				.as_list()
+				.into_iter()
+				.flatten()
+				.filter_map(|domain| domain.as_str().ok().map(SmolStr::new))
+				.collect(),
+			terms: link("termsOfService"),
+			privacy: link("privacyPolicy"),
+		}
+		.xok()
+	}
+
+	/// The authorization server of `pds`, which begins accounts.
+	async fn beginner(pds: &str) -> Result<AuthorizationServer> {
+		let server = AuthorizationServer::discover(pds).await?;
+		match server.begins_accounts() {
+			true => server.xok(),
+			false => Err(ProviderLack::new(
+				pds,
+				"begins no account for someone sent by an app, so begin one \
+				 on its own site and sign in with its handle",
+			)
+			.into()),
 		}
 	}
 
@@ -171,8 +244,14 @@ impl AtprotoSignIn {
 		client: AtprotoClient,
 		redirect_uri: impl Into<SmolStr>,
 	) -> Result<PendingSignIn> {
-		let (did, handle, pds) = self.identity().await?;
-		let server = AuthorizationServer::discover(&pds).await?;
+		let (account, server) = match (self.begins, &self.pds) {
+			(true, Some(pds)) => (None, Self::beginner(pds).await?),
+			_ => {
+				let (did, handle, pds) = self.identity().await?;
+				let server = AuthorizationServer::discover(&pds).await?;
+				(Some((did, handle)), server)
+			}
+		};
 		let dpop_key = DpopKey::generate().await?;
 		let pkce = Pkce::new()?;
 		let state = OAuthState::new()?;
@@ -185,11 +264,15 @@ impl AtprotoSignIn {
 			("state", state.as_str().to_string()),
 			("redirect_uri", redirect_uri.to_string()),
 			("scope", self.scope.to_string()),
-			(
+		];
+		params.push(match &account {
+			Some((did, handle)) => (
 				"login_hint",
 				handle.clone().unwrap_or_else(|| did.as_str().into()).into(),
 			),
-		];
+			None => ("prompt", AuthorizationServer::CREATE.to_string()),
+		});
+		let (did, handle) = account.unzip();
 		if self.fragment && server.answers_in_fragment() {
 			params.push((
 				"response_mode",
@@ -201,7 +284,7 @@ impl AtprotoSignIn {
 			server.push(&params, &dpop_key, &default(), now).await?;
 		PendingSignIn {
 			did,
-			handle,
+			handle: handle.flatten(),
 			server,
 			client,
 			redirect_uri,
@@ -236,10 +319,14 @@ impl AtprotoSignIn {
 		match (receiver, landed) {
 			(Some(receiver), _) => {
 				let code = receiver.wait(pending.state()).await?;
-				pending.redeem(code, (self.clock)()).await
+				pending
+					.redeem(code, (self.clock)(), &self.resolver)
+					.await
 			}
 			(None, Some(landed)) => {
-				pending.finish(&landed, (self.clock)()).await
+				pending
+					.finish(&landed, (self.clock)(), &self.resolver)
+					.await
 			}
 			(None, None) => {
 				bevybail!(
@@ -256,7 +343,8 @@ impl AtprotoSignIn {
 /// so it is kept in a [`SecretStore`] and never printed.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingSignIn {
-	did: Did,
+	/// The account asked for, `None` for one begun there.
+	did: Option<Did>,
 	handle: Option<SmolStr>,
 	server: AuthorizationServer,
 	client: AtprotoClient,
@@ -291,19 +379,20 @@ impl PendingSignIn {
 	pub fn begun(&self) -> Timestamp { self.begun }
 
 	/// The session `landed`, the address the consent redirected to, is good
-	/// for at `now`.
+	/// for at `now`, its account's did read through `resolver`.
 	///
 	/// ## Errors
 	/// Errors where the person or the server refused, where the answer is
 	/// another sign in's or another server's, and where the session is not
-	/// the account's asked for.
+	/// the account's asked for, or is one the server does not speak for.
 	pub async fn finish(
 		self,
 		landed: &str,
 		now: Timestamp,
+		resolver: &DidResolver,
 	) -> Result<AtprotoSession> {
 		let code = AuthorizationCode::from_redirect(landed, &self.state)?;
-		self.redeem(code, now).await
+		self.redeem(code, now, resolver).await
 	}
 
 	/// The session `code` is good for at `now`.
@@ -311,6 +400,7 @@ impl PendingSignIn {
 		self,
 		code: AuthorizationCode,
 		now: Timestamp,
+		resolver: &DidResolver,
 	) -> Result<AtprotoSession> {
 		if code.issuer.as_deref() != Some(self.server.issuer.as_str()) {
 			bevybail!(
@@ -337,7 +427,19 @@ impl PendingSignIn {
 				now,
 			)
 			.await?;
-		answer.check(&self.did)?;
+		answer.check(self.did.as_ref())?;
+		if self.did.is_none() {
+			// nobody named the account, so its own did has to name the server
+			let pds = resolver.resolve(&answer.sub).await?.pds_endpoint()?;
+			let named = AuthorizationServer::discover(&pds).await?.issuer;
+			if named != self.server.issuer {
+				bevybail!(
+					"{} signed in {}, whose own server is {named}",
+					self.server.issuer,
+					answer.sub
+				);
+			}
+		}
 		AtprotoSession::new(self.client, self.server, &dpop_key, answer, now)
 			.with_handle(self.handle)
 			.xok()

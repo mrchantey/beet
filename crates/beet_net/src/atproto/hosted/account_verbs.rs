@@ -1,0 +1,320 @@
+//! What a person does to their own account from their own machine, whoever
+//! hosts it.
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// `<AccountVerbs/>`: a person's commands over their own account, at any host
+/// that speaks the protocol, authored beneath a route of an entry on their own
+/// machine and never in a url space it serves:
+///
+/// ```bsx
+/// <FsStore bx:ref="copy" path="my-account"/>
+/// <Route path="account"><AccountVerbs copy=$entity:copy/></Route>
+/// ```
+///
+/// ```sh
+/// beet account/key ada.pds.example       # make a key of my own
+/// beet account/copy ada.pds.example      # copy all of it here
+/// beet account/held                      # what the copy has
+/// beet account/undo ada.pds.example      # undo the last change to my did
+/// beet account/move ada.pds.example --host=https://pds.example.com --handle=ada.pds.example.com
+/// beet account/restore --host=https://pds.example.com --handle=ada.pds.example.com
+/// ```
+///
+/// Each asks at the terminal for whatever is secret, a password, a code or a
+/// key, and takes none as a param, where a shell would keep it.
+#[template]
+pub fn AccountVerbs(
+	/// The store the copy is kept in, a folder or a bucket of their own.
+	#[prop(default)]
+	copy: Option<Entity>,
+) -> impl Bundle {
+	let copy = move || AccountCopyRef { copy };
+	children![
+		AccountKeyVerb,
+		AccountUndoVerb,
+		AccountMoveVerb,
+		(AccountCopyVerb, copy()),
+		(AccountHeldVerb, copy()),
+		(AccountRestoreVerb, copy()),
+	]
+}
+
+/// Where the copy a verb reads or writes is.
+#[derive(Debug, Clone, Copy, Component, Reflect)]
+#[reflect(Component)]
+pub struct AccountCopyRef {
+	/// The store's declaration.
+	#[entities]
+	pub copy: Option<Entity>,
+}
+
+impl AccountCopyRef {
+	async fn of(verb: &AsyncEntity) -> Result<AccountCopy> {
+		let Some(copy) = verb.get::<Self, _>(|this| this.copy).await? else {
+			bevybail!(
+				"no store is named to keep the copy in, ie \
+				 `<AccountVerbs copy=$entity:copy/>` beside a \
+				 `<FsStore bx:ref=\"copy\" path=\"my-account\"/>`"
+			);
+		};
+		StoreRef::resolve::<BlobStore>(verb.world(), copy)
+			.await?
+			.xmap(AccountCopy::new)
+			.xok()
+	}
+}
+
+/// A person at their terminal.
+struct Person;
+
+impl Person {
+	/// What the person types, `subject` being what it is.
+	async fn ask(subject: &str, message: String) -> Result<String> {
+		OperatorPrompt::ask(OperatorAsk::secret_line(subject, message))
+			.await?
+			.trim()
+			.to_string()
+			.xok()
+	}
+
+	/// The resolver of dids of the world `verb` is in.
+	async fn resolver(verb: &AsyncEntity) -> DidResolver {
+		verb.world()
+			.with(|world: &mut World| {
+				world
+					.get_resource::<DidResolver>()
+					.cloned()
+					.unwrap_or_default()
+			})
+			.await
+	}
+
+	/// The did of `account`, a handle or a did.
+	async fn did(account: &str) -> Result<Did> {
+		let account = account.trim().trim_start_matches('@');
+		match account.starts_with("did:") {
+			true => Did::parse(account),
+			false => HandleResolver::default().resolve(account).await,
+		}
+	}
+
+	/// `account` signed in to at its host as its person, by the password they
+	/// type, which no app is given.
+	async fn sign_in(verb: &AsyncEntity, account: &str) -> Result<XrpcPds> {
+		let resolver = Self::resolver(verb).await;
+		let did = Self::did(account).await?;
+		let host = resolver.resolve(&did).await?.pds_endpoint()?;
+		let password = OperatorPrompt::ask(OperatorAsk::secret_line(
+			"the account's password",
+			format!("the password of {account} at {host}: "),
+		))
+		.await?;
+		PdsSession::sign_in(&host, did.as_str(), &password)
+			.await?
+			.with_resolver(resolver)
+			.xok()
+	}
+
+	/// The key of their own the person kept.
+	async fn key() -> Result<OwnKey> {
+		Self::ask("your own key", "your own key, `z42t..`: ".into())
+			.await?
+			.xmap(|key| OwnKey::parse(&key))
+	}
+
+	/// How the account is known at the host at `host`, which is asked for a
+	/// password only where it keeps them.
+	async fn arrival(
+		host: &str,
+		handle: SmolStr,
+		email: Option<SmolStr>,
+		invite_code: Option<SmolStr>,
+	) -> Result<MoveArrival> {
+		let password = OperatorPrompt::ask(OperatorAsk::secret_line(
+			"a new password",
+			format!("a password for {host}: "),
+		))
+		.await?;
+		MoveArrival {
+			handle,
+			email,
+			password: (!password.is_empty()).then(|| password.into()),
+			invite_code,
+		}
+		.xok()
+	}
+}
+
+/// Make a key of your own and put it first in your did's list, so you can
+/// leave a host that is gone and undo what it does to who you are.
+#[action(route = "key/:account")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn AccountKeyVerb(
+	/// The account, by handle or did.
+	#[param]
+	account: SmolStr,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let session = Person::sign_in(&cx.caller, &account).await?;
+	let key = OwnKey::generate()?;
+	// kept before anything names it, so none is named that nobody holds
+	let typed = Person::ask(
+		"your own key",
+		format!(
+			"your own key, told this once and kept by nobody else:\n\n    {}\n\n\
+			 keep it somewhere that is neither this machine alone nor your \
+			 host, then type it back: ",
+			key.expose()?
+		),
+	)
+	.await?;
+	if OwnKey::parse(&typed)? != key {
+		bevybail!("that is another key, so nothing was changed");
+	}
+	AccountMove::ask_code(&session).await?;
+	let code = Person::ask(
+		"the code your host sent",
+		"the code your host sent you, or its operator gives you: ".into(),
+	)
+	.await?;
+	key.add_to(&session, &code).await?;
+	Response::ok_text(format!(
+		"{} is first in the list of {account}",
+		key.did_key()
+	))
+	.xok()
+}
+
+/// Undo the last change made to your did by your host or anyone else whose
+/// key is after yours, within three days of it.
+#[action(route = "undo/:account")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn AccountUndoVerb(
+	/// The account, by did, or by handle where that still finds it.
+	#[param]
+	account: SmolStr,
+	/// The change to go back to, by its cid in the did's log, the one before
+	/// the last unless given.
+	#[param]
+	to: Option<SmolStr>,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let resolver = Person::resolver(&cx.caller).await;
+	let did = Person::did(&account).await?;
+	let to = to.map(|cid| Cid::parse(&cid)).transpose()?;
+	let back = Person::key()
+		.await?
+		.undo(
+			&PlcDirectory::new(&resolver.plc_directory),
+			&did,
+			to.as_ref(),
+		)
+		.await?;
+	Response::ok_text(format!(
+		"{did} is again as it was made at {}",
+		back.created.format_iso8601_mins()
+	))
+	.xok()
+}
+
+/// Copy everything your account is to a store of your own: what is public,
+/// each private space and every file. Run it again to add what is new.
+#[action(route = "copy/:account")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn AccountCopyVerb(
+	/// The account, by handle or did.
+	#[param]
+	account: SmolStr,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let copy = AccountCopyRef::of(&cx.caller).await?;
+	let session = Person::sign_in(&cx.caller, &account).await?;
+	Response::ok_text(copy.take(&session).await?.describe()).xok()
+}
+
+/// What the copy has of your records, your private spaces and your files.
+#[action(route = "held")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn AccountHeldVerb(cx: ActionContext<Request>) -> Result<Response> {
+	match AccountCopyRef::of(&cx.caller).await?.held().await? {
+		Some(held) => held.describe(),
+		None => "no copy was taken here yet".into(),
+	}
+	.xmap(Response::ok_text)
+	.xok()
+}
+
+/// Move your account to another host with everything in it, your did and who
+/// follows you as they were.
+#[action(route = "move/:account")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn AccountMoveVerb(
+	/// The account, by handle or did.
+	#[param]
+	account: SmolStr,
+	/// The address of the host it moves to.
+	#[param]
+	host: SmolStr,
+	/// The handle it has there: one that host gives, or a domain of your own.
+	#[param]
+	handle: SmolStr,
+	/// Your email address, for a host that asks.
+	#[param]
+	email: Option<SmolStr>,
+	/// Your invitation, for a host that asks.
+	#[param]
+	invite: Option<SmolStr>,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let old = Person::sign_in(&cx.caller, &account).await?;
+	let arrival = Person::arrival(&host, handle, email, invite).await?;
+	let moving = AccountMove::begin(&old, &host, &arrival).await?;
+	let counts = moving.carry().await?;
+	moving.request_code().await?;
+	let code = Person::ask(
+		"the code your host sent",
+		format!(
+			"all {} records are at {host}, and nothing the network sees has \
+			 changed yet. The code your old host sent you, or its operator \
+			 gives you, moves you there: ",
+			counts.records
+		),
+	)
+	.await?;
+	moving.switch(&code).await?;
+	Response::ok_text(format!("{account} is at {host}")).xok()
+}
+
+/// Carry on at another host from the copy, with a key of your own, the host
+/// you had being gone.
+#[action(route = "restore")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn AccountRestoreVerb(
+	/// The address of the host it goes to.
+	#[param]
+	host: SmolStr,
+	/// The handle it has there: one that host gives, or a domain of your own.
+	#[param]
+	handle: SmolStr,
+	/// Your email address, for a host that asks.
+	#[param]
+	email: Option<SmolStr>,
+	/// Your invitation, for a host that asks.
+	#[param]
+	invite: Option<SmolStr>,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let copy = AccountCopyRef::of(&cx.caller).await?;
+	let key = Person::key().await?;
+	let arrival = Person::arrival(&host, handle, email, invite).await?;
+	let resolver = Person::resolver(&cx.caller).await;
+	copy.restore(&resolver, &key, &host, &arrival).await?;
+	Response::ok_text(format!("your account is at {host}")).xok()
+}

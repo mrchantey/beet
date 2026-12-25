@@ -270,6 +270,22 @@ impl WorldWrite {
 		Self::answered(world, subject, event.reply.clone(), event, receiver)
 	}
 
+	/// Send the runtime's user to `provider` to begin an account: a
+	/// [`CreateAccount`] answered as [`sign_in`](Self::sign_in) is.
+	///
+	/// # Errors
+	/// Errors as [`sign_in`](Self::sign_in) does.
+	pub fn create_account(
+		world: &mut World,
+		subject: Entity,
+		provider: SmolStr,
+		config: &ScriptConfig,
+	) -> Result<OnceValueRx<Result>> {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		let (event, receiver) = CreateAccount::new(subject, provider);
+		Self::answered(world, subject, event.reply.clone(), event, receiver)
+	}
+
 	/// Sign the runtime's user out of their account: a [`SignOut`] answered as
 	/// [`sign_in`](Self::sign_in) is.
 	///

@@ -1,4 +1,5 @@
-//! [`UserAccount`]: who is using a runtime, as a scene binds it.
+//! [`UserAccount`]: who is using a runtime, as a scene binds it, and what
+//! their device says of it.
 use beet_core::prelude::*;
 
 /// The atproto account a runtime's user is signed in as, on the global
@@ -35,3 +36,28 @@ pub struct UserAccount {
 /// whatever was read through the last is read again.
 #[derive(Debug, Clone, Copy, Event)]
 pub struct UserAccountChanged;
+
+/// On the global entity beside its [`UserAccount`]: who the user is was
+/// changed, their name, their keys or the host that speaks for them, since
+/// this device last looked, by them on another or by whoever else may. Read
+/// from the public directory, which their host has no say in, as a page opens
+/// and no more than once an hour.
+///
+/// Told only of a did more than one key may change, a person's own among them,
+/// since its holder alone can undo it and only for three days. It stands
+/// until they say it was them ([`AcceptIdentityChange`]).
+#[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component)]
+pub struct IdentityChange {
+	/// When it was changed last.
+	pub changed: Timestamp,
+	/// Until when a stronger key undoes it.
+	pub undone_until: Timestamp,
+}
+
+/// The user says the [`IdentityChange`] they are shown was theirs.
+#[derive(Debug, Clone, Copy, EntityEvent)]
+pub struct AcceptIdentityChange {
+	/// Any entity of the page asking.
+	pub entity: Entity,
+}

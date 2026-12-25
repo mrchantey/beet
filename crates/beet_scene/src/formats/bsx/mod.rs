@@ -154,8 +154,9 @@
 //!   spreading `{Draft}` editing its records in the session until
 //!   `target.save_draft()` or `target.discard_draft()`, and my whole
 //!   space for the package reset or synced by `target.reset_space()` and
-//!   `target.sync_space()`; `target.sign_in(account)` and
-//!   `target.sign_out()` are its user's account's
+//!   `target.sync_space()`; `target.sign_in(account)`,
+//!   `target.create_account(provider)` and `target.sign_out()` are its user's
+//!   account's
 //! - `$res:` a reflected resource, a [`ResourceFieldRef`], the whole of it
 //!   with no field
 //! - `$entity:` a reflected component, a [`ReflectFieldRef`] targeting the

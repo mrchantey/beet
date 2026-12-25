@@ -169,7 +169,7 @@ impl AtprotoSession {
 				now,
 			)
 			.await?;
-		answer.check(&self.did)?;
+		answer.check(Some(&self.did))?;
 		Self {
 			scope: answer.scope.clone(),
 			tokens: self.tokens.refreshed(

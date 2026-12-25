@@ -19,6 +19,7 @@
 //!   writing each rotated refresh token back through the store.
 //! - [`UserSignIn`]: a browser's own user, signed in across the pages it
 //!   leaves for with nothing of a site's between it and their PDS.
+//! - [`IdentityChange`]: what its device says once their did changed.
 //! - [`ProviderLack`]: what a sign in needs and an account's provider, any
 //!   there is, does not have, by name.
 //! - [`AtprotoSignIn`]: the sign in that makes a session, run by
@@ -30,6 +31,7 @@
 //! [`LoopbackRedirect`], [`OAuthTokens`], [`Es256Key`] and [`DpopProof`].
 mod atproto_oauth;
 mod client;
+mod identity_watch;
 mod login;
 mod provider_lack;
 mod routes;

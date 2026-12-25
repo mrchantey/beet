@@ -32,7 +32,7 @@ impl PdsHost {
 				"links": {},
 				"contact": {},
 			})),
-			"createAccount" => self.sign_up(call).await?,
+			"createAccount" => self.begin_account(call).await?,
 			"createSession" => self.create_session(call).await?,
 			"refreshSession" => self.refresh_session(call).await?,
 			"deleteSession" => {
@@ -46,7 +46,17 @@ impl PdsHost {
 			}
 			"getSession" => {
 				let caller = self.caller(call).await?;
-				PdsAnswer::json(self.session(&caller.did, caller.status).await?)
+				let mut session =
+					self.session(&caller.did, caller.status).await?;
+				if caller
+					.trusted("one granted the account's email", |grants| {
+						grants.email()
+					})
+					.is_ok()
+				{
+					self.name_email(&caller.did, &mut session).await?;
+				}
+				PdsAnswer::json(session)
 			}
 			"getServiceAuth" => self.get_service_auth(call).await?,
 			"activateAccount" => {
@@ -66,14 +76,88 @@ impl PdsHost {
 			"deleteAccount" => {
 				let input = call.input()?;
 				let did = input.need("did", Did::parse)?;
-				let account = self.account(&did).await?;
-				self.spend_code(
-					&account,
+				self.delete_account(
+					&did,
+					input.text("password").unwrap_or_default(),
 					input.required("token")?,
-					CodePurpose::Delete,
 				)
 				.await?;
-				self.close(&did, AccountStatus::Deleted).await?;
+				PdsAnswer::done()
+			}
+			"requestAccountDelete" => {
+				let caller = self.caller(call).await?;
+				caller.person()?;
+				self.send_code(&caller.did, CodePurpose::Delete).await?;
+				PdsAnswer::done()
+			}
+			"requestPasswordReset" => {
+				self.send_password_reset(
+					&call.input()?.need("email", MailAddress::parse)?,
+				)
+				.await?;
+				PdsAnswer::done()
+			}
+			"resetPassword" => {
+				let input = call.input()?;
+				self.reset_password(
+					input.required("token")?,
+					input.required("password")?,
+				)
+				.await?;
+				PdsAnswer::done()
+			}
+			"requestEmailConfirmation" => {
+				let caller = self.caller(call).await?;
+				caller.person()?;
+				self.send_confirmation(&caller.did).await?;
+				PdsAnswer::done()
+			}
+			"confirmEmail" => {
+				let caller = self.caller(call).await?;
+				caller.person()?;
+				let input = call.input()?;
+				let address = input.need("email", MailAddress::parse)?;
+				if self.email(&caller.did).await?.pending != Some(address) {
+					return Err(PdsRefusal::new(
+						"InvalidEmail",
+						"that is not the address waiting to be confirmed",
+					)
+					.into());
+				}
+				self.confirm_email(&caller.did, input.required("token")?)
+					.await?;
+				PdsAnswer::done()
+			}
+			"requestEmailUpdate" => {
+				let caller = self.caller(call).await?;
+				caller.person()?;
+				let confirmed =
+					self.email(&caller.did).await?.address.is_some();
+				if confirmed {
+					self.send_code(&caller.did, CodePurpose::Email).await?;
+				}
+				PdsAnswer::json(value!({ "tokenRequired": confirmed }))
+			}
+			"updateEmail" => {
+				let caller = self.caller(call).await?;
+				caller.person()?;
+				let input = call.input()?;
+				let address = input.need("email", MailAddress::parse)?;
+				if self.email(&caller.did).await?.address.is_some() {
+					let token = input.text("token").ok_or_else(|| {
+						PdsRefusal::new(
+							"TokenRequired",
+							"a code sent to the address there now is needed",
+						)
+					})?;
+					self.spend_code(
+						self.account(&caller.did).await?.rows(),
+						token,
+						CodePurpose::Email,
+					)
+					.await?;
+				}
+				self.ask_email(&caller.did, &address).await?;
 				PdsAnswer::done()
 			}
 			"createAppPassword" => {
@@ -207,12 +291,10 @@ impl PdsHost {
 				}))
 			}
 			"requestPlcOperationSignature" => {
-				self.caller(call).await?.person()?;
-				return Err(PdsRefusal::invalid(
-					"this host sends no mail: whoever runs it gives the code \
-					 with `pds/account/code --for=identity`",
-				)
-				.into());
+				let caller = self.caller(call).await?;
+				caller.person()?;
+				self.send_code(&caller.did, CodePurpose::Identity).await?;
+				PdsAnswer::done()
 			}
 			"signPlcOperation" => self.sign_did_operation(call).await?,
 			"submitPlcOperation" => self.submit_did_operation(call).await?,
@@ -225,9 +307,13 @@ impl PdsHost {
 	/// The did `handle` names: one of this host's as it holds it, any other
 	/// asked for.
 	pub(super) async fn resolve_handle(&self, handle: &str) -> Result<Did> {
+		// its own row, the listing following it only once the host settles: one
+		// just begun is found by whoever it signs in to next
 		if let Ok(did) = self.find(handle).await
-			&& self.listing(&did).await?.status.refusal().is_none()
-		{
+			&& let Ok(account) = self.account(&did).await
+			&& account.account().await?.is_some_and(|account| {
+				account.status.refusal().is_none()
+			}) {
 			return Ok(did);
 		}
 		let missing = || {
@@ -247,16 +333,16 @@ impl PdsHost {
 			.map_err(|_| missing().into())
 	}
 
-	async fn sign_up(&self, call: &PdsCall) -> Result<Response> {
+	async fn begin_account(&self, call: &PdsCall) -> Result<Response> {
 		let input = call.input()?;
-		if input.text("password").is_some() {
-			return Err(PdsRefusal::new(
-				"InvalidPassword",
-				"this host keeps no passwords: leave it out, and sign in with \
-				 a code from whoever runs it",
-			)
-			.into());
-		}
+		let login = input
+			.text("password")
+			.map(|password| self.password_login(password))
+			.transpose()?;
+		let email = match input.text("email") {
+			Some(_) => Some(input.need("email", MailAddress::parse)?),
+			None => None,
+		};
 		if !input.0["plcOp"].is_null() {
 			return Err(PdsRefusal::invalid(
 				"this host issues each did itself: leave `plcOp` out, or \
@@ -287,43 +373,68 @@ impl PdsHost {
 			}
 			None => None,
 		};
-		let invite = input.text("inviteCode").unwrap_or_default();
-		if self.options().invite_only {
-			self.count_invite(invite, false).await?;
+		let did = self
+			.by_invitation(
+				input.text("inviteCode").unwrap_or_default(),
+				async {
+					match arriving {
+						Some(did) => {
+							self.adopt_account(&did, handle).await?;
+							did.xok()
+						}
+						None => {
+							let recovery = input
+								.text("recoveryKey")
+								.map(SmolStr::new)
+								.into_iter()
+								.collect();
+							self.create_account(handle, recovery).await
+						}
+					}
+				},
+			)
+			.await?;
+		if let Some(login) = login {
+			self.set_login(&did, login, None).await?;
 		}
-		let begun = async {
-			match arriving {
-				Some(did) => {
-					self.adopt_account(&did, handle).await?;
-					did.xok()
-				}
-				None => {
-					let recovery = input
-						.text("recoveryKey")
-						.map(SmolStr::new)
-						.into_iter()
-						.collect();
-					self.create_account(handle, recovery).await
-				}
-			}
+		if let Some(email) = email
+			&& let Err(err) = self.ask_email(&did, &email).await
+		{
+			// the account is begun, and another code is asked for from it
+			debug!("a new account's address was not written to: {err}");
 		}
-		.await;
+		self.begin_session(&did, SignInMeans::Person, did.as_str())
+			.await
+	}
+
+	/// Begin an account by `begin`, spending one use of `invite` where this
+	/// host asks for one.
+	pub(super) async fn by_invitation(
+		&self,
+		invite: &str,
+		begin: impl Future<Output = Result<Did>>,
+	) -> Result<Did> {
+		if !self.options().invite_only {
+			return begin.await;
+		}
+		self.count_invite(invite, false).await?;
+		let begun = begin.await;
 		// an invitation is spent on an account, never on a name refused; one
 		// begun whose did the directory never heard of is finished later
 		if let Err(err) = &begun
 			&& PdsRefusal::of(err).is_some()
-			&& self.options().invite_only
 		{
 			self.count_invite(invite, true).await?;
 		}
-		self.begin_session(&begun?, SignInMeans::Person).await
+		begun
 	}
 
-	/// Sign `did` in by `means`, answering as a session.
+	/// Sign `did` in by `means` as `approver` proved, answering as a session.
 	async fn begin_session(
 		&self,
 		did: &Did,
 		means: SignInMeans,
+		approver: &str,
 	) -> Result<Response> {
 		let account = self.account(did).await?;
 		let status = account
@@ -331,7 +442,7 @@ impl PdsHost {
 			.await?
 			.map_or(AccountStatus::Deleted, |account| account.status);
 		let now = Timestamp::now();
-		let sign_in = HostedSignIn::new(means, did.as_str(), now)?;
+		let sign_in = HostedSignIn::new(means, approver, now)?;
 		account.rows().table().put(sign_in.clone()).await?;
 		self.session_with_tokens(did, status, &sign_in, now).await
 	}
@@ -371,42 +482,33 @@ impl PdsHost {
 		session.xok()
 	}
 
+	/// Add where `did` is written to to `session`, as clients read it.
+	async fn name_email(&self, did: &Did, session: &mut Value) -> Result {
+		let email = self.email(did).await?;
+		if let Some(address) = email.pending.as_ref().or(email.address.as_ref())
+		{
+			session.insert("email", address.as_str())?;
+			session.insert("emailConfirmed", email.pending.is_none())?;
+		}
+		OK
+	}
+
 	async fn create_session(&self, call: &PdsCall) -> Result<Response> {
 		let input = call.input()?;
-		let refuse = || -> BevyError {
-			PdsRefusal::unauthorized(
-				"AuthenticationRequired",
-				"no account here signs in with that name and password",
-			)
-			.into()
-		};
+		let name = input.required("identifier")?;
 		let password = input.required("password")?;
-		let did = self
-			.find(input.required("identifier")?)
-			.await
-			.map_err(|_| refuse())?;
-		let account = self.account(&did).await.map_err(|_| refuse())?;
-		let status = account
-			.account()
-			.await?
-			.map_or(AccountStatus::Deleted, |account| account.status);
-		let app = account
-			.rows()
-			.table::<HostedAppPassword>()
-			.get(self.password_mac(password).as_str())
-			.await?;
-		let means = match app {
-			Some(app) => SignInMeans::AppPassword {
-				name: app.name,
-				privileged: app.privileged,
-			},
+		let (did, means, approver) = match self.issued(name, password).await? {
+			Some((did, means)) => {
+				let approver = did.clone();
+				(did, means, approver)
+			}
 			None => {
-				self.spend_code(&account, password, CodePurpose::SignIn)
-					.await
-					.map_err(|_| refuse())?;
-				SignInMeans::Person
+				let proof = LoginProof::Password(password.to_string());
+				let (did, approval) = self.sign_in(name, proof).await?;
+				(did, SignInMeans::Person, approval.approver)
 			}
 		};
+		let status = self.listing(&did).await?.status;
 		if matches!(status, AccountStatus::Takendown | AccountStatus::Suspended)
 			&& input.0["allowTakendown"].as_bool().ok() != Some(true)
 		{
@@ -416,7 +518,41 @@ impl PdsHost {
 			)
 			.into());
 		}
-		self.begin_session(&did, means).await
+		self.begin_session(&did, means, approver.as_str()).await
+	}
+
+	/// The sign in `text` is to the account `name`, where this host issued it
+	/// rather than a person choosing it: an app password, or a code. Neither
+	/// is ever guessed, so tries of one are not counted.
+	pub(super) async fn issued(
+		&self,
+		name: &str,
+		text: &str,
+	) -> Result<Option<(Did, SignInMeans)>> {
+		let Ok(did) = self.find_person(name).await else {
+			return Ok(None);
+		};
+		let account = self.account(&did).await?;
+		let app = account
+			.rows()
+			.table::<HostedAppPassword>()
+			.get(self.password_mac(text).as_str())
+			.await?;
+		if let Some(app) = app {
+			return Ok(Some((did, SignInMeans::AppPassword {
+				name: app.name,
+				privileged: app.privileged,
+			})));
+		}
+		match self
+			.spend_code(account.rows(), text, CodePurpose::SignIn)
+			.await
+		{
+			Ok(_) => Some((did, SignInMeans::Person)),
+			Err(err) if PdsRefusal::of(&err).is_some() => None,
+			Err(err) => return Err(err),
+		}
+		.xok()
 	}
 
 	/// The sign in whose refresh token `call` bears, one no app holds.
@@ -449,7 +585,10 @@ impl PdsHost {
 			.await?
 			.filter(|(sign_in, _)| {
 				sign_in.expiry > Timestamp::now()
-					&& !matches!(sign_in.means, SignInMeans::App { .. })
+					&& !matches!(
+						sign_in.means,
+						SignInMeans::App { .. } | SignInMeans::Browser
+					)
 			})
 		else {
 			return Err(expired("the sign in has ended"));
@@ -618,6 +757,7 @@ impl PdsHost {
 		let events = vec![RepoEvent::account(did, status)?];
 		match status {
 			AccountStatus::Deleted => {
+				self.forget_email(did).await?;
 				account.delete_account(events).await?;
 				self.forget_keys(did);
 			}
@@ -681,30 +821,22 @@ impl PdsHost {
 		did: &Did,
 		purpose: CodePurpose,
 	) -> Result<String> {
-		let code = CopiedText::generate(5)?;
-		self.account(did)
-			.await?
-			.rows()
-			.table()
-			.put(HostedCode {
-				mac: self.password_mac(&code),
-				purpose,
-				expiry: Timestamp::now() + HostedCode::LIFETIME,
-			})
-			.await?;
-		code.xok()
+		self.keep_code(self.account(did).await?.rows(), HostedCode::new(purpose))
+			.await
 	}
 
-	async fn spend_code(
+	/// Spend the code `code` for `purpose` kept in `rows`, answering what was
+	/// kept of it.
+	pub(super) async fn spend_code(
 		&self,
-		account: &HostedPds,
+		rows: &TableStore,
 		code: &str,
 		purpose: CodePurpose,
-	) -> Result {
+	) -> Result<HostedCode> {
 		let refuse = |name: &str, message: &str| -> BevyError {
 			PdsRefusal::new(name, message).into()
 		};
-		let table = account.rows().table::<HostedCode>();
+		let table = rows.table::<HostedCode>();
 		let Some((row, cid)) = table
 			.get_with_cid(self.password_mac(code).as_str())
 			.await?
@@ -718,7 +850,7 @@ impl PdsHost {
 			.await
 			.map_err(|_| refuse("InvalidToken", "the code was used before"))?;
 		match row.expiry > Timestamp::now() {
-			true => OK,
+			true => Ok(row),
 			false => Err(refuse("ExpiredToken", "the code has lapsed")),
 		}
 	}
@@ -765,7 +897,7 @@ impl PdsHost {
 	}
 
 	/// What a password or a code is held as.
-	fn password_mac(&self, text: &str) -> SmolStr {
+	pub(super) fn password_mac(&self, text: &str) -> SmolStr {
 		Es256Key::encode(
 			&self.options().secret.mac(
 				HostSecretUse::Password,
@@ -850,7 +982,7 @@ impl PdsHost {
 		})?;
 		let input = call.input()?;
 		self.spend_code(
-			&self.account(&caller.did).await?,
+			self.account(&caller.did).await?.rows(),
 			input.required("token")?,
 			CodePurpose::Identity,
 		)

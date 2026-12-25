@@ -241,7 +241,7 @@ pub async fn PdsApproveApp(
 	/// The account, by handle or did.
 	#[param]
 	account: SmolStr,
-	/// What the app asked, the `request_uri` its sign in page shows.
+	/// What the app asked, the `request_uri` it sends the browser with.
 	#[param]
 	request: SmolStr,
 	cx: ActionContext<Request>,
