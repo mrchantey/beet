@@ -238,9 +238,16 @@ impl AtprotoSignIn {
 			true => (Did::parse(account)?, None),
 			false => {
 				let handle = SmolStr::new(account.to_ascii_lowercase());
+				// each place the handle itself names
+				let lenders = HandleResolver::lenders(&handle)
+					.into_iter()
+					.map(|host| format!("https://{host}"))
+					.collect::<Vec<_>>();
+				OutboundHosts::found(lenders.iter().map(String::as_str));
 				(self.handles.resolve(&handle).await?, Some(handle))
 			}
 		};
+		OutboundHosts::account(&did);
 		let pds = match &self.pds {
 			Some(pds) => pds.clone(),
 			None => {
@@ -276,6 +283,7 @@ impl AtprotoSignIn {
 				(Some(did), handle, server)
 			}
 			SignInSubject::New(host) => {
+				OutboundHosts::found([host.as_str()]);
 				(None, None, Self::beginner(host).await?)
 			}
 		};

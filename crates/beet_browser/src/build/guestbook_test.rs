@@ -10,12 +10,12 @@ use std::sync::Mutex;
 
 /// The id Firefox is told to give the extension, which is otherwise random.
 const GECKO_UUID: &str = "5a3b4d3e-0000-4000-8000-00000000beef";
-const SITE: &str = "http://127.0.0.1/*";
+pub(super) const SITE: &str = "http://127.0.0.1/*";
 
 #[beet_core::test(timeout_ms = 3_600_000)]
 #[ignore = "builds a browser runtime"]
 async fn shares_reads_replies_and_takes_back() {
-	let out = build("guestbook").await;
+	let out = build("guestbook", "guestbook").await;
 	// Windows, where most users unpack one, holds no such name
 	for path in ReadDir::files_recursive(&*out).unwrap() {
 		path.strip_prefix(&*out)
@@ -34,7 +34,7 @@ async fn shares_reads_replies_and_takes_back() {
 #[beet_core::test(timeout_ms = 3_600_000)]
 #[ignore = "builds a browser runtime"]
 async fn lets_go_of_what_a_dead_background_held() {
-	let out = build("guestbook-full").await;
+	let out = build("guestbook", "guestbook-full").await;
 	let (origin, _) = serve();
 	let guestbook = Installed::new(Driver::Chromedriver, &out).await;
 	guestbook.open(format!("{origin}/")).await;
@@ -87,10 +87,13 @@ async fn reply(panel: &Page, text: &str) {
 	until(panel, text).await;
 }
 
-/// Build the guestbook's extension on `runtime`.
-async fn build(runtime: &str) -> AbsPath {
+/// Build the extension of the package at `tests/<dir>` on `runtime`.
+pub(super) async fn build(dir: &str, runtime: &str) -> AbsPath {
 	let out = AbsPath::new_workspace_rel(format!("target/extension/{runtime}"))
 		.unwrap();
+	let dir =
+		AbsPath::new_workspace_rel(format!("crates/beet_browser/tests/{dir}"))
+			.unwrap();
 	(AsyncPlugin, InfraPlugin, ExtensionPlugin)
 		.into_world()
 		.run_async_local_then({
@@ -99,13 +102,7 @@ async fn build(runtime: &str) -> AbsPath {
 			async move |world| {
 				ExtensionBuild::default()
 					.with_runtime(runtime)
-					.build(
-						&world,
-						&AbsPath::new_workspace_rel(
-							"crates/beet_browser/tests/guestbook",
-						)?,
-						&out,
-					)
+					.build(&world, &dir, &out)
 					.await
 			}
 		})
@@ -115,20 +112,34 @@ async fn build(runtime: &str) -> AbsPath {
 }
 
 /// A browser of its own with the guestbook's extension in it.
-struct Installed {
-	driven: DriverSession,
-	browser: Browser,
+pub(super) struct Installed {
+	pub driven: DriverSession,
+	pub browser: Browser,
 	/// The extension's page, which its panel shows.
 	panel: String,
 	/// Removed as it drops.
-	_profile: TempDir,
+	profile: TempDir,
 }
 
 impl Installed {
 	/// Install `extension`, its browser told what to answer its prompt.
-	async fn new(driver: Driver, extension: &AbsPath) -> Self {
+	pub async fn new(driver: Driver, extension: &AbsPath) -> Self {
 		ClientProcess::check_installed(driver).await.unwrap();
-		let profile = TempDir::new().unwrap();
+		Self::launch(driver, extension, TempDir::new().unwrap()).await
+	}
+
+	/// Close the browser and start it again as its user does, what it kept with
+	/// it. A driver's extension is installed for the one session, so it is again.
+	pub async fn restart(self, driver: Driver, extension: &AbsPath) -> Self {
+		self.driven.kill().await.unwrap();
+		Self::launch(driver, extension, self.profile).await
+	}
+
+	async fn launch(
+		driver: Driver,
+		extension: &AbsPath,
+		profile: TempDir,
+	) -> Self {
 		let (scheme, args) = match driver {
 			Driver::Chromedriver => ("chrome-extension", vec![
 				"--enable-unsafe-extension-debugging".to_string(),
@@ -142,6 +153,7 @@ impl Installed {
 					format!(
 						"user_pref(\"extensions.webextensions.uuids\", \"{uuids}\");\n\
 						 user_pref(\"extensions.webextOptionalPermissionPrompts\", false);\n\
+						 user_pref(\"extensions.webextensions.keepStorageOnUninstall\", true);\n\
 						 user_pref(\"extensions.background.idle.timeout\", 3000);\n"
 					),
 				)
@@ -169,7 +181,7 @@ impl Installed {
 				Driver::Chromedriver => &id,
 			}),
 			driven,
-			_profile: profile,
+			profile,
 		};
 		if let Driver::Chromedriver = driver {
 			// what the prompt would answer, which no driver can press
@@ -187,14 +199,14 @@ impl Installed {
 	}
 
 	/// The button that shares the guestbook's site.
-	fn share() -> Locator { Locator::css(format!("[data-share='{SITE}']")) }
+	pub fn share() -> Locator { Locator::css(format!("[data-share='{SITE}']")) }
 
-	async fn open(&self, url: String) -> Page {
+	pub async fn open(&self, url: String) -> Page {
 		let tab = self.browser.open(Url::coerce(url), true).await.unwrap();
 		Page::new(BidiPage::new(self.driven.session().clone(), tab.as_str()))
 	}
 
-	async fn panel(&self) -> Page { self.open(self.panel.clone()).await }
+	pub async fn panel(&self) -> Page { self.open(self.panel.clone()).await }
 
 	/// End the background as a crash does, in Chromium, whose other extensions
 	/// have theirs.
@@ -310,7 +322,7 @@ async fn kept(panel: &Page) -> Vec<String> {
 }
 
 /// Wait for the panel to show a message saying `text`.
-async fn until(panel: &Page, text: &str) {
+pub(super) async fn until(panel: &Page, text: &str) {
 	let start = Instant::now();
 	while !kept(panel).await.iter().any(|said| said == text) {
 		if start.elapsed() > Duration::from_secs(30) {
@@ -327,7 +339,7 @@ async fn until(panel: &Page, text: &str) {
 }
 
 /// Whether the extension keeps anything saying `text` on its user's disk.
-async fn stored(panel: &Page, text: &str) -> bool {
+pub(super) async fn stored(panel: &Page, text: &str) -> bool {
 	panel
 		.evaluate(&format!(
 			"(async () => {{
@@ -340,7 +352,8 @@ async fn stored(panel: &Page, text: &str) -> bool {
 					try {{
 						for (const store of db.objectStoreNames) {{
 							const values = await result(db.transaction(store).objectStore(store).getAll());
-							if (values.some((value) => new TextDecoder().decode(value).includes({}))) return true;
+							const said = (value) => value instanceof ArrayBuffer || ArrayBuffer.isView(value) ? new TextDecoder().decode(value) : JSON.stringify(value) ?? '';
+							if (values.some((value) => said(value).includes({}))) return true;
 						}}
 					}} finally {{ db.close(); }}
 				}}
@@ -355,7 +368,7 @@ async fn stored(panel: &Page, text: &str) -> bool {
 }
 
 /// Wait for the browser to stop the extension's background.
-async fn asleep(panel: &Page, driver: Driver) {
+pub(super) async fn asleep(panel: &Page, driver: Driver) {
 	let stopped = match driver {
 		Driver::Chromedriver => {
 			"chrome.runtime.getContexts({ contextTypes: ['BACKGROUND'] })\
@@ -374,7 +387,7 @@ async fn asleep(panel: &Page, driver: Driver) {
 
 /// Serve the guestbook, answering its origin and what is signed in it. At
 /// `localhost` it is another, nobody's to read.
-fn serve() -> (String, Arc<Mutex<Vec<String>>>) {
+pub(super) fn serve() -> (String, Arc<Mutex<Vec<String>>>) {
 	let signed = Arc::new(Mutex::new(Vec::<String>::new()));
 	let (mut server, on_spawn) =
 		HttpServer::bind_loopback(HttpServer::start_mini_on);
