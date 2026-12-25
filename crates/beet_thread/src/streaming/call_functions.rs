@@ -51,6 +51,12 @@ pub(crate) enum ToolAnswer {
 		text: String,
 		files: Vec<(MediaBytes, Option<String>)>,
 	},
+	/// An answer holding words from outside the thread
+	/// ([`AnswersFromElsewhere`]).
+	Elsewhere {
+		origin: SmolStr,
+		answer: Box<Self>,
+	},
 }
 
 impl ToolAnswer {
@@ -118,6 +124,9 @@ impl ToolAnswer {
 					PostStatus::Completed,
 				)
 			}
+			Self::Elsewhere { origin, answer } => {
+				answer.into_post(actor, thread, call).with_origin(origin)
+			}
 		}
 	}
 
@@ -163,19 +172,32 @@ impl ToolAnswer {
 		let router = agent.world().entity(router);
 		let request = AgentCall::new(agent.id(), call.clone())
 			.stamp(request.with_header::<header::Accept>(MediaType::Json));
-		let res = match router.call::<Request, Response>(request).await {
-			Ok(res) => match res.into_result().await {
-				Ok(res) => res,
-				Err(err) => {
-					return ToolAnswer::Text(format!(
-						"Function call returned error '{}': {err}",
-						call.name()
-					));
+		match router.call::<Request, Response>(request).await {
+			Ok(res) => {
+				let origin = AnswerOrigin::of(&res);
+				let answer = Self::read(res, call).await;
+				match origin {
+					Some(origin) => Self::Elsewhere {
+						origin,
+						answer: Box::new(answer),
+					},
+					None => answer,
 				}
-			},
+			}
+			Err(err) => Self::Text(format!(
+				"Function call failed '{}': {err}",
+				call.name()
+			)),
+		}
+	}
+
+	/// What `res` answers `call`.
+	async fn read(res: Response, call: &OwnedFunctionCall) -> Self {
+		let res = match res.into_result().await {
+			Ok(res) => res,
 			Err(err) => {
 				return ToolAnswer::Text(format!(
-					"Function call failed '{}': {err}",
+					"Function call returned error '{}': {err}",
 					call.name()
 				));
 			}

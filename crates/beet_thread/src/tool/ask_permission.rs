@@ -31,8 +31,9 @@ use beet_router::prelude::*;
 ///
 /// Two things ask on every call, offering [`Consent::ONCE`] alone and
 /// heeding no standing allowance: `each_time`, for what is never undone, and
-/// a thread holding a post from elsewhere ([`Post::origin`]), where a
-/// stranger's words may be what the agent acts on next.
+/// a thread holding a post from elsewhere ([`Post::origin`]), a tool's answer
+/// among them ([`AnswersFromElsewhere`]), where a stranger's words may be what
+/// the agent acts on next.
 #[action(no_default)]
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -403,6 +404,34 @@ mod test {
 			})
 			.await
 			.unwrap();
+		let (asked, output) =
+			turn(&mut app, (thread, agent), Consent::RejectOnce).await;
+		consents(&asked.unwrap()).xpect_eq(Consent::ONCE.to_vec());
+		output.xpect_contains("was refused");
+	}
+
+	/// So does an answer holding words from elsewhere, though it is its own
+	/// tool's consent.
+	#[beet_core::test]
+	async fn an_answer_from_elsewhere_asks_each_time() {
+		let (mut app, thread, agent) = setup(default());
+		let route = app
+			.world_mut()
+			.query_filtered::<Entity, With<AskPermission>>()
+			.single(app.world())
+			.unwrap();
+		app.world_mut()
+			.entity_mut(route)
+			.insert(AnswersFromElsewhere);
+		turn(&mut app, (thread, agent), Consent::AllowAlways)
+			.await
+			.1
+			.xpect_contains("refunded 42");
+		posts(app.world(), thread)
+			.iter()
+			.filter_map(|post| post.origin())
+			.count()
+			.xpect_eq(1);
 		let (asked, output) =
 			turn(&mut app, (thread, agent), Consent::RejectOnce).await;
 		consents(&asked.unwrap()).xpect_eq(Consent::ONCE.to_vec());

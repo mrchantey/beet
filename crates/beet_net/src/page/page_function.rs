@@ -108,6 +108,7 @@ impl Plugin for PagePlugin {
 			.into_iter()
 			.chain(WebElement::INPUT_FUNCTIONS)
 			.chain(Page::FUNCTIONS)
+			.chain(OutlineItem::FUNCTIONS)
 		{
 			app.install(function);
 		}
