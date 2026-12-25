@@ -61,7 +61,17 @@ impl Plugin for TemplatePlugin {
 			// name it
 			.install_types::<Held>()
 			.add_systems(Update, sweep_dropped_pending);
-		// what a package declares and its records are made of
+	}
+}
+
+/// Registers what a package declares and its records are made of: its exports, imports,
+/// runtimes, files and load sets.
+#[derive(Default)]
+pub struct PackageTypesPlugin;
+
+impl Plugin for PackageTypesPlugin {
+	#[allow(unused_variables)]
+	fn build(&self, app: &mut App) {
 		#[cfg(feature = "serde")]
 		app.register_type::<LoadRoot>()
 			.register_type::<Preload>()

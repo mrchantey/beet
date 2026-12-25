@@ -53,9 +53,13 @@ pub struct PageScriptElement {
 }
 
 impl ThinPage {
+	/// The refusal of a page a full runtime serves whose package ships none.
+	const NO_RUNTIME: &'static str = "this page holds what only a full runtime \
+		serves, and its package ships none for the browser: \
+		`<Runtime platform=\"browser\"/>` under its `<Package>`";
+
 	/// The page of the world just rendered as `nodes`, `None` where nothing
 	/// rendered is marked.
-	#[cfg(all(feature = "json", feature = "action"))]
 	pub(crate) fn of_render(
 		world: &World,
 		nodes: &super::PageNodes,
@@ -71,7 +75,7 @@ impl ThinPage {
 	///
 	/// ## Errors
 	/// Errors where the page needs a full runtime and its package ships none.
-	#[cfg(all(feature = "json", feature = "action"))]
+	#[cfg(feature = "thin")]
 	pub(crate) fn scripts(
 		self,
 		world: &mut World,
@@ -94,11 +98,7 @@ impl ThinPage {
 			(_, BootPolicy::Never, None) => None,
 			(Some(loader), ..) => Some(loader),
 			(None, BootPolicy::Never, _) => None,
-			(None, ..) => bevybail!(
-				"this page holds what only a full runtime serves, and its \
-				 package ships none for the browser: \
-				 `<Runtime platform=\"browser\"/>` under its `<Package>`"
-			),
+			(None, ..) => bevybail!("{}", Self::NO_RUNTIME),
 		};
 		let script =
 			|r#type, text| PageScriptElement { r#type, text }.to_html();
@@ -125,6 +125,26 @@ impl ThinPage {
 			}))
 			.collect::<Vec<_>>()
 			.xok()
+	}
+
+	/// What this page renders as in a build serving no thin runtime: the
+	/// scripts booting a full one for the whole of what it needs.
+	///
+	/// ## Errors
+	/// Errors where the page needs a runtime and its package ships none.
+	#[cfg(not(feature = "thin"))]
+	pub(crate) fn scripts(self) -> Result<Vec<String>> {
+		let boot = self.need.boot();
+		match (self.loader, boot) {
+			(_, BootPolicy::Never) => Vec::new(),
+			(Some(loader), _) => loader
+				.scripts(boot)
+				.iter()
+				.map(PageScriptElement::to_html)
+				.collect(),
+			(None, _) => bevybail!("{}", Self::NO_RUNTIME),
+		}
+		.xok()
 	}
 }
 

@@ -40,6 +40,18 @@ fn key_to_smolstr(value: Value) -> SerResult<SmolStr> {
 /// struct's field order.
 pub struct ValueSerializer;
 
+impl ValueSerializer {
+	/// `value` as a [`Value`], every type written through the one type-erased
+	/// [`::serde::Serializer`], as [`ValueDeserializer`] reads it.
+	///
+	/// # Errors
+	/// Errors where `value` refuses to serialize, or keys a map by what is not
+	/// string-like.
+	pub fn write<T: ?Sized + Serialize>(value: &T) -> SerResult {
+		erased_serde::serialize(value, Self)
+	}
+}
+
 impl ser::Serializer for ValueSerializer {
 	type Ok = Value;
 	type Error = SerError;

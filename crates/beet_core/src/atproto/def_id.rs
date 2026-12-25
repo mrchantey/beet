@@ -164,10 +164,18 @@ impl DefId {
 	/// Panics when `T`'s path names no crate or no def name, an array or a
 	/// tuple, which no stored type is.
 	pub fn of<T: TypePath + ?Sized>() -> Self {
-		Self::computed(&TypePathTable::of::<T>(), None)
+		Self::of_table(&TypePathTable::of::<T>())
+	}
+
+	/// [`of`](Self::of) the type `table` names, one body for every type.
+	///
+	/// # Panics
+	/// Panics as [`of`](Self::of) does, for a type naming no def id.
+	pub fn of_table(table: &TypePathTable) -> Self {
+		Self::computed(table, None)
 			.ok()
 			.flatten()
-			.unwrap_or_else(|| panic!("`{}` names no def id", T::type_path()))
+			.unwrap_or_else(|| panic!("`{}` names no def id", table.path()))
 	}
 
 	/// The def id `table` computes to under `authority`. A path naming no

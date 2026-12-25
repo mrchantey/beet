@@ -196,7 +196,8 @@ impl Installed {
 
 	async fn panel(&self) -> Page { self.open(self.panel.clone()).await }
 
-	/// End the background as a crash does, in Chromium.
+	/// End the background as a crash does, in Chromium, whose other extensions
+	/// have theirs.
 	async fn kill_background(&self) {
 		let send = async |method: &str, params: Value| {
 			self.driven
@@ -209,12 +210,18 @@ impl Installed {
 				.unwrap()["result"]["result"]
 				.clone()
 		};
+		let origin = self.panel.trim_end_matches("panel.html");
 		let targets = send("Target.getTargets", value!({})).await;
 		let worker = targets["targetInfos"]
 			.as_list()
 			.unwrap()
 			.iter()
-			.find(|target| target["type"] == Value::from("service_worker"))
+			.find(|target| {
+				target["type"] == Value::from("service_worker")
+					&& target["url"]
+						.as_str()
+						.is_ok_and(|url| url.starts_with(origin))
+			})
 			.unwrap()["targetId"]
 			.clone();
 		send("Target.closeTarget", value!({ "targetId": worker })).await;

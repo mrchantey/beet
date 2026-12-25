@@ -354,6 +354,39 @@ impl PackageCompiler {
 		(entry, runtimes).xok()
 	}
 
+	/// [`declared_runtimes`](Self::declared_runtimes), each at the features it
+	/// builds with: one writing none has them derived by compiling the
+	/// package, into a store of its own that nothing else reads.
+	///
+	/// ## Errors
+	/// Errors when the entry does not read, or a derived runtime's package
+	/// does not compile.
+	pub async fn buildable_runtimes(
+		parsers: &DocParsers,
+		source: &BlobStore,
+		path: &FwdPath,
+	) -> Result<(FwdPath, ExportRuntimes)> {
+		let (entry, declared) =
+			Self::declared_runtimes(parsers, source, path).await?;
+		if declared.0.iter().all(|runtime| {
+			!runtime.features.is_empty() || runtime.platform.floor().is_none()
+		}) {
+			return (entry, declared).xok();
+		}
+		let pds = PackageLoader::local_pds(&BlobStore::temp());
+		let compiler = Self::new(parsers.clone(), pds);
+		let report = compiler.compile(source, &entry).await?;
+		let runtimes = compiler
+			.space_of(report.package.name.as_str())?
+			.get::<PackageRecord>(report.package_record.uri.rkey())
+			.await?
+			.ok_or_else(|| bevyhow!("`{entry}` compiled to no package record"))?
+			.value
+			.body()
+			.get::<ExportRuntimes>()?;
+		(entry, runtimes).xok()
+	}
+
 	/// The entry of the package holding `document` in `source`: the entry of
 	/// the nearest folder at or above the document's holding one.
 	///
@@ -990,7 +1023,12 @@ impl PackageCompiler {
 				.await?;
 			// what the package ships, its crates known, and what its entry
 			// runs on per platform
-			let runtimes = self.runtimes(runtimes);
+			let runtimes = {
+				let registry = types.read();
+				let needs =
+					Self::needs(&registry, self.parsers.def_ids(), &documents)?;
+				self.runtimes(runtimes, &needs)
+			};
 			let entry_runtimes = Self::entry_runtimes(
 				parsers,
 				&entry_source,
@@ -1223,9 +1261,20 @@ impl PackageCompiler {
 		}
 	}
 
-	/// The package's declared runtimes, each with its crates expanded
-	/// through the compiling binary's registration where it can be.
-	fn runtimes(&self, declared: ExportRuntimes) -> ExportRuntimes {
+	/// The package's declared runtimes, one writing no features given what
+	/// its documents need, each with its crates expanded through the
+	/// compiling binary's registration where it can be.
+	fn runtimes(
+		&self,
+		declared: ExportRuntimes,
+		needs: &BTreeSet<SmolStr>,
+	) -> ExportRuntimes {
+		let declared = declared
+			.0
+			.into_iter()
+			.map(|runtime| runtime.with_derived_features(needs))
+			.collect::<Vec<_>>()
+			.xmap(ExportRuntimes);
 		let Some(registration) = &self.registration else {
 			return declared;
 		};
@@ -1741,6 +1790,35 @@ impl PackageCompiler {
 			}
 		}
 		schemas.xok()
+	}
+
+	/// The feature each type and attribute the package's own documents hold
+	/// needs of the binary running them.
+	fn needs(
+		registry: &TypeRegistry,
+		def_ids: &DefIds,
+		documents: &[Arc<CompiledDocument>],
+	) -> Result<BTreeSet<SmolStr>> {
+		let mut needs = documents
+			.iter()
+			.flat_map(|document| &document.attributes)
+			.filter_map(|name| {
+				ReflectAttributeFeatures::feature_of(registry, name)
+			})
+			.map(SmolStr::new_static)
+			.collect::<BTreeSet<_>>();
+		for def in documents.iter().flat_map(|document| &document.types) {
+			if let Some(registration) = def_ids.registration(registry, def)? {
+				needs.extend(
+					ReflectCargoFeature::feature_of(
+						registry,
+						registration.type_id(),
+					)
+					.map(SmolStr::new_static),
+				);
+			}
+		}
+		needs.xok()
 	}
 
 	/// Copy `T` from `from` into `into` where it holds one, else `fallback`.
@@ -3590,6 +3668,63 @@ pub(super) mod test {
 			SmolStr::new("web"),
 			SmolStr::new("web_ui"),
 		]);
+	}
+
+	/// A runtime writing no features holds the floor and what the package's
+	/// documents name, in any of them; one writing its own holds those alone.
+	#[beet_core::test]
+	async fn derives_the_features_its_documents_need() {
+		#[derive(Default)]
+		struct LampPlugin;
+		impl Plugin for LampPlugin {
+			fn build(&self, app: &mut App) { app.register_type::<Lamp>(); }
+		}
+		#[derive(Default, Component, Reflect)]
+		#[reflect(Component, Default)]
+		struct Lamp;
+
+		let features = async |page: &str| {
+			let source = source(&[
+				(
+					"todos/main.bsx",
+					&format!(
+						r#"<Package name="todos" version="0.1.0">
+	<Runtime name="derived" platform="browser"/>{}
+</Package>"#,
+						runtime("written", "web_ui")
+					),
+				),
+				("todos/page.bsx", page),
+			])
+			.await;
+			let mut app = App::new();
+			app.install_types::<ScenePlugin>().install(
+				CargoFeature::<LampPlugin>::new("lamps")
+					.with_attribute("data-lamp"),
+			);
+			PackageCompiler::buildable_runtimes(
+				&DocParsers::of(app.world()),
+				&source,
+				&fwd_path!("todos/main.bsx"),
+			)
+			.await
+			.unwrap()
+			.1
+			.0
+			.into_iter()
+			.map(|runtime| runtime.features.join(","))
+			.collect::<Vec<_>>()
+		};
+		features("<p>dark</p>")
+			.await
+			.xpect_eq(vec!["web", "web_ui"]);
+		features("<p {Lamp}>lit</p>")
+			.await
+			.xpect_eq(vec!["web,lamps", "web_ui"]);
+		// or by an attribute alone
+		features(r#"<p data-lamp="on">lit</p>"#)
+			.await
+			.xpect_eq(vec!["web,lamps", "web_ui"]);
 	}
 
 	/// A package shipping no runtime of its own runs on its dependency's.

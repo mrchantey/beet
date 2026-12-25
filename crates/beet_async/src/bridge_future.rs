@@ -157,56 +157,58 @@ pub enum BridgeError {
 }
 
 /// Future representing a single in-flight bridging request between our async task and our `World`.
-struct BridgeFuture<Attempt, Out> {
+struct BridgeFuture<Out> {
+	/// What to run once there is a `World`, by this future or by the driver.
+	work: Arc<BridgeWork<Result<Out, BridgeError>>>,
+	request: BridgePoll,
+}
+
+/// The half of a [`BridgeFuture`] that is the same whatever it answers,
+/// compiled once.
+struct BridgePoll {
 	/// Interned system-set key identifying which sync-point queue this future
 	/// should be sent to.
 	system_set: InternedSystemSet,
-	/// What to run once there is a `World`, by this future or by the driver.
-	work: Arc<BridgeWork<Attempt, Result<Out, BridgeError>>>,
-	/// `work` as each queued request carries it.
+	/// The future's work as each queued request carries it.
 	driver_work: Arc<dyn DriverWork>,
 	/// Wake signal for the currently queued wake cycle, if any.
 	///
 	/// The future drops this at the end of `poll` which acts as acknowledgement that the wake
 	/// has been handled.
 	wake_signal: Option<WakeSignaler>,
-	/// Holds what `work` deferred, `None` for exclusive access.
+	/// Holds what the work deferred, `None` for exclusive access.
 	system_state: Option<Arc<dyn ErasedSystemStateCell>>,
 	/// Weak bridge pointer so the loss of the world becomes a clean runtime error.
 	world: AsyncWorld,
 }
 
-impl<Attempt, Out> BridgeFuture<Attempt, Out>
-where
-	Attempt:
-		'static + Send + FnMut(&mut World) -> Option<Result<Out, BridgeError>>,
-	Out: 'static + Send,
-{
+impl<Out: 'static + Send> BridgeFuture<Out> {
 	fn new<SyncPoint: 'static>(
 		world: AsyncWorld,
 		system_state: Option<Arc<dyn ErasedSystemStateCell>>,
-		attempt: Attempt,
+		attempt: impl 'static
+		+ Send
+		+ FnMut(&mut World) -> Option<Result<Out, BridgeError>>,
 	) -> Self {
 		let work = Arc::new(BridgeWork::new(attempt));
 		Self {
-			system_set: bridge_request::async_world_sync_point::<SyncPoint>
-				.into_system_set()
-				.intern(),
-			driver_work: bridge_work::erase(&work),
+			request: BridgePoll {
+				system_set: bridge_request::async_world_sync_point::<SyncPoint>
+					.into_system_set()
+					.intern(),
+				driver_work: bridge_work::erase(&work),
+				wake_signal: None,
+				system_state,
+				world,
+			},
 			work,
-			wake_signal: None,
-			system_state,
-			world,
 		}
 	}
 }
 
-impl<Attempt, Out> Unpin for BridgeFuture<Attempt, Out> {}
+impl<Out> Unpin for BridgeFuture<Out> {}
 
-impl<Attempt, Out> Future for BridgeFuture<Attempt, Out>
-where
-	Attempt: FnMut(&mut World) -> Option<Result<Out, BridgeError>>,
-{
+impl<Out> Future for BridgeFuture<Out> {
 	type Output = Result<Out, BridgeError>;
 
 	fn poll(
@@ -221,26 +223,43 @@ where
 		// Dropping that signal at the end of this poll acts as the
 		// acknowledgement that yes, this wake was observed and this task has
 		// attempted its run, you may release the waiting on the other side.
-		let _drop_at_end_of_scope = self.wake_signal.take();
+		let _drop_at_end_of_scope = self.request.wake_signal.take();
 
 		// The driver could not reach this future, so ran its work for it.
 		if let Some(out) = self.work.take() {
 			return Poll::Ready(out);
 		}
+		let Self { work, request } = &mut *self;
+		let mut out = None;
+		let polled = request.poll(cx, &mut |world| {
+			out = work.run(world);
+			out.is_some()
+		});
+		match (out, polled) {
+			(Some(out), _) => Poll::Ready(out),
+			(None, Err(err)) => Poll::Ready(Err(err)),
+			(None, Ok(())) => Poll::Pending,
+		}
+	}
+}
 
+impl BridgePoll {
+	/// Run `work`, answering whether it is done, where the world is in reach,
+	/// else arrange for the next poll.
+	fn poll(
+		&mut self,
+		cx: &mut core::task::Context<'_>,
+		work: &mut dyn FnMut(&mut World) -> bool,
+	) -> Result<(), BridgeError> {
 		// Try to gain a strong reference to the bridge. If this fails, the world is gone,
 		// so further access is impossible.
-		let Some(strong_world) = self.world.0.upgrade() else {
-			return Poll::Ready(Err(BridgeError::WorldDropped));
-		};
-		match strong_world.try_with(|world| self.work.run(world)) {
-			Some(Some(out)) => Poll::Ready(out),
+		let strong_world =
+			self.world.0.upgrade().ok_or(BridgeError::WorldDropped)?;
+		match strong_world.try_with(|world| work(world)) {
+			Some(true) => {}
 			// the typed state is held by a sibling request: re-poll rather than
 			// wait on a driver wake that never comes for an unqueued future
-			Some(None) => {
-				cx.waker().wake_by_ref();
-				Poll::Pending
-			}
+			Some(false) => cx.waker().wake_by_ref(),
 			// no world in reach: queue for the sync point, or re-poll while the
 			// world is published and its lock merely contended. The signal is
 			// held so dropping it at the end of the next poll acknowledges the
@@ -252,8 +271,8 @@ where
 					self.system_state.clone(),
 					cx,
 				);
-				Poll::Pending
 			}
 		}
+		Ok(())
 	}
 }

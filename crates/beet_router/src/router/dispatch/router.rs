@@ -172,6 +172,11 @@ impl Router {
 							return Response::permanent_redirect(location)
 								.xok();
 						}
+						// a posted form's fields are params, as a link's query is
+						request = match request.read_form().await {
+							Ok(request) => request,
+							Err(err) => return err.into_response().xok(),
+						};
 						// the matched dynamic segments (`:id`) are the
 						// request's captures, a source of their own
 						node.capture_path(request.request_parts_mut());

@@ -2,7 +2,6 @@
 //! ([`OpenReview`]), drawn in a session's window as [`SessionDecisions`].
 use crate::prelude::*;
 use beet_router::prelude::*;
-use beet_thread::prelude::*;
 use beet_ui::prelude::*;
 use std::path::Path;
 use std::path::PathBuf;
@@ -54,6 +53,13 @@ impl DecisionSize {
 			Self::Mechanical => "mechanical",
 			Self::Design => "design",
 		}
+	}
+
+	/// The size `word` names, ie `design`.
+	pub fn parse(word: &str) -> Option<Self> {
+		[Self::Mechanical, Self::Design]
+			.into_iter()
+			.find(|size| size.as_str() == word)
 	}
 
 	/// The size `text` declares, set apart from its prose, in which either
@@ -140,12 +146,50 @@ impl Decision {
 
 	/// The answer `reply` gives this decision, ie `b` for `2. b)`.
 	pub fn answer(&self, reply: &str) -> Option<char> {
+		self.answer_with_note(reply).map(|(letter, _)| letter)
+	}
+
+	/// The answer `reply` gives this decision and the note following it, ie
+	/// `('b', "and rename it")` for `2. b) and rename it`, the note empty
+	/// where there is none.
+	pub fn answer_with_note<'a>(
+		&self,
+		reply: &'a str,
+	) -> Option<(char, &'a str)> {
 		PlanIndex::section(reply, Self::SECTION)?
 			.lines()
 			.filter_map(numbered)
 			.find(|(number, _)| *number == self.number)
 			.and_then(|(_, text)| lettered(text))
-			.map(|(letter, _)| letter)
+	}
+
+	/// `reply` with `text` written as the whole of its section `heading`, the
+	/// section added at its end where it has none, every other line kept, ie
+	/// an approval's `merge` under `## Approval`.
+	pub fn write_section(reply: &str, heading: &str, text: &str) -> String {
+		let mut lines = reply.lines().map(str::to_string).collect::<Vec<_>>();
+		let heading = format!("## {heading}");
+		let start = match lines.iter().position(|line| line.trim() == heading) {
+			Some(heading) => heading + 1,
+			None => {
+				if lines.last().is_some_and(|line| !line.is_empty()) {
+					lines.push(String::new());
+				}
+				lines.push(heading);
+				lines.len()
+			}
+		};
+		let end = lines[start..]
+			.iter()
+			.position(|line| line.starts_with("## "))
+			.map_or(lines.len(), |end| start + end);
+		let mut body = vec![String::new()];
+		body.extend(text.trim().lines().map(str::to_string));
+		if end < lines.len() {
+			body.push(String::new());
+		}
+		lines.splice(start..end, body);
+		lines.join("\n") + "\n"
 	}
 
 	/// `reply` answering the decision `number` with the option `letter`, a
@@ -244,6 +288,9 @@ pub struct OpenReview {
 }
 
 impl OpenReview {
+	/// The heading of a reply's approval, under which `merge` approves.
+	pub const APPROVAL: &'static str = "Approval";
+
 	/// The open review of `plan` under `factory`, `None` where its newest
 	/// turn is a reply or it has no review.
 	///
@@ -325,17 +372,39 @@ impl OpenReview {
 				bevyhow!("{} offers no {number}. {letter})", self.name())
 			})?;
 		self.refuse_submitted()?;
-		// read as it is now, since an editor may hold it open too
-		let draft = self.draft();
-		let reply = match draft.exists() {
-			true => fs_ext::read_to_string(&draft)?,
-			false => "# Reply\n".to_string(),
-		};
+		let reply = self.read_draft()?;
 		fs_ext::write(
-			draft,
+			self.draft(),
 			Decision::write_answer(&reply, number, letter, note),
 		)?;
 		Ok(())
+	}
+
+	/// Write `text` as the whole of the draft's approval, ie `merge`,
+	/// everything else the draft holds kept.
+	///
+	/// ## Errors
+	///
+	/// Errors when its reply is already submitted, and when the draft is not
+	/// written.
+	pub fn approve(&self, text: &str) -> Result {
+		self.refuse_submitted()?;
+		let reply = self.read_draft()?;
+		fs_ext::write(
+			self.draft(),
+			Decision::write_section(&reply, Self::APPROVAL, text),
+		)?;
+		Ok(())
+	}
+
+	/// The draft as it is now, since an editor may hold it open too, a bare
+	/// reply where none is written.
+	fn read_draft(&self) -> Result<String> {
+		let draft = self.draft();
+		match draft.exists() {
+			true => fs_ext::read_to_string(&draft)?.xok(),
+			false => "# Reply\n".to_string().xok(),
+		}
 	}
 
 	/// Submit the draft as the review's reply, answering where it is.
@@ -416,30 +485,27 @@ pub(crate) struct DecisionForm {
 	drawn: Option<OpenReview>,
 }
 
-/// The option a button of a [`DecisionForm`] answers with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
-pub struct AnswerOption {
-	/// The decision's number.
-	pub number: u32,
-	/// The option's letter.
-	pub letter: char,
-}
-
 impl DecisionForm {
 	/// Read the review of the form `entity` and draw it where it changed.
 	fn refresh(world: &mut World, entity: Entity) -> Result {
 		let Some(form) = world.get::<Self>(entity).cloned() else {
 			return Ok(());
 		};
-		let review = OpenReview::find(&form.factory, &form.plan)?
-			.filter(|review| !review.decisions.is_empty());
+		let review = OpenReview::find(&form.factory, &form.plan)?;
 		if review == form.drawn {
 			return Ok(());
 		}
 		let mut entity = world.entity_mut(entity);
 		entity.despawn_related::<Children>();
 		if let Some(review) = &review {
-			entity.with_child(Self::view(review, form.live));
+			// a page rendered once has no route to post to, so it reads alone
+			let answering = match form.live {
+				true => Answering::Live,
+				false => Answering::ReadOnly,
+			};
+			let view =
+				ReviewFormView::new(&form.plan, review.clone(), answering);
+			entity.with_child(OnSpawn::insert(view.view()));
 		}
 		entity.insert(Self {
 			drawn: review,
@@ -448,135 +514,30 @@ impl DecisionForm {
 		Ok(())
 	}
 
-	/// The review's decisions, its options buttons where `live`.
-	fn view(review: &OpenReview, live: bool) -> OnSpawn {
-		let decisions = review
-			.decisions
-			.iter()
-			.map(|decision| {
-				let answer = decision.answer(&review.reply);
-				let options = decision
-					.options
-					.iter()
-					.map(|option| Self::option(decision, option, answer, live))
-					.collect::<Vec<_>>();
-				let question =
-					format!("{}. {}", decision.number, decision.question);
-				rsx! {
-					<div>
-						<div {Prose::new(question)}/>
-						{options}
-					</div>
-				}
-			})
-			.collect::<Vec<_>>();
-		let title = format!("{} asks", review.name());
-		let submit = (live && review.is_answered()).then(|| {
-			rsx! {
-				<button type="button" {OnSpawn::observe(submit_on_click)}>"Submit reply"</button>
+	/// Observer: a form of a live [`DecisionForm`] submitted, answered as the
+	/// same form posted to [`AnswerReview`] is, then drawn again.
+	pub(crate) fn on_submit(ev: On<Submit>, mut commands: Commands) {
+		let form = ev.form;
+		let values = ev.values.clone();
+		commands.queue(move |world: &mut World| -> Result {
+			let mut entity = form;
+			while world.get::<Self>(entity).is_none() {
+				let Some(parent) = world.get::<ChildOf>(entity) else {
+					return Ok(());
+				};
+				entity = parent.parent();
 			}
+			let held =
+				world.get::<Self>(entity).cloned().unwrap_or_else(|| {
+					unreachable!("the ancestor found holds a `DecisionForm`")
+				});
+			if !held.live {
+				return Ok(());
+			}
+			Answer::from_values(&values)?.write(world, &held.factory)?;
+			Self::refresh(world, entity)
 		});
-		OnSpawn::insert(rsx! {
-			<section>
-				<strong>{title}</strong>
-				{decisions}
-				{submit}
-			</section>
-		})
 	}
-
-	/// One option of `decision`, marked where it is the `answer`.
-	fn option(
-		decision: &Decision,
-		option: &DecisionOption,
-		answer: Option<char>,
-		live: bool,
-	) -> OnSpawn {
-		let mark = match answer == Some(option.letter) {
-			true => format!("● {})", option.letter),
-			false => format!("○ {})", option.letter),
-		};
-		let button = AnswerOption {
-			number: decision.number,
-			letter: option.letter,
-		};
-		let mark = match live {
-			true => OnSpawn::insert(rsx! {
-				<button type="button" {(button, OnSpawn::observe(answer_on_click))}>{mark}</button>
-			}),
-			false => OnSpawn::insert(rsx! { <span>{mark}</span> }),
-		};
-		let text = option.text.clone();
-		OnSpawn::insert(rsx! {
-			<div {Classes::new([DECISION_OPTION])}>
-				<div {mark}/>
-				<div {Prose::new(text)}/>
-			</div>
-		})
-	}
-
-	/// The form holding `button`.
-	fn of(world: &World, button: Entity) -> Option<Entity> {
-		let mut entity = button;
-		while world.get::<Self>(entity).is_none() {
-			entity = world.get::<ChildOf>(entity)?.parent();
-		}
-		Some(entity)
-	}
-
-	/// Act on the review the form holding `button` has drawn, then draw it
-	/// again.
-	fn act(
-		world: &mut World,
-		button: Entity,
-		act: impl FnOnce(&mut World, &Self, &OpenReview) -> Result,
-	) -> Result {
-		let Some(entity) = Self::of(world, button) else {
-			return Ok(());
-		};
-		let form = world.get::<Self>(entity).cloned().unwrap_or_else(|| {
-			unreachable!("`DecisionForm::of` answers a form")
-		});
-		let Some(review) = form.drawn.clone() else {
-			return Ok(());
-		};
-		act(world, &form, &review)?;
-		Self::refresh(world, entity)
-	}
-}
-
-/// An option's button: write its line into the reply's draft.
-fn answer_on_click(
-	ev: On<PointerUp>,
-	options: Query<&AnswerOption>,
-	mut commands: Commands,
-) -> Result {
-	let button = ev.event_target();
-	let option = *options.get(button)?;
-	commands.queue(move |world: &mut World| -> Result {
-		DecisionForm::act(world, button, |_, _, review| {
-			review.answer(option.number, option.letter, None)
-		})
-	});
-	Ok(())
-}
-
-/// The submit button: submit the draft as the review's reply and sync it,
-/// which its session is prompted with on whichever machine holds it.
-fn submit_on_click(ev: On<PointerUp>, mut commands: Commands) {
-	let button = ev.event_target();
-	commands.queue(move |world: &mut World| -> Result {
-		DecisionForm::act(world, button, |world, form, review| {
-			let reply = review.submit()?;
-			crate::runner_session::sync_factory(
-				world,
-				form.factory.clone(),
-				format!("reply {} {}", form.plan, review.name()),
-				reply,
-			);
-			Ok(())
-		})
-	});
 }
 
 /// Draw each live [`DecisionForm`] whose review changed, ie in an editor or

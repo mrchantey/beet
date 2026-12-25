@@ -10,11 +10,17 @@ use bevy::platform::sync::Weak;
 /// path. A future the driver cannot have polled (one on the JS event loop, or
 /// awaited beside the updates by the thread making them) never is, so the
 /// driver runs the work itself and the future finds the answer at its next poll.
-pub(crate) struct BridgeWork<Attempt, Out>(Mutex<WorkState<Attempt, Out>>);
+pub(crate) struct BridgeWork<Out>(Mutex<WorkState<Out>>);
 
-struct WorkState<Attempt, Out> {
+/// The work, asked again until it answers.
+type Attempt<Out> = Box<dyn FnMut(&mut World) -> Option<Out> + Send>;
+
+struct WorkState<Out> {
 	/// Answers `None` where the typed system state is held by a sibling.
-	attempt: Attempt,
+	///
+	/// Boxed, since the future and the driver both run it and a generic one is
+	/// compiled into each.
+	attempt: Attempt<Out>,
 	/// Set by the driver, taken by the future.
 	answer: Option<Answer<Out>>,
 	/// The future has its answer, and nothing is left to run.
@@ -29,13 +35,12 @@ enum Answer<Out> {
 	Panicked(Box<dyn core::any::Any + Send>),
 }
 
-impl<Attempt, Out> BridgeWork<Attempt, Out>
-where
-	Attempt: FnMut(&mut World) -> Option<Out>,
-{
-	pub(crate) fn new(attempt: Attempt) -> Self {
+impl<Out> BridgeWork<Out> {
+	pub(crate) fn new(
+		attempt: impl 'static + Send + FnMut(&mut World) -> Option<Out>,
+	) -> Self {
 		Self(Mutex::new(WorkState {
-			attempt,
+			attempt: Box::new(attempt),
 			answer: None,
 			taken: false,
 		}))
@@ -76,13 +81,9 @@ pub(crate) trait DriverWork: Send + Sync {
 }
 
 /// Held weakly, so work whose future was dropped is never run.
-struct WeakWork<Attempt, Out>(Weak<BridgeWork<Attempt, Out>>);
+struct WeakWork<Out>(Weak<BridgeWork<Out>>);
 
-impl<Attempt, Out> DriverWork for WeakWork<Attempt, Out>
-where
-	Attempt: Send + FnMut(&mut World) -> Option<Out>,
-	Out: Send,
-{
+impl<Out: Send> DriverWork for WeakWork<Out> {
 	fn run(&self, world: &mut World) -> bool {
 		let Some(work) = self.0.upgrade() else {
 			return false;
@@ -99,13 +100,9 @@ where
 }
 
 /// Erase `work` for the driver.
-pub(crate) fn erase<Attempt, Out>(
-	work: &Arc<BridgeWork<Attempt, Out>>,
-) -> Arc<dyn DriverWork>
-where
-	Attempt: 'static + Send + FnMut(&mut World) -> Option<Out>,
-	Out: 'static + Send,
-{
+pub(crate) fn erase<Out: 'static + Send>(
+	work: &Arc<BridgeWork<Out>>,
+) -> Arc<dyn DriverWork> {
 	// through a box, since a target without atomics has an `Arc` that cannot
 	// coerce to a trait object
 	Arc::from(Box::new(WeakWork(Arc::downgrade(work))) as Box<dyn DriverWork>)
@@ -113,7 +110,7 @@ where
 
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 fn run_caught<Out>(
-	attempt: &mut impl FnMut(&mut World) -> Option<Out>,
+	attempt: &mut Attempt<Out>,
 	world: &mut World,
 ) -> Option<Answer<Out>> {
 	std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| attempt(world)))
@@ -126,7 +123,7 @@ fn run_caught<Out>(
 /// Nothing unwinds here.
 #[cfg(not(all(feature = "std", not(target_arch = "wasm32"))))]
 fn run_caught<Out>(
-	attempt: &mut impl FnMut(&mut World) -> Option<Out>,
+	attempt: &mut Attempt<Out>,
 	world: &mut World,
 ) -> Option<Answer<Out>> {
 	attempt(world).map(Answer::Done)

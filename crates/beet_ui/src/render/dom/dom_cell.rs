@@ -308,7 +308,7 @@ mod test {
 	/// A table of two costs, computed and typed in.
 	fn table() -> (App, Entity) {
 		let mut app = dom_app();
-		app.add_plugins((FormulaPlugin, CellEditPlugin));
+		app.add_plugins(FormulaPlugin);
 		let host = build(&mut app, rsx! {
 			<table {EditableCells}><tbody>
 				<tr><td>"3"</td><td data-formula="A1 * 2"/></tr>

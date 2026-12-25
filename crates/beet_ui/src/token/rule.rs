@@ -261,11 +261,16 @@ impl Rule {
 		key: impl Into<Token>,
 		value: impl Into<TokenValue>,
 	) -> Result<&mut Self> {
-		let value = value.into();
-		let key = key.into();
+		self.declare(key.into(), value.into())?;
+		self.xok()
+	}
+
+	/// [`insert`](Self::insert) for any token and value, one body for the
+	/// hundreds of pairs a theme declares.
+	fn declare(&mut self, key: Token, value: TokenValue) -> Result {
 		key.schema().assert_eq(value.schema())?;
 		self.declarations.insert(key.key().clone(), value);
-		self.xok()
+		OK
 	}
 
 	fn with(
@@ -273,7 +278,7 @@ impl Rule {
 		key: impl Into<Token>,
 		value: impl Into<TokenValue>,
 	) -> Result<Self> {
-		self.insert(key, value)?;
+		self.declare(key.into(), value.into())?;
 		self.xok()
 	}
 

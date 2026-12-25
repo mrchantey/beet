@@ -4,6 +4,7 @@ use ::serde::de;
 use ::serde::de::IntoDeserializer;
 use alloc::string::String;
 use alloc::string::ToString;
+use core::cell::RefCell;
 
 /// Why a [`Value`] could not be deserialized into the target type, and
 /// where: the [`path`](Self::path) of map keys, list indices and enum
@@ -12,7 +13,7 @@ use alloc::string::ToString;
 #[derive(Debug)]
 pub struct DeError {
 	message: String,
-	/// The path innermost first, each segment pushed as the error leaves it.
+	/// The path innermost first, known once the read is over ([`Place`]).
 	reversed_path: Vec<FieldSegment>,
 }
 
@@ -22,12 +23,6 @@ impl DeError {
 			message: message.into(),
 			reversed_path: Vec::new(),
 		}
-	}
-
-	/// This error, raised inside `segment`.
-	fn within(mut self, segment: FieldSegment) -> Self {
-		self.reversed_path.push(segment);
-		self
 	}
 
 	/// Why, without where.
@@ -57,8 +52,8 @@ impl de::Error for DeError {
 
 type DeResult<T> = core::result::Result<T, DeError>;
 
-/// A [`::serde::Deserializer`] that reads a [`Value`] directly, the second
-/// half of every `json_ext` read, keeping the signed/unsigned distinction.
+/// Reads a [`Value`] directly as any type, the second half of every
+/// `json_ext` read, keeping the signed/unsigned distinction.
 pub struct ValueDeserializer<'a> {
 	value: Value,
 	references: References<'a>,
@@ -96,13 +91,88 @@ impl<'a> ValueDeserializer<'a> {
 		}
 	}
 
-	/// A deserializer over `value` resolving references as this one does.
-	fn nested(value: Value, references: References<'a>) -> Self {
-		Self { value, references }
+	/// The `T` the value holds.
+	///
+	/// # Errors
+	/// Errors where the value does not hold a `T`, naming the path to what
+	/// does not fit.
+	pub fn read<'de, T: de::Deserialize<'de>>(self) -> DeResult<T> {
+		self.read_placed(|reader| T::deserialize(reader))
+	}
+
+	/// What `seed` reads of the value, ie a reflected type its registration
+	/// names.
+	///
+	/// Read through the one type-erased [`::serde::Deserializer`] every
+	/// reflected type is read by, so a binary holds no second reader of each.
+	///
+	/// # Errors
+	/// As [`read`](Self::read).
+	pub fn read_seed<'de, S: de::DeserializeSeed<'de>>(
+		self,
+		seed: S,
+	) -> DeResult<S::Value> {
+		self.read_placed(|reader| {
+			let mut reader = <dyn erased_serde::Deserializer>::erase(reader);
+			let reader: &mut dyn erased_serde::Deserializer = &mut reader;
+			seed.deserialize(reader).map_err(de::Error::custom)
+		})
+	}
+
+	/// What `read` answers, an error of its placed where it was raised.
+	fn read_placed<T>(
+		self,
+		read: impl FnOnce(ValueReader<'_>) -> DeResult<T>,
+	) -> DeResult<T> {
+		let failed = RefCell::default();
+		read(ValueReader {
+			value: self.value,
+			place: Place {
+				references: self.references,
+				failed: &failed,
+			},
+		})
+		.map_err(|err| DeError {
+			reversed_path: failed.take(),
+			..err
+		})
 	}
 }
 
-impl<'de, 'a> de::Deserializer<'de> for ValueDeserializer<'a> {
+/// What every step of one read shares.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+	references: References<'a>,
+	/// The path to the value that failed, innermost first, each segment pushed
+	/// as the error leaves it: beside the error, since a type-erased one
+	/// carries only its message.
+	failed: &'a RefCell<Vec<FieldSegment>>,
+}
+
+impl Place<'_> {
+	/// The `result` of reading what is at `segment`.
+	fn within<T>(
+		&self,
+		segment: impl FnOnce() -> FieldSegment,
+		result: DeResult<T>,
+	) -> DeResult<T> {
+		let mut failed = self.failed.borrow_mut();
+		match &result {
+			// whatever failed inside, the visitor read on
+			Ok(_) => failed.clear(),
+			Err(_) => failed.push(segment()),
+		}
+		result
+	}
+}
+
+/// The [`::serde::Deserializer`] over a [`Value`].
+struct ValueReader<'a> {
+	value: Value,
+	place: Place<'a>,
+}
+
+impl<'de, 'a> de::Deserializer<'de> for ValueReader<'a> {
 	type Error = DeError;
 
 	fn deserialize_any<V: de::Visitor<'de>>(
@@ -120,13 +190,13 @@ impl<'de, 'a> de::Deserializer<'de> for ValueDeserializer<'a> {
 			Value::List(list) => visitor.visit_seq(SeqAccess {
 				iter: list.into_iter(),
 				index: 0,
-				references: self.references,
+				place: self.place,
 			}),
 			Value::Map(map) => visitor.visit_map(MapAccess {
 				iter: map.into_iter(),
 				value: None,
 				key: None,
-				references: self.references,
+				place: self.place,
 			}),
 		}
 	}
@@ -135,7 +205,7 @@ impl<'de, 'a> de::Deserializer<'de> for ValueDeserializer<'a> {
 		self,
 		visitor: V,
 	) -> DeResult<V::Value> {
-		let resolved = match (&self.value, self.references) {
+		let resolved = match (&self.value, self.place.references) {
 			(Value::Str(name), Some(references)) => references(name.as_str()),
 			_ => None,
 		};
@@ -221,7 +291,7 @@ impl<'de, 'a> de::Deserializer<'de> for ValueDeserializer<'a> {
 		visitor.visit_enum(EnumAccess {
 			variant,
 			payload,
-			references: self.references,
+			place: self.place,
 		})
 	}
 
@@ -236,7 +306,7 @@ struct SeqAccess<'a> {
 	iter: alloc::vec::IntoIter<Value>,
 	/// The index of the next item, for an error's path.
 	index: usize,
-	references: References<'a>,
+	place: Place<'a>,
 }
 impl<'de, 'a> de::SeqAccess<'de> for SeqAccess<'a> {
 	type Error = DeError;
@@ -247,10 +317,15 @@ impl<'de, 'a> de::SeqAccess<'de> for SeqAccess<'a> {
 		let index = self.index;
 		self.index += 1;
 		match self.iter.next() {
-			Some(value) => seed
-				.deserialize(ValueDeserializer::nested(value, self.references))
-				.map(Some)
-				.map_err(|err| err.within(FieldSegment::index(index))),
+			Some(value) => {
+				let read = seed.deserialize(ValueReader {
+					value,
+					place: self.place,
+				});
+				self.place
+					.within(|| FieldSegment::index(index), read)
+					.map(Some)
+			}
 			None => Ok(None),
 		}
 	}
@@ -262,7 +337,7 @@ struct MapAccess<'a> {
 	value: Option<Value>,
 	/// That entry's key, for an error's path.
 	key: Option<SmolStr>,
-	references: References<'a>,
+	place: Place<'a>,
 }
 impl<'de, 'a> de::MapAccess<'de> for MapAccess<'a> {
 	type Error = DeError;
@@ -274,9 +349,8 @@ impl<'de, 'a> de::MapAccess<'de> for MapAccess<'a> {
 			Some((key, value)) => {
 				self.value = Some(value);
 				self.key = Some(key.clone());
-				seed.deserialize(MapKeyDeserializer(key.clone()))
-					.map(Some)
-					.map_err(|err| err.within(FieldSegment::key(key)))
+				let read = seed.deserialize(MapKeyDeserializer(key.clone()));
+				self.place.within(|| FieldSegment::key(key), read).map(Some)
 			}
 			None => Ok(None),
 		}
@@ -289,11 +363,14 @@ impl<'de, 'a> de::MapAccess<'de> for MapAccess<'a> {
 			.value
 			.take()
 			.ok_or_else(|| DeError::new("next_value called before next_key"))?;
-		seed.deserialize(ValueDeserializer::nested(value, self.references))
-			.map_err(|err| match self.key.take() {
-				Some(key) => err.within(FieldSegment::key(key)),
-				None => err,
-			})
+		let read = seed.deserialize(ValueReader {
+			value,
+			place: self.place,
+		});
+		match self.key.take() {
+			Some(key) => self.place.within(|| FieldSegment::key(key), read),
+			None => read,
+		}
 	}
 }
 
@@ -381,7 +458,7 @@ impl<'de> de::Deserializer<'de> for MapKeyDeserializer {
 struct EnumAccess<'a> {
 	variant: SmolStr,
 	payload: Option<Value>,
-	references: References<'a>,
+	place: Place<'a>,
 }
 impl<'de, 'a> de::EnumAccess<'de> for EnumAccess<'a> {
 	type Error = DeError;
@@ -395,7 +472,7 @@ impl<'de, 'a> de::EnumAccess<'de> for EnumAccess<'a> {
 		Ok((variant, VariantAccess {
 			variant: self.variant,
 			payload: self.payload,
-			references: self.references,
+			place: self.place,
 		}))
 	}
 }
@@ -404,7 +481,7 @@ struct VariantAccess<'a> {
 	/// The variant's name, its payload's key in an error's path.
 	variant: SmolStr,
 	payload: Option<Value>,
-	references: References<'a>,
+	place: Place<'a>,
 }
 impl<'de, 'a> de::VariantAccess<'de> for VariantAccess<'a> {
 	type Error = DeError;
@@ -420,51 +497,51 @@ impl<'de, 'a> de::VariantAccess<'de> for VariantAccess<'a> {
 		self,
 		seed: T,
 	) -> DeResult<T::Value> {
-		let (variant, references) = (self.variant.clone(), self.references);
-		seed.deserialize(ValueDeserializer::nested(
-			self.require_payload()?,
-			references,
-		))
-		.map_err(|err| err.within(FieldSegment::key(variant)))
+		let (variant, place) = (self.variant.clone(), self.place);
+		let read = seed.deserialize(ValueReader {
+			value: self.require_payload()?,
+			place,
+		});
+		place.within(|| FieldSegment::key(variant), read)
 	}
 	fn tuple_variant<V: de::Visitor<'de>>(
 		self,
 		_len: usize,
 		visitor: V,
 	) -> DeResult<V::Value> {
-		let (variant, references) = (self.variant.clone(), self.references);
-		match self.require_payload()? {
+		let (variant, place) = (self.variant.clone(), self.place);
+		let read = match self.require_payload()? {
 			Value::List(list) => visitor.visit_seq(SeqAccess {
 				iter: list.into_iter(),
 				index: 0,
-				references,
+				place,
 			}),
 			other => Err(DeError::new(format!(
 				"expected a list for tuple variant, got {:?}",
 				other.kind()
 			))),
-		}
-		.map_err(|err| err.within(FieldSegment::key(variant)))
+		};
+		place.within(|| FieldSegment::key(variant), read)
 	}
 	fn struct_variant<V: de::Visitor<'de>>(
 		self,
 		_fields: &'static [&'static str],
 		visitor: V,
 	) -> DeResult<V::Value> {
-		let (variant, references) = (self.variant.clone(), self.references);
-		match self.require_payload()? {
+		let (variant, place) = (self.variant.clone(), self.place);
+		let read = match self.require_payload()? {
 			Value::Map(map) => visitor.visit_map(MapAccess {
 				iter: map.into_iter(),
 				value: None,
 				key: None,
-				references,
+				place,
 			}),
 			other => Err(DeError::new(format!(
 				"expected a map for struct variant, got {:?}",
 				other.kind()
 			))),
-		}
-		.map_err(|err| err.within(FieldSegment::key(variant)))
+		};
+		place.within(|| FieldSegment::key(variant), read)
 	}
 }
 impl VariantAccess<'_> {

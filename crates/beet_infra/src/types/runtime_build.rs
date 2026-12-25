@@ -5,9 +5,9 @@ use beet_ui::prelude::ThinWebRuntime;
 
 /// Builds the runtimes a package declares ([`Runtime`], under its
 /// `<Package>`) into the package, each at `runtime/<name>/<platform>/`, at
-/// exactly the cargo features its declaration names, default features off:
-/// the declaration is the one place a runtime's features are written, and a
-/// compile then lists its files.
+/// exactly the cargo features its declaration names, default features off, or
+/// those its documents need where it names none: the declaration is the one
+/// place a runtime's features are written, and a compile then lists its files.
 ///
 /// A runtime is a build of the binary crate the compiling binary is
 /// ([`cargo_package`](Self::cargo_package), `beet-cli`), which is how the
@@ -27,6 +27,7 @@ use beet_ui::prelude::ThinWebRuntime;
 /// 	name: RuntimeName::parse("beet-ui")?,
 /// 	platform: Platform::Browser,
 /// 	features: vec!["web_ui".into()],
+/// 	size_budget_kib: None,
 /// 	crates: default(),
 /// }]);
 /// RuntimeBuild::default().build(&package, &runtimes).await?;
@@ -64,8 +65,8 @@ impl Default for RuntimeBuild {
 impl RuntimeBuild {
 	/// The runtimes the package in `dir` declares whose platform `keep`
 	/// keeps, the one named `runtime` alone where one is named, read off its
-	/// entry (`entry` within `dir`, its one entry when absent) with nothing
-	/// compiled.
+	/// entry (`entry` within `dir`, its one entry when absent), each at the
+	/// features it builds with ([`PackageCompiler::buildable_runtimes`]).
 	///
 	/// ## Errors
 	/// Errors when no entry is found, or none of its runtimes is kept.
@@ -84,7 +85,7 @@ impl RuntimeBuild {
 			world.with(|world: &mut World| DocParsers::of(world)).await;
 		let entry = FwdPath::new(entry.unwrap_or_default())?;
 		let (_, mut runtimes) =
-			PackageCompiler::declared_runtimes(&parsers, &source, &entry)
+			PackageCompiler::buildable_runtimes(&parsers, &source, &entry)
 				.await?;
 		runtimes.0.retain(|declared| {
 			keep(declared.platform)
@@ -143,7 +144,8 @@ impl RuntimeBuild {
 	/// answering a line per runtime built.
 	///
 	/// ## Errors
-	/// Errors when a build fails, or a runtime runs on a platform nothing
+	/// Errors when a build fails or is over its runtime's
+	/// [budget](Runtime::size_budget_kib), or a runtime runs on a platform nothing
 	/// here builds, bare metal.
 	pub async fn build(
 		&self,
@@ -154,6 +156,7 @@ impl RuntimeBuild {
 		for runtime in &runtimes.0 {
 			let dir = package.join(runtime.folder().as_str());
 			let features = runtime.features.join(",");
+			info!("building `{}` with {features}", runtime.folder());
 			match runtime.platform {
 				Platform::Browser => {
 					let report = BuildWasm::default()
@@ -165,11 +168,14 @@ impl RuntimeBuild {
 						.with_out(dir.join(Platform::WASM).as_str().to_string())
 						.build()
 						.await?;
+					runtime.check_budget(report.brotli)?;
 					built.push(format!("{}: {report}", runtime.folder()));
 				}
 				Platform::ThinWebRuntime => {
 					let main = dir.join(Platform::JS);
-					fs_ext::write(&main, ThinWebRuntime::body())?;
+					let body = ThinWebRuntime::body();
+					runtime.check_budget(body.len())?;
+					fs_ext::write(&main, body)?;
 					built.push(format!("{}: {main}", runtime.folder()));
 				}
 				platform if platform.is_native() => {
@@ -178,6 +184,7 @@ impl RuntimeBuild {
 					fs_ext::create_dir_all(&dir)?;
 					let main = dir.join(platform.files()[0]);
 					fs_ext::copy(cargo.exe_path(), &main)?;
+					runtime.check_budget(fs_ext::read(&main)?.len())?;
 					built.push(format!("{}: {main}", runtime.folder()));
 				}
 				platform => bevybail!(
@@ -250,6 +257,7 @@ mod test {
 			name: RuntimeName::parse("beet-thin").unwrap(),
 			platform: Platform::ThinWebRuntime,
 			features: default(),
+			size_budget_kib: None,
 			crates: default(),
 		};
 		RuntimeBuild::default()

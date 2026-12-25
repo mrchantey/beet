@@ -19,9 +19,9 @@ impl Plugin for DomRenderPlugin {
 		app.add_systems(PostUpdate, sync_dom.in_set(DomRenderSet));
 		// before any of its user's tables land, which copy what it claims
 		#[cfg(feature = "json")]
-		match PageTable::of_document() {
-			Ok(table) => {
-				app.insert_resource(table.unwrap_or_default().claims());
+		match PageTable::document_claims() {
+			Ok(claims) => {
+				app.insert_resource(claims);
 			}
 			Err(err) => error!("the page's table could not be read: {err}"),
 		}

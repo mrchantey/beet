@@ -75,16 +75,18 @@ pub fn to_vec_pretty<T: ?Sized + Serialize>(value: &T) -> Result<Vec<u8>> {
 /// error.message.as_str().xpect_starts_with("`[1].count`: invalid type");
 /// ```
 pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T> {
-	T::deserialize(ValueDeserializer::new(Value::parse_json(text)?)).map_err(
-		|err| match JsonError::at_path(
-			text,
-			&err.path().into_inner(),
-			err.to_string(),
-		) {
-			Some(placed) => placed.into(),
-			None => err.into(),
-		},
-	)
+	ValueDeserializer::new(Value::parse_json(text)?)
+		.read()
+		.map_err(|err| {
+			match JsonError::at_path(
+				text,
+				&err.path().into_inner(),
+				err.to_string(),
+			) {
+				Some(placed) => placed.into(),
+				None => err.into(),
+			}
+		})
 }
 
 /// The `T` JSON `bytes` hold.

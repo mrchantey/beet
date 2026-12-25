@@ -31,7 +31,6 @@ use beet_scene::prelude::*;
 use beet_ui::prelude::*;
 use bevy::ecs::reflect::ReflectComponent;
 use bevy::reflect::serde::TypedReflectDeserializer;
-use serde::de::DeserializeSeed;
 
 /// Serves one route per page under `src`, a folder of the package, read
 /// off the package record (see the module docs).
@@ -292,10 +291,12 @@ impl RoutesFolder {
 			let component = registration
 				.data::<ReflectComponent>()
 				.ok_or_else(|| bevyhow!("`{nsid}` is no component"))?;
-			let reflected =
-				TypedReflectDeserializer::new(registration, &registry)
-					.deserialize(ValueDeserializer::new(value.clone()))
-					.map_err(|err| bevyhow!("`{nsid}` does not read: {err}"))?;
+			let reflected = ValueDeserializer::new(value.clone())
+				.read_seed(TypedReflectDeserializer::new(
+					registration,
+					&registry,
+				))
+				.map_err(|err| bevyhow!("`{nsid}` does not read: {err}"))?;
 			component.insert(
 				&mut route,
 				reflected.as_partial_reflect(),

@@ -4,6 +4,14 @@ use beet_ui::style::DrawSet;
 use beet_ui::style::ResolveStylesSet;
 use beet_ui::style::TypedInlineTokensSet;
 
+/// Installs [`Chart`], the `charts` feature of a runtime.
+#[derive(Default)]
+pub struct ChartPlugin;
+
+impl Plugin for ChartPlugin {
+	fn build(&self, app: &mut App) { app.install_types::<Chart>(); }
+}
+
 /// `app.install_types::<Chart>()`: the types a chart is authored with, its
 /// style, and the systems keeping what it draws in step with its figures.
 impl TypeInstaller for Chart {

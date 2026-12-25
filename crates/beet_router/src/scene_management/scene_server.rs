@@ -154,7 +154,15 @@ pub async fn SceneStore(
 					.with_world(|world, caller| {
 						BeetSceneRoot::despawn_all(world);
 						world.trigger(ResetScene);
-						world.entity_mut(caller).remove::<PushedScene>();
+						// a refused scene leaves the one it would replace running
+						if world
+							.query_filtered::<(), With<BeetSceneRoot>>()
+							.iter(world)
+							.next()
+							.is_none()
+						{
+							world.entity_mut(caller).remove::<PushedScene>();
+						}
 					})
 					.await?;
 				Response::from_status(StatusCode::NO_CONTENT).xok()
@@ -342,6 +350,36 @@ mod test {
 			.unwrap()
 			.find(&["ping"])
 			.xpect_some();
+	}
+
+	/// A scene naming what the device does not hold is refused by name, the
+	/// scene it would replace still answering.
+	#[beet_core::test(timeout_ms = 10000)]
+	async fn refuses_a_scene_outside_its_vocabulary() {
+		let mut world = server_world();
+		let router = world
+			.spawn((Router::with_defaults(), SceneServer::routes()))
+			.flush();
+		load_and_ping(&mut world, router, ping_scene()).await;
+		for (scene, reason) in [
+			("<div><NoSuchWidget/></div>", "NoSuchWidget"),
+			("<div {NoSuchComponent}/>", "NoSuchComponent"),
+			("<div", "invalid scene"),
+		] {
+			let response = world
+				.entity_mut(router)
+				.exchange(Request::put("scene/other.bsx").with_body(scene))
+				.await;
+			response.status().xpect_eq(StatusCode::BAD_REQUEST);
+			response.text().await.unwrap().xpect_contains(reason);
+			world
+				.entity_mut(router)
+				.exchange(Request::get("ping"))
+				.await
+				.unwrap_str()
+				.await
+				.xpect_contains("pong");
+		}
 	}
 
 	/// A server's router is its child, so a pushed scene lands in the router's

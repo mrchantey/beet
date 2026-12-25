@@ -1,9 +1,9 @@
 //! The concrete `bx:event:<event>` handler: a `click` reaching an element runs each
 //! of its `OnEvent { event: "click" }` children against the live world.
 use crate::prelude::*;
+use alloc::collections::VecDeque;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
-use std::collections::VecDeque;
 
 /// Runs the `click` handlers of the entity a [`PointerDown`] reaches, once
 /// per entity it propagates through, so a click on a button's label runs the

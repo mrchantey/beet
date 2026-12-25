@@ -392,36 +392,26 @@ impl NamedRecords {
 	}
 
 	/// Resolve the record `id` on `entity` and land it, or mark it failed,
-	/// its surface held until it does ([`Loading::hold`]).
+	/// its surface held until it does, unless a later read of it overtakes
+	/// this one ([`RecordReads`]).
 	pub(super) async fn place(entity: &AsyncEntity, id: RecordId) -> Result {
-		let begun = entity
-			.with(|mut entity| {
-				Loading::hold::<LayeredRecord>(&mut entity);
-				RecordReads::begin(&mut entity)
-			})
+		let reading = entity
+			.with(|mut entity| RecordReads::begin(&mut entity))
 			.await?;
-		let placed = Self::read_and_land(entity, id, begun).await;
-		// held on for a read begun since; and the entity may be gone, with
-		// nothing left to release
+		let placed = Self::read_and_land(entity, id, reading).await;
+		// the entity may be gone, with nothing left to release
 		entity
-			.with_world(move |world, entity| {
-				if begun.is_last(world, entity)
-					&& let Ok(mut entity) = world.get_entity_mut(entity)
-				{
-					Loading::release::<LayeredRecord>(&mut entity)
-				}
-			})
+			.with(move |mut entity| reading.end(&mut entity))
 			.await
 			.ok();
 		placed
 	}
 
-	/// [`place`](Self::place)'s read and landing, landing nothing once
-	/// another began after `begun`.
+	/// [`place`](Self::place)'s read and landing.
 	async fn read_and_land(
 		entity: &AsyncEntity,
 		id: RecordId,
-		begun: RecordReads,
+		reading: RecordReads,
 	) -> Result {
 		let RecordId::Named { collection, key } = &id else {
 			return OK;
@@ -444,7 +434,7 @@ impl NamedRecords {
 			let default = fields.default_value();
 			entity
 				.with_world(move |world, entity| {
-					if !begun.is_last(world, entity) {
+					if !reading.is_latest(world, entity) {
 						return;
 					}
 					Self::keep_default(world, entity, default);
@@ -476,25 +466,31 @@ impl NamedRecords {
 			fields.as_ref().ok().map(ValueSchema::default_value);
 		let records = resolved.records;
 		entity
-			.with_world(move |world, entity| match read {
-				_ if !begun.is_last(world, entity) => {}
-				Ok((default, stored, read, drafted)) => {
-					if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
-						entity_mut.remove::<PermissionRequest>();
-					}
-					Self::land(
-						world, entity, id, records, default, stored, read,
-					);
-					LayeredRecord::mark_unsaved(world, entity, drafted);
+			.with_world(move |world, entity| {
+				// a later read asked the layers after this one did
+				if !reading.is_latest(world, entity) {
+					return;
 				}
-				Err(failure) => {
-					if let Some(default) = failed_default {
-						Self::keep_default(world, entity, default);
+				match read {
+					Ok((default, stored, read, drafted)) => {
+						if let Ok(mut entity_mut) = world.get_entity_mut(entity)
+						{
+							entity_mut.remove::<PermissionRequest>();
+						}
+						Self::land(
+							world, entity, id, records, default, stored, read,
+						);
+						LayeredRecord::mark_unsaved(world, entity, drafted);
 					}
-					if let Some(request) = request {
-						Self::ask(world, entity, request);
+					Err(failure) => {
+						if let Some(default) = failed_default {
+							Self::keep_default(world, entity, default);
+						}
+						if let Some(request) = request {
+							Self::ask(world, entity, request);
+						}
+						LayeredRecord::fail(world, entity, failure)
 					}
-					LayeredRecord::fail(world, entity, failure)
 				}
 			})
 			.await

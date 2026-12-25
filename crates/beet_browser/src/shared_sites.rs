@@ -38,7 +38,7 @@ impl SharedSites {
 	/// has changed.
 	pub fn announce() {
 		#[cfg(target_arch = "wasm32")]
-		WebChannel::announce(Self::CHANNEL);
+		WebChannel::announce(Self::CHANNEL, WebChannel::WRITTEN);
 	}
 
 	/// Whether `site` is shared.

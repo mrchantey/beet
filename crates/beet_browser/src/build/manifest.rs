@@ -146,6 +146,7 @@ mod test {
 			name: RuntimeName::parse("garden").unwrap(),
 			platform: Platform::Browser,
 			features: features.iter().map(|name| (*name).into()).collect(),
+			size_budget_kib: None,
 			crates: default(),
 		}
 	}

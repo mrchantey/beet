@@ -68,7 +68,7 @@ impl Plugin for VectorPlugin {
 		)>();
 		// a series of numbers drawn as shapes, and as cells in a terminal
 		#[cfg(feature = "chart")]
-		app.install_types::<Chart>();
+		app.install(CargoFeature::<ChartPlugin>::new("charts"));
 		// tweens, played live on their clock
 		#[cfg(feature = "action")]
 		{
@@ -107,11 +107,7 @@ impl Plugin for VectorPlugin {
 		// the players, played from their baked timelines on a runtime's
 		// surface, and cues shown as text in the picture
 		#[cfg(feature = "static_player")]
-		app.install_types::<(StaticPlayer, InstancePlayer)>()
-			.register_type::<PlayerInstance>()
-			.register_type::<PlayerPoster>()
-			.register_type::<PlayerSpeaker>()
-			.register_type_data::<StaticPlayer, ReflectLazyReferences>();
+		app.install(CargoFeature::<StaticPlayerPlugin>::new("static_player"));
 		#[cfg(feature = "player")]
 		app.add_plugins((Subtitles::register, BakedPlayer::register));
 		// a timeline's sound and words, answered as `audio/wav` and `text/vtt`
@@ -130,6 +126,22 @@ impl Plugin for VectorPlugin {
 		// a picture answered as `image/svg+xml`
 		#[cfg(feature = "animated_svg")]
 		app.install(AnimatedSvgRenderer);
+	}
+}
+
+/// The `<StaticPlayer/>` and `<InstancePlayer/>` declarations.
+#[cfg(feature = "static_player")]
+#[derive(Default)]
+struct StaticPlayerPlugin;
+
+#[cfg(feature = "static_player")]
+impl Plugin for StaticPlayerPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<(StaticPlayer, InstancePlayer)>()
+			.register_type::<PlayerInstance>()
+			.register_type::<PlayerPoster>()
+			.register_type::<PlayerSpeaker>()
+			.register_type_data::<StaticPlayer, ReflectLazyReferences>();
 	}
 }
 

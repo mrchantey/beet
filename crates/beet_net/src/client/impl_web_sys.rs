@@ -22,6 +22,7 @@ pub(super) async fn send_wasm(request: Request) -> Result<Response> {
 	into_response(res).await
 }
 
+#[cfg(feature = "atproto")]
 impl Request {
 	/// Whether the host of `url` answers a page at all, though it tells it
 	/// nothing: what is left to ask of a request that failed, a browser

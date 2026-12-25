@@ -25,8 +25,8 @@ pub struct BeetSceneRoot;
 pub struct ResetScene;
 
 impl BeetSceneRoot {
-	/// Despawn the active scene (if any), then spawn the scene described by
-	/// `media`, marking each spawned root [`BeetSceneRoot`]. Returns the new roots.
+	/// Read `media`, despawn the active scene (if any), then spawn the scene it
+	/// describes, marking each spawned root [`BeetSceneRoot`]. Returns the new roots.
 	///
 	/// Runs under one exclusive world lock so no frame observes a half-swapped
 	/// scene: the old [`BeetSceneRoot`] trees are despawned (after a
@@ -34,11 +34,20 @@ impl BeetSceneRoot {
 	/// deserialized and its roots marked. When `parent` is given the loader
 	/// parents the roots under it before the load signal fires, so the route
 	/// tree rebuild on load sees each route in its final url space either way.
+	///
+	/// ## Errors
+	/// Errors with the active scene left running when `media` does not read, or
+	/// names a tag or component this binary does not hold, naming each. A scene
+	/// that reads and then fails to build leaves none.
 	pub fn load(
 		world: &mut World,
 		media: &MediaBytes,
 		parent: Option<Entity>,
 	) -> Result<Vec<Entity>> {
+		// read whole before anything is despawned, and never spawned beside the
+		// scene it replaces, which a device has no memory for
+		let template = TemplateLoader::new(world).read(media)?;
+		template.refuse_unregistered()?;
 		BeetSceneRoot::despawn_all(world);
 
 		let mut loader = TemplateLoader::new(world);
@@ -49,7 +58,7 @@ impl BeetSceneRoot {
 		// an unparented load); mark them so the whole scene can be despawned
 		// together on the next swap.
 		let roots = loader
-			.load(media)?
+			.load_template(template)?
 			.into_iter()
 			.filter(|entity| {
 				world.entity(*entity).get::<ChildOf>().map(ChildOf::parent)

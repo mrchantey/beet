@@ -335,6 +335,17 @@ impl CssTokenMap {
 		key: TokenKey,
 		resolver: impl 'static + Send + Sync + AsCssRule,
 	) -> Self {
+		self.insert_resolver(key, Arc::new(resolver));
+		self
+	}
+
+	/// [`insert_keyed`](Self::insert_keyed) for any resolver, one body for
+	/// every token.
+	fn insert_resolver(
+		&mut self,
+		key: TokenKey,
+		resolver: Arc<dyn 'static + Send + Sync + AsCssRule>,
+	) {
 		let full = CssVariable::from_token_key(&key);
 		if let Some(name) = resolver.fixed_name() {
 			self.by_fixed.insert(name.clone(), full.clone());
@@ -346,8 +357,7 @@ impl CssTokenMap {
 		if let Some((schema, write)) = resolver.variable_css() {
 			self.variables.insert(schema, write);
 		}
-		self.resolvers.insert(key, Arc::new(resolver));
-		self
+		self.resolvers.insert(key, resolver);
 	}
 
 	pub fn get(

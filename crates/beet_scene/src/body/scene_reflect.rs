@@ -26,7 +26,6 @@ use bevy_reflect::serde::TypedReflectDeserializer;
 use bevy_reflect::structs::DynamicStruct;
 use core::cell::RefCell;
 use indexmap::IndexSet;
-use serde::de::DeserializeSeed;
 
 impl DynamicTemplate {
 	/// Reflect `body` against `world`'s type registry into the
@@ -399,11 +398,9 @@ impl EntityKeys {
 				.and_then(|key| self.entity(key))
 				.map(Entity::to_bits)
 		};
-		TypedReflectDeserializer::new(registration, registry)
-			.deserialize(
-				ValueDeserializer::new(value.clone())
-					.with_references(&reference),
-			)
+		ValueDeserializer::new(value.clone())
+			.with_references(&reference)
+			.read_seed(TypedReflectDeserializer::new(registration, registry))
 			.map_err(|err| {
 				bevyhow!("`{}`: {err}", registration.type_info().type_path())
 			})

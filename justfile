@@ -728,6 +728,7 @@ test-browser *args:
 	just _test-dynamic-view-browser {{ args }}
 	just _test-live-reload-browser {{ args }}
 	just _test-island-browser {{ args }}
+	just test-counter-browser {{ args }}
 	just build-wasm-records
 	just _test-records-browser {{ args }}
 	just test-thin-browser {{ args }}
@@ -848,6 +849,12 @@ _test-dynamic-view-browser *args:
 test-records *args:
 	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }}
 
+# A runtime built from the documents it runs, booted in a real tab and held to
+# its size budget. Needs the test-browser PATH deps.
+test-counter-browser *args:
+	just build-wasm-counter
+	cargo test --test counter_browser --features router,style,json,fs,http_server,scene,testing,webdriver,compile {{ args }} -- --include-ignored
+
 # The records fixture on both surfaces: build its `beet-ui.wasm`, then each case
 # in a terminal and in a tab keeping its records in the browser's storage.
 test-records-browser *args:
@@ -915,6 +922,10 @@ build-wasm-records: (build-runtimes "tests/records" "--name=beet-ui")
 
 # The thin runtime fixture's two, the full one writing what the thin one shows.
 build-wasm-thin: (build-runtimes "tests/thin")
+
+# The counter fixture's runtime, its features derived from its documents and its
+# size held to the budget it declares.
+build-wasm-counter: (build-runtimes "tests/counter")
 
 # beet.org's runtimes: `beet-site`, the editor middle with the embedded
 # JavaScript engine, so the site's scripts run in the one engine its build

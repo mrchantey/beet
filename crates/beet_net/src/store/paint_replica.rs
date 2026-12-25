@@ -194,6 +194,11 @@ impl PaintClaims {
 		self
 	}
 
+	/// Whether the inline record at the scoped address `target` is claimed.
+	pub fn claims_record(&self, target: &str) -> bool {
+		self.records.contains(target)
+	}
+
 	/// These claims and those of every type of `registry`.
 	pub fn with_registry(
 		mut self,

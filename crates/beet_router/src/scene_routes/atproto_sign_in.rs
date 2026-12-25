@@ -98,6 +98,22 @@ pub(crate) struct SignInAsks {
 	home: bool,
 }
 
+/// Signs a page's user in and out of their own account: the
+/// [`AtprotoSignInRoutes`] and the answers to a [`SignIn`], an [`OfferAccount`],
+/// a [`CreateAccount`] and a [`SignOut`].
+#[derive(Default)]
+pub struct AtprotoSignInPlugin;
+
+impl Plugin for AtprotoSignInPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<(AtprotoPlugin, AtprotoSignInRoutes)>()
+			.add_observer(AtprotoSignInRoutes::sign_in)
+			.add_observer(AtprotoSignInRoutes::offer_account)
+			.add_observer(AtprotoSignInRoutes::create_account)
+			.add_observer(AtprotoSignInRoutes::sign_out);
+	}
+}
+
 impl AtprotoSignInRoutes {
 	/// The client metadata of the site `route` is served by.
 	async fn metadata(route: &AsyncEntity) -> Result<Response> {
@@ -118,7 +134,7 @@ impl AtprotoSignInRoutes {
 
 	/// Observer: sign the runtime's user in for the package a [`SignIn`]
 	/// reaches, a page leaving for their server.
-	pub(crate) fn sign_in(ev: On<SignIn>, mut commands: Commands) {
+	fn sign_in(ev: On<SignIn>, mut commands: Commands) {
 		let account = ev.account.clone();
 		Self::answer(
 			&mut commands,
@@ -141,7 +157,7 @@ impl AtprotoSignInRoutes {
 	}
 
 	/// Observer: ask a provider what it says of the accounts it gives.
-	pub(crate) fn offer_account(ev: On<OfferAccount>, mut commands: Commands) {
+	fn offer_account(ev: On<OfferAccount>, mut commands: Commands) {
 		let Some(reply) = ev.reply.claim() else {
 			return;
 		};
@@ -154,10 +170,7 @@ impl AtprotoSignInRoutes {
 
 	/// Observer: send the runtime's user to a provider to begin an account,
 	/// for the package a [`CreateAccount`] reaches.
-	pub(crate) fn create_account(
-		ev: On<CreateAccount>,
-		mut commands: Commands,
-	) {
+	fn create_account(ev: On<CreateAccount>, mut commands: Commands) {
 		let provider = ev.provider.clone();
 		Self::answer(
 			&mut commands,
@@ -192,7 +205,7 @@ impl AtprotoSignInRoutes {
 
 	/// Observer: sign the runtime's user out, every page of the origin
 	/// told.
-	pub(crate) fn sign_out(ev: On<SignOut>, mut commands: Commands) {
+	fn sign_out(ev: On<SignOut>, mut commands: Commands) {
 		Self::answer(
 			&mut commands,
 			ev.entity,

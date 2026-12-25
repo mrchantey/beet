@@ -3,7 +3,7 @@
 //! `beet_scene`'s `ScenePlugin` registers the base formats, which
 //! [`ParsePlugin`] installs (`scene`). The Office formats (`ooxml`) are
 //! `OoxmlPlugin`'s, which a router installs: their writers resolve looks
-//! through the style plugin, itself built over this one.
+//! through the style plugin.
 //!
 //! [`PostParseTree`] is the single schedule where a parsed entity tree is
 //! styled, decorated, laid out, and painted. Every render path runs it
@@ -11,8 +11,7 @@
 //! [`World::run_schedule`]/[`World::try_run_schedule`] right after building
 //! their tree.
 //!
-//! [`ParsePlugin`] (pulled in by [`StylePlugin`](crate::prelude::StylePlugin))
-//! registers the schedule but deliberately does **not** wire it into the main
+//! [`ParsePlugin`] registers the schedule but deliberately does **not** wire it into the main
 //! schedule order. A request/response server or a one-shot render must not
 //! repaint every frame: doing so re-scans every parsed tree still resident in
 //! the world on every tick, so latency climbs as routes accumulate their cached
@@ -23,8 +22,8 @@ use beet_core::prelude::*;
 #[cfg(feature = "scene")]
 use beet_scene::prelude::*;
 
-/// Installs the document formats and the [`PostParseTree`] schedule for
-/// on-demand runs.
+/// Installs the document formats, a document's metadata ([`DocMetaPlugin`]) and
+/// the [`PostParseTree`] schedule for on-demand runs.
 ///
 /// Does not add the schedule to the main schedule order, see the module docs.
 /// A realtime runtime adds [`RealtimeParsePlugin`] for per-frame repaint.
@@ -47,20 +46,29 @@ impl Plugin for ParsePlugin {
 		// every tick).
 		app.init_schedule(PostParseTree);
 		// a table's formulas compute wherever its document is read
-		app.install_types::<(FormulaPlugin, CellEditPlugin)>();
-		// the base formats, a document's unsectioned metadata its `DocMeta`
+		#[cfg(feature = "formulas")]
+		app.install(
+			CargoFeature::<FormulaPlugin>::new("formulas")
+				.with_attribute(html_ext::FORMULA_ATTRIBUTE),
+		);
 		#[cfg(feature = "scene")]
-		app.install_types::<ScenePlugin>()
-			.world_mut()
+		app.install_types::<ScenePlugin>();
+		app.install_types::<DocMetaPlugin>();
+	}
+}
+
+/// Registers the metadata a document declares of itself, its route, its span
+/// and its folder, in frontmatter or on its root.
+#[derive(Default)]
+pub struct DocMetaPlugin;
+
+impl Plugin for DocMetaPlugin {
+	fn build(&self, app: &mut App) {
+		// a document's unsectioned metadata is its `DocMeta`
+		#[cfg(feature = "scene")]
+		app.world_mut()
 			.get_resource_or_init::<DocParsers>()
 			.set_metadata_type(DocMeta::short_type_path());
-		// the default BSX event vocabulary, so every `bx:event:click="..."` runs
-		// its script on a click.
-		#[cfg(feature = "scene")]
-		app.install_types::<crate::prelude::BsxDefaultsPlugin>();
-		// a document's root metadata, its route's, its span's, its folder's
-		// and which of it the body opens with, which frontmatter declares and
-		// writes
 		app.register_type::<DocMeta>()
 			.register_type::<RouteMeta>()
 			.register_type::<DateRange>()

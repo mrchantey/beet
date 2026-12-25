@@ -340,22 +340,23 @@ impl ThemeTones {
 	/// the palette and tone each holds: a palette's every tenth tone with 95
 	/// and 99, and the neutrals' 8 and 94 the surfaces read.
 	pub fn fixed_tokens() -> Vec<(ThemePalette, u8, Token)> {
+		Self::tokens()
+			.iter()
+			.filter(|(palette, tone, _)| Self::is_fixed(*palette, *tone))
+			.cloned()
+			.collect()
+	}
+
+	/// Whether every sheet declares `palette`'s `tone`.
+	fn is_fixed(palette: ThemePalette, tone: u8) -> bool {
 		use ThemePalette::*;
-		macro_rules! ramp {
-			($($palette:ident: $($token:ident = $tone:literal),+;)+) => {
-				vec![$($(($palette, $tone, tones::$token.into())),+),+]
-			};
-		}
-		ramp! {
-			Primary: Primary0 = 0, Primary10 = 10, Primary20 = 20, Primary30 = 30, Primary40 = 40, Primary50 = 50, Primary60 = 60, Primary70 = 70, Primary80 = 80, Primary90 = 90, Primary95 = 95, Primary99 = 99, Primary100 = 100;
-			Secondary: Secondary0 = 0, Secondary10 = 10, Secondary20 = 20, Secondary30 = 30, Secondary40 = 40, Secondary50 = 50, Secondary60 = 60, Secondary70 = 70, Secondary80 = 80, Secondary90 = 90, Secondary95 = 95, Secondary99 = 99, Secondary100 = 100;
-			Tertiary: Tertiary0 = 0, Tertiary10 = 10, Tertiary20 = 20, Tertiary30 = 30, Tertiary40 = 40, Tertiary50 = 50, Tertiary60 = 60, Tertiary70 = 70, Tertiary80 = 80, Tertiary90 = 90, Tertiary95 = 95, Tertiary99 = 99, Tertiary100 = 100;
-			NeutralLight: NeutralLight0 = 0, NeutralLight8 = 8, NeutralLight10 = 10, NeutralLight20 = 20, NeutralLight30 = 30, NeutralLight40 = 40, NeutralLight50 = 50, NeutralLight60 = 60, NeutralLight70 = 70, NeutralLight80 = 80, NeutralLight90 = 90, NeutralLight94 = 94, NeutralLight95 = 95, NeutralLight99 = 99, NeutralLight100 = 100;
-			NeutralDark: NeutralDark0 = 0, NeutralDark8 = 8, NeutralDark10 = 10, NeutralDark20 = 20, NeutralDark30 = 30, NeutralDark40 = 40, NeutralDark50 = 50, NeutralDark60 = 60, NeutralDark70 = 70, NeutralDark80 = 80, NeutralDark90 = 90, NeutralDark94 = 94, NeutralDark95 = 95, NeutralDark99 = 99, NeutralDark100 = 100;
-			NeutralVariant: NeutralVariant0 = 0, NeutralVariant10 = 10, NeutralVariant20 = 20, NeutralVariant30 = 30, NeutralVariant40 = 40, NeutralVariant50 = 50, NeutralVariant60 = 60, NeutralVariant70 = 70, NeutralVariant80 = 80, NeutralVariant90 = 90, NeutralVariant95 = 95, NeutralVariant99 = 99, NeutralVariant100 = 100;
-			Error: Error0 = 0, Error10 = 10, Error20 = 20, Error30 = 30, Error40 = 40, Error50 = 50, Error60 = 60, Error70 = 70, Error80 = 80, Error90 = 90, Error95 = 95, Error99 = 99, Error100 = 100;
+		match tone {
+			8 | 94 => matches!(palette, NeutralLight | NeutralDark),
+			95 | 99 => true,
+			tone => tone % 10 == 0,
 		}
 	}
+
 
 	/// The css of every tone: each its field's variable
 	/// ([`Self::variable`]), the [fixed](Self::fixed_tokens) ones declared in

@@ -11,6 +11,7 @@ use crate::prelude::*;
 #[reflect(opaque)]
 #[reflect(Component)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(remote = "Self"))]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
 pub enum ValueSchema {
 	/// Matches any value. An escape hatch that disables validation and
@@ -58,6 +59,31 @@ pub enum ValueSchema {
 	/// resolve asynchronously, and a document missing or naming itself is an
 	/// error, never a wildcard.
 	Ref(SchemaRef),
+}
+
+/// The derived form.
+#[cfg(feature = "serde")]
+impl serde::Serialize for ValueSchema {
+	fn serialize<S: serde::Serializer>(
+		&self,
+		serializer: S,
+	) -> core::result::Result<S::Ok, S::Error> {
+		Self::serialize(self, serializer)
+	}
+}
+
+/// The derived form, read through the one type-erased deserializer: a schema
+/// holds every kind of schema, so a reader of its own for each format is a
+/// large part of a small binary.
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for ValueSchema {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> core::result::Result<Self, D::Error> {
+		let mut erased = <dyn erased_serde::Deserializer>::erase(deserializer);
+		let erased: &mut dyn erased_serde::Deserializer = &mut erased;
+		Self::deserialize(erased).map_err(serde::de::Error::custom)
+	}
 }
 
 impl core::fmt::Display for ValueSchema {

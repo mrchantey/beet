@@ -176,20 +176,19 @@ impl HtmlRenderer {
 		let Some(nodes) = self.nodes.take() else {
 			return Ok(());
 		};
+		let Some(page) = ThinPage::of_render(world, &nodes) else {
+			return Ok(());
+		};
 		cfg_if! {
-			if #[cfg(all(feature = "json", feature = "action"))] {
-				let Some(page) = ThinPage::of_render(world, &nodes) else {
-					return Ok(());
-				};
-				let scripts = page
-					.scripts(world, &nodes, &self.inline_classes)?
-					.concat();
-				let end = nodes.head_end().unwrap_or(self.buffer.len());
-				self.buffer.insert_str(end, &scripts);
+			if #[cfg(feature = "thin")] {
+				let scripts =
+					page.scripts(world, &nodes, &self.inline_classes)?;
 			} else {
-				let _ = (world, nodes);
+				let scripts = page.scripts()?;
 			}
 		}
+		let end = nodes.head_end().unwrap_or(self.buffer.len());
+		self.buffer.insert_str(end, &scripts.concat());
 		Ok(())
 	}
 

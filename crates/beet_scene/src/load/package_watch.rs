@@ -1209,14 +1209,6 @@ mod test {
 		let prefab = linked.held(&mut world, &card).unwrap().unwrap();
 		let host = world.spawn(ChildOf(root)).id();
 		SceneDocument::open(&mut world, host, &prefab).unwrap();
-		let write =
-			async |linked: LinkedPackage, parsers: DocParsers, text: &str| {
-				let body = parsers.body(&MediaBytes::new_bsx(text)).unwrap();
-				linked
-					.write_patches(&parsers, &fwd_path!("Card.bsx"), &body)
-					.await
-					.unwrap();
-			};
 		// another runtime moves the record, and the reload reads it
 		let body = DocParsers::of(&world)
 			.body(&MediaBytes::new_bsx("<i>three</i>"))

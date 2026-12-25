@@ -701,6 +701,9 @@
       "type": "string"
     },
     "runtime": {
+      "nullable": [
+        "size_budget_kib"
+      ],
       "properties": {
         "crates": {
           "description": "A map of string keys to `org.beet.core#runtimeCrate`.",
@@ -725,6 +728,11 @@
             "esp32"
           ],
           "type": "string"
+        },
+        "size_budget_kib": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [

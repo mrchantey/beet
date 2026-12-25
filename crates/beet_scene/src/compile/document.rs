@@ -35,6 +35,9 @@ pub(super) struct CompiledDocument {
 	/// The def id of every component and resource the body holds that the
 	/// compiling binary registers, for the package's [`TypeSchemas`].
 	pub types: BTreeSet<DefId>,
+	/// The name of every attribute the body's elements hold, for the features
+	/// one needs of a runtime ([`ReflectAttributeFeatures`]).
+	pub attributes: BTreeSet<SmolStr>,
 	/// Every file of an output folder the body names that is not made
 	/// yet, for the package's [`MissingDerivedFiles`].
 	pub missing: BTreeSet<FwdPath>,
@@ -384,6 +387,11 @@ impl CompiledDocument {
 		})
 		.collect();
 		let types = Self::types(&registry, def_ids, &body)?;
+		let attributes =
+			SceneMetaHoist::components::<Attribute>(&registry, def_ids, &body)?
+				.into_iter()
+				.map(|(_, name)| SmolStr::new(name.as_str()))
+				.collect();
 		// boxed, so what it grew past its length is given back
 		let blob = MediaType::Postcard
 			.serialize(&body)?
@@ -400,6 +408,7 @@ impl CompiledDocument {
 			reads,
 			field_documents,
 			types,
+			attributes,
 			missing,
 			references,
 			heads,

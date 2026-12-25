@@ -162,6 +162,24 @@ impl Template for DynamicTemplate {
 }
 
 impl DynamicTemplate {
+	/// An error naming every component no type in the reflecting world is
+	/// registered for, `Ok` when none: what a strict caller asks before it
+	/// builds, where [`UnregisteredQuery::refuse`] asks of what was built.
+	pub fn refuse_unregistered(&self) -> Result {
+		let names = self
+			.entities
+			.iter()
+			.flat_map(|entity| &entity.components)
+			.filter_map(|slot| match slot {
+				ComponentSlot::Value(value) => {
+					value.try_downcast_ref::<Unregistered>()
+				}
+				_ => None,
+			})
+			.flat_map(|unregistered| unregistered.keys());
+		Unregistered::refuse(names)
+	}
+
 	/// The in-template [`Entity`] naming the entity at `position`, what a slot
 	/// holds to reference it. A position past the last names an entity outside
 	/// the template, which the build spawns empty.
