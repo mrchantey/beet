@@ -13,48 +13,111 @@ pub struct HostedVisit {
 	pub sign_in: HostedSignIn,
 }
 
+impl HostedVisit {
+	/// What it shows of who they are, for as long as it lasts.
+	pub fn proven(&self) -> ProvenSignIn {
+		ProvenSignIn {
+			did: self.did.clone(),
+			approver: self.sign_in.approver.clone(),
+			proof: SignInProof::SignIn(self.sign_in.id.clone()),
+		}
+	}
+}
+
 impl PdsHost {
 	/// The cookie naming the sign in.
 	const COOKIE: &'static str = "pds_sign_in";
 
-	/// The cookie's name, which over https no page of a name beneath the
+	/// The cookie marking a browser an account was signed in to.
+	const KNOWN: &'static str = "pds_known";
+	/// How long one stays known.
+	const KNOWN_AGE: Duration = Duration::from_hours(365 * 24);
+
+	/// The name of `cookie`, which over https no page of a name beneath the
 	/// host's, each of them an account's, may set.
-	fn cookie(&self) -> SmolStr {
+	fn cookie(&self, cookie: &str) -> SmolStr {
 		match self.url().starts_with("https://") {
-			true => format!("__Host-{}", Self::COOKIE).into(),
-			false => Self::COOKIE.into(),
+			true => format!("__Host-{cookie}").into(),
+			false => cookie.into(),
 		}
 	}
 
-	/// A `set-cookie` holding `text` for `age`.
-	fn set_cookie(&self, text: &str, age: Duration) -> String {
+	/// The text of `cookie` in `parts`.
+	fn read_cookie<'a>(
+		&self,
+		parts: &'a RequestParts,
+		cookie: &str,
+	) -> Option<&'a str> {
+		let name = self.cookie(cookie);
+		parts
+			.headers
+			.first_raw("cookie")
+			.into_iter()
+			.flat_map(|cookies| cookies.split(';'))
+			.filter_map(|cookie| cookie.trim().split_once('='))
+			.find(|(held, _)| *held == name)
+			.map(|(_, text)| text)
+	}
+
+	/// The account the browser sending `parts` was signed in to before, and
+	/// the mark it was given then.
+	fn known_browser(&self, parts: &RequestParts) -> Option<(Did, SmolStr)> {
+		let text = self.read_cookie(parts, Self::KNOWN)?;
+		let (signed, mac) = text.rsplit_once('.')?;
+		let (did, mark) = signed.rsplit_once('.')?;
+		self.options()
+			.secret
+			.verify(
+				HostSecretUse::Tries,
+				format!("{} {signed}", Self::KNOWN).as_bytes(),
+				&Es256Key::decode(mac).ok()?,
+			)
+			.then_some((Did::parse(did).ok()?, mark.into()))
+	}
+
+	/// The `set-cookie` marking a browser as one `did` was signed in to.
+	fn know_browser(&self, did: &Did) -> Result<String> {
+		let mark = Es256Key::encode(&SecureRandom::new()?.bytes::<9>());
+		let signed = format!("{did}.{mark}");
+		let mac = self.options().secret.mac(
+			HostSecretUse::Tries,
+			format!("{} {signed}", Self::KNOWN).as_bytes(),
+		);
+		self.set_cookie(
+			Self::KNOWN,
+			&format!("{signed}.{}", Es256Key::encode(&mac)),
+			Self::KNOWN_AGE,
+		)
+		.xok()
+	}
+
+	/// A `set-cookie` holding `text` as `cookie` for `age`.
+	fn set_cookie(&self, cookie: &str, text: &str, age: Duration) -> String {
 		let secure = match self.url().starts_with("https://") {
 			true => "; Secure",
 			false => "",
 		};
 		format!(
 			"{}={text}; Path=/; Max-Age={}; HttpOnly; SameSite=Lax{secure}",
-			self.cookie(),
+			self.cookie(cookie),
 			age.as_secs()
 		)
 	}
 
-	/// Sign a browser in as `did`, `approver` having proven who they are,
-	/// answering the `set-cookie` it is told.
-	pub async fn begin_visit(
+	/// Sign a browser in as whoever `proven` is, answering each `set-cookie`
+	/// it is told.
+	async fn begin_visit(
 		&self,
-		did: &Did,
-		approver: &Did,
-	) -> Result<(HostedVisit, String)> {
+		proven: &ProvenSignIn,
+	) -> Result<(HostedVisit, Vec<String>)> {
 		let now = Timestamp::now();
-		let sign_in =
-			HostedSignIn::new(SignInMeans::Browser, approver.as_str(), now)?;
-		self.account(did)
-			.await?
-			.rows()
-			.table()
-			.put(sign_in.clone())
-			.await?;
+		let did = &proven.did;
+		let sign_in = HostedSignIn::new(
+			SignInMeans::Browser,
+			proven.approver.clone(),
+			now,
+		)?;
+		self.keep_sign_in(did, &sign_in, &proven.proof).await?;
 		let token = SessionToken {
 			did: did.clone(),
 			sign_in: sign_in.id.clone(),
@@ -63,13 +126,16 @@ impl PdsHost {
 			exp: SpaceToken::secs(sign_in.expiry),
 		}
 		.sign(&self.options().secret, now);
-		let cookie = self.set_cookie(&token, SignInMeans::Browser.lifetime());
+		let lifetime = SignInMeans::Browser.lifetime();
 		(
 			HostedVisit {
 				did: did.clone(),
 				sign_in,
 			},
-			cookie,
+			vec![
+				self.set_cookie(Self::COOKIE, &token, lifetime),
+				self.know_browser(did)?,
+			],
 		)
 			.xok()
 	}
@@ -80,17 +146,9 @@ impl PdsHost {
 		&self,
 		parts: &RequestParts,
 	) -> Result<Option<HostedVisit>> {
-		let name = self.cookie();
-		let token = parts
-			.headers
-			.first_raw("cookie")
-			.into_iter()
-			.flat_map(|cookies| cookies.split(';'))
-			.filter_map(|cookie| cookie.trim().split_once('='))
-			.find(|(held, _)| *held == name)
-			.and_then(|(_, text)| {
-				SessionToken::read(text, &self.options().secret)
-			});
+		let token = self
+			.read_cookie(parts, Self::COOKIE)
+			.and_then(|text| SessionToken::read(text, &self.options().secret));
 		let now = Timestamp::now();
 		let Some(token) = token.filter(|token| !token.is_expired(now)) else {
 			return Ok(None);
@@ -116,37 +174,38 @@ impl PdsHost {
 	/// End `visit`, answering the `set-cookie` that clears it.
 	pub async fn end_visit(&self, visit: &HostedVisit) -> Result<String> {
 		self.end_sign_in(&visit.did, &visit.sign_in.id).await?;
-		self.set_cookie("", Duration::ZERO).xok()
+		self.set_cookie(Self::COOKIE, "", Duration::ZERO).xok()
 	}
 
 	/// The account `name` that `password` signs in to on the host's own
 	/// pages: one its person chose, or a code of the operator's. An app
 	/// password never is. Where it names a login by another account, being
-	/// signed in as that one, `visit`, is what proves it.
+	/// signed in as that one, `visit`, is what proves it. `parts` are of the
+	/// request the browser made.
 	pub async fn sign_in_visitor(
 		&self,
+		parts: &RequestParts,
 		name: &str,
 		password: &str,
 		visit: Option<&HostedVisit>,
-	) -> Result<(HostedVisit, String)> {
-		let (did, approver) = if password.is_empty()
+	) -> Result<(HostedVisit, Vec<String>)> {
+		let proven = if password.is_empty()
 			&& let Some(visit) = visit
 		{
 			let proof = LoginProof::Account(visit.did.clone());
-			let (did, approval) = self.sign_in(name, proof).await?;
-			(did, approval.approver)
+			self.sign_in(name, proof).await?
 		} else {
 			match self.issued(name, password).await? {
-				Some((did, SignInMeans::Person)) => (did.clone(), did),
+				Some((proven, SignInMeans::Person)) => proven,
 				_ => {
 					let proof = LoginProof::Password(password.to_string());
-					let (did, approval) = self.sign_in(name, proof).await?;
-					(did, approval.approver)
+					self.sign_in_from(name, proof, self.known_browser(parts))
+						.await?
 				}
 			}
 		};
 		if matches!(
-			self.listing(&did).await?.status,
+			self.listing(&proven.did).await?.status,
 			AccountStatus::Takendown | AccountStatus::Suspended
 		) {
 			return Err(PdsRefusal::forbidden(
@@ -155,7 +214,7 @@ impl PdsHost {
 			)
 			.into());
 		}
-		self.begin_visit(&did, &approver).await
+		self.begin_visit(&proven).await
 	}
 
 	/// The fields of a form one of the host's own pages sent.
@@ -172,20 +231,17 @@ impl PdsHost {
 		(call.parts, form).xok()
 	}
 
-	/// Change `did`'s password to `password`, `current` being the one it has,
-	/// ending every other sign in but `kept`.
+	/// Change the password of whoever `visit` is to `password`, `current`
+	/// being the one they have, ending every sign in but theirs.
 	pub async fn change_password(
 		&self,
-		did: &Did,
+		visit: &HostedVisit,
 		current: &str,
 		password: &str,
-		kept: Option<&str>,
 	) -> Result {
-		if self.login(did).await?.is_some() {
-			let proof = LoginProof::Password(current.to_string());
-			self.sign_in(did.as_str(), proof).await?;
-		}
-		self.set_password(did, password, kept).await?;
+		let (did, id) = (&visit.did, visit.sign_in.id.as_str());
+		self.prove_again(did, id, current).await?;
+		self.set_password(did, password, Some(id)).await?;
 		self.tell_password_changed(did).await;
 		OK
 	}
@@ -218,18 +274,23 @@ impl PdsHost {
 		held.xok()
 	}
 
-	/// Delete `did` for good, spending the `code` sent for
-	/// [`Delete`](CodePurpose::Delete), `password` being the one it has.
-	pub async fn delete_account(
+	/// Delete the account of whoever `visit` is for good, `password` being
+	/// the one they have and `code` one sent for
+	/// [`Delete`](CodePurpose::Delete).
+	pub async fn delete_own_account(
 		&self,
-		did: &Did,
+		visit: &HostedVisit,
 		password: &str,
 		code: &str,
 	) -> Result {
-		if self.login(did).await?.is_some() {
-			let proof = LoginProof::Password(password.to_string());
-			self.sign_in(did.as_str(), proof).await?;
-		}
+		self.prove_again(&visit.did, &visit.sign_in.id, password)
+			.await?;
+		self.delete_account(&visit.did, code).await
+	}
+
+	/// Delete `did` for good, spending the `code` sent for
+	/// [`Delete`](CodePurpose::Delete).
+	pub(super) async fn delete_account(&self, did: &Did, code: &str) -> Result {
 		self.spend_code(
 			self.account(did).await?.rows(),
 			code,

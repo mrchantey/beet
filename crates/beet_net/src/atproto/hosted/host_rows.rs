@@ -143,6 +143,13 @@ pub struct HostedArrival {
 	/// The first operation of a did this host issues, `None` for an account
 	/// arriving with one.
 	pub genesis: Option<PlcOperation>,
+	/// How it is signed in to from the first, so one finished later is no
+	/// account that nobody can enter.
+	#[serde(default)]
+	pub login: Option<HostedLogin>,
+	/// Where it is written to, sealed.
+	#[serde(default)]
+	pub email: Option<HostedEmail>,
 }
 
 impl TableStoreRow for HostedArrival {

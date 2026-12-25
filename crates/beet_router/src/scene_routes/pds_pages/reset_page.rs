@@ -34,7 +34,7 @@ impl ResetPage {
 						visitor.password("password"),
 					)
 					.await?;
-				visitor.sign_in_as(&did).await
+				visitor.sign_in_as(did.as_str()).await
 			}
 			_ => Err(PdsRefusal::invalid("the form asks for nothing").into()),
 		}

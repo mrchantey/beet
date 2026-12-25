@@ -136,10 +136,9 @@ pub struct AppCode {
 	pub mac: SmolStr,
 	/// What was asked.
 	pub request: AppRequest,
-	/// The account.
-	pub did: Did,
-	/// Who said yes.
-	pub approver: SmolStr,
+	/// Who said yes, and what they were signed in by, which must stand still
+	/// as the code is redeemed.
+	pub proven: ProvenSignIn,
 	/// The sign in it was redeemed for: one redeemed again was stolen, so
 	/// ends it.
 	pub sign_in: Option<SmolStr>,
@@ -442,19 +441,17 @@ impl PdsHost {
 		request.xok()
 	}
 
-	/// Let the app that asked at `uri` in as `did`, `approver` having said
-	/// so, answering where to send them. What proved it was them is the
-	/// caller's to have asked.
+	/// Let the app that asked at `uri` in as the account of whoever `proven`
+	/// is, who has said so, answering where to send them.
 	pub async fn approve_app(
 		&self,
 		uri: &str,
-		did: &Did,
-		approver: &str,
+		proven: &ProvenSignIn,
 	) -> Result<String> {
 		let request = self.take_request(uri).await?;
-		self.listing(did).await?;
+		self.listing(&proven.did).await?;
 		// each scope read as this account's
-		ScopeGrants::parse(&request.scope, did)?;
+		ScopeGrants::parse(&request.scope, &proven.did)?;
 		let code = Es256Key::encode(&SecureRandom::new()?.bytes::<32>());
 		let redirect = request.redirect(self.url(), &[("code", &code)])?;
 		self.rows()
@@ -462,8 +459,7 @@ impl PdsHost {
 			.put(AppCode {
 				mac: self.code_mac(&code),
 				request,
-				did: did.clone(),
-				approver: approver.into(),
+				proven: proven.clone(),
 				sign_in: None,
 				expiry: Timestamp::now() + Self::CODE_LIFETIME,
 			})
@@ -560,10 +556,8 @@ impl PdsHost {
 		else {
 			return Err(Self::invalid_grant("the code is unknown"));
 		};
-		let account = self.account(&row.did).await?;
-		let sign_ins = account.rows().table::<HostedSignIn>();
 		if let Some(sign_in) = &row.sign_in {
-			sign_ins.remove(sign_in.as_str()).await?;
+			self.end_sign_in(&row.proven.did, sign_in).await?;
 			return Err(Self::invalid_grant(
 				"the code was redeemed before, so its sign in has ended",
 			));
@@ -593,22 +587,29 @@ impl PdsHost {
 				thumbprint,
 				client_key: app.key.clone(),
 			},
-			row.approver.clone(),
+			row.proven.approver.clone(),
 			now,
 		)?;
 		// spent before the sign in is made, so only one redeemer makes one
 		row.sign_in = Some(sign_in.id.clone());
 		// kept until whoever stole it would have tried
 		row.expiry = now + AppRequest::LIFETIME;
-		let did = row.did.clone();
+		let proven = row.proven.clone();
 		match table.put_if(row, Precondition::Matches(cid)).await {
 			Err(err) if TableError::is_conflict(&err) => {
 				return Err(Self::invalid_grant("the code is being redeemed"));
 			}
 			other => other?,
 		};
-		sign_ins.put(sign_in.clone()).await?;
-		(did, sign_in).xok()
+		self.keep_sign_in(&proven.did, &sign_in, &proven.proof)
+			.await
+			.map_err(|err| match PdsRefusal::of(&err) {
+				Some(_) => Self::invalid_grant(
+					"whoever let the app in has been signed out since",
+				),
+				None => err,
+			})?;
+		(proven.did, sign_in).xok()
 	}
 
 	async fn redeem_refresh(

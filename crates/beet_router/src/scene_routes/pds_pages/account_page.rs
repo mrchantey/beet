@@ -21,7 +21,7 @@ impl AccountPage {
 		let kept = Some(visit.sign_in.id.as_str());
 		match act.as_str() {
 			"sign-out" => {
-				visitor.cookie = Some(host.end_visit(&visit).await?);
+				visitor.cookies = vec![host.end_visit(&visit).await?];
 				return PdsOutcome::Go(Self::PATH.into()).xok();
 			}
 			"end" => {
@@ -39,6 +39,7 @@ impl AccountPage {
 						&did,
 						visitor.need("name", "what it is for")?,
 						visitor.field("privileged").is_some(),
+						&SignInProof::SignIn(visit.sign_in.id.clone()),
 					)
 					.await?;
 				PdsNotice::new(
@@ -57,10 +58,9 @@ impl AccountPage {
 			}
 			"password" => {
 				host.change_password(
-					&did,
+					&visit,
 					visitor.password("current"),
 					visitor.password("password"),
-					kept,
 				)
 				.await?;
 				PdsNotice::new(
@@ -136,8 +136,8 @@ impl AccountPage {
 					.with_next("delete")
 			}
 			"delete" => {
-				host.delete_account(
-					&did,
+				host.delete_own_account(
+					&visit,
 					visitor.password("current"),
 					visitor.need("code", "the code you were sent")?,
 				)
@@ -320,7 +320,9 @@ impl AccountPage {
 		did: &Did,
 		message: &PdsNotice,
 	) -> Result<Option<impl Bundle + use<>>> {
-		if !visitor.host.sends_mail() {
+		if !visitor.host.sends_mail()
+			|| visitor.host.check_personal(did).await.is_err()
+		{
 			return Ok(None);
 		}
 		let email = visitor.host.email(did).await?;

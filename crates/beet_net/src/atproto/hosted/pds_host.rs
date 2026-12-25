@@ -1,4 +1,5 @@
 //! [`PdsHost`]: a PDS of many accounts.
+use super::account_mail::AccountPerson;
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
@@ -468,6 +469,18 @@ impl PdsHost {
 		handle: &str,
 		rotation_keys: Vec<SmolStr>,
 	) -> Result<Did> {
+		self.create_account_of(handle, rotation_keys, default())
+			.await
+	}
+
+	/// [`create_account`](Self::create_account), `person` able to enter it
+	/// from the first.
+	pub(super) async fn create_account_of(
+		&self,
+		handle: &str,
+		rotation_keys: Vec<SmolStr>,
+		person: AccountPerson,
+	) -> Result<Did> {
 		let handle = self.check_handle(handle)?;
 		for key in &rotation_keys {
 			AccountKey::parse(key)?;
@@ -489,7 +502,8 @@ impl PdsHost {
 		.sign(signer)
 		.await?;
 		let did = genesis.genesis_did()?;
-		self.begin(&did, &handle, &keys, Some(genesis)).await?;
+		self.begin(&did, &handle, &keys, Some(genesis), person)
+			.await?;
 		did.xok()
 	}
 
@@ -500,20 +514,30 @@ impl PdsHost {
 	/// ## Errors
 	/// Errors where the handle is taken, or neither a name this host gives
 	/// nor one resolving to `did`.
-	pub async fn adopt_account(&self, did: &Did, handle: &str) -> Result {
+	pub(super) async fn adopt_account(
+		&self,
+		did: &Did,
+		handle: &str,
+		person: AccountPerson,
+	) -> Result {
 		let handle = self.check_handle_of(did, handle).await?;
-		self.begin(did, &handle, &AccountKeys::generate()?, None)
+		self.begin(did, &handle, &AccountKeys::generate()?, None, person)
 			.await
 	}
 
-	/// Claim an account's did and handle, its keys beside the claim, then
-	/// make it.
+	/// Claim an account's did, handle and address, its keys and how it is
+	/// entered beside the claim, then make it.
+	///
+	/// ## Errors
+	/// Errors with [`PENDING`](Self::PENDING) where it is claimed and could
+	/// not be made at once.
 	async fn begin(
 		&self,
 		did: &Did,
 		handle: &str,
 		keys: &AccountKeys,
 		genesis: Option<PlcOperation>,
+		person: AccountPerson,
 	) -> Result {
 		let rows = self.rows();
 		let listings = rows.table::<HostedListing>();
@@ -548,6 +572,8 @@ impl PdsHost {
 					did: did.clone(),
 					keys: HostedKeys::seal(&self.options.secret, did, keys)?,
 					genesis,
+					login: person.login,
+					email: self.seal_email(did, &person.email)?.xsome(),
 				},
 				Precondition::Any,
 			)?,
@@ -573,14 +599,44 @@ impl PdsHost {
 		{
 			writes.push(handles.remove_write(old, Precondition::Any));
 		}
+		if let Some(address) = &person.email.address {
+			writes.push(self.mailbox_write(did, address, Precondition::Absent)?);
+		}
 		self.expects(did).await?;
 		match rows.apply(writes).await {
 			Err(err) if TableError::is_conflict(&err) => {
-				return Err(Self::handle_taken(handle));
+				return Err(match &person.email.address {
+					Some(address)
+						if self.find_mailbox(address).await?.is_some() =>
+					{
+						Self::mailbox_taken()
+					}
+					_ => Self::handle_taken(handle),
+				});
 			}
 			other => other?,
 		}
-		self.finish(did).await
+		self.finish(did).await.map_err(|err| {
+			error!("{did} is claimed and not yet made: {err}");
+			PdsRefusal::new(
+				Self::PENDING,
+				format!(
+					"the directory of accounts did not answer, so yours is \
+					 finished as soon as it does: sign in as {handle} in a few \
+					 minutes"
+				),
+			)
+			.with_status(StatusCode::SERVICE_UNAVAILABLE)
+			.into()
+		})
+	}
+
+	/// The refusal of an account that is begun all the same.
+	const PENDING: &'static str = "AccountPending";
+
+	/// Whether `err` says an account was refused and nothing kept of it.
+	pub(super) fn is_refused_whole(err: &BevyError) -> bool {
+		PdsRefusal::of(err).is_some_and(|refusal| refusal.name != Self::PENDING)
 	}
 
 	/// Make the account `did` claimed here, and where its did is new tell
@@ -612,6 +668,18 @@ impl PdsHost {
 			.create_account(AccountStatus::Deactivated, Vec::new())
 			.await?;
 		lock(&self.memory.keys).insert(did.clone(), Arc::new(keys));
+		// one changed since this was first tried stands
+		let first = |put: Result<_>| match put {
+			Err(err) if !TableError::is_conflict(&err) => Err(err),
+			_ => OK,
+		};
+		let rows = account.rows();
+		if let Some(login) = arrival.login {
+			first(rows.table().put_if(login, Precondition::Absent).await)?;
+		}
+		if let Some(email) = arrival.email {
+			first(rows.table().put_if(email, Precondition::Absent).await)?;
+		}
 		if let Some(genesis) = &arrival.genesis {
 			let directory = self.directory();
 			if directory.latest(did).await?.is_none() {

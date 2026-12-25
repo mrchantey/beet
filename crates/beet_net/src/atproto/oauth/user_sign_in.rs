@@ -733,7 +733,11 @@ mod test {
 			.unwrap();
 		let landed = host
 			.host
-			.approve_app(&request, &ada, ada.as_str())
+			.approve_app(&request, &ProvenSignIn {
+				approver: ada.as_str().into(),
+				did: ada.clone(),
+				proof: SignInProof::Operator,
+			})
 			.await
 			.unwrap();
 		page.finish(&landed).await.unwrap().as_str().xpect_eq(TODOS);

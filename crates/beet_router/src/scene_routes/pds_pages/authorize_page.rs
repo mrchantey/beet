@@ -72,11 +72,7 @@ impl AuthorizePage {
 				}
 				visitor
 					.host
-					.approve_app(
-						&request.uri,
-						&visit.did,
-						&visit.sign_in.approver,
-					)
+					.approve_app(&request.uri, &visit.proven())
 					.await?
 					.xmap(PdsOutcome::Go)
 					.xok()

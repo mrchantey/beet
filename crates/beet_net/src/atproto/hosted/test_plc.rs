@@ -2,6 +2,8 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
+use core::sync::atomic::AtomicBool;
+use core::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 type PlcLogs = Arc<Mutex<HashMap<Did, Vec<PlcEntry>>>>;
@@ -13,6 +15,8 @@ pub struct TestPlc {
 	/// Its address.
 	pub url: String,
 	operations: PlcLogs,
+	/// Whether it answers nothing.
+	is_down: Arc<AtomicBool>,
 }
 
 impl TestPlc {
@@ -20,10 +24,18 @@ impl TestPlc {
 	pub async fn spawn() -> Self {
 		let operations = PlcLogs::default();
 		let held = operations.clone();
+		let is_down = Arc::<AtomicBool>::default();
+		let down = is_down.clone();
 		let url = HttpServer::spawn_test(exchange_ext::handler_async(
 			move |request: Request| {
 				let held = held.clone();
+				let is_down = down.load(Ordering::Relaxed);
 				async move {
+					if is_down {
+						return Response::from_status(
+							StatusCode::SERVICE_UNAVAILABLE,
+						);
+					}
 					Self::answer(&held, request)
 						.await
 						.unwrap_or_else(|err| {
@@ -36,7 +48,16 @@ impl TestPlc {
 			},
 		))
 		.await;
-		Self { url, operations }
+		Self {
+			url,
+			operations,
+			is_down,
+		}
+	}
+
+	/// Whether it answers nothing from now on.
+	pub fn set_down(&self, is_down: bool) {
+		self.is_down.store(is_down, Ordering::Relaxed);
 	}
 
 	/// Take `operation` as `did`'s latest, whether or not it follows.

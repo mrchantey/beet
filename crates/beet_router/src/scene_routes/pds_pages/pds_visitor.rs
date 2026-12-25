@@ -26,8 +26,8 @@ pub(super) struct PdsVisitor {
 	pub form: HashMap<String, String>,
 	/// Who they are signed in as.
 	pub visit: Option<HostedVisit>,
-	/// The `set-cookie` they are answered with.
-	pub cookie: Option<String>,
+	/// Each `set-cookie` they are answered with.
+	pub cookies: Vec<String>,
 }
 
 /// What came of a form.
@@ -100,7 +100,7 @@ impl PdsVisitor {
 			host,
 			parts,
 			form,
-			cookie: None,
+			cookies: Vec::new(),
 		};
 		let mut status = StatusCode::OK;
 		let notice = match posts {
@@ -231,11 +231,12 @@ impl PdsVisitor {
 		.fold(response, |response, (name, value)| {
 			response.with_header(name, value)
 		});
-		match self.cookie {
-			Some(cookie) => response.with_header("set-cookie", &cookie),
-			None => response,
-		}
-		.xok()
+		self.cookies
+			.iter()
+			.fold(response, |response, cookie| {
+				response.with_header("set-cookie", cookie)
+			})
+			.xok()
 	}
 
 	/// What the form, or the address, has at `name`.
@@ -289,26 +290,26 @@ impl PdsVisitor {
 
 	/// Sign in with the form's `name` and `password`.
 	pub async fn sign_in(&mut self) -> Result<PdsOutcome> {
-		let name = self.need("name", "your handle or email address")?;
-		let password = self.password("password");
-		let (visit, cookie) = self
+		let name = self
+			.need("name", "your handle or email address")?
+			.to_string();
+		self.sign_in_as(&name).await
+	}
+
+	/// Sign in as `name` with the form's `password`, one just chosen too.
+	pub async fn sign_in_as(&mut self, name: &str) -> Result<PdsOutcome> {
+		let (visit, cookies) = self
 			.host
-			.sign_in_visitor(name, password, self.visit.as_ref())
+			.sign_in_visitor(
+				&self.parts,
+				name,
+				self.password("password"),
+				self.visit.as_ref(),
+			)
 			.await?;
-		self.enter(visit, cookie);
-		PdsOutcome::Go(self.onward()?).xok()
-	}
-
-	/// Sign in as `did`, who has just proven it is them.
-	pub async fn sign_in_as(&mut self, did: &Did) -> Result<PdsOutcome> {
-		let (visit, cookie) = self.host.begin_visit(did, did).await?;
-		self.enter(visit, cookie);
-		PdsOutcome::Go(self.onward()?).xok()
-	}
-
-	fn enter(&mut self, visit: HostedVisit, cookie: String) {
 		self.visit = Some(visit);
-		self.cookie = Some(cookie);
+		self.cookies = cookies;
+		PdsOutcome::Go(self.onward()?).xok()
 	}
 
 	/// Who they are signed in as.

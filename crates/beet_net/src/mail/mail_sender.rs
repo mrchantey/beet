@@ -11,6 +11,12 @@ impl MailAddress {
 	/// The longest address mail is sent to, RFC 5321.
 	const MAX_LEN: usize = 254;
 
+	/// Whether `text` is meant as an address rather than a handle, which
+	/// some write with an `@` before it.
+	pub fn is_named(text: &str) -> bool {
+		text.trim().find('@').is_some_and(|index| index > 0)
+	}
+
 	/// The mailbox `address` names, its domain in lower case. Whether anyone
 	/// reads it only a message answered says.
 	///

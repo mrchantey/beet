@@ -51,6 +51,13 @@ pub struct AccountEmail {
 	pub pending: Option<MailAddress>,
 }
 
+/// Whoever an account is begun for: how they enter it and are written to.
+#[derive(Default, Clone)]
+pub(super) struct AccountPerson {
+	pub login: Option<HostedLogin>,
+	pub email: AccountEmail,
+}
+
 /// An account as a person asks for it.
 #[derive(Default, Clone)]
 pub struct SignUp {
@@ -73,7 +80,7 @@ impl PdsHost {
 	/// The account `name` is: a handle, a did, or an address one confirmed.
 	pub async fn find_person(&self, name: &str) -> Result<Did> {
 		let name = name.trim();
-		match name.find('@').is_some_and(|at| at > 0) {
+		match MailAddress::is_named(name) {
 			true => self
 				.find_mailbox(&MailAddress::parse(name)?)
 				.await?
@@ -82,7 +89,7 @@ impl PdsHost {
 		}
 	}
 
-	async fn find_mailbox(&self, address: &MailAddress) -> Result<Option<Did>> {
+	pub(super) async fn find_mailbox(&self, address: &MailAddress) -> Result<Option<Did>> {
 		self.rows()
 			.table::<HostedMailbox>()
 			.get(self.mailbox_mac(address).as_str())
@@ -134,6 +141,21 @@ impl PdsHost {
 	}
 
 	async fn put_email(&self, did: &Did, email: &AccountEmail) -> Result {
+		self.account(did)
+			.await?
+			.rows()
+			.table()
+			.put(self.seal_email(did, email)?)
+			.await?;
+		OK
+	}
+
+	/// `email` as `did`'s partition holds it.
+	pub(super) fn seal_email(
+		&self,
+		did: &Did,
+		email: &AccountEmail,
+	) -> Result<HostedEmail> {
 		let seal = |address: &Option<MailAddress>| -> Result<Option<Value>> {
 			address
 				.as_ref()
@@ -148,22 +170,23 @@ impl PdsHost {
 				.map(Value::Bytes)
 				.xok()
 		};
-		self.account(did)
-			.await?
-			.rows()
-			.table()
-			.put(HostedEmail {
-				address: seal(&email.address)?,
-				pending: seal(&email.pending)?,
-			})
-			.await?;
-		OK
+		HostedEmail {
+			address: seal(&email.address)?,
+			pending: seal(&email.pending)?,
+		}
+		.xok()
 	}
 
 	/// Whether this host sends mail.
 	pub fn sends_mail(&self) -> bool { self.options().mail.is_some() }
 
-	/// Send `text` to `to`, no more often than is of use to anyone.
+	/// Count one more message to `to`, asked for by whoever `limit` is of.
+	async fn count_mail(&self, limit: TryLimit, to: &MailAddress) -> Result {
+		self.count_try(limit, &to.as_str().to_lowercase()).await
+	}
+
+	/// Send `text` to `to`. One that tells them what was done to their account
+	/// is never counted, or whoever did it could first use up the count.
 	async fn send(
 		&self,
 		to: &MailAddress,
@@ -173,8 +196,6 @@ impl PdsHost {
 		let sender = self.options().mail.as_ref().ok_or_else(|| {
 			PdsRefusal::invalid("this host sends no mail, ask whoever runs it")
 		})?;
-		self.count_try(TryLimit::MAIL, &to.as_str().to_lowercase())
-			.await?;
 		sender
 			.send(Mail::new(to.clone(), subject, text))
 			.await
@@ -238,6 +259,7 @@ impl PdsHost {
 				self.name()
 			))
 		})?;
+		self.count_mail(TryLimit::MAIL, &to).await?;
 		let code = self.create_code(did, purpose).await?;
 		self.send(
 			&to,
@@ -250,7 +272,11 @@ impl PdsHost {
 	/// Take `address` as one `did` gives, sending a code there that
 	/// [`confirm_email`](Self::confirm_email) takes. The address it had
 	/// stands until then.
+	///
+	/// ## Errors
+	/// Errors for an account signed in to as others.
 	pub async fn ask_email(&self, did: &Did, address: &MailAddress) -> Result {
+		self.check_personal(did).await?;
 		let mut email = self.email(did).await?;
 		email.pending = Some(address.clone());
 		self.put_email(did, &email).await?;
@@ -262,6 +288,7 @@ impl PdsHost {
 		let to = self.email(did).await?.pending.ok_or_else(|| {
 			PdsRefusal::invalid("this account has no address to confirm")
 		})?;
+		self.count_mail(TryLimit::MAIL, &to).await?;
 		let code = self
 			.keep_code(self.account(did).await?.rows(), HostedCode {
 				address: Some(self.mailbox_mac(&to)),
@@ -283,6 +310,7 @@ impl PdsHost {
 	/// Errors where the code is another address's, or the address another
 	/// account's.
 	pub async fn confirm_email(&self, did: &Did, code: &str) -> Result {
+		self.check_personal(did).await?;
 		let mut email = self.email(did).await?;
 		let address = email.pending.take().ok_or_else(|| {
 			PdsRefusal::invalid("this account has no address to confirm")
@@ -299,17 +327,14 @@ impl PdsHost {
 			)
 			.into());
 		}
-		self.claim_mailbox(did, &address).await?;
-		let old = email.address.replace(address.clone());
+		let old = email.address.replace(address.clone()).filter(|old| {
+			self.mailbox_mac(old) != mac
+		});
+		// the old one leads nowhere from the moment the new one leads here
+		self.claim_mailbox(did, &address, old.as_ref()).await?;
 		self.put_email(did, &email).await?;
-		if let Some(old) = old
-			&& self.mailbox_mac(&old) != mac
-		{
-			self.rows()
-				.table::<HostedMailbox>()
-				.remove(self.mailbox_mac(&old).as_str())
-				.await?;
-			self.send(
+		if let Some(old) = old {
+			let told = self.send(
 				&old,
 				&format!("Your address for {} was changed", self.name()),
 				format!(
@@ -320,33 +345,62 @@ impl PdsHost {
 					self.name()
 				),
 			)
-			.await
+			.await;
 			// it was changed all the same
-			.ok();
+			if let Err(err) = told {
+				warn!("{did} was not told its address was changed: {err}");
+			}
 		}
 		OK
 	}
 
-	/// Take `address` as `did`'s in the host's rows.
-	async fn claim_mailbox(&self, did: &Did, address: &MailAddress) -> Result {
+	/// Take `address` as `did`'s in the host's rows, in place of `old`.
+	async fn claim_mailbox(
+		&self,
+		did: &Did,
+		address: &MailAddress,
+		old: Option<&MailAddress>,
+	) -> Result {
 		let table = self.rows().table::<HostedMailbox>();
-		let row = HostedMailbox {
-			mac: self.mailbox_mac(address),
-			did: did.clone(),
-		};
-		match table.put_if(row.clone(), Precondition::Absent).await {
-			Err(err) if TableError::is_conflict(&err) => {
-				match table.get(row.key()).await? {
-					Some(held) if held == row => OK,
-					_ => Err(Self::mailbox_taken()),
+		ConflictRetry::default()
+			.run(|| async {
+				let mac = self.mailbox_mac(address);
+				let held = match table.get_with_cid(mac.as_str()).await? {
+					Some((held, _)) if held.did != *did => {
+						return Err(Self::mailbox_taken());
+					}
+					Some((_, cid)) => Precondition::Matches(cid),
+					None => Precondition::Absent,
+				};
+				let mut writes = vec![self.mailbox_write(did, address, held)?];
+				if let Some(old) = old {
+					writes.push(table.remove_write(
+						self.mailbox_mac(old).as_str(),
+						Precondition::Any,
+					));
 				}
-			}
-			Err(err) => Err(err),
-			Ok(_) => OK,
-		}
+				self.rows().apply(writes).await
+			})
+			.await
 	}
 
-	fn mailbox_taken() -> BevyError {
+	/// The write making `address` `did`'s, `held` being what it is now.
+	pub(super) fn mailbox_write(
+		&self,
+		did: &Did,
+		address: &MailAddress,
+		held: Precondition,
+	) -> Result<TableWrite> {
+		self.rows().table().put_write(
+			HostedMailbox {
+				mac: self.mailbox_mac(address),
+				did: did.clone(),
+			},
+			held,
+		)
+	}
+
+	pub(super) fn mailbox_taken() -> BevyError {
 		PdsRefusal::new(
 			"EmailNotAvailable",
 			"another account here has that address",
@@ -369,6 +423,7 @@ impl PdsHost {
 	/// where they have one, its name: which of the two is told to them
 	/// alone.
 	pub async fn send_sign_up(&self, address: &MailAddress) -> Result {
+		self.count_mail(TryLimit::ASKED, address).await?;
 		if let Some(did) = self.find_mailbox(address).await? {
 			let handle = self.listing(&did).await?.handle;
 			return self
@@ -440,33 +495,27 @@ impl PdsHost {
 		};
 		let begun = self
 			.by_invitation(asked.invite.as_deref().unwrap_or_default(), async {
-				self.create_account(&asked.handle, Vec::new()).await
+				let person = AccountPerson {
+					login,
+					email: AccountEmail {
+						address: asked
+							.email
+							.as_ref()
+							.map(|(address, _)| address.clone()),
+						pending: None,
+					},
+				};
+				self.create_account_of(&asked.handle, Vec::new(), person)
+					.await
 			})
 			.await;
-		let did = match begun {
-			Ok(did) => did,
-			Err(err) => {
-				// a name refused is asked for again with the code in hand
-				if let Some(spent) = spent
-					&& PdsRefusal::of(&err).is_some()
-				{
-					self.rows().table().put(spent).await?;
-				}
-				return Err(err);
-			}
-		};
-		if let Some(login) = login {
-			self.set_login(&did, login, None).await?;
+		// a name refused is asked for again with the code in hand
+		if let (Err(err), Some(spent)) = (&begun, spent)
+			&& Self::is_refused_whole(err)
+		{
+			self.rows().table().put(spent).await?;
 		}
-		if let Some((address, _)) = &asked.email {
-			self.claim_mailbox(&did, address).await?;
-			self.put_email(&did, &AccountEmail {
-				address: Some(address.clone()),
-				pending: None,
-			})
-			.await?;
-		}
-		did.xok()
+		begun
 	}
 
 	/// Send whoever has an account here by `address` a code for a new
@@ -494,8 +543,15 @@ impl PdsHost {
 			let Some(did) = self.find_mailbox(&address).await? else {
 				continue;
 			};
+			if self.check_personal(&did).await.is_err()
+				|| self.count_mail(TryLimit::ASKED, &address).await.is_err()
+			{
+				continue;
+			}
 			let code = self
 				.keep_code(self.rows(), HostedCode {
+					address: Some(self.mailbox_mac(&address)),
+					login: self.login(&did).await?.map(|login| login.round),
 					did: Some(did),
 					..HostedCode::new(CodePurpose::Reset)
 				})
@@ -511,14 +567,19 @@ impl PdsHost {
 				)
 				.await;
 			if let Err(err) = sent {
-				debug!("a reset was not sent: {err}");
+				warn!("a reset was not sent: {err}");
 			}
 		}
 		OK
 	}
 
 	/// Sign in with `password` from now on to the account `code` was sent
-	/// for, answering it. Every sign in to it ends.
+	/// for, answering it. Every sign in to it ends, and every code for
+	/// another password.
+	///
+	/// ## Errors
+	/// Errors where the password was changed since the code was sent, or the
+	/// address it was sent to is no longer the account's.
 	pub async fn reset_password(
 		&self,
 		code: &str,
@@ -526,11 +587,28 @@ impl PdsHost {
 	) -> Result<Did> {
 		// refused before the code is spent
 		let login = self.password_login(password)?;
-		let did = self
+		let spent = self
 			.spend_code(self.rows(), code, CodePurpose::Reset)
-			.await?
+			.await?;
+		let did = spent
 			.did
 			.ok_or_else(|| bevyhow!("a reset is of an account"))?;
+		let mailbox = self
+			.rows()
+			.table::<HostedMailbox>()
+			.get(spent.address.unwrap_or_default().as_str())
+			.await?;
+		let round = self.login(&did).await?.map(|login| login.round);
+		if mailbox.is_none_or(|mailbox| mailbox.did != did)
+			|| round != spent.login
+		{
+			return Err(PdsRefusal::new(
+				"InvalidToken",
+				"your password or address was changed since this code was sent",
+			)
+			.into());
+		}
+		self.check_personal(&did).await?;
 		self.set_login(&did, login, None).await?;
 		self.tell_password_changed(&did).await;
 		did.xok()
@@ -557,7 +635,7 @@ impl PdsHost {
 		}
 		.await;
 		if let Err(err) = told {
-			debug!("a changed password was not told of: {err}");
+			warn!("{did} was not told its password was changed: {err}");
 		}
 	}
 

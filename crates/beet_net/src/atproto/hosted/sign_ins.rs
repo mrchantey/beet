@@ -179,6 +179,10 @@ pub struct HostedCode {
 	/// The MAC of the address it was sent to, for one that proves it.
 	#[serde(default)]
 	pub address: Option<SmolStr>,
+	/// How the account was signed in to as it was sent, by
+	/// [`round`](HostedLogin::round), for one that changes that.
+	#[serde(default)]
+	pub login: Option<SmolStr>,
 }
 
 /// Text a person copies: letters and digits nothing else looks like, in
@@ -243,6 +247,7 @@ impl HostedCode {
 			expiry: Timestamp::now() + Self::LIFETIME,
 			did: None,
 			address: None,
+			login: None,
 		}
 	}
 }

@@ -9,6 +9,7 @@ const PASSWORD: &str = "correct horse battery";
 /// A host that keeps passwords and sends mail, each read back.
 struct Mailing {
 	pds: TestPds,
+	plc: TestPlc,
 	mail: MemoryMail,
 }
 
@@ -16,9 +17,10 @@ impl Mailing {
 	async fn new() -> Self {
 		let mail = MemoryMail::default();
 		let sender = MailSender::new(mail.clone());
+		let plc = TestPlc::spawn().await;
 		let pds = TestPds::spawn_with(
 			Did::parse(EmulatorPds::TEST_DID).unwrap(),
-			TestPlc::spawn().await,
+			plc.clone(),
 			move |options| {
 				options.keep_passwords(
 					PasswordVerifier::new(PasswordKeys::generate().unwrap())
@@ -31,7 +33,7 @@ impl Mailing {
 			},
 		)
 		.await;
-		Self { pds, mail }
+		Self { pds, plc, mail }
 	}
 
 	fn host(&self) -> &PdsHost { &self.pds.host }
@@ -60,6 +62,34 @@ impl Mailing {
 			})
 			.await
 			.unwrap()
+	}
+
+	/// Ask for a new password for whoever `email` is the address of.
+	async fn reset(&self, email: &str) {
+		let address = MailAddress::parse(email).unwrap();
+		self.host().send_password_reset(&address).await.unwrap();
+		self.host().settle_owed().await.unwrap();
+	}
+
+	/// Sign in to `ada.pds.example` as a browser sending `cookies` does.
+	async fn visit(
+		&self,
+		cookies: Option<&str>,
+		password: &str,
+	) -> Result<(HostedVisit, Vec<String>)> {
+		let request = Request::get(&self.pds.url);
+		let request = match cookies {
+			Some(cookies) => request.with_header_raw("cookie", cookies),
+			None => request,
+		};
+		self.host()
+			.sign_in_visitor(
+				&request.into_parts().0,
+				"ada.pds.example",
+				password,
+				None,
+			)
+			.await
 	}
 
 	async fn session(&self, name: &str, password: &str) -> Result<XrpcPds> {
@@ -122,7 +152,7 @@ async fn gets_back_in_by_email() {
 	session["email"].as_str().unwrap().xpect_eq(ADA);
 	session["emailConfirmed"].as_bool().unwrap().xpect_true();
 	let (app, _) = host
-		.create_app_password(&did, "laptop", false)
+		.create_app_password(&did, "laptop", false, &SignInProof::Operator)
 		.await
 		.unwrap();
 	mailing.session("ada.pds.example", &app).await.unwrap();
@@ -197,11 +227,15 @@ async fn limits_guesses() {
 		}
 		refused(mailing.session(name, PASSWORD).await, "RateLimitExceeded");
 	}
-	// by whichever name it is guessed at
+	// an address runs out by itself, or it would say whose it is
+	for _ in 0..10 {
+		refused(
+			mailing.session(ADA, "a wrong guess").await,
+			"AuthenticationRequired",
+		);
+	}
 	refused(mailing.session(ADA, PASSWORD).await, "RateLimitExceeded");
-	let address = MailAddress::parse(ADA).unwrap();
-	mailing.host().send_password_reset(&address).await.unwrap();
-	mailing.host().settle_owed().await.unwrap();
+	mailing.reset(ADA).await;
 	mailing
 		.host()
 		.reset_password(&mailing.code(ADA), "another password")
@@ -364,12 +398,12 @@ async fn signs_in_as_another() {
 	)
 	.await
 	.unwrap();
-	let (did, approval) = host
+	let proven = host
 		.sign_in("club.pds.example", LoginProof::Account(ada.clone()))
 		.await
 		.unwrap();
-	did.xpect_eq(club);
-	approval.approver.xpect_eq(ada);
+	proven.did.xpect_eq(club.clone());
+	proven.approver.as_str().xpect_eq(ada.as_str());
 	refused(
 		host.sign_in("club.pds.example", LoginProof::Account(bob))
 			.await,
@@ -379,6 +413,158 @@ async fn signs_in_as_another() {
 		mailing.session("club.pds.example", PASSWORD).await,
 		"AuthenticationRequired",
 	);
+	// so none of its people takes it from the others by email
+	refused(
+		host.ask_email(&club, &MailAddress::parse("club@example.com").unwrap())
+			.await,
+		"NotAuthorized",
+	);
+	host.set_login(
+		&ada,
+		AccountsLogin::login(core::slice::from_ref(&club)).unwrap(),
+		None,
+	)
+	.await
+	.unwrap();
+	let sent = mailing.mail.sent().len();
+	mailing.reset(ADA).await;
+	mailing.mail.sent().len().xpect_eq(sent);
+}
+
+/// Whatever rested on a password ends with it: a sign in just proven and not
+/// yet kept, an app let in and not yet arrived, a code sent before.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn a_new_password_ends_the_last() {
+	let mailing = Mailing::new().await;
+	let host = mailing.host();
+	let did = mailing.sign_up("ada.pds.example", ADA).await;
+	let proven = host
+		.sign_in(ADA, LoginProof::Password(PASSWORD.into()))
+		.await
+		.unwrap();
+	let (visit, _) = mailing.visit(None, PASSWORD).await.unwrap();
+	let sign_in = |proven: &ProvenSignIn| {
+		HostedSignIn::new(
+			SignInMeans::Browser,
+			proven.approver.clone(),
+			Timestamp::now(),
+		)
+		.unwrap()
+	};
+	for proven in [&proven, &visit.proven()] {
+		host.keep_sign_in(&did, &sign_in(proven), &proven.proof)
+			.await
+			.unwrap();
+	}
+	mailing.reset(ADA).await;
+	let late = mailing.code(ADA);
+	host.set_password(&did, "another password", None)
+		.await
+		.unwrap();
+	for proven in [&proven, &visit.proven()] {
+		refused(
+			host.keep_sign_in(&did, &sign_in(proven), &proven.proof)
+				.await,
+			"AuthenticationRequired",
+		);
+		refused(
+			host.create_app_password(&did, "late", false, &proven.proof)
+				.await,
+			"AuthenticationRequired",
+		);
+	}
+	host.sign_ins(&did).await.unwrap().len().xpect_eq(0);
+	refused(
+		host.reset_password(&late, "a third password").await,
+		"InvalidToken",
+	);
+	// nor does one sent to an address since replaced
+	mailing.reset(ADA).await;
+	let late = mailing.code(ADA);
+	let next = MailAddress::parse("ada@elsewhere.example").unwrap();
+	host.ask_email(&did, &next).await.unwrap();
+	host.confirm_email(&did, &mailing.code(next.as_str()))
+		.await
+		.unwrap();
+	refused(
+		host.reset_password(&late, "a third password").await,
+		"InvalidToken",
+	);
+	mailing
+		.session("ada.pds.example", "another password")
+		.await
+		.unwrap();
+}
+
+/// A stranger who runs out the guesses, or has codes sent, keeps nobody out
+/// who is in already and stops no message to them.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn a_stranger_keeps_nobody_out() {
+	let mailing = Mailing::new().await;
+	let host = mailing.host();
+	mailing.sign_up("ada.pds.example", ADA).await;
+	let (visit, cookies) = mailing.visit(None, PASSWORD).await.unwrap();
+	for _ in 0..10 {
+		refused(
+			mailing.visit(None, "a wrong guess").await,
+			"AuthenticationRequired",
+		);
+	}
+	refused(mailing.visit(None, PASSWORD).await, "RateLimitExceeded");
+	let known = cookies
+		.iter()
+		.map(|cookie| cookie.split(';').next().unwrap())
+		.collect::<Vec<_>>()
+		.join("; ");
+	mailing.visit(Some(&known), PASSWORD).await.unwrap();
+	// one made up is no browser anybody signed in from
+	let made_up = known.replace("pds_known=did", "pds_known=x.did");
+	refused(
+		mailing.visit(Some(&made_up), PASSWORD).await,
+		"RateLimitExceeded",
+	);
+	for _ in 0..8 {
+		mailing.reset(ADA).await;
+	}
+	mailing.code(ADA);
+	mailing.mail.sent().len().xpect_eq(3);
+	host.change_password(&visit, PASSWORD, "another password")
+		.await
+		.unwrap();
+	mailing
+		.mail
+		.sent()
+		.pop()
+		.unwrap()
+		.text
+		.xpect_contains("has a new password");
+	host.send_code(&visit.did, CodePurpose::Identity)
+		.await
+		.unwrap();
+}
+
+/// An account begun as the directory answers nothing is finished once it
+/// does, its person able to enter it.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn begins_an_account_later() {
+	let mailing = Mailing::new().await;
+	let host = mailing.host();
+	let address = MailAddress::parse(ADA).unwrap();
+	host.send_sign_up(&address).await.unwrap();
+	let asked = SignUp {
+		handle: "ada.pds.example".into(),
+		email: Some((address, mailing.code(ADA))),
+		password: Some(PASSWORD.into()),
+		invite: None,
+	};
+	mailing.plc.set_down(true);
+	refused(host.sign_up(&asked).await, "AccountPending");
+	mailing.plc.set_down(false);
+	host.tend_by(Timestamp::now() + Duration::from_hours(1))
+		.await
+		.unwrap();
+	mailing.session("ada.pds.example", PASSWORD).await.unwrap();
+	mailing.session(ADA, PASSWORD).await.unwrap();
 }
 
 /// An account's rows, stolen whole, hold neither its password nor its

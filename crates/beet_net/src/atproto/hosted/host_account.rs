@@ -3,6 +3,7 @@
 use super::host_auth::*;
 use super::pds_call::*;
 use super::sign_ins::CopiedText;
+use super::account_mail::AccountPerson;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -76,11 +77,12 @@ impl PdsHost {
 			"deleteAccount" => {
 				let input = call.input()?;
 				let did = input.need("did", Did::parse)?;
-				self.delete_account(
-					&did,
-					input.text("password").unwrap_or_default(),
-					input.required("token")?,
-				)
+				let password = input.text("password").unwrap_or_default();
+				if self.login(&did).await?.is_some() {
+					let proof = LoginProof::Password(password.to_string());
+					self.sign_in(did.as_str(), proof).await?;
+				}
+				self.delete_account(&did, input.required("token")?)
 				.await?;
 				PdsAnswer::done()
 			}
@@ -168,7 +170,12 @@ impl PdsHost {
 				let privileged =
 					input.0["privileged"].as_bool().unwrap_or(false);
 				let (password, row) = self
-					.create_app_password(&caller.did, name, privileged)
+					.create_app_password(
+						&caller.did,
+						name,
+						privileged,
+						&SignInProof::SignIn(caller.sign_in.id.clone()),
+					)
 					.await?;
 				PdsAnswer::json(value!({
 					"name": (row.name.as_str()),
@@ -375,13 +382,20 @@ impl PdsHost {
 			}
 			None => None,
 		};
+		let person = AccountPerson {
+			login,
+			email: AccountEmail {
+				address: None,
+				pending: email.clone(),
+			},
+		};
 		let did = self
 			.by_invitation(
 				input.text("inviteCode").unwrap_or_default(),
 				async {
 					match arriving {
 						Some(did) => {
-							self.adopt_account(&did, handle).await?;
+							self.adopt_account(&did, handle, person).await?;
 							did.xok()
 						}
 						None => {
@@ -390,23 +404,26 @@ impl PdsHost {
 								.map(SmolStr::new)
 								.into_iter()
 								.collect();
-							self.create_account(handle, recovery).await
+							self.create_account_of(handle, recovery, person)
+								.await
 						}
 					}
 				},
 			)
 			.await?;
-		if let Some(login) = login {
-			self.set_login(&did, login, None).await?;
-		}
-		if let Some(email) = email
-			&& let Err(err) = self.ask_email(&did, &email).await
+		if email.is_some()
+			&& let Err(err) = self.send_confirmation(&did).await
 		{
 			// the account is begun, and another code is asked for from it
 			debug!("a new account's address was not written to: {err}");
 		}
-		self.begin_session(&did, SignInMeans::Person, did.as_str())
-			.await
+		// its own maker is handed the first sign in to it
+		self.begin_session(SignInMeans::Person, &ProvenSignIn {
+			approver: did.as_str().into(),
+			did,
+			proof: SignInProof::Operator,
+		})
+		.await
 	}
 
 	/// Begin an account by `begin`, spending one use of `invite` where this
@@ -424,28 +441,28 @@ impl PdsHost {
 		// an invitation is spent on an account, never on a name refused; one
 		// begun whose did the directory never heard of is finished later
 		if let Err(err) = &begun
-			&& PdsRefusal::of(err).is_some()
+			&& Self::is_refused_whole(err)
 		{
 			self.count_invite(invite, true).await?;
 		}
 		begun
 	}
 
-	/// Sign `did` in by `means` as `approver` proved, answering as a session.
+	/// Sign whoever `proven` is in by `means`, answering as a session.
 	async fn begin_session(
 		&self,
-		did: &Did,
 		means: SignInMeans,
-		approver: &str,
+		proven: &ProvenSignIn,
 	) -> Result<Response> {
+		let did = &proven.did;
 		let account = self.account(did).await?;
 		let status = account
 			.account()
 			.await?
 			.map_or(AccountStatus::Deleted, |account| account.status);
 		let now = Timestamp::now();
-		let sign_in = HostedSignIn::new(means, approver, now)?;
-		account.rows().table().put(sign_in.clone()).await?;
+		let sign_in = HostedSignIn::new(means, proven.approver.clone(), now)?;
+		self.keep_sign_in(did, &sign_in, &proven.proof).await?;
 		self.session_with_tokens(did, status, &sign_in, now).await
 	}
 
@@ -499,18 +516,14 @@ impl PdsHost {
 		let input = call.input()?;
 		let name = input.required("identifier")?;
 		let password = input.required("password")?;
-		let (did, means, approver) = match self.issued(name, password).await? {
-			Some((did, means)) => {
-				let approver = did.clone();
-				(did, means, approver)
-			}
+		let (proven, means) = match self.issued(name, password).await? {
+			Some(issued) => issued,
 			None => {
 				let proof = LoginProof::Password(password.to_string());
-				let (did, approval) = self.sign_in(name, proof).await?;
-				(did, SignInMeans::Person, approval.approver)
+				(self.sign_in(name, proof).await?, SignInMeans::Person)
 			}
 		};
-		let status = self.listing(&did).await?.status;
+		let status = self.listing(&proven.did).await?.status;
 		if matches!(status, AccountStatus::Takendown | AccountStatus::Suspended)
 			&& input.0["allowTakendown"].as_bool().ok() != Some(true)
 		{
@@ -520,7 +533,7 @@ impl PdsHost {
 			)
 			.into());
 		}
-		self.begin_session(&did, means, approver.as_str()).await
+		self.begin_session(means, &proven).await
 	}
 
 	/// The sign in `text` is to the account `name`, where this host issued it
@@ -530,7 +543,7 @@ impl PdsHost {
 		&self,
 		name: &str,
 		text: &str,
-	) -> Result<Option<(Did, SignInMeans)>> {
+	) -> Result<Option<(ProvenSignIn, SignInMeans)>> {
 		let Ok(did) = self.find_person(name).await else {
 			return Ok(None);
 		};
@@ -540,17 +553,27 @@ impl PdsHost {
 			.table::<HostedAppPassword>()
 			.get(self.password_mac(text).as_str())
 			.await?;
+		let proven = |proof| ProvenSignIn {
+			approver: did.as_str().into(),
+			did: did.clone(),
+			proof,
+		};
 		if let Some(app) = app {
-			return Ok(Some((did, SignInMeans::AppPassword {
-				name: app.name,
-				privileged: app.privileged,
-			})));
+			return Ok(Some((
+				proven(SignInProof::AppPassword(app.mac)),
+				SignInMeans::AppPassword {
+					name: app.name,
+					privileged: app.privileged,
+				},
+			)));
 		}
 		match self
 			.spend_code(account.rows(), text, CodePurpose::SignIn)
 			.await
 		{
-			Ok(_) => Some((did, SignInMeans::Person)),
+			Ok(_) => {
+				Some((proven(SignInProof::Operator), SignInMeans::Person))
+			}
 			Err(err) if PdsRefusal::of(&err).is_some() => None,
 			Err(err) => return Err(err),
 		}
@@ -776,6 +799,7 @@ impl PdsHost {
 		did: &Did,
 		name: &str,
 		privileged: bool,
+		by: &SignInProof,
 	) -> Result<(String, HostedAppPassword)> {
 		let account = self.account(did).await?;
 		let table = account.rows().table::<HostedAppPassword>();
@@ -792,7 +816,14 @@ impl PdsHost {
 			privileged,
 			created: Timestamp::now(),
 		};
-		table.put(row.clone()).await?;
+		ConflictRetry::default()
+			.run(|| async {
+				let mut writes = Self::standing(account.rows(), by).await?;
+				writes
+					.push(table.put_write(row.clone(), Precondition::Absent)?);
+				account.rows().apply(writes).await
+			})
+			.await?;
 		(password, row).xok()
 	}
 

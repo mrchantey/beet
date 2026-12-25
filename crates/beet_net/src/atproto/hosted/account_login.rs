@@ -29,6 +29,11 @@ pub trait AccountLoginProvider: 'static + Send + Sync {
 	/// Take as long as [`check`](Self::check) does, for a name nobody here
 	/// has.
 	fn pretend(&self, _proof: &LoginProof) -> Result { OK }
+
+	/// Whether an account signed in to so is one person's, who may be written
+	/// to and choose a password by email. One of several is not: whichever of
+	/// them had the address would take it from the others.
+	fn is_personal(&self) -> bool { false }
 }
 
 /// What someone signing in shows.
@@ -57,13 +62,24 @@ pub struct HostedLogin {
 	pub provider: SmolStr,
 	/// What that one keeps, nothing that could be guessed against.
 	pub kept: Value,
-	/// When it was last changed.
-	pub changed: Timestamp,
+	/// Random and another each time it is chosen anew, so whatever rested on
+	/// the last is told from what rests on this.
+	pub round: SmolStr,
 }
 
 impl HostedLogin {
 	/// The key of the one row.
 	pub const KEY: &'static str = "self";
+
+	/// One newly chosen, which `provider` checks by what it `kept`.
+	pub fn new(provider: &str, kept: Value) -> Result<Self> {
+		Self {
+			provider: provider.into(),
+			kept,
+			round: Es256Key::encode(&SecureRandom::new()?.bytes::<9>()).into(),
+		}
+		.xok()
+	}
 }
 
 impl TableStoreRow for HostedLogin {
@@ -121,16 +137,10 @@ impl PasswordLogin {
 		verifier: &PasswordVerifier,
 		password: &str,
 	) -> Result<HostedLogin> {
-		Self::keep(verifier.keep(password)?)
-	}
-
-	fn keep(kept: KeptPassword) -> Result<HostedLogin> {
-		HostedLogin {
-			provider: Self::NAME.into(),
-			kept: Value::from_serde(&kept)?,
-			changed: Timestamp::now(),
-		}
-		.xok()
+		HostedLogin::new(
+			Self::NAME,
+			Value::from_serde(&verifier.keep(password)?)?,
+		)
 	}
 
 	fn try_check(
@@ -142,17 +152,16 @@ impl PasswordLogin {
 		let LoginProof::Password(password) = proof else {
 			return Ok(None);
 		};
-		let changed = login.changed;
 		let approval = |login| LoginApproval {
 			approver: did.clone(),
 			login,
 		};
-		match self.0.check(&login.kept.into_serde()?, &password)? {
+		match self.0.check(&login.kept.clone().into_serde()?, &password)? {
 			PasswordCheck::Wrong => None,
 			PasswordCheck::Right => Some(approval(None)),
 			PasswordCheck::Moved(kept) => Some(approval(Some(HostedLogin {
-				changed,
-				..Self::keep(kept)?
+				kept: Value::from_serde(&kept)?,
+				..login
 			}))),
 		}
 		.xok()
@@ -178,6 +187,8 @@ impl AccountLoginProvider for PasswordLogin {
 		}
 		OK
 	}
+
+	fn is_personal(&self) -> bool { true }
 }
 
 /// Signs someone in as an account because of who they are already signed in
@@ -191,12 +202,7 @@ impl AccountsLogin {
 
 	/// The login of an account that each of `accounts` signs in to.
 	pub fn login(accounts: &[Did]) -> Result<HostedLogin> {
-		HostedLogin {
-			provider: Self::NAME.into(),
-			kept: Value::from_serde(&accounts)?,
-			changed: Timestamp::now(),
-		}
-		.xok()
+		HostedLogin::new(Self::NAME, Value::from_serde(&accounts)?)
 	}
 }
 
@@ -242,7 +248,20 @@ impl TryLimit {
 		most: 10,
 		window: Duration::from_mins(15),
 	};
-	/// Messages sent to one address.
+	/// Proofs shown by one sign in, of who it is again.
+	pub const AGAIN: Self = Self {
+		name: "again",
+		..Self::SIGN_IN
+	};
+	/// Codes sent to one address for whoever asks, none of them known: no
+	/// more in a while than a code lasts, so one of those sent is still good
+	/// however many a stranger asks for.
+	pub const ASKED: Self = Self {
+		name: "asked",
+		most: 3,
+		window: HostedCode::LIFETIME,
+	};
+	/// Codes sent to one account's address for someone signed in to it.
 	pub const MAIL: Self = Self {
 		name: "mail",
 		most: 6,
@@ -266,10 +285,38 @@ impl TableStoreRow for HostedTries {
 	fn key(&self) -> TableKey { self.mac.clone().into() }
 }
 
+/// Someone who has shown they may sign in to an account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProvenSignIn {
+	/// The account.
+	pub did: Did,
+	/// Who they are: the account itself, or the one they are signed in as.
+	pub approver: SmolStr,
+	/// What showed it.
+	pub proof: SignInProof,
+}
+
+/// What let a sign in be made. It has to stand still at the moment the sign
+/// in is kept, so one checked against a password being changed is never kept
+/// after it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SignInProof {
+	/// How the account is signed in to, by its [`round`](HostedLogin::round).
+	Login(SmolStr),
+	/// The app password of this MAC.
+	AppPassword(SmolStr),
+	/// Another sign in to the account, by id.
+	SignIn(SmolStr),
+	/// Whoever runs the host, themself or by a code of theirs.
+	Operator,
+}
+
 impl PdsHost {
 	/// Whoever `proof` shows is signing in as `name`, a handle, a did or an
 	/// address an account confirmed. Tries are counted for each account, or
-	/// name nobody has, and a wrong one is answered as one for nobody.
+	/// text that is no account's name, and a wrong one is answered as one for
+	/// nobody.
 	///
 	/// ## Errors
 	/// Errors with `AuthenticationRequired` where it shows nobody who may,
@@ -278,28 +325,134 @@ impl PdsHost {
 		&self,
 		name: &str,
 		proof: LoginProof,
-	) -> Result<(Did, LoginApproval)> {
+	) -> Result<ProvenSignIn> {
+		self.sign_in_from(name, proof, None).await
+	}
+
+	/// [`sign_in`](Self::sign_in) from `browser`, the mark of one this account
+	/// was signed in to before, whose tries are counted by themselves: a
+	/// stranger's wrong guesses never keep out whoever is at it.
+	pub(super) async fn sign_in_from(
+		&self,
+		name: &str,
+		proof: LoginProof,
+		browser: Option<(Did, SmolStr)>,
+	) -> Result<ProvenSignIn> {
 		let found = self.find_person(name).await.ok();
-		let who = match &found {
-			Some(did) => did.to_string(),
-			None => name.trim().to_lowercase(),
+		let who = match (&found, browser) {
+			(Some(did), Some((known, mark))) if *did == known => {
+				format!("{did} {mark}")
+			}
+			// counted apart from the account's name, or running one out would
+			// tell whose address it is
+			(Some(did), _) if !MailAddress::is_named(name) => did.to_string(),
+			_ => name.trim().to_lowercase(),
 		};
 		self.count_try(TryLimit::SIGN_IN, &who).await?;
-		let approved = match found {
-			Some(did) => self
-				.check_login(&did, proof)
-				.await?
-				.map(|approval| (did, approval)),
+		let proven = match found {
+			Some(did) => self.check_login(&did, proof).await?,
 			None => {
 				self.pretend(&proof)?;
 				None
 			}
-		};
-		let Some(approved) = approved else {
-			return Err(Self::no_sign_in());
-		};
+		}
+		.ok_or_else(Self::no_sign_in)?;
 		self.forget_tries(TryLimit::SIGN_IN, &who).await?;
-		approved.xok()
+		proven.xok()
+	}
+
+	/// Have whoever is signed in to `did` by `sign_in` show again that they
+	/// know its `password`, where it has one.
+	pub(super) async fn prove_again(
+		&self,
+		did: &Did,
+		sign_in: &str,
+		password: &str,
+	) -> Result {
+		if self.login(did).await?.is_none() {
+			return OK;
+		}
+		let who = format!("{did} {sign_in}");
+		self.count_try(TryLimit::AGAIN, &who).await?;
+		let proof = LoginProof::Password(password.to_string());
+		self.check_login(did, proof).await?.ok_or_else(|| {
+			PdsRefusal::unauthorized(
+				"AuthenticationRequired",
+				"that is not the password you have",
+			)
+		})?;
+		self.forget_tries(TryLimit::AGAIN, &who).await
+	}
+
+	/// Keep `sign_in`, one to `did` that `proof` let be made, if it stands
+	/// still.
+	///
+	/// ## Errors
+	/// Errors as a wrong proof does where it no longer does.
+	pub(super) async fn keep_sign_in(
+		&self,
+		did: &Did,
+		sign_in: &HostedSignIn,
+		proof: &SignInProof,
+	) -> Result {
+		let account = self.account(did).await?;
+		let rows = account.rows();
+		ConflictRetry::default()
+			.run(|| async {
+				let mut writes = Self::standing(rows, proof).await?;
+				writes.push(
+					rows.table()
+						.put_write(sign_in.clone(), Precondition::Absent)?,
+				);
+				rows.apply(writes).await
+			})
+			.await
+	}
+
+	/// The writes that change nothing and land only while `proof` stands, for
+	/// what rests on it to land beside.
+	pub(super) async fn standing(
+		rows: &TableStore,
+		proof: &SignInProof,
+	) -> Result<Vec<TableWrite>> {
+		async fn unchanged<T: TableStoreRow>(
+			rows: &TableStore,
+			key: &str,
+			stands: impl FnOnce(&T) -> bool,
+		) -> Result<TableWrite> {
+			let table = rows.table::<T>();
+			let (row, cid) = table
+				.get_with_cid(key)
+				.await?
+				.filter(|(row, _)| stands(row))
+				.ok_or_else(|| {
+					PdsRefusal::unauthorized(
+						"AuthenticationRequired",
+						"what let this sign in be made has ended, so sign in \
+						 again",
+					)
+				})?;
+			table.put_write(row, Precondition::Matches(cid))
+		}
+		match proof {
+			SignInProof::Login(round) => {
+				unchanged::<HostedLogin>(rows, HostedLogin::KEY, |login| {
+					login.round == *round
+				})
+				.await?
+			}
+			SignInProof::AppPassword(mac) => {
+				unchanged::<HostedAppPassword>(rows, mac, |_| true).await?
+			}
+			SignInProof::SignIn(id) => {
+				let now = Timestamp::now();
+				unchanged::<HostedSignIn>(rows, id, |held| held.expiry > now)
+					.await?
+			}
+			SignInProof::Operator => return Ok(Vec::new()),
+		}
+		.xvec()
+		.xok()
 	}
 
 	/// The refusal of a sign in, which never says whether the name or the
@@ -323,7 +476,7 @@ impl PdsHost {
 		&self,
 		did: &Did,
 		proof: LoginProof,
-	) -> Result<Option<LoginApproval>> {
+	) -> Result<Option<ProvenSignIn>> {
 		let account = self.account(did).await?;
 		let table = account.rows().table::<HostedLogin>();
 		let held = table.get_with_cid(HostedLogin::KEY).await?;
@@ -334,6 +487,7 @@ impl PdsHost {
 			self.pretend(&proof)?;
 			return Ok(None);
 		};
+		let round = login.round.clone();
 		let checked =
 			provider.check(account.clone(), login, proof.clone()).await;
 		let approval = match checked {
@@ -356,7 +510,13 @@ impl PdsHost {
 				_ => {}
 			}
 		}
-		approval.xok()
+		approval
+			.map(|approval| ProvenSignIn {
+				did: did.clone(),
+				approver: approval.approver.as_str().into(),
+				proof: SignInProof::Login(round),
+			})
+			.xok()
 	}
 
 	/// How `did` is signed in to, `None` for an account that is only by a
@@ -368,6 +528,23 @@ impl PdsHost {
 			.table::<HostedLogin>()
 			.get(HostedLogin::KEY)
 			.await
+	}
+
+	/// Refuse to write to `did`, or let it choose a password by email, where
+	/// it is signed in to as [others](AccountLoginProvider::is_personal).
+	pub async fn check_personal(&self, did: &Did) -> Result {
+		let Some(login) = self.login(did).await? else {
+			return OK;
+		};
+		match self.options().logins.get(&login.provider) {
+			Some(provider) if provider.is_personal() => OK,
+			_ => Err(PdsRefusal::forbidden(
+				"NotAuthorized",
+				"this account is signed in to by the accounts of its people, \
+				 so has no address or password of its own",
+			)
+			.into()),
+		}
 	}
 
 	/// Sign in to `did` by `login` from now on, ending every sign in to it
@@ -384,13 +561,21 @@ impl PdsHost {
 		}
 		let account = self.account(did).await?;
 		let rows = account.rows();
+		// in this order, each is kept only while the one before it stands
 		rows.table().put(login).await?;
+		self.end_sign_ins(did, kept).await?;
 		let passwords = rows.table::<HostedAppPassword>();
 		for row in passwords.get_all().await? {
-			passwords.remove(row.key()).await?;
+			self.remove_app_password(did, &row.name).await?;
 		}
-		self.end_sign_ins(did, kept).await?;
-		self.forget_tries(TryLimit::SIGN_IN, did.as_str()).await
+		self.forget_tries(TryLimit::SIGN_IN, did.as_str()).await?;
+		match self.email(did).await?.address {
+			Some(address) => {
+				let address = address.as_str().to_lowercase();
+				self.forget_tries(TryLimit::SIGN_IN, &address).await
+			}
+			None => OK,
+		}
 	}
 
 	/// [`set_login`](Self::set_login) to `password`, newly chosen.

@@ -94,7 +94,13 @@ pub async fn PdsAppPassword(
 	let host = PdsService::host(&cx.caller).await?;
 	let did = host.find(&account).await?;
 	let (password, _) =
-		host.create_app_password(&did, &name, privileged).await?;
+		host.create_app_password(
+			&did,
+			&name,
+			privileged,
+			&SignInProof::Operator,
+		)
+		.await?;
 	Response::ok_text(password).xok()
 }
 
@@ -248,7 +254,15 @@ pub async fn PdsApproveApp(
 ) -> Result<Response> {
 	let host = PdsService::host(&cx.caller).await?;
 	let did = host.find(&account).await?;
-	Response::ok_text(host.approve_app(&request, &did, "operator").await?).xok()
+	Response::ok_text(
+		host.approve_app(&request, &ProvenSignIn {
+			did,
+			approver: "operator".into(),
+			proof: SignInProof::Operator,
+		})
+		.await?,
+	)
+	.xok()
 }
 
 /// Hand on whatever the accounts still owe and remove what has lapsed, what
