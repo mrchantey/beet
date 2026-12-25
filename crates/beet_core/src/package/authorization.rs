@@ -124,6 +124,88 @@ impl AuthorizationRecord {
 		self.permissions.len() != before
 	}
 
+	/// `ours` and `theirs`, two devices' versions of one package's
+	/// authorization, merged three ways against `base`, the version both
+	/// last synced, action by action: one either gave since stays given and
+	/// one either revoked is revoked, whatever else the other changed, so no
+	/// sync brings back what a user took away. `None` for a side holding no
+	/// authorization, one with nothing left in it among them, and for the
+	/// answer where nothing is.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let shop = PackageAddress::parse("@did:plc:beet/shop").unwrap();
+	/// let read = |collection: &str| {
+	/// 	let collection = Nsid::parse(collection).unwrap();
+	/// 	Permission::new(&collection, CollectionSource::Home, &[PermissionAction::Read]).unwrap()
+	/// };
+	/// let mut base = AuthorizationRecord::new(shop).unwrap();
+	/// base.authorize(&[read("org.beet.profile")]);
+	/// let mut theirs = base.clone();
+	/// theirs.authorize(&[read("org.beet.diary")]);
+	/// // revoked here, while another device allowed the diary
+	/// AuthorizationRecord::merge(Some(&base), None, Some(&theirs))
+	/// 	.unwrap()
+	/// 	.unwrap()
+	/// 	.permissions
+	/// 	.xpect_eq(vec![read("org.beet.diary")]);
+	/// ```
+	///
+	/// ## Errors
+	/// Errors as [`Permission::new`] does.
+	pub fn merge(
+		base: Option<&Self>,
+		ours: Option<&Self>,
+		theirs: Option<&Self>,
+	) -> Result<Option<Self>> {
+		let given = |side: Option<&Self>| {
+			side.into_iter()
+				.flat_map(|side| &side.permissions)
+				.flat_map(|permission| {
+					let (source, collection) =
+						(permission.source(), permission.collection());
+					permission
+						.actions()
+						.into_iter()
+						.map(move |action| (source, collection.clone(), action))
+				})
+				.collect::<BTreeSet<_>>()
+		};
+		let Some(package) = ours.or(theirs).map(|side| side.package.clone())
+		else {
+			return Ok(None);
+		};
+		let (base, ours, theirs) = (given(base), given(ours), given(theirs));
+		let mut merged =
+			BTreeMap::<(CollectionSource, Nsid), Vec<PermissionAction>>::new();
+		for held in ours.union(&theirs) {
+			let is_revoked = base.contains(held)
+				&& !(ours.contains(held) && theirs.contains(held));
+			if !is_revoked {
+				let (source, collection, action) = held.clone();
+				merged.entry((source, collection)).or_default().push(action);
+			}
+		}
+		let mut permissions = merged
+			.into_iter()
+			// a public repo is read by anyone, so its read alone is nothing
+			.filter(|((source, _), actions)| {
+				*source != CollectionSource::Public
+					|| actions.iter().any(|act| *act != PermissionAction::Read)
+			})
+			.map(|((source, collection), actions)| {
+				Permission::new(&collection, source, &actions)
+			})
+			.collect::<Result<Vec<_>>>()?;
+		permissions.sort();
+		(!permissions.is_empty())
+			.then_some(Self {
+				package,
+				permissions,
+			})
+			.xok()
+	}
+
 	/// The lexicon form of the record.
 	pub fn value_schema() -> ValueSchema {
 		let field = |key: &str, schema: ValueSchema, description: &str| {

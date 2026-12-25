@@ -12,9 +12,10 @@ use beet_core::prelude::*;
 /// </Show>
 /// ```
 ///
-/// Kept by a browser runtime alone, which is one person's: a server or a
-/// terminal over ssh is many people's at once, so it holds none and a binding
-/// to it reads nothing, ie a page as its server first renders it.
+/// Kept only by a runtime that is one person's, a browser's or a terminal
+/// serving nobody else: a server or a terminal over ssh is many people's at
+/// once, so it holds none and a binding to it reads nothing, ie a page as its
+/// server first renders it.
 ///
 /// Signed in, the account's [`Pds`](crate::prelude::Pds) is on the global
 /// entity too, so whatever declares no account of its own reads and writes
@@ -29,6 +30,23 @@ pub struct UserAccount {
 	/// Why the last sign in failed, or the session ended, in words for its
 	/// user.
 	pub failure: Option<SmolStr>,
+	/// Where the user consents, while a terminal waits for them to. A browser
+	/// leaves for it instead.
+	pub consent: Option<SmolStr>,
+}
+
+impl UserAccount {
+	/// Land this as who `world`'s user is, whatever is theirs read again
+	/// where it is another account ([`UserAccountChanged`]).
+	pub fn land(self, world: &mut World) {
+		let mut global = world.global_mut();
+		let last = global.get::<Self>().and_then(|last| last.did.clone());
+		let is_changed = last != self.did;
+		global.insert(self);
+		if is_changed {
+			world.trigger(UserAccountChanged);
+		}
+	}
 }
 
 /// The [`UserAccount`] is another account or none, or the same signed in

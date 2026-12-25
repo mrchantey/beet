@@ -152,6 +152,18 @@ impl SchemeToggle {
 		}
 	}
 
+	/// Observer: read the scheme set again as every layer is, ie another
+	/// tab's or another device's change of it.
+	#[cfg(feature = "scene")]
+	pub(crate) fn follow(
+		_ev: On<LayersRefreshed>,
+		mut toggles: Query<&mut SchemeToggle>,
+	) {
+		for mut toggle in toggles.iter_mut() {
+			toggle.read = false;
+		}
+	}
+
 	/// Observer: a click sets the scheme after the one set, read again from
 	/// where its user's writes land, so a click a served page queued
 	/// before its runtime booted cycles from what the record holds. The
@@ -372,15 +384,27 @@ impl SchemePin {
 			let fields = subject
 				.world()
 				.with(move |world: &mut World| {
-					UserFields::new(
-						world,
-						scope,
-						DefId::of::<Theme>(),
-						UserReach::Site,
-					)
+					// no scene built the runtime's own theme, so no
+					// patch of it can be a site's
+					SceneTarget::place(world, scope)
+						.is_ok()
+						.then(|| {
+							UserFields::new(
+								world,
+								scope,
+								DefId::of::<Theme>(),
+								UserReach::Site,
+							)
+						})
+						.transpose()
 				})
 				.await?;
-			let site = fields.read(&records).await?.get("scheme").ok().cloned();
+			let site = match fields {
+				Some(fields) => {
+					fields.read(&records).await?.get("scheme").ok().cloned()
+				}
+				None => None,
+			};
 			// a runtime with no home has only this site's
 			let home = match records.home(&UserTheme::collection()).await {
 				Ok(home) => home.and_then(|home| home.get("scheme").cloned()),
@@ -399,6 +423,35 @@ impl SchemePin {
 
 #[cfg(feature = "scene")]
 impl SchemePin {
+	/// Observer: copy the scheme again as every layer is read again, from
+	/// the theme the page wears, the outermost a scene declares, else the
+	/// runtime's own.
+	pub(crate) fn follow(
+		_ev: On<LayersRefreshed>,
+		themes: Query<(Entity, Option<&ChildOf>), With<Theme>>,
+		outer: AncestorQuery<Entity, With<Theme>>,
+		mut commands: Commands,
+	) {
+		if cfg!(not(target_arch = "wasm32")) {
+			return;
+		}
+		let global = outer.global_entity();
+		let outermost = themes
+			.iter()
+			.filter(|(theme, _)| *theme != global)
+			.find(|(_, parent)| {
+				parent.is_none_or(|parent| {
+					outer
+						.get(parent.parent())
+						.map_or(true, |theme| theme == global)
+				})
+			})
+			.map_or(global, |(theme, _)| theme);
+		commands.entity(outermost).queue_async_local(
+			async |theme: AsyncEntity| SchemePin::copy(&theme).await,
+		);
+	}
+
 	/// Release the page `toggle` sits in from its `?color-scheme` pin, a
 	/// click being its user changing their mind: the param leaves the
 	/// address, so `ColorSchemeScript` applies the pin again, and the scheme

@@ -1,32 +1,29 @@
-//! [`MovePrompt`]: the box asking the user of a package that went to another
-//! account whether what they keep for it goes too.
+//! [`RequestPrompt`]: the box a runtime asks its user in, over the page.
 use super::toast::overlay_style;
 use crate::prelude::*;
 use crate::style::Length;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
+use core::marker::PhantomData;
 
-/// The prompt a [`MoveRequest`] is answered by, over the page on every surface
-/// its runtime shows, a terminal following each button as any link: where the
-/// package went, and Take it along or Not now. The first is a [`CarrySpace`],
-/// the second drops the request and writes nothing, so the next visit asks
-/// again.
+/// The prompt a `Request` is answered by, over the page on every surface its
+/// runtime shows, a terminal following each button as any link: what it asks,
+/// and a button for each answer ([`UserRequest`]). Gone once the request is.
 ///
-/// The runtime's own, drawn by no page, since the package is what is asked
-/// about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
-pub struct MovePrompt {
-	/// The launch's root, carrying the request.
-	pub root: Entity,
+/// The runtime's own, drawn by no page, since what it asks about is the user's
+/// and not the package's.
+#[derive(Debug, Component)]
+pub struct RequestPrompt<Request: UserRequest> {
+	/// The entity carrying the request.
+	pub asking: Entity,
+	/// The request's type.
+	_marker: PhantomData<fn() -> Request>,
 }
 
-impl MovePrompt {
-	/// The class the prompt carries.
-	pub const CLASS: ClassName = ClassName::new_static("move-prompt");
-
+impl<Request: UserRequest> RequestPrompt<Request> {
 	/// Observer: draw a prompt on every surface shown as a request lands.
 	fn requested(
-		ev: On<Insert<MoveRequest>>,
+		ev: On<Insert<Request>>,
 		surfaces: Query<Entity, With<SurfaceRefs>>,
 		mut commands: Commands,
 	) {
@@ -38,43 +35,49 @@ impl MovePrompt {
 	/// Observer: draw each request waiting on a surface as its page is bound.
 	fn surface_bound(
 		ev: On<Insert<SurfaceRefs>>,
-		requests: Query<Entity, With<MoveRequest>>,
+		requests: Query<Entity, With<Request>>,
 		mut commands: Commands,
 	) {
-		for root in requests.iter() {
-			Self::draw(&mut commands, ev.event_target(), root);
+		for asking in requests.iter() {
+			Self::draw(&mut commands, ev.event_target(), asking);
 		}
 	}
 
-	/// Draw the request on `root` on `surface`, once.
-	fn draw(commands: &mut Commands, surface: Entity, root: Entity) {
+	/// Draw the request on `asking` on `surface`, once.
+	fn draw(commands: &mut Commands, surface: Entity, asking: Entity) {
 		commands.queue(move |world: &mut World| {
 			let is_drawn = world
-				.query_once::<(&MovePrompt, &ChildOf)>()
+				.query_once::<(&Self, &ChildOf)>()
 				.into_iter()
 				.any(|(prompt, parent)| {
-					prompt.root == root && parent.parent() == surface
+					prompt.asking == asking && parent.parent() == surface
 				});
 			if is_drawn || world.get_entity(surface).is_err() {
 				return;
 			}
-			let Some(summary) =
-				world.get::<MoveRequest>(root).map(MoveRequest::summary)
+			let Some(summary) = world
+				.get_entity(asking)
+				.ok()
+				.and_then(|entity| entity.get::<Request>())
+				.map(UserRequest::summary)
 			else {
 				return;
 			};
 			world.spawn((
 				ChildOf(surface),
-				Self { root },
+				Self {
+					asking,
+					_marker: PhantomData,
+				},
 				overlay_style((
 					crate::style::properties::InsetLeft,
 					Length::Rem(1.),
 				)),
 				rsx! {
-					<div role="alertdialog" {Classes::new([Self::CLASS])}>
+					<div role="alertdialog" {Classes::new([ClassName::new_static(Request::CLASS)])}>
 						<p>{summary}</p>
-						<button type="button" {OnSpawn::observe(Self::carry)}>"Take it along"</button>
-						" "<button type="button" {OnSpawn::observe(Self::not_now)}>"Not now"</button>
+						<button type="button" {OnSpawn::observe(Self::agree)}>{Request::AGREE}</button>
+						" "<button type="button" {OnSpawn::observe(Self::decline)}>{Request::DECLINE}</button>
 					</div>
 				},
 			));
@@ -83,52 +86,54 @@ impl MovePrompt {
 
 	/// Observer: despawn each prompt of a request that was answered.
 	fn erase(
-		ev: On<Remove<MoveRequest>>,
-		prompts: Query<(Entity, &MovePrompt)>,
+		ev: On<Remove<Request>>,
+		prompts: Query<(Entity, &Self)>,
 		mut commands: Commands,
 	) {
 		for (entity, _) in prompts
 			.iter()
-			.filter(|(_, prompt)| prompt.root == ev.event_target())
+			.filter(|(_, prompt)| prompt.asking == ev.event_target())
 		{
 			commands.entity(entity).try_despawn();
 		}
 	}
 
-	/// Take it along: the user's agreement.
-	fn carry(
+	/// The user agreed.
+	fn agree(
 		ev: On<PointerUp>,
-		prompts: AncestorQuery<&MovePrompt>,
+		prompts: AncestorQuery<&'static Self>,
 		mut commands: Commands,
 	) {
 		if let Ok(prompt) = prompts.get(ev.event_target()) {
-			commands.trigger(CarrySpace {
-				entity: prompt.root,
-			});
+			Request::agree(&mut commands.entity(prompt.asking));
 		}
 	}
 
-	/// Not now: drop the request, writing nothing.
-	fn not_now(
+	/// The user declined.
+	fn decline(
 		ev: On<PointerUp>,
-		prompts: AncestorQuery<&MovePrompt>,
+		prompts: AncestorQuery<&'static Self>,
 		mut commands: Commands,
 	) {
 		if let Ok(prompt) = prompts.get(ev.event_target()) {
-			commands.entity(prompt.root).try_remove::<MoveRequest>();
+			Request::decline(&mut commands.entity(prompt.asking));
 		}
 	}
 }
 
-/// Draws a [`MovePrompt`] wherever a [`MoveRequest`] waits.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct MovePromptPlugin;
+/// Draws a [`RequestPrompt`] wherever a `Request` waits.
+#[derive(Debug, Clone, Copy)]
+pub struct RequestPromptPlugin<Request>(PhantomData<fn() -> Request>);
 
-impl Plugin for MovePromptPlugin {
+impl<Request> Default for RequestPromptPlugin<Request> {
+	fn default() -> Self { Self(PhantomData) }
+}
+
+impl<Request: UserRequest> Plugin for RequestPromptPlugin<Request> {
 	fn build(&self, app: &mut App) {
-		app.add_observer(MovePrompt::requested)
-			.add_observer(MovePrompt::surface_bound)
-			.add_observer(MovePrompt::erase);
+		app.add_observer(RequestPrompt::<Request>::requested)
+			.add_observer(RequestPrompt::<Request>::surface_bound)
+			.add_observer(RequestPrompt::<Request>::erase);
 	}
 }
 
@@ -154,7 +159,7 @@ mod test {
 			ScenePlugin,
 			RecordPlugin,
 			SceneStorePlugin,
-			MovePromptPlugin,
+			RequestPromptPlugin::<MoveRequest>::default(),
 		)
 			.into_world();
 		let from = address("@did:web:ada.example/site");
@@ -181,8 +186,9 @@ mod test {
 			world.spawn(SurfaceRef(surface));
 			surface
 		};
-		let prompts =
-			|world: &mut World| world.query_once::<&MovePrompt>().len();
+		let prompts = |world: &mut World| {
+			world.query_once::<&RequestPrompt<MoveRequest>>().len()
+		};
 		let press = |world: &mut World, words: &str| {
 			let button = world
 				.query_once::<(&Value, &ChildOf)>()

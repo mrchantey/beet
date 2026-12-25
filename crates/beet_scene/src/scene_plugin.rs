@@ -165,7 +165,12 @@ impl Plugin for SceneStorePlugin {
 		#[cfg(feature = "json")]
 		app.register_type::<PackageSpaceStore>()
 			.add_observer(PackageSpaceStore::user_account_changed)
-			.add_observer(AccountTables::landed)
+			.add_observer(
+				AccountTables::landed::<beet_net::prelude::UserTableStore>,
+			)
+			.add_observer(
+				AccountTables::landed::<beet_net::prelude::HomeTableStore>,
+			)
 			.add_observer(MoveRequest::carry)
 			.add_observer(PackageMoves::space_landed)
 			.add_observer(PackageMoves::user_account_changed);

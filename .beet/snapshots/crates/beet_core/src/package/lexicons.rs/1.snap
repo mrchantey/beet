@@ -1357,6 +1357,20 @@
   "defs": {
     "main": {
       "collections": [
+        "org.beet.authorization"
+      ],
+      "key": "literal:self",
+      "title": "Beet home",
+      "type": "space"
+    }
+  },
+  "id": "org.beet.space.home",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "collections": [
         "org.beet.branch",
         "org.beet.package",
         "org.beet.release",

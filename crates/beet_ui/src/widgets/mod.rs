@@ -80,12 +80,12 @@ mod inline_svg;
 // `<Mermaid src>` reads through `beet_net`'s `BlobStore`.
 #[cfg(all(feature = "net", feature = "mermaid"))]
 mod mermaid;
-// a moved package's `MoveRequest`, `beet_scene`'s
-#[cfg(feature = "scene")]
-mod move_prompt;
 // a package's `PermissionRequest` for a record of the user's, `beet_scene`'s
 #[cfg(feature = "scene")]
 mod permission_prompt;
+// what a runtime asks its user, `beet_scene`'s `UserRequest`
+#[cfg(feature = "scene")]
+mod request_prompt;
 // a list of records' widgets, `beet_scene`'s `RecordRows`
 mod record_action;
 #[cfg(feature = "scene")]
@@ -128,12 +128,12 @@ pub use inline_svg::*;
 #[cfg(all(feature = "net", feature = "mermaid"))]
 pub use mermaid::*;
 #[cfg(feature = "scene")]
-pub use move_prompt::*;
-#[cfg(feature = "scene")]
 pub use permission_prompt::*;
 pub use record_action::*;
 #[cfg(feature = "scene")]
 pub use record_list::*;
+#[cfg(feature = "scene")]
+pub use request_prompt::*;
 #[cfg(feature = "scene")]
 pub use scene_editor::*;
 pub use schema_ui::*;

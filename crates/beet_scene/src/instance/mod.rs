@@ -38,6 +38,7 @@ pub(crate) use record_recovery::RecordRecovery;
 pub use record_rows::*;
 pub use scene_layers::LayeredPatch;
 pub use scene_layers::LayeredScene;
+pub use scene_layers::LayersRefreshed;
 pub use scene_layers::SceneLayers;
 pub use scene_target::*;
 pub(crate) use space_verbs::SpaceVerbs;
