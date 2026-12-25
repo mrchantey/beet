@@ -39,11 +39,13 @@ mod encode;
 pub mod field_name_ext;
 mod param_contract;
 mod param_error;
+mod path_pattern_modifier;
 mod request_params;
 mod resolve;
 mod value_reflect;
 
 pub use param_contract::*;
 pub use param_error::*;
+pub use path_pattern_modifier::*;
 pub use request_params::*;
 pub use resolve::*;

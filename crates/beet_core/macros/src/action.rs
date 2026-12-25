@@ -32,7 +32,8 @@
 //! # Params
 //!
 //! An extractor declares a request param by taking it. A `#[param]` parameter
-//! (the [`PropArg`] grammar: a doc comment and an optional `short = 'x'`) becomes
+//! (the [`PropArg`] grammar: a doc comment and an optional `short = 'x'`, or
+//! `path` below) becomes
 //! a field of a hidden `{Action}Params` struct, a `Params<T>` parameter takes
 //! a whole params group, and an `AnyParams` every param. All are parsed off
 //! the request before the body runs, through `?`, so an action taking params
@@ -40,6 +41,21 @@
 //! of its own reads them off the `RequestParts`. The same signature declares
 //! them: the component's `on_add` pushes their `ParamsDeclaration` into
 //! `RouteParams`, or `SubtreeParams` when the input carries a `Next`.
+//!
+//! A `#[param(path)]` is read from the route's path rather than a flag. The
+//! route's pattern is the path the scene names, then each path param in argument
+//! order, the argument's name the capture's and its type alone the segment: a
+//! `T` one, an `Option<T>` one or none, a `Vec<T>` one or more, an
+//! `Option<Vec<T>>` zero or more, and `#[param(path, rest)]` the remaining
+//! segments joined by `/` as one `T`.
+//!
+//! # Exchange
+//!
+//! `#[action(exchange)]` requires the `ExchangeOverload` adapting a typed action
+//! to request and response dispatch, and declares the params the two
+//! conversions read. A macro cannot test that the types convert, so the author
+//! says so, exactly where there is a conversion to make: an action already
+//! `Request -> Response` refuses it, as does one with no component to hold it.
 //!
 //! # The `on_add` hook
 //!
@@ -80,9 +96,16 @@ pub(crate) fn impl_action(
 fn parse(attr: TokenStream, item: ItemFn) -> syn::Result<TokenStream> {
 	// ── 1. Parse attributes ──
 	let attrs = AttributeMap::parse(attr)?;
+	if attrs.contains_key("route") {
+		synbail!(
+			&item.sig.ident,
+			"`#[action]` takes no `route`: the scene names the route, ie `<Route path=\"name\" {{{}}}/>`, the action declares each capture as a `#[param(path)]` argument, and `#[action(exchange)]` adapts one that is not `Request -> Response`",
+			item.sig.ident
+		);
+	}
 	attrs.assert_types(&[], &[
 		"result_out",
-		"route",
+		"exchange",
 		"pure",
 		"local",
 		"no_default",
@@ -91,10 +114,9 @@ fn parse(attr: TokenStream, item: ItemFn) -> syn::Result<TokenStream> {
 	let result_out = attrs.contains_key("result_out");
 	let is_pure = attrs.contains_key("pure");
 	let is_local = attrs.contains_key("local");
-	let has_route = attrs.contains_key("route");
+	let is_exchange = attrs.contains_key("exchange");
 	let no_default = attrs.contains_key("no_default");
 	let no_clone = attrs.contains_key("no_clone");
-	let route_expr: Option<&syn::Expr> = attrs.get("route");
 
 	// ── 2. Extract function data ──
 	let beet_action = pkg_ext::internal_or_beet("beet_action");
@@ -259,6 +281,10 @@ fn parse(attr: TokenStream, item: ItemFn) -> syn::Result<TokenStream> {
 	// action slot: its `MiddlewareList::on_add` hook pushes `into_action()` onto the
 	// host's `MiddlewareList` instead.
 	let is_middleware = has_next_type(in_type);
+	params.assert_path_params(is_middleware)?;
+	if is_exchange {
+		assert_exchange(&item.sig, has_component, in_type, &out_type)?;
+	}
 	let meta_expr =
 		make_meta_expr(&struct_ty, in_type, &out_type, &beet_action);
 	let provider_target = match has_fields {
@@ -273,7 +299,7 @@ fn parse(attr: TokenStream, item: ItemFn) -> syn::Result<TokenStream> {
 			action_expr,
 			in_type,
 			&out_type,
-			has_route,
+			is_exchange,
 			&beet_action,
 		)
 	});
@@ -284,13 +310,12 @@ fn parse(attr: TokenStream, item: ItemFn) -> syn::Result<TokenStream> {
 			is_middleware,
 			&beet_net,
 		),
-		declare_exchange: (has_component && has_route && !is_response(&out_type))
-			.then(|| {
-				let beet_router = pkg_ext::internal_or_beet("beet_router");
-				quote! {
-					#beet_router::prelude::route::declare_exchange::<#in_type, #out_type, _, _>(world.reborrow(), cx);
-				}
-			}),
+		declare_exchange: is_exchange.then(|| {
+			let beet_router = pkg_ext::internal_or_beet("beet_router");
+			quote! {
+				#beet_router::prelude::route::declare_exchange::<#in_type, #out_type, _, _>(world.reborrow(), cx);
+			}
+		}),
 		guard: (has_component && require_action.is_some()).then(|| {
 			quote! {
 				#beet_action::prelude::Action::<#in_type, #out_type>::assert_provider::<Self>(world.reborrow(), cx);
@@ -307,7 +332,6 @@ fn parse(attr: TokenStream, item: ItemFn) -> syn::Result<TokenStream> {
 		&fields,
 		require_action,
 		on_add.attr(),
-		route_expr,
 	)?;
 	let on_add_fn = on_add.make_fn(fn_name, generics, &bevy);
 	let clone_impl = (!no_clone && !has_derive(&fn_attrs, "Clone"))
@@ -766,6 +790,33 @@ struct ParamsGroup {
 	ty: Type,
 }
 
+/// The segment a path param's type spells, as far as a macro can see it: a
+/// type alias hides its `Option` or `Vec`, which the params contract still
+/// reads and the route tree build still checks.
+#[derive(Clone, Copy)]
+struct PathSegment {
+	/// Whether the type is an `Option`.
+	optional: bool,
+	/// Whether the type holds a `Vec`, one item per segment.
+	is_list: bool,
+	/// Whether the param takes every remaining segment.
+	greedy: bool,
+}
+
+impl PathSegment {
+	/// The segment `prop` captures.
+	fn of(prop: &PropArg) -> Self {
+		let inner = extract_wrapper_type(&prop.ty, "Option");
+		let is_list =
+			extract_wrapper_type(inner.unwrap_or(&prop.ty), "Vec").is_some();
+		Self {
+			optional: inner.is_some(),
+			is_list,
+			greedy: prop.rest || is_list,
+		}
+	}
+}
+
 impl ParamsGroup {
 	/// The group a `Params<T>` parameter takes, `None` for any other type.
 	fn parse(pt: &syn::PatType) -> Option<Self> {
@@ -778,7 +829,8 @@ impl ParamsGroup {
 }
 
 impl ActionParams {
-	/// Parse a `#[param]` parameter, which takes a doc comment and a `short`.
+	/// Parse a `#[param]` parameter, which takes a doc comment and either a
+	/// `short` or `path`.
 	fn parse_inline(pt: &syn::PatType) -> syn::Result<InlineParam> {
 		let prop = PropArg::parse(pt, "param")?;
 		if prop.required
@@ -788,13 +840,70 @@ impl ActionParams {
 		{
 			synbail!(
 				&prop.ident,
-				"a `#[param]` takes only `short = 'x'`: its type alone says whether it is required"
+				"a `#[param]` takes only `short = 'x'`, `path` and `rest`: its type alone says whether it is required"
+			);
+		}
+		if prop.rest && !prop.path {
+			synbail!(
+				&prop.ident,
+				"`rest` takes the rest of the route's path: write `#[param(path, rest)]`"
+			);
+		}
+		if prop.path && prop.short.is_some() {
+			synbail!(
+				&prop.ident,
+				"a path param is positional, so it has no short flag: remove `short`, or `path` for a flag"
+			);
+		}
+		if prop.rest && PathSegment::of(&prop).is_list {
+			synbail!(
+				&prop.ident,
+				"`rest` joins the segments into one value: take a `#[param(path, rest)] String`, or drop `rest` for a `Vec` holding each segment"
 			);
 		}
 		Ok(InlineParam {
 			pat: PropArg::param_pat_ident(pt, "param")?,
 			prop,
 		})
+	}
+
+	/// Refuse path params no pattern can hold, in argument order: one on
+	/// middleware, one after a greedy one, or a required one after an optional
+	/// one.
+	fn assert_path_params(&self, is_middleware: bool) -> syn::Result<()> {
+		let mut previous: Option<(&syn::Ident, PathSegment)> = None;
+		for prop in self
+			.inline
+			.iter()
+			.map(|param| &param.prop)
+			.filter(|prop| prop.path)
+		{
+			let ident = &prop.ident;
+			if is_middleware {
+				synbail!(
+					ident,
+					"middleware runs for every route beneath it, whose path is not its own: take `{ident}` in the route's action, or as a flag with `#[param]`"
+				);
+			}
+			let segment = PathSegment::of(prop);
+			match previous {
+				Some((greedy, PathSegment { greedy: true, .. })) => synbail!(
+					ident,
+					"`{greedy}` captures every remaining segment, so no path param follows it: move `{ident}` before `{greedy}`"
+				),
+				Some((optional, PathSegment { optional: true, .. }))
+					if !segment.optional =>
+				{
+					synbail!(
+						ident,
+						"`{ident}` is required after the optional `{optional}`, so a path leaving `{optional}` out is ambiguous: move `{ident}` before `{optional}`, or make it an `Option`"
+					)
+				}
+				_ => {}
+			}
+			previous = Some((ident, segment));
+		}
+		Ok(())
 	}
 
 	/// Whether the action takes no params.
@@ -818,15 +927,23 @@ impl ActionParams {
 				ident,
 				ty,
 				short,
+				path,
+				rest,
 				other_attrs,
 				..
 			} = prop;
-			let short = short.as_ref().map(|short| {
-				quote! { #[reflect(@#beet_core::prelude::ParamOptions::short(#short))] }
+			let options = match (short, path, rest) {
+				(Some(short), ..) => quote! { short(#short) }.into(),
+				(None, true, true) => quote! { rest() }.into(),
+				(None, true, false) => quote! { path() }.into(),
+				(None, false, _) => None,
+			}
+			.map(|options: TokenStream| {
+				quote! { #[reflect(@#beet_core::prelude::ParamOptions::#options)] }
 			});
 			quote! {
 				#(#other_attrs)*
-				#short
+				#options
 				#ident: #ty
 			}
 		});
@@ -908,6 +1025,34 @@ impl ActionParams {
 		}
 		.into()
 	}
+}
+
+/// Refuse `exchange` where it would adapt nothing.
+fn assert_exchange(
+	sig: &syn::Signature,
+	has_component: bool,
+	in_type: &TokenStream,
+	out_type: &TokenStream,
+) -> syn::Result<()> {
+	if !has_component {
+		synbail!(
+			sig,
+			"`#[action(exchange)]` requires `#[derive(Component)]`: the adapter is a component beside the action"
+		);
+	}
+	if has_next_type(in_type) {
+		synbail!(
+			sig,
+			"`#[action(exchange)]` adapts a route's action, and middleware wraps one: remove `exchange`"
+		);
+	}
+	if is_type(in_type, "Request") && is_response(out_type) {
+		synbail!(
+			sig,
+			"this action is already `Request -> Response`, so `exchange` adapts nothing: write a plain `#[action]`"
+		);
+	}
+	Ok(())
 }
 
 /// Whether an output type is already a `Response`, needing no conversion.
@@ -1274,20 +1419,17 @@ fn make_meta_expr(
 
 /// Build the `#[require(...)]` expression for the `Action` component.
 ///
-/// When `has_route` is true, requires both `Action<In, Out>` and an
+/// When `is_exchange` is true, requires both `Action<In, Out>` and an
 /// [`ActionOverload<Request, Response>`] adapting the typed action to
-/// request/response dispatch, unless the action already is one.
+/// request/response dispatch.
 fn make_require_action(
 	action_expr: TokenStream,
 	in_type: &TokenStream,
 	out_type: &TokenStream,
-	has_route: bool,
+	is_exchange: bool,
 	beet_action: &syn::Path,
 ) -> TokenStream {
-	// a `Request -> Response` handler is its own route action, so an adapter
-	// would never be invoked, and skipping it keeps the attribute usable in a
-	// crate beneath beet_router
-	if has_route && !(is_type(in_type, "Request") && is_response(out_type)) {
+	if is_exchange {
 		let beet_router = pkg_ext::internal_or_beet("beet_router");
 		quote! {
 			#beet_action::prelude::Action<#in_type, #out_type> = #action_expr,
@@ -1312,22 +1454,12 @@ fn make_struct_def(
 	fields: &[PropArg],
 	require_action: Option<TokenStream>,
 	on_add_attr: TokenStream,
-	route_expr: Option<&syn::Expr>,
 ) -> syn::Result<TokenStream> {
 	let has_component = has_derive(fn_attrs, "Component");
 
 	let require_action = match (has_component, require_action) {
 		(true, Some(expr)) => quote! { #[require(#expr)] },
 		_ => TokenStream::default(),
-	};
-
-	let require_path = if has_component && let Some(expr) = route_expr {
-		let beet_net = pkg_ext::internal_or_beet("beet_net");
-		quote! {
-			#[require(#beet_net::prelude::PathPartial = #beet_net::prelude::PathPartial::new(#expr))]
-		}
-	} else {
-		TokenStream::default()
 	};
 
 	let field_defs: Vec<TokenStream> = fields
@@ -1346,7 +1478,6 @@ fn make_struct_def(
 		#(#fn_attrs)*
 		#require_action
 		#on_add_attr
-		#require_path
 		#[allow(non_camel_case_types)]
 		#vis struct #fn_name #generics #where_clause #body
 	})
@@ -1360,7 +1491,7 @@ struct OnAdd {
 	author: Option<TokenStream>,
 	/// Pushes the declaration of the params the action takes.
 	declare_params: Option<TokenStream>,
-	/// Pushes the declaration of the params a route's exchange adapter reads.
+	/// Pushes the declaration of the params the exchange adapter reads.
 	declare_exchange: Option<TokenStream>,
 	/// The provider-integrity guard: fail loudly if a colocated explicit action
 	/// takes the slot this struct's `#[require]` provides.
@@ -1596,6 +1727,7 @@ fn make_turbofish(generics: &syn::Generics) -> TokenStream {
 #[cfg(test)]
 mod test {
 	use super::*;
+	use alloc::format;
 	use alloc::string::String;
 	use alloc::string::ToString;
 	use quote::quote;
@@ -1606,6 +1738,14 @@ mod test {
 
 	fn parse_err(attr: TokenStream, item: syn::ItemFn) -> String {
 		parse(attr, item).unwrap_err().to_string()
+	}
+
+	/// Assert `item` under `attr` is refused, naming each of `expected`.
+	fn assert_refused(attr: TokenStream, item: syn::ItemFn, expected: &[&str]) {
+		let err = parse_err(attr, item);
+		for expected in expected {
+			assert!(err.contains(expected), "no `{expected}` in `{err}`");
+		}
 	}
 
 	// -----------------------------------------------------------------------
@@ -2194,63 +2334,104 @@ mod test {
 	}
 
 	// -----------------------------------------------------------------------
-	// route attribute
+	// exchange attribute
 	// -----------------------------------------------------------------------
 
+	/// The adapter and the declaration of what it reads are one decision, so an
+	/// action answering a `Response` from a typed input still declares that
+	/// input's params.
 	#[test]
-	fn route_bare_adds_overload() {
-		let result = parse_str(quote!(route), syn::parse_quote! {
+	fn exchange_requires_and_declares_its_adapter() {
+		for (item, types) in [
+			(
+				syn::parse_quote! {
+					#[derive(Component, Reflect)]
+					async fn MyAction(val: i32) -> String { val.to_string() }
+				},
+				"i32 , String",
+			),
+			(
+				syn::parse_quote! {
+					#[derive(Component, Reflect)]
+					async fn Page(cx: ActionContext<Request>) -> Result<PageRequest> { todo!() }
+				},
+				"Request , PageRequest",
+			),
+			(
+				syn::parse_quote! {
+					#[derive(Component, Reflect)]
+					async fn Answer(cx: ActionContext<Params<Knobs>>) -> Result<Response> { todo!() }
+				},
+				"Params < Knobs > , Response",
+			),
+		] {
+			let result = parse_str(quote!(exchange), item);
+			assert!(result.contains(&format!(
+				"route :: exchange_overload :: < {types} , _ , _ >"
+			)));
+			assert!(result.contains(&format!(
+				"route :: declare_exchange :: < {types} , _ , _ >"
+			)));
+			assert!(!result.contains("PathPartial"));
+		}
+	}
+
+	/// An action already answering requests needs no adapter, so it names no
+	/// beet_router type and serves a crate beneath it.
+	#[test]
+	fn a_plain_action_has_no_adapter() {
+		let result = parse_str(quote!(), syn::parse_quote! {
 			#[derive(Component, Reflect)]
-			async fn MyAction(val: i32) -> String { val.to_string() }
+			async fn Get(cx: ActionContext<Request>) -> Result<Response> { todo!() }
 		});
-		assert!(result.contains("ExchangeOverload"));
-		assert!(result.contains("route :: exchange_overload ::"));
-		assert!(result.contains("Action <"));
+		assert!(!result.contains("beet_router"));
 		assert!(!result.contains("PathPartial"));
 	}
 
 	#[test]
-	fn route_with_path_adds_path_partial() {
-		let result = parse_str(quote!(route = "home"), syn::parse_quote! {
-			#[derive(Component, Reflect)]
-			async fn MyAction(val: i32) -> String { val.to_string() }
-		});
-		assert!(result.contains("ExchangeOverload"));
-		assert!(result.contains("Action <"));
-		assert!(result.contains("PathPartial"));
-		assert!(result.contains("PathPartial :: new (\"home\")"));
-	}
-
-	#[test]
-	fn route_with_expression_adds_path_partial() {
-		let result =
-			parse_str(quote!(route = get_route_path()), syn::parse_quote! {
+	fn exchange_is_refused_where_it_adapts_nothing() {
+		assert_refused(
+			quote!(exchange),
+			syn::parse_quote! {
 				#[derive(Component, Reflect)]
-				async fn MyAction(val: i32) -> String { val.to_string() }
-			});
-		assert!(result.contains("ExchangeOverload"));
-		assert!(result.contains("PathPartial"));
-		assert!(result.contains("PathPartial :: new (get_route_path ())"));
+				async fn Get(cx: ActionContext<Request>) -> Result<Response> { todo!() }
+			},
+			&["already `Request -> Response`", "write a plain `#[action]`"],
+		);
+		assert_refused(
+			quote!(exchange),
+			syn::parse_quote! {
+				async fn get(val: i32) -> String { val.to_string() }
+			},
+			&["requires `#[derive(Component)]`"],
+		);
+		assert_refused(
+			quote!(exchange),
+			syn::parse_quote! {
+				#[derive(Component, Reflect)]
+				async fn Wrap(cx: ActionContext<(Request, Next<Request, Response>)>) -> Result<Response> { todo!() }
+			},
+			&["middleware wraps one: remove `exchange`"],
+		);
 	}
 
+	/// The scene names a route, so the attribute takes neither form of it.
 	#[test]
-	fn route_without_component_no_path_partial() {
-		let result = parse_str(quote!(route = "home"), syn::parse_quote! {
-			async fn my_action(val: i32) -> String { val.to_string() }
-		});
-		assert!(!result.contains("PathPartial"));
-		assert!(!result.contains("# [require"));
-	}
-
-	#[test]
-	fn route_with_path_and_action_meta() {
-		let result = parse_str(quote!(route = "validate"), syn::parse_quote! {
-			#[derive(Component, Reflect)]
-			async fn Validate(input: String) -> String { input }
-		});
-		assert!(result.contains("ExchangeOverload"));
-		assert!(result.contains("PathPartial :: new (\"validate\")"));
-		assert!(result.contains("with_type_info"));
+	fn route_is_refused() {
+		for attr in [quote!(route), quote!(route = "get/:name")] {
+			assert_refused(
+				attr,
+				syn::parse_quote! {
+					#[derive(Component, Reflect)]
+					async fn Get(cx: ActionContext<Request>) -> Result<Response> { todo!() }
+				},
+				&[
+					"`<Route path=\"name\" {Get}/>`",
+					"`#[param(path)]`",
+					"`#[action(exchange)]`",
+				],
+			);
+		}
 	}
 
 	// -----------------------------------------------------------------------
@@ -2557,7 +2738,7 @@ mod test {
 	/// exchange declaration and the guard, in that order.
 	#[test]
 	fn generated_on_add_runs_in_order() {
-		let result = parse_str(quote!(route), syn::parse_quote! {
+		let result = parse_str(quote!(exchange), syn::parse_quote! {
 			#[derive(Component, Reflect)]
 			#[component(on_add = author_hook)]
 			async fn Serve(
@@ -2682,42 +2863,88 @@ mod test {
 		assert!(!result.contains("RouteParams :: declare"));
 	}
 
-	/// A route declares what its exchange adapter's conversions read, beside the
-	/// adapter it requires; one already answering a `Response` converts nothing.
+	/// A path param keeps its doc and its place in the signature, marked as a
+	/// segment of the path rather than a flag.
 	#[test]
-	fn route_declares_its_exchange() {
-		let result = parse_str(quote!(route), syn::parse_quote! {
+	fn path_params_declare_and_read() {
+		let result = parse_str(quote!(), syn::parse_quote! {
 			#[derive(Component, Reflect)]
-			async fn Page(cx: ActionContext<Request>) -> Result<PageRequest> {
-				todo!()
-			}
+			async fn Copy(
+				/// The store to read.
+				#[param(path)] from: SmolStr,
+				#[param] dry_run: bool,
+				#[param(path, rest)] url: Option<String>,
+				cx: ActionContext<Request>,
+			) -> Result<Response> { todo!() }
 		});
-		assert!(result.contains(
-			"route :: exchange_overload :: < Request , PageRequest , _ , _ >"
-		));
-		assert!(result.contains(
-			"route :: declare_exchange :: < Request , PageRequest , _ , _ >"
-		));
-		let result = parse_str(quote!(route), syn::parse_quote! {
-			#[derive(Component, Reflect)]
-			async fn Echo(cx: ActionContext<Request>) -> Result<Response> {
-				todo!()
-			}
-		});
-		assert!(!result.contains("declare_exchange"));
+		assert!(result.contains("The store to read."));
+		assert!(
+			result
+				.contains("ParamOptions :: path ())] from : SmolStr , dry_run")
+		);
+		assert!(
+			result
+				.contains("ParamOptions :: rest ())] url : Option < String >")
+		);
+		assert!(result.contains("let CopyParams { from , dry_run , url , }"));
 	}
 
-	/// A `Request -> Response` route needs no adapter, so the attribute names no
-	/// beet_router type and serves a crate beneath it.
+	/// Each path param no pattern could hold, beside what to write instead.
 	#[test]
-	fn request_response_route_needs_no_adapter() {
-		let result =
-			parse_str(quote!(route = "get/:name"), syn::parse_quote! {
+	fn unpatternable_path_params_are_refused() {
+		let refuse = |args: TokenStream, expected: [&str; 2]| {
+			let item = syn::parse2(quote! {
 				#[derive(Component, Reflect)]
-				async fn Get(cx: ActionContext<Request>) -> Result<Response> { todo!() }
-			});
-		assert!(result.contains("PathPartial :: new (\"get/:name\")"));
-		assert!(!result.contains("ExchangeOverload"));
+				async fn Bad(#args) -> Result<Response> { todo!() }
+			})
+			.unwrap();
+			assert_refused(quote!(), item, &expected);
+		};
+		refuse(quote! { #[param(rest)] url: String }, [
+			"`rest` takes the rest of the route's path",
+			"write `#[param(path, rest)]`",
+		]);
+		refuse(quote! { #[param(path, rest)] parts: Vec<String> }, [
+			"`rest` joins the segments into one value",
+			"drop `rest` for a `Vec`",
+		]);
+		refuse(
+			quote! { #[param(path, rest)] parts: Option<Vec<String>> },
+			[
+				"`rest` joins the segments into one value",
+				"drop `rest` for a `Vec`",
+			],
+		);
+		refuse(quote! { #[param(path, short = 'n')] name: String }, [
+			"a path param is positional",
+			"remove `short`",
+		]);
+		for greedy in [
+			quote! { #[param(path)] all: Vec<String> },
+			quote! { #[param(path, rest)] all: String },
+		] {
+			refuse(quote! { #greedy, #[param(path)] name: String }, [
+				"`all` captures every remaining segment",
+				"move `name` before `all`",
+			]);
+		}
+		refuse(
+			quote! { #[param(path)] page: Option<u32>, #[param(path)] name: String },
+			[
+				"`name` is required after the optional `page`",
+				"move `name` before `page`",
+			],
+		);
+		refuse(
+			quote! {
+				#[param(path)] name: String,
+				cx: ActionContext<(Request, Next<Request, Response>)>
+			},
+			[
+				"middleware runs for every route beneath it",
+				"take `name` in the route's action",
+			],
+		);
 	}
 
 	/// A bad param is the caller's `400`, which needs a `Result` to raise.

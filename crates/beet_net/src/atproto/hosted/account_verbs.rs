@@ -47,12 +47,12 @@ pub fn AccountVerbs(
 		plc_directory,
 	};
 	children![
-		(AccountKeyVerb, person.clone()),
-		(AccountUndoVerb, person.clone()),
-		(AccountMoveVerb, person.clone()),
-		(AccountCopyVerb, person.clone()),
-		(AccountHeldVerb, person.clone()),
-		(AccountRestoreVerb, person),
+		(PathPartial::new("key"), AccountKeyVerb, person.clone()),
+		(PathPartial::new("undo"), AccountUndoVerb, person.clone()),
+		(PathPartial::new("move"), AccountMoveVerb, person.clone()),
+		(PathPartial::new("copy"), AccountCopyVerb, person.clone()),
+		(PathPartial::new("held"), AccountHeldVerb, person.clone()),
+		(PathPartial::new("restore"), AccountRestoreVerb, person),
 	]
 }
 
@@ -241,12 +241,12 @@ impl Person {
 
 /// Make a key of your own and put it first in your did's list, so you can
 /// leave a host that is gone and undo what it does to who you are.
-#[action(route = "key/:account")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AccountKeyVerb(
 	/// The account, by handle or did.
-	#[param]
+	#[param(path)]
 	account: SmolStr,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
@@ -277,12 +277,12 @@ pub async fn AccountKeyVerb(
 
 /// Undo the last change made to your did by your host or anyone else whose
 /// key is after yours, within three days of it.
-#[action(route = "undo/:account")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AccountUndoVerb(
 	/// The account, by did, or by handle where that still finds it.
-	#[param]
+	#[param(path)]
 	account: SmolStr,
 	/// The change to go back to, by its cid in the did's log, the one before
 	/// the last unless given.
@@ -310,12 +310,12 @@ pub async fn AccountUndoVerb(
 
 /// Copy everything your account is to a store of your own: what is public,
 /// each private space and every file. Run it again to add what is new.
-#[action(route = "copy/:account")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AccountCopyVerb(
 	/// The account, by handle or did.
-	#[param]
+	#[param(path)]
 	account: SmolStr,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
@@ -326,7 +326,7 @@ pub async fn AccountCopyVerb(
 }
 
 /// What the copy has of your records, your private spaces and your files.
-#[action(route = "held")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AccountHeldVerb(cx: ActionContext<Request>) -> Result<Response> {
@@ -340,12 +340,12 @@ pub async fn AccountHeldVerb(cx: ActionContext<Request>) -> Result<Response> {
 
 /// Move your account to another host with everything in it, your did and who
 /// follows you as they were. One interrupted is finished by running it again.
-#[action(route = "move/:account")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AccountMoveVerb(
 	/// The account, by handle or did.
-	#[param]
+	#[param(path)]
 	account: SmolStr,
 	/// The address of the host it moves to.
 	#[param]
@@ -387,7 +387,7 @@ pub async fn AccountMoveVerb(
 
 /// Carry on at another host from the copy, with a key of your own, the host
 /// you had being gone.
-#[action(route = "restore")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AccountRestoreVerb(
@@ -409,6 +409,13 @@ pub async fn AccountRestoreVerb(
 	let key = Person::key().await?;
 	let arrival = Person::arrival(&pds, handle, email, invite).await?;
 	let resolver = PersonAccount::resolver(&cx.caller).await?;
-	copy.restore(&resolver, &key, &pds, &arrival).await?;
-	Response::ok_text(format!("your account is at {pds}")).xok()
+	let restored = copy.restore(&resolver, &key, &pds, &arrival).await?;
+	Response::ok_text(match restored.is_later {
+		true => format!(
+			"your account is at {pds}, with what it had there, which is later \
+			 than your copy"
+		),
+		false => format!("your account is at {pds}"),
+	})
+	.xok()
 }

@@ -13,7 +13,7 @@ use beet_core::prelude::*;
 /// ```sh
 /// beet vault/rekey --vault=infra/cert.pem.age --recipients=age1..,age1..
 /// ```
-#[action(route = "rekey")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn VaultRekey(

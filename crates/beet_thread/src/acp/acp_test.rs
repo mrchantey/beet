@@ -117,7 +117,7 @@ const CHOICE: &str = r#"
 		<CreateActor name="Person" kind="User" {UserInput}/>
 		<RepeatWhileFunctionCallOutput>
 			<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Call{tool:"ask-choice", arguments:{question:"Which color?", options:["red", "blue"]}}, Text("chosen")]}}>
-				<Router><AskChoice/></Router>
+				<Router><Route path="ask-choice" {AskChoice}/></Router>
 			</CreateActor>
 		</RepeatWhileFunctionCallOutput>
 	</Sequence></Repeat>

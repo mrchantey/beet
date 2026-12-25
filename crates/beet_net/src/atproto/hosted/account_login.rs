@@ -261,7 +261,13 @@ impl TryLimit {
 		most: 3,
 		window: HostedCode::LIFETIME,
 	};
-	/// Codes sent to one account's address for someone signed in to it.
+	/// Codes sent to one address for accounts it was given as, none of them
+	/// known to be its reader's.
+	pub const CONFIRM: Self = Self {
+		name: "confirm",
+		..Self::MAIL
+	};
+	/// Codes sent for one account to the address it confirmed.
 	pub const MAIL: Self = Self {
 		name: "mail",
 		most: 6,
@@ -339,6 +345,14 @@ impl PdsHost {
 		browser: Option<(Did, SmolStr)>,
 	) -> Result<ProvenSignIn> {
 		let found = self.find_person(name).await.ok();
+		// already signed in to, so there is nothing to guess, and counting it
+		// would let a stranger's guesses keep out everyone who may
+		if let (Some(did), LoginProof::Account(_)) = (&found, &proof) {
+			return self
+				.check_login(did, proof)
+				.await?
+				.ok_or_else(Self::no_sign_in);
+		}
 		let who = match (&found, browser) {
 			(Some(did), Some((known, mark))) if *did == known => {
 				format!("{did} {mark}")
@@ -631,14 +645,23 @@ impl PdsHost {
 			.await
 	}
 
-	/// End every sign in to `did` but `kept`.
+	/// End every sign in to `did` but `kept`, among them any that one of
+	/// them lets in as this is done.
 	pub async fn end_sign_ins(&self, did: &Did, kept: Option<&str>) -> Result {
-		for sign_in in self.sign_ins(did).await? {
-			if Some(sign_in.id.as_str()) != kept {
-				self.end_sign_in(did, &sign_in.id).await?;
+		let account = self.account(did).await?;
+		let sign_ins = account.rows().table::<HostedSignIn>();
+		loop {
+			// each is kept only while what let it in stands, so with none
+			// left there can be no more
+			let mut ending = sign_ins.get_all().await?;
+			ending.retain(|sign_in| Some(sign_in.id.as_str()) != kept);
+			if ending.is_empty() {
+				return OK;
+			}
+			for sign_in in ending {
+				sign_ins.remove(sign_in.id.as_str()).await?;
 			}
 		}
-		OK
 	}
 
 	/// Count one more try of `limit` on `who`, before what is tried is.

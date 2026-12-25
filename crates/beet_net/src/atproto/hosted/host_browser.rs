@@ -60,32 +60,55 @@ impl PdsHost {
 	}
 
 	/// The account the browser sending `parts` was signed in to before, and
-	/// the mark it was given then.
-	fn known_browser(&self, parts: &RequestParts) -> Option<(Did, SmolStr)> {
-		let text = self.read_cookie(parts, Self::KNOWN)?;
-		let (signed, mac) = text.rsplit_once('.')?;
-		let (did, mark) = signed.rsplit_once('.')?;
+	/// the mark it was given then, `None` once the account is signed in to
+	/// another way: whoever knew the last password gets no guesses at this
+	/// one by it.
+	async fn known_browser(
+		&self,
+		parts: &RequestParts,
+	) -> Result<Option<(Did, SmolStr)>> {
+		let Some((did, mark, mac)) =
+			self.read_cookie(parts, Self::KNOWN).and_then(|text| {
+				let (signed, mac) = text.rsplit_once('.')?;
+				let (did, mark) = signed.rsplit_once('.')?;
+				(Did::parse(did).ok()?, mark, Es256Key::decode(mac).ok()?)
+					.xsome()
+			})
+		else {
+			return Ok(None);
+		};
+		if self.account(&did).await.is_err() {
+			return Ok(None);
+		}
+		let signed = self.known_text(&did, mark).await?;
 		self.options()
 			.secret
-			.verify(
-				HostSecretUse::Tries,
-				format!("{} {signed}", Self::KNOWN).as_bytes(),
-				&Es256Key::decode(mac).ok()?,
-			)
-			.then_some((Did::parse(did).ok()?, mark.into()))
+			.verify(HostSecretUse::Tries, signed.as_bytes(), &mac)
+			.then(|| (did, mark.into()))
+			.xok()
+	}
+
+	/// What is signed of `mark`, one of a browser signed in to `did`.
+	async fn known_text(&self, did: &Did, mark: &str) -> Result<String> {
+		let round = self
+			.login(did)
+			.await?
+			.map(|login| login.round)
+			.unwrap_or_default();
+		format!("{} {did}.{mark} {round}", Self::KNOWN).xok()
 	}
 
 	/// The `set-cookie` marking a browser as one `did` was signed in to.
-	fn know_browser(&self, did: &Did) -> Result<String> {
+	async fn know_browser(&self, did: &Did) -> Result<String> {
 		let mark = Es256Key::encode(&SecureRandom::new()?.bytes::<9>());
-		let signed = format!("{did}.{mark}");
-		let mac = self.options().secret.mac(
-			HostSecretUse::Tries,
-			format!("{} {signed}", Self::KNOWN).as_bytes(),
-		);
+		let signed = self.known_text(did, &mark).await?;
+		let mac = self
+			.options()
+			.secret
+			.mac(HostSecretUse::Tries, signed.as_bytes());
 		self.set_cookie(
 			Self::KNOWN,
-			&format!("{signed}.{}", Es256Key::encode(&mac)),
+			&format!("{did}.{mark}.{}", Es256Key::encode(&mac)),
 			Self::KNOWN_AGE,
 		)
 		.xok()
@@ -134,7 +157,7 @@ impl PdsHost {
 			},
 			vec![
 				self.set_cookie(Self::COOKIE, &token, lifetime),
-				self.know_browser(did)?,
+				self.know_browser(did).await?,
 			],
 		)
 			.xok()
@@ -199,8 +222,8 @@ impl PdsHost {
 				Some((proven, SignInMeans::Person)) => proven,
 				_ => {
 					let proof = LoginProof::Password(password.to_string());
-					self.sign_in_from(name, proof, self.known_browser(parts))
-						.await?
+					let browser = self.known_browser(parts).await?;
+					self.sign_in_from(name, proof, browser).await?
 				}
 			}
 		};
@@ -232,18 +255,19 @@ impl PdsHost {
 	}
 
 	/// Change the password of whoever `visit` is to `password`, `current`
-	/// being the one they have, ending every sign in but theirs.
+	/// being the one they have, ending every sign in but theirs and answering
+	/// the `set-cookie` that keeps their browser known.
 	pub async fn change_password(
 		&self,
 		visit: &HostedVisit,
 		current: &str,
 		password: &str,
-	) -> Result {
+	) -> Result<String> {
 		let (did, id) = (&visit.did, visit.sign_in.id.as_str());
 		self.prove_again(did, id, current).await?;
 		self.set_password(did, password, Some(id)).await?;
 		self.tell_password_changed(did).await;
-		OK
+		self.know_browser(did).await
 	}
 
 	/// Spend the `code` sent to `did` for `purpose`.

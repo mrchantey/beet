@@ -89,7 +89,7 @@ fn load_entry(world: &mut World) {
 		// `beet run-wasm <module> --entry=<wasm-entry> --package=fs ...` invocation
 		// carries a `--entry`/`--package` meant for the wasm module, not this native
 		// runner. When acting as the runner (first positional `run-wasm`), drop
-		// them and discover the workspace command entry; the `<RunWasm/>` route
+		// them and discover the workspace command entry; the `{RunWasm}` route
 		// forwards the module's own config on via `ChildProcess::with_bootstrap`.
 		let (package_uri, replica, entry) = match forwards_argv {
 			true => (None, None, None),

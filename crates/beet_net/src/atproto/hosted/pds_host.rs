@@ -620,14 +620,21 @@ impl PdsHost {
 			}
 			other => other?,
 		}
+		self.finish_now(did).await
+	}
+
+	/// [`finish`](Self::finish) `did` for someone waiting on it.
+	///
+	/// ## Errors
+	/// Errors with `AccountPending` where the directory does not answer.
+	pub(super) async fn finish_now(&self, did: &Did) -> Result {
 		self.finish(did).await.map_err(|err| {
 			error!("{did} is claimed and not yet made: {err}");
 			PdsRefusal::new(
 				Self::PENDING,
 				format!(
-					"the directory of accounts did not answer, so yours is \
-					 finished as soon as it does: sign in as {handle} in a few \
-					 minutes"
+					"the directory of accounts did not answer, so {did} is \
+					 finished as soon as it does: sign in in a few minutes"
 				),
 			)
 			.with_status(StatusCode::SERVICE_UNAVAILABLE)
@@ -660,6 +667,10 @@ impl PdsHost {
 			.await?
 			.is_some_and(|account| account.status == AccountStatus::Deleted)
 		{
+			// deleted since the claim was read, it stays so
+			if !table.exists(did.as_str()).await? {
+				return OK;
+			}
 			// one deleted here and come back starts from nothing
 			account.forget().await?;
 		}
@@ -689,7 +700,13 @@ impl PdsHost {
 			if directory.latest(did).await?.is_none() {
 				directory.submit(did, genesis).await?;
 			}
-			self.activate(did).await?;
+			// one closed meanwhile stays closed
+			let handle = self.listing(did).await?.handle;
+			account
+				.activate_from(handle.as_deref(), |status| {
+					status == AccountStatus::Deactivated
+				})
+				.await?;
 		}
 		account.rows().kept().await?;
 		table.remove(did.as_str()).await

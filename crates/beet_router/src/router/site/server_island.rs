@@ -39,7 +39,6 @@
 //! The island route's response carries the island's own [`CacheHeaders`],
 //! `no-store` when it has none, never the page's or the router's.
 use crate::prelude::*;
-use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -154,10 +153,6 @@ impl ServerIsland {
 	}
 }
 
-/// The greedy capture the island route takes its address into: the page's
-/// path, then the island's name.
-const ISLAND_PATH_PARAM: &str = "island_path";
-
 /// Marks the route [`ServerIslands`] spawns, so a placeholder can tell its
 /// router answers islands rather than a catch-all matching the prefix.
 #[derive(Debug, Default, Clone, Copy, Component, Reflect)]
@@ -176,34 +171,29 @@ pub(crate) struct ServerIslandsRoute;
 #[template]
 pub fn ServerIslands() -> impl Bundle {
 	(
-		route::exchange(
-			&format!("{}/*{ISLAND_PATH_PARAM}", ServerIsland::PREFIX),
-			Action::<Request, Response>::new_async(
-				async move |cx: ActionContext<Request>| -> Result<Response> {
-					let route = cx.caller.clone();
-					respond_island(route, cx.take()).await
-				},
-			),
-		),
+		route::new(ServerIsland::PREFIX, RespondIsland),
 		HttpMethod::Get,
 		ServerIslandsRoute,
 	)
 }
 
-/// Answer the island `request` addresses, matched from the island `route`.
-async fn respond_island(
-	route: AsyncEntity,
-	mut request: Request,
+/// The handler behind [`ServerIslands`]: answers the island the path
+/// addresses, or the script's library.
+#[action]
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+pub(crate) async fn RespondIsland(
+	/// The page's path, then the island's name.
+	#[param(path)]
+	island_path: Vec<SmolStr>,
+	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let segments = request
-		.captures()
-		.get(ISLAND_PATH_PARAM)
-		.map(<[SmolStr]>::to_vec)
-		.unwrap_or_default();
-	if segments.len() == 1 && segments[0] == IslandScript::FILE {
+	let route = cx.caller.clone();
+	let mut request = cx.take();
+	if island_path.len() == 1 && island_path[0] == IslandScript::FILE {
 		return IslandScript::respond().xok();
 	}
-	let Some((name, page)) = segments.split_last() else {
+	let Some((name, page)) = island_path.split_last() else {
 		return Err(HttpError::not_found().into());
 	};
 	let (name, page) = (name.clone(), page.to_vec());

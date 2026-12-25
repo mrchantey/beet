@@ -6,9 +6,9 @@ beet::test_main!();
 
 use beet::prelude::*;
 
-/// A stand-in for `tool_call`'s inline tool, so `<AgentChoiceAction/>` resolves
+/// A stand-in for `tool_call`'s inline tool, so `{AgentChoiceAction}` resolves
 /// when reducing its scene here (the example defines an identically-shaped one).
-#[action(pure, route = "make-choice")]
+#[action(exchange, pure)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 fn AgentChoiceAction(cx: ActionContext<ChoiceInput>) -> String {
@@ -148,12 +148,17 @@ fn assert_served_shape(app: &mut App) {
 	views.xpect_eq(vec![thread]);
 }
 
-/// The reduced thread's `(actor count, seed-post count)`, its joins aside.
+/// The reduced thread's `(actor count, seed-post count)`, its joins aside, and
+/// the error an agent the scene boots posts where no key is there to answer it.
 fn record_counts(app: &mut App) -> (usize, usize) {
 	let mut threads = app.world_mut().query_filtered::<Entity, With<Thread>>();
 	let thread = threads.iter(app.world()).next().unwrap();
 	let records = app.world().get::<ThreadRecords>(thread).unwrap();
-	(records.actors().len(), records.content_posts().count())
+	let seeds = records
+		.content_posts()
+		.filter(|post| post.kind() != &PostKind::Error)
+		.count();
+	(records.actors().len(), seeds)
 }
 
 /// Declare one temp table store on every thread mounting one, nearer than the
@@ -251,7 +256,7 @@ async fn tool_call_scene_reduces() {
 	assert_served_shape(&mut app);
 	record_counts(&mut app).xpect_eq((2, 1));
 	agent_count(&mut app).xpect_eq(1);
-	// the inline `<AgentChoiceAction/>` reduced to a routed tool
+	// the inline `{AgentChoiceAction}` reduced to a routed tool
 	tool_count(&mut app).xpect_eq(1);
 }
 

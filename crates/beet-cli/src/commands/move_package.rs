@@ -13,10 +13,14 @@ use beet::prelude::*;
 /// ```sh
 /// beet move site --account=ada.example --to=@garden.example/site
 /// ```
-#[action(route = "move/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MovePackage(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// Where the package is now, `@<account>/<name>`, by handle or did.
 	#[param]
 	to: PackageAddress,
@@ -27,7 +31,8 @@ pub async fn MovePackage(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, &account, None, dry_run).await?;
+	let run =
+		CompileRun::of_account(&cx, &package, &account, None, dry_run).await?;
 	let space = run.package_space().await?;
 	let (sync, _) = run.compiler.sync(&run.root, &run.entry).await?;
 	let name = sync.branch().package.clone();

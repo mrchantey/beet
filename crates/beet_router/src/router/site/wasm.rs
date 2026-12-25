@@ -56,7 +56,7 @@ use beet_ui::prelude::*;
 /// The launch is the [`BootstrapConfig`] the props describe, rendered through
 /// [`BootstrapConfig::to_script`] into a bootstrap script the binary reads
 /// ([`BootstrapConfig::SCRIPT_TYPE`]): `package` names the http store the entry
-/// loads through (the site's `<ServePackage/>`, so `/package`; an
+/// loads through (the site's `{ServePackage}`, so `/package`; an
 /// absolute url reads another origin), `entry` the entry document within it,
 /// the package's own entry by default, and `server` which of the entry's
 /// declared servers boot (`dom` paints the page; none boots the entry
@@ -96,7 +96,7 @@ pub fn Wasm(
 	#[prop]
 	runtime: Option<RuntimeName>,
 	/// The package store the browser process loads its entry through, as a url:
-	/// the mount a `<ServeBlobs>` publishes (`/package`), or another origin's.
+	/// the mount a `{ServeBlobs}` publishes (`/package`), or another origin's.
 	#[prop]
 	package: Option<Url>,
 	/// The entry document within `package`, the package's own entry when

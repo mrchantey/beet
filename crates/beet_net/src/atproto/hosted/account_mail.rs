@@ -262,7 +262,9 @@ impl PdsHost {
 				self.name()
 			))
 		})?;
-		self.count_mail(TryLimit::MAIL, &to).await?;
+		// by the account, or anyone giving this address as theirs would use
+		// up its count
+		self.count_try(TryLimit::MAIL, did.as_str()).await?;
 		let code = self.create_code(did, purpose).await?;
 		self.send(
 			&to,
@@ -291,7 +293,8 @@ impl PdsHost {
 		let to = self.email(did).await?.pending.ok_or_else(|| {
 			PdsRefusal::invalid("this account has no address to confirm")
 		})?;
-		self.count_mail(TryLimit::MAIL, &to).await?;
+		self.count_try(TryLimit::CONFIRM, did.as_str()).await?;
+		self.count_mail(TryLimit::CONFIRM, &to).await?;
 		let code = self
 			.keep_code(self.account(did).await?.rows(), HostedCode {
 				address: Some(self.mailbox_mac(&to)),
@@ -541,41 +544,40 @@ impl PdsHost {
 		OK
 	}
 
-	/// Send each reset asked for since the last time.
-	pub(super) async fn send_resets(&self) -> Result {
+	/// Send each reset asked for since the last time, one that fails holding
+	/// up no other.
+	pub(super) async fn send_resets(&self) {
 		let asked = core::mem::take(&mut *lock(&self.memory.resets));
 		for address in asked {
-			let Some(did) = self.find_mailbox(&address).await? else {
-				continue;
-			};
-			if self.check_personal(&did).await.is_err()
-				|| self.count_mail(TryLimit::ASKED, &address).await.is_err()
-			{
-				continue;
-			}
-			let code = self
-				.keep_code(self.rows(), HostedCode {
-					address: Some(self.mailbox_mac(&address)),
-					login: self.login(&did).await?.map(|login| login.round),
-					did: Some(did),
-					..HostedCode::new(CodePurpose::Reset)
-				})
-				.await?;
-			let sent = self
-				.send(
-					&address,
-					&format!("A new password for {}", self.name()),
-					self.code_text(
-						"Your code to choose a new password is",
-						&code,
-					),
-				)
-				.await;
-			if let Err(err) = sent {
+			if let Err(err) = self.send_reset(&address).await {
 				warn!("a reset was not sent: {err}");
 			}
 		}
-		OK
+	}
+
+	async fn send_reset(&self, address: &MailAddress) -> Result {
+		let Some(did) = self.find_mailbox(address).await? else {
+			return OK;
+		};
+		if self.check_personal(&did).await.is_err()
+			|| self.count_mail(TryLimit::ASKED, address).await.is_err()
+		{
+			return OK;
+		}
+		let code = self
+			.keep_code(self.rows(), HostedCode {
+				address: Some(self.mailbox_mac(address)),
+				login: self.login(&did).await?.map(|login| login.round),
+				did: Some(did),
+				..HostedCode::new(CodePurpose::Reset)
+			})
+			.await?;
+		self.send(
+			address,
+			&format!("A new password for {}", self.name()),
+			self.code_text("Your code to choose a new password is", &code),
+		)
+		.await
 	}
 
 	/// Sign in with `password` from now on to the account `code` was sent

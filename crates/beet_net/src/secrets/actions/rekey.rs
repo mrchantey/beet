@@ -19,7 +19,7 @@ use core::fmt::Write;
 /// beet secrets/rekey                          # every declared document
 /// beet secrets/rekey --document=mail-prod
 /// ```
-#[action(route = "rekey")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SecretsRekey(

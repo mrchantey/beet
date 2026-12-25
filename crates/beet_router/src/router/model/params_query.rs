@@ -1,5 +1,6 @@
 //! The one collector of a route's params.
 
+use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -46,6 +47,7 @@ pub struct ParamsQuery<'w, 's> {
 	paths: Query<'w, 's, (), (With<PathPartial>, Allow<Held>)>,
 	route_params: Query<'w, 's, &'static RouteParams, Allow<Held>>,
 	subtree_params: Query<'w, 's, &'static SubtreeParams>,
+	patterns: RoutePatternQuery<'w, 's>,
 }
 
 impl ParamsQuery<'_, '_> {
@@ -55,9 +57,23 @@ impl ParamsQuery<'_, '_> {
 	/// ## Errors
 	///
 	/// Errors when two extractors name one key with a different type or arity,
-	/// see [`ParamsPattern::from_declarations`], or an extractor takes a launch
-	/// only knob.
+	/// see [`ParamsPattern::from_declarations`], a param contradicts what the
+	/// route's path captures, see [`RoutePattern`], or an extractor takes a
+	/// launch only knob.
 	pub fn of(&self, route: Entity) -> Result<ParamsPattern> {
+		let pattern = self.patterns.of(route);
+		let path = pattern.path()?;
+		self.of_pattern(route, &pattern, &path)
+	}
+
+	/// [`of`](Self::of) the route at `route`, whose composed `pattern` checked
+	/// to `path`.
+	pub(crate) fn of_pattern(
+		&self,
+		route: Entity,
+		pattern: &RoutePattern,
+		path: &PathPattern,
+	) -> Result<ParamsPattern> {
 		let own = core::iter::once(route).chain(self.steps(route)).filter_map(
 			|entity| {
 				self.route_params
@@ -74,14 +90,23 @@ impl ParamsQuery<'_, '_> {
 					})
 				},
 			);
-		let pattern = ParamsPattern::from_declarations(
-			own.chain(middleware).flat_map(|(entity, reach, list)| {
-				list.iter()
-					.map(move |declaration| (entity, reach, declaration))
-			}),
-		)?;
-		Self::reject_launch_knobs(&pattern)?;
-		pattern.xok()
+		let declarations = own
+			.chain(middleware)
+			.flat_map(|(entity, scope, list)| {
+				list.iter().map(move |declaration| {
+					(entity, scope, declaration.clone().with_captured(path))
+				})
+			})
+			.collect::<Vec<_>>();
+		for (entity, scope, declaration) in &declarations {
+			pattern.assert_agrees(*entity, *scope, declaration)?;
+		}
+		let params =
+			ParamsPattern::from_declarations(declarations.iter().map(
+				|(entity, scope, declaration)| (*entity, *scope, declaration),
+			))?;
+		Self::reject_launch_knobs(&params)?;
+		params.xok()
 	}
 
 	/// Every declaration read at the route `route`: its own and its steps',

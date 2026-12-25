@@ -769,11 +769,16 @@ impl PdsHost {
 	}
 
 	/// Close the account `did` to `status`, telling the network.
+	///
+	/// ## Errors
+	/// Errors with `AccountPending` for one the directory was never told of,
+	/// which would open once it was.
 	pub(super) async fn close(
 		&self,
 		did: &Did,
 		status: AccountStatus,
 	) -> Result {
+		self.finish_now(did).await?;
 		self.expects(did).await?;
 		let account = self.account(did).await?;
 		let events = vec![RepoEvent::account(did, status)?];

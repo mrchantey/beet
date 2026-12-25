@@ -66,10 +66,16 @@ impl SiteList {
 /// Gives up a site shared with this extension, and answers the panel's first
 /// page. What was kept of it goes as the browser says that it has
 /// ([`SharedSites`]).
-#[action(route = "sites/take-back")]
+///
+/// Its path is its own rather than its scene's, since the form of a
+/// [`SiteList`] posts to it.
+#[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(HttpMethod = HttpMethod::Post)]
+#[require(
+	HttpMethod = HttpMethod::Post,
+	PathPartial = PathPartial::new(TakeBackSite::PATH)
+)]
 pub async fn TakeBackSite(
 	/// The site's match pattern, ie `https://www.example.org/*`.
 	#[param]

@@ -41,7 +41,7 @@ pub async fn AnalyticsMiddleware(
 
 	// the config gates recording; without it (or with requests disabled) this is a
 	// plain pass-through with no per-request analytics work. A route kept to
-	// the package's own runtimes (`<ServeTables/>`, `<PurgeCache/>`) is no
+	// the package's own runtimes (`{ServeTables}`, `<PurgeCache/>`) is no
 	// visitor's traffic, and recording its requests would double every write a
 	// runtime sends through it.
 	let signed = {

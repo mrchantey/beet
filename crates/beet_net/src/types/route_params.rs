@@ -53,6 +53,10 @@ pub struct ParamsDeclaration {
 	/// Whether the extractor takes any param, see [`AnyParams`].
 	#[get(copy)]
 	takes_any: bool,
+	/// Whether the declaration is a document's, whose inputs a segment of
+	/// its route's path may supply by name, see
+	/// [`with_captured`](Self::with_captured).
+	is_document: bool,
 }
 
 impl ParamsDeclaration {
@@ -69,6 +73,7 @@ impl ParamsDeclaration {
 			name: TypeName::of::<Extractor>().short(),
 			contracts: Vec::new(),
 			takes_any: false,
+			is_document: false,
 		};
 		declaration.read(T::type_info()).unwrap_or_else(|err| {
 			panic!(
@@ -107,6 +112,7 @@ impl ParamsDeclaration {
 			name: name.into(),
 			contracts: vec![ParamContract::new(fields)],
 			takes_any,
+			is_document: false,
 		}
 	}
 
@@ -115,6 +121,30 @@ impl ParamsDeclaration {
 		self.contracts
 			.iter()
 			.flat_map(|contract| contract.fields().iter())
+	}
+
+	/// The path params the extractor takes ([`ParamField::path`]), in
+	/// declaration order, which is the order a route's pattern holds them.
+	pub fn path_params(&self) -> impl Iterator<Item = &ParamField> {
+		self.fields().filter(|field| field.path().is_some())
+	}
+
+	/// This declaration on a route whose path is `pattern`: a document's
+	/// input a capture names is that capture's value, so it is a path param
+	/// there rather than a flag. A document is mounted by the scene that
+	/// names the route, so the two agree on a name as a template and its
+	/// caller do; an extractor in Rust declares its captures itself, and
+	/// is left as it is.
+	pub fn with_captured(mut self, pattern: &PathPattern) -> Self {
+		if !self.is_document {
+			return self;
+		}
+		for contract in &mut self.contracts {
+			for segment in pattern.iter().filter(|part| !part.is_static()) {
+				contract.capture(segment.name(), segment.modifier());
+			}
+		}
+		self
 	}
 
 	/// Whether the dotted request `key` reaches a value one of the
@@ -127,8 +157,9 @@ impl ParamsDeclaration {
 
 	/// Read `params` and `captures` as the extractor would, building
 	/// nothing: every occurrence decoded by its param, and with `complete`
-	/// every required param present. Every problem across the extractor's
-	/// groups is one [`ParamError`], in occurrence order per group.
+	/// every required param present, a path param being the route match's to
+	/// supply. Every problem across the extractor's groups is one
+	/// [`ParamError`], in occurrence order per group.
 	pub fn validate(
 		&self,
 		params: &RequestParams,
@@ -148,6 +179,7 @@ impl ParamsDeclaration {
 					.err()
 			})
 			.flat_map(|err| err.issues().to_vec())
+			.filter(|issue| !issue.is_missing_path())
 			.collect();
 		match ParamError::from_issues(issues) {
 			Some(err) => Err(err),
@@ -155,8 +187,9 @@ impl ParamsDeclaration {
 		}
 	}
 
-	/// The params `contract` declares, read by something built from data
-	/// under `name`, ie a [`RequestProps`] over its document's schema.
+	/// The params `contract` declares, read by a document under `name`, ie a
+	/// [`RequestProps`] over its document's schema, whose inputs a capture
+	/// may supply ([`with_captured`](Self::with_captured)).
 	pub fn of_contract(
 		name: impl Into<SmolStr>,
 		contract: ParamContract,
@@ -165,6 +198,7 @@ impl ParamsDeclaration {
 			name: name.into(),
 			contracts: vec![contract],
 			takes_any: false,
+			is_document: true,
 		}
 	}
 
@@ -180,6 +214,7 @@ impl ParamsDeclaration {
 
 	/// This declaration with `other`'s params added, keeping this name.
 	pub fn with(mut self, other: Self) -> Self {
+		self.is_document |= other.is_document;
 		self.contracts.extend(other.contracts);
 		self.takes_any |= other.takes_any;
 		self

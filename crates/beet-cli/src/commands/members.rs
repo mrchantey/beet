@@ -10,15 +10,19 @@ use beet::prelude::*;
 /// ```sh
 /// beet members/list site
 /// ```
-#[action(route = "members/list/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersList(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// Whose package it is.
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx, &account).await?;
+	let space = MemberSpace::of(&cx, &package, &account).await?;
 	match &space.group {
 		Some(_) => space
 			.roster()
@@ -67,10 +71,14 @@ pub async fn MembersList(
 /// beet members/add site --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
 /// beet members/add site --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb --role=member --role=moderator
 /// ```
-#[action(route = "members/add/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersAdd(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The account let in.
 	#[param]
 	did: Did,
@@ -81,7 +89,7 @@ pub async fn MembersAdd(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx, &account).await?;
+	let space = MemberSpace::of(&cx, &package, &account).await?;
 	let roles = match role.is_empty() {
 		true => vec![RoleId::MEMBER],
 		false => role,
@@ -121,10 +129,14 @@ pub async fn MembersAdd(
 /// ```sh
 /// beet members/remove site --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
 /// ```
-#[action(route = "members/remove/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersRemove(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The account removed.
 	#[param]
 	did: Did,
@@ -132,7 +144,7 @@ pub async fn MembersRemove(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx, &account).await?;
+	let space = MemberSpace::of(&cx, &package, &account).await?;
 	match &space.group {
 		Some(_) => space.roster().remove(&did).await?,
 		None => space.package.remove_members(vec![did.clone()]).await?,
@@ -148,10 +160,14 @@ pub async fn MembersRemove(
 /// ```sh
 /// beet members/invite site --account=garden.example.com --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb --days=14
 /// ```
-#[action(route = "members/invite/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersInvite(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The account invited.
 	#[param]
 	did: Did,
@@ -165,7 +181,7 @@ pub async fn MembersInvite(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx, &account).await?;
+	let space = MemberSpace::of(&cx, &package, &account).await?;
 	space.assert_group("who joins is invited")?;
 	let mut invite = InviteRecord::new();
 	if let Some(message) = message {
@@ -187,15 +203,19 @@ pub async fn MembersInvite(
 /// ```sh
 /// beet members/requests site --account=garden.example.com
 /// ```
-#[action(route = "members/requests/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersRequests(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// Whose package it is.
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx, &account).await?;
+	let space = MemberSpace::of(&cx, &package, &account).await?;
 	space.assert_group("who joins asks")?;
 	let requests = space.roster().requests().await?;
 	if requests.is_empty() {
@@ -225,10 +245,14 @@ pub async fn MembersRequests(
 /// ```sh
 /// beet members/deny site --account=garden.example.com --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
 /// ```
-#[action(route = "members/deny/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersDeny(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The account turned down.
 	#[param]
 	did: Did,
@@ -236,7 +260,7 @@ pub async fn MembersDeny(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx, &account).await?;
+	let space = MemberSpace::of(&cx, &package, &account).await?;
 	space.assert_group("who joins is turned down")?;
 	space.roster().deny(&did).await?;
 	format!("denied {did}\n").xok()
@@ -249,15 +273,19 @@ pub async fn MembersDeny(
 /// ```sh
 /// beet roles/list site
 /// ```
-#[action(route = "roles/list/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RolesList(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// Whose package it is.
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx, &account).await?;
+	let space = MemberSpace::of(&cx, &package, &account).await?;
 	let Some(policy) = &space.group else {
 		return "admin reads and writes\nmember reads and writes\n"
 			.to_string()
@@ -295,10 +323,14 @@ pub async fn RolesList(
 /// ```sh
 /// beet roles/set site --role=moderator --description="Keeps the chat kind"
 /// ```
-#[action(route = "roles/set/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RolesSet(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The role's id, ie `moderator`.
 	#[param]
 	role: RoleId,
@@ -320,7 +352,7 @@ pub async fn RolesSet(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx, &account).await?;
+	let space = MemberSpace::of(&cx, &package, &account).await?;
 	space.assert_group("a role is made")?;
 	let members = space.members()?;
 	let mut record = members
@@ -347,10 +379,14 @@ pub async fn RolesSet(
 /// ```sh
 /// beet roles/remove site --role=moderator
 /// ```
-#[action(route = "roles/remove/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RolesRemove(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The role removed.
 	#[param]
 	role: RoleId,
@@ -358,7 +394,7 @@ pub async fn RolesRemove(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx, &account).await?;
+	let space = MemberSpace::of(&cx, &package, &account).await?;
 	space.assert_group("a role is removed")?;
 	if [RoleId::ADMIN, RoleId::MEMBER].contains(&role) {
 		bevybail!("`{role}` is a role every group has");
@@ -399,10 +435,14 @@ pub async fn RolesRemove(
 /// ```sh
 /// beet roles/grant site --role=moderator --read --write
 /// ```
-#[action(route = "roles/grant/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RolesGrant(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The role given it.
 	#[param]
 	role: RoleId,
@@ -421,7 +461,7 @@ pub async fn RolesGrant(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx, &account).await?;
+	let space = MemberSpace::of(&cx, &package, &account).await?;
 	let mut policy = space.assert_group("a role is granted")?.clone();
 	space.assert_role(&role).await?;
 	let grant = policy
@@ -467,9 +507,10 @@ impl MemberSpace {
 	/// Errors where the package has no space yet.
 	async fn of(
 		cx: &ActionContext<RequestParts>,
+		package: &FwdPath,
 		account: &AccountParams,
 	) -> Result<Self> {
-		let package = CompileRun::of_request(cx, account, None, false)
+		let package = CompileRun::of_account(cx, package, account, None, false)
 			.await?
 			.package_space()
 			.await?;

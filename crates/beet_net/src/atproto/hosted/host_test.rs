@@ -583,6 +583,40 @@ async fn rebuilt_from_a_persons_own() {
 	copy.restore(resolver, &own, "http://localhost:1", &arrival)
 		.await
 		.unwrap_err();
+	// one stopped as it spoke for them says again what it did, whatever
+	// comes of the next
+	let mut spoken = before.clone();
+	spoken.verification_methods.insert(
+		PlcOperation::SIGNING.into(),
+		OwnKey::generate().unwrap().did_key().to_string().into(),
+	);
+	let spoken = spoken
+		.after(&before)
+		.unwrap()
+		.sign(&own.signer())
+		.await
+		.unwrap();
+	let directory = second.host.directory();
+	directory.submit(&did, &spoken).await.unwrap();
+	let speaking = FwdPath::new("restoring.json").unwrap();
+	let stopped = value!({
+		"before": (Value::from_serde(&before).unwrap()),
+		"spoken": (Value::from_serde(&spoken).unwrap()),
+	});
+	store
+		.insert(&speaking, json_ext::to_vec(&stopped).unwrap())
+		.await
+		.unwrap();
+	copy.restore(resolver, &own, "http://localhost:1", &arrival)
+		.await
+		.unwrap_err();
+	let before = {
+		let said = second.plc.latest(&did);
+		said.verification_methods
+			.xref()
+			.xpect_eq(before.verification_methods);
+		said
+	};
 	let path = FwdPath::new(format!("files/{}", file.cid)).unwrap();
 	let kept = store.get(&path).await.unwrap();
 	store.remove(&path).await.unwrap();
@@ -617,7 +651,8 @@ async fn rebuilt_from_a_persons_own() {
 	let session = copy
 		.restore(resolver, &own, &second.url, &arrival)
 		.await
-		.unwrap();
+		.unwrap()
+		.account;
 	let named = second.plc.latest(&did);
 	named.is_at(&second.url).xpect_true();
 	// done again it changes nothing
@@ -652,6 +687,78 @@ async fn rebuilt_from_a_persons_own() {
 		.put_record(&notes(), note("after", value!({})))
 		.await
 		.unwrap();
+}
+
+/// Carried on at a host left since the copy was taken, an account keeps what
+/// it has there, which the copy does not hold.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn restores_to_a_later_host() {
+	let (first, second) = two_hosts().await;
+	let own = OwnKey::generate().unwrap();
+	let did = first
+		.host
+		.create_account("ada.pds.example", vec![
+			own.did_key().to_string().into(),
+		])
+		.await
+		.unwrap();
+	let password = "seven quiet lanterns";
+	first.host.set_password(&did, password, None).await.unwrap();
+	let person = Person {
+		host: &first,
+		did: did.clone(),
+	};
+	let session = person.sign_in().await;
+	let pds = Pds::new(session.clone());
+	pds.put_record(&notes(), note("a", value!({})))
+		.await
+		.unwrap();
+	let copy = AccountCopy::new(BlobStore::temp());
+	copy.take(&session).await.unwrap();
+	// written since: a record, then a space alone
+	let space = pds.package_space("todos").unwrap();
+	space.create_space().await.unwrap();
+	space
+		.put_record(&notes(), note("b", value!({})))
+		.await
+		.unwrap();
+	let arrival = |handle: &str| MoveArrival {
+		handle: handle.into(),
+		password: Some(password.into()),
+		..default()
+	};
+	let moving = AccountMove::begin(
+		&session,
+		&second.url,
+		&arrival("ada.other.example"),
+	)
+	.await
+	.unwrap();
+	moving.carry().await.unwrap();
+	moving.switch(&person.code().await).await.unwrap();
+	let moved = second.plc.latest(&did);
+	drop(second);
+	let restored = copy
+		.restore(
+			&first.host.options().resolver,
+			&own,
+			&first.url,
+			&arrival("ada.pds.example"),
+		)
+		.await
+		.unwrap();
+	restored.is_later.xpect_true();
+	let named = first.plc.latest(&did);
+	named.is_at(&first.url).xpect_true();
+	named.xpect_not_eq(moved);
+	Pds::new(restored.account)
+		.package_space("todos")
+		.unwrap()
+		.list_records(&notes())
+		.await
+		.unwrap()
+		.len()
+		.xpect_eq(1);
 }
 
 /// With a key of their own first in the list, a person takes back what their

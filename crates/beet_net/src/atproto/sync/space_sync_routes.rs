@@ -15,11 +15,20 @@ use beet_core::prelude::*;
 /// ```
 #[template]
 pub fn SpaceSyncRoutes() -> impl Bundle {
-	children![SpaceConfirmRegistration, SpaceNotifySpaceUpdate]
+	children![
+		(
+			PathPartial::new("xrpc/com.atproto.space.confirmRegistration"),
+			SpaceConfirmRegistration
+		),
+		(
+			PathPartial::new("xrpc/com.atproto.space.notifySpaceUpdate"),
+			SpaceNotifySpaceUpdate
+		)
+	]
 }
 
 /// The host's check before it registers a syncer: the challenge echoed.
-#[action(route = "xrpc/com.atproto.space.confirmRegistration")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SpaceConfirmRegistration(
@@ -29,7 +38,7 @@ pub async fn SpaceConfirmRegistration(
 }
 
 /// One write, removal, deletion or lapse in a space a syncer keeps.
-#[action(route = "xrpc/com.atproto.space.notifySpaceUpdate")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SpaceNotifySpaceUpdate(

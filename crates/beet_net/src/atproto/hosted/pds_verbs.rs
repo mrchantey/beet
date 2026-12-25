@@ -21,22 +21,25 @@ use beet_core::prelude::*;
 #[template]
 pub fn PdsVerbs() -> impl Bundle {
 	children![
-		PdsAccounts,
-		PdsCreateAccount,
-		PdsAppPassword,
-		PdsRemoveAppPassword,
-		PdsCode,
-		PdsStanding,
-		PdsAccountLimits,
-		PdsActs,
-		PdsInvite,
-		PdsApproveApp,
-		PdsTend,
+		(PathPartial::new("account/list"), PdsAccounts),
+		(PathPartial::new("account/create"), PdsCreateAccount),
+		(PathPartial::new("account/app-password"), PdsAppPassword),
+		(
+			PathPartial::new("account/remove-app-password"),
+			PdsRemoveAppPassword
+		),
+		(PathPartial::new("account/code"), PdsCode),
+		(PathPartial::new("account/standing"), PdsStanding),
+		(PathPartial::new("account/limits"), PdsAccountLimits),
+		(PathPartial::new("acts"), PdsActs),
+		(PathPartial::new("invite"), PdsInvite),
+		(PathPartial::new("app/approve"), PdsApproveApp),
+		(PathPartial::new("tend"), PdsTend),
 	]
 }
 
 /// Every account and its standing.
-#[action(route = "account/list")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsAccounts(cx: ActionContext<Request>) -> Result<Response> {
@@ -54,12 +57,12 @@ pub async fn PdsAccounts(cx: ActionContext<Request>) -> Result<Response> {
 }
 
 /// Begin an account, its did issued by this host.
-#[action(route = "account/create/:handle")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsCreateAccount(
 	/// Its handle, beneath one of the host's domains.
-	#[param]
+	#[param(path)]
 	handle: SmolStr,
 	/// The person's own key, a `did:key`, ahead of the host's: with it they
 	/// can undo whatever the host does to their did.
@@ -76,12 +79,12 @@ pub async fn PdsCreateAccount(
 }
 
 /// Make a password for one older program signing in as an account.
-#[action(route = "account/app-password/:account")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsAppPassword(
 	/// The account, by handle or did.
-	#[param]
+	#[param(path)]
 	account: SmolStr,
 	/// What it is for, ie `laptop`.
 	#[param]
@@ -100,12 +103,12 @@ pub async fn PdsAppPassword(
 }
 
 /// Remove an app password, ending each sign in made with it.
-#[action(route = "account/remove-app-password/:account")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsRemoveAppPassword(
 	/// The account, by handle or did.
-	#[param]
+	#[param(path)]
 	account: SmolStr,
 	/// What it was for.
 	#[param]
@@ -119,12 +122,12 @@ pub async fn PdsRemoveAppPassword(
 }
 
 /// Make a code letting whoever is given it do one thing once, soon.
-#[action(route = "account/code/:account")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsCode(
 	/// The account, by handle or did.
-	#[param]
+	#[param(path)]
 	account: SmolStr,
 	/// What it lets them do, sign in unless given.
 	#[param]
@@ -138,12 +141,12 @@ pub async fn PdsCode(
 }
 
 /// Give an account another standing, telling the network and recording it.
-#[action(route = "account/standing/:account")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsStanding(
 	/// The account, by handle or did.
-	#[param]
+	#[param(path)]
 	account: SmolStr,
 	/// The standing it is given.
 	#[param]
@@ -162,12 +165,12 @@ pub async fn PdsStanding(
 
 /// Hold one account to limits of its own, those of the host where none is
 /// given.
-#[action(route = "account/limits/:account")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsAccountLimits(
 	/// The account, by handle or did.
-	#[param]
+	#[param(path)]
 	account: SmolStr,
 	/// Points an hour, a record created costing three.
 	#[param]
@@ -202,7 +205,7 @@ pub async fn PdsAccountLimits(
 }
 
 /// What the host did to its accounts, and why.
-#[action(route = "acts")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsActs(cx: ActionContext<Request>) -> Result<Response> {
@@ -221,7 +224,7 @@ pub async fn PdsActs(cx: ActionContext<Request>) -> Result<Response> {
 }
 
 /// Make an invitation to begin an account here.
-#[action(route = "invite")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsInvite(
@@ -235,7 +238,7 @@ pub async fn PdsInvite(
 }
 
 /// Let an app in as an account, answering where to send the person's browser.
-#[action(route = "app/approve")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsApproveApp(
@@ -262,7 +265,7 @@ pub async fn PdsApproveApp(
 
 /// Hand on whatever the accounts still owe and remove what has lapsed, what
 /// a serving process does each minute and a schedule does for a Worker.
-#[action(route = "tend")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsTend(cx: ActionContext<Request>) -> Result<Response> {

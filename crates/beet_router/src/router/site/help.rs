@@ -208,8 +208,8 @@ pub(crate) struct RouteEntry {
 	pub tag: Option<String>,
 	/// Detail rows (`label`, `value`): description, input/output types.
 	pub details: Vec<(String, String)>,
-	/// The route's own params and its steps', rendered as a table beneath the
-	/// details.
+	/// The positionals its path captures in pattern order, then the route's
+	/// own flags and its steps', rendered as a table beneath the details.
 	pub params: Vec<RouteParam>,
 	/// The params it inherits from an extractor between the url space root and
 	/// itself, ie a server on a `serve` route.
@@ -218,7 +218,8 @@ pub(crate) struct RouteEntry {
 
 impl RouteEntry {
 	/// Flatten one [`ActionNode`] into a row: path + kind tag, the detail rows
-	/// (description, non-trivial input/output types), its own params, then
+	/// (description, non-trivial input/output types), its captures and own
+	/// params, then
 	/// those a subtree extractor below the url space root (`above` holding
 	/// the root and its ancestors) adds, skipping any param `listed` already
 	/// names.
@@ -278,7 +279,18 @@ impl RouteEntry {
 			href: format!("/{path}"),
 			tag,
 			details,
-			params: own.into_iter().flat_map(RouteParam::rows).collect(),
+			params: node
+				.path
+				.iter()
+				.filter(|segment| !segment.is_static())
+				.map(|segment| {
+					RouteParam::captured(
+						segment,
+						node.params.path_param(segment.name()),
+					)
+				})
+				.chain(own.into_iter().flat_map(RouteParam::rows))
+				.collect(),
 			inherited,
 		}
 	}
@@ -318,13 +330,15 @@ impl ParamsGroup {
 	}
 }
 
-/// One row of a route's params table: a CLI flag / query param with its concrete
-/// type and whether it must be supplied.
+/// One row of a route's params table: a CLI flag / query param or a segment of
+/// its path, with its concrete type and whether it must be supplied.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Reflect)]
 pub(crate) struct RouteParam {
-	/// The param name, eg `out-dir` in `--out-dir=…`.
+	/// The param name, eg `out-dir` in `--out-dir=…`, or a path's segment as
+	/// its pattern spells it, eg `*package`.
 	pub name: String,
-	/// How the param is written, eg `String` or `a YYYY-MM-DD date`.
+	/// How the param is written, eg `String` or `a YYYY-MM-DD date`, empty
+	/// for a segment only the scene names, whose reader types it.
 	pub kind: String,
 	/// Whether the param must be supplied.
 	pub required: bool,
@@ -349,6 +363,26 @@ impl RouteParam {
 			| Value::Float(_)
 			| Value::Bool(true) => Some(value.to_string()),
 			_ => None,
+		}
+	}
+
+	/// The row of the dynamic `segment` of a route's path, typed and described
+	/// by the action's `declared` path param, or by name alone where the scene
+	/// captures it.
+	fn captured(
+		segment: &PathPatternSegment,
+		declared: Option<&ParamField>,
+	) -> Self {
+		Self {
+			name: segment.to_string_annotated(),
+			kind: declared
+				.map(|field| field.kind().to_string())
+				.unwrap_or_default(),
+			required: !segment.modifier().is_optional(),
+			description: declared
+				.and_then(ParamField::description)
+				.map(String::from),
+			..default()
 		}
 	}
 
@@ -888,8 +922,14 @@ mod test {
 		let mut world = router_world();
 		let root = world
 			.spawn((Router::with_defaults(), children![
-				Increment::bundle(FieldRef::new("count")),
-				Decrement::bundle(FieldRef::new("count")),
+				(
+					FieldRef::new("count"),
+					route::exchange("increment", Increment)
+				),
+				(
+					FieldRef::new("count"),
+					route::exchange("decrement", Decrement)
+				),
 			]))
 			.flush();
 
@@ -910,9 +950,10 @@ mod test {
 	async fn explicit_help_handler_on_bare_router() {
 		let mut world = router_world();
 		let root = world
-			.spawn(((Router, HelpHandler::default()), children![
-				Increment::bundle(FieldRef::new("count"))
-			]))
+			.spawn(((Router, HelpHandler::default()), children![(
+				FieldRef::new("count"),
+				route::exchange("increment", Increment)
+			)]))
 			.flush();
 
 		help_body(&mut world, root, "--help")
@@ -974,8 +1015,9 @@ mod test {
 	async fn web_help_query_renders_same_route_list() {
 		let mut world = router_world();
 		let root = world
-			.spawn((Router::with_defaults(), children![Increment::bundle(
-				FieldRef::new("count")
+			.spawn((Router::with_defaults(), children![(
+				FieldRef::new("count"),
+				route::exchange("increment", Increment)
 			)]))
 			.flush();
 
@@ -1000,7 +1042,10 @@ mod test {
 				render_action::fixed_func_route("counter", || {
 					Element::new("p").with_inner_text("counter")
 				}),
-				children![Increment::bundle(FieldRef::new("count"))],
+				children![(
+					FieldRef::new("count"),
+					route::exchange("increment", Increment)
+				)],
 			)]))
 			.flush();
 
@@ -1018,7 +1063,10 @@ mod test {
 					render_action::fixed_func_route("counter", || {
 						Element::new("p").with_inner_text("counter")
 					}),
-					children![Increment::bundle(FieldRef::new("count"))],
+					children![(
+						FieldRef::new("count"),
+						route::exchange("increment", Increment)
+					)],
 				),
 				render_action::fixed_func_route(
 					"about",
@@ -1071,8 +1119,9 @@ mod test {
 	async fn help_shows_input_output_types() {
 		let mut world = router_world();
 		let root = world
-			.spawn((Router::with_defaults(), children![AddField::bundle(
-				FieldRef::new("value")
+			.spawn((Router::with_defaults(), children![(
+				FieldRef::new("value"),
+				route::exchange("add", AddField)
 			)]))
 			.flush();
 
@@ -1091,7 +1140,10 @@ mod test {
 					"about",
 					|| rsx! { <p>"about"</p> }
 				),
-				Increment::bundle(FieldRef::new("count")),
+				(
+					FieldRef::new("count"),
+					route::exchange("increment", Increment)
+				),
 			]))
 			.flush();
 
@@ -1124,7 +1176,10 @@ mod test {
 			.spawn((
 				Router::with_defaults(),
 				Layout::of::<HelpShell>(),
-				children![Increment::bundle(FieldRef::new("count"))],
+				children![(
+					FieldRef::new("count"),
+					route::exchange("increment", Increment)
+				)],
 			))
 			.flush();
 
@@ -1141,8 +1196,9 @@ mod test {
 	async fn not_found_links_to_the_listing_without_repeating_it() {
 		let mut world = router_world();
 		let root = world
-			.spawn((Router::with_defaults(), children![Increment::bundle(
-				FieldRef::new("count")
+			.spawn((Router::with_defaults(), children![(
+				FieldRef::new("count"),
+				route::exchange("increment", Increment)
 			)]))
 			.flush();
 

@@ -409,10 +409,16 @@ async fn signs_in_as_another() {
 			.await,
 		"AuthenticationRequired",
 	);
-	refused(
-		mailing.session("club.pds.example", PASSWORD).await,
-		"AuthenticationRequired",
-	);
+	for _ in 0..10 {
+		refused(
+			mailing.session("club.pds.example", PASSWORD).await,
+			"AuthenticationRequired",
+		);
+	}
+	// however many guess at it, those it names come in
+	host.sign_in("club.pds.example", LoginProof::Account(ada.clone()))
+		.await
+		.unwrap();
 	// so none of its people takes it from the others by email
 	refused(
 		host.ask_email(&club, &MailAddress::parse("club@example.com").unwrap())
@@ -511,11 +517,14 @@ async fn a_stranger_keeps_nobody_out() {
 		);
 	}
 	refused(mailing.visit(None, PASSWORD).await, "RateLimitExceeded");
-	let known = cookies
-		.iter()
-		.map(|cookie| cookie.split(';').next().unwrap())
-		.collect::<Vec<_>>()
-		.join("; ");
+	let sent_back = |cookies: &[String]| {
+		cookies
+			.iter()
+			.map(|cookie| cookie.split(';').next().unwrap())
+			.collect::<Vec<_>>()
+			.join("; ")
+	};
+	let known = sent_back(&cookies);
 	mailing.visit(Some(&known), PASSWORD).await.unwrap();
 	// one made up is no browser anybody signed in from
 	let made_up = known.replace("pds_known=did", "pds_known=x.did");
@@ -528,7 +537,8 @@ async fn a_stranger_keeps_nobody_out() {
 	}
 	mailing.code(ADA);
 	mailing.mail.sent().len().xpect_eq(3);
-	host.change_password(&visit, PASSWORD, "another password")
+	let changed = host
+		.change_password(&visit, PASSWORD, "another password")
 		.await
 		.unwrap();
 	mailing
@@ -538,17 +548,41 @@ async fn a_stranger_keeps_nobody_out() {
 		.unwrap()
 		.text
 		.xpect_contains("has a new password");
+	// nor does giving the address as theirs stop what is sent to it
+	let eve = mailing.sign_up("eve.pds.example", "eve@example.com").await;
+	let ada = MailAddress::parse(ADA).unwrap();
+	for _ in 0..6 {
+		host.ask_email(&eve, &ada).await.unwrap();
+	}
+	refused(host.ask_email(&eve, &ada).await, "RateLimitExceeded");
 	host.send_code(&visit.did, CodePurpose::Identity)
+		.await
+		.unwrap();
+	// and a browser known by the last password is a stranger's now
+	for _ in 0..10 {
+		refused(
+			mailing.visit(None, "a wrong guess").await,
+			"AuthenticationRequired",
+		);
+	}
+	refused(
+		mailing.visit(Some(&known), "another password").await,
+		"RateLimitExceeded",
+	);
+	mailing
+		.visit(Some(&sent_back(&[changed])), "another password")
 		.await
 		.unwrap();
 }
 
 /// An account begun as the directory answers nothing is finished once it
-/// does, its person able to enter it.
+/// does, its person able to enter it. Until then it is not ended either, and
+/// nobody else waits on it.
 #[beet_core::test(timeout_ms = 60_000)]
 async fn begins_an_account_later() {
 	let mailing = Mailing::new().await;
 	let host = mailing.host();
+	mailing.sign_up("bob.pds.example", "bob@example.com").await;
 	let address = MailAddress::parse(ADA).unwrap();
 	host.send_sign_up(&address).await.unwrap();
 	let asked = SignUp {
@@ -559,12 +593,35 @@ async fn begins_an_account_later() {
 	};
 	mailing.plc.set_down(true);
 	refused(host.sign_up(&asked).await, "AccountPending");
+	let did = host.find("ada.pds.example").await.unwrap();
+	refused(
+		host.set_standing(&did, AccountStatus::Takendown, None)
+			.await,
+		"AccountPending",
+	);
+	host.send_password_reset(&MailAddress::parse("bob@example.com").unwrap())
+		.await
+		.unwrap();
+	host.settle_owed().await.unwrap_err();
+	mailing.code("bob@example.com");
 	mailing.plc.set_down(false);
 	host.tend_by(Timestamp::now() + Duration::from_hours(1))
 		.await
 		.unwrap();
 	mailing.session("ada.pds.example", PASSWORD).await.unwrap();
 	mailing.session(ADA, PASSWORD).await.unwrap();
+	// and closed, it stays so
+	host.set_standing(&did, AccountStatus::Deleted, None)
+		.await
+		.unwrap();
+	host.tend_by(Timestamp::now() + Duration::from_hours(1))
+		.await
+		.unwrap();
+	host.listing(&did)
+		.await
+		.unwrap()
+		.status
+		.xpect_eq(AccountStatus::Deleted);
 }
 
 /// An account's rows, stolen whole, hold neither its password nor its

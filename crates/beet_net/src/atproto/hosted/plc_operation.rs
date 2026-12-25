@@ -342,8 +342,19 @@ impl PlcDirectory {
 	}
 
 	/// Submit `operation` as `did`'s next.
+	///
+	/// ## Errors
+	/// Errors where it was not taken, or neither that nor its being so could
+	/// be learned.
 	pub async fn submit(&self, did: &Did, operation: &PlcOperation) -> Result {
-		self.post(did, &Value::from_serde(operation)?).await
+		match self.post(did, &Value::from_serde(operation)?).await {
+			// one that failed only in answering was taken
+			Err(err) => match self.latest(did).await {
+				Ok(Some(latest)) if latest == *operation => OK,
+				_ => Err(err),
+			},
+			posted => posted,
+		}
 	}
 
 	/// [`submit`](Self::submit) `operation`, of any kind.

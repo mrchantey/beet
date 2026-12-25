@@ -350,19 +350,25 @@ impl PdsService {
 #[template]
 pub fn ServePds() -> impl Bundle {
 	children![
-		PdsXrpcRoute,
-		PdsRequestSignIn,
-		PdsToken,
-		PdsRevokeToken,
-		PdsProtectedResource,
-		PdsAuthorizationServer,
-		PdsHandleDid,
-		PdsDidDocument,
+		(PathPartial::new("xrpc/*method"), PdsXrpcRoute),
+		(PathPartial::new("oauth/par"), PdsRequestSignIn),
+		(PathPartial::new("oauth/token"), PdsToken),
+		(PathPartial::new("oauth/revoke"), PdsRevokeToken),
+		(
+			PathPartial::new(".well-known/oauth-protected-resource"),
+			PdsProtectedResource
+		),
+		(
+			PathPartial::new(".well-known/oauth-authorization-server"),
+			PdsAuthorizationServer
+		),
+		(PathPartial::new(".well-known/atproto-did"), PdsHandleDid),
+		(PathPartial::new(".well-known/did.json"), PdsDidDocument),
 	]
 }
 
 /// Every method of the protocol.
-#[action(route = "xrpc/*method")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsXrpcRoute(cx: ActionContext<Request>) -> Result<Response> {
@@ -370,7 +376,7 @@ pub async fn PdsXrpcRoute(cx: ActionContext<Request>) -> Result<Response> {
 }
 
 /// Where an app asks to sign a person in, before it sends them to do so.
-#[action(route = "oauth/par")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsRequestSignIn(cx: ActionContext<Request>) -> Result<Response> {
@@ -378,7 +384,7 @@ pub async fn PdsRequestSignIn(cx: ActionContext<Request>) -> Result<Response> {
 }
 
 /// Where an app a person let in takes and renews its tokens.
-#[action(route = "oauth/token")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsToken(cx: ActionContext<Request>) -> Result<Response> {
@@ -386,7 +392,7 @@ pub async fn PdsToken(cx: ActionContext<Request>) -> Result<Response> {
 }
 
 /// Where an app gives its tokens up.
-#[action(route = "oauth/revoke")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsRevokeToken(cx: ActionContext<Request>) -> Result<Response> {
@@ -394,7 +400,7 @@ pub async fn PdsRevokeToken(cx: ActionContext<Request>) -> Result<Response> {
 }
 
 /// Which server signs people in for this one.
-#[action(route = ".well-known/oauth-protected-resource")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsProtectedResource(
@@ -404,7 +410,7 @@ pub async fn PdsProtectedResource(
 }
 
 /// How this server signs people in.
-#[action(route = ".well-known/oauth-authorization-server")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsAuthorizationServer(
@@ -414,7 +420,7 @@ pub async fn PdsAuthorizationServer(
 }
 
 /// Whose the handle asked for is.
-#[action(route = ".well-known/atproto-did")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsHandleDid(cx: ActionContext<Request>) -> Result<Response> {
@@ -422,7 +428,7 @@ pub async fn PdsHandleDid(cx: ActionContext<Request>) -> Result<Response> {
 }
 
 /// The host's own document, which its did is read from.
-#[action(route = ".well-known/did.json")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsDidDocument(cx: ActionContext<Request>) -> Result<Response> {

@@ -57,12 +57,14 @@ impl AccountPage {
 				PdsNotice::new("That app password works no more.")
 			}
 			"password" => {
-				host.change_password(
-					&visit,
-					visitor.password("current"),
-					visitor.password("password"),
-				)
-				.await?;
+				let known = host
+					.change_password(
+						&visit,
+						visitor.password("current"),
+						visitor.password("password"),
+					)
+					.await?;
+				visitor.cookies.push(known);
 				PdsNotice::new(
 					"Your password is changed, and every sign in but this one \
 					 has ended.",

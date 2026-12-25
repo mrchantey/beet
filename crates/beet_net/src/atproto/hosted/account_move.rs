@@ -612,7 +612,25 @@ impl AccountMove {
 		)])
 		.await?
 		.xmap(|archive| RepoCar::read(&archive))?;
-		let mut spaces = Vec::new();
+		MoveCounts {
+			records: repo.records.len() as u64,
+			tree: repo.commit.data,
+			files: Self::files(host).await?,
+			spaces: Self::space_commits(host)
+				.await?
+				.into_iter()
+				.map(|commit| (commit.space, commit.data))
+				.collect(),
+		}
+		.xok()
+	}
+
+	/// The latest commit of the account's repo in each space it keeps one in.
+	pub(super) async fn space_commits(
+		host: &XrpcPds,
+	) -> Result<Vec<SpaceCommit>> {
+		let did = PdsProvider::did(host);
+		let mut commits = Vec::new();
 		for space in Self::spaces(host).await? {
 			let name = space.to_string();
 			match host
@@ -624,23 +642,14 @@ impl AccountMove {
 				})
 				.await
 			{
-				Ok(response) => {
-					let commit = SpaceCommit::from_value(
-						&response.json::<Value>().await?["commit"],
-					)?;
-					spaces.push((space, commit.data));
-				}
+				Ok(response) => commits.push(SpaceCommit::from_value(
+					&response.json::<Value>().await?["commit"],
+				)?),
 				Err(err) if XrpcError::is(&err, "RepoNotFound") => {}
 				Err(err) => return Err(err),
 			}
 		}
-		MoveCounts {
-			records: repo.records.len() as u64,
-			tree: repo.commit.data,
-			files: Self::files(host).await?,
-			spaces,
-		}
-		.xok()
+		commits.xok()
 	}
 
 	/// Every space the account created or keeps a repo in.

@@ -293,14 +293,10 @@ mod test {
 					.add_plugins((WakeRunnerPlugin::minimal(), RouterPlugin))
 					.spawn((server, on_spawn, store, children![(
 						Router::default(),
-						children![
-							ServeBlobs {
-								prefix: "appview".into(),
-								cache: default(),
-								write: false,
-							}
-							.into_snippet_bundle()
-						]
+						children![route::new(
+							"appview",
+							ServeBlobs::default().into_snippet_bundle()
+						)]
 					)]))
 					.run();
 			});

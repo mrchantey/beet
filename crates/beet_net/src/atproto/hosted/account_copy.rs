@@ -123,8 +123,53 @@ impl CopiedAccount {
 	}
 }
 
+/// An account carried on at another host from a copy.
+#[derive(Debug, Clone)]
+pub struct RestoredAccount {
+	/// The account, signed in to there.
+	pub account: XrpcPds,
+	/// Whether that host had it before, as it was after the copy was taken,
+	/// so kept what it had.
+	pub is_later: bool,
+}
+
+/// What a did said before it named a key that speaks for its account, kept
+/// beside the copy until it says so again.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SpeakingKey {
+	before: PlcOperation,
+	spoken: PlcOperation,
+}
+
+impl SpeakingKey {
+	/// Have `did` say what it said before, answering the operation.
+	async fn end(
+		&self,
+		directory: &PlcDirectory,
+		key: &OwnKey,
+		did: &Did,
+	) -> Result<PlcOperation> {
+		let end = async || {
+			let back = self
+				.before
+				.clone()
+				.after(&self.spoken)?
+				.sign(&key.signer())
+				.await?;
+			directory.submit(did, &back).await?;
+			back.xok()
+		};
+		end().await.map_err(|err: BevyError| {
+			bevyhow!(
+				"{did} names a key nobody holds until this is done again: {err}"
+			)
+		})
+	}
+}
+
 impl AccountCopy {
 	const ACCOUNT: FwdPath = fwd_path!("account.json");
+	const SPEAKING: FwdPath = fwd_path!("restoring.json");
 
 	/// The copy kept in `store`, which holds one account and nothing else.
 	pub fn new(store: BlobStore) -> Self { Self(store) }
@@ -245,6 +290,9 @@ impl AccountCopy {
 				.await?
 				.unwrap_or_default(),
 		};
+		// another taken at the same time may have cleared what this one kept,
+		// and a copy never names what it has lost
+		self.check_kept(&held).await?;
 		self.0
 			.insert(
 				&Self::ACCOUNT,
@@ -347,6 +395,12 @@ impl AccountCopy {
 		let held = self.held().await?.ok_or_else(|| {
 			bevyhow!("{} holds no copy of an account", self.0.describe())
 		})?;
+		self.check_kept(&held).await?;
+		held.xok()
+	}
+
+	/// Refuse where an archive or a file `held` names is not here.
+	async fn check_kept(&self, held: &CopiedAccount) -> Result {
 		let paths = held
 			.archives()
 			.map(Self::archive_path)
@@ -357,7 +411,48 @@ impl AccountCopy {
 				bevybail!("{} has lost `{path}`", self.0.describe());
 			}
 		}
-		held.xok()
+		OK
+	}
+
+	/// Whether `account`, one left closed, was written to after this was
+	/// taken: everything `held` is there, or was removed there since.
+	async fn is_outrun(
+		&self,
+		account: &XrpcPds,
+		held: &CopiedAccount,
+	) -> Result<bool> {
+		let there =
+			RepoCar::read(&AccountMove::repo(account, &held.did).await?)?;
+		let copied = RepoCar::read(&self.read_archive(&held.repo).await?)?;
+		// a repo just begun is later than the copy and holds nothing, and one
+		// the copy was written into is as it
+		if !there.records.is_empty()
+			&& there.commit.rev > copied.commit.rev
+			&& there.commit.data != copied.commit.data
+		{
+			return Ok(true);
+		}
+		for commit in AccountMove::space_commits(account).await? {
+			let name = SmolStr::from(commit.space.to_string());
+			let repo = held
+				.spaces
+				.iter()
+				.find(|space| space.space == name)
+				.and_then(|space| space.repo.as_ref());
+			let is_later = match repo {
+				Some(repo) => {
+					let archive = self.read_archive(repo).await?;
+					let (copied, _) =
+						RepoArchive::read(&archive, &held.did, &commit.space)?;
+					commit.rev > copied.rev && commit.data != copied.data
+				}
+				None => commit.rev.timestamp() > held.taken,
+			};
+			if is_later {
+				return Ok(true);
+			}
+		}
+		Ok(false)
 	}
 
 	/// Make `account`, one arrived at another host and not yet open there,
@@ -453,8 +548,10 @@ impl AccountCopy {
 	/// it.
 	///
 	/// The did names the new host only once everything is there. A host that
-	/// never had the account takes it on the word of a key the did names
-	/// until then, and one that did by the password they have there.
+	/// never had the account takes it on the word of a key the did names for
+	/// that one call, and one that did by the password they have there. Where
+	/// that one was written to since the copy was taken it keeps what it has,
+	/// which is the later.
 	///
 	/// ## Errors
 	/// Errors, the did saying what it did, where the copy or the new host is
@@ -465,16 +562,24 @@ impl AccountCopy {
 		key: &OwnKey,
 		url: &str,
 		arrival: &MoveArrival,
-	) -> Result<XrpcPds> {
-		let did = self.whole().await?.did;
+	) -> Result<RestoredAccount> {
+		let held = self.whole().await?;
+		let did = held.did.clone();
 		let url = url.trim_end_matches('/');
 		let directory = PlcDirectory::new(&resolver.plc_directory);
-		let before = directory.latest(&did).await?.ok_or_else(|| {
+		let mut before = directory.latest(&did).await?.ok_or_else(|| {
 			bevyhow!("the directory of dids knows nothing of {did}")
 		})?;
 		let own = SmolStr::from(key.did_key().to_string());
 		if !before.rotation_keys.contains(&own) {
 			bevybail!("{did} does not name this key as one of its own");
+		}
+		// one stopped as it spoke for the account left the did naming a key
+		// nobody holds
+		if let Some(speaking) = self.speaking().await?
+			&& speaking.spoken == before
+		{
+			before = speaking.end(&directory, key, &did).await?;
 		}
 		let host = AccountMove::describe_host(&did, url).await?;
 		if AccountMove::is_known(&did, url).await? {
@@ -487,21 +592,39 @@ impl AccountCopy {
 					)
 				})?
 				.with_resolver(resolver.clone());
-			if !before.is_at(url) {
-				self.settle(&directory, key, &before, &arrived).await?;
+			let is_named = before.is_at(url);
+			let is_later = !is_named && self.is_outrun(&arrived, &held).await?;
+			if !is_named {
+				if !is_later {
+					self.write_to(&arrived).await?;
+				}
+				Self::settle(&directory, key, &before, &arrived).await?;
 			}
 			AccountMove::activate(&arrived).await?;
-			return arrived.xok();
+			return RestoredAccount {
+				account: arrived,
+				is_later,
+			}
+			.xok();
 		}
-		// the key names one more, which speaks for the account until it is in
+		// the key names one more, which speaks for the account for one call
 		let speaking = Es256Key::generate()?;
 		let mut spoken = before.clone();
 		spoken.verification_methods.insert(
 			PlcOperation::SIGNING.into(),
 			DidKey::of(&speaking).to_string().into(),
 		);
-		let spoken = spoken.after(&before)?.sign(&key.signer()).await?;
-		directory.submit(&did, &spoken).await?;
+		let spoken = SpeakingKey {
+			spoken: spoken.after(&before)?.sign(&key.signer()).await?,
+			before,
+		};
+		self.0
+			.insert(
+				&Self::SPEAKING,
+				Bytes::from(json_ext::to_vec_pretty(&spoken)?),
+			)
+			.await?;
+		directory.submit(&did, &spoken.spoken).await?;
 		let arrive = async || {
 			let token = ServiceAuth::new(
 				did.clone(),
@@ -510,52 +633,49 @@ impl AccountCopy {
 				Timestamp::now(),
 			)
 			.sign(&speaking)?;
-			let arrived = AccountMove::arrive(
+			AccountMove::arrive(
 				&did,
 				url,
 				token.trim_start_matches("Bearer "),
 				arrival,
 			)
-			.await?
-			.with_resolver(resolver.clone());
-			self.settle(&directory, key, &spoken, &arrived).await?;
-			arrived.xok()
+			.await
 		};
-		let arrived = match arrive().await {
-			Ok(arrived) => arrived,
-			Err(err) => {
-				// what it said before, but for a key no one holds
-				let back = async {
-					before
-						.after(&spoken)?
-						.sign(&key.signer())
-						.await?
-						.xmap(async |back| directory.submit(&did, &back).await)
-						.await
-				};
-				return match back.await {
-					Ok(()) => Err(err),
-					Err(lost) => Err(bevyhow!(
-						"{err}\n\n{did} names a key nobody holds until this is \
-						 done again: {lost}"
-					)),
-				};
-			}
+		let arrived = arrive().await;
+		let last = match (spoken.end(&directory, key, &did).await, &arrived) {
+			(Ok(last), _) => last,
+			(Err(lost), Ok(_)) => return Err(lost),
+			(Err(lost), Err(err)) => bevybail!("{err}\n\n{lost}"),
 		};
+		self.0.remove(&Self::SPEAKING).await?;
+		let arrived = arrived?.with_resolver(resolver.clone());
+		self.write_to(&arrived).await?;
+		Self::settle(&directory, key, &last, &arrived).await?;
 		AccountMove::activate(&arrived).await?;
-		arrived.xok()
+		RestoredAccount {
+			account: arrived,
+			is_later: false,
+		}
+		.xok()
 	}
 
-	/// Write everything into `arrived`, then have the did, which says `last`,
-	/// name its host.
+	/// The key a restore stopped partway left a did naming, `None` where none
+	/// was.
+	async fn speaking(&self) -> Result<Option<SpeakingKey>> {
+		match self.0.exists(&Self::SPEAKING).await? {
+			true => json_ext::from_slice(&self.0.get(&Self::SPEAKING).await?)?,
+			false => None,
+		}
+		.xok()
+	}
+
+	/// Have the did of `arrived`, which says `last`, name its host.
 	async fn settle(
-		&self,
 		directory: &PlcDirectory,
 		key: &OwnKey,
 		last: &PlcOperation,
 		arrived: &XrpcPds,
 	) -> Result {
-		let did = self.write_to(arrived).await?.did;
 		let asked = AccountMove::recommended(arrived).await?;
 		let read = |name: &str| asked[name].clone();
 		let next = PlcOperation {
@@ -573,12 +693,6 @@ impl AccountCopy {
 		.after(last)?
 		.sign(&key.signer())
 		.await?;
-		if let Err(err) = directory.submit(&did, &next).await
-			// one that failed only in answering was taken
-			&& directory.latest(&did).await?.as_ref() != Some(&next)
-		{
-			return Err(err);
-		}
-		OK
+		directory.submit(PdsProvider::did(arrived), &next).await
 	}
 }
