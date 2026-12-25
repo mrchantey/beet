@@ -371,17 +371,20 @@ impl RecordWriter {
 		ops: Vec<RecordOp>,
 		token: Option<Uuid>,
 	) -> Result<Option<StoredRecord>> {
-		self.apply_with(key, ops, token, Vec::new()).await
+		self.apply_with(key, ops, token, || async { Vec::new().xok() })
+			.await
 	}
 
-	/// [`apply`](Self::apply), landing `also` in the same apply, ie the seed
-	/// a collection's first write copies.
-	pub(crate) async fn apply_with(
+	/// [`apply`](Self::apply), landing what `also` answers in the same apply,
+	/// asked on every attempt, ie the seed a collection's first write copies.
+	pub(crate) async fn apply_with<
+		Fut: Future<Output = Result<Vec<TableWrite>>>,
+	>(
 		&self,
 		key: &Rkey,
 		ops: Vec<RecordOp>,
 		token: Option<Uuid>,
-		also: Vec<TableWrite>,
+		also: impl Fn() -> Fut,
 	) -> Result<Option<StoredRecord>> {
 		self.decl.check_key(key)?;
 		let today = Date::today();
@@ -404,7 +407,7 @@ impl RecordWriter {
 				if let Some(made) = &made {
 					self.validate(made).await?;
 				}
-				let mut writes = also.clone();
+				let mut writes = also().await?;
 				writes.push(match made.clone() {
 					Some(made) => TableWrite::Put {
 						table: self.collection().as_str().into(),

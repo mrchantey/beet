@@ -57,6 +57,29 @@ impl AsyncIoStream {
 		Self { socket }.xok()
 	}
 
+	/// Connect to the first of `addrs`, the addresses `host` resolved to, that
+	/// answers, each tried in turn: a name may resolve to one its server does
+	/// not listen on, ie a `localhost` that is `::1` first.
+	///
+	/// ## Errors
+	/// Errors where none answers, naming `host` and the last refusal.
+	async fn connect_any(
+		host: &str,
+		addrs: impl IntoIterator<Item = std::net::SocketAddr>,
+	) -> Result<Self> {
+		let mut refusal = None;
+		for addr in addrs {
+			match Self::connect(addr).await {
+				Ok(stream) => return Ok(stream),
+				Err(err) => refusal = Some(err),
+			}
+		}
+		match refusal {
+			Some(err) => bevybail!("{host} did not answer: {err}"),
+			None => bevybail!("{host} resolved to no address"),
+		}
+	}
+
 	/// Run `func` on the std socket, either kind, as a [`Read`] and [`Write`].
 	fn with_io<Out>(
 		&self,
@@ -359,15 +382,7 @@ impl StreamDialer for AsyncIoDialer {
 		})
 		.await
 		.map_err(|err| bevyhow!("resolving {host} failed: {err}"))?;
-		// the first address answering wins, the last failure is the error
-		let mut failure = bevyhow!("{host} resolved to no address");
-		for addr in addrs {
-			match AsyncIoStream::connect(addr).await {
-				Ok(stream) => return Ok(stream),
-				Err(err) => failure = err,
-			}
-		}
-		Err(failure)
+		AsyncIoStream::connect_any(host, addrs).await
 	}
 }
 
@@ -458,6 +473,28 @@ mod test {
 			.xpect_contains("a live socket");
 		drop(listener);
 		fs_ext::exists(&path).unwrap().xpect_false();
+	}
+
+	/// A name's first address refusing is no failure where its next answers,
+	/// and where none does the error names the host and the last refusal.
+	#[beet_core::test]
+	async fn tries_each_address() {
+		let listener = AsyncIoListener::bind_loopback().unwrap();
+		let listening = listener.local_addr().unwrap().socket_addr().unwrap();
+		// the same port of the other loopback, where nothing listens
+		let refusing = std::net::SocketAddr::from((
+			std::net::Ipv6Addr::LOCALHOST,
+			listening.port(),
+		));
+		AsyncIoStream::connect_any("mail.example", [refusing, listening])
+			.await
+			.unwrap();
+		AsyncIoStream::connect_any("mail.example", [refusing])
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("mail.example did not answer")
+			.xpect_contains(&refusing.to_string());
 	}
 
 	/// A port nobody listens on refuses the dial.

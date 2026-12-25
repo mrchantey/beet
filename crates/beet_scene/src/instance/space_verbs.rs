@@ -89,8 +89,7 @@ impl SpaceVerbs {
 
 	/// Read every layer, list and record shown again from what is stored,
 	/// for a change made around them: each list's rows cloned afresh, each
-	/// bound record read over its default, no edit of it kept, since what
-	/// is stored now holds every edit made before.
+	/// bound record read over its default ([`LayeredRecord::read_again`]).
 	pub(crate) fn read_again(world: &mut World) {
 		// an edit made since the last run is no part of what is stored yet
 		world.run_system_cached(LayeredRecord::store_changed).ok();
@@ -110,33 +109,11 @@ impl SpaceVerbs {
 			RecordRows::list(world, list);
 		}
 		let bound = world
-			.query_filtered::<
-				(Entity, &Record, Option<&RecordDefault>),
-				With<LayeredRecord>,
-			>()
+			.query_filtered::<Entity, (With<LayeredRecord>, With<Record>)>()
 			.iter(world)
-			.filter_map(|(entity, record, default)| {
-				let default = default.map(|default| default.0.clone());
-				(entity, record.id.clone()?, default.unwrap_or_default())
-					.xsome()
-			})
 			.collect::<Vec<_>>();
-		for (entity, id, default) in bound {
-			// reading the default back is no edit, so nothing writes it
-			if let Some(mut record) = world.get_mut::<Record>(entity) {
-				record.bypass_change_detection().value = default;
-			}
-			LayeredRecord::set_aside(world, entity);
-			match id {
-				RecordId::Inline { .. } => LayeredRecord::place(world, entity),
-				RecordId::Named { .. } => {
-					world.entity_mut(entity).run_async_local(
-						async move |entity: AsyncEntity| -> Result {
-							NamedRecords::place(&entity, id).await
-						},
-					);
-				}
-			}
+		for entity in bound {
+			LayeredRecord::read_again(world, entity);
 		}
 	}
 }
@@ -385,6 +362,37 @@ mod test {
 			.clone()
 			.xpect_eq(expected.clone());
 		records.stored(&id).await.unwrap().xpect_eq(Some(expected));
+	}
+
+	/// A record read again while it is being read is laid over its default
+	/// once, with the edit made as the first read ran, whichever read lands
+	/// first.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_record_read_twice_at_once_counts_once() {
+		let device = FaultyTableStore::new(InMemoryTableStore::new());
+		let (records, id, mut world, entity) =
+			boot_look(&device, value!({ "title": "beans", "likes": 5 })).await;
+		for (is_edited, likes) in [(false, 5), (true, 6)] {
+			let held = device.hold();
+			SpaceVerbs::read_again(&mut world);
+			world.update_local();
+			if is_edited {
+				like(&mut world, entity, "beans");
+				world.update_local();
+			}
+			SpaceVerbs::read_again(&mut world);
+			world.update_local();
+			drop(held);
+			settle(&mut world).await;
+			let expected = value!({ "title": "beans", "likes": likes });
+			world
+				.get::<Record>(entity)
+				.unwrap()
+				.value
+				.clone()
+				.xpect_eq(expected.clone());
+			records.stored(&id).await.unwrap().xpect_eq(Some(expected));
+		}
 	}
 
 	/// A write that failed before a sync says nothing of what is written

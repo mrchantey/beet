@@ -2,6 +2,7 @@
 //! ([`Collections`]), kept through [`Records`] by collection and key, listed
 //! by [`RecordRows`](super::RecordRows).
 use super::inline_record::LayeredRecord;
+use super::inline_record::RecordReads;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -254,20 +255,35 @@ impl NamedRecords {
 	/// Resolve the record `id` on `entity` and land it, or mark it failed,
 	/// its surface held until it does ([`Loading::hold`]).
 	pub(super) async fn place(entity: &AsyncEntity, id: RecordId) -> Result {
-		entity
-			.with(|mut entity| Loading::hold::<LayeredRecord>(&mut entity))
+		let begun = entity
+			.with(|mut entity| {
+				Loading::hold::<LayeredRecord>(&mut entity);
+				RecordReads::begin(&mut entity)
+			})
 			.await?;
-		let placed = Self::read_and_land(entity, id).await;
-		// the entity may be gone, with nothing left to release
+		let placed = Self::read_and_land(entity, id, begun).await;
+		// held on for a read begun since; and the entity may be gone, with
+		// nothing left to release
 		entity
-			.with(|mut entity| Loading::release::<LayeredRecord>(&mut entity))
+			.with_world(move |world, entity| {
+				if begun.is_last(world, entity)
+					&& let Ok(mut entity) = world.get_entity_mut(entity)
+				{
+					Loading::release::<LayeredRecord>(&mut entity)
+				}
+			})
 			.await
 			.ok();
 		placed
 	}
 
-	/// [`place`](Self::place)'s read and landing.
-	async fn read_and_land(entity: &AsyncEntity, id: RecordId) -> Result {
+	/// [`place`](Self::place)'s read and landing, landing nothing once
+	/// another began after `begun`.
+	async fn read_and_land(
+		entity: &AsyncEntity,
+		id: RecordId,
+		begun: RecordReads,
+	) -> Result {
 		let RecordId::Named { collection, key } = &id else {
 			return OK;
 		};
@@ -289,6 +305,9 @@ impl NamedRecords {
 			let default = fields.default_value();
 			entity
 				.with_world(move |world, entity| {
+					if !begun.is_last(world, entity) {
+						return;
+					}
 					Self::keep_default(world, entity, default);
 					if let Some(mut record) = world.get_mut::<Record>(entity) {
 						record.set_changed();
@@ -319,6 +338,7 @@ impl NamedRecords {
 		let records = resolved.records;
 		entity
 			.with_world(move |world, entity| match read {
+				_ if !begun.is_last(world, entity) => {}
 				Ok((default, stored, read, drafted)) => {
 					if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
 						entity_mut.remove::<PermissionRequest>();

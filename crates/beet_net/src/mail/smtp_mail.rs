@@ -9,7 +9,6 @@ use futures_lite::AsyncWrite;
 use futures_lite::AsyncWriteExt;
 use futures_rustls::TlsConnector;
 use futures_rustls::rustls::pki_types::ServerName;
-use std::net::TcpStream;
 use std::sync::Arc;
 
 /// Sends mail through whichever provider a person already uses, over the
@@ -129,14 +128,7 @@ impl SmtpMail {
 		let connector =
 			TlsConnector::from(Arc::new(trust.rustls_client_config()?));
 		let name = ServerName::try_from(self.host.to_string())?;
-		let address = (self.host.to_string(), self.port);
-		let address = blocking::unblock(move || {
-			std::net::ToSocketAddrs::to_socket_addrs(&address)?
-				.next()
-				.ok_or_else(|| bevyhow!("`{}` has no address", address.0))
-		})
-		.await?;
-		let stream = async_io::Async::<TcpStream>::connect(address).await?;
+		let stream = AsyncIoDialer.dial(&self.host, self.port).await?;
 		let mut session = match self.port {
 			Self::TLS_PORT => {
 				let stream = connector.connect(name, stream).await?;
@@ -325,7 +317,8 @@ mod test {
 
 	/// A provider's server taking one message, answering its port, the pin
 	/// of its key and everything it was told once encrypted. One that does
-	/// not `encrypt` never offers to.
+	/// not `encrypt` never offers to, and one nobody reaches gives up rather
+	/// than hold the test joining it.
 	fn serve(
 		encrypt: bool,
 	) -> (u16, PeerTrust, std::thread::JoinHandle<Vec<String>>) {
@@ -347,12 +340,11 @@ mod test {
 			),
 		)
 		.unwrap();
-		let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-		let port = listener.local_addr().unwrap().port();
+		let listener = AsyncIoListener::bind_loopback().unwrap();
+		let port = listener.local_addr().unwrap().socket_addr().unwrap().port();
 		let thread = std::thread::spawn(move || {
-			future::block_on(async move {
-				let (stream, _) = listener.accept().unwrap();
-				let stream = async_io::Async::new(stream).unwrap();
+			let conversation = async move {
+				let stream = listener.accept().await.unwrap();
 				let mut plain = SmtpSession {
 					stream,
 					unread: Vec::new(),
@@ -399,7 +391,12 @@ mod test {
 					}
 				}
 				told
-			})
+			};
+			future::block_on(async_ext::timeout(
+				Duration::from_secs(10),
+				conversation,
+			))
+			.expect("the server was left waiting")
 		});
 		(port, trust, thread)
 	}
@@ -471,7 +468,10 @@ mod test {
 				&message(),
 			)
 			.await
-			.unwrap_err();
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("the peer presented the key")
+			.xpect_contains("not the pinned");
 		server.join().unwrap().xpect_empty();
 	}
 }

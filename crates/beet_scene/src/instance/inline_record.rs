@@ -48,6 +48,39 @@ pub struct LayeredRecord {
 	stored: Option<Value>,
 }
 
+/// How often the record on this entity began to be read, so a read another
+/// began after is told from the last and lands nowhere: each lays what it read
+/// over the record's default, once.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+pub(super) struct RecordReads(u32);
+
+impl RecordReads {
+	/// Begin a read of the record on `entity`, any before it landing nowhere,
+	/// answering which it is. What the record shows is set aside, so it shows
+	/// its default until the read lands, while an edit not yet stored, made
+	/// before it was ever read or since its last read began, stays over it.
+	pub(super) fn begin(entity: &mut EntityWorldMut) -> Self {
+		if let Some(mut layered) = entity.get_mut::<LayeredRecord>()
+			&& core::mem::take(&mut layered.loaded)
+		{
+			let default =
+				entity.get::<RecordDefault>().cloned().unwrap_or_default().0;
+			if let Some(mut record) = entity.get_mut::<Record>() {
+				// no edit, so nothing writes it
+				record.bypass_change_detection().value = default;
+			}
+		}
+		let mut reads = entity.entry::<Self>().or_default().into_mut();
+		reads.0 += 1;
+		*reads
+	}
+
+	/// Whether no read of the record on `entity` began after this one.
+	pub(super) fn is_last(self, world: &World, entity: Entity) -> bool {
+		world.get::<Self>(entity) == Some(&self)
+	}
+}
+
 impl LayeredRecord {
 	/// Whether the stored value has been read over the default. Nothing is
 	/// stored before it, what the user set meanwhile kept over what is read.
@@ -169,6 +202,7 @@ impl LayeredRecord {
 		// its surface's first paint waits for the read, past a seed file's
 		// own clear, so a server never paints the default under an edit
 		let mut entity_mut = world.entity_mut(entity);
+		let begun = RecordReads::begin(&mut entity_mut);
 		entity_mut.insert(Self {
 			records: records.clone(),
 			loaded: false,
@@ -186,6 +220,9 @@ impl LayeredRecord {
 				.await;
 				entity
 					.with_world(move |world, entity| {
+						if !begun.is_last(world, entity) {
+							return;
+						}
 						match read {
 							Ok((stored, drafted)) => {
 								Self::load(world, entity, &id, stored);
@@ -202,10 +239,8 @@ impl LayeredRecord {
 		);
 	}
 
-	/// Read the record on `entity` again from its layers, inline or named.
-	/// What it shows is set aside first, so it shows what they hold, unless
-	/// its read failed: an edit made meanwhile was never sent, and is laid
-	/// over what is read.
+	/// Read the record on `entity` again from its layers, inline or named, so
+	/// it shows what they hold ([`RecordReads::begin`]).
 	pub(super) fn read_again(world: &mut World, entity: Entity) {
 		let Some(id) = world
 			.get::<Record>(entity)
@@ -213,14 +248,7 @@ impl LayeredRecord {
 		else {
 			return;
 		};
-		if !world.entity(entity).contains::<RecordFailure>()
-			&& let Some(default) = world.get::<RecordDefault>(entity).cloned()
-			&& let Some(mut record) = world.get_mut::<Record>(entity)
-		{
-			// set aside, no edit: the read lays what is stored over it
-			record.bypass_change_detection().value = default.0;
-			Self::set_aside(world, entity);
-		}
+		RecordReads::begin(&mut world.entity_mut(entity));
 		match id {
 			RecordId::Inline { .. } => Self::place(world, entity),
 			RecordId::Named { .. } => {
@@ -231,13 +259,6 @@ impl LayeredRecord {
 					},
 				);
 			}
-		}
-	}
-
-	/// Store nothing of the record on `entity` until it is read again.
-	pub(super) fn set_aside(world: &mut World, entity: Entity) {
-		if let Some(mut layered) = world.get_mut::<Self>(entity) {
-			layered.loaded = false;
 		}
 	}
 

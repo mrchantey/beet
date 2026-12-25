@@ -138,7 +138,12 @@ impl AccountTables {
 		let kept = RuntimeSync::tables();
 		#[cfg(not(feature = "json"))]
 		let kept: [SmolStr; 0] = [];
-		for table in visitor.tables().await? {
+		// a seed's mark says its every record is there, so it moves after them
+		let mut tables = visitor.tables().await?;
+		tables.sort_by_key(|table| {
+			table.as_str() == SeededMark::COLLECTION.as_str()
+		});
+		for table in tables {
 			if kept.contains(&table) {
 				continue;
 			}
@@ -342,6 +347,34 @@ mod test {
 			.pushed
 			.len()
 			.xpect_eq(1);
+	}
+
+	/// A seed's mark is brought after the records it says are there, wherever
+	/// the bringing stops.
+	#[beet_core::test]
+	async fn brings_a_seeds_mark_last() {
+		const NOTE: &str = "social.beetmania.note";
+		let marks = SeededMark::COLLECTION;
+		for writes in 0..3 {
+			let (visitor, account) = (store(), store());
+			for (table, key) in
+				[(NOTE, "water"), (NOTE, "plant"), (marks.as_str(), NOTE)]
+			{
+				let record = value!({ "$type": table, "title": key });
+				let row = StoredRow::new(key, Row::from_value(record).unwrap())
+					.unwrap();
+				put(&visitor, table, row).await;
+			}
+			let stopping = TableStore::new(
+				FaultyTableStore::over(account.clone()).stop_after(writes),
+			);
+			AccountTables::bring(&visitor, &stopping).await.unwrap_err();
+			account
+				.scan_all(marks.as_str(), default())
+				.await
+				.unwrap()
+				.xpect_empty();
+		}
 	}
 
 	/// Every did names a partition, a port's escape included.

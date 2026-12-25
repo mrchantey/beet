@@ -684,15 +684,11 @@ pub enum TableWrite {
 }
 
 impl TableWrite {
-	/// This write, whatever the row there now is.
-	#[cfg(feature = "sqlite")]
-	pub(crate) fn unconditional(mut self) -> Self {
-		match &mut self {
-			Self::Put { precondition, .. }
-			| Self::Remove { precondition, .. } => {
-				*precondition = Precondition::Any;
-			}
-		}
+	/// This write, landing only over what `over` holds of.
+	pub(crate) fn over(mut self, over: Precondition) -> Self {
+		let (Self::Put { precondition, .. }
+		| Self::Remove { precondition, .. }) = &mut self;
+		*precondition = over;
 		self
 	}
 

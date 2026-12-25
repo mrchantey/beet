@@ -91,7 +91,15 @@ impl RuntimeFollower {
 		if !records.is_runtime_synced() {
 			return false.xok();
 		}
-		let report = records.sync_runtime().await?;
+		let report = match records.sync_runtime().await {
+			Ok(report) => report,
+			// one that failed may have moved some of it, so whatever place the
+			// next comes to is not this one
+			Err(err) => {
+				*seen = Some(seen.unwrap_or_default());
+				return Err(err);
+			}
+		};
 		for (table, key, reason) in &report.refused {
 			warn!(
 				"`{table}/{key}` is kept on this device alone, since the \

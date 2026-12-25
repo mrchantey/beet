@@ -700,7 +700,7 @@ impl KeptPartition {
 		let copied = writes
 			.iter()
 			.cloned()
-			.map(TableWrite::unconditional)
+			.map(|write| write.over(Precondition::Any))
 			.collect::<Vec<_>>();
 		let mut landing = self.landing.lock().await;
 		loop {

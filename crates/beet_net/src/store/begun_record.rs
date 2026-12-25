@@ -17,16 +17,32 @@ pub(crate) struct BegunRecord {
 	pub record: TableKey,
 	/// The version.
 	pub row: Row,
+	/// Whether the user removed it and then put it back, so it is theirs
+	/// though it equals what they were given.
+	pub is_remade: bool,
 }
 
 impl TableStoreRow for BegunRecord {
 	fn table_name() -> SmolStr { "sync-begun".into() }
-	fn key(&self) -> TableKey {
-		format!("{}/{}", self.table, self.record).into()
-	}
+	fn key(&self) -> TableKey { Self::key_of(&self.table, &self.record) }
 }
 
 impl BegunRecord {
+	/// The record at `key` of `table`, begun from `row`.
+	pub fn new(table: impl Into<SmolStr>, key: TableKey, row: Row) -> Self {
+		Self {
+			table: table.into(),
+			record: key,
+			row,
+			is_remade: false,
+		}
+	}
+
+	/// The key of the record at `key` of `table` among these.
+	pub fn key_of(table: &str, key: &TableKey) -> TableKey {
+		format!("{table}/{key}").into()
+	}
+
 	/// Its version as the row it was.
 	pub fn stored(&self) -> Result<StoredRow> {
 		StoredRow::new(self.record.clone(), self.row.clone())

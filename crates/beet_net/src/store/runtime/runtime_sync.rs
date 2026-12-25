@@ -403,15 +403,22 @@ impl RuntimeSync {
 
 	/// The changes made here to send, each seed's mark after its records, so
 	/// one the runtime has says it was given every record of the seed. One the
-	/// runtime refused, or that it keeps the collection of no longer, waits.
+	/// runtime refused, or that it keeps the collection of no longer, waits,
+	/// as does the mark of a collection with a record refused.
 	async fn edits_waiting(&self) -> Result<Vec<RuntimeEdit>> {
 		let mut edits = self
 			.local
 			.table::<RuntimeEdit>()
 			.scan_all(default())
 			.await?;
+		let refused = edits
+			.iter()
+			.filter(|edit| edit.refused.is_some())
+			.map(|edit| edit.table.clone())
+			.collect::<BTreeSet<_>>();
 		edits.retain(|edit| {
 			edit.refused.is_none()
+				&& !(edit.is_mark() && refused.contains(edit.record.as_str()))
 				&& Self::is_kept(&self.collections, &edit.table, &edit.record)
 		});
 		edits.sort_by_key(RuntimeEdit::is_mark);
@@ -510,11 +517,11 @@ impl RuntimeSync {
 					self.local.get(LayerSync::BASE, place.clone()).await?
 				{
 					writes.push(self.local.table().put_write(
-						BegunRecord {
-							table: table.clone(),
-							record: row.key().clone(),
-							row: space.into_row(),
-						},
+						BegunRecord::new(
+							table.clone(),
+							row.key().clone(),
+							space.into_row(),
+						),
 						Precondition::Any,
 					)?);
 				}
@@ -539,10 +546,19 @@ impl RuntimeSync {
 		let edits = self.local.table::<RuntimeEdit>();
 		let (mut sent, mut settled) = (Vec::new(), Vec::new());
 		let mut removed = Vec::new();
+		let mut refused = BTreeSet::new();
 		let mut bytes = 0;
 		for edit in self.edits_waiting().await? {
 			if sent.len() == RuntimeRecords::MAX_CHANGES {
 				break;
+			}
+			// a mark is sent once every record of its collection was taken
+			if edit.is_mark()
+				&& (refused.contains(edit.record.as_str())
+					|| sent.iter().any(|sent: &SentRecord| {
+						sent.change.collection.as_str() == edit.record.as_str()
+					})) {
+				continue;
 			}
 			let rows = self.rows(&edit.table, &edit.record).await?;
 			if self.is_removed_there(&edit, &rows).await? {
@@ -578,10 +594,11 @@ impl RuntimeSync {
 			};
 			let size = MediaType::Json.serialize(&change.change)?.len();
 			if size > RuntimeRecords::MAX_RECORD {
-				let refused = RuntimeRecords::too_large(size).to_string();
+				refused.insert(edit.table.clone());
+				let reason = RuntimeRecords::too_large(size).to_string();
 				settled.push(edits.put_write(
 					RuntimeEdit {
-						refused: Some(refused.trim().into()),
+						refused: Some(reason.trim().into()),
 						..edit
 					},
 					mark,
@@ -599,13 +616,19 @@ impl RuntimeSync {
 
 	/// Whether the record `edit` marks, held as its collection's seed gave it
 	/// to every device alike, is one another device removed: the runtime was
-	/// given the whole seed and has it no longer.
+	/// given the whole seed and has it no longer. One from before the runtime
+	/// kept its collection was never the seed's to it.
 	async fn is_removed_there(
 		&self,
 		edit: &RuntimeEdit,
 		rows: &LocalRows,
 	) -> Result<bool> {
-		let begun = rows.begun.as_ref().map(BegunRecord::stored).transpose()?;
+		let begun = rows
+			.begun
+			.as_ref()
+			.filter(|begun| !begun.is_remade && !edit.is_from_before())
+			.map(BegunRecord::stored)
+			.transpose()?;
 		if rows.base.is_some()
 			|| begun.is_none()
 			|| Self::cid(&rows.record) != Self::cid(&begun)
@@ -822,11 +845,11 @@ impl RuntimeSync {
 			// removed there and changed here, so made again, of what it was
 			(Some(_), None) => {
 				if let Some(base) = base {
-					next.begun = Some(BegunRecord {
-						table: place.0.clone(),
-						record: place.1.clone(),
-						row: base.into_row(),
-					});
+					next.begun = Some(BegunRecord::new(
+						place.0.clone(),
+						place.1.clone(),
+						base.into_row(),
+					));
 				}
 			}
 			// removed here, and there as every device was given it
@@ -1467,6 +1490,80 @@ mod test {
 				}
 			}
 		}
+	}
+
+	/// A seed record its user removed and put back is theirs, and removed by
+	/// no sync.
+	#[beet_core::test]
+	async fn a_seed_record_put_back_stays() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.seeded(), runtime.seeded());
+		laptop.change(RecordOp::Delete).await;
+		laptop.sync().await;
+		laptop
+			.0
+			.put(&id(KEY), note("plant", false, 0))
+			.await
+			.unwrap();
+		for device in [&laptop, &phone, &laptop, &phone] {
+			device.sync().await;
+			device.held().await.xpect_some();
+		}
+	}
+
+	/// A seed's mark is sent once the runtime has its every record, so none
+	/// it refused is removed for having never got there.
+	#[beet_core::test]
+	async fn a_seed_refused_in_part_is_not_marked() {
+		let runtime = Runtime::new();
+		let device = runtime.seeded();
+		let other = id("3lf2a7kq3xc2b");
+		let long = "beans ".repeat(RuntimeRecords::MAX_RECORD / 6);
+		device.0.put(&other, note(&long, false, 0)).await.unwrap();
+		device.sync().await;
+		runtime.held(KEY).await.xpect_some();
+		let is_marked = async || {
+			runtime
+				.records
+				.store()
+				.get(SeededMark::COLLECTION.as_str(), NOTE.as_str())
+				.await
+				.unwrap()
+				.is_some()
+		};
+		is_marked().await.xpect_false();
+		device.0.put(&other, note("beans", false, 0)).await.unwrap();
+		device.sync().await;
+		is_marked().await.xpect_true();
+		device.sync().await.is_quiet().xpect_true();
+	}
+
+	/// A record the space of one device alone held as the collection moved to
+	/// the runtime is no seed's, so another device's seed removes it nowhere.
+	#[beet_core::test]
+	async fn a_record_from_a_space_outlives_a_seed() {
+		let runtime = Runtime::new();
+		let mut decl = notes();
+		decl.kept = RecordsKept::Space;
+		let Device(moved) = runtime.seeded();
+		let store = moved.stores()[0].1.clone();
+		let space = Records::user(store.clone())
+			.with_collections(&Collections(vec![decl]))
+			.with_sync(tables());
+		space.put(&id(KEY), note("water", false, 0)).await.unwrap();
+		space.sync().await.unwrap();
+		let laptop = runtime.seeded();
+		laptop.change(RecordOp::Delete).await;
+		laptop.sync().await;
+		let phone = Device(
+			Records::user(store)
+				.with_collections(&collections())
+				.with_runtime(runtime.client()),
+		);
+		phone.sync().await;
+		phone.held().await.xpect_eq(Some(note("water", false, 0)));
+		laptop.sync().await;
+		laptop.held().await.xpect_eq(Some(note("water", false, 0)));
 	}
 
 	/// A change of a collection the package keeps with its runtime no longer
