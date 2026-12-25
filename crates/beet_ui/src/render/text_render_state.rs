@@ -130,13 +130,22 @@ impl TextRenderState {
 		self.trailing_newline = ch == '\n';
 	}
 
-	/// Write indent spaces for nested list items.
+	/// Write indent spaces for nested list items, as far in as the text of
+	/// each item around: one less far is of the outer list, ie a `1. ` holding
+	/// a `- ` by three.
 	pub fn write_list_indent(&mut self) {
-		if self.list_depth > 1 {
-			for _ in 0..self.list_depth - 1 {
-				self.push_raw("  ");
-			}
-		}
+		let around = self.list_stack.len().saturating_sub(1);
+		let indent = self.list_stack[..around]
+			.iter()
+			.map(|list| match list {
+				ListContext::Unordered => 2,
+				// the counter is past the item it is within
+				ListContext::Ordered(next) => {
+					format!("{}. ", next.saturating_sub(1)).len()
+				}
+			})
+			.sum();
+		self.push_raw(&" ".repeat(indent));
 	}
 
 	/// Handle entering a `<ul>` or `<ol>` element, updating list state.
