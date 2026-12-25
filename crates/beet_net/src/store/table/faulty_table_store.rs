@@ -129,13 +129,10 @@ impl FaultyTableStore {
 	/// `swapRecord`, for a test of two devices racing there. Each call is of
 	/// one write more.
 	pub fn race(&self, race: impl 'static + MaybeSend + Future<Output = ()>) {
-		// wasm's one thread never sends it
-		#[cfg(target_arch = "wasm32")]
-		let race = send_wrapper::SendWrapper::new(race);
 		self.races
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
-			.push_back(Box::pin(race));
+			.push_back(async_ext::assume_send(Box::pin(race)));
 	}
 
 	/// Whether a [`race`](Self::race) waits on the next write.

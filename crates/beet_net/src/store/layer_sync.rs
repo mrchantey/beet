@@ -204,10 +204,19 @@ impl LayerSync {
 	) -> Result {
 		let running = self.running();
 		let _running = running.lock().await;
-		// another tab of this browser shares the store
+		// another tab of this browser may share the store, though never one
+		// held in memory
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
-		let _held = match WebLock::is_supported() {
-			true => Some(WebLock::acquire("beet-layer-sync").await?),
+		let _held = match WebLock::is_supported()
+			&& self.local.provider().id() != "memory"
+		{
+			true => Some(
+				WebLock::acquire(&format!(
+					"beet-layer-sync:{}",
+					self.local.describe()
+				))
+				.await?,
+			),
 			false => None,
 		};
 		let races = &LayerRaces::new(&self.local, &self.upstream);
