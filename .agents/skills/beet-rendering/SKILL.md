@@ -5,11 +5,11 @@ description: Iterate on the beet rendering pipeline, which renders target-agnost
 
 # Iterating on Beet Rendering
 
-Pages are authored once as target-agnostic scenes and rendered to three sinks: the web (HTML + CSS, and in the browser the live DOM the same world patches in place) and the terminal (charcell ANSI). This skill is how to change them and get it right. System reference: `rendering-system.md`. Charcell internals + true terminal width: `charcell.md`. Screenshots: `webdriver.md`. No-code (markup) sites + matching a compiled reference for parity: `no-code-sites.md`. Live reference (previous, web-only site): `.agents/references/beet_old`. Bare paths in these pages are relative to the root of the checkout holding this skill; the `.md` pages sit beside this file.
+Pages are authored once as target-agnostic scenes and rendered to three sinks: the web (HTML + CSS, and in the browser the live DOM the same world patches in place) and the terminal (charcell ANSI). This skill is how to change them and get it right. System reference: `rendering-system.md`. Charcell internals + true terminal width: `charcell.md`. Screenshots: `webdriver.md`. No-code (markup) sites + matching a reference render for parity: `no-code-sites.md`. Bare paths in these pages are relative to the root of the checkout holding this skill; the `.md` pages sit beside this file.
 
 ## Attitude
 
-The live reference is the bar. "Not broken" is not the bar. Find the gap between it and the new target, then close it.
+"Not broken" is not the bar. The reference is `site/`, the page beside yours and how it renders today: find the gap between it and the change, then close it.
 
 - **Make the call.** Nothing is "deferred" or "needs design". Pick the right behavior and implement it. If the framework can't express it (a missing CSS combinator, a missing property), add that capability rather than working around it in the widget.
 - **Fix the cause, not the symptom.** Misaligned carets, runaway indents, a rail that resizes per page are usually *one* upstream cause in the cascade. Patching the widget hides it and it comes back. Instrument until you can see *why* a node sits where it does, then fix that one thing. (The sidebar's whole list of visible bugs reduced to two cascade bugs: a media-blind rule merge and properties wrongly marked inherited.)
