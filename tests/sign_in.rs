@@ -366,7 +366,8 @@ async fn a_person_begins_an_account_and_gets_back_in(driver: Driver) {
 	host.wait_for("Sign in").await;
 	host.click_text("Add kick").await;
 	host.wait_for_absence("Signed in as").await;
-	host.close(&[]).await;
+	host.close(&["the sign in has ended", "holds no session that works"])
+		.await;
 }
 
 /// Type `text` in the field the open page labels `label`.
