@@ -22,6 +22,10 @@ use serde::Serialize;
 ///   moved by both, then sent again;
 /// - one side removed and the other changed keeps the change.
 ///
+/// A runtime lost and restored from a copy is told what this device knows past
+/// where the copy ended, so nothing a device was told of is lost with it
+/// ([`RuntimeRecords`]).
+///
 /// Which write is the later is a record's own to say and not each field's: a
 /// device's last change of it against the last the runtime made.
 ///
@@ -124,6 +128,17 @@ impl EditRefusal {
 		}
 	}
 
+	/// The refusal `outcome` is, `None` where it is none.
+	fn of(outcome: &ChangeOutcome) -> Option<Self> {
+		match outcome {
+			ChangeOutcome::Full(room) => Self::full(*room).xsome(),
+			ChangeOutcome::Refused(reason) => {
+				Self::new(reason.clone()).xsome()
+			}
+			ChangeOutcome::Made | ChangeOutcome::Overtaken => None,
+		}
+	}
+
 	/// Whether `room` bytes are more than there were when it was refused for
 	/// want of them.
 	fn is_over(&self, room: u64) -> bool {
@@ -168,6 +183,10 @@ struct RuntimeCursor {
 	number: u64,
 	/// The place it last saw.
 	since: u64,
+	/// The furthest place it was ever told of, past [`since`](Self::since)
+	/// where it asks for some of it again.
+	#[serde(default)]
+	seen: u64,
 	/// The collections it has asked after, so one a newer release declares is
 	/// asked after from the start.
 	collections: BTreeSet<Nsid>,
@@ -190,6 +209,29 @@ impl RuntimeCursor {
 		(self.device, self.number, self.since, self.sent.len())
 			== (other.device, other.number, other.since, other.sent.len())
 	}
+}
+
+/// Where the runtime last changed a record, beside the record as both sides
+/// last had it, kept for one removed too: what a runtime lost and restored is
+/// sent back ([`RuntimeSyncReply::cut`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+struct RuntimeKnown {
+	/// The table.
+	table: SmolStr,
+	/// The record's key in it.
+	record: TableKey,
+	/// The place.
+	place: u64,
+	/// When it was changed.
+	written: Timestamp,
+	/// The device's call that changed it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	call: Option<DeviceCall>,
+}
+
+impl TableStoreRow for RuntimeKnown {
+	fn table_name() -> SmolStr { "runtime-known".into() }
+	fn key(&self) -> TableKey { RuntimeSync::place(&self.table, &self.record) }
 }
 
 /// One record as it was sent.
@@ -218,6 +260,8 @@ struct LocalRows {
 	record: Option<StoredRow>,
 	/// The record as both sides last had it.
 	base: Option<StoredRow>,
+	/// Where the runtime last changed it.
+	known: Option<RuntimeKnown>,
 	/// What it was begun from where both sides have none in common
 	/// ([`BegunRecord`]).
 	begun: Option<BegunRecord>,
@@ -329,9 +373,10 @@ impl RuntimeSync {
 	}
 
 	/// The tables of the device's copy a sync keeps for itself.
-	pub fn tables() -> [SmolStr; 4] {
+	pub fn tables() -> [SmolStr; 5] {
 		[
 			Self::BASE.into(),
+			RuntimeKnown::table_name(),
 			RuntimeEdit::table_name(),
 			RuntimeCursor::table_name(),
 			BegunRecord::table_name(),
@@ -421,8 +466,17 @@ impl RuntimeSync {
 						.map(|sent| sent.change.clone())
 						.collect(),
 					since: cursor.since,
+					seen: cursor.seen,
+					lost: Vec::new(),
 				})
 				.await?;
+			if let Some(cut) = reply.cut {
+				self.send_back(&cursor, cut, &mut report).await?;
+				// asked again from there, what was sent and never answered
+				// sent once more
+				(more, is_pulled) = (true, false);
+				continue;
+			}
 			self.retry
 				.run(|| async { self.land(&cursor, &reply).await })
 				.await?
@@ -434,6 +488,127 @@ impl RuntimeSync {
 				return report.xok();
 			}
 		}
+	}
+
+	/// Send back what this device knows past `cut`, the place a runtime lost
+	/// and restored came back to, then go on from there.
+	async fn send_back(
+		&self,
+		cursor: &RuntimeCursor,
+		cut: u64,
+		report: &mut RuntimeSyncReport,
+	) -> Result {
+		let mut known = self
+			.local
+			.table::<RuntimeKnown>()
+			.scan_all(default())
+			.await?;
+		known.retain(|known| {
+			known.place > cut
+				&& Self::is_kept(&self.collections, &known.table, &known.record)
+		});
+		known.sort_by_key(|known| known.place);
+		let mut known = known.into_iter().peekable();
+		while known.peek().is_some() {
+			let (mut lost, mut bytes) = (Vec::new(), 0);
+			while lost.len() < RuntimeRecords::MAX_CHANGES
+				&& let Some(next) = known.peek()
+			{
+				let place = Self::place(&next.table, &next.record);
+				let record = RuntimeRecord {
+					collection: Nsid::parse(&next.table)?,
+					key: Rkey::parse(next.record.as_str())?,
+					place: next.place,
+					written: next.written,
+					call: next.call,
+					record: self
+						.local
+						.get(Self::BASE, place)
+						.await?
+						.map(|row| row.into_row().into_json_form()),
+				};
+				bytes += MediaType::Json.serialize(&record)?.len();
+				if !lost.is_empty() && bytes > Self::SEND_BYTES {
+					break;
+				}
+				lost.push(record);
+				known.next();
+			}
+			let request = RuntimeSyncRequest {
+				device: cursor.device,
+				number: cursor.number,
+				changes: Vec::new(),
+				since: cursor.since,
+				seen: cursor.seen,
+				lost,
+			};
+			let reply = self.client.sync_records(&request).await?;
+			if reply.cut.is_none()
+				|| reply.outcomes.len() != request.lost.len()
+			{
+				bevybail!(
+					"the runtime said it lost what this device knows, and \
+					 answers for {} of the {} records it was sent back",
+					reply.outcomes.len(),
+					request.lost.len()
+				);
+			}
+			for (lost, outcome) in request.lost.iter().zip(&reply.outcomes) {
+				self.retry
+					.run(|| async { self.unmake(lost, outcome).await })
+					.await?
+					.xmap(|refused| report.refused.extend(refused));
+			}
+		}
+		// what is asked again tells this device what became of it all
+		let cursors = self.local.table::<RuntimeCursor>();
+		self.retry
+			.run(|| async {
+				let Some((held, cid)) = cursors
+					.get_with_cid(RuntimeCursor::KEY)
+					.await?
+					.filter(|(held, _)| held.seen == cursor.seen)
+				else {
+					// another tab did as much
+					return OK;
+				};
+				let next = RuntimeCursor {
+					since: held.since.min(cut),
+					seen: cut,
+					..held
+				};
+				cursors
+					.put_if(next, Precondition::Matches(cid))
+					.await
+					.map(|_| ())
+			})
+			.await
+	}
+
+	/// Make `lost`, which the runtime no longer has and refuses to take back
+	/// for `outcome`, this device's own change again, none where it did take
+	/// it.
+	async fn unmake(
+		&self,
+		lost: &RuntimeRecord,
+		outcome: &ChangeOutcome,
+	) -> Result<Option<(SmolStr, TableKey, SmolStr)>> {
+		let Some(refusal) = EditRefusal::of(outcome) else {
+			return Ok(None);
+		};
+		let table = SmolStr::from(lost.collection.as_str());
+		let mut record =
+			self.read(table.clone(), lost.key.as_str().into()).await?;
+		record.next.base = None;
+		record.next.known = None;
+		record.next.edit = record.next.record.as_ref().map(|row| {
+			let mut edit = RuntimeEdit::from_before(table.clone(), row);
+			edit.written = lost.written;
+			edit.refused = Some(refusal.clone());
+			edit
+		});
+		self.local.apply(self.writes(record)?).await?;
+		Ok(Some((table, lost.key.as_str().into(), refusal.reason)))
 	}
 
 	/// Whether a change made here waits to be sent.
@@ -487,6 +662,7 @@ impl RuntimeSync {
 				device: uuid_ext::now_v7(),
 				number: 0,
 				since: 0,
+				seen: 0,
 				collections: default(),
 				sent: default(),
 			},
@@ -609,8 +785,11 @@ impl RuntimeSync {
 				settled.extend(self.writes(LocalRecord {
 					table: edit.table,
 					key: edit.record,
+					next: LocalRows {
+						known: rows.known.clone(),
+						..default()
+					},
 					read: rows,
-					next: default(),
 				})?);
 				continue;
 			}
@@ -743,6 +922,11 @@ impl RuntimeSync {
 				.await?
 				.map(|row| StoredRow::new(key.clone(), row.into_row()))
 				.transpose()?,
+			known: self
+				.local
+				.table::<RuntimeKnown>()
+				.get(place.clone())
+				.await?,
 			begun: self.local.table::<BegunRecord>().get(place.clone()).await?,
 			edit: self.local.table::<RuntimeEdit>().get(place).await?,
 		}
@@ -783,6 +967,17 @@ impl RuntimeSync {
 					// the version both now have is among those answered
 					record.next.base =
 						Self::row_of(&change.key, sent.row.as_ref())?;
+					// its own place is told with it, now or by the next page
+					record.next.known = Some(RuntimeKnown {
+						table: place.0.clone(),
+						record: place.1.clone(),
+						place: reply.seq,
+						written: change.written,
+						call: Some(DeviceCall {
+							device: held.device,
+							number: held.number,
+						}),
+					});
 					if Self::cid(&record.next.base)
 						== Self::cid(&record.next.record)
 					{
@@ -792,12 +987,8 @@ impl RuntimeSync {
 				}
 				ChangeOutcome::Overtaken => {}
 				ChangeOutcome::Full(_) | ChangeOutcome::Refused(_) => {
-					let refusal = match outcome {
-						ChangeOutcome::Full(room) => EditRefusal::full(*room),
-						ChangeOutcome::Refused(reason) => {
-							EditRefusal::new(reason.clone())
-						}
-						_ => continue,
+					let Some(refusal) = EditRefusal::of(outcome) else {
+						continue;
 					};
 					report.refused.push((
 						place.0,
@@ -832,6 +1023,13 @@ impl RuntimeSync {
 					records.len() - 1
 				}
 			};
+			records[idx].next.known = Some(RuntimeKnown {
+				table,
+				record: key,
+				place: upstream.place,
+				written: upstream.written,
+				call: upstream.call,
+			});
 			self.lay(&mut records[idx], row, upstream.written, &mut report)?;
 		}
 		self.make_room(&mut records, reply.room).await?;
@@ -841,6 +1039,7 @@ impl RuntimeSync {
 		}
 		let next = RuntimeCursor {
 			since: reply.seq,
+			seen: held.seen.max(reply.seq),
 			number: reply.number,
 			sent: default(),
 			..held.clone()
@@ -1034,6 +1233,10 @@ impl RuntimeSync {
 		let marked = |edit: Option<RuntimeEdit>| {
 			edit.map(|edit| edits.stored(edit)).transpose()
 		};
+		let knowns = self.local.table::<RuntimeKnown>();
+		let known = |known: Option<RuntimeKnown>| {
+			known.map(|known| knowns.stored(known)).transpose()
+		};
 		let begins = self.local.table::<BegunRecord>();
 		let begun = |begun: Option<BegunRecord>| {
 			begun.map(|begun| begins.stored(begun)).transpose()
@@ -1053,6 +1256,12 @@ impl RuntimeSync {
 				place.clone(),
 				marked(read.edit)?,
 				marked(next.edit)?,
+			),
+			write(
+				RuntimeKnown::table_name(),
+				place.clone(),
+				known(read.known)?,
+				known(next.known)?,
 			),
 			write(
 				BegunRecord::table_name(),
@@ -1310,6 +1519,113 @@ mod test {
 			.unwrap()
 			.xpect_eq(Some(value(0.1)));
 		for device in [&laptop, &phone] {
+			device.sync().await.is_quiet().xpect_true();
+		}
+	}
+
+	/// A runtime's provider vanishes and another restores a copy older than
+	/// what its devices were told: what each knows is there again and counted
+	/// once, whichever comes back first, with a change made since kept and one
+	/// whose answer was never heard made once.
+	#[beet_core::test]
+	async fn a_restored_runtime_is_told_what_it_lost() {
+		let tables_kept = tables();
+		let runtime = Runtime::over(tables_kept.clone());
+		let (laptop, phone) = (runtime.device(), runtime.device());
+		let second = id("3lf2a7kq3xc2b");
+		laptop
+			.change(RecordOp::Create {
+				value: value!({ "title": "plant" }),
+			})
+			.await;
+		laptop.change(RecordOp::increment("visits")).await;
+		laptop.sync().await;
+		phone.sync().await;
+		let copy = tables();
+		TableCopy::new(tables_kept, copy.clone()).run().await.unwrap();
+
+		// what the copy lacks: two counts, a record begun and another's title
+		laptop.change(RecordOp::increment("visits")).await;
+		laptop
+			.0
+			.change(&second, vec![RecordOp::Create {
+				value: value!({ "title": "water" }),
+			}])
+			.await
+			.unwrap();
+		laptop.sync().await;
+		// the phone is told of a count its own device never heard was made
+		runtime.is_losing.store(true, Ordering::SeqCst);
+		laptop.change(RecordOp::increment("visits")).await;
+		laptop.0.sync_runtime().await.unwrap_err();
+		phone.sync().await;
+		phone.held().await.xpect_eq(Some(note("plant", false, 3)));
+
+		let restored = Runtime::over(copy);
+		restored.records.begin_line().await.unwrap();
+		let [laptop, phone] = [laptop, phone].map(|device| {
+			Device(device.0.clone().with_runtime(restored.client()))
+		});
+		// a device new to it changes the record before either is back
+		let tablet = restored.device();
+		tablet.sync().await;
+		tablet.held().await.xpect_eq(Some(note("plant", false, 1)));
+		tablet.set(value!({ "done": true })).await;
+		tablet.change(RecordOp::increment("visits")).await;
+		tablet.sync().await;
+		phone.sync().await;
+		laptop.sync().await;
+		phone.sync().await;
+		tablet.sync().await;
+		let merged = Some(note("plant", true, 4));
+		restored.held(KEY).await.xpect_eq(merged.clone());
+		for device in [&laptop, &phone, &tablet] {
+			device.held().await.xpect_eq(merged.clone());
+			device
+				.0
+				.stored(&second)
+				.await
+				.unwrap()
+				.xpect_eq(Some(note("water", false, 0)));
+			device.sync().await.is_quiet().xpect_true();
+		}
+	}
+
+	/// A runtime that kept no copy is told everything by the devices that
+	/// knew it, a removal among it, so a device that slept through the removal
+	/// does not bring the record back.
+	#[beet_core::test]
+	async fn a_runtime_begun_again_is_told_everything() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.device(), runtime.device());
+		let second = id("3lf2a7kq3xc2b");
+		for id in [&id(KEY), &second] {
+			let value = value!({ "title": "plant" });
+			laptop
+				.0
+				.change(id, vec![RecordOp::Create { value }])
+				.await
+				.unwrap();
+		}
+		laptop.sync().await;
+		phone.sync().await;
+		laptop.change(RecordOp::Delete).await;
+		laptop.sync().await;
+		// a partition's places begin with the second it does
+		time_ext::sleep_millis(1_100).await;
+
+		let begun = Runtime::new();
+		let [laptop, phone] = [laptop, phone].map(|device| {
+			Device(device.0.clone().with_runtime(begun.client()))
+		});
+		phone.sync().await;
+		begun.held(KEY).await.xpect_some();
+		laptop.sync().await;
+		phone.sync().await;
+		begun.held(KEY).await.xpect_none();
+		for device in [&laptop, &phone] {
+			device.held().await.xpect_none();
+			device.0.stored(&second).await.unwrap().xpect_some();
 			device.sync().await.is_quiet().xpect_true();
 		}
 	}

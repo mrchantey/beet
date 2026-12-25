@@ -454,7 +454,7 @@ impl KeptPartition {
 	/// Whether the rollup holds batches of `state`'s epoch this database does
 	/// not, which only a machine that came back older than it was finds.
 	async fn is_behind(&self, state: &RollupState) -> Result<bool> {
-		let shipped = self.folder.epoch(&state.owner.name()).await?.seq();
+		let shipped = self.folder.epoch(state.owner.epoch).await?.seq();
 		// read after the bucket was, another process perhaps shipping
 		// meanwhile what it had landed
 		let landed = self
@@ -504,13 +504,7 @@ impl KeptPartition {
 			}
 			_ => {
 				let bare = self.tables.tables().await?.is_empty();
-				let epochs = self
-					.folder
-					.owner()
-					.await?
-					.map(|(owner, _)| owner.epochs())
-					.unwrap_or_default();
-				let held = self.folder.first_held(epochs).await?;
+				let held = self.folder.before(u64::MAX).await?;
 				if !bare && held.is_some() {
 					bevybail!(
 						"the partition `{}` has rows in {} and a rollup of \
@@ -523,10 +517,9 @@ impl KeptPartition {
 				}
 				let owner = self.folder.claim(holder()).await?;
 				// read once it is claimed, so nothing more is added to it
-				let held = self.folder.first_held(owner.after.clone());
-				let seq = match held.await? {
+				let seq = match self.folder.before(owner.epoch).await? {
 					Some((epoch, held)) => {
-						self.restore(&owner, &epoch, held).await?
+						self.restore(&owner, epoch, held).await?
 					}
 					None if bare => 0,
 					None => {
@@ -564,7 +557,7 @@ impl KeptPartition {
 			.await?;
 		let mut names = self.tables.tables().await?;
 		names.sort();
-		let mut writer = self.folder.write(&owner.name(), RollupSpan::Base {
+		let mut writer = self.folder.write(owner.epoch, RollupSpan::Base {
 			seq: 0,
 			made: Timestamp::now(),
 		});
@@ -602,7 +595,7 @@ impl KeptPartition {
 	async fn restore(
 		&self,
 		owner: &RollupOwner,
-		epoch: &EpochName,
+		epoch: u64,
 		mut held: RollupEpoch,
 	) -> Result<u64> {
 		let seq = held.seq();
@@ -613,9 +606,8 @@ impl KeptPartition {
 				phase: RollupPhase::Restoring,
 			})
 			.await?;
-		let own = owner.name();
-		let base = self.folder.rebase(epoch, &mut held, &own).await?;
-		let mut rows = self.folder.read(&own, &RollupEpoch {
+		let base = self.folder.rebase(epoch, &mut held, owner.epoch).await?;
+		let mut rows = self.folder.read(owner.epoch, &RollupEpoch {
 			base: Some(base),
 			..default()
 		});
@@ -786,7 +778,7 @@ impl KeptPartition {
 		if shipping.as_ref().is_none_or(|held| held.owner != *owner) {
 			*shipping = Some(Shipping {
 				owner: owner.clone(),
-				held: self.folder.epoch(&owner.name()).await?,
+				held: self.folder.epoch(owner.epoch).await?,
 			});
 		}
 		shipping
@@ -809,7 +801,7 @@ impl KeptPartition {
 				return OK;
 			};
 			let held = self.held(owner, shipping).await?;
-			let mut writer = self.folder.write(&owner.name(), segment);
+			let mut writer = self.folder.write(owner.epoch, segment);
 			for write in writes.into_writes() {
 				writer.push(write).await?;
 			}
@@ -907,7 +899,7 @@ impl KeptPartition {
 			return self.rebase(owner, held).await;
 		}
 		while held.is_gathered(Self::FAN) {
-			self.folder.merge(&owner.name(), held, Self::FAN).await?;
+			self.folder.merge(owner.epoch, held, Self::FAN).await?;
 			self.still_owned(owner).await?;
 			self.folder.remove(&held.spent).await?;
 			held.spent.clear();
@@ -923,18 +915,17 @@ impl KeptPartition {
 		owner: &RollupOwner,
 		held: &mut RollupEpoch,
 	) -> Result {
-		let epoch = owner.name();
-		let base = self.folder.rebase(&epoch, held, &epoch).await?;
+		let base = self.folder.rebase(owner.epoch, held, owner.epoch).await?;
 		self.still_owned(owner).await?;
 		let seq = base.span.to();
 		held.begun = None;
 		held.segments.retain(|run| run.span.to() > seq);
 		if let Some(before) = held.base.replace(base) {
-			held.spent.extend(before.paths(&epoch)?);
+			held.spent.extend(before.paths(owner.epoch)?);
 		}
 		self.folder.remove(&held.spent).await?;
 		held.spent.clear();
-		self.folder.forget_before(owner).await
+		self.folder.forget_before(owner.epoch).await
 	}
 
 	/// Ship what is waiting, then make a base of it all where anything has
@@ -1034,17 +1025,7 @@ mod test {
 			.await
 			.unwrap()
 			.into_iter()
-			.map(|path| {
-				// a holder's name is made up
-				path.as_str()
-					.split('/')
-					.map(|part| match part.split_once('-') {
-						Some((epoch, _)) if epoch.len() == 10 => epoch,
-						_ => part,
-					})
-					.collect::<Vec<_>>()
-					.join("/")
-			})
+			.map(|path| path.to_string())
 			.collect::<Vec<_>>();
 		files.sort();
 		files
@@ -1360,14 +1341,13 @@ mod test {
 			fill(&store, 0, 25, size).await;
 			store.kept().await.unwrap();
 			let folder = RollupFolder::new(&bucket, None).unwrap();
-			let epoch = folder.owner().await.unwrap().unwrap().0.name();
-			let mut held = folder.epoch(&epoch).await.unwrap();
+			let mut held = folder.epoch(1).await.unwrap();
 			// as a machine stopped after some of its parts leaves it
-			let whole = folder.rebase(&epoch, &mut held, &epoch).await.unwrap();
-			let paths = whole.paths(&epoch).unwrap();
+			let whole = folder.rebase(1, &mut held, 1).await.unwrap();
+			let paths = whole.paths(1).unwrap();
 			paths.len().xpect_eq(5);
 			folder.remove(&paths[parts..]).await.unwrap();
-			let begun = folder.epoch(&epoch).await.unwrap();
+			let begun = folder.epoch(1).await.unwrap();
 			begun.base.is_none().xpect_true();
 			begun.begun.unwrap().parts.xpect_eq(parts as u32);
 			let first = bucket
@@ -1381,7 +1361,7 @@ mod test {
 			let store = machine(&format!("cut-{parts}"), &bucket).store();
 			fill(&store, 25, 1, 1).await;
 			store.kept().await.unwrap();
-			let based = folder.epoch(&epoch).await.unwrap();
+			let based = folder.epoch(1).await.unwrap();
 			based.base.xpect_eq(Some(whole));
 			based.begun.is_none().xpect_true();
 			based.seq().xpect_eq(26);

@@ -15,6 +15,16 @@ use serde::Serialize;
 /// were and never as the changes made. A removed record keeps its row, which is
 /// how a device learns it is gone.
 ///
+/// ## Lines
+/// A partition brought back from a copy lacks whatever came after the copy, and
+/// its devices were told of some of it. So places are counted in lines, one
+/// begun by each partition as it is first written and another each time it is
+/// brought back, its places far past the last's: a place says which line it is
+/// of, and the feed keeps where each earlier one was [cut](Self::cut_before).
+/// A record changed in a new line keeps the version it had at the end of the
+/// last, so what a device knew past the cut is merged from there
+/// ([`version_before`](Self::version_before)).
+///
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
@@ -61,6 +71,78 @@ struct FeedHead {
 	seq: u64,
 	/// The bytes of every record there is and was ([`FeedEntry::bytes`]).
 	bytes: u64,
+	/// Each line of places there was, the last the one written now, none
+	/// before anything is.
+	#[serde(default)]
+	lines: Vec<FeedLine>,
+}
+
+/// One line of a [`RecordFeed`]'s places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedLine {
+	/// The place every one of the line is past.
+	pub start: u64,
+	/// The last place of it still known here, `None` while it is written.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub end: Option<u64>,
+}
+
+impl FeedLine {
+	/// How many places a second has.
+	const ROOM: u64 = 1 << 20;
+
+	/// A line begun now, past `last`.
+	///
+	/// Its start is the second it was begun in, with [`ROOM`](Self::ROOM) for
+	/// a million changes each second, under what a javascript number holds
+	/// exactly, and past whatever the last came to unknown here.
+	fn begin(last: u64) -> Self {
+		let now = u64::try_from(Timestamp::now().secs()).unwrap_or_default();
+		Self {
+			start: (now * Self::ROOM).max(last + Self::ROOM),
+			end: None,
+		}
+	}
+}
+
+impl FeedHead {
+	/// Begin a new line, the one written until now cut where it came to.
+	fn begin_line(&mut self) {
+		match self.lines.last_mut() {
+			Some(line) => line.end = Some(self.seq),
+			// whatever came before the partition was, came to nothing here
+			None => self.lines.push(FeedLine {
+				start: 0,
+				end: Some(0),
+			}),
+		}
+		let line = FeedLine::begin(self.seq);
+		self.seq = line.start;
+		self.lines.push(line);
+	}
+
+	/// The line written now, begun where there is none.
+	fn line(&mut self) -> FeedLine {
+		match self.lines.last() {
+			Some(line) => *line,
+			None => {
+				let line = FeedLine::begin(self.seq);
+				self.seq = line.start;
+				self.lines.push(line);
+				line
+			}
+		}
+	}
+
+	/// Where the line of `place` was cut, where that is before `place`.
+	fn cut_before(&self, place: u64) -> Option<u64> {
+		let line = self.lines.iter().rev().find(|line| line.start <= place);
+		let end = match line {
+			Some(line) => line.end.unwrap_or(self.seq),
+			None => 0,
+		};
+		(place > end).then_some(end)
+	}
 }
 
 impl TableStoreRow for FeedHead {
@@ -82,6 +164,83 @@ struct FeedEntry {
 	/// The bytes it takes, those of its row, none once removed, and those of
 	/// its place here.
 	bytes: u64,
+	/// The device's call that changed it, `None` where no device did.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	call: Option<DeviceCall>,
+}
+
+/// One call of a device's making changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceCall {
+	/// The device.
+	pub device: Uuid,
+	/// Which of its calls it is.
+	pub number: u64,
+}
+
+/// Who changed a record and when, where it is not whoever writes it and now.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(super) struct ChangeMark {
+	/// When.
+	pub written: Option<Timestamp>,
+	/// The device's call.
+	pub call: Option<DeviceCall>,
+}
+
+/// A record as it was at a place, kept once a later line changes it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub(super) struct FeedVersion {
+	/// The table.
+	pub table: SmolStr,
+	/// The record's key in it.
+	pub record: TableKey,
+	/// The place.
+	pub place: u64,
+	/// The device's call that left it so.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub call: Option<DeviceCall>,
+	/// What it held, its row's wire form, `None` once removed.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub row: Option<Value>,
+}
+
+/// What a partition last knew of a record in a line since cut.
+pub(super) struct KnownVersion {
+	/// The record then, `None` where the line had none this partition knew.
+	pub version: Option<FeedVersion>,
+	/// Whether no later line has changed it.
+	pub is_now: bool,
+	/// When it was last changed, in any line.
+	pub written: Option<Timestamp>,
+}
+
+impl TableStoreRow for FeedVersion {
+	fn table_name() -> SmolStr { "feed_versions".into() }
+	fn key(&self) -> TableKey {
+		let place = FeedEntry::place(&self.table, &self.record);
+		format!("{place}/{:020}", self.place).into()
+	}
+}
+
+impl FeedVersion {
+	/// Every version of a record.
+	fn scan(table: &str, record: &TableKey) -> Scan {
+		let place = FeedEntry::place(table, record);
+		// `0` being what follows `/`
+		Scan::default()
+			.after(format!("{place}/"))
+			.before(format!("{place}0"))
+	}
+
+	/// What it held.
+	pub fn stored(&self) -> Result<Option<StoredRow>> {
+		self.row
+			.clone()
+			.map(|row| {
+				StoredRow::new(self.record.clone(), Row::from_json_form(row)?)
+			})
+			.transpose()
+	}
 }
 
 impl FeedEntry {
@@ -123,8 +282,12 @@ pub struct FeedChange {
 	pub table: SmolStr,
 	/// The record's key in it.
 	pub key: TableKey,
+	/// The place of its last change.
+	pub place: u64,
 	/// When it was last changed.
 	pub written: Timestamp,
+	/// The device's call that changed it, `None` where no device did.
+	pub call: Option<DeviceCall>,
 	/// What it holds, `None` once removed.
 	pub row: Option<StoredRow>,
 }
@@ -205,6 +368,139 @@ impl RecordFeed {
 		self.head().await.map(|(head, _)| head.seq)
 	}
 
+	/// Where the line of `place` was cut, for a place past that: what a device
+	/// knows from there on this partition was never told, or has lost. A
+	/// partition behind a place of the line it is writing came back older than
+	/// it was, so that line is cut here.
+	pub async fn cut_before(&self, place: u64) -> Result<Option<u64>> {
+		let (head, _) = self.head().await?;
+		let Some(cut) = head.cut_before(place) else {
+			return Ok(None);
+		};
+		let is_lost_here = match head.lines.last() {
+			Some(line) => line.start <= place,
+			None => true,
+		};
+		if is_lost_here {
+			self.begin_line().await?;
+		}
+		Ok(Some(cut))
+	}
+
+	/// Begin a new line, this partition brought back as it was at its last
+	/// place.
+	pub(super) async fn begin_line(&self) -> Result {
+		let heads = self.tables.table::<FeedHead>();
+		ConflictRetry::default()
+			.run(|| async {
+				let (mut head, precondition) = self.head().await?;
+				head.begin_line();
+				heads.put_if(head, precondition).await?;
+				OK
+			})
+			.await
+	}
+
+	/// Whether an earlier line of this partition was cut.
+	pub(super) async fn is_cut(&self) -> Result<bool> {
+		self.head().await.map(|(head, _)| head.lines.len() > 1)
+	}
+
+	/// The record at `record` of `table` as this partition last knew it in the
+	/// line of `place`, one since cut.
+	pub(super) async fn known_in_line(
+		&self,
+		table: &SmolStr,
+		record: &TableKey,
+		place: u64,
+	) -> Result<KnownVersion> {
+		// the start of the line after it
+		let end = self
+			.head()
+			.await?
+			.0
+			.lines
+			.iter()
+			.map(|line| line.start)
+			.find(|start| *start > place)
+			.unwrap_or(u64::MAX);
+		let entry = self
+			.tables
+			.table::<FeedEntry>()
+			.get(FeedEntry::place(table, record))
+			.await?;
+		let written = entry.as_ref().map(|entry| entry.written);
+		if let Some(entry) = entry.filter(|entry| entry.seq <= end) {
+			return KnownVersion {
+				version: self.version(entry).await?.xsome(),
+				is_now: true,
+				written,
+			}
+			.xok();
+		}
+		KnownVersion {
+			version: self
+				.tables
+				.table::<FeedVersion>()
+				.scan_all(FeedVersion::scan(table, record))
+				.await?
+				.into_iter()
+				.filter(|version| version.place <= end)
+				.max_by_key(|version| version.place),
+			is_now: false,
+			written,
+		}
+		.xok()
+	}
+
+	/// The record `entry` is of, as it is now.
+	async fn version(&self, entry: FeedEntry) -> Result<FeedVersion> {
+		FeedVersion {
+			row: self
+				.tables
+				.get(entry.table.as_str(), entry.record.clone())
+				.await?
+				.map(|row| row.into_row().into_json_form()),
+			place: entry.seq,
+			call: entry.call,
+			table: entry.table,
+			record: entry.record,
+		}
+		.xok()
+	}
+
+	/// The write keeping `version`.
+	pub(super) fn keep_version(
+		&self,
+		version: FeedVersion,
+	) -> Result<TableWrite> {
+		self.tables.table().put_write(version, Precondition::Any)
+	}
+
+	/// The device's call that last changed the record at `record` of `table`,
+	/// in any line.
+	pub(super) async fn calls(
+		&self,
+		table: &str,
+		record: &TableKey,
+	) -> Result<Vec<DeviceCall>> {
+		let now = self
+			.tables
+			.table::<FeedEntry>()
+			.get(FeedEntry::place(table, record))
+			.await?
+			.and_then(|entry| entry.call);
+		self.tables
+			.table::<FeedVersion>()
+			.scan_all(FeedVersion::scan(table, record))
+			.await?
+			.into_iter()
+			.filter_map(|version| version.call)
+			.chain(now)
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
 	/// The most bytes of records a page holds past its first, so one is read
 	/// whole within the little memory a Worker has.
 	const PAGE_BYTES: usize = 1 << 20;
@@ -245,7 +541,9 @@ impl RecordFeed {
 				row,
 				table: entry.table,
 				key: entry.record,
+				place: entry.seq,
 				written: entry.written,
+				call: entry.call,
 			});
 		}
 		FeedPage {
@@ -257,14 +555,18 @@ impl RecordFeed {
 	}
 
 	/// Land `writes`, every one or none, each of a record moved to the end of
-	/// the feed, changed when `written` says and now where it says nothing,
-	/// never earlier than it last was: a change made long ago and heard of
-	/// now makes none after it older.
-	pub(super) async fn land_written(
+	/// the feed, changed when and by whom `marks` says, now where it says
+	/// nothing, and never earlier than it last was: a change made long ago and
+	/// heard of now makes none after it older. An action asked to be woken
+	/// moves the feed on too, so a copy of the partition has it.
+	pub(super) async fn land_marked(
 		&self,
 		writes: Vec<TableWrite>,
-		written: HashMap<(SmolStr, TableKey), Timestamp>,
+		marks: HashMap<(SmolStr, TableKey), ChangeMark>,
 	) -> Result {
+		let is_waking = writes.iter().any(|write| {
+			write.table().name == Wake::TABLE
+		});
 		let changed = writes
 			.iter()
 			.filter(|write| self.fed.contains(&write.table().name))
@@ -273,7 +575,7 @@ impl RecordFeed {
 				(place, FeedEntry::bytes_of(write)?).xok()
 			})
 			.collect::<Result<BTreeMap<_, _>>>()?;
-		if changed.is_empty() {
+		if changed.is_empty() && !is_waking {
 			return self.tables.apply(writes).await;
 		}
 		let is_put = writes
@@ -289,23 +591,36 @@ impl RecordFeed {
 				let (mut head, precondition) = self.head().await?;
 				let mut writes = writes.clone();
 				let before = head.bytes;
+				let line = head.line();
+				if changed.is_empty() {
+					head.seq += 1;
+				}
 				for (place, bytes) in &changed {
 					let (table, record) = place;
 					head.seq += 1;
 					let held =
 						entries.get(FeedEntry::place(table, record)).await?;
+					let mark = marks.get(place).copied().unwrap_or_default();
+					// the end of an earlier line, which this one leaves
+					if let Some(held) =
+						held.clone().filter(|held| held.seq <= line.start)
+					{
+						let version = self.version(held).await?;
+						writes.push(self.keep_version(version)?);
+					}
 					let entry = FeedEntry {
 						seq: head.seq,
 						table: table.clone(),
 						record: record.clone(),
-						written: match (written.get(place), &held) {
+						written: match (mark.written, &held) {
 							(Some(written), Some(held)) => {
-								held.written.max(*written)
+								held.written.max(written)
 							}
-							(Some(written), None) => *written,
+							(Some(written), None) => written,
 							(None, _) => now,
 						},
 						bytes: *bytes,
+						call: mark.call,
 					};
 					head.bytes = (head.bytes + bytes)
 						.saturating_sub(held.map_or(0, |held| held.bytes));
@@ -371,10 +686,16 @@ impl TableLayer for RecordFeed {
 	}
 	fn land(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {
 		let feed = self.clone();
-		Box::pin(async move { feed.land_written(writes, default()).await })
+		Box::pin(async move { feed.land_marked(writes, default()).await })
 	}
 	fn hides(&self, name: &str) -> bool {
-		name == FeedHead::table_name() || name == FeedEntry::table_name()
+		[
+			FeedHead::table_name(),
+			FeedEntry::table_name(),
+			FeedVersion::table_name(),
+		]
+		.iter()
+		.any(|table| table == name)
 	}
 }
 
@@ -521,13 +842,19 @@ mod test {
 		}))
 		.await
 		.unwrap();
-		feed.seq().await.unwrap().xpect_eq(5);
+		let page = feed.after(0, 10).await.unwrap();
+		let first = page.changes[0].place;
+		page.changes
+			.iter()
+			.map(|change| change.place - first)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![0, 1, 2, 3, 4]);
 		let refused = feed
 			.store()
 			.put(NOTE, row("key1", "again"), Precondition::Absent)
 			.await
 			.unwrap_err();
 		TableError::is_conflict(&refused).xpect_true();
-		feed.seq().await.unwrap().xpect_eq(5);
+		feed.seq().await.unwrap().xpect_eq(page.seq);
 	}
 }

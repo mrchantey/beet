@@ -17,37 +17,6 @@ pub(crate) struct RollupOwner {
 	pub holder: SmolStr,
 	/// When it took the partition.
 	pub since: Timestamp,
-	/// The epochs it was taken from, the last first: what this owner carries
-	/// on from is the first of them holding anything.
-	#[serde(default)]
-	pub after: Vec<EpochName>,
-}
-
-/// One owner's epoch as its folder is named, by its number and whose it is: two
-/// machines taking a partition at once from a bucket whose condition does not
-/// hold them apart never write in one folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub(crate) struct EpochName(SmolStr);
-
-impl RollupOwner {
-	/// How many epochs an owner remembers, more than there are takes between
-	/// two bases, each owner beginning with one.
-	const MOST_AFTER: usize = 8;
-
-	/// The epoch it writes in.
-	pub fn name(&self) -> EpochName {
-		EpochName(format!("{:010}-{}", self.epoch, self.holder).into())
-	}
-
-	/// Its epoch and those before it, the last first.
-	pub fn epochs(&self) -> Vec<EpochName> {
-		[self.name()]
-			.into_iter()
-			.chain(self.after.iter().cloned())
-			.take(Self::MOST_AFTER)
-			.collect()
-	}
 }
 
 /// A partition's rollup is no longer this machine's to write: another took it
@@ -109,12 +78,7 @@ impl RollupSpan {
 	}
 
 	/// The file of its part `part`, the `is_last` of them or not.
-	fn path(
-		&self,
-		epoch: &EpochName,
-		part: u32,
-		is_last: bool,
-	) -> Result<FwdPath> {
+	fn path(&self, epoch: u64, part: u32, is_last: bool) -> Result<FwdPath> {
 		let end = if is_last { "-end" } else { "" };
 		let name = match self {
 			Self::Base { seq, made } => {
@@ -124,7 +88,7 @@ impl RollupSpan {
 				format!("{from:020}-{to:020}-{level}")
 			}
 		};
-		FwdPath::new(format!("{}/{name}-{part:06}{end}.json", epoch.0))
+		FwdPath::new(format!("{epoch:010}/{name}-{part:06}{end}.json"))
 	}
 
 	/// The span, the part and whether it is the last that the file `file` of
@@ -169,13 +133,13 @@ pub(crate) struct RollupRun {
 
 impl RollupRun {
 	/// The files of a run whole.
-	pub fn paths(&self, epoch: &EpochName) -> Result<Vec<FwdPath>> {
+	pub fn paths(&self, epoch: u64) -> Result<Vec<FwdPath>> {
 		(0..self.parts)
 			.map(|part| self.path(epoch, part))
 			.collect()
 	}
 
-	fn path(&self, epoch: &EpochName, part: u32) -> Result<FwdPath> {
+	fn path(&self, epoch: u64, part: u32) -> Result<FwdPath> {
 		self.span.path(epoch, part, part + 1 == self.parts)
 	}
 }
@@ -253,8 +217,8 @@ impl RollupEpoch {
 /// | Object | What it is |
 /// |:--|:--|
 /// | `owner.json` | the [`RollupOwner`] |
-/// | `<epoch>-<holder>/base-<seq>-<made>-<part>.json` | the rows as of batch `seq` |
-/// | `<epoch>-<holder>/<from>-<to>-<level>-<part>.json` | those batches' writes |
+/// | `<epoch>/base-<seq>-<made>-<part>.json` | the rows as of batch `seq` |
+/// | `<epoch>/<from>-<to>-<level>-<part>.json` | those batches' writes |
 ///
 /// Each is in parts of [`PART`](Self::PART) bytes, the last named `-end`.
 #[derive(Clone)]
@@ -309,10 +273,6 @@ impl RollupFolder {
 				epoch: found.as_ref().map_or(0, |(owner, _)| owner.epoch) + 1,
 				holder: holder.clone(),
 				since: Timestamp::now(),
-				after: found
-					.as_ref()
-					.map(|(owner, _)| owner.epochs())
-					.unwrap_or_default(),
 			};
 			let condition = found
 				.map_or(BlobCondition::Absent, |(_, version)| {
@@ -341,13 +301,17 @@ impl RollupFolder {
 			.xok()
 	}
 
+	fn epoch_folder(epoch: u64) -> Result<FwdPath> {
+		FwdPath::new(format!("{epoch:010}"))
+	}
+
 	/// What `epoch` holds: its last base and the fewest segments carrying on
 	/// from it.
 	///
 	/// ## Errors
 	/// Errors when a segment is missing between two others.
-	pub async fn epoch(&self, epoch: &EpochName) -> Result<RollupEpoch> {
-		let folder = FwdPath::new(&epoch.0)?;
+	pub async fn epoch(&self, epoch: u64) -> Result<RollupEpoch> {
+		let folder = Self::epoch_folder(epoch)?;
 		// each span's parts, and how many there are once its last is there
 		let mut found =
 			BTreeMap::<RollupSpan, (BTreeSet<u32>, Option<u32>)>::default();
@@ -399,11 +363,10 @@ impl RollupFolder {
 				held.segments.push(run);
 			} else {
 				bevybail!(
-					"the rollup in {} lacks batches {} to {} of epoch {}",
+					"the rollup in {} lacks batches {} to {} of epoch {epoch}",
 					self.describe(),
 					last + 1,
-					run.span.from() - 1,
-					epoch.0
+					run.span.from() - 1
 				);
 			}
 		}
@@ -426,31 +389,44 @@ impl RollupFolder {
 		held.xok()
 	}
 
-	/// The first of `epochs` holding anything, `None` where none does.
-	pub async fn first_held(
+	/// The last epoch before `epoch` holding anything, `None` where none
+	/// does.
+	pub async fn before(
 		&self,
-		epochs: Vec<EpochName>,
-	) -> Result<Option<(EpochName, RollupEpoch)>> {
-		for epoch in epochs {
-			let held = self.epoch(&epoch).await?;
-			if !held.is_empty() {
-				return Ok(Some((epoch, held)));
+		epoch: u64,
+	) -> Result<Option<(u64, RollupEpoch)>> {
+		for earlier in self.epochs().await?.into_iter().rev() {
+			if earlier < epoch {
+				let held = self.epoch(earlier).await?;
+				if !held.is_empty() {
+					return Ok(Some((earlier, held)));
+				}
 			}
 		}
 		Ok(None)
 	}
 
-	/// Remove every epoch `owner` came after, and any other of its number.
-	pub async fn forget_before(&self, owner: &RollupOwner) -> Result {
-		let own = owner.name();
-		for folder in self.bucket.list_folder(&FwdPath::default()).await?.folders
-		{
-			let is_before = folder
-				.split_once('-')
-				.and_then(|(epoch, _)| epoch.parse::<u64>().ok())
-				.is_some_and(|epoch| epoch <= owner.epoch);
-			if is_before && *folder != own.0 {
-				self.bucket.remove_folder(&FwdPath::new(&folder)?).await?;
+	/// Every epoch with a folder, in order.
+	async fn epochs(&self) -> Result<Vec<u64>> {
+		let mut epochs = self
+			.bucket
+			.list_folder(&FwdPath::default())
+			.await?
+			.folders
+			.iter()
+			.filter_map(|folder| folder.parse::<u64>().ok())
+			.collect::<Vec<_>>();
+		epochs.sort();
+		epochs.xok()
+	}
+
+	/// Remove every epoch before `epoch`.
+	pub async fn forget_before(&self, epoch: u64) -> Result {
+		for earlier in self.epochs().await? {
+			if earlier < epoch {
+				self.bucket
+					.remove_folder(&Self::epoch_folder(earlier)?)
+					.await?;
 			}
 		}
 		OK
@@ -467,10 +443,10 @@ impl RollupFolder {
 	}
 
 	/// A writer of the run `span` of `epoch`.
-	pub fn write(&self, epoch: &EpochName, span: RollupSpan) -> RollupWriter {
+	pub fn write(&self, epoch: u64, span: RollupSpan) -> RollupWriter {
 		RollupWriter {
 			folder: self.clone(),
-			epoch: epoch.clone(),
+			epoch,
 			run: RollupRun { span, parts: 0 },
 			part: Vec::new(),
 			size: 0,
@@ -479,13 +455,13 @@ impl RollupFolder {
 
 	/// The writes leaving the rows as `held` of `epoch` does, a part of each
 	/// run in memory at a time.
-	pub fn read(&self, epoch: &EpochName, held: &RollupEpoch) -> RollupReader {
+	pub fn read(&self, epoch: u64, held: &RollupEpoch) -> RollupReader {
 		RollupReader {
 			runs: held
 				.runs()
 				.map(|run| RunReader {
 					folder: self.clone(),
-					epoch: epoch.clone(),
+					epoch,
 					run: *run,
 					next: 0,
 					part: default(),
@@ -498,7 +474,7 @@ impl RollupFolder {
 	/// spent.
 	pub async fn merge(
 		&self,
-		epoch: &EpochName,
+		epoch: u64,
 		held: &mut RollupEpoch,
 		count: usize,
 	) -> Result {
@@ -543,9 +519,9 @@ impl RollupFolder {
 	/// Segments are merged first until few enough are read at once.
 	pub async fn rebase(
 		&self,
-		epoch: &EpochName,
+		epoch: u64,
 		held: &mut RollupEpoch,
-		to: &EpochName,
+		to: u64,
 	) -> Result<RollupRun> {
 		// what a base cut short is of, where that can still be read alone
 		let begun = held
@@ -605,7 +581,7 @@ impl RollupFolder {
 	/// The writes in one part of `span`.
 	async fn part(
 		&self,
-		epoch: &EpochName,
+		epoch: u64,
 		span: &RollupSpan,
 		part: u32,
 		is_last: bool,
@@ -624,7 +600,7 @@ impl RollupFolder {
 /// and key.
 pub(crate) struct RollupWriter {
 	folder: RollupFolder,
-	epoch: EpochName,
+	epoch: u64,
 	/// What is written of it yet.
 	run: RollupRun,
 	/// The writes of the next part, each its json.
@@ -662,7 +638,7 @@ impl RollupWriter {
 		}
 		body.push(b']');
 		self.size = 0;
-		let path = self.run.span.path(&self.epoch, self.run.parts, is_last)?;
+		let path = self.run.span.path(self.epoch, self.run.parts, is_last)?;
 		self.folder.bucket.insert(&path, Bytes::from(body)).await?;
 		self.run.parts += 1;
 		OK
@@ -679,7 +655,7 @@ pub(crate) struct RollupReader {
 /// One run as it is read.
 struct RunReader {
 	folder: RollupFolder,
-	epoch: EpochName,
+	epoch: u64,
 	run: RollupRun,
 	/// The part to read next.
 	next: u32,
@@ -737,7 +713,7 @@ impl RunReader {
 			self.part = self
 				.folder
 				.part(
-					&self.epoch,
+					self.epoch,
 					&self.run.span,
 					self.next,
 					self.next + 1 == self.run.parts,
