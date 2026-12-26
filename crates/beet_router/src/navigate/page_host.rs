@@ -731,6 +731,8 @@ mod test {
 
 	/// A tab wears the theme of the url it shows, gone once it navigates in
 	/// the world to one setting none.
+	// a tab listens to its document, which only a browser's wasm has
+	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	async fn a_tab_wears_its_urls_theme() {
 		let mut app = nav_app();
