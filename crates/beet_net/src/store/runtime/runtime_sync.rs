@@ -1130,28 +1130,14 @@ impl RuntimeSync {
 		service: &str,
 		agreed: Option<&str>,
 	) -> Result {
-		let host = || {
-			RecordsClient::host_of(service).unwrap_or_else(|| service.into())
-		};
+		self.runtime.find(service).await?;
 		let standing = self.host(Some(service), HostAsk::Standing).await?;
-		match (standing, agreed) {
-			(
-				Some(HostStanding {
-					account: Some(_),
-					refusal: Some(refusal),
-					..
-				}),
-				_,
-			) => bevybail!("{} takes none of these now: {refusal}", host()),
-			(
-				Some(HostStanding {
-					account: None,
-					terms: HostTerms { is_open: false, .. },
-					..
-				}),
-				_,
-			) => bevybail!("{}: {}", host(), HostRefusal::Closed),
-			(Some(HostStanding { account: None, .. }), Some(agreed)) => {
+		let Some(standing) = standing else {
+			return OK;
+		};
+		let taken = standing.takes(service);
+		match (agreed, &taken) {
+			(Some(agreed), Err(err)) if err.is::<HostUnasked>() => {
 				// so what it is told of where they are is as they are
 				if let Err(err) = self.settle().await {
 					debug!("asked by what this device last knew: {err}");
@@ -1160,19 +1146,7 @@ impl RuntimeSync {
 					.await
 					.map(|_| ())
 			}
-			(
-				Some(HostStanding {
-					account: None,
-					terms,
-					..
-				}),
-				None,
-			) => Err(HostUnasked {
-				host: host(),
-				says: terms.says,
-			}
-			.into()),
-			_ => OK,
+			_ => taken,
 		}
 	}
 

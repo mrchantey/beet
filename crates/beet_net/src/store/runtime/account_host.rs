@@ -269,6 +269,33 @@ pub struct HostStanding {
 	pub suspended: Option<HostSuspension>,
 }
 
+impl HostStanding {
+	/// That the runtime at `service`, whose standing this is, would take the
+	/// account's records now.
+	///
+	/// ## Errors
+	/// Errors with a [`HostUnasked`] saying the terms where the account has yet
+	/// to agree to them, and with why where agreeing would not have them taken.
+	pub fn takes(&self, service: &str) -> Result {
+		let host =
+			RecordsClient::host_of(service).unwrap_or_else(|| service.into());
+		match (&self.account, &self.refusal) {
+			(Some(_), None) => OK,
+			(Some(_), Some(refusal)) => {
+				bevybail!("{host} takes none of these now: {refusal}")
+			}
+			(None, _) if !self.terms.is_open => {
+				bevybail!("{host}: {}", HostRefusal::Closed)
+			}
+			(None, _) => Err(HostUnasked {
+				host,
+				says: self.terms.says.clone(),
+			}
+			.into()),
+		}
+	}
+}
+
 /// One thing to be done for an account, counted against its plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeptWork {
@@ -963,14 +990,16 @@ impl AccountHost {
 		let counts = self.tables.table::<KeptCount>();
 		ConflictRetry::default()
 			.run(|| async {
+				// before the line, so a count another ask of the same account
+				// has raised is never read beside its line of before
+				let held = counts.get_with_cid(KeptCount::KEY).await?;
+				let accounts =
+					held.as_ref().map_or(0, |(count, _)| count.accounts);
 				let (line, of_line) =
 					match lines.get_with_cid(did.as_str()).await? {
 						Some((line, cid)) => (Some(line), Some(cid)),
 						None => (None, None),
 					};
-				let held = counts.get_with_cid(KeptCount::KEY).await?;
-				let accounts =
-					held.as_ref().map_or(0, |(count, _)| count.accounts);
 				let Some((line, accounts)) = change(line, accounts)? else {
 					return false.xok();
 				};

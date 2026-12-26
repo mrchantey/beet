@@ -269,10 +269,11 @@ impl PartitionActionMiddleware {
 		};
 		if let Some(turn) = turn {
 			// known whole, so that what is brought is what is counted
-			let (parts, body) = request.into_parts();
-			let body = body.into_bytes_within(RuntimePart::MAX_BODY).await?;
+			let body = core::mem::take(&mut request.body)
+				.into_bytes_within(RuntimePart::MAX_BODY)
+				.await?;
 			let turn = turn.count(body.len()).await?;
-			request = Request::from_parts(parts, body.into());
+			request.body = body.into();
 			if let Some(refusal) = turn.refusal() {
 				// others took what was left of it meanwhile
 				return Self::refused(&scope, action, &request, refusal)

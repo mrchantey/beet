@@ -232,6 +232,20 @@ impl AccountRuntime {
 		(self.reach)(service).manage_runtime(&verb).await
 	}
 
+	/// ## Errors
+	/// Errors where there is no such `service`, whether or not this device may
+	/// reach it.
+	pub(super) async fn find(&self, service: &str) -> Result {
+		cfg_if! {
+			if #[cfg(feature = "atproto")] {
+				self.space()?.repo.find_service(service).await
+			} else {
+				let _ = service;
+				OK
+			}
+		}
+	}
+
 	/// The runtime the account's space names, whatever has come of it.
 	pub async fn named(&self) -> Result<SettledRuntime> {
 		cfg_if! {
@@ -1075,8 +1089,9 @@ impl AccountRuntime {
 	/// heard of the move, it closes.
 	///
 	/// ## Errors
-	/// Errors where it has no room for them, and where it keeps some for the
-	/// account that nothing here knows of.
+	/// Errors where it has no room for them, where its terms have it take none
+	/// now ([`HostStanding::takes`]), and where it keeps some for the account
+	/// that nothing here knows of.
 	async fn free(
 		&self,
 		service: &str,
@@ -1087,6 +1102,9 @@ impl AccountRuntime {
 			return OK;
 		}
 		let next = self.manage(service, RuntimeVerb::Standing).await?;
+		if let Some(host) = &next.host {
+			host.takes(service)?;
+		}
 		if bytes > next.limit {
 			bevybail!(
 				"these records take {bytes} bytes, and `{service}` keeps at \

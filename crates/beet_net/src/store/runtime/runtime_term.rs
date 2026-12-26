@@ -225,8 +225,8 @@ pub struct RuntimeVerbReply {
 	/// What it does while the account's devices are off, where that was asked.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub background: Option<BackgroundStanding>,
-	/// Whether it keeps records for the account and on what terms, `None` for
-	/// one keeping them for anybody.
+	/// Whether it keeps records for the account and on what terms, where its
+	/// standing was asked, `None` for one keeping them for anybody.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub host: Option<HostStanding>,
 }

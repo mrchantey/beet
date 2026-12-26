@@ -577,6 +577,10 @@ impl ServeRecords {
 						| RuntimeVerb::Take { .. }
 						| RuntimeVerb::Open { .. }
 				);
+				// a device moving them here reads whether they would be taken
+				if verb == RuntimeVerb::Standing {
+					verb = RuntimeVerb::Host(HostAsk::Standing);
+				}
 				if let RuntimeVerb::Host(ask) = verb {
 					let host =
 						Self::host_account(route, &did, &id, &records, ask)
