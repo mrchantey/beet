@@ -338,7 +338,7 @@ impl Plugin for RouterPlugin {
 			app.add_systems(Update, LocalDevice::close);
 			// whoever is at the terminal let go once anybody else is served
 			#[cfg(all(
-				any(feature = "tui", feature = "window"),
+				feature = "surface_input",
 				feature = "atproto",
 				feature = "native",
 				feature = "vault",

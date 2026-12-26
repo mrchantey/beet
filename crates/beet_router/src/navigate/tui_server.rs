@@ -2,7 +2,6 @@
 //! entity.
 
 use crate::prelude::*;
-use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_ui::prelude::*;
@@ -48,24 +47,11 @@ impl TuiServer {
 		// decides without a world access.
 		let default_boot = self.default_boot;
 		move |entity: &mut EntityCommands| {
-			RunningSet::<Request, Response>::add(
+			LocalSurface::add_server(
 				entity,
 				"tui",
-				move |request: &Request| {
-					ServerFilter::selects(request.params(), "tui", default_boot)
-				},
-				|entity, request, shutdown| {
-					// the future owns what it needs, so nothing borrows the input
-					// past this call; a start request is argv-shaped and carries no
-					// body, so cloning the parts is the whole copy.
-					let parts = request.request_parts().clone();
-					Box::pin(LocalSurface::serve(
-						entity,
-						parts,
-						shutdown,
-						Self::spawn_terminal,
-					))
-				},
+				default_boot,
+				Self::spawn_terminal,
 			);
 		}
 	}
@@ -73,7 +59,7 @@ impl TuiServer {
 	/// A stdio terminal paired with the buffer its page is painted in
 	/// (rendered together by `render_terminal`), a child of the server so it
 	/// goes with it, as an ssh session's surface goes with its connection.
-	fn spawn_terminal(world: &mut World, server: Entity) -> Entity {
+	fn spawn_terminal(world: &mut World, server: Entity) -> Result<Entity> {
 		world
 			.spawn((
 				StdioTerminal::default(),
@@ -81,6 +67,7 @@ impl TuiServer {
 				ChildOf(server),
 			))
 			.id()
+			.xok()
 	}
 }
 

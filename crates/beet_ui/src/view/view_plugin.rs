@@ -68,7 +68,7 @@ pub(super) struct FreeLeasesSet;
 pub struct ViewInputPlugin;
 
 /// [`PreUpdate`] set taking a view's input out of its surface's streams,
-/// which whatever writes them comes before.
+/// after each [driver](DriverInputSet) wrote it.
 #[cfg(feature = "keyboard")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub struct ViewInputSet;
@@ -77,12 +77,14 @@ pub struct ViewInputSet;
 impl Plugin for ViewInputPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<LeaveView>()
+			.add_message::<RequestFrame>()
 			.add_observer(view_input::leave_view)
 			.add_observer(view_input::release_held::<LeaseHolderOf>)
 			.add_observer(view_input::release_held::<Focus>)
 			.configure_sets(
 				PreUpdate,
 				ViewInputSet
+					.after(DriverInputSet)
 					.after(ResolveClaimsSet)
 					.after(FreeLeasesSet)
 					.before(bevy::input::InputSystems),
