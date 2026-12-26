@@ -18,8 +18,8 @@ pub enum PaneSide {
 	Down,
 }
 
-/// One arrangement of a [`Pane`], asked for by [`ArrangePane`] or by
-/// activating the control carrying it.
+/// What a user asks of a [`Pane`], by [`ArrangePane`] or by activating the
+/// control carrying it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, NeedsRuntime)]
 #[component(on_add = hook_ext::observe(PaneOp::on_activate))]
@@ -30,26 +30,28 @@ pub enum PaneOp {
 	/// column to one of its own, or where it is alone into the column there.
 	Move(PaneSide),
 	/// Move its right edge left or right, or its lower edge up or down, the
-	/// panes past it giving or taking the room.
+	/// panes past it giving or taking the room. With none past it, its left or
+	/// upper edge.
 	Resize(PaneSide),
 	/// Show the next tab of its column, the first after the last.
-	NextTab,
+	ShowNextTab,
 	/// Show the previous tab of its column, the last before the first.
-	PreviousTab,
+	ShowPreviousTab,
 	/// Make its column tabs showing it, or a stack again.
 	ToggleTabs,
 	/// Show and focus it, opening it again where it was closed.
 	Show,
 	/// Close it, focusing the one beside it. What it shows goes on without it:
-	/// one showing a [`Subject`] that is here is kept closed, to be shown again,
-	/// and any other is gone, its record deleted.
+	/// one showing a [`Subject`] that is here, or still loading one it was opened
+	/// on, is kept closed, to be shown again, and any other is gone, its record
+	/// deleted.
 	Close,
 	/// End the [`Subject`] it shows, as its owner alone may, its view taking the
 	/// lease. The pane stays, showing that it is gone.
-	End,
+	EndSubject,
 	/// Focus the first control of the page's [`PaneMenu`], whatever pane it is
 	/// asked of.
-	Menu,
+	FocusMenu,
 }
 
 /// A page holding one boots its runtime at once, which arranges.
@@ -84,12 +86,13 @@ pub(super) fn arrange_pane(
 	ev: On<ArrangePane>,
 	panes: PaneQuery,
 	tabs: Query<&PaneTab>,
-	subjects: Query<(), With<SubjectRef>>,
+	showing: Query<(), With<SubjectRef>>,
+	loading: Query<(), With<Loading>>,
 	leased: Query<(), With<LeaseHolderOf>>,
 	tree: RenderTreeQuery,
 	mut commands: Commands,
 ) {
-	if ev.op == PaneOp::Menu {
+	if ev.op == PaneOp::FocusMenu {
 		if let Some(control) = panes.first_of_menu(ev.entity) {
 			commands.trigger(RequestFocus { entity: control });
 		}
@@ -111,7 +114,7 @@ pub(super) fn arrange_pane(
 	let Some((column, row)) = layout.place_of(pane) else {
 		// a closed pane sits nowhere, so is only shown again
 		if ev.op == PaneOp::Show {
-			layout.reopen(pane, panes.place(pane));
+			layout.reopen(pane, panes.get(pane));
 			layout.write(&mut commands);
 			commands.entity(pane).try_insert(FocusPane);
 		}
@@ -127,8 +130,8 @@ pub(super) fn arrange_pane(
 			layout.resize(column, row, side);
 			None
 		}
-		PaneOp::NextTab => layout.step_tab(column, 1),
-		PaneOp::PreviousTab => layout.step_tab(column, -1),
+		PaneOp::ShowNextTab => layout.step_tab(column, 1),
+		PaneOp::ShowPreviousTab => layout.step_tab(column, -1),
 		PaneOp::ToggleTabs => {
 			let column = &mut layout.0[column];
 			column.tabbed = !column.tabbed;
@@ -136,11 +139,11 @@ pub(super) fn arrange_pane(
 			Some(pane)
 		}
 		PaneOp::Show => Some(pane),
-		PaneOp::Menu => None,
-		PaneOp::End => {
+		PaneOp::FocusMenu => None,
+		PaneOp::EndSubject => {
 			if let Some(view) = tree
 				.iter_descendants_inclusive(pane)
-				.find(|entity| subjects.contains(*entity))
+				.find(|entity| showing.contains(*entity))
 			{
 				commands
 					.queue(move |world: &mut World| end_subject(world, view));
@@ -149,22 +152,27 @@ pub(super) fn arrange_pane(
 		}
 		PaneOp::Close => {
 			let next = layout.close(column, row);
-			let held = tree
-				.iter_descendants_inclusive(pane)
-				.filter(|entity| subjects.contains(*entity))
-				.collect::<Vec<_>>();
+			let content =
+				tree.iter_descendants_inclusive(pane).collect::<Vec<_>>();
 			// a view nobody sees types into nothing
-			for view in held.iter().filter(|view| leased.contains(**view)) {
+			for view in content.iter().filter(|view| leased.contains(**view)) {
 				commands.entity(*view).try_remove::<LeaseHolderOf>();
 			}
-			match (held.is_empty(), panes.record_of(pane)) {
-				(false, _) => {
+			// what is still loading may be the page of one that runs
+			let is_opened =
+				panes.get(pane).is_some_and(|pane| pane.opener.is_some());
+			let is_kept = content.iter().any(|entity| {
+				showing.contains(*entity)
+					|| (is_opened && loading.contains(*entity))
+			});
+			match (is_kept, panes.record_of(pane)) {
+				(true, _) => {
 					write(&mut commands, pane, |pane| pane.closed = true)
 				}
-				(true, Some((entity, _))) => {
+				(false, Some((entity, _))) => {
 					commands.trigger(DeleteRecord { entity })
 				}
-				(true, None) => commands.entity(pane).try_despawn(),
+				(false, None) => commands.entity(pane).try_despawn(),
 			}
 			next
 		}
@@ -219,9 +227,10 @@ impl PaneLayout {
 
 	/// The column and row `pane` is at.
 	fn place_of(&self, pane: Entity) -> Option<(usize, usize)> {
-		self.0.iter().enumerate().find_map(|(column, held)| {
-			let row = held.panes.iter().position(|(held, _)| *held == pane)?;
-			Some((column, row))
+		self.0.iter().enumerate().find_map(|(idx, column)| {
+			let row =
+				column.panes.iter().position(|(other, _)| *other == pane)?;
+			Some((idx, row))
 		})
 	}
 
@@ -358,13 +367,13 @@ impl PaneLayout {
 		let beside = [PaneSide::Left, PaneSide::Right]
 			.into_iter()
 			.find_map(|side| self.beside(column, row, side));
-		let held = &mut self.0[column];
-		held.panes.remove(row);
-		if held.shown > row || held.shown == held.panes.len() {
-			held.shown = held.shown.saturating_sub(1);
+		let left = &mut self.0[column];
+		left.panes.remove(row);
+		if left.shown > row || left.shown == left.panes.len() {
+			left.shown = left.shown.saturating_sub(1);
 		}
-		let next = held.pane(row.min(held.panes.len().saturating_sub(1)));
-		if held.panes.is_empty() {
+		let next = left.pane(row.min(left.panes.len().saturating_sub(1)));
+		if left.panes.is_empty() {
 			self.0.remove(column);
 		}
 		next.or(beside)

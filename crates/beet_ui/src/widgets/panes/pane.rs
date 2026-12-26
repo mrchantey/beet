@@ -133,28 +133,28 @@ pub struct FocusPane;
 pub(super) fn focus_panes(
 	asked: Populated<Entity, With<FocusPane>>,
 	loading: Query<(), With<Loading>>,
-	views: Query<Has<LeaseHolder>, With<Subject>>,
-	shown: Query<Option<&SubjectRef>, With<View>>,
+	subjects: Query<Has<LeaseHolder>, With<Subject>>,
+	views: Query<Option<&SubjectRef>, With<View>>,
 	tree: RenderTreeQuery,
 	mut leases: LeaseQuery,
 	mut commands: Commands,
 ) -> Result {
 	for pane in asked.iter() {
-		let held = tree.iter_descendants_inclusive(pane).collect::<Vec<_>>();
-		if held.iter().any(|entity| loading.contains(*entity)) {
+		let content = tree.iter_descendants_inclusive(pane).collect::<Vec<_>>();
+		if content.iter().any(|entity| loading.contains(*entity)) {
 			continue;
 		}
 		commands.entity(pane).try_remove::<FocusPane>();
-		let view = held.into_iter().find(|entity| shown.contains(*entity));
+		let view = content.into_iter().find(|entity| views.contains(*entity));
 		commands.trigger(RequestFocus {
 			entity: view.unwrap_or(pane),
 		});
 		let Some(view) = view else {
 			continue;
 		};
-		let is_free = shown
+		let is_free = views
 			.get(view)?
-			.and_then(|subject| views.get(subject.subject()).ok())
+			.and_then(|subject| subjects.get(subject.subject()).ok())
 			.is_some_and(|is_held| !is_held);
 		let caller = leases.caller(view);
 		if is_free && leases.admits(view, &caller) {

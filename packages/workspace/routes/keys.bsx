@@ -10,8 +10,8 @@
 			<tr><td>Shift+Alt+Arrow</td><td>moves the edge beside it</td></tr>
 			<tr><td>Alt+Page Up, Alt+Page Down</td><td>shows another tab</td></tr>
 			<tr><td>Alt+T</td><td>turns a column into tabs, and back</td></tr>
-			<tr><td>Alt+W</td><td>closes the pane, what it shows going on</td></tr>
-			<tr><td>Shift+Alt+W</td><td>ends what it shows</td></tr>
+			<tr><td>Alt+W</td><td>closes the pane, a program in it going on</td></tr>
+			<tr><td>Shift+Alt+W</td><td>ends the program in it</td></tr>
 		</tbody>
 	</table>
 </main>

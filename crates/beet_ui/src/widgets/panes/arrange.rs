@@ -13,6 +13,7 @@ pub struct PaneQuery<'w, 's> {
 	children: Query<'w, 's, &'static Children>,
 	panes: Query<'w, 's, &'static Pane>,
 	tree: RenderTreeQuery<'w, 's>,
+	surfaces: SurfaceQuery<'w, 's>,
 	current: Query<'w, 's, (), With<CurrentPane>>,
 	menus: Query<'w, 's, (), With<PaneMenu>>,
 	elements: Query<'w, 's, (), With<Element>>,
@@ -29,7 +30,7 @@ pub struct PaneColumn {
 	pub tabbed: bool,
 	/// Its panes, each with its share of the height.
 	pub panes: Vec<(Entity, f32)>,
-	/// Which of them its tabs show, or a user reaching it lands on.
+	/// Which of them its tabs show, of no meaning in a stack.
 	pub shown: usize,
 }
 
@@ -66,7 +67,7 @@ impl PaneColumn {
 
 impl PaneQuery<'_, '_> {
 	/// The fields of `pane`.
-	pub fn place(&self, pane: Entity) -> Option<&Pane> {
+	pub fn get(&self, pane: Entity) -> Option<&Pane> {
 		self.panes.get(pane).ok()
 	}
 
@@ -116,16 +117,13 @@ impl PaneQuery<'_, '_> {
 	/// Every entity of the page `entity` is on, the shallowest first.
 	fn on_page_of(&self, entity: Entity) -> impl '_ + Iterator<Item = Entity> {
 		self.tree
-			.iter_ancestors_inclusive(entity)
-			.last()
-			.into_iter()
-			.flat_map(|root| self.tree.iter_descendants_inclusive(root))
+			.iter_descendants_inclusive(self.surfaces.page_of(entity))
 	}
 
 	/// The closed panes of `container`, in the order it holds them.
 	pub fn closed(&self, container: Entity) -> Vec<Entity> {
 		self.panes(container)
-			.filter(|(_, place)| place.closed)
+			.filter(|(_, pane)| pane.closed)
 			.map(|(pane, _)| pane)
 			.collect()
 	}
@@ -136,7 +134,7 @@ impl PaneQuery<'_, '_> {
 		let columns = self.columns(container);
 		let current = self.acted_on(container).and_then(|pane| {
 			columns.iter().position(|column| {
-				column.panes.iter().any(|(held, _)| *held == pane)
+				column.panes.iter().any(|(other, _)| *other == pane)
 			})
 		});
 		match current.map(|idx| (idx, &columns[idx])) {
@@ -241,7 +239,7 @@ impl PaneQuery<'_, '_> {
 
 /// System: gives each pane of a [`Panes`] one of whose panes moved the insets of
 /// its place, and hides each closed and each tab not shown.
-pub(super) fn arrange_panes(
+pub(super) fn place_panes(
 	changed: Query<Entity, Changed<Pane>>,
 	recounted: Query<Entity, (With<Panes>, Changed<Children>)>,
 	panes: PaneQuery,

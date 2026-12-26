@@ -136,14 +136,21 @@ async fn ends_one_and_only_its_view_changes(
 	host.wait_for("This has ended.").await;
 	host.count_text("This has ended.").await.xpect_eq(1);
 	host.wait_for_arrangement("Echo* Pattern").await;
-	host.click_text("Open again").await;
+	host.click_text("Open another").await;
 	host.wait_for_absence("This has ended.").await;
 	host.wait_for_arrangement("Echo Pattern*").await;
 	host.chord(&[Key::Shift, Key::Alt], character("w")).await;
 	host.wait_for("This has ended.").await;
 	host.wait_for_arrangement("Echo* Pattern").await;
-	host.click_text("Dismiss").await;
+	host.chord(&[Key::Alt], Key::ArrowRight).await;
+	host.chord(&[Key::Alt], character("w")).await;
 	host.wait_for_arrangement("Echo*").await;
+	// and by a pointer alone
+	host.click_text("End").await;
+	host.wait_for("This has ended.").await;
+	host.click_text("Close").await;
+	host.wait_for_absence("This has ended.").await;
+	host.wait_for_arrangement("").await;
 	host.close().await;
 }
 
@@ -171,6 +178,36 @@ on_every_surface!(
 	shows_a_closed_view_again,
 );
 
+/// Panes asked for at once, before the first is there, each take a place of
+/// their own.
+#[beet::test(timeout_ms = 120_000)]
+async fn opens_two_at_once() {
+	let mut host = terminal().await;
+	host.wait_for("Notes").await;
+	let world = host.app.world_mut();
+	let entity = world
+		.query_filtered::<Entity, With<Panes>>()
+		.single(world)
+		.unwrap();
+	for route in ["echo", "echo"] {
+		world.trigger(OpenPane {
+			entity,
+			route: route.into(),
+			replaces: None,
+		});
+	}
+	host.wait_for_arrangement("Echo Echo*").await;
+	let world = host.app.world_mut();
+	let mut columns = world
+		.query::<&Pane>()
+		.iter(world)
+		.map(|pane| pane.column)
+		.collect::<Vec<_>>();
+	columns.sort();
+	columns.xpect_eq(vec![0, 1]);
+	host.close().await;
+}
+
 /// The desk in pixels: tabs beside a stack beside a pane made wide, each line
 /// between them and the name of every tab drawn.
 #[beet::test(timeout_ms = 120_000)]
@@ -186,8 +223,9 @@ async fn is_drawn_in_pixels() {
 	host.chord(&[Key::Control, Key::Alt], Key::ArrowLeft).await;
 	host.wait_for_arrangement("Echo Pattern/Notes*").await;
 	host.chord(&[Key::Alt], Key::ArrowLeft).await;
+	let width = host.share_of("Echo").await;
 	host.chord(&[Key::Shift, Key::Alt], Key::ArrowLeft).await;
-	host.wait_for_share("Echo", |share| share < 50).await;
+	host.wait_for_share("Echo", |share| share < width).await;
 	picture(&mut host)
 		.await
 		.xpect_file_snapshot_as("stacked_desk");
@@ -329,7 +367,7 @@ fn shown_panes(world: &mut World, surface: Entity) -> Vec<ShownPane> {
 			for (row, (pane, _)) in column.panes.iter().enumerate() {
 				if !column.tabbed || row == column.shown {
 					shown.push(ShownPane {
-						title: panes.place(*pane).unwrap().title.to_string(),
+						title: panes.get(*pane).unwrap().title.to_string(),
 						left,
 						top: row as f32,
 						width,
