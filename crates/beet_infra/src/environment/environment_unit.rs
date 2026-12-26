@@ -6,6 +6,9 @@ use beet_core::prelude::*;
 /// ie its runner's `agents-<runner>.slice`, holding the environment's memory
 /// ceiling, so what the process starts is capped, accounted and killed with it,
 /// and a kill at the ceiling is answered as one rather than as a bare exit 137.
+/// When the machine itself runs out, the unit is killed before the harness that
+/// started it and the least urgent runner's first
+/// ([`oom_score_adj`](Self::oom_score_adj)), always whole.
 ///
 /// `direct` and `container` start their process through `systemd-run --scope`
 /// ([`wrap`](Self::wrap)), `sandbox` has hakoniwa make the scope with the
@@ -18,7 +21,7 @@ pub struct EnvironmentUnit {
 	parent: ScopeParent,
 	/// The scope's name before its id, ie `beet-env-rust`.
 	prefix: SmolStr,
-	/// The environment's ceiling in MiB, with no swap beyond it.
+	/// The environment's ceiling in MiB.
 	memory_mib: Option<u32>,
 }
 
@@ -133,9 +136,9 @@ impl ScopeParent {
 			.is_ok()
 	}
 
-	/// `scope`'s cgroup directory for a process in the cgroup at `path`,
-	/// `None` for a slice where no user's systemd is above it.
-	fn cgroup(&self, path: &str, scope: &str) -> Option<std::path::PathBuf> {
+	/// Its own cgroup directory for a process in the cgroup at `path`, `None`
+	/// for a slice where no user's systemd is above it.
+	fn dir(&self, path: &str) -> Option<std::path::PathBuf> {
 		let parent = match self {
 			Self::Service(service) => service.to_string(),
 			Self::Slice(slice) => {
@@ -150,7 +153,7 @@ impl ScopeParent {
 					)
 			}
 		};
-		format!("{}{parent}/{scope}", Self::HIERARCHY)
+		format!("{}{parent}", Self::HIERARCHY)
 			.xmap(std::path::PathBuf::from)
 			.xsome()
 	}
@@ -161,6 +164,11 @@ impl EnvironmentUnit {
 	/// `oomtest.slice`), whose units a watcher stays quiet about: each is
 	/// named `oomtest-<id>`.
 	pub const OOMTEST: &str = "oomtest.slice";
+	/// How far beneath its ceiling a unit is squeezed, a share of it: room
+	/// for reclaim to work in before the kill.
+	const SQUEEZE_SHARE: u32 = 10;
+	/// The weight of a parent that sets none.
+	const DEFAULT_WEIGHT: u32 = 100;
 
 	/// The unit `spec`'s processes run in.
 	pub fn new(spec: &EnvironmentSpec) -> Self {
@@ -195,6 +203,47 @@ impl EnvironmentUnit {
 	/// The ceiling in MiB, `None` where the environment declares none.
 	pub fn memory_mib(&self) -> Option<u32> { self.memory_mib }
 
+	/// Where the kernel starts reclaiming, in MiB, a tenth beneath the
+	/// ceiling, so a build that outgrows it gives up its page cache and swaps
+	/// before anything dies. `None` in [`OOMTEST`](Self::OOMTEST), whose kill
+	/// is the point and keeps no swap, so it comes at once.
+	pub fn squeeze_mib(&self) -> Option<u32> {
+		self.memory_mib
+			.filter(|_| self.parent.to_string() != Self::OOMTEST)
+			.map(|memory_mib| memory_mib - memory_mib / Self::SQUEEZE_SHARE)
+	}
+
+	/// How readily the kernel kills this unit when the machine runs out of
+	/// memory, its processes' `oom_score_adj`: always above this process's
+	/// own, and further the less its parent weighs, ie the less urgent its
+	/// runner.
+	pub fn oom_score_adj(&self) -> i32 {
+		let own = fs_ext::read_to_string("/proc/self/oom_score_adj")
+			.ok()
+			.and_then(|score| score.trim().parse::<i32>().ok())
+			.unwrap_or_default();
+		(own + Self::oom_raise(self.weight())).min(1000)
+	}
+
+	/// How far a unit is raised in a slice of `weight`: 350 at the default
+	/// weight, between 100 for the heaviest slice and 600 for the lightest. A
+	/// point is a thousandth of the machine's memory, so the least of them
+	/// still outweighs a harness holding a tenth of it.
+	fn oom_raise(weight: u32) -> i32 {
+		let default = Self::DEFAULT_WEIGHT;
+		(100 + 500 * default / (default + weight)) as i32
+	}
+
+	/// The parent's share of the cpu, its `CPUWeight`, which for a runner's
+	/// slice is its rank.
+	fn weight(&self) -> u32 {
+		ScopeParent::own_cgroup()
+			.and_then(|path| self.parent.dir(&path))
+			.and_then(|dir| fs_ext::read_to_string(dir.join("cpu.weight")).ok())
+			.and_then(|weight| weight.trim().parse().ok())
+			.unwrap_or(Self::DEFAULT_WEIGHT)
+	}
+
 	/// The scope named by `id`, `<prefix>-<id>.scope`.
 	pub fn scope(&self, id: impl core::fmt::Display) -> SmolStr {
 		format!("{}-{id}.scope", self.prefix).into()
@@ -216,7 +265,10 @@ impl EnvironmentUnit {
 	/// `scope`'s cgroup directory, `None` for one of the user's systemd where
 	/// this process runs outside it.
 	pub fn cgroup(&self, scope: &str) -> Option<std::path::PathBuf> {
-		self.parent.cgroup(&ScopeParent::own_cgroup()?, scope)
+		self.parent
+			.dir(&ScopeParent::own_cgroup()?)?
+			.join(scope)
+			.xsome()
 	}
 
 	/// The failure of a process systemd or the kernel killed in `scope` for
@@ -237,7 +289,8 @@ impl EnvironmentUnit {
 
 	/// `process` started in `scope` by the user's systemd, beneath the slice
 	/// and holding the ceiling. Left loaded once done, so its result is read
-	/// by [`answer`](Self::answer), which unloads it.
+	/// by [`answer`](Self::answer), which unloads it. A scope runs no exec of
+	/// its own, so `choom` raises the process before it starts.
 	///
 	/// ## Errors
 	/// Errors where no user's systemd is there to start it, this process being
@@ -258,7 +311,12 @@ impl EnvironmentUnit {
 		let ceiling = self.memory_mib.map(|memory_mib| {
 			[
 				format!("--property=MemoryMax={memory_mib}M").into(),
-				"--property=MemorySwapMax=0".into(),
+				match self.squeeze_mib() {
+					Some(squeeze_mib) => {
+						format!("--property=MemoryHigh={squeeze_mib}M").into()
+					}
+					None => "--property=MemorySwapMax=0".into(),
+				},
 			]
 		});
 		ChildProcess::new("systemd-run")
@@ -269,29 +327,44 @@ impl EnvironmentUnit {
 					"--quiet".into(),
 					format!("--slice={slice}").into(),
 					format!("--unit={scope}").into(),
+					"--property=OOMPolicy=kill".into(),
 				]
 				.into_iter()
 				.chain(ceiling.into_iter().flatten())
-				.chain(["--".into(), process.command().clone()])
+				.chain([
+					"--".into(),
+					"choom".into(),
+					format!("--adjust={}", self.oom_score_adj()).into(),
+					"--".into(),
+					process.command().clone(),
+				])
 				.chain(process.args().iter().cloned()),
 			)
 			.xok()
 	}
 
-	/// Kills everything in `scope`.
+	/// Kills everything in `scope` and unloads it. A scope killed as it starts
+	/// has no process left to hold, which systemd counts as failed, so it is
+	/// stopped, waiting for that, then reset.
 	pub fn kill(scope: &str) -> ChildProcess {
-		ChildProcess::new("systemctl").with_args([
-			"--user",
-			"kill",
-			"--signal=SIGKILL",
-			"--kill-whom=all",
-			scope,
-		])
+		let systemctl = |args: &[&str]| {
+			ChildProcess::new("systemctl").with_args(
+				["--user"].iter().chain(args).copied().chain([scope]),
+			)
+		};
+		KillOnDrop::then(
+			KillOnDrop::then(
+				systemctl(&["kill", "--signal=SIGKILL", "--kill-whom=all"]),
+				systemctl(&["stop"]),
+			),
+			systemctl(&["reset-failed"]),
+		)
 	}
 
 	/// The answer of a process in `scope` that exited with `code`: the code,
 	/// or a failure naming the scope and the ceiling where systemd killed it
-	/// there. A failed scope is unloaded once read.
+	/// there. A failed scope is unloaded once read, however long systemd takes
+	/// to fail it.
 	pub async fn answer(&self, scope: &str, code: i32) -> Result<i32> {
 		if code == 0 {
 			return code.xok();
@@ -321,23 +394,29 @@ struct UnitState {
 }
 
 impl UnitState {
-	/// How long systemd is given to settle a unit whose process has exited.
-	const SETTLE_MILLIS: u64 = 1000;
+	/// How long systemd is given to read the kill of a process that has
+	/// exited, its unit still active meanwhile.
+	const NOTICE_MILLIS: u64 = 1000;
+	/// How long a unit is given to stop, past systemd's own default for one
+	/// that will not (`DefaultTimeoutStopSec`, 90 seconds): a container's
+	/// holds its client's cleanup after the kill.
+	const STOP_MILLIS: u64 = 100_000;
 
 	/// `scope`'s state once systemd has handled its process's exit: a
 	/// process killed outright may exit before systemd has read the kill, so
-	/// a still active scope is read again until it settles or the time is up.
+	/// a still active scope is read again until it is stopping or the time is
+	/// up, and a stopping one until it has stopped.
 	async fn settled(scope: &str, code: i32) -> Self {
 		let killed = code == 128 + 9;
 		let start = Instant::now();
 		loop {
 			let state = Self::read(scope).await;
-			let settling =
-				matches!(state.active.as_str(), "activating" | "deactivating")
-					|| (killed && state.active == "active");
-			if !settling
-				|| start.elapsed().as_millis() as u64 >= Self::SETTLE_MILLIS
-			{
+			let patience = match state.active.as_str() {
+				"activating" | "deactivating" => Self::STOP_MILLIS,
+				"active" if killed => Self::NOTICE_MILLIS,
+				_ => return state,
+			};
+			if start.elapsed().as_millis() as u64 >= patience {
 				return state;
 			}
 			time_ext::sleep_millis(20).await;
@@ -401,6 +480,39 @@ mod test {
 		.xpect_eq("oomtest-test-7.scope");
 	}
 
+	/// A ceiling is squeezed beneath, but for a kill caused on purpose,
+	/// whatever the scope is made beneath.
+	#[beet_core::test]
+	fn squeezes_all_but_a_planned_kill() {
+		let squeezed = |parent: ScopeParent| {
+			EnvironmentUnit {
+				parent,
+				prefix: "beet-env-test".into(),
+				memory_mib: Some(1000),
+			}
+			.squeeze_mib()
+		};
+		let service = ScopeParent::Service("/system.slice/beet.service".into());
+		squeezed(service.clone()).xpect_eq(Some(900));
+		squeezed(ScopeParent::Slice("agents-r4.slice".into()))
+			.xpect_eq(Some(900));
+		let planned = Some(SmolStr::from(EnvironmentUnit::OOMTEST));
+		squeezed(service.with_slice(planned.clone())).xpect_none();
+		squeezed(
+			ScopeParent::Slice("agents-r4.slice".into()).with_slice(planned),
+		)
+		.xpect_none();
+	}
+
+	/// The lighter its slice the sooner a unit is killed, and always before
+	/// the process that starts it.
+	#[beet_core::test]
+	fn gives_way_by_weight() {
+		[10_000, 1000, 100, 10, 1]
+			.map(EnvironmentUnit::oom_raise)
+			.xpect_eq([104, 145, 350, 554, 595]);
+	}
+
 	#[beet_core::test]
 	fn finds_its_cgroup() {
 		// a runner's harness, in a slice of its user's systemd
@@ -411,7 +523,8 @@ mod test {
 			.xpect_eq("agents-r4.slice");
 		let cgroup = |parent: ScopeParent, path: &str| {
 			parent
-				.cgroup(path, "beet-env-test-7.scope")
+				.dir(path)
+				.map(|dir| dir.join("beet-env-test-7.scope"))
 				.map(|dir| dir.to_string_lossy().to_string())
 		};
 		cgroup(ScopeParent::Slice("agents-r4.slice".into()), &runner)
