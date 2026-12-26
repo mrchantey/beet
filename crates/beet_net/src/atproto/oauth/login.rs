@@ -254,21 +254,7 @@ impl AtprotoSignIn {
 		&self,
 		account: &str,
 	) -> Result<(Did, Option<SmolStr>, SmolStr)> {
-		// a handle as people write it, ie pasted from a profile
-		let account = account.trim().trim_start_matches('@');
-		let (did, handle) = match account.starts_with("did:") {
-			true => (Did::parse(account)?, None),
-			false => {
-				let handle = SmolStr::new(account.to_ascii_lowercase());
-				// each place the handle itself names
-				let lenders = HandleResolver::lenders(&handle)
-					.into_iter()
-					.map(|host| format!("https://{host}"))
-					.collect::<Vec<_>>();
-				OutboundHosts::allow_found(lenders.iter().map(String::as_str));
-				(self.handles.resolve(&handle).await?, Some(handle))
-			}
-		};
+		let (did, handle) = self.handles.account(account).await?;
 		OutboundHosts::allow_account(&did);
 		let pds = match &self.pds {
 			Some(pds) => pds.clone(),

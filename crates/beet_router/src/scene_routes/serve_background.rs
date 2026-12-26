@@ -23,7 +23,7 @@ use beet_scene::prelude::*;
 /// it and drops every token this runtime held for them.
 ///
 /// It serves two files' worth, both of the client it is let in as
-/// ([`BackgroundHost`]): its metadata, and where the consent answers.
+/// ([`BackgroundClient`]): its metadata, and where the consent answers.
 ///
 /// Once let in it also copies what an account's records became to that
 /// account's own PDS within an hour of a change, as their devices do, so a
@@ -36,13 +36,13 @@ use beet_scene::prelude::*;
 pub fn ServeBackground(
 	#[prop(default = SmolStr::new_static("RUNTIME_SECRET"))] secret: SmolStr,
 ) -> impl Bundle {
-	(BackgroundRuntime { secret }, children![
+	(ServedBackground { secret }, children![
 		(
 			route::exchange(
-				BackgroundHost::METADATA_PATH,
+				BackgroundClient::METADATA_PATH,
 				Action::<Request, Response>::new_async(
 					async move |cx: ActionContext<Request>| -> Result<Response> {
-						BackgroundRuntime::metadata(&cx.caller).await
+						ServedBackground::metadata(&cx.caller).await
 					},
 				),
 			),
@@ -50,11 +50,11 @@ pub fn ServeBackground(
 		),
 		(
 			route::exchange(
-				BackgroundHost::CALLBACK_PATH,
+				BackgroundClient::CALLBACK_PATH,
 				Action::<Request, Response>::new_async(
 					async move |cx: ActionContext<Request>| -> Result<Response> {
 						let route = cx.caller.clone();
-						BackgroundRuntime::land(&route, cx.take()).await
+						ServedBackground::land(&route, cx.take()).await
 					},
 				),
 			),
@@ -67,12 +67,12 @@ pub fn ServeBackground(
 /// The package's runtime works for its users while their devices are off,
 /// where they let it.
 #[derive(Debug, Clone, Component)]
-pub struct BackgroundRuntime {
+pub struct ServedBackground {
 	/// The label of the secret it seals with.
 	secret: SmolStr,
 }
 
-impl BackgroundRuntime {
+impl ServedBackground {
 	/// How many of a vendor's customers one post of its is answered for at
 	/// once.
 	const ANSWERED_AT_ONCE: usize = 8;
@@ -84,7 +84,7 @@ impl BackgroundRuntime {
 	/// Errors where it declares two, or names no homepage.
 	async fn host(
 		route: &AsyncEntity,
-	) -> Result<Option<(BackgroundHost, Option<TableStore>)>> {
+	) -> Result<Option<(BackgroundClient, Option<TableStore>)>> {
 		let declared = route
 			.with_state::<(
 				Query<(Entity, &Self)>,
@@ -126,7 +126,7 @@ impl BackgroundRuntime {
 		// what no store holds is made there once
 		let secret =
 			StoredSecret::new(secret.store().clone(), secret.secret().clone());
-		let host = BackgroundHost::new(
+		let host = BackgroundClient::new(
 			&site,
 			name,
 			HostSecret::ensure(&secret).await?,
@@ -205,7 +205,7 @@ impl BackgroundRuntime {
 	/// The host `route` asks to work through, refused where it does not.
 	async fn required(
 		route: &AsyncEntity,
-	) -> Result<(BackgroundHost, Option<TableStore>)> {
+	) -> Result<(BackgroundClient, Option<TableStore>)> {
 		Self::host(route).await?.ok_or_else(|| {
 			HttpError::new(
 				StatusCode::NOT_FOUND,
@@ -270,11 +270,12 @@ impl BackgroundRuntime {
 	}
 
 	/// `response`, kept by no cache and telling no other site where it was.
-	fn private(mut response: Response) -> Response {
-		let headers = &mut response.parts.headers;
-		headers
-			.set::<header::CacheControl>(CacheHeaders::no_store().value(None));
-		headers.set_raw("referrer-policy", "no-referrer");
+	fn private(response: Response) -> Response {
+		let mut response = CacheHeaders::never(response);
+		response
+			.parts
+			.headers
+			.set_raw("referrer-policy", "no-referrer");
 		response
 	}
 
@@ -315,13 +316,13 @@ impl BackgroundRuntime {
 		route: &AsyncEntity,
 		tables: &TableStore,
 		id: &PartitionId,
-		ask: BackgroundAsk,
+		ask: BackgroundOp,
 	) -> Result<BackgroundStanding> {
 		let declared = Self::declared(route).await?;
 		if declared.is_none()
 			&& matches!(
 				ask,
-				BackgroundAsk::Begin { .. } | BackgroundAsk::Connect { .. }
+				BackgroundOp::Begin { .. } | BackgroundOp::Connect { .. }
 			) {
 			Self::required(route).await?;
 			bevybail!(
@@ -335,8 +336,8 @@ impl BackgroundRuntime {
 		let reason = declared.map(|declared| declared.reason);
 		let mut consent = None;
 		match ask {
-			BackgroundAsk::Standing => {}
-			BackgroundAsk::Begin { back } => {
+			BackgroundOp::Describe => {}
+			BackgroundOp::Begin { back } => {
 				let (host, _) = Self::required(route).await?;
 				consent = host
 					.begin(
@@ -348,16 +349,16 @@ impl BackgroundRuntime {
 					.await?
 					.xsome();
 			}
-			BackgroundAsk::Stop => account.stop().await?,
-			BackgroundAsk::Connect { vendor, token } => {
+			BackgroundOp::Stop => account.stop().await?,
+			BackgroundOp::Connect { vendor, token } => {
 				if account.grant().await?.is_none() {
-					return Err(BackgroundUnasked.into());
+					return Err(BackgroundUnagreed.into());
 				}
 				let gate = Self::gate(route, &vendor).await?;
-				let names = gate.provider().prove(token.secret()).await?;
+				let names = gate.prove(token.secret()).await?;
 				account.connect(&vendor, &token.secret(), &names).await?;
 			}
-			BackgroundAsk::Disconnect { vendor } => {
+			BackgroundOp::Disconnect { vendor } => {
 				account.disconnect(&vendor).await?;
 			}
 		}
@@ -591,11 +592,11 @@ impl BackgroundRuntime {
 			.await?
 			.map_or(0, |background| background.runs_per_hour);
 		let leave = match (&account, &wake) {
-			(None, _) => BackgroundLeave::None,
+			(None, _) => BackgroundVerdict::None,
 			// its package does nothing then any more, so gives back what it had
 			(Some(account), _) if most == 0 => {
 				account.stop().await?;
-				BackgroundLeave::Stopped
+				BackgroundVerdict::Stopped
 			}
 			// one that moved its records on lets the runtime they went to
 			(Some(account), _)
@@ -603,14 +604,14 @@ impl BackgroundRuntime {
 					&& Self::is_closed(route, scope).await? =>
 			{
 				account.stop().await?;
-				BackgroundLeave::Stopped
+				BackgroundVerdict::Stopped
 			}
 			(Some(account), Some(_)) if action == PartitionAction::Account => {
 				account.admit(most).await?
 			}
 			(Some(account), _) => account.confirm().await?,
 		};
-		let account = account.filter(|_| leave == BackgroundLeave::Run);
+		let account = account.filter(|_| leave == BackgroundVerdict::Run);
 		let refuse = |status: StatusCode, reason: &str| {
 			Ok(Err(Response::status_text(status, reason.to_string())))
 		};
@@ -618,7 +619,7 @@ impl BackgroundRuntime {
 			(PartitionAction::Callback, None) => {
 				let Some(account) = account else {
 					return match leave {
-						BackgroundLeave::Later(_) => refuse(
+						BackgroundVerdict::Later(_) => refuse(
 							StatusCode::SERVICE_UNAVAILABLE,
 							"whether the account still lets this be done is \
 							 not known",
@@ -667,8 +668,8 @@ impl BackgroundRuntime {
 					let table = scope.store().table::<Wake>();
 					match leave {
 						// forgotten with the rest
-						BackgroundLeave::Stopped => {}
-						BackgroundLeave::Later(due) => {
+						BackgroundVerdict::Stopped => {}
+						BackgroundVerdict::Later(due) => {
 							table.put(Wake { due, ..wake }).await?;
 						}
 						_ => {

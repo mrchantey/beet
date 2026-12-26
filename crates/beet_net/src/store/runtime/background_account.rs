@@ -1,5 +1,6 @@
 //! [`BackgroundAccount`]: what an account let its package's runtime do while
 //! none of its devices is on.
+use super::callback_gate::Redelivery;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use serde::Deserialize;
@@ -97,10 +98,10 @@ struct BackgroundRuns {
 	runs: u32,
 }
 
-/// What a runtime may do for an account by itself.
+/// What a runtime may do for an account by itself, as asked now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackgroundLeave {
-	/// Nothing: they never agreed to any of it here.
+pub enum BackgroundVerdict {
+	/// Nothing: nothing they agreed to stands here.
 	None,
 	/// Nothing: they took it back, which was found out just now.
 	Stopped,
@@ -159,39 +160,13 @@ impl TableStoreRow for BackgroundRuns {
 impl TableStoreRow for OnceMark {
 	fn table_name() -> SmolStr { "background_once".into() }
 	fn key(&self) -> TableKey { self.id.as_str().into() }
-	fn indexes() -> Vec<TableIndex> {
-		vec![TableIndex::new(Self::BEGAN, ["began"])]
-	}
+	fn indexes() -> Vec<TableIndex> { vec![Redelivery::index()] }
 }
 
 impl OnceMark {
-	const BEGAN: &'static str = "began";
-	/// How long one is kept, past which nothing sends the same again.
-	const KEPT: Duration = Duration::from_hours(30 * 24);
-	/// The most forgotten at a time.
-	const FORGOTTEN: usize = 32;
-
-	/// Forget some of what `tables` hold from too long before `now` to come
-	/// again.
-	async fn forget_old(tables: &TableStore, now: Timestamp) -> Result {
-		let marks = tables.table::<Self>();
-		let old = marks
-			.scan_index(
-				Self::BEGAN,
-				IndexScan::default()
-					.through([Value::from_serde(&(now - Self::KEPT))?])
-					.limit(Self::FORGOTTEN),
-			)
-			.await?;
-		for old in old.rows {
-			marks.remove(old.key()).await?;
-		}
-		OK
-	}
-
 	fn new(id: &str, now: Timestamp) -> Self {
 		Self {
-			id: digest_ext::hex::<sha2::Sha256>(id.as_bytes()).into(),
+			id: Redelivery::digest(id),
 			began: now,
 			answer: None,
 		}
@@ -211,8 +186,6 @@ impl BackgroundAccount {
 	/// The path of the action copying an account's records, which is woken and
 	/// never called.
 	pub const COPY: &'static str = "background/copy";
-	/// How long what changed waits to be copied.
-	const COPY_EVERY: Duration = Duration::from_hours(1);
 	/// How long a PDS that did not answer is left alone at first, later
 	/// longer.
 	const ASK_AGAIN: Duration = Duration::from_mins(5);
@@ -258,13 +231,13 @@ impl BackgroundAccount {
 	/// the package work while its devices are off.
 	///
 	/// ## Errors
-	/// Errors with a [`BackgroundUnasked`] where it did not.
+	/// Errors with a [`BackgroundUnagreed`] where it did not.
 	pub fn of(request: &Request) -> Result<Self> {
 		request
 			.extensions
 			.get::<Self>()
 			.cloned()
-			.ok_or_else(|| BackgroundUnasked.into())
+			.ok_or_else(|| BackgroundUnagreed.into())
 	}
 
 	/// Read time from `clock`, a test's stand-in.
@@ -397,7 +370,7 @@ impl BackgroundAccount {
 	/// proven to act for there, keeping the token for as long as they agree.
 	///
 	/// ## Errors
-	/// Errors with a [`BackgroundUnasked`] where they agreed to nothing, or
+	/// Errors with a [`BackgroundUnagreed`] where they agreed to nothing, or
 	/// took it back meanwhile.
 	pub async fn connect(
 		&self,
@@ -418,7 +391,7 @@ impl BackgroundAccount {
 				let (grant, cid) = grants
 					.get_with_cid(Self::KEY)
 					.await?
-					.ok_or(BackgroundUnasked)?;
+					.ok_or(BackgroundUnagreed)?;
 				let writes = vec![
 					grants.put_write(grant, Precondition::Matches(cid))?,
 					self.secrets.put_write(
@@ -439,7 +412,7 @@ impl BackgroundAccount {
 		// stopped meanwhile, it had no name of the vendor's to give up yet
 		if self.grant().await?.is_none() {
 			self.forget_claims(None).await?;
-			return Err(BackgroundUnasked.into());
+			return Err(BackgroundUnagreed.into());
 		}
 		OK
 	}
@@ -539,14 +512,14 @@ impl BackgroundAccount {
 				session.xok()
 			}
 			Some(_) => auth.refresh().await,
-			None => Err(BackgroundUnasked.into()),
+			None => Err(BackgroundUnagreed.into()),
 		};
 		let session = match session {
 			Ok(session) => session,
 			Err(err) => {
 				// what that means is asked before anything more is run
 				if OAuthSessionError::is_signed_out(&err)
-					|| err.downcast_ref::<BackgroundUnasked>().is_some()
+					|| err.downcast_ref::<BackgroundUnagreed>().is_some()
 				{
 					self.amend(|grant| grant.is_refused = true).await?;
 				}
@@ -585,7 +558,7 @@ impl BackgroundAccount {
 	/// machine lost between the two would ask with it again.
 	///
 	/// ## Errors
-	/// Errors with a [`BackgroundUnasked`] where they took it back.
+	/// Errors with a [`BackgroundUnagreed`] where they took it back.
 	async fn mark_refresh(&self, session: &AtprotoSession) -> Result {
 		let token = session.tokens().refresh_token().unwrap_or_default();
 		let digest =
@@ -596,7 +569,7 @@ impl BackgroundAccount {
 		})
 		.await?
 		.map(|_| ())
-		.ok_or_else(|| BackgroundUnasked.into())
+		.ok_or_else(|| BackgroundUnagreed.into())
 	}
 
 	/// `change` what they agreed to, answering it as it then stands, `None`
@@ -626,26 +599,26 @@ impl BackgroundAccount {
 
 	/// What this runtime may do for the account by itself now, its PDS asked
 	/// where that is due, all of it stopped where that says no.
-	pub async fn confirm(&self) -> Result<BackgroundLeave> {
+	pub async fn confirm(&self) -> Result<BackgroundVerdict> {
 		let Some(grant) = self.grant().await? else {
-			return BackgroundLeave::None.xok();
+			return BackgroundVerdict::None.xok();
 		};
 		let now = (self.clock)();
 		let is_past = now >= grant.confirmed + Self::MOST_UNCONFIRMED;
 		let again = grant.asked + grant.wait();
 		if grant.is_refused && now < again && !is_past {
-			return BackgroundLeave::Later(again).xok();
+			return BackgroundVerdict::Later(again).xok();
 		}
 		let is_fresh = now < grant.confirmed + Self::CONFIRM_EVERY
 			|| (grant.asked > grant.confirmed && now < again);
 		if !is_past && (grant.is_moved || (is_fresh && !grant.is_refused)) {
-			return BackgroundLeave::Run.xok();
+			return BackgroundVerdict::Run.xok();
 		}
 		if grant.is_moved {
 			return self.stopped("its account moved a week ago").await;
 		}
 		let Some(grant) = self.amend(|grant| grant.asked = now).await? else {
-			return BackgroundLeave::None.xok();
+			return BackgroundVerdict::None.xok();
 		};
 		// one refused before has no session left to ask with
 		let is_let_in = match self.session().await? {
@@ -666,15 +639,15 @@ impl BackgroundAccount {
 						.await;
 				}
 				Err(err)
-					if err.downcast_ref::<BackgroundUnasked>().is_some() =>
+					if err.downcast_ref::<BackgroundUnagreed>().is_some() =>
 				{
 					return self.stopped(Self::TAKEN_BACK).await;
 				}
 				Err(err) => {
 					debug!("{} is not asked for now: {err}", self.did);
 					return match grant.is_refused {
-						true => BackgroundLeave::Later(now + grant.wait()),
-						false => BackgroundLeave::Run,
+						true => BackgroundVerdict::Later(now + grant.wait()),
+						false => BackgroundVerdict::Run,
 					}
 					.xok();
 				}
@@ -691,7 +664,7 @@ impl BackgroundAccount {
 					grant.is_refused = false;
 				})
 				.await?,
-				BackgroundLeave::Run,
+				BackgroundVerdict::Run,
 			),
 			false => match self.is_gone_from(&grant).await {
 				_ if is_past => {
@@ -705,7 +678,7 @@ impl BackgroundAccount {
 						grant.is_refused = false;
 					})
 					.await?,
-					BackgroundLeave::Run,
+					BackgroundVerdict::Run,
 				),
 				Ok(false) if !grant.is_unheard => {
 					return self
@@ -727,7 +700,7 @@ impl BackgroundAccount {
 					}
 					(
 						self.amend(|grant| grant.is_refused = true).await?,
-						BackgroundLeave::Later(now + grant.wait()),
+						BackgroundVerdict::Later(now + grant.wait()),
 					)
 				}
 			},
@@ -739,10 +712,10 @@ impl BackgroundAccount {
 	}
 
 	/// Stop, there being no more to wait for, as `reason` says.
-	async fn stopped(&self, reason: &str) -> Result<BackgroundLeave> {
+	async fn stopped(&self, reason: &str) -> Result<BackgroundVerdict> {
 		info!("nothing more is done for {}: {reason}", self.did);
 		self.stop().await?;
-		BackgroundLeave::Stopped.xok()
+		BackgroundVerdict::Stopped.xok()
 	}
 
 	/// Whether the account is at another server than let this runtime in as
@@ -762,9 +735,9 @@ impl BackgroundAccount {
 
 	/// Count one run for the account by itself, of at most `most` in an hour:
 	/// whether it may.
-	pub async fn admit(&self, most: u32) -> Result<BackgroundLeave> {
+	pub async fn admit(&self, most: u32) -> Result<BackgroundVerdict> {
 		let leave = self.confirm().await?;
-		if leave != BackgroundLeave::Run {
+		if leave != BackgroundVerdict::Run {
 			return leave.xok();
 		}
 		const HOUR: i64 = 60 * 60;
@@ -776,7 +749,7 @@ impl BackgroundAccount {
 			.filter(|held| held.hour == hour)
 			.unwrap_or(BackgroundRuns { hour, runs: 0 });
 		if runs.runs >= most {
-			return BackgroundLeave::Later(Timestamp::from_secs(
+			return BackgroundVerdict::Later(Timestamp::from_secs(
 				(hour + 1) * HOUR,
 			))
 			.xok();
@@ -812,7 +785,7 @@ impl BackgroundAccount {
 				.map_or(OnceAnswer::Unknown, OnceAnswer::Done)
 				.xok();
 		}
-		OnceMark::forget_old(&self.tables, mark.began).await?;
+		Redelivery::forget_old::<OnceMark>(&self.tables, mark.began).await?;
 		marks.put(mark.clone()).await?;
 		// one a machine lost would be done again
 		self.tables.kept().await?;
@@ -869,7 +842,7 @@ impl BackgroundAccount {
 		if marks.get(mark.key()).await?.is_some() {
 			return true.xok();
 		}
-		OnceMark::forget_old(scope.store(), now).await?;
+		Redelivery::forget_old::<OnceMark>(scope.store(), now).await?;
 		marks.put(mark).await?;
 		false.xok()
 	}
@@ -927,7 +900,7 @@ impl BackgroundAccount {
 		if wakes.get(Self::COPY).await?.is_some() {
 			return OK;
 		}
-		let due = (self.clock)() + Self::COPY_EVERY;
+		let due = (self.clock)() + RuntimeSync::COPY_EVERY;
 		wakes.put(Wake::new(Self::COPY, due)).await.map(|_| ())
 	}
 }

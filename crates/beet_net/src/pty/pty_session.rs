@@ -747,9 +747,17 @@ impl Plugin for PtySessionPlugin {
 
 #[cfg(test)]
 mod test {
+	use super::PtyWriteAnswer;
+	use super::TypedSender;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use bytes::Bytes;
+	use futures_lite::AsyncWrite;
+	use futures_lite::future;
+	use std::io;
+	use std::pin::Pin;
+	use std::task::Context;
+	use std::task::Poll;
 
 	/// Drives `func` over a world of sessions, with one of `ada`'s whose
 	/// program is scripted.
@@ -1003,7 +1011,7 @@ mod test {
 
 	/// REGRESSION: what was typed faster than the runtime's tasks ran was lost
 	/// past the 64th write, a key among the moves of a pointer. A program is
-	/// typed all of it in order, until 1 MiB waits.
+	/// typed all of it in order.
 	#[beet_core::test]
 	async fn types_every_write() {
 		with_script(PtyLog::DEFAULT_BOUND, async |session, script, _| {
@@ -1021,26 +1029,91 @@ mod test {
 					.await
 					.xpect_eq(Some(Bytes::from(format!("{number}"))));
 			}
-
-			let bytes = Bytes::from(vec![0; PtySessionProcess::TYPED]);
-			let len = bytes.len();
-			session
-				.get::<PtySessionProcess, _>(move |process| {
-					process.try_write(bytes).unwrap();
-					process
-						.try_write("lost".into())
-						.unwrap_err()
-						.to_string()
-						.xpect_contains("`script` reads nothing");
-				})
-				.await
-				.unwrap();
-			// one that may wait does, and is typed next
-			PtySession::write(&session, "after".into()).await.unwrap();
-			script.typed().await.unwrap().len().xpect_eq(len);
-			script.typed().await.xpect_eq(Some("after".into()));
 		})
 		.await;
+	}
+
+	/// The input of a program that reads nothing.
+	struct Unread;
+
+	impl AsyncWrite for Unread {
+		fn poll_write(
+			self: Pin<&mut Self>,
+			_: &mut Context<'_>,
+			_: &[u8],
+		) -> Poll<io::Result<usize>> {
+			Poll::Pending
+		}
+
+		fn poll_flush(
+			self: Pin<&mut Self>,
+			_: &mut Context<'_>,
+		) -> Poll<io::Result<()>> {
+			Poll::Pending
+		}
+
+		fn poll_close(
+			self: Pin<&mut Self>,
+			_: &mut Context<'_>,
+		) -> Poll<io::Result<()>> {
+			Poll::Ready(Ok(()))
+		}
+	}
+
+	/// A program reading nothing is typed no more once 1 MiB waits for it,
+	/// past the one write it is being given.
+	#[beet_core::test]
+	fn an_unread_program_is_typed_no_more() {
+		let mut world = (AsyncPlugin, PtySessionPlugin).into_world();
+		let (mut process, _script) = ScriptedPty::new();
+		process.input = Box::new(Unread);
+		let (session, _) = PtySession::spawn(
+			&mut world,
+			Caller::Package,
+			"script",
+			default(),
+			PtyLog::DEFAULT_BOUND,
+			process,
+		);
+		let process = world.entity(session).get::<PtySessionProcess>().unwrap();
+		process.try_write("held".into()).unwrap();
+		process
+			.try_write(vec![0; PtySessionProcess::TYPED].into())
+			.unwrap();
+		process
+			.try_write("lost".into())
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`script` reads nothing");
+	}
+
+	/// A write that may wait does until there is room, and is typed next.
+	#[beet_core::test]
+	async fn a_write_waits_for_room() {
+		let (typed, program) = TypedSender::new();
+		typed
+			.push(
+				vec![0; PtySessionProcess::TYPED].into(),
+				PtyWriteAnswer(None),
+			)
+			.unwrap();
+		let mut waiting =
+			Box::pin(typed.send("after".into(), PtyWriteAnswer(None)));
+		future::poll_once(&mut waiting).await.is_none().xpect_true();
+		program
+			.next()
+			.await
+			.unwrap()
+			.bytes
+			.len()
+			.xpect_eq(PtySessionProcess::TYPED);
+		waiting.await.unwrap();
+		program
+			.next()
+			.await
+			.unwrap()
+			.bytes
+			.xpect_eq(Bytes::from("after"));
 	}
 
 	/// REGRESSION: a program that prints nothing kept its runtime from ever

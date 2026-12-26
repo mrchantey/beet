@@ -201,7 +201,7 @@ impl SpaceMove {
 	const STAYS: [Nsid; 3] = [
 		UpstreamRecord::COLLECTION,
 		ActiveRuntimeRecord::COLLECTION,
-		SnapshotRecord::COLLECTION,
+		RuntimeCopyRecord::COLLECTION,
 	];
 
 	/// Copy every record of the space `old` into the one following the
