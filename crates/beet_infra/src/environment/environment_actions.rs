@@ -547,7 +547,7 @@ mod test {
 			fragments: default(),
 			hosts: None,
 		})
-		.slice()
+		.parent()
 		.to_string();
 		for engine in Engine::all() {
 			let dir = TempDir::new().unwrap();
