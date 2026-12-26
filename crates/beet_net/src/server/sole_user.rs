@@ -3,28 +3,51 @@ use beet_action::prelude::*;
 use beet_core::prelude::*;
 
 /// Whether this process answers one person alone, whoever is at its
-/// terminal or its window: every server running is reached by the operator of the process
-/// and nobody else ([`OWN`](Self::OWN)). What that person holds is then
-/// theirs to be given with nothing asked of who they are, ie the account they
-/// are signed in to or a shell.
+/// terminal, its window or its screen: every server running is reached by the
+/// operator of the process and nobody else ([`OperatorServers`]). What that
+/// person holds is then theirs to be given with nothing asked of who they are,
+/// ie the account they are signed in to or a shell.
 ///
 /// A process serving anybody else, ie `--server=http,tui`, answers no sole
 /// user, its own terminal's among them, and one that starts a server later
 /// stops answering one.
 #[derive(SystemParam)]
 pub struct SoleUser<'w, 's> {
-	servers: Query<'w, 's, &'static RunningSet<Request, Response>>,
+	servers: Query<
+		'w,
+		's,
+		(
+			&'static RunningSet<Request, Response>,
+			Option<&'static OperatorServers>,
+		),
+	>,
 }
 
 impl SoleUser<'_, '_> {
-	/// The label of each server only the operator of the process reaches.
-	const OWN: [&'static str; 4] = ["tui", "window", "cli", "repl"];
-
 	/// Whether every server running is the operator's own, as where none is.
 	pub fn is_served(&self) -> bool {
-		self.servers
-			.iter()
-			.flat_map(RunningSet::running)
-			.all(|label| Self::OWN.contains(&label.as_str()))
+		self.servers.iter().all(|(servers, operators)| {
+			servers.running().all(|label| {
+				operators.is_some_and(|operators| operators.0.contains(label))
+			})
+		})
+	}
+}
+
+/// The labels of an entity's servers that only the operator of the process
+/// reaches, ie its terminal's, each [declared](Self::declare) by the server
+/// itself. Any other is taken to serve somebody else.
+#[derive(Debug, Default, Clone, Component)]
+pub struct OperatorServers(Vec<SmolStr>);
+
+impl OperatorServers {
+	/// Declares the server `label` of `entity` one only the operator of the
+	/// process reaches, called beside its [`RunningSet::add`].
+	pub fn declare(entity: &mut EntityCommands, label: impl Into<SmolStr>) {
+		let label = label.into();
+		entity
+			.entry::<Self>()
+			.or_default()
+			.and_modify(move |mut servers| servers.0.push(label));
 	}
 }
