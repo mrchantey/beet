@@ -385,7 +385,7 @@ impl ScopeGrants {
 		GrantContext {
 			caller: &self.caller,
 			author: None,
-			standing: &MemberStanding::None,
+			access: &CallerAccess::None,
 		}
 	}
 

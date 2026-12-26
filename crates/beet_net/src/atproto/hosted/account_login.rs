@@ -276,6 +276,21 @@ impl TryLimit {
 		most: 6,
 		window: Duration::from_hours(1),
 	};
+
+	/// Refuse what was done too often at `now`, saying `why`, until
+	/// `until`.
+	pub fn exceeded(why: &str, until: Timestamp, now: Timestamp) -> BevyError {
+		let wait = SpaceToken::secs(until)
+			.saturating_sub(SpaceToken::secs(now))
+			.max(1);
+		PdsRefusal::new(
+			"RateLimitExceeded",
+			format!("{why}, try again in {} minutes", wait.div_ceil(60)),
+		)
+		.with_status(StatusCode::TOO_MANY_REQUESTS)
+		.with_header("retry-after", wait.to_string())
+		.into()
+	}
 }
 
 /// How often one thing was tried lately, in the host's partition.
@@ -413,6 +428,19 @@ impl PdsHost {
 		proof: &SignInProof,
 	) -> Result {
 		let account = self.account(did).await?;
+		// first, so there is no sign in its approver cannot see
+		if let Ok(approver) = Did::parse(&sign_in.approver)
+			&& approver != *did
+		{
+			self.rows()
+				.table()
+				.put(HostedApproval {
+					sign_in: sign_in.id.clone(),
+					account: did.clone(),
+					approver,
+				})
+				.await?;
+		}
 		let rows = account.rows();
 		ConflictRetry::default()
 			.run(|| async {
@@ -648,6 +676,80 @@ impl PdsHost {
 			.await
 	}
 
+	/// Every sign in `approver` let in to an account other than their own, ie
+	/// an app acting as a group, each with that account, the latest first.
+	/// One stays listed once they are no member of the group, when it can do
+	/// nothing.
+	pub async fn approved_sign_ins(
+		&self,
+		approver: &Did,
+	) -> Result<Vec<(Did, HostedSignIn)>> {
+		let approvals = self.rows().table::<HostedApproval>();
+		let now = Timestamp::now();
+		let mut held = Vec::new();
+		let mut cursor = None;
+		loop {
+			let scan = IndexScan::default()
+				.eq([approver.as_str()])
+				.with_cursor(cursor);
+			let page =
+				approvals.scan_index(HostedApproval::APPROVER, scan).await?;
+			for approval in page.rows {
+				match self.approved(&approval).await? {
+					Some(sign_in) if sign_in.expiry > now => {
+						held.push((approval.account, sign_in));
+					}
+					// ended or lapsed since
+					_ => approvals.remove(approval.key()).await?,
+				}
+			}
+			cursor = page.cursor;
+			if cursor.is_none() {
+				break;
+			}
+		}
+		held.sort_by(|(_, first), (_, second)| {
+			second.created.cmp(&first.created)
+		});
+		held.xok()
+	}
+
+	/// End the sign in `id` that `approver` let in to another account.
+	///
+	/// ## Errors
+	/// Errors where it is none of theirs.
+	pub async fn end_approved(&self, approver: &Did, id: &str) -> Result {
+		let approvals = self.rows().table::<HostedApproval>();
+		let approval = approvals
+			.get(id)
+			.await?
+			.filter(|approval| approval.approver == *approver)
+			.ok_or_else(|| {
+				PdsRefusal::invalid("you let in no such sign in, or it ended")
+			})?;
+		if self.approved(&approval).await?.is_some() {
+			self.end_sign_in(&approval.account, id).await?;
+		}
+		approvals.remove(id).await
+	}
+
+	/// The sign in `approval` is of, `None` once it or its account is gone.
+	async fn approved(
+		&self,
+		approval: &HostedApproval,
+	) -> Result<Option<HostedSignIn>> {
+		let account = match self.account(&approval.account).await {
+			Ok(account) => account,
+			Err(err) if PdsRefusal::of(&err).is_some() => return Ok(None),
+			Err(err) => return Err(err),
+		};
+		account
+			.rows()
+			.table::<HostedSignIn>()
+			.get(approval.sign_in.as_str())
+			.await
+	}
+
 	/// End every sign in to `did` but `kept`, among them any that one of
 	/// them lets in as this is done.
 	pub async fn end_sign_ins(&self, did: &Did, kept: Option<&str>) -> Result {
@@ -691,19 +793,11 @@ impl PdsHost {
 						expiry: now + limit.window,
 					});
 				if row.count >= limit.most {
-					let wait = SpaceToken::secs(row.expiry)
-						.saturating_sub(SpaceToken::secs(now))
-						.max(1);
-					return Err(PdsRefusal::new(
-						"RateLimitExceeded",
-						format!(
-							"too many tries, try again in {} minutes",
-							wait.div_ceil(60)
-						),
-					)
-					.with_status(StatusCode::TOO_MANY_REQUESTS)
-					.with_header("retry-after", wait.to_string())
-					.into());
+					return Err(TryLimit::exceeded(
+						"too many tries",
+						row.expiry,
+						now,
+					));
 				}
 				row.count += 1;
 				table.put_if(row, precondition).await?;
