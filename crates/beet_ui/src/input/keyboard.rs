@@ -21,6 +21,7 @@
 //! change into the document.
 use crate::prelude::*;
 use beet_core::prelude::*;
+use bevy::ecs::message::MessageCursor;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
@@ -48,6 +49,71 @@ pub(super) fn install_key_bindings(app: &mut App) {
 		.with_origin(RuleOrigin::UserAgent)
 		.with_token(Activate, PrimaryInput)
 		.expect("both tokens hold a binding")]);
+}
+
+/// System: holds a surface's next press until the frame after one its page
+/// claims, and what follows it behind it.
+///
+/// A claimed press may move focus, ie `Tab`, and what is claimed resolves once
+/// a frame, so an `Enter` typed close behind a `Tab` would otherwise activate
+/// nothing. A held key's repeat is never owed, so one that would wait is
+/// dropped, and a view holding the lease takes its keys as they come, itself
+/// waiting after one its document keeps.
+pub(super) fn take_turns(
+	mut keys: ResMut<Messages<KeyboardInput>>,
+	mut key_cursor: Local<MessageCursor<KeyboardInput>>,
+	mut waiting: Local<Vec<KeyboardInput>>,
+	mut frames: MessageWriter<RequestFrame>,
+	controls: ControlRouter,
+	#[cfg(feature = "views")] leased: Query<
+		Entity,
+		(With<Focus>, With<LeaseHolderOf>),
+	>,
+	#[cfg(feature = "views")] surfaces: SurfaceQuery,
+) {
+	// what waited goes ahead of what came since
+	let mut queue = core::mem::take(&mut *waiting);
+	let mut changed = !queue.is_empty();
+	queue.extend(key_cursor.read(&keys).cloned());
+	// the surfaces whose page claimed a press, and those whose keys now wait
+	let mut claimed = HashSet::<Entity>::default();
+	let mut stopped = HashSet::<Entity>::default();
+	let mut turn = Vec::new();
+	for key in queue {
+		let window = key.window;
+		let is_press = key.state == ButtonState::Pressed;
+		if stopped.contains(&window) || is_press && claimed.contains(&window) {
+			changed = true;
+			if !key.repeat {
+				stopped.insert(window);
+				waiting.push(key);
+			}
+			continue;
+		}
+		#[cfg(feature = "views")]
+		let is_leased = leased.iter().any(|view| surfaces.matches(view, window));
+		#[cfg(not(feature = "views"))]
+		let is_leased = false;
+		// a modifier changes only what is pressed with it
+		if is_press
+			&& !is_leased
+			&& !SurfaceModifiers::is_modifier(&key)
+			&& controls
+				.named(window, &key_control_name(key.key_code))
+				.is_some()
+		{
+			claimed.insert(window);
+		}
+		turn.push(key);
+	}
+	if changed {
+		keys.clear();
+		keys.write_batch(turn);
+	}
+	if !waiting.is_empty() {
+		frames.write(RequestFrame);
+	}
+	*key_cursor = keys.get_cursor_current();
 }
 
 /// System: writes each key into the [`Control`] of its surface named for
