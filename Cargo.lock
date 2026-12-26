@@ -1536,6 +1536,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "beet_fork_alacritty_terminal"
+version = "0.26.0-beet.1"
+dependencies = [
+ "base64 0.22.1",
+ "beet_fork_vte",
+ "bitflags 2.13.1",
+ "log",
+ "parking_lot",
+ "regex-automata",
+ "unicode-width 0.2.2",
+]
+
+[[package]]
 name = "beet_fork_hakoniwa"
 version = "1.8.1-beet.1"
 dependencies = [
@@ -1565,6 +1578,17 @@ dependencies = [
  "sha2 0.11.0",
  "simdutf8",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "beet_fork_vte"
+version = "0.15.0-beet.1"
+dependencies = [
+ "arrayvec",
+ "bitflags 2.13.1",
+ "cursor-icon",
+ "log",
+ "memchr",
 ]
 
 [[package]]
@@ -1775,6 +1799,8 @@ dependencies = [
  "base64 0.22.1",
  "beet_action",
  "beet_core",
+ "beet_fork_alacritty_terminal",
+ "beet_fork_vte",
  "beet_net",
  "beet_scene",
  "bevy",
@@ -1804,8 +1830,8 @@ dependencies = [
  "tree-sitter-json",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+ "unicode-width 0.2.2",
  "variadics_please",
- "vte",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -15883,16 +15909,6 @@ name = "void"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6a02e4885ed3bc0f2de90ea6dd45ebcbb66dacffe03547fadbb0eeae2770887d"
-
-[[package]]
-name = "vte"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5924018406ce0063cd67f8e008104968b74b563ee1b85dde3ed1f7cb87d3dbd"
-dependencies = [
- "arrayvec",
- "memchr",
-]
 
 [[package]]
 name = "walkdir"
