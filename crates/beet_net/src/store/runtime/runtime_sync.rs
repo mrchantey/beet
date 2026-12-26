@@ -890,7 +890,9 @@ impl RuntimeSync {
 	/// ## Errors
 	/// Errors where the account's PDS or a runtime cannot be reached.
 	pub async fn settle(&self) -> Result<ActiveRuntime> {
-		let settled = self.noting(self.runtime.settle().await).await;
+		let known = self.active().await?;
+		let settled = self.runtime.settle_after(&known).await;
+		let settled = self.noting(settled).await;
 		let stays = self.runtime.immovable();
 		let named = match &settled {
 			// nothing said where they are, so they are where they were

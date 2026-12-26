@@ -690,7 +690,9 @@ impl RuntimeRecords {
 				}
 				_ => {}
 			}
-			if is_copy {
+			// one it closed for may have gone on in the same line
+			if is_copy || matches!(standing.state, RuntimeState::Closed { .. })
+			{
 				head.begin_line()?;
 			}
 			head.standing = Some(RuntimeStanding {

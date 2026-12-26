@@ -209,11 +209,22 @@ impl AccountRuntime {
 	/// Errors where the account's PDS or a runtime the move is between cannot
 	/// be reached, for the next to go on with.
 	pub async fn settle(&self) -> Result<SettledRuntime> {
+		self.settle_after(&self.own()).await
+	}
+
+	/// See [`settle`](Self::settle), by a device that last found `known`
+	/// keeping them: one with a later term than the account's space says was
+	/// moved to since that space was kept, its server having been brought back
+	/// from before, so it is said there again.
+	pub async fn settle_after(
+		&self,
+		known: &ActiveRuntime,
+	) -> Result<SettledRuntime> {
 		cfg_if! {
 			if #[cfg(feature = "atproto")] {
 				match &self.space {
 					Ok(space) if !space.is_lacking() => {
-						match self.settle_at(space).await {
+						match self.settle_at(space, known).await {
 							// none ever moved, as nothing could say so
 							Err(_) if space.is_lacking() => SettledRuntime::from(self.own()).xok(),
 							settled => settled,
@@ -579,7 +590,7 @@ impl AccountRuntime {
 		for _ in 0..Self::MOST_STEPS {
 			let (record, precondition) = self.read(space).await?;
 			if record.service == service && record.next.is_none() {
-				return match self.settle_at(space).await {
+				return match self.settle_at(space, &self.own()).await {
 					Err(err) if ServiceUngranted::of(&err).is_none() => {
 						Err(self.source_unreached(space, &record, err).await?)
 					}
@@ -653,7 +664,7 @@ impl AccountRuntime {
 			};
 			let next = ActiveRuntimeRecord { left, ..next };
 			if self.write(space, next, precondition).await? {
-				return self.settle_at(space).await;
+				return self.settle_at(space, &self.own()).await;
 			}
 		}
 		// it says it keeps them under no term it was asked to, so they are
@@ -749,7 +760,7 @@ impl AccountRuntime {
 			.as_ref()
 			.is_some_and(|standing| !standing.holds(record.term));
 		if record.service == service && !is_given_up {
-			return self.settle_at(space).await;
+			return self.settle_at(space, &self.own()).await;
 		}
 		let mut left = self.left_but(space, &record, service).await?;
 		self.free(service, &record, 0).await?;
@@ -805,7 +816,7 @@ impl AccountRuntime {
 				"these records are being moved by another device at once"
 			);
 		}
-		self.settle_at(space).await
+		self.settle_at(space, &self.own()).await
 	}
 
 	/// The last whole copy the runtime `record` names made as that.
@@ -1146,9 +1157,23 @@ impl AccountRuntime {
 	}
 
 	/// See [`settle`](Self::settle).
-	async fn settle_at(&self, space: &RuntimeSpace) -> Result<SettledRuntime> {
+	async fn settle_at(
+		&self,
+		space: &RuntimeSpace,
+		known: &ActiveRuntime,
+	) -> Result<SettledRuntime> {
 		for _ in 0..Self::MOST_STEPS {
 			let (record, precondition) = self.read(space).await?;
+			if record.term < known.term {
+				let next = ActiveRuntimeRecord {
+					term: known.term,
+					former: Some(record.service)
+						.filter(|former| *former != known.service),
+					..ActiveRuntimeRecord::new(known.service.clone())
+				};
+				self.write(space, next, precondition).await?;
+				continue;
+			}
 			let holder =
 				self.manage(&record.service, RuntimeOp::Describe).await?;
 			let RuntimeStanding { term, state } = holder.standing.clone();
@@ -1808,6 +1833,58 @@ mod test {
 					("plant".into(), note("plant", 2)),
 					("water".into(), note("water", 0)),
 				]);
+			}
+		}
+	}
+
+	/// An account whose server was brought back from before a move goes on with
+	/// the runtime they moved to, whichever device asks first, nothing changed
+	/// there since lost.
+	#[beet_core::test]
+	async fn a_server_brought_back_loses_no_move() {
+		for is_new_first in [false, true] {
+			let providers = Providers::new();
+			let [laptop, phone] = begun(&providers).await;
+			let settle = async |device: &Device| {
+				device.0.runtime_sync().unwrap().settle().await.unwrap()
+			};
+			laptop.runtime().move_to(SECOND).await.unwrap();
+			laptop.sync().await;
+			settle(&phone).await.service.xpect_eq(SECOND);
+			phone.sync().await;
+			laptop.visit("plant").await;
+			laptop.sync().await;
+			phone.sync().await;
+			let space = providers.runtime().space().unwrap().repo.clone();
+			space
+				.delete_record(
+					&ActiveRuntimeRecord::COLLECTION,
+					&ActiveRuntimeRecord::rkey(),
+				)
+				.await
+				.unwrap();
+
+			let tablet = providers.device();
+			let devices = match is_new_first {
+				false => [&laptop, &phone, &tablet],
+				true => [&tablet, &phone, &laptop],
+			};
+			let mut found = Vec::new();
+			for device in devices.into_iter().chain(devices) {
+				found.push(settle(device).await);
+				device.visit("plant").await;
+				device.sync().await;
+			}
+			found.dedup();
+			found.len().xpect_eq(1);
+			(found[0].service == SECOND).xpect_eq(!is_new_first);
+			for device in devices {
+				device.sync().await;
+				device
+					.held("plant")
+					.await
+					.unwrap()
+					.xpect_eq(note("plant", 8));
 			}
 		}
 	}

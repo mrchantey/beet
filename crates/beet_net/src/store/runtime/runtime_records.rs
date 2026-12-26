@@ -1156,10 +1156,10 @@ mod test {
 			.xpect_eq(call(again).digest().unwrap());
 	}
 
-	/// A record a runtime lost comes back with the key of a field its package
-	/// removed since, where a value the fields refuse does not.
+	/// A record a runtime lost comes back as it was, whatever its package made
+	/// of the fields since, one removed and one of another type.
 	#[beet_core::test]
-	async fn a_field_since_removed_comes_back() {
+	async fn a_record_comes_back_whatever_its_fields_are_now() {
 		const NOTE: Nsid = nsid!("org.beet.beetmania.note");
 		let mut decl = CollectionDecl::table(
 			NOTE,
@@ -1221,8 +1221,7 @@ mod test {
 			.await
 			.unwrap()
 			.outcomes;
-		outcomes[0].clone().xpect_eq(ChangeOutcome::Made);
-		matches!(outcomes[1], ChangeOutcome::Refused(_)).xpect_true();
+		outcomes.xpect_eq(vec![ChangeOutcome::Made; 2]);
 	}
 
 	/// A call none of which is taken for now leaves its number to the next,

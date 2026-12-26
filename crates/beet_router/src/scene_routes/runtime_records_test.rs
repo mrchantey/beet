@@ -4,6 +4,7 @@
 //! Bluesky's.
 use super::callback_test::CallbackTestGate;
 use super::callback_test::MockVendor;
+use super::pds_peers;
 use crate::prelude::*;
 use crate::testing::ServedPds;
 use crate::testing::ServedRuntime;
@@ -1248,23 +1249,10 @@ impl Device {
 /// address they are sent back to, `None` where they are told it is done.
 async fn consent_to(consent: &str, pds: &str, account: &Pds) -> Option<String> {
 	consent.starts_with(pds).xpect_true();
-	let request = Url::parse(consent)
-		.unwrap()
-		.get_param("request_uri")
-		.unwrap()
-		.to_string();
-	let landing = Request::post(format!("{pds}/pds/app/approve"))
-		.with_param("account", account.did().as_str())
-		.with_param("request", &request)
-		.send()
-		.await
-		.unwrap()
-		.into_result()
-		.await
-		.unwrap()
-		.text()
-		.await
-		.unwrap();
+	let landing = match pds == pds_peers::PEER {
+		true => pds_peers::approve(consent, account).await.to_string(),
+		false => approve(consent, pds, account).await,
+	};
 	let landed = Request::get(landing)
 		.with_redirects(Redirects::None)
 		.send()
@@ -1279,6 +1267,70 @@ async fn consent_to(consent: &str, pds: &str, account: &Pds) -> Option<String> {
 		None => StatusCode::OK,
 	});
 	back
+}
+
+/// Agree as `account` at the page `consent` of beet's PDS at `pds`, answering
+/// where it sends them back to.
+async fn approve(consent: &str, pds: &str, account: &Pds) -> String {
+	let request = Url::parse(consent)
+		.unwrap()
+		.get_param("request_uri")
+		.unwrap()
+		.to_string();
+	Request::post(format!("{pds}/pds/app/approve"))
+		.with_param("account", account.did().as_str())
+		.with_param("request", &request)
+		.send()
+		.await
+		.unwrap()
+		.into_result()
+		.await
+		.unwrap()
+		.text()
+		.await
+		.unwrap()
+}
+
+/// An account signed in to the PDS `from` leaves it, by `go`, for the one `to`:
+/// the runtime at `service` keeps its records still, and works for it again
+/// once let at the new one.
+pub(super) async fn leaving_suite(
+	service: &str,
+	(from_url, from): (&str, &Pds),
+	(to_url, to): (&str, &Pds),
+	go: impl AsyncFnOnce(),
+) {
+	let laptop = Device::moving(from, service);
+	let note = |title: &str| value!({ "title": title, "done": false });
+	laptop.put(NOTE, note("plant")).await;
+	laptop.sync().await;
+	laptop.agree(from_url, from, "/").await;
+	laptop.runtime().copy_due().await.unwrap();
+
+	go().await;
+	let laptop = laptop.through(to, service);
+	laptop.sync().await;
+	laptop
+		.background(BackgroundOp::Describe)
+		.await
+		.agreed
+		.unwrap()
+		.is_unconfirmed
+		.xpect_true();
+	laptop.agree(to_url, to, "/").await;
+	laptop
+		.background(BackgroundOp::Describe)
+		.await
+		.agreed
+		.unwrap()
+		.is_unconfirmed
+		.xpect_false();
+	laptop.put(NOTE, note("water")).await;
+	laptop.sync().await.pushed.len().xpect_eq(1);
+	laptop.runtime().copy_due().await.unwrap();
+	let tablet = Device::moving(to, service);
+	tablet.sync().await;
+	tablet.held(NOTE).await.xpect_eq(Some(note("water")));
 }
 
 /// What every runtime does for two people while every device of theirs is off,
