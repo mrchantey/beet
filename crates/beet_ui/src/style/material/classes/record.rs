@@ -20,7 +20,7 @@ use beet_net::prelude::RecordParamsFault;
 use beet_net::prelude::RecordParamsStale;
 
 /// What a record or an account is labeled by its group's moderators
-/// ([`RecordLabels`](crate::prelude::RecordLabels)).
+/// ([`ModerationLabels`](crate::prelude::ModerationLabels)).
 pub const RECORD_LABEL: ClassName = ClassName::new_static("record-label");
 
 /// A moderator's label, the error color's text.

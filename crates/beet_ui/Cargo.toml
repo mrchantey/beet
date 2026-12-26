@@ -81,7 +81,7 @@ template = ["rsx", "style"]
 # function whatever is on: a family is what its tags, its systems and its rules
 # cost a binary, so a runtime holds only what its documents name. Without any, a
 # document has its elements, buttons, prose and event scripts.
-widgets = ["chrome", "controls", "editors", "patches"]
+widgets = ["chrome", "controls", "editors", "groups", "patches"]
 # What frames a page: `<Head>`, `<Header>`, `<Footer>`, `<Sidebar>`, `<Table>`,
 # the page layouts and the stylesheet they are served with.
 chrome = ["template"]
@@ -91,6 +91,9 @@ controls = ["template"]
 # What edits a document from inside it: the schema, scene and record editors
 # and the designer.
 editors = ["controls", "scene", "formulas"]
+# Being in an atmosphere group and moderating it: `<GroupMembership>`,
+# `<GroupMembers>`, `<ReportControl>`, `<ModerationQueue>`.
+groups = ["controls", "scene"]
 # A table's formulas worked out as what they read changes, and the cells a
 # person types them into (`FormulaPlugin`). Without it a formula's cell shows
 # the text its document holds.
