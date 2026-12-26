@@ -577,9 +577,157 @@ mod test {
 		}
 	}
 
+	/// Each engine's unit is squeezed a tenth beneath its ceiling and may
+	/// swap, where a planned kill's has the ceiling alone and no swap.
+	#[beet_core::test(timeout_ms = 300_000)]
+	async fn squeezes_beneath_the_ceiling() {
+		const MIB: u64 = 1024 * 1024;
+		for engine in Engine::all() {
+			for (slice, expected) in [
+				(None, (Some(180 * MIB), Some(200 * MIB), None)),
+				(
+					Some(EnvironmentUnit::OOMTEST),
+					(None, Some(200 * MIB), Some(0)),
+				),
+			] {
+				let dir = TempDir::new().unwrap();
+				let mut environment =
+					Engine::environment(&dir).with_memory_mib(200);
+				environment.slice = slice.map(SmolStr::from);
+				let spec = EnvironmentSpec {
+					environment,
+					fragments: vec![Engine::fragment()],
+					hosts: None,
+				};
+				let process = engine
+					.handle(&spec)
+					.await
+					.start(&spec, &ChildProcess::new("sleep").with_args(["30"]))
+					.await
+					.unwrap();
+				let scope = process.scope().unwrap().to_string();
+				// an unset limit reads `infinity`
+				let limits = async || {
+					let mut limits = Vec::new();
+					for name in ["MemoryHigh", "MemoryMax", "MemorySwapMax"] {
+						limits.push(
+							ChildProcess::new("systemctl")
+								.with_args([
+									"--user",
+									"show",
+									"--value",
+									&format!("--property={name}"),
+									&scope,
+								])
+								.run_async_stdout()
+								.await
+								.unwrap_or_default()
+								.trim()
+								.parse::<u64>()
+								.ok(),
+						);
+					}
+					(limits[0], limits[1], limits[2])
+				};
+				// `systemd-run` makes the scope once started
+				within(10, async || limits().await == expected).await;
+				(engine, slice, limits().await)
+					.xpect_eq((engine, slice, expected));
+			}
+		}
+	}
+
+	/// Each engine's process is raised above this one, so it is killed first
+	/// when the machine runs out of memory, and its unit is killed whole.
+	#[beet_core::test(timeout_ms = 300_000)]
+	async fn gives_way_before_its_starter() {
+		use beet_core::exports::futures_lite::AsyncReadExt;
+		for engine in Engine::all() {
+			let dir = TempDir::new().unwrap();
+			let spec = EnvironmentSpec {
+				environment: Engine::environment(&dir),
+				fragments: vec![Engine::fragment()],
+				hosts: None,
+			};
+			let unit = EnvironmentUnit::new(&spec);
+			let mut process = engine
+				.handle(&spec)
+				.await
+				.start(
+					&spec,
+					&ChildProcess::new("sh").with_args([
+						"-c",
+						"cat /proc/self/oom_score_adj; read -r _ || true",
+					]),
+				)
+				.await
+				.unwrap();
+			// held open, so the unit stands while it is read
+			let stdin = process.stdin.take();
+			let mut stdout = process.stdout.take().unwrap();
+			let mut score = Vec::new();
+			let mut byte = [0u8; 1];
+			while stdout.read(&mut byte).await.unwrap() == 1 && byte != *b"\n" {
+				score.push(byte[0]);
+			}
+			(engine, String::from_utf8(score).unwrap())
+				.xpect_eq((engine, unit.oom_score_adj().to_string()));
+			let whole = unit
+				.cgroup(process.scope().unwrap())
+				.map(|dir| dir.join("memory.oom.group"))
+				.and_then(|path| fs_ext::read_to_string(path).ok());
+			(engine, whole.as_deref()).xpect_eq((engine, Some("1\n")));
+			drop(stdin);
+			process.wait().await.unwrap().xpect_eq(0);
+		}
+	}
+
+	/// A process let go of as it starts, before systemd has made its unit,
+	/// leaves no failed unit behind.
+	#[beet_core::test(timeout_ms = 300_000)]
+	async fn dropped_at_start_leaves_no_unit() {
+		for engine in Engine::all() {
+			let dir = TempDir::new().unwrap();
+			let spec = EnvironmentSpec {
+				environment: Engine::environment(&dir),
+				fragments: vec![Engine::fragment()],
+				hosts: None,
+			};
+			let handle = engine.handle(&spec).await;
+			let mut scopes = Vec::new();
+			// let go at once, then a little later each time, so one lands
+			// while the unit is made
+			for millis in [0, 5, 10, 20, 40, 80] {
+				let process = handle
+					.start(&spec, &ChildProcess::new("sleep").with_args(["30"]))
+					.await
+					.unwrap();
+				scopes.push(process.scope().unwrap().to_string());
+				time_ext::sleep_millis(millis).await;
+				drop(process);
+			}
+			// the guards run apart from this process, so their end is awaited
+			let gone = async || {
+				ChildProcess::new("systemctl")
+					.with_args(
+						["--user", "show", "--value", "--property=LoadState"]
+							.into_iter()
+							.chain(scopes.iter().map(String::as_str)),
+					)
+					.run_async_stdout()
+					.await
+					.unwrap_or_default()
+					.split_whitespace()
+					.all(|state| state == "not-found")
+			};
+			time_ext::sleep_millis(500).await;
+			(engine, within(20, gone).await).xpect_eq((engine, true));
+		}
+	}
+
 	/// A command over its environment's ceiling is killed in its own unit,
 	/// never the machine's, and answered as killed at the ceiling, in the
-	/// group a watcher stays quiet about.
+	/// group a watcher stays quiet about. The answer leaves no failed unit.
 	#[beet_core::test(timeout_ms = 300_000)]
 	async fn kills_at_the_memory_ceiling() {
 		for engine in Engine::all() {
@@ -597,7 +745,24 @@ mod test {
 				.to_string();
 			(engine, err.contains("memory ceiling of 256MiB"))
 				.xpect_eq((engine, true));
-			err.xpect_contains("the unit oomtest-engine_cases-");
+			err.as_str()
+				.xpect_contains("the unit oomtest-engine_cases-");
+			let scope = err
+				.split_whitespace()
+				.find(|word| word.ends_with(".scope"))
+				.unwrap();
+			let state = ChildProcess::new("systemctl")
+				.with_args([
+					"--user",
+					"show",
+					"--value",
+					"--property=ActiveState",
+					scope,
+				])
+				.run_async_stdout()
+				.await
+				.unwrap();
+			(engine, state.trim()).xpect_eq((engine, "inactive"));
 		}
 	}
 
