@@ -627,7 +627,10 @@ impl AccountRuntime {
 	/// ## Errors
 	/// Errors where the next or the account's space cannot be reached, and
 	/// where what the next changed as it was left is still to be decided.
-	pub async fn move_from_copy(&self, service: &str) -> Result<SettledRuntime> {
+	pub async fn move_from_copy(
+		&self,
+		service: &str,
+	) -> Result<SettledRuntime> {
 		let space = self.space()?;
 		space.repo.find_service(service).await?;
 		let (record, precondition) = self.read(space).await?;
@@ -660,8 +663,9 @@ impl AccountRuntime {
 		let chain = space.copy.latest(record.term).await?;
 		// one that was to take them, and may have, was to take them from one
 		// that has more than any copy made before it
-		let is_copied =
-			chain.as_ref().is_some_and(|chain| chain.term() == record.term);
+		let is_copied = chain
+			.as_ref()
+			.is_some_and(|chain| chain.term() == record.term);
 		let before = match record.taken_from().filter(|_| !is_copied) {
 			Some(source) => self
 				.manage(source, RuntimeVerb::Standing)
@@ -693,7 +697,9 @@ impl AccountRuntime {
 		}
 		let next = ActiveRuntimeRecord { left, ..next };
 		if !self.write(space, next, precondition).await? {
-			bevybail!("these records are being moved by another device at once");
+			bevybail!(
+				"these records are being moved by another device at once"
+			);
 		}
 		self.settle_at(space).await
 	}
@@ -1175,7 +1181,8 @@ impl AccountRuntime {
 			while !is_whole {
 				let part = self
 					.part(source, place, |standing| {
-						standing.state == RuntimeState::Closed { is_whole: true }
+						standing.state
+							== RuntimeState::Closed { is_whole: true }
 					})
 					.await?;
 				(parts, place, is_whole) = load(source, parts, part).await?;
@@ -1639,13 +1646,8 @@ mod test {
 					.ok();
 				phone.visit("plant").await;
 				phone.sync().await;
-				let active = phone
-					.runtime()
-					.settle()
-					.await
-					.unwrap()
-					.active
-					.service;
+				let active =
+					phone.runtime().settle().await.unwrap().active.service;
 				providers.held(&active).await.xpect_eq(vec![
 					("plant".into(), note("plant", 2)),
 					("water".into(), note("water", 0)),
@@ -1670,12 +1672,10 @@ mod test {
 		phone.0.sync_runtime().await.unwrap_err();
 		// asked first, so none is left for a copy while it answers
 		let refused = phone.runtime().move_to(SECOND).await.unwrap_err();
-		RuntimeUnreached::of(&refused)
-			.unwrap()
-			.xtap(|unreached| {
-				unreached.host.as_str().xpect_eq("todos.example");
-				unreached.copied.xpect_some();
-			});
+		RuntimeUnreached::of(&refused).unwrap().xtap(|unreached| {
+			unreached.host.as_str().xpect_eq("todos.example");
+			unreached.copied.xpect_some();
+		});
 		phone
 			.runtime()
 			.move_from_copy(SECOND)
@@ -1697,12 +1697,7 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(note("weed again", 0));
-		phone
-			.runtime()
-			.late()
-			.await
-			.unwrap()
-			.xpect_empty();
+		phone.runtime().late().await.unwrap().xpect_empty();
 	}
 
 	/// What a runtime left by force changes meanwhile is kept apart, and
@@ -1991,7 +1986,11 @@ mod test {
 		];
 		providers.held(FIRST).await.xpect_eq(everything.clone());
 		tablet.sync().await;
-		tablet.held("plant").await.unwrap().xpect_eq(note("plant", 1));
+		tablet
+			.held("plant")
+			.await
+			.unwrap()
+			.xpect_eq(note("plant", 1));
 
 		tablet.runtime().move_to(SECOND).await.unwrap();
 		tablet.visit("tablet").await;

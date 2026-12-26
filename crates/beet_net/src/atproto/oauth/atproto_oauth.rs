@@ -464,8 +464,14 @@ mod test {
 			.xpect_true();
 		// a sign in from before the package asked for a method
 		for (scope, granted) in [
-			(AtprotoOAuth::rpc_scope(&nsid!("com.example.one"), &service), true),
-			(AtprotoOAuth::rpc_scope(&nsid!("com.example.two"), &service), false),
+			(
+				AtprotoOAuth::rpc_scope(&nsid!("com.example.one"), &service),
+				true,
+			),
+			(
+				AtprotoOAuth::rpc_scope(&nsid!("com.example.two"), &service),
+				false,
+			),
 			(
 				format!(
 					"rpc?lxm=com.example.two&lxm=com.example.one&aud={}",

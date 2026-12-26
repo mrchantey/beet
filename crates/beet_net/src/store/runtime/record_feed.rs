@@ -234,9 +234,7 @@ impl DeviceCalls {
 }
 
 impl FromIterator<DeviceCall> for DeviceCalls {
-	fn from_iter<Iter: IntoIterator<Item = DeviceCall>>(
-		calls: Iter,
-	) -> Self {
+	fn from_iter<Iter: IntoIterator<Item = DeviceCall>>(calls: Iter) -> Self {
 		calls.into_iter().fold(default(), Self::with)
 	}
 }
@@ -517,9 +515,11 @@ impl RecordFeed {
 					.tables
 					.scan_all(name.as_str(), FeedEntry::beside(&table, &key))
 					.await?;
-				spent.extend(beside.into_iter().map(|row| {
-					(name.clone(), row.key().clone())
-				}));
+				spent.extend(
+					beside
+						.into_iter()
+						.map(|row| (name.clone(), row.key().clone())),
+				);
 			}
 		}
 		let entry = FeedEntry {
@@ -555,9 +555,9 @@ impl RecordFeed {
 			writes.push(self.keep(remade.clone())?);
 		}
 		spent.retain(|(name, key)| {
-			!writes.iter().any(|write| {
-				write.table().name == *name && write.key() == key
-			})
+			!writes
+				.iter()
+				.any(|write| write.table().name == *name && write.key() == key)
 		});
 		writes.extend(spent.into_iter().map(|(name, key)| {
 			TableWrite::Remove {
@@ -616,8 +616,9 @@ impl RecordFeed {
 		let before = held.as_ref().map_or(0, |held| held.bytes);
 		let place = (write.table().name.clone(), write.key().clone());
 		let bytes = FeedEntry::bytes_of(write)?;
-		let (entry, _) =
-			self.entry_after(&mut head, &place, bytes, held, mark).await?;
+		let (entry, _) = self
+			.entry_after(&mut head, &place, bytes, held, mark)
+			.await?;
 		(entry.bytes as i64 - before as i64).xok()
 	}
 
@@ -636,9 +637,7 @@ impl RecordFeed {
 		head.seq += 1;
 		let mut added = Vec::new();
 		// the end of an earlier line, which this one leaves
-		if let Some(held) =
-			held.clone().filter(|held| held.seq <= line.start)
-		{
+		if let Some(held) = held.clone().filter(|held| held.seq <= line.start) {
 			added.push(self.version(head, held).await?);
 		}
 		added.extend(mark.version.clone());
@@ -652,8 +651,7 @@ impl RecordFeed {
 			kept += Self::bytes_of_remade(remade)?;
 			writes.push(self.keep(remade.clone())?);
 		}
-		let mut is_trimmed =
-			held.as_ref().is_some_and(|held| held.is_trimmed);
+		let mut is_trimmed = held.as_ref().is_some_and(|held| held.is_trimmed);
 		if kept > FeedEntry::MOST_KEPT {
 			let mut versions = self.versions(table, record).await?;
 			versions.sort_by_key(|version| version.place.seq);
@@ -663,10 +661,11 @@ impl RecordFeed {
 				}
 				kept = kept.saturating_sub(version.bytes()?);
 				is_trimmed = true;
-				writes.push(self.tables.table::<FeedVersion>().remove_write(
-					version.key(),
-					Precondition::Any,
-				));
+				writes.push(
+					self.tables
+						.table::<FeedVersion>()
+						.remove_write(version.key(), Precondition::Any),
+				);
 			}
 		}
 		let now = Timestamp::now();

@@ -455,9 +455,9 @@ impl RuntimeRecords {
 		let (head, precondition) = self.land_part(part, held, most).await?;
 		let standing = loading(index + 1, part.place(), part.is_whole());
 		let whole = part.whole();
-		if whole.is_some_and(|whole| {
-			whole.wakes.len() > RuntimePart::MOST_WAKES
-		}) {
+		if whole
+			.is_some_and(|whole| whole.wakes.len() > RuntimePart::MOST_WAKES)
+		{
 			bevybail!(
 				"these records ask to be woken more than {} times",
 				RuntimePart::MOST_WAKES

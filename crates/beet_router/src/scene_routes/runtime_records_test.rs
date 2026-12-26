@@ -161,9 +161,7 @@ struct Device {
 
 impl Device {
 	/// One of the account `pds`, its runtime the service `service`.
-	fn new(pds: &Pds, service: &str) -> Self {
-		Self::of("notes", pds, service)
-	}
+	fn new(pds: &Pds, service: &str) -> Self { Self::of("notes", pds, service) }
 
 	/// One of the account `pds`, over the suite's package called `name`, its
 	/// runtime the service `service`.
@@ -542,11 +540,7 @@ async fn a_pds_move_keeps_the_runtime() {
 	let note = |title: &str| value!({ "title": title, "done": false });
 	laptop.put(NOTE, note("plant")).await;
 	laptop.sync().await;
-	let active = laptop
-		.runtime()
-		.move_to(&other.service)
-		.await
-		.unwrap();
+	let active = laptop.runtime().move_to(&other.service).await.unwrap();
 	laptop.sync().await;
 	laptop.runtime().copy_due().await.unwrap();
 
@@ -984,7 +978,10 @@ async fn a_page_says_when_nothing_is_saved() {
 		.with_resolver(served.plc.resolver())
 		.with_granted("atproto");
 	for (stores, said) in [
-		("<PackageSpaceStore {UserTableStore}/>", UserAccount::NO_STORE),
+		(
+			"<PackageSpaceStore {UserTableStore}/>",
+			UserAccount::NO_STORE,
+		),
 		(
 			"<InMemoryTableStore {UserTableStore}/>
 			<PackageSpaceStore {SyncTableStore}/>",

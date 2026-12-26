@@ -1255,8 +1255,7 @@ impl PdsProvider for XrpcPds {
 	fn find_service(&self, aud: SmolStr) -> SendBoxedFuture<Result> {
 		let resolver = self.resolver.clone();
 		Box::pin(async move {
-			let (did, name) =
-				aud.split_once('#').unwrap_or((aud.as_str(), ""));
+			let (did, name) = aud.split_once('#').unwrap_or((aud.as_str(), ""));
 			let document = resolver.resolve(&Did::parse(did)?).await?;
 			let is_named = document.service.iter().any(|service| {
 				service.id.rsplit_once('#').map(|(_, id)| id) == Some(name)

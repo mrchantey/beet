@@ -64,9 +64,10 @@ impl TryFrom<Vec<FeedLine>> for FeedLines {
 			return Err("a feed has fewer lines".into());
 		}
 		let is_place = |place: u64| place <= Self::LAST;
-		if !lines.iter().all(|line| {
-			is_place(line.start) && line.end.is_none_or(is_place)
-		}) {
+		if !lines
+			.iter()
+			.all(|line| is_place(line.start) && line.end.is_none_or(is_place))
+		{
 			return Err("a feed's places end before that".into());
 		}
 		Ok(Self(lines))
@@ -176,8 +177,12 @@ mod test {
 		let (mut first, mut second) = (lines.clone(), lines.clone());
 		let first_seq = first.begin(start + 5) + 3;
 		let second_seq = second.begin(start + 7) + 3;
-		first.shared(first_seq, &second, second_seq).xpect_eq(start + 5);
-		second.shared(second_seq, &first, first_seq).xpect_eq(start + 5);
+		first
+			.shared(first_seq, &second, second_seq)
+			.xpect_eq(start + 5);
+		second
+			.shared(second_seq, &first, first_seq)
+			.xpect_eq(start + 5);
 		lines.shared(whole, &second, second_seq).xpect_eq(start + 7);
 		FeedLines::default().shared(0, &lines, whole).xpect_eq(0);
 		first

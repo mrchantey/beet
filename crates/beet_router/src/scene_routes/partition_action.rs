@@ -464,8 +464,14 @@ mod test {
 		async fn http(dir: &TempDir) -> Self {
 			let dir = dir.path().clone();
 			let url = HttpServer::spawn_test_world(move |app, server| {
-				app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin, RouterPlugin))
-					.spawn((PackageStore::root(BlobStore::temp()), children![
+				app.add_plugins((
+					WakeRunnerPlugin::minimal(),
+					ServerPlugin,
+					RouterPlugin,
+				))
+				.spawn((
+					PackageStore::root(BlobStore::temp()),
+					children![
 						RuntimeKey::default().with_env(KEY_ENV),
 						(server, children![(
 							Router,
@@ -476,7 +482,8 @@ mod test {
 								(Router, partition_test::partition_routes()),
 							]
 						)]),
-					]));
+					],
+				));
 			})
 			.await;
 			let client = TableWireClient::connect(

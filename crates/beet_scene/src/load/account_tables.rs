@@ -9,7 +9,8 @@ use beet_net::prelude::*;
 #[derive(SystemParam)]
 pub struct DeviceTablesQuery<'w, 's> {
 	designated: UserTableStoreQuery<'w, 's>,
-	stores: Query<'w, 's, (&'static TableStore, Option<&'static AccountTables>)>,
+	stores:
+		Query<'w, 's, (&'static TableStore, Option<&'static AccountTables>)>,
 }
 
 impl DeviceTablesQuery<'_, '_> {

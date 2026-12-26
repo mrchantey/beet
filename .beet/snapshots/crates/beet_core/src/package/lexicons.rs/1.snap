@@ -1257,11 +1257,36 @@
 }
 {
   "defs": {
+    "leftRuntime": {
+      "properties": {
+        "place": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "service": {
+          "type": "string"
+        },
+        "term": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "service",
+        "term",
+        "place"
+      ],
+      "type": "object"
+    },
     "main": {
       "description": "The one runtime keeping the user's records of the package the space is for, key self.",
       "key": "literal:self",
       "record": {
         "properties": {
+          "chain": {
+            "format": "tid",
+            "type": "string"
+          },
           "copied": {
             "minimum": 0,
             "type": "integer"
@@ -1273,7 +1298,23 @@
           "former": {
             "type": "string"
           },
+          "left": {
+            "items": {
+              "ref": "org.beet.runtime#leftRuntime",
+              "type": "ref"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          },
+          "opened": {
+            "type": "boolean"
+          },
           "service": {
+            "type": "string"
+          },
+          "source": {
             "type": "string"
           },
           "term": {
@@ -1421,6 +1462,10 @@
             "format": "datetime",
             "type": "string"
           },
+          "line": {
+            "format": "tid",
+            "type": "string"
+          },
           "part": {
             "minimum": 0,
             "type": "integer"
@@ -1442,6 +1487,7 @@
           "chain",
           "part",
           "place",
+          "line",
           "whole",
           "bytes",
           "content",

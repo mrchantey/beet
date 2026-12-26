@@ -191,7 +191,10 @@ impl RuntimeCopy {
 				self.space.create_space().await?;
 				let last = self.last(term).await?;
 				// after the last whatever this device's clock says
-				(last.map_or_else(Tid::now, |last| Tid::after(last.id())), Vec::new())
+				(
+					last.map_or_else(Tid::now, |last| Tid::after(last.id())),
+					Vec::new(),
+				)
 			}
 		};
 		loop {

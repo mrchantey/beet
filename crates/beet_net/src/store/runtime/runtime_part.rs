@@ -110,9 +110,9 @@ impl RuntimePart {
 	/// The bytes of records in it, with what is kept beside them, as an
 	/// account's are counted.
 	pub fn bytes(&self) -> Result<u64> {
-		self.records.iter().try_fold(0, |bytes, part| {
-			(bytes + part.bytes()?).xok()
-		})
+		self.records
+			.iter()
+			.try_fold(0, |bytes, part| (bytes + part.bytes()?).xok())
 	}
 
 	/// Leave out each wake it brings that `is_kept` refuses, ie one of an
@@ -130,9 +130,9 @@ impl PartRecord {
 	/// The bytes it takes.
 	fn bytes(&self) -> Result<u64> {
 		let record = RecordFeed::bytes_of(self.record.stored()?.as_ref())?;
-		self.versions.iter().try_fold(record, |bytes, version| {
-			(bytes + version.bytes()?).xok()
-		})
+		self.versions
+			.iter()
+			.try_fold(record, |bytes, version| (bytes + version.bytes()?).xok())
 	}
 }
 
@@ -250,15 +250,14 @@ impl RuntimeRecords {
 				}
 				Err(cursors) => {
 					for cursor in cursors {
-						let held =
-							devices.get(cursor.key()).await?.is_some();
+						let held = devices.get(cursor.key()).await?.is_some();
 						if !held {
 							growth += cursor.bytes()?;
 						}
-						writes.push(devices.put_write(
-							cursor.clone(),
-							Precondition::Any,
-						)?);
+						writes.push(
+							devices
+								.put_write(cursor.clone(), Precondition::Any)?,
+						);
 					}
 				}
 			}

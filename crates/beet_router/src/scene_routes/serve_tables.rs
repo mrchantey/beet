@@ -371,13 +371,17 @@ mod test {
 	#[beet_core::test(timeout_ms = 120_000)]
 	async fn serves_the_suite_over_http() {
 		let url = HttpServer::spawn_test_world(|app, server| {
-			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin, RouterPlugin))
-				.spawn((PackageStore::root(BlobStore::temp()), children![
-					RuntimeKey::default().with_env(KEY_ENV),
-					(server, children![(Router, memory(), children![
-						route::new("tables", ServeTables)
-					])]),
-				]));
+			app.add_plugins((
+				WakeRunnerPlugin::minimal(),
+				ServerPlugin,
+				RouterPlugin,
+			))
+			.spawn((PackageStore::root(BlobStore::temp()), children![
+				RuntimeKey::default().with_env(KEY_ENV),
+				(server, children![(Router, memory(), children![
+					route::new("tables", ServeTables)
+				])]),
+			]));
 		})
 		.await;
 		let client = async |keyring: RuntimeKeyring| {

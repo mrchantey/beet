@@ -387,9 +387,7 @@ impl RuntimeRecords {
 			self.feed.cut_before(&request.lines, request.seen).await?
 		{
 			return RuntimeSyncReply {
-				outcomes: self
-					.take_back(&request.lost, &request.lines)
-					.await?,
+				outcomes: self.take_back(&request.lost, &request.lines).await?,
 				cut: Some(cut),
 				lines: self.feed.head().await?.0.lines,
 				room: self.feed.room().await?,
@@ -673,10 +671,8 @@ impl RuntimeRecords {
 					let mut growth = self.feed.growth(&write, &mark).await?;
 					let is_known =
 						self.feed.entry(&table, &key).await?.is_some();
-					let is_removal =
-						matches!(write, TableWrite::Remove { .. });
-					let is_over =
-						|growth: i64| growth > 0 && growth > room;
+					let is_removal = matches!(write, TableWrite::Remove { .. });
+					let is_over = |growth: i64| growth > 0 && growth > room;
 					// a removal always lands, and is remembered as this
 					// line's own where there is no room to say whose it was
 					if is_over(growth) && is_removal && is_known {
@@ -734,8 +730,11 @@ impl RuntimeRecords {
 					.as_ref()
 					.map(|base| base.calls.clone())
 					.unwrap_or_default();
-				let base =
-					base.as_ref().map(FeedVersion::stored).transpose()?.flatten();
+				let base = base
+					.as_ref()
+					.map(FeedVersion::stored)
+					.transpose()?
+					.flatten();
 				let is_unchanged = base.as_ref().map(StoredRow::cid)
 					== held.as_ref().map(StoredRow::cid);
 				match (is_unchanged, row, held) {

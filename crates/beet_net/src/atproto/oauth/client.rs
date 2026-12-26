@@ -179,7 +179,9 @@ impl OAuthPublic {
 	/// client may name.
 	pub fn runtimes_of(request: &RequestParts) -> Result<Vec<SmolStr>> {
 		let hosts = request.get_params(Self::RUNTIME);
-		if hosts.len() > Self::MOST_RUNTIMES || !hosts.iter().all(|host| RecordsClient::is_host(host)) {
+		if hosts.len() > Self::MOST_RUNTIMES
+			|| !hosts.iter().all(|host| RecordsClient::is_host(host))
+		{
 			return HttpError::bad_request(format!(
 				"`{}` names a runtime by its host, at most {} of them",
 				Self::RUNTIME,

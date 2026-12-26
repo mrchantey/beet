@@ -166,9 +166,7 @@ impl UserRecordsOutcome {
 	fn user<'a>(
 		accounts: impl IntoIterator<Item = &'a UserAccount>,
 	) -> Option<Did> {
-		accounts
-			.into_iter()
-			.find_map(|account| account.did.clone())
+		accounts.into_iter().find_map(|account| account.did.clone())
 	}
 
 	/// How the move of `user`'s to `site` went.
@@ -248,9 +246,7 @@ impl UserRecordsPart {
 				)
 				.into()
 			}),
-			Self::Ungranted => {
-				kept.ungranted.is_some().then(SmolStr::default)
-			}
+			Self::Ungranted => kept.ungranted.is_some().then(SmolStr::default),
 			Self::UngrantedHost => kept.ungranted.as_ref().map(|host| {
 				format!(
 					"Your sign in does not let this page reach {host} yet. \

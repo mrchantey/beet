@@ -2028,13 +2028,10 @@ mod test {
 	/// one.
 	async fn copied(runtime: &Runtime) -> Runtime {
 		let copy = tables();
-		TableCopy::new(
-			runtime.records.feed().tables().clone(),
-			copy.clone(),
-		)
-		.run()
-		.await
-		.unwrap();
+		TableCopy::new(runtime.records.feed().tables().clone(), copy.clone())
+			.run()
+			.await
+			.unwrap();
 		let copied = Runtime::over(copy);
 		copied.records.feed().begin_line().await.unwrap();
 		copied
@@ -2200,13 +2197,10 @@ mod test {
 		laptop.sync().await;
 		phone.sync().await;
 		let before = tables();
-		TableCopy::new(
-			runtime.records.feed().tables().clone(),
-			before.clone(),
-		)
-		.run()
-		.await
-		.unwrap();
+		TableCopy::new(runtime.records.feed().tables().clone(), before.clone())
+			.run()
+			.await
+			.unwrap();
 		laptop.change(RecordOp::increment("visits")).await;
 		laptop.sync().await;
 
@@ -2292,9 +2286,7 @@ mod test {
 	async fn what_does_not_fit_is_kept_here() {
 		let runtime = Runtime::new();
 		let device = runtime.device();
-		device
-			.set(note(&"a".repeat(3_000), false, 0))
-			.await;
+		device.set(note(&"a".repeat(3_000), false, 0)).await;
 		let second = id("3lf2a7kq3xc2b");
 		let value = value!({ "title": "water" });
 		device

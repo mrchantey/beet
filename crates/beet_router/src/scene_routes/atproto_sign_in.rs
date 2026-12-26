@@ -307,9 +307,9 @@ impl SignInScope<'_, '_> {
 		let tables = match did.cloned() {
 			Some(did) => {
 				entity
-					.with_state::<DeviceTablesQuery, _>(move |entity, tables| {
-						tables.get(entity, &did)
-					})
+					.with_state::<DeviceTablesQuery, _>(
+						move |entity, tables| tables.get(entity, &did),
+					)
 					.await?
 			}
 			None => None,
