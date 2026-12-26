@@ -287,6 +287,7 @@ pub(crate) fn block_layout_rects(
 				explicit_w,
 				explicit_h,
 				CellBounds::new(full_width, port_rows),
+				surface,
 			)
 			.map(|size| size.x);
 		let child_width = explicit_w

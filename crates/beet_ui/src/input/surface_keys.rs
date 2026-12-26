@@ -1,0 +1,141 @@
+//! [`SurfaceKey`]: each key pressed on a surface, beside the modifiers held with
+//! it.
+use crate::prelude::*;
+use beet_core::prelude::*;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::KeyCode;
+use bevy::input::keyboard::KeyboardInput;
+
+/// A key pressed on a surface, a held key's repeats among them, beside the
+/// [`Modifiers`] held there as it came, a modifier's own press beside itself.
+///
+/// The one way a page's keys are read where a modifier matters: a window's ctrl
+/// is pressed frames before its `z` and a terminal's bridge brackets the key
+/// with it in one frame. It is read in [`Update`], and what a [`View`] took for
+/// its subject is never one.
+///
+/// ```
+/// # use beet_ui::prelude::*;
+/// # use beet_core::prelude::*;
+/// fn print_chords(mut keys: MessageReader<SurfaceKey>) {
+/// 	for SurfaceKey { key, modifiers } in keys.read() {
+/// 		if modifiers.contains(Modifiers::CTRL) {
+/// 			info!("ctrl and {:?} on {}", key.key_code, key.window);
+/// 		}
+/// 	}
+/// }
+/// ```
+#[derive(Debug, Clone, Message)]
+pub struct SurfaceKey {
+	/// The key pressed, its `window` the surface.
+	pub key: KeyboardInput,
+	/// The modifiers held with it, a mac's command its ctrl.
+	pub modifiers: Modifiers,
+}
+
+/// Writes each [`SurfaceKey`] from bevy's [`KeyboardInput`], installed by
+/// whatever reads them.
+#[derive(Default)]
+pub struct SurfaceKeyPlugin;
+
+impl Plugin for SurfaceKeyPlugin {
+	fn build(&self, app: &mut App) {
+		app.add_message::<KeyboardInput>()
+			.add_message::<SurfaceKey>()
+			.init_resource::<SurfaceModifiers>()
+			.add_systems(First, SurfaceModifiers::forget_closed)
+			// once a view has taken what is its subject's
+			.add_systems(
+				PreUpdate,
+				SurfaceKey::write.after(crate::view::ViewInputSet),
+			);
+	}
+}
+
+impl SurfaceKey {
+	/// System: pairs each press with what is held on its surface.
+	fn write(
+		mut inputs: MessageReader<KeyboardInput>,
+		mut modifiers: ResMut<SurfaceModifiers>,
+		mut keys: MessageWriter<Self>,
+	) {
+		for key in inputs.read() {
+			modifiers.track(key);
+			if key.state == ButtonState::Pressed {
+				keys.write(Self {
+					key: key.clone(),
+					modifiers: modifiers.chord(key.window),
+				});
+			}
+		}
+	}
+}
+
+/// The modifiers held on each surface, kept across frames since a window's
+/// ctrl is pressed frames before its `z`. Whatever takes a key out of its
+/// surface's stream tracks it here, so what reads the next one still knows
+/// what is held.
+#[derive(Debug, Default, Resource)]
+pub(crate) struct SurfaceModifiers(HashMap<Entity, HeldModifiers>);
+
+/// What is held on one surface.
+#[derive(Debug, Default, Clone, Copy)]
+struct HeldModifiers {
+	modifiers: Modifiers,
+	/// A mac's command, which a chord reads as ctrl.
+	command: bool,
+}
+
+impl SurfaceModifiers {
+	/// Tracks `key` where it is a modifier, answering whether it is one.
+	pub fn track(&mut self, key: &KeyboardInput) -> bool {
+		let held = self.0.entry(key.window).or_default();
+		let pressed = key.state == ButtonState::Pressed;
+		match key.key_code {
+			KeyCode::SuperLeft | KeyCode::SuperRight => held.command = pressed,
+			code => match modifier_named(code) {
+				Some(modifier) => held.modifiers.set(modifier, pressed),
+				None => return false,
+			},
+		}
+		true
+	}
+
+	/// The modifiers held on `surface`, a super key none of them.
+	pub fn held(&self, surface: Entity) -> Modifiers {
+		self.0
+			.get(&surface)
+			.map(|held| held.modifiers)
+			.unwrap_or_default()
+	}
+
+	/// The modifiers a chord on `surface` is pressed with.
+	fn chord(&self, surface: Entity) -> Modifiers {
+		let command = self.0.get(&surface).is_some_and(|held| held.command);
+		match command {
+			true => self.held(surface) | Modifiers::CTRL,
+			false => self.held(surface),
+		}
+	}
+
+	/// System: forgets what was held on a surface that closed.
+	fn forget_closed(mut modifiers: ResMut<Self>, entities: Query<Entity>) {
+		if modifiers
+			.0
+			.keys()
+			.any(|surface| !entities.contains(*surface))
+		{
+			modifiers.0.retain(|surface, _| entities.contains(*surface));
+		}
+	}
+}
+
+/// The modifier the key `code` holds while it is down, either side alike.
+fn modifier_named(code: KeyCode) -> Option<Modifiers> {
+	match code {
+		KeyCode::ControlLeft | KeyCode::ControlRight => Some(Modifiers::CTRL),
+		KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(Modifiers::SHIFT),
+		KeyCode::AltLeft | KeyCode::AltRight => Some(Modifiers::ALT),
+		_ => None,
+	}
+}

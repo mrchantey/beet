@@ -18,7 +18,7 @@ use bevy::math::IVec2;
 #[cfg(feature = "surface_input")]
 use bevy::math::Vec2;
 #[cfg(feature = "surface_input")]
-use bevy::window::CursorMoved;
+use bevy_window::CursorMoved;
 
 crate::intent!(
 	/// Leaves the focused view, so its surface's keys are the page's again
@@ -228,13 +228,12 @@ pub(super) fn take_subject_pointer(
 	mut wheels: ResMut<Messages<MouseWheel>>,
 	mut button_cursor: Local<MessageCursor<MouseButtonInput>>,
 	mut wheel_cursor: Local<MessageCursor<MouseWheel>>,
-	mut positions: Local<HashMap<Entity, IVec2>>,
 	modifiers: Res<SurfaceModifiers>,
 	hit: SurfaceHit,
-	entities: Query<Entity>,
+	surfaces: SurfaceContexts,
+	pointers: Query<&Pointer>,
 	mut views: InputViews,
 ) {
-	positions.retain(|window, _| entities.contains(*window));
 	// the focused view of `window` and where the pointer is on its subject
 	let over = |views: &InputViews, window: Entity, position: IVec2| {
 		let view = views.focused(window)?;
@@ -263,9 +262,14 @@ pub(super) fn take_subject_pointer(
 		});
 	};
 
+	// where each surface's pointer went since it was last placed
+	let mut moved_to = HashMap::<Entity, IVec2>::default();
 	for moved in moves.read() {
-		let position = moved.position.floor().as_ivec2();
-		positions.insert(moved.window, position);
+		let Some(surface) = surfaces.get(moved.window) else {
+			continue;
+		};
+		let position = surface.metrics.units_at(moved.position);
+		moved_to.insert(moved.window, position);
 		if let Some((view, point)) = over(&views, moved.window, position)
 			&& (point.shown
 				|| views
@@ -281,8 +285,15 @@ pub(super) fn take_subject_pointer(
 		}
 	}
 
+	let position_on = |window: Entity| {
+		moved_to.get(&window).copied().or_else(|| {
+			let pointer = pointers.get(window).ok()?;
+			pointer.position.map(|position| position.as_ivec2())
+		})
+	};
+
 	take_messages(&mut buttons, &mut button_cursor, |input| {
-		let position = positions.get(&input.window).copied();
+		let position = position_on(input.window);
 		match input.state {
 			ButtonState::Pressed => {
 				let Some((view, point)) = position
@@ -315,9 +326,8 @@ pub(super) fn take_subject_pointer(
 	});
 
 	take_messages(&mut wheels, &mut wheel_cursor, |wheel| {
-		let Some((view, point)) = positions
-			.get(&wheel.window)
-			.and_then(|position| over(&views, wheel.window, *position))
+		let Some((view, point)) = position_on(wheel.window)
+			.and_then(|position| over(&views, wheel.window, position))
 			.filter(|(_, point)| point.shown)
 		else {
 			return Some(wheel);

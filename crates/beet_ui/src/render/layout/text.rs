@@ -68,8 +68,7 @@ impl TextSetting {
 			measure => Self {
 				font_scale: FontScale::Normal,
 				measure,
-				multiple: measure
-					.scale(style.font_size, surface.metrics.rem_px),
+				multiple: measure.scale(style.font_size, &surface.metrics),
 			},
 		}
 	}

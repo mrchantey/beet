@@ -17,7 +17,7 @@ one it does, rather than running without it.
 
 ## The served site
 
-`<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer)}>` is the
+`<Route path="serve" {(HttpServer, TuiServer, WindowServer, SshTuiServer, DomServer)}>` is the
 serve route and the server host in one. Its `Router` child is the site, a url
 space of its own rooted at `/`, so no http request can reach a sibling command:
 the publish verbs below are commands of this entry, never routes of the site.
@@ -212,7 +212,7 @@ judge or delete.
 	     scheme the header's toggle sets), kept in this browser's IndexedDB;
 	     a terminal session keeps its own in its session layer -->
 	<IndexedDbStore bx:cfg="feature:web" db_name="beetmania" {(JsonTableStore{path:".records"}, UserTableStore)}/>
-	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer)}>
+	<Route path="serve" {(HttpServer, TuiServer, WindowServer, SshTuiServer, DomServer)}>
 		<!-- the theme covers every page the router serves -->
 		<Router {(RequestLogger, CacheHeadersMiddleware, CacheHeaders, AllowedHostsPolicy, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")), Theme{color:"#9c1f4a"})}>
 			<Instance document="templates/Styles.bsx"/>

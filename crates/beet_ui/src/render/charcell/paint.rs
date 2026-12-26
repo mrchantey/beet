@@ -132,7 +132,7 @@ fn paint_node(
 	} else if establishes_inline_flow(node, query) {
 		paint_inline_flow(node, query, content_rect, &mut *buffer, clip);
 	} else {
-		paint_text(node, content_rect, &mut *buffer, clip)?;
+		paint_text(node, content_rect, surface, &mut *buffer, clip)?;
 	}
 
 	// 4. A scroll container paints its track/thumb in the reserved gutter, fixed

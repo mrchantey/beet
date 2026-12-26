@@ -68,7 +68,7 @@ impl SiteHost {
 			.spawn((
 				channel,
 				terminal,
-				PageHost::bundle(size),
+				PageHost::bundle(DoubleBuffer::new(size)),
 				Navigator::in_world(router, home),
 				// deterministic frames whatever terminal runs the tests: graphics off
 				// per surface, so no kitty escapes interleave with the painted cells.

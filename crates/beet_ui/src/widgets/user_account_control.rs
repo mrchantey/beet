@@ -487,15 +487,8 @@ mod test {
 	}
 
 	fn submit(world: &mut World, account: &str) {
-		// the line beneath the form is the visitor's too
-		let form = world
-			.query_once::<(Entity, &UserAccountPart, &Element)>()
-			.into_iter()
-			.find(|(_, part, element)| {
-				**part == UserAccountPart::Visitor && element.tag() == "form"
-			})
-			.unwrap()
-			.0;
+		// the element, since what a visitor reads carries the form's own part
+		let form = crate::widgets::test_ext::element_in(world, "form");
 		let values = value!({ "account": account });
 		world
 			.entity_mut(form)

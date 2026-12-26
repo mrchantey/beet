@@ -331,13 +331,14 @@ fn parse_media(context: &str, el: &BsxElement) -> Result<Option<MediaQuery>> {
 	let media = string_value(context, value, "media")?;
 	match media.as_str() {
 		"terminal" => Ok(Some(MediaQuery::Terminal)),
+		"painted" => Ok(Some(MediaQuery::Painted)),
 		"screen" => Ok(Some(MediaQuery::Screen)),
 		"print" => Ok(Some(MediaQuery::Print)),
 		"reduced-motion" => Ok(Some(MediaQuery::ReducedMotion)),
 		other => match parse_max_width(other) {
 			Some(media) => Ok(Some(media)),
 			None => bevybail!(
-				"`{context}` `media=\"{other}\"` is not a known media query (terminal/screen/print/reduced-motion, or `max-width: 1024px`)"
+				"`{context}` `media=\"{other}\"` is not a known media query (terminal/painted/screen/print/reduced-motion, or `max-width: 1024px`)"
 			),
 		},
 	}
