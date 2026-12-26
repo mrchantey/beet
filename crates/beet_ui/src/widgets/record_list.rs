@@ -3,6 +3,8 @@
 //! delete ([`UndoDelete`]).
 use crate::prelude::Button;
 use crate::prelude::*;
+use crate::style::material::colors;
+use crate::style::properties::ForegroundColor;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 
@@ -137,7 +139,10 @@ impl UndoDelete {
 				collection,
 				key,
 				value,
-			}}>"Undo"</Button>
+			}} {inline_class![Declaration::token(
+				ForegroundColor,
+				colors::InversePrimary
+			)]}>"Undo"</Button>
 		});
 	}
 

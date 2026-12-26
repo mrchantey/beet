@@ -111,6 +111,11 @@ async fn arranges_by_keys_and_is_found_again(mut host: impl ArrangedPanes) {
 	host.wait_for_arrangement("Echo Pattern/Notes*").await;
 	host.chord(&[Key::Alt], character("w")).await;
 	host.wait_for_arrangement("Echo Pattern*").await;
+	// its undo in no color of the page's, which a toast inverts
+	host.wait_for("Undo").await;
+	let undo = host.color_of("Undo").await;
+	undo.xpect_some();
+	undo.xpect_not_eq(host.color_of("Notes").await);
 	host.reload().await;
 	host.wait_for_arrangement("Echo Pattern").await;
 	host.close().await;
