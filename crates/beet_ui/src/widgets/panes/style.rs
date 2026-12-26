@@ -65,6 +65,13 @@ pub(super) fn pane_rules() -> Vec<Rule> {
 			.with_value(OverflowXProp, Overflow::Hidden)
 			.with_value(OverflowYProp, Overflow::Hidden)
 			.with_token(BorderColorProp, colors::OutlineVariant).unwrap(),
+		// opened as a record of its list, which fills a row it opens
+		Rule::new()
+			.with_selector(Selector::AllOf(vec![
+				Selector::class(PANE),
+				Selector::class(OpenedRow::CLASS),
+			]))
+			.with_value(BackgroundColor, Color::NONE),
 		Rule::new()
 			.with_selector(Selector::class(PANE_BODY))
 			.with_value(FlexGrowProp, 1_f32)

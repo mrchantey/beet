@@ -16,7 +16,6 @@ use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input::keyboard::NativeKey;
-use bevy::time::TimeUpdateStrategy;
 
 /// The fixture's entry.
 const ENTRY: &str = "tests/workspace/main.bsx";
@@ -242,11 +241,7 @@ impl Panel {
 	/// over.
 	async fn picture(&mut self) -> Raster {
 		self.host.settle_tasks().await;
-		self.host.app.insert_resource(TimeUpdateStrategy::ManualDuration(
-			Duration::from_secs(2),
-		));
-		self.host.settle(4);
-		self.host.app.insert_resource(TimeUpdateStrategy::Automatic);
+		self.host.settle(60);
 		let buffer = self
 			.host
 			.app

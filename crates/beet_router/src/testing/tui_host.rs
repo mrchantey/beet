@@ -6,6 +6,8 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_ui::prelude::*;
 use bevy::input::keyboard::Key;
+use bevy::time::TimePlugin;
+use bevy::time::TimeUpdateStrategy;
 
 /// A booted live terminal: an entry built into a router root, a page host
 /// and an in-world navigator, driven through a channel terminal exactly as
@@ -35,6 +37,9 @@ fn sgr(button: u32, col: u32, row: u32, pressed: bool) -> Vec<u8> {
 }
 
 impl TuiHost {
+	/// How long the world is told each frame took, ie a transition is over
+	/// after as many on any machine.
+	const FRAME: Duration = Duration::from_millis(16);
 	/// How many frames a wait steps before it fails.
 	const MAX_FRAMES: usize = 200;
 
@@ -57,7 +62,9 @@ impl TuiHost {
 			CharcellTuiPlugin,
 			NavigatorPlugin,
 			PageHostPlugin,
+			TimePlugin,
 		))
+		.insert_resource(TimeUpdateStrategy::ManualDuration(Self::FRAME))
 		.insert_resource(pkg_config!())
 		// a suite reads no lexicon over the network, only those it gives
 		.insert_resource(CollectionLexicons::offline());

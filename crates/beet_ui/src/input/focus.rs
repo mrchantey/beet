@@ -253,21 +253,25 @@ fn infer_focusable(
 	}
 }
 
-/// Observer: clicking a [`Focusable`] focuses it (the `on_add` hook clears focus
-/// from others). `PointerDown` auto-propagates, so a click on text inside a
-/// focusable still focuses it, and of one inside another the inner.
+/// Observer: a click focuses the innermost [`Focusable`] around what was
+/// clicked (the `on_add` hook clears focus from others), through each
+/// [`Portal`], so the text of a page shown in a pane focuses the pane.
 fn focus_on_click(
 	ev: On<PointerDown>,
 	focusables: Query<(), With<Focusable>>,
-	parents: Query<&ChildOf>,
+	tree: RenderTreeQuery,
 	mut commands: Commands,
 ) {
-	let target = ev.event_target();
-	let innermost = core::iter::once(ev.original_event_target())
-		.chain(parents.iter_ancestors(ev.original_event_target()))
-		.find(|entity| focusables.contains(*entity));
-	if innermost == Some(target) {
-		commands.entity(target).insert(Focus);
+	// once a press, whatever it bubbles through
+	let clicked = ev.original_event_target();
+	if ev.event_target() != clicked {
+		return;
+	}
+	if let Some(focusable) = tree
+		.iter_ancestors_inclusive(clicked)
+		.find(|entity| focusables.contains(*entity))
+	{
+		commands.entity(focusable).try_insert(Focus);
 	}
 }
 
@@ -517,6 +521,34 @@ mod test {
 		app.update();
 		is_focused(&app, field_a).xpect_true();
 		is_focused(&app, field_b).xpect_true();
+	}
+
+	/// A click focuses the innermost [`Focusable`] around it and none further
+	/// out, whether they hold it as a child or show it by a [`Portal`].
+	#[beet_core::test]
+	fn click_focuses_the_innermost() {
+		let mut app = app();
+		let surface = app.world_mut().spawn_empty().id();
+		let text = app.world_mut().spawn(Value::str("text")).id();
+		let control = app.world_mut().spawn(Focusable).add_child(text).id();
+		let words = app.world_mut().spawn(Value::str("words")).id();
+		let page = app.world_mut().spawn_empty().add_child(words).id();
+		let slot = app.world_mut().spawn(Portal::new(page)).id();
+		let pane = app
+			.world_mut()
+			.spawn((Focusable, SurfaceRef(surface)))
+			.add_children(&[control, slot])
+			.id();
+		app.update();
+		let mut click = |target: Entity| {
+			app.world_mut()
+				.entity_mut(target)
+				.trigger(PointerDown::new(surface));
+			app.update();
+			[control, pane].map(|entity| is_focused(&app, entity))
+		};
+		click(text).xpect_eq([true, false]);
+		click(words).xpect_eq([false, true]);
 	}
 
 	/// `<input>`/`<button>`/`<a>` infer [`Focusable`]; a `<span>` does not.

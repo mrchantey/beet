@@ -14,6 +14,10 @@
 //! </Panes>
 //! ```
 //!
+//! Listed from records, each row holds one: `<Panes bx:for="$collection:..">`
+//! around a [`Pane`] whose fields each bind their own, ie
+//! `column=$record:column`.
+//!
 //! A pane is placed by its insets and never moved between parents, so what is
 //! in it keeps its focus, its scroll and, in a browser, its document, however
 //! it is arranged.

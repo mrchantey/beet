@@ -190,6 +190,17 @@ No route is implicit, the runtime's own included: a router serves what its entry
 
 `<Route path="shell"><Shell/></Route>` gives the runtime a shell, which none has unless its entry says so: routes to open, list, read, write, resize and end a program on a pseudoterminal, `$SHELL` unless `command` names another, run on the machine or in the `<Environment>` it is declared beneath. Each opened is a `PtySession` of the runtime (`beet_net`'s `pty` module docs), living on with nobody reading it and answering its owner alone. `open="role:admin"` says who may open one in a collection grant's words. With nobody named it is the process's own person, and nobody at all where the process serves anyone else (`SoleUser`), so `--server=http` never puts a shell on the network by itself. The routes and what each refuses are `Shell`'s docs.
 
+### A workspace
+
+A workspace is one page showing others side by side, each in a pane its user arranges by keys and finds again on the next launch (`packages/workspace`, depended on by path or release). A runtime decides what it opens by what it mounts: every page a user browses to, and every route marked `PaneOpener`, one that starts something and answers a redirect to the page showing it. A kind of thing joins it with two routes and nothing registered:
+
+```bsx
+<Route path="clock" {(StartClock, HttpMethod::Post, PaneOpener, RouteMeta{sidebar_label:"Clock"})}/>
+<Route path="clock/:key" {ScenePage{document:"Clock.bsx"}}/>
+```
+
+A pane is the route it shows, `{PageInstance{route:"clock/3l.."}}`, that page built within this one for the same surface and caller, so it answers a pane as it answers a navigator. Where each pane sits is a record of the `org.beet.ui.pane` collection, which the entry declares. The routes, the records and the document are the `workspace` module's docs.
+
 ### Server islands
 
 A server island is a named region of a page whose content renders live, so a page the edge holds for a week still shows a count or a thread from the last minute. The island contains its content, held unbuilt, and a `slot="fallback"` child shown until it arrives:

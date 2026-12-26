@@ -258,3 +258,63 @@ fn shows_the_tab_pressed() {
 	arrangement(&mut desk, host).xpect_eq("first|[*second]");
 	desk.host.frame_plain().xpect_contains("two").xnot().xpect_contains("one");
 }
+
+/// A page's own controls act on its panes, each in a row of a list: a subject
+/// ended leaves its pane saying so and its neighbor alone, a view closed is
+/// listed to be shown again, and the menu is a key away.
+#[beet_core::test]
+fn acts_from_the_page_around_its_panes() {
+	let mut desk = Desk::new();
+	let host = desk.host.host;
+	desk.open(
+		host,
+		r#"
+<div>
+	<nav {PaneMenu}><button>open</button></nav>
+	<ClosedPanes/>
+	<Panes bx:token:height=ViewportHeight(50.0)>
+		<Entity>
+			<Pane title="echo">
+				<PaneTabs/><PaneGone>ended</PaneGone>
+				<PaneBody><EchoView {View{subject:"echo"}}/></PaneBody>
+			</Pane>
+		</Entity>
+		<Entity>
+			<Pane title="pattern" column=1>
+				<PaneTabs/><PaneGone>ended</PaneGone>
+				<PaneBody><PatternView {View{subject:"pattern"}}/></PaneBody>
+			</Pane>
+		</Entity>
+	</Panes>
+</div>"#,
+	);
+	let ended = |desk: &mut Desk| {
+		desk.host.frame_plain().matches("ended").count()
+	};
+	arrangement(&mut desk, host).xpect_eq("echo pattern");
+	ended(&mut desk).xpect_eq(0);
+	desk.chord(host, SHIFT_ALT, KeyCode::KeyW);
+	let echo = desk.echo;
+	desk.world().get_entity(echo).is_err().xpect_true();
+	ended(&mut desk).xpect_eq(1);
+	arrangement(&mut desk, host).xpect_eq("echo pattern");
+	// a pane showing nothing that is here is gone, and any other only closed
+	desk.chord(host, ALT, KeyCode::KeyW);
+	arrangement(&mut desk, host).xpect_eq("*pattern");
+	desk.chord(host, ALT, KeyCode::KeyW);
+	arrangement(&mut desk, host).xpect_eq("");
+	desk.host.frame_plain().xpect_contains("pattern");
+	let closed = desk
+		.world()
+		.query_filtered::<&Children, With<ClosedPanes>>()
+		.single(desk.host.app.world())
+		.unwrap()[0];
+	desk.world().trigger(PointerUp::new(host)(closed));
+	desk.settle();
+	arrangement(&mut desk, host).xpect_eq("*pattern");
+	desk.chord(host, ALT, KeyCode::KeyO);
+	let focused = desk.focused(host).unwrap();
+	desk.world()
+		.with_state::<PaneQuery, _>(|panes| panes.first_of_menu(focused))
+		.xpect_eq(Some(focused));
+}
