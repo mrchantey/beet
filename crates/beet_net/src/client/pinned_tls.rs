@@ -253,4 +253,51 @@ mod pinned_test {
 		// and no public root vouches for the dev cert
 		Request::get(&url).send().await.xpect_err();
 	}
+
+	/// An upload refused over tls before it is read, the connection closed on
+	/// the rest, says why, as one over plain http does.
+	#[beet_core::test]
+	async fn reads_an_answer_sent_before_the_body() {
+		use async_io::Async;
+		use futures_lite::AsyncReadExt;
+		use futures_lite::AsyncWriteExt;
+		let listener =
+			Async::<std::net::TcpListener>::bind(([127, 0, 0, 1], 0)).unwrap();
+		let port = listener.get_ref().local_addr().unwrap().port();
+		let tls = ServerTls::from_component(&Tls::default()).unwrap();
+		std::thread::spawn(move || {
+			async_ext::block_on(async move {
+				while let Ok((stream, _)) = listener.accept().await {
+					// else the kernel holds the answer until the handshake's
+					// last write is acknowledged, and the close drops it
+					stream.get_ref().set_nodelay(true).unwrap();
+					// the probe leaves once it has read the certificate
+					let Ok(mut stream) = tls.accept(stream).await else {
+						continue;
+					};
+					if stream.read(&mut [0; 1024]).await.unwrap_or(0) == 0 {
+						continue;
+					}
+					stream
+						.write_all(
+							b"HTTP/1.1 401 Unauthorized\r\n\
+							Connection: close\r\n\
+							Content-Length: 7\r\n\r\nrefused",
+						)
+						.await
+						.unwrap();
+					stream.flush().await.unwrap();
+				}
+			})
+		});
+		let pin = PublicKeyPin::probe("127.0.0.1", port).await.unwrap();
+		let response = Request::post(format!("https://127.0.0.1:{port}/"))
+			.with_trust(PeerTrust::PinnedKey(pin))
+			.with_body(vec![7; 8 * 1024 * 1024])
+			.send()
+			.await
+			.unwrap();
+		response.status().xpect_eq(StatusCode::UNAUTHORIZED);
+		response.text().await.unwrap().xpect_eq("refused");
+	}
 }

@@ -136,15 +136,16 @@ impl CardDeck {
 		world.commands().entity(deck).queue(
 			move |mut entity: EntityWorldMut| {
 				entity
-					.get_mut_or_default::<MiddlewareList<RequestParts, Entity>>(
+					.get_mut_or_default::<MiddlewareList<RenderRequest, Entity>>(
 					)
 					.add(
-						move |parts: RequestParts,
-						      next: Next<RequestParts, Entity>| async move {
+						move |request: RenderRequest,
+						      next: Next<RenderRequest, Entity>| async move {
 							let world = next.world().clone();
 							let route = next.id();
-							let page = next.call(parts.clone()).await?;
-							let params = parts.parse_params::<CardParams>()?;
+							let page = next.call(request.clone()).await?;
+							let params =
+								request.parts.parse_params::<CardParams>()?;
 							// a slide shows the stack's card in place of the route's own
 							let (route, card) = match params.slide {
 								Some(slide) => {

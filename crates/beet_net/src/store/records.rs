@@ -27,7 +27,9 @@ use bevy::ecs::system::SystemParam;
 /// nothing creates nothing. Neither table store is opted into: a package
 /// designating neither keeps every record in memory, and one designating
 /// either keeps its users' in memory where none is theirs, or in the
-/// session a tree was built for ([`SessionUserTables`]), while a package
+/// surface a tree was built for ([`SurfaceUserTables`]). One of many people
+/// connected ([`ConnectedUser`]) never writes what is designated, only their
+/// own surface's or their account's, while a package
 /// record with no tables to live in is refused by name, as shared state
 /// kept by one process would be lost to every other.
 ///
@@ -79,6 +81,9 @@ pub struct Records {
 	user: LayerStore,
 	/// The session scoping the entity asking, which the user's writes land in.
 	session: Option<TableStore>,
+	/// Where a runtime keeps the user's records, `None` where the package's own
+	/// designation or their account does.
+	place: Option<SavePlace>,
 	/// The user's home on this device.
 	home: Option<TableStore>,
 	/// The user's public repo, where a collection `from="public"` lives.
@@ -113,6 +118,22 @@ pub struct Records {
 	/// The package's space, which takes accounts out of its records, `None`
 	/// where its server is who reads them.
 	space: Option<SpaceMembers>,
+}
+
+/// Where a runtime keeps a user's records where neither their package nor their
+/// account does: of a package designating no [`UserTableStore`], and of a
+/// [`ConnectedUser`] signed out, whatever it designates. It tells them as they
+/// save.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavePlace {
+	/// The [`DeviceTables`] of the package, there on their next visit.
+	Device,
+	/// The [`SurfaceUserTables`] of the surface, gone as it closes unless its
+	/// user signs in first, which takes them to their account.
+	Surface,
+	/// The same, gone as it closes signed in or not: a record of a collection
+	/// `kept="runtime"`, which no account's own space keeps.
+	SurfaceAlone,
 }
 
 /// One of the five layers a runtime reads through, in the order they lay
@@ -296,6 +317,8 @@ enum LayerStore {
 	Memory,
 	/// Nowhere, for this reason.
 	Refused(SmolStr),
+	/// Nowhere, for this reason, which a read answers as holding nothing.
+	Unkept(SmolStr),
 }
 
 impl Records {
@@ -310,11 +333,30 @@ impl Records {
 	                                  device alone: no account is signed in \
 	                                  that the package's runtime knows";
 
+	/// Why somebody connected to a server reaches none of what a runtime
+	/// keeps for them.
+	const NO_CONNECTED_RUNTIME: &'static str = "what a package's runtime \
+	                                            keeps for a user is reached \
+	                                            from a device of their own, \
+	                                            never over a connection to a \
+	                                            server";
+
 	/// The records `subject` reads and writes, `None` where nothing
 	/// designates a table store for any of its layers.
 	pub async fn of(subject: &AsyncEntity) -> Result<Option<Self>> {
+		Self::of_user(subject.id(), subject).await
+	}
+
+	/// The records of `holder` as the user of `subject` reads and writes them,
+	/// `None` as [`of`](Self::of) has it ([`RecordsQuery::of_user`]).
+	pub async fn of_user(
+		holder: Entity,
+		subject: &AsyncEntity,
+	) -> Result<Option<Self>> {
 		subject
-			.with_state::<RecordsQuery, _>(|entity, query| query.of(entity))
+			.with_state::<RecordsQuery, _>(move |subject, query| {
+				query.of_user(holder, subject)
+			})
 			.await
 	}
 
@@ -327,6 +369,7 @@ impl Records {
 					.into(),
 			),
 			session: None,
+			place: None,
 			home: None,
 			public: None,
 			public_granted: None,
@@ -637,8 +680,9 @@ impl Records {
 		}
 		let store = match self.store_of(self.resolved_owner(id)?) {
 			LayerStore::Store(store) => store,
-			// kept on its entity or in a session, never in a store below
-			LayerStore::Memory => return Ok(None),
+			// kept on its entity, in a session or not at all, never in a
+			// store below
+			LayerStore::Memory | LayerStore::Unkept(_) => return Ok(None),
 			_ => self.store(id)?,
 		};
 		if let Some(value) = self.read_row(store, id).await? {
@@ -1351,7 +1395,7 @@ impl Records {
 		let mut rows = match self.store_of(self.resolved_owner(&all)?) {
 			// nothing keeps the user's here, a server's page ie, so none is
 			// known, as a read of one answers
-			LayerStore::Memory => Vec::new(),
+			LayerStore::Memory | LayerStore::Unkept(_) => Vec::new(),
 			_ => {
 				let store = self.store(&all)?;
 				let mut rows = self.scan(store, collection).await?;
@@ -1650,7 +1694,9 @@ impl Records {
 			}),
 			CollectionSource::Public => match &self.public {
 				Some(LayerStore::Store(store)) => store.xok(),
-				Some(LayerStore::Refused(reason)) => bevybail!("{reason}"),
+				Some(
+					LayerStore::Refused(reason) | LayerStore::Unkept(reason),
+				) => bevybail!("{reason}"),
 				Some(LayerStore::Memory) | None => bevybail!(
 					"nobody is signed in, and nothing designates a \
 					 `PublicTableStore`, so there is no public repo to write"
@@ -1793,19 +1839,6 @@ impl Records {
 			.xok()
 	}
 
-	/// The record the session holds of `collection` at `self`, which lays
-	/// over every component of the type whose collection it is as the user's home
-	/// does, nearer: what the session's own request set, ie a terminal's
-	/// `--theme.primary`. `None` where no session is read or it holds none.
-	pub async fn session(&self, collection: &Nsid) -> Result<Option<Value>> {
-		let Some(session) = &self.session else {
-			return Ok(None);
-		};
-		self.read_row(session, &RecordId::named(collection.clone(), Rkey::SELF))
-			.await?
-			.xok()
-	}
-
 	/// The store of each layer read, beside its layer, release aside.
 	pub fn stores(&self) -> Vec<(Layer, &TableStore)> {
 		[
@@ -1825,6 +1858,27 @@ impl Records {
 			LayerStore::Store(store) => Some(store),
 			_ => None,
 		}
+	}
+
+	/// Where a write of `id` is kept by the runtime's own choice, `None`
+	/// where the package chose, where it is the package's own record, and in
+	/// a session layer, which is no save.
+	pub fn save_place(&self, id: &RecordId) -> Option<SavePlace> {
+		match self.owner(id) {
+			Ok(Owner::User) => match self.patch_place() {
+				Some(SavePlace::Surface) if self.is_runtime_kept(id) => {
+					Some(SavePlace::SurfaceAlone)
+				}
+				place => place,
+			},
+			_ => None,
+		}
+	}
+
+	/// Where a patch of the user's is kept, as [`save_place`](Self::save_place)
+	/// says of a record.
+	pub fn patch_place(&self) -> Option<SavePlace> {
+		self.place.filter(|_| self.session.is_none())
 	}
 
 	/// The user's space's tables, where they are kept.
@@ -1896,7 +1950,7 @@ impl Records {
 				"no inline record is stored: nothing designates a \
 				 `UserTableStore`"
 			),
-			LayerStore::Refused(reason) => {
+			LayerStore::Refused(reason) | LayerStore::Unkept(reason) => {
 				bevybail!("no inline record has a store to live in: {reason}")
 			}
 		};
@@ -2024,6 +2078,21 @@ impl Records {
 				&self.runtime_collections(),
 				&table_writes,
 			)?;
+			if store.is_records_only()
+				&& let Some(write) = table_writes.iter().find(|write| {
+					RuntimeSync::is_kept(
+						&self.runtime_collections(),
+						&write.table().name,
+						write.key(),
+					)
+				}) {
+				bevybail!(
+					"`{}` is kept by its package's runtime, never in the \
+					 user's own space, and nothing syncs it with one from \
+					 here: open this in a browser to change it",
+					write.table().name
+				);
+			}
 			// the user's space is created by a record it keeps
 			if edits.len() < table_writes.len() {
 				table_writes.extend(self.space_writes(store).await?);
@@ -2265,8 +2334,9 @@ impl Records {
 	///
 	/// A user holds every verb on a record of their own. On the package's a
 	/// visitor's runtime asks by what the server last answered, the record's
-	/// creator and its user's roles ([`RecordsClient::known`]), and the
-	/// package's own process, which knows no user, as anyone.
+	/// creator and its user's roles ([`RecordsClient::known`]), the
+	/// package's own process for whoever is connected to it, and for no user
+	/// it knows as anyone.
 	///
 	/// ## Errors
 	/// Errors where the collection is not declared here, or the package's
@@ -2291,7 +2361,13 @@ impl Records {
 				client.caller(collection),
 				client.known(collection, key).await?,
 			),
-			None => (Caller::Anonymous, KnownRecord::default()),
+			None => match (&self.caller, key) {
+				(Caller::Package, _) => default(),
+				(caller, None) => (caller.clone(), default()),
+				(caller, Some(key)) => {
+					(caller.clone(), self.known(collection, key).await?)
+				}
+			},
 		};
 		decl.grants
 			.holds(verb, field, &GrantContext {
@@ -2656,6 +2732,17 @@ impl Records {
 	/// Whether the user's space syncs with anything.
 	pub fn is_space_synced(&self) -> bool { self.sync.is_ok() }
 
+	/// Whether the package's runtime keeps the record `id` of the user's.
+	fn is_runtime_kept(&self, id: &RecordId) -> bool {
+		let RecordId::Named { collection, .. } = id else {
+			return false;
+		};
+		self.collections
+			.get(collection)
+			.and_then(|declared| declared.decl.as_ref())
+			.is_some_and(CollectionDecl::is_runtime_kept)
+	}
+
 	/// Each collection of the user's the package's runtime keeps.
 	fn runtime_collections(&self) -> Collections {
 		self.collections
@@ -2799,9 +2886,11 @@ impl Records {
 				"the {layer:?} layer is kept in memory: nothing designates a \
 				 `UserTableStore` for it"
 			),
-			LayerStore::Refused(reason) => bevybail!(
-				"the {layer:?} layer has no store to live in: {reason}"
-			),
+			LayerStore::Refused(reason) | LayerStore::Unkept(reason) => {
+				bevybail!(
+					"the {layer:?} layer has no store to live in: {reason}"
+				)
+			}
 		}
 	}
 
@@ -3016,6 +3105,7 @@ impl Records {
 			LayerStore::Refused(reason) => {
 				Err(refused(format!("it has no store to live in: {reason}")))
 			}
+			LayerStore::Unkept(reason) => Err(refused(reason.to_string())),
 		}
 	}
 }
@@ -3057,10 +3147,11 @@ enum PackageChange {
 
 /// Resolves the [`Records`] an entity reads and writes: its package's
 /// tables ([`PackageTableStoreQuery`]) and its users'
-/// ([`UserTableStoreQuery`], else the [`SessionUserTables`] of the session
-/// it was built for), the session, home and public repo nearest it
-/// ([`NearestTablesQuery`]), the last else the signed-in user's
-/// ([`AccountPublicTables`]), and the package its space follows
+/// ([`UserTableStoreQuery`], else the package's [`DeviceTables`], else the
+/// [`SurfaceUserTables`] of the session it was built for, and for a
+/// [`ConnectedUser`] their own alone), the session, home
+/// and public repo nearest it ([`NearestTablesQuery`]), the last else the
+/// signed-in user's ([`AccountPublicTables`]), and the package its space follows
 /// ([`UpstreamRecord`] on its linked package's root), which is the package
 /// asking for the grants of the user's home.
 #[derive(SystemParam)]
@@ -3068,9 +3159,30 @@ pub struct RecordsQuery<'w, 's> {
 	user: UserTableStoreQuery<'w, 's>,
 	package: PackageTableStoreQuery<'w, 's>,
 	session: NearestTablesQuery<'w, 's, SessionTableStore>,
-	/// The session a tree was built for, its user's tables where the package
-	/// designates none.
-	session_user: AncestorQuery<'w, 's, &'static SessionUserTables>,
+	/// The package's tables on a device of its user's own, theirs where the
+	/// package designates none.
+	device: AncestorQuery<'w, 's, &'static DeviceTables>,
+	device_tables: Query<'w, 's, &'static TableStore, With<DeviceTablesOf>>,
+	/// The session a tree was built for, its user's tables where neither the
+	/// package nor a device keeps any.
+	session_user: AncestorQuery<
+		'w,
+		's,
+		(
+			&'static SurfaceUserTables,
+			Has<ConnectedUser>,
+			Option<&'static AccountSpaceTables>,
+			Option<&'static UserAccount>,
+		),
+	>,
+	/// Whether the nearest page built whole is shared: a layout around one is
+	/// a surface's own, though its scope is the page's route.
+	shared: AncestorQuery<
+		'w,
+		's,
+		Has<UserlessPage>,
+		Or<(With<UserlessPage>, With<UserSurfaceRef>)>,
+	>,
 	home: NearestTablesQuery<'w, 's, HomeTableStore>,
 	public: NearestTablesQuery<'w, 's, PublicTableStore>,
 	/// The public repo of the account the user is signed in as, theirs where
@@ -3165,6 +3277,13 @@ impl RecordsQuery<'_, '_> {
 	/// The records `subject` reads and writes, `None` where nothing
 	/// designates a table store for any of its layers.
 	pub fn of(&self, subject: Entity) -> Option<Records> {
+		self.of_user(subject, subject)
+	}
+
+	/// The records of `holder` as the user of `subject` reads and writes them,
+	/// ie of a component of a scene every session shares, set from a page
+	/// built for one of them.
+	pub fn of_user(&self, holder: Entity, subject: Entity) -> Option<Records> {
 		let layer = |designated: Option<Result<TableStore>>,
 		             none: LayerStore| {
 			match designated {
@@ -3173,44 +3292,79 @@ impl RecordsQuery<'_, '_> {
 				None => none,
 			}
 		};
-		let session_user = self
-			.session_user
-			.get(subject)
+		let is_shared = self.shared.get(subject).unwrap_or(false);
+		let session_user = self.session_user.get(subject).ok();
+		let is_connected =
+			session_user.is_some_and(|(_, is_connected, _, _)| is_connected);
+		let upstream = self.upstream.get(holder).ok().cloned();
+		// what a connected person keeps in their own account for this package
+		let space = session_user
+			.filter(|_| is_connected)
+			.and_then(|(_, _, space, _)| space)
+			.filter(|space| {
+				upstream
+					.as_ref()
+					.and_then(|upstream| upstream.space_key().ok())
+					.is_some_and(|key| key == space.package)
+			})
+			.map(|space| space.tables.clone());
+		// what the runtime lends a user whose package designates nothing
+		let lent = self
+			.device
+			.get(holder)
 			.ok()
-			.map(|tables| tables.0.clone());
-		// a designation that failed is refused, never the account's instead
-		let (public, public_granted) = match self.public.designated(subject) {
+			.filter(|_| !is_connected)
+			.and_then(|device| self.device_tables.get(device.tables()).ok())
+			.map(|tables| (tables.clone(), SavePlace::Device))
+			.or_else(|| {
+				session_user.map(|(tables, _, _, _)| {
+					(tables.0.clone(), SavePlace::Surface)
+				})
+			});
+		// a designation that failed is refused, never the account's instead,
+		// and one of many people's is no one's of them
+		let designated = self
+			.public
+			.designated(holder)
+			.filter(|_| !is_connected && !is_shared);
+		let (public, public_granted) = match designated {
 			Some(public) => {
 				(layer(Some(public), LayerStore::Memory).xsome(), None)
 			}
 			None => match self.account_public.get(subject) {
-				Ok(account) => (
+				Ok(account) if !is_shared => (
 					LayerStore::Store(account.tables.clone()).xsome(),
 					account.granted.clone(),
 				),
-				Err(_) => (None, None),
+				_ => (None, None),
 			},
 		};
 		let (user, package, session, home) = (
-			self.user.designated(subject),
-			self.package.designated(subject),
-			self.session.designated(subject).and_then(Result::ok),
-			self.home.designated(subject).and_then(Result::ok),
+			match is_connected {
+				true => space.map(Ok),
+				false => self.user.designated(holder),
+			},
+			self.package.designated(holder),
+			self.session.designated(holder).and_then(Result::ok),
+			self.home
+				.designated(subject)
+				.and_then(Result::ok)
+				.filter(|_| !is_connected && !is_shared),
 		);
 		if user.is_none()
-			&& session_user.is_none()
+			&& lent.is_none()
 			&& package.is_none()
 			&& session.is_none()
 			&& home.is_none()
 			&& public.is_none()
+			&& !is_shared
 		{
 			return None;
 		}
-		let upstream = self.upstream.get(subject).ok().cloned();
 		// a visitor's package layer is its origin's, whatever its
 		// declaration attaches in this build
 		let (package, package_client) =
-			match (self.keys.holds(subject), &self.origin) {
+			match (self.keys.holds(holder), &self.origin) {
 				(true, _) => (
 					layer(
 						package,
@@ -3233,7 +3387,7 @@ impl RecordsQuery<'_, '_> {
 					None,
 				),
 				(false, Some(origin)) => {
-					let (store, client) = self.through(origin, subject);
+					let (store, client) = self.through(origin, holder);
 					(LayerStore::Store(store), Some(client))
 				}
 				(false, None) => (
@@ -3248,19 +3402,45 @@ impl RecordsQuery<'_, '_> {
 					None,
 				),
 			};
-		let runtime = package_client
-			.as_ref()
-			.ok_or_else(|| Records::NO_RUNTIME.into())
-			.and_then(|client| {
+		// a page here is the package's own process to one person, and to many
+		// what each may change is what its server would let them
+		let caller = match is_connected || is_shared {
+			true => session_user
+				.filter(|_| !is_shared)
+				.and_then(|(_, _, _, account)| account?.did.clone())
+				.map(Caller::Account)
+				.unwrap_or_default(),
+			false => Caller::Package,
+		};
+		let place = match &user {
+			Some(_) => None,
+			None => lent.as_ref().map(|(_, place)| *place),
+		};
+		let runtime = match &package_client {
+			_ if is_connected || is_shared => {
+				Err(Records::NO_CONNECTED_RUNTIME.into())
+			}
+			Some(client) => {
 				self.account_runtime(subject, client, upstream.as_ref())
-			});
+			}
+			None => Err(Records::NO_RUNTIME.into()),
+		};
 		Records {
-			// an anonymous session keeps its user's records where the
-			// package designates no tables for them
-			user: layer(
-				user,
-				session_user.map_or(LayerStore::Memory, LayerStore::Store),
-			),
+			user: match is_shared {
+				true => LayerStore::Unkept(
+					"this page is no one user's, shown to everyone here at \
+					 once or to somebody who left, so nothing saved in it is \
+					 anyone's: open it in a browser to keep your own"
+						.into(),
+				),
+				false => layer(
+					user,
+					lent.map_or(LayerStore::Memory, |(tables, _)| {
+						LayerStore::Store(tables)
+					}),
+				),
+			},
+			place,
 			package,
 			session,
 			home,
@@ -3270,21 +3450,22 @@ impl RecordsQuery<'_, '_> {
 				.as_ref()
 				.map(|upstream| upstream.package.unpinned()),
 			upstream,
-			sync: match self.sync.designated(subject) {
-				Some(Ok(store)) => Ok(store),
+			sync: match self.sync.designated(holder) {
+				Some(Ok(store)) if !is_connected => Ok(store),
 				Some(Err(err)) => Err(err.to_string().into()),
-				None => Err(Records::NO_SYNC.into()),
+				_ => Err(Records::NO_SYNC.into()),
 			},
 			collections: default(),
 			runtime,
 			nudge: self
 				.user
-				.declaration(subject)
+				.declaration(holder)
 				.ok()
+				.filter(|_| !is_connected)
 				.and_then(|tables| self.nudges.get(tables).ok())
 				.cloned(),
 			package_client,
-			caller: Caller::Package,
+			caller,
 			access: default(),
 			space: None,
 		}
@@ -3308,6 +3489,31 @@ mod test {
 	fn tables() -> TableStore { TableStore::new(InMemoryTableStore::new()) }
 
 	fn records() -> Records { Records::user(tables()) }
+
+	/// Somebody connected to a server is told why what a runtime keeps for
+	/// them is not reached there, signed in or not.
+	#[cfg(all(feature = "atproto", feature = "json"))]
+	#[beet_core::test]
+	fn a_connected_user_reaches_no_runtime() {
+		let mut world = CorePlugin::world();
+		for account in [UserAccount::default(), UserAccount {
+			did: Some(Did::parse("did:web:ada.example").unwrap()),
+			..default()
+		}] {
+			let surface = world
+				.spawn((ConnectedUser, SurfaceUserTables(tables()), account))
+				.id();
+			let page = world.spawn(UserSurfaceRef(surface)).id();
+			world
+				.with_state::<RecordsQuery, _>(|query| query.of(page))
+				.unwrap()
+				.runtime_sync()
+				.err()
+				.unwrap()
+				.to_string()
+				.xpect_contains("never over a connection to a server");
+		}
+	}
 
 	/// A read with nothing stored answers the default and writes nothing;
 	/// a write stores what was set over it, a float included.
@@ -3411,7 +3617,7 @@ mod test {
 		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
 		let surface = tables();
 		let page = world
-			.spawn((ChildOf(root), SessionUserTables(surface.clone())))
+			.spawn((ChildOf(root), SurfaceUserTables(surface.clone())))
 			.id();
 		let draft = tables();
 		let section = world
@@ -3857,6 +4063,130 @@ mod test {
 		records.stored(&counter()).await.unwrap().xpect_none();
 	}
 
+	/// A page whose user left as it was built is nobody's, so what it goes on
+	/// to save reaches neither the runtime's own records nor the package's.
+	#[beet_core::test]
+	async fn a_page_outliving_its_user_is_nobodys() {
+		let mut world = StorePlugin.into_world();
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		let own = tables();
+		world.spawn((ChildOf(root), own.clone(), UserTableStore));
+		world.spawn((ChildOf(root), tables(), PackageTableStore));
+		let surface = world.spawn(ConnectedUser).id();
+		let page = world.spawn((ChildOf(root), UserSurfaceRef(surface))).id();
+		world.entity_mut(surface).despawn();
+		let records = world
+			.with_state::<RecordsQuery, _>(|query| query.of(page))
+			.unwrap();
+		records
+			.put(&counter(), value!({ "count": 1 }))
+			.await
+			.xpect_err();
+		records
+			.put(&todo("3lf2a7kq3xc2a"), value!({ "title": "plant" }))
+			.await
+			.xpect_err();
+		own.tables().await.unwrap().xpect_empty();
+	}
+
+	/// What a runtime designates is its own, its public repo as its users'
+	/// tables, so somebody connected reaches neither, nor their own signed out.
+	#[beet_core::test]
+	async fn a_connected_person_reaches_nothing_designated() {
+		let mut world = StorePlugin.into_world();
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		let own = tables();
+		world.spawn((ChildOf(root), own.clone(), UserTableStore));
+		world.global_mut().insert((tables(), PublicTableStore));
+		let surface = world.spawn(ConnectedUser).id();
+		let mut records_of = |surface: Option<Entity>| {
+			let page = world.spawn(ChildOf(root)).id();
+			if let Some(surface) = surface {
+				world.entity_mut(page).insert(UserSurfaceRef(surface));
+			}
+			world
+				.with_state::<RecordsQuery, _>(|query| query.of(page))
+				.unwrap()
+		};
+		let [runtimes, connected] = [None, Some(surface)].map(&mut records_of);
+		runtimes.public.is_some().xpect_true();
+		connected.public.is_none().xpect_true();
+		connected
+			.put(&counter(), value!({ "count": 1 }))
+			.await
+			.unwrap();
+		own.tables().await.unwrap().xpect_empty();
+	}
+
+	/// Someone connected to the package's own process changes its records as
+	/// the package grants whoever they are signed in as, never as the package.
+	#[beet_core::test]
+	async fn a_connected_person_holds_what_they_are_granted() {
+		let mut decl =
+			CollectionDecl::table(todos(), RecordKeyKind::Tid, todo_fields());
+		decl.owner = Owner::Package;
+		decl.grants = Grants {
+			read: vec![Grantee::Anyone],
+			create: vec![Grantee::SignedIn],
+			delete: vec![Grantee::Author],
+			fields: default(),
+		};
+		let collections = Collections(vec![decl]);
+		let mut world = StorePlugin.into_world();
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		world.spawn((ChildOf(root), tables(), PackageTableStore));
+		let [ada, ben] = [
+			"did:plc:adaaaaaaaaaaaaaaaaaaaaaa",
+			"did:plc:benaaaaaaaaaaaaaaaaaaaaa",
+		]
+		.map(|did| UserAccount {
+			did: Some(Did::parse(did).unwrap()),
+			..default()
+		});
+		let [ada, ben, visitor] = [Some(ada), Some(ben), None].map(|account| {
+			let mut surface = world.spawn(ConnectedUser);
+			if let Some(account) = account {
+				surface.insert(account);
+			}
+			surface.id()
+		});
+		let mut records_of = |user: Option<Entity>| {
+			let page = world.spawn(ChildOf(root)).id();
+			if let Some(user) = user {
+				world.entity_mut(page).insert(UserSurfaceRef(user));
+			}
+			world
+				.with_state::<RecordsQuery, _>(|query| query.of(page))
+				.unwrap()
+				.with_collections(&collections)
+		};
+		let [own, ada, ben, visitor] =
+			[None, Some(ada), Some(ben), Some(visitor)].map(&mut records_of);
+		let id = todo("3lf2a7kq3xc2a");
+		let value = value!({ "title": "plant", "done": false });
+		visitor.put(&id, value.clone()).await.xpect_err();
+		ada.put(&id, value.clone()).await.unwrap();
+		let holds = async |records: &Records| {
+			records
+				.user_holds(
+					&todos(),
+					Some(&Rkey::parse("3lf2a7kq3xc2a").unwrap()),
+					RecordVerb::Delete,
+					None,
+				)
+				.await
+				.unwrap()
+		};
+		holds(&ada).await.xpect_true();
+		for records in [&ben, &visitor] {
+			holds(records).await.xpect_false();
+			records.remove(&id).await.xpect_err();
+		}
+		ada.remove(&id).await.unwrap();
+		// the package itself still writes as it will
+		own.put(&id, value).await.unwrap();
+	}
+
 	/// A visitor, a runtime holding none of its package's runtime keys,
 	/// reads its package layer through its origin's records route, one
 	/// store for every `Records` of it, so a layer read once is never asked
@@ -4241,7 +4571,6 @@ mod test {
 		let collection = Nsid::parse("org.beet.ui.theme").unwrap();
 		let records = Records::user(user.clone())
 			.with_collection(collection.clone(), Owner::User);
-		records.session(&collection).await.unwrap().xpect_none();
 		let records = records.with_session(session);
 		records
 			.put(
@@ -4251,7 +4580,7 @@ mod test {
 			.await
 			.unwrap();
 		records
-			.session(&collection)
+			.stored(&RecordId::named(collection.clone(), Rkey::SELF))
 			.await
 			.unwrap()
 			.xpect_eq(Some(value!({ "scheme": "Light" })));

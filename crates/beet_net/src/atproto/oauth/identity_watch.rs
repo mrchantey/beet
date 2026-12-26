@@ -8,18 +8,19 @@ impl IdentityChange {
 	const UNDO: Duration = Duration::from_hours(72);
 
 	/// Observer: remember the did as it is now, and say no more of it.
-	pub(crate) fn accept(_: On<AcceptIdentityChange>, mut commands: Commands) {
-		commands.queue_async_local(async move |world: AsyncWorld| -> Result {
-			let sign_in = world
-				.with(|world: &mut World| {
-					world.global_mut().remove::<Self>();
-					world.get_resource::<UserSignIn>().cloned()
-				})
-				.await;
-			match sign_in {
-				Some(sign_in) => sign_in.accept_identity().await,
-				None => OK,
-			}
+	pub(crate) fn accept(
+		ev: On<AcceptIdentityChange>,
+		users: AncestorQuery<(Entity, &'static UserSignIn)>,
+		mut commands: Commands,
+	) {
+		let Ok((user, sign_in)) = users.get(ev.entity) else {
+			return;
+		};
+		let sign_in = sign_in.clone();
+		// told of again only once it changes again
+		commands.entity(user).try_remove::<Self>();
+		commands.queue_async_local(async move |_: AsyncWorld| {
+			sign_in.accept_identity().await
 		});
 	}
 }
@@ -121,19 +122,16 @@ impl UserSignIn {
 	const IDENTITY_FRESH: Duration = Duration::from_hours(1);
 
 	/// Land the [`IdentityChange`] of the user signed in, if there is one, on
-	/// the global entity of `world`. A did first seen here is taken as it is.
+	/// `user`. A did first seen here is taken as it is.
 	///
 	/// ## Errors
 	/// Errors where the directory does not answer.
-	pub async fn watch_identity(&self, world: &AsyncWorld) -> Result {
-		let did = world
-			.with(|world: &mut World| {
-				world
-					.global_mut()
-					.get::<UserAccount>()
-					.and_then(|account| account.did.clone())
-			})
-			.await;
+	pub async fn watch_identity(&self, user: &AsyncEntity) -> Result {
+		let did = user
+			.get::<UserAccount, _>(|account| account.did.clone())
+			.await
+			.ok()
+			.flatten();
 		// a `did:web` is its holder's own document, with no log
 		let Some(did) = did.filter(|did| did.method() == DidMethod::Plc) else {
 			return OK;
@@ -155,16 +153,13 @@ impl UserSignIn {
 			}
 		};
 		let change = seen.change();
-		world
-			.with(move |world: &mut World| {
-				let mut global = world.global_mut();
-				match change {
-					Some(change) => global.insert(change),
-					None => global.remove::<IdentityChange>(),
-				};
-			})
-			.await;
-		OK
+		user.with(move |mut user: EntityWorldMut| {
+			match change {
+				Some(change) => user.insert(change),
+				None => user.remove::<IdentityChange>(),
+			};
+		})
+		.await
 	}
 
 	/// Take the did as this device last found it.
@@ -231,7 +226,8 @@ mod test {
 			})
 			.await;
 		let look = async |device: &UserSignIn| {
-			device.watch_identity(&world).await.unwrap();
+			let user = UserAccount::of_runtime(&world).await;
+			device.watch_identity(&user).await.unwrap();
 			world
 				.with(|world: &mut World| {
 					world.global_mut().get::<IdentityChange>().cloned()

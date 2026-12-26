@@ -47,7 +47,7 @@ strip = true
 # `strip = true` also drops the `target_features` section wasm-bindgen reads
 # `reference-types` from, and `worker-build`'s forced abort handler then fails
 # for want of the externref table. The names it keeps are stripped by the
-# deploy's own `wasm-opt` pass (`build_worker_artifacts`,
+# deploy's own `wasm-opt` pass (`WorkerArtifacts`,
 # `crates/beet_infra/src/actions/cloudflare.rs`).
 [profile.worker-release]
 inherits = "wasm-release"
@@ -707,6 +707,9 @@ template = ["ui", "beet_ui?/template"]
 style = ["ui", "beet_ui?/style", "beet_router?/style"]
 # Backend-agnostic keyboard input routed to the focused entity (`FocusPlugin`).
 keyboard = ["ui", "beet_ui?/keyboard"]
+# A page's views of what runs outside it (`ViewPlugin`), which any `std` build
+# has and a bare metal one asks for.
+views = ["ui", "beet_ui?/views"]
 # The input of a surface beet paints, its keyboard, pointer and wheel, which a
 # view hands its subject.
 surface_input = ["keyboard", "beet_ui?/surface_input"]

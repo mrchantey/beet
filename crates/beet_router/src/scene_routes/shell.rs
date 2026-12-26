@@ -60,7 +60,9 @@ pub fn Shell(
 	/// Where it starts, the runtime's own directory unless given.
 	#[prop(default)]
 	cwd: Option<SmolStr>,
-	/// The most bytes kept of what each printed, at least 16 KiB.
+	/// The most bytes kept of what each printed for `read` to answer, at
+	/// least 64 KiB. The rows a view scrolls back through are its terminal's,
+	/// apart.
 	#[prop(default = PtyLog::DEFAULT_BOUND)]
 	history: usize,
 	/// The url `open` sends its caller to, the key of what it opened after
@@ -104,13 +106,13 @@ impl ShellDecl {
 	/// The most bytes typed at once.
 	const MAX_WRITE: usize = 64 * 1024;
 
-	/// `history` as a bound on what is kept, refusing one that a single read
-	/// overruns.
+	/// `history` as a bound on what is kept, refusing one so small that it may
+	/// keep only the newest of what is printed.
 	fn history(history: usize) -> Result<usize> {
 		if history < PtyLog::MIN_BOUND {
 			bevybail!(
-				"a shell's `history` is at least {} bytes, the most one read \
-				 brings, and {history} may keep nothing it printed",
+				"a shell's `history` is at least {} bytes, and {history} may \
+				 keep only the last it printed",
 				PtyLog::MIN_BOUND
 			);
 		}
@@ -343,8 +345,8 @@ fn gone(err: BevyError) -> HttpError {
 #[cfg(all(test, feature = "compile", target_os = "linux"))]
 mod test {
 	use crate::launch::test_package;
+	use crate::launch::test_server;
 	use crate::prelude::*;
-	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 	#[cfg(all(feature = "testing", feature = "tui", feature = "window"))]
@@ -798,36 +800,10 @@ mod test {
 				.await
 				.status()
 				.xpect_eq(StatusCode::FORBIDDEN);
-			let server = router
-				.world()
-				.with(|world: &mut World| {
-					let server = world.spawn_empty().id();
-					RunningSet::<Request, Response>::add(
-						&mut world.commands().entity(server),
-						"http",
-						|_| true,
-						|_, _, shutdown| {
-							Box::pin(async move {
-								shutdown.wait().await;
-								OK
-							})
-						},
-					);
-					world.flush();
-					server
-				})
-				.await;
 			router
 				.world()
-				.entity(server)
-				.run_async_local(async move |server: AsyncEntity| {
-					server
-						.call::<Request, Response>(Request::get("/"))
-						.await
-						.ok();
-				})
-				.await
-				.unwrap();
+				.with(|world: &mut World| test_server::start(world, "http"))
+				.await;
 			// refused from the moment the server runs, its own shell too
 			poll_ext::poll_async(async || {
 				let answer = call(&router, None, "list", "").await;
@@ -884,29 +860,28 @@ mod test {
 		host.wait_for_location("/terminal/").await;
 		let page = host.location().await;
 
-		// a program takes its own time, however many frames pass
-		let printed = async |host: &mut EntryHost<Surface>, text: &str| {
-			let deadline = Instant::now() + Duration::from_secs(20);
-			while !host.shows(text).await {
-				if Instant::now() > deadline {
-					panic!("never printed {text:?}:\n{}", host.frame());
-				}
-				AsyncRunner::step(&mut host.app).await;
-			}
-		};
-		printed(&mut host, "bash").await;
+		host.wait_for("bash").await;
 		host.click_text("bash").await;
 		host.settle_tasks().await;
-		host.type_text(
-			"PS1=; clear; echo is $(stty size); (sleep 0.3; echo la''ter) &",
-		)
+		// a job that goes on once told to, which is with nothing showing it
+		let told = TempDir::new().unwrap();
+		let told = told.path().join("told");
+		host.type_text(&format!(
+			"PS1=; clear; echo is $(stty size); mkfifo {told}; \
+			 (read line < {told}; echo $line la''ter) &"
+		))
 		.await;
 		host.press(Key::Enter).await;
-		printed(&mut host, "is 12 60").await;
+		host.wait_for("is 12 60").await;
 		host.goto("/").await;
 		host.wait_for("Open a shell").await;
+		ChildProcess::new("sh")
+			.with_args(["-c", &format!("echo much > {told}")])
+			.run_async()
+			.await
+			.unwrap();
 		host.goto(&page).await;
-		printed(&mut host, "later").await;
+		host.wait_for("much later").await;
 		host.goto("/terminal/3kzzzzzzzzz22").await;
 		host.wait_for("No such shell").await;
 	}
@@ -923,13 +898,12 @@ mod test {
 		is_shown_on_a_page::<PixelSurface>(UVec2::new(600, 240)).await;
 	}
 
-	/// A history that a single read overruns would keep nothing printed.
 	#[beet_core::test]
-	fn refuses_a_history_below_a_read() {
+	fn refuses_a_history_of_too_little() {
 		super::ShellDecl::history(PtyLog::MIN_BOUND).unwrap();
 		super::ShellDecl::history(1024)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("at least 16384 bytes");
+			.xpect_contains("at least 65536 bytes");
 	}
 }

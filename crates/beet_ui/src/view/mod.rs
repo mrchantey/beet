@@ -97,10 +97,10 @@
 //!
 //! - A [`CellGrid`] on the view itself is painted in place of its subject's,
 //!   ie an earlier part of a program's output.
-//! - [`ViewHistory`] says how much there is to scroll to either side of it.
+//! - [`ViewScrollRoom`] says how far it may scroll either way.
 //! - `ViewPointer` is the pointer over a view that does not take it for its
 //!   subject, ie to select in one that watches. The page hears it too, but
-//!   for a wheel with history left its way.
+//!   for a wheel with room left its way.
 //! - [`ViewDrag`] marks a drag the view acted on, whose release then takes no
 //!   lease.
 //!
@@ -126,30 +126,34 @@
 //! ```
 mod cell_grid;
 pub use cell_grid::*;
+#[cfg(feature = "views")]
 mod lease;
+#[cfg(feature = "views")]
 pub use lease::*;
 mod pixel_frame;
 pub use pixel_frame::*;
 mod subject;
 pub use subject::*;
-#[cfg(feature = "keyboard")]
+#[cfg(all(feature = "views", feature = "keyboard"))]
 mod subject_input;
-#[cfg(feature = "keyboard")]
+#[cfg(all(feature = "views", feature = "keyboard"))]
 pub use subject_input::*;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(all(feature = "views", any(test, feature = "testing")))]
 mod test_subject;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(all(feature = "views", any(test, feature = "testing")))]
 pub use test_subject::*;
 #[allow(clippy::module_inception)]
 mod view;
 pub use view::*;
 mod view_content;
 pub(crate) use view_content::*;
-#[cfg(feature = "keyboard")]
+#[cfg(all(feature = "views", feature = "keyboard"))]
 mod view_input;
-#[cfg(feature = "keyboard")]
+#[cfg(all(feature = "views", feature = "keyboard"))]
 pub use view_input::*;
+#[cfg(feature = "views")]
 mod view_plugin;
+#[cfg(feature = "views")]
 pub use view_plugin::*;
 #[cfg(all(
 	test,
@@ -159,3 +163,13 @@ pub use view_plugin::*;
 	feature = "testing"
 ))]
 mod test;
+#[cfg(all(
+	test,
+	feature = "tui",
+	feature = "pixel",
+	feature = "scene",
+	feature = "testing"
+))]
+pub(crate) mod two_surfaces;
+#[cfg(feature = "views")]
+mod view_subject;

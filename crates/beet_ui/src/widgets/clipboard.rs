@@ -6,8 +6,8 @@ use beet_core::prelude::*;
 
 /// The clipboard of whoever a surface is shown to: a terminal's client, over
 /// ssh too, by an OSC-52 escape ([`CopyToClipboard`](crate::prelude::CopyToClipboard)),
-/// a window's desktop, and a browser tab's own. Each copy is confirmed by a toast
-/// on the surface.
+/// a window's desktop, and a browser tab's own. A panel has none. Each copy is
+/// confirmed by a toast on the surface.
 pub struct Clipboard;
 
 impl Clipboard {
@@ -43,23 +43,24 @@ impl Clipboard {
 		});
 	}
 
-	/// [`copy`](Self::copy) where `surface` is shown to a clipboard, for what
-	/// a gesture copies unasked, ie a selection let go of.
-	pub fn copy_where_held(
+	/// [`copy`](Self::copy) where `surface` has a clipboard and nothing where
+	/// it has none, for what a gesture copies unasked, ie a selection let go
+	/// of.
+	pub fn copy_if_any(
 		commands: &mut Commands,
 		surface: Entity,
 		text: impl Into<SmolStr>,
 	) {
 		let text = text.into();
 		commands.queue(move |world: &mut World| {
-			if Self::is_held(world, surface) {
+			if Self::is_any(world, surface) {
 				Self::copy(&mut world.commands(), surface, text);
 			}
 		});
 	}
 
-	/// Whether `surface` is shown to a clipboard.
-	fn is_held(world: &World, surface: Entity) -> bool {
+	/// Whether `surface` has a clipboard.
+	fn is_any(world: &World, surface: Entity) -> bool {
 		#[cfg(feature = "tui")]
 		if world.get::<Terminal>(surface).is_some() {
 			return true;
@@ -99,9 +100,6 @@ impl Clipboard {
 		surface: Entity,
 		_text: SmolStr,
 	) -> Result {
-		bevybail!(
-			"the surface {surface} is shown to no clipboard: select the text \
-			 to copy it"
-		)
+		bevybail!("the surface {surface} has no clipboard to copy to")
 	}
 }

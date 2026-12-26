@@ -276,6 +276,9 @@ impl XrpcPds {
 		}
 		let endpoint =
 			self.resolver.resolve(&self.did).await?.pds_endpoint()?;
+		if let Some(outbound) = &self.outbound {
+			outbound.check(&Url::parse(&endpoint)?)?;
+		}
 		*self
 			.endpoint
 			.write()
@@ -916,10 +919,8 @@ impl XrpcPds {
 		origin: BlobOrigin,
 		blob: BlobRef,
 	) -> Result<BlobRef> {
-		// a server may refuse a credential by closing the connection on a
-		// body still arriving, its reason lost, so a long one follows a
-		// bodiless call the credential is recovered by; where that fails the
-		// upload says why
+		// a credential refused would cost a long body twice, so a bodiless
+		// call recovers it first; where that fails the upload says why
 		if blob.size > Body::MAX_BUFFER_SIZE as u64 {
 			self.call("com.atproto.server.getSession", true, |url| {
 				Request::get(url).xok()

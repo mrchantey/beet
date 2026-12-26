@@ -77,6 +77,7 @@ impl SurfaceHit<'_, '_> {
 				false => position,
 			},
 			shown,
+			per_screen_px: unit.scale(surface.metrics.units_per_screen_px()),
 		})
 	}
 

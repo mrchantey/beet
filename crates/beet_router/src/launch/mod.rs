@@ -21,6 +21,8 @@ pub(crate) use entry_build::test_package;
 #[cfg(feature = "std")]
 pub use fetch_world::*;
 mod launch_plugin;
+#[cfg(all(test, feature = "compile"))]
+pub(crate) mod test_server;
 pub use launch_plugin::*;
 mod package_repo;
 pub use package_repo::*;

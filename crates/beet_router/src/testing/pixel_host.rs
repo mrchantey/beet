@@ -242,10 +242,7 @@ impl PaintedSurface for PixelSurface {
 			.into_iter()
 			.flat_map(|block| block.glyphs)
 			.find(|glyph| glyph.rect.contains(point))
-			.map(|glyph| {
-				let [red, green, blue, alpha] = glyph.color.0;
-				Color::srgba_u8(red, green, blue, alpha)
-			})
+			.map(|glyph| glyph.color.into())
 	}
 
 	fn click(host: &mut PixelHost, point: IVec2) {

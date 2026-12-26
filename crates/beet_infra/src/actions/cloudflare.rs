@@ -100,9 +100,10 @@ async fn cloudflare_account(
 }
 
 /// The stack's package store declaration as a `T`, ie the
-/// [`CloudflareWorkerBlock`] a Worker deploy uploads: the block is the
+/// [`CloudflareContainerBlock`] a container deploy uploads: the block is the
 /// package store, so a step finds it wherever the stack declares it, beside
-/// the step or above several verbs sharing it.
+/// the step or above several verbs sharing it. A Worker is no package store,
+/// naming the bucket that is one ([`R2BucketRef`]).
 pub(crate) async fn package_store_block<T: Component + Clone>(
 	cx: &ActionContext<Request>,
 ) -> Result<T> {
@@ -410,8 +411,9 @@ pub(crate) struct WorkerArtifacts {
 }
 
 impl WorkerArtifacts {
-	/// The cargo profile the Worker builds under, `wasm-release` keeping the
-	/// `target_features` section wasm-bindgen needs (the root `Cargo.toml`).
+	/// The cargo profile the Worker builds under: `wasm-release`, but for the
+	/// `target_features` section, which wasm-bindgen needs and that profile
+	/// strips (the root `Cargo.toml`).
 	const PROFILE: &'static str = "worker-release";
 
 	/// The oldest binaryen whose `wasm-opt` optimizes the Worker: an older one
@@ -420,7 +422,7 @@ impl WorkerArtifacts {
 
 	/// The flags of the step's own `wasm-opt` pass: `-Oz` for size, measured
 	/// no slower than `-O` (`.agents/reports/workers-size.md`), and every name
-	/// and producer section stripped, which worker-build's own pass keeps.
+	/// and producer section stripped.
 	const WASM_OPT_ARGS: [&'static str; 4] = [
 		"-Oz",
 		"--all-features",
@@ -433,8 +435,9 @@ impl WorkerArtifacts {
 	/// [`PROFILE`](Self::PROFILE), optimize it with
 	/// worker-build's own binaryen, and copy the deployable artifacts into
 	/// [`WORKER_BUILD_DIR`]. worker-build emits `index.js` + `index_bg.wasm`
-	/// under `<crate>/build/`; its own optimizer is skipped, since its flags
-	/// are fixed and keep every function name.
+	/// under `<crate>/build/`; its own optimizer is skipped, since whatever
+	/// flags its package metadata sets it adds `--debuginfo`, which keeps
+	/// every function name.
 	pub(crate) async fn build(block: &CloudflareWorkerBlock) -> Result<Self> {
 		let checkout = block.checkout();
 		let cli_dir = checkout.join("crates/beet-cli");
@@ -711,7 +714,7 @@ impl CloudflareWorkerDeployAction {
 /// Render-set: a Worker deploy follows every apply of its sequence, so a
 /// record the apply removes is gone before wrangler adds the custom domain
 /// taking its name, and the bucket the Worker binds exists before the
-/// upload binds it ([`assert_one_owner_per_host`]).
+/// upload binds it ([`DnsRecords::assert_one_owner`]).
 pub(crate) fn assert_apply_before_worker(
 	mut scopes: AncestorQuery<&mut RenderScope>,
 	deploys: Query<(Entity, &ChildOf), With<CloudflareWorkerDeployAction>>,
@@ -739,23 +742,26 @@ pub(crate) fn assert_apply_before_worker(
 	}
 }
 
-/// The names a teardown removes the stack's Worker by
-/// ([`WorkerProject::names`]).
+/// What the stack's Worker is called and binds at the account
+/// ([`WorkerProject::names`]): all a teardown removes it by, and what a deploy
+/// renders the rest of its project around.
 pub(crate) struct WorkerNames {
 	/// The Worker's name at the account.
 	worker: SmolStr,
 	/// Every bucket it binds, the package bucket first, each emptied for
 	/// the apply's destroy.
-	buckets: Vec<TornBucket>,
+	buckets: Vec<WorkerBucket>,
 	/// The custom domains the launch's stage publishes for it.
 	domains: Vec<SmolStr>,
 }
 
-/// A bucket a teardown empties, by its name at the account.
+/// A bucket a Worker binds, by its name at the account.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TornBucket {
+pub(crate) struct WorkerBucket {
 	/// The bucket's name at the account.
 	name: SmolStr,
+	/// What the Worker reads it as, `None` where its declaration names none.
+	binding: Option<R2Binding>,
 	/// Whether it holds a lock rule ([`R2BucketBlock::locked`]), lifted
 	/// before the empty, since R2 refuses to delete an object the rule
 	/// still retains.
@@ -799,6 +805,56 @@ pub(crate) struct WorkerProject {
 	crons: CronInvokes,
 	/// The secret bindings, uploaded with the version and rendered nowhere.
 	secrets: WorkerSecrets,
+}
+
+impl WorkerNames {
+	/// The package bucket's name and the [`R2Binding`] `block` boots its
+	/// release through, refusing a bucket naming none.
+	fn package(
+		&self,
+		block: &CloudflareWorkerBlock,
+	) -> Result<(SmolStr, R2Binding)> {
+		self.buckets
+			.first()
+			.and_then(|bucket| {
+				Some((bucket.name.clone(), bucket.binding.clone()?))
+			})
+			.ok_or_else(|| {
+				bevyhow!(
+					"the package bucket the Worker `{}` binds names no binding \
+					 to boot its release through: spread one on its \
+					 declaration, ie `{{(PackageStoreBlock, \
+					 R2Binding(\"PACKAGE\"))}}`",
+					block.label()
+				)
+			})
+	}
+
+	/// The name of each bucket by its binding, refusing a binding `block`
+	/// has twice.
+	fn bound(
+		&self,
+		block: &CloudflareWorkerBlock,
+	) -> Result<BTreeMap<SmolStr, SmolStr>> {
+		let mut bound = BTreeMap::new();
+		for bucket in &self.buckets {
+			let Some(binding) = &bucket.binding else {
+				continue;
+			};
+			if bound
+				.insert(binding.name().clone(), bucket.name.clone())
+				.is_some()
+			{
+				bevybail!(
+					"the Worker `{}` binds `{}` twice: name each \
+					 `{{R2Binding(..)}}` apart",
+					block.label(),
+					binding.name()
+				);
+			}
+		}
+		bound.xok()
+	}
 }
 
 impl WorkerProject {
@@ -848,14 +904,14 @@ impl WorkerProject {
 	/// The project the stack `cx` runs in declares for its Worker.
 	pub(crate) async fn resolve(cx: &ActionContext<Request>) -> Result<Self> {
 		let (worker, block) = Self::worker(cx).await?;
-		let (bootstrap, stack, crons, domains) = cx
+		let names = Self::names_of(cx, worker, block.clone()).await?;
+		let (bootstrap, stage, crons, is_local) = cx
 			.caller
 			.with_state::<(
 				PackageStoreQuery,
 				StackQuery,
 				Query<&ComputeRefs>,
 				Query<&ScheduledJobBlock>,
-				DnsRecords,
 				AncestorQuery<&WranglerDev>,
 			), _>(
 				move |entity,
@@ -864,7 +920,6 @@ impl WorkerProject {
 					stacks,
 					compute_refs,
 					schedules,
-					records,
 					wrangler_dev,
 				)|
 				      -> Result<_> {
@@ -881,27 +936,28 @@ impl WorkerProject {
 							schedule.invoke(),
 						);
 					}
-					// a local dev server claims no host: given a route,
-					// `wrangler dev` rewrites each request's url onto it
-					let domains = match wrangler_dev.get(entity) {
-						Ok(_) => Vec::new(),
-						Err(_) => records
-							.published(worker)
-							.into_iter()
-							.map(|record| record.authority.clone())
-							.collect::<Vec<_>>(),
-					};
-					(bootstrap, stacks.resolve(worker), crons, domains).xok()
+					(
+						bootstrap,
+						stacks.resolve(worker).stage().clone(),
+						crons,
+						wrangler_dev.contains(entity),
+					)
+						.xok()
 				},
 			)
 			.await??;
-		let (bucket, binding) =
-			Self::package_bucket(cx, worker, &block, &stack).await?;
-		let bound = Self::bound_buckets(cx, worker, &block).await?;
+		// a local dev server claims no host: given a route, `wrangler dev`
+		// rewrites each request's url onto it
+		let domains = match is_local {
+			true => Vec::new(),
+			false => names.domains.clone(),
+		};
+		let (bucket, binding) = names.package(&block)?;
+		let bound = names.bound(&block)?;
 		// the stage it runs at and the services it reaches, as every compute
 		// is handed them
 		let mut vars = BootstrapConfig {
-			stage: stack.stage().clone(),
+			stage,
 			service_access: ServiceAccess::Remote,
 			..Self::through_binding(bootstrap, &binding)
 		}
@@ -938,8 +994,8 @@ impl WorkerProject {
 			);
 		}
 		Self {
-			name: block.worker_name(&stack).into(),
-			bucket: bucket.into(),
+			name: names.worker,
+			bucket,
 			bound,
 			domains,
 			block,
@@ -949,78 +1005,6 @@ impl WorkerProject {
 			secrets,
 		}
 		.xok()
-	}
-
-	/// The name at the account of the package bucket `worker` binds
-	/// ([`R2BucketRef`]), and the [`R2Binding`] it boots its release
-	/// through, refusing a bucket naming none.
-	async fn package_bucket(
-		cx: &ActionContext<Request>,
-		worker: Entity,
-		block: &CloudflareWorkerBlock,
-		stack: &ResolvedStack,
-	) -> Result<(SmolStr, R2Binding)> {
-		let label = block.label().clone();
-		let stack = stack.clone();
-		cx.caller
-			.world()
-			.with(move |world: &mut World| -> Result<_> {
-				let Some(bucket) = world.get::<R2BucketRef>(worker) else {
-					bevybail!(
-						"the Worker `{label}` binds no `<R2BucketBlock/>`"
-					);
-				};
-				let (Some(block), Some(binding)) = (
-					world.get::<R2BucketBlock>(bucket.0),
-					world.get::<R2Binding>(bucket.0),
-				) else {
-					bevybail!(
-						"the package bucket the Worker `{label}` binds names no \
-						 binding to boot its release through: spread one on \
-						 its declaration, ie `{{(PackageStoreBlock, \
-						 R2Binding(\"PACKAGE\"))}}`"
-					);
-				};
-				(block.bucket_name(&stack).into(), binding.clone()).xok()
-			})
-			.await
-	}
-
-	/// The buckets of `worker`'s stack spread with an [`R2Binding`], the
-	/// package bucket among them, by binding, refusing a binding named
-	/// twice.
-	async fn bound_buckets(
-		cx: &ActionContext<Request>,
-		worker: Entity,
-		block: &CloudflareWorkerBlock,
-	) -> Result<BTreeMap<SmolStr, SmolStr>> {
-		let label = block.label().clone();
-		cx.caller
-			.with_state::<(StackQuery, Query<(&R2BucketBlock, &R2Binding)>), _>(
-				move |_, (stacks, buckets)| -> Result<_> {
-					let stack = stacks.resolve(worker);
-					let mut bound = BTreeMap::new();
-					for (bucket, binding) in stacks
-						.declared(worker)?
-						.into_iter()
-						.filter_map(|entity| buckets.get(entity).ok())
-					{
-						if bound.contains_key(binding.name()) {
-							bevybail!(
-								"the Worker `{label}` binds `{}` twice: name \
-								 each `{{R2Binding(..)}}` apart",
-								binding.name()
-							);
-						}
-						bound.insert(
-							binding.name().clone(),
-							bucket.bucket_name(&stack).into(),
-						);
-					}
-					bound.xok()
-				},
-			)
-			.await?
 	}
 
 	/// The Worker's name at the account, for a step that needs no more of the
@@ -1038,6 +1022,15 @@ impl WorkerProject {
 		cx: &ActionContext<Request>,
 	) -> Result<WorkerNames> {
 		let (worker, block) = Self::worker(cx).await?;
+		Self::names_of(cx, worker, block).await
+	}
+
+	/// [`names`](Self::names) of the Worker `block` on `worker`.
+	async fn names_of(
+		cx: &ActionContext<Request>,
+		worker: Entity,
+		block: CloudflareWorkerBlock,
+	) -> Result<WorkerNames> {
 		cx.caller
 			.world()
 			.with(move |world: &mut World| -> Result<_> {
@@ -1045,40 +1038,43 @@ impl WorkerProject {
 					stacks.resolve(worker)
 				});
 				let package =
-					CloudflareWorkerBlock::bound_bucket(world, worker)
-						.cloned()
-						.ok_or_else(|| {
-							bevyhow!(
-								"the Worker `{}` binds no `<R2BucketBlock/>`",
-								block.label()
-							)
-						})?;
+					world.get::<R2BucketRef>(worker).map(|bucket| bucket.0);
 				// the package bucket, then every other the Worker binds by an
 				// `R2Binding`, ie the cold archive its objects write
-				let bound =
+				let buckets =
 					world.with_state::<(
 						StackQuery,
-						Query<&R2BucketBlock, With<R2Binding>>,
+						Query<(&R2BucketBlock, Option<&R2Binding>)>,
 					), _>(|(stacks, buckets)| -> Result<_> {
-						stacks
-							.declared(worker)?
+						let (package, binding) = package
+							.and_then(|package| buckets.get(package).ok())
+							.ok_or_else(|| {
+								bevyhow!(
+									"the Worker `{}` binds no `<R2BucketBlock/>`",
+									block.label()
+								)
+							})?;
+						let declared = stacks.declared(worker)?;
+						let bound = declared
 							.into_iter()
-							.filter_map(|entity| {
-								buckets.get(entity).ok().cloned()
-							})
-							.collect::<Vec<_>>()
-							.xok()
+							.filter_map(|entity| buckets.get(entity).ok())
+							.filter(|(_, binding)| binding.is_some());
+						let mut named = Vec::<WorkerBucket>::new();
+						for (bucket, binding) in
+							core::iter::once((package, binding)).chain(bound)
+						{
+							let name =
+								SmolStr::from(bucket.bucket_name(&stack));
+							if named.iter().all(|held| held.name != name) {
+								named.push(WorkerBucket {
+									name,
+									binding: binding.cloned(),
+									locked: bucket.locked(),
+								});
+							}
+						}
+						named.xok()
 					})?;
-				let mut buckets = Vec::<TornBucket>::new();
-				for bucket in std::iter::once(&package).chain(bound.iter()) {
-					let name = SmolStr::from(bucket.bucket_name(&stack));
-					if buckets.iter().all(|torn| torn.name != name) {
-						buckets.push(TornBucket {
-							name,
-							locked: bucket.locked(),
-						});
-					}
-				}
 				let domains = world.with_state::<DnsRecords, _>(|records| {
 					records
 						.published(worker)
@@ -1498,8 +1494,9 @@ pub async fn CloudflareDestroy(
 	} = match (name, &bucket) {
 		(Some(name), Some(bucket)) => WorkerNames {
 			worker: name,
-			buckets: vec![TornBucket {
+			buckets: vec![WorkerBucket {
 				name: bucket.clone(),
+				binding: None,
 				locked: false,
 			}],
 			domains: default(),

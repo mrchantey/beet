@@ -18,27 +18,31 @@ impl Plugin for ViewPlugin {
 			.register_type::<View>()
 			.register_type::<SubjectRef>()
 			.register_type::<SubjectRefs>()
-			.register_type::<ViewHistory>()
+			.register_type::<ViewScrollRoom>()
 			.register_type::<ViewDrag>()
-			.add_observer(view::find_subject)
-			.add_observer(view::find_views)
-			.add_observer(view::lose_subject)
-			.add_observer(view::pass_focus)
+			.add_observer(view_subject::find_subject)
+			.add_observer(view_subject::find_views)
+			.add_observer(view_subject::lose_subject)
+			.add_observer(view_subject::pass_focus)
 			.add_observer(lease::show_lease)
 			.add_observer(lease::show_no_lease)
 			.add_observer(lease::drop_lease_with_subject)
 			.add_observer(lease::take_on_activate)
 			.add_systems(
 				PreUpdate,
-				(lease::free_fallen_leases, view::show_private_subjects)
+				(
+					lease::free_fallen_leases,
+					view_subject::show_private_subjects,
+				)
 					.chain()
 					.in_set(FreeLeasesSet),
 			)
 			.add_systems(
 				PostParseTree,
 				(
-					view::show_private_subjects.before(SurfaceLayoutSet),
-					(lease::free_fallen_leases, view_content::offer_sizes)
+					view_subject::show_private_subjects
+						.before(SurfaceLayoutSet),
+					(lease::free_fallen_leases, view_subject::offer_sizes)
 						.chain()
 						.after(SurfaceLayoutSet),
 				),

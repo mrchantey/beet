@@ -4,14 +4,13 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use bytes::Bytes;
 
-/// What a session knows of who watched it.
+/// The number of the first row of a session no view has shown.
+#[derive(Debug, Default, Clone, Component, Deref, DerefMut)]
+pub(super) struct PtyUnseen(pub u64);
+
+/// Whether a session's program was last told that its user is here.
 #[derive(Debug, Default, Clone, Component)]
-pub(super) struct PtyWatched {
-	/// The number of the first row no view has shown.
-	pub unseen: u64,
-	/// Whether its program was last told that its user is here.
-	focused: bool,
-}
+pub(super) struct PtyFocused(bool);
 
 /// Observer: every session is given a terminal and made a subject its owner
 /// may view.
@@ -31,7 +30,8 @@ pub(super) fn give_terminal(
 			.filter_map(change)
 			.collect::<TerminalFeed>(),
 		CellGrid::new(UVec2::new(size.cols().into(), size.rows().into())),
-		PtyWatched::default(),
+		PtyUnseen::default(),
+		PtyFocused::default(),
 		PrivateSubject,
 		SubjectOwner((**owner).clone()),
 		Subject::new(Rkey::from(**key)),
@@ -49,7 +49,7 @@ fn change(entry: &PtyEntry) -> Option<TerminalChange> {
 }
 
 /// What a terminal says of its program's end, whatever the program left it
-/// in: beneath the primary screen's text, the pointer the user's again.
+/// in: beneath the primary screen's text, no cursor after it.
 fn last_words(exit: &PtyExit) -> String {
 	let how = match (exit.code, &exit.failure) {
 		(_, Some(failure)) => format!("ended: {failure}"),
@@ -58,8 +58,8 @@ fn last_words(exit: &PtyExit) -> String {
 		(None, None) => "ended, how is not known".to_string(),
 	};
 	format!(
-		"\x1b[?1049l\x1b[?1000;1002;1003l\x1b[?25l\x1b[m\r\n\
-		 [{how}, Enter closes this]"
+		"{}\x1b[?25l\r\n[{how}, Enter removes this]",
+		TerminalEmulator::SOFT_RESET
 	)
 }
 
@@ -79,22 +79,22 @@ pub(super) fn read_logs(
 pub(super) fn answer_program(
 	ev: On<TerminalReply>,
 	sessions: Query<(&PtySessionProcess, &PtySessionState)>,
-) {
-	if let Ok((process, state)) = sessions.get(ev.entity) {
-		write(process, state, ev.bytes.clone());
+) -> Result {
+	match sessions.get(ev.entity) {
+		Ok((process, state)) => write(process, state, ev.bytes.clone()),
+		Err(_) => OK,
 	}
 }
 
-/// Types `bytes` to a program that still runs, saying where it is lost.
+/// Types `bytes` to a program that still runs.
 pub(super) fn write(
 	process: &PtySessionProcess,
 	state: &PtySessionState,
 	bytes: impl Into<Bytes>,
-) {
-	if *state == PtySessionState::Running
-		&& let Err(err) = process.try_write(bytes.into())
-	{
-		warn!("typed to `{}` and lost: {err}", process.command());
+) -> Result {
+	match state {
+		PtySessionState::Running => process.try_write(bytes.into()),
+		PtySessionState::Ended { .. } => OK,
 	}
 }
 
@@ -159,24 +159,25 @@ pub(super) fn tell_focus(
 		&PtySessionProcess,
 		&PtySessionState,
 		&TerminalScreen,
-		&mut PtyWatched,
+		&mut PtyFocused,
 		Option<&LeaseHolder>,
 	)>,
 	focused: Query<(), With<Focus>>,
-) {
-	for (process, state, screen, mut watched, holder) in sessions.iter_mut() {
+) -> Result {
+	for (process, state, screen, mut told, holder) in sessions.iter_mut() {
 		let is_focused =
 			holder.is_some_and(|holder| focused.contains(holder.view()));
-		if is_focused == watched.focused {
+		if is_focused == told.0 {
 			continue;
 		}
-		watched.focused = is_focused;
+		told.0 = is_focused;
 		if let Some(bytes) =
 			screen.modes.encode(&TerminalEvent::Focused(is_focused))
 		{
-			write(process, state, bytes);
+			write(process, state, bytes)?;
 		}
 	}
+	OK
 }
 
 /// Observer: a session is ended for its owner, and leaves once its program

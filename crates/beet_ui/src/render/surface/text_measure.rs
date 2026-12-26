@@ -3,7 +3,6 @@ use crate::render::text_ext;
 use crate::style::Length;
 use beet_core::prelude::*;
 use bevy::math::UVec2;
-use bevy::math::Vec2;
 
 /// How a surface measures text in its units. Lines wrap in columns either
 /// way, as a monospace face sets them, and a column and a line become units
@@ -28,7 +27,7 @@ impl TextMeasure {
 			Self::Cells => 1,
 			Self::Bitmap(face) => {
 				let size = metrics.font_units(font_size);
-				(ops::round(size / face.glyph_size().y as f32) as u32).max(1)
+				(ops::round(size / face.cell_size().y as f32) as u32).max(1)
 			}
 		}
 	}
@@ -37,7 +36,7 @@ impl TextMeasure {
 	pub fn cell(&self, scale: u32) -> UVec2 {
 		match self {
 			Self::Cells => UVec2::ONE,
-			Self::Bitmap(face) => face.glyph_size() * scale.max(1),
+			Self::Bitmap(face) => face.cell_size() * scale.max(1),
 		}
 	}
 
@@ -96,7 +95,7 @@ impl BitmapFace {
 	}
 
 	/// A column's cell in pixels, its advance by its line height.
-	pub fn glyph_size(&self) -> UVec2 {
+	pub fn cell_size(&self) -> UVec2 {
 		match self {
 			Self::Fixed10x20 => UVec2::new(10, 20),
 		}
@@ -118,7 +117,7 @@ impl BitmapFace {
 		if text_ext::is_blank(ch) {
 			return None;
 		}
-		let size = self.glyph_size() * UVec2::new(columns.max(1), 1);
+		let size = self.cell_size() * UVec2::new(columns.max(1), 1);
 		let shape = self
 			.sets()
 			.iter()
@@ -128,12 +127,7 @@ impl BitmapFace {
 					size: set.size,
 				})
 			})
-			.unwrap_or(match ch {
-				'\u{2022}' | '\u{2500}' | '\u{2501}' | '\u{2502}'
-				| '\u{2588}' | '\u{258C}' | '\u{25B8}' | '\u{25BE}'
-				| '\u{25CF}' => GlyphShape::Marker(ch),
-				_ => GlyphShape::Missing,
-			});
+			.unwrap_or(GlyphShape::Missing);
 		Some(BitmapGlyph {
 			face: *self,
 			size,
@@ -157,8 +151,6 @@ pub struct BitmapGlyph {
 enum GlyphShape {
 	/// A packed glyph, centered across its columns.
 	Packed { bits: &'static [u8], size: UVec2 },
-	/// A geometric glyph a document's markers draw, for a face without it.
-	Marker(char),
 	/// The box standing for a character the face lacks.
 	Missing,
 }
@@ -183,7 +175,6 @@ impl BitmapGlyph {
 					&& y < size.y && bits[(bit / 8) as usize] >> (7 - bit % 8) & 1
 					== 1
 			}
-			GlyphShape::Marker(ch) => self.marker_inks(ch, x, y),
 			GlyphShape::Missing => {
 				// a pixel in from its columns, from the capitals' height to
 				// the baseline
@@ -193,45 +184,6 @@ impl BitmapGlyph {
 					&& (top..=bottom).contains(&y)
 					&& (x == left || x == right || y == top || y == bottom)
 			}
-		}
-	}
-
-	/// Whether the pixel at `x`, `y` is inked for the marker `ch`, drawn from
-	/// its shape about the cell's middle.
-	fn marker_inks(&self, ch: char, x: u32, y: u32) -> bool {
-		let size = self.size.as_vec2();
-		// the pixel's center against the cell's center at x-height
-		let middle =
-			Vec2::new(size.x / 2., self.face.baseline() as f32 - size.y / 4.);
-		let offset = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - middle;
-		// half the x-height, the extent of a marker about its middle
-		let half = size.y / 5.;
-		match ch {
-			// a bullet, `•`
-			'\u{2022}' => offset.length() <= half * 0.75,
-			// a light horizontal line, `─`, across the whole cell
-			'\u{2500}' => ops::floor(offset.y + 0.5) == 0.,
-			// a heavy horizontal line, `━`, a slider's filled track
-			'\u{2501}' => ops::floor(offset.y / 3. + 0.5) == 0.,
-			// a filled circle, `●`, a slider's thumb
-			'\u{25CF}' => offset.length() <= half,
-			// a light vertical line, `│`, down the whole cell
-			'\u{2502}' => ops::floor(offset.x + 0.5) == 0.,
-			// a full block, `█`
-			'\u{2588}' => true,
-			// a left half block, `▌`
-			'\u{258C}' => offset.x < 0.,
-			// a small right-pointing triangle, `▸`
-			'\u{25B8}' => {
-				offset.x >= -half * 0.6
-					&& offset.y.abs() <= (half * 0.6 - offset.x) * 0.66
-			}
-			// a small down-pointing triangle, `▾`
-			'\u{25BE}' => {
-				offset.y >= -half * 0.6
-					&& offset.x.abs() <= (half * 0.6 - offset.y) * 0.66
-			}
-			_ => false,
 		}
 	}
 }

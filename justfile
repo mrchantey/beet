@@ -101,7 +101,7 @@ beet-ssh *args:
 # Tail the deployed instance's logs.
 beet-watch *args:
   cargo run -p beet-cli -- --entry=site site/watch "$@"
-# Check g on a deployed stage: the table conformance suite and an unsigned
+# The object path on a deployed stage: the table conformance suite and an unsigned
 # refusal through its Worker's signed mount, signed with the key its stack's
 # secret store holds. Never prod. A local Worker's mount is the workspace
 # entry's, beside the site's compile lock: `cargo run -p beet-cli --features
@@ -155,7 +155,7 @@ site-shared *args:
 # The atproto handles under beet.org and the blog's standard.site records (the
 # site entry's `social` stack): `just site-social plan|deploy|probe|destroy
 # --stage=prod`, and `just site-social publish --only=blog/<slug>`. Prod only for
-# the handles: the block's `dns_stage` publishes nothing from any other stage.
+# the handles: the block's `stage` publishes nothing from any other stage.
 # `atproto` with `infra` links the block and the publish sequence.
 site-social *args:
   cargo run -p beet-cli -- --entry=site social "$@"
@@ -610,6 +610,8 @@ check-embedded:
 	check cargo check -p beet_ui $bare_metal --features pixel
 	# a panel under a finger: pixels and the pointer, no terminal
 	check cargo check -p beet_ui $bare_metal --features pixel,surface_input
+	# and one showing what runs outside its page
+	check cargo check -p beet_ui $bare_metal --features pixel,surface_input,views
 	# a scene's tags register the widget templates
 	check cargo check -p beet_ui $bare_metal --features template,scene
 	check cargo check -p beet_ui $bare_metal --features scripting,keyboard

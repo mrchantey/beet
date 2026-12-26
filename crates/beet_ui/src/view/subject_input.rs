@@ -41,11 +41,11 @@ impl SubjectInput {
 
 /// The pointer over a [`View`] taking none of it for its subject, ie one
 /// watching, triggered on the view for what it does with no lease: scroll
-/// through its own history or select what it shows.
+/// through its subject or select what it shows.
 ///
 /// A press, with every move and the release after it, wherever the drag
 /// leads, is the page's too. A wheel the view has room for is the view's
-/// alone ([`ViewHistory`]), and any other the page's alone.
+/// alone ([`ViewScrollRoom`]), and any other the page's alone.
 #[cfg(feature = "surface_input")]
 #[derive(Debug, Clone, Copy, PartialEq, EntityEvent)]
 pub struct ViewPointer {
@@ -128,7 +128,9 @@ pub enum PointerInputKind {
 	Released(MouseButton),
 	/// The wheel turned by `delta`, positive toward the top and the right.
 	Scrolled {
-		/// What `delta` counts.
+		/// What `delta` counts: a wheel's notches, or where it says its
+		/// pixels, as a trackpad does, the subject's cells or pixels they
+		/// cross.
 		unit: MouseScrollUnit,
 		/// How far, across and down.
 		delta: Vec2,

@@ -74,6 +74,9 @@ pub trait PaintedSurface: 'static + Sized {
 impl<S: PaintedSurface> EntryHost<S> {
 	/// How many frames a wait steps before it fails.
 	const MAX_FRAMES: usize = 200;
+	/// How long text may take to show, whatever frames pass: what paints it
+	/// may wait on a program or a socket with a time of its own.
+	const TEXT_DEADLINE: Duration = Duration::from_secs(20);
 
 	/// Boot the entry at `entry` within `store` at a `size` viewport: load it as
 	/// the launch does, its package compiled and its entry activated onto a root
@@ -137,8 +140,8 @@ impl<S: PaintedSurface> EntryHost<S> {
 				S::bundle(size),
 				// whoever is at the process's own surface runs it
 				SurfaceCaller(Caller::Package),
-				// the session's own layer, as a served surface carries it
-				SessionTheme::layer(),
+				// the session's own, as a served surface carries it
+				SessionTheme::surface(default()),
 				Navigator::in_world(router, "/"),
 			))
 			.id();
@@ -280,7 +283,8 @@ impl<S: PaintedSurface> EntryHost<S> {
 		waiting: &str,
 		mut done: impl FnMut(&str) -> bool,
 	) {
-		for _ in 0..Self::MAX_FRAMES {
+		let deadline = Instant::now() + Self::TEXT_DEADLINE;
+		while Instant::now() < deadline {
 			AsyncRunner::step(&mut self.app).await;
 			if done(&S::text(self)) {
 				return;

@@ -15,7 +15,7 @@ use beet_core::prelude::*;
 	Focusable,
 	NoTextEntry,
 )]
-#[cfg_attr(feature = "keyboard", require(HeldInput))]
+#[cfg_attr(all(feature = "views", feature = "keyboard"), require(HeldInput))]
 pub struct View {
 	/// The [`Subject::key`] of what it shows, `None` where its author has
 	/// yet to say, which shows as a subject that is gone.
@@ -52,21 +52,22 @@ impl View {
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Relationship)]
 #[relationship(relationship_target = SubjectRefs)]
-pub struct SubjectRef(#[entities] Entity);
+pub struct SubjectRef(#[entities] pub(super) Entity);
 
 impl SubjectRef {
 	/// The subject shown.
 	pub fn subject(&self) -> Entity { self.0 }
 }
 
-/// How much there is to scroll to beside what a [`View`] shows, on one that
-/// keeps its own place in its subject's history, in rows.
+/// How far a [`View`] may scroll from what it shows, on one that keeps its
+/// own place in its subject, in rows.
 ///
-/// The wheel over a view with room its way is the view's, told to it as a
-/// `ViewPointer`, and the page's everywhere else.
+/// The wheel over a view that does not take it for its subject is the view's
+/// where there is room its way, told to it as a `ViewPointer`, and the page's
+/// otherwise.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
-pub struct ViewHistory {
+pub struct ViewScrollRoom {
 	/// The rows before its first.
 	pub above: u32,
 	/// The rows after its last.
@@ -86,142 +87,3 @@ pub struct ViewDrag;
 #[reflect(Component)]
 #[relationship_target(relationship = SubjectRef)]
 pub struct SubjectRefs(Vec<Entity>);
-
-/// Observer: a view finds the subject its key names, forgetting the one it
-/// showed. A private one is [shown apart](show_private_subjects).
-pub(super) fn find_subject(
-	ev: On<Insert<View>>,
-	views: Query<&View>,
-	shown: Query<&SubjectRef>,
-	subjects: Query<(Entity, &Subject), Without<PrivateSubject>>,
-	mut commands: Commands,
-) -> Result {
-	let key = &views.get(ev.entity)?.subject;
-	let subject = subjects
-		.iter()
-		.find(|(_, subject)| Some(&subject.key) == key.as_ref())
-		.map(|(entity, _)| entity);
-	let mut view = commands.entity(ev.entity);
-	ElementStateMap::queue_set(&mut view, View::ANY, true);
-	ElementStateMap::queue_set(&mut view, View::NO_SUBJECT, subject.is_none());
-	match subject {
-		// inserted over itself it would take the lease with it
-		Some(subject)
-			if shown.get(ev.entity).ok() == Some(&SubjectRef(subject)) => {}
-		Some(subject) => {
-			view.try_insert(SubjectRef(subject));
-		}
-		None => {
-			view.try_remove::<SubjectRef>();
-		}
-	}
-	OK
-}
-
-/// Observer: a subject is shown by every view already naming it.
-///
-/// # Errors
-/// Errors where another subject has its key, which its runtime reused.
-pub(super) fn find_views(
-	ev: On<Insert<Subject>>,
-	subjects: Query<(Entity, &Subject)>,
-	private: Query<(), With<PrivateSubject>>,
-	views: Query<(Entity, &View, Option<&SubjectRef>)>,
-	mut commands: Commands,
-) -> Result {
-	let (_, subject) = subjects.get(ev.entity)?;
-	if subjects
-		.iter()
-		.any(|(entity, other)| entity != ev.entity && other == subject)
-	{
-		bevybail!(
-			"the key `{}` names two subjects, and a runtime gives each its own",
-			subject.key
-		);
-	}
-	if private.contains(ev.entity) {
-		return OK;
-	}
-	for (view, ..) in views.iter().filter(|(_, view, shown)| {
-		view.subject.as_ref() == Some(&subject.key)
-			&& *shown != Some(&SubjectRef(ev.entity))
-	}) {
-		let mut view = commands.entity(view);
-		ElementStateMap::queue_set(&mut view, View::NO_SUBJECT, false);
-		view.try_insert(SubjectRef(ev.entity));
-	}
-	OK
-}
-
-/// System: each view naming a [`PrivateSubject`] shows it while its owner is
-/// at the view's surface, which a page is only once it is there.
-pub(super) fn show_private_subjects(
-	private: Populated<(Entity, &Subject, &SubjectOwner), With<PrivateSubject>>,
-	views: Query<(Entity, &View, Option<&SubjectRef>)>,
-	leases: LeaseQuery,
-	mut commands: Commands,
-) {
-	for (view, named, shown) in views.iter() {
-		let Some((subject, _, owner)) =
-			private.iter().find(|(_, subject, _)| {
-				Some(&subject.key) == named.subject.as_ref()
-			})
-		else {
-			continue;
-		};
-		let is_admitted = owner.admits(&leases.caller(view));
-		if is_admitted == (shown == Some(&SubjectRef(subject))) {
-			continue;
-		}
-		let mut view = commands.entity(view);
-		ElementStateMap::queue_set(&mut view, View::NO_SUBJECT, !is_admitted);
-		match is_admitted {
-			true => view.try_insert(SubjectRef(subject)),
-			false => view.try_remove::<SubjectRef>(),
-		};
-	}
-}
-
-/// Observer: a view whose subject went says so, in the frame it went.
-pub(super) fn lose_subject(ev: On<Remove<SubjectRef>>, mut commands: Commands) {
-	ElementStateMap::queue_set(
-		&mut commands.entity(ev.entity),
-		View::NO_SUBJECT,
-		true,
-	);
-}
-
-/// Observer: the focus of a view whose subject went moves to another of its
-/// surface whose subject is here, one holding its lease first, so a program
-/// exiting leaves its user at what is still running. With none it stays.
-///
-/// A view despawned, or shown another subject meanwhile, moves nothing.
-pub(super) fn pass_focus(
-	ev: On<Remove<SubjectRef>>,
-	focused: Query<(), With<Focus>>,
-	mut commands: Commands,
-) {
-	if !focused.contains(ev.entity) {
-		return;
-	}
-	let view = ev.entity;
-	commands.queue(move |world: &mut World| {
-		let next = world.with_state::<(
-			Query<(), (With<Focus>, Without<SubjectRef>)>,
-			Query<(Entity, Has<LeaseHolderOf>), With<SubjectRef>>,
-			SurfaceQuery,
-		), _>(|(left, live, surfaces)| {
-			let surface = left
-				.contains(view)
-				.then(|| surfaces.surface_of(view))
-				.flatten()?;
-			live.iter()
-				.filter(|(entity, _)| surfaces.matches(*entity, surface))
-				.min_by_key(|(entity, holds)| (!holds, *entity))
-				.map(|(entity, _)| entity)
-		});
-		if let Some(next) = next {
-			world.entity_mut(next).insert(Focus);
-		}
-	});
-}

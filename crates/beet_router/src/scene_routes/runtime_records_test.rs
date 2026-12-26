@@ -1973,7 +1973,9 @@ async fn sign_in(world: &mut World, account: &Pds) {
 		..default()
 	};
 	world.global_mut().insert((user, account.clone()));
-	world.trigger(UserAccountChanged);
+	world
+		.global_mut()
+		.trigger(|entity| UserAccountChanged { entity });
 	settle(world).await;
 }
 
@@ -2236,7 +2238,9 @@ async fn a_page_says_to_sign_in_again() {
 	// signed out, as a page sent back from the user's server is
 	phone.global_mut().insert(UserAccount::default());
 	phone.global_mut().remove::<Pds>();
-	phone.trigger(UserAccountChanged);
+	phone
+		.global_mut()
+		.trigger(|entity| UserAccountChanged { entity });
 	settle(&mut phone).await;
 	phone.query_once::<&KeptRecords>().is_empty().xpect_true();
 	let account = granted(&mut phone).await;

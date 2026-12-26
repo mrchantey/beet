@@ -20,17 +20,12 @@ fn world() -> World {
 	world
 }
 
-/// Declares Fira Sans for the whole world, its file from the workspace
-/// assets (`just beet-shared pull`), loaded as a store would load it.
+/// Declares Inter for the whole world, its file loaded as a store would load
+/// it.
 fn declare_face(world: &mut World) {
-	let path = "assets/fonts/FiraSans-Bold.ttf";
-	let bytes = AbsPath::workspace_root()
-		.join(path)
-		.xmap(fs_ext::read)
-		.unwrap();
 	world.spawn((
-		FontFace::new("Fira Sans", [path]),
-		FontFaceBytes(vec![Arc::new(bytes)]),
+		FontFace::new("Inter", ["fonts/inter.ttf"]),
+		FontFaceBytes(vec![Arc::new(FontFace::TEST_FONT.to_vec())]),
 	));
 }
 

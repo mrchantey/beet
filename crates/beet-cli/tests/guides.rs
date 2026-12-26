@@ -30,12 +30,9 @@ impl Guide {
 		}
 	}
 
-	/// This guide with the workspace's `src` at `dest`, a file its reader is
-	/// asked to bring.
-	fn with_file(self, src: &str, dest: &str) -> Self {
-		let bytes =
-			fs_ext::read(AbsPath::new_workspace_rel(src).unwrap()).unwrap();
-		fs_ext::write(self.dir.path().join(dest), bytes).unwrap();
+	/// This guide with a font at `path`, the one its reader is asked to bring.
+	fn with_font(self, path: &str) -> Self {
+		fs_ext::write(self.dir.path().join(path), FontFace::TEST_FONT).unwrap();
 		self
 	}
 
@@ -89,14 +86,14 @@ impl Guide {
 /// The vector crate's README draws its example, its command as printed.
 #[beet::test(timeout_ms = 120_000)]
 async fn draws_the_vector_readmes_example() {
-	let guide = Guide::new("crates/beet_vector/README.md")
-		.with_file("assets/fonts/FiraSans-Bold.ttf", "fonts/FiraSans-Bold.ttf");
+	let guide =
+		Guide::new("crates/beet_vector/README.md").with_font("fonts/inter.ttf");
 	guide.write(
 		r#"<!-- main.bsx -->
 <CallOnReady {CliServer}>
 <Router>
 	<Route path="render" {RenderPackage}/>
-	<FontFace family="Fira Sans" src=["fonts/FiraSans-Bold.ttf"]/>
+	<FontFace family="Inter" src=["fonts/inter.ttf"]/>
 </Router>
 </CallOnReady>"#,
 	);
@@ -113,7 +110,7 @@ async fn draws_the_vector_readmes_example() {
 #[beet::test(timeout_ms = 120_000)]
 async fn animates_a_picture() {
 	let guide = Guide::new("site/routes/docs/animate-a-picture.md")
-		.with_file("assets/fonts/FiraSans-Bold.ttf", "fonts/FiraSans-Bold.ttf");
+		.with_font("fonts/FiraSans-Bold.ttf");
 	for (lang, body) in guide.fences() {
 		match lang {
 			"jsx" if guide.write(body) => {}

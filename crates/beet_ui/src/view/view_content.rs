@@ -2,7 +2,6 @@
 //! size the box offers it, and where a point on the surface falls in it.
 use crate::prelude::*;
 use crate::render::*;
-use beet_core::prelude::*;
 use bevy::ecs::query::QueryData;
 use bevy::math::IRect;
 use bevy::math::IVec2;
@@ -85,8 +84,14 @@ impl ContentUnit {
 	}
 
 	/// How much of the subject fits whole in `size` of the surface.
+	#[cfg(feature = "views")]
 	pub fn to_subject(&self, size: UVec2) -> UVec2 {
 		size * self.subject / self.surface
+	}
+
+	/// How much of the subject `delta` of the surface crosses.
+	pub fn scale(&self, delta: Vec2) -> Vec2 {
+		delta * self.subject.as_vec2() / self.surface.as_vec2()
 	}
 
 	/// The place on the subject of the unit of the surface at `position`,
@@ -138,49 +143,9 @@ pub struct SubjectPoint {
 	/// edge, on the view's border and everywhere off it, as a drag that began
 	/// on it ends.
 	pub shown: bool,
-}
-
-/// ECS system: offer each subject the size the box of the view holding its
-/// lease has room for, where it holds content to be sized by.
-pub(super) fn offer_sizes(
-	holders: Populated<(Entity, &LeaseHolderOf)>,
-	mut offered: Query<Option<&mut OfferedSize>>,
-	charcell: CharcellQuery,
-	surfaces: SurfaceContexts,
-	surface_of: SurfaceQuery,
-	mut commands: Commands,
-) {
-	for (view, lease) in holders.iter() {
-		let Some(surface) = surface_of
-			.surface_of(view)
-			.and_then(|root| surfaces.get(root))
-		else {
-			continue;
-		};
-		let Ok(node) = charcell.unresolved_node(view) else {
-			continue;
-		};
-		let Some(content) = node.view_content() else {
-			continue;
-		};
-		let flow = flow_rect(&node, &charcell, surface);
-		let size = ContentUnit::new(content, &node, surface)
-			.to_subject(flow.size().max(IVec2::ZERO).as_uvec2());
-		// a view with no room, ie one hidden, leaves its subject as it was
-		if size.cmpeq(UVec2::ZERO).any() {
-			continue;
-		}
-		match offered.get_mut(lease.subject()) {
-			Ok(Some(mut held)) => {
-				held.set_if_neq(OfferedSize(size));
-			}
-			_ => {
-				commands
-					.entity(lease.subject())
-					.try_insert(OfferedSize(size));
-			}
-		}
-	}
+	/// How much of the subject a pixel of the screen crosses, in its cells or
+	/// its pixels.
+	pub per_screen_px: Vec2,
 }
 
 /// The box `size` takes from the `origin` of a [`ContentPlace`].
@@ -191,6 +156,7 @@ pub(crate) fn content_rect_at(origin: IVec2, size: UVec2) -> IRect {
 #[cfg(test)]
 mod test {
 	use super::*;
+	use beet_core::prelude::*;
 
 	/// A cell on a panel is the face's pixels, and a pixel on a terminal the
 	/// middle of the cell it falls in.

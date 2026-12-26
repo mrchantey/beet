@@ -9,6 +9,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
+use bevy::input::mouse::MouseScrollUnit;
 
 /// The views of PTY sessions and the sessions they show.
 #[derive(SystemParam)]
@@ -34,12 +35,15 @@ pub(super) struct PtyViewQuery<'w, 's> {
 }
 
 /// Observer: the view holding a session's lease types to it.
-pub(super) fn take_input(ev: On<SubjectInput>, mut views: PtyViewQuery) {
+pub(super) fn take_input(
+	ev: On<SubjectInput>,
+	mut views: PtyViewQuery,
+) -> Result {
 	match &ev.input {
 		SubjectInputKind::Key(key) if key.state == ButtonState::Pressed => {
 			views.press_key(ev.view, key)
 		}
-		SubjectInputKind::Key(_) => {}
+		SubjectInputKind::Key(_) => OK,
 		SubjectInputKind::Paste(text) => {
 			views.type_event(ev.view, &TerminalEvent::Paste(text.clone()))
 		}
@@ -48,19 +52,22 @@ pub(super) fn take_input(ev: On<SubjectInput>, mut views: PtyViewQuery) {
 }
 
 /// Observer: a view with no lease scrolls and selects by the pointer over it.
-pub(super) fn take_pointer(ev: On<ViewPointer>, mut views: PtyViewQuery) {
-	views.point(ev.view, ev.input, false);
+pub(super) fn take_pointer(
+	ev: On<ViewPointer>,
+	mut views: PtyViewQuery,
+) -> Result {
+	views.point(ev.view, ev.input, false)
 }
 
 impl PtyViewQuery<'_, '_> {
-	fn press_key(&mut self, view: Entity, key: &KeyInput) {
+	fn press_key(&mut self, view: Entity, key: &KeyInput) -> Result {
 		let Ok((subject, mut state)) = self.views.get_mut(view) else {
-			return;
+			return OK;
 		};
 		let Ok((process, running, emulator, screen)) =
 			self.sessions.get(subject.subject())
 		else {
-			return;
+			return OK;
 		};
 		if *running != PtySessionState::Running {
 			if key.key_code == KeyCode::Enter {
@@ -68,42 +75,49 @@ impl PtyViewQuery<'_, '_> {
 					.entity(subject.subject())
 					.try_trigger_target(|subject| EndSubject { subject });
 			}
-			return;
+			return OK;
 		}
 		if !screen.modes.contains(TerminalModes::ALTERNATE_SCREEN)
 			&& let Some(rows) = scroll_key(key, emulator.size().y)
 		{
 			state.scroll(emulator, rows);
-			return;
+			return OK;
 		}
 		if let Some(bytes) = key_bytes(&screen.modes, key) {
 			state.follow();
-			write(process, running, bytes);
+			write(process, running, bytes)?;
 		}
+		OK
 	}
 
 	/// Types what the program reads `event` as, the view then following it.
-	fn type_event(&mut self, view: Entity, event: &TerminalEvent) {
+	fn type_event(&mut self, view: Entity, event: &TerminalEvent) -> Result {
 		if let Ok((subject, mut state)) = self.views.get_mut(view)
 			&& let Ok((process, running, _, screen)) =
 				self.sessions.get(subject.subject())
 			&& let Some(bytes) = screen.modes.encode(event)
 		{
 			state.follow();
-			write(process, running, bytes);
+			write(process, running, bytes)?;
 		}
+		OK
 	}
 
 	/// Does what the pointer over `view` asks: the program's where the view
 	/// `holds_lease` and the program reads it, the view's own otherwise.
-	fn point(&mut self, view: Entity, input: PointerInput, holds_lease: bool) {
+	fn point(
+		&mut self,
+		view: Entity,
+		input: PointerInput,
+		holds_lease: bool,
+	) -> Result {
 		let Ok((subject, mut state)) = self.views.get_mut(view) else {
-			return;
+			return OK;
 		};
 		let Ok((process, running, emulator, screen)) =
 			self.sessions.get(subject.subject())
 		else {
-			return;
+			return OK;
 		};
 		let size = emulator.size();
 		let cell = input
@@ -136,25 +150,41 @@ impl PtyViewQuery<'_, '_> {
 			&& *running == PtySessionState::Running;
 
 		match input.kind {
-			PointerInputKind::Scrolled { delta, .. } => {
-				let directions = [
-					(delta.y > 0., ScrollDirection::Up, -1),
-					(delta.y < 0., ScrollDirection::Down, 1),
-					(delta.x > 0., ScrollDirection::Right, 0),
-					(delta.x < 0., ScrollDirection::Left, 0),
-				];
-				for (_, direction, rows) in
-					directions.into_iter().filter(|(turned, ..)| *turned)
-				{
-					match is_programs
+			PointerInputKind::Scrolled { unit, delta } => {
+				state.turned += match unit {
+					MouseScrollUnit::Line => {
+						delta * ScrollPosition::NOTCH_LINES as f32
+					}
+					MouseScrollUnit::Pixel => delta,
+				};
+				// a program is told of whole notches, and a view moves by rows
+				for (axis, back, on) in [
+					(1, ScrollDirection::Up, ScrollDirection::Down),
+					(0, ScrollDirection::Right, ScrollDirection::Left),
+				] {
+					let turned = state.turned[axis];
+					let direction = if turned > 0. { back } else { on };
+					let report = is_programs
 						.then(|| encode(MouseEventKind::Scroll(direction)))
-						.flatten()
-					{
-						Some(bytes) => write(process, running, bytes),
-						None if rows != 0 && !is_alternate => state.scroll(
-							emulator,
-							rows * i64::from(ScrollPosition::NOTCH_LINES),
-						),
+						.flatten();
+					let step = match report {
+						Some(_) => ScrollPosition::NOTCH_LINES as f32,
+						None => 1.,
+					};
+					let steps = (turned / step).trunc();
+					state.turned[axis] -= steps * step;
+					if steps == 0. {
+						continue;
+					}
+					match report {
+						Some(bytes) => write(
+							process,
+							running,
+							bytes.repeat(steps.abs() as usize),
+						)?,
+						None if axis == 1 && !is_alternate => {
+							state.scroll(emulator, -steps as i64)
+						}
 						None => {}
 					}
 				}
@@ -168,7 +198,7 @@ impl PtyViewQuery<'_, '_> {
 					.flatten()
 				{
 					Some(bytes) => {
-						write(process, running, bytes);
+						write(process, running, bytes)?;
 						Some(PtyViewPress::Reported(button))
 					}
 					None => (button == MouseButton::Left)
@@ -178,7 +208,7 @@ impl PtyViewQuery<'_, '_> {
 			PointerInputKind::Moved => match state.press {
 				Some(PtyViewPress::Selecting(from)) => {
 					if state.selection.is_none() && place == from {
-						return;
+						return OK;
 					}
 					if state.selection.is_none() && !holds_lease {
 						self.commands.entity(view).try_insert(ViewDrag);
@@ -190,14 +220,14 @@ impl PtyViewQuery<'_, '_> {
 				}
 				Some(PtyViewPress::Reported(button)) => {
 					if let Some(bytes) = encode(MouseEventKind::Drag(button)) {
-						write(process, running, bytes);
+						write(process, running, bytes)?;
 					}
 				}
 				None => {
 					if is_programs
 						&& let Some(bytes) = encode(MouseEventKind::Move)
 					{
-						write(process, running, bytes);
+						write(process, running, bytes)?;
 					}
 				}
 			},
@@ -207,7 +237,7 @@ impl PtyViewQuery<'_, '_> {
 						if let Some(bytes) =
 							encode(MouseEventKind::Release(pressed))
 						{
-							write(process, running, bytes);
+							write(process, running, bytes)?;
 						}
 					}
 					Some(PtyViewPress::Selecting(_))
@@ -217,7 +247,7 @@ impl PtyViewQuery<'_, '_> {
 							&& let Some(surface) =
 								self.surfaces.surface_of(view)
 						{
-							Clipboard::copy_where_held(
+							Clipboard::copy_if_any(
 								&mut self.commands,
 								surface,
 								emulator.text(first, last),
@@ -231,6 +261,7 @@ impl PtyViewQuery<'_, '_> {
 			// a terminal has no way to say so
 			PointerInputKind::Left => {}
 		}
+		OK
 	}
 }
 
@@ -262,12 +293,9 @@ fn key_bytes(modes: &TerminalModes, key: &KeyInput) -> Option<Vec<u8>> {
 	if let Some(text) = text
 		&& !key.modifiers.contains(Modifiers::CTRL)
 	{
-		let mut bytes = Vec::new();
-		if key.modifiers.contains(Modifiers::ALT) {
-			bytes.push(0x1b);
-		}
-		bytes.extend(text.as_bytes());
-		return Some(bytes);
+		return modes
+			.encode_text(text, key_modifier(key.modifiers))
+			.xmap(Some);
 	}
 	let logical = match &key.logical_key {
 		Key::Character(text) if is_typed(text) => Some(text.as_str()),

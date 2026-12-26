@@ -39,17 +39,23 @@ pub struct SurfaceKey {
 #[derive(Default)]
 pub struct SurfaceKeyPlugin;
 
+/// [`PreUpdate`] set writing each [`SurfaceKey`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+struct WriteKeysSet;
+
 impl Plugin for SurfaceKeyPlugin {
 	fn build(&self, app: &mut App) {
 		app.add_message::<KeyboardInput>()
 			.add_message::<SurfaceKey>()
 			.init_resource::<SurfaceModifiers>()
 			.add_systems(First, SurfaceModifiers::forget_closed)
-			// once a view has taken what is its subject's
-			.add_systems(
-				PreUpdate,
-				SurfaceKey::write.after(crate::view::ViewInputSet),
-			);
+			.add_systems(PreUpdate, SurfaceKey::write.in_set(WriteKeysSet));
+		// once a view has taken what is its subject's
+		#[cfg(feature = "views")]
+		app.configure_sets(
+			PreUpdate,
+			WriteKeysSet.after(crate::view::ViewInputSet),
+		);
 	}
 }
 

@@ -45,7 +45,7 @@ pub use dom_server::*;
 mod dom_host;
 #[cfg(feature = "std")]
 pub use dom_host::*;
-// std: a terminal session's theme, the session layer its request seeds
+// std: a terminal session's theme, what its request pins
 #[cfg(feature = "std")]
 mod session_theme;
 #[cfg(feature = "std")]
@@ -55,6 +55,19 @@ pub use session_theme::*;
 mod record_params_sync;
 #[cfg(feature = "std")]
 pub use record_params_sync::*;
+// the device of whoever is at this process's own terminal or window
+#[cfg(all(
+	any(feature = "tui", feature = "window"),
+	feature = "native",
+	not(target_arch = "wasm32")
+))]
+mod local_device;
+#[cfg(all(
+	any(feature = "tui", feature = "window"),
+	feature = "native",
+	not(target_arch = "wasm32")
+))]
+pub(crate) use local_device::*;
 // the account of whoever is at this process's own terminal or window
 #[cfg(all(
 	any(feature = "tui", feature = "window"),
@@ -88,6 +101,23 @@ mod tui_server;
 #[cfg(feature = "tui")]
 pub use tui_server::*;
 // the multi-tenant SSH-TUI server (needs the russh server transport).
+// people connected over ssh signing in as themselves
+#[cfg(all(
+	feature = "ssh",
+	feature = "atproto",
+	feature = "native",
+	feature = "vault",
+	not(target_arch = "wasm32")
+))]
+mod ssh_sign_in;
+#[cfg(all(
+	feature = "ssh",
+	feature = "atproto",
+	feature = "native",
+	feature = "vault",
+	not(target_arch = "wasm32")
+))]
+pub use ssh_sign_in::*;
 #[cfg(feature = "ssh")]
 mod ssh_tui_server;
 #[cfg(feature = "ssh")]

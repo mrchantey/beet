@@ -52,6 +52,11 @@ pub struct FontFace {
 }
 
 impl FontFace {
+	/// The font tests set text in, a Latin subset of Inter Bold.
+	#[cfg(any(test, feature = "testing"))]
+	pub const TEST_FONT: &'static [u8] =
+		include_bytes!("fixtures/inter-bold-latin.ttf");
+
 	/// A face of `family` in the files `src`.
 	pub fn new<T: Into<SmolStr>>(
 		family: impl Into<SmolStr>,

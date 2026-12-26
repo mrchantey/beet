@@ -30,15 +30,18 @@ pub struct RevealClaims;
 ///
 /// Gated on `Added<Focus>`, so a settled focus never re-scrolls: someone who has
 /// deliberately scrolled away from their focused field keeps their position, and
-/// only a focus *move* pulls the view back.
+/// only a focus *move* pulls the view back. A page bound to its surface counts as
+/// one, its focus and claims having landed while it was built, on no surface.
 ///
 /// Runs after [`layout_nodes`](super::layout_nodes), whose fresh
 /// [`LayoutRect`](super::LayoutRect)s it reads, and before
 /// [`clamp_scroll_positions`](super::clamp_scroll_positions), so the write is
 /// settled and painted in the same frame the focus moved.
 pub(crate) fn scroll_into_view(
-	moved: Populated<Entity, Or<(Added<Focus>, Added<Claims>)>>,
+	held: Query<(Entity, Has<Focus>), Or<(With<Focus>, With<Claims>)>>,
 	focused: Query<(), Added<Focus>>,
+	claimed: Query<(), Added<Claims>>,
+	bound: Query<(), Added<SurfaceRef>>,
 	revealing: Query<(), With<RevealClaims>>,
 	surfaces: SurfaceQuery,
 	contexts: SurfaceContexts,
@@ -47,16 +50,26 @@ pub(crate) fn scroll_into_view(
 	// `&mut ScrollPosition` writer (p1) outside a `ParamSet`.
 	mut params: ParamSet<(CharcellQuery, Query<&mut ScrollPosition>)>,
 ) {
+	if focused.is_empty() && claimed.is_empty() && bound.is_empty() {
+		return;
+	}
 	// resolve each element against its own surface's geometry, joining those of
 	// one container, then snapshot the writes (the read and write borrows can't
 	// overlap). A focus move outranks the claims beside it.
 	let mut revealed =
 		HashMap::<Entity, (bool, IRect, SurfaceContext)>::default();
-	for entity in moved.iter() {
+	for (entity, has_focus) in held.iter() {
+		let is_bound = !bound.is_empty()
+			&& tree
+				.iter_ancestors_inclusive(entity)
+				.any(|ancestor| bound.contains(ancestor));
+		let is_focus = has_focus && (is_bound || focused.contains(entity));
+		if !is_focus && !is_bound && !claimed.contains(entity) {
+			continue;
+		}
 		let Some(root) = surfaces.surface_of(entity) else {
 			continue;
 		};
-		let is_focus = focused.contains(entity);
 		if !is_focus && !revealing.contains(root) {
 			continue;
 		}
@@ -208,6 +221,62 @@ mod test {
 		// the view moved the minimum needed, so the field sits at the bottom of
 		// the scrollport rather than centered or pinned to the top.
 		host.frame_plain().xnot().xpect_contains("field0");
+	}
+
+	/// A field focused while its page is built, bound to no surface until a
+	/// later frame, is scrolled into view as the page is bound.
+	#[beet_core::test]
+	fn focus_of_an_unbound_page_scrolls_as_it_is_bound() {
+		let mut host = TestHost::sized(UVec2::new(20, 8));
+		host.app
+			.world_mut()
+			.global_mut()
+			.get_or_init::<RuleSet>()
+			.extend_rules(vec![
+				Rule::class("form")
+					.with_value(
+						style::properties::OverflowYProp,
+						Overflow::Scroll,
+					)
+					.with_value(
+						style::properties::Height,
+						style::Length::ViewportHeight(100.),
+					),
+			]);
+		let page = host
+			.app
+			.world_mut()
+			.spawn(rsx! {
+				<div class="form">
+					{(0..20)
+						.map(|i| rsx! { <input {Value::str(format!("field{i}"))}/> })
+						.collect::<Vec<_>>()}
+				</div>
+			})
+			.flush();
+		let world = host.app.world_mut();
+		let last = world
+			.query::<(Entity, &Value)>()
+			.iter(world)
+			.find(|(_, value)| **value == Value::str("field19"))
+			.map(|(entity, _)| entity)
+			.unwrap();
+		world.entity_mut(last).insert(Focus);
+		// the frames the page is still being built for
+		host.step();
+		host.step();
+		host.frame_plain().xnot().xpect_contains("field");
+
+		let surface = host.host;
+		host.app
+			.world_mut()
+			.entity_mut(page)
+			.insert(SurfaceRef(surface));
+		host.app
+			.world_mut()
+			.spawn((ChildOf(surface), Portal::new(page)));
+		host.step();
+		host.frame_plain().xpect_contains("field19");
 	}
 
 	/// A focus move within the visible window scrolls nothing: the minimum is

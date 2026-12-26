@@ -1,15 +1,17 @@
 use crate::prelude::*;
 use async_channel::Receiver;
 use async_channel::Sender;
-use async_channel::TrySendError;
 use beet_core::prelude::*;
 use bevy::app::AppExit;
+use bevy::ecs::error::Severity;
 use bevy::ecs::schedule::common_conditions;
 use bytes::Bytes;
 use futures_lite::AsyncReadExt;
 use futures_lite::AsyncWriteExt;
 use futures_lite::future;
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 /// A program this runtime runs on a pseudoterminal and keeps running with
 /// nothing showing it, spawned by [`PtySession::spawn`] as an entity of its
@@ -74,12 +76,98 @@ pub struct PtySessionProcess {
 	/// Its command, as it may be shown.
 	command: SmolStr,
 	control: Arc<dyn PtyControl>,
-	/// What is typed, taken in order.
-	input: Sender<Bytes>,
+	typed: TypedSender,
 	/// Closed once the program has ended and the session says so.
 	ended: Receiver<()>,
 	/// Holds the program, ending it as it drops.
 	_task: AsyncTask,
+}
+
+/// Types to a [`PtySession`]'s program, each write whole and in order.
+#[derive(Clone)]
+struct TypedSender {
+	/// The writes, bounded by what they hold, never by their count.
+	writes: Sender<Bytes>,
+	/// The bytes of those the program has yet to read.
+	waiting: Arc<AtomicUsize>,
+	/// Wakes a write waiting for room.
+	room: (Sender<()>, Receiver<()>),
+}
+
+/// What a [`TypedSender`] types, read by the task writing it to the program.
+struct TypedReceiver {
+	writes: Receiver<Bytes>,
+	waiting: Arc<AtomicUsize>,
+	room: Sender<()>,
+}
+
+impl TypedSender {
+	fn new() -> (Self, TypedReceiver) {
+		let (sender, writes) = async_channel::unbounded();
+		let room = async_channel::bounded(1);
+		let waiting = Arc::<AtomicUsize>::default();
+		let receiver = TypedReceiver {
+			writes,
+			waiting: waiting.clone(),
+			room: room.0.clone(),
+		};
+		(
+			Self {
+				writes: sender,
+				waiting,
+				room,
+			},
+			receiver,
+		)
+	}
+
+	/// Whether less than [`TYPED`](PtySessionProcess::TYPED) waits for the
+	/// program.
+	fn has_room(&self) -> bool {
+		self.waiting.load(Ordering::Acquire) < PtySessionProcess::TYPED
+	}
+
+	/// Types `bytes`, however much waits already.
+	fn push(&self, bytes: Bytes) -> Result {
+		let len = bytes.len();
+		self.waiting.fetch_add(len, Ordering::AcqRel);
+		self.writes.try_send(bytes).map_err(|_| {
+			self.waiting.fetch_sub(len, Ordering::AcqRel);
+			PtySession::program_ended()
+		})
+	}
+
+	/// Types `bytes` once there is room.
+	async fn send(&self, bytes: Bytes) -> Result {
+		while !self.has_room() {
+			self.room
+				.1
+				.recv()
+				.await
+				.map_err(|_| PtySession::program_ended())?;
+		}
+		self.push(bytes)?;
+		// one wake may be room for several
+		if self.has_room() {
+			self.room.0.try_send(()).ok();
+		}
+		OK
+	}
+}
+
+impl TypedReceiver {
+	/// The next write, `None` once nothing can type.
+	async fn next(&self) -> Option<Bytes> {
+		let bytes = self.writes.recv().await.ok()?;
+		self.waiting.fetch_sub(bytes.len(), Ordering::AcqRel);
+		// a full channel has a wake waiting already
+		self.room.try_send(()).ok();
+		Some(bytes)
+	}
+}
+
+impl Drop for TypedReceiver {
+	fn drop(&mut self) { self.room.close(); }
 }
 
 /// Tells a log how its session ended as the task feeding it stops, however
@@ -110,9 +198,6 @@ impl core::fmt::Display for PtySessionKey {
 }
 
 impl PtySessionProcess {
-	/// How many writes wait for a program not reading them.
-	const TYPED: usize = 64;
-
 	/// Start passing bytes between `process` and the session at `entity`.
 	fn new(
 		entity: &mut EntityWorldMut,
@@ -120,7 +205,7 @@ impl PtySessionProcess {
 		command: SmolStr,
 		process: PtyProcess,
 	) -> Self {
-		let (input, typed) = async_channel::bounded(Self::TYPED);
+		let (typed, receiver) = TypedSender::new();
 		let (ending, ended) = async_channel::bounded(1);
 		// made here, since a task may be cancelled before it first runs
 		let tell_end = TellEnd {
@@ -131,10 +216,10 @@ impl PtySessionProcess {
 			pid: process.pid,
 			command,
 			control: process.control.clone(),
-			input,
+			typed,
 			ended,
 			_task: entity.run_task(move |entity| {
-				Self::hold(entity, tell_end, process, typed, ending)
+				Self::hold(entity, tell_end, process, receiver, ending)
 			}),
 		}
 	}
@@ -149,18 +234,24 @@ impl PtySessionProcess {
 	/// before.
 	///
 	/// ## Errors
-	/// Errors where the program has ended, or reads nothing and too much waits
-	/// for it already, `bytes` then dropped.
+	/// Errors where the program has read nothing for so long that 1 MiB waits
+	/// for it, `bytes` then dropped: a warning, since the fault is the
+	/// program's. One that has ended meanwhile is typed nothing.
 	pub fn try_write(&self, bytes: Bytes) -> Result {
-		self.input.try_send(bytes).map_err(|err| match err {
-			TrySendError::Full(_) => {
-				bevyhow!("the session's program reads nothing it is typed")
-			}
-			TrySendError::Closed(_) => {
-				bevyhow!("the session's program has ended")
-			}
-		})
+		if !self.typed.has_room() {
+			return bevyhow!("`{}` reads nothing it is typed", self.command)
+				.with_severity(Severity::Warning)
+				.xmap(Err);
+		}
+		self.typed.push(bytes).ok();
+		OK
 	}
+
+	/// The most bytes that wait for a program not reading them, 1 MiB: far
+	/// more than a person or its terminal's answers leave.
+	const TYPED: usize = 1024 * 1024;
+	/// The most a program's output is read at once.
+	const READ: usize = 16 * 1024;
 
 	/// Passes bytes between the program and its session until it exits, then
 	/// tells its end to the log and the entity, and drops `ending`.
@@ -168,7 +259,7 @@ impl PtySessionProcess {
 		entity: AsyncEntity,
 		mut tell_end: TellEnd,
 		process: PtyProcess,
-		typed: Receiver<Bytes>,
+		typed: TypedReceiver,
 		ending: Sender<()>,
 	) {
 		let log = tell_end.log.clone();
@@ -179,7 +270,7 @@ impl PtySessionProcess {
 			..
 		} = process;
 		let read = async {
-			let mut buffer = vec![0u8; PtyLog::MIN_BOUND];
+			let mut buffer = vec![0u8; Self::READ];
 			loop {
 				match output.read(&mut buffer).await {
 					Ok(0) => break,
@@ -199,7 +290,7 @@ impl PtySessionProcess {
 		// a program that has closed its terminal is typed nothing more, and
 		// what waits is refused as the channel closes
 		let write = async move {
-			while let Ok(bytes) = typed.recv().await {
+			while let Some(bytes) = typed.next().await {
 				if input.write_all(&bytes).await.is_err()
 					|| input.flush().await.is_err()
 				{
@@ -260,13 +351,15 @@ impl PtySession {
 	/// ## Errors
 	/// Errors where the program has ended.
 	pub async fn write(session: &AsyncEntity, bytes: Bytes) -> Result {
-		let input = session
-			.get::<PtySessionProcess, _>(|process| process.input.clone())
-			.await?;
-		input
+		session
+			.get::<PtySessionProcess, _>(|process| process.typed.clone())
+			.await?
 			.send(bytes)
 			.await
-			.map_err(|_| bevyhow!("the session's program has ended"))
+	}
+
+	fn program_ended() -> BevyError {
+		bevyhow!("the PTY session's program has ended")
 	}
 
 	/// Give `session`'s terminal `size`, told to its program and numbered in
@@ -288,7 +381,7 @@ impl PtySession {
 		if let PtySessionState::Ended { .. } =
 			session.get_or_else::<PtySessionState>()?
 		{
-			bevybail!("the session's program has ended");
+			return Err(Self::program_ended());
 		}
 		session
 			.get_or_else::<PtySessionProcess>()?
@@ -680,14 +773,15 @@ mod test {
 			for number in 0..40 {
 				script.print(line(number));
 			}
-			// it prints no more than the bound until it is read
-			for _ in 0..200 {
+			while !log.entries().outpaces_terminal() {
 				async_ext::yield_now().await;
 			}
-			log.entries().last_seq().xpect_less_than(6);
+			// half the bound and the entry that passed it, however long it waits
+			let most = PtyLog::MIN_BOUND / 2 + 5 * 1024;
 			while taken.len() < 41 {
-				taken.extend(log.take());
 				async_ext::yield_now().await;
+				log.entries().untaken_bytes().xpect_less_than(most);
+				taken.extend(log.take());
 			}
 			taken
 				.iter()
@@ -705,6 +799,48 @@ mod test {
 						.collect::<Vec<_>>(),
 				);
 			log.take().xpect_empty();
+		})
+		.await;
+	}
+
+	/// REGRESSION: what was typed faster than the runtime's tasks ran was lost
+	/// past the 64th write, a key among the moves of a pointer. A program is
+	/// typed all of it in order, until 1 MiB waits.
+	#[beet_core::test]
+	async fn types_every_write() {
+		with_script(PtyLog::DEFAULT_BOUND, async |session, script, _| {
+			session
+				.get::<PtySessionProcess, _>(|process| {
+					for number in 0..500 {
+						process.try_write(format!("{number}").into()).unwrap();
+					}
+				})
+				.await
+				.unwrap();
+			for number in 0..500 {
+				script
+					.typed()
+					.await
+					.xpect_eq(Some(Bytes::from(format!("{number}"))));
+			}
+
+			let bytes = Bytes::from(vec![0; PtySessionProcess::TYPED]);
+			let len = bytes.len();
+			session
+				.get::<PtySessionProcess, _>(move |process| {
+					process.try_write(bytes).unwrap();
+					process
+						.try_write("lost".into())
+						.unwrap_err()
+						.to_string()
+						.xpect_contains("`script` reads nothing");
+				})
+				.await
+				.unwrap();
+			// one that may wait does, and is typed next
+			PtySession::write(&session, "after".into()).await.unwrap();
+			script.typed().await.unwrap().len().xpect_eq(len);
+			script.typed().await.xpect_eq(Some("after".into()));
 		})
 		.await;
 	}

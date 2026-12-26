@@ -7,8 +7,8 @@ use beet_ui::prelude::*;
 /// window's: what [`TuiServer`] and [`WindowServer`] boot alike, each giving
 /// the surface itself.
 ///
-/// The surface is a session's own layer ([`SessionTheme`]), its theme seeded by
-/// the request, and browses the server's router with an in-world [`Navigator`]
+/// The surface wears its session's own theme ([`SessionTheme`]), seeded by the
+/// request, and browses the server's router with an in-world [`Navigator`]
 /// from the request's opening route.
 pub(crate) struct LocalSurface;
 
@@ -71,6 +71,9 @@ impl LocalSurface {
 		// it back here. The server is route-agnostic; a downstream plugin (eg
 		// `CardStackPlugin`) may patch a more specific opening route after boot.
 		let home = server.get(|route: &OpeningRoute| route.0.clone()).await?;
+		// what whoever is at the surface saves is kept on their device
+		#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+		LocalDevice::open(server.world()).await;
 		// whoever is at the surface is signed in before their first page, which
 		// their home's theme is worn by
 		#[cfg(all(
@@ -83,14 +86,12 @@ impl LocalSurface {
 		// the live host, spawned with a "Loading…" placeholder and *without* the
 		// navigator yet, so the first frames paint loading rather than a blank
 		// screen. It reads through the router it browses, as the navigator would
-		// anchor it, so the loading page already wears the router's theme. It is
-		// the session's own layer, which the request's theme seeds and is read
-		// back from before the first page.
+		// anchor it, so the loading page already wears the router's theme.
 		let server_entity = server.id();
-		let (host, seed) = server
+		let host = server
 			.world()
-			.with(move |world: &mut World| -> Result<(Entity, Map)> {
-				let seed = SessionTheme::seed(
+			.with(move |world: &mut World| -> Result<Entity> {
+				let pinned = SessionTheme::seed(
 					parts.params(),
 					world.resource::<AppTypeRegistry>(),
 				)?;
@@ -98,31 +99,36 @@ impl LocalSurface {
 				world.entity_mut(host).insert((
 					// whoever is at the process's own surface runs it
 					SurfaceCaller(Caller::Package),
-					SessionTheme::layer(),
+					SessionTheme::surface(pinned),
 					ScopeOf(router),
 				));
 				set_loading_page(world, host);
-				(host, seed).xok()
+				host.xok()
 			})
 			.await?;
-		SessionTheme::open(&server.world().entity(host), seed).await?;
 		// `<RoutesFolder>` discovery runs as an async task a few ticks behind boot,
 		// so the opening route is not in the tree the instant the navigator loads
 		// it. Settle it first so the home page resolves on the first load rather
 		// than flashing a "no route matched /" error; the loading placeholder shows
 		// in the meantime.
 		TemplatePending::settle(server.world()).await;
+		// what its user set of each theme there now is, read before the first page
+		let opened = UserTheme::read(&server.world().entity(host)).await;
 		// now co-locate the in-world navigator on the host: its `on_add` browses
 		// this router from `home`, binding the home page over the placeholder.
 		server
 			.world()
 			.with(move |world: &mut World| {
-				// a window may be closed before its first page
-				if let Ok(mut host) = world.get_entity_mut(host) {
-					host.insert(Navigator::in_world(router, home));
-				}
+				// a window closed before its first page leaves nothing to open,
+				// and no error
+				let Ok(mut host) = world.get_entity_mut(host) else {
+					return OK;
+				};
+				opened?;
+				host.insert(Navigator::in_world(router, home));
+				OK
 			})
-			.await;
+			.await?;
 		Ok(Some(host))
 	}
 }

@@ -24,11 +24,11 @@ mod key_shortcuts;
 pub use key_shortcuts::*;
 #[cfg(feature = "keyboard")]
 mod keyboard;
-#[cfg(feature = "keyboard")]
+#[cfg(all(feature = "views", feature = "keyboard"))]
 pub(crate) use keyboard::key_control_name;
 #[cfg(any(feature = "tui", feature = "window"))]
 pub(crate) use keyboard::paste_inputs;
-#[cfg(feature = "keyboard")]
+#[cfg(all(feature = "views", feature = "keyboard"))]
 pub(crate) use keyboard::pasted_text;
 // a form submits on the Enter its field did not take
 #[cfg(all(feature = "surface_input", feature = "template"))]

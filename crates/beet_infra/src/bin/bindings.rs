@@ -41,6 +41,7 @@ async fn main() -> Result {
 					"aws_cloudwatch_log_group",
 					"aws_cloudwatch_metric_alarm",
 					"aws_iam_access_key",
+					"aws_iam_policy",
 					"aws_iam_role",
 					"aws_iam_role_policy",
 					"aws_iam_role_policy_attachment",
