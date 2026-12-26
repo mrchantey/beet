@@ -157,6 +157,8 @@ impl LogEntries for PtyHistory {
 
 	async fn latest(&self) -> Result<u64> { self.held().latest.xok() }
 
+	fn latest_held(&self) -> Option<u64> { self.last_seq().xsome() }
+
 	async fn oldest(&self) -> Result<Option<u64>> {
 		self.held().entries.front().map(|entry| entry.seq).xok()
 	}
