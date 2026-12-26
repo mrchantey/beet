@@ -26,6 +26,7 @@ impl EnvironmentEngineProvider for DirectEngine {
 			no_closed_network: true,
 			no_read_only_share: true,
 			no_mask: true,
+			no_closed_variables: true,
 			..default()
 		}
 	}

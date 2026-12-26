@@ -97,6 +97,21 @@ impl EnvironmentEngine {
 		}
 	}
 
+	/// The engine named `id` ([`id`](Self::id)) of those this build has.
+	///
+	/// ## Errors
+	/// Errors where it has none, or none a runner starts here.
+	pub fn from_id(id: &str) -> Result<Self> {
+		match id {
+			"direct" => Self::new(DirectEngine),
+			#[cfg(all(feature = "env_sandbox", target_os = "linux"))]
+			"sandbox" => Self::new(HakoniwaEngine),
+			"container" => Self::new(PodmanEngine),
+			_ => bevybail!("no `{id}` engine runs an environment here"),
+		}
+		.xok()
+	}
+
 	/// The engine's name.
 	pub fn id(&self) -> &'static str { self.provider.id() }
 
@@ -215,6 +230,9 @@ pub struct EngineLimits {
 	/// A process cannot be started on a pseudoterminal
 	/// ([`EnvironmentEngine::start_pty`]).
 	pub no_terminal: bool,
+	/// The runtime's own variables cannot be kept from a process, which starts
+	/// with each its environment does not set.
+	pub no_closed_variables: bool,
 }
 
 impl EngineLimits {
