@@ -74,11 +74,11 @@ impl FrameWaker {
 
 	/// Drops the wakes an update about to run answers, called by a runner
 	/// before each update.
+	///
+	/// One for requests stays: the update serves them past the systems ahead
+	/// of its sync point, so what they change is wanted in another.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn clear(&self) {
-		self.frame.clear();
-		self.requests.clear();
-	}
+	pub fn clear(&self) { self.frame.clear(); }
 
 	/// Wakes the runner for the frames requested this update.
 	pub(crate) fn wake_on_request(
