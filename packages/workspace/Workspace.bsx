@@ -18,11 +18,11 @@
 				</WithSubject>
 				<Button variant=ButtonVariant::Text {PaneOp::Close}>Close</Button>
 			</PaneHeading>
+			<PaneBody {PageInstance{route:$record:page}}/>
 			<WithoutSubject>
 				<p>This has ended.</p>
 				<Button variant=ButtonVariant::Text {OpenAnother}>Open another</Button>
 			</WithoutSubject>
-			<PaneBody {PageInstance{route:$record:page}}/>
 		</Pane>
 	</Panes>
 </div>
