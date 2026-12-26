@@ -62,6 +62,8 @@ impl RequestContextStack {
 		cx: RequestContext,
 		build: impl FnOnce(&mut World) -> O,
 	) -> O {
+		// only the navigator binds a surface, which a bare target has none of
+		#[cfg(feature = "std")]
 		if let Some(surface) = cx.surface() {
 			LiveSurface::show(world, surface, cx.content());
 		}
