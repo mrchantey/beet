@@ -1,7 +1,9 @@
 use super::*;
 use beet_core::prelude::*;
 use bevy::render::ExtractSchedule;
+use bevy::render::Render;
 use bevy::render::RenderApp;
+use bevy::render::RenderSystems;
 use bevy::render::camera::extract_cameras;
 use bevy::window::Window;
 
@@ -19,21 +21,35 @@ pub struct WindowSurfacePlugin;
 
 impl Plugin for WindowSurfacePlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<PixelSurfacePlugin>()
+		app.install_types::<(
+			PixelSurfacePlugin,
+			bevy::clipboard::ClipboardPlugin,
+		)>()
 			.add_message::<bevy::window::WindowOccluded>()
 			.add_message::<bevy::window::WindowFocused>()
 			.register_type::<SurfacePainter>()
 			.add_systems(
 				PreUpdate,
-				(fit_window_surfaces, SurfacePainter::choose),
+				(
+					fit_window_surfaces,
+					SurfacePainter::choose,
+					// a paste is a view's to take as any key is
+					paste_into_windows.before(crate::view::ViewInputSet),
+				),
 			);
 		if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-			render_app.add_systems(
-				ExtractSchedule,
-				SurfacePresenter::activate_extracted
-					.before(extract_cameras)
-					.ambiguous_with_all(),
-			);
+			render_app
+				.add_systems(
+					ExtractSchedule,
+					SurfacePresenter::activate_before_extract
+						.before(extract_cameras)
+						.ambiguous_with_all(),
+				)
+				.add_systems(
+					Render,
+					PresentedFrames::wake_where_owed
+						.in_set(RenderSystems::Cleanup),
+				);
 			PixelTexture::install(render_app);
 		}
 		GpuPaint::install(app);
@@ -84,17 +100,21 @@ mod test {
 	use crate::style::properties::*;
 	use crate::style::*;
 	use beet_core::prelude::*;
+	use bevy::asset::AssetId;
 	use bevy::asset::RenderAssetUsages;
 	use bevy::camera::RenderTarget;
 	use bevy::image::Image;
-	use bevy::math::IRect;
 	use bevy::math::IVec2;
 	use bevy::math::URect;
 	use bevy::math::UVec2;
+	use bevy::render::RenderApp;
+	use bevy::render::render_asset::RenderAssets;
 	use bevy::render::render_resource::TextureFormat;
 	use bevy::render::render_resource::TextureUsages;
+	use bevy::render::texture::GpuImage;
 	use bevy::render::view::screenshot::Screenshot;
 	use bevy::render::view::screenshot::ScreenshotCaptured;
+	use bevy::shader::Shader;
 
 	/// The size of the page.
 	const SIZE: UVec2 = UVec2::new(320, 200);
@@ -102,6 +122,10 @@ mod test {
 	/// Marks the button whose text a case changes.
 	#[derive(Component)]
 	struct Counter;
+
+	/// Marks the element a case scrolls.
+	#[derive(Component)]
+	struct Scroller;
 
 	fn page() -> impl Bundle {
 		rsx! {
@@ -252,39 +276,24 @@ mod test {
 		captured.get().unwrap()
 	}
 
-	/// The boxes about each rounded corner a surface painted, where alone two
-	/// painters may cover a pixel differently.
-	fn corners(app: &App, surface: Entity) -> Vec<IRect> {
-		let around = |rect: IRect, radii: [f32; 4]| {
-			let limit = rect.size().min_element() / 2;
-			[
-				(rect.min, IVec2::new(1, 1)),
-				(IVec2::new(rect.max.x, rect.min.y), IVec2::new(-1, 1)),
-				(rect.max, IVec2::new(-1, -1)),
-				(IVec2::new(rect.min.x, rect.max.y), IVec2::new(1, -1)),
-			]
-			.into_iter()
-			.zip(radii)
-			.filter(|(_, radius)| *radius > 0.)
-			.map(move |((corner, inward), radius)| {
-				let radius = (radius as i32).min(limit) + 1;
-				IRect::from_corners(corner, corner + inward * radius)
-			})
-			.collect::<Vec<_>>()
-		};
+	/// Where a surface showed other than what the rasterizer paints.
+	fn differences(app: &App, surface: Entity, shown: &[u8]) -> Vec<IVec2> {
 		app.world()
 			.get::<PixelBuffer>(surface)
 			.unwrap()
-			.painted()
-			.unwrap()
-			.paints()
-			.flat_map(|paint| match paint.primitive {
-				Primitive::Rect { rect, radii, .. } => around(rect, radii),
-				Primitive::Ring {
-					outer, outer_radii, ..
-				} => around(outer, outer_radii),
-				_ => Vec::new(),
+			.xmap(|buffer| SurfacePainter::differences(buffer, shown))
+	}
+
+	/// The textures a gpu paints from, by id.
+	fn paint_textures(app: &App) -> HashSet<AssetId<Image>> {
+		app.sub_app(RenderApp)
+			.world()
+			.resource::<RenderAssets<GpuImage>>()
+			.iter()
+			.filter(|(_, image)| {
+				image.texture_descriptor.label == Some("surface_paint")
 			})
+			.map(|(id, _)| id)
 			.collect()
 	}
 
@@ -297,7 +306,7 @@ mod test {
 	#[beet_core::test]
 	#[ignore = "needs a gpu adapter: `just test-window`"]
 	fn window_shows_only_what_changed() {
-		for painter in [SurfacePainter::Raster, SurfacePainter::Gpu] {
+		for painter in [SurfacePainter::Cpu, SurfacePainter::Gpu] {
 			let picture =
 				PixelFrame::filled(UVec2::splat(24), [200, 0, 0, 255]);
 			let (mut app, surface, image) = presented(
@@ -318,13 +327,14 @@ mod test {
 				frame_count(app, surface).xpect_eq(count);
 				let shown = read_back(app, &image);
 				// a screenshot is a frame of its own
-				shown
-					.iter()
-					.zip(painted(app, surface))
-					.map(|(shown, painted)| shown.abs_diff(painted))
-					.max()
-					.unwrap()
-					.xpect_less_or_equal_to(2);
+				match painter {
+					SurfacePainter::Gpu => {
+						differences(app, surface, &shown).xpect_empty();
+					}
+					_ => {
+						(shown == painted(app, surface)).xpect_true();
+					}
+				}
 				frame_count(app, surface)
 			};
 			let button = app
@@ -351,59 +361,105 @@ mod test {
 	}
 
 	/// A gpu paints the list as the rasterizer does: within two levels of a
-	/// channel everywhere, at every straight edge, clip and glyph, but for the
-	/// antialiasing of a rounded corner.
+	/// channel at every straight edge, clip and glyph, and at a rounded corner
+	/// as closely as two pictures of one shape agree.
 	#[beet_core::test]
 	#[ignore = "needs a gpu adapter: `just test-window`"]
 	fn a_gpu_paints_as_the_rasterizer() {
 		for scale in [1., 2.] {
 			let size = (UVec2::new(320, 560).as_vec2() * scale).as_uvec2();
-			let [rastered, painted] =
-				[SurfacePainter::Raster, SurfacePainter::Gpu].map(|painter| {
-					let (mut app, surface, image) =
-						presented(gallery(), painter, size, scale);
-					app.world()
-						.get::<PixelBuffer>(surface)
-						.unwrap()
-						.is_rastered()
-						.xpect_eq(painter == SurfacePainter::Raster);
-					let shown = read_back(&mut app, &image);
-					(shown, corners(&app, surface))
-				});
-			let (corners, rastered, painted) =
-				(rastered.1, rastered.0, painted.0);
-			let width = size.x as usize;
-			let apart = rastered
-				.chunks_exact(4)
-				.zip(painted.chunks_exact(4))
-				.enumerate()
-				.map(|(index, (left, right))| {
-					let apart = left
-						.iter()
-						.zip(right)
-						.map(|(left, right)| left.abs_diff(*right))
-						.max()
-						.unwrap();
-					let position = IVec2::new(
-						(index % width) as i32,
-						(index / width) as i32,
-					);
-					(position, apart)
-				})
-				.filter(|(position, apart)| {
-					*apart > 2
-						&& !corners.iter().any(|corner| {
-							position.cmpge(corner.min).all()
-								&& position.cmplt(corner.max).all()
-						})
-				})
-				.collect::<Vec<_>>();
+			let (mut app, surface, image) =
+				presented(gallery(), SurfacePainter::Gpu, size, scale);
+			let buffer = app.world().get::<PixelBuffer>(surface).unwrap();
+			buffer.is_rastered().xpect_false();
+			let shown = read_back(&mut app, &image);
+			differences(&app, surface, &shown).xpect_empty();
 			let raster =
 				|pixels: &[u8]| Raster::from_rgba(size, pixels).unwrap();
-			let (rastered, painted) = (raster(&rastered), raster(&painted));
-			let agreement = rastered.agreement(&painted).unwrap();
-			apart.xpect_empty();
-			agreement.agrees_as_shapes().xpect_true();
+			raster(&shown).xpect_agrees_with(&raster(&painted(&app, surface)));
 		}
+	}
+
+	/// A drawing and a scaled picture are drawn from the textures they had
+	/// wherever they scroll to, and a surface leaves none of them behind.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn a_gpu_keeps_only_the_textures_shown() {
+		let picture = PixelFrame::filled(UVec2::splat(8), [200, 0, 0, 255]);
+		let page = rsx! {
+			<div {Scroller} {inline_class![
+				(MaxHeight, Length::Px(120.)),
+				(OverflowYProp, Overflow::Auto),
+			]}>
+				<svg viewBox="0 0 90 30"><circle cx="25.3" cy="15.4" r="12.7" fill="#d04020"/></svg>
+				<img {picture} {inline_class![
+					(Width, Length::Px(20.)),
+					(Height, Length::Px(20.)),
+				]}/>
+				<p>"first"</p><p>"second"</p><p>"third"</p><p>"fourth"</p>
+			</div>
+		};
+		let (mut app, surface, image) =
+			presented(page, SurfacePainter::Gpu, SIZE, 1.);
+		let textures = paint_textures(&app);
+		// the face, the drawing and the picture
+		textures.len().xpect_eq(3);
+		let scroller = app
+			.world_mut()
+			.query_filtered::<Entity, With<Scroller>>()
+			.single(app.world())
+			.unwrap();
+		let count = frame_count(&app, surface);
+		app.world_mut().entity_mut(scroller).insert(ScrollPosition {
+			offset: IVec2::new(0, 7),
+			..default()
+		});
+		step_until(&mut app, |app| frame_count(app, surface) > count);
+		let shown = read_back(&mut app, &image);
+		differences(&app, surface, &shown).xpect_empty();
+		paint_textures(&app).xpect_eq(textures);
+
+		app.world_mut().entity_mut(surface).despawn();
+		app.update();
+		app.update();
+		// the face alone, which every surface shares
+		paint_textures(&app).len().xpect_eq(1);
+	}
+
+	/// A frame drawn while the pipeline's shader is not loaded shows nothing,
+	/// so it is owed until one is drawn with it.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn a_gpu_owes_a_frame_drawn_without_its_shader() {
+		let (mut app, surface, image) =
+			presented(page(), SurfacePainter::Gpu, SIZE, 1.);
+		let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
+		let id = shaders
+			.iter()
+			.find(|(_, shader)| shader.path.ends_with("bevy_ui_render/ui.wesl"))
+			.map(|(id, _)| id)
+			.unwrap();
+		let shader = shaders.remove(id).unwrap();
+		let count = frame_count(&app, surface);
+		let button = app
+			.world_mut()
+			.query_filtered::<&Children, With<Counter>>()
+			.single(app.world())
+			.unwrap()[0];
+		app.world_mut()
+			.entity_mut(button)
+			.insert(Value::from("counted 1"));
+		for _ in 0..5 {
+			app.update();
+		}
+		frame_count(&app, surface).xpect_eq(count);
+
+		app.world_mut()
+			.resource_mut::<Assets<Shader>>()
+			.insert(id, shader)
+			.unwrap();
+		step_until(&mut app, |app| frame_count(app, surface) > count);
+		let shown = read_back(&mut app, &image);
+		differences(&app, surface, &shown).xpect_empty();
 	}
 }

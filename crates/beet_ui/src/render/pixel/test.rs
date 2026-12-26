@@ -46,7 +46,7 @@ fn painted_texts(world: &World, root: Entity) -> Vec<String> {
 	world
 		.get::<PixelBuffer>(root)
 		.unwrap()
-		.painted()
+		.display_list()
 		.unwrap()
 		.paints()
 		.filter_map(|paint| match &paint.primitive {
@@ -408,7 +408,7 @@ fn a_picture_grows_with_the_scale() {
 		world
 			.get::<PixelBuffer>(root)
 			.unwrap()
-			.painted()
+			.display_list()
 			.unwrap()
 			.paints()
 			.find_map(|paint| match &paint.primitive {
@@ -493,6 +493,29 @@ fn a_page_bound_late_is_styled_for_its_surface() {
 		world.run_schedule(PostParseTree);
 		painted_texts(&world, surface).xpect_eq(vec!["Bound".to_string()]);
 		raster(&world, surface)
+	});
+	(early == late).xpect_true();
+}
+
+/// A tree styled before its root is a surface takes that surface's medium as
+/// it becomes one.
+#[beet_core::test]
+fn a_root_made_a_surface_late_is_styled_for_it() {
+	let [early, late] = [false, true].map(|is_late| {
+		let mut world = world(vec![]);
+		let root = world
+			.spawn(Classes::new([classes::PAGE]))
+			.with_child(rsx! { <main><h1>"Bound"</h1></main> })
+			.id();
+		if is_late {
+			world.run_schedule(PostParseTree);
+		}
+		world
+			.entity_mut(root)
+			.insert(PixelBuffer::new(UVec2::new(240, 60), PixelFormat::Rgb888));
+		world.run_schedule(PostParseTree);
+		painted_texts(&world, root).xpect_eq(vec!["Bound".to_string()]);
+		raster(&world, root)
 	});
 	(early == late).xpect_true();
 }

@@ -159,7 +159,7 @@ impl PixelFrame {
 	}
 
 	/// The byte the pixel at `position` starts at.
-	fn index(&self, position: UVec2) -> usize {
+	pub(crate) fn index(&self, position: UVec2) -> usize {
 		(position.y as usize * self.size.x as usize + position.x as usize)
 			* Self::BYTES_PER_PIXEL
 	}

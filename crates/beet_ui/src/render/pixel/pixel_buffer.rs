@@ -9,7 +9,7 @@ use bevy::math::UVec2;
 /// A surface of pixels, a panel's frame or a picture rendered to a file: its
 /// tree is laid out in pixels ([`SurfaceMetrics::pixel`]), its text set in a
 /// bitmap face, and each frame listed as the primitives it paints
-/// ([`Self::painted`]), the rectangles it changed left as [`Self::damage`].
+/// ([`Self::display_list`]), the rectangles it changed left as [`Self::damage`].
 ///
 /// The list is painted into [`Self::bytes`] in the surface's [`PixelFormat`],
 /// unless what shows the surface paints the list itself, ie a gpu
@@ -31,9 +31,9 @@ pub struct PixelBuffer {
 	bytes: Vec<u8>,
 	/// Whether each frame's list is painted into the bytes.
 	is_rastered: bool,
-	/// The rectangles repainted since the damage was last taken.
+	/// The rectangles that changed since the damage was last taken.
 	damage: Vec<IRect>,
-	/// What the last paint drew, compared with the next to find its damage.
+	/// The last frame's list, compared with the next to find its damage.
 	painted: Option<DisplayList>,
 }
 
@@ -124,7 +124,8 @@ impl PixelBuffer {
 		}
 	}
 
-	/// The frame, row by row in [`Self::format`], ready for a panel.
+	/// The frame, row by row in [`Self::format`], ready for a panel, and empty
+	/// where it is not [rastered](Self::is_rastered).
 	pub fn bytes(&self) -> &[u8] { &self.bytes }
 
 	/// Resize to `size`, painted whole by the next frame.
@@ -146,24 +147,29 @@ impl PixelBuffer {
 		self.painted = None;
 	}
 
-	/// The color at `pos`, `None` outside the surface.
+	/// The color at `pos`, `None` outside the surface or where it is not
+	/// [rastered](Self::is_rastered).
 	pub fn rgb(&self, pos: UVec2) -> Option<[u8; 3]> {
-		(pos.x < self.size.x && pos.y < self.size.y).then(|| {
-			let index = self.format.index(self.size, pos);
-			self.format.read(&self.bytes[index..])
-		})
+		if pos.cmpge(self.size).any() {
+			return None;
+		}
+		let index = self.format.index(self.size, pos);
+		self.bytes
+			.get(index..)
+			.filter(|bytes| !bytes.is_empty())
+			.map(|bytes| self.format.read(bytes))
 	}
 
 	/// The frame as straight rgba, row by row, as an image encoder takes it,
 	/// painted from its list here where the surface is not
 	/// [rastered](Self::is_rastered).
 	pub fn to_rgba(&self) -> Vec<u8> {
-		if !self.is_rastered
-			&& let Some(list) = &self.painted
-		{
+		if !self.is_rastered {
 			let mut raster = Self::new(self.size, PixelFormat::Rgb888);
 			raster.paper = self.paper;
-			raster.paint(list.clone(), &mut default());
+			if let Some(list) = &self.painted {
+				raster.paint(list.clone(), &mut default());
+			}
 			return raster.to_rgba();
 		}
 		let mut rgba =
@@ -175,18 +181,18 @@ impl PixelBuffer {
 		rgba
 	}
 
-	/// The rectangles repainted since the damage was last taken.
+	/// The rectangles that changed since the damage was last taken.
 	pub fn damage(&self) -> &[IRect] { &self.damage }
 
-	/// Takes the rectangles repainted since the damage was last taken, the
+	/// Takes the rectangles that changed since the damage was last taken, the
 	/// regions a panel sends.
 	pub fn take_damage(&mut self) -> Vec<IRect> {
 		core::mem::take(&mut self.damage)
 	}
 
-	/// Every primitive the last frame painted, `None` before the first: a
-	/// surface's paint whether or not it was [rastered](Self::is_rastered).
-	pub fn painted(&self) -> Option<&DisplayList> { self.painted.as_ref() }
+	/// Every primitive of the last frame, `None` before the first, whether or
+	/// not it was [rastered](Self::is_rastered).
+	pub fn display_list(&self) -> Option<&DisplayList> { self.painted.as_ref() }
 
 	/// Paint `list`, repainting only what differs from the last list painted,
 	/// or everything on the first paint, or where nothing is

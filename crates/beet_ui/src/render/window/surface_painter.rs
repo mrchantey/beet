@@ -1,5 +1,9 @@
 use super::*;
 use beet_core::prelude::*;
+#[cfg(any(test, feature = "testing"))]
+use bevy::math::IRect;
+#[cfg(any(test, feature = "testing"))]
+use bevy::math::IVec2;
 use bevy::render::camera::CameraRenderGraph;
 use bevy::render::renderer::RenderAdapterInfo;
 use wgpu_types::DeviceType;
@@ -12,12 +16,13 @@ use wgpu_types::DeviceType;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 pub enum SurfacePainter {
-	/// [`Self::Gpu`] on a gpu, and [`Self::Raster`] where the adapter is a
+	/// [`Self::Gpu`] on a gpu, and [`Self::Cpu`] where the adapter is a
 	/// software one, which would only rasterize the page the longer way.
 	#[default]
 	Auto,
-	/// The cpu, into the surface's bytes, of which the gpu shows what changed.
-	Raster,
+	/// The rasterizer, into the surface's bytes, of which the gpu shows what
+	/// changed.
+	Cpu,
 	/// The gpu, from the list, through Bevy's ui pipeline.
 	Gpu,
 }
@@ -27,7 +32,7 @@ impl SurfacePainter {
 	fn is_gpu(&self, device_type: DeviceType) -> bool {
 		match self {
 			Self::Auto => device_type != DeviceType::Cpu,
-			Self::Raster => false,
+			Self::Cpu => false,
 			Self::Gpu => true,
 		}
 	}
@@ -50,6 +55,66 @@ impl SurfacePainter {
 				false => CameraRenderGraph::new(ShowSurface),
 			};
 		}
+	}
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl SurfacePainter {
+	/// Where `shown`, the rgba a surface of `buffer` showed, is more than two
+	/// levels of a channel from the rasterizer's own picture of its list, but
+	/// for the box about each rounded corner, which each painter antialiases
+	/// in its own way.
+	pub fn differences(buffer: &PixelBuffer, shown: &[u8]) -> Vec<IVec2> {
+		let corners = buffer
+			.display_list()
+			.into_iter()
+			.flat_map(DisplayList::paints)
+			.flat_map(|paint| match paint.primitive {
+				Primitive::Rect { rect, radii, .. } => {
+					Self::rounded_corners(rect, radii)
+				}
+				Primitive::Ring {
+					outer, outer_radii, ..
+				} => Self::rounded_corners(outer, outer_radii),
+				_ => Vec::new(),
+			})
+			.collect::<Vec<_>>();
+		let width = buffer.size().x as usize;
+		buffer
+			.to_rgba()
+			.chunks_exact(4)
+			.zip(shown.chunks_exact(4))
+			.enumerate()
+			.filter(|(_, (rastered, shown))| {
+				rastered
+					.iter()
+					.zip(*shown)
+					.any(|(rastered, shown)| rastered.abs_diff(*shown) > 2)
+			})
+			.map(|(index, _)| {
+				IVec2::new((index % width) as i32, (index / width) as i32)
+			})
+			.filter(|position| {
+				!corners.iter().any(|corner| corner.contains(*position))
+			})
+			.collect()
+	}
+
+	/// The box about each corner of `rect` that `radii` rounds.
+	fn rounded_corners(rect: IRect, radii: [f32; 4]) -> Vec<IRect> {
+		[
+			(rect.min, IVec2::new(1, 1)),
+			(IVec2::new(rect.max.x, rect.min.y), IVec2::new(-1, 1)),
+			(rect.max, IVec2::new(-1, -1)),
+			(IVec2::new(rect.min.x, rect.max.y), IVec2::new(1, -1)),
+		]
+		.into_iter()
+		.zip(hold_radii(radii, rect))
+		.filter(|(_, radius)| *radius > 0.)
+		.map(|((corner, inward), radius)| {
+			IRect::from_corners(corner, corner + inward * (radius as i32 + 1))
+		})
+		.collect()
 	}
 }
 

@@ -1,4 +1,5 @@
 use super::disclosure::*;
+use super::pointer_input::place_pointer;
 use super::pointer_input::pointer_input;
 use super::scroll_input::scroll_input;
 use super::scrollbar_input::scrollbar_input;
@@ -12,14 +13,15 @@ use beet_core::prelude::*;
 ///
 /// Every surface is an entity, and its driver, the terminal's bridge, a window
 /// or a panel's touch controller, writes bevy's own input messages with that
-/// entity as their `window`. A surface with a pointer carries a [`Pointer`].
+/// entity as their `window`, its pointer's by a [`PointerWriter`]. A surface
+/// with a pointer carries a [`Pointer`].
 /// The browser's native controls own all of this, so a page in one installs
 /// none of it.
 #[derive(Default)]
 pub struct SurfaceInputPlugin;
 
 /// The [`Update`] systems placing each surface's [`Pointer`] and resolving its
-/// buttons, before what scrolls or drags by them.
+/// buttons, before what scrolls by where it is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub struct PointerInputSet;
 
@@ -34,17 +36,19 @@ impl Plugin for SurfaceInputPlugin {
 			SelectPlugin,
 		)>()
 		// window messages, which no `WindowPlugin` need be there to register
+		.add_message::<bevy_window::WindowEvent>()
 		.add_message::<bevy_window::CursorMoved>()
-		.add_message::<bevy_window::CursorLeft>()
 		// the pointer first, so a wheel scrolls what this frame's own move
-		// hovered and a press on a bar reads where the pointer now is
+		// hovered
 		.add_systems(
 			Update,
 			(
 				pointer_input.in_set(PointerInputSet),
-				(scroll_input, scrollbar_input).after(PointerInputSet),
+				scroll_input.after(PointerInputSet),
 			),
 		)
+		.add_observer(place_pointer)
+		.add_observer(scrollbar_input)
 		.add_observer(toggle_details_on_click)
 		.add_observer(toggle_aria_controls_on_click);
 		#[cfg(feature = "controls")]
@@ -77,12 +81,10 @@ mod test {
 	use bevy::ecs::system::RunSystemOnce;
 	use bevy::input::ButtonState;
 	use bevy::input::mouse::MouseButton;
-	use bevy::input::mouse::MouseButtonInput;
 	use bevy::input::mouse::MouseScrollUnit;
 	use bevy::input::mouse::MouseWheel;
 	use bevy::math::IVec2;
 	use bevy::math::UVec2;
-	use bevy_window::CursorMoved;
 
 	/// The device pixels to the css px of every page here, so no case passes
 	/// by reading one as the other.
@@ -119,22 +121,20 @@ mod test {
 
 	/// Move the pointer of `surface` to `point`, in device pixels.
 	fn move_to(app: &mut App, surface: Entity, point: IVec2) {
-		app.world_mut().write_message(CursorMoved {
-			window: surface,
-			// a window gives its logical pixels
-			position: point.as_vec2() / SCALE,
-			delta: None,
-		});
+		app.world_mut()
+			.with_state::<PointerWriter, _>(|mut writer| {
+				// a window gives its logical pixels
+				writer.moved(surface, point.as_vec2() / SCALE);
+			});
 		app.update();
 	}
 
 	/// Press or release the primary button.
 	fn button(app: &mut App, surface: Entity, state: ButtonState) {
-		app.world_mut().write_message(MouseButtonInput {
-			button: MouseButton::Left,
-			state,
-			window: surface,
-		});
+		app.world_mut()
+			.with_state::<PointerWriter, _>(|mut writer| {
+				writer.button(surface, MouseButton::Left, state);
+			});
 		app.update();
 		app.update();
 	}
@@ -174,13 +174,16 @@ mod test {
 		let (_, point) = middle(&mut app, "div");
 		move_to(&mut app, surface, point);
 		let mut wheel = |unit, y| {
-			app.world_mut().write_message(MouseWheel {
-				unit,
-				x: 0.,
-				y,
-				window: surface,
-				phase: bevy::input::touch::TouchPhase::Moved,
-			});
+			app.world_mut()
+				.with_state::<PointerWriter, _>(|mut writer| {
+					writer.wheel(MouseWheel {
+						unit,
+						x: 0.,
+						y,
+						window: surface,
+						phase: bevy::input::touch::TouchPhase::Moved,
+					});
+				});
 			app.update();
 			offset(&mut app)
 		};
@@ -275,11 +278,14 @@ mod test {
 		let rect = app.world().get::<LayoutRect>(button_entity).unwrap().0;
 		let edge = IVec2::new(rect.min.x + 1, rect.max.y - 1);
 		move_to(&mut app, surface, edge);
-		app.world_mut().write_message(MouseButtonInput {
-			button: MouseButton::Right,
-			state: ButtonState::Released,
-			window: surface,
-		});
+		app.world_mut()
+			.with_state::<PointerWriter, _>(|mut writer| {
+				writer.button(
+					surface,
+					MouseButton::Right,
+					ButtonState::Released,
+				);
+			});
 		app.update();
 		clicks.len().xpect_eq(0);
 		button(&mut app, surface, ButtonState::Pressed);
@@ -292,5 +298,94 @@ mod test {
 			.unwrap()
 			.position
 			.xpect_eq(Some((edge + IVec2::new(0, 6)).as_vec2()));
+	}
+	/// A press lands where the pointer was as the button went down, whatever
+	/// it did before and after within the frame: on what it pressed, at the
+	/// point along a track, and on the thumb that point was on.
+	#[beet_core::test]
+	fn a_press_lands_where_the_button_went_down() {
+		let (mut app, surface) =
+			pixel_app((Record::inline(value!({ "gap": 50 })), rsx! {
+				<main>
+					<button>"Go"</button>
+					<Slider field={FieldRef::new("gap")} step=10.0/>
+				</main>
+			}));
+		let clicks = Store::<Vec<Entity>>::default();
+		let seen = clicks.clone();
+		app.add_observer(move |ev: On<PointerUp>| {
+			if ev.event_target() == ev.original_event_target() {
+				seen.push(ev.event_target());
+			}
+		});
+		// press at one point, let go at another and be gone from both, all
+		// before the page hears of any
+		let sweep = |app: &mut App, from: IVec2, to: IVec2| {
+			let position = |point: IVec2| point.as_vec2() / SCALE;
+			app.world_mut()
+				.with_state::<PointerWriter, _>(|mut writer| {
+					writer
+						.moved(surface, position(from))
+						.button(
+							surface,
+							MouseButton::Left,
+							ButtonState::Pressed,
+						)
+						.moved(surface, position(to))
+						.button(
+							surface,
+							MouseButton::Left,
+							ButtonState::Released,
+						)
+						.moved(surface, position(IVec2::new(790, 390)));
+				});
+			app.update();
+			app.update();
+		};
+		let (button, point) = middle(&mut app, "button");
+		sweep(&mut app, point, point);
+		clicks.get().xpect_eq(vec![button]);
+
+		let (slider, _) = middle(&mut app, "input");
+		let height =
+			app.world().get::<LayoutRect>(slider).unwrap().0.center().y;
+		let (track, _) = app
+			.world_mut()
+			.run_system_once(move |hit: SurfaceHit| {
+				hit.text_line_at(surface, slider, height)
+			})
+			.unwrap()
+			.unwrap();
+		sweep(&mut app, track.center(), track.min + IVec2::splat(4));
+		app.world()
+			.get::<Record>(surface)
+			.unwrap()
+			.value
+			.get("gap")
+			.unwrap()
+			.clone()
+			.xpect_eq(Value::Int(0));
+
+		let (mut app, surface) = scroller();
+		let (scroller, _) = middle(&mut app, "div");
+		let rect = app.world().get::<LayoutRect>(scroller).unwrap().0;
+		let grip = IVec2::new(rect.max.x - 1, rect.min.y + 2);
+		app.world_mut()
+			.with_state::<PointerWriter, _>(|mut writer| {
+				let position = |point: IVec2| point.as_vec2() / SCALE;
+				writer
+					.moved(surface, position(grip))
+					.button(surface, MouseButton::Left, ButtonState::Pressed)
+					.moved(surface, position(IVec2::new(grip.x, rect.max.y)))
+					.button(surface, MouseButton::Left, ButtonState::Released)
+					.moved(surface, position(grip));
+			});
+		app.update();
+		app.update();
+		let scroll = app
+			.world()
+			.get::<crate::prelude::ScrollPosition>(scroller)
+			.unwrap();
+		scroll.offset.y.xpect_eq(scroll.max.y);
 	}
 }

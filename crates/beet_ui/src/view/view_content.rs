@@ -103,8 +103,8 @@ impl ContentUnit {
 pub(crate) struct ContentPlace {
 	/// The content's top left, moved by the view's own scroll.
 	pub origin: IVec2,
-	/// What of the content shows: the view's scrollport, within what its
-	/// ancestors clip it to.
+	/// What of the content shows: a scrolled view's scrollport, any other's
+	/// content box, within what its ancestors clip it to.
 	pub clip: Clip,
 }
 
@@ -116,11 +116,14 @@ impl ContentPlace {
 		surface: SurfaceContext,
 		cx: PaintContext,
 	) -> Self {
-		let port =
-			translate_rect(scrollport_rect(node, query, surface), cx.offset);
+		let flow = flow_rect(node, query, surface);
+		let shown = match node.is_scroll_container() {
+			true => scrollport_rect(node, query, surface),
+			false => flow,
+		};
 		Self {
-			origin: port.min - node.scroll_offset(),
-			clip: Clip(cx.clip.intersect(port)),
+			origin: flow.min + cx.offset - node.scroll_offset(),
+			clip: Clip(cx.clip.intersect(translate_rect(shown, cx.offset))),
 		}
 	}
 }
@@ -160,9 +163,9 @@ pub(super) fn offer_sizes(
 		let Some(content) = node.view_content() else {
 			continue;
 		};
-		let port = scrollport_rect(&node, &charcell, surface);
+		let flow = flow_rect(&node, &charcell, surface);
 		let size = ContentUnit::new(content, &node, surface)
-			.to_subject(port.size().max(IVec2::ZERO).as_uvec2());
+			.to_subject(flow.size().max(IVec2::ZERO).as_uvec2());
 		// a view with no room, ie one hidden, leaves its subject as it was
 		if size.cmpeq(UVec2::ZERO).any() {
 			continue;

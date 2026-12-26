@@ -3,8 +3,9 @@ use beet_core::prelude::*;
 use bevy::app::PluginGroupBuilder;
 
 /// The part of bevy's render stack a [`SurfacePresenter`] needs: a renderer,
-/// its assets and shaders, cameras and the camera driven graph, then
-/// [`WindowSurfacePlugin`]. No scene, sprite, `bevy_ui`, focus or picking.
+/// its assets and shaders, cameras and the camera driven graph, the ui pipeline
+/// a gpu paints a page's list with, then [`WindowSurfacePlugin`]. No scene, no
+/// sprite, and none of `bevy_ui`'s own plugins, its layout, focus or picking.
 ///
 /// Added beside a runner and the time and task pool plugins every app has, ie
 /// [`MinimalPlugins`], and before any plugin reading what it adds. Without an
