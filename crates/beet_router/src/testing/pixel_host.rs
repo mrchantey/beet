@@ -107,6 +107,14 @@ impl PixelHost {
 		self.app.world().get::<PixelBuffer>(self.host).unwrap()
 	}
 
+	/// What is painted once nothing is loading, every transition over.
+	pub async fn picture(&mut self) -> Raster {
+		self.settle_tasks().await;
+		self.settle(60);
+		let buffer = self.buffer();
+		Raster::from_rgba(buffer.size(), &buffer.to_rgba()).unwrap()
+	}
+
 	/// The text of every element that painted some, in paint order.
 	fn blocks(&self) -> Vec<TextBlock> {
 		self.buffer()
