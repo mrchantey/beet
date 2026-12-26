@@ -523,8 +523,10 @@ impl UserRecordsPart {
 			})
 			.collect::<Vec<_>>();
 		format!(
-			"This site keeps up to {} of records for you since {}{}.{}{}",
-			Self::bytes(host.records_bytes),
+			"This site keeps {} of records for you, at most {}, since \
+			 {}{}.{}{}",
+			Self::bytes(host.records_bytes.0),
+			Self::bytes(host.records_bytes.1),
 			since.format_iso8601_mins(),
 			match used.is_empty() {
 				true => String::new(),
@@ -1220,7 +1222,7 @@ mod test {
 			says: "Free while this is tried out.".into(),
 			is_open: true,
 			backup_days: 30,
-			records_bytes: 50_000_000,
+			records_bytes: (2_000, 50_000_000),
 			..default()
 		};
 		let kept_by = |host: &KeptHost| KeptRecords {
@@ -1259,7 +1261,9 @@ mod test {
 			..host.clone()
 		}));
 		text(&mut world, page)
-			.xpect_contains("up to 50 MB of records for you since 2025-10-09")
+			.xpect_contains(
+				"keeps 2 KB of records for you, at most 50 MB, since 2025-10-09",
+			)
 			.xpect_contains("12 of 500 calls, 3 KB of 1.0 GB sent")
 			.xpect_contains("For now it was suspended (a rehearsal).")
 			.xpect_contains("Erase them<")

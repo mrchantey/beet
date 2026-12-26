@@ -33,6 +33,7 @@ impl Plugin for SitePlugin {
 		#[cfg(all(feature = "json", feature = "scene"))]
 		app.install_types::<ServeRecords>()
 			.register_type::<ListAccounts>()
+			.register_type::<ExportAccount>()
 			.register_type::<SuspendAccount>()
 			.register_type::<ResumeAccount>()
 			.register_type::<PlanAccount>()

@@ -71,11 +71,7 @@ impl SqlTable {
 	/// index is snake case, a field dotted segments free of quotes.
 	pub fn new(spec: &TableSpec) -> Result<Self> {
 		let name = spec.name.clone();
-		if !(Self::is_snake(&name) || spec.collection().is_some()) {
-			bevybail!(
-				"invalid sql table name `{name}`: expected [a-z][a-z0-9_]* or an NSID"
-			);
-		}
+		spec.check_name()?;
 		if name == "blobs" {
 			bevybail!("`blobs` is the sql blob table, not a row table");
 		}
@@ -83,7 +79,7 @@ impl SqlTable {
 			.indexes
 			.iter()
 			.map(|index| {
-				if !Self::is_snake(&index.name) {
+				if !TableSpec::is_snake(&index.name) {
 					bevybail!(
 						"invalid index name `{}`: expected [a-z][a-z0-9_]*",
 						index.name
@@ -107,15 +103,6 @@ impl SqlTable {
 			indexes,
 		}
 		.xok()
-	}
-
-	fn is_snake(name: &str) -> bool {
-		name.chars()
-			.next()
-			.is_some_and(|first| first.is_ascii_lowercase())
-			&& name.chars().all(|ch| {
-				ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_'
-			})
 	}
 
 	/// The `json_extract` of a dotted field path, each segment quoted.

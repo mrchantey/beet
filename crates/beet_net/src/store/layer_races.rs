@@ -453,7 +453,7 @@ impl SyncDevice {
 }
 
 impl TableStoreRow for SyncDevice {
-	fn table_name() -> SmolStr { "sync-device".into() }
+	fn table_name() -> SmolStr { "sync_device".into() }
 	fn key(&self) -> TableKey { Self::KEY.into() }
 }
 
@@ -487,7 +487,7 @@ impl TableStoreRow for WriteReceipt {
 }
 
 impl TableStoreRow for UpstreamWrite {
-	fn table_name() -> SmolStr { "sync-written".into() }
+	fn table_name() -> SmolStr { "sync_written".into() }
 	fn key(&self) -> TableKey {
 		// one record may be repaired, by each of its marks, and then changed
 		// in one sync
@@ -569,7 +569,7 @@ struct ReplacedRow {
 }
 
 impl TableStoreRow for ReplacedRow {
-	fn table_name() -> SmolStr { "sync-replaced".into() }
+	fn table_name() -> SmolStr { "sync_replaced".into() }
 	fn key(&self) -> TableKey {
 		Self::key_of(&self.table, &self.record, &self.cid)
 	}

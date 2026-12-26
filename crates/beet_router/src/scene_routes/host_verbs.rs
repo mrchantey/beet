@@ -1,12 +1,13 @@
 //! The verbs of whoever runs a runtime that keeps records for the accounts
 //! asking it to ([`HostTerms`]): `accounts`, `accounts/suspend`,
-//! `accounts/resume`, `accounts/plan` and `accounts/end`.
+//! `accounts/resume`, `accounts/plan`, `accounts/export` and `accounts/end`.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
 
-/// Lists the accounts a package's runtime keeps records for as a json array,
+/// Lists the accounts that asked a package's runtime to keep records as a json
+/// array, any since ended with when,
 /// in the order of their dids: each with its plan, whether it is suspended, the
 /// bytes it keeps and what was done for it this month and the one before, so
 /// what each costs is a sum over them. A line whose account is not there is
@@ -53,8 +54,7 @@ pub async fn SuspendAccount(
 	let account = HostVerbs::account(&cx.caller, &did).await?;
 	account
 		.host
-		.terms()
-		.suspend(&account.tables, SmolStr::from(reason).xsome())
+		.suspend(&account.did, &account.tables, SmolStr::from(reason).xsome())
 		.await?;
 	account.answer().await
 }
@@ -70,7 +70,10 @@ pub async fn ResumeAccount(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let account = HostVerbs::account(&cx.caller, &did).await?;
-	account.host.terms().suspend(&account.tables, None).await?;
+	account
+		.host
+		.suspend(&account.did, &account.tables, None)
+		.await?;
 	account.answer().await
 }
 
@@ -89,8 +92,63 @@ pub async fn PlanAccount(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let account = HostVerbs::account(&cx.caller, &did).await?;
-	account.host.terms().put_on(&account.tables, &plan).await?;
+	account
+		.host
+		.put_on(&account.did, &account.tables, &plan)
+		.await?;
 	account.answer().await
+}
+
+/// Writes every record kept for the account `--did` to one SQLite file in a blob
+/// store, a table a collection, for a person asking for theirs who has no
+/// device to move them by. Nothing else of its partition goes along, ie what it
+/// let a vendor be answered with.
+///
+/// ```sh
+/// beet --main=main.bsx accounts/export --did=did:web:ada.example --dest=fs:exports --path=ada.db
+/// ```
+#[action]
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+pub async fn ExportAccount(
+	/// The account.
+	#[param]
+	did: String,
+	/// The blob store the file is written to, ie `fs:exports`.
+	#[param]
+	dest: StoreUri,
+	/// The file's path in `dest`, ie `ada.db`.
+	#[param]
+	path: String,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let account = HostVerbs::account(&cx.caller, &did).await?;
+	if account.host.line(&account.did).await?.is_none() {
+		bevybail!("`{did}` never asked this runtime to keep anything");
+	}
+	cfg_if! {
+		if #[cfg(feature = "sqlite")] {
+			let collections = account.records.collections();
+			TableExport::new(account.tables.clone())
+				.with_tables(
+					collections
+						.0
+						.iter()
+						.map(|kept| TableSpec::new(kept.name.as_str()))
+						.collect(),
+				)
+				.run(&BlobStore::from_uri(&dest)?, &FwdPath::new(path)?)
+				.await?
+				.xref()
+				.xmap(Response::with_json)
+		} else {
+			let _ = (dest, path);
+			bevybail!(
+				"`accounts/export` writes a SQLite file, which this build has \
+				 no backend for (enable the `sqlite` feature)"
+			)
+		}
+	}
 }
 
 /// Keeps nothing for the account `--did` from here on, its place free for
@@ -112,10 +170,11 @@ pub async fn EndAccount(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let account = HostVerbs::account(&cx.caller, &did).await?;
-	if !erase && account.records.is_keeping_any().await? {
+	if !erase && account.records.holds_any().await? {
 		bevybail!(
-			"`{did}` keeps records here still: suspend it and give its person \
-			 time to move them, or erase them with `--erase`"
+			"`{did}` has records here still, which may be on their way to \
+			 another runtime: suspend it and give its person time to move them, \
+			 or erase them with `--erase`"
 		);
 	}
 	ServeRecords::end_account(
@@ -148,8 +207,11 @@ struct HostVerbAccount {
 pub struct AccountReport {
 	/// The account.
 	pub did: Did,
-	/// When it first asked.
+	/// When it first asked, since it last ended.
 	pub since: Timestamp,
+	/// When it ended, `None` while it is kept.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub ended: Option<Timestamp>,
 	/// The bytes of records it keeps, `None` where it could not be read.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub bytes: Option<u64>,
@@ -162,7 +224,7 @@ pub struct AccountReport {
 	/// What was done for it this month.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub used: Option<KeptUsage>,
-	/// What was in the last month before that anything was.
+	/// What was in the month before, where anything was.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub before: Option<KeptUsage>,
 	/// What is wrong with it.
@@ -216,10 +278,13 @@ impl HostVerbs {
 impl AccountReport {
 	/// The most accounts one page tells of, where it does not say.
 	const PAGE: usize = 100;
+	/// How long one is waited for.
+	const READ_WITHIN: Duration = Duration::from_secs(10);
 	/// How many are read at once.
 	const READ_AT_ONCE: usize = 8;
 
-	/// Those `caller`'s package's runtime keeps records for, in the order of
+	/// Those that ever asked `caller`'s package's runtime to keep records, in
+	/// the order of
 	/// their dids, at most `limit` of them after the did `after`.
 	///
 	/// ## Errors
@@ -239,8 +304,8 @@ impl AccountReport {
 		async_ext::join_all_bounded(
 			Self::READ_AT_ONCE,
 			lines.into_iter().map(|line| {
-				let (caller, terms) = (caller.clone(), host.terms().clone());
-				async move { Self::read(&caller, &terms, line).await }
+				let (caller, host) = (caller.clone(), host.clone());
+				async move { Self::read(&caller, &host, line).await }
 			}),
 		)
 		.await
@@ -250,19 +315,23 @@ impl AccountReport {
 	/// That of `line`'s, what is wrong with it told rather than raised.
 	async fn read(
 		caller: &AsyncEntity,
-		terms: &HostTerms,
+		host: &AccountHost,
 		line: KeptLine,
 	) -> Self {
 		let read = async {
-			let (_, tables, records) =
-				HostVerbs::kept(caller, &line.did).await?;
-			let standing = terms.standing(&tables).await?;
-			let kept = records.manage(RuntimeVerb::Standing).await?;
-			Ok::<_, BevyError>((standing, kept.bytes))
+			let (_, tables, _) = HostVerbs::kept(caller, &line.did).await?;
+			host.standing(&line.did, &tables).await
+		};
+		// one that never answers holds back no other
+		let read = async {
+			async_ext::timeout(Self::READ_WITHIN, read)
+				.await
+				.unwrap_or_else(|_| Err(bevyhow!("it does not answer")))
 		};
 		let empty = Self {
 			did: line.did.clone(),
 			since: line.since,
+			ended: line.ended,
 			bytes: None,
 			plan: None,
 			suspended: None,
@@ -275,23 +344,22 @@ impl AccountReport {
 				fault: err.to_string().xsome(),
 				..empty
 			},
-			Ok((HostStanding { account: None, .. }, _)) => Self {
-				fault: "it asked and was never heard to the end"
-					.to_string()
-					.xsome(),
-				..empty
-			},
-			Ok((standing, bytes)) => {
-				let account = standing.account;
+			Ok(HostStanding { account: None, .. }) if line.ended.is_none() => {
 				Self {
-					bytes: bytes.xsome(),
-					plan: standing.plan.label.xsome(),
-					suspended: account.and_then(|account| account.suspended),
-					used: standing.used.xsome(),
-					before: standing.before,
+					fault: "it asked or ended and was never heard to the end"
+						.to_string()
+						.xsome(),
 					..empty
 				}
 			}
+			Ok(standing) => Self {
+				bytes: standing.bytes.xsome(),
+				plan: standing.account.map(|account| account.plan),
+				suspended: standing.suspended,
+				used: standing.used.xsome(),
+				before: standing.before,
+				..empty
+			},
 		}
 	}
 }
@@ -299,6 +367,10 @@ impl AccountReport {
 impl HostVerbAccount {
 	/// What its person would be told now.
 	async fn answer(&self) -> Result<Response> {
-		Response::with_json(&self.host.terms().standing(&self.tables).await?)
+		self.host
+			.standing(&self.did, &self.tables)
+			.await?
+			.xref()
+			.xmap(Response::with_json)
 	}
 }

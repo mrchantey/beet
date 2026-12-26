@@ -311,8 +311,8 @@ pub struct KeptHost {
 	/// Each thing the plan bounds: what it is, how much of it was done this
 	/// month and the most that is.
 	pub used: Vec<(SmolStr, u64, u64)>,
-	/// The most bytes of records it keeps.
-	pub records_bytes: u64,
+	/// The bytes of records it keeps, and the most that is.
+	pub records_bytes: (u64, u64),
 	/// For how many days what they remove is still in its backups.
 	pub backup_days: u32,
 }
@@ -337,7 +337,7 @@ impl KeptHost {
 			.map(|(what, used, most)| (what.into(), used, most))
 			.collect(),
 			plan: plan.label.clone(),
-			records_bytes: plan.records_bytes,
+			records_bytes: (standing.bytes, plan.records_bytes),
 			backup_days: standing.terms.backup_days,
 		}
 	}

@@ -173,6 +173,10 @@ impl TableProvider for InMemoryTableStore {
 	fn apply(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {
 		let this = self.clone();
 		Box::pin(async move {
+			// a name no other store takes is found out here
+			for write in &writes {
+				write.table().check_name()?;
+			}
 			let mut partitions = this.partitions();
 			let rows = partitions.entry(this.partition.clone()).or_default();
 			match writes.as_slice() {

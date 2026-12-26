@@ -437,7 +437,13 @@ async fn a_native_runtime_keeps_them() {
 /// [`document`] kept for those alone that ask, on `terms`, with the verbs of
 /// whoever runs it.
 pub(super) fn hosting_document(terms: &str) -> String {
-	document("notes")
+	on_terms(document("notes"), terms)
+}
+
+/// `document` with its runtime keeping records on `terms`, and the verbs of
+/// whoever runs it.
+fn on_terms(document: String, terms: &str) -> String {
+	document
 		.replace(
 			"RuntimeTableStore)}",
 			&format!("RuntimeTableStore, HostTerms{{{terms}}})}}"),
@@ -448,6 +454,7 @@ pub(super) fn hosting_document(terms: &str) -> String {
 	<Route path="accounts/suspend" {SuspendAccount}/>
 	<Route path="accounts/resume" {ResumeAccount}/>
 	<Route path="accounts/plan" {PlanAccount}/>
+	<Route path="accounts/export" {ExportAccount}/>
 	<Route path="accounts/end" {EndAccount}/>
 </Router>"#,
 		)
@@ -506,7 +513,7 @@ pub(super) async fn hosting(
 }
 
 /// The terms [`hosting_suite`] is for.
-pub(super) const HOSTING_TERMS: &str = r#"says: "Free while this is tried out.", most: 1, plans: [{label: "trial", calls: 12}, {label: "more"}]"#;
+pub(super) const HOSTING_TERMS: &str = r#"says: "Free while this is tried out.", most: 1, plans: [{label: "trial", calls: 40}, {label: "more"}]"#;
 
 /// What the runtime `service` does for two people as it keeps records for those
 /// alone that ask it to, its operator's verbs those of `operator`: what waits on
@@ -557,7 +564,8 @@ pub(super) async fn hosting_suite(
 	other.refused().await.len().xpect_eq(1);
 	other.held(NOTE).await.xpect_eq(Some(note("mine")));
 
-	// suspended, it is told why, and reads and removes as ever
+	// suspended, it is told why, and reads and removes as ever, and asking
+	// again after ending it begins nothing afresh
 	let ada_did = ada.did().to_string();
 	verb("accounts/suspend", &[
 		("did", &ada_did),
@@ -590,7 +598,7 @@ pub(super) async fn hosting_suite(
 		.xpect_eq(Some(value!({ "text": "dear garden" })));
 
 	// the month's calls are spent, and another plan has room
-	for count in 0..12 {
+	for count in 0..40 {
 		laptop
 			.put(DRAFT, value!({ "text": (format!("draft {count}")) }))
 			.await;
@@ -598,7 +606,7 @@ pub(super) async fn hosting_suite(
 	}
 	laptop.refused().await;
 	let standing = laptop.host(HostAsk::Standing).await.unwrap();
-	standing.refusal.unwrap().xpect_contains("12 calls");
+	standing.refusal.unwrap().xpect_contains("40 calls");
 	phone.refused().await.xpect_empty();
 	verb("accounts/plan", &[("did", &ada_did), ("plan", "more")]).await;
 	laptop.sync().await;
@@ -606,7 +614,7 @@ pub(super) async fn hosting_suite(
 	phone
 		.held(DRAFT)
 		.await
-		.xpect_eq(Some(value!({ "text": "draft 11" })));
+		.xpect_eq(Some(value!({ "text": "draft 39" })));
 	let listed = verb("accounts", &[]).await;
 	listed.as_list().unwrap().len().xpect_eq(1);
 	listed[0]["did"]
@@ -614,23 +622,230 @@ pub(super) async fn hosting_suite(
 		.unwrap()
 		.xpect_eq(ada_did.as_str());
 	listed[0]["plan"].as_str().unwrap().xpect_eq("more");
-	(listed[0]["used"]["calls"].as_i64().unwrap() > 12).xpect_true();
+	(listed[0]["used"]["calls"].as_i64().unwrap() > 40).xpect_true();
 	(listed[0]["bytes"].as_i64().unwrap() > 0).xpect_true();
 
 	// it ends once nothing is kept, the account itself as it was
-	laptop.host(HostAsk::End).await.unwrap_err();
+	let end = || HostAsk::End { is_moved: false };
+	for is_moved in [false, true] {
+		laptop
+			.host(HostAsk::End { is_moved })
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("keeps records of yours still");
+	}
 	laptop.runtime().erase().await.unwrap();
+	// erased, it is kept as it was, on its plan and with its count
+	let standing = laptop.host(HostAsk::Standing).await.unwrap();
+	standing.plan.label.xpect_eq("more");
+	(standing.used.calls > 40).xpect_true();
+	verb("accounts/suspend", &[
+		("did", &ada_did),
+		("reason", "a rehearsal"),
+	])
+	.await;
+	laptop.host(end()).await.unwrap().account.xpect_none();
 	laptop
-		.host(HostAsk::End)
+		.begin()
 		.await
-		.unwrap()
-		.account
-		.xpect_none();
-	verb("accounts", &[]).await.xpect_eq(value!([]));
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("a rehearsal");
+	verb("accounts/resume", &[("did", &ada_did)]).await;
+	kept_now(&verb("accounts", &[]).await).xpect_eq(0);
+	// a device asleep until now is told they were erased
+	phone.sync().await;
+	phone.held(DRAFT).await.xpect_none();
 	ada.latest_commit().await.unwrap();
 	// its place is another's
 	other.begin().await.unwrap();
 	other.refused().await.xpect_empty();
+}
+
+/// How many of the accounts `listed` are kept.
+fn kept_now(listed: &Value) -> usize {
+	listed
+		.as_list()
+		.unwrap()
+		.iter()
+		.filter(|account| account.get("ended").is_none())
+		.count()
+}
+
+/// Nobody who never asked leaves a trace, on the disk or in the bucket,
+/// whatever their device or whoever holds their account calls.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn one_that_never_asked_leaves_no_trace() {
+	let served = ServedPds::spawn().await;
+	let [ada, _] = people(&served).await;
+	let (dir, bucket) = (TempDir::new_ws().unwrap(), BlobStore::temp());
+	let runtime = ServedRuntime::spawn_kept(
+		hosting_document(HOSTING_TERMS),
+		&BlobStore::temp(),
+		&dir,
+		served.plc.resolver(),
+		Some(bucket.clone()),
+	)
+	.await;
+	let laptop = Device::moving(&ada, &runtime.service);
+	laptop
+		.put(NOTE, value!({ "title": "plant", "done": false }))
+		.await;
+	laptop.refused().await.len().xpect_eq(1);
+	laptop.host(HostAsk::Standing).await.unwrap();
+	laptop
+		.host(HostAsk::Begin {
+			agreed: "Free for good.".into(),
+		})
+		.await
+		.unwrap_err();
+	let client = RecordsClient::through(ada.clone(), runtime.service.as_str())
+		.of_package(&PackageAddress::parse("@did:web:localhost/notes").unwrap())
+		.unwrap();
+	for verb in [
+		RuntimeVerb::Close(1),
+		RuntimeVerb::Forgo(7),
+		RuntimeVerb::Read(0),
+		RuntimeVerb::Erase,
+		RuntimeVerb::Host(HostAsk::End { is_moved: true }),
+	] {
+		client.manage_runtime(&verb).await.unwrap();
+	}
+	client
+		.manage_runtime(&RuntimeVerb::Open {
+			term: 1,
+			is_copy: false,
+			is_partial: true,
+		})
+		.await
+		.unwrap_err();
+	let name = ada.did().as_str().rsplit(':').next().unwrap();
+	let files = ReadDir::files_recursive(dir.path())
+		.unwrap()
+		.into_iter()
+		.map(|file| file.display().to_string());
+	let blobs = bucket
+		.get_all()
+		.await
+		.unwrap()
+		.into_iter()
+		.map(|(path, _)| path.to_string());
+	files
+		.chain(blobs)
+		.filter(|path| path.contains(name))
+		.collect::<Vec<_>>()
+		.xpect_empty();
+}
+
+/// A host answers a vendor, and runs a timer, for whom it lets and for nobody
+/// it suspended or that ended, the vendor told apart so nobody else loses it.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_host_works_for_those_it_lets() {
+	let served = ServedPds::spawn().await;
+	let [ada, _] = people(&served).await;
+	let vendor = MockVendor::spawn(0);
+	vendor.give(TOKENS[0], "100");
+	let dir = TempDir::new_ws().unwrap();
+	let runtime = ServedRuntime::spawn(
+		on_terms(
+			background_document(&vendor.url),
+			&format!(
+				r#"says: "{TRIAL}", plans: [{{label: "trial", runs: 1, messages: 2}}]"#
+			),
+		),
+		&BlobStore::temp(),
+		&dir,
+		served.plc.resolver(),
+	)
+	.await;
+	runtime.listen().await;
+	let laptop = Device::moving(&ada, &runtime.service);
+	laptop.begin().await.unwrap();
+	laptop.sync().await;
+	laptop.agree(&served.url, &ada, "/").await;
+	let connect = || BackgroundAsk::Connect {
+		vendor: CallbackTestGate::VENDOR.into(),
+		token: VendorToken::new(TOKENS[0]),
+	};
+	laptop.background(connect()).await;
+	runtime.hear("m1", "is the garden open").await;
+	vendor.sent("100").len().xpect_eq(1);
+	laptop.remind(0).await.unwrap();
+	laptop.sync_until("reminded").await;
+
+	// suspended, its vendor is answered as ever and nobody is written to
+	let did = ada.did().as_str();
+	let reason = ("reason", "a rehearsal");
+	runtime
+		.verb("accounts/suspend", &[("did", did), reason])
+		.await;
+	runtime.hear("m2", "and on sunday").await;
+	vendor.sent("100").len().xpect_eq(1);
+	laptop
+		.remind(0)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("a rehearsal");
+	runtime.verb("accounts/resume", &[("did", did)]).await;
+	runtime.hear("m3", "with a dog").await;
+	vendor.sent("100").len().xpect_eq(2);
+	// the month's are spent, of each kind apart
+	runtime.hear("m4", "or a cat").await;
+	vendor.sent("100").len().xpect_eq(2);
+	let used = laptop.host(HostAsk::Standing).await.unwrap().used;
+	(used.runs, used.messages).xpect_eq((1, 2));
+	laptop.remind(0).await.unwrap();
+	time_ext::sleep(Duration::from_secs(1)).await;
+	laptop.sync().await;
+	laptop
+		.notes()
+		.await
+		.iter()
+		.filter(|(title, _)| title == "reminded")
+		.count()
+		.xpect_eq(1);
+
+	// one consenting as it ends begins nothing
+	let consent = laptop
+		.background(BackgroundAsk::Begin { back: None })
+		.await
+		.consent
+		.unwrap();
+	runtime
+		.verb("accounts/end", &[("did", did), ("erase", "true")])
+		.await;
+	runtime.hear("m5", "anyone there").await;
+	vendor.sent("100").len().xpect_eq(2);
+	let request = Url::parse(&consent)
+		.unwrap()
+		.get_param("request_uri")
+		.unwrap()
+		.to_string();
+	let landing = Request::post(format!("{}/pds/app/approve", served.url))
+		.with_param("account", did)
+		.with_param("request", &request)
+		.send()
+		.await
+		.unwrap()
+		.text()
+		.await
+		.unwrap();
+	Request::get(landing)
+		.with_redirects(Redirects::None)
+		.send()
+		.await
+		.unwrap()
+		.status()
+		.xpect_eq(StatusCode::FORBIDDEN);
+	let tables = runtime.partition(ada.did()).await;
+	tables
+		.table::<BackgroundGrant>()
+		.scan_all(default())
+		.await
+		.unwrap()
+		.xpect_empty();
 }
 
 /// Whoever runs it ends an account keeping records: nothing of them is left
@@ -654,6 +869,19 @@ async fn an_account_ended_keeps_its_own_copies() {
 	let plant = value!({ "title": "plant", "done": false });
 	laptop.put(NOTE, plant.clone()).await;
 	laptop.sync().await;
+	// theirs in one file, for whoever cannot move them
+	let exported = TempDir::new_ws().unwrap();
+	runtime
+		.verb("accounts/export", &[
+			("did", ada.did().as_str()),
+			("dest", &format!("fs:{}", exported.path())),
+			("path", "ada.db"),
+		])
+		.await["rows"]
+		.as_i64()
+		.unwrap()
+		.xpect_eq(1);
+	files_hold(exported.path(), "plant").xpect_true();
 	runtime
 		.verb("accounts/end", &[
 			("did", ada.did().as_str()),
@@ -715,16 +943,19 @@ async fn records_come_to_a_host_and_leave_it() {
 	let phone = Device::moving(&ada, &own.service);
 	phone.sync().await;
 	phone.held(NOTE).await.xpect_eq(Some(plant.clone()));
-	let kept = async || {
-		let listed = host.verb("accounts", &[]).await;
-		listed.as_list().unwrap().len()
-	};
+	let kept = async || kept_now(&host.verb("accounts", &[]).await);
 	kept().await.xpect_eq(1);
 
 	laptop.runtime().move_to(&own.service).await.unwrap();
 	kept().await.xpect_eq(0);
 	files_hold(dir.path(), "plant").xpect_false();
+	// one asleep since is told where they went, by the host they left too
+	laptop
+		.put(NOTE, value!({ "title": "water", "done": false }))
+		.await;
+	laptop.sync().await;
 	phone.sync().await;
+	let plant = value!({ "title": "water", "done": false });
 	phone.held(NOTE).await.xpect_eq(Some(plant.clone()));
 	// and back again, nothing of the first time in its way
 	let sync = laptop.runtime();

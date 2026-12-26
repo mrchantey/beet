@@ -1,5 +1,5 @@
 //! The user's space's verbs, [`ResetSpace`], [`SyncSpace`],
-//! [`MoveUserRecords`] and [`KeepUserRecords`] and [`EraseUserRecords`], each moving what is stored
+//! [`MoveUserRecords`], [`KeepUserRecords`] and [`EraseUserRecords`], each moving what is stored
 //! around every record shown, so each is read again, and [`LetBackground`],
 //! which moves nothing.
 use super::inline_record::LayeredRecord;
@@ -75,7 +75,7 @@ impl SpaceVerbs {
 	pub(crate) fn keep(ev: On<KeepUserRecords>, mut commands: Commands) {
 		let ask = match ev.agreed.clone() {
 			Some(agreed) => HostAsk::Begin { agreed },
-			None => HostAsk::End,
+			None => HostAsk::End { is_moved: false },
 		};
 		Self::run(&mut commands, ev.entity, &ev.reply, SpaceOp::Keep(ask));
 	}
@@ -232,13 +232,19 @@ impl SpaceVerbs {
 								.await?;
 							moved?;
 							if let Some(tables) = Self::tables(&entity).await? {
+								// they are there, whatever it says of it
 								KeptRecords::ask_host(&tables, &records)
-									.await?;
+									.await
+									.unwrap_or_else(|err| {
+										debug!("its terms are unknown: {err}")
+									});
 							}
 						}
 						#[cfg(feature = "json")]
 						SpaceOp::Keep(ask) => {
 							let sync = records.runtime_sync()?;
+							// another device may have moved them since
+							sync.settle().await?;
 							let standing = sync.host(None, ask).await?;
 							// what waited for it goes at once
 							let synced = records.sync_runtime().await;

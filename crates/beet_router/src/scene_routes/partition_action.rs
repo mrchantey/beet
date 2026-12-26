@@ -105,16 +105,10 @@ impl PartitionActionMiddleware {
 			let background = BackgroundAccount::of(&request).ok();
 			#[cfg(all(feature = "json", feature = "scene"))]
 			let turn = request.extensions.get::<KeptTurn>().cloned();
-			#[cfg(all(feature = "json", feature = "scene"))]
-			let received = Self::length(request.body());
 			let answer = next.call(request).await;
-			// one that failed was done all the same
 			#[cfg(all(feature = "json", feature = "scene"))]
-			if let Some(turn) = turn {
-				let sent = answer
-					.as_ref()
-					.map_or(0, |answer| Self::length(answer.body()));
-				turn.count(received, sent).await?;
+			if let (Some(turn), Ok(answer)) = (turn, &answer) {
+				turn.answered(Self::length(answer.body())).await?;
 			}
 			#[cfg(feature = "background")]
 			if let Some(background) = background {
@@ -211,6 +205,15 @@ impl PartitionActionMiddleware {
 				Err(refusal) => return refusal.xok(),
 			};
 		request.headers_mut().remove::<header::Authorization>();
+		if let Some(host) = AccountHost::of(parent).await?
+			&& host
+				.line(&did)
+				.await?
+				.is_none_or(|line| line.ended.is_some())
+		{
+			// it has no partition, nor is one made by its call
+			return Err(HostRefusal::Unasked.into());
+		}
 		let package = PackageCollections::of(parent).await?.package;
 		RuntimeTableStore::resolve(parent)
 			.await?
@@ -230,9 +233,18 @@ impl PartitionActionMiddleware {
 		scope: PartitionScope,
 		request: Request,
 	) -> Result<Result<Request, Response>> {
+		// before anything is written of it: a copy for its account, a count of
+		// its runs
+		let turn = match action {
+			PartitionAction::Runtime => None,
+			_ => match Self::turn(route, action, &scope, &request).await? {
+				Ok(turn) => turn,
+				Err(answer) => return Ok(Err(answer)),
+			},
+		};
 		cfg_if! {
 			if #[cfg(feature = "background")] {
-				let request =
+				let mut request =
 					match BackgroundRuntime::admit(route, action, &scope, request)
 						.await?
 					{
@@ -246,6 +258,7 @@ impl PartitionActionMiddleware {
 				{
 					return Err(BackgroundUnasked.into());
 				}
+				let mut request = request;
 				let is_let = false;
 			}
 		}
@@ -256,48 +269,93 @@ impl PartitionActionMiddleware {
 			true => scope,
 			false => scope.without_wakes(),
 		};
-		match Self::within_plan(route, action, &scope, request).await? {
-			Ok(request) => {
-				Self::account_records(route, scope, request).await.map(Ok)
+		if let Some(turn) = turn {
+			let turn = turn.count(Self::length(request.body())).await?;
+			if let Some(refusal) = turn.refusal() {
+				// others took what was left of it meanwhile
+				return Self::refused(&scope, action, &request, refusal)
+					.await
+					.map(Err);
 			}
-			Err(answer) => Ok(Err(answer)),
+			request.extensions.insert(turn);
 		}
+		Self::account_records(route, scope, request).await.map(Ok)
 	}
 
-	/// `request` of `action` in the account's partition `scope` is, counted
-	/// against what its host does for it ([`HostTerms`]), or what to answer
-	/// where that is no more.
-	async fn within_plan(
+	/// The turn `request` of `action` has in the account's partition `scope`
+	/// is, `None` where its host does as much as anybody asks ([`HostTerms`]),
+	/// or what to answer where it has none.
+	async fn turn(
 		route: &AsyncEntity,
 		action: PartitionAction,
 		scope: &PartitionScope,
-		mut request: Request,
-	) -> Result<Result<Request, Response>> {
+		request: &Request,
+	) -> Result<Result<Option<KeptTurn>, Response>> {
 		let Some(terms) = HostTerms::of(route).await? else {
-			return Ok(Ok(request));
+			return Ok(Ok(None));
 		};
-		let wake = request.extensions.get::<Wake>().cloned();
-		let work = match (action, &wake) {
-			(_, Some(_)) => KeptWork::Run,
-			(PartitionAction::Callback, None) => KeptWork::Message,
-			(_, None) => KeptWork::Call,
+		let is_woken = request.extensions.get::<Wake>().is_some();
+		let work = match (action, is_woken) {
+			(_, true) => KeptWork::Run,
+			(PartitionAction::Callback, false) => KeptWork::Message,
+			(_, false) => KeptWork::Call,
 		};
 		let turn = terms.turn(scope.direct(), work).await?;
-		if let Some(refusal) = turn.refusal() {
-			let Some(wake) = wake else {
-				return Err(refusal.clone().into());
-			};
-			// its time comes again, by when it may be let
-			let due = Timestamp::now() + Self::ASK_AGAIN;
-			scope
-				.store()
-				.table::<Wake>()
-				.put(Wake { due, ..wake })
-				.await?;
-			return Ok(Err(Response::ok()));
+		match turn.refusal() {
+			Some(refusal) => Self::refused(scope, action, request, refusal)
+				.await
+				.map(Err),
+			None => Ok(Ok(Some(turn))),
 		}
-		request.extensions.insert(turn);
-		Ok(Ok(request))
+	}
+
+	/// What `request` of `action` is answered where the account's host does
+	/// nothing new for it, for `refusal`.
+	///
+	/// ## Errors
+	/// Errors with that where its own device asked.
+	async fn refused(
+		scope: &PartitionScope,
+		action: PartitionAction,
+		request: &Request,
+		refusal: &HostRefusal,
+	) -> Result<Response> {
+		let is_unasked = matches!(refusal, HostRefusal::Unasked);
+		match (action, request.extensions.get::<Wake>()) {
+			(_, Some(wake)) => {
+				// its time comes again, by when it may be let, but never for
+				// one no longer kept
+				if !is_unasked {
+					let due = Timestamp::now() + Self::ASK_AGAIN;
+					scope
+						.store()
+						.table::<Wake>()
+						.put(Wake {
+							due,
+							..wake.clone()
+						})
+						.await?;
+				}
+				Response::ok().xok()
+			}
+			// its vendor is told apart, whose address every account shares
+			#[cfg(feature = "background")]
+			(PartitionAction::Callback, None) => {
+				let mut refused = Response::status_text(
+					refusal.status(),
+					refusal.to_string(),
+				);
+				refused.parts.headers.set_raw(
+					match is_unasked {
+						true => BackgroundAccount::NOT_LET,
+						false => BackgroundAccount::NOT_NOW,
+					},
+					"true",
+				);
+				refused.xok()
+			}
+			_ => Err(refusal.clone().into()),
+		}
 	}
 
 	/// How long until a timer is tried again that came while its account's

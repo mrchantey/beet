@@ -213,9 +213,9 @@ Whoever serves such a package may choose whom to do it for. Terms spread beside 
 	PackageTableStore,
 	RuntimeTableStore,
 	HostTerms{
-		says: "Free while this is tried out."
-		most: 100
-		backup_days: 30
+		says: "Free while this is tried out.",
+		most: 100,
+		backup_days: 30,
 		plans: [{label: "trial", records_bytes: 50000000, calls: 50000}]
 	},
 )}/>
@@ -223,10 +223,11 @@ Whoever serves such a package may choose whom to do it for. Terms spread beside 
 <Route path="accounts/suspend" {SuspendAccount}/>
 <Route path="accounts/resume" {ResumeAccount}/>
 <Route path="accounts/plan" {PlanAccount}/>
+<Route path="accounts/export" {ExportAccount}/>
 <Route path="accounts/end" {EndAccount}/>
 ```
 
-`<UserRecordsControl/>` then shows a user those terms and a button to agree, and until they do what they write stays on their device. Afterwards it shows how much was done for them this month and the most that is. A user who has had all their plan allows, or whose account was suspended, is told so and until when, and can still read, move and erase what is kept. The routes are for whoever runs the server, so they belong with its commands and never among its pages.
+`<UserRecordsControl/>` then shows a user those terms and a button to agree, and until they do what they write stays on their device. Afterwards it shows how much was done for them this month and the most that is. A user who has had all their plan allows, or whose account was suspended, is told so and until when, and can still read, move and erase what is kept. A message that arrives for them meanwhile is dropped. The routes check nobody, being for whoever runs the server, so they belong with its commands and never beneath its `HttpServer`, among its pages.
 
 A page signs its user in to their own atproto account, with no server of the site's between them and it. The site declares `<AtprotoSignInRoutes/>` in its router, two files a host of plain files serves, and a page places `<UserAccountControl/>`, a form taking a handle until they sign in and their name with a sign out from then on. A page with words of its own binds `$entity:UserAccount/UserAccount.did` and calls `target.sign_in(account)` and `target.sign_out()`. Someone with no account is offered one where the control names a provider, `<UserAccountControl provider="pds.example"/>`: they read who would keep it, what that provider asks of them and that they may move, as it says so at that moment, then leave for its page and return signed in, `target.create_account(provider)` being the same from a page's own words. Their account may be at any atproto provider, found from the handle alone, and one that lacks what a sign in needs is named to them with what it lacks. The user approves the site on their own server's page, for what the package declares and nothing else, and comes back to the page they left, signed in on every tab of the site for two weeks at most. While they are, a user whose did names a key besides their provider's is told when it was changed and until when they can undo it. A `<Collection from="public">` then reads and writes their public repo and a `<PackageSpaceStore/>` the package's space in their account. What they keep on the device is theirs alone: each account has records of its own there, and what a visitor made goes with them as they sign in.
 

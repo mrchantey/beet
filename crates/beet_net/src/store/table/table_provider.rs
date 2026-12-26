@@ -380,6 +380,29 @@ pub struct TableSpec {
 }
 
 impl TableSpec {
+	/// Whether every store may keep a table of this name: snake case
+	/// (`[a-z][a-z0-9_]*`) or an NSID, which the text of a SQL query takes.
+	///
+	/// ## Errors
+	/// Errors naming it where it is neither.
+	pub fn check_name(&self) -> Result {
+		match Self::is_snake(&self.name) || self.collection().is_some() {
+			true => OK,
+			false => bevybail!(
+				"invalid table name `{}`: expected [a-z][a-z0-9_]* or an NSID",
+				self.name
+			),
+		}
+	}
+
+	/// Whether `name` is `[a-z][a-z0-9_]*`.
+	pub(crate) fn is_snake(name: &str) -> bool {
+		name.starts_with(|ch: char| ch.is_ascii_lowercase())
+			&& name.chars().all(|ch| {
+				ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_'
+			})
+	}
+
 	/// The table `name` with no indexes.
 	pub fn new(name: impl Into<SmolStr>) -> Self {
 		Self {

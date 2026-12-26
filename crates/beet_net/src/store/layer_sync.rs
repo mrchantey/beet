@@ -143,7 +143,7 @@ impl LayerSyncReport {
 impl LayerSync {
 	/// The table of the local store keeping each record as it last synced,
 	/// keyed `<table>/<key>`.
-	pub const BASE: &'static str = "sync-base";
+	pub const BASE: &'static str = "sync_base";
 
 	/// The sync of `local`, this device's copy, with `upstream`.
 	pub fn new(local: TableStore, upstream: TableStore) -> Self {
@@ -1396,7 +1396,7 @@ mod test {
 				.xpect_empty();
 			for device in [&self.laptop, &self.phone] {
 				device
-					.scan_all("sync-written", default())
+					.scan_all("sync_written", default())
 					.await
 					.unwrap()
 					.xpect_empty();

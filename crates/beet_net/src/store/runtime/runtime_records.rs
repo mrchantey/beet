@@ -405,20 +405,6 @@ impl RuntimeRecords {
 			room: 0,
 			held: self.held.as_ref().map(HostRefusal::said),
 		};
-		if let Some(held @ HostRefusal::Unasked) = &self.held {
-			let held = ChangeOutcome::Held(held.said());
-			return RuntimeSyncReply {
-				// a call none of which was made leaves its number to the next
-				number: match request.changes.is_empty() {
-					true => request.number,
-					false => request.number.saturating_sub(1),
-				},
-				outcomes: vec![held; request.changes.len()],
-				lines: request.lines,
-				..nothing
-			}
-			.xok();
-		}
 		if let Some(standing) = self.admit(request.term).await? {
 			return RuntimeSyncReply {
 				elsewhere: Some(standing),
@@ -433,11 +419,26 @@ impl RuntimeRecords {
 			}
 			.xok();
 		}
+		// where they went, or that they are erased, is told before
+		if let Some(held @ HostRefusal::Unasked) = &self.held {
+			let held = ChangeOutcome::Held(held.said());
+			return RuntimeSyncReply {
+				// a call none of which was made leaves its number to the next
+				number: match request.changes.is_empty() {
+					true => request.number,
+					false => request.number.saturating_sub(1),
+				},
+				outcomes: vec![held; request.changes.len()],
+				lines: request.lines,
+				..nothing
+			}
+			.xok();
+		}
 		if let Some(cut) =
 			self.feed.cut_before(&request.lines, request.seen).await?
 		{
 			return RuntimeSyncReply {
-				outcomes: self.take_back(&request.lost, &request.lines).await?,
+				outcomes: self.take_lost(&request).await?,
 				cut: Some(cut),
 				lines: self.feed.head().await?.0.lines,
 				room: self.feed.room().await?,
@@ -495,6 +496,34 @@ impl RuntimeRecords {
 			held: self.held.as_ref().map(HostRefusal::said),
 		}
 		.xok()
+	}
+
+	/// Take back what `request` says this lost, a removal alone where nothing
+	/// new is taken, the rest then its device's to send again.
+	async fn take_lost(
+		&self,
+		request: &RuntimeSyncRequest,
+	) -> Result<Vec<ChangeOutcome>> {
+		let Some(held) = &self.held else {
+			return self.take_back(&request.lost, &request.lines).await;
+		};
+		let removed = request
+			.lost
+			.iter()
+			.filter(|lost| lost.record.is_none())
+			.cloned()
+			.collect::<Vec<_>>();
+		let mut taken =
+			self.take_back(&removed, &request.lines).await?.into_iter();
+		request
+			.lost
+			.iter()
+			.map(|lost| match lost.record {
+				None => taken.next().unwrap_or(ChangeOutcome::Made),
+				Some(_) => ChangeOutcome::Held(held.said()),
+			})
+			.collect::<Vec<_>>()
+			.xok()
 	}
 
 	/// The record `change` asks to change, as it is.

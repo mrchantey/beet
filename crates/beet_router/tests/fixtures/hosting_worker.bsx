@@ -18,9 +18,9 @@ are run from this machine. Its terms are `runtime_records_test`'s.
 		PackageTableStore,
 		RuntimeTableStore,
 		HostTerms{
-			says: "Free while this is tried out."
-			most: 1
-			plans: [{label: "trial", calls: 12}, {label: "more"}]
+			says: "Free while this is tried out.",
+			most: 1,
+			plans: [{label: "trial", calls: 40}, {label: "more"}]
 		},
 	)}>
 		<Route path="tables" {ServeTables}/>

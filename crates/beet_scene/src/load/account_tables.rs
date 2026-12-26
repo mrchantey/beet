@@ -349,7 +349,7 @@ mod test {
 			.unwrap()
 			.xpect_true();
 		for (store, count) in [(&visitor, 0), (&account, 1)] {
-			for table in [note.as_str(), "runtime-edits"] {
+			for table in [note.as_str(), "runtime_edits"] {
 				store
 					.scan_all(table, default())
 					.await

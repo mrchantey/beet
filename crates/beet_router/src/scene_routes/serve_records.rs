@@ -499,29 +499,49 @@ impl ServeRecords {
 			.into());
 		}
 		let id = RuntimeTableStore::partition_id(&did, &package.package)?;
-		let tables = RuntimeTableStore::resolve(route)
+		let partition = RuntimeTableStore::resolve(route)
 			.await?
 			.partition(id.clone())?;
-		let received = body.len();
 		// one kept for whoever asked is held to their plan
-		let turn = match HostTerms::of(route).await? {
-			Some(terms) => terms.turn(&tables, KeptWork::Call).await?.xsome(),
+		let host = AccountHost::of(route).await?;
+		let turn = match &host {
+			Some(host) => host.turn(&did, &partition, KeptWork::Call).await?,
 			None => None,
 		};
-		let refusal = turn.as_ref().and_then(KeptTurn::refusal).cloned();
+		let turn = match turn {
+			Some(turn) => turn.count(body.len()).await?.xsome(),
+			None => None,
+		};
+		let (tables, limit, refusal) = match (&host, &turn) {
+			(_, Some(turn)) => {
+				(partition, turn.records_bytes(), turn.refusal().cloned())
+			}
+			// one that never asked has no place, nor is one made by its call:
+			// it is answered as an empty one that remembers nothing would
+			(Some(host), None) => (
+				TableStore::new(InMemoryTableStore::new()),
+				host.terms().records_bytes(),
+				HostRefusal::Unasked.xsome(),
+			),
+			(None, None) => (
+				partition,
+				RuntimeTableStore::of(route).await?.account_bytes,
+				None,
+			),
+		};
 		let records = RuntimeRecords::new(tables.clone(), &package.collections)
-			.with_limit(match &turn {
-				Some(turn) => turn.records_bytes(),
-				None => RuntimeTableStore::of(route).await?.account_bytes,
-			})
+			.with_limit(limit)
 			.with_held(refusal.clone());
 		let refuse = |err: BevyError| {
 			HttpError::bad_request(format!("`{method}` body: {err}"))
 		};
+		let mut is_bringing = false;
 		let response = match is_sync {
 			true => {
 				let request: RuntimeSyncRequest =
 					MediaType::Json.deserialize(&body).map_err(refuse)?;
+				is_bringing =
+					!(request.changes.is_empty() && request.lost.is_empty());
 				#[cfg(feature = "background")]
 				let is_changing = !request.changes.is_empty();
 				let reply = records.sync(request).await?;
@@ -547,10 +567,16 @@ impl ServeRecords {
 				let mut verb: RuntimeVerb =
 					MediaType::Json.deserialize(&body).map_err(refuse)?;
 				if let Some(refusal) = refusal
-					&& verb.is_new()
+					&& refusal.holds_back(&verb)
 				{
 					return Err(refusal.into());
 				}
+				is_bringing |= matches!(
+					verb,
+					RuntimeVerb::Load { .. }
+						| RuntimeVerb::Take { .. }
+						| RuntimeVerb::Open { .. }
+				);
 				if let RuntimeVerb::Host(ask) = verb {
 					let host =
 						Self::host_account(route, &did, &id, &records, ask)
@@ -602,7 +628,12 @@ impl ServeRecords {
 			}
 		};
 		if let Some(turn) = turn {
-			turn.count(received, response.len()).await?;
+			if is_bringing && turn.is_ended().await? {
+				// what came as it ended has nobody to stay for
+				records.forget().await?;
+				return Err(HostRefusal::Unasked.into());
+			}
+			turn.answered(response.len()).await?;
 		}
 		Response::ok_body(response, MediaType::Json)
 			.xmap(Self::no_store)
@@ -626,10 +657,15 @@ impl ServeRecords {
 			.await?
 			.partition(id.clone())?;
 		match ask {
-			HostAsk::Standing => host.terms().standing(tables).await,
+			HostAsk::Standing => host.standing(did, tables).await,
 			HostAsk::Begin { agreed } => host.begin(did, tables, &agreed).await,
-			HostAsk::End => {
-				if records.is_keeping_any().await? {
+			HostAsk::End { is_moved } => {
+				let is_left = is_moved
+					&& matches!(
+						records.standing().await?.state,
+						RuntimeState::Closed { .. }
+					);
+				if !is_left && records.holds_any().await? {
 					return Err(HttpError::new(
 						StatusCode::CONFLICT,
 						"this site keeps records of yours still: move them \
@@ -656,15 +692,17 @@ impl ServeRecords {
 		let tables = RuntimeTableStore::resolve(route)
 			.await?
 			.partition(id.clone())?;
-		#[cfg(feature = "background")]
-		if let Some(background) =
-			BackgroundRuntime::agreed(route, &tables, id).await?
-		{
-			background.stop().await?;
-		}
-		records.forget().await?;
-		host.end(did, &tables).await?;
-		host.terms().standing(&tables).await
+		host.end(did, &tables, async {
+			#[cfg(feature = "background")]
+			if let Some(background) =
+				BackgroundRuntime::agreed(route, &tables, id).await?
+			{
+				background.stop().await?;
+			}
+			records.forget().await.map(|_| ())
+		})
+		.await?;
+		host.standing(did, &tables).await
 	}
 
 	/// The path of each action here run over an account's own records, the only

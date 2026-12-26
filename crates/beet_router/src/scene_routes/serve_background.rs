@@ -230,6 +230,17 @@ impl BackgroundRuntime {
 		let did =
 			host.account_of(request.get_param("state").unwrap_or_default())?;
 		let (tables, id) = Self::partition(route, &did).await?;
+		// it may have ended while they were away
+		if let Some(terms) = AccountHost::of(route).await? {
+			let turn = terms.turn(&did, &tables, KeptWork::Call).await?;
+			let refusal = match &turn {
+				Some(turn) => turn.refusal().cloned(),
+				None => HostRefusal::Unasked.xsome(),
+			};
+			if let Some(refusal) = refusal {
+				return Err(refusal.into());
+			}
+		}
 		let account = host.account(tables.clone(), claims, &id)?;
 		let landed = request.url().to_string();
 		let back = host.finish(&account, &landed).await?;
@@ -517,6 +528,20 @@ impl BackgroundRuntime {
 			.is_some()
 		{
 			return CallbackClaim::forget(claims, None, &claim.did).await;
+		}
+		// failing it would have the vendor give up the address every account
+		// is reached by
+		if answer
+			.headers()
+			.first_raw(BackgroundAccount::NOT_NOW)
+			.is_some()
+		{
+			warn!(
+				"what `{vendor}` told `{}` is dropped: {}",
+				delivery.name,
+				answer.text().await?
+			);
+			return OK;
 		}
 		answer.into_result().await?;
 		tables.kept().await

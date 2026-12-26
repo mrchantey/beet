@@ -1,5 +1,6 @@
 //! [`RuntimeStanding`]: whether a runtime is the one keeping an account's
 //! records, and the verbs moving them to another.
+use super::account_host::KeptBook;
 use super::record_feed::FeedHead;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -230,27 +231,6 @@ pub struct RuntimeVerbReply {
 	pub host: Option<HostStanding>,
 }
 
-impl RuntimeVerb {
-	/// Whether it brings the runtime anything new to keep or to do, which one
-	/// keeping nothing for the account does not take. Reading, leaving and
-	/// erasing are never held back.
-	pub fn is_new(&self) -> bool {
-		match self {
-			Self::Standing
-			| Self::Close(_)
-			| Self::Forgo(_)
-			| Self::Read(_)
-			| Self::Erase
-			| Self::Host(_) => false,
-			Self::Background(ask) => matches!(
-				ask,
-				BackgroundAsk::Begin { .. } | BackgroundAsk::Connect { .. }
-			),
-			Self::Load { .. } | Self::Take { .. } | Self::Open { .. } => true,
-		}
-	}
-}
-
 /// A runtime asked under a term it does not keep the account's records for:
 /// they are elsewhere or on their way.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -448,11 +428,10 @@ impl RuntimeRecords {
 		.xok()
 	}
 
-	/// Whether this is where the account's records are and there is one.
-	pub async fn is_keeping_any(&self) -> Result<bool> {
-		if !self.standing().await?.is_keeping() {
-			return false.xok();
-		}
+	/// Whether any record of the account's is here, wherever they are kept:
+	/// one moving away is read from here until it came.
+	pub async fn holds_any(&self) -> Result<bool> {
+		self.standing().await?;
 		for collection in &self.collections().0 {
 			let table = collection.name.as_str();
 			let page = self
@@ -833,8 +812,8 @@ impl RuntimeRecords {
 		}
 	}
 
-	/// Remove everything this partition holds but its `head`, stopping where
-	/// that changes.
+	/// Remove everything this partition holds but its `head` and what was
+	/// counted for its account, stopping where the head changes.
 	async fn remove_all(
 		&self,
 		(head, precondition): &(FeedHead, Precondition),
@@ -842,7 +821,9 @@ impl RuntimeRecords {
 		let tables = self.feed().tables();
 		let heads = tables.table::<FeedHead>();
 		for name in tables.tables().await? {
-			if name == FeedHead::table_name() {
+			// whether the account is kept at all outlives what is
+			if [FeedHead::table_name(), KeptBook::table_name()].contains(&name)
+			{
 				continue;
 			}
 			loop {
