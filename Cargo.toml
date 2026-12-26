@@ -156,6 +156,9 @@ bevy_reflect = { version = "0.20", default-features = false, features = ["smol_s
 # the messages a window writes and no more: `bevy/bevy_window` brings bevy's
 # images and assets with it, which need std
 bevy_window = { version = "0.20", default-features = false, features = ["bevy_reflect"] }
+# what kind of adapter bevy's renderer found, which it reexports no name for, so
+# the version follows the one `bevy_render` pins
+wgpu-types = { version = "30", default-features = false }
 
 #💡 utility
 # default-features disabled so beet_core can build no_std; std consumers get the

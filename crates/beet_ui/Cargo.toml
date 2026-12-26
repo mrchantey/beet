@@ -140,7 +140,7 @@ terminal_emulator = ["std", "style", "keyboard", "dep:alacritty_terminal", "beet
 # A surface of pixels shown by the gpu, in a window or on an image
 # (`SurfacePresenter`), through no more of bevy's render stack than that takes
 # (`SurfaceRenderPlugins`). The event loop opening windows is the runtime's.
-window = ["std", "pixel_unicode", "images", "surface_input", "beet_core/bevy_window", "beet_core/bevy_asset", "beet_core/bevy_async", "bevy/bevy_core_pipeline"]
+window = ["std", "pixel_unicode", "images", "surface_input", "beet_core/bevy_window", "beet_core/bevy_asset", "beet_core/bevy_async", "bevy/bevy_core_pipeline", "bevy/bevy_ui_render", "dep:wgpu-types"]
 # A PTY session on a page (`PtyView`): each session given a terminal emulator that
 # answers its program, and shown, typed into, scrolled and selected in a view.
 pty_view = ["terminal_emulator", "net", "json", "template", "surface_input"]
@@ -205,6 +205,7 @@ beet_core = { workspace = true, features = ["serde"] }
 # no_std wire types are part of the render surface; `net` adds the std half.
 beet_net.workspace = true
 bevy_window = { workspace = true, optional = true }
+wgpu-types = { workspace = true, optional = true }
 # the documents it reads, optional so a tree of rust renders with no parser
 beet_scene = { workspace = true, optional = true }
 beet_action = { workspace = true, optional = true }

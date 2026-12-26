@@ -54,7 +54,7 @@ impl TextMeasure {
 
 /// A monospace bitmap face compiled into the binary, one bit a pixel, drawn
 /// at whole multiples so it stays crisp on a panel.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
 pub enum BitmapFace {
 	/// X11's misc-fixed 10x20, public domain: its printable ASCII and the
 	/// markers a document draws.
@@ -142,8 +142,9 @@ impl BitmapFace {
 	}
 }
 
-/// A character of a [`BitmapFace`], read a pixel at a time.
-#[derive(Debug, Clone, Copy)]
+/// A character of a [`BitmapFace`], read a pixel at a time, equal to another
+/// that draws the same pixels, as every character the face lacks does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BitmapGlyph {
 	face: BitmapFace,
 	/// The pixels of every column it is drawn over.
@@ -152,7 +153,7 @@ pub struct BitmapGlyph {
 }
 
 /// What a [`BitmapGlyph`] draws.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum GlyphShape {
 	/// A packed glyph, centered across its columns.
 	Packed { bits: &'static [u8], size: UVec2 },
@@ -163,6 +164,9 @@ enum GlyphShape {
 }
 
 impl BitmapGlyph {
+	/// The pixels of every column it is drawn over, by its line.
+	pub fn size(&self) -> UVec2 { self.size }
+
 	/// Whether it inks the pixel at `x`, `y` of its columns.
 	pub fn inks(&self, x: u32, y: u32) -> bool {
 		if x >= self.size.x || y >= self.size.y {
