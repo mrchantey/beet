@@ -2542,7 +2542,7 @@
       },
       "properties": {
         "place": {
-          "description": "The place up to which its changes were taken or left.",
+          "description": "The place up to which its changes were taken or declined.",
           "minimum": 0,
           "org.beet.core#shape": {
             "unsigned": true
@@ -2582,25 +2582,25 @@
             "former",
             "source",
             "chain",
-            "copied",
+            "begunFrom",
             "opened",
             "left",
             "createdAt"
           ]
         },
         "properties": {
-          "chain": {
-            "description": "The copy it takes them from, where no runtime could be asked.",
-            "format": "tid",
-            "type": "string"
-          },
-          "copied": {
+          "begunFrom": {
             "description": "The place what it began from had come to, where the one before could not be asked.",
             "minimum": 0,
             "org.beet.core#shape": {
               "unsigned": true
             },
             "type": "integer"
+          },
+          "chain": {
+            "description": "The copy it takes them from, where no runtime could be asked.",
+            "format": "tid",
+            "type": "string"
           },
           "createdAt": {
             "description": "When it became the user's.",
@@ -2612,7 +2612,7 @@
             "type": "string"
           },
           "left": {
-            "description": "Each runtime left without being asked, until what it changed since is taken or left.",
+            "description": "Each runtime left without being asked, until what it changed since is taken or declined.",
             "items": {
               "ref": "org.beet.runtime#leftRuntime",
               "type": "ref"
@@ -2655,6 +2655,102 @@
     }
   },
   "id": "org.beet.runtime",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "description": "One part of the copy a runtime makes of the records it keeps for the user.",
+      "key": "any",
+      "record": {
+        "org.beet.core#shape": {
+          "closed": true,
+          "order": [
+            "term",
+            "chain",
+            "part",
+            "place",
+            "line",
+            "whole",
+            "bytes",
+            "content",
+            "createdAt"
+          ]
+        },
+        "properties": {
+          "bytes": {
+            "description": "The bytes of records it holds.",
+            "minimum": 0,
+            "org.beet.core#shape": {
+              "unsigned": true
+            },
+            "type": "integer"
+          },
+          "chain": {
+            "description": "The chain of parts it is one of, by when it was begun.",
+            "format": "tid",
+            "type": "string"
+          },
+          "content": {
+            "description": "What it holds.",
+            "type": "blob"
+          },
+          "createdAt": {
+            "description": "When it was made.",
+            "format": "datetime",
+            "type": "string"
+          },
+          "line": {
+            "description": "The line of places it is of.",
+            "format": "tid",
+            "type": "string"
+          },
+          "part": {
+            "description": "Which of the chain's parts it is, from zero.",
+            "minimum": 0,
+            "org.beet.core#shape": {
+              "unsigned": true
+            },
+            "type": "integer"
+          },
+          "place": {
+            "description": "The place of the last change in it.",
+            "minimum": 0,
+            "org.beet.core#shape": {
+              "unsigned": true
+            },
+            "type": "integer"
+          },
+          "term": {
+            "description": "The term of the runtime it is of.",
+            "minimum": 0,
+            "org.beet.core#shape": {
+              "unsigned": true
+            },
+            "type": "integer"
+          },
+          "whole": {
+            "description": "Whether the parts up to here are everything there was at one moment.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "term",
+          "chain",
+          "part",
+          "place",
+          "line",
+          "whole",
+          "bytes",
+          "content",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.runtimeCopy",
   "lexicon": 1
 }
 {
@@ -2783,102 +2879,6 @@
 {
   "defs": {
     "main": {
-      "description": "One part of the copy a runtime makes of the records it keeps for the user.",
-      "key": "any",
-      "record": {
-        "org.beet.core#shape": {
-          "closed": true,
-          "order": [
-            "term",
-            "chain",
-            "part",
-            "place",
-            "line",
-            "whole",
-            "bytes",
-            "content",
-            "createdAt"
-          ]
-        },
-        "properties": {
-          "bytes": {
-            "description": "The bytes of records it holds.",
-            "minimum": 0,
-            "org.beet.core#shape": {
-              "unsigned": true
-            },
-            "type": "integer"
-          },
-          "chain": {
-            "description": "The chain of parts it is one of, by when it was begun.",
-            "format": "tid",
-            "type": "string"
-          },
-          "content": {
-            "description": "What it holds.",
-            "type": "blob"
-          },
-          "createdAt": {
-            "description": "When it was made.",
-            "format": "datetime",
-            "type": "string"
-          },
-          "line": {
-            "description": "The line of places it is of.",
-            "format": "tid",
-            "type": "string"
-          },
-          "part": {
-            "description": "Which of the chain's parts it is, from zero.",
-            "minimum": 0,
-            "org.beet.core#shape": {
-              "unsigned": true
-            },
-            "type": "integer"
-          },
-          "place": {
-            "description": "The place of the last change in it.",
-            "minimum": 0,
-            "org.beet.core#shape": {
-              "unsigned": true
-            },
-            "type": "integer"
-          },
-          "term": {
-            "description": "The term of the runtime it is of.",
-            "minimum": 0,
-            "org.beet.core#shape": {
-              "unsigned": true
-            },
-            "type": "integer"
-          },
-          "whole": {
-            "description": "Whether the parts up to here are everything there was at one moment.",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "term",
-          "chain",
-          "part",
-          "place",
-          "line",
-          "whole",
-          "bytes",
-          "content",
-          "createdAt"
-        ],
-        "type": "object"
-      },
-      "type": "record"
-    }
-  },
-  "id": "org.beet.snapshot",
-  "lexicon": 1
-}
-{
-  "defs": {
-    "main": {
       "collections": [
         "org.beet.authorization"
       ],
@@ -2905,7 +2905,7 @@
         "org.beet.authorization",
         "org.beet.moved",
         "org.beet.runtime",
-        "org.beet.snapshot"
+        "org.beet.runtimeCopy"
       ],
       "key": "any",
       "title": "Beet package",

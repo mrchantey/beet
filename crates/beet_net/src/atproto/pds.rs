@@ -145,8 +145,8 @@ impl Pds {
 	///
 	/// ## Errors
 	/// Errors where the did does not resolve or names no such service.
-	pub async fn find_service(&self, aud: &str) -> Result {
-		self.provider.find_service(aud.into()).await
+	pub async fn assert_service(&self, aud: &str) -> Result {
+		self.provider.assert_service(aud.into()).await
 	}
 
 	/// Send `request`, an xrpc call, to the service `aud` names (its did
@@ -1141,8 +1141,8 @@ pub trait PdsProvider: 'static + Send + Sync {
 	/// See [`Pds::is_session`].
 	fn is_session(&self) -> bool { false }
 
-	/// See [`Pds::find_service`]; a repo reaching no network finds each.
-	fn find_service(&self, _aud: SmolStr) -> SendBoxedFuture<Result> {
+	/// See [`Pds::assert_service`]; a repo reaching no network finds each.
+	fn assert_service(&self, _aud: SmolStr) -> SendBoxedFuture<Result> {
 		Box::pin(async { OK })
 	}
 

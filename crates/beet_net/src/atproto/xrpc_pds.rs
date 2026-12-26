@@ -1298,9 +1298,9 @@ impl PdsProvider for XrpcPds {
 	fn did(&self) -> &Did { &self.did }
 
 	fn keeps_spaces(&self) -> bool {
-		self.granted.as_deref().is_none_or(|granted| {
-			granted.split(' ').any(|scope| scope.starts_with("space:"))
-		})
+		self.granted
+			.as_deref()
+			.is_none_or(|granted| AtprotoOAuth::is_of_spaces(granted))
 	}
 
 	/// Only a signed-in account's own repo proxies, never a read-only one
@@ -1315,15 +1315,12 @@ impl PdsProvider for XrpcPds {
 		self.auth.is_some() && self.foreign.is_none()
 	}
 
-	fn find_service(&self, aud: SmolStr) -> SendBoxedFuture<Result> {
+	fn assert_service(&self, aud: SmolStr) -> SendBoxedFuture<Result> {
 		let resolver = self.resolver.clone();
 		Box::pin(async move {
 			let (did, name) = aud.split_once('#').unwrap_or((aud.as_str(), ""));
 			let document = resolver.resolve(&Did::parse(did)?).await?;
-			let is_named = document.service.iter().any(|service| {
-				service.id.rsplit_once('#').map(|(_, id)| id) == Some(name)
-			});
-			if !is_named {
+			if document.service_named(name).is_none() {
 				bevybail!("{did} answers as no `#{name}`");
 			}
 			OK

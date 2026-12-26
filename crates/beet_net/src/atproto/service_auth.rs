@@ -33,6 +33,11 @@ impl ServiceAuth {
 	pub const LIFETIME: u64 = 60;
 	/// The clock skew a verifier allows, in seconds.
 	pub const CLOCK_SKEW: u64 = 5;
+	/// The longest a token may have left as it is presented to
+	/// [`verify`](Self::verify), in seconds. Whoever asks for one says how
+	/// long it lasts, up to an hour at some servers, and it is good as often
+	/// as it is sent until then.
+	pub const MOST_LEFT: u64 = 5 * 60;
 	/// The scheme a token is presented under.
 	pub const SCHEME: &'static str = "Bearer";
 
@@ -88,9 +93,10 @@ impl ServiceAuth {
 	/// method, which it always names, is this service's alone.
 	///
 	/// ## Errors
-	/// Errors where the token is malformed, lapsed, addressed to another
-	/// service or method, issued by a service rather than an account, or
-	/// signed by any key but its issuer's.
+	/// Errors where the token is malformed, lapsed, good for longer than
+	/// [`MOST_LEFT`](Self::MOST_LEFT), addressed to another service or
+	/// method, issued by a service rather than an account, or signed by any key
+	/// but its issuer's.
 	pub async fn verify(
 		token: &str,
 		aud: &str,
@@ -98,17 +104,27 @@ impl ServiceAuth {
 		resolver: &DidResolver,
 		now: Timestamp,
 	) -> Result<Self> {
-		Self::verify_with(
+		let auth = Self::verify_with(
 			token,
 			aud,
 			lxm,
 			|iss| async move { resolver.resolve(&iss).await?.signing_key() },
 			now,
 		)
-		.await
+		.await?;
+		let left = auth.exp.saturating_sub(SpaceToken::secs(now));
+		if left > Self::MOST_LEFT + Self::CLOCK_SKEW {
+			bevybail!(
+				"the service auth token is good for {left} seconds more, and \
+				 one is taken here for at most {}",
+				Self::MOST_LEFT
+			);
+		}
+		auth.xok()
 	}
 
-	/// [`verify`](Self::verify), the issuer's `#atproto` key found by `key`.
+	/// [`verify`](Self::verify), the issuer's `#atproto` key found by `key` and
+	/// the token good for however long it says.
 	pub async fn verify_with<Fut: Future<Output = Result<AccountKey>>>(
 		token: &str,
 		aud: &str,
@@ -241,6 +257,10 @@ mod test {
 				.to_string()
 		};
 		let token = host.service_auth(&did(), AUD, &lxm()).await;
+		// one that outlives what it was asked for
+		refusal(&token, AUD, Timestamp::now() - Duration::from_mins(10))
+			.await
+			.xpect_contains("for at most 300");
 		for elsewhere in [
 			"did:web:elsewhere.example#beet_records",
 			"did:web:beetmania.beet.org#other",
