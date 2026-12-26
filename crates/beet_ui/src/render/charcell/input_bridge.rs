@@ -2,7 +2,7 @@
 //!
 //! Translates the [`InputParser`]'s [`TerminalEvent`]s into bevy's own input
 //! messages ([`KeyboardInput`], [`MouseButtonInput`], [`CursorMoved`],
-//! [`MouseWheel`]), and a paste into [`PasteInput`], so everything reads one
+//! [`MouseWheel`]), and a paste is one press of a key, so everything reads one
 //! unified input path with zero terminal awareness. The terminal host entity
 //! doubles as the `window` surface on every emitted event.
 //!
@@ -12,7 +12,7 @@
 //! and `just_pressed`, the Released keeps `ButtonInput` from latching keys down.
 
 use super::*;
-use crate::prelude::PasteInput;
+use crate::input::paste_inputs;
 use beet_core::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
@@ -36,7 +36,6 @@ const WHEEL_LINES: f32 = 3.;
 /// entity is the `window` surface for every event.
 pub(crate) fn terminal_input_bridge(
 	mut keyboard: MessageWriter<KeyboardInput>,
-	mut paste: MessageWriter<PasteInput>,
 	mut mouse_button: MessageWriter<MouseButtonInput>,
 	mut cursor: MessageWriter<CursorMoved>,
 	mut wheel: MessageWriter<MouseWheel>,
@@ -60,10 +59,7 @@ pub(crate) fn terminal_input_bridge(
 					);
 				}
 				TerminalEvent::Paste(text) => {
-					paste.write(PasteInput {
-						window: surface,
-						text,
-					});
+					keyboard.write_batch(paste_inputs(&text, surface));
 				}
 				TerminalEvent::Resize(size) => {
 					if let Some(buffer) = buffer.as_mut() {
@@ -341,7 +337,8 @@ mod test {
 	}
 
 	/// A paste is typed into the focused field whole, one of a single line
-	/// losing the breaks a `<textarea>` keeps, and pressing no key.
+	/// losing the breaks a `<textarea>` keeps, after what was typed before
+	/// it and ahead of what follows, and pressing no other key.
 	#[beet_core::test]
 	fn pastes_into_a_field() {
 		let pasted = |tag: &'static str| {
@@ -352,9 +349,14 @@ mod test {
 				Focus
 			)]));
 			host.step();
-			host.send_input(b"\x1b[200~one\r\n\ttwo\rthree\x1b[201~");
+			host.send_input(b"a\x1b[200~one\r\n\ttwo\rthree\x1b[201~z");
 			host.step();
-			pressed_key(&host).xpect_none();
+			host.messages::<KeyboardInput>()
+				.into_iter()
+				.filter(|input| input.state == ButtonState::Pressed)
+				.map(|input| input.key_code)
+				.collect::<Vec<_>>()
+				.xpect_eq(vec![KeyCode::KeyA, KeyCode::Paste, KeyCode::KeyZ]);
 			let world = host.app.world_mut();
 			world
 				.query_filtered::<&Value, With<Focus>>()
@@ -362,8 +364,8 @@ mod test {
 				.unwrap()
 				.to_string()
 		};
-		pasted("input").xpect_eq("> one\ttwothree");
-		pasted("textarea").xpect_eq("> one\n\ttwo\nthree");
+		pasted("input").xpect_eq("> aone\ttwothreez");
+		pasted("textarea").xpect_eq("> aone\n\ttwo\nthreez");
 	}
 
 	/// The control bytes past the letters are the keys printed on a keyboard.

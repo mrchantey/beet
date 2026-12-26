@@ -423,6 +423,12 @@ impl Caller {
 			_ => None,
 		}
 	}
+
+	/// Whether what `owner` opened is this caller's. An anonymous caller
+	/// owns nothing, since any other is anonymous too.
+	pub fn is_owner(&self, owner: &Self) -> bool {
+		*self != Self::Anonymous && self == owner
+	}
 }
 
 impl core::fmt::Display for Caller {

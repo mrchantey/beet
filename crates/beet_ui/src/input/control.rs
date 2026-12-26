@@ -134,17 +134,31 @@ impl ControlRouter<'_, '_> {
 		}
 	}
 
-	/// The element whose claim a move of `control` from `previous` to `value`
-	/// goes to, `None` where it presses none.
+	/// Whether a press of `control`, over its `previous` value, goes to a
+	/// claim declared on `view`, one its document keeps from its subject. A
+	/// page root's defaults are declared on no element, and activating a view
+	/// means nothing to one holding the lease, so neither is.
 	#[cfg(feature = "keyboard")]
-	pub fn claimant(
+	pub fn is_kept(
 		&self,
+		view: Entity,
 		control: Entity,
 		previous: f32,
-		value: f32,
-	) -> Option<Entity> {
-		self.winner(control, previous, value)
-			.map(|winner| winner.entity)
+	) -> bool {
+		let Some(winner) = self
+			.winner(control, previous, 1.)
+			.filter(|winner| winner.entity == view)
+		else {
+			return false;
+		};
+		winner.intent != TokenKey::of::<Activate>()
+			&& self.claims.get(view).is_ok_and(|claims| {
+				claims.iter().any(|claim| {
+					claim.control == control
+						&& claim.intent == winner.intent
+						&& claim.rank != CascadeRank::ROOT
+				})
+			})
 	}
 
 	/// The claim a move of `control` from `previous` to `value` presses, of

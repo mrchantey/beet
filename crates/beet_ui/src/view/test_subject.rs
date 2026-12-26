@@ -1,7 +1,7 @@
 //! Two subjects for a test, one giving cells and one giving pixels.
 use crate::prelude::*;
 use beet_core::prelude::*;
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 use bevy::math::URect;
 use bevy::math::UVec2;
 
@@ -86,11 +86,23 @@ impl Plugin for TestSubjectPlugin {
 			.register_type::<PatternView>()
 			.register_type::<EchoSubject>()
 			.register_type::<PatternSubject>()
+			.add_observer(end_test_subject)
 			.add_systems(Update, draw_echo);
 		#[cfg(feature = "keyboard")]
 		app.add_observer(echo_input);
-		#[cfg(feature = "pointer")]
+		#[cfg(feature = "surface_input")]
 		app.add_observer(mark_press);
+	}
+}
+
+/// Observer: a test subject ends as it is asked to.
+fn end_test_subject(
+	ev: On<EndSubject>,
+	subjects: Query<(), Or<(With<EchoSubject>, With<PatternSubject>)>>,
+	mut commands: Commands,
+) {
+	if subjects.contains(ev.subject) {
+		commands.entity(ev.subject).try_despawn();
 	}
 }
 
@@ -101,7 +113,7 @@ fn echo_input(ev: On<SubjectInput>, mut echoes: Query<&mut EchoSubject>) {
 		return;
 	};
 	match &ev.input {
-		ViewInput::Key(key) if key.state.is_pressed() => {
+		SubjectInputKind::Key(key) if key.state.is_pressed() => {
 			let text = key.text.as_deref().unwrap_or_default();
 			for ch in text.chars() {
 				match ch {
@@ -111,31 +123,33 @@ fn echo_input(ev: On<SubjectInput>, mut echoes: Query<&mut EchoSubject>) {
 				}
 			}
 		}
-		ViewInput::Paste(text) => echo.typed.push_str(text),
+		SubjectInputKind::Paste(text) => echo.typed.push_str(text),
 		_ => {}
 	}
 }
 
 /// Observer: a pattern marks where it is pressed.
-#[cfg(feature = "pointer")]
-fn mark_press(ev: On<SubjectInput>, mut patterns: Query<&mut PixelFrame>) {
-	let ViewInput::Pointer(PointerInput {
+#[cfg(feature = "surface_input")]
+fn mark_press(
+	ev: On<SubjectInput>,
+	mut patterns: Query<&mut PixelFrame>,
+) -> Result {
+	let SubjectInputKind::Pointer(PointerInput {
 		position,
 		kind: PointerInputKind::Pressed(_),
 		..
 	}) = ev.input
 	else {
-		return;
+		return OK;
 	};
-	if let Ok(mut frame) = patterns.get_mut(ev.subject) {
-		let position = position.as_uvec2();
-		frame
-			.copy_from(
-				URect::from_corners(position, position + UVec2::ONE),
-				&[255; 4],
-			)
-			.ok();
-	}
+	let Ok(mut frame) = patterns.get_mut(ev.subject) else {
+		return OK;
+	};
+	let position = position.as_uvec2();
+	frame.copy_from(
+		URect::from_corners(position, position + UVec2::ONE),
+		&[255; 4],
+	)
 }
 
 /// System: an echo wraps what it was sent into a grid of the size offered.

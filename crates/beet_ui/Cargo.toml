@@ -62,9 +62,9 @@ std = ["beet_core/std", "beet_core/toml", "beet_net/std", "beet_action?/std", "b
 # `bevy/keyboard`. Terminal renderers enable it; the browser's native
 # controls own their keys.
 keyboard = ["style", "serde", "beet_core/bevy_keyboard"]
-# The pointer taken by a focused view for its subject (`view/view_input.rs`),
-# from bevy's mouse messages in any surface's units.
-pointer = ["keyboard", "beet_core/bevy_mouse", "beet_core/bevy_window"]
+# The input of a surface beet paints: its keyboard, pointer and wheel, from
+# bevy's messages in the surface's own units.
+surface_input = ["keyboard", "beet_core/bevy_mouse", "beet_core/bevy_window"]
 action = ["dep:beet_action", "beet_net/action"]
 # The std half of the `beet_net` integration: the `BlobStore` + serde. wasm-safe
 # — it deliberately omits the native-only `fs`/`http` (a render/document consumer
@@ -120,7 +120,7 @@ images = ["raster", "template", "dep:image", "dep:blocking"]
 # corners, text in a bitmap face and inline svg shapes, into a panel's own
 # pixel format with the damage each frame leaves. no_std.
 pixel = ["style", "dep:zeno"]
-tui = ["style", "images", "keyboard", "pointer", "dep:vte", "dep:libc", "dep:base64", "beet_core/ctrlc", "beet_core/crossterm"]
+tui = ["style", "images", "surface_input", "dep:vte", "dep:libc", "dep:base64", "beet_core/ctrlc", "beet_core/crossterm"]
 
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]
 postcard = ["serde", "beet_core/postcard"]
