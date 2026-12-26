@@ -26,7 +26,25 @@ impl RepoCar {
 		root: &Cid,
 		blocks: impl IntoIterator<Item = (Cid, Bytes)>,
 	) -> Result<Vec<u8>> {
-		let blocks = blocks
+		car::write_all(&[RepoTree::to_tree(root)?], &Self::car_blocks(blocks)?)?
+			.xok()
+	}
+
+	/// `blocks` as they follow others in an archive begun by
+	/// [`write`](Self::write).
+	pub(super) fn write_more(
+		blocks: impl IntoIterator<Item = (Cid, Bytes)>,
+	) -> Result<Vec<u8>> {
+		let header = car::write_all(&[], &[])?.len();
+		car::write_all(&[], &Self::car_blocks(blocks)?)?
+			.split_off(header)
+			.xok()
+	}
+
+	fn car_blocks(
+		blocks: impl IntoIterator<Item = (Cid, Bytes)>,
+	) -> Result<Vec<car::Block>> {
+		blocks
 			.into_iter()
 			.map(|(cid, data)| {
 				car::Block {
@@ -35,8 +53,7 @@ impl RepoCar {
 				}
 				.xok()
 			})
-			.collect::<Result<Vec<_>>>()?;
-		car::write_all(&[RepoTree::to_tree(root)?], &blocks)?.xok()
+			.collect()
 	}
 
 	/// The root and the blocks of an archive, each block hashed.

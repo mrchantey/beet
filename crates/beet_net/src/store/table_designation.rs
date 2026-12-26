@@ -61,6 +61,7 @@ pub trait TableDesignation: Component {
 pub struct DesignatedTablesQuery<'w, 's, M: TableDesignation> {
 	package: OwnPackageQuery<'w, 's>,
 	designations: Query<'w, 's, (Entity, Option<&'static TableStore>), With<M>>,
+	markers: Query<'w, 's, &'static M>,
 	unregistered: UnregisteredQuery<'w, 's>,
 	actions: AncestorQuery<'w, 's, (), With<PartitionAction>>,
 }
@@ -85,6 +86,16 @@ impl<M: TableDesignation> DesignatedTablesQuery<'_, '_, M> {
 	/// Errors as [`find`](Self::find) does.
 	pub fn declaration(&self, subject: Entity) -> Result<Entity> {
 		self.designation(subject)?.0.xok()
+	}
+
+	/// The marker designating the tables of `subject`'s package, which says how
+	/// they are kept and reaches none of them, so a partition action may ask.
+	///
+	/// ## Errors
+	/// Errors as [`find`](Self::find) does but for a partition action.
+	pub fn marker(&self, subject: Entity) -> Result<&M> {
+		let (entity, _) = self.sole(subject)?;
+		self.markers.get(entity)?.xok()
 	}
 
 	/// The tables of `subject`'s package.
@@ -143,6 +154,11 @@ impl<M: TableDesignation> DesignatedTablesQuery<'_, '_, M> {
 		if self.actions.contains(subject) {
 			return Err(PartitionAction::refusal(subject));
 		}
+		self.sole(subject)
+	}
+
+	/// The one designation in `subject`'s package.
+	fn sole(&self, subject: Entity) -> Result<(Entity, Option<TableStore>)> {
 		let root = self.root(subject)?;
 		let marker = ShortName::of::<M>();
 		match self.in_package(root).as_slice() {

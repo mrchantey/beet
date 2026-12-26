@@ -11,12 +11,16 @@ use bevy::platform::sync::OnceLock;
 ///
 /// Each write lands in one batch with a [`WriteReceipt`], where upstream takes
 /// batches, so one that landed is told from another device's leaving the same
-/// content. Where there is a log, it is read after a device writes. Where a write of its replaced a version it never
-/// read, it leaves a [`ReplacedMark`] upstream, naming that
-/// version and holding the one the write was made from. A device still
-/// holding the version replaced, the one that wrote it above all, merges it
-/// back into what is there now and removes the mark in one batch, so it is
-/// merged back once however many hold it.
+/// content. Where there is a log, it is read after a device writes. Where a
+/// write of its replaced a version it never read, it leaves a [`ReplacedMark`]
+/// upstream, naming that version and holding the one the write was made from. A
+/// device still holding the version replaced, the one that wrote it above all,
+/// merges it back into what is there now and removes the mark in one batch, so
+/// it is merged back once however many hold it.
+///
+/// This serves the hosts whose space writes take no `swapRecord`, which
+/// [the proposal to add it](https://github.com/bluesky-social/proposals/issues/148)
+/// follows.
 ///
 /// What a device keeps for this lies beside its records
 /// ([`tables`](Self::tables)): each write until the log has been read of it,

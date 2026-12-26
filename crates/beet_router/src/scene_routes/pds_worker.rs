@@ -126,3 +126,33 @@ async fn a_runtime_keeps_records_in_objects() {
 	)
 	.await;
 }
+
+/// An account's records go from a native runtime to one in a Worker and back
+/// from their copy, and the other way about.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the Worker `just test-pds-worker` starts"]
+async fn records_move_to_objects_and_back() {
+	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
+	let native = runtime_records_test::ServedRuntime::spawn(
+		runtime_records_test::document("notes"),
+		&store,
+		&dir,
+		pds_peers::resolver(),
+	)
+	.await;
+	let worker = RecordsClient::service("localhost:8788");
+	runtime_records_test::moving_suite(
+		WORKER,
+		&Pds::new(worker_account("moving").await),
+		&native.service,
+		&worker,
+	)
+	.await;
+	runtime_records_test::moving_suite(
+		pds_peers::PEER,
+		&Pds::new(pds_peers::peer_account("object-mover").await),
+		&worker,
+		&native.service,
+	)
+	.await;
+}
