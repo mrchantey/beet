@@ -73,8 +73,8 @@ pub fn sidebar_branch() -> Rule {
 /// glyph and a right one (the `Sidebar` widget's `sidebar_caret_glyphs`): the web shows
 /// the down glyph alone and rotates it to point right when the group is
 /// collapsed (see [`sidebar_caret_collapsed`]), the transition smoothing the
-/// turn, and the terminal, which can't rotate, shows the right glyph instead
-/// ([`sidebar_caret_collapsed_terminal`]).
+/// turn, and a surface beet paints, which can't rotate, shows the right glyph instead
+/// ([`sidebar_caret_collapsed_painted`]).
 pub fn sidebar_caret() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR_CARET))
@@ -84,10 +84,10 @@ pub fn sidebar_caret() -> Rule {
 		.with_value(style::properties::TransitionDurationProp, Duration::from_millis(150))
 }
 
-/// Web caret - a square toggle button as tall as its row, the glyph centered,
+/// A screen's caret - a square toggle button as tall as its row, the glyph centered,
 /// so its hover highlight is one tidy square whether or not it is rotated, its
 /// own beside the link's. Screen-gated: a terminal cell is the caret's box.
-pub fn sidebar_caret_web() -> Rule {
+pub fn sidebar_caret_screen() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Screen)
 		.with_selector(Selector::class(SIDEBAR_CARET))
@@ -98,18 +98,18 @@ pub fn sidebar_caret_web() -> Rule {
 		.with_value(style::properties::Height, Length::Rem(2.))
 }
 
-/// The caret's right glyph - hidden on every target but a terminal's collapsed
-/// group, see [`sidebar_caret_collapsed_terminal`].
+/// The caret's right glyph - hidden on every target but a painted surface's
+/// collapsed group, see [`sidebar_caret_collapsed_painted`].
 pub fn sidebar_caret_closed() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR_CARET_CLOSED))
 		.with_value(style::properties::DisplayProp, Display::None)
 }
 
-/// The caret of a terminal's collapsed group - the right glyph shown and the
-/// down glyph hidden, the terminal's stand-in for [`sidebar_caret_collapsed`]'s
-/// rotation. Terminal-gated, so the web keeps its single rotating glyph.
-pub fn sidebar_caret_collapsed_terminal() -> [Rule; 2] {
+/// A painted surface's caret of a collapsed group - the right glyph shown and
+/// the down glyph hidden, its stand-in for [`sidebar_caret_collapsed`]'s
+/// rotation. The web keeps its single rotating glyph.
+pub fn sidebar_caret_collapsed_painted() -> [Rule; 3] {
 	let collapsed = |glyph: ClassName| {
 		Selector::descendant(
 			Selector::AllOf(vec![
@@ -121,20 +121,24 @@ pub fn sidebar_caret_collapsed_terminal() -> [Rule; 2] {
 	};
 	[
 		Rule::new()
-			.with_media(MediaQuery::Terminal)
+			.with_media(MediaQuery::Painted)
 			.with_selector(collapsed(SIDEBAR_CARET_OPEN))
 			.with_value(style::properties::DisplayProp, Display::None),
 		Rule::new()
-			.with_media(MediaQuery::Terminal)
+			.with_media(MediaQuery::Painted)
 			.with_selector(collapsed(SIDEBAR_CARET_CLOSED))
 			.with_value(style::properties::DisplayProp, Display::Inline),
+		Rule::new()
+			.with_media(MediaQuery::Painted)
+			.with_selector(collapsed(SIDEBAR_CARET))
+			.with_value(style::properties::TransformProp, Transform::None),
 	]
 }
 
 /// Web caret rotation - a collapsed `<details>` (no `open` attribute) points its
-/// caret right via a 90° rotation. Screen-gated: the terminal can't rotate a
-/// glyph, so it shows the right glyph instead
-/// ([`sidebar_caret_collapsed_terminal`]).
+/// caret right via a 90° rotation. A surface beet paints rotates no glyph, so it
+/// shows the right glyph instead ([`sidebar_caret_collapsed_painted`]), which
+/// undoes this on a screen of its own.
 pub fn sidebar_caret_collapsed() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Screen)
@@ -173,14 +177,14 @@ pub fn sidebar() -> Rule {
 		})
 }
 
-/// Web sidebar - a responsive rail that prefers a comfortable 22rem but shrinks
+/// A screen's sidebar - a responsive rail that prefers a comfortable 22rem but shrinks
 /// toward a 16rem floor while the viewport is too narrow for it beside the main
 /// column's full measure (the rail is a flex item beside it, so `min-width` is
 /// the floor and `max-width` the ceiling). The column's fixed basis
 /// ([`main_content_basis`](super::main_content_basis)) makes the rail's width a
 /// function of the viewport alone, the same on every page whatever its content.
 /// Screen-gated; the terminal uses the fixed [`sidebar_terminal`].
-pub fn sidebar_web() -> Rule {
+pub fn sidebar_screen() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Screen)
 		.with_selector(Selector::class(SIDEBAR))
@@ -218,7 +222,7 @@ pub fn sidebar_terminal() -> Rule {
 /// Anchored to the container — just below the app bar — rather than fixed over
 /// the whole viewport, so the [`MENU_BUTTON`] stays reachable to close the
 /// drawer. `max-width: 100%` caps the rail on viewports narrower than its
-/// widths ([`sidebar_web`] / [`sidebar_terminal`], which this rule follows in
+/// widths ([`sidebar_screen`] / [`sidebar_terminal`], which this rule follows in
 /// the cascade), and `overflow-y: auto` scrolls a nav list taller than the
 /// drawer within it — an overflowing list would otherwise spill past the box,
 /// painting over the footer and inflating the page height. Applies whether or

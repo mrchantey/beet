@@ -1,213 +1,127 @@
-//! Cursor hit-testing and pointer/scroll input.
+//! The pointer of every surface Beet paints: a window's cursor and buttons
+//! resolved to the entity under them, fired as the renderer-agnostic
+//! [`Pointer*`](PointerDown) events.
 //!
-//! Resolves a cursor cell to the entity under it (topmost in stacking order,
-//! through the same scroll transform and clip the paint applied), fires the
-//! renderer-agnostic [`Pointer*`](crate::prelude::PointerDown) events and
-//! maintains [`Pointer::hover`], and routes wheel/keyboard scrolling to the
-//! hovered/active scroll container.
-//!
-//! The hit-test reuses the charcell stacking order and paint-context transform
-//! (so clicks land exactly where paint drew), but it reads only agnostic
-//! components ([`LayoutRect`], [`ScrollPosition`], position/overflow) and fires
-//! agnostic events, so the native renderer reuses the same pattern over its own
-//! rects.
-
-use super::*;
+//! A driver, the terminal's bridge, a window or a panel's touch controller,
+//! writes bevy's [`CursorMoved`] and [`MouseButtonInput`] with the surface as
+//! their `window`, and nothing past it knows which it was. The position becomes
+//! the surface's own units ([`SurfaceMetrics::units_at`]) and resolves through
+//! [`SurfaceHit`], the scroll transform, clip and stacking order the paint
+//! applied, so a press lands where the paint drew.
 use crate::prelude::*;
 use beet_core::prelude::*;
-// pin the agnostic input types to beet_ui's own: bevy's same-named picking/ui types
-// arrive through `beet_core::prelude` under `bevy_default` and would otherwise clash.
+// bevy's same-named picking types arrive through `beet_core::prelude` under
+// `bevy_default`
 use crate::prelude::Pointer;
 use crate::prelude::PointerOut;
 use crate::prelude::PointerOver;
-use crate::prelude::ScrollPosition;
 use bevy::input::ButtonState;
-use bevy::input::keyboard::KeyCode;
-use bevy::input::keyboard::KeyboardInput;
+use bevy::input::mouse::MouseButton;
 use bevy::input::mouse::MouseButtonInput;
-use bevy::input::mouse::MouseScrollUnit;
-use bevy::input::mouse::MouseWheel;
 use bevy::math::IVec2;
-use bevy::math::UVec2;
-use bevy::math::Vec2;
-use bevy::window::CursorMoved;
+use bevy_window::CursorLeft;
+use bevy_window::CursorMoved;
 
-/// Lines a wheel notch and an arrow key scroll (mirrors the old TUI constants).
-const MOUSE_SCROLL_LINES: i32 = 3;
-const KEY_SCROLL_LINES: i32 = 1;
-const PAGE_SCROLL_LINES: i32 = 10;
+/// How far in css px a pointer may stray from where it pressed and still
+/// complete the press where it landed, as a hand on a mouse or a finger on
+/// glass does: within a terminal's cell, a few pixels on a panel.
+const PRESS_SLOP_PX: f32 = 4.;
 
-/// The terminal's hit test: a cursor cell resolved to the topmost entity under
-/// it by the geometry every surface shares ([`SurfaceHit`]), refined by the
-/// entity that painted the cell.
-#[derive(SystemParam)]
-pub struct HitTest<'w, 's> {
-	geometry: SurfaceHit<'w, 's>,
-	tree: CharcellTree<'w, 's>,
-	roots: Query<'w, 's, (Entity, &'static DoubleBuffer)>,
+/// The press a surface's pointer holds.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HeldPress {
+	/// Where it landed, in the surface's units.
+	point: IVec2,
+	/// The entity it landed on.
+	target: Entity,
 }
 
-impl HitTest<'_, '_> {
-	/// The topmost entity at `cell` within `surface`'s buffer only, so a cursor on
-	/// one surface never resolves to another surface's content (one per SSH session).
-	///
-	/// Resolves the geometric topmost (the deepest box in stacking order covering
-	/// the cell, through the same scroll transform and clip the paint applied),
-	/// and refines it with the entity that actually painted the cell — but only
-	/// when that painted entity *is* the geometric box or a descendant of it (an
-	/// inline glyph managed by its IFC owner, so a click on inline `<a>` text lands
-	/// on the link). A painted *ancestor* — a container's fill showing through a
-	/// deeper, fill-less interactive (a hovered dark sidebar row whose hover has no
-	/// background) — loses to the deeper box, so the whole row stays one stable hit
-	/// target instead of flickering to the rail behind it as its fill animates.
-	pub(crate) fn entity_at_surface(
-		&self,
-		surface: Entity,
-		cell: IVec2,
-	) -> Option<Entity> {
-		let Ok((root, buffer)) = self.roots.get(surface) else {
-			return None;
-		};
-		// the entity that actually painted the cell, if any glyph painted it.
-		let painted = (cell.x >= 0 && cell.y >= 0)
-			.then(|| {
-				buffer
-					.front_buffer()
-					.get(UVec2::new(cell.x as u32, cell.y as u32))
-					.and_then(|cell| cell.entity)
-			})
-			.flatten();
-		// the geometric topmost: the deepest box in stacking order covering the
-		// cell (a full-width block, eg a sidebar link, even with no painted fill).
-		let geo = self.geometry.box_at(root, cell);
-		match (geo, painted) {
-			// the painted entity refines `geo` (is it, or an inline descendant of it)
-			(Some(geo), Some(painted))
-				if painted == geo
-					|| self
-						.tree
-						.descendants(geo)
-						.any(|entity| entity == painted) =>
-			{
-				Some(painted)
-			}
-			// a painted ancestor (or none) yields to the deeper geometric box
-			(Some(geo), _) => Some(geo),
-			(None, painted) => painted,
-		}
-	}
-}
-
-impl HitTest<'_, '_> {
-	/// The columns `entity` painted on `row` of `surface`'s buffer, its first
-	/// and last inclusive, read off the cells themselves, so a control flowed
-	/// inline on its label's line is found where it painted rather than where
-	/// its box sits. A position along it is what a press or a drag on a
-	/// slider's track sets.
-	pub(crate) fn painted_span(
-		&self,
-		surface: Entity,
-		entity: Entity,
-		row: i32,
-	) -> Option<(i32, i32)> {
-		let (_, buffer) = self.roots.get(surface).ok()?;
-		let buffer = buffer.front_buffer();
-		let row = u32::try_from(row).ok()?;
-		let columns = (0..buffer.size().x)
-			.filter(|column| {
-				buffer
-					.get(UVec2::new(*column, row))
-					.is_some_and(|cell| cell.entity == Some(entity))
-			})
-			.map(|column| column as i32)
-			.collect::<Vec<_>>();
-		Some((*columns.first()?, *columns.last()?))
-	}
-}
-
-/// ECS system: dispatch [`Pointer*`](crate::prelude::PointerDown) events from the
-/// bridged bevy mouse input, maintaining [`Pointer::hover`].
+/// ECS system: dispatch [`Pointer*`](PointerDown) events from each surface's
+/// cursor and buttons, maintaining its [`Pointer`].
 ///
-/// `CursorMoved` updates hover (firing `PointerOver`/`PointerOut` on enter/leave),
-/// `MouseButtonInput` fires `PointerDown`/`PointerUp` on the hit entity. The
-/// events auto-propagate up the tree, so a click on text inside an `<a>` reaches
-/// the `<a>` observer.
+/// A move updates the hover (firing [`PointerOver`] and [`PointerOut`] on enter
+/// and leave) and the primary button fires [`PointerDown`] and [`PointerUp`] on
+/// the entity under it. The events auto-propagate up the tree, so a click on
+/// text inside an `<a>` reaches the `<a>` observer.
 ///
-/// A release on the cell it was pressed goes to the entity that took the press,
-/// not to whatever the cell resolves to now: the press itself can reflow the page
-/// under a still cursor (a focus ring growing a box above it, a disclosure
+/// A release where it was pressed ([`PRESS_SLOP_PX`]) goes to the entity that
+/// took the press, not to whatever is there now: the press itself can reflow the
+/// page under a still cursor (a focus ring growing a box above it, a disclosure
 /// opening), and a stationary click is one target. A release elsewhere (a drag)
 /// re-resolves under the cursor.
 pub(crate) fn pointer_input(
 	mut cursor: MessageReader<CursorMoved>,
+	mut left: MessageReader<CursorLeft>,
 	mut buttons: MessageReader<MouseButtonInput>,
-	hit_test: HitTest,
-	mut commands: Commands,
+	hit: SurfaceHit,
+	surfaces: SurfaceContexts,
 	entities: Query<Entity>,
 	mut pointers: Query<&mut Pointer>,
-	mut last_cursor: Local<HashMap<Entity, IVec2>>,
-	// the press each surface holds: its cell and the entity it landed on.
-	mut pressed: Local<HashMap<Entity, (IVec2, Entity)>>,
-) -> Result {
-	// per-surface state outside the world outlives the surface it belongs to, so
-	// a closed session (an ssh client disconnecting) is pruned by hand.
-	last_cursor.retain(|surface, _| entities.contains(*surface));
+	mut pressed: Local<HashMap<Entity, HeldPress>>,
+	mut commands: Commands,
+) {
+	// state outside the world outlives the surface it belongs to, so a closed
+	// session (an ssh client disconnecting) is pruned by hand
 	pressed.retain(|surface, _| entities.contains(*surface));
-	// the pointer lives on the surface (window) entity, so cursor/button events
-	// route to their own surface's pointer and hit-test only that surface's buffer.
+
 	for moved in cursor.read() {
 		let surface = moved.window;
-		let cell = vec2_to_cell(moved.position);
-		last_cursor.insert(surface, cell);
-		let Ok(mut hover) = pointers.get_mut(surface) else {
+		let (Ok(mut pointer), Some(context)) =
+			(pointers.get_mut(surface), surfaces.get(surface))
+		else {
 			continue;
 		};
-		hover.position = Some(moved.position);
-		let target = hit_test.entity_at_surface(surface, cell);
-		match (hover.hover, target) {
-			(Some(old), Some(new)) if old != new => {
-				commands.entity(old).trigger(PointerOut::new(surface));
-				commands.entity(new).trigger(PointerOver::new(surface));
-				hover.hover = Some(new);
-			}
-			(None, Some(new)) => {
-				commands.entity(new).trigger(PointerOver::new(surface));
-				hover.hover = Some(new);
-			}
-			(Some(old), None) => {
-				commands.entity(old).trigger(PointerOut::new(surface));
-				hover.hover = None;
-			}
-			_ => {}
+		let point = context.metrics.units_at(moved.position);
+		pointer.position = Some(point.as_vec2());
+		let target = hit.entity_at(surface, point);
+		hover(&mut commands, &mut pointer, surface, target);
+	}
+
+	// a cursor off the surface is over nothing on it
+	for left in left.read() {
+		if let Ok(mut pointer) = pointers.get_mut(left.window) {
+			hover(&mut commands, &mut pointer, left.window, None);
 		}
 	}
 
-	// button presses target the entity under that surface's most recent cursor cell.
-	for button in buttons.read() {
+	// a button lands where its surface's pointer last was
+	for button in buttons
+		.read()
+		.filter(|button| button.button == MouseButton::Left)
+	{
 		let surface = button.window;
-		let Some(&cell) = last_cursor.get(&surface) else {
+		let (Some(point), Some(context)) = (
+			pointers
+				.get(surface)
+				.ok()
+				.and_then(|pointer| pointer.position)
+				.map(|position| position.as_ivec2()),
+			surfaces.get(surface),
+		) else {
 			continue;
 		};
 		match button.state {
 			ButtonState::Pressed => {
-				let Some(target) = hit_test.entity_at_surface(surface, cell)
-				else {
+				let Some(target) = hit.entity_at(surface, point) else {
 					continue;
 				};
-				pressed.insert(surface, (cell, target));
+				pressed.insert(surface, HeldPress { point, target });
 				commands.entity(target).trigger(PointerDown::new(surface));
 			}
 			ButtonState::Released => {
-				// the held press completes on its own cell; a drag, or a pressed
-				// entity gone since, re-resolves under the cursor.
+				let slop = context.metrics.size.x.quantize(PRESS_SLOP_PX);
+				// the held press completes where it landed; a drag, or a
+				// pressed entity gone since, re-resolves under the cursor
 				let held = pressed
 					.remove(&surface)
-					.filter(|(press_cell, target)| {
-						*press_cell == cell && entities.contains(*target)
+					.filter(|held| {
+						let strayed = (held.point - point).abs();
+						strayed.max_element() <= slop
+							&& entities.contains(held.target)
 					})
-					.map(|(_, target)| target);
+					.map(|held| held.target);
 				let Some(target) =
-					held.or_else(|| hit_test.entity_at_surface(surface, cell))
+					held.or_else(|| hit.entity_at(surface, point))
 				else {
 					continue;
 				};
@@ -215,208 +129,33 @@ pub(crate) fn pointer_input(
 			}
 		}
 	}
-	Ok(())
 }
 
-/// ECS system: scroll on wheel and on the keyboard
-/// (arrows/PageUp/PageDown/Home/End), like a browser.
-///
-/// The target container is resolved in priority order, mirroring the DOM:
-/// 1. the nearest scrollable ancestor of the hovered element (a wheel sets its
-///    own hover the same frame, so a wheel always lands here),
-/// 2. else the nearest scrollable ancestor of the focused element (so the
-///    keyboard scrolls the focused scrollable with nothing under the pointer),
-/// 3. else the outermost scroll container of a buffer-root tree (the page
-///    scrollport), so arrow/page keys scroll the document by default.
-///
-/// A focused text control keeps the horizontal arrows (see [`is_text_control`]):
-/// they are caret keys while typing, so scrolling the page sideways under the
-/// typist is not an option. A focused slider keeps every arrow and Home/End
-/// ([`is_slider`]), which step it. Up/Down keep scrolling either way, so a long form
-/// stays readable without leaving the field.
-///
-/// A `ScrollPosition` change repaints via change detection.
-//
-// crate-visible (not `pub`): it reads the crate-internal `CharcellTree`, like the
-// `paint`/`prepare` systems. The plugin adds it via `super::*`.
-pub(crate) fn scroll_input(
-	mut wheel: MessageReader<MouseWheel>,
-	mut keys: MessageReader<KeyboardInput>,
-	pointers: Query<&Pointer>,
-	focused: Query<Entity, With<Focus>>,
-	// the focused element's tag, to leave a text field its own arrow keys.
-	elements: ElementQuery,
-	// the shared per-surface resolver, so the focused element consulted for a
-	// key is the one on the key's own surface.
-	surfaces: SurfaceQuery,
-	// the ancestor walk (crossing `Portal` transclusion) that resolves which
-	// container a hovered/focused element scrolls.
-	render_tree: RenderTreeQuery,
-	// the page scrollport fallback, the first scrollable node of the flow.
-	tree: CharcellTree,
-	roots: Query<Entity, With<DoubleBuffer>>,
-	contexts: SurfaceContexts,
-	// `CharcellQuery` (p0) reads `ScrollPosition`, so it can't coexist with the
-	// `&mut ScrollPosition` writer (p1) outside a `ParamSet`.
-	mut params: ParamSet<(CharcellQuery, Query<&mut ScrollPosition>)>,
+/// Move `surface`'s `pointer` over `target`, or over nothing.
+fn hover(
+	commands: &mut Commands,
+	pointer: &mut Mut<Pointer>,
+	surface: Entity,
+	target: Option<Entity>,
 ) {
-	// accumulate this frame's scroll delta per surface (window), in cells, so each
-	// session scrolls only its own page.
-	let mut deltas = HashMap::<Entity, IVec2>::default();
-	for ev in wheel.read() {
-		let lines = match ev.unit {
-			MouseScrollUnit::Line => MOUSE_SCROLL_LINES,
-			// pixel deltas are coarse here; treat each as one notch
-			MouseScrollUnit::Pixel => MOUSE_SCROLL_LINES,
-		};
-		let delta = deltas.entry(ev.window).or_default();
-		// wheel y is positive up (content scrolls up), so the offset moves opposite;
-		// wheel x is positive right (content scrolls right), so the offset follows it.
-		delta.x += ev.x.signum() as i32 * lines * (ev.x != 0.) as i32;
-		delta.y -= ev.y.signum() as i32 * lines * (ev.y != 0.) as i32;
+	if pointer.hover == target {
+		return;
 	}
-	// group this frame's pressed keys by their source surface.
-	let mut keys_by_surface = HashMap::<Entity, Vec<KeyCode>>::default();
-	for key in keys.read().filter(|key| key.state == ButtonState::Pressed) {
-		keys_by_surface
-			.entry(key.window)
-			.or_default()
-			.push(key.key_code);
+	if let Some(left) = pointer.hover {
+		commands.entity(left).trigger(PointerOut::new(surface));
 	}
-	for (surface, pressed) in &keys_by_surface {
-		// alt+arrows are reserved for history nav (back/forward), not scrolling.
-		let alt = pressed
-			.iter()
-			.any(|key| matches!(key, KeyCode::AltLeft | KeyCode::AltRight));
-		// this surface is being typed into: its horizontal arrows are the field's,
-		// and a slider's every arrow and Home/End step it
-		let typing = focused
-			.iter()
-			.filter(|entity| surfaces.matches(*entity, *surface))
-			.any(|entity| is_text_control(entity, &elements));
-		let sliding = focused
-			.iter()
-			.filter(|entity| surfaces.matches(*entity, *surface))
-			.any(|entity| is_slider(entity, &elements));
-		let delta = deltas.entry(*surface).or_default();
-		for key in pressed {
-			match key {
-				KeyCode::ArrowLeft | KeyCode::ArrowRight if alt || typing => {}
-				KeyCode::ArrowUp
-				| KeyCode::ArrowDown
-				| KeyCode::Home
-				| KeyCode::End
-					if sliding => {}
-				KeyCode::ArrowDown => delta.y += KEY_SCROLL_LINES,
-				KeyCode::ArrowUp => delta.y -= KEY_SCROLL_LINES,
-				KeyCode::ArrowRight => delta.x += KEY_SCROLL_LINES,
-				KeyCode::ArrowLeft => delta.x -= KEY_SCROLL_LINES,
-				KeyCode::PageDown => delta.y += PAGE_SCROLL_LINES,
-				KeyCode::PageUp => delta.y -= PAGE_SCROLL_LINES,
-				// Home/End jump to the top/bottom; the clamp settles the huge offset.
-				KeyCode::Home => delta.y = ScrollPosition::START,
-				KeyCode::End => delta.y = ScrollPosition::END,
-				_ => {}
-			}
-		}
+	if let Some(entered) = target {
+		commands.entity(entered).trigger(PointerOver::new(surface));
 	}
-
-	// resolve and apply the scroll for each surface independently.
-	for (surface, delta) in deltas {
-		if delta == IVec2::ZERO {
-			continue;
-		}
-		// the surface's own buffer root and context, so the box model resolves the
-		// same way layout did and the scrollable-extent check matches the geometry.
-		let Ok(root) = roots.get(surface) else {
-			continue;
-		};
-		let Some(surface_cx) = contexts.get(root) else {
-			continue;
-		};
-
-		// resolve the container to scroll, in DOM priority order, scoped to this
-		// surface, skipping any container that can't scroll on the delta's axis — so
-		// the wheel falls through a pinned/zero-extent inner container to the real
-		// scrollport beneath it, like a browser.
-		let container = {
-			let charcell = params.p0();
-			// whether `entity` is a scroll container that can move on the delta axis.
-			let can_scroll = |entity: Entity| {
-				scrollable_extent(entity, &charcell, surface_cx).is_some_and(
-					|max| {
-						(delta.y != 0 && max.y > 0)
-							|| (delta.x != 0 && max.x > 0)
-					},
-				)
-			};
-			// the nearest visual ancestor (self-inclusive) that can scroll the delta
-			// axis, so a pinned/zero-extent inner container falls through.
-			let scrollable_ancestor = |start: Entity| {
-				render_tree
-					.iter_ancestors_inclusive(start)
-					.find(|entity| can_scroll(*entity))
-			};
-			pointers
-				.get(surface)
-				.ok()
-				.and_then(|pointer| pointer.hover)
-				.and_then(scrollable_ancestor)
-				.or_else(|| focused.iter().next().and_then(scrollable_ancestor))
-				// the page scrollport: the outermost scrollable container reachable
-				// from this surface's buffer-root tree (first scrollable pre-order).
-				.or_else(|| {
-					tree.pre_order(root)
-						.into_iter()
-						.find(|entity| can_scroll(*entity))
-				})
-		};
-		let Some(container) = container else { continue };
-		if let Ok(mut scroll) = params.p1().get_mut(container) {
-			// the clamp_scroll_positions system settles this into range next frame.
-			// saturating so the Home/End sentinel deltas can't overflow.
-			let next = IVec2::new(
-				scroll.offset.x.saturating_add(delta.x).max(0),
-				scroll.offset.y.saturating_add(delta.y).max(0),
-			);
-			if next != scroll.offset {
-				scroll.offset = next;
-			}
-		}
-	}
+	pointer.hover = target;
 }
 
-/// Whether `entity` is a text control: an `<input>` other than a checkbox, a
-/// `<textarea>`, or a table cell a person may type in. These are the elements whose keyboard *is* text entry, so the
-/// horizontal arrows belong to their caret rather than to the page scroll.
-fn is_text_control(entity: Entity, elements: &ElementQuery) -> bool {
-	elements.get(entity).is_ok_and(|view| match view.tag() {
-		"input" => view.attribute_string("type") != "checkbox",
-		"textarea" => true,
-		tag => {
-			TableGrid::is_cell_tag(tag) && view.content_editable() == Some(true)
-		}
-	})
-}
-
-/// Whether `entity` is a slider, an `<input type="range">`, whose arrow and
-/// Home/End keys step its value rather than scroll the page.
-fn is_slider(entity: Entity, elements: &ElementQuery) -> bool {
-	elements
-		.get(entity)
-		.is_ok_and(|view| RangeInput::of(&view).is_some())
-}
-
-/// Convert a bevy cursor [`Vec2`] (cell-space, 1:1) to a signed cell.
-pub(crate) fn vec2_to_cell(position: Vec2) -> IVec2 {
-	IVec2::new(position.x.floor() as i32, position.y.floor() as i32)
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "tui"))]
 mod test {
 	use super::*;
 	use crate::render::charcell::test_host::TestHost;
 	use crate::style::*;
+	use bevy::math::UVec2;
 
 	/// Records the entities that received each pointer event, by an observer the
 	/// tests attach, to assert which entity a click/hover resolved to.
@@ -524,8 +263,8 @@ mod test {
 		// yet the hit-test resolves the deeper link box, not the painted rail.
 		host.app
 			.world_mut()
-			.run_system_once(move |hit: HitTest| {
-				hit.entity_at_surface(surface, IVec2::new(8, 0))
+			.run_system_once(move |hit: SurfaceHit| {
+				hit.entity_at(surface, IVec2::new(8, 0))
 			})
 			.unwrap()
 			.xpect_eq(Some(link));

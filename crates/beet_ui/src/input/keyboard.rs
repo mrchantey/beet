@@ -91,50 +91,28 @@ pub(crate) fn key_control_name(code: KeyCode) -> SmolStr {
 /// System: a key pressed with ctrl, alt or meta held raises a [`KeyChord`]
 /// on the focused element of its surface, else on the page the surface shows.
 ///
-/// The modifiers held are kept per surface across frames, since a window's
-/// ctrl is pressed frames before its `z`, while the terminal bridge brackets
-/// the key's press with its modifiers' in one frame.
 pub(super) fn emit_key_chords(
-	mut keys: MessageReader<KeyboardInput>,
-	mut held: Local<HashMap<Entity, Modifiers>>,
+	mut keys: SurfaceKeys,
 	focused: Query<Entity, With<Focus>>,
 	pages: Query<&SurfaceRefs>,
 	surfaces: SurfaceQuery,
 	mut commands: Commands,
 ) {
-	for key in keys.read() {
-		let modifiers = held.entry(key.window).or_default();
-		let modifier = match key.key_code {
-			// a mac's command is its ctrl
-			KeyCode::SuperLeft | KeyCode::SuperRight => Some(Modifiers::CTRL),
-			code => modifier_named(code),
+	for (key, modifiers) in keys.pressed() {
+		if !modifiers.intersects(Modifiers::CTRL | Modifiers::ALT) {
+			continue;
+		}
+		let Some(chord_key) = chord_key(key.key_code) else {
+			continue;
 		};
-		match (modifier, key.state) {
-			(Some(modifier), ButtonState::Pressed) => {
-				modifiers.insert(modifier)
-			}
-			(Some(modifier), ButtonState::Released) => {
-				modifiers.remove(modifier)
-			}
-			(None, ButtonState::Pressed)
-				if modifiers.intersects(Modifiers::CTRL | Modifiers::ALT) =>
-			{
-				let Some(chord_key) = chord_key(key.key_code) else {
-					continue;
-				};
-				let target = focused
-					.iter()
-					.find(|entity| surfaces.matches(*entity, key.window))
-					.or_else(|| {
-						pages.get(key.window).ok().map(SurfaceRefs::page)
-					});
-				if let Some(target) = target {
-					commands
-						.entity(target)
-						.trigger(KeyChord::new(chord_key, *modifiers));
-				}
-			}
-			_ => {}
+		let target = focused
+			.iter()
+			.find(|entity| surfaces.matches(*entity, key.window))
+			.or_else(|| pages.get(key.window).ok().map(SurfaceRefs::page));
+		if let Some(target) = target {
+			commands
+				.entity(target)
+				.trigger(KeyChord::new(chord_key, modifiers));
 		}
 	}
 }
@@ -173,14 +151,15 @@ pub struct PasteInput {
 /// Turns buffered key presses and pastes into text edits on the focused
 /// entity's [`Value`], scoped per surface so each session types into its own focused field.
 ///
-/// Only acts on `ButtonState::Pressed` (repeats flow through so held keys
-/// repeat), and never on a [`NoTextEntry`] focusable, whose keys are its own. With no focused entity, no `Value`, or no editing keys this turn,
+/// Only acts on a press (repeats flow through so held keys repeat), never on a
+/// [`NoTextEntry`] focusable, whose keys are its own, and never on a character
+/// of a chord, ie the `z` of ctrl+z. With no focused entity, no `Value`, or no editing keys this turn,
 /// it is a no-op and never marks `Changed`. A key's edits reach the focused
 /// element whose surface matches the key's `window`. `pub` so consumers can
 /// order against it (eg form submit runs after, so a one-frame input batch's
 /// chars land before its Enter gathers them).
 pub(crate) fn write_focus_input(
-	mut keys: MessageReader<KeyboardInput>,
+	mut keys: SurfaceKeys,
 	mut pastes: MessageReader<PasteInput>,
 	mut focused: Query<
 		(Entity, &mut Value, Option<&Element>),
@@ -198,8 +177,10 @@ pub(crate) fn write_focus_input(
 			.or_default()
 			.push(KeyEdit::Paste(paste.text.clone()));
 	}
-	for key in keys.read().filter(|key| key.state == ButtonState::Pressed) {
+	for (key, modifiers) in keys.pressed() {
 		let edit = match &key.logical_key {
+			// a chord's character, which a window names as it does typing
+			Key::Character(_) if !modifiers.types_text() => None,
 			// normal typing, terminals also map space to a ' ' character
 			Key::Character(chars) => Some(KeyEdit::Insert(chars.to_string())),
 			// some backends send space distinctly
@@ -407,9 +388,11 @@ mod test {
 		);
 		let key = |code: KeyCode, state: ButtonState| KeyboardInput {
 			key_code: code,
-			logical_key: Key::Unidentified(
-				bevy::input::keyboard::NativeKey::Unidentified,
-			),
+			// a window names the character whatever is held with it
+			logical_key: match code {
+				KeyCode::KeyZ => char_key("z"),
+				_ => Key::Control,
+			},
 			state,
 			text: None,
 			repeat: false,

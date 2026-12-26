@@ -3,8 +3,8 @@ use bevy::app::PluginGroupBuilder;
 
 /// The default plugin set for a beet runtime, the trusted way to get sensible
 /// defaults. It selects the runner (a real winit window with the `winit` feature,
-/// the winit-less browser render runner on wasm, else the resting headless
-/// [`WakeRunnerPlugin`]), installs beet's tracing [`LogPlugin`] and the async/exit runtime, and
+/// or with `window` where the launch opens a page in one, the winit-less browser
+/// render runner on wasm, else the resting headless [`WakeRunnerPlugin`]), installs beet's tracing [`LogPlugin`] and the async/exit runtime, and
 /// links the router/scene/server capabilities a served or presented site needs,
 /// each gated on the relevant feature.
 ///
@@ -19,9 +19,16 @@ use bevy::app::PluginGroupBuilder;
 /// spawned by the loaded scene (a `Window` entity, eg `<Window/>`), so one binary
 /// runs a windowed scene `.bsx` and a headless server `.bsx` from the same build.
 /// The loop updates continuously while a window exists and rests while none
-/// does ([`WinitPacingPlugin`]). The window lifecycle (escape/close-to-exit, the
-/// screenshot harness) is the binary's concern, added on top of this group (eg
-/// beet-cli's `render_window_plugin` under its own `winit` feature).
+/// does ([`WinitPacingPlugin`]), and ends as the last window is closed
+/// ([`WinitExitPlugin`]). The escape key and the screenshot harness are the
+/// binary's concern, added on top of this group (eg beet-cli's
+/// `render_window_plugin`).
+///
+/// ## A page's window (`window` feature)
+/// A launch naming `--server=window` runs the same event loop over the part of
+/// the render stack a page takes ([`SurfaceRenderPlugins`]); any other launch of
+/// that binary runs headless and starts no renderer. With `winit` too the whole
+/// stack is linked and a page's window opens in it like any other.
 pub struct BeetPlugins;
 
 impl PluginGroup for BeetPlugins {
@@ -49,10 +56,16 @@ impl PluginGroup for BeetPlugins {
 				if env_ext::has_display() {
 					builder = builder
 						.add_group(winit_default_plugins())
-						.add(WinitPacingPlugin::new(FRAME));
+						.add(WinitPacingPlugin::new(FRAME))
+						.add(WinitExitPlugin);
 				} else {
 					builder = builder.add_group(headless_render_runner());
 				}
+			} else if #[cfg(all(feature = "window", not(target_arch = "wasm32")))] {
+				builder = match opens_page_window() {
+					true => builder.add_group(page_window_runner()),
+					false => builder.add_group(headless_runner()),
+				};
 			} else {
 				builder = builder.add_group(headless_runner());
 			}
@@ -101,6 +114,17 @@ impl PluginGroup for BeetPlugins {
 		cfg_if! {
 			if #[cfg(all(not(target_arch = "wasm32"), feature = "tui_server"))] {
 				builder = builder.add(tui_server_plugin);
+			}
+		}
+		// the live window target the `WindowServer` boots into, on a runner with
+		// an event loop: a headless one opens no window.
+		cfg_if! {
+			if #[cfg(all(not(target_arch = "wasm32"), feature = "window"))] {
+				if env_ext::has_display()
+					&& (cfg!(feature = "winit") || opens_page_window())
+				{
+					builder = builder.add(page_window_plugin);
+				}
 			}
 		}
 		// the multi-tenant SSH-TUI server's per-connection behavior.
@@ -201,6 +225,45 @@ fn headless_runner() -> PluginGroupBuilder {
 				.add(WakeRunnerPlugin::new(FRAME))
 		}
 	}
+}
+
+/// Whether this launch opens a page in a window: it names the server that does,
+/// and there is a display to open it on. Without one the headless runner runs
+/// and the server says what it lacks.
+#[cfg(all(not(target_arch = "wasm32"), feature = "window"))]
+fn opens_page_window() -> bool {
+	env_ext::has_display()
+		&& BootstrapConfig::get()
+			.server
+			.as_ref()
+			.is_some_and(|server| server.passes(WindowServer::LABEL))
+}
+
+/// The runner of a launch whose pages are in windows: winit's event loop, paced
+/// by what the pages have to show ([`WinitPacingPlugin`]), over the part of the
+/// render stack they take.
+#[cfg(all(
+	not(target_arch = "wasm32"),
+	feature = "window",
+	not(feature = "winit")
+))]
+fn page_window_runner() -> PluginGroupBuilder {
+	MinimalPlugins
+		.build()
+		.disable::<bevy::app::ScheduleRunnerPlugin>()
+		.add_group(SurfaceRenderPlugins)
+		.add(bevy::a11y::AccessibilityPlugin)
+		.add(bevy::winit::WinitPlugin::default())
+		.add(WinitPacingPlugin::new(FRAME))
+		.add(WinitExitPlugin)
+}
+
+/// The window the `WindowServer` boots a page into, plus live-page repaint.
+#[cfg(all(not(target_arch = "wasm32"), feature = "window"))]
+fn page_window_plugin(app: &mut App) {
+	app.install_types::<(WindowSurfacePlugin, NavigatorPlugin, PageHostPlugin)>(
+	)
+	.init_resource::<OpensWindows>();
 }
 
 /// The winit-compiled fallback when no display server is reachable (headless WSL,
@@ -313,8 +376,8 @@ fn asset_plugin() -> AssetPlugin {
 /// window opens (`primary_window: None`) and `ExitCondition::DontExit` keeps the
 /// loop alive with no window. The window comes from the loaded scene, which spawns
 /// a `Window` entity (eg `<Window/>`), so one render-built binary serves both a
-/// windowed scene `.bsx` and a headless server `.bsx`. The consuming binary then
-/// owns the window lifecycle (escape/close-to-exit).
+/// windowed scene `.bsx` and a headless server `.bsx`. The consuming runtime ends
+/// as the last of them is closed ([`WinitExitPlugin`]).
 #[cfg(feature = "winit")]
 fn winit_default_plugins() -> PluginGroupBuilder {
 	use bevy::window::ExitCondition;
@@ -441,4 +504,519 @@ fn router_plugin(app: &mut App) {
 #[cfg(all(not(target_arch = "wasm32"), feature = "tui_server"))]
 fn tui_server_plugin(app: &mut App) {
 	app.install_types::<(CharcellTuiPlugin, NavigatorPlugin, PageHostPlugin)>();
+}
+
+/// A page presented as a window presents it, driven by the messages a window
+/// writes: in a real window of winit's own event loop, on whatever display the
+/// environment names, and offscreen on an image.
+#[cfg(all(
+	test,
+	not(target_arch = "wasm32"),
+	feature = "window",
+	feature = "testing",
+	not(feature = "winit")
+))]
+mod test {
+	use super::*;
+	use crate::net::prelude::*;
+	use crate::ui::prelude::ScrollPosition;
+	use bevy::asset::RenderAssetUsages;
+	use bevy::camera::RenderTarget;
+	use bevy::image::Image;
+	use bevy::input::ButtonState;
+	use bevy::input::keyboard::Key;
+	use bevy::input::keyboard::KeyboardInput;
+	use bevy::input::mouse::MouseButton;
+	use bevy::input::mouse::MouseButtonInput;
+	use bevy::input::mouse::MouseScrollUnit;
+	use bevy::input::mouse::MouseWheel;
+	use bevy::math::UVec2;
+	use bevy::render::render_resource::TextureFormat;
+	use bevy::render::render_resource::TextureUsages;
+	use bevy::render::view::screenshot::Screenshot;
+	use bevy::render::view::screenshot::ScreenshotCaptured;
+	use bevy::window::CursorMoved;
+	use bevy::window::Window;
+
+	/// How many updates the loop has run.
+	#[derive(Default, Resource)]
+	struct Updates(u64);
+
+	/// What the page's driver saw, read once the loop has ended.
+	#[derive(Debug, Default, Clone)]
+	struct Observed {
+		/// Whether the page was painted as the png renderer paints it, in turn
+		/// as it opened, was resized, rescaled and reloaded with a new title.
+		painted_as_png: Vec<bool>,
+		/// Whether the surface showed exactly what was painted, in turn after
+		/// each of those, typed into and scrolled.
+		shown: Vec<bool>,
+		typed: String,
+		scrolled: i32,
+		/// The updates run and the frames shown over a second of rest.
+		idle: (u64, u64),
+	}
+
+	/// Drives the page of `surface` as a person would, by the messages a window
+	/// writes.
+	struct Driver {
+		world: AsyncWorld,
+		surface: Entity,
+		/// The title the page is built with.
+		title: Store<&'static str>,
+		/// The device pixels to a css px.
+		scale: f32,
+	}
+
+	impl Driver {
+		/// Drives the first surface shown.
+		async fn new(
+			world: AsyncWorld,
+			title: Store<&'static str>,
+			scale: f32,
+		) -> Result<Self> {
+			let surface = Self::until(&world, "showed a page", |world| {
+				world
+					.query::<(Entity, &SurfacePresenter, &SurfaceRefs)>()
+					.iter(world)
+					.find(|(_, presenter, _)| presenter.frame_count() > 0)
+					.map(|(entity, ..)| entity)
+			})
+			.await?;
+			Self {
+				world,
+				surface,
+				title,
+				scale,
+			}
+			.xok()
+		}
+
+		/// Read the world until `func` answers.
+		async fn until<Out: 'static + Send + Sync>(
+			world: &AsyncWorld,
+			waiting: &str,
+			func: impl 'static + Send + Clone + Fn(&mut World) -> Option<Out>,
+		) -> Result<Out> {
+			async_ext::timeout(Duration::from_secs(20), async {
+				loop {
+					if let Some(out) = world.with(func.clone()).await {
+						return out;
+					}
+					time_ext::sleep_millis(10).await;
+				}
+			})
+			.await
+			.map_err(|_| bevyhow!("the page never {waiting}"))
+		}
+
+		/// Write what a window's own events would, waking its loop as they do.
+		async fn input(
+			&self,
+			func: impl 'static + Send + FnOnce(&mut World, Entity),
+		) {
+			let surface = self.surface;
+			self.world
+				.with(move |world: &mut World| {
+					func(world, surface);
+					world.resource::<FrameWaker>().wake();
+				})
+				.await;
+		}
+
+		/// Whether the page comes to be painted as the png renderer paints it
+		/// at this size, scale and title.
+		async fn paints_png(&self) -> bool {
+			let (surface, scale) = (self.surface, self.scale);
+			let title = self.title.get();
+			let expected = self
+				.world
+				.with(move |world: &mut World| {
+					world.get::<PixelBuffer>(surface).unwrap().size()
+				})
+				.await
+				.xmap(|size| png(size, scale, title));
+			Self::until(&self.world, "painted the png", move |world| {
+				(world.get::<PixelBuffer>(surface)?.to_rgba() == expected)
+					.then_some(())
+			})
+			.await
+			.is_ok()
+		}
+
+		/// Whether the surface shows exactly the page as painted, waiting for a
+		/// frame that owes nothing.
+		async fn shows_painted(&self) -> Result<bool> {
+			let surface = self.surface;
+			let captured = Store::<Option<Vec<u8>>>::default();
+			self.input(move |world, surface| {
+				let screenshot = match world.get::<RenderTarget>(surface) {
+					Some(RenderTarget::Image(target)) => {
+						Screenshot::image(target.handle.clone())
+					}
+					_ => Screenshot::window(surface),
+				};
+				world.spawn(screenshot).observe(
+					move |ev: On<ScreenshotCaptured>| {
+						captured.set(Some(
+							ev.image
+								.clone()
+								.try_into_dynamic()
+								.unwrap()
+								.to_rgb8()
+								.into_raw(),
+						));
+					},
+				);
+			})
+			.await;
+			Self::until(&self.world, "took a screenshot", move |world| {
+				let shown = captured.get()?;
+				let painted = world
+					.get::<PixelBuffer>(surface)?
+					.to_rgba()
+					.chunks_exact(4)
+					.flat_map(|pixel| pixel[..3].to_vec())
+					.collect::<Vec<_>>();
+				// a page of one color would agree with a blank surface
+				Some(
+					shown == painted
+						&& shown.iter().any(|byte| *byte != shown[0]),
+				)
+			})
+			.await
+		}
+
+		/// Move the pointer onto the first element of `tag`.
+		async fn point(&self, tag: &'static str) -> Result {
+			let position =
+				Self::until(&self.world, "laid out an element", move |world| {
+					world.with_state::<Query<(&Element, &LayoutRect)>, _>(
+						|rects| {
+							rects
+								.iter()
+								.filter(|(element, rect)| {
+									element.tag() == tag && rect.0.width() > 0
+								})
+								.map(|(_, rect)| rect.0)
+								.min_by_key(|rect| rect.min.y)
+								.map(|rect| rect.center().as_vec2())
+						},
+					)
+				})
+				.await?;
+			let scale = self.scale;
+			self.input(move |world, window| {
+				world.write_message(CursorMoved {
+					window,
+					position: position / scale,
+					delta: None,
+				});
+			})
+			.await;
+			Ok(())
+		}
+
+		async fn drive(mut self) -> Result<Observed> {
+			let mut observed = Observed::default();
+			let surface = self.surface;
+			observed.painted_as_png.push(self.paints_png().await);
+			observed.shown.push(self.shows_painted().await?);
+
+			// resize
+			self.input(|world, surface| resize(world, surface, (700, 520)))
+				.await;
+			Self::until(&self.world, "resized", move |world| {
+				(world.get::<PixelBuffer>(surface)?.size()
+					== UVec2::new(700, 520))
+				.then_some(())
+			})
+			.await?;
+			observed.painted_as_png.push(self.paints_png().await);
+			observed.shown.push(self.shows_painted().await?);
+
+			// moved to a screen of another scale
+			self.scale = 3. - self.scale;
+			let scale = self.scale;
+			self.input(move |world, surface| {
+				match world.get_mut::<Window>(surface) {
+					Some(mut window) => {
+						window.resolution.set_scale_factor_override(Some(scale))
+					}
+					None => {
+						world
+							.entity_mut(surface)
+							.insert(PixelBuffer::metrics(scale));
+					}
+				}
+			})
+			.await;
+			Self::until(&self.world, "rescaled", move |world| {
+				(world.get::<SurfaceMetrics>(surface)?
+					== &PixelBuffer::metrics(scale))
+					.then_some(())
+			})
+			.await?;
+			observed.painted_as_png.push(self.paints_png().await);
+			observed.shown.push(self.shows_painted().await?);
+
+			// reload, the page built with another title since
+			self.title.set("Edited");
+			Navigator::reload(self.world.entity(surface)).await?;
+			observed.painted_as_png.push(self.paints_png().await);
+			observed.shown.push(self.shows_painted().await?);
+
+			// click the text field and type
+			self.point("input").await?;
+			self.input(|world, window| {
+				for state in [ButtonState::Pressed, ButtonState::Released] {
+					world.write_message(MouseButtonInput {
+						button: MouseButton::Left,
+						state,
+						window,
+					});
+				}
+			})
+			.await;
+			Self::until(&self.world, "focused its field", |world| {
+				world.query_filtered::<(), With<Focus>>().iter(world).next()
+			})
+			.await?;
+			self.input(|world, window| {
+				world.write_message(KeyboardInput {
+					key_code: KeyCode::KeyZ,
+					logical_key: Key::Character("z".into()),
+					state: ButtonState::Pressed,
+					text: Some("z".into()),
+					repeat: false,
+					window,
+				});
+			})
+			.await;
+			observed.typed = Self::until(&self.world, "took a key", |world| {
+				world
+					.query_filtered::<&Value, With<Focus>>()
+					.iter(world)
+					.map(|value| value.to_string())
+					.find(|value| value.contains('z'))
+			})
+			.await?;
+			observed.shown.push(self.shows_painted().await?);
+
+			// scroll the list
+			self.point("li").await?;
+			self.input(|world, window| {
+				world.write_message(MouseWheel {
+					unit: MouseScrollUnit::Line,
+					x: 0.,
+					y: -2.,
+					window,
+					phase: bevy::input::touch::TouchPhase::Moved,
+				});
+			})
+			.await;
+			observed.scrolled = Self::until(&self.world, "scrolled", |world| {
+				world
+					.query::<&ScrollPosition>()
+					.iter(world)
+					.map(|scroll| scroll.offset.y)
+					.find(|offset| *offset > 0)
+			})
+			.await?;
+			observed.shown.push(self.shows_painted().await?);
+
+			// rest
+			let counts = move |world: &mut World| {
+				(
+					world.resource::<Updates>().0,
+					world
+						.get::<SurfacePresenter>(surface)
+						.unwrap()
+						.frame_count(),
+				)
+			};
+			time_ext::sleep_millis(500).await;
+			let before = self.world.with(counts).await;
+			time_ext::sleep_millis(1000).await;
+			let after = self.world.with(counts).await;
+			observed.idle = (after.0 - before.0, after.1 - before.1);
+			observed.xok()
+		}
+	}
+
+	impl Observed {
+		/// Assert the page was shown as painted throughout, in the png
+		/// renderer's own pixels, and drew nothing at rest.
+		fn assert_shown(&self) {
+			self.painted_as_png.clone().xpect_eq(vec![true; 4]);
+			self.shown.clone().xpect_eq(vec![true; 6]);
+			self.typed.xpect_eq("seedz");
+			self.scrolled.xpect_greater_than(0);
+			self.idle.1.xpect_eq(0);
+		}
+	}
+
+	/// Run `app` over a server of [`page`], its surface at `scale` opened by
+	/// `open` on a server and its router, until the page was driven.
+	///
+	/// The app is without `beet_runtime_plugin`, whose `AppExitPlugin` would end
+	/// the process before anything is asserted.
+	fn observe(
+		mut app: App,
+		scale: f32,
+		open: impl 'static + Send + Sync + Fn(&mut World, Entity, Entity),
+	) -> Observed {
+		let outcome = Store::<Option<Result<Observed, String>>>::default();
+		app.add_plugins((
+			BsxDefaultsPlugin,
+			material::MaterialStylePlugin::default(),
+			RouterPlugin,
+			page_window_plugin,
+		))
+		.init_resource::<Updates>()
+		.add_systems(First, |mut updates: ResMut<Updates>| updates.0 += 1)
+		.add_systems(Startup, move |world: &mut World| {
+			let title = Store::new("Seeded");
+			let router = world
+				.spawn((Router::with_defaults(), children![
+					render_action::fixed_func_route("", move || page(
+						title.get()
+					))
+				]))
+				.id();
+			let server = world.spawn_empty().add_child(router).id();
+			open(world, server, router);
+			world.run_async(async move |world: AsyncWorld| {
+				let observed = async {
+					Driver::new(world.clone(), title, scale)
+						.await?
+						.drive()
+						.await
+				}
+				.await;
+				outcome.set(Some(
+					observed.map_err(|err: BevyError| err.to_string()),
+				));
+				world.write_message(AppExit::Success).await;
+			});
+		})
+		.run();
+		outcome.get().unwrap().unwrap()
+	}
+
+	#[test]
+	#[ignore = "needs a display and a gpu adapter: `just test-window`"]
+	fn a_page_lives_in_a_window() {
+		let mut app = App::new();
+		app.add_plugins(page_window_runner().set(bevy::winit::WinitPlugin {
+			run_on_any_thread: true,
+		}));
+		let observed = observe(app, 1., |world, server, _| {
+			world
+				.entity_mut(server)
+				.insert(WindowServer)
+				.call_with(
+					Request::from_cli_str("--server=window"),
+					OutHandler::<Response>::new(|_, out| out.map(|_| ())),
+				)
+				.unwrap();
+		});
+		observed.assert_shown();
+		// the reads themselves may each run one update
+		observed.idle.0.xpect_less_or_equal_to(2);
+	}
+
+	#[test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn a_page_lives_offscreen() {
+		for scale in [1., 2.] {
+			let mut app = App::new();
+			app.add_plugins((MinimalPlugins, SurfaceRenderPlugins));
+			observe(app, scale, move |world, _, router| {
+				let size = UVec2::new(1280, 720);
+				let surface = world
+					.spawn((
+						PageHost::bundle(PixelBuffer::new(
+							size,
+							PixelFormat::Bgra8888,
+						)),
+						PixelBuffer::metrics(scale),
+						SurfacePresenter::default(),
+						SessionTheme::layer(),
+						Navigator::in_world(router, "/"),
+					))
+					.id();
+				resize(world, surface, size);
+			})
+			.assert_shown();
+		}
+	}
+
+	/// Resize `surface` as its window or its image would be.
+	fn resize(world: &mut World, surface: Entity, size: impl Into<UVec2>) {
+		let size = size.into();
+		if let Some(mut window) = world.get_mut::<Window>(surface) {
+			window.resolution.set_physical_resolution(size.x, size.y);
+			return;
+		}
+		let mut image = Image::new_target_texture(
+			size.x,
+			size.y,
+			TextureFormat::Bgra8UnormSrgb,
+			None,
+		);
+		image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+		image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+		let image = world.resource_mut::<Assets<Image>>().add(image);
+		let mut surface = world.entity_mut(surface);
+		surface.insert(RenderTarget::Image(image.into()));
+		surface.get_mut::<PixelBuffer>().unwrap().resize(size);
+	}
+
+	/// The png renderer's own picture of the page, in rgba.
+	fn png(size: UVec2, scale: f32, title: &'static str) -> Vec<u8> {
+		let mut app = App::new();
+		app.add_plugins((
+			MinimalPlugins,
+			PixelPlugin,
+			ParsePlugin,
+			DocumentUiPlugin,
+			BsxDefaultsPlugin,
+			material::MaterialStylePlugin::default(),
+			// a field's authored value, seeded as an update runs
+			FormPlugin,
+		));
+		let entity = app.world_mut().spawn(page(title)).id();
+		app.update();
+		let request = RequestParts::get("/")
+			.with_param("pixel-width", size.x.to_string())
+			.with_param("pixel-height", size.y.to_string())
+			.with_param("pixel-scale", scale.to_string());
+		PixelParams::paint(app.world_mut(), entity, &request)
+			.unwrap()
+			.to_rgba()
+	}
+
+	/// Nested flex, a text field and a list scrolled in its own box, all of it
+	/// within the smallest window here at the largest scale.
+	fn page(title: &'static str) -> impl Bundle {
+		let row =
+			|| inline_class![(style::properties::DisplayProp, Display::Flex)];
+		let rows = (0..60)
+			.map(|index| rsx! { <li>{format!("row {index}")}</li> })
+			.collect::<Vec<_>>();
+		rsx! {
+			<main>
+				<h1>{title}</h1>
+				<div {row()}>
+					<div {row()}><span>"Field"</span><input value="seed"/></div>
+					<button>"Press"</button>
+				</div>
+				<ul {inline_class![
+					(style::properties::MaxHeight, Length::Rem(5.)),
+					(style::properties::OverflowYProp, Overflow::Auto),
+				]}>{rows}</ul>
+			</main>
+		}
+	}
 }
