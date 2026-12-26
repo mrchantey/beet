@@ -41,9 +41,31 @@ impl Default for SessionUserTables {
 /// they disconnect. The [`UserTableStore`] the package designates, the
 /// [`DeviceTables`] of the runtime and its [`HomeTableStore`] are the
 /// runtime's own, so never read as theirs.
+///
+/// A page still being built as they disconnect is left nobody's
+/// ([`SharedPage`]), so what it does reaches no records of the runtime's own.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+#[component(on_remove = ConnectedUser::on_remove())]
 #[require(SessionUserTables)]
 pub struct ConnectedUser;
+
+impl ConnectedUser {
+	/// The `on_remove` hook: leave each page shown to them nobody's.
+	fn on_remove() -> impl FnOnce(
+		bevy::ecs::world::DeferredWorld,
+		bevy::ecs::lifecycle::HookContext,
+	) {
+		|mut world, cx| {
+			let pages = world
+				.get::<Shows>(cx.entity)
+				.map(|shows| shows.iter().collect::<Vec<_>>())
+				.unwrap_or_default();
+			for page in pages {
+				world.commands().entity(page).try_insert(SharedPage);
+			}
+		}
+	}
+}
 
 /// On the root of a page a runtime builds once and shows on every surface at
 /// it, ie a chat's: whose user it is shown to is nobody in particular, so the
