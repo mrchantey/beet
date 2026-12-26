@@ -188,7 +188,10 @@ fn upload_surfaces(
 			}
 			continue;
 		}
-		if !camera.is_active || buffer.damage().is_empty() {
+		// a page at rest is copied whole where nothing has shown it yet
+		let is_changed = !buffer.damage().is_empty()
+			|| (!buffer.is_unpainted() && !textures.contains(render_entity));
+		if !camera.is_active || !is_changed {
 			continue;
 		}
 		if buffer.format() != PixelFormat::Bgra8888 {

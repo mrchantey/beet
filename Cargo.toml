@@ -426,7 +426,12 @@ tui_server = ["tui","router", "markdown", "beet_router?/tui", "beet_ui?/net"]
 # terminal shows, painted in pixels and shown by the gpu, on winit's event loop
 # with the part of bevy's render stack that takes and no `bevy_ui` node. A launch
 # naming another server starts neither, the headless runner running it.
-window = ["ui", "router", "markdown", "beet_ui?/window", "beet_router?/window", "beet_core/bevy_window", "bevy/bevy_winit", "bevy/x11", "bevy/wayland"]
+window = ["surface_render", "bevy/bevy_winit", "bevy/x11", "bevy/wayland"]
+# A page's pixels shown by the gpu (`SurfacePresenter`, `SurfaceRenderPlugins`)
+# with no event loop and no window server's client linked: `window` without
+# either, for a runtime giving a `Window` its handle itself, ie one of a machine's
+# own screen.
+surface_render = ["ui", "router", "markdown", "beet_ui?/window", "beet_router?/window", "beet_core/bevy_window"]
 
 # 💡 Core
 
