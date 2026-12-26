@@ -404,7 +404,7 @@ mod test {
 		note("m1", CallbackFailure::MOST).await.xpect_false();
 		note("m2", CallbackFailure::MOST).await.xpect_true();
 		// and is forgotten once none comes again
-		note("m3", CallbackFailure::KEPT).await.xpect_true();
+		note("m3", Redelivery::KEPT).await.xpect_true();
 		tables
 			.table::<CallbackFailure>()
 			.get_all()

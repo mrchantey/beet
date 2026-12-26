@@ -171,18 +171,18 @@ impl AccountRuntime {
 	/// Why the records of a package no account published stay where they are.
 	#[cfg(feature = "atproto")]
 	const STAY: &'static str = "these records stay with the package's own \
-	                            runtime: only a package an account published \
-	                            can have another";
+	                            site: only a package an account published can \
+	                            be served by another";
 
-	/// Why the records of an account whose host grants no private space stay
-	/// where they are.
+	/// Why the records of an account whose server gives the package no private
+	/// space stay where they are.
 	#[cfg(feature = "atproto")]
-	const NO_SPACE: &'static str = "your sign in gives this package no private \
-	                                space at your account's host, which may \
-	                                offer none, so these records are not \
-	                                copied there and cannot move to another \
-	                                runtime. The runtime and your devices keep \
-	                                them as before";
+	const IMMOVABLE: &'static str = "your sign in gives this package no \
+	                                 private space at your account's server, \
+	                                 which may offer none, so these records \
+	                                 are not copied there and cannot move to \
+	                                 another site. This site and your devices \
+	                                 keep them as before";
 
 	/// `service` as a user knows it, the host it is at.
 	fn name_of(service: &str) -> SmolStr {
@@ -302,7 +302,7 @@ impl AccountRuntime {
 	) -> Self {
 		let package = package.clone();
 		let space = match pds.keeps_spaces() {
-			false => Err(Self::NO_SPACE.into()),
+			false => Err(Self::IMMOVABLE.into()),
 			true => UpstreamRecord::new(package.unpinned())
 				.space_of(pds.did().clone())
 				.and_then(|space| pds.space(space))
@@ -341,7 +341,7 @@ impl AccountRuntime {
 	/// as far as anything asked of the account's host has shown.
 	pub fn immovable(&self) -> Option<SmolStr> {
 		match &self.space {
-			Ok(space) => space.is_lacking().then(|| Self::NO_SPACE.into()),
+			Ok(space) => space.is_lacking().then(|| Self::IMMOVABLE.into()),
 			Err(stays) => stays.clone().xsome(),
 		}
 	}
@@ -470,14 +470,14 @@ impl AccountRuntime {
 				ChangeOutcome::Full(room) => bevybail!(
 					"`{}` lost some of these records, and has room for {room} \
 					 more bytes, too few to take `{}/{}` back from the copy",
-					active.service,
+					Self::name_of(&active.service),
 					record.collection,
 					record.key
 				),
 				ChangeOutcome::Held(reason) => bevybail!(
 					"`{}` lost some of these records and takes none back from \
 					 the copy for now: {reason}",
-					active.service
+					Self::name_of(&active.service)
 				),
 				// the package no longer keeps such a record anywhere
 				ChangeOutcome::Refused(reason) => warn!(
@@ -647,7 +647,7 @@ impl AccountRuntime {
 				match kept {
 					Some(chain) => record
 						.next(service)
-						.copied(Some(chain.id()), chain.place()),
+						.begun_from(Some(chain.id()), chain.place()),
 					None => record.instead(service),
 				}
 			};
@@ -1122,8 +1122,9 @@ impl AccountRuntime {
 		}
 		if bytes > next.limit {
 			bevybail!(
-				"these records take {bytes} bytes, and `{service}` keeps at \
-				 most {} for an account",
+				"these records take {bytes} bytes, and `{}` keeps at most {} \
+				 for an account",
+				Self::name_of(service),
 				next.limit
 			);
 		}
@@ -1134,8 +1135,9 @@ impl AccountRuntime {
 			|| next.standing.term >= record.term
 		{
 			bevybail!(
-				"`{service}` already keeps records of yours for this package, \
-				 which these would replace"
+				"`{}` already keeps records of yours for this package, which \
+				 these would replace",
+				Self::name_of(service)
 			);
 		}
 		self.manage(service, RuntimeOp::Close(next.standing.term))

@@ -142,7 +142,7 @@ pub(super) struct HostMemory {
 	/// When each account written to lately was noted as [`HostedDue`].
 	pub noted: Mutex<HashMap<Did, Timestamp>>,
 	/// The groups being taken in just now, one try at a time.
-	pub copying: HeldKeys<Did>,
+	pub copying: ExclusiveKeys<Did>,
 	/// When the relays were last told of this host.
 	pub crawled: Mutex<Option<Timestamp>>,
 	/// How many windows ahead of the clock its nonces are.

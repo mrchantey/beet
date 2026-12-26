@@ -62,7 +62,7 @@ pub struct PartitionHost {
 	/// the database is, and lower than it until the first look.
 	next: Arc<AtomicI64>,
 	/// The partitions being woken, each named as its [`WakeTime`] does.
-	waking: HeldKeys<SmolStr>,
+	waking: ExclusiveKeys<SmolStr>,
 	/// What keeps each partition in a bucket, over this host's own.
 	rollup: Option<TableRollup>,
 }

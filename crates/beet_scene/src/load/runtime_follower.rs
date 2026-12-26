@@ -285,8 +285,8 @@ pub struct KeptRecords {
 	pub ungranted_host: Option<SmolStr>,
 	/// Why any of them are kept on this device alone.
 	pub refused: Vec<SmolStr>,
-	/// Why they can neither move nor be copied, ie an account whose host keeps
-	/// no private space, and what still works.
+	/// Why they can neither move nor be copied, ie an account whose server
+	/// keeps no private space, and what still works.
 	pub immovable: Option<SmolStr>,
 	/// What the package does while every device of the user's is off, `None`
 	/// where it does nothing then or what it does is yet to be known.

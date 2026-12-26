@@ -20,8 +20,8 @@ use beet_scene::prelude::*;
 /// is refused, and the user may then choose to make it from that copy, told
 /// when it was made or that there is none. A site their sign in lets the page
 /// reach only once they sign in again is said so, with a button that does.
-/// What else is amiss is said beside, ie an account whose host keeps no private
-/// space, with what still works. A visitor's records are nowhere but on their
+/// What else is amiss is said beside, ie an account whose server keeps no
+/// private space, with what still works. A visitor's records are nowhere but on their
 /// device, so they are shown nothing.
 ///
 /// Where the runtime keeps records for those alone that ask it to
@@ -350,7 +350,8 @@ impl UserRecordsPart {
 			Self::Keeper => {
 				let copied = match kept.copied {
 					Some(copied) => format!(
-						" They were last copied to your own account at {}.",
+						" They were last copied to your own account at {}, \
+						 where whoever runs its server can read them.",
 						copied.format_iso8601_mins()
 					),
 					None => String::new(),
@@ -399,8 +400,8 @@ impl UserRecordsPart {
 				.as_ref()
 				.filter(|host| host.since.is_some())
 				.map(|_| "Keep nothing here".into()),
-			Self::Immovable => kept.immovable.as_ref().map(|stays| {
-				let mut letters = stays.chars();
+			Self::Immovable => kept.immovable.as_ref().map(|reason| {
+				let mut letters = reason.chars();
 				let first = letters.next().unwrap_or_default();
 				format!("{}{}.", first.to_uppercase(), letters.as_str()).into()
 			}),
@@ -415,7 +416,9 @@ impl UserRecordsPart {
 							"While your devices are off, this can go on \
 							 working for you: {reason}. It does nothing then \
 							 until you let it, which you may take back here or \
-							 at your own server."
+							 at your own server. It then holds a sign in to \
+							 your account for this package alone, and what it \
+							 read or sent by then cannot be called back."
 						),
 						(Some(_), true) => format!(
 							"This works for you while your devices are off: \
@@ -641,26 +644,56 @@ impl UserRecordsView {
 			true => ("Asking it to…", "It keeps your records from here on."),
 			false => ("Ending it…", "It keeps nothing for you any more."),
 		};
-		let (event, outcome) = KeepUserRecords::new(view, agreed);
-		let reply = event.reply.clone();
-		commands
-			.entity(view)
-			.insert(UserRecordsOutcome::new(user.clone(), asking))
-			.trigger(|_| event)
-			.queue(move |_: EntityWorldMut| {
-				if let Some(reply) = reply.claim() {
-					reply.signal(Err(bevyhow!(
-						"this runtime asks for nothing of the kind: its build \
-						 has no `json`"
-					)));
-				}
-			})
-			.queue_async(async move |view: AsyncEntity| -> Result {
-				let said = match outcome.wait().await {
+		let (event, answer) = KeepUserRecords::new(view, agreed);
+		let answer = (event.reply.clone(), answer);
+		Self::ask_and_tell(
+			commands,
+			view,
+			UserRecordsOutcome::new(user.clone(), asking),
+			event,
+			answer,
+			move |answer| {
+				let said = match answer {
 					Ok(()) => done.to_string(),
 					Err(err) => err.to_string(),
 				};
-				view.insert(UserRecordsOutcome::new(user, said)).await.ok();
+				UserRecordsOutcome::new(user, said)
+			},
+		);
+	}
+
+	/// Trigger `event` on `view`, which says what is `asked` until it is
+	/// answered, and then what `told` makes of the answer.
+	fn ask_and_tell<Event, Answer>(
+		commands: &mut Commands,
+		view: Entity,
+		asked: UserRecordsOutcome,
+		event: Event,
+		(reply, answer): (
+			EventReply<Result<Answer>>,
+			OnceValueRx<Result<Answer>>,
+		),
+		told: impl 'static
+		+ Send
+		+ Sync
+		+ FnOnce(Result<Answer>) -> UserRecordsOutcome,
+	) where
+		Event: for<'t> EntityEvent<Trigger<'t>: Default>,
+		Answer: 'static + Send + Sync,
+	{
+		commands
+			.entity(view)
+			.insert(asked)
+			.trigger(|_| event)
+			.queue(move |_: EntityWorldMut| {
+				reply.refuse_unclaimed(
+					"this runtime keeps nobody's records: its build has no \
+					 `json`",
+				);
+			})
+			.queue_async(async move |view: AsyncEntity| -> Result {
+				let outcome = told(answer.wait().await);
+				view.insert(outcome).await.ok();
 				OK
 			});
 	}
@@ -675,27 +708,18 @@ impl UserRecordsView {
 		is_from_copy: bool,
 		agreed: Option<SmolStr>,
 	) {
-		let (mut event, outcome) =
+		let (mut event, answer) =
 			MoveUserRecords::new(view, site.clone(), is_from_copy);
 		event.agreed = agreed;
-		let reply = event.reply.clone();
-		commands
-			.entity(view)
-			.insert(UserRecordsOutcome::new(user.clone(), "Moving them…"))
-			.trigger(|_| event)
-			.queue(move |_: EntityWorldMut| {
-				if let Some(reply) = reply.claim() {
-					reply.signal(Err(bevyhow!(
-						"this runtime moves no records: its build has no `json`"
-					)));
-				}
-			})
-			.queue_async(async move |view: AsyncEntity| -> Result {
-				let outcome =
-					UserRecordsOutcome::of(user, &site, outcome.wait().await);
-				view.insert(outcome).await.ok();
-				OK
-			});
+		let answer = (event.reply.clone(), answer);
+		Self::ask_and_tell(
+			commands,
+			view,
+			UserRecordsOutcome::new(user.clone(), "Moving them…"),
+			event,
+			answer,
+			move |answer| UserRecordsOutcome::of(user, &site, answer),
+		);
 	}
 
 	/// Observer: the user lets the package work while their devices are off.
@@ -729,26 +753,20 @@ impl UserRecordsView {
 		is_let: bool,
 	) {
 		let user = UserRecordsOutcome::user(accounts, view);
-		let (event, outcome) = LetBackground::new(view, is_let);
-		let reply = event.reply.clone();
-		let said = match is_let {
+		let (event, answer) = LetBackground::new(view, is_let);
+		let answer = (event.reply.clone(), answer);
+		let asking = match is_let {
 			true => "Asking your server…",
 			false => "Stopping it…",
 		};
-		commands
-			.entity(view)
-			.insert(UserRecordsOutcome::new(user.clone(), said))
-			.trigger(|_| event)
-			.queue(move |_: EntityWorldMut| {
-				if let Some(reply) = reply.claim() {
-					reply.signal(Err(bevyhow!(
-						"this runtime asks for nothing of the kind: its build \
-						 has no `json`"
-					)));
-				}
-			})
-			.queue_async(async move |view: AsyncEntity| -> Result {
-				let said = match (outcome.wait().await, is_let) {
+		Self::ask_and_tell(
+			commands,
+			view,
+			UserRecordsOutcome::new(user.clone(), asking),
+			event,
+			answer,
+			move |answer| {
+				let said = match (answer, is_let) {
 					(Err(err), _) => err.to_string(),
 					(Ok(Some(url)), _) => {
 						format!("Open this in a browser to let it: {url}")
@@ -759,9 +777,9 @@ impl UserRecordsView {
 							.into()
 					}
 				};
-				view.insert(UserRecordsOutcome::new(user, said)).await.ok();
-				OK
-			});
+				UserRecordsOutcome::new(user, said)
+			},
+		);
 	}
 
 	/// Observer: the user erases what the runtime keeps, asked first whether
@@ -791,28 +809,22 @@ impl UserRecordsView {
 			});
 			return OK;
 		}
-		let (event, outcome) = EraseUserRecords::new(view);
-		let reply = event.reply.clone();
-		commands
-			.entity(view)
-			.insert(UserRecordsOutcome::new(user.clone(), "Erasing them…"))
-			.trigger(|_| event)
-			.queue(move |_: EntityWorldMut| {
-				if let Some(reply) = reply.claim() {
-					reply.signal(Err(bevyhow!(
-						"this runtime erases no records: its build has no \
-						 `json`"
-					)));
-				}
-			})
-			.queue_async(async move |view: AsyncEntity| -> Result {
-				let said = match outcome.wait().await {
+		let (event, answer) = EraseUserRecords::new(view);
+		let answer = (event.reply.clone(), answer);
+		Self::ask_and_tell(
+			&mut commands,
+			view,
+			UserRecordsOutcome::new(user.clone(), "Erasing them…"),
+			event,
+			answer,
+			move |answer| {
+				let said = match answer {
 					Ok(()) => "They are gone.".to_string(),
 					Err(err) => err.to_string(),
 				};
-				view.insert(UserRecordsOutcome::new(user, said)).await.ok();
-				OK
-			});
+				UserRecordsOutcome::new(user, said)
+			},
+		);
 		OK
 	}
 
@@ -832,11 +844,7 @@ impl UserRecordsView {
 		commands
 			.entity(view)
 			.trigger(|_| event)
-			.queue(move |_: EntityWorldMut| {
-				if let Some(reply) = reply.claim() {
-					reply.signal(Err(bevyhow!("this runtime signs nobody in")));
-				}
-			})
+			.queue(move |_: EntityWorldMut| SignIn::refuse_unanswered(&reply))
 			.queue_async(async move |view: AsyncEntity| -> Result {
 				if let Err(err) = outcome.wait().await {
 					let said = err.to_string();

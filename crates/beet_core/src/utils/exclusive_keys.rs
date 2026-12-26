@@ -8,7 +8,7 @@ use std::sync::MutexGuard;
 ///
 /// ```
 /// # use beet_core::prelude::*;
-/// let keys = HeldKeys::default();
+/// let keys = ExclusiveKeys::default();
 /// let ada = keys.hold("ada");
 /// ada.is_some().xpect_true();
 /// keys.hold("ada").is_none().xpect_true();
@@ -16,17 +16,17 @@ use std::sync::MutexGuard;
 /// keys.hold("ada").is_some().xpect_true();
 /// ```
 #[derive(Debug, Clone)]
-pub struct HeldKeys<K>(Arc<Mutex<HashSet<K>>>);
+pub struct ExclusiveKeys<K>(Arc<Mutex<HashSet<K>>>);
 
-impl<K> Default for HeldKeys<K> {
+impl<K> Default for ExclusiveKeys<K> {
 	fn default() -> Self { Self(default()) }
 }
 
-impl<K: Clone + Eq + Hash> HeldKeys<K> {
+impl<K: Clone + Eq + Hash> ExclusiveKeys<K> {
 	/// Hold `key` until what this answers is dropped, `None` where another
 	/// does.
-	pub fn hold(&self, key: K) -> Option<HeldKey<K>> {
-		self.lock().insert(key.clone()).then(|| HeldKey {
+	pub fn hold(&self, key: K) -> Option<ExclusiveKey<K>> {
+		self.lock().insert(key.clone()).then(|| ExclusiveKey {
 			keys: self.clone(),
 			key,
 		})
@@ -40,13 +40,13 @@ impl<K: Clone + Eq + Hash> HeldKeys<K> {
 	}
 }
 
-/// One of [`HeldKeys`], let go of as this is dropped.
+/// One of [`ExclusiveKeys`], let go of as this is dropped.
 #[derive(Debug)]
-pub struct HeldKey<K: Clone + Eq + Hash> {
-	keys: HeldKeys<K>,
+pub struct ExclusiveKey<K: Clone + Eq + Hash> {
+	keys: ExclusiveKeys<K>,
 	key: K,
 }
 
-impl<K: Clone + Eq + Hash> Drop for HeldKey<K> {
+impl<K: Clone + Eq + Hash> Drop for ExclusiveKey<K> {
 	fn drop(&mut self) { self.keys.lock().remove(&self.key); }
 }

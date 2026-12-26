@@ -1,5 +1,6 @@
 //! [`BackgroundAccount`]: what an account let its package's runtime do while
 //! none of its devices is on.
+use super::callback_gate::Redelivery;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use serde::Deserialize;

@@ -12,7 +12,6 @@ use super::pds_call::*;
 use super::pds_host::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
-use std::sync::Mutex;
 
 /// What a group brings beside what every host reads of it
 /// ([`migratePrepare`](GroupMoveMethod::PREPARE)'s snapshot).
@@ -502,7 +501,7 @@ impl PdsHost {
 	}
 
 	/// The one try at taking `group` in under way, until dropped.
-	fn copy_turn(&self, group: &Did) -> Result<HeldKey<Did>> {
+	fn copy_turn(&self, group: &Did) -> Result<ExclusiveKey<Did>> {
 		self.memory.copying.hold(group.clone()).ok_or_else(|| {
 			PdsRefusal::new(
 				"Copying",

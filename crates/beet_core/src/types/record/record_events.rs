@@ -480,11 +480,9 @@ impl SignIn {
 	/// Refuse `reply`, of this or any other event asked of a user's account,
 	/// where nothing in the runtime answered it.
 	pub fn refuse_unanswered<T>(reply: &EventReply<Result<T>>) {
-		if let Some(reply) = reply.claim() {
-			reply.signal(Err(bevyhow!(
-				"this runtime keeps no account: its build has no `atproto`"
-			)));
-		}
+		reply.refuse_unclaimed(
+			"this runtime keeps no account: its build has no `atproto`",
+		);
 	}
 }
 
