@@ -138,35 +138,16 @@ struct ShellDecl {
 }
 
 /// Shows what the holder has from the moment a shell held there is declared,
-/// the package [`Ready`] once it is here, so a page of one opened before this
-/// runtime started finds it.
+/// so a page of one opened before this runtime started finds it.
 fn follow_holder(mut world: DeferredWorld, cx: HookContext) {
 	#[cfg(unix)]
 	if world
 		.get::<ShellDecl>(cx.entity)
 		.is_some_and(|shell| shell.held != ShellHeld::Runtime)
 	{
-		let entity = cx.entity;
-		world.commands().queue(move |world: &mut World| -> Result {
-			if PtyHolderLink::connect(world).is_err() {
-				// one that can have no holder says so where it opens a shell
-				return OK;
-			}
-			let Ok(mut route) = world.get_entity_mut(entity) else {
-				return OK;
-			};
-			TemplatePending::park_task(
-				&mut route,
-				PendingKind::Passive,
-				"the sessions a shell's holder has",
-				async |route, guard| {
-					PtyHolderLink::ready(route.world()).await;
-					route
-						.world()
-						.with(|world: &mut World| guard.resolve(world))
-						.await;
-				},
-			)
+		world.commands().queue(|world: &mut World| {
+			// one that can have no holder says so where it opens a shell
+			PtyHolderLink::connect(world).ok();
 		});
 	}
 	#[cfg(not(unix))]

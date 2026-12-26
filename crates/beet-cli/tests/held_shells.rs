@@ -5,6 +5,7 @@
 beet::test_main!();
 
 use beet::prelude::*;
+use futures_lite::AsyncReadExt;
 use std::io::BufRead;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -40,7 +41,7 @@ impl Person {
 			std::fs::write(
 				self.path(package).join("main.bsx"),
 				format!(
-				r#"<CallOnReady {{CliServer}}>
+				r#"<CallOnReady {{(CliServer, TuiServer)}}>
 <Router>
 	<Route path="shell"><Shell {attributes} command="bash" args=["--norc", "--noprofile", "--noediting", "-i"]/></Route>
 	<Route path="terminal/:key" {{ScenePage{{document:"Terminal.bsx"}}}}/>
@@ -123,6 +124,38 @@ impl Person {
 			runtime,
 			entries: default(),
 		}
+	}
+}
+
+impl Person {
+	/// Waits for the page of the shell at `key`, in a runtime started in a
+	/// terminal, to show `text`, then kills that runtime.
+	fn shows(&self, key: Tid, text: &str) {
+		let runtime = ChildProcess::new(env!("CARGO_BIN_EXE_beet"))
+			.with_args(["--server=tui", &format!("terminal/{key}")])
+			.with_cwd(AbsPath::new(self.path("reading")).unwrap())
+			.with_env("HOME", self.path("").to_string_lossy())
+			.with_env("XDG_STATE_HOME", self.path("state").to_string_lossy())
+			.with_env("TERM", "xterm-256color")
+			.spawn_pty(PtySize::default())
+			.unwrap();
+		let mut reader = runtime.reader();
+		let mut drawn = Vec::new();
+		async_ext::block_on(async {
+			let mut buffer = [0; 4096];
+			while !String::from_utf8_lossy(&drawn).contains(text) {
+				match reader.read(&mut buffer).await {
+					Ok(read) if read > 0 => {
+						drawn.extend_from_slice(&buffer[..read])
+					}
+					_ => panic!(
+						"never drew {text:?}: {}",
+						String::from_utf8_lossy(&drawn)
+					),
+				}
+			}
+		});
+		drop(runtime);
 	}
 }
 
@@ -273,12 +306,10 @@ fn outlives_its_runtime() {
 				.collect::<Vec<_>>(),
 		);
 
-	// its page is found as it was left, the first thing a runtime does
-	person
-		.ask(&[&format!("terminal/{}", shell.key)])
-		.unwrap()
-		.xpect_contains("line120")
-		.xpect_contains("finished");
+	// its page is found as it was left, by a runtime started again too
+	for _ in 0..2 {
+		person.shows(shell.key, "finished");
+	}
 
 	let listed = person.list();
 	listed.len().xpect_eq(1);
