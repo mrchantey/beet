@@ -166,6 +166,7 @@ impl Plugin for SshTuiPlugin {
 		app.install_types::<(PageHostPlugin, SshServerPlugin)>()
 			.register_type::<SshTuiServer>()
 			.add_observer(on_ssh_recv)
+			.add_observer(caller_signed_in)
 			// drain each surface's painted frame to its client after the render
 			// pipeline (PostParseTree, which RealtimeParsePlugin runs after Update).
 			.add_systems(PostUpdate, ssh_write)
@@ -309,6 +310,24 @@ fn on_ssh_recv(
 		_ => {}
 	}
 	Ok(())
+}
+
+/// Observer: whoever is at a [`ConnectedUser`]'s surface is the account they
+/// signed in as ([`SurfaceCaller`]), and nobody again once they sign out, so
+/// what is the package's own is never theirs.
+fn caller_signed_in(
+	ev: On<UserAccountChanged>,
+	users: Query<&UserAccount, With<ConnectedUser>>,
+	mut commands: Commands,
+) {
+	let Ok(account) = users.get(ev.entity) else {
+		return;
+	};
+	let caller = match account.did.clone() {
+		Some(did) => Caller::Account(did),
+		None => Caller::Anonymous,
+	};
+	commands.entity(ev.entity).try_insert(SurfaceCaller(caller));
 }
 
 /// Start a session once its client asks for one: a shell (`ssh -t <host>`)
@@ -580,6 +599,33 @@ pub(super) mod test {
 				])],
 			))
 			.flush()
+	}
+
+	/// A session acts as the account signed in on it, and as nobody once it is
+	/// signed out, another session as nobody throughout.
+	#[beet_core::test]
+	fn a_session_acts_as_its_account() {
+		let mut app = ssh_tui_app();
+		let world = app.world_mut();
+		let [ada, visitor] = [(); 2].map(|_| world.spawn(ConnectedUser).id());
+		let did = Did::parse("did:plc:beet").unwrap();
+		let caller = |world: &World, surface: Entity| {
+			world
+				.get::<SurfaceCaller>(surface)
+				.map(|caller| caller.0.clone())
+				.unwrap_or_default()
+		};
+		UserAccount {
+			did: Some(did.clone()),
+			..default()
+		}
+		.land(&mut world.entity_mut(ada));
+		world.flush();
+		caller(world, ada).xpect_eq(Caller::Account(did));
+		caller(world, visitor).xpect_eq(Caller::Anonymous);
+		UserAccount::default().land(&mut world.entity_mut(ada));
+		world.flush();
+		caller(world, ada).xpect_eq(Caller::Anonymous);
 	}
 
 	/// Spawn a simulated SSH connection (a child of `server` with [`SshPeerInfo`])
