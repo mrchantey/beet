@@ -1,7 +1,7 @@
 //! Raster images in the terminal via the kitty graphics protocol.
 //!
 //! Supported terminals (kitty, ghostty, WezTerm) draw real images over the
-//! cell grid using APC escapes. An `<img>` ([`ImagePlugin`]), an `<svg>`
+//! cell grid using APC escapes. An `<img>` ([`ImageElementPlugin`]), an `<svg>`
 //! ([`attach_svgs`]) and a diagram's picture (`formats/mermaid`) each attach a
 //! [`KittyImage`]: PNG bytes transmit directly, an svg is rasterised to PNG
 //! (resvg), any other raster format decodes and re-encodes to PNG. The measure
@@ -306,7 +306,7 @@ pub(crate) fn svgs_may_have_changed(
 pub(crate) fn attach_svgs(
 	mut placements: ResMut<KittyPlacements>,
 	surfaces: SurfaceQuery,
-	support: Query<&KittyGraphicsSupport>,
+	graphics: GraphicsQuery,
 	elements: ElementQuery,
 	svgs: Query<
 		(Entity, &Element, Option<&SvgRaster>),
@@ -330,8 +330,7 @@ pub(crate) fn attach_svgs(
 		});
 		let supported = surfaces
 			.surface_of(entity)
-			.and_then(|surface| support.get(surface).ok())
-			.is_some_and(|support| support.enabled);
+			.is_some_and(|surface| graphics.supports(surface));
 		if nested || !supported {
 			continue;
 		}
@@ -544,21 +543,17 @@ pub(crate) fn clear_kitty_placements(
 #[cfg(feature = "tui")]
 pub(crate) fn place_kitty_images(
 	mut placements: ResMut<KittyPlacements>,
-	mut terminals: Query<(
-		Entity,
-		&mut Terminal,
-		&DoubleBuffer,
-		Option<&KittyGraphicsSupport>,
-	)>,
+	mut terminals: Query<(Entity, &mut Terminal, &DoubleBuffer)>,
+	graphics: GraphicsQuery,
 	surfaces: SurfaceContexts,
 	charcell: CharcellQuery,
 	tree: CharcellTree,
 	images: Query<&KittyImage>,
 ) -> Result {
 	let placements = &mut *placements;
-	for (root, mut terminal, buffer, support) in terminals.iter_mut() {
+	for (root, mut terminal, buffer) in terminals.iter_mut() {
 		// only place into a surface whose terminal renders the graphics protocol.
-		if !support.is_some_and(|support| support.enabled) {
+		if !graphics.supports(root) {
 			continue;
 		}
 		let viewport = buffer.size();
@@ -585,8 +580,12 @@ pub(crate) fn place_kitty_images(
 		let Some(surface) = surfaces.get(root) else {
 			continue;
 		};
-		let desired =
-			desired_placements(root, surface, &charcell, &tree, &images);
+		let ordered = tree.pre_order(root);
+		let contexts =
+			resolve_contexts(root, &ordered, &charcell, &tree, surface);
+		let desired = desired_placements(
+			&ordered, &contexts, surface, &charcell, &images,
+		);
 
 		// remove placements for images gone from the frame
 		let stale = state
@@ -625,10 +624,10 @@ pub(crate) fn place_kitty_images(
 		}
 
 		place_view_frames(
-			root,
+			&ordered,
+			&contexts,
 			surface,
 			&charcell,
-			&tree,
 			&mut placements.next_id,
 			state,
 			writer,
@@ -643,19 +642,17 @@ pub(crate) fn place_kitty_images(
 /// data with it.
 #[cfg(feature = "tui")]
 fn place_view_frames(
-	root: Entity,
+	ordered: &[Entity],
+	contexts: &HashMap<Entity, PaintContext>,
 	surface: SurfaceContext,
 	charcell: &CharcellQuery,
-	tree: &CharcellTree,
 	next_id: &mut u32,
 	state: &mut TerminalPlacements,
 	writer: &mut (impl Write + ?Sized),
 ) -> Result {
-	let ordered = tree.pre_order(root);
-	let contexts = resolve_contexts(root, &ordered, charcell, tree, surface);
 	let screen = IRect::from_corners(IVec2::ZERO, surface.size.as_ivec2());
 	let mut shown = HashSet::<Entity>::default();
-	for &entity in &ordered {
+	for &entity in ordered {
 		let Ok(node) = charcell.unresolved_node(entity) else {
 			continue;
 		};
@@ -712,7 +709,7 @@ fn place_view_frames(
 	Ok(())
 }
 
-/// The visible images under `root` and the placement each should occupy,
+/// The visible images of a page, in tree order, and the placement each should occupy,
 /// through the same scroll translation and clip the paint applied.
 ///
 /// An image the clip only partly shows is placed cropped to that intersection,
@@ -723,17 +720,15 @@ fn place_view_frames(
 /// state a raster can reach.
 #[cfg(feature = "tui")]
 fn desired_placements(
-	root: Entity,
+	ordered: &[Entity],
+	contexts: &HashMap<Entity, PaintContext>,
 	surface: SurfaceContext,
 	charcell: &CharcellQuery,
-	tree: &CharcellTree,
 	images: &Query<&KittyImage>,
 ) -> HashMap<Entity, PlacedImage> {
-	let ordered = tree.pre_order(root);
-	let contexts = resolve_contexts(root, &ordered, charcell, tree, surface);
 	let screen = IRect::new(0, 0, surface.size.x as i32, surface.size.y as i32);
 	let mut desired = HashMap::default();
-	for &entity in &ordered {
+	for &entity in ordered {
 		let Ok(image) = images.get(entity) else {
 			continue;
 		};
