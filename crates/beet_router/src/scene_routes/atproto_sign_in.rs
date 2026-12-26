@@ -7,9 +7,9 @@ use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use beet_ui::prelude::*;
 
-/// The two files a site serves so a browser signs its user in to their own
-/// atproto account with no server of the site's between them and their PDS
-/// ([`UserSignIn`]), declared once at a router's root:
+/// The files a site serves so its user signs in to their own atproto account
+/// with no server of the site's between them and their PDS ([`UserSignIn`]),
+/// declared once at a router's root:
 ///
 /// ```bsx
 /// <Entity bx:cfg="feature:atproto"><AtprotoSignInRoutes/></Entity>
@@ -24,7 +24,11 @@ use beet_ui::prelude::*;
 ///   to: it boots the package's runtime, which finishes the sign in and goes
 ///   back to the page it began on before it loads anything else.
 ///
-/// Neither reads a request, so a host of plain files serves both. A page of
+/// - [`OAuthPublic::TERMINAL_CALLBACK_PATH`], the page the user's server
+///   returns someone connected over ssh to: it shows the line they paste into
+///   their terminal, and runs nothing of the package's.
+///
+/// None reads a request, so a host of plain files serves them all. A page of
 /// a site under `http://127.0.0.1` signs in without the metadata, as a client
 /// the protocol keeps for development.
 ///
@@ -34,7 +38,14 @@ use beet_ui::prelude::*;
 ///
 /// A terminal of the package, `--server=tui`, signs in whoever is at it the
 /// same way and needs neither file: the consent opens in the browser beside
-/// it ([`TerminalUser`]).
+/// it ([`TerminalUser`]). Someone connected to a server of it over ssh signs in
+/// where the server lets them (`SshSignIn`), approving in their own browser and
+/// pasting back what the page above shows.
+///
+/// `space` asks for the user's own space for the package in their account,
+/// which someone signed in over ssh keeps what they save in, so a site whose
+/// server lets them needs it. A package keeping its user's records there in a
+/// browser too ([`PackageSpaceStore`]) asks for it already.
 ///
 /// A browser extension of the package signs its user in as the same client, its
 /// own address beside the callback's: `extensions` lists each, what a browser
@@ -61,12 +72,14 @@ pub fn AtprotoSignInRoutes(
 	#[prop] groups: bool,
 	#[prop] moderation: bool,
 	#[prop] home: bool,
+	#[prop] space: bool,
 	#[prop] extensions: Vec<SmolStr>,
 ) -> impl Bundle {
 	let asks = SignInAsks {
 		groups: groups || moderation,
 		moderation,
 		home,
+		space,
 	};
 	(asks, children![
 		(
@@ -89,6 +102,14 @@ pub fn AtprotoSignInRoutes(
 			},
 			children![rsx! { <p>"Signing you in…"</p> }],
 		),
+		(
+			route::new(OAuthPublic::TERMINAL_CALLBACK_PATH, FixedPage),
+			RouteMeta {
+				visibility: RouteVisibility::Unlisted,
+				..default()
+			},
+			children![AtprotoSignInRoutes::terminal_page()],
+		),
 	])
 }
 
@@ -102,11 +123,13 @@ pub(crate) struct SignInAsks {
 	moderation: bool,
 	/// It syncs its user's home, so asks for the whole of it.
 	home: bool,
+	/// It keeps what a connected user saves in their own space for it.
+	space: bool,
 }
 
 /// Signs a page's user in and out of their own account: the
 /// [`AtprotoSignInRoutes`] and the answers to a [`SignIn`], an [`OfferAccount`],
-/// a [`CreateAccount`] and a [`SignOut`].
+/// a [`CreateAccount`], an [`AnswerSignIn`] and a [`SignOut`].
 #[derive(Default)]
 pub struct AtprotoSignInPlugin;
 
@@ -116,11 +139,36 @@ impl Plugin for AtprotoSignInPlugin {
 			.add_observer(AtprotoSignInRoutes::sign_in)
 			.add_observer(AtprotoSignInRoutes::offer_account)
 			.add_observer(AtprotoSignInRoutes::create_account)
+			.add_observer(AtprotoSignInRoutes::answer_sign_in)
 			.add_observer(AtprotoSignInRoutes::sign_out);
 	}
 }
 
 impl AtprotoSignInRoutes {
+	/// Shows the answer the browser landed with, which is in the page's own
+	/// address and sent to no server.
+	const SHOW_ANSWER: &'static str = r#"
+const answer = location.hash || location.search;
+if (answer) {
+	const line = document.getElementById("sign-in-answer");
+	line.textContent = answer;
+	getSelection().selectAllChildren(line);
+}
+"#;
+
+	/// The page someone connected over ssh approves a sign in on their way to.
+	fn terminal_page() -> impl Bundle {
+		rsx! {
+			<section>
+				<h1>"Back to your terminal"</h1>
+				<p>"Copy this line and paste it where you were asked to sign in:"</p>
+				<pre><code id="sign-in-answer">"There is no answer here: begin the sign in from your terminal."</code></pre>
+				<p>"If somebody sent you the link that led here, close this page and give them nothing. The line signs in as you whoever sent it."</p>
+				<script>{Self::SHOW_ANSWER}</script>
+			</section>
+		}
+	}
+
 	/// The client metadata of the site `route` is served by.
 	async fn metadata(
 		route: &AsyncEntity,
@@ -150,18 +198,25 @@ impl AtprotoSignInRoutes {
 			&mut commands,
 			ev.entity,
 			&ev.reply,
-			async move |entity, sign_in| {
+			async move |entity, user, sign_in| {
 				let (scope, package) = Self::asked(&entity).await?;
+				if sign_in.is_pasted() {
+					let account = AtprotoSignIn::public(account);
+					return Self::by_paste(
+						&user, &sign_in, account, &scope, package,
+					)
+					.await;
+				}
 				#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 				if sign_in.is_terminal() {
 					return sign_in
-						.login(entity.world(), &account, &scope, package)
+						.login(&user, &account, &scope, package)
 						.await;
 				}
 				if sign_in.window().is_some() {
 					let account = AtprotoSignIn::public(account);
 					return Self::by_window(
-						&entity, &sign_in, account, &scope, package,
+						&entity, &user, &sign_in, account, &scope, package,
 					)
 					.await;
 				}
@@ -193,12 +248,21 @@ impl AtprotoSignInRoutes {
 			&mut commands,
 			ev.entity,
 			&ev.reply,
-			async move |entity, sign_in| {
+			async move |entity, user, sign_in| {
 				let (scope, package) = Self::asked(&entity).await?;
+				if sign_in.is_pasted() {
+					let account = AtprotoSignIn::create(ProviderLack::address(
+						&provider,
+					)?);
+					return Self::by_paste(
+						&user, &sign_in, account, &scope, package,
+					)
+					.await;
+				}
 				#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 				if sign_in.is_terminal() {
 					return sign_in
-						.login_new(entity.world(), &provider, &scope, package)
+						.login_new(&user, &provider, &scope, package)
 						.await;
 				}
 				if sign_in.window().is_some() {
@@ -206,7 +270,7 @@ impl AtprotoSignInRoutes {
 						&provider,
 					)?);
 					return Self::by_window(
-						&entity, &sign_in, account, &scope, package,
+						&entity, &user, &sign_in, account, &scope, package,
 					)
 					.await;
 				}
@@ -216,6 +280,46 @@ impl AtprotoSignInRoutes {
 				Self::leave(&url)
 			},
 		);
+	}
+
+	/// Observer: finish the sign in a connected user approved in their own
+	/// browser by what they paste, one that fails leaving them as they were.
+	fn answer_sign_in(ev: On<AnswerSignIn>, mut commands: Commands) {
+		let (answer, keep) = (ev.answer.clone(), ev.keep);
+		Self::answer(
+			&mut commands,
+			ev.entity,
+			&ev.reply,
+			async move |_, user, sign_in| {
+				match sign_in.finish_pasted(&answer, keep).await {
+					Ok(sign_in) => {
+						user.insert(sign_in.clone()).await?;
+						sign_in.restore(&user).await
+					}
+					Err(err) => {
+						// spent, so there is nothing left to paste
+						if !sign_in.is_under_way().await? {
+							UserSignIn::show_consent(&user, None).await;
+						}
+						Err(err)
+					}
+				}
+			},
+		);
+	}
+
+	/// Begin `account`'s sign in for someone connected to this server, shown
+	/// where to approve it.
+	async fn by_paste(
+		user: &AsyncEntity,
+		sign_in: &UserSignIn,
+		account: AtprotoSignIn,
+		scope: &str,
+		package: PackageAddress,
+	) -> Result {
+		let url = sign_in.begin_pasted(account, scope, package).await?;
+		UserSignIn::show_consent(user, Some(url.into())).await;
+		OK
 	}
 
 	/// What the package `entity` is under asks of its user, and its address.
@@ -233,6 +337,7 @@ impl AtprotoSignInRoutes {
 	/// it told as the [`UserAccount::failure`].
 	async fn by_window(
 		entity: &AsyncEntity,
+		user: &AsyncEntity,
 		sign_in: &UserSignIn,
 		account: AtprotoSignIn,
 		scope: &str,
@@ -240,7 +345,7 @@ impl AtprotoSignInRoutes {
 	) -> Result {
 		let site = Self::homepage(entity).await?;
 		sign_in.by_window(account, &site, scope, package).await?;
-		sign_in.restore(entity.world()).await
+		sign_in.restore(user).await
 	}
 
 	/// The address of the package's site, whose client a runtime on no page of
@@ -261,36 +366,46 @@ impl AtprotoSignInRoutes {
 			.await?
 	}
 
-	/// Observer: sign the runtime's user out, every page of the origin
-	/// told.
+	/// Observer: sign the user out, every page of the origin and every
+	/// connection of their key told.
 	fn sign_out(ev: On<SignOut>, mut commands: Commands) {
 		Self::answer(
 			&mut commands,
 			ev.entity,
 			&ev.reply,
-			async move |entity, sign_in| {
+			async move |_, user, sign_in| {
 				sign_in.sign_out().await?;
-				sign_in.restore(entity.world()).await
+				sign_in.restore(&user).await
 			},
 		);
 	}
 
-	/// Answer `reply` with the outcome of `func` over the runtime's
-	/// [`UserSignIn`], refused in a runtime that keeps no account.
+	/// Answer `reply` with the outcome of `func` over whoever `entity` is
+	/// shown to and their [`UserSignIn`], refused where none is kept.
 	fn answer<Func>(
 		commands: &mut Commands,
 		entity: Entity,
 		reply: &EventReply<Result>,
 		func: Func,
 	) where
-		Func: 'static + Send + AsyncFnOnce(AsyncEntity, UserSignIn) -> Result,
+		Func: 'static
+			+ Send
+			+ AsyncFnOnce(AsyncEntity, AsyncEntity, UserSignIn) -> Result,
 	{
 		let Some(reply) = reply.claim() else {
 			return;
 		};
 		commands.queue(move |world: &mut World| {
-			let Some(sign_in) = world.get_resource::<UserSignIn>().cloned()
-			else {
+			let found = world
+				.with_state::<AncestorQuery<(Entity, &UserSignIn)>, _>(
+					|sign_ins| {
+						sign_ins
+							.get(entity)
+							.ok()
+							.map(|(user, sign_in)| (user, sign_in.clone()))
+					},
+				);
+			let Some((user, sign_in)) = found else {
 				return reply.signal(Err(bevyhow!(
 					"this runtime signs nobody in, since it may be many \
 					 people's: open the page in a browser, or the package in \
@@ -303,7 +418,8 @@ impl AtprotoSignInRoutes {
 				)));
 			};
 			entity.run_async_local(async move |entity: AsyncEntity| {
-				reply.signal(func(entity, sign_in).await);
+				let user = entity.world().entity(user);
+				reply.signal(func(entity, user, sign_in).await);
 			});
 		});
 	}
@@ -350,12 +466,17 @@ impl AtprotoSignInRoutes {
 /// - moderating a group as it ([`AtprotoOAuth::MODERATE`]), where
 ///   `moderation=true` says a page does;
 /// - their own space for the package in their account, where a
-///   [`PackageSpaceStore`] keeps their records there;
+///   [`PackageSpaceStore`] keeps their records there, or `space=true` says a
+///   server does for whoever is connected to it;
 /// - each method of the package's records service ([`RecordsClient`]), where
 ///   the package serves collections of its own at its homepage, so a change
 ///   there is made as the user, the one its runtime keeps their own records
 ///   by, where it keeps any, and each action run as the user
 ///   ([`PartitionAction::Account`]).
+///
+/// Someone connected to a server ([`ConnectedUser`]) is on nobody's own device,
+/// so they are asked for their space, the public collections and the methods
+/// alone: never their home, their groups or their moderating.
 #[derive(SystemParam)]
 pub struct SignInScope<'w, 's> {
 	linked: LinkedPackageQuery<'w, 's>,
@@ -366,6 +487,7 @@ pub struct SignInScope<'w, 's> {
 	asks: Query<'w, 's, &'static SignInAsks>,
 	actions: Query<'w, 's, (&'static PathPattern, &'static PartitionAction)>,
 	config: Option<Res<'w, RuntimeConfig>>,
+	connected: AncestorQuery<'w, 's, (), With<ConnectedUser>>,
 }
 
 impl SignInScope<'_, '_> {
@@ -396,16 +518,24 @@ impl SignInScope<'_, '_> {
 				.flat_map(|decl| &decl.permissions)
 				.map(ToString::to_string),
 		);
-		if self.asks.iter().any(|asks| asks.groups) {
+		let is_connected = self.connected.contains(entity);
+		let asks = |asked: fn(&SignInAsks) -> bool| {
+			!is_connected && self.asks.iter().any(asked)
+		};
+		if asks(|asks| asks.groups) {
 			scopes.push(AtprotoOAuth::PARTICIPATE.to_string());
 		}
-		if self.asks.iter().any(|asks| asks.moderation) {
+		if asks(|asks| asks.moderation) {
 			scopes.push(AtprotoOAuth::MODERATE.to_string());
 		}
-		if self.asks.iter().any(|asks| asks.home) {
+		if asks(|asks| asks.home) {
 			scopes.push(AtprotoOAuth::HOME.to_string());
 		}
-		if self.spaces.iter().any(|store| self.accounts.is_user(store)) {
+		let space =
+			AtprotoOAuth::package_scope(&linked.upstream()?.space_key()?);
+		if is_connected {
+			scopes.push(space);
+		} else if self.spaces.iter().any(|store| self.accounts.is_user(store)) {
 			// where they kept it before the package moved, for it to go too
 			let moved = self
 				.moves
@@ -416,6 +546,8 @@ impl SignInScope<'_, '_> {
 				scopes
 					.push(AtprotoOAuth::package_scope(&upstream.space_key()?));
 			}
+		} else if self.asks.iter().any(|asks| asks.space) {
+			scopes.push(space);
 		}
 		let mut methods = Vec::new();
 		if !self.records.is_empty() {
@@ -554,7 +686,9 @@ mod test {
 			did: Some(bob.clone()),
 			..default()
 		}));
-		world.trigger(UserAccountChanged);
+		world
+			.global_mut()
+			.trigger(|entity| UserAccountChanged { entity });
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		for text in shown(&mut world) {
 			text.xpect_contains("invites you")
@@ -667,7 +801,9 @@ mod test {
 				did: Some(account.did().clone()),
 				..default()
 			}));
-			world.trigger(UserAccountChanged);
+			world
+				.global_mut()
+				.trigger(|entity| UserAccountChanged { entity });
 			AsyncRunner::settle_async_tasks(world).await;
 		};
 		let press = async |world: &mut World, words: &str| {
@@ -725,15 +861,32 @@ mod test {
 			("<AtprotoSignInRoutes groups=true/>", true, false, false),
 			("<AtprotoSignInRoutes moderation=true/>", true, true, false),
 			("<AtprotoSignInRoutes home=true/>", false, false, true),
+			("<AtprotoSignInRoutes space=true/>", false, false, false),
 		] {
 			let mut world = (AsyncPlugin, RouterPlugin).into_world();
 			let root = site(&mut world, &group, routes).await;
+			let space = world
+				.with_state::<LinkedPackageQuery, _>(|linked| {
+					linked.get(root)?.upstream()?.space_key()
+				})
+				.unwrap()
+				.xmap(|key| AtprotoOAuth::package_scope(&key));
 			let scope = world
 				.with_state::<SignInScope, _>(|scope| scope.get(root))
 				.unwrap();
 			scope.contains(AtprotoOAuth::PARTICIPATE).xpect_eq(groups);
 			scope.contains(AtprotoOAuth::MODERATE).xpect_eq(moderation);
 			AtprotoOAuth::grants_home(&scope).xpect_eq(home);
+			scope
+				.contains(space.as_str())
+				.xpect_eq(routes.contains("space"));
+			// whoever is connected is asked for their space alone
+			let surface = world.spawn(ConnectedUser).id();
+			let page = world.spawn((ScopeOf(root), ShownOn(surface))).id();
+			world
+				.with_state::<SignInScope, _>(|scope| scope.get(page))
+				.unwrap()
+				.xpect_eq(format!("{} {space}", AtprotoOAuth::ATPROTO));
 		}
 	}
 

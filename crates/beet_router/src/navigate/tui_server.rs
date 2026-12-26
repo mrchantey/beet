@@ -15,10 +15,10 @@ use beet_ui::prelude::*;
 /// [`Running<Response>`](beet_action::prelude::Running) parks the process up. The
 /// facet wires the live host: a [`StdioTerminal`] paired with a [`PageHost::bundle`]
 /// buffer, plus an in-world [`Navigator`] pointed at this router, started at the
-/// request path (`-- docs/design/form`, default home `/`). The surface is the
-/// session's own layer ([`SessionTheme`]): `--color-scheme=light|dark` and the
-/// keys `--theme.<key>=<color>` seed its theme, worn on every page it shows
-/// and by no other session, the scope's [`Theme`] left as it is. The surface then runs
+/// request path (`-- docs/design/form`, default home `/`). The session's
+/// theme is its own ([`SessionTheme`]): `--color-scheme=light|dark` and the
+/// keys `--theme.<key>=<color>` are worn on every page it shows and by no
+/// other session, the scope's [`Theme`] left as it is. The surface then runs
 /// persistently, repainting reactively as navigation and input change the page;
 /// the `CharcellTuiPlugin` loop drives it and Ctrl+c exits. On the shutdown
 /// signal it despawns that host, so the terminal does not outlive the run.
@@ -141,12 +141,11 @@ async fn start_tui(
 	// "Loading…" placeholder and *without* the navigator yet, so the first frames
 	// paint loading rather than a blank screen. It reads through the router it
 	// browses, as the navigator would anchor it, so the loading page already
-	// wears the router's theme. It is the session's own layer, which the
-	// request's theme seeds and is read back from before the first page.
+	// wears the router's theme.
 	let server = entity.id();
-	let (host, seed) = entity
+	let host = entity
 		.world()
-		.with(move |world: &mut World| -> Result<(Entity, Map)> {
+		.with(move |world: &mut World| -> Result<Entity> {
 			let seed = SessionTheme::seed(
 				parts.params(),
 				world.resource::<AppTypeRegistry>(),
@@ -155,21 +154,22 @@ async fn start_tui(
 				.spawn((
 					StdioTerminal::default(),
 					PageHost::bundle(terminal_ext::size()),
-					SessionTheme::layer(),
+					SessionTheme::layer(seed),
 					ScopeOf(router),
 					ChildOf(server),
 				))
 				.id();
 			set_loading_page(world, host);
-			(host, seed).xok()
+			host.xok()
 		})
 		.await?;
-	SessionTheme::open(&entity.world().entity(host), seed).await?;
 	// `<RoutesFolder>` discovery runs as an async task a few ticks behind boot, so the
 	// opening route is not in the tree the instant the navigator loads it. Settle it
 	// first so the home page resolves on the first load rather than flashing a
 	// "no route matched /" error; the loading placeholder shows in the meantime.
 	TemplatePending::settle(entity.world()).await;
+	// what its user set of each theme there now is, read before the first page
+	UserTheme::read(&entity.world().entity(host)).await?;
 	// now co-locate the in-world navigator on the host: its `on_add` browses this
 	// router from `home`, binding the home page over the loading placeholder.
 	entity

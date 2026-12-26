@@ -302,6 +302,7 @@ pub(crate) fn bind_surface_page(
 	// back-link the page to its surface (one-to-one, so the outgoing page's link is
 	// dropped), then re-point the slot at what it shows.
 	world.entity_mut(page).insert(SurfaceRef(host));
+	LiveSurface::show(world, host, page);
 	world.entity_mut(slot).insert(Portal::new(shown));
 
 	// despawn the outgoing page's ephemerals now that nothing references them,

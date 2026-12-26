@@ -43,6 +43,9 @@ pub enum UserReach {
 pub struct UserFields {
 	/// The component's def id.
 	def: DefId,
+	/// The entity holding the component.
+	#[get(copy)]
+	holder: Entity,
 	/// Where the fields apply.
 	#[get(copy)]
 	reach: UserReach,
@@ -76,17 +79,33 @@ impl UserFields {
 			}
 			UserReach::Everywhere => None,
 		};
-		Self { def, reach, target }.xok()
+		Self {
+			def,
+			holder: entity,
+			reach,
+			target,
+		}
+		.xok()
 	}
 
 	/// The collection my home keeps the component's fields in.
 	pub fn collection(&self) -> Nsid { self.def.collection() }
 
-	/// The fields set, empty where none are.
+	/// The fields the user of `subject` set, empty where none are or nothing
+	/// keeps them, ie on a page a server renders.
 	///
 	/// ## Errors
 	/// Errors as the read does.
-	pub async fn read(&self, records: &Records) -> Result<Map> {
+	pub async fn read(&self, subject: &AsyncEntity) -> Result<Map> {
+		let holder = self.holder;
+		let Some(records) = subject
+			.with_state::<RecordsQuery, _>(move |subject, query| {
+				query.of_user(holder, subject)
+			})
+			.await?
+		else {
+			return Map::default().xok();
+		};
 		match &self.target {
 			Some(target) => Self::of_patch(records.patch_at(target).await?),
 			None => Self::of_value(records.home(&self.collection()).await?),
@@ -181,7 +200,7 @@ impl UserFields {
 			)
 			.await;
 		};
-		SceneLayers::change_patch(subject, target, |held| {
+		SceneLayers::change_patch(subject, self.holder, target, |held| {
 			match change(Self::of_patch(held.clone())) {
 				Some(set) => (!set.is_empty()).then(|| {
 					PatchRecord::new(
@@ -209,10 +228,12 @@ mod test {
 		let a = entity(world, "main.bsx", A);
 		let fields =
 			UserFields::new(world, a, DefId::of::<Hue>(), reach).unwrap();
-		let records = world
-			.with_state::<RecordsQuery, _>(|query| query.of(root))
-			.unwrap();
-		fields.read(&records).await.unwrap()
+		world
+			.run_async_local_then(async move |world| {
+				fields.read(&world.entity(root)).await
+			})
+			.await
+			.unwrap()
 	}
 
 	/// Run `edit` over the fields `reach` sets of the hue on [`A`].

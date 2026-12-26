@@ -54,17 +54,16 @@ impl RequestContextStack {
 	/// The one push site: a request renders its CONTENT and then its LAYOUT, and
 	/// widgets in either read these facts (`<FolderIndex/>` in a page,
 	/// `<RouteSidebar/>` in a layout), so both go through here rather than each
-	/// hand-rolling the pair. Content built for a surface keeping a session
-	/// is lent that session first ([`LiveSurface::lend_session`]), so its
-	/// records are placed knowing where their user keeps them.
+	/// hand-rolling the pair. Content built for a surface is
+	/// shown on it first ([`LiveSurface::show`]), so its records are its
+	/// user's from the first one read.
 	pub fn scoped<O>(
 		world: &mut World,
 		cx: RequestContext,
 		build: impl FnOnce(&mut World) -> O,
 	) -> O {
-		#[cfg(feature = "json")]
 		if let Some(surface) = cx.surface() {
-			LiveSurface::lend_session(world, surface, cx.content());
+			LiveSurface::show(world, surface, cx.content());
 		}
 		world.resource_mut::<Self>().push(cx);
 		let out = build(world);
@@ -86,6 +85,18 @@ impl RequestContextStack {
 
 	/// The active (top) context, if a request is being built for.
 	pub fn try_current(&self) -> Option<&RequestContext> { self.0.last() }
+}
+
+/// The request a page is rendered for, as each render middleware around it
+/// receives it, ie a [`Layout`](crate::prelude::Layout): its parts and its
+/// extensions, its body read by the page's own content.
+#[derive(Debug, Clone)]
+pub struct RenderRequest {
+	/// The request's parts.
+	pub parts: RequestParts,
+	/// What the process said of the request, see
+	/// [`RequestContext::extensions`].
+	pub extensions: Extensions,
 }
 
 /// A request's context is ambient to its render, so a build deferred past
@@ -210,18 +221,15 @@ impl RequestContext {
 	/// surface will hold and repaint, `None` a page rendered once and
 	/// released.
 	///
-	/// Read off the [`extensions`](Self::extensions), so a layout reads
-	/// `None`.
+	/// Read off the [`extensions`](Self::extensions).
 	pub fn surface(&self) -> Option<Entity> {
 		LiveSurface::of(&self.extensions)
 	}
 
 	/// The request's extensions, what the process said of it, never a
 	/// client: the [`surface`](Self::surface) the page is built for, or a
-	/// value the handler rendering it committed.
-	///
-	/// Set by a route's own content build, so a layout, built by middleware
-	/// that receives the request's parts alone, reads none.
+	/// value the handler rendering it committed, the same in the route's own
+	/// content and in each layout around it ([`RenderRequest`]).
 	pub fn extensions(&self) -> &Extensions { &self.extensions }
 
 	/// The request's body, read by a route's own content build where it

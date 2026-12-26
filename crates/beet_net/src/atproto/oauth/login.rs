@@ -92,7 +92,7 @@ impl AtprotoSignIn {
 	/// there by an app.
 	pub async fn offer(provider: &str) -> Result<AccountOffer> {
 		let pds = ProviderLack::address(provider)?;
-		Self::beginner(&pds).await?;
+		Self::beginner(&pds, None).await?;
 		let request = Request::get(format!(
 			"{pds}/xrpc/com.atproto.server.describeServer"
 		));
@@ -128,8 +128,11 @@ impl AtprotoSignIn {
 	}
 
 	/// The authorization server of `pds`, which begins accounts.
-	async fn beginner(pds: &str) -> Result<AuthorizationServer> {
-		let server = AuthorizationServer::discover(pds).await?;
+	async fn beginner(
+		pds: &str,
+		outbound: Option<Outbound>,
+	) -> Result<AuthorizationServer> {
+		let server = AuthorizationServer::discover_by(pds, outbound).await?;
 		match server.creates_accounts() {
 			true => server.xok(),
 			false => Err(ProviderLack::new(
@@ -175,7 +178,6 @@ impl AtprotoSignIn {
 
 	/// Be sent only where `outbound` allows, for a server signing in whoever
 	/// asks.
-	#[cfg(feature = "pds_host")]
 	pub(crate) fn with_outbound(mut self, outbound: Outbound) -> Self {
 		self.outbound = Some(outbound);
 		self
@@ -284,7 +286,7 @@ impl AtprotoSignIn {
 			}
 			SignInSubject::New(host) => {
 				OutboundHosts::allow_found([host.as_str()]);
-				(None, None, Self::beginner(host).await?)
+				(None, None, Self::beginner(host, self.outbound).await?)
 			}
 		};
 		let dpop_key = DpopKey::generate().await?;

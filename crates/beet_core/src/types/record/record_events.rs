@@ -6,7 +6,8 @@
 //! [`SaveDraft`] and [`DiscardDraft`], a params-bound record's, [`ShareUrl`],
 //! the user's space's, [`ResetSpace`] and [`SyncSpace`], the user's own
 //! fields of a component, [`EditUserField`], and the user's account's,
-//! [`SignIn`], [`OfferAccount`], [`CreateAccount`] and [`SignOut`]:
+//! [`SignIn`], [`OfferAccount`], [`CreateAccount`], [`AnswerSignIn`] and
+//! [`SignOut`]:
 //! triggered by whatever asks (a script's `target.create_record(..)`, a
 //! test, a widget) and answered by the runtime that keeps the package's
 //! records, which reads each changed record again.
@@ -405,6 +406,45 @@ impl CreateAccount {
 			Self {
 				entity,
 				provider,
+				reply,
+			},
+			receiver,
+		)
+	}
+}
+
+/// Finish the sign in of someone connected to a server, ie over ssh, by the
+/// line their browser showed once they approved it, pasted back where the
+/// [`SignIn`] or [`CreateAccount`] was asked: an answer to one begun on another
+/// connection signs nobody in.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct AnswerSignIn {
+	/// Any entity of the page asking.
+	pub entity: Entity,
+	/// What they pasted: the line, or the whole address the browser landed on.
+	pub answer: SmolStr,
+	/// Whether the server keeps the sign in for the key they connected with,
+	/// else it lasts the connection.
+	pub keep: bool,
+	/// Where the outcome goes.
+	pub reply: EventReply<Result>,
+}
+
+impl AnswerSignIn {
+	/// `answer` to the sign in `entity`'s user began, kept for their key where
+	/// `keep`, and the receiver awaiting its outcome.
+	pub fn new(
+		entity: Entity,
+		answer: impl Into<SmolStr>,
+		keep: bool,
+	) -> (Self, OnceValueRx<Result>) {
+		let (reply, receiver) = EventReply::new();
+		let answer = answer.into();
+		(
+			Self {
+				entity,
+				answer,
+				keep,
 				reply,
 			},
 			receiver,

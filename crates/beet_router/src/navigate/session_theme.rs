@@ -1,5 +1,5 @@
-//! [`SessionTheme`]: a terminal session's theme, the session layer its
-//! request seeds and the account's layers beneath it.
+//! [`SessionTheme`]: a terminal session's theme, what its request pins and
+//! what its user set beneath it.
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_ui::prelude::*;
@@ -15,20 +15,17 @@ pub struct SessionThemeParams {
 }
 
 /// A terminal session's theme (design item 318): a session is one user's,
-/// as a browser tab is, so what its request sets is a layer of the session, never
-/// the theme of the scope it shows, which every other session reads too.
+/// as a browser tab is, so what its request sets is worn by the session, never
+/// written to the theme of the scope it shows, which every other session
+/// reads too.
 ///
-/// Each session's surface is a session layer of its own, an in-memory
-/// [`SessionTableStore`] ([`layer`](Self::layer)), and its request seeds
-/// the session's record of `org.beet.ui.theme` there: `--color-scheme` as
-/// `scheme` and the dotted group `--theme.<key>` as the keys. A flag names
-/// no document whose theme it patches, so the record lays over every
-/// [`Theme`] the session shows, as a record of the user's home does, and nearer.
-/// Beneath it sits the account's home record, from the [`HomeTableStore`]
-/// nearest above the surface (a signed in runtime's root, or the global
-/// entity), and nothing terminal-only is stored: both are read into the
-/// surface's [`UserTheme`] before its first page, home first and the
-/// session over it.
+/// Its request's `--color-scheme` and the dotted group `--theme.<key>` are
+/// pinned over every [`Theme`] the session shows: a flag names no document
+/// whose theme it patches. Beneath them it wears what its user set of each
+/// theme, everywhere and at this site ([`UserReach`](beet_scene::prelude::UserReach)),
+/// read into the surface's [`UserTheme`] before its first page. A pin its
+/// user sets again on a page gives way to what they chose
+/// ([`UserTheme::release`]).
 ///
 /// ```sh
 /// beet --server=tui --color-scheme=light --theme.primary=#ff0000
@@ -47,13 +44,12 @@ impl SessionTheme {
 		>())
 	}
 
-	/// A session's own layer, the bundle its surface carries: an in-memory
-	/// table store designated the session's, gone when the session ends.
-	pub fn layer() -> impl Bundle {
-		(
-			TableStore::new(InMemoryTableStore::new()),
-			SessionTableStore,
-		)
+	/// What the surface of a session carries: `seed` pinned over every theme
+	/// it shows, and the tables its user's records are kept in where nothing
+	/// else keeps them, gone when the session ends. What its user set of each
+	/// theme is read before its first page ([`UserTheme::read`]).
+	pub fn layer(seed: Map) -> impl Bundle {
+		(UserTheme::new(seed), SessionUserTables::default())
 	}
 
 	/// The fields `params` seed a session's theme with: `color-scheme` as
@@ -80,34 +76,15 @@ impl SessionTheme {
 		fields.xok()
 	}
 
-	/// `url` without the scheme and theme keys a session's request seeds
-	/// its layer with, so the page it opens pins none and follows the
-	/// session's layer as it changes: what is left is the page's.
+	/// `url` without the scheme and theme keys a session's request pins, so
+	/// the page it opens pins none itself and follows its user as they choose
+	/// others: what is left is the page's.
 	pub fn strip(mut url: Url) -> Url {
 		url.params_mut().retain(|entry| {
 			entry.key != ColorSchemeParams::KEY
 				&& entry.key.split('.').next() != Some("theme")
 		});
 		url
-	}
-
-	/// Open `surface`'s session: write `seed` as its record, where it sets
-	/// anything, then read its layers into its [`UserTheme`].
-	///
-	/// ## Errors
-	/// Errors when `surface` keeps no session ([`layer`](Self::layer)), and
-	/// as the write and read do.
-	pub async fn open(surface: &AsyncEntity, seed: Map) -> Result {
-		if !seed.is_empty() {
-			UserTheme::records(surface)
-				.await?
-				.put(
-					&RecordId::named(UserTheme::collection(), Rkey::SELF),
-					Value::Map(seed),
-				)
-				.await?;
-		}
-		UserTheme::read(surface).await
 	}
 }
 
@@ -146,7 +123,7 @@ mod test {
 			.xpect_eq(
 				["scheme", "primary"].into_iter().collect::<HashSet<_>>(),
 			);
-		let theme = UserTheme::new(Value::Map(fields))
+		let theme = UserTheme::new(fields)
 			.lay(
 				&Theme::default(),
 				&world.resource::<AppTypeRegistry>().read(),
@@ -167,8 +144,21 @@ mod test {
 			.xpect_contains("primary");
 	}
 
-	/// A signed in session, its account's home above its surface, wears
-	/// the home record with its own flag laid over it, key by key.
+	/// The theme `surface` wears of `scope`'s.
+	fn worn(world: &World, surface: Entity, scope: Entity) -> Theme {
+		world
+			.get::<UserTheme>(surface)
+			.unwrap()
+			.lay_scope(
+				scope,
+				world.get::<Theme>(scope).unwrap(),
+				&world.resource::<AppTypeRegistry>().read(),
+			)
+			.unwrap()
+	}
+
+	/// A session whose user keeps a home wears its record over a site's theme
+	/// with its own flag laid over both, key by key.
 	#[beet_core::test]
 	async fn a_signed_in_session_wears_its_home_under_its_flags() {
 		let mut world = RouterPlugin::world();
@@ -188,22 +178,21 @@ mod test {
 			.put(&RecordId::named(collection, Rkey::SELF), Value::Map(record))
 			.await
 			.unwrap();
+		let flags = seed(&world, "theme.primary=%23ff0000").unwrap();
+		let site = world.spawn(Theme::default()).id();
 		let surface = world
-			.spawn((home, HomeTableStore, children![SessionTheme::layer()]))
+			.spawn((home, HomeTableStore, children![SessionTheme::layer(
+				flags
+			)]))
 			.get::<Children>()
 			.unwrap()[0];
-		let flags = seed(&world, "theme.primary=%23ff0000").unwrap();
 		world
 			.run_async_local_then(async move |world| {
-				SessionTheme::open(&world.entity(surface), flags).await
+				UserTheme::read(&world.entity(surface)).await
 			})
 			.await
 			.unwrap();
-		let theme = world
-			.get::<UserTheme>(surface)
-			.unwrap()
-			.lay(&Theme::default(), &registry.read())
-			.unwrap();
+		let theme = worn(&world, surface, site);
 		theme.primary.xpect_eq(Some(red()));
 		theme.secondary.xpect_eq(Some(blue));
 	}
@@ -214,15 +203,16 @@ mod test {
 	async fn an_open_session_follows_its_home() {
 		let mut world = RouterPlugin::world();
 		let home = TableStore::new(InMemoryTableStore::new());
+		let site = world.spawn(Theme::default()).id();
 		let surface = world
 			.spawn((home.clone(), HomeTableStore, children![
-				SessionTheme::layer()
+				SessionTheme::layer(default())
 			]))
 			.get::<Children>()
 			.unwrap()[0];
 		world
 			.run_async_local_then(async move |world| {
-				SessionTheme::open(&world.entity(surface), default()).await
+				UserTheme::read(&world.entity(surface)).await
 			})
 			.await
 			.unwrap();
@@ -232,11 +222,11 @@ mod test {
 			.await
 			.unwrap();
 		SceneLayers::refresh(&mut world);
+		world.run_schedule(RecordSync);
 		AsyncRunner::settle_async_tasks(&mut world).await;
-		world
-			.get::<UserTheme>(surface)
-			.unwrap()
-			.scheme()
-			.xpect_eq(Some(ColorScheme::Dark));
+		world.run_schedule(RecordSync);
+		worn(&world, surface, site)
+			.scheme
+			.xpect_eq(ColorScheme::Dark);
 	}
 }

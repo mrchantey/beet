@@ -104,9 +104,22 @@ impl LivePage {
 		};
 		let request = parts.clone();
 		let mount = UrlMount::of(&parts);
+		// a page no route built, ie a miss's notice, is its surface's too
+		if let Some(surface) = LiveSurface::of(&extensions) {
+			route
+				.world()
+				.with(move |world: &mut World| {
+					LiveSurface::show(world, surface, page)
+				})
+				.await;
+		}
 		// apply ancestor render middleware (layout wrapping, etc.)
+		let render_request = RenderRequest {
+			parts: parts.clone(),
+			extensions: extensions.clone(),
+		};
 		let wrapped = match route
-			.call_with_middleware(Action::new_fixed(page), parts.clone())
+			.call_with_middleware(Action::new_fixed(page), render_request)
 			.await
 		{
 			Ok(wrapped) => wrapped,
