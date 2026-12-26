@@ -337,7 +337,7 @@ async fn moves_to_blueskys_and_back() {
 #[ignore = "needs the servers `just test-pds-peers` starts"]
 async fn their_accounts_keep_records_with_a_runtime() {
 	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
-	let runtime = runtime_records_test::ServedRuntime::spawn(
+	let runtime = crate::testing::ServedRuntime::spawn(
 		runtime_records_test::document("notes"),
 		&store,
 		&dir,
@@ -353,6 +353,21 @@ async fn their_accounts_keep_records_with_a_runtime() {
 	.await;
 }
 
+/// Accounts of Bluesky's PDS ask a runtime on terms to keep their records.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the servers `just test-pds-peers` starts"]
+async fn their_accounts_ask_to_be_kept() {
+	let dir = TempDir::new_ws().unwrap();
+	let runtime = runtime_records_test::hosting(&dir, resolver()).await;
+	runtime_records_test::hosting_suite(
+		&runtime.service,
+		&runtime.entry,
+		&Pds::new(peer_account("asker").await),
+		&Pds::new(peer_account("other-asker").await),
+	)
+	.await;
+}
+
 /// An account of Bluesky's PDS moves its records between runtimes, which it
 /// says in a space of its own there and copies them to.
 #[beet_core::test(timeout_ms = 120_000)]
@@ -361,7 +376,7 @@ async fn their_accounts_move_records_between_runtimes() {
 	let mut runtimes = Vec::new();
 	for _ in 0..2 {
 		let dir = TempDir::new_ws().unwrap();
-		let runtime = runtime_records_test::ServedRuntime::spawn(
+		let runtime = crate::testing::ServedRuntime::spawn(
 			runtime_records_test::document("notes"),
 			&BlobStore::temp(),
 			&dir,

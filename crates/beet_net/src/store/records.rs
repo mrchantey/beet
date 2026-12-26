@@ -3240,6 +3240,8 @@ pub struct RecordsQuery<'w, 's> {
 	session_layers: Query<'w, 's, &'static SurfaceSessionTables>,
 	/// Which runtime each person connected last said keeps their records.
 	named_runtimes: Query<'w, 's, &'static SurfaceRuntime>,
+	/// On what terms the runtime's tables keep their records.
+	terms: Query<'w, 's, &'static HostTerms>,
 	/// Where this process is served, as an account names it.
 	#[cfg(feature = "atproto")]
 	config: Option<Res<'w, RuntimeConfig>>,
@@ -3429,6 +3431,13 @@ impl RecordsQuery<'_, '_> {
 				.cloned()
 				.unwrap_or_default(),
 		);
+		let partition = match self.terms.get(self.runtime.marked(holder)?) {
+			Ok(terms) => partition.on_terms(
+				AccountHost::new(self.package.get(holder)?, terms.clone())?,
+				did.clone(),
+			),
+			Err(_) => partition,
+		};
 		// their own sign in, never an account the package declares
 		#[cfg(feature = "atproto")]
 		let partition = match self.accounts.get(connected).ok().filter(|account| {

@@ -158,10 +158,11 @@ pub trait TableProvider: StoreBackend {
 	/// answers at once: what it holds is as kept as it will be.
 	fn kept(&self) -> SendBoxedFuture<Result> { Box::pin(async { OK }) }
 
-	/// Fold whatever keeps this store elsewhere into as little as it can
-	/// ([`TableRollup`]), so a row removed here leaves it too: what a caller
-	/// asks of a partition gone quiet. A store kept nowhere else has nothing
-	/// to fold.
+	/// Fold what this store keeps besides its rows into as little as it can,
+	/// so a row removed leaves that too: a log it writes ahead
+	/// ([`SqliteStore`]) and whatever keeps it elsewhere ([`TableRollup`]).
+	/// What a caller asks of a partition gone quiet. A store of rows alone has
+	/// nothing to fold.
 	fn compact(&self) -> SendBoxedFuture<Result> { Box::pin(async { OK }) }
 
 	/// Take this partition for this machine whichever has it, what is held
@@ -385,6 +386,29 @@ pub struct TableSpec {
 }
 
 impl TableSpec {
+	/// Whether every store may keep a table of this name: snake case
+	/// (`[a-z][a-z0-9_]*`) or an NSID, which the text of a SQL query takes.
+	///
+	/// ## Errors
+	/// Errors naming it where it is neither.
+	pub fn check_name(&self) -> Result {
+		match Self::is_snake(&self.name) || self.collection().is_some() {
+			true => OK,
+			false => bevybail!(
+				"invalid table name `{}`: expected [a-z][a-z0-9_]* or an NSID",
+				self.name
+			),
+		}
+	}
+
+	/// Whether `name` is `[a-z][a-z0-9_]*`.
+	pub(crate) fn is_snake(name: &str) -> bool {
+		name.starts_with(|ch: char| ch.is_ascii_lowercase())
+			&& name.chars().all(|ch| {
+				ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_'
+			})
+	}
+
 	/// The table `name` with no indexes.
 	pub fn new(name: impl Into<SmolStr>) -> Self {
 		Self {

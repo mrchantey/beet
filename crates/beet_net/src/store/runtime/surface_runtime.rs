@@ -79,6 +79,16 @@ pub enum NotKeptHere {
 		 device you moved them from to finish it"
 	)]
 	Arriving,
+	/// The server keeps records for those alone that ask it to, on its terms
+	/// ([`HostTerms`]), which they have yet to.
+	#[error(
+		"the server you are connected to keeps your records once you ask it \
+		 to in a browser, on its terms: {says}"
+	)]
+	Unasked {
+		/// See [`HostTerms::says`].
+		says: SmolStr,
+	},
 	/// The account's own server says nothing.
 	#[error(
 		"whether this server keeps your records is unknown, your account's own \
@@ -98,6 +108,7 @@ pub(crate) struct ConnectedPartition {
 	bytes: u64,
 	account: Option<AccountRuntime>,
 	named: SurfaceRuntime,
+	host: Option<(AccountHost, Did)>,
 }
 
 impl ConnectedPartition {
@@ -109,7 +120,14 @@ impl ConnectedPartition {
 			bytes,
 			account: None,
 			named,
+			host: None,
 		}
+	}
+
+	/// This, kept for the account `did` on the terms of `host`.
+	pub fn on_terms(mut self, host: AccountHost, did: Did) -> Self {
+		self.host = Some((host, did));
+		self
 	}
 
 	/// This, `account` asked which runtime keeps its records, its own being
@@ -127,6 +145,7 @@ impl ConnectedPartition {
 				.with_limit(self.bytes),
 			account: self.account.clone(),
 			named: self.named.clone(),
+			host: self.host.clone(),
 		}
 	}
 }
@@ -139,6 +158,9 @@ pub(crate) struct RuntimeKeeper {
 	records: RuntimeRecords,
 	account: Option<AccountRuntime>,
 	named: SurfaceRuntime,
+	/// Whose terms they are kept on, and for whom, `None` where they are for
+	/// anybody.
+	host: Option<(AccountHost, Did)>,
 }
 
 impl RuntimeKeeper {
@@ -166,7 +188,70 @@ impl RuntimeKeeper {
 		}
 	}
 
+	/// Make `writes`, one call of the account's where its records are kept on
+	/// terms ([`HostTerms`]): counted with their bytes, and refused where its
+	/// plan has no room for them or it is suspended, unless all they do is
+	/// remove. Reading is neither counted nor ever refused for that.
+	///
+	/// ## Errors
+	/// Errors as [`assert_here`](Self::assert_here) does, with a
+	/// [`HostRefusal`] where the terms refuse them, and where one is larger
+	/// than a record may be.
+	pub async fn apply(&self, writes: Vec<TableWrite>) -> Result {
+		self.assert_here().await?;
+		let mut bytes = 0;
+		for write in &writes {
+			bytes += RuntimeRecords::check_size(write)?;
+		}
+		let Some((host, did)) = &self.host else {
+			return self.records.store().apply(writes).await;
+		};
+		let tables = self.records.feed().tables();
+		let unasked = || NotKeptHere::Unasked {
+			says: host.terms().says.clone(),
+		};
+		let turn = host
+			.turn(did, tables, KeptWork::Call)
+			.await?
+			.ok_or_else(unasked)?
+			.count(bytes)
+			.await?;
+		let is_removing = writes
+			.iter()
+			.all(|write| matches!(write, TableWrite::Remove { .. }));
+		match turn.refusal() {
+			Some(HostRefusal::Unasked) => return Err(unasked().into()),
+			Some(refusal) if !is_removing => {
+				return Err(refusal.clone().into());
+			}
+			_ => {}
+		}
+		let records = self.records.clone().with_limit(turn.records_bytes());
+		records.store().apply(writes).await?;
+		if turn.is_ended().await? {
+			// what came as it ended has nobody to stay for
+			records.forget().await?;
+			return Err(unasked().into());
+		}
+		OK
+	}
+
+	/// Whether the account is one the terms keep records for, asked without
+	/// touching the partition of one that never was.
+	async fn is_asked(&self) -> Result<bool> {
+		match &self.host {
+			Some((host, did)) => {
+				host.line(did).await?.is_some_and(|line| line.is_kept())
+			}
+			None => true,
+		}
+		.xok()
+	}
+
 	async fn refusal(&self) -> Result<Option<NotKeptHere>> {
+		if !self.is_asked().await? {
+			return self.unasked().await.xsome().xok();
+		}
 		let Some(account) = &self.account else {
 			return self.records.assert_open().await.map(|_| None);
 		};
@@ -198,6 +283,27 @@ impl RuntimeKeeper {
 		}
 		.xsome()
 		.xok()
+	}
+
+	/// Why an account the terms keep nothing for reaches nothing here: its
+	/// records are elsewhere, or it has yet to ask.
+	async fn unasked(&self) -> NotKeptHere {
+		if let Some(account) = &self.account
+			&& let Ok(active) = self.active(account, Self::EVERY).await
+			&& active.service != account.own().service
+		{
+			return NotKeptHere::Moved {
+				host: RecordsClient::host_of(&active.service)
+					.unwrap_or(active.service),
+			};
+		}
+		NotKeptHere::Unasked {
+			says: self
+				.host
+				.as_ref()
+				.map(|(host, _)| host.terms().says.clone())
+				.unwrap_or_default(),
+		}
 	}
 
 	/// Whether this is the runtime `active`. One hearing of a later term takes
