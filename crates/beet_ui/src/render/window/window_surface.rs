@@ -1,6 +1,8 @@
 use super::*;
 use beet_core::prelude::*;
+use bevy::render::ExtractSchedule;
 use bevy::render::RenderApp;
+use bevy::render::camera::extract_cameras;
 use bevy::window::Window;
 
 /// The single plugin a page in a window adds: a live page of pixels
@@ -24,10 +26,14 @@ impl Plugin for WindowSurfacePlugin {
 			.add_systems(
 				PreUpdate,
 				(fit_window_surfaces, SurfacePainter::choose),
-			)
-			// after the paint, which `RealtimeParsePlugin` runs after `Update`
-			.add_systems(PostUpdate, SurfacePresenter::activate);
+			);
 		if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+			render_app.add_systems(
+				ExtractSchedule,
+				SurfacePresenter::activate_extracted
+					.before(extract_cameras)
+					.ambiguous_with_all(),
+			);
 			PixelTexture::install(render_app);
 		}
 		GpuPaint::install(app);
@@ -222,21 +228,26 @@ mod test {
 			.frame_count()
 	}
 
-	/// The image as the gpu holds it, in straight rgba.
+	/// The image as the gpu holds it, in straight rgba, asked for as late in
+	/// an update as a task may, when every page of it is painted.
 	fn read_back(app: &mut App, image: &Handle<Image>) -> Vec<u8> {
 		let captured = Store::<Option<Vec<u8>>>::default();
-		app.world_mut()
-			.spawn(Screenshot::image(image.clone()))
-			.observe(move |ev: On<ScreenshotCaptured>| {
-				captured.set(Some(
-					ev.image
-						.clone()
-						.try_into_dynamic()
-						.unwrap()
-						.to_rgba8()
-						.into_raw(),
-				));
-			});
+		let mut asked = Some(image.clone());
+		app.add_systems(Last, move |mut commands: Commands| {
+			let Some(image) = asked.take() else { return };
+			commands.spawn(Screenshot::image(image)).observe(
+				move |ev: On<ScreenshotCaptured>| {
+					captured.set(Some(
+						ev.image
+							.clone()
+							.try_into_dynamic()
+							.unwrap()
+							.to_rgba8()
+							.into_raw(),
+					));
+				},
+			);
+		});
 		step_until(app, |_| captured.get().is_some());
 		captured.get().unwrap()
 	}
@@ -287,7 +298,8 @@ mod test {
 	#[ignore = "needs a gpu adapter: `just test-window`"]
 	fn window_shows_only_what_changed() {
 		for painter in [SurfacePainter::Raster, SurfacePainter::Gpu] {
-			let picture = PixelFrame::filled(UVec2::splat(24), [200, 0, 0, 255]);
+			let picture =
+				PixelFrame::filled(UVec2::splat(24), [200, 0, 0, 255]);
 			let (mut app, surface, image) = presented(
 				rsx! { <div><img {picture}/>{page()}</div> },
 				painter,
@@ -300,7 +312,7 @@ mod test {
 			}
 			frame_count(&app, surface).xpect_eq(before);
 
-			let mut shows_change = |app: &mut App, count: u64| {
+			let shows_change = |app: &mut App, count: u64| {
 				step_until(app, |app| frame_count(app, surface) >= count);
 				app.update();
 				frame_count(app, surface).xpect_eq(count);

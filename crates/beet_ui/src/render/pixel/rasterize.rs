@@ -240,9 +240,7 @@ impl PaintScratch {
 		self.commands.extend_from_slice(commands);
 		let style = match style {
 			PathStyle::Fill(fill) => Style::Fill(fill),
-			PathStyle::Stroke(width) => {
-				Style::Stroke(zeno::Stroke::new(width))
-			}
+			PathStyle::Stroke(width) => Style::Stroke(zeno::Stroke::new(width)),
 		};
 		self.cover(region, style, Some(to_transform(transform)));
 		&self.coverage
@@ -283,8 +281,7 @@ pub(crate) fn picture_color(
 		return Rgba8(frame.pixel(within));
 	}
 	let start = within * size / extent;
-	let end =
-		((within + UVec2::ONE) * size / extent).max(start + UVec2::ONE);
+	let end = ((within + UVec2::ONE) * size / extent).max(start + UVec2::ONE);
 	mean_color(frame, start, end)
 }
 

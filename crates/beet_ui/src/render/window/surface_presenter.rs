@@ -9,6 +9,7 @@ use bevy::camera::RenderTarget;
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::world::DeferredWorld;
 use bevy::platform::sync::Arc;
+use bevy::render::MainWorld;
 use bevy::render::camera::CameraRenderGraph;
 use bevy::render::view::Msaa;
 use bevy::render::view::screenshot::Screenshot;
@@ -62,13 +63,23 @@ impl SurfacePresenter {
 		}
 	}
 
+	/// Extract system: decides which surfaces are drawn as the frame is handed
+	/// over, once every task of the update has run and no frame before it is
+	/// still being shown.
+	pub(super) fn activate_extracted(
+		mut main_world: ResMut<MainWorld>,
+	) -> Result {
+		main_world.run_system_cached(Self::activate)?;
+		OK
+	}
+
 	/// System: a surface whose paint left damage is owed a frame, and one
 	/// owed a frame has its camera active for this update. A screenshot
 	/// captures what is drawn while it is taken, so it owes every surface one.
 	///
 	/// A window uncovered or focused is owed one too, a screen with no
 	/// compositor keeping nothing of what was covered.
-	pub(super) fn activate(
+	fn activate(
 		captures: Query<(), Added<Screenshot>>,
 		mut focuses: MessageReader<WindowFocused>,
 		mut occlusions: MessageReader<WindowOccluded>,

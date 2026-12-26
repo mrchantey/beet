@@ -56,7 +56,10 @@ impl PixelTexture {
 		render_app
 			.add_schedule(Schedule::new(ShowSurface))
 			.add_systems(ShowSurface, show_surface)
-			.add_systems(ExtractSchedule, upload_surfaces)
+			.add_systems(
+				ExtractSchedule,
+				upload_surfaces.after(SurfacePresenter::activate_extracted),
+			)
 			.add_systems(
 				Render,
 				(

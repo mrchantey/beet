@@ -954,7 +954,8 @@ mod test {
 	#[ignore = "needs a gpu adapter: `just test-window`"]
 	fn a_page_lives_offscreen() {
 		use SurfacePainter::*;
-		for (painter, scale) in [(Raster, 1.), (Raster, 2.), (Gpu, 1.), (Gpu, 2.)]
+		for (painter, scale) in
+			[(Raster, 1.), (Raster, 2.), (Gpu, 1.), (Gpu, 2.)]
 		{
 			let mut app = App::new();
 			app.add_plugins((MinimalPlugins, SurfaceRenderPlugins));

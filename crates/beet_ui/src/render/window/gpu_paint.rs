@@ -131,7 +131,9 @@ impl GpuPaint {
 			.init_resource::<bevy::sprite_render::SpriteAssetEvents>()
 			.add_systems(
 				ExtractSchedule,
-				extract_lists.ambiguous_with_all(),
+				extract_lists
+					.after(SurfacePresenter::activate_extracted)
+					.ambiguous_with_all(),
 			)
 			.add_systems(
 				Render,
@@ -389,7 +391,12 @@ impl PaintTextures<'_, '_> {
 			&& let Some(image) = self.images.get(texture.image)
 		{
 			for region in damage {
-				self.write(&image.texture, frame.size(), frame.pixels(), region);
+				self.write(
+					&image.texture,
+					frame.size(),
+					frame.pixels(),
+					region,
+				);
 			}
 		}
 	}
