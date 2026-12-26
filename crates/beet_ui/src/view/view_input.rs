@@ -18,6 +18,8 @@ use bevy::math::IVec2;
 #[cfg(feature = "surface_input")]
 use bevy::math::Vec2;
 #[cfg(feature = "surface_input")]
+use bevy_window::CursorLeft;
+#[cfg(feature = "surface_input")]
 use bevy_window::CursorMoved;
 
 crate::intent!(
@@ -38,6 +40,9 @@ pub struct HeldInput {
 	/// Where the pointer last was on the subject.
 	#[cfg(feature = "surface_input")]
 	position: Vec2,
+	/// Whether the subject was told of the pointer and not yet that it left.
+	#[cfg(feature = "surface_input")]
+	is_pointed_at: bool,
 }
 
 /// The rule every view ships: while its subject takes the keys, `Ctrl+]`
@@ -99,6 +104,15 @@ impl InputViews<'_, '_> {
 				predicate(held) && self.surfaces.matches(*view, surface)
 			})
 			.map(|(view, ..)| view)
+	}
+
+	/// Where the pointer last was on the subject of `view`.
+	#[cfg(feature = "surface_input")]
+	fn pointed_at(&self, view: Entity) -> Vec2 {
+		self.views
+			.get(view)
+			.map(|(_, _, held, _)| held.position)
+			.unwrap_or_default()
 	}
 
 	/// Hands the subject of `view` what `func` makes of what is held.
@@ -224,6 +238,7 @@ pub(super) fn take_view_keys(
 #[cfg(feature = "surface_input")]
 pub(super) fn take_subject_pointer(
 	mut moves: MessageReader<CursorMoved>,
+	mut exits: MessageReader<CursorLeft>,
 	mut buttons: ResMut<Messages<MouseButtonInput>>,
 	mut wheels: ResMut<Messages<MouseWheel>>,
 	mut button_cursor: Local<MessageCursor<MouseButtonInput>>,
@@ -247,6 +262,7 @@ pub(super) fn take_subject_pointer(
 		let modifiers = modifiers.held(window);
 		views.send(view, |held| {
 			held.position = position;
+			held.is_pointed_at = kind != PointerInputKind::Left;
 			match kind {
 				PointerInputKind::Pressed(button) => held.buttons.push(button),
 				PointerInputKind::Released(button) => {
@@ -260,6 +276,16 @@ pub(super) fn take_subject_pointer(
 				kind,
 			})
 		});
+	};
+
+	// the pointer of `window` is off what it was last on, a drag aside
+	let leave = |views: &mut InputViews, window: Entity| {
+		if let Some(view) = views.holding(window, |held| {
+			held.is_pointed_at && held.buttons.is_empty()
+		}) {
+			let position = views.pointed_at(view);
+			send(views, (window, view), position, PointerInputKind::Left);
+		}
 	};
 
 	// where each surface's pointer went since it was last placed
@@ -282,7 +308,13 @@ pub(super) fn take_subject_pointer(
 				point.position,
 				PointerInputKind::Moved,
 			);
+		} else {
+			leave(&mut views, moved.window);
 		}
+	}
+
+	for left in exits.read() {
+		leave(&mut views, left.window);
 	}
 
 	let position_on = |window: Entity| {
@@ -312,14 +344,17 @@ pub(super) fn take_subject_pointer(
 				}) else {
 					return Some(input);
 				};
-				let point = position
-					.and_then(|position| {
-						hit.subject_point(input.window, view, position)
-					})
-					.map(|point| point.position)
-					.unwrap_or_default();
+				let point = position.and_then(|position| {
+					hit.subject_point(input.window, view, position)
+				});
 				let kind = PointerInputKind::Released(input.button);
-				send(&mut views, (input.window, view), point, kind);
+				let position =
+					point.map(|point| point.position).unwrap_or_default();
+				send(&mut views, (input.window, view), position, kind);
+				// a drag may end anywhere
+				if !point.is_some_and(|point| point.shown) {
+					leave(&mut views, input.window);
+				}
 			}
 		}
 		None
@@ -360,7 +395,7 @@ fn take_messages<T: Message + Clone>(
 }
 
 /// Observer: a view losing its focus or its lease, `Lost`, lets go of what
-/// its user holds down in the subject.
+/// its user holds down in the subject, the pointer on it with that.
 pub(super) fn release_held<Lost: Component>(
 	ev: On<Remove<Lost>>,
 	mut views: Query<(&LeaseHolderOf, &mut HeldInput)>,
@@ -379,13 +414,19 @@ pub(super) fn release_held<Lost: Component>(
 		})
 	});
 	#[cfg(feature = "surface_input")]
-	let keys = keys.chain(held.buttons.into_iter().map(|button| {
-		SubjectInputKind::Pointer(PointerInput {
-			position: held.position,
-			modifiers: Modifiers::empty(),
-			kind: PointerInputKind::Released(button),
-		})
-	}));
+	let keys = keys.chain(
+		held.buttons
+			.into_iter()
+			.map(PointerInputKind::Released)
+			.chain(held.is_pointed_at.then_some(PointerInputKind::Left))
+			.map(|kind| {
+				SubjectInputKind::Pointer(PointerInput {
+					position: held.position,
+					modifiers: Modifiers::empty(),
+					kind,
+				})
+			}),
+	);
 	for input in keys {
 		commands
 			.entity(lease.subject())

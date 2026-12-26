@@ -102,6 +102,9 @@ pub struct PointerInput {
 pub enum PointerInputKind {
 	/// It moved there.
 	Moved,
+	/// It is on the subject no longer, or its view takes no more input, told
+	/// once with where it last was.
+	Left,
 	/// A button was pressed.
 	Pressed(MouseButton),
 	/// A button was released.
