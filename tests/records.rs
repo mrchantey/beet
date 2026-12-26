@@ -12,8 +12,8 @@
 //! row's verb, mark and unsaved edit, the open row's carried through a
 //! reload in the url, and the package's stickers in a `<Designer>`, a second
 //! design edited, saved and committed from one page, and a table typed into,
-//! its formulas following. Every case but the checkout's runs on both surfaces:
-//! booted into an in-process terminal, where the device's store is the
+//! its formulas following. Every case but the checkout's runs on every surface:
+//! booted into an in-process terminal and onto pixels, where the device's store is the
 //! package store a reboot reads again, and served as the binary serves it to
 //! a real tab, whose runtime keeps the records in the browser's storage.
 //!
@@ -676,32 +676,39 @@ trait DeviceHost: SurfaceHost {
 	/// Let the runtime's work run, between two looks at a store.
 	async fn step(&mut self);
 	/// Claim what a first sync's reads of tables not yet written were
-	/// refused: a tab sees each as a 404, a terminal sees nothing.
+	/// refused: a tab sees each as a 404, an in-process surface sees nothing.
 	fn claim_absent_upstream(&mut self) {}
 }
 
-impl DeviceHost for TuiHost {
-	/// A terminal's device store is the package store it boots from.
-	async fn put_device(&mut self, path: &str, body: Vec<u8>) {
-		self.store
-			.insert(&FwdPath::new(path).unwrap(), body)
-			.await
-			.unwrap();
-	}
-	async fn forget_device(&mut self) {
-		self.settle_tasks().await;
-		self.store
-			.remove_folder(&fwd_path!(".records"))
-			.await
-			.unwrap();
-		self.reload().await;
-	}
-	fn package_store(&self) -> &BlobStore { &self.store }
-	async fn step(&mut self) {
-		self.settle_tasks().await;
-		self.settle(1);
-	}
+/// A surface booted in this process, reading its device's store itself.
+macro_rules! in_process_device_host {
+	($($host:ty),*) => {$(
+		impl DeviceHost for $host {
+			/// The surface's device store is the package store it boots from.
+			async fn put_device(&mut self, path: &str, body: Vec<u8>) {
+				self.store
+					.insert(&FwdPath::new(path).unwrap(), body)
+					.await
+					.unwrap();
+			}
+			async fn forget_device(&mut self) {
+				self.settle_tasks().await;
+				self.store
+					.remove_folder(&fwd_path!(".records"))
+					.await
+					.unwrap();
+				self.reload().await;
+			}
+			fn package_store(&self) -> &BlobStore { &self.store }
+			async fn step(&mut self) {
+				self.settle_tasks().await;
+				self.settle(1);
+			}
+		}
+	)*};
 }
+
+in_process_device_host!(TuiHost, PixelHost);
 
 impl DeviceHost for BrowserHost {
 	/// A tab's device store is its `<LocalStorageStore store_name="records">`.

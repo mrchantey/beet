@@ -19,8 +19,9 @@ use bevy::window::CursorMoved;
 /// input messages a window writes, so the page a `--server=window` boot shows
 /// runs with no window, display or gpu.
 ///
-/// Its text is read from what was painted, the runs of glyphs in the frame's
-/// [`DisplayList`], so what is scrolled or clipped away is not shown.
+/// Its text is read from what was painted, the glyphs of the frame's
+/// [`DisplayList`] an element at a time as a tab reads it, so what is scrolled
+/// or clipped away is not shown and a line that wraps reads on.
 #[derive(Deref, DerefMut)]
 pub struct PixelHost {
 	#[deref]
@@ -29,28 +30,75 @@ pub struct PixelHost {
 	size: UVec2,
 }
 
-/// A run of text as it was painted.
-#[derive(Debug, Clone)]
-struct TextRun {
+/// The text of one element as it was painted, its lines read on as one.
+struct TextBlock {
+	/// The text with its spaces [dropped](TextBlock::squeeze), a line having
+	/// lost its own where it wrapped.
 	text: String,
-	/// Its rectangle on the surface, a cell of its face for each character.
+	/// The rectangle and color of each character of `text`.
+	glyphs: Vec<PaintedGlyph>,
+	/// Its lines, for a failure to print.
+	lines: Vec<String>,
+}
+
+/// One character as it was painted.
+#[derive(Debug, Clone, Copy)]
+struct PaintedGlyph {
 	rect: IRect,
 	color: Rgba8,
 }
 
-impl TextRun {
-	/// The width of one character.
-	fn cell(&self) -> i32 {
-		self.rect.width() / (self.text.chars().count().max(1) as i32)
+impl TextBlock {
+	/// The text `paints` set, each beside its clip, `None` where they set
+	/// none.
+	fn new<'a>(
+		paints: impl Iterator<Item = (&'a Primitive, IRect)>,
+	) -> Option<Self> {
+		let mut block = Self {
+			text: String::new(),
+			glyphs: Vec::new(),
+			lines: Vec::new(),
+		};
+		for (primitive, clip) in paints {
+			let Primitive::Glyphs { text, color, .. } = primitive else {
+				continue;
+			};
+			let bounds = primitive.bounds();
+			let cell = bounds.width() / (text.chars().count().max(1) as i32);
+			for (column, glyph) in text.chars().enumerate() {
+				let min = bounds.min + IVec2::new(column as i32 * cell, 0);
+				let rect = IRect::from_corners(
+					min,
+					min + IVec2::new(cell, bounds.height()),
+				);
+				if glyph.is_whitespace() || clip.intersect(rect).is_empty() {
+					continue;
+				}
+				block.text.push(glyph);
+				block.glyphs.push(PaintedGlyph {
+					rect,
+					color: *color,
+				});
+			}
+			block.lines.push(text.clone());
+		}
+		(!block.glyphs.is_empty()).then_some(block)
 	}
-}
 
-/// The runs that share a line, left to right, and the text they read as.
-struct TextLine {
-	runs: Vec<TextRun>,
-	text: String,
-	/// The position each character of `text` is painted at.
-	positions: Vec<(usize, IVec2)>,
+	/// `text` with its spaces dropped, as a block holds it.
+	fn squeeze(text: &str) -> String {
+		text.chars()
+			.filter(|glyph| !glyph.is_whitespace())
+			.collect()
+	}
+
+	/// The first character of each occurrence of the squeezed `text`.
+	fn occurrences(&self, text: &str) -> Vec<PaintedGlyph> {
+		self.text
+			.match_indices(text)
+			.map(|(index, _)| self.glyphs[self.text[..index].chars().count()])
+			.collect()
+	}
 }
 
 impl PixelHost {
@@ -85,106 +133,55 @@ impl PixelHost {
 		self.app.world().get::<PixelBuffer>(self.host).unwrap()
 	}
 
-	/// The painted text, a line per line, runs apart by the spaces between
-	/// them.
+	/// The painted text, for a failure to print: each element's lines, in
+	/// paint order.
 	pub fn frame(&self) -> String {
-		self.lines()
+		self.blocks()
 			.into_iter()
-			.map(|line| line.text)
+			.flat_map(|block| block.lines)
 			.collect::<Vec<_>>()
 			.join("\n")
 	}
 
-	/// Every run of text painted within its clip, in paint order.
-	fn runs(&self) -> Vec<TextRun> {
+	/// The painted text a needle is [squeezed](TextBlock::squeeze) to match,
+	/// a line for each element.
+	fn squeezed_frame(&self) -> String {
+		self.blocks()
+			.into_iter()
+			.map(|block| block.text)
+			.collect::<Vec<_>>()
+			.join("\n")
+	}
+
+	/// The text of every element that painted some, in paint order.
+	fn blocks(&self) -> Vec<TextBlock> {
 		self.buffer()
 			.painted()
 			.into_iter()
 			.flat_map(DisplayList::items)
-			.flat_map(|(_, paints)| paints)
-			.filter_map(|paint| match &paint.primitive {
-				Primitive::Glyphs { text, color, .. } => Some(TextRun {
-					text: text.replace('\u{a0}', " "),
-					rect: paint.primitive.bounds(),
-					color: *color,
-				}),
-				_ => None,
+			.filter_map(|(_, paints)| {
+				TextBlock::new(
+					paints.iter().map(|paint| (&paint.primitive, paint.clip)),
+				)
 			})
 			.collect()
 	}
 
-	/// The painted lines, top to bottom.
-	fn lines(&self) -> Vec<TextLine> {
-		let mut runs = self.runs();
-		runs.sort_by_key(|run| (run.rect.min.y, run.rect.min.x));
-		let mut lines = Vec::<Vec<TextRun>>::new();
-		for run in runs {
-			match lines.last_mut() {
-				Some(line) if line[0].rect.min.y == run.rect.min.y => {
-					line.push(run)
-				}
-				_ => lines.push(vec![run]),
-			}
-		}
-		lines
+	/// The first character of every occurrence of `text`.
+	fn occurrences(&self, text: &str) -> Vec<PaintedGlyph> {
+		let text = TextBlock::squeeze(text);
+		self.blocks()
 			.into_iter()
-			.map(|runs| {
-				let mut text = String::new();
-				let mut positions = Vec::new();
-				let mut end = 0;
-				for run in &runs {
-					let gap = (run.rect.min.x - end).max(0) / run.cell().max(1);
-					text.extend(core::iter::repeat_n(' ', gap as usize));
-					for (column, glyph) in run.text.chars().enumerate() {
-						let position = run.rect.min
-							+ IVec2::new(column as i32 * run.cell(), 0);
-						positions.push((text.len(), position));
-						text.push(glyph);
-					}
-					end = run.rect.max.x;
-				}
-				TextLine {
-					runs,
-					text,
-					positions,
-				}
-			})
-			.collect()
-	}
-
-	/// Every occurrence of `text`: the run its first character is in, and the
-	/// middle of that character.
-	fn occurrences(&self, text: &str) -> Vec<(TextRun, IVec2)> {
-		self.lines()
-			.into_iter()
-			.flat_map(|line| {
-				line.text
-					.match_indices(text)
-					.filter_map(|(index, _)| {
-						let position = line
-							.positions
-							.iter()
-							.find(|(start, _)| *start == index)?
-							.1;
-						let run = line.runs.iter().find(|run| {
-							run.rect.min.x <= position.x
-								&& position.x < run.rect.max.x
-						})?;
-						let middle =
-							IVec2::new(run.cell(), run.rect.height()) / 2;
-						Some((run.clone(), position + middle))
-					})
-					.collect::<Vec<_>>()
-			})
+			.flat_map(|block| block.occurrences(&text))
 			.collect()
 	}
 
 	/// The `nth` (0-based) occurrence of `text`, stepping frames until it
 	/// paints.
-	fn occurrence(&mut self, text: &str, nth: usize) -> (TextRun, IVec2) {
+	fn occurrence(&mut self, text: &str, nth: usize) -> PaintedGlyph {
 		for _ in 0..EntryHost::MAX_FRAMES {
 			if let Some(found) = self.occurrences(text).get(nth) {
-				return found.clone();
+				return *found;
 			}
 			self.app.update();
 		}
@@ -216,8 +213,8 @@ impl PixelHost {
 	/// Click the last occurrence of `text`.
 	fn click_last(&mut self, text: &str) {
 		let count = self.occurrences(text).len();
-		let (_, point) = self.occurrence(text, count.saturating_sub(1));
-		self.click(point);
+		let glyph = self.occurrence(text, count.saturating_sub(1));
+		self.click(glyph.rect.center());
 	}
 
 	/// Press and release `key`, which types `text`.
@@ -274,7 +271,8 @@ impl PixelHost {
 			.unwrap()
 	}
 
-	/// Advance frames until one passes `done`, else fail naming `waiting`.
+	/// Advance frames until the [squeezed](Self::squeezed_frame) text of one
+	/// passes `done`, else fail naming `waiting`.
 	async fn step_until_frame(
 		&mut self,
 		waiting: &str,
@@ -282,7 +280,7 @@ impl PixelHost {
 	) {
 		for _ in 0..EntryHost::MAX_FRAMES {
 			AsyncRunner::step(&mut self.app).await;
-			if done(&self.frame()) {
+			if done(&self.squeezed_frame()) {
 				return;
 			}
 		}
@@ -314,8 +312,8 @@ impl SurfaceHost for PixelHost {
 	async fn location(&mut self) -> String { self.entry.location() }
 
 	async fn click_text(&mut self, text: &str) {
-		let (_, point) = self.occurrence(text, 0);
-		self.click(point);
+		let glyph = self.occurrence(text, 0);
+		self.click(glyph.rect.center());
 		self.settle(4);
 	}
 
@@ -330,11 +328,14 @@ impl SurfaceHost for PixelHost {
 	async fn click_control(&mut self, value: &str) {
 		for _ in 0..EntryHost::MAX_FRAMES {
 			let controls = self.controls();
-			let held =
-				self.occurrences(value).into_iter().find(|(_, point)| {
+			let held = self
+				.occurrences(value)
+				.into_iter()
+				.map(|glyph| glyph.rect.center())
+				.find(|point| {
 					controls.iter().any(|rect| rect.contains(*point))
 				});
-			if let Some((_, point)) = held {
+			if let Some(point) = held {
 				self.click(point);
 				self.settle(4);
 				return;
@@ -345,12 +346,15 @@ impl SurfaceHost for PixelHost {
 	}
 
 	async fn click_control_of(&mut self, label: &str, nth: usize) {
-		let (run, point) = self.occurrence(label, nth);
+		let label_start = self.occurrence(label, nth).rect;
 		// the first control below the label, at or right of its start
 		let rect = self
 			.controls()
 			.into_iter()
-			.filter(|rect| rect.min.y >= point.y && rect.max.x > run.rect.min.x)
+			.filter(|rect| {
+				rect.min.y >= label_start.center().y
+					&& rect.max.x > label_start.min.x
+			})
 			.min_by_key(|rect| (rect.min.y, rect.min.x))
 			.unwrap_or_else(|| {
 				panic!(
@@ -423,35 +427,42 @@ impl SurfaceHost for PixelHost {
 	}
 
 	async fn wait_for_count(&mut self, text: &str, count: usize) {
+		let squeezed = TextBlock::squeeze(text);
 		self.step_until_frame(
 			&format!("the frame never showed {text:?} {count} times"),
-			|frame| frame.matches(text).count() >= count,
+			|frame| frame.matches(&squeezed).count() >= count,
 		)
 		.await;
 	}
 
 	async fn wait_for_in_order(&mut self, texts: &[&str]) {
+		let squeezed = texts
+			.iter()
+			.map(|text| TextBlock::squeeze(text))
+			.collect::<Vec<_>>();
+		let squeezed = squeezed.iter().map(String::as_str).collect::<Vec<_>>();
 		self.step_until_frame(
 			&format!("the frame never showed {texts:?} in order"),
-			|frame| shows_in_order(frame, texts),
+			|frame| shows_in_order(frame, &squeezed),
 		)
 		.await;
 	}
 
 	async fn wait_for_absence(&mut self, text: &str) {
+		let squeezed = TextBlock::squeeze(text);
 		self.step_until_frame(
 			&format!("the frame kept showing {text:?}"),
-			|frame| !frame.contains(text),
+			|frame| !frame.contains(&squeezed),
 		)
 		.await;
 	}
 
 	async fn count_text(&mut self, text: &str) -> usize {
-		self.frame().matches(text).count()
+		self.occurrences(text).len()
 	}
 
 	async fn color_of(&mut self, text: &str) -> Option<Color> {
-		let [red, green, blue, alpha] = self.occurrence(text, 0).0.color.0;
+		let [red, green, blue, alpha] = self.occurrence(text, 0).color.0;
 		Color::srgba_u8(red, green, blue, alpha).xsome()
 	}
 

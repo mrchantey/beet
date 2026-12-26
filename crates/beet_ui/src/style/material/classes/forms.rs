@@ -175,23 +175,14 @@ pub fn input_focus() -> Rule {
 		.with_token(style::properties::BorderColorProp,colors::Primary).unwrap()
 }
 
-/// Checkbox control. The browser draws its own native box, and the terminal
-/// paints a `[x]`/`[ ]` marker from the bound value, so the base rule only pins
-/// the surface foreground the marker inherits.
+/// Checkbox control. The browser draws its own native box, sized in
+/// `browser_overrides.css`, and a surface beet paints sets a `[x]`/`[ ]` marker
+/// from the bound value, so the base rule only pins the foreground the marker
+/// inherits.
 pub fn checkbox_base() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CHECKBOX))
 		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
-}
-
-/// The browser's checkbox at Material's 18px box rather than its own 13px.
-/// Screen only: the terminal's marker is its glyphs, which a width would clip.
-pub fn checkbox_size_screen() -> Rule {
-	Rule::new()
-		.with_media(MediaQuery::Screen)
-		.with_selector(Selector::class(CHECKBOX))
-		.with_value(style::properties::Width, Length::Rem(1.125))
-		.with_value(style::properties::Height, Length::Rem(1.125))
 }
 
 /// Focused checkbox - primary-colored. The marker *is* the control on the
@@ -268,17 +259,6 @@ pub fn color_field() -> Rule {
 		.with_value(style::properties::DisplayProp, Display::Flex)
 		.with_value(style::properties::AlignItemsProp, AlignItems::Center)
 		.with_value(style::properties::ColumnGapProp, Length::Rem(0.5))
-}
-
-/// The browser's color picker as a square swatch, its frame and corners
-/// in `browser_overrides.css`. Screen only: the terminal's swatch is its
-/// glyphs, which a size would clip.
-pub fn color_swatch_screen() -> Rule {
-	Rule::new()
-		.with_media(MediaQuery::Screen)
-		.with_selector(Selector::class(COLOR_SWATCH))
-		.with_value(style::properties::Width, Length::Rem(2.5))
-		.with_value(style::properties::Height, Length::Rem(2.5))
 }
 
 /// The hex beside a color swatch, sized to a hex rather than to prose.

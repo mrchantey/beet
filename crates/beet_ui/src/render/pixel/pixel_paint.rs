@@ -285,7 +285,7 @@ impl PixelNodes<'_, '_> {
 				geometry,
 				node.scrollbar_style(),
 				surface.metrics.scrollbar,
-				ink,
+				foreground,
 			);
 		}
 		paints

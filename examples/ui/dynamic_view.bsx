@@ -89,7 +89,7 @@ over its source until discarded.
 					     by the `terminal-only`/`terminal-hidden` utilities. -->
 					<footer class="text-body-small" bx:token:color=$token:OnSurfaceVariant>
 						<span class="terminal-only">Tab moves · Enter activates · ↑↓ scrolls · Ctrl+C quits</span>
-						<span class="terminal-hidden">Tab moves · Enter activates · ↑↓ scrolls · edits stay in this browser</span>
+						<span class="terminal-hidden">Tab moves · Enter activates · ↑↓ scrolls · edits stay on this device</span>
 					</footer>
 				</main>
 			</SeedFile>

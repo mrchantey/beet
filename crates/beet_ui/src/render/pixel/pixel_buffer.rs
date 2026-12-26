@@ -13,7 +13,7 @@ use bevy::math::UVec2;
 #[derive(Component)]
 #[require(
 	MediaViewport,
-	Medium = Medium::Screen,
+	Medium = Medium::Pixels,
 	SurfaceMetrics = SurfaceMetrics::pixel(PixelBuffer::REM_PX),
 	TextMeasure = TextMeasure::Bitmap(BitmapFace::Fixed10x20)
 )]

@@ -1,6 +1,6 @@
 //! The acceptance suite for beet.org, the `site/` package, every shared case
-//! run on both surfaces: booted into an in-process terminal over the site's
-//! own folder, and served as the binary serves it to a real tab, where a
+//! run on every surface: booted into an in-process terminal and onto pixels over
+//! the site's own folder, and served as the binary serves it to a real tab, where a
 //! page needing a live world boots the site's declared runtime on the same
 //! entry and adopts the served page untouched.
 //!

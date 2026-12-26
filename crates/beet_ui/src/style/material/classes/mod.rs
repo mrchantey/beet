@@ -161,10 +161,12 @@ pub fn all_rules() -> Vec<Rule> {
 		print_hidden(),
 		page_break(),
 		// target forks — hide/show per target (eg an icon's svg and glyph);
-		// `terminal_only_shown` after its default so it wins ties
+		// each `_only_shown` after its default so it wins ties
 		terminal_hidden(),
 		terminal_only_hidden(),
 		terminal_only_shown(),
+		painted_only_hidden(),
+		painted_only_shown(),
 		icon(),
 		// the one icon of a scheme toggle its user's scheme shows
 		scheme_icon("auto"),
@@ -173,7 +175,7 @@ pub fn all_rules() -> Vec<Rule> {
 		// reduced motion — gated behind `@media (prefers-reduced-motion)`
 		reduced_motion(),
 		// interaction — shared hover affordance for buttons and links, plus the
-		// terminal-only companions for the `<img>`/`<iframe>` link fallbacks
+		// painted-only companions for the `<img>`/`<iframe>` link fallbacks
 		interactive_transition(),
 		interactive_fallback_transition(),
 		hover_dim(),
@@ -240,10 +242,8 @@ fn control_rules() -> Vec<Rule> {
 		input_filled(),
 		input_text(),
 		checkbox_base(),
-		checkbox_size_screen(),
 		slider_base(),
 		color_field(),
-		color_swatch_screen(),
 		select_base(),
 		select_outlined(),
 		select_filled(),

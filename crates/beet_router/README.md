@@ -29,7 +29,7 @@ Beyond dispatch it provides rendering route content into [`beet_ui`] scene trees
 
 The scene editor serves on a route of its own, `<Route path="edit" {SceneEditorPage}><SceneEditor/></Route>`, its target the url's `document` and `entity` params, so opening it is navigating there and a reload, Back or a shared link reopens it.
 
-The `testing` feature is the acceptance harness: a case written once as an `async fn` over `impl SurfaceHost` runs in an in-process terminal (`TuiHost`) and, with `webdriver`, in a real tab (`BrowserHost`), `on_every_surface!` instantiating it per surface (the `testing` module docs).
+The `testing` feature is the acceptance harness: a case written once as an `async fn` over `impl SurfaceHost` runs in an in-process terminal (`TuiHost`), on the pixels a window shows (`PixelHost`) and, with `webdriver`, in a real tab (`BrowserHost`), `on_every_surface!` instantiating it per surface (the `testing` module docs).
 
 ## Params
 

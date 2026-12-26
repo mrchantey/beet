@@ -502,3 +502,326 @@ fn router_plugin(app: &mut App) {
 fn tui_server_plugin(app: &mut App) {
 	app.install_types::<(CharcellTuiPlugin, NavigatorPlugin, PageHostPlugin)>();
 }
+
+/// A page in a real window of winit's own event loop, on whatever display the
+/// environment names.
+#[cfg(all(
+	test,
+	not(target_arch = "wasm32"),
+	feature = "window",
+	feature = "testing",
+	not(feature = "winit")
+))]
+mod test {
+	use super::*;
+	use crate::net::prelude::*;
+	use crate::ui::prelude::ScrollPosition;
+	use bevy::input::ButtonState;
+	use bevy::input::keyboard::Key;
+	use bevy::input::keyboard::KeyboardInput;
+	use bevy::input::mouse::MouseButton;
+	use bevy::input::mouse::MouseButtonInput;
+	use bevy::input::mouse::MouseScrollUnit;
+	use bevy::input::mouse::MouseWheel;
+	use bevy::math::UVec2;
+	use bevy::render::view::screenshot::Screenshot;
+	use bevy::render::view::screenshot::ScreenshotCaptured;
+	use bevy::window::CursorMoved;
+	use bevy::window::Window;
+
+	/// How many updates the loop has run.
+	#[derive(Default, Resource)]
+	struct Updates(u64);
+
+	/// What the page's driver saw, read once the loop has ended.
+	#[derive(Debug, Default, Clone)]
+	struct Observed {
+		/// Whether the window showed the painted page, in turn as it opened,
+		/// was typed into, scrolled, resized and reloaded.
+		shown: Vec<bool>,
+		typed: String,
+		scrolled: i32,
+		resized: UVec2,
+		/// The updates run and the frames shown over a second of rest.
+		idle: (u64, u64),
+	}
+
+	/// Drives the page in `window` as a person would, by the messages the
+	/// window writes.
+	struct Driver {
+		world: AsyncWorld,
+		window: Entity,
+	}
+
+	impl Driver {
+		/// Read the world until `func` answers.
+		async fn until<Out: 'static + Send + Sync>(
+			world: &AsyncWorld,
+			waiting: &str,
+			func: impl 'static + Send + Clone + Fn(&mut World) -> Option<Out>,
+		) -> Result<Out> {
+			async_ext::timeout(Duration::from_secs(20), async {
+				loop {
+					if let Some(out) = world.with(func.clone()).await {
+						return out;
+					}
+					time_ext::sleep_millis(10).await;
+				}
+			})
+			.await
+			.map_err(|_| bevyhow!("the window never {waiting}"))
+		}
+
+		/// Write what the window's own events would, waking its loop as they
+		/// do.
+		async fn input(
+			&self,
+			func: impl 'static + Send + FnOnce(&mut World, Entity),
+		) {
+			let window = self.window;
+			self.world
+				.with(move |world: &mut World| {
+					func(world, window);
+					world.resource::<FrameWaker>().wake();
+				})
+				.await;
+		}
+
+		/// Whether the window shows exactly the page as painted, waiting for a
+		/// frame that owes nothing.
+		async fn shows_painted(&self) -> Result<bool> {
+			let window = self.window;
+			let captured = Store::<Option<Vec<u8>>>::default();
+			self.input(move |world, window| {
+				world.spawn(Screenshot::window(window)).observe(
+					move |ev: On<ScreenshotCaptured>| {
+						captured.set(Some(
+							ev.image
+								.clone()
+								.try_into_dynamic()
+								.unwrap()
+								.to_rgb8()
+								.into_raw(),
+						));
+					},
+				);
+			})
+			.await;
+			Self::until(&self.world, "took a screenshot", move |world| {
+				let shown = captured.get()?;
+				let painted = world
+					.get::<PixelBuffer>(window)?
+					.to_rgba()
+					.chunks_exact(4)
+					.flat_map(|pixel| pixel[..3].to_vec())
+					.collect::<Vec<_>>();
+				// a page of one color would agree with a blank window
+				Some(
+					shown == painted
+						&& shown.iter().any(|byte| *byte != shown[0]),
+				)
+			})
+			.await
+		}
+
+		async fn drive(world: AsyncWorld) -> Result<Observed> {
+			let mut observed = Observed::default();
+			let window = Self::until(&world, "showed a page", |world| {
+				world
+					.query::<(Entity, &SurfacePresenter, &SurfaceRefs)>()
+					.iter(world)
+					.find(|(_, presenter, _)| presenter.frame_count() > 0)
+					.map(|(entity, ..)| entity)
+			})
+			.await?;
+			let driver = Self { world, window };
+			let world = &driver.world;
+			observed.shown.push(driver.shows_painted().await?);
+
+			// click the text field and type
+			let position = Self::until(world, "laid out its field", |world| {
+				world.with_state::<Query<(&Element, &LayoutRect)>, _>(|rects| {
+					rects
+						.iter()
+						.find(|(element, rect)| {
+							element.tag() == "input" && rect.0.width() > 0
+						})
+						.map(|(_, rect)| rect.0.center().as_vec2())
+				})
+			})
+			.await?;
+			driver
+				.input(move |world, window| {
+					let scale =
+						world.get::<Window>(window).unwrap().scale_factor();
+					world.write_message(CursorMoved {
+						window,
+						position: position / scale,
+						delta: None,
+					});
+					for state in [ButtonState::Pressed, ButtonState::Released] {
+						world.write_message(MouseButtonInput {
+							button: MouseButton::Left,
+							state,
+							window,
+						});
+					}
+				})
+				.await;
+			Self::until(world, "focused its field", |world| {
+				world.query_filtered::<(), With<Focus>>().iter(world).next()
+			})
+			.await?;
+			driver
+				.input(|world, window| {
+					world.write_message(KeyboardInput {
+						key_code: KeyCode::KeyZ,
+						logical_key: Key::Character("z".into()),
+						state: ButtonState::Pressed,
+						text: Some("z".into()),
+						repeat: false,
+						window,
+					});
+				})
+				.await;
+			observed.typed = Self::until(world, "took a key", |world| {
+				world
+					.query_filtered::<&Value, With<Focus>>()
+					.iter(world)
+					.map(|value| value.to_string())
+					.find(|value| value.contains('z'))
+			})
+			.await?;
+			observed.shown.push(driver.shows_painted().await?);
+
+			// scroll
+			driver
+				.input(|world, window| {
+					world.write_message(MouseWheel {
+						unit: MouseScrollUnit::Line,
+						x: 0.,
+						y: -2.,
+						window,
+						phase: bevy::input::touch::TouchPhase::Moved,
+					});
+				})
+				.await;
+			observed.scrolled = Self::until(world, "scrolled", |world| {
+				world
+					.query::<&ScrollPosition>()
+					.iter(world)
+					.map(|scroll| scroll.offset.y)
+					.find(|offset| *offset > 0)
+			})
+			.await?;
+			observed.shown.push(driver.shows_painted().await?);
+
+			// resize
+			driver
+				.input(|world, window| {
+					world
+						.get_mut::<Window>(window)
+						.unwrap()
+						.resolution
+						.set_physical_resolution(700, 520);
+				})
+				.await;
+			observed.resized = Self::until(world, "resized", move |world| {
+				let size = world.get::<PixelBuffer>(window)?.size();
+				(size == UVec2::new(700, 520)).then_some(size)
+			})
+			.await?;
+			time_ext::sleep_millis(200).await;
+			observed.shown.push(driver.shows_painted().await?);
+
+			// reload
+			Navigator::reload(world.entity(window)).await?;
+			time_ext::sleep_millis(200).await;
+			observed.shown.push(driver.shows_painted().await?);
+
+			// rest
+			let counts = move |world: &mut World| {
+				(
+					world.resource::<Updates>().0,
+					world
+						.get::<SurfacePresenter>(window)
+						.unwrap()
+						.frame_count(),
+				)
+			};
+			time_ext::sleep_millis(500).await;
+			let before = world.with(counts).await;
+			time_ext::sleep_millis(1000).await;
+			let after = world.with(counts).await;
+			observed.idle = (after.0 - before.0, after.1 - before.1);
+			observed.xok()
+		}
+	}
+
+	#[test]
+	#[ignore = "needs a display and a gpu adapter: `just test-window`"]
+	fn a_page_lives_in_a_window() {
+		let outcome = Store::<Option<Result<Observed, String>>>::default();
+		// without `beet_runtime_plugin`, whose `AppExitPlugin` would end the
+		// process before anything is asserted
+		App::new()
+			.add_plugins((
+				page_window_runner().set(bevy::winit::WinitPlugin {
+					run_on_any_thread: true,
+				}),
+				BsxDefaultsPlugin,
+				material::MaterialStylePlugin::default(),
+				RouterPlugin,
+				page_window_plugin,
+			))
+			.init_resource::<Updates>()
+			.add_systems(First, |mut updates: ResMut<Updates>| updates.0 += 1)
+			.add_systems(Startup, move |world: &mut World| {
+				let server = world
+					.spawn((WindowServer::default(), children![(
+						Router::with_defaults(),
+						children![render_action::fixed_func_route("", page)]
+					)]))
+					.id();
+				world
+					.entity_mut(server)
+					.call_with(
+						Request::from_cli_str("--server=window"),
+						OutHandler::<Response>::new(|_, out| out.map(|_| ())),
+					)
+					.unwrap();
+				world.run_async(async move |world: AsyncWorld| {
+					let observed = Driver::drive(world.clone()).await;
+					outcome.set(Some(observed.map_err(|err| err.to_string())));
+					world.write_message(AppExit::Success).await;
+				});
+			})
+			.run();
+		let observed = outcome.get().unwrap().unwrap();
+		observed.shown.xpect_eq(vec![true; 5]);
+		observed.typed.xpect_eq("seedz");
+		observed.scrolled.xpect_greater_than(0);
+		observed.resized.xpect_eq(UVec2::new(700, 520));
+		// the reads themselves may each run one update, and none shows a frame
+		observed.idle.1.xpect_eq(0);
+		observed.idle.0.xpect_less_or_equal_to(2);
+	}
+
+	/// Nested flex, a text field and more than a window holds.
+	fn page() -> impl Bundle {
+		let row =
+			|| inline_class![(style::properties::DisplayProp, Display::Flex)];
+		let rows = (0..60)
+			.map(|index| rsx! { <p>{format!("row {index}")}</p> })
+			.collect::<Vec<_>>();
+		rsx! {
+			<main>
+				<div {row()}>
+					<div {row()}><span>"Field"</span><input value="seed"/></div>
+					<button>"Press"</button>
+				</div>
+				{rows}
+			</main>
+		}
+	}
+}
