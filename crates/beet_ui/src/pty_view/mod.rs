@@ -66,7 +66,7 @@
 //! [`Subject`]: crate::prelude::Subject
 //! [`PrivateSubject`]: crate::prelude::PrivateSubject
 //! [`View`]: crate::prelude::View
-mod pty_terminal;
+pub(crate) mod pty_terminal;
 mod pty_view;
 mod pty_view_input;
 mod pty_view_plugin;

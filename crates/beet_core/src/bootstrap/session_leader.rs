@@ -25,13 +25,16 @@ use std::process::ExitStatus;
 /// machine's memory, however little of it is used: a model mapped in, or the
 /// stacks of a few dozen threads side by side.
 ///
-/// Dropped before it exits it is killed, and reaped either way.
+/// Dropped before it exits it is killed and reaped, unless it was started to
+/// outlive this process ([`spawn_apart`](Self::spawn_apart)): it runs on.
 pub(super) struct SessionLeader {
 	pid: libc::pid_t,
 	/// Ready once it exits, `None` where the kernel has no pidfds.
 	exit: Option<async_io::Async<PidFd>>,
 	/// How it exited, `Some` once it is reaped and its pid free for another.
 	status: Option<ExitStatus>,
+	/// Whether it is left running where this is dropped.
+	is_apart: bool,
 }
 
 impl SessionLeader {
@@ -47,6 +50,36 @@ impl SessionLeader {
 	/// ## Errors
 	/// Errors where it does not start, as [`Command::spawn`] would.
 	pub fn spawn(command: &Command, terminal: OwnedFd) -> io::Result<Self> {
+		// opened by its descriptor, which another mount of `/dev/pts` has no
+		// say in, and with no `O_NOCTTY`: a leader with no controlling
+		// terminal takes the first it opens
+		let path = format!("/proc/self/fd/{}", terminal.as_raw_fd());
+		Self::spawn_with(command, |actions| {
+			actions.open(libc::STDIN_FILENO, &c_string(path)?)?;
+			actions.duplicate(libc::STDIN_FILENO, libc::STDOUT_FILENO)?;
+			actions.duplicate(libc::STDIN_FILENO, libc::STDERR_FILENO)
+		})
+	}
+
+	/// Starts `command` with no terminal, its stdin empty and its stdout and
+	/// stderr `output`, to run on however this process ends.
+	///
+	/// ## Errors
+	/// As [`spawn`](Self::spawn).
+	pub fn spawn_apart(command: &Command, output: OwnedFd) -> io::Result<Self> {
+		let mut leader = Self::spawn_with(command, |actions| {
+			actions.open(libc::STDIN_FILENO, &c_string("/dev/null")?)?;
+			actions.duplicate(output.as_raw_fd(), libc::STDOUT_FILENO)?;
+			actions.duplicate(output.as_raw_fd(), libc::STDERR_FILENO)
+		})?;
+		leader.is_apart = true;
+		leader.xok()
+	}
+
+	fn spawn_with(
+		command: &Command,
+		stdio: impl FnOnce(&mut FileActions) -> io::Result<()>,
+	) -> io::Result<Self> {
 		let envs = Self::environment(command);
 		let program = c_string(Self::find(command, &envs)?)?;
 		let args = core::iter::once(command.get_program())
@@ -66,13 +99,7 @@ impl SessionLeader {
 		if let Some(dir) = command.get_current_dir() {
 			actions.change_dir(&c_string(dir)?)?;
 		}
-		// opened by its descriptor, which another mount of `/dev/pts` has no
-		// say in, and with no `O_NOCTTY`: a leader with no controlling
-		// terminal takes the first it opens
-		let path = format!("/proc/self/fd/{}", terminal.as_raw_fd());
-		actions.open(libc::STDIN_FILENO, &c_string(path)?)?;
-		actions.duplicate(libc::STDIN_FILENO, libc::STDOUT_FILENO)?;
-		actions.duplicate(libc::STDIN_FILENO, libc::STDERR_FILENO)?;
+		stdio(&mut actions)?;
 		let attributes = SpawnAttributes::leading_a_session()?;
 
 		let args = null_ended(&args);
@@ -95,6 +122,7 @@ impl SessionLeader {
 			exit: PidFd::open(pid as u32)
 				.and_then(|pidfd| pidfd.into_async().ok()),
 			status: None,
+			is_apart: false,
 		}
 		.xok()
 	}
@@ -200,6 +228,9 @@ impl Drop for SessionLeader {
 			return;
 		}
 		let pid = self.pid;
+		if self.is_apart {
+			return;
+		}
 		// SAFETY: takes a process id and a signal, the id its own until it is
 		// reaped
 		unsafe { libc::kill(pid, libc::SIGKILL) };
