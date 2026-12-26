@@ -9,7 +9,9 @@ impl ValueSchema {
 	/// descends into struct fields, map values, list items, tuple elements and
 	/// an externally tagged enum's payload (keyed by its variant name).
 	/// [`ValueSchema::Any`] swallows the remaining path and matches anything,
-	/// as does a [`ValueSchema::Ref`] nothing in hand can resolve.
+	/// as does a [`ValueSchema::Ref`] nothing in hand can resolve: whether the
+	/// shape it names is late or missing is for the validation of the whole
+	/// value to say.
 	pub fn get_field_schema(
 		&self,
 		path: &[FieldSegment],
@@ -17,9 +19,10 @@ impl ValueSchema {
 		self.get_field_schema_in(SchemaResolver::default(), path)
 	}
 
-	/// [`get_field_schema`](Self::get_field_schema), descending through a
-	/// [`ValueSchema::Ref`] that `resolver` can resolve, so a field of a
-	/// composed authored schema is reachable.
+	/// [`get_field_schema`](Self::get_field_schema), descending through each
+	/// [`ValueSchema::Ref`] that `resolver` can resolve, by def id or by
+	/// document, so a field of a composed authored schema is reachable. The
+	/// schema the path ends on is as declared, a reference left one.
 	///
 	/// Borrowed from this schema or a registry, except past a keyed map entry
 	/// reflection derived ([`MapSchema::entry_schema`]), which is owned.
@@ -31,20 +34,12 @@ impl ValueSchema {
 		let mut current = self;
 		let mut remaining = path;
 		while let Some(segment) = remaining.first() {
-			current = match current {
-				// `Any` matches the rest of the path
-				ValueSchema::Any => return Ok(Cow::Borrowed(current)),
-				// a reference descends into its target, or swallows the rest of
-				// the path like `Any` while it is still arriving
-				ValueSchema::Ref(SchemaRef::Name(name)) => {
-					match resolver.schema(name) {
-						Some(target) => target,
-						None => return Ok(Cow::Borrowed(current)),
-					}
+			current = match current.through_references(resolver) {
+				// these match the rest of the path
+				wildcard @ (ValueSchema::Any | ValueSchema::Ref(_)) => {
+					return Ok(Cow::Borrowed(wildcard));
 				}
-				// an optional descends into its inner schema for the same segment
-				ValueSchema::Optional(inner) => inner,
-				_ => {
+				current => {
 					remaining = &remaining[1..];
 					match (current, segment) {
 						(
@@ -77,9 +72,7 @@ impl ValueSchema {
 							}
 						},
 						// an enum is externally tagged, so its payload sits
-						// under the variant name the value itself carries: a
-						// schema document's `Struct.fields` is this hop then a
-						// struct one.
+						// under the variant name the value itself carries
 						(
 							ValueSchema::Enum(schema),
 							FieldSegment::ObjectKey(key),
@@ -119,6 +112,37 @@ impl ValueSchema {
 			};
 		}
 		Ok(Cow::Borrowed(current))
+	}
+
+	/// The schema a value of this one is held by, following each
+	/// [`Ref`](Self::Ref) `resolver` can resolve and each
+	/// [`Optional`](Self::Optional) to one that is neither.
+	///
+	/// Still a [`Ref`](Self::Ref) where nothing in hand resolves it, or where
+	/// it reaches only itself, ie `a` naming an optional `a`.
+	pub fn through_references<'a>(
+		&'a self,
+		resolver: SchemaResolver<'a>,
+	) -> &'a ValueSchema {
+		let mut current = self;
+		let mut followed = Vec::new();
+		loop {
+			current = match current {
+				ValueSchema::Optional(inner) => inner,
+				ValueSchema::Ref(reference)
+					if !followed.contains(&reference) =>
+				{
+					match resolver.follow(reference) {
+						Some(target) => {
+							followed.push(reference);
+							target
+						}
+						None => return current,
+					}
+				}
+				_ => return current,
+			};
+		}
 	}
 
 	/// Assert this schema is exactly `other`, naming both on mismatch.
@@ -224,30 +248,33 @@ mod test {
 	}
 
 	/// An enum's payload is reached by its variant name, the key the externally
-	/// tagged value itself carries. This is what makes a *schema* document's
-	/// own fields addressable: `Struct.fields` is the list of a struct schema's
-	/// fields, which is what a schema editor binds.
+	/// tagged value itself carries.
 	#[crate::test]
 	fn get_field_schema_walks_an_enum_payload() {
-		let meta = ValueSchema::meta();
-		matches!(
-			*meta
-				.get_field_schema(&[
-					FieldSegment::key("Struct"),
-					FieldSegment::key("fields")
-				])
-				.unwrap(),
-			ValueSchema::List(_)
-		)
-		.xpect_true();
+		#[derive(Reflect)]
+		#[allow(dead_code)]
+		enum Shape {
+			Empty,
+			Circle { radius: u64 },
+		}
+		let shape = ValueSchema::of::<Shape>();
+		shape
+			.get_field_schema(&[
+				FieldSegment::key("Circle"),
+				FieldSegment::key("radius"),
+			])
+			.unwrap()
+			.into_owned()
+			.xpect_eq(ValueSchema::U64(default()));
 		// a unit variant carries no payload to descend into
-		meta.get_field_schema(&[
-			FieldSegment::key("Any"),
-			FieldSegment::key("nope"),
-		])
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("Any");
+		shape
+			.get_field_schema(&[
+				FieldSegment::key("Empty"),
+				FieldSegment::key("nope"),
+			])
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("Empty");
 	}
 
 	/// A keyed map's entry is the schema its key names, both mid-path and as the
@@ -297,5 +324,28 @@ mod test {
 			ValueSchema::Any
 		)
 		.xpect_true();
+	}
+
+	/// A shape reaching only itself, through an optional or another document,
+	/// ends the walk as a wildcard rather than never ending it.
+	#[crate::test]
+	fn get_field_schema_ends_at_a_shape_reaching_only_itself() {
+		let looped = def_id!("com.example.palette#looped");
+		let by_id = ValueSchema::reference(looped.clone());
+		let by_document = ValueSchema::document(fwd_path!("Looped.bsx"));
+		let mut registry = SchemaRegistry::default();
+		registry.insert(
+			looped,
+			ValueSchema::Optional(Box::new(by_document.clone())),
+		);
+		registry.insert_located(fwd_path!("Looped.bsx"), by_id.clone());
+		let resolver = SchemaResolver::default().with_schemas(&registry);
+		for schema in [by_id, by_document] {
+			schema
+				.get_field_schema_in(resolver, &[FieldSegment::key("depth")])
+				.unwrap()
+				.matches(&ValueSchema::of::<i64>())
+				.xpect_true();
+		}
 	}
 }

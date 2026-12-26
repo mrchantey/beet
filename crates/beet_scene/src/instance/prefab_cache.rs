@@ -155,7 +155,7 @@ impl InstancePrefab {
 				SchemaLookup::Found(schema) => Some(schema.clone()),
 				_ => None,
 			})?
-			.inline_defs(&|def: &DefId| schemas.get(def.as_str()).cloned())
+			.inline_defs(&|def: &DefId| schemas.registered(def).cloned())
 			.xok()
 	}
 

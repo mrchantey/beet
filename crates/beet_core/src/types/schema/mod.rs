@@ -11,7 +11,7 @@
 //!
 //! A bevy `Color` is stored as the color space enum it reflects as, never a
 //! hex string, which is only how markup spells one (`{Theme{primary: "#006c4f"}}`)
-//! and how a color control shows one. Its schema is described by name,
+//! and how a color control shows one. Its schema is described by def id,
 //! [`ValueSchema::COLOR`], so a form gives every color field a color control.
 
 mod construction;
@@ -19,11 +19,9 @@ mod model;
 mod resolution;
 mod scene;
 mod schema_change;
-mod schema_commit;
 mod validation;
 pub use model::*;
 pub use resolution::*;
 pub use scene::*;
 pub use schema_change::*;
-pub use schema_commit::*;
 pub use validation::*;

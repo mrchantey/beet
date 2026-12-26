@@ -158,9 +158,7 @@ impl<'a> Lowering<'a> {
 		let root = self.root.clone();
 		match schema {
 			ValueSchema::Struct(schema) => return self.object(schema, &root),
-			ValueSchema::Ref(SchemaRef::Name(name))
-				if name.as_str() == StrongRef::DEF.as_str() =>
-			{
+			ValueSchema::Ref(SchemaRef::Def(def)) if *def == StrongRef::DEF => {
 				return self.def(&StrongRef::wire_schema());
 			}
 			_ => {}
@@ -299,15 +297,9 @@ impl<'a> Lowering<'a> {
 				})
 			}
 			ValueSchema::Ref(reference) => match reference {
-				SchemaRef::Name(name)
-					if name.as_str() == BlobRef::DEF.as_str() =>
-				{
+				SchemaRef::Def(def) if *def == BlobRef::DEF => {
 					Lowered::sayable(LexiconKind::Blob)
 				}
-				SchemaRef::Name(name) => Lowered::sayable(
-					LexiconSchema::reference(self.named(name)?.as_str()),
-				),
-				// a recursive type, by its own def id
 				SchemaRef::Def(def) => {
 					Lowered::sayable(LexiconSchema::reference(def.as_str()))
 				}

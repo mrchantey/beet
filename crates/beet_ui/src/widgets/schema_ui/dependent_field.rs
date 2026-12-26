@@ -245,45 +245,44 @@ mod test {
 			.xpect_contains("field.Snoozed.days");
 	}
 
-	/// The `{ schema, value }` pair, the smallest dependent shape: `value`'s
-	/// control is whatever `schema` currently describes.
-	fn pair() -> ValueSchema {
-		ValueSchema::Struct(StructSchema {
-			name: Some("Pair".into()),
-			description: None,
-			allow_additional: false,
-			fields: vec![
-				NamedFieldSchema::new("schema", ValueSchema::meta()),
-				NamedFieldSchema::new("value", ValueSchema::at_field("schema")),
-			],
-		})
+	/// A form over `{ kind, value }`, the smallest dependent shape: `value`'s
+	/// control is whatever the def id `kind` holds names, a flag here.
+	fn pair_form() -> (World, Entity) {
+		let mut world = test_ext::form_world();
+		world
+			.get_resource_or_init::<SchemaRegistry>()
+			.insert(
+				def_id!("com.example.shape#flag"),
+				ValueSchema::Bool(default()),
+			)
+			.insert(
+				def_id!("com.example.shape#text"),
+				ValueSchema::String(default()),
+			);
+		test_ext::build_form_in(
+			world,
+			ValueSchema::Struct(StructSchema {
+				name: Some("Pair".into()),
+				description: None,
+				allow_additional: false,
+				fields: vec![
+					NamedFieldSchema::new(
+						"kind",
+						ValueSchema::String(default()),
+					),
+					NamedFieldSchema::new(
+						"value",
+						ValueSchema::at_field("kind"),
+					),
+				],
+			}),
+			FieldRef::new("field"),
+			value!({ "field": { "kind": "com.example.shape#flag", "value": true } }),
+		)
 	}
 
-	/// A field whose schema a sibling names gets the control that sibling's
-	/// *value* asks for, which is the dependent arm made editable: the pair
-	/// `{ schema, value }` renders a checkbox when the schema says `Bool`.
-	#[beet_core::test]
-	fn a_dependent_field_dispatches_on_its_sibling() {
-		let (mut world, root) = test_ext::build_form(
-			pair(),
-			"field",
-			value!({ "field": { "schema": { "Bool": {} }, "value": true } }),
-		);
-		test_ext::render_world(&mut world, root)
-			.xpect_contains("name=\"field.value\"")
-			.xpect_contains("type=\"checkbox\"");
-	}
-
-	/// ...and it *re*binds: writing another schema into the sibling regenerates
-	/// the dependent control, which is the whole reason the arm rides a rebuild
-	/// rather than being dispatched once at build time.
-	#[beet_core::test]
-	fn a_dependent_field_rebinds_when_its_sibling_changes() {
-		let (mut world, root) = test_ext::build_form(
-			pair(),
-			"field",
-			value!({ "field": { "schema": { "Bool": {} }, "value": true } }),
-		);
+	/// Name the text shape in the pair's `kind`, settled.
+	fn choose_text(world: &mut World, root: Entity) {
 		*world
 			.entity_mut(root)
 			.get_mut::<Record>()
@@ -291,12 +290,29 @@ mod test {
 			.value
 			.get_mut("field")
 			.unwrap()
-			.get_mut("schema")
-			.unwrap() = Value::from_serde(&ValueSchema::String(default())).unwrap();
-		test_ext::settle_world(&mut world);
+			.get_mut("kind")
+			.unwrap() = Value::str("com.example.shape#text");
+		test_ext::settle_world(world);
+	}
 
-		// the dependent leaf alone retypes; the sibling's own controls (a
-		// `StringSchema`'s flags) are its business
+	/// A field whose schema a sibling names gets the control that sibling's
+	/// *value* asks for, which is the dependent arm made editable: the pair
+	/// renders a checkbox when its `kind` names a flag.
+	#[beet_core::test]
+	fn a_dependent_field_dispatches_on_its_sibling() {
+		let (mut world, root) = pair_form();
+		test_ext::render_world(&mut world, root)
+			.xpect_contains("name=\"field.value\"")
+			.xpect_contains("type=\"checkbox\"");
+	}
+
+	/// ...and it *re*binds: naming another shape in the sibling regenerates
+	/// the dependent control, which is the whole reason the arm rides a rebuild
+	/// rather than being dispatched once at build time.
+	#[beet_core::test]
+	fn a_dependent_field_rebinds_when_its_sibling_changes() {
+		let (mut world, root) = pair_form();
+		choose_text(&mut world, root);
 		let html = test_ext::render_world(&mut world, root);
 		html.clone()
 			.xpect_contains("type=\"text\" name=\"field.value\"");
@@ -305,28 +321,14 @@ mod test {
 	}
 
 	/// ...and only the retyped row is rebuilt: the sibling that named the
-	/// schema keeps its own row, entity and all, since its key never changed
-	/// (the variant select *inside* it is that enum's own rebuild's business).
+	/// schema keeps its own row, entity and all, since its key never changed.
 	#[beet_core::test]
 	fn a_rebind_rebuilds_only_the_dependent_row() {
-		let (mut world, root) = test_ext::build_form(
-			pair(),
-			"field",
-			value!({ "field": { "schema": { "Bool": {} }, "value": true } }),
-		);
-		let sibling = test_ext::bound(&mut world, "field.schema");
+		let (mut world, root) = pair_form();
+		let sibling = test_ext::bound(&mut world, "field.kind");
 		let dependent = test_ext::bound(&mut world, "field.value");
-		*world
-			.entity_mut(root)
-			.get_mut::<Record>()
-			.unwrap()
-			.value
-			.get_mut("field")
-			.unwrap()
-			.get_mut("schema")
-			.unwrap() = Value::from_serde(&ValueSchema::String(default())).unwrap();
-		test_ext::settle_world(&mut world);
-		test_ext::bound(&mut world, "field.schema").xpect_eq(sibling);
+		choose_text(&mut world, root);
+		test_ext::bound(&mut world, "field.kind").xpect_eq(sibling);
 		test_ext::bound(&mut world, "field.value").xpect_not_eq(dependent);
 	}
 }

@@ -108,9 +108,8 @@ pub fn DynamicForm(
 	/// own [`FieldRef`] extends. Defaults to the whole document.
 	#[prop]
 	field: FieldRef,
-	/// The by-name registry a [`SchemaRef::Name`] resolves against;
-	/// absent until [`RecordPlugin`] has initialized it, which defers every
-	/// reference to an [`UneditableField`] exactly as an unregistered name does.
+	/// The registry a [`SchemaRef`] resolves against; absent until [`RecordPlugin`] has initialized it, which defers every
+	/// reference to an [`UneditableField`] exactly as an unregistered def id does.
 	schemas: Option<Res<SchemaRegistry>>,
 	/// The reflect fallback a keyed map's entry resolves through.
 	types: Option<Res<AppTypeRegistry>>,
@@ -122,7 +121,7 @@ pub fn DynamicForm(
 		types.as_deref(),
 		def_ids.as_deref(),
 	);
-	// the controls are one generation, respawned when a committed schema edit
+	// the controls are one generation, respawned when an edit to its fields
 	// changes what this schema resolves to; the slot's children are its siblings
 	let controls = {
 		let field = field.clone();
@@ -206,14 +205,12 @@ pub(super) fn schema_field<'a>(
 		ValueSchema::Optional(inner) => {
 			schema_field(resolver, inner, field, caption, write, depth)
 		}
-		// a color is known by the name it is described by
-		ValueSchema::Ref(SchemaRef::Name(name))
-			if name.as_str() == ValueSchema::COLOR =>
-		{
+		// a color is known by the def id it is described by
+		ValueSchema::Ref(SchemaRef::Def(def)) if *def == ValueSchema::COLOR => {
 			scalar_field::color_field(field, caption, write)
 		}
 		// the registry's schema is borrowed, never copied out: a reference hop
-		// dispatches on the schema in place, by name, by type or by document
+		// dispatches on the schema in place, by def id or by document
 		ValueSchema::Ref(schema_ref) => {
 			match resolver.follow(schema_ref) {
 				Some(resolved) => schema_field(
@@ -277,8 +274,8 @@ pub(super) fn schema_field<'a>(
 /// built and marked where it landed; `Any` is no gap, since it names no shape
 /// a control could follow (a field schema's own zero, every appended field
 /// before it is typed), and nor is a `Ref` the registry does not hold yet,
-/// since a schema document lands frames after the tree reading it and the
-/// form rebuilds when it does.
+/// since a document's fields land frames after the tree reading them and the
+/// form rebuilds when they do.
 fn uneditable(
 	schema: &ValueSchema,
 	field: FieldRef,
@@ -335,7 +332,7 @@ mod test {
 		for schema in [
 			ValueSchema::Bytes(default()),
 			ValueSchema::Any,
-			ValueSchema::reference("NotRegistered"),
+			ValueSchema::reference(def_id!("com.example.todo#missing")),
 		] {
 			let kind = schema.variant_name();
 			let mut world = world_ext::ui_world();
@@ -362,18 +359,19 @@ mod test {
 	}
 
 	/// A reference resolves against the registry and dispatches to the schema it
-	/// names, which is what lets a seed compose `Reference("TodoItem")`
+	/// names, which is what lets a seed compose `com.example.todo#item`
 	/// and still generate a real form.
 	#[beet_core::test]
 	fn a_reference_resolves_through_the_registry() {
 		let mut world = world_ext::ui_world();
-		world
-			.get_resource_or_init::<SchemaRegistry>()
-			.insert("Role", ValueSchema::of::<Role>());
+		world.get_resource_or_init::<SchemaRegistry>().insert(
+			def_id!("com.example.team#role"),
+			ValueSchema::of::<Role>(),
+		);
 		let root = world
 			.spawn_template(rsx! {
 				<DynamicForm
-					schema={ValueSchema::reference("Role")}
+					schema={ValueSchema::reference(def_id!("com.example.team#role"))}
 					field={FieldRef::new("role")}
 				/>
 			})

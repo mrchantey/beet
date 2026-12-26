@@ -227,7 +227,7 @@ impl<'a> LexiconReading<'a> {
 					max_len: *max_length,
 				})
 			}
-			LexiconKind::Blob => ValueSchema::reference(BlobRef::DEF.as_str()),
+			LexiconKind::Blob => ValueSchema::reference(BlobRef::DEF),
 			LexiconKind::Array(array) => ValueSchema::List(ListSchema {
 				item: Box::new(self.schema(&array.items, None)),
 				min_items: array.min_length,
@@ -277,14 +277,10 @@ impl<'a> LexiconReading<'a> {
 		};
 		let Some((name, schema)) = doc.defs.get_key_value(name).filter(|_| own)
 		else {
-			return match def == StrongRef::DEF {
-				// the protocol's own, a name in the registry
-				true => ValueSchema::reference(def.as_str()),
-				false => ValueSchema::Ref(SchemaRef::Def(def)),
-			};
+			return ValueSchema::reference(def);
 		};
 		if self.visiting.contains(&name.as_str()) {
-			return ValueSchema::Ref(SchemaRef::Def(def));
+			return ValueSchema::reference(def);
 		}
 		self.visiting.push(name);
 		let schema = self.schema(schema, Some(&def));
@@ -628,8 +624,8 @@ mod test {
 			field("described", ValueSchema::at_field("title")),
 			field("anything", ValueSchema::Any),
 			field("owner", ValueSchema::Entity(default())),
-			field("mark", ValueSchema::reference(BlobRef::DEF.as_str())),
-			field("post", ValueSchema::reference(StrongRef::DEF.as_str())),
+			field("mark", ValueSchema::reference(BlobRef::DEF)),
+			field("post", ValueSchema::reference(StrongRef::DEF)),
 			field(
 				"theme",
 				ValueSchema::Ref(SchemaRef::Def(def_id!("org.beet.ui#theme"))),

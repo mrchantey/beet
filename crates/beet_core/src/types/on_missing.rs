@@ -7,15 +7,12 @@ use crate::prelude::*;
 /// declares it for a schema field, and [`FieldRef`](crate::prelude::FieldRef)
 /// declares it for a bound widget.
 ///
-/// A schema field's policy is consulted **only** by the commit path
-/// ([`SchemaCommit`]), never at read time: data must never observably violate
-/// its schema, so a required field missing at read is an error naming the
-/// field, not a silently substituted default.
-///
-/// A record is the exception that proves it: what is stored is laid over its
+/// A schema field's policy fills a value before it is validated
+/// ([`ValueSchema::fill_defaults_in`]): what is stored is laid over its
 /// fields' defaults as it is read, every field it lacks reading its default
-/// with nothing written, and a value the fields refuse fails the whole record
-/// rather than reading as one, so no policy here applies to a record.
+/// with nothing written. Validation itself never consults it, since data must
+/// never observably violate its schema: a value the fields refuse fails the
+/// whole record, naming the field.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum OnMissing {
