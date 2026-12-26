@@ -269,9 +269,10 @@ impl SceneSet {
 	) -> String {
 		let mut chain = vec![path.clone()];
 		let mut next = path.clone();
-		while let SchemaLookup::Found(ValueSchema::Ref(SchemaRef::Document(
-			target,
-		))) = schemas.lookup_located(None, &next)
+		while let SchemaLookup::Found(schema) =
+			schemas.lookup_located(None, &next)
+			&& let ValueSchema::Ref(SchemaRef::Document(target)) =
+				schema.through_optional()
 		{
 			let Ok(target) = target.fwd_path() else { break };
 			let done = chain.contains(&target);
@@ -292,58 +293,25 @@ impl SceneSet {
 	}
 
 	/// The fields through which `schema`, the root of the document at `path`,
-	/// reaches itself again, `None` where every way back passes a list, a
-	/// map, a nullable field or an enum, which a finite value ends. Every
-	/// field holds a value, so a way back through fields alone never ends.
+	/// reaches itself again or a shape it names does, `None` where every way
+	/// back passes a list, a map, a nullable field or an enum, which a finite
+	/// value ends. Every field holds a value, so a way back through fields
+	/// alone never ends. Another document's own is left to that document's
+	/// check.
 	#[cfg(feature = "compile")]
 	pub fn field_cycle(
 		resolver: SchemaResolver<'_>,
 		schema: &ValueSchema,
 		path: &FwdPath,
 	) -> Option<Vec<SmolStr>> {
-		fn walk(
-			resolver: SchemaResolver<'_>,
-			schema: &ValueSchema,
-			path: &FwdPath,
-			fields: &mut Vec<SmolStr>,
-			visited: &mut Vec<FwdPath>,
-		) -> bool {
-			match schema {
-				ValueSchema::Struct(schema) => {
-					for field in &schema.fields {
-						fields.push(field.key.clone());
-						if walk(resolver, &field.schema, path, fields, visited)
-						{
-							return true;
-						}
-						fields.pop();
-					}
-					false
-				}
-				ValueSchema::Ref(SchemaRef::Document(target)) => {
-					let Ok(target) = target.fwd_path() else {
-						return false;
-					};
-					if &target == path {
-						return !fields.is_empty();
-					}
-					if visited.contains(&target) {
-						return false;
-					}
-					visited.push(target.clone());
-					match resolver.located(&target) {
-						Some(schema) => {
-							walk(resolver, schema, path, fields, visited)
-						}
-						None => false,
-					}
-				}
-				_ => false,
-			}
-		}
-		let mut fields = Vec::new();
-		walk(resolver, schema, path, &mut fields, &mut Vec::new())
-			.then_some(fields)
+		let mut walk = FieldCycle {
+			resolver,
+			path,
+			fields: Vec::new(),
+			within: Vec::new(),
+			visited: Vec::new(),
+		};
+		walk.reaches_itself(schema).then_some(walk.fields)
 	}
 
 	/// Whether the document at `path`, declaring `props`, declares the field
@@ -565,5 +533,67 @@ impl SceneSet {
 				})?;
 		}
 		Ok(())
+	}
+}
+
+/// The walk of [`SceneSet::field_cycle`].
+#[cfg(feature = "compile")]
+struct FieldCycle<'a> {
+	resolver: SchemaResolver<'a>,
+	/// The document whose root is walked.
+	path: &'a FwdPath,
+	/// The fields to where the walk stands.
+	fields: Vec<SmolStr>,
+	/// Each reference the walk is within, and how many fields down.
+	within: Vec<(SchemaRef, usize)>,
+	/// Each reference walked, so none is twice.
+	visited: Vec<SchemaRef>,
+}
+
+#[cfg(feature = "compile")]
+impl FieldCycle<'_> {
+	/// Whether `schema` reaches what it is within, `fields` then the way
+	/// back.
+	fn reaches_itself(&mut self, schema: &ValueSchema) -> bool {
+		match schema {
+			ValueSchema::Struct(schema) => {
+				for field in &schema.fields {
+					self.fields.push(field.key.clone());
+					if self.reaches_itself(&field.schema) {
+						return true;
+					}
+					self.fields.pop();
+				}
+				false
+			}
+			ValueSchema::Ref(reference) => {
+				if let SchemaRef::Document(target) = reference
+					&& target
+						.fwd_path()
+						.is_ok_and(|target| target == *self.path)
+				{
+					return !self.fields.is_empty();
+				}
+				if let SchemaRef::Def(_) = reference
+					&& let Some((_, depth)) =
+						self.within.iter().find(|(held, _)| held == reference)
+				{
+					self.fields.drain(..*depth);
+					return true;
+				}
+				if self.visited.contains(reference) {
+					return false;
+				}
+				let Some(target) = self.resolver.follow(reference) else {
+					return false;
+				};
+				self.visited.push(reference.clone());
+				self.within.push((reference.clone(), self.fields.len()));
+				let reaches = self.reaches_itself(target);
+				self.within.pop();
+				reaches
+			}
+			_ => false,
+		}
 	}
 }

@@ -9,7 +9,7 @@
           "reach",
           "round"
         ],
-        "undeclared": {
+        "untyped": {
           "reach": {
             "description": "How far the left and bottom beets reach left past the grid, also the depth of the bottom beet's cuts: the chamfer, so the three beets are identical, or a length of its own",
             "org.beet.core#shape": {

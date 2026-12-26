@@ -6,7 +6,9 @@ impl LexiconDoc {
 	/// collection another package or app defined holds. A lexicon beet
 	/// published answers the fields it was generated from, each group named
 	/// by its def, its [`LexiconShape`]s read beside the language. Another's
-	/// answers what the language says, a union and an `unknown` any value.
+	/// answers what the language says, a union, an `unknown` and a boolean's
+	/// `const` read as any value of their kind, and a least length as the
+	/// fewest characters reaching it.
 	/// A reference beyond this lexicon stays one, any value to a reader who
 	/// holds no such def.
 	///
@@ -41,18 +43,22 @@ impl LexiconDoc {
 	///
 	/// ## Errors
 	/// Errors when the lexicon declares no such def, or one describing no
-	/// value, ie a space.
+	/// value, ie a space or a method.
 	pub fn def_schema(&self, name: &str) -> Result<ValueSchema> {
-		let def = match name {
-			Self::MAIN => self.id.main(),
-			name => DefId::new(&self.id, name)?,
-		};
+		let def = DefId::new(&self.id, name)?;
 		match self.defs.get(name).map(|def| &def.kind) {
 			None => bevybail!("the lexicon `{}` declares no `{name}`", self.id),
 			Some(LexiconKind::Record { .. }) => {
 				self.record_schema()?.with_name(def.as_str()).xok()
 			}
-			Some(LexiconKind::Space { .. } | LexiconKind::Token) => {
+			Some(
+				LexiconKind::Space { .. }
+				| LexiconKind::Token
+				| LexiconKind::Query(_)
+				| LexiconKind::Procedure(_)
+				| LexiconKind::Subscription(_)
+				| LexiconKind::PermissionSet(_),
+			) => {
 				bevybail!("`{def}` describes no value")
 			}
 			Some(_) => LexiconReading {
@@ -64,22 +70,24 @@ impl LexiconDoc {
 		}
 	}
 
-	/// Each change `fields` makes that strands a value stored under the def
-	/// `name` of this lexicon, a record under its `main`
-	/// ([`ValueSchema::record_breaks_from`]). One holding no
-	/// [`LexiconShape`] never said how long a string is, what an `unknown`
-	/// holds or that a choice is closed, so saying it now breaks nothing.
+	/// Each change making the def `name` of this lexicon the shape `fields`
+	/// that strands a value stored under it, a record under its `main`, or
+	/// writes one its readers refuse ([`ValueSchema::record_breaks_from`]).
+	/// One holding no [`LexiconShape`] never said how long a string is, what
+	/// an `unknown` holds or that a choice is closed, so saying it now breaks
+	/// nothing. `fields` are best read from a lexicon too, each reference to
+	/// another's shape then standing as this one's does.
 	///
 	/// ## Errors
 	/// Errors as [`def_schema`](Self::def_schema) does.
-	pub fn breaks(
+	pub fn broken_by(
 		&self,
 		name: &str,
 		fields: &ValueSchema,
 	) -> Result<Vec<SchemaChange>> {
 		let rule = match self.is_shaped() {
 			true => ChangeRule::Stored,
-			false => ChangeRule::Published,
+			false => ChangeRule::Unshaped,
 		};
 		fields.breaks_by(rule, &self.def_schema(name)?).xok()
 	}
@@ -213,16 +221,24 @@ impl<'a> LexiconReading<'a> {
 					shape.step.as_ref().and_then(|step| step.as_u64().ok())
 				))
 			}
-			LexiconKind::Integer(integer) => ValueSchema::I64(constraints!(
-				shape,
-				I64Schema,
-				I64Constraint,
-				integer.minimum,
-				integer.maximum,
-				shape.step.as_ref().and_then(|step| step.as_i64().ok())
-			)),
+			LexiconKind::Integer(integer) => {
+				// the values allowed bound it, which is all a number says
+				let allowed =
+					|| integer.r#const.iter().chain(&integer.r#enum).copied();
+				ValueSchema::I64(constraints!(
+					shape,
+					I64Schema,
+					I64Constraint,
+					allowed().min().max(integer.minimum),
+					match (allowed().max(), integer.maximum) {
+						(Some(allowed), Some(most)) => Some(allowed.min(most)),
+						(allowed, most) => allowed.or(most),
+					},
+					shape.step.as_ref().and_then(|step| step.as_i64().ok())
+				))
+			}
 			LexiconKind::String(string) => Self::string(string, shape),
-			LexiconKind::Bytes { max_length } => {
+			LexiconKind::Bytes { max_length, .. } => {
 				ValueSchema::Bytes(BytesSchema {
 					max_len: *max_length,
 				})
@@ -255,7 +271,11 @@ impl<'a> LexiconReading<'a> {
 			| LexiconKind::Union { .. }
 			| LexiconKind::Unknown
 			| LexiconKind::Token
-			| LexiconKind::Space { .. } => ValueSchema::Any,
+			| LexiconKind::Space { .. }
+			| LexiconKind::Query(_)
+			| LexiconKind::Procedure(_)
+			| LexiconKind::Subscription(_)
+			| LexiconKind::PermissionSet(_) => ValueSchema::Any,
 		}
 	}
 
@@ -267,12 +287,11 @@ impl<'a> LexiconReading<'a> {
 			.unwrap_or((reference, LexiconDoc::MAIN));
 		let doc = self.doc;
 		let own = lexicon.is_empty() || lexicon == doc.id.as_str();
-		let id = match name {
-			LexiconDoc::MAIN if own => doc.id.to_string(),
-			_ if own => format!("{}#{name}", doc.id),
-			_ => reference.to_string(),
+		let def = match own {
+			true => DefId::new(&doc.id, name),
+			false => DefId::parse(reference),
 		};
-		let Ok(def) = DefId::parse(&id) else {
+		let Ok(def) = def else {
 			return ValueSchema::Any;
 		};
 		let Some((name, schema)) = doc.defs.get_key_value(name).filter(|_| own)
@@ -294,15 +313,15 @@ impl<'a> LexiconReading<'a> {
 		object: &'a LexiconObject,
 		shape: Option<&'a LexiconShape>,
 	) -> Vec<NamedFieldSchema> {
-		let undeclared = shape
+		let untyped = shape
 			.into_iter()
-			.flat_map(|shape| &shape.undeclared)
+			.flat_map(|shape| &shape.untyped)
 			.map(|(key, schema)| (key, schema, false));
 		let mut fields = object
 			.properties
 			.iter()
 			.map(|(key, schema)| (key, schema, object.required.contains(key)))
-			.chain(undeclared)
+			.chain(untyped)
 			.map(|(key, schema, required)| {
 				let mut value = self.schema(schema, None);
 				if object.nullable.contains(key) {
@@ -340,7 +359,7 @@ impl<'a> LexiconReading<'a> {
 		value: &ValueSchema,
 	) -> Option<OnMissing> {
 		let default = match &schema.kind {
-			LexiconKind::Boolean { default } => default.map(Value::Bool),
+			LexiconKind::Boolean { default, .. } => default.map(Value::Bool),
 			LexiconKind::Integer(integer) => integer.default.map(Value::Int),
 			LexiconKind::String(string) => {
 				string.default.clone().map(Value::Str)
@@ -368,8 +387,11 @@ impl<'a> LexiconReading<'a> {
 	/// A string, or the choice its values close.
 	fn string(string: &LexiconString, shape: &LexiconShape) -> ValueSchema {
 		let choices = match shape.closed {
-			true => &string.known_values,
-			false => &string.r#enum,
+			true => &string.known_values[..],
+			false => match &string.r#const {
+				Some(only) => core::slice::from_ref(only),
+				None => &string.r#enum[..],
+			},
 		};
 		if !choices.is_empty() {
 			return ValueSchema::Enum(EnumSchema {
@@ -383,16 +405,32 @@ impl<'a> LexiconReading<'a> {
 				..default()
 			});
 		}
-		let least = shape.min_chars.map(|value| StringConstraint::MinLength {
-			value,
-			behavior: shape.behavior(LexiconBound::MinLength),
-		});
-		// no string of so many bytes holds more characters
-		let most = shape.max_chars.or(string.max_length).map(|value| {
-			StringConstraint::MaxLength {
+		// another's least counts bytes or graphemes, no string of fewer
+		// characters reaching either
+		let fewest = || {
+			let bytes = string.min_length.map(|bytes| bytes.div_ceil(4));
+			bytes.max(string.min_graphemes)
+		};
+		let least = shape.min_chars.or_else(fewest).map(|value| {
+			StringConstraint::MinLength {
 				value,
-				behavior: shape.behavior(LexiconBound::MaxLength),
+				behavior: shape.behavior(LexiconBound::MinChars),
 			}
+		});
+		let limit = TextLimit {
+			// beet's own says the same of its characters
+			graphemes: string
+				.max_graphemes
+				.filter(|_| shape.max_chars.is_none())
+				.unwrap_or(usize::MAX),
+			bytes: string.max_length.unwrap_or(usize::MAX),
+			..default()
+		};
+		let limit = (limit != TextLimit::UNLIMITED)
+			.then_some(StringConstraint::Limit(limit));
+		let most = shape.max_chars.map(|value| StringConstraint::MaxLength {
+			value,
+			behavior: shape.behavior(LexiconBound::MaxChars),
 		});
 		let email = shape.email.then_some(StringConstraint::Email);
 		let format = string
@@ -403,7 +441,7 @@ impl<'a> LexiconReading<'a> {
 		ValueSchema::String(StringSchema {
 			sensitive: shape.sensitive,
 			multiline: shape.multiline,
-			constraints: [least, most, email, format]
+			constraints: [least, most, limit, email, format]
 				.into_iter()
 				.flatten()
 				.collect(),
@@ -723,12 +761,10 @@ mod test {
 			.optional(),
 			field(
 				"title",
-				ValueSchema::String(StringSchema::default().with(
-					StringConstraint::MaxLength {
-						value: 300,
-						behavior: ConstraintBehavior::Error,
-					},
-				)),
+				ValueSchema::String(
+					StringSchema::default()
+						.with(StringConstraint::Limit(TextLimit::new(30, 300))),
+				),
 			),
 		]));
 	}
@@ -748,7 +784,7 @@ mod test {
 				.unwrap()
 				.into_serde::<LexiconSchema>()
 				.unwrap();
-			doc.breaks(LexiconDoc::MAIN, &object(after))
+			doc.broken_by(LexiconDoc::MAIN, &object(after))
 				.unwrap()
 				.into_iter()
 				.map(|change| change.to_string())
@@ -792,5 +828,70 @@ mod test {
 			"`framing` made required".to_string(),
 			"`title` was required and is removed".to_string(),
 		]);
+	}
+
+	/// Another's lexicon is read for all it says, one of a method for the
+	/// shapes beside it, and is written back as it was.
+	#[crate::test]
+	async fn reads_the_whole_language() {
+		let json = r##"{
+			"lexicon": 1,
+			"id": "com.example.search",
+			"defs": {
+				"main": {
+					"type": "query",
+					"description": "Search.",
+					"parameters": { "type": "params", "properties": {} }
+				},
+				"hit": {
+					"type": "object",
+					"required": ["name"],
+					"properties": {
+						"name": { "type": "string", "minLength": 2, "maxLength": 640, "maxGraphemes": 4 },
+						"site": { "type": "string", "format": "uri" },
+						"kind": { "type": "string", "const": "hit" },
+						"size": { "type": "integer", "enum": [2, 4], "maximum": 9 },
+						"seal": { "type": "bytes", "minLength": 2 },
+						"shown": { "type": "boolean", "const": true }
+					}
+				}
+			}
+		}"##;
+		let json = Value::parse_json(json).unwrap();
+		let doc = json.clone().into_serde::<LexiconDoc>().unwrap();
+		Value::from_serde(&doc).unwrap().xpect_eq(json);
+		doc.def_schema(LexiconDoc::MAIN).unwrap_err();
+		let hit = doc.def_schema("hit").unwrap();
+		let mut set = LexiconSet::default();
+		set.insert_doc(doc).unwrap();
+		for (valid, value) in [
+			(
+				true,
+				value!({ "name": "beet" , "site": "https://example.com", "kind": "hit", "size": 4 }),
+			),
+			// four graphemes of more characters
+			(true, value!({ "name": "e\u{301}e\u{301}e\u{301}e\u{301}" })),
+			(false, value!({ "name": "beets" })),
+			(false, value!({ "name": "beet", "site": "example" })),
+			(false, value!({ "name": "beet", "kind": "miss" })),
+			(false, value!({ "name": "beet", "size": 1 })),
+		] {
+			set.validate("com.example.search#hit", &value)
+				.is_ok()
+				.xpect_eq(valid);
+			hit.validate(&mut value.clone())
+				.await
+				.is_empty()
+				.xpect_eq(valid);
+		}
+		// what no field can say is still what a reader refuses
+		for value in [
+			value!({ "name": "b" }),
+			value!({ "name": "beet", "size": 3 }),
+			value!({ "name": "beet", "shown": false }),
+			value!({ "name": "beet", "seal": { "$bytes": "AA" } }),
+		] {
+			set.validate("com.example.search#hit", &value).unwrap_err();
+		}
 	}
 }

@@ -49,11 +49,12 @@ impl ExtensionBuild {
 		dir: &AbsPath,
 		out: &AbsPath,
 	) -> Result<String> {
-		let (parsers, registration, functions) = world
+		let pds = Self::local_pds(BlobStore::new(InMemoryBlobStore::new()))?;
+		let (parsers, compiler, functions) = world
 			.with(|world: &mut World| {
 				(
 					DocParsers::of(world),
-					CrateRegistration::primary(world),
+					PackageCompiler::of_world(world, pds),
 					world.get_resource_or_init::<PageFunctions>().clone(),
 				)
 			})
@@ -93,13 +94,7 @@ impl ExtensionBuild {
 			ExtensionScripts::functions(&functions),
 		)?;
 		let package = Self::release(
-			PackageCompiler::new(
-				parsers,
-				Self::local_pds(BlobStore::new(InMemoryBlobStore::new()))?,
-			)
-			.with_directory(PdsDirectory::network_or_offline())
-			.with_lexicons(default())
-			.with_registration(registration),
+			compiler,
 			&source,
 			&entry,
 			Self::local_pds(BlobStore::new(FsStore::new(

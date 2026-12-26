@@ -49,7 +49,7 @@ impl ButtonVariant {
 ///
 /// `action` renders `type="button"`, the browser's own rule for a button that
 /// does something other than submit the form it sits in: a list control's add
-/// and remove, a schema editor's revert. Without it a button inside a `<form>`
+/// and remove, a scene editor's revert. Without it a button inside a `<form>`
 /// submits, which is what [`Submit`] is fired from.
 #[template]
 pub fn Button(variant: ButtonVariant, #[prop] action: bool) -> impl Bundle {

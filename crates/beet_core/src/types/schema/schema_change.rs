@@ -5,8 +5,8 @@
 //! old schema accepted whether the new one does
 //! ([`ValueSchema::changes_from`]). A record is stored, then read and written
 //! by whoever holds either schema, so its rule is atproto's
-//! ([`ValueSchema::record_breaks_from`]): a field left out was always allowed,
-//! and a value's kind is fixed.
+//! ([`ValueSchema::record_breaks_from`]): what an old reader may refuse of a
+//! new record is as fixed as what a new one may refuse of an old.
 use crate::prelude::*;
 
 /// One difference between two [`ValueSchema`]s, at a field.
@@ -91,17 +91,21 @@ impl ValueSchema {
 			after: resolver,
 			rule: ChangeRule::Passed,
 			compared: default(),
+			untyped: false,
 			changes: default(),
 		}
 		.changes(before, self)
 	}
 
 	/// Each change from `before` that strands a record stored under it, or
-	/// writes one its readers refuse, by atproto's rule: a field's kind
-	/// changed, a bound tightened, a choice dropped, a field added or made
-	/// required, a required one removed, at any depth. Allowed and so not
-	/// listed: a field added that is not required, one removed that was not,
-	/// a bound loosened, a choice gained, and what a group is called.
+	/// writes one its readers refuse, by atproto's rule, at any depth: a
+	/// field's kind changed, a choice of words given a value among them, a
+	/// bound changed, a choice dropped, a field added as required, a required
+	/// one removed, and any made required, optional or nullable. Allowed and
+	/// so not listed: a field added that is not required, one removed that
+	/// was not, a choice gained, what a group is called, and a loosening of
+	/// what the language has no word for ([`LexiconShape`]), a float's bound
+	/// or a value within a map, which no reader of the lexicon alone checks.
 	///
 	/// ```
 	/// # use beet_core::prelude::*;
@@ -135,6 +139,7 @@ impl ValueSchema {
 			after: default(),
 			rule,
 			compared: default(),
+			untyped: false,
 			changes: default(),
 		}
 		.changes(before, self)
@@ -151,9 +156,9 @@ pub(crate) enum ChangeRule {
 	Passed,
 	/// Which changes strand a stored record.
 	Stored,
-	/// [`Stored`](Self::Stored), the old schema read from a lexicon that
-	/// says no more than the language can.
-	Published,
+	/// [`Stored`](Self::Stored), the old schema read from a lexicon
+	/// holding no [`LexiconShape`], so what that would say was never said.
+	Unshaped,
 }
 
 /// One comparison under way.
@@ -164,6 +169,9 @@ struct Comparison<'a> {
 	/// Each pair of documents compared or being compared, so a schema naming
 	/// itself ends.
 	compared: Vec<(DocPath, DocPath)>,
+	/// Whether the values compared are ones no lexicon type describes, ie
+	/// under a map's keys, so a reader of the lexicon alone checks none.
+	untyped: bool,
 	changes: Vec<SchemaChange>,
 }
 
@@ -181,8 +189,8 @@ impl Comparison<'_> {
 	/// Whether the schemas describe stored records.
 	fn is_stored(&self) -> bool { self.rule != ChangeRule::Passed }
 
-	/// Whether the old schema leaves out what its lexicon had no word for.
-	fn is_published(&self) -> bool { self.rule == ChangeRule::Published }
+	/// Whether the old schema leaves out what its lexicon has no word for.
+	fn is_unshaped(&self) -> bool { self.rule == ChangeRule::Unshaped }
 
 	fn push(
 		&mut self,
@@ -203,6 +211,33 @@ impl Comparison<'_> {
 
 	fn widened(&mut self, field: &str, change: impl Into<SmolStr>) {
 		self.push(field, SchemaEffect::Widened, change);
+	}
+
+	/// Push a change taking more values, which for a stored record writes
+	/// ones a reader of the old lexicon refuses, where that `states` it.
+	fn loosened(
+		&mut self,
+		field: &str,
+		states: bool,
+		change: impl Into<SmolStr>,
+	) {
+		match self.is_stored() && states && !self.untyped {
+			true => self.narrowed(field, change),
+			false => self.widened(field, change),
+		}
+	}
+
+	/// Compare within `before` and `after` as values no lexicon type
+	/// describes.
+	fn compare_untyped(
+		&mut self,
+		field: &str,
+		before: &ValueSchema,
+		after: &ValueSchema,
+	) {
+		let around = core::mem::replace(&mut self.untyped, true);
+		self.compare(field, before, after);
+		self.untyped = around;
 	}
 
 	/// Push each change from `before` to `after` at `field`.
@@ -230,12 +265,15 @@ impl Comparison<'_> {
 		match (before, after) {
 			(Any, Any) => {}
 			// an `unknown` was any object, and a string any of its choices
-			(
-				Any,
-				Struct(_) | Map(_) | Enum(_) | Ref(SchemaRef::AtField(_)),
-			)
-			| (String(_), Enum(_) | Entity(_))
-				if self.is_published() => {}
+			(Any, Struct(_) | Map(_) | Ref(SchemaRef::AtField(_)))
+			| (String(_), Entity(_))
+				if self.is_unshaped() => {}
+			(Any, Enum(after))
+				if self.is_unshaped()
+					&& Self::holds(after) == (false, true) => {}
+			(String(_), Enum(after))
+				if self.is_unshaped()
+					&& Self::holds(after) == (true, false) => {}
 			(_, Any) if !self.is_stored() => {
 				self.widened(field, "takes any value")
 			}
@@ -248,7 +286,7 @@ impl Comparison<'_> {
 			}
 			(Null, Optional(_)) => self.widened(field, "takes more than null"),
 			(before, Optional(after)) => {
-				self.widened(field, "may be null");
+				self.loosened(field, true, "may be null");
 				self.compare(field, before, after);
 			}
 			(Optional(_), Null) => self.narrowed(field, "takes only null"),
@@ -284,10 +322,11 @@ impl Comparison<'_> {
 			{
 				self.widened(field, "takes any string")
 			}
-			(Bytes(_), Bytes(_)) if self.is_published() => {}
+			(Bytes(_), Bytes(_)) if self.is_unshaped() => {}
 			(Bytes(before), Bytes(after)) => {
 				self.compare_most(
 					field,
+					true,
 					"byte length",
 					before.max_len,
 					after.max_len,
@@ -360,10 +399,12 @@ impl Comparison<'_> {
 		}
 	}
 
-	/// The change of a least value, a higher one refusing more.
+	/// The change of a least value, a higher one refusing more, one a lexicon
+	/// `states` binding its readers either way.
 	fn compare_least<T: PartialOrd + core::fmt::Display>(
 		&mut self,
 		field: &str,
+		states: bool,
 		what: &str,
 		before: Option<T>,
 		after: Option<T>,
@@ -375,21 +416,26 @@ impl Comparison<'_> {
 				field,
 				format!("raised its minimum {what} from {before} to {after}"),
 			),
-			(Some(before), Some(after)) if after < before => self.widened(
+			(Some(before), Some(after)) if after < before => self.loosened(
 				field,
+				states,
 				format!("lowered its minimum {what} from {before} to {after}"),
 			),
-			(Some(_), None) => {
-				self.widened(field, format!("dropped its minimum {what}"))
-			}
+			(Some(_), None) => self.loosened(
+				field,
+				states,
+				format!("dropped its minimum {what}"),
+			),
 			_ => {}
 		}
 	}
 
-	/// The change of a greatest value, a lower one refusing more.
+	/// The change of a greatest value, a lower one refusing more, one a
+	/// lexicon `states` binding its readers either way.
 	fn compare_most<T: PartialOrd + core::fmt::Display>(
 		&mut self,
 		field: &str,
+		states: bool,
 		what: &str,
 		before: Option<T>,
 		after: Option<T>,
@@ -401,13 +447,16 @@ impl Comparison<'_> {
 				field,
 				format!("lowered its maximum {what} from {before} to {after}"),
 			),
-			(Some(before), Some(after)) if after > before => self.widened(
+			(Some(before), Some(after)) if after > before => self.loosened(
 				field,
+				states,
 				format!("raised its maximum {what} from {before} to {after}"),
 			),
-			(Some(_), None) => {
-				self.widened(field, format!("dropped its maximum {what}"))
-			}
+			(Some(_), None) => self.loosened(
+				field,
+				states,
+				format!("dropped its maximum {what}"),
+			),
 			_ => {}
 		}
 	}
@@ -416,6 +465,7 @@ impl Comparison<'_> {
 	fn compare_pattern<T: PartialEq + core::fmt::Display>(
 		&mut self,
 		field: &str,
+		states: bool,
 		what: &str,
 		before: Option<T>,
 		after: Option<T>,
@@ -424,9 +474,11 @@ impl Comparison<'_> {
 			(before, Some(after)) if before.as_ref() != Some(&after) => {
 				self.narrowed(field, format!("took the {what} `{after}`"))
 			}
-			(Some(before), None) => {
-				self.widened(field, format!("dropped the {what} `{before}`"))
-			}
+			(Some(before), None) => self.loosened(
+				field,
+				states,
+				format!("dropped the {what} `{before}`"),
+			),
 			_ => {}
 		}
 	}
@@ -438,11 +490,18 @@ impl Comparison<'_> {
 		before: &ValueSchema,
 		after: &ValueSchema,
 	) {
-		if self.is_published() && matches!(after, ValueSchema::F64(_)) {
+		// a float is its own def, its bounds only ever in the shape
+		let states = !matches!(after, ValueSchema::F64(_));
+		if self.is_unshaped() && !states {
 			return;
 		}
 		let bounds = |schema: &ValueSchema| {
-			let mut bounds = NumberBounds::refusing(schema).unwrap_or_default();
+			// a lexicon states a bound whether or not beet adjusts to it
+			let mut bounds = match self.is_stored() && states {
+				true => NumberBounds::of(schema),
+				false => NumberBounds::refusing(schema),
+			}
+			.unwrap_or_default();
 			if self.is_stored() && matches!(schema, ValueSchema::U64(_)) {
 				bounds.min = bounds.min.or(Some(0.));
 			}
@@ -450,8 +509,8 @@ impl Comparison<'_> {
 		};
 		let before = bounds(before);
 		let after = bounds(after);
-		self.compare_least(field, "value", before.min, after.min);
-		self.compare_most(field, "value", before.max, after.max);
+		self.compare_least(field, states, "value", before.min, after.min);
+		self.compare_most(field, states, "value", before.max, after.max);
 		// every multiple of the old step is one of the new where the old is
 		let divides = |step: f64, whole: f64| {
 			let ratio = whole / step;
@@ -464,7 +523,7 @@ impl Comparison<'_> {
 					field,
 					format!("loosened its step from {before} to {after}"),
 				),
-			(_, Some(_)) if self.is_published() => {}
+			(_, Some(_)) if self.is_unshaped() => {}
 			(_, Some(after)) => {
 				self.narrowed(field, format!("took a step of {after}"))
 			}
@@ -479,15 +538,21 @@ impl Comparison<'_> {
 		before: &StringSchema,
 		after: &StringSchema,
 	) {
+		// a lexicon states a length whether or not beet adjusts to it
+		let stored = self.is_stored();
+		let binds = |behavior: &ConstraintBehavior| {
+			stored || *behavior == ConstraintBehavior::Error
+		};
 		let least = |schema: &StringSchema| {
 			schema
 				.constraints
 				.iter()
 				.filter_map(|constraint| match constraint {
-					StringConstraint::MinLength {
-						value,
-						behavior: ConstraintBehavior::Error,
-					} => Some(*value),
+					StringConstraint::MinLength { value, behavior }
+						if binds(behavior) =>
+					{
+						Some(*value)
+					}
 					_ => None,
 				})
 				.max()
@@ -498,13 +563,25 @@ impl Comparison<'_> {
 				.constraints
 				.iter()
 				.filter_map(|constraint| match constraint {
-					StringConstraint::MaxLength {
-						value,
-						behavior: ConstraintBehavior::Error,
-					} => Some(*value),
+					StringConstraint::MaxLength { value, behavior }
+						if binds(behavior) =>
+					{
+						Some(*value)
+					}
 					_ => None,
 				})
 				.min()
+		};
+		let limit = |schema: &StringSchema, unit: fn(&TextLimit) -> usize| {
+			schema
+				.constraints
+				.iter()
+				.filter_map(|constraint| match constraint {
+					StringConstraint::Limit(limit) => Some(unit(limit)),
+					_ => None,
+				})
+				.min()
+				.filter(|most| *most != usize::MAX)
 		};
 		let email = |schema: &StringSchema| {
 			schema
@@ -512,12 +589,44 @@ impl Comparison<'_> {
 				.contains(&StringConstraint::Email)
 				.then_some("email")
 		};
-		if !self.is_published() {
-			self.compare_least(field, "length", least(before), least(after));
-			self.compare_most(field, "length", most(before), most(after));
-			self.compare_pattern(field, "format", email(before), email(after));
+		if !self.is_unshaped() {
+			self.compare_least(
+				field,
+				true,
+				"length",
+				least(before),
+				least(after),
+			);
+			self.compare_most(field, true, "length", most(before), most(after));
+			self.compare_pattern(
+				field,
+				false,
+				"format",
+				email(before),
+				email(after),
+			);
 		}
-		self.compare_pattern(field, "format", before.format(), after.format());
+		self.compare_pattern(
+			field,
+			true,
+			"format",
+			before.format(),
+			after.format(),
+		);
+		self.compare_most(
+			field,
+			true,
+			"length in graphemes",
+			limit(before, |limit| limit.graphemes),
+			limit(after, |limit| limit.graphemes),
+		);
+		self.compare_most(
+			field,
+			true,
+			"length in bytes",
+			limit(before, |limit| limit.bytes),
+			limit(after, |limit| limit.bytes),
+		);
 	}
 
 	fn compare_structs(
@@ -556,7 +665,10 @@ impl Comparison<'_> {
 			};
 			match (required(old), required(&new)) {
 				(false, true) => self.narrowed(&path, "made required"),
-				(true, false) => self.widened(&path, "made optional"),
+				// one that may be null says so itself
+				(true, false) if !new.required => {
+					self.loosened(&path, true, "made optional")
+				}
 				_ => {}
 			}
 			self.compare(&path, &old.schema, &new.schema);
@@ -609,7 +721,7 @@ impl Comparison<'_> {
 		for (i, (before, after)) in
 			before.fields.iter().zip(&after.fields).enumerate()
 		{
-			self.compare(
+			self.compare_untyped(
 				&format!("{field}[{i}]"),
 				&before.schema,
 				&after.schema,
@@ -624,14 +736,21 @@ impl Comparison<'_> {
 		after: &ListSchema,
 	) {
 		self.compare(&format!("{field}[]"), &before.item, &after.item);
-		if self.is_published() {
+		if self.is_unshaped() {
 			return;
 		}
 		let least =
 			|schema: &ListSchema| schema.min_items.filter(|least| *least > 0);
-		self.compare_least(field, "item count", least(before), least(after));
+		self.compare_least(
+			field,
+			true,
+			"item count",
+			least(before),
+			least(after),
+		);
 		self.compare_most(
 			field,
+			true,
 			"item count",
 			before.max_items,
 			after.max_items,
@@ -656,7 +775,7 @@ impl Comparison<'_> {
 			(
 				MapSchema::Uniform { value: before },
 				MapSchema::Uniform { value: after },
-			) => self.compare(&format!("{field}[]"), before, after),
+			) => self.compare_untyped(&format!("{field}[]"), before, after),
 			(MapSchema::Keyed, MapSchema::Uniform { value })
 				if **value == ValueSchema::Any =>
 			{
@@ -669,6 +788,19 @@ impl Comparison<'_> {
 				self.narrowed(field, "reads each entry by its key")
 			}
 		}
+	}
+
+	/// Whether some case of `schema` is a word, and whether some holds a
+	/// value: what a lexicon types a choice by, a string, an object or
+	/// neither.
+	fn holds(schema: &EnumSchema) -> (bool, bool) {
+		let any = |holds: bool| {
+			schema
+				.variants
+				.iter()
+				.any(|variant| variant.payload.is_some() == holds)
+		};
+		(any(false), any(true))
 	}
 
 	fn compare_enums(
@@ -698,7 +830,7 @@ impl Comparison<'_> {
 						true => old.name.to_string(),
 						false => format!("{field}.{}", old.name),
 					};
-					self.compare(&path, before, after)
+					self.compare_untyped(&path, before, after)
 				}
 				(None, None) => {}
 				(None, Some(_)) => self.narrowed(
@@ -713,8 +845,11 @@ impl Comparison<'_> {
 		}
 		for new in &after.variants {
 			if find(before, &new.name).is_none() {
-				self.widened(
+				// a lexicon types a choice by what its cases hold
+				let states = Self::holds(before) != Self::holds(after);
+				self.loosened(
 					field,
+					states,
 					format!("gained the choice `{}`", new.name),
 				);
 			}
@@ -1012,7 +1147,7 @@ mod test {
 			// moved, a group renamed, a choice gained, fields added and one
 			// removed that was never required
 			("framing", group("com.example.logo#frame", 9), true),
-			("title", nullable(string()), true),
+			("title", string(), true),
 			("count", int(None, None), false),
 			("tone", choice(&["b", "a", "c"]), true),
 			("done", ValueSchema::Bool(default()), false),
@@ -1039,5 +1174,86 @@ mod test {
 			"`tone` dropped the choice `b`".to_string(),
 			"`due` added as required".to_string(),
 		]);
+	}
+
+	/// A value a reader of the old lexicon refuses is as much a break as one
+	/// the new schema does, but for what no lexicon states.
+	#[crate::test]
+	fn breaks_what_an_old_reader_refuses() {
+		let mutate = ConstraintBehavior::Mutate;
+		let error = ConstraintBehavior::Error;
+		let map = |value| ValueSchema::Map(MapSchema::uniform(value));
+		let valued = |names: &[&str], valued: &str| {
+			let mut schema = match choice(names) {
+				ValueSchema::Enum(schema) => schema,
+				_ => unreachable!(),
+			};
+			schema.variants.push(VariantSchema {
+				name: valued.into(),
+				payload: Some(object(&[("size", string(), true)], false)),
+			});
+			ValueSchema::Enum(schema)
+		};
+		let breaks = |before: ValueSchema, after: ValueSchema| {
+			object(&[("field", after, true)], false)
+				.record_breaks_from(&object(&[("field", before, true)], false))
+				.iter()
+				.map(|change| change.change.to_string())
+				.collect::<Vec<_>>()
+				.join(", ")
+		};
+		for (before, after, expected) in [
+			(string(), optional(string()), "may be null"),
+			(
+				list(string(), None, false),
+				list(optional(string()), None, false),
+				"may be null",
+			),
+			(
+				int(None, Some(3)),
+				int(None, Some(9)),
+				"raised its maximum value from 3 to 9",
+			),
+			(
+				longest(2, mutate),
+				longest(9, mutate),
+				"raised its maximum length from 2 to 9",
+			),
+			(
+				list(string(), Some(1), false),
+				list(string(), None, false),
+				"dropped its maximum item count",
+			),
+			(
+				ValueSchema::string_format(StringFormat::Did),
+				string(),
+				"dropped the format `did`",
+			),
+			// a string, then neither a string nor an object
+			(
+				choice(&["low"]),
+				valued(&["low"], "own"),
+				"gained the choice `own`",
+			),
+			(
+				valued(&[], "own"),
+				valued(&["low"], "own"),
+				"gained the choice `low`",
+			),
+			// what no lexicon states of a value
+			(choice(&["low"]), choice(&["low", "high"]), ""),
+			(valued(&["low"], "own"), valued(&["low", "high"], "own"), ""),
+			(step(0.5), ValueSchema::F64(default()), ""),
+			(text(StringConstraint::Email), string(), ""),
+			(map(int(None, Some(3))), map(int(None, Some(9))), ""),
+			(map(string()), map(optional(string())), ""),
+			(longest(2, error), longest(2, mutate), ""),
+		] {
+			breaks(before, after).xpect_eq(expected.to_string());
+		}
+		object(&[("title", string(), false)], false)
+			.record_breaks_from(&object(&[("title", string(), true)], false))[0]
+			.to_string()
+			.xpect_eq("`title` made optional");
 	}
 }

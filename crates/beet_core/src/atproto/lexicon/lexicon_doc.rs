@@ -113,15 +113,16 @@ pub struct LexiconSchema {
 }
 
 /// What a [`LexiconSchema`] describes, tagged by its `type` as the lexicon
-/// language writes it: the types beet reads and generates, so a lexicon
-/// declaring another (a `query`) does not read as a [`LexiconDoc`].
+/// language writes it. A method's def is held as it is written, beet reading
+/// the values beside it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum LexiconKind {
 	/// A record collection, only ever a lexicon's `main`.
 	Record {
 		/// The kind of rkey a record is stored at: `tid`, `nsid`, `any` or
-		/// `literal:<key>`.
+		/// `literal:<key>`, `any` where a lexicon leaves it out.
+		#[serde(default = "LexiconKind::any_key")]
 		key: SmolStr,
 		/// The record's body, an [`Object`](Self::Object).
 		record: Box<LexiconSchema>,
@@ -136,6 +137,9 @@ pub enum LexiconKind {
 		/// What an absent property reads.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		default: Option<bool>,
+		/// The only value allowed.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		r#const: Option<bool>,
 	},
 	/// An integer within the data model's `i64`.
 	Integer(LexiconInteger),
@@ -144,6 +148,9 @@ pub enum LexiconKind {
 	/// Raw bytes, `$bytes` in json.
 	#[serde(rename_all = "camelCase")]
 	Bytes {
+		/// The fewest bytes held.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		min_length: Option<usize>,
 		/// The most bytes held.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		max_length: Option<usize>,
@@ -185,11 +192,26 @@ pub enum LexiconKind {
 		/// never a restriction.
 		collections: Vec<Nsid>,
 	},
+	/// A method reading, only ever a lexicon's `main`, as it is written.
+	Query(BTreeMap<SmolStr, Value>),
+	/// A method writing, only ever a lexicon's `main`, as it is written.
+	Procedure(BTreeMap<SmolStr, Value>),
+	/// A stream of events, only ever a lexicon's `main`, as it is written.
+	Subscription(BTreeMap<SmolStr, Value>),
+	/// What an app may ask of an account, only ever a lexicon's `main`, as
+	/// it is written.
+	PermissionSet(BTreeMap<SmolStr, Value>),
 }
 
 /// What a [`LexiconKind::Integer`] holds.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LexiconInteger {
+	/// The only value allowed.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub r#const: Option<i64>,
+	/// The only values allowed, empty for any.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub r#enum: Vec<i64>,
 	/// The least value allowed.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub minimum: Option<i64>,
@@ -208,12 +230,18 @@ pub struct LexiconString {
 	/// What the string holds, a [`StringFormat`] by its lexicon name.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub format: Option<SmolStr>,
+	/// The only value allowed.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub r#const: Option<SmolStr>,
 	/// The fewest UTF-8 bytes held.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub min_length: Option<usize>,
 	/// The most UTF-8 bytes held.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub max_length: Option<usize>,
+	/// The fewest graphemes held.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub min_graphemes: Option<usize>,
 	/// The most graphemes held, ie an accented letter one however it is
 	/// written.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -393,11 +421,15 @@ impl LexiconSchema {
 			| LexiconKind::CidLink
 			| LexiconKind::Blob
 			| LexiconKind::Unknown
-			| LexiconKind::Token => {}
+			| LexiconKind::Token
+			| LexiconKind::Query(_)
+			| LexiconKind::Procedure(_)
+			| LexiconKind::Subscription(_)
+			| LexiconKind::PermissionSet(_) => {}
 		}
 		if let Some(shape) = &mut self.shape {
 			shape.order.iter_mut().for_each(rewrite_str);
-			shape.undeclared = core::mem::take(&mut shape.undeclared)
+			shape.untyped = core::mem::take(&mut shape.untyped)
 				.into_iter()
 				.map(|(mut key, schema)| {
 					rewrite_str(&mut key);
@@ -413,6 +445,8 @@ impl LexiconSchema {
 }
 
 impl LexiconKind {
+	fn any_key() -> SmolStr { SmolStr::new_static("any") }
+
 	/// The `type` this kind is tagged by, as a lexicon spells it, ie
 	/// `cid-link`.
 	pub fn as_str(&self) -> &'static str {
@@ -432,6 +466,10 @@ impl LexiconKind {
 			Self::Unknown => "unknown",
 			Self::Token => "token",
 			Self::Space { .. } => "space",
+			Self::Query(_) => "query",
+			Self::Procedure(_) => "procedure",
+			Self::Subscription(_) => "subscription",
+			Self::PermissionSet(_) => "permission-set",
 		}
 	}
 }

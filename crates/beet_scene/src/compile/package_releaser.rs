@@ -896,8 +896,9 @@ impl PackageReleaser {
 	/// under that, by atproto's rule ([`ValueSchema::record_breaks_from`]):
 	/// each break named with its collection or shape and its field, and
 	/// atproto's fix. One no release that reads declares is compared with
-	/// the lexicon last published at its id, one first published with
-	/// nothing.
+	/// the lexicon last published at its id, as is every group and document
+	/// published beside them, whose name a stranger's lexicon may refer to.
+	/// One first published is compared with nothing.
 	async fn assert_evolves(
 		&self,
 		body: &EntityBodyRecord,
@@ -922,7 +923,14 @@ impl PackageReleaser {
 		let collections = body.try_get::<Collections>()?.unwrap_or_default();
 		let defs = body.try_get::<SchemaDefs>()?.unwrap_or_default();
 		// refused here too where one has no lexicon form
-		collections.lexicons(&defs)?;
+		let lexicons = collections.lexicons(&defs)?;
+		let mut published = BTreeMap::new();
+		for doc in lexicons.docs() {
+			let rkey = Rkey::parse(doc.id.as_str())?;
+			if let Some(entry) = public.get::<LexiconDoc>(&rkey).await? {
+				published.insert(doc.id.clone(), (entry.value, doc));
+			}
+		}
 		// each shape stored values are of, with the one released before it
 		let shapes = collections
 			.0
@@ -941,41 +949,70 @@ impl PackageReleaser {
 				)
 					.xsome()
 			})
-			.chain(defs.published().map(|(def, schema)| {
+			.chain(defs.offered().map(|(def, schema)| {
 				let released = before_defs
-					.published()
+					.offered()
 					.find(|(released, _)| *released == def)
 					.map(|(_, schema)| schema);
 				("schema", "name", def.clone(), schema, released)
 			}));
-		for (kind, renamed, def, fields, released) in shapes {
-			let breaks = match released {
-				Some(released) => fields.record_breaks_from(released),
-				None => match public
-					.get::<LexiconDoc>(&Rkey::parse(def.lexicon().as_str())?)
-					.await?
-					.filter(|entry| entry.value.defs.contains_key(def.name()))
+		let listed = |breaks: &[SchemaChange]| {
+			breaks
+				.iter()
+				.map(ToString::to_string)
+				.collect::<Vec<_>>()
+				.join("; ")
+		};
+		// each side read from its lexicon, so what one names stands alike
+		let since_published = |def: &DefId| -> Result<Vec<SchemaChange>> {
+			match published.get(&def.lexicon()) {
+				Some((before, after))
+					if before.defs.contains_key(def.name()) =>
 				{
-					Some(published) => {
-						published.value.breaks(def.name(), fields)?
-					}
-					None => continue,
-				},
-			};
-			if breaks.is_empty() {
-				continue;
+					before.broken_by(def.name(), &after.def_schema(def.name())?)
+				}
+				_ => Vec::new().xok(),
 			}
-			bevybail!(
-				"the {kind} `{def}` changed from what it last published in \
-				 ways that strand the records stored under it: {}. Keep the \
-				 old field and add a new one under a new name, or give the \
-				 {kind} a new {renamed}",
-				breaks
-					.iter()
-					.map(ToString::to_string)
-					.collect::<Vec<_>>()
-					.join("; ")
-			);
+		};
+		let mut compared = Vec::new();
+		for (kind, renamed, def, fields, released) in shapes {
+			let (since, breaks) = match released {
+				Some(released) => {
+					("its last release", fields.record_breaks_from(released))
+				}
+				None => ("the lexicon last published", since_published(&def)?),
+			};
+			if !breaks.is_empty() {
+				bevybail!(
+					"the {kind} `{def}` changed from {since} in ways that \
+					 strand the records stored under it or the readers of \
+					 its lexicon: {}. Keep the old field and add a new one \
+					 under a new name, or give the {kind} a new {renamed}",
+					listed(&breaks)
+				);
+			}
+			compared.push(def);
+		}
+		// a group or a document takes a def of its own, which may be one
+		// published for another
+		for (_, after) in published.values() {
+			for name in after.defs.keys() {
+				let def = DefId::new(&after.id, name)?;
+				if compared.contains(&def) {
+					continue;
+				}
+				let breaks = since_published(&def)?;
+				if !breaks.is_empty() {
+					bevybail!(
+						"`{def}` is published already for another shape, \
+						 which a stranger's lexicon may refer to: {}. Rename \
+						 the field or the document it is taken from, or \
+						 offer the document under a name of its own with \
+						 `<SchemaDef>`",
+						listed(&breaks)
+					);
+				}
+			}
 		}
 		OK
 	}
@@ -1481,7 +1518,7 @@ mod test {
 	}
 
 	/// A shape offered by its id is published in its lexicon and evolves as
-	/// a collection's fields do: a bound tightened is refused naming the id,
+	/// a collection's fields do: a bound moved is refused naming the id,
 	/// and one no longer offered stays published.
 	#[beet_core::test]
 	async fn an_offered_shape_evolves_as_a_collection_does() {
@@ -1530,9 +1567,77 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("`org.beet.todos.shapes#item`")
+			.xpect_contains("changed from its last release")
 			.xpect_contains("lowered its maximum value from 5 to 4");
-		publish(6, &["item"]).await.unwrap();
+		publish(6, &["item", "place"])
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("raised its maximum value from 5 to 6");
+		publish(5, &["item"]).await.unwrap();
 		defs().await.xpect_eq(vec!["item", "place"]);
+	}
+
+	/// A shape naming itself and another's, no longer offered then offered
+	/// again as it was, is no change from the lexicon last published.
+	#[beet_core::test]
+	async fn an_unchanged_shape_is_offered_again() {
+		let source = todos("0.0.3").await;
+		let mut people = LexiconSet::default();
+		people
+			.insert_value_schema(
+				&DefId::parse("com.example.people#author").unwrap(),
+				&ValueSchema::Struct(StructSchema {
+					fields: vec![NamedFieldSchema::new(
+						"name",
+						ValueSchema::String(default()),
+					)],
+					..default()
+				}),
+			)
+			.unwrap();
+		let lexicons = PublishedLexicons::offline()
+			.with_lexicon(people.get("com.example.people").unwrap().clone());
+		let id = "org.beet.todos.shapes#comment";
+		let publish = async |defs: String| {
+			write(&source, &[
+				(
+					"todos/Comment.bsx".into(),
+					format!(
+						r#"<StringField name="text"/>
+<SchemaField name="author" schema="com.example.people#author"/>
+<ListField name="replies"><SchemaField schema="{id}"/></ListField>"#
+					),
+				),
+				(
+					ENTRY.into(),
+					format!(r#"<Package name="todos" version="0.0.3"/>{defs}"#),
+				),
+			])
+			.await;
+			let compiled = compiler(&source)
+				.with_lexicons(lexicons.clone())
+				.compile(&source, &FwdPath::new(ENTRY).unwrap())
+				.await?;
+			let released =
+				releaser(&source).release(&compiled.package_record).await?;
+			releaser(&source).publish(&released.record, false).await
+		};
+		let offer =
+			format!(r#"<SchemaDef name="{id}" document="Comment.bsx"/>"#);
+		publish(offer.clone()).await.unwrap();
+		source
+			.remove(&fwd_path!("todos/Comment.bsx"))
+			.await
+			.unwrap();
+		write(&source, &files("0.0.3", "about")).await;
+		let released = release(&source).await.unwrap();
+		releaser(&source)
+			.publish(&released.record, false)
+			.await
+			.unwrap();
+		// the newest release offers it no more, so the lexicon answers
+		publish(offer).await.unwrap();
 	}
 
 	/// A group is published as a def, and a document a field names as one of
@@ -1608,16 +1713,27 @@ mod test {
 		public(&source).put(&older.rkeyed().unwrap()).await.unwrap();
 		let style =
 			r#"<GroupField name="style"><BoolField name="flat"/></GroupField>"#;
-		publish(&format!("{}{style}", fields("Cover", 10)))
+		publish(&format!("{}{style}", fields("Cover", 9)))
 			.await
 			.unwrap();
 		defs()
 			.await
 			.xpect_eq(vec!["cover", "framing", "main", "style"]);
-		publish(&fields("Sleeve", 10)).await.unwrap();
+		publish(&fields("Sleeve", 9)).await.unwrap();
 		defs()
 			.await
 			.xpect_eq(vec!["cover", "framing", "main", "sleeve", "style"]);
+		// a name once published stays the shape it was
+		let other =
+			r#"<GroupField name="style"><U8Field name="flat"/></GroupField>"#;
+		publish(&format!("{}{other}", fields("Sleeve", 9)))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`org.beet.todos.todo#style` is published already")
+			.xpect_contains(
+				"`flat` changed from a boolean to an unsigned integer",
+			);
 	}
 
 	/// The todos package at `version`, its card exported and declaring

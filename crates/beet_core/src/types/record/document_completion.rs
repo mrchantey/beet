@@ -54,24 +54,10 @@ impl DocumentSchema {
 		value: Option<Value>,
 	) -> Result<Value> {
 		let mut value = self.fill_in(resolver, value).value;
-		let found = self.schema.validate_stored_in(resolver, &mut value).await;
-		if !found.refused.is_empty() {
-			bevybail!(
-				"the design {design} is not one of `{document}`: {}",
-				found
-					.refused
-					.iter()
-					.map(|error| error.to_string())
-					.collect::<Vec<_>>()
-					.join(", ")
-			);
-		}
-		for key in &found.undeclared {
-			warn!(
-				"the design {design} holds `{key}`, which `{document}` does \
-				 not declare: remove it, or declare the field again"
-			);
-		}
+		self.schema
+			.validate_stored_in(resolver, &mut value)
+			.await
+			.check(&format!("the design {design} of `{document}`"))?;
 		value.xok()
 	}
 

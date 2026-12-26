@@ -61,8 +61,8 @@ use alloc::collections::BTreeMap;
 /// - A record reads its fields' defaults under what is stored, checked as it
 ///   is read and never rewritten by a read, a value they refuse failing the
 ///   whole record ([`RecordFailure`]); the fields change only by a release,
-///   which refuses a change stranding stored records
-///   ([`ValueSchema::record_breaks_from`]).
+///   which refuses a change stranding stored records or the readers of its
+///   lexicon ([`ValueSchema::record_breaks_from`]).
 /// - `read`, `create`, `delete` and `set` grant the collection's verbs, and a
 ///   field's `set` or a [`CounterField`]'s `increment` and `decrement` its
 ///   own, each a comma separated list of [`Grantee`]s; a verb nobody grants
@@ -526,7 +526,7 @@ impl Collections {
 	/// Errors when a field has no lexicon form.
 	pub fn lexicons(&self, schema_defs: &SchemaDefs) -> Result<LexiconSet> {
 		let mut set = LexiconSet::default();
-		for (def, schema) in schema_defs.published() {
+		for (def, schema) in schema_defs.offered() {
 			set.insert_value_schema(def, schema)?;
 		}
 		for decl in self.0.iter().filter(|decl| !decl.typed) {
@@ -535,7 +535,7 @@ impl Collections {
 		// a def a field refers to by its id is its own publisher's
 		set.retain(|id| {
 			self.0.iter().any(|decl| decl.name == *id)
-				|| schema_defs.published().any(|(def, _)| def.lexicon() == *id)
+				|| schema_defs.offered().any(|(def, _)| def.lexicon() == *id)
 		})
 		.xok()
 	}

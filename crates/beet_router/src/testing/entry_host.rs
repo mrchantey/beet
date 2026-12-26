@@ -109,7 +109,7 @@ impl<S: PaintedSurface> EntryHost<S> {
 		.insert_resource(TimeUpdateStrategy::ManualDuration(Self::FRAME))
 		.insert_resource(pkg_config!())
 		// a suite reads no lexicon over the network, only those it gives
-		.insert_resource(CollectionLexicons::offline());
+		.insert_resource(PublishedLexicons::offline());
 		// the primary registration a binary spawns, here one painting the
 		// surface, so an entry's `<RequireCfg>` checks against it
 		app.world_mut().spawn(

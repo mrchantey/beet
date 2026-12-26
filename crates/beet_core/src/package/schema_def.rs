@@ -71,8 +71,9 @@ impl SceneMeta for SchemaDef {
 
 /// `org.beet.core#schemaDefs`, every shape a package names by its def id
 /// where no Rust type has it: those its entry offers ([`SchemaDef`]) and
-/// those its documents read of others (`<SchemaField schema=".."/>`), each
-/// held whole as the compile read it. So a release holds what its forms
+/// those its documents read of others (`<SchemaField schema=".."/>`). One
+/// offered is held whole, and one of another's as it was read, each shape it
+/// names held beside it. So a release holds what its forms
 /// draw and its stores check, and a runtime of it reads no lexicon.
 #[derive(
 	Debug,
@@ -94,8 +95,9 @@ impl SchemaDefs {
 		self.0.get(def)?.schema.as_ref()
 	}
 
-	/// Each shape the package publishes itself, by its def id.
-	pub fn published(&self) -> impl Iterator<Item = (&DefId, &ValueSchema)> {
+	/// Each shape the package offers itself, by its def id: what it
+	/// publishes.
+	pub fn offered(&self) -> impl Iterator<Item = (&DefId, &ValueSchema)> {
 		self.0.iter().filter_map(|(def, decl)| match &decl.source {
 			SchemaDefSource::Document(_) => {
 				decl.schema.as_ref().map(|schema| (def, schema))
@@ -110,7 +112,10 @@ impl SchemaDefs {
 	/// ## Errors
 	/// Errors when one document is offered under two, since a use of it
 	/// refers to one.
-	pub fn offered(&self, entry: &FwdPath) -> Result<BTreeMap<FwdPath, DefId>> {
+	pub fn offered_paths(
+		&self,
+		entry: &FwdPath,
+	) -> Result<BTreeMap<FwdPath, DefId>> {
 		let mut offered = BTreeMap::new();
 		for (def, decl) in &self.0 {
 			let SchemaDefSource::Document(document) = &decl.source else {

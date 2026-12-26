@@ -72,12 +72,14 @@ impl DeclaredLexicons {
 	) -> Result<ConvergeReport> {
 		let mut lexicons = self.lexicons.clone();
 		if !prune {
-			lexicons.keep_defs(
-				pds.list::<LexiconDoc>()
-					.await?
-					.into_iter()
-					.map(|entry| entry.value),
-			);
+			let ids = lexicons
+				.docs()
+				.map(|doc| Rkey::parse(doc.id.as_str()))
+				.collect::<Result<Vec<_>>>()?;
+			for id in ids {
+				let published = pds.get::<LexiconDoc>(&id).await?;
+				lexicons.keep_defs(published.map(|entry| entry.value));
+			}
 		}
 		let wanted = lexicons
 			.docs()
@@ -144,6 +146,37 @@ mod test {
 			.unwrap()
 			.value
 			.xpect_eq(doc.clone());
+	}
+
+	/// A repo holding a record no lexicon reads, under an id beet does not
+	/// generate, is published to beside it.
+	#[beet_core::test]
+	async fn publishes_beside_an_unreadable_lexicon() {
+		let pds = Pds::temp();
+		pds.put_record(
+			&LexiconDoc::COLLECTION,
+			Rkeyed::new(
+				Rkey::parse("com.example.newer").unwrap(),
+				AtprotoValue::from_serde(&value!({
+					"$type": "com.atproto.lexicon.schema",
+					"lexicon": 1,
+					"id": "com.example.newer",
+					"defs": { "main": { "type": "hologram" } }
+				}))
+				.unwrap(),
+			),
+		)
+		.await
+		.unwrap();
+		pds.list::<LexiconDoc>().await.unwrap_err();
+		let lexicons = rehearsal(pds.clone());
+		lexicons
+			.publish(&pds, false)
+			.await
+			.unwrap()
+			.created
+			.len()
+			.xpect_eq(lexicons.lexicons.docs().count());
 	}
 
 	/// A lexicon under the authority that beet no longer generates is an
