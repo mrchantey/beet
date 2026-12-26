@@ -274,10 +274,13 @@ pub(super) fn drop_lease_with_subject(
 
 /// Observer: a view activated, ie pressed or on `Enter`, takes its subject's
 /// lease for whoever is at its surface. Anyone but the owner goes on
-/// watching.
+/// watching, and so does one who dragged across it ([`ViewDrag`]).
 pub(super) fn take_on_activate(
 	ev: On<PointerUp>,
-	views: Query<(), (With<SubjectRef>, Without<LeaseHolderOf>)>,
+	views: Query<
+		(),
+		(With<SubjectRef>, Without<LeaseHolderOf>, Without<ViewDrag>),
+	>,
 	mut leases: LeaseQuery,
 ) -> Result {
 	let view = ev.event_target();

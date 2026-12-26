@@ -510,11 +510,12 @@ pub(crate) struct CharcellQuery<'w, 's> {
 				Option<&'static IntrinsicAspect>,
 				Option<&'static CellDrawing>,
 				Option<&'static PixelFrame>,
-				Option<&'static SubjectRef>,
+				Option<(&'static SubjectRef, Option<&'static CellGrid>)>,
 			),
 		),
 	>,
-	// what the subject of each view gives it
+	// what the subject of each view gives it, but for a view showing a grid
+	// of its own
 	subjects: Query<'w, 's, SubjectContent>,
 	// the flow `child_nodes` reads, shared with every phase's traversal.
 	tree: CharcellTree<'w, 's>,
@@ -595,9 +596,14 @@ impl CharcellQuery<'_, '_> {
 			aspect,
 			drawing,
 			picture,
-			subject: subject
-				.and_then(|subject| self.subjects.get(subject.subject()).ok())
-				.and_then(ViewContent::of),
+			subject: subject.and_then(|(subject, own)| {
+				own.map(ViewContent::Cells).or_else(|| {
+					self.subjects
+						.get(subject.subject())
+						.ok()
+						.and_then(ViewContent::of)
+				})
+			}),
 			focused: self.is_focused(entity),
 			typing: self.cells.contains(entity),
 		})

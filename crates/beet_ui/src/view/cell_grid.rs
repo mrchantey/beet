@@ -10,6 +10,9 @@ use bevy::math::UVec2;
 ///
 /// Only a cell's symbol, style and link are its own: a view paints it as the
 /// view's, so a press on it lands on the view.
+///
+/// On a view it is what that view alone shows in place of its subject's, ie
+/// an earlier part of it or a selection made there.
 #[derive(Clone, Component, Get, SetWith)]
 pub struct CellGrid {
 	/// The cells.
@@ -19,6 +22,10 @@ pub struct CellGrid {
 	/// swapped. `None` while the subject hides it.
 	#[get(copy)]
 	cursor: Option<UVec2>,
+	/// The first and last cell selected, every cell between them in reading
+	/// order with them, drawn with their colors swapped.
+	#[get(copy)]
+	selection: Option<(UVec2, UVec2)>,
 }
 
 impl CellGrid {
@@ -27,6 +34,16 @@ impl CellGrid {
 		Self {
 			buffer: Buffer::new(size),
 			cursor: None,
+			selection: None,
+		}
+	}
+
+	/// The grid of `buffer`'s cells, no cursor shown.
+	pub fn from_buffer(buffer: Buffer) -> Self {
+		Self {
+			buffer,
+			cursor: None,
+			selection: None,
 		}
 	}
 
@@ -36,14 +53,23 @@ impl CellGrid {
 	/// The cells, to write.
 	pub fn buffer_mut(&mut self) -> &mut Buffer { &mut self.buffer }
 
+	/// Whether `position` is among the cells selected.
+	fn is_selected(&self, position: UVec2) -> bool {
+		let place = |position: UVec2| (position.y, position.x);
+		self.selection.is_some_and(|(first, last)| {
+			(place(first)..=place(last)).contains(&place(position))
+		})
+	}
+
 	/// Moves the cursor to `cursor`, or hides it.
 	pub fn set_cursor(&mut self, cursor: Option<UVec2>) {
 		self.cursor = cursor;
 	}
 
 	/// The cells `view` paints, each with its place: what is blank left out
-	/// for the view's own background to show, and the cursor's drawn in the
-	/// opposite of its colors, `base` those of a cell setting none.
+	/// for the view's own background to show, and the cursor's and those
+	/// selected drawn in the opposite of their colors, `base` those of a cell
+	/// setting none.
 	pub(crate) fn painted(
 		&self,
 		view: Entity,
@@ -54,8 +80,9 @@ impl CellGrid {
 			move |(index, cell)| {
 				let position =
 					UVec2::new(index as u32 % width, index as u32 / width);
-				let is_cursor = self.cursor == Some(position);
-				if !is_cursor && *cell == Cell::BLANK {
+				let is_swapped =
+					self.cursor == Some(position) || self.is_selected(position);
+				if !is_swapped && *cell == Cell::BLANK {
 					return None;
 				}
 				let mut painted = Cell {
@@ -68,7 +95,7 @@ impl CellGrid {
 					entity: Some(view),
 					..cell.clone()
 				};
-				if is_cursor {
+				if is_swapped {
 					let style = &mut painted.style;
 					let foreground = style.foreground.or(base.foreground);
 					let background = style.background.or(base.background);
