@@ -110,7 +110,7 @@ impl RouteTree {
 			}
 			// the node at the path's last segment, or the root for an empty one
 			Self::assert_unique(node.route.as_ref(), &action_node)?;
-			node.route = Some(action_node);
+			node.route.get_or_insert(action_node);
 		}
 
 		/// Build the [`RouteTree`] at `segments`, children sorted by path.
@@ -148,12 +148,14 @@ impl RouteTree {
 	}
 
 	/// Refuse a second route at a path one url space already answers, naming
-	/// both entities, ie two `<StoreToolset/>`s under one agent's router.
+	/// both entities, ie two `<StoreToolset/>`s under one agent's router, but
+	/// where each says it is shared ([`SharedRoute`]).
 	fn assert_unique(
 		existing: Option<&ActionNode>,
 		node: &ActionNode,
 	) -> Result {
 		match existing {
+			Some(existing) if existing.is_shared && node.is_shared => OK,
 			Some(existing) => bevybail!(
 				"Duplicate route: {} and {} both answer `/{}` in one url space",
 				existing.entity,
@@ -732,6 +734,7 @@ mod test {
 				path: PathPattern::new("foo").unwrap(),
 				method: None,
 				is_page_route: false,
+				is_shared: false,
 				description: None,
 			},
 			ActionNode {
@@ -741,6 +744,7 @@ mod test {
 				path: PathPattern::new("foo").unwrap(),
 				method: None,
 				is_page_route: false,
+				is_shared: false,
 				description: None,
 			},
 		];
@@ -761,6 +765,7 @@ mod test {
 				path: PathPattern::new(":foo").unwrap(),
 				method: None,
 				is_page_route: false,
+				is_shared: false,
 				description: None,
 			},
 			ActionNode {
@@ -770,6 +775,7 @@ mod test {
 				path: PathPattern::new(":bar").unwrap(),
 				method: None,
 				is_page_route: false,
+				is_shared: false,
 				description: None,
 			},
 		];
@@ -790,6 +796,7 @@ mod test {
 				path: PathPattern::new("foo").unwrap(),
 				method: None,
 				is_page_route: false,
+				is_shared: false,
 				description: None,
 			},
 			ActionNode {
@@ -799,6 +806,7 @@ mod test {
 				path: PathPattern::new(":bar").unwrap(),
 				method: None,
 				is_page_route: false,
+				is_shared: false,
 				description: None,
 			},
 		];
@@ -818,6 +826,7 @@ mod test {
 			path: PathPattern::new(path).unwrap(),
 			method: None,
 			is_page_route: false,
+			is_shared: false,
 			description: None,
 		}
 	}
@@ -852,6 +861,33 @@ mod test {
 		}
 	}
 
+	/// A path several parts of a url space declare, each saying it is shared,
+	/// is answered by the first, and refused where only one says so.
+	#[beet_core::test]
+	fn shares_a_route() {
+		let mut world = World::new();
+		let [first, second] = [(); 2].map(|_| world.spawn_empty().id());
+		let nodes = |second_is_shared: bool| {
+			[(first, true), (second, second_is_shared)]
+				.map(|(entity, is_shared)| ActionNode {
+					entity,
+					is_shared,
+					..node_at("did.json")
+				})
+				.to_vec()
+		};
+		RouteTree::from_nodes(nodes(true))
+			.unwrap()
+			.find(&["did.json"])
+			.unwrap()
+			.entity
+			.xpect_eq(first);
+		RouteTree::from_nodes(nodes(false))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("Duplicate route");
+	}
+
 	#[beet_core::test]
 	fn allows_different_static_paths() {
 		let nodes = vec![
@@ -862,6 +898,7 @@ mod test {
 				path: PathPattern::new("foo").unwrap(),
 				method: None,
 				is_page_route: false,
+				is_shared: false,
 				description: None,
 			},
 			ActionNode {
@@ -871,6 +908,7 @@ mod test {
 				path: PathPattern::new("bar").unwrap(),
 				method: None,
 				is_page_route: false,
+				is_shared: false,
 				description: None,
 			},
 		];

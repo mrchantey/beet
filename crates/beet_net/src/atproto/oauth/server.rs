@@ -108,6 +108,12 @@ impl TokenRefusal {
 	/// older than the server keeps one.
 	pub const INVALID_GRANT: &'static str = "invalid_grant";
 
+	/// Whether `err` is a refusal of the scope asked for.
+	pub fn is_of_scope(err: &BevyError) -> bool {
+		err.downcast_ref::<Self>()
+			.is_some_and(|refusal| refusal.code == "invalid_scope")
+	}
+
 	/// Whether `err` is a refusal of a grant that is over, which only a sign
 	/// in mends.
 	pub fn is_over(err: &BevyError) -> bool {

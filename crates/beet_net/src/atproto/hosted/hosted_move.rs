@@ -1,6 +1,7 @@
 //! An account's move between hosts: what a [`HostedPds`] writes out and takes
 //! in.
 use super::hosted_batch::*;
+use super::repo_export::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
@@ -8,37 +9,40 @@ use bytes::Bytes;
 impl HostedPds {
 	/// The public repo whole, as the archive another host imports.
 	pub async fn export(&self) -> Result<Vec<u8>> {
-		self.whole(|| self.export_now()).await
+		let bytes = self.export_body().await?.into_bytes_within(usize::MAX);
+		bytes.await?.to_vec().xok()
 	}
 
-	async fn export_now(&self) -> Result<Vec<u8>> {
-		let Some(commit) = self.commit().await? else {
-			return Err(self.missing_repo());
-		};
-		let (root, _) = commit.block()?;
-		let mut blocks = self
-			.rows
-			.table::<HostedBlock>()
-			.get_all()
-			.await?
-			.into_iter()
-			.map(|block| {
-				(block.cid, Bytes::copy_from_slice(block.bytes.as_bytes()?))
-					.xok()
-			})
-			.collect::<Result<Vec<_>>>()?;
-		// the commit first, so a reader streaming the archive has it
-		blocks.sort_by_key(|(cid, _)| *cid != root);
-		let mut seen = HashSet::<Cid>::default();
-		for record in self.records(HostedRepo::PUBLIC).await? {
-			if seen.insert(record.cid.clone()) {
-				blocks.push((
-					record.cid,
-					MediaType::DagCbor.serialize(&record.value)?.into(),
-				));
-			}
-		}
-		RepoCar::write(&root, blocks)
+	/// [`export`](Self::export) sent as it is read, whatever the repo comes to
+	/// never held whole. It breaks off where a write takes what is yet to be
+	/// read, which its reader asks for again.
+	pub async fn export_body(&self) -> Result<Body> {
+		RepoExport::body(self).await
+	}
+
+	/// The cid of the public repo's commit, and every block that is no record,
+	/// that commit's first, as a reader of the archive looks for it.
+	pub(super) async fn tree_blocks(&self) -> Result<(Cid, Vec<(Cid, Bytes)>)> {
+		self.whole(async || {
+			let Some(commit) = self.commit().await? else {
+				return Err(self.missing_repo());
+			};
+			let (root, _) = commit.block()?;
+			let mut blocks = self
+				.rows
+				.table::<HostedBlock>()
+				.get_all()
+				.await?
+				.into_iter()
+				.map(|block| {
+					let bytes = Bytes::copy_from_slice(block.bytes.as_bytes()?);
+					(block.cid, bytes).xok()
+				})
+				.collect::<Result<Vec<_>>>()?;
+			blocks.sort_by_key(|(cid, _)| *cid != root);
+			(root, blocks).xok()
+		})
+		.await
 	}
 
 	/// Replace the public repo with `archive`'s, signing it anew: what a move

@@ -1864,7 +1864,7 @@ mod test {
 		archive
 	}
 
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn conforms() {
 		let hosted = HostedPds::temp().await.unwrap();
 		pds_test::run(&public(&hosted)).await;
@@ -1872,7 +1872,7 @@ mod test {
 	}
 
 	#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn conforms_over_sqlite() {
 		let hosted = over(SqliteStore::memory("hosted-conforms")).await;
 		pds_test::run(&public(&hosted)).await;

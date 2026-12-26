@@ -35,9 +35,27 @@ pub struct UserAccount {
 	/// the answer they paste back ([`SignInPaste`]). A browser leaves for it
 	/// instead.
 	pub consent: Option<SmolStr>,
+	/// What the server keeping the account cannot do that the package asked
+	/// of it, and what works without, in words for its user.
+	pub lacks: Option<SmolStr>,
 }
 
 impl UserAccount {
+	/// What a package keeping records in its user's account says where the
+	/// account's server keeps no private space.
+	pub const NO_SPACE: &'static str = "The server keeping your account has no \
+	                                    private spaces yet, so what you save \
+	                                    here stays on this device and reaches \
+	                                    no other of yours. Everything else \
+	                                    works.";
+
+	/// What it says there where the account is the only place for them.
+	pub const NO_STORE: &'static str = "The server keeping your account has no \
+	                                    private spaces yet, which is where this \
+	                                    page keeps what you make, so nothing \
+	                                    you change here is saved. Everything \
+	                                    you can read still works.";
+
 	/// The entity standing for the one user of a runtime that is theirs, a
 	/// browser's or a terminal's.
 	pub async fn of_runtime(world: &AsyncWorld) -> AsyncEntity {

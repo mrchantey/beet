@@ -179,6 +179,7 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(
 				AccountTables::landed::<beet_net::prelude::HomeTableStore>,
 			)
+			.register_type::<KeptRecords>()
 			.add_observer(RuntimeFollower::landed)
 			.add_observer(
 				AccountTables::landed::<beet_net::prelude::DeviceTablesOf>,
@@ -186,6 +187,7 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(LandDeviceTables::opened)
 			.add_observer(LandDeviceTables::linked)
 			.add_observer(LandDeviceTables::closed)
+			.add_observer(crate::instance::SpaceVerbs::move_records)
 			.add_observer(MoveRequest::carry)
 			.add_observer(PackageMoves::space_landed)
 			.add_observer(PackageMoves::user_account_changed);

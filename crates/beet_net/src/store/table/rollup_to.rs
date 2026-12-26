@@ -101,12 +101,12 @@ impl RollupTo {
 			return tables.xok();
 		};
 		cfg_if! {
-			if #[cfg(feature = "sqlite")] {
+			if #[cfg(feature = "std")] {
 				TableRollup::new(tables, bucket)?.store().xok()
 			} else {
 				bevybail!(
-					"`{}` cannot be kept in `{}`: a rollup's base is a SQLite \
-					 file, and this build has no `sqlite` feature",
+					"`{}` cannot be kept in `{}`: shipping what changes needs \
+					 the `std` feature",
 					tables.describe(),
 					bucket.describe()
 				)

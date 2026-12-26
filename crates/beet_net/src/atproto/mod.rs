@@ -153,6 +153,8 @@ pub use user_group::*;
 pub use user_moderation::*;
 #[cfg(feature = "atproto")]
 mod account_key;
+#[cfg(feature = "atproto")]
+mod did_services;
 #[cfg(all(
 	test,
 	feature = "atproto",
@@ -196,6 +198,8 @@ mod user_groups;
 mod xrpc_pds;
 #[cfg(feature = "atproto")]
 pub use account_key::*;
+#[cfg(feature = "atproto")]
+pub use did_services::*;
 #[cfg(feature = "atproto")]
 pub use group_moderation::*;
 #[cfg(feature = "atproto")]
