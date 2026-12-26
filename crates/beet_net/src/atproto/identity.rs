@@ -37,7 +37,7 @@ impl DidResolver {
 		let url = match did.method() {
 			DidMethod::Plc => format!("{}/{did}", self.plc_directory),
 			DidMethod::Web => {
-				let host = did.identifier().replace("%3A", ":");
+				let host = did.web_host().unwrap_or_default();
 				let outbound = Outbound::of(&self.plc_directory);
 				let url = format!(
 					"{}://{host}/.well-known/did.json",
@@ -165,6 +165,14 @@ impl DidDocument {
 			.ok_or_else(|| {
 				bevyhow!("the did document of {} names no PDS", self.id)
 			})
+	}
+
+	/// The service it names `#fragment`, whether or not its id is spelled with
+	/// the did or the `#` before it.
+	pub fn service_named(&self, fragment: &str) -> Option<&DidService> {
+		self.service
+			.iter()
+			.find(|service| service.id.rsplit('#').next() == Some(fragment))
 	}
 
 	/// The account's `#atproto` key, which signs its repo and the service
@@ -304,6 +312,29 @@ impl HandleResolver {
 				None => Self::well_known(&handle, Outbound::of(doh)).await,
 			},
 		}
+	}
+
+	/// The did `account` is, a handle or a did as a person types it, ie pasted
+	/// from a profile, and the handle where it is one.
+	///
+	/// ## Errors
+	/// Errors where it is a handle resolving to nothing.
+	pub async fn account(
+		&self,
+		account: &str,
+	) -> Result<(Did, Option<SmolStr>)> {
+		let account = account.trim().trim_start_matches('@');
+		if account.starts_with(Did::PREFIX) {
+			return (Did::parse(account)?, None).xok();
+		}
+		let handle = Self::normal(account)?;
+		// each place the handle itself names
+		let lenders = Self::lenders(&handle)
+			.into_iter()
+			.map(|host| format!("https://{host}"))
+			.collect::<Vec<_>>();
+		OutboundHosts::allow_found(lenders.iter().map(String::as_str));
+		(self.resolve(&handle).await?, Some(handle)).xok()
 	}
 
 	/// See [`HandleResolver::Browser`].

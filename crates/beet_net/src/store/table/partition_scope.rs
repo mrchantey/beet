@@ -204,11 +204,11 @@ impl PartitionScope {
 	/// and no collection of the package's.
 	///
 	/// ## Errors
-	/// Errors with a [`BackgroundUnasked`] for an account that let the package
+	/// Errors with a [`BackgroundUnagreed`] for an account that let the package
 	/// do nothing while its devices are off.
 	pub fn wake(&self, wake: Wake) -> Result {
 		if !self.may_wake {
-			return Err(BackgroundUnasked.into());
+			return Err(BackgroundUnagreed.into());
 		}
 		self.hold_wake(wake.action.clone(), Some(wake))
 	}
@@ -408,8 +408,8 @@ pub enum PartitionAction {
 	/// [`RuntimeTableStore::account_of`] reads off the scope's id. Its route
 	/// is an xrpc method's, `xrpc/<nsid>`, since that is what an account's
 	/// proof of who it is names; anyone proving none is refused. A proof holds
-	/// for a minute, so whoever sees one may send it again in that time: such
-	/// an action is one safe to repeat.
+	/// for minutes at most ([`ServiceAuth::MOST_LEFT`]), so whoever sees one
+	/// may send it again in that time: such an action is one safe to repeat.
 	///
 	/// It [asks to be woken](PartitionScope::wake) only for an account that let
 	/// the package work while its devices are off

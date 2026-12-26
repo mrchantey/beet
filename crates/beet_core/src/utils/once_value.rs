@@ -7,6 +7,7 @@
 //!
 //! [`EventReply`] carries the sending half inside an event, so whoever
 //! answers the event claims it and the one who triggered it awaits the answer.
+use crate::prelude::*;
 
 use bevy::platform::sync::Arc;
 use bevy::platform::sync::Mutex;
@@ -132,6 +133,16 @@ impl<T> EventReply<T> {
 
 	/// Whether an observer has claimed the sender.
 	pub fn is_claimed(&self) -> bool { self.0.lock().unwrap().is_none() }
+}
+
+impl<T> EventReply<Result<T>> {
+	/// Answer that nothing in the runtime could, saying `why`, where nothing
+	/// claimed it.
+	pub fn refuse_unclaimed(&self, why: &str) {
+		if let Some(reply) = self.claim() {
+			reply.signal(Err(bevyhow!("{why}")));
+		}
+	}
 }
 
 impl<T> Clone for EventReply<T> {

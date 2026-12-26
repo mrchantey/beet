@@ -134,11 +134,7 @@ impl Person {
 
 	/// The did of `account`, a handle or a did.
 	async fn did(account: &str) -> Result<Did> {
-		let account = account.trim().trim_start_matches('@');
-		match account.starts_with("did:") {
-			true => Did::parse(account),
-			false => HandleResolver::default().resolve(account).await,
-		}
+		HandleResolver::default().account(account).await?.0.xok()
 	}
 
 	/// `account` signed in to at its host as its person, by `password`, else

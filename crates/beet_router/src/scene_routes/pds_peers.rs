@@ -2,6 +2,7 @@
 //! relay and the reference directory of dids, each on its fixed local port.
 //! `just test-pds-peers` builds and starts them (`tests/fixtures/pds_peers`)
 //! and runs these.
+use super::callback_test::MockVendor;
 use super::runtime_records_test;
 use crate::testing::ServedPds;
 use beet_core::prelude::*;
@@ -14,6 +15,8 @@ use bevy::tasks::futures_lite::StreamExt;
 const PLC: &str = "http://localhost:2582";
 /// Bluesky's PDS.
 pub(super) const PEER: &str = "http://localhost:2583";
+/// Every account's password there.
+const PASSWORD: &str = "correct horse";
 /// The code it last mailed to `/<did>`.
 const MAIL: &str = "http://localhost:2584";
 /// Bluesky's relay.
@@ -87,7 +90,7 @@ pub(super) async fn peer_account(name: &str) -> XrpcPds {
 		.with_json_body(&value!({
 			"handle": (format!("{name}.peer.test")),
 			"email": (format!("{name}@peer.test")),
-			"password": "correct horse",
+			"password": PASSWORD,
 		}))
 		.unwrap()
 		.send()
@@ -101,6 +104,91 @@ pub(super) async fn peer_account(name: &str) -> XrpcPds {
 		.unwrap()
 		.open(PEER)
 		.with_resolver(resolver())
+}
+
+/// The code Bluesky's PDS mails `did` to let them go.
+async fn mailed(moving: &AccountMove, did: &Did) -> String {
+	moving.request_code().await.unwrap();
+	Request::get(format!("{MAIL}/{did}"))
+		.send()
+		.await
+		.unwrap()
+		.into_result()
+		.await
+		.unwrap()
+		.text()
+		.await
+		.unwrap()
+}
+
+/// Agree as `account` at the page `consent` of Bluesky's PDS, as that page does
+/// in a browser, answering where it sends them back to.
+pub(super) async fn approve(consent: &str, account: &Pds) -> Url {
+	let mut cookies = HashMap::<String, String>::default();
+	let mut send = async |request: Request, site: &str, mode: &str| {
+		let cookie = cookies
+			.iter()
+			.map(|(name, value)| format!("{name}={value}"))
+			.collect::<Vec<_>>()
+			.join("; ");
+		let token = cookies.get("csrf-token").cloned().unwrap_or_default();
+		let response = request
+			.with_header_raw("cookie", &cookie)
+			.with_header_raw("x-csrf-token", &token)
+			.with_header_raw("sec-fetch-site", site)
+			.with_header_raw("sec-fetch-mode", mode)
+			.with_header_raw("sec-fetch-dest", match mode {
+				"navigate" => "document",
+				_ => "empty",
+			})
+			.with_header_raw("referer", consent)
+			.with_redirects(Redirects::None)
+			.send()
+			.await
+			.unwrap();
+		for cookie in response
+			.headers()
+			.get_raw("set-cookie")
+			.into_iter()
+			.flatten()
+		{
+			let pair = cookie.split(';').next().unwrap_or_default();
+			let (name, value) = pair.split_once('=').unwrap();
+			cookies.insert(name.into(), value.into());
+		}
+		response
+	};
+	send(Request::get(consent), "none", "navigate")
+		.await
+		.status()
+		.xpect_eq(StatusCode::OK);
+	let mut call = async |verb: &str, body: Value| {
+		let api = format!("{PEER}/@atproto/oauth-provider/~api/{verb}");
+		let request = Request::post(api).with_json_body(&body).unwrap();
+		send(request, "same-origin", "same-origin")
+			.await
+			.into_result()
+			.await
+			.unwrap()
+			.json::<Value>()
+			.await
+			.unwrap()
+	};
+	call(
+		"sign-in",
+		value!({
+			"locale": "en",
+			"identifier": (account.did().as_str()),
+			"password": PASSWORD,
+			"remember": true,
+		}),
+	)
+	.await;
+	let landing =
+		call("consent", value!({ "did": (account.did().as_str()) })).await;
+	let landing = landing["url"].as_str().unwrap().to_string();
+	let landed = send(Request::get(landing), "same-origin", "navigate").await;
+	Url::parse(landed.headers().first_raw("location").unwrap()).unwrap()
 }
 
 /// The latest commit `url` has of `did`, once it has one.
@@ -282,17 +370,7 @@ async fn moves_to_blueskys_and_back() {
 	first.records.xpect_eq(2);
 	first.spaces.len().xpect_eq(2);
 	first.files.len().xpect_eq(3);
-	moving.request_code().await.unwrap();
-	let code = Request::get(format!("{MAIL}/{did}"))
-		.send()
-		.await
-		.unwrap()
-		.into_result()
-		.await
-		.unwrap()
-		.text()
-		.await
-		.unwrap();
+	let code = mailed(&moving, &did).await;
 	moving.switch(&code).await.unwrap();
 	let there = moving.arriving().clone();
 	resolver()
@@ -349,6 +427,71 @@ async fn their_accounts_keep_records_with_a_runtime() {
 		&runtime.service,
 		&Pds::new(peer_account("keeper").await),
 		&Pds::new(peer_account("other-keeper").await),
+	)
+	.await;
+}
+
+/// Accounts of Bluesky's PDS let a runtime work for them while their devices
+/// are off, agreeing on its own page.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the servers `just test-pds-peers` starts"]
+async fn their_accounts_let_a_runtime_work() {
+	let vendor = MockVendor::spawn(0);
+	let dir = TempDir::new_ws().unwrap();
+	let runtime = crate::testing::ServedRuntime::spawn(
+		runtime_records_test::background_document(&vendor.url),
+		&BlobStore::temp(),
+		&dir,
+		resolver(),
+	)
+	.await;
+	runtime.listen().await;
+	runtime_records_test::background_suite(
+		&runtime.url,
+		&runtime.service,
+		PEER,
+		&vendor,
+		[
+			&Pds::new(peer_account("sleeper").await),
+			&Pds::new(peer_account("other-sleeper").await),
+		],
+	)
+	.await;
+}
+
+/// An account of Bluesky's PDS that moves to one of beet's finds its records
+/// with the runtime that kept them, and lets that one work for it from there.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the servers `just test-pds-peers` starts"]
+async fn their_accounts_leave_with_their_runtime() {
+	let served = served().await;
+	let peer = peer_account("leaver").await;
+	let did = PdsProvider::did(&peer).clone();
+	let vendor = MockVendor::spawn(0);
+	let dir = TempDir::new_ws().unwrap();
+	let runtime = crate::testing::ServedRuntime::spawn(
+		runtime_records_test::background_document(&vendor.url),
+		&BlobStore::temp(),
+		&dir,
+		resolver(),
+	)
+	.await;
+	let moving = AccountMove::begin(&peer, &served.url, &MoveArrival {
+		handle: "leaver.pds.example".into(),
+		..default()
+	})
+	.await
+	.unwrap();
+	let url = served.url.replace("127.0.0.1", "localhost");
+	runtime_records_test::leaving_suite(
+		&runtime.service,
+		(PEER, &Pds::new(peer)),
+		(&url, &Pds::new(moving.arriving().clone())),
+		async || {
+			moving.carry().await.unwrap();
+			let code = mailed(&moving, &did).await;
+			moving.switch(&code).await.unwrap();
+		},
 	)
 	.await;
 }
@@ -469,6 +612,15 @@ async fn devices_racing_in_a_space_keep_every_change() {
 	};
 	let device = || TableStore::new(InMemoryTableStore::new());
 	let (laptop, phone) = (device(), device());
+	let settle = async || {
+		let mut quiet = 0;
+		while quiet < 2 {
+			quiet = 0;
+			for device in [&laptop, &phone] {
+				quiet += i32::from(sync(device).await.is_empty());
+			}
+		}
+	};
 	for round in 0..ROUNDS {
 		// and a third of the time to the very same content
 		let is_named = round % 3 != 2;
@@ -488,13 +640,9 @@ async fn devices_racing_in_a_space_keep_every_change() {
 				sync(&phone).await;
 			}
 		}
-	}
-	let mut quiet = 0;
-	while quiet < 2 {
-		quiet = 0;
-		for device in [&laptop, &phone] {
-			quiet += i32::from(sync(device).await.is_empty());
-		}
+		// a race answered only after its record changed again may set a field
+		// back, which nothing but `swapRecord` prevents, though never a count
+		settle().await;
 	}
 	let every = value!({
 		"visits": (2 * ROUNDS),
