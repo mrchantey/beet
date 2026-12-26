@@ -113,7 +113,7 @@ impl SpaceVerbs {
 					.map(|user| {
 						[
 							user.get::<SurfaceUserTables>()
-								.map(|session| session.0.clone()),
+								.map(|session| session.tables().clone()),
 							user.get::<AccountSpaceTables>()
 								.map(|space| space.tables.clone()),
 						]

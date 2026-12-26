@@ -4,7 +4,8 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Brings the records kept in a [`UserTableStore`] together with those the
+/// Brings the records kept in a [`UserTableStore`], or in a package's
+/// [`DeviceTables`] where it designates none, together with those the
 /// package's runtime keeps for the account signed in
 /// ([`Records::sync_runtime`]), for a package declaring a collection
 /// `kept="runtime"`: as the tables land, so a page opens with what other
@@ -21,10 +22,11 @@ impl RuntimeFollower {
 	/// How long between asking the runtime what changed.
 	const EVERY: Duration = Duration::from_secs(60);
 
-	/// Observer: follow the runtime over the tables landed.
-	pub(crate) fn landed(
-		ev: On<Insert<(TableStore, UserTableStore)>>,
-		stores: Query<(), (With<TableStore>, With<UserTableStore>)>,
+	/// Observer: follow the runtime over the tables marked by a `Designation`,
+	/// a [`UserTableStore`] or a [`DeviceTablesOf`], as they land.
+	pub(crate) fn landed<Designation: Component>(
+		ev: On<Insert<(TableStore, Designation)>>,
+		stores: Query<(), (With<TableStore>, With<Designation>)>,
 		mut commands: Commands,
 	) {
 		if !stores.contains(ev.entity) {
@@ -45,8 +47,14 @@ impl RuntimeFollower {
 
 	/// Sync until the tables of `entity` are followed by another than `nudge`.
 	async fn follow(entity: AsyncEntity, nudge: RuntimeNudge) -> Result {
+		// a device's stand beside the package they are of, not beneath it
+		let subject =
+			match entity.get::<DeviceTablesOf, _>(|package| package.0).await {
+				Ok(package) => entity.world().entity(package),
+				Err(_) => entity.clone(),
+			};
 		// tables of no linked package, ie a test's, belong to no runtime's
-		let Ok(package) = PackageCollections::of(&entity).await else {
+		let Ok(package) = PackageCollections::of(&subject).await else {
 			return OK;
 		};
 		if package.collections.runtime_kept().0.is_empty() {
@@ -54,7 +62,7 @@ impl RuntimeFollower {
 		}
 		let mut seen = None;
 		loop {
-			match Self::sync(&entity, &mut seen).await {
+			match Self::sync(&subject, &mut seen).await {
 				Ok(true) => {
 					RecordsChannel::announce();
 					entity.world().with(SpaceVerbs::read_again).await;
@@ -81,13 +89,14 @@ impl RuntimeFollower {
 		}
 	}
 
-	/// Sync once, answering whether what is shown changed, `seen` the place
-	/// the device's copy had come to when it was last shown.
+	/// Sync the records of `subject`'s package once, answering whether what is
+	/// shown changed, `seen` the place the device's copy had come to when it
+	/// was last shown.
 	async fn sync(
-		entity: &AsyncEntity,
+		subject: &AsyncEntity,
 		seen: &mut Option<u64>,
 	) -> Result<bool> {
-		let records = PackageCollections::of(entity).await?.records;
+		let records = PackageCollections::of(subject).await?.records;
 		if !records.is_runtime_synced() {
 			return false.xok();
 		}

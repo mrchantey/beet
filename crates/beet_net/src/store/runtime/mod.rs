@@ -17,13 +17,17 @@
 //! - [`RuntimeRecords`]: the runtime's half, a device's changes made once
 //! - [`RuntimeSync`]: the device's half, over the copy it reads and writes
 //! - [`RuntimeNudge`]: how a write asks to be sent
+//! - [`SpaceRuntimeTables`]: the partition read and written with no copy, by
+//!   somebody connected to the runtime itself
 mod record_feed;
 mod runtime_nudge;
 mod runtime_records;
 mod runtime_sync;
 mod runtime_table_store;
+mod space_runtime_tables;
 pub use record_feed::*;
 pub use runtime_nudge::*;
 pub use runtime_records::*;
 pub use runtime_sync::*;
 pub use runtime_table_store::*;
+pub(crate) use space_runtime_tables::*;

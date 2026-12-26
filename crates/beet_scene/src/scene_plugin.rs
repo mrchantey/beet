@@ -179,7 +179,12 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(
 				AccountTables::landed::<beet_net::prelude::HomeTableStore>,
 			)
-			.add_observer(RuntimeFollower::landed)
+			.add_observer(
+				RuntimeFollower::landed::<beet_net::prelude::UserTableStore>,
+			)
+			.add_observer(
+				RuntimeFollower::landed::<beet_net::prelude::DeviceTablesOf>,
+			)
 			.add_observer(
 				AccountTables::landed::<beet_net::prelude::DeviceTablesOf>,
 			)
