@@ -390,11 +390,11 @@ mod test {
 	async fn validates_against_a_schema_the_world_resolved() {
 		let (mut world, entity) = world_with([(
 			"com.example.game#health",
-			ValueSchema::reference("com.example.game#healthValue"),
+			ValueSchema::reference(def_id!("com.example.game#healthValue")),
 		)]);
 		let mut registry = SchemaRegistry::default();
 		registry.insert(
-			"com.example.game#healthValue",
+			def_id!("com.example.game#healthValue"),
 			ValueSchema::U64(default()),
 		);
 		world.insert_resource(registry);

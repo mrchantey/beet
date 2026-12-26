@@ -31,21 +31,18 @@
 //! `BlobStore::list()` into a `Vec<_>` field via
 //! [`AsyncWorld`](beet_core::prelude::AsyncWorld) when that integration is wanted.
 //!
-//! **Schema-driven widgets.** Three widgets take a
+//! **Schema-driven widgets.** Two widgets take a
 //! [`ValueSchema`](beet_core::prelude::ValueSchema) rather than authored
-//! children: [`DynamicForm`] generates one control per editable leaf,
-//! [`DynamicView`] the read side of the same walk, and [`SchemaEditor`] edits
-//! the *schema* itself — a `DynamicForm` over the meta-schema, bound to the
-//! schema document and committing every change through
-//! [`SeedDocument::commit_schema`](beet_core::prelude::SeedDocument).
-//! [`ToggleSchemaEditor`] is the last of those behind a closed disclosure, which
-//! is how a scene opts into editing its own shape.
+//! children: [`DynamicForm`] generates one control per editable leaf and
+//! [`DynamicView`] the read side of the same walk. The schema itself is edited
+//! as any scene is: it is the fields a document declares, so the scene editor
+//! adds, retypes and removes them.
 //!
 //! A form or view that names no schema takes the one its document declares, so
 //! a document read out of a store describes its own widgets.
 //!
 //! Their reactivity has three independent grains: a leaf's value through its own
-//! binding, the layout the *schema* decides (so a committed schema edit
+//! binding, the layout the *schema* decides (so an edit to its fields
 //! regenerates every form and view of that schema), and the controls the *value*
 //! decides (a list's rows, a map's entries, an enum's payload, a field whose
 //! schema a sibling names). The two rebuild engines behind the last two are

@@ -310,9 +310,6 @@ impl Comparison<'_> {
 			}
 			(Null, Null) | (Bool(_), Bool(_)) | (Entity(_), Entity(_)) => {}
 			(Ref(before), Ref(after)) if before == after => {}
-			// a registered name and a type's def id spell one def alike
-			(Ref(before), Ref(after))
-				if self.is_stored() && before.as_str() == after.as_str() => {}
 			(before, after) => self.narrowed(
 				field,
 				format!(
@@ -876,10 +873,13 @@ mod test {
 			(int(None, None), ValueSchema::U64(default())),
 			(choice(&["low"]), choice(&["high"])),
 			(step(0.5), step(0.3)),
-			(ValueSchema::reference("Color"), string()),
 			(
-				ValueSchema::reference("Color"),
-				ValueSchema::reference("Hue"),
+				ValueSchema::reference(def_id!("com.example.paint#color")),
+				string(),
+			),
+			(
+				ValueSchema::reference(def_id!("com.example.paint#color")),
+				ValueSchema::reference(def_id!("com.example.paint#hue")),
 			),
 		] {
 			for (before, after) in [(&one, &other), (&other, &one)] {

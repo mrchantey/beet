@@ -8,18 +8,15 @@ use crate::prelude::*;
 /// a [`ValueSchema`] *is* the inline case; every other way of naming one is an
 /// arm below.
 ///
-/// Three of them resolve against a [`SchemaResolver`] alone, and are what a
+/// Two of them resolve against a [`SchemaResolver`] alone, and are what a
 /// document uses to declare its own shape:
 ///
-/// - [`Name`](Self::Name), the one [`SchemaRegistry`] namespace, which holds
-///   authored and reflect-derived schemas alike
-/// - [`Def`](Self::Def), a registered Rust type by its [`DefId`], resolved
-///   through the by-name registry first so a hand-authored schema can stand
-///   in for what reflection would derive
-/// - [`Document`](Self::Document), a schema document in this document's own
-///   package, resolved by **location** in the by-location index
+/// - [`Def`](Self::Def), a shape by its public id: one the
+///   [`SchemaRegistry`] holds, else a registered Rust type's
+/// - [`Document`](Self::Document), the fields of a document in this
+///   document's own package, resolved by **location**
 ///
-/// The fourth resolves against the *value* instead.
+/// The third resolves against the *value* instead.
 ///
 /// # `AtField`, the dependent arm
 ///
@@ -33,11 +30,11 @@ use crate::prelude::*;
 /// # use beet_core::prelude::*;
 /// // `{ "schema": .., "value": .. }`: the value is whatever the sibling says
 /// let pair = ValueSchema::Struct(StructSchema {
-///     name: Some("SeedDocument".into()),
+///     name: None,
 ///     description: None,
 ///     allow_additional: false,
 ///     fields: vec![
-///         NamedFieldSchema::new("schema", ValueSchema::meta()),
+///         NamedFieldSchema::new("schema", ValueSchema::Any),
 ///         NamedFieldSchema::new("value", ValueSchema::at_field("schema")),
 ///     ],
 /// });
@@ -47,9 +44,9 @@ use crate::prelude::*;
 /// A nested struct establishes its own scope, so a key always resolves against
 /// the innermost struct the field belongs to and never reaches sideways into an
 /// unrelated subtree. The value found there is read as a schema: a map as a
-/// [`ValueSchema`] (so `{"Bool":{}}` describes a boolean), and a bare string as
-/// a [`Name`](Self::Name), which is the discriminator idiom
-/// (`{ "kind": "circle", "props": .. }`).
+/// [`ValueSchema`] (so `{"Bool":{}}` describes a boolean), and a string as the
+/// [`Def`](Self::Def) it spells, which is the discriminator idiom
+/// (`{ "kind": "com.example.shapes#circle", "props": .. }`).
 ///
 /// It yields a *schema*, never a constraint. There is deliberately no way to say
 /// "if this field is set then that one is required": that is where a dependent
@@ -62,12 +59,11 @@ use crate::prelude::*;
 #[reflect(opaque)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SchemaRef {
-	/// A schema registered under this name in the [`SchemaRegistry`], the one
-	/// by-name namespace.
-	Name(SmolStr),
-	/// A registered Rust type by its def id, ie `org.beet.core#valueSchema`.
+	/// A shape by its def id, a registered Rust type's or one a package
+	/// offers, ie `org.beet.core#color`.
 	Def(DefId),
-	/// A schema document in this document's own package, resolved by location.
+	/// The fields of a document in this document's own package, resolved by
+	/// location.
 	Document(DocPath),
 	/// The schema described by the value at this key of the nearest enclosing
 	/// struct.
@@ -78,7 +74,6 @@ impl SchemaRef {
 	/// The identifying path of this reference, for diagnostics.
 	pub fn as_str(&self) -> SmolStr {
 		match self {
-			Self::Name(name) => name.clone(),
 			Self::Def(def) => def.as_str().into(),
 			Self::Document(path) => path.as_str().into(),
 			Self::AtField(key) => key.clone(),
@@ -86,12 +81,8 @@ impl SchemaRef {
 	}
 
 	/// This reference's variant name, ie its externally tagged serde key.
-	///
-	/// The match is exhaustive, so adding a variant fails to compile until the
-	/// meta-schema (which round trips through these names) describes it.
 	pub fn variant_name(&self) -> &'static str {
 		match self {
-			Self::Name(_) => "Name",
 			Self::Def(_) => "Def",
 			Self::Document(_) => "Document",
 			Self::AtField(_) => "AtField",
@@ -102,7 +93,6 @@ impl SchemaRef {
 impl core::fmt::Display for SchemaRef {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
-			Self::Name(name) => write!(f, "{name}"),
 			Self::Def(def) => write!(f, "type `{def}`"),
 			Self::Document(path) => write!(f, "document `{path}`"),
 			Self::AtField(key) => write!(f, "the schema at `{key}`"),
@@ -111,22 +101,18 @@ impl core::fmt::Display for SchemaRef {
 }
 
 impl ValueSchema {
-	/// A schema registered under `name`, the by-name arm.
-	pub fn reference(name: impl Into<SmolStr>) -> Self {
-		Self::Ref(SchemaRef::Name(name.into()))
-	}
+	/// The shape `def` names, resolved at runtime.
+	pub fn reference(def: DefId) -> Self { Self::Ref(SchemaRef::Def(def)) }
 
 	/// The schema of a registered Rust type by its def id, resolved at
 	/// runtime.
 	///
 	/// # Panics
 	/// Panics when `T` names no def id, see [`DefId::of`].
-	pub fn type_ref<T: TypePath>() -> Self {
-		Self::Ref(SchemaRef::Def(DefId::of::<T>()))
-	}
+	pub fn type_ref<T: TypePath>() -> Self { Self::reference(DefId::of::<T>()) }
 
-	/// The schema held by the schema document at `path` of this document's own
-	/// package, resolved by location.
+	/// The schema the fields of the document at `path` of this document's own
+	/// package declare, resolved by location.
 	pub fn document(path: impl Into<FwdPath>) -> Self {
 		Self::Ref(SchemaRef::Document(path.into().into()))
 	}
