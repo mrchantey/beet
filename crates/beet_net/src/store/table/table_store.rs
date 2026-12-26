@@ -1,8 +1,11 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
+use alloc::sync::Weak;
 use beet_core::prelude::bevy_ecs::error::ErrorContext;
 use beet_core::prelude::*;
 use core::marker::PhantomData;
+use core::sync::atomic::AtomicUsize;
+use core::sync::atomic::Ordering;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -28,6 +31,8 @@ use serde::de::DeserializeOwned;
 #[derive(Clone, Component)]
 pub struct TableStore {
 	provider: Arc<dyn TableProvider>,
+	/// Every clone's own, and no other store's of this process.
+	identity: usize,
 }
 
 impl core::fmt::Debug for TableStore {
@@ -39,15 +44,20 @@ impl core::fmt::Debug for TableStore {
 impl TableStore {
 	/// Creates a new store wrapping the given provider.
 	pub fn new(provider: impl TableProvider) -> Self {
-		Self {
-			provider: Arc::new(provider),
-		}
+		Self::from_arc(Arc::new(provider))
 	}
 
 	/// A store over an already erased provider.
 	pub fn from_box(provider: Box<dyn TableProvider>) -> Self {
+		Self::from_arc(Arc::from(provider))
+	}
+
+	/// A store of its own over `provider`, numbered as no other is.
+	fn from_arc(provider: Arc<dyn TableProvider>) -> Self {
+		static NEXT: AtomicUsize = AtomicUsize::new(0);
 		Self {
-			provider: Arc::from(provider),
+			provider,
+			identity: NEXT.fetch_add(1, Ordering::Relaxed),
 		}
 	}
 
@@ -141,15 +151,16 @@ impl TableStore {
 
 	/// Whether `other` is a handle on this very store, one declaration's
 	/// clone rather than another store over the same backend.
-	pub fn same(&self, other: &Self) -> bool {
-		Arc::ptr_eq(&self.provider, &other.provider)
-	}
+	pub fn same(&self, other: &Self) -> bool { self.identity == other.identity }
 
 	/// A number two handles share exactly when they are one store
-	/// ([`same`](Self::same)), for as long as one is held: a key for what
-	/// is read from it.
-	pub fn identity(&self) -> usize {
-		Arc::as_ptr(&self.provider) as *const () as usize
+	/// ([`same`](Self::same)), never given to another once it is gone: a key
+	/// for what is read from it.
+	pub fn identity(&self) -> usize { self.identity }
+
+	/// Watches whether any handle on this store is held.
+	pub fn liveness(&self) -> TableStoreLiveness {
+		TableStoreLiveness(Arc::downgrade(&self.provider))
 	}
 
 	/// A typed view over one table of this store.
@@ -733,6 +744,24 @@ pub trait TableStoreRow: TableContent + TypePath {
 	}
 }
 
+/// Whether a [`TableStore`] is still held by anything, for what was read of
+/// one to go with it ([`TableStore::liveness`]).
+#[derive(Clone)]
+pub struct TableStoreLiveness(Weak<dyn TableProvider>);
+
+impl core::fmt::Debug for TableStoreLiveness {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.debug_tuple("TableStoreLiveness")
+			.field(&self.is_held())
+			.finish()
+	}
+}
+
+impl TableStoreLiveness {
+	/// Whether any handle on the store is held.
+	pub fn is_held(&self) -> bool { self.0.strong_count() > 0 }
+}
+
 /// Helper blanket trait constraining types which may be included in a table.
 pub trait TableContent:
 	'static + Send + Sync + Clone + Serialize + DeserializeOwned
@@ -790,4 +819,36 @@ impl<T> TableItem<T> {
 
 impl<T: TableContent + TypePath> TableStoreRow for TableItem<T> {
 	fn key(&self) -> TableKey { self.id.into() }
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// REGRESSION: a store was known by its address, which the next store
+	/// made is often given once it is dropped, so what was read of one
+	/// session's tables was answered for the next's.
+	#[beet_core::test]
+	fn an_identity_is_never_given_again() {
+		(0..64)
+			.map(|_| TableStore::new(InMemoryTableStore::new()).identity())
+			.collect::<HashSet<_>>()
+			.len()
+			.xpect_eq(64);
+	}
+
+	/// Clones are one store, which is held as long as any of them is.
+	#[beet_core::test]
+	fn clones_share_an_identity() {
+		let store = TableStore::new(InMemoryTableStore::new());
+		let other = store.clone();
+		let liveness = store.liveness();
+		store.same(&other).xpect_true();
+		store.identity().xpect_eq(other.identity());
+		drop(store);
+		liveness.is_held().xpect_true();
+		drop(other);
+		liveness.is_held().xpect_false();
+	}
 }

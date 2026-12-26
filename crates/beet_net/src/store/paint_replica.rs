@@ -774,6 +774,29 @@ mod test {
 			.xpect_true();
 	}
 
+	/// REGRESSION: tables landing where others were dropped were often taken
+	/// for the ones before, known by an address given again, so a tab whose
+	/// user became another account never brought their copies up to date.
+	#[cfg(all(target_arch = "wasm32", feature = "std"))]
+	#[beet_core::test]
+	fn tables_landing_in_anothers_place_are_told_apart() {
+		let mut world = World::new();
+		let entity = world.spawn_empty().id();
+		let landed = (0..64)
+			.map(|_| {
+				let mut entity = world.entity_mut(entity);
+				entity.remove::<TableStore>();
+				entity.insert(TableStore::new(PaintedTableStore::new(
+					TableStore::new(InMemoryTableStore::new()),
+					claims(),
+				)));
+				PaintedTableStore::land(entity, claims());
+				world.query_once::<&PaintedTables>()[0].0
+			})
+			.collect::<HashSet<_>>();
+		landed.len().xpect_eq(64);
+	}
+
 	/// A row is copied or marked and never both, by whether the page shows
 	/// all it sets.
 	#[beet_core::test]
