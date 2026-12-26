@@ -256,6 +256,8 @@ bytes = { version = "1", default-features = false }
 smol_str = { version = "0.2", default-features = false }
 # graphemes, as a reader and the atproto lexicons count text
 unicode-segmentation = "1"
+# the columns a character takes, as terminals count them
+unicode-width = { version = "0.2", default-features = false }
 # wall clocks in IANA time zones (`beet_core/time_zone`), the zones compiled in
 # so no host's database is read
 jiff = { version = "1.1", default-features = false, features = ["alloc", "tzdb-bundle-always"] }
@@ -670,6 +672,8 @@ patches = ["ui", "beet_ui?/patches"]
 # The pixel surface and the input model without std, a device's panel and
 # controls: `beet_ui`'s `pixel`, never `ui`'s renderers and widgets.
 pixel = ["dep:beet_ui", "beet_ui?/pixel"]
+# `pixel` with every glyph its face has, 0.9 MB, rather than ASCII.
+pixel_unicode = ["pixel", "beet_ui?/pixel_unicode"]
 # The `beet_ui` function-component widget set (Header, Button, Sidebar, Table)
 # and the `rsx!`/`#[template]` lowering runtime. no_std.
 template = ["ui", "beet_ui?/template"]

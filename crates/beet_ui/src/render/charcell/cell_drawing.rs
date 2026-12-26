@@ -191,16 +191,32 @@ impl CellCanvas {
 
 	/// Writes `text` from `position` rightward.
 	pub fn text(&mut self, position: IVec2, text: &str, pen: &CellPen) {
-		let mut position = position;
-		for glyph in text.chars() {
-			let width = text_ext::unicode_width(glyph) as i32;
+		for (glyph, column, width) in text_ext::place_chars(text) {
+			let position = position + IVec2::new(column as i32, 0);
+			if text_ext::unicode_width(glyph) == 0 {
+				// one with nothing before it has nothing to be drawn over
+				if width > 0 {
+					self.join_mark(position, glyph);
+				}
+				continue;
+			}
 			let kind = CanvasCellKind::Glyph;
 			self.put(position, Some(SmolStr::from_iter([glyph])), kind, pen);
 			// a wide glyph holds the cell after it
 			if width > 1 {
 				self.put(position + IVec2::X, None, kind, pen);
 			}
-			position.x += width;
+		}
+	}
+
+	/// Draws the combining mark `ch` over the character at `position`.
+	fn join_mark(&mut self, position: IVec2, ch: char) {
+		if let Some(symbol) = self
+			.index(position)
+			.and_then(|index| self.cells.get_mut(&index))
+			.and_then(|canvas| canvas.cell.symbol.as_mut())
+		{
+			*symbol = format!("{symbol}{ch}").into();
 		}
 	}
 

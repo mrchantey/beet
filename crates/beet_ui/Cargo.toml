@@ -101,7 +101,7 @@ patches = ["scene"]
 # Pages a script serves with no world (`ThinWebRuntime`): their table and that
 # script, written by what serves pages. A tab reads a table and writes none.
 thin = ["std", "json", "action"]
-style = ["json", "dep:material-colors", "beet_core/bevy_color", "beet_core/bevy_curve", "dep:heck"]
+style = ["json", "dep:material-colors", "beet_core/bevy_color", "beet_core/bevy_curve", "dep:heck", "dep:unicode-width"]
 serde = ["dep:serde"]
 
 # Pictures drawn to pixels (`SvgRasterizer`), the one raster path of the
@@ -113,6 +113,10 @@ raster = ["std", "style", "dep:resvg", "beet_core/bevy_async"]
 # corners, text in a bitmap face and inline svg shapes, into a panel's own
 # pixel format with the damage each frame leaves. no_std.
 pixel = ["style", "dep:zeno"]
+# The rest of the pixel surface's bitmap face, 0.9 MB compiled in: accents, box
+# drawing, braille and the characters two columns wide. A panel without it draws
+# ASCII, and a box for what it lacks.
+pixel_unicode = ["pixel"]
 tui = ["style", "raster", "keyboard", "dep:vte", "dep:libc", "dep:base64", "dep:image", "dep:blocking", "beet_core/ctrlc", "beet_core/crossterm", "beet_core/bevy_mouse", "beet_core/bevy_window"]
 
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]
@@ -199,6 +203,7 @@ image = { workspace = true, optional = true, features = ["png", "jpeg", "gif", "
 # need.
 resvg = { workspace = true, optional = true }
 zeno = { workspace = true, optional = true }
+unicode-width = { workspace = true, optional = true }
 # decode/rasterise off the world thread: beet runs bevy single-threaded, so an
 # inline `image::load_from_memory` + `resvg::render` freezes every connection
 blocking = { workspace = true, optional = true }

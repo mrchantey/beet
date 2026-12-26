@@ -308,7 +308,8 @@ fn svg_text_paint(
 	let cell = face.glyph_size();
 	let multiple =
 		(ops::round(text.size * scale / cell.y as f32) as u32).max(1);
-	let width = (text.text.chars().count() as u32 * cell.x * multiple) as f32;
+	let width =
+		(text_ext::display_width(&text.text) as u32 * cell.x * multiple) as f32;
 	let start = match text.anchor {
 		SvgTextAnchor::Start => 0.,
 		SvgTextAnchor::Middle => width / 2.,
@@ -407,7 +408,7 @@ fn text_paints(
 	let color = style.foreground.map(Rgba8::from).unwrap_or(ink);
 	let multiple = setting.multiple as i32;
 	let cell = face.glyph_size().as_ivec2() * multiple;
-	let width = text.chars().count() as i32 * cell.x;
+	let width = text_ext::display_width(&text) as i32 * cell.x;
 	let decoration = style.decoration_color.map(Rgba8::from).unwrap_or(color);
 	let line = |y: i32| Primitive::Rect {
 		rect: IRect::new(origin.x, y, origin.x + width, y + multiple),

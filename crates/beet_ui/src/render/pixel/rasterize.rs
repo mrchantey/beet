@@ -1,5 +1,6 @@
 use super::*;
 use crate::prelude::BitmapFace;
+use crate::render::text_ext;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::IVec2;
@@ -205,14 +206,18 @@ impl<'a> Canvas<'a> {
 	) {
 		let multiple = multiple.max(1) as i32;
 		let cell = face.glyph_size().as_ivec2() * multiple;
-		for (column, ch) in text.chars().enumerate() {
+		for (ch, column, columns) in text_ext::place_chars(text) {
+			let Some(glyph) = face.glyph(ch, columns) else {
+				continue;
+			};
 			let corner = origin + IVec2::new(column as i32 * cell.x, 0);
-			let glyph =
-				IRect::from_corners(corner, corner + cell).intersect(region);
-			for y in glyph.min.y..glyph.max.y {
-				for x in glyph.min.x..glyph.max.x {
-					let at = (IVec2::new(x, y) - corner) / multiple;
-					if face.inks(ch, at.x as u32, at.y as u32) {
+			let size = IVec2::new(columns.max(1) as i32, 1) * cell;
+			let cells =
+				IRect::from_corners(corner, corner + size).intersect(region);
+			for y in cells.min.y..cells.max.y {
+				for x in cells.min.x..cells.max.x {
+					let pixel = (IVec2::new(x, y) - corner) / multiple;
+					if glyph.inks(pixel.x as u32, pixel.y as u32) {
 						self.blend(x, y, color, 255);
 					}
 				}
