@@ -47,7 +47,7 @@ impl Default for StdioTerminal {
 		Self {
 			restore_hook: true,
 			ctrl_c_exit: true,
-			log_file: Some(PathBuf::from("target/beet-log.txt")),
+			log_file: Some(Self::default_log_file()),
 			headless: BootstrapConfig::get().headless,
 			config: TerminalConfig::default().with_raw_mode(true),
 		}
@@ -55,6 +55,17 @@ impl Default for StdioTerminal {
 }
 
 impl StdioTerminal {
+	/// `target/beet-log.txt` where the working directory has a cargo
+	/// `target`, else `beet/log.txt` in the user's cache directory, so a
+	/// runtime started from someone's home leaves no folder there.
+	fn default_log_file() -> PathBuf {
+		let target = PathBuf::from("target");
+		match fs_ext::cache_dir() {
+			Ok(cache) if !target.is_dir() => cache.join("beet/log.txt"),
+			_ => target.join("beet-log.txt"),
+		}
+	}
+
 	pub fn inline() -> Self {
 		Self {
 			config: TerminalConfig::inline(),
@@ -101,8 +112,19 @@ impl StdioTerminal {
 			})
 			.unwrap_or_else(|| Box::new(std::io::stdout()));
 
+		// a resting runtime would show neither a key nor a resize before its
+		// heartbeat, so each wakes it
+		let waker = world
+			.get_resource::<FrameWaker>()
+			.cloned()
+			.unwrap_or_default();
+		let on_resize = waker.clone();
+		if let Err(err) = terminal_ext::on_resize(move || on_resize.wake()) {
+			warn!("terminal resizes are not watched: {err}");
+		}
+
 		let terminal = Terminal::new(
-			AsyncReader::stdin(),
+			AsyncReader::stdin(waker),
 			BufWriter::with_capacity(TERMINAL_BUFFER_CAPACITY, writer),
 			stdio.config.clone(),
 		);
@@ -224,7 +246,8 @@ impl ChannelTerminal {
 
 // ── AsyncReader ───────────────────────────────────────────────────────────────
 
-/// Non-blocking reader that drains a background thread reading from `/dev/tty`.
+/// Non-blocking reader draining what a background thread reads, ie from
+/// `/dev/tty`.
 pub struct AsyncReader {
 	recv: Receiver<io::Result<u8>>,
 }
@@ -235,22 +258,28 @@ impl AsyncReader {
 		(send, Self { recv })
 	}
 
-	pub fn stdin() -> Self {
-		let (send, recv) = async_channel::unbounded();
+	/// The controlling terminal, read directly so the keyboard is heard even
+	/// where stdin is redirected. One that cannot be opened is never ready.
+	pub fn stdin(waker: FrameWaker) -> Self {
+		match std::fs::File::open("/dev/tty") {
+			Ok(tty) => Self::spawn(tty, waker),
+			Err(_) => Self::new().1,
+		}
+	}
+
+	/// Reads `source` on a thread of its own, each byte waking the runner
+	/// through `waker` for the update that drains it.
+	fn spawn(source: impl 'static + Send + Read, waker: FrameWaker) -> Self {
+		let (send, reader) = Self::new();
 		std::thread::spawn(move || {
-			use std::io::Read;
-			// Open /dev/tty directly so keyboard input is available
-			// even when stdin is redirected.
-			let Ok(tty) = std::fs::File::open("/dev/tty") else {
-				return;
-			};
-			for byte in tty.bytes() {
+			for byte in source.bytes() {
 				if send.try_send(byte).is_err() {
 					return;
 				}
+				waker.wake();
 			}
 		});
-		Self { recv }
+		reader
 	}
 }
 
@@ -564,6 +593,31 @@ mod test {
 	use super::*;
 	use crate::render::charcell::test_host::TestHost;
 	use bevy::math::UVec2;
+	use std::sync::Mutex;
+
+	/// A key typed at a runtime with nothing else to do is read at once, not
+	/// at the heartbeat.
+	#[beet_core::test]
+	fn a_byte_wakes_a_resting_runtime() {
+		let (source, mut keyboard) = std::io::pipe().unwrap();
+		let mut app = App::new();
+		app.add_plugins((WakeRunnerPlugin::minimal(), AsyncPlugin::default()));
+		let waker = app.world().resource::<FrameWaker>().clone();
+		let reader = Mutex::new(AsyncReader::spawn(source, waker));
+		app.add_systems(Update, move |mut exit: MessageWriter<AppExit>| {
+			if reader.lock().unwrap().read(&mut [0; 8]).unwrap() > 0 {
+				exit.write(AppExit::Success);
+			}
+		});
+		std::thread::spawn(move || {
+			// long enough for the runtime to come to rest
+			std::thread::sleep(Duration::from_millis(300));
+			keyboard.write_all(b"a").unwrap();
+		});
+		let start = Instant::now();
+		app.run();
+		(start.elapsed() < WakeRunnerPlugin::REST / 2).xpect_true();
+	}
 
 	/// After a resize the renderer erases the screen before redrawing, so stale
 	/// glyphs from the emulator-reflowed old frame can't survive wherever the

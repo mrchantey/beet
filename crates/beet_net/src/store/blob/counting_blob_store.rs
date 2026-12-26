@@ -264,6 +264,7 @@ impl BlobProvider for CountingBlobStore {
 	fn subfolder(&self) -> FwdPath { self.inner.subfolder() }
 	fn watch_dir(&self) -> Option<AbsPath> { self.inner.watch_dir() }
 	fn base_dir(&self) -> Option<AbsPath> { self.inner.base_dir() }
+	fn write_dir(&self) -> Option<AbsPath> { self.inner.write_dir() }
 	fn did_change(&self, event: &BlobEvent) -> bool {
 		self.inner.did_change(event)
 	}

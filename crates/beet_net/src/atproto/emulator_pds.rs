@@ -145,10 +145,9 @@ impl EmulatorPds {
 	/// Errors naming the holder's pid when another process holds the root.
 	#[cfg(feature = "std")]
 	pub fn locked(mut self) -> Result<Self> {
-		let Some(base) = self.root.base_dir() else {
+		let Some(root) = self.root.write_dir() else {
 			return self.xok();
 		};
-		let root = base.join(self.root.subfolder().as_str());
 		let path = AbsPath::new(format!("{root}.lock"))?;
 		match fs_ext::try_lock_file(&path)? {
 			Some(lock) => self.writer = Some(lock),
@@ -1655,6 +1654,35 @@ mod test {
 				.unwrap()
 				.xpect_none();
 		}
+	}
+
+	/// A replica's one writer is held beside its local half, where its
+	/// writes land, never in the folder it reads.
+	///
+	/// REGRESSION: the lock was taken in the upstream, so a package in a
+	/// folder its user cannot write, ie one installed under `/usr/share`,
+	/// was refused before it opened.
+	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	fn a_replica_locks_its_local_half() {
+		let (local, upstream) =
+			(TempDir::new().unwrap(), TempDir::new().unwrap());
+		let store =
+			|dir: &TempDir| BlobStore::new(FsStore::new(AbsPath::clone(dir)));
+		let replica =
+			BlobStore::new(StoreReplica::new(store(&local), store(&upstream)));
+		let _held = EmulatorPds::new(
+			Did::parse("did:web:localhost").unwrap(),
+			replica.with_subfolder(fwd_path!(".beet/pds")),
+		)
+		.locked()
+		.unwrap();
+		fs_ext::exists(local.join(".beet/pds.lock"))
+			.unwrap()
+			.xpect_true();
+		fs_ext::exists(upstream.join(".beet"))
+			.unwrap()
+			.xpect_false();
 	}
 
 	/// A repair reaches the blobs of a space as well as the repo's own, and
