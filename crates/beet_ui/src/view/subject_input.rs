@@ -5,11 +5,11 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
 use bevy::input::keyboard::KeyboardInput;
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 use bevy::input::mouse::MouseButton;
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 use bevy::input::mouse::MouseScrollUnit;
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 use bevy::math::Vec2;
 
 /// Input for a [`Subject`], triggered on it by the focused view holding its
@@ -44,7 +44,7 @@ pub enum ViewInput {
 	/// Text pasted, its lines ended by `\n`.
 	Paste(String),
 	/// The pointer, over the subject or on a drag that began on it.
-	#[cfg(feature = "pointer")]
+	#[cfg(feature = "surface_input")]
 	Pointer(PointerInput),
 }
 
@@ -81,7 +81,7 @@ impl KeyInput {
 }
 
 /// What the pointer did, in the subject's own coordinates.
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PointerInput {
 	/// The place from the subject's top left, in its cells or its pixels, off
@@ -94,7 +94,7 @@ pub struct PointerInput {
 }
 
 /// What a [`PointerInput`] did.
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PointerInputKind {
 	/// It moved there.

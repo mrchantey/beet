@@ -217,7 +217,7 @@ mod test {
 		let root = test_package::load_files(app.world_mut(), &files).await;
 		let host = app
 			.world_mut()
-			.spawn(PageHost::open(root, "page", size))
+			.spawn(PageHost::open(root, "page", DoubleBuffer::new(size)))
 			.id();
 		app.world_mut()
 			.entity_mut(host)

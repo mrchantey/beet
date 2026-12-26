@@ -1,6 +1,6 @@
 //! The winit render-path runtime: window lifecycle plus an env-var screenshot
 //! hook for headless verification. The binary adds [`render_window_plugin`] on top
-//! of `BeetPlugins` when the `winit` feature links the windowed render stack.
+//! of `BeetPlugins` when the `winit` or `window` feature links a render stack.
 //!
 //! Deliberately native-only, none of it target-agnostic: a browser tab owns its
 //! own pacing, close affordance and teardown, so the wasm runner's window concern
@@ -8,47 +8,41 @@
 //! verification captures through the webdriver rather than this harness.
 use beet::exports::bevy;
 use beet::prelude::*;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::KeyboardInput;
 use bevy::render::view::screenshot::Screenshot;
 use bevy::render::view::screenshot::ScreenshotCaptured;
 use bevy::render::view::screenshot::save_to_disk;
 
-/// Window lifecycle for the winit render path. `BeetPlugins` boots winit windowless
-/// (`primary_window: None` + `DontExit`) and paces it (`WinitPacingPlugin`), so
-/// this exits on the escape key, and once a window has existed and all have
-/// closed.
+/// The binary's part of a window's life, `BeetPlugins` opening none by itself,
+/// pacing its event loop and ending as the last window is closed: this exits on
+/// the escape key in a scene's window, a page's own (`WindowServer`) keeping the
+/// key for the page.
 ///
 /// It also installs the inert [`screenshot_verify_plugin`].
 pub fn render_window_plugin(app: &mut App) {
-	// no display server (headless WSL/CI/SSH): `BeetPlugins` fell back to the
-	// headless runner, where no window can open.
-	if !env_ext::has_display() {
+	// `BeetPlugins` chose the headless runner, where no window can open: no
+	// display server (headless WSL/CI/SSH), or a launch opening none.
+	if !app.is_plugin_added::<WinitPacingPlugin>() {
 		return;
 	}
 	app.add_plugins(screenshot_verify_plugin)
-		.add_systems(Update, (exit_on_esc, exit_when_all_windows_closed));
+		.add_systems(Update, exit_on_esc);
 }
 
-/// Escape ends the runtime, the conventional close affordance for a windowed example.
+/// Escape in a scene's window ends the runtime, the conventional close
+/// affordance for a windowed example. A page takes the key itself, ie to close
+/// a dialog.
 fn exit_on_esc(
-	input: Res<ButtonInput<KeyCode>>,
+	mut keys: MessageReader<KeyboardInput>,
+	pages: Query<(), With<PageHost>>,
 	mut exit: MessageWriter<AppExit>,
 ) {
-	if input.just_pressed(KeyCode::Escape) {
-		exit.write(AppExit::Success);
-	}
-}
-
-/// `DontExit` keeps a windowless runtime (eg a headless server `.bsx`) alive, so the
-/// all-windows-closed exit is driven here: once a window has existed and none
-/// remain, end the runtime. `existed` guards the never-had-a-window (server) case.
-fn exit_when_all_windows_closed(
-	windows: Query<(), With<Window>>,
-	mut existed: Local<bool>,
-	mut exit: MessageWriter<AppExit>,
-) {
-	if !windows.is_empty() {
-		*existed = true;
-	} else if *existed {
+	if keys.read().any(|key| {
+		key.key_code == KeyCode::Escape
+			&& key.state == ButtonState::Pressed
+			&& !pages.contains(key.window)
+	}) {
 		exit.write(AppExit::Success);
 	}
 }
@@ -89,9 +83,12 @@ fn arm_screenshot_verify(mut commands: Commands) {
 fn screenshot_timeout(
 	mut frame: Local<u32>,
 	config: Res<ScreenshotVerify>,
+	mut frames: MessageWriter<RequestFrame>,
 	mut exit: MessageWriter<AppExit>,
 ) {
 	*frame += 1;
+	// a page's window updates only as it changes, which the count waits on
+	frames.write_default();
 	if *frame > config.frame + 240 {
 		warn!(
 			"screenshot harness: timed out at frame {} with no capture, exiting",

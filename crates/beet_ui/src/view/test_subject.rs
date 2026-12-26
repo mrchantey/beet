@@ -1,7 +1,7 @@
 //! Two subjects for a test, one giving cells and one giving pixels.
 use crate::prelude::*;
 use beet_core::prelude::*;
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 use bevy::math::URect;
 use bevy::math::UVec2;
 
@@ -89,7 +89,7 @@ impl Plugin for TestSubjectPlugin {
 			.add_systems(Update, draw_echo);
 		#[cfg(feature = "keyboard")]
 		app.add_observer(echo_input);
-		#[cfg(feature = "pointer")]
+		#[cfg(feature = "surface_input")]
 		app.add_observer(mark_press);
 	}
 }
@@ -117,7 +117,7 @@ fn echo_input(ev: On<SubjectInput>, mut echoes: Query<&mut EchoSubject>) {
 }
 
 /// Observer: a pattern marks where it is pressed.
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 fn mark_press(ev: On<SubjectInput>, mut patterns: Query<&mut PixelFrame>) {
 	let ViewInput::Pointer(PointerInput {
 		position,

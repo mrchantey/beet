@@ -99,6 +99,13 @@ impl CharcellNodeData<'_> {
 	/// in the same frame focus moves, with no cascade round trip.
 	pub fn is_focused(&self) -> bool { self.focused }
 
+	/// Whether a caret paints past this node's text, a text control holding
+	/// focus. A `<select>` or checkbox takes none, its [`Marker`] being state to
+	/// read rather than text to type.
+	pub fn takes_caret(&self) -> bool {
+		self.is_focused() && self.is_control() && self.marker().is_none()
+	}
+
 	/// Whether this is a table cell being typed in, whose caret follows its
 	/// text.
 	pub fn is_cell_typed_in(&self) -> bool { self.typing }
@@ -185,15 +192,20 @@ impl CharcellNodeData<'_> {
 		width: Option<u32>,
 		height: Option<u32>,
 		bounds: CellBounds,
+		surface: SurfaceContext,
 	) -> Option<UVec2> {
 		match (self.kitty, self.picture) {
 			(Some(image), _) => {
 				Some(image.cell_size_constrained(width, height, bounds))
 			}
 			(None, Some(picture)) => {
-				// a pixel each where neither axis is set, narrowed to its
+				// a css px each where neither axis is set, narrowed to its
 				// column
-				let natural = picture.size();
+				let scale = surface.metrics.size;
+				let natural = UVec2::new(
+					scale.x.quantize(picture.size().x as f32) as u32,
+					scale.y.quantize(picture.size().y as f32) as u32,
+				);
 				let width = width.or_else(|| {
 					height.is_none().then(|| natural.x.min(bounds.cols))
 				});

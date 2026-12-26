@@ -1,11 +1,12 @@
-//! [`TerminalUser`]: the account of whoever is at a terminal.
+//! [`LocalUser`]: the account of whoever is at this process's own terminal or
+//! window.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Whether this process is one person's, whoever is at its terminal, whose
-/// account ([`UserSignIn`]) and home ([`HomeTableStore`]) it then holds as a
-/// browser holds its user's.
+/// Whether this process is one person's, whoever is at its terminal or its
+/// window, whose account ([`UserSignIn`]) and home ([`HomeTableStore`]) it then
+/// holds as a browser holds its user's.
 ///
 /// Both are on the global entity, where every page the process renders reads
 /// them, so they are opened only where:
@@ -13,27 +14,27 @@ use beet_net::prelude::*;
 /// - the package signs its user in, declaring an `<AtprotoSignInRoutes/>`;
 /// - every server running is the operator's own ([`SoleUser`]). One
 ///   that serves anybody else, ie `--server=http,tui`, shows its pages to
-///   them too, so the terminal beside it stays a visitor's.
+///   them too, so whoever is at the surface beside it stays a visitor.
 ///
 /// A server started later closes them again.
 #[derive(SystemParam)]
-pub(crate) struct TerminalUser<'w, 's> {
+pub(crate) struct LocalUser<'w, 's> {
 	asks: Query<'w, 's, (), With<SignInAsks>>,
 	sole_user: SoleUser<'w, 's>,
 }
 
-impl TerminalUser<'_, '_> {
+impl LocalUser<'_, '_> {
 	/// Whether the package signs its user in and nobody else is served.
 	fn is_one_person(&self) -> bool {
 		!self.asks.is_empty() && self.sole_user.is_served()
 	}
 
-	/// Open the account and home of whoever is at the terminal, before its
+	/// Open the account and home of whoever is at the surface, before its
 	/// first page, where the process is theirs alone. What fails is told to
 	/// them ([`UserAccount::failure`]), a visitor from then on.
 	pub(crate) async fn open(world: &AsyncWorld) -> Result {
 		let is_theirs = world
-			.with_state::<TerminalUser, _>(|user| user.is_one_person())
+			.with_state::<LocalUser, _>(|user| user.is_one_person())
 			.await;
 		if !is_theirs {
 			return OK;
@@ -75,10 +76,10 @@ impl TerminalUser<'_, '_> {
 		}
 	}
 
-	/// System: close the account and home of a terminal once the process
+	/// System: close the account and home of its own user once the process
 	/// serves anybody else, before that server answers its first request.
 	pub(crate) fn close(
-		user: TerminalUser,
+		user: LocalUser,
 		sign_in: Res<UserSignIn>,
 		mut commands: Commands,
 	) {
@@ -86,9 +87,9 @@ impl TerminalUser<'_, '_> {
 			return;
 		}
 		warn!(
-			"this process now serves others, so its terminal's user is \
-			 signed in to it no longer: open a terminal of their own with \
-			 `--server=tui`"
+			"this process now serves others, so whoever is at its own terminal \
+			 or window is signed in to it no longer: open one of their own \
+			 with `--server=tui` or `--server=window`"
 		);
 		commands.queue(|world: &mut World| {
 			world.remove_resource::<UserSignIn>();
@@ -121,7 +122,7 @@ mod test {
 		let files = test_package::store(&[("main.bsx", &entry)]).await;
 		let root = test_package::load(&mut world, &files).await;
 		let is_theirs =
-			world.with_state::<TerminalUser, _>(|user| user.is_one_person());
+			world.with_state::<LocalUser, _>(|user| user.is_one_person());
 		if is_theirs {
 			let sign_in = UserSignIn::terminal(store.clone())
 				.with_handles(host.handles())
@@ -131,7 +132,7 @@ mod test {
 				(TableStore::new(InMemoryTableStore::new()), HomeTableStore);
 			world
 				.run_async_local_then(async move |world| {
-					TerminalUser::open_with(&world, sign_in, home).await
+					LocalUser::open_with(&world, sign_in, home).await
 				})
 				.await;
 		}
