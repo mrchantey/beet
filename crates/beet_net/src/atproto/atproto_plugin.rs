@@ -27,8 +27,11 @@ impl Plugin for AtprotoPlugin {
 			UserGroupsPlugin,
 		)>()
 		.register_type::<AppView>()
+		.register_type::<SignInPaste>()
 		.add_observer(IdentityChange::accept)
 		.add_observer(super::atproto_account::attach_account);
+		#[cfg(all(feature = "atproto", not(target_arch = "wasm32")))]
+		app.add_systems(PreUpdate, UserSignIn::follow_changes);
 		#[cfg(feature = "pds_host")]
 		app.install_types::<(ServePds, PdsVerbs, AccountVerbs)>()
 			.register_type::<PersonAccount>()

@@ -309,6 +309,8 @@ enum LayerStore {
 	Memory,
 	/// Nowhere, for this reason.
 	Refused(SmolStr),
+	/// Nowhere, for this reason, which a read answers as holding nothing.
+	Unkept(SmolStr),
 }
 
 impl Records {
@@ -651,8 +653,9 @@ impl Records {
 		}
 		let store = match self.store_of(self.resolved_owner(id)?) {
 			LayerStore::Store(store) => store,
-			// kept on its entity or in a session, never in a store below
-			LayerStore::Memory => return Ok(None),
+			// kept on its entity, in a session or not at all, never in a
+			// store below
+			LayerStore::Memory | LayerStore::Unkept(_) => return Ok(None),
 			_ => self.store(id)?,
 		};
 		if let Some(value) = self.read_row(store, id).await? {
@@ -1363,7 +1366,7 @@ impl Records {
 		let mut rows = match self.store_of(self.resolved_owner(&all)?) {
 			// nothing keeps the user's here, a server's page ie, so none is
 			// known, as a read of one answers
-			LayerStore::Memory => Vec::new(),
+			LayerStore::Memory | LayerStore::Unkept(_) => Vec::new(),
 			_ => {
 				let store = self.store(&all)?;
 				let mut rows = self.scan(store, collection).await?;
@@ -1662,7 +1665,9 @@ impl Records {
 			}),
 			CollectionSource::Public => match &self.public {
 				Some(LayerStore::Store(store)) => store.xok(),
-				Some(LayerStore::Refused(reason)) => bevybail!("{reason}"),
+				Some(
+					LayerStore::Refused(reason) | LayerStore::Unkept(reason),
+				) => bevybail!("{reason}"),
 				Some(LayerStore::Memory) | None => bevybail!(
 					"nobody is signed in, and nothing designates a \
 					 `PublicTableStore`, so there is no public repo to write"
@@ -1924,7 +1929,7 @@ impl Records {
 				"no inline record is stored: nothing designates a \
 				 `UserTableStore`"
 			),
-			LayerStore::Refused(reason) => {
+			LayerStore::Refused(reason) | LayerStore::Unkept(reason) => {
 				bevybail!("no inline record has a store to live in: {reason}")
 			}
 		};
@@ -2052,6 +2057,21 @@ impl Records {
 				&self.runtime_collections(),
 				&table_writes,
 			)?;
+			if store.is_records_only()
+				&& let Some(write) = table_writes.iter().find(|write| {
+					RuntimeSync::is_kept(
+						&self.runtime_collections(),
+						&write.table().name,
+						write.key(),
+					)
+				}) {
+				bevybail!(
+					"`{}` is kept by its package's runtime, never in the \
+					 user's own space, and nothing syncs it with one from \
+					 here: open this in a browser to change it",
+					write.table().name
+				);
+			}
 			// the user's space is created by a record it keeps
 			if edits.len() < table_writes.len() {
 				table_writes.extend(self.space_writes(store).await?);
@@ -2806,9 +2826,11 @@ impl Records {
 				"the {layer:?} layer is kept in memory: nothing designates a \
 				 `UserTableStore` for it"
 			),
-			LayerStore::Refused(reason) => bevybail!(
-				"the {layer:?} layer has no store to live in: {reason}"
-			),
+			LayerStore::Refused(reason) | LayerStore::Unkept(reason) => {
+				bevybail!(
+					"the {layer:?} layer has no store to live in: {reason}"
+				)
+			}
 		}
 	}
 
@@ -3023,6 +3045,7 @@ impl Records {
 			LayerStore::Refused(reason) => {
 				Err(refused(format!("it has no store to live in: {reason}")))
 			}
+			LayerStore::Unkept(reason) => Err(refused(reason.to_string())),
 		}
 	}
 }
@@ -3065,7 +3088,8 @@ enum PackageChange {
 /// Resolves the [`Records`] an entity reads and writes: its package's
 /// tables ([`PackageTableStoreQuery`]) and its users'
 /// ([`UserTableStoreQuery`], else the package's [`DeviceTables`], else the
-/// [`SessionUserTables`] of the session it was built for), the session, home
+/// [`SessionUserTables`] of the session it was built for, and for a
+/// [`ConnectedUser`] their own alone), the session, home
 /// and public repo nearest it ([`NearestTablesQuery`]), the last else the
 /// signed-in user's ([`AccountPublicTables`]), and the package its space follows
 /// ([`UpstreamRecord`] on its linked package's root), which is the package
@@ -3081,7 +3105,23 @@ pub struct RecordsQuery<'w, 's> {
 	device_tables: Query<'w, 's, &'static TableStore, With<DeviceTablesOf>>,
 	/// The session a tree was built for, its user's tables where neither the
 	/// package nor a device keeps any.
-	session_user: AncestorQuery<'w, 's, &'static SessionUserTables>,
+	session_user: AncestorQuery<
+		'w,
+		's,
+		(
+			&'static SessionUserTables,
+			Has<ConnectedUser>,
+			Option<&'static AccountSpaceTables>,
+		),
+	>,
+	/// Whether the nearest page built whole is shared: a layout around one is
+	/// a surface's own, though its scope is the page's route.
+	shared: AncestorQuery<
+		'w,
+		's,
+		Has<SharedPage>,
+		Or<(With<SharedPage>, With<ShownOn>)>,
+	>,
 	home: NearestTablesQuery<'w, 's, HomeTableStore>,
 	public: NearestTablesQuery<'w, 's, PublicTableStore>,
 	/// The public repo of the account the user is signed in as, theirs where
@@ -3145,6 +3185,13 @@ impl RecordsQuery<'_, '_> {
 	/// The records `subject` reads and writes, `None` where nothing
 	/// designates a table store for any of its layers.
 	pub fn of(&self, subject: Entity) -> Option<Records> {
+		self.of_user(subject, subject)
+	}
+
+	/// The records `subject` reads and writes for whoever `shown` is shown
+	/// to, ie a component of a scene every session shares, set from a page
+	/// built for one of them.
+	pub fn of_user(&self, subject: Entity, shown: Entity) -> Option<Records> {
 		let layer = |designated: Option<Result<TableStore>>,
 		             none: LayerStore| {
 			match designated {
@@ -3153,37 +3200,59 @@ impl RecordsQuery<'_, '_> {
 				None => none,
 			}
 		};
+		let is_shared = self.shared.get(shown).unwrap_or(false);
+		let session_user = self.session_user.get(shown).ok();
+		let is_connected =
+			session_user.is_some_and(|(_, is_connected, _)| is_connected);
+		let upstream = self.upstream.get(subject).ok().cloned();
+		// what a connected person keeps in their own account for this package
+		let space = session_user
+			.filter(|_| is_connected)
+			.and_then(|(_, _, space)| space)
+			.filter(|space| {
+				upstream
+					.as_ref()
+					.and_then(|upstream| upstream.space_key().ok())
+					.is_some_and(|key| key == space.package)
+			})
+			.map(|space| space.tables.clone());
 		// what the runtime lends a user whose package designates nothing
 		let lent = self
 			.device
 			.get(subject)
 			.ok()
+			.filter(|_| !is_connected)
 			.and_then(|device| self.device_tables.get(device.tables()).ok())
 			.map(|tables| (tables.clone(), SavePlace::Device))
 			.or_else(|| {
-				self.session_user
-					.get(subject)
-					.ok()
-					.map(|tables| (tables.0.clone(), SavePlace::Session))
+				session_user.map(|(tables, _, _)| {
+					(tables.0.clone(), SavePlace::Session)
+				})
 			});
 		// a designation that failed is refused, never the account's instead
 		let (public, public_granted) = match self.public.designated(subject) {
 			Some(public) => {
 				(layer(Some(public), LayerStore::Memory).xsome(), None)
 			}
-			None => match self.account_public.get(subject) {
-				Ok(account) => (
+			None => match self.account_public.get(shown) {
+				Ok(account) if !is_shared => (
 					LayerStore::Store(account.tables.clone()).xsome(),
 					account.granted.clone(),
 				),
-				Err(_) => (None, None),
+				_ => (None, None),
 			},
 		};
 		let (user, package, session, home) = (
-			self.user.designated(subject),
+			match is_connected {
+				true => space.map(Ok),
+				false => self.user.designated(subject),
+			},
 			self.package.designated(subject),
 			self.session.designated(subject).and_then(Result::ok),
-			self.home.designated(subject).and_then(Result::ok),
+			self.home
+				.designated(shown)
+				.and_then(Result::ok)
+				.filter(|_| !is_connected && !is_shared),
 		);
 		if user.is_none()
 			&& lent.is_none()
@@ -3191,10 +3260,10 @@ impl RecordsQuery<'_, '_> {
 			&& session.is_none()
 			&& home.is_none()
 			&& public.is_none()
+			&& !is_shared
 		{
 			return None;
 		}
-		let upstream = self.upstream.get(subject).ok().cloned();
 		// a visitor's package layer is its origin's, whatever its
 		// declaration attaches in this build
 		let (package, package_client) =
@@ -3241,12 +3310,20 @@ impl RecordsQuery<'_, '_> {
 			None => lent.as_ref().map(|(_, place)| *place),
 		};
 		Records {
-			user: layer(
-				user,
-				lent.map_or(LayerStore::Memory, |(tables, _)| {
-					LayerStore::Store(tables)
-				}),
-			),
+			user: match is_shared {
+				true => LayerStore::Unkept(
+					"this page is shown to everyone here at once, so nothing \
+					 one of them saves in it is theirs: open it in a browser \
+					 to keep your own"
+						.into(),
+				),
+				false => layer(
+					user,
+					lent.map_or(LayerStore::Memory, |(tables, _)| {
+						LayerStore::Store(tables)
+					}),
+				),
+			},
 			place,
 			package,
 			session,
@@ -3258,9 +3335,9 @@ impl RecordsQuery<'_, '_> {
 				.map(|upstream| upstream.package.unpinned()),
 			upstream,
 			sync: match self.sync.designated(subject) {
-				Some(Ok(store)) => Ok(store),
+				Some(Ok(store)) if !is_connected => Ok(store),
 				Some(Err(err)) => Err(err.to_string().into()),
-				None => Err(Records::NO_SYNC.into()),
+				_ => Err(Records::NO_SYNC.into()),
 			},
 			collections: default(),
 			runtime: package_client
@@ -3272,6 +3349,7 @@ impl RecordsQuery<'_, '_> {
 				.user
 				.declaration(subject)
 				.ok()
+				.filter(|_| !is_connected)
 				.and_then(|tables| self.nudges.get(tables).ok())
 				.cloned(),
 			package_client,

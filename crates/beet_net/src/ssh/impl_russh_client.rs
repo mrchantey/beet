@@ -1,6 +1,8 @@
 use crate::ssh::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
+use russh::client::KeyboardInteractiveAuthResponse;
+use russh::keys::PrivateKeyWithHashAlg;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,6 +13,7 @@ pub(crate) async fn connect_and_setup_entity(
 	addr: String,
 	user: Option<String>,
 	password: Option<String>,
+	key: Option<SshHostKey>,
 ) -> Result {
 	let (to_server_tx, to_server_rx) = async_channel::unbounded::<SshEvent>();
 	let (from_server_tx, from_server_rx) =
@@ -19,7 +22,8 @@ pub(crate) async fn connect_and_setup_entity(
 	// Phase 1: connect and authenticate on the shared tokio runtime.
 	async_ext::on_tokio(async move {
 		let (session, channel) =
-			connect_inner(&addr, user.as_deref(), password.as_deref()).await?;
+			connect_inner(&addr, user.as_deref(), password.as_deref(), key)
+				.await?;
 		// Phase 2: fire-and-forget the data loop on tokio so we can return.
 		tokio::spawn(run_data_loop(
 			session,
@@ -74,7 +78,7 @@ pub(crate) async fn test_connect(
 	let user = user.map(str::to_owned);
 	let password = password.map(str::to_owned);
 	async_ext::on_tokio(async move {
-		connect_inner(&addr, user.as_deref(), password.as_deref())
+		connect_inner(&addr, user.as_deref(), password.as_deref(), None)
 			.await
 			.map(|_| ())
 	})
@@ -86,6 +90,7 @@ async fn connect_inner(
 	addr: &str,
 	user: Option<&str>,
 	password: Option<&str>,
+	key: Option<SshHostKey>,
 ) -> Result<(
 	russh::client::Handle<BeetClientHandler>,
 	russh::Channel<russh::client::Msg>,
@@ -99,8 +104,18 @@ async fn connect_inner(
 		.await
 		.map_err(|e| bevyhow!("SSH connect failed: {}", e))?;
 
-	// Attempt password auth if credentials supplied, otherwise try anonymous.
-	if let (Some(u), Some(p)) = (user, password) {
+	// Offer the key as `ssh` does, once refused with nothing, then attempt
+	// password auth if credentials supplied, otherwise try anonymous.
+	if let Some(key) = key {
+		let user = user.unwrap_or("");
+		let key =
+			PrivateKeyWithHashAlg::new(Arc::new(key.private_key()?), None);
+		if !session.authenticate_none(user).await?.success()
+			&& !session.authenticate_publickey(user, key).await?.success()
+		{
+			bevybail!("SSH key rejected for user '{user}'");
+		}
+	} else if let (Some(u), Some(p)) = (user, password) {
 		let result = session
 			.authenticate_password(u, p)
 			.await
@@ -114,7 +129,19 @@ async fn connect_inner(
 			.authenticate_none(user.unwrap_or(""))
 			.await
 			.map_err(|e| bevyhow!("SSH auth error: {}", e))?;
-		if !result.success() {
+		// a server that asks for a key lets one with none in by this, asking
+		// nothing
+		if !result.success()
+			&& !matches!(
+				session
+					.authenticate_keyboard_interactive_start(
+						user.unwrap_or(""),
+						None,
+					)
+					.await
+					.map_err(|e| bevyhow!("SSH auth error: {}", e))?,
+				KeyboardInteractiveAuthResponse::Success
+			) {
 			bevybail!("SSH anonymous authentication rejected");
 		}
 	}

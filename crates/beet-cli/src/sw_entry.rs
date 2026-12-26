@@ -102,7 +102,9 @@ impl ServiceWorkerEntry {
 			app.world_mut().global_mut().insert(home);
 		}
 		#[cfg(feature = "atproto")]
-		Self::account().await.land(app.world_mut());
+		Self::account()
+			.await
+			.land(&mut app.world_mut().global_mut());
 		FetchWorld::build(app, resolved).await
 	}
 }

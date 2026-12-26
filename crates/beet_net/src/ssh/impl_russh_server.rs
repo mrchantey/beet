@@ -10,6 +10,7 @@ use russh::keys::ssh_key::AuthorizedKeys;
 use russh::server::Auth;
 use russh::server::ChannelOpenHandle;
 use russh::server::Msg;
+use russh::server::Response;
 use russh::server::Server as RusshServer;
 use russh::server::Session;
 use std::sync::Arc;
@@ -25,6 +26,7 @@ pub(crate) struct NewConnectionInfo {
 	pub from_client: async_channel::Receiver<SshEvent>,
 	pub username: Option<String>,
 	pub peer_addr: Option<std::net::SocketAddr>,
+	pub key: Option<SshKeyId>,
 }
 
 /// Beet async fn: binds the SSH server and enters the accept loop.
@@ -46,11 +48,21 @@ pub(crate) async fn start_russh_server_with_tcp(
 		.local_addr()
 		.map_err(|e| bevyhow!("Failed to get local address: {}", e))?;
 
-	let (credentials, authorized, idle_timeout, pty_timeout, declared) = entity
-		.get::<SshServer, _>(|server| {
+	let (
+		credentials,
+		authorized,
+		asks_key,
+		idle_timeout,
+		pty_timeout,
+		declared,
+	) = entity
+		.get_mut::<SshServer, _>(move |mut server| {
+			// where to connect, the OS having chosen perhaps
+			server.port = Some(addr.port());
 			(
 				server.credentials.clone(),
 				server.authorized_keys.clone(),
+				server.ask_key,
 				server.idle_timeout,
 				server.pty_timeout,
 				server.host_key.clone(),
@@ -75,6 +87,7 @@ pub(crate) async fn start_russh_server_with_tcp(
 			Some(text) => Some(parse_authorized_keys(&text)?),
 			None => None,
 		},
+		asks_key,
 	};
 
 	let (new_conn_tx, new_conn_rx) =
@@ -120,6 +133,7 @@ async fn handle_connection(
 	let from_client = info.from_client;
 	let username = info.username.map(|u| u.into());
 	let peer_addr = info.peer_addr;
+	let key = info.key;
 
 	// Clone for the send observer (the recv loop takes the original).
 	let to_client_obs = to_client.clone();
@@ -136,6 +150,7 @@ async fn handle_connection(
 					SshPeerInfo {
 						username,
 						peer_addr,
+						key,
 					},
 					ChildOf(server_id),
 					// the pty requirement, if this server sets one, starts ticking
@@ -231,11 +246,16 @@ fn host_key(declared: Option<&SshHostKey>) -> Result<PrivateKey> {
 	#[cfg(debug_assertions)]
 	return parse_host_key(SshHostKey::DEBUG);
 	#[cfg(not(debug_assertions))]
-	return PrivateKey::random(
+	return random_key();
+}
+
+/// An ed25519 key like no other.
+pub(crate) fn random_key() -> Result<PrivateKey> {
+	PrivateKey::random(
 		&mut SecureRandom::new()?,
 		russh::keys::Algorithm::Ed25519,
 	)?
-	.xok();
+	.xok()
 }
 
 /// Parses an OpenSSH private key from the file `ssh-keygen` writes (its PEM
@@ -289,6 +309,8 @@ pub(crate) fn parse_authorized_keys(text: &str) -> Result<Vec<PublicKey>> {
 struct SshLogin {
 	credentials: Option<SshCredentials>,
 	keys: Option<Vec<PublicKey>>,
+	/// Whether a client is asked for a key before it is let in with none.
+	asks_key: bool,
 }
 
 impl SshLogin {
@@ -296,6 +318,10 @@ impl SshLogin {
 	fn is_open(&self) -> bool {
 		self.credentials.is_none() && self.keys.is_none()
 	}
+
+	/// Whether a client may log in with nothing, before it has been asked
+	/// for the keys it holds.
+	fn accepts_none(&self) -> bool { self.is_open() && !self.asks_key }
 
 	/// Whether the holder of `key` may log in.
 	fn accepts_key(&self, key: &PublicKey) -> bool {
@@ -346,6 +372,7 @@ impl RusshServer for BeetSshServer {
 			new_conn_tx: self.new_conn_tx.clone(),
 			login: self.login.clone(),
 			authenticated_user: None,
+			proven_key: None,
 			from_client_tx: None,
 			client_closed_tx: None,
 			channel_id: None,
@@ -391,6 +418,8 @@ struct BeetSshHandler {
 	new_conn_tx: async_channel::Sender<NewConnectionInfo>,
 	login: Arc<SshLogin>,
 	authenticated_user: Option<String>,
+	/// The key the client signed with, `None` where it logged in without one.
+	proven_key: Option<SshKeyId>,
 	from_client_tx: Option<async_channel::Sender<SshEvent>>,
 	/// Dropped when the client answers a close with its own (or the session
 	/// ends), how the forwarding task learns the client hung up by itself.
@@ -485,6 +514,7 @@ impl russh::server::Handler for BeetSshHandler {
 				from_client: from_client_rx,
 				username: self.authenticated_user.clone(),
 				peer_addr: self.peer_addr,
+				key: self.proven_key.clone(),
 			})
 			.await
 			.map_err(|err| {
@@ -504,7 +534,7 @@ impl russh::server::Handler for BeetSshHandler {
 		&mut self,
 		user: &str,
 	) -> std::result::Result<Auth, Self::Error> {
-		let accepted = self.login.is_open();
+		let accepted = self.login.accepts_none();
 		if accepted {
 			self.authenticated_user = Some(user.to_owned());
 		}
@@ -525,7 +555,26 @@ impl russh::server::Handler for BeetSshHandler {
 		user: &str,
 		key: &PublicKey,
 	) -> std::result::Result<Auth, Self::Error> {
+		// called only once the client's signature is verified, so the key is
+		// its holder's, where one merely offered is anyone's to name
 		let accepted = self.login.accepts_key(key);
+		if accepted {
+			self.authenticated_user = Some(user.to_owned());
+			self.proven_key =
+				SshKeyId::new(key.fingerprint(default()).to_string()).xsome();
+		}
+		Ok(SshLogin::answer(accepted))
+	}
+
+	/// Lets in a client holding no key on a server that asked for one, with
+	/// no question: the client tries this once its keys are spent.
+	async fn auth_keyboard_interactive<'a>(
+		&'a mut self,
+		user: &str,
+		_submethods: &str,
+		_response: Option<Response<'a>>,
+	) -> std::result::Result<Auth, Self::Error> {
+		let accepted = self.login.is_open();
 		if accepted {
 			self.authenticated_user = Some(user.to_owned());
 		}

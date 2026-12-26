@@ -135,8 +135,8 @@ impl<S: PaintedSurface> EntryHost<S> {
 			.world_mut()
 			.spawn((
 				S::bundle(size),
-				// the session's own layer, as a served surface carries it
-				SessionTheme::layer(),
+				// the session's own, as a served surface carries it
+				SessionTheme::layer(default()),
 				Navigator::in_world(router, "/"),
 			))
 			.id();
