@@ -139,7 +139,12 @@ impl RuntimeFollower {
 			if !records.is_runtime_synced() || !records.is_followed_by(nudge) {
 				return false.xok();
 			}
-			records.runtime_sync()?.settle().await?;
+			let settled = records.runtime_sync()?.settle().await;
+			// the terms of one refusing them until it is asked are why
+			if let Err(err) = KeptRecords::ask_host(entity, &records).await {
+				debug!("on what terms they are kept is unknown: {err}");
+			}
+			settled?;
 			if let Err(err) =
 				KeptRecords::ask_background(entity, &records).await
 			{
@@ -147,9 +152,6 @@ impl RuntimeFollower {
 					"what is done while the user's devices are off is unknown: \
 					 {err}"
 				);
-			}
-			if let Err(err) = KeptRecords::ask_host(entity, &records).await {
-				debug!("on what terms they are kept is unknown: {err}");
 			}
 			LateRecords::raise(entity, &records).await?;
 			true.xok()

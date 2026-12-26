@@ -85,8 +85,13 @@ pub struct HostTerms {
 /// at once and one whose answer was lost all come to the one account. The line
 /// is written, and kept for good, before the account is, so an ask cut short
 /// between the two leaves a place taken and nothing kept, which the next
-/// finishes. An end is the other way about, the line last, so it is finished by
-/// the next as well and no record is here with no line saying so.
+/// finishes. An end says on the line that it began, and nobody is kept again
+/// before it is done, so one cut short is finished by the next end or ask and
+/// no record is here with no line saying so.
+///
+/// Terms are for a package that has yet to keep anything. One that kept
+/// records for anybody has no line for those, who are answered as anyone who
+/// never asked is.
 #[derive(Debug, Clone)]
 pub struct AccountHost {
 	/// The package's own tables.
@@ -129,6 +134,11 @@ pub struct KeptAccount {
 	pub plan: SmolStr,
 	/// What it agreed to ([`HostTerms::says`]).
 	pub agreed: SmolStr,
+	/// Which of the account's moves its records were at as it asked, `None`
+	/// where it did not say, so a device telling of an earlier one ends
+	/// nothing ([`HostAsk::End`]).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub term: Option<u64>,
 }
 
 /// That a host does nothing new for an account.
@@ -166,6 +176,9 @@ pub(super) struct KeptBook {
 	/// `None` once it ended, everything beside it staying.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	account: Option<KeptAccount>,
+	/// The plan it was last on, which it goes on with if it asks again.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	plan: Option<SmolStr>,
 	/// That nothing new is done for it, which ending and asking again lifts
 	/// not.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -189,6 +202,9 @@ pub struct KeptLine {
 	/// When it ended, `None` while it is kept.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub ended: Option<Timestamp>,
+	/// Since when it is being ended, its place yet to be free.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub ending: Option<Timestamp>,
 }
 
 /// How many accounts a host has, one row beside their lines and written with
@@ -211,12 +227,18 @@ pub enum HostAsk {
 	Begin {
 		/// See [`HostTerms::says`].
 		agreed: SmolStr,
+		/// Which of the account's moves its records are at now
+		/// ([`RuntimeStanding::term`]).
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		term: Option<u64>,
 	},
 	/// Keep nothing for it any more.
 	End {
-		/// Whether what it had is kept elsewhere now, so that what is left of
-		/// it here may go. Refused otherwise while there is any.
-		is_moved: bool,
+		/// Which of the account's moves took what it had elsewhere, so that
+		/// what is left of it here may go, and nothing is ended where it asked
+		/// to be kept since. `None` where none did, refused while there is
+		/// any.
+		moved: Option<u64>,
 	},
 }
 
@@ -320,6 +342,17 @@ pub enum HostRefusal {
 	Closed,
 }
 
+impl HostAsk {
+	/// To be kept from here on, the terms `agreed` to, its account's moves told
+	/// as it is sent ([`RuntimeSync::host`]).
+	pub fn begin(agreed: impl Into<SmolStr>) -> Self {
+		Self::Begin {
+			agreed: agreed.into(),
+			term: None,
+		}
+	}
+}
+
 impl HostRefusal {
 	/// The refusal `err` is, `None` for any other error.
 	pub fn of(err: &BevyError) -> Option<&Self> {
@@ -401,8 +434,31 @@ impl TableStoreRow for KeptBook {
 	fn key(&self) -> TableKey { Self::KEY.into() }
 }
 
+impl KeptLine {
+	/// Whether it is kept, and nothing is ending it.
+	pub fn is_kept(&self) -> bool {
+		self.ended.is_none() && self.ending.is_none()
+	}
+
+	/// Whether an end of it was begun and never done.
+	fn is_cut_short(&self) -> bool {
+		self.ending
+			.is_some_and(|since| since + Self::END_WITHIN <= Timestamp::now())
+	}
+
+	/// How long an end may take, past which whatever did it is gone.
+	const END_WITHIN: Duration = Duration::from_secs(60);
+}
+
 impl KeptBook {
 	const KEY: &'static str = "self";
+
+	/// Its account no longer kept, everything beside it staying.
+	fn close(&mut self) {
+		if let Some(account) = self.account.take() {
+			self.plan = Some(account.plan);
+		}
+	}
 
 	async fn read(tables: &TableStore) -> Result<(Self, Option<Cid>)> {
 		tables
@@ -787,7 +843,7 @@ impl AccountHost {
 			return None.xok();
 		};
 		let mut turn = self.terms.turn(tables, work).await?;
-		if line.ended.is_some() {
+		if !line.is_kept() {
 			turn.book.account = None;
 			turn.refusal = Some(HostRefusal::Unasked);
 		}
@@ -813,16 +869,19 @@ impl AccountHost {
 
 	/// Keep records for the account `did`, whose partition is `tables`, from
 	/// here on, its person having `agreed` to the terms they were shown. One
-	/// kept already is answered as it is.
+	/// kept already is answered as it is. `term` is which of its moves its
+	/// records are at ([`HostAsk::Begin`]).
 	///
 	/// ## Errors
-	/// Errors where the terms are others by now, and with a [`HostRefusal`]
-	/// where it takes nobody new or suspended this one before it ended.
+	/// Errors where the terms are others by now, with a [`HostRefusal`] where
+	/// it takes nobody new or suspended this one before it ended, and where one
+	/// is being ended, to be asked again.
 	pub async fn begin(
 		&self,
 		did: &Did,
 		tables: &TableStore,
 		agreed: &str,
+		term: Option<u64>,
 	) -> Result<HostStanding> {
 		let turn = self.turn(did, tables, KeptWork::Call).await?;
 		if let Some(turn) = &turn {
@@ -847,24 +906,36 @@ impl AccountHost {
 			since: Timestamp::now(),
 			plan: self.terms.plans[0].label.clone(),
 			agreed: agreed.into(),
+			term,
 		};
 		KeptBook::change(tables, |book| {
 			// one asked for from two devices at once stays as it was begun
-			book.account.get_or_insert_with(|| account.clone());
+			let plan = book.plan.clone();
+			book.account.get_or_insert_with(|| KeptAccount {
+				plan: plan.unwrap_or_else(|| account.plan.clone()),
+				..account.clone()
+			});
 			OK
 		})
 		.await?;
 		tables.kept().await?;
+		// another device may have ended it between the two
+		if !self.line(did).await?.is_some_and(|line| line.is_kept()) {
+			self.close(tables).await?;
+			return Err(Self::ending());
+		}
 		self.standing(did, tables).await
 	}
 
 	/// Write the line of `did`, one place taken, unless it has one.
 	async fn enlist(&self, did: &Did) -> Result {
 		self.change_line(did, |held, accounts| {
-			let is_kept =
-				held.as_ref().is_some_and(|line| line.ended.is_none());
-			if is_kept {
-				return Ok(None);
+			match &held {
+				Some(line) if line.is_kept() => return Ok(None),
+				Some(line) if line.ending.is_some() => {
+					return Err(Self::ending());
+				}
+				_ => {}
 			}
 			if !self.terms.is_open || accounts >= self.terms.most {
 				return Err(HostRefusal::Closed.into());
@@ -873,19 +944,21 @@ impl AccountHost {
 				did: did.clone(),
 				since: Timestamp::now(),
 				ended: None,
+				ending: None,
 			};
 			Ok(Some((line, accounts + 1)))
 		})
 		.await
+		.map(|_| ())
 	}
 
 	/// Write what `change` makes of the line of `did` and of how many accounts
-	/// are kept, together, `None` to leave both.
+	/// are kept, together, `None` to leave both, answering whether it wrote.
 	async fn change_line(
 		&self,
 		did: &Did,
 		change: impl Fn(Option<KeptLine>, u64) -> Result<Option<(KeptLine, u64)>>,
-	) -> Result {
+	) -> Result<bool> {
 		let lines = self.tables.table::<KeptLine>();
 		let counts = self.tables.table::<KeptCount>();
 		ConflictRetry::default()
@@ -899,7 +972,7 @@ impl AccountHost {
 				let accounts =
 					held.as_ref().map_or(0, |(count, _)| count.accounts);
 				let Some((line, accounts)) = change(line, accounts)? else {
-					return OK;
+					return false.xok();
 				};
 				let of_count =
 					Precondition::over(held.as_ref().map(|(_, cid)| cid));
@@ -912,49 +985,129 @@ impl AccountHost {
 						counts.put_write(KeptCount { accounts }, of_count)?,
 					])
 					.await
+					.map(|_| true)
 			})
 			.await
 	}
 
+	/// What an ask is answered as the account is being ended.
+	fn ending() -> BevyError {
+		HttpError::new(
+			StatusCode::CONFLICT,
+			"this site is still removing what it kept for you, so ask again in \
+			 a moment",
+		)
+		.into()
+	}
+
+	/// Whether an end of `did` was begun and never done, which
+	/// [`end`](Self::end) finishes.
+	pub async fn is_end_cut_short(&self, did: &Did) -> Result<bool> {
+		let line = self.line(did).await?;
+		line.is_some_and(|line| line.is_cut_short()).xok()
+	}
+
 	/// Keep nothing for `did` any more, whose partition is `tables`, `clear`
 	/// what of theirs is still there, then free its place. What was counted for
-	/// it stays, and that it was suspended, so ending and asking again begins
-	/// neither afresh.
+	/// it stays, with the plan it was on and that it was suspended, so ending
+	/// and asking again begins none of it afresh.
+	///
+	/// `clear` answers whether it did, and where it says not, having found what
+	/// is to stay, the account goes on as it was. Answers as it does.
 	///
 	/// ## Errors
 	/// Errors where `clear` does, its place then taken until another end is
-	/// done.
+	/// done, and where another is under way.
 	pub async fn end(
 		&self,
 		did: &Did,
 		tables: &TableStore,
-		clear: impl Future<Output = Result>,
-	) -> Result {
-		if self.line(did).await?.is_none() {
-			return OK;
-		}
-		let close = async || {
-			KeptBook::change(tables, |book| {
-				book.account = None;
-				OK
+		clear: impl Future<Output = Result<bool>>,
+	) -> Result<bool> {
+		// first, so nobody is kept again before it is done, nor ended twice
+		let is_begun = self
+			.change_line(did, |held, accounts| {
+				let Some(line) = held.filter(|line| line.ended.is_none())
+				else {
+					return Ok(None);
+				};
+				if line.ending.is_some() && !line.is_cut_short() {
+					return Err(Self::ending());
+				}
+				let ending = Some(Timestamp::now());
+				Ok(Some((KeptLine { ending, ..line }, accounts)))
 			})
 			.await?;
-			tables.kept().await
-		};
-		// first, so whatever comes meanwhile finds it ended
-		close().await?;
-		clear.await?;
+		if !is_begun {
+			return true.xok();
+		}
+		let cleared = self.clear(tables, clear).await;
 		self.change_line(did, |held, accounts| {
-			let line = held.filter(|line| line.ended.is_none());
-			Ok(line.map(|line| {
-				let ended = Some(Timestamp::now());
-				(KeptLine { ended, ..line }, accounts.saturating_sub(1))
+			let line = held.filter(|line| line.ending.is_some());
+			Ok(line.map(|line| match &cleared {
+				Ok(true) => {
+					let ended = Some(Timestamp::now());
+					let ending = None;
+					let line = KeptLine {
+						ended,
+						ending,
+						..line
+					};
+					(line, accounts.saturating_sub(1))
+				}
+				Ok(false) => (
+					KeptLine {
+						ending: None,
+						..line
+					},
+					accounts,
+				),
+				// for the next to finish at once
+				Err(_) => {
+					let ending = Some(Timestamp::from_secs(0));
+					(KeptLine { ending, ..line }, accounts)
+				}
 			}))
 		})
 		.await?;
 		self.tables.kept().await?;
-		// one asked for as it was cleared has no line now
-		close().await
+		cleared
+	}
+
+	/// Say in `tables` that its account is no longer kept, `clear` it, and say
+	/// so again, or that it goes on where that says it is to stay.
+	async fn clear(
+		&self,
+		tables: &TableStore,
+		clear: impl Future<Output = Result<bool>>,
+	) -> Result<bool> {
+		self.tables.kept().await?;
+		let (before, _) = KeptBook::read(tables).await?;
+		// so whatever is being done for it finds it ended
+		self.close(tables).await?;
+		let is_cleared = clear.await?;
+		match is_cleared {
+			// an ask that read the line before this wrote it said it is kept
+			true => self.close(tables).await?,
+			false => {
+				KeptBook::change(tables, |book| {
+					book.account = before.account.clone();
+					OK
+				})
+				.await?;
+				tables.kept().await?;
+			}
+		}
+		is_cleared.xok()
+	}
+
+	async fn close(&self, tables: &TableStore) -> Result {
+		KeptBook::change(tables, |book| {
+			book.close();
+			OK
+		})
+		.await?;
+		tables.kept().await
 	}
 
 	/// Do nothing new for the account `did`, whose partition is `tables`, for
@@ -1082,7 +1235,7 @@ mod test {
 
 	/// End the account `did` with nothing of its to clear.
 	async fn end(host: &AccountHost, did: &Did, tables: &TableStore) {
-		host.end(did, tables, async { OK }).await.unwrap();
+		host.end(did, tables, async { true.xok() }).await.unwrap();
 	}
 
 	/// The dids of those kept.
@@ -1106,12 +1259,13 @@ mod test {
 		let (ada, bea) = (tables(), tables());
 		let asks = (0..4).map(|_| {
 			let (host, ada) = (host.clone(), ada.clone());
-			async move { host.begin(&did("ada"), &ada, SAYS).await }
+			async move { host.begin(&did("ada"), &ada, SAYS, None).await }
 		});
 		for standing in async_ext::join_all(asks).await {
 			standing.unwrap().account.xpect_some();
 		}
-		let refused = host.begin(&did("bea"), &bea, SAYS).await.unwrap_err();
+		let refused =
+			host.begin(&did("bea"), &bea, SAYS, None).await.unwrap_err();
 		HostRefusal::of(&refused)
 			.unwrap()
 			.clone()
@@ -1120,56 +1274,63 @@ mod test {
 		// a place given back is taken again, however often it is given
 		end(&host, &did("ada"), &ada).await;
 		end(&host, &did("ada"), &ada).await;
-		host.begin(&did("bea"), &bea, SAYS).await.unwrap();
+		host.begin(&did("bea"), &bea, SAYS, None).await.unwrap();
 		kept(&host).await.xpect_eq(vec![did("bea")]);
-		host.begin(&did("ada"), &ada, SAYS).await.unwrap_err();
+		host.begin(&did("ada"), &ada, SAYS, None).await.unwrap_err();
 	}
 
-	/// One account's ask failing at every write in turn, in its own partition
-	/// or the package's tables, keeps nobody else from being taken, and is
-	/// finished by the next with one place taken.
+	/// One account's ask failing in its own partition or the package's tables
+	/// keeps nobody else from being taken, and is finished by the next with one
+	/// place taken.
 	#[beet_core::test]
 	async fn one_that_fails_stops_no_other() {
-		for writes in 0..2 {
-			let host = host(2);
+		for is_own in [true, false] {
 			let broken = FaultyTableStore::new(InMemoryTableStore::new());
-			let ada = TableStore::new(broken.clone());
-			let own = FaultyTableStore::new(InMemoryTableStore::new());
-			let failing = AccountHost {
-				tables: match writes {
-					0 => TableStore::new(own.clone()),
-					_ => host.tables.clone(),
-				},
-				..host.clone()
+			let (package, ada) = match is_own {
+				true => (tables(), TableStore::new(broken.clone())),
+				false => (TableStore::new(broken.clone()), tables()),
 			};
-			own.set_fault(TableOp::Apply, Some(TableFault::Unavailable));
-			broken.set_fault(TableOp::Put, Some(TableFault::Unavailable));
-			failing.begin(&did("ada"), &ada, SAYS).await.unwrap_err();
+			let host = AccountHost {
+				tables: package,
+				..host(2)
+			};
+			let op = match is_own {
+				true => TableOp::Put,
+				false => TableOp::Apply,
+			};
+			broken.set_fault(op, Some(TableFault::Unavailable));
+			host.begin(&did("ada"), &ada, SAYS, None).await.unwrap_err();
 			work(&host, &ada, KeptWork::Call, DECEMBER)
 				.await
 				.xpect_eq(Some(HostRefusal::Unasked));
+			if is_own {
+				let bea = tables();
+				host.begin(&did("bea"), &bea, SAYS, None).await.unwrap();
+				work(&host, &bea, KeptWork::Call, DECEMBER)
+					.await
+					.xpect_none();
+			}
 
-			let bea = tables();
-			host.begin(&did("bea"), &bea, SAYS).await.unwrap();
-			work(&host, &bea, KeptWork::Call, DECEMBER)
-				.await
-				.xpect_none();
-
-			broken.set_fault(TableOp::Put, None);
-			host.begin(&did("ada"), &ada, SAYS)
+			broken.set_fault(op, None);
+			host.begin(&did("ada"), &ada, SAYS, None)
 				.await
 				.unwrap()
 				.refusal
 				.xpect_none();
+			host.begin(&did("bea"), &tables(), SAYS, None)
+				.await
+				.unwrap();
 			kept(&host).await.len().xpect_eq(2);
-			host.begin(&did("cy"), &tables(), SAYS).await.unwrap_err();
+			host.begin(&did("cy"), &tables(), SAYS, None)
+				.await
+				.unwrap_err();
 		}
 	}
 
 	#[beet_core::test]
 	async fn nobody_agrees_to_what_they_were_not_shown() {
 		let host = host(9);
-		host.begin(&did("ada"), &tables(), "Free for good.")
+		host.begin(&did("ada"), &tables(), "Free for good.", None)
 			.await
 			.unwrap_err()
 			.to_string()
@@ -1203,14 +1364,15 @@ mod test {
 	}
 
 	/// An account is ended before anything of its is cleared, and its place is
-	/// free only once all was, an ask meanwhile coming to nothing.
+	/// free only once all was, an ask or another end meanwhile told to come
+	/// again.
 	#[beet_core::test]
 	async fn an_end_cut_short_is_finished() {
 		let host = host(1);
-		let ada = tables();
-		host.begin(&did("ada"), &ada, SAYS).await.unwrap();
-		let during = host.turn(&did("ada"), &ada, KeptWork::Call).await;
-		host.end(&did("ada"), &ada, async { bevybail!("it stopped") })
+		let (ada, name) = (tables(), did("ada"));
+		host.begin(&name, &ada, SAYS, None).await.unwrap();
+		let during = host.turn(&name, &ada, KeptWork::Call).await;
+		host.end(&name, &ada, async { bevybail!("it stopped") })
 			.await
 			.unwrap_err();
 		during
@@ -1220,19 +1382,64 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_true();
-		host.begin(&did("bea"), &tables(), SAYS).await.unwrap_err();
-		host.end(&did("ada"), &ada, async {
-			host.begin(&did("ada"), &ada, SAYS).await.map(|_| ())
+		host.is_end_cut_short(&name).await.unwrap().xpect_true();
+		host.begin(&did("bea"), &tables(), SAYS, None)
+			.await
+			.unwrap_err();
+		host.end(&name, &ada, async {
+			for refused in [
+				host.begin(&name, &ada, SAYS, None).await.unwrap_err(),
+				host.end(&name, &ada, async { true.xok() })
+					.await
+					.unwrap_err(),
+			] {
+				refused.to_string().xpect_contains("ask again in a moment");
+			}
+			host.is_end_cut_short(&name).await.unwrap().xpect_false();
+			true.xok()
 		})
 		.await
-		.unwrap();
-		host.standing(&did("ada"), &ada)
+		.unwrap()
+		.xpect_true();
+		host.standing(&name, &ada)
 			.await
 			.unwrap()
 			.account
 			.xpect_none();
 		kept(&host).await.xpect_empty();
-		host.begin(&did("bea"), &tables(), SAYS).await.unwrap();
+		// asked for once it is done, it is kept whatever ended before
+		host.begin(&name, &ada, SAYS, None).await.unwrap();
+		work(&host, &ada, KeptWork::Call, DECEMBER)
+			.await
+			.xpect_none();
+	}
+
+	/// One found to have what is to stay goes on as it was, on its own plan,
+	/// which outlives an end too.
+	#[beet_core::test]
+	async fn one_with_what_is_to_stay_goes_on() {
+		let host = host(1);
+		let (ada, name) = (tables(), did("ada"));
+		host.begin(&name, &ada, SAYS, Some(3)).await.unwrap();
+		host.put_on(&name, &ada, "more").await.unwrap();
+		let before = host.standing(&name, &ada).await.unwrap().account;
+		host.end(&name, &ada, async { false.xok() })
+			.await
+			.unwrap()
+			.xpect_false();
+		host.standing(&name, &ada)
+			.await
+			.unwrap()
+			.account
+			.xpect_eq(before);
+		kept(&host).await.len().xpect_eq(1);
+		end(&host, &name, &ada).await;
+		host.begin(&name, &ada, SAYS, None)
+			.await
+			.unwrap()
+			.plan
+			.label
+			.xpect_eq("more");
 	}
 
 	/// However many come at once, no more are done than the plan has.
@@ -1240,7 +1447,7 @@ mod test {
 	async fn no_number_at_once_is_more_than_a_plan() {
 		let host = host(9);
 		let ada = tables();
-		host.begin(&did("ada"), &ada, SAYS).await.unwrap();
+		host.begin(&did("ada"), &ada, SAYS, None).await.unwrap();
 		let calls = (0..6)
 			.map(|_| work(&host, &ada, KeptWork::Call, DECEMBER))
 			.collect::<Vec<_>>();
@@ -1262,7 +1469,7 @@ mod test {
 		ada.tables().await.unwrap().xpect_empty();
 
 		let call = async |time| work(&host, &ada, KeptWork::Call, time).await;
-		host.begin(&did("ada"), &ada, SAYS).await.unwrap();
+		host.begin(&did("ada"), &ada, SAYS, None).await.unwrap();
 		call(DECEMBER).await.xpect_none();
 		call(DECEMBER).await.xpect_none();
 		call(DECEMBER).await.xpect_eq(Some(HostRefusal::Spent {
@@ -1276,7 +1483,7 @@ mod test {
 			.xpect_none();
 		// ending and asking again begins no month afresh
 		end(&host, &did("ada"), &ada).await;
-		host.begin(&did("ada"), &ada, SAYS).await.unwrap();
+		host.begin(&did("ada"), &ada, SAYS, None).await.unwrap();
 		call(DECEMBER).await.xpect_some();
 		// another plan has room at once, and the next month either
 		host.put_on(&did("ada"), &ada, "more").await.unwrap();
@@ -1296,7 +1503,7 @@ mod test {
 	async fn the_bytes_of_every_kind_of_work_are_one_count() {
 		let host = host(9);
 		let ada = tables();
-		host.begin(&did("ada"), &ada, SAYS).await.unwrap();
+		host.begin(&did("ada"), &ada, SAYS, None).await.unwrap();
 		let turn = host.terms().turn(&ada, KeptWork::Run).await.unwrap();
 		// another counted meanwhile loses neither
 		let other = host.terms().turn(&ada, KeptWork::Message).await.unwrap();
@@ -1341,10 +1548,10 @@ mod test {
 				.await
 		};
 		pause("a test".xsome()).await.unwrap_err();
-		host.begin(&did("ada"), &ada, SAYS).await.unwrap();
+		host.begin(&did("ada"), &ada, SAYS, None).await.unwrap();
 		pause("a test".xsome()).await.unwrap();
 		// asking again lifts nothing
-		host.begin(&did("ada"), &ada, SAYS)
+		host.begin(&did("ada"), &ada, SAYS, None)
 			.await
 			.unwrap()
 			.refusal
@@ -1352,11 +1559,12 @@ mod test {
 			.xpect_contains("paused your account: a test.");
 		// nor does ending it first
 		end(&host, &did("ada"), &ada).await;
-		let refused = host.begin(&did("ada"), &ada, SAYS).await.unwrap_err();
+		let refused =
+			host.begin(&did("ada"), &ada, SAYS, None).await.unwrap_err();
 		matches!(HostRefusal::of(&refused), Some(HostRefusal::Suspended(_)))
 			.xpect_true();
 		pause(None).await.unwrap();
-		host.begin(&did("ada"), &ada, SAYS).await.unwrap();
+		host.begin(&did("ada"), &ada, SAYS, None).await.unwrap();
 		work(&host, &ada, KeptWork::Call, DECEMBER)
 			.await
 			.xpect_none();

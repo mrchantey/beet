@@ -584,9 +584,10 @@ impl RuntimeRecords {
 					&& !request.changes.iter().any(Self::is_removal)
 				{
 					let held = ChangeOutcome::Held(held.said());
-					return (vec![held; request.changes.len()], last)
-						.xsome()
-						.xok();
+					let outcomes = vec![held; request.changes.len()];
+					// its number is left to the next, never one before what a
+					// record of the device's says it was made by
+					return (outcomes, request.number - 1).xsome().xok();
 				}
 				let (head, _) = self.feed.head().await?;
 				let line =
@@ -1134,5 +1135,48 @@ mod test {
 			.digest()
 			.unwrap()
 			.xpect_eq(call(again).digest().unwrap());
+	}
+
+	/// A call none of which is taken for now leaves its number to the next,
+	/// though the runtime forgot its device, whose records say they were made
+	/// by ones as late.
+	#[beet_core::test]
+	async fn a_held_call_leaves_its_number() {
+		let records = |held: Option<HostRefusal>| {
+			RuntimeRecords::new(
+				TableStore::new(InMemoryTableStore::new()),
+				&default(),
+			)
+			.with_held(held)
+		};
+		let suspended = HostRefusal::Suspended(HostSuspension {
+			since: Timestamp::from_secs(1),
+			reason: "a test".into(),
+		});
+		let request = RuntimeSyncRequest {
+			device: Uuid::nil(),
+			number: 6,
+			changes: vec![DeviceChange {
+				collection: nsid!("org.beet.beetmania.note"),
+				key: Rkey::SELF,
+				ops: vec![RecordOp::Set {
+					value: value!({ "title": "plant" }),
+				}],
+				saw: None,
+				written: Timestamp::from_secs(1),
+			}],
+			term: ActiveRuntimeRecord::FIRST,
+			since: 0,
+			lines: default(),
+			seen: 0,
+			joined: None,
+			lost: Vec::new(),
+		};
+		for held in [HostRefusal::Unasked, suspended] {
+			let reply =
+				records(Some(held)).sync(request.clone()).await.unwrap();
+			reply.number.xpect_eq(5);
+			matches!(reply.outcomes[..], [ChangeOutcome::Held(_)]).xpect_true();
+		}
 	}
 }

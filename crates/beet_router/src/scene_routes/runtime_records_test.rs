@@ -480,10 +480,7 @@ impl Device {
 	}
 
 	async fn begin(&self) -> Result<HostStanding> {
-		self.host(HostAsk::Begin {
-			agreed: TRIAL.into(),
-		})
-		.await
+		self.host(HostAsk::begin(TRIAL)).await
 	}
 }
 
@@ -541,9 +538,7 @@ pub(super) async fn hosting_suite(
 	let partition = ServedRuntime::partition_of(operator, ada.did()).await;
 	partition.tables().await.unwrap().xpect_empty();
 	laptop
-		.host(HostAsk::Begin {
-			agreed: "Free for good.".into(),
-		})
+		.host(HostAsk::begin("Free for good."))
 		.await
 		.unwrap_err();
 	laptop.begin().await.unwrap().refusal.xpect_none();
@@ -626,10 +621,10 @@ pub(super) async fn hosting_suite(
 	(listed[0]["bytes"].as_i64().unwrap() > 0).xpect_true();
 
 	// it ends once nothing is kept, the account itself as it was
-	let end = || HostAsk::End { is_moved: false };
-	for is_moved in [false, true] {
+	let end = || HostAsk::End { moved: None };
+	for moved in [None, Some(7)] {
 		laptop
-			.host(HostAsk::End { is_moved })
+			.host(HostAsk::End { moved })
 			.await
 			.unwrap_err()
 			.to_string()
@@ -696,9 +691,7 @@ async fn one_that_never_asked_leaves_no_trace() {
 	laptop.refused().await.len().xpect_eq(1);
 	laptop.host(HostAsk::Standing).await.unwrap();
 	laptop
-		.host(HostAsk::Begin {
-			agreed: "Free for good.".into(),
-		})
+		.host(HostAsk::begin("Free for good."))
 		.await
 		.unwrap_err();
 	let client = RecordsClient::through(ada.clone(), runtime.service.as_str())
@@ -709,7 +702,8 @@ async fn one_that_never_asked_leaves_no_trace() {
 		RuntimeVerb::Forgo(7),
 		RuntimeVerb::Read(0),
 		RuntimeVerb::Erase,
-		RuntimeVerb::Host(HostAsk::End { is_moved: true }),
+		RuntimeVerb::Host(HostAsk::End { moved: Some(7) }),
+		RuntimeVerb::Background(BackgroundAsk::Standing),
 	] {
 		client.manage_runtime(&verb).await.unwrap();
 	}
@@ -721,6 +715,31 @@ async fn one_that_never_asked_leaves_no_trace() {
 		})
 		.await
 		.unwrap_err();
+	client
+		.manage_runtime(&RuntimeVerb::Take {
+			term: 1,
+			lines: default(),
+			records: Vec::new(),
+		})
+		.await
+		.unwrap_err();
+	// nor whoever runs it, by a did mistyped
+	for verb in ["end", "export", "suspend", "plan"] {
+		runtime
+			.entry
+			.exchange(
+				Request::post(format!("accounts/{verb}"))
+					.with_param("did", ada.did().as_str())
+					.with_param("dest", "memory:")
+					.with_param("path", "ada.db")
+					.with_param("reason", "a rehearsal")
+					.with_param("plan", "more"),
+			)
+			.await
+			.status()
+			.is_success()
+			.xpect_false();
+	}
 	let name = ada.did().as_str().rsplit(':').next().unwrap();
 	let files = ReadDir::files_recursive(dir.path())
 		.unwrap()
@@ -814,6 +833,10 @@ async fn a_host_works_for_those_it_lets() {
 		.await
 		.consent
 		.unwrap();
+	let tables = runtime.partition(ada.did()).await;
+	let grants = tables.table::<BackgroundGrant>();
+	let grant = grants.scan_all(default()).await.unwrap().remove(0);
+	laptop.runtime().copy_due().await.unwrap();
 	runtime
 		.verb("accounts/end", &[("did", did), ("erase", "true")])
 		.await;
@@ -840,12 +863,27 @@ async fn a_host_works_for_those_it_lets() {
 		.unwrap()
 		.status()
 		.xpect_eq(StatusCode::FORBIDDEN);
-	let tables = runtime.partition(ada.did()).await;
+	grants.scan_all(default()).await.unwrap().xpect_empty();
+	// nor does one that landed all the same bring its records back from the
+	// copy its account has
+	grants.put(grant).await.unwrap();
+	let wakes = tables.table::<Wake>();
+	wakes
+		.put(Wake::new(BackgroundAccount::COPY, Timestamp::now()))
+		.await
+		.unwrap();
+	for _ in 0..200 {
+		if wakes.scan_all(default()).await.unwrap().is_empty() {
+			break;
+		}
+		time_ext::sleep_millis(50).await;
+	}
+	wakes.scan_all(default()).await.unwrap().xpect_empty();
 	tables
-		.table::<BackgroundGrant>()
-		.scan_all(default())
+		.scan(NOTE.as_str(), default())
 		.await
 		.unwrap()
+		.rows
 		.xpect_empty();
 }
 
@@ -958,9 +996,17 @@ async fn records_come_to_a_host_and_leave_it() {
 	phone.sync().await;
 	let plant = value!({ "title": "water", "done": false });
 	phone.held(NOTE).await.xpect_eq(Some(plant.clone()));
-	// and back again, nothing of the first time in its way
+	// and back again, nothing of the first time in its way, nor a device still
+	// telling of it as they are about to
 	let sync = laptop.runtime();
 	sync.ask_host(&host.service, Some(TRIAL)).await.unwrap();
+	let moved = sync.settle().await.unwrap().term.xsome();
+	sync.host(Some(&host.service), HostAsk::End { moved })
+		.await
+		.unwrap()
+		.unwrap()
+		.account
+		.xpect_some();
 	sync.move_to(&host.service).await.unwrap();
 	phone.sync().await;
 	phone.held(NOTE).await.xpect_eq(Some(plant));

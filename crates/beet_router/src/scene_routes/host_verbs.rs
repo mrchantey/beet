@@ -170,6 +170,9 @@ pub async fn EndAccount(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let account = HostVerbs::account(&cx.caller, &did).await?;
+	if account.host.line(&account.did).await?.is_none() {
+		bevybail!("`{did}` never asked this runtime to keep anything");
+	}
 	if !erase && account.records.holds_any().await? {
 		bevybail!(
 			"`{did}` has records here still, which may be on their way to \
@@ -183,6 +186,7 @@ pub async fn EndAccount(
 		&account.did,
 		&account.id,
 		&account.records,
+		erase,
 	)
 	.await?
 	.xref()

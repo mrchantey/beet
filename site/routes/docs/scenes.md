@@ -206,7 +206,7 @@ Such a package can also work for a user while every device of theirs is off, ie 
 
 `<UserRecordsControl/>` shows the user that reason with a button to let it, which asks them at their own server, and one to stop it. Until they agree nothing runs for them, and after they stop it, at once there or within the hour at their own server, nothing does again and whatever the runtime held to act as them is dropped. The same control erases every record the runtime keeps of theirs, on each device and in the copy at their account, which itself stays as it is.
 
-Whoever serves such a package may choose whom to do it for. Terms spread beside the store keep records for those users alone that ask, each on a plan saying how much is done in a month:
+Whoever serves such a package may choose whom to do it for. Terms spread beside the store, before it keeps anything, keep records for those users alone that ask, each on a plan saying how much is done in a month:
 
 ```html
 <DurableObjectStore binding="TABLES" {(

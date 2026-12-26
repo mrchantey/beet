@@ -206,10 +206,7 @@ impl PartitionActionMiddleware {
 			};
 		request.headers_mut().remove::<header::Authorization>();
 		if let Some(host) = AccountHost::of(parent).await?
-			&& host
-				.line(&did)
-				.await?
-				.is_none_or(|line| line.ended.is_some())
+			&& !host.line(&did).await?.is_some_and(|line| line.is_kept())
 		{
 			// it has no partition, nor is one made by its call
 			return Err(HostRefusal::Unasked.into());
@@ -235,12 +232,9 @@ impl PartitionActionMiddleware {
 	) -> Result<Result<Request, Response>> {
 		// before anything is written of it: a copy for its account, a count of
 		// its runs
-		let turn = match action {
-			PartitionAction::Runtime => None,
-			_ => match Self::turn(route, action, &scope, &request).await? {
-				Ok(turn) => turn,
-				Err(answer) => return Ok(Err(answer)),
-			},
+		let turn = match Self::turn(route, action, &scope, &request).await? {
+			Ok(turn) => turn,
+			Err(answer) => return Ok(Err(answer)),
 		};
 		cfg_if! {
 			if #[cfg(feature = "background")] {
@@ -263,6 +257,10 @@ impl PartitionActionMiddleware {
 			}
 		}
 		if action == PartitionAction::Runtime {
+			// not of the account's asking, so never counted as such
+			if let Some(turn) = turn {
+				request.extensions.insert(turn);
+			}
 			return Ok(Ok(request));
 		}
 		let scope = match is_let {
@@ -270,7 +268,11 @@ impl PartitionActionMiddleware {
 			false => scope.without_wakes(),
 		};
 		if let Some(turn) = turn {
-			let turn = turn.count(Self::length(request.body())).await?;
+			// known whole, so that what is brought is what is counted
+			let (parts, body) = request.into_parts();
+			let body = body.into_bytes_within(RuntimePart::MAX_BODY).await?;
+			let turn = turn.count(body.len()).await?;
+			request = Request::from_parts(parts, body.into());
 			if let Some(refusal) = turn.refusal() {
 				// others took what was left of it meanwhile
 				return Self::refused(&scope, action, &request, refusal)
@@ -302,6 +304,13 @@ impl PartitionActionMiddleware {
 		};
 		let turn = terms.turn(scope.direct(), work).await?;
 		match turn.refusal() {
+			// what the runtime does for its own part, ie the copy an account
+			// leaves by, goes on until the account ends
+			Some(HostRefusal::Suspended(_) | HostRefusal::Spent { .. })
+				if action == PartitionAction::Runtime =>
+			{
+				Ok(Ok(Some(turn)))
+			}
 			Some(refusal) => Self::refused(scope, action, request, refusal)
 				.await
 				.map(Err),
@@ -362,8 +371,8 @@ impl PartitionActionMiddleware {
 	/// host does nothing new for it.
 	const ASK_AGAIN: Duration = Duration::from_hours(1);
 
-	/// The bytes of `body` where they are known, a stream's being told of by
-	/// nobody before it ends.
+	/// The bytes of the answer `body`, none where it is a stream, whose length
+	/// nobody knows before it ends.
 	fn length(body: &Body) -> usize {
 		match body {
 			Body::Bytes(bytes) => bytes.len(),

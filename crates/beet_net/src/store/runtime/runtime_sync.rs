@@ -915,6 +915,8 @@ impl RuntimeSync {
 
 	/// How long one is told, that may have gone itself.
 	const GONE_FOR: Duration = Duration::from_hours(30 * 24);
+	/// How long each is waited for.
+	const GONE_WITHIN: Duration = Duration::from_secs(5);
 
 	/// Tell each runtime the records are gone from that they are kept
 	/// elsewhere, so one keeping them on terms has what is left of them removed
@@ -925,25 +927,46 @@ impl RuntimeSync {
 			.local
 			.table::<RuntimeCursor>()
 			.get(RuntimeCursor::KEY)
-			.await?;
-		for GoneRuntime { service: gone, .. } in
-			cursor.map(|cursor| cursor.gone).unwrap_or_default()
-		{
-			let ask = RuntimeVerb::Host(HostAsk::End { is_moved: true });
+			.await?
+			.filter(|cursor| !cursor.gone.is_empty());
+		let Some(cursor) = cursor else {
+			return OK;
+		};
+		let term = cursor
+			.active
+			.unwrap_or_else(|| self.runtime.own())
+			.term
+			.xsome();
+		let asks = cursor.gone.into_iter().map(async |gone| {
+			let service = gone.service;
+			let ask = RuntimeVerb::Host(HostAsk::End { moved: term });
 			// nobody is asked to sign in again for it
-			match self.runtime.manage(&gone, ask).await {
-				Ok(_) => {
-					self.change_cursor(|cursor| {
-						cursor.gone.retain(|known| known.service != gone);
-					})
-					.await?;
+			let told = async_ext::timeout(
+				Self::GONE_WITHIN,
+				self.runtime.manage(&service, ask),
+			)
+			.await
+			.unwrap_or_else(|_| Err(bevyhow!("it does not answer")));
+			match told {
+				Ok(_) => service.xsome(),
+				Err(err) => {
+					debug!(
+						"`{service}` keeps a place for records gone from it: \
+						 {err}"
+					);
+					None
 				}
-				Err(err) => debug!(
-					"`{gone}` keeps a place for records gone from it: {err}"
-				),
 			}
-		}
-		OK
+		});
+		let told = async_ext::join_all(asks)
+			.await
+			.into_iter()
+			.flatten()
+			.collect::<Vec<_>>();
+		self.change_cursor(|cursor| {
+			cursor.gone.retain(|gone| !told.contains(&gone.service));
+		})
+		.await
 	}
 
 	/// See [`sync`](Self::sync), with the runtime at `active`.
@@ -1079,9 +1102,17 @@ impl RuntimeSync {
 		service: Option<&str>,
 		ask: HostAsk,
 	) -> Result<Option<HostStanding>> {
+		let active = self.active().await?;
 		let service = match service {
 			Some(service) => service.into(),
-			None => self.active().await?.service,
+			None => active.service,
+		};
+		let ask = match ask {
+			HostAsk::Begin { agreed, .. } => HostAsk::Begin {
+				agreed,
+				term: active.term.xsome(),
+			},
+			ask => ask,
 		};
 		let asked = self.runtime.manage(&service, RuntimeVerb::Host(ask));
 		self.noting(asked.await).await?.host.xok()
@@ -1120,12 +1151,15 @@ impl RuntimeSync {
 				}),
 				_,
 			) => bevybail!("{}: {}", host(), HostRefusal::Closed),
-			(Some(HostStanding { account: None, .. }), Some(agreed)) => self
-				.host(Some(service), HostAsk::Begin {
-					agreed: agreed.into(),
-				})
-				.await
-				.map(|_| ()),
+			(Some(HostStanding { account: None, .. }), Some(agreed)) => {
+				// so what it is told of where they are is as they are
+				if let Err(err) = self.settle().await {
+					debug!("asked by what this device last knew: {err}");
+				}
+				self.host(Some(service), HostAsk::begin(agreed))
+					.await
+					.map(|_| ())
+			}
 			(
 				Some(HostStanding {
 					account: None,

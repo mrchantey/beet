@@ -231,20 +231,33 @@ impl BackgroundRuntime {
 			host.account_of(request.get_param("state").unwrap_or_default())?;
 		let (tables, id) = Self::partition(route, &did).await?;
 		// it may have ended while they were away
-		if let Some(terms) = AccountHost::of(route).await? {
-			let turn = terms.turn(&did, &tables, KeptWork::Call).await?;
-			let refusal = match &turn {
-				Some(turn) => turn.refusal().cloned(),
-				None => HostRefusal::Unasked.xsome(),
-			};
-			if let Some(refusal) = refusal {
-				return Err(refusal.into());
+		let turn = match AccountHost::of(route).await? {
+			Some(terms) => {
+				let turn = terms.turn(&did, &tables, KeptWork::Call).await?;
+				let refusal = match &turn {
+					Some(turn) => turn.refusal().cloned(),
+					None => HostRefusal::Unasked.xsome(),
+				};
+				if let Some(refusal) = refusal {
+					return Err(refusal.into());
+				}
+				turn
 			}
-		}
+			None => None,
+		};
 		let account = host.account(tables.clone(), claims, &id)?;
 		let landed = request.url().to_string();
 		let back = host.finish(&account, &landed).await?;
 		account.ask_copy(&tables).await?;
+		// or as its server was asked
+		if let Some(turn) = turn
+			&& turn.is_ended().await?
+		{
+			if let Some(agreed) = Self::agreed(route, &tables, &id).await? {
+				agreed.stop().await?;
+			}
+			return Err(HostRefusal::Unasked.into());
+		}
 		match back {
 			Some(back) => Response::temporary_redirect(back.as_str()),
 			None => Response::ok_text(
@@ -694,9 +707,13 @@ pub async fn CopyAccountRecords(
 	let scope = PartitionScope::of(&cx.input)?;
 	let account = BackgroundAccount::of(&cx.input)?;
 	let package = PackageCollections::of(&route).await?;
+	let limit = match cx.input.extensions.get::<KeptTurn>() {
+		Some(turn) => turn.records_bytes(),
+		None => RuntimeTableStore::of(&route).await?.account_bytes,
+	};
 	let records =
 		RuntimeRecords::new(scope.direct().clone(), &package.collections)
-			.with_limit(RuntimeTableStore::of(&route).await?.account_bytes);
+			.with_limit(limit);
 	let host = ServeRecords::host(&route).await?.ok_or_else(|| {
 		bevyhow!("a runtime is known by its site: `<RuntimeConfig homepage>`")
 	})?;

@@ -658,51 +658,92 @@ impl ServeRecords {
 			.partition(id.clone())?;
 		match ask {
 			HostAsk::Standing => host.standing(did, tables).await,
-			HostAsk::Begin { agreed } => host.begin(did, tables, &agreed).await,
-			HostAsk::End { is_moved } => {
-				let is_left = is_moved
+			HostAsk::Begin { agreed, term } => {
+				if host.is_end_cut_short(did).await? {
+					Self::end_account(route, &host, did, id, records, true)
+						.await?;
+				}
+				host.begin(did, tables, &agreed, term).await
+			}
+			HostAsk::End { moved } => {
+				let is_left = moved.is_some()
 					&& matches!(
 						records.standing().await?.state,
 						RuntimeState::Closed { .. }
 					);
 				if !is_left && records.holds_any().await? {
-					return Err(HttpError::new(
-						StatusCode::CONFLICT,
-						"this site keeps records of yours still: move them \
-						 elsewhere or erase them first",
-					)
-					.into());
+					return Err(Self::still_kept());
 				}
-				Self::end_account(route, &host, did, id, records).await
+				let standing = host.standing(did, tables).await?;
+				let is_asked_since = standing
+					.account
+					.as_ref()
+					.and_then(|account| account.term)
+					.is_some_and(|asked| {
+						moved.is_some_and(|moved| moved <= asked)
+					});
+				match is_asked_since {
+					// a device telling of what was before its person asked
+					true => standing.xok(),
+					false => {
+						Self::end_account(
+							route, &host, did, id, records, is_left,
+						)
+						.await
+					}
+				}
 			}
 		}
 		.map(Some)
 	}
 
+	fn still_kept() -> BevyError {
+		HttpError::new(
+			StatusCode::CONFLICT,
+			"this site keeps records of yours still: move them elsewhere or \
+			 erase them first",
+		)
+		.into()
+	}
+
 	/// Keep nothing for `did` any more, whose records here are `records` in
 	/// the partition `id`: what is done for it while its devices are off is
-	/// over, and any record still here is gone from here and nowhere else.
+	/// over, and where `is_clearing` any record still here is gone from here
+	/// and nowhere else.
+	///
+	/// ## Errors
+	/// Errors where a record is here and not to be, one brought as this was
+	/// asked among them, the account then going on as it was.
 	pub(crate) async fn end_account(
 		route: &AsyncEntity,
 		host: &AccountHost,
 		did: &Did,
 		id: &PartitionId,
 		records: &RuntimeRecords,
+		is_clearing: bool,
 	) -> Result<HostStanding> {
 		let tables = RuntimeTableStore::resolve(route)
 			.await?
 			.partition(id.clone())?;
-		host.end(did, &tables, async {
-			#[cfg(feature = "background")]
-			if let Some(background) =
-				BackgroundRuntime::agreed(route, &tables, id).await?
-			{
-				background.stop().await?;
-			}
-			records.forget().await.map(|_| ())
-		})
-		.await?;
-		host.standing(did, &tables).await
+		let is_ended = host
+			.end(did, &tables, async {
+				if !is_clearing && records.holds_any().await? {
+					return false.xok();
+				}
+				#[cfg(feature = "background")]
+				if let Some(background) =
+					BackgroundRuntime::agreed(route, &tables, id).await?
+				{
+					background.stop().await?;
+				}
+				records.forget().await?;
+				true.xok()
+			})
+			.await?;
+		match is_ended {
+			true => host.standing(did, &tables).await,
+			false => Err(Self::still_kept()),
+		}
 	}
 
 	/// The path of each action here run over an account's own records, the only

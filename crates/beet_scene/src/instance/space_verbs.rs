@@ -74,8 +74,8 @@ impl SpaceVerbs {
 	#[cfg(feature = "json")]
 	pub(crate) fn keep(ev: On<KeepUserRecords>, mut commands: Commands) {
 		let ask = match ev.agreed.clone() {
-			Some(agreed) => HostAsk::Begin { agreed },
-			None => HostAsk::End { is_moved: false },
+			Some(agreed) => HostAsk::begin(agreed),
+			None => HostAsk::End { moved: None },
 		};
 		Self::run(&mut commands, ev.entity, &ev.reply, SpaceOp::Keep(ask));
 	}
@@ -244,7 +244,16 @@ impl SpaceVerbs {
 						SpaceOp::Keep(ask) => {
 							let sync = records.runtime_sync()?;
 							// another device may have moved them since
-							sync.settle().await?;
+							match (sync.settle().await, &ask) {
+								// the one their space names may be waiting
+								// for this very ask to take them
+								(Err(err), HostAsk::Begin { .. }) => {
+									debug!("asking a move to be let: {err}");
+								}
+								(settled, _) => {
+									settled?;
+								}
+							}
 							let standing = sync.host(None, ask).await?;
 							// what waited for it goes at once
 							let synced = records.sync_runtime().await;
