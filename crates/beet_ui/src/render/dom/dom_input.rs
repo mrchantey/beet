@@ -35,7 +35,7 @@ use wasm_bindgen::JsCast;
 ///   flagged when the world already holds it. Native controls own text, caret
 ///   and IME, so no key ever reaches the world as text.
 /// - `focusin`/`focusout` insert and remove [`Focus`]: the world mirrors the
-///   document's focus rather than driving it.
+///   document's focus, and moves it by [`RequestFocus`] alone.
 /// - In a table cell being typed in ([`CellEdit`]) `input` mirrors the text the
 ///   browser edits into its draft, Enter moves the document's focus down a
 ///   row and Escape puts back what was there; its focus shows its source as
@@ -43,6 +43,9 @@ use wasm_bindgen::JsCast;
 /// - Enter or Space on a focusable with no native activation (a tree row) is
 ///   the pointer pair, the twin of the terminal's Enter activation; its default
 ///   (Space scrolling the page) is prevented.
+/// - A key an element claims an [`Intent`] by is that intent, its default
+///   prevented, and pressed through the surface's [`Control`]s as a terminal's
+///   key is.
 /// - `submit` is prevented at dispatch and lands [`Submit`] with the form's
 ///   world values, however the document submitted it: a button's click, Enter
 ///   in a field, a page script's `requestSubmit(button)`. The mount root is
@@ -67,6 +70,11 @@ impl Plugin for DomInputPlugin {
 			// the frame's first thing, so a control's write reaches its document
 			// in this frame's sync pass rather than the next
 			.add_systems(First, drain_dom_input);
+		#[cfg(all(feature = "style", feature = "serde"))]
+		app.add_systems(
+			PostUpdate,
+			dom_intents::sync_key_intents.after(DomRenderSet),
+		);
 		#[cfg(feature = "controls")]
 		app.install_types::<FormPlugin>();
 	}
@@ -101,6 +109,7 @@ impl DomListeners {
 				ends_a_line(ev)
 					|| activates_without_native(ev)
 					|| shortcut_pressed(ev)
+					|| intent_pressed(ev)
 					|| chord_claimed(ev)
 			})
 			.listen_filtered("submit", target, |ev| {
@@ -184,7 +193,7 @@ fn is_internal_link(ev: &web_sys::Event) -> bool {
 
 /// Whether `element` takes a key as text, or activates by it, with no help of
 /// the world's.
-fn owns_its_keys(element: &web_sys::Element) -> bool {
+pub(super) fn owns_its_keys(element: &web_sys::Element) -> bool {
 	element.matches(KeyShortcuts::OWNS_KEYS).unwrap_or_default()
 		|| element
 			.dyn_ref::<web_sys::HtmlElement>()
@@ -215,6 +224,18 @@ fn shortcut_pressed(ev: &web_sys::Event) -> bool {
 /// With no style system no element claims a shortcut.
 #[cfg(not(feature = "style"))]
 fn shortcut_pressed(_ev: &web_sys::Event) -> bool { false }
+
+/// Whether a key event is one an element of the page claims an intent by, the
+/// browser's own action for it prevented.
+fn intent_pressed(ev: &web_sys::Event) -> bool {
+	#[cfg(all(feature = "style", feature = "serde"))]
+	if dom_intents::is_key_intent(ev) {
+		ev.prevent_default();
+		return true;
+	}
+	let _ = ev;
+	false
+}
 
 /// The first element of the page whose [`KeyShortcuts::ATTRIBUTE`] names the
 /// key pressed, `None` where the key is a native control's own, ie Enter on a
@@ -401,6 +422,10 @@ fn dispatch(world: &mut World, root: Entity, ev: &web_sys::Event) {
 			.filter(|claimant| world.get_entity(*claimant).is_ok())
 	{
 		return activate(world, root, claimant);
+	}
+	#[cfg(all(feature = "style", feature = "serde"))]
+	if ev.type_() == "keydown" && dom_intents::is_key_intent(ev) {
+		return dom_intents::press_key_intent(world, root, ev);
 	}
 	let Some(target) = ev
 		.target()

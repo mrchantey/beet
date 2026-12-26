@@ -84,10 +84,13 @@ template = ["rsx", "style"]
 # function whatever is on: a family is what its tags, its systems and its rules
 # cost a binary, so a runtime holds only what its documents name. Without any, a
 # document has its elements, buttons, prose and event scripts.
-widgets = ["chrome", "controls", "editors", "patches"]
+widgets = ["chrome", "panes", "controls", "editors", "patches"]
 # What frames a page: `<Head>`, `<Header>`, `<Footer>`, `<Sidebar>`, `<Table>`,
 # the page layouts and the stylesheet they are served with.
 chrome = ["template"]
+# A box divided between terminals, windows and pages as its user arranges them:
+# `<Panes>`.
+panes = ["template"]
 # Fields and the forms generated from a schema: `<TextField>`, `<Select>`,
 # `<Form>`, `<DynamicForm>`, and a record's marks.
 controls = ["template"]

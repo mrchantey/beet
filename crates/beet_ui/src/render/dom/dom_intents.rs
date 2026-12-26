@@ -1,0 +1,161 @@
+//! The [`Intent`]s a page claims by its keys, answered in a browser: the keys of
+//! each claimant are written on its element, so a key's default is prevented
+//! within the browser's own dispatch, and a press goes through the
+//! [`Control`]s of its surface, as a terminal's does.
+//!
+//! What a browser does itself is left to it: stepping focus, and activating the
+//! focused element, whose claims are its [`KeyShortcuts`].
+use crate::prelude::*;
+use beet_core::prelude::*;
+use wasm_bindgen::JsCast;
+
+/// The attribute an element's keys are written as, each its modifiers then its
+/// key's code joined by `+`, separated by spaces, ie
+/// `data-key-intents="Alt+ArrowLeft Alt+KeyW"`.
+const KEY_INTENTS: &str = "data-key-intents";
+
+/// Each modifier a key event holds and the [`Control`] it is.
+const MODIFIERS: [&str; 4] = ["Control", "Alt", "Shift", "Super"];
+
+/// System: writes the keys of each element whose [`Claims`] moved, or which a
+/// claimant was just painted as.
+pub(super) fn sync_key_intents(
+	claimed: Query<
+		(&DomNode, &Claims),
+		Or<(Changed<Claims>, Changed<DomNode>)>,
+	>,
+	mut unclaimed: RemovedComponents<Claims>,
+	nodes: Query<&DomNode, Without<Claims>>,
+	controls: Query<&Control>,
+) {
+	let own = [
+		TokenKey::of::<Activate>(),
+		TokenKey::of::<FocusNext>(),
+		TokenKey::of::<FocusPrevious>(),
+	];
+	let name = |control: Entity| {
+		controls.get(control).ok().map(|control| control.name())
+	};
+	for (node, claims) in claimed.iter() {
+		let keys = claims
+			.iter()
+			.filter(|claim| !own.contains(&claim.intent))
+			.filter_map(|claim| {
+				let held = claim
+					.held
+					.iter()
+					.map(|control| name(*control))
+					.collect::<Option<Vec<_>>>()?;
+				let is_held = |modifier: &str| {
+					held.iter().any(|name| name.as_str() == modifier)
+				};
+				spell(is_held, name(claim.control)?.as_str()).xsome()
+			})
+			.collect::<Vec<_>>()
+			.join(" ");
+		write_keys(node, &keys);
+	}
+	for node in unclaimed.read().filter_map(|entity| nodes.get(entity).ok()) {
+		write_keys(node, "");
+	}
+}
+
+/// Writes `keys` on the element of `node`, or none.
+fn write_keys(node: &DomNode, keys: &str) {
+	let Some(element) = node.element() else {
+		return;
+	};
+	match keys.is_empty() {
+		true => element.remove_attribute(KEY_INTENTS).ok(),
+		false => element.set_attribute(KEY_INTENTS, keys).ok(),
+	};
+}
+
+/// A key's code and the modifiers held with it, in one order.
+fn spell(is_held: impl Fn(&str) -> bool, code: &str) -> String {
+	MODIFIERS
+		.into_iter()
+		.filter(|modifier| is_held(modifier))
+		.chain([code])
+		.collect::<Vec<_>>()
+		.join("+")
+}
+
+/// The modifiers `key` holds.
+fn held_by(key: &web_sys::KeyboardEvent) -> Vec<&'static str> {
+	let held =
+		[key.ctrl_key(), key.alt_key(), key.shift_key(), key.meta_key()];
+	MODIFIERS
+		.into_iter()
+		.zip(held)
+		.filter_map(|(modifier, is_held)| is_held.then_some(modifier))
+		.collect()
+}
+
+/// Whether an element of the page claims the key `ev` presses. A bare key
+/// pressed in a control typing it, or activated by it, is the control's.
+pub(super) fn is_key_intent(ev: &web_sys::Event) -> bool {
+	let Some(key) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
+		return false;
+	};
+	let Some(target) = ev
+		.target()
+		.and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+	else {
+		return false;
+	};
+	let held = held_by(key);
+	let is_bare = held.iter().all(|modifier| *modifier == "Shift");
+	if is_bare && super::dom_input::owns_its_keys(&target) {
+		return false;
+	}
+	let keys = spell(|modifier| held.contains(&modifier), &key.code());
+	// a code is a name, so one that would end the selector is no key's
+	!keys.contains(['"', '\\'])
+		&& target.owner_document().is_some_and(|document| {
+			document
+				.query_selector(&format!("[{KEY_INTENTS}~=\"{keys}\"]"))
+				.is_ok_and(|claimant| claimant.is_some())
+		})
+}
+
+/// Presses and releases the controls `ev` holds on the surface showing `root`,
+/// its key last, so the claim winning it hears one press.
+pub(super) fn press_key_intent(
+	world: &mut World,
+	root: Entity,
+	ev: &web_sys::Event,
+) {
+	let Some(key) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
+		return;
+	};
+	let names = held_by(key)
+		.into_iter()
+		.map(SmolStr::new_static)
+		.chain([key.code().into()])
+		.collect::<Vec<SmolStr>>();
+	let controls = world
+		.with_state::<(SurfaceQuery, Query<(Entity, &Control, &ControlOf)>), _>(
+			|(surfaces, controls)| {
+				let surface = surfaces.surface_of(root);
+				names
+					.iter()
+					.filter_map(|name| {
+						controls
+							.iter()
+							.find(|(_, control, of)| {
+								Some(of.0) == surface
+									&& control.name().as_str() == name.as_str()
+							})
+							.map(|(entity, ..)| entity)
+					})
+					.collect::<Vec<_>>()
+			},
+		);
+	for control in controls.iter() {
+		world.trigger(ControlInput::new(*control, 1.));
+	}
+	for control in controls.iter().rev() {
+		world.trigger(ControlInput::new(*control, 0.));
+	}
+}

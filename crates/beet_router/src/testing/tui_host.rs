@@ -24,7 +24,7 @@ pub struct TuiHost {
 	/// The viewport in cells.
 	size: UVec2,
 	/// The router the navigator serves pages from.
-	router: Entity,
+	pub router: Entity,
 }
 
 /// An SGR mouse sequence: button `button` at 0-indexed cell `(col, row)`,
@@ -100,6 +100,8 @@ impl TuiHost {
 				channel,
 				terminal,
 				PageHost::bundle(size),
+				// whoever is at it runs the process, as at a served one
+				SurfaceCaller(Caller::Package),
 				// the session's own layer, as a served terminal's surface
 				// carries it
 				SessionTheme::layer(),
@@ -519,6 +521,34 @@ impl SurfaceHost for TuiHost {
 			other => panic!("no terminal bytes for {other:?}"),
 		};
 		self.send(bytes);
+		self.settle(8);
+	}
+
+	async fn chord(&mut self, held: &[Key], key: Key) {
+		// what xterm adds to a key's own parameter for each modifier
+		let modifier = held.iter().fold(1, |modifier, held| {
+			modifier
+				+ match held {
+					Key::Shift => 1,
+					Key::Alt => 2,
+					Key::Control => 4,
+					other => panic!("{other:?} is no modifier"),
+				}
+		});
+		let bytes = match &key {
+			Key::ArrowUp => format!("\x1b[1;{modifier}A"),
+			Key::ArrowDown => format!("\x1b[1;{modifier}B"),
+			Key::ArrowRight => format!("\x1b[1;{modifier}C"),
+			Key::ArrowLeft => format!("\x1b[1;{modifier}D"),
+			Key::Character(text) if held.contains(&Key::Alt) => {
+				match held.contains(&Key::Shift) {
+					true => format!("\x1b{}", text.to_uppercase()),
+					false => format!("\x1b{text}"),
+				}
+			}
+			other => panic!("no terminal bytes for {held:?} and {other:?}"),
+		};
+		self.send(bytes.as_bytes());
 		self.settle(8);
 	}
 

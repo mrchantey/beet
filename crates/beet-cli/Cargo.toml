@@ -207,6 +207,10 @@ web = ["scene", "beet/web"]
 # The editors bring the compiler, since what they write compiles in the tab.
 widgets = ["chrome", "controls", "editors", "patches"]
 chrome = ["beet/chrome"]
+# A box divided between terminals, windows and pages (`<Panes>`), and the
+# workspace opening them from its runtime's routes (`<PaneOpeners>`).
+panes = ["beet/panes"]
+workspace = ["panes", "beet/workspace"]
 controls = ["beet/controls"]
 editors = ["controls", "beet/editors", "beet/compile"]
 scripting = ["beet/scripting"]
@@ -278,6 +282,9 @@ web_extension_test = ["web_extension", "beet/testing"]
 # own artifact), `vault` (a page holds no identity, so it opens no vault).
 # Build with: `just build-wasm-ui`.
 web_ui = ["web_page", "scripting", "beet/compile"]
+# `web_ui` holding a workspace's test subjects, what `just
+# test-workspace-browser` boots.
+web_workspace_test = ["web_ui", "workspace", "beet/testing"]
 # `beet-thread.wasm`, the smallest runtime showing a thread its server holds
 # (`<TabWindow>`): `web_min` with a thread's records, its view and its composer,
 # and no model provider, agent protocol or store of threads.

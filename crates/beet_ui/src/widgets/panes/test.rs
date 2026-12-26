@@ -1,0 +1,260 @@
+//! Panes of the two test subjects and a page's own content, arranged by keys
+//! alone on a terminal and on a panel of pixels.
+use super::*;
+use crate::prelude::*;
+use beet_core::prelude::*;
+use bevy::input::keyboard::Key;
+use bevy::input::keyboard::KeyCode;
+
+/// Two views and a page's own words, a column each, filling the surface.
+const DESK: &str = r#"
+<Panes id="desk" bx:token:height=ViewportHeight(100.0)>
+	<Pane title="echo"><PaneTabs/><PaneBody><EchoView {View{subject:"echo"}}/></PaneBody></Pane>
+	<Pane title="pattern" column=1><PaneTabs/><PaneBody><PatternView aria-label="pattern" {View{subject:"pattern"}}>gone</PatternView></PaneBody></Pane>
+	<Pane title="notes" column=2><PaneTabs/><PaneBody><p>words</p></PaneBody></Pane>
+</Panes>
+"#;
+
+const ALT: &[KeyCode] = &[KeyCode::AltLeft];
+const SHIFT_ALT: &[KeyCode] = &[KeyCode::ShiftLeft, KeyCode::AltLeft];
+const CONTROL_ALT: &[KeyCode] = &[KeyCode::ControlLeft, KeyCode::AltLeft];
+
+/// The pane of `surface` titled `title`.
+fn pane(desk: &mut Desk, surface: Entity, title: &str) -> Entity {
+	desk.world()
+		.with_state::<(Query<(Entity, &Pane)>, SurfaceQuery), _>(
+			|(panes, surfaces)| {
+				panes
+					.iter()
+					.find(|(entity, pane)| {
+						pane.title == title
+							&& surfaces.matches(*entity, surface)
+					})
+					.map(|(entity, _)| entity)
+					.unwrap()
+			},
+		)
+}
+
+/// The panes of `surface` as they sit, each column's titles joined by `/` where
+/// stacked and by `|` where tabs, the one shown in brackets, then the current
+/// pane.
+fn arrangement(desk: &mut Desk, surface: Entity) -> String {
+	let any = pane_of_surface(desk, surface);
+	desk.world()
+		.with_state::<(PaneQuery, Query<(), With<CurrentPane>>), _>(
+			|(panes, current)| {
+				let container = panes.container_of(any).unwrap();
+				let title = |pane: Entity| {
+					let title = &panes.place(pane).unwrap().title;
+					match current.contains(pane) {
+						true => format!("*{title}"),
+						false => title.to_string(),
+					}
+				};
+				panes
+					.columns(container)
+					.into_iter()
+					.map(|column| match column.tabbed {
+						true => column
+							.panes
+							.iter()
+							.enumerate()
+							.map(|(row, (pane, _))| {
+								match row == column.shown {
+									true => format!("[{}]", title(*pane)),
+									false => title(*pane),
+								}
+							})
+							.collect::<Vec<_>>()
+							.join("|"),
+						false => column
+							.panes
+							.iter()
+							.map(|(pane, _)| title(*pane))
+							.collect::<Vec<_>>()
+							.join("/"),
+					})
+					.collect::<Vec<_>>()
+					.join(" ")
+			},
+		)
+}
+
+/// Any pane of `surface`.
+fn pane_of_surface(desk: &mut Desk, surface: Entity) -> Entity {
+	desk.world()
+		.with_state::<(Query<Entity, With<Pane>>, SurfaceQuery), _>(
+			|(panes, surfaces)| {
+				panes
+					.iter()
+					.find(|pane| surfaces.matches(*pane, surface))
+					.unwrap()
+			},
+		)
+}
+
+/// Each pane is painted where it sits on both surfaces, headed by its title.
+#[beet_core::test]
+fn divides_a_box_on_both_surfaces() {
+	let mut desk = Desk::new();
+	for surface in desk.surfaces() {
+		desk.open(surface, DESK);
+	}
+	let echo = desk.echo;
+	desk.world().get_mut::<EchoSubject>(echo).unwrap().typed =
+		"hello world, again".into();
+	desk.settle();
+	desk.host.frame_plain().xpect_snapshot();
+	desk.picture().xpect_file_snapshot_as("divided_panes");
+	// stacked over the pattern
+	for surface in desk.surfaces() {
+		let echo = pane(&mut desk, surface, "echo");
+		desk.world().trigger(ArrangePane {
+			entity: echo,
+			op: PaneOp::Move(PaneSide::Right),
+		});
+	}
+	desk.settle();
+	desk.host.frame_plain().xpect_snapshot();
+	desk.picture().xpect_file_snapshot_as("stacked_panes");
+}
+
+/// The keyboard alone focuses, stacks, tabs, moves and closes panes, and a
+/// focused view takes its subject's lease.
+#[beet_core::test]
+fn arranges_by_keys_alone() {
+	let mut desk = Desk::new();
+	for surface in desk.surfaces() {
+		desk.open(surface, DESK);
+		arrangement(&mut desk, surface).xpect_eq("echo pattern notes");
+		// from the first, as nothing is focused
+		desk.chord(surface, ALT, KeyCode::ArrowRight);
+		arrangement(&mut desk, surface).xpect_eq("echo *pattern notes");
+		let pattern = desk.pattern;
+		let view = desk.view(surface, pattern);
+		desk.focused(surface).xpect_eq(Some(view));
+		// focusing takes a free lease and never another view's, pressing does
+		if surface == desk.panel {
+			(desk.holder(pattern) == Some(view)).xpect_false();
+			desk.press(surface, KeyCode::Enter, Key::Enter, "\n");
+		}
+		desk.holder(pattern).xpect_eq(Some(view));
+		// a view holding the lease still keeps these
+		desk.chord(surface, ALT, KeyCode::ArrowRight);
+		arrangement(&mut desk, surface).xpect_eq("echo pattern *notes");
+		// alone, it joins the column beside it
+		desk.chord(surface, CONTROL_ALT, KeyCode::ArrowLeft);
+		arrangement(&mut desk, surface).xpect_eq("echo pattern/*notes");
+		desk.chord(surface, CONTROL_ALT, KeyCode::ArrowUp);
+		arrangement(&mut desk, surface).xpect_eq("echo *notes/pattern");
+		desk.chord(surface, ALT, KeyCode::KeyT);
+		arrangement(&mut desk, surface).xpect_eq("echo [*notes]|pattern");
+		desk.chord(surface, ALT, KeyCode::PageDown);
+		arrangement(&mut desk, surface).xpect_eq("echo notes|[*pattern]");
+		desk.chord(surface, ALT, KeyCode::PageDown);
+		arrangement(&mut desk, surface).xpect_eq("echo [*notes]|pattern");
+		desk.chord(surface, ALT, KeyCode::PageUp);
+		desk.chord(surface, ALT, KeyCode::ArrowLeft);
+		arrangement(&mut desk, surface).xpect_eq("*echo notes|[pattern]");
+		// beside a column of tabs is the one it shows
+		desk.chord(surface, ALT, KeyCode::ArrowRight);
+		arrangement(&mut desk, surface).xpect_eq("echo notes|[*pattern]");
+		// out of its column, into one of its own
+		desk.chord(surface, CONTROL_ALT, KeyCode::ArrowRight);
+		arrangement(&mut desk, surface).xpect_eq("echo [notes] *pattern");
+	}
+}
+
+/// Closing a view leaves its subject running and gives up its lease, and the
+/// pane is there to show again where it was. One of a page's own is gone.
+#[beet_core::test]
+fn closes_a_view_and_never_its_subject() {
+	let mut desk = Desk::new();
+	let echo = desk.echo;
+	let host = desk.host.host;
+	desk.open(host, DESK);
+	desk.chord(host, ALT, KeyCode::ArrowLeft);
+	let echo_pane = pane(&mut desk, host, "echo");
+	desk.world().trigger(ArrangePane {
+		entity: echo_pane,
+		op: PaneOp::Show,
+	});
+	desk.settle();
+	desk.holder(echo).is_some().xpect_true();
+	desk.chord(host, ALT, KeyCode::KeyW);
+	arrangement(&mut desk, host).xpect_eq("*pattern notes");
+	desk.world().get_entity(echo).is_ok().xpect_true();
+	desk.holder(echo).xpect_none();
+	desk.host.frame_plain().xnot().xpect_contains("echo");
+	// shown again, it is typed into
+	desk.world().trigger(ArrangePane {
+		entity: echo_pane,
+		op: PaneOp::Show,
+	});
+	desk.settle();
+	arrangement(&mut desk, host).xpect_eq("*echo pattern notes");
+	desk.press(host, KeyCode::KeyA, Key::Character("a".into()), "a");
+	desk.typed().xpect_eq("a");
+	// a pane of the page's own words
+	desk.chord(host, ALT, KeyCode::ArrowRight);
+	desk.chord(host, ALT, KeyCode::ArrowRight);
+	let notes = pane(&mut desk, host, "notes");
+	desk.chord(host, ALT, KeyCode::KeyW);
+	arrangement(&mut desk, host).xpect_eq("echo *pattern");
+	desk.world().get_entity(notes).is_err().xpect_true();
+}
+
+/// An edge moves a step at a time, one side giving what the other takes and
+/// neither going below its least.
+#[beet_core::test]
+fn moves_the_edge_between_panes() {
+	let mut desk = Desk::new();
+	let host = desk.host.host;
+	desk.open(host, DESK);
+	let widths = |desk: &mut Desk| {
+		["echo", "pattern", "notes"].map(|title| {
+			let pane = pane(desk, host, title);
+			let width = desk.world().get::<Pane>(pane).unwrap().width;
+			(width * 100.).round() as u32
+		})
+	};
+	widths(&mut desk).xpect_eq([100, 100, 100]);
+	desk.chord(host, SHIFT_ALT, KeyCode::ArrowRight);
+	widths(&mut desk).xpect_eq([115, 85, 100]);
+	desk.chord(host, SHIFT_ALT, KeyCode::ArrowLeft);
+	widths(&mut desk).xpect_eq([100, 100, 100]);
+	(0..20).for_each(|_| desk.chord(host, SHIFT_ALT, KeyCode::ArrowRight));
+	widths(&mut desk).xpect_eq([170, 30, 100]);
+	// a stack has no edge to move here, so nothing moves
+	desk.chord(host, SHIFT_ALT, KeyCode::ArrowDown);
+	widths(&mut desk).xpect_eq([170, 30, 100]);
+}
+
+/// Pressing a tab shows its pane, whichever pane it is drawn in.
+#[beet_core::test]
+fn shows_the_tab_pressed() {
+	let mut desk = Desk::new();
+	let host = desk.host.host;
+	desk.open(
+		host,
+		r#"
+<Panes bx:token:height=ViewportHeight(100.0)>
+	<Pane title="first" tabbed=true shown=true><PaneTabs/><PaneBody><p>one</p></PaneBody></Pane>
+	<Pane title="second" row=1 tabbed=true><PaneTabs/><PaneBody><p>two</p></PaneBody></Pane>
+</Panes>"#,
+	);
+	desk.host.frame_plain().xpect_contains("one").xnot().xpect_contains("two");
+	let second = pane(&mut desk, host, "second");
+	let tab = desk
+		.world()
+		.query::<(Entity, &PaneTab)>()
+		.iter(desk.host.app.world())
+		.find(|(_, tab)| tab.0 == second)
+		.unwrap()
+		.0;
+	desk.world().trigger(PointerUp::new(host)(tab));
+	desk.settle();
+	arrangement(&mut desk, host).xpect_eq("first|[*second]");
+	desk.host.frame_plain().xpect_contains("two").xnot().xpect_contains("one");
+}

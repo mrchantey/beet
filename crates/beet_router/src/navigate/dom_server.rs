@@ -5,8 +5,7 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-#[cfg(target_arch = "wasm32")]
-use beet_ui::prelude::PreBoot;
+use beet_ui::prelude::*;
 
 /// The browser's server, the twin of [`TuiServer`](crate::prelude::TuiServer):
 /// a facet on its entity's [`RunningSet`] whose `--server=dom` boots the page
@@ -149,6 +148,8 @@ async fn start_dom(entity: AsyncEntity) -> Result<Option<Entity>> {
 			world
 				.spawn((
 					DomHost::bundle(),
+					// whoever is at the tab runs the runtime in it
+					SurfaceCaller(Caller::Package),
 					// the web target: the page negotiates html, so the layout
 					// renders its document chrome rather than the terminal's
 					Navigator::in_world(router, home)

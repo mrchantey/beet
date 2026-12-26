@@ -1,0 +1,2 @@
+<!-- the page of one pattern, read by the key its url gives -->
+<Instance document="PatternOf.bsx" {RequestProps}/>

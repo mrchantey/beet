@@ -552,7 +552,7 @@ compile = ["scene", "dag_cbor", "beet_scene?/compile", "beet_router?/compile"]
 # `default-features = false`, so the std router must re-enable the std + http
 # surface it relied on (previously supplied by default features + net).
 # `beet_router/native` adds the filesystem store + http transport + browser opener.
-router = ["widgets", "site", "template", "action", "net", "scene", "dep:beet_router", "beet_router/std", "beet_router/native", "beet_router/http", "beet_infra?/beet_router"]
+router = ["widgets", "site", "workspace", "template", "action", "net", "scene", "dep:beet_router", "beet_router/std", "beet_router/native", "beet_router/http", "beet_infra?/beet_router"]
 # The portable render router: the route tree, scene rendering, media negotiation
 # and the runtime BSX parser (`beet_router/std`, which is now wasm-safe), without
 # the native-only `beet_router/native` surface (filesystem store, http transport,
@@ -562,6 +562,9 @@ router_render = ["template", "action", "net", "scene", "dep:beet_router", "beet_
 # What a site answers and derives beyond its pages: feeds, tables, analytics,
 # derived files (`SitePlugin`).
 site = ["router_render", "beet_router/site"]
+# Pages and what outlives them opened side by side (`beet_router`'s
+# `workspace`).
+workspace = ["router_render", "panes", "beet_router/workspace"]
 # no_std router for bare-metal targets (e.g. esp32 firmware): the route tree,
 # dispatch and middleware core from beet_router, without the std scene/help
 # rendering pipeline. See `beet_router`'s `embedded` module.
@@ -673,6 +676,7 @@ ui = ["dep:beet_ui", "net", "beet_ui?/rsx", "beet_ui?/style", "beet_ui?/template
 # Each binary serving or booting pages names what those hold, `router` naming all.
 widgets = ["ui", "beet_ui?/widgets"]
 chrome = ["ui", "beet_ui?/chrome"]
+panes = ["ui", "beet_ui?/panes"]
 controls = ["ui", "beet_ui?/controls"]
 editors = ["ui", "beet_ui?/editors"]
 # A table's formulas and the cells a person types them into (`beet_ui`'s
@@ -1056,6 +1060,16 @@ name = "records"
 path = "tests/records.rs"
 harness = false
 required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile"]
+
+# The workspace package, consumed as a dependency by `tests/workspace`: its
+# panes opened from the routes the fixture mounts, on both surfaces and on a
+# panel of pixels. The browser half is built and run by
+# `just test-workspace-browser`.
+[[test]]
+name = "workspace"
+path = "tests/workspace.rs"
+harness = false
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile", "workspace", "pixel"]
 
 # The thin web runtime over `tests/thin`: a tab shows its user's records, and
 # follows another's, with no wasm asked for.

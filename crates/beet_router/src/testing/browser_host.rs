@@ -923,6 +923,16 @@ impl SurfaceHost for BrowserHost {
 
 	async fn press(&mut self, key: Key) { self.page.press(key).await.unwrap(); }
 
+	async fn chord(&mut self, held: &[Key], key: Key) {
+		let presses = held.iter().cloned().map(InputAction::PressKey);
+		let releases = held.iter().rev().cloned().map(InputAction::ReleaseKey);
+		let steps = presses
+			.chain(InputAction::tap(key))
+			.chain(releases)
+			.collect();
+		self.page.provider().input(steps).await.unwrap();
+	}
+
 	async fn wait_for_count(&mut self, text: &str, count: usize) {
 		self.text_until(
 			&format!("the page never showed {text:?} {count} times"),

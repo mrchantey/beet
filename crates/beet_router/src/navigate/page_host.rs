@@ -22,7 +22,8 @@ use bevy::math::UVec2;
 /// page currently bound to this surface, plus whatever paints it.
 ///
 /// A charcell surface is [`PageHost::bundle`], the slot under a
-/// [`DoubleBuffer`] the charcell pipeline paints into; the browser's
+/// [`DoubleBuffer`] the charcell pipeline paints into, and a panel of pixels
+/// [`PageHost::viewport`] under a [`PixelBuffer`]; the browser's
 /// [`DomHost`](crate::prelude::DomHost) is the slot alone, the document being
 /// its paint target. A [`Navigator`] co-located on the host calls
 /// `bind_surface_page` to point the slot at a built page; navigating rebinds
@@ -46,7 +47,14 @@ impl PageHost {
 	/// `<main>`): a page taller or wider than the viewport gets a scrollbar, a short
 	/// one does not. `bind_surface_page` points the inner slot at the bound page.
 	pub fn bundle(size: UVec2) -> impl Bundle {
-		(PageHost, DoubleBuffer::new(size), children![(
+		(DoubleBuffer::new(size), Self::viewport())
+	}
+
+	/// The host of a surface alone, for whatever paints it to stand beside, ie a
+	/// [`PixelBuffer`] for a panel: the scroll container and its slot, as
+	/// [`Self::bundle`] gives a [`DoubleBuffer`].
+	pub fn viewport() -> impl Bundle {
+		(PageHost, children![(
 			Element::new("div"),
 			page_viewport_style(),
 			// the slot carries no `Portal` until a page is bound: absence is the
@@ -196,21 +204,7 @@ pub(crate) async fn build_live_page(
 	request: Request,
 	islands: IslandScope,
 ) -> Result<LiveNavigation> {
-	let node =
-		match LivePage::find_route(router, request.path().clone()).await? {
-			// a draft is invisible in production however the site is served
-			Some(node)
-				if hides_draft(
-					router.world(),
-					node.entity,
-					BootstrapConfig::get().is_prod(),
-				)
-				.await =>
-			{
-				None
-			}
-			node => node,
-		};
+	let node = LivePage::find_page(router, request.path().clone()).await?;
 	let page = match node {
 		Some(node) if node.is_scene() => {
 			LivePage::prepare_route_with(router, node, request, islands).await?

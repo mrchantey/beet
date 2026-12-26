@@ -140,3 +140,19 @@ pub use view_plugin::*;
 	feature = "testing"
 ))]
 mod test;
+#[cfg(all(
+	test,
+	feature = "tui",
+	feature = "pixel",
+	feature = "scene",
+	feature = "testing"
+))]
+mod test_desk;
+#[cfg(all(
+	test,
+	feature = "tui",
+	feature = "pixel",
+	feature = "scene",
+	feature = "testing"
+))]
+pub(crate) use test_desk::Desk;

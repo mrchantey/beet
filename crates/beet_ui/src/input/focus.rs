@@ -64,6 +64,15 @@ impl Focus {
 	}
 }
 
+/// Asks the surface showing `entity` to focus it, as the surface moves its focus:
+/// a terminal's is [`Focus`], and a browser's its document's, which [`Focus`]
+/// mirrors.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct RequestFocus {
+	/// What to focus, whether or not it is a [`Focusable`] a step reaches.
+	pub entity: Entity,
+}
+
 /// Where the next step of focus starts while nothing on the surface is
 /// focused, ie the element a user left, so stepping goes on past it rather
 /// than from the top. Gone once anything is focused.
@@ -195,6 +204,7 @@ impl Plugin for FocusPlugin {
 			.add_observer(infer_focusable)
 			.add_observer(clear_focus_start)
 			.add_observer(focus_on_click)
+			.add_observer(focus_on_request)
 			.add_systems(PostUpdate, sync_focus_state);
 		// `clear_on_submit` reads the `Submit` event, which lives in the
 		// `template`-gated form widgets.
@@ -245,16 +255,34 @@ fn infer_focusable(
 
 /// Observer: clicking a [`Focusable`] focuses it (the `on_add` hook clears focus
 /// from others). `PointerDown` auto-propagates, so a click on text inside a
-/// focusable still focuses the focusable.
+/// focusable still focuses it, and of one inside another the inner.
 fn focus_on_click(
 	ev: On<PointerDown>,
 	focusables: Query<(), With<Focusable>>,
+	parents: Query<&ChildOf>,
 	mut commands: Commands,
 ) {
 	let target = ev.event_target();
-	if focusables.contains(target) {
+	let innermost = core::iter::once(ev.original_event_target())
+		.chain(parents.iter_ancestors(ev.original_event_target()))
+		.find(|entity| focusables.contains(*entity));
+	if innermost == Some(target) {
 		commands.entity(target).insert(Focus);
 	}
+}
+
+/// Observer: moves the focus as asked, a browser's document taking it first and
+/// [`Focus`] following it, else [`Focus`] itself.
+fn focus_on_request(
+	ev: On<RequestFocus>,
+	#[cfg(target_arch = "wasm32")] nodes: Query<&crate::prelude::DomNode>,
+	mut commands: Commands,
+) {
+	#[cfg(target_arch = "wasm32")]
+	if let Ok(node) = nodes.get(ev.entity) {
+		return node.focus();
+	}
+	commands.entity(ev.entity).try_insert(Focus);
 }
 
 /// Observer: a surface with focus has no [`FocusStart`].
