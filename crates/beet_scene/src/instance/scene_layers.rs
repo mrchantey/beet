@@ -293,12 +293,7 @@ impl SceneLayers {
 		holder: Entity,
 		component: &DefId,
 	) -> Result {
-		let Some(records) = subject
-			.with_state::<RecordsQuery, _>(move |subject, query| {
-				query.of_user(holder, subject)
-			})
-			.await?
-		else {
+		let Some(records) = Records::of_user(holder, subject).await? else {
 			return OK;
 		};
 		let (world, collection) = (subject.world(), component.collection());
@@ -367,23 +362,18 @@ impl SceneLayers {
 	}
 
 	/// The records the user of `subject` writes of `holder`, refused where
-	/// nothing keeps them ([`RecordsQuery::of_user`]).
+	/// nothing keeps them ([`Records::of_user`]).
 	async fn records_of(
 		subject: &AsyncEntity,
 		holder: Entity,
 	) -> Result<Records> {
 		let id = subject.id();
-		subject
-			.with_state::<RecordsQuery, _>(move |subject, query| {
-				query.of_user(holder, subject)
-			})
-			.await?
-			.ok_or_else(|| {
-				bevyhow!(
-					"nothing keeps the records of {id}: designate a \
+		Records::of_user(holder, subject).await?.ok_or_else(|| {
+			bevyhow!(
+				"nothing keeps the records of {id}: designate a \
 				 `UserTableStore`, or wrap it in a `SessionTableStore`"
-				)
-			})
+			)
+		})
 	}
 
 	/// Read the patches `records` holds again and lay them.

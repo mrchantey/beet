@@ -31,20 +31,20 @@ impl LiveSurface {
 		extensions.get::<Self>().map(|surface| surface.0)
 	}
 
-	/// Say `root`, a tree built for `surface`, is shown on it ([`ShownOn`]),
-	/// so what it reads and saves is its user's. A page every surface shares
+	/// Link `root`, a tree built for `surface`, to it ([`UserSurfaceRef`]), so
+	/// what it reads and saves is its user's. A page every surface shares
 	/// ([`PersistentPage`]) is no one surface's, so where `surface` is one of
-	/// many people's ([`ConnectedUser`]) it is marked theirs together
-	/// ([`SharedPage`]).
+	/// many people's ([`ConnectedUser`]) it is marked nobody's
+	/// ([`UserlessPage`]).
 	#[cfg(feature = "std")]
-	pub(crate) fn show(world: &mut World, surface: Entity, root: Entity) {
+	pub(crate) fn link(world: &mut World, surface: Entity, root: Entity) {
 		// a surface may close while its page builds, which is then nobody's
 		let Ok(surface_ref) = world.get_entity(surface) else {
 			#[cfg(feature = "json")]
 			if let Ok(mut root) = world.get_entity_mut(root)
 				&& !root.contains::<PersistentPage>()
 			{
-				root.insert(SharedPage);
+				root.insert(UserlessPage);
 			}
 			return;
 		};
@@ -60,11 +60,11 @@ impl LiveSurface {
 		};
 		match (root.contains::<PersistentPage>(), is_connected) {
 			(false, _) => {
-				root.insert(ShownOn(surface));
+				root.insert(UserSurfaceRef(surface));
 			}
 			#[cfg(feature = "json")]
 			(true, true) => {
-				root.insert(SharedPage);
+				root.insert(UserlessPage);
 			}
 			_ => {}
 		}

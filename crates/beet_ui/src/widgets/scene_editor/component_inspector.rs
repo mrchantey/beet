@@ -376,20 +376,9 @@ impl Inspection {
 		reach: UserReach,
 		edited: Map,
 	) -> Result {
-		if reach == UserReach::Site {
-			for key in edited.keys() {
-				let field = FieldPath::new([key.clone()]);
-				UserPlace::release(world, entity, &aimed.def, &field).await;
-			}
-		}
 		Self::place(world, entity, aimed, reach)
 			.await?
-			.edit(|fields| {
-				for (key, value) in edited {
-					fields.as_map_mut()?.insert(key, value);
-				}
-				OK
-			})
+			.set(edited)
 			.await
 	}
 
@@ -459,22 +448,8 @@ fn reset_fields(
 			let place =
 				Inspection::place(&world, entity, &aimed, reach).await?;
 			match reset {
-				InspectorReset::Field(key) => {
-					place
-						.edit(|fields| {
-							fields.as_map_mut()?.remove(&key);
-							OK
-						})
-						.await
-				}
-				InspectorReset::All => {
-					place
-						.edit(|fields| {
-							fields.as_map_mut()?.clear();
-							OK
-						})
-						.await
-				}
+				InspectorReset::Field(key) => place.unset(key).await,
+				InspectorReset::All => place.replace(default()).await,
 			}
 		}
 		.await;

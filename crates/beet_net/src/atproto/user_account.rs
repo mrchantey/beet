@@ -55,6 +55,23 @@ impl UserAccount {
 			user.trigger(|entity| UserAccountChanged { entity });
 		}
 	}
+
+	/// Land nobody as who `user` stands for, told `err`, why their account did
+	/// not open, rather than keeping their page from them.
+	pub async fn land_failure(user: &AsyncEntity, err: &BevyError) {
+		warn!("a user's account did not open: {err}");
+		let failure = SmolStr::new(err.to_string()).xsome();
+		user.with(move |mut user: EntityWorldMut| {
+			Self {
+				failure,
+				..default()
+			}
+			.land(&mut user);
+		})
+		.await
+		// they left meanwhile
+		.ok();
+	}
 }
 
 /// The [`UserAccount`] is another account or none, or the same signed in

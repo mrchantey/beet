@@ -18,6 +18,10 @@ use beet_scene::prelude::*;
 /// The scene of a runtime many people use at once is one copy they share, so
 /// a [`ConnectedUser`] sets only what their own page holds and the [`Theme`],
 /// which each surface wears its own of ([`UserTheme`]).
+///
+/// What the page's address or its session's request pins of a field, laid over
+/// what its user set, gives way as they set or unset that field here at
+/// [`UserReach::Site`].
 #[derive(Clone)]
 pub struct UserPlace {
 	/// The entity of the user's page asking.
@@ -52,19 +56,16 @@ impl UserPlace {
 	/// at `reach`.
 	///
 	/// ## Errors
-	/// Errors where no scene built `holder`, so no patch can name its place,
-	/// and where `holder` is of a scene its user shares with others.
+	/// Errors where no scene built `holder`, so no patch can name its place.
 	pub async fn of(
 		subject: &AsyncEntity,
 		holder: Entity,
 		component: DefId,
 		reach: UserReach,
 	) -> Result<Self> {
-		let id = subject.id();
 		let fields = subject
 			.world()
 			.with(move |world: &mut World| {
-				Self::check_shared(world, id, holder, &component)?;
 				UserFields::new(world, holder, component, reach)
 			})
 			.await?;
@@ -131,31 +132,131 @@ impl UserPlace {
 		self.fields.read(&self.subject).await
 	}
 
-	/// Run `edit` over the fields the user set there, then keep what it leaves
-	/// in one write, none where it left them as they were.
+	/// Set each of `fields` over what the user set there, the rest kept.
 	///
 	/// ## Errors
-	/// Errors as `edit` does, and as the read and the write do.
-	pub async fn edit(
-		&self,
-		edit: impl FnOnce(&mut Value) -> Result,
-	) -> Result {
-		let before = Value::Map(self.read().await?);
-		let mut after = before.clone();
-		edit(&mut after)?;
-		match after == before {
-			true => OK,
-			false => self.replace(after.into_map()?).await,
-		}
+	/// Errors as [`replace`](Self::replace) does, and as the read does.
+	pub async fn set(&self, fields: Map) -> Result {
+		let keys = fields.keys().cloned().map(Self::key).collect();
+		self.edit(Some(keys), |set| {
+			for (key, value) in fields {
+				set.as_map_mut()?.insert(key, value);
+			}
+			OK
+		})
+		.await
+	}
+
+	/// Unset the field `key`, so what lies below shows there again.
+	///
+	/// ## Errors
+	/// Errors as [`set`](Self::set) does.
+	pub async fn unset(&self, key: SmolStr) -> Result {
+		self.edit(Some(vec![Self::key(key.clone())]), |set| {
+			set.as_map_mut()?.remove(&key);
+			OK
+		})
+		.await
 	}
 
 	/// Set `fields` as the whole of what the user set there, every other
 	/// unset.
 	///
 	/// ## Errors
-	/// Errors as the write does.
+	/// Errors as the write does, and where the component is of a scene its
+	/// user shares with others.
 	pub async fn replace(&self, fields: Map) -> Result {
-		self.fields.replace(&self.subject, fields).await
+		self.edit(None, |set| {
+			*set = Value::Map(fields);
+			OK
+		})
+		.await
+	}
+
+	/// The field of a component named `key`.
+	fn key(key: SmolStr) -> FieldPath { FieldPath::new([key]) }
+
+	/// Run `edit` over the fields the user set there and keep what it leaves
+	/// in one write, none where it left them as they were, then
+	/// [`release`](Self::release) the fields `edited`, `None` every one.
+	async fn edit(
+		&self,
+		edited: Option<Vec<FieldPath>>,
+		edit: impl FnOnce(&mut Value) -> Result,
+	) -> Result {
+		let (subject, holder) = (self.subject.id(), self.fields.holder());
+		let component = self.fields.def().clone();
+		self.subject
+			.world()
+			.with(move |world: &mut World| {
+				Self::check_shared(world, subject, holder, &component)
+			})
+			.await?;
+		let before = Value::Map(self.read().await?);
+		let mut after = before.clone();
+		edit(&mut after)?;
+		if after != before {
+			self.fields
+				.replace(&self.subject, after.into_map()?)
+				.await?;
+		}
+		// only once kept, so a refused edit costs no pin
+		self.release(edited).await;
+		OK
+	}
+
+	/// Give up what the address of the user's page pins of the fields `edited`,
+	/// `None` every one ([`UserFieldPin`]), and what their session's request did
+	/// ([`UserTheme`]), their setting one being them changing their mind. What
+	/// is set everywhere pins nothing back, this site's own laid over it.
+	async fn release(&self, edited: Option<Vec<FieldPath>>) {
+		if self.fields.reach() != UserReach::Site {
+			return;
+		}
+		let (subject, component) =
+			(self.subject.id(), self.fields.def().clone());
+		self.subject
+			.world()
+			.with(move |world: &mut World| {
+				let surface = Self::surface(world, subject);
+				let is_edited = |field: &FieldPath| {
+					edited.as_ref().is_none_or(|edited| edited.contains(field))
+				};
+				let pinned = world
+					.query::<(Entity, &UserFieldRef, &UserFieldPin)>()
+					.iter(world)
+					.filter(|(_, binding, _)| {
+						binding.component == component
+							&& is_edited(&binding.field)
+					})
+					.map(|(entity, _, pin)| (entity, pin.param.clone()))
+					.collect::<Vec<_>>();
+				if component == DefId::of::<Theme>()
+					&& let Some(mut theme) = surface
+						.and_then(|surface| world.get_mut::<UserTheme>(surface))
+				{
+					let fields = edited.clone().unwrap_or_else(|| {
+						theme.pinned().keys().cloned().map(Self::key).collect()
+					});
+					for field in &fields {
+						theme.release(field);
+					}
+				}
+				for (entity, _param) in pinned {
+					if Self::surface(world, entity) != surface {
+						continue;
+					}
+					world.entity_mut(entity).remove::<UserFieldPin>();
+					if let Some(mut binding) =
+						world.get_mut::<UserFieldRef>(entity)
+					{
+						binding.set_changed();
+					}
+					#[cfg(target_arch = "wasm32")]
+					beet_core::web_utils::search_params_ext::remove(&_param);
+				}
+			})
+			.await;
 	}
 }
 
@@ -174,7 +275,6 @@ impl UserPlace {
 			..
 		} = ev.event().clone();
 		commands.queue_async_local(async move |world: AsyncWorld| {
-			let def = component.clone();
 			let answer = async {
 				let place =
 					Self::nearest(&world.entity(entity), component).await?;
@@ -185,8 +285,11 @@ impl UserPlace {
 						.cloned()
 						.xok(),
 					op => {
-						Self::release(&world, entity, &def, &path).await;
-						place.edit(|fields| op.apply(fields, &path)).await?;
+						place
+							.edit(Some(vec![path.clone()]), |fields| {
+								op.apply(fields, &path)
+							})
+							.await?;
 						None.xok()
 					}
 				}
@@ -194,50 +297,6 @@ impl UserPlace {
 			.await;
 			reply.signal(answer);
 		});
-	}
-
-	/// Give up what the address of `subject`'s page pins `field` of
-	/// `component` at ([`UserFieldPin`]), and what its session's request did
-	/// ([`UserTheme`]), its user setting it being them changing their mind.
-	pub(crate) async fn release(
-		world: &AsyncWorld,
-		subject: Entity,
-		component: &DefId,
-		field: &FieldPath,
-	) {
-		let (component, field) = (component.clone(), field.clone());
-		world
-			.with(move |world: &mut World| {
-				let pinned = world
-					.query::<(Entity, &UserFieldRef, &UserFieldPin)>()
-					.iter(world)
-					.filter(|(_, binding, _)| {
-						binding.component == component && binding.field == field
-					})
-					.map(|(entity, _, pin)| (entity, pin.param.clone()))
-					.collect::<Vec<_>>();
-				let surface = Self::surface(world, subject);
-				if component == DefId::of::<Theme>()
-					&& let Some(mut theme) = surface
-						.and_then(|surface| world.get_mut::<UserTheme>(surface))
-				{
-					theme.release(&field);
-				}
-				for (entity, _param) in pinned {
-					if Self::surface(world, entity) != surface {
-						continue;
-					}
-					world.entity_mut(entity).remove::<UserFieldPin>();
-					if let Some(mut binding) =
-						world.get_mut::<UserFieldRef>(entity)
-					{
-						binding.set_changed();
-					}
-					#[cfg(target_arch = "wasm32")]
-					beet_core::web_utils::search_params_ext::remove(&_param);
-				}
-			})
-			.await;
 	}
 
 	/// System: write what the user set into the [`Value`] of each
@@ -284,7 +343,7 @@ impl UserPlace {
 							.and_then(|surface| world.get::<UserTheme>(surface))
 						&& !theme.is_empty()
 					{
-						fields.merge(Value::Map(theme.fields().clone()));
+						fields.merge(Value::Map(theme.pinned().clone()));
 					}
 					worn.insert(key, fields.clone());
 					fields
@@ -451,7 +510,7 @@ mod test {
 		let surface = world.spawn((ConnectedUser, UserTheme::default())).id();
 		world
 			.entity_mut(page)
-			.insert((SurfaceRef(surface), ShownOn(surface)));
+			.insert((SurfaceRef(surface), UserSurfaceRef(surface)));
 		world
 			.run_async_local_then(async move |world| {
 				UserTheme::read(&world.entity(surface)).await
@@ -471,6 +530,79 @@ mod test {
 		worn(&mut world).xpect_eq(ColorScheme::Dark);
 		click(&mut world, 1).await;
 		chosen(&mut world).xpect_eq(Value::Null);
+
+		// a component they all see has nothing of theirs to read, and is no
+		// one of theirs to change
+		let main = elements_in(&mut world, "main")[0];
+		world
+			.run_async_local_then(async move |world| {
+				let place = UserPlace::of(
+					&world.entity(page),
+					main,
+					DefId::of::<Element>(),
+					UserReach::Site,
+				)
+				.await
+				.unwrap();
+				place.read().await.unwrap().is_empty().xpect_true();
+				place
+					.set(value!({ "tag": "aside" }).into_map().unwrap())
+					.await
+					.unwrap_err()
+					.to_string()
+					.xpect_contains("everybody here shares");
+			})
+			.await;
+	}
+
+	/// What a session's request pinned gives way to its user however they set
+	/// the field or reset it, once that is kept, and nothing else pinned does.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_pin_gives_way_to_its_user() {
+		type Change = fn(UserPlace) -> LocalBoxedFuture<'static, Result>;
+		let changes: [(Change, bool); 3] = [
+			(
+				|place| {
+					Box::pin(async move {
+						let fields = value!({ "scheme": "Light" });
+						place.set(fields.into_map()?).await
+					})
+				},
+				true,
+			),
+			(
+				|place| {
+					Box::pin(async move { place.unset("scheme".into()).await })
+				},
+				true,
+			),
+			// a palette applied, or every field reset
+			(
+				|place| Box::pin(async move { place.replace(default()).await }),
+				false,
+			),
+		];
+		for (change, is_primary_pinned) in changes {
+			let (mut world, _) = page().await;
+			let page = elements_in(&mut world, "main")[0];
+			let pinned = value!({ "scheme": "Dark", "primary": "#ff0000" });
+			let surface =
+				world.spawn(UserTheme::new(pinned.into_map().unwrap())).id();
+			world.entity_mut(page).insert(SurfaceRef(surface));
+			world
+				.run_async_local_then(async move |world| {
+					let theme = DefId::of::<Theme>();
+					let page = world.entity(page);
+					let place = UserPlace::nearest(&page, theme).await?;
+					change(place).await
+				})
+				.await
+				.unwrap();
+			let pinned =
+				world.get::<UserTheme>(surface).unwrap().pinned().clone();
+			pinned.get("scheme").is_ok().xpect_false();
+			pinned.get("primary").is_ok().xpect_eq(is_primary_pinned);
+		}
 	}
 
 	/// A script granted the page's records and no more is refused the user's

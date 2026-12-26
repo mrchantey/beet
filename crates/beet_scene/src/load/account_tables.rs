@@ -142,14 +142,15 @@ impl AccountTables {
 		}
 	}
 
-	/// Move what `surface`'s user, a [`ConnectedUser`], saved as a visitor to
-	/// the space they signed in to, where they have, then show them what is
+	/// Move what `surface`'s user, a [`ConnectedUser`], saved signed out to
+	/// the space they signed in to, where they have, telling them what stays
+	/// behind and goes as they disconnect, then show them what is
 	/// theirs.
 	pub(crate) fn bring_session(mut surface: EntityWorldMut) {
 		let user = surface.id();
 		surface.world_scope(|world| SpaceVerbs::read_again_of(world, user));
 		let (Some(session), Some(space)) = (
-			surface.get::<SessionUserTables>().cloned(),
+			surface.get::<SurfaceUserTables>().cloned(),
 			surface.get::<AccountSpaceTables>().cloned(),
 		) else {
 			return;
@@ -179,12 +180,13 @@ impl AccountTables {
 	}
 
 	/// Move the rows of `visitor` to `account`, answering whether any was,
-	/// one the account holds another version of left where it is, as is one a
-	/// package's runtime keeps where `account` is a space of the user's own.
+	/// one the account holds another version of left where it is.
 	///
 	/// ## Errors
 	/// Errors where a store cannot be read, and once every other row is moved
-	/// where one was refused, which stays with the visitor.
+	/// where one was refused, which stays with the visitor: `account` refused
+	/// it, or it is one a package's runtime keeps and `account` a space of the
+	/// user's own.
 	pub(crate) async fn bring(
 		visitor: &TableStore,
 		account: &TableStore,
@@ -218,6 +220,13 @@ impl AccountTables {
 				if account.is_records_only()
 					&& RuntimeSync::is_marked(visitor, &table, &key).await?
 				{
+					refusal.get_or_insert_with(|| {
+						bevyhow!(
+							"`{table}` is kept by its package's runtime, \
+							 never in an account's own space: save it in a \
+							 browser instead"
+						)
+					});
 					continue;
 				}
 				let mut gone = vec![TableWrite::Remove {
@@ -376,8 +385,9 @@ mod test {
 	}
 
 	/// A space of the user's own is given their records and nothing a sync
-	/// keeps for itself: one a runtime keeps stays with the visitor, and is
-	/// refused there after.
+	/// keeps for itself: one a runtime keeps stays with the visitor, who is
+	/// told so before they save it and as they sign in, and is refused there
+	/// after.
 	#[cfg(feature = "json")]
 	#[beet_core::test]
 	async fn brings_records_alone_to_a_space() {
@@ -406,16 +416,33 @@ mod test {
 		let records_of = |store: &TableStore| {
 			Records::user(store.clone()).with_collections(&collections)
 		};
+		// signed out over ssh, the tables of their surface
+		let mut world = (AsyncPlugin, StorePlugin).into_world();
+		let surface = world
+			.spawn((ConnectedUser, SurfaceUserTables(visitor.clone())))
+			.id();
+		let page = world.spawn(UserSurfaceRef(surface)).id();
+		let connected = world
+			.with_state::<RecordsQuery, _>(|query| query.of(page))
+			.unwrap()
+			.with_collections(&collections);
+		connected
+			.save_place(&bed)
+			.xpect_eq(Some(SavePlace::Surface));
+		connected
+			.save_place(&note)
+			.xpect_eq(Some(SavePlace::SurfaceAlone));
 		for id in [&bed, &note] {
-			records_of(&visitor)
+			connected
 				.put(id, value!({ "title": "beets" }))
 				.await
 				.unwrap();
 		}
 		AccountTables::bring(&visitor, &space)
 			.await
-			.unwrap()
-			.xpect_true();
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`org.beet.beetmania.note` is kept by");
 		for (store, held, left) in
 			[(&space, "bed", "note"), (&visitor, "note", "bed")]
 		{

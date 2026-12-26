@@ -33,9 +33,9 @@ use bevy::math::UVec2;
 /// Presents the key an [`SshHostKeyRef`] beside it declares, failing the run
 /// when that key cannot be read (see [`SshHostKey`] for the default without
 /// one). Anyone may log in unless an [`SshAuthorizedKeys`] beside it names the
-/// keys that may. Each connection is a visitor's, whose saves are theirs alone
-/// and go as they disconnect ([`ConnectedUser`]), unless an [`SshSignIn`] beside
-/// it lets them sign in. Add [`SshTuiPlugin`] once for the per-connection behavior. Coexists with an
+/// keys that may. What each person connected saves is theirs alone and goes as
+/// they disconnect ([`ConnectedUser`]), unless an [`SshSignIn`] beside it lets
+/// them sign in. Add [`SshTuiPlugin`] once for the per-connection behavior. Coexists with an
 /// [`HttpServer`] on the same root, so one process answers http and ssh at once.
 #[derive(Component, Reflect)]
 #[reflect(Default, Component)]
@@ -373,14 +373,14 @@ fn start_session(
 				close_with(&mut entity, hint, 1, "no pty");
 				return;
 			}
-			let seed = entity.world_scope(|world| {
+			let pinned = entity.world_scope(|world| {
 				SessionTheme::seed(
 					url.params(),
 					world.resource::<AppTypeRegistry>(),
 				)
 			});
-			let seed = match seed {
-				Ok(seed) => seed,
+			let pinned = match pinned {
+				Ok(pinned) => pinned,
 				Err(err) => {
 					close_with(
 						&mut entity,
@@ -396,7 +396,7 @@ fn start_session(
 					.with_country(country)
 					.with_arrived_by(ArrivedBy::Server);
 			entity
-				.insert((ConnectedUser, SessionTheme::layer(seed)))
+				.insert((ConnectedUser, SessionTheme::surface(pinned)))
 				.run_async_local(async move |entity: AsyncEntity| -> Result {
 					#[cfg(all(
 						feature = "atproto",
@@ -607,7 +607,8 @@ pub(super) mod test {
 	fn a_session_acts_as_its_account() {
 		let mut app = ssh_tui_app();
 		let world = app.world_mut();
-		let [ada, visitor] = [(); 2].map(|_| world.spawn(ConnectedUser).id());
+		let [ada, signed_out] =
+			[(); 2].map(|_| world.spawn(ConnectedUser).id());
 		let did = Did::parse("did:plc:begunbegunbegunbegunbegu").unwrap();
 		let caller = |world: &World, surface: Entity| {
 			world
@@ -622,7 +623,7 @@ pub(super) mod test {
 		.land(&mut world.entity_mut(ada));
 		world.flush();
 		caller(world, ada).xpect_eq(Caller::Account(did));
-		caller(world, visitor).xpect_eq(Caller::Anonymous);
+		caller(world, signed_out).xpect_eq(Caller::Anonymous);
 		UserAccount::default().land(&mut world.entity_mut(ada));
 		world.flush();
 		caller(world, ada).xpect_eq(Caller::Anonymous);
@@ -1827,37 +1828,21 @@ pub(super) mod test {
 	/// A process serving people over ssh keeps nothing of theirs on its
 	/// device, though it was a terminal's own before: each save lasts the
 	/// session, whose page says so once.
-	#[cfg(all(feature = "scene", feature = "scripting", feature = "native"))]
+	#[cfg(all(
+		feature = "compile",
+		feature = "scripting",
+		feature = "native",
+		not(target_arch = "wasm32")
+	))]
 	#[beet_core::test]
-	async fn keeps_no_visitors_save_on_the_device() {
+	async fn keeps_no_save_of_theirs_on_the_device() {
 		let mut app = ssh_tui_live_app();
 		let server = counter_server(&mut app).await;
 		let folders = BlobStore::temp();
 		app.world_mut()
 			.global_mut()
 			.insert(DeviceSpaces::new(folders.clone()));
-		// what a process serving others runs, without binding a port
-		let serving = app.world_mut().spawn_empty().id();
-		RunningSet::<Request, Response>::add(
-			&mut app.world_mut().commands().entity(serving),
-			"ssh",
-			|_| true,
-			|_, _, shutdown| {
-				Box::pin(async move {
-					shutdown.wait().await;
-					OK
-				})
-			},
-		);
-		app.world_mut().flush();
-		app.world_mut().entity_mut(serving).run_async_local(
-			async move |serving: AsyncEntity| {
-				serving
-					.call::<Request, Response>(Request::get("/"))
-					.await
-					.ok();
-			},
-		);
+		crate::launch::test_server::serve(app.world_mut(), "ssh").await;
 		let session = open_connection(&mut app, server, UVec2::new(40, 8));
 		drive_until(&mut app, session, "clicked 0 times").await;
 		app.world()
@@ -2223,7 +2208,9 @@ pub(super) mod test {
 		async fn await_stress_server(addr: &str) {
 			poll_ext::poll_result_async_with(
 				async || {
-					SshSession::connect_raw(addr, None, None).await.map(drop)
+					SshSession::connect_raw(addr, None, None, None)
+						.await
+						.map(drop)
 				},
 				Duration::from_secs(10),
 				Duration::from_millis(50),

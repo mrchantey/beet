@@ -138,7 +138,7 @@ impl<S: PaintedSurface> EntryHost<S> {
 				// whoever is at the process's own surface runs it
 				SurfaceCaller(Caller::Package),
 				// the session's own, as a served surface carries it
-				SessionTheme::layer(default()),
+				SessionTheme::surface(default()),
 				Navigator::in_world(router, "/"),
 			))
 			.id();

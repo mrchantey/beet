@@ -55,7 +55,7 @@ impl RequestContextStack {
 	/// widgets in either read these facts (`<FolderIndex/>` in a page,
 	/// `<RouteSidebar/>` in a layout), so both go through here rather than each
 	/// hand-rolling the pair. Content built for a surface is
-	/// shown on it first ([`LiveSurface::show`]), so its records are its
+	/// shown on it first ([`LiveSurface::link`]), so its records are its
 	/// user's from the first one read.
 	pub fn scoped<O>(
 		world: &mut World,
@@ -65,7 +65,7 @@ impl RequestContextStack {
 		// only the navigator binds a surface, which a bare target has none of
 		#[cfg(feature = "std")]
 		if let Some(surface) = cx.surface() {
-			LiveSurface::show(world, surface, cx.content());
+			LiveSurface::link(world, surface, cx.content());
 		}
 		world.resource_mut::<Self>().push(cx);
 		let out = build(world);

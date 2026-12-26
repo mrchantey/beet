@@ -73,12 +73,13 @@ pub(crate) async fn test_connect(
 	addr: impl AsRef<str>,
 	user: Option<&str>,
 	password: Option<&str>,
+	key: Option<SshHostKey>,
 ) -> Result<()> {
 	let addr = addr.as_ref().to_owned();
 	let user = user.map(str::to_owned);
 	let password = password.map(str::to_owned);
 	async_ext::on_tokio(async move {
-		connect_inner(&addr, user.as_deref(), password.as_deref(), None)
+		connect_inner(&addr, user.as_deref(), password.as_deref(), key)
 			.await
 			.map(|_| ())
 	})

@@ -24,29 +24,31 @@ pub struct SessionTableStore;
 
 /// On the surface of a terminal session: the session's own tables, in memory
 /// and gone with it, which keep its user's records in the trees built for it
-/// ([`ShownOn`]) where the package designates no [`UserTableStore`] and no
-/// device of its user's own does ([`DeviceTables`]). A [`Draft`](https://docs.rs/beet_scene)
+/// ([`UserSurfaceRef`]) where the package designates no [`UserTableStore`] and no
+/// device of its user's own does ([`DeviceTables`]), and always those of a
+/// [`ConnectedUser`] who is signed out. A [`Draft`](https://docs.rs/beet_scene)
 /// within such a tree still holds its edits until they are saved here.
 #[derive(Debug, Clone, Component)]
-pub struct SessionUserTables(pub TableStore);
+pub struct SurfaceUserTables(pub TableStore);
 
-impl Default for SessionUserTables {
+impl Default for SurfaceUserTables {
 	fn default() -> Self { Self(TableStore::new(InMemoryTableStore::new())) }
 }
 
 /// On the surface of someone connected to a runtime many people use at once,
-/// ie over ssh: their records in the trees built for it ([`ShownOn`]) are
+/// ie over ssh: their records in the trees built for it ([`UserSurfaceRef`]) are
 /// theirs alone. Signed in, they are kept in their own space for the package
-/// ([`AccountSpaceTables`]), and a visitor's in the session's tables, gone as
-/// they disconnect. The [`UserTableStore`] the package designates, the
-/// [`DeviceTables`] of the runtime and its [`HomeTableStore`] are the
-/// runtime's own, so never read as theirs.
+/// ([`AccountSpaceTables`]), and signed out in the surface's tables
+/// ([`SurfaceUserTables`]), gone as they disconnect. The [`UserTableStore`] the
+/// package designates, the [`DeviceTables`] of the runtime, its
+/// [`HomeTableStore`] and its [`PublicTableStore`] are the runtime's own, so
+/// never read as theirs.
 ///
 /// A page still being built as they disconnect is left nobody's
-/// ([`SharedPage`]), so what it does reaches no records of the runtime's own.
+/// ([`UserlessPage`]), so what it does reaches no records of the runtime's own.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
 #[component(on_remove = ConnectedUser::on_remove())]
-#[require(SessionUserTables)]
+#[require(SurfaceUserTables)]
 pub struct ConnectedUser;
 
 impl ConnectedUser {
@@ -57,21 +59,22 @@ impl ConnectedUser {
 	) {
 		|mut world, cx| {
 			let pages = world
-				.get::<Shows>(cx.entity)
+				.get::<UserSurfaceRefs>(cx.entity)
 				.map(|shows| shows.iter().collect::<Vec<_>>())
 				.unwrap_or_default();
 			for page in pages {
-				world.commands().entity(page).try_insert(SharedPage);
+				world.commands().entity(page).try_insert(UserlessPage);
 			}
 		}
 	}
 }
 
-/// On the root of a page a runtime builds once and shows on every surface at
-/// it, ie a chat's: whose user it is shown to is nobody in particular, so the
-/// records of a user in it read as their defaults and saving one is refused.
+/// On the root of a page that is no one user's: one a runtime builds once and
+/// shows on every surface at it, ie a chat's, or one whose surface closed as it
+/// was built. The records of a user in it read as their defaults and saving one
+/// is refused.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
-pub struct SharedPage;
+pub struct UserlessPage;
 
 /// Designates the [`TableStore`] declared on this entity as the user's home on this
 /// device (design items 135 and 140): records that apply in every package
@@ -149,7 +152,8 @@ impl HomeTableStore {
 ///
 /// Declared by the runtime above whatever package it opens, as
 /// [`HomeTableStore`] is; undeclared, it is the repo of the account the user
-/// is signed in as ([`AccountPublicTables`]).
+/// is signed in as ([`AccountPublicTables`]), as it always is for a
+/// [`ConnectedUser`].
 ///
 /// ```html
 /// <InMemoryTableStore {PublicTableStore}/>
