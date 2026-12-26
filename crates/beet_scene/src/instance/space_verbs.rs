@@ -1,14 +1,14 @@
 //! The user's space's verbs, [`ResetSpace`], [`SyncSpace`],
-//! [`MoveUserRecords`], [`KeepUserRecords`] and [`EraseUserRecords`], each moving what is stored
-//! around every record shown, so each is read again, and [`LetBackground`],
-//! which moves nothing.
+//! [`MoveUserRecords`], [`KeepUserRecords`], [`CopyUserRecords`] and
+//! [`EraseUserRecords`], each moving what is stored around every record shown,
+//! so each is read again, and [`LetBackground`], which moves nothing.
 use super::inline_record::LayeredRecord;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// Answers [`ResetSpace`], [`SyncSpace`], [`MoveUserRecords`],
-/// [`EraseUserRecords`] and [`LetBackground`] for the package an entity is
+/// [`KeepUserRecords`], [`CopyUserRecords`], [`EraseUserRecords`] and [`LetBackground`] for the package an entity is
 /// under, then reads every record and layer shown again
 /// ([`read_again`](Self::read_again)).
 pub(crate) struct SpaceVerbs;
@@ -35,6 +35,9 @@ enum SpaceOp {
 	/// [`RuntimeSync::host`], as [`KeepUserRecords`] asks.
 	#[cfg(feature = "json")]
 	Keep(HostOp),
+	/// [`RuntimeSync::set_copied`].
+	#[cfg(feature = "json")]
+	Copy(bool),
 	/// [`RuntimeSync::erase`].
 	#[cfg(feature = "json")]
 	Erase,
@@ -77,6 +80,14 @@ impl SpaceVerbs {
 			None => HostOp::End { moved: None },
 		};
 		Self::run(&mut commands, ev.entity, &ev.reply, SpaceOp::Keep(ask));
+	}
+
+	/// Have the records the user keeps with the package's runtime copied to
+	/// their account, or not ([`RuntimeSync::set_copied`]).
+	#[cfg(feature = "json")]
+	pub(crate) fn copy(ev: On<CopyUserRecords>, mut commands: Commands) {
+		let op = SpaceOp::Copy(ev.is_copied);
+		Self::run(&mut commands, ev.entity, &ev.reply, op);
 	}
 
 	/// Erase the records the user keeps with the package's runtime
@@ -257,6 +268,17 @@ impl SpaceVerbs {
 							let synced = records.sync_runtime().await;
 							Self::told(&entity, &records, standing, synced)
 								.await?;
+						}
+						#[cfg(feature = "json")]
+						SpaceOp::Copy(is_copied) => {
+							records
+								.runtime_sync()?
+								.set_copied(is_copied)
+								.await?;
+							if let Some(tables) = Self::tables(&entity).await? {
+								KeptRecords::tell_kept(&tables, &records)
+									.await?;
+							}
 						}
 						#[cfg(feature = "json")]
 						SpaceOp::Erase => {

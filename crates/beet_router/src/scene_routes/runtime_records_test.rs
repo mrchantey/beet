@@ -961,7 +961,7 @@ async fn an_account_ended_keeps_its_own_copies() {
 async fn records_come_to_a_host_and_leave_it() {
 	let served = ServedPds::spawn().await;
 	let [ada, _] = people(&served).await;
-	let (_own_dir, own) = runtime_of(&served).await;
+	let (own_dir, own) = runtime_of(&served).await;
 	let dir = TempDir::new_ws().unwrap();
 	let host = ServedRuntime::spawn(
 		hosting_document(&format!(
@@ -989,10 +989,13 @@ async fn records_come_to_a_host_and_leave_it() {
 	let laptop = Device::moving(&ada, &own.service);
 	laptop.sync().await;
 	laptop.held(NOTE).await.xpect_eq(Some(plant.clone()));
+	files_hold(own_dir.path(), "plant").xpect_true();
 
 	let sync = laptop.runtime();
 	sync.ask_host(&host.service, Some(TRIAL)).await.unwrap();
 	sync.move_to(&host.service).await.unwrap();
+	// nor does the package's own, which keeps them for anybody, keep any
+	files_hold(own_dir.path(), "plant").xpect_false();
 	let phone = Device::moving(&ada, &own.service);
 	phone.sync().await;
 	phone.held(NOTE).await.xpect_eq(Some(plant.clone()));
@@ -2238,6 +2241,43 @@ async fn a_page_moves_its_users_records() {
 	settle(&mut phone).await;
 	titles(&mut phone).xpect_eq(vec!["plant", "water", "weed"]);
 	phone.query_once::<&LateRecords>().is_empty().xpect_true();
+}
+
+/// A user has the copy at their account removed from a page and no other made,
+/// by any device of theirs, and has them copied again.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_page_keeps_no_copy() {
+	let served = ServedPds::spawn().await;
+	let [ada, _] = people(&served).await;
+	let runtimes = moving_runtimes(&served).await;
+	let own = &runtimes[0].1;
+	let mut phone = open_page(MOVING, own).await;
+	sign_in(&mut phone, &ada).await;
+	create(&mut phone, "plant").await;
+	let ask = async |world: &mut World, is_copied: bool| {
+		let entity = list(world);
+		let (event, outcome) = CopyUserRecords::new(entity, is_copied);
+		world.entity_mut(entity).trigger(|_| event);
+		settle(world).await;
+		outcome.wait().await.unwrap();
+		settle(world).await;
+	};
+	kept(&mut phone).copied.is_some().xpect_true();
+	ask(&mut phone, false).await;
+	let told = kept(&mut phone);
+	told.is_uncopied.xpect_true();
+	told.copied.xpect_none();
+	create(&mut phone, "water").await;
+	let mut laptop = open_page(MOVING, own).await;
+	sign_in(&mut laptop, &ada).await;
+	titles(&mut laptop).xpect_eq(vec!["plant", "water"]);
+	let told = kept(&mut laptop);
+	told.is_uncopied.xpect_true();
+	told.copied.xpect_none();
+	ask(&mut laptop, true).await;
+	let told = kept(&mut laptop);
+	told.is_uncopied.xpect_false();
+	told.copied.is_some().xpect_true();
 }
 
 /// A page whose sign in lets it reach the package's own runtime alone is told

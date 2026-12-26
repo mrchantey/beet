@@ -32,7 +32,9 @@ use beet_scene::prelude::*;
 ///
 /// Where the package works for them while their devices are off
 /// (`<Background reason=".."/>`) they are shown why, with a button to let it or
-/// to stop it ([`LetBackground`]). Another erases what the runtime keeps, asked
+/// to stop it ([`LetBackground`]). Another removes the copy at their account
+/// and has no more made, or has them made again ([`CopyUserRecords`]), and
+/// another erases what the runtime keeps, asked
 /// twice since nothing brings it back ([`EraseUserRecords`]).
 ///
 /// An author wanting other words reads [`KeptRecords`], and calls the events.
@@ -124,6 +126,22 @@ pub fn UserRecordsControl() -> impl Bundle {
 				variant=ButtonVariant::Text
 				action=true
 				{(
+					UserRecordsPart::CopyStop,
+					OnSpawn::observe(UserRecordsView::stop_copying),
+				)}
+			>""</Button>
+			<Button
+				variant=ButtonVariant::Text
+				action=true
+				{(
+					UserRecordsPart::CopyBegin,
+					OnSpawn::observe(UserRecordsView::begin_copying),
+				)}
+			>""</Button>
+			<Button
+				variant=ButtonVariant::Text
+				action=true
+				{(
 					UserRecordsPart::Erase,
 					OnSpawn::observe(UserRecordsView::erase),
 				)}
@@ -205,6 +223,10 @@ pub(crate) enum UserRecordsPart {
 	BackgroundAgree,
 	/// The button stopping it.
 	BackgroundStop,
+	/// The button having the copy at their account removed and no other made.
+	CopyStop,
+	/// The button having one made again.
+	CopyBegin,
 	/// The button erasing what the runtime keeps.
 	Erase,
 	/// How the last thing asked for here went.
@@ -349,6 +371,11 @@ impl UserRecordsPart {
 			Self::Move => kept.immovable.is_none().then(SmolStr::default),
 			Self::Keeper => {
 				let copied = match kept.copied {
+					_ if kept.is_uncopied => {
+						" They are copied nowhere else, as you asked, so if \
+						 it vanishes what your devices hold is all there is."
+							.into()
+					}
 					Some(copied) => format!(
 						" They were last copied to your own account at {}, \
 						 where whoever runs its server can read them.",
@@ -455,6 +482,11 @@ impl UserRecordsPart {
 				.as_ref()
 				.filter(|background| background.since.is_some())
 				.map(|_| "Stop it".into()),
+			Self::CopyStop => (kept.copied.is_some() && !kept.is_uncopied)
+				.then(|| "Keep no copy at your account".into()),
+			Self::CopyBegin => {
+				kept.is_uncopied.then(|| "Copy them to your account".into())
+			}
 			Self::Erase => Self::keeper(kept).map(|_| {
 				match outcome.is_some_and(|outcome| outcome.is_erasing) {
 					true => "Erase them for good",
@@ -778,6 +810,59 @@ impl UserRecordsView {
 						"It does nothing more while your devices are off."
 							.into()
 					}
+				};
+				UserRecordsOutcome::new(user, said)
+			},
+		);
+	}
+
+	/// Observer: the user wants no copy at their account.
+	fn stop_copying(
+		ev: On<PointerUp>,
+		views: AncestorQuery<Entity, With<UserRecordsView>>,
+		accounts: AncestorQuery<&'static UserAccount>,
+		mut commands: Commands,
+	) -> Result {
+		let view = views.get(ev.event_target())?;
+		Self::ask_copy(&mut commands, view, &accounts, false);
+		OK
+	}
+
+	/// Observer: the user wants one again.
+	fn begin_copying(
+		ev: On<PointerUp>,
+		views: AncestorQuery<Entity, With<UserRecordsView>>,
+		accounts: AncestorQuery<&'static UserAccount>,
+		mut commands: Commands,
+	) -> Result {
+		let view = views.get(ev.event_target())?;
+		Self::ask_copy(&mut commands, view, &accounts, true);
+		OK
+	}
+
+	fn ask_copy(
+		commands: &mut Commands,
+		view: Entity,
+		accounts: &AncestorQuery<&'static UserAccount>,
+		is_copied: bool,
+	) {
+		let user = UserRecordsOutcome::user(accounts, view);
+		let (event, answer) = CopyUserRecords::new(view, is_copied);
+		let answer = (event.reply.clone(), answer);
+		let (asking, done) = match is_copied {
+			true => ("Copying them…", "They are copied there within the hour."),
+			false => ("Removing the copy…", "The copy is gone."),
+		};
+		Self::ask_and_tell(
+			commands,
+			view,
+			UserRecordsOutcome::new(user.clone(), asking),
+			event,
+			answer,
+			move |answer| {
+				let said = match answer {
+					Ok(()) => done.to_string(),
+					Err(err) => err.to_string(),
 				};
 				UserRecordsOutcome::new(user, said)
 			},

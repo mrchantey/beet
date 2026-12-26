@@ -28,6 +28,8 @@ pub struct SettledRuntime {
 	/// The records service of each left without being asked, what that changed
 	/// since yet to be taken or declined ([`AccountRuntime::late`]).
 	pub left: Vec<SmolStr>,
+	/// See [`ActiveRuntimeRecord::uncopied`].
+	pub is_uncopied: bool,
 }
 
 /// A runtime left without being asked, with what it changed past the copy the
@@ -92,6 +94,20 @@ impl From<ActiveRuntime> for SettledRuntime {
 		Self {
 			active,
 			left: Vec::new(),
+			is_uncopied: false,
+		}
+	}
+}
+
+impl From<ActiveRuntimeRecord> for SettledRuntime {
+	fn from(record: ActiveRuntimeRecord) -> Self {
+		Self {
+			active: ActiveRuntime {
+				service: record.service,
+				term: record.term,
+			},
+			left: record.left.into_iter().map(|left| left.service).collect(),
+			is_uncopied: record.uncopied,
 		}
 	}
 }
@@ -293,19 +309,7 @@ impl AccountRuntime {
 	pub async fn named(&self) -> Result<SettledRuntime> {
 		cfg_if! {
 			if #[cfg(feature = "atproto")] {
-				let record = self.active().await?;
-				SettledRuntime {
-					active: ActiveRuntime {
-						service: record.service,
-						term: record.term,
-					},
-					left: record
-						.left
-						.into_iter()
-						.map(|left| left.service)
-						.collect(),
-				}
-				.xok()
+				self.active().await.map(SettledRuntime::from)
 			} else {
 				SettledRuntime::from(self.own()).xok()
 			}
@@ -401,7 +405,7 @@ impl AccountRuntime {
 	/// Copy what the runtime at `active` keeps and is not yet at the account's
 	/// PDS, so another may go on from there ([`RuntimeCopy`]), answering the
 	/// place the copy has come to, `None` where another of their devices is
-	/// copying it or they have moved.
+	/// copying it, they have moved or the user wants none.
 	///
 	/// A runtime that came back with less than the copy holds takes that in
 	/// first, so what is replaced is never the only one there is.
@@ -411,7 +415,13 @@ impl AccountRuntime {
 	/// the runtime has no room for what the copy alone holds.
 	pub async fn copy(&self, active: &ActiveRuntime) -> Result<Option<u64>> {
 		let space = self.space()?;
-		if !self.is_kept_by(space, active).await? {
+		let (record, _) = self.read(space).await?;
+		if record.uncopied {
+			// whatever one that stopped halfway left
+			space.copy.clear().await?;
+			return None.xok();
+		}
+		if !active.is_kept_to(&record) {
 			return None.xok();
 		}
 		let reply = self.manage(&active.service, RuntimeOp::Describe).await?;
@@ -438,11 +448,63 @@ impl AccountRuntime {
 		};
 		// one they moved from since is what the next begins with
 		let (record, _) = self.read(space).await?;
+		if record.uncopied {
+			space.copy.clear().await?;
+			return None.xok();
+		}
 		if !active.is_kept_to(&record) {
 			return None.xok();
 		}
 		space.copy.tidy(active.term, &record.left).await?;
 		Some(place).xok()
+	}
+
+	/// Have the records copied to the account's PDS from here on, or no more
+	/// and what was copied removed. The runtime keeping them has back whatever
+	/// the copy alone holds first.
+	///
+	/// ## Errors
+	/// Errors where the one keeping them or the account's space cannot be
+	/// reached, and where one left without being asked may have changed some
+	/// only the copy says.
+	pub async fn set_copied(&self, is_copied: bool) -> Result {
+		let space = self.space()?;
+		for _ in 0..Self::MOST_STEPS {
+			let active = self.settle().await?.active;
+			let (record, precondition) = self.read(space).await?;
+			if !active.is_kept_to(&record) {
+				continue;
+			}
+			if !is_copied {
+				if let Some(left) = record.left.first() {
+					bevybail!(
+						"`{}` has yet to say what it changed after these \
+						 records left it, and the copy may be all that says: \
+						 decide on that first",
+						Self::name_of(&left.service)
+					);
+				}
+				let reply =
+					self.manage(&active.service, RuntimeOp::Describe).await?;
+				if !Self::is_kept(&reply.standing, active.term) {
+					continue;
+				}
+				self.recover(space, &active, &reply).await?;
+			}
+			let next = ActiveRuntimeRecord {
+				uncopied: !is_copied,
+				..record.clone()
+			};
+			if record != next && !self.write(space, next, precondition).await? {
+				continue;
+			}
+			// one being made meanwhile removes itself
+			return match is_copied {
+				true => OK,
+				false => space.copy.clear().await,
+			};
+		}
+		bevybail!("these records are being moved by another device at once")
 	}
 
 	/// Whether a runtime of `standing` keeps the records under `term`, so what
@@ -478,15 +540,6 @@ impl AccountRuntime {
 			}
 		}
 		chains.last().filter(|_| is_told).cloned().xok()
-	}
-
-	/// Whether the account says the runtime at `active` keeps its records.
-	async fn is_kept_by(
-		&self,
-		space: &RuntimeSpace,
-		active: &ActiveRuntime,
-	) -> Result<bool> {
-		active.is_kept_to(&self.read(space).await?.0).xok()
 	}
 
 	/// Tell the runtime at `active` what `chain`, a copy of it, holds and it
@@ -1194,6 +1247,7 @@ impl AccountRuntime {
 					term: known.term,
 					former: Some(record.service)
 						.filter(|former| *former != known.service),
+					uncopied: record.uncopied,
 					..ActiveRuntimeRecord::new(known.service.clone())
 				};
 				self.write(space, next, precondition).await?;
@@ -1221,15 +1275,7 @@ impl AccountRuntime {
 			}
 			match state {
 				RuntimeState::Open | RuntimeState::Empty if is_there => {
-					return SettledRuntime {
-						active,
-						left: record
-							.left
-							.into_iter()
-							.map(|left| left.service)
-							.collect(),
-					}
-					.xok();
+					return SettledRuntime::from(record).xok();
 				}
 				RuntimeState::Open if term < record.term => {
 					self.manage(&record.service, RuntimeOp::Close(term))
@@ -1476,6 +1522,12 @@ impl AccountRuntime {
 	/// Nothing, no PDS being reached.
 	pub async fn copy(&self, _active: &ActiveRuntime) -> Result<Option<u64>> {
 		None.xok()
+	}
+
+	/// ## Errors
+	/// Errors always, no PDS being reached to hold a copy.
+	pub async fn set_copied(&self, _is_copied: bool) -> Result {
+		bevybail!("{}", Self::STAY)
 	}
 
 	/// Erase every record of the account's at the one runtime it has
@@ -2172,6 +2224,36 @@ mod test {
 			.unwrap()
 			.chain
 			.xpect_not_eq(first[0].parts()[0].chain);
+	}
+
+	/// A user wanting no copy has none, whichever device or runtime would make
+	/// one, through a move too, what the copy alone had going back first.
+	#[beet_core::test]
+	async fn a_user_wants_no_copy() {
+		let providers = Providers::new();
+		let [laptop, phone] = begun(&providers).await;
+		let runtime = laptop.runtime();
+		let copy = runtime.space().unwrap().copy.clone();
+		providers.copy(FIRST, 1).await;
+		copy.chains().await.unwrap().len().xpect_eq(1);
+		runtime.set_copied(false).await.unwrap();
+		copy.chains().await.unwrap().xpect_empty();
+		runtime.named().await.unwrap().is_uncopied.xpect_true();
+		let first = ActiveRuntime {
+			service: FIRST.into(),
+			term: 1,
+		};
+		phone.runtime().copy(&first).await.unwrap().xpect_none();
+
+		let moved = runtime.move_to(SECOND).await.unwrap();
+		moved.is_uncopied.xpect_true();
+		phone.sync().await;
+		runtime.copy(&moved.active).await.unwrap().xpect_none();
+		copy.chains().await.unwrap().xpect_empty();
+		providers.held(SECOND).await.len().xpect_eq(2);
+		runtime.set_copied(true).await.unwrap();
+		providers.copy(SECOND, 2).await;
+		copy.chains().await.unwrap().len().xpect_eq(1);
 	}
 
 	/// The first runtime keeping one note of `size` characters and another.

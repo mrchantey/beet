@@ -421,6 +421,36 @@ impl LetBackground {
 	}
 }
 
+/// Have the records the runtime of the package `entity` is under keeps for its
+/// user copied to their own account, or no more and the copy there removed.
+/// The copy is what another runtime goes on from where the one keeping them
+/// vanishes, and whoever runs the account's server can read it.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct CopyUserRecords {
+	/// Any entity under the package.
+	pub entity: Entity,
+	/// Whether they are to be copied.
+	pub is_copied: bool,
+	/// Where the outcome goes.
+	pub reply: EventReply<Result>,
+}
+
+impl CopyUserRecords {
+	/// A choice of whether `entity`'s package's records are copied, and the
+	/// receiver awaiting its outcome.
+	pub fn new(entity: Entity, is_copied: bool) -> (Self, OnceValueRx<Result>) {
+		let (reply, receiver) = EventReply::new();
+		(
+			Self {
+				entity,
+				is_copied,
+				reply,
+			},
+			receiver,
+		)
+	}
+}
+
 /// Erase every record the runtime of the package `entity` is under keeps for
 /// its user, there, in the copy at their own account and on this device, each
 /// other device of theirs as it next syncs. Their account is untouched, and

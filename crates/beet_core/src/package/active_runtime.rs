@@ -54,6 +54,10 @@ pub struct ActiveRuntimeRecord {
 	/// since and the user what becomes of that.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub left: Vec<LeftRuntime>,
+	/// Whether the user wants no copy of the records in this space, so a
+	/// runtime that vanishes leaves what their devices hold alone.
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	pub uncopied: bool,
 	/// When it became the user's.
 	#[serde(with = "timestamp_iso8601")]
 	pub created_at: Timestamp,
@@ -92,6 +96,7 @@ impl ActiveRuntimeRecord {
 			begun_from: None,
 			opened: false,
 			left: Vec::new(),
+			uncopied: false,
 			created_at: Timestamp::now(),
 		}
 	}
@@ -102,6 +107,7 @@ impl ActiveRuntimeRecord {
 			term: self.term + 1,
 			former: Some(self.service.clone()),
 			left: self.left.clone(),
+			uncopied: self.uncopied,
 			..Self::new(service)
 		}
 	}
@@ -117,6 +123,7 @@ impl ActiveRuntimeRecord {
 			begun_from: self.begun_from,
 			opened: self.opened,
 			left: self.left.clone(),
+			uncopied: self.uncopied,
 			..Self::new(service)
 		}
 	}
