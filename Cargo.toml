@@ -698,6 +698,9 @@ template = ["ui", "beet_ui?/template"]
 style = ["ui", "beet_ui?/style", "beet_router?/style"]
 # Backend-agnostic keyboard input routed to the focused entity (`FocusPlugin`).
 keyboard = ["ui", "beet_ui?/keyboard"]
+# The input of a surface beet paints, its keyboard, pointer and wheel, which a
+# view hands its subject.
+surface_input = ["keyboard", "beet_ui?/surface_input"]
 tui = ["ui", "beet_ui?/tui"]
 # A terminal emulator (`TerminalEmulator`): a program's output read into cells.
 terminal_emulator = ["ui", "beet_ui?/terminal_emulator"]
