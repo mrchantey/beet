@@ -14,11 +14,16 @@ use core::sync::atomic::Ordering;
 /// Each write leaves the rectangles it changed under a revision of its own,
 /// so every surface showing the frame repaints what changed since it last
 /// painted ([`Self::damage_since`]), each at its own pace. A clone shares the
-/// pixels until either is written.
-#[derive(Debug, Clone, Component)]
+/// pixels until either is written, and a frame written while what was last
+/// painted shares them, as each frame of a window is, turns between two
+/// buffers, so a write costs what it changes and never the whole frame.
+#[derive(Debug, Component)]
 pub struct PixelFrame {
 	size: UVec2,
 	pixels: Arc<Vec<u8>>,
+	/// The buffer last shared as it was written, and the revision it holds,
+	/// written again once nothing shares it.
+	spare: Option<(usize, Arc<Vec<u8>>)>,
 	revision: usize,
 	/// Each of the last writes, the revision it was made to and what it
 	/// changed, the oldest first.
@@ -29,6 +34,20 @@ pub struct PixelFrame {
 /// their pixels.
 impl PartialEq for PixelFrame {
 	fn eq(&self, other: &Self) -> bool { self.revision == other.revision }
+}
+
+/// Shares the pixels and not the spare, which is written again once this one
+/// alone holds it.
+impl Clone for PixelFrame {
+	fn clone(&self) -> Self {
+		Self {
+			size: self.size,
+			pixels: self.pixels.clone(),
+			spare: None,
+			revision: self.revision,
+			writes: self.writes.clone(),
+		}
+	}
 }
 
 impl PixelFrame {
@@ -56,6 +75,7 @@ impl PixelFrame {
 		Self {
 			size,
 			pixels: Arc::new(pixels),
+			spare: None,
 			revision: Self::next_revision(),
 			writes: VecDeque::new(),
 		}
@@ -67,6 +87,7 @@ impl PixelFrame {
 		Self {
 			size,
 			pixels: Arc::new(color.repeat(size.x as usize * size.y as usize)),
+			spare: None,
 			revision: Self::next_revision(),
 			writes: VecDeque::new(),
 		}
@@ -95,6 +116,7 @@ impl PixelFrame {
 		damage: impl IntoIterator<Item = URect>,
 		func: impl FnOnce(&mut [u8]),
 	) {
+		self.unshare();
 		func(Arc::<Vec<u8>>::make_mut(&mut self.pixels));
 		let bounds = URect::from_corners(UVec2::ZERO, self.size);
 		let damage = damage
@@ -158,6 +180,33 @@ impl PixelFrame {
 			.xsome()
 	}
 
+	/// Leaves the pixels held by this frame alone, brought up to date in its
+	/// spare where that is free, else copied whole.
+	fn unshare(&mut self) {
+		if Arc::get_mut(&mut self.pixels).is_some() {
+			return;
+		}
+		let next = self
+			.spare
+			.take()
+			.and_then(|(revision, mut spare)| {
+				let behind = self.damage_since(revision)?;
+				let pixels = Arc::get_mut(&mut spare)?;
+				for rect in behind {
+					let row = rect.width() as usize * Self::BYTES_PER_PIXEL;
+					for y in rect.min.y..rect.max.y {
+						let start = self.index(UVec2::new(rect.min.x, y));
+						pixels[start..start + row]
+							.copy_from_slice(&self.pixels[start..start + row]);
+					}
+				}
+				Some(spare)
+			})
+			.unwrap_or_else(|| Arc::new(self.pixels.to_vec()));
+		let shared = core::mem::replace(&mut self.pixels, next);
+		self.spare = Some((self.revision, shared));
+	}
+
 	/// The byte the pixel at `position` starts at.
 	pub(crate) fn index(&self, position: UVec2) -> usize {
 		(position.y as usize * self.size.x as usize + position.x as usize)
@@ -204,6 +253,34 @@ mod test {
 			frame.write([left], |_| {});
 		}
 		frame.damage_since(first).xpect_none();
+	}
+
+	/// Written while its last frame is still shown, it turns between two
+	/// buffers, each as the last left it but for what is written.
+	#[beet_core::test]
+	fn turns_between_two_buffers() {
+		let size = UVec2::new(4, 4);
+		let mut frame = PixelFrame::filled(size, [0; 4]);
+		let mut expected = frame.pixels().to_vec();
+		let mut shown = frame.clone();
+		let mut buffers = Vec::new();
+		for index in 0..8_u32 {
+			let at = UVec2::new(index % 4, index / 4);
+			let color = [index as u8 + 1; 4];
+			frame
+				.copy_from(URect::from_corners(at, at + 1), &color)
+				.unwrap();
+			let start = frame.index(at);
+			expected[start..start + 4].copy_from_slice(&color);
+			frame.pixels().xpect_eq(expected.as_slice());
+			buffers.push(frame.pixels().as_ptr());
+			// what was shown is let go as this is
+			shown = frame.clone();
+		}
+		drop(shown);
+		buffers.sort();
+		buffers.dedup();
+		buffers.len().xpect_eq(2);
 	}
 
 	#[beet_core::test]
