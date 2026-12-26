@@ -306,6 +306,13 @@ fn share(
 			.and_then(|surface| navigators.get(surface).ok())
 			.map(|navigator| navigator.current_url().clone())
 			.unwrap_or_else(|| Url::coerce("/"));
+		if !binding.is_shareable {
+			bevybail!(
+				"a share link of {} would show nothing: its list names no \
+				 row to `open`",
+				ev.entity
+			);
+		}
 		let types = registry.read();
 		let url = record_params.share(
 			SchemaResolver::default().with_types(&types),
@@ -577,6 +584,22 @@ mod test {
 			.unwrap()
 			.xfmt()
 			.xpect_contains("counter?utm_source=x&count=2");
+	}
+
+	/// A record a link selecting nothing would not show has no share link.
+	#[beet_core::test]
+	async fn refuses_a_link_showing_nothing() {
+		let (mut app, _) = counter_at("counter").await;
+		let entity = bound(&mut app).unwrap();
+		app.world_mut()
+			.get_mut::<RecordParamsBinding>(entity)
+			.unwrap()
+			.is_shareable = false;
+		share(&mut app)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no row to `open`");
 	}
 
 	/// The share link of the params-bound record, or why it is refused.

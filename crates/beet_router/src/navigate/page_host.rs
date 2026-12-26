@@ -135,7 +135,8 @@ pub struct PageHostPlugin;
 impl Plugin for PageHostPlugin {
 	fn build(&self, app: &mut App) {
 		app.add_observer(despawn_page_with_surface)
-			.add_observer(mark_page_load);
+			.add_observer(mark_page_load)
+			.add_observer(wear_url_theme);
 		#[cfg(target_arch = "wasm32")]
 		app.install_types::<(DomRenderPlugin, DomInputPlugin)>()
 			.add_systems(
@@ -726,6 +727,33 @@ mod test {
 				}),
 			]))
 			.flush()
+	}
+
+	/// A tab wears the theme of the url it shows, gone once it navigates in
+	/// the world to one setting none.
+	// a tab listens to its document, which only a browser's wasm has
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn a_tab_wears_its_urls_theme() {
+		let mut app = nav_app();
+		let router = linked_router(&mut app);
+		let tab = app
+			.world_mut()
+			.spawn((DomHost::bundle(), Navigator::in_world(router, "beta")))
+			.id();
+		let is_themed =
+			|app: &mut App| app.world().entity(tab).contains::<UserTheme>();
+		for (path, themed) in
+			[("alpha?theme.primary=%23ff0000", true), ("beta", false)]
+		{
+			navigate(&mut app, tab, path);
+			drive_while(&mut app, 200, |app| {
+				app.update();
+				is_themed(app) != themed
+			})
+			.await;
+			is_themed(&mut app).xpect_eq(themed);
+		}
 	}
 
 	/// The first `tag` element within `host`'s currently bound page.

@@ -1650,13 +1650,13 @@ impl StackNamePolicies {
 		if !self.has_boundary() {
 			return self.deploy.clone().xok();
 		}
-		// any boundary OF THIS APP satisfies the condition, so a principal
+		// any boundary OF THIS NAME satisfies the condition, so a principal
 		// capped by a stage this launch did not render still passes
 		let prefix = format!(
 			"arn:aws:iam::{account}:policy/{}--",
 			self.deploy.stack_name()
 		);
-		let of_this_app = |arn: &str| {
+		let of_this_name = |arn: &str| {
 			arn.starts_with(&prefix) && arn.ends_with(RuntimeBoundary::SUFFIX)
 		};
 		let mut uncapped = Vec::new();
@@ -1675,7 +1675,7 @@ impl StackNamePolicies {
 			let held = principal.text_at(&format!(
 				"{element}/PermissionsBoundary/PermissionsBoundaryArn"
 			));
-			if !held.is_some_and(of_this_app) {
+			if !held.is_some_and(of_this_name) {
 				uncapped.push(format!("{kind} {name}"));
 			}
 		}

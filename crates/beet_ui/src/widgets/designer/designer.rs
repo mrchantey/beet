@@ -31,7 +31,7 @@ use beet_scene::prelude::*;
 ///   user's own renames and deletes, only a file they changed reverts, and
 ///   only a row its author may commit commits.
 /// - **The open design** is the row `select` names in the url, else `open`,
-///   the published design `default.json` by default, so a plain url shows
+///   the design `default.json` by default, so a plain url shows
 ///   what the package publishes.
 /// - **The editor** edits the open design in a [`Draft`]: a name for the
 ///   next new design, save as new, rename or commit ([`RecordName`]), the
@@ -54,7 +54,7 @@ pub fn Designer(
 	/// `document` declares as its root (`<DocumentField document=".."/>`).
 	#[prop]
 	fields: Option<DocPath>,
-	/// The package's folder of published designs, each a value of the
+	/// The package's folder of designs, each a value of the
 	/// document's fields.
 	#[prop]
 	presets: Option<FwdPath>,
@@ -190,7 +190,7 @@ mod test {
 	</Designer>
 </main>"#;
 
-	/// A published card titled `title`.
+	/// A card file titled `title`.
 	fn card_file(title: &str) -> String {
 		format!(
 			r#"{{"schema":{{"Ref":{{"Document":"Card.bsx"}}}},"value":{{"title":"{title}","count":5}}}}"#
@@ -356,7 +356,7 @@ mod test {
 	}
 
 	/// The open design drawn by the card's own body, its extra beside it, the
-	/// package's cards listed published and the editor generated from the
+	/// package's cards listed upstream and the editor generated from the
 	/// card's fields.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn draws_lists_and_edits_the_open_design() {

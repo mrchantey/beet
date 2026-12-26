@@ -678,7 +678,7 @@ mod test {
 	/// to it syncs, the account's space of the package created on the way.
 	#[cfg(feature = "json")]
 	#[beet_core::test(timeout_ms = 30_000)]
-	async fn uploads_to_my_account() {
+	async fn uploads_to_the_users_account() {
 		let account = Pds::new(EmulatorPds::temp());
 		let boot = async |device: &Device| {
 			try_boot(

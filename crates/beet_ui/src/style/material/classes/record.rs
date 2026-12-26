@@ -2,8 +2,8 @@
 //! failed record ([`RecordFailure::classes`]) or one whose url does not read
 //! ([`RecordParamsFault::classes`]), one a draft holds unsaved
 //! ([`UnsavedRecord::CLASS`]), one its url no longer says
-//! ([`RecordParamsStale::classes`]), and a listed row's, the file a user's
-//! patch lies over ([`RowMark::Changed`]) and the row its list has open
+//! ([`RecordParamsStale::classes`]), and a listed row's, one its user
+//! changed ([`RowMark::Changed`]) and the row its list has open
 //! ([`OpenRow::CLASS`]). The other row marks it declares and leaves alone
 //! ([`row_marks`]), a page's to style.
 //!
@@ -74,8 +74,8 @@ pub fn record_params_stale() -> Rule {
 		.with_token(style::properties::DecorationColor, colors::Error).unwrap()
 }
 
-/// A listed file the user's patch lies over, underlined in the
-/// secondary color: what it shows is theirs, over what its package holds.
+/// A listed row its user changed, underlined in the secondary color: what it
+/// shows is theirs, over what upstream holds.
 pub fn record_changed() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Screen)
@@ -92,7 +92,7 @@ pub fn record_open() -> Rule {
 		.with_token(style::properties::BackgroundColor, colors::SecondaryContainer).unwrap()
 }
 
-/// The row marks a page alone styles, an `upstream` file, a `created`
+/// The row marks a page alone styles, an `upstream` row, a `created`
 /// record and a file its author may commit ([`CommittableRow::CLASS`]),
 /// declared with nothing set, so each is a known class wherever a list
 /// renders, and a page reaches what sits in a row by `within`.
