@@ -34,7 +34,8 @@ impl Plugin for WindowSurfacePlugin {
 					fit_window_surfaces,
 					SurfacePainter::choose,
 					// a paste is a view's to take as any key is
-					paste_into_windows.before(crate::view::ViewInputSet),
+					paste_into_windows
+						.in_set(crate::prelude::DriverInputSet),
 				),
 			);
 		if let Some(render_app) = app.get_sub_app_mut(RenderApp) {

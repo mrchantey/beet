@@ -32,13 +32,10 @@ impl Plugin for CharcellTuiPlugin {
 			crate::prelude::DocumentUiPlugin,
 			crate::prelude::SurfaceInputPlugin,
 		)>()
-		// terminal bytes to bevy input, before InputPlugin consumes the messages
-		// this frame so `ButtonInput` reflects them immediately.
+		// terminal bytes to bevy input
 		.add_systems(
 			PreUpdate,
-			terminal_input_bridge
-				.before(crate::prelude::ViewInputSet)
-				.before(bevy::input::InputSystems),
+			terminal_input_bridge.in_set(crate::prelude::DriverInputSet),
 		)
 		// SIGWINCH-equivalent: poll the real tty size and resize stdio buffers.
 		.add_systems(PreUpdate, resize_stdio_buffers)
