@@ -629,7 +629,8 @@ async fn a_club_is_joined_and_moderated(driver: Driver) {
 
 	let mut host = SignInHost::open(driver, pds.clone()).await;
 	host.sign_in_at("/club", "Sign in to join", HANDLE).await;
-	host.wait_for("Garden club invites you").await;
+	// a group's name is its members' to read
+	host.wait_for(&format!("{club_handle} invites you")).await;
 	host.click_text("Join").await;
 	host.wait_for("You are in Garden club: member").await;
 	host.click_text("Report").await;

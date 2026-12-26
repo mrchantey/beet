@@ -43,6 +43,9 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		super::RequestPromptPlugin<beet_scene::prelude::MoveRequest>,
 		super::RequestPromptPlugin<beet_scene::prelude::HomeOffer>,
 	)>();
+	// every page's shell reads the scheme its user set, so every runtime keeps it
+	#[cfg(feature = "scene")]
+	app.add_observer(SchemePin::follow);
 	#[cfg(feature = "chrome")]
 	app.install(CargoFeature::<ChromePlugin>::new("chrome"));
 	#[cfg(feature = "controls")]
@@ -129,7 +132,6 @@ impl Plugin for ChromePlugin {
 		// arrives
 		#[cfg(feature = "scene")]
 		app.add_observer(super::SchemeToggle::follow)
-			.add_observer(super::SchemePin::follow)
 			.add_observer(crate::style::material::UserTheme::follow);
 		// register the `RenderConsole` rules into the global entity's rule set at build time, so
 		// `<Stylesheet>` emits them without coupling a generic widget to the material
