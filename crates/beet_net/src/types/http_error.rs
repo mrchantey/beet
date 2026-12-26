@@ -82,9 +82,10 @@ impl HttpError {
 
 	/// What `error` answers its requester with, `None` for a failure of the
 	/// server's own: an [`HttpError`] is itself, a [`ParamError`], a request
-	/// param the caller got wrong, a `400` carrying its message, and a
-	/// `PdsRefusal` the status and reason a PDS gave. Each is found however it
-	/// was shared ([`CloneError`]), ie by the template build it failed.
+	/// param the caller got wrong, a `400` carrying its message, a
+	/// `PdsRefusal` the status and reason a PDS gave, and a
+	/// `BackgroundUnasked`, what an account has yet to agree to, a `403` saying
+	/// so. Each is found however it was shared ([`CloneError`]), ie by the template build it failed.
 	pub fn find(error: &BevyError) -> Option<Self> {
 		CloneError::find::<HttpError>(error)
 			.cloned()
@@ -93,6 +94,23 @@ impl HttpError {
 					.map(|param| Self::bad_request(param.to_string()))
 			})
 			.or_else(|| Self::refused(error))
+			.or_else(|| Self::unasked(error))
+	}
+
+	/// What an account has yet to let its package do, told to whoever asked
+	/// that of it.
+	fn unasked(error: &BevyError) -> Option<Self> {
+		cfg_if! {
+			if #[cfg(feature = "json")] {
+				CloneError::find::<crate::prelude::BackgroundUnasked>(error)
+					.map(|unasked| {
+						Self::new(StatusCode::FORBIDDEN, unasked.to_string())
+					})
+			} else {
+				let _ = error;
+				None
+			}
+		}
 	}
 
 	/// Converts a [`BevyError`] into an [`HttpError`], the one it answers its

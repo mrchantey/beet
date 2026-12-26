@@ -33,6 +33,10 @@
       "key": "any",
       "record": {
         "properties": {
+          "org.beet.core#background": {
+            "ref": "org.beet.core#background",
+            "type": "ref"
+          },
           "org.beet.core#branch": {
             "ref": "org.beet.core#branch",
             "type": "ref"
@@ -92,6 +96,23 @@
 }
 {
   "defs": {
+    "background": {
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "runs_per_hour": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reason",
+        "runs_per_hour"
+      ],
+      "type": "object"
+    },
     "blobRef": {
       "type": "blob"
     },
@@ -1029,6 +1050,10 @@
       "key": "any",
       "record": {
         "properties": {
+          "org.beet.core#background": {
+            "ref": "org.beet.core#background",
+            "type": "ref"
+          },
           "org.beet.core#branch": {
             "ref": "org.beet.core#branch",
             "type": "ref"
@@ -1210,6 +1235,10 @@
       "key": "any",
       "record": {
         "properties": {
+          "org.beet.core#background": {
+            "ref": "org.beet.core#background",
+            "type": "ref"
+          },
           "org.beet.core#branch": {
             "ref": "org.beet.core#branch",
             "type": "ref"
@@ -1421,6 +1450,10 @@
       "key": "any",
       "record": {
         "properties": {
+          "org.beet.core#background": {
+            "ref": "org.beet.core#background",
+            "type": "ref"
+          },
           "org.beet.core#blobRef": {
             "ref": "org.beet.core#blobRef",
             "type": "ref"
