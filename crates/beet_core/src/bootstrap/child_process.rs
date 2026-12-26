@@ -368,6 +368,74 @@ impl ChildProcess {
 		cmd
 	}
 
+	/// Start the command to run on however this process ends, leading a session
+	/// of its own with no terminal, its stdin empty and what it prints added to
+	/// the file at `log`. What this answers resolves as it exits, where this
+	/// process is still here to be told, and dropped leaves it running.
+	///
+	/// ## Errors
+	/// Errors where it does not start.
+	#[cfg(unix)]
+	pub fn spawn_apart(
+		self,
+		log: impl AsRef<std::path::Path>,
+	) -> Result<
+		impl 'static + Send + Future<Output = Result<std::process::ExitStatus>>,
+	> {
+		let command = self.into_command_std();
+		let output = std::fs::OpenOptions::new()
+			.create(true)
+			.append(true)
+			.open(log)?;
+		cfg_if! {
+			if #[cfg(target_os = "linux")] {
+				let mut leader = super::session_leader::SessionLeader::spawn_apart(
+					&command,
+					output.into(),
+				)?;
+				async move { leader.status().await }.xok()
+			} else {
+				use std::os::unix::process::CommandExt;
+				let mut command = command;
+				command
+					.stdin(std::process::Stdio::null())
+					.stdout(output.try_clone()?)
+					.stderr(output);
+				// SAFETY: `setsid` is safe between fork and exec
+				unsafe {
+					command.pre_exec(|| match libc::setsid() {
+						-1 => Err(std::io::Error::last_os_error()),
+						_ => Ok(()),
+					});
+				}
+				let mut child = async_process::Command::from(command).spawn()?;
+				async move { child.status().await?.xok() }.xok()
+			}
+		}
+	}
+
+	/// This same binary with `args` alone, none of this launch's own knobs, ie
+	/// a runtime of its own beside this one. The binary is the one this process
+	/// runs, though its file was since replaced.
+	///
+	/// ## Errors
+	/// Errors where this process's binary is not known.
+	pub fn this_binary(
+		args: impl IntoIterator<Item = impl Into<SmolStr>>,
+	) -> Result<Self> {
+		let binary = std::env::current_exe().map_err(|err| {
+			bevyhow!("cannot find this binary to run it again: {err}")
+		})?;
+		let binary = match binary.exists() || !cfg!(target_os = "linux") {
+			true => binary.to_string_lossy().to_string(),
+			false => format!("/proc/{}/exe", std::process::id()),
+		};
+		Self::new(binary)
+			.with_args(args.into_iter().map(Into::into))
+			.without_launch_env()
+			.xok()
+	}
+
 	/// Run the command, collecting stdout
 	#[track_caller]
 	pub fn run(self) -> Result<Output> {
