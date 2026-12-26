@@ -12,7 +12,7 @@ use beet_core::prelude::*;
 /// Slots: `head` (one or more `<tr>` for `<thead>`), default (rows for
 /// `<tbody>`), `foot` (rows for `<tfoot>`).
 ///
-/// Set `vertical_lines` for a full cell grid (vertical dividers as well as the
+/// Set `vertical_lines` for a fully ruled table (vertical dividers as well as the
 /// default horizontal row rules).
 #[template]
 pub fn Table(#[prop] vertical_lines: bool) -> impl Bundle {

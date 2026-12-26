@@ -1,7 +1,6 @@
+use super::*;
 use beet_core::prelude::*;
-use bevy::input::keyboard::NativeKeyCode;
 use bevy::prelude::KeyCode;
-use bevy::prelude::MouseButton;
 use vte::Params;
 use vte::Perform;
 
@@ -35,136 +34,45 @@ impl InputParser {
 	/// same read chunk, so feeding a dangling `ESC` to vte would park it in the
 	/// escape state and corrupt the next chunk (eg a following `a` would parse
 	/// as Alt+a). The same heuristic crossterm uses.
+	///
+	/// By the same rule an `ESC` and one character are that key with alt held,
+	/// where the character would otherwise begin a sequence. `ESC [` alone is
+	/// left waiting for the rest, as every key and pointer sequence begins with
+	/// it.
 	pub fn parse(&mut self, bytes: &[u8]) -> Result<Vec<TerminalEvent>> {
 		let mut start = 0;
-		for i in 0..bytes.len() {
-			let lone_escape = bytes[i] == 0x1b
-				&& (i + 1 == bytes.len() || bytes.get(i + 1) == Some(&0x1b));
-			if lone_escape {
-				self.parser.advance(&mut self.performer, &bytes[start..i]);
-				self.performer
-					.push_key(KeyPress::unmodified(KeyCode::Escape));
-				start = i + 1;
+		while let Some(escape) = bytes[start..]
+			.iter()
+			.position(|byte| *byte == 0x1b)
+			.map(|offset| start + offset)
+		{
+			self.parser
+				.advance(&mut self.performer, &bytes[start..escape]);
+			let (key, read) = match bytes.get(escape + 1) {
+				// pasted text holds no keys, and its end may be split anywhere
+				_ if self.performer.in_paste => (None, 1),
+				None | Some(0x1b) => {
+					(Some(KeyPress::unmodified(KeyCode::Escape)), 1)
+				}
+				Some(byte) => {
+					let last =
+						matches!(bytes.get(escape + 2), None | Some(0x1b));
+					match alt_key(*byte, last) {
+						Some(key) => (Some(key), 2),
+						None => (None, 1),
+					}
+				}
+			};
+			match key {
+				Some(key) => self.performer.push_key(key),
+				None => self
+					.parser
+					.advance(&mut self.performer, &bytes[escape..=escape]),
 			}
+			start = escape + read;
 		}
 		self.parser.advance(&mut self.performer, &bytes[start..]);
 		Ok(core::mem::take(&mut self.performer.events))
-	}
-}
-
-// ── Public types ──────────────────────────────────────────────────────────────
-
-/// Parsed terminal input, the [`InputParser`]'s intermediate representation.
-///
-/// Consumed internally by `terminal_input_bridge`,
-/// which translates it into bevy's own input messages. Not an ECS event: the
-/// whole world reads bevy input, not this.
-#[derive(Debug, Clone)]
-pub enum TerminalEvent {
-	Key(KeyPress),
-	Mouse(MouseEvent),
-	/// A paste whole, under [`TerminalConfig::bracketed_paste`].
-	Paste(String),
-	/// Terminal was resized, ie via `SIGWINCH`.
-	Resize(UVec2),
-	Unsupported(Vec<u8>),
-}
-
-/// A mouse input event.
-#[derive(Debug, Copy, Clone)]
-pub struct MouseEvent {
-	/// Zero-indexed charcell coordinates.
-	pub position: UVec2,
-	/// The kind of event.
-	pub kind: MouseEventKind,
-}
-
-/// Kind of mouse event.
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum MouseEventKind {
-	/// A button was pressed.
-	Press(MouseButton),
-	/// A button was released.
-	Release(MouseButton),
-	/// Mouse moved without any button held (any-motion tracking).
-	Move,
-	/// Mouse moved while a button was held (drag).
-	Drag(MouseButton),
-	/// Scroll wheel event.
-	Scroll(ScrollDirection),
-}
-
-/// Scroll wheel direction.
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum ScrollDirection {
-	Up,
-	Down,
-	Left,
-	Right,
-}
-
-bitflags::bitflags! {
-	/// Keyboard modifier keys.
-	#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
-	pub struct KeyModifier: u8 {
-		const CTRL  = 1 << 0;
-		const ALT   = 1 << 1;
-		const SHIFT = 1 << 2;
-	}
-}
-
-/// A keyboard press event.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Get)]
-pub struct KeyPress {
-	key: KeyCode,
-	modifier: KeyModifier,
-	/// Printed character for this key, ie `Some('a')` for the A key, `None` for F1.
-	pub char: Option<char>,
-}
-
-impl KeyPress {
-	/// Ctrl+C shortcut constant.
-	pub const CTRL_C: Self = Self {
-		key: KeyCode::KeyC,
-		modifier: KeyModifier::CTRL,
-		char: None,
-	};
-
-	/// Create a key press with a modifier.
-	pub fn new(key: KeyCode, modifier: KeyModifier) -> Self {
-		Self {
-			key,
-			modifier,
-			char: None,
-		}
-	}
-
-	/// Create a key press with no modifier.
-	pub fn unmodified(key: KeyCode) -> Self {
-		Self {
-			key,
-			modifier: KeyModifier::empty(),
-			char: None,
-		}
-	}
-
-	/// Add an additional modifier, preserving any already set.
-	pub fn with_modifier(mut self, modifier: KeyModifier) -> Self {
-		self.modifier |= modifier;
-		self
-	}
-
-	/// Create a key press with full field control.
-	pub fn with_char(
-		key: KeyCode,
-		modifier: KeyModifier,
-		char: Option<char>,
-	) -> Self {
-		Self {
-			key,
-			modifier,
-			char,
-		}
 	}
 }
 
@@ -201,38 +109,20 @@ impl Performer {
 			cy.saturating_sub(1) as u32,
 		);
 
-		// Strip modifier bits (Shift=4, Alt=8, Ctrl=16) to get the base code.
-		let base = cb & !(4 | 8 | 16);
-
-		let kind = if released {
-			let button = match base {
-				0 => MouseButton::Left,
-				1 => MouseButton::Middle,
-				2 => MouseButton::Right,
-				_ => return,
-			};
-			MouseEventKind::Release(button)
-		} else {
-			match base {
-				64 => MouseEventKind::Scroll(ScrollDirection::Up),
-				65 => MouseEventKind::Scroll(ScrollDirection::Down),
-				66 => MouseEventKind::Scroll(ScrollDirection::Left),
-				67 => MouseEventKind::Scroll(ScrollDirection::Right),
-				// Any-motion without button held
-				35 => MouseEventKind::Move,
-				// Drag (motion with button held)
-				32 => MouseEventKind::Drag(MouseButton::Left),
-				33 => MouseEventKind::Drag(MouseButton::Middle),
-				34 => MouseEventKind::Drag(MouseButton::Right),
-				// Button press
-				0 => MouseEventKind::Press(MouseButton::Left),
-				1 => MouseEventKind::Press(MouseButton::Middle),
-				2 => MouseEventKind::Press(MouseButton::Right),
-				_ => return,
-			}
+		// the modifiers are held above the two lowest bits of the code
+		let modifiers = (KeyModifier::all().bits() as u16) << 2;
+		let Some(kind) = MouseEventKind::from_code(cb & !modifiers, released)
+		else {
+			return;
 		};
+		let modifier =
+			KeyModifier::from_bits_truncate(((cb & modifiers) >> 2) as u8);
 
-		self.push_mouse(MouseEvent { position, kind });
+		self.push_mouse(MouseEvent {
+			position,
+			kind,
+			modifier,
+		});
 	}
 }
 
@@ -248,25 +138,13 @@ impl Perform for Performer {
 		// Complete a pending SS3 sequence (ESC O ...) for F1-F4 and cursor keys.
 		if self.ss3_pending {
 			self.ss3_pending = false;
-			let key = match c {
-				'P' => KeyPress::unmodified(KeyCode::F1),
-				'Q' => KeyPress::unmodified(KeyCode::F2),
-				'R' => KeyPress::unmodified(KeyCode::F3),
-				'S' => KeyPress::unmodified(KeyCode::F4),
-				'H' => KeyPress::unmodified(KeyCode::Home),
-				'F' => KeyPress::unmodified(KeyCode::End),
-				'A' => KeyPress::unmodified(KeyCode::ArrowUp),
-				'B' => KeyPress::unmodified(KeyCode::ArrowDown),
-				'C' => KeyPress::unmodified(KeyCode::ArrowRight),
-				'D' => KeyPress::unmodified(KeyCode::ArrowLeft),
-				_ => {
-					self.events.push(TerminalEvent::Unsupported(vec![
-						0x1b, b'O', c as u8,
-					]));
-					return;
-				}
+			let Some(key) = letter_to_keycode(c) else {
+				self.events.push(TerminalEvent::Unsupported(vec![
+					0x1b, b'O', c as u8,
+				]));
+				return;
 			};
-			self.push_key(key);
+			self.push_key(KeyPress::unmodified(key));
 			return;
 		}
 
@@ -283,43 +161,16 @@ impl Perform for Performer {
 
 	/// Handle C0 control characters (0x00–0x1F).
 	fn execute(&mut self, byte: u8) {
-		// a paste keeps its tabs and the ends of its lines, which it spells
-		// as one `\n` each as it ends
+		// a paste holds its lines and tabs
 		if self.in_paste {
-			match byte {
-				b'\t' | b'\n' | b'\r' => self.paste_buf.push(byte as char),
-				_ => {}
+			if matches!(byte, b'\n' | b'\r' | b'\t') {
+				self.paste_buf.push(byte as char);
 			}
 			return;
 		}
-
-		let key = match byte {
-			0x08 => KeyPress::unmodified(KeyCode::Backspace),
-			0x09 => KeyPress::with_char(
-				KeyCode::Tab,
-				KeyModifier::empty(),
-				Some('\t'),
-			),
-			0x0A | 0x0D => KeyPress::with_char(
-				KeyCode::Enter,
-				KeyModifier::empty(),
-				Some('\n'),
-			),
-			// Ctrl+A through Ctrl+Z (0x01–0x1A)
-			c @ 0x01..=0x1A => {
-				let ch = (c - 0x01 + b'a') as char;
-				let (key, _) = char_to_key(ch);
-				KeyPress::new(key, KeyModifier::CTRL)
-			}
-			// the keys whose character each one is with ctrl held, as
-			// Ctrl+] is 0x1D
-			0x1C => KeyPress::new(KeyCode::Backslash, KeyModifier::CTRL),
-			0x1D => KeyPress::new(KeyCode::BracketRight, KeyModifier::CTRL),
-			0x1E => KeyPress::new(KeyCode::Digit6, KeyModifier::CTRL),
-			0x1F => KeyPress::new(KeyCode::Minus, KeyModifier::CTRL),
-			_ => return,
-		};
-		self.push_key(key);
+		if let Some(key) = control_key(byte) {
+			self.push_key(key);
+		}
 	}
 
 	/// Handle CSI sequences: arrow keys, F-keys, mouse, special keys.
@@ -330,6 +181,12 @@ impl Perform for Performer {
 		_ignore: bool,
 		c: char,
 	) {
+		// a sequence in pasted text is text, but for the paste's end
+		let first = params.iter().next().and_then(|sub| sub.first());
+		if self.in_paste && (c, first) != ('~', Some(&201)) {
+			return;
+		}
+
 		// Collect first sub-param from each `;`-separated group.
 		let p: Vec<u16> = params
 			.iter()
@@ -342,45 +199,25 @@ impl Perform for Performer {
 				self.parse_sgr_mouse(p[0], p[1], p[2], c == 'm');
 			}
 
-			// ── Arrow keys (no modifier) ──────────────────────────────────────
-			(b"", 'A') if p.len() <= 1 => {
-				self.push_key(KeyPress::unmodified(KeyCode::ArrowUp))
-			}
-			(b"", 'B') if p.len() <= 1 => {
-				self.push_key(KeyPress::unmodified(KeyCode::ArrowDown))
-			}
-			(b"", 'C') if p.len() <= 1 => {
-				self.push_key(KeyPress::unmodified(KeyCode::ArrowRight))
-			}
-			(b"", 'D') if p.len() <= 1 => {
-				self.push_key(KeyPress::unmodified(KeyCode::ArrowLeft))
-			}
-			// tolerate a default `[0]` param like the arrows above: vte can yield
-			// one for a bare `CSI H`/`CSI F`, so `is_empty()` would miss it and
-			// Home/End would never reach the scroll handler.
-			(b"", 'H') if p.len() <= 1 => {
-				self.push_key(KeyPress::unmodified(KeyCode::Home))
-			}
-			(b"", 'F') if p.len() <= 1 => {
-				self.push_key(KeyPress::unmodified(KeyCode::End))
+			// ── Arrow, nav and F1-F4 keys: ESC [ X, or ESC [ 1 ; N X ──────────
+			// a first number other than 1 is some other sequence, ie a report
+			// of the cursor's position
+			(b"", letter)
+				if p.len() <= 2
+					&& p.first().is_none_or(|number| *number <= 1)
+					&& letter_to_keycode(letter).is_some() =>
+			{
+				let modifier = decode_modifier(p.get(1).copied().unwrap_or(1));
+				self.events.extend(
+					letter_to_keycode(letter)
+						.map(|key| KeyPress::new(key, modifier))
+						.map(TerminalEvent::Key),
+				);
 			}
 
-			// ── Arrow/nav keys with modifier: ESC [ 1 ; N X ──────────────────
-			(b"", dir @ ('A' | 'B' | 'C' | 'D' | 'H' | 'F'))
-				if p.len() == 2 =>
-			{
-				let modifier = decode_modifier(p[1]);
-				let key = match dir {
-					'A' => KeyCode::ArrowUp,
-					'B' => KeyCode::ArrowDown,
-					'C' => KeyCode::ArrowRight,
-					'D' => KeyCode::ArrowLeft,
-					'H' => KeyCode::Home,
-					'F' => KeyCode::End,
-					_ => unreachable!(),
-				};
-				self.push_key(KeyPress::new(key, modifier));
-			}
+			// ── Focus gained and lost ─────────────────────────────────────────
+			(b"", 'I') => self.events.push(TerminalEvent::Focused(true)),
+			(b"", 'O') => self.events.push(TerminalEvent::Focused(false)),
 
 			// ── Backward tab ─────────────────────────────────────────────────
 			(b"", 'Z') => {
@@ -394,6 +231,7 @@ impl Perform for Performer {
 			}
 			(b"", '~') if p.first() == Some(&201) => {
 				self.in_paste = false;
+				// however the terminal ended its lines
 				let text = core::mem::take(&mut self.paste_buf)
 					.replace("\r\n", "\n")
 					.replace('\r', "\n");
@@ -402,28 +240,13 @@ impl Perform for Performer {
 
 			// ── Tilde-terminated special keys and F-keys ──────────────────────────
 			(b"", '~') if !p.is_empty() => {
-				let key = match (p[0], p.get(1).copied().unwrap_or(0)) {
-					(1 | 7, _) => KeyPress::unmodified(KeyCode::Home),
-					(2, _) => KeyPress::unmodified(KeyCode::Insert),
-					(3, _) => KeyPress::unmodified(KeyCode::Delete),
-					(4 | 8, _) => KeyPress::unmodified(KeyCode::End),
-					(5, _) => KeyPress::unmodified(KeyCode::PageUp),
-					(6, _) => KeyPress::unmodified(KeyCode::PageDown),
-					(11, _) => KeyPress::unmodified(KeyCode::F1),
-					(12, _) => KeyPress::unmodified(KeyCode::F2),
-					(13, _) => KeyPress::unmodified(KeyCode::F3),
-					(14, _) => KeyPress::unmodified(KeyCode::F4),
-					(15, _) => KeyPress::unmodified(KeyCode::F5),
-					(17, _) => KeyPress::unmodified(KeyCode::F6),
-					(18, _) => KeyPress::unmodified(KeyCode::F7),
-					(19, _) => KeyPress::unmodified(KeyCode::F8),
-					(20, _) => KeyPress::unmodified(KeyCode::F9),
-					(21, _) => KeyPress::unmodified(KeyCode::F10),
-					(23, _) => KeyPress::unmodified(KeyCode::F11),
-					(24, _) => KeyPress::unmodified(KeyCode::F12),
-					_ => return,
+				let Some((_, key)) =
+					NUMBER_KEYS.into_iter().find(|(number, _)| *number == p[0])
+				else {
+					return;
 				};
-				self.push_key(key);
+				let modifier = decode_modifier(p.get(1).copied().unwrap_or(1));
+				self.push_key(KeyPress::new(key, modifier));
 			}
 
 			_ => {} // Unknown CSI — ignore silently
@@ -432,22 +255,14 @@ impl Perform for Performer {
 
 	/// Handle ESC sequences: Alt-key combos and SS3 prefix (F1-F4, cursor).
 	fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
-		if !intermediates.is_empty() {
+		if !intermediates.is_empty() || self.in_paste {
 			return;
 		}
 		match byte {
 			// SS3 prefix — the next `print` call completes the sequence.
 			b'O' => self.ss3_pending = true,
 			// Alt+char: ESC followed by a printable byte.
-			c if c.is_ascii_graphic() || c == b' ' => {
-				let ch = c as char;
-				let (key, _) = char_to_key(ch);
-				self.push_key(KeyPress::with_char(
-					key,
-					KeyModifier::ALT,
-					Some(ch),
-				));
-			}
+			c if c.is_ascii_graphic() => self.push_key(alt_char(c)),
 			_ => {}
 		}
 	}
@@ -455,22 +270,71 @@ impl Perform for Performer {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/// Map a CSI modifier number to [`KeyModifier`] bitflags.
-///
-/// The encoding is `N - 1` where bit 0 = Shift, bit 1 = Alt, bit 2 = Ctrl.
+/// Map a CSI modifier number to [`KeyModifier`] bitflags, one more than their
+/// bits.
 fn decode_modifier(code: u16) -> KeyModifier {
-	let bits = code.saturating_sub(1);
-	let mut m = KeyModifier::empty();
-	if bits & 1 != 0 {
-		m |= KeyModifier::SHIFT;
+	KeyModifier::from_bits_truncate(code.saturating_sub(1) as u8)
+}
+
+/// The key whose sequence ends in `letter`.
+fn letter_to_keycode(letter: char) -> Option<KeyCode> {
+	LETTER_KEYS
+		.into_iter()
+		.find(|(ending, _)| *ending == letter)
+		.map(|(_, key)| key)
+}
+
+/// The key a control byte (0x00-0x1F) is typed by.
+fn control_key(byte: u8) -> Option<KeyPress> {
+	let ctrl = |char: u8| {
+		let (key, _) = char_to_key(char as char);
+		KeyPress::new(key, KeyModifier::CTRL)
+	};
+	match byte {
+		0x08 => KeyPress::unmodified(KeyCode::Backspace),
+		b'\t' => {
+			KeyPress::with_char(KeyCode::Tab, KeyModifier::empty(), Some('\t'))
+		}
+		b'\n' | b'\r' => KeyPress::with_char(
+			KeyCode::Enter,
+			KeyModifier::empty(),
+			Some('\n'),
+		),
+		0x00 => ctrl(b' '),
+		// Ctrl+A through Ctrl+Z
+		0x01..=0x1A => ctrl(byte - 0x01 + b'a'),
+		// the keys whose character each one is with ctrl held, as Ctrl+] is
+		// 0x1D
+		0x1C => ctrl(b'\\'),
+		0x1D => ctrl(b']'),
+		0x1E => ctrl(b'6'),
+		0x1F => ctrl(b'-'),
+		_ => return None,
 	}
-	if bits & 2 != 0 {
-		m |= KeyModifier::ALT;
+	.xmap(Some)
+}
+
+/// The key with alt held that `ESC` and `byte` are, `None` where they begin a
+/// sequence, as some characters do unless `last` in their read.
+fn alt_key(byte: u8, last: bool) -> Option<KeyPress> {
+	let alt = |key: KeyPress| {
+		KeyPress::new(*key.key(), *key.modifier() | KeyModifier::ALT)
+	};
+	match byte {
+		0x7f => Some(alt(KeyPress::unmodified(KeyCode::Backspace))),
+		0x00..=0x1f => control_key(byte).map(alt),
+		// what no terminal sends begins with these
+		b' '..=b'/' => Some(alt_char(byte)),
+		b'O' | b'P' | b'X' | b']' | b'^' | b'_' if last => Some(alt_char(byte)),
+		_ => None,
 	}
-	if bits & 4 != 0 {
-		m |= KeyModifier::CTRL;
-	}
-	m
+}
+
+/// An ascii character typed with alt held.
+fn alt_char(byte: u8) -> KeyPress {
+	let char = byte as char;
+	let (key, modifier) = char_to_key(char);
+	KeyPress::with_char(key, modifier | KeyModifier::ALT, Some(char))
 }
 
 /// Map a `char` to a [`KeyCode`] and infer a Shift modifier for uppercase.
@@ -484,58 +348,69 @@ fn char_to_key(c: char) -> (KeyCode, KeyModifier) {
 	(key, modifier)
 }
 
-pub(super) fn char_to_keycode(c: char) -> KeyCode {
-	match c {
-		'a' => KeyCode::KeyA,
-		'b' => KeyCode::KeyB,
-		'c' => KeyCode::KeyC,
-		'd' => KeyCode::KeyD,
-		'e' => KeyCode::KeyE,
-		'f' => KeyCode::KeyF,
-		'g' => KeyCode::KeyG,
-		'h' => KeyCode::KeyH,
-		'i' => KeyCode::KeyI,
-		'j' => KeyCode::KeyJ,
-		'k' => KeyCode::KeyK,
-		'l' => KeyCode::KeyL,
-		'm' => KeyCode::KeyM,
-		'n' => KeyCode::KeyN,
-		'o' => KeyCode::KeyO,
-		'p' => KeyCode::KeyP,
-		'q' => KeyCode::KeyQ,
-		'r' => KeyCode::KeyR,
-		's' => KeyCode::KeyS,
-		't' => KeyCode::KeyT,
-		'u' => KeyCode::KeyU,
-		'v' => KeyCode::KeyV,
-		'w' => KeyCode::KeyW,
-		'x' => KeyCode::KeyX,
-		'y' => KeyCode::KeyY,
-		'z' => KeyCode::KeyZ,
-		'0' => KeyCode::Digit0,
-		'1' => KeyCode::Digit1,
-		'2' => KeyCode::Digit2,
-		'3' => KeyCode::Digit3,
-		'4' => KeyCode::Digit4,
-		'5' => KeyCode::Digit5,
-		'6' => KeyCode::Digit6,
-		'7' => KeyCode::Digit7,
-		'8' => KeyCode::Digit8,
-		'9' => KeyCode::Digit9,
-		' ' => KeyCode::Space,
-		'\n' | '\r' => KeyCode::Enter,
-		'\t' => KeyCode::Tab,
-		'-' => KeyCode::Minus,
-		'=' => KeyCode::Equal,
-		'[' => KeyCode::BracketLeft,
-		']' => KeyCode::BracketRight,
-		'\\' => KeyCode::Backslash,
-		';' => KeyCode::Semicolon,
-		'\'' => KeyCode::Quote,
-		',' => KeyCode::Comma,
-		'.' => KeyCode::Period,
-		'/' => KeyCode::Slash,
-		'`' => KeyCode::Backquote,
-		_ => KeyCode::Unidentified(NativeKeyCode::Unidentified),
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A paste longer than one read ends where its end does, however the
+	/// reads split it.
+	#[beet_core::test]
+	fn a_paste_ends_wherever_it_is_split() {
+		let bytes = b"\x1b[200~peel\x1b[201~q";
+		for split in 7..bytes.len() {
+			let mut parser = InputParser::new();
+			let mut events = parser.parse(&bytes[..split]).unwrap();
+			events.extend(parser.parse(&bytes[split..]).unwrap());
+			events.xpect_eq(vec![
+				TerminalEvent::Paste("peel".into()),
+				TerminalEvent::Key(KeyPress::with_char(
+					KeyCode::KeyQ,
+					KeyModifier::empty(),
+					Some('q'),
+				)),
+			]);
+		}
+	}
+
+	/// A paste's lines and tabs are kept, and what looks like a key in it is
+	/// not one.
+	#[beet_core::test]
+	fn a_paste_keeps_its_lines_and_tabs() {
+		InputParser::new()
+			.parse(b"\x1b[200~fn peel()\r\n\tgrate\rboil\x1b[A\x1bx\x1b[201~")
+			.unwrap()
+			.xpect_eq(vec![TerminalEvent::Paste(
+				"fn peel()\n\tgrate\nboil".into(),
+			)]);
+	}
+
+	/// Alt with any key leaves the next one alone, in the same read or another.
+	#[beet_core::test]
+	fn alt_takes_no_other_key() {
+		let key_a = TerminalEvent::Key(KeyPress::with_char(
+			KeyCode::KeyA,
+			KeyModifier::empty(),
+			Some('a'),
+		));
+		for byte in [b'\r', b'\t', 0x7f, 0x01, b' ', b'.', b'/', b'x'] {
+			let mut events =
+				InputParser::new().parse(&[0x1b, byte, b'a']).unwrap();
+			events.len().xpect_eq(2);
+			events.remove(1).xpect_eq(key_a.clone());
+		}
+		for byte in *b"OPX]^_" {
+			let mut parser = InputParser::new();
+			parser.parse(&[0x1b, byte]).unwrap().len().xpect_eq(1);
+			parser.parse(b"a").unwrap().xpect_eq(vec![key_a.clone()]);
+		}
+	}
+
+	/// Where the cursor is was reported, and F3 was not pressed.
+	#[beet_core::test]
+	fn a_report_is_no_key() {
+		InputParser::new()
+			.parse(b"\x1b[24;80R")
+			.unwrap()
+			.xpect_empty();
 	}
 }

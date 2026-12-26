@@ -77,8 +77,8 @@ pub fn DynamicView(
 	/// [`FieldRef`] extends. Defaults to the whole document.
 	#[prop]
 	field: FieldRef,
-	/// Draw a full cell grid on a table of structs, rather than only horizontal
-	/// row rules.
+	/// Rule a table of structs fully, rather than with only horizontal row
+	/// rules.
 	#[prop]
 	vertical_lines: bool,
 	/// The by-name registry a [`SchemaRef::Name`] resolves against;
