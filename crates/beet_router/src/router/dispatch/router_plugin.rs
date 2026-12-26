@@ -319,6 +319,13 @@ impl Plugin for RouterPlugin {
 				PageClasses::declare_scheme_on::<TuiServer>(),
 				SessionTheme::declare_on::<TuiServer>(),
 			));
+			// the terminal's device let go once anybody else is served
+			#[cfg(all(
+				feature = "tui",
+				feature = "native",
+				not(target_arch = "wasm32")
+			))]
+			app.add_systems(Update, TerminalDevice::close);
 			// whoever is at the terminal let go once anybody else is served
 			#[cfg(all(
 				feature = "tui",

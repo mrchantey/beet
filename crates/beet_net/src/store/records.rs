@@ -79,6 +79,9 @@ pub struct Records {
 	user: LayerStore,
 	/// The session scoping the entity asking, which the user's writes land in.
 	session: Option<TableStore>,
+	/// Where a runtime keeps the user's records, `None` where the package
+	/// designates their tables itself.
+	place: Option<SavePlace>,
 	/// The user's home on this device.
 	home: Option<TableStore>,
 	/// The user's public repo, where a collection `from="public"` lives.
@@ -113,6 +116,16 @@ pub struct Records {
 	/// The package's space, which takes accounts out of its records, `None`
 	/// where its server is who reads them.
 	space: Option<SpaceMembers>,
+}
+
+/// Where a runtime keeps a user's records for a package designating no
+/// [`UserTableStore`] for them, which it tells them as they save.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavePlace {
+	/// The [`DeviceTables`] of the package, there on their next visit.
+	Device,
+	/// The [`SessionUserTables`] of the session, gone as it ends.
+	Session,
 }
 
 /// One of the five layers a runtime reads through, in the order they lay
@@ -327,6 +340,7 @@ impl Records {
 					.into(),
 			),
 			session: None,
+			place: None,
 			home: None,
 			public: None,
 			public_granted: None,
@@ -1829,6 +1843,22 @@ impl Records {
 		}
 	}
 
+	/// Where a write of `id` is kept by the runtime's own choice, `None`
+	/// where the package chose, where it is the package's own record, and in
+	/// a session layer, which is no save.
+	pub fn save_place(&self, id: &RecordId) -> Option<SavePlace> {
+		match self.owner(id) {
+			Ok(Owner::User) => self.patch_place(),
+			_ => None,
+		}
+	}
+
+	/// Where a patch of the user's is kept, as [`save_place`](Self::save_place)
+	/// says of a record.
+	pub fn patch_place(&self) -> Option<SavePlace> {
+		self.place.filter(|_| self.session.is_none())
+	}
+
 	/// The user's space's tables, where they are kept.
 	fn user_store(&self) -> Option<&TableStore> {
 		match &self.user {
@@ -3038,10 +3068,10 @@ enum PackageChange {
 
 /// Resolves the [`Records`] an entity reads and writes: its package's
 /// tables ([`PackageTableStoreQuery`]) and its users'
-/// ([`UserTableStoreQuery`], else the [`SessionUserTables`] of the session
-/// it was built for), the session, home and public repo nearest it
-/// ([`NearestTablesQuery`]), the last else the signed-in user's
-/// ([`AccountPublicTables`]), and the package its space follows
+/// ([`UserTableStoreQuery`], else the package's [`DeviceTables`], else the
+/// [`SessionUserTables`] of the session it was built for), the session, home
+/// and public repo nearest it ([`NearestTablesQuery`]), the last else the
+/// signed-in user's ([`AccountPublicTables`]), and the package its space follows
 /// ([`UpstreamRecord`] on its linked package's root), which is the package
 /// asking for the grants of the user's home.
 #[derive(SystemParam)]
@@ -3049,8 +3079,12 @@ pub struct RecordsQuery<'w, 's> {
 	user: UserTableStoreQuery<'w, 's>,
 	package: PackageTableStoreQuery<'w, 's>,
 	session: NearestTablesQuery<'w, 's, SessionTableStore>,
-	/// The session a tree was built for, its user's tables where the package
-	/// designates none.
+	/// The package's tables on a device of its user's own, theirs where the
+	/// package designates none.
+	device: AncestorQuery<'w, 's, &'static DeviceTables>,
+	device_tables: Query<'w, 's, &'static TableStore, With<DeviceTablesOf>>,
+	/// The session a tree was built for, its user's tables where neither the
+	/// package nor a device keeps any.
 	session_user: AncestorQuery<'w, 's, &'static SessionUserTables>,
 	home: NearestTablesQuery<'w, 's, HomeTableStore>,
 	public: NearestTablesQuery<'w, 's, PublicTableStore>,
@@ -3123,11 +3157,19 @@ impl RecordsQuery<'_, '_> {
 				None => none,
 			}
 		};
-		let session_user = self
-			.session_user
+		// what the runtime lends a user whose package designates nothing
+		let lent = self
+			.device
 			.get(subject)
 			.ok()
-			.map(|tables| tables.0.clone());
+			.and_then(|device| self.device_tables.get(device.tables()).ok())
+			.map(|tables| (tables.clone(), SavePlace::Device))
+			.or_else(|| {
+				self.session_user
+					.get(subject)
+					.ok()
+					.map(|tables| (tables.0.clone(), SavePlace::Session))
+			});
 		// a designation that failed is refused, never the account's instead
 		let (public, public_granted) = match self.public.designated(subject) {
 			Some(public) => {
@@ -3148,7 +3190,7 @@ impl RecordsQuery<'_, '_> {
 			self.home.designated(subject).and_then(Result::ok),
 		);
 		if user.is_none()
-			&& session_user.is_none()
+			&& lent.is_none()
 			&& package.is_none()
 			&& session.is_none()
 			&& home.is_none()
@@ -3198,13 +3240,18 @@ impl RecordsQuery<'_, '_> {
 					None,
 				),
 			};
+		let place = match &user {
+			Some(_) => None,
+			None => lent.as_ref().map(|(_, place)| *place),
+		};
 		Records {
-			// an anonymous session keeps its user's records where the
-			// package designates no tables for them
 			user: layer(
 				user,
-				session_user.map_or(LayerStore::Memory, LayerStore::Store),
+				lent.map_or(LayerStore::Memory, |(tables, _)| {
+					LayerStore::Store(tables)
+				}),
 			),
+			place,
 			package,
 			session,
 			home,
