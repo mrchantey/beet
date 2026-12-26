@@ -1261,11 +1261,11 @@ impl PackageCompiler {
 		store: &BlobStore,
 		path: &FwdPath,
 	) -> Result<Option<Dependencies>> {
-		if !store.exists(path).await? {
+		let Some(bytes) = store.try_get(path).await? else {
 			return Ok(None);
-		}
+		};
 		MediaType::Json
-			.deserialize::<EntityBody>(&store.get(path).await?)?
+			.deserialize::<EntityBody>(&bytes)?
 			.get_typed::<Dependencies>()
 			.map_err(|err| bevyhow!("the pins `{path}` do not read: {err}"))?
 			.xsome()

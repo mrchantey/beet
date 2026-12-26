@@ -160,16 +160,15 @@ impl DerivedImage {
 	/// The image at `path` in `store`, an error naming the step that derives
 	/// it when absent.
 	async fn read(store: &BlobStore, path: &FwdPath) -> Result<Self> {
-		if !store.exists(path).await? {
+		let Some(bytes) = store.try_get(path).await? else {
 			bevybail!(
 				"`{path}` is not derived yet: the `assets` verb's `<Derive/>` \
 				 writes it"
 			);
-		}
+		};
 		let media_type = path.media_type().ok_or_else(|| {
 			bevyhow!("`{path}` has no extension naming its format")
 		})?;
-		let bytes = store.get(path).await?;
 		Self {
 			path: path.clone(),
 			blob_ref: BlobRef::of(&bytes, media_type),

@@ -72,6 +72,13 @@ impl BlobStore {
 		.into()
 	}
 
+	/// Whether `err` is a backend's answer that there is no such object
+	/// ([`not_found`](Self::not_found)), rather than a failure to answer.
+	pub fn is_not_found(err: &BevyError) -> bool {
+		err.downcast_ref::<HttpError>()
+			.is_some_and(|err| err.status_code == StatusCode::NOT_FOUND)
+	}
+
 	/// The erased store a [`StoreUri`] names, for a caller with no entity to
 	/// land the concrete component on (entry resolution, a prune). See
 	/// [`BlobStoreProvider::from_uri`], the one seam this rides.
@@ -429,6 +436,12 @@ impl BlobProvider for BlobStore {
 	}
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
 		self.provider.get(path)
+	}
+	fn try_get(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<Bytes>>> {
+		self.provider.try_get(path)
 	}
 	fn insert_from(
 		&self,

@@ -60,10 +60,9 @@ impl SeedSource {
 							},
 						)
 						.await??
-						.complete()
+						.get_completed()
 						.await?
-						.get()
-						.await?
+						.1
 						.to_vec()
 						.xmap(String::from_utf8)?
 						.xok()

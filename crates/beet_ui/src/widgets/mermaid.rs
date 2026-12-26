@@ -88,16 +88,14 @@ fn adopt_source(
 		Some(src) => {
 			commands.entity(figure).queue_async_local(
 				move |figure| async move {
-					let bytes = figure
+					let (_, bytes) = figure
 						.with_state::<PackageFilesQuery, Result<Blob>>(
 							move |entity, packages| {
 								packages.resolve(entity, &src)
 							},
 						)
 						.await??
-						.complete()
-						.await?
-						.get()
+						.get_completed()
 						.await?;
 					let text = String::from_utf8(bytes.to_vec())?;
 					figure

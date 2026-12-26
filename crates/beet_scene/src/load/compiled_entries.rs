@@ -26,10 +26,9 @@ impl CompiledEntries {
 		entry: &FwdPath,
 	) -> Result<Option<PackageName>> {
 		let path = Self::FOLDER.join(entry);
-		if !source.exists(&path).await? {
+		let Some(bytes) = source.try_get(&path).await? else {
 			return Ok(None);
-		}
-		let bytes = source.get(&path).await?;
+		};
 		PackageName::parse(core::str::from_utf8(&bytes)?)?
 			.xsome()
 			.xok()

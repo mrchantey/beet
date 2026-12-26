@@ -43,14 +43,13 @@ pub fn CodeSnippet(
 	// guarantees a poll completes on the runtime's local executor.
 	OnSpawn::new_async_local(move |snippet: AsyncEntity| async move {
 		let target = snippet.id();
-		let blob = snippet
+		let (blob, bytes) = snippet
 			.with_state::<PackageFilesQuery, Result<Blob>>(
 				move |entity, packages| packages.resolve(entity, &src),
 			)
 			.await??
-			.complete()
+			.get_completed()
 			.await?;
-		let bytes = blob.get().await?;
 		let source = String::from_utf8(bytes.to_vec())?;
 		let source = if strip_doc {
 			strip_leading_doc(&source)
