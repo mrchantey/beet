@@ -6,8 +6,8 @@ use beet_scene::prelude::*;
 
 /// Beside an [`SshTuiServer`]: whoever connects may sign in to their own
 /// account, so what they save is kept in their own space for the package and
-/// is there the next time they connect. Without it everyone connected is a
-/// visitor, whose saves go as they disconnect.
+/// is there the next time they connect. Without it nobody connected signs in,
+/// and what they save goes as they disconnect.
 ///
 /// ```bsx
 /// <Route path="serve" {(HttpServer, SshTuiServer, SshSignIn)}>
@@ -24,8 +24,8 @@ use beet_scene::prelude::*;
 ///   never by a user name or an address, so each client is asked for one
 ///   ([`SshServer::ask_key`]). One with none still gets in, their sign in
 ///   lasting the connection.
-/// - **What is kept is the sign in alone**, where they ask for it to be: for
-///   their key and this package, for two weeks at most, granting their space
+/// - **What is kept is the sign in alone**, unless they say otherwise as they
+///   finish it: for their key and this package, for two weeks at most, granting their space
 ///   for the package and never their home. It is sealed on the server's own disk
 ///   ([`UserSecretStore`]) to an identity it makes as it first starts, which
 ///   protects a copied file and not a server someone else controls.
@@ -52,7 +52,11 @@ impl SshSignIn {
 				},
 			)
 			.await??;
-		let scope = SignInScope::of(server).await?;
+		let scope = server
+			.with_state::<SignInScope, _>(|entity, scope| {
+				scope.declared(entity)
+			})
+			.await??;
 		let Some(space) = space.filter(|space| {
 			scope
 				.split(' ')
@@ -82,7 +86,7 @@ impl SshSignIn {
 	}
 
 	/// Land whoever `surface`'s connection is by the key it proved, before its
-	/// first page, a visitor where nothing is kept for it. What fails is told
+	/// first page, signed out where nothing is kept for it. What fails is told
 	/// to them.
 	pub(crate) async fn connect(surface: &AsyncEntity) -> Result {
 		let id = surface.id();
@@ -100,9 +104,12 @@ impl SshSignIn {
 					.get_resource::<DidResolver>()
 					.cloned()
 					.unwrap_or_default();
+				let beside = key.as_ref().and_then(|key| {
+					SshSignInKeep::connected(world, server, key)
+				});
 				let sign_in = world
-					.get_mut::<SshSignInKeep>(server)?
-					.sign_in(site, key.as_ref())
+					.get::<SshSignInKeep>(server)?
+					.sign_in(site, key.as_ref(), beside.as_ref())
 					.with_resolver(resolver);
 				world.entity_mut(id).insert((sign_in.clone(), SignInPaste {
 					key: key.map(|key| key.as_str().into()),
@@ -114,19 +121,7 @@ impl SshSignIn {
 			return OK;
 		};
 		if let Err(err) = sign_in.restore(surface).await {
-			warn!("a connected user's account did not open: {err}");
-			let failure = SmolStr::new(err.to_string()).xsome();
-			surface
-				.with(move |mut surface: EntityWorldMut| {
-					UserAccount {
-						failure,
-						..default()
-					}
-					.land(&mut surface);
-				})
-				.await
-				// they left
-				.ok();
+			UserAccount::land_failure(surface, &err).await;
 		}
 		OK
 	}
@@ -139,8 +134,6 @@ pub(crate) struct SshSignInKeep {
 	store: UserSecretStore,
 	/// Resolves the handle someone types.
 	handles: HandleResolver,
-	/// The sign in the connections of each key share, by its folder.
-	shared: HashMap<SmolStr, UserSignIn>,
 }
 
 impl SshSignInKeep {
@@ -152,7 +145,6 @@ impl SshSignInKeep {
 		Self {
 			store,
 			handles: default(),
-			shared: default(),
 		}
 	}
 
@@ -179,28 +171,39 @@ impl SshSignInKeep {
 	}
 
 	/// The sign in of one connection to `site`'s client, kept for `key` where
-	/// they proved one and shared with its every other connection.
+	/// they proved one and told alike with the one `beside` it, another
+	/// connection's of the key.
 	fn sign_in(
-		&mut self,
+		&self,
 		site: Option<SmolStr>,
 		key: Option<&SshKeyId>,
+		beside: Option<&UserSignIn>,
 	) -> UserSignIn {
-		self.shared.retain(|_, sign_in| !sign_in.is_unshared());
-		let folder = key.map(|key| SmolStr::from(key.file_name()));
-		let kept = folder.clone().map(|folder| {
-			SecretStore::new(self.store.clone().with_folder(folder))
+		let kept = key.map(|key| {
+			SecretStore::new(self.store.clone().with_folder(key.file_name()))
 		});
 		let sign_in = UserSignIn::connected(site, kept)
 			.with_handles(self.handles.clone());
-		let Some(folder) = folder else {
-			return sign_in;
-		};
-		let sign_in = match self.shared.get(&folder) {
-			Some(shared) => sign_in.sharing(shared),
+		match beside {
+			Some(beside) => sign_in.sharing(beside),
 			None => sign_in,
-		};
-		self.shared.insert(folder, sign_in.clone());
-		sign_in
+		}
+	}
+
+	/// The sign in of somebody connected to `server` by `key`, any of the
+	/// key's connections telling the rest what it changes.
+	fn connected(
+		world: &mut World,
+		server: Entity,
+		key: &SshKeyId,
+	) -> Option<UserSignIn> {
+		world
+			.query::<(&ChildOf, &SshPeerInfo, &UserSignIn)>()
+			.iter(world)
+			.find(|(child_of, peer, _)| {
+				child_of.parent() == server && peer.key.as_ref() == Some(key)
+			})
+			.map(|(_, _, sign_in)| sign_in.clone())
 	}
 
 	/// Let go of each sign in kept past its two weeks, one that does not read
@@ -216,10 +219,15 @@ impl SshSignInKeep {
 				return true;
 			}
 		};
-		for (key, store) in folders {
-			if let Err(err) = keep.sweep_folder(&key, store).await {
+		for (folder, store) in folders {
+			// no key's, so nothing of ours
+			let Some(key) = SshKeyId::of_file_name(&folder) else {
+				continue;
+			};
+			if let Err(err) = Self::sweep_key(server, &key, store).await {
 				warn!(
-					"the sign in kept for the key `{key}` does not read: {err}"
+					"the sign in kept for the key `{key}` was not looked \
+					 over: {err}"
 				);
 			}
 		}
@@ -227,22 +235,41 @@ impl SshSignInKeep {
 	}
 
 	/// Let go of the sign in of `key`, kept in `store`, where it lapsed,
-	/// telling each connection of the key.
-	async fn sweep_folder(
-		&self,
-		key: &SmolStr,
+	/// telling each connection of the key, and of the folder once it holds none
+	/// and nobody is connected by the key.
+	async fn sweep_key(
+		server: &AsyncEntity,
+		key: &SshKeyId,
 		store: UserSecretStore,
 	) -> Result {
-		match self.shared.get(key).filter(|shared| !shared.is_unshared()) {
-			Some(shared) => shared.sweep_lapsed().await.map(drop),
-			None => {
-				let kept = SecretStore::new(store.clone());
-				match UserSignIn::terminal(kept).sweep_lapsed().await? {
-					true => OK,
-					false => store.remove_folder(),
-				}
-			}
+		let (server_id, world) = (server.id(), server.world());
+		let kept = UserSignIn::terminal(SecretStore::new(store.clone()));
+		let connected = {
+			let key = key.clone();
+			world
+				.with(move |world: &mut World| {
+					Self::connected(world, server_id, &key)
+				})
+				.await
+		};
+		let kept = match &connected {
+			Some(connected) => kept.sharing(connected),
+			None => kept,
+		};
+		if kept.sweep_lapsed().await? {
+			return OK;
 		}
+		let key = key.clone();
+		// asked again as it is removed, a sign in being kept only by somebody
+		// connected, whom the world lands first
+		world
+			.with(move |world: &mut World| {
+				match Self::connected(world, server_id, &key) {
+					Some(_) => OK,
+					None => store.remove_folder(),
+				}
+			})
+			.await
 	}
 }
 
@@ -258,6 +285,7 @@ mod test {
 	use super::*;
 	use crate::launch::test_package;
 	use crate::navigate::ssh_tui_server::test::*;
+	use base64::Engine;
 	use beet_action::prelude::*;
 	use beet_ui::prelude::*;
 	use bevy::math::UVec2;
@@ -295,6 +323,7 @@ mod test {
 		app: App,
 		/// The clients, in a world of their own.
 		people: App,
+		server: Entity,
 		address: String,
 		/// Whose accounts they are.
 		_host: TestPds,
@@ -307,6 +336,8 @@ mod test {
 	struct Connection {
 		client: Entity,
 		surface: Entity,
+		/// What the server painted on the client's terminal.
+		painted: Store<Vec<Vec<u8>>>,
 	}
 
 	impl Garden {
@@ -339,7 +370,7 @@ mod test {
 				app.world_mut().query_once::<(Entity, &SshTuiServer)>()[0].0;
 			let scope = app
 				.world_mut()
-				.with_state::<SignInScope, _>(|scope| scope.get(server))
+				.with_state::<SignInScope, _>(|scope| scope.declared(server))
 				.unwrap();
 			host.publish_client(OAuthPublic::metadata(
 				SITE,
@@ -369,6 +400,7 @@ mod test {
 			let mut garden = Self {
 				app,
 				people,
+				server,
 				address: String::new(),
 				_host: host,
 				kept,
@@ -424,18 +456,23 @@ mod test {
 		/// Connect, holding `key` where there is one, and open the page.
 		async fn connect(&mut self, key: Option<&SshHostKey>) -> Connection {
 			let held = self.surfaces();
+			let painted = Store::<Vec<Vec<u8>>>::default();
 			let client = self
 				.people
 				.world_mut()
 				.spawn_empty()
-				.observe_any(|ev: On<SshRecv>, mut commands: Commands| {
-					if !matches!(ev.event().inner(), SshEvent::Connect) {
-						return;
+				.observe_any(move |ev: On<SshRecv>, mut commands: Commands| {
+					match ev.event().inner() {
+						SshEvent::Connect => {}
+						SshEvent::Data(bytes) => {
+							return painted.push(bytes.to_vec());
+						}
+						_ => return,
 					}
 					let pty = RequestPty {
 						terminal: "xterm".into(),
 						window: SshWindowSize {
-							cells: UVec2::new(100, 30),
+							cells: UVec2::new(100, 60),
 							pixels: UVec2::ZERO,
 						},
 						terminal_modes: Vec::new(),
@@ -462,7 +499,11 @@ mod test {
 						.find(|surface| !held.contains(surface))
 				})
 				.await;
-			let connection = Connection { client, surface };
+			let connection = Connection {
+				client,
+				surface,
+				painted,
+			};
 			self.shows(connection, "Watered").await;
 			connection
 		}
@@ -491,8 +532,9 @@ mod test {
 			.await
 		}
 
-		/// The button of `words` on `connection`'s page, by its text or label.
-		fn button(&mut self, connection: Connection, words: &str) -> Entity {
+		/// The button, field or link of `words` on `connection`'s page, by its
+		/// text or label.
+		fn control(&mut self, connection: Connection, words: &str) -> Entity {
 			self.app.world_mut().with_state::<(
 				Query<(Entity, &Element)>,
 				SurfaceQuery,
@@ -500,11 +542,11 @@ mod test {
 				ElementQuery,
 				Query<&Value>,
 			), _>(
-				|(buttons, surfaces, tree, elements, values)| {
-					buttons
+				|(controls, surfaces, tree, elements, values)| {
+					controls
 						.iter()
 						.filter(|(entity, element)| {
-							element.tag() == "button"
+							["button", "input", "a"].contains(&element.tag())
 								&& surfaces.surface_of(*entity)
 									== Some(connection.surface)
 						})
@@ -530,27 +572,71 @@ mod test {
 									},
 								)
 						})
-						.unwrap_or_else(|| panic!("no `{words}` button"))
+						.unwrap_or_else(|| panic!("no `{words}` control"))
 				},
 			)
 		}
 
 		/// Click `words` with the client's own mouse.
 		async fn click(&mut self, connection: Connection, words: &str) {
-			let button = self.button(connection, words);
-			let cell = cell_of(&mut self.app, connection.surface, button)
-				.expect("the button is painted");
+			let control = self.control(connection, words);
+			let cell = self
+				.until(&format!("`{words}` to be painted"), |garden| {
+					cell_of(&mut garden.app, connection.surface, control)
+				})
+				.await;
 			let (col, row) = (cell.x as u32, cell.y as u32);
 			for bytes in [
 				sgr(35, col, row, true),
 				sgr(0, col, row, true),
 				sgr(0, col, row, false),
 			] {
-				self.people
-					.world_mut()
-					.entity_mut(connection.client)
-					.trigger_target(SshSend(SshEvent::Data(bytes.into())));
+				self.send(connection, bytes);
 			}
+		}
+
+		fn send(&mut self, connection: Connection, bytes: Vec<u8>) {
+			self.people
+				.world_mut()
+				.entity_mut(connection.client)
+				.trigger_target(SshSend(SshEvent::Data(bytes.into())));
+		}
+
+		/// Paste `text` in the field of `words`, as the client's own terminal
+		/// sends what they paste.
+		async fn fill(
+			&mut self,
+			connection: Connection,
+			words: &str,
+			text: &str,
+		) {
+			self.click(connection, words).await;
+			let field = self.control(connection, words);
+			self.until(&format!("`{words}` to take the focus"), |garden| {
+				garden.app.world().get::<Focus>(field).map(|_| ())
+			})
+			.await;
+			self.send(
+				connection,
+				format!("\x1b[200~{text}\x1b[201~").into_bytes(),
+			);
+			self.until(&format!("`{words}` to hold the paste"), |garden| {
+				let held = garden.app.world().get::<Value>(field)?;
+				(*held == Value::str(text)).then_some(())
+			})
+			.await;
+		}
+
+		/// What the server last put on the client's own clipboard.
+		fn copied(&self, connection: Connection) -> Option<String> {
+			let painted = connection.painted.get().concat();
+			let painted = String::from_utf8_lossy(&painted).into_owned();
+			let (_, copied) = painted.rsplit_once("\x1b]52;c;")?;
+			let (copied, _) = copied.split_once('\x1b')?;
+			base64::engine::general_purpose::STANDARD
+				.decode(copied)
+				.ok()
+				.and_then(|copied| String::from_utf8(copied).ok())
 		}
 
 		/// Water the beds, the page then counting `count` times.
@@ -561,12 +647,25 @@ mod test {
 		}
 
 		fn scheme(&mut self, connection: Connection) -> ColorScheme {
-			let button = self.button(connection, "Water");
+			let button = self.control(connection, "Water");
 			self.app
 				.world_mut()
 				.with_state::<UserTonesQuery, _>(|tones| {
 					tones.theme(button).unwrap().scheme
 				})
+		}
+
+		/// Toggle the scheme, their page then wearing `scheme`.
+		async fn toggle(
+			&mut self,
+			connection: Connection,
+			scheme: ColorScheme,
+		) {
+			self.click(connection, "Toggle color scheme").await;
+			self.until("the scheme to change", |garden| {
+				(garden.scheme(connection) == scheme).then_some(())
+			})
+			.await;
 		}
 
 		fn user(&self, connection: Connection) -> Option<Did> {
@@ -576,16 +675,16 @@ mod test {
 				.and_then(|account| account.did.clone())
 		}
 
-		/// Begin signing in as `name`, answering the line their browser shows
-		/// once they approve.
+		/// Begin signing in as `name` by the page's own form, answering the
+		/// line their browser shows once they approve at the link it gives.
 		async fn approve(
 			&mut self,
 			connection: Connection,
 			name: &str,
 		) -> String {
-			let page = self.button(connection, "Water");
-			let (event, _) = SignIn::new(page, format!("{name}.pds.example"));
-			self.app.world_mut().trigger(event);
+			let handle = format!("{name}.pds.example");
+			self.fill(connection, "Your atproto handle", &handle).await;
+			self.click(connection, "Sign in").await;
 			let consent = self
 				.until("a link to approve at", |garden| {
 					garden
@@ -595,10 +694,17 @@ mod test {
 						.and_then(|account| account.consent.clone())
 				})
 				.await;
-			let landed = TestPds::approve(consent.to_string())
-				.await
+			// a click hands the link to their own machine
+			self.click(connection, &consent).await;
+			let copied = self
+				.until("the link to be copied", |garden| {
+					garden.copied(connection)
+				})
+				.await;
+			Url::parse(&copied)
 				.unwrap()
-				.unwrap();
+				.xpect_eq(Url::parse(&consent).unwrap());
+			let landed = TestPds::approve(copied).await.unwrap().unwrap();
 			landed.as_str().xpect_starts_with(&format!(
 				"{SITE}{}#",
 				OAuthPublic::TERMINAL_CALLBACK_PATH
@@ -606,35 +712,30 @@ mod test {
 			landed[landed.find('#').unwrap()..].to_string()
 		}
 
-		/// Paste `answer` on `connection`'s page.
-		async fn paste(
-			&mut self,
-			connection: Connection,
-			answer: &str,
-			keep: bool,
-		) -> Result {
-			let page = self.button(connection, "Water");
-			let (event, outcome) = AnswerSignIn::new(page, answer, keep);
-			let world = self.app.world_mut();
-			world.trigger(event);
-			let told: Store<Vec<Result<(), String>>> = default();
-			world
-				.commands()
-				.queue_async_local(async move |_: AsyncWorld| {
-					told.push(
-						outcome.wait().await.map_err(|err| err.to_string()),
-					);
-					OK
-				});
-			self.until("the answer to be taken", |_| told.get().pop())
-				.await
-				.map_err(|err| bevyhow!("{err}"))
+		/// Paste `answer` where the page asks for it, and press enter.
+		async fn paste(&mut self, connection: Connection, answer: &str) {
+			self.fill(connection, "The line your browser shows", answer)
+				.await;
+			self.send(connection, b"\r".to_vec());
 		}
 
 		async fn sign_in(&mut self, connection: Connection, name: &str) {
 			let answer = self.approve(connection, name).await;
-			self.paste(connection, &answer, true).await.unwrap();
-			self.user(connection).xpect_some();
+			self.paste(connection, &answer).await;
+			self.until("the sign in", |garden| garden.user(connection))
+				.await;
+		}
+
+		/// Look over what is kept, as the server does each day.
+		async fn sweep(&mut self) {
+			let server = self.server;
+			self.app
+				.world_mut()
+				.run_async_local_then(async move |world| {
+					SshSignInKeep::sweep(&world.entity(server)).await
+				})
+				.await
+				.xpect_true();
 		}
 
 		/// Hang up, returning once the server has let go.
@@ -672,12 +773,12 @@ mod test {
 		garden.water(ada, 1).await;
 		garden.water(ada, 2).await;
 		garden.water(ben, 1).await;
-		garden.click(ada, "Toggle color scheme").await;
-		garden
-			.until("the scheme to change", |garden| {
-				(garden.scheme(ada) == ColorScheme::Light).then_some(())
-			})
-			.await;
+		// each sets the one theme, and neither sees the other's
+		garden.toggle(ben, ColorScheme::Light).await;
+		garden.scheme(ada).xpect_eq(ColorScheme::Dark);
+		garden.toggle(ada, ColorScheme::Light).await;
+		garden.toggle(ben, ColorScheme::Dark).await;
+		garden.scheme(ada).xpect_eq(ColorScheme::Light);
 		garden.shows(visitor, "Watered 0 times").await;
 		garden.shows(ben, "Watered 1 times").await;
 		for other in [ben, visitor] {
@@ -719,26 +820,24 @@ mod test {
 		let other = garden.connect(Some(&other_key)).await;
 		garden.water(ada, 1).await;
 		let answer = garden.approve(ada, "ada").await;
-		garden
-			.paste(other, &answer, true)
-			.await
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("not the answer");
+		garden.approve(other, "ada").await;
+		garden.paste(other, &answer).await;
+		garden.shows(other, "that is not the answer").await;
 		garden.user(other).xpect_none();
 		garden.shows(other, "Watered 0 times").await;
 
-		garden.paste(ada, &answer, true).await.unwrap();
-		garden.user(ada).xpect_some();
+		garden.paste(ada, &answer).await;
+		garden.until("the sign in", |garden| garden.user(ada)).await;
 		garden.shows(ada, "Watered 1 times").await;
 		garden.hang_up(ada).await;
+		garden.sweep().await;
 		let ada = garden.connect(Some(&key)).await;
 		garden.shows(ada, "Watered 1 times").await;
 
 		// signed out at one connection, out at each of the key's
 		let beside = garden.connect(Some(&key)).await;
 		garden.user(beside).xpect_some();
-		let page = garden.button(ada, "Water");
+		let page = garden.control(ada, "Water");
 		let (event, _) = SignOut::new(page);
 		garden.app.world_mut().trigger(event);
 		garden
@@ -759,6 +858,15 @@ mod test {
 		for (_, store) in garden.kept.folders().unwrap() {
 			SecretStore::new(store).list().await.unwrap().xpect_empty();
 		}
+		// REGRESSION: a key's folder was never removed, the sweep holding the
+		// sign in it took to mean somebody was connected by it
+		garden.sweep().await;
+		garden.kept.folders().unwrap().len().xpect_eq(2);
+		for connection in [again, other] {
+			garden.hang_up(connection).await;
+		}
+		garden.sweep().await;
+		garden.kept.folders().unwrap().is_empty().xpect_true();
 	}
 
 	/// A server whose package asks nobody for their space fails as it

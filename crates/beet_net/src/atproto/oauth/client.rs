@@ -105,7 +105,8 @@ impl OAuthPublic {
 	pub const CALLBACK_PATH: &'static str = "/oauth/public-callback";
 
 	/// The page of a site the consent of someone connected to its server, ie
-	/// over ssh, redirects to, its path: it shows the line they paste back.
+	/// over ssh from a terminal of their own, redirects to, its path: it shows
+	/// the line they paste back.
 	pub const TERMINAL_CALLBACK_PATH: &'static str = "/oauth/terminal-callback";
 
 	/// The localhost client asking for `scope`, redirected to a terminal's

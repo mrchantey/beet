@@ -17,9 +17,9 @@
 //!   package hosted under a route of the host's.
 //! - **lineage**: an entity, then each `next`, stopping at the first entity
 //!   revisited, then the global entity where the walk did not reach it. The
-//!   surface a tree was built for, which the nearest [`ShownOn`] names, comes
-//!   just before the global entity: what everyone on a runtime reads there,
-//!   each person of a shared one has on their own surface.
+//!   surface a tree was built for, which the nearest [`UserSurfaceRef`] names,
+//!   comes just before the global entity: what everyone on a runtime reads
+//!   there, each person of a shared one has on their own surface.
 //!
 //! A lookup reads the first entity of the lineage matching, a layered read
 //! ([`AncestorQuery::get_entities`]) every one, nearest first.
@@ -29,7 +29,7 @@
 //! 	widget --> page[page root, ScopeOf]
 //! 	page -. scope of .-> route
 //! 	route --> router
-//! 	router -. walk ends .-> surface[surface, where the page is ShownOn one]
+//! 	router -. walk ends .-> surface[surface, the page's UserSurfaceRef]
 //! 	surface -.-> global[global entity]
 //! ```
 //!
@@ -79,7 +79,7 @@ pub struct AncestorQuery<
 	parents: Query<'w, 's, &'static ChildOf>,
 	attributes: Query<'w, 's, &'static AttributeOf>,
 	scopes: Query<'w, 's, &'static ScopeOf>,
-	shown: Query<'w, 's, &'static ShownOn>,
+	surfaces: Query<'w, 's, &'static UserSurfaceRef>,
 	global: GlobalEntity,
 }
 
@@ -119,7 +119,9 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 	pub fn lineage(&self, entity: Entity) -> Vec<Entity> {
 		AncestorQuery::end_lineage(
 			self.ancestors_inclusive(entity).collect(),
-			|entity| self.shown.get(entity).ok().map(ShownOn::surface),
+			|entity| {
+				self.surfaces.get(entity).ok().map(UserSurfaceRef::surface)
+			},
 			self.global_entity(),
 		)
 	}
@@ -250,13 +252,17 @@ impl AncestorQuery<'static, 'static> {
 		}
 		Self::end_lineage(
 			lineage,
-			|entity| world.get::<ShownOn>(entity).map(ShownOn::surface),
+			|entity| {
+				world
+					.get::<UserSurfaceRef>(entity)
+					.map(UserSurfaceRef::surface)
+			},
 			IsGlobal::expect(world),
 		)
 	}
 
 	/// The walk `lineage` with what applies to it last: the surface the
-	/// nearest [`ShownOn`] names, then the `global` entity.
+	/// nearest [`UserSurfaceRef`] names, then the `global` entity.
 	fn end_lineage(
 		mut lineage: Vec<Entity>,
 		surface_of: impl Fn(Entity) -> Option<Entity>,
@@ -341,28 +347,30 @@ impl ScopeOf {
 #[relationship_target(relationship = ScopeOf)]
 pub struct Scopes(Vec<Entity>);
 
-/// On the root of a tree built for one surface of a runtime several people
-/// use at once: the surface showing it, the source half of the [`Shows`]
-/// relationship. Lookups beneath it reach the surface last, just before the
-/// global entity, so whoever is at it stands in for the runtime's one user,
-/// ie their account, while whatever the package declares still wins.
+/// On the root of a tree built for one surface: the surface whose user it is
+/// built for, the source half of the [`UserSurfaceRefs`] relationship.
+/// Lookups beneath it reach the surface last, just before the global entity,
+/// so what a surface holds of its own user, ie their account on a runtime many
+/// people use, stands in for the runtime's, while whatever the package
+/// declares still wins.
 ///
-/// Not linked by spawn: a page is released by its host, and one outliving its
+/// An inherited relation, nothing beneath a tree with none reading any one
+/// surface's user. A page is released by its host, and one outliving its
 /// surface is nobody's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
-#[relationship(relationship_target = Shows)]
-pub struct ShownOn(#[entities] pub Entity);
+#[relationship(relationship_target = UserSurfaceRefs)]
+pub struct UserSurfaceRef(#[entities] pub Entity);
 
-impl ShownOn {
+impl UserSurfaceRef {
 	/// The surface the tree was built for.
 	pub fn surface(&self) -> Entity { self.0 }
 }
 
-/// Every tree built for this surface: the target half of the [`ShownOn`]
+/// Every tree built for this surface: the target half of the [`UserSurfaceRef`]
 /// relationship.
 #[derive(Debug, Default, Component)]
-#[relationship_target(relationship = ShownOn)]
-pub struct Shows(Vec<Entity>);
+#[relationship_target(relationship = UserSurfaceRef)]
+pub struct UserSurfaceRefs(Vec<Entity>);
 
 #[cfg(test)]
 mod test {
@@ -449,9 +457,9 @@ mod test {
 		let route = world.spawn_empty().id();
 		let surface = world.spawn(Ink(8)).id();
 		let other = world.spawn(Ink(9)).id();
-		let page = world.spawn((ScopeOf(route), ShownOn(surface))).id();
+		let page = world.spawn((ScopeOf(route), UserSurfaceRef(surface))).id();
 		let leaf = world.spawn(ChildOf(page)).id();
-		let beside = world.spawn((ScopeOf(route), ShownOn(other))).id();
+		let beside = world.spawn((ScopeOf(route), UserSurfaceRef(other))).id();
 		let shared = world.spawn(ScopeOf(route)).id();
 		ink(&mut world, leaf).xpect_eq(Some(8));
 		ink(&mut world, beside).xpect_eq(Some(9));

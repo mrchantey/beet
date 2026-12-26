@@ -17,11 +17,12 @@ use beet_net::prelude::*;
 /// an account keeps, since signing in is where it starts. A refusal is shown beside either,
 /// ie a handle naming nobody, a sign in the user turned down or a session
 /// that ended ([`UserAccount::failure`]). A terminal, which leaves for
-/// nowhere, shows the address to approve the sign in at until it is
-/// ([`UserAccount::consent`]). Someone connected to a server that lets them
+/// nowhere, links to where to approve the sign in until it is
+/// ([`UserAccount::consent`]), which a click opens, or over ssh copies to the
+/// clipboard of whoever is connected. Someone connected to a server that lets them
 /// sign in ([`SignInPaste`]) pastes back beneath it what their browser then
-/// shows ([`AnswerSignIn`]), and is asked whether the server keeps them signed
-/// in for the key they connected with.
+/// shows ([`AnswerSignIn`]), and is kept signed in for the key they connected
+/// with unless they say otherwise.
 ///
 /// One with no account yet is offered one where its author names a provider:
 ///
@@ -118,7 +119,7 @@ pub fn UserAccountControl(
 			</div>
 			<p {(UserAccountPart::Consent, Attribute::bundle("hidden", ""))}>
 				"Approve the sign in in your browser, at "
-				<span {UserAccountPart::ConsentUrl}>""</span>
+				<a {(UserAccountPart::ConsentUrl, Attribute::bundle("hidden", ""))}>""</a>
 			</p>
 			<Form {(
 				UserAccountPart::Paste,
@@ -134,7 +135,10 @@ pub fn UserAccountControl(
 					)}
 				/>
 				<label {(UserAccountPart::Keep, Attribute::bundle("hidden", ""))}>
-					<Checkbox name={UserAccountControl::KEEP_FIELD.to_string()}/>
+					<Checkbox
+						name={UserAccountControl::KEEP_FIELD.to_string()}
+						checked=true
+					/>
 					<span {UserAccountPart::KeepKey}>""</span>
 				</label>
 				<Button variant=ButtonVariant::Text>"Finish signing in"</Button>
@@ -433,6 +437,7 @@ impl UserAccountView {
 				(UserAccountPart::OfferPrivacy, Some(offer)) => {
 					offer.0.privacy.clone()
 				}
+				(UserAccountPart::ConsentUrl, _) => account.consent.clone(),
 				_ => None,
 			};
 			let (shown, text) = match part {
@@ -472,7 +477,9 @@ impl UserAccountView {
 					}),
 				),
 				UserAccountPart::Consent => (account.consent.is_some(), None),
-				UserAccountPart::ConsentUrl => (true, account.consent),
+				UserAccountPart::ConsentUrl => {
+					(link.is_some(), account.consent)
+				}
 				UserAccountPart::Paste => {
 					(account.consent.is_some() && pastes.contains(entity), None)
 				}
@@ -488,19 +495,23 @@ impl UserAccountView {
 					}),
 				),
 			};
-			if let Ok(mut element) = nodes.p0().get_mut(entity)
-				&& element.contains_attribute("hidden") == shown
-			{
-				if let Some(link) = link {
+			if let Ok(mut element) = nodes.p0().get_mut(entity) {
+				// one asked for again leaves for another address
+				if let Some(link) = link
+					&& element
+						.attribute("href")
+						.is_none_or(|href| *href != Value::from(link.clone()))
+				{
 					element.set_attribute("href", link);
 				}
 				match shown {
-					true => {
+					true if element.contains_attribute("hidden") => {
 						element.remove_attribute("hidden");
 					}
-					false => {
+					false if !element.contains_attribute("hidden") => {
 						element.set_attribute("hidden", "");
 					}
+					_ => {}
 				}
 			}
 			let text = text.unwrap_or_default();
@@ -624,7 +635,11 @@ mod test {
 				key: Some("SHA256:beets".into()),
 			},
 		));
-		text(&mut world, root).xpect_contains("the key SHA256:beets");
+		// a link a click follows, and kept unless they say otherwise
+		text(&mut world, root)
+			.xpect_contains("the key SHA256:beets")
+			.xpect_contains("href=\"https://pds.example/oauth\"")
+			.xpect_contains(" checked");
 		let form = world
 			.query_once::<(Entity, &UserAccountPart)>()
 			.into_iter()

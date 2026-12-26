@@ -136,7 +136,7 @@ impl<S: PaintedSurface> EntryHost<S> {
 			.spawn((
 				S::bundle(size),
 				// the session's own, as a served surface carries it
-				SessionTheme::layer(default()),
+				SessionTheme::surface(default()),
 				Navigator::in_world(router, "/"),
 			))
 			.id();

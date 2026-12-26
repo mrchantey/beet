@@ -91,7 +91,7 @@ impl LocalSurface {
 		let host = server
 			.world()
 			.with(move |world: &mut World| -> Result<Entity> {
-				let seed = SessionTheme::seed(
+				let pinned = SessionTheme::seed(
 					parts.params(),
 					world.resource::<AppTypeRegistry>(),
 				)?;
@@ -99,7 +99,7 @@ impl LocalSurface {
 				world.entity_mut(host).insert((
 					// whoever is at the process's own surface runs it
 					SurfaceCaller(Caller::Package),
-					SessionTheme::layer(seed),
+					SessionTheme::surface(pinned),
 					ScopeOf(router),
 				));
 				set_loading_page(world, host);

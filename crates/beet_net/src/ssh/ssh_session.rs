@@ -96,7 +96,8 @@ impl SshSession {
 		addr: impl AsRef<str>,
 		user: Option<&str>,
 		password: Option<&str>,
+		key: Option<SshHostKey>,
 	) -> Result {
-		super::impl_russh_client::test_connect(addr, user, password).await
+		super::impl_russh_client::test_connect(addr, user, password, key).await
 	}
 }

@@ -539,7 +539,11 @@ mod tests {
 	/// a fixed sleep cannot promise on a loaded machine.
 	async fn connect_then_disconnect(addr: &str) {
 		poll_ext::poll_result_async_with(
-			async || SshSession::connect_raw(addr, None, None).await.map(drop),
+			async || {
+				SshSession::connect_raw(addr, None, None, None)
+					.await
+					.map(drop)
+			},
 			Duration::from_secs(2),
 			Duration::from_millis(20),
 		)
@@ -869,7 +873,8 @@ mod tests {
 
 		// wrong password — should fail
 		let result =
-			SshSession::connect_raw(&addr, Some("admin"), Some("wrong")).await;
+			SshSession::connect_raw(&addr, Some("admin"), Some("wrong"), None)
+				.await;
 		result.xpect_err();
 	}
 
@@ -925,8 +930,8 @@ mod tests {
 					&[7; 32],
 				),
 			)),
-			SshSession::connect_raw(&addr, None, None),
-			SshSession::connect_raw(&addr, Some("me"), Some("password")),
+			SshSession::connect_raw(&addr, None, None, None),
+			SshSession::connect_raw(&addr, Some("me"), Some("password"), None),
 		)
 		.await;
 		other.xpect_false();
@@ -939,11 +944,12 @@ mod tests {
 	#[beet_core::test]
 	async fn a_proven_key_names_its_holder() {
 		use crate::ssh::impl_russh_server::parse_host_key;
-		use russh::keys::PrivateKeyWithHashAlg;
-		use std::sync::Arc;
-
-		let held = parse_host_key(SshHostKey::DEBUG).unwrap();
-		let expected = held.public_key().fingerprint(default()).to_string();
+		let held = SshHostKey::parse(SshHostKey::DEBUG).unwrap();
+		let expected = parse_host_key(SshHostKey::DEBUG)
+			.unwrap()
+			.public_key()
+			.fingerprint(default())
+			.to_string();
 		let (server, on_spawn) = SshServer::new_test();
 		let server = server.with_ask_key();
 		let addr = server.local_address();
@@ -964,34 +970,13 @@ mod tests {
 			app.run();
 		});
 		// one with no key, then one holding a key of the same user name
-		SshSession::connect_raw(&addr, Some("mallory"), None)
+		SshSession::connect_raw(&addr, Some("mallory"), None, None)
 			.await
 			.xpect_ok();
-		async_ext::on_tokio(async move {
-			let mut session = russh::client::connect(
-				Arc::new(russh::client::Config::default()),
-				addr,
-				crate::ssh::impl_russh_client::BeetClientHandler,
-			)
-			.await?;
-			session
-				.authenticate_none("mallory")
-				.await?
-				.success()
-				.xpect_false();
-			session
-				.authenticate_publickey(
-					"mallory",
-					PrivateKeyWithHashAlg::new(Arc::new(held), None),
-				)
-				.await?
-				.success()
-				.xpect_true();
-			session.channel_open_session().await?;
-			OK
-		})
-		.await
-		.unwrap();
+		// offered only once refused with none, as `ssh` does
+		SshSession::connect_raw(&addr, Some("mallory"), None, Some(held))
+			.await
+			.unwrap();
 		poll_until(|| peers.len() == 2, "both should connect").await;
 		let known = peers
 			.get()

@@ -5,8 +5,8 @@ use beet_net::prelude::*;
 use beet_scene::prelude::*;
 
 /// Keeps what whoever is at this process's own terminal or window saves on
-/// their device, for each package it opens ([`DeviceSpaces`]), signed in or not, while the process is theirs
-/// alone ([`SoleUser`]).
+/// their device, for each package it opens ([`DeviceSpaces`]), signed in or
+/// not, while the process is theirs alone ([`SoleUser`]).
 ///
 /// One that serves anybody else shows its pages to them too, so nothing of
 /// theirs is ever kept here, the surface beside it keeping its session
@@ -58,7 +58,7 @@ impl LocalDevice {
 }
 
 #[cfg(all(test, feature = "compile"))]
-mod test {
+pub(super) mod test {
 	use super::*;
 	use crate::launch::test_package;
 	use crate::prelude::*;
@@ -92,8 +92,9 @@ mod test {
 		(world, root)
 	}
 
-	/// Run a server of `label`, parked as each long-running one is.
-	async fn serve(world: &mut World, label: &'static str) {
+	/// Run a server of `label` until it is up, parked as each long-running one
+	/// is and binding nothing.
+	pub async fn serve(world: &mut World, label: &'static str) {
 		let server = world.spawn_empty().id();
 		RunningSet::<Request, Response>::add(
 			&mut world.commands().entity(server),

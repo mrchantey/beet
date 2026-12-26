@@ -174,7 +174,9 @@ if (answer) {
 		route: &AsyncEntity,
 		extensions: &[SmolStr],
 	) -> Result<Response> {
-		let scope = SignInScope::of(route).await?;
+		let scope = route
+			.with_state::<SignInScope, _>(|route, scope| scope.declared(route))
+			.await??;
 		let (site, name) = route
 			.with_state::<Res<RuntimeConfig>, _>(|_, config| {
 				Ok::<_, BevyError>((
@@ -200,7 +202,7 @@ if (answer) {
 			&ev.reply,
 			async move |entity, user, sign_in| {
 				let (scope, package) = Self::asked(&entity).await?;
-				if sign_in.is_pasted() {
+				if sign_in.signs_in_by_paste() {
 					let account = AtprotoSignIn::public(account);
 					return Self::by_paste(
 						&user, &sign_in, account, &scope, package,
@@ -208,7 +210,7 @@ if (answer) {
 					.await;
 				}
 				#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-				if sign_in.is_terminal() {
+				if sign_in.is_local_terminal() {
 					return sign_in
 						.login(&user, &account, &scope, package)
 						.await;
@@ -258,7 +260,7 @@ if (answer) {
 			&ev.reply,
 			async move |entity, user, sign_in| {
 				let (scope, package) = Self::asked(&entity).await?;
-				if sign_in.is_pasted() {
+				if sign_in.signs_in_by_paste() {
 					let account = AtprotoSignIn::create(ProviderLack::address(
 						&provider,
 					)?);
@@ -268,7 +270,7 @@ if (answer) {
 					.await;
 				}
 				#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-				if sign_in.is_terminal() {
+				if sign_in.is_local_terminal() {
 					return sign_in
 						.login_new(&user, &provider, &scope, package)
 						.await;
@@ -290,7 +292,7 @@ if (answer) {
 		);
 	}
 
-	/// Observer: finish the sign in a connected user approved in their own
+	/// Observer: finish the sign in someone connected approved in their own
 	/// browser by what they paste, one that fails leaving them as they were.
 	fn answer_sign_in(ev: On<AnswerSignIn>, mut commands: Commands) {
 		let (answer, keep) = (ev.answer.clone(), ev.keep);
@@ -474,8 +476,7 @@ if (answer) {
 /// - moderating a group as it ([`AtprotoOAuth::MODERATE`]), where
 ///   `moderation=true` says a page does;
 /// - their own space for the package in their account, where a
-///   [`PackageSpaceStore`] keeps their records there, or `space=true` says a
-///   server does for whoever is connected to it;
+///   [`PackageSpaceStore`] keeps their records there;
 /// - each method of the package's records service ([`RecordsClient`]), where
 ///   the package serves collections of its own at its homepage, so a change
 ///   there is made as the user, the one its runtime keeps their own records
@@ -484,7 +485,9 @@ if (answer) {
 ///
 /// Someone connected to a server ([`ConnectedUser`]) is on nobody's own device,
 /// so they are asked for their space, the public collections and the methods
-/// alone: never their home, their groups or their moderating.
+/// alone: never their home, their groups or their moderating. They sign in as
+/// the client the site's pages do, whose metadata lists what either is asked
+/// ([`declared`](Self::declared)).
 #[derive(SystemParam)]
 pub struct SignInScope<'w, 's> {
 	linked: LinkedPackageQuery<'w, 's>,
@@ -507,6 +510,27 @@ impl SignInScope<'_, '_> {
 		entity
 			.with_state::<SignInScope, _>(|entity, query| query.get(entity))
 			.await?
+	}
+
+	/// Everything the package `entity` is under asks of anyone, which its
+	/// client's metadata lists: what its pages ask, and where
+	/// `<AtprotoSignInRoutes space=true/>` says a server keeps the records of
+	/// whoever is connected to it, their space.
+	///
+	/// ## Errors
+	/// Errors as [`of`](Self::of) does.
+	pub fn declared(&self, entity: Entity) -> Result<String> {
+		let mut scope = self.get(entity)?;
+		let space = AtprotoOAuth::package_scope(
+			&self.linked.get(entity)?.upstream()?.space_key()?,
+		);
+		if self.asks.iter().any(|asks| asks.space)
+			&& !scope.split(' ').any(|asked| asked == space)
+		{
+			scope.push(' ');
+			scope.push_str(&space);
+		}
+		scope.xok()
 	}
 
 	/// See [`of`](Self::of).
@@ -539,10 +563,10 @@ impl SignInScope<'_, '_> {
 		if asks(|asks| asks.home) {
 			scopes.push(AtprotoOAuth::HOME.to_string());
 		}
-		let space =
-			AtprotoOAuth::package_scope(&linked.upstream()?.space_key()?);
 		if is_connected {
-			scopes.push(space);
+			scopes.push(AtprotoOAuth::package_scope(
+				&linked.upstream()?.space_key()?,
+			));
 		} else if self.spaces.iter().any(|store| self.accounts.is_user(store)) {
 			// where they kept it before the package moved, for it to go too
 			let moved = self
@@ -554,8 +578,6 @@ impl SignInScope<'_, '_> {
 				scopes
 					.push(AtprotoOAuth::package_scope(&upstream.space_key()?));
 			}
-		} else if self.asks.iter().any(|asks| asks.space) {
-			scopes.push(space);
 		}
 		let mut methods = Vec::new();
 		if !self.records.is_empty() {
@@ -885,12 +907,18 @@ mod test {
 			scope.contains(AtprotoOAuth::PARTICIPATE).xpect_eq(groups);
 			scope.contains(AtprotoOAuth::MODERATE).xpect_eq(moderation);
 			AtprotoOAuth::grants_home(&scope).xpect_eq(home);
-			scope
+			// its pages keep nothing in it, though its client asks for it of
+			// whoever is connected
+			scope.contains(space.as_str()).xpect_false();
+			world
+				.with_state::<SignInScope, _>(|scope| scope.declared(root))
+				.unwrap()
 				.contains(space.as_str())
 				.xpect_eq(routes.contains("space"));
 			// whoever is connected is asked for their space alone
 			let surface = world.spawn(ConnectedUser).id();
-			let page = world.spawn((ScopeOf(root), ShownOn(surface))).id();
+			let page =
+				world.spawn((ScopeOf(root), UserSurfaceRef(surface))).id();
 			world
 				.with_state::<SignInScope, _>(|scope| scope.get(page))
 				.unwrap()

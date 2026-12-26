@@ -4,7 +4,7 @@ use super::inline_record::LayeredRecord;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::AccountSpaceTables;
-use beet_net::prelude::SessionUserTables;
+use beet_net::prelude::SurfaceUserTables;
 
 /// Answers [`ResetSpace`] and [`SyncSpace`] for the package an entity is
 /// under, then reads every record and layer shown again
@@ -112,7 +112,7 @@ impl SpaceVerbs {
 					.get_entity(user)
 					.map(|user| {
 						[
-							user.get::<SessionUserTables>()
+							user.get::<SurfaceUserTables>()
 								.map(|session| session.0.clone()),
 							user.get::<AccountSpaceTables>()
 								.map(|space| space.tables.clone()),
