@@ -95,6 +95,38 @@ impl AtprotoSession {
 	/// The session as its secret's value.
 	pub fn to_secret(&self) -> Result<String> { json_ext::to_string(self) }
 
+	/// Keep the session in `store` as `secret`, answering its value where
+	/// the store would not have it, to be kept by hand: a sign in is never
+	/// lost.
+	pub async fn keep(
+		&self,
+		store: &SecretStore,
+		secret: &SecretRef,
+	) -> Result<Option<String>> {
+		let session = self.to_secret()?;
+		let kept = store
+			.overwrite(
+				secret,
+				&session,
+				Some("atproto OAuth session, rotated on refresh"),
+				Some(SecretRoll::manual("beet atproto/login")),
+			)
+			.await;
+		match kept {
+			Ok(()) => None.xok(),
+			Err(err) => {
+				warn!(
+					"{} would not keep the session ({err}), so it is \
+					 printed: seal it with `beet secrets/set {} \
+					 --role=env_var`",
+					store.describe(),
+					secret
+				);
+				Some(session).xok()
+			}
+		}
+	}
+
 	/// The token set.
 	pub fn tokens(&self) -> &OAuthTokens { &self.tokens }
 

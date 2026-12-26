@@ -34,9 +34,9 @@ pub use live_page::*;
 mod url_mount;
 pub use url_mount::*;
 #[cfg(feature = "json")]
-mod caller_standing;
+mod caller_access;
 #[cfg(feature = "json")]
-pub(crate) use caller_standing::*;
+pub(crate) use caller_access::*;
 // each server island on a page resolved as its preparation's caller asks
 mod island_step;
 pub use island_step::IslandFallbacks;

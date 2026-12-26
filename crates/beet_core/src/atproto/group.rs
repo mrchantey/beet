@@ -164,13 +164,6 @@ impl RoleRecord {
 			..default()
 		}
 	}
-
-	/// Whether its holders may give and take `role`.
-	pub fn assigns(&self, role: &RoleId) -> bool {
-		self.can_assign
-			.iter()
-			.any(|held| held == Self::ANY || held == role.as_str())
-	}
 }
 
 /// `org.atgrp.policy`, who reads and writes one space of a group: each
@@ -370,7 +363,7 @@ impl MemberAccess {
 /// What a package's server knows of its caller's place in the package's
 /// space when it checks a [`Grants`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub enum MemberStanding {
+pub enum CallerAccess {
 	/// The caller is nobody there, or no grant asked.
 	#[default]
 	None,
@@ -384,9 +377,9 @@ pub enum MemberStanding {
 	},
 }
 
-impl MemberStanding {
+impl CallerAccess {
 	/// What the caller is there, where it is known.
-	pub fn access(&self) -> Option<&MemberAccess> {
+	pub fn known(&self) -> Option<&MemberAccess> {
 		match self {
 			Self::Known(access) => Some(access),
 			_ => None,
@@ -394,7 +387,7 @@ impl MemberStanding {
 	}
 }
 
-impl From<MemberAccess> for MemberStanding {
+impl From<MemberAccess> for CallerAccess {
 	fn from(access: MemberAccess) -> Self { Self::Known(access) }
 }
 
@@ -562,11 +555,5 @@ mod test {
 		};
 		MemberAccess::of_roles(ada(), Vec::new(), &policy)
 			.xpect_eq(MemberAccess::none(ada()));
-	}
-
-	#[crate::test]
-	fn assigns_what_it_names() {
-		RoleRecord::admin().assigns(&role("moderator")).xpect_true();
-		RoleRecord::member().assigns(&RoleId::MEMBER).xpect_false();
 	}
 }
