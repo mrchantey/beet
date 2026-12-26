@@ -1,0 +1,124 @@
+use crate::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+
+/// A surface this process paints for whoever runs it, a terminal's or a
+/// window's: what [`TuiServer`] and [`WindowServer`] boot alike, each giving
+/// the surface itself.
+///
+/// The surface is a session's own layer ([`SessionTheme`]), its theme seeded by
+/// the request, and browses the server's router with an in-world [`Navigator`]
+/// from the request's opening route.
+pub(crate) struct SurfaceServer;
+
+impl SurfaceServer {
+	/// Boot the surface `spawn` makes for a server, hold it open, and despawn
+	/// it once the shutdown signal resolves, so it does not leak past a
+	/// reload or an interrupt. What `spawn` makes goes with a despawned
+	/// server by its own relation to it, which cancels this before it gets
+	/// there.
+	///
+	/// The host is a local rather than a slot on the server: one future owns
+	/// the whole lifecycle.
+	pub async fn serve(
+		server: AsyncEntity,
+		parts: RequestParts,
+		shutdown: OnceValueRx<()>,
+		spawn: impl 'static + Send + FnOnce(&mut World, Entity) -> Entity,
+	) -> Result {
+		// the opening route is recorded on the server (the shared mechanism the
+		// SSH server also reads), resolved against this server's own url space.
+		server
+			.insert(OpeningRoute::resolve(&server, &parts).await?)
+			.await?;
+		let Some(host) = Self::start(server.clone(), parts, spawn).await?
+		else {
+			return OK;
+		};
+		shutdown.wait().await;
+		server
+			.world()
+			.with(move |world: &mut World| {
+				world.try_despawn(host).ok();
+			})
+			.await;
+		OK
+	}
+
+	/// Wire the live host on `server`'s router and return it, or [`None`] if
+	/// the server was despawned before it could boot.
+	async fn start(
+		server: AsyncEntity,
+		parts: RequestParts,
+		spawn: impl 'static + Send + FnOnce(&mut World, Entity) -> Entity,
+	) -> Result<Option<Entity>> {
+		// a briefly-spawned server (eg during serialization) has no business booting
+		if !server.is_alive().await {
+			return Ok(None);
+		}
+		// navigation resolves routes against a `RouteTree`, which lives on the url
+		// space's own `Router` rather than on the server that hosts it, so address
+		// the router itself (the same hop `exchange_child` makes).
+		let router = server
+			.world()
+			.run_system_cached_with::<_, Result<Entity>, _, _>(
+				find_router,
+				server.id(),
+			)
+			.await??;
+		// the opening route is recorded on the server (the shared mechanism); read
+		// it back here. The server is route-agnostic; a downstream plugin (eg
+		// `CardStackPlugin`) may patch a more specific opening route after boot.
+		let home = server.get(|route: &OpeningRoute| route.0.clone()).await?;
+		// whoever is at the surface is signed in before their first page, which
+		// their home's theme is worn by
+		#[cfg(all(
+			feature = "atproto",
+			feature = "native",
+			feature = "vault",
+			not(target_arch = "wasm32")
+		))]
+		TerminalUser::open(server.world()).await?;
+		// the live host, spawned with a "Loading…" placeholder and *without* the
+		// navigator yet, so the first frames paint loading rather than a blank
+		// screen. It reads through the router it browses, as the navigator would
+		// anchor it, so the loading page already wears the router's theme. It is
+		// the session's own layer, which the request's theme seeds and is read
+		// back from before the first page.
+		let server_entity = server.id();
+		let (host, seed) = server
+			.world()
+			.with(move |world: &mut World| -> Result<(Entity, Map)> {
+				let seed = SessionTheme::seed(
+					parts.params(),
+					world.resource::<AppTypeRegistry>(),
+				)?;
+				let host = spawn(world, server_entity);
+				world
+					.entity_mut(host)
+					.insert((SessionTheme::layer(), ScopeOf(router)));
+				set_loading_page(world, host);
+				(host, seed).xok()
+			})
+			.await?;
+		SessionTheme::open(&server.world().entity(host), seed).await?;
+		// `<RoutesFolder>` discovery runs as an async task a few ticks behind boot,
+		// so the opening route is not in the tree the instant the navigator loads
+		// it. Settle it first so the home page resolves on the first load rather
+		// than flashing a "no route matched /" error; the loading placeholder shows
+		// in the meantime.
+		TemplatePending::settle(server.world()).await;
+		// now co-locate the in-world navigator on the host: its `on_add` browses
+		// this router from `home`, binding the home page over the placeholder.
+		server
+			.world()
+			.with(move |world: &mut World| {
+				// a window may be closed before its first page
+				if let Ok(mut host) = world.get_entity_mut(host) {
+					host.insert(Navigator::in_world(router, home));
+				}
+			})
+			.await;
+		Ok(Some(host))
+	}
+}

@@ -10,6 +10,8 @@ pub use claims::*;
 mod control;
 #[cfg(feature = "serde")]
 pub use control::*;
+#[cfg(feature = "surface_input")]
+mod disclosure;
 mod focus;
 pub use focus::*;
 #[cfg(feature = "serde")]
@@ -22,12 +24,26 @@ mod key_shortcuts;
 pub use key_shortcuts::*;
 #[cfg(feature = "keyboard")]
 mod keyboard;
-// a terminal's form submits on the Enter its field did not take
-#[cfg(feature = "tui")]
+// a form submits on the Enter its field did not take
+#[cfg(all(feature = "surface_input", feature = "template"))]
 pub(crate) use keyboard::write_focus_input;
 mod pointer;
 pub use pointer::*;
+#[cfg(feature = "surface_input")]
+mod pointer_input;
 mod scroll;
 pub use scroll::*;
+#[cfg(feature = "surface_input")]
+mod scroll_input;
+#[cfg(feature = "surface_input")]
+mod scrollbar_input;
+#[cfg(feature = "surface_input")]
+mod select;
+#[cfg(feature = "surface_input")]
+pub use select::*;
 mod surface;
 pub use surface::*;
+#[cfg(feature = "surface_input")]
+mod surface_input;
+#[cfg(feature = "surface_input")]
+pub use surface_input::*;

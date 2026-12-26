@@ -12,12 +12,12 @@ impl Plugin for NavigatorPlugin {
 		// finalize a terminal session's last page-view dwell when its navigator is
 		// removed (the session closes); a no-op without an analytics observer.
 		app.add_observer(finalize_page_view_on_remove);
-		// keyboard history shortcuts (alt+left/right) ride the terminal input
-		// layer. The message registration is idempotent and makes the shortcut
+		// keyboard history shortcuts (alt+left/right) ride the surface input
+		// layer, a terminal's and a window's. The message registration is idempotent and makes the shortcut
 		// system validate even when no input plugin is composed in. Stepping
 		// between sibling cards (`card_nav`) lives in `CardStackPlugin`, opt-in via
 		// a `CardDeck` router marker so the docs TUI keeps its plain-arrow scroll.
-		#[cfg(feature = "tui")]
+		#[cfg(feature = "surface_input")]
 		app.add_message::<bevy::input::keyboard::KeyboardInput>()
 			.add_systems(Update, nav_shortcuts);
 		// the `TuiServer` registers its own boot (`StartRunning<Request>`) and teardown
@@ -33,7 +33,7 @@ impl Plugin for NavigatorPlugin {
 /// (mirroring how Shift+Tab arrives), so the modifier and the arrow land in the
 /// same frame's key stream, tagged with that surface's `window`. The scroll input
 /// ignores alt+arrows, so plain arrows still scroll.
-#[cfg(feature = "tui")]
+#[cfg(feature = "surface_input")]
 fn nav_shortcuts(
 	mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
 	navigators: Query<(), With<Navigator>>,

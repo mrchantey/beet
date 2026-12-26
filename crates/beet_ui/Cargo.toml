@@ -62,6 +62,12 @@ std = ["beet_core/std", "beet_core/toml", "beet_net/std", "beet_action?/std", "b
 # `bevy/keyboard`. Terminal renderers enable it; the browser's native
 # controls own their keys.
 keyboard = ["style", "serde", "beet_core/bevy_keyboard"]
+# What a surface Beet paints needs to be used, a terminal's cells or a
+# window's or panel's pixels (`SurfaceInputPlugin`): its keyboard, pointer,
+# wheel and scrollbars, and what a browser gives a page by itself, a form's
+# submit, a select's options, a slider's track, a disclosure's fold. A driver
+# writes bevy's input messages with the surface as their window. no_std.
+surface_input = ["keyboard", "beet_core/bevy_mouse", "dep:bevy_window"]
 action = ["dep:beet_action", "beet_net/action"]
 # The std half of the `beet_net` integration: the `BlobStore` + serde. wasm-safe
 # — it deliberately omits the native-only `fs`/`http` (a render/document consumer
@@ -113,7 +119,11 @@ raster = ["std", "style", "dep:resvg", "beet_core/bevy_async"]
 # corners, text in a bitmap face and inline svg shapes, into a panel's own
 # pixel format with the damage each frame leaves. no_std.
 pixel = ["style", "dep:zeno"]
-tui = ["style", "raster", "keyboard", "dep:vte", "dep:libc", "dep:base64", "dep:image", "dep:blocking", "beet_core/ctrlc", "beet_core/crossterm", "beet_core/bevy_mouse", "beet_core/bevy_window"]
+# A surface of pixels shown by the gpu, in a window or on an image
+# (`SurfacePresenter`), through no more of bevy's render stack than that takes
+# (`SurfaceRenderPlugins`). The event loop opening windows is the runtime's.
+window = ["std", "pixel", "surface_input", "beet_core/bevy_window", "beet_core/bevy_asset", "beet_core/bevy_async", "bevy/bevy_core_pipeline"]
+tui = ["style", "raster", "surface_input", "dep:vte", "dep:libc", "dep:base64", "dep:image", "dep:blocking", "beet_core/ctrlc", "beet_core/crossterm"]
 
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]
 postcard = ["serde", "beet_core/postcard"]
@@ -173,6 +183,7 @@ beet_core = { workspace = true, features = ["serde"] }
 # unconditional for `RequestParts`: every render answers a request, so the
 # no_std wire types are part of the render surface; `net` adds the std half.
 beet_net.workspace = true
+bevy_window = { workspace = true, optional = true }
 # the documents it reads, optional so a tree of rust renders with no parser
 beet_scene = { workspace = true, optional = true }
 beet_action = { workspace = true, optional = true, features = ["reflect"] }

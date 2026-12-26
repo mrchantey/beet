@@ -213,8 +213,23 @@ blockquote > :last-child {
 	outline-offset: 2px;
 }
 
-/* The color field's picker: a rounded swatch of the color itself, with no
-   browser frame around it, sized by its `color_swatch_screen` rule. */
+/* The browser's checkbox at Material's 18px box rather than its own 13px. A
+   surface beet paints sets the box as text, which a size would clip. */
+@media screen {
+	.checkbox {
+		width: 1.125rem;
+		height: 1.125rem;
+	}
+}
+
+/* The color field's picker: a rounded, square swatch of the color itself, with
+   no browser frame around it. */
+@media screen {
+	.color-swatch {
+		width: 2.5rem;
+		height: 2.5rem;
+	}
+}
 .color-swatch {
 	padding: 0;
 	border: var(--outline-width-thin) solid var(--outline);

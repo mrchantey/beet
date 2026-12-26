@@ -1,0 +1,118 @@
+use super::*;
+use beet_core::prelude::*;
+use bevy::camera::Camera;
+use bevy::camera::OrthographicProjection;
+use bevy::camera::Projection;
+use bevy::camera::RenderTarget;
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
+use bevy::platform::sync::Arc;
+use bevy::render::camera::CameraRenderGraph;
+use bevy::render::view::Msaa;
+use bevy::render::view::screenshot::Screenshot;
+use bevy::window::Window;
+use bevy::window::WindowFocused;
+use bevy::window::WindowOccluded;
+use bevy::window::WindowRef;
+use core::sync::atomic::AtomicBool;
+use core::sync::atomic::AtomicU64;
+use core::sync::atomic::Ordering;
+
+/// On a [`PixelBuffer`] surface: its frames are shown, on the [`Window`] it is
+/// on or else on the image its [`RenderTarget`] names. The buffer is one a
+/// texture takes unchanged, [`PixelFormat::Bgra8888`].
+///
+/// The camera it requires draws nothing of a scene, only this surface, and is
+/// active for exactly the updates that owe it a frame.
+#[derive(Default, Component)]
+#[require(
+	Camera = Camera { is_active: false, ..default() },
+	CameraRenderGraph = CameraRenderGraph::new(PresentSurface),
+	Projection = Projection::Orthographic(OrthographicProjection::default_2d()),
+	Msaa = Msaa::Off
+)]
+#[component(on_add = SurfacePresenter::target_own_window)]
+pub struct SurfacePresenter {
+	/// Whether the window is hidden behind another, where showing a frame
+	/// waits on a compositor that asks for none.
+	is_occluded: bool,
+	frames: Arc<PresentedFrames>,
+}
+
+impl SurfacePresenter {
+	/// How many frames were shown, unmoved while nothing changes.
+	pub fn frame_count(&self) -> u64 {
+		self.frames.count.load(Ordering::Relaxed)
+	}
+
+	/// What the render world shares.
+	pub(super) fn frames(&self) -> &Arc<PresentedFrames> { &self.frames }
+
+	/// Hook: a surface on a window is shown there.
+	fn target_own_window(mut world: DeferredWorld, cx: HookContext) {
+		if world.get::<Window>(cx.entity).is_some()
+			&& let Some(mut target) = world.get_mut::<RenderTarget>(cx.entity)
+		{
+			*target = RenderTarget::Window(WindowRef::Entity(cx.entity));
+		}
+	}
+
+	/// System: a surface whose paint left damage is owed a frame, and one
+	/// owed a frame has its camera active for this update. A screenshot
+	/// captures what is drawn while it is taken, so it owes every surface one.
+	///
+	/// A window uncovered or focused is owed one too, a screen with no
+	/// compositor keeping nothing of what was covered.
+	pub(super) fn activate(
+		captures: Query<(), Added<Screenshot>>,
+		mut focuses: MessageReader<WindowFocused>,
+		mut occlusions: MessageReader<WindowOccluded>,
+		mut surfaces: Query<(&PixelBuffer, &mut Self, &mut Camera)>,
+	) {
+		for change in occlusions.read() {
+			if let Ok((_, mut presenter, _)) = surfaces.get_mut(change.window) {
+				presenter.is_occluded = change.occluded;
+				presenter.frames.owe();
+			}
+		}
+		for change in focuses.read().filter(|change| change.focused) {
+			if let Ok((_, presenter, _)) = surfaces.get_mut(change.window) {
+				presenter.frames.owe();
+			}
+		}
+		for (buffer, presenter, mut camera) in surfaces.iter_mut() {
+			if !buffer.damage().is_empty() || !captures.is_empty() {
+				presenter.frames.owe();
+			}
+			let is_active = presenter.frames.is_owed()
+				&& !presenter.is_occluded
+				&& buffer.size().min_element() > 0;
+			if camera.is_active != is_active {
+				camera.is_active = is_active;
+			}
+		}
+	}
+}
+
+/// A surface's frames, shared by the main world that paints them and the
+/// render world that shows them, a frame owed until one is shown: a swapchain
+/// may have no texture to give.
+#[derive(Default)]
+pub(crate) struct PresentedFrames {
+	is_owed: AtomicBool,
+	count: AtomicU64,
+}
+
+impl PresentedFrames {
+	fn owe(&self) { self.is_owed.store(true, Ordering::Relaxed); }
+
+	pub(super) fn is_owed(&self) -> bool {
+		self.is_owed.load(Ordering::Relaxed)
+	}
+
+	/// The frame owed was shown.
+	pub(super) fn show(&self) {
+		self.is_owed.store(false, Ordering::Relaxed);
+		self.count.fetch_add(1, Ordering::Relaxed);
+	}
+}

@@ -27,7 +27,10 @@ impl CliApp {
 		// facade's `BeetPlugins` links winit windowless (a capability, not a
 		// window); the binary owns the lifecycle (escape/close-to-exit,
 		// `BEET_SCREENSHOT` capture).
-		#[cfg(all(not(target_arch = "wasm32"), feature = "winit"))]
+		#[cfg(all(
+			not(target_arch = "wasm32"),
+			any(feature = "winit", feature = "window")
+		))]
 		app.add_plugins(crate::prelude::render_window_plugin);
 		app
 	}

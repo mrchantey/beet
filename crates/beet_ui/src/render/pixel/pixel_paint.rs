@@ -204,6 +204,7 @@ impl PixelNodes<'_, '_> {
 			box_model.content_rect(layout_rect),
 			-node.scroll_offset(),
 		);
+		let mut caret = None;
 		if let Ok(drawing) = self.drawings.get(node.entity) {
 			let placement = drawing.placement(content_rect);
 			for shape in &drawing.shapes {
@@ -248,23 +249,29 @@ impl PixelNodes<'_, '_> {
 					ink,
 				);
 			}
-		} else if let Some(text) = node
-			.marker()
-			.map(str::to_string)
-			.or_else(|| node.value().map(|value| value.to_string()))
+		} else if let Some((setting, lines)) =
+			place_own_text(node, content_rect, surface)
 		{
-			let setting = TextSetting::of(visual, surface);
-			let columns = setting.columns(content_rect.width().max(0) as u32);
-			let cell = setting.extent(UVec2::ONE).as_ivec2();
-			for (row, line) in
-				word_wrap(&text, columns, ' ').into_iter().enumerate()
-			{
-				let width = text_ext::display_width(&line) as u32;
-				let offset =
-					align_offset(width, columns, visual.text_align) as i32;
-				let origin = content_rect.min
-					+ IVec2::new(offset * cell.x, row as i32 * cell.y);
-				text_paints(&mut paints, origin, line, visual, setting, ink);
+			caret = lines
+				.last()
+				.map(|(rect, _)| IVec2::new(rect.max.x, rect.min.y));
+			for (rect, line) in lines {
+				text_paints(&mut paints, rect.min, line, visual, setting, ink);
+			}
+		}
+		// a focused text control shows where the next character lands
+		if node.takes_caret() {
+			let cell = TextSetting::of(visual, surface)
+				.extent(UVec2::ONE)
+				.as_ivec2();
+			let min = caret.unwrap_or(content_rect.min);
+			let max = min + IVec2::new((cell.x / 5).max(1), cell.y);
+			if max.x <= content_rect.max.x {
+				paints.push(Primitive::Rect {
+					rect: IRect::from_corners(min, max),
+					radii: [0.; 4],
+					color: foreground,
+				});
 			}
 		}
 
@@ -278,7 +285,7 @@ impl PixelNodes<'_, '_> {
 				geometry,
 				node.scrollbar_style(),
 				surface.metrics.scrollbar,
-				ink,
+				foreground,
 			);
 		}
 		paints

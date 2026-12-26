@@ -1,11 +1,11 @@
 //! `ColorField`: the color control, bound to a bevy `Color` field.
 //!
 //! Two controls over the one field. The browser shows its own
-//! `<input type="color">`, the picker; the terminal, which has no picker,
-//! paints that input as a swatch cell in the color it holds (the decorator's
-//! marker, see `decorate.rs`) beside a hex text field, the
-//! [`TERMINAL_ONLY`](classes::TERMINAL_ONLY) half, typed into as any text
-//! field is.
+//! `<input type="color">`, the picker; a surface beet paints itself, which has
+//! no picker, paints that input as a swatch in the color it holds (the
+//! decorator's marker, see `decorate.rs`) beside a hex text field, the
+//! [`PAINTED_ONLY`](classes::PAINTED_ONLY) half, typed into as any text field
+//! is.
 //!
 //! A field holds a `Color`, the color space enum it is stored as, and a hex
 //! is only how the two inputs show it: each input's own [`Value`] is that hex
@@ -20,7 +20,7 @@ use beet_core::prelude::*;
 use bevy::color::Alpha;
 
 /// A color control, optionally bound to a `Color` field: the browser's
-/// picker, and on the terminal a swatch beside a hex text field.
+/// picker, and on a surface beet paints a swatch beside a hex text field.
 ///
 /// `name` names the picker, the control a form submits, and `value` is an
 /// unbound control's resting color, which markup spells as a hex
@@ -69,7 +69,7 @@ pub fn ColorField(
 					classes::INPUT,
 					classes::INPUT_OUTLINED,
 					classes::COLOR_HEX,
-					classes::TERMINAL_ONLY,
+					classes::PAINTED_ONLY,
 				])}
 				{bound(ColorInputKind::Hex)}
 				{resting(ColorInputKind::Hex)}
@@ -326,7 +326,7 @@ mod test {
 		.xpect_contains("value=\"#f028a8\"");
 	}
 
-	/// The terminal paints a swatch and the hex beside it.
+	/// A painted surface shows a swatch and the hex beside it.
 	#[beet_core::test]
 	fn paints_a_swatch_and_its_hex() {
 		test_ext::render_charcell(

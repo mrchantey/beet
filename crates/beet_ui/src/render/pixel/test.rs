@@ -41,6 +41,21 @@ fn raster(world: &World, root: Entity) -> Raster {
 	Raster::from_rgba(buffer.size(), &buffer.to_rgba()).unwrap()
 }
 
+/// Each run of text painted, in paint order.
+fn painted_texts(world: &World, root: Entity) -> Vec<String> {
+	world
+		.get::<PixelBuffer>(root)
+		.unwrap()
+		.painted()
+		.unwrap()
+		.paints()
+		.filter_map(|paint| match &paint.primitive {
+			Primitive::Glyphs { text, .. } => Some(text.trim().to_string()),
+			_ => None,
+		})
+		.collect()
+}
+
 /// The text node holding `text`.
 fn text_node(world: &mut World, text: &str) -> Entity {
 	world
@@ -356,6 +371,55 @@ fn paints_list_markers_and_a_scrollbar() {
 		</div>
 	});
 	raster(&world, root).xpect_file_snapshot_as("list-and-scrollbar");
+}
+
+/// What a browser never lays out stays out of a page of pixels too: a hidden
+/// element, a hidden input and a select's options, its label the one chosen.
+#[beet_core::test]
+fn leaves_out_what_a_browser_does() {
+	let mut world = world(vec![]);
+	let root = paint(&mut world, UVec2::new(240, 120), rsx! {
+		<p>"shown"</p>
+		<p hidden>"absent"</p>
+		<input type="hidden" value="secret"/>
+		<select><option value="one">"One"</option><option>"Two"</option></select>
+	});
+	painted_texts(&world, root)
+		.xpect_eq(vec!["shown".to_string(), "One ▾".to_string()]);
+}
+
+/// A closed group's caret points right and an open one's down, the glyphs a
+/// terminal shows, where a browser rotates one.
+#[beet_core::test]
+fn a_group_says_whether_it_is_open() {
+	let mut world = world(vec![]);
+	let group = || Classes::new([classes::SIDEBAR_GROUP]);
+	let root = paint(&mut world, UVec2::new(240, 120), rsx! {
+		<details {group()}>
+			<summary>{crate::widgets::sidebar_caret_glyphs()}</summary>
+		</details>
+		<details {group()} open>
+			<summary>{crate::widgets::sidebar_caret_glyphs()}</summary>
+		</details>
+	});
+	painted_texts(&world, root)
+		.xpect_eq(vec!["▸".to_string(), "▾".to_string()]);
+}
+
+/// A checkbox is its whole box, in a line of text and as a row's own item.
+#[beet_core::test]
+fn paints_checkboxes() {
+	let mut world = world(vec![
+		Rule::class("row").with_value(DisplayProp, Display::Flex),
+	]);
+	let root = paint(&mut world, UVec2::new(160, 60), rsx! {
+		<p><input type="checkbox" class="checkbox"/>" idle"</p>
+		<div class="row">
+			<input type="checkbox" class="checkbox" checked/>
+			<span>"done"</span>
+		</div>
+	});
+	raster(&world, root).xpect_file_snapshot_as("checkboxes");
 }
 
 /// An svg's text sets in the bitmap face at its scaled size, centered on

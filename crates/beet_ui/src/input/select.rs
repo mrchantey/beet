@@ -1,7 +1,8 @@
-//! Native `<select>` dropdown interaction for the live TUI.
+//! The `<select>` dropdown of a surface Beet paints, which a browser draws
+//! itself.
 //!
 //! The closed control renders its selected option's label plus a caret as a
-//! [`Marker`] (its `<option>` children are `display: none` on the terminal,
+//! [`Marker`] (its `<option>` children are `display: none` there,
 //! like a browser's closed select). Activating the select — click, or Enter
 //! while focused — spawns a dropdown panel: an absolutely positioned element
 //! anchored below the control, overlaying subsequent content. Each option
@@ -412,7 +413,7 @@ fn ancestors_inclusive<'a>(
 	[entity].into_iter().chain(parents.iter_ancestors(entity))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "tui"))]
 mod test {
 	use super::*;
 	use crate::render::charcell::test_host::TestHost;
