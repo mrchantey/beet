@@ -1,10 +1,10 @@
 //! [`LocalDevice`]: what the device of whoever is at this process's own
-//! terminal or window keeps for them.
+//! terminal, window or screen keeps for them.
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
 
-/// Keeps what whoever is at this process's own terminal or window saves on
+/// Keeps what whoever is at this process's own terminal, window or screen saves on
 /// their device, for each package it opens ([`DeviceSpaces`]), signed in or
 /// not, while the process is theirs alone ([`SoleUser`]).
 ///

@@ -332,7 +332,7 @@ impl Plugin for RouterPlugin {
 			));
 			// their device let go once anybody else is served
 			#[cfg(all(
-				any(feature = "tui", feature = "window"),
+				feature = "surface_input",
 				feature = "native",
 				not(target_arch = "wasm32")
 			))]

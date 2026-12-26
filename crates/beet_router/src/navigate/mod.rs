@@ -55,15 +55,15 @@ pub use session_theme::*;
 mod record_params_sync;
 #[cfg(feature = "std")]
 pub use record_params_sync::*;
-// the device of whoever is at this process's own terminal or window
+// the device of whoever is at this process's own terminal, window or screen
 #[cfg(all(
-	any(feature = "tui", feature = "window"),
+	feature = "surface_input",
 	feature = "native",
 	not(target_arch = "wasm32")
 ))]
 mod local_device;
 #[cfg(all(
-	any(feature = "tui", feature = "window"),
+	feature = "surface_input",
 	feature = "native",
 	not(target_arch = "wasm32")
 ))]

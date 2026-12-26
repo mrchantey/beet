@@ -103,6 +103,7 @@ mod test {
 	use beet_core::prelude::*;
 	use bevy::asset::AssetId;
 	use bevy::asset::RenderAssetUsages;
+	use bevy::camera::Camera;
 	use bevy::camera::RenderTarget;
 	use bevy::ecs::entity::EntityHash;
 	use bevy::image::Image;
@@ -518,5 +519,35 @@ mod test {
 		step_until(&mut app, |app| frame_count(app, surface) > count);
 		let shown = read_back(&mut app, &image);
 		differences(&app, surface, &shown).xpect_empty();
+	}
+
+	/// A surface no longer shown is painted for whatever else shows it, and
+	/// shown again as if for the first time.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn is_shown_again() {
+		let size = UVec2::new(200, 100);
+		let (mut app, surface, image) =
+			presented(page(), SurfacePainter::Gpu, size, 1.);
+		for _ in 0..2 {
+			SurfacePresenter::remove_from(
+				&mut app.world_mut().entity_mut(surface),
+			);
+			app.update();
+			app.update();
+			let entity = app.world().entity(surface);
+			entity.contains::<Camera>().xpect_false();
+			let buffer = entity.get::<PixelBuffer>().unwrap();
+			buffer.is_rastered().xpect_true();
+			buffer.bytes().is_empty().xpect_false();
+			app.world_mut().entity_mut(surface).insert((
+				SurfacePresenter::default(),
+				SurfacePainter::Gpu,
+				RenderTarget::Image(image.clone().into()),
+			));
+			step_until(&mut app, |app| frame_count(app, surface) > 0);
+			let shown = read_back(&mut app, &image);
+			differences(&app, surface, &shown).xpect_empty();
+		}
 	}
 }
