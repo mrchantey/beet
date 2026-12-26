@@ -4,7 +4,7 @@
 //! ([`UnsavedRecord::CLASS`]), one its url no longer says
 //! ([`RecordParamsStale::classes`]), and a listed row's, the file a user's
 //! patch lies over ([`RowMark::Changed`]) and the row its list has open
-//! ([`OpenedRow::CLASS`]). The other row marks it declares and leaves alone
+//! ([`OpenRow::CLASS`]). The other row marks it declares and leaves alone
 //! ([`row_marks`]), a page's to style.
 //!
 //! The web underlines what an element shows of the record, the terminal
@@ -88,17 +88,17 @@ pub fn record_changed() -> Rule {
 /// The row its list has open, filled with the secondary container.
 pub fn record_open() -> Rule {
 	Rule::new()
-		.with_selector(Selector::class(OpenedRow::CLASS))
+		.with_selector(Selector::class(OpenRow::CLASS))
 		.with_token(style::properties::BackgroundColor, colors::SecondaryContainer).unwrap()
 }
 
-/// The row marks a page alone styles, a `published` file, a `created`
+/// The row marks a page alone styles, an `upstream` file, a `created`
 /// record and a file its author may commit ([`CommittableRow::CLASS`]),
 /// declared with nothing set, so each is a known class wherever a list
 /// renders, and a page reaches what sits in a row by `within`.
 pub fn row_marks() -> Rule {
 	Rule::new().with_selector(Selector::AnyOf(vec![
-		Selector::class(RowMark::Published.class()),
+		Selector::class(RowMark::Upstream.class()),
 		Selector::class(RowMark::Created.class()),
 		Selector::class(CommittableRow::CLASS),
 	]))

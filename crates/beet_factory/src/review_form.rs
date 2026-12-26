@@ -45,7 +45,7 @@ pub fn ReviewForm(
 	answers: Query<&AnswerReview>,
 	sessions: Query<&RunnerSessions>,
 ) -> Result<impl Bundle> {
-	let cx = stack.current();
+	let cx = stack.current()?;
 	let Some(page) = ReviewPage::parse(&cx.current_path().to_string()) else {
 		return rsx! {}.xok();
 	};

@@ -128,11 +128,12 @@ impl UserTheme {
 	}
 
 	/// Observer: read each surface's layers again as every layer is, ie what
-	/// its user set on another device.
+	/// its user set on another device. A surface with no session of its own,
+	/// ie a tab's, keeps what it was given.
 	#[cfg(feature = "scene")]
 	pub(crate) fn follow(
 		_ev: On<beet_scene::prelude::LayersRefreshed>,
-		surfaces: Query<Entity, With<UserTheme>>,
+		surfaces: Query<Entity, (With<UserTheme>, With<SessionTableStore>)>,
 		mut commands: Commands,
 	) {
 		for surface in surfaces.iter() {

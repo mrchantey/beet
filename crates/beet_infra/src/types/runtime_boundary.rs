@@ -1,5 +1,5 @@
-//! The ceiling on what a deploy of an app may create, LOWERED from the IAM
-//! policy documents its stacks render.
+//! The ceiling on what a deploy of a stack name may create, LOWERED from the
+//! IAM policy documents its stacks render.
 
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -8,13 +8,14 @@ use beet_core::prelude::*;
 /// may do) and [`IamPolicy`] (what one running process may do): the
 /// **permissions boundary**, a managed policy attached to a principal AS its
 /// boundary, capping what that principal can ever do whatever its own policies
-/// say. One per app and STAGE, named `<stack-name>--<stage>--runtime-boundary`
-/// (ie `beetmania--prod--runtime-boundary`).
+/// say. One per stack name and STAGE, named
+/// `<stack-name>--<stage>--runtime-boundary` (ie
+/// `beetmania--prod--runtime-boundary`).
 ///
 /// ## What it is for
 ///
-/// The AWS deploy credential holds `iam:*` on its own app's names, which bounds
-/// what it can REACH but not what it can GRANT: three calls create
+/// The AWS deploy credential holds `iam:*` on names under its own stack name,
+/// which bounds what it can REACH but not what it can GRANT: three calls create
 /// `role/<stack-name>--prod--x`, attach the AWS-managed `AdministratorAccess`
 /// to it (the resource `iam:AttachRolePolicy` checks is the role, which is in
 /// scope) and pass it to a compute the same policy may create. The boundary
@@ -24,22 +25,23 @@ use beet_core::prelude::*;
 ///
 /// ## What it holds, and why it is derived rather than written
 ///
-/// The union of every IAM policy document the app's stacks render: each
+/// The union of every IAM policy document the stack name's stacks render: each
 /// `aws_iam_role_policy`, `aws_iam_user_policy` and `aws_iam_policy` body ([`IamPolicy`]'s
 /// lowering of the stack's declared grants plus whatever each compute seeds for
 /// itself), plus the AWS-managed policies those principals attach. So it says
-/// exactly "no principal this app creates may ever exceed this app's runtime
-/// needs", and it says it in the same words the runtime identities do.
+/// exactly "no principal this stack name creates may ever exceed this stack
+/// name's runtime needs", and it says it in the same words the runtime
+/// identities do.
 ///
 /// Deriving it from the RENDER rather than from the account is what makes the
 /// superset check meaningful: the render is the configuration, the account is
 /// what past applies produced, and a diff between them is a real finding.
 ///
 /// A managed policy AWS owns is mirrored verbatim, `Resource: "*"` included.
-/// Narrowing `AWSLambdaBasicExecutionRole`'s `logs:*` to the app's own groups
-/// would be tighter and is a change to prove against a live runtime rather than
-/// to guess: an intersection is silent, so a boundary one pattern short of what
-/// a function needs stops its logs with no error anywhere.
+/// Narrowing `AWSLambdaBasicExecutionRole`'s `logs:*` to the stack name's own
+/// groups would be tighter and is a change to prove against a live runtime
+/// rather than to guess: an intersection is silent, so a boundary one pattern
+/// short of what a function needs stops its logs with no error anywhere.
 ///
 /// ## The cost, which is real
 ///
@@ -50,8 +52,8 @@ use beet_core::prelude::*;
 /// converges both policies from one render.
 #[derive(Debug, Clone)]
 pub struct RuntimeBoundary {
-	/// The app the boundary caps, ie `beet-site`.
-	app: SmolStr,
+	/// The stack name the boundary caps, ie `beet-site`.
+	stack_name: SmolStr,
 	/// The stage, since the content is one stage's and the names it grants are
 	/// that stage's alone.
 	stage: StageName,
@@ -124,10 +126,10 @@ impl RuntimeBoundary {
 	const ARN_SHAPES: &'static [(&'static str, &'static str, &'static str)] =
 		&[("aws_lambda_function", "lambda", "function")];
 
-	/// A boundary for one stage of `app`.
-	pub fn new(app: impl Into<SmolStr>, stage: StageName) -> Self {
+	/// A boundary for one stage of `stack_name`.
+	pub fn new(stack_name: impl Into<SmolStr>, stage: StageName) -> Self {
 		Self {
-			app: app.into(),
+			stack_name: stack_name.into(),
 			stage,
 			statements: Vec::new(),
 		}
@@ -140,15 +142,15 @@ impl RuntimeBoundary {
 	/// The managed policy this lowering writes, ie
 	/// `beet-site--prod--runtime-boundary`.
 	///
-	/// **Per stage, not per app**, unlike the deploy policy beside it. A
+	/// **Per stage, not per stack name**, unlike the deploy policy beside it. A
 	/// launch renders ONE stage, so the names a boundary grants are that
 	/// stage's: a prod-derived boundary worn by a dev role would intersect
 	/// with the dev role's own policy to nothing, and the dev process would
 	/// fail to read its own bucket with no error anywhere. The deploy policy
-	/// can be per app because every name it scopes is stage-independent; a
-	/// boundary's content is not.
+	/// can be per stack name because every name it scopes is stage-independent;
+	/// a boundary's content is not.
 	pub fn policy_name(&self) -> String {
-		format!("{}--{}--{}", self.app, self.stage, Self::SUFFIX)
+		format!("{}--{}--{}", self.stack_name, self.stage, Self::SUFFIX)
 	}
 
 	/// The boundary arn every principal this stack renders must carry,
@@ -188,8 +190,8 @@ impl RuntimeBoundary {
 
 	/// Every principal `config` renders, as `(kind, name)` where kind is
 	/// `role` or `user`: what a mint asks the account about to learn whether
-	/// this app's deploys are capped yet, which is what decides whether its
-	/// deploy policy may carry the boundary conditions.
+	/// this stack name's deploys are capped yet, which is what decides whether
+	/// its deploy policy may carry the boundary conditions.
 	pub fn principals(
 		config: &terra::Config,
 	) -> Result<Vec<(&'static str, SmolStr)>> {
@@ -214,13 +216,13 @@ impl RuntimeBoundary {
 		principals.xok()
 	}
 
-	/// Whether the app's stacks render no principal at all, in which case there
-	/// is nothing to cap and no policy to create: an empty `Statement` list is
-	/// not a valid IAM document.
+	/// Whether the stack name's stacks render no principal at all, in which
+	/// case there is nothing to cap and no policy to create: an empty
+	/// `Statement` list is not a valid IAM document.
 	pub fn is_empty(&self) -> bool { self.statements.is_empty() }
 
-	/// Lower one of the app's stacks: every inline policy its blocks rendered
-	/// and every managed policy they attach.
+	/// Lower one of the stack name's stacks: every inline policy its blocks
+	/// rendered and every managed policy they attach.
 	pub fn lower(mut self, config: &terra::Config) -> Result<Self> {
 		for (resource_type, _) in Self::PRINCIPAL_TYPES {
 			for (label, body) in config.resources_of_type(resource_type) {
@@ -315,8 +317,8 @@ impl RuntimeBoundary {
 	}
 
 	/// Add `statement` under a `Sid` derived from `prefix`, unless an identical
-	/// statement is already held: two principals of one app routinely read the
-	/// same bucket, and the union is a set.
+	/// statement is already held: two principals of one stack name routinely
+	/// read the same bucket, and the union is a set.
 	fn push(&mut self, prefix: String, mut statement: Value) {
 		let sid = format!(
 			"{prefix}{}",
@@ -358,8 +360,8 @@ impl RuntimeBoundary {
 	}
 
 	/// A `Sid` fragment from a resource label: alphanumeric only, as IAM
-	/// requires, and with the app's own prefix dropped since every statement
-	/// here carries it.
+	/// requires, and with the stack name's own prefix dropped since every
+	/// statement here carries it.
 	fn sid(label: &str) -> String {
 		label
 			.split("__")
@@ -619,8 +621,8 @@ mod test {
 		));
 	}
 
-	/// The union is a set: two principals of one app routinely read the same
-	/// bucket, and the boundary says so once.
+	/// The union is a set: two principals of one stack name routinely read the
+	/// same bucket, and the boundary says so once.
 	#[beet_core::test]
 	fn identical_statements_render_once() {
 		let (scope, _dir) = RenderScope::test_render(|parent| {
@@ -742,7 +744,7 @@ mod test {
 	}
 
 	/// A `Sid` must be unique within one document, so a statement's own is
-	/// prefixed by the resource it came from, with the app's name dropped.
+	/// prefixed by the resource it came from, with the stack name dropped.
 	#[beet_core::test]
 	fn sids_are_unique_and_readable() {
 		let mut config = terra::Config::new();

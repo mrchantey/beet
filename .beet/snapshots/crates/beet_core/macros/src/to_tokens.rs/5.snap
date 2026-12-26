@@ -1,4 +1,4 @@
-impl beet_core::prelude::TokenizeSelf for MyEnum {
+impl beet_core::prelude::TokenizeSelf for ExampleEnum {
     fn self_tokens(&self, tokens: &mut beet_core::exports::proc_macro2::TokenStream) {
         use beet_core::exports::quote;
         use beet_core::exports::proc_macro2;
@@ -7,7 +7,7 @@ impl beet_core::prelude::TokenizeSelf for MyEnum {
                 tokens
                     .extend(
                         quote::quote! {
-                            MyEnum::A
+                            ExampleEnum::A
                         },
                     );
             }
@@ -16,7 +16,7 @@ impl beet_core::prelude::TokenizeSelf for MyEnum {
                 tokens
                     .extend(
                         quote::quote! {
-                            MyEnum::B(# field0)
+                            ExampleEnum::B(# field0)
                         },
                     );
             }
@@ -25,7 +25,7 @@ impl beet_core::prelude::TokenizeSelf for MyEnum {
                 tokens
                     .extend(
                         quote::quote! {
-                            MyEnum::C { value : # value }
+                            ExampleEnum::C { value : # value }
                         },
                     );
             }

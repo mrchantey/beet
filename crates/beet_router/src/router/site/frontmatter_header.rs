@@ -29,8 +29,8 @@ pub fn FrontmatterHeader(
 	bodies: Query<&FrontmatterBody>,
 	routes: AncestorQuery<&FrontmatterBody>,
 	pages: Query<&ScenePage>,
-) -> impl Bundle {
-	let cx = stack.current();
+) -> Result<impl Bundle> {
+	let cx = stack.current()?;
 	let is_index = pages.get(cx.route()).is_ok_and(ScenePage::is_folder_index);
 	let body = bodies.get(cx.content()).ok().copied().or_else(|| {
 		(!is_index)
@@ -40,7 +40,7 @@ pub fn FrontmatterHeader(
 	let header = body
 		.zip(metas.get(cx.content()).ok())
 		.map(|(body, meta)| frontmatter_header(body, meta));
-	rsx! { {header} }
+	rsx! { {header} }.xok()
 }
 
 /// The fields of `meta` that `body` declares, in [`FrontmatterBody`]'s order,

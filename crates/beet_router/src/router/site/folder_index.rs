@@ -149,7 +149,7 @@ pub fn FolderIndex(
 	cards: SocialCardQuery,
 	types: Res<AppTypeRegistry>,
 ) -> Result<impl Bundle> {
-	let cx = stack.current();
+	let cx = stack.current()?;
 	let linked = linked.get(cx.route())?;
 	let listing = FolderListing {
 		files: linked.package().files(),

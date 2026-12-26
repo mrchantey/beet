@@ -246,7 +246,7 @@ impl BlobStore {
 
 	/// Component hook that reads a concrete store component from
 	/// the entity and inserts a [`BlobStore`] wrapping it.
-	/// Use with `#[component(on_insert = BlobStore::on_insert::<MyStore>)]`.
+	/// Use with `#[component(on_insert = BlobStore::on_insert::<ExampleStore>)]`.
 	pub fn on_insert<T: Component + Clone + BlobProvider>(
 		mut world: DeferredWorld,
 		cx: HookContext,

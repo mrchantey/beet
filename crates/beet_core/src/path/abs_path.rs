@@ -152,7 +152,7 @@ mod std_ext {
 		}
 
 		/// Create a new [`AbsPath`] from a path relative to `CARGO_MANIFEST_DIR`,
-		/// which will be the `crates/my_crate` dir in the case of a workspace.
+		/// which will be the `crates/example_crate` dir in the case of a workspace.
 		/// This is particularly useful inside of `build.rs` files.
 		/// ## Errors
 		/// If the cwd cannot be resolved.

@@ -808,9 +808,10 @@ impl StalwartBlock {
 				})
 				.to_json_string()
 				.into(),
-				// every principal a credentialed deploy creates is capped by its app's
-				// boundary, which is what stops an `iam:*` on this app's names
-				// from being a route to an administrator
+				// every principal a credentialed deploy creates is capped by
+				// its stack name's boundary, which is what stops an `iam:*` on
+				// names under this stack name from being a route to an
+				// administrator
 				permissions_boundary: boundary,
 				..default()
 			},
@@ -912,9 +913,10 @@ impl StalwartBlock {
 		let user = ResourceDef::new_primary(
 			stack.resource_ident(self.build_label("ses-user")),
 			AwsIamUserDetails {
-				// every principal a credentialed deploy creates is capped by its app's
-				// boundary, which is what stops an `iam:*` on this app's names
-				// from being a route to an administrator
+				// every principal a credentialed deploy creates is capped by
+				// its stack name's boundary, which is what stops an `iam:*` on
+				// names under this stack name from being a route to an
+				// administrator
 				permissions_boundary: RuntimeBoundary::arn(stack, config)?,
 				..default()
 			},

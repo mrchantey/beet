@@ -15,9 +15,9 @@
 //! ```
 //! # use beet_core::prelude::*;
 //! #[derive(EntityTargetEvent)]
-//! struct MyEvent;
+//! struct ExampleEvent;
 //!
-//! fn log_event(ev: On<MyEvent>) {}
+//! fn log_event(ev: On<ExampleEvent>) {}
 //!
 //! #[derive(Component)]
 //! #[component(on_add = hook_ext::observe(log_event))]

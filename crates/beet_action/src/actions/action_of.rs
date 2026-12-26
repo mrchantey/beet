@@ -67,7 +67,7 @@ pub struct Actions(Vec<Entity>);
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_action::prelude::*;
-/// fn my_system(targets: ActionOfQuery<&Transform>) {
+/// fn example_system(targets: ActionOfQuery<&Transform>) {
 /// 	for action in [Entity::PLACEHOLDER] {
 /// 		if let Ok(transform) = targets.get(action) {
 /// 			let _ = transform;

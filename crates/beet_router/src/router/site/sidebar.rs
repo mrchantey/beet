@@ -59,7 +59,7 @@ pub fn RouteHead(
 	standard_site: StandardSiteQuery,
 	pkg: Res<RuntimeConfig>,
 ) -> Result<impl Bundle> {
-	let cx = stack.current();
+	let cx = stack.current()?;
 	// the route's own metadata, read off the rendered content exactly as the
 	// `<title>` binding resolves it, so the social card previews this page.
 	let meta = metas.get(cx.content()).cloned().unwrap_or_default();
@@ -190,8 +190,8 @@ pub fn RouteSidebar(
 	stack: Res<RequestContextStack>,
 	trees: Query<&RouteTree>,
 	metas: Query<(Option<&DocMeta>, &RouteMeta)>,
-) -> impl Bundle {
-	let cx = stack.current();
+) -> Result<impl Bundle> {
+	let cx = stack.current()?;
 	let is_prod = BootstrapConfig::get().is_prod();
 	let nodes = trees
 		.get(cx.router())
@@ -213,7 +213,7 @@ pub fn RouteSidebar(
 			state.collect(tree)
 		})
 		.unwrap_or_default();
-	rsx! { <Sidebar nodes=nodes/> }
+	rsx! { <Sidebar nodes=nodes/> }.xok()
 }
 
 /// Per-route override for a sidebar entry, derived from the page's

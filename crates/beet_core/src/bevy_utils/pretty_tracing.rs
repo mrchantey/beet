@@ -451,18 +451,18 @@ mod test {
 		tracing::trace!(target: "beet_net::server", "beet trace");
 		tracing::debug!(target: "beet_infra::deploy", "beet debug");
 		tracing::info!(target: "beet_cli", "cli info");
-		tracing::debug!(target: "my_app::main", "runtime debug");
+		tracing::debug!(target: "example_app::main", "runtime debug");
 		tracing::debug!(target: "rustls::client::hs", "rustls debug");
 		tracing::info!(target: "russh::client", "dependency info");
 		tracing::debug!(target: "russh::client", "dependency debug");
 		tracing::warn!(target: "hyper_util::client", "hyper warn");
 	}
 
-	/// The tracing of a runtime whose crate is `my_app`, logging at `debug`.
-	fn my_app() -> PrettyTracing {
+	/// The tracing of a runtime whose crate is `example_app`, logging at `debug`.
+	fn example_app() -> PrettyTracing {
 		PrettyTracing {
 			default_level: tracing::Level::DEBUG,
-			own_targets: vec!["beet".into(), "my_app".into()],
+			own_targets: vec!["beet".into(), "example_app".into()],
 			..default()
 		}
 	}
@@ -472,7 +472,7 @@ mod test {
 	/// handshake into every deploy).
 	#[crate::test]
 	fn dependencies_only_warn() {
-		captured(my_app(), None, emit_levels)
+		captured(example_app(), None, emit_levels)
 			.xpect_contains("beet debug")
 			.xpect_contains("cli info")
 			.xpect_contains("runtime debug")
@@ -489,7 +489,7 @@ mod test {
 	/// raises a dependency, and [`PrettyTracing::filter`] wins over both.
 	#[crate::test]
 	fn the_environment_overrides() {
-		captured(my_app(), Some("info,russh=debug"), emit_levels)
+		captured(example_app(), Some("info,russh=debug"), emit_levels)
 			.xpect_contains("cli info")
 			.xpect_contains("dependency debug")
 			.xnot()
@@ -498,7 +498,7 @@ mod test {
 			.xpect_contains("rustls debug");
 		let traced = PrettyTracing {
 			filter: "trace".into(),
-			..my_app()
+			..example_app()
 		};
 		captured(traced, Some("info"), emit_levels)
 			.xpect_contains("beet trace")

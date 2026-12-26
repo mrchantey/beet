@@ -26,6 +26,7 @@
 //! [`BlobCache`]: beet_net::prelude::BlobCache
 #[cfg(feature = "json")]
 mod account_tables;
+mod compiled_entries;
 #[cfg(feature = "json")]
 mod home_sync;
 mod linked_package;
@@ -44,6 +45,7 @@ mod scene_set;
 mod user_request;
 #[cfg(feature = "json")]
 pub(crate) use account_tables::*;
+pub use compiled_entries::*;
 #[cfg(feature = "json")]
 pub use home_sync::*;
 pub use linked_package::*;

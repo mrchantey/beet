@@ -523,18 +523,13 @@ fn primitive_or_reference(name: &str) -> ValueSchema {
 }
 
 /// Read a field descriptor's commit-time resolution policy: `"default"` names a
-/// literal to backfill, `"computed"` a script to run. Absent means the field
+/// literal to backfill. Absent means the field
 /// declares no resolution, so a commit that would leave it required-but-absent
 /// is rejected.
 fn on_missing(descriptor: &Value) -> Result<Option<OnMissing>> {
 	let Ok(map) = descriptor.as_map() else {
 		return Ok(None);
 	};
-	if let Some(script) = str_field(map, "computed") {
-		return Ok(Some(OnMissing::Computed {
-			script: script.to_string(),
-		}));
-	}
 	map.get("default")
 		.ok()
 		.map(|value| OnMissing::Default(value.clone()))

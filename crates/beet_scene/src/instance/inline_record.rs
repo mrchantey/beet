@@ -285,24 +285,58 @@ impl LayeredRecord {
 	/// newer, and is what the others read next.
 	#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 	pub(crate) fn follow(world: &mut World) {
-		let shown = world
+		let shown = Self::shown(world, |_, _| true);
+		Self::read_shown(world, shown);
+	}
+
+	/// Read every copy of the record `id` of `records`' user shown in this
+	/// world again, ie one page open in two sessions, now a write of it made
+	/// through one has landed: nothing where it is shown once.
+	fn follow_copies(world: &mut World, id: &RecordId, records: &Records) {
+		let shown = Self::shown(world, |shown_id, shown_records| {
+			shown_id == id && shown_records.same_user(records)
+		});
+		if shown.len() > 1 {
+			Self::read_shown(world, shown);
+		}
+	}
+
+	/// Each record shown that has loaded and is in no draft, kept by the
+	/// layers `filter` takes.
+	fn shown(
+		world: &mut World,
+		filter: impl Fn(&RecordId, &Records) -> bool,
+	) -> Vec<ShownRecord> {
+		world
 			.query_once::<(Entity, &Record, &RecordDefault, Ref<Self>)>()
 			.into_iter()
 			.filter(|(_, _, _, layered)| layered.loaded)
 			.filter_map(|(entity, record, default, layered)| {
 				let id = record.id.clone()?;
-				(!layered.in_draft(&id)).then(|| {
-					(
+				(!layered.in_draft(&id) && filter(&id, &layered.records)).then(
+					|| ShownRecord {
 						entity,
 						id,
-						default.0.clone(),
-						layered.records.clone(),
-						layered.last_changed(),
-					)
-				})
+						default: default.0.clone(),
+						records: layered.records.clone(),
+						since: layered.last_changed(),
+					},
+				)
 			})
-			.collect::<Vec<_>>();
-		for (entity, id, default, records, since) in shown {
+			.collect()
+	}
+
+	/// Read each of `shown` from its layers and show what it reads
+	/// ([`show_stored`](Self::show_stored)).
+	fn read_shown(world: &mut World, shown: Vec<ShownRecord>) {
+		for ShownRecord {
+			entity,
+			id,
+			default,
+			records,
+			since,
+		} in shown
+		{
 			world.entity_mut(entity).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
 					let stored = records.stored(&id).await?;
@@ -377,7 +411,15 @@ impl LayeredRecord {
 		// a write still on its way is newer than what the store answered
 		let records = layered.records.clone();
 		let mut writes = world.resource_mut::<RecordWrites>();
-		let read = writes.latest(id, &records).unwrap_or(read);
+		let read = match writes.latest(id, &records) {
+			Some(mut sent) => {
+				if let Some(sent) = &mut sent {
+					records.hide_undeclared(id, sent);
+				}
+				sent
+			}
+			None => read,
+		};
 		// and one that failed is no part of it, so what is written next
 		// changes what was read now
 		writes.forget_failed(id, &records);
@@ -452,22 +494,115 @@ impl LayeredRecord {
 
 	/// `entity` and the elements its record is shown by: itself where it is
 	/// one, else each element directly under it, as a listed row's cloned
-	/// `<template>` holds its `<li>`. What a mark of the record lands on.
+	/// `<template>` holds its `<li>`, and the element of each field bound to
+	/// it from beyond those, ie in an instance passed the record. What a mark
+	/// of the record lands on.
 	pub fn marked(world: &World, entity: Entity) -> Vec<Entity> {
 		let Ok(holder) = world.get_entity(entity) else {
 			return default();
 		};
+		let is_element =
+			|entity: Entity| world.get::<Element>(entity).is_some();
 		let mut marked = vec![entity];
-		if !holder.contains::<Element>() {
+		if !is_element(entity) {
 			marked.extend(
 				holder
 					.get::<Children>()
 					.into_iter()
 					.flat_map(|children| children.iter())
-					.filter(|child| world.get::<Element>(*child).is_some()),
+					.filter(|child| is_element(*child)),
 			);
 		}
+		let bound = holder
+			.get::<Fields>()
+			.into_iter()
+			.flat_map(|fields| fields.iter())
+			.filter_map(|field| Self::showing(world, field, &marked))
+			.collect::<HashSet<_>>();
+		marked.extend(bound);
 		marked
+	}
+
+	/// The element showing `field`, itself or the nearest above it: `None`
+	/// where an element of `marked` holds it, whose mark covers it, or where
+	/// it has a record of its own, whose marks it carries.
+	fn showing(
+		world: &World,
+		field: Entity,
+		marked: &[Entity],
+	) -> Option<Entity> {
+		let mut above = core::iter::successors(Some(field), |entity| {
+			world.get::<ChildOf>(*entity).map(ChildOf::parent)
+		})
+		.filter(|entity| world.get::<Element>(*entity).is_some())
+		.peekable();
+		let showing = *above.peek()?;
+		let is_covered = above.any(|element| marked.contains(&element));
+		(!is_covered && world.get::<Record>(showing).is_none())
+			.then_some(showing)
+	}
+
+	/// Observer: a field bound to a record already marked, ie in an instance
+	/// built since, carries its marks.
+	pub(crate) fn mark_bound(
+		ev: On<Insert<FieldOf>>,
+		fields: Query<&FieldOf>,
+		marks: Query<(Option<&RecordFailure>, Has<UnsavedRecord>)>,
+		mut commands: Commands,
+	) {
+		let Ok(record) = fields.get(ev.entity).map(|field| field.record) else {
+			return;
+		};
+		let Ok((failure, is_unsaved)) = marks.get(record) else {
+			return;
+		};
+		if failure.is_none() && !is_unsaved {
+			return;
+		}
+		let (field, failure) = (ev.entity, failure.cloned());
+		commands.queue(move |world: &mut World| {
+			let marked = Self::marked(world, record);
+			let Some(showing) = Self::showing(world, field, &[])
+				.filter(|showing| marked.contains(showing))
+			else {
+				return;
+			};
+			let mut showing = world.entity_mut(showing);
+			if let Some(failure) = failure {
+				showing.insert(failure);
+			}
+			if is_unsaved {
+				showing.insert(UnsavedRecord);
+			}
+		});
+	}
+
+	/// Observer: an element whose field leaves a marked record, ie bound to
+	/// another, loses the marks it carried for it.
+	pub(crate) fn unmark_unbound(
+		ev: On<Discard<FieldOf>>,
+		fields: Query<&FieldOf>,
+		marks: Query<(), Or<(With<RecordFailure>, With<UnsavedRecord>)>>,
+		mut commands: Commands,
+	) {
+		let Ok(record) = fields.get(ev.entity).map(|field| field.record) else {
+			return;
+		};
+		if !marks.contains(record) {
+			return;
+		}
+		let field = ev.entity;
+		commands.queue(move |world: &mut World| {
+			// covered or still bound through another field, it keeps them
+			let Some(showing) = Self::showing(world, field, &[]) else {
+				return;
+			};
+			if !Self::marked(world, record).contains(&showing) {
+				world
+					.entity_mut(showing)
+					.remove::<(RecordFailure, UnsavedRecord)>();
+			}
+		});
 	}
 
 	/// Store what each changed layered record now sets over its default, or
@@ -500,6 +635,16 @@ impl LayeredRecord {
 	}
 }
 
+/// A record shown, as it was when it is to be read again.
+struct ShownRecord {
+	entity: Entity,
+	id: RecordId,
+	default: Value,
+	records: Records,
+	/// When what it shows last changed.
+	since: Tick,
+}
+
 /// The inline records on their way to their stores, one write in flight per
 /// record and the latest behind it, so a burst of edits ends on the last, and
 /// none of them an entity's, so an edit outlives the page it was made on and
@@ -524,6 +669,8 @@ struct RecordWriting {
 	set: Option<Value>,
 	/// Whether `set` has yet to be sent.
 	waiting: bool,
+	/// Dropped with the write once every edit of the record has landed.
+	landed: Vec<OnceValue<()>>,
 }
 
 impl RecordWrites {
@@ -575,12 +722,15 @@ impl RecordWrites {
 			read,
 			set,
 			waiting: true,
+			landed: default(),
 		});
 		world.run_async_local(async move |world: AsyncWorld| {
+			let mut landed = true;
 			while let Some((read, set)) =
 				Self::next(&world, &id, &records).await
 			{
 				let stored = records.change_from(&id, read.as_ref(), set).await;
+				landed = stored.is_ok();
 				if let Err(err) = stored {
 					let (id, records) = (id.clone(), records.clone());
 					world
@@ -593,6 +743,16 @@ impl RecordWrites {
 						.await;
 				}
 			}
+			// no longer on its way, so what each copy reads is what it is,
+			// while an edit that failed stays where it was made
+			if !landed {
+				return;
+			}
+			world
+				.with(move |world: &mut World| {
+					LayeredRecord::follow_copies(world, &id, &records)
+				})
+				.await;
 		});
 	}
 
@@ -625,6 +785,32 @@ impl RecordWrites {
 			.map(|(.., read)| read)
 	}
 
+	/// Send every edit made of a record `records` keeps, then wait for each
+	/// write of one to land, or fail.
+	pub(super) async fn land(world: &AsyncWorld, records: &Records) {
+		let records = records.clone();
+		let landing = world
+			.with(move |world: &mut World| {
+				// skipped where nothing changed, so there is nothing to send
+				world.run_system_cached(LayeredRecord::store_changed).ok();
+				world
+					.resource_mut::<Self>()
+					.writing
+					.iter_mut()
+					.filter(|write| write.records.same_user(&records))
+					.map(|write| {
+						let (landed, landing) = OnceValue::oneshot();
+						write.landed.push(landed);
+						landing
+					})
+					.collect::<Vec<_>>()
+			})
+			.await;
+		for landing in landing {
+			landing.answer().await;
+		}
+	}
+
 	/// Take the write of `id` waiting to be sent, forgetting the record once
 	/// none is.
 	async fn next(
@@ -655,14 +841,13 @@ impl RecordWrites {
 /// the page. A restructure orphans the records below what it moved, unless a
 /// `bx:ref` names the entity, which keeps its key wherever it moves.
 ///
-/// A scene is checked as its records are placed, so one left with none is
-/// not.
+/// A scene is checked as its records are placed, and as it is laid where a
+/// row names it, so one left with no record still says what it lost.
 #[derive(Debug, Default, Resource)]
 pub struct RecordOrphans {
 	/// Every orphan, by name.
 	found: Vec<RecordId>,
-	/// The scenes with records placed since the last check, and the layers
-	/// keeping them.
+	/// The scenes to check, and the layers keeping their records.
 	unchecked: Vec<(DocPath, Records)>,
 }
 
@@ -671,7 +856,7 @@ impl RecordOrphans {
 	pub fn found(&self) -> &[RecordId] { &self.found }
 
 	/// Check what `records` store of `scene` once the placements have landed.
-	fn recheck(&mut self, scene: DocPath, records: &Records) {
+	pub(super) fn recheck(&mut self, scene: DocPath, records: &Records) {
 		if !self
 			.unchecked
 			.iter()
@@ -1363,6 +1548,138 @@ pub(super) mod test {
 			.xpect_eq(Some(value!({ "count": 5 })));
 	}
 
+	/// A scene left with no record at all still reports what was stored for
+	/// the ones it had, kept.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_scene_left_with_no_record_reports_its_orphans() {
+		let device = Device::default();
+		let mut world = boot(
+			&[
+				("Counter.bsx", COUNTER),
+				(
+					"main.bsx",
+					r#"<main><Instance document="./Counter"/><Instance document="./Counter"/></main>"#,
+				),
+			],
+			&device,
+		)
+		.await;
+		set_count(&mut world, FIRST, 3).await;
+		let world =
+			boot(&[("main.bsx", "<main><p>rewritten</p></main>")], &device)
+				.await;
+		world
+			.resource::<RecordOrphans>()
+			.found()
+			.iter()
+			.map(|id| id.to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![FIRST.to_string()]);
+		device.stored().await.xpect_eq(vec![FIRST.to_string()]);
+	}
+
+	/// One page open twice in a world, ie in two terminal sessions, is one
+	/// user's: an edit through either shows on both.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn two_copies_of_a_record_follow_each_other() {
+		let tables = TableStore::new(InMemoryTableStore::new());
+		let launch = || (UserTableStore, tables.clone());
+		let mut world =
+			try_boot(&[("main.bsx", COUNTER)], launch()).await.unwrap();
+		let linked = world.query_once::<&LinkedPackage>()[0].clone();
+		// a session's page sits beneath the package it shows
+		let root =
+			world.query_filtered_once::<Entity, With<LinkedPackage>>()[0];
+		let other = world.spawn(ChildOf(root)).id();
+		world
+			.run_async_local_then(async move |world| {
+				linked.build_entry(&world, other).await
+			})
+			.await
+			.unwrap();
+		settle(&mut world).await;
+		let both = |count: i64| vec![(ROOT.to_string(), count); 2];
+		counts(&mut world).xpect_eq(both(0));
+
+		// either copy, the other following
+		for (copy, count) in [(0, 3), (1, 5)] {
+			let entity = world
+				.query_filtered::<Entity, With<LayeredRecord>>()
+				.iter(&world)
+				.nth(copy)
+				.unwrap();
+			world
+				.get_mut::<Record>(entity)
+				.unwrap()
+				.value
+				.set_path(&[FieldSegment::key("count")], count)
+				.unwrap();
+			settle(&mut world).await;
+			counts(&mut world).xpect_eq(both(count));
+		}
+	}
+
+	/// An element beyond a record's own that a field binds to it carries its
+	/// marks, whether bound before or after, and loses them with either.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_field_bound_from_beyond_carries_the_marks() {
+		let mut world =
+			boot(&[("main.bsx", COUNTER)], &Device::default()).await;
+		let root = layered(&mut world, ROOT);
+		let bind = |world: &mut World| {
+			let element = world.spawn(Element::new("p")).id();
+			let field = world
+				.spawn((ChildOf(element), FieldRef {
+					record: RecordPath::Entity(root),
+					field_path: FieldPath::parse("count"),
+					..default()
+				}))
+				.id();
+			world.flush();
+			(element, field)
+		};
+		let is_marked = |world: &World, element: Entity| {
+			let element = world.entity(element);
+			element.contains::<UnsavedRecord>()
+				&& element.get::<Classes>().is_some_and(|classes| {
+					classes.contains_name(&UnsavedRecord::CLASS)
+				})
+		};
+		let (before, field) = bind(&mut world);
+		is_marked(&world, before).xpect_false();
+		LayeredRecord::mark_unsaved(&mut world, root, true);
+		world.flush();
+		let (after, _) = bind(&mut world);
+		is_marked(&world, before).xpect_true();
+		is_marked(&world, after).xpect_true();
+
+		world.entity_mut(field).remove::<FieldRef>();
+		world.flush();
+		world
+			.entity(before)
+			.contains::<UnsavedRecord>()
+			.xpect_false();
+		// bound to another record instead, rather than to none
+		let (moved, field) = bind(&mut world);
+		let other = world.spawn(Record::default()).id();
+		world.entity_mut(field).insert(FieldRef {
+			record: RecordPath::Entity(other),
+			field_path: FieldPath::parse("count"),
+			..default()
+		});
+		world.flush();
+		world
+			.entity(moved)
+			.contains::<UnsavedRecord>()
+			.xpect_false();
+		LayeredRecord::mark_unsaved(&mut world, root, false);
+		world.flush();
+		world
+			.entity(after)
+			.contains::<UnsavedRecord>()
+			.xpect_false();
+	}
+
 	/// A write another runtime made is shown as it is heard of, and one read
 	/// before an edit made here was stored never takes the edit back.
 	#[beet_core::test(timeout_ms = 30_000)]
@@ -1568,6 +1885,57 @@ pub(super) mod test {
 			.await
 			.xpect_eq(Some(value!({ "count": 5 })));
 		slow.calls(TableOp::Apply).xpect_eq(2);
+	}
+
+	/// A named record read back while its write is in flight hides what its
+	/// fields no longer declare, as a settled read does, the row keeping it.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_write_in_flight_reads_as_declared() {
+		const SETTINGS: &str = "org.beet.beetmania.settings";
+		const ENTRY: &str = r#"<main>
+	<Collection name="org.beet.beetmania.settings">
+		<StringField name="motto" default="beets"/>
+	</Collection>
+	<p {Record{id:"org.beet.beetmania.settings"}}>{$record:motto}</p>
+</main>"#;
+		let id = RecordId::parse(SETTINGS).unwrap();
+		let device = Device::default();
+		// a row written while the collection still declared `era`
+		let row = Records::user(TableStore::new(device.0.clone()))
+			.with_collection(Nsid::parse(SETTINGS).unwrap(), Owner::User);
+		row.put(&id, value!({ "motto": "carrots", "era": "old" }))
+			.await
+			.unwrap();
+		let slow = FaultyTableStore::new(device.0.clone());
+		let mut world = try_boot(
+			&[("main.bsx", ENTRY)],
+			(UserTableStore, TableStore::new(slow.clone())),
+		)
+		.await
+		.unwrap();
+		let entity = world
+			.query_once::<(Entity, &Record)>()
+			.into_iter()
+			.find(|(_, record)| record.id.as_ref() == Some(&id))
+			.map(|(entity, _)| entity)
+			.unwrap();
+		let held = slow.hold();
+		world.get_mut::<Record>(entity).unwrap().value =
+			value!({ "motto": "leeks" });
+		world.update_local();
+		LayeredRecord::load(&mut world, entity, &id, None);
+		world
+			.get::<Record>(entity)
+			.unwrap()
+			.value
+			.clone()
+			.xpect_eq(value!({ "motto": "leeks" }));
+		drop(held);
+		settle(&mut world).await;
+		row.stored(&id)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "motto": "leeks", "era": "old" })));
 	}
 
 	/// A record no scene authored is no inline record of it, though the

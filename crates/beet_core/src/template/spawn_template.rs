@@ -34,9 +34,9 @@ use bevy::ecs::template::Template;
 /// # use beet_core::prelude::*;
 /// # use bevy::ecs::template::{Template, TemplateContext};
 /// #[derive(Default, Clone)]
-/// struct MyTemplate;
-/// subtree_template!(MyTemplate);
-/// impl Template for MyTemplate {
+/// struct ExampleTemplate;
+/// subtree_template!(ExampleTemplate);
+/// impl Template for ExampleTemplate {
 ///     type Output = ();
 ///     fn build_template(&self, _: &mut TemplateContext) -> Result<()> { OK }
 ///     fn clone_template(&self) -> Self { self.clone() }

@@ -831,6 +831,64 @@ mod test {
 			.xpect_contains("`--mode` is pinned");
 	}
 
+	/// A list naming its open row in the url declares that param and the row's
+	/// fields, so a strict url space takes a link to a row, its edit with it.
+	#[beet_core::test]
+	async fn a_list_declares_its_open_row() {
+		let main = router(
+			r#"<Route path="swatches" {ScenePage{document:"swatches.bsx"}}/>"#,
+		);
+		let (mut world, root) = strict(&[
+			("Swatch.bsx", r#"<StringField name="hue" default="red"/>"#),
+			(
+				"swatch/red.json",
+				r#"{"schema":{"Ref":{"Document":"Swatch.bsx"}},"value":{"hue":"red"}}"#,
+			),
+			(
+				"swatches.bsx",
+				r#"<ul {RecordRows{folder:"swatch", fields:"Swatch.bsx", select:"swatch"}}></ul>"#,
+			),
+			("main.bsx", &main),
+		])
+		.await;
+		text(&mut world, root, Request::from_cli_str("swatches --help"))
+			.await
+			.xpect_contains("<td>swatch</td>")
+			.xpect_contains("<td>hue</td>");
+		text(
+			&mut world,
+			root,
+			Request::get("swatches?swatch=red&hue=blue"),
+		)
+		.await
+		.xpect_contains("<ul");
+		refusal(&mut world, root, Request::get("swatches?swach=red"))
+			.await
+			.xpect_contains("did you mean `--swatch`?");
+	}
+
+	/// A row the url opens that does not read costs itself alone: its page is
+	/// answered with the list.
+	#[beet_core::test]
+	async fn an_unreadable_row_answers_its_page() {
+		let main = router(
+			r#"<Route path="swatches" {ScenePage{document:"swatches.bsx"}}/>"#,
+		);
+		let (mut world, root) = strict(&[
+			("Swatch.bsx", r#"<StringField name="hue" default="red"/>"#),
+			("swatch/red.bsx", "<p>no value</p>"),
+			(
+				"swatches.bsx",
+				r#"<ul {RecordRows{folder:"swatch", fields:"Swatch.bsx", select:"swatch"}}><template><li>a row</li></template></ul>"#,
+			),
+			("main.bsx", &main),
+		])
+		.await;
+		text(&mut world, root, Request::get("swatches?swatch=red"))
+			.await
+			.xpect_contains("a row");
+	}
+
 	/// An instance in a document another renders is that document's input too,
 	/// wherever it is served: a page, or a template holding it.
 	#[beet_core::test]

@@ -53,7 +53,7 @@ pub struct EmbeddedDocument {
 /// An element: a tag, its attributes, and its children.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BsxElement {
-	/// The raw tag text, ie `div`, `MyTemplate`. For a
+	/// The raw tag text, ie `div`, `ExampleTemplate`. For a
 	/// tag-position literal (`<Name("x")/>`, `<LogLike::Message("hi")/>`) this is the
 	/// base component name (`Name`, `Log`), with the full literal in
 	/// [`tag_literal`](Self::tag_literal).
@@ -499,8 +499,8 @@ pub enum ValueExpr {
 /// A bare-position spread: a typed struct/tuple naming components or templates.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpreadExpr {
-	/// A single named component/template, eg `{MyComponent{foo:"bar"}}` or
-	/// `{MyComponent}`.
+	/// A single named component/template, eg `{ExampleComponent{foo:"bar"}}` or
+	/// `{ExampleComponent}`.
 	Named(NamedLiteral),
 	/// A tuple of components/templates and bindings, eg
 	/// `{(Bar{boo:"bazz"}, $entity:Bar.boo)}`.
