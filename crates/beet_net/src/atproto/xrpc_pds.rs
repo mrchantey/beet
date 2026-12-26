@@ -54,8 +54,6 @@ pub struct XrpcPds {
 	/// What the server says of its largest blob, once asked.
 	blob_limit: Arc<RwLock<Option<Option<u64>>>>,
 	resolver: DidResolver,
-	/// Where it may be sent, `None` for wherever its did names.
-	outbound: Option<Outbound>,
 	auth: Option<Arc<dyn RequestAuth>>,
 	/// The reader of another member's repo, when the scope's author is not
 	/// this account.
@@ -63,6 +61,9 @@ pub struct XrpcPds {
 	/// The scope its session was granted, `None` where it was granted
 	/// whatever is asked of it.
 	granted: Option<SmolStr>,
+	/// How it sends where the person whose PDS it is chose that address and
+	/// this process is not theirs.
+	outbound: Option<Outbound>,
 	/// Each space's credential, shared by every scope of this handle.
 	spaces: Arc<RwLock<HashMap<SpaceRef, SpaceAccess>>>,
 }
@@ -99,10 +100,10 @@ impl XrpcPds {
 			endpoint: default(),
 			blob_limit: default(),
 			resolver: default(),
-			outbound: None,
 			auth: None,
 			foreign: None,
 			granted: None,
+			outbound: None,
 			spaces: default(),
 		}
 	}
@@ -117,19 +118,34 @@ impl XrpcPds {
 		self
 	}
 
+	/// What it answers one call with, sent by [`outbound`](Self::with_outbound).
+	const BOUNDS: AnswerBounds = AnswerBounds {
+		max_bytes: 32 << 20,
+		timeout: Duration::from_secs(60),
+	};
+
+	/// Send as a server does to an address one of its users chose: to a public
+	/// https host alone, following no redirect, each answer within a minute.
+	pub(crate) fn with_outbound(mut self, outbound: Outbound) -> Self {
+		self.outbound = Some(outbound);
+		self
+	}
+
+	async fn send(&self, request: Request) -> Result<Response> {
+		match &self.outbound {
+			Some(outbound) => {
+				outbound.send(request.with_bounds(Self::BOUNDS)).await
+			}
+			None => request.send().await,
+		}
+	}
+
 	/// What resolves its dids.
 	pub fn resolver(&self) -> &DidResolver { &self.resolver }
 
 	/// Resolve dids through `resolver` rather than the public directory.
 	pub fn with_resolver(mut self, resolver: DidResolver) -> Self {
 		self.resolver = resolver;
-		self
-	}
-
-	/// Be sent only where `outbound` allows, for a server acting for whoever
-	/// is connected to it.
-	pub(crate) fn with_outbound(mut self, outbound: Outbound) -> Self {
-		self.outbound = Some(outbound);
 		self
 	}
 
@@ -437,7 +453,7 @@ impl XrpcPds {
 			if authorized {
 				request = self.auth()?.authorize(request).await?;
 			}
-			let response = request.send().await?;
+			let response = self.send(request).await?;
 			if response.status().is_ok() {
 				return Ok(response);
 			}
@@ -497,7 +513,7 @@ impl XrpcPds {
 					.with_body(body.clone());
 			}
 			let response =
-				self.auth()?.authorize(request).await?.send().await?;
+				self.send(self.auth()?.authorize(request).await?).await?;
 			if response.status().is_ok() {
 				return Ok(response);
 			}

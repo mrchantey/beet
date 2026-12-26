@@ -53,6 +53,8 @@ mod page;
 #[cfg(feature = "oauth")]
 mod oauth;
 // the passwords of whoever a package signs in, kept as nothing to guess against
+#[cfg(feature = "host_secret")]
+mod host_secret;
 #[cfg(feature = "password")]
 mod password_verifier;
 #[cfg(all(feature = "std", feature = "json"))]
@@ -144,6 +146,8 @@ pub mod prelude {
 	pub use crate::client::*;
 	#[cfg(feature = "std")]
 	pub use crate::cursor_log::*;
+	#[cfg(feature = "host_secret")]
+	pub use crate::host_secret::*;
 	#[cfg(feature = "http_signature")]
 	pub use crate::http_signature::*;
 	#[cfg(feature = "std")]

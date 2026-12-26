@@ -67,7 +67,6 @@ mod host_move;
 mod host_oauth;
 mod host_repo;
 mod host_rows;
-mod host_secret;
 mod host_settle;
 mod host_space;
 #[cfg(all(
@@ -144,7 +143,6 @@ pub use host_elsewhere::*;
 pub use host_group::*;
 pub use host_oauth::*;
 pub use host_rows::*;
-pub use host_secret::*;
 pub use host_settle::*;
 pub use hosted_pds::*;
 #[cfg(feature = "aws")]

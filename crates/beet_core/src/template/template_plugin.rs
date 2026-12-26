@@ -102,6 +102,7 @@ impl Plugin for PackageTypesPlugin {
 			.register_type::<Collections>()
 			.register_type::<SchemaDef>()
 			.register_type::<SchemaDefs>()
+			.register_type::<Background>()
 			.register_type::<MissingDerivedFiles>()
 			.register_type::<CompileWarnings>()
 			.register_type::<KeptPatches>()

@@ -91,6 +91,11 @@ impl FeedLines {
 	/// The line written now, `None` before anything is.
 	pub fn last(&self) -> Option<&FeedLine> { self.0.last() }
 
+	/// Whether any of these is one of `lines`.
+	pub fn is_any_of(&self, lines: &[Tid]) -> bool {
+		self.iter().any(|line| lines.contains(&line.id))
+	}
+
 	/// Whether there are as many as there may be.
 	pub(super) fn is_full(&self) -> bool { self.0.len() >= Self::MOST }
 
