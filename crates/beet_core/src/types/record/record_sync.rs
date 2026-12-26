@@ -1229,6 +1229,50 @@ mod test {
 			.xpect_eq(vec![ValueSchema::of::<i64>()]);
 	}
 
+	/// A control bound inside a shape its record names by id or by document
+	/// takes that field's schema, so an inline edit is of the right type.
+	#[cfg(feature = "json")]
+	#[crate::test]
+	fn schema_seeds_a_field_of_a_named_shape() {
+		#[derive(Reflect)]
+		#[allow(dead_code)]
+		struct SyncTone {
+			depth: i64,
+		}
+		let tone = def_id!("com.example.palette#tone");
+		for reference in [
+			ValueSchema::Ref(SchemaRef::Def(tone.clone())),
+			ValueSchema::document(fwd_path!("Tone.bsx")),
+		] {
+			let mut world = RecordPlugin::world();
+			let mut registry = SchemaRegistry::default();
+			registry.insert(tone.clone(), ValueSchema::of::<SyncTone>());
+			registry.insert_located(
+				fwd_path!("Tone.bsx"),
+				ValueSchema::of::<SyncTone>(),
+			);
+			world.insert_resource(registry);
+			world.spawn((
+				Record::default(),
+				DocumentSchema::new(ValueSchema::Struct(StructSchema {
+					fields: vec![NamedFieldSchema::new("tone", reference)],
+					..default()
+				})),
+				children![(
+					Value::default(),
+					FieldRef::new(FieldPath::parse("tone.depth"))
+				)],
+			));
+			world.update_local();
+			world
+				.query_once::<&ValueSchema>()
+				.iter()
+				.map(|schema| (*schema).clone())
+				.collect::<Vec<_>>()
+				.xpect_eq(vec![ValueSchema::of::<i64>()]);
+		}
+	}
+
 	/// The write-back gates on the control's [`WritePolicy`]: a held `Blur`
 	/// edit stays local until released, when `write_back` lands it at once;
 	/// an `Action` control is never written by the sync at all.

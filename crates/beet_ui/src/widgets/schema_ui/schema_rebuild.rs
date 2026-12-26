@@ -463,6 +463,57 @@ mod test {
 			.xpect_contains("buy milk");
 	}
 
+	/// REGRESSION: a form bound inside a shape its record names by id or by
+	/// document rendered no control, since the path to its field ended at the
+	/// name. It renders, and its edit lands.
+	#[beet_core::test]
+	fn a_form_bound_inside_a_named_shape_edits_it() {
+		let team = def_id!("com.example.team#team");
+		let shape = ValueSchema::Struct(StructSchema {
+			fields: vec![NamedFieldSchema::new(
+				"open",
+				ValueSchema::Bool(default()),
+			)],
+			..default()
+		});
+		for reference in [
+			ValueSchema::Ref(SchemaRef::Def(team.clone())),
+			ValueSchema::document(fwd_path!("Team.bsx")),
+		] {
+			let mut world = test_ext::form_world();
+			let mut registry = world.get_resource_or_init::<SchemaRegistry>();
+			registry.insert(team.clone(), shape.clone());
+			registry.insert_located(fwd_path!("Team.bsx"), shape.clone());
+			let root = world
+				.spawn_template(rsx! {
+					<div>
+						<DynamicForm field={FieldRef::new(FieldPath::parse("team.open"))}/>
+					</div>
+				})
+				.unwrap()
+				.id();
+			world.entity_mut(root).insert((
+				Record::inline(value!({ "team": { "open": false } })),
+				DocumentSchema::new(ValueSchema::Struct(StructSchema {
+					fields: vec![NamedFieldSchema::new("team", reference)],
+					..default()
+				})),
+			));
+			test_ext::settle_world(&mut world);
+			test_ext::render_world(&mut world, root)
+				.xpect_contains("type=\"checkbox\"");
+
+			let checkbox = world
+				.query_filtered::<Entity, With<CheckboxInput>>()
+				.single(&world)
+				.unwrap();
+			*world.get_mut::<Value>(checkbox).unwrap() = Value::Bool(true);
+			world.update_local();
+			test_ext::document_of(&mut world, root)
+				.xpect_eq(value!({ "team": { "open": true } }));
+		}
+	}
+
 	/// A form bound through a [`RecordRef`] takes the schema of whichever
 	/// document the ref targets, regenerated when it is retargeted, ie to a
 	/// list's open row after the form was built.

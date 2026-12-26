@@ -127,7 +127,8 @@ impl DocumentSchema {
 	/// Assert the field at `path` is a list whose items accept type `T`.
 	///
 	/// List length and uniqueness constraints are ignored; only the item type
-	/// is checked. Used by the list CRUD actions.
+	/// is checked. A list named by reference, or one that may be absent, is
+	/// checked as the list it is. Used by the list CRUD actions.
 	pub fn assert_list_item_type<T: Typed>(
 		&self,
 		resolver: SchemaResolver<'_>,
@@ -136,8 +137,11 @@ impl DocumentSchema {
 		let Ok(schema) = self.schema.resolve(resolver) else {
 			return Ok(());
 		};
-		match &*schema.get_field_schema_in(resolver, path)? {
-			ValueSchema::Any => Ok(()),
+		match schema
+			.get_field_schema_in(resolver, path)?
+			.through_references(resolver)
+		{
+			ValueSchema::Any | ValueSchema::Ref(_) => Ok(()),
 			ValueSchema::List(list) => {
 				list.item.assert_matches(&ValueSchema::of::<T>(), path)
 			}

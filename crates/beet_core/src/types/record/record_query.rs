@@ -766,4 +766,208 @@ mod test {
 			)
 			.unwrap();
 	}
+
+	/// A palette whose swatch names its tone by `tone`, over a tone holding a
+	/// depth, a list, a list named by id and the tone beneath it. The swatch
+	/// is named by id itself, as a collection names the schema of its rows.
+	fn palette(tone: ValueSchema) -> (SchemaRegistry, DocumentSchema) {
+		let layers = def_id!("com.example.palette#layers");
+		let shape = ValueSchema::Struct(StructSchema {
+			fields: vec![
+				NamedFieldSchema::new("depth", ValueSchema::of::<i64>()),
+				NamedFieldSchema::new(
+					"layers",
+					ValueSchema::Ref(SchemaRef::Def(layers.clone())),
+				),
+				NamedFieldSchema::new(
+					"notes",
+					ValueSchema::of::<Option<Vec<String>>>(),
+				),
+				NamedFieldSchema::new(
+					"beneath",
+					ValueSchema::Optional(Box::new(tone.clone())),
+				),
+			],
+			..default()
+		});
+		let swatch = def_id!("com.example.palette#swatch");
+		let mut registry = SchemaRegistry::default();
+		registry
+			.insert(layers, ValueSchema::of::<Vec<String>>())
+			.insert(def_id!("com.example.palette#tone"), shape.clone())
+			.insert(
+				swatch.clone(),
+				ValueSchema::Struct(StructSchema {
+					fields: vec![NamedFieldSchema::new("tone", tone)],
+					..default()
+				}),
+			);
+		registry.insert_located(fwd_path!("Tone.bsx"), shape);
+		(
+			registry,
+			DocumentSchema::new(ValueSchema::Ref(SchemaRef::Def(swatch))),
+		)
+	}
+
+	/// The tone of a [`palette`], by its def id.
+	fn tone_by_id() -> ValueSchema {
+		ValueSchema::Ref(SchemaRef::Def(def_id!("com.example.palette#tone")))
+	}
+
+	/// Run `write` against a swatch record, returning how it was answered and
+	/// what the record then holds.
+	fn write_swatch<M>(
+		tone: ValueSchema,
+		write: impl 'static + Send + Sync + IntoSystem<In<Entity>, Result, M>,
+	) -> (Result, Value) {
+		let (registry, schema) = palette(tone);
+		let mut world = CorePlugin::world();
+		world.insert_resource(registry);
+		let entity = world
+			.spawn((
+				Record::inline(value!({
+					"tone": {
+						"depth": 1,
+						"layers": [],
+						"beneath": { "depth": 2, "layers": [] }
+					}
+				})),
+				schema,
+			))
+			.id();
+		let result = world.run_system_once_with(write, entity).unwrap();
+		let value = world.get::<Record>(entity).unwrap().value.clone();
+		(result, value)
+	}
+
+	/// The field at `path` of `value`, a written swatch.
+	fn field_at(value: &Value, path: &str) -> Value {
+		value.field_ref(&FieldPath::parse(path)).unwrap().clone()
+	}
+
+	/// A typed write reaches the field of a shape another schema names by id,
+	/// and is still checked against it.
+	#[crate::test]
+	fn a_typed_write_reaches_a_shape_named_by_id() {
+		let (result, value) = write_swatch(
+			tone_by_id(),
+			|entity: In<Entity>, mut query: RecordQuery| {
+				query.set_field_typed(
+					*entity,
+					&FieldRef::new(FieldPath::parse("tone.depth")),
+					&7i64,
+				)
+			},
+		);
+		result.unwrap();
+		field_at(&value, "tone.depth").xpect_eq(Value::Int(7));
+
+		let (result, value) = write_swatch(
+			tone_by_id(),
+			|entity: In<Entity>, mut query: RecordQuery| {
+				query.set_field_typed(
+					*entity,
+					&FieldRef::new(FieldPath::parse("tone.depth")),
+					&"deep".to_string(),
+				)
+			},
+		);
+		result
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("Mismatch at `tone.depth`");
+		field_at(&value, "tone.depth").xpect_eq(Value::Int(1));
+	}
+
+	/// As by id, for a shape named by the document declaring its fields.
+	#[crate::test]
+	fn a_typed_write_reaches_a_shape_named_by_its_document() {
+		let tone = || ValueSchema::document(fwd_path!("Tone.bsx"));
+		let (result, value) = write_swatch(
+			tone(),
+			|entity: In<Entity>, mut query: RecordQuery| {
+				query.set_field_typed(
+					*entity,
+					&FieldRef::new(FieldPath::parse("tone.depth")),
+					&7i64,
+				)
+			},
+		);
+		result.unwrap();
+		field_at(&value, "tone.depth").xpect_eq(Value::Int(7));
+
+		let (result, _) = write_swatch(
+			tone(),
+			|entity: In<Entity>, mut query: RecordQuery| {
+				query.set_field_typed(
+					*entity,
+					&FieldRef::new(FieldPath::parse("tone.depth")),
+					&"deep".to_string(),
+				)
+			},
+		);
+		result
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("Mismatch at `tone.depth`");
+	}
+
+	/// A shape naming itself is walked as deep as the path goes.
+	#[crate::test]
+	fn a_typed_write_reaches_through_a_shape_naming_itself() {
+		for tone in [tone_by_id(), ValueSchema::document(fwd_path!("Tone.bsx"))]
+		{
+			let (result, value) = write_swatch(
+				tone,
+				|entity: In<Entity>, mut query: RecordQuery| {
+					query.set_field_typed(
+						*entity,
+						&FieldRef::new(FieldPath::parse("tone.beneath.depth")),
+						&7i64,
+					)
+				},
+			);
+			result.unwrap();
+			field_at(&value, "tone.beneath.depth").xpect_eq(Value::Int(7));
+		}
+	}
+
+	/// A list named by id, or one that may be absent, takes a typed item of
+	/// its own type alone.
+	#[crate::test]
+	fn a_typed_item_lands_in_a_list_named_by_id() {
+		let (result, value) = write_swatch(
+			tone_by_id(),
+			|entity: In<Entity>, mut query: RecordQuery| {
+				query.push_field(
+					*entity,
+					&FieldRef::new(FieldPath::parse("tone.layers")),
+					&"wash".to_string(),
+				)?;
+				query.push_field(
+					*entity,
+					&FieldRef::new(FieldPath::parse("tone.notes")),
+					&"dries dark".to_string(),
+				)
+			},
+		);
+		result.unwrap();
+		field_at(&value, "tone.layers").xpect_eq(value!(["wash"]));
+		field_at(&value, "tone.notes").xpect_eq(value!(["dries dark"]));
+
+		let (result, _) = write_swatch(
+			tone_by_id(),
+			|entity: In<Entity>, mut query: RecordQuery| {
+				query.push_field(
+					*entity,
+					&FieldRef::new(FieldPath::parse("tone.layers")),
+					&7i64,
+				)
+			},
+		);
+		result
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("Mismatch at `tone.layers`");
+	}
 }
