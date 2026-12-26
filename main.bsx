@@ -3,8 +3,8 @@ beet's own entry: the dev commands, wired as routes over the capabilities linked
 into the `beet` binary.
 
 The wasm test runner depends on it: `.cargo/config.toml` sets
-`runner = 'beet run-wasm'`, so `cargo test --target wasm32-...` invokes
-`beet run-wasm <module>`, which discovers this entry and dispatches the
+`runner = 'beet run-wasm --'`, so `cargo test --target wasm32-...` invokes
+`beet run-wasm -- <module>`, which discovers this entry and dispatches the
 `{RunWasm}` route. The rest are convenience: build, check, pdf,
 s3 sync.
 
@@ -19,7 +19,7 @@ flag the command does not take is refused, so `beet build-wasm --relase`
 answers `did you mean --release?` rather than building a debug module.
 
     cargo install --path crates/beet-cli --all-features   # then, from anywhere in the workspace:
-    beet run-wasm <module.wasm>            # run a wasm test module
+    beet run-wasm -- <module.wasm>         # run a wasm test module
     beet check examples/beetmania           # lint a package's routes
     beet render examples/beetmania --route=/recipes/borscht   # one page, rendered once
     beet schema Theme                      # a type's fields, kinds and defaults

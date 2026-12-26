@@ -201,6 +201,45 @@ impl BootstrapConfig {
 		Self::parse(&CliArgs::parse_env().params, &Self::env_var)
 	}
 
+	/// The launch of a program this process runs, asked for by `args`, the
+	/// argv it was handed, beside what of them is left for the program: each
+	/// knob is taken out, and one none of them sets falls back to this
+	/// process's `BEET_*` environment as its own would. Everything else is
+	/// left as written, a `--` and what follows it included. Strict: a
+	/// malformed value errors.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let (launch, args) = BootstrapConfig::from_nested_args(
+	/// 	["--entry=main.bsx", "--exact", "some/filter"].map(SmolStr::from),
+	/// )
+	/// .unwrap();
+	/// launch.entry.unwrap().as_str().xpect_eq("main.bsx");
+	/// args.xpect_eq(vec!["--exact".to_string(), "some/filter".into()]);
+	/// ```
+	pub fn from_nested_args(
+		args: impl IntoIterator<Item = SmolStr>,
+	) -> Result<(Self, Vec<SmolStr>)> {
+		let mut knobs = RequestParams::new();
+		let mut rest = Vec::new();
+		let mut args = args.into_iter();
+		while let Some(token) = args.next() {
+			match RequestParams::parse_cli_token(&token) {
+				Some(entry) if Self::is_knob(Self::root(&entry.key)) => {
+					knobs.push(entry.key, entry.input);
+				}
+				_ => {
+					let ends_flags = token == "--";
+					rest.push(token);
+					if ends_flags {
+						rest.extend(args.by_ref());
+					}
+				}
+			}
+		}
+		(Self::parse(&knobs, &Self::env_var)?, rest).xok()
+	}
+
 	/// The process config, parsed from argv + env on first read and memoized
 	/// forever.
 	///
@@ -217,12 +256,11 @@ impl BootstrapConfig {
 	/// `CliServer` dispatches carries what its routes and servers read, never
 	/// `--entry` or `--stage`, which the launch already consumed.
 	pub fn strip(params: &mut RequestParams) {
-		params.retain(|entry| {
-			!Self::is_launch_only(
-				entry.key.split('.').next().unwrap_or_default(),
-			)
-		});
+		params.retain(|entry| !Self::is_launch_only(Self::root(&entry.key)));
 	}
+
+	/// The root of the dotted request `key`, which is what a knob is named by.
+	fn root(key: &str) -> &str { key.split('.').next().unwrap_or_default() }
 
 	/// A `BEET_*` name resolved from the real process environment, the fallback
 	/// channel of [the transport rule](Self#the-transport-rule).
@@ -754,6 +792,33 @@ mod test {
 	/// the harness's own argv), so the cases exercise the shared inner parse.
 	fn parse_argv(args: &str) -> Result<BootstrapConfig> {
 		BootstrapConfig::parse(&CliArgs::parse(args).params, &|_| None)
+	}
+
+	/// A hosted program's knobs are taken out wherever they stand, in either
+	/// spelling, up to its own `--`, and everything else is left as written.
+	#[crate::test]
+	fn splits_a_nested_programs_knobs() {
+		let (config, rest) = BootstrapConfig::from_nested_args(
+			[
+				"--nocapture",
+				"--port=8",
+				"some/filter",
+				"--ssh_port=2",
+				"--",
+				"--port=9",
+			]
+			.map(SmolStr::from),
+		)
+		.unwrap();
+		config.port.xpect_eq(Some(8));
+		config.ssh_port.xpect_eq(Some(2));
+		rest.xpect_eq(vec![
+			"--nocapture".to_string(),
+			"some/filter".into(),
+			"--".into(),
+			"--port=9".into(),
+		]);
+		BootstrapConfig::from_nested_args(["--port=nope".into()]).xpect_err();
 	}
 
 	/// A config with every field set, so a round trip exercises each one.

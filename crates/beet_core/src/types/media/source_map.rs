@@ -172,6 +172,21 @@ impl DocumentPositions {
 			SourcePosition::new(self.path.as_ref(), &self.bytes, span.start)
 		})
 	}
+
+	/// The name of the tag the entity keyed `key` was written as, ie `Route`,
+	/// `None` when the format says nothing of it or writes no tag there.
+	pub fn tag(&self, key: &EntityKey) -> Option<SmolStr> {
+		let start = self.spans.get(key)?.start as usize;
+		let written = self.bytes.as_utf8().ok()?.get(start..)?;
+		let name = written.strip_prefix('<')?;
+		let end = name
+			.find(|char: char| {
+				!char.is_alphanumeric()
+					&& !matches!(char, '_' | '-' | ':' | '.')
+			})
+			.unwrap_or(name.len());
+		(end > 0).then(|| name[..end].into())
+	}
 }
 
 /// A place in a document as a person reads one, `routes/index.md:3:5`: its
