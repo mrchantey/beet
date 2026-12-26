@@ -58,7 +58,9 @@ impl TuiHost {
 			NavigatorPlugin,
 			PageHostPlugin,
 		))
-		.insert_resource(pkg_config!());
+		.insert_resource(pkg_config!())
+		// a suite reads no lexicon over the network, only those it gives
+		.insert_resource(CollectionLexicons::offline());
 		// the primary registration a binary spawns, here one painting a
 		// terminal, so an entry's `<RequireCfg>` checks against it
 		app.world_mut().spawn(

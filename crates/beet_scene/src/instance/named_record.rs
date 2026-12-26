@@ -1388,7 +1388,7 @@ mod test {
 			decrement: Some(vec![Grantee::Nobody]),
 		});
 		collections
-			.lexicons()
+			.lexicons(&default())
 			.unwrap()
 			.def("org.beet.beetmania.chat.post")
 			.xpect_some();
@@ -1425,7 +1425,6 @@ mod test {
 		)
 		.unwrap();
 		let lexicons = CollectionLexicons::default().with_lexicon(
-			"bafyprofile",
 			set.get("com.example.actor.profile").unwrap().clone(),
 		);
 		// the user's public repo, where a `from="public"` collection lives

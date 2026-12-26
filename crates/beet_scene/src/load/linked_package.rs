@@ -796,10 +796,20 @@ impl LinkedPackage {
 				)
 			})
 			.collect::<Vec<_>>();
+		// each package's shapes by their def ids, a dependent's reading of one
+		// over its dependency's
+		let schema_defs = graph
+			.iter()
+			.rev()
+			.map(|linked| linked.package.body().try_get::<SchemaDefs>())
+			.collect::<Result<Vec<_>>>()?;
 		world
 			.with(move |world: &mut World| -> Result {
 				let mut schemas =
 					world.get_resource_or_init::<SchemaRegistry>();
+				for defs in schema_defs.iter().flatten() {
+					defs.register(&mut schemas);
+				}
 				for (key, paths) in documents {
 					for path in paths {
 						schemas.expect_located_in(&key, path);

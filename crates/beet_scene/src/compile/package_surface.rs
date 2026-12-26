@@ -28,7 +28,8 @@ pub struct PackageSurface {
 	pub(super) documents: BTreeMap<FwdPath, DocumentSurface>,
 	/// The runtimes the package ships.
 	pub(super) runtimes: Vec<Runtime>,
-	/// The schema of each document of the package a schema here names.
+	/// The schema of each document of the package a schema here names, and of
+	/// each shape one names by its def id.
 	pub(super) schemas: SchemaRegistry,
 }
 
@@ -124,6 +125,8 @@ struct SurfaceReader<'a> {
 	inputs: RequestInputs,
 	dependencies: Dependencies,
 	runtimes: ExportRuntimes,
+	/// Every shape a schema of the package names by its def id.
+	schema_defs: SchemaDefs,
 	/// Each document read, exported or named by a schema of one.
 	documents: BTreeMap<FwdPath, EntityBodyRecord>,
 }
@@ -140,6 +143,7 @@ impl<'a> SurfaceReader<'a> {
 			inputs: body.try_get()?.unwrap_or_default(),
 			dependencies: body.try_get()?.unwrap_or_default(),
 			runtimes: body.try_get()?.unwrap_or_default(),
+			schema_defs: body.try_get()?.unwrap_or_default(),
 			documents: default(),
 		}
 		.xok()
@@ -210,6 +214,7 @@ impl<'a> SurfaceReader<'a> {
 
 	fn finish(self) -> Result<PackageSurface> {
 		let mut schemas = SchemaRegistry::default();
+		self.schema_defs.register(&mut schemas);
 		for (path, record) in &self.documents {
 			if let Some(props) = record.try_get::<DocumentSchema>()? {
 				schemas.insert_located(path.clone(), props.schema);
