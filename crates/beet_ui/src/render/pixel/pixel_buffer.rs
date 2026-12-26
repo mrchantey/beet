@@ -8,8 +8,12 @@ use bevy::math::UVec2;
 
 /// A surface of pixels, a panel's frame or a picture rendered to a file: its
 /// tree is laid out in pixels ([`SurfaceMetrics::pixel`]), its text set in a
-/// bitmap face, and each frame painted into [`Self::bytes`] in its
-/// [`PixelFormat`], the rectangles a frame changed left as [`Self::damage`].
+/// bitmap face, and each frame listed as the primitives it paints
+/// ([`Self::painted`]), the rectangles it changed left as [`Self::damage`].
+///
+/// The list is painted into [`Self::bytes`] in the surface's [`PixelFormat`],
+/// unless what shows the surface paints the list itself, ie a gpu
+/// ([`Self::set_rastered`]).
 #[derive(Component)]
 #[require(
 	MediaViewport,
@@ -25,6 +29,8 @@ pub struct PixelBuffer {
 	/// The color of text and borders that set none.
 	ink: Rgba8,
 	bytes: Vec<u8>,
+	/// Whether each frame's list is painted into the bytes.
+	is_rastered: bool,
 	/// The rectangles repainted since the damage was last taken.
 	damage: Vec<IRect>,
 	/// What the last paint drew, compared with the next to find its damage.
@@ -50,6 +56,7 @@ impl PixelBuffer {
 			paper: Rgba8::WHITE,
 			ink: Rgba8::BLACK,
 			bytes: vec![0; format.len(size)],
+			is_rastered: true,
 			damage: Vec::new(),
 			painted: None,
 		}
@@ -65,6 +72,7 @@ impl PixelBuffer {
 			paper: Rgba8::WHITE,
 			ink: Rgba8::BLACK,
 			bytes: Vec::new(),
+			is_rastered: true,
 			damage: Vec::new(),
 			painted: None,
 		}
@@ -102,6 +110,20 @@ impl PixelBuffer {
 	/// The color of text and borders that set none.
 	pub fn ink(&self) -> Rgba8 { self.ink }
 
+	/// Whether each frame is painted into [`Self::bytes`], and not only
+	/// listed.
+	pub fn is_rastered(&self) -> bool { self.is_rastered }
+
+	/// Paint each frame into [`Self::bytes`], or only list it for what shows
+	/// the surface to paint, which leaves no bytes. A change is painted whole
+	/// by the next frame.
+	pub fn set_rastered(&mut self, is_rastered: bool) {
+		if is_rastered != self.is_rastered {
+			self.is_rastered = is_rastered;
+			self.restart();
+		}
+	}
+
 	/// The frame, row by row in [`Self::format`], ready for a panel.
 	pub fn bytes(&self) -> &[u8] { &self.bytes }
 
@@ -111,9 +133,14 @@ impl PixelBuffer {
 			return;
 		}
 		self.size = size;
-		self.bytes = match self.is_unbounded() {
-			true => Vec::new(),
-			false => vec![0; self.format.len(size)],
+		self.restart();
+	}
+
+	/// Forget what was painted, so the next frame paints it whole.
+	fn restart(&mut self) {
+		self.bytes = match self.is_rastered && !self.is_unbounded() {
+			true => vec![0; self.format.len(self.size)],
+			false => Vec::new(),
 		};
 		self.damage.clear();
 		self.painted = None;
@@ -127,8 +154,18 @@ impl PixelBuffer {
 		})
 	}
 
-	/// The frame as straight rgba, row by row, as an image encoder takes it.
+	/// The frame as straight rgba, row by row, as an image encoder takes it,
+	/// painted from its list here where the surface is not
+	/// [rastered](Self::is_rastered).
 	pub fn to_rgba(&self) -> Vec<u8> {
+		if !self.is_rastered
+			&& let Some(list) = &self.painted
+		{
+			let mut raster = Self::new(self.size, PixelFormat::Rgb888);
+			raster.paper = self.paper;
+			raster.paint(list.clone(), &mut default());
+			return raster.to_rgba();
+		}
 		let mut rgba =
 			Vec::with_capacity((self.size.x * self.size.y * 4) as usize);
 		for pixel in self.bytes.chunks_exact(self.format.bytes_per_pixel()) {
@@ -147,11 +184,13 @@ impl PixelBuffer {
 		core::mem::take(&mut self.damage)
 	}
 
-	/// What the last frame painted, `None` before the first.
+	/// Every primitive the last frame painted, `None` before the first: a
+	/// surface's paint whether or not it was [rastered](Self::is_rastered).
 	pub fn painted(&self) -> Option<&DisplayList> { self.painted.as_ref() }
 
 	/// Paint `list`, repainting only what differs from the last list painted,
-	/// or everything on the first paint.
+	/// or everything on the first paint, or where nothing is
+	/// [rastered](Self::is_rastered) leaving only the damage.
 	pub(crate) fn paint(
 		&mut self,
 		list: DisplayList,
@@ -165,11 +204,14 @@ impl PixelBuffer {
 			Some(painted) => list.damage(painted, surface),
 			None => vec![surface],
 		};
-		let mut canvas = Canvas::new(&mut self.bytes, self.size, self.format);
-		for &region in &damage {
-			canvas.clear(region, self.paper);
-			for paint in list.paints() {
-				canvas.draw(paint, region, scratch);
+		if self.is_rastered {
+			let mut canvas =
+				Canvas::new(&mut self.bytes, self.size, self.format);
+			for &region in &damage {
+				canvas.clear(region, self.paper);
+				for paint in list.paints() {
+					canvas.draw(paint, region, scratch);
+				}
 			}
 		}
 		self.damage.extend(damage);
