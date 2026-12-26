@@ -514,8 +514,8 @@ mod test {
 	fn names_the_members_space() {
 		let space = SpaceRef::members(ada());
 		let set = lexicons();
-		let Some(LexiconSchema::Space { collections, .. }) =
-			set.def(space.r#type.as_str())
+		let Some(LexiconKind::Space { collections, .. }) =
+			set.def(space.r#type.as_str()).map(|def| &def.kind)
 		else {
 			panic!("`{}` is no space", space.r#type)
 		};

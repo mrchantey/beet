@@ -2,7 +2,7 @@
 use crate::prelude::*;
 use bevy::reflect::TypeInfo;
 use bevy::reflect::Typed;
-use heck::ToLowerCamelCase;
+use super::lexicon_lowering::Lowering;
 
 /// A record type whose lexicon is generated from its components: the kind of
 /// rkey it is stored at and each component its record def names. A beet
@@ -45,15 +45,13 @@ impl LexiconComponent {
 /// from the [`ValueSchema`] its type reflects, which is the one
 /// interpretation of a type's serialized form.
 ///
-/// Each named type reached gets a def of its own beside the def reaching it,
-/// `org.beet.core#sceneRef`, and a field refers to it, since an object's
-/// property is never an object written in place. What the lexicon language
-/// cannot say is `unknown` where a property, a map of string keys the common
-/// case, and an object declaring no property where a def, which may never be
-/// `unknown`: legible to beet, opaque to a code generator. An enum of unit
-/// variants is a string with its variants as known values, and one of
-/// payloads, externally tagged, is an object, while a tuple or an enum
-/// mixing the two has no form and refuses the generation.
+/// Each struct reached gets a def of its own beside the def reaching it, and
+/// a field refers to it, since an object's property is never an object written
+/// in place: a named one by its name, `org.beet.core#sceneRef`, an unnamed
+/// group by the path of its field, `org.beet.site.logo#framing`. What the
+/// language has no word for, a label, a step, a float's bounds, is added as a
+/// [`LexiconShape`], which also describes a field no lexicon type holds, left
+/// out of its object's properties.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -164,11 +162,14 @@ impl LexiconSet {
 				.properties
 				.insert(key.clone(), LexiconSchema::reference(key));
 		}
-		self.insert(&T::COLLECTION.main(), LexiconSchema::Record {
-			description: None,
-			key: T::KEY.into(),
-			record: Box::new(LexiconSchema::Object(object)),
-		})
+		self.insert(
+			&T::COLLECTION.main(),
+			LexiconKind::Record {
+				key: T::KEY.into(),
+				record: Box::new(LexiconKind::Object(object).into()),
+			}
+			.into(),
+		)
 	}
 
 	/// Declare the record collection `collection`, keyed by `key` (a
@@ -177,7 +178,8 @@ impl LexiconSet {
 	/// declared collection ([`Collections::lexicons`]).
 	///
 	/// # Errors
-	/// Errors when `fields` is no struct, or a field has no lexicon form.
+	/// Errors when `fields` is no struct, names a document not read into it,
+	/// or holds two groups that would share a def.
 	pub fn insert_collection(
 		&mut self,
 		collection: &Nsid,
@@ -189,14 +191,46 @@ impl LexiconSet {
 			bevybail!("the record of `{collection}` is no object");
 		};
 		let record =
-			Lowering::new(self, &def).object(fields).map_err(|err| {
+			Lowering::new(self, &def).record(fields).map_err(|err| {
 				bevyhow!("`{collection}` has no lexicon form: {err}")
 			})?;
-		self.insert(&def, LexiconSchema::Record {
+		self.insert(&def, LexiconSchema {
 			description: fields.description.clone(),
-			key: key.into(),
-			record: Box::new(record),
+			..LexiconKind::Record {
+				key: key.into(),
+				record: Box::new(record),
+			}
+			.into()
 		})
+	}
+
+	/// Each lexicon's descriptions shortened to a summary
+	/// ([`LexiconDoc::summarize`]), for a set generated from Rust types.
+	pub fn summarized(mut self) -> Self {
+		for doc in self.docs.values_mut() {
+			doc.summarize();
+		}
+		self
+	}
+
+	/// Keep each def of the lexicons `published` that this set declares the
+	/// lexicon of and not the def: one published is never withdrawn, since a
+	/// stranger's lexicon may refer to it.
+	pub fn keep_defs(&mut self, published: impl IntoIterator<Item = LexiconDoc>) {
+		for before in published {
+			let Some(doc) = self.docs.get_mut(before.id.as_str()) else {
+				continue;
+			};
+			for (name, def) in before.defs {
+				doc.defs.entry(name).or_insert(def);
+			}
+		}
+	}
+
+	/// The set with only the lexicons `keep` answers for.
+	pub fn retain(mut self, keep: impl Fn(&Nsid) -> bool) -> Self {
+		self.docs.retain(|_, doc| keep(&doc.id));
+		self
 	}
 
 	/// The set with every NSID under the authority `from` moved under `to`,
@@ -225,270 +259,5 @@ impl LexiconSet {
 			.collect::<BTreeSet<_>>()
 			.into_iter()
 			.collect()
-	}
-}
-
-/// One def being lowered: the set it declares the named types it reaches
-/// into, and the lexicon they join.
-struct Lowering<'a> {
-	set: &'a mut LexiconSet,
-	/// The lexicon a named type reached joins, the def's own.
-	lexicon: Nsid,
-	/// The named types being lowered, so a recursive one refers to itself.
-	visiting: Vec<SmolStr>,
-}
-
-impl<'a> Lowering<'a> {
-	fn new(set: &'a mut LexiconSet, def: &DefId) -> Self {
-		Self {
-			set,
-			lexicon: def.lexicon(),
-			visiting: Vec::new(),
-		}
-	}
-
-	/// The def `schema` is declared as, never a `ref`, `union` or
-	/// `unknown`, which a named def may not be: a struct is an object, a map
-	/// an object declaring no property, a protocol reference the def it
-	/// names written in place.
-	fn def(&mut self, schema: &ValueSchema) -> Result<LexiconSchema> {
-		match schema {
-			ValueSchema::Struct(schema) => self.object(schema),
-			ValueSchema::Map(_) | ValueSchema::Any => {
-				let described = self.property(schema)?.0;
-				LexiconSchema::Object(LexiconObject {
-					description: match described {
-						LexiconSchema::Unknown { description } => description,
-						_ => None,
-					},
-					..default()
-				})
-				.xok()
-			}
-			ValueSchema::Ref(SchemaRef::Name(name))
-				if name.as_str() == StrongRef::DEF.as_str() =>
-			{
-				self.def(&StrongRef::wire_schema())
-			}
-			ValueSchema::Enum(schema) if Self::is_payload_enum(schema) => {
-				LexiconSchema::Object(LexiconObject {
-					description: Some(Self::enum_description(schema).into()),
-					..default()
-				})
-				.xok()
-			}
-			schema => match self.property(schema)?.0 {
-				LexiconSchema::Ref { r#ref } => bevybail!(
-					"it refers to `{ref}`, and a def may not be a reference"
-				),
-				def => def.xok(),
-			},
-		}
-	}
-
-	/// The schema of a property holding `schema`, and whether it may hold
-	/// null.
-	fn property(
-		&mut self,
-		schema: &ValueSchema,
-	) -> Result<(LexiconSchema, bool)> {
-		let schema = match schema {
-			ValueSchema::Optional(inner) => {
-				return (self.property(inner)?.0, true).xok();
-			}
-			ValueSchema::Any => LexiconSchema::Unknown { description: None },
-			ValueSchema::Null => LexiconSchema::Null,
-			ValueSchema::Bool(_) => LexiconSchema::Boolean,
-			ValueSchema::I64(schema) => LexiconSchema::Integer {
-				minimum: schema.constraints.iter().find_map(|constraint| {
-					match constraint {
-						I64Constraint::Min(min) => Some(min.value),
-						_ => None,
-					}
-				}),
-				maximum: schema.constraints.iter().find_map(|constraint| {
-					match constraint {
-						I64Constraint::Max(max) => Some(max.value),
-						_ => None,
-					}
-				}),
-			},
-			ValueSchema::U64(schema) => LexiconSchema::Integer {
-				minimum: schema
-					.constraints
-					.iter()
-					.find_map(|constraint| match constraint {
-						U64Constraint::Min(min) => {
-							i64::try_from(min.value).ok()
-						}
-						_ => None,
-					})
-					.or(Some(0)),
-				// a bound past `i64` bounds nothing the data model holds
-				maximum: schema.constraints.iter().find_map(|constraint| {
-					match constraint {
-						U64Constraint::Max(max) => {
-							i64::try_from(max.value).ok()
-						}
-						_ => None,
-					}
-				}),
-			},
-			// the data model has no float, so one crosses as its own def
-			ValueSchema::F64(_) => {
-				LexiconSchema::reference(AtprotoValue::FLOAT.as_str())
-			}
-			ValueSchema::String(schema) => {
-				LexiconSchema::string_format(schema.format())
-			}
-			ValueSchema::Bytes(_) => LexiconSchema::Bytes,
-			// an entity reference crosses as its target's key
-			ValueSchema::Entity(_) => LexiconSchema::string_format(None),
-			ValueSchema::Struct(schema) => match &schema.name {
-				Some(name) => self.named(name, schema)?,
-				None => LexiconSchema::Unknown { description: None },
-			},
-			ValueSchema::List(list) => LexiconSchema::Array {
-				items: Box::new(self.property(&list.item)?.0),
-			},
-			ValueSchema::Map(MapSchema::Uniform { value }) => {
-				let value = self.property(value)?.0;
-				LexiconSchema::unknown(format!(
-					"A map of string keys to {}.",
-					Self::describe(&value)
-				))
-			}
-			ValueSchema::Map(MapSchema::Keyed) => LexiconSchema::unknown(
-				"A map of component keys to their values.",
-			),
-			ValueSchema::Enum(schema) => {
-				if schema
-					.variants
-					.iter()
-					.all(|variant| variant.payload.is_none())
-				{
-					LexiconSchema::String {
-						format: None,
-						known_values: schema
-							.variants
-							.iter()
-							.map(|variant| variant.name.clone())
-							.collect(),
-					}
-				} else if Self::is_payload_enum(schema) {
-					LexiconSchema::unknown(Self::enum_description(schema))
-				} else {
-					bevybail!(
-						"`{}` mixes unit variants, written as strings, with \
-						 payload variants, written as objects",
-						schema.name.as_deref().unwrap_or("an enum")
-					)
-				}
-			}
-			ValueSchema::Tuple(schema) => bevybail!(
-				"`{}` is a tuple, written as an array of mixed items",
-				schema.name.as_deref().unwrap_or("a tuple")
-			),
-			ValueSchema::Ref(SchemaRef::Name(name)) => {
-				if name.as_str() == BlobRef::DEF.as_str() {
-					LexiconSchema::Blob
-				} else {
-					LexiconSchema::reference(self.def_name(name))
-				}
-			}
-			// a recursive type, by its own def id
-			ValueSchema::Ref(SchemaRef::Def(def)) => {
-				LexiconSchema::reference(def.as_str())
-			}
-			ValueSchema::Ref(_) => LexiconSchema::Unknown { description: None },
-		};
-		(schema, false).xok()
-	}
-
-	/// A reference to the def a named struct is declared as in this
-	/// lexicon, declaring it the first time it is reached.
-	fn named(
-		&mut self,
-		name: &SmolStr,
-		schema: &StructSchema,
-	) -> Result<LexiconSchema> {
-		let nsid = self.def_name(name);
-		if !self.visiting.contains(name) {
-			self.visiting.push(name.clone());
-			let object = self.object(schema)?;
-			self.visiting.pop();
-			self.set.insert(&DefId::parse(&nsid)?, object)?;
-		}
-		LexiconSchema::reference(nsid).xok()
-	}
-
-	/// A struct's fields as an object: required unless optional or read
-	/// with a zero when absent, nullable where optional.
-	fn object(&mut self, schema: &StructSchema) -> Result<LexiconSchema> {
-		let mut object = LexiconObject::default();
-		for field in &schema.fields {
-			let (property, nullable) = self
-				.property(&field.schema)
-				.map_err(|err| bevyhow!("field `{}`: {err}", field.key))?;
-			if field.required && !nullable {
-				object.required.push(field.key.clone());
-			}
-			if nullable {
-				object.nullable.push(field.key.clone());
-			}
-			object.properties.insert(field.key.clone(), property);
-		}
-		LexiconSchema::Object(object).xok()
-	}
-
-	/// The def a type named `name` lowers to: its own where `name` is a def
-	/// id, a reflected type's name, else an authored name's def in this
-	/// lexicon, ie `org.beet.core#sceneRef`.
-	fn def_name(&self, name: &str) -> String {
-		match DefId::parse(name) {
-			Ok(def) => def.as_str().to_string(),
-			_ => format!("{}#{}", self.lexicon, name.to_lower_camel_case()),
-		}
-	}
-
-	/// Whether every variant carries a payload, so each is written as an
-	/// object keyed by its name.
-	fn is_payload_enum(schema: &EnumSchema) -> bool {
-		schema
-			.variants
-			.iter()
-			.all(|variant| variant.payload.is_some())
-	}
-
-	/// What a property of a payload enum holds: one key naming its variant.
-	fn enum_description(schema: &EnumSchema) -> String {
-		format!(
-			"One key naming the variant, one of {}, holding its payload.",
-			schema
-				.variants
-				.iter()
-				.map(|variant| format!("`{}`", variant.name))
-				.collect::<Vec<_>>()
-				.join(", ")
-		)
-	}
-
-	/// How a map's description names what its values hold.
-	fn describe(schema: &LexiconSchema) -> String {
-		match schema {
-			LexiconSchema::Ref { r#ref } => format!("`{ref}`"),
-			LexiconSchema::String {
-				format: Some(format),
-				..
-			} => format!("`{format}` strings"),
-			LexiconSchema::String { .. } => "strings".into(),
-			LexiconSchema::Integer { .. } => "integers".into(),
-			LexiconSchema::Boolean => "booleans".into(),
-			LexiconSchema::Array { items } => {
-				format!("arrays of {}", Self::describe(items))
-			}
-			LexiconSchema::Blob => "blobs".into(),
-			_ => "objects".into(),
-		}
 	}
 }

@@ -202,7 +202,8 @@ impl ValueSchema {
 	/// This schema with each [`SchemaRef::Document`] at any depth replaced
 	/// by the schema of the document it names, as `lookup` answers it, and
 	/// that schema's own in turn, so it reads with no resolver, ie the
-	/// fields a store checks a collection's records against.
+	/// fields a store checks a collection's records against. An object
+	/// keeps the document's name, `TodoItem` of `TodoItem.bsx`.
 	///
 	/// # Errors
 	/// Errors when `lookup` answers no schema for a document named, or a
@@ -234,7 +235,12 @@ impl ValueSchema {
 			let mut target = target.resolve_documents(&path)?;
 			visiting.push(path);
 			target.inline_documents_in(lookup, visiting)?;
-			visiting.pop();
+			let path = visiting.pop();
+			if let (Self::Struct(schema), Some(path)) = (&mut target, path)
+				&& schema.name.is_none()
+			{
+				schema.name = path.file_stem().map(SmolStr::from);
+			}
 			*named = target;
 		}
 		OK
@@ -333,9 +339,9 @@ impl ValueSchema {
 mod test {
 	use crate::prelude::*;
 
-	fn part() -> ValueSchema {
+	fn part(name: Option<&str>) -> ValueSchema {
 		ValueSchema::Struct(StructSchema {
-			name: None,
+			name: name.map(SmolStr::from),
 			description: None,
 			allow_additional: false,
 			fields: vec![NamedFieldSchema::new(
@@ -345,8 +351,8 @@ mod test {
 		})
 	}
 
-	/// A document named at any depth reads as its schema, and one naming
-	/// itself is refused rather than looped.
+	/// A document named at any depth reads as its schema, an object of the
+	/// document's name, and one naming itself is refused rather than looped.
 	#[beet_core::test]
 	fn inlines_each_document_named() {
 		let logo = ValueSchema::Struct(StructSchema {
@@ -359,13 +365,13 @@ mod test {
 			)],
 		});
 		let lookup =
-			|path: &FwdPath| (path.as_str() == "design/Part.bsx").then(part);
+			|path: &FwdPath| (path.as_str() == "design/Part.bsx").then(|| part(None));
 		let inlined = logo.inline_documents(&lookup).unwrap();
 		inlined.documents().xpect_empty();
 		let ValueSchema::Struct(inlined) = inlined else {
 			panic!("a struct inlines as one");
 		};
-		inlined.fields[0].schema.clone().xpect_eq(part());
+		inlined.fields[0].schema.clone().xpect_eq(part(Some("Part")));
 
 		let cyclic = |_: &FwdPath| {
 			ValueSchema::document(fwd_path!("design/Part.bsx")).xsome()

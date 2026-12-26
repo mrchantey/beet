@@ -153,8 +153,8 @@ impl PackageReleaser {
 	/// ## Errors
 	/// Errors when the package record moved past `package_record`, when a
 	/// path dependency is unresolved or of another account, when a
-	/// collection's lexicon strands the records stored under the one last
-	/// published, when a repo cannot be read, and when the version is
+	/// collection's fields strand the records stored under the newest
+	/// release's, when a repo cannot be read, and when the version is
 	/// already released with other content, which only a declared prerelease
 	/// or another release made meanwhile can be.
 	pub fn release<'a>(
@@ -163,9 +163,8 @@ impl PackageReleaser {
 	) -> LifetimeSendBoxedFuture<'a, Result<ReleaseReport>> {
 		Box::pin(async move {
 			let package_record = &self.adopt(package_record).await?;
-			let frozen = self.freeze(package_record).await?;
-			let newest =
-				self.newest(&frozen.space, &frozen.package.name).await?;
+			let mut frozen = self.freeze(package_record).await?;
+			let newest = frozen.newest.take();
 			let basis = ReleaseBasis::of(
 				&frozen.space,
 				&frozen.body,
@@ -378,7 +377,9 @@ impl PackageReleaser {
 		let package = body.get::<Package>()?;
 		// refused before anything is written, a path dependency's release
 		// included, and the space exists before its first write
-		self.assert_evolves(&body).await?;
+		let newest = self.newest(&space, &package.name).await?;
+		self.assert_evolves(&body, newest.as_ref().map(|(_, entry)| entry))
+			.await?;
 		space.create_package_space().await?;
 
 		// each document as its branch's patches resolve it, the patches
@@ -418,6 +419,7 @@ impl PackageReleaser {
 			edit,
 			package,
 			dependencies,
+			newest,
 		}
 		.xok()
 	}
@@ -563,7 +565,9 @@ impl PackageReleaser {
 					.await?;
 			let body = EntityBodyRecord::try_from(entry.value.clone())?;
 			let package = body.get::<Package>()?;
-			self.assert_evolves(&body).await?;
+			let newest =
+				Self::releases(&public, &package.name).await?.pop();
+			self.assert_evolves(&body, newest.as_ref()).await?;
 
 			// path dependencies first, so nothing published depends on a
 			// private release, and every other already published
@@ -844,31 +848,40 @@ impl PackageReleaser {
 
 	/// Converge the lexicon of each collection the release declares into
 	/// `public`, one `com.atproto.lexicon.schema` record at its id, so a
-	/// stranger reading a record of it resolves its `$type`. A collection
-	/// another package defined is its publisher's, and touched nowhere here.
+	/// stranger reading a record of it resolves its `$type`. A def published
+	/// before that the collection no longer reaches is kept as it was. A
+	/// collection another package defined is its publisher's, and touched
+	/// nowhere here.
 	async fn converge_lexicons(
 		public: &Pds,
 		body: &EntityBodyRecord,
 		writes: &mut ConvergeReport,
 	) -> Result {
-		let lexicons = body
+		let mut lexicons = body
 			.try_get::<Collections>()?
 			.unwrap_or_default()
 			.lexicons()?;
-		let wanted = lexicons
+		let ids = lexicons
 			.docs()
-			.map(LexiconDoc::rkeyed)
-			.collect::<Result<Vec<_>>>()?;
-		if wanted.is_empty() {
-			return OK;
-		}
-		let ids = wanted
-			.iter()
 			.map(|doc| doc.id.clone())
 			.collect::<HashSet<_>>();
+		if ids.is_empty() {
+			return OK;
+		}
+		for id in &ids {
+			lexicons.keep_defs(
+				public
+					.get::<LexiconDoc>(&Rkey::parse(id.as_str())?)
+					.await?
+					.map(|entry| entry.value),
+			);
+		}
 		let report = public
 			.converge(
-				wanted,
+				lexicons
+					.docs()
+					.map(LexiconDoc::rkeyed)
+					.collect::<Result<Vec<_>>>()?,
 				&Converge::default()
 					.with_scope(move |doc: &LexiconDoc| ids.contains(&doc.id)),
 			)
@@ -879,34 +892,53 @@ impl PackageReleaser {
 		OK
 	}
 
-	/// Refuse `body` where a collection's lexicon breaks from the one the
-	/// package last published at its id, by atproto's rule that records
-	/// stored under the published lexicon stay valid: each break named with
-	/// its collection and field, and atproto's fix. A collection first
-	/// published compares against nothing.
-	async fn assert_evolves(&self, body: &EntityBodyRecord) -> Result {
+	/// Refuse `body` where a collection's fields strand the records stored
+	/// under the `newest` release's, by atproto's rule
+	/// ([`ValueSchema::record_breaks_from`]): each break named with its
+	/// collection and field, and atproto's fix. A collection no release
+	/// that reads declares is compared with the lexicon last published at
+	/// its id, one first published with nothing.
+	async fn assert_evolves(
+		&self,
+		body: &EntityBodyRecord,
+		newest: Option<&RecordEntry>,
+	) -> Result {
 		let public = self.public()?;
-		let lexicons = body
-			.try_get::<Collections>()?
-			.unwrap_or_default()
-			.lexicons()?;
-		for doc in lexicons.docs() {
-			let Some(published) = public
-				.get::<LexiconDoc>(&Rkey::parse(doc.id.as_str())?)
-				.await?
-			else {
+		let released = newest
+			.and_then(|entry| {
+				EntityBodyRecord::try_from(entry.value.clone()).ok()
+			})
+			.and_then(|body| body.try_get::<Collections>().ok()?)
+			.unwrap_or_default();
+		let collections = body.try_get::<Collections>()?.unwrap_or_default();
+		// refused here too where one has no lexicon form
+		collections.lexicons()?;
+		for decl in collections.0.iter().filter(|decl| !decl.typed) {
+			let Some(fields) = &decl.fields else {
 				continue;
 			};
-			let breaks = doc.breaks_from(&published.value);
+			let before = released
+				.get(&decl.name)
+				.and_then(|released| released.fields.as_ref());
+			let breaks = match before {
+				Some(before) => fields.record_breaks_from(before),
+				None => match public
+					.get::<LexiconDoc>(&Rkey::parse(decl.name.as_str())?)
+					.await?
+				{
+					Some(published) => published.value.record_breaks(fields)?,
+					None => continue,
+				},
+			};
 			if breaks.is_empty() {
 				continue;
 			}
 			bevybail!(
-				"the collection `{}` changed from the lexicon it last \
-				 published in ways that strand the records stored under it: \
-				 {}. Keep the old field and add a new one under a new name, \
-				 or give the collection a new NSID",
-				doc.id,
+				"the collection `{}` changed from what it last published in \
+				 ways that strand the records stored under it: {}. Keep the \
+				 old field and add a new one under a new name, or give the \
+				 collection a new NSID",
+				decl.name,
 				breaks
 					.iter()
 					.map(ToString::to_string)
@@ -1138,6 +1170,8 @@ struct Frozen {
 	package: Package,
 	/// Each path dependency's own release.
 	dependencies: Vec<ReleaseReport>,
+	/// The newest release before it and the repo holding it.
+	newest: Option<(Pds, RecordEntry)>,
 }
 
 impl Frozen {
@@ -1409,10 +1443,95 @@ mod test {
 				.unwrap_err()
 				.to_string()
 				.xpect_contains("`org.beet.todos.todo`")
-				.xpect_contains("`title` changed from string to integer")
+				.xpect_contains("`title` changed from a string to an integer")
 				.xpect_contains("new NSID");
 			releases().await.xpect_eq(2);
 		}
+	}
+
+	/// A group is published as a def, and a document a field names as one of
+	/// its name: a bound tightened within one strands what is stored where a
+	/// new name for it does not, and a def published is never withdrawn, a
+	/// lexicon published before groups had defs compared by what it said.
+	#[beet_core::test]
+	async fn a_group_evolves_as_its_collection_does() {
+		let fields = |cover: &str, most: u8| {
+			format!(
+				r#"<StringField name="title"/>
+<DocumentField name="cover" document="./{cover}.bsx"/>
+<GroupField name="framing"><U8Field name="tone" max={most}/></GroupField>"#
+			)
+		};
+		let source = todos("0.0.3").await;
+		write(
+			&source,
+			&["Cover", "Sleeve"].map(|name| {
+				(
+					format!("todos/{name}.bsx"),
+					r#"<U8Field name="hue"/>"#.to_string(),
+				)
+			}),
+		)
+		.await;
+		let publish = async |fields: &str| {
+			with_collection(&source, "0.0.3", fields).await;
+			let released = release(&source).await?;
+			releaser(&source).publish(&released.record, false).await
+		};
+		let rkey = Rkey::parse("org.beet.todos.todo").unwrap();
+		let defs = async || {
+			public(&source)
+				.get::<LexiconDoc>(&rkey)
+				.await
+				.unwrap()
+				.unwrap()
+				.value
+				.defs
+				.into_keys()
+				.collect::<Vec<_>>()
+		};
+		publish(&fields("Cover", 9)).await.unwrap();
+		defs().await.xpect_eq(vec!["cover", "framing", "main"]);
+		publish(&fields("Cover", 8))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"`framing.tone` lowered its maximum value from 9 to 8",
+			);
+		// the published lexicon of a release that said `unknown` of a group,
+		// which the newest release's fields answer for
+		let mut older = public(&source)
+			.get::<LexiconDoc>(&rkey)
+			.await
+			.unwrap()
+			.unwrap()
+			.value;
+		let LexiconKind::Record { record, .. } =
+			&mut older.defs.get_mut("main").unwrap().kind
+		else {
+			panic!("a collection's main is its record");
+		};
+		record.shape = None;
+		let LexiconKind::Object(object) = &mut record.kind else {
+			panic!("a record is an object");
+		};
+		object
+			.properties
+			.insert("framing".into(), LexiconSchema::unknown(""));
+		public(&source).put(&older.rkeyed().unwrap()).await.unwrap();
+		let style =
+			r#"<GroupField name="style"><BoolField name="flat"/></GroupField>"#;
+		publish(&format!("{}{style}", fields("Cover", 10)))
+			.await
+			.unwrap();
+		defs()
+			.await
+			.xpect_eq(vec!["cover", "framing", "main", "style"]);
+		publish(&fields("Sleeve", 10)).await.unwrap();
+		defs()
+			.await
+			.xpect_eq(vec!["cover", "framing", "main", "sleeve", "style"]);
 	}
 
 	/// The todos package at `version`, its card exported and declaring

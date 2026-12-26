@@ -18,10 +18,11 @@ use beet_net::prelude::*;
 /// ```
 ///
 /// A lexicon under the block's authority that beet no longer generates is
-/// an orphan, reported, and deleted under `--prune-lexicons`; a lexicon of
-/// any other authority in the same repo is never touched. The records are
-/// the publisher's whatever the stage, so every stage publishes them, where
-/// only the owning stage publishes the `_lexicon` DNS records.
+/// an orphan, reported, and deleted under `--prune-lexicons`, as is a def of
+/// one it still does, kept until then; a lexicon of any other authority in
+/// the same repo is never touched. The records are the publisher's whatever
+/// the stage, so every stage publishes them, where only the owning stage
+/// publishes the `_lexicon` DNS records.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -31,7 +32,7 @@ pub async fn AtprotoLexiconPublish(
 	#[param]
 	dry_run: bool,
 	/// Delete the lexicons under each block's authority that beet no longer
-	/// generates, rather than only reporting them.
+	/// generates, rather than only reporting them, and their defs.
 	#[param]
 	prune_lexicons: bool,
 	cx: ActionContext<Request>,
@@ -62,14 +63,23 @@ pub async fn AtprotoLexiconPublish(
 
 impl DeclaredLexicons {
 	/// Converge the lexicons into `pds`, answering what it did: each at its
-	/// id, scoped to this authority, its orphans deleted under `prune`.
+	/// id, scoped to this authority, its orphans deleted under `prune`, as is
+	/// each def beet no longer generates of a lexicon it does.
 	pub async fn publish(
 		&self,
 		pds: &Pds,
 		prune: bool,
 	) -> Result<ConvergeReport> {
-		let wanted = self
-			.lexicons
+		let mut lexicons = self.lexicons.clone();
+		if !prune {
+			lexicons.keep_defs(
+				pds.list::<LexiconDoc>()
+					.await?
+					.into_iter()
+					.map(|entry| entry.value),
+			);
+		}
+		let wanted = lexicons
 			.docs()
 			.map(LexiconDoc::rkeyed)
 			.collect::<Result<Vec<_>>>()?;
@@ -137,13 +147,29 @@ mod test {
 	}
 
 	/// A lexicon under the authority that beet no longer generates is an
-	/// orphan, deleted only under `prune`.
+	/// orphan, deleted only under `prune`, as is a def of one it does.
 	#[beet_core::test]
 	async fn prunes_a_lexicon_beet_no_longer_generates() {
 		let pds = Pds::temp();
 		let stale = LexiconDoc::new(nsid!("org.beet.beetmania.retired"));
 		pds.put(&stale.rkeyed().unwrap()).await.unwrap();
 		let lexicons = rehearsal(pds.clone());
+		let mut core = lexicons
+			.lexicons
+			.get("org.beet.beetmania.core")
+			.unwrap()
+			.clone();
+		core.defs.insert("retired".into(), LexiconSchema::unknown(""));
+		pds.put(&core.rkeyed().unwrap()).await.unwrap();
+		let keeps_def = async || {
+			pds.get::<LexiconDoc>(core.rkeyed().unwrap().rkey())
+				.await
+				.unwrap()
+				.unwrap()
+				.value
+				.defs
+				.contains_key("retired")
+		};
 		lexicons
 			.publish(&pds, false)
 			.await
@@ -151,6 +177,7 @@ mod test {
 			.orphans
 			.len()
 			.xpect_eq(1);
+		keeps_def().await.xpect_true();
 		lexicons
 			.publish(&pds, true)
 			.await
@@ -158,6 +185,7 @@ mod test {
 			.removed
 			.len()
 			.xpect_eq(1);
+		keeps_def().await.xpect_false();
 		pds.list::<LexiconDoc>()
 			.await
 			.unwrap()
