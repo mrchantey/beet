@@ -4,6 +4,7 @@ use crate::style::DecorationLine;
 use crate::style::ScrollbarStyle;
 use crate::style::ScrollbarWidth;
 use crate::style::Visibility;
+use crate::style::VisualStyle;
 use crate::view::*;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
@@ -20,7 +21,8 @@ pub(crate) fn paint_pixels(
 	mut scratch: Local<PaintScratch>,
 ) -> Result {
 	for (root, mut buffer) in roots.iter_mut() {
-		let Some(list) = nodes.display_list(root, buffer.ink()) else {
+		let Some(list) = nodes.display_list(root, buffer.ink(), buffer.paper())
+		else {
 			continue;
 		};
 		buffer.paint(list, &mut scratch);
@@ -45,11 +47,13 @@ pub(crate) struct PixelNodes<'w, 's> {
 
 impl PixelNodes<'_, '_> {
 	/// Every primitive the surface rooted at `root` paints, in paint order,
-	/// `ink` the color of text and borders that set none.
+	/// `ink` the color of text and borders that set none and `paper` the one
+	/// beneath every box.
 	pub fn display_list(
 		&self,
 		root: Entity,
 		ink: Rgba8,
+		paper: Rgba8,
 	) -> Option<DisplayList> {
 		let surface = self.surfaces.get(root)?;
 		let screen = IRect::from_corners(IVec2::ZERO, surface.size.as_ivec2());
@@ -81,7 +85,7 @@ impl PixelNodes<'_, '_> {
 			let place = ContentPlace::new(&node, &self.charcell, surface, cx);
 			let content_clip = place.clip.intersect(screen);
 			let content = node.view_content().map(|content| {
-				view_paints(&node, content, place.origin, surface, ink)
+				view_paints(&node, content, place.origin, surface, ink, paper)
 			});
 			let paints =
 				self.node_paints(&node, surface, cx, ink)
@@ -371,6 +375,7 @@ fn view_paints(
 	origin: IVec2,
 	surface: SurfaceContext,
 	ink: Rgba8,
+	paper: Rgba8,
 ) -> Vec<Primitive> {
 	let style = node.visual_style();
 	let setting = TextSetting::of(style, surface);
@@ -384,7 +389,14 @@ fn view_paints(
 			}];
 		}
 	};
-	let cells = grid.painted(node.entity, style.clone()).collect::<Vec<_>>();
+	// a page setting no colors shows the surface's own, and the cursor their
+	// opposite
+	let base = VisualStyle {
+		foreground: style.foreground.or(Some(ink.into())),
+		background: style.background.or(Some(paper.into())),
+		..style.clone()
+	};
+	let cells = grid.painted(node.entity, base).collect::<Vec<_>>();
 	let mut paints = Vec::new();
 
 	// 1. the backgrounds, beneath every glyph
