@@ -969,6 +969,20 @@ impl RuntimeRecords {
 		}))
 	}
 
+	/// Refuse a `write` of a record larger than one may be.
+	///
+	/// ## Errors
+	/// Errors where it is.
+	pub(crate) fn check_size(write: &TableWrite) -> Result {
+		let TableWrite::Put { row, .. } = write else {
+			return OK;
+		};
+		match MediaType::Json.serialize(row.row())?.len() {
+			size if size > Self::MAX_RECORD => Err(Self::too_large(size)),
+			_ => OK,
+		}
+	}
+
 	/// The refusal of a record of `size` bytes.
 	pub(super) fn too_large(size: usize) -> BevyError {
 		bevyhow!(
