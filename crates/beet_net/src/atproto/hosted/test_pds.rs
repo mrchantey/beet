@@ -811,6 +811,26 @@ mod test {
 			.xpect_eq("# no sessions");
 	}
 
+	/// A session its store would not have is answered, so no sign in is lost,
+	/// and one it keeps is not.
+	#[beet_core::test]
+	async fn answers_a_session_it_cannot_keep() {
+		let host = TestPds::spawn(did()).await;
+		let session = host.login().await;
+		let kept = async |store: SecretStore| {
+			session.keep(&store, &TestPds::SESSION).await.unwrap()
+		};
+		kept(SecretStore::new(MemorySecretStore::default()))
+			.await
+			.xpect_none();
+		kept(SecretStore::new(EnvSecretStore))
+			.await
+			.unwrap()
+			.xmap(|session| AtprotoSession::parse("ATPROTO", &session))
+			.unwrap()
+			.xpect_eq(session.clone());
+	}
+
 	/// A space is read as the account this machine is signed in to, found by
 	/// its did whatever secret keeps it, beside secrets that are no session.
 	///

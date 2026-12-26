@@ -10,11 +10,21 @@ pub(super) struct AccountPage;
 
 impl AccountPage {
 	const PATH: &'static str = PdsVisitor::ACCOUNT;
+	const END_APPROVED: &'static str = "end-approved";
 
 	pub async fn act(visitor: &mut PdsVisitor) -> Result<PdsOutcome> {
 		let act = visitor.field("do").unwrap_or_default().to_string();
 		if act == "sign-in" {
 			return visitor.sign_in().await;
+		}
+		if act == PdsVisitor::ELSEWHERE {
+			return visitor.go_elsewhere(Self::PATH).await;
+		}
+		if act == Self::END_APPROVED {
+			return Self::end_approved(visitor)
+				.await?
+				.xmap(PdsOutcome::Show)
+				.xok();
 		}
 		let visit = visitor.signed_in()?;
 		let (host, did) = (visitor.host.clone(), visit.did.clone());
@@ -156,6 +166,25 @@ impl AccountPage {
 		.xok()
 	}
 
+	/// End what a person here let act as a group.
+	async fn end_approved(visitor: &PdsVisitor) -> Result<PdsNotice> {
+		let id = visitor.need("id", "which sign in")?;
+		let person = visitor
+			.people()
+			.await?
+			.into_iter()
+			// who the page named, whoever another tab signed in as since
+			.find(|person| visitor.field("member") == Some(person.did.as_str()))
+			.ok_or_else(|| {
+				PdsRefusal::unauthorized(
+					"AuthenticationRequired",
+					"you were signed out, so sign in again",
+				)
+			})?;
+		visitor.host.end_approved(&person.did, id).await?;
+		PdsNotice::new("That sign in has ended.").xok()
+	}
+
 	pub async fn render(
 		visitor: &PdsVisitor,
 		message: PdsNotice,
@@ -178,13 +207,29 @@ impl AccountPage {
 			}
 			None => (None, Some(sign_in_form(visitor, Self::PATH, None)?)),
 		};
+		// the form may have just ended the sign in of whoever is here
+		let ended = match visit {
+			Some(_) => None,
+			None => visitor.visit.as_ref().map(|visit| &visit.did),
+		};
+		let mut acting = Vec::new();
+		for person in visitor.people().await? {
+			if Some(&person.did) != ended {
+				acting.push(Self::acting(visitor, &person).await?);
+			}
+		}
+		let elsewhere = (acting.is_empty()
+			&& visitor.host.options().groups.is_some())
+		.then(|| member_elsewhere(visitor, Self::PATH));
 		let message = notice(&message);
 		rsx! {
 			<main {Classes::new([PDS_MAIN])}><div {Classes::new([PDS_PAGE])}>
 				<h1>"Your account at "{host}</h1>
 				{message}
 				{settings}
+				{acting}
 				{sign_in}
+				{elsewhere}
 			</div></main>
 		}
 		.xok()
@@ -274,6 +319,51 @@ impl AccountPage {
 				<h2>"Signed in"</h2>
 				<ul>{rows}</ul>
 				{end_others}
+			</section>
+		}
+		.xok()
+	}
+
+	/// What `person` let act as another account, ie an app as a group: a sign
+	/// in to that account, so on no list of their own's.
+	async fn acting(
+		visitor: &PdsVisitor,
+		person: &PdsPerson,
+	) -> Result<impl Bundle + use<>> {
+		let mut rows = Vec::new();
+		for (account, sign_in) in
+			visitor.host.approved_sign_ins(&person.did).await?
+		{
+			let what = match &sign_in.means {
+				SignInMeans::App { client, .. } => client.to_string(),
+				_ => "A browser".into(),
+			};
+			let account = visitor.handle(&account).await?.to_string();
+			let when = sign_in.created.format_iso8601_mins();
+			let end = Self::button(
+				Self::END_APPROVED,
+				&[
+					("id", Some(sign_in.id.as_str())),
+					("member", Some(person.did.as_str())),
+				],
+				"End",
+			);
+			rows.push(rsx! {
+				<li>
+					<p><strong>{what}</strong>" as "<strong>{account}</strong>", since "{when}</p>
+					{end}
+				</li>
+			});
+		}
+		let none = rows
+			.is_empty()
+			.then(|| rsx! { <p>"You have let nothing act as a group."</p> });
+		let name = person.name.to_string();
+		rsx! {
+			<section>
+				<h2>"Let in by "{name}" to act as a group"</h2>
+				{none}
+				<ul>{rows}</ul>
 			</section>
 		}
 		.xok()

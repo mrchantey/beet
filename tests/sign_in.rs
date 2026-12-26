@@ -4,7 +4,8 @@
 //! runs nothing throughout, and two tabs of theirs refresh a lapsed session once
 //! between them. What they allow on one device is allowed on another, a
 //! theme set there worn there, and a second person of one browser sees none of it. Their provider is one no page has heard of, found from their
-//! handle alone, and one that lacks what a page needs is named with it.
+//! handle alone, and one that lacks what a page needs is named with it. A person
+//! joins a club from its page and reports someone, and its moderator answers.
 //! A person with no account begins one from the same page, on the pages of a
 //! whole PDS, and gets back in to it when they forget their password.
 //!
@@ -28,6 +29,7 @@ const SEEDED: &[&str] = &[
 	ENTRY,
 	"beats.bsx",
 	"checkout.bsx",
+	"club.bsx",
 	"templates/Shell.bsx",
 	"runtime/beet-ui/browser/main.wasm",
 	"runtime/beet-ui/browser/main.js",
@@ -108,9 +110,11 @@ impl SignInHost {
 		host.goto("/").await;
 		host.wait_for("Sign in").await;
 		host.quiesce().await;
-		host.goto("/checkout").await;
-		host.wait_for("Checkout").await;
-		host.quiesce().await;
+		for (path, heading) in [("/checkout", "Checkout"), ("/club", "Club")] {
+			host.goto(path).await;
+			host.wait_for(heading).await;
+			host.quiesce().await;
+		}
 		// the address no visitor has allowed yet
 		host.claim_faults("is unauthorized");
 		host.serve_recorded(&[
@@ -205,8 +209,13 @@ impl SignInHost {
 
 	/// Sign the account of `handle` in at the checkout.
 	async fn check_out_as(&mut self, handle: &str) {
-		self.goto("/checkout").await;
-		self.wait_for("Checkout").await;
+		self.sign_in_at("/checkout", "Checkout", handle).await;
+	}
+
+	/// Sign the account of `handle` in on the page at `path`.
+	async fn sign_in_at(&mut self, path: &str, heading: &str, handle: &str) {
+		self.goto(path).await;
+		self.wait_for(heading).await;
 		self.submit(handle).await;
 		self.wait_for("Sign in as").await;
 		self.click_link("Approve").await;
@@ -294,7 +303,9 @@ async fn a_person_signs_in_writes_and_signs_out(driver: Driver) {
 	host.sign_in("Approve").await;
 	host.wait_for(&format!("Signed in as {HANDLE}")).await;
 	host.pds.seen().scopes.xpect_eq(vec![SmolStr::new(format!(
-		"atproto repo:{BEAT}?action=create {}",
+		"atproto repo:{BEAT}?action=create {} {} {}",
+		AtprotoOAuth::PARTICIPATE,
+		AtprotoOAuth::MODERATE,
 		AtprotoOAuth::HOME
 	))]);
 	host.reload().await;
@@ -594,6 +605,54 @@ async fn a_home_follows_its_person(driver: Driver) {
 	phone.close(&["is unauthorized"]).await;
 }
 
+/// A person joins the club that invited them, reports its founder, and is told
+/// it was sent. Signed in as the club, a moderator finds the report and leaves
+/// it be. The runtime holds the club's controls since a page names them.
+async fn a_club_is_joined_and_moderated(driver: Driver) {
+	let pds = Arc::new(TestPds::spawn(did()).await);
+	let club = Did::parse("did:plc:gardengardengardengarden").unwrap();
+	let ada = Did::parse("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+	let club_handle = format!("garden.{PROVIDER}");
+	pds.add_account(&ada).await;
+	pds.set_handle(&ada, &format!("ada.{PROVIDER}")).await;
+	pds.add_group(&club, &ada).await.unwrap();
+	pds.set_handle(&club, &club_handle).await;
+	PersonGroups::new(pds.pds(&pds.login().await).0)
+		.with_resolver(pds.resolver())
+		.inbox()
+		.await
+		.unwrap();
+	GroupRoster::new(pds.pds(&pds.login_as(&club).await).0)
+		.invite(&did(), InviteRecord::new())
+		.await
+		.unwrap();
+
+	let mut host = SignInHost::open(driver, pds.clone()).await;
+	host.sign_in_at("/club", "Sign in to join", HANDLE).await;
+	// a group's name is its members' to read
+	host.wait_for(&format!("{club_handle} invites you")).await;
+	host.click_text("Join").await;
+	host.wait_for("You are in Garden club: member").await;
+	host.click_text("Report").await;
+	host.wait_for("Report to Garden club").await;
+	host.click_control("What is wrong").await;
+	host.type_text("spam again").await;
+	host.click_text("Report to Garden club").await;
+	host.wait_for("The moderators of Garden club will look at it")
+		.await;
+	host.click_text("Sign out").await;
+	host.wait_for("Sign in to join").await;
+
+	host.sign_in_at("/club", "Sign in to join", &club_handle)
+		.await;
+	host.wait_for("reported once").await;
+	host.wait_for("spam again").await;
+	host.click_text("Leave it as it is").await;
+	host.wait_for("Nothing waits for the moderators of Garden club")
+		.await;
+	host.close(&[]).await;
+}
+
 /// The rendered text of `tab`.
 async fn text(tab: &Page) -> String {
 	tab.evaluate("document.body ? document.body.innerText : ''")
@@ -656,6 +715,12 @@ macro_rules! browser_cases {
 			#[ignore = "drives a browser booting the built runtime"]
 			async fn a_home_follows_its_person() {
 				super::a_home_follows_its_person($driver).await;
+			}
+
+			#[beet_core::test(timeout_ms = 300_000)]
+			#[ignore = "drives a browser booting the built runtime"]
+			async fn a_club_is_joined_and_moderated() {
+				super::a_club_is_joined_and_moderated($driver).await;
 			}
 		}
 	};
