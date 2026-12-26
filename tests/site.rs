@@ -57,25 +57,52 @@ const LOGO_PICTURE: &str = "Background";
 fn the_guestbook_tutorial_quotes_its_example() {
 	let tutorial =
 		include_str!("../site/routes/docs/tutorials/guestbook-plugins.md");
-	let quotes = |fence: &str, example: &str| {
-		let blocks = tutorial
-			.split(fence)
-			.skip(1)
-			.map(|rest| rest.split("```").next().unwrap())
-			.collect::<Vec<_>>();
-		blocks.is_empty().xpect_false();
-		for block in blocks {
-			example.xpect_contains(block);
-		}
-	};
 	quotes(
+		tutorial,
 		"```rust\n",
 		include_str!("../examples/guestbook/guestbook.rs"),
 	);
 	quotes(
+		tutorial,
 		"```jsx\n<CallOnReady",
 		include_str!("../examples/guestbook/main.bsx"),
 	);
+}
+
+/// The guide to sharing a shape quotes the two packages `tests/records.rs`
+/// releases and runs.
+#[beet_core::test]
+fn the_shape_how_to_quotes_its_example() {
+	let how_to = include_str!("../site/routes/docs/how-to/share-a-shape.md");
+	for (path, example) in [
+		(
+			"todos/TodoItem.bsx",
+			include_str!("../examples/shared_shape/todos/TodoItem.bsx"),
+		),
+		(
+			"todos/main.bsx",
+			include_str!("../examples/shared_shape/todos/main.bsx"),
+		),
+		(
+			"planner/Day.bsx",
+			include_str!("../examples/shared_shape/planner/Day.bsx"),
+		),
+	] {
+		quotes(how_to, &format!("```html\n<!-- {path} -->\n"), example);
+	}
+}
+
+/// Assert each block of `page` opening with `fence` is in `example`.
+fn quotes(page: &str, fence: &str, example: &str) {
+	let blocks = page
+		.split(fence)
+		.skip(1)
+		.map(|rest| rest.split("```").next().unwrap())
+		.collect::<Vec<_>>();
+	blocks.is_empty().xpect_false();
+	for block in blocks {
+		example.xpect_contains(block);
+	}
 }
 
 /// The site booted into a terminal tall enough that no case scrolls.
