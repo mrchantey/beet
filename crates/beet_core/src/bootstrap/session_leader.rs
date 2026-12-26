@@ -307,7 +307,8 @@ impl SpawnAttributes {
 			))?;
 			check(libc::posix_spawnattr_setflags(
 				place,
-				libc::POSIX_SPAWN_SETSID
+				// a `c_int` or a `c_short` by the version of `libc`
+				libc::POSIX_SPAWN_SETSID as libc::c_short
 					| libc::POSIX_SPAWN_SETSIGMASK as libc::c_short
 					| libc::POSIX_SPAWN_SETSIGDEF as libc::c_short,
 			))?;
