@@ -462,6 +462,7 @@ fn resolve_content_height(
 			box_model.width,
 			box_model.height,
 			CellBounds::new(content_width, port_rows),
+			surface,
 		) =>
 		{
 			size.y
@@ -737,6 +738,7 @@ pub(crate) fn flex_layout_rects(
 			explicit_w,
 			explicit_h,
 			CellBounds::new(available.x, port_rows),
+			surface,
 		) {
 			return size;
 		}

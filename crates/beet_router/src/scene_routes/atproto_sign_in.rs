@@ -34,7 +34,7 @@ use beet_ui::prelude::*;
 ///
 /// A terminal of the package, `--server=tui`, signs in whoever is at it the
 /// same way and needs neither file: the consent opens in the browser beside
-/// it ([`TerminalUser`]).
+/// it ([`LocalUser`]).
 ///
 /// A browser extension of the package signs its user in as the same client, its
 /// own address beside the callback's: `extensions` lists each, what a browser

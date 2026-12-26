@@ -392,7 +392,7 @@ mod test {
 		let host = app
 			.world_mut()
 			.spawn((
-				PageHost::bundle(UVec2::new(40, 8)),
+				PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))),
 				Navigator::in_world(router, home),
 			))
 			.id();

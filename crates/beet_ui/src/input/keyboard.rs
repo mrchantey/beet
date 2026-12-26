@@ -95,22 +95,15 @@ pub(crate) fn key_control_name(code: KeyCode) -> SmolStr {
 /// System: a key pressed with ctrl, alt or meta held raises a [`KeyChord`]
 /// on the focused element of its surface, else on the page the surface shows.
 ///
-/// The modifiers held are the surface's ([`SurfaceModifiers`]), whatever the
-/// frame they were pressed in.
 pub(super) fn emit_key_chords(
-	mut keys: MessageReader<KeyboardInput>,
-	mut modifiers: ResMut<SurfaceModifiers>,
+	mut keys: MessageReader<SurfaceKey>,
 	focused: Query<Entity, With<Focus>>,
 	pages: Query<&SurfaceRefs>,
 	surfaces: SurfaceQuery,
 	mut commands: Commands,
 ) {
-	for key in keys.read() {
-		if modifiers.track(key) || key.state == ButtonState::Released {
-			continue;
-		}
-		let held = modifiers.chord(key.window);
-		if !held.intersects(Modifiers::CTRL | Modifiers::ALT) {
+	for SurfaceKey { key, modifiers } in keys.read() {
+		if !modifiers.intersects(Modifiers::CTRL | Modifiers::ALT) {
 			continue;
 		}
 		let Some(chord_key) = chord_key(key.key_code) else {
@@ -123,18 +116,8 @@ pub(super) fn emit_key_chords(
 		if let Some(target) = target {
 			commands
 				.entity(target)
-				.trigger(KeyChord::new(chord_key, held));
+				.trigger(KeyChord::new(chord_key, *modifiers));
 		}
-	}
-}
-
-/// The modifier the key `code` holds while it is down, either side alike.
-fn modifier_named(code: KeyCode) -> Option<Modifiers> {
-	match code {
-		KeyCode::ControlLeft | KeyCode::ControlRight => Some(Modifiers::CTRL),
-		KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(Modifiers::SHIFT),
-		KeyCode::AltLeft | KeyCode::AltRight => Some(Modifiers::ALT),
-		_ => None,
 	}
 }
 
@@ -169,79 +152,18 @@ pub(crate) fn pasted_text(key: &KeyboardInput) -> Option<&str> {
 		.flatten()
 }
 
-/// The modifiers held on each surface, kept across frames since a window's
-/// ctrl is pressed frames before its `z`. Whatever takes a key out of its
-/// surface's stream tracks it here, so what reads the next one still knows
-/// what is held.
-#[derive(Debug, Default, Resource)]
-pub(crate) struct SurfaceModifiers(HashMap<Entity, HeldModifiers>);
-
-/// What is held on one surface.
-#[derive(Debug, Default, Clone, Copy)]
-struct HeldModifiers {
-	modifiers: Modifiers,
-	/// A mac's command, which a chord reads as ctrl.
-	command: bool,
-}
-
-impl SurfaceModifiers {
-	/// Tracks `key` where it is a modifier, answering whether it is one.
-	pub fn track(&mut self, key: &KeyboardInput) -> bool {
-		let held = self.0.entry(key.window).or_default();
-		let pressed = key.state == ButtonState::Pressed;
-		match key.key_code {
-			KeyCode::SuperLeft | KeyCode::SuperRight => held.command = pressed,
-			code => match modifier_named(code) {
-				Some(modifier) => held.modifiers.set(modifier, pressed),
-				None => return false,
-			},
-		}
-		true
-	}
-
-	/// The modifiers held on `surface`, a super key none of them.
-	pub fn held(&self, surface: Entity) -> Modifiers {
-		self.0
-			.get(&surface)
-			.map(|held| held.modifiers)
-			.unwrap_or_default()
-	}
-
-	/// The modifiers a chord on `surface` is pressed with.
-	fn chord(&self, surface: Entity) -> Modifiers {
-		let command = self.0.get(&surface).is_some_and(|held| held.command);
-		match command {
-			true => self.held(surface) | Modifiers::CTRL,
-			false => self.held(surface),
-		}
-	}
-}
-
-/// System: forgets what was held on a surface that closed.
-pub(super) fn forget_closed_surfaces(
-	mut modifiers: ResMut<SurfaceModifiers>,
-	entities: Query<Entity>,
-) {
-	if modifiers
-		.0
-		.keys()
-		.any(|surface| !entities.contains(*surface))
-	{
-		modifiers.0.retain(|surface, _| entities.contains(*surface));
-	}
-}
-
 /// Turns buffered key presses, a paste among them, into text edits on the focused
 /// entity's [`Value`], scoped per surface so each session types into its own focused field.
 ///
-/// Only acts on `ButtonState::Pressed` (repeats flow through so held keys
-/// repeat), and never on a [`NoTextEntry`] focusable, whose keys are its own. With no focused entity, no `Value`, or no editing keys this turn,
+/// Only acts on a press (repeats flow through so held keys repeat), never on a
+/// [`NoTextEntry`] focusable, whose keys are its own, and never on a character
+/// of a chord, ie the `z` of ctrl+z. With no focused entity, no `Value`, or no editing keys this turn,
 /// it is a no-op and never marks `Changed`. A key's edits reach the focused
 /// element whose surface matches the key's `window`. `pub` so consumers can
 /// order against it (eg form submit runs after, so a one-frame input batch's
 /// chars land before its Enter gathers them).
 pub(crate) fn write_focus_input(
-	mut keys: MessageReader<KeyboardInput>,
+	mut keys: MessageReader<SurfaceKey>,
 	mut focused: Query<
 		(Entity, &mut Value, Option<&Element>),
 		(With<Focus>, Without<NoTextEntry>),
@@ -252,8 +174,10 @@ pub(crate) fn write_focus_input(
 ) {
 	// collect editing keys grouped by their source surface (window).
 	let mut edits_by_window = HashMap::<Entity, Vec<KeyEdit>>::default();
-	for key in keys.read().filter(|key| key.state == ButtonState::Pressed) {
+	for SurfaceKey { key, modifiers } in keys.read() {
 		let edit = match &key.logical_key {
+			// a chord's character, which a window names as it does typing
+			Key::Character(_) if !modifiers.types_text() => None,
 			// normal typing, terminals also map space to a ' ' character
 			Key::Character(chars) => Some(KeyEdit::Insert(chars.to_string())),
 			// some backends send space distinctly
@@ -464,9 +388,11 @@ mod test {
 		);
 		let key = |code: KeyCode, state: ButtonState| KeyboardInput {
 			key_code: code,
-			logical_key: Key::Unidentified(
-				bevy::input::keyboard::NativeKey::Unidentified,
-			),
+			// a window names the character whatever is held with it
+			logical_key: match code {
+				KeyCode::KeyZ => char_key("z"),
+				_ => Key::Control,
+			},
 			state,
 			text: None,
 			repeat: false,

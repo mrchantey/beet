@@ -1,6 +1,6 @@
 //! The acceptance suite for beet.org, the `site/` package, every shared case
-//! run on both surfaces: booted into an in-process terminal over the site's
-//! own folder, and served as the binary serves it to a real tab, where a
+//! run on every surface: booted into an in-process terminal and onto pixels over
+//! the site's own folder, and served as the binary serves it to a real tab, where a
 //! page needing a live world boots the site's declared runtime on the same
 //! entry and adopts the served page untouched.
 //!
@@ -88,6 +88,16 @@ async fn terminal() -> TuiHost {
 	.await
 }
 
+/// The site's pages on pixels.
+async fn pixels() -> PixelHost {
+	PixelHost::boot(
+		BlobStore::new(ExampleStore::disk(ENTRY_DIR)),
+		ENTRY,
+		UVec2::new(1200, 3600),
+	)
+	.await
+}
+
 /// The site served and a tab opened on nothing yet, with the deploy blocks
 /// the binary registers, so its package tables bind, and its shapes and
 /// players, so the splash page's player renders.
@@ -144,12 +154,12 @@ async fn home_lists_its_pins_then_recent_posts(mut host: impl SurfaceHost) {
 		"Bevy standardizes malleable software",
 	])
 	.await;
-	// a card's alt text repeats its title on a terminal, so the pinned post
-	// is counted by its description
+	// a post is counted by its card's description: an in-process surface sets
+	// a card's alt text beside its title, and the sidebar lists every title
 	host.count_text("Exploring the requirements for tech")
 		.await
 		.xpect_eq(1);
-	host.shows("ATProto isn't malleable yet")
+	host.shows("The Atmosphere is swappable but opaque")
 		.await
 		.xpect_false();
 	host.close().await;
