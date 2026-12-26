@@ -206,6 +206,17 @@ impl EmulatorPds {
 		(!name.contains(':')).then(|| name.replace('@', ":"))
 	}
 
+	/// The did [`folder_of`](Self::folder_of) named `folder` for, `None` for a
+	/// folder that is none's.
+	fn did_of(&self, folder: &str) -> Result<Option<Did>> {
+		match folder == Self::SELF_FOLDER.as_str() {
+			true => self.did.clone().xsome().xok(),
+			false => Self::text_of(folder)
+				.map(|did| Did::parse(&did))
+				.transpose(),
+		}
+	}
+
 	/// The folder `space` sits in beneath the root.
 	fn space_folder(&self, space: &SpaceRef) -> FwdPath {
 		Self::SPACES
@@ -1038,10 +1049,8 @@ impl EmulatorPds {
 			.folders;
 		let mut writers = Vec::new();
 		for folder in folders {
-			let author = match Self::text_of(&folder) {
-				_ if folder == Self::SELF_FOLDER.as_str() => self.did.clone(),
-				Some(did) => Did::parse(&did)?,
-				None => continue,
+			let Some(author) = self.did_of(&folder)? else {
+				continue;
 			};
 			if let Some(commit) = self
 				.with_scope(RepoScope::space(space.clone(), author))
@@ -1190,21 +1199,22 @@ impl EmulatorPds {
 	/// uri order.
 	async fn written(&self, r#type: Nsid) -> Result<Vec<SpaceRef>> {
 		let mut spaces = Vec::new();
-		for authority in self.root.list_folder(&Self::SPACES).await?.folders {
-			if authority == Self::SELF_FOLDER.as_str() {
+		for folder in self.root.list_folder(&Self::SPACES).await?.folders {
+			let Some(authority) =
+				self.did_of(&folder)?.filter(|did| did != &self.did)
+			else {
 				continue;
-			}
-			let authority = Did::parse(&authority)?;
+			};
 			let keys = self
 				.root
 				.list_folder(
 					&Self::SPACES
-						.join_segment(&PathSegment::of(&authority))
+						.join_segment(&self.folder_of(&authority))
 						.join_segment(&PathSegment::of(&r#type)),
 				)
 				.await?
 				.folders;
-			for key in keys {
+			for key in keys.iter().filter_map(|key| Self::text_of(key)) {
 				let space =
 					SpaceRef::keyed(authority.clone(), r#type.clone(), &key)?;
 				let repo = self.with_scope(RepoScope::space(
@@ -2008,6 +2018,13 @@ mod test {
 					.xpect_eq(vec!["a:1.0.0".to_string()]);
 			}
 			space.get_repo().await.unwrap().unwrap().1.len().xpect_eq(1);
+			// and what it wrote in is found by those names
+			pds.written_spaces(&SpaceRef::PACKAGE)
+				.await
+				.unwrap()
+				.xpect_eq(vec![
+					SpaceRef::package(other.clone(), "todos").unwrap(),
+				]);
 			let files = emulator.store().list().await.unwrap();
 			files
 				.iter()

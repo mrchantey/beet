@@ -15,12 +15,12 @@ const started = init({ module_or_path: browser.runtime.getURL("BEET_RUNTIME.wasm
 // and kept past it
 let kept;
 if (browser.debugger) {
-	const stop = (stopped) => {
+	const setStopped = (stopped) => {
 		globalThis.beetDebugger.stopped = stopped;
 		return browser.storage.local.set({ stopped });
 	};
-	globalThis.beetDebugger = { stopped: false, stop };
-	browser.debugger.onDetach.addListener((from, reason) => { if (reason === "canceled_by_user") stop(true); });
+	globalThis.beetDebugger = { stopped: false, setStopped };
+	browser.debugger.onDetach.addListener((from, reason) => { if (reason === "canceled_by_user") setStopped(true); });
 	// the browser goes on holding what a background held as it died, which this one
 	// would neither know of nor let go
 	const lost = async () => {

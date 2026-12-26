@@ -44,11 +44,7 @@ impl ServedPds {
 		let mail = MemoryMail::default();
 		let sender = mail.clone();
 		let url = HttpServer::spawn_test_world(move |app, server| {
-			app.add_plugins((
-				WakeRunnerPlugin::minimal(),
-				ServerPlugin,
-				RouterPlugin,
-			));
+			app.add_plugins((ServerPlugin, RouterPlugin));
 			let world = app.world_mut();
 			service.url = Url::parse(&server.0.local_url()).unwrap().xsome();
 			send.send(world.resource::<AsyncWorld>().clone()).unwrap();

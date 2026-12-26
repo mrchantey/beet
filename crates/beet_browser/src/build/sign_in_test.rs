@@ -5,7 +5,6 @@ use super::guestbook_test::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_net::webdriver::*;
-use std::sync::Mutex;
 
 /// The user's provider, which lends the names beneath its own.
 const PROVIDER: &str = "pds.example";
@@ -24,25 +23,19 @@ async fn signs_in_and_stays_so() {
 		let did = Did::parse(EmulatorPds::TEST_DID).unwrap();
 		let pds = TestPds::spawn_apart(did.clone()).await;
 		pds.set_handle(&did, HANDLE).await;
-		let (origin, signed) = serve();
+		let book = Book::serve().await;
 		fs_ext::write(
 			&background,
-			format!("{}{script}", stand_in(&pds, &origin)),
+			format!("{}{script}", stand_in(&pds, &book.origin)),
 		)
 		.unwrap();
-		drive(driver, &out, &pds, &origin, &signed).await;
+		drive(driver, &out, &pds, &book).await;
 	}
 }
 
-async fn drive(
-	driver: Driver,
-	out: &AbsPath,
-	pds: &TestPds,
-	origin: &str,
-	signed: &Mutex<Vec<String>>,
-) {
+async fn drive(driver: Driver, out: &AbsPath, pds: &TestPds, served: &Book) {
 	let garden = Installed::new(driver, out).await;
-	let book = garden.open(format!("{origin}/")).await;
+	let book = garden.open(served.url()).await;
 	let panel = garden.panel().await;
 	let redirect = panel
 		.evaluate("(globalThis.browser ?? chrome).identity.getRedirectURL()")
@@ -69,7 +62,12 @@ async fn drive(
 
 	// longer in the window than an idle background is let live
 	submit(&panel).await;
-	time_ext::sleep(Duration::from_secs(8)).await;
+	time_ext::sleep(match driver {
+		Driver::Chromedriver => Duration::from_secs(40),
+		// which the test has its browser stop in 3
+		Driver::Geckodriver => Duration::from_secs(8),
+	})
+	.await;
 	consent(&garden, &panel, "Approve").await;
 	shows(&panel, "Signed in as").await;
 	shows(&panel, HANDLE).await;
@@ -82,7 +80,8 @@ async fn drive(
 		.xpect_true();
 	until(&panel, "Welcome").await;
 
-	sends_only_what_is_declared(&panel, &book, origin, signed).await;
+	sends_only_what_is_declared(&panel, &book, served).await;
+	reaches_any_provider(&panel).await;
 
 	// what a visitor had read goes as its site is taken back signed in
 	stored(&panel, "Welcome").await.xpect_true();
@@ -123,12 +122,7 @@ async fn drive(
 
 /// With the browser letting any https host through, the runtime alone holds what
 /// was read to the hosts declared, whoever asks.
-async fn sends_only_what_is_declared(
-	panel: &Page,
-	book: &Page,
-	origin: &str,
-	signed: &Mutex<Vec<String>>,
-) {
+async fn sends_only_what_is_declared(panel: &Page, book: &Page, served: &Book) {
 	let forward = async |route: &str, to: &str, undeclared: bool| {
 		panel
 			.evaluate(&format!(
@@ -196,17 +190,17 @@ async fn sends_only_what_is_declared(
 	panel
 		.evaluate(&format!(
 			"fetch('{}/sign?text=Clear').then(() => 'sent', () => 'refused')",
-			origin.replace("127.0.0.1", "localhost")
+			served.origin.replace("127.0.0.1", "localhost")
 		))
 		.await
 		.unwrap()
 		.xpect_eq(Value::from("refused"));
-	signed.lock().unwrap().clone().xpect_empty();
+	served.signed().xpect_empty();
 
 	// and what is declared arrives, so each of these would have
 	forward("/forward", "https://model.example", false).await;
 	poll_ext::poll_async(async || {
-		match signed.lock().unwrap().as_slice() {
+		match served.signed().as_slice() {
 			[text] if text == "Welcome" => ControlFlow::Break(()),
 			_ => ControlFlow::Continue(()),
 		}
@@ -214,6 +208,27 @@ async fn sends_only_what_is_declared(
 	})
 	.await
 	.unwrap();
+}
+
+/// The browser's own policy stops no address over https, a user's server being
+/// wherever they chose, and any in the clear. Neither host is there to answer, so
+/// what the browser says it stopped tells one from the other.
+async fn reaches_any_provider(panel: &Page) {
+	for (scheme, stopped) in [("https", false), ("http", true)] {
+		panel
+			.evaluate(&format!(
+				"(async () => {{
+					let stopped = false;
+					document.addEventListener('securitypolicyviolation', () => {{ stopped = true; }}, {{ once: true }});
+					await fetch('{scheme}://provider.invalid/').catch(() => {{}});
+					await new Promise((done) => setTimeout(done, 100));
+					return stopped;
+				}})()"
+			))
+			.await
+			.unwrap()
+			.xpect_eq(Value::from(stopped));
+	}
 }
 
 /// Type the user's handle and submit it.

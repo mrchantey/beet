@@ -104,7 +104,7 @@ impl OutboundHosts {
 	}
 
 	/// Let the host of `url` through, one a sign in found.
-	fn find(&mut self, url: &str) {
+	fn allow_url(&mut self, url: &str) {
 		if let Ok(url) = Url::parse(url)
 			&& let Some(host) = Self::secured_host(&url)
 		{
@@ -138,10 +138,10 @@ impl OutboundHosts {
 	/// Let the hosts of `urls` through, each named by a host already let
 	/// through or by the user signing in.
 	#[cfg_attr(not(feature = "atproto"), expect(dead_code))]
-	pub(crate) fn found<'a>(urls: impl IntoIterator<Item = &'a str>) {
+	pub(crate) fn allow_found<'a>(urls: impl IntoIterator<Item = &'a str>) {
 		Self::update(|held| {
 			for url in urls {
-				held.find(url);
+				held.allow_url(url);
 			}
 		});
 	}
@@ -149,10 +149,10 @@ impl OutboundHosts {
 	/// Let the PDS of `did`, the user's account, through wherever its document
 	/// says it is.
 	#[cfg_attr(not(feature = "atproto"), expect(dead_code))]
-	pub(crate) fn account(did: &Did) {
+	pub(crate) fn allow_account(did: &Did) {
 		Self::update(|held| {
 			if did.method() == DidMethod::Web {
-				held.find(&format!("https://{}", did.identifier()));
+				held.allow_url(&format!("https://{}", did.identifier()));
 			}
 			held.accounts.insert(did.clone());
 		});
@@ -160,10 +160,10 @@ impl OutboundHosts {
 
 	/// `did` was found to be at `pds`, let through where it is an account's.
 	#[cfg_attr(not(feature = "atproto"), expect(dead_code))]
-	pub(crate) fn resolved(did: &Did, pds: &str) {
+	pub(crate) fn allow_resolved(did: &Did, pds: &str) {
 		Self::update(|held| {
 			if held.accounts.contains(did) {
-				held.find(pds);
+				held.allow_url(pds);
 			}
 		});
 	}
@@ -180,10 +180,10 @@ mod test {
 			HostPattern::new("*.garden.example"),
 			HostPattern::new("localhost"),
 		]);
-		hosts.find("https://PDS.example/xrpc");
+		hosts.allow_url("https://PDS.example/xrpc");
 		// none of these is a host at all
-		hosts.find("http://clear.example");
-		hosts.find("https://user@smuggled.example");
+		hosts.allow_url("http://clear.example");
+		hosts.allow_url("https://user@smuggled.example");
 		let mut wrong = Vec::new();
 		for (url, allowed) in [
 			("https://model.example.org/v1", true),

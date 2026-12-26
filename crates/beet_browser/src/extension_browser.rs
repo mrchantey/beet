@@ -16,17 +16,21 @@ pub struct ExtensionBrowser;
 
 #[cfg(target_arch = "wasm32")]
 fn on_add(mut world: DeferredWorld, cx: HookContext) {
+	use crate::extension::KnownSites;
 	use crate::prelude::SharedSites;
 	use beet_net::prelude::*;
 	if crate::prelude::ExtensionTabs::is_available() {
+		let known = KnownSites::default();
 		world
 			.commands()
 			.entity(cx.entity)
 			.insert((
-				Browser::new(crate::prelude::ExtensionTabs),
+				Browser::new(crate::prelude::ExtensionTabs::new(known.clone())),
 				SharedSites::default(),
 			))
-			.queue_async(SharedSites::follow);
+			.queue_async(async move |browser| {
+				SharedSites::follow(browser, known).await
+			});
 	}
 }
 

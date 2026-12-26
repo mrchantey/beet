@@ -19,6 +19,7 @@ pub struct BrowserExtension {
 	/// The sites its user may share with it, one at a time, and the only ones a
 	/// browser will ever let it have.
 	pub sites: Vec<SitePattern>,
-	/// The sites it holds as it is installed, asking nobody: a test's own.
+	/// The sites it holds as it is installed, asking nobody, and which its user
+	/// cannot take back. A test's alone: no other runtime is built with any.
 	pub granted_sites: Vec<SitePattern>,
 }

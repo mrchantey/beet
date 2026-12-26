@@ -2,8 +2,9 @@
 //! bounding the hosts it fetches from, the dispatch guard a subtree declares
 //! its required features with, a strict url space's
 //! refusal of undeclared params, a mutation route's refusal of another
-//! site's page, a mount's refusal of what its runtime key did not sign, and
-//! the signed purge of a Worker's cache.
+//! site's page, the refusal of an agent by a route that is its user's alone, a
+//! mount's refusal of what its runtime key did not sign, and the signed purge
+//! of a Worker's cache.
 
 mod allowed_hosts_policy;
 mod cache_headers;
@@ -24,6 +25,7 @@ mod require_runtime_key;
 mod purge_cache;
 // `SameOrigin`: a public mutation route refusing another site's page
 mod same_origin;
+mod user_alone;
 
 pub use allowed_hosts_policy::*;
 pub use cache_headers::*;
@@ -40,3 +42,4 @@ pub use request_logger::*;
 #[cfg(all(feature = "std", feature = "json"))]
 pub use require_runtime_key::*;
 pub use same_origin::*;
+pub use user_alone::*;
