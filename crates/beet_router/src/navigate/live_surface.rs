@@ -36,8 +36,14 @@ impl LiveSurface {
 	/// many people's ([`ConnectedUser`]) it is marked theirs together
 	/// ([`SharedPage`]).
 	pub(crate) fn show(world: &mut World, surface: Entity, root: Entity) {
-		// a surface may close while its page builds
+		// a surface may close while its page builds, which is then nobody's
 		let Ok(surface_ref) = world.get_entity(surface) else {
+			#[cfg(feature = "json")]
+			if let Ok(mut root) = world.get_entity_mut(root)
+				&& !root.contains::<PersistentPage>()
+			{
+				root.insert(SharedPage);
+			}
 			return;
 		};
 		#[cfg(feature = "json")]

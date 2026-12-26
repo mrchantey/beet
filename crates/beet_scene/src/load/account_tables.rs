@@ -155,27 +155,44 @@ impl AccountTables {
 			return;
 		};
 		surface.run_async(async move |surface: AsyncEntity| -> Result {
-			if Self::bring(&session.0, &space.tables).await? {
-				surface
-					.world()
-					.with(move |world: &mut World| {
-						SpaceVerbs::read_again_of(world, user)
-					})
-					.await;
-			}
-			OK
+			let brought = Self::bring(&session.0, &space.tables).await;
+			let failure = brought.as_ref().err().map(|err| {
+				SmolStr::from(format!(
+					"some of what you saved before signing in was not taken \
+					 to your account and goes as you disconnect: {err}"
+				))
+			});
+			surface
+				.world()
+				.with(move |world: &mut World| {
+					if let Some(failure) = failure
+						&& let Some(mut account) =
+							world.get_mut::<UserAccount>(user)
+					{
+						account.failure = Some(failure);
+					}
+					SpaceVerbs::read_again_of(world, user)
+				})
+				.await;
+			brought.map(drop)
 		});
 	}
 
 	/// Move the rows of `visitor` to `account`, answering whether any was,
 	/// one the account holds another version of left where it is, as is one a
 	/// package's runtime keeps where `account` is a space of the user's own.
+	///
+	/// ## Errors
+	/// Errors where a store cannot be read, and once every other row is moved
+	/// where one was refused, which stays with the visitor.
 	pub(crate) async fn bring(
 		visitor: &TableStore,
 		account: &TableStore,
 	) -> Result<bool> {
 		let synced = LayerSync::tables();
 		let mut is_moved = false;
+		let mut refusal = None;
+		let mut refused = HashSet::<SmolStr>::default();
 		// what a visitor last synced says nothing of an account's sync, and
 		// kept would read the rows moved as rows removed
 		#[cfg(feature = "json")]
@@ -193,6 +210,10 @@ impl AccountTables {
 			}
 			for row in visitor.scan_all(table.as_str(), default()).await? {
 				let (key, cid) = (row.key().clone(), row.cid().clone());
+				let is_mark = table.as_str() == SeededMark::COLLECTION.as_str();
+				if is_mark && refused.contains(key.as_str()) {
+					continue;
+				}
 				#[cfg(feature = "json")]
 				if account.is_records_only()
 					&& RuntimeSync::is_marked(visitor, &table, &key).await?
@@ -232,7 +253,12 @@ impl AccountTables {
 								continue;
 							}
 						}
-						Err(err) => return Err(err),
+						// the rest of what they saved goes all the same
+						Err(err) => {
+							refused.insert(table.clone());
+							refusal.get_or_insert(err);
+							continue;
+						}
 					}
 				}
 				// another tab signed in at once may have taken it already
@@ -244,7 +270,10 @@ impl AccountTables {
 				}
 			}
 		}
-		is_moved.xok()
+		match refusal {
+			Some(err) => Err(err),
+			None => is_moved.xok(),
+		}
 	}
 }
 
@@ -458,6 +487,26 @@ mod test {
 			.pushed
 			.len()
 			.xpect_eq(1);
+	}
+
+	/// One record an account refuses costs the visitor no other, and stays
+	/// with them.
+	#[beet_core::test]
+	async fn brings_the_rest_past_a_refusal() {
+		const NOTE: &str = "org.beet.beetmania.note";
+		let visitor = store();
+		let space = TableStore::new(PdsTableStore::new(Pds::temp()));
+		// a table that is no collection, which a space refuses
+		for table in ["bed", NOTE] {
+			let record = value!({ "$type": table, "title": "beets" });
+			let row = StoredRow::new("self", Row::from_value(record).unwrap())
+				.unwrap();
+			put(&visitor, table, row).await;
+		}
+		AccountTables::bring(&visitor, &space).await.unwrap_err();
+		space.get(NOTE, "self").await.unwrap().xpect_some();
+		visitor.get(NOTE, "self").await.unwrap().xpect_none();
+		visitor.get("bed", "self").await.unwrap().xpect_some();
 	}
 
 	/// A seed's mark is brought after the records it says are there, wherever

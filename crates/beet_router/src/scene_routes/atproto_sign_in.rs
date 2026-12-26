@@ -229,13 +229,21 @@ if (answer) {
 	}
 
 	/// Observer: ask a provider what it says of the accounts it gives.
-	fn offer_account(ev: On<OfferAccount>, mut commands: Commands) {
+	fn offer_account(
+		ev: On<OfferAccount>,
+		sign_ins: AncestorQuery<&'static UserSignIn>,
+		mut commands: Commands,
+	) {
 		let Some(reply) = ev.reply.claim() else {
 			return;
 		};
 		let provider = ev.provider.clone();
+		let sign_in = sign_ins.get(ev.entity).ok().cloned();
 		commands.queue_async_local(async move |_: AsyncWorld| -> Result {
-			reply.signal(AtprotoSignIn::offer(&provider).await);
+			reply.signal(match sign_in {
+				Some(sign_in) => sign_in.offer(&provider).await,
+				None => AtprotoSignIn::offer(&provider).await,
+			});
 			OK
 		});
 	}
