@@ -160,7 +160,7 @@ impl Plugin for CharcellPlugin {
 			// a surface's placements are per-terminal state in a resource, so they
 			// leave with their terminal rather than with its entity.
 			.add_observer(clear_kitty_placements)
-			.install_types::<ImagePlugin>()
+			.install_types::<ImageElementPlugin>()
 			.register_type::<crate::prelude::Title>()
 			.add_message::<crate::prelude::CopyToClipboard>()
 			.add_systems(

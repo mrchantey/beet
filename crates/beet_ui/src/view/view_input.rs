@@ -7,17 +7,17 @@ use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 use bevy::input::mouse::MouseButton;
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 use bevy::input::mouse::MouseButtonInput;
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 use bevy::input::mouse::MouseWheel;
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 use bevy::math::IVec2;
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 use bevy::math::Vec2;
-#[cfg(feature = "pointer")]
+#[cfg(feature = "surface_input")]
 use bevy::window::CursorMoved;
 
 crate::intent!(
@@ -33,16 +33,15 @@ crate::intent!(
 #[derive(Debug, Default, Clone, Component)]
 pub struct HeldInput {
 	keys: Vec<KeyInput>,
-	modifiers: Modifiers,
-	#[cfg(feature = "pointer")]
+	#[cfg(feature = "surface_input")]
 	buttons: Vec<MouseButton>,
 	/// Where the pointer last was on the subject.
-	#[cfg(feature = "pointer")]
+	#[cfg(feature = "surface_input")]
 	position: Vec2,
 }
 
-/// The rules every view ships: while its subject takes the keys, `Enter`
-/// activates nothing and `Ctrl+]` leaves it.
+/// The rule every view ships: while its subject takes the keys, `Ctrl+]`
+/// leaves it.
 pub(super) fn install_view_bindings(app: &mut App) {
 	app.world_mut()
 		.global_mut()
@@ -50,10 +49,9 @@ pub(super) fn install_view_bindings(app: &mut App) {
 		.extend_rules([Rule::new()
 			.with_selector(Selector::AllOf(vec![
 				Selector::state(ElementState::Focused),
-				Selector::state(View::LEASED),
+				Selector::state(View::HOLDS_LEASE),
 			]))
 			.with_origin(RuleOrigin::UserAgent)
-			.with_value(Activate, Binding::default())
 			.with_value(
 				LeaveView,
 				ControlBinding::new("BracketRight")
@@ -75,7 +73,6 @@ pub(super) struct InputViews<'w, 's> {
 		),
 	>,
 	surfaces: SurfaceQuery<'w, 's>,
-	entities: Query<'w, 's, Entity>,
 	commands: Commands<'w, 's>,
 }
 
@@ -108,7 +105,7 @@ impl InputViews<'_, '_> {
 	fn send(
 		&mut self,
 		view: Entity,
-		func: impl FnOnce(&mut HeldInput) -> ViewInput,
+		func: impl FnOnce(&mut HeldInput) -> SubjectInputKind,
 	) {
 		if let Ok((_, lease, mut held, _)) = self.views.get_mut(view) {
 			let input = func(&mut held);
@@ -119,7 +116,7 @@ impl InputViews<'_, '_> {
 	}
 }
 
-/// System: takes each key and paste of a surface whose focused view holds the
+/// System: takes each key of a surface, a paste among them, whose focused view holds the
 /// lease, leaving the page the rest.
 ///
 /// A press a claim on the view itself wins is the document's, ie
@@ -127,22 +124,12 @@ impl InputViews<'_, '_> {
 /// follows it on that surface waits for the next frame to be asked again.
 pub(super) fn take_view_keys(
 	mut keys: ResMut<Messages<KeyboardInput>>,
-	mut pastes: ResMut<Messages<PasteInput>>,
 	mut key_cursor: Local<MessageCursor<KeyboardInput>>,
-	mut paste_cursor: Local<MessageCursor<PasteInput>>,
 	mut waiting: Local<Vec<KeyboardInput>>,
-	mut modifiers: Local<HashMap<Entity, Modifiers>>,
+	mut modifiers: ResMut<SurfaceModifiers>,
 	mut controls: ControlRouter,
 	mut views: InputViews,
 ) {
-	take_messages(&mut pastes, &mut paste_cursor, |paste| {
-		let Some(view) = views.focused(paste.window) else {
-			return Some(paste);
-		};
-		views.send(view, |_| ViewInput::Paste(paste.text));
-		None
-	});
-
 	// what waited goes ahead of what came since
 	let mut queue = core::mem::take(&mut *waiting);
 	let mut changed = !queue.is_empty();
@@ -156,16 +143,26 @@ pub(super) fn take_view_keys(
 			changed = true;
 			continue;
 		}
-		let modifiers = modifiers.entry(window).or_default();
-		if let Some(modifier) = modifier_named(key.key_code) {
-			modifiers.set(modifier, key.state == ButtonState::Pressed);
+		if let Some(text) = pasted_text(&key)
+			&& let Some(view) = views.focused(window)
+		{
+			if key.state == ButtonState::Pressed {
+				views.send(view, |_| SubjectInputKind::Paste(text.into()));
+			}
+			changed = true;
+			continue;
 		}
-		let modifiers = *modifiers;
 		let control = controls.named(window, &key_control_name(key.key_code));
 		let is_key = |held: &KeyInput| held.key_code == key.key_code;
 		match key.state {
 			ButtonState::Pressed => {
-				let Some(view) = views.focused(window) else {
+				// a key goes on repeating where it went down
+				let view = match key.repeat {
+					true => views
+						.holding(window, |held| held.keys.iter().any(is_key)),
+					false => views.focused(window),
+				};
+				let Some(view) = view else {
 					kept.push(key);
 					continue;
 				};
@@ -174,18 +171,20 @@ pub(super) fn take_view_keys(
 						true => 0.,
 						false => controls.value(control),
 					};
-					if controls.claimant(control, previous, 1.) == Some(view) {
+					if controls.is_kept(view, control, previous) {
 						stopped.insert(window);
 						kept.push(key);
 						continue;
 					}
 					controls.set_value(control, 1.);
 				}
+				modifiers.track(&key);
+				let modifiers = modifiers.held(window);
 				views.send(view, |held| {
 					let input = KeyInput::new(&key, modifiers);
 					held.keys.retain(|held| !is_key(held));
 					held.keys.push(input.clone());
-					ViewInput::Key(input)
+					SubjectInputKind::Key(input)
 				});
 			}
 			ButtonState::Released => {
@@ -201,9 +200,11 @@ pub(super) fn take_view_keys(
 					// and to the claim it was pressed for, if any
 					views.commands.trigger(ControlInput::new(control, 0.));
 				}
+				modifiers.track(&key);
+				let modifiers = modifiers.held(window);
 				views.send(view, |held| {
 					held.keys.retain(|held| !is_key(held));
-					ViewInput::Key(KeyInput::new(&key, modifiers))
+					SubjectInputKind::Key(KeyInput::new(&key, modifiers))
 				});
 			}
 		}
@@ -214,45 +215,37 @@ pub(super) fn take_view_keys(
 		keys.write_batch(kept);
 	}
 	*key_cursor = keys.get_cursor_current();
-
-	// the pointer's modifiers are the keyboard's
-	modifiers.retain(|window, _| views.entities.contains(*window));
-	for (window, modifiers) in modifiers.iter() {
-		if let Some(view) = views.focused(*window)
-			&& let Ok((_, _, mut held, _)) = views.views.get_mut(view)
-			&& held.modifiers != *modifiers
-		{
-			held.modifiers = *modifiers;
-		}
-	}
 }
 
 /// System: takes each button and wheel over the subject of a surface's
 /// focused view holding the lease, and a drag that began there wherever it
 /// goes. A move is told to the subject and left to the page, whose hover
 /// follows it still.
-#[cfg(feature = "pointer")]
-pub(super) fn take_view_pointer(
+#[cfg(feature = "surface_input")]
+pub(super) fn take_subject_pointer(
 	mut moves: MessageReader<CursorMoved>,
 	mut buttons: ResMut<Messages<MouseButtonInput>>,
 	mut wheels: ResMut<Messages<MouseWheel>>,
 	mut button_cursor: Local<MessageCursor<MouseButtonInput>>,
 	mut wheel_cursor: Local<MessageCursor<MouseWheel>>,
 	mut positions: Local<HashMap<Entity, IVec2>>,
+	modifiers: Res<SurfaceModifiers>,
 	hit: SurfaceHit,
+	entities: Query<Entity>,
 	mut views: InputViews,
 ) {
-	positions.retain(|window, _| views.entities.contains(*window));
+	positions.retain(|window, _| entities.contains(*window));
 	// the focused view of `window` and where the pointer is on its subject
 	let over = |views: &InputViews, window: Entity, position: IVec2| {
 		let view = views.focused(window)?;
-		let point = hit.view_point(window, view, position)?;
+		let point = hit.subject_point(window, view, position)?;
 		Some((view, point))
 	};
 	let send = |views: &mut InputViews,
-	            view: Entity,
+	            (window, view): (Entity, Entity),
 	            position: Vec2,
 	            kind: PointerInputKind| {
+		let modifiers = modifiers.held(window);
 		views.send(view, |held| {
 			held.position = position;
 			match kind {
@@ -262,9 +255,9 @@ pub(super) fn take_view_pointer(
 				}
 				_ => {}
 			}
-			ViewInput::Pointer(PointerInput {
+			SubjectInputKind::Pointer(PointerInput {
 				position,
-				modifiers: held.modifiers,
+				modifiers,
 				kind,
 			})
 		});
@@ -279,7 +272,12 @@ pub(super) fn take_view_pointer(
 					.holding(moved.window, |held| !held.buttons.is_empty())
 					.is_some())
 		{
-			send(&mut views, view, point.position, PointerInputKind::Moved);
+			send(
+				&mut views,
+				(moved.window, view),
+				point.position,
+				PointerInputKind::Moved,
+			);
 		}
 	}
 
@@ -294,7 +292,7 @@ pub(super) fn take_view_pointer(
 					return Some(input);
 				};
 				let kind = PointerInputKind::Pressed(input.button);
-				send(&mut views, view, point.position, kind);
+				send(&mut views, (input.window, view), point.position, kind);
 			}
 			ButtonState::Released => {
 				// a button goes up where it went down
@@ -305,12 +303,12 @@ pub(super) fn take_view_pointer(
 				};
 				let point = position
 					.and_then(|position| {
-						hit.view_point(input.window, view, position)
+						hit.subject_point(input.window, view, position)
 					})
 					.map(|point| point.position)
 					.unwrap_or_default();
 				let kind = PointerInputKind::Released(input.button);
-				send(&mut views, view, point, kind);
+				send(&mut views, (input.window, view), point, kind);
 			}
 		}
 		None
@@ -324,17 +322,18 @@ pub(super) fn take_view_pointer(
 		else {
 			return Some(wheel);
 		};
-		let kind = PointerInputKind::Wheel {
+		let kind = PointerInputKind::Scrolled {
 			unit: wheel.unit,
 			delta: Vec2::new(wheel.x, wheel.y),
 		};
-		send(&mut views, view, point.position, kind);
+		send(&mut views, (wheel.window, view), point.position, kind);
 		None
 	});
 }
 
 /// Takes from `messages` each one since `cursor` that `keep` does not hand
 /// back, the rest left for every reader yet to see them.
+#[cfg(feature = "surface_input")]
 fn take_messages<T: Message + Clone>(
 	messages: &mut Messages<T>,
 	cursor: &mut MessageCursor<T>,
@@ -362,16 +361,16 @@ pub(super) fn release_held<Lost: Component>(
 	};
 	let held = core::mem::take(&mut *held);
 	let keys = held.keys.into_iter().map(|key| {
-		ViewInput::Key(KeyInput {
+		SubjectInputKind::Key(KeyInput {
 			state: ButtonState::Released,
 			repeat: false,
 			modifiers: Modifiers::empty(),
 			..key
 		})
 	});
-	#[cfg(feature = "pointer")]
+	#[cfg(feature = "surface_input")]
 	let keys = keys.chain(held.buttons.into_iter().map(|button| {
-		ViewInput::Pointer(PointerInput {
+		SubjectInputKind::Pointer(PointerInput {
 			position: held.position,
 			modifiers: Modifiers::empty(),
 			kind: PointerInputKind::Released(button),

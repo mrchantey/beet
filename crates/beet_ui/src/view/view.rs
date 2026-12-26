@@ -30,14 +30,14 @@ impl View {
 		&["class", "id", "aria-label", "title"];
 	/// The state every view carries, for a rule of what its document keeps
 	/// from every subject.
-	pub const STATE: ElementState =
+	pub const ANY: ElementState =
 		ElementState::Custom(SmolStr::new_static("view"));
-	/// The state of a view whose subject is gone, or was never here.
-	pub const GONE: ElementState =
-		ElementState::Custom(SmolStr::new_static("subject-gone"));
+	/// The state of a view with no subject to show: it is gone, or not here yet.
+	pub const NO_SUBJECT: ElementState =
+		ElementState::Custom(SmolStr::new_static("no-subject"));
 	/// The state of the view holding its subject's lease.
-	pub const LEASED: ElementState =
-		ElementState::Custom(SmolStr::new_static("leased"));
+	pub const HOLDS_LEASE: ElementState =
+		ElementState::Custom(SmolStr::new_static("holds-lease"));
 
 	/// A view of the subject named `subject`.
 	pub fn new(subject: Rkey) -> Self {
@@ -71,6 +71,7 @@ pub struct SubjectRefs(Vec<Entity>);
 pub(super) fn find_subject(
 	ev: On<Insert<View>>,
 	views: Query<&View>,
+	shown: Query<&SubjectRef>,
 	subjects: Query<(Entity, &Subject)>,
 	mut commands: Commands,
 ) -> Result {
@@ -80,12 +81,19 @@ pub(super) fn find_subject(
 		.find(|(_, subject)| Some(&subject.key) == key.as_ref())
 		.map(|(entity, _)| entity);
 	let mut view = commands.entity(ev.entity);
-	set_state(&mut view, View::STATE, true);
-	set_state(&mut view, View::GONE, subject.is_none());
+	ElementStateMap::queue_set(&mut view, View::ANY, true);
+	ElementStateMap::queue_set(&mut view, View::NO_SUBJECT, subject.is_none());
 	match subject {
-		Some(subject) => view.try_insert(SubjectRef(subject)),
-		None => view.try_remove::<SubjectRef>(),
-	};
+		// inserted over itself it would take the lease with it
+		Some(subject)
+			if shown.get(ev.entity).ok() == Some(&SubjectRef(subject)) => {}
+		Some(subject) => {
+			view.try_insert(SubjectRef(subject));
+		}
+		None => {
+			view.try_remove::<SubjectRef>();
+		}
+	}
 	OK
 }
 
@@ -96,7 +104,7 @@ pub(super) fn find_subject(
 pub(super) fn find_views(
 	ev: On<Insert<Subject>>,
 	subjects: Query<(Entity, &Subject)>,
-	views: Query<(Entity, &View)>,
+	views: Query<(Entity, &View, Option<&SubjectRef>)>,
 	mut commands: Commands,
 ) -> Result {
 	let (_, subject) = subjects.get(ev.entity)?;
@@ -109,12 +117,12 @@ pub(super) fn find_views(
 			subject.key
 		);
 	}
-	for (view, _) in views
-		.iter()
-		.filter(|(_, view)| view.subject.as_ref() == Some(&subject.key))
-	{
+	for (view, ..) in views.iter().filter(|(_, view, shown)| {
+		view.subject.as_ref() == Some(&subject.key)
+			&& *shown != Some(&SubjectRef(ev.entity))
+	}) {
 		let mut view = commands.entity(view);
-		set_state(&mut view, View::GONE, false);
+		ElementStateMap::queue_set(&mut view, View::NO_SUBJECT, false);
 		view.try_insert(SubjectRef(ev.entity));
 	}
 	OK
@@ -122,30 +130,9 @@ pub(super) fn find_views(
 
 /// Observer: a view whose subject went says so, in the frame it went.
 pub(super) fn lose_subject(ev: On<Remove<SubjectRef>>, mut commands: Commands) {
-	set_state(&mut commands.entity(ev.entity), View::GONE, true);
-}
-
-/// Sets whether the element carries `state`, silently where it is despawned.
-pub(super) fn set_state(
-	entity: &mut EntityCommands,
-	state: ElementState,
-	carried: bool,
-) {
-	entity.queue_silenced(move |mut entity: EntityWorldMut| {
-		let current = entity
-			.get::<ElementStateMap>()
-			.is_some_and(|states| states.contains(&state));
-		if current == carried {
-			return;
-		}
-		if !entity.contains::<ElementStateMap>() {
-			entity.insert(ElementStateMap::new());
-		}
-		if let Some(mut states) = entity.get_mut::<ElementStateMap>() {
-			match carried {
-				true => states.insert(state),
-				false => states.remove(&state),
-			};
-		}
-	});
+	ElementStateMap::queue_set(
+		&mut commands.entity(ev.entity),
+		View::NO_SUBJECT,
+		true,
+	);
 }

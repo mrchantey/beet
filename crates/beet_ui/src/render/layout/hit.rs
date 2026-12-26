@@ -8,6 +8,7 @@ use crate::view::*;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::IVec2;
+use bevy::math::Vec2;
 
 /// Resolves a point on a surface, in its units, to the entity under it.
 #[derive(SystemParam)]
@@ -52,31 +53,29 @@ impl SurfaceHit<'_, '_> {
 	/// `view` shows, `None` where it shows none or is not laid out. A point
 	/// off the view still falls somewhere past the subject's edge, for a drag
 	/// that left it.
-	pub fn view_point(
+	pub fn subject_point(
 		&self,
 		root: Entity,
 		view: Entity,
 		point: IVec2,
-	) -> Option<ViewPoint> {
-		let surface = self.surfaces.get(root)?;
+	) -> Option<SubjectPoint> {
+		let (surface, contexts) = self.contexts(root)?;
 		let node = self.charcell.unresolved_node(view).ok()?;
 		let content = node.view_content()?;
-		let ordered = self.tree.pre_order(root);
-		let cx = resolve_contexts(
-			root,
-			&ordered,
-			&self.charcell,
-			&self.tree,
-			surface,
-		)
-		.get(&view)
-		.copied()?;
+		let cx = contexts.get(&view).copied()?;
 		let place = ContentPlace::new(&node, &self.charcell, surface, cx);
-		let shown = place.clip.cell(point).is_some()
-			&& self.box_at(root, point) == Some(view);
-		Some(ViewPoint {
-			position: ContentUnit::new(content, &node, surface)
-				.point(point - place.origin),
+		let unit = ContentUnit::new(content, &node, surface);
+		let extent = unit.to_surface(content.size());
+		let shown = contains(content_rect_at(place.origin, extent), point)
+			&& place.clip.cell(point).is_some()
+			&& self.topmost(root, point, &contexts) == Some(view);
+		let position = unit.point(point - place.origin);
+		Some(SubjectPoint {
+			// a terminal's last cell may be only part filled
+			position: match shown {
+				true => position.min(content.size().as_vec2() - Vec2::ONE),
+				false => position,
+			},
 			shown,
 		})
 	}
@@ -99,6 +98,21 @@ impl SurfaceHit<'_, '_> {
 	/// The box [`Self::box_at`] finds, beside the scroll translation it
 	/// paints at.
 	fn resolve(&self, root: Entity, point: IVec2) -> Option<(Entity, IVec2)> {
+		let (_, contexts) = self.contexts(root)?;
+		let entity = self.topmost(root, point, &contexts)?;
+		let offset = contexts
+			.get(&entity)
+			.map(|cx| cx.offset)
+			.unwrap_or_default();
+		Some((entity, offset))
+	}
+
+	/// The surface rooted at `root` and the scroll and clip each box of it
+	/// paints under.
+	fn contexts(
+		&self,
+		root: Entity,
+	) -> Option<(SurfaceContext, HashMap<Entity, PaintContext>)> {
 		let surface = self.surfaces.get(root)?;
 		let ordered = self.tree.pre_order(root);
 		let contexts = resolve_contexts(
@@ -108,17 +122,20 @@ impl SurfaceHit<'_, '_> {
 			&self.tree,
 			surface,
 		);
+		Some((surface, contexts))
+	}
+
+	/// The last painted box covering `point`.
+	fn topmost(
+		&self,
+		root: Entity,
+		point: IVec2,
+		contexts: &HashMap<Entity, PaintContext>,
+	) -> Option<Entity> {
 		paint_order(root, &self.charcell, &self.tree)
 			.into_iter()
 			.rev()
-			.find(|&entity| hit(entity, point, &contexts, &self.charcell))
-			.map(|entity| {
-				let offset = contexts
-					.get(&entity)
-					.map(|cx| cx.offset)
-					.unwrap_or_default();
-				(entity, offset)
-			})
+			.find(|&entity| hit(entity, point, contexts, &self.charcell))
 	}
 }
 
