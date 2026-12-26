@@ -118,7 +118,7 @@ impl XrpcPds {
 		self
 	}
 
-	/// What it answers one call with, sent by [`outbound`](Self::with_outbound).
+	/// What it answers one call with, sent `outbound`.
 	const BOUNDS: AnswerBounds = AnswerBounds {
 		max_bytes: 32 << 20,
 		timeout: Duration::from_secs(60),
@@ -126,6 +126,7 @@ impl XrpcPds {
 
 	/// Send as a server does to an address one of its users chose: to a public
 	/// https host alone, following no redirect, each answer within a minute.
+	#[cfg(feature = "background")]
 	pub(crate) fn with_outbound(mut self, outbound: Outbound) -> Self {
 		self.outbound = Some(outbound);
 		self

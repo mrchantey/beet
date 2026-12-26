@@ -161,7 +161,7 @@ impl HostSecret {
 		let nonce = SecureRandom::new()?.bytes::<{ Self::NONCE }>();
 		let sealed = self
 			.cipher(purpose)
-			.encrypt(XNonce::from_slice(&nonce), Payload {
+			.encrypt(&XNonce::from(nonce), Payload {
 				msg: secret,
 				aad: owner.as_bytes(),
 			})
@@ -185,11 +185,12 @@ impl HostSecret {
 				 this one's"
 			)
 		};
-		let Some((nonce, sealed)) = sealed.split_at_checked(Self::NONCE) else {
+		let Some((nonce, sealed)) = sealed.split_first_chunk::<{ Self::NONCE }>()
+		else {
 			return Err(refusal());
 		};
 		self.cipher(purpose)
-			.decrypt(XNonce::from_slice(nonce), Payload {
+			.decrypt(&XNonce::from(*nonce), Payload {
 				msg: sealed,
 				aad: owner.as_bytes(),
 			})
