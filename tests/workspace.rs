@@ -133,7 +133,9 @@ async fn ends_one_and_only_its_view_changes(mut host: impl ArrangedPanes) {
 	host.wait_for("This has ended.").await;
 	host.count_text("This has ended.").await.xpect_eq(1);
 	host.wait_for_arrangement("Echo Pattern*").await;
-	host.click_text("Open again").await;
+	// the first of what its pane offers
+	host.press(Key::Tab).await;
+	host.press(Key::Enter).await;
 	host.wait_for_absence("This has ended.").await;
 	host.wait_for_arrangement("Echo Pattern*").await;
 	host.chord(&[Key::Shift, Key::Alt], character("w")).await;
