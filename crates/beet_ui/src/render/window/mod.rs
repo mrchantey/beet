@@ -19,11 +19,13 @@
 //! What a gpu must have is what Bevy's renderer asks of it, and a texture as
 //! large as the surface (`max_texture_dimension_2d`, 8192 on the least of
 //! them). A build that opens windows on a machine with no adapter ends as the
-//! renderer starts, naming it. A device lost while running is Bevy's to
-//! recover, `RenderErrorHandler`.
+//! renderer starts, naming it. On a software adapter the rasterizer paints and
+//! the adapter only shows its bytes. A device lost while running ends the
+//! runtime with an error, unless its [`RenderErrorHandler`] recovers it.
 //!
 //! [`Window`]: bevy::window::Window
 //! [`RenderTarget`]: bevy::camera::RenderTarget
+//! [`RenderErrorHandler`]: bevy::render::error_handler::RenderErrorHandler
 use super::pixel::*;
 use super::surface::*;
 mod surface_painter;
