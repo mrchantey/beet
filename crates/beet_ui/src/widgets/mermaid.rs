@@ -148,7 +148,8 @@ mod test {
 
 	/// Build `bsx` under a fresh root in a styled world, settling any read.
 	async fn spawn(store: Option<BlobStore>, bsx: &str) -> (World, Entity) {
-		let mut world = (AsyncPlugin, StylePlugin).into_world();
+		let mut world =
+			(AsyncPlugin, StylePlugin, BsxDefaultsPlugin).into_world();
 		let root = world.spawn_empty().id();
 		if let Some(store) = store {
 			world.entity_mut(root).insert(store);
@@ -254,7 +255,8 @@ mod test {
 		};
 		let md = fs_ext::read_to_string(routes.join("docs/design/diagrams.md"))
 			.unwrap();
-		let mut world = (AsyncPlugin, CharcellPlugin).into_world();
+		let mut world =
+			(AsyncPlugin, CharcellPlugin, BsxDefaultsPlugin).into_world();
 		let root = world.spawn(BlobStore::new(FsStore::new(routes))).id();
 		// the diagrams are post-parse passes, which the media parse runs
 		ParseContext::new(
@@ -337,7 +339,7 @@ mod test {
 	#[beet_core::test]
 	fn markdown_page_keeps_the_inline_form() {
 		let mut app = App::new();
-		app.add_plugins(StylePlugin);
+		app.add_plugins((StylePlugin, BsxDefaultsPlugin));
 		let root = app.world_mut().spawn_empty().id();
 		ParseContext::new(
 			&mut app.world_mut().entity_mut(root),

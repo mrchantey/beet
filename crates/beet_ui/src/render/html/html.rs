@@ -36,9 +36,12 @@ pub struct HtmlRenderer {
 	/// The class each element carrying an [`InlineTokens`] wears, which the
 	/// page's sheet declares its declarations under.
 	inline_classes: HashMap<Entity, ClassName>,
-	/// The keys each element's claim means, its `aria-keyshortcuts`.
-	#[cfg(feature = "style")]
+	/// The keys each element's claim means, its `aria-keyshortcuts`, none with
+	/// no style system.
 	key_shortcuts: HashMap<Entity, String>,
+	/// Where each node was written, kept only for a page a thin runtime may
+	/// serve ([`ThinPage`]).
+	nodes: Option<PageNodes>,
 }
 
 /// Indentation style for pretty-printing.
@@ -80,9 +83,9 @@ impl HtmlRenderer {
 			),
 			in_raw_text_element: false,
 			inline_classes: default(),
-			#[cfg(feature = "style")]
 			key_shortcuts: default(),
 			select_value: None,
+			nodes: None,
 		}
 	}
 
@@ -141,6 +144,15 @@ impl HtmlRenderer {
 
 	fn is_pretty(&self) -> bool { self.indent.is_some() }
 
+	/// Where the nodes written are recorded, none where whitespace of its own
+	/// is written between them.
+	fn placed_nodes(&mut self) -> Option<&mut PageNodes> {
+		match self.is_pretty() {
+			true => None,
+			false => self.nodes.as_mut(),
+		}
+	}
+
 	/// Write ` key="value"`, or the bare ` key` of a boolean attribute.
 	fn write_attribute(&mut self, key: &str, value: Option<&str>) {
 		self.buffer.push(' ');
@@ -155,6 +167,32 @@ impl HtmlRenderer {
 			}
 			self.buffer.push('"');
 		}
+	}
+
+	/// Write what a page marked for a thin runtime boots by and is served from,
+	/// at the end of its head, or of the page where it has none.
+	fn write_thin_page(&mut self, world: &mut World) -> Result {
+		let Some(nodes) = self.nodes.take() else {
+			return Ok(());
+		};
+		let Some(page) = ThinPage::of_render(world, &nodes) else {
+			return Ok(());
+		};
+		cfg_if! {
+			if #[cfg(feature = "thin")] {
+				let shortcuts = nodes
+					.walked()
+					.iter()
+					.any(|entity| self.key_shortcuts.contains_key(entity));
+				let scripts = page
+					.scripts(world, &nodes, &self.inline_classes, shortcuts)?;
+			} else {
+				let scripts = page.scripts()?;
+			}
+		}
+		let end = nodes.head_end().unwrap_or(self.buffer.len());
+		self.buffer.insert_str(end, &scripts.concat());
+		Ok(())
 	}
 
 	/// Write indentation for the current depth (only in pretty mode).
@@ -177,7 +215,10 @@ impl HtmlRenderer {
 
 impl NodeVisitor for HtmlRenderer {
 	// html renderer visits every node
-	fn skip_node(&mut self, _cx: &VisitContext, _node: &NodeView) -> bool {
+	fn skip_node(&mut self, cx: &VisitContext, _node: &NodeView) -> bool {
+		if let Some(nodes) = &mut self.nodes {
+			nodes.walk(cx.entity);
+		}
 		false
 	}
 
@@ -199,6 +240,9 @@ impl NodeVisitor for HtmlRenderer {
 		if self.strip_comments && !comment.starts_with("bx") {
 			return;
 		}
+		if let Some(nodes) = self.placed_nodes() {
+			nodes.comment();
+		}
 		self.write_indent();
 		self.buffer.push_str("<!--");
 		self.buffer.push_str(comment);
@@ -207,6 +251,10 @@ impl NodeVisitor for HtmlRenderer {
 	}
 
 	fn visit_element(&mut self, cx: &VisitContext, view: ElementView) {
+		let is_void = self.is_void_element(view.tag());
+		if let Some(nodes) = self.placed_nodes() {
+			nodes.open(cx.entity, view.tag(), is_void);
+		}
 		self.write_indent();
 		self.buffer.push('<');
 		self.buffer.push_str(view.tag());
@@ -277,7 +325,6 @@ impl NodeVisitor for HtmlRenderer {
 			self.write_attribute(KeyShortcuts::ATTRIBUTE, Some(&keys));
 		}
 
-		let is_void = self.is_void_element(view.tag());
 		let is_raw = self.is_raw_text_element(view.tag());
 
 		if is_void {
@@ -321,17 +368,24 @@ impl NodeVisitor for HtmlRenderer {
 			self.write_indent();
 		}
 
+		let written = self.buffer.len();
+		if let Some(nodes) = self.placed_nodes() {
+			nodes.close(written);
+		}
 		self.buffer.push_str("</");
 		self.buffer.push_str(element.tag());
 		self.buffer.push('>');
 		self.write_newline();
 	}
 
-	fn visit_value(&mut self, _cx: &VisitContext, value: &Value) {
+	fn visit_value(&mut self, cx: &VisitContext, value: &Value) {
 		if self.is_pretty() {
 			self.write_indent();
 		}
 		let raw = value.to_string();
+		if let Some(nodes) = self.placed_nodes() {
+			nodes.text(cx.entity, &raw);
+		}
 		if self.escape_html && !self.in_raw_text_element {
 			self.buffer.push_str(&html_ext::escape_text(&raw));
 		} else {
@@ -356,7 +410,14 @@ impl DocRenderer for HtmlRenderer {
 		{
 			self.key_shortcuts = KeyShortcuts::of_world(cx.world);
 		}
+		self.nodes = cx
+			.world
+			.query::<&ThinPage>()
+			.iter(cx.world)
+			.next()
+			.map(|_| default());
 		cx.walk(self);
+		self.write_thin_page(cx.world)?;
 		MediaBytes::new_string(
 			MediaType::Html,
 			core::mem::take(&mut self.buffer),

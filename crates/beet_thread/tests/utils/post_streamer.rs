@@ -22,7 +22,7 @@ pub async fn basic_text_response(
 	.find(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
 	.unwrap()
 	.to_string()
-	.xpect_contains("four");
+	.xmap(|said| expect_says(&said, "four"));
 }
 
 /// Same as basic but with streaming enabled. Verify we get posts back.
@@ -58,8 +58,7 @@ pub async fn system_prompt(streamer: impl Component + PostStreamer + Clone) {
 	.filter(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
 	.map(|post| post.to_string())
 	.collect::<String>()
-	.to_lowercase()
-	.xpect_contains("ahoy");
+	.xmap(|said| expect_says(&said, "ahoy"));
 }
 
 /// Define a function tool and verify the model produces a function call.
@@ -138,8 +137,7 @@ pub async fn image_input(streamer: impl Component + PostStreamer + Clone) {
 	.filter(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
 	.map(|post| post.to_string())
 	.collect::<String>()
-	.to_lowercase()
-	.xpect_contains("blue");
+	.xmap(|said| expect_says(&said, "blue"));
 }
 
 /// Multi-turn conversation: verify the model retains context across turns.
@@ -165,7 +163,7 @@ pub async fn multi_turn_conversation(
 		Ok(())
 	})
 	.await
-	.xpect_contains("Alice");
+	.xmap(|said| expect_says(&said, "Alice"));
 }
 
 /// Image roundtrip: generate an image, then interpret it.
@@ -228,8 +226,7 @@ pub async fn image_roundtrip(streamer: impl Component + PostStreamer + Clone) {
 	.find(|post| matches!(post.kind(), PostKind::Text | PostKind::Refusal))
 	.unwrap()
 	.to_string()
-	.to_lowercase()
-	.xpect_contains("blue");
+	.xmap(|said| expect_says(&said, "blue"));
 }
 
 /// A thread opening with a note, the joins of its person and its agent ahead
@@ -247,7 +244,7 @@ pub async fn opens_with_a_note(
 		Ok(())
 	})
 	.await
-	.xpect_contains("four");
+	.xmap(|said| expect_says(&said, "four"));
 }
 
 /// A thread holding a note between two turns, the person joining again
@@ -277,7 +274,7 @@ pub async fn note_between_turns(
 		Ok(())
 	})
 	.await
-	.xpect_contains("Alice");
+	.xmap(|said| expect_says(&said, "Alice"));
 }
 
 /// A tool the agent calls is run, and it answers from what the tool said.
@@ -391,6 +388,12 @@ async fn oneshot(scene: impl Bundle) -> Vec<Post> {
 		.await
 		.unwrap()
 		.xtap(|posts| assert_answered(posts.iter()))
+}
+
+/// Expect a model to have `said` `word`, however it wrote it, ie `Four.` for
+/// `four`.
+fn expect_says(said: &str, word: &str) {
+	said.to_lowercase().xpect_contains(&word.to_lowercase());
 }
 
 /// Fail with what the provider said where `posts` hold an error.

@@ -341,7 +341,6 @@ pub fn value_to_reflect(
 	type_id: Option<TypeId>,
 	registry: &bevy::reflect::TypeRegistry,
 ) -> Result<Option<Box<dyn bevy::reflect::PartialReflect>>> {
-	use serde::de::DeserializeSeed;
 	let Some(type_id) = type_id else {
 		return Ok(None);
 	};
@@ -352,8 +351,11 @@ pub fn value_to_reflect(
 	let Some(registration) = registry.get(type_id) else {
 		return Ok(None);
 	};
-	bevy::reflect::serde::TypedReflectDeserializer::new(registration, registry)
-		.deserialize(ValueDeserializer::new(value.clone()))
+	ValueDeserializer::new(value.clone())
+		.read_seed(bevy::reflect::serde::TypedReflectDeserializer::new(
+			registration,
+			registry,
+		))
 		.ok()
 		.xok()
 }

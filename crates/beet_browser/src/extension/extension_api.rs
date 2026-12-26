@@ -61,6 +61,15 @@ extern "C" {
 	#[wasm_bindgen(js_namespace = ["browser", "scripting"], js_name = executeScript, catch)]
 	async fn execute_script(options: &JsValue) -> Result<JsValue, JsValue>;
 
+	#[cfg(feature = "atproto")]
+	#[wasm_bindgen(js_namespace = ["browser", "identity"], js_name = getRedirectURL)]
+	fn redirect_url() -> String;
+	#[cfg(feature = "atproto")]
+	#[wasm_bindgen(js_namespace = ["browser", "identity"], js_name = launchWebAuthFlow, catch)]
+	async fn launch_web_auth_flow(
+		options: &JsValue,
+	) -> Result<JsValue, JsValue>;
+
 	#[cfg(feature = "debugger")]
 	#[wasm_bindgen(thread_local_v2, js_namespace = ["browser", "debugger"], js_name = onDetach)]
 	static DEBUGGER_DETACHED: ApiEvent;
@@ -258,6 +267,32 @@ impl ExtensionApi {
 			SITE_REMOVED.with(Clone::clone),
 		]
 		.map(|event| ApiListener::new(event, func.clone()))
+	}
+}
+
+/// The browser's own sign in window, where the extension was given it.
+#[cfg(feature = "atproto")]
+impl ExtensionApi {
+	/// The window a user signs in by, ending at the address the browser keeps
+	/// for this extension, `None` where it was given none.
+	pub fn sign_in_window() -> Option<beet_net::prelude::SignInWindow> {
+		Reflect::get(&js_sys::global(), &"browser".into())
+			.and_then(|browser| Reflect::get(&browser, &"identity".into()))
+			.is_ok_and(|identity| identity.is_object())
+			.then(|| {
+				beet_net::prelude::SignInWindow::new(redirect_url(), |url| {
+					Box::pin(send_wrapper::SendWrapper::new(async move {
+						let options = to_js(
+							&value!({ "url": url, "interactive": true }),
+						)?;
+						answer(launch_web_auth_flow(&options).await)?
+							.as_string()
+							.ok_or_else(|| {
+								bevyhow!("the browser answered no address")
+							})
+					}))
+				})
+			})
 	}
 }
 

@@ -58,8 +58,8 @@ struct KnownRecords {
 	/// What the caller is in the package's space, as last answered for each
 	/// collection.
 	members: HashMap<Nsid, Option<MemberAccess>>,
-	/// Each record's creator, the record absent where none is held.
-	authors: HashMap<(Nsid, Rkey), Option<Did>>,
+	/// Each record's creator and labels, neither where none is held.
+	records: HashMap<(Nsid, Rkey), (Option<Did>, Vec<LabelValue>)>,
 }
 
 /// What a package's server answered beside one of its records
@@ -69,6 +69,8 @@ pub struct KnownRecord {
 	/// The account that created it, `None` where the package did, none
 	/// signed in or no record is held.
 	pub author: Option<Did>,
+	/// What the package's moderators label it ([`StoredRecord::labels`]).
+	pub labels: Vec<LabelValue>,
 	/// What the caller is in the package's space, `None` where the
 	/// collection grants no member or role a verb.
 	pub member: Option<MemberAccess>,
@@ -606,14 +608,19 @@ impl RecordsClient {
 		let known = || {
 			let known = self.known_records();
 			let member = known.members.get(collection)?.clone();
-			let author = match key {
+			let (author, labels) = match key {
 				Some(key) => known
-					.authors
+					.records
 					.get(&(collection.clone(), key.clone()))?
 					.clone(),
-				None => None,
+				None => default(),
 			};
-			KnownRecord { author, member }.xsome()
+			KnownRecord {
+				author,
+				labels,
+				member,
+			}
+			.xsome()
 		};
 		if let Some(known) = known() {
 			return Ok(known);
@@ -639,9 +646,13 @@ impl RecordsClient {
 		let mut known = self.known_records();
 		known.members.insert(collection.clone(), member);
 		for (key, record) in records {
-			known.authors.insert(
+			known.records.insert(
 				(collection.clone(), key.clone()),
-				record.and_then(|record| record.author.clone()),
+				record
+					.map(|record| {
+						(record.author.clone(), record.labels.clone())
+					})
+					.unwrap_or_default(),
 			);
 		}
 	}
@@ -990,6 +1001,7 @@ mod test {
 							key: Rkey::SELF,
 							value: value!({ "text": "hi" }),
 							author: Some(auth.iss),
+							labels: Vec::new(),
 						}),
 						member: None,
 					})

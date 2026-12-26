@@ -271,6 +271,10 @@ pub fn response_to_partial(response: ResponseBody) -> Result<ResponsePartial> {
 	.xok()
 }
 
+/// The posts `event` makes or grows. A part's own `done` leaves its post in
+/// progress, since an annotation or the part whole may follow it: its item's
+/// `done` is what finishes it.
+///
 /// ## Errors
 /// Errors if a [`StreamingEvent::Error`] is received
 fn stream_to_partial_posts(event: StreamingEvent) -> Result<Vec<PostPartial>> {
@@ -357,7 +361,7 @@ fn stream_to_partial_posts(event: StreamingEvent) -> Result<Vec<PostPartial>> {
 				responses_id: part_done.item_id,
 				content_index: part_done.content_index,
 			},
-			status: PostStatus::Completed,
+			status: PostStatus::InProgress,
 			content: PartialContent::ContentPart(part_done.part),
 		}
 		.xvec(),
@@ -375,7 +379,7 @@ fn stream_to_partial_posts(event: StreamingEvent) -> Result<Vec<PostPartial>> {
 				responses_id: text_done.item_id,
 				content_index: text_done.content_index,
 			},
-			status: PostStatus::Completed,
+			status: PostStatus::InProgress,
 			content: PartialContent::TextDone {
 				text: text_done.text,
 				logprobs: text_done.logprobs,
@@ -415,7 +419,7 @@ fn stream_to_partial_posts(event: StreamingEvent) -> Result<Vec<PostPartial>> {
 				responses_id: refusal_done.item_id,
 				content_index: refusal_done.content_index,
 			},
-			status: PostStatus::Completed,
+			status: PostStatus::InProgress,
 			content: PartialContent::RefusalDone {
 				refusal: refusal_done.refusal,
 			},
@@ -435,7 +439,7 @@ fn stream_to_partial_posts(event: StreamingEvent) -> Result<Vec<PostPartial>> {
 				responses_id: reasoning_done.item_id,
 				content_index: reasoning_done.content_index,
 			},
-			status: PostStatus::Completed,
+			status: PostStatus::InProgress,
 			content: PartialContent::ReasoningDone {
 				content: reasoning_done.text,
 			},
@@ -455,7 +459,7 @@ fn stream_to_partial_posts(event: StreamingEvent) -> Result<Vec<PostPartial>> {
 				responses_id: summary_done.item_id,
 				summary_index: summary_done.summary_index.unwrap_or(0),
 			},
-			status: PostStatus::Completed,
+			status: PostStatus::InProgress,
 			content: PartialContent::ReasoningSummary(summary_done.text),
 		}
 		.xvec(),
@@ -473,7 +477,7 @@ fn stream_to_partial_posts(event: StreamingEvent) -> Result<Vec<PostPartial>> {
 				responses_id: summary_done.item_id,
 				summary_index: summary_done.summary_index.unwrap_or(0),
 			},
-			status: PostStatus::Completed,
+			status: PostStatus::InProgress,
 			content: PartialContent::ContentPart(summary_done.part),
 		}
 		.xvec(),
@@ -489,7 +493,7 @@ fn stream_to_partial_posts(event: StreamingEvent) -> Result<Vec<PostPartial>> {
 			key: PostPartialKey::Single {
 				responses_id: arguments_done.item_id,
 			},
-			status: PostStatus::Completed,
+			status: PostStatus::InProgress,
 			content: PartialContent::FunctionCallArgumentsDone(
 				arguments_done.arguments,
 			),
@@ -563,5 +567,32 @@ pub fn tool_choice(tool: &ToolChoice) -> o11s::ToolChoice {
 			})
 		}
 		ToolChoice::None => o11s::ToolChoice::Value(ToolChoiceValue::None),
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A text is finished by its item's end, not its own, since an
+	/// annotation may follow it.
+	#[beet_core::test]
+	fn a_text_is_open_until_its_item_is_done() {
+		[
+			r#"{"type": "response.output_text.done", "sequence_number": 1, "item_id": "msg_1", "output_index": 0, "content_index": 0, "text": "One."}"#,
+			r#"{"type": "response.output_text.annotation.added", "sequence_number": 2, "item_id": "msg_1", "output_index": 0, "content_index": 0, "annotation_index": 0, "annotation": {"type": "url_citation", "url": "https://example.com", "title": "Example", "start_index": 0, "end_index": 3}}"#,
+			r#"{"type": "response.output_item.done", "sequence_number": 3, "output_index": 0, "item": {"type": "message", "id": "msg_1", "status": "completed", "role": "assistant", "content": [{"type": "output_text", "text": "One.", "annotations": []}]}}"#,
+		]
+		.into_iter()
+		.flat_map(|event| {
+			stream_to_partial_posts(json_ext::from_str(event).unwrap()).unwrap()
+		})
+		.map(|partial| partial.status)
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![
+			PostStatus::InProgress,
+			PostStatus::InProgress,
+			PostStatus::Completed,
+		]);
 	}
 }

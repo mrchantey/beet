@@ -1,0 +1,25 @@
+<!-- a script of each kind a click can reach: one refused its write and catching
+     it, one that never ends, one that throws after writing, one another click
+     handler is outside of, and one only a full runtime answers -->
+<main>
+	<p>planted {$record:count=0} beets, last <b>{$record:last="none"}</b></p>
+	<button bx:token:activate=$token:PrimaryInput bx:event:click="target.with_field('count', count => count + 1)">Plant</button>
+	<button {ScriptConfig{write:{exclude:["*"]}}} bx:event:click="{
+		try { await target.set_field('last', 'refused'); }
+		catch (err) { console.log(err.message); }
+	}">Steal</button>
+	<button {ScriptConfig{limits:{timeout:"500ms"}}} bx:event:click="{ while (true) {} }">Dig forever</button>
+	<button bx:event:click="{ await target.set_field('last', 'thrown'); throw new Error('dropped'); }">Drop</button>
+	<div bx:event:click="{
+		const last = await target.get_field('last');
+		await target.set_field('last', last + ', outer');
+	}">
+		<button bx:event:click="target.set_field('last', 'inner')">Nest</button>
+	</div>
+	<button bx:event:click="{
+		await target.with_field('count', count => count + 1);
+		await world.spawn({ 'com.example.garden#bed': 1 });
+		const beds = await world.entities('com.example.garden#bed');
+		await target.set_field('last', beds.length + ' bed');
+	}">Dig a bed</button>
+</main>

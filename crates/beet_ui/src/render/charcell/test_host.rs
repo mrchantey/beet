@@ -13,6 +13,7 @@
 
 use super::*;
 use crate::input::SurfaceRef;
+use crate::prelude::BsxDefaultsPlugin;
 use beet_core::prelude::*;
 use bevy::math::UVec2;
 
@@ -44,7 +45,7 @@ impl TestHost {
 	/// paired [`ChannelTerminal`] + [`Terminal`] for in-process IO.
 	pub fn sized(size: UVec2) -> Self {
 		let mut app = App::new();
-		app.add_plugins((MinimalPlugins, CharcellTuiPlugin));
+		app.add_plugins((MinimalPlugins, CharcellTuiPlugin, BsxDefaultsPlugin));
 
 		// the host entity stands in for a window surface: it carries the channel
 		// terminal, its paired Terminal, and the DoubleBuffer the pipeline paints.

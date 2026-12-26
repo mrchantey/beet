@@ -121,13 +121,14 @@ impl CheckRuntime {
 				.map(|blob| blob.cid.clone())
 		};
 		PageRuntime {
-			boot: BootPolicy::Immediate,
 			wasm: file(Platform::WASM),
 			js: file(Platform::JS),
 			entry: linked.package().entry().clone(),
 			name,
 		}
-		.loader(&launch, "")
+		.loader(&launch, "", None)?
+		.into_snippet(BootPolicy::Immediate)
+		.xok()
 	}
 }
 
@@ -159,6 +160,8 @@ fn service_worker() -> ServiceWorker {
 		runtime: RuntimeName::parse(CheckRuntime::SW.name).unwrap(),
 		package: Some(Url::coerce("/examples/ui")),
 		entry: Some("scene_editor.bsx".into()),
+		// checked as a visitor who wrote nothing
+		offline: true,
 	}
 }
 

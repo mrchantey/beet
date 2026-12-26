@@ -33,7 +33,7 @@ struct LoadMember {
 	/// Its [`RequireCfg`].
 	requires: Option<SmolStr>,
 	/// Its [`RuntimeNeed`].
-	boot: BootPolicy,
+	need: RuntimeNeed,
 	/// Every path it imports but lazily, in order.
 	imports: Vec<FwdPath>,
 }
@@ -46,10 +46,7 @@ impl LoadMember {
 			requires: record
 				.try_get::<RequireCfg>()?
 				.map(|require| require.cfg),
-			boot: record
-				.try_get::<RuntimeNeed>()?
-				.map(|need| need.0)
-				.unwrap_or_default(),
+			need: record.try_get::<RuntimeNeed>()?.unwrap_or_default(),
 			imports: record
 				.try_get::<Imports>()?
 				.unwrap_or_default()
@@ -446,7 +443,7 @@ impl SceneSet {
 							.cloned(),
 					);
 					requires.extend(dependency.requires.clone());
-					set.boot = set.boot.max(dependency.boot);
+					set.need = set.need.union(dependency.need);
 					continue;
 				}
 				let Some(record) = self.records.get(&path) else {
@@ -466,7 +463,7 @@ impl SceneSet {
 					set.scenes.push(member.scene.clone());
 				}
 				requires.extend(member.requires.clone());
-				set.boot = set.boot.max(member.boot);
+				set.need = set.need.union(member.need);
 				// visited in reverse so the stack pops in path order
 				queue.extend(member.imports.iter().rev().cloned());
 			}

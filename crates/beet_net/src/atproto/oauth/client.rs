@@ -45,7 +45,7 @@ impl AtprotoClient {
 	fn metadata(
 		site: &str,
 		metadata_path: &str,
-		callback_path: &str,
+		redirects: impl IntoIterator<Item = String>,
 		name: &str,
 		scope: &str,
 		authentication: impl IntoIterator<Item = (&'static str, Value)>,
@@ -58,7 +58,7 @@ impl AtprotoClient {
 			"application_type": "web",
 			"grant_types": ["authorization_code", "refresh_token"],
 			"response_types": ["code"],
-			"redirect_uris": [(format!("{site}{callback_path}"))],
+			"redirect_uris": Value::new_list(redirects),
 			"scope": scope,
 			"dpop_bound_access_tokens": true,
 		});
@@ -141,24 +141,21 @@ impl OAuthPublic {
 	/// neither secure nor this machine's, and `http://localhost`, whose own
 	/// storage a redirect to `http://127.0.0.1` would not find.
 	pub fn of_origin(origin: &str, scope: &str) -> Result<(Self, SmolStr)> {
+		let metadata = Self::metadata_for(origin, scope);
+		Self::of_pages(origin, (&metadata, Self::CALLBACK_PATH), scope)
+	}
+
+	/// The address within the site at `origin` of the metadata of a client
+	/// asking for `scope`, naming each runtime elsewhere it asks to call.
+	fn metadata_for(origin: &str, scope: &str) -> String {
 		let own = origin
 			.split_once("://")
 			.map(|(_, host)| host.trim_end_matches('/'))
 			.unwrap_or_default();
-		let metadata = Self::metadata_path(
-			AtprotoOAuth::services(scope)
-				.iter()
-				.filter_map(|service| RecordsClient::host_of(service))
-				.filter(|host| host != own),
-		);
-		Self::of_pages(origin, (&metadata, Self::CALLBACK_PATH), scope)
-	}
-
-	/// The address within a site of the metadata of a client asking to call
-	/// the runtimes at `hosts` too.
-	fn metadata_path(hosts: impl IntoIterator<Item = SmolStr>) -> String {
-		let mut params = hosts
-			.into_iter()
+		let mut params = AtprotoOAuth::services(scope)
+			.iter()
+			.filter_map(|service| RecordsClient::host_of(service))
+			.filter(|host| host != own)
 			.map(|host| (Self::RUNTIME, host))
 			.collect::<Vec<_>>();
 		params.sort();
@@ -230,22 +227,35 @@ impl OAuthPublic {
 		)
 	}
 
+	/// The hosted client of the https site at `origin` asking for `scope`,
+	/// whose metadata lists wherever else its person is sent back to.
+	pub fn of_site(origin: &str, scope: &str) -> Result<Self> {
+		let origin = origin.trim_end_matches('/');
+		if !origin.starts_with("https://") {
+			bevybail!(
+				"an atproto client is known by its site's `https` address, \
+				 not `{origin}`"
+			);
+		}
+		Self {
+			client_id: format!("{origin}{}", Self::metadata_for(origin, scope))
+				.into(),
+		}
+		.xok()
+	}
+
 	/// The metadata document `site` serves at the client's id, for a client
-	/// named `name` asking for at most `scope`, `elsewhere` each records
-	/// service its address names ([`runtimes_of`](Self::runtimes_of)).
+	/// named `name` asking for at most `scope`, its person sent back to the
+	/// site's own callback or any of `redirects`, ie an extension's.
 	pub fn metadata(
 		site: &str,
 		name: &str,
 		scope: &str,
-		elsewhere: &[SmolStr],
+		redirects: &[SmolStr],
 	) -> Value {
-		let metadata = Self::metadata_path(
-			elsewhere
-				.iter()
-				.filter_map(|service| RecordsClient::host_of(service)),
-		);
+		let metadata = Self::metadata_for(site, scope);
 		let pages = (metadata.as_str(), Self::CALLBACK_PATH);
-		Self::metadata_of_pages(site, pages, name, scope)
+		Self::metadata_of_pages(site, pages, name, scope, redirects)
 	}
 
 	/// [`metadata`](Self::metadata) of a client at `pages`, see
@@ -255,8 +265,12 @@ impl OAuthPublic {
 		pages: (&str, &str),
 		name: &str,
 		scope: &str,
+		redirects: &[SmolStr],
 	) -> Value {
-		AtprotoClient::metadata(site, pages.0, pages.1, name, scope, [(
+		let own = format!("{}{}", site.trim_end_matches('/'), pages.1);
+		let redirects = core::iter::once(own)
+			.chain(redirects.iter().map(ToString::to_string));
+		AtprotoClient::metadata(site, pages.0, redirects, name, scope, [(
 			"token_endpoint_auth_method",
 			"none".into(),
 		)])
@@ -356,7 +370,11 @@ impl OAuthConfidential {
 		AtprotoClient::metadata(
 			site,
 			Self::METADATA_PATH,
-			Self::CALLBACK_PATH,
+			[format!(
+				"{}{}",
+				site.trim_end_matches('/'),
+				Self::CALLBACK_PATH
+			)],
 			name,
 			scope,
 			[

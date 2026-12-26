@@ -145,19 +145,8 @@ async fn launch(
 			})
 			.await;
 	}
-	// a browser keeps its user's home on the device, under every package
-	// it opens
-	if let Some(home) = HomeTableStore::device()? {
-		world
-			.with(move |world: &mut World| {
-				world.global_mut().insert(home);
-			})
-			.await;
-	}
-	// a browser's user is signed in before the package reads anything of
-	// theirs, and the page a sign in returns to loads no package at all
-	#[cfg(feature = "atproto")]
-	if !UserSignIn::open(world).await {
+	// the page a sign in returns to loads no package at all
+	if !entry_build::open_user(world).await? {
 		return OK;
 	}
 	entry_build::load_launch(

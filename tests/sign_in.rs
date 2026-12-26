@@ -251,6 +251,17 @@ impl SignInHost {
 		self.host.close().await;
 	}
 
+	/// The partition of the site's tables its pages show, a visitor's none.
+	async fn opened(&self) -> Value {
+		self.host
+			.evaluate(&format!(
+				"localStorage.getItem('{}sign-in')",
+				PaintReplica::PARTITION
+			))
+			.await
+			.unwrap()
+	}
+
 	/// The titles of the beats in the user's repo.
 	async fn beats(&self) -> Vec<String> {
 		Self::beats_of(self.pds.repo(&self.pds.did).await).await
@@ -288,6 +299,8 @@ async fn a_person_signs_in_writes_and_signs_out(driver: Driver) {
 	))]);
 	host.reload().await;
 	host.wait_for(&format!("Signed in as {HANDLE}")).await;
+	let did = host.pds.did.to_string();
+	host.opened().await.xpect_eq(Value::str(did));
 
 	host.click_text("Add kick").await;
 	host.wait_for("beat kick").await;
@@ -295,6 +308,7 @@ async fn a_person_signs_in_writes_and_signs_out(driver: Driver) {
 
 	host.click_text("Sign out").await;
 	host.wait_for_absence("Signed in as").await;
+	host.opened().await.xpect_eq(Value::Null);
 	host.shows("beat kick").await.xpect_false();
 	host.reload().await;
 	host.wait_for("Sign in").await;
@@ -335,7 +349,8 @@ async fn a_provider_lacking_something_is_named(driver: Driver) {
 async fn a_person_begins_an_account_and_gets_back_in(driver: Driver) {
 	const EMAIL: &str = "bea@example.com";
 	let publisher = TestPds::spawn(did()).await;
-	let provider = ServedPds::spawn_with(publisher.plc.clone(), |_| {}).await;
+	let provider =
+		ServedPds::spawn_with(publisher.plc.clone(), |_, _| {}).await;
 	let mut host =
 		SignInHost::open_at(driver, publisher, provider.url.clone()).await;
 	let name = provider.url.replace("http://", "");
@@ -535,13 +550,22 @@ async fn a_home_follows_its_person(driver: Driver) {
 	phone.wait_for("Hello Ada").await;
 	phone.wait_for("Shipping to Melbourne").await;
 	phone.shows("Not now").await.xpect_false();
-	phone
-		.evaluate(&format!("localStorage.getItem('{}')", SchemePin::KEY))
-		.await
-		.unwrap()
-		.as_str()
-		.unwrap()
-		.xpect_eq("dark");
+	// each record of a home is shown as it lands, the theme's after the
+	// profile's
+	poll_ext::poll_async(async || {
+		let is_worn = phone
+			.evaluate(&format!(
+				"document.querySelector('.{}') !== null",
+				ColorScheme::DARK_CLASS.as_selector()
+			))
+			.await?;
+		Ok(match is_worn.as_bool()? {
+			true => ControlFlow::Break(()),
+			false => ControlFlow::Continue(()),
+		})
+	})
+	.await
+	.unwrap();
 
 	// revoked from another device, the next page asks again
 	authorizations

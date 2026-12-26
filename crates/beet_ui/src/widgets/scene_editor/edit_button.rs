@@ -34,7 +34,7 @@ pub fn EditButton(#[prop] document: Option<FwdPath>) -> impl Bundle {
 
 /// A page holding one boots its runtime on intent, the click on it.
 impl NeedsRuntime for EditButton {
-	fn boot(&self) -> BootPolicy { BootPolicy::Intent }
+	fn need(&self) -> RuntimeNeed { RuntimeNeed::full(BootPolicy::Intent) }
 }
 
 /// What an [`EditButton`] does when activated: open the editor on a

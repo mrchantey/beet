@@ -139,7 +139,6 @@ mod reflect_test {
 	use bevy_reflect::TypeRegistry;
 	use bevy_reflect::serde::ReflectDeserializer;
 	use bevy_reflect::serde::ReflectSerializer;
-	use serde::de::DeserializeSeed;
 
 	/// Verifies that `EnvVar` survives a bevy reflect serde round-trip.
 	///
@@ -171,8 +170,8 @@ mod reflect_test {
 		// Deserialize: ReflectDeserializer finds ReflectDeserialize and calls
 		// our serde::Deserialize impl, which resolves the value from the env.
 		let reflect_deserializer = ReflectDeserializer::new(&registry);
-		let deserialized = reflect_deserializer
-			.deserialize(ValueDeserializer::new(serialized))
+		let deserialized = ValueDeserializer::new(serialized)
+			.read_seed(reflect_deserializer)
 			.unwrap();
 
 		// from_reflect: downcasts the concrete EnvVar returned by

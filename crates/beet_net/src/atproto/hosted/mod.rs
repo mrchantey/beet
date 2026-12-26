@@ -79,6 +79,7 @@ mod host_space;
 mod host_test;
 mod hosted_batch;
 mod hosted_group;
+mod hosted_moderation;
 mod hosted_move;
 mod hosted_pds;
 #[cfg(feature = "aws")]

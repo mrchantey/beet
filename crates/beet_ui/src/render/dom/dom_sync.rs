@@ -17,6 +17,14 @@ pub struct DomRenderPlugin;
 impl Plugin for DomRenderPlugin {
 	fn build(&self, app: &mut App) {
 		app.add_systems(PostUpdate, sync_dom.in_set(DomRenderSet));
+		// before any of its user's tables land, which copy what it claims
+		#[cfg(feature = "json")]
+		match PageTable::document_claims() {
+			Ok(claims) => {
+				app.insert_resource(claims);
+			}
+			Err(err) => error!("the page's table could not be read: {err}"),
+		}
 		#[cfg(feature = "style")]
 		app.add_systems(
 			PostUpdate,

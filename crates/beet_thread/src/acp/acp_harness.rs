@@ -609,7 +609,7 @@ impl HarnessTurn {
 						StopReason::Cancelled => ResponseStatus::Cancelled,
 						_ => ResponseStatus::Completed,
 					};
-					posts.extend(self.mapper.finish());
+					posts.extend(self.mapper.end());
 					return self.partial(status, posts).xok();
 				}
 			}
@@ -655,6 +655,14 @@ struct UpdateMapper {
 	open: Option<OpenChunk>,
 	/// How many posts of chunks the turn has made.
 	made: u32,
+	/// The calls not yet answered, whose arguments may still change.
+	calls: Vec<OpenCall>,
+}
+
+/// A call the harness is still running.
+struct OpenCall {
+	id: String,
+	arguments: String,
 }
 
 /// The post a run of chunks grows.
@@ -662,6 +670,19 @@ struct OpenChunk {
 	key: PostPartialKey,
 	reasoning: bool,
 	text: String,
+}
+
+impl OpenCall {
+	/// The call's post, its arguments as they now stand.
+	fn partial(&self, status: PostStatus) -> PostPartial {
+		PostPartial {
+			key: UpdateMapper::call_key(&self.id),
+			status,
+			content: PartialContent::FunctionCallArgumentsDone(
+				self.arguments.clone(),
+			),
+		}
+	}
 }
 
 impl UpdateMapper {
@@ -672,17 +693,23 @@ impl UpdateMapper {
 			SessionUpdate::AgentThoughtChunk(chunk) => self.chunk(chunk, true),
 			SessionUpdate::ToolCall(call) => {
 				let mut posts = self.finish();
+				let id = call.tool_call_id.0.to_string();
 				let arguments = Self::json(call.raw_input.as_ref());
+				self.calls.retain(|open| open.id != id);
+				self.calls.push(OpenCall {
+					id: id.clone(),
+					arguments: arguments.clone(),
+				});
 				posts.push(PostPartial {
-					key: Self::call_key(&call.tool_call_id.0),
-					status: PostStatus::Completed,
+					key: Self::call_key(&id),
+					status: PostStatus::InProgress,
 					content: PartialContent::FunctionCall {
 						name: call.title,
-						call_id: call.tool_call_id.0.to_string(),
+						call_id: id,
 						arguments,
 					},
 				});
-				posts.extend(Self::output(
+				posts.extend(self.answer(
 					&call.tool_call_id.0,
 					call.status,
 					&call.content,
@@ -692,17 +719,15 @@ impl UpdateMapper {
 			SessionUpdate::ToolCallUpdate(update) => {
 				let mut posts = Vec::new();
 				let id = &update.tool_call_id.0;
-				if let Some(raw_input) = update.fields.raw_input.as_ref() {
-					posts.push(PostPartial {
-						key: Self::call_key(id),
-						status: PostStatus::Completed,
-						content: PartialContent::FunctionCallArgumentsDone(
-							Self::json(Some(raw_input)),
-						),
-					});
+				if let Some(raw_input) = update.fields.raw_input.as_ref()
+					&& let Some(open) =
+						self.calls.iter_mut().find(|open| open.id == **id)
+				{
+					open.arguments = Self::json(Some(raw_input));
+					posts.push(open.partial(PostStatus::InProgress));
 				}
 				if let Some(status) = update.fields.status {
-					posts.extend(Self::output(
+					posts.extend(self.answer(
 						id,
 						status,
 						update.fields.content.as_deref().unwrap_or_default(),
@@ -787,6 +812,35 @@ impl UpdateMapper {
 		}]
 	}
 
+	/// Everything the turn left open, completed as it ends.
+	fn end(&mut self) -> Vec<PostPartial> {
+		let mut posts = self.finish();
+		posts.extend(
+			self.calls
+				.drain(..)
+				.map(|call| call.partial(PostStatus::Completed)),
+		);
+		posts
+	}
+
+	/// The call `id` completed and its output, once it has completed or
+	/// failed.
+	fn answer(
+		&mut self,
+		id: &str,
+		status: ToolCallStatus,
+		content: &[ToolCallContent],
+	) -> Vec<PostPartial> {
+		let Some(output) = Self::output(id, status, content) else {
+			return Vec::new();
+		};
+		self.calls
+			.extract_if(.., |call| call.id == id)
+			.map(|call| call.partial(PostStatus::Completed))
+			.chain([output])
+			.collect()
+	}
+
 	/// The output of the call `id`, once it has completed or failed.
 	fn output(
 		id: &str,
@@ -834,5 +888,54 @@ impl UpdateMapper {
 		raw.and_then(|raw| Value::from_serde(raw).ok())
 			.map(|value| value.to_json_string())
 			.unwrap_or_else(|| "{}".to_string())
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// Each post `updates` make or grow, then the turn's end, as its status
+	/// and arguments or output.
+	fn map(updates: &[&str]) -> Vec<(PostStatus, String)> {
+		let mut mapper = UpdateMapper::default();
+		let mut partials = Vec::new();
+		for update in updates {
+			partials.extend(mapper.map(json_ext::from_str(update).unwrap()));
+		}
+		partials.extend(mapper.end());
+		partials
+			.into_iter()
+			.map(|partial| {
+				let text = match partial.content {
+					PartialContent::FunctionCall { arguments, .. }
+					| PartialContent::FunctionCallArgumentsDone(arguments) => arguments,
+					PartialContent::FunctionCallOutput { output, .. } => output,
+					other => panic!("unexpected {other:?}"),
+				};
+				(partial.status, text)
+			})
+			.collect()
+	}
+
+	/// A harness may name a call before it has its arguments, so the call is
+	/// finished only by its output, or by the turn's end.
+	#[beet_core::test]
+	fn a_call_is_open_until_it_is_answered() {
+		let call = r#"{"sessionUpdate": "tool_call", "toolCallId": "one", "title": "read"}"#;
+		let arguments = r#"{"sessionUpdate": "tool_call_update", "toolCallId": "one", "rawInput": {"path": "notes"}}"#;
+		let answered = r#"{"sessionUpdate": "tool_call_update", "toolCallId": "one", "status": "completed"}"#;
+		let sent = r#"{"path":"notes"}"#.to_string();
+		map(&[call, arguments, answered]).xpect_eq(vec![
+			(PostStatus::InProgress, "{}".to_string()),
+			(PostStatus::InProgress, sent.clone()),
+			(PostStatus::Completed, sent.clone()),
+			(PostStatus::Completed, String::new()),
+		]);
+		map(&[call, arguments]).xpect_eq(vec![
+			(PostStatus::InProgress, "{}".to_string()),
+			(PostStatus::InProgress, sent.clone()),
+			(PostStatus::Completed, sent),
+		]);
 	}
 }

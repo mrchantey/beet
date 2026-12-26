@@ -140,10 +140,10 @@ fn declarations(p: &SyntaxPalette) -> Vec<(TokenKey, TokenValue)> {
 		.collect()
 }
 
-/// The root-level fallback declarations (the dark palette), for contexts that
-/// carry no `.light-scheme`/`.dark-scheme` class.
+/// The root-level fallback declarations, the light palette as every other
+/// `:root` color is light, for contexts in no scheme.
 pub(crate) fn default_scheme() -> Vec<(TokenKey, TokenValue)> {
-	declarations(&dark_palette())
+	declarations(&light_palette())
 }
 
 /// Token values for a light background, gated on the `.light-scheme` body class.

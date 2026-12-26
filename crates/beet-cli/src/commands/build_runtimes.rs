@@ -2,10 +2,11 @@ use crate::commands::PackagePath;
 use beet::prelude::*;
 
 /// Builds the runtimes a package declares into the package, each at
-/// `runtime/<name>/<platform>/` at the features its `<Runtime>` names
-/// ([`RuntimeBuild`]), so a compile lists them as files of the package. The
-/// entry is a document or the folder holding it, relative to the package
-/// store; `--name` builds the one runtime of that name:
+/// `runtime/<name>/<platform>/` at the features its `<Runtime>` names, or
+/// those its documents need where it names none ([`RuntimeBuild`]), so a compile
+/// lists them as files of the package. The entry is a document or the folder
+/// holding it, relative to the package store; `--name` builds the one runtime
+/// of that name:
 ///
 /// ```sh
 /// beet build-runtimes examples/beetmania
@@ -28,7 +29,8 @@ pub async fn BuildRuntimes(
 		})
 		.await?;
 	let (entry, mut runtimes) =
-		PackageCompiler::declared_runtimes(&parsers, &source, &package).await?;
+		PackageCompiler::buildable_runtimes(&parsers, &source, &package)
+			.await?;
 	runtimes.0.retain(|runtime| {
 		name.as_ref().is_none_or(|name| &runtime.name == name)
 	});

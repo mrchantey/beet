@@ -36,8 +36,18 @@ use beet_ui::prelude::*;
 /// same way and needs neither file: the consent opens in the browser beside
 /// it ([`TerminalUser`]).
 ///
+/// A browser extension of the package signs its user in as the same client, its
+/// own address beside the callback's: `extensions` lists each, what a browser
+/// calls `identity.getRedirectURL()`, ie
+/// `https://<id>.chromiumapp.org/`.
+///
 /// `groups` asks for the user's own part in atmosphere groups too, what a
 /// `<GroupMembership/>` or another of the group controls acts by.
+///
+/// `moderation` asks for what a group's moderator does as the group beside
+/// that, what a `<ModerationQueue/>` acts by, of a user signing in as their
+/// group: whose host grants them no more than their own roles in it do. A
+/// server grants a person signing in as themselves none of it.
 ///
 /// `home` asks for the user's whole home, so what they set everywhere on this
 /// device and what they allowed each package is on their every other
@@ -49,15 +59,27 @@ use beet_ui::prelude::*;
 #[template]
 pub fn AtprotoSignInRoutes(
 	#[prop] groups: bool,
+	#[prop] moderation: bool,
 	#[prop] home: bool,
+	#[prop] extensions: Vec<SmolStr>,
 ) -> impl Bundle {
-	(SignInAsks { groups, home }, children![
+	let asks = SignInAsks {
+		groups: groups || moderation,
+		moderation,
+		home,
+	};
+	(asks, children![
 		(
 			route::exchange(
 				OAuthPublic::METADATA_PATH,
 				Action::<Request, Response>::new_async(
 					async move |cx: ActionContext<Request>| -> Result<Response> {
-						AtprotoSignInRoutes::metadata(&cx.caller, &cx.input).await
+						AtprotoSignInRoutes::metadata(
+							&cx.caller,
+							&cx.input,
+							&extensions,
+						)
+						.await
 					},
 				),
 			),
@@ -81,8 +103,26 @@ pub fn AtprotoSignInRoutes(
 pub(crate) struct SignInAsks {
 	/// Its pages act in its user's groups.
 	groups: bool,
+	/// Its pages moderate a group, as it.
+	moderation: bool,
 	/// It syncs its user's home, so asks for the whole of it.
 	home: bool,
+}
+
+/// Signs a page's user in and out of their own account: the
+/// [`AtprotoSignInRoutes`] and the answers to a [`SignIn`], an [`OfferAccount`],
+/// a [`CreateAccount`] and a [`SignOut`].
+#[derive(Default)]
+pub struct AtprotoSignInPlugin;
+
+impl Plugin for AtprotoSignInPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<(AtprotoPlugin, AtprotoSignInRoutes)>()
+			.add_observer(AtprotoSignInRoutes::sign_in)
+			.add_observer(AtprotoSignInRoutes::offer_account)
+			.add_observer(AtprotoSignInRoutes::create_account)
+			.add_observer(AtprotoSignInRoutes::sign_out);
+	}
 }
 
 impl AtprotoSignInRoutes {
@@ -92,9 +132,10 @@ impl AtprotoSignInRoutes {
 	async fn metadata(
 		route: &AsyncEntity,
 		request: &Request,
+		extensions: &[SmolStr],
 	) -> Result<Response> {
 		let elsewhere = OAuthPublic::runtimes_of(request.parts())?;
-		let scope = SignInScope::of_runtimes(route, elsewhere.clone()).await?;
+		let scope = SignInScope::of_runtimes(route, elsewhere).await?;
 		let (site, name) = route
 			.with_state::<Res<RuntimeConfig>, _>(|_, config| {
 				Ok::<_, BevyError>((
@@ -103,15 +144,16 @@ impl AtprotoSignInRoutes {
 				))
 			})
 			.await??;
-		OAuthPublic::metadata(&site, &name, &scope, &elsewhere)
+		OAuthPublic::metadata(&site, &name, &scope, extensions)
 			.xmap(|metadata| Response::ok_text(metadata.to_json_string()))
 			.with_content_type(MediaType::Json)
 			.xok()
 	}
 
 	/// Observer: sign the runtime's user in for the package a [`SignIn`]
-	/// reaches, a page leaving for their server.
-	pub(crate) fn sign_in(ev: On<SignIn>, mut commands: Commands) {
+	/// reaches, a page leaving for their server or the runtime's
+	/// [`SignInWindow`] showing it.
+	fn sign_in(ev: On<SignIn>, mut commands: Commands) {
 		let account = ev.account.clone();
 		Self::answer(
 			&mut commands,
@@ -128,6 +170,13 @@ impl AtprotoSignInRoutes {
 						.login(entity.world(), &account, &scope, package)
 						.await;
 				}
+				if sign_in.window().is_some() {
+					let account = AtprotoSignIn::public(account);
+					return Self::by_window(
+						&entity, &sign_in, account, &scope, package,
+					)
+					.await;
+				}
 				let url = sign_in
 					.begin(&account, &scope, package, Self::here()?)
 					.await?;
@@ -137,7 +186,7 @@ impl AtprotoSignInRoutes {
 	}
 
 	/// Observer: ask a provider what it says of the accounts it gives.
-	pub(crate) fn offer_account(ev: On<OfferAccount>, mut commands: Commands) {
+	fn offer_account(ev: On<OfferAccount>, mut commands: Commands) {
 		let Some(reply) = ev.reply.claim() else {
 			return;
 		};
@@ -150,10 +199,7 @@ impl AtprotoSignInRoutes {
 
 	/// Observer: send the runtime's user to a provider to begin an account,
 	/// for the package a [`CreateAccount`] reaches.
-	pub(crate) fn create_account(
-		ev: On<CreateAccount>,
-		mut commands: Commands,
-	) {
+	fn create_account(ev: On<CreateAccount>, mut commands: Commands) {
 		let provider = ev.provider.clone();
 		Self::answer(
 			&mut commands,
@@ -166,6 +212,15 @@ impl AtprotoSignInRoutes {
 					return sign_in
 						.login_new(entity.world(), &provider, &scope, package)
 						.await;
+				}
+				if sign_in.window().is_some() {
+					let account = AtprotoSignIn::create(ProviderLack::address(
+						&provider,
+					)?);
+					return Self::by_window(
+						&entity, &sign_in, account, &scope, package,
+					)
+					.await;
 				}
 				let url = sign_in
 					.begin_account(&provider, &scope, package, Self::here()?)
@@ -190,9 +245,41 @@ impl AtprotoSignInRoutes {
 		(scope, package).xok()
 	}
 
+	/// Finish `account`'s sign in by the runtime's [`SignInWindow`], what stops
+	/// it told as the [`UserAccount::failure`].
+	async fn by_window(
+		entity: &AsyncEntity,
+		sign_in: &UserSignIn,
+		account: AtprotoSignIn,
+		scope: &str,
+		package: PackageAddress,
+	) -> Result {
+		let site = Self::homepage(entity).await?;
+		sign_in.by_window(account, &site, scope, package).await?;
+		sign_in.restore(entity.world()).await
+	}
+
+	/// The address of the package's site, whose client a runtime on no page of
+	/// it signs in as.
+	async fn homepage(entity: &AsyncEntity) -> Result<SmolStr> {
+		entity
+			.with_state::<Option<Res<RuntimeConfig>>, _>(|_, config| {
+				config
+					.and_then(|config| config.homepage.clone())
+					.map(|homepage| SmolStr::new(homepage.to_string()))
+					.ok_or_else(|| {
+						bevyhow!(
+							"a user signs in as their site's client, and this \
+							 package names none: `<RuntimeConfig homepage>`"
+						)
+					})
+			})
+			.await?
+	}
+
 	/// Observer: sign the runtime's user out, every page of the origin
 	/// told.
-	pub(crate) fn sign_out(ev: On<SignOut>, mut commands: Commands) {
+	fn sign_out(ev: On<SignOut>, mut commands: Commands) {
 		Self::answer(
 			&mut commands,
 			ev.entity,
@@ -276,6 +363,8 @@ impl AtprotoSignInRoutes {
 ///   `<AtprotoSignInRoutes home=true/>` says it syncs it with their account;
 /// - their own part in groups ([`AtprotoOAuth::PARTICIPATE`]), where the
 ///   site's `<AtprotoSignInRoutes groups=true/>` says its pages act in them;
+/// - moderating a group as it ([`AtprotoOAuth::MODERATE`]), where
+///   `moderation=true` says a page does;
 /// - their own space for the package in their account, where a
 ///   [`PackageSpaceStore`] keeps their records there, or the package's runtime
 ///   keeps them, whose copy and whereabouts are there;
@@ -364,6 +453,9 @@ impl SignInScope<'_, '_> {
 		if self.asks.iter().any(|asks| asks.groups) {
 			scopes.push(AtprotoOAuth::PARTICIPATE.to_string());
 		}
+		if self.asks.iter().any(|asks| asks.moderation) {
+			scopes.push(AtprotoOAuth::MODERATE.to_string());
+		}
 		if self.asks.iter().any(|asks| asks.home) {
 			scopes.push(AtprotoOAuth::HOME.to_string());
 		}
@@ -446,6 +538,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_scene::prelude::*;
 	use beet_ui::prelude::*;
 
 	/// A site whose page is about a group, as a package.
@@ -556,15 +649,152 @@ mod test {
 			.xpect_false();
 	}
 
-	/// A site asks for its user's part in groups, and for their home, only
-	/// where it says its pages use them.
+	/// A message is reported where it is read, waits for the group's
+	/// moderators, whose session as the group takes it down, and is gone from
+	/// the page.
+	#[beet_core::test]
+	async fn a_message_is_reported_and_taken_down() {
+		let did = |did: &str| Did::parse(did).unwrap();
+		let garden = did("did:plc:gardengardengardengarden");
+		let ada = did("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb");
+		let bob = did("did:plc:cccccccccccccccccccccccc");
+		let host = TestPds::spawn(bob.clone()).await;
+		host.add_account(&ada).await;
+		host.set_handle(&bob, "bob.pds.example").await;
+		host.add_group(&garden, &ada).await.unwrap();
+		let group = host.pds(&host.login_as(&garden).await).0;
+		let account = host.pds(&host.login_as(&bob).await).0;
+		group
+			.package_space("garden")
+			.unwrap()
+			.create_space_under(SpacePolicy::of_group(&GroupPolicy::package()))
+			.await
+			.unwrap();
+		let persons =
+			PersonGroups::new(account.clone()).with_resolver(host.resolver());
+		persons.inbox().await.unwrap();
+		GroupRoster::new(group.clone())
+			.invite(&bob, InviteRecord::new())
+			.await
+			.unwrap();
+		persons.join(&garden, None).await.unwrap();
+
+		let entry = format!(
+			r#"<Package name="garden" version="0.1.0"/>
+<Router>
+<Collection name="org.beet.beetmania.message" owner="package" key="tid"
+	read="anyone" create="members">
+	<StringField name="text"/>
+</Collection>
+<Collection name="org.beet.beetmania.messageLabel" owner="package"
+	labels="org.beet.beetmania.message" create="role:admin" delete="role:admin"/>
+<InMemoryTableStore {{PackageTableStore}}/>
+<main>
+	<ul bx:for="$collection:org.beet.beetmania.message">
+		<li>{{$record:text}} <RecordLabels group="{garden}"/> <ReportControl group="{garden}"/></li>
+	</ul>
+	<ModerationQueue group="{garden}"/>
+</main>
+</Router>"#
+		);
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		world.insert_resource(host.resolver());
+		let root =
+			test_package::load_own_files(&mut world, &[("main.bsx", &entry)])
+				.await;
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world
+			.run_async_local_then(async move |world| {
+				PackageCollections::of(&world.entity(root))
+					.await?
+					.records
+					.change_package(
+						&nsid!("org.beet.beetmania.message"),
+						&Rkey::parse("3lf2a7kq3xc2a")?,
+						vec![RecordOp::Create {
+							value: value!({ "text": "buy my beets" }),
+						}],
+						None,
+					)
+					.await?;
+				world.with(SceneLayers::refresh).await;
+				OK
+			})
+			.await
+			.unwrap();
+		let shown = |world: &mut World| {
+			HtmlRenderer::new()
+				.render(&mut RenderContext::new(
+					world,
+					root,
+					&RequestParts::default(),
+				))
+				.unwrap()
+				.to_string()
+		};
+		let sign_in = async |world: &mut World, account: &Pds| {
+			world.global_mut().insert((account.clone(), UserAccount {
+				did: Some(account.did().clone()),
+				..default()
+			}));
+			world.trigger(UserAccountChanged);
+			AsyncRunner::settle_async_tasks(world).await;
+		};
+		let press = async |world: &mut World, words: &str| {
+			let button = world
+				.query_once::<(&Value, &ChildOf)>()
+				.into_iter()
+				.find(|(value, _)| **value == Value::str(words))
+				.unwrap()
+				.1
+				.parent();
+			world.entity_mut(button).trigger(PointerUp::new(button));
+			AsyncRunner::settle_async_tasks(world).await;
+		};
+
+		sign_in(&mut world, &account).await;
+		shown(&mut world)
+			.xpect_contains("buy my beets")
+			.xpect_contains("to moderate it");
+		// a listed row's own button, its row a clone of the list's
+		press(&mut world, "Report").await;
+		let form = world
+			.query_once::<(Entity, &Element)>()
+			.into_iter()
+			.find(|(_, element)| element.tag() == "form")
+			.unwrap()
+			.0;
+		let values = value!({
+			"reason": (ReportReason::Spam.as_str()),
+			"note": "again",
+		});
+		world
+			.entity_mut(form)
+			.trigger(|form| Submit { form, values });
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		shown(&mut world).xpect_contains("will look at it");
+
+		sign_in(&mut world, &group).await;
+		shown(&mut world)
+			.xpect_contains("message, reported once")
+			.xpect_contains("bob.pds.example: Spam: again");
+		press(&mut world, "Take it down").await;
+		shown(&mut world)
+			.xpect_contains("Nothing waits for the moderators")
+			.xnot()
+			.xpect_contains("buy my beets");
+	}
+
+	/// A site asks for its user's part in groups, for moderating one and for
+	/// their home, only where it says its pages use them.
 	#[beet_core::test]
 	async fn asks_for_what_is_declared() {
 		let group = Did::parse("did:plc:gardengardengardengarden").unwrap();
-		for (routes, groups, home) in [
-			("<AtprotoSignInRoutes/>", false, false),
-			("<AtprotoSignInRoutes groups=true/>", true, false),
-			("<AtprotoSignInRoutes home=true/>", false, true),
+		for (routes, groups, moderation, home) in [
+			("<AtprotoSignInRoutes/>", false, false, false),
+			("<AtprotoSignInRoutes groups=true/>", true, false, false),
+			("<AtprotoSignInRoutes moderation=true/>", true, true, false),
+			("<AtprotoSignInRoutes home=true/>", false, false, true),
 		] {
 			let mut world = (AsyncPlugin, RouterPlugin).into_world();
 			let root = site(&mut world, &group, routes).await;
@@ -572,6 +802,7 @@ mod test {
 				.with_state::<SignInScope, _>(|scope| scope.get(root))
 				.unwrap();
 			scope.contains(AtprotoOAuth::PARTICIPATE).xpect_eq(groups);
+			scope.contains(AtprotoOAuth::MODERATE).xpect_eq(moderation);
 			AtprotoOAuth::grants_home(&scope).xpect_eq(home);
 		}
 	}

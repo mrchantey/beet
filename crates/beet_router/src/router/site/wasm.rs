@@ -30,6 +30,7 @@
 //! A plain synchronous template, so it renders inside a route's content (where
 //! only registered templates resolve, not the build-time BSX tag seam).
 use crate::prelude::*;
+use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
@@ -74,6 +75,12 @@ use beet_ui::prelude::*;
 /// script precedes the loader so it is in place before anything can be
 /// clicked. Belongs in the head, before the body parses.
 ///
+/// A page whose package ships a thin runtime
+/// ([`Platform::ThinWebRuntime`]) leaves a [`ThinPage`] here in place of its
+/// scripts. What the page holds is known only once it is rendered, so the
+/// renderer writes them, with the page's [`PageTable`], at the end of its
+/// head.
+///
 /// A world sending its store changes ([`StoreChangesServed`]) has the page's
 /// runtime watch its store too, through that channel
 /// ([`ClientIoWatch`](crate::prelude::ClientIoWatch)), so an edit on the
@@ -114,11 +121,22 @@ pub fn Wasm(
 	page: PageRuntimeQuery,
 ) -> Result<impl Bundle> {
 	let named = runtime.is_some() || entry.is_some();
-	let loader = match page.page_runtime(runtime.as_ref())? {
+	let page_mount = page.mount();
+	// every address the page carries is one its reader's browser asks for
+	let mounted = |url: &str| match &page_mount {
+		Some(mount) => mount.rebased(url),
+		None => url.into(),
+	};
+	let boot = page.boot(runtime.as_ref())?;
+	let loader = match &boot.runtime {
 		Some(runtime) => {
+			let package =
+				package.map(|url| Url::coerce(mounted(&url.to_string())));
 			let server = server.as_deref().map(ServerFilter::new);
 			let watch = store_changes.served();
 			let source_origin = page.commits_files();
+			let url_mount =
+				page_mount.as_ref().map(|mount| mount.as_str().into());
 			let launch = match (page.repo(), &package) {
 				// served from records: the tab boots the same release by
 				// record, through the repo the page's mount publishes
@@ -126,6 +144,7 @@ pub fn Wasm(
 					server,
 					watch,
 					source_origin,
+					url_mount,
 					..repo.launch_at(url, BootstrapConfig::get())?
 				},
 				_ => BootstrapConfig {
@@ -138,22 +157,60 @@ pub fn Wasm(
 					server,
 					watch,
 					source_origin,
+					url_mount,
 					..BootstrapConfig::get().served_launch()
 				},
 			};
-			Some(runtime.loader(&launch, &route)?)
+			runtime
+				.loader(&launch, &route, page_mount.as_ref())?
+				.xsome()
 		}
 		None => None,
 	};
-	rsx! { {loader} }.xok()
+	cfg_if! {
+		if #[cfg(feature = "json")] {
+			if let Some(src) = &boot.thin {
+				return Snippet::from_bundle(ThinPage {
+					src: mounted(src),
+					need: boot.need,
+					placed: boot.placed,
+					loader,
+					store: page.user_store()?,
+					upstream: page.upstream()?,
+					sandbox: page.sandbox()?.map(|src| mounted(&src)),
+				})
+				.xok();
+			}
+		}
+	}
+	match loader {
+		Some(loader) => loader.into_snippet(boot.need.boot()),
+		None => Snippet::from_bundle(()),
+	}
+	.xok()
 }
 
-/// What a page boots, as [`PageRuntimeQuery`] resolves it: the policy, and
-/// the entry's browser runtime with the cids its record holds for its files.
+/// What a page boots, as [`PageRuntimeQuery`] resolves it.
+#[derive(Debug, Clone)]
+pub struct PageBoot {
+	/// What its documents need, a [`BootPolicy`] placed for it standing for a
+	/// full runtime's part.
+	pub need: RuntimeNeed,
+	/// Whether its policy was placed.
+	pub placed: bool,
+	/// The full runtime it boots, `None` where it needs none, or where a thin
+	/// one may serve all of it and its package ships no other.
+	pub runtime: Option<PageRuntime>,
+	/// The address of its package's thin runtime
+	/// ([`Platform::ThinWebRuntime`]), `None` where it ships none or the page
+	/// needs none.
+	pub thin: Option<SmolStr>,
+}
+
+/// A page's full runtime: the entry's browser runtime with the cids its record
+/// holds for its files.
 #[derive(Debug, Clone)]
 pub struct PageRuntime {
-	/// When it boots, never [`BootPolicy::Never`].
-	pub boot: BootPolicy,
 	/// The runtime's name.
 	pub name: RuntimeName,
 	/// Its wasm module's cid, `None` where it was not built when the package
@@ -166,18 +223,39 @@ pub struct PageRuntime {
 }
 
 impl PageRuntime {
+	/// Where the `file` of the runtime `name` for `platform` is served, naming
+	/// the build whose cid is given, so a browser keeps each for good.
+	fn file_url(
+		name: &RuntimeName,
+		platform: Platform,
+		file: &str,
+		cid: Option<&Cid>,
+	) -> SmolStr {
+		let path = format!("/{}/{file}", Runtime::folder_of(name, platform));
+		match cid {
+			Some(cid) => format!("{path}?build={cid}"),
+			None => path,
+		}
+		.into()
+	}
+
 	/// The scripts booting this runtime with `launch`, `route` leading its
-	/// argv: the pre-boot queue, the bootstrap where the page names a launch,
-	/// and the loader, in the page or held by the pre-boot script.
+	/// argv, each of its files named below `mount`: the bootstrap
+	/// where the page names a launch, and the module.
 	pub fn loader(
 		&self,
 		launch: &BootstrapConfig,
 		route: &str,
-	) -> Result<Snippet> {
-		let folder = Runtime::folder_of(&self.name, Platform::Browser);
-		let url = |file: &str, cid: &Option<Cid>| match cid {
-			Some(cid) => format!("/{folder}/{file}?build={cid}"),
-			None => format!("/{folder}/{file}"),
+		mount: Option<&UrlMount>,
+	) -> Result<PageLoader> {
+		let url = |file: &str, cid: &Option<Cid>| {
+			let url = Self::file_url(
+				&self.name,
+				Platform::Browser,
+				file,
+				cid.as_ref(),
+			);
+			mount.map(|mount| mount.rebased(&url)).unwrap_or(url)
 		};
 		let src = url(Platform::WASM, &self.wasm);
 		let js = url(Platform::JS, &self.js);
@@ -201,23 +279,11 @@ impl PageRuntime {
 			}
 			None => format!("{src:?}"),
 		};
-		let body = format!(
-			"const mod = await import({js:?});\nawait mod.default({{ module_or_path: {module} }});\nawait mod.start?.();"
-		);
-		// on intent the pre-boot script holds the loader and injects it; at
-		// once the loader is in the page
-		let (pre_boot, loader) = match self.boot {
-			BootPolicy::Intent => (PreBoot::script(Some(&body)), None),
-			_ => (PreBoot::script(None), Some(body)),
-		};
-		rsx! {
-			<script>{pre_boot}</script>
-			{bootstrap.map(|bootstrap| rsx! {
-				<script type=BootstrapConfig::SCRIPT_TYPE>{bootstrap}</script>
-			})}
-			{loader.map(|body| rsx! {
-				<script type="module">{body}</script>
-			})}
+		PageLoader {
+			bootstrap,
+			module: format!(
+				"const mod = await import({js:?});\nawait mod.default({{ module_or_path: {module} }});\nawait mod.start?.();"
+			),
 		}
 		.xok()
 	}
@@ -228,7 +294,7 @@ impl PageRuntime {
 ///
 /// The policy is the nearest [`BootPolicy`] placed at or above the page's
 /// content or its route, else the eagerest its documents need: the page's
-/// own load set ([`LoadSet::boot`]), the document a [`ScenePage`] serves or
+/// own load set ([`LoadSet::need`]), the document a [`ScenePage`] serves or
 /// the one its route is written in, and each layout document an ancestor
 /// route wraps it in. A page booting a runtime it names, an entry of
 /// another package, boots at once unless it places one.
@@ -242,6 +308,8 @@ pub struct PageRuntimeQuery<'w, 's> {
 	layouts: Query<'w, 's, &'static Layout>,
 	linked: LinkedPackageQuery<'w, 's>,
 	repos: AncestorQuery<'w, 's, &'static PackageRepo>,
+	upstreams: AncestorQuery<'w, 's, &'static UpstreamRecord>,
+	sandboxes: Query<'w, 's, (Entity, &'static ScriptSandbox)>,
 	#[cfg(feature = "json")]
 	commit_routes: Query<'w, 's, (), With<CommitFileRoute>>,
 }
@@ -279,18 +347,51 @@ impl PageRuntimeQuery<'_, '_> {
 		self.repos.get(cx.route()).ok()
 	}
 
-	/// What the page being rendered boots, `None` for a page booting none:
-	/// `named` where the page names the runtime, else the entry's own.
-	///
-	/// ## Errors
-	/// Errors outside a page's render, where no package is linked above its
-	/// route, and where a page boots a runtime its package does not serve.
-	pub fn page_runtime(
-		&self,
-		named: Option<&RuntimeName>,
-	) -> Result<Option<PageRuntime>> {
-		let cx = self
-			.stack
+	/// The path the page's url space is served below, `None` where it is
+	/// served where it is asked for.
+	pub fn mount(&self) -> Option<UrlMount> {
+		UrlMount::of(self.stack.as_ref()?.try_current()?.parts())
+	}
+
+	/// Where a tab showing the page keeps its user's records.
+	pub fn user_store(&self) -> Result<Option<EntryUserStore>> {
+		self.linked
+			.get(self.context()?.route())?
+			.package()
+			.body()
+			.try_get::<EntryUserStore>()
+	}
+
+	/// The row naming the package the user's records follow, as the first
+	/// write of one lays it beside them.
+	pub fn upstream(&self) -> Result<Option<Value>> {
+		self.upstreams
+			.get(self.context()?.route())
+			.ok()
+			.map(|upstream| upstream.to_record_value())
+			.transpose()?
+			.map(AtprotoValue::into_wire)
+			.xok()
+	}
+
+	/// The address the page's router serves the document a script is run in
+	/// at, `None` where it serves none.
+	pub fn sandbox(&self) -> Result<Option<SmolStr>> {
+		let router = self.context()?.router();
+		self.sandboxes
+			.iter()
+			.find(|(entity, _)| {
+				self.parents
+					.iter_ancestors(*entity)
+					.any(|ancestor| ancestor == router)
+			})
+			.map(|(_, sandbox)| sandbox.src.clone())
+			.xok()
+	}
+
+	/// The request the page is rendered for.
+	fn context(&self) -> Result<&RequestContext> {
+		self.stack
 			.as_ref()
 			.and_then(|stack| stack.try_current())
 			.ok_or_else(|| {
@@ -298,56 +399,114 @@ impl PageRuntimeQuery<'_, '_> {
 					"`<Wasm>` renders in a page, where the request being \
 					 built says which page boots what"
 				)
-			})?;
+			})
+	}
+
+	/// What the page being rendered boots: `named` where the page names the
+	/// runtime, else the entry's own.
+	///
+	/// ## Errors
+	/// Errors outside a page's render, where no package is linked above its
+	/// route, and where a page boots a runtime its package does not serve.
+	pub fn boot(&self, named: Option<&RuntimeName>) -> Result<PageBoot> {
+		let cx = self.context()?;
 		let linked = self.linked.get(cx.route())?;
-		let boot = match (self.placed.get(cx.content()), named) {
-			(Ok(placed), _) => *placed,
-			(Err(_), Some(_)) => BootPolicy::Immediate,
-			(Err(_), None) => self.needed(&linked, cx.route())?,
+		let (need, placed) = match (self.placed.get(cx.content()), named) {
+			// a page placing none is what the server rendered, whatever it
+			// holds
+			(Ok(BootPolicy::Never), _) => (RuntimeNeed::NEVER, true),
+			(Ok(placed), None) => {
+				let need = RuntimeNeed {
+					full: *placed,
+					..self.needed(&linked, cx.route())?
+				};
+				(need, true)
+			}
+			(Ok(placed), Some(_)) => (RuntimeNeed::full(*placed), true),
+			(Err(_), Some(_)) => {
+				(RuntimeNeed::full(BootPolicy::Immediate), false)
+			}
+			(Err(_), None) => (self.needed(&linked, cx.route())?, false),
 		};
-		if boot.is_never() {
-			return None.xok();
-		}
-		let shipped = match named {
-			Some(name) => linked.runtime(name, Platform::Browser)?,
-			None => linked.entry_runtime(Platform::Browser)?,
-		};
-		let Some((shipper, runtime)) = shipped else {
-			bevybail!(
-				"this page boots {}, and the package `{}` serves none: \
-				 `<Runtime platform=\"browser\"/>` under its `<Package>`",
-				named
-					.map(|name| format!("the runtime `{name}`"))
-					.unwrap_or_else(|| "a runtime".into()),
-				linked.package().package().name
-			);
-		};
-		let file = |name: &'static str| {
-			let path = Runtime::folder_of(&runtime.name, Platform::Browser)
-				.join(&FwdPath::from_canonical(name));
+		let file = |shipper: &LinkedPackage,
+		            name: &RuntimeName,
+		            platform: Platform,
+		            file: &'static str| {
+			let path = Runtime::folder_of(name, platform)
+				.join(&FwdPath::from_canonical(file));
 			shipper
 				.package()
 				.files()
 				.blob(&path)
 				.map(|blob| blob.cid.clone())
 		};
-		PageRuntime {
-			boot,
-			wasm: file(Platform::WASM),
-			js: file(Platform::JS),
-			name: runtime.name,
-			entry: linked.package().entry().clone(),
+		let thin = match cfg!(feature = "json") && !need.thin.is_never() {
+			true => linked.entry_runtime(Platform::ThinWebRuntime)?,
+			false => None,
 		}
-		.xsome()
+		.map(|(shipper, runtime)| {
+			let (name, platform) = (&runtime.name, runtime.platform);
+			let js = file(&shipper, name, platform, Platform::JS);
+			PageRuntime::file_url(name, platform, Platform::JS, js.as_ref())
+		});
+		let need = match (thin.is_some(), placed) {
+			(true, _) => need,
+			// the policy placed, not the eagerer of it and what is held
+			(false, true) => RuntimeNeed::full(need.full),
+			(false, false) => need.into_full(),
+		};
+		if need.is_never() {
+			return PageBoot {
+				need,
+				placed,
+				runtime: None,
+				thin,
+			}
+			.xok();
+		}
+		let shipped = match named {
+			Some(name) => linked.runtime(name, Platform::Browser)?,
+			None => linked.entry_runtime(Platform::Browser)?,
+		};
+		let runtime = match shipped {
+			Some((shipper, runtime)) => {
+				let file = |name: &'static str| {
+					file(&shipper, &runtime.name, Platform::Browser, name)
+				};
+				PageRuntime {
+					wasm: file(Platform::WASM),
+					js: file(Platform::JS),
+					entry: linked.package().entry().clone(),
+					name: runtime.name.clone(),
+				}
+				.xsome()
+			}
+			// a thin runtime may yet serve all of it
+			None if need.full.is_never() => None,
+			None => bevybail!(
+				"this page boots {}, and the package `{}` serves none: \
+				 `<Runtime platform=\"browser\"/>` under its `<Package>`",
+				named
+					.map(|name| format!("the runtime `{name}`"))
+					.unwrap_or_else(|| "a runtime".into()),
+				linked.package().package().name
+			),
+		};
+		PageBoot {
+			need,
+			placed,
+			runtime,
+			thin,
+		}
 		.xok()
 	}
 
-	/// The eagerest runtime the documents of the page at `route` need.
+	/// What the documents of the page at `route` need of a runtime.
 	fn needed(
 		&self,
 		linked: &LinkedPackage,
 		route: Entity,
-	) -> Result<BootPolicy> {
+	) -> Result<RuntimeNeed> {
 		let page = match self.pages.get(route) {
 			Ok(page) => page.document.clone(),
 			Err(_) => match self.activations.get(route) {
@@ -365,13 +524,13 @@ impl PageRuntimeQuery<'_, '_> {
 			}
 			ancestor = self.parents.get(entity).ok().map(ChildOf::parent);
 		}
-		let mut boot = BootPolicy::Never;
+		let mut need = RuntimeNeed::NEVER;
 		for document in documents {
 			let (owner, document) = linked.locate(&document)?;
 			let (path, _) = owner.package().scene(&document)?;
-			boot = boot.max(owner.package().load_set(&path)?.boot);
+			need = need.union(owner.package().load_set(&path)?.need);
 		}
-		boot.xok()
+		need.xok()
 	}
 }
 
@@ -408,6 +567,10 @@ impl StoreChangesServed<'_, '_> {
 	}
 }
 
+/// The loader as the pre-boot script holds it.
+#[cfg(test)]
+const HELD: &str = "LOADER=\"const mod = await import(";
+
 #[cfg(test)]
 mod test {
 	use super::*;
@@ -423,9 +586,8 @@ mod test {
 			.to_string()
 	}
 
-	fn runtime(boot: BootPolicy) -> PageRuntime {
+	fn runtime() -> PageRuntime {
 		PageRuntime {
-			boot,
 			name: RuntimeName::parse("beet-min").unwrap(),
 			wasm: Some(Cid::raw(b"module")),
 			js: Some(Cid::raw(b"glue")),
@@ -433,14 +595,19 @@ mod test {
 		}
 	}
 
-	/// The scripts `runtime` boots with `launch`, rendered.
+	/// The scripts `runtime` boots with `launch` by `boot`, rendered.
 	fn loader(
 		runtime: &PageRuntime,
+		boot: BootPolicy,
 		launch: BootstrapConfig,
 		route: &str,
 	) -> String {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let root = world.spawn(runtime.loader(&launch, route).unwrap()).id();
+		let loader = runtime.loader(&launch, route, None).unwrap();
+		let root = world
+			.spawn_template(loader.into_snippet(boot))
+			.unwrap()
+			.id();
 		render(&mut world, root)
 	}
 
@@ -450,8 +617,7 @@ mod test {
 	// queue precedes it, and a page naming no launch carries no bootstrap.
 	#[beet_core::test]
 	fn emits_the_module_loader() {
-		let runtime = runtime(BootPolicy::Immediate);
-		let html = loader(&runtime, default(), "");
+		let html = loader(&runtime(), BootPolicy::Immediate, default(), "");
 		let module = Cid::raw(b"module");
 		html.as_str()
 			.xpect_contains("<script type=\"module\"")
@@ -464,11 +630,11 @@ mod test {
 				module.integrity().unwrap()
 			))
 			.xpect_contains("await mod.start?.();")
-			.xpect_contains("globalThis.beetPreBoot=")
+			.xpect_contains(PreBoot::GLOBAL)
 			.xnot()
 			.xpect_contains(BootstrapConfig::SCRIPT_TYPE);
 		let pre_boot = html.find(PreBoot::GLOBAL).unwrap();
-		let loader = html.find("type=\"module\"").unwrap();
+		let loader = html.find("<script type=\"module\"").unwrap();
 		pre_boot.xpect_less_than(loader);
 	}
 
@@ -480,9 +646,9 @@ mod test {
 			server: Some(ServerFilter::new("dom")),
 			..default()
 		};
-		loader(&runtime(BootPolicy::Intent), launch, "")
-			.xpect_contains("[data-beet-boot]")
-			.xpect_contains("m.textContent=\"const mod = await import(")
+		loader(&runtime(), BootPolicy::Intent, launch, "")
+			.xpect_contains("INTENT=\"[data-beet-boot]\"")
+			.xpect_contains(HELD)
 			.xpect_contains("--server=dom")
 			.xnot()
 			.xpect_contains("<script type=\"module\"");
@@ -501,12 +667,12 @@ mod test {
 			server: Some(ServerFilter::new("dom")),
 			..default()
 		};
-		let html = loader(&runtime(BootPolicy::Immediate), launch, "serve");
+		let html = loader(&runtime(), BootPolicy::Immediate, launch, "serve");
 		html.as_str().xpect_contains(
 			"<script type=\"application/vnd.beet.bootstrap\">serve --entry=scene_editor.bsx --package=http:examples/ui --server=dom</script>",
 		);
 		let bootstrap = html.find(BootstrapConfig::SCRIPT_TYPE).unwrap();
-		let loader = html.find("type=\"module\"").unwrap();
+		let loader = html.find("<script type=\"module\"").unwrap();
 		bootstrap.xpect_less_than(loader);
 	}
 
@@ -514,10 +680,10 @@ mod test {
 	// place, unversioned, and fetched with no integrity to check.
 	#[beet_core::test]
 	fn an_unbuilt_runtime_names_its_place() {
-		let mut runtime = runtime(BootPolicy::Immediate);
+		let mut runtime = runtime();
 		runtime.wasm = None;
 		runtime.js = None;
-		loader(&runtime, default(), "")
+		loader(&runtime, BootPolicy::Immediate, default(), "")
 			.xpect_contains(
 				"await import(\"/runtime/beet-min/browser/main.js\")",
 			)
@@ -554,5 +720,371 @@ mod test {
 		};
 		served(false).xpect_false();
 		served(true).xpect_true();
+	}
+}
+
+#[cfg(all(test, feature = "compile"))]
+mod page_test {
+	use super::HELD;
+	use crate::launch::entry_build;
+	use crate::launch::entry_build::test_package;
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+	use beet_ui::prelude::*;
+
+	/// The entry shipping a browser runtime, each of its pages in a layout of
+	/// its own.
+	const MAIN: &str = r#"<Package name="ui" version="0.1.0">
+	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
+</Package>
+<Router>
+	<Route path="plain" {Layout(Document("Plain.bsx"))}><RoutesFolder src="routes"/></Route>
+	<Route path="edited" {Layout(Document("Edited.bsx"))}><RoutesFolder src="routes"/></Route>
+	<Route path="placed" {(BootPolicy::Never, Layout(Document("Edited.bsx")))}><RoutesFolder src="routes"/></Route>
+</Router>"#;
+
+	/// The page at `path` of the entry `main` over `files`, as a browser is
+	/// served it.
+	async fn served(
+		main: &str,
+		files: &[(&str, &str)],
+		path: &str,
+	) -> Response {
+		let store = test_package::store(
+			&[("main.bsx", main)]
+				.into_iter()
+				.chain(files.iter().copied())
+				.collect::<Vec<_>>(),
+		)
+		.await;
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		// the binary's own build, which a runtime's crates are read from
+		world.spawn(
+			CrateRegistration::new("app", Version::parse("0.1.0").unwrap())
+				.with_graph(&[("web", &[] as &[&str]), ("web_ui", &["web"])])
+				.with_skip_prefix(),
+		);
+		let root = test_package::load(&mut world, &store).await;
+		get(&mut world, root, path).await
+	}
+
+	/// The page at `path` of the entry loaded at `root`.
+	async fn get(world: &mut World, root: Entity, path: &str) -> Response {
+		let router = world
+			.run_system_cached_with::<_, Result<Entity>, _, _>(
+				find_router,
+				root,
+			)
+			.unwrap()
+			.unwrap();
+		world
+			.entity_mut(router)
+			.exchange(Request::get(path).with_accept(MediaType::Html))
+			.await
+	}
+
+	/// The page at `path` of [`MAIN`].
+	async fn page(path: &str) -> String {
+		served(
+			MAIN,
+			&[
+				(
+					"Plain.bsx",
+					"<html><head><Wasm/></head><body><slot/></body></html>",
+				),
+				(
+					"Edited.bsx",
+					"<html><head><Wasm/></head><body><EditButton/><slot/></body></html>",
+				),
+				("routes/still.bsx", "<p>still</p>"),
+				("routes/counter.bsx", "<p>{$record:count=0}</p>"),
+			],
+			path,
+		)
+		.await
+		.unwrap_str()
+		.await
+	}
+
+	/// The loader of a page booting at once, its module in the page.
+	const LOADER: &str = "<script type=\"module\">";
+
+	/// A page boots as soon as the eagerest of its own document and its layout
+	/// needs, whichever runtime each could be served by: one runtime shipped
+	/// serves both.
+	#[beet_core::test]
+	async fn boots_as_soon_as_the_page_or_its_layout_needs() {
+		page("/plain/still")
+			.await
+			.xpect_contains("still")
+			.xnot()
+			.xpect_contains(PreBoot::GLOBAL);
+		page("/plain/counter").await.xpect_contains(LOADER);
+		page("/edited/still")
+			.await
+			.xpect_contains(PreBoot::GLOBAL)
+			.xnot()
+			.xpect_contains(LOADER);
+		page("/edited/counter").await.xpect_contains(LOADER);
+	}
+
+	/// A placed policy is its author's word over what the documents need.
+	#[beet_core::test]
+	async fn a_placed_policy_wins() {
+		page("/placed/counter")
+			.await
+			.xnot()
+			.xpect_contains(PreBoot::GLOBAL);
+	}
+
+	/// An entry shipping `runtimes`, its users' records kept in a tab's
+	/// `todos`.
+	fn thin_main(runtimes: &str) -> String {
+		format!(
+			r#"<Package name="todos" version="0.1.0">{runtimes}</Package>
+<IndexedDbStore bx:cfg="feature:web" db_name="todos" {{(JsonTableStore{{path:".records"}}, UserTableStore)}}/>
+<Router {{Layout(Document("Page.bsx"))}}><ServeScriptSandbox/><RoutesFolder src="routes"/></Router>"#
+		)
+	}
+
+	/// A full runtime for the browser.
+	const FULL: &str =
+		r#"<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>"#;
+	/// A thin one.
+	const THIN: &str = r#"<Runtime name="beet-thin" platform="thin-web"/>"#;
+
+	/// The page whose document is `page`, served by an entry shipping
+	/// `runtimes`.
+	async fn served_page(runtimes: &str, page: &str) -> String {
+		served_thin(&thin_main(runtimes), page)
+			.await
+			.unwrap_str()
+			.await
+	}
+
+	/// The page whose document is `page`, served by the entry `main`.
+	async fn served_thin(main: &str, page: &str) -> Response {
+		served(main, &thin_files(page), "/page").await
+	}
+
+	/// The files beside an entry whose page is `page`.
+	fn thin_files(page: &str) -> [(&'static str, &str); 4] {
+		[
+			(
+				"Page.bsx",
+				"<html><head><Wasm/><title>Todos</title></head><body><slot/></body></html>",
+			),
+			(
+				"Name.bsx",
+				"<StringField name=\"name\"/><b>{$prop:name}</b>",
+			),
+			(
+				"Shown.bsx",
+				"<StringField name=\"name\"/><Show when=$prop:name><template><i>named</i></template></Show>",
+			),
+			("routes/page.bsx", page),
+		]
+	}
+
+	/// The table a page carries.
+	fn table(page: &str) -> Option<PageTable> {
+		page.split_once(&format!(
+			"<script type=\"{}\">",
+			PageTable::SCRIPT_TYPE
+		))
+		.and_then(|(_, rest)| rest.split_once("</script>"))
+		.map(|(text, _)| PageTable::from_script(text).unwrap())
+	}
+
+	/// A table as a snapshot reads best.
+	fn shown(table: &PageTable) -> String {
+		// the sandbox's address without the digest of what it holds
+		let sandbox = table
+			.sandbox
+			.as_ref()
+			.and_then(|src| src.split('?').next())
+			.map(SmolStr::from);
+		json_ext::to_string_pretty(&PageTable {
+			sandbox,
+			..table.clone()
+		})
+		.unwrap()
+	}
+
+	/// What a page with both runtimes says of `page`.
+	async fn thin_table(page: &str) -> PageTable {
+		table(&served_page(&format!("{FULL}{THIN}"), page).await).unwrap()
+	}
+
+	/// A counter is a thin runtime's whole: its binding found by its node, its
+	/// script as it runs, and the full runtime held for whoever asks.
+	#[beet_core::test]
+	async fn a_counter_needs_no_full_runtime() {
+		let page = served_page(
+			&format!("{FULL}{THIN}"),
+			r#"<article bx:scope="counter">
+	<p>Beets eaten today: {$record:count=0}</p>
+	<button bx:event:click="target.with_field('count', count => count + 1)">Ate one</button>
+</article>"#,
+		)
+		.await;
+		page.as_str()
+			.xpect_contains("Beets eaten today: 0")
+			// after everything else in the head, so nothing the table finds by
+			// its place is moved
+			.xpect_contains("<title>Todos</title><script>")
+			.xpect_contains("</script></head>")
+			.xpect_contains(HELD)
+			.xnot()
+			.xpect_contains(LOADER);
+		shown(&table(&page).unwrap()).xpect_snapshot();
+	}
+
+	/// A page of a package shipping no thin runtime carries no table, and
+	/// boots as it did.
+	#[beet_core::test]
+	async fn no_thin_runtime_no_table() {
+		let page = served_page(FULL, "<p>{$record:count=0}</p>").await;
+		table(&page).xpect_none();
+		page.xpect_contains(LOADER)
+			.xpect_contains("</script><title>Todos</title></head>");
+	}
+
+	/// Nothing on the page follows a record, so nothing is carried.
+	#[beet_core::test]
+	async fn a_page_of_prose_carries_nothing() {
+		served_page(&format!("{FULL}{THIN}"), "<p>still</p>")
+			.await
+			.xnot()
+			.xpect_contains("<script");
+	}
+
+	/// A package shipping a thin runtime alone serves a counter, and refuses a
+	/// page it cannot serve rather than leave it dead.
+	#[beet_core::test]
+	async fn a_thin_runtime_alone() {
+		let page = served_page(THIN, "<p>{$record:count=0}</p>").await;
+		table(&page).unwrap().bindings.len().xpect_eq(1);
+		page.xpect_contains(PreBoot::GLOBAL)
+			.xnot()
+			.xpect_contains(HELD);
+		served_thin(&thin_main(THIN), "<input value=$record:name/>")
+			.await
+			.into_result()
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("the package `todos` serves none");
+	}
+
+	/// A release says all the table does: a build reading its records alone,
+	/// compiling nothing, carries what the source served, but for the release
+	/// it is followed by.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn a_release_carries_the_same_table() {
+		let page = r#"<p bx:scope="counter">{$record:count=0}</p><button bx:event:click="target.set_field('count', 1)">one</button>"#;
+		let main = thin_main(THIN);
+		let source = StoreUri::parse("memory://thin-release").unwrap();
+		let mut files = vec![("main.bsx", main.as_str())];
+		files.extend(thin_files(page));
+		// held: a named memory store lives while a handle to it does
+		let _source = test_package::published(&source, "todos", &files).await;
+		let uri = StoreUri::parse(
+			"at://did:web:localhost/todos?pds=memory://thin-release/.beet/pds",
+		)
+		.unwrap();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load_resolved(
+			&mut world,
+			entry_build::resolve_entry(Some(&uri), None, None)
+				.await
+				.unwrap(),
+			Inert,
+		)
+		.await;
+		let released = get(&mut world, root, "/page").await.unwrap_str().await;
+		let released = table(&released).unwrap();
+		PageTable {
+			upstream: released.upstream.clone(),
+			..table(&served_page(THIN, page).await).unwrap()
+		}
+		.xpect_eq(released);
+	}
+
+	/// Each way a field shows: an attribute, a class beside the element's
+	/// others, two in one text and one passed to another document.
+	#[beet_core::test]
+	async fn finds_each_place_a_field_shows() {
+		thin_table(
+			r#"<Entity {Record{value:{user:{name:"Ada"}, tone:"warm", count:1.5}}}>
+	<a class=$record:tone bx:token:display=Flex title=$record:user.name>{$record:user.name} ate {$record:count}</a>
+	<Instance document="Name.bsx" props={name:$record:user.name}/>
+</Entity>"#,
+		)
+		.await
+		.xref()
+		.xmap(shown)
+		.xpect_snapshot();
+	}
+
+	/// What a page holds beside what a thin runtime serves boots a full one
+	/// at once, and the table says which field it follows.
+	#[beet_core::test]
+	async fn a_structural_consumer_needs_a_full_runtime() {
+		for page in [
+			// read by the same document, and through a prop
+			r#"<p>{$record:name="Ada"}</p><Show when=$record:name><template><i>named</i></template></Show>"#,
+			r#"<p>{$record:name="Ada"}</p><Instance document="Shown.bsx" props={name:$record:name}/>"#,
+			// a control writes what it shows
+			r#"<p>{$record:name="Ada"}</p><input value=$record:name/>"#,
+		] {
+			let page = served_page(&format!("{FULL}{THIN}"), page).await;
+			page.as_str().xpect_contains(LOADER);
+			let table = table(&page).unwrap();
+			table.bindings.len().xpect_eq(1);
+			table.subjects[0].full.xpect_eq(vec![SmolStr::from("name")]);
+		}
+	}
+
+	/// A binding a thin runtime could not serve as a full one does is no part
+	/// of the table, and its page boots a full one.
+	#[beet_core::test]
+	async fn never_serves_what_it_would_get_wrong() {
+		for page in [
+			// a browser gives the row a body it was not written in
+			"<table><tr><td>{$record:count=0}</td></tr></table>",
+			// a script has no number for it
+			"<p>{$record:count=9007199254740993}</p>",
+			// a named record is a row of its own, no patch
+			r#"<Entity {Record{id:"org.beet.beetmania.visits"}}><p>{$record:count=0}</p></Entity>"#,
+		] {
+			let main = format!(
+				r#"{}
+<Collection name="org.beet.beetmania.visits"><U32Field name="count"/></Collection>"#,
+				thin_main(&format!("{FULL}{THIN}"))
+			);
+			let page = served_thin(&main, page).await.unwrap_str().await;
+			page.as_str().xpect_contains(LOADER);
+			table(&page).xpect_none();
+		}
+	}
+
+	/// The script of an element narrowed to read is refused its writes in the
+	/// words a full runtime uses.
+	#[beet_core::test]
+	async fn a_narrowed_script_carries_its_refusal() {
+		let table = thin_table(
+			r#"<p>{$record:count=0}</p><button bx:event:click="target.set_field('count', 1)" {ScriptConfig{write:{exclude:["*"]}}}>one</button>"#,
+		)
+		.await;
+		let reach = table.scripts[0].record.clone().unwrap();
+		reach.read.xpect_none();
+		reach
+			.write
+			.unwrap()
+			.as_str()
+			.xpect_contains("script may not write `org.beet.core#record`");
 	}
 }

@@ -1,0 +1,2 @@
+<!-- A scene the build never read the declaration of, naming a host of its own. -->
+<Route path="forward" {(GuestbookForward, Sends{conversations:["elsewhere.example"]})}/>

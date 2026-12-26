@@ -1,0 +1,1051 @@
+[
+	{
+		"name": "the first write names its upstream",
+		"given": {
+			"file": null,
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T16:24:24.765Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							1
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 1\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "the second replaces its row",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 1\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T16:24:25.753Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							2
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "two writes of one run",
+		"given": {
+			"file": null,
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T16:24:25.753Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							1
+						],
+						[
+							"count",
+							2
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a float beside another row",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T16:24:28.169Z",
+			"changes": [
+				[
+					{
+						"target": "edge.bsx#0/org.beet.core#value",
+						"key": "hdoot3b6szdj7uu2fcppwdbjv5",
+						"default": {
+							"float": 0,
+							"big": 0,
+							"text": "",
+							"flag": false,
+							"nothing": 0,
+							"nested": {
+								"deep": {
+									"leaf": 0
+								}
+							},
+							"list": 0
+						}
+					},
+					[
+						[
+							"float",
+							1.5
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"float\": {\n          \"$type\": \"org.beet.core#float\",\n          \"value\": \"1.5\"\n        }\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:28.169Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "text that wants escaping",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"float\": {\n          \"$type\": \"org.beet.core#float\",\n          \"value\": \"1.5\"\n        }\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:28.169Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T16:24:29.858Z",
+			"changes": [
+				[
+					{
+						"target": "edge.bsx#0/org.beet.core#value",
+						"key": "hdoot3b6szdj7uu2fcppwdbjv5",
+						"default": {
+							"float": 0,
+							"big": 0,
+							"text": "",
+							"flag": false,
+							"nothing": 0,
+							"nested": {
+								"deep": {
+									"leaf": 0
+								}
+							},
+							"list": 0
+						}
+					},
+					[
+						[
+							"text",
+							"quote \" back \\ newline \n tab \t é 😀   </script>"
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"float\": {\n          \"$type\": \"org.beet.core#float\",\n          \"value\": \"1.5\"\n        },\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\"\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:29.858Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a bool",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"float\": {\n          \"$type\": \"org.beet.core#float\",\n          \"value\": \"1.5\"\n        },\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\"\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:29.858Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T16:24:30.769Z",
+			"changes": [
+				[
+					{
+						"target": "edge.bsx#0/org.beet.core#value",
+						"key": "hdoot3b6szdj7uu2fcppwdbjv5",
+						"default": {
+							"float": 0,
+							"big": 0,
+							"text": "",
+							"flag": false,
+							"nothing": 0,
+							"nested": {
+								"deep": {
+									"leaf": 0
+								}
+							},
+							"list": 0
+						}
+					},
+					[
+						[
+							"flag",
+							true
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"flag\": true,\n        \"float\": {\n          \"$type\": \"org.beet.core#float\",\n          \"value\": \"1.5\"\n        },\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\"\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:30.769Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a null",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"flag\": true,\n        \"float\": {\n          \"$type\": \"org.beet.core#float\",\n          \"value\": \"1.5\"\n        },\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\"\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:30.769Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T16:24:31.667Z",
+			"changes": [
+				[
+					{
+						"target": "edge.bsx#0/org.beet.core#value",
+						"key": "hdoot3b6szdj7uu2fcppwdbjv5",
+						"default": {
+							"float": 0,
+							"big": 0,
+							"text": "",
+							"flag": false,
+							"nothing": 0,
+							"nested": {
+								"deep": {
+									"leaf": 0
+								}
+							},
+							"list": 0
+						}
+					},
+					[
+						[
+							"nothing",
+							null
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"flag\": true,\n        \"float\": {\n          \"$type\": \"org.beet.core#float\",\n          \"value\": \"1.5\"\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\"\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:31.667Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a field of a map of a map",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"flag\": true,\n        \"float\": {\n          \"$type\": \"org.beet.core#float\",\n          \"value\": \"1.5\"\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\"\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:31.667Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T16:24:32.443Z",
+			"changes": [
+				[
+					{
+						"target": "edge.bsx#0/org.beet.core#value",
+						"key": "hdoot3b6szdj7uu2fcppwdbjv5",
+						"default": {
+							"float": 0,
+							"big": 0,
+							"text": "",
+							"flag": false,
+							"nothing": 0,
+							"nested": {
+								"deep": {
+									"leaf": 0
+								}
+							},
+							"list": 0
+						}
+					},
+					[
+						[
+							"nested.deep.leaf",
+							7
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"flag\": true,\n        \"float\": {\n          \"$type\": \"org.beet.core#float\",\n          \"value\": \"1.5\"\n        },\n        \"nested\": {\n          \"deep\": {\n            \"leaf\": 7\n          }\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\"\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:32.443Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a list",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"flag\": true,\n        \"float\": {\n          \"$type\": \"org.beet.core#float\",\n          \"value\": \"1.5\"\n        },\n        \"nested\": {\n          \"deep\": {\n            \"leaf\": 7\n          }\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\"\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:32.443Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T16:24:33.270Z",
+			"changes": [
+				[
+					{
+						"target": "edge.bsx#0/org.beet.core#value",
+						"key": "hdoot3b6szdj7uu2fcppwdbjv5",
+						"default": {
+							"float": 0,
+							"big": 0,
+							"text": "",
+							"flag": false,
+							"nothing": 0,
+							"nested": {
+								"deep": {
+									"leaf": 0
+								}
+							},
+							"list": 0
+						}
+					},
+					[
+						[
+							"list",
+							[
+								1,
+								"two",
+								{
+									"three": 3
+								}
+							]
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"flag\": true,\n        \"float\": {\n          \"$type\": \"org.beet.core#float\",\n          \"value\": \"1.5\"\n        },\n        \"list\": [\n          1,\n          \"two\",\n          {\n            \"three\": 3\n          }\n        ],\n        \"nested\": {\n          \"deep\": {\n            \"leaf\": 7\n          }\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\"\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:33.270Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a null over a float",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"flag\": true,\n        \"float\": {\n          \"$type\": \"org.beet.core#float\",\n          \"value\": \"1.5\"\n        },\n        \"list\": [\n          1,\n          \"two\",\n          {\n            \"three\": 3\n          }\n        ],\n        \"nested\": {\n          \"deep\": {\n            \"leaf\": 7\n          }\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\"\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:33.270Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T16:24:34.890Z",
+			"changes": [
+				[
+					{
+						"target": "edge.bsx#0/org.beet.core#value",
+						"key": "hdoot3b6szdj7uu2fcppwdbjv5",
+						"default": {
+							"float": 0,
+							"big": 0,
+							"text": "",
+							"flag": false,
+							"nothing": 0,
+							"nested": {
+								"deep": {
+									"leaf": 0
+								}
+							},
+							"list": 0
+						}
+					},
+					[
+						[
+							"float",
+							null
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"flag\": true,\n        \"float\": null,\n        \"list\": [\n          1,\n          \"two\",\n          {\n            \"three\": 3\n          }\n        ],\n        \"nested\": {\n          \"deep\": {\n            \"leaf\": 7\n          }\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\"\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:34.890Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a field nothing declares",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"flag\": true,\n        \"float\": null,\n        \"list\": [\n          1,\n          \"two\",\n          {\n            \"three\": 3\n          }\n        ],\n        \"nested\": {\n          \"deep\": {\n            \"leaf\": 7\n          }\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\"\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:34.890Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T16:24:36.675Z",
+			"changes": [
+				[
+					{
+						"target": "edge.bsx#0/org.beet.core#value",
+						"key": "hdoot3b6szdj7uu2fcppwdbjv5",
+						"default": {
+							"float": 0,
+							"big": 0,
+							"text": "",
+							"flag": false,
+							"nothing": 0,
+							"nested": {
+								"deep": {
+									"leaf": 0
+								}
+							},
+							"list": 0
+						}
+					},
+					[
+						[
+							"undeclared",
+							2
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"flag\": true,\n        \"float\": null,\n        \"list\": [\n          1,\n          \"two\",\n          {\n            \"three\": 3\n          }\n        ],\n        \"nested\": {\n          \"deep\": {\n            \"leaf\": 7\n          }\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\",\n        \"undeclared\": 2\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:36.675Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a file holding other tables",
+		"given": {
+			"file": "{\n  \"org.beet.beetmania.todo\": {\n    \"3lf2a7kq3xc2a\": {\n      \"$type\": \"org.beet.beetmania.todo\",\n      \"done\": true,\n      \"title\": \"plant\"\n    }\n  },\n  \"org.beet.core.seeded\": {\n    \"org.beet.beetmania.todo\": {\n      \"$type\": \"org.beet.core.seeded\",\n      \"seed\": \"bafkreiepugp6gji4ridmuaupujbdueuuujvueinvg3mtdh72abgyox2kmm\"\n    }\n  },\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"flag\": true,\n        \"float\": null,\n        \"list\": [\n          1,\n          \"two\",\n          {\n            \"three\": 3\n          }\n        ],\n        \"nested\": {\n          \"deep\": {\n            \"leaf\": 7\n          }\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\",\n        \"undeclared\": 2\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:36.675Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							3
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.beetmania.todo\": {\n    \"3lf2a7kq3xc2a\": {\n      \"$type\": \"org.beet.beetmania.todo\",\n      \"done\": true,\n      \"title\": \"plant\"\n    }\n  },\n  \"org.beet.core.seeded\": {\n    \"org.beet.beetmania.todo\": {\n      \"$type\": \"org.beet.core.seeded\",\n      \"seed\": \"bafkreiepugp6gji4ridmuaupujbdueuuujvueinvg3mtdh72abgyox2kmm\"\n    }\n  },\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 3\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T17:00:00.000Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"flag\": true,\n        \"float\": null,\n        \"list\": [\n          1,\n          \"two\",\n          {\n            \"three\": 3\n          }\n        ],\n        \"nested\": {\n          \"deep\": {\n            \"leaf\": 7\n          }\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\",\n        \"undeclared\": 2\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:36.675Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a row beside it JavaScript cannot hold keeps every byte",
+		"given": {
+			"file": "{\n  \"org.beet.beetmania.todo\": {\n    \"3lf2a7kq3xc2a\": {\n      \"$type\": \"org.beet.beetmania.todo\",\n      \"done\": true,\n      \"title\": \"plant\"\n    }\n  },\n  \"org.beet.core.seeded\": {\n    \"org.beet.beetmania.todo\": {\n      \"$type\": \"org.beet.core.seeded\",\n      \"seed\": \"bafkreiepugp6gji4ridmuaupujbdueuuujvueinvg3mtdh72abgyox2kmm\"\n    }\n  },\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"big\": 9007199254740993,\n        \"flag\": true,\n        \"float\": null,\n        \"list\": [\n          1,\n          \"two\",\n          {\n            \"three\": 3\n          }\n        ],\n        \"nested\": {\n          \"deep\": {\n            \"leaf\": 7\n          }\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\",\n        \"undeclared\": 2\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:36.675Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							3
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.beetmania.todo\": {\n    \"3lf2a7kq3xc2a\": {\n      \"$type\": \"org.beet.beetmania.todo\",\n      \"done\": true,\n      \"title\": \"plant\"\n    }\n  },\n  \"org.beet.core.seeded\": {\n    \"org.beet.beetmania.todo\": {\n      \"$type\": \"org.beet.core.seeded\",\n      \"seed\": \"bafkreiepugp6gji4ridmuaupujbdueuuujvueinvg3mtdh72abgyox2kmm\"\n    }\n  },\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 3\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T17:00:00.000Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"big\": 9007199254740993,\n        \"flag\": true,\n        \"float\": null,\n        \"list\": [\n          1,\n          \"two\",\n          {\n            \"three\": 3\n          }\n        ],\n        \"nested\": {\n          \"deep\": {\n            \"leaf\": 7\n          }\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\",\n        \"undeclared\": 2\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:36.675Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a row that reads as nothing keeps every byte",
+		"given": {
+			"file": "{\n  \"org.beet.beetmania.todo\": {\n    \"3lf2a7kq3xc2a\": {\n      \"title\": 3\n    }\n  },\n  \"org.beet.patch\": {\n    \"aaaa\": {\n      \"$type\": \"org.beet.patch\"\n    },\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 1\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T16:24:25.753Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							2
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.beetmania.todo\": {\n    \"3lf2a7kq3xc2a\": {\n      \"title\": 3\n    }\n  },\n  \"org.beet.patch\": {\n    \"aaaa\": {\n      \"$type\": \"org.beet.patch\"\n    },\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "the same value again is no write",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 1\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							1
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 1\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "the default again removes the row, and its table with it",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 1\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							0
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "the default over nothing is no write",
+		"given": {
+			"file": null,
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							0
+						]
+					]
+				]
+			]
+		}
+	},
+	{
+		"name": "an integer past what JavaScript holds",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 1\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							9007199254740992
+						]
+					]
+				]
+			]
+		},
+		"escalates": true
+	},
+	{
+		"name": "a number spelled with an exponent",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 1\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							1e-07
+						]
+					]
+				]
+			]
+		},
+		"escalates": true
+	},
+	{
+		"name": "an element of a list",
+		"given": {
+			"file": null,
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"list": [
+								1
+							]
+						}
+					},
+					[
+						[
+							"list.[0]",
+							2
+						]
+					]
+				]
+			]
+		},
+		"escalates": true
+	},
+	{
+		"name": "a field of a string",
+		"given": {
+			"file": null,
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"name": "Ada"
+						}
+					},
+					[
+						[
+							"name.first",
+							"A"
+						]
+					]
+				]
+			]
+		},
+		"escalates": true
+	},
+	{
+		"name": "the whole record",
+		"given": {
+			"file": null,
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"",
+							{
+								"count": 1
+							}
+						]
+					]
+				]
+			]
+		},
+		"escalates": true
+	},
+	{
+		"name": "a patch that is no set",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"remove\": {},\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							1
+						]
+					]
+				]
+			]
+		},
+		"escalates": true
+	},
+	{
+		"name": "a patch JavaScript cannot hold",
+		"given": {
+			"file": "{\n  \"org.beet.beetmania.todo\": {\n    \"3lf2a7kq3xc2a\": {\n      \"$type\": \"org.beet.beetmania.todo\",\n      \"done\": true,\n      \"title\": \"plant\"\n    }\n  },\n  \"org.beet.core.seeded\": {\n    \"org.beet.beetmania.todo\": {\n      \"$type\": \"org.beet.core.seeded\",\n      \"seed\": \"bafkreiepugp6gji4ridmuaupujbdueuuujvueinvg3mtdh72abgyox2kmm\"\n    }\n  },\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 2\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:25.753Z\"\n    },\n    \"hdoot3b6szdj7uu2fcppwdbjv5\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"big\": 9007199254740992,\n        \"flag\": true,\n        \"float\": null,\n        \"list\": [\n          1,\n          \"two\",\n          {\n            \"three\": 3\n          }\n        ],\n        \"nested\": {\n          \"deep\": {\n            \"leaf\": 7\n          }\n        },\n        \"nothing\": null,\n        \"text\": \"quote \\\" back \\\\ newline \\n tab \\t é 😀   </script>\",\n        \"undeclared\": 2\n      },\n      \"target\": \"edge.bsx#0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:36.675Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "edge.bsx#0/org.beet.core#value",
+						"key": "hdoot3b6szdj7uu2fcppwdbjv5",
+						"default": {
+							"float": 0,
+							"big": 0,
+							"text": "",
+							"flag": false,
+							"nothing": 0,
+							"nested": {
+								"deep": {
+									"leaf": 0
+								}
+							},
+							"list": 0
+						}
+					},
+					[
+						[
+							"flag",
+							false
+						]
+					]
+				]
+			]
+		},
+		"escalates": true
+	},
+	{
+		"name": "a file laid out another way",
+		"given": {
+			"file": "{\"org.beet.patch\": {\"bxoehxko7qk573mfaverhtatrg\": {\"$type\": \"org.beet.patch\", \"set\": {\"count\": 1}, \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\", \"written\": \"2026-12-24T16:24:24.765Z\"}}, \"org.beet.upstream\": {\"self\": {\"$type\": \"org.beet.upstream\", \"package\": \"@did:web:localhost/thin-capture#main\"}}}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							2
+						]
+					]
+				]
+			]
+		},
+		"escalates": true
+	},
+	{
+		"name": "a file indented another way",
+		"given": {
+			"file": "{\n    \"org.beet.patch\": {\n        \"bxoehxko7qk573mfaverhtatrg\": {\n            \"$type\": \"org.beet.patch\",\n            \"set\": {\n                \"count\": 1\n            },\n            \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n            \"written\": \"2026-12-24T16:24:24.765Z\"\n        }\n    },\n    \"org.beet.upstream\": {\n        \"self\": {\n            \"$type\": \"org.beet.upstream\",\n            \"package\": \"@did:web:localhost/thin-capture#main\"\n        }\n    }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count",
+							2
+						]
+					]
+				]
+			]
+		},
+		"escalates": true
+	},
+	{
+		"name": "a field unset is its default again",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 3,\n        \"last\": \"dug\"\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"last"
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 3\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T17:00:00.000Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "the last field unset removes the row",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 3\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"count"
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a field unset takes the map it empties",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 3,\n        \"nest\": {\n          \"deep\": 1\n        }\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"nest.deep"
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 3\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T17:00:00.000Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a field no one set, unset, is no write",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 3\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "counters.bsx#0/Instance.0>0/org.beet.core#value",
+						"key": "bxoehxko7qk573mfaverhtatrg",
+						"default": {
+							"count": 0
+						}
+					},
+					[
+						[
+							"last"
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 3\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a component's field",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 3\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "main.bsx#0/org.beet.ui#theme",
+						"key": "nsiajlyloadyg63oassn5s4lup",
+						"default": {}
+					},
+					[
+						[
+							"scheme",
+							"Dark"
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"bxoehxko7qk573mfaverhtatrg\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"count\": 3\n      },\n      \"target\": \"counters.bsx#0/Instance.0>0/org.beet.core#value\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    },\n    \"nsiajlyloadyg63oassn5s4lup\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"scheme\": \"Dark\"\n      },\n      \"target\": \"main.bsx#0/org.beet.ui#theme\",\n      \"written\": \"2026-12-24T17:00:00.000Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a component's other field kept",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"nsiajlyloadyg63oassn5s4lup\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"scheme\": \"Dark\"\n      },\n      \"target\": \"main.bsx#0/org.beet.ui#theme\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "main.bsx#0/org.beet.ui#theme",
+						"key": "nsiajlyloadyg63oassn5s4lup",
+						"default": {}
+					},
+					[
+						[
+							"text_scale",
+							2
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.patch\": {\n    \"nsiajlyloadyg63oassn5s4lup\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"scheme\": \"Dark\",\n        \"text_scale\": 2\n      },\n      \"target\": \"main.bsx#0/org.beet.ui#theme\",\n      \"written\": \"2026-12-24T17:00:00.000Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	},
+	{
+		"name": "a component's last field unset removes its row",
+		"given": {
+			"file": "{\n  \"org.beet.patch\": {\n    \"nsiajlyloadyg63oassn5s4lup\": {\n      \"$type\": \"org.beet.patch\",\n      \"set\": {\n        \"scheme\": \"Dark\"\n      },\n      \"target\": \"main.bsx#0/org.beet.ui#theme\",\n      \"written\": \"2026-12-24T16:24:24.765Z\"\n    }\n  },\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n",
+			"upstream": {
+				"$type": "org.beet.upstream",
+				"package": "@did:web:localhost/thin-capture#main"
+			},
+			"written": "2026-12-24T17:00:00.000Z",
+			"changes": [
+				[
+					{
+						"target": "main.bsx#0/org.beet.ui#theme",
+						"key": "nsiajlyloadyg63oassn5s4lup",
+						"default": {}
+					},
+					[
+						[
+							"scheme"
+						]
+					]
+				]
+			]
+		},
+		"expect": "{\n  \"org.beet.upstream\": {\n    \"self\": {\n      \"$type\": \"org.beet.upstream\",\n      \"package\": \"@did:web:localhost/thin-capture#main\"\n    }\n  }\n}\n"
+	}
+]

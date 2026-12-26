@@ -42,9 +42,14 @@ pub use table::*;
 pub use typography::*;
 pub use utilities::*;
 
-/// Returns all Material Design component rules.
+/// Every Material Design component rule, a widget family's with its feature. A
+/// rule for a plain element (`<table>`, `<form>`, `<main>`) is always held, as
+/// a document writes one with no widget.
+///
+/// The order is the cascade's: a later rule wins a tie.
 pub fn all_rules() -> Vec<Rule> {
-	let mut rules = vec![
+	let mut rules = Vec::new();
+	rules.extend([
 		button_base(),
 		button_filled(),
 		button_outlined(),
@@ -92,15 +97,10 @@ pub fn all_rules() -> Vec<Rule> {
 		elevation_3(),
 		elevation_4(),
 		elevation_5(),
-		app_bar(),
-		app_bar_scrolled(),
-		app_bar_nav(),
-		app_bar_nav_link(),
-		app_bar_leading(),
-		app_bar_title(),
-		app_bar_terminal(),
-		// the `@media screen` narrow-screen app-bar wrap, ignored by charcell
-		app_bar_web(),
+	]);
+	#[cfg(feature = "chrome")]
+	rules.extend(page_bar_rules());
+	rules.extend([
 		footer(),
 		footer_side(),
 		container(),
@@ -119,19 +119,122 @@ pub fn all_rules() -> Vec<Rule> {
 		hr_prose(),
 		// terminal-only heading hue, gated behind `@media` Terminal
 		terminal_headings(),
+		// a page's main column
 		main_content(),
 		main_content_basis(),
 		main_content_measure(),
 		page(),
-		// form controls — state/compound rules first so they win the cascade
+	]);
+	#[cfg(feature = "controls")]
+	rules.extend(control_focus_rules());
+	rules.extend([form_layout(), narrow_form(), form_button(), label_field()]);
+	#[cfg(feature = "controls")]
+	rules.extend(control_rules());
+	rules.extend([
+		// table (the `.table-vertical-borders` column dividers are drawn per target:
+		// an adjacent-sibling rule in `browser_overrides.css` on the web, the
+		// `apply_table_vertical_borders` decorate system on the terminal)
+		table_scroll(),
+		table(),
+		table_vertical_borders(),
+		table_th(),
+		table_td(),
+		table_cell_focus(),
+	]);
+	#[cfg(feature = "controls")]
+	rules.extend(record_rules());
+	#[cfg(feature = "chrome")]
+	rules.extend(sidebar_rules());
+	rules.extend([
+		// utilities
+		hidden(),
+		text_align(TEXT_LEFT, TextAlign::Left),
+		text_align(TEXT_CENTER, TextAlign::Center),
+		text_align(TEXT_RIGHT, TextAlign::Right),
+		text_size(TEXT_XS, type_tokens::FontSizeLabelSmall),
+		text_size(TEXT_SM, type_tokens::FontSizeBodySmall),
+		text_size(TEXT_BASE, type_tokens::FontSizeBodyLarge),
+		text_size(TEXT_LG, type_tokens::FontSizeTitleLarge),
+		text_size(TEXT_XL, type_tokens::FontSizeHeadlineSmall),
+		text_size(TEXT_2XL, type_tokens::FontSizeHeadlineMedium),
+		// print utilities — gated behind `@media print`
+		print_hidden(),
+		page_break(),
+		// target forks — hide/show per target (eg an icon's svg and glyph);
+		// `terminal_only_shown` after its default so it wins ties
+		terminal_hidden(),
+		terminal_only_hidden(),
+		terminal_only_shown(),
+		icon(),
+		// the one icon of a scheme toggle its user's scheme shows
+		scheme_icon("auto"),
+		scheme_icon(ColorScheme::Light.keyword()),
+		scheme_icon(ColorScheme::Dark.keyword()),
+		// reduced motion — gated behind `@media (prefers-reduced-motion)`
+		reduced_motion(),
+		// interaction — shared hover affordance for buttons and links, plus the
+		// terminal-only companions for the `<img>`/`<iframe>` link fallbacks
+		interactive_transition(),
+		interactive_fallback_transition(),
+		hover_dim(),
+		hover_dim_fallback(),
+		// container-less interactives get a light-scheme hover fill; dark keeps
+		// the dim alone (the token is unset there)
+		hover_state_layer(),
+		hover_surface_light(),
+		// accessibility — global state rules
+		disabled_state(),
+	]);
+	#[cfg(feature = "chrome")]
+	rules.extend(page_bar_nav_rules());
+	rules.extend([
+		// viewport-fill: both targets fill the window so the footer pins to the
+		// bottom (charcell resolves `100vh` against the cell viewport)
+		page_fill_viewport(),
+		container_grow(),
+	]);
+	// prose heading sizes (the MD3 type scale per `<h1>`..`<h6>`); appended so
+	// these tag rules win the cascade over the user-agent heading defaults.
+	rules.extend(heading_sizes());
+	// the terminal's collapsed caret, outranking `sidebar_caret_closed` by
+	// specificity rather than order
+	#[cfg(feature = "chrome")]
+	rules.extend(sidebar_caret_collapsed_terminal());
+	rules
+}
+
+/// The app bar's.
+#[cfg(feature = "chrome")]
+fn page_bar_rules() -> Vec<Rule> {
+	vec![
+		app_bar(),
+		app_bar_scrolled(),
+		app_bar_nav(),
+		app_bar_nav_link(),
+		app_bar_leading(),
+		app_bar_title(),
+		app_bar_terminal(),
+		// the `@media screen` narrow-screen app-bar wrap, ignored by charcell
+		app_bar_web(),
+	]
+}
+
+/// The form controls' focus rings, state rules ahead of the bases they
+/// outrank.
+#[cfg(feature = "controls")]
+fn control_focus_rules() -> Vec<Rule> {
+	vec![
 		input_focus(),
 		checkbox_focus(),
 		slider_focus(),
 		select_focus(),
-		form_layout(),
-		narrow_form(),
-		form_button(),
-		label_field(),
+	]
+}
+
+/// The form controls'.
+#[cfg(feature = "controls")]
+fn control_rules() -> Vec<Rule> {
+	vec![
 		input_base(),
 		input_outlined(),
 		input_filled(),
@@ -161,15 +264,13 @@ pub fn all_rules() -> Vec<Rule> {
 		select_option_selected(),
 		error_text(),
 		error_box(),
-		// table (the `.table-vertical-borders` column dividers are drawn per target:
-		// an adjacent-sibling rule in `browser_overrides.css` on the web, the
-		// `apply_table_vertical_borders` decorate system on the terminal)
-		table_scroll(),
-		table(),
-		table_vertical_borders(),
-		table_th(),
-		table_td(),
-		table_cell_focus(),
+	]
+}
+
+/// A record's marks, on the controls and rows showing it.
+#[cfg(feature = "controls")]
+fn record_rules() -> Vec<Rule> {
+	vec![
 		// a record's marks, failed after unsaved so a record both reads failed
 		record_unsaved(),
 		record_failed(),
@@ -177,8 +278,15 @@ pub fn all_rules() -> Vec<Rule> {
 		record_params_failed(),
 		record_changed(),
 		record_open(),
+		record_label(),
 		row_marks(),
-		// sidebar (the generic disclosure rules live in `style::elements`)
+	]
+}
+
+/// The sidebar's, the generic disclosure rules living in `style::elements`.
+#[cfg(feature = "chrome")]
+fn sidebar_rules() -> Vec<Rule> {
+	vec![
 		sidebar_summary(),
 		sidebar_branch(),
 		sidebar_caret(),
@@ -206,56 +314,18 @@ pub fn all_rules() -> Vec<Rule> {
 		// terminal padding-strip last so it wins the tie over both the web
 		// `.sidebar-link` and `.sidebar-label` padding (later rule wins ties)
 		sidebar_link_terminal(),
-		// utilities
-		hidden(),
-		text_align(TEXT_LEFT, TextAlign::Left),
-		text_align(TEXT_CENTER, TextAlign::Center),
-		text_align(TEXT_RIGHT, TextAlign::Right),
-		text_size(TEXT_XS, type_tokens::FontSizeLabelSmall),
-		text_size(TEXT_SM, type_tokens::FontSizeBodySmall),
-		text_size(TEXT_BASE, type_tokens::FontSizeBodyLarge),
-		text_size(TEXT_LG, type_tokens::FontSizeTitleLarge),
-		text_size(TEXT_XL, type_tokens::FontSizeHeadlineSmall),
-		text_size(TEXT_2XL, type_tokens::FontSizeHeadlineMedium),
-		// print utilities — gated behind `@media print`
-		print_hidden(),
-		page_break(),
-		// target forks — hide/show per target (eg an icon's svg and glyph);
-		// `terminal_only_shown` after its default so it wins ties
-		terminal_hidden(),
-		terminal_only_hidden(),
-		terminal_only_shown(),
-		icon(),
-		// reduced motion — gated behind `@media (prefers-reduced-motion)`
-		reduced_motion(),
-		// interaction — shared hover affordance for buttons and links, plus the
-		// terminal-only companions for the `<img>`/`<iframe>` link fallbacks
-		interactive_transition(),
-		interactive_fallback_transition(),
-		hover_dim(),
-		hover_dim_fallback(),
-		// container-less interactives get a light-scheme hover fill; dark keeps
-		// the dim alone (the token is unset there)
-		hover_state_layer(),
-		hover_surface_light(),
-		// accessibility — global state rules
-		disabled_state(),
+	]
+}
+
+/// The app bar's navigation per viewport, after the hover and state rules it outranks.
+#[cfg(feature = "chrome")]
+fn page_bar_nav_rules() -> Vec<Rule> {
+	vec![
 		// the `@media screen` app-bar override, ignored by charcell
 		app_bar_nav_web(),
 		// after the nav's display rules so the narrow-viewport hide wins ties
 		app_bar_nav_hidden(),
-		// viewport-fill: both targets fill the window so the footer pins to the
-		// bottom (charcell resolves `100vh` against the cell viewport)
-		page_fill_viewport(),
-		container_grow(),
-	];
-	// prose heading sizes (the MD3 type scale per `<h1>`..`<h6>`); appended so
-	// these tag rules win the cascade over the user-agent heading defaults.
-	rules.extend(heading_sizes());
-	// the terminal's collapsed caret, outranking `sidebar_caret_closed` by
-	// specificity rather than order
-	rules.extend(sidebar_caret_collapsed_terminal());
-	rules
+	]
 }
 
 #[cfg(test)]

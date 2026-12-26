@@ -263,10 +263,13 @@ jiff = { version = "1.1", default-features = false, features = ["alloc", "tzdb-b
 indexmap = { version = "2", default-features = false }
 # no_std by default; std consumers re-enable `serde/std` (eg via `beet_core/std`).
 serde = { version = "1", default-features = false, features = ["derive"] }
+# one reader and writer of each type for every format, as `bevy_reflect` holds
+erased-serde = { version = "0.4", default-features = false, features = ["alloc"] }
 toml = { version = "1", default-features = false }
 postcard = { version = "1", features = ["alloc"] }
 # no_std by default (alloc only); std consumers re-enable `base64/std`.
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+brotli = { version = "9", default-features = false, features = ["std"] }
 # no_std by default, since `beet_core` computes every content id with it.
 sha2 = { version = "0.11", default-features = false }
 # the keyed digest AWS Signature Version 4 derives its signing key with
@@ -455,7 +458,7 @@ vault = ["beet_core/vault", "beet_net?/vault", "beet_router?/vault", "beet_infra
 # article's comments (`beet_router/atproto`); with `infra` the handle block
 # and its probe (`beet_infra/atproto`). The data model and the `Pds` family
 # need none of it: they ride `dag_cbor`.
-atproto = ["net", "json", "dag_cbor", "beet_net?/atproto", "beet_router?/atproto", "beet_infra?/atproto"]
+atproto = ["net", "json", "dag_cbor", "beet_net?/atproto", "beet_router?/atproto", "beet_infra?/atproto", "beet_browser?/atproto"]
 # A PDS of this runtime's own: accounts, their repos, spaces and files served
 # to the network (`<PdsService/>`, `<ServePds/>`), for the binary that hosts
 # them.
@@ -540,13 +543,16 @@ compile = ["scene", "dag_cbor", "beet_scene?/compile", "beet_router?/compile"]
 # `default-features = false`, so the std router must re-enable the std + http
 # surface it relied on (previously supplied by default features + net).
 # `beet_router/native` adds the filesystem store + http transport + browser opener.
-router = ["template", "action", "net", "scene", "dep:beet_router", "beet_router/std", "beet_router/native", "beet_router/http", "beet_infra?/beet_router"]
+router = ["widgets", "site", "template", "action", "net", "scene", "dep:beet_router", "beet_router/std", "beet_router/native", "beet_router/http", "beet_infra?/beet_router"]
 # The portable render router: the route tree, scene rendering, media negotiation
 # and the runtime BSX parser (`beet_router/std`, which is now wasm-safe), without
 # the native-only `beet_router/native` surface (filesystem store, http transport,
 # server). Builds on wasm — the basis of the Cloudflare Worker target. Native
 # consumers use the full `router` instead.
 router_render = ["template", "action", "net", "scene", "dep:beet_router", "beet_router/std"]
+# What a site answers and derives beyond its pages: feeds, tables, analytics,
+# derived files (`SitePlugin`).
+site = ["router_render", "beet_router/site"]
 # no_std router for bare-metal targets (e.g. esp32 firmware): the route tree,
 # dispatch and middleware core from beet_router, without the std scene/help
 # rendering pipeline. See `beet_router`'s `embedded` module.
@@ -554,7 +560,7 @@ router_embedded = ["action", "net", "dep:beet_router"]
 # The Cloudflare Worker target: the portable render router plus the R2 store
 # backend, so a wasm `beet-cli` lib loads its site from an R2 bucket and serves
 # it through the router. wasm32-only (the `worker` crate is wasm-gated in beet_net).
-cloudflare = ["router_render", "json", "markdown", "serde_plain", "beet_net/cloudflare", "beet_router?/cloudflare"]
+cloudflare = ["widgets", "site", "router_render", "json", "markdown", "serde_plain", "beet_net/cloudflare", "beet_router?/cloudflare"]
 # The browser-wasm base: the minimum any in-browser `beet` binary needs regardless
 # of `--no-default-features`. The portable render router (bsx parse + template +
 # action runtime) plus media/route output and the ui `style` widgets `<RenderConsole>`
@@ -650,6 +656,17 @@ quickjs = ["scripting", "beet_action/quickjs","beet_router?/quickjs","beet_ui?/q
 # every render answers a request (`RequestParts`), which beet_ui always depends
 # on.
 ui = ["dep:beet_ui", "net", "beet_ui?/rsx", "beet_ui?/style", "beet_ui?/template", "beet_ui?/scene", "beet_thread?/ui"]
+# The widgets a document names (`beet_ui`'s `widgets`), all of them or by family.
+# Each binary serving or booting pages names what those hold, `router` naming all.
+widgets = ["ui", "beet_ui?/widgets"]
+chrome = ["ui", "beet_ui?/chrome"]
+controls = ["ui", "beet_ui?/controls"]
+editors = ["ui", "beet_ui?/editors"]
+# A table's formulas and the cells a person types them into (`beet_ui`'s
+# `formulas`), which `editors` brings.
+formulas = ["ui", "beet_ui?/formulas"]
+# A patch document drawn as a page of its changes (`beet_ui`'s `patches`).
+patches = ["ui", "beet_ui?/patches"]
 # The pixel surface and the input model without std, a device's panel and
 # controls: `beet_ui`'s `pixel`, never `ui`'s renderers and widgets.
 pixel = ["dep:beet_ui", "beet_ui?/pixel"]
@@ -968,6 +985,14 @@ path = "tests/beetmania_browser.rs"
 harness = false
 required-features = ["router", "style", "markdown", "fs", "http_server", "scene", "testing", "webdriver", "compile"]
 
+# a runtime built from the documents it runs, booted in a tab. Drives a real
+# chromium, so it is `#[ignore]`d: `just test-counter-browser`.
+[[test]]
+name = "counter_browser"
+path = "tests/counter_browser.rs"
+harness = false
+required-features = ["router", "style", "json", "fs", "http_server", "scene", "testing", "webdriver", "compile"]
+
 # server islands in a tab that boots a runtime and under the origin's service
 # worker: fixi owns every island request, the world adopting and painting the
 # placeholders it binds, and the worker answers none. A smoketest built and run
@@ -1016,6 +1041,14 @@ name = "records"
 path = "tests/records.rs"
 harness = false
 required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile"]
+
+# The thin web runtime over `tests/thin`: a tab shows its user's records, and
+# follows another's, with no wasm asked for.
+[[test]]
+name = "thin"
+path = "tests/thin.rs"
+harness = false
+required-features = ["router", "style", "json", "fs", "http_server", "quickjs", "scene", "testing", "webdriver", "compile"]
 
 # A site's user signed in to their own account from its pages, in Chromium and
 # Firefox against a PDS of beet's own, the site a host that runs nothing.

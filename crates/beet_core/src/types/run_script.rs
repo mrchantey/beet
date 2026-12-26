@@ -33,11 +33,21 @@ pub struct OnEvent {
 	pub event: SmolStr,
 }
 
-/// An event script runs in a live world.
+/// An event script runs beside a runtime, a thin one serving a `click`.
 #[cfg(feature = "serde")]
-impl NeedsRuntime for OnEvent {}
+impl NeedsRuntime for OnEvent {
+	fn need(&self) -> RuntimeNeed {
+		match self.event.as_str() {
+			Self::CLICK => RuntimeNeed::thin(BootPolicy::Immediate),
+			_ => RuntimeNeed::full(BootPolicy::Immediate),
+		}
+	}
+}
 
 impl OnEvent {
+	/// A press of the element, by a pointer or a key.
+	pub const CLICK: &'static str = "click";
+
 	/// Answer the event named `event`.
 	pub fn new(event: impl Into<SmolStr>) -> Self {
 		Self {

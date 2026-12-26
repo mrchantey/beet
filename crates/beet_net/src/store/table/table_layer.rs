@@ -66,6 +66,9 @@ impl<L: TableLayer> LayeredTables<L> {
 impl<L: TableLayer> StoreBackend for LayeredTables<L> {
 	fn id(&self) -> &'static str { self.0.inner().provider().id() }
 	fn describe(&self) -> String { self.0.inner().describe() }
+	fn browser_database(&self) -> Option<SmolStr> {
+		self.0.inner().provider().browser_database()
+	}
 	fn region(&self) -> Option<String> { self.0.inner().provider().region() }
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
 		self.0.inner().provider().store_exists()
@@ -82,6 +85,12 @@ impl<L: TableLayer> TableProvider for LayeredTables<L> {
 	}
 	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {
 		Ok(Box::new(Self(self.0.partition(id)?)))
+	}
+	/// The tables beneath where they copy what is written, every write of
+	/// this layer passing them.
+	#[cfg(feature = "json")]
+	fn painted(&self) -> Option<PaintedTableStore> {
+		self.0.inner().provider().painted()
 	}
 	/// Whatever the tables beneath do, but for sql, whose writes would pass
 	/// the layer by.

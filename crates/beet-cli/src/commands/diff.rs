@@ -1099,6 +1099,13 @@ mod test {
 			r##"Theme{color:"#9c1f4a"}"##,
 			r##"Theme{color:"#1f4a9c"}"##,
 		);
+		// where the example writes its theme today, so an edit above it
+		// leaves the snapshot alone
+		let theme = fs_ext::read_to_string(after.path().join("main.bsx"))
+			.unwrap()
+			.lines()
+			.position(|line| line.contains("Theme{color:"))
+			.unwrap() + 1;
 		let (mut world, host) = package_world(after.path());
 		let response = call(
 			&mut world,
@@ -1114,6 +1121,7 @@ mod test {
 			.await
 			.unwrap()
 			.replace(&before.path().to_string(), "<before>")
+			.replace(&format!("main.bsx:{theme}:"), "main.bsx:<theme>:")
 			.lines()
 			.map(mask_cids)
 			.collect::<Vec<_>>()

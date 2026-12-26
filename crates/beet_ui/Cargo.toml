@@ -48,7 +48,7 @@ harness = false
 
 
 [features]
-default = ["std","rsx", "style", "template", "scene", "libm"]
+default = ["std","rsx", "style", "template", "scene", "libm", "widgets"]
 # One float math on every target (`beet_core/libm`).
 libm = ["beet_core/libm"]
 # Without it the style system (values, tokens, rules and the cascade) and the
@@ -76,6 +76,31 @@ template = ["rsx", "style"]
 # `EaseFunction`, `FunctionCurve`, `Interval`) the motion styles animate with
 # into the prelude, with the fractions and ease splines that write an ease as
 # css and ease a style transition.
+# The widgets a document names, a family each, `BsxDefaultsPlugin` registering
+# those a build holds and Material styling them. Every widget is a Rust
+# function whatever is on: a family is what its tags, its systems and its rules
+# cost a binary, so a runtime holds only what its documents name. Without any, a
+# document has its elements, buttons, prose and event scripts.
+widgets = ["chrome", "controls", "editors", "patches"]
+# What frames a page: `<Head>`, `<Header>`, `<Footer>`, `<Sidebar>`, `<Table>`,
+# the page layouts and the stylesheet they are served with.
+chrome = ["template"]
+# Fields and the forms generated from a schema: `<TextField>`, `<Select>`,
+# `<Form>`, `<DynamicForm>`, and a record's marks.
+controls = ["template"]
+# What edits a document from inside it: the schema, scene and record editors
+# and the designer.
+editors = ["controls", "scene", "formulas"]
+# A table's formulas worked out as what they read changes, and the cells a
+# person types them into (`FormulaPlugin`). Without it a formula's cell shows
+# the text its document holds.
+formulas = []
+# A patch document (`changes.patch`) read and drawn as a page of its changes
+# (`PatchPlugin`).
+patches = ["scene"]
+# Pages a script serves with no world (`ThinWebRuntime`): their table and that
+# script, written by what serves pages. A tab reads a table and writes none.
+thin = ["std", "json", "action"]
 style = ["json", "dep:material-colors", "beet_core/bevy_color", "beet_core/bevy_curve", "dep:heck"]
 serde = ["dep:serde"]
 
@@ -98,7 +123,7 @@ markdown = ["std", "scene", "beet_scene/markdown"]
 # router installs): each read into the one document tree by a `DocParser` and
 # written from it by a `DocRenderer`, its looks through the style cascade,
 # every package read and written through `OpcPackage`, over `zip`.
-ooxml = ["std", "scene", "beet_core/bsx", "dep:zip", "dep:flate2"]
+ooxml = ["std", "scene", "formulas", "beet_core/bsx", "dep:zip", "dep:flate2"]
 # Synthetic fixtures for a downstream's tests, ie `WordFixture` under `ooxml`.
 testing = ["beet_core/testing"]
 # Documents read and scenes loaded, saved and edited through `beet_scene`: the
@@ -219,6 +244,8 @@ beet_net = { workspace = true, features = ["std", "serde", "fs", "http", "server
 # the in-browser reactivity test drives the fixture through the webdriver
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 beet_net = { workspace = true, features = ["webdriver", "testing"] }
+# what a script a page carries weighs, compressed as a server sends it
+brotli = { workspace = true }
 
 # the DOM render target (`render/dom`): the browser's document as a sink over
 # the same walk the string sink reads, painted and patched through `web_sys`,
@@ -229,6 +256,7 @@ beet_net = { workspace = true, features = ["webdriver", "testing"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = [
 	"Attr",
 	"CharacterData",

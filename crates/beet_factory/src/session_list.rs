@@ -380,6 +380,15 @@ mod test {
 			.flush();
 	}
 
+	/// Whether `button` reads `label`.
+	fn labeled(world: &World, button: Entity, label: &str) -> bool {
+		world.get::<Children>(button).is_some_and(|children| {
+			children.iter().any(|child| {
+				world.get::<Value>(child) == Some(&Value::new(label))
+			})
+		})
+	}
+
 	/// Two sessions in two runners are listed with their states beside
 	/// another machine's, the one opened shows its thread, and a decision of
 	/// its review answered and submitted by clicks reaches its harness. The
@@ -503,9 +512,9 @@ mod test {
 		frame_with(&mut app, surface, "done: /plan-execute chat")
 			.xpect_contains("Which word?")
 			.xpect_contains("○ b)")
-			.xpect_contains("Send")
+			.xpect_contains("Approve and send")
 			.xnot()
-			.xpect_contains("Submit reply");
+			.xpect_contains("Send without approving");
 
 		// the same window as a page, with nothing to press
 		app.world_mut()
@@ -525,26 +534,15 @@ mod test {
 			.xnot()
 			.xpect_contains("/kiosk");
 
-		let answer = AnswerOption {
-			number: 1,
-			letter: 'b',
-		};
-		click(&mut app, |world, button| {
-			world.get::<AnswerOption>(button) == Some(&answer)
-		});
+		click(&mut app, |world, button| labeled(world, button, "○ b)"));
 		frame_with(&mut app, surface, "● b)").xpect_contains("○ a)");
 		let review = factory.join("plans/started/chat/reviews/1-words");
 		fs_ext::read_to_string(review.join("2-draft.md"))
 			.unwrap()
 			.xpect_contains("1. b)");
-		frame_with(&mut app, surface, "Submit reply");
+		frame_with(&mut app, surface, "Send without approving");
 		click(&mut app, |world, button| {
-			world.get::<Children>(button).is_some_and(|children| {
-				children.iter().any(|child| {
-					world.get::<Value>(child)
-						== Some(&Value::new("Submit reply"))
-				})
-			})
+			labeled(world, button, "Send without approving")
 		});
 		review.join("2-reply.md").exists().xpect_true();
 		frame_with(&mut app, surface, "done: The reply")

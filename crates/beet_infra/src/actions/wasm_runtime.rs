@@ -5,8 +5,8 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// `<WasmRuntime package="examples/beetmania"/>`: a deploy step that builds
-/// the browser runtimes the package declares ([`Runtime`] under its
-/// `<Package>`) into the package, so the [`PackagePush`] after it releases
+/// the web runtimes the package declares, the wasm ones and the thin
+/// ([`Platform::is_web`], [`Runtime`] under its `<Package>`) into the package, so the [`PackagePush`] after it releases
 /// the runtimes this deploy built. `runtime` builds the one of that name
 /// alone. The twin of [`NativeRuntime`].
 ///
@@ -28,7 +28,7 @@ pub async fn WasmRuntime(
 	/// The entry document within it, where the directory holds several.
 	#[field]
 	entry: Option<SmolStr>,
-	/// The one runtime to build, every browser runtime declared when absent.
+	/// The one runtime to build, every web runtime declared when absent.
 	#[field]
 	runtime: Option<RuntimeName>,
 	cx: ActionContext<Request>,
@@ -39,7 +39,7 @@ pub async fn WasmRuntime(
 		&dir,
 		entry.as_deref(),
 		runtime.as_ref(),
-		|platform| platform == Platform::Browser,
+		|platform| platform.is_web(),
 	)
 	.await?;
 	// built outside the log line: a disabled level never evaluates its

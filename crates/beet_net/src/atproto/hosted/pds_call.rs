@@ -221,6 +221,13 @@ impl PdsCall {
 pub(super) struct PdsInput(pub Value);
 
 impl PdsInput {
+	/// The whole body as a `T`.
+	pub fn whole<T: DeserializeOwned>(&self) -> Result<T> {
+		self.0.clone().into_serde().map_err(|err| {
+			PdsRefusal::invalid(format!("the body is malformed: {err}")).into()
+		})
+	}
+
 	/// The text at `name`.
 	pub fn text(&self, name: &str) -> Option<&str> {
 		self.0[name].as_str().ok()

@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 
 /// The `manifest.json` of an extension, one for both browsers: each reads the
 /// fields the other ignores.
@@ -18,15 +19,17 @@ impl ExtensionManifest {
 	pub const DEBUGGER: &'static str = "web_extension_full";
 
 	/// The manifest of `package`, declared as `extension`, run by `runtime`,
-	/// whose routes send what `sends` declare.
+	/// whose routes send what `sends` declare and whose user signs in as
+	/// `sign_in` declares.
 	///
-	/// Its policy lets the extension reach itself and the hosts those name, and
-	/// nothing else: no scene widens what the browser was told here.
+	/// Its policy lets the extension reach itself and the hosts those name, or
+	/// any over https where its users sign in at any provider.
 	pub fn new(
 		package: &Package,
 		extension: &BrowserExtension,
 		runtime: &Runtime,
 		sends: &[Sends],
+		sign_in: Option<&ExtensionSignIn>,
 	) -> Value {
 		let title = match extension.title.is_empty() {
 			true => package.name.to_string(),
@@ -47,7 +50,7 @@ impl ExtensionManifest {
 				"id": extension.gecko_id.to_string(),
 				"strict_min_version": Self::FIREFOX,
 				"data_collection_permissions": {
-					"required": Self::collected(sends)
+					"required": Self::collected(sends, sign_in)
 				}
 			} },
 			// Chromium runs it as a worker, Firefox as a page
@@ -56,7 +59,7 @@ impl ExtensionManifest {
 				"service_worker": "background.js",
 				"scripts": ["background.js"]
 			},
-			"permissions": Self::permissions(runtime),
+			"permissions": Self::permissions(runtime, sign_in),
 			"optional_host_permissions": Self::sites(&extension.sites),
 			"host_permissions": Self::sites(&extension.granted_sites),
 			"action": { "default_title": title.clone() },
@@ -73,7 +76,7 @@ impl ExtensionManifest {
 					"default-src 'self'; script-src 'self' \
 					 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
 					 img-src 'self' data:; form-action 'self'; connect-src {}",
-					Self::connected(sends)
+					Self::connected(sends, sign_in)
 				)
 			}
 		})
@@ -81,7 +84,10 @@ impl ExtensionManifest {
 
 	/// What it is given as it is installed. Whether its user stopped the
 	/// debugger is stored, beside it alone.
-	fn permissions(runtime: &Runtime) -> Value {
+	fn permissions(
+		runtime: &Runtime,
+		sign_in: Option<&ExtensionSignIn>,
+	) -> Value {
 		let debugger = runtime
 			.features
 			.iter()
@@ -90,7 +96,8 @@ impl ExtensionManifest {
 		Value::new_list(
 			["scripting", "sidePanel"]
 				.into_iter()
-				.chain(debugger.into_iter().flatten()),
+				.chain(debugger.into_iter().flatten())
+				.chain(sign_in.map(|_| "identity")),
 		)
 	}
 
@@ -98,24 +105,51 @@ impl ExtensionManifest {
 		Value::new_list(sites.iter().map(|site| site.to_string()))
 	}
 
-	/// The hosts the extension may ask anything of, as its policy names them.
-	fn connected(sends: &[Sends]) -> String {
-		let mut sources = vec!["'self'".to_string()];
-		for host in sends.iter().flat_map(Sends::hosts) {
-			let source = match Url::is_loopback_host(host.as_str()) {
-				true => format!("http://{host}:*"),
-				false => format!("https://{host}"),
-			};
-			if !sources.contains(&source) {
-				sources.push(source);
+	/// The hosts declared as the extension is built, which its runtime is held to
+	/// ([`OutboundHosts`]) whatever the browser lets through.
+	pub fn hosts(
+		sends: &[Sends],
+		sign_in: Option<&ExtensionSignIn>,
+	) -> Vec<HostPattern> {
+		let mut hosts = Vec::new();
+		let providers = sign_in.into_iter().flat_map(|sign_in| {
+			ExtensionSignIn::DIRECTORIES
+				.map(HostPattern::new)
+				.into_iter()
+				.chain(sign_in.providers.iter().cloned())
+		});
+		for host in
+			providers.chain(sends.iter().flat_map(Sends::hosts).cloned())
+		{
+			if !hosts.contains(&host) {
+				hosts.push(host);
 			}
 		}
-		sources.join(" ")
+		hosts
+	}
+
+	/// The hosts the extension may ask anything of, as its policy names them.
+	fn connected(sends: &[Sends], sign_in: Option<&ExtensionSignIn>) -> String {
+		let any = sign_in.is_some_and(|sign_in| sign_in.any_provider);
+		let hosts = Self::hosts(sends, sign_in);
+		core::iter::once("'self'".to_string())
+			.chain(any.then(|| "https:".to_string()))
+			.chain(hosts.iter().filter_map(|host| {
+				match Url::is_loopback_host(host.as_str()) {
+					// no certificate is given for this machine
+					true => Some(format!("http://{host}:*")),
+					false => (!any).then(|| format!("https://{host}")),
+				}
+			}))
+			.collect::<Vec<_>>()
+			.join(" ")
 	}
 
 	/// What Firefox tells its user is sent, in its own words.
-	fn collected(sends: &[Sends]) -> Value {
+	fn collected(sends: &[Sends], sign_in: Option<&ExtensionSignIn>) -> Value {
 		let sent = [
+			// the handle its user types
+			("authenticationInfo", sign_in.is_some()),
 			(
 				"personalCommunications",
 				sends.iter().any(|sends| !sends.conversations.is_empty()),
@@ -139,13 +173,13 @@ impl ExtensionManifest {
 #[cfg(test)]
 mod test {
 	use super::*;
-	use beet_net::prelude::*;
 
 	fn runtime(features: &[&str]) -> Runtime {
 		Runtime {
 			name: RuntimeName::parse("garden").unwrap(),
 			platform: Platform::Browser,
 			features: features.iter().map(|name| (*name).into()).collect(),
+			size_budget_kib: None,
 			crates: default(),
 		}
 	}
@@ -163,6 +197,7 @@ mod test {
 			},
 			&runtime(&["web_extension"]),
 			&[],
+			None,
 		);
 		manifest["permissions"]
 			.clone()
@@ -205,6 +240,7 @@ mod test {
 			},
 			&runtime(&["web_extension_full"]),
 			&[sends.clone(), sends],
+			None,
 		);
 		manifest["permissions"].clone().xpect_eq(value!([
 			"scripting",
@@ -224,5 +260,49 @@ mod test {
 			.xpect_eq(value!(["personalCommunications"]));
 		manifest["optional_host_permissions"]
 			.xpect_eq(value!(["https://www.example.org/*"]));
+	}
+
+	/// A sign in reaches who names an account and the servers declared, or any
+	/// where any is.
+	#[beet_core::test]
+	fn reaches_a_users_server() {
+		let manifest = |sign_in: ExtensionSignIn| {
+			ExtensionManifest::new(
+				&Package::new(
+					PackageName::parse("garden").unwrap(),
+					Version::parse("0.1.0").unwrap(),
+				),
+				&default(),
+				&runtime(&["web_extension", "atproto"]),
+				&[],
+				Some(&sign_in),
+			)
+		};
+		let named = manifest(ExtensionSignIn {
+			providers: vec![HostPattern::new("*.example.org")],
+			..default()
+		});
+		named["permissions"].clone().xpect_eq(value!([
+			"scripting",
+			"sidePanel",
+			"identity"
+		]));
+		named["content_security_policy"]["extension_pages"]
+			.as_str()
+			.unwrap()
+			.xpect_ends_with(
+				"connect-src 'self' https://plc.directory \
+				 https://cloudflare-dns.com https://*.example.org",
+			);
+		named["browser_specific_settings"]["gecko"]
+			["data_collection_permissions"]["required"]
+			.xpect_eq(value!(["authenticationInfo"]));
+		manifest(ExtensionSignIn {
+			any_provider: true,
+			..default()
+		})["content_security_policy"]["extension_pages"]
+			.as_str()
+			.unwrap()
+			.xpect_ends_with("connect-src 'self' https:");
 	}
 }

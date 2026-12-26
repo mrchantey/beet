@@ -26,7 +26,7 @@ A bare `<script>` is not one of these: it stays page content, run by the browser
 <ScriptRoute path="greet" script="'hello ' + (input.params.name ? input.params.name[0] : 'stranger')"/>
 ```
 
-Every script is an async function body. It receives its `input` and what it returns is its answer, a string as plain text and anything else as JSON. An event on a page is a script of the same kind, `<script bx:event:click>` as a child of the element it answers for, so a saved page keeps its handlers and none of them is part of what the page shows. `bx:event:click="target.with_field('count', count => count + 1)"` is sugar for exactly that child, and `bx:event:<event>` for any other event.
+Every script is an async function body. It receives its `input` and what it returns is its answer, a string as plain text and anything else as JSON. An event on a page is a script of the same kind, `<script bx:event:click>` as a child of the element it answers for, so a saved page keeps its handlers and none of them is part of what the page shows. `bx:event:click="target.with_field('count', count => count + 1)"` is sugar for exactly that child, and `bx:event:<event>` for any other event. In a browser an event's script that only reads and writes its user's values runs with no wasm loaded, which [runtime tiers](/docs/runtime-tiers) specifies.
 
 ## No authority of its own
 

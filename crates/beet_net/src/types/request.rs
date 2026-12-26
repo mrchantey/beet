@@ -486,6 +486,63 @@ impl Request {
 		self
 	}
 
+	/// The most bytes a form's body may hold ([`Self::read_form`]).
+	pub const FORM_MAX: usize = 64 * 1024;
+
+	/// A posted urlencoded form's fields appended to the request's params, so
+	/// a route reads a `<form method="post">` as it reads a link's query, its
+	/// body kept for a handler reading the form itself, ie OAuth's. Any other
+	/// request is answered back unchanged.
+	///
+	/// ```
+	/// # use beet_net::prelude::*;
+	/// # use beet_core::prelude::*;
+	/// # async_ext::block_on(async {
+	/// let request = Request::post("/answer?plan=chat")
+	/// 	.with_content_type(MediaType::FormUrlEncoded)
+	/// 	.with_body("option=1b&note=and+rename+it")
+	/// 	.read_form()
+	/// 	.await
+	/// 	.unwrap();
+	/// request.params().get("note").xpect_eq(Some("and rename it"));
+	/// request.params().get("plan").xpect_eq(Some("chat"));
+	/// request
+	/// 	.into_parts()
+	/// 	.1
+	/// 	.into_string()
+	/// 	.await
+	/// 	.unwrap()
+	/// 	.xpect_eq("option=1b&note=and+rename+it");
+	/// # });
+	/// ```
+	///
+	/// ## Errors
+	///
+	/// Errors with a `413` [`HttpError`] for a form past [`Self::FORM_MAX`]
+	/// bytes, and a `400` for one that is not UTF-8.
+	pub async fn read_form(mut self) -> Result<Self> {
+		let is_form = *self.parts.method() == HttpMethod::Post
+			&& self
+				.headers()
+				.get::<header::ContentType>()
+				.and_then(Result::ok)
+				== Some(MediaType::FormUrlEncoded);
+		if !is_form {
+			return Ok(self);
+		}
+		let bytes = core::mem::take(&mut self.body)
+			.into_bytes_within(Self::FORM_MAX)
+			.await?;
+		let query = core::str::from_utf8(&bytes).map_err(|err| {
+			HttpError::bad_request(format!("the form is not UTF-8: {err}"))
+		})?;
+		self.parts
+			.params_mut()
+			.extend(RequestParams::parse_query(query));
+		self.body = Body::Bytes(bytes);
+		Ok(self)
+	}
+
 	/// Returns a reference to the request parts
 	pub fn request_parts(&self) -> &RequestParts { &self.parts }
 

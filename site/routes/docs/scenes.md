@@ -152,6 +152,16 @@ A record that does not exist reads its default, and a record its layer cannot an
 
 A package designating no `UserTableStore` for a surface, ie an anonymous terminal's, keeps what its user saves in the session that surface keeps, so a terminal session saves, reopens and deletes its user's records until it ends, as it keeps their theme. `<RecordChanges/>` copies a record's changes to the clipboard of whoever the surface is shown to, a terminal's client over ssh too, and pasting them loads it again, so the user keeps a record past the session as text.
 
+A component holds one value, whoever set it. What the user alone set of the nearest one reads as `$user:Theme.scheme`, nothing where they set none, so a control shows their choice rather than its effect. A script writes it through `target.user('Theme')`, whose `unset_field` puts back what stood there before they chose:
+
+```html
+<main {Theme{scheme:"dark"}}>
+	<p>You chose {$user:Theme.scheme}</p>
+	<button bx:event:click="target.user('Theme').set_field('scheme', 'Light')">Light</button>
+	<button bx:event:click="target.user('Theme').unset_field('scheme')">As the page has it</button>
+</main>
+```
+
 A subtree spreading `{Draft}` edits a draft: every record a write beneath it reaches is written to the session, read beneath it over what is stored, so the subtree sees its edits while every element beside it shows the saved value, and each element bound to a drafted record carries the class `record-unsaved`, a terminal leading it with `[unsaved]`. `target.save_draft()` writes the draft into each record's own layer, one write per layer, and `target.discard_draft()` drops it with nothing written, each emptying the draft so every element beneath it reads what is stored again. A reset in a draft is an edit like any other, setting the working value to its fields' defaults until it is saved, while a reset outside one removes the record, so it reads its defaults and nothing stores them. A draft's tables are its own, so it sits on an element declaring none.
 
 ```html
@@ -196,6 +206,24 @@ What a user keeps in their account is private by permission and not encrypted, s
 The user's home follows them between devices where the site declares `<AtprotoSignInRoutes home=true/>`: a theme set everywhere on one is worn on the next as they sign in there, in packages never opened before, and a permission allowed on one is asked for on no other. Their home on the device stays the one every page reads, so it works offline and signed out, and it is synced with the one in their account as they sign in, after each change and as a page is shown again. Two devices' changes to one record both land, and a permission revoked on either is revoked on both. A second account in the same browser has a home of its own, seeing nothing of the first's, and what the browser held for nobody is offered to an account as it first signs in there and never taken unasked. Asking for the home lets the site's pages read and change all of it, the permissions allowed to other packages among it, so a site asks only where its users trust it as they trust their device. Without it the home stays on the device, and a page still reads only what it was allowed.
 
 A page puts its user's part in a group in reach with three controls, drawn alike on the page and in the terminal. `<GroupMembership/>` shows how they stand in it and joins or leaves, asking the group where it lets in only who it approves. `<GroupMembers/>` lists who is in it, for a user who is in it too. `<GroupInvitations/>` lists every group's invitation waiting for them, and placing it is what makes them an inbox to be invited in. The group is the account the page's package belongs to, or the did a control's `group` names, and a site asks its users for their part in groups with `<AtprotoSignInRoutes groups=true/>`.
+
+What a group's members write is moderated from the same pages. `<ReportControl/>` inside a record reports it to the group's moderators, for one of the reasons they take and the rule it breaks, who alone learn who reported it. `<ModerationQueue/>` shows what waits to a user signed in as the group, each member of it by the roles they hold there, and takes it down, puts it back or puts its author out, and a site holding one asks for that with `<AtprotoSignInRoutes moderation=true/>`. Something taken down is gone from every list but its author's and the moderators' own, where `<RecordLabels/>` says so and lets its author ask for another look, and `<ModerationNotices/>` shows someone what was done about them and theirs, after they were put out too.
+
+A record in a group's space is labeled by the group's own record beside it. A row the package keeps in its tables is labeled by another collection of the package's, which says whose rows it labels and which roles may:
+
+```html
+<Collection name="org.beet.beetmania.message" owner="package" key="tid" read="anyone" create="members" delete="author">
+	<StringField name="text"/>
+</Collection>
+<Collection name="org.beet.beetmania.messageLabel" owner="package"
+	labels="org.beet.beetmania.message"
+	create="role:admin, role:moderator" delete="role:admin, role:moderator"/>
+<ul bx:for="$collection:org.beet.beetmania.message">
+	<li>{$record:text} <RecordLabels/> <ReportControl/></li>
+</ul>
+```
+
+A user signed in as the group is its `admin` there, so the queue takes a row down where that role may label it.
 
 A package that goes to another account, a person's to a group ie, is opened where it is now from the address it had, once its author says so with `beet move`. What a user saved for it and allowed it stays where it was until they agree to take it along, asked in a box over the page, and a release named exactly is opened where it was.
 

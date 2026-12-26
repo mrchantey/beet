@@ -1,5 +1,6 @@
 //! [`Records`]: the one way a record is read and written, through the
 //! layers it may live in.
+use super::row_takedowns::*;
 use crate::prelude::*;
 use crate::store::begun_record::BegunRecord;
 use beet_core::prelude::*;
@@ -109,6 +110,9 @@ pub struct Records {
 	caller: Caller,
 	/// What the caller is in the package's space.
 	standing: MemberStanding,
+	/// The package's space, which takes accounts out of its records, `None`
+	/// where its server is who reads them.
+	space: Option<SpaceMembers>,
 }
 
 /// One of the five layers a runtime reads through, in the order they lay
@@ -335,6 +339,7 @@ impl Records {
 			nudge: None,
 			caller: Caller::Package,
 			standing: default(),
+			space: None,
 		}
 	}
 
@@ -377,6 +382,13 @@ impl Records {
 	) -> Self {
 		self.caller = caller;
 		self.standing = standing;
+		self
+	}
+
+	/// These records without those an account taken down in the package's
+	/// `space` created there.
+	pub fn with_space(mut self, space: SpaceMembers) -> Self {
+		self.space = Some(space);
 		self
 	}
 
@@ -614,11 +626,19 @@ impl Records {
 	}
 
 	/// What the owner's own layer stores for `id`, its seed read through
-	/// where it is still unseeded.
+	/// where it is still unseeded, a package's own as anyone reads it, so
+	/// without what its moderators took down.
 	async fn stored_below(
 		&self,
 		id: &RecordId,
 	) -> Result<Option<Value>, RecordFailure> {
+		let (table, key) = Self::table_key(id);
+		if let Some(moderated) = self.moderated(id, &table).await?
+			&& moderated.is_taken_down(&key).await.map_err(|err| {
+				self.failure(id, RecordFailureKind::Unreadable, err)
+			})? {
+			return Ok(None);
+		}
 		let store = match self.store_of(self.resolved_owner(id)?) {
 			LayerStore::Store(store) => store,
 			// kept on its entity or in a session, never in a store below
@@ -628,7 +648,6 @@ impl Records {
 		if let Some(value) = self.read_row(store, id).await? {
 			return value.xsome().xok();
 		}
-		let (table, key) = Self::table_key(id);
 		self.reading_seed(store, &table)
 			.await
 			.map_err(|err| {
@@ -641,6 +660,47 @@ impl Records {
 					.map(|(_, record)| record.clone())
 			})
 			.xok()
+	}
+
+	/// The writer of the package's own `collection`, that of `id`, where
+	/// something of it may be taken down and this process, not a server
+	/// asked, is who leaves that out.
+	async fn moderated(
+		&self,
+		id: &RecordId,
+		collection: &Nsid,
+	) -> Result<Option<RecordWriter>, RecordFailure> {
+		if self.package_client.is_some()
+			|| !self
+				.collections
+				.get(collection)
+				.and_then(|declared| declared.decl.as_ref())
+				.is_some_and(CollectionDecl::is_package_kept)
+			|| !matches!(self.package, LayerStore::Store(_))
+		{
+			return Ok(None);
+		}
+		let writer = self.package_writer(collection).await.map_err(|err| {
+			self.failure(id, RecordFailureKind::Unreachable, err)
+		})?;
+		writer.is_moderated().then_some(writer).xok()
+	}
+
+	/// What was taken out of the package's own `collection`.
+	async fn takedowns(&self, collection: &Nsid) -> Result<RowTakedowns> {
+		RowTakedowns {
+			labels: self
+				.collections
+				.values()
+				.filter_map(|declared| declared.decl.as_ref())
+				.find(|decl| decl.labels.as_ref() == Some(collection))
+				.cloned(),
+			accounts: match &self.space {
+				Some(space) => space.takedowns().await?,
+				None => default(),
+			},
+		}
+		.xok()
 	}
 
 	/// The session `id` is read from and written to, a user's record alone.
@@ -1228,7 +1288,8 @@ impl Records {
 	/// Every record of `collection` by key, the session's over the user's space's,
 	/// each read as [`get`](Self::get) reads it, over its fields' defaults
 	/// where they are given, so one row that fails is that row's failure and
-	/// never the list's.
+	/// never the list's, and one of the package's own that its moderators
+	/// took down is left out.
 	pub async fn list(
 		&self,
 		collection: &Nsid,
@@ -1245,7 +1306,9 @@ impl Records {
 			return self.completed(collection, rows).await;
 		}
 		let mut rows = match self.store_of(self.resolved_owner(&all)?) {
-			LayerStore::Memory if self.session.is_some() => Vec::new(),
+			// nothing keeps the user's here, a server's page ie, so none is
+			// known, as a read of one answers
+			LayerStore::Memory => Vec::new(),
 			_ => {
 				let store = self.store(&all)?;
 				let mut rows = self.scan(store, collection).await?;
@@ -1265,6 +1328,15 @@ impl Records {
 						.iter()
 						.map(|(key, record)| (key.clone(), Ok(record.clone())))
 						.collect();
+				}
+				if !rows.is_empty()
+					&& let Some(moderated) =
+						self.moderated(&all, collection).await?
+				{
+					let down = moderated.taken_down().await.map_err(|err| {
+						self.failure(&all, RecordFailureKind::Unreachable, err)
+					})?;
+					rows.retain(|(key, _)| !down.contains(key));
 				}
 				rows
 			}
@@ -1647,9 +1719,7 @@ impl Records {
 				};
 				home.apply(vec![Self::table_write(write)?.over(over)]).await
 			})
-			.await?;
-		RecordsChannel::announce().await;
-		OK
+			.await
 	}
 
 	/// My home's tables, refused where none is read.
@@ -1873,7 +1943,6 @@ impl Records {
 		if is_edited {
 			self.nudge_runtime();
 		}
-		RecordsChannel::announce().await;
 		OK
 	}
 
@@ -1927,6 +1996,11 @@ impl Records {
 			}
 		}
 		store.apply(table_writes).await?;
+		// the user's own tables tell their writes themselves, and a session's
+		// are no other runtime's
+		if layer == Layer::Package {
+			RecordsChannel::announce();
+		}
 		is_edited.xok()
 	}
 
@@ -2089,7 +2163,7 @@ impl Records {
 				store.apply(writes).await
 			})
 			.await?;
-		RecordsChannel::announce().await;
+		RecordsChannel::announce();
 		OK
 	}
 
@@ -2135,6 +2209,7 @@ impl Records {
 			.unwrap_or_default();
 		RecordWriter::new(store.clone(), decl.clone(), self.caller.clone())
 			.with_standing(self.standing.clone())
+			.with_takedowns(self.takedowns(collection).await?)
 			.with_seed(seed)
 			.xok()
 	}
@@ -2185,6 +2260,35 @@ impl Records {
 					.unwrap_or_default(),
 			})
 			.xok()
+	}
+
+	/// What is known of the package's own record `key` of `collection` beside
+	/// its value, its creator and its labels: as a visitor's server last
+	/// answered it, else as it is held here.
+	///
+	/// ## Errors
+	/// Errors where the collection is not declared here, or the package's
+	/// server answers no record.
+	pub async fn known(
+		&self,
+		collection: &Nsid,
+		key: &Rkey,
+	) -> Result<KnownRecord> {
+		match &self.package_client {
+			Some(client) => client.known(collection, Some(key)).await,
+			None => self
+				.package_writer(collection)
+				.await?
+				.labeled(key)
+				.await?
+				.map(|record| KnownRecord {
+					author: record.author,
+					labels: record.labels,
+					member: None,
+				})
+				.unwrap_or_default()
+				.xok(),
+		}
 	}
 
 	/// Make `ops` on the package's record `key` of `collection` as one
@@ -2271,7 +2375,7 @@ impl Records {
 				writer.apply_with(key, ops, token, seeded).await?
 			}
 		};
-		RecordsChannel::announce().await;
+		RecordsChannel::announce();
 		made.xok()
 	}
 
@@ -2389,9 +2493,7 @@ impl Records {
 				}
 			}
 		}
-		store.apply(writes).await?;
-		RecordsChannel::announce().await;
-		OK
+		store.apply(writes).await
 	}
 
 	/// Sync my space on this device with the tables its package designates
@@ -3141,6 +3243,7 @@ impl RecordsQuery<'_, '_> {
 			package_client,
 			caller: Caller::Package,
 			standing: default(),
+			space: None,
 		}
 		.xsome()
 	}
@@ -3148,6 +3251,7 @@ impl RecordsQuery<'_, '_> {
 
 #[cfg(test)]
 mod test {
+	use super::LayerStore;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
@@ -3772,6 +3876,23 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_none();
+	}
+
+	/// Where nothing keeps the user's records, ie the server rendering a page
+	/// whose browser does, a collection of theirs lists none as a read of one
+	/// answers none, and is no failure.
+	#[beet_core::test]
+	async fn a_collection_nothing_keeps_lists_none() {
+		let mut records =
+			Records::user(tables()).with_collection(todos(), Owner::User);
+		records.user = LayerStore::Memory;
+		let kept = todo("3lf2a7kq3xc2a");
+		records.stored(&kept).await.unwrap().xpect_none();
+		records.list(&todos()).await.unwrap().xpect_empty();
+		records
+			.put(&kept, value!({ "title": "lost" }))
+			.await
+			.unwrap_err();
 	}
 
 	/// A session lists what it holds, inline and named, and only that: a

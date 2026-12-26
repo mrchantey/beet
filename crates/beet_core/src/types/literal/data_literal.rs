@@ -206,4 +206,8 @@ pub enum BindingSource {
 	/// `$param:` a param of the request the process launched with, read one
 	/// way, ie `$param:filter` for `--filter=bevy`, see [`ParamRef`].
 	Param,
+	/// `$user:` what the user set of the nearest component of a type, null
+	/// where they set nothing, read one way, ie `$user:Theme.scheme`, see
+	/// [`UserFieldRef`].
+	User,
 }

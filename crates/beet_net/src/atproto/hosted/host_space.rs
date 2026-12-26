@@ -932,7 +932,7 @@ impl PdsHost {
 				space.clone(),
 				space.authority.clone(),
 			))
-			.writers()
+			.told_writers()
 			.await?
 			.into_iter()
 			.filter(|writer| {

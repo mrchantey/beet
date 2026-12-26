@@ -76,6 +76,11 @@ impl JsonTableStore {
 		JsonTableProvider::new(blobs)?.xmap(TableStore::new).xok()
 	}
 
+	/// The file of `blobs` holding the rows of no partition.
+	pub const FILE: &'static str = "@root.json";
+	/// The extension of every partition's file, its id before it.
+	pub const EXTENSION: &'static str = ".json";
+
 	/// The tables this declares in `blobs`.
 	pub fn tables(&self, blobs: &BlobStore) -> Result<TableStore> {
 		match &self.path {
@@ -105,8 +110,6 @@ impl JsonTableProvider {
 	/// The file of the declaration's own partition, whose `@` no partition id
 	/// holds.
 	const ROOT: &'static str = "@root";
-	/// The extension of every partition's file.
-	const EXTENSION: &'static str = ".json";
 
 	/// The provider of the tables in `blobs`.
 	///
@@ -138,7 +141,7 @@ impl JsonTableProvider {
 			.partition
 			.as_ref()
 			.map_or(Self::ROOT, PartitionId::as_str);
-		format!("{name}{}", Self::EXTENSION)
+		format!("{name}{}", JsonTableStore::EXTENSION)
 	}
 
 	/// The file this partition is.
@@ -147,7 +150,7 @@ impl JsonTableProvider {
 	/// Whether `path` is named as a partition's file.
 	fn is_partition(path: &FwdPath) -> bool {
 		path.as_str()
-			.strip_suffix(Self::EXTENSION)
+			.strip_suffix(JsonTableStore::EXTENSION)
 			.is_some_and(|name| {
 				name == Self::ROOT || PartitionId::parse(name).is_ok()
 			})
@@ -230,6 +233,10 @@ impl StoreBackend for JsonTableProvider {
 
 	fn region(&self) -> Option<String> { self.blobs.region() }
 
+	fn browser_database(&self) -> Option<SmolStr> {
+		self.blobs.browser_database()
+	}
+
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
 		self.blobs.store_exists()
 	}
@@ -248,7 +255,7 @@ impl StoreBackend for JsonTableProvider {
 			if let Some(removed) = removed {
 				for file in files.iter().filter(|file| {
 					file.as_str()
-						.strip_suffix(Self::EXTENSION)
+						.strip_suffix(JsonTableStore::EXTENSION)
 						.and_then(|name| PartitionId::parse(name).ok())
 						.is_some_and(|id| id.is_within(&removed))
 				}) {
@@ -654,7 +661,7 @@ mod test {
 		let mut paths = blobs.list().await.unwrap();
 		paths.sort();
 		paths.xpect_eq(vec![
-			fwd_path!("@root.json"),
+			FwdPath::from_canonical(JsonTableStore::FILE),
 			fwd_path!("did:plc:abc/child.json"),
 		]);
 		blobs

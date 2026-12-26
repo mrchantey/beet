@@ -759,6 +759,7 @@ impl RuntimeRecords {
 											key: lost.key.clone(),
 											value,
 											author: None,
+											labels: Vec::new(),
 										}),
 									)?
 									.map(|made| made.value);
@@ -775,6 +776,7 @@ impl RuntimeRecords {
 							key: lost.key.clone(),
 							value: merged,
 							author: None,
+							labels: Vec::new(),
 						}
 						.into_row(&lost.collection)?
 						.xsome()
@@ -787,6 +789,7 @@ impl RuntimeRecords {
 				key: lost.key.clone(),
 				value: Self::value_of(&lost.key, row.clone())?,
 				author: None,
+				labels: Vec::new(),
 			};
 			if let Err(err) = writer.validate(&made).await {
 				return Ok(Err(Self::refused(&err)));
@@ -888,6 +891,7 @@ impl RuntimeRecords {
 				key: key.clone(),
 				value,
 				author: None,
+				labels: Vec::new(),
 			},
 		);
 		// the account holds every verb of its own records

@@ -12,7 +12,7 @@ categories.workspace = true
 
 
 [features]
-default = ["std"]
+default = ["std", "site"]
 # The acceptance harness (`testing` module): one case written once drives
 # every surface through `SurfaceHost`, the terminal's `TuiHost` with `tui`.
 testing = ["std", "compile", "beet_core/testing", "beet_core/bevy_keyboard", "beet_net/testing", "beet_ui/testing"]
@@ -54,6 +54,10 @@ std = [
 # Socket-aware scene management (`ResetOnDisconnect`: a socket closure triggers
 # `ResetScene`). no_std-capable; a bare-metal body enables it directly.
 sockets = ["beet_net/sockets"]
+# What a site answers and derives beyond its pages (`SitePlugin`), and its pages
+# as a thin runtime serves them, left out of a browser runtime none of whose
+# documents names any of it.
+site = ["std", "beet_ui/thin"]
 # The native-only filesystem store + http transport, layered onto `std`. The
 # native `router` enables this; the wasm render target leaves it off. (The
 # `webbrowser` link opener rides `std` itself, off wasm — see the `std` feature.)
@@ -217,6 +221,8 @@ beet_core = { workspace = true, features = ["testing", "fs", "rand"] }
 beet_net = { workspace = true, features = ["testing"] }
 # `graph`: a network whose links are its page's own params
 beet_vector = { workspace = true, features = ["graph"] }
+# the widgets the pages under test name
+beet_ui = { workspace = true, features = ["widgets"] }
 # the vendored fixi's digest, checked against its pinned integrity
 sha2.workspace = true
 base64.workspace = true

@@ -20,15 +20,16 @@
 //!   [`ExportRuntimes`], a dependency pinned by its [`ResolvedDependency`]
 //!   and read through the [`ExportedNames`] its exports give
 //! - what a package runs as: [`EntryRuntimes`], the runtime its entry runs
-//!   on per [`Platform`], and a page's [`BootPolicy`], hoisted as
-//!   [`RuntimeNeed`] from the types that declare [`NeedsRuntime`]
+//!   on per [`Platform`], a page's [`BootPolicy`], hoisted as
+//!   [`RuntimeNeed`] from the types that declare [`NeedsRuntime`], and the
+//!   store a tab keeps its user's records in, [`EntryUserStore`]
 //! - the scene meta the compiler writes, [`Imports`] and what an instance
 //!   may pass, [`DocumentSchema`], hoisted from a document's field components
 //!   ([`U8Field`], [`GroupField`], ..), and [`Slots`], from its
 //!   [`SlotTarget`]s (and [`RequireCfg`]'s union), and the instance
 //!   site's [`LoadRoot`] and [`Preload`]
 //! - the package meta, [`Branch`], [`SourceBranch`], [`SourceCommit`], [`EntryDocument`],
-//!   [`RootFolder`], [`EntryRuntimes`] and [`TypeSchemas`], what a binary must reflect alike to read the scenes
+//!   [`RootFolder`], [`EntryRuntimes`], [`EntryUserStore`] and [`TypeSchemas`], what a binary must reflect alike to read the scenes
 //! - the tree of a package's files, [`FolderRecord`], one folder or a part
 //!   of a large one, keyed by content, a [`Folder`] whole, and the
 //!   [`FileIndex`] a reader keeps of the tree by path
@@ -49,7 +50,8 @@
 //!   lexicon, or the [`Permission`]s one of the user's requests; a package
 //!   collection's six [`RecordVerb`]s, a change to one of its records as its client
 //!   sends it ([`RecordOp`]), from a [`Caller`], and the [`GrantRefusal`] of a
-//!   verb its grants do not give the caller
+//!   verb its grants do not give the caller; and a [`RecordLabel`], what one
+//!   declared to label another holds
 //! - [`AuthorizationRecord`], the permissions the user authorized a
 //!   package, kept in their home
 //! - [`Home`], an account's home package by name
@@ -78,6 +80,8 @@ mod compile_warnings;
 #[cfg(feature = "serde")]
 mod derived_folders;
 #[cfg(feature = "serde")]
+mod entry_user_store;
+#[cfg(feature = "serde")]
 mod field_fold;
 #[cfg(feature = "serde")]
 mod folder;
@@ -95,10 +99,13 @@ mod names;
 mod package;
 #[cfg(feature = "serde")]
 mod package_ignore;
+mod paint_fields;
 #[cfg(feature = "serde")]
 mod patch;
 #[cfg(feature = "serde")]
 mod permission;
+#[cfg(feature = "serde")]
+mod record_label;
 #[cfg(feature = "serde")]
 mod record_verb;
 #[cfg(feature = "serde")]
@@ -130,6 +137,8 @@ pub use compile_warnings::*;
 #[cfg(feature = "serde")]
 pub use derived_folders::*;
 #[cfg(feature = "serde")]
+pub use entry_user_store::*;
+#[cfg(feature = "serde")]
 pub use folder::*;
 #[cfg(feature = "serde")]
 pub use home::*;
@@ -142,10 +151,13 @@ pub use names::*;
 pub use package::*;
 #[cfg(feature = "serde")]
 pub use package_ignore::*;
+pub use paint_fields::*;
 #[cfg(feature = "serde")]
 pub use patch::*;
 #[cfg(feature = "serde")]
 pub use permission::*;
+#[cfg(feature = "serde")]
+pub use record_label::*;
 #[cfg(feature = "serde")]
 pub use record_verb::*;
 #[cfg(feature = "serde")]

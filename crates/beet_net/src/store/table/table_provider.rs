@@ -51,6 +51,11 @@ pub trait TableProvider: StoreBackend {
 	/// ([`PartitionScope`]).
 	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>>;
 
+	/// This provider where it copies what is written for a page to show with
+	/// no runtime ([`PaintedTableStore`]).
+	#[cfg(feature = "json")]
+	fn painted(&self) -> Option<PaintedTableStore> { None }
+
 	/// Whether this backend supports `capability`.
 	fn supports(&self, capability: Capability) -> bool;
 

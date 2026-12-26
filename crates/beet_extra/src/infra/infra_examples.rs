@@ -220,6 +220,62 @@ mod test {
 			.xpect_eq(StatusCode::NOT_FOUND);
 	}
 
+	/// What a page served by a thin runtime loads leaves the Worker with the
+	/// headers it needs: the runtime cached and a script, and the document its
+	/// scripts run in cached for good under the policy that walls them off.
+	///
+	/// Run as [`serves_beetmania_under_wrangler_dev`] is.
+	#[ignore = "needs the example's `local` verb serving on 8787"]
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn passes_a_thin_pages_headers_under_wrangler_dev() {
+		let origin = format!("http://localhost:{}", WranglerDevServe::PORT);
+		let get = async |path: &str| {
+			Request::get(format!("{origin}{path}"))
+				.send()
+				.await
+				.unwrap()
+				.into_result()
+				.await
+				.unwrap()
+		};
+		let page = get("/").await.text().await.unwrap();
+		// the text of the page between `start` and the next `end`
+		let between = |start: &str, end: &str| {
+			let (_, rest) = page.split_once(start).unwrap();
+			rest.split_once(end).unwrap().0.to_string()
+		};
+		let runtime = between("<script type=\"module\" src=\"", "\"")
+			.replace("&amp;", "&");
+		runtime.xref().xpect_contains("/runtime/beet-thin/");
+		let runtime = get(&runtime).await;
+		runtime
+			.parts
+			.headers
+			.first_raw("content-type")
+			.unwrap()
+			.xpect_contains("javascript");
+		runtime
+			.parts
+			.headers
+			.first_raw("cache-control")
+			.unwrap()
+			.xpect_contains("max-age=3600");
+		let sandbox = get(&between("\"sandbox\":\"", "\"")).await;
+		sandbox
+			.parts
+			.headers
+			.first_raw("cache-control")
+			.unwrap()
+			.xpect_contains("immutable");
+		sandbox
+			.parts
+			.headers
+			.first_raw("content-security-policy")
+			.unwrap()
+			.xpect_starts_with("default-src 'none'")
+			.xpect_contains("sandbox allow-scripts");
+	}
+
 	/// Every infra example renders its whole config offline, ie each block
 	/// clears its render-time guards before the deploy makes any cloud call.
 	///

@@ -54,6 +54,7 @@ impl PdsHost {
 			(Self::MEMBER_METADATA_PATH, Self::MEMBER_CALLBACK_PATH),
 			&self.name(),
 			AtprotoOAuth::ATPROTO,
+			&[],
 		)
 	}
 

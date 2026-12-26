@@ -7,6 +7,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::webdriver::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
+use beet_ui::prelude::PreBoot;
 use bevy::input::keyboard::Key;
 use core::ops::ControlFlow;
 use core::ops::Deref;
@@ -229,12 +230,20 @@ impl BrowserHost {
 				// directory, and the package follows it
 				let store = BlobStore::new(provider.clone());
 				app.world_mut().spawn(provider);
-				// the primary registration the binary spawns: it serves the
-				// page and boots the web runtime the page names
+				// the primary registration the binary spawns: no browser's, so
+				// what a tab alone declares is not built here, its graph
+				// saying what the web runtime the page names does build
 				app.world_mut().spawn(
 					crate_registration!()
+						.with_graph(&[
+							("web_ui", &["web"]),
+							("web_sw", &["web"]),
+							("web", &[]),
+							("quickjs", &[]),
+							("player", &[]),
+							("static_player", &[]),
+						])
 						.with_feature("tui")
-						.with_feature("web")
 						.with_skip_prefix(),
 				);
 				app.world_mut().run_async_local(async move |world| {
@@ -472,6 +481,27 @@ impl BrowserHost {
 		self.page.set_url(url);
 	}
 
+	/// Whether the browser holds `mark` where the service worker looks for
+	/// one, ie a [`RecordsMark`], what this browser's user wrote being the
+	/// worker's to serve.
+	pub async fn is_marked(&self, mark: &str) -> bool {
+		self.evaluate(&format!(
+			"new Promise((done) => {{ const open = indexedDB.open({db:?}); \
+			open.onupgradeneeded = () => open.transaction.abort(); open.onerror = () => done(false); \
+			open.onsuccess = () => {{ const db = open.result; try {{ \
+			const get = db.transaction({store:?}).objectStore({store:?}).get({mark:?}); \
+			get.onsuccess = () => {{ db.close(); done(get.result != null); }}; \
+			get.onerror = () => {{ db.close(); done(false); }}; \
+			}} catch {{ db.close(); done(false); }} }}; }})",
+			db = StoreReplica::MARK_DB,
+			store = StoreReplica::MARK_STORE,
+		))
+		.await
+		.unwrap()
+		.as_bool()
+		.unwrap_or_default()
+	}
+
 	/// Wait until the origin's service worker controls the tab, so the next
 	/// navigation is the worker's.
 	pub async fn worker_ready(&mut self) {
@@ -502,6 +532,20 @@ impl BrowserHost {
 		self.evaluate(
 			"[...document.scripts].some(script => script.type === 'module' && script.textContent.includes('module_or_path'))",
 		)
+		.await
+		.unwrap()
+		.as_bool()
+		.unwrap()
+	}
+
+	/// Boot the runtime whose loader the page holds, as its first intent
+	/// would, answering whether it holds one.
+	pub async fn boot(&self) -> bool {
+		self.evaluate(&format!(
+			"(() => {{ const held = globalThis.{}; held?.boot?.(); \
+			 return !!held?.boot; }})()",
+			PreBoot::GLOBAL
+		))
 		.await
 		.unwrap()
 		.as_bool()
@@ -639,9 +683,9 @@ impl BrowserHost {
 			.await;
 	}
 
-	/// Wait until the tab's console has been quiet a while, so the writes
-	/// its world had in flight (an editor's, written off a task one at a
-	/// time) have landed before a session ends.
+	/// Wait until the page says nothing in it is busy, ie an editor's edits
+	/// are written, and the tab's console has been quiet a while, so what its
+	/// world had in flight has landed before a session ends.
 	pub async fn quiesce(&mut self) {
 		let deadline = Instant::now() + Self::TEXT_DEADLINE;
 		let mut heard = self.log.len();
@@ -651,11 +695,24 @@ impl BrowserHost {
 		{
 			time_ext::sleep(Duration::from_millis(100)).await;
 			self.drain();
-			if self.log.len() != heard {
+			if self.log.len() != heard || self.is_busy().await {
 				heard = self.log.len();
 				quiet_since = Instant::now();
 			}
 		}
+	}
+
+	/// Whether anything in the page is marked busy, nothing where the page is
+	/// being replaced.
+	async fn is_busy(&self) -> bool {
+		self.evaluate(&format!(
+			"!!document.querySelector('[{}=true]')",
+			html_ext::BUSY_ATTRIBUTE
+		))
+		.await
+		.ok()
+		.and_then(|busy| busy.as_bool().ok())
+		.unwrap_or_default()
 	}
 
 	/// Wait until a page that boots a runtime has painted, its loader in the

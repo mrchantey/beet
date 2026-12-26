@@ -1,5 +1,6 @@
 //! [`RecordWriter`]: a package collection's records as their single writer
 //! changes them, one verb at a time.
+use super::row_takedowns::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -16,6 +17,10 @@ use beet_core::prelude::*;
 /// ([`RecordChange::token`]) leaves a receipt holding the
 /// record it made, so the same change sent again answers that record and
 /// changes nothing, for a day and the day after.
+///
+/// A row the package's moderators took down ([`RecordLabel`]) is there for its
+/// author and for them alone, and takes no change but theirs, its author
+/// still removing it.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -56,6 +61,8 @@ pub struct RecordWriter {
 	caller: Caller,
 	/// What the caller is in the package's space.
 	standing: MemberStanding,
+	/// What was taken out of the collection.
+	takedowns: RowTakedowns,
 	/// The records a layer holding none of the collection reads through,
 	/// a record's first change made from its seed's.
 	seed: Vec<(Rkey, Value)>,
@@ -132,6 +139,11 @@ pub struct StoredRecord {
 	/// signed in.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub author: Option<Did>,
+	/// What the package's moderators label it now ([`RecordLabel`]), read
+	/// beside it from the collection labeling its own and never stored with
+	/// it.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub labels: Vec<LabelValue>,
 }
 
 impl StoredRecord {
@@ -157,7 +169,13 @@ impl StoredRecord {
 		if let Value::Map(map) = &mut value {
 			map.remove("$type");
 		}
-		Self { key, value, author }.xok()
+		Self {
+			key,
+			value,
+			author,
+			labels: Vec::new(),
+		}
+		.xok()
 	}
 
 	/// This record as the row of `collection` holding it.
@@ -190,6 +208,7 @@ impl RecordWriter {
 			decl,
 			caller,
 			standing: default(),
+			takedowns: default(),
 			seed: default(),
 			retry: default(),
 		}
@@ -206,6 +225,12 @@ impl RecordWriter {
 	/// These verbs with `standing` what the caller is in the package's space.
 	pub fn with_standing(mut self, standing: MemberStanding) -> Self {
 		self.standing = standing;
+		self
+	}
+
+	/// These verbs without what `takedowns` takes out of the collection.
+	pub(super) fn with_takedowns(mut self, takedowns: RowTakedowns) -> Self {
+		self.takedowns = takedowns;
 		self
 	}
 
@@ -241,6 +266,7 @@ impl RecordWriter {
 			fields_document: None,
 			seed: None,
 			typed: false,
+			labels: None,
 		}
 	}
 
@@ -259,8 +285,30 @@ impl RecordWriter {
 		}
 	}
 
-	/// The record at `key`, `None` where none is held, refused where the
-	/// caller reads none of the collection.
+	/// Whether the caller reads `record`: anyone one that is not taken down,
+	/// and one that is its author and who says what is.
+	fn is_shown(&self, record: &StoredRecord) -> bool {
+		!self.takedowns.hides(record)
+			|| self.takedowns.is_reviewed_by(&self.context(None))
+			|| self
+				.caller
+				.did()
+				.is_some_and(|caller| record.author.as_ref() == Some(caller))
+	}
+
+	/// `record` as the caller reads it: a label without who put it there,
+	/// but to who labels.
+	fn answered(&self, mut record: StoredRecord) -> StoredRecord {
+		if self.decl.labels.is_some()
+			&& !RowTakedowns::is_labeled_by(&self.decl, &self.context(None))
+		{
+			record.author = None;
+		}
+		record
+	}
+
+	/// The record at `key`, `None` where none is held or it is taken down,
+	/// refused where the caller reads none of the collection.
 	///
 	/// ## Errors
 	/// Errors with the [`GrantRefusal`], or where the store fails.
@@ -270,11 +318,15 @@ impl RecordWriter {
 			Some(key),
 			&self.context(None),
 		)?;
-		self.held(key).await?.0.xok()
+		self.labeled(key)
+			.await?
+			.filter(|record| self.is_shown(record))
+			.map(|record| self.answered(record))
+			.xok()
 	}
 
-	/// Every record of the collection, in key order, refused where the
-	/// caller reads none of it.
+	/// Every record of the collection but what is taken down, in key order,
+	/// refused where the caller reads none of it.
 	///
 	/// ## Errors
 	/// Errors with the [`GrantRefusal`], or where the store fails.
@@ -284,7 +336,7 @@ impl RecordWriter {
 			None,
 			&self.context(None),
 		)?;
-		let records = self
+		let mut records = self
 			.store
 			.scan_all(self.collection().as_str(), Scan::default())
 			.await?
@@ -298,19 +350,26 @@ impl RecordWriter {
 			})
 			.collect::<Result<Vec<_>>>()?;
 		// the seed is read through while the store holds none
-		match records.is_empty() {
-			true => self
+		if records.is_empty() {
+			records = self
 				.seed
 				.iter()
 				.map(|(key, value)| StoredRecord {
 					key: key.clone(),
 					value: value.clone(),
 					author: None,
+					labels: Vec::new(),
 				})
-				.collect(),
-			false => records,
+				.collect();
 		}
-		.xok()
+		self.takedowns
+			.all_labeled(&self.store, records)
+			.await?
+			.into_iter()
+			.filter(|record| self.is_shown(record))
+			.map(|record| self.answered(record))
+			.collect::<Vec<_>>()
+			.xok()
 	}
 
 	/// The record at `key`, the seed's where the store holds none, and the
@@ -327,6 +386,7 @@ impl RecordWriter {
 						key: key.clone(),
 						value: value.clone(),
 						author: None,
+						labels: Vec::new(),
 					},
 				);
 			return Ok((seeded, Precondition::Absent));
@@ -348,6 +408,35 @@ impl RecordWriter {
 		self.held(key).await?.0.xok()
 	}
 
+	/// Whether any record may be taken down.
+	pub(super) fn is_moderated(&self) -> bool { !self.takedowns.is_empty() }
+
+	/// The record at `key` with what it is labeled, whoever asks.
+	pub(super) async fn labeled(
+		&self,
+		key: &Rkey,
+	) -> Result<Option<StoredRecord>> {
+		match self.held(key).await?.0 {
+			Some(record) => {
+				self.takedowns.labeled(&self.store, record).await.map(Some)
+			}
+			None => Ok(None),
+		}
+	}
+
+	/// Whether the record at `key` is taken down, whoever asks.
+	pub(super) async fn is_taken_down(&self, key: &Rkey) -> Result<bool> {
+		self.labeled(key)
+			.await?
+			.is_some_and(|record| self.takedowns.hides(&record))
+			.xok()
+	}
+
+	/// The key of every record taken down, whoever asks.
+	pub(super) async fn taken_down(&self) -> Result<HashSet<Rkey>> {
+		self.takedowns.keys(&self.store, self.collection()).await
+	}
+
 	/// The value of [`held_record`](Self::held_record).
 	pub(crate) async fn held_value(&self, key: &Rkey) -> Result<Option<Value>> {
 		self.held_record(key)
@@ -363,8 +452,8 @@ impl RecordWriter {
 	/// ## Errors
 	/// Errors with the [`GrantRefusal`] of an op the caller holds no grant
 	/// for, refusing every op; where a create finds the record or a change
-	/// leaves one its fields refuse; and where the store fails or conflicts
-	/// on every attempt.
+	/// leaves one its fields refuse; where it changes one taken down; and
+	/// where the store fails or conflicts on every attempt.
 	pub async fn apply(
 		&self,
 		key: &Rkey,
@@ -404,6 +493,11 @@ impl RecordWriter {
 				}
 				let (held, precondition) = self.held(key).await?;
 				let made = self.make(key, &ops, held.as_ref())?;
+				if made.is_some()
+					&& let Some(held) = &held
+				{
+					self.refuse_hidden(held).await?;
+				}
 				if let Some(made) = &made {
 					self.validate(made).await?;
 				}
@@ -441,7 +535,13 @@ impl RecordWriter {
 		{
 			warn!("verb receipts were not expired: {err}");
 		}
-		answer.xok()
+		match answer {
+			Some(record) => {
+				self.takedowns.labeled(&self.store, record).await?.xsome()
+			}
+			None => None,
+		}
+		.xok()
 	}
 
 	/// The record `ops` make of `held`, each checked against the grants,
@@ -479,6 +579,7 @@ impl RecordWriter {
 						key: key.clone(),
 						value: made,
 						author: self.caller.did().cloned(),
+						labels: Vec::new(),
 					}
 					.xsome()
 				}
@@ -489,6 +590,7 @@ impl RecordWriter {
 						key: key.clone(),
 						value: default(),
 						author: None,
+						labels: Vec::new(),
 					});
 					op.make_on(&mut record.value, &self.decl.grants)?;
 					record.xsome()
@@ -519,6 +621,45 @@ impl RecordWriter {
 		OK
 	}
 
+	/// Refuse a change of `held` where it is taken down and the caller has no
+	/// say in that.
+	async fn refuse_hidden(&self, held: &StoredRecord) -> Result {
+		let held = self.takedowns.labeled(&self.store, held.clone()).await?;
+		match self.takedowns.is_reviewed_by(&self.context(None))
+			|| !self.takedowns.hides(&held)
+		{
+			true => OK,
+			false => Err(HttpError::new(
+				StatusCode::FORBIDDEN,
+				format!(
+					"`{}/{}` was taken down by the package's moderators, so \
+					 its author removes it and nobody else changes it",
+					self.collection(),
+					held.key
+				),
+			)
+			.into()),
+		}
+	}
+
+	/// Refuse a label kept elsewhere than beside its subject, where a reader
+	/// of that would not find it.
+	fn check_label(&self, record: &StoredRecord) -> Result {
+		let Some(subject) = &self.decl.labels else {
+			return OK;
+		};
+		let label = record.value.clone().into_serde::<RecordLabel>()?;
+		match label.is_kept_at(&record.key) {
+			true => OK,
+			false => bevybail!(
+				"a label of `{subject}/{}` is keyed `{}<tid>`, never `{}`",
+				label.subject,
+				RecordLabel::prefix(&label.subject),
+				record.key
+			),
+		}
+	}
+
 	/// Refuse a record the collection's fields refuse.
 	pub(super) async fn validate(&self, record: &StoredRecord) -> Result {
 		let Some(fields) = &self.decl.fields else {
@@ -526,7 +667,7 @@ impl RecordWriter {
 		};
 		let errors = fields.validate(&mut record.value.clone()).await;
 		match errors.is_empty() {
-			true => OK,
+			true => self.check_label(record),
 			false => bevybail!(
 				"`{}/{}` would hold what its fields refuse: {}",
 				self.collection(),
@@ -670,6 +811,7 @@ mod test {
 			fields_document: None,
 			seed: None,
 			typed: false,
+			labels: None,
 		}
 	}
 
@@ -960,6 +1102,194 @@ mod test {
 		);
 		writer(bob(), RoleId::parse("moderator").unwrap())
 			.apply(&key(), vec![RecordOp::Delete], None)
+			.await
+			.unwrap()
+			.xpect_none();
+	}
+
+	/// A message its moderator took down is gone to everyone but its author,
+	/// who may remove it and nothing more, and them; who did it is their own
+	/// to know.
+	#[beet_core::test]
+	async fn a_moderator_takes_a_message_down() {
+		let messages = decl(
+			"org.beet.beetmania.message",
+			["anyone", "signed-in", "author"],
+			&[("text", "author, members")],
+		);
+		let moderators =
+			|| vec![Grantee::Role(RoleId::parse("moderator").unwrap())];
+		let mut collections = Collections(vec![
+			messages.clone(),
+			CollectionDecl::labeling(
+				nsid!("org.beet.beetmania.messageLabel"),
+				messages.name.clone(),
+			)
+			.with_grant(RecordVerb::Create, moderators())
+			.with_grant(RecordVerb::Delete, moderators()),
+		]);
+		collections.fill_labels().unwrap();
+		let labels = collections.0[1].clone();
+		let store = store();
+		// who asks of either collection, holding `role`
+		let records = |caller: Caller, role: Option<&str>| {
+			let standing = caller
+				.did()
+				.map(|did| MemberAccess {
+					read: true,
+					roles: role
+						.map(|role| RoleId::parse(role).unwrap())
+						.into_iter()
+						.collect(),
+					..MemberAccess::none(did.clone())
+				})
+				.map(MemberStanding::from)
+				.unwrap_or_default();
+			let records = Records::user(store.clone())
+				.with_package(store.clone())
+				.with_collections(&collections)
+				.with_caller(caller, standing);
+			async move |collection: &Nsid| {
+				records.package_writer(collection).await.unwrap()
+			}
+		};
+		let author = records(ada(), None);
+		let moderator = records(bob(), Some("moderator"));
+		let visitor = records(Caller::Anonymous, None);
+		let other = Rkey::parse("3lf2a7kq3xc2b").unwrap();
+		for key in [key(), other.clone()] {
+			author(&messages.name)
+				.await
+				.apply(&key, vec![create("text", "hi")], None)
+				.await
+				.unwrap();
+		}
+
+		let label = RecordLabel::new(key(), LabelValue::TAKEDOWN);
+		let labeled = || {
+			vec![RecordOp::Create {
+				value: Value::from_serde(&label).unwrap(),
+			}]
+		};
+		let label_key = RecordLabel::key_of(&key()).unwrap();
+		refusal(
+			author(&labels.name)
+				.await
+				.apply(&label_key, labeled(), None)
+				.await,
+		);
+		// beside another row it would never be found
+		moderator(&labels.name)
+			.await
+			.apply(&RecordLabel::key_of(&other).unwrap(), labeled(), None)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("is keyed");
+		moderator(&labels.name)
+			.await
+			.apply(&label_key, labeled(), None)
+			.await
+			.unwrap();
+
+		for (asks, is_shown) in
+			[(&visitor, false), (&author, true), (&moderator, true)]
+		{
+			let writer = asks(&messages.name).await;
+			writer
+				.read(&key())
+				.await
+				.unwrap()
+				.map(|record| record.labels)
+				.xpect_eq(is_shown.then(|| vec![LabelValue::TAKEDOWN]));
+			writer
+				.list()
+				.await
+				.unwrap()
+				.len()
+				.xpect_eq(1 + is_shown as usize);
+		}
+		// a page the server renders is anyone's
+		let page = Records::user(store.clone())
+			.with_package(store.clone())
+			.with_collections(&collections);
+		page.stored(&RecordId::named(messages.name.clone(), key()))
+			.await
+			.unwrap()
+			.xpect_none();
+		page.list(&messages.name).await.unwrap().len().xpect_eq(1);
+
+		for (asks, is_told) in [(&visitor, false), (&moderator, true)] {
+			asks(&labels.name)
+				.await
+				.read(&label_key)
+				.await
+				.unwrap()
+				.unwrap()
+				.author
+				.is_some()
+				.xpect_eq(is_told);
+		}
+
+		author(&messages.name)
+			.await
+			.apply(&key(), vec![set("text", "bye")], None)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("taken down");
+		author(&messages.name)
+			.await
+			.apply(&key(), vec![RecordOp::Delete], None)
+			.await
+			.unwrap()
+			.xpect_none();
+	}
+
+	/// What an account taken down in the package's space wrote is hidden as
+	/// its records there are.
+	#[beet_core::test]
+	async fn an_account_taken_down_takes_its_rows() {
+		let messages = decl(
+			"org.beet.beetmania.message",
+			["anyone", "signed-in", "author"],
+			&[("text", "author")],
+		);
+		let store = store();
+		for (caller, key) in [
+			(ada(), key()),
+			(bob(), Rkey::parse("3lf2a7kq3xc2b").unwrap()),
+		] {
+			RecordWriter::new(store.clone(), messages.clone(), caller)
+				.apply(&key, vec![create("text", "hi")], None)
+				.await
+				.unwrap();
+		}
+		let space = Pds::temp().package_space("chat").unwrap();
+		space.create_space().await.unwrap();
+		let page = Records::user(store.clone())
+			.with_package(store.clone())
+			.with_collections(&Collections(vec![messages.clone()]))
+			.with_space(SpaceMembers::new(space.clone(), None));
+		page.list(&messages.name).await.unwrap().len().xpect_eq(2);
+		space
+			.put(&Rkeyed::new(
+				Rkey::from(Tid::now()),
+				LabelRecord::new(
+					LabelSubject::Account(ada().did().unwrap().clone()),
+					LabelValue::TAKEDOWN,
+				),
+			))
+			.await
+			.unwrap();
+		page.list(&messages.name)
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|(key, _)| key.to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["3lf2a7kq3xc2b"]);
+		page.stored(&RecordId::named(messages.name.clone(), key()))
 			.await
 			.unwrap()
 			.xpect_none();

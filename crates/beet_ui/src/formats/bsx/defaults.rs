@@ -24,11 +24,24 @@ impl Plugin for BsxDefaultsPlugin {
 		app.install_types::<ScenePlugin>()
 			.add_plugins(widget_plugin);
 		#[cfg(feature = "scripting")]
-		{
-			// every `world` call an event script makes is served at the async
-			// sync point, so the seat has to exist before one can fire.
-			app.install_types::<AsyncPlugin>()
-				.add_observer(super::event_script::run_click_scripts);
-		}
+		app.install(
+			CargoFeature::<ClickScriptPlugin>::new("scripting")
+				.with_behavior_of::<OnEvent>(),
+		);
+	}
+}
+
+/// Runs an element's `bx:event:click` scripts.
+#[cfg(feature = "scripting")]
+#[derive(Default)]
+pub struct ClickScriptPlugin;
+
+#[cfg(feature = "scripting")]
+impl Plugin for ClickScriptPlugin {
+	fn build(&self, app: &mut App) {
+		// every `world` call an event script makes is served at the async
+		// sync point, so the seat has to exist before one can fire.
+		app.install_types::<AsyncPlugin>()
+			.add_observer(super::event_script::run_click_scripts);
 	}
 }

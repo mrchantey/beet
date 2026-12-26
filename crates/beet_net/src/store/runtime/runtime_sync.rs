@@ -1608,6 +1608,7 @@ impl RuntimeSync {
 					key,
 					value: merged,
 					author: None,
+					labels: Vec::new(),
 				}
 				.into_row(&Nsid::parse(&place.0)?)?;
 				// what it was refused for may be mended by the other's change
@@ -2320,6 +2321,7 @@ mod test {
 			key: Rkey::parse(KEY).unwrap(),
 			value: note("water", false, 0),
 			author: None,
+			labels: Vec::new(),
 		}
 		.into_row(&NOTE)
 		.unwrap();

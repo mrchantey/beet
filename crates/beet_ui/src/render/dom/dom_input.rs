@@ -67,7 +67,7 @@ impl Plugin for DomInputPlugin {
 			// the frame's first thing, so a control's write reaches its document
 			// in this frame's sync pass rather than the next
 			.add_systems(First, drain_dom_input);
-		#[cfg(feature = "template")]
+		#[cfg(feature = "controls")]
 		app.install_types::<FormPlugin>();
 	}
 }
@@ -182,17 +182,10 @@ fn is_internal_link(ev: &web_sys::Event) -> bool {
 		&& !same_page
 }
 
-/// Tags whose activation the browser owns: Enter or Space on one clicks,
-/// toggles, opens or types natively, so the world synthesizes nothing.
-const NATIVE_ACTIVATION: &[&str] = &[
-	"a", "button", "details", "input", "option", "select", "summary",
-	"textarea",
-];
-
 /// Whether `element` takes a key as text, or activates by it, with no help of
 /// the world's.
 fn owns_its_keys(element: &web_sys::Element) -> bool {
-	NATIVE_ACTIVATION.contains(&element.tag_name().to_lowercase().as_str())
+	element.matches(KeyShortcuts::OWNS_KEYS).unwrap_or_default()
 		|| element
 			.dyn_ref::<web_sys::HtmlElement>()
 			.is_some_and(web_sys::HtmlElement::is_content_editable)
@@ -456,7 +449,18 @@ fn dispatch(world: &mut World, root: Entity, ev: &web_sys::Event) {
 			world.entity_mut(target).remove::<Focus>();
 		}
 		#[cfg(feature = "template")]
-		"submit" => submit(world, target),
+		"submit" => {
+			// the button pressed, whose name and value the form carries
+			let submitter = ev
+				.dyn_ref::<web_sys::SubmitEvent>()
+				.and_then(web_sys::SubmitEvent::submitter)
+				.and_then(|submitter| {
+					DomNode::entity_of(
+						submitter.unchecked_ref::<web_sys::Node>(),
+					)
+				});
+			submit(world, target, submitter)
+		}
 		_ => {}
 	}
 }
@@ -493,24 +497,25 @@ fn write_control_value(world: &mut World, target: Entity, ev: &web_sys::Event) {
 }
 
 /// A `submit`, its navigation already prevented at dispatch: [`Submit`] with
-/// the form's world values, whatever submitted it, since the document owns
-/// its forms' submission ([`NativeSubmit`]).
+/// the form's world values and its `submitter`'s, whatever submitted it,
+/// since the document owns its forms' submission ([`NativeSubmit`]).
 #[cfg(feature = "template")]
-fn submit(world: &mut World, form: Entity) {
+fn submit(world: &mut World, form: Entity, submitter: Option<Entity>) {
 	world
 		.run_system_cached_with(
-			|form: In<Entity>,
+			|In((form, submitter)): In<(Entity, Option<Entity>)>,
 			 elements: ElementQuery,
 			 values: Query<&Value>,
 			 mut commands: Commands| {
 				crate::widgets::trigger_form_submit(
-					*form,
+					form,
+					submitter,
 					&elements,
 					&values,
 					&mut commands,
 				);
 			},
-			form,
+			(form, submitter),
 		)
 		.ok();
 }

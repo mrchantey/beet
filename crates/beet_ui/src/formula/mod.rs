@@ -48,7 +48,8 @@
 //!
 //! # Recalculation
 //!
-//! [`FormulaPlugin`], installed wherever documents are parsed, computes in
+//! [`FormulaPlugin`], installed with the `formulas` feature wherever documents
+//! are parsed, computes in
 //! [`RecordSync`](beet_core::prelude::RecordSync) between the records read
 //! into the tree and the cells written back to them, so a formula follows a
 //! record, and a cell bound to a field writes its answer to it, in one pass.

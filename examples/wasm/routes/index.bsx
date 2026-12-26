@@ -1,25 +1,16 @@
 <!--
 The wasm example home page, booting `beet-min.wasm`: the smallest binary that is
 still a beet runtime in the browser, so its program (`hello.bsx`) sticks to the core
-`<Sequence>`/`<Log>`/`CallOnReady` vocabulary. A full `<HtmlDocument>` so the route
-renders the whole document directly (no layout middleware): `<Stylesheet>` +
-`<ColorSchemeScript>` + `<ClientIoScript>` in the head, the console panel and the
-wasm loader in the body.
+`<Sequence>`/`<Log>`/`CallOnReady` vocabulary. A `<PageShell>` so the route
+renders the whole document directly (no layout middleware), the console panel and
+the wasm loader in its body.
 
 `<Wasm runtime package entry>` boots the wasm `beet` binary with its launch: the served
 package store and the entry within it, which the binary resolves and runs headless.
 `<RenderConsole>` mirrors its console output onto the page, and sits before `<Wasm>`
 so its console wrap installs before the (deferred) module boots.
 -->
-<HtmlDocument>
-	<!-- a `<Entity slot="head">` forwards all its children into the head slot;
-	     `<ColorSchemeScript>` seeds the light/dark class before paint and honors
-	     ?color-scheme=dark. -->
-	<Entity slot="head">
-		<Stylesheet/>
-		<ColorSchemeScript/>
-		<ClientIoScript/>
-	</Entity>
+<PageShell flow=ShellFlow::Document>
 	<h1>Beet in the browser</h1>
 	<p>
 		A headless beet program, compiled to wasm, running in your browser. Its
@@ -34,4 +25,4 @@ so its console wrap installs before the (deferred) module boots.
 	</p>
 	<RenderConsole/>
 	<Wasm runtime="beet-min" package="/examples/wasm" entry="hello.bsx"/>
-</HtmlDocument>
+</PageShell>

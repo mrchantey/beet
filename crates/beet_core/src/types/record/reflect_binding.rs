@@ -73,15 +73,17 @@ pub struct ReflectFieldRef {
 
 /// A component binding follows the component in a live world, but the
 /// components of an instance are fixed per instance, as its props are, and a
-/// sink leaves the need to the source beside it.
+/// sink leaves the need to the source beside it, which it makes a full
+/// runtime's: what a component does with its field is no text.
 #[cfg(feature = "serde")]
 impl NeedsRuntime for ReflectFieldRef {
-	fn boot(&self) -> BootPolicy {
+	fn need(&self) -> RuntimeNeed {
 		match (self.sink, &self.target) {
-			(true, _) | (_, BindingTarget::Instance) => BootPolicy::Never,
-			_ => BootPolicy::Immediate,
+			(true, _) | (_, BindingTarget::Instance) => RuntimeNeed::NEVER,
+			_ => RuntimeNeed::full(BootPolicy::Immediate),
 		}
 	}
+	fn follows(&self) -> bool { self.sink }
 }
 
 impl ReflectFieldRef {
@@ -197,10 +199,10 @@ pub struct ReflectSourceRef {
 /// components of an instance are fixed per instance, as its props are.
 #[cfg(feature = "serde")]
 impl NeedsRuntime for ReflectSourceRef {
-	fn boot(&self) -> BootPolicy {
+	fn need(&self) -> RuntimeNeed {
 		match self.target {
-			BindingTarget::Instance => BootPolicy::Never,
-			_ => BootPolicy::Immediate,
+			BindingTarget::Instance => RuntimeNeed::NEVER,
+			_ => RuntimeNeed::full(BootPolicy::Immediate),
 		}
 	}
 }

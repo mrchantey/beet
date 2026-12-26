@@ -37,13 +37,7 @@ pub struct WorldCall {
 pub enum WorldOp {
 	/// `await world.get(entity, component)`, replying with the component's
 	/// [`Value`] form, or with no value when the entity does not carry it.
-	Get {
-		/// The entity, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-		/// The component, as the script named it.
-		component: ReflectName,
-	},
+	Get(ComponentArgs),
 	/// `await world.entities(component)`, replying with the ids of every entity
 	/// carrying it.
 	Entities {
@@ -71,21 +65,15 @@ pub enum WorldOp {
 		value: Value,
 	},
 	/// `await world.remove(entity, component)`, replying with no value.
-	Remove {
-		/// The entity, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-		/// The component, as the script named it.
-		component: ReflectName,
-	},
+	Remove(ComponentArgs),
 	/// `await world.despawn(entity)`, replying with no value.
-	Despawn {
-		/// The entity, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-	},
+	Despawn(EntityArgs),
 	/// `await world.get_field(entity, path)`, replying with the document field's
 	/// [`Value`], or with no value when the document or field is absent.
+	///
+	/// Given a `component`, as `world.user(entity, component).get_field(path)`
+	/// gives it, the field is the user's own of the nearest one
+	/// ([`EditUserField`]), no value where they set none.
 	GetField {
 		/// The entity the binding resolves from, in [`entity_id`] form.
 		#[serde(with = "entity_id")]
@@ -93,6 +81,24 @@ pub enum WorldOp {
 		/// The field, dotted on the wire, eg `count` or `user.name`.
 		#[serde(with = "dotted")]
 		path: FieldPath,
+		/// The component the user's own field is of, as the script named it,
+		/// a record's where absent.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		component: Option<ReflectName>,
+	},
+	/// `await world.unset_field(entity, path)`, replying with no value: what
+	/// the record's default holds is put back, and of a `component` nothing of
+	/// the user's is left at the field, so what is beneath shows.
+	UnsetField {
+		/// The entity the binding resolves from, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+		/// The field, dotted on the wire, eg `count` or `user.name`.
+		#[serde(with = "dotted")]
+		path: FieldPath,
+		/// As [`GetField`](Self::GetField)'s.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		component: Option<ReflectName>,
 	},
 	/// `await world.set_field(entity, path, value)`, replying with no value.
 	SetField {
@@ -104,6 +110,9 @@ pub enum WorldOp {
 		path: FieldPath,
 		/// The value to write.
 		value: Value,
+		/// As [`GetField`](Self::GetField)'s.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		component: Option<ReflectName>,
 	},
 	/// `await world.create_record(entity, collection, value, key)`, replying
 	/// with no value: a record of `collection` created, under `key` where
@@ -122,40 +131,18 @@ pub enum WorldOp {
 	},
 	/// `await world.open_record(entity)`, replying with no value: the listed
 	/// row `entity` is, or is in, opened in every editor bound to its list.
-	OpenRecord {
-		/// The row or an entity in it, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-	},
+	OpenRecord(EntityArgs),
 	/// `await world.rename_record(entity, key)`, replying with no value: the
 	/// named record `entity` is bound to renamed `key`, else the name its
 	/// list's name field holds.
-	RenameRecord {
-		/// The record's entity or one under it, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-		/// The record's new key, its list's name field's where omitted.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		key: Option<Rkey>,
-	},
+	RenameRecord(KeyArgs),
 	/// `await world.save_record_as(entity, key)`, replying with no value:
 	/// the listed record `entity` is bound to saved as a new record of its
 	/// list's collection, under `key` where given.
-	SaveRecordAs {
-		/// The record's entity or one under it, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-		/// The new record's key, minted where absent.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		key: Option<Rkey>,
-	},
+	SaveRecordAs(KeyArgs),
 	/// `await world.revert_record(entity)`, replying with no value: the
 	/// user's patch over the listed file `entity` is bound to removed.
-	RevertRecord {
-		/// The record's entity or one under it, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-	},
+	RevertRecord(EntityArgs),
 	/// `await world.commit_record(entity, name)`, replying with no value:
 	/// the listed file `entity` is bound to written as its author's, or the
 	/// open value written as a new file `name` of the list's folder.
@@ -169,49 +156,25 @@ pub enum WorldOp {
 	},
 	/// `await world.delete_record(entity)`, replying with no value: the named
 	/// record `entity` is bound to deleted.
-	DeleteRecord {
-		/// The record's entity or one under it, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-	},
+	DeleteRecord(EntityArgs),
 	/// `await world.reset_record(entity)`, replying with no value: what is
 	/// stored of the record `entity` is bound to removed, so it reads its
 	/// default again.
-	ResetRecord {
-		/// The record's entity or one under it, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-	},
+	ResetRecord(EntityArgs),
 	/// `await world.save_draft(entity)`, replying with no value: the draft
 	/// `entity` is beneath saved into its records' owners' layers.
-	SaveDraft {
-		/// The draft's entity or one beneath it, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-	},
+	SaveDraft(EntityArgs),
 	/// `await world.discard_draft(entity)`, replying with no value: the
 	/// draft `entity` is beneath emptied with nothing written.
-	DiscardDraft {
-		/// The draft's entity or one beneath it, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-	},
+	DiscardDraft(EntityArgs),
 	/// `await world.reset_space(entity)`, replying with no value: everything
 	/// the user's space on this device holds for `entity`'s package discarded,
 	/// a refusal rejecting the call.
-	ResetSpace {
-		/// Any entity under the package, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-	},
+	ResetSpace(EntityArgs),
 	/// `await world.sync_space(entity)`, replying with no value: the user's space on
 	/// this device for `entity`'s package synced with the tables the package
 	/// designates for it, a refusal rejecting the call.
-	SyncSpace {
-		/// Any entity under the package, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-	},
+	SyncSpace(EntityArgs),
 	/// `await world.sign_in(entity, account)`, replying with no value: the
 	/// runtime's user signed in to their own account for `entity`'s package,
 	/// the page left for their server, a refusal rejecting the call.
@@ -234,27 +197,45 @@ pub enum WorldOp {
 	},
 	/// `await world.sign_out(entity)`, replying with no value: the runtime's
 	/// user signed out of their account, a refusal rejecting the call.
-	SignOut {
-		/// Any entity of the page asking, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-	},
+	SignOut(EntityArgs),
 	/// `await world.export_record(entity)`, replying with
 	/// `{ row, failure }`: the record `entity` is bound to as its layer
 	/// stores it, and why it failed, each `null` where there is none.
-	ExportRecord {
-		/// The record's entity or one under it, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-	},
+	ExportRecord(EntityArgs),
 	/// `await world.share_url(entity)`, replying with the share link of the
 	/// record `entity` is bound to under a `RecordParams`, its changes from the
 	/// defaults, rejected while too long to share.
-	ShareUrl {
-		/// The record's entity or one under it, in [`entity_id`] form.
-		#[serde(with = "entity_id")]
-		entity: Entity,
-	},
+	ShareUrl(EntityArgs),
+}
+
+/// The arguments of an operation on one entity. Operations taking the same
+/// arguments share a type, so its parse is compiled once for them all.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EntityArgs {
+	/// The entity, in [`entity_id`] form.
+	#[serde(with = "entity_id")]
+	pub entity: Entity,
+}
+
+/// The arguments of an operation on one component of an entity.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ComponentArgs {
+	/// The entity, in [`entity_id`] form.
+	#[serde(with = "entity_id")]
+	pub entity: Entity,
+	/// The component, as the script named it.
+	pub component: ReflectName,
+}
+
+/// The arguments of an operation writing a record under a key.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeyArgs {
+	/// The record's entity or one under it, in [`entity_id`] form.
+	#[serde(with = "entity_id")]
+	pub entity: Entity,
+	/// The key it is written under, the operation's own default where omitted.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub key: Option<Rkey>,
 }
 
 /// The host's answer to one [`WorldCall`].
@@ -334,7 +315,8 @@ impl WorldCall {
 			.get("id")
 			.ok_or_else(|| bevyhow!("world call carries no `id`: {call}"))?
 			.as_u64()?;
-		Self::deserialize(ValueDeserializer::new(call))
+		ValueDeserializer::new(call)
+			.read()
 			.map_err(|err| WorldReply::err(id, err))
 			.xok()
 	}
@@ -362,7 +344,7 @@ impl WorldOp {
 		let world = bridge.world().clone();
 		let config = bridge.config().clone();
 		match self {
-			Self::Get { entity, component } => {
+			Self::Get(ComponentArgs { entity, component }) => {
 				world
 					.with(move |world| {
 						WorldRead::get(world, entity, &component, &config)
@@ -414,17 +396,67 @@ impl WorldOp {
 					.await
 					.map(|_| None)
 			}
-			Self::Remove { entity, component } => world
+			Self::Remove(ComponentArgs { entity, component }) => world
 				.with(move |world| {
 					WorldWrite::remove(world, entity, &component, &config)
 				})
 				.await
 				.map(|_| None),
-			Self::Despawn { entity } => world
+			Self::Despawn(EntityArgs { entity }) => world
 				.with(move |world| WorldWrite::despawn(world, entity))
 				.await
 				.map(|_| None),
-			Self::GetField { entity, path } => {
+			Self::GetField {
+				entity,
+				path,
+				component: Some(component),
+			} => {
+				Self::user_field(
+					&world,
+					config,
+					entity,
+					component,
+					path,
+					UserFieldOp::Get,
+				)
+				.await
+			}
+			Self::SetField {
+				entity,
+				path,
+				value,
+				component: Some(component),
+			} => {
+				Self::user_field(
+					&world,
+					config,
+					entity,
+					component,
+					path,
+					UserFieldOp::Set(value),
+				)
+				.await
+			}
+			Self::UnsetField {
+				entity,
+				path,
+				component: Some(component),
+			} => {
+				Self::user_field(
+					&world,
+					config,
+					entity,
+					component,
+					path,
+					UserFieldOp::Unset,
+				)
+				.await
+			}
+			Self::GetField {
+				entity,
+				path,
+				component: None,
+			} => {
 				world
 					.with(move |world| {
 						WorldRead::get_field(world, entity, path, &config)
@@ -435,9 +467,20 @@ impl WorldOp {
 				entity,
 				path,
 				value,
+				component: None,
 			} => world
 				.with(move |world| {
 					WorldWrite::set_field(world, entity, path, value, &config)
+				})
+				.await
+				.map(|_| None),
+			Self::UnsetField {
+				entity,
+				path,
+				component: None,
+			} => world
+				.with(move |world| {
+					WorldWrite::unset_field(world, entity, path, &config)
 				})
 				.await
 				.map(|_| None),
@@ -454,25 +497,25 @@ impl WorldOp {
 				})
 				.await
 				.map(|_| None),
-			Self::OpenRecord { entity } => world
+			Self::OpenRecord(EntityArgs { entity }) => world
 				.with(move |world| {
 					WorldWrite::open_record(world, entity, &config)
 				})
 				.await
 				.map(|_| None),
-			Self::RenameRecord { entity, key } => world
+			Self::RenameRecord(KeyArgs { entity, key }) => world
 				.with(move |world| {
 					WorldWrite::rename_record(world, entity, key, &config)
 				})
 				.await
 				.map(|_| None),
-			Self::SaveRecordAs { entity, key } => world
+			Self::SaveRecordAs(KeyArgs { entity, key }) => world
 				.with(move |world| {
 					WorldWrite::save_record_as(world, entity, key, &config)
 				})
 				.await
 				.map(|_| None),
-			Self::RevertRecord { entity } => world
+			Self::RevertRecord(EntityArgs { entity }) => world
 				.with(move |world| {
 					WorldWrite::revert_record(world, entity, &config)
 				})
@@ -484,31 +527,31 @@ impl WorldOp {
 				})
 				.await
 				.map(|_| None),
-			Self::DeleteRecord { entity } => world
+			Self::DeleteRecord(EntityArgs { entity }) => world
 				.with(move |world| {
 					WorldWrite::delete_record(world, entity, &config)
 				})
 				.await
 				.map(|_| None),
-			Self::ResetRecord { entity } => world
+			Self::ResetRecord(EntityArgs { entity }) => world
 				.with(move |world| {
 					WorldWrite::reset_record(world, entity, &config)
 				})
 				.await
 				.map(|_| None),
-			Self::SaveDraft { entity } => world
+			Self::SaveDraft(EntityArgs { entity }) => world
 				.with(move |world| {
 					WorldWrite::save_draft(world, entity, &config)
 				})
 				.await
 				.map(|_| None),
-			Self::DiscardDraft { entity } => world
+			Self::DiscardDraft(EntityArgs { entity }) => world
 				.with(move |world| {
 					WorldWrite::discard_draft(world, entity, &config)
 				})
 				.await
 				.map(|_| None),
-			Self::ResetSpace { entity } => world
+			Self::ResetSpace(EntityArgs { entity }) => world
 				.with(move |world| {
 					WorldWrite::reset_space(world, entity, &config)
 				})
@@ -516,7 +559,7 @@ impl WorldOp {
 				.wait()
 				.await
 				.map(|_| None),
-			Self::SyncSpace { entity } => world
+			Self::SyncSpace(EntityArgs { entity }) => world
 				.with(move |world| {
 					WorldWrite::sync_space(world, entity, &config)
 				})
@@ -540,13 +583,13 @@ impl WorldOp {
 				.wait()
 				.await
 				.map(|_| None),
-			Self::SignOut { entity } => world
+			Self::SignOut(EntityArgs { entity }) => world
 				.with(move |world| WorldWrite::sign_out(world, entity, &config))
 				.await?
 				.wait()
 				.await
 				.map(|_| None),
-			Self::ExportRecord { entity } => world
+			Self::ExportRecord(EntityArgs { entity }) => world
 				.with(move |world| {
 					WorldWrite::export_record(world, entity, &config)
 				})
@@ -554,7 +597,7 @@ impl WorldOp {
 				.wait()
 				.await
 				.map(Some),
-			Self::ShareUrl { entity } => world
+			Self::ShareUrl(EntityArgs { entity }) => world
 				.with(move |world| {
 					WorldWrite::share_url(world, entity, &config)
 				})
@@ -563,6 +606,27 @@ impl WorldOp {
 				.await
 				.map(Some),
 		}
+	}
+
+	/// Do `op` to the user's own `path` of the nearest `component` above
+	/// `entity`, waiting with no world access held.
+	async fn user_field(
+		world: &AsyncWorld,
+		config: ScriptConfig,
+		entity: Entity,
+		component: ReflectName,
+		path: FieldPath,
+		op: UserFieldOp,
+	) -> Result<Option<Value>> {
+		world
+			.with(move |world| {
+				WorldWrite::edit_user_field(
+					world, entity, &component, path, op, &config,
+				)
+			})
+			.await?
+			.wait()
+			.await
 	}
 
 	/// Check `value` against whatever `ident` declared, coercing it where the
@@ -828,10 +892,10 @@ mod test {
 	fn wire_tags_are_stable() {
 		json_ext::to_string(&WorldCall {
 			id: 1,
-			op: WorldOp::Remove {
+			op: WorldOp::Remove(ComponentArgs {
 				entity: entity_id::decode("42v1").unwrap(),
 				component: ReflectName::new("Name"),
-			},
+			}),
 		})
 		.unwrap()
 		.xpect_eq(

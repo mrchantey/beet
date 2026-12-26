@@ -1,16 +1,16 @@
 //! The browser half of the deploy skill's client verification (check `b`),
 //! the in-house replacement for the retired playwright `verify_client.js`:
 //! drive the live site through the webdriver, fail on any client error, and
-//! prove the counter page's first paint and its click round trip through the
-//! runtime it boots, the logo designer's first paint and shared url, the palette editor's
+//! prove the counter page's first paint and its click round trip with no wasm
+//! asked for, the logo designer's first paint and shared url, the palette editor's
 //! stored key (the inspector aimed at the site's theme), the header logo
 //! following the page's tone variables, the home
 //! page's visit count, in-page navigability, stage-specific visibility of the
 //! unlisted docs, asset store topology and the desktop and mobile layouts.
 //!
-//! The counter and the color schemes page boot the site's runtime on load;
-//! `tests/site.rs` holds the in-process suite proving their adoption and that
-//! every other page boots only on intent.
+//! The color schemes page and the logo designer boot the site's runtime on
+//! load; `tests/site.rs` holds the in-process suite proving their adoption and
+//! that no other page boots.
 //!
 //! Three collectors gate the whole run, attached before the first navigation
 //! so nothing slips past: console errors (which include uncaught exceptions,
@@ -62,8 +62,6 @@ async fn verifies_client() {
 	// the sentence, since the locator is an exact innerText match
 	page.find_text("You have clicked 0 times.").await;
 	page.find_text("Less").await;
-	until_booted(&page).await;
-	cross_log!("stage: counter booted");
 	// the round trip: a click runs the button's script, the count
 	// repainting in place
 	page.find_text("More").await.click().await.unwrap();
@@ -72,6 +70,16 @@ async fn verifies_client() {
 	page.find_text("You have clicked 2 times.").await;
 	page.find_text("Less").await.click().await.unwrap();
 	page.find_text("You have clicked 1 times.").await;
+	// all of it the thin runtime's
+	responses
+		.drain()
+		.into_iter()
+		.filter(|response| {
+			response.is_error() || response.url.to_string().contains(".wasm")
+		})
+		.map(|response| format!("{} {}", response.status, response.url))
+		.collect::<Vec<_>>()
+		.xpect_empty();
 
 	cross_log!("stage: counter done");
 	verify_logo_designer(&page, &base).await;

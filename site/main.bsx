@@ -116,6 +116,11 @@ pages" and "The deploy" below).
 
 ## Live pages
 
+A page whose user only sets values, ie the counter (`/docs/design/counter`)
+and the header's scheme toggle on every page, is served by the site's thin
+runtime (`beet-thin`): its scripts run, and what they write is kept, with no
+wasm. `<ServeScriptSandbox/>` serves the document they run in.
+
 A page holding something a live world runs boots the site's runtime on this
 same entry in the tab. The `<Package>` above declares it, `beet-site`, the
 page set with the embedded QuickJS engine (`web_ui` and `quickjs`), so a
@@ -130,10 +135,9 @@ the tab boots that same release by record and compiles nothing, and
 the package record holds. The layout's `<Wasm/>` (`templates/Layout.bsx`)
 is the loader: the served page boots under `--server=dom` at its own url and
 is adopted as it stands, so a visitor never waits on wasm for a page that is
-not blank. Today that is the counter (`/docs/design/counter`) and the color
-schemes page's inspector (`/docs/design/color_schemes`), and the header's
-scheme toggle on every page, which boots on intent, the first click; beyond
-it, no other page needs a live world. A user's theme lives in
+not blank. Those are the color schemes page's inspector
+(`/docs/design/color_schemes`) and the logo designer (`/docs/design/logo`).
+A user's theme lives in
 their records, a patch for this site in the IndexedDB user tables the entry
 declares for a browser or one for everywhere in their home, and the service
 worker (`<ServiceWorker/>`, runtime `beet-sw`) answers the pages of a user
@@ -429,7 +433,8 @@ binary serves the records and the comments (`atproto`).
      deploy's `<WasmRuntime/>`), the page set with the embedded engine, so a
      page's scripts run in the one engine the build and the terminal run them
      in, and the player, so the splash plays live once a page boots and in the
-     logo designer; the service worker answering a returning user's pages; and the
+     logo designer; the service worker answering a returning user's pages; the
+     thin runtime serving a page of values with no wasm; and the
      server the box runs (the deploy's `<NativeRuntime/>`). The Worker is no
      runtime of the package: its deploy builds it, with the features its
      `<CloudflareWorkerBlock>` names. Each binary rendering pages carries
@@ -438,6 +443,7 @@ binary serves the records and the comments (`atproto`).
 <Package name="beet-site" version="0.0.9">
 	<Runtime name="beet-site" platform="browser" features=["web_ui", "quickjs", "player"]/>
 	<Runtime name="beet-sw" platform="browser" features=["web_sw", "static_player"]/>
+	<Runtime name="beet-thin" platform="thin-web"/>
 	<Runtime name="beet-site-server" platform="linux-x64" features=["aws", "ssh", "geoip", "atproto", "sqlite", "static_player"]/>
 </Package>
 <!-- `assets/` is hydrated from the shared bucket and gitignored, and still
@@ -633,6 +639,8 @@ binary serves the records and the comments (`atproto`).
 			     through, and the runtime itself, see "Live pages" above -->
 			<Route path="package" {ServePackage}/>
 			<ServeRuntimes cache="1h"/>
+			<!-- where the thin runtime runs a page's scripts -->
+			<ServeScriptSandbox/>
 			<!-- the origin's service worker, this entry again with no DOM,
 			     registered by the layout's `<ServiceWorkerScript/>`: a user
 			     who set a theme, here or everywhere, is answered by it, the

@@ -199,6 +199,11 @@
 //!   binding first syncs. Under a `ServerPlugin` each is
 //!   declared, optional and typed as its field, on its document's root, so
 //!   `--help` lists it and `RejectUnknownParams` accepts it
+//! - `$user:Type.field` is what the user set of the nearest component of the
+//!   type, a [`UserFieldRef`], read one way and null where they set nothing,
+//!   ie `<button title=$user:Theme.scheme/>` naming the scheme they chose,
+//!   whatever scheme the page's author did. A script reads and writes the
+//!   same by `target.user("Theme")`
 //!
 //! Bindings work in attribute position (`value=$res:Theme.contrast`), text
 //! position (`{$record:name}`), as a component's field, a tag's attribute

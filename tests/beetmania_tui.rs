@@ -166,7 +166,7 @@ async fn homepage_boots_with_chrome() {
 	// the layout's chrome renders: the header brand and the sidebar. The
 	// brand is `title-large` (1.375rem), so on the terminal it renders fullwidth.
 	frame.as_str().xpect_contains("Ｂｅｅｔｍａｎｉａ");
-	// the terminal target seeds the dark scheme (no web color-scheme script).
+	// the terminal target seeds the dark scheme (the web leaves it to the OS).
 	host.has_class("dark-scheme").xpect_true();
 }
 

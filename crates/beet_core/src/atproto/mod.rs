@@ -35,6 +35,9 @@
 //! - the `group` module, an atmosphere group's records: [`MembershipRecord`],
 //!   [`RoleRecord`] and [`GroupPolicy`], and [`MemberAccess`], what they make
 //!   one account in one space
+//! - the `label` module, a [`LabelRecord`] of a [`LabelSubject`] and what the
+//!   [`Takedowns`] among them hide, and the `moderation` module, a group's
+//!   [`RuleRecord`]s and its queue of reports
 //! - [`Provenance`], what a beet record or a derived file was computed from
 //!
 //! # Words
@@ -84,8 +87,12 @@ mod group;
 #[cfg(feature = "serde")]
 mod group_join;
 #[cfg(feature = "serde")]
+mod label;
+#[cfg(feature = "serde")]
 mod lexicon;
 mod lexicon_def;
+#[cfg(feature = "serde")]
+mod moderation;
 mod nsid;
 mod open_union;
 mod permission_set;
@@ -113,8 +120,12 @@ pub use group::*;
 #[cfg(feature = "serde")]
 pub use group_join::*;
 #[cfg(feature = "serde")]
+pub use label::*;
+#[cfg(feature = "serde")]
 pub use lexicon::*;
 pub use lexicon_def::*;
+#[cfg(feature = "serde")]
+pub use moderation::*;
 pub use nsid::*;
 pub use open_union::*;
 pub use permission_set::*;

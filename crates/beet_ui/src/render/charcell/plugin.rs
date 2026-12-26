@@ -39,7 +39,7 @@ impl Plugin for CharcellTuiPlugin {
 		app.add_message::<bevy::window::CursorMoved>();
 		// browser-like form behavior: editable controls and submit, so a live
 		// TUI's `<form>`/`<select>` work out of the box.
-		#[cfg(feature = "template")]
+		#[cfg(feature = "controls")]
 		app.install_types::<crate::prelude::FormPlugin>();
 		app.install_types::<(
 			CharcellPlugin,

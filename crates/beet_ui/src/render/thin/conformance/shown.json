@@ -1,0 +1,120 @@
+[
+	{
+		"name": "null",
+		"given": null,
+		"expect": "null"
+	},
+	{
+		"name": "true",
+		"given": true,
+		"expect": "true"
+	},
+	{
+		"name": "false",
+		"given": false,
+		"expect": "false"
+	},
+	{
+		"name": "an integer",
+		"given": -42,
+		"expect": "-42"
+	},
+	{
+		"name": "the widest integer",
+		"given": 9007199254740991,
+		"expect": "9007199254740991"
+	},
+	{
+		"name": "a float",
+		"given": {
+			"$type": "org.beet.core#float",
+			"value": "1.5"
+		},
+		"expect": "1.5"
+	},
+	{
+		"name": "a whole float has no point",
+		"given": {
+			"$type": "org.beet.core#float",
+			"value": "1"
+		},
+		"expect": "1"
+	},
+	{
+		"name": "a small float has no exponent",
+		"given": {
+			"$type": "org.beet.core#float",
+			"value": "0.0000001"
+		},
+		"expect": "0.0000001"
+	},
+	{
+		"name": "a string is itself",
+		"given": "plant <beets>",
+		"expect": "plant <beets>"
+	},
+	{
+		"name": "an empty string",
+		"given": "",
+		"expect": ""
+	},
+	{
+		"name": "a list",
+		"given": [
+			1,
+			"two",
+			null
+		],
+		"expect": "[1, two, null]"
+	},
+	{
+		"name": "an empty list",
+		"given": [],
+		"expect": "[]"
+	},
+	{
+		"name": "a map is sorted",
+		"given": {
+			"b": 2,
+			"a": 1
+		},
+		"expect": "{a: 1, b: 2}"
+	},
+	{
+		"name": "a map is sorted by code point",
+		"given": {
+			"𐀀": 1,
+			"￿": 2,
+			"10": 3,
+			"9": 4
+		},
+		"expect": "{10: 3, 9: 4, ￿: 2, 𐀀: 1}"
+	},
+	{
+		"name": "an empty map",
+		"given": {},
+		"expect": "{}"
+	},
+	{
+		"name": "nested",
+		"given": {
+			"rows": [
+				{
+					"done": true,
+					"weight": {
+						"$type": "org.beet.core#float",
+						"value": "0.5"
+					}
+				}
+			]
+		},
+		"expect": "{rows: [{done: true, weight: 0.5}]}"
+	},
+	{
+		"name": "a map whose key a prototype has",
+		"given": {
+			"constructor": 1
+		},
+		"expect": "{constructor: 1}"
+	}
+]

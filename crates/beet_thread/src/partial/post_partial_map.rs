@@ -25,6 +25,11 @@ impl PostPartialMap {
 	/// Apply a stream of partial items against the post map, producing
 	/// [`PostChanges`] describing what was created or modified.
 	/// Also registers call_id and response_item mappings for new posts.
+	///
+	/// A finished post never changes, since its store writes it once: a
+	/// partial naming one again is dropped, ie the whole response some
+	/// providers end on. A mapper finishes a post only by what is last to
+	/// change it.
 	pub fn apply_posts(
 		&mut self,
 		posts: &mut HashMap<PostId, Post>,
@@ -43,11 +48,22 @@ impl PostPartialMap {
 				let post = posts.get_mut(&post_id).ok_or_else(|| {
 					bevyhow!("no post {post_id} for the response item {key:?}")
 				})?;
+				if !post.in_progress() {
+					continue;
+				}
 				let before = post.clone();
 				post.set_status(status);
 				self.apply_partial_content(&key, content, post)?;
 				if *post != before {
-					changes.modified.push(post.clone());
+					// one made by these same partials is created as it now is
+					match changes
+						.created
+						.iter_mut()
+						.find(|created| created.id() == post_id)
+					{
+						Some(created) => *created = post.clone(),
+						None => changes.modified.push(post.clone()),
+					}
 				}
 			} else {
 				// create new post
@@ -437,5 +453,70 @@ impl PostPartialMap {
 			}
 		}
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// The changes `partials`, each a status and a text, make to one post.
+	fn apply(
+		map: &mut PostPartialMap,
+		posts: &mut HashMap<PostId, Post>,
+		thread: ThreadId,
+		partials: &[(PostStatus, &str)],
+	) -> PostChanges {
+		let partials = partials.iter().map(|(status, text)| PostPartial {
+			key: PostPartialKey::Single {
+				responses_id: "text".into(),
+			},
+			status: *status,
+			content: PartialContent::TextDone {
+				text: text.to_string(),
+				logprobs: Vec::new(),
+			},
+		});
+		map.apply_posts(posts, &ActorId::AGENT, thread, partials)
+			.unwrap()
+	}
+
+	/// A finished post is written to its store once, so nothing changes it.
+	#[beet_core::test]
+	fn a_finished_post_never_changes() {
+		let mut map = PostPartialMap::new();
+		let mut posts = default();
+		let thread = ThreadId::now();
+		for (partial, changed) in [
+			((PostStatus::InProgress, "one"), true),
+			((PostStatus::Completed, "one two"), true),
+			((PostStatus::Interrupted, "one two"), false),
+			((PostStatus::Completed, "three"), false),
+		] {
+			apply(&mut map, &mut posts, thread, &[partial])
+				.is_empty()
+				.xpect_eq(!changed);
+		}
+		let post = posts.values().next().unwrap();
+		post.status().xpect_eq(PostStatus::Completed);
+		post.to_string().xpect_eq("one two");
+	}
+
+	/// A post made and finished at once is created finished.
+	#[beet_core::test]
+	fn a_post_made_and_finished_at_once_is_created_finished() {
+		let changes = apply(
+			&mut PostPartialMap::new(),
+			&mut default(),
+			ThreadId::now(),
+			&[
+				(PostStatus::InProgress, "one"),
+				(PostStatus::Completed, "one two"),
+			],
+		);
+		changes.modified.len().xpect_eq(0);
+		changes.created.len().xpect_eq(1);
+		changes.created[0].status().xpect_eq(PostStatus::Completed);
 	}
 }

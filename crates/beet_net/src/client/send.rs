@@ -121,6 +121,12 @@ pub(super) fn check_https_features(_req: &Request) -> Result {
 /// the browser's fetch never is ([`async_ext::assume_send`]).
 #[allow(unused)]
 async fn send_http(request: Request) -> Result<Response> {
+	#[cfg(feature = "std")]
+	let request = match OutboundHosts::admit(request.url())? {
+		// where a redirect leads is nothing anybody declared
+		true => request.with_redirects(Redirects::None),
+		false => request,
+	};
 	let send = Request::try_install_default_http_client()?;
 	cfg_if! {
 		if #[cfg(feature = "std")] {

@@ -437,6 +437,7 @@ async fn devices_racing_in_a_space_keep_every_change() {
 			key: key.clone(),
 			value,
 			author: None,
+			labels: Vec::new(),
 		}
 		.into_row(&notes())
 		.unwrap();

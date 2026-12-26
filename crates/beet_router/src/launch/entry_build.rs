@@ -792,6 +792,30 @@ async fn load_onto(
 	OK
 }
 
+/// Open what this device keeps of its one user, before a package reads anything
+/// of theirs: a browser's home, under every package it opens, and the account
+/// they are signed in to. Answers whether to go on and load the package, see
+/// [`UserSignIn::open`]. Nothing in a runtime that is no one person's.
+///
+/// ## Errors
+/// Errors as [`HomeTableStore::device`] does.
+pub async fn open_user(world: &AsyncWorld) -> Result<bool> {
+	if let Some(home) = HomeTableStore::device()? {
+		world
+			.with(move |world: &mut World| {
+				world.global_mut().insert(home);
+			})
+			.await;
+	}
+	cfg_if! {
+		if #[cfg(feature = "atproto")] {
+			UserSignIn::open(world).await.xok()
+		} else {
+			true.xok()
+		}
+	}
+}
+
 /// What a launch loads, the whole of what `beet` runs after resolving its
 /// entry, so a test boots the exact launch path: the entry onto a root
 /// claiming the package store ([`PackageStore`]), and where `watch` asks
@@ -996,6 +1020,15 @@ pub(crate) mod test_package {
 	) -> Entity {
 		let resolved =
 			ResolvedEntry::source(store.clone(), fwd_path!("main.bsx"));
+		load_resolved(world, resolved, root).await
+	}
+
+	/// `resolved` loaded and settled, `root` landing on its root.
+	pub async fn load_resolved(
+		world: &mut World,
+		resolved: ResolvedEntry,
+		root: impl 'static + Send + Bundle,
+	) -> Entity {
 		let root = world
 			.run_async_local_then(async move |world| {
 				load_entry(

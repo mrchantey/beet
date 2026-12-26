@@ -22,14 +22,18 @@ use beet_ui::prelude::Reset;
 ///
 /// The head is the route's [`RouteHead`] (its title, meta, icons and social
 /// card), with the web-only chrome (the [`Stylesheet`] CSS bake,
-/// preflight/reset, the color-scheme script) emitted only for the HTML
+/// preflight/reset) emitted only for the HTML
 /// target, since `<head>` is `display: none` in the terminal and baking the
 /// rule set there is pure cost. The page's channel script
 /// ([`ClientIoScript`]) joins it, so every page served through the shell
 /// reloads on a watched change without opting in; it renders nothing unless a
 /// launch watches its store (`--watch`) and the entry declares the channel's
-/// route. [`PageClasses`] themes the body per request, so `--color-scheme`
-/// reaches a page.
+/// route.
+///
+/// The page wears the scheme `?color-scheme` pins, else the one its user set,
+/// else the OS's: on the web a class of the document's root
+/// ([`ColorScheme::user_class`]), on a terminal the body's
+/// ([`PageClasses`]).
 ///
 /// One named slot, `head`: extra head content appended to the chrome (a
 /// page's `<Wasm>` launch, a font). The default slot is the body.
@@ -62,14 +66,22 @@ pub fn PageShell(
 	themes: AncestorQuery<&Theme>,
 ) -> Result<impl Bundle> {
 	let cx = stack.current();
-	let body_classes =
-		PageClasses::resolve(cx.parts(), themes.get(entity).ok())?;
-	let html_head = cx.parts().accepts(MediaType::Html).then(|| {
+	let is_html = cx.parts().accepts(MediaType::Html);
+	// a document's scheme is its root's, where the browser's own paint and
+	// the OS's preference meet it, a terminal page's the body's
+	let body_classes = match is_html {
+		true => Classes::new([classes::PAGE]),
+		false => PageClasses::resolve(cx.parts(), themes.get(entity).ok())?,
+	};
+	let scheme = ColorScheme::user_class().into_attribute(
+		"class",
+		ColorSchemeParams::of(cx.parts()).map(ColorScheme::into_pin),
+	);
+	let html_head = is_html.then(|| {
 		rsx! {
 			<Preflight/>
 			<Reset/>
 			<Stylesheet/>
-			<ColorSchemeScript/>
 		}
 	});
 	// the page's channel script, compiled to nothing without the channel's
@@ -102,7 +114,7 @@ pub fn PageShell(
 	);
 	rsx! {
 		<!DOCTYPE html>
-		<html lang="en">
+		<html lang="en" {scheme}>
 			<RouteHead>
 				{html_head}
 				{client_io}

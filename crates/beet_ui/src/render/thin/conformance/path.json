@@ -1,0 +1,306 @@
+[
+	{
+		"name": "a key",
+		"given": {
+			"value": {
+				"count": 3,
+				"user": {
+					"name": "Ada",
+					"tags": [
+						"a",
+						"b"
+					]
+				},
+				"10": "ten",
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				},
+				"none": null
+			},
+			"path": "count"
+		},
+		"expect": 3
+	},
+	{
+		"name": "two keys",
+		"given": {
+			"value": {
+				"count": 3,
+				"user": {
+					"name": "Ada",
+					"tags": [
+						"a",
+						"b"
+					]
+				},
+				"10": "ten",
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				},
+				"none": null
+			},
+			"path": "user.name"
+		},
+		"expect": "Ada"
+	},
+	{
+		"name": "an index",
+		"given": {
+			"value": {
+				"count": 3,
+				"user": {
+					"name": "Ada",
+					"tags": [
+						"a",
+						"b"
+					]
+				},
+				"10": "ten",
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				},
+				"none": null
+			},
+			"path": "user.tags.[1]"
+		},
+		"expect": "b"
+	},
+	{
+		"name": "a key of digits",
+		"given": {
+			"value": {
+				"count": 3,
+				"user": {
+					"name": "Ada",
+					"tags": [
+						"a",
+						"b"
+					]
+				},
+				"10": "ten",
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				},
+				"none": null
+			},
+			"path": "10"
+		},
+		"expect": "ten"
+	},
+	{
+		"name": "empty segments are dropped",
+		"given": {
+			"value": {
+				"count": 3,
+				"user": {
+					"name": "Ada",
+					"tags": [
+						"a",
+						"b"
+					]
+				},
+				"10": "ten",
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				},
+				"none": null
+			},
+			"path": ".user..name."
+		},
+		"expect": "Ada"
+	},
+	{
+		"name": "the whole value",
+		"given": {
+			"value": {
+				"a": 1
+			},
+			"path": ""
+		},
+		"expect": {
+			"a": 1
+		}
+	},
+	{
+		"name": "a null is there",
+		"given": {
+			"value": {
+				"count": 3,
+				"user": {
+					"name": "Ada",
+					"tags": [
+						"a",
+						"b"
+					]
+				},
+				"10": "ten",
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				},
+				"none": null
+			},
+			"path": "none"
+		},
+		"expect": null
+	},
+	{
+		"name": "a missing key",
+		"given": {
+			"value": {
+				"count": 3,
+				"user": {
+					"name": "Ada",
+					"tags": [
+						"a",
+						"b"
+					]
+				},
+				"10": "ten",
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				},
+				"none": null
+			},
+			"path": "missing"
+		}
+	},
+	{
+		"name": "past the end of a list",
+		"given": {
+			"value": {
+				"count": 3,
+				"user": {
+					"name": "Ada",
+					"tags": [
+						"a",
+						"b"
+					]
+				},
+				"10": "ten",
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				},
+				"none": null
+			},
+			"path": "user.tags.[2]"
+		}
+	},
+	{
+		"name": "a key of a list",
+		"given": {
+			"value": {
+				"count": 3,
+				"user": {
+					"name": "Ada",
+					"tags": [
+						"a",
+						"b"
+					]
+				},
+				"10": "ten",
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				},
+				"none": null
+			},
+			"path": "user.tags.length"
+		}
+	},
+	{
+		"name": "a key of a string",
+		"given": {
+			"value": {
+				"count": 3,
+				"user": {
+					"name": "Ada",
+					"tags": [
+						"a",
+						"b"
+					]
+				},
+				"10": "ten",
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				},
+				"none": null
+			},
+			"path": "user.name.length"
+		}
+	},
+	{
+		"name": "an index of a map",
+		"given": {
+			"value": {
+				"count": 3,
+				"user": {
+					"name": "Ada",
+					"tags": [
+						"a",
+						"b"
+					]
+				},
+				"10": "ten",
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				},
+				"none": null
+			},
+			"path": "user.[0]"
+		}
+	},
+	{
+		"name": "a part of a float",
+		"given": {
+			"value": {
+				"count": 3,
+				"user": {
+					"name": "Ada",
+					"tags": [
+						"a",
+						"b"
+					]
+				},
+				"10": "ten",
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				},
+				"none": null
+			},
+			"path": "weight.value"
+		}
+	},
+	{
+		"name": "a key a prototype has",
+		"given": {
+			"value": {
+				"count": 3,
+				"user": {
+					"name": "Ada",
+					"tags": [
+						"a",
+						"b"
+					]
+				},
+				"10": "ten",
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				},
+				"none": null
+			},
+			"path": "constructor"
+		}
+	}
+]

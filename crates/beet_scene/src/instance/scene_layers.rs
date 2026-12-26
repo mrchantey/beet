@@ -207,9 +207,70 @@ impl SceneLayers {
 		world.trigger(LayersRefreshed);
 	}
 
-	/// System: read every layer again each time another runtime of this
-	/// origin writes its user's records ([`RecordsChannel`]), so a tab
-	/// shows what another tab wrote. Only a browser's runtimes share a
+	/// How many times what the layers hold has moved, so what is derived from
+	/// them ([`set_of`](Self::set_of)) is derived again.
+	pub fn epoch(world: &World) -> u64 {
+		world
+			.get_resource::<Self>()
+			.map_or(0, |layers| layers.epoch)
+	}
+
+	/// The fields the user of `subject` set of the `component` on `holder`,
+	/// those they set everywhere with this site's laid over them
+	/// ([`UserReach`]), null where they set none, and until the layers holding
+	/// them have been read, asked for here where no scene has. The author's
+	/// value is no part of it.
+	///
+	/// A `holder` no scene built, the global entity's own ie, has only what
+	/// they set everywhere.
+	pub fn set_of(
+		world: &mut World,
+		subject: Entity,
+		holder: Entity,
+		component: &DefId,
+	) -> Value {
+		let Some(records) =
+			world.with_state::<RecordsQuery, _>(|query| query.of(subject))
+		else {
+			return Value::Null;
+		};
+		let site =
+			UserFields::new(world, holder, component.clone(), UserReach::Site)
+				.ok();
+		let collection = component.collection();
+		if Self::has_home(&records) {
+			Self::ask_home(world, &records, vec![collection.clone()]);
+		}
+		let layers = world.get_resource_or_init::<Self>();
+		let Some(read) = layers.reads.get(&Self::key(&records)) else {
+			return Value::Null;
+		};
+		let mut fields = read
+			.home
+			.get(&collection)
+			.cloned()
+			.flatten()
+			.unwrap_or_default();
+		if let Some(site) = site
+			&& let Some(target) = site.target()
+			&& let Some(patches) = &read.patches
+		{
+			for layer in [Layer::User, Layer::Session] {
+				for held in patches.iter().filter(|held| {
+					held.layer() == layer && held.patch().target() == target
+				}) {
+					if let PatchOp::Set(value) = held.patch().op() {
+						fields.merge(value.clone());
+					}
+				}
+			}
+		}
+		fields
+	}
+
+	/// System: read every layer and each record shown again each time another
+	/// runtime of this origin writes its user's records ([`RecordsChannel`]),
+	/// so a tab shows what another tab wrote. Only a browser's runtimes share a
 	/// user's records, so elsewhere, a Worker included, it listens for
 	/// nothing.
 	pub(crate) fn follow_other_runtimes(mut commands: Commands) {
@@ -220,7 +281,12 @@ impl SceneLayers {
 			};
 			// parked on another runtime's write, so a settle reads it idle
 			while AsyncSpawner::idle(written.next()).await.is_some() {
-				world.with(Self::refresh).await;
+				world
+					.with(|world: &mut World| {
+						Self::refresh(world);
+						LayeredRecord::follow(world);
+					})
+					.await;
 			}
 			OK
 		});
@@ -442,7 +508,7 @@ impl SceneLayers {
 		body: &SceneBody,
 	) -> Option<(Arc<Vec<LayerPatch>>, HashMap<Nsid, Value>)> {
 		let key = Self::key(records);
-		let wanted = Self::home_collections(body, records);
+		Self::ask_home(world, records, Self::home_collections(body, records));
 		// asking is no change of what is read, so nothing following the layers
 		// reads again for it
 		let mut layers = world.resource_mut::<Self>();
@@ -455,14 +521,6 @@ impl SceneLayers {
 		if ask_patches {
 			read.reading = true;
 		}
-		let ask_home = wanted
-			.into_iter()
-			.filter(|collection| {
-				!read.home.contains_key(collection)
-					&& !read.asking.contains(collection)
-			})
-			.collect::<Vec<_>>();
-		read.asking.extend(ask_home.iter().cloned());
 		let ready = read.patches.clone().filter(|_| read.asking.is_empty());
 		let home = read
 			.home
@@ -477,50 +535,76 @@ impl SceneLayers {
 				Self::read_again(&world, records).await
 			});
 		}
-		if !ask_home.is_empty() {
-			let records = records.clone();
-			world.run_async_local(async move |world: AsyncWorld| -> Result {
-				let mut answered = Vec::new();
-				let mut failures = Vec::new();
-				for collection in ask_home {
-					// one unread lays nothing, and the failure is said
-					let value = match records.home(&collection).await {
-						Ok(value) => value,
-						Err(err) => {
-							failures.push(err);
-							None
-						}
-					};
-					answered.push((collection, value));
-				}
-				world
-					.with(move |world: &mut World| {
-						for err in failures {
-							world.handle_command_error::<Self>(err);
-						}
-						let mut layers = world.resource_mut::<Self>();
-						let read = layers.reads.entry(key).or_default();
-						for (collection, value) in answered {
-							read.asking.remove(&collection);
-							read.home.insert(collection, value);
-						}
-						layers.epoch += 1;
-					})
-					.await;
-				OK
-			});
-		}
 		ready.map(|patches| (patches, home))
+	}
+
+	/// Whether `records` reads its user's home.
+	fn has_home(records: &Records) -> bool {
+		records
+			.stores()
+			.iter()
+			.any(|(layer, _)| *layer == Layer::Home)
+	}
+
+	/// Ask the home `records` reads for its record of each of `wanted` not
+	/// asked for yet.
+	fn ask_home(world: &mut World, records: &Records, wanted: Vec<Nsid>) {
+		let key = Self::key(records);
+		let mut layers = world.get_resource_or_init::<Self>();
+		// no change of what is read, as in `read_for`
+		let read = layers
+			.bypass_change_detection()
+			.reads
+			.entry(key.clone())
+			.or_default();
+		let ask = wanted
+			.into_iter()
+			.filter(|collection| {
+				!read.home.contains_key(collection)
+					&& !read.asking.contains(collection)
+			})
+			.collect::<Vec<_>>();
+		if ask.is_empty() {
+			return;
+		}
+		read.asking.extend(ask.iter().cloned());
+		let records = records.clone();
+		world.run_async_local(async move |world: AsyncWorld| -> Result {
+			let mut answered = Vec::new();
+			let mut failures = Vec::new();
+			for collection in ask {
+				// one unread lays nothing, and the failure is said
+				let value = match records.home(&collection).await {
+					Ok(value) => value,
+					Err(err) => {
+						failures.push(err);
+						None
+					}
+				};
+				answered.push((collection, value));
+			}
+			world
+				.with(move |world: &mut World| {
+					for err in failures {
+						world.handle_command_error::<Self>(err);
+					}
+					let mut layers = world.resource_mut::<Self>();
+					let read = layers.reads.entry(key).or_default();
+					for (collection, value) in answered {
+						read.asking.remove(&collection);
+						read.home.insert(collection, value);
+					}
+					layers.epoch += 1;
+				})
+				.await;
+			OK
+		});
 	}
 
 	/// The collection of each component type `body` holds, which a record
 	/// of the user's home may lay over: none where no home is read.
 	fn home_collections(body: &SceneBody, records: &Records) -> Vec<Nsid> {
-		if !records
-			.stores()
-			.iter()
-			.any(|(layer, _)| *layer == Layer::Home)
-		{
+		if !Self::has_home(records) {
 			return Vec::new();
 		}
 		let inline = Record::inline_def();

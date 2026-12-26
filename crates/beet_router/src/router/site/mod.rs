@@ -63,12 +63,15 @@ mod syndication;
 #[cfg(feature = "std")]
 mod serve_runtimes;
 // `<ServeScriptSandbox>`: the document a page runs its scripts in
-#[cfg(all(feature = "std", feature = "scripting"))]
+#[cfg(feature = "std")]
 mod serve_script_sandbox;
 // `<ServiceWorker>` and `<ServiceWorkerScript>`: a page load answered
 // local first by a runtime in the origin's service worker
 #[cfg(feature = "std")]
 mod service_worker;
+// what a site answers and derives beyond its pages, turned on by `site`
+#[cfg(feature = "site")]
+mod site_plugin;
 // what a layout, or a thread route, names: a document or a rust template
 #[cfg(feature = "std")]
 mod template_source;
@@ -84,7 +87,7 @@ mod wasm;
 // only since `ffmpeg` encodes it
 #[cfg(all(feature = "vector_video", not(target_arch = "wasm32")))]
 mod video_derivation;
-#[cfg(all(feature = "std", feature = "json", feature = "scene"))]
+#[cfg(all(feature = "site", feature = "json", feature = "scene"))]
 mod visits;
 
 #[cfg(feature = "vector")]
@@ -113,7 +116,7 @@ pub use route_form::*;
 pub use script_derivation::*;
 #[cfg(feature = "std")]
 pub use serve_runtimes::*;
-#[cfg(all(feature = "std", feature = "scripting"))]
+#[cfg(feature = "std")]
 pub use serve_script_sandbox::*;
 #[cfg(feature = "std")]
 pub use server_island::*;
@@ -121,6 +124,8 @@ pub use server_island::*;
 pub use service_worker::*;
 #[cfg(feature = "std")]
 pub use sidebar::*;
+#[cfg(feature = "site")]
+pub use site_plugin::*;
 #[cfg(feature = "std")]
 pub use social_cards::*;
 #[cfg(feature = "vector_audio")]
@@ -133,7 +138,7 @@ pub use template_source::*;
 pub use tone_derivation::*;
 #[cfg(all(feature = "vector_video", not(target_arch = "wasm32")))]
 pub use video_derivation::*;
-#[cfg(all(feature = "std", feature = "json", feature = "scene"))]
+#[cfg(all(feature = "site", feature = "json", feature = "scene"))]
 pub use visits::*;
 #[cfg(feature = "std")]
 pub use wasm::*;

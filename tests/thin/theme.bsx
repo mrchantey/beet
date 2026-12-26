@@ -1,0 +1,7 @@
+<!-- what its user chose of the page's theme, an author's own being no choice,
+     set and unset by a script -->
+<main {Theme{scheme:"dark"}}>
+	<p>scheme {$user:Theme.scheme}</p>
+	<button bx:event:click="target.user('Theme').set_field('scheme', 'Light')">Light</button>
+	<button bx:event:click="target.user('Theme').unset_field('scheme')">Auto</button>
+</main>

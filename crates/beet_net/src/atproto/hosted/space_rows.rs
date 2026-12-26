@@ -184,6 +184,73 @@ impl TableStoreRow for HostedJoinRequest {
 	fn key(&self) -> TableKey { self.request.member.as_str().into() }
 }
 
+/// Something in the queue of the group the account is, told to nobody but its
+/// moderators.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedModSubject {
+	/// It as the queue has it.
+	pub view: SubjectView,
+}
+
+impl TableStoreRow for HostedModSubject {
+	fn table_name() -> SmolStr { "pds_mod_subject".into() }
+	fn key(&self) -> TableKey { self.view.subject.to_string().into() }
+}
+
+/// Something that happened to a [`HostedModSubject`], kept for as long as the
+/// group is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedModEvent {
+	/// What it was, and who did it.
+	pub view: ModEventView,
+}
+
+impl TableStoreRow for HostedModEvent {
+	fn table_name() -> SmolStr { "pds_mod_event".into() }
+	fn key(&self) -> TableKey {
+		format!("{}/{}", self.view.subject, self.view.event_id).into()
+	}
+}
+
+/// When someone last asked the group's moderators to look at something, so
+/// nobody asks without end.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedReporter {
+	/// Who asked.
+	pub reporter: Did,
+	/// Each time they did within the day, oldest first.
+	pub asked: Vec<Timestamp>,
+}
+
+impl HostedReporter {
+	const MINUTE: Duration = Duration::from_secs(60);
+	const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+	/// How often one may ask within five minutes.
+	const BURST: usize = 10;
+	/// How often one may ask within a day.
+	const DAILY: usize = 100;
+
+	/// Ask once more at `now`, `false` for one time too many.
+	pub fn ask(&mut self, now: Timestamp) -> bool {
+		self.asked.retain(|asked| *asked + Self::DAY > now);
+		let burst = self
+			.asked
+			.iter()
+			.filter(|asked| **asked + Self::MINUTE * 5 > now)
+			.count();
+		let may = burst < Self::BURST && self.asked.len() < Self::DAILY;
+		if may {
+			self.asked.push(now);
+		}
+		may
+	}
+}
+
+impl TableStoreRow for HostedReporter {
+	fn table_name() -> SmolStr { "pds_mod_reporter".into() }
+	fn key(&self) -> TableKey { self.reporter.as_str().into() }
+}
+
 /// A token presented to the account that is never taken twice, or a
 /// credential of another's space its host has ended: kept until it would
 /// lapse anyway.

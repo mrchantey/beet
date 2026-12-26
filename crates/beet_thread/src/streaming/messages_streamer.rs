@@ -953,6 +953,39 @@ data: {"type": "message_stop"}
 		status.xpect_eq(PostStatus::Interrupted);
 	}
 
+	/// REGRESSION: the text an answer ends on was finished as its block
+	/// closed, then interrupted by how the answer ended, so a store writing it
+	/// between the two refused the second. No post changes once finished.
+	#[beet_core::test]
+	fn a_text_is_open_until_what_follows_it() {
+		let statuses = |blocks: Vec<(Value, Vec<Value>)>, stop: &str| {
+			let mut reader = MessagesReader::new(&sonnet().model, default());
+			let mut statuses = HashMap::<_, Vec<PostStatus>>::default();
+			for event in sse(&answer("msg_1", blocks, ended(stop))) {
+				let partial = reader.read(&event.unwrap().data).unwrap();
+				for post in partial.into_iter().flat_map(|part| part.posts) {
+					let seen = statuses.entry(post.key).or_default();
+					if seen.last() != Some(&post.status) {
+						seen.push(post.status);
+					}
+				}
+			}
+			let mut statuses = statuses.into_iter().collect::<Vec<_>>();
+			statuses.sort_by(|(key, _), (other, _)| key.cmp(other));
+			statuses
+				.into_iter()
+				.map(|(_, statuses)| statuses)
+				.collect::<Vec<_>>()
+		};
+		let finished = vec![PostStatus::InProgress, PostStatus::Completed];
+		let cut = vec![PostStatus::InProgress, PostStatus::Interrupted];
+		statuses(vec![text("One.")], "end_turn")
+			.xpect_eq(vec![finished.clone()]);
+		statuses(vec![text("One.")], "max_tokens").xpect_eq(vec![cut.clone()]);
+		statuses(vec![text("One."), text("Two.")], "max_tokens")
+			.xpect_eq(vec![finished, cut]);
+	}
+
 	/// A text the answer went on from is finished, whatever cut the thinking
 	/// after it.
 	#[beet_core::test]

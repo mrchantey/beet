@@ -649,7 +649,7 @@ test-acceptance *args:
 	done
 
 # Browser extensions driven in Chromium and in Firefox, those given the debugger in
-# Chromium alone: builds `crates/beet_browser/tests/page_suite` and `guestbook` into
+# Chromium alone: builds `crates/beet_browser/tests/page_suite`, `guestbook` and `sign_in` into
 # `target/extension/<runtime>`, then has each browser install and run them. Needs the test-browser PATH deps and
 # `wasm-opt`.
 test-extension *args:
@@ -728,8 +728,10 @@ test-browser *args:
 	just _test-dynamic-view-browser {{ args }}
 	just _test-live-reload-browser {{ args }}
 	just _test-island-browser {{ args }}
+	just test-counter-browser {{ args }}
 	just build-wasm-records
 	just _test-records-browser {{ args }}
+	just test-thin-browser {{ args }}
 	just test-sign-in-browser {{ args }}
 	just build-wasm-site
 	just _test-site-browser {{ args }}
@@ -770,7 +772,7 @@ test-beetmania-browser *args:
 
 _test-beetmania-browser *args:
 	just beetmania assets
-	cargo test --test beetmania_browser --features "router style markdown fs http_server scene compile testing webdriver" {{ args }} -- --include-ignored
+	cargo test --test beetmania_browser --features "router style markdown syntax_highlighting fs http_server scene compile testing webdriver" {{ args }} -- --include-ignored
 
 # The acceptance suites' feature set: both surfaces, a terminal and a tab.
 _surface-features := "router style json fs http_server tui tui_server scene compile testing webdriver"
@@ -817,8 +819,8 @@ test-site *args:
 
 # beet.org on both surfaces: build the site's runtime, then every shared case
 # in a terminal and in a tab booting it, beside the tab's own: the counter's
-# first paint adopted untouched, and every page swept for its loader, only the
-# counter shipping one. Borrows and derives the site's assets first (its
+# scripts run with no wasm, and every page swept for its loader, only the ones
+# booting a full runtime shipping one that runs. Borrows and derives the site's assets first (its
 # pages link them, and a missing one fails the run). Needs chromedriver + a
 # chromium on PATH, and `site/assets` hydrated (`just site-shared pull`).
 test-site-browser *args:
@@ -847,6 +849,12 @@ _test-dynamic-view-browser *args:
 test-records *args:
 	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }}
 
+# A runtime built from the documents it runs, booted in a real tab and held to
+# its size budget. Needs the test-browser PATH deps.
+test-counter-browser *args:
+	just build-wasm-counter
+	cargo test --test counter_browser --features router,style,json,fs,http_server,scene,testing,webdriver,compile {{ args }} -- --include-ignored
+
 # The records fixture on both surfaces: build its `beet-ui.wasm`, then each case
 # in a terminal and in a tab keeping its records in the browser's storage.
 test-records-browser *args:
@@ -855,6 +863,15 @@ test-records-browser *args:
 
 _test-records-browser *args:
 	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored
+
+# The thin runtime's fixture: build both its runtimes, then each case in a tab
+# that asks for no wasm.
+test-thin-browser *args:
+	just build-wasm-thin
+	just _test-thin-browser {{ args }}
+
+_test-thin-browser *args:
+	cargo test --test thin --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored
 
 # A site's user signed in from its pages: build the fixture's runtime, then each
 # case in Chromium and in Firefox (`firefox` and `geckodriver` on the PATH).
@@ -898,17 +915,25 @@ build-wasm-min: (build-runtimes "examples/wasm" "--name=beet-min")
 # page edits its own scene and its `bx:<event>` scripts run through the iframe
 # backend, with no JavaScript engine compiled in; see the `web_ui` comment in
 # crates/beet-cli/Cargo.toml.
-build-wasm-ui: (build-runtimes "examples/ui/scene_editor.bsx" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-ui")
+build-wasm-ui: (build-runtimes "examples/ui/scene_editor.bsx" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-thin")
 
 # The records acceptance fixture's runtime, `beet-ui` built into `tests/records`.
 build-wasm-records: (build-runtimes "tests/records" "--name=beet-ui")
+
+# The thin runtime fixture's two, the full one writing what the thin one shows.
+build-wasm-thin: (build-runtimes "tests/thin")
+
+# The counter fixture's runtime, its features derived from its documents and its
+# size held to the budget it declares.
+build-wasm-counter: (build-runtimes "tests/counter")
 
 # beet.org's runtimes: `beet-site`, the editor middle with the embedded
 # JavaScript engine, so the site's scripts run in the one engine its build
 # and its terminal run them in (see the `quickjs` comment in
 # crates/beet-cli/Cargo.toml), and `beet-sw`, its service worker answering a
-# returning user's pages. A deploy builds both with `<WasmRuntime/>`.
-build-wasm-site: (build-runtimes "site" "--name=beet-site") (build-runtimes "site" "--name=beet-sw")
+# returning user's pages, beside `beet-thin`, the script serving the pages that
+# only set values. A deploy builds each with `<WasmRuntime/>`.
+build-wasm-site: (build-runtimes "site" "--name=beet-site") (build-runtimes "site" "--name=beet-sw") (build-runtimes "site" "--name=beet-thin")
 
 # The service worker (`beet-sw`): the browser binary answering its origin's
 # navigations from the fork its tabs write, linking and rendering and never

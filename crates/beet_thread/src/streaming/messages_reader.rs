@@ -46,8 +46,9 @@ pub(crate) struct MessagesReader {
 	written: Vec<BetaContentBlockParam>,
 	/// The calls written, none run before the response ends.
 	calls: Vec<PostPartial>,
-	/// The text the response ends on so far, `None` once another block
-	/// follows it.
+	/// The text the response ends on so far, in progress until another block
+	/// follows it or the response ends, `None` once one does
+	/// ([`Self::finish_text`]).
 	last_text: Option<PostPartial>,
 	is_done: bool,
 }
@@ -75,13 +76,15 @@ impl MessagesReader {
 		mut self,
 		message: &BetaMessage,
 	) -> Result<ResponsePartial> {
-		let mut posts = Vec::<PostPartial>::new();
+		let mut written = Vec::new();
 		self.response_id = message.id.clone();
 		for (index, block) in message.content.iter().enumerate() {
-			posts.extend(self.close(index as i64, block)?);
+			written.extend(self.close(index as i64, block)?);
 		}
-		// the end settles a post already written
-		for post in self.end(message)? {
+		written.extend(self.end(message)?);
+		// what follows a post settles it
+		let mut posts = Vec::<PostPartial>::new();
+		for post in written {
 			match posts.iter_mut().find(|other| other.key == post.key) {
 				Some(other) => *other = post,
 				None => posts.push(post),
@@ -112,13 +115,19 @@ impl MessagesReader {
 				self.open.insert(start.index);
 				match self.block(start.index) {
 					Some(BetaContentBlock::ToolUse(call)) => {
-						vec![Self::call(call, "", PostStatus::InProgress)]
+						let call = Self::call(call, "", PostStatus::InProgress);
+						self.finish_text().into_iter().chain([call]).collect()
 					}
 					_ => Vec::new(),
 				}
 			}
 			BetaMessageStreamEvent::ContentBlockDelta(delta) => {
-				self.append(delta).into_iter().collect()
+				match self.append(delta) {
+					Some(post) => {
+						self.finish_text().into_iter().chain([post]).collect()
+					}
+					None => Vec::new(),
+				}
 			}
 			BetaMessageStreamEvent::ContentBlockStop(stop) => {
 				self.open.remove(&stop.index);
@@ -186,32 +195,42 @@ impl MessagesReader {
 		.xsome()
 	}
 
+	/// The text the response ended on so far, finished as another block
+	/// follows it. Until then the response's end may interrupt it, and a
+	/// finished post never changes.
+	fn finish_text(&mut self) -> Option<PostPartial> {
+		self.last_text.take().map(|text| PostPartial {
+			status: PostStatus::Completed,
+			..text
+		})
+	}
+
 	/// Write the finished `block` at `index`.
 	fn close(
 		&mut self,
 		index: i64,
 		block: &BetaContentBlock,
 	) -> Result<Vec<PostPartial>> {
+		let mut posts = Vec::new();
 		match block {
 			// the api refuses an empty text sent back
-			BetaContentBlock::Text(block) if block.text.trim().is_empty() => {
-				Vec::new()
-			}
+			BetaContentBlock::Text(block) if block.text.trim().is_empty() => {}
 			BetaContentBlock::Text(block) => {
 				self.written
 					.push(BetaContentBlockParam::text(block.text.clone()));
-				let post = self.text(index, &block.text);
-				self.last_text = Some(post.clone());
-				vec![post]
+				posts.extend(self.finish_text());
+				posts.push(self.end_on_text(index, &block.text));
 			}
 			BetaContentBlock::Thinking(thinking) => {
-				vec![self.reasoning(index, &thinking.thinking, block)?]
+				posts.extend(self.finish_text());
+				posts.push(self.reasoning(index, &thinking.thinking, block)?);
 			}
 			BetaContentBlock::RedactedThinking(_) => {
-				vec![self.reasoning(index, "", block)?]
+				posts.extend(self.finish_text());
+				posts.push(self.reasoning(index, "", block)?);
 			}
 			BetaContentBlock::ToolUse(call) => {
-				self.last_text = None;
+				posts.extend(self.finish_text());
 				let arguments = Self::arguments(call);
 				self.written.push(
 					messages_mapper::tool_use_block(
@@ -221,15 +240,16 @@ impl MessagesReader {
 				);
 				let post = Self::call(call, &arguments, PostStatus::InProgress);
 				self.calls.push(post.clone());
-				vec![post]
+				posts.push(post);
 			}
 			BetaContentBlock::Fallback(change) => {
-				self.change_model(index, change, block)?
+				posts.extend(self.finish_text());
+				posts.extend(self.change_model(index, change, block)?);
 			}
 			// one no request of ours asks for
-			_ => Vec::new(),
+			_ => {}
 		}
-		.xok()
+		posts.xok()
 	}
 
 	/// End the response `message`, settling the posts its [`BetaStopReason`]
@@ -246,12 +266,11 @@ impl MessagesReader {
 				Some(BetaContentBlock::Text(block))
 					if !block.text.trim().is_empty() =>
 				{
-					let post = self.text(index, &block.text);
-					self.last_text = Some(post.clone());
-					posts.push(post);
+					posts.extend(self.finish_text());
+					self.end_on_text(index, &block.text);
 				}
 				Some(BetaContentBlock::Thinking(block)) => {
-					self.last_text = None;
+					posts.extend(self.finish_text());
 					if !block.thinking.is_empty() {
 						posts.push(PostPartial {
 							key: self.key(index),
@@ -264,7 +283,7 @@ impl MessagesReader {
 					}
 				}
 				Some(BetaContentBlock::ToolUse(call)) => {
-					self.last_text = None;
+					posts.extend(self.finish_text());
 					self.calls.push(Self::call(
 						call,
 						&Self::arguments(call),
@@ -290,23 +309,23 @@ impl MessagesReader {
 		};
 		let is_unsaid = self.last_text.is_none() && self.calls.is_empty();
 		posts.extend(self.settle_calls(call_status));
-		if status == PostStatus::Interrupted {
-			if let Some(text) = self.last_text.take() {
-				posts.retain(|post| post.key != text.key);
-				posts.push(PostPartial { status, ..text });
-			} else if is_unsaid && reason != &BetaStopReason::Refusal {
-				// cut short while thinking, which a refusal's post says itself
-				posts.push(PostPartial {
-					key: PostPartialKey::Single {
-						responses_id: format!("{}-unsaid", self.response_id),
-					},
-					status,
-					content: PartialContent::TextDone {
-						text: String::new(),
-						logprobs: Vec::new(),
-					},
-				});
-			}
+		if let Some(text) = self.last_text.take() {
+			posts.push(PostPartial { status, ..text });
+		} else if status == PostStatus::Interrupted
+			&& is_unsaid
+			&& reason != &BetaStopReason::Refusal
+		{
+			// cut short while thinking, which a refusal's post says itself
+			posts.push(PostPartial {
+				key: PostPartialKey::Single {
+					responses_id: format!("{}-unsaid", self.response_id),
+				},
+				status,
+				content: PartialContent::TextDone {
+					text: String::new(),
+					logprobs: Vec::new(),
+				},
+			});
 		}
 		if reason == &BetaStopReason::Refusal {
 			posts.push(self.refusal(message.stop_details.as_ref()));
@@ -356,7 +375,6 @@ impl MessagesReader {
 		change: &BetaFallbackBlock,
 		block: &BetaContentBlock,
 	) -> Result<Vec<PostPartial>> {
-		self.last_text = None;
 		let mut posts = self
 			.settle_calls(PostStatus::Interrupted)
 			.collect::<Vec<_>>();
@@ -387,7 +405,6 @@ impl MessagesReader {
 		text: &str,
 		block: &BetaContentBlock,
 	) -> Result<PostPartial> {
-		self.last_text = None;
 		PostPartial {
 			key: self.key(index),
 			status: PostStatus::Completed,
@@ -412,15 +429,18 @@ impl MessagesReader {
 		replay.xok()
 	}
 
-	fn text(&self, index: i64, text: &str) -> PostPartial {
-		PostPartial {
+	/// The post of the text at `index`, the one the response ends on so far.
+	fn end_on_text(&mut self, index: i64, text: &str) -> PostPartial {
+		let post = PostPartial {
 			key: self.key(index),
-			status: PostStatus::Completed,
+			status: PostStatus::InProgress,
 			content: PartialContent::TextDone {
 				text: text.to_string(),
 				logprobs: Vec::new(),
 			},
-		}
+		};
+		self.last_text = Some(post.clone());
+		post
 	}
 
 	fn call(

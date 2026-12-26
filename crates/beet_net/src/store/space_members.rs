@@ -66,7 +66,7 @@ impl SpaceMembers {
 		if let Some(readings) = &readings
 			&& let Some(reading) =
 				readings.get(MemberReading::key_of(did)).await?
-			&& self.is_current(&reading, confirmed)
+			&& self.is_current(reading.confirmed, confirmed)
 		{
 			return MemberStanding::Known(reading.access).xok();
 		}
@@ -101,6 +101,53 @@ impl SpaceMembers {
 		MemberStanding::Known(access).xok()
 	}
 
+	/// The accounts taken down in the space, whose rows of the package's own
+	/// are hidden as their records there are: read again as a member's
+	/// standing is, the last answered holding while the host is out of
+	/// reach.
+	///
+	/// ## Errors
+	/// Errors where the package's tables fail. A host never reached hides
+	/// nothing, saying so.
+	pub async fn takedowns(&self) -> Result<Takedowns> {
+		let Some(tables) = &self.tables else {
+			return self.space.takedowns().await.or_else(Self::unread);
+		};
+		let asked = (self.clock)();
+		let readings = tables.table::<TakedownReading>();
+		let held = readings.get(TakedownReading::KEY).await?;
+		if let Some(held) = &held
+			&& self.is_current(held.asked, asked)
+		{
+			return held.takedowns.clone().xok();
+		}
+		let takedowns = match (self.space.read_takedowns().await, held) {
+			(Ok(takedowns), _) => takedowns,
+			(Err(err), Some(held)) => {
+				warn!("what is taken down did not read again: {err}");
+				held.takedowns
+			}
+			(Err(err), None) => Self::unread(err)?,
+		};
+		// asked again as late where it failed, so a host that is down is
+		// not waited on at every call
+		readings
+			.put(TakedownReading {
+				takedowns: takedowns.clone(),
+				asked,
+			})
+			.await?;
+		takedowns.xok()
+	}
+
+	fn unread(err: BevyError) -> Result<Takedowns> {
+		warn!(
+			"what the package's account takes down did not read, so nothing \
+			 is hidden by it: {err}"
+		);
+		Takedowns::default().xok()
+	}
+
 	/// What the space's host answers of `did`, and whether for a group.
 	async fn read(&self, did: &Did) -> Result<(bool, MemberAccess)> {
 		let Some(policy) = self.space.space_policy().await? else {
@@ -118,13 +165,11 @@ impl SpaceMembers {
 		(policy.group()?.is_some(), access).xok()
 	}
 
-	/// Whether `reading` still answers at `now`.
-	fn is_current(&self, reading: &MemberReading, now: Timestamp) -> bool {
-		let age = now.millis().saturating_sub(reading.confirmed.millis());
+	/// Whether a reading `asked` then still answers at `now`.
+	fn is_current(&self, asked: Timestamp, now: Timestamp) -> bool {
+		let age = now.millis().saturating_sub(asked.millis());
 		(0..Self::BOUND.as_millis() as i64).contains(&age)
-			&& self
-				.changed
-				.is_none_or(|changed| changed < reading.confirmed)
+			&& self.changed.is_none_or(|changed| changed < asked)
 	}
 }
 
@@ -149,6 +194,27 @@ impl MemberReading {
 impl TableStoreRow for MemberReading {
 	fn table_name() -> SmolStr { "org.beet.net.memberReading".into() }
 	fn key(&self) -> TableKey { Self::key_of(&self.access.did) }
+}
+
+/// Who was taken down in the package's space as its host last answered, kept
+/// apart as a [`MemberReading`] is.
+#[derive(Debug, Clone, Serialize, Deserialize, TypePath)]
+struct TakedownReading {
+	/// Who was.
+	takedowns: Takedowns,
+	/// When its host was asked, whether or not it answered.
+	#[serde(with = "timestamp_iso8601")]
+	asked: Timestamp,
+}
+
+impl TakedownReading {
+	/// The one row, a package having one space.
+	const KEY: &'static str = "self";
+}
+
+impl TableStoreRow for TakedownReading {
+	fn table_name() -> SmolStr { "org.beet.net.takedownReading".into() }
+	fn key(&self) -> TableKey { Self::KEY.into() }
 }
 
 #[cfg(test)]
@@ -243,6 +309,45 @@ mod test {
 		reads(&members.with_changed(Some(Timestamp::now())))
 			.await
 			.xpect_false();
+	}
+
+	/// Who is taken down is asked again within the bound, and stays so while
+	/// the host is out of reach.
+	#[beet_core::test]
+	async fn holds_who_is_taken_down() {
+		static NOW: AtomicI64 = AtomicI64::new(0);
+		let space = space(SpacePolicy::of_group(&GroupPolicy::package())).await;
+		let tables = tables();
+		let over = |space: Pds| SpaceMembers {
+			clock: || Timestamp::from_millis(NOW.load(Ordering::SeqCst)),
+			..SpaceMembers::new(space, tables.clone())
+		};
+		let is_down = async |members: &SpaceMembers| {
+			members
+				.takedowns()
+				.await
+				.unwrap()
+				.hides_account(&ada(), Timestamp::now())
+		};
+		let members = over(space.clone());
+		is_down(&members).await.xpect_false();
+		space
+			.put(&Rkeyed::new(
+				Rkey::from(Tid::now()),
+				LabelRecord::new(
+					LabelSubject::Account(ada()),
+					LabelValue::TAKEDOWN,
+				),
+			))
+			.await
+			.unwrap();
+		is_down(&members).await.xpect_false();
+		let bound = SpaceMembers::BOUND.as_millis() as i64;
+		NOW.store(bound, Ordering::SeqCst);
+		is_down(&members).await.xpect_true();
+		// a public repo is no space to ask
+		NOW.store(2 * bound, Ordering::SeqCst);
+		is_down(&over(Pds::temp())).await.xpect_true();
 	}
 
 	/// A space whose policy its reader may not read is unread, saying why,

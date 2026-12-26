@@ -208,7 +208,9 @@ impl PdsHost {
 					"app.bsky.actor" => {
 						self.preferences_call(method, call).await?
 					}
-					"org.atgrp" => self.group_call(&nsid, call).await?,
+					"org.atgrp" | "org.atgrp.mod" => {
+						self.group_call(&nsid, call).await?
+					}
 					"org.atgrp.internal" => {
 						self.group_move_call(&nsid, call).await?
 					}
@@ -229,9 +231,11 @@ impl PdsHost {
 	/// Refuse a call that would change something made as a read, which a
 	/// link or an image could make for anyone.
 	fn check_verb(namespace: &str, method: &str, call: &PdsCall) -> Result {
-		let reads = ["get", "list", "describe", "resolve", "check", "export"]
-			.iter()
-			.any(|verb| method.starts_with(verb))
+		let reads = [
+			"get", "list", "query", "describe", "resolve", "check", "export",
+		]
+		.iter()
+		.any(|verb| method.starts_with(verb))
 			|| method == "migrateExport";
 		let posts = call.parts.method() == &HttpMethod::Post;
 		match reads == posts {

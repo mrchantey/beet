@@ -8,7 +8,6 @@ beet_core::test_main!();
 mod action_plugin;
 mod actions;
 mod control_flow;
-#[cfg(feature = "scripting")]
 mod scripting;
 
 /// Exports the most commonly used items.
@@ -21,7 +20,6 @@ pub mod prelude {
 	pub use crate::control_flow::Outcome::Fail;
 	pub use crate::control_flow::Outcome::Pass;
 	pub use crate::control_flow::*;
-	#[cfg(feature = "scripting")]
 	pub use crate::scripting::*;
 }
 

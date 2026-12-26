@@ -73,6 +73,10 @@ pub fn element_names(names: &[&'static str]) -> Vec<SmolStr> {
 /// sideways on a narrow screen.
 pub const TABLE_SCROLL_CLASS: &str = "table-scroll";
 
+/// The attribute saying an element's content is still changing, `true` while
+/// it is, ie an island being fetched or an edit being written.
+pub const BUSY_ATTRIBUTE: &str = "aria-busy";
+
 /// The attribute holding a table cell's formula, or on a `col` its column's.
 pub const FORMULA_ATTRIBUTE: &str = "data-formula";
 

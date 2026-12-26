@@ -272,6 +272,21 @@ impl Unregistered {
 		}
 	}
 
+	/// An error naming each of `names`, held unresolved, `Ok` when there are
+	/// none.
+	pub fn refuse<'a>(names: impl IntoIterator<Item = &'a SmolStr>) -> Result {
+		let names = names
+			.into_iter()
+			.map(|name| format!("`{name}`"))
+			.collect::<Vec<_>>();
+		match names.is_empty() {
+			true => OK,
+			false => {
+				bevybail!("unregistered in this binary: {}", names.join(", "))
+			}
+		}
+	}
+
 	/// Remove `name` from `entity`'s marker, and the marker with its last
 	/// entry.
 	pub fn remove_from(entity: &mut EntityWorldMut, name: &str) {
@@ -336,18 +351,7 @@ impl UnregisteredQuery<'_, '_> {
 
 	/// An error naming every unresolved component under `root`, `Ok` when none.
 	pub fn refuse(&self, root: Entity) -> Result {
-		let names = self.names(root);
-		match names.is_empty() {
-			true => OK,
-			false => bevybail!(
-				"unregistered in this binary: {}",
-				names
-					.iter()
-					.map(|name| format!("`{name}`"))
-					.collect::<Vec<_>>()
-					.join(", ")
-			),
-		}
+		Unregistered::refuse(self.names(root))
 	}
 }
 

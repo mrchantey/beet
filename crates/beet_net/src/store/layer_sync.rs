@@ -731,6 +731,7 @@ impl LayerSync {
 				key: rkey.clone(),
 				value,
 				author: None,
+				labels: Vec::new(),
 			}
 			.into_row(&Nsid::parse(table)?)
 		};

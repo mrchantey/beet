@@ -130,6 +130,18 @@ fn user_agent_rules() -> Vec<Rule> {
 			]))
 			.with_media(MediaQuery::Terminal)
 			.with_canonical(Display::Inline),
+		// a hidden input is a form's field and never its content, as a
+		// browser lays it out natively
+		Rule::new()
+			.with_selector(Selector::AllOf(vec![
+				Selector::tag("input"),
+				Selector::Attribute {
+					key: "type".into(),
+					value: Some(Value::str("hidden")),
+				},
+			]))
+			.with_media(MediaQuery::Terminal)
+			.with_canonical(Display::None),
 		// an inline `<svg>` is a picture the web paints and a char grid cannot;
 		// its `<text>` would otherwise flow as prose. A diagram figure replaces
 		// its svg with text or a raster before this is reached (`formats/mermaid`).
@@ -279,6 +291,43 @@ mod test {
 			.iter()
 			.map(|div| {
 				world.entity(div).get::<LayoutStyle>().unwrap().display
+					== Display::None
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![true, false]);
+	}
+
+	/// A hidden input leaves terminal layout, its value no text, while a text
+	/// input stays.
+	#[beet_core::test]
+	fn hidden_input_removes_from_layout() {
+		let mut world = (
+			TemplatePlugin,
+			RecordPlugin,
+			CharcellPlugin,
+			crate::style::material::MaterialStylePlugin::default(),
+		)
+			.into_world();
+		let root = world
+			.spawn_template(rsx! {
+				<form>
+					<input type="hidden" name="plan" value="chat"/>
+					<input type="text" name="note"/>
+				</form>
+			})
+			.unwrap()
+			.id();
+		world
+			.entity_mut(root)
+			.insert(Buffer::new(UVec2::new(80, 24)).into_double_buffer());
+		world.run_schedule(beet_core::prelude::PostParseTree);
+		world
+			.entity(root)
+			.get::<Children>()
+			.unwrap()
+			.iter()
+			.map(|input| {
+				world.entity(input).get::<LayoutStyle>().unwrap().display
 					== Display::None
 			})
 			.collect::<Vec<_>>()

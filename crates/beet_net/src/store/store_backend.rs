@@ -16,6 +16,10 @@ pub trait StoreBackend: 'static + Send + Sync {
 	/// Returns the backend's region, if applicable.
 	fn region(&self) -> Option<String>;
 
+	/// The IndexedDB database of the browser holding this store, which a page
+	/// may read with no runtime. `None` for a store kept anywhere else.
+	fn browser_database(&self) -> Option<SmolStr> { None }
+
 	/// Check if store exists.
 	///
 	/// # Example

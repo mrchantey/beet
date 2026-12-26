@@ -4,15 +4,13 @@
 //! page needing a live world boots the site's declared runtime on the same
 //! entry and adopts the served page untouched.
 //!
-//! The counter is the site's live page: its buttons run event scripts in
-//! QuickJS, the engine the terminal runs them in too, and the count they
-//! write repaints in place. The color schemes page boots too, its inspector
-//! editing the user's theme, and the logo designer, its designs listed
-//! beside a generated form and a live picture, and every other page boots
-//! only on intent, the
-//! header's scheme toggle clicked, which the browser's sweep over every page
-//! the site serves proves, its console and responses free of errors
-//! throughout. A user who set a theme is answered by the site's service
+//! The counter is the site's thin page: its buttons run event scripts and the
+//! count they write repaints in place, in a tab with no wasm, as the header's
+//! scheme toggle does on every page. The color schemes page boots a full
+//! runtime, its inspector editing the user's theme, and the logo designer,
+//! its designs listed beside a generated form and a live picture, and no other
+//! page boots, which the browser's sweep over every page the site serves
+//! proves, its console and responses free of errors throughout. A user who set a theme is answered by the site's service
 //! worker, each page arriving in their tones before any runtime boots. The
 //! site is served as the binary serves it, its package tables the
 //! `PartitionHost` its `<DurableObjectStore/>` resolves to locally, so a
@@ -44,7 +42,7 @@ const ENTRY_DIR: &str = "site";
 const ENTRY: &str = "main.bsx";
 /// The command serving the site's pages.
 const SERVE: &str = "serve";
-/// The site's live page.
+/// The site's thin page.
 const COUNTER: &str = "/docs/design/counter";
 /// The page editing the user's theme, the inspector aimed at the site's.
 const COLOR_SCHEMES: &str = "/docs/design/color_schemes";
@@ -295,29 +293,41 @@ mod terminal_only {
 mod browser_only {
 	use super::*;
 
-	/// The live page's first paint is the server's, the count there before
-	/// any wasm runs, and the world booting on it adopts it whole.
+	/// The counter counts and the header's toggle sets a scheme with no wasm
+	/// asked for, both there when its user comes back.
 	#[beet_core::test(timeout_ms = 300_000)]
 	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
-	async fn the_counter_paints_before_it_boots() {
+	async fn the_counter_counts_with_no_wasm() {
 		let mut host = browser().await;
 		host.load(COUNTER).await;
 		host.find_text("You have clicked 0 times.").await;
-		host.painted_clean(COUNTER).await;
+		host.click_text("More").await;
+		host.wait_for("You have clicked 1 times.").await;
+		host.click("[data-color-scheme-toggle]").await.unwrap();
+		host.find("html.light-scheme").await;
+		host.load(COUNTER).await;
+		host.wait_for("You have clicked 1 times.").await;
+		host.find("html.light-scheme").await;
+		host.quiesce().await;
+		host.requested()
+			.into_iter()
+			.filter(|url| url.contains(".wasm"))
+			.collect::<Vec<_>>()
+			.xpect_empty();
 		host.close().await;
 	}
 
-	/// A link the booted counter follows in world loads no document, so the
+	/// A link a booted page follows in world loads no document, so the
 	/// origin never sees the page: the page's beacon reports it as a view of
-	/// its own, referred by the counter.
+	/// its own, referred by the page left.
 	#[beet_core::test(timeout_ms = 300_000)]
 	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
 	async fn a_link_followed_in_world_is_a_page_view() {
 		let mut host = browser().await;
 		// wide enough that the header's nav shows
 		host.set_viewport(1280, 800).await.unwrap();
-		host.load(COUNTER).await;
-		host.painted_clean(COUNTER).await;
+		host.load(COLOR_SCHEMES).await;
+		host.painted_clean(COLOR_SCHEMES).await;
 		// every beacon the page posts from here, read back as text
 		host.evaluate(
 			"globalThis.beacons = []; const send = navigator.sendBeacon.bind(navigator); navigator.sendBeacon = (url, body) => { body.text().then(text => beacons.push(text)); return send(url, body); }",
@@ -342,16 +352,15 @@ mod browser_only {
 		.unwrap()
 		.to_json_string();
 		views
-			.xpect_contains(r#""path":"/docs/design/counter""#)
+			.xpect_contains(r#""path":"/docs/design/color_schemes""#)
 			.xpect_contains(r#""path":"/blog""#)
 			.xpect_contains(r#""referrer":"http"#);
 		host.close().await;
 	}
 
-	/// The sweep over every page the site serves: only the counter, the
-	/// color schemes page and the logo designer boot on load, each adopted with nothing replaced
-	/// or patched, every other page holding its loader until an intent, and
-	/// no page that boots hosts a server island, whose content a booted
+	/// The sweep over every page the site serves: only the color schemes page
+	/// and the logo designer boot on load, each adopted with nothing replaced
+	/// or patched, and no page that boots hosts a server island, whose content a booted
 	/// world would build in the tab.
 	#[beet_core::test(timeout_ms = 900_000)]
 	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
@@ -369,11 +378,7 @@ mod browser_only {
 			}
 		}
 		booted.sort();
-		booted.xpect_eq(vec![
-			COLOR_SCHEMES.to_string(),
-			COUNTER.to_string(),
-			LOGO.to_string(),
-		]);
+		booted.xpect_eq(vec![COLOR_SCHEMES.to_string(), LOGO.to_string()]);
 		host.close().await;
 	}
 
@@ -517,6 +522,30 @@ mod browser_only {
 			.iter()
 			.any(|request| request == "/docs/about")
 			.xpect_false();
+		host.close().await;
+	}
+
+	/// A browser whose user changed nothing the server's page leaves out asks
+	/// for no worker's runtime, however many pages it opens, their color scheme
+	/// among them.
+	#[beet_core::test(timeout_ms = 600_000)]
+	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
+	async fn an_unmarked_browser_fetches_no_worker_runtime() {
+		let mut host = browser().await;
+		host.load("/docs/about").await;
+		host.worker_ready().await;
+		host.click("[data-color-scheme-toggle]").await.unwrap();
+		host.find("html.light-scheme").await;
+		for path in ["/docs", "/docs/glossary", "/docs/about"] {
+			host.load(path).await;
+			host.quiesce().await;
+		}
+		host.is_marked(RecordsMark::NAME).await.xpect_false();
+		host.origin_requests()
+			.into_iter()
+			.filter(|path| path.contains("/beet-sw/") && path.contains(".wasm"))
+			.collect::<Vec<_>>()
+			.xpect_empty();
 		host.close().await;
 	}
 
@@ -698,10 +727,10 @@ mod browser_only {
 
 	/// The splash in its three forms, each its picture at the same instants:
 	/// the static form shows the finished logo on arrival and plays to its
-	/// end, its animated svg matching the mp4's frames, then the runtime
-	/// booted on the scheme toggle opens where the static form was and plays
-	/// it live, matching the static form, and follows the scheme the toggle
-	/// sets. The console stays clean throughout.
+	/// end, its animated svg matching the mp4's frames, then a full runtime,
+	/// booted as a page asks for one, opens where the static form was and
+	/// plays it live, matching the static form, and follows the scheme the
+	/// header's toggle sets. The console stays clean throughout.
 	#[beet_core::test(timeout_ms = 600_000)]
 	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver + ffmpeg"]
 	async fn the_splash_agrees_in_every_form() {
@@ -766,15 +795,12 @@ mod browser_only {
 			.unwrap()
 			.xpect_close_within(duration, 0.05);
 
-		// the scheme toggle boots the runtime, which plays the declaration
-		// live from its baked timeline, the static form's sound and script
-		// removed, in the light scheme the toggle sets first, opening where
+		// booted, the runtime plays the declaration live from its baked
+		// timeline, the static form's sound and script removed, opening where
 		// the static form was left
 		let left = 3;
 		splash_at(&host, SPLASH_TIMES[left]).await;
-		host.find("[data-color-scheme-toggle]")
-			.await
-			.click()
+		host.evaluate(&format!("{}.boot()", PreBoot::GLOBAL))
 			.await
 			.unwrap();
 		host.painted(SPLASH).await;
@@ -807,14 +833,12 @@ mod browser_only {
 		}
 		strays.xpect_empty();
 
-		// the live picture follows the scheme the toggle sets next
+		// the live picture follows the scheme the toggle sets, light then dark
 		let stem = "getComputedStyle(document.querySelector('figure svg').querySelectorAll('path')[3]).fill";
+		host.click("[data-color-scheme-toggle]").await.unwrap();
+		host.find("html.light-scheme").await;
 		let light = host.evaluate(stem).await.unwrap().to_string();
-		host.find("[data-color-scheme-toggle]")
-			.await
-			.click()
-			.await
-			.unwrap();
+		host.click("[data-color-scheme-toggle]").await.unwrap();
 		BrowserHost::poll_work(async || {
 			let dark = host.evaluate(stem).await?.to_string();
 			Ok(match dark != light {

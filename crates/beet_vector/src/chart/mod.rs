@@ -85,6 +85,7 @@ pub(crate) use chart_cells::*;
 pub use chart_data::*;
 pub use chart_draw::*;
 pub(crate) use chart_picture::*;
+pub use chart_plugin::*;
 pub(crate) use chart_reader::*;
 pub use chart_slots::*;
 pub use chart_style::*;

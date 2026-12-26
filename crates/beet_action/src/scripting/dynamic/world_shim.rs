@@ -20,13 +20,15 @@
 ///
 /// `world.entity(id)` narrows the same API to one entity, the JS face of an
 /// [`AsyncEntity`]: `get`/`insert`/`remove`/`despawn` with the entity already
-/// supplied, plus the `get_field`/`set_field`/`with_field` record helpers and
+/// supplied, plus the `get_field`/`set_field`/`unset_field`/`with_field`
+/// record helpers, `user(component)` answering the same four over what the
+/// user set of the nearest component, and
 /// a record's verbs, `create_record`/`delete_record`, a listed row's
 /// `open_record`/`rename_record`/`save_record_as`/`revert_record`/
 /// `commit_record`, the recovery pair `reset_record`/`export_record`, a
 /// draft's `save_draft`/`discard_draft`, a params-bound record's `share_url`,
 /// the user's space's `reset_space`/`sync_space` and the user's account's
-/// `sign_in`/`create_account`/`sign_out`. An event script is handed its own event target
+/// `sign_in`/`sign_out`. An event script is handed its own event target
 /// as `target`.
 ///
 /// `with_field(path, func)` is the read-apply-write pair composed in the shim,
@@ -53,74 +55,46 @@ mod test {
 		WORLD_SHIM.xpect_contains("__world_reply");
 	}
 
-	/// The entity handle offers every operation an entity can be the subject
-	/// of, so `world.entity(id)` and `target` are never a narrower API than the
-	/// `world` calls they stand in for.
+	/// The entity handle offers every operation an entity can be the subject of,
+	/// so `world.entity(id)` and `target` are never a narrower API than the
+	/// `world` calls they stand in for, and each call names its op and arguments
+	/// as the host takes them.
+	#[cfg(feature = "quickjs")]
 	#[beet_core::test]
-	fn the_handle_offers_every_entity_operation() {
-		for method in [
-			"get",
-			"insert",
-			"remove",
-			"despawn",
-			"get_field",
-			"set_field",
-			"with_field",
-			"create_record",
-			"delete_record",
-			"open_record",
-			"rename_record",
-			"save_record_as",
-			"revert_record",
-			"commit_record",
-			"reset_record",
-			"export_record",
-			"share_url",
-			"save_draft",
-			"discard_draft",
-			"reset_space",
-			"sync_space",
-			"sign_in",
-			"create_account",
-			"sign_out",
-		] {
-			WORLD_SHIM.xpect_contains(&format!("{method}: ("));
-		}
-	}
-
-	/// Every operation the `world` API offers is present in the one shared
-	/// source, so no backend can be missing one.
-	#[beet_core::test]
-	fn the_shim_offers_every_operation() {
-		for op in [
-			"get",
-			"entities",
-			"schema",
-			"spawn",
-			"insert",
-			"remove",
-			"despawn",
-			"get_field",
-			"set_field",
-			"create_record",
-			"delete_record",
-			"open_record",
-			"rename_record",
-			"save_record_as",
-			"revert_record",
-			"commit_record",
-			"reset_record",
-			"export_record",
-			"share_url",
-			"save_draft",
-			"discard_draft",
-			"reset_space",
-			"sync_space",
-			"sign_in",
-			"create_account",
-			"sign_out",
-		] {
-			WORLD_SHIM.xpect_contains(&format!("op: \"{op}\""));
-		}
+	async fn the_handle_offers_every_entity_operation() {
+		use crate::prelude::*;
+		use crate::scripting::test_ext::*;
+		let methods = run_script_with::<(), Value>(
+			r#"{
+			const named = (value) =>
+				Object.keys(value).filter((key) => typeof value[key] === "function").sort();
+			return {
+				world: named(world),
+				entity: named(world.entity("1v0")).filter((name) => name !== "toString"),
+			};
+			}"#,
+			(),
+			ScriptConfig::default(),
+		)
+		.await
+		.unwrap();
+		let names = |of: &str| {
+			methods
+				.get(of)
+				.unwrap()
+				.as_list()
+				.unwrap()
+				.iter()
+				.map(|name| name.as_str().unwrap().to_string())
+				.collect::<Vec<_>>()
+		};
+		// what no one entity is the subject of
+		let worlds = ["entities", "entity", "schema", "spawn"];
+		names("world")
+			.into_iter()
+			.filter(|name| !worlds.contains(&name.as_str()))
+			.collect::<Vec<_>>()
+			.xpect_eq(names("entity"));
+		names("world").join(" ").xpect_snapshot();
 	}
 }

@@ -91,7 +91,7 @@ impl RuntimeFollower {
 			let synced = Self::sync(&entity, &mut seen).await;
 			match &synced {
 				Ok((true, _)) => {
-					RecordsChannel::announce().await;
+					RecordsChannel::announce();
 					entity.world().with(SpaceVerbs::read_again).await;
 				}
 				Ok(_) => {}
@@ -470,7 +470,7 @@ impl LateRecords {
 					}
 					.await;
 					if is_taken {
-						RecordsChannel::announce().await;
+						RecordsChannel::announce();
 						entity.world().with(SpaceVerbs::read_again).await;
 					}
 					let failure = match answered {

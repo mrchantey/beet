@@ -2,7 +2,7 @@
 //! answered for, and one its upstream let past a precondition.
 use crate::prelude::*;
 use beet_core::prelude::*;
-use std::sync::OnceLock;
+use bevy::platform::sync::OnceLock;
 
 /// What a [`LayerSync`] keeps of each write it makes upstream until it knows
 /// what became of it: whether one it stopped after landed, and the races it
@@ -457,7 +457,7 @@ impl TableStoreRow for SyncDevice {
 /// each device landing in one batch with whatever it writes, so the space's
 /// log says whose each write is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
-struct WriteReceipt {
+pub(super) struct WriteReceipt {
 	#[serde(rename = "$type")]
 	collection: SmolStr,
 	/// The device.

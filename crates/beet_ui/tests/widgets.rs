@@ -238,8 +238,8 @@ fn head_marks_noindex() {
 		.xpect_contains(r#"name="robots" content="noindex""#);
 }
 
-/// The browser chrome takes a tint per scheme, each naming its scheme for the
-/// pin in `color_scheme.js`: the light scheme's primary tone, which for a key
+/// The browser chrome takes a tint per scheme, the OS's until its user sets
+/// one: the light scheme's primary tone, which for a key
 /// color at tone 40 is that color itself, and the dark scheme's primary
 /// container. The tile, with no media query, takes the light.
 #[beet_core::test]
@@ -253,10 +253,10 @@ fn head_tints_with_the_theme() {
 	render_html(&mut world, root)
 		.as_str()
 		.xpect_contains(
-			r##"name="theme-color" media="(prefers-color-scheme: light)" content="#006C4F" data-scheme="light""##,
+			r##"name="theme-color" content="#006C4F" media="(prefers-color-scheme: light)""##,
 		)
 		.xpect_contains(
-			r##"name="theme-color" media="(prefers-color-scheme: dark)" content="#00513B" data-scheme="dark""##,
+			r##"name="theme-color" content="#00513B" media="(prefers-color-scheme: dark)""##,
 		)
 		.xpect_contains(
 			r##"name="msapplication-TileColor" content="#006C4F""##,
@@ -656,36 +656,6 @@ fn preflight_emits_style() {
 			.filter_map(|v| v.as_str().ok())
 			.any(|s| s.contains("box-sizing: border-box"))
 			.xpect_true();
-	});
-}
-
-#[beet_core::test]
-fn color_scheme_script_emits_scheme_classes() {
-	let mut world = world_ext::ui_world();
-	let root = world
-		.spawn_template(rsx! { <ColorSchemeScript/> })
-		.unwrap()
-		.id();
-	world
-		.entity(root)
-		.get::<Element>()
-		.unwrap()
-		.tag()
-		.xpect_eq("script");
-	world.with_state::<ElementQuery, _>(|query| {
-		let body = query
-			.iter_descendant_values(root)
-			.filter_map(|v| v.as_str().ok())
-			.collect::<String>();
-		// the script references both scheme classes and reads the pin its
-		// writer keeps, and nothing of the old preferences store
-		body.as_str()
-			.xpect_contains(&*classes::LIGHT_SCHEME.as_selector())
-			.xpect_contains(&*classes::DARK_SCHEME.as_selector())
-			.xpect_contains("prefers-color-scheme")
-			.xpect_contains(SchemePin::KEY)
-			.xnot()
-			.xpect_contains("store:preferences:");
 	});
 }
 

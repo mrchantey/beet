@@ -1,0 +1,187 @@
+[
+	{
+		"name": "a changed field",
+		"given": {
+			"value": {
+				"count": 1,
+				"name": "Ada"
+			},
+			"base": {
+				"count": 0,
+				"name": "Ada"
+			}
+		},
+		"expect": {
+			"count": 1
+		}
+	},
+	{
+		"name": "the same",
+		"given": {
+			"value": {
+				"count": 1,
+				"user": {
+					"a": [
+						1
+					]
+				}
+			},
+			"base": {
+				"count": 1,
+				"user": {
+					"a": [
+						1
+					]
+				}
+			}
+		}
+	},
+	{
+		"name": "the same in another order",
+		"given": {
+			"value": {
+				"a": 1,
+				"b": {
+					"c": 1,
+					"d": 2
+				}
+			},
+			"base": {
+				"b": {
+					"d": 2,
+					"c": 1
+				},
+				"a": 1
+			}
+		}
+	},
+	{
+		"name": "a field only the base has is kept",
+		"given": {
+			"value": {
+				"a": 1
+			},
+			"base": {
+				"a": 1,
+				"b": 2
+			}
+		}
+	},
+	{
+		"name": "a field of a map",
+		"given": {
+			"value": {
+				"user": {
+					"name": "Ada",
+					"age": 37
+				}
+			},
+			"base": {
+				"user": {
+					"name": "Ada",
+					"age": 36
+				}
+			}
+		},
+		"expect": {
+			"user": {
+				"age": 37
+			}
+		}
+	},
+	{
+		"name": "a list whole",
+		"given": {
+			"value": {
+				"tags": [
+					"a",
+					"c"
+				]
+			},
+			"base": {
+				"tags": [
+					"a",
+					"b"
+				]
+			}
+		},
+		"expect": {
+			"tags": [
+				"a",
+				"c"
+			]
+		}
+	},
+	{
+		"name": "a float is no integer",
+		"given": {
+			"value": {
+				"weight": 1
+			},
+			"base": {
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1"
+				}
+			}
+		},
+		"expect": {
+			"weight": 1
+		}
+	},
+	{
+		"name": "a changed float whole",
+		"given": {
+			"value": {
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "2.5"
+				}
+			},
+			"base": {
+				"weight": {
+					"$type": "org.beet.core#float",
+					"value": "1.5"
+				}
+			}
+		},
+		"expect": {
+			"weight": {
+				"$type": "org.beet.core#float",
+				"value": "2.5"
+			}
+		}
+	},
+	{
+		"name": "a null where nothing was",
+		"given": {
+			"value": {
+				"a": null
+			},
+			"base": {}
+		},
+		"expect": {
+			"a": null
+		}
+	},
+	{
+		"name": "an empty map where nothing was",
+		"given": {
+			"value": {
+				"a": {}
+			},
+			"base": {}
+		},
+		"expect": {
+			"a": {}
+		}
+	},
+	{
+		"name": "a scalar whole",
+		"given": {
+			"value": 2,
+			"base": 1
+		},
+		"expect": 2
+	}
+]

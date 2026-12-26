@@ -7,7 +7,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::reflect::serde::TypedReflectDeserializer;
-use serde::de::DeserializeSeed;
 
 /// The world mutations a script can express, and the schema lookup that
 /// precedes one.
@@ -33,10 +32,67 @@ impl WorldWrite {
 		config: &ScriptConfig,
 	) -> Result {
 		config.assert_writable(&ComponentIdent::record(world)?)?;
-		let field = FieldRef::new(path).with_init(value.clone());
 		world.with_state::<RecordQuery, _>(|mut docs| {
-			docs.with_field(subject, &field, |slot| *slot = value)
+			docs.write_field(subject, &FieldRef::new(path), value)
 		})
+	}
+
+	/// Put back what the default of the record nearest `subject` holds at
+	/// `path`, nothing where it holds none, so nothing is stored there.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`], or `path` is an item of a
+	/// list.
+	pub fn unset_field(
+		world: &mut World,
+		subject: Entity,
+		path: FieldPath,
+		config: &ScriptConfig,
+	) -> Result {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		world.with_state::<RecordQuery, _>(|mut docs| {
+			docs.unset_field(subject, &FieldRef::new(path))
+		})
+	}
+
+	/// Do `op` to what the user set of `path` of the nearest component `ident`
+	/// names, an [`EditUserField`] the runtime keeping the user's fields answers
+	/// through the receiver returned. The reach checked is the component's own,
+	/// never [`Record`]'s: a script granted the page's records may not recolor
+	/// it.
+	///
+	/// # Errors
+	/// Errors when the identifier is unknown, the config excludes it, the
+	/// subject is gone, or nothing in the world keeps a user's fields.
+	pub fn edit_user_field(
+		world: &mut World,
+		subject: Entity,
+		ident: &str,
+		path: FieldPath,
+		op: UserFieldOp,
+		config: &ScriptConfig,
+	) -> Result<OnceValueRx<Result<Option<Value>>>> {
+		let ident = ComponentIdent::resolve(world, ident)?;
+		match op {
+			UserFieldOp::Get => config.assert_readable(&ident)?,
+			_ => config.assert_writable(&ident)?,
+		}
+		let (reply, receiver) = EventReply::new();
+		Self::entity_mut(world, subject)?.trigger(|entity| EditUserField {
+			entity,
+			component: ident.name,
+			path,
+			op,
+			reply: reply.clone(),
+		});
+		match reply.is_claimed() {
+			true => receiver.xok(),
+			false => {
+				bevybail!(
+					"nothing keeps a user's fields here to answer {subject}'s"
+				)
+			}
+		}
 	}
 
 	/// Create a record of `collection`, `value` over its fields' defaults,
@@ -408,8 +464,11 @@ impl WorldWrite {
 					// straight off the `Value`, no JSON hop: `ValueDeserializer`
 					// is a real serde data format, so the reflect boundary reads
 					// the same currency the rest of the bridge speaks.
-					TypedReflectDeserializer::new(registration, &registry)
-						.deserialize(ValueDeserializer::new(value.clone()))
+					ValueDeserializer::new(value.clone())
+						.read_seed(TypedReflectDeserializer::new(
+							registration,
+							&registry,
+						))
 						.map_err(|err| {
 							bevyhow!(
 								"failed to read `{}` from {value}: {err}",

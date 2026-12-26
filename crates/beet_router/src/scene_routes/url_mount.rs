@@ -25,6 +25,32 @@ impl UrlMount {
 			.map(|mount| Self(mount.into()))
 	}
 
+	/// The mount `path` names, ie `/@beetmania.beet.org`, `None` for an empty
+	/// one.
+	pub fn new(path: &str) -> Option<Self> {
+		let path = path.trim_matches('/');
+		(!path.is_empty()).then(|| Self(format!("/{path}").into()))
+	}
+
+	/// Forward `parts`, asked for by the url a reader sees, into the url
+	/// space below this mount, as the route serving it does: `false`, and
+	/// `parts` as they were, where the url is not below it.
+	pub fn enter(&self, parts: &mut RequestParts) -> bool {
+		let mount = self.0.trim_start_matches('/');
+		let segments = mount.split('/').collect::<Vec<_>>();
+		let path = parts.url().path().to_vec();
+		let is_below = path.len() >= segments.len()
+			&& path
+				.iter()
+				.zip(&segments)
+				.all(|(segment, mounted)| segment.as_str() == *mounted);
+		if is_below {
+			parts.url_mut().set_path(path[segments.len()..].to_vec());
+			parts.push_mount(mount);
+		}
+		is_below
+	}
+
 	/// The mount's path, ie `/@beetmania.beet.org`.
 	pub fn as_str(&self) -> &str { &self.0 }
 
@@ -38,6 +64,24 @@ impl UrlMount {
 		});
 		(url.starts_with('/') && !url.starts_with("//") && !below_mount)
 			.then(|| format!("{mount}{url}"))
+	}
+
+	/// [`rebase`](Self::rebase), an address already elsewhere as it is.
+	pub fn rebased(&self, url: &str) -> SmolStr {
+		self.rebase(url)
+			.map(Into::into)
+			.unwrap_or_else(|| url.into())
+	}
+
+	/// Root the url `response` redirects to under this mount.
+	pub fn rebase_response(&self, mut response: Response) -> Response {
+		if let Some(Ok(location)) =
+			response.parts.headers.get::<header::Location>()
+			&& let Some(location) = self.rebase(&location)
+		{
+			response.parts.headers.set::<header::Location>(location);
+		}
+		response
 	}
 
 	/// Root every url attribute ([`URL_ATTRIBUTES`](Self::URL_ATTRIBUTES)) in
@@ -78,6 +122,20 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+
+	/// A tab opened at a mounted page's own url asks for what its server was
+	/// asked for.
+	#[beet_core::test]
+	fn enters_the_url_space_below_it() {
+		let mount = UrlMount::new("/@beetmania.beet.org").unwrap();
+		let mut parts = RequestParts::get("/@beetmania.beet.org/docs?page=2");
+		mount.enter(&mut parts).xpect_true();
+		parts.url().to_string().xpect_eq("/docs?page=2");
+		UrlMount::of(&parts).xpect_eq(Some(mount.clone()));
+		let mut parts = RequestParts::get("/docs");
+		mount.enter(&mut parts).xpect_false();
+		UrlMount::of(&parts).xpect_none();
+	}
 
 	#[beet_core::test]
 	fn rebases_root_relative_urls() {

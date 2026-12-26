@@ -97,6 +97,11 @@ impl Lowering<'_> {
 				let param = Self::param_ref(binding)?;
 				self.insert(key, &param)
 			}
+			BindingSource::User => {
+				self.seed_value(key)?;
+				let field = self.user_ref(binding)?;
+				self.insert(key, &field)
+			}
 			BindingSource::Entity => {
 				self.seed_value(key)?;
 				if binding.address.attribute().is_some() {
@@ -166,6 +171,10 @@ impl Lowering<'_> {
 			BindingSource::Param => {
 				let param = Self::param_ref(binding)?;
 				self.insert(&key, &param)
+			}
+			BindingSource::User => {
+				let field = self.user_ref(binding)?;
+				self.insert(&key, &field)
 			}
 			BindingSource::Entity if binding.address.attribute().is_some() => {
 				self.bind_attribute(binding, &key, site)
@@ -340,6 +349,15 @@ impl Lowering<'_> {
 		.xok()
 	}
 
+	/// The field of the user's a `$user` binding names.
+	fn user_ref(&self, binding: &BindingExpr) -> Result<UserFieldRef> {
+		UserFieldRef::new(
+			self.bound_type(binding)?,
+			binding.address.field().clone(),
+		)
+		.xok()
+	}
+
 	/// The launch param a `$param` binding names.
 	fn param_ref(binding: &BindingExpr) -> Result<ParamRef> {
 		let param = ParamRef::new(binding.address.field().to_string())?;
@@ -454,6 +472,27 @@ mod test {
 			.attribute(name)
 			.unwrap()
 			.clone()
+	}
+
+	/// An attribute's `=init` shows while nothing fills its field, and is the
+	/// record's default.
+	#[beet_core::test]
+	fn an_attribute_shows_its_init() {
+		let mut world = world();
+		BsxParser::spawn(
+			&mut world,
+			r#"<main {Record{value:{}}}><a title=$record:motto="beets"/></main>"#,
+		)
+		.unwrap();
+		world.update_local();
+		attribute(&mut world, "a", "title").xpect_eq(Value::str("beets"));
+		let main = element(&mut world, "main");
+		world
+			.get::<RecordDefault>(main)
+			.unwrap()
+			.0
+			.clone()
+			.xpect_eq(value!({ "motto": "beets" }));
 	}
 
 	/// An attribute is bound wherever its element is written, and followed

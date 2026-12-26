@@ -14,13 +14,14 @@ use bevy::platform::sync::Arc;
 /// Works out the formulas of every document's tables, each pass of the
 /// [`RecordSync`] schedule: after the records it reads are in the tree, and
 /// before a cell bound to a field is written to its record. A [`RecordPlugin`]
-/// runs that schedule.
+/// runs that schedule. With them come the cells a person types a formula into
+/// ([`CellEditPlugin`]).
 #[derive(Default)]
 pub struct FormulaPlugin;
 
 impl Plugin for FormulaPlugin {
 	fn build(&self, app: &mut App) {
-		app.add_systems(
+		app.install_types::<CellEditPlugin>().add_systems(
 			RecordSync,
 			(calculate_formulas, write_answers)
 				.chain()
