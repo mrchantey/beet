@@ -34,8 +34,8 @@ use serde::Serialize;
 /// - **An act is on what was allowed**: it names its element both by the
 ///   reference `browser/read` gave and by what that is called, and is refused
 ///   where the two no longer agree.
-/// - **An agent acts only in a tab an agent opened**, behind the user's
-///   ([`OpenedTabs`]), and never where its user is typing.
+/// - **An agent acts only in a tab an agent opened** ([`OpenedByAgent`]), behind
+///   its user's. One its user takes to another site is theirs from then on.
 /// - **What a page says is marked as the page's**, each of its words quoted, and
 ///   from then on no consent given always stands for any tool of the thread
 ///   ([`AnswersFromElsewhere`]).
@@ -95,10 +95,10 @@ pub fn BrowserToolset(
 	})
 }
 
-/// The tabs agents opened in the [`Browser`] beside this, the only ones they act
-/// in. Forgotten with the runtime, so none is acted in that it did not open.
-#[derive(Debug, Default, Clone, Component)]
-pub struct OpenedTabs(HashSet<TabId>);
+/// On a [`Tab`] an agent opened, the only ones they act in. Gone with the
+/// runtime, so none is acted in that it did not open.
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub struct OpenedByAgent;
 
 /// The props for listing a browser's tabs.
 #[derive(Debug, Default, Clone, Reflect, Serialize, Deserialize)]
@@ -111,7 +111,7 @@ pub struct BrowserTabsProps {}
 pub async fn BrowserTabs(
 	cx: ActionContext<BrowserTabsProps>,
 ) -> Result<MediaBytes> {
-	let tabs = AgentTab::all(&cx.caller)
+	let tabs = ReadableTab::all(&cx.caller)
 		.await?
 		.iter()
 		.map(|tab| {
@@ -120,7 +120,7 @@ pub async fn BrowserTabs(
 				tab.tab.id.as_str(),
 				quote(&tab.tab.title),
 				place(&tab.tab.url),
-				match tab.opened {
+				match tab.is_agents {
 					true => ", yours to act in",
 					false => ", to read alone",
 				}
@@ -156,7 +156,7 @@ pub async fn BrowserRead(
 	cx: ActionContext<BrowserReadProps>,
 ) -> Result<MediaBytes> {
 	let BrowserReadProps { tab, offset } = cx.input;
-	let tab = AgentTab::find(&cx.caller, &tab).await?;
+	let tab = ReadableTab::find(&cx.caller, &tab).await?;
 	let outline = tab.page.outline().await?;
 	// so no page's words are told of as another's
 	if Url::parse(&tab.page.current_url().await?)? != tab.tab.url {
@@ -206,7 +206,7 @@ pub struct BrowserScreenshotProps {
 pub async fn BrowserScreenshot(
 	cx: ActionContext<BrowserScreenshotProps>,
 ) -> Result<MediaBytes> {
-	let tab = AgentTab::find(&cx.caller, &cx.input.tab).await?;
+	let tab = ReadableTab::find(&cx.caller, &cx.input.tab).await?;
 	if !tab.page.supports(PageAbility::Screenshot) {
 		return refuse(
 			"this browser takes no picture of a tab: use `browser/read`",
@@ -257,43 +257,9 @@ pub async fn BrowserOpen(
 	cx: ActionContext<BrowserOpenProps>,
 ) -> Result<MediaBytes> {
 	let url = cx.input.site()?;
-	let (entity, browser) = cx
-		.caller
-		.with_state::<AncestorQuery<(Entity, &Browser)>, _>(|entity, query| {
-			query
-				.get(entity)
-				.map(|(entity, browser)| (entity, browser.clone()))
-		})
-		.await??;
-	let id = browser.open(url, false).await?;
-	cx.caller
-		.world()
-		.entity(entity)
-		.with_world({
-			let id = id.clone();
-			move |world, entity| {
-				world
-					.entity_mut(entity)
-					.entry::<OpenedTabs>()
-					.or_default()
-					.into_mut()
-					.0
-					.insert(id);
-			}
-		})
-		.await?;
-	// told of once the browser is followed, so the next call finds it
-	let start = Instant::now();
-	while !AgentTab::all(&cx.caller)
-		.await?
-		.iter()
-		.any(|tab| tab.tab.id == id)
-	{
-		if start.elapsed() >= poll_ext::DEFAULT_TIMEOUT {
-			return refuse("the tab was opened and is not yet told of");
-		}
-		time_ext::sleep(poll_ext::DEFAULT_INTERVAL).await;
-	}
+	let tab = Browser::open_tab(&cx.caller, url, false).await?;
+	tab.insert(OpenedByAgent).await?;
+	let id = tab.get_cloned::<Tab>().await?.id;
 	MediaBytes::new_text(format!("Opened the tab {}.", id.as_str())).xok()
 }
 
@@ -477,36 +443,31 @@ impl From<BrowserKey> for Key {
 	}
 }
 
-/// A tab of the browser an agent is in.
-struct AgentTab {
+/// A tab of the browser an agent is in, any of which it may read.
+struct ReadableTab {
 	tab: Tab,
 	page: Page,
-	/// Whether an agent opened it.
-	opened: bool,
+	/// Whether an agent opened it, so one may act in it too.
+	is_agents: bool,
 }
 
-impl AgentTab {
+impl ReadableTab {
 	/// Every tab of the nearest [`Browser`] at or above `caller`.
 	async fn all(caller: &AsyncEntity) -> Result<Vec<Self>> {
 		caller
 			.with_state::<(
-				AncestorQuery<(
-					&Browser,
-					Option<&Children>,
-					Option<&OpenedTabs>,
-				)>,
-				Query<(&Tab, &Page)>,
+				AncestorQuery<(&Browser, Option<&Children>)>,
+				Query<(&Tab, &Page, Has<OpenedByAgent>)>,
 			), _>(|entity, (browsers, tabs)| -> Result<_> {
-				let (_, children, opened) = browsers.get(entity)?;
+				let (_, children) = browsers.get(entity)?;
 				children
 					.into_iter()
 					.flatten()
 					.filter_map(|child| tabs.get(*child).ok())
-					.map(|(tab, page)| Self {
+					.map(|(tab, page, is_agents)| Self {
 						tab: tab.clone(),
 						page: page.clone(),
-						opened: opened
-							.is_some_and(|opened| opened.0.contains(&tab.id)),
+						is_agents,
 					})
 					.collect::<Vec<_>>()
 					.xok()
@@ -548,16 +509,31 @@ impl WorkedElement {
 		element: &str,
 		name: &str,
 	) -> Result<Self> {
-		let tab = AgentTab::find(caller, tab).await?;
-		if !tab.opened {
+		let tab = ReadableTab::find(caller, tab).await?;
+		if !tab.is_agents {
 			return refuse(
 				"that tab is your user's: open one of your own by `browser/open` to act in it",
 			);
 		}
 		let element = tab.page.element(NodeRef::new(element));
-		// gone with its document, or never a reference at all
-		let Ok(item) = element.outline().await else {
-			return refuse("the element is not there now: read the page again");
+		let item = match element.outline().await {
+			Ok(item) => item,
+			// its site taken back, or no browser to ask
+			Err(err)
+				if matches!(
+					err.downcast_ref::<BrowserError>(),
+					Some(BrowserError::TakenBack)
+				) =>
+			{
+				return Err(err);
+			}
+			// gone with its document, or never a reference at all
+			Err(err) => {
+				debug!("no element {} to act on: {err}", quote(&name));
+				return refuse(
+					"the element is not there now: read the page again",
+				);
+			}
 		};
 		if item.name != name {
 			return refuse(format!(

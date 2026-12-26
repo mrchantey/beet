@@ -20,11 +20,11 @@ impl Plugin for ExtensionPlugin {
 			.register_type::<TakeBackSite>()
 			.register_type::<DebuggerSwitch>()
 			.register_type::<StartDebugger>()
-			.register_type::<SiteTableStore>()
+			.register_type::<SharedSiteTableStore>()
 			.register_type::<ExtensionSignIn>()
 			.register_type::<ExtensionAccount>()
-			.register_type::<StartSignIn>()
-			.register_type::<EndSignIn>()
+			.register_type::<SignUserIn>()
+			.register_type::<SignUserOut>()
 			.install((
 				Self::LOCATE,
 				Self::LOOK,
@@ -33,7 +33,9 @@ impl Plugin for ExtensionPlugin {
 				Self::PASS_NODE,
 			));
 		// the panel shows whose extension it is
-		app.add_observer(|_: On<UserAccountChanged>| SharedSites::announce());
+		app.add_observer(|_: On<UserAccountChanged>| {
+			ExtensionPanel::show_again()
+		});
 		#[cfg(all(target_arch = "wasm32", feature = "atproto"))]
 		if let Some(window) = crate::extension::ExtensionApi::sign_in_window() {
 			app.insert_resource(window);
@@ -50,6 +52,7 @@ impl Plugin for ExtensionPlugin {
 			.register_type::<Guestbook>()
 			.register_type::<GuestbookReply>()
 			.register_type::<GuestbookForward>()
+			.register_type::<GuestbookAfterTakingBack>()
 			.install_types::<GuestbookPanel>()
 			.install(Guestbook::MESSAGES)
 			.add_observer(Guestbook::follow);

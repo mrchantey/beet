@@ -570,6 +570,27 @@ impl Url {
 	/// The fragment identifier, if present.
 	pub fn fragment(&self) -> Option<&str> { self.fragment.as_deref() }
 
+	/// Whether this is a place within the document at `page`, so a browser there
+	/// goes to it and loads nothing.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let within = Url::coerce("https://example.org/rules#parking");
+	/// within
+	/// 	.is_within(&Url::coerce("https://example.org/rules#pets"))
+	/// 	.xpect_true();
+	/// within
+	/// 	.is_within(&Url::coerce("https://example.org/"))
+	/// 	.xpect_false();
+	/// ```
+	pub fn is_within(&self, page: &Self) -> bool {
+		let without = |url: &Self| Self {
+			fragment: None,
+			..url.clone()
+		};
+		self.fragment.is_some() && without(self) == without(page)
+	}
+
 	/// Set the fragment identifier.
 	pub fn with_fragment(mut self, fragment: impl Into<SmolStr>) -> Self {
 		self.fragment = Some(fragment.into());

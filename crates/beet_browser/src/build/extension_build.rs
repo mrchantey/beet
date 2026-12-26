@@ -33,6 +33,8 @@ impl ExtensionBuild {
 	/// The file every build writes first, its first line telling an extension's
 	/// folder from any other.
 	const FUNCTIONS: &'static str = "functions.js";
+	/// The feature of a runtime only a test is given.
+	const TESTING: &'static str = "web_extension_test";
 
 	/// Build the extension the package in `dir` declares into `out`, whose
 	/// build before it is replaced, answering what was built.
@@ -76,6 +78,14 @@ impl ExtensionBuild {
 			);
 		};
 
+		if !extension.granted_sites.is_empty()
+			&& !runtime.features.iter().any(|name| name == Self::TESTING)
+		{
+			bevybail!(
+				"`granted_sites` is a test's: name what the user may share in \
+				 `sites`, which they are each asked for"
+			);
+		}
 		Self::clear(out)?;
 		// first, so a build stopped partway is known for one
 		fs_ext::write(

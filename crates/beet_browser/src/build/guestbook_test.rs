@@ -7,6 +7,8 @@ use beet_net::prelude::*;
 use beet_net::webdriver::*;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 /// The id Firefox is told to give the extension, which is otherwise random.
 const GECKO_UUID: &str = "5a3b4d3e-0000-4000-8000-00000000beef";
@@ -29,45 +31,121 @@ async fn shares_reads_replies_and_takes_back() {
 	}
 }
 
-/// A tab the debugger holds as its background dies is let go by the next, which
-/// would otherwise neither know of it nor be able to take hold of it.
+/// A reply whose background is stopped once it is sent, before what came of it
+/// is known, is found by the next and never sent again.
 #[beet_core::test(timeout_ms = 3_600_000)]
 #[ignore = "builds a browser runtime"]
-async fn lets_go_of_what_a_dead_background_held() {
+async fn sends_a_reply_cut_short_once() {
+	let out = build("guestbook", "guestbook").await;
+	for driver in [Driver::Chromedriver, Driver::Geckodriver] {
+		let book = Book::serve().await;
+		let guestbook = Installed::new(driver, &out).await;
+		let page = guestbook.open(book.url()).await;
+		let panel = guestbook.panel().await;
+		panel.click(Installed::share()).await.unwrap();
+		until(&panel, "Welcome").await;
+
+		reply_unseen(&panel, &book, "Cut short").await;
+		guestbook.kill_background(driver).await;
+		book.hides.store(false, Ordering::Relaxed);
+		// the thread as it is now, which wakes the next
+		page.navigate(&book.url()).await.unwrap();
+		until(&panel, "Cut short").await;
+		settled(&panel, "Sent").await;
+		// and nothing of it is left for the one after to do
+		guestbook.kill_background(driver).await;
+		page.navigate(&book.url()).await.unwrap();
+		until(&panel, "Cut short").await;
+		// the tab it was sent in is still open, and asks for nothing
+		asleep(&panel, driver).await;
+		book.signed().xpect_eq(vec!["Cut short".to_string()]);
+		guestbook.driven.kill().await.unwrap();
+	}
+}
+
+/// What the debugger held as its background died is let go by the next, which
+/// would otherwise neither know of it nor be able to take hold of it, and one its
+/// user stopped stays so until they start it.
+#[beet_core::test(timeout_ms = 3_600_000)]
+#[ignore = "builds a browser runtime"]
+async fn keeps_the_debugger_as_its_user_left_it() {
+	const DRIVER: Driver = Driver::Chromedriver;
 	let out = build("guestbook", "guestbook-full").await;
-	let (origin, _) = serve();
-	let guestbook = Installed::new(Driver::Chromedriver, &out).await;
-	guestbook.open(format!("{origin}/")).await;
+	let book = Book::serve().await;
+	let guestbook = Installed::new(DRIVER, &out).await;
+	guestbook.open(book.url()).await;
 	let panel = guestbook.panel().await;
 	panel.click(Installed::share()).await.unwrap();
 	until(&panel, "Welcome").await;
-	reply(&panel, "Held").await;
-	is_held(&panel).await.xpect_true();
 
-	guestbook.kill_background().await;
+	// held for as long as the reply is looked for
+	reply_unseen(&panel, &book, "Held").await;
 	is_held(&panel).await.xpect_true();
+	guestbook.kill_background(DRIVER).await;
+	is_held(&panel).await.xpect_true();
+	book.hides.store(false, Ordering::Relaxed);
 	// asked for anything, the browser starts another
+	let woken = async || {
+		panel
+			.evaluate(
+				"chrome.runtime.sendMessage({ method: 'GET', path: '/' })\
+				 .then(() => null)",
+			)
+			.await
+			.unwrap();
+	};
+	woken().await;
+	is_held(&panel).await.xpect_false();
+	// one with nothing typed in it, what was not answered being kept to send again
+	let panel = guestbook.panel().await;
+	reply(&panel, "Held again").await;
+
+	// what `Cancel` on the browser's bar, which no driver presses, leaves behind
 	panel
 		.evaluate(
-			"chrome.runtime.sendMessage({ method: 'GET', path: '/' })\
-			 .then(() => null)",
+			"chrome.storage.local.set({ stopped: true }).then(() => null)",
 		)
 		.await
 		.unwrap();
-	is_held(&panel).await.xpect_false();
-	reply(&panel, "Held again").await;
-	is_held(&panel).await.xpect_true();
+	guestbook.kill_background(DRIVER).await;
+	woken().await;
+	let stopped = "Start it again";
+	let panel = guestbook.panel().await;
+	panel.find_text(stopped).await;
+	// a page carries on without it
+	reply(&panel, "Without it").await;
+	panel.click_text(stopped).await.unwrap();
+	let shown = async |page: &Page| {
+		page.find_text("Sent").await;
+		page.evaluate(&format!("document.body.innerText.includes('{stopped}')"))
+			.await
+			.unwrap()
+			.as_bool()
+			.unwrap()
+	};
+	poll_ext::poll_async(async || {
+		match shown(&panel).await {
+			false => ControlFlow::Break(()),
+			true => ControlFlow::Continue(()),
+		}
+		.xok()
+	})
+	.await
+	.unwrap();
+	guestbook.kill_background(DRIVER).await;
+	shown(&guestbook.panel().await).await.xpect_false();
 	guestbook.driven.kill().await.unwrap();
 }
 
-/// Whether the debugger holds the guestbook's tab, which any page of the
+/// Whether the debugger holds any of the guestbook's tabs, which any page of the
 /// extension may ask.
 async fn is_held(panel: &Page) -> bool {
 	panel
 		.evaluate(&format!(
-			"chrome.tabs.query({{ url: '{SITE}' }}).then(([{{ id }}]) => \
-			 chrome.debugger.sendCommand({{ tabId: id }}, \
-			 'Page.getLayoutMetrics')).then(() => true, () => false)"
+			"chrome.tabs.query({{ url: '{SITE}' }}).then((tabs) => \
+			 Promise.all(tabs.map(({{ id }}) => chrome.debugger.sendCommand(\
+			 {{ tabId: id }}, 'Page.getLayoutMetrics').then(() => true, () => \
+			 false)))).then((held) => held.includes(true))"
 		))
 		.await
 		.unwrap()
@@ -75,8 +153,29 @@ async fn is_held(panel: &Page) -> bool {
 		.unwrap()
 }
 
+/// Reply from the panel in a book that shows nobody the reply, once it has been
+/// sent.
+async fn reply_unseen(panel: &Page, book: &Book, text: &str) {
+	book.hides.store(true, Ordering::Relaxed);
+	type_reply(panel, text).await;
+	poll_ext::poll_async(async || {
+		match book.signed().iter().any(|signed| signed == text) {
+			true => ControlFlow::Break(()),
+			false => ControlFlow::Continue(()),
+		}
+		.xok()
+	})
+	.await
+	.unwrap();
+}
+
 /// Reply from the panel, waiting for the book to show it.
 async fn reply(panel: &Page, text: &str) {
+	type_reply(panel, text).await;
+	until(panel, text).await;
+}
+
+async fn type_reply(panel: &Page, text: &str) {
 	panel
 		.find("#reply input")
 		.await
@@ -84,7 +183,6 @@ async fn reply(panel: &Page, text: &str) {
 		.await
 		.unwrap();
 	panel.click("#reply button").await.unwrap();
-	until(panel, text).await;
 }
 
 /// Build the extension of the package at `tests/<dir>` on `runtime`.
@@ -107,7 +205,8 @@ pub(super) async fn build(dir: &str, runtime: &str) -> AbsPath {
 			}
 		})
 		.await
-		.unwrap();
+		.unwrap()
+		.xprint();
 	out
 }
 
@@ -208,9 +307,44 @@ impl Installed {
 
 	pub async fn panel(&self) -> Page { self.open(self.panel.clone()).await }
 
-	/// End the background as a crash does, in Chromium, whose other extensions
-	/// have theirs.
-	async fn kill_background(&self) {
+	/// End the background as its browser may at any moment.
+	async fn kill_background(&self, driver: Driver) {
+		match driver {
+			Driver::Chromedriver => self.kill_worker().await,
+			Driver::Geckodriver => self.kill_event_page().await,
+		}
+	}
+
+	/// By a window of Firefox's own, which may ask anything of an extension.
+	async fn kill_event_page(&self) {
+		let session = self.driven.session();
+		let windows = session
+			.command(
+				"browsingContext.getTree",
+				value!({ "moz:scope": "chrome", "maxDepth": 0 }),
+			)
+			.await
+			.unwrap();
+		let answer = session
+			.command(
+				"script.evaluate",
+				value!({
+					"expression": "WebExtensionPolicy.getByID('guestbook@example.org')\
+						.extension.terminateBackground({ disableResetIdleForTest: true })",
+					"target": {
+						"context": windows["result"]["contexts"][0]["context"].clone()
+					},
+					"awaitPromise": true
+				}),
+			)
+			.await
+			.unwrap();
+		answer["result"]["type"].xpect_eq(value!("success"));
+	}
+
+	/// This extension's own, a browser having others.
+	async fn kill_worker(&self) {
+		let origin = self.panel.trim_end_matches("panel.html");
 		let send = async |method: &str, params: Value| {
 			self.driven
 				.session()
@@ -222,7 +356,6 @@ impl Installed {
 				.unwrap()["result"]["result"]
 				.clone()
 		};
-		let origin = self.panel.trim_end_matches("panel.html");
 		let targets = send("Target.getTargets", value!({})).await;
 		let worker = targets["targetInfos"]
 			.as_list()
@@ -241,9 +374,10 @@ impl Installed {
 }
 
 async fn drive(driver: Driver, extension: &AbsPath) {
-	let (origin, signed) = serve();
+	let served = Book::serve().await;
+	let origin = &served.origin;
 	let guestbook = Installed::new(driver, extension).await;
-	let book = guestbook.open(format!("{origin}/")).await;
+	let book = guestbook.open(served.url()).await;
 	// a site its user never shares
 	let elsewhere = guestbook
 		.open(origin.replace("127.0.0.1", "localhost") + "/")
@@ -268,14 +402,20 @@ async fn drive(driver: Driver, extension: &AbsPath) {
 		.unwrap()
 		.xpect_eq(Value::from("refused"));
 
-	// a reply is signed through the page and seen there
+	// a reply is signed through a tab of its own, what its user was writing in
+	// theirs left as it was
+	book.find("#reply input")
+		.await
+		.type_text("Half a thought")
+		.await
+		.unwrap();
 	reply(&panel, "From the panel").await;
 	panel.find_text("Sent").await;
-	signed
-		.lock()
+	served.signed().xpect_eq(vec!["From the panel".to_string()]);
+	book.evaluate("document.querySelector('#reply input').value")
+		.await
 		.unwrap()
-		.clone()
-		.xpect_eq(vec!["From the panel".to_string()]);
+		.xpect_eq(value!("Half a thought"));
 
 	// the browser stops the background, and the page's next change wakes it
 	asleep(&panel, driver).await;
@@ -287,9 +427,23 @@ async fn drive(driver: Driver, extension: &AbsPath) {
 	.unwrap();
 	until(&panel, "While it slept").await;
 
-	// taken back, what was read goes with it
+	// taken back, its page is asked nothing more though its tab is open, and what
+	// was read goes with it
 	stored(&panel, "Welcome").await.xpect_true();
-	panel.click_text("Take back").await.unwrap();
+	let after = panel
+		.evaluate(
+			"(globalThis.browser ?? chrome).runtime.sendMessage({ method: 'POST', \
+			 path: '/after-taking-back' }).then(({ html }) => html)",
+		)
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.to_string();
+	after
+		.matches("took the page's site back")
+		.count()
+		.xpect_eq(2);
 	panel.find(share).await;
 	poll_ext::poll_async(async || {
 		match !stored(&panel, "Welcome").await && kept(&panel).await.is_empty()
@@ -303,6 +457,27 @@ async fn drive(driver: Driver, extension: &AbsPath) {
 	.unwrap();
 	stored(&panel, "Not shared").await.xpect_false();
 	guestbook.driven.kill().await.unwrap();
+}
+
+/// Wait for the panel to show the one reply it holds as `state`.
+async fn settled(panel: &Page, state: &str) {
+	let start = Instant::now();
+	loop {
+		let shown = panel
+			.evaluate(
+				"[...document.querySelectorAll('#replies span')].map((state) \
+				 => state.textContent).join()",
+			)
+			.await
+			.unwrap();
+		if shown == Value::from(state) {
+			return;
+		}
+		if start.elapsed() > Duration::from_secs(30) {
+			panic!("the panel shows its reply as {shown:?} and never {state}");
+		}
+		time_ext::sleep_millis(100).await;
+	}
 }
 
 /// What the panel shows of the book.
@@ -385,58 +560,80 @@ pub(super) async fn asleep(panel: &Page, driver: Driver) {
 	}
 }
 
-/// Serve the guestbook, answering its origin and what is signed in it. At
-/// `localhost` it is another, nobody's to read.
-pub(super) fn serve() -> (String, Arc<Mutex<Vec<String>>>) {
-	let signed = Arc::new(Mutex::new(Vec::<String>::new()));
-	let (mut server, on_spawn) =
-		HttpServer::bind_loopback(HttpServer::start_mini_on);
-	server.canonical = false;
-	let origin = server.local_url();
-	std::thread::spawn({
-		let signed = signed.clone();
-		move || {
-			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
-				.spawn((server, on_spawn, children![exchange_ext::handler(
-					move |cx| {
-						if cx.input.path_string() == "/sign" {
-							if let Some(text) = cx.input.get_param("text") {
-								signed.lock().unwrap().push(text.to_string());
-							}
-							return Response::see_other("/");
-						}
-						let elsewhere =
-							cx.input.headers().first_raw("host").is_some_and(
-								|host| host.starts_with("localhost"),
-							);
-						let seed = match elsewhere {
-							true => "Not shared",
-							false => "Welcome",
-						};
-						let messages = core::iter::once(("Ada", seed.into()))
-							.chain(
-								signed
-									.lock()
-									.unwrap()
-									.iter()
-									.map(|text| ("Visitor", text.clone())),
-							)
-							.enumerate()
-							.map(|(i, (author, text))| GuestbookMessage {
-								id: format!("m{i}").into(),
-								author: author.into(),
-								text,
-							})
-							.collect::<Vec<_>>();
-						Response::ok_body(
-							Guestbook::html(&messages),
-							MediaType::Html,
-						)
-					}
-				)]))
-				.run();
+/// A guestbook served on a loopback port. At `localhost` it is another, nobody's
+/// to read.
+#[derive(Clone)]
+pub(super) struct Book {
+	pub origin: String,
+	/// What has been signed in it, in order.
+	signed: Arc<Mutex<Vec<String>>>,
+	/// Whether it shows nobody what is signed.
+	hides: Arc<AtomicBool>,
+}
+
+impl Book {
+	pub async fn serve() -> Self {
+		let mut this = Self {
+			origin: default(),
+			signed: default(),
+			hides: default(),
+		};
+		let book = this.clone();
+		this.origin = serve_pages(move |request| book.answer(request)).await;
+		this
+	}
+
+	/// Where it is read.
+	pub fn url(&self) -> String { format!("{}/", self.origin) }
+
+	/// What has been signed in it, in order.
+	pub fn signed(&self) -> Vec<String> { self.signed.lock().unwrap().clone() }
+
+	fn answer(&self, request: &Request) -> Response {
+		if request.path_string() == "/sign" {
+			if let Some(text) = request.get_param("text") {
+				self.signed.lock().unwrap().push(text.to_string());
+			}
+			return Response::see_other("/");
 		}
-	});
-	(origin.trim_end_matches('/').to_string(), signed)
+		let elsewhere = request
+			.headers()
+			.first_raw("host")
+			.is_some_and(|host| host.starts_with("localhost"));
+		let seed = match elsewhere {
+			true => "Not shared",
+			false => "Welcome",
+		};
+		let signed = match self.hides.load(Ordering::Relaxed) {
+			true => default(),
+			false => self.signed(),
+		};
+		let messages = core::iter::once(("Ada", seed.to_string()))
+			.chain(signed.into_iter().map(|text| ("Visitor", text)))
+			.enumerate()
+			.map(|(i, (author, text))| GuestbookMessage {
+				id: format!("m{i}").into(),
+				author: author.into(),
+				text,
+			})
+			.collect::<Vec<_>>();
+		Response::ok_body(Guestbook::html(&messages), MediaType::Html)
+	}
+}
+
+/// Serve what `answer` does on a loopback port, answering its origin.
+pub(super) async fn serve_pages(
+	answer: impl 'static + Send + Sync + Clone + Fn(&Request) -> Response,
+) -> String {
+	HttpServer::spawn_test_world(move |app, (mut server, on_spawn)| {
+		// a site is shared by its host, which no answer moves
+		server.canonical = false;
+		app.add_plugins(ServerPlugin)
+			.spawn((server, on_spawn, children![exchange_ext::handler(
+				move |cx| answer(&cx.input)
+			)]));
+	})
+	.await
+	.trim_end_matches('/')
+	.to_string()
 }
