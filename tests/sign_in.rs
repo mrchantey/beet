@@ -398,7 +398,7 @@ async fn a_person_begins_an_account_and_gets_back_in(driver: Driver) {
 	let sent = provider.mail.sent().len();
 	host.click_text("Send me a code").await;
 	host.wait_for("a code is on its way").await;
-	poll_ext::poll_async(async || {
+	BrowserHost::poll_work(async || {
 		Ok(match provider.mail.sent().len() > sent {
 			true => ControlFlow::Break(()),
 			false => ControlFlow::Continue(()),
@@ -478,7 +478,8 @@ async fn two_tabs_refresh_once(driver: Driver) {
 	other.evaluate(add).await.unwrap();
 	host.wait_for("beat kick").await;
 	shows(&other, "beat kick").await;
-	poll_ext::poll_async(async || {
+	// the tab behind the other runs one turn a second in Firefox
+	BrowserHost::poll_work(async || {
 		Ok(match host.beats().await.len() {
 			2 => ControlFlow::Break(()),
 			_ => ControlFlow::Continue(()),
@@ -490,7 +491,7 @@ async fn two_tabs_refresh_once(driver: Driver) {
 
 	host.click_text("Sign out").await;
 	host.wait_for_absence("Signed in as").await;
-	poll_ext::poll_async(async || {
+	BrowserHost::poll_work(async || {
 		Ok(match text(&other).await.contains("Signed in as") {
 			true => ControlFlow::Continue(()),
 			false => ControlFlow::Break(()),
@@ -536,7 +537,7 @@ async fn a_home_follows_its_person(driver: Driver) {
 	laptop.click_text("Allow").await;
 	laptop.wait_for("Shipping to Melbourne").await;
 	let authorizations = Authorizations::new(home.clone());
-	let allowed = poll_ext::poll_async(async || {
+	let allowed = BrowserHost::poll_work(async || {
 		Ok(match authorizations.list().await?.pop() {
 			Some(allowed) => ControlFlow::Break(allowed),
 			None => ControlFlow::Continue(()),
@@ -552,7 +553,7 @@ async fn a_home_follows_its_person(driver: Driver) {
 	phone.shows("Not now").await.xpect_false();
 	// each record of a home is shown as it lands, the theme's after the
 	// profile's
-	poll_ext::poll_async(async || {
+	BrowserHost::poll_work(async || {
 		let is_worn = phone
 			.evaluate(&format!(
 				"document.querySelector('.{}') !== null",
