@@ -109,7 +109,7 @@ impl LivePage {
 			route
 				.world()
 				.with(move |world: &mut World| {
-					LiveSurface::show(world, surface, page)
+					LiveSurface::link(world, surface, page)
 				})
 				.await;
 		}

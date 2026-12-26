@@ -105,12 +105,7 @@ impl UserFields {
 	/// ## Errors
 	/// Errors as the read does.
 	pub async fn read(&self, subject: &AsyncEntity) -> Result<Map> {
-		let holder = self.holder;
-		let Some(records) = subject
-			.with_state::<RecordsQuery, _>(move |subject, query| {
-				query.of_user(holder, subject)
-			})
-			.await?
+		let Some(records) = Records::of_user(self.holder, subject).await?
 		else {
 			return Map::default().xok();
 		};

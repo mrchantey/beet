@@ -48,12 +48,12 @@ impl SessionTheme {
 		>())
 	}
 
-	/// What the surface of a session carries: `seed` pinned over every theme
-	/// it shows, and the tables its user's records are kept in where nothing
+	/// What the surface of a session carries: `pinned` over every theme it
+	/// shows, and the tables its user's records are kept in where nothing
 	/// else keeps them, gone when the session ends. What its user set of each
 	/// theme is read before its first page ([`UserTheme::read`]).
-	pub fn layer(seed: Map) -> impl Bundle {
-		(UserTheme::new(seed), SessionUserTables::default())
+	pub fn surface(pinned: Map) -> impl Bundle {
+		(UserTheme::new(pinned), SurfaceUserTables::default())
 	}
 
 	/// The fields `params` seed a session's theme with: `color-scheme` as
@@ -108,7 +108,7 @@ impl SessionTheme {
 		let Some(user) = Self::of_url(params, registry)? else {
 			return Ok(None);
 		};
-		let laid = user.lay(theme, &registry.read())?;
+		let laid = user.lay_pinned(theme, &registry.read())?;
 		ThemeTones::new(&laid)
 			.css_over(&ThemeTones::new(theme))
 			.xok()
@@ -162,7 +162,7 @@ mod test {
 				["scheme", "primary"].into_iter().collect::<HashSet<_>>(),
 			);
 		let theme = UserTheme::new(fields)
-			.lay(
+			.lay_pinned(
 				&Theme::default(),
 				&world.resource::<AppTypeRegistry>().read(),
 			)
@@ -210,7 +210,7 @@ mod test {
 		world
 			.get::<UserTheme>(surface)
 			.unwrap()
-			.lay_scope(
+			.lay(
 				scope,
 				world.get::<Theme>(scope).unwrap(),
 				&world.resource::<AppTypeRegistry>().read(),
@@ -242,7 +242,7 @@ mod test {
 		let flags = seed(&world, "theme.primary=%23ff0000").unwrap();
 		let site = world.spawn(Theme::default()).id();
 		let surface = world
-			.spawn((home, HomeTableStore, children![SessionTheme::layer(
+			.spawn((home, HomeTableStore, children![SessionTheme::surface(
 				flags
 			)]))
 			.get::<Children>()
@@ -267,7 +267,7 @@ mod test {
 		let site = world.spawn(Theme::default()).id();
 		let surface = world
 			.spawn((home.clone(), HomeTableStore, children![
-				SessionTheme::layer(default())
+				SessionTheme::surface(default())
 			]))
 			.get::<Children>()
 			.unwrap()[0];

@@ -310,8 +310,8 @@ fn gone(err: BevyError) -> HttpError {
 #[cfg(all(test, feature = "compile", target_os = "linux"))]
 mod test {
 	use crate::launch::test_package;
+	use crate::launch::test_server;
 	use crate::prelude::*;
-	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 	use std::collections::VecDeque;
@@ -759,36 +759,10 @@ mod test {
 				.await
 				.status()
 				.xpect_eq(StatusCode::FORBIDDEN);
-			let server = router
-				.world()
-				.with(|world: &mut World| {
-					let server = world.spawn_empty().id();
-					RunningSet::<Request, Response>::add(
-						&mut world.commands().entity(server),
-						"http",
-						|_| true,
-						|_, _, shutdown| {
-							Box::pin(async move {
-								shutdown.wait().await;
-								OK
-							})
-						},
-					);
-					world.flush();
-					server
-				})
-				.await;
 			router
 				.world()
-				.entity(server)
-				.run_async_local(async move |server: AsyncEntity| {
-					server
-						.call::<Request, Response>(Request::get("/"))
-						.await
-						.ok();
-				})
-				.await
-				.unwrap();
+				.with(|world: &mut World| test_server::start(world, "http"))
+				.await;
 			// refused from the moment the server runs, its own shell too
 			poll_ext::poll_async(async || {
 				let answer = call(&router, None, "list", "").await;

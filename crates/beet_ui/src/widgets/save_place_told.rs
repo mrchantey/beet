@@ -28,10 +28,12 @@ impl SavePlaceTold {
 		commands.entity(surface).try_insert(Self(ev.place));
 		Toast::show(&mut commands, surface, match ev.place {
 			SavePlace::Device => "Saved on this device",
-			SavePlace::Session if pastes.contains(surface) => {
+			SavePlace::Surface if pastes.contains(surface) => {
 				"Saved until you disconnect, sign in to keep it"
 			}
-			SavePlace::Session => "Saved until this session ends",
+			SavePlace::Surface | SavePlace::SurfaceAlone => {
+				"Saved until this session ends"
+			}
 		});
 	}
 }

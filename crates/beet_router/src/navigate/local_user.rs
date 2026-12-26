@@ -62,17 +62,7 @@ impl LocalUser<'_, '_> {
 			.await;
 		let user = UserAccount::of_runtime(world).await;
 		if let Err(err) = sign_in.restore(&user).await {
-			warn!("the user's account did not open: {err}");
-			let failure = SmolStr::new(err.to_string()).xsome();
-			world
-				.with(move |world: &mut World| {
-					UserAccount {
-						failure,
-						..default()
-					}
-					.land(&mut world.global_mut());
-				})
-				.await;
+			UserAccount::land_failure(&user, &err).await;
 		}
 	}
 
@@ -84,7 +74,7 @@ impl LocalUser<'_, '_> {
 		mut commands: Commands,
 	) {
 		if user.sole_user.is_served()
-			|| !sign_ins.iter().any(UserSignIn::is_terminal)
+			|| !sign_ins.iter().any(UserSignIn::is_local_terminal)
 		{
 			return;
 		}
@@ -105,7 +95,7 @@ impl LocalUser<'_, '_> {
 mod test {
 	use super::*;
 	use crate::launch::test_package;
-	use beet_action::prelude::*;
+	use crate::launch::test_server;
 
 	/// A package's terminal, its user kept in `store` and their home in
 	/// memory.
@@ -172,27 +162,7 @@ mod test {
 
 		let (mut world, _) = terminal(&host, &store, routes).await;
 		user(&world).xpect_eq(Some(did));
-		let server = world.spawn_empty().id();
-		RunningSet::<Request, Response>::add(
-			&mut world.commands().entity(server),
-			"http",
-			|_| true,
-			|_, _, shutdown| {
-				Box::pin(async move {
-					shutdown.wait().await;
-					OK
-				})
-			},
-		);
-		world.flush();
-		world.entity_mut(server).run_async_local(
-			async move |server: AsyncEntity| {
-				server
-					.call::<Request, Response>(Request::get("/"))
-					.await
-					.ok();
-			},
-		);
+		test_server::serve(&mut world, "http").await;
 		// the server parks its task, so there is no settling to wait for
 		world
 			.run_async_local_then(async move |world| {

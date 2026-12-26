@@ -35,7 +35,7 @@ use core::any::TypeId;
 /// let registry = AppTypeRegistry::default();
 /// registry.write().register::<Theme>();
 /// theme
-/// 	.lay(&Theme::default(), &registry.read())
+/// 	.lay_pinned(&Theme::default(), &registry.read())
 /// 	.unwrap()
 /// 	.scheme
 /// 	.xpect_eq(ColorScheme::Light);
@@ -43,7 +43,7 @@ use core::any::TypeId;
 #[derive(Debug, Default, Clone, PartialEq, Component, Get)]
 pub struct UserTheme {
 	/// The fields pinned over every theme, each [`Theme`] field by name.
-	fields: Map,
+	pinned: Map,
 	/// The fields the user set of each scope's theme, everywhere and at this
 	/// site, a scope of which they set none left out.
 	#[get(skip)]
@@ -51,10 +51,10 @@ pub struct UserTheme {
 }
 
 impl UserTheme {
-	/// A user wearing `fields` over every theme, each [`Theme`] field by name.
-	pub fn new(fields: Map) -> Self {
+	/// A user wearing `pinned` over every theme, each [`Theme`] field by name.
+	pub fn new(pinned: Map) -> Self {
 		Self {
-			fields,
+			pinned,
 			scopes: default(),
 		}
 	}
@@ -65,43 +65,47 @@ impl UserTheme {
 	}
 
 	/// Whether it pins any field over every theme.
-	fn is_pinned(&self) -> bool { !self.fields.is_empty() }
+	fn is_pinned(&self) -> bool { !self.pinned.is_empty() }
 
 	/// Give up what is pinned at `field`, so what its user set shows.
 	pub fn release(&mut self, field: &FieldPath) {
-		let mut fields = Value::Map(core::mem::take(&mut self.fields));
-		if fields.field_ref(field).is_ok() {
-			fields.unset_field(field, None).ok();
+		let mut pinned = Value::Map(core::mem::take(&mut self.pinned));
+		if pinned.field_ref(field).is_ok() {
+			pinned.unset_field(field, None).ok();
 		}
 		// what is unset whole is null
-		self.fields = fields.into_map().unwrap_or_default();
+		self.pinned = pinned.into_map().unwrap_or_default();
 	}
 
 	/// The `theme` of `scope` as this user wears it.
 	///
 	/// ## Errors
-	/// Errors as [`lay`](Self::lay) does.
-	pub fn lay_scope(
+	/// Errors as [`lay_pinned`](Self::lay_pinned) does.
+	pub fn lay(
 		&self,
 		scope: Entity,
 		theme: &Theme,
 		registry: &TypeRegistry,
 	) -> Result<Theme> {
 		let Some(set) = self.scopes.get(&scope) else {
-			return self.lay(theme, registry);
+			return self.lay_pinned(theme, registry);
 		};
 		let mut fields = set.clone();
-		fields.merge(Value::Map(self.fields.clone()));
+		fields.merge(Value::Map(self.pinned.clone()));
 		Self::lay_fields(fields, theme, registry)
 	}
 
-	/// `theme` with the fields pinned laid over it.
+	/// `theme` with the fields pinned alone laid over it, ie one of no scope.
 	///
 	/// ## Errors
 	/// Errors when a field is no field of a [`Theme`], or holds a value its
 	/// field refuses.
-	pub fn lay(&self, theme: &Theme, registry: &TypeRegistry) -> Result<Theme> {
-		Self::lay_fields(Value::Map(self.fields.clone()), theme, registry)
+	pub fn lay_pinned(
+		&self,
+		theme: &Theme,
+		registry: &TypeRegistry,
+	) -> Result<Theme> {
+		Self::lay_fields(Value::Map(self.pinned.clone()), theme, registry)
 	}
 
 	fn lay_fields(
@@ -174,7 +178,7 @@ impl UserTheme {
 				.next()
 				.is_some();
 		let surfaces = world
-			.query_filtered::<(Entity, Ref<Self>), With<SessionUserTables>>()
+			.query_filtered::<(Entity, Ref<Self>), With<SurfaceUserTables>>()
 			.iter(world)
 			.filter(|(_, theme)| has_moved || theme.is_added())
 			.map(|(surface, _)| surface)
@@ -391,7 +395,7 @@ impl UserScopes {
 			let mut derived = Self::default();
 			let mut laid = UserDefaults::default();
 			for (scope, theme) in themes.iter() {
-				let theme = match user.lay_scope(scope, &theme, &registry) {
+				let theme = match user.lay(scope, &theme, &registry) {
 					Ok(theme) => theme,
 					Err(err) => {
 						failed.get_or_insert(err);
@@ -518,7 +522,9 @@ mod test {
 			secondary: Some(Color::srgb_u8(0, 0, 0xff)),
 			..default()
 		};
-		let laid = UserTheme::new(fields).lay(&theme, &registry).unwrap();
+		let laid = UserTheme::new(fields)
+			.lay_pinned(&theme, &registry)
+			.unwrap();
 		laid.primary.xpect_eq(Some(red()));
 		laid.secondary.xpect_eq(theme.secondary);
 		laid.color.xpect_eq(theme.color);
@@ -530,7 +536,7 @@ mod test {
 		let world = MaterialStylePlugin::world();
 		let registry = world.resource::<AppTypeRegistry>().read();
 		UserTheme::new(Map::new([("scheme", "Purple")]))
-			.lay(&Theme::default(), &registry)
+			.lay_pinned(&Theme::default(), &registry)
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("Purple");

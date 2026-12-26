@@ -154,7 +154,7 @@ impl UserSignIn {
 		}
 	}
 
-	/// Sign in at a terminal, keeping what is kept in `store`, ie
+	/// Sign in at this process's own terminal, keeping what is kept in `store`, ie
 	/// [`terminal_store`](Self::terminal_store).
 	pub fn terminal(store: SecretStore) -> Self {
 		Self {
@@ -236,10 +236,6 @@ impl UserSignIn {
 		}
 	}
 
-	/// Whether no connection but this holds what is kept, see
-	/// [`sharing`](Self::sharing).
-	pub fn is_unshared(&self) -> bool { Arc::strong_count(&self.changes) == 1 }
-
 	/// Where the session of this machine's user is kept, one for every
 	/// terminal they open.
 	#[cfg(all(feature = "vault", feature = "fs", not(target_arch = "wasm32")))]
@@ -247,15 +243,15 @@ impl UserSignIn {
 		SecretStore::new(UserSecretStore::default().with_folder(Self::FOLDER))
 	}
 
-	/// Whether the user is at a terminal, so signs in by
+	/// Whether the user is at this process's own terminal, so signs in by
 	/// [`login`](Self::login) rather than leaving a page.
-	pub fn is_terminal(&self) -> bool {
+	pub fn is_local_terminal(&self) -> bool {
 		self.origin.is_none() && self.pasted.is_none()
 	}
 
-	/// Whether the user is connected to a server, so signs in by
-	/// [`begin_pasted`](Self::begin_pasted).
-	pub fn is_pasted(&self) -> bool { self.pasted.is_some() }
+	/// Whether the user is connected to a server ([`ConnectedUser`]), so signs
+	/// in by [`begin_pasted`](Self::begin_pasted).
+	pub fn signs_in_by_paste(&self) -> bool { self.pasted.is_some() }
 
 	/// Where its user is shown their server, `None` where a page leaves for
 	/// it.
@@ -295,16 +291,8 @@ impl UserSignIn {
 		match Self::open_device(world).await {
 			Ok(stay) => stay,
 			Err(err) => {
-				warn!("the user's account did not open: {err}");
-				let failure = SmolStr::new(err.to_string()).xsome();
-				world
-					.with(move |world: &mut World| {
-						world.global_mut().insert(UserAccount {
-							failure,
-							..default()
-						});
-					})
-					.await;
+				let user = UserAccount::of_runtime(world).await;
+				UserAccount::land_failure(&user, &err).await;
 				true
 			}
 		}
@@ -468,15 +456,13 @@ impl UserSignIn {
 	) -> Result<String> {
 		let pasted = self.pasted()?;
 		let (client, redirect) = match &pasted.site {
-			Some(site) => (
-				OAuthPublic::of_site(site)?,
-				format!(
-					"{}{}",
-					site.trim_end_matches('/'),
-					OAuthPublic::TERMINAL_CALLBACK_PATH
-				)
-				.into(),
-			),
+			Some(site) => {
+				let pages = (
+					OAuthPublic::METADATA_PATH,
+					OAuthPublic::TERMINAL_CALLBACK_PATH,
+				);
+				OAuthPublic::of_pages(site, pages, scope)?
+			}
 			None => (
 				OAuthPublic::new(scope),
 				SmolStr::new_static(OAuthPublic::REDIRECT),
@@ -930,14 +916,15 @@ impl UserSignIn {
 	/// or what is left of the last where there is none, ie why a connected
 	/// person's lapsed.
 	pub async fn restore(&self, user: &AsyncEntity) -> Result {
-		if self.is_pasted() {
+		if self.signs_in_by_paste() {
 			self.sweep_lapsed().await?;
 		}
 		// one changed as it is read here is heard of after, and read again
 		#[cfg(not(target_arch = "wasm32"))]
 		let heard = HeardChanges(self.changes.load(Ordering::Relaxed));
 		// what they have yet to approve stands, whatever another connection did
-		let is_under_way = self.is_pasted() && self.is_under_way().await?;
+		let is_under_way =
+			self.signs_in_by_paste() && self.is_under_way().await?;
 		let failure = self
 			.store
 			.get(&Self::FAILURE)
@@ -968,7 +955,7 @@ impl UserSignIn {
 		// package they signed in to
 		let space = package
 			.clone()
-			.filter(|_| self.is_pasted())
+			.filter(|_| self.signs_in_by_paste())
 			.map(UpstreamRecord::new);
 		// the rest of the scope is no record's
 		let granted = package.map(|package| PublicGrant {
@@ -1054,8 +1041,8 @@ impl UserSignIn {
 		.await
 	}
 
-	/// Take the account from `user`, a visitor from then on, the session kept
-	/// as it was.
+	/// Take the account from `user`, signed out here from then on, the session
+	/// kept as it was.
 	pub fn forget(user: &mut EntityWorldMut) {
 		#[cfg(not(target_arch = "wasm32"))]
 		user.remove::<HeardChanges>();

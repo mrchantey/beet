@@ -181,10 +181,6 @@ pub struct SshKeyId(SmolStr);
 
 impl SshKeyId {
 	/// The key of `fingerprint`, whose holder has proven it theirs.
-	#[cfg_attr(
-		not(all(feature = "russh_server", not(target_arch = "wasm32"))),
-		allow(dead_code)
-	)]
 	pub(crate) fn new(fingerprint: impl Into<SmolStr>) -> Self {
 		Self(fingerprint.into())
 	}
@@ -194,6 +190,15 @@ impl SshKeyId {
 
 	/// The key's name where a path is one, its fingerprint having a `/`.
 	pub fn file_name(&self) -> String { digest_ext::to_hex(self.0.as_bytes()) }
+
+	/// The key [`file_name`](Self::file_name) named, `None` for any other
+	/// name.
+	pub fn of_file_name(file_name: &str) -> Option<Self> {
+		digest_ext::from_hex(file_name)
+			.ok()
+			.and_then(|bytes| String::from_utf8(bytes).ok())
+			.map(Self::new)
+	}
 }
 
 impl std::fmt::Display for SshKeyId {

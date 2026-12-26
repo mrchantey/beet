@@ -252,7 +252,7 @@ fn build_layout(
 		)]))
 		.id();
 	if let Some(surface) = surface {
-		LiveSurface::show(world, surface, layout);
+		LiveSurface::link(world, surface, layout);
 	}
 	source.build(&mut world.entity_mut(layout))?;
 	layout.xok()
