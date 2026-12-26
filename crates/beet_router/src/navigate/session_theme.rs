@@ -92,9 +92,7 @@ impl SessionTheme {
 	) -> Result<Option<UserTheme>> {
 		let mut fields = Self::seed(params, registry)?;
 		fields.remove("scheme");
-		(!fields.is_empty())
-			.then(|| UserTheme::new(fields))
-			.xok()
+		(!fields.is_empty()).then(|| UserTheme::new(fields)).xok()
 	}
 
 	/// The css laying the theme `params` sets over a page's sheet baked in
