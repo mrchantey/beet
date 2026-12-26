@@ -917,9 +917,13 @@ impl UserSignIn {
 		signed_in: Timestamp,
 	) -> Pds {
 		let secret = StoredSecret::new(self.store.clone(), Self::SESSION);
+		let oauth =
+			AtprotoOAuth::new(did.clone(), secret).with_clock(self.clock);
 		let auth = UserAuth {
-			oauth: AtprotoOAuth::new(did.clone(), secret)
-				.with_clock(self.clock),
+			oauth: match self.pasted {
+				Some(_) => oauth.with_outbound(self.outbound()),
+				None => oauth,
+			},
 			sign_in: self.clone(),
 			end: self
 				.pasted

@@ -136,6 +136,10 @@ pub struct RuntimeSyncReply {
 	/// them under the term asked. Nothing else was done.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub elsewhere: Option<RuntimeStanding>,
+	/// Whether the account erased the records this device was told of, so it
+	/// removes its own and begins again. Nothing else was done.
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	pub is_erased: bool,
 	/// The number of the last call of this device's to make changes.
 	pub number: u64,
 	/// Each record changed since the place asked after, and each this call
@@ -374,6 +378,7 @@ impl RuntimeRecords {
 			outcomes: Vec::new(),
 			cut: None,
 			elsewhere: None,
+			is_erased: false,
 			number: request.number,
 			records: Vec::new(),
 			seq: request.since,
@@ -384,6 +389,13 @@ impl RuntimeRecords {
 		if let Some(standing) = self.admit(request.term).await? {
 			return RuntimeSyncReply {
 				elsewhere: Some(standing),
+				..nothing
+			}
+			.xok();
+		}
+		if self.is_erased(&request.lines).await? {
+			return RuntimeSyncReply {
+				is_erased: true,
 				..nothing
 			}
 			.xok();
@@ -440,6 +452,7 @@ impl RuntimeRecords {
 			outcomes,
 			cut: None,
 			elsewhere: None,
+			is_erased: false,
 			number,
 			records,
 			seq: page.seq,
@@ -645,10 +658,17 @@ impl RuntimeRecords {
 		}
 	}
 
+	/// Whether records that came through `lines` are among those the account
+	/// erased.
+	async fn is_erased(&self, lines: &FeedLines) -> Result<bool> {
+		let (head, _) = self.feed.head().await?;
+		lines.is_any_of(&head.erased).xok()
+	}
+
 	/// Take back `lost`, records known to a device or an earlier runtime which
 	/// came through `lines`, answering what became of each: each merged into
 	/// what is here from the last version both came through, a removal first,
-	/// for the room it makes.
+	/// for the room it makes. One the account erased since is done with too.
 	pub(super) async fn take_back(
 		&self,
 		lost: &[RuntimeRecord],
@@ -660,6 +680,9 @@ impl RuntimeRecords {
 		Self::check_records(
 			lost.iter().map(|lost| (&lost.collection, &lost.key)),
 		)?;
+		if self.is_erased(lines).await? {
+			return vec![ChangeOutcome::Made; lost.len()].xok();
+		}
 		let mut order = (0..lost.len()).collect::<Vec<_>>();
 		order.sort_by_key(|index| lost[*index].record.is_some());
 		ConflictRetry::default()

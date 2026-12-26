@@ -11,7 +11,8 @@
 //! and `BEET_PACKAGE_CID`), so the package store is a declaration on the
 //! deploy side and a uri on this side, with no binding name in between. The
 //! per-isolate world is a [`FetchWorld`], the one a browser's service worker
-//! builds too, over this binary's [`CliApp`], built once: a new release is a
+//! builds too, over this binary's [`CliApp`], built once, and again only where
+//! one is held long by a request waiting on another service ([`WORLDS`]): a new release is a
 //! new deploy of the vars, so nothing an isolate serves moves under it. What
 //! remains here is genuinely platform-specific, the env seed and the worker
 //! request/response conversion.
@@ -34,11 +35,17 @@ use worker::js_sys;
 use worker::wasm_bindgen::JsCast;
 use worker::wasm_bindgen::JsValue;
 
-/// The Worker's world.
-static WORKER_WORLD: FetchSlot = FetchSlot::new();
+/// The most worlds an isolate stands for a role. A request may wait on a
+/// service that asks this Worker something before it answers, ie a PDS reading
+/// the client document of the runtime asking it for consent, so one alone would
+/// wait on itself; an isolate's 128 MB holds no more of a large package.
+const WORLDS: usize = 3;
 
-/// The world its objects run their partition actions in.
-static OBJECT_WORLD: FetchSlot = FetchSlot::new();
+/// The Worker's worlds.
+static WORKER_WORLD: FetchSlot = FetchSlot::new().with_worlds(WORLDS);
+
+/// The worlds its objects run their partition actions in.
+static OBJECT_WORLD: FetchSlot = FetchSlot::new().with_worlds(WORLDS);
 
 /// Register the objects' handler as the isolate starts, ahead of any
 /// object's first request, which may reach an isolate before the Worker's.
@@ -152,7 +159,7 @@ fn seed_env(env: &Env) {
 /// convert the response back.
 async fn handle(req: WorkerRequest, ctx: &Context) -> Result<WorkerResponse> {
 	let request = WorkerEnv::to_request(req).await?;
-	// one request at a time has the world, so a burst builds it once
+	// one request at a time has a world, so a burst builds it once
 	let mut turn = turn(&WORKER_WORLD).await;
 	let heartbeat = turn.heartbeat();
 	let world = turn.get_or_build(build_worker_world).await?;
