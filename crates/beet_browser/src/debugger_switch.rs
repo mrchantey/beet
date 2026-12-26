@@ -1,5 +1,6 @@
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_router::prelude::*;
 use beet_ui::prelude::*;
 
 /// Says that the user has stopped this extension's debugger, `Cancel` on the
@@ -52,8 +53,7 @@ impl DebuggerSwitch {
 }
 
 /// Lets this extension use its debugger again, which its user stopped, and
-/// answers the panel's first page. Its user's alone to ask: an agent is never
-/// given this route.
+/// answers the panel's first page. Its user's alone to ask ([`UserAlone`]).
 ///
 /// ```bsx
 /// <Route path="debugger/start" {StartDebugger}/>
@@ -61,7 +61,7 @@ impl DebuggerSwitch {
 #[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(HttpMethod = HttpMethod::Post)]
+#[require(HttpMethod = HttpMethod::Post, UserAlone)]
 pub async fn StartDebugger(
 	_cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
@@ -74,7 +74,7 @@ impl StartDebugger {
 	async fn start() -> Result {
 		// a browser's promise stays on its one thread
 		send_wrapper::SendWrapper::new(
-			crate::extension::ExtensionApi::stop_debugger(false),
+			crate::extension::ExtensionApi::set_debugger_stopped(false),
 		)
 		.await
 	}

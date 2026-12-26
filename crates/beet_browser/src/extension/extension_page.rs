@@ -23,7 +23,7 @@ pub struct ExtensionPage {
 	tab: i32,
 	/// The one site it is of. Asked of no other, though its tab goes to one
 	/// that is shared too.
-	site: SmolStr,
+	site: SitePattern,
 }
 
 impl ExtensionPage {
@@ -42,11 +42,7 @@ impl ExtensionPage {
 	/// Errors where no extension reaches such a url.
 	pub(crate) fn new(tab: i32, url: &str) -> Result<Self> {
 		match ExtensionTabs::site(url) {
-			Some(site) => Self {
-				tab,
-				site: site.into(),
-			}
-			.xok(),
+			Some(site) => Self { tab, site }.xok(),
 			None => bevybail!("an extension reaches no `{url}`"),
 		}
 	}
@@ -56,23 +52,24 @@ impl ExtensionPage {
 
 	/// The match pattern of the one site it is of.
 	#[cfg(feature = "debugger")]
-	pub(super) fn site(&self) -> &str { &self.site }
+	pub(super) fn site(&self) -> &SitePattern { &self.site }
 
 	/// Whether `tab` is on `site` and that is shared.
 	#[cfg(feature = "debugger")]
-	pub(super) async fn is_on(tab: i32, site: &str) -> Result<bool> {
+	pub(super) async fn is_on(tab: i32, site: &SitePattern) -> Result<bool> {
 		let here = ExtensionApi::tab(tab)
 			.await
 			.and_then(|tab| tab.url)
 			.and_then(|url| ExtensionTabs::site(&url));
-		(here.as_deref() == Some(site) && ExtensionApi::is_shared(site).await?)
+		(here.as_ref() == Some(site)
+			&& ExtensionApi::is_shared(site.as_str()).await?)
 			.xok()
 	}
 
 	/// Refuse a tab that has left the page's site, or whose site was taken back.
 	#[cfg(feature = "debugger")]
 	pub(super) async fn require_here(&self) -> Result {
-		if !ExtensionApi::is_shared(&self.site).await? {
+		if !ExtensionApi::is_shared(self.site.as_str()).await? {
 			return Err(BrowserError::TakenBack.into());
 		}
 		match Self::is_on(self.tab, &self.site).await? {
@@ -88,11 +85,15 @@ impl ExtensionPage {
 		ExtensionApi::tab(self.tab).await.is_none_or(|tab| {
 			tab.url
 				.and_then(|url| ExtensionTabs::site(&url))
-				.is_some_and(|site| site != self.site.as_str())
+				.is_some_and(|site| site != self.site)
 		})
 	}
 
 	/// Ask the page `function` in `realm`, of `node` where there is one.
+	///
+	/// ## Errors
+	/// Errors as [`asked`](Self::asked) does, and stale where the page left as it
+	/// was asked.
 	pub(super) async fn ask(
 		&self,
 		realm: Realm,
@@ -100,6 +101,23 @@ impl ExtensionPage {
 		node: Option<&NodeRef>,
 		args: Vec<Value>,
 	) -> Result<Value> {
+		match self.asked(realm, function, node, args).await? {
+			Some(answer) => answer.xok(),
+			None => BrowserError::Stale("the page left as it was asked".into())
+				.xinto::<BevyError>()
+				.xerr(),
+		}
+	}
+
+	/// Ask the page `function` as [`ask`](Self::ask) does, `None` where it left
+	/// as it was asked, having run it.
+	async fn asked(
+		&self,
+		realm: Realm,
+		function: PageFunction,
+		node: Option<&NodeRef>,
+		args: Vec<Value>,
+	) -> Result<Option<Value>> {
 		let (main, name) = match realm {
 			Realm::Page => (true, "page"),
 			Realm::Beet => (false, "beet"),
@@ -147,12 +165,12 @@ impl ExtensionPage {
 				Ok(Some(answer)) if answer == Self::ELSEWHERE => {
 					bevybail!("{} has left {}", self.describe(), self.site)
 				}
-				Ok(Some(answer)) => return Self::read(&answer),
-				Ok(None) => break,
+				Ok(Some(answer)) => return Self::read(&answer)?.xsome().xok(),
+				Ok(None) => return None.xok(),
 				Err(err) => return self.unreached(err).await.xerr(),
 			}
 		}
-		BrowserError::Stale("the page left as it was asked".into())
+		BrowserError::Stale("the page keeps no script of ours".into())
 			.xinto::<BevyError>()
 			.xerr()
 	}
@@ -174,16 +192,28 @@ impl ExtensionPage {
 		}
 	}
 
-	/// Why the page could not be asked: its tab closed, its site taken back, or
-	/// it is between documents.
+	/// Why the page could not be asked: its site taken back, its tab closed or
+	/// gone elsewhere, or it is between documents.
 	async fn unreached(&self, err: BevyError) -> BevyError {
+		if self.is_taken_back().await {
+			return BrowserError::TakenBack.into();
+		}
 		match ExtensionApi::tab(self.tab).await {
 			None => bevyhow!("{} has closed", self.describe()),
+			// the browser says where no tab but one on a shared site is
 			Some(tab) if tab.loaded && tab.url.is_none() => {
-				BrowserError::TakenBack.into()
+				bevyhow!("{} has left {}", self.describe(), self.site)
 			}
 			Some(_) => BrowserError::Stale(err.to_string().into()).into(),
 		}
+	}
+
+	/// Whether the page's site is no longer shared.
+	async fn is_taken_back(&self) -> bool {
+		// not known is not taken back
+		!ExtensionApi::is_shared(self.site.as_str())
+			.await
+			.unwrap_or(true)
 	}
 
 	/// The document there now: its key, where it is, whether it has loaded.
@@ -208,7 +238,11 @@ impl ExtensionPage {
 				Ok((document, _, true)) if Some(document.as_str()) != last => {
 					return Ok(());
 				}
-				Err(_) if self.is_closed().await => return place.map(|_| ()),
+				Err(_)
+					if self.is_closed().await || self.is_taken_back().await =>
+				{
+					return place.map(|_| ());
+				}
 				// the blank page a tab opens on is nobody's site
 				_ if start.elapsed() > Self::NAVIGATION => {
 					place?;
@@ -220,22 +254,29 @@ impl ExtensionPage {
 	}
 
 	async fn go(&self, url: &Url) -> Result {
+		if self.is_taken_back().await {
+			return Err(BrowserError::TakenBack.into());
+		}
 		ExtensionTabs::require_shared(url).await?;
 		let url = url.to_string();
-		if ExtensionTabs::site(&url).as_deref() != Some(self.site.as_str()) {
+		if ExtensionTabs::site(&url).as_ref() != Some(&self.site) {
 			bevybail!(
 				"{} is a page of {}: open {url} in another",
 				self.describe(),
 				self.site
 			);
 		}
-		let last = self.place().await.ok();
+		// between two documents there is none to tell the next from, but a tab its
+		// user has taken elsewhere is not taken back from there
+		let last = match self.place().await {
+			Ok(last) => last.xsome(),
+			Err(err) if BrowserError::is_stale(&err) => None,
+			Err(err) => return Err(err),
+		};
 		ExtensionApi::navigate(self.tab, &url).await?;
-		let page = |url: &str| url.split('#').next().map(str::to_string);
 		match &last {
-			// a fragment moves within the document, which loads nothing
 			Some((_, here, _))
-				if url.contains('#') && page(here) == page(&url) =>
+				if Url::parse(&url)?.is_within(&Url::parse(here)?) =>
 			{
 				let start = Instant::now();
 				while self.place().await?.1 != url {
@@ -406,16 +447,29 @@ impl PageProvider for ExtensionPage {
 				return Debugger::input(&page, actions).await;
 			}
 			for action in actions {
+				let is_aim = matches!(action, InputAction::MovePointer(_));
 				let (name, node, key) = action.into_synthetic();
 				let args =
 					vec![name.into(), key.map(Value::from).unwrap_or_default()];
-				page.ask(
-					Realm::Beet,
-					ExtensionPlugin::INPUT,
-					node.as_ref(),
-					args,
-				)
-				.await?;
+				let answer = page
+					.asked(
+						Realm::Beet,
+						ExtensionPlugin::INPUT,
+						node.as_ref(),
+						args,
+					)
+					.await?;
+				// a page may leave for what was pressed, and takes no more
+				if answer.is_none() {
+					if is_aim {
+						return BrowserError::Stale(
+							"the page left as it was pointed at".into(),
+						)
+						.xinto::<BevyError>()
+						.xerr();
+					}
+					return Ok(());
+				}
 			}
 			Ok(())
 		})

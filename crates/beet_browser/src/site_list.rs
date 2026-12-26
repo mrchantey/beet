@@ -105,7 +105,7 @@ pub async fn TakeBackSite(
 
 impl TakeBackSite {
 	#[cfg(target_arch = "wasm32")]
-	async fn take_back(site: &SitePattern) -> Result {
+	pub(crate) async fn take_back(site: &SitePattern) -> Result {
 		let site = site.clone();
 		// a browser's promise stays on its one thread
 		match send_wrapper::SendWrapper::new(async move {
@@ -119,7 +119,7 @@ impl TakeBackSite {
 	}
 
 	#[cfg(not(target_arch = "wasm32"))]
-	async fn take_back(site: &SitePattern) -> Result {
+	pub(crate) async fn take_back(site: &SitePattern) -> Result {
 		bevybail!("{site} is shared with an extension, and this is not one")
 	}
 }

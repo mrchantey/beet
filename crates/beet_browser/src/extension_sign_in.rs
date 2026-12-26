@@ -40,7 +40,8 @@ impl ExtensionSignIn {
 }
 
 /// Who this extension's user is signed in as, with the form that signs them in
-/// or out, by the scene's [`StartSignIn`] and [`EndSignIn`] routes:
+/// or out, by the scene's [`SignUserIn`] and [`SignUserOut`] routes, and what a
+/// visitor ought to know of where their account keeps things:
 ///
 /// ```bsx
 /// <ExtensionAccount sign_in="account/sign-in" sign_out="account/sign-out"/>
@@ -52,9 +53,9 @@ impl ExtensionSignIn {
 #[reflect(Component, Default)]
 #[component(on_add = hook_ext::entity_hook(ExtensionAccount::show))]
 pub struct ExtensionAccount {
-	/// The path of the [`StartSignIn`] a user signs in at.
+	/// The path of the [`SignUserIn`] a user signs in at.
 	pub sign_in: FwdPath,
-	/// The path of the [`EndSignIn`] they sign out at.
+	/// The path of the [`SignUserOut`] they sign out at.
 	pub sign_out: FwdPath,
 }
 
@@ -66,7 +67,7 @@ impl ExtensionAccount {
 			let this = entity.get_or_else::<Self>()?.clone();
 			if this.sign_in.is_empty() || this.sign_out.is_empty() {
 				bevybail!(
-					"`<ExtensionAccount/>` posts nowhere: give `sign_in` and `sign_out` the paths of the scene's `{{StartSignIn}}` and `{{EndSignIn}}` routes"
+					"`<ExtensionAccount/>` posts nowhere: give `sign_in` and `sign_out` the paths of the scene's `{{SignUserIn}}` and `{{SignUserOut}}` routes"
 				);
 			}
 			let account = entity.world_scope(|world| {
@@ -90,7 +91,7 @@ impl ExtensionAccount {
 			.or(account.did.map(|did| did.as_str().into()));
 		let visitor = name.is_none().then(|| {
 			rsx! {
-				<form method="post" action={sign_in}>
+				<form method="post" action=sign_in>
 					<input
 						name="account"
 						placeholder="you.example.com"
@@ -98,13 +99,14 @@ impl ExtensionAccount {
 						autocomplete="username"
 					/>
 					<button {Classes::new([classes::BTN, classes::BTN_FILLED])}>"Sign in"</button>
+					<p>{UserAccountControl::PRIVACY}</p>
 				</form>
 			}
 		});
 		let user = name.map(|name| {
 			let name = name.to_string();
 			rsx! {
-				<form method="post" action={sign_out}>
+				<form method="post" action=sign_out>
 					<span>"Signed in as "<strong>{name}</strong></span>
 					<button {Classes::new([classes::BTN, classes::BTN_OUTLINED])}>"Sign out"</button>
 				</form>
@@ -120,16 +122,16 @@ impl ExtensionAccount {
 
 /// Signs this extension's user in to the account they name, in a window of the
 /// browser's showing their own server, and answers the panel's first page once
-/// that has closed. What went wrong is told there.
+/// that has closed, however long they take there. What went wrong is told on it.
 ///
 /// ```bsx
-/// <Route path="account/sign-in" {StartSignIn}/>
+/// <Route path="account/sign-in" {SignUserIn}/>
 /// ```
 #[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(HttpMethod = HttpMethod::Post)]
-pub async fn StartSignIn(
+pub async fn SignUserIn(
 	/// The account's handle or did, ie `beetlover.example.org`.
 	#[param]
 	account: String,
@@ -137,10 +139,10 @@ pub async fn StartSignIn(
 ) -> Result<Response> {
 	let (event, outcome) = SignIn::new(cx.caller.id(), account.trim());
 	let reply = event.reply.clone();
-	StartSignIn::ask(&cx.caller, event, reply, outcome).await
+	SignUserIn::ask(&cx.caller, event, reply, outcome).await
 }
 
-impl StartSignIn {
+impl SignUserIn {
 	/// Trigger `event`, telling the user why where it is refused, and answer the
 	/// panel's first page.
 	async fn ask<E: for<'a> EntityEvent<Trigger<'a>: Default>>(
@@ -154,12 +156,7 @@ impl StartSignIn {
 			.with(move |world: &mut World| {
 				world.trigger(event);
 				world.flush();
-				if let Some(reply) = reply.claim() {
-					reply.signal(Err(bevyhow!(
-						"this extension signs nobody in: its runtime has no \
-						 `atproto`"
-					)));
-				}
+				SignIn::refuse_unanswered(&reply);
 			})
 			.await;
 		if let Err(err) = outcome.wait().await {
@@ -186,14 +183,14 @@ impl StartSignIn {
 /// once, and answers the panel's first page.
 ///
 /// ```bsx
-/// <Route path="account/sign-out" {EndSignIn}/>
+/// <Route path="account/sign-out" {SignUserOut}/>
 /// ```
 #[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(HttpMethod = HttpMethod::Post)]
-pub async fn EndSignIn(cx: ActionContext<RequestParts>) -> Result<Response> {
+pub async fn SignUserOut(cx: ActionContext<RequestParts>) -> Result<Response> {
 	let (event, outcome) = SignOut::new(cx.caller.id());
 	let reply = event.reply.clone();
-	StartSignIn::ask(&cx.caller, event, reply, outcome).await
+	SignUserIn::ask(&cx.caller, event, reply, outcome).await
 }

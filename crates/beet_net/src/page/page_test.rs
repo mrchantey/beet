@@ -473,6 +473,8 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 				<form><label>Reply <textarea id="reply">Yes</textarea></label>
 				<input type="password" value="hunter2" aria-label="Password">
 				<input autocomplete="one-time-code" value="123456" placeholder="Code">
+				<input name="otpCode" value="654321" aria-label="Six digits">
+				<input name="opinion" value="Fine" aria-label="Opinion">
 				<label><input type="checkbox" checked> Tell me</label>
 				<select aria-label="Room"><option>One</option><option selected>Two</option></select>
 				<button disabled>Send</button></form>
@@ -501,6 +503,8 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 				("textbox", "Reply", Some("Yes"), false, true),
 				("textbox", "Password", None, true, true),
 				("textbox", "Code", None, true, true),
+				("textbox", "Six digits", None, true, true),
+				("textbox", "Opinion", Some("Fine"), false, true),
 				("checkbox", "Tell me", Some("checked"), false, true),
 				("combobox", "Room", Some("Two"), false, true),
 				("button", "Send", None, false, true),

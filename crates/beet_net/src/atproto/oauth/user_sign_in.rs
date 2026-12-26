@@ -635,8 +635,8 @@ impl UserSignIn {
 			.map(|failure| SmolStr::new(failure.expose()));
 		let session = self.session().await?;
 		if let Some(session) = &session {
-			OutboundHosts::account(&session.did);
-			session.server.found();
+			OutboundHosts::allow_account(&session.did);
+			session.server.allow_endpoints();
 		}
 		let signed_in = session
 			.as_ref()

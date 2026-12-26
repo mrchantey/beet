@@ -192,7 +192,7 @@ impl AuthorizationServer {
 		};
 		let issuer = issuer.trim_end_matches('/');
 		check_address(pds, issuer)?;
-		OutboundHosts::found([issuer]);
+		OutboundHosts::allow_found([issuer]);
 		let metadata = Self::document(
 			format!("{issuer}/.well-known/oauth-authorization-server"),
 			"describes no OAuth sign in",
@@ -218,14 +218,14 @@ impl AuthorizationServer {
 		{
 			check_address(issuer, url)?;
 		}
-		server.found();
+		server.allow_endpoints();
 		server.xok()
 	}
 
 	/// Let its endpoints through where this process is held to any hosts
 	/// ([`OutboundHosts`]).
-	pub(super) fn found(&self) {
-		OutboundHosts::found(
+	pub(super) fn allow_endpoints(&self) {
+		OutboundHosts::allow_found(
 			[
 				&self.issuer,
 				&self.token_endpoint,

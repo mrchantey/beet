@@ -243,11 +243,11 @@ impl AtprotoSignIn {
 					.into_iter()
 					.map(|host| format!("https://{host}"))
 					.collect::<Vec<_>>();
-				OutboundHosts::found(lenders.iter().map(String::as_str));
+				OutboundHosts::allow_found(lenders.iter().map(String::as_str));
 				(self.handles.resolve(&handle).await?, Some(handle))
 			}
 		};
-		OutboundHosts::account(&did);
+		OutboundHosts::allow_account(&did);
 		let pds = match &self.pds {
 			Some(pds) => pds.clone(),
 			None => {
@@ -283,7 +283,7 @@ impl AtprotoSignIn {
 				(Some(did), handle, server)
 			}
 			SignInSubject::New(host) => {
-				OutboundHosts::found([host.as_str()]);
+				OutboundHosts::allow_found([host.as_str()]);
 				(None, None, Self::beginner(host).await?)
 			}
 		};

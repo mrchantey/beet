@@ -7,7 +7,7 @@ use beet_net::prelude::*;
 /// Spread on a store's own declaration:
 ///
 /// ```bsx
-/// <IndexedDbStore db_name="garden" {(JsonTableStore, SiteTableStore)}/>
+/// <IndexedDbStore db_name="garden" {(JsonTableStore, SharedSiteTableStore)}/>
 /// ```
 ///
 /// They are this browser's, whoever signs in to the extension, and never the
@@ -16,11 +16,11 @@ use beet_net::prelude::*;
 /// takes it back.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
-pub struct SiteTableStore;
+pub struct SharedSiteTableStore;
 
-impl TableDesignation for SiteTableStore {
+impl TableDesignation for SharedSiteTableStore {
 	const RUNTIME_ONLY: bool = true;
 	const TABLES: &'static str = "the tables of its shared sites";
 	const EXAMPLE: &'static str = "`<IndexedDbStore db_name=\"garden\" \
-	                               {(JsonTableStore, SiteTableStore)}/>`";
+	                               {(JsonTableStore, SharedSiteTableStore)}/>`";
 }

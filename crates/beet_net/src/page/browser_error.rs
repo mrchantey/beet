@@ -35,8 +35,8 @@ pub enum BrowserError {
 		/// What it asks.
 		reason: SmolStr,
 	},
-	/// The browser's user took the tab back.
-	#[error("the browser's user took the tab back")]
+	/// The browser's user took back the site the page is on.
+	#[error("the browser's user took the page's site back")]
 	TakenBack,
 	/// The document or node was gone or not there yet, the state a page holds
 	/// while it navigates or renders again. The waiting calls try again on it.

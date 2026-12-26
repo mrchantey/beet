@@ -12,6 +12,9 @@ use beet_net::prelude::*;
 /// sign in at any provider
 /// ([`ExtensionSignIn`](crate::prelude::ExtensionSignIn)).
 ///
+/// The hosts are what is enforced. What a request carries is its author's word
+/// ([`SentContent`]), which nothing reads the request to check.
+///
 /// ```bsx
 /// <AnswerWithModel {Sends{conversations:["model.example.org"]}}/>
 /// ```
@@ -24,7 +27,8 @@ pub struct Sends {
 	pub pages: Vec<HostPattern>,
 }
 
-/// What of a page a request carries, as [`Sends`] declares each.
+/// What of a page a request carries, as [`Sends`] declares each and as the
+/// route's author says of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SentContent {
 	/// Messages and their senders.
