@@ -118,6 +118,9 @@ pub use serve_records::*;
 mod opened_to;
 #[cfg(all(feature = "std", feature = "json"))]
 pub use opened_to::*;
+// and the page it is shown on
+mod keyed_page;
+pub use keyed_page::*;
 // a shell kept running by the runtime, opened, read and worked by its owner
 #[cfg(feature = "shell")]
 mod shell;
