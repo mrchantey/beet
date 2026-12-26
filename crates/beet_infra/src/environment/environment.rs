@@ -75,8 +75,9 @@ pub struct Environment {
 	/// is so the value is absolute wherever the declaration is read.
 	#[set_with(skip)]
 	pub env_paths: HashMap<SmolStr, AbsPath>,
-	/// The memory its processes may hold together, in MiB, with no swap
-	/// beyond it; `None` leaves them bounded by the machine alone.
+	/// The memory its processes may hold together, in MiB, squeezed as they
+	/// near it and killed beyond it ([`EnvironmentUnit::squeeze_mib`]);
+	/// `None` leaves them bounded by the machine alone.
 	#[set_with(unwrap_option)]
 	pub memory_mib: Option<u32>,
 	/// The systemd slice its processes run beneath, ie
