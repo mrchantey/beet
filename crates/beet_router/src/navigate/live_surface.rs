@@ -1,4 +1,5 @@
 //! [`LiveSurface`], the surface a request's page is being built for.
+#[cfg(feature = "std")]
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -35,6 +36,7 @@ impl LiveSurface {
 	/// ([`PersistentPage`]) is no one surface's, so where `surface` is one of
 	/// many people's ([`ConnectedUser`]) it is marked theirs together
 	/// ([`SharedPage`]).
+	#[cfg(feature = "std")]
 	pub(crate) fn show(world: &mut World, surface: Entity, root: Entity) {
 		// a surface may close while its page builds, which is then nobody's
 		let Ok(surface_ref) = world.get_entity(surface) else {
