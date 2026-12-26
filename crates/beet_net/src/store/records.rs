@@ -108,6 +108,9 @@ pub struct Records {
 	/// the user's records of each collection `kept="runtime"`, or why it is
 	/// not reached.
 	runtime: Result<AccountRuntime, SmolStr>,
+	/// The runtime's own tables where this process is that runtime and its user
+	/// connected to it, or why they are not reached.
+	runtime_tables: Result<ConnectedRuntime, SmolStr>,
 	/// What brings those together with this device's, told of each write.
 	nudge: Option<RuntimeNudge>,
 	/// Who changes the package's records, the package's own process unless
@@ -132,8 +135,17 @@ pub enum SavePlace {
 	/// user signs in first, which takes them to their account.
 	Surface,
 	/// The same, gone as it closes signed in or not: a record of a collection
-	/// `kept="runtime"`, which no account's own space keeps.
+	/// `kept="runtime"` whose server designates no [`RuntimeTableStore`].
 	SurfaceAlone,
+}
+
+/// The [`RuntimeTableStore`] of the server a [`ConnectedUser`] is connected to.
+#[derive(Debug, Clone)]
+enum ConnectedRuntime {
+	/// Theirs once they sign in.
+	SignedOut,
+	/// Their partition of its tables.
+	SignedIn(ConnectedPartition),
 }
 
 /// One of the five layers a runtime reads through, in the order they lay
@@ -340,6 +352,11 @@ impl Records {
 	                                            from a device of their own, \
 	                                            never over a connection to a \
 	                                            server";
+	/// Why a record a runtime keeps is refused in its user's own space, where
+	/// this process is not that runtime.
+	const NO_RUNTIME_TABLES: &'static str = "nothing syncs it with one from \
+	                                         here: open this in a browser to \
+	                                         change it";
 
 	/// The records `subject` reads and writes, `None` where nothing
 	/// designates a table store for any of its layers.
@@ -379,6 +396,7 @@ impl Records {
 			collections: default(),
 			package_client: None,
 			runtime: Err(Self::NO_RUNTIME.into()),
+			runtime_tables: Err(Self::NO_RUNTIME_TABLES.into()),
 			nudge: None,
 			caller: Caller::Package,
 			access: default(),
@@ -424,8 +442,9 @@ impl Records {
 		self
 	}
 
-	/// These records without those an account taken down in the package's
-	/// `space` created there.
+	/// These records of the package kept in `space`, without those an account
+	/// taken down there created, its members and roles holding what a grant
+	/// gives them.
 	pub fn with_space(mut self, space: SpaceMembers) -> Self {
 		self.space = Some(space);
 		self
@@ -449,7 +468,23 @@ impl Records {
 				declared.decl = Some(decl.clone());
 			}
 		}
+		if collections.0.iter().any(CollectionDecl::is_runtime_kept)
+			&& let LayerStore::Store(space) = &self.user
+			&& let Ok(ConnectedRuntime::SignedIn(partition)) =
+				&self.runtime_tables
+		{
+			self.user = LayerStore::Store(SpaceRuntimeTables::over(
+				space.clone(),
+				partition.keeper(collections),
+			));
+		}
 		self
+	}
+
+	/// The tables the user's records are kept in for good, `None` where they
+	/// are kept only by the runtime's own choice ([`SavePlace`]).
+	pub fn account_tables(&self) -> Option<&TableStore> {
+		self.user_store().filter(|_| self.place.is_none())
 	}
 
 	/// These records under a session kept in `store`, which every write of
@@ -724,6 +759,30 @@ impl Records {
 			self.failure(id, RecordFailureKind::Unreachable, err)
 		})?;
 		writer.is_moderated().then_some(writer).xok()
+	}
+
+	/// What the caller is in the package's space, asked where `collection`, or
+	/// the one labeling its rows, grants its members or a role a verb: whoever
+	/// labels what was taken down reads it. Said already where a server serves
+	/// a request ([`with_caller`](Self::with_caller)), and nothing where no
+	/// space is given ([`with_space`](Self::with_space)).
+	async fn caller_access(&self, collection: &Nsid) -> Result<CallerAccess> {
+		let needs_access = || {
+			self.collections
+				.values()
+				.filter_map(|declared| declared.decl.as_ref())
+				.any(|decl| {
+					(decl.name == *collection
+						|| decl.labels.as_ref() == Some(collection))
+						&& decl.grants.needs_access()
+				})
+		};
+		match (&self.access, self.caller.did(), &self.space) {
+			(CallerAccess::None, Some(did), Some(space)) if needs_access() => {
+				space.access(did).await
+			}
+			(access, ..) => access.clone().xok(),
+		}
 	}
 
 	/// What was taken out of the package's own `collection`.
@@ -1866,7 +1925,10 @@ impl Records {
 	pub fn save_place(&self, id: &RecordId) -> Option<SavePlace> {
 		match self.owner(id) {
 			Ok(Owner::User) => match self.patch_place() {
-				Some(SavePlace::Surface) if self.is_runtime_kept(id) => {
+				Some(SavePlace::Surface)
+					if self.is_runtime_kept(id)
+						&& self.runtime_tables.is_err() =>
+				{
 					Some(SavePlace::SurfaceAlone)
 				}
 				place => place,
@@ -2078,7 +2140,7 @@ impl Records {
 				&self.runtime_collections(),
 				&table_writes,
 			)?;
-			if store.is_records_only()
+			if !store.keeps_runtime_records()
 				&& let Some(write) = table_writes.iter().find(|write| {
 					RuntimeSync::is_kept(
 						&self.runtime_collections(),
@@ -2088,17 +2150,22 @@ impl Records {
 				}) {
 				bevybail!(
 					"`{}` is kept by its package's runtime, never in the \
-					 user's own space, and nothing syncs it with one from \
-					 here: open this in a browser to change it",
-					write.table().name
+					 user's own space, and {}",
+					write.table().name,
+					self.runtime_tables
+						.as_ref()
+						.err()
+						.map_or(Self::NO_RUNTIME_TABLES, SmolStr::as_str)
 				);
 			}
 			// the user's space is created by a record it keeps
 			if edits.len() < table_writes.len() {
 				table_writes.extend(self.space_writes(store).await?);
 			}
-			is_edited = !edits.is_empty();
-			table_writes.extend(edits);
+			if !store.is_records_only() {
+				is_edited = !edits.is_empty();
+				table_writes.extend(edits);
+			}
 			// each device is given the seed alike, so what one changed of it
 			// is told from what it was given
 			for record in begun.into_iter().filter(|_| !store.is_records_only())
@@ -2320,7 +2387,7 @@ impl Records {
 			.map(|seed| seed.records.clone())
 			.unwrap_or_default();
 		RecordWriter::new(store.clone(), decl.clone(), self.caller.clone())
-			.with_access(self.access.clone())
+			.with_access(self.caller_access(collection).await?)
 			.with_takedowns(self.takedowns(collection).await?)
 			.with_seed(seed)
 			.xok()
@@ -2356,27 +2423,30 @@ impl Records {
 		else {
 			return Ok(true);
 		};
-		let (user, known) = match &self.package_client {
-			Some(client) => (
-				client.caller(collection),
-				client.known(collection, key).await?,
-			),
-			None => match (&self.caller, key) {
-				(Caller::Package, _) => default(),
-				(caller, None) => (caller.clone(), default()),
-				(caller, Some(key)) => {
-					(caller.clone(), self.known(collection, key).await?)
+		let (user, known, access) = match &self.package_client {
+			Some(client) => {
+				let known = client.known(collection, key).await?;
+				let access = known.member.clone().map(CallerAccess::from);
+				(client.caller(collection), known, access.unwrap_or_default())
+			}
+			None => {
+				let access = self.caller_access(collection).await?;
+				match (&self.caller, key) {
+					(Caller::Package, _) => default(),
+					(caller, None) => (caller.clone(), default(), access),
+					(caller, Some(key)) => (
+						caller.clone(),
+						self.known(collection, key).await?,
+						access,
+					),
 				}
-			},
+			}
 		};
 		decl.grants
 			.holds(verb, field, &GrantContext {
 				caller: &user,
 				author: known.author.as_ref(),
-				access: &known
-					.member
-					.map(CallerAccess::from)
-					.unwrap_or_default(),
+				access: &access,
 			})
 			.xok()
 	}
@@ -2579,21 +2649,25 @@ impl Records {
 	/// the upstream it follows and what it last synced, so it reads as a
 	/// visit that never wrote, or as the tables it syncs with until the
 	/// next [`sync`](Self::sync): the package's records, the user's home, the
-	/// session and the synced tables are left alone.
+	/// session and the synced tables are left alone, and so is what the
+	/// package's runtime keeps for somebody connected to it.
 	///
 	/// ## Errors
 	/// Errors when no store keeps the user's space, or one cannot be listed.
 	pub async fn reset(&self) -> Result {
 		let store = self.space_store()?;
 		let mut tables = self.space_tables();
-		tables.extend(LayerSync::tables());
-		tables.extend(
-			self.runtime_collections()
-				.0
-				.iter()
-				.map(|decl| decl.name.as_str().into()),
-		);
-		tables.extend(RuntimeSync::tables());
+		// an account's own space holds no device's copy, nor what syncs one
+		if !store.is_records_only() {
+			tables.extend(LayerSync::tables());
+			tables.extend(
+				self.runtime_collections()
+					.0
+					.iter()
+					.map(|decl| decl.name.as_str().into()),
+			);
+			tables.extend(RuntimeSync::tables());
+		}
 		let mut writes = Vec::new();
 		for table in tables {
 			let mut scan = Scan::default();
@@ -3158,7 +3232,17 @@ enum PackageChange {
 pub struct RecordsQuery<'w, 's> {
 	user: UserTableStoreQuery<'w, 's>,
 	package: PackageTableStoreQuery<'w, 's>,
+	/// The tables this process keeps its users' records in where it is the
+	/// package's runtime.
+	runtime: RuntimeTableStoreQuery<'w, 's>,
 	session: NearestTablesQuery<'w, 's, SessionTableStore>,
+	/// The session layer of each person connected.
+	session_layers: Query<'w, 's, &'static SurfaceSessionTables>,
+	/// Which runtime each person connected last said keeps their records.
+	named_runtimes: Query<'w, 's, &'static SurfaceRuntime>,
+	/// Where this process is served, as an account names it.
+	#[cfg(feature = "atproto")]
+	config: Option<Res<'w, RuntimeConfig>>,
 	/// The package's tables on a device of its user's own, theirs where the
 	/// package designates none.
 	device: AncestorQuery<'w, 's, &'static DeviceTables>,
@@ -3169,6 +3253,7 @@ pub struct RecordsQuery<'w, 's> {
 		'w,
 		's,
 		(
+			Entity,
 			&'static SurfaceUserTables,
 			Has<ConnectedUser>,
 			Option<&'static AccountSpaceTables>,
@@ -3280,6 +3365,97 @@ impl RecordsQuery<'_, '_> {
 		self.of_user(subject, subject)
 	}
 
+	/// The session layer over `holder`'s records, as `connected`, the surface
+	/// of a [`ConnectedUser`], reads them: a layer declared above what others
+	/// are shown too is each person's own.
+	fn session_layer(
+		&self,
+		holder: Entity,
+		connected: Option<Entity>,
+	) -> Option<TableStore> {
+		let declared = self.session.designated(holder)?;
+		match connected {
+			Some(surface)
+				if self
+					.session
+					.declaration(holder)
+					.and_then(|declared| self.session_user.get(declared).ok())
+					.is_none_or(|(own, ..)| own != surface) =>
+			{
+				self.session_layers
+					.get(surface)
+					.ok()
+					.map(|session| session.0.clone())
+			}
+			_ => declared.ok(),
+		}
+	}
+
+	/// The tables this process, the runtime of `holder`'s package, keeps the
+	/// records of `account` in, that of the person whose surface is
+	/// `connected`, `None` where they are signed out.
+	///
+	/// ## Errors
+	/// Errors where the package designates none, or they never attached.
+	fn connected_runtime(
+		&self,
+		holder: Entity,
+		connected: Entity,
+		account: Option<&Caller>,
+		upstream: Option<&UpstreamRecord>,
+	) -> Result<ConnectedRuntime> {
+		let tables = self.runtime.designated(holder).ok_or_else(|| {
+			bevyhow!(
+				"the server you are connected to designates no \
+				 `RuntimeTableStore` to keep it in: open this in a browser to \
+				 change it"
+			)
+		})??;
+		let (Some(did), Some(upstream)) =
+			(account.and_then(Caller::did), upstream)
+		else {
+			return ConnectedRuntime::SignedOut.xok();
+		};
+		let partition = tables.partition(RuntimeTableStore::partition_id(
+			did,
+			&upstream.package,
+		)?)?;
+		let bytes = self.runtime.marker(holder)?.account_bytes;
+		let partition = ConnectedPartition::new(
+			partition,
+			bytes,
+			self.named_runtimes
+				.get(connected)
+				.cloned()
+				.unwrap_or_default(),
+		);
+		// their own sign in, never an account the package declares
+		#[cfg(feature = "atproto")]
+		let partition = match self.accounts.get(connected).ok().filter(|account| {
+			self.accounts.is_user(connected) && account.did() == did
+		}) {
+			Some(account) => partition.of_account(AccountRuntime::new(
+				account.clone(),
+				&upstream.package,
+				self.service(),
+			)),
+			None => partition,
+		};
+		ConnectedRuntime::SignedIn(partition).xok()
+	}
+
+	/// This process as a records service, as its homepage names it, empty where
+	/// it has none, so no account can name it.
+	#[cfg(feature = "atproto")]
+	fn service(&self) -> SmolStr {
+		self.config
+			.as_ref()
+			.and_then(|config| config.homepage.as_ref())
+			.and_then(Url::authority)
+			.map(RecordsClient::service)
+			.unwrap_or_default()
+	}
+
 	/// The records of `holder` as the user of `subject` reads and writes them,
 	/// ie of a component of a scene every session shares, set from a page
 	/// built for one of them.
@@ -3295,12 +3471,12 @@ impl RecordsQuery<'_, '_> {
 		let is_shared = self.shared.get(subject).unwrap_or(false);
 		let session_user = self.session_user.get(subject).ok();
 		let is_connected =
-			session_user.is_some_and(|(_, is_connected, _, _)| is_connected);
+			session_user.is_some_and(|(_, _, is_connected, _, _)| is_connected);
 		let upstream = self.upstream.get(holder).ok().cloned();
 		// what a connected person keeps in their own account for this package
 		let space = session_user
 			.filter(|_| is_connected)
-			.and_then(|(_, _, space, _)| space)
+			.and_then(|(_, _, _, space, _)| space)
 			.filter(|space| {
 				upstream
 					.as_ref()
@@ -3317,8 +3493,8 @@ impl RecordsQuery<'_, '_> {
 			.and_then(|device| self.device_tables.get(device.tables()).ok())
 			.map(|tables| (tables.clone(), SavePlace::Device))
 			.or_else(|| {
-				session_user.map(|(tables, _, _, _)| {
-					(tables.0.clone(), SavePlace::Surface)
+				session_user.map(|(_, session, _, _, _)| {
+					(session.tables().clone(), SavePlace::Surface)
 				})
 			});
 		// a designation that failed is refused, never the account's instead,
@@ -3345,7 +3521,15 @@ impl RecordsQuery<'_, '_> {
 				false => self.user.designated(holder),
 			},
 			self.package.designated(holder),
-			self.session.designated(holder).and_then(Result::ok),
+			match is_shared {
+				true => None,
+				false => self.session_layer(
+					holder,
+					session_user
+						.filter(|_| is_connected)
+						.map(|(surface, ..)| surface),
+				),
+			},
 			self.home
 				.designated(subject)
 				.and_then(Result::ok)
@@ -3407,10 +3591,21 @@ impl RecordsQuery<'_, '_> {
 		let caller = match is_connected || is_shared {
 			true => session_user
 				.filter(|_| !is_shared)
-				.and_then(|(_, _, _, account)| account?.did.clone())
+				.and_then(|(_, _, _, _, account)| account?.did.clone())
 				.map(Caller::Account)
 				.unwrap_or_default(),
 			false => Caller::Package,
+		};
+		let runtime_tables = match session_user.filter(|_| is_connected) {
+			None => Err(Records::NO_RUNTIME_TABLES.into()),
+			Some((surface, ..)) => self
+				.connected_runtime(
+					holder,
+					surface,
+					user.is_some().then_some(&caller),
+					upstream.as_ref(),
+				)
+				.map_err(|err| err.to_string().into()),
 		};
 		let place = match &user {
 			Some(_) => None,
@@ -3457,10 +3652,14 @@ impl RecordsQuery<'_, '_> {
 			},
 			collections: default(),
 			runtime,
+			runtime_tables,
 			nudge: self
 				.user
 				.declaration(holder)
 				.ok()
+				.or_else(|| {
+					self.device.get(holder).ok().map(DeviceTables::tables)
+				})
 				.filter(|_| !is_connected)
 				.and_then(|tables| self.nudges.get(tables).ok())
 				.cloned(),
@@ -3501,7 +3700,7 @@ mod test {
 			..default()
 		}] {
 			let surface = world
-				.spawn((ConnectedUser, SurfaceUserTables(tables()), account))
+				.spawn((ConnectedUser, SurfaceUserTables::new(tables()), account))
 				.id();
 			let page = world.spawn(UserSurfaceRef(surface)).id();
 			world
@@ -3617,7 +3816,7 @@ mod test {
 		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
 		let surface = tables();
 		let page = world
-			.spawn((ChildOf(root), SurfaceUserTables(surface.clone())))
+			.spawn((ChildOf(root), SurfaceUserTables::new(surface.clone())))
 			.id();
 		let draft = tables();
 		let section = world

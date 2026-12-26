@@ -16,22 +16,66 @@ use bevy::ecs::system::SystemParam;
 /// <section {(InMemoryTableStore, SessionTableStore)}>..</section>
 /// ```
 ///
+/// Declared above pages many people are shown at once, ie over ssh, each has a
+/// layer of their own in its place ([`SurfaceSessionTables`]), and a page shown
+/// to all of them at once has none.
+///
 /// A record built by code names no place and so has no address: it stays
 /// on its entity, the session holding it as it holds the subtree's.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct SessionTableStore;
 
-/// On the surface of a terminal session: the session's own tables, in memory
-/// and gone with it, which keep its user's records in the trees built for it
-/// ([`UserSurfaceRef`]) where the package designates no [`UserTableStore`] and no
-/// device of its user's own does ([`DeviceTables`]), and always those of a
-/// [`ConnectedUser`] who is signed out. A [`Draft`](https://docs.rs/beet_scene)
+/// On the surface of a terminal session: the session's own tables, gone with
+/// it, which tell of each write to them ([`TableWrites`]). They keep its user's
+/// records in the trees built for it ([`UserSurfaceRef`]) where the package
+/// designates no [`UserTableStore`] and no device of its user's own does
+/// ([`DeviceTables`]), and always those of a [`ConnectedUser`] who is signed
+/// out. A [`Draft`](https://docs.rs/beet_scene)
 /// within such a tree still holds its edits until they are saved here.
 #[derive(Debug, Clone, Component)]
-pub struct SurfaceUserTables(pub TableStore);
+pub struct SurfaceUserTables {
+	/// The tables, every write told.
+	tables: TableStore,
+	/// The same tables, telling nobody.
+	quiet: TableStore,
+	writes: TableWrites,
+}
+
+impl SurfaceUserTables {
+	/// A session's records kept in `quiet`.
+	pub fn new(quiet: TableStore) -> Self {
+		let (tables, writes) = TableWrites::of(quiet.clone());
+		Self {
+			tables,
+			quiet,
+			writes,
+		}
+	}
+
+	/// The tables its user's records are read from and written to.
+	pub fn tables(&self) -> &TableStore { &self.tables }
+
+	/// What is told of each write to [`tables`](Self::tables), and the same
+	/// tables for whoever follows it, whose own writes are told to nobody.
+	pub fn follow(&self) -> (TableStore, TableWrites) {
+		(self.quiet.clone(), self.writes.clone())
+	}
+}
 
 impl Default for SurfaceUserTables {
+	fn default() -> Self {
+		Self::new(TableStore::new(InMemoryTableStore::new()))
+	}
+}
+
+/// On the surface of a [`ConnectedUser`]: their own session layer, in memory
+/// and gone with it, standing for a [`SessionTableStore`] declared above pages
+/// other people are shown too, whose drafts would be everyone's.
+#[derive(Debug, Clone, Component)]
+pub struct SurfaceSessionTables(pub TableStore);
+
+impl Default for SurfaceSessionTables {
 	fn default() -> Self { Self(TableStore::new(InMemoryTableStore::new())) }
 }
 
@@ -42,13 +86,18 @@ impl Default for SurfaceUserTables {
 /// ([`SurfaceUserTables`]), gone as they disconnect. The [`UserTableStore`] the
 /// package designates, the [`DeviceTables`] of the runtime, its
 /// [`HomeTableStore`] and its [`PublicTableStore`] are the runtime's own, so
-/// never read as theirs.
+/// never read as theirs. A record of a collection `kept="runtime"` is kept in
+/// their partition of the [`RuntimeTableStore`] their server designates, being
+/// their package's runtime, for as long as their account names it
+/// ([`SurfaceRuntime`]). A [`SessionTableStore`] declared within their own
+/// page is theirs, and above it stands for one of their own
+/// ([`SurfaceSessionTables`]).
 ///
 /// A page still being built as they disconnect is left nobody's
 /// ([`UserlessPage`]), so what it does reaches no records of the runtime's own.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
 #[component(on_remove = ConnectedUser::on_remove())]
-#[require(SurfaceUserTables)]
+#[require(SurfaceUserTables, SurfaceSessionTables, SurfaceRuntime)]
 pub struct ConnectedUser;
 
 impl ConnectedUser {
@@ -233,6 +282,12 @@ pub struct NearestTablesQuery<'w, 's, M: Component> {
 }
 
 impl<M: Component> NearestTablesQuery<'_, '_, M> {
+	/// The declaration designated nearest `subject`, whether or not its table
+	/// store has attached, `None` where nothing at or above it designates any.
+	pub fn declaration(&self, subject: Entity) -> Option<Entity> {
+		self.nearest.get(subject).ok().map(|(entity, _)| entity)
+	}
+
 	/// The tables designated nearest `subject` or why they cannot be had,
 	/// `None` where nothing at or above it designates any.
 	pub fn designated(&self, subject: Entity) -> Option<Result<TableStore>> {

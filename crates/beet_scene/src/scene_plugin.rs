@@ -160,7 +160,11 @@ impl Plugin for SceneStorePlugin {
 			)
 			.add_systems(
 				Update,
-				(RecordRows::list_added, RecordRows::list_on_refresh),
+				(
+					RecordRows::list_added,
+					RecordRows::list_on_refresh,
+					AccountTables::tell_refusal,
+				),
 			)
 			.add_systems(
 				PostUpdate,
@@ -180,7 +184,12 @@ impl Plugin for SceneStorePlugin {
 				AccountTables::landed::<beet_net::prelude::HomeTableStore>,
 			)
 			.register_type::<KeptRecords>()
-			.add_observer(RuntimeFollower::landed)
+			.add_observer(
+				RuntimeFollower::landed::<beet_net::prelude::UserTableStore>,
+			)
+			.add_observer(
+				RuntimeFollower::landed::<beet_net::prelude::DeviceTablesOf>,
+			)
 			.add_observer(
 				AccountTables::landed::<beet_net::prelude::DeviceTablesOf>,
 			)
