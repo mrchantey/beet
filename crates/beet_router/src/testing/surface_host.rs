@@ -172,6 +172,7 @@ pub trait SurfaceHost {
 /// one before it, read by the surface hosts.
 #[cfg(any(
 	feature = "tui",
+	all(feature = "pixel", feature = "surface_input"),
 	all(feature = "webdriver", not(target_arch = "wasm32"))
 ))]
 pub(crate) fn shows_in_order(page: &str, texts: &[&str]) -> bool {
@@ -189,19 +190,23 @@ pub enum SurfaceKind {
 	/// A terminal over the store it was booted from: an edit writes the
 	/// published store, and a click lands on the text under it.
 	Terminal,
+	/// The pixels a window shows, over the store they were booted from: as a
+	/// terminal, but for the page being laid out in css px.
+	Pixels,
 	/// A browser tab: an edit writes its patches into the tab's own fork of
 	/// the published store, and a click lands on an element.
 	Browser,
 }
 
-/// Each case of a suite once per surface: a `terminal` module whose cases
-/// run in every test run, and a `browser` module whose cases are smoketests
+/// Each case of a suite once per surface: a `terminal` and a `pixels` module
+/// whose cases run in every test run, and a `browser` module whose cases are smoketests
 /// needing the wasm runtime and a browser. Each surface is booted by the
 /// suite's own `async fn` named after it, and each case is an `async fn`
 /// over `impl` [`SurfaceHost`] beside them.
 ///
 /// ```ignore
 /// async fn terminal() -> TuiHost { .. }
+/// async fn pixels() -> PixelHost { .. }
 /// async fn browser() -> BrowserHost { .. }
 /// async fn boots(mut host: impl SurfaceHost) { .. }
 /// on_every_surface!(boots);
@@ -213,6 +218,12 @@ macro_rules! on_every_surface {
 			$(
 				#[beet_core::test(timeout_ms = 120_000)]
 				async fn $case() { super::$case(super::terminal().await).await }
+			)*
+		}
+		mod pixels {
+			$(
+				#[beet_core::test(timeout_ms = 120_000)]
+				async fn $case() { super::$case(super::pixels().await).await }
 			)*
 		}
 		mod browser {
@@ -230,6 +241,7 @@ pub use crate::on_every_surface;
 	test,
 	any(
 		feature = "tui",
+		all(feature = "pixel", feature = "surface_input"),
 		all(feature = "webdriver", not(target_arch = "wasm32"))
 	)
 ))]

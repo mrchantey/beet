@@ -49,8 +49,8 @@ fn on_add(mut world: DeferredWorld, cx: HookContext) {
 		.is_none_or(Value::is_null)
 	{
 		let this = world.entity(cx.entity).get::<FieldRef>().unwrap();
-		// only a literal default seeds synchronously; a computed policy is
-		// resolved by the commit path, which has an executor.
+		// only a literal default seeds here, a zero being its schema's, which
+		// the commit path holds
 		let value = match this.on_missing.clone() {
 			OnMissing::Default(value) => value,
 			_ => Value::default(),

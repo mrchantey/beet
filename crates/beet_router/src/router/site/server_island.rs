@@ -287,7 +287,7 @@ mod test {
 	/// widget reads it.
 	#[template(system)]
 	fn PagePath(stack: Res<RequestContextStack>) -> impl Bundle {
-		let path = stack.current().current_path();
+		let path = stack.current().unwrap().current_path();
 		rsx! { <span>"island on /"{path}</span> }
 	}
 

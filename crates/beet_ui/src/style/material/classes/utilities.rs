@@ -16,6 +16,9 @@ pub const PAGE_BREAK: ClassName = ClassName::new_static("page-break");
 // Target forks, styled by `@media` Terminal rules.
 pub const TERMINAL_HIDDEN: ClassName = ClassName::new_static("terminal-hidden");
 pub const TERMINAL_ONLY: ClassName = ClassName::new_static("terminal-only");
+/// What stands in for a control a browser brings, on a surface beet paints
+/// itself.
+pub const PAINTED_ONLY: ClassName = ClassName::new_static("painted-only");
 /// An [`Icon`](crate::prelude::Icon)'s box.
 pub const ICON: ClassName = ClassName::new_static("icon");
 
@@ -107,6 +110,23 @@ pub fn terminal_only_shown() -> Rule {
 		.with_value(style::properties::DisplayProp, Display::Inline)
 }
 
+/// The default half of the [`PAINTED_ONLY`] pair: hidden everywhere, the web
+/// included.
+pub fn painted_only_hidden() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(PAINTED_ONLY))
+		.with_value(style::properties::DisplayProp, Display::None)
+}
+
+/// The shown half of the [`PAINTED_ONLY`] pair, as [`terminal_only_shown`] is
+/// of its own.
+pub fn painted_only_shown() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(PAINTED_ONLY))
+		.with_media(MediaQuery::Painted)
+		.with_value(style::properties::DisplayProp, Display::Inline)
+}
+
 /// Zeroes transition/animation duration when the user prefers reduced motion
 /// (`@media (prefers-reduced-motion: reduce) { * { …-duration: 0ms } }`).
 pub fn reduced_motion() -> Rule {
@@ -156,12 +176,12 @@ pub fn interactive_transition() -> Rule {
 		.with_token(style::properties::TransitionDurationProp,motion::Short4).unwrap()
 }
 
-/// Terminal companion of [`interactive_transition`] for the `<img>`/`<iframe>`
+/// Painted companion of [`interactive_transition`] for the `<img>`/`<iframe>`
 /// link fallbacks.
 pub fn interactive_fallback_transition() -> Rule {
 	Rule::new()
 		.with_selector(interactive_fallback())
-		.with_media(MediaQuery::Terminal)
+		.with_media(MediaQuery::Painted)
 		.with_token(style::properties::TransitionDurationProp,motion::Short4).unwrap()
 }
 
@@ -175,12 +195,12 @@ pub fn hover_dim() -> Rule {
 		.with_value(style::properties::OpacityProp, 0.8_f32)
 }
 
-/// Terminal companion of [`hover_dim`] for the `<img>`/`<iframe>` link
+/// Painted companion of [`hover_dim`] for the `<img>`/`<iframe>` link
 /// fallbacks, so a hovered alt/title placeholder dims like an `<a>`.
 pub fn hover_dim_fallback() -> Rule {
 	Rule::new()
 		.with_selector(hovered(interactive_fallback()))
-		.with_media(MediaQuery::Terminal)
+		.with_media(MediaQuery::Painted)
 		.with_value(style::properties::OpacityProp, 0.8_f32)
 }
 

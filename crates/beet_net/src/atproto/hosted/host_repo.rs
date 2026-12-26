@@ -447,6 +447,7 @@ impl PdsHost {
 		})?;
 		self.account(&caller.did)
 			.await?
+			.with_approver(caller.approver().cloned())
 			.import(&call.archive(Self::MAX_ARCHIVE).await?)
 			.await?;
 		PdsAnswer::done().xok()

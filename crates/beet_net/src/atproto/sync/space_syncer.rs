@@ -93,11 +93,6 @@ impl SpaceSyncer {
 	pub const NOTIFY_SPACE_UPDATE: &'static str =
 		"com.atproto.space.notifySpaceUpdate";
 
-	/// Where a server serves `method`, xrpc's own prefix before it.
-	pub(super) fn path(method: &str) -> PathPartial {
-		PathPartial::new(format!("xrpc/{method}"))
-	}
-
 	/// Keep copies of `space`, read through `remote`, in `copy`.
 	pub fn new(space: SpaceRef, remote: Pds, copy: Pds) -> Self {
 		Self {

@@ -16,8 +16,11 @@ use crate::style::CssVariable;
 use crate::style::material::themes;
 use crate::style::material::themes::MaterialColorExt;
 use crate::style::material::tones;
+#[cfg(feature = "css")]
 use crate::style::AsCssRule;
+#[cfg(feature = "css")]
 use crate::style::CssRule;
+#[cfg(feature = "css")]
 use crate::style::CssTokenMap;
 use beet_core::prelude::*;
 use bevy::platform::sync::LazyLock;
@@ -207,6 +210,25 @@ impl ThemeTones {
 			.xsome()
 	}
 
+	/// The css declaring each tone these change from `base` over a sheet
+	/// already baked in it, `None` where they change none.
+	pub fn css_over(&self, base: &Self) -> Option<String> {
+		let declarations = Self::tokens()
+			.iter()
+			.filter(|(palette, tone, _)| {
+				self.tone(*palette, *tone) != base.tone(*palette, *tone)
+			})
+			.map(|(palette, tone, _)| {
+				format!(
+					"{}:{};",
+					Self::variable(*palette, *tone),
+					self.tone(*palette, *tone).to_srgba().to_hex()
+				)
+			})
+			.collect::<String>();
+		(!declarations.is_empty()).then(|| format!(":root{{{declarations}}}"))
+	}
+
 	/// The key color seeding `palette`: the theme's own where it sets one,
 	/// else the one the seed derived.
 	pub fn key(&self, palette: ThemePalette) -> Color { self.ramp(palette).key }
@@ -361,6 +383,7 @@ impl ThemeTones {
 	/// The css of every tone: each its field's variable
 	/// ([`Self::variable`]), the [fixed](Self::fixed_tokens) ones declared in
 	/// every sheet and every other only where the sheet reads it.
+	#[cfg(feature = "css")]
 	pub(crate) fn token_map() -> CssTokenMap {
 		let fixed = Self::fixed_tokens()
 			.into_iter()
@@ -379,12 +402,14 @@ impl ThemeTones {
 }
 
 /// The css of one palette tone, its field's variable.
+#[cfg(feature = "css")]
 struct ToneCss {
 	key: TokenKey,
 	variable: CssVariable,
 	on_demand: bool,
 }
 
+#[cfg(feature = "css")]
 impl AsCssRule for ToneCss {
 	fn as_css_rule(&self, value: &TokenValue) -> Result<CssRule> {
 		CssRule::from_key_value::<Color>(&self.key, value)

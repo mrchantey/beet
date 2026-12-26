@@ -29,7 +29,7 @@ pub struct GroupHost {
 
 impl GroupHost {
 	/// Whether `person` may found a group here or bring one.
-	pub fn is_founder(&self, person: &Did) -> bool {
+	pub fn may_found(&self, person: &Did) -> bool {
 		self.open || self.founders.contains(person)
 	}
 }
@@ -102,17 +102,13 @@ impl NewGroup {
 }
 
 impl PdsHost {
-	/// The service a group's methods are called at, a fragment of this
-	/// host's did.
-	pub(super) const GROUP_SERVICE: &'static str = "atgrp";
-	/// What that service is, in the host's document.
+	/// What the service a group's methods are called at is, in the host's
+	/// document.
 	pub(super) const GROUP_SERVICE_TYPE: &'static str = "AtgrpGroupHost";
 
 	/// The did and fragment a group's methods are called at here.
 	pub fn group_service(&self) -> Result<SmolStr> {
-		format!("{}#{}", self.did()?, Self::GROUP_SERVICE)
-			.xmap(SmolStr::from)
-			.xok()
+		GroupMethod::service(&self.did()?).xok()
 	}
 
 	/// Found `group` under `handle`, answering its did. It is made whole or

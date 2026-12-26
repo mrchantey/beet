@@ -2,12 +2,13 @@
 The sign in acceptance fixture: a site whose user signs in to their own atproto
 account from it, writes a beat to their public repo and signs out, and a
 checkout reading a profile from their public repo and another from their home,
-which the site syncs with their account. The site keeps nothing of theirs and
+which the site syncs with their account, and a club they join and moderate. The
+runtime writes no features, so it holds what these pages name. The site keeps nothing of theirs and
 runs nothing for them, so a host of plain files serves it as well as its own
 server does.
 -->
 <Package name="sign-in" version="0.1.0">
-	<Runtime name="beet-ui" platform="browser" features=["web_ui", "atproto"]/>
+	<Runtime name="beet-ui" platform="browser"/>
 </Package>
 <!-- the user's own, in their public repo, its lexicon its publisher's -->
 <Collection
@@ -23,8 +24,9 @@ server does.
 	<Router {Layout(Document("templates/Shell.bsx"))}>
 		<Route path="package" {ServePackage}/>
 		<ServeRuntimes/>
-		<Entity bx:cfg="feature:atproto"><AtprotoSignInRoutes home=true/></Entity>
+		<Entity bx:cfg="feature:atproto"><AtprotoSignInRoutes home=true moderation=true/></Entity>
 		<Route path="/" {ScenePage{document:"beats.bsx"}}/>
 		<Route path="checkout" {ScenePage{document:"checkout.bsx"}}/>
+		<Route path="club" {ScenePage{document:"club.bsx"}}/>
 	</Router>
 </CallOnReady>

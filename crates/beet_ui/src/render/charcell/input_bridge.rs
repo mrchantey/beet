@@ -2,7 +2,7 @@
 //!
 //! Translates the [`InputParser`]'s [`TerminalEvent`]s into bevy's own input
 //! messages ([`KeyboardInput`], [`MouseButtonInput`], [`CursorMoved`],
-//! [`MouseWheel`]) so the whole world and the future native renderer consume one
+//! [`MouseWheel`]), and a paste is one press of a key, so everything reads one
 //! unified input path with zero terminal awareness. The terminal host entity
 //! doubles as the `window` surface on every emitted event.
 //!
@@ -12,6 +12,7 @@
 //! and `just_pressed`, the Released keeps `ButtonInput` from latching keys down.
 
 use super::*;
+use crate::input::paste_inputs;
 use beet_core::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
@@ -22,10 +23,7 @@ use bevy::input::mouse::MouseScrollUnit;
 use bevy::input::mouse::MouseWheel;
 use bevy::input::touch::TouchPhase;
 use bevy::math::Vec2;
-use bevy::window::CursorMoved;
-
-/// How many lines one mouse-wheel notch scrolls (mirrors the old TUI constant).
-const WHEEL_LINES: f32 = 3.;
+use bevy_window::CursorMoved;
 
 /// ECS system: read each terminal's parsed input and emit bevy input messages.
 ///
@@ -58,26 +56,15 @@ pub(crate) fn terminal_input_bridge(
 					);
 				}
 				TerminalEvent::Paste(text) => {
-					// paste has no first-class bevy event; replay it as a character
-					// stream so a focused input receives it (documented choice).
-					for ch in text.chars() {
-						for input in keyboard_inputs(
-							KeyPress::with_char(
-								char_to_keycode(ch),
-								KeyModifier::empty(),
-								Some(ch),
-							),
-							surface,
-						) {
-							keyboard.write(input);
-						}
-					}
+					keyboard.write_batch(paste_inputs(&text, surface));
 				}
 				TerminalEvent::Resize(size) => {
 					if let Some(buffer) = buffer.as_mut() {
 						buffer.resize(size);
 					}
 				}
+				// never asked for
+				TerminalEvent::Focused(_) => {}
 				TerminalEvent::Unsupported(_) => {}
 			}
 		}
@@ -250,10 +237,10 @@ fn emit_mouse(
 		}
 		MouseEventKind::Scroll(dir) => {
 			let (x, y) = match dir {
-				ScrollDirection::Up => (0., WHEEL_LINES),
-				ScrollDirection::Down => (0., -WHEEL_LINES),
-				ScrollDirection::Left => (-WHEEL_LINES, 0.),
-				ScrollDirection::Right => (WHEEL_LINES, 0.),
+				ScrollDirection::Up => (0., 1.),
+				ScrollDirection::Down => (0., -1.),
+				ScrollDirection::Left => (-1., 0.),
+				ScrollDirection::Right => (1., 0.),
 			};
 			wheel.write(MouseWheel {
 				unit: MouseScrollUnit::Line,
@@ -269,10 +256,12 @@ fn emit_mouse(
 }
 
 /// ECS system: resize a [`StdioTerminal`]'s [`DoubleBuffer`] to the real tty size
-/// when it changes, the cross-platform stand-in for a `SIGWINCH` handler.
+/// when it changes.
 ///
 /// Polls `terminal_ext::size()` each frame and reallocates on a change, forcing a
-/// full repaint. Only [`StdioTerminal`]s are polled, and the system is skipped
+/// full repaint. A resting runtime is woken for one by `terminal_ext::on_resize`,
+/// which only unix announces, so elsewhere it shows by the runner's heartbeat.
+/// Only [`StdioTerminal`]s are polled, and the system is skipped
 /// while there are none; a [`ChannelTerminal`] has a fixed, caller-controlled
 /// size (and is resized via `DoubleBuffer::resize` directly in tests), so it is
 /// left alone.
@@ -346,6 +335,60 @@ mod test {
 		host.messages::<KeyboardInput>()
 			.into_iter()
 			.find(|input| input.state == ButtonState::Pressed)
+	}
+
+	/// A paste is typed into the focused field whole, one of a single line
+	/// losing the breaks a `<textarea>` keeps, after what was typed before
+	/// it and ahead of what follows, and pressing no other key.
+	#[beet_core::test]
+	fn pastes_into_a_field() {
+		let pasted = |tag: &'static str| {
+			let mut host = TestHost::new();
+			host.spawn_content((Element::new("div"), children![(
+				Element::new(tag),
+				Value::str("> "),
+				Focus
+			)]));
+			host.step();
+			host.send_input(b"a\x1b[200~one\r\n\ttwo\rthree\x1b[201~z");
+			host.step();
+			host.messages::<KeyboardInput>()
+				.into_iter()
+				.filter(|input| input.state == ButtonState::Pressed)
+				.map(|input| input.key_code)
+				.collect::<Vec<_>>()
+				.xpect_eq(vec![KeyCode::KeyA, KeyCode::Paste, KeyCode::KeyZ]);
+			let world = host.app.world_mut();
+			world
+				.query_filtered::<&Value, With<Focus>>()
+				.single(world)
+				.unwrap()
+				.to_string()
+		};
+		pasted("input").xpect_eq("> aone\ttwothreez");
+		pasted("textarea").xpect_eq("> aone\n\ttwo\nthreez");
+	}
+
+	/// The control bytes past the letters are the keys printed on a keyboard.
+	#[beet_core::test]
+	fn names_the_keys_of_control_bytes() {
+		let mut host = TestHost::new();
+		host.send_input(b"\x1c\x1d\x1e\x1f");
+		host.step();
+		host.messages::<KeyboardInput>()
+			.into_iter()
+			.filter(|input| {
+				input.state == ButtonState::Pressed
+					&& input.key_code != KeyCode::ControlLeft
+			})
+			.map(|input| input.key_code)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				KeyCode::Backslash,
+				KeyCode::BracketRight,
+				KeyCode::Digit6,
+				KeyCode::Minus,
+			]);
 	}
 
 	/// A real ctrl+c byte through the full [`CharcellTuiPlugin`] pipeline on a

@@ -1376,6 +1376,10 @@ mod tests {
 		selects_in(MediaQuery::Terminal, Medium::Print)
 			.xpect_eq((false, false));
 		selects_in(MediaQuery::Screen, Medium::Screen).xpect_eq((true, true));
+		selects_in(MediaQuery::Screen, Medium::Pixels).xpect_eq((true, true));
+		selects_in(MediaQuery::Painted, Medium::Pixels).xpect_eq((true, true));
+		selects_in(MediaQuery::Painted, Medium::Screen)
+			.xpect_eq((false, false));
 		selects_in(MediaQuery::ReducedMotion, Medium::Screen)
 			.xpect_eq((false, false));
 		let mut world = CorePlugin::world();

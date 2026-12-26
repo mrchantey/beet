@@ -189,13 +189,17 @@ impl Request {
 		let Some(bounds) = self.bounds else {
 			return self.route().await;
 		};
+		// the host alone, since a url may hold a password or a token
+		let host = self.url().host().unwrap_or("this server").to_string();
 		async_ext::timeout(bounds.timeout, async {
 			let (parts, body) = self.route().await?.into_parts();
 			let body = body.into_bytes_within(bounds.max_bytes).await?;
 			Response::from_parts(parts, body).xok()
 		})
 		.await
-		.map_err(|_| bevyhow!("no answer within {:?}", bounds.timeout))?
+		.map_err(|_| {
+			bevyhow!("no answer from `{host}` within {:?}", bounds.timeout)
+		})?
 	}
 
 	/// Send by the url's scheme.

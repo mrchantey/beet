@@ -24,7 +24,7 @@ pub fn PlanGoals(
 	pages: DocumentPages,
 	registry: Res<AppTypeRegistry>,
 ) -> Result<impl Bundle> {
-	let cx = stack.current();
+	let cx = stack.current()?;
 	let Some(plan) = pages.document(cx.route()).and_then(PlanIndex::parse)
 	else {
 		return rsx! {}.xok();

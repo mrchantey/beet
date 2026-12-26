@@ -37,6 +37,7 @@ canonical_property!(
 );
 
 /// The css of each property this module declares.
+#[cfg(feature = "css")]
 pub(crate) fn token_map() -> CssTokenMap {
 	CssTokenMap::default()
 		.insert(ScrollbarWidthProp)

@@ -267,6 +267,8 @@ pub struct PackageMetaContext<'a> {
 	/// Each dependency's document in reach, by the path this package names
 	/// it by.
 	pub dependencies: &'a BTreeMap<FwdPath, DependencyDocument>,
+	/// Every shape a schema of the package names by def id.
+	pub schema_defs: &'a SchemaDefs,
 	/// The package's meta entity, which becomes the package record.
 	pub meta: Entity,
 }

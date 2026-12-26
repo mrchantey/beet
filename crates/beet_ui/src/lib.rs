@@ -13,11 +13,15 @@ mod formats;
 mod formula;
 mod input;
 mod lexicon;
+#[cfg(feature = "pty_view")]
+mod pty_view;
 mod render;
 #[cfg(feature = "style")]
 pub mod style;
 mod token;
 mod types;
+#[cfg(feature = "style")]
+mod view;
 #[cfg(feature = "template")]
 mod widgets;
 /// A test/authoring [`World`](beet_core::prelude::World) wired with the minimal
@@ -39,6 +43,8 @@ pub mod prelude {
 	pub use crate::inline_class;
 	pub use crate::input::*;
 	pub use crate::lexicon::*;
+	#[cfg(feature = "pty_view")]
+	pub use crate::pty_view::*;
 	pub use crate::render::*;
 	#[cfg(feature = "style")]
 	pub use crate::style;
@@ -94,6 +100,8 @@ pub mod prelude {
 	pub use beet_core::types::snippet::*;
 
 	pub use crate::types::*;
+	#[cfg(feature = "style")]
+	pub use crate::view::*;
 	#[cfg(feature = "template")]
 	pub use crate::widgets::*;
 
@@ -104,4 +112,7 @@ pub mod prelude {
 pub mod exports {
 	// used by the value! macro
 	pub use beet_core::prelude::HashMap;
+	/// The messages a driver writes a surface's pointer with.
+	#[cfg(feature = "surface_input")]
+	pub use bevy_window;
 }

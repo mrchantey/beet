@@ -37,6 +37,7 @@ mod chunked_decoder;
 mod extensions;
 pub mod header;
 mod listener_addr;
+mod operator;
 mod peer_addr;
 /// Alias for [`header`] for ergonomic typed header access.
 pub use header as headers;
@@ -63,6 +64,7 @@ pub(crate) use http_interop::*;
 pub use listener_addr::*;
 pub use media_bytes_ext::*;
 pub use multipart::*;
+pub use operator::*;
 pub use peer_addr::*;
 pub use peer_trust::*;
 pub use response::*;

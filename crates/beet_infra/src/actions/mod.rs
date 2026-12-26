@@ -26,7 +26,7 @@ mod stack_teardown;
 mod store_sync;
 mod tofu_apply_action;
 mod tofu_destroy_action;
-mod wasm_runtime;
+mod web_runtime;
 pub mod wrangler_ext;
 // a Worker served under a local `wrangler dev`, as its deploy would be
 #[cfg(feature = "cloudflare_block")]
@@ -56,6 +56,6 @@ pub use stack_teardown::*;
 pub use store_sync::*;
 pub use tofu_apply_action::*;
 pub use tofu_destroy_action::*;
-pub use wasm_runtime::*;
+pub use web_runtime::*;
 #[cfg(feature = "cloudflare_block")]
 pub use wrangler_dev_serve::*;

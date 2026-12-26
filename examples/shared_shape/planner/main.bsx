@@ -1,0 +1,9 @@
+<Package name="planner" version="0.1.0"/>
+<AtprotoAccount handle="beetlover.beet.org" did="did:plc:xfhml5eyathkdgloyiresv4d"/>
+<Collection name="org.beet.beetlover.day" key="any" fields="Day.bsx"/>
+<CallOnReady {(HttpServer, TuiServer, SweepDescendants)}>
+	<JsonTableStore path=".records" {UserTableStore}/>
+	<Router>
+		<Route path="/" {ScenePage{document:"planner.bsx"}}/>
+	</Router>
+</CallOnReady>

@@ -73,7 +73,7 @@ pub enum WorldOp {
 	///
 	/// Given a `component`, as `world.user(entity, component).get_field(path)`
 	/// gives it, the field is the user's own of the nearest one
-	/// ([`EditUserField`]), no value where they set none.
+	/// ([`AccessUserField`]), no value where they set none.
 	GetField {
 		/// The entity the binding resolves from, in [`entity_id`] form.
 		#[serde(with = "entity_id")]
@@ -620,7 +620,7 @@ impl WorldOp {
 	) -> Result<Option<Value>> {
 		world
 			.with(move |world| {
-				WorldWrite::edit_user_field(
+				WorldWrite::access_user_field(
 					world, entity, &component, path, op, &config,
 				)
 			})

@@ -19,7 +19,7 @@ path = "src/main.rs"
 # The native tool build: every `just` recipe, a bare `cargo run -p beet-cli`
 # and the wasm runner share it, so none builds the graph again with a set of
 # its own. A deployed runtime names its features with `--no-default-features`.
-default = ["net", "scene", "tui", "ssh", "thread", "pdf", "webdriver", "vault", "client_io", "vector", "infra", "atproto", "sqlite", "extra"]
+default = ["net", "scene", "tui", "ssh", "thread", "pdf", "webdriver", "vault", "client_io", "vector", "infra", "atproto", "sqlite", "shell", "extra"]
 # `--watch`'s channel to the pages and runtimes a server serves
 # (`<ClientIoRoute/>`), so a page reloads, and a runtime in the tab follows,
 # an edit on the server. In the default native set; a binary serving no
@@ -130,6 +130,11 @@ standard_site_extra = ["beet/standard_site_extra"]
 # `extra` links `beet_extra`, which is how the registration reports it to a
 # `<RequireCfg cfg="feature:extra"/>`.
 winit = ["extra", "beet/winit", "beet/spatial"]
+# A page in a window of its own (`--server=window`), painted in pixels: winit's
+# event loop and the part of bevy's render stack that takes, started only by a
+# launch naming it. Opt-in, as `winit` is, since either links wgpu.
+# Run one with: `cargo run -p beet-cli --features window -- --entry=<entry.bsx> --server=window`.
+window = ["beet/window"]
 # The burn ML backend + the ml example types/scenes, sharing bevy's wgpu device via
 # `SharedBurnWgpuPlugin` rather than a second wgpu instance. Requires `winit` (the
 # windowed stack the ml scenes draw into); `beet/ml` forwards `beet_extra/ml`, whose
@@ -165,6 +170,9 @@ ooxml = ["beet/ooxml"]
 # markup-declarable `TuiServer` (`beet/tui_server` pulls `beet_router/tui`,
 # which registers it).
 tui = ["beet/tui_server"]
+# The runtime's own shell (`<Shell/>`), opened by whom its entry says and shown on
+# a page (`<PtyView/>`).
+shell = ["beet/shell"]
 # The multi-tenant SSH-TUI server (`SshTuiServer`), so `beet --entry=<site> serve
 # --server=http,ssh` serves http and an ssh terminal from one process. Registers
 # the markup-declarable `SshTuiServer` via `SshTuiPlugin`.
@@ -203,12 +211,13 @@ web = ["scene", "beet/web"]
 # What a document may name beyond the `web` base, a feature each, composed onto a
 # runtime by its `<Runtime>` or, where that names none, by what the package's
 # documents hold (`CargoFeature`): the widgets framing a page, its fields and
-# forms, the editors, and the scripts behind `bx:event:<event>`.
+# forms, the editors, a group's controls, and the scripts behind `bx:event:<event>`.
 # The editors bring the compiler, since what they write compiles in the tab.
-widgets = ["chrome", "controls", "editors", "patches"]
+widgets = ["chrome", "controls", "editors", "groups", "patches"]
 chrome = ["beet/chrome"]
 controls = ["beet/controls"]
 editors = ["controls", "beet/editors", "beet/compile"]
+groups = ["controls", "beet/groups"]
 scripting = ["beet/scripting"]
 # Typed shapes and timelines (`<ShapeView>`).
 shapes = ["beet/vector"]
@@ -248,7 +257,7 @@ web_min = ["web", "beet/compile"]
 # and rendering a package someone compiled and never compiling or writing, so
 # it carries no compiler. Exports `respond`, which its script calls. Build with:
 # `just build-wasm-sw`.
-web_sw = ["web", "chrome", "controls", "beet/editors", "patches", "charts", "site", "automerge"]
+web_sw = ["web", "chrome", "controls", "beet/editors", "groups", "patches", "charts", "site", "automerge"]
 # A browser extension's background: the `web_page` surface linking a package its build
 # compiled, so no compiler, and the providers over the browser's extension apis.
 # Exports `run_extension`, which its script calls. Built by a package's
@@ -273,11 +282,16 @@ web_extension_test = ["web_extension", "beet/testing"]
 # already has, unless the runtime composes `quickjs` onto it (beet.org's does).
 # Excluded, each for its reason: `winit`/`ml` (a page is not a wgpu scene), `tui`
 # (charcell paints a terminal; the DOM paints itself), `thread` (the agent runtime
-# is a native process), `infra` (deploy definitions are authored in a deploy
+# is a native process, its view a runtime of its own, `web_thread`), `infra` (deploy definitions are authored in a deploy
 # entry), `web_examples`/`web_head` (example vocabularies a page names on its
 # own artifact), `vault` (a page holds no identity, so it opens no vault).
 # Build with: `just build-wasm-ui`.
 web_ui = ["web_page", "scripting", "beet/compile"]
+# `beet-thread.wasm`, the smallest runtime showing a thread its server holds
+# (`<TabWindow>`): `web_min` with a thread's records, its view and its composer,
+# and no model provider, agent protocol or store of threads.
+# Build with: `just build-wasm-thread`.
+web_thread = ["web_min", "beet/thread_view"]
 # The embedded QuickJS engine in a browser runtime, composed onto a set by the
 # `<Runtime>` declaring it (`features={["web_ui", "quickjs"]}`), so a page's
 # scripts run in the one engine the build and the terminal run them in, in
@@ -315,11 +329,12 @@ web_render = ["web_page", "beet/compile", "winit", "beet/webgpu"]
 #   away in beet_net on wasm) and `qrcode`/`pdf` (whose deps sit in this manifest's
 #   own `not(wasm32)` table): all compile, and all add exactly zero packages to the
 #   wasm graph, so naming them would claim a capability the runtime does not have.
-# Between the ends is where narrower sets belong (`web_ui`, `web_render`, a
+# Between the ends is where narrower sets belong (`web_ui`, `web_thread`, `web_render`, a
 # head-only build); add them as runtimes of their own rather than widening `min`.
 web_full = [
 	"web_min",
 	"web_ui",
+	"web_thread",
 	"web_render",
 	"ml",
 	"web_examples",

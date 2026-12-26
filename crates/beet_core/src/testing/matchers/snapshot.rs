@@ -12,7 +12,7 @@
 //! "hello world".xpect_snapshot();
 //!
 //! // Compare debug output to a snapshot
-//! my_struct.xpect_debug_snapshot();
+//! example_struct.xpect_debug_snapshot();
 //! ```
 //!
 //! # Updating Snapshots

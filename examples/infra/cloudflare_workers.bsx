@@ -28,7 +28,7 @@ boots it exactly as a native binary boots from `--package`. A changed package is
 its version picked by the push. `build` compiles the Worker alone, to inspect it
 before an upload; `deploy` builds it again and uploads what it just built, never
 an earlier build. The site's page boots `beet-ui.wasm` in the browser, so the
-deploy builds that first (`<WasmRuntime/>`).
+deploy builds that first (`<WebRuntime/>`).
 
 `local` is the same deploy under a local `wrangler dev` (`{WranglerDev}`), with
 no account and no token: the push publishes into a directory standing for the
@@ -85,7 +85,7 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 			<TofuApply layer="storage"/>
 			<!-- the wasm runtime the site's pages boot, built by this verb rather
 			     than borrowed: into the package's `runtime/`, which the push ships -->
-			<WasmRuntime package="examples/beetmania"/>
+			<WebRuntime package="examples/beetmania"/>
 			<PackagePush package="examples/beetmania"/>
 			<CloudflareWorkerDeployAction/>
 			<!-- the Cloudflare rollout is instant, so tail briefly then exit -->
@@ -93,7 +93,7 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 		</Route>
 		<!-- the deploy under a local `wrangler dev`, serving until it exits -->
 		<Route path="local" {(ExchangeSequence, WranglerDev)}>
-			<WasmRuntime package="examples/beetmania"/>
+			<WebRuntime package="examples/beetmania"/>
 			<PackagePush package="examples/beetmania"/>
 			<WranglerDevServe/>
 		</Route>

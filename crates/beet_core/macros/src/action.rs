@@ -1756,27 +1756,27 @@ mod test {
 	fn async_fn_uses_new_async() {
 		let result = parse_str(
 			quote!(),
-			syn::parse_quote! { async fn my_action() -> i32 { 42 } },
+			syn::parse_quote! { async fn example_action() -> i32 { 42 } },
 		);
 		assert!(result.contains("Action :: new_async"));
-		assert!(result.contains("async fn my_action_action"));
+		assert!(result.contains("async fn example_action_action"));
 	}
 
 	#[test]
 	fn async_local_uses_new_async_local() {
 		let result = parse_str(
 			quote!(local),
-			syn::parse_quote! { async fn my_action() -> i32 { 42 } },
+			syn::parse_quote! { async fn example_action() -> i32 { 42 } },
 		);
 		assert!(result.contains("Action :: new_async_local"));
-		assert!(result.contains("async fn my_action_action"));
+		assert!(result.contains("async fn example_action_action"));
 	}
 
 	#[test]
 	fn local_without_async_errors() {
 		let err = parse_err(
 			quote!(local),
-			syn::parse_quote! { fn my_action() -> i32 { 42 } },
+			syn::parse_quote! { fn example_action() -> i32 { 42 } },
 		);
 		assert!(err.contains("only valid on async"));
 	}
@@ -1785,7 +1785,7 @@ mod test {
 	fn pure_fn_uses_new_pure() {
 		let result = parse_str(
 			quote!(pure),
-			syn::parse_quote! { fn my_action() -> i32 { 42 } },
+			syn::parse_quote! { fn example_action() -> i32 { 42 } },
 		);
 		assert!(result.contains("Action :: new_pure"));
 		assert!(!result.contains("Action :: new_system"));
@@ -1796,7 +1796,7 @@ mod test {
 	fn plain_fn_uses_new_system() {
 		let result = parse_str(
 			quote!(),
-			syn::parse_quote! { fn my_action(val: In<i32>) -> i32 { val.0 } },
+			syn::parse_quote! { fn example_action(val: In<i32>) -> i32 { val.0 } },
 		);
 		assert!(result.contains("Action :: new_system"));
 		assert!(!result.contains("Action :: new_pure"));
@@ -1831,14 +1831,16 @@ mod test {
 
 	#[test]
 	fn pure_no_args_no_return() {
-		let result =
-			parse_str(quote!(pure), syn::parse_quote! { fn my_action() {} });
-		assert!(result.contains("struct my_action"));
+		let result = parse_str(
+			quote!(pure),
+			syn::parse_quote! { fn example_action() {} },
+		);
+		assert!(result.contains("struct example_action"));
 		assert!(result.contains("type In = ()"));
 		assert!(result.contains("type Out = ()"));
 		assert!(result.contains("let _ = __action_cx . input"));
 		assert!(result.contains("Action :: new_pure"));
-		assert!(result.contains("fn my_action_action"));
+		assert!(result.contains("fn example_action_action"));
 	}
 
 	#[test]
@@ -1887,11 +1889,11 @@ mod test {
 	#[test]
 	fn pure_passthrough_action_context() {
 		let result = parse_str(quote!(pure), syn::parse_quote! {
-			fn my_action(cx: ActionContext<i32>) -> i32 { *cx }
+			fn example_action(cx: ActionContext<i32>) -> i32 { *cx }
 		});
 		assert!(result.contains("type In = i32"));
 		assert!(result.contains("Action :: new_pure"));
-		assert!(result.contains("fn my_action_action"));
+		assert!(result.contains("fn example_action_action"));
 		assert!(result.contains("cx : "));
 		assert!(!result.contains("__action_cx"));
 	}
@@ -1899,7 +1901,7 @@ mod test {
 	#[test]
 	fn pure_passthrough_default_unit() {
 		let result = parse_str(quote!(pure), syn::parse_quote! {
-			fn my_action(cx: ActionContext) -> i32 { 1 }
+			fn example_action(cx: ActionContext) -> i32 { 1 }
 		});
 		assert!(result.contains("type In = ()"));
 		assert!(result.contains("Action :: new_pure"));
@@ -1923,13 +1925,13 @@ mod test {
 	fn async_no_args() {
 		let result = parse_str(
 			quote!(),
-			syn::parse_quote! { async fn my_action() -> i32 { 42 } },
+			syn::parse_quote! { async fn example_action() -> i32 { 42 } },
 		);
-		assert!(result.contains("struct my_action"));
+		assert!(result.contains("struct example_action"));
 		assert!(result.contains("type In = ()"));
 		assert!(result.contains("type Out = i32"));
 		assert!(result.contains("Action :: new_async"));
-		assert!(result.contains("async fn my_action_action"));
+		assert!(result.contains("async fn example_action_action"));
 	}
 
 	#[test]
@@ -1967,18 +1969,18 @@ mod test {
 	#[test]
 	fn async_passthrough_action_context() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			async fn my_action(cx: ActionContext<i32>) -> i32 { *cx }
+			async fn example_action(cx: ActionContext<i32>) -> i32 { *cx }
 		});
 		assert!(result.contains("type In = i32"));
 		assert!(result.contains("Action :: new_async"));
-		assert!(result.contains("async fn my_action_action"));
+		assert!(result.contains("async fn example_action_action"));
 		assert!(!result.contains("__action_cx"));
 	}
 
 	#[test]
 	fn async_passthrough_default_unit() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			async fn my_action(cx: ActionContext) -> i32 { 42 }
+			async fn example_action(cx: ActionContext) -> i32 { 42 }
 		});
 		assert!(result.contains("type In = ()"));
 		assert!(result.contains("Action :: new_async"));
@@ -1992,7 +1994,7 @@ mod test {
 	#[test]
 	fn system_basic() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			fn my_action(val: In<i32>) -> i32 { val.0 * 2 }
+			fn example_action(val: In<i32>) -> i32 { val.0 * 2 }
 		});
 		assert!(result.contains("type In = i32"));
 		assert!(result.contains("type Out = i32"));
@@ -2004,7 +2006,7 @@ mod test {
 	#[test]
 	fn system_with_system_params() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			fn my_action(val: In<i32>, time: Res<Time>) -> f32 { val.0 as f32 }
+			fn example_action(val: In<i32>, time: Res<Time>) -> f32 { val.0 as f32 }
 		});
 		assert!(result.contains("type In = i32"));
 		assert!(result.contains("Action :: new_system"));
@@ -2015,7 +2017,7 @@ mod test {
 	#[test]
 	fn system_result() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			fn my_action(val: In<i32>) -> Result<i32> { Ok(val.0) }
+			fn example_action(val: In<i32>) -> Result<i32> { Ok(val.0) }
 		});
 		assert!(result.contains("type Out = i32"));
 		assert!(result.contains("Action :: new_system"));
@@ -2024,7 +2026,7 @@ mod test {
 	#[test]
 	fn system_unit_in_unit_out() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			fn my_action(val: In<()>) {}
+			fn example_action(val: In<()>) {}
 		});
 		assert!(result.contains("type In = ()"));
 		assert!(result.contains("type Out = ()"));
@@ -2034,7 +2036,7 @@ mod test {
 	#[test]
 	fn system_no_input_all_system_params() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			fn my_action(commands: Commands) {}
+			fn example_action(commands: Commands) {}
 		});
 		assert!(result.contains("type In = ()"));
 		assert!(result.contains("Action :: new_system"));
@@ -2050,7 +2052,7 @@ mod test {
 	#[test]
 	fn system_passthrough_in_action_context() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			fn my_action(cx: In<ActionContext<i32>>) -> Entity { cx.id() }
+			fn example_action(cx: In<ActionContext<i32>>) -> Entity { cx.id() }
 		});
 		assert!(result.contains("type In = i32"));
 		assert!(result.contains("Action :: new_system"));
@@ -2061,7 +2063,7 @@ mod test {
 	#[test]
 	fn system_passthrough_with_params() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			fn my_action(cx: In<ActionContext<i32>>, time: Res<Time>) -> f32 { 0.0 }
+			fn example_action(cx: In<ActionContext<i32>>, time: Res<Time>) -> f32 { 0.0 }
 		});
 		assert!(result.contains("type In = i32"));
 		assert!(result.contains("Action :: new_system"));
@@ -2072,7 +2074,7 @@ mod test {
 	#[test]
 	fn system_passthrough_default_unit() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			fn my_action(cx: In<ActionContext>) -> Entity { cx.id() }
+			fn example_action(cx: In<ActionContext>) -> Entity { cx.id() }
 		});
 		assert!(result.contains("type In = ()"));
 		assert!(result.contains("Action :: new_system"));
@@ -2083,7 +2085,7 @@ mod test {
 	#[test]
 	fn system_passthrough_direct() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			fn my_action(cx: ActionContext<i32>) -> Entity { cx.id() }
+			fn example_action(cx: ActionContext<i32>) -> Entity { cx.id() }
 		});
 		assert!(result.contains("type In = i32"));
 		assert!(result.contains("Action :: new_system"));
@@ -2094,7 +2096,7 @@ mod test {
 	#[test]
 	fn system_passthrough_direct_default_unit() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			fn my_action(cx: ActionContext) -> Entity { cx.id() }
+			fn example_action(cx: ActionContext) -> Entity { cx.id() }
 		});
 		assert!(result.contains("type In = ()"));
 		assert!(result.contains("Action :: new_system"));
@@ -2109,25 +2111,24 @@ mod test {
 	#[test]
 	fn async_passthrough_with_generics() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			async fn my_action<T>(input: ActionContext) -> ()
+			async fn example_action<T>(input: ActionContext) -> ()
 			where
 				T: Send + Sync,
 			{}
 		});
-		assert!(result.contains("struct my_action"));
+		assert!(result.contains("struct example_action"));
 		assert!(result.contains("PhantomData"));
 		assert!(result.contains("where T : Send + Sync"));
 		assert!(result.contains("impl < T >"));
-		assert!(
-			result
-				.contains("IntoAction < my_action < T > > for my_action < T >")
-		);
+		assert!(result.contains(
+			"IntoAction < example_action < T > > for example_action < T >"
+		));
 	}
 
 	#[test]
 	fn pure_action_with_generics() {
 		let result = parse_str(quote!(pure), syn::parse_quote! {
-			fn my_action<T>(val: i32) -> i32
+			fn example_action<T>(val: i32) -> i32
 			where
 				T: Clone,
 			{ val }
@@ -2135,17 +2136,16 @@ mod test {
 		assert!(result.contains("PhantomData"));
 		assert!(result.contains("where T : Clone"));
 		assert!(result.contains("impl < T >"));
-		assert!(
-			result
-				.contains("IntoAction < my_action < T > > for my_action < T >")
-		);
+		assert!(result.contains(
+			"IntoAction < example_action < T > > for example_action < T >"
+		));
 		assert!(result.contains("Action :: new_pure"));
 	}
 
 	#[test]
 	fn multi_generic_struct() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			async fn my_action<A, B>(input: ActionContext) -> ()
+			async fn example_action<A, B>(input: ActionContext) -> ()
 			where
 				A: Send,
 				B: Sync,
@@ -2159,7 +2159,7 @@ mod test {
 		let result = parse_str(quote!(), syn::parse_quote! {
 			#[derive(Component, Reflect)]
 			#[reflect(Component)]
-			async fn my_action<T>(input: ActionContext) -> ()
+			async fn example_action<T>(input: ActionContext) -> ()
 			where
 				T: Send + Sync,
 			{}
@@ -2225,20 +2225,20 @@ mod test {
 	fn no_component_derive_no_require() {
 		let result = parse_str(quote!(pure), syn::parse_quote! {
 			#[derive(Debug, Clone)]
-			fn my_action(val: i32) -> i32 { val }
+			fn example_action(val: i32) -> i32 { val }
 		});
 		assert!(result.contains("derive (Debug , Clone)"));
 		assert!(!result.contains("# [require"));
-		assert!(result.contains("fn my_action_action"));
+		assert!(result.contains("fn example_action_action"));
 	}
 
 	#[test]
 	fn no_derives_no_require() {
 		let result = parse_str(quote!(pure), syn::parse_quote! {
-			fn my_action(val: i32) -> i32 { val }
+			fn example_action(val: i32) -> i32 { val }
 		});
 		assert!(!result.contains("# [require"));
-		assert!(result.contains("fn my_action_action"));
+		assert!(result.contains("fn example_action_action"));
 	}
 
 	#[test]
@@ -2295,7 +2295,7 @@ mod test {
 	#[test]
 	fn no_component_no_action_meta() {
 		let result = parse_str(quote!(), syn::parse_quote! {
-			fn my_action(val: In<i32>) -> i32 { val.0 }
+			fn example_action(val: In<i32>) -> i32 { val.0 }
 		});
 		assert!(!result.contains("ActionMeta"));
 		assert!(!result.contains("MaybeTyped"));
@@ -2346,7 +2346,7 @@ mod test {
 			(
 				syn::parse_quote! {
 					#[derive(Component, Reflect)]
-					async fn MyAction(val: i32) -> String { val.to_string() }
+					async fn ExampleAction(val: i32) -> String { val.to_string() }
 				},
 				"i32 , String",
 			),
@@ -2442,10 +2442,10 @@ mod test {
 	fn doc_attrs_forwarded() {
 		let result = parse_str(quote!(pure), syn::parse_quote! {
 			/// Does stuff.
-			fn my_action(val: i32) -> i32 { val }
+			fn example_action(val: i32) -> i32 { val }
 		});
 		assert!(result.contains("doc"));
-		assert!(result.contains("struct my_action"));
+		assert!(result.contains("struct example_action"));
 	}
 
 	#[test]
@@ -2463,40 +2463,41 @@ mod test {
 	fn generic_component_with_turbofish() {
 		let result = parse_str(quote!(pure), syn::parse_quote! {
 			#[derive(Debug, Component)]
-			fn MyAction<T>(val: i32) -> i32
+			fn ExampleAction<T>(val: i32) -> i32
 			where T: Clone,
 			{ val }
 		});
 		assert!(result.contains("# [require"));
 		assert!(
-			result.contains("Action :: new_pure (my_action_action :: < T >")
+			result
+				.contains("Action :: new_pure (example_action_action :: < T >")
 		);
-		assert!(result.contains("fn my_action_action < T >"));
+		assert!(result.contains("fn example_action_action < T >"));
 	}
 
 	#[test]
 	fn no_default_suppresses_auto_default() {
 		let result = parse_str(
 			quote!(no_default),
-			syn::parse_quote! { async fn my_action() -> i32 { 42 } },
+			syn::parse_quote! { async fn example_action() -> i32 { 42 } },
 		);
-		assert!(!result.contains("Default for my_action"));
+		assert!(!result.contains("Default for example_action"));
 	}
 
 	#[test]
 	fn auto_default_for_unit_struct() {
 		let result = parse_str(
 			quote!(),
-			syn::parse_quote! { async fn my_action() -> i32 { 42 } },
+			syn::parse_quote! { async fn example_action() -> i32 { 42 } },
 		);
-		assert!(result.contains("Default for my_action"));
+		assert!(result.contains("Default for example_action"));
 	}
 
 	#[test]
 	fn no_clone_suppresses_auto_clone() {
 		let result = parse_str(
 			quote!(no_clone),
-			syn::parse_quote! { async fn my_action() -> i32 { 42 } },
+			syn::parse_quote! { async fn example_action() -> i32 { 42 } },
 		);
 		assert!(!result.contains("derive (Clone)"));
 	}
@@ -2505,10 +2506,10 @@ mod test {
 	fn user_derive_default_no_double_impl() {
 		let result = parse_str(quote!(), syn::parse_quote! {
 			#[derive(Default, Component)]
-			async fn my_action() -> i32 { 42 }
+			async fn example_action() -> i32 { 42 }
 		});
 		// derive(Default) is in the user attrs, so macro should NOT generate impl Default
-		assert!(!result.contains("Default for my_action"));
+		assert!(!result.contains("Default for example_action"));
 	}
 
 	// -----------------------------------------------------------------------

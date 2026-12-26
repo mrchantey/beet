@@ -145,7 +145,7 @@ pub struct GroupReview {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupReviewEvent {
 	/// Their handle, else their did.
-	pub by: SmolStr,
+	pub actor: SmolStr,
 	/// What they did.
 	pub event: ModEvent,
 }
@@ -175,12 +175,12 @@ impl GroupAsk for ReviewInGroup {
 pub enum ReviewOp {
 	/// Take it down, [`LabelValue::TAKEDOWN`].
 	TakeDown,
-	/// Take that back.
-	PutBack,
+	/// Take that label off.
+	Restore,
 	/// Put the account out of the group.
-	PutOut,
-	/// Nothing, or what was done elsewhere.
-	Settle,
+	Eject,
+	/// Say it is dealt with, doing nothing more.
+	Resolve,
 }
 
 /// `subject` is labeled otherwise from now on by something this runtime did,

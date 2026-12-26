@@ -3,7 +3,10 @@
 <main>
 	<h1>Record params</h1>
 	<section {Record{value:{count:0, name:"beets"}}} {RecordParams}>
-		<p>url count {$record:count} of {$record:name}</p>
 		<button bx:event:click="target.with_field('count', count => count + 1)">Count up</button>
+		<button bx:event:click="target.with_field('name', name => name.repeat(1000))">Lengthen name</button>
+		<button bx:event:click="target.with_field('name', () => 'beet')">Shorten name</button>
+		<!-- last, so a long name pushes no button off a terminal's screen -->
+		<p>url count {$record:count} of {$record:name}</p>
 	</section>
 </main>

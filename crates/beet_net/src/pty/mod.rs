@@ -7,6 +7,7 @@
 //!     process --> session["PtySession, an entity of the runtime"]
 //!     session --> log["PtyLog, what it printed and its sizes, numbered"]
 //!     log --> reader["LogReader, at its own cursor"]
+//!     log -- "PtyLog::take, which its program waits for" --> terminal["the session's own terminal"]
 //!     owner["its owner"] -- "types, resizes, ends" --> session
 //! ```
 //!
@@ -23,7 +24,8 @@
 //!   in that environment, a test's a [`ScriptedPty`] with no program at all.
 //!
 //! The router crate's `<Shell/>` routes are how a caller opens, reads and works
-//! one.
+//! one, and the ui crate's `pty_view` is the terminal its program runs in and
+//! the element showing it.
 mod pty_log;
 mod pty_process;
 mod pty_read;

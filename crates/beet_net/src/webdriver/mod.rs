@@ -16,6 +16,7 @@
 mod bidi_browser;
 mod bidi_page;
 mod bidi_value;
+mod browser_profile;
 mod client;
 mod collector;
 mod driven_page;
@@ -31,6 +32,7 @@ mod webdriver_browser;
 
 pub use bidi_browser::*;
 pub use bidi_page::*;
+pub use browser_profile::*;
 pub use client::*;
 pub use collector::*;
 pub use driven_page::*;

@@ -61,8 +61,21 @@ where
 	}
 }
 
-/// Generates an inline diff string highlighting differences between two strings.
+/// The most pairs of characters compared one by one, past which two strings
+/// are compared by line: the table of 5,000 against 5,000 is 100 MB.
+const MAX_CHAR_PAIRS: usize = 25_000_000;
+
+/// Generates an inline diff string highlighting differences between two
+/// strings, a unified diff of their lines where both are long, ie a snapshot
+/// of a whole package.
 pub(crate) fn inline_diff(expected: &str, received: &str) -> String {
+	if expected.len().saturating_mul(received.len()) > MAX_CHAR_PAIRS {
+		let lines = diff_ext::unified(expected, received, 3);
+		// one long line, or a line ending, differs by no line
+		if !lines.is_empty() {
+			return format!("Expected (-), received (+):\n\n{lines}");
+		}
+	}
 	let mut output = String::new();
 	write_inline_diff(&mut output, expected, received)
 		.expect("inline diff failed");
@@ -372,6 +385,25 @@ mod test {
 		);
 
 		check_printer(write_inline_diff, left, right, &expected);
+	}
+
+	/// Two long strings are compared by line, in memory a test run has.
+	#[crate::test]
+	fn diffs_long_strings_by_line() {
+		let lines = |middle: &str| {
+			(0..2_000)
+				.map(|i| match i {
+					1_000 => middle.to_string(),
+					i => format!("the turtle numbered {i} is dancing"),
+				})
+				.collect::<Vec<_>>()
+				.join("\n")
+		};
+		inline_diff(&lines("polymerase"), &lines("polyacrylamide"))
+			.xpect_contains("-polymerase\n+polyacrylamide\n")
+			.xpect_contains("turtle numbered 999 ")
+			.xnot()
+			.xpect_contains("turtle numbered 900 ");
 	}
 
 	#[crate::test]

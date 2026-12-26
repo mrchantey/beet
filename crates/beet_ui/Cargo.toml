@@ -53,7 +53,7 @@ default = ["std","rsx", "style", "template", "scene", "libm", "widgets"]
 libm = ["beet_core/libm"]
 # Without it the style system (values, tokens, rules and the cascade) and the
 # charcell renderer build for bare metal, held by `just check-embedded`.
-std = ["beet_core/std", "beet_core/toml", "beet_net/std", "beet_action?/std", "beet_scene?/std", "zeno?/std"]
+std = ["css", "beet_core/std", "beet_core/toml", "beet_net/std", "beet_action?/std", "beet_scene?/std", "zeno?/std"]
 # Backend-agnostic keyboard input: the keyboard half of the focus model
 # (`input/keyboard.rs`) reads bevy `KeyboardInput` messages, writing each key
 # into its surface's `Control` with the keyboard's default bindings (Tab and
@@ -62,6 +62,12 @@ std = ["beet_core/std", "beet_core/toml", "beet_net/std", "beet_action?/std", "b
 # `bevy/keyboard`. Terminal renderers enable it; the browser's native
 # controls own their keys.
 keyboard = ["style", "serde", "beet_core/bevy_keyboard"]
+# What a surface Beet paints needs to be used, a terminal's cells or a
+# window's or panel's pixels (`SurfaceInputPlugin`): its keyboard, pointer,
+# wheel and scrollbars, and what a browser gives a page by itself, a form's
+# submit, a select's options, a slider's track, a disclosure's fold. A driver
+# writes bevy's input messages with the surface as their window. no_std.
+surface_input = ["keyboard", "beet_core/bevy_mouse", "dep:bevy_window"]
 action = ["dep:beet_action", "beet_net/action"]
 # The std half of the `beet_net` integration: the `BlobStore` + serde. wasm-safe
 # — it deliberately omits the native-only `fs`/`http` (a render/document consumer
@@ -81,16 +87,19 @@ template = ["rsx", "style"]
 # function whatever is on: a family is what its tags, its systems and its rules
 # cost a binary, so a runtime holds only what its documents name. Without any, a
 # document has its elements, buttons, prose and event scripts.
-widgets = ["chrome", "controls", "editors", "patches"]
+widgets = ["chrome", "controls", "editors", "groups", "patches"]
 # What frames a page: `<Head>`, `<Header>`, `<Footer>`, `<Sidebar>`, `<Table>`,
 # the page layouts and the stylesheet they are served with.
-chrome = ["template"]
+chrome = ["template", "css"]
 # Fields and the forms generated from a schema: `<TextField>`, `<Select>`,
 # `<Form>`, `<DynamicForm>`, and a record's marks.
 controls = ["template"]
 # What edits a document from inside it: the schema, scene and record editors
 # and the designer.
 editors = ["controls", "scene", "formulas"]
+# Being in an atmosphere group and moderating it: `<GroupMembership>`,
+# `<GroupMembers>`, `<ReportControl>`, `<ModerationQueue>`.
+groups = ["controls", "scene"]
 # A table's formulas worked out as what they read changes, and the cells a
 # person types them into (`FormulaPlugin`). Without it a formula's cell shows
 # the text its document holds.
@@ -101,6 +110,10 @@ patches = ["scene"]
 # Pages a script serves with no world (`ThinWebRuntime`): their table and that
 # script, written by what serves pages. A tab reads a table and writes none.
 thin = ["std", "json", "action"]
+# The css each style property writes (`CssTokenMap`), read by what a browser or
+# an svg draws. A surface of pixels or cells reads its tokens typed, so a bare
+# metal build with only that goes without it.
+css = []
 style = ["json", "dep:material-colors", "beet_core/bevy_color", "beet_core/bevy_curve", "dep:heck"]
 serde = ["dep:serde"]
 
@@ -108,12 +121,30 @@ serde = ["dep:serde"]
 # terminal, the social cards, the icon set and a timeline frame, with the metrics two
 # rasters of one scene are compared by.
 raster = ["std", "style", "dep:resvg", "beet_core/bevy_async"]
+# An `<img>` fetched and decoded into what its surface draws, a terminal's kitty
+# image or a panel's frame of pixels (`render/raster/image_loader.rs`). A build
+# without it, ie a board's, keeps an `<img>`'s alt text.
+images = ["raster", "template", "dep:image", "dep:blocking"]
 # A surface of pixels (`PixelBuffer`) laid out by the one layout engine and
 # painted through zeno's path coverage: backgrounds, borders and rounded
 # corners, text in a bitmap face and inline svg shapes, into a panel's own
 # pixel format with the damage each frame leaves. no_std.
 pixel = ["style", "dep:zeno"]
-tui = ["style", "raster", "keyboard", "dep:vte", "dep:libc", "dep:base64", "dep:image", "dep:blocking", "beet_core/ctrlc", "beet_core/crossterm", "beet_core/bevy_mouse", "beet_core/bevy_window"]
+# The rest of the pixel surface's bitmap face, 0.9 MB compiled in: accents, box
+# drawing, braille and the characters two columns wide. A panel without it draws
+# ASCII, and a box for what it lacks.
+pixel_unicode = ["pixel"]
+# A terminal emulator (`TerminalEmulator`): a program's output read into cells
+# and a user's input written as its bytes, on every target.
+terminal_emulator = ["std", "style", "keyboard", "dep:alacritty_terminal", "beet_core/bevy_mouse"]
+# A surface of pixels shown by the gpu, in a window or on an image
+# (`SurfacePresenter`), through no more of bevy's render stack than that takes
+# (`SurfaceRenderPlugins`). The event loop opening windows is the runtime's.
+window = ["std", "pixel_unicode", "images", "surface_input", "beet_core/bevy_window", "beet_core/bevy_asset", "beet_core/bevy_async", "bevy/bevy_core_pipeline"]
+# A PTY session on a page (`PtyView`): each session given a terminal emulator that
+# answers its program, and shown, typed into, scrolled and selected in a view.
+pty_view = ["terminal_emulator", "net", "json", "template", "surface_input"]
+tui = ["style", "images", "surface_input", "dep:vte", "dep:libc", "dep:base64", "beet_core/ctrlc", "beet_core/crossterm"]
 
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]
 postcard = ["serde", "beet_core/postcard"]
@@ -173,11 +204,13 @@ beet_core = { workspace = true, features = ["serde"] }
 # unconditional for `RequestParts`: every render answers a request, so the
 # no_std wire types are part of the render surface; `net` adds the std half.
 beet_net.workspace = true
+bevy_window = { workspace = true, optional = true }
 # the documents it reads, optional so a tree of rust renders with no parser
 beet_scene = { workspace = true, optional = true }
-beet_action = { workspace = true, optional = true, features = ["reflect"] }
+beet_action = { workspace = true, optional = true }
 bevy.workspace = true
 extend.workspace = true
+unicode-width.workspace = true
 bytes.workspace = true
 # the zip an Office file is, read and written by `OpcPackage`: only deflate,
 # through the pure rust `flate2` below, so it builds on every target; the other
@@ -189,10 +222,10 @@ libc = { workspace = true, optional = true }
 # a formula's roots and powers, whose answers a server and a tab must agree on
 # whichever float math the rest of the build uses
 libm.workspace = true
-vte = { version = "0.15.0", optional = true }
+vte = { workspace = true, optional = true }
+alacritty_terminal = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
-# terminal raster decoding: a non-PNG `<img>` (eg a `.jpg`) is decoded and
-# re-encoded to PNG for the kitty `f=100` transmit. PNG + common web formats only.
+# an `<img>` decoded (`images`), PNG and the common web formats only
 image = { workspace = true, optional = true, features = ["png", "jpeg", "gif", "webp"] }
 # svg rasterisation (`raster`): resvg bundles usvg and tiny-skia, its default
 # features the text layout and system fonts the terminal's labelled diagrams

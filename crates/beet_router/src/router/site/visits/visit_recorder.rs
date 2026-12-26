@@ -155,6 +155,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_ui::prelude::DoubleBuffer;
 
 	/// A site over fresh memory tables, and those tables.
 	async fn site_tables() -> (World, Entity, TableStore) {
@@ -457,7 +458,11 @@ mod test {
 	async fn a_terminal_records_its_navigations() {
 		let (mut world, router, store) = site_tables().await;
 		let host = world
-			.spawn(PageHost::open(router, "/", UVec2::new(60, 12)))
+			.spawn(PageHost::open(
+				router,
+				"/",
+				DoubleBuffer::new(UVec2::new(60, 12)),
+			))
 			.id();
 		// drive the world until the page is bound and the loads recorded
 		// reach `expected`, answering how many there are

@@ -870,6 +870,7 @@ pub(crate) mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_ui::prelude::DoubleBuffer;
 
 	/// A default navigator uses the [`NavigatorTransport::Http`] transport.
 	#[beet_core::test]
@@ -1073,7 +1074,7 @@ pub(crate) mod test {
 		let host = app
 			.world_mut()
 			.spawn((
-				PageHost::bundle(UVec2::new(80, 12)),
+				PageHost::bundle(DoubleBuffer::new(UVec2::new(80, 12))),
 				Navigator::in_world(router, "slow"),
 			))
 			.id();
@@ -1245,7 +1246,7 @@ pub(crate) mod test {
 		let host = app
 			.world_mut()
 			.spawn((
-				PageHost::bundle(UVec2::new(80, 12)),
+				PageHost::bundle(DoubleBuffer::new(UVec2::new(80, 12))),
 				Navigator::in_world(router, home),
 			))
 			.id();

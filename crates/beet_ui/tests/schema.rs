@@ -112,7 +112,7 @@ fn rust_template_forwards_attributes() {
 		.xpect_contains("label=");
 }
 
-// ---- reflect-field binding: <MyComponent value=$record:path> --------------------
+// ---- reflect-field binding: <ExampleComponent value=$record:path> --------------------
 
 #[derive(Component, Reflect, Default, Clone, PartialEq, Debug)]
 #[reflect(Component, Default)]

@@ -19,29 +19,11 @@
 	const post = postMessage.bind(globalThis);
 	const emit = (event) => post(JSON.stringify(event));
 
-	const show = (arg) => {
-		if (typeof arg === "string") return arg;
-		// `JSON.stringify` yields undefined for undefined, functions and symbols
-		// and throws on a BigInt, so fall back to the string form rather than an
-		// empty one
-		try {
-			const json = JSON.stringify(arg);
-			return json === undefined ? String(arg) : json;
-		} catch {
-			return String(arg);
-		}
-	};
+	__SHOW__
 	const write = (stream) => (...args) =>
 		emit({ event: "console", stream, line: args.map(show).join(" ") });
 
-	// a thrown value as one message. V8's `stack` opens with the message and
-	// QuickJS's does not, so the message is prepended unless it is already
-	// there, as the embedded engine's pump does
-	const describe = (err) => {
-		if (!(err instanceof Error)) return String(err);
-		const stack = String(err.stack || "");
-		return stack.startsWith(err.name) ? stack : `${err}\n${stack}`;
-	};
+	__DESCRIBE__
 
 	const run = async (request) => {
 		try {

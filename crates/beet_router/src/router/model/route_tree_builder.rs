@@ -20,8 +20,6 @@ pub struct RouteTreeBuilder<'w, 's> {
 	composed: Query<'w, 's, (Entity, &'static PathPattern)>,
 	patterns: RoutePatternQuery<'w, 's>,
 	params: ParamsQuery<'w, 's>,
-	// the members a `RunGroup` runs, wherever they are authored
-	members: Query<'w, 's, (), With<MemberOf>>,
 	existing_trees: Query<'w, 's, Entity, With<RouteTree>>,
 	commands: Commands<'w, 's>,
 }
@@ -147,42 +145,39 @@ impl RouteTreeBuilder<'_, '_> {
 			&& self.paths.get(entity).is_ok_and(|path| !path.is_root)
 	}
 
-	/// Each action under `root` that answers a request at no path, by its
-	/// name: a tag missing its `<Route path>`, ie a bare `<ServePackage/>`.
-	/// Read once a tree has settled, since a route's path may land after its
-	/// action.
+	/// Each action under `root` that answers a request and that nothing in its
+	/// url space can reach, by its name: no route, hidden or shown, and no step
+	/// of any action ([`ParamsQuery`]), ie a tag missing its `<Route path>`, a
+	/// bare `<ServePackage/>`, or one in a group nothing runs. Read once a tree
+	/// has settled, since a route's path may land after its action.
 	pub fn unmounted(&self, root: Entity) -> Vec<(Entity, SmolStr)> {
+		let run = self
+			.actions
+			.iter()
+			.filter(|item| !self.is_space_root(item.0))
+			.flat_map(|item| self.params.steps(item.0))
+			.collect::<HashSet<_>>();
 		self.actions
 			.iter()
 			.filter(|item| {
+				let entity = item.0;
 				item.1.matches::<Request, Response>()
-					&& self.is_at_or_under(item.0, root)
-					&& self.answers_nowhere(item.0)
+					&& !self.paths.contains(entity)
+					&& !self.hidden.contains(entity)
+					&& !run.contains(&entity)
+					&& self.is_at_or_under(entity, root)
+					&& self
+						.ancestors
+						.iter_ancestors(entity)
+						.any(|ancestor| self.is_space_root(ancestor))
 			})
 			.map(|item| (item.0, item.1.name().short()))
 			.collect()
 	}
 
-	/// Whether the action at `entity`, no route itself, is run by nothing in
-	/// the url space it sits in: no step, since no action is above it, no
-	/// member of a group a route runs, and not hidden.
-	fn answers_nowhere(&self, entity: Entity) -> bool {
-		if self.paths.contains(entity)
-			|| self.hidden.contains(entity)
-			|| self.members.contains(entity)
-		{
-			return false;
-		}
-		// the nearest action above, which runs it unless it is the router
-		self.ancestors
-			.iter_ancestors(entity)
-			.find(|ancestor| {
-				self.actions.contains(*ancestor)
-					|| self.paths.get(*ancestor).is_ok_and(|path| path.is_root)
-			})
-			.is_some_and(|above| {
-				self.paths.get(above).is_ok_and(|path| path.is_root)
-			})
+	/// Whether a url space is rooted at `entity`, ie a [`Router`].
+	fn is_space_root(&self, entity: Entity) -> bool {
+		self.paths.get(entity).is_ok_and(|path| path.is_root)
 	}
 
 	/// Whether `entity` is `root` or sits anywhere beneath it.

@@ -30,6 +30,8 @@
 //!   site's [`LoadRoot`] and [`Preload`]
 //! - the package meta, [`Branch`], [`SourceBranch`], [`SourceCommit`], [`EntryDocument`],
 //!   [`RootFolder`], [`EntryRuntimes`], [`EntryUserStore`] and [`TypeSchemas`], what a binary must reflect alike to read the scenes
+//! - the shapes a package names by def id, [`SchemaDefs`]: each it offers
+//!   others, a [`SchemaDef`], and each it reads of a published lexicon
 //! - the tree of a package's files, [`FolderRecord`], one folder or a part
 //!   of a large one, keyed by content, a [`Folder`] whole, and the
 //!   [`FileIndex`] a reader keeps of the tree by path
@@ -50,7 +52,7 @@
 //!   lexicon, or the [`Permission`]s one of the user's requests; a package
 //!   collection's six [`RecordVerb`]s, a change to one of its records as its client
 //!   sends it ([`RecordOp`]), from a [`Caller`], and the [`GrantRefusal`] of a
-//!   verb its grants do not give the caller; and a [`RecordLabel`], what one
+//!   verb its grants do not give the caller; and a [`LabelRow`], what one
 //!   declared to label another holds
 //! - [`AuthorizationRecord`], the permissions the user authorized a
 //!   package, kept in their home
@@ -90,6 +92,8 @@ mod home;
 #[cfg(feature = "serde")]
 mod kept_patches;
 #[cfg(feature = "serde")]
+mod label_row;
+#[cfg(feature = "serde")]
 mod lexicons;
 #[cfg(feature = "serde")]
 mod moved;
@@ -105,8 +109,6 @@ mod patch;
 #[cfg(feature = "serde")]
 mod permission;
 #[cfg(feature = "serde")]
-mod record_label;
-#[cfg(feature = "serde")]
 mod record_verb;
 #[cfg(feature = "serde")]
 mod records;
@@ -116,6 +118,8 @@ mod runtime;
 mod scene_meta;
 #[cfg(feature = "serde")]
 mod scenes;
+#[cfg(feature = "serde")]
+mod schema_def;
 #[cfg(feature = "serde")]
 mod slots;
 #[cfg(feature = "serde")]
@@ -145,6 +149,8 @@ pub use home::*;
 #[cfg(feature = "serde")]
 pub use kept_patches::*;
 #[cfg(feature = "serde")]
+pub use label_row::*;
+#[cfg(feature = "serde")]
 pub use moved::*;
 pub use names::*;
 #[cfg(feature = "serde")]
@@ -157,8 +163,6 @@ pub use patch::*;
 #[cfg(feature = "serde")]
 pub use permission::*;
 #[cfg(feature = "serde")]
-pub use record_label::*;
-#[cfg(feature = "serde")]
 pub use record_verb::*;
 #[cfg(feature = "serde")]
 pub use records::*;
@@ -168,6 +172,8 @@ pub use runtime::*;
 pub use scene_meta::*;
 #[cfg(feature = "serde")]
 pub use scenes::*;
+#[cfg(feature = "serde")]
+pub use schema_def::*;
 #[cfg(feature = "serde")]
 pub use slots::*;
 #[cfg(feature = "serde")]

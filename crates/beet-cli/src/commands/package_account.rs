@@ -42,12 +42,12 @@ impl PackageAccount {
 				None => Ok(None),
 			};
 		};
-		let account = declared(cx, name.clone()).await?;
+		let account = declared_account(cx, name.clone()).await?;
 		// a member named needs no session of the group's own
 		if let Some(member) = params.member.clone() {
 			return Self {
 				account,
-				member: declared(cx, member).await?.xsome(),
+				member: declared_account(cx, member).await?.xsome(),
 			}
 			.xsome()
 			.xok();
@@ -61,7 +61,7 @@ impl PackageAccount {
 }
 
 /// The repo handle of the declared account `name`, by handle or did.
-async fn declared(
+pub(crate) async fn declared_account(
 	cx: &ActionContext<RequestParts>,
 	name: SmolStr,
 ) -> Result<Pds> {

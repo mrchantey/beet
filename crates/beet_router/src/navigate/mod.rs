@@ -55,23 +55,34 @@ pub use session_theme::*;
 mod record_params_sync;
 #[cfg(feature = "std")]
 pub use record_params_sync::*;
-// terminal-only: the live-TUI server entry (needs beet_ui StdioTerminal).
+// the account of whoever is at this process's own terminal or window
 #[cfg(all(
-	feature = "tui",
+	any(feature = "tui", feature = "window"),
 	feature = "atproto",
 	feature = "native",
 	feature = "vault",
 	not(target_arch = "wasm32")
 ))]
-mod terminal_user;
+mod local_user;
 #[cfg(all(
-	feature = "tui",
+	any(feature = "tui", feature = "window"),
 	feature = "atproto",
 	feature = "native",
 	feature = "vault",
 	not(target_arch = "wasm32")
 ))]
-pub(crate) use terminal_user::*;
+pub(crate) use local_user::*;
+// what a terminal's server and a window's boot alike
+#[cfg(any(feature = "tui", feature = "window"))]
+mod local_surface;
+#[cfg(any(feature = "tui", feature = "window"))]
+pub(crate) use local_surface::*;
+// std: a page in a window of its own, registered on every target so an entry
+// keeps its shape, booting only in a runtime that opens windows.
+#[cfg(feature = "std")]
+mod window_server;
+#[cfg(feature = "std")]
+pub use window_server::*;
 #[cfg(feature = "tui")]
 mod tui_server;
 #[cfg(feature = "tui")]

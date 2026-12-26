@@ -1,0 +1,7 @@
+<Package name="todos" version="0.1.0"/>
+<AtprotoAccount handle="beetmania.beet.org" did="did:plc:7bxw2ljdoqcny4rio7oiqsru"/>
+<SchemaDef name="org.beet.beetmania.todoList#item" document="TodoItem.bsx"/>
+<Collection name="org.beet.beetmania.todoList" key="tid">
+	<StringField name="title"/>
+	<ListField name="items"><DocumentField document="TodoItem.bsx"/></ListField>
+</Collection>

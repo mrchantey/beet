@@ -190,11 +190,11 @@ fn designer_verbs() -> Vec<Rule> {
 			.with_value(DisplayProp, Display::None)
 	};
 	vec![
-		hidden(RowMark::Published.class(), DESIGNER_DELETE),
+		hidden(RowMark::Upstream.class(), DESIGNER_DELETE),
 		hidden(RowMark::Changed.class(), DESIGNER_DELETE),
-		hidden(RowMark::Published.class(), DESIGNER_RENAME),
+		hidden(RowMark::Upstream.class(), DESIGNER_RENAME),
 		hidden(RowMark::Changed.class(), DESIGNER_RENAME),
-		hidden(RowMark::Published.class(), DESIGNER_REVERT),
+		hidden(RowMark::Upstream.class(), DESIGNER_REVERT),
 		hidden(RowMark::Created.class(), DESIGNER_REVERT),
 		Rule::new()
 			.with_selector(Selector::class(DESIGNER_COMMIT))

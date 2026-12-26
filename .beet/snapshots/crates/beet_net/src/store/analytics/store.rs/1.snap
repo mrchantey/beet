@@ -1,11 +1,19 @@
 {
   "defs": {
     "buckets": {
+      "description": "A count per bucket of a [`BucketScale`], ie what an aggregate keeps instead\nof a mean.\n\nA mean cannot be recombined across daily rows, and for dwell it is not even\nmeaningful within one: heartbeat-accumulating tabs and views whose closing\nbeacon never arrived drag it into the hours. A distribution answers the same\nquestion honestly.",
+      "org.beet.core#shape": {
+        "closed": true
+      },
       "properties": {
         "counts": {
+          "description": "One count per [`BucketScale::edges`] entry.",
           "items": {
             "maximum": 4294967295,
             "minimum": 0,
+            "org.beet.core#shape": {
+              "unsigned": true
+            },
             "type": "integer"
           },
           "type": "array"
@@ -15,6 +23,131 @@
         "counts"
       ],
       "type": "object"
+    },
+    "clickElement": {
+      "description": "The element a click event recorded, for locating what was clicked.",
+      "nullable": [
+        "tag",
+        "id",
+        "class",
+        "text"
+      ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "tag",
+          "id",
+          "class",
+          "text"
+        ]
+      },
+      "properties": {
+        "class": {
+          "description": "The element class attribute.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The element id attribute.",
+          "type": "string"
+        },
+        "tag": {
+          "description": "The element tag name, eg `A` / `BUTTON`.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The element's text content (truncated by the client).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "clientDescriptor": {
+      "description": "The browser client descriptor a web page view carries: what kind of client is\nviewing, no identifiers. Every field is optional (a partial beacon, or a\nnon-browser client, may omit any).",
+      "nullable": [
+        "user_agent",
+        "language",
+        "platform",
+        "screen_width",
+        "screen_height",
+        "viewport_width",
+        "viewport_height",
+        "device_pixel_ratio",
+        "timezone"
+      ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "user_agent",
+          "language",
+          "platform",
+          "screen_width",
+          "screen_height",
+          "viewport_width",
+          "viewport_height",
+          "device_pixel_ratio",
+          "timezone"
+        ]
+      },
+      "properties": {
+        "device_pixel_ratio": {
+          "description": "The device pixel ratio.",
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        },
+        "language": {
+          "description": "The `navigator.language`.",
+          "type": "string"
+        },
+        "platform": {
+          "description": "The `navigator.platform`.",
+          "type": "string"
+        },
+        "screen_height": {
+          "description": "The screen height in pixels.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "org.beet.core#shape": {
+            "unsigned": true
+          },
+          "type": "integer"
+        },
+        "screen_width": {
+          "description": "The screen width in pixels.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "org.beet.core#shape": {
+            "unsigned": true
+          },
+          "type": "integer"
+        },
+        "timezone": {
+          "description": "The IANA timezone name.",
+          "type": "string"
+        },
+        "user_agent": {
+          "description": "The `navigator.userAgent`.",
+          "type": "string"
+        },
+        "viewport_height": {
+          "description": "The viewport height in pixels.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "org.beet.core#shape": {
+            "unsigned": true
+          },
+          "type": "integer"
+        },
+        "viewport_width": {
+          "description": "The viewport width in pixels.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "org.beet.core#shape": {
+            "unsigned": true
+          },
+          "type": "integer"
+        }
+      },
+      "type": "object"
     }
   },
   "id": "org.beet.net",
@@ -22,6 +155,191 @@
 }
 {
   "defs": {
+    "dataClick": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "reason",
+          "element"
+        ]
+      },
+      "properties": {
+        "element": {
+          "description": "The clicked element.",
+          "ref": "org.beet.net#clickElement",
+          "type": "ref"
+        },
+        "reason": {
+          "description": "Why it was recorded, eg `anchor-click` / `button-click`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "element"
+      ],
+      "type": "object"
+    },
+    "dataError": {
+      "nullable": [
+        "file",
+        "line",
+        "column"
+      ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "source",
+          "message",
+          "file",
+          "line",
+          "column"
+        ]
+      },
+      "properties": {
+        "column": {
+          "description": "The column number, if any.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "org.beet.core#shape": {
+            "unsigned": true
+          },
+          "type": "integer"
+        },
+        "file": {
+          "description": "The originating file, if any.",
+          "type": "string"
+        },
+        "line": {
+          "description": "The line number, if any.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "org.beet.core#shape": {
+            "unsigned": true
+          },
+          "type": "integer"
+        },
+        "message": {
+          "description": "The error message.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Where it came from, eg `window` / `console`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "message"
+      ],
+      "type": "object"
+    },
+    "dataPageView": {
+      "nullable": [
+        "referrer",
+        "title"
+      ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "duration_ms",
+          "referrer",
+          "title",
+          "client"
+        ]
+      },
+      "properties": {
+        "client": {
+          "description": "The browser client descriptor (user agent, screen, viewport, ...).",
+          "ref": "org.beet.net#clientDescriptor",
+          "type": "ref"
+        },
+        "duration_ms": {
+          "description": "Dwell duration in milliseconds: the total once compaction keeps the\nnewest heartbeat.",
+          "minimum": 0,
+          "org.beet.core#shape": {
+            "unsigned": true
+          },
+          "type": "integer"
+        },
+        "referrer": {
+          "description": "The referring url, if any.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The document title, if any.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "duration_ms",
+        "client"
+      ],
+      "type": "object"
+    },
+    "dataRequest": {
+      "nullable": [
+        "user_agent",
+        "referrer"
+      ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "status",
+          "method",
+          "user_agent",
+          "referrer"
+        ]
+      },
+      "properties": {
+        "method": {
+          "description": "The request method.",
+          "type": "string"
+        },
+        "referrer": {
+          "description": "The `Referer` header, ie the page this request was linked from.\n\nWhat separates a broken link from a probe on a 404: someone followed a\nlink to reach a referred path, where a scanner walking a vulnerability\nlist arrives cold. See [`AnalyticsSummary`](super::AnalyticsSummary).",
+          "type": "string"
+        },
+        "status": {
+          "description": "The response status code.",
+          "maximum": 65535,
+          "minimum": 0,
+          "org.beet.core#shape": {
+            "unsigned": true
+          },
+          "type": "integer"
+        },
+        "user_agent": {
+          "description": "The `User-Agent` header, if any.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "method"
+      ],
+      "type": "object"
+    },
+    "dataScroll": {
+      "org.beet.core#shape": {
+        "closed": true
+      },
+      "properties": {
+        "max_percent": {
+          "description": "The furthest scroll depth reached, as a percentage.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "org.beet.core#shape": {
+            "unsigned": true
+          },
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_percent"
+      ],
+      "type": "object"
+    },
     "main": {
       "description": "A single analytics record: common fields plus typed [`AnalyticsEventData`],\nstored as one row of the `org.beet.net.analyticsEvent` table the moment it happens.\n\nThe fields are what every event shares; [`Self::data`] is the per-kind\npayload and [`Self::event_kind`] is its discriminant. For an\n[`AnalyticsEventKind::PageView`], [`Self::id`] is the client-generated view\nid, so a reader keeps only its newest heartbeat ([`Self::dedupe`]).",
       "key": "tid",
@@ -31,24 +349,83 @@
           "country",
           "ip"
         ],
+        "org.beet.core#shape": {
+          "closed": true,
+          "order": [
+            "key",
+            "id",
+            "event_kind",
+            "client_kind",
+            "session",
+            "path",
+            "country",
+            "ip",
+            "data"
+          ]
+        },
         "properties": {
           "client_kind": {
+            "description": "The coarse client kind.",
             "knownValues": [
               "Web",
               "Terminal",
               "Cli",
               "Unknown"
             ],
+            "org.beet.core#shape": {
+              "closed": true
+            },
             "type": "string"
           },
           "country": {
+            "description": "ISO 3166-1 alpha-2 country code, a [`ClientOrigin`]'s: named by a\nfronting proxy, or looked up from the client ip which is then discarded.",
             "type": "string"
           },
           "data": {
-            "description": "One key naming the variant, one of `Request`, `PageView`, `Click`, `Scroll`, `Error`, holding its payload.",
+            "description": "The variant-specific payload.",
+            "org.beet.core#shape": {
+              "variants": [
+                {
+                  "name": "Request",
+                  "payload": {
+                    "ref": "org.beet.net.analyticsEvent#dataRequest",
+                    "type": "ref"
+                  }
+                },
+                {
+                  "name": "PageView",
+                  "payload": {
+                    "ref": "org.beet.net.analyticsEvent#dataPageView",
+                    "type": "ref"
+                  }
+                },
+                {
+                  "name": "Click",
+                  "payload": {
+                    "ref": "org.beet.net.analyticsEvent#dataClick",
+                    "type": "ref"
+                  }
+                },
+                {
+                  "name": "Scroll",
+                  "payload": {
+                    "ref": "org.beet.net.analyticsEvent#dataScroll",
+                    "type": "ref"
+                  }
+                },
+                {
+                  "name": "Error",
+                  "payload": {
+                    "ref": "org.beet.net.analyticsEvent#dataError",
+                    "type": "ref"
+                  }
+                }
+              ]
+            },
             "type": "unknown"
           },
           "event_kind": {
+            "description": "The kind discriminant, mirroring [`Self::data`]'s variant.",
             "knownValues": [
               "Request",
               "PageView",
@@ -56,22 +433,30 @@
               "Scroll",
               "Error"
             ],
+            "org.beet.core#shape": {
+              "closed": true
+            },
             "type": "string"
           },
           "id": {
+            "description": "UUIDv7 event ID, time-sortable and stable across page-view heartbeats.",
             "type": "string"
           },
           "ip": {
+            "description": "Raw client ip, only populated when [`AnalyticsConfig::store_ip`] is set;\noff by default so the default posture collects no personal data.",
             "type": "string"
           },
           "key": {
+            "description": "The row key, and the event's one clock: a TID of the instant it was\nrecorded ([`Self::timestamp`]), so a day's events are one key range of\nthe table and its date can never disagree with where it is stored. Two\nwriters collide only by chance, a write retrying a collision with a\nfresh key ([`Self::with_fresh_key`]).",
             "format": "tid",
             "type": "string"
           },
           "path": {
+            "description": "The requested or viewed path, eg `/docs/intro`.",
             "type": "string"
           },
           "session": {
+            "description": "The session this event belongs to, if known. A terminal session is its\n[`Navigator`](../../../../beet_router); a web session is the client id.",
             "type": "string"
           }
         },
@@ -97,72 +482,172 @@
       "description": "One day of [`AnalyticsEvent`]s reduced to counts, for one\n[`AnalyticsScope`].\n\nAggregates are kept indefinitely, while the raw events they reduce are\narchived once cold. Everything a long-range report\nneeds should still fit this tiny row, so it carries recombinable distributions\nrather than means (a dwell mean is a lie anyway — see [`Buckets::DWELL`]) and\na [`version`](Self::version).\n\nThe [`id`](Self::id) is a pure function of the version, date and scope, so\nre-running a day overwrites its rows in place and a backfill is safe to run\ntwice.",
       "key": "any",
       "record": {
+        "org.beet.core#shape": {
+          "closed": true,
+          "order": [
+            "id",
+            "version",
+            "date",
+            "scope",
+            "views",
+            "visits",
+            "requests",
+            "clicks",
+            "errors",
+            "by_country",
+            "by_referrer",
+            "by_client_kind",
+            "by_status_class",
+            "broken_links",
+            "dwell",
+            "scroll"
+          ]
+        },
         "properties": {
           "broken_links": {
-            "description": "A map of string keys to integers.",
+            "description": "The pages that 404'd for a client that was *linked* there, counted per\nreferring url: the broken links, and where they are linked from. A\n[`Path`](AnalyticsScope::Path) row names the missing page and this names\nwho points at it, so the report survives the raw window.",
+            "org.beet.core#shape": {
+              "values": {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "org.beet.core#shape": {
+                  "unsigned": true
+                },
+                "type": "integer"
+              }
+            },
             "type": "unknown"
           },
           "by_client_kind": {
-            "description": "A map of string keys to integers.",
+            "description": "Event counts per coarse client kind.",
+            "org.beet.core#shape": {
+              "values": {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "org.beet.core#shape": {
+                  "unsigned": true
+                },
+                "type": "integer"
+              }
+            },
             "type": "unknown"
           },
           "by_country": {
-            "description": "A map of string keys to integers.",
+            "description": "Event counts per ISO 3166-1 alpha-2 country code.",
+            "org.beet.core#shape": {
+              "values": {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "org.beet.core#shape": {
+                  "unsigned": true
+                },
+                "type": "integer"
+              }
+            },
             "type": "unknown"
           },
           "by_referrer": {
-            "description": "A map of string keys to integers.",
+            "description": "Counts per referring url, across page views and requests alike.",
+            "org.beet.core#shape": {
+              "values": {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "org.beet.core#shape": {
+                  "unsigned": true
+                },
+                "type": "integer"
+              }
+            },
             "type": "unknown"
           },
           "by_status_class": {
-            "description": "A map of string keys to integers.",
+            "description": "Request counts per status class, ie `2xx` / `4xx`.",
+            "org.beet.core#shape": {
+              "values": {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "org.beet.core#shape": {
+                  "unsigned": true
+                },
+                "type": "integer"
+              }
+            },
             "type": "unknown"
           },
           "clicks": {
+            "description": "Clicks on interactive elements.",
             "maximum": 4294967295,
             "minimum": 0,
+            "org.beet.core#shape": {
+              "unsigned": true
+            },
             "type": "integer"
           },
           "date": {
+            "description": "The UTC day covered, `YYYY-MM-DD`.",
             "type": "string"
           },
           "dwell": {
+            "description": "The page-view dwell distribution, bucketed by [`Buckets::DWELL`].",
             "ref": "org.beet.net#buckets",
             "type": "ref"
           },
           "errors": {
+            "description": "Client-side errors reported.",
             "maximum": 4294967295,
             "minimum": 0,
+            "org.beet.core#shape": {
+              "unsigned": true
+            },
             "type": "integer"
           },
           "id": {
+            "description": "The deterministic row id, composed by [`Self::row_id`].",
             "type": "string"
           },
           "requests": {
+            "description": "Routed server requests, ie the raw traffic log.",
             "maximum": 4294967295,
             "minimum": 0,
+            "org.beet.core#shape": {
+              "unsigned": true
+            },
             "type": "integer"
           },
           "scope": {
+            "description": "What the counts below are scoped to.",
             "type": "string"
           },
           "scroll": {
+            "description": "The max-scroll-depth distribution, bucketed by [`Buckets::SCROLL`].",
             "ref": "org.beet.net#buckets",
             "type": "ref"
           },
           "version": {
+            "description": "The schema this row was written against, so a reader can tell a row it\nunderstands from one a later beet wrote. Aggregates outlive their first\nschema by construction.",
             "maximum": 4294967295,
             "minimum": 0,
+            "org.beet.core#shape": {
+              "unsigned": true
+            },
             "type": "integer"
           },
           "views": {
+            "description": "Page views: a viewed page, not a served request.",
             "maximum": 4294967295,
             "minimum": 0,
+            "org.beet.core#shape": {
+              "unsigned": true
+            },
             "type": "integer"
           },
           "visits": {
+            "description": "Distinct sessions, ie unique VISITS. A session id is a random uuid minted\nonce per browser session and never linked across visits, so this counts\nvisits and never visitors; that is what keeps the pipeline consent-free.",
             "maximum": 4294967295,
             "minimum": 0,
+            "org.beet.core#shape": {
+              "unsigned": true
+            },
             "type": "integer"
           }
         },

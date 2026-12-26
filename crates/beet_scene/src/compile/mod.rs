@@ -156,6 +156,7 @@ mod package_releaser;
 mod package_resolver;
 mod package_surface;
 mod release_basis;
+mod schema_defs;
 mod source_sync;
 mod space_writer;
 mod surface_diff;

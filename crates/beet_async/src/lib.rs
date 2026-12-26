@@ -144,7 +144,7 @@ mod tests {
 	/// That's what `other_app` is for.
 	#[test]
 	fn dropped_world() {
-		struct MySyncPoint;
+		struct ExampleSyncPoint;
 		static WORLD_WAS_DROPPED: AtomicBool = AtomicBool::new(false);
 		let mut other_app = App::new();
 		other_app.add_plugins((
@@ -164,7 +164,7 @@ mod tests {
 				.spawn(async move {
 					let system_state = world.system_state::<Commands>();
 					match system_state
-						.bridge(MySyncPoint, |mut commands: Commands| {
+						.bridge(ExampleSyncPoint, |mut commands: Commands| {
 							commands.spawn_empty();
 						})
 						.await
@@ -189,11 +189,11 @@ mod tests {
 
 	#[test]
 	fn invalid_parameters() {
-		struct MySyncPoint;
+		struct ExampleSyncPoint;
 		static FAILED_VALIDATION: AtomicBool = AtomicBool::new(false);
 
 		#[derive(Resource)]
-		struct MyResource;
+		struct ExampleResource;
 
 		let mut app = App::new();
 		app.add_plugins((
@@ -202,15 +202,16 @@ mod tests {
 			TaskPoolPlugin::default(),
 		));
 
-		app.add_systems(Update, async_world_sync_point::<MySyncPoint>);
+		app.add_systems(Update, async_world_sync_point::<ExampleSyncPoint>);
 
 		app.add_systems(Startup, move |world: Res<AsyncWorld>| {
 			let world = world.clone();
 			AsyncComputeTaskPool::get()
 				.spawn(async move {
-					let system_state = world.system_state::<Res<MyResource>>();
+					let system_state =
+						world.system_state::<Res<ExampleResource>>();
 					match system_state
-						.bridge(MySyncPoint, |_| unreachable!())
+						.bridge(ExampleSyncPoint, |_| unreachable!())
 						.await
 					{
 						Err(BridgeError::SystemParamValidation(_)) => {
@@ -232,7 +233,7 @@ mod tests {
 	/// mutates structure, and returns a value directly without `SystemState`.
 	#[test]
 	fn exclusive_access() {
-		struct MySyncPoint;
+		struct ExampleSyncPoint;
 		static SPAWNED: AtomicI32 = AtomicI32::new(-1);
 
 		let mut app = App::new();
@@ -241,14 +242,14 @@ mod tests {
 			ScheduleRunnerPlugin::default(),
 			TaskPoolPlugin::default(),
 		));
-		app.add_systems(Update, async_world_sync_point::<MySyncPoint>);
+		app.add_systems(Update, async_world_sync_point::<ExampleSyncPoint>);
 
 		app.add_systems(Startup, move |world: Res<AsyncWorld>| {
 			let world = world.clone();
 			AsyncComputeTaskPool::get()
 				.spawn(async move {
 					let count = world
-						.exclusive(MySyncPoint, |world: &mut World| {
+						.exclusive(ExampleSyncPoint, |world: &mut World| {
 							world.spawn_empty();
 							world.entities().len()
 						})
@@ -278,7 +279,7 @@ mod tests {
 	/// reliably loses the race. Pre-fix the driver panics inside `app.update()`.
 	#[test]
 	fn concurrent_bridge_does_not_panic_on_uninitialized_state() {
-		struct MySyncPoint;
+		struct ExampleSyncPoint;
 		#[derive(Resource)]
 		struct Marker;
 		static COMPLETED: AtomicI32 = AtomicI32::new(0);
@@ -292,7 +293,7 @@ mod tests {
 			TaskPoolPlugin::default(),
 		));
 		app.insert_resource(Marker);
-		app.add_systems(Update, async_world_sync_point::<MySyncPoint>);
+		app.add_systems(Update, async_world_sync_point::<ExampleSyncPoint>);
 
 		app.add_systems(Startup, move |world: Res<AsyncWorld>| {
 			let pool = AsyncComputeTaskPool::get();
@@ -303,7 +304,7 @@ mod tests {
 				pool.spawn(async move {
 					world_a
 						.system_state::<Commands>()
-						.bridge(MySyncPoint, |mut commands: Commands| {
+						.bridge(ExampleSyncPoint, |mut commands: Commands| {
 							let start = std::time::Instant::now();
 							while start.elapsed().as_micros() < 200 {
 								std::hint::spin_loop();
@@ -323,7 +324,7 @@ mod tests {
 				pool.spawn(async move {
 					world_b
 						.system_state::<Res<Marker>>()
-						.bridge(MySyncPoint, |_marker: Res<Marker>| {})
+						.bridge(ExampleSyncPoint, |_marker: Res<Marker>| {})
 						.await
 						.unwrap();
 					COMPLETED.fetch_add(1, Ordering::Relaxed);
@@ -353,7 +354,7 @@ mod tests {
 		use bevy::ecs::schedule::IntoSystemSet;
 		use core::time::Duration;
 
-		struct MySyncPoint;
+		struct ExampleSyncPoint;
 		static SCOPE_CLOSING: AtomicBool = AtomicBool::new(false);
 		static RAN_UNDER_SCOPE: AtomicI32 = AtomicI32::new(0);
 		static COMPLETED: AtomicI32 = AtomicI32::new(0);
@@ -364,7 +365,7 @@ mod tests {
 			ScheduleRunnerPlugin::default(),
 			TaskPoolPlugin::default(),
 		));
-		app.add_systems(Update, async_world_sync_point::<MySyncPoint>);
+		app.add_systems(Update, async_world_sync_point::<ExampleSyncPoint>);
 
 		let world = app.world().resource::<AsyncWorld>().clone();
 		for _ in 0..2 {
@@ -372,7 +373,7 @@ mod tests {
 			AsyncComputeTaskPool::get()
 				.spawn(async move {
 					world
-						.exclusive(MySyncPoint, |_world: &mut World| {
+						.exclusive(ExampleSyncPoint, |_world: &mut World| {
 							std::thread::sleep(Duration::from_millis(50));
 							if !SCOPE_CLOSING.load(Ordering::Relaxed) {
 								RAN_UNDER_SCOPE.fetch_add(1, Ordering::Relaxed);
@@ -387,7 +388,7 @@ mod tests {
 		// both must be queued before the driver runs, or it finds no work and
 		// ticks (sleeping the local task) with the world unpublished instead
 		let queue = world.0.upgrade().unwrap().bridge_requests.get_or_create(
-			&async_world_sync_point::<MySyncPoint>
+			&async_world_sync_point::<ExampleSyncPoint>
 				.into_system_set()
 				.intern(),
 		);
@@ -413,7 +414,7 @@ mod tests {
 	/// a drain running until idle would never return.
 	#[test]
 	fn nested_contention_queues() {
-		struct MySyncPoint;
+		struct ExampleSyncPoint;
 		static SIBLING_POLLS: AtomicI32 = AtomicI32::new(0);
 		static COMPLETED: AtomicI32 = AtomicI32::new(0);
 
@@ -423,7 +424,7 @@ mod tests {
 			ScheduleRunnerPlugin::default(),
 			TaskPoolPlugin::default(),
 		));
-		app.add_systems(Update, async_world_sync_point::<MySyncPoint>);
+		app.add_systems(Update, async_world_sync_point::<ExampleSyncPoint>);
 
 		let world = app.world().resource::<AsyncWorld>().clone();
 		let pool = AsyncComputeTaskPool::get();
@@ -431,10 +432,10 @@ mod tests {
 		pool.spawn_local(async move {
 			let sibling = world.clone();
 			world
-				.exclusive(MySyncPoint, move |_world: &mut World| {
+				.exclusive(ExampleSyncPoint, move |_world: &mut World| {
 					pool.spawn_local(async move {
 						let mut fut = std::boxed::Box::pin(
-							sibling.exclusive(MySyncPoint, |_| {}),
+							sibling.exclusive(ExampleSyncPoint, |_| {}),
 						);
 						core::future::poll_fn(move |cx| {
 							SIBLING_POLLS.fetch_add(1, Ordering::Relaxed);
@@ -476,7 +477,7 @@ mod tests {
 		use bevy::tasks::futures_lite::future::yield_now;
 		use core::time::Duration;
 
-		struct MySyncPoint;
+		struct ExampleSyncPoint;
 		static COMPLETED: AtomicBool = AtomicBool::new(false);
 
 		let (done, finished) = std::sync::mpsc::channel();
@@ -489,11 +490,11 @@ mod tests {
 				ScheduleRunnerPlugin::default(),
 				TaskPoolPlugin::default(),
 			));
-			app.add_systems(Update, async_world_sync_point::<MySyncPoint>);
+			app.add_systems(Update, async_world_sync_point::<ExampleSyncPoint>);
 			let world = app.world().resource::<AsyncWorld>().clone();
 			let pool = AsyncComputeTaskPool::get();
 			pool.spawn_local(async move {
-				world.exclusive(MySyncPoint, |_| {}).await.unwrap();
+				world.exclusive(ExampleSyncPoint, |_| {}).await.unwrap();
 				COMPLETED.store(true, Ordering::Relaxed);
 			})
 			.detach();
@@ -521,7 +522,7 @@ mod tests {
 		use core::task::Poll;
 		use core::task::Waker;
 
-		struct MySyncPoint;
+		struct ExampleSyncPoint;
 		static RUNS: AtomicI32 = AtomicI32::new(0);
 
 		let mut app = App::new();
@@ -530,12 +531,12 @@ mod tests {
 			ScheduleRunnerPlugin::default(),
 			TaskPoolPlugin::default(),
 		));
-		app.add_systems(Update, async_world_sync_point::<MySyncPoint>);
+		app.add_systems(Update, async_world_sync_point::<ExampleSyncPoint>);
 		let world = app.world().resource::<AsyncWorld>().clone();
 		let mut cx = Context::from_waker(Waker::noop());
 
 		let mut exclusive = core::pin::pin!(world.exclusive(
-			MySyncPoint,
+			ExampleSyncPoint,
 			|world: &mut World| {
 				RUNS.fetch_add(1, Ordering::Relaxed);
 				world.spawn_empty().id()
@@ -552,7 +553,7 @@ mod tests {
 
 		let state = world.system_state::<Commands>();
 		let mut bridged = core::pin::pin!(
-			state.bridge(MySyncPoint, |mut commands: Commands| {
+			state.bridge(ExampleSyncPoint, |mut commands: Commands| {
 				commands.spawn_empty().id()
 			})
 		);
@@ -571,26 +572,26 @@ mod tests {
 		use core::task::Context;
 		use core::task::Waker;
 
-		struct MySyncPoint;
+		struct ExampleSyncPoint;
 		let mut app = App::new();
 		app.add_plugins((
 			AsyncPlugin::default(),
 			ScheduleRunnerPlugin::default(),
 			TaskPoolPlugin::default(),
 		));
-		app.add_systems(Update, async_world_sync_point::<MySyncPoint>);
+		app.add_systems(Update, async_world_sync_point::<ExampleSyncPoint>);
 		let world = app.world().resource::<AsyncWorld>().clone();
 		let mut cx = Context::from_waker(Waker::noop());
 
 		let mut dropped = std::boxed::Box::pin(
-			world.exclusive(MySyncPoint, |_| unreachable!("dropped")),
+			world.exclusive(ExampleSyncPoint, |_| unreachable!("dropped")),
 		);
 		assert!(dropped.as_mut().poll(&mut cx).is_pending());
 		drop(dropped);
 		app.update();
 
 		let mut panics = std::boxed::Box::pin(
-			world.exclusive(MySyncPoint, |_| panic!("the work's own")),
+			world.exclusive(ExampleSyncPoint, |_| panic!("the work's own")),
 		);
 		assert!(panics.as_mut().poll(&mut cx).is_pending());
 		app.update();
@@ -611,7 +612,7 @@ mod tests {
 		use bevy::platform::sync::atomic::Ordering;
 		use bevy::tasks::AsyncComputeTaskPool;
 
-		struct MySyncPoint;
+		struct ExampleSyncPoint;
 		static ACCESS_RAN: AtomicBool = AtomicBool::new(false);
 		let mut app = App::new();
 		app.add_plugins((
@@ -620,7 +621,7 @@ mod tests {
 			TaskPoolPlugin::default(),
 		));
 
-		app.add_systems(Update, async_world_sync_point::<MySyncPoint>);
+		app.add_systems(Update, async_world_sync_point::<ExampleSyncPoint>);
 
 		app.add_systems(Startup, move |world: Res<AsyncWorld>| {
 			let world = world.clone();
@@ -628,7 +629,7 @@ mod tests {
 				.spawn_local(async move {
 					let system_state = world.system_state::<Commands>();
 					system_state
-						.bridge(MySyncPoint, |mut commands: Commands| {
+						.bridge(ExampleSyncPoint, |mut commands: Commands| {
 							commands.spawn_empty();
 							ACCESS_RAN.store(true, Ordering::Relaxed);
 						})

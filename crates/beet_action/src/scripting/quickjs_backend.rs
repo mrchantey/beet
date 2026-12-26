@@ -11,6 +11,7 @@
 use crate::prelude::ConsoleStream;
 use crate::prelude::ScriptConfig;
 use crate::prelude::ScriptLimits;
+use crate::prelude::ScriptSandbox;
 use crate::prelude::WorldBridge;
 use crate::prelude::WorldReply;
 use crate::scripting::dynamic::WORLD_SHIM;
@@ -201,36 +202,34 @@ queue ran dry while it was still pending"
 /// reaches the host the moment the call runs (not buffered until `eval` returns).
 /// The IIFE returns `undefined`, leaving no stray value.
 ///
-/// Deliberately mirrors the shim in `dynamic/sandbox_worker.js`, which does the
-/// same job over a different transport. The formatting must stay identical between them, so
-/// a script's console output does not change shape with the backend.
-const CONSOLE_PRELUDE: &str = r#"
-(() => {
-	const show = (arg) => {
-		if (typeof arg === 'string') return arg;
-		// `JSON.stringify` yields undefined for undefined/functions/symbols and
-		// throws on BigInt, so fall back to the string form rather than an
-		// empty one.
-		try {
-			const json = JSON.stringify(arg);
-			return json === undefined ? String(arg) : json;
-		} catch { return String(arg); }
-	};
+/// Each argument reads as it does in the sandbox's worker
+/// ([`ScriptSandbox::SHOW`]).
+fn console_prelude() -> String {
+	format!(
+		r#"
+(() => {{
+	{}
 	const write = (stream) => (...args) =>
 		globalThis.__console_write(stream, args.map(show).join(' '));
-	globalThis.console = {
+	globalThis.console = {{
 		log: write(0), info: write(0), debug: write(0),
 		warn: write(1), error: write(1),
-	};
-})();
-"#;
+	}};
+}})();
+"#,
+		ScriptSandbox::SHOW
+	)
+}
 
 /// The rust half of the bridge the embedded engine cannot get from a host
 /// realm: the `__world_send` encoder and the `__world_begin` completion
 /// recorder the pump loop reads.
-const WORLD_PUMP: &str = include_str!("quickjs_pump.js");
+fn world_pump() -> String {
+	include_str!("quickjs_pump.js")
+		.replace("__DESCRIBE__", ScriptSandbox::DESCRIBE)
+}
 
-/// How the script's own promise settled, as [`WORLD_PUMP`] recorded it.
+/// How the script's own promise settled, as [`world_pump`] recorded it.
 #[derive(serde::Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 enum Completion {
@@ -250,7 +249,7 @@ enum Pumped {
 	/// Calls the script made while the job queue drained, in the order it made
 	/// them.
 	Calls(Vec<String>),
-	/// The script's own promise settled, as [`WORLD_PUMP`] recorded it.
+	/// The script's own promise settled, as [`world_pump`] recorded it.
 	Done(String),
 }
 
@@ -351,7 +350,7 @@ fn install_bridge(
 	cx.globals()
 		.set("__world_send_json", send)
 		.map_err(|err| bevyhow!("quickjs: bind world send: {err}"))?;
-	cx.eval::<JsValue, _>(WORLD_PUMP)
+	cx.eval::<JsValue, _>(world_pump())
 		.catch(cx)
 		.map_err(|err| bevyhow!("quickjs: world pump: {err}"))?;
 	cx.eval::<JsValue, _>(WORLD_SHIM)
@@ -442,7 +441,7 @@ where
 
 	// install the streaming `console`. It evals to a discarded `Value`, so a
 	// no-value statement never errors.
-	cx.eval::<JsValue, _>(CONSOLE_PRELUDE)
+	cx.eval::<JsValue, _>(console_prelude())
 		.catch(cx)
 		.map_err(|err| bevyhow!("quickjs: console prelude: {err}"))
 		.map(|_| ())

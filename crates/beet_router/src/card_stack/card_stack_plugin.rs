@@ -33,11 +33,9 @@ impl Plugin for CardStackPlugin {
 			.global_mut()
 			.get_or_init::<RuleSet>()
 			.extend_rules(card_rules());
-		// keyboard card nav rides the terminal input layer. The message
-		// registration is idempotent and lets the system validate with no input
-		// plugin composed in.
-		#[cfg(feature = "tui")]
-		app.add_message::<bevy::input::keyboard::KeyboardInput>()
+		// keyboard card nav rides the surface input layer
+		#[cfg(feature = "surface_input")]
+		app.install_types::<SurfaceKeyPlugin>()
 			.add_systems(Update, card_nav);
 	}
 }

@@ -126,7 +126,7 @@ impl NarrowList {
 
 	/// Whether an entry of `text` in lower case holding `values` shows where
 	/// `wanted` is asked for, each control's name and what it holds.
-	#[cfg(feature = "tui")]
+	#[cfg(feature = "surface_input")]
 	fn shows(text: &str, values: &Value, wanted: &[(SmolStr, String)]) -> bool {
 		wanted.iter().all(|(name, wanted)| match name.as_str() {
 			Self::WORDS => wanted
@@ -148,8 +148,8 @@ impl NarrowList {
 /// Native twin of `narrow_list.js`: each [`NarrowList`] one of whose controls
 /// changed hides the entries that do not hold what its controls ask for, and
 /// counts the rest.
-// registered by `CharcellTuiPlugin`, so gated like it.
-#[cfg(feature = "tui")]
+// registered by `SurfaceInputPlugin`, so gated like it.
+#[cfg(feature = "surface_input")]
 pub(crate) fn narrow_lists(
 	changed: Populated<Entity, (Changed<Value>, With<Element>)>,
 	elements: ElementQuery,

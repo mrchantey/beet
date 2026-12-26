@@ -163,7 +163,7 @@ impl AppView {
 
 	/// A `GET` of the xrpc method `nsid` on this AppView.
 	fn xrpc(&self, nsid: &str) -> Request {
-		Request::get(format!("{}/xrpc/{nsid}", self.host))
+		Request::get(format!("{}{}", self.host, Nsid::xrpc_path(nsid)))
 	}
 
 	/// The `getPosts` request for one chunk, repeating the `uris` param.

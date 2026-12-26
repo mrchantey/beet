@@ -56,6 +56,8 @@ mod chrome;
 mod clipboard;
 // a component's values as its type's collection's records, over `beet_scene`
 #[cfg(feature = "scene")]
+mod component_in_reach;
+#[cfg(feature = "scene")]
 mod component_record;
 // `code_snippet` calls `SyntaxHighlighting`, which is native-only (tree-sitter),
 // so mirror its `not(wasm32)` gate.
@@ -162,6 +164,8 @@ pub use widget_plugin::ChromePlugin;
 pub use widget_plugin::ControlsPlugin;
 #[cfg(feature = "scene")]
 pub use widget_plugin::EditorsPlugin;
+#[cfg(feature = "scene")]
+pub use widget_plugin::GroupsPlugin;
 pub(crate) use widget_plugin::widget_plugin;
 // `button::Button` collides with bevy's deprecated `bevy::ui::widget::Button`,
 // which leaks in via the `beet_core::prelude` glob under `bevy_default`; the

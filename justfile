@@ -167,7 +167,7 @@ site-audit *args:
 # The beetmania example (`examples/beetmania`, https://beetmania.beet.org), every
 # command its entry declares: `just beetmania serve --server=http` to serve it,
 # `assets` to borrow and derive its icons, cards and images, `deploy|sync|watch
-# --stage=prod` for its lambda stack, `social deploy|probe --stage=prod` for its
+# --stage=prod` for its Worker stack, `social deploy|probe --stage=prod` for its
 # handle record and `social publish --only=blog/<slug> --announce=blog/<slug>` for its
 # blog. Prod only: its hostname and handle record publish from no other stage.
 # `infra` links the deploy verbs and `atproto` the social ones, both in the
@@ -258,6 +258,7 @@ test-all *args:
 	step test-crate beet --no-fail-fast {{ args }}
 	step test-browser --no-fail-fast {{ args }}
 	step test-video --no-fail-fast {{ args }}
+	step test-window --no-fail-fast {{ args }}
 	if (( ${#failed[@]} )); then
 		printf 'test-all: failed %s\n' "${failed[@]}" >&2
 		exit 1
@@ -562,13 +563,17 @@ test-core-wasm *args:
 # The server runtimes a deploy builds, `beet-cli` with no default features and
 # each feature set a `<Runtime platform="linux-x64">` declares (the site's,
 # beetmania's, a lambda's), so a name gated on a default feature (ie `tui`) is
-# caught here rather than by a deploy's `<NativeRuntime/>`. Add a set when an
-# entry declares a new one.
+# caught here rather than by a deploy's `<NativeRuntime/>`. Then the Workers, each
+# feature set a `<CloudflareWorkerBlock>` declares. Add a set when an entry
+# declares a new one.
 check-runtimes:
 	cargo check -p beet-cli --bin beet --no-default-features --features lambda
 	cargo check -p beet-cli --bin beet --no-default-features --features lambda,atproto
 	cargo check -p beet-cli --bin beet --no-default-features --features infra,extra,lambda
 	cargo check -p beet-cli --bin beet --no-default-features --features aws,ssh,geoip,atproto,sqlite
+	cargo check -p beet-cli --lib --target wasm32-unknown-unknown --no-default-features --features cloudflare
+	cargo check -p beet-cli --lib --target wasm32-unknown-unknown --no-default-features --features cloudflare,atproto
+	cargo check -p beet-cli --lib --target wasm32-unknown-unknown --no-default-features --features cloudflare,sqlite,atproto,static_player
 
 check-embedded:
 	#!/usr/bin/env bash
@@ -597,6 +602,8 @@ check-embedded:
 	check cargo check -p beet_vector $bare_metal --features ui
 	check cargo check -p beet_ui $bare_metal --features style
 	check cargo check -p beet_ui $bare_metal --features pixel
+	# a panel under a finger: pixels and the pointer, no terminal
+	check cargo check -p beet_ui $bare_metal --features pixel,surface_input
 	# a scene's tags register the widget templates
 	check cargo check -p beet_ui $bare_metal --features template,scene
 	check cargo check -p beet_ui $bare_metal --features scripting,keyboard
@@ -712,6 +719,14 @@ test-video *args:
 	cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored video_derivation
 	cargo test -p beet-cli --all-features {{ args }} -- --include-ignored export_video
 
+# A page in a window: the gpu's picture of a page against the painted one, then
+# a window of winit's own event loop opened, clicked, typed into, scrolled,
+# resized, reloaded and left at rest. Needs a gpu adapter, `lavapipe` doing
+# (`mesa-vulkan-drivers`), and `xvfb-run`, whose display it opens on.
+test-window *args:
+	cargo test -p beet_ui --features window,template,raster,testing --lib {{ args }} -- --include-ignored --include '*window_surface*'
+	env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1600x1000x24' cargo test -p beet --features window,testing --lib {{ args }} -- --include-ignored
+
 # The browser-driving smoketests: the beet_net webdriver suite against local
 # fixtures, in Firefox too where it and geckodriver are installed, the same page
 # suite from inside a tab, and the example pages booting the wasm binary in the tab (which
@@ -719,6 +734,7 @@ test-video *args:
 test-browser *args:
 	cargo test -p beet_net --features webdriver,testing --lib {{ args }} -- --include-ignored --include '*webdriver*'
 	just test-wasm-browser beet_net --features page {{ args }}
+	just test-sandbox-browser {{ args }}
 	just _test-animated-svg-browser {{ args }}
 	just _test-player-browser {{ args }}
 	just test-narrow-browser {{ args }}
@@ -729,12 +745,19 @@ test-browser *args:
 	just _test-live-reload-browser {{ args }}
 	just _test-island-browser {{ args }}
 	just test-counter-browser {{ args }}
+	just test-thread-browser {{ args }}
 	just build-wasm-records
 	just _test-records-browser {{ args }}
 	just test-thin-browser {{ args }}
 	just test-sign-in-browser {{ args }}
 	just build-wasm-site
 	just _test-site-browser {{ args }}
+
+# The sandbox a page's script runs in, each of its walls tried in a real browser:
+# the frame a script is run in, then the document a site serves it from.
+test-sandbox-browser *args:
+	just test-wasm-browser beet_action {{ args }}
+	cargo test -p beet_router --lib --all-features {{ args }} -- --include-ignored --include '*serve_script_sandbox*'
 
 # Animated svgs seeked in headless Chromium, each instant agreeing with the
 # sampler's frame: every ease and every kind of change.
@@ -774,17 +797,18 @@ _test-beetmania-browser *args:
 	just beetmania assets
 	cargo test --test beetmania_browser --features "router style markdown syntax_highlighting fs http_server scene compile testing webdriver" {{ args }} -- --include-ignored
 
-# The acceptance suites' feature set: both surfaces, a terminal and a tab.
-_surface-features := "router style json fs http_server tui tui_server scene compile testing webdriver"
+# The acceptance suites' feature set: every surface, a terminal, pixels and a
+# tab.
+_surface-features := "router style json fs http_server tui pixel tui_server scene compile testing webdriver"
 
 # The scene editor example's suite, its shared cases and the terminal's own,
-# in an in-process terminal.
+# in an in-process terminal and on pixels.
 test-scene-editor *args:
 	cargo test --test scene_editor --features "{{ _surface-features }}" {{ args }}
 
-# The scene editor example on both surfaces: build `beet-ui.wasm` and
+# The scene editor example on every surface: build `beet-ui.wasm` and
 # `beet-sw.wasm`, then every
-# shared case in a terminal and in a real tab driven through trusted input
+# shared case in a terminal, on pixels and in a real tab driven through trusted input
 # (opened by its url, the edit loop surviving a reload, an edit discarded, a
 # created document followed in world), beside each surface's own: the
 # terminal's live entities, and the tab's boot on intent, its invisible
@@ -810,15 +834,21 @@ test-live-reload-browser *args:
 _test-live-reload-browser *args:
 	cargo test --test live_reload_browser --features "router markdown json fs rand client_io scene compile testing webdriver" {{ args }} -- --include-ignored
 
-# beet.org's suite in an in-process terminal: the counter counting through
+# A thread posted to from real tabs: `examples/thread/group_chat.bsx`, its tabs
+# running `beet-thread.wasm`.
+test-thread-browser *args:
+	just build-wasm-thread
+	cargo test --test thread_browser --features "thread router json fs http_server tui_server ssh_tui client_io scene compile testing webdriver" {{ args }} -- --include-ignored
+
+# beet.org's suite in an in-process terminal and on pixels: the counter counting through
 # its scripts, and each kind of page rendering. One case at a time, since
 # every case compiles the one `site/` directory, and a compile retires the
 # blobs its own record no longer names.
 test-site *args:
 	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo sqlite vector_static_player vector_raster vector_chart" {{ args }} -- --test-threads=1
 
-# beet.org on both surfaces: build the site's runtime, then every shared case
-# in a terminal and in a tab booting it, beside the tab's own: the counter's
+# beet.org on every surface: build the site's runtime, then every shared case
+# in a terminal, on pixels and in a tab booting it, beside the tab's own: the counter's
 # scripts run with no wasm, and every page swept for its loader, only the ones
 # booting a full runtime shipping one that runs. Borrows and derives the site's assets first (its
 # pages link them, and a missing one fails the run). Needs chromedriver + a
@@ -831,12 +861,12 @@ _test-site-browser *args:
 	just beet-site site/assets
 	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo sqlite vector_static_player vector_raster vector_chart" {{ args }} -- --include-ignored --test-threads=1
 
-# The todo list's six cases in an in-process terminal.
+# The todo list's cases in an in-process terminal and on pixels.
 test-dynamic-view *args:
 	cargo test --test dynamic_view --features "{{ _surface-features }}" {{ args }}
 
-# The todo list's six cases on both surfaces: build `beet-ui.wasm`, then each in
-# a terminal and in a real tab, the tab's adopting the served page untouched.
+# The todo list's cases on every surface: build `beet-ui.wasm`, then each in
+# a terminal, on pixels and in a real tab, the tab's adopting the served page untouched.
 test-dynamic-view-browser *args:
 	just build-wasm-ui build-wasm-sw
 	just _test-dynamic-view-browser {{ args }}
@@ -844,7 +874,7 @@ test-dynamic-view-browser *args:
 _test-dynamic-view-browser *args:
 	cargo test --test dynamic_view --features "{{ _surface-features }}" {{ args }} -- --include-ignored
 
-# The records fixture's cases in an in-process terminal: one counter document
+# The records fixture's cases in an in-process terminal and on pixels: one counter document
 # placed twice, each instance's count an inline record kept by its place.
 test-records *args:
 	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }}
@@ -855,8 +885,8 @@ test-counter-browser *args:
 	just build-wasm-counter
 	cargo test --test counter_browser --features router,style,json,fs,http_server,scene,testing,webdriver,compile {{ args }} -- --include-ignored
 
-# The records fixture on both surfaces: build its `beet-ui.wasm`, then each case
-# in a terminal and in a tab keeping its records in the browser's storage.
+# The records fixture on every surface: build its `beet-ui.wasm`, then each case
+# in a terminal, on pixels and in a tab keeping its records in the browser's storage.
 test-records-browser *args:
 	just build-wasm-records
 	just _test-records-browser {{ args }}
@@ -887,7 +917,7 @@ _test-sign-in-browser *args:
 # every feature, which always selects the embedded `quickjs` engine and compiles
 # the fallback out. The deno test harness has no DOM, so this drives the
 # iframe's protocol twin, a permissionless deno Worker; the iframe itself runs
-# under `test-browser`, the beetmania counter's `bx:click` script.
+# under `test-sandbox-browser`.
 test-scripting-fallback *args:
 	{{ _wasm-test }} -p beet_action --lib {{ args }} -- {{ test-threads }}
 
@@ -897,7 +927,7 @@ test-scripting-fallback *args:
 # the declaration names, which `<ServeRuntimes/>` serves at the same url path and
 # a compile lists as files of the package. Build outputs, so gitignored and never
 # stored: every consumer (a test, a check, a served example) builds what it boots
-# first, and a deploy shipping one builds it (`<WasmRuntime/>`). A browser runtime
+# first, and a deploy shipping one builds it (`<WebRuntime/>`). A browser runtime
 # builds under the `wasm-release` size profile; a second package taking the same
 # build reuses the first's optimized module.
 
@@ -917,6 +947,11 @@ build-wasm-min: (build-runtimes "examples/wasm" "--name=beet-min")
 # crates/beet-cli/Cargo.toml.
 build-wasm-ui: (build-runtimes "examples/ui/scene_editor.bsx" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-thin")
 
+# A thread shown in a tab (`beet-thread`): the floor with a thread's records, view
+# and composer, the thread itself held by the server; see the `web_thread` comment
+# in crates/beet-cli/Cargo.toml.
+build-wasm-thread: (build-runtimes "examples/thread/group_chat.bsx" "--name=beet-thread")
+
 # The records acceptance fixture's runtime, `beet-ui` built into `tests/records`.
 build-wasm-records: (build-runtimes "tests/records" "--name=beet-ui")
 
@@ -932,7 +967,7 @@ build-wasm-counter: (build-runtimes "tests/counter")
 # and its terminal run them in (see the `quickjs` comment in
 # crates/beet-cli/Cargo.toml), and `beet-sw`, its service worker answering a
 # returning user's pages, beside `beet-thin`, the script serving the pages that
-# only set values. A deploy builds each with `<WasmRuntime/>`.
+# only set values. A deploy builds each with `<WebRuntime/>`.
 build-wasm-site: (build-runtimes "site" "--name=beet-site") (build-runtimes "site" "--name=beet-sw") (build-runtimes "site" "--name=beet-thin")
 
 # The service worker (`beet-sw`): the browser binary answering its origin's

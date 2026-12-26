@@ -92,6 +92,25 @@ pub fn on_force_exit(
 	Ok(())
 }
 
+/// Calls `func` each time the terminal's window changes size, from a thread
+/// of its own. Only unix announces it, so elsewhere `func` is never called.
+#[cfg(feature = "std")]
+#[allow(unused_variables)]
+pub fn on_resize(func: impl 'static + Send + Fn()) -> Result {
+	#[cfg(all(unix, feature = "crossterm"))]
+	{
+		let mut signals = signal_hook::iterator::Signals::new([
+			signal_hook::consts::SIGWINCH,
+		])?;
+		std::thread::spawn(move || {
+			for _ in signals.forever() {
+				func();
+			}
+		});
+	}
+	Ok(())
+}
+
 /// Shows the terminal cursor.
 ///
 /// ```

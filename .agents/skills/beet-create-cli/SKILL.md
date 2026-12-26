@@ -69,25 +69,26 @@ Every kind may sit in one action, as in `ExportPdf`:
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn ExportPdf(
-	/// The package: its entry document, or the folder holding one.
-	#[param(path, rest)]
-	package: SmolPath,
 	/// Disable page margins.
 	#[param]
 	no_margin: bool,
-	package_params: Params<PackageParams>,
+	// ..
+	package: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
 	// ..
 }
 ```
 
-A group is a plain `Reflect` struct whose doc comments are the flag descriptions:
+A group is a plain `Reflect` struct whose doc comments are the flag descriptions, and which may hold a path param too, a field marked `ParamOptions::path()`, or `rest()` for one taking the rest of the path:
 
 ```rust
-/// The package store selector every package-loading command shares.
+/// The package every package-loading command loads, and the store it loads through.
 #[derive(Reflect)]
 pub(crate) struct PackageParams {
+	/// The package: its entry document, or the folder holding one.
+	#[reflect(@ParamOptions::rest())]
+	package: SmolPath,
 	/// The store the package loads through, eg
 	/// `--package-store=s3://my-bucket`.
 	package_store: Option<StoreUri>,
@@ -138,7 +139,7 @@ pub async fn VerboseLogger(
 
 A hand written extractor that is not an `#[action]` (a server, a `Layout`) declares from the plugin registering it, `app.install(SubtreeParams::declare_on::<MyServer, MyParams>())` (see `ServerPlugin`), or with a `SubtreeParams::declare::<Self, MyParams>` `on_add` hook.
 
-Never allow-list a flag by name. A command handing the params it does not name to a program it runs takes `any: AnyParams` and forwards `any.undeclared(&pattern)` (see `RunWasm`), and a command line rebuilt from a request keeps only `pattern.recognised(..)`, never a typo the request carried (see `DeployGate`), the pattern being the route's own: `cx.caller.with_state::<ParamsQuery, _>(|entity, query| query.of(entity))`. The full rule: `crates/beet_router/README.md`, Params.
+Never allow-list a flag by name. A command running a program takes that program's flags after a `--` (section 6). One forwarding a request to another route takes `any: AnyParams` and hands on `any.undeclared(&pattern)` (see `SceneRun`), and a command line rebuilt from a request keeps only `pattern.recognised(..)`, never a typo the request carried (see `DeployGate`), the pattern being the route's own: `cx.caller.with_state::<ParamsQuery, _>(|entity, query| query.of(entity))`. The full rule: `crates/beet_router/README.md`, Params.
 
 ## 6. Positional args
 
@@ -158,7 +159,7 @@ A positional arg is a capture, taken with `#[param(path)]`. Its type decides the
 - Text opening with `--` follows a bare `--`, which ends the flags: `beet post -- '--new is a flag'` fills a route's greedy capture whole. A route taking the tail itself, as `nested_args` or `AnyParams`, keeps it whatever it captures, how `secrets/exec` receives the command it runs.
 - Never read `cx.input.path()` by position: where a command is mounted is the entry's to choose, so a segment's index means nothing to it.
 
-To hand flags on to a program the command runs, take `any: AnyParams` (section 5), as `RunWasm` does beside its `Vec` capture.
+A program a command runs, with every flag that is its own, is the tail: `#[param] nested_args: Vec<String>`, as `SecretsExec` and `RunWasm` take it. Without the `--` an `--entry` meant for the program is read as this launch's.
 
 ## 7. Output and content negotiation
 

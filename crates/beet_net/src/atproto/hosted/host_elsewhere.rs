@@ -5,7 +5,9 @@ use beet_core::prelude::*;
 
 /// Someone whose account another host keeps, who signed in there to show
 /// this one who they are: a group's members are of any host. It lets them
-/// act as a group they belong to, and nothing else here.
+/// act as a group they belong to, found one where they may
+/// ([`GroupHost::may_found`]) and end what they let act so, and is no
+/// account here.
 ///
 /// The browser alone holds it, sealed, so it leaves no row behind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -30,10 +32,11 @@ struct SentElsewhere {
 impl PdsHost {
 	/// Where the host's client metadata is, which another host reads to say
 	/// who is asking.
-	pub const MEMBER_METADATA_PATH: &'static str =
-		"/oauth/member-client-metadata.json";
+	pub const ELSEWHERE_METADATA_PATH: &'static str =
+		"/oauth/elsewhere-client-metadata.json";
 	/// Where a person's own host sends them back to.
-	pub const MEMBER_CALLBACK_PATH: &'static str = "/oauth/member-callback";
+	pub const ELSEWHERE_CALLBACK_PATH: &'static str =
+		"/oauth/elsewhere-callback";
 
 	/// The cookie of an [`ElsewhereSignIn`].
 	const ELSEWHERE: &'static str = "pds_elsewhere";
@@ -48,10 +51,10 @@ impl PdsHost {
 
 	/// What this host says of itself as a client of other hosts: it asks who
 	/// a person is and for nothing they have.
-	pub fn member_metadata(&self) -> Value {
+	pub fn elsewhere_metadata(&self) -> Value {
 		OAuthPublic::metadata_of_pages(
 			self.url(),
-			(Self::MEMBER_METADATA_PATH, Self::MEMBER_CALLBACK_PATH),
+			(Self::ELSEWHERE_METADATA_PATH, Self::ELSEWHERE_CALLBACK_PATH),
 			&self.name(),
 			AtprotoOAuth::ATPROTO,
 			&[],
@@ -80,7 +83,7 @@ impl PdsHost {
 		let begin = async || {
 			let (client, redirect) = OAuthPublic::of_pages(
 				self.url(),
-				(Self::MEMBER_METADATA_PATH, Self::MEMBER_CALLBACK_PATH),
+				(Self::ELSEWHERE_METADATA_PATH, Self::ELSEWHERE_CALLBACK_PATH),
 				AtprotoOAuth::ATPROTO,
 			)?;
 			AtprotoSignIn::public(did.as_str())

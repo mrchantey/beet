@@ -18,7 +18,7 @@ default = ["std", "site"]
 testing = ["std", "compile", "beet_core/testing", "beet_core/bevy_keyboard", "beet_net/testing", "beet_ui/testing"]
 # The browser's `BrowserHost`: an entry served over http and driven in a
 # real tab through the webdriver client.
-webdriver = ["testing", "http", "beet_net/webdriver", "beet_net/ureq"]
+webdriver = ["testing", "http", "beet_core/toml", "beet_net/webdriver", "beet_net/ureq"]
 # The std render surface: the scene-rendering router pieces (help/navigate scene
 # routes + rendering via `beet_ui`), media parsing, sidebar, help, the route tree,
 # the runtime BSX parser, and the system-browser link opener (`open_link`, native
@@ -111,9 +111,21 @@ ooxml = ["std", "beet_ui/ooxml"]
 # A page painted into its charcell cells (`PageRender::view`), the form a
 # review compares by glyph and by color.
 style = ["beet_ui?/style"]
+# A shell of the runtime's machine over routes (`<Shell/>`), each program run in a
+# terminal of its own and shown on a page (`<PtyView/>`).
+shell = ["site", "json", "beet_ui/pty_view"]
 # The live, interactive terminal target: the charcell TUI host + stdio terminal,
 # behind which the in-world `Navigator` browses the runtime's own routes (`TuiServer`).
-tui = ["std", "style", "beet_ui/tui"]
+tui = ["surface_input", "beet_ui/tui"]
+# The keys a live surface answers beyond its page's own, a terminal's or a
+# window's: history (`alt+left`) and stepping a deck's cards.
+surface_input = ["std", "style", "beet_ui/surface_input"]
+# The surface of pixels the acceptance harness drives (`PixelHost`), with
+# `surface_input` and `testing`.
+pixel = ["beet_ui?/pixel"]
+# A page in a window of its own (`WindowServer`), painted in pixels. The event
+# loop opening it is the runtime's.
+window = ["surface_input", "pixel", "beet_ui/window"]
 # A mermaid diagram (`beet_ui/mermaid`) read as the fence it was written as,
 # by a target that writes the source rather than the picture (Leaflet).
 mermaid = ["std", "beet_ui/mermaid"]

@@ -6,11 +6,11 @@
 //! ```
 //! # use beet_core::prelude::*;
 //! let err = BevyError::error(PanicBody::new("boom", None));
-//! FaultBody::new(&err, "my_task", None)
+//! FaultBody::new(&err, "example_task", None)
 //! 	.xpect_eq(FaultBody::Panic(PanicBody::new("boom", None)));
-//! FaultBody::new(&bevyhow!("disk on fire"), "my_task", None)
+//! FaultBody::new(&bevyhow!("disk on fire"), "example_task", None)
 //! 	.to_string()
-//! 	.xpect_contains("error: my_task: disk on fire");
+//! 	.xpect_contains("error: example_task: disk on fire");
 //! ```
 use crate::prelude::*;
 

@@ -130,7 +130,8 @@ pub(super) fn spawn_raster(
 					attach_raster(
 						entity,
 						Ok(svg.as_bytes().to_vec()),
-						id,
+						RasterForm::Kitty { id },
+						None,
 						subject,
 					)
 				});

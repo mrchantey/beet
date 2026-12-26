@@ -22,18 +22,18 @@ use beet_net::prelude::*;
 #[reflect(Default, Serialize, Deserialize)]
 #[reflect(@ValueSchema::unit_enum("UserReach", ["site", "everywhere"]))]
 pub enum UserReach {
-	/// This site alone: a patch in my space for the package, setting the
+	/// This site alone: a patch in the user's space for the package, setting the
 	/// component where it stands.
 	#[default]
 	Site,
-	/// Everywhere: my home's record of the component's collection, laid
-	/// over every component of its type in every package I open.
+	/// Everywhere: the user's home record of the component's collection, laid
+	/// over every component of its type in every package they open.
 	Everywhere,
 }
 
 /// The fields the user sets of one component at one [`UserReach`], a sparse map
-/// of its fields: a patch's set at the component's place, or my home's
-/// record of its collection.
+/// of its fields: a patch's set at the component's place, or the user's
+/// home record of its collection.
 ///
 /// A field it sets is kept even when it equals what the layers below show,
 /// since it says "this value", and goes only by [`unset`](Self::unset) or
@@ -79,7 +79,33 @@ impl UserFields {
 		Self { def, reach, target }.xok()
 	}
 
-	/// The collection my home keeps the component's fields in.
+	/// The fields set at [`UserReach::Site`] of the component `target`
+	/// addresses.
+	///
+	/// ## Errors
+	/// Errors where `target` names no component by its def id.
+	pub fn at(target: SceneAddress) -> Result<Self> {
+		let def = target
+			.def()
+			.cloned()
+			.ok_or_else(|| bevyhow!("`{target}` addresses no component"))?;
+		Self {
+			def,
+			reach: UserReach::Site,
+			target: Some(target),
+		}
+		.xok()
+	}
+
+	/// The patch setting `set` whole at [`UserReach::Site`], `None` where it is
+	/// empty, since nothing set is no patch.
+	pub fn patch(target: &SceneAddress, set: Map) -> Option<PatchRecord> {
+		(!set.is_empty()).then(|| {
+			PatchRecord::new(target.clone(), PatchOp::Set(Value::Map(set)))
+		})
+	}
+
+	/// The collection the user's home keeps the component's fields in.
 	pub fn collection(&self) -> Nsid { self.def.collection() }
 
 	/// The fields set, empty where none are.
@@ -183,12 +209,7 @@ impl UserFields {
 		};
 		SceneLayers::change_patch(subject, target, |held| {
 			match change(Self::of_patch(held.clone())) {
-				Some(set) => (!set.is_empty()).then(|| {
-					PatchRecord::new(
-						target.clone(),
-						PatchOp::Set(Value::Map(set)),
-					)
-				}),
+				Some(set) => Self::patch(target, set),
 				None => held,
 			}
 		})
@@ -270,7 +291,7 @@ mod test {
 			.xpect_true();
 	}
 
-	/// A field set everywhere is my home's record, laid under this site's,
+	/// A field set everywhere is the user's home record, laid under this site's,
 	/// and cleared it leaves the package's again.
 	#[beet_core::test]
 	async fn sets_everywhere_under_this_site() {

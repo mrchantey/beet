@@ -429,16 +429,18 @@ fn type_path_schema(type_path: &str) -> ValueSchema {
 	match short {
 		// `Duration` reflects as opaque but is authored as a unit-suffixed string
 		// (eg `"30s"`), coerced by `scalar_to_reflect`, so validate it as a string;
-		// the dates, `Version`, `VersionReq` and `Uuid` are opaque, carrying
+		// the dates, `Version`, `VersionReq`, `Uuid` and `Url` are opaque, carrying
 		// no attribute to declare a form with, and serialize as their written
 		// strings; a `PrecisionDate` has no `datetime` format, since a partial
 		// date is not one.
 		"String" | "str" | "char" | "Cow<str>" | "PathBuf" | "OsString"
 		| "SmolStr" | "SmolPath" | "FwdPath" | "AbsPath" | "WsPath"
 		| "Duration" | "Date" | "PrecisionDate" | "YearMonth" | "Year"
-		| "Version" | "VersionReq" | "Uuid" => {
+		| "Version" | "VersionReq" | "Uuid" | "Url" => {
 			ValueSchema::String(StringSchema::default())
 		}
+		// beet's own, any value under each key
+		"Map" | "EntityBody" => ValueSchema::Map(default()),
 		// a narrow width bounds its kind, so a value outside it is refused
 		// rather than truncated
 		"u8" => ValueSchema::U64(U64Schema::bounded(
@@ -588,7 +590,8 @@ mod test {
 			.xpect_eq(ValueSchema::Entity(default()));
 		// nothing is known about an unregistered opaque type, which is `Any`
 		// rather than a `Null` that would reject every value it holds
-		type_path_schema("my_crate::MyCustomType").xpect_eq(ValueSchema::Any);
+		type_path_schema("example_crate::ExampleCustomType")
+			.xpect_eq(ValueSchema::Any);
 
 		type_path_schema("alloc::vec::Vec<alloc::string::String>").xpect_eq(
 			ValueSchema::List(ListSchema {

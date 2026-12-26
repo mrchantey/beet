@@ -133,12 +133,74 @@ pub fn write_field_from_value(
 		// `Duration` field) is the human's, so it is raised rather than dropped.
 		Err(err) => return world.handle_command_error::<Value>(err),
 	};
+	if is_immutable(world, target, reflect_component) {
+		return replace_field(
+			world,
+			target,
+			access,
+			patch.as_ref(),
+			reflect_component,
+			&registry,
+		);
+	}
 	if let Some(mut component) =
 		reflect_component.reflect_mut(world.entity_mut(target))
 		&& let Ok(field_mut) = component.reflect_path_mut(access)
 	{
 		field_mut.apply(patch.as_ref());
 	}
+}
+
+/// Whether the component of `target` is one only an insert changes.
+fn is_immutable(
+	world: &World,
+	target: Entity,
+	reflect_component: &ReflectComponent,
+) -> bool {
+	reflect_component
+		.reflect(world.entity(target))
+		.and_then(|component| {
+			let components = world.components();
+			components
+				.get_id(component.reflect_type_info().type_id())
+				.and_then(|id| components.get_info(id))
+		})
+		.is_some_and(|info| !info.mutable())
+}
+
+/// Inserts the component of `target` again with `patch` applied to its field at
+/// `access`, so its hooks and observers run, and only where that changes it.
+fn replace_field(
+	world: &mut World,
+	target: Entity,
+	access: &str,
+	patch: &dyn PartialReflect,
+	reflect_component: &ReflectComponent,
+	registry: &TypeRegistry,
+) {
+	let replaced = match reflect_component
+		.reflect(world.entity(target))
+		.map(|component| component.reflect_clone())
+		.transpose()
+	{
+		Ok(replaced) => replaced,
+		Err(err) => return world.handle_command_error::<Value>(err.into()),
+	};
+	let Some(mut replaced) = replaced else {
+		return;
+	};
+	let Ok(field) = replaced.reflect_path_mut(access) else {
+		return;
+	};
+	if field.reflect_partial_eq(patch) == Some(true) {
+		return;
+	}
+	field.apply(patch);
+	reflect_component.insert(
+		&mut world.entity_mut(target),
+		replaced.as_partial_reflect(),
+		registry,
+	);
 }
 
 /// Reflect-read the field at `access` of `target`'s component into
@@ -388,6 +450,22 @@ mod test {
 			&registry,
 		)
 		.xpect_err();
+	}
+
+	/// An address held by a component is stored as serde writes it, and that
+	/// spells as its usual text.
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn a_stored_address_formats() {
+		let mut registry = TypeRegistry::default();
+		registry.register::<IpAddress>();
+		let address = "10.0.0.7".parse::<IpAddress>().unwrap();
+		let stored = patch_to_value(&address, &registry).unwrap();
+		LiteralParser::get(TypeId::of::<IpAddress>())
+			.unwrap()
+			.format(&stored)
+			.unwrap()
+			.xpect_eq("10.0.0.7");
 	}
 
 	/// A parser that declines the shape continues into serde, so a structural

@@ -3,6 +3,8 @@ use beet_action::prelude::*;
 use beet_core::prelude::*;
 #[cfg(feature = "json")]
 use beet_net::prelude::*;
+#[cfg(feature = "shell")]
+use beet_ui::prelude::*;
 
 /// What a site answers and derives beyond its pages: its feeds, search index
 /// and social cards, its tables, records and analytics, and the files written
@@ -26,9 +28,10 @@ impl Plugin for SitePlugin {
 		// check g's run through a deployed stage's mount
 		#[cfg(all(feature = "json", feature = "testing"))]
 		app.register_type::<TableConformance>();
-		// the runtime's own shell, opened by whom its entry says (`<Shell/>`)
-		#[cfg(all(feature = "std", feature = "json"))]
-		app.install_types::<Shell>();
+		// the runtime's own shell, opened by whom its entry says (`<Shell/>`),
+		// and what it runs in and is shown by (`<PtyView/>`)
+		#[cfg(feature = "shell")]
+		app.install_types::<(PtyViewPlugin, Shell)>();
 		// a package's own records served to its visitors (`<ServeRecords/>`)
 		#[cfg(all(feature = "json", feature = "scene"))]
 		app.install_types::<ServeRecords>();

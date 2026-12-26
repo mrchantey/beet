@@ -51,11 +51,11 @@ mod test {
 	#[test]
 	fn works() {
 		let result =
-			parse_entity_target_event(syn::parse_quote! {struct MyEvent;})
+			parse_entity_target_event(syn::parse_quote! {struct ExampleEvent;})
 				.unwrap()
 				.to_string();
 
-		let expected = "impl Event for MyEvent { type Trigger < 'a > = EntityTargetTrigger < false , Self , & 'static ChildOf > ; }";
+		let expected = "impl Event for ExampleEvent { type Trigger < 'a > = EntityTargetTrigger < false , Self , & 'static ChildOf > ; }";
 		assert_eq!(expected, result);
 	}
 }

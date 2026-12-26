@@ -55,6 +55,15 @@ impl ScriptSandbox {
 	/// What the frame may do, its `sandbox` attribute and the policy's own
 	/// directive: run script, and nothing else.
 	pub const SANDBOX: &str = "allow-scripts";
+	/// How long after its document loads a frame has to announce itself. Its
+	/// script runs before the load event does, so this covers only a message
+	/// overtaken by it.
+	pub const GRACE: Duration = Duration::from_secs(1);
+	/// The script reading a thrown value as one message, every engine's.
+	pub(crate) const DESCRIBE: &str = include_str!("describe.js");
+	/// The script reading what a console line says of an argument, every
+	/// engine's, so its output is one shape whatever ran it.
+	pub(crate) const SHOW: &str = include_str!("show.js");
 
 	/// A sandbox document served at `src`.
 	pub fn new(src: impl Into<SmolStr>) -> Self { Self { src: src.into() } }
@@ -90,10 +99,14 @@ impl SandboxDocument {
 	/// one request it is sent, the script itself always data.
 	pub fn worker() -> &'static str {
 		static WORKER: LazyLock<String> = LazyLock::new(|| {
-			js_ext::compact(&include_str!("dynamic/sandbox_worker.js").replace(
-				"__WORLD_SHIM__",
-				include_str!("dynamic/world_shim.js"),
-			))
+			include_str!("dynamic/sandbox_worker.js")
+				.replace("__DESCRIBE__", ScriptSandbox::DESCRIBE)
+				.replace("__SHOW__", ScriptSandbox::SHOW)
+				.replace(
+					"__WORLD_SHIM__",
+					include_str!("dynamic/world_shim.js"),
+				)
+				.xmap(|worker| js_ext::compact(&worker))
 		});
 		&WORKER
 	}
@@ -178,6 +191,12 @@ mod test {
 	fn the_worker_is_whole() {
 		SandboxDocument::worker()
 			.xpect_contains("globalThis.world={")
+			.xpect_contains("const describe=")
+			.xpect_contains("const show=")
+			.xnot()
+			.xpect_contains("__DESCRIBE__")
+			.xnot()
+			.xpect_contains("__SHOW__")
 			.xnot()
 			.xpect_contains("__WORLD_SHIM__");
 		SandboxDocument::default()

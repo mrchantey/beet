@@ -1,11 +1,11 @@
 //! A component's values as the records of its type's collection: a listed
 //! row applied to the component ([`ApplyRecord`]), and the component kept
 //! as a new row ([`CaptureRecord`]), ie a user's named palettes of the page's
-//! [`Theme`].
+//! [`Theme`](crate::prelude::Theme).
+use super::component_in_reach::ComponentInReach;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
-use core::any::TypeId;
 
 /// Answers [`ApplyRecord`] and [`CaptureRecord`]. A row applied becomes the
 /// user's fields of the component where it stands at once, the fields it
@@ -31,79 +31,42 @@ impl Plugin for ComponentRecordPlugin {
 	}
 }
 
-/// The component a list's collection stores, found where it stands.
-struct InReach {
-	/// The entity carrying it.
-	target: Entity,
-	/// Its def id, its collection's def.
-	def: DefId,
-	/// Its type, to reflect it.
-	type_id: TypeId,
-}
-
-impl InReach {
-	/// The component type `collection` stores and the nearest at or above
-	/// `subject` carrying one.
-	///
-	/// ## Errors
-	/// Errors where the collection stores no registered component type, or
-	/// nothing in reach carries one.
-	fn find(
-		world: &mut World,
-		subject: Entity,
-		collection: &Nsid,
-	) -> Result<Self> {
-		let def_ids = DefIds::of_world(world);
-		let (def, type_id) = {
-			let registry = world.resource::<AppTypeRegistry>().read();
-			registry
-				.iter()
-				.filter(|registration| {
-					registration.data::<ReflectComponent>().is_some()
-				})
-				.find_map(|registration| {
-					def_ids
-						.def_of(registration)
-						.ok()
-						.flatten()
-						.filter(|def| def.collection() == *collection)
-						.map(|def| (def, registration.type_id()))
-				})
-				.ok_or_else(|| {
-					bevyhow!(
-						"the collection `{collection}` stores no registered \
-						 component type"
-					)
-				})?
-		};
-		let target = UserPlace::holder(world, subject, &def)
-			.ok_or_else(|| bevyhow!("no `{def}` is in reach of {subject}"))?;
-		Self {
-			target,
-			def,
-			type_id,
-		}
-		.xok()
-	}
-
-	/// The component's fields as its entity carries them now, every layer
-	/// laid.
-	fn fields(&self, world: &World) -> Result<Map> {
-		let registry = world.resource::<AppTypeRegistry>().read();
-		let reflected = registry
-			.get_type_data::<ReflectComponent>(self.type_id)
-			.and_then(|reflect| reflect.reflect(world.entity(self.target)))
-			.ok_or_else(|| {
-				bevyhow!("{} carries no `{}`", self.target, self.def)
-			})?;
-		reflect_value_ext::reflect_to_value(
-			reflected.as_partial_reflect(),
-			&registry,
-		)
-		.ok_or_else(|| bevyhow!("`{}` does not serialize", self.def))?
-		.into_map()?
-		.xok()
-	}
+/// The nearest component at or above `subject` of the type `collection`
+/// stores.
+///
+/// ## Errors
+/// Errors where the collection stores no registered component type, or
+/// nothing in reach carries one.
+fn in_reach(
+	world: &mut World,
+	subject: Entity,
+	collection: &Nsid,
+) -> Result<ComponentInReach> {
+	let def_ids = DefIds::of_world(world);
+	let type_id = world
+		.resource::<AppTypeRegistry>()
+		.read()
+		.iter()
+		.filter(|registration| {
+			registration.data::<ReflectComponent>().is_some()
+		})
+		.find(|registration| {
+			def_ids
+				.def_of(registration)
+				.ok()
+				.flatten()
+				.is_some_and(|def| def.collection() == *collection)
+		})
+		.map(|registration| registration.type_id())
+		.ok_or_else(|| {
+			bevyhow!(
+				"the collection `{collection}` stores no registered component \
+				 type"
+			)
+		})?;
+	ComponentInReach::find(world, subject, type_id)?.ok_or_else(|| {
+		bevyhow!("no component of `{collection}` is in reach of {subject}")
+	})
 }
 
 /// The collection the list `subject` acts on stores, with the list and the
@@ -143,7 +106,7 @@ fn apply(ev: On<ApplyRecord>, mut commands: Commands) {
 			.map(|default| default.0.clone())
 			.unwrap_or_default();
 		let fields = set_fields(value, &default)?;
-		let reach = InReach::find(world, subject, &collection)?;
+		let reach = in_reach(world, subject, &collection)?;
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
 			UserPlace::of(
 				&world,
@@ -181,7 +144,7 @@ fn capture(ev: On<CaptureRecord>, mut commands: Commands) {
 	} = ev.event().clone();
 	commands.queue(move |world: &mut World| -> Result {
 		let (_, _, collection) = listed(world, subject)?;
-		let reach = InReach::find(world, subject, &collection)?;
+		let reach = in_reach(world, subject, &collection)?;
 		let value = Value::Map(reach.fields(world)?);
 		world.entity_mut(subject).trigger(|entity| CreateRecord {
 			entity,

@@ -100,6 +100,16 @@ impl FsError {
 		}
 	}
 
+	/// Whether the filesystem refused this process access: a path it has no
+	/// permission for, or a write to a filesystem mounted read only.
+	pub fn is_access_refused(&self) -> bool {
+		matches!(self, Self::Io { err, .. } if matches!(
+			err.kind(),
+			io::ErrorKind::PermissionDenied
+				| io::ErrorKind::ReadOnlyFilesystem
+		))
+	}
+
 	/// Creates an [`FsError::Other`] with a custom error message.
 	pub fn other(path: impl AsRef<Path>, err: impl ToString) -> Self {
 		FsError::Other {

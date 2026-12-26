@@ -51,6 +51,20 @@ bitflags::bitflags! {
 	}
 }
 
+impl Modifiers {
+	/// Whether a character pressed with these held is text. Ctrl and alt make a
+	/// chord of it, but where a platform types with them: a mac's option, and
+	/// the ctrl and alt Windows reports for an AltGr.
+	pub fn types_text(self) -> bool {
+		match (self.contains(Self::CTRL), self.contains(Self::ALT)) {
+			(false, false) => true,
+			(true, false) => false,
+			(false, true) => cfg!(target_os = "macos"),
+			(true, true) => cfg!(target_os = "windows"),
+		}
+	}
+}
+
 impl KeyChord {
 	/// The attribute an element claims chords by, each spelled as
 	/// [`Self::is`] reads, separated by spaces, ie

@@ -1,7 +1,7 @@
 //! The acceptance suite for the on-disk `examples/ui/scene_editor.bsx` entry:
 //! the page, and the editor on a route of its own whose url names what it
-//! opens. Every case both surfaces can express is written once and run in an
-//! in-process terminal and in a real tab; beside them sit the cases only one
+//! opens. Every case each surface can express is written once and run in an
+//! in-process terminal, on pixels and in a real tab; beside them sit the cases only one
 //! can, the world's own entities in a terminal, and in a browser the boot on
 //! intent, its invisible adoption, the tab's in-world links, and the page
 //! loads its service worker answers from the browser's own store: a returning
@@ -20,7 +20,7 @@
 //! its own store in front of it.
 //!
 //! ```sh
-//! cargo test --test scene_editor --features "router style json fs http_server tui tui_server scene testing webdriver compile"
+//! cargo test --test scene_editor --features "router style json fs http_server tui pixel tui_server scene testing webdriver compile"
 //! just test-scene-editor-browser   # the browser half too, building beet-ui.wasm and beet-sw.wasm first
 //! ```
 beet::test_main!();
@@ -60,6 +60,16 @@ async fn terminal() -> TuiHost {
 	let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
 	let mut host =
 		TuiHost::boot(BlobStore::new(store), ENTRY, UVec2::new(220, 60)).await;
+	host.wait_for("carrots").await;
+	host
+}
+
+/// As the terminal, on pixels.
+async fn pixels() -> PixelHost {
+	let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
+	let mut host =
+		PixelHost::boot(BlobStore::new(store), ENTRY, UVec2::new(1600, 1000))
+			.await;
 	host.wait_for("carrots").await;
 	host
 }
@@ -113,8 +123,10 @@ async fn the_edit_button_opens_the_editor<H: SurfaceHost>(mut host: H) {
 	host.wait_for("carrots").await;
 	// the footer's line for this surface, and not the other's
 	let (ours, theirs) = match H::KIND {
-		SurfaceKind::Terminal => ("Ctrl+C quits", "edits stay in this browser"),
-		SurfaceKind::Browser => ("edits stay in this browser", "Ctrl+C quits"),
+		SurfaceKind::Terminal => ("Ctrl+C quits", "edits stay on this device"),
+		SurfaceKind::Pixels | SurfaceKind::Browser => {
+			("edits stay on this device", "Ctrl+C quits")
+		}
 	};
 	host.shows(ours).await.xpect_true();
 	host.shows(theirs).await.xpect_false();
@@ -153,13 +165,14 @@ async fn the_editor_opens_by_its_url(mut host: impl SurfaceHost) {
 
 /// Point and edit: arm the gesture, point at the page, and the editor opens
 /// on the scene that built what was pointed at with it selected, at its url:
-/// a terminal's click lands on the item's text, a tab's on its element. Back
+/// a terminal's or a window's click lands on the item's text, a tab's on its
+/// element. Back
 /// returns to the page.
 async fn point_and_edit_opens_what_it_points_at<H: SurfaceHost>(mut host: H) {
 	host.click_text("Point and edit").await;
 	host.click_text("beets").await;
 	let (pointed, label) = match H::KIND {
-		SurfaceKind::Terminal => {
+		SurfaceKind::Terminal | SurfaceKind::Pixels => {
 			("0/ul.0/li.1/#text.0", "#0/ul.0/li.1/#text.0 \"beets\"")
 		}
 		SurfaceKind::Browser => ("0/ul.0/li.1", "#0/ul.0/li.1 li"),

@@ -71,12 +71,17 @@ impl PublicKeyPin {
 			.dangerous()
 			.with_custom_certificate_verifier(verifier.clone())
 			.with_no_client_auth();
-		let addr = (host, port)
-			.to_socket_addrs()?
-			.next()
-			.ok_or_else(|| bevyhow!("`{host}` resolves to no address"))?;
-		let mut stream =
-			TcpStream::connect_timeout(&addr, Duration::from_secs(10))?;
+		// the first address answering wins, the last failure is the error
+		let mut connected = Err(bevyhow!("`{host}` resolves to no address"));
+		for addr in (host, port).to_socket_addrs()? {
+			connected =
+				TcpStream::connect_timeout(&addr, Duration::from_secs(10))
+					.map_err(BevyError::from);
+			if connected.is_ok() {
+				break;
+			}
+		}
+		let mut stream = connected?;
 		stream.set_read_timeout(Some(Duration::from_secs(10)))?;
 		let mut conn = rustls::ClientConnection::new(
 			Arc::new(config),

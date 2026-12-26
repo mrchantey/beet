@@ -6,8 +6,8 @@ use beet_core::prelude::*;
 /// that a generated route form edits and an agent tool describes, so neither
 /// disagrees with its `--help`: the route's own params less those pinned,
 /// and an argument per dynamic segment after its static prefix, the path a
-/// caller names it by, typed as the action's path param is and a string for
-/// one the scene alone names.
+/// caller names it by, of the type the action's path param or the document's
+/// input it supplies declares, and text where nothing declares one.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -45,15 +45,11 @@ pub struct RouteInputs {
 /// into the path.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteCapture {
-	/// The segment's name, the argument's key.
-	pub name: SmolStr,
-	/// Whether the segment may be omitted.
-	pub optional: bool,
-	/// Whether it takes the rest of the path.
-	pub greedy: bool,
-	/// The path param reading it, its type and description, `None` for one
-	/// the scene alone names, a string.
-	pub param: Option<ParamField>,
+	/// The segment, whose name is the argument's key.
+	segment: PathPatternSegment,
+	/// The param reading it, its type and description, the segment's text
+	/// where none declares it.
+	param: ParamField,
 }
 
 /// How [`RouteInputs::request`] writes each argument as a param.
@@ -94,10 +90,16 @@ impl RouteInputs {
 				.iter()
 				.skip(skip)
 				.map(|segment| RouteCapture {
-					name: segment.name().into(),
-					optional: segment.modifier().is_optional(),
-					greedy: segment.is_greedy(),
-					param: params.path_param(segment.name()).cloned(),
+					segment: segment.clone(),
+					param: params
+						.path_param(segment.name())
+						.cloned()
+						.unwrap_or_else(|| {
+							ParamField::of_capture(
+								segment.name(),
+								segment.modifier(),
+							)
+						}),
 				})
 				.collect(),
 			pinned,
@@ -184,19 +186,21 @@ impl RouteInputs {
 		let mut request = Request::get(format!("/{}", self.prefix));
 		let mut path = request.path().clone();
 		for capture in &self.captures {
-			let segments = match arguments.shift_remove(capture.name.as_str()) {
+			let name = capture.segment.name();
+			let segments = match arguments.shift_remove(name) {
 				Some(value) => capture.segments(value).map_err(|err| {
 					Self::refuse(format!(
-						"`{}` of `{}`: {err}",
-						capture.name, self.prefix
+						"`{name}` of `{}`: {err}",
+						self.prefix
 					))
 				})?,
 				None => Vec::new(),
 			};
-			if segments.is_empty() && !capture.optional {
+			if segments.is_empty() && !capture.segment.modifier().is_optional()
+			{
 				return Err(Self::refuse(format!(
-					"`{}` needs the argument `{}`",
-					self.prefix, capture.name
+					"`{}` needs the argument `{name}`",
+					self.prefix
 				)));
 			}
 			path.extend(segments);
@@ -308,53 +312,39 @@ impl RouteInputs {
 }
 
 impl RouteCapture {
-	/// The segments supplying `value`, a string's own where the scene alone
-	/// names the capture.
+	/// The segments supplying `value`, each inside the fixed text around the
+	/// capture.
 	fn segments(&self, value: Value) -> Result<Vec<SmolStr>> {
-		match (&self.param, value) {
-			(_, Value::Null) => Vec::new().xok(),
-			(Some(param), value) => param.segments(value),
-			(None, Value::Str(text)) if self.greedy => text
-				.split('/')
-				.filter(|segment| !segment.is_empty())
-				.map(SmolStr::from)
-				.collect::<Vec<_>>()
-				.xok(),
-			(None, Value::Str(text)) => vec![text].xok(),
-			(None, other) => bevybail!("expected a string, found {other}"),
-		}
+		self.param
+			.segments(value)?
+			.into_iter()
+			.map(|text| match self.segment.is_affixed() {
+				true => format!(
+					"{}{text}{}",
+					self.segment.prefix(),
+					self.segment.suffix()
+				)
+				.into(),
+				false => text,
+			})
+			.collect::<Vec<_>>()
+			.xok()
 	}
 
 	/// This capture as an argument.
 	fn argument(&self) -> NamedFieldSchema {
-		let is_list = self.greedy
-			&& self.param.as_ref().is_some_and(|param| !param.is_rest());
-		let what = match (self.greedy, is_list) {
-			(true, true) => "each one path segment",
-			(true, false) => "a path, its segments joined by `/`",
+		let what = match (self.segment.is_greedy(), self.param.is_rest()) {
+			(true, true) => "a path, its segments joined by `/`",
+			(true, false) => "each one path segment",
 			(false, _) => "one path segment",
 		};
-		if let Some(param) = &self.param {
-			let mut field = RouteInputs::argument(param);
-			field.description = match &field.description {
-				Some(description) => format!("{description} ({what})"),
-				None => format!("The `{}`, {what}.", self.name),
-			}
-			.xmap(SmolStr::from)
-			.xsome();
-			return field;
+		let mut field = RouteInputs::argument(&self.param);
+		field.description = match &field.description {
+			Some(description) => format!("{description} ({what})"),
+			None => format!("The `{}`, {what}.", self.segment.name()),
 		}
-		let string = ValueSchema::String(default());
-		let mut field = match self.optional {
-			true => NamedFieldSchema::new(
-				self.name.clone(),
-				ValueSchema::Optional(Box::new(string)),
-			)
-			.optional(),
-			false => NamedFieldSchema::new(self.name.clone(), string),
-		};
-		field.description =
-			Some(format!("The `{}`, {what}.", self.name).into());
+		.xmap(SmolStr::from)
+		.xsome();
 		field
 	}
 }
@@ -467,6 +457,12 @@ mod test {
 			"read",
 			default(),
 		);
+		inputs
+			.captures()
+			.iter()
+			.map(|capture| capture.segment.to_string_annotated())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![":book", ":page", "*tags"]);
 		let schema = inputs.schema();
 		schema
 			.fields
@@ -506,6 +502,35 @@ mod test {
 				.to_string()
 				.xpect_contains(reason);
 		}
+	}
+
+	/// A capture nothing declares is text, a url its one segment, and one
+	/// inside fixed text is written back inside it.
+	#[beet_core::test]
+	fn a_capture_nothing_declares_is_text() {
+		let path = |pattern: &str, value: Value| {
+			RouteInputs::new(
+				&default(),
+				&PathPattern::new(pattern).unwrap(),
+				"open",
+				default(),
+			)
+			.request(arguments(value), ArgumentEncoding::Text)
+			.map(|request| request.path().clone())
+		};
+		path("open/*target", value!({ "target": "a/b" }))
+			.unwrap()
+			.xpect_eq(vec!["open", "a", "b"]);
+		path("open/*target", value!({ "target": "http://a.example/b" }))
+			.unwrap()
+			.xpect_eq(vec!["open", "http://a.example/b"]);
+		path("open/@:handle", value!({ "handle": "beetlover" }))
+			.unwrap()
+			.xpect_eq(vec!["open", "@beetlover"]);
+		path("open/*target?", value!({}))
+			.unwrap()
+			.xpect_eq(vec!["open"]);
+		path("open/*target", value!({ "target": 1 })).xpect_err();
 	}
 
 	#[beet_core::test]

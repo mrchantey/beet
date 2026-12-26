@@ -285,6 +285,20 @@ impl GroupBook {
 			))
 	}
 
+	/// Refuse a change that leaves the group as `after`, with nobody to run
+	/// it where someone did.
+	fn check_admin(&self, after: &Self) -> Result {
+		match self.has_admin() && !after.has_admin() {
+			true => Err(PdsRefusal::new(
+				"LastConfigurer",
+				"that leaves the group with no admin: make someone else one \
+				 first",
+			)
+			.into()),
+			false => OK,
+		}
+	}
+
 	/// The spaces its index lists: each under its own policy that is not
 	/// unlisted, but for the two every group has.
 	fn listed(&self) -> impl Iterator<Item = &SpaceRef> {
@@ -338,6 +352,8 @@ impl GroupBook {
 			let (before, after) = changed(role);
 			if before.permissions == after.permissions
 				&& before.can_assign == after.can_assign
+				// a default role is given to whoever joins
+				&& before.default == after.default
 			{
 				continue;
 			}
@@ -602,18 +618,18 @@ impl HostedPds {
 					})
 					.map(|config| config.join_policy);
 				if !is_invited && policy != Some(JoinPolicy::Open) {
-					if policy != Some(JoinPolicy::Approval) {
-						return Err(refuse(
-							"JoinClosed",
-							"the group lets in only who it invites",
-						));
-					}
 					let table = self.rows.table::<HostedJoinRequest>();
 					if let Some(waiting) = table.get(person.as_str()).await? {
 						return JoinAnswer::Pending {
 							request: waiting.request,
 						}
 						.xok();
+					}
+					if policy != Some(JoinPolicy::Approval) {
+						return Err(refuse(
+							"JoinClosed",
+							"the group lets in only who it invites",
+						));
 					}
 					if table.get_all().await?.len() >= Self::MAX_WAITING {
 						return Err(refuse(
@@ -715,7 +731,7 @@ impl HostedPds {
 	}
 
 	/// Take `person` out of the group the account is, as they ask, which is
-	/// no history of theirs as being put out is.
+	/// no history of theirs as being put out is. One already out has left.
 	pub(super) async fn leave_group(&self, person: &Did) -> Result {
 		let members = GroupBook::members_repo(self);
 		let rkey = MembershipRecord::rkey_of(person)?;
@@ -725,11 +741,7 @@ impl HostedPds {
 				let mut batch = members.open_active().await?;
 				let Some(held) = members.value(&collection, &rkey).await?
 				else {
-					return Err(PdsRefusal::new(
-						"NotAMember",
-						format!("{person} is not in the group"),
-					)
-					.into());
+					return OK;
 				};
 				let delta = [RecordDelta {
 					collection: collection.clone(),
@@ -813,15 +825,7 @@ impl HostedPds {
 		if let Some(approver) = &self.approver {
 			before.check_records(&after, approver)?;
 		}
-		if before.has_admin() && !after.has_admin() {
-			return Err(PdsRefusal::new(
-				"LastConfigurer",
-				"that leaves the group with no admin: make someone else one \
-				 first",
-			)
-			.into());
-		}
-		OK
+		before.check_admin(&after)
 	}
 
 	/// Refuse a change to `space` itself, from being under `from` to `to`,
@@ -837,11 +841,7 @@ impl HostedPds {
 		if space.authority != self.did {
 			return OK;
 		}
-		let book = match &self.approver {
-			Some(approver) => GroupBook::of_member(self, approver).await?,
-			None => GroupBook::without_members(self).await?,
-		};
-		let Some(book) = book else {
+		let Some(book) = GroupBook::read(self).await? else {
 			return match &self.approver {
 				None => OK,
 				Some(approver) => MemberGrants::refuse(format!(
@@ -858,16 +858,19 @@ impl HostedPds {
 			)
 			.into());
 		}
-		match (&self.approver, to, policy) {
+		match (&self.approver, to, &policy) {
 			(Some(approver), Some(_), Some(policy)) => {
-				book.check_policy(space, &policy, approver)
+				book.check_policy(space, policy, approver)?;
 			}
 			(Some(_), Some(_), None) => MemberGrants::refuse(format!(
 				"a member keeps a group's space under `{}` alone",
 				GroupPolicy::NSID
-			)),
-			_ => OK,
+			))?,
+			_ => {}
 		}
+		let mut after = book.clone();
+		after.keep_space(space, to)?;
+		book.check_admin(&after)
 	}
 }
 
@@ -1207,6 +1210,11 @@ mod test {
 			// a role they may not give, or every one
 			(helper(), given(&[], &["admin"])),
 			(helper(), given(&[], &["*"])),
+			// a role given to whoever joins from here on
+			(RoleId::ADMIN, RoleRecord {
+				default: true,
+				..RoleRecord::admin()
+			}),
 			// a role that is not theirs to change, one made now among them
 			(RoleId::ADMIN, RoleRecord::member()),
 			(role("another"), given(&["repo:com.example.note"], &[])),
@@ -1336,6 +1344,20 @@ mod test {
 		] {
 			club(&as_bob).update_space(allowed).await.unwrap();
 		}
+		// two grants of one role say two things of it, whoever asks
+		let twice = policy(&|policy| {
+			policy
+				.grants
+				.push(RoleGrant::new(role("keeper")).with_write(true));
+		});
+		for hosted in [&as_bob, &hosted] {
+			club(hosted)
+				.update_space(twice.clone())
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("grants");
+		}
 		// its own two spaces stay, whoever asks
 		for space in [SpaceRef::members(hosted.did.clone())] {
 			let space = Pds::new(hosted.clone()).space(space).unwrap();
@@ -1345,6 +1367,31 @@ mod test {
 				space.update_space(SpacePolicy::personal()).await,
 			);
 		}
+	}
+
+	/// Nobody replaces what a group holds with an archive while acting as
+	/// it, an admin among them: it would pass every check of what they give.
+	#[beet_core::test]
+	async fn nobody_brings_an_archive_as_a_group() {
+		let hosted = group().await;
+		let public = hosted.export().await.unwrap();
+		let space = SpaceRef::members(hosted.did.clone());
+		let scoped = |hosted: &HostedPds| {
+			hosted
+				.with_scope(RepoScope::space(space.clone(), hosted.did.clone()))
+		};
+		let archive = scoped(&hosted).export_space().await.unwrap();
+		for member in [ada(), bob()] {
+			let acting = by(&hosted, member);
+			refused("NotAuthorized", acting.import(&public).await);
+			refused(
+				"NotAuthorized",
+				scoped(&acting).import_space(&archive).await,
+			);
+		}
+		// whoever runs the host may
+		hosted.import(&public).await.unwrap();
+		scoped(&hosted).import_space(&archive).await.unwrap();
 	}
 
 	#[beet_core::test]
@@ -1373,6 +1420,56 @@ mod test {
 			.await
 			.unwrap();
 		leave().await.unwrap();
+	}
+
+	/// Who runs the group only by what a space's policy grants stays too, a
+	/// change of that policy refused as one of their roles is.
+	#[beet_core::test]
+	async fn the_last_admin_by_a_policy_stays() {
+		let hosted = group().await;
+		let members = members(&hosted);
+		let steward = role("steward");
+		let (there, elsewhere): (Vec<_>, Vec<_>) = PermissionSet::ManageAdmin
+			.permissions()
+			.iter()
+			.map(|permission| SmolStr::new(permission))
+			.partition(|permission| {
+				permission.starts_with("space:org.atgrp.members")
+			});
+		let policy = |permissions: Vec<SmolStr>| {
+			SpacePolicy::of_group(&GroupPolicy {
+				grants: vec![
+					RoleGrant::new(RoleId::MEMBER).with_read(true),
+					RoleGrant::new(steward.clone())
+						.with_read(true)
+						.with_permissions(permissions),
+				],
+				..default()
+			})
+		};
+		members
+			.put(&Rkeyed::new(steward.rkey(), RoleRecord {
+				permissions: elsewhere,
+				can_assign: vec![RoleRecord::ANY.into()],
+				..default()
+			}))
+			.await
+			.unwrap();
+		members.update_space(policy(there.clone())).await.unwrap();
+		members
+			.put(&membership(&ada(), [steward.clone(), RoleId::MEMBER]))
+			.await
+			.unwrap();
+		for hosted in [hosted.clone(), by(&hosted, ada())] {
+			refused(
+				"LastConfigurer",
+				self::members(&hosted)
+					.update_space(policy(Vec::new()))
+					.await,
+			);
+		}
+		// one that leaves them it goes through
+		members.update_space(policy(there)).await.unwrap();
 	}
 
 	/// The index lists each space that is not unlisted, and is its host's to

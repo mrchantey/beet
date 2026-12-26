@@ -46,12 +46,12 @@ reload, Back and a shared link reopen it.
 	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
 	<Runtime name="beet-sw" platform="browser" features=["web_sw"]/>
 </Package>
-<CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
+<CallOnReady {(HttpServer, TuiServer, WindowServer, DomServer, SweepDescendants)}>
 	<!-- one entry, three launches: the site and the terminal run from the
 	     native binary, which carries the tui host, and the browser from the web
 	     runtime. Each launch names the one it has, so the entry keeps its shape
 	     on all three and refuses a binary that could paint on none. -->
-	<RequireCfg cfg="feature:tui || feature:web"/>
+	<RequireCfg cfg="feature:tui || feature:window || feature:web"/>
 	<Router {(Layout(Document("templates/EditorShell.bsx")), BootPolicy::Intent)}>
 		<!-- the store the browser reads this entry through, and at `/runtime`
 		     the runtimes the package declares, its page's and its service
@@ -77,7 +77,7 @@ reload, Back and a shared link reopen it.
 			     and the page says so because nothing else can. -->
 			<footer class="text-body-small" bx:token:color=$token:OnSurfaceVariant>
 				<span class="terminal-only">Tab moves · Enter activates · ↑↓ scrolls · Ctrl+C quits</span>
-				<span class="terminal-hidden">Tab moves · Enter activates · ↑↓ scrolls · edits stay in this browser</span>
+				<span class="terminal-hidden">Tab moves · Enter activates · ↑↓ scrolls · edits stay on this device</span>
 			</footer>
 		</Route>
 		<Route path="edit" {SceneEditorPage}>

@@ -452,6 +452,7 @@ mod test {
 	use crate::ui::test_ext::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_router::prelude::*;
 	use bevy::ecs::lifecycle::HookContext;
 	use bevy::ecs::world::DeferredWorld;
 
@@ -600,6 +601,34 @@ mod test {
 		navigate(&mut app, surface, "/stream/rust").await;
 		(held(app.world_mut()) != root).xpect_true();
 		stored(&store, "stream/rust").await.len().xpect_eq(1);
+	}
+
+	/// A surface that paints nothing holds its page as a terminal's does: its
+	/// window joins the held thread, hears the reply as it streams, and
+	/// leaves as the surface goes.
+	#[beet_core::test]
+	async fn an_unpainted_surface_holds_its_page() {
+		let (mut app, router, _) = pages().await;
+		let surface = app
+			.world_mut()
+			.spawn(PageHost::open_unpainted(router, "stream/rust"))
+			.id();
+		pump_until_yielding(&mut app, "joined", |world| {
+			page_windows(world)
+				.iter()
+				.any(|window| world.get::<PresentActors>(*window).is_some())
+		})
+		.await;
+		let window = window_of(app.world_mut(), surface);
+		pump_until(&mut app, "streamed to its window", |world| {
+			streams(world, window, "thinking")
+		});
+		app.world_mut().entity_mut(surface).despawn();
+		pump_until_yielding(&mut app, "torn down", |world| {
+			held(world).is_empty()
+		})
+		.await;
+		page_windows(app.world_mut()).xpect_empty();
 	}
 
 	/// A client disconnecting, its surface despawned as an ssh session's is,

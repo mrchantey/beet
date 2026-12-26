@@ -170,9 +170,12 @@ impl Client {
 				fs_ext::create_dir_private(dir)?;
 				None
 			}
-			None => Some(TempDir::new()?),
+			None => Some(BrowserProfile::new()?),
 		};
-		let profile = opts.user_data_dir.as_ref().or(owned_profile.as_deref());
+		let profile = opts
+			.user_data_dir
+			.as_ref()
+			.or(owned_profile.as_ref().map(BrowserProfile::path));
 		match self.driver {
 			Driver::Chromedriver => {
 				let mut args = vec![

@@ -1,11 +1,11 @@
 //! Reflect-field binding: a [`FieldRef`] targeting a field of an arbitrary
 //! component, bidirectionally, the generalization of the `Value`-component bind.
 //!
-//! A `<MyComponent value=$record:path>` writes the document value into `MyComponent.value`
+//! A `<ExampleComponent value=$record:path>` writes the document value into `ExampleComponent.value`
 //! and reads it back. The [`FieldRef`]'s synced [`Value`] is the intermediary: the
 //! document sync keeps `Value` in step with the document, and this layer keeps
 //! `Value` in step with a reflected component field, so the full chain is
-//! `document <-> Value <-> MyComponent.field`.
+//! `document <-> Value <-> ExampleComponent.field`.
 //!
 //! The bound component lives on the [`BindingTarget`]: the binding entity itself
 //! by default, or another entity (eg an attribute `Value` binding to its
@@ -46,8 +46,8 @@ use bevy::ecs::reflect::ReflectComponent;
 /// entity, by the component's [`DefId`] and a field path within it.
 ///
 /// Co-locate with a [`FieldRef`] (which supplies the [`Value`] and the document
-/// link): `(MyComponent::default(), FieldRef::new("path"), ReflectFieldRef::of::<MyComponent>("value")?)`
-/// binds document field `path` to `MyComponent.value`, both ways. Use
+/// link): `(ExampleComponent::default(), FieldRef::new("path"), ReflectFieldRef::of::<ExampleComponent>("value")?)`
+/// binds document field `path` to `ExampleComponent.value`, both ways. Use
 /// [`with_target`](Self::with_target) to bind a component on another entity.
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect, MapEntities)]
 #[reflect(Component, MapEntities)]
@@ -55,7 +55,7 @@ use bevy::ecs::reflect::ReflectComponent;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ReflectFieldRef {
 	/// The target component's def id, which a lowering resolves from the
-	/// name markup wrote, eg `MyComponent`.
+	/// name markup wrote, eg `ExampleComponent`.
 	pub component: DefId,
 	/// The field path within the component, eg `value` or `style.width`. Empty
 	/// binds the whole component value.
@@ -554,6 +554,49 @@ mod test {
 
 		let dial = world.query_once::<&Dial>()[0].clone();
 		dial.value.xpect_eq(7);
+	}
+
+	/// A component only an insert changes is inserted again, its observers
+	/// hearing each change and nothing else.
+	#[crate::test]
+	fn document_replaces_an_immutable_component() {
+		#[derive(Component, Reflect, Default, Clone, PartialEq, Debug)]
+		#[component(immutable)]
+		#[reflect(Component, Default)]
+		struct Plate {
+			text: SmolStr,
+			size: i64,
+		}
+		#[derive(Resource, Default)]
+		struct Inserts(usize);
+
+		let mut world = world();
+		world
+			.resource_mut::<AppTypeRegistry>()
+			.write()
+			.register::<Plate>();
+		world.init_resource::<Inserts>();
+		world.add_observer(
+			|_: On<Insert<Plate>>, mut inserts: ResMut<Inserts>| inserts.0 += 1,
+		);
+		let doc = world.spawn(Record::inline(value!({ "name": "beet" }))).id();
+		world.spawn((
+			ChildOf(doc),
+			Plate {
+				text: default(),
+				size: 3,
+			},
+			Value::default(),
+			FieldRef::new("name"),
+			ReflectFieldRef::of::<Plate>("text").unwrap(),
+		));
+		world.update_local();
+		world.update_local();
+		world.query_once::<&Plate>()[0].clone().xpect_eq(Plate {
+			text: "beet".into(),
+			size: 3,
+		});
+		world.resource::<Inserts>().0.xpect_eq(2);
 	}
 
 	#[crate::test]

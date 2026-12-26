@@ -109,7 +109,7 @@ impl SecretsGroup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretsOrigin {
 	/// The stack's name.
-	pub app: SmolStr,
+	pub stack_name: SmolStr,
 	/// The stack's stage.
 	pub stage: StageName,
 	/// The provider's region, where it has one.

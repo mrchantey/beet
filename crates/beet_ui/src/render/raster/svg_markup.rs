@@ -243,7 +243,7 @@ impl SvgLooks<'_, '_> {
 			&|token: &Token| {
 				self.rules
 					.resolve_untyped(entity, token, &mut memo.borrow_mut())?
-					.into_serde::<Color>()
+					.into_registered::<Color>()
 					.ok()
 					.map(|color| color.to_srgba())
 			},
