@@ -23,11 +23,13 @@ impl CliApp {
 		// registration, ie the one an unprefixed requirement resolves to.
 		app.world_mut()
 			.spawn(crate_registration!().with_skip_prefix());
-		// the windowed render path's window lifecycle + screenshot harness. The
-		// facade's `BeetPlugins` links winit windowless (a capability, not a
-		// window); the binary owns the lifecycle (escape/close-to-exit,
-		// `BEET_SCREENSHOT` capture).
-		#[cfg(all(not(target_arch = "wasm32"), feature = "winit"))]
+		// what the binary adds to the windows an entry opens: escape to leave a
+		// scene and the `BEET_SCREENSHOT` capture. The facade's `BeetPlugins`
+		// links the event loop, opens no window, and ends with the last.
+		#[cfg(all(
+			not(target_arch = "wasm32"),
+			any(feature = "winit", feature = "window")
+		))]
 		app.add_plugins(crate::prelude::render_window_plugin);
 		app
 	}

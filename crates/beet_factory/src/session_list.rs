@@ -503,7 +503,11 @@ mod test {
 			.spawn((
 				channel,
 				terminal,
-				PageHost::open(router, "sessions/r3/chat", UVec2::new(110, 40)),
+				PageHost::open(
+					router,
+					"sessions/r3/chat",
+					DoubleBuffer::new(UVec2::new(110, 40)),
+				),
 			))
 			.id();
 		frame_with(&mut app, surface, "r3, waiting")

@@ -1,23 +1,25 @@
-//! Scrollbar mouse interaction: hit-test a cursor cell to a scrollbar region and
-//! drive the container's scroll from track clicks and thumb drags.
+//! The scrollbars of every surface Beet paints: a press on one resolved to its
+//! track or its thumb, the track paging its container and the thumb dragging it.
 //!
-//! Sits alongside the pointer/scroll input in [`hit_test`](super::hit_test): the
-//! [`scrollbar_mouse`] system claims gutter presses (paging the track, dragging
-//! the thumb), and any press outside every gutter falls through to the normal
-//! pointer hit-test. The geometry it acts on is the shared
-//! [`scrollbar_geometry`](super::scrollbar_geometry), so a click lands exactly on
-//! the painted bar.
-
-use super::*;
-// pin `ScrollPosition` to beet_ui's own: bevy's same-named ui type arrives through
-// `beet_core::prelude` under `bevy_default` and would otherwise clash. It is the only
-// item used from `crate::prelude`, so the explicit import replaces the glob.
-use crate::prelude::ScrollPosition;
+//! The geometry it acts on is the paint's own, `scrollbar_geometry`, so a press
+//! lands on the bar that was drawn, and a press outside every gutter is left to
+//! [`pointer_input`].
+use crate::prelude::*;
+use crate::render::layout::AxisBar;
+use crate::render::layout::CharcellQuery;
+use crate::render::layout::CharcellTree;
+use crate::render::layout::ScrollbarGeometry;
+use crate::render::layout::resolve_contexts;
+use crate::render::layout::scrollbar_geometry;
 use beet_core::prelude::*;
+// bevy's same-named types arrive through `beet_core::prelude` under
+// `bevy_default`
+use crate::prelude::Pointer;
+use crate::prelude::ScrollPosition;
 use bevy::input::ButtonState;
+use bevy::input::mouse::MouseButton;
 use bevy::input::mouse::MouseButtonInput;
 use bevy::math::IVec2;
-use bevy::window::CursorMoved;
 
 /// The two scroll axes a scrollbar drives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +33,7 @@ enum ScrollAxis {
 /// Which part of a scrollbar a press landed on.
 #[derive(Debug, Clone, Copy)]
 enum ScrollbarRegion {
-	/// On the thumb: begin a drag, grabbing `grab` cells into the thumb.
+	/// On the thumb: begin a drag, grabbing `grab` units into the thumb.
 	Thumb { grab: i32 },
 	/// On the track before the thumb: page toward the start.
 	PageBackward,
@@ -49,41 +51,36 @@ struct ScrollbarHit {
 }
 
 /// An in-progress thumb drag, persisted across frames (press → move → release)
-/// as the [`scrollbar_mouse`] system's `Local` state.
-pub struct ScrollbarDrag {
+/// as the [`scrollbar_input`] system's `Local` state.
+pub(crate) struct ScrollbarDrag {
 	container: Entity,
 	axis: ScrollAxis,
-	/// Cells the cursor sat into the thumb when grabbed, kept under the cursor.
+	/// Units the cursor sat into the thumb when grabbed, kept under the cursor.
 	grab: i32,
 }
 
-/// Per-buffer scrollbar hit-test substrate: maps a cursor cell to the scrollbar
-/// region under it, reusing the shared [`scrollbar_geometry`] so a click lands
-/// exactly on the painted bar.
+/// Resolves a point on a surface to the scrollbar region under it.
 #[derive(SystemParam)]
-pub struct ScrollbarHitTest<'w, 's> {
+pub(crate) struct ScrollbarHitTest<'w, 's> {
 	charcell: CharcellQuery<'w, 's>,
 	tree: CharcellTree<'w, 's>,
-	roots: Query<'w, 's, Entity, With<DoubleBuffer>>,
 	surfaces: SurfaceContexts<'w, 's>,
 }
 
 impl ScrollbarHitTest<'_, '_> {
 	/// The screen-space scrollbar geometry of every scroll container within
-	/// `surface`'s buffer, so a press on one surface never drives another's bar.
+	/// `surface`, so a press on one surface never drives another's bar.
 	fn geometries_for(
 		&self,
 		surface: Entity,
 	) -> HashMap<Entity, ScrollbarGeometry> {
 		let mut map = HashMap::<Entity, ScrollbarGeometry>::default();
-		let (Ok(root), Some(surface_cx)) =
-			(self.roots.get(surface), self.surfaces.get(surface))
-		else {
+		let Some(surface_cx) = self.surfaces.get(surface) else {
 			return map;
 		};
-		let ordered = self.tree.pre_order(root);
+		let ordered = self.tree.pre_order(surface);
 		let contexts = resolve_contexts(
-			root,
+			surface,
 			&ordered,
 			&self.charcell,
 			&self.tree,
@@ -122,16 +119,19 @@ impl ScrollbarHitTest<'_, '_> {
 			})
 	}
 
-	/// The scrollbar press at `cell` within `surface`, if any.
+	/// The scrollbar press at `point` within `surface`, if any.
 	fn hit_surface(
 		&self,
 		surface: Entity,
-		cell: IVec2,
+		point: IVec2,
 	) -> Option<ScrollbarHit> {
+		let gutter = self.surfaces.get(surface)?.metrics.scrollbar;
 		for (container, geometry) in self.geometries_for(surface) {
-			// vertical bar: cursor column on the gutter line, row along the track
+			// vertical bar: across the right gutter, down the track
 			if let Some(bar) = geometry.vertical {
-				if let Some(region) = bar_region(&bar, cell.x, cell.y) {
+				if let Some(region) =
+					bar_region(&bar, gutter.x, point.x, point.y)
+				{
 					return Some(ScrollbarHit {
 						container,
 						axis: ScrollAxis::Y,
@@ -140,9 +140,11 @@ impl ScrollbarHitTest<'_, '_> {
 					});
 				}
 			}
-			// horizontal bar: cursor row on the gutter line, column along the track
+			// horizontal bar: down the bottom gutter, along the track
 			if let Some(bar) = geometry.horizontal {
-				if let Some(region) = bar_region(&bar, cell.y, cell.x) {
+				if let Some(region) =
+					bar_region(&bar, gutter.y, point.y, point.x)
+				{
 					return Some(ScrollbarHit {
 						container,
 						axis: ScrollAxis::X,
@@ -156,15 +158,16 @@ impl ScrollbarHitTest<'_, '_> {
 	}
 }
 
-/// Classify a press on `bar`: `cross` is the cursor's cross-axis coordinate
-/// (compared to the gutter line), `along` the along-axis coordinate (compared to
+/// Classify a press on `bar`, its gutter `breadth` across: `cross` is the
+/// cursor's cross-axis coordinate (compared to the gutter), `along` the along-axis coordinate (compared to
 /// the track and thumb spans). `None` when the cursor is off this bar.
 fn bar_region(
 	bar: &AxisBar,
+	breadth: u32,
 	cross: i32,
 	along: i32,
 ) -> Option<ScrollbarRegion> {
-	if cross != bar.line {
+	if cross < bar.line || cross >= bar.line + breadth as i32 {
 		return None;
 	}
 	if along < bar.track_start
@@ -203,13 +206,14 @@ fn set_axis_offset(offset: &mut IVec2, axis: ScrollAxis, value: i32) {
 /// scrollbar, like a browser: click the track to page toward the click, drag the
 /// thumb to scroll proportionally.
 ///
-/// Sits alongside [`scroll_input`](super::scroll_input) (wheel/keys). A press in a
-/// gutter pages or begins a thumb drag; a `CursorMoved` while dragging maps the
-/// cursor to a clamped offset; a release ends the drag. A press outside every
+/// Sits alongside [`scroll_input`] (wheel/keys), after [`pointer_input`] has
+/// placed the pointer. A press in a gutter pages or begins a thumb drag; a move
+/// while dragging maps the pointer to a clamped offset; a release ends the drag. A press outside every
 /// gutter is ignored here and falls through to the normal pointer hit-test.
-pub(crate) fn scrollbar_mouse(
+pub(crate) fn scrollbar_input(
 	mut buttons: MessageReader<MouseButtonInput>,
-	mut cursor: MessageReader<CursorMoved>,
+	pointers: Query<&Pointer>,
+	moved: Query<(Entity, &Pointer), Changed<Pointer>>,
 	// the hit-test reads ScrollPosition (via CharcellQuery), so it cannot coexist
 	// with the mutable write query; a ParamSet keeps the accesses disjoint.
 	mut params: ParamSet<(
@@ -217,24 +221,22 @@ pub(crate) fn scrollbar_mouse(
 		Query<&'static mut ScrollPosition>,
 	)>,
 	surfaces: Query<Entity>,
-	// drag + last cursor are kept per surface (window), so a drag on one SSH
-	// session never moves another's scrollbar.
+	// kept per surface (window), so a drag on one SSH session never moves
+	// another's scrollbar.
 	mut drag: Local<HashMap<Entity, ScrollbarDrag>>,
-	mut last_cursor: Local<HashMap<Entity, IVec2>>,
 ) {
 	// per-surface state outside the world outlives the surface it belongs to, so
 	// a closed session (an ssh client disconnecting) is pruned by hand.
 	drag.retain(|surface, _| surfaces.contains(*surface));
-	last_cursor.retain(|surface, _| surfaces.contains(*surface));
 	// phase 1 (read-only hit-test): collect the offset writes this frame implies.
 	let mut writes = Vec::<ScrollWrite>::new();
 	{
 		let hit_test = params.p0();
 		// a move while dragging maps the cursor along the track to a scroll offset.
-		for moved in cursor.read() {
-			let surface = moved.window;
-			let cell = vec2_to_cell(moved.position);
-			last_cursor.insert(surface, cell);
+		for (surface, pointer) in moved.iter() {
+			let Some(position) = pointer.position else {
+				continue;
+			};
 			let Some(state) = drag.get(&surface) else {
 				continue;
 			};
@@ -242,21 +244,30 @@ pub(crate) fn scrollbar_mouse(
 			else {
 				continue;
 			};
-			let along = axis_offset(cell, state.axis);
+			let along = axis_offset(position.as_ivec2(), state.axis);
 			writes.push(ScrollWrite::Set {
 				container: state.container,
 				axis: state.axis,
 				offset: bar.offset_at(along, state.grab),
 			});
 		}
-		for button in buttons.read() {
+		for button in buttons
+			.read()
+			.filter(|button| button.button == MouseButton::Left)
+		{
 			let surface = button.window;
 			match button.state {
 				ButtonState::Pressed => {
-					let Some(&cell) = last_cursor.get(&surface) else {
+					let Some(position) = pointers
+						.get(surface)
+						.ok()
+						.and_then(|pointer| pointer.position)
+					else {
 						continue;
 					};
-					let Some(hit) = hit_test.hit_surface(surface, cell) else {
+					let Some(hit) =
+						hit_test.hit_surface(surface, position.as_ivec2())
+					else {
 						continue;
 					};
 					match hit.region {
@@ -322,7 +333,7 @@ enum ScrollWrite {
 }
 
 impl ScrollWrite {
-	/// A page write from a scrollbar hit and a signed cell delta.
+	/// A page write from a scrollbar hit and a signed delta.
 	fn page(hit: &ScrollbarHit, delta: i32) -> Self {
 		Self::Page {
 			container: hit.container,
@@ -358,7 +369,7 @@ impl ScrollWrite {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "tui"))]
 mod test {
 	use super::*;
 	use crate::prelude::*;

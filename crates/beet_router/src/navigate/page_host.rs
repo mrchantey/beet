@@ -1,13 +1,14 @@
 //! Page hosts: the surfaces a [`LivePage`] is bound to, its tree painted into
-//! a persistent [`DoubleBuffer`] and re-rendered on navigation.
+//! a persistent buffer and re-rendered on navigation.
 //!
 //! The one-shot CLI path serializes a route's template tree to a string and
-//! despawns it. The live TUI instead keeps the rendered tree alive and paints it
-//! into a persistent [`DoubleBuffer`] each frame (via [`RealtimeParsePlugin`]),
+//! despawns it. A live surface instead keeps the rendered tree alive and paints
+//! it into a persistent buffer each frame (via [`RealtimeParsePlugin`]), a
+//! terminal's cells ([`DoubleBuffer`]) or a window's pixels (`PixelBuffer`),
 //! re-rendering when the surface's bound page changes. The injected
 //! difference is exactly the buffer target plus the persistent lifecycle, not a
 //! forked render path: the page tree is still built through the template
-//! substrate, and the charcell pipeline still walks it (here by reference, via a
+//! substrate, and the one layout still walks it (here by reference, via a
 //! [`Portal`] slot under the buffer host).
 
 use crate::prelude::*;
@@ -16,13 +17,12 @@ use beet_net::prelude::*;
 #[cfg(feature = "scene")]
 use beet_scene::prelude::*;
 use beet_ui::prelude::*;
-use bevy::math::UVec2;
 
 /// A live-render host (a "surface"): the [`Portal`] slot that transcludes the
 /// page currently bound to this surface, plus whatever paints it.
 ///
-/// A charcell surface is [`PageHost::bundle`], the slot under a
-/// [`DoubleBuffer`] the charcell pipeline paints into; the browser's
+/// A painted surface is [`PageHost::bundle`], the slot under the buffer its
+/// page is painted into, a terminal's cells or a window's pixels; the browser's
 /// [`DomHost`](crate::prelude::DomHost) is the slot alone, the document being
 /// its paint target. A [`Navigator`] co-located on the host calls
 /// `bind_surface_page` to point the slot at a built page; navigating rebinds
@@ -38,15 +38,16 @@ pub struct PageHost;
 pub struct PageSlot;
 
 impl PageHost {
-	/// Spawn a live-render host: a `size`-cell [`DoubleBuffer`] whose content is a
-	/// viewport-filling `auto` scroll container holding the [`Portal`] slot that
-	/// transcludes the surface's bound page.
+	/// A live-render host: `buffer`, the cells or pixels its surface is painted
+	/// in, whose content is a viewport-filling `auto` scroll container holding
+	/// the [`Portal`] slot that transcludes the surface's bound page. Its
+	/// [`Pointer`] is what the surface's input moves.
 	///
 	/// The scroll container is the page's scrollport (like the browser's scrollable
 	/// `<main>`): a page taller or wider than the viewport gets a scrollbar, a short
 	/// one does not. `bind_surface_page` points the inner slot at the bound page.
-	pub fn bundle(size: UVec2) -> impl Bundle {
-		(PageHost, DoubleBuffer::new(size), children![(
+	pub fn bundle(buffer: impl Component) -> impl Bundle {
+		(PageHost, buffer, Pointer::default(), children![(
 			Element::new("div"),
 			page_viewport_style(),
 			// the slot carries no `Portal` until a page is bound: absence is the
@@ -55,7 +56,7 @@ impl PageHost {
 		)])
 	}
 
-	/// A surface onto `router` opening at `url`, `size` cells large: a
+	/// A surface onto `router` opening at `url`, painted in `buffer`: a
 	/// [`Self::bundle`] host with an in-world [`Navigator`] co-located on it,
 	/// what `TuiServer` and `SshTuiServer` give each terminal, less the
 	/// terminal, which nothing needs while nothing reads input. Its pages are
@@ -65,9 +66,9 @@ impl PageHost {
 	pub fn open(
 		router: Entity,
 		url: impl Into<Url>,
-		size: UVec2,
+		buffer: impl Component,
 	) -> impl Bundle {
-		(Self::bundle(size), Navigator::in_world(router, url))
+		(Self::bundle(buffer), Navigator::in_world(router, url))
 	}
 
 	/// As [`Self::open`], painting nothing: its pages are built as live and
@@ -117,7 +118,8 @@ fn page_viewport_style() -> impl Bundle {
 /// Marks an `App` that paints live navigator pages into [`PageHost::bundle`]
 /// surfaces.
 ///
-/// Pairs with [`CharcellPlugin`] + [`RealtimeParsePlugin`] (the repaint loop) and
+/// Pairs with the plugin painting the surface's buffer ([`CharcellPlugin`],
+/// `PixelPlugin`), [`RealtimeParsePlugin`] (the repaint loop) and
 /// [`NavigatorPlugin`] (which navigates). The page-to-surface binding is direct (a
 /// [`Navigator`] calls `bind_surface_page` on its co-located host), so there is
 /// no per-frame sync system; what this plugin owns is the other end of that
@@ -441,7 +443,7 @@ mod test {
 		let mut app = live_app();
 		let host = app
 			.world_mut()
-			.spawn(PageHost::bundle(UVec2::new(40, 8)))
+			.spawn(PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))))
 			.id();
 
 		// initial page: Alpha
@@ -533,7 +535,7 @@ mod test {
 		let host = app
 			.world_mut()
 			.spawn((
-				PageHost::bundle(UVec2::new(40, 8)),
+				PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))),
 				Navigator::in_world(router, "alpha"),
 			))
 			.id();
@@ -576,7 +578,7 @@ mod test {
 		let host = app
 			.world_mut()
 			.spawn((
-				PageHost::bundle(UVec2::new(40, 8)),
+				PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))),
 				Navigator::in_world(router, "alpha"),
 				ChildOf(server),
 			))
@@ -623,7 +625,11 @@ mod test {
 			.flush();
 		let open = |app: &mut App| {
 			app.world_mut()
-				.spawn(PageHost::open(router, "alpha", UVec2::new(40, 8)))
+				.spawn(PageHost::open(
+					router,
+					"alpha",
+					DoubleBuffer::new(UVec2::new(40, 8)),
+				))
 				.id()
 		};
 		let host = open(&mut app);
@@ -759,14 +765,14 @@ mod test {
 		let first = app
 			.world_mut()
 			.spawn((
-				PageHost::bundle(UVec2::new(40, 8)),
+				PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))),
 				Navigator::in_world(router, "alpha"),
 			))
 			.id();
 		let second = app
 			.world_mut()
 			.spawn((
-				PageHost::bundle(UVec2::new(40, 8)),
+				PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))),
 				Navigator::in_world(router, "alpha"),
 			))
 			.id();
@@ -832,7 +838,7 @@ mod test {
 		let host = app
 			.world_mut()
 			.spawn((
-				PageHost::bundle(UVec2::new(40, 8)),
+				PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))),
 				Navigator::in_world(router, "alpha"),
 			))
 			.id();
@@ -862,7 +868,10 @@ mod test {
 		// the navigator is co-located on its page host
 		let host = app
 			.world_mut()
-			.spawn((PageHost::bundle(UVec2::new(40, 8)), Navigator::default()))
+			.spawn((
+				PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))),
+				Navigator::default(),
+			))
 			.id();
 		// drive the async on_add navigation until the surface slot is bound
 		drive_while(&mut app, 200, |app| {
@@ -894,14 +903,14 @@ mod test {
 		let host_a = app
 			.world_mut()
 			.spawn((
-				PageHost::bundle(UVec2::new(40, 8)),
+				PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))),
 				Navigator::in_world(router, "alpha"),
 			))
 			.id();
 		let host_b = app
 			.world_mut()
 			.spawn((
-				PageHost::bundle(UVec2::new(40, 8)),
+				PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))),
 				Navigator::in_world(router, "beta"),
 			))
 			.id();
@@ -935,7 +944,7 @@ mod test {
 	fn spawn_surface(app: &mut App, router: Entity, path: &str) -> Entity {
 		app.world_mut()
 			.spawn((
-				PageHost::bundle(UVec2::new(40, 8)),
+				PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))),
 				Navigator::in_world(router, path),
 			))
 			.id()
@@ -1035,7 +1044,7 @@ mod test {
 		let mut app = live_app();
 		let host = app
 			.world_mut()
-			.spawn(PageHost::bundle(UVec2::new(40, 8)))
+			.spawn(PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))))
 			.id();
 		let bytes = MediaBytes::new_markdown("# Hello");
 		let page = parse_page(app.world_mut(), bytes).unwrap();
