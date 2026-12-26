@@ -1269,6 +1269,47 @@ mod test {
 		}
 	}
 
+	/// A package is told apart from its path dependency where both are entered
+	/// by a document of one name.
+	///
+	/// REGRESSION: a browser runtime, which reads the compiled form alone,
+	/// refused a package depending on another by path as two packages.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn opens_the_package_and_never_its_dependency() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let store = test_package::store(&[
+			(
+				"main.bsx",
+				r#"<Package name="desk" version="0.1.0"><Dependency path="widgets"/></Package><Router/>"#,
+			),
+			(
+				"widgets/main.bsx",
+				r#"<Package name="widgets" version="0.1.0"/><Router/>"#,
+			),
+		])
+		.await;
+		load(
+			&mut world,
+			ResolvedEntry::source(store.clone(), fwd_path!("main.bsx")),
+		)
+		.await
+		.unwrap();
+		open_compiled(
+			&store,
+			&fwd_path!("main.bsx"),
+			BlobCache::new(BlobStore::temp()),
+		)
+		.await
+		.unwrap()
+		.unwrap()
+		.package()
+		.package()
+		.name
+		.as_str()
+		.xpect_eq("desk");
+	}
+
 	/// The readiness gate settles and returns once the entry has nothing pending.
 	/// This entry has no `<RoutesFolder>` and uses nothing, so it is ready the
 	/// moment the load returns; the gate must return rather than hang.

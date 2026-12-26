@@ -1,0 +1,2 @@
+<StringField name="key"/>
+<EchoView aria-label="an echo" {View{subject:$prop:key}}/>
