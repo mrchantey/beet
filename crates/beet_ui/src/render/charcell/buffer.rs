@@ -97,16 +97,9 @@ pub trait AsBuffer {
 		entity: Entity,
 		clip: Clip,
 	) {
-		for (ch, col, w) in text_ext::place_chars(text) {
+		for (symbol, col, w) in text_ext::place_symbols(text) {
 			let (col, w) = (col as i32, w as i32);
 			let cell_pos = IVec2::new(pos.x + col, pos.y);
-			if unicode_width(ch) == 0 {
-				// one with nothing before it has nothing to be drawn over
-				if w > 0 {
-					self.join_mark(cell_pos, ch, clip);
-				}
-				continue;
-			}
 			// a wide glyph displays 2 columns, so stop before one that can't fit
 			// both rather than overflowing the right edge by a column.
 			if cell_pos.x + w > self.size().x as i32 {
@@ -116,7 +109,7 @@ pub trait AsBuffer {
 			// keeping the page/code surface fill rather than punching a hole.
 			self.set_composite_clipped(
 				cell_pos,
-				Cell::new(ch.to_string(), style.clone(), entity),
+				Cell::new(symbol, style.clone(), entity),
 				clip,
 			);
 			// placeholder for the trailing column of a wide character
@@ -132,20 +125,6 @@ pub trait AsBuffer {
 					clip,
 				);
 			}
-		}
-	}
-
-	/// Draw the combining mark `ch` over the character at signed `pos`, where
-	/// one was written.
-	fn join_mark(&mut self, pos: IVec2, ch: char, clip: Clip) {
-		let Some(mut cell) =
-			clip.cell(pos).and_then(|pos| self.get(pos)).cloned()
-		else {
-			return;
-		};
-		if let Some(symbol) = &mut cell.symbol {
-			*symbol = format!("{symbol}{ch}").into();
-			self.set_clipped(pos, cell, clip);
 		}
 	}
 

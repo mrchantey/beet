@@ -89,6 +89,11 @@ impl ContentUnit {
 		size * self.subject / self.surface
 	}
 
+	/// How much of the subject `delta` of the surface crosses.
+	pub fn scale(&self, delta: Vec2) -> Vec2 {
+		delta * self.subject.as_vec2() / self.surface.as_vec2()
+	}
+
 	/// The place on the subject of the unit of the surface at `position`,
 	/// both from the content's top left: the subject's unit it falls in,
 	/// or the pixel in its middle where it covers several.
@@ -138,6 +143,9 @@ pub struct SubjectPoint {
 	/// edge, on the view's border and everywhere off it, as a drag that began
 	/// on it ends.
 	pub shown: bool,
+	/// How much of the subject a pixel of the screen crosses, in its cells or
+	/// its pixels.
+	pub per_screen_px: Vec2,
 }
 
 /// The box `size` takes from the `origin` of a [`ContentPlace`].

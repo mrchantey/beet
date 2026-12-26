@@ -44,6 +44,26 @@ pub(crate) fn place_chars(
 	})
 }
 
+/// Each symbol of `text`, a character with every mark drawn over it, with the
+/// column it starts at and the columns it takes. A mark with nothing before it
+/// has nothing to be drawn over, and is none.
+pub(crate) fn place_symbols(
+	text: &str,
+) -> impl Iterator<Item = (SmolStr, u32, u32)> {
+	let mut chars = place_chars(text).peekable();
+	core::iter::from_fn(move || {
+		let is_mark = |(ch, ..): &(char, u32, u32)| unicode_width(*ch) == 0;
+		while chars.next_if(is_mark).is_some() {}
+		let (ch, column, width) = chars.next()?;
+		let symbol = core::iter::once(ch)
+			.chain(core::iter::from_fn(|| {
+				chars.next_if(is_mark).map(|(mark, ..)| mark)
+			}))
+			.collect();
+		Some((symbol, column, width))
+	})
+}
+
 /// Whether `ch` draws nothing: a space, a control or one Unicode has ignored
 /// wherever it is not acted on, ie a joiner or a variation selector.
 pub(crate) fn is_blank(ch: char) -> bool {
@@ -78,5 +98,12 @@ mod test {
 			.map(|(_, column, width)| (column, width))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![(0, 1), (0, 1), (1, 2), (1, 2), (3, 1)]);
+		place_symbols("\u{301}e\u{301}\u{302}中a")
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				("e\u{301}\u{302}".into(), 0, 1),
+				("中".into(), 1, 2),
+				("a".into(), 3, 1),
+			]);
 	}
 }

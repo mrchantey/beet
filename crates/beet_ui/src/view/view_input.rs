@@ -12,6 +12,8 @@ use bevy::input::mouse::MouseButton;
 #[cfg(feature = "surface_input")]
 use bevy::input::mouse::MouseButtonInput;
 #[cfg(feature = "surface_input")]
+use bevy::input::mouse::MouseScrollUnit;
+#[cfg(feature = "surface_input")]
 use bevy::input::mouse::MouseWheel;
 #[cfg(feature = "surface_input")]
 use bevy::math::IVec2;
@@ -237,7 +239,7 @@ pub(super) struct PointedViews<'w, 's> {
 		'w,
 		's,
 		(
-			Option<&'static ViewHistory>,
+			Option<&'static ViewScrollRoom>,
 			Option<&'static ScrollPosition>,
 		),
 		With<SubjectRef>,
@@ -265,15 +267,15 @@ impl PointedViews<'_, '_> {
 			.map(|point| (view, point))
 	}
 
-	/// Whether `view` scrolls its own history by a wheel turned `delta`, once
+	/// Whether `view` scrolls through its subject by a wheel turned `delta`, once
 	/// its box is scrolled as far as it goes that way.
 	fn scrolls(&self, view: Entity, delta: Vec2) -> bool {
-		let Ok((Some(history), scroll)) = self.views.get(view) else {
+		let Ok((Some(room), scroll)) = self.views.get(view) else {
 			return false;
 		};
 		let offset = scroll.map(|scroll| scroll.offset.y).unwrap_or_default();
-		(delta.y > 0. && history.above > 0 && offset == 0)
-			|| (delta.y < 0. && history.below > 0)
+		(delta.y > 0. && room.above > 0 && offset == 0)
+			|| (delta.y < 0. && room.below > 0)
 	}
 }
 
@@ -471,20 +473,23 @@ pub(super) fn take_subject_pointer(
 			let window = wheel.window;
 			let position = position_on(&moved_to, window);
 			let delta = Vec2::new(wheel.x, wheel.y);
-			let kind = PointerInputKind::Scrolled {
+			let kind = |point: SubjectPoint| PointerInputKind::Scrolled {
 				unit: wheel.unit,
-				delta,
+				delta: match wheel.unit {
+					MouseScrollUnit::Line => delta,
+					MouseScrollUnit::Pixel => delta * point.per_screen_px,
+				},
 			};
 			if let Some((view, point)) = position
 				.and_then(|position| over(&pointed, &views, window, position))
 				.filter(|(_, point)| point.shown)
 			{
-				send(&mut views, (window, view), point.position, kind);
+				send(&mut views, (window, view), point.position, kind(point));
 			} else if let Some((view, point)) = position
 				.and_then(|position| pointed.at(window, position))
 				.filter(|(view, _)| pointed.scrolls(*view, delta))
 			{
-				tell((window, view), point.position, kind);
+				tell((window, view), point.position, kind(point));
 			} else {
 				return Some(event);
 			}

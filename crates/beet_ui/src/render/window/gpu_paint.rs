@@ -475,7 +475,7 @@ impl NodeBuilder<'_, '_> {
 		multiple: u32,
 		color: Rgba8,
 	) -> Option<ExtractedUiNode> {
-		let advance = face.glyph_size().x as f32;
+		let advance = face.cell_size().x as f32;
 		let color = LinearRgba::from_u8_array(color.0);
 		let glyphs = text_ext::place_chars(text)
 			.filter_map(|(ch, column, columns)| {

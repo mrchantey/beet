@@ -3,26 +3,23 @@
 //! scrolled back, selected and found again after its history passed by.
 use super::*;
 use crate::prelude::*;
-use crate::render::test_host::TestHost;
-use crate::style::material::MaterialStylePlugin;
 use crate::style::properties::*;
 use crate::style::*;
+use crate::view::two_surfaces::TwoSurfaces;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use beet_scene::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
-use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::MouseScrollUnit;
 use bevy::input::mouse::MouseWheel;
 use bevy::input::touch::TouchPhase;
 
-/// A terminal, a panel of pixels and a session, whoever runs the package at
-/// both and the owner of the session.
+/// A session on a bench of two surfaces, its owner at both.
+#[derive(Deref, DerefMut)]
 struct Bench {
-	host: TestHost,
-	panel: Entity,
+	#[deref]
+	surfaces: TwoSurfaces,
 	session: Entity,
 	script: ScriptedPty,
 	/// All the program was typed.
@@ -35,14 +32,12 @@ impl Bench {
 
 	/// A session of `size` keeping `history` rows.
 	fn new(size: PtySize, history: usize) -> Self {
-		let mut host = TestHost::sized(UVec2::new(40, 8));
-		host.app.install_types::<(
-			PixelPlugin,
-			MaterialStylePlugin,
-			PtySessionPlugin,
-			PtyViewPlugin,
-		)>();
-		let world = host.app.world_mut();
+		let mut surfaces = TwoSurfaces::new(UVec2::new(40, 8), Self::PANEL);
+		surfaces
+			.host
+			.app
+			.install_types::<(PtySessionPlugin, PtyViewPlugin)>();
+		let world = surfaces.world();
 		world.global_mut().get_or_init::<RuleSet>().extend_rules([
 			Rule::class("bench")
 				.with_value(Height, Length::ViewportHeight(100.))
@@ -51,16 +46,6 @@ impl Bench {
 				.with_selector(Selector::state(View::ANY))
 				.with_value(Height, Length::Percent(100.)),
 		]);
-		world
-			.entity_mut(host.host)
-			.insert(SurfaceCaller(Caller::Package));
-		let panel = world
-			.spawn((
-				PixelBuffer::new(Self::PANEL, PixelFormat::Rgb888),
-				SurfaceRef::self_referential(),
-				SurfaceCaller(Caller::Package),
-			))
-			.id();
 		let (process, script) = ScriptedPty::new();
 		let (session, _) = PtySession::spawn(
 			world,
@@ -75,21 +60,16 @@ impl Bench {
 			.entity_mut(session)
 			.insert(TerminalEmulator::new(size).with_history(history));
 		Self {
-			host,
-			panel,
+			surfaces,
 			session,
 			script,
 			typed: default(),
 		}
 	}
 
-	fn world(&mut self) -> &mut World { self.host.app.world_mut() }
-
 	/// Lets the script and the world take up what they were given.
 	async fn settle(&mut self) {
-		for _ in 0..8 {
-			AsyncRunner::step(&mut self.host.app).await;
-		}
+		AsyncRunner::settle_async_tasks(self.world()).await;
 	}
 
 	async fn print(&mut self, text: &str) {
@@ -100,14 +80,13 @@ impl Bench {
 	/// What the program was typed since this was last asked.
 	async fn typed(&mut self) -> String {
 		self.settle().await;
-		let script = &self.script;
 		while let Some(Some(bytes)) =
-			beet_core::exports::futures_lite::future::poll_once(script.typed())
-				.await
+			beet_core::exports::futures_lite::future::poll_once(
+				self.script.typed(),
+			)
+			.await
 		{
 			self.typed.push_str(core::str::from_utf8(&bytes).unwrap());
-			// a write is taken up only once the one before it is
-			AsyncRunner::step(&mut self.host.app).await;
 		}
 		core::mem::take(&mut self.typed)
 	}
@@ -130,42 +109,15 @@ impl Bench {
 	/// view.
 	async fn open(&mut self, surface: Entity) -> (Entity, Entity) {
 		let session = self.session;
-		let world = self.world();
-		let key = world.get::<Subject>(session).unwrap().key.clone();
-		let body = BsxParser::body(
-			world,
+		let key = self.world().get::<Subject>(session).unwrap().key.clone();
+		let page = self.spawn_page(
+			ChildOf(surface),
 			&format!(
 				r#"<div class="bench"><PtyView aria-label="a shell" {{View{{subject:"{key}"}}}}>gone</PtyView></div>"#
 			),
-		)
-		.unwrap();
-		let page = world.spawn(ChildOf(surface)).id();
-		world.entity_mut(page).insert_template(body).unwrap();
+		);
 		self.settle().await;
-		let view = self
-			.world()
-			.with_state::<(Query<Entity, With<PtyView>>, SurfaceQuery), _>(
-				|(views, surfaces)| {
-					views
-						.iter()
-						.find(|view| surfaces.matches(*view, surface))
-						.unwrap()
-				},
-			);
-		(page, view)
-	}
-
-	/// Moves the pointer of `surface` to `position`, in its own units.
-	fn move_to(&mut self, surface: Entity, position: (f32, f32)) {
-		self.world().with_state::<PointerWriter, _>(|mut writer| {
-			writer.moved(surface, position.into());
-		});
-	}
-
-	fn button(&mut self, surface: Entity, state: ButtonState) {
-		self.world().with_state::<PointerWriter, _>(|mut writer| {
-			writer.button(surface, MouseButton::Left, state);
-		});
+		(page, self.find::<PtyView>(surface).unwrap())
 	}
 
 	async fn click(&mut self, surface: Entity) {
@@ -242,17 +194,10 @@ impl Bench {
 			.collect::<Vec<_>>();
 		for ((logical_key, key_code), state) in edges {
 			let text = match &logical_key {
-				Key::Character(text) => Some(text.clone()),
-				_ => None,
+				Key::Character(text) => text.clone(),
+				_ => default(),
 			};
-			self.world().write_message(KeyboardInput {
-				key_code,
-				logical_key,
-				state,
-				text,
-				repeat: false,
-				window: surface,
-			});
+			self.key(surface, key_code, logical_key, &text, state);
 		}
 		self.settle().await;
 	}
@@ -283,16 +228,7 @@ impl Bench {
 
 	fn holder(&mut self) -> Option<Entity> {
 		let session = self.session;
-		self.world()
-			.get::<LeaseHolder>(session)
-			.map(LeaseHolder::view)
-	}
-
-	/// The panel as a picture.
-	fn picture(&mut self) -> Raster {
-		let panel = self.panel;
-		let buffer = self.world().get::<PixelBuffer>(panel).unwrap();
-		Raster::from_rgba(buffer.size(), &buffer.to_rgba()).unwrap()
+		self.holder_of(session)
 	}
 }
 
@@ -384,7 +320,7 @@ async fn names_the_rows_nobody_saw() {
 	// row 0 was printed on the prompt's line, which was seen
 	bench
 		.world()
-		.get::<PtyMissed>(view)
+		.get::<PtyRowsGone>(view)
 		.unwrap()
 		.rows()
 		.clone()
@@ -393,14 +329,94 @@ async fn names_the_rows_nobody_saw() {
 		.host
 		.frame_plain()
 		.replace('\n', " ")
-		.xpect_contains("Lines 2 to 27 are");
+		.xpect_contains("Rows 2 to 27 are");
 	// and what is kept is there to scroll to
 	bench.wheel(surface, 9).await;
 	bench.rows(view)[0].clone().xpect_eq("row 27");
 
 	let panel = bench.panel;
 	let (_, watching) = bench.open(panel).await;
-	bench.world().get::<PtyMissed>(watching).xpect_none();
+	bench.world().get::<PtyRowsGone>(watching).xpect_none();
+}
+
+/// Rows go unseen while the one view open is scrolled back, and one opened
+/// over a program covering the screen says so once it is uncovered.
+#[beet_core::test]
+async fn names_them_once_uncovered() {
+	let mut bench = Bench::new(size(20, 4), 10);
+	let (terminal, panel) = (bench.host.host, bench.panel);
+	let (page, _) = bench.open(terminal).await;
+	bench.print(&numbered(0..20)).await;
+	bench.wheel(terminal, 1).await;
+	bench.print(&numbered(20..24)).await;
+	bench.world().entity_mut(page).despawn();
+	bench.settle().await;
+	bench.print(&numbered(24..40)).await;
+	bench.print("\x1b[?1049h\x1b[Hbeets").await;
+
+	let (_, view) = bench.open(panel).await;
+	bench.world().get::<PtyRowsGone>(view).xpect_none();
+	bench.print("\x1b[?1049l").await;
+	bench
+		.world()
+		.get::<PtyRowsGone>(view)
+		.unwrap()
+		.rows()
+		.clone()
+		.xpect_eq(21..27);
+}
+
+/// REGRESSION: a view scrolled back was told rows were gone as its terminal
+/// grew wide, though history only took fewer to hold the same lines.
+#[beet_core::test]
+async fn a_wider_terminal_loses_no_rows() {
+	let mut bench = Bench::new(size(20, 4), 100);
+	let (terminal, session) = (bench.host.host, bench.session);
+	let (_, view) = bench.open(terminal).await;
+	let line = "a line of thirty characters 30";
+	bench.print(&format!("{line}\r\n").repeat(20)).await;
+	bench.wheel(terminal, 9).await;
+	PtySession::apply_size(&mut bench.world().entity_mut(session), size(40, 4))
+		.unwrap();
+	bench.settle().await;
+	bench.world().get::<PtyRowsGone>(view).xpect_none();
+	bench.rows(view)[0].clone().xpect_eq(line);
+}
+
+/// A trackpad scrolls by the pixels it says, a part of a row kept for its
+/// next, and a program reading the pointer is told of whole notches.
+#[beet_core::test]
+async fn a_trackpad_scrolls_by_its_pixels() {
+	let mut bench = Bench::new(size(20, 4), 100);
+	let panel = bench.panel;
+	let (_, view) = bench.open(panel).await;
+	bench.print(&numbered(0..40)).await;
+	let turn = |bench: &mut Bench, y: f32| {
+		bench.move_to(panel, (1., 1.));
+		bench.world().with_state::<PointerWriter, _>(|mut writer| {
+			writer.wheel(MouseWheel {
+				unit: MouseScrollUnit::Pixel,
+				x: 0.,
+				y,
+				phase: TouchPhase::Moved,
+				window: panel,
+			});
+		});
+	};
+	// a row of the panel's face is twenty pixels
+	for (pixels, first) in [(15., "row 37"), (15., "row 36"), (-30., "row 37")]
+	{
+		turn(&mut bench, pixels);
+		bench.settle().await;
+		bench.rows(view)[0].clone().xpect_eq(first);
+	}
+	bench.click(panel).await;
+	bench.print("\x1b[?1000h\x1b[?1006h").await;
+	bench.typed().await.xpect_eq("");
+	turn(&mut bench, 40.);
+	bench.typed().await.xpect_eq("");
+	turn(&mut bench, 80.);
+	bench.typed().await.xpect_eq("\x1b[<64;1;1M".repeat(2));
 }
 
 /// Scrolled back, a view stays on its rows while the program prints, until
@@ -429,13 +445,13 @@ async fn keeps_its_place_in_history() {
 	bench.print(&numbered(23..30)).await;
 	bench
 		.world()
-		.get::<PtyMissed>(scrolled)
+		.get::<PtyRowsGone>(scrolled)
 		.unwrap()
 		.rows()
 		.clone()
 		.xpect_eq(11..17);
 	bench.rows(scrolled)[0].clone().xpect_eq("row 27");
-	bench.world().get::<PtyMissed>(following).xpect_none();
+	bench.world().get::<PtyRowsGone>(following).xpect_none();
 
 	// a page at a time by the keys, and back by typing
 	bench.click(terminal).await;
@@ -496,14 +512,8 @@ async fn selects_in_one_view() {
 	selection(&mut bench, on_terminal).xpect_false();
 	bench.wheel(terminal, 1).await;
 	bench.typed().await.xpect_eq("\x1b[<64;2;2M");
-	bench.world().write_message(KeyboardInput {
-		key_code: KeyCode::ShiftLeft,
-		logical_key: Key::Shift,
-		state: ButtonState::Pressed,
-		text: None,
-		repeat: false,
-		window: terminal,
-	});
+	let shift = (KeyCode::ShiftLeft, Key::Shift);
+	bench.key(terminal, shift.0, shift.1, "", ButtonState::Pressed);
 	bench.drag(terminal, (1., 0.), (3., 0.)).await;
 	bench.typed().await.xpect_eq("");
 	selection(&mut bench, on_terminal).xpect_true();
@@ -568,7 +578,7 @@ async fn tells_a_program_its_user_is_there() {
 }
 
 /// The last screen of a program that ended stays, saying how, until its owner
-/// closes it.
+/// removes it.
 #[beet_core::test]
 async fn shows_how_it_ended() {
 	let mut bench = Bench::new(size(40, 8), 10);
@@ -581,7 +591,7 @@ async fn shows_how_it_ended() {
 	bench
 		.rows(view)
 		.join("\n")
-		.xpect_contains("[ended with 3, Enter closes this]")
+		.xpect_contains("[ended with 3, Enter removes this]")
 		.xnot()
 		.xpect_contains("half drawn");
 	bench.letter(surface, "a").await;

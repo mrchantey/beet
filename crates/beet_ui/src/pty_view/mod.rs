@@ -11,9 +11,9 @@
 //!     lease["the view holding the lease"] -->|keys, pointer, pastes, size| program
 //! ```
 //!
-//! # The session is the terminal
+//! # The PTY session is the terminal
 //!
-//! [`PtyViewPlugin`] gives every session of its runtime an emulator and makes
+//! [`PtyViewPlugin`] gives every PTY session of its runtime an emulator and makes
 //! it a [`Subject`] named by its [`PtySessionKey`], whether or not a view is
 //! ever opened. The emulator alone answers what the program asks its
 //! terminal, as it reads the question, so with no view open a program is
@@ -25,8 +25,11 @@
 //!
 //! ```bsx
 //! <StringField name="key"/>
-//! <PtyView {View{subject:$prop:key}}/>
+//! <PtyView bx:token:height=ViewportHeight(100) {View{subject:$prop:key}}/>
 //! ```
+//!
+//! The height is what the program's rows follow. Without one the view is as
+//! tall as the screen it shows, which then keeps the rows it has.
 //!
 //! # What is a view's own
 //!
@@ -40,20 +43,25 @@
 //!   and typing returns it to the present. The wheel is the program's
 //!   instead where it reads the pointer or covers the screen, ie a pager.
 //! - **Its selection.** A drag selects, and letting go copies what is selected
-//!   to the clipboard of whoever is at the surface. With the program reading
+//!   to the surface's clipboard, a terminal's client's or a window's machine's.
+//!   A panel has none, and what is selected there is only shown. With the program reading
 //!   the pointer, `Shift` selects regardless.
 //!
-//! A session keeps a bounded history. A view opened after rows that nobody saw
-//! left it, or left on rows as they do, is told which ([`PtyMissed`]) and shows
-//! the present.
+//! A PTY session's terminal keeps the last 10,000 rows
+//! ([`TerminalEmulator::DEFAULT_HISTORY`]), apart from the bytes its
+//! [`PtyLog`] keeps for whoever reads those. A view opened after rows nobody
+//! saw left it, or scrolled back to rows as they do, is told which
+//! ([`PtyRowsGone`]) and shows the present.
 //!
 //! # When its program ends
 //!
-//! The session stays for a while with its last screen and how it ended, and
-//! `Enter` in the view holding the lease closes it, after which the view shows
+//! The PTY session stays for a while with its last screen and how it ended, and
+//! `Enter` in the view holding the lease removes it, after which the view shows
 //! its own children, as of any subject gone.
 //!
+//! [`PtyLog`]: beet_net::prelude::PtyLog
 //! [`PtySession`]: beet_net::prelude::PtySession
+//! [`TerminalEmulator::DEFAULT_HISTORY`]: crate::prelude::TerminalEmulator::DEFAULT_HISTORY
 //! [`PtySessionKey`]: beet_net::prelude::PtySessionKey
 //! [`Subject`]: crate::prelude::Subject
 //! [`PrivateSubject`]: crate::prelude::PrivateSubject
