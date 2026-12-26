@@ -495,6 +495,7 @@ mod test {
 
 	/// A takedown hides one record, one version of it or all an account
 	/// wrote, until it lapses, never the group's own nor a confirmation.
+	#[cfg(feature = "dag_cbor")]
 	#[crate::test]
 	fn takes_down() {
 		let now = Timestamp::now();
