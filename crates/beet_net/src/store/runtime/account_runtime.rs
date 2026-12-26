@@ -1868,6 +1868,28 @@ mod test {
 		providers.held(SECOND).await.len().xpect_eq(2);
 	}
 
+	/// A removal made late is asked about on a device that never held what was
+	/// removed, before and after it hears of the records.
+	#[beet_core::test]
+	async fn a_late_removal_is_asked_about_on_a_new_device() {
+		let providers = Providers::new();
+		let [laptop, phone] = begun(&providers).await;
+		providers.copy(FIRST, 1).await;
+		providers.vanish(FIRST);
+		phone.runtime().move_from_copy(SECOND).await.unwrap();
+		providers.return_all();
+		laptop.remove("water").await;
+		laptop.sync().await;
+		let tablet = providers.device();
+		for _ in 0..2 {
+			let late = tablet.0.runtime_sync().unwrap().late().await.unwrap();
+			late.len().xpect_eq(1);
+			late[0].key.as_str().xpect_eq("water");
+			late[0].stored().unwrap().is_none().xpect_true();
+			tablet.sync().await;
+		}
+	}
+
 	/// More changed late than is read at once is asked about in turns, none of
 	/// it holding a device up.
 	#[beet_core::test(timeout_ms = 120_000)]

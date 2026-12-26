@@ -13,7 +13,9 @@ use beet_core::prelude::*;
 #[require(ServeDidDocument, SharedRoute)]
 pub struct DidServices(
 	Arc<
-		dyn Fn(AsyncEntity) -> SendBoxedFuture<Result<Option<ServedDid>>>
+		dyn Fn(
+				AsyncEntity,
+			) -> MaybeSendBoxedFuture<'static, Result<Option<ServedDid>>>
 			+ Send
 			+ Sync,
 	>,
@@ -106,7 +108,7 @@ impl DidServices {
 		served: impl 'static + Send + Sync + Fn(AsyncEntity) -> Fut,
 	) -> Self
 	where
-		Fut: 'static + Send + Future<Output = Result<Option<ServedDid>>>,
+		Fut: 'static + MaybeSend + Future<Output = Result<Option<ServedDid>>>,
 	{
 		Self(Arc::new(move |entity| Box::pin(served(entity))))
 	}
