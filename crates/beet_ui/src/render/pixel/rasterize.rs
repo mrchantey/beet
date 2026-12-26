@@ -256,11 +256,11 @@ fn mean_color(frame: &PixelFrame, start: UVec2, end: UVec2) -> Rgba8 {
 	if end - start == UVec2::ONE {
 		return Rgba8(frame.pixel(start));
 	}
-	let mut sums = [0u32; 4];
+	let mut sums = [0u64; 4];
 	for y in start.y..end.y {
 		for x in start.x..end.x {
 			let [red, green, blue, alpha] =
-				frame.pixel(UVec2::new(x, y)).map(u32::from);
+				frame.pixel(UVec2::new(x, y)).map(u64::from);
 			sums[0] += red * alpha;
 			sums[1] += green * alpha;
 			sums[2] += blue * alpha;
@@ -271,7 +271,7 @@ fn mean_color(frame: &PixelFrame, start: UVec2, end: UVec2) -> Rgba8 {
 	if alpha == 0 {
 		return Rgba8([0; 4]);
 	}
-	let count = (end - start).element_product();
+	let count = (end - start).as_u64vec2().element_product();
 	Rgba8(
 		[red / alpha, green / alpha, blue / alpha, alpha / count]
 			.map(|channel| channel as u8),

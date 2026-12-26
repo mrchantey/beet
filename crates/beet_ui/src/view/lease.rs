@@ -1,6 +1,5 @@
 //! The lease of a subject: the right to type into it, size it and end it,
 //! held by one view at a time and only for its owner.
-use super::view::set_state;
 use crate::prelude::*;
 #[cfg(feature = "action")]
 use beet_action::prelude::*;
@@ -15,8 +14,9 @@ use bevy::ecs::system::SystemParam;
 pub struct SurfaceCaller(pub Caller);
 
 /// On the view holding its subject's lease, taken and given up through
-/// [`LeaseQuery`] alone. Despawning the view, its page or its surface gives
-/// it up.
+/// [`LeaseQuery`] alone. It stands only while the subject's owner is at the
+/// view's surface: another caller there, a page shown on another surface and
+/// a surface that closed each free it before any input is read.
 ///
 /// Not reflected, so no document or script writes one.
 #[derive(Debug, Clone, PartialEq, Eq, Component)]
@@ -38,8 +38,8 @@ impl LeaseHolder {
 	pub fn view(&self) -> Entity { self.0 }
 }
 
-/// Takes and gives up the lease of the subject a view shows, the one place
-/// its owner is checked.
+/// Takes, gives up and acts on the lease of the subject a view shows, the one
+/// place its owner is checked.
 #[derive(SystemParam)]
 pub struct LeaseQuery<'w, 's> {
 	views: Query<
@@ -55,10 +55,11 @@ pub struct LeaseQuery<'w, 's> {
 }
 
 impl LeaseQuery<'_, '_> {
-	/// Who is at the surface showing `view`, anonymous where nothing says.
-	pub fn caller(&self, view: Entity) -> Caller {
+	/// Who is at the surface showing `entity`, a view or a control, anonymous
+	/// where nothing says.
+	pub fn caller(&self, entity: Entity) -> Caller {
 		self.surfaces
-			.surface_of(view)
+			.surface_of(entity)
 			.and_then(|surface| self.callers.get(surface).ok())
 			.map(|caller| caller.0.clone())
 			.unwrap_or_default()
@@ -74,9 +75,11 @@ impl LeaseQuery<'_, '_> {
 	/// it.
 	///
 	/// # Errors
-	/// Errors where `view` shows no subject, or `caller` is not its owner.
+	/// Errors where `view` shows no subject, `caller` is not its owner, or its
+	/// owner is not at the surface showing `view`.
 	pub fn take(&mut self, view: Entity, caller: &Caller) -> Result {
 		let subject = self.owned_subject(view, caller)?;
+		self.owned_subject(view, &self.caller(view))?;
 		// inserted over itself a one-to-one relation removes itself
 		if !self.holds(view, subject) {
 			self.commands
@@ -96,6 +99,29 @@ impl LeaseQuery<'_, '_> {
 			self.commands.entity(view).try_remove::<LeaseHolderOf>();
 		}
 		OK
+	}
+
+	/// Asks the subject `view` shows to end ([`EndSubject`]), as the lease it
+	/// holds gives it the right to.
+	///
+	/// # Errors
+	/// Errors where `view` shows no subject or does not hold its lease, or
+	/// `caller` is not its owner.
+	pub fn end(&mut self, view: Entity, caller: &Caller) -> Result {
+		let subject = self.owned_subject(view, caller)?;
+		if !self.holds(view, subject) {
+			bevybail!("{view} holds no lease of its subject, so cannot end it");
+		}
+		self.commands
+			.entity(subject)
+			.try_trigger_target(|subject| EndSubject { subject });
+		OK
+	}
+
+	/// Whether the lease `view` holds still stands, its subject's owner at its
+	/// surface.
+	fn stands(&self, view: Entity) -> bool {
+		self.admits(view, &self.caller(view))
 	}
 
 	/// The view `action` acts on: itself where it is one, else its
@@ -131,8 +157,9 @@ impl LeaseQuery<'_, '_> {
 	}
 }
 
-/// Takes the lease of the subject a view shows, as whoever is at its surface
-/// ([`SurfaceCaller`]), refusing any caller but the subject's owner. The view
+/// Takes the lease of the subject a view shows, as whoever is at the surface
+/// showing this action ([`SurfaceCaller`]), refusing any caller but the
+/// subject's owner and one on no surface at all. The view
 /// is the action's own entity where it is one, else what it acts on
 /// ([`ActionOf`]), ie a button of the pane around it.
 ///
@@ -162,7 +189,7 @@ pub fn TakeLease(
 	mut leases: LeaseQuery,
 ) -> Result<()> {
 	let view = leases.acted_on(cx.id(), &targets);
-	let caller = leases.caller(view);
+	let caller = leases.caller(cx.id());
 	leases.take(view, &caller)
 }
 
@@ -177,8 +204,36 @@ pub fn GiveUpLease(
 	mut leases: LeaseQuery,
 ) -> Result<()> {
 	let view = leases.acted_on(cx.id(), &targets);
-	let caller = leases.caller(view);
+	let caller = leases.caller(cx.id());
 	leases.give_up(view, &caller)
+}
+
+/// Ends the subject of a view holding its lease, refusing as [`TakeLease`]
+/// does.
+#[cfg(feature = "action")]
+#[action]
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+pub fn EndShownSubject(
+	cx: In<ActionContext>,
+	targets: ActionOfQuery,
+	mut leases: LeaseQuery,
+) -> Result<()> {
+	let view = leases.acted_on(cx.id(), &targets);
+	let caller = leases.caller(cx.id());
+	leases.end(view, &caller)
+}
+
+/// System: frees each lease that no longer stands, ahead of whatever acts on
+/// one.
+pub(super) fn free_fallen_leases(
+	holders: Populated<Entity, With<LeaseHolderOf>>,
+	leases: LeaseQuery,
+	mut commands: Commands,
+) {
+	for view in holders.iter().filter(|view| !leases.stands(*view)) {
+		commands.entity(view).try_remove::<LeaseHolderOf>();
+	}
 }
 
 /// Observer: the view taking a lease says so.
@@ -186,7 +241,11 @@ pub(super) fn show_lease(
 	ev: On<Insert<LeaseHolderOf>>,
 	mut commands: Commands,
 ) {
-	set_state(&mut commands.entity(ev.entity), View::LEASED, true);
+	ElementStateMap::queue_set(
+		&mut commands.entity(ev.entity),
+		View::HOLDS_LEASE,
+		true,
+	);
 }
 
 /// Observer: the view a lease left says so.
@@ -194,7 +253,11 @@ pub(super) fn show_no_lease(
 	ev: On<Remove<LeaseHolderOf>>,
 	mut commands: Commands,
 ) {
-	set_state(&mut commands.entity(ev.entity), View::LEASED, false);
+	ElementStateMap::queue_set(
+		&mut commands.entity(ev.entity),
+		View::HOLDS_LEASE,
+		false,
+	);
 }
 
 /// Observer: a view shown another subject, or none, holds no lease of the one

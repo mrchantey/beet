@@ -32,7 +32,7 @@ impl Plugin for PixelPlugin {
 			)
 			.add_systems(PostParseTree, paint_pixels.in_set(PixelRenderSet));
 		#[cfg(feature = "images")]
-		app.install_types::<crate::prelude::ImagePlugin>();
+		app.install_types::<crate::prelude::ImageElementPlugin>();
 	}
 }
 

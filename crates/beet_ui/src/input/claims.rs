@@ -56,8 +56,8 @@ impl ControlTable<'_, '_, '_> {
 	}
 }
 
-/// Resolves the [`Claims`] of every element the cascade moved, and every
-/// page root when its surface, rules or defaults moved, then the
+/// Resolves the [`Claims`] of every element the cascade moved or whose page
+/// moved surface, and every page root when its rules or defaults moved, then the
 /// [`Claimants`] of each control from them. Skipped whole where no intent is
 /// installed.
 pub(super) fn resolve_claims(
@@ -69,7 +69,7 @@ pub(super) fn resolve_claims(
 	surfaces: SurfaceQuery,
 	elements: Query<(), With<Element>>,
 	pages: Query<Entity, With<SurfaceRef>>,
-	moved_pages: Query<(), Changed<SurfaceRef>>,
+	moved_pages: Query<Entity, Changed<SurfaceRef>>,
 	mut claims: Query<(Entity, &mut Claims)>,
 	mut unclaimed: RemovedComponents<Claims>,
 	controls: Query<(Entity, &Control, &ControlOf)>,
@@ -81,15 +81,18 @@ pub(super) fn resolve_claims(
 		return;
 	};
 	let changed = changes.read();
-	// the entities to resolve: every node of each moved tree, and every page
-	// root where a surface was bound or a rule moved
+	// the entities to resolve: every node of each moved tree, a page shown on
+	// another surface one, its controls being that surface's, and every page
+	// root where a rule moved
 	let mut pending = changed
 		.roots
 		.iter()
 		.chain(changed.restyled.iter())
-		.flat_map(|root| tree.iter_descendants_inclusive(*root))
+		.copied()
+		.chain(moved_pages.iter())
+		.flat_map(|root| tree.iter_descendants_inclusive(root))
 		.collect::<Vec<_>>();
-	if changed.rules_moved || !moved_pages.is_empty() {
+	if changed.rules_moved {
 		pending.extend(pages.iter());
 	}
 	let mut table = ControlTable {

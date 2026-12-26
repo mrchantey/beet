@@ -25,9 +25,9 @@ use bevy::math::UVec2;
 /// Loads each `<img>` of the surfaces that draw pictures, installed by each
 /// surface's plugin.
 #[derive(Default)]
-pub struct ImagePlugin;
+pub struct ImageElementPlugin;
 
-impl Plugin for ImagePlugin {
+impl Plugin for ImageElementPlugin {
 	fn build(&self, app: &mut App) {
 		// before the cascade so the `graphics` state (and the block box it
 		// selects) resolves the same frame the raster attaches, with no
@@ -56,7 +56,7 @@ pub struct ImageUnavailable {
 #[derive(Debug, Clone, Copy, Component)]
 pub struct ImageErrorShown;
 
-/// Marks an `<img>` whose raster is on its way, so exactly one load is in
+/// Marks an `<img>` or an `<svg>` whose raster is on its way, so exactly one load is in
 /// flight. The alt marker presents until it arrives.
 #[derive(Debug, Clone, Copy, Component)]
 pub struct ImageLoading;
@@ -104,7 +104,7 @@ pub(crate) struct RasterForms<'w, 's> {
 	surfaces: SurfaceQuery<'w, 's>,
 	texts: Query<'w, 's, &'static TextMeasure>,
 	#[cfg(feature = "tui")]
-	support: Query<'w, 's, &'static KittyGraphicsSupport>,
+	graphics: GraphicsQuery<'w, 's>,
 	#[cfg(feature = "tui")]
 	placements: Option<ResMut<'w, KittyPlacements>>,
 }
@@ -118,10 +118,7 @@ impl RasterForms<'_, '_> {
 	fn of(&mut self, entity: Entity) -> Option<RasterForm> {
 		let surface = self.surfaces.surface_of(entity)?;
 		#[cfg(feature = "tui")]
-		if self
-			.support
-			.get(surface)
-			.is_ok_and(|support| support.enabled)
+		if self.graphics.supports(surface)
 			&& let Some(placements) = &mut self.placements
 		{
 			return Some(RasterForm::Kitty {
@@ -292,14 +289,7 @@ pub(crate) async fn attach_raster(
 /// merging into any states the element already carries (eg hover).
 pub(crate) fn attach_image(mut entity: EntityWorldMut, image: impl Component) {
 	entity.insert(image);
-	match entity.get_mut::<ElementStateMap>() {
-		Some(mut map) => {
-			map.insert(graphics_state());
-		}
-		None => {
-			entity.insert(ElementStateMap::with(graphics_state()));
-		}
-	}
+	ElementStateMap::set(&mut entity, graphics_state(), true);
 }
 
 /// System: render an unavailable `<img>`'s error once, alongside its existing
@@ -373,6 +363,8 @@ async fn fetch_image_bytes(src: &str) -> Result<Vec<u8>> {
 #[cfg(all(test, feature = "pixel", feature = "testing"))]
 mod test {
 	use super::*;
+	use crate::style::properties::*;
+	use crate::style::*;
 
 	/// A panel of pixels draws an `<img>` a pixel each, narrowed to its
 	/// column and by its width, an svg as the raster formats, and one it
@@ -431,5 +423,69 @@ mod test {
 		Raster::from_rgba(buffer.size(), &buffer.to_rgba())
 			.unwrap()
 			.xpect_file_snapshot_as("images");
+	}
+
+	/// A picture taller than the box scrolling it is scrolled to its end, and
+	/// a large one drawn small is its own mean color.
+	#[beet_core::test]
+	fn a_panel_scrolls_and_shrinks_pictures() {
+		let mut app = App::new();
+		app.add_plugins((
+			MinimalPlugins,
+			PixelPlugin,
+			crate::formats::RealtimeParsePlugin,
+			crate::style::material::MaterialStylePlugin::default(),
+		));
+		app.world_mut()
+			.global_mut()
+			.get_or_init::<RuleSet>()
+			.extend_rules([
+				Rule::class("port")
+					.with_value(Height, Length::Px(100.))
+					.with_value(OverflowYProp, Overflow::Auto),
+				Rule::class("small").with_value(Width, Length::Px(2.)),
+			]);
+		let root = app
+			.world_mut()
+			.spawn((
+				PixelBuffer::new(UVec2::new(200, 200), PixelFormat::Rgb888),
+				SurfaceRef::self_referential(),
+			))
+			.with_child(rsx! {
+				<div>
+					<div class="port"><img alt="tall"/></div>
+					<img class="small" alt="large"/>
+				</div>
+			})
+			.id();
+		let images = app
+			.world_mut()
+			.query::<(Entity, &Element)>()
+			.iter(app.world())
+			.filter(|(_, element)| element.tag() == "img")
+			.map(|(entity, _)| entity)
+			.collect::<Vec<_>>();
+		let white = |size| PixelFrame::filled(size, [255; 4]);
+		for (image, size) in
+			images.iter().zip([UVec2::new(50, 400), UVec2::splat(600)])
+		{
+			attach_image(app.world_mut().entity_mut(*image), white(size));
+		}
+		app.update();
+		app.update();
+		let port = app.world().get::<ChildOf>(images[0]).unwrap().parent();
+		app.world_mut()
+			.with_state::<(CharcellQuery, SurfaceContexts), _>(
+				|(query, surfaces)| {
+					let node = query.unresolved_node(port).unwrap();
+					let surface = surfaces.get(root).unwrap();
+					scroll_state(&node, &query, surface).content.y
+				},
+			)
+			.xpect_eq(400);
+		let buffer = app.world().get::<PixelBuffer>(root).unwrap();
+		buffer.to_rgba()[4 * 200 * 100..][..4]
+			.to_vec()
+			.xpect_eq(vec![255; 4]);
 	}
 }
