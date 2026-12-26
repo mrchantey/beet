@@ -4,7 +4,6 @@ use alloc::sync::Arc;
 use beet_core::prelude::*;
 use chacha20poly1305::KeyInit;
 use chacha20poly1305::XChaCha20Poly1305;
-use chacha20poly1305::XNonce;
 use chacha20poly1305::aead::Aead;
 use chacha20poly1305::aead::Payload;
 
@@ -161,7 +160,7 @@ impl HostSecret {
 		let nonce = SecureRandom::new()?.bytes::<{ Self::NONCE }>();
 		let sealed = self
 			.cipher(purpose)
-			.encrypt(&XNonce::from(nonce), Payload {
+			.encrypt((&nonce).into(), Payload {
 				msg: secret,
 				aad: owner.as_bytes(),
 			})
@@ -185,12 +184,13 @@ impl HostSecret {
 				 this one's"
 			)
 		};
-		let Some((nonce, sealed)) = sealed.split_first_chunk::<{ Self::NONCE }>()
+		let Some((nonce, sealed)) =
+			sealed.split_first_chunk::<{ Self::NONCE }>()
 		else {
 			return Err(refusal());
 		};
 		self.cipher(purpose)
-			.decrypt(&XNonce::from(*nonce), Payload {
+			.decrypt(nonce.into(), Payload {
 				msg: sealed,
 				aad: owner.as_bytes(),
 			})

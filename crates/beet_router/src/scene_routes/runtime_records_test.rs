@@ -486,35 +486,52 @@ impl Device {
 async fn a_runtime_keeps_them_for_those_that_ask() {
 	let served = ServedPds::spawn().await;
 	let [ada, ben] = people(&served).await;
-	hosting_suite(&ada, &ben, served.plc.resolver()).await;
+	let dir = TempDir::new_ws().unwrap();
+	let runtime = hosting(&dir, served.plc.resolver()).await;
+	hosting_suite(&runtime.service, &runtime.entry, &ada, &ben).await;
 }
 
-/// What a runtime keeping records for those alone that ask it to does for two
-/// people whose dids `resolver` resolves: what waits on a device until then goes
-/// once they do, a plan spent or an account suspended holds back what is new
-/// and nothing of reading, removing, erasing and leaving, and no other account
-/// hears of any of it.
-pub(super) async fn hosting_suite(ada: &Pds, ben: &Pds, resolver: DidResolver) {
-	let dir = TempDir::new_ws().unwrap();
-	let runtime = ServedRuntime::spawn(
-		hosting_document(&format!(
-			r#"says: "{TRIAL}", most: 1, plans: [{{label: "trial", calls: 12}}, {{label: "more"}}]"#
-		)),
+/// A runtime on the terms [`hosting_suite`] is for, its tables in `dir`.
+pub(super) async fn hosting(
+	dir: &TempDir,
+	resolver: DidResolver,
+) -> ServedRuntime {
+	ServedRuntime::spawn(
+		hosting_document(HOSTING_TERMS),
 		&BlobStore::temp(),
-		&dir,
+		dir,
 		resolver,
 	)
-	.await;
+	.await
+}
+
+/// The terms [`hosting_suite`] is for.
+pub(super) const HOSTING_TERMS: &str = r#"says: "Free while this is tried out.", most: 1, plans: [{label: "trial", calls: 12}, {label: "more"}]"#;
+
+/// What the runtime `service` does for two people as it keeps records for those
+/// alone that ask it to, its operator's verbs those of `operator`: what waits on
+/// a device until then goes once they do, a plan spent or an account suspended
+/// holds back what is new and nothing of reading, removing, erasing and leaving,
+/// and no other account hears of any of it.
+pub(super) async fn hosting_suite(
+	service: &str,
+	operator: &AsyncEntity,
+	ada: &Pds,
+	ben: &Pds,
+) {
+	let verb = async |verb: &str, params: &[(&str, &str)]| {
+		ServedRuntime::verb_of(operator, verb, params).await
+	};
 	let note = |title: &str| value!({ "title": title, "done": false });
-	let laptop = Device::moving(ada, &runtime.service);
-	let phone = Device::moving(ada, &runtime.service);
+	let laptop = Device::moving(ada, service);
+	let phone = Device::moving(ada, service);
 
 	// kept here until asked for, and nothing written there
 	laptop.put(NOTE, note("plant")).await;
 	laptop.refused().await[0]
 		.as_str()
 		.xpect_contains("until you ask it to");
-	let partition = runtime.partition(ada.did()).await;
+	let partition = ServedRuntime::partition_of(operator, ada.did()).await;
 	partition.tables().await.unwrap().xpect_empty();
 	laptop
 		.host(HostAsk::Begin {
@@ -529,7 +546,7 @@ pub(super) async fn hosting_suite(ada: &Pds, ben: &Pds, resolver: DidResolver) {
 	phone.held(NOTE).await.xpect_eq(Some(note("plant")));
 
 	// there is no place for another, whose records stay on their device
-	let other = Device::moving(ben, &runtime.service);
+	let other = Device::moving(ben, service);
 	other.put(NOTE, note("mine")).await;
 	other
 		.begin()
@@ -542,12 +559,11 @@ pub(super) async fn hosting_suite(ada: &Pds, ben: &Pds, resolver: DidResolver) {
 
 	// suspended, it is told why, and reads and removes as ever
 	let ada_did = ada.did().to_string();
-	runtime
-		.verb("accounts/suspend", &[
-			("did", &ada_did),
-			("reason", "a rehearsal"),
-		])
-		.await;
+	verb("accounts/suspend", &[
+		("did", &ada_did),
+		("reason", "a rehearsal"),
+	])
+	.await;
 	laptop.put(DRAFT, value!({ "text": "dear garden" })).await;
 	laptop.refused().await[0]
 		.as_str()
@@ -565,7 +581,7 @@ pub(super) async fn hosting_suite(ada: &Pds, ben: &Pds, resolver: DidResolver) {
 		.to_string()
 		.xpect_contains("a rehearsal");
 	// and goes on with what waited once it is resumed
-	runtime.verb("accounts/resume", &[("did", &ada_did)]).await;
+	verb("accounts/resume", &[("did", &ada_did)]).await;
 	laptop.refused().await.xpect_empty();
 	phone.sync().await;
 	phone
@@ -584,16 +600,14 @@ pub(super) async fn hosting_suite(ada: &Pds, ben: &Pds, resolver: DidResolver) {
 	let standing = laptop.host(HostAsk::Standing).await.unwrap();
 	standing.refusal.unwrap().xpect_contains("12 calls");
 	phone.refused().await.xpect_empty();
-	runtime
-		.verb("accounts/plan", &[("did", &ada_did), ("plan", "more")])
-		.await;
+	verb("accounts/plan", &[("did", &ada_did), ("plan", "more")]).await;
 	laptop.sync().await;
 	phone.sync().await;
 	phone
 		.held(DRAFT)
 		.await
 		.xpect_eq(Some(value!({ "text": "draft 11" })));
-	let listed = runtime.verb("accounts", &[]).await;
+	let listed = verb("accounts", &[]).await;
 	listed.as_list().unwrap().len().xpect_eq(1);
 	listed[0]["did"]
 		.as_str()
@@ -612,7 +626,7 @@ pub(super) async fn hosting_suite(ada: &Pds, ben: &Pds, resolver: DidResolver) {
 		.unwrap()
 		.account
 		.xpect_none();
-	runtime.verb("accounts", &[]).await.xpect_eq(value!([]));
+	verb("accounts", &[]).await.xpect_eq(value!([]));
 	ada.latest_commit().await.unwrap();
 	// its place is another's
 	other.begin().await.unwrap();

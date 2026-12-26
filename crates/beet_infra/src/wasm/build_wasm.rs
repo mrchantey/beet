@@ -31,6 +31,11 @@ pub struct BuildWasm {
 	/// non-workspace `main.bsx` wasm build.
 	#[set_with(unwrap_option)]
 	cargo_package: Option<String>,
+	/// The cargo workspace it builds in, absolute or from this one's root, ie
+	/// `../beet`, for a package whose own checkout holds no beet crates. Omit
+	/// for this one.
+	#[set_with(unwrap_option)]
+	workspace_dir: Option<String>,
 	/// The binary target to build (`--bin`).
 	#[set_with(unwrap_option)]
 	bin: Option<String>,
@@ -121,35 +126,7 @@ impl BuildWasm {
 	/// pair to the exact [`out`](Self::out) names (patching the glue's wasm URL to
 	/// match). A relative `out` resolves against the cwd.
 	pub async fn build(&self) -> Result<WasmSize> {
-		// the cargo build, fully driven by the settings.
-		let mut cargo = CargoBuild::default()
-			.with_release(self.release)
-			.with_target(BuildTarget::Wasm)
-			.with_no_default_features(!self.default_features)
-			.with_all_features(self.all_features);
-		cargo.profile = self.profile.as_deref().map(SmolStr::from);
-		// no `--cargo-package` builds the current directory's crate (a non-workspace build).
-		if let Some(package) = &self.cargo_package {
-			cargo = cargo.with_package(package.as_str());
-		}
-		if !self.all_features
-			&& let Some(features) = &self.features
-		{
-			cargo = cargo.with_features(
-				features
-					.split(',')
-					.filter(|feature| !feature.is_empty())
-					.map(SmolStr::from)
-					.collect(),
-			);
-		}
-		// an `--example` target overrides `--bin`
-		if let Some(example) = &self.example {
-			cargo = cargo.with_example(example.as_str());
-		} else if let Some(bin) = &self.bin {
-			cargo = cargo.with_binary(bin.as_str());
-		}
-
+		let cargo = self.cargo();
 		// the requested artifact names, parsed from the required `--out`: the
 		// `.wasm` file, its `.js` sibling, and the interim `wasm-bindgen`
 		// `<stem>_bg.wasm`.
@@ -250,6 +227,41 @@ impl BuildWasm {
 		info!("{size}");
 		size.xok()
 	}
+
+	/// The cargo build these settings describe.
+	fn cargo(&self) -> CargoBuild {
+		let mut cargo = CargoBuild::default()
+			.with_release(self.release)
+			.with_target(BuildTarget::Wasm)
+			.with_no_default_features(!self.default_features)
+			.with_all_features(self.all_features);
+		cargo.profile = self.profile.as_deref().map(SmolStr::from);
+		cargo.workspace_dir = self
+			.workspace_dir
+			.as_ref()
+			.map(|dir| AbsPath::from_workspace(&SmolPath::new(dir)));
+		// no `--cargo-package` builds the current directory's crate (a non-workspace build).
+		if let Some(package) = &self.cargo_package {
+			cargo = cargo.with_package(package.as_str());
+		}
+		if !self.all_features
+			&& let Some(features) = &self.features
+		{
+			cargo = cargo.with_features(
+				features
+					.split(',')
+					.filter(|feature| !feature.is_empty())
+					.map(SmolStr::from)
+					.collect(),
+			);
+		}
+		// an `--example` target overrides `--bin`
+		match (&self.example, &self.bin) {
+			(Some(example), _) => cargo.with_example(example.as_str()),
+			(None, Some(bin)) => cargo.with_binary(bin.as_str()),
+			(None, None) => cargo,
+		}
+	}
 }
 
 /// The size of `bytes` brotli-compressed at the quality and window a static
@@ -298,6 +310,20 @@ mod tests {
 		};
 		out("build-wasm").xpect_none();
 		out("build-app").xpect_eq(Some("app.wasm".to_string()));
+	}
+
+	/// A package beside the checkout holding beet builds its browser runtime
+	/// there.
+	#[beet_core::test]
+	fn builds_in_another_checkout() {
+		let build = BuildWasm::default().with_cargo_package("beet-cli");
+		build.cargo().workspace_dir.xpect_none();
+		build
+			.with_workspace_dir("../beet")
+			.cargo()
+			.workspace_dir
+			.unwrap()
+			.xpect_eq(AbsPath::from_workspace(&SmolPath::new("../beet")));
 	}
 
 	/// The author hook declares [`BuildWasm`] on its route, under names no

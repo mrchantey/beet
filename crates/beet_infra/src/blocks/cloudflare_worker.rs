@@ -69,6 +69,11 @@ pub struct CloudflareWorkerBlock {
 	/// `sqlite`, which a Worker whose objects run partition actions or write
 	/// a SQLite archive needs.
 	features: Vec<SmolStr>,
+	/// The beet checkout the Worker is built out of, as a `<NativeRuntime/>`
+	/// names one, ie `../beet`, for a stack whose own checkout carries no beet
+	/// crates. The current workspace when absent.
+	#[set_with(unwrap_option, into)]
+	workspace_dir: Option<SmolPath>,
 }
 
 impl Default for CloudflareWorkerBlock {
@@ -87,6 +92,7 @@ impl CloudflareWorkerBlock {
 			env_vars: Vec::new(),
 			size_budget_mib: Self::SIZE_LIMIT_MIB,
 			features: Vec::new(),
+			workspace_dir: None,
 		}
 	}
 
@@ -95,6 +101,14 @@ impl CloudflareWorkerBlock {
 	/// `<name>.<account-subdomain>.workers.dev`.
 	pub fn worker_name(&self, stack: &ResolvedStack) -> String {
 		stack.resource_name(self.label.clone())
+	}
+
+	/// The checkout holding the `beet-cli` the Worker is a build of.
+	pub(crate) fn checkout(&self) -> AbsPath {
+		self.workspace_dir
+			.as_ref()
+			.map(AbsPath::from_workspace)
+			.unwrap_or_else(AbsPath::workspace_root)
 	}
 
 	/// The [`R2BucketBlock`] the Worker on `entity` binds ([`R2BucketRef`]),

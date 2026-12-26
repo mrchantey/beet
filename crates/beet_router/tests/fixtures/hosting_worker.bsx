@@ -1,0 +1,36 @@
+<!--
+# A runtime in a Worker for those that ask it, under wrangler dev
+
+`runtime_worker.bsx` on terms: it keeps records for one account at the most,
+each on a plan, and serves its tables signed to whoever runs it, whose verbs
+are run from this machine. Its terms are `runtime_records_test`'s.
+
+## Usage
+
+`just test-pds-worker` starts it on `127.0.0.1:8789` beside the others.
+-->
+<Router>
+	<Package name="notes" version="0.1.0"/>
+	<RuntimeKey/>
+	<RuntimeConfig homepage="http://localhost:8789"/>
+	<PartitionTestDirectory url="http://127.0.0.1:2582"/>
+	<DurableObjectStore binding="TABLES" {(
+		PackageTableStore,
+		RuntimeTableStore,
+		HostTerms{
+			says: "Free while this is tried out."
+			most: 1
+			plans: [{label: "trial", calls: 12}, {label: "more"}]
+		},
+	)}>
+		<Route path="tables" {ServeTables}/>
+	</DurableObjectStore>
+	<Collection name="org.beet.beetmania.note" kept="runtime" key="tid">
+		<StringField name="title"/>
+		<BoolField name="done"/>
+	</Collection>
+	<Collection name="org.beet.beetmania.draft" kept="runtime" key="tid">
+		<StringField name="text"/>
+	</Collection>
+	<ServeRecords/>
+</Router>

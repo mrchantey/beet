@@ -508,6 +508,11 @@ test-pds-worker *args:
 		--var "BEET_RUNTIME_KEY:$BEET_RUNTIME_KEY" \
 		--var "RUNTIME_SECRET:$(openssl rand -hex 32)" > "$dir/runtime.log" 2>&1 &
 	just _await-url http://127.0.0.1:8788
+	hosting=(--config "$fixtures/runtime_worker.jsonc" --persist-to "$dir/hosting")
+	wrangler r2 object put runtime-package/main.bsx --file "$fixtures/hosting_worker.bsx" --local "${hosting[@]}"
+	wrangler dev --local --port 8789 "${hosting[@]}" \
+		--var "BEET_RUNTIME_KEY:$BEET_RUNTIME_KEY" > "$dir/hosting.log" 2>&1 &
+	just _await-url http://127.0.0.1:8789
 	cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored pds_worker
 
 # Wait until something answers at `url`, whatever it says.

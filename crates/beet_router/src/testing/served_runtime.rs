@@ -147,8 +147,16 @@ impl ServedRuntime {
 
 	/// The partition of `account`, as the runtime itself has it.
 	pub async fn partition(&self, account: &Did) -> TableStore {
-		let package = PackageCollections::of(&self.router).await.unwrap();
-		RuntimeTableStore::resolve(&self.router)
+		Self::partition_of(&self.router, account).await
+	}
+
+	/// The partition of `account`, as the package `entity` belongs to has it.
+	pub async fn partition_of(
+		entity: &AsyncEntity,
+		account: &Did,
+	) -> TableStore {
+		let package = PackageCollections::of(entity).await.unwrap();
+		RuntimeTableStore::resolve(entity)
 			.await
 			.unwrap()
 			.partition(
@@ -173,11 +181,21 @@ impl ServedRuntime {
 	/// The answer of one of the verbs of whoever runs this, a route of the
 	/// entry's own url space that no page reaches.
 	pub async fn verb(&self, verb: &str, params: &[(&str, &str)]) -> Value {
+		Self::verb_of(&self.entry, verb, params).await
+	}
+
+	/// [`verb`](Self::verb) of an operator's own runtime over the package,
+	/// `entry` its root.
+	pub async fn verb_of(
+		entry: &AsyncEntity,
+		verb: &str,
+		params: &[(&str, &str)],
+	) -> Value {
 		let mut request = Request::post(verb);
 		for (name, value) in params {
 			request = request.with_param(*name, *value);
 		}
-		self.entry
+		entry
 			.exchange(request)
 			.await
 			.into_result()

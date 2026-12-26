@@ -31,6 +31,12 @@ pub async fn WasmRuntime(
 	/// The one runtime to build, every web runtime declared when absent.
 	#[field]
 	runtime: Option<RuntimeName>,
+	/// The beet checkout the runtime is built out of: an absolute path, or
+	/// one relative to the workspace root that may climb out of it, ie
+	/// `../beet`, for a package carrying no beet crates of its own. The
+	/// current workspace when absent.
+	#[field]
+	workspace_dir: Option<SmolPath>,
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
 	let dir = package.into_abs();
@@ -42,9 +48,13 @@ pub async fn WasmRuntime(
 		|platform| platform.is_web(),
 	)
 	.await?;
+	let mut build = RuntimeBuild::default();
+	if let Some(dir) = workspace_dir {
+		build = build.with_workspace_dir(AbsPath::from_workspace(&dir));
+	}
 	// built outside the log line: a disabled level never evaluates its
 	// arguments, so a build inside one would never run
-	let report = RuntimeBuild::default().build(&dir, &runtimes).await?;
+	let report = build.build(&dir, &runtimes).await?;
 	info!("{report}");
 	Pass(cx.input).xok()
 }

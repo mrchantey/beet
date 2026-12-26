@@ -839,7 +839,7 @@ mod test {
 	const SAYS: &str = "Free while this is tried out.";
 
 	fn host(most: u64) -> AccountHost {
-		AccountHost::new(TableStore::temp(), HostTerms {
+		AccountHost::new(tables(), HostTerms {
 			says: SAYS.into(),
 			most,
 			plans: vec![
@@ -859,8 +859,10 @@ mod test {
 		.unwrap()
 	}
 
+	fn tables() -> TableStore { TableStore::new(InMemoryTableStore::new()) }
+
 	fn did(name: &str) -> Did {
-		Did::parse(format!("did:web:{name}.example")).unwrap()
+		Did::parse(&format!("did:web:{name}.example")).unwrap()
 	}
 
 	/// Do `work` for the account of `tables` at `time`, or why not.
@@ -885,7 +887,7 @@ mod test {
 	#[beet_core::test]
 	async fn asking_twice_takes_one_place() {
 		let host = host(1);
-		let (ada, bea) = (TableStore::temp(), TableStore::temp());
+		let (ada, bea) = (tables(), tables());
 		let asks = (0..4).map(|_| {
 			let (host, ada) = (host.clone(), ada.clone());
 			async move { host.begin(&did("ada"), &ada, SAYS).await }
@@ -937,7 +939,7 @@ mod test {
 				.await
 				.xpect_eq(Some(HostRefusal::Unasked));
 
-			let bea = TableStore::temp();
+			let bea = tables();
 			host.begin(&did("bea"), &bea, SAYS).await.unwrap();
 			work(&host, &bea, KeptWork::Call, DECEMBER)
 				.await
@@ -955,16 +957,14 @@ mod test {
 				.rows
 				.len()
 				.xpect_eq(2);
-			host.begin(&did("cy"), &TableStore::temp(), SAYS)
-				.await
-				.unwrap_err();
+			host.begin(&did("cy"), &tables(), SAYS).await.unwrap_err();
 		}
 	}
 
 	#[beet_core::test]
 	async fn nobody_agrees_to_what_they_were_not_shown() {
 		let host = host(9);
-		host.begin(&did("ada"), &TableStore::temp(), "Free for good.")
+		host.begin(&did("ada"), &tables(), "Free for good.")
 			.await
 			.unwrap_err()
 			.to_string()
@@ -975,7 +975,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_plan_holds_its_month() {
 		let host = host(9);
-		let ada = TableStore::temp();
+		let ada = tables();
 		// nothing is counted, nor written, for one that never asked
 		let turn = host.terms().turn(&ada, KeptWork::Run).await.unwrap();
 		turn.count(10, 10).await.unwrap();
@@ -1012,7 +1012,7 @@ mod test {
 	#[beet_core::test]
 	async fn the_bytes_of_every_kind_of_work_are_one_count() {
 		let host = host(9);
-		let ada = TableStore::temp();
+		let ada = tables();
 		host.begin(&did("ada"), &ada, SAYS).await.unwrap();
 		let turn = host.terms().turn(&ada, KeptWork::Run).await.unwrap();
 		// another counted meanwhile loses neither
@@ -1035,7 +1035,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_suspended_account_goes_on_when_let() {
 		let host = host(9);
-		let ada = TableStore::temp();
+		let ada = tables();
 		let pause = async |reason: Option<&str>| {
 			host.terms().suspend(&ada, reason.map(SmolStr::from)).await
 		};

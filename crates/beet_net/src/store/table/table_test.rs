@@ -149,6 +149,12 @@ pub fn wrangler_dev_url(path: &str) -> String {
 /// here is one the Worker never holds.
 #[cfg(feature = "std")]
 pub async fn wrangler_dev(path: &str) -> TableWireClient {
+	wrangler_dev_mount(wrangler_dev_url(path)).await
+}
+
+/// [`wrangler_dev`] at the mount `url`, for a Worker beside the one there.
+#[cfg(feature = "std")]
+pub async fn wrangler_dev_mount(url: String) -> TableWireClient {
 	if env_ext::var(RuntimeKey::ENV).is_err() {
 		panic!(
 			"no `{}` in this launch: set it in the shell that starts the \
@@ -160,7 +166,7 @@ pub async fn wrangler_dev(path: &str) -> TableWireClient {
 	}
 	TableWireClient::connect(
 		TableWireTransport::http(
-			wrangler_dev_url(path),
+			url,
 			RuntimeKeyClient::new(RuntimeKeyring::local(
 				RuntimeKey::LABEL,
 				RuntimeKey::ENV,

@@ -357,10 +357,13 @@ async fn their_accounts_keep_records_with_a_runtime() {
 #[beet_core::test(timeout_ms = 120_000)]
 #[ignore = "needs the servers `just test-pds-peers` starts"]
 async fn their_accounts_ask_to_be_kept() {
+	let dir = TempDir::new_ws().unwrap();
+	let runtime = runtime_records_test::hosting(&dir, resolver()).await;
 	runtime_records_test::hosting_suite(
+		&runtime.service,
+		&runtime.entry,
 		&Pds::new(peer_account("asker").await),
 		&Pds::new(peer_account("other-asker").await),
-		resolver(),
 	)
 	.await;
 }

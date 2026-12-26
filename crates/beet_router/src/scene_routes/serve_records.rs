@@ -152,6 +152,7 @@ impl ServeRecords {
 	}
 
 	/// The package's homepage, `None` where it declares none.
+	#[cfg(feature = "atproto")]
 	async fn homepage(route: &AsyncEntity) -> Option<Url> {
 		route
 			.world()

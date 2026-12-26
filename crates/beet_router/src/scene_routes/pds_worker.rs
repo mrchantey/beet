@@ -3,6 +3,7 @@
 //! (`tests/fixtures/pds_worker.bsx`) and runs these.
 use super::pds_peers;
 use super::runtime_records_test;
+use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -19,6 +20,9 @@ fn note(key: &str) -> Rkeyed<AtprotoValue> {
 const WORKER: &str = "http://127.0.0.1:8787";
 /// The Worker of a package's runtime (`tests/fixtures/runtime_worker.bsx`).
 const RUNTIME: &str = "http://127.0.0.1:8788";
+/// That of one keeping records for those that ask it to
+/// (`tests/fixtures/hosting_worker.bsx`).
+const HOST: &str = "http://127.0.0.1:8789";
 
 /// An account begun at the Worker, and its person signed in there.
 async fn worker_account(handle: &str) -> XrpcPds {
@@ -144,6 +148,48 @@ async fn a_runtime_works_in_objects_while_devices_are_off() {
 		],
 	)
 	.await;
+}
+
+/// A runtime in a Worker keeps records for those that ask it to, an account of
+/// Bluesky's PDS and one of beet's, whoever runs it reaching its objects from
+/// their own machine.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the Worker `just test-pds-worker` starts"]
+async fn objects_are_kept_for_those_that_ask() {
+	let store = BlobStore::temp();
+	store
+		.insert(
+			&fwd_path!("main.bsx"),
+			runtime_records_test::hosting_document(
+				runtime_records_test::HOSTING_TERMS,
+			),
+		)
+		.await
+		.unwrap();
+	let mut world = RouterPlugin::world();
+	let entry = entry_build::load_entry_owned(
+		&mut world,
+		ResolvedEntry::source(store, fwd_path!("main.bsx")),
+	)
+	.await
+	.unwrap();
+	// its tables are the deployed ones, as an operator's are under remote
+	// access
+	let tables = table_test::wrangler_dev_mount(format!("{HOST}/tables")).await;
+	let declared =
+		world.query_filtered_once::<Entity, With<DurableObjectStore>>()[0];
+	world.entity_mut(declared).insert(TableStore::new(tables));
+	world
+		.run_async_local_then(async move |world| {
+			runtime_records_test::hosting_suite(
+				&RecordsClient::service("localhost:8789"),
+				&world.entity(entry),
+				&Pds::new(pds_peers::peer_account("object-asker").await),
+				&Pds::new(worker_account("asker").await),
+			)
+			.await;
+		})
+		.await;
 }
 
 /// An account's records go from a native runtime to one in a Worker and back
