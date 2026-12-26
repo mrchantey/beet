@@ -355,13 +355,16 @@ impl SshHostKey {
 	/// under every feature set stores this one.
 	pub const DEBUG: &'static str = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZWQyNTUxOQAAACBUG35nYe8356vXPMw3zqK4+Q9H1/XX4UuCrbu2tQrSZAAAAIjdqOuF3ajrhQAAAAtzc2gtZWQyNTUxOQAAACBUG35nYe8356vXPMw3zqK4+Q9H1/XX4UuCrbu2tQrSZAAAAEDSBMO7QAGg41Elgt3IFRQGvS69bvIuQ7eNMcDGmcM9K1Qbfmdh7zfnq9c8zDfOorj5D0fX9dfhS4Ktu7a1CtJkAAAAAAECAwQF";
 
-	/// `encoded` as a host key, checked to parse wherever this build can serve
+	/// `encoded` as a host key, checked to parse wherever this build speaks
 	/// ssh, so a malformed key fails whoever declared it rather than the
 	/// listener later.
 	pub fn parse(encoded: impl Into<String>) -> Result<Self> {
 		let key = Self(encoded.into());
-		#[cfg(all(feature = "russh_server", not(target_arch = "wasm32")))]
-		super::impl_russh_server::parse_host_key(&key.0)?;
+		#[cfg(all(
+			any(feature = "russh_client", feature = "russh_server"),
+			not(target_arch = "wasm32")
+		))]
+		key.private_key()?;
 		key.xok()
 	}
 
@@ -378,19 +381,34 @@ impl SshHostKey {
 			.xok()
 	}
 
-	/// The key itself.
+	/// The key itself, read from the file `ssh-keygen` writes (its PEM armor),
+	/// or from base64 of either that file or the binary encoding inside it.
+	/// Whitespace in base64 is ignored, so wrapped `base64` output reads too.
 	#[cfg(all(
-		feature = "russh_client",
-		feature = "russh_server",
+		any(feature = "russh_client", feature = "russh_server"),
 		not(target_arch = "wasm32")
 	))]
 	pub(crate) fn private_key(&self) -> Result<russh::keys::PrivateKey> {
-		super::impl_russh_server::parse_host_key(&self.0)
+		use base64::prelude::*;
+		use russh::keys::PrivateKey;
+		const PEM_PREFIX: &str = "-----BEGIN";
+		let value = self.0.trim();
+		let bytes = if value.starts_with(PEM_PREFIX) {
+			value.as_bytes().to_vec()
+		} else {
+			// base64's no_std DecodeError lacks a std::error::Error impl, so render
+			// it into a message rather than relying on the `?`/`From<Error>` path.
+			BASE64_STANDARD
+				.decode(value.split_whitespace().collect::<String>())
+				.map_err(|err| bevyhow!("{err}"))?
+		};
+		if bytes.starts_with(PEM_PREFIX.as_bytes()) {
+			PrivateKey::from_openssh(&bytes)
+		} else {
+			PrivateKey::from_bytes(&bytes)
+		}?
+		.xok()
 	}
-
-	/// The key as given, for the listener to parse.
-	#[allow(unused)]
-	pub(crate) fn encoded(&self) -> &str { &self.0 }
 
 	/// The key `entity` declares through its [`SshHostKeyRef`], `None` when it
 	/// declares none or its [`StoredSecret`] holds none and allows that (the
@@ -882,12 +900,14 @@ mod tests {
 	/// another key, no key and a password.
 	#[beet_core::test]
 	async fn authorized_keys_alone_log_in() {
-		use crate::ssh::impl_russh_server::parse_host_key;
 		use russh::keys::PrivateKey;
 		use russh::keys::PrivateKeyWithHashAlg;
 		use std::sync::Arc;
 
-		let held = parse_host_key(SshHostKey::DEBUG).unwrap();
+		let held = SshHostKey::parse(SshHostKey::DEBUG)
+			.unwrap()
+			.private_key()
+			.unwrap();
 		let (server, on_spawn) = SshServer::new_test();
 		let server = server.with_authorized_keys(format!(
 			"# mine\n{} laptop\n",
@@ -943,9 +963,9 @@ mod tests {
 	/// none still gets in, known by nothing, its user name included.
 	#[beet_core::test]
 	async fn a_proven_key_names_its_holder() {
-		use crate::ssh::impl_russh_server::parse_host_key;
 		let held = SshHostKey::parse(SshHostKey::DEBUG).unwrap();
-		let expected = parse_host_key(SshHostKey::DEBUG)
+		let expected = held
+			.private_key()
 			.unwrap()
 			.public_key()
 			.fingerprint(default())
@@ -991,12 +1011,13 @@ mod tests {
 	#[beet_core::test]
 	async fn unreadable_authorized_keys_are_refused() {
 		use crate::ssh::impl_russh_server::parse_authorized_keys;
-		let key =
-			crate::ssh::impl_russh_server::parse_host_key(SshHostKey::DEBUG)
-				.unwrap()
-				.public_key()
-				.to_openssh()
-				.unwrap();
+		let key = SshHostKey::parse(SshHostKey::DEBUG)
+			.unwrap()
+			.private_key()
+			.unwrap()
+			.public_key()
+			.to_openssh()
+			.unwrap();
 		parse_authorized_keys(&key).unwrap().len().xpect_eq(1);
 		parse_authorized_keys("# none\n").xpect_err();
 		parse_authorized_keys("ssh-ed25519 nonsense\n").xpect_err();

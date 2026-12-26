@@ -1,5 +1,4 @@
 use crate::ssh::*;
-use base64::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
 use russh::Channel;
@@ -232,7 +231,7 @@ async fn run_russh_server_inner(
 /// 1. the `declared` key ([`SshServer::host_key`], else its entity's
 ///    [`SshHostKeyRef`], a secret in the store the declaration names: a
 ///    deployed box's stack store, a local launch's environment), in any form
-///    [`parse_host_key`] reads.
+///    [`SshHostKey::private_key`] reads.
 /// 2. debug builds: the stable [`SshHostKey::DEBUG`].
 /// 3. release builds: a fresh random key.
 ///
@@ -240,11 +239,12 @@ async fn run_russh_server_inner(
 /// serve a new fingerprint every start.
 fn host_key(declared: Option<&SshHostKey>) -> Result<PrivateKey> {
 	if let Some(key) = declared {
-		return parse_host_key(key.encoded())
+		return key
+			.private_key()
 			.map_err(|err| bevyhow!("malformed declared ssh host key: {err}"));
 	}
 	#[cfg(debug_assertions)]
-	return parse_host_key(SshHostKey::DEBUG);
+	return SshHostKey::parse(SshHostKey::DEBUG)?.private_key();
 	#[cfg(not(debug_assertions))]
 	return random_key();
 }
@@ -255,29 +255,6 @@ pub(crate) fn random_key() -> Result<PrivateKey> {
 		&mut SecureRandom::new()?,
 		russh::keys::Algorithm::Ed25519,
 	)?
-	.xok()
-}
-
-/// Parses an OpenSSH private key from the file `ssh-keygen` writes (its PEM
-/// armor), or from base64 of either that file or the binary encoding inside
-/// it. Whitespace in base64 is ignored, so wrapped `base64` output reads too.
-pub(crate) fn parse_host_key(value: &str) -> Result<PrivateKey> {
-	const PEM_PREFIX: &str = "-----BEGIN";
-	let value = value.trim();
-	let bytes = if value.starts_with(PEM_PREFIX) {
-		value.as_bytes().to_vec()
-	} else {
-		// base64's no_std DecodeError lacks a std::error::Error impl, so render
-		// it into a message rather than relying on the `?`/`From<Error>` path.
-		BASE64_STANDARD
-			.decode(value.split_whitespace().collect::<String>())
-			.map_err(|err| bevyhow!("{err}"))?
-	};
-	if bytes.starts_with(PEM_PREFIX.as_bytes()) {
-		PrivateKey::from_openssh(&bytes)
-	} else {
-		PrivateKey::from_bytes(&bytes)
-	}?
 	.xok()
 }
 
@@ -723,6 +700,15 @@ impl russh::server::Handler for BeetSshHandler {
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 mod tests {
 	use super::*;
+	use base64::prelude::*;
+
+	/// The key a debug build presents undeclared.
+	fn debug_key() -> PrivateKey {
+		SshHostKey::parse(SshHostKey::DEBUG)
+			.unwrap()
+			.private_key()
+			.unwrap()
+	}
 
 	/// An undeclared key is the debug key in a debug build, one fingerprint
 	/// across calls and restarts.
@@ -730,7 +716,7 @@ mod tests {
 	fn undeclared_is_the_debug_key() {
 		let fingerprint =
 			|key: PrivateKey| key.public_key().fingerprint(Default::default());
-		let expected = fingerprint(parse_host_key(SshHostKey::DEBUG).unwrap());
+		let expected = fingerprint(debug_key());
 		fingerprint(host_key(None).unwrap()).xpect_eq(expected);
 		fingerprint(host_key(None).unwrap()).xpect_eq(expected);
 	}
@@ -740,7 +726,7 @@ mod tests {
 	/// Every form a rolled key takes parses to the same key.
 	#[beet_core::test]
 	fn parses_every_host_key_encoding() {
-		let key = parse_host_key(SshHostKey::DEBUG).unwrap();
+		let key = debug_key();
 		let expected = key.public_key().fingerprint(Default::default());
 		let pem = key
 			.to_openssh(russh::keys::ssh_key::LineEnding::LF)
@@ -761,13 +747,15 @@ mod tests {
 			wrapped,
 			SshHostKey::DEBUG.to_string(),
 		] {
-			parse_host_key(&value)
+			SshHostKey::parse(value)
+				.unwrap()
+				.private_key()
 				.unwrap()
 				.public_key()
 				.fingerprint(Default::default())
 				.xpect_eq(expected);
 		}
-		parse_host_key(&BASE64_STANDARD.encode("not a key")).unwrap_err();
+		SshHostKey::parse(BASE64_STANDARD.encode("not a key")).unwrap_err();
 	}
 
 	/// A test [`SecretStore`] holding `0` under every key, read-only.
@@ -862,13 +850,11 @@ mod tests {
 	/// pinned. An optional one absent is the process default.
 	#[beet_core::test]
 	async fn serves_the_declared_key_or_fails() {
-		let pem = parse_host_key(SshHostKey::DEBUG)
-			.unwrap()
+		let pem = debug_key()
 			.to_openssh(russh::keys::ssh_key::LineEnding::LF)
 			.unwrap()
 			.to_string();
-		let expected = parse_host_key(SshHostKey::DEBUG)
-			.unwrap()
+		let expected = debug_key()
 			.public_key()
 			.fingerprint(Default::default())
 			.to_string();
