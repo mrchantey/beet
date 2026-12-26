@@ -1,0 +1,9 @@
+<!-- a club, an atmosphere group its user joins, reports its founder to and,
+     signed in as it, moderates -->
+<main>
+	<h1>Club</h1>
+	<UserAccountControl/>
+	<GroupMembership group="did:plc:gardengardengardengarden"/>
+	<ReportControl group="did:plc:gardengardengardengarden" subject="did:plc:bbbbbbbbbbbbbbbbbbbbbbbb"/>
+	<ModerationQueue group="did:plc:gardengardengardengarden"/>
+</main>

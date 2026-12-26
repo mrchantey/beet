@@ -1,5 +1,5 @@
 //! The controls a page moderates what its group writes with:
-//! [`ReportControl`], [`RecordLabels`] and [`ModerationNotices`] for who
+//! [`ReportControl`], [`ModerationLabels`] and [`ModerationNotices`] for who
 //! reads and writes it, and [`ModerationQueue`] for its moderators.
 use super::group_view::GroupRefusal;
 use super::group_view::GroupView;
@@ -12,7 +12,7 @@ use beet_scene::prelude::*;
 ///
 /// ```html
 /// <ul bx:for="$collection:org.beet.beetmania.message">
-/// 	<li>{$record:text} <RecordLabels/> <ReportControl/></li>
+/// 	<li>{$record:text} <ModerationLabels/> <ReportControl/></li>
 /// </ul>
 /// <ReportControl subject="did:plc:bobbobbobbobbobbobbobbob"/>
 /// ```
@@ -45,8 +45,8 @@ pub fn ReportControl(
 /// the name the group gives the word:
 ///
 /// ```html
-/// <RecordLabels/>
-/// <RecordLabels subject="did:plc:bobbobbobbobbobbobbobbob"/>
+/// <ModerationLabels/>
+/// <ModerationLabels subject="did:plc:bobbobbobbobbobbobbobbob"/>
 /// ```
 ///
 /// What it is of is as [`ReportControl`]'s, and it shows nothing where
@@ -54,7 +54,7 @@ pub fn ReportControl(
 /// author's and the moderators' own, so there it says so, and its author asks
 /// the moderators to look again.
 #[template]
-pub fn RecordLabels(
+pub fn ModerationLabels(
 	group: Option<Did>,
 	subject: Option<SmolStr>,
 ) -> impl Bundle {
@@ -115,7 +115,7 @@ pub fn ModerationQueue(group: Option<Did>) -> impl Bundle {
 /// A page holding one reports as its user.
 impl NeedsRuntime for ReportControl {}
 /// A page holding one shows its user what is said of their own.
-impl NeedsRuntime for RecordLabels {}
+impl NeedsRuntime for ModerationLabels {}
 /// A page holding one shows its user's own as it opens.
 impl NeedsRuntime for ModerationNotices {}
 /// A page holding one shows its group's as it opens.
@@ -483,13 +483,13 @@ impl ReportView {
 	}
 }
 
-/// The root of a [`RecordLabels`].
+/// The root of a [`ModerationLabels`].
 #[derive(Debug, Clone, Component)]
 pub(crate) struct LabelsView {
 	target: ModerationTarget,
 }
 
-/// What a [`RecordLabels`] shows.
+/// What a [`ModerationLabels`] shows.
 pub(crate) struct LabelsShown {
 	/// What each label is called.
 	names: Vec<SmolStr>,
@@ -804,7 +804,7 @@ impl QueueView {
 			.into_iter()
 			.filter_map(|event| {
 				let words = Self::words(&event.event, rules)?;
-				rsx! { <li>{format!("{}: {words}", event.by)}</li> }.xsome()
+				rsx! { <li>{format!("{}: {words}", event.actor)}</li> }.xsome()
 			})
 			.collect::<Vec<_>>();
 		let button = |op: ReviewOp| {
@@ -818,7 +818,7 @@ impl QueueView {
 			labels.contains(&LabelValue::TAKEDOWN),
 			subject.record().is_some(),
 		) {
-			(true, _) => (ReviewOp::PutBack, "Put it back"),
+			(true, _) => (ReviewOp::Restore, "Put it back"),
 			(false, true) => (ReviewOp::TakeDown, "Take it down"),
 			(false, false) => {
 				(ReviewOp::TakeDown, "Take down all they wrote here")
@@ -827,7 +827,7 @@ impl QueueView {
 		let is_groups = subject.account() == group;
 		let put_out = (!is_groups).then(|| {
 			let (words, out) =
-				(format!("Put {author} out"), button(ReviewOp::PutOut));
+				(format!("Put {author} out"), button(ReviewOp::Eject));
 			rsx! {
 				<details>
 					<summary>"Put them out"</summary>
@@ -842,7 +842,7 @@ impl QueueView {
 				{record}
 				<ul>{events}</ul>
 				<Button action=true {button(op)}>{label}</Button>
-				" "<Button variant=ButtonVariant::Text action=true {button(ReviewOp::Settle)}>"Leave it as it is"</Button>
+				" "<Button variant=ButtonVariant::Text action=true {button(ReviewOp::Resolve)}>"Leave it as it is"</Button>
 				{put_out}
 			</li>
 		}
@@ -857,7 +857,7 @@ impl QueueView {
 		op: ReviewOp,
 	) -> Result {
 		let row = match op {
-			ReviewOp::TakeDown | ReviewOp::PutBack => {
+			ReviewOp::TakeDown | ReviewOp::Restore => {
 				PackageCollections::of(view).await.ok().and_then(|package| {
 					let id = package.row_of(&group, &subject)?;
 					Some((package, id))
@@ -869,7 +869,7 @@ impl QueueView {
 			Some((package, id)) => {
 				let is_labeled = op == ReviewOp::TakeDown;
 				package.label(&id, LabelValue::TAKEDOWN, is_labeled).await?;
-				ReviewOp::Settle
+				ReviewOp::Resolve
 			}
 			None => op,
 		};
@@ -965,12 +965,12 @@ impl Plugin for ModerationControlsPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<(
 			ReportControl,
-			RecordLabels,
+			ModerationLabels,
 			ModerationNotices,
 			ModerationQueue,
 		)>()
 		.register_type_data::<ReportControl, ReflectNeedsRuntime>()
-		.register_type_data::<RecordLabels, ReflectNeedsRuntime>()
+		.register_type_data::<ModerationLabels, ReflectNeedsRuntime>()
 		.register_type_data::<ModerationNotices, ReflectNeedsRuntime>()
 		.register_type_data::<ModerationQueue, ReflectNeedsRuntime>()
 		.add_observer(LabelsView::labels_changed)
@@ -1148,7 +1148,7 @@ mod test {
 			},
 			author: "ada.example".into(),
 			events: vec![GroupReviewEvent {
-				by: "bob.example".into(),
+				actor: "bob.example".into(),
 				event: ModEvent::Report {
 					reason_type: ReportReason::Violation,
 					reason: Some("shouting".into()),
@@ -1209,7 +1209,7 @@ mod test {
 		let (mut world, root) = world(rsx! {
 			<main>
 				<ModerationQueue group={garden()}/>
-				<RecordLabels group={garden()} subject={POST}/>
+				<ModerationLabels group={garden()} subject={POST}/>
 			</main>
 		})
 		.await;
@@ -1239,7 +1239,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_label_is_named_by_its_group() {
 		let (mut world, root) = world(rsx! {
-			<main><RecordLabels group={garden()} subject={POST}/></main>
+			<main><ModerationLabels group={garden()} subject={POST}/></main>
 		})
 		.await;
 		world

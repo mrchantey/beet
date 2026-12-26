@@ -301,10 +301,10 @@ mod test {
 		let is_member = async || {
 			kept.clone()
 				.with_changed(watch.changed())
-				.standing(&ada())
+				.access(&ada())
 				.await
 				.unwrap()
-				.access()
+				.known()
 				.unwrap()
 				.read
 		};

@@ -1,9 +1,10 @@
 //! How a [`HostedPds`] moderates the atmosphere group it is: where its labels
-//! may be, the queue of what was reported, and what is held out of its spaces.
+//! may be, the queue of what was reported, and what is taken down in its spaces.
 //!
 //! The queue is the host's own, private and no record: a group that moves
 //! between two of beet's hosts takes it along ([`KeptModeration`]), and
 //! begins another at any other host, whose move has no place for one.
+use super::account_login::TryLimit;
 use super::hosted_batch::*;
 use super::hosted_group::*;
 use crate::prelude::*;
@@ -168,7 +169,7 @@ impl HostedPds {
 	}
 
 	/// What the group the account is takes down by its members space: whole
-	/// accounts, held out of all its other spaces.
+	/// accounts, down in all its other spaces.
 	async fn taken_down(&self) -> Result<Takedowns> {
 		self.labels_in(&SpaceRef::members(self.did.clone()))
 			.await?
@@ -178,8 +179,8 @@ impl HostedPds {
 			.xok()
 	}
 
-	/// Whether `account` is held out of `space`, one the account created.
-	pub(super) async fn is_held_out(
+	/// Whether `account` is taken down in `space`, one the account created.
+	pub(super) async fn is_taken_down_in(
 		&self,
 		space: &SpaceRef,
 		account: &Did,
@@ -225,8 +226,7 @@ impl HostedPds {
 
 	/// Refuse a label of a group among `deltas` that is not where its subject
 	/// is, so exactly who reads the one reads the other: a record's in the
-	/// record's space, an account's in any, a member's public record's in
-	/// the members space.
+	/// record's space, an account's in the members space.
 	pub(super) async fn check_labels(&self, deltas: &[RecordDelta]) -> Result {
 		if !self.labels_among(deltas)
 			|| !Pds::new(self.clone()).is_group().await?
@@ -242,21 +242,11 @@ impl HostedPds {
 			let label = value.into_serde::<LabelRecord>().map_err(|err| {
 				PdsRefusal::invalid(format!("the label is malformed: {err}"))
 			})?;
-			let is_beside = match &label.uri {
-				LabelSubject::Account(_) => true,
-				LabelSubject::Record(uri) => match uri.scope().space_ref() {
-					Some(space) => space == here,
-					None => {
-						here.r#type == SpaceRef::MEMBERS
-							&& self.is_member(uri.did()).await?
-					}
-				},
-			};
-			if !is_beside {
+			if label.uri.labeled_in(&self.did).as_ref() != Some(here) {
 				return Err(PdsRefusal::invalid(format!(
 					"`{}` is not labeled in `{here}`: a label is written in \
-					 the space of its subject, a member's public record's in \
-					 the members space",
+					 the space of its subject, an account's in the members \
+					 space",
 					label.uri
 				))
 				.into());
@@ -340,7 +330,13 @@ impl HostedPds {
 						.filter(|row| row.view.status == SubjectStatus::Open)
 						.count() >= Self::MAX_OPEN
 				{
-					return Err(Self::asked_too_often());
+					let now = Timestamp::now();
+					return Err(TryLimit::exceeded(
+						Self::TOO_MANY_REPORTS,
+						// whenever the moderators are through some
+						now + Duration::from_hours(1),
+						now,
+					));
 				}
 				self.spend_ask(&mut batch, person).await?;
 				let event = batch
@@ -440,14 +436,7 @@ impl HostedPds {
 		}
 	}
 
-	fn asked_too_often() -> BevyError {
-		PdsRefusal::new(
-			"RateLimitExceeded",
-			"too many reports: ask again later",
-		)
-		.with_status(StatusCode::TOO_MANY_REQUESTS)
-		.into()
-	}
+	const TOO_MANY_REPORTS: &'static str = "too many reports";
 
 	/// Count `person` asking the moderators to look at something.
 	async fn spend_ask(
@@ -464,9 +453,12 @@ impl HostedPds {
 				reporter: person.clone(),
 				asked: Vec::new(),
 			});
-		match row.ask(Timestamp::now()) {
-			true => batch.put(row),
-			false => Err(Self::asked_too_often()),
+		let now = Timestamp::now();
+		match row.ask(now) {
+			Ok(()) => batch.put(row),
+			Err(until) => {
+				Err(TryLimit::exceeded(Self::TOO_MANY_REPORTS, until, now))
+			}
 		}
 	}
 
@@ -837,7 +829,7 @@ impl HostedBatch<'_> {
 				continue;
 			}
 			for space in &spaces {
-				self.tell_held_out(space, &account, is_down).await?;
+				self.tell_taken_down(space, &account, is_down).await?;
 			}
 		}
 		OK

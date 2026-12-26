@@ -446,7 +446,7 @@ pub struct GrantContext<'a> {
 	/// none.
 	pub author: Option<&'a Did>,
 	/// What the caller is in the package's space.
-	pub standing: &'a MemberStanding,
+	pub access: &'a CallerAccess,
 }
 
 impl Grantee {
@@ -461,12 +461,11 @@ impl Grantee {
 			(Self::Action(granted), Caller::Action(path)) => granted == path,
 			(Self::SignedIn, Caller::Account(_)) => true,
 			(Self::Members, Caller::Account(_)) => {
-				cx.standing.access().is_some_and(|access| access.read)
+				cx.access.known().is_some_and(|access| access.read)
 			}
-			(Self::Role(role), Caller::Account(_)) => cx
-				.standing
-				.access()
-				.is_some_and(|access| access.holds(role)),
+			(Self::Role(role), Caller::Account(_)) => {
+				cx.access.known().is_some_and(|access| access.holds(role))
+			}
 			(Self::Author, Caller::Account(did)) => cx.author == Some(did),
 			_ => false,
 		}
@@ -474,23 +473,23 @@ impl Grantee {
 
 	/// Whether any of `grantees` is held by what an account is in the
 	/// package's space.
-	fn any_needs_standing(grantees: &[Self]) -> bool {
-		grantees.iter().any(Self::needs_standing)
+	fn any_needs_access(grantees: &[Self]) -> bool {
+		grantees.iter().any(Self::needs_access)
 	}
 
 	/// Whether it is held by what an account is in the package's space, so a
-	/// check needs the caller's [`MemberStanding`].
-	pub fn needs_standing(&self) -> bool {
+	/// check needs the caller's [`CallerAccess`].
+	pub fn needs_access(&self) -> bool {
 		matches!(self, Self::Members | Self::Role(_))
 	}
 }
 
 impl Grants {
 	/// Whether any verb is granted to members or a role, so a check needs
-	/// the caller's [`MemberStanding`].
-	pub fn needs_standing(&self) -> bool {
+	/// the caller's [`CallerAccess`].
+	pub fn needs_access(&self) -> bool {
 		self.all()
-			.any(|grantees| Grantee::any_needs_standing(grantees))
+			.any(|grantees| Grantee::any_needs_access(grantees))
 	}
 
 	/// Every role a verb is granted to, each once, in order.
@@ -630,7 +629,7 @@ impl Grants {
 				true => Ok(()),
 				false => Err(refuse(
 					field.map(SmolStr::from),
-					GrantRefusalKind::not_held(holders, cx.standing),
+					GrantRefusalKind::not_held(holders, cx.access),
 				)),
 			}
 		};
@@ -701,7 +700,7 @@ impl Grants {
 				verb: RecordVerb::Read,
 				field: None,
 				caller: cx.caller.clone(),
-				kind: GrantRefusalKind::not_held(&self.read, cx.standing),
+				kind: GrantRefusalKind::not_held(&self.read, cx.access),
 			}),
 		}
 	}
@@ -763,12 +762,12 @@ pub enum GrantRefusalKind {
 }
 
 impl GrantRefusalKind {
-	/// A verb `holders` hold and a caller of `standing` does not.
-	fn not_held(holders: &[Grantee], standing: &MemberStanding) -> Self {
+	/// A verb `holders` hold and a caller of `access` does not.
+	fn not_held(holders: &[Grantee], access: &CallerAccess) -> Self {
 		let holders = holders.to_vec();
-		match standing {
-			MemberStanding::Unread { why }
-				if Grantee::any_needs_standing(&holders) =>
+		match access {
+			CallerAccess::Unread { why }
+				if Grantee::any_needs_access(&holders) =>
 			{
 				Self::Unread {
 					holders,
@@ -884,19 +883,19 @@ mod test {
 	fn did(text: &str) -> Did { Did::parse(text).unwrap() }
 
 	fn check(op: RecordOp, caller: Caller, author: Option<&Did>) -> Result {
-		check_standing(op, caller, author, &MemberStanding::None)
+		check_access(op, caller, author, &CallerAccess::None)
 	}
 
-	fn check_standing(
+	fn check_access(
 		op: RecordOp,
 		caller: Caller,
 		author: Option<&Did>,
-		standing: &MemberStanding,
+		access: &CallerAccess,
 	) -> Result {
 		let cx = GrantContext {
 			caller: &caller,
 			author,
-			standing,
+			access,
 		};
 		grants()
 			.check(&nsid!("org.beet.test.todo"), &Rkey::SELF, &op, &cx)
@@ -990,13 +989,8 @@ mod test {
 		let title = RecordOp::Set {
 			value: value!({ "title": "milk" }),
 		};
-		let checked = |op: &RecordOp, standing: &MemberStanding| {
-			check_standing(
-				op.clone(),
-				Caller::Account(bob.clone()),
-				None,
-				standing,
-			)
+		let checked = |op: &RecordOp, access: &CallerAccess| {
+			check_access(op.clone(), Caller::Account(bob.clone()), None, access)
 		};
 		let member = MemberAccess::listed(bob.clone(), true, true).into();
 		checked(&create, &member).unwrap();
@@ -1008,7 +1002,7 @@ mod test {
 		.into();
 		checked(&title, &moderator).unwrap();
 		checked(&create, &moderator).unwrap_err();
-		grants().needs_standing().xpect_true();
+		grants().needs_access().xpect_true();
 		grants()
 			.roles()
 			.into_iter()
@@ -1021,10 +1015,10 @@ mod test {
 	#[crate::test]
 	fn an_unread_space_refuses_members_alone() {
 		let bob = Caller::Account(did("did:web:bob.example"));
-		let unread = MemberStanding::Unread {
+		let unread = CallerAccess::Unread {
 			why: "the host did not answer".into(),
 		};
-		check_standing(
+		check_access(
 			RecordOp::Create { value: value!({}) },
 			bob.clone(),
 			None,
@@ -1034,14 +1028,9 @@ mod test {
 		.to_string()
 		.xpect_contains("the package's members")
 		.xpect_contains("cannot be read just now: the host did not answer");
-		check_standing(
-			RecordOp::increment("count"),
-			bob.clone(),
-			None,
-			&unread,
-		)
-		.unwrap();
-		check_standing(RecordOp::Delete, bob, None, &unread)
+		check_access(RecordOp::increment("count"), bob.clone(), None, &unread)
+			.unwrap();
+		check_access(RecordOp::Delete, bob, None, &unread)
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("held by the record's author, and");

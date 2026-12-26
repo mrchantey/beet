@@ -158,6 +158,8 @@ pub use widget_plugin::ChromePlugin;
 pub use widget_plugin::ControlsPlugin;
 #[cfg(feature = "scene")]
 pub use widget_plugin::EditorsPlugin;
+#[cfg(feature = "scene")]
+pub use widget_plugin::GroupsPlugin;
 pub(crate) use widget_plugin::widget_plugin;
 // `button::Button` collides with bevy's deprecated `bevy::ui::widget::Button`,
 // which leaks in via the `beet_core::prelude` glob under `bevy_default`; the

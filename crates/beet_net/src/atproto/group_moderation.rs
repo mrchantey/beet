@@ -68,7 +68,7 @@ impl PersonGroups {
 
 	/// How `group` is moderated, as it where the person is signed in as it,
 	/// else as they read it.
-	fn moderates(&self, group: &Did) -> GroupModeration {
+	pub(super) fn moderates(&self, group: &Did) -> GroupModeration {
 		GroupModeration::read_by(self.account.clone(), group.clone())
 	}
 
@@ -76,9 +76,7 @@ impl PersonGroups {
 	pub async fn terms(&self, group: &Did) -> Result<GroupTerms> {
 		fn readable<T: Default>(read: Result<T>) -> Result<T> {
 			match read {
-				Err(err) if XrpcError::is_unreadable(&err) => {
-					T::default().xok()
-				}
+				Err(err) if Pds::is_unreadable(&err) => T::default().xok(),
 				read => read,
 			}
 		}
@@ -108,94 +106,9 @@ impl PersonGroups {
 				values.dedup();
 				values.xok()
 			}
-			Err(err) if XrpcError::is_unreadable(&err) => Vec::new().xok(),
+			Err(err) if Pds::is_unreadable(&err) => Vec::new().xok(),
 			Err(err) => Err(err),
 		}
-	}
-
-	/// What waits for the moderators of `group`, read as it.
-	pub async fn reviews(&self, group: &Did) -> Result<GroupReviews> {
-		let name = self.name(group).await;
-		if self.account.did() != group {
-			return GroupReviews {
-				name,
-				reviews: None,
-				more: 0,
-				rules: Vec::new(),
-			}
-			.xok();
-		}
-		let moderation = self.moderates(group);
-		let waiting = moderation.queue(Some(SubjectStatus::Open)).await?;
-		let more = waiting.len().saturating_sub(GroupReviews::MAX);
-		let mut reviews = Vec::new();
-		for view in waiting.into_iter().take(GroupReviews::MAX) {
-			let mut events = Vec::new();
-			for event in moderation.history(&view.subject).await? {
-				events.push(GroupReviewEvent {
-					by: match &event.created_by {
-						Some(by) => self.handle(by).await,
-						None => name.clone(),
-					},
-					event: event.event,
-				});
-			}
-			reviews.push(GroupReview {
-				author: self.handle(view.subject.account()).await,
-				events,
-				labels: self.labels(group, &view.subject).await?,
-				record: self.reviewed(&view.subject).await,
-				subject: view,
-			});
-		}
-		GroupReviews {
-			name,
-			reviews: Some(reviews),
-			more,
-			rules: moderation.rules().await?,
-		}
-		.xok()
-	}
-
-	/// The record `subject` is, taken down or not, `None` where the person
-	/// does not read it.
-	async fn reviewed(&self, subject: &LabelSubject) -> Option<Value> {
-		let uri = subject.record()?;
-		self.account
-			.scoped(uri.scope().clone())
-			.ok()?
-			.reviewing()
-			.get_record(uri.collection(), uri.rkey())
-			.await
-			.ok()?
-			.map(|entry| entry.value.decode())
-	}
-
-	/// Do `op` about `subject`, waiting for the moderators of `group`, as it,
-	/// and settle it.
-	pub async fn review(
-		&self,
-		group: &Did,
-		subject: &LabelSubject,
-		op: ReviewOp,
-	) -> Result {
-		let moderation = self.moderates(group);
-		match op {
-			ReviewOp::TakeDown => {
-				moderation.label(subject, LabelValue::TAKEDOWN).await?;
-			}
-			ReviewOp::PutBack => {
-				moderation.unlabel(subject, &LabelValue::TAKEDOWN).await?;
-			}
-			ReviewOp::PutOut => {
-				GroupRoster::new(self.account.clone())
-					.remove(subject.account())
-					.await?
-			}
-			ReviewOp::Settle => {}
-		}
-		moderation.resolve(subject, None).await?;
-		OK
 	}
 }
 
@@ -220,6 +133,104 @@ impl GroupModeration {
 
 	/// How `group` is moderated, as its member `account` reads it.
 	pub fn read_by(account: Pds, group: Did) -> Self { Self { account, group } }
+
+	/// Whether the session is the group's own, which alone moderates it.
+	pub fn is_own(&self) -> bool { self.account.did() == &self.group }
+
+	/// Refuse a session that is a member's.
+	fn check_own(&self) -> Result {
+		match self.is_own() {
+			true => OK,
+			false => bevybail!(
+				"{} moderates nothing signed in as {}: sign in as the group",
+				self.group,
+				self.account.did()
+			),
+		}
+	}
+
+	/// What waits for the group's moderators, everyone named as `people`
+	/// finds them, and nothing of it to a member's session.
+	pub async fn reviews(&self, people: &PersonGroups) -> Result<GroupReviews> {
+		let name = people.name(&self.group).await;
+		if !self.is_own() {
+			return GroupReviews {
+				name,
+				reviews: None,
+				more: 0,
+				rules: Vec::new(),
+			}
+			.xok();
+		}
+		let waiting = self.queue(Some(SubjectStatus::Open)).await?;
+		let more = waiting.len().saturating_sub(GroupReviews::MAX);
+		let mut reviews = Vec::new();
+		for view in waiting.into_iter().take(GroupReviews::MAX) {
+			let mut events = Vec::new();
+			for event in self.history(&view.subject).await? {
+				events.push(GroupReviewEvent {
+					actor: match &event.created_by {
+						Some(actor) => people.handle(actor).await,
+						None => name.clone(),
+					},
+					event: event.event,
+				});
+			}
+			reviews.push(GroupReview {
+				author: people.handle(view.subject.account()).await,
+				events,
+				labels: people.labels(&self.group, &view.subject).await?,
+				record: self.reviewed(&view.subject).await,
+				subject: view,
+			});
+		}
+		GroupReviews {
+			name,
+			reviews: Some(reviews),
+			more,
+			rules: self.rules().await?,
+		}
+		.xok()
+	}
+
+	/// The record `subject` is, taken down or not, `None` where the session
+	/// does not read it.
+	async fn reviewed(&self, subject: &LabelSubject) -> Option<Value> {
+		let uri = subject.record()?;
+		self.account
+			.scoped(uri.scope().clone())
+			.ok()?
+			.reviewing()
+			.get_record(uri.collection(), uri.rkey())
+			.await
+			.ok()?
+			.map(|entry| entry.value.decode())
+	}
+
+	/// Do `op` about `subject`, which waits for the group's moderators, and
+	/// resolve it.
+	///
+	/// ## Errors
+	/// Errors for a member's session, and where the group's host refuses.
+	pub async fn review(&self, subject: &LabelSubject, op: ReviewOp) -> Result {
+		self.check_own()?;
+		match op {
+			ReviewOp::TakeDown => {
+				self.label(subject, LabelValue::TAKEDOWN).await?;
+			}
+			ReviewOp::Restore => {
+				self.unlabel(subject, &LabelValue::TAKEDOWN).await?;
+			}
+			ReviewOp::Eject => {
+				GroupRoster::new(self.account.clone())
+					.remove(subject.account())
+					.await?
+			}
+			ReviewOp::Resolve => {}
+		}
+		self.resolve(subject, None).await?;
+		OK
+	}
 
 	/// The group's repo of `space`.
 	fn repo(&self, space: SpaceRef) -> Result<Pds> {

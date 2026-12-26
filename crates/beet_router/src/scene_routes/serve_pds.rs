@@ -258,17 +258,17 @@ fn declares_a_group_host() {
 	declared(&mut world, "").xpect_none();
 	declared(&mut world, "{GroupHost}")
 		.unwrap()
-		.is_founder(&ada)
+		.may_found(&ada)
 		.xpect_false();
 	declared(&mut world, "{GroupHost{open:true}}")
 		.unwrap()
-		.is_founder(&ada)
+		.may_found(&ada)
 		.xpect_true();
 	declared(
 		&mut world,
 		r#"{GroupHost{founders:["did:plc:bbbbbbbbbbbbbbbbbbbbbbbb"]}}"#,
 	)
 	.unwrap()
-	.is_founder(&ada)
+	.may_found(&ada)
 	.xpect_true();
 }
