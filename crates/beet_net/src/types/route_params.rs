@@ -143,8 +143,8 @@ impl ParamsDeclaration {
 	///
 	/// ## Errors
 	///
-	/// Errors where the input cannot be read from such a capture, see
-	/// [`ParamField::assert_captured`].
+	/// Errors where the input is pinned or cannot be read from such a capture,
+	/// see [`ParamContract::capture`].
 	pub fn with_capture(
 		mut self,
 		name: &str,

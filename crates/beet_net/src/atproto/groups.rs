@@ -28,9 +28,6 @@ pub(super) async fn answered(
 	}
 }
 
-/// The path a call of `method` is made at.
-pub(super) fn path(method: &Nsid) -> String { format!("/xrpc/{method}") }
-
 /// Every item of the list `name` that `method` answers, asked with `params`
 /// a page at a time through `send`.
 pub(super) async fn listed<T: DeserializeOwned, Fut>(
@@ -47,9 +44,10 @@ where
 			.iter()
 			.map(|(param, value)| (*param, value.clone()))
 			.chain(cursor.map(|cursor| ("cursor", cursor.to_string())))
-			.fold(Request::get(path(method)), |request, (param, value)| {
-				request.with_param(param, &value)
-			});
+			.fold(
+				Request::get(Nsid::xrpc_path(method)),
+				|request, (param, value)| request.with_param(param, &value),
+			);
 		let sent = send(request);
 		async move {
 			let answer =
@@ -77,7 +75,7 @@ impl Pds {
 			token: String,
 		}
 		let sign = nsid!("com.atproto.server.getServiceAuth");
-		let request = Request::get(path(&sign))
+		let request = Request::get(Nsid::xrpc_path(&sign))
 			.with_param("aud", aud)
 			.with_param("lxm", method.as_str());
 		answered(&sign, self.xrpc(request).await?)
@@ -475,7 +473,8 @@ impl PersonGroups {
 		body: Value,
 	) -> Result<Response> {
 		let host = self.host(group).await?;
-		let request = Request::post(path(&method)).with_json_body(&body)?;
+		let request =
+			Request::post(Nsid::xrpc_path(&method)).with_json_body(&body)?;
 		answered(&method, self.account.proxy(&host, request).await?).await
 	}
 }
@@ -669,7 +668,7 @@ impl GroupRoster {
 	pub async fn deny(&self, did: &Did) -> Result {
 		let withdrawn = self.withdraw(did).await?;
 		let method = GroupMethod::DENY_JOIN_REQUEST;
-		let request = Request::post(path(&method))
+		let request = Request::post(Nsid::xrpc_path(&method))
 			.with_json_body(&value!({ "member": (did.as_str()) }))?;
 		match answered(&method, self.account.xrpc(request).await?).await {
 			Ok(_) => OK,

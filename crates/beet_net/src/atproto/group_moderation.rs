@@ -281,7 +281,7 @@ impl GroupModeration {
 	/// Errors where nobody has reported it.
 	pub async fn update(&self, update: &SubjectUpdate) -> Result<SubjectView> {
 		let method = GroupMethod::UPDATE_SUBJECT;
-		let request = Request::post(path(&method))
+		let request = Request::post(Nsid::xrpc_path(&method))
 			.with_json_body(&Value::from_serde(update)?)?;
 		answered(&method, self.account.xrpc(request).await?)
 			.await?

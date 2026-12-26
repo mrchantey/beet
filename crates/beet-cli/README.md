@@ -15,13 +15,13 @@ parks its boot call to keep the process alive.
 
 There is no built-in command, route, host, or retained state. The dev commands
 below are capabilities beet's own `main.bsx` wires as routes, so
-`beet run-wasm <module>` discovers that entry and dispatches the route. A no-code
+`beet run-wasm -- <module>` discovers that entry and dispatches the route. A no-code
 site (eg `examples/beetmania`) declares its own servers and commands in markup, so
 `cd examples/beetmania && beet serve --server=http` serves it.
 
 | Capability | Description |
 |------------|-------------|
-| `run-wasm` | Cargo runner for `wasm32-unknown-unknown` targets |
+| `run-wasm` | Cargo runner for `wasm32-unknown-unknown` targets, `runner = 'beet run-wasm --'`: the module and everything it is handed follow the `--`, so an `--entry` there is the module's launch, while `--wasm-host=browser` before it is the runner's |
 | `build-wasm` | Build a wasm module and its bindings |
 | `build-extension/*package` | Build the browser extension a package declares into a folder both browsers load (`--out`, `--runtime` for one of several), its release, runtime and page functions within: [beet_browser](../beet_browser/README.md) |
 | `check` | Lint a no-code site's routes, answering its diagnostics (`path:line:col`) as a page, or a JSON list with `--accept=application/json`, exiting nonzero on an error, and naming the version `release` would take now and why, a break a warning |
@@ -51,7 +51,7 @@ site (eg `examples/beetmania`) declares its own servers and commands in markup, 
 # links the capabilities; beet's own main.bsx wires the dev commands as routes
 cargo install --path crates/beet-cli
 
-beet run-wasm <module.wasm>               # eg the wasm test runner
+beet run-wasm -- <module.wasm>            # eg the wasm test runner
 cd examples/beetmania && beet serve --server=http
 beet render examples/beetmania --route=/recipes/borscht --accept=text/vnd.beet.charcell --cols=80
 beet check examples/beetmania --accept=application/json
