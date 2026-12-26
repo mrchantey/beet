@@ -1,0 +1,6 @@
+<!-- the page filling its window, booting this entry in the tab at once, since
+     what a pane shows is built there -->
+<PageShell>
+	<Wasm package="/package" server="dom" slot="head"/>
+	<slot/>
+</PageShell>

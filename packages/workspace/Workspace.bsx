@@ -1,0 +1,23 @@
+<!-- panes side by side, each showing a page of the runtime this is served by:
+     what may be opened is every route the runtime marks `PaneOpener` and every
+     page of it a user browses to, so mounting a route adds to it. Where each
+     pane sits is a record of its user's, one of the collection the entry
+     declares. -->
+<div class="workspace">
+	<PaneOpeners/>
+	<ClosedPanes aria-label="Closed"/>
+	<Panes bx:for="$collection:org.beet.ui.pane">
+		<Pane title=$record:title page=$record:page opener=$record:opener
+			column=$record:column row=$record:row
+			width=$record:width height=$record:height
+			tabbed=$record:tabbed shown=$record:shown closed=$record:closed>
+			<PaneTabs/>
+			<PaneGone>
+				<p>This has ended.</p>
+				<Button variant=ButtonVariant::Text {ReopenPane}>Open again</Button>
+				<Button variant=ButtonVariant::Text {PaneOp::Close}>Dismiss</Button>
+			</PaneGone>
+			<PaneBody {PageInstance{route:$record:page}}/>
+		</Pane>
+	</Panes>
+</div>

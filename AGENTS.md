@@ -29,6 +29,7 @@ Situational cheatsheets, read before touching the subsystem:
 - Rendering (web + charcell): `.agents/skills/beet-rendering`
 - Views of what outlives a page (`View`, `Subject`, its cells or pixels, the lease, `SubjectInput`): `crates/beet_ui/src/view/mod.rs`
 - A terminal emulator, a program's output read into cells and a user's keys written as its bytes: `crates/beet_ui/src/render/charcell/terminal_emulator/mod.rs`
+- Panes and what arranges them (`Panes`, `Pane`, `PaneOp`, its intents): `crates/beet_ui/src/widgets/panes/mod.rs`; the workspace, a pane showing a page of its runtime, a route that opens one (`PageInstance`, `PaneOpener`): `crates/beet_router/src/workspace/mod.rs`, the package `packages/workspace`
 - Audio and video devices, the voice pipeline, and hearing them on this machine's virtual devices: `crates/beet_av/README.md` + `.agents/skills/audio-rig`
 - Vector pictures (`SvgValue`, typed shapes, tweens): `crates/beet_vector/README.md`, making one: `.agents/skills/animate-picture`; networks, stocks and loops (`NetworkView`): its "Networks"; `Timeline`, its edits and sampler: `crates/beet_scene/src/timeline/mod.rs`; `Paint` and inline declarations: `crates/beet_ui/src/style/mod.rs`; eases and curves: `crates/beet_core/src/curve/mod.rs`
 - Formulas in a table's cells (`data-formula`, `=Price * Qty` in markdown): `crates/beet_ui/src/formula/mod.rs`
