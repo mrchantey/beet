@@ -17,7 +17,7 @@ impl LexiconSet {
 	/// Each record collection of design item 86 with every component it
 	/// names, [`FolderRecord`]'s, [`PatchRecord`]'s, [`UpstreamRecord`]'s,
 	/// [`AuthorizationRecord`]'s, [`MovedRecord`]'s, [`ActiveRuntimeRecord`]'s
-	/// and [`SnapshotRecord`]'s,
+	/// and [`RuntimeCopyRecord`]'s,
 	/// the scene body a standard site document's `content` carries inline
 	/// and the [`SceneLink`] its `links` carries, the float every record
 	/// writes a float as, the [`LexiconShape`] a lexicon says more by, and
@@ -86,9 +86,9 @@ impl LexiconSet {
 			&ActiveRuntimeRecord::value_schema(),
 		)?;
 		set.insert_collection(
-			&SnapshotRecord::COLLECTION,
+			&RuntimeCopyRecord::COLLECTION,
 			"any",
-			&SnapshotRecord::value_schema(),
+			&RuntimeCopyRecord::value_schema(),
 		)?;
 		set.insert(&SceneBody::DEF, Self::scene_body())?;
 		set.insert_type::<SceneLink>()?;
@@ -111,7 +111,7 @@ impl LexiconSet {
 					AuthorizationRecord::COLLECTION,
 					MovedRecord::COLLECTION,
 					ActiveRuntimeRecord::COLLECTION,
-					SnapshotRecord::COLLECTION,
+					RuntimeCopyRecord::COLLECTION,
 				],
 			}
 			.into(),

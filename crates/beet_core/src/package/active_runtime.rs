@@ -1,4 +1,4 @@
-//! [`ActiveRuntimeRecord`] and [`SnapshotRecord`]: which runtime keeps a
+//! [`ActiveRuntimeRecord`] and [`RuntimeCopyRecord`]: which runtime keeps a
 //! person's records for a package, and the copy it makes at their PDS.
 use crate::prelude::*;
 
@@ -39,12 +39,13 @@ pub struct ActiveRuntimeRecord {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub source: Option<SmolStr>,
 	/// The copy it takes them from, where no runtime could be asked
-	/// ([`SnapshotRecord::chain`]).
+	/// ([`RuntimeCopyRecord::chain`]).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub chain: Option<Tid>,
-	/// The place that had come to, where the former could not be asked.
+	/// The place in the former's records it goes on from, where that could
+	/// not be asked.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub copied: Option<u64>,
+	pub begun_from: Option<u64>,
 	/// Whether it began to keep them, so a device may know of a change made
 	/// there that what it takes them from never had.
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
@@ -66,7 +67,7 @@ pub struct LeftRuntime {
 	/// The term it kept the records under.
 	pub term: u64,
 	/// The place up to which what it changed was taken along, or was since
-	/// taken or left.
+	/// taken or declined.
 	pub place: u64,
 }
 
@@ -88,7 +89,7 @@ impl ActiveRuntimeRecord {
 			former: None,
 			source: None,
 			chain: None,
-			copied: None,
+			begun_from: None,
 			opened: false,
 			left: Vec::new(),
 			created_at: Timestamp::now(),
@@ -113,7 +114,7 @@ impl ActiveRuntimeRecord {
 			former: self.former.clone(),
 			source: self.source.clone(),
 			chain: self.chain,
-			copied: self.copied,
+			begun_from: self.begun_from,
 			opened: self.opened,
 			left: self.left.clone(),
 			..Self::new(service)
@@ -122,16 +123,16 @@ impl ActiveRuntimeRecord {
 
 	/// This, begun from what was kept up to `place` in the copy `chain`, or
 	/// where there is none by [`source`](Self::source), as far as it goes.
-	pub fn copied(mut self, chain: Option<Tid>, place: u64) -> Self {
+	pub fn begun_from(mut self, chain: Option<Tid>, place: u64) -> Self {
 		self.chain = chain;
-		self.copied = Some(place);
+		self.begun_from = Some(place);
 		self
 	}
 
 	/// The runtime the records are taken from, `None` where a copy or nothing
 	/// is.
 	pub fn taken_from(&self) -> Option<&SmolStr> {
-		match (&self.chain, &self.source, self.copied) {
+		match (&self.chain, &self.source, self.begun_from) {
 			(Some(_), ..) => None,
 			(None, Some(source), _) => Some(source),
 			(None, None, Some(_)) => None,
@@ -190,7 +191,7 @@ impl ActiveRuntimeRecord {
 					"The copy it takes them from, where no runtime could be \
 					 asked.",
 				)),
-				NamedFieldSchema::new("copied", ValueSchema::U64(default()))
+				NamedFieldSchema::new("begunFrom", ValueSchema::U64(default()))
 					.optional()
 					.with_description(SmolStr::from(
 						"The place what it began from had come to, where the \
@@ -211,7 +212,7 @@ impl ActiveRuntimeRecord {
 				.optional()
 				.with_description(SmolStr::from(
 					"Each runtime left without being asked, until what it \
-					 changed since is taken or left.",
+					 changed since is taken or declined.",
 				)),
 				NamedFieldSchema::new(
 					"createdAt",
@@ -247,7 +248,7 @@ impl LeftRuntime {
 				field(
 					"place",
 					ValueSchema::U64(default()),
-					"The place up to which its changes were taken or left.",
+					"The place up to which its changes were taken or declined.",
 				),
 			],
 			..default()
@@ -255,7 +256,7 @@ impl LeftRuntime {
 	}
 }
 
-/// `org.beet.snapshot`, in the user's space for a package: one part of the copy
+/// `org.beet.runtimeCopy`, in the user's space for a package: one part of the copy
 /// their runtime makes there of the records it keeps for them, so the runtime's
 /// provider can vanish and another carry on with no more than their sign in.
 ///
@@ -265,7 +266,7 @@ impl LeftRuntime {
 /// the parts follow one another ([`rkey`](Self::rkey)).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SnapshotRecord {
+pub struct RuntimeCopyRecord {
 	/// The term of the runtime it is of ([`ActiveRuntimeRecord::term`]).
 	pub term: u64,
 	/// The chain, by when it was begun.
@@ -288,11 +289,11 @@ pub struct SnapshotRecord {
 	pub created_at: Timestamp,
 }
 
-impl AtprotoRecord for SnapshotRecord {
-	const COLLECTION: Nsid = nsid!("org.beet.snapshot");
+impl AtprotoRecord for RuntimeCopyRecord {
+	const COLLECTION: Nsid = nsid!("org.beet.runtimeCopy");
 }
 
-impl SnapshotRecord {
+impl RuntimeCopyRecord {
 	/// The key the part is kept at.
 	pub fn rkey(&self) -> Rkey {
 		Rkey::parse(&format!(
@@ -309,7 +310,7 @@ impl SnapshotRecord {
 				.with_description(SmolStr::from(description))
 		};
 		ValueSchema::Struct(StructSchema {
-			name: Some("SnapshotRecord".into()),
+			name: Some("RuntimeCopyRecord".into()),
 			description: Some(
 				"One part of the copy a runtime makes of the records it keeps \
 				 for the user."
@@ -363,7 +364,7 @@ mod test {
 	fn keys_sort_as_parts_follow() {
 		let chain = Tid::from_parts(1_700_000_000_000_000, 7);
 		let part = |term: u64, chain: Tid, part: u32| {
-			SnapshotRecord {
+			RuntimeCopyRecord {
 				term,
 				chain,
 				part,

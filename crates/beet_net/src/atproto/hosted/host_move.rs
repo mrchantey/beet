@@ -12,7 +12,6 @@ use super::pds_call::*;
 use super::pds_host::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
-use std::sync::Mutex;
 
 /// What a group brings beside what every host reads of it
 /// ([`migratePrepare`](GroupMoveMethod::PREPARE)'s snapshot).
@@ -45,16 +44,6 @@ struct SnapshotFile {
 	cid: Cid,
 	#[serde(rename = "mimeType")]
 	mime_type: MediaType,
-}
-
-/// A group being taken in, let go of as this is dropped.
-struct CopyTurn<'a> {
-	copying: &'a Mutex<HashSet<Did>>,
-	group: Did,
-}
-
-impl Drop for CopyTurn<'_> {
-	fn drop(&mut self) { lock(self.copying).remove(&self.group); }
 }
 
 /// Where a group is pulled from.
@@ -512,20 +501,14 @@ impl PdsHost {
 	}
 
 	/// The one try at taking `group` in under way, until dropped.
-	fn copy_turn(&self, group: &Did) -> Result<CopyTurn<'_>> {
-		let copying = &self.memory.copying;
-		match lock(copying).insert(group.clone()) {
-			true => CopyTurn {
-				copying,
-				group: group.clone(),
-			}
-			.xok(),
-			false => Err(PdsRefusal::new(
+	fn copy_turn(&self, group: &Did) -> Result<ExclusiveKey<Did>> {
+		self.memory.copying.hold(group.clone()).ok_or_else(|| {
+			PdsRefusal::new(
 				"Copying",
 				format!("{group} is being taken in already"),
 			)
-			.into()),
-		}
+			.into()
+		})
 	}
 
 	/// Claim an empty account for the group `did`, closed, in place of

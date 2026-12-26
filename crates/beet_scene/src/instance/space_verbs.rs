@@ -34,7 +34,7 @@ enum SpaceOp {
 	},
 	/// [`RuntimeSync::host`], as [`KeepUserRecords`] asks.
 	#[cfg(feature = "json")]
-	Keep(HostAsk),
+	Keep(HostOp),
 	/// [`RuntimeSync::erase`].
 	#[cfg(feature = "json")]
 	Erase,
@@ -73,8 +73,8 @@ impl SpaceVerbs {
 	#[cfg(feature = "json")]
 	pub(crate) fn keep(ev: On<KeepUserRecords>, mut commands: Commands) {
 		let ask = match ev.agreed.clone() {
-			Some(agreed) => HostAsk::begin(agreed),
-			None => HostAsk::End { moved: None },
+			Some(agreed) => HostOp::begin(agreed),
+			None => HostOp::End { moved: None },
 		};
 		Self::run(&mut commands, ev.entity, &ev.reply, SpaceOp::Keep(ask));
 	}
@@ -113,8 +113,8 @@ impl SpaceVerbs {
 	) -> Result<Option<SmolStr>> {
 		let records = PackageCollections::of(entity).await?.records;
 		let ask = match is_let {
-			true => BackgroundAsk::Begin { back: Self::here() },
-			false => BackgroundAsk::Stop,
+			true => BackgroundOp::Begin { back: Self::here() },
+			false => BackgroundOp::Stop,
 		};
 		let mut standing = records.runtime_sync()?.background(ask).await?;
 		let consent = standing.consent.take();
@@ -245,7 +245,7 @@ impl SpaceVerbs {
 							match (sync.settle().await, &ask) {
 								// the one their space names may be waiting
 								// for this very ask to take them
-								(Err(err), HostAsk::Begin { .. }) => {
+								(Err(err), HostOp::Begin { .. }) => {
 									debug!("asking a move to be let: {err}");
 								}
 								(settled, _) => {

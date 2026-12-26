@@ -36,6 +36,8 @@ pub mod display_ext;
 #[cfg(feature = "automerge")]
 pub mod automerge_ext;
 pub mod env_ext;
+#[cfg(feature = "std")]
+mod exclusive_keys;
 mod file_span;
 mod glob_filter;
 /// HTML vocabulary: element kinds and character references.
@@ -123,6 +125,8 @@ pub use bevy::tasks::BoxedFuture;
 pub use cli_args::*;
 pub use coalescing_trigger::*;
 pub use debounce::*;
+#[cfg(feature = "std")]
+pub use exclusive_keys::*;
 #[cfg(feature = "rand")]
 pub use fast_random::*;
 pub use file_span::*;

@@ -137,7 +137,7 @@ pub struct KeptAccount {
 	pub agreed: SmolStr,
 	/// Which of the account's moves its records were at as it asked, `None`
 	/// where it did not say, so a device telling of an earlier one ends
-	/// nothing ([`HostAsk::End`]).
+	/// nothing ([`HostOp::End`]).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub term: Option<u64>,
 }
@@ -220,9 +220,9 @@ struct KeptCount {
 /// What an account asks of whether a runtime keeps records for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum HostAsk {
+pub enum HostOp {
 	/// Whether it does, on what terms and how much of its plan is used.
-	Standing,
+	Describe,
 	/// Keep them from here on, on the terms shown, said back so that nobody
 	/// agrees to what they were not told.
 	Begin {
@@ -370,7 +370,7 @@ pub enum HostRefusal {
 	Closed,
 }
 
-impl HostAsk {
+impl HostOp {
 	/// To be kept from here on, the terms `agreed` to, its account's moves told
 	/// as it is sent ([`RuntimeSync::host`]).
 	pub fn begin(agreed: impl Into<SmolStr>) -> Self {
@@ -402,24 +402,24 @@ impl HostRefusal {
 	/// Whether it holds back `verb`, which reading, leaving, erasing and giving
 	/// back what the runtime lost never are, nor anything finishing a move
 	/// begun. All a runtime keeping nothing for the account would keep or do is.
-	pub fn holds_back(&self, verb: &RuntimeVerb) -> bool {
+	pub fn holds_back(&self, verb: &RuntimeOp) -> bool {
 		let is_unasked = matches!(self, Self::Unasked | Self::Closed);
 		match verb {
-			RuntimeVerb::Background(ask) => matches!(
+			RuntimeOp::Background(ask) => matches!(
 				ask,
-				BackgroundAsk::Begin { .. } | BackgroundAsk::Connect { .. }
+				BackgroundOp::Begin { .. } | BackgroundOp::Connect { .. }
 			),
-			RuntimeVerb::Load { index, .. } => {
+			RuntimeOp::Load { index, .. } => {
 				is_unasked
 					|| (*index == 0 && matches!(self, Self::Suspended(_)))
 			}
-			RuntimeVerb::Take { .. } | RuntimeVerb::Open { .. } => is_unasked,
-			RuntimeVerb::Standing
-			| RuntimeVerb::Close(_)
-			| RuntimeVerb::Forgo(_)
-			| RuntimeVerb::Read(_)
-			| RuntimeVerb::Erase
-			| RuntimeVerb::Host(_) => false,
+			RuntimeOp::Take { .. } | RuntimeOp::Open { .. } => is_unasked,
+			RuntimeOp::Describe
+			| RuntimeOp::Close(_)
+			| RuntimeOp::Forgo(_)
+			| RuntimeOp::Read(_)
+			| RuntimeOp::Erase
+			| RuntimeOp::Host(_) => false,
 		}
 	}
 }
@@ -898,7 +898,7 @@ impl AccountHost {
 	/// Keep records for the account `did`, whose partition is `tables`, from
 	/// here on, its person having `agreed` to the terms they were shown. One
 	/// kept already is answered as it is. `term` is which of its moves its
-	/// records are at ([`HostAsk::Begin`]).
+	/// records are at ([`HostOp::Begin`]).
 	///
 	/// ## Errors
 	/// Errors where the terms are others by now, with a [`HostRefusal`] where

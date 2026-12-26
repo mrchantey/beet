@@ -369,7 +369,7 @@ impl AccountMove {
 			.await
 		{
 			Ok(response) => response.json::<Value>().await?,
-			Err(err) if XrpcError::is(&err, "MethodNotImplemented") => {
+			Err(err) if XrpcError::is_lacking(&err) => {
 				return Ok(None);
 			}
 			Err(err) => return Err(err),

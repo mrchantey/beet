@@ -675,7 +675,13 @@ impl UserSignIn {
 				if TokenRefusal::is_of_scope(&err) && self.pasted.is_none() =>
 			{
 				match AtprotoOAuth::without_spaces(scope) {
-					Some(lesser) => begin(&lesser).await.map_err(|_| err)?,
+					Some(lesser) => {
+						warn!(
+							"the account's server refused a private space, so \
+							 what is kept in one stays on this device: {err}"
+						);
+						begin(&lesser).await.map_err(|_| err)?
+					}
 					None => return Err(err),
 				}
 			}
@@ -700,11 +706,7 @@ impl UserSignIn {
 	/// ## Errors
 	/// Errors where the handle does not resolve.
 	pub async fn account_of(&self, account: &str) -> Result<Did> {
-		let account = account.trim().trim_start_matches('@');
-		match account.starts_with("did:") {
-			true => Did::parse(account),
-			false => self.handles.resolve(&account.to_ascii_lowercase()).await,
-		}
+		self.handles.account(account).await?.0.xok()
 	}
 
 	/// Finish the sign in `landed`, the callback's whole address, answers,

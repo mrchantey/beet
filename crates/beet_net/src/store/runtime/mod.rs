@@ -26,7 +26,7 @@
 //! - [`RuntimeNudge`]: how a write asks to be sent
 //! - [`BackgroundAccount`]: what an account let the runtime do while its
 //!   devices are off, let in by its PDS as a client of its own
-//!   ([`BackgroundHost`])
+//!   ([`BackgroundClient`])
 //! - [`CallbackGate`]: what a vendor posts, and whose it is
 //! - [`PartitionSecretStore`]: what the runtime acts for an account by, sealed
 //! - [`SpaceRuntimeTables`]: the partition read and written with no copy, by
