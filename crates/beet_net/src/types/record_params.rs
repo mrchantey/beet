@@ -36,8 +36,8 @@ use beet_core::prelude::*;
 ///
 /// The address bar encodes the changes from the base it was laid over, the
 /// defaults or the selected record. A share link ([`share`](Self::share))
-/// encodes the whole value from the defaults, every recipient's, and drops
-/// the selection. A param the adapter does not own, `utm_source` or a route
+/// encodes the whole value from what every recipient holds, the defaults or
+/// the file a list opens, and drops the selection. A param the adapter does not own, `utm_source` or a route
 /// input, survives every update untouched and in place.
 ///
 /// [`Record`]: beet_core::prelude::Record
@@ -101,8 +101,11 @@ pub struct RecordParamsBinding {
 	/// The record's schema, its collection's fields or its default's shape.
 	pub schema: ValueSchema,
 	/// What every recipient holds, the fields' defaults or the file a list
-	/// opens: what a share link encodes from.
+	/// opens: what a share link and the changes as text encode from.
 	pub defaults: Value,
+	/// Whether a link selecting nothing shows the record at all, so it has a
+	/// share link: not of a list opening no row.
+	pub is_shareable: bool,
 	/// What the url was laid over, the defaults or the selected record as
 	/// its owner's layer holds it: what the address bar encodes from.
 	pub base: Value,
@@ -452,9 +455,9 @@ impl RecordParams {
 			.xok()
 	}
 
-	/// The share link of `value` from `url`: its changes from the
-	/// `defaults` every recipient holds, the selection dropped, every param
-	/// the adapter does not own kept in place.
+	/// The share link of `value` from `url`: its changes from `shared`, what
+	/// every recipient holds, the selection dropped, every param the adapter
+	/// does not own kept in place.
 	///
 	/// ## Errors
 	///
@@ -465,10 +468,10 @@ impl RecordParams {
 		schema: &ValueSchema,
 		url: &Url,
 		value: &Value,
-		defaults: &Value,
+		shared: &Value,
 	) -> Result<Url> {
-		let contract = self.contract(resolver, schema, Some(defaults))?;
-		let changes = self.encode(resolver, schema, value, defaults)?;
+		let contract = self.contract(resolver, schema, Some(shared))?;
+		let changes = self.encode(resolver, schema, value, shared)?;
 		let mut url = self.url_with(&contract, url, changes);
 		if let Some(select) = &self.select {
 			url.params_mut().remove(select);

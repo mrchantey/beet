@@ -91,7 +91,7 @@ pub struct RenameRecord {
 /// [`DeleteRecord`] finds it, as a new record of its list's collection,
 /// under `key` where given: a create, never an overwrite, after which the
 /// source's unsaved edit is dropped and the new record opened. A file or a
-/// record of the user's alike, so a published file's edit becomes theirs.
+/// record of the user's alike, so an upstream file's edit becomes theirs.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct SaveRecordAs {
 	/// The record's entity, or one under it.
@@ -101,10 +101,11 @@ pub struct SaveRecordAs {
 	pub key: Option<Rkey>,
 }
 
-/// Revert the listed file `entity` is bound to, as [`DeleteRecord`] finds
-/// it: the user's patch over it removed, and any unsaved edit of it, so it
-/// reads as its package holds it. Refused for a record of a collection,
-/// which is deleted rather than reverted.
+/// Put the listed row `entity` is bound to, as [`DeleteRecord`] finds it,
+/// back as upstream holds it, every edit its user made of it gone, saved and
+/// unsaved: a file its package holds or a record its collection's seed gives.
+/// Refused for a record its user created, which is deleted rather than
+/// reverted.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct RevertRecord {
 	/// The record's entity, or one under it.

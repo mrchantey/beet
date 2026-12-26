@@ -263,7 +263,8 @@ impl PackageCompiler {
 
 	/// Compile the package whose entry is `entry` in the source directory
 	/// `source`: the entry's folder is the package's root, which keeps the
-	/// package's name for its entry ([`CompiledEntries`]).
+	/// package's name for its entry ([`CompiledEntries`]) where the process
+	/// owns it ([`PackageLoader::is_owned`]).
 	pub async fn compile(
 		&self,
 		source: &BlobStore,
@@ -273,12 +274,21 @@ impl PackageCompiler {
 			.compile_package(source.clone(), entry.clone(), Vec::new())
 			.await?;
 		let (root, root_entry) = Self::package_root(source, entry);
-		// a read only source compiles without it
-		if let Err(err) =
-			CompiledEntries::record(&root, &root_entry, &report.package.name)
-				.await
+		if !PackageLoader::is_owned(&root) {
+			return report.xok();
+		}
+		match CompiledEntries::record(&root, &root_entry, &report.package.name)
+			.await
 		{
-			debug!("the package `{entry}` compiled to was not kept: {err}");
+			// a directory this process may only read compiles without it
+			Err(err)
+				if err
+					.downcast_ref::<FsError>()
+					.is_some_and(FsError::is_access_refused) =>
+			{
+				debug!("the package `{entry}` compiled to was not kept: {err}");
+			}
+			kept => kept?,
 		}
 		report.xok()
 	}
