@@ -7,8 +7,8 @@ use beet_net::prelude::*;
 
 /// `<AwsDeployCredential/>`: the entry's AWS deploy credential, declared at
 /// the entry's root like `<Secrets/>`: one IAM user for the entry, one managed
-/// policy per app the entry declares ([`AwsDeployPolicy`], lowered from what
-/// the stacks render), one runtime boundary per app and stage
+/// policy per stack name the entry declares ([`AwsDeployPolicy`], lowered from
+/// what the stacks render), one runtime boundary per stack name and stage
 /// ([`RuntimeBoundary`]), and one access key, sealed into the entry's secrets
 /// document as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` with the
 /// policies it was converged against and the entry owning it in the key id's
@@ -55,7 +55,7 @@ use beet_net::prelude::*;
 ///
 /// ## The order of operations, which this enforces
 ///
-/// Per app it converges TWO kinds of managed policy:
+/// Per stack name it converges TWO kinds of managed policy:
 /// `<stack-name>--<stage>--runtime-boundary`, ie
 /// `beetmania--prod--runtime-boundary` ([`RuntimeBoundary`], the ceiling on
 /// what a deploy may create) and `<stack-name>--deploy`, ie `beetmania--deploy`
@@ -67,26 +67,26 @@ use beet_net::prelude::*;
 /// That is not caution, it is the only order that works: a `StringNotEquals`
 /// deny on `iam:PermissionsBoundary` is true for a principal carrying no
 /// boundary, so conditioning the policy before the apply that attaches the
-/// first boundaries would deny that apply and block every deploy of the app
-/// until an administrator intervened. So the first converge of an app with
-/// live uncapped principals writes an unconditioned policy, says so and
-/// records it on the key id (`unconditioned`); the apply caps them; the record
-/// makes it due, so the next elevated deploy closes the door. An app whose
-/// principals are not at the account yet is conditioned from birth.
+/// first boundaries would deny that apply and block every deploy of the stack
+/// name until an administrator intervened. So the first converge of a stack
+/// name with live uncapped principals writes an unconditioned policy, says so
+/// and records it on the key id (`unconditioned`); the apply caps them; the
+/// record makes it due, so the next elevated deploy closes the door. A stack
+/// name whose principals are not at the account yet is conditioned from birth.
 ///
 /// ## What converges
 ///
 /// - the user, `<package>-deploy`, ie `beetmania-deploy`
 ///   ([`DeployCredential::name`]), created when absent. Named for the ENTRY
-///   rather than for one of its apps, since its secrets document holds one
-///   `AWS_ACCESS_KEY_ID` however many apps the entry deploys, and belongs to
-///   that entry alone.
-/// - one managed policy per app, attached to the user, rewritten only when its
-///   document changed (managed rather than inline: a user's inline budget is
-///   2048 characters for ALL of its policies together, which three apps of an
-///   entry exceed). A policy attached to the user that is no app's of this
-///   entry is detached, and deleted when nothing else holds it, so the key
-///   holds exactly what its entry declares.
+///   rather than for one of its stack names, since its secrets document holds
+///   one `AWS_ACCESS_KEY_ID` however many stack names the entry deploys, and
+///   belongs to that entry alone.
+/// - one managed policy per stack name, attached to the user, rewritten only
+///   when its document changed (managed rather than inline: a user's inline
+///   budget is 2048 characters for ALL of its policies together, which three
+///   stack names of an entry exceed). A policy attached to the user that is no
+///   stack name's of this entry is detached, and deleted when nothing else
+///   holds it, so the key holds exactly what its entry declares.
 /// - each service-linked role the stacks need at the account
 ///   ([`AwsDeployPolicy::service_linked_roles`]), created when absent: the key
 ///   may never create one, and an account that has never held, ie, an API
@@ -177,13 +177,13 @@ impl DeployCredentialProvider for AwsDeployCredential {
 	}
 }
 
-/// One app's deploy policy, the boundary of each stage this launch deploys,
-/// and the principals those stacks name, which is what decides whether the
-/// deploy policy may carry the boundary conditions.
-struct AppPolicies {
+/// One stack name's deploy policy, the boundary of each stage this launch
+/// deploys, and the principals those stacks name, which is what decides whether
+/// the deploy policy may carry the boundary conditions.
+struct StackNamePolicies {
 	deploy: AwsDeployPolicy,
 	/// Per STAGE, since a boundary's content is one stage's names. The deploy
-	/// policy is per app, and its condition matches any of them.
+	/// policy is per stack name, and its condition matches any of them.
 	boundaries: BTreeMap<StageName, RuntimeBoundary>,
 	/// `(kind, name)` per principal, ie `("role", "beet-site--prod--..")`.
 	principals: Vec<(&'static str, SmolStr)>,
@@ -208,8 +208,9 @@ impl AwsDeployCredential {
 	/// management account itself.
 	const ACCOUNT_NAME: &'static str = "account_name";
 	/// The key id record's metadata naming each deploy policy last written
-	/// without the boundary conditions its app has a boundary for, one per
-	/// line, absent when none was: due until an elevated deploy conditions it.
+	/// without the boundary conditions its stack name has a boundary for, one
+	/// per line, absent when none was: due until an elevated deploy conditions
+	/// it.
 	const UNCONDITIONED: &'static str = "unconditioned";
 	/// Stands in for a member account's id before the key lives there, which
 	/// only the elevated deploy learns, as [`AwsAccount`]'s own description
@@ -261,7 +262,7 @@ impl AwsDeployCredential {
 	/// read it, and an elevated deploy removes it as the administrator
 	/// session it hands its child. Judged on this stack's declarations alone,
 	/// a narrower set than the policy's, which may elevate a removal another
-	/// stack of the app keeps in reach.
+	/// stack of the stack name keeps in reach.
 	fn unreachable(
 		change: &tofu::PlannedChange,
 		declared: &[&str],
@@ -292,8 +293,8 @@ impl AwsDeployCredential {
 	) -> Result<CredentialStatus> {
 		// a key not yet in the declared account is stale for living elsewhere,
 		// below, and one inside resolves its own state bucket
-		let Some(apps) =
-			Self::apps(caller, Self::moving_to(caller).await?).await?
+		let Some(policies) =
+			Self::policies(caller, Self::moving_to(caller).await?).await?
 		else {
 			return CredentialStatus::not_needed().xok();
 		};
@@ -303,10 +304,10 @@ impl AwsDeployCredential {
 			&[],
 			IdentityCenter::declared(caller).await?.as_ref(),
 		)?;
-		let grants = Self::grant_lines(&apps, None)?;
+		let grants = Self::grant_lines(&policies, None)?;
 		let held = DeployCredential::sealed(caller, Self::KEY_ID).await;
 		let rendered = |line: &str| {
-			!Self::keeps(&apps, line)
+			!Self::keeps(&policies, line)
 				&& !line.starts_with(Self::IDENTITY_CENTER_LINE)
 		};
 		let mut status = CredentialStatus::compare(
@@ -333,14 +334,16 @@ impl AwsDeployCredential {
 		);
 		status
 			.due
-			.extend(Self::unconditioned(held.as_ref(), &apps).map(|policy| {
-				format!(
-					"{}: `{policy}` was written without its boundary \
+			.extend(Self::unconditioned(held.as_ref(), &policies).map(
+				|policy| {
+					format!(
+						"{}: `{policy}` was written without its boundary \
 					conditions while a principal wore no boundary yet, and \
 					the next elevated deploy conditions it",
-					self.id()
-				)
-			}));
+						self.id()
+					)
+				},
+			));
 		// a credential in another account holds none of what this one needs
 		if let Some((account, _)) = AwsAccount::declared(caller).await?
 			&& let Some(held) = held.as_ref()
@@ -352,19 +355,20 @@ impl AwsDeployCredential {
 		status.xok()
 	}
 
-	/// The deploy policies of `apps` the `held` key id's record says were
-	/// written unconditioned ([`Self::UNCONDITIONED`]), of the apps with a
-	/// boundary to condition them on.
+	/// The deploy policies of `policies` the `held` key id's record says were
+	/// written unconditioned ([`Self::UNCONDITIONED`]), of the stack names with
+	/// a boundary to condition them on.
 	fn unconditioned<'a>(
 		held: Option<&'a Secret>,
-		apps: &'a [AppPolicies],
+		policies: &'a [StackNamePolicies],
 	) -> impl Iterator<Item = &'a str> {
 		held.and_then(|held| held.record.metadata.get(Self::UNCONDITIONED))
 			.into_iter()
 			.flat_map(|lines| lines.lines())
 			.filter(|policy| {
-				apps.iter().any(|app| {
-					app.has_boundary() && app.deploy.policy_name() == *policy
+				policies.iter().any(|named| {
+					named.has_boundary()
+						&& named.deploy.policy_name() == *policy
 				})
 			})
 	}
@@ -403,28 +407,33 @@ impl AwsDeployCredential {
 	}
 
 	/// Whether a held grant `line` is one a converge keeps without rendering
-	/// it: the boundary of one of this entry's `apps` at a stage this launch
-	/// does not deploy. A prod launch renders prod alone, so dev's boundary
-	/// stays as a dev launch sealed it, and a dev launch deploys dev alone, so
-	/// prod's stays as a prod launch sealed it; every other line is this
-	/// launch's to judge and replace.
-	fn keeps(apps: &[AppPolicies], line: &str) -> bool {
+	/// it: the boundary of one of this entry's `policies` at a stage this
+	/// launch does not deploy. A prod launch renders prod alone, so dev's
+	/// boundary stays as a dev launch sealed it, and a dev launch deploys dev
+	/// alone, so prod's stays as a prod launch sealed it; every other line is
+	/// this launch's to judge and replace.
+	fn keeps(policies: &[StackNamePolicies], line: &str) -> bool {
 		let name = line.split_once(' ').map_or(line, |(name, _)| name);
-		apps.iter().any(|app| {
-			name.strip_prefix(app.deploy.app().as_str())
+		policies.iter().any(|named| {
+			name.strip_prefix(named.deploy.stack_name().as_str())
 				.and_then(|rest| rest.strip_prefix("--"))
 				.and_then(|rest| rest.strip_suffix(RuntimeBoundary::SUFFIX))
 				.and_then(|stage| stage.strip_suffix("--"))
 				.and_then(|stage| StageName::parse(stage).ok())
-				.is_some_and(|stage| !app.boundaries.contains_key(&stage))
+				.is_some_and(|stage| !named.boundaries.contains_key(&stage))
 		})
 	}
 
-	/// The services whose service-linked role any of `apps` needs at the
+	/// The services whose service-linked role any of `policies` needs at the
 	/// account ([`AwsDeployPolicy::service_linked_roles`]).
-	fn service_linked_roles(apps: &[AppPolicies]) -> BTreeSet<&'static str> {
-		apps.iter()
-			.flat_map(|app| app.deploy.service_linked_roles().iter().copied())
+	fn service_linked_roles(
+		policies: &[StackNamePolicies],
+	) -> BTreeSet<&'static str> {
+		policies
+			.iter()
+			.flat_map(|named| {
+				named.deploy.service_linked_roles().iter().copied()
+			})
 			.collect()
 	}
 
@@ -433,12 +442,12 @@ impl AwsDeployCredential {
 	/// was sealed.
 	fn with_kept(
 		held: Vec<SmolStr>,
-		apps: &[AppPolicies],
+		policies: &[StackNamePolicies],
 		grants: &[String],
 	) -> Vec<String> {
 		let mut sealed = held
 			.into_iter()
-			.filter(|line| Self::keeps(apps, line))
+			.filter(|line| Self::keeps(policies, line))
 			.map(String::from)
 			.chain(grants.iter().cloned())
 			.collect::<Vec<_>>();
@@ -453,14 +462,14 @@ impl AwsDeployCredential {
 	/// count that says nothing else holds it.
 	fn release(attachments: u32) -> bool { attachments == 1 }
 
-	/// One line per policy this launch's apps render: its name and a digest of
-	/// its document, the deploy policy unconditioned since whether it carries
-	/// the boundary conditions is an account read, not a declaration. Then one
-	/// line per service-linked role they need ([`Self::SERVICE_LINKED_LINE`]),
-	/// and one for the declared `identity_center` and its region
-	/// ([`Self::IDENTITY_CENTER_LINE`]).
+	/// One line per policy this launch's stack names render: its name and a
+	/// digest of its document, the deploy policy unconditioned since whether it
+	/// carries the boundary conditions is an account read, not a declaration.
+	/// Then one line per service-linked role they need
+	/// ([`Self::SERVICE_LINKED_LINE`]), and one for the declared
+	/// `identity_center` and its region ([`Self::IDENTITY_CENTER_LINE`]).
 	fn grant_lines(
-		apps: &[AppPolicies],
+		policies: &[StackNamePolicies],
 		identity_center: Option<&(IdentityCenter, SmolStr)>,
 	) -> Result<Vec<String>> {
 		// keys sorted, so the digest names the document's content and not the
@@ -473,14 +482,14 @@ impl AwsDeployCredential {
 				.to_string()
 		};
 		let mut lines = Vec::new();
-		for app in apps {
+		for named in policies {
 			lines.push(format!(
 				"{} {}",
-				app.deploy.policy_name(),
-				digest(app.deploy.to_json())
+				named.deploy.policy_name(),
+				digest(named.deploy.to_json())
 			));
 			for boundary in
-				app.boundaries.values().filter(|held| !held.is_empty())
+				named.boundaries.values().filter(|held| !held.is_empty())
 			{
 				lines.push(format!(
 					"{} {}",
@@ -490,9 +499,11 @@ impl AwsDeployCredential {
 			}
 		}
 		lines.extend(
-			Self::service_linked_roles(apps).into_iter().map(|service| {
-				format!("{} {service}", Self::SERVICE_LINKED_LINE)
-			}),
+			Self::service_linked_roles(policies)
+				.into_iter()
+				.map(|service| {
+					format!("{} {service}", Self::SERVICE_LINKED_LINE)
+				}),
 		);
 		lines.extend(identity_center.map(|(center, region)| {
 			format!("{} {} {region}", Self::IDENTITY_CENTER_LINE, center.group)
@@ -515,8 +526,8 @@ impl AwsDeployCredential {
 		// rendered before the code is asked for, so a stack that cannot render
 		// costs no session; a key not yet in the declared account renders
 		// against its placeholder, since the launch may hold no credential
-		let Some(apps) =
-			Self::apps(caller, Self::moving_to(caller).await?).await?
+		let Some(policies) =
+			Self::policies(caller, Self::moving_to(caller).await?).await?
 		else {
 			bevybail!(
 				"this launch declares no stack keeping its state at AWS, so \
@@ -561,40 +572,40 @@ impl AwsDeployCredential {
 		// lowered against the launch's state bucket, which is another
 		// account's until the credential lives in the member: inside one it is
 		// granted that account's own, as the plain deploys after resolve it
-		let apps = match home {
-			Some(_) => {
-				Self::apps(caller, Some(&account)).await?.unwrap_or(apps)
-			}
-			None => apps,
+		let policies = match home {
+			Some(_) => Self::policies(caller, Some(&account))
+				.await?
+				.unwrap_or(policies),
+			None => policies,
 		};
 		let entry = DeployCredential::entry(caller).await?;
 		let user = DeployCredential::name(&entry);
 		report.push(admin.ensure_user(&user).await?);
 		// what the account must hold that the key may never create
-		for service in Self::service_linked_roles(&apps) {
+		for service in Self::service_linked_roles(&policies) {
 			report.push(admin.ensure_service_linked_role(service).await?);
 		}
 		let mut unconditioned = Vec::new();
-		for app in apps.iter() {
+		for named in policies.iter() {
 			// the boundaries FIRST: the deploy policy may only carry the
 			// conditions naming them once they exist and every principal wears one
-			for boundary in app.boundaries.values() {
+			for boundary in named.boundaries.values() {
 				report.push(boundary.converge(&admin, &account).await?);
 			}
-			let policy = app.deploy_policy(&admin, &account).await?;
-			if app.has_boundary() && !policy.bounded() {
+			let policy = named.deploy_policy(&admin, &account).await?;
+			if named.has_boundary() && !policy.bounded() {
 				unconditioned.push(policy.policy_name());
 			}
 			report.push(policy.converge(&admin, &account, &user).await?);
 		}
-		// exactly this entry's: a policy another entry's apps declare is
+		// exactly this entry's: a policy another entry's stack names declare is
 		// that entry's user's to hold
-		let own = apps
+		let own = policies
 			.iter()
-			.map(|app| {
+			.map(|named| {
 				format!(
 					"arn:aws:iam::{account}:policy/{}",
-					app.deploy.policy_name()
+					named.deploy.policy_name()
 				)
 			})
 			.collect::<Vec<_>>();
@@ -603,7 +614,7 @@ impl AwsDeployCredential {
 				report.push(admin.release_policy(&user, &arn).await?);
 			}
 		}
-		let grants = Self::grant_lines(&apps, identity_center.as_ref())?;
+		let grants = Self::grant_lines(&policies, identity_center.as_ref())?;
 		let home = KeyHome {
 			account: &account,
 			member: home.as_ref(),
@@ -614,7 +625,7 @@ impl AwsDeployCredential {
 				&admin,
 				&entry,
 				home,
-				&apps,
+				&policies,
 				&grants,
 				&unconditioned,
 				ask.roll,
@@ -629,16 +640,17 @@ impl AwsDeployCredential {
 		.xok()
 	}
 
-	/// One [`AppPolicies`] per app this launch declares, lowered from every
-	/// stack of it at the launch's stage and `prod`, in app order, granting the
-	/// state bucket of `account` (see [`Self::state_bucket`]). Renders in one
-	/// world pass, so a stack that cannot render fails here rather than at the
-	/// account. `None` when this launch deploys nothing at AWS: no stack, or
-	/// state kept locally, which deploys as nobody.
-	async fn apps(
+	/// One [`StackNamePolicies`] per stack name this launch declares, lowered
+	/// from every stack of it at the launch's stage and `prod`, in stack name
+	/// order, granting the state bucket of `account` (see
+	/// [`Self::state_bucket`]). Renders in one world pass, so a stack that
+	/// cannot render fails here rather than at the account. `None` when this
+	/// launch deploys nothing at AWS: no stack, or state kept locally, which
+	/// deploys as nobody.
+	async fn policies(
 		caller: &AsyncEntity,
 		account: Option<&str>,
-	) -> Result<Option<Vec<AppPolicies>>> {
+	) -> Result<Option<Vec<StackNamePolicies>>> {
 		let Some(state_bucket) = Self::state_bucket(caller, account).await?
 		else {
 			return None.xok();
@@ -649,7 +661,7 @@ impl AwsDeployCredential {
 		if rendered.is_empty() {
 			return None.xok();
 		}
-		AppPolicies::lower_all(&rendered, &state_bucket)?
+		StackNamePolicies::lower_all(&rendered, &state_bucket)?
 			.xsome()
 			.xok()
 	}
@@ -686,8 +698,8 @@ impl AwsDeployCredential {
 	/// not make.
 	async fn describe_of(caller: &AsyncEntity) -> Result<String> {
 		let declared = AwsAccount::declared(caller).await?;
-		let Some(apps) =
-			Self::apps(caller, Self::moving_to(caller).await?).await?
+		let Some(policies) =
+			Self::policies(caller, Self::moving_to(caller).await?).await?
 		else {
 			return "aws: this launch declares no stack keeping its state at AWS\n"
 				.to_string()
@@ -700,17 +712,17 @@ impl AwsDeployCredential {
 		if let Some((account, region)) = declared {
 			out.push_str(&format!("{}\n", account.describe(&region)?));
 		}
-		for service in Self::service_linked_roles(&apps) {
+		for service in Self::service_linked_roles(&policies) {
 			out.push_str(&format!("service-linked role for {service}\n"));
 		}
-		for app in apps.iter() {
+		for named in policies.iter() {
 			out.push_str(&format!(
 				"\npolicy {}\n{}\n",
-				app.deploy.policy_name(),
-				app.deploy.to_json().to_json_pretty()
+				named.deploy.policy_name(),
+				named.deploy.to_json().to_json_pretty()
 			));
 			for boundary in
-				app.boundaries.values().filter(|held| !held.is_empty())
+				named.boundaries.values().filter(|held| !held.is_empty())
 			{
 				out.push_str(&format!(
 					"\npolicy {}\n{}\n",
@@ -736,7 +748,7 @@ impl AwsDeployCredential {
 		admin: &AwsAdmin,
 		entry: &str,
 		home: KeyHome<'_>,
-		apps: &[AppPolicies],
+		policies: &[StackNamePolicies],
 		grants: &[String],
 		unconditioned: &[String],
 		roll: bool,
@@ -766,7 +778,7 @@ impl AwsDeployCredential {
 				true => DeployCredential::held_grants(held_id.as_ref()),
 				false => Vec::new(),
 			},
-			apps,
+			policies,
 			grants,
 		);
 		let group = held_id
@@ -1560,16 +1572,16 @@ pub(crate) mod aws_seam {
 	}
 }
 
-impl AppPolicies {
-	/// The policies of every app `rendered` names, in app order, granting
-	/// `state_bucket`: each deploy policy lowered from every stage rendered,
-	/// each boundary only from a stage the launch deploys
+impl StackNamePolicies {
+	/// The policies of every stack name `rendered` names, in stack name order,
+	/// granting `state_bucket`: each deploy policy lowered from every stage
+	/// rendered, each boundary only from a stage the launch deploys
 	/// ([`StageRender::deploys`]).
 	fn lower_all(
 		rendered: &[StageRender],
 		state_bucket: &SmolStr,
 	) -> Result<Vec<Self>> {
-		let mut apps = BTreeMap::<SmolStr, AppPolicies>::new();
+		let mut policies = BTreeMap::<SmolStr, StackNamePolicies>::new();
 		for StageRender {
 			stack,
 			config,
@@ -1577,22 +1589,24 @@ impl AppPolicies {
 			..
 		} in rendered.iter()
 		{
-			let app =
-				apps.remove(stack.name().as_str()).unwrap_or_else(|| Self {
-					deploy: AwsDeployPolicy::new(
-						stack.name().clone(),
-						state_bucket.clone(),
-					),
-					boundaries: BTreeMap::new(),
-					principals: Vec::new(),
+			let named =
+				policies.remove(stack.name().as_str()).unwrap_or_else(|| {
+					Self {
+						deploy: AwsDeployPolicy::new(
+							stack.name().clone(),
+							state_bucket.clone(),
+						),
+						boundaries: BTreeMap::new(),
+						principals: Vec::new(),
+					}
 				});
-			let mut principals = app.principals;
+			let mut principals = named.principals;
 			principals.extend(RuntimeBoundary::principals(config)?);
 			// a boundary caps the principals its stage runs NOW, so only a
 			// launch deploying the stage converges it: a dev launch's render
 			// of prod is what prod becomes at its next deploy, and narrowing
 			// prod's ceiling to it would refuse what prod still runs
-			let mut boundaries = app.boundaries;
+			let mut boundaries = named.boundaries;
 			if *deploys {
 				let boundary = boundaries
 					.remove(stack.stage())
@@ -1605,28 +1619,29 @@ impl AppPolicies {
 					.lower(config)?;
 				boundaries.insert(stack.stage().clone(), boundary);
 			}
-			apps.insert(stack.name().clone().into(), Self {
-				deploy: app.deploy.lower(stack, config)?,
+			policies.insert(stack.name().clone().into(), Self {
+				deploy: named.deploy.lower(stack, config)?,
 				boundaries,
 				principals,
 			});
 		}
-		apps.into_values().collect::<Vec<_>>().xok()
+		policies.into_values().collect::<Vec<_>>().xok()
 	}
 
-	/// Whether any stage of this app has a boundary to condition its deploy
-	/// policy on: none when no stack renders a principal, so its policy is
-	/// unconditioned for good rather than waiting on a cap.
+	/// Whether any stage of this stack name has a boundary to condition its
+	/// deploy policy on: none when no stack renders a principal, so its policy
+	/// is unconditioned for good rather than waiting on a cap.
 	fn has_boundary(&self) -> bool {
 		!self.boundaries.values().all(RuntimeBoundary::is_empty)
 	}
 
-	/// This app's deploy policy, carrying the boundary conditions only when
-	/// every principal its stacks render ALREADY wears the boundary.
+	/// This stack name's deploy policy, carrying the boundary conditions only
+	/// when every principal its stacks render ALREADY wears the boundary.
 	///
 	/// The order of operations, enforced rather than remembered: see
-	/// [`AwsDeployCredential`]. An app with no principals at the account yet is
-	/// conditioned from birth, since its `CreateRole` carries the boundary.
+	/// [`AwsDeployCredential`]. A stack name with no principals at the account
+	/// yet is conditioned from birth, since its `CreateRole` carries the
+	/// boundary.
 	async fn deploy_policy(
 		&self,
 		admin: &AwsAdmin,
@@ -1637,8 +1652,10 @@ impl AppPolicies {
 		}
 		// any boundary OF THIS APP satisfies the condition, so a principal
 		// capped by a stage this launch did not render still passes
-		let prefix =
-			format!("arn:aws:iam::{account}:policy/{}--", self.deploy.app());
+		let prefix = format!(
+			"arn:aws:iam::{account}:policy/{}--",
+			self.deploy.stack_name()
+		);
 		let of_this_app = |arn: &str| {
 			arn.starts_with(&prefix) && arn.ends_with(RuntimeBoundary::SUFFIX)
 		};
@@ -1664,7 +1681,7 @@ impl AppPolicies {
 		}
 		if !uncapped.is_empty() {
 			warn!(
-				"{} principal(s) of `{}` carry no boundary of this app yet, so \
+				"{} principal(s) of `{}` carry no boundary of this stack name yet, so \
 				its deploy policy stays unconditioned: this deploy caps them, \
 				and the next elevated deploy closes the door ({})",
 				uncapped.len(),
@@ -1740,13 +1757,14 @@ impl AwsDeployPolicy {
 		document: &Value,
 	) -> Result<String> {
 		// a managed policy is capped at 6144 characters, and the failure is a
-		// `LimitExceeded` mid-converge with earlier apps already converged
+		// `LimitExceeded` mid-converge with earlier stack names already
+		// converged
 		const LIMIT: usize = 6144;
 		let rendered = document.to_json_string();
 		if rendered.len() > LIMIT {
 			bevybail!(
 				"the document for `{name}` is {} characters, over IAM's {LIMIT} \
-				limit for a managed policy: the app declares more than one \
+				limit for a managed policy: the stack name declares more than one \
 				policy can express, so split the stack or narrow its grants",
 				rendered.len()
 			);
@@ -1877,25 +1895,26 @@ impl AwsDeployPolicy {
 
 #[cfg(test)]
 mod test {
-	use super::AppPolicies;
+	use super::StackNamePolicies;
 	use super::aws_seam;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// The one app `app` an entry declares, rendered at `prod` alone.
-	fn prod_app(app: &str) -> Vec<AppPolicies> {
-		vec![AppPolicies {
-			deploy: AwsDeployPolicy::new(app, "state"),
+	/// The one stack name an entry declares, rendered at `prod` alone.
+	fn prod_policies(stack_name: &str) -> Vec<StackNamePolicies> {
+		vec![StackNamePolicies {
+			deploy: AwsDeployPolicy::new(stack_name, "state"),
 			boundaries: BTreeMap::from([(
 				StageName::PROD,
-				RuntimeBoundary::new(app, StageName::PROD),
+				RuntimeBoundary::new(stack_name, StageName::PROD),
 			)]),
 			principals: Vec::new(),
 		}]
 	}
 
-	/// The app a lambda stack renders, whose principal its boundary caps.
-	fn lambda_app() -> AppPolicies {
+	/// The stack name a lambda stack renders, whose principal its boundary
+	/// caps.
+	fn lambda_policies() -> StackNamePolicies {
 		let (scope, _dir) = RenderScope::test_render(|parent| {
 			parent.spawn(PackageStoreBlock::test_store());
 			parent.spawn(LambdaBlock::default());
@@ -1905,7 +1924,7 @@ mod test {
 			RuntimeBoundary::new(stack.name().clone(), stack.stage().clone())
 				.lower(&config)
 				.unwrap();
-		AppPolicies {
+		StackNamePolicies {
 			deploy: AwsDeployPolicy::new(stack.name().clone(), "state"),
 			boundaries: BTreeMap::from([(stack.stage().clone(), boundary)]),
 			principals: Vec::new(),
@@ -1960,28 +1979,29 @@ mod test {
 		};
 		let (dev, _dev_dir) = render(StageName::DEV, true);
 		let (prod, _prod_dir) = render(StageName::PROD, false);
-		let apps =
-			AppPolicies::lower_all(&[dev, prod], &"state".into()).unwrap();
-		apps.len().xpect_eq(1);
-		apps[0]
+		let policies =
+			StackNamePolicies::lower_all(&[dev, prod], &"state".into())
+				.unwrap();
+		policies.len().xpect_eq(1);
+		policies[0]
 			.boundaries
 			.keys()
 			.cloned()
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![StageName::DEV]);
 		// both stages' principals, so the deploy policy waits on prod's caps
-		apps[0]
+		policies[0]
 			.principals
 			.iter()
 			.any(|(_, name)| name.contains("--prod--"))
 			.xpect_true();
 		AwsDeployCredential::keeps(
-			&apps,
+			&policies,
 			"beet-infra--prod--runtime-boundary 44",
 		)
 		.xpect_true();
 		AwsDeployCredential::keeps(
-			&apps,
+			&policies,
 			"beet-infra--dev--runtime-boundary 33",
 		)
 		.xpect_false();
@@ -1994,7 +2014,7 @@ mod test {
 	/// Another entry's line is dropped: its own user holds it.
 	#[beet_core::test]
 	fn keeps_the_grants_of_a_stage_it_did_not_render() {
-		let apps = prod_app("beet-site");
+		let policies = prod_policies("beet-site");
 		let held = [
 			"beet--deploy 11",
 			"beet-site--deploy 22",
@@ -2003,7 +2023,7 @@ mod test {
 		]
 		.map(SmolStr::from)
 		.to_vec();
-		AwsDeployCredential::with_kept(held, &apps, &[
+		AwsDeployCredential::with_kept(held, &policies, &[
 			"beet-site--deploy 55".into(),
 			"beet-site--prod--runtime-boundary 66".into(),
 		])
@@ -2012,25 +2032,26 @@ mod test {
 			"beet-site--dev--runtime-boundary 33".into(),
 			"beet-site--prod--runtime-boundary 66".into(),
 		]);
-		// only this entry's apps: a boundary of `beet-site-x` is not one
+		// only this entry's stack names: a boundary of `beet-site-x` is not one
 		AwsDeployCredential::keeps(
-			&apps,
+			&policies,
 			"beet-site-x--dev--runtime-boundary 1",
 		)
 		.xpect_false();
 		AwsDeployCredential::keeps(
-			&apps,
+			&policies,
 			"beetmania--prod--runtime-boundary 1",
 		)
 		.xpect_false();
 	}
 
 	/// A converge's grants are exactly its entry's: a held line of another
-	/// entry's app or a service-linked role nothing here needs is not kept,
-	/// and a plain deploy says it is due, the next elevated deploy's to drop.
+	/// entry's stack name or a service-linked role nothing here needs is not
+	/// kept, and a plain deploy says it is due, the next elevated deploy's to
+	/// drop.
 	#[beet_core::test]
 	fn seals_exactly_its_entrys_grants() {
-		let apps = prod_app("beetmania");
+		let policies = prod_policies("beetmania");
 		let held = [
 			"beet-site--deploy 22",
 			"beetmania--deploy 11",
@@ -2039,10 +2060,11 @@ mod test {
 		.map(SmolStr::from)
 		.to_vec();
 		let grants = vec!["beetmania--deploy 33".to_string()];
-		AwsDeployCredential::with_kept(held.clone(), &apps, &grants)
+		AwsDeployCredential::with_kept(held.clone(), &policies, &grants)
 			.xpect_eq(grants.clone());
 		let secret = key_id(&[(DeployCredential::GRANTS, held.join("\n"))]);
-		let rendered = |line: &str| !AwsDeployCredential::keeps(&apps, line);
+		let rendered =
+			|line: &str| !AwsDeployCredential::keeps(&policies, line);
 		let status = CredentialStatus::compare(
 			"aws",
 			"AWS_ACCESS_KEY_ID",
@@ -2060,7 +2082,7 @@ mod test {
 
 	/// A deploy policy written without its boundary conditions is recorded on
 	/// the key id and due until a converge writes it conditioned, and only
-	/// this entry's apps with a boundary answer for it.
+	/// this entry's stack names with a boundary answer for it.
 	///
 	/// REGRESSION: the grant digest is of the unconditioned document, so the
 	/// record read current either way, and the elevated deploy that was to
@@ -2069,9 +2091,9 @@ mod test {
 	/// every dry run with nothing an elevated deploy could settle.
 	#[beet_core::test]
 	fn an_unconditioned_policy_is_due() {
-		let lambda = lambda_app();
+		let lambda = lambda_policies();
 		let bounded = lambda.deploy.policy_name();
-		let apps = vec![lambda, prod_app("beetmania").remove(0)];
+		let policies = vec![lambda, prod_policies("beetmania").remove(0)];
 		let home = super::KeyHome {
 			account: "1",
 			member: None,
@@ -2095,7 +2117,7 @@ mod test {
 			AwsDeployCredential::UNCONDITIONED,
 			format!("beet-site--deploy\nbeetmania--deploy\n{bounded}"),
 		)]);
-		AwsDeployCredential::unconditioned(Some(&held), &apps)
+		AwsDeployCredential::unconditioned(Some(&held), &policies)
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![bounded.as_str()]);
 	}
@@ -2128,13 +2150,13 @@ mod test {
 	/// has not prepared refuses.
 	#[beet_core::test]
 	fn records_what_the_account_must_hold() {
-		let app = |declared: &[&str]| AppPolicies {
+		let named = |declared: &[&str]| StackNamePolicies {
 			deploy: AwsDeployPolicy::test_lowered("my-site", declared),
 			boundaries: BTreeMap::new(),
 			principals: Vec::new(),
 		};
 		let line = "service-linked-role ops.apigateway.amazonaws.com";
-		let domain = vec![app(&["aws_apigatewayv2_domain_name"])];
+		let domain = vec![named(&["aws_apigatewayv2_domain_name"])];
 		AwsDeployCredential::grant_lines(&domain, None)
 			.unwrap()
 			.contains(&line.to_string())
@@ -2146,7 +2168,7 @@ mod test {
 			.contains(&"identity-center beet-operators ap-southeast-2".into())
 			.xpect_true();
 		// a role the entry no longer needs is dropped with the rest
-		let bucket = vec![app(&[])];
+		let bucket = vec![named(&[])];
 		AwsDeployCredential::with_kept(vec![line.into()], &bucket, &[])
 			.xpect_empty();
 	}

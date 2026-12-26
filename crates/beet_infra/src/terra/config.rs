@@ -33,7 +33,7 @@
 //! let mut config = Config::new();
 //! config.add_required_provider("aws", "hashicorp/aws", "= 6.66.0")?;
 //! config.add_untyped_provider("aws", &value!({"region": "us-west-2"}))?;
-//! config.add_untyped_resource("aws_instance", "web", &my_instance)?;
+//! config.add_untyped_resource("aws_instance", "web", &example_instance)?;
 //! config.export_to_file("main.tf.json").await?;
 //! ```
 
@@ -316,11 +316,11 @@ impl Config {
 	/// insertion order; empty when the config declares none.
 	///
 	/// The read for a lowering whose input is what the blocks RENDERED rather
-	/// than what they declared: [`RuntimeBoundary`] derives an app's ceiling
-	/// from the policy documents its compute blocks emitted, which is how it
-	/// reuses [`IamPolicy`]'s lowering rather than running a second one beside
-	/// it. [`declared_types`](Self::declared_types) is the shallower read, and
-	/// what the AWS deploy credential's own policy is lowered from.
+	/// than what they declared: [`RuntimeBoundary`] derives a stack name's
+	/// ceiling from the policy documents its compute blocks emitted, which is
+	/// how it reuses [`IamPolicy`]'s lowering rather than running a second one
+	/// beside it. [`declared_types`](Self::declared_types) is the shallower
+	/// read, and what the AWS deploy credential's own policy is lowered from.
 	pub fn resources_of_type(
 		&self,
 		resource_type: &str,

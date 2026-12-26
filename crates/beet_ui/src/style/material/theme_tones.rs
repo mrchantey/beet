@@ -207,6 +207,25 @@ impl ThemeTones {
 			.xsome()
 	}
 
+	/// The css declaring each tone these change from `base` over a sheet
+	/// already baked in it, `None` where they change none.
+	pub fn css_over(&self, base: &Self) -> Option<String> {
+		let declarations = Self::tokens()
+			.iter()
+			.filter(|(palette, tone, _)| {
+				self.tone(*palette, *tone) != base.tone(*palette, *tone)
+			})
+			.map(|(palette, tone, _)| {
+				format!(
+					"{}:{};",
+					Self::variable(*palette, *tone),
+					self.tone(*palette, *tone).to_srgba().to_hex()
+				)
+			})
+			.collect::<String>();
+		(!declarations.is_empty()).then(|| format!(":root{{{declarations}}}"))
+	}
+
 	/// The key color seeding `palette`: the theme's own where it sets one,
 	/// else the one the seed derived.
 	pub fn key(&self, palette: ThemePalette) -> Color { self.ramp(palette).key }

@@ -207,7 +207,7 @@ mod test {
 	fn negate(val: i32) -> i32 { -val }
 
 	/// Example middleware accepting and returning an opaque type
-	async fn my_middleware<In, Out>(
+	async fn example_middleware<In, Out>(
 		input: String,
 		next: Next<In, Out>,
 	) -> Result<String>
@@ -224,7 +224,7 @@ mod test {
 	#[beet_core::test]
 	async fn transforms_input_and_output() {
 		AsyncPlugin::world()
-			.spawn(my_middleware.wrap(double))
+			.spawn(example_middleware.wrap(double))
 			.call::<String, String>("21".into())
 			.await
 			.unwrap()

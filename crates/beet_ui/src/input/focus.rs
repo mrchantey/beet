@@ -215,7 +215,8 @@ impl Plugin for FocusPlugin {
 		{
 			super::keyboard::install_key_bindings(app);
 			app.install_types::<crate::prelude::ViewInputPlugin>();
-			app.add_message::<bevy::input::keyboard::KeyboardInput>()
+			app.add_observer(super::NumberDraft::drop_on_blur)
+				.add_message::<bevy::input::keyboard::KeyboardInput>()
 				.init_resource::<super::keyboard::SurfaceModifiers>()
 				.add_systems(First, super::keyboard::forget_closed_surfaces)
 				.add_systems(

@@ -146,9 +146,16 @@ async fn start_dom(entity: AsyncEntity) -> Result<Option<Entity>> {
 	entity
 		.world()
 		.with(move |world: &mut World| {
+			// what its pages draw in the user's tones wears the url's theme,
+			// as the served head's sheet does
+			let url_theme = SessionTheme::of_url(
+				home.params(),
+				world.resource::<AppTypeRegistry>(),
+			)?;
 			world
 				.spawn((
 					DomHost::bundle(),
+					OnSpawn::insert_option(url_theme),
 					// the web target: the page negotiates html, so the layout
 					// renders its document chrome rather than the terminal's
 					Navigator::in_world(router, home)
@@ -163,10 +170,10 @@ async fn start_dom(entity: AsyncEntity) -> Result<Option<Entity>> {
 					ChildOf(server),
 				))
 				.id()
+				.xsome()
+				.xok()
 		})
 		.await
-		.xmap(Some)
-		.xok()
 }
 
 #[cfg(test)]

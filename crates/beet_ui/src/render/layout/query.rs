@@ -510,6 +510,9 @@ pub(crate) struct CharcellQuery<'w, 's> {
 	// itself: a build without a keyboard has nothing to focus.
 	#[cfg(feature = "keyboard")]
 	focused: Query<'w, 's, (), With<Focus>>,
+	// what a number field shows while its value does not spell it
+	#[cfg(feature = "keyboard")]
+	drafts: Query<'w, 's, &'static NumberDraft>,
 	cells: Query<'w, 's, (), With<CellEdit>>,
 	elements: ElementQuery<'w, 's>,
 }
@@ -542,6 +545,21 @@ impl CharcellQuery<'_, '_> {
 	#[cfg(not(feature = "keyboard"))]
 	fn is_focused(&self, _entity: Entity) -> bool { false }
 
+	/// What `entity` shows of its `value`: the text typed over a number, else
+	/// the value itself.
+	#[cfg(feature = "keyboard")]
+	fn shown<'a>(&'a self, entity: Entity, value: &'a Value) -> &'a Value {
+		self.drafts
+			.get(entity)
+			.ok()
+			.and_then(|draft| draft.over(value))
+			.unwrap_or(value)
+	}
+	#[cfg(not(feature = "keyboard"))]
+	fn shown<'a>(&'a self, _entity: Entity, value: &'a Value) -> &'a Value {
+		value
+	}
+
 	/// Build a node for an entity that is already [`Portal`]-resolved,
 	/// without following holders again.
 	pub(crate) fn unresolved_node(
@@ -569,7 +587,7 @@ impl CharcellQuery<'_, '_> {
 			layout_rect,
 			entity,
 			element,
-			value,
+			value: value.map(|value| self.shown(entity, value)),
 			visual,
 			layout,
 			box_style,

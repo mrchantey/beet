@@ -20,7 +20,7 @@ pub fn GoalBoard(
 	pages: DocumentPages,
 	registry: Res<AppTypeRegistry>,
 ) -> Result<impl Bundle> {
-	let cx = stack.current();
+	let cx = stack.current()?;
 	let linked = linked.get(cx.route())?;
 	let goals =
 		Goals::read(linked.package().files().scenes(), &registry.read())?;

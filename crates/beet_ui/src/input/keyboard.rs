@@ -243,12 +243,13 @@ pub(super) fn forget_closed_surfaces(
 pub(crate) fn write_focus_input(
 	mut keys: MessageReader<KeyboardInput>,
 	mut focused: Query<
-		(Entity, &mut Value, Option<&Element>),
+		(Entity, &mut Value, Option<&Element>, Option<&NumberDraft>),
 		(With<Focus>, Without<NoTextEntry>),
 	>,
 	cells: Query<(Entity, &CellEdit), With<Focus>>,
 	mut drafts: Query<&mut Value, Without<Focus>>,
 	surfaces: SurfaceQuery,
+	mut commands: Commands,
 ) {
 	// collect editing keys grouped by their source surface (window).
 	let mut edits_by_window = HashMap::<Entity, Vec<KeyEdit>>::default();
@@ -294,15 +295,28 @@ pub(crate) fn write_focus_input(
 			apply_text_edits(draft, edits, false);
 		}
 	}
-	for (entity, value, element) in focused.iter_mut() {
+	for (entity, value, element, draft) in focused.iter_mut() {
 		if element.is_some_and(|element| element.tag() == "select") {
 			continue;
 		}
 		let edits = edits_of(entity);
-		if !edits.is_empty() {
+		if edits.is_empty() {
+			continue;
+		}
+		if !matches!(*value, Value::Int(_) | Value::Uint(_) | Value::Float(_)) {
 			let multiline =
 				element.is_some_and(|element| element.tag() == "textarea");
 			apply_text_edits(value, edits, multiline);
+			continue;
+		}
+		match apply_number_edits(value, draft.cloned(), edits) {
+			Some(draft) => {
+				commands.entity(entity).try_insert(draft);
+			}
+			None if draft.is_some() => {
+				commands.entity(entity).try_remove::<NumberDraft>();
+			}
+			None => {}
 		}
 	}
 }
@@ -319,28 +333,34 @@ fn apply_text_edits(
 	let bypass = value.bypass_change_detection();
 	let changed = edits.into_iter().fold(false, |changed, edit| {
 		let did_edit = bypass
-			.edit_text(|text| match edit {
-				KeyEdit::Insert(chars) => text.push_str(&chars),
-				KeyEdit::Paste(pasted) if multiline => text.push_str(&pasted),
-				KeyEdit::Paste(pasted) => {
-					text.extend(pasted.chars().filter(|ch| *ch != '\n'))
-				}
-				KeyEdit::Backspace => {
-					text.pop();
-				}
-				KeyEdit::Delete => {
-					if !text.is_empty() {
-						text.remove(0);
-					}
-				}
-			})
-			// a rejected edit (eg a non-numeric key in a number field) is a no-op
+			.edit_text(|text| edit.apply(text, multiline))
+			// what holds no text, ie a bool, is not edited
 			.unwrap_or(false);
 		changed || did_edit
 	});
 	if changed {
 		value.set_changed();
 	}
+}
+
+/// Apply `edits` to the number a focused field holds, returning what is typed
+/// over it where the number does not spell it. An edit that starts no number,
+/// ie a letter, is refused, and the value is marked changed only as it changes.
+fn apply_number_edits(
+	mut value: Mut<Value>,
+	mut draft: Option<NumberDraft>,
+	edits: Vec<KeyEdit>,
+) -> Option<NumberDraft> {
+	for edit in edits {
+		if let Some((number, next)) =
+			NumberDraft::edit(&value, draft.as_ref(), |text| {
+				edit.apply(text, false)
+			}) {
+			value.set_if_neq(number);
+			draft = next;
+		}
+	}
+	draft
 }
 
 /// A single resolved keyboard edit applied to the focused text.
@@ -354,6 +374,28 @@ enum KeyEdit {
 	Backspace,
 	/// Remove the first character (forward delete).
 	Delete,
+}
+
+impl KeyEdit {
+	/// Make the edit to `text`, a paste keeping its line breaks only where
+	/// the field is `multiline`.
+	fn apply(self, text: &mut String, multiline: bool) {
+		match self {
+			Self::Insert(chars) => text.push_str(&chars),
+			Self::Paste(pasted) if multiline => text.push_str(&pasted),
+			Self::Paste(pasted) => {
+				text.extend(pasted.chars().filter(|ch| *ch != '\n'))
+			}
+			Self::Backspace => {
+				text.pop();
+			}
+			Self::Delete => {
+				if !text.is_empty() {
+					text.remove(0);
+				}
+			}
+		}
+	}
 }
 
 #[cfg(test)]
@@ -573,6 +615,62 @@ mod test {
 		type_keys(&mut app, window, [char_key("x")]);
 		value_of(&app, entity).xpect_eq(Value::Int(5));
 		changed_count(&mut app).xpect_eq(0);
+	}
+
+	/// A number field is emptied and typed afresh, its value the last number
+	/// typed throughout.
+	#[beet_core::test]
+	fn number_is_emptied_then_retyped() {
+		let mut app = app();
+		let (window, entity) = on_surface(&mut app, (Focus, Value::Int(5)));
+		let typed = |app: &App| {
+			let value = value_of(app, entity);
+			app.world()
+				.get::<NumberDraft>(entity)
+				.and_then(|draft| draft.over(&value).cloned())
+		};
+		type_keys(&mut app, window, [Key::Backspace]);
+		value_of(&app, entity).xpect_eq(Value::Int(5));
+		typed(&app).xpect_eq(Some(Value::str("")));
+		type_keys(&mut app, window, [char_key("-")]);
+		value_of(&app, entity).xpect_eq(Value::Int(5));
+		type_keys(&mut app, window, [char_key("7")]);
+		value_of(&app, entity).xpect_eq(Value::Int(-7));
+		typed(&app).xpect_none();
+
+		// left empty, it shows its number again
+		type_keys(&mut app, window, [Key::Backspace, Key::Backspace]);
+		typed(&app).xpect_eq(Some(Value::str("")));
+		app.world_mut().entity_mut(entity).remove::<Focus>();
+		app.update();
+		app.world().get::<NumberDraft>(entity).xpect_none();
+	}
+
+	/// A decimal point typed on its way to a fraction is kept.
+	#[beet_core::test]
+	fn fraction_is_typed() {
+		let mut app = app();
+		let (window, entity) = on_surface(&mut app, (Focus, Value::Float(3.)));
+		type_keys(&mut app, window, [char_key("."), char_key("5")]);
+		value_of(&app, entity).xpect_eq(Value::Float(3.5));
+	}
+
+	/// A number pasted with its line's end lands in a number field, and words
+	/// do not.
+	#[cfg(feature = "tui")]
+	#[beet_core::test]
+	fn number_is_pasted() {
+		let mut app = app();
+		let (window, entity) = on_surface(&mut app, (Focus, Value::Int(5)));
+		let mut paste = |text: &str| {
+			for input in paste_inputs(text, window) {
+				app.world_mut().write_message(input);
+			}
+			app.update();
+			value_of(&app, entity)
+		};
+		paste("12\n").xpect_eq(Value::Int(512));
+		paste("beets").xpect_eq(Value::Int(512));
 	}
 
 	#[beet_core::test]

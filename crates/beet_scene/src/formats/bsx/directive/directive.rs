@@ -11,7 +11,7 @@ use beet_core::prelude::*;
 /// it existed.
 ///
 /// What needs no world is a directive; what needs one is a template, run when
-/// the body spawns. Registered by installing it, `app.install(MyDirective)`;
+/// the body spawns. Registered by installing it, `app.install(ExampleDirective)`;
 /// its [`Installer`] impl, a supertrait so no directive skips it, forwards to
 /// [`BsxDirectives::register_on`]. The set clones the registered instance for
 /// every rewrite, so its configuration is set once at registration.

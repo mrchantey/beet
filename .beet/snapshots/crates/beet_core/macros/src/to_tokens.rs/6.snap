@@ -1,4 +1,4 @@
-impl<U: Clone> beet_core::prelude::TokenizeSelf for MyGenericStruct<U>
+impl<U: Clone> beet_core::prelude::TokenizeSelf for ExampleGenericStruct<U>
 where
     U: beet_core::prelude::TokenizeSelf,
 {
@@ -9,7 +9,7 @@ where
         tokens
             .extend(
                 quote::quote! {
-                    MyGenericStruct:: < # generic0 > {}
+                    ExampleGenericStruct:: < # generic0 > {}
                 },
             );
     }

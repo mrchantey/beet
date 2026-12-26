@@ -246,7 +246,8 @@ pub struct RequestInstance {
 
 /// `org.beet.net#recordParamsSites`, on scene meta: each record in a document a
 /// [`RecordParams`] binds outside every `<template>`, recorded by the `RecordParams`
-/// itself, so a route showing the document declares the params it owns.
+/// itself, and the open row of each list naming it in the url, recorded by
+/// the list, so a route showing the document declares the params it owns.
 #[cfg(feature = "serde")]
 #[derive(
 	Debug,
@@ -262,8 +263,8 @@ pub struct RequestInstance {
 #[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
 pub struct RecordParamsSites(pub Vec<RecordParamsSite>);
 
-/// One record a [`RecordParams`] binds: where it sits, what shapes it and the
-/// adapter.
+/// One record a [`RecordParams`] binds, or the open row of a list: where it
+/// sits, what shapes it and the adapter.
 #[cfg(feature = "serde")]
 #[derive(
 	Debug, Clone, PartialEq, Reflect, serde::Serialize, serde::Deserialize,
@@ -289,6 +290,9 @@ pub enum RecordParamsShape {
 	/// An inline record, shaped by its authored value
 	/// ([`ValueSchema::shaped_by`]).
 	Value(Value),
+	/// A value of the fields the document at this path declares, package
+	/// absolute, ie the open row of a list reading its files by them.
+	Document(FwdPath),
 }
 
 /// `org.beet.net#requestInputs`, on a package record: what each document
@@ -589,25 +593,39 @@ impl InputsFold<'_, '_> {
 					(Some(fields), _) => fields.clone(),
 					(None, Some(document)) => {
 						let path = document.resolve(entry)?;
-						self.cx
-							.scenes
-							.get(&path)
-							.map(|scene| scene.try_get::<DocumentSchema>())
-							.transpose()?
-							.flatten()
-							.ok_or_else(|| {
-								bevyhow!(
-									"the collection `{name}` takes its fields from `{path}`, which declares none"
-								)
-							})?
-							.schema
+						self.fields_of(&path)?.ok_or_else(|| {
+							bevyhow!(
+								"the collection `{name}` takes its fields from `{path}`, which declares none"
+							)
+						})?
 					}
 					(None, None) => return DocumentInputs::default().xok(),
 				};
-				let base = fields.default_value();
+				let base = fields.default_value_in(self.resolver);
+				(fields, Some(base))
+			}
+			RecordParamsShape::Document(path) => {
+				let fields = self.fields_of(path)?.ok_or_else(|| {
+					bevyhow!(
+						"its rows take their fields from `{path}`, which declares none"
+					)
+				})?;
+				let base = fields.default_value_in(self.resolver);
 				(fields, Some(base))
 			}
 		};
 		site.adapter.declared(self.resolver, &schema, base.as_ref())
+	}
+
+	/// The fields this package's document at `path` declares.
+	fn fields_of(&self, path: &FwdPath) -> Result<Option<ValueSchema>> {
+		self.cx
+			.scenes
+			.get(path)
+			.map(|scene| scene.try_get::<DocumentSchema>())
+			.transpose()?
+			.flatten()
+			.map(|declared| declared.schema)
+			.xok()
 	}
 }

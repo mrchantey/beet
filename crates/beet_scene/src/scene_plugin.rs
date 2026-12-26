@@ -115,6 +115,8 @@ impl Plugin for SceneStorePlugin {
 			.init_resource::<SceneLayers>()
 			.add_systems(Startup, SceneLayers::follow_other_runtimes)
 			.register_type::<RecordRows>()
+			.add_observer(LayeredRecord::mark_bound)
+			.add_observer(LayeredRecord::unmark_unbound)
 			.add_observer(RecordRows::list_on_labels)
 			.add_observer(RecordRows::create)
 			.add_observer(RecordRows::delete)

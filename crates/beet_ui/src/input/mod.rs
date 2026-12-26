@@ -33,6 +33,10 @@ pub(crate) use keyboard::pasted_text;
 // a terminal's form submits on the Enter its field did not take
 #[cfg(feature = "tui")]
 pub(crate) use keyboard::write_focus_input;
+#[cfg(feature = "keyboard")]
+mod number_draft;
+#[cfg(feature = "keyboard")]
+pub use number_draft::*;
 mod pointer;
 pub use pointer::*;
 mod scroll;

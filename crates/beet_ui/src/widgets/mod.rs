@@ -56,6 +56,8 @@ mod chrome;
 mod clipboard;
 // a component's values as its type's collection's records, over `beet_scene`
 #[cfg(feature = "scene")]
+mod component_in_reach;
+#[cfg(feature = "scene")]
 mod component_record;
 // `code_snippet` calls `SyntaxHighlighting`, which is native-only (tree-sitter),
 // so mirror its `not(wasm32)` gate.

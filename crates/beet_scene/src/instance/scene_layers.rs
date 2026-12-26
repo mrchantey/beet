@@ -176,7 +176,7 @@ impl SceneLayers {
 		Self::read_again(subject.world(), records).await
 	}
 
-	/// Write what `change` makes of my home's record of `collection`, laid
+	/// Write what `change` makes of the user's home record of `collection`, laid
 	/// over every component of its type ([`Records::change_home`]), then read
 	/// it again.
 	///
@@ -194,7 +194,7 @@ impl SceneLayers {
 		OK
 	}
 
-	/// Drop every read of my home's `collection`, so each scene asks again.
+	/// Drop every read of the user's home record of `collection`, so each scene asks again.
 	async fn read_home_again(world: &AsyncWorld, collection: Nsid) {
 		world
 			.with(move |world: &mut World| {
@@ -514,6 +514,9 @@ impl SceneLayers {
 			None => (Arc::default(), HashMap::default()),
 		};
 		let chain = SceneTarget::chain(world, built.site);
+		if let Some(records) = &records {
+			Self::recheck_orphans(world, records, built, &chain, &patches);
+		}
 		let site_layers = SiteLayers::collect(
 			&built.path,
 			&chain,
@@ -523,6 +526,36 @@ impl SceneLayers {
 			base.body(),
 		);
 		site_layers.show(world, built, &base, epoch)
+	}
+
+	/// Ask for the scene built, and each it sits in, to be checked for inline
+	/// records it no longer has ([`RecordOrphans`]), where a row names one.
+	fn recheck_orphans(
+		world: &mut World,
+		records: &Records,
+		built: &BuiltAt,
+		chain: &[(FwdPath, EntityKey)],
+		patches: &[LayerPatch],
+	) {
+		let inline = Record::inline_def();
+		let named = patches
+			.iter()
+			.map(|patch| patch.patch().target())
+			.filter(|target| target.def() == Some(&inline))
+			.filter_map(|target| BranchPatches::document_of(target).ok())
+			.collect::<HashSet<_>>();
+		let Some(mut orphans) = world
+			.get_resource_mut::<RecordOrphans>()
+			.filter(|_| !named.is_empty())
+		else {
+			return;
+		};
+		for path in core::iter::once(&built.path)
+			.chain(chain.iter().map(|(outer, _)| outer))
+			.filter(|path| named.contains(*path))
+		{
+			orphans.recheck(DocPath::from(path.clone()), records);
+		}
 	}
 
 	/// What `records`' stores hold for a scene of `body`, asking for what

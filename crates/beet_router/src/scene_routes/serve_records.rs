@@ -235,7 +235,6 @@ impl ServeRecords {
 			))
 			.into());
 		}
-		let (_, bytes) = document.to_bytes(MediaType::Json)?.take();
 		let blob = route
 			.with_state::<(LinkedPackageQuery, PackageFilesQuery), _>({
 				let path = path.clone();
@@ -255,26 +254,7 @@ impl ServeRecords {
 				}
 			})
 			.await??;
-		match (create, blob.exists().await?) {
-			(true, true) => {
-				return Err(HttpError::new(
-					StatusCode::CONFLICT,
-					format!(
-						"`{path}` is held: a new file takes a name of its own"
-					),
-				)
-				.into());
-			}
-			(false, false) => {
-				return Err(HttpError::new(
-					StatusCode::NOT_FOUND,
-					format!("the package holds no `{path}` to commit into"),
-				)
-				.into());
-			}
-			_ => {}
-		}
-		blob.insert(bytes).await?;
+		SeedFile::write(&blob, &document, create).await?;
 		Self::no_store(Response::ok()).xok()
 	}
 
