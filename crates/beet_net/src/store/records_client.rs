@@ -25,7 +25,7 @@ use bevy::platform::sync::Mutex;
 /// | `GET` [`GET_RECORD`](Self::GET_RECORD)`?collection=..&rkey=..` | a [`RecordReply`], its record absent where none is held |
 /// | `GET` [`LIST_RECORDS`](Self::LIST_RECORDS)`?collection=..&cursor=..` | a page, `{ records, cursor }`, of the records after the cursor |
 /// | `POST` [`SYNC_RECORDS`](Self::SYNC_RECORDS), a [`RuntimeSyncRequest`] | a [`RuntimeSyncReply`], the caller's own records where the runtime keeps them |
-/// | `POST` [`MANAGE_RUNTIME`](Self::MANAGE_RUNTIME), a [`RuntimeVerb`] | a [`RuntimeVerbReply`], what the runtime is to the caller's records |
+/// | `POST` [`MANAGE_RUNTIME`](Self::MANAGE_RUNTIME), a [`RuntimeOp`] | a [`RuntimeOpReply`], what the runtime is to the caller's records |
 /// | `POST` [`CHANGE_RECORD`](Self::CHANGE_RECORD)`?collection=..&rkey=..`, a [`RecordChange`] | a [`RecordReply`] of the record made, absent once deleted, or the island it names |
 ///
 /// A refused read or change answers `403`, an xrpc error `GrantRefused`
@@ -276,7 +276,7 @@ impl RecordsClient {
 	/// `kept="runtime"`.
 	pub const SYNC_RECORDS: Nsid = nsid!("org.beet.records.syncRecords");
 	/// The method answering what the caller's account's runtime is to its
-	/// records and moving them to another ([`RuntimeVerb`]), called by POST.
+	/// records and moving them to another ([`RuntimeOp`]), called by POST.
 	pub const MANAGE_RUNTIME: Nsid = nsid!("org.beet.records.manageRuntime");
 	/// The parameter naming the package whose records those two are about.
 	pub const PACKAGE: &'static str = "package";
@@ -471,10 +471,10 @@ impl RecordsClient {
 	/// the inverse of [`service`](Self::service), `None` where it names none.
 	pub fn host_of(service: &str) -> Option<SmolStr> {
 		service
-			.strip_prefix("did:web:")?
 			.strip_suffix(Self::SERVICE)
-			.filter(|host| !host.is_empty())
-			.map(|host| host.replace("%3A", ":").into())
+			.and_then(|did| Did::parse(did).ok())?
+			.web_host()
+			.map(SmolStr::from)
 	}
 
 	/// The refusal a refused read or change answers, `403` with
@@ -532,16 +532,24 @@ impl RecordsClient {
 			let err = response.into_error().await;
 			return match Self::refusal_of(&err.message) {
 				Some(refusal) => Err(refusal.into()),
-				None => Err(err.into()),
+				None => Err(err.from_xrpc().into()),
 			};
 		}
-		response.into_result().await.map_err(|err| {
-			bevyhow!(
-				"the records at {} refused the request: {err}, so the \
-				 package serves no records there (`<ServeRecords/>`)",
-				self.describe
-			)
-		})
+		if response.status().is_ok() {
+			return response.xok();
+		}
+		let err = response.into_error().await.from_xrpc();
+		let why = match err.status_code == StatusCode::NOT_FOUND {
+			true => {
+				", so the package serves no such records there \
+				 (`<ServeRecords/>`)"
+			}
+			false => "",
+		};
+		bevybail!(
+			"the records at {} refused the request: {err}{why}",
+			self.describe
+		)
 	}
 
 	/// The record at `key` of `collection`, `None` where none is held.
@@ -750,8 +758,8 @@ impl RecordsClient {
 	/// be reached or refuses the call.
 	pub async fn manage_runtime(
 		&self,
-		verb: &RuntimeVerb,
-	) -> Result<RuntimeVerbReply> {
+		verb: &RuntimeOp,
+	) -> Result<RuntimeOpReply> {
 		self.exchange(
 			Request::post(self.account_url(&Self::MANAGE_RUNTIME))
 				.with_body(MediaType::Json.serialize(verb)?)
@@ -759,7 +767,7 @@ impl RecordsClient {
 				.with_accept(MediaType::Json),
 		)
 		.await?
-		.json::<RuntimeVerbReply>()
+		.json::<RuntimeOpReply>()
 		.await
 	}
 

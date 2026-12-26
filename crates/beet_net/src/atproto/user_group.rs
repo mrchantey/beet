@@ -122,12 +122,9 @@ impl<Ask: GroupAsk> AskGroups<Ask> {
 			.with(move |mut entity: EntityWorldMut| {
 				let reply = event.reply.clone();
 				entity.trigger(|_| event);
-				if let Some(reply) = reply.claim() {
-					reply.signal(Err(bevyhow!(
-						"this runtime reads no groups: its build has no \
-						 `atproto`"
-					)));
-				}
+				reply.refuse_unclaimed(
+					"this runtime reads no groups: its build has no `atproto`",
+				);
 			})
 			.await?;
 		answer.wait().await

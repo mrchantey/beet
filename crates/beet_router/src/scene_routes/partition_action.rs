@@ -137,12 +137,15 @@ impl PartitionActionMiddleware {
 					.await
 			}
 			PartitionAction::Account => {
-				Self::call_as_account(&parent, request).await
+				Self::call_as_account(&parent, request)
+					.await
+					.xmap(Self::answer_account)
+					.await
 			}
 			PartitionAction::Callback => {
 				cfg_if! {
 					if #[cfg(all(feature = "background", feature = "scene"))] {
-						BackgroundRuntime::deliver(&route, &parent, request)
+						ServedBackground::deliver(&route, &parent, request)
 							.await
 					} else {
 						bevybail!(
@@ -180,6 +183,11 @@ impl PartitionActionMiddleware {
 		path.is_static()
 			.then(|| Self::method(path.iter().map(PathPatternSegment::as_str)))
 			.flatten()
+	}
+
+	/// `answer` of an action called as an account, told as xrpc tells one.
+	async fn answer_account(answer: Result<Response>) -> Result<Response> {
+		HttpError::answer_xrpc(answer).await.xok()
 	}
 
 	/// Send `request` to the partition the account it proves has of the tables
@@ -239,7 +247,7 @@ impl PartitionActionMiddleware {
 		cfg_if! {
 			if #[cfg(feature = "background")] {
 				let mut request =
-					match BackgroundRuntime::admit(route, action, &scope, request)
+					match ServedBackground::admit(route, action, &scope, request)
 						.await?
 					{
 						Ok(request) => request,
@@ -250,7 +258,7 @@ impl PartitionActionMiddleware {
 				if action != PartitionAction::Account
 					|| request.extensions.get::<Wake>().is_some()
 				{
-					return Err(BackgroundUnasked.into());
+					return Err(BackgroundUnagreed.into());
 				}
 				let mut request = request;
 				let is_let = false;
@@ -437,6 +445,10 @@ impl PartitionActionMiddleware {
 		_request: Request,
 	) -> Result<Response> {
 		bevybail!("{}", Self::NO_PACKAGE)
+	}
+
+	async fn answer_account(answer: Result<Response>) -> Result<Response> {
+		answer
 	}
 
 	async fn in_account(

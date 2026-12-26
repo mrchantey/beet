@@ -62,7 +62,7 @@ pub struct PartitionHost {
 	/// the database is, and lower than it until the first look.
 	next: Arc<AtomicI64>,
 	/// The partitions being woken, each named as its [`WakeTime`] does.
-	waking: Arc<Mutex<HashSet<SmolStr>>>,
+	waking: ExclusiveKeys<SmolStr>,
 	/// What keeps each partition in a bucket, over this host's own.
 	rollup: Option<TableRollup>,
 }
@@ -99,42 +99,6 @@ impl TableStoreRow for WakeTime {
 	fn key(&self) -> TableKey { self.partition.as_str().into() }
 	fn indexes() -> Vec<TableIndex> {
 		vec![TableIndex::new(Self::DUE, ["due"])]
-	}
-}
-
-/// One partition being woken, no other wake of it beginning until this is
-/// dropped.
-struct Waking {
-	held: Arc<Mutex<HashSet<SmolStr>>>,
-	partition: SmolStr,
-}
-
-impl Waking {
-	/// Begin to wake `partition`, `None` where it is being woken.
-	fn begin(
-		held: &Arc<Mutex<HashSet<SmolStr>>>,
-		partition: &SmolStr,
-	) -> Option<Self> {
-		held.lock()
-			.unwrap_or_else(|err| err.into_inner())
-			.insert(partition.clone())
-			.then(|| Self {
-				held: held.clone(),
-				partition: partition.clone(),
-			})
-	}
-
-	fn names(held: &Mutex<HashSet<SmolStr>>) -> HashSet<SmolStr> {
-		held.lock().unwrap_or_else(|err| err.into_inner()).clone()
-	}
-}
-
-impl Drop for Waking {
-	fn drop(&mut self) {
-		self.held
-			.lock()
-			.unwrap_or_else(|err| err.into_inner())
-			.remove(&self.partition);
 	}
 }
 
@@ -399,7 +363,7 @@ impl PartitionHost {
 		};
 		due.into_iter()
 			.filter_map(|time| {
-				let waking = Waking::begin(&self.waking, &time.partition)?;
+				let waking = self.waking.hold(time.partition.clone())?;
 				let (host, handler) = (self.clone(), handler.clone());
 				let woken: SendBoxedFuture<()> = Box::pin(async move {
 					if let Err(err) =
@@ -435,7 +399,7 @@ impl PartitionHost {
 	/// The partitions due by `now` and not being woken, as many as may be
 	/// woken, the earliest of the others noted.
 	async fn due_wakes(&self, now: Timestamp) -> Result<Vec<WakeTime>> {
-		let waking = Waking::names(&self.waking);
+		let waking = self.waking.held();
 		let most = Self::WOKEN_AT_ONCE.saturating_sub(waking.len());
 		// those being woken are due still until they are done
 		let mut times = self

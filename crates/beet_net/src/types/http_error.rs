@@ -84,7 +84,7 @@ impl HttpError {
 	/// server's own: an [`HttpError`] is itself, a [`ParamError`], a request
 	/// param the caller got wrong, a `400` carrying its message, a
 	/// `PdsRefusal` the status and reason a PDS gave, and a
-	/// `BackgroundUnasked`, what an account has yet to agree to, a `403` saying
+	/// `BackgroundUnagreed`, what an account has yet to agree to, a `403` saying
 	/// so, as is a `HostRefusal`. Each is found however it was shared ([`CloneError`]), ie by the template build it failed.
 	pub fn find(error: &BevyError) -> Option<Self> {
 		CloneError::find::<HttpError>(error)
@@ -106,7 +106,7 @@ impl HttpError {
 					return Self::new(refusal.status(), refusal.to_string())
 						.xsome();
 				}
-				CloneError::find::<crate::prelude::BackgroundUnasked>(error)
+				CloneError::find::<crate::prelude::BackgroundUnagreed>(error)
 					.map(|unasked| {
 						Self::new(StatusCode::FORBIDDEN, unasked.to_string())
 					})
@@ -126,6 +126,65 @@ impl HttpError {
 		Self::find(&error).unwrap_or_else(|| {
 			Self::internal_error(ErrorReport::new(&error).to_string())
 		})
+	}
+
+	/// `answer` as an xrpc method gives it: a failure told as json, its `error`
+	/// named for its status and its `message` saying why, the one form a PDS
+	/// proxying the call hands on to whoever made it.
+	#[cfg(feature = "json")]
+	pub async fn answer_xrpc(answer: Result<Response>) -> Response {
+		let error = match answer {
+			Ok(answer)
+				if answer.status().is_ok()
+					|| answer
+						.parts
+						.headers
+						.first_raw("content-type")
+						.is_some_and(|media| {
+							media.starts_with("application/json")
+						}) =>
+			{
+				return answer;
+			}
+			Ok(answer) => answer.into_error().await,
+			Err(err) => Self::from_opaque(err),
+		};
+		let name = match error.status_code {
+			StatusCode::UNAUTHORIZED => "AuthenticationRequired",
+			StatusCode::FORBIDDEN => "Forbidden",
+			StatusCode::NOT_FOUND => "NotFound",
+			StatusCode::TOO_MANY_REQUESTS => "RateLimitExceeded",
+			StatusCode::SERVICE_UNAVAILABLE => "NotEnoughResources",
+			status if status.is_server_error() => "InternalServerError",
+			_ => "InvalidRequest",
+		};
+		let mut answer = Response::from_status_body(
+			error.status_code,
+			value!({
+				"error": name,
+				"message": (match error.message.is_empty() {
+					true => error.status_code.message().to_string(),
+					false => error.message,
+				})
+			})
+			.to_json_string(),
+			MediaType::Json,
+		);
+		answer.parts.report = error.report;
+		answer
+	}
+
+	/// This error saying what the xrpc failure its body is says
+	/// ([`answer_xrpc`](Self::answer_xrpc)), itself where that is none.
+	#[cfg(feature = "json")]
+	pub fn from_xrpc(mut self) -> Self {
+		if let Some(message) =
+			Value::parse_json(&self.message).ok().and_then(|body| {
+				body["message"].as_str().ok().map(ToString::to_string)
+			}) {
+			self.message = message;
+		}
+		self
 	}
 
 	/// What a PDS in this process refused, told to whoever asked.
@@ -306,6 +365,31 @@ mod test {
 		));
 		error.status_code.xpect_eq(StatusCode::UNAUTHORIZED);
 		error.message.xpect_eq("`ada.pds.example` is taken");
+	}
+
+	/// What went wrong in an xrpc method reads the same once a PDS has handed
+	/// it on, which keeps no other form.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn an_xrpc_failure_says_why() {
+		let kept =
+			HttpError::answer_xrpc(Response::ok_text("kept").xok()).await;
+		kept.text().await.unwrap().xpect_eq("kept");
+		for failure in [
+			Err(HttpError::new(StatusCode::FORBIDDEN, "not yours").into()),
+			Response::status_text(StatusCode::FORBIDDEN, "not yours").xok(),
+		] {
+			let told = HttpError::answer_xrpc(failure).await.into_error().await;
+			told.message
+				.clone()
+				.xpect_eq(r#"{"error":"Forbidden","message":"not yours"}"#);
+			// and as it is where it is told so already
+			let again =
+				HttpError::answer_xrpc(Response::from(told).xok()).await;
+			let told = again.into_error().await;
+			told.status_code.xpect_eq(StatusCode::FORBIDDEN);
+			told.from_xrpc().message.xpect_contains("not yours");
+		}
 	}
 
 	/// A writer collecting what a subscriber writes.

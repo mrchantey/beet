@@ -162,6 +162,14 @@ impl AtprotoOAuth {
 			})
 	}
 
+	/// Whether any of `scope` is of a private space, itself or by a set of
+	/// permissions holding one.
+	pub(crate) fn is_of_spaces(scope: &str) -> bool {
+		PermissionSet::expand(scope)
+			.split(' ')
+			.any(|scope| scope.starts_with("space:"))
+	}
+
 	/// The scope to call `method` at the service `aud`, a did and
 	/// `#fragment`, through the account's PDS.
 	pub fn rpc_scope(method: &Nsid, aud: &str) -> SmolStr {
@@ -172,12 +180,9 @@ impl AtprotoOAuth {
 	/// none: `None` where it asks for none, or for nothing else worth signing
 	/// in for.
 	pub(crate) fn without_spaces(scope: &str) -> Option<String> {
-		let is_space = |scope: &&str| {
-			scope.starts_with("space:") || scope.starts_with("include:")
-		};
 		let kept = scope
 			.split_whitespace()
-			.filter(|scope| !is_space(scope))
+			.filter(|scope| !Self::is_of_spaces(scope))
 			.collect::<Vec<_>>();
 		(kept.len() < scope.split_whitespace().count()
 			&& kept.iter().any(|scope| *scope != Self::ATPROTO))
