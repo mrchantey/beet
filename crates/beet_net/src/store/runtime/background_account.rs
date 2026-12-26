@@ -65,6 +65,9 @@ pub struct BackgroundGrant {
 	pub is_refused: bool,
 	/// The server that let the runtime in.
 	pub issuer: SmolStr,
+	/// The PDS the account was at then, which may be let in to by another
+	/// server.
+	pub pds: SmolStr,
 }
 
 /// How often one account was run for by itself in the hour it last was.
@@ -273,6 +276,7 @@ impl BackgroundAccount {
 			is_moved: false,
 			is_refused: false,
 			issuer: session.server.issuer.clone(),
+			pds: self.resolver.resolve(&self.did).await?.pds_endpoint()?,
 		};
 		let mut writes =
 			vec![self.tables.table().put_write(grant, Precondition::Any)?];
@@ -392,7 +396,14 @@ impl BackgroundAccount {
 		let is_let_in = match self.session().await? {
 			None => false,
 			Some(_) => match self.auth().refresh().await {
-				Ok(_) => true,
+				// one left may let in what it did before for as long as it likes
+				Ok(_) => match self.is_gone_from(&grant).await {
+					Ok(is_gone) => !is_gone,
+					Err(err) => {
+						debug!("where {} is, is unknown: {err}", self.did);
+						true
+					}
+				},
 				Err(err) if OAuthSessionError::is_signed_out(&err) => false,
 				Err(err) => {
 					debug!("{} is not asked for now: {err}", self.did);
@@ -410,7 +421,7 @@ impl BackgroundAccount {
 			.await?;
 			return BackgroundLeave::Run.xok();
 		}
-		match self.is_gone_from(&grant.issuer).await {
+		match self.is_gone_from(&grant).await {
 			Ok(true) => {
 				self.keep(BackgroundGrant {
 					is_moved: true,
@@ -438,16 +449,20 @@ impl BackgroundAccount {
 		}
 	}
 
-	/// Whether the account is at another server than `issuer`.
-	async fn is_gone_from(&self, issuer: &str) -> Result<bool> {
+	/// Whether the account is at another server than let this runtime in as
+	/// `grant` says.
+	async fn is_gone_from(&self, grant: &BackgroundGrant) -> Result<bool> {
 		let document = self.resolver.resolve(&self.did).await?;
+		if document.pds_endpoint()? == grant.pds {
+			return false.xok();
+		}
 		let outbound = Outbound::of(&self.resolver.plc_directory);
 		let server = AuthorizationServer::discover_by(
 			&document.pds_endpoint()?,
 			Some(outbound),
 		)
 		.await?;
-		(server.issuer != issuer).xok()
+		(server.issuer != grant.issuer).xok()
 	}
 
 	async fn keep(&self, grant: BackgroundGrant) -> Result {

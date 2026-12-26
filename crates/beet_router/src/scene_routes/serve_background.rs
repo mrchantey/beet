@@ -161,7 +161,8 @@ impl BackgroundRuntime {
 	}
 
 	/// The scope it asks an account for: its space for the package, where the
-	/// copy of its records and their whereabouts are, and nothing else.
+	/// copy of its records and their whereabouts are, that copy's files, and
+	/// nothing else.
 	async fn scope(route: &AsyncEntity) -> Result<String> {
 		let space = route
 			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
@@ -169,9 +170,10 @@ impl BackgroundRuntime {
 			})
 			.await??;
 		format!(
-			"{} {}",
+			"{} {} {}",
 			AtprotoOAuth::ATPROTO,
-			AtprotoOAuth::package_scope(&space)
+			AtprotoOAuth::package_scope(&space),
+			RuntimeCopy::SCOPE,
 		)
 		.xok()
 	}

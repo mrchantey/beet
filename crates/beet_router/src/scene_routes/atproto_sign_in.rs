@@ -367,7 +367,8 @@ impl AtprotoSignInRoutes {
 ///   `moderation=true` says a page does;
 /// - their own space for the package in their account, where a
 ///   [`PackageSpaceStore`] keeps their records there, or the package's runtime
-///   keeps them, whose copy and whereabouts are there;
+///   keeps them, whose copy and whereabouts are there, that copy's files
+///   ([`RuntimeCopy::SCOPE`]) with it;
 /// - each method of the package's records service ([`RecordsClient`]), where
 ///   the package serves collections of its own at its homepage, so a change
 ///   there is made as the user, the one its runtime keeps their own records
@@ -473,6 +474,9 @@ impl SignInScope<'_, '_> {
 				scopes
 					.push(AtprotoOAuth::package_scope(&upstream.space_key()?));
 			}
+		}
+		if is_runtime_kept {
+			scopes.push(RuntimeCopy::SCOPE.to_string());
 		}
 		let mut methods = Vec::new();
 		if !self.records.is_empty() {

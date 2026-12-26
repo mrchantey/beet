@@ -152,6 +152,7 @@ mod serve_pds;
 	feature = "pds_host",
 	feature = "sqlite",
 	feature = "compile",
+	feature = "background",
 	not(target_arch = "wasm32")
 ))]
 mod runtime_records_test;

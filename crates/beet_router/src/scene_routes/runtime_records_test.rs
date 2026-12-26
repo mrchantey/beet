@@ -3,6 +3,8 @@
 //! `pds_worker`, called by accounts of beet's PDS and, in `pds_peers`, of
 //! Bluesky's.
 use crate::prelude::*;
+use super::callback_test::CallbackTestGate;
+use super::callback_test::MockVendor;
 use crate::testing::ServedPds;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -742,8 +744,8 @@ impl Device {
 			.call_runtime(&REMIND, &value!({ "millis": millis }))
 			.await?
 			.into_result()
-			.await
-			.map(|_| ())
+			.await?;
+		OK
 	}
 
 	/// Every change the runtime at `service` answers a runtime taking over
@@ -870,7 +872,8 @@ pub(super) async fn background_suite(
 			.await
 			.unwrap_err();
 		let told = device.background(connect(token)).await;
-		told.vendors.xpect_eq(vec![CallbackTestGate::VENDOR.into()]);
+		told.vendors
+			.xpect_eq(vec![SmolStr::from(CallbackTestGate::VENDOR)]);
 		let agreed = told.agreed.unwrap();
 		Some(agreed.reason).xpect_eq(told.reason);
 		agreed.is_unconfirmed.xpect_false();
@@ -1297,7 +1300,7 @@ async fn an_account_moved_is_worked_for_still() {
 }
 
 /// Whether any file beneath `dir` holds `text`.
-fn files_hold(dir: &AbsPathBuf, text: &str) -> bool {
+fn files_hold(dir: &AbsPath, text: &str) -> bool {
 	ReadDir::files_recursive(dir)
 		.unwrap()
 		.into_iter()
@@ -1653,6 +1656,31 @@ async fn a_page_says_to_sign_in_again() {
 	sign_in(&mut tablet, &account).await;
 	titles(&mut tablet).xpect_eq(vec!["plant"]);
 	kept(&mut tablet).ungranted.xpect_none();
+}
+
+/// A user signed in for what a page asks, and nothing beside, keeps their
+/// records with its runtime and a copy of them at their own server.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_pages_own_sign_in_makes_the_copy() {
+	let served = ServedPds::spawn().await;
+	let did =
+		Did::parse(&served.verb("account/create/ada.pds.example").await)
+			.unwrap();
+	let (_dir, own) = runtime_of(&served).await;
+	let mut phone = open_page(MOVING, &own).await;
+	let homepage = Url::parse(&own.url).unwrap();
+	phone.resource_mut::<RuntimeConfig>().homepage = Some(homepage);
+	let router = phone.query_filtered_once::<Entity, With<Router>>()[0];
+	let scope = phone
+		.with_state::<SignInScope, _>(|scope| scope.get(router))
+		.unwrap();
+	let account = served.sign_in_for(&did, &scope).await;
+	account.proxies(&own.service).xpect_true();
+	sign_in(&mut phone, &account).await;
+	create(&mut phone, "plant").await;
+	let told = kept(&mut phone);
+	told.uncopied.xpect_none();
+	told.copied.is_some().xpect_true();
 }
 
 /// A page whose records are kept in its user's space alone says nothing they

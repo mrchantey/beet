@@ -7,10 +7,10 @@
 //! application, signed over its body by the application's secret, each naming
 //! the phone number it came to, which an account proves it holds by a token of
 //! the vendor's own.
-use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_net::exports::bytes::Bytes;
+use std::sync::Arc;
 
 const NOTES: &str = "org.beet.beetmania.note";
 
@@ -148,7 +148,7 @@ pub async fn CallbackTestAnswer(
 		.caller
 		.get::<CallbackTestGate, _>(|gate| gate.url.clone())
 		.await?;
-	let delivery = cx.take().json::<CallbackDelivery>().await?;
+	let delivery = cx.take().into_parts().1.into_json::<CallbackDelivery>().await?;
 	let text = delivery.body["text"]["body"].as_str().unwrap_or_default();
 	let token = account
 		.secret(CallbackGate::token_label(CallbackTestGate::VENDOR))
@@ -175,30 +175,33 @@ pub async fn CallbackTestAnswer(
 	Response::ok().xok()
 }
 
-/// Asks to be woken in `millis`, then keeps a note as it is.
+/// Asks to be woken in as many `millis` as its body says, then keeps a note as
+/// it is.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(PartitionAction = PartitionAction::Account)]
 pub async fn CallbackTestRemind(
-	/// How long to wait.
-	#[param]
-	millis: u64,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let scope = PartitionScope::of(&cx.input)?;
-	match cx.input.extensions.get::<Wake>() {
-		Some(_) => put_note(scope.store(), "reminded", true).await?,
-		None => {
-			let due = Timestamp::now() + Duration::from_millis(millis);
-			scope.wake(Wake::new(cx.input.path_string(), due))?;
-		}
+	let scope = PartitionScope::of(&cx.input)?.clone();
+	let path = cx.input.path_string();
+	if cx.input.extensions.get::<Wake>().is_some() {
+		put_note(scope.store(), "reminded", true).await?;
+	} else {
+		let body = cx.take().into_parts().1.into_json::<Value>().await?;
+		let wait = Duration::from_millis(body["millis"].as_u64()?);
+		scope.wake(Wake::new(path, Timestamp::now() + wait))?;
 	}
 	Response::ok().xok()
 }
 
 async fn put_note(store: &TableStore, title: &str, done: bool) -> Result {
-	let row = Row::from_serde(&value!({ "title": title, "done": done }))?;
+	let row = Row::from_serde(&value!({
+		"$type": NOTES,
+		"title": title,
+		"done": done,
+	}))?;
 	store
 		.put(
 			NOTES,
@@ -378,7 +381,7 @@ impl MockVendor {
 		if !numbers.contains(&number) {
 			return Err(HttpError::from_status(StatusCode::FORBIDDEN).into());
 		}
-		let body = request.json::<Value>().await?;
+		let body = request.into_parts().1.into_json::<Value>().await?;
 		let text = body["text"].as_str().unwrap_or_default().to_string();
 		let mut state = state();
 		let next = state.next.take();

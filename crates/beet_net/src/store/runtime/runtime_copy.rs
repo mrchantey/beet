@@ -83,6 +83,11 @@ impl CopyChain {
 }
 
 impl RuntimeCopy {
+	/// The scope an app asks for beside the account's space for the package, a
+	/// part being a file of the account's before the record in that space names
+	/// it.
+	pub const SCOPE: &'static str = "blob:application/json";
+
 	/// The copy kept in `space`, an account's repo in its space for the
 	/// package.
 	pub fn new(space: Pds) -> Self { Self { space } }

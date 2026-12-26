@@ -3,6 +3,8 @@
 //! own SQLite storage.
 use crate::prelude::*;
 use beet_core::prelude::*;
+use core::sync::atomic::AtomicU64;
+use core::sync::atomic::Ordering;
 use send_wrapper::SendWrapper;
 use wasm_bindgen::prelude::*;
 use worker::SqlStorageValue;
@@ -131,6 +133,55 @@ impl DurableObjectSql {
 	}
 }
 
+/// What an object did for one request or alarm, as Cloudflare charges for it:
+/// the rows its statements read and wrote, those of an index among them, and
+/// how long it was awake.
+///
+/// Counted for the isolate, whose objects interleave as they wait, so a sum
+/// over many is right where one alone may hold a neighbor's.
+struct ObjectCost {
+	began: Instant,
+	read: u64,
+	written: u64,
+}
+
+impl ObjectCost {
+	/// The rows this isolate's objects read and wrote.
+	const ROWS: [&'static AtomicU64; 2] = {
+		static READ: AtomicU64 = AtomicU64::new(0);
+		static WRITTEN: AtomicU64 = AtomicU64::new(0);
+		[&READ, &WRITTEN]
+	};
+
+	fn begin() -> Self {
+		let [read, written] =
+			Self::ROWS.map(|rows| rows.load(Ordering::Relaxed));
+		Self {
+			began: Instant::now(),
+			read,
+			written,
+		}
+	}
+
+	/// Count what `cursor`, run to its end, did.
+	fn count(cursor: &worker::SqlCursor) {
+		let [read, written] = Self::ROWS;
+		read.fetch_add(cursor.rows_read() as u64, Ordering::Relaxed);
+		written.fetch_add(cursor.rows_written() as u64, Ordering::Relaxed);
+	}
+
+	/// Say what `what` cost.
+	fn log(&self, what: &str) {
+		let since = Self::begin();
+		debug!(
+			"object cost: {} ms, {} rows read, {} written, {what}",
+			self.began.elapsed().as_millis(),
+			since.read - self.read,
+			since.written - self.written,
+		);
+	}
+}
+
 impl SqlEngine for DurableObjectSql {
 	fn execute(&self, sql: &str, args: &[SqlArg]) -> Result<usize> {
 		let cursor = self.exec(sql, args)?;
@@ -138,14 +189,18 @@ impl SqlEngine for DurableObjectSql {
 		for row in cursor.raw() {
 			row?;
 		}
+		ObjectCost::count(&cursor);
 		cursor.rows_written().xok()
 	}
 
 	fn query(&self, sql: &str, args: &[SqlArg]) -> Result<Vec<Vec<SqlArg>>> {
-		self.exec(sql, args)?
+		let cursor = self.exec(sql, args)?;
+		let rows = cursor
 			.raw()
 			.map(|row| Ok(row?.into_iter().map(Self::column).collect()))
-			.collect()
+			.collect();
+		ObjectCost::count(&cursor);
+		rows
 	}
 
 	/// Runs every statement in a synchronous storage transaction.
@@ -362,6 +417,8 @@ mod class {
 			req: worker::Request,
 		) -> worker::Result<worker::Response> {
 			let mut clock = self.lock.lock().await;
+			let cost = ObjectCost::begin();
+			let path = req.path();
 			WorkerEnv::set(self.env.clone());
 			let response = match self.answer(&mut clock, req).await {
 				Ok(response) => response,
@@ -370,6 +427,7 @@ mod class {
 					err.to_string(),
 				),
 			};
+			cost.log(&path);
 			WorkerEnv::to_worker_response(response)
 				.await
 				.map_err(|err| worker::Error::RustError(err.to_string()))
@@ -378,6 +436,7 @@ mod class {
 		async fn alarm(&self) -> worker::Result<worker::Response> {
 			let mut clock = self.lock.lock().await;
 			WorkerEnv::set(self.env.clone());
+			let cost = ObjectCost::begin();
 			clock.alarm = Some(None);
 			if let Err(err) = self.tick(&mut clock).await {
 				error!("a Durable Object's alarm: {err}");
@@ -385,6 +444,7 @@ mod class {
 					.await
 					.map_err(|err| worker::Error::RustError(err.to_string()))?;
 			}
+			cost.log("alarm");
 			worker::Response::empty()
 		}
 	}
