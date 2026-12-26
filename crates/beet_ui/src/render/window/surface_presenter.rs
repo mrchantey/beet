@@ -129,7 +129,10 @@ impl SurfacePresenter {
 			}
 		}
 		for (buffer, presenter, mut camera) in surfaces.iter_mut() {
-			if !buffer.damage().is_empty() || !captures.is_empty() {
+			// one new to a page at rest has shown none of it
+			let is_unshown = presenter.is_added() && !buffer.is_unpainted();
+			if is_unshown || !buffer.damage().is_empty() || !captures.is_empty()
+			{
 				presenter.frames.owe();
 			}
 			let is_active = presenter.frames.is_owed()
