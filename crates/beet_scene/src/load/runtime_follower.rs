@@ -297,12 +297,12 @@ pub struct KeptRecords {
 	pub unreached: Option<SmolStr>,
 	/// The host of a runtime the user's sign in lets this page reach only once
 	/// they sign in again: the one keeping them, or one they are to move to.
-	pub ungranted: Option<SmolStr>,
+	pub ungranted_host: Option<SmolStr>,
 	/// Why any of them are kept on this device alone.
 	pub refused: Vec<SmolStr>,
-	/// Why they can neither move nor be copied, ie an account whose host keeps
-	/// no private space, and what still works.
-	pub stays: Option<SmolStr>,
+	/// Why they can neither move nor be copied, ie an account whose server
+	/// keeps no private space, and what still works.
+	pub immovable: Option<SmolStr>,
 	/// What the package does while every device of the user's is off, `None`
 	/// where it does nothing then or what it does is yet to be known.
 	pub background: Option<KeptBackground>,
@@ -368,8 +368,8 @@ pub struct KeptBackground {
 	pub reason: SmolStr,
 	/// When the user let it, `None` where they have not.
 	pub since: Option<Timestamp>,
-	/// Whether they are to agree again, their account having gone to another
-	/// server.
+	/// Whether they are to agree again: their account has gone to another
+	/// server, or the one it is at refused without saying why.
 	pub is_unconfirmed: bool,
 	/// The services it answers as them.
 	pub vendors: Vec<SmolStr>,
@@ -423,7 +423,7 @@ impl KeptRecords {
 		}
 		let standing = records
 			.runtime_sync()?
-			.background(BackgroundAsk::Standing)
+			.background(BackgroundOp::Describe)
 			.await?;
 		Self::tell_background(entity, records, standing).await
 	}
@@ -445,10 +445,8 @@ impl KeptRecords {
 		entity: &AsyncEntity,
 		records: &Records,
 	) -> Result {
-		let standing = records
-			.runtime_sync()?
-			.host(None, HostAsk::Standing)
-			.await?;
+		let standing =
+			records.runtime_sync()?.host(None, HostOp::Describe).await?;
 		Self::tell_host(entity, records, standing).await
 	}
 
@@ -532,9 +530,9 @@ impl KeptRecords {
 				let mut told = entity.take::<Self>().unwrap_or_default();
 				told.keeper = RecordsClient::host_of(&kept.active.service);
 				told.copied = kept.copied;
-				told.stays = kept.stays;
-				told.ungranted = kept
-					.ungranted
+				told.immovable = kept.immovable;
+				told.ungranted_host = kept
+					.ungranted_host
 					.and_then(|service| RecordsClient::host_of(&service));
 				change(&mut told);
 				entity.insert(told);
@@ -698,7 +696,7 @@ impl UserRequest for LateRecords {
 			None => String::new(),
 		};
 		format!(
-			"The server that kept your records before had changes the last copy \
+			"The site that kept your records before had changes the last copy \
 			 of them did not: {}. Take them in with the rest?{failure}",
 			named.join(", ")
 		)

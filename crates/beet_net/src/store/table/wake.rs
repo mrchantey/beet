@@ -39,7 +39,7 @@ pub struct Wake {
 	"this account has not let the package work while its devices are off, so \
 	 nothing is run for it then: ask it to first (`<Background reason=\"..\"/>`)"
 )]
-pub struct BackgroundUnasked;
+pub struct BackgroundUnagreed;
 
 impl TableStoreRow for Wake {
 	fn table_name() -> SmolStr { Self::TABLE.into() }
