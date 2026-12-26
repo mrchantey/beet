@@ -23,7 +23,7 @@ use bevy::input::mouse::MouseScrollUnit;
 use bevy::input::mouse::MouseWheel;
 use bevy::input::touch::TouchPhase;
 use bevy::math::Vec2;
-use bevy::window::CursorMoved;
+use bevy_window::CursorMoved;
 
 /// ECS system: read each terminal's parsed input and emit bevy input messages.
 ///
@@ -236,12 +236,11 @@ fn emit_mouse(
 			});
 		}
 		MouseEventKind::Scroll(dir) => {
-			let lines = ScrollDirection::NOTCH_LINES as f32;
 			let (x, y) = match dir {
-				ScrollDirection::Up => (0., lines),
-				ScrollDirection::Down => (0., -lines),
-				ScrollDirection::Left => (-lines, 0.),
-				ScrollDirection::Right => (lines, 0.),
+				ScrollDirection::Up => (0., 1.),
+				ScrollDirection::Down => (0., -1.),
+				ScrollDirection::Left => (-1., 0.),
+				ScrollDirection::Right => (1., 0.),
 			};
 			wheel.write(MouseWheel {
 				unit: MouseScrollUnit::Line,

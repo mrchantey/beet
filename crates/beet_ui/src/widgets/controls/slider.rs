@@ -3,8 +3,8 @@
 //!
 //! The browser draws its own range input, its track and thumb repainted in
 //! the theme's colors by `browser_overrides.css`, so it wears the theme
-//! rather than the browser's accent. The terminal paints it as a track of
-//! cells with a thumb (the decorator's marker, as a checkbox's `[x]` is),
+//! rather than the browser's accent. A surface Beet paints draws it as a track
+//! of characters with a thumb (the decorator's marker, as a checkbox's `[x]` is),
 //! which the arrow keys and Home/End step while it is focused and a press or
 //! a drag along the track sets ([`SliderPlugin`]).
 //!
@@ -14,6 +14,8 @@
 //! step of a drag so a preview follows it.
 use crate::prelude::*;
 use beet_core::prelude::*;
+#[cfg(feature = "surface_input")]
+use bevy::math::IVec2;
 
 /// A ranged `<input type="range">`, optionally bound to a document field.
 ///
@@ -48,67 +50,63 @@ pub fn Slider(
 	}
 }
 
-/// Marks a [`Slider`]'s `<input>`, the control the terminal's keys and
+/// Marks a [`Slider`]'s `<input>`, the control a painted surface's keys and
 /// pointer drive. Never typed into: its keys step it.
 #[derive(Debug, Default, Clone, Copy, Reflect, Component)]
 #[reflect(Component, Default)]
 #[require(NoTextEntry)]
 pub struct SliderInput;
 
-/// The terminal's slider interaction: the arrow keys and Home/End step a
-/// focused [`SliderInput`], and a press on its track sets it to the cell
+/// A painted surface's slider interaction: the arrow keys and Home/End step a
+/// focused [`SliderInput`], and a press on its track sets it to the point
 /// pressed, following the pointer until the release.
 ///
-/// The browser's range input owns all of this natively, so the plugin is
-/// the terminal's alone.
-#[cfg(feature = "tui")]
+/// The browser's range input owns all of this natively, so no page there
+/// installs it.
+#[cfg(feature = "surface_input")]
 #[derive(Default)]
 pub struct SliderPlugin;
 
-#[cfg(feature = "tui")]
+#[cfg(feature = "surface_input")]
 impl Plugin for SliderPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<bevy::input::InputPlugin>()
-			.add_message::<bevy::window::CursorMoved>()
 			.add_observer(press_slider)
 			.add_systems(
 				Update,
-				(
-					step_focused_slider,
-					drag_slider.after(crate::render::charcell::pointer_input),
-				),
+				(step_focused_slider, drag_slider.after(PointerInputSet)),
 			);
 	}
 }
 
 /// A [`SliderInput`] following a held press, from the surface whose pointer
-/// pressed it, along the row the press landed on.
-#[cfg(feature = "tui")]
+/// pressed it, along the line the press landed on.
+#[cfg(feature = "surface_input")]
 #[derive(Debug, Clone, Copy, Component)]
 struct SliderDrag {
 	/// The surface entity, whose [`Pointer`] is the one pressing.
 	surface: Entity,
-	/// The buffer row the press landed on, the row its track painted.
-	row: i32,
+	/// The `y` the press landed at, on the line its track painted.
+	y: i32,
 }
 
 /// The reads and writes every slider interaction shares: a slider's bounds,
 /// where it painted, and the write of its new value.
-#[cfg(feature = "tui")]
+#[cfg(feature = "surface_input")]
 #[derive(SystemParam)]
 struct SliderQuery<'w, 's> {
 	params: ParamSet<
 		'w,
 		's,
 		(
-			HitTest<'w, 's>,
+			SurfaceHit<'w, 's>,
 			ElementQuery<'w, 's>,
 			Query<'w, 's, &'static mut Value>,
 		),
 	>,
 }
 
-#[cfg(feature = "tui")]
+#[cfg(feature = "surface_input")]
 impl SliderQuery<'_, '_> {
 	/// The bounds of the range input `entity` is.
 	fn bounds(&mut self, entity: Entity) -> Option<RangeInput> {
@@ -119,25 +117,24 @@ impl SliderQuery<'_, '_> {
 			.and_then(|view| RangeInput::of(&view))
 	}
 
-	/// Set `entity` to the value at `column` of its track painted on `row`
-	/// of `surface`.
-	fn set_at(
-		&mut self,
-		surface: Entity,
-		entity: Entity,
-		row: i32,
-		column: i32,
-	) {
+	/// Set `entity` to the value under `point` of its track, on the line of it
+	/// painted at that height of `surface`.
+	fn set_at(&mut self, surface: Entity, entity: Entity, point: IVec2) {
 		let Some(bounds) = self.bounds(entity) else {
 			return;
 		};
-		let Some((start, end)) =
-			self.params.p0().painted_span(surface, entity, row)
+		let Some((track, thumb)) =
+			self.params.p0().text_line_at(surface, entity, point.y)
 		else {
 			return;
 		};
-		let fraction = match end > start {
-			true => (column - start) as f64 / (end - start) as f64,
+		// the thumb is a character wide, its middle where the pointer is
+		let travel = track.width() - thumb as i32;
+		let fraction = match travel > 0 {
+			true => {
+				let along = (point.x - track.min.x) as f64 + 0.5;
+				(along - thumb as f64 / 2.) / travel as f64
+			}
 			false => 0.,
 		};
 		if let Ok(value) = self.params.p2().get_mut(entity) {
@@ -164,7 +161,7 @@ impl SliderQuery<'_, '_> {
 }
 
 /// What a key does to a focused slider.
-#[cfg(feature = "tui")]
+#[cfg(feature = "surface_input")]
 #[derive(Debug, Clone, Copy)]
 enum SliderKey {
 	/// Move by this many steps.
@@ -175,7 +172,7 @@ enum SliderKey {
 	Max,
 }
 
-#[cfg(feature = "tui")]
+#[cfg(feature = "surface_input")]
 impl SliderKey {
 	/// The slider key `key` is, as a browser's range input reads it: the
 	/// arrows step, Home and End jump to the ends.
@@ -192,7 +189,7 @@ impl SliderKey {
 }
 
 /// System: a slider key pressed on a surface steps the slider focused there.
-#[cfg(feature = "tui")]
+#[cfg(feature = "surface_input")]
 fn step_focused_slider(
 	mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
 	focused: Query<Entity, (With<Focus>, With<SliderInput>)>,
@@ -216,11 +213,11 @@ fn step_focused_slider(
 	}
 }
 
-/// Observer: a pointer pressing a slider's track sets it to the cell pressed
+/// Observer: a pointer pressing a slider's track sets it to the point pressed
 /// and holds it, so the drag that follows moves it. An activation with no
 /// pointer position (Enter, which presses with the control itself) sets
 /// nothing.
-#[cfg(feature = "tui")]
+#[cfg(feature = "surface_input")]
 fn press_slider(
 	ev: On<PointerDown>,
 	sliders_marked: Query<(), With<SliderInput>>,
@@ -232,52 +229,44 @@ fn press_slider(
 	if !sliders_marked.contains(entity) {
 		return;
 	}
-	let Some(cell) = pointers
+	let Some(point) = pointers
 		.get(ev.pointer)
 		.ok()
 		.and_then(|pointer| pointer.position)
-		.map(crate::render::charcell::vec2_to_cell)
+		.map(|position| position.as_ivec2())
 	else {
 		return;
 	};
-	sliders.set_at(ev.pointer, entity, cell.y, cell.x);
+	sliders.set_at(ev.pointer, entity, point);
 	commands.entity(entity).insert(SliderDrag {
 		surface: ev.pointer,
-		row: cell.y,
+		y: point.y,
 	});
 }
 
 /// System: a held slider follows its pointer along its track until the
 /// release, which lets it go.
-#[cfg(feature = "tui")]
+#[cfg(feature = "surface_input")]
 fn drag_slider(
-	mut cursor: MessageReader<bevy::window::CursorMoved>,
 	mut buttons: MessageReader<bevy::input::mouse::MouseButtonInput>,
 	drags: Populated<(Entity, &SliderDrag)>,
+	moved: Query<&crate::input::Pointer, Changed<crate::input::Pointer>>,
 	mut sliders: SliderQuery,
 	mut commands: Commands,
 ) {
-	let moved = cursor
-		.read()
-		.map(|moved| {
-			(
-				moved.window,
-				crate::render::charcell::vec2_to_cell(moved.position),
-			)
-		})
-		.collect::<Vec<_>>();
 	let released = buttons
 		.read()
 		.filter(|button| button.state == bevy::input::ButtonState::Released)
 		.map(|button| button.window)
 		.collect::<HashSet<_>>();
 	for (entity, drag) in drags.iter() {
-		if let Some((_, cell)) = moved
-			.iter()
-			.rev()
-			.find(|(window, _)| *window == drag.surface)
+		if let Some(position) = moved
+			.get(drag.surface)
+			.ok()
+			.and_then(|pointer| pointer.position)
 		{
-			sliders.set_at(drag.surface, entity, drag.row, cell.x);
+			let point = IVec2::new(position.x as i32, drag.y);
+			sliders.set_at(drag.surface, entity, point);
 		}
 		if released.contains(&drag.surface) {
 			commands.entity(entity).try_remove::<SliderDrag>();
@@ -406,14 +395,18 @@ mod test {
 			let (slider, (start, end)) = host
 				.app
 				.world_mut()
-				.run_system_once(move |elements: ElementQuery, hit: HitTest| {
-					let slider = elements
-						.iter()
-						.find(|view| view.tag() == "input")
-						.map(|view| view.entity)
-						.unwrap();
-					(slider, hit.painted_span(surface, slider, 0).unwrap())
-				})
+				.run_system_once(
+					move |elements: ElementQuery, hit: SurfaceHit| {
+						let slider = elements
+							.iter()
+							.find(|view| view.tag() == "input")
+							.map(|view| view.entity)
+							.unwrap();
+						let (track, _) =
+							hit.text_line_at(surface, slider, 0).unwrap();
+						(slider, (track.min.x, track.max.x - 1))
+					},
+				)
 				.unwrap();
 			let gap = |host: &TestHost| {
 				host.app
