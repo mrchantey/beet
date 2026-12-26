@@ -16,15 +16,15 @@ use beet_ui::prelude::*;
 /// # use beet_core::prelude::*;
 /// # use beet_ui::prelude::*;
 /// # use beet_router::prelude::*;
-/// /// A page on a panel of its own, `--server=panel`.
+/// /// A page on a status display of 40 cells by 8, `--server=status`.
 /// #[derive(Default, Component)]
-/// #[component(on_add = hook_ext::component_hook(PanelServer::add_facet))]
-/// struct PanelServer;
+/// #[component(on_add = hook_ext::component_hook(StatusServer::add_facet))]
+/// struct StatusServer;
 ///
-/// impl PanelServer {
+/// impl StatusServer {
 /// 	fn add_facet(&self) -> impl FnOnce(&mut EntityCommands) + use<> {
 /// 		|entity: &mut EntityCommands| {
-/// 			LocalSurface::add_server(entity, "panel", true, |world, server| {
+/// 			LocalSurface::add_server(entity, "status", true, |world, server| {
 /// 				world
 /// 					.spawn((
 /// 						PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))),
@@ -37,7 +37,7 @@ use beet_ui::prelude::*;
 /// 	}
 /// }
 /// # use bevy::math::UVec2;
-/// # World::new().spawn(PanelServer);
+/// # World::new().spawn(StatusServer);
 /// ```
 pub struct LocalSurface;
 

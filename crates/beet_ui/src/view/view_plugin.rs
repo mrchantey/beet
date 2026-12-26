@@ -60,39 +60,22 @@ impl Plugin for ViewPlugin {
 pub(super) struct FreeLeasesSet;
 
 /// Hands each subject the input of the focused view holding its lease, ahead
-/// of everything else reading it, in [`ViewInputSet`].
+/// of everything else reading it, in the `TakeInputSet`: its keys by
+/// `take_turns`, its pointer here.
 ///
 /// Wherever there is focus there is this, by [`FocusPlugin`].
 #[cfg(feature = "keyboard")]
 #[derive(Default)]
 pub struct ViewInputPlugin;
 
-/// [`PreUpdate`] set taking a view's input out of its surface's streams,
-/// after each [driver](DriverInputSet) wrote it.
-#[cfg(feature = "keyboard")]
-#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
-pub struct ViewInputSet;
-
 #[cfg(feature = "keyboard")]
 impl Plugin for ViewInputPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<LeaveView>()
-			.add_message::<RequestFrame>()
 			.add_observer(view_input::leave_view)
 			.add_observer(view_input::release_held::<LeaseHolderOf>)
 			.add_observer(view_input::release_held::<Focus>)
-			.configure_sets(
-				PreUpdate,
-				ViewInputSet
-					.after(DriverInputSet)
-					.after(ResolveClaimsSet)
-					.after(FreeLeasesSet)
-					.before(bevy::input::InputSystems),
-			)
-			.add_systems(
-				PreUpdate,
-				view_input::take_view_keys.in_set(ViewInputSet),
-			);
+			.configure_sets(PreUpdate, TakeInputSet.after(FreeLeasesSet));
 		view_input::install_view_bindings(app);
 		#[cfg(feature = "surface_input")]
 		app.add_message::<bevy_window::WindowEvent>()
@@ -101,8 +84,8 @@ impl Plugin for ViewInputPlugin {
 			.add_systems(
 				PreUpdate,
 				view_input::take_subject_pointer
-					.in_set(ViewInputSet)
-					.after(view_input::take_view_keys),
+					.in_set(TakeInputSet)
+					.after(take_turns),
 			);
 	}
 }

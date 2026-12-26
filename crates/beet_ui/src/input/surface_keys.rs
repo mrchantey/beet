@@ -39,16 +39,17 @@ pub struct SurfaceKey {
 #[derive(Default)]
 pub struct SurfaceKeyPlugin;
 
-/// [`PreUpdate`] set of each surface's driver, ie the terminal's bridge, a
-/// window or a machine's own keyboard and pointer, writing what they did as
-/// bevy's messages. Everything reading those runs after it.
+/// [`PreUpdate`] set of each surface's driver, ie a terminal's bridge or a
+/// machine's own keyboard and pointer, writing what they did as bevy's
+/// messages. Everything reading those runs after it. A window's are there
+/// before it, its paste alone read here.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub struct DriverInputSet;
 
-/// [`PreUpdate`] set keeping each surface's keys to the turn they act in,
-/// before anything reads them.
+/// [`PreUpdate`] set giving each surface's input to whoever's it is, a view's
+/// subject taking its own out of the streams, before anything else reads them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
-struct TakeTurnsSet;
+pub(crate) struct TakeInputSet;
 
 /// [`PreUpdate`] set writing each [`SurfaceKey`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
@@ -65,7 +66,7 @@ impl Plugin for SurfaceKeyPlugin {
 				PreUpdate,
 				(
 					DriverInputSet,
-					TakeTurnsSet
+					TakeInputSet
 						.after(ResolveClaimsSet)
 						.before(bevy::input::InputSystems),
 					WriteKeysSet,
@@ -75,18 +76,10 @@ impl Plugin for SurfaceKeyPlugin {
 			.add_systems(
 				PreUpdate,
 				(
-					super::keyboard::take_turns.in_set(TakeTurnsSet),
+					super::keyboard::take_turns.in_set(TakeInputSet),
 					SurfaceKey::write.in_set(WriteKeysSet),
 				),
 			);
-		// once a view has taken what is its subject's
-		#[cfg(feature = "views")]
-		app.configure_sets(
-			PreUpdate,
-			crate::view::ViewInputSet
-				.after(TakeTurnsSet)
-				.before(WriteKeysSet),
-		);
 	}
 }
 

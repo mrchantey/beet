@@ -64,9 +64,20 @@ pub(super) fn install_view_bindings(app: &mut App) {
 			)]);
 }
 
+/// Whose a key is, see [`InputViews::take_key`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyTaken {
+	/// The subject's of the focused view, which was given it.
+	Subject,
+	/// The document's, by a claim on that view itself, ie [`LeaveView`].
+	Document,
+	/// The page's, no view there taking keys.
+	Page,
+}
+
 /// The views of each surface taking input.
 #[derive(SystemParam)]
-pub(super) struct InputViews<'w, 's> {
+pub(crate) struct InputViews<'w, 's> {
 	views: Query<
 		'w,
 		's,
@@ -115,6 +126,61 @@ impl InputViews<'_, '_> {
 			.unwrap_or_default()
 	}
 
+	/// Hands `key`, a paste among them, to the subject of its surface's
+	/// focused view where that holds the lease, answering whose it was.
+	///
+	/// A key is released, and goes on repeating, where it went down.
+	pub fn take_key(
+		&mut self,
+		key: &KeyboardInput,
+		controls: &mut ControlRouter,
+		modifiers: &mut SurfaceModifiers,
+	) -> KeyTaken {
+		let window = key.window;
+		let is_press = key.state == ButtonState::Pressed;
+		if let Some(text) = pasted_text(key)
+			&& let Some(view) = self.focused(window)
+		{
+			if is_press {
+				self.send(view, |_| SubjectInputKind::Paste(text.into()));
+			}
+			return KeyTaken::Subject;
+		}
+		let control = controls.named(window, &key_control_name(key.key_code));
+		let is_key = |held: &KeyInput| held.key_code == key.key_code;
+		let view = match is_press && !key.repeat {
+			true => self.focused(window),
+			false => self.holding(window, |held| held.keys.iter().any(is_key)),
+		};
+		let Some(view) = view else {
+			return KeyTaken::Page;
+		};
+		if let Some(control) = control {
+			let previous = match key.repeat {
+				true => 0.,
+				false => controls.value(control),
+			};
+			if is_press && controls.is_kept(view, control, previous) {
+				return KeyTaken::Document;
+			}
+			controls.set_value(control, if is_press { 1. } else { 0. });
+			if !is_press {
+				// and to the claim it was pressed for, if any
+				self.commands.trigger(ControlInput::new(control, 0.));
+			}
+		}
+		modifiers.track(key);
+		let input = KeyInput::new(key, modifiers.held(window));
+		self.send(view, |held| {
+			held.keys.retain(|held| !is_key(held));
+			if is_press {
+				held.keys.push(input.clone());
+			}
+			SubjectInputKind::Key(input)
+		});
+		KeyTaken::Subject
+	}
+
 	/// Hands the subject of `view` what `func` makes of what is held.
 	fn send(
 		&mut self,
@@ -128,111 +194,6 @@ impl InputViews<'_, '_> {
 				.try_trigger_target(SubjectInput::new(view, input));
 		}
 	}
-}
-
-/// System: takes each key of a surface, a paste among them, whose focused view holds the
-/// lease, leaving the page the rest.
-///
-/// A press a claim on the view itself wins is the document's, ie
-/// [`LeaveView`]: it stays in the stream, and as it may move focus, what
-/// follows it on that surface waits for the next frame to be asked again.
-pub(super) fn take_view_keys(
-	mut keys: ResMut<Messages<KeyboardInput>>,
-	mut key_cursor: Local<MessageCursor<KeyboardInput>>,
-	mut waiting: Local<Vec<KeyboardInput>>,
-	mut frames: MessageWriter<RequestFrame>,
-	mut modifiers: ResMut<SurfaceModifiers>,
-	mut controls: ControlRouter,
-	mut views: InputViews,
-) {
-	// what waited goes ahead of what came since
-	let mut queue = core::mem::take(&mut *waiting);
-	let mut changed = !queue.is_empty();
-	queue.extend(key_cursor.read(&keys).cloned());
-	let mut stopped = HashSet::<Entity>::default();
-	let mut kept = Vec::new();
-	for key in queue {
-		let window = key.window;
-		if stopped.contains(&window) {
-			waiting.push(key);
-			changed = true;
-			continue;
-		}
-		if let Some(text) = pasted_text(&key)
-			&& let Some(view) = views.focused(window)
-		{
-			if key.state == ButtonState::Pressed {
-				views.send(view, |_| SubjectInputKind::Paste(text.into()));
-			}
-			changed = true;
-			continue;
-		}
-		let control = controls.named(window, &key_control_name(key.key_code));
-		let is_key = |held: &KeyInput| held.key_code == key.key_code;
-		match key.state {
-			ButtonState::Pressed => {
-				// a key goes on repeating where it went down
-				let view = match key.repeat {
-					true => views
-						.holding(window, |held| held.keys.iter().any(is_key)),
-					false => views.focused(window),
-				};
-				let Some(view) = view else {
-					kept.push(key);
-					continue;
-				};
-				if let Some(control) = control {
-					let previous = match key.repeat {
-						true => 0.,
-						false => controls.value(control),
-					};
-					if controls.is_kept(view, control, previous) {
-						stopped.insert(window);
-						kept.push(key);
-						continue;
-					}
-					controls.set_value(control, 1.);
-				}
-				modifiers.track(&key);
-				let modifiers = modifiers.held(window);
-				views.send(view, |held| {
-					let input = KeyInput::new(&key, modifiers);
-					held.keys.retain(|held| !is_key(held));
-					held.keys.push(input.clone());
-					SubjectInputKind::Key(input)
-				});
-			}
-			ButtonState::Released => {
-				// a key goes up where it went down
-				let Some(view) =
-					views.holding(window, |held| held.keys.iter().any(is_key))
-				else {
-					kept.push(key);
-					continue;
-				};
-				if let Some(control) = control {
-					controls.set_value(control, 0.);
-					// and to the claim it was pressed for, if any
-					views.commands.trigger(ControlInput::new(control, 0.));
-				}
-				modifiers.track(&key);
-				let modifiers = modifiers.held(window);
-				views.send(view, |held| {
-					held.keys.retain(|held| !is_key(held));
-					SubjectInputKind::Key(KeyInput::new(&key, modifiers))
-				});
-			}
-		}
-		changed = true;
-	}
-	if changed {
-		keys.clear();
-		keys.write_batch(kept);
-	}
-	if !waiting.is_empty() {
-		frames.write(RequestFrame);
-	}
-	*key_cursor = keys.get_cursor_current();
 }
 
 /// The views the pointer finds with no lease to take it by.
