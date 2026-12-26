@@ -35,7 +35,8 @@ use wasm_bindgen::JsCast;
 ///   flagged when the world already holds it. Native controls own text, caret
 ///   and IME, so no key ever reaches the world as text.
 /// - `focusin`/`focusout` insert and remove [`Focus`]: the world mirrors the
-///   document's focus, and moves it by [`RequestFocus`] alone.
+///   document's focus, and moves it by [`RequestFocus`], or by painting what it
+///   has focused already.
 /// - In a table cell being typed in ([`CellEdit`]) `input` mirrors the text the
 ///   browser edits into its draft, Enter moves the document's focus down a
 ///   row and Escape puts back what was there; its focus shows its source as
@@ -69,7 +70,8 @@ impl Plugin for DomInputPlugin {
 			.add_observer(settle_left_cell)
 			// the frame's first thing, so a control's write reaches its document
 			// in this frame's sync pass rather than the next
-			.add_systems(First, drain_dom_input);
+			.add_systems(First, drain_dom_input)
+			.add_systems(PostUpdate, focus_painted.after(DomRenderSet));
 		#[cfg(all(feature = "style", feature = "serde"))]
 		app.add_systems(
 			PostUpdate,
@@ -229,7 +231,7 @@ fn shortcut_pressed(_ev: &web_sys::Event) -> bool { false }
 /// browser's own action for it prevented.
 fn intent_pressed(ev: &web_sys::Event) -> bool {
 	#[cfg(all(feature = "style", feature = "serde"))]
-	if dom_intents::is_key_intent(ev) {
+	if dom_intents::key_claimant(ev).is_some() {
 		ev.prevent_default();
 		return true;
 	}
@@ -392,6 +394,19 @@ fn replay_pre_boot(world: &mut World, root: Entity) {
 	}
 }
 
+/// System: what took [`Focus`] before it was painted, ie a pane opened and
+/// focused at once, takes the document's as it is.
+fn focus_painted(
+	painted: Populated<&DomNode, (With<Focus>, Changed<DomNode>)>,
+) {
+	let active = document_ext::document().active_element();
+	for node in painted.iter() {
+		if node.element() != active.as_ref() {
+			node.focus();
+		}
+	}
+}
+
 /// System: every event the mount roots queued since the last frame, dispatched
 /// in order. Exclusive, so each lands before the next is read: the activation
 /// a checkbox's `change` follows has toggled the world by the time the change
@@ -424,8 +439,12 @@ fn dispatch(world: &mut World, root: Entity, ev: &web_sys::Event) {
 		return activate(world, root, claimant);
 	}
 	#[cfg(all(feature = "style", feature = "serde"))]
-	if ev.type_() == "keydown" && dom_intents::is_key_intent(ev) {
-		return dom_intents::press_key_intent(world, root, ev);
+	if ev.type_() == "keydown"
+		&& let Some(claimant) = dom_intents::key_claimant(ev)
+			.and_then(|element| DomNode::entity_of(&element))
+			.filter(|claimant| world.get_entity(*claimant).is_ok())
+	{
+		return dom_intents::press_key_intent(world, claimant, ev);
 	}
 	let Some(target) = ev
 		.target()
@@ -803,6 +822,38 @@ mod test {
 		html_element(app.world(), input).blur().unwrap();
 		app.update();
 		app.world().entity(input).contains::<Focus>().xpect_false();
+	}
+
+	/// What is focused before it is painted has the document's focus once it is,
+	/// and a later request moves it.
+	#[beet_core::test(browser)]
+	fn focus_ahead_of_its_paint_is_the_documents() {
+		// the cases share one document, and one before may leave its focus
+		if let Some(left) = document_ext::document()
+			.active_element()
+			.and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+		{
+			left.blur().unwrap();
+		}
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! {
+			<section>"pane"</section>
+			<button>"go"</button>
+		});
+		let section = element(app.world_mut(), "section");
+		let button = element(app.world_mut(), "button");
+		app.world_mut()
+			.trigger(RequestFocus { entity: section });
+		paint(&mut app, host);
+		let focused = || {
+			document_ext::document()
+				.active_element()
+				.and_then(|element| DomNode::entity_of(&element))
+		};
+		focused().xpect_eq(Some(section));
+		app.world_mut().trigger(RequestFocus { entity: button });
+		focused().xpect_eq(Some(button));
+		html_element(app.world(), button).blur().unwrap();
 	}
 
 	/// A `Blur` control holds what is typed into it and lands it on

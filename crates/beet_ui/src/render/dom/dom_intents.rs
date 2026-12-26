@@ -96,38 +96,33 @@ fn held_by(key: &web_sys::KeyboardEvent) -> Vec<&'static str> {
 		.collect()
 }
 
-/// Whether an element of the page claims the key `ev` presses. A bare key
+/// The first element of the page claiming the key `ev` presses. A bare key
 /// pressed in a control typing it, or activated by it, is the control's.
-pub(super) fn is_key_intent(ev: &web_sys::Event) -> bool {
-	let Some(key) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
-		return false;
-	};
-	let Some(target) = ev
-		.target()
-		.and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-	else {
-		return false;
-	};
+pub(super) fn key_claimant(ev: &web_sys::Event) -> Option<web_sys::Element> {
+	let key = ev.dyn_ref::<web_sys::KeyboardEvent>()?;
+	let target = ev.target()?.dyn_into::<web_sys::Element>().ok()?;
 	let held = held_by(key);
 	let is_bare = held.iter().all(|modifier| *modifier == "Shift");
 	if is_bare && super::dom_input::owns_its_keys(&target) {
-		return false;
+		return None;
 	}
 	let keys = spell(|modifier| held.contains(&modifier), &key.code());
 	// a code is a name, so one that would end the selector is no key's
-	!keys.contains(['"', '\\'])
-		&& target.owner_document().is_some_and(|document| {
-			document
-				.query_selector(&format!("[{KEY_INTENTS}~=\"{keys}\"]"))
-				.is_ok_and(|claimant| claimant.is_some())
-		})
+	if keys.contains(['"', '\\']) {
+		return None;
+	}
+	target
+		.owner_document()?
+		.query_selector(&format!("[{KEY_INTENTS}~=\"{keys}\"]"))
+		.ok()
+		.flatten()
 }
 
-/// Presses and releases the controls `ev` holds on the surface showing `root`,
-/// its key last, so the claim winning it hears one press.
+/// Presses and releases the controls `ev` holds on the surface showing
+/// `claimant`, its key last, so the claim winning it hears one press.
 pub(super) fn press_key_intent(
 	world: &mut World,
-	root: Entity,
+	claimant: Entity,
 	ev: &web_sys::Event,
 ) {
 	let Some(key) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
@@ -141,7 +136,7 @@ pub(super) fn press_key_intent(
 	let controls = world
 		.with_state::<(SurfaceQuery, Query<(Entity, &Control, &ControlOf)>), _>(
 			|(surfaces, controls)| {
-				let surface = surfaces.surface_of(root);
+				let surface = surfaces.surface_of(claimant);
 				names
 					.iter()
 					.filter_map(|name| {
@@ -161,5 +156,70 @@ pub(super) fn press_key_intent(
 	}
 	for control in controls.iter().rev() {
 		world.trigger(ControlInput::new(*control, 0.));
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::super::test_ext::*;
+	use super::*;
+
+	crate::intent!(
+		/// The intent the page claims.
+		Peel, "peel"
+	);
+
+	/// How many times the intent was pressed.
+	#[derive(Default, Resource)]
+	struct Peeled(usize);
+
+	/// A key a page claims is its intent wherever it is pressed, its default
+	/// prevented, and any other is the browser's. The mount root is the page's
+	/// surface and on none itself.
+	#[beet_core::test(browser)]
+	fn a_claimed_key_is_its_intent() {
+		let mut app = dom_app();
+		app.install_types::<Peel>().init_resource::<Peeled>();
+		app.add_observer(|ev: On<IntentEdge>, mut peeled: ResMut<Peeled>| {
+			peeled.0 += (ev.pressed && ev.is::<Peel>()) as usize;
+		});
+		app.world_mut()
+			.global_mut()
+			.get_or_init::<RuleSet>()
+			.extend_rules([Rule::class("beet")
+				.with_value(Peel, Binding::parse("Alt+KeyP").unwrap())]);
+		let host = build(&mut app, rsx! {
+			<div class="beet"><p>"beet"</p></div>
+		});
+		let page = element(app.world_mut(), "div");
+		app.world_mut().entity_mut(page).insert(SurfaceRef(host));
+		let target = paint(&mut app, host);
+		app.update();
+		let press = |code: &str| {
+			let init = web_sys::KeyboardEventInit::new();
+			init.set_bubbles(true);
+			init.set_cancelable(true);
+			init.set_code(code);
+			init.set_alt_key(true);
+			let ev = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict(
+				"keydown", &init,
+			)
+			.unwrap();
+			target
+				.query_selector("p")
+				.unwrap()
+				.unwrap()
+				.dispatch_event(&ev)
+				.unwrap();
+			ev.default_prevented()
+		};
+		press("KeyP").xpect_true();
+		press("KeyQ").xpect_false();
+		app.update();
+		app.world().resource::<Peeled>().0.xpect_eq(1);
+		// released with it, so it is pressed again
+		press("KeyP").xpect_true();
+		app.update();
+		app.world().resource::<Peeled>().0.xpect_eq(2);
 	}
 }
