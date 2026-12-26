@@ -56,27 +56,18 @@ impl CellDrawing {
 
 	/// The picture has a box of its own, as a raster gives it one.
 	fn on_add(mut world: DeferredWorld, cx: HookContext) {
-		world.commands().entity(cx.entity).queue_silenced(
-			|mut entity: EntityWorldMut| match entity
-				.get_mut::<ElementStateMap>()
-			{
-				Some(mut states) => {
-					states.insert(graphics_state());
-				}
-				None => {
-					entity.insert(ElementStateMap::with(graphics_state()));
-				}
-			},
+		ElementStateMap::queue_set(
+			&mut world.commands().entity(cx.entity),
+			graphics_state(),
+			true,
 		);
 	}
 
 	fn on_remove(mut world: DeferredWorld, cx: HookContext) {
-		world.commands().entity(cx.entity).queue_silenced(
-			|mut entity: EntityWorldMut| {
-				if let Some(mut states) = entity.get_mut::<ElementStateMap>() {
-					states.remove(&graphics_state());
-				}
-			},
+		ElementStateMap::queue_set(
+			&mut world.commands().entity(cx.entity),
+			graphics_state(),
+			false,
 		);
 	}
 }
