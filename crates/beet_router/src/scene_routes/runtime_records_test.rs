@@ -1901,3 +1901,57 @@ async fn a_page_says_when_nothing_is_saved() {
 			.xpect_eq(Some(said));
 	}
 }
+
+/// A local terminal of a package designating no tables for its users keeps
+/// their notes on its device and brings them together with the runtime all the
+/// same, once they sign in: a write reaches it with no one asking, and what
+/// another device wrote is there as the package is next opened.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_local_terminal_reaches_the_runtime() {
+	let served = ServedPds::spawn().await;
+	let [ada, _] = people(&served).await;
+	let page = r#"<Router>
+	<Package name="notes" version="0.1.0"/>
+	<Collection name="org.beet.beetmania.note" kept="runtime" key="tid">
+		<StringField name="title"/>
+		<BoolField name="done"/>
+	</Collection>
+	<ul bx:for="$collection:org.beet.beetmania.note"><li>{$record:title}</li></ul>
+	<DurableObjectStore binding="TABLES" {(PackageTableStore, RuntimeTableStore)}/>
+	<ServeRecords/>
+</Router>"#;
+	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
+	let runtime =
+		ServedRuntime::spawn(page.into(), &store, &dir, served.plc.resolver())
+			.await;
+	let open = async |folders: &BlobStore| {
+		let mut world = open_page(page, &runtime).await;
+		world
+			.global_mut()
+			.insert(DeviceSpaces::new(folders.clone()));
+		settle(&mut world).await;
+		sign_in(&mut world, &ada).await;
+		world
+	};
+	let phone = Device::new(&ada, &runtime.service);
+	let folders = BlobStore::temp();
+	let mut terminal = open(&folders).await;
+	create(&mut terminal, "plant").await;
+	let began = Instant::now();
+	while phone.sync().await.pulled.is_empty() {
+		began.elapsed().xpect_less_than(Duration::from_secs(20));
+		settle(&mut terminal).await;
+	}
+	drop(terminal);
+
+	phone
+		.put(NOTE, value!({ "title": "water", "done": false }))
+		.await;
+	phone.sync().await.pushed.len().xpect_eq(1);
+	let mut terminal = open(&folders).await;
+	let began = Instant::now();
+	while titles(&mut terminal) != ["plant", "water"] {
+		began.elapsed().xpect_less_than(Duration::from_secs(20));
+		settle(&mut terminal).await;
+	}
+}
