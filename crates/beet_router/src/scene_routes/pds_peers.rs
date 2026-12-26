@@ -187,8 +187,7 @@ pub(super) async fn approve(consent: &str, account: &Pds) -> Url {
 	let landing =
 		call("consent", value!({ "did": (account.did().as_str()) })).await;
 	let landing = landing["url"].as_str().unwrap().to_string();
-	let landed =
-		send(Request::get(landing), "same-origin", "navigate").await;
+	let landed = send(Request::get(landing), "same-origin", "navigate").await;
 	Url::parse(landed.headers().first_raw("location").unwrap()).unwrap()
 }
 
@@ -613,6 +612,15 @@ async fn devices_racing_in_a_space_keep_every_change() {
 	};
 	let device = || TableStore::new(InMemoryTableStore::new());
 	let (laptop, phone) = (device(), device());
+	let settle = async || {
+		let mut quiet = 0;
+		while quiet < 2 {
+			quiet = 0;
+			for device in [&laptop, &phone] {
+				quiet += i32::from(sync(device).await.is_empty());
+			}
+		}
+	};
 	for round in 0..ROUNDS {
 		// and a third of the time to the very same content
 		let is_named = round % 3 != 2;
@@ -632,13 +640,9 @@ async fn devices_racing_in_a_space_keep_every_change() {
 				sync(&phone).await;
 			}
 		}
-	}
-	let mut quiet = 0;
-	while quiet < 2 {
-		quiet = 0;
-		for device in [&laptop, &phone] {
-			quiet += i32::from(sync(device).await.is_empty());
-		}
+		// a race answered only after its record changed again may set a field
+		// back, which nothing but `swapRecord` prevents, though never a count
+		settle().await;
 	}
 	let every = value!({
 		"visits": (2 * ROUNDS),

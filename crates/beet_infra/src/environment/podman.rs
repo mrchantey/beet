@@ -148,7 +148,7 @@ impl EnvironmentEngineProvider for PodmanEngine {
 					remove,
 				));
 				Box::pin(async move {
-					DirectEngine::spawn(process, kill?, true, Some((unit, scope)))
+					DirectEngine::spawn(process?, kill?, true, Some((unit, scope)))
 				})
 			} else {
 				let _ = unit;

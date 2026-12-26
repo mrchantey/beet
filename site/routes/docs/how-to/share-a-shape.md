@@ -46,7 +46,7 @@ Publish the package:
 beet publish todos
 ```
 
-Its lexicons are published with it, the shape among them, for any AT Protocol tool to read. From then on a release that would strand a value stored under the shape is refused, naming the field. Adding an optional field is allowed.
+Its lexicons are published with it, the shape among them, for any AT Protocol tool to read. From then on its fields only grow, since other tools hold values and rules read from it. Adding an optional field is allowed. A release that narrows a field, widens one or makes one optional is refused, naming the field: give the change a field of its own.
 
 ## Use it from another package
 

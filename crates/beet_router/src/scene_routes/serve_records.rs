@@ -133,7 +133,11 @@ impl ServeRecords {
 				Action::<Request, Response>::new_async(
 					async move |cx: ActionContext<Request>| -> Result<Response> {
 						let route = cx.caller.clone();
-						ServeRecords::respond(&route, cx.take()).await
+						ServeRecords::respond(&route, cx.take())
+							.await
+							.xmap(HttpError::answer_xrpc)
+							.await
+							.xok()
 					},
 				),
 			),

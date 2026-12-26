@@ -39,6 +39,17 @@ pub struct SurfaceKey {
 #[derive(Default)]
 pub struct SurfaceKeyPlugin;
 
+/// [`PreUpdate`] set of each surface's driver, ie the terminal's bridge, a
+/// window or a machine's own keyboard and pointer, writing what they did as
+/// bevy's messages. Everything reading those runs after it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+pub struct DriverInputSet;
+
+/// [`PreUpdate`] set keeping each surface's keys to the turn they act in,
+/// before anything reads them.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+struct TakeTurnsSet;
+
 /// [`PreUpdate`] set writing each [`SurfaceKey`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 struct WriteKeysSet;
@@ -48,13 +59,33 @@ impl Plugin for SurfaceKeyPlugin {
 		app.add_message::<KeyboardInput>()
 			.add_message::<SurfaceKey>()
 			.init_resource::<SurfaceModifiers>()
+			.add_message::<RequestFrame>()
 			.add_systems(First, SurfaceModifiers::forget_closed)
-			.add_systems(PreUpdate, SurfaceKey::write.in_set(WriteKeysSet));
+			.configure_sets(
+				PreUpdate,
+				(
+					DriverInputSet,
+					TakeTurnsSet
+						.after(ResolveClaimsSet)
+						.before(bevy::input::InputSystems),
+					WriteKeysSet,
+				)
+					.chain(),
+			)
+			.add_systems(
+				PreUpdate,
+				(
+					super::keyboard::take_turns.in_set(TakeTurnsSet),
+					SurfaceKey::write.in_set(WriteKeysSet),
+				),
+			);
 		// once a view has taken what is its subject's
 		#[cfg(feature = "views")]
 		app.configure_sets(
 			PreUpdate,
-			WriteKeysSet.after(crate::view::ViewInputSet),
+			crate::view::ViewInputSet
+				.after(TakeTurnsSet)
+				.before(WriteKeysSet),
 		);
 	}
 }
@@ -94,6 +125,12 @@ struct HeldModifiers {
 }
 
 impl SurfaceModifiers {
+	/// Whether `key` is a modifier, a super key among them.
+	pub fn is_modifier(key: &KeyboardInput) -> bool {
+		matches!(key.key_code, KeyCode::SuperLeft | KeyCode::SuperRight)
+			|| modifier_named(key.key_code).is_some()
+	}
+
 	/// Tracks `key` where it is a modifier, answering whether it is one.
 	pub fn track(&mut self, key: &KeyboardInput) -> bool {
 		let held = self.0.entry(key.window).or_default();

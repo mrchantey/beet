@@ -137,7 +137,10 @@ impl PartitionActionMiddleware {
 					.await
 			}
 			PartitionAction::Account => {
-				Self::call_as_account(&parent, request).await
+				Self::call_as_account(&parent, request)
+					.await
+					.xmap(Self::answer_account)
+					.await
 			}
 			PartitionAction::Callback => {
 				cfg_if! {
@@ -180,6 +183,11 @@ impl PartitionActionMiddleware {
 		path.is_static()
 			.then(|| Self::method(path.iter().map(PathPatternSegment::as_str)))
 			.flatten()
+	}
+
+	/// `answer` of an action called as an account, told as xrpc tells one.
+	async fn answer_account(answer: Result<Response>) -> Result<Response> {
+		HttpError::answer_xrpc(answer).await.xok()
 	}
 
 	/// Send `request` to the partition the account it proves has of the tables
@@ -437,6 +445,10 @@ impl PartitionActionMiddleware {
 		_request: Request,
 	) -> Result<Response> {
 		bevybail!("{}", Self::NO_PACKAGE)
+	}
+
+	async fn answer_account(answer: Result<Response>) -> Result<Response> {
+		answer
 	}
 
 	async fn in_account(

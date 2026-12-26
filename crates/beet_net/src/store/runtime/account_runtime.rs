@@ -185,6 +185,7 @@ impl AccountRuntime {
 	                                 keep them as before";
 
 	/// `service` as a user knows it, the host it is at.
+	#[cfg(feature = "atproto")]
 	fn name_of(service: &str) -> SmolStr {
 		RecordsClient::host_of(service).unwrap_or_else(|| service.into())
 	}
@@ -194,6 +195,30 @@ impl AccountRuntime {
 		ActiveRuntime {
 			service: self.own.clone(),
 			term: ActiveRuntimeRecord::FIRST,
+		}
+	}
+
+	/// The account, `None` where nothing says whose the records are.
+	pub(super) fn did(&self) -> Option<&Did> {
+		cfg_if! {
+			if #[cfg(feature = "atproto")] {
+				self.account.as_ref().map(Pds::did)
+			} else {
+				None
+			}
+		}
+	}
+
+	/// The runtime the account says keeps the records, the package's own for one
+	/// whose host has nowhere to say it.
+	pub(super) async fn said(&self) -> Result<ActiveRuntime> {
+		if self.immovable().is_some() {
+			return self.own().xok();
+		}
+		match self.named().await {
+			// that host answered so only now
+			Err(_) if self.immovable().is_some() => self.own().xok(),
+			named => named.map(|named| named.active),
 		}
 	}
 
@@ -233,6 +258,7 @@ impl AccountRuntime {
 					_ => SettledRuntime::from(self.own()).xok(),
 				}
 			} else {
+				let _ = known;
 				SettledRuntime::from(self.own()).xok()
 			}
 		}
@@ -599,8 +625,7 @@ impl AccountRuntime {
 			}
 			let left = self.left_but(space, &record, service).await?;
 			let holder =
-				match self.manage(&record.service, RuntimeOp::Describe).await
-				{
+				match self.manage(&record.service, RuntimeOp::Describe).await {
 					Ok(holder) => holder,
 					Err(err) if ServiceUngranted::of(&err).is_some() => {
 						return Err(err);
@@ -1366,7 +1391,9 @@ impl AccountRuntime {
 		}
 		self.manage(service, RuntimeOp::Open {
 			term: record.term,
-			is_copy: kept.is_some() || record.begun_from.is_some() || record.opened,
+			is_copy: kept.is_some()
+				|| record.begun_from.is_some()
+				|| record.opened,
 			is_partial: chain.is_none() && record.taken_from().is_none(),
 		})
 		.await?;
@@ -2611,13 +2638,10 @@ mod test {
 			RuntimeRecords::new(tables(), &collections)
 		});
 		providers.copy(FIRST, 1).await;
-		providers
-			.held(FIRST)
-			.await
-			.xpect_eq(vec![
-				("plant".into(), note("plant", 1)),
-				("water".into(), note("water", 0)),
-			]);
+		providers.held(FIRST).await.xpect_eq(vec![
+			("plant".into(), note("plant", 1)),
+			("water".into(), note("water", 0)),
+		]);
 	}
 
 	/// A copy begun again and never finished is no reason to forget the whole

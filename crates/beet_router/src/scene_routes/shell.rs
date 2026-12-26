@@ -168,7 +168,6 @@ impl ShellDecl {
 			None => process,
 		}
 	}
-
 }
 
 /// Start a shell, answering what names it or sending you to its page.

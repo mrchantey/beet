@@ -52,6 +52,11 @@ pub(crate) struct AccountTables {
 	account: TableStore,
 }
 
+/// On the surface of a [`ConnectedUser`] who signed in, while what they save to
+/// their session is moved to their account.
+#[derive(Debug, Clone, Copy, Component)]
+struct SessionBringer;
+
 impl AccountTables {
 	/// The tables `did` has on this device of those `store` and `tables`, on
 	/// one entity, are of, whoever is signed in, `None` where they are
@@ -188,40 +193,100 @@ impl AccountTables {
 	}
 
 	/// Move what `surface`'s user, a [`ConnectedUser`], saved signed out to
-	/// the space they signed in to, where they have, telling them what stays
-	/// behind and goes as they disconnect, then show them what is
-	/// theirs.
+	/// where their account keeps it, where they have signed in, telling them
+	/// what stays behind and goes as they disconnect, then show them what is
+	/// theirs. A save still being written as they signed in lands with the
+	/// session after, so each written there from then on is moved too
+	/// ([`SessionBringer`]).
 	pub(crate) fn bring_session(mut surface: EntityWorldMut) {
 		let user = surface.id();
 		surface.world_scope(|world| SpaceVerbs::read_again_of(world, user));
-		let (Some(session), Some(space)) = (
-			surface.get::<SurfaceUserTables>().cloned(),
-			surface.get::<AccountSpaceTables>().cloned(),
-		) else {
+		let Some(session) = surface.get::<SurfaceUserTables>() else {
 			return;
 		};
+		let (session, writes) = session.follow();
+		if surface.contains::<SessionBringer>() {
+			writes.wake();
+			return;
+		}
+		surface.insert(SessionBringer);
 		surface.run_async(async move |surface: AsyncEntity| -> Result {
-			let brought = Self::bring(&session.0, &space.tables).await;
-			let failure = brought.as_ref().err().map(|err| {
-				SmolStr::from(format!(
+			loop {
+				Self::bring_once(&surface, &session).await;
+				if !AsyncSpawner::idle(Box::pin(writes.next())).await {
+					return OK;
+				}
+			}
+		});
+	}
+
+	/// System: tell each person connected why the records a runtime keeps for
+	/// them are not reached here, ie that they moved them elsewhere.
+	pub(crate) fn tell_refusal(
+		mut people: Populated<(&SurfaceRuntime, &mut UserAccount)>,
+	) {
+		for (runtime, mut account) in people.iter_mut() {
+			if let Some(refusal) = runtime.take_refusal() {
+				account.failure = Some(refusal.to_string().into());
+			}
+		}
+	}
+
+	/// Move what `session` holds to where the account `surface`'s user is
+	/// signed in to keeps it, nothing where they are signed out.
+	async fn bring_once(surface: &AsyncEntity, session: &TableStore) {
+		let Ok(space) = surface.get_cloned::<AccountSpaceTables>().await else {
+			return;
+		};
+		// their space, and the runtime's tables beside it where it is the one
+		// they are connected to
+		let account = surface
+			.with_state::<(RecordsQuery, LinkedPackageQuery), _>(
+				|surface, (records, linked)| {
+					let collections = linked
+						.get(surface)
+						.ok()?
+						.package()
+						.body()
+						.try_get::<Collections>()
+						.ok()??;
+					records
+						.of(surface)?
+						.with_collections(&collections)
+						.account_tables()
+						.cloned()
+				},
+			)
+			.await
+			.ok()
+			.flatten()
+			.unwrap_or(space.tables);
+		let brought = Self::bring(session, &account).await;
+		let failure = match brought {
+			Ok(false) => return,
+			Ok(true) => None,
+			Err(err) => {
+				let failure = SmolStr::from(format!(
 					"some of what you saved before signing in was not taken \
 					 to your account and goes as you disconnect: {err}"
-				))
-			});
-			surface
-				.world()
-				.with(move |world: &mut World| {
-					if let Some(failure) = failure
-						&& let Some(mut account) =
-							world.get_mut::<UserAccount>(user)
-					{
-						account.failure = Some(failure);
-					}
-					SpaceVerbs::read_again_of(world, user)
-				})
-				.await;
-			brought.map(drop)
-		});
+				));
+				warn!("{failure}");
+				Some(failure)
+			}
+		};
+		let user = surface.id();
+		surface
+			.world()
+			.with(move |world: &mut World| {
+				if let Some(failure) = failure
+					&& let Some(mut account) =
+						world.get_mut::<UserAccount>(user)
+				{
+					account.failure = Some(failure);
+				}
+				SpaceVerbs::read_again_of(world, user)
+			})
+			.await;
 	}
 
 	/// Move the rows of `visitor` to `account`, answering whether any was,
@@ -276,14 +341,15 @@ impl AccountTables {
 					continue;
 				}
 				#[cfg(feature = "json")]
-				if account.is_records_only()
+				if !account.keeps_runtime_records()
 					&& RuntimeSync::is_marked(visitor, &table, &key).await?
 				{
 					refusal.get_or_insert_with(|| {
 						bevyhow!(
 							"`{table}` is kept by its package's runtime, \
-							 never in an account's own space: save it in a \
-							 browser instead"
+							 never in an account's own space, and this server \
+							 designates no `RuntimeTableStore` to keep it in: \
+							 save it in a browser instead"
 						)
 					});
 					continue;
@@ -478,7 +544,7 @@ mod test {
 		// signed out over ssh, the tables of their surface
 		let mut world = (AsyncPlugin, StorePlugin).into_world();
 		let surface = world
-			.spawn((ConnectedUser, SurfaceUserTables(visitor.clone())))
+			.spawn((ConnectedUser, SurfaceUserTables::new(visitor.clone())))
 			.id();
 		let page = world.spawn(UserSurfaceRef(surface)).id();
 		let connected = world

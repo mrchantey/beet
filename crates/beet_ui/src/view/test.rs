@@ -1,7 +1,7 @@
 //! Views of the two test subjects on a terminal and a pixel surface: painted
 //! where their boxes are, typed into through the lease, watched from another
 //! surface and found again by a new page.
-use super::two_surfaces::TwoSurfaces;
+use super::test_desk::*;
 use super::*;
 use crate::prelude::*;
 use crate::style::properties::*;
@@ -19,182 +19,12 @@ use bevy::math::Vec2;
 
 /// Two panes in a row, each clipping what it holds, then a button.
 const PANES: &str = r#"
-<div class="panes">
-	<div class="pane"><EchoView {View{subject:"echo"}}/></div>
-	<div class="pane"><PatternView aria-label="pattern" {View{subject:"pattern"}}>gone</PatternView></div>
+<div class="halves">
+	<div class="half"><EchoView {View{subject:"echo"}}/></div>
+	<div class="half"><PatternView aria-label="pattern" {View{subject:"pattern"}}>gone</PatternView></div>
 </div>
 <button>after</button>
 "#;
-
-/// The two subjects on a bench of two surfaces, their owner at both.
-#[derive(Deref, DerefMut)]
-struct Desk {
-	#[deref]
-	surfaces: TwoSurfaces,
-	echo: Entity,
-	pattern: Entity,
-}
-
-/// Every input the subjects were sent.
-#[derive(Default, Resource)]
-struct Heard(Vec<SubjectInput>);
-
-impl Desk {
-	const TERMINAL: UVec2 = UVec2::new(50, 8);
-	const PANEL: UVec2 = UVec2::new(240, 120);
-
-	/// Both surfaces, the package at each and the owner of both subjects.
-	fn new() -> Self {
-		let mut surfaces = TwoSurfaces::new(Self::TERMINAL, Self::PANEL);
-		surfaces.host.app.install_types::<TestSubjectPlugin>();
-		let world = surfaces.world();
-		// a view is `100%` of its pane, a pane half its row and less tall
-		// than the pattern
-		world
-			.global_mut()
-			.get_or_init::<RuleSet>()
-			.extend_rules(vec![
-				Rule::class("panes").with_value(DisplayProp, Display::Flex),
-				Rule::class("pane")
-					.with_value(Width, Length::Percent(50.))
-					.with_value(Height, Length::Px(30.))
-					.with_value(OverflowXProp, Overflow::Hidden)
-					.with_value(OverflowYProp, Overflow::Hidden),
-			]);
-		let subject = |key: &str| {
-			(
-				Subject::new(Rkey::parse(key).unwrap()),
-				SubjectOwner(Caller::Package),
-			)
-		};
-		let echo = world.spawn((EchoSubject::default(), subject("echo"))).id();
-		let pattern = world.spawn((PatternSubject, subject("pattern"))).id();
-		Self {
-			surfaces,
-			echo,
-			pattern,
-		}
-	}
-
-	/// Opens `markup` as a page of `surface`, settled.
-	fn open(&mut self, surface: Entity, markup: &str) -> Entity {
-		self.open_in(ChildOf(surface), markup)
-	}
-
-	/// Opens `markup` as a page tied to its surface by `place`, settled.
-	fn open_in(&mut self, place: impl Bundle, markup: &str) -> Entity {
-		let page = self.spawn_page(place, markup);
-		self.settle();
-		page
-	}
-
-	/// The two surfaces.
-	fn surfaces(&self) -> [Entity; 2] { [self.host.host, self.panel] }
-
-	/// A frame for the input, one for what it moved and one to paint it.
-	fn settle(&mut self) { (0..3).for_each(|_| self.host.step()); }
-
-	/// The view of `subject` on `surface`.
-	fn view(&mut self, surface: Entity, subject: Entity) -> Entity {
-		self.find_where::<SubjectRef>(surface, |shown| {
-			shown.subject() == subject
-		})
-		.unwrap()
-	}
-
-	/// Focuses the view of `subject` on `surface` and presses `Enter`, which
-	/// takes its lease for the owner.
-	fn take(&mut self, surface: Entity, subject: Entity) -> Entity {
-		let view = self.view(surface, subject);
-		self.world().entity_mut(view).insert(Focus);
-		self.settle();
-		self.press(surface, KeyCode::Enter, Key::Enter, "\n");
-		view
-	}
-
-	/// Moves the pointer of `surface` to `position` and presses the left
-	/// button there, or releases it.
-	fn point(&mut self, surface: Entity, position: Vec2, state: ButtonState) {
-		self.move_to(surface, position);
-		self.button(surface, state);
-		self.settle();
-	}
-
-	/// Moves the pointer of the panel to `position`.
-	fn hover(&mut self, position: Vec2) {
-		let panel = self.panel;
-		self.move_to(panel, position);
-		self.settle();
-	}
-
-	/// The input the echo and the pattern are sent from here on.
-	fn listen(&mut self) {
-		self.world().init_resource::<Heard>();
-		self.host.app.add_observer(
-			|ev: On<SubjectInput>, mut heard: ResMut<Heard>| {
-				heard.0.push(ev.event().clone());
-			},
-		);
-	}
-
-	/// Takes the edges of keys heard since the last call.
-	fn heard_keys(&mut self) -> Vec<(KeyCode, ButtonState, Modifiers)> {
-		core::mem::take(&mut self.world().resource_mut::<Heard>().0)
-			.into_iter()
-			.filter_map(|heard| match heard.input {
-				SubjectInputKind::Key(key) => {
-					Some((key.key_code, key.state, key.modifiers))
-				}
-				_ => None,
-			})
-			.collect()
-	}
-
-	/// Presses and releases a key of `surface`, settled.
-	fn press(
-		&mut self,
-		surface: Entity,
-		key_code: KeyCode,
-		logical_key: Key,
-		text: &str,
-	) {
-		for state in [ButtonState::Pressed, ButtonState::Released] {
-			self.key(surface, key_code, logical_key.clone(), text, state);
-		}
-		self.settle();
-	}
-
-	fn tab(&mut self, surface: Entity) {
-		self.press(surface, KeyCode::Tab, Key::Tab, "\t");
-	}
-
-	/// `Ctrl+]`, each key an edge of its own.
-	fn leave(&mut self, surface: Entity) {
-		let control = (KeyCode::ControlLeft, Key::Control);
-		let bracket = (KeyCode::BracketRight, Key::Character("]".into()));
-		let edges = [
-			(&control, ButtonState::Pressed),
-			(&bracket, ButtonState::Pressed),
-			(&bracket, ButtonState::Released),
-			(&control, ButtonState::Released),
-		];
-		for ((code, key), state) in edges {
-			self.key(surface, *code, key.clone(), "", state);
-		}
-		self.settle();
-	}
-
-	/// What the echo was typed.
-	fn typed(&mut self) -> String {
-		let echo = self.echo;
-		self.world().get::<EchoSubject>(echo).unwrap().typed.clone()
-	}
-
-	/// The focused element of `surface`.
-	fn focused(&mut self, surface: Entity) -> Option<Entity> {
-		self.find::<Focus>(surface)
-	}
-}
 
 /// Each view paints its subject in its own box, clipped by its pane: cells on
 /// a terminal and as glyphs on a panel, pixels on a panel and, on a terminal
@@ -902,7 +732,7 @@ fn a_terminal_clips_as_the_pane_does() {
 		.global_mut()
 		.get_or_init::<RuleSet>()
 		.extend_rules([
-			Rule::class("pane").with_value(Width, Length::Px(30.)),
+			Rule::class("half").with_value(Width, Length::Px(30.)),
 			Rule::new()
 				.with_selector(Selector::state(View::ANY))
 				.with_value(Width, Length::Px(80.))

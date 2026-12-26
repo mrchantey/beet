@@ -11,7 +11,8 @@ use crate::prelude::*;
 /// ```
 ///
 /// Another reader drops a key it does not know, so the lexicon stays the
-/// language's own, and nothing the language can say is repeated here. Beet
+/// language's own, and nothing the language can say is repeated here. A
+/// schema within one need not be valid in the language. Beet
 /// reads both, so a collection's fields come back as they were published
 /// ([`LexiconDoc::record_schema`]).
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -27,16 +28,15 @@ pub struct LexiconShape {
 	pub closed: bool,
 	/// Each field of an object whose value no lexicon type describes, ie a
 	/// word or an object, so its `properties` leave it out: a reader of
-	/// lexicons alone keeps it as a key it was not told of. The one place a
-	/// schema stands that need not be valid in the language.
+	/// lexicons alone keeps it as a key it was not told of.
 	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
-	pub undeclared: BTreeMap<SmolStr, LexiconSchema>,
+	pub untyped: BTreeMap<SmolStr, LexiconSchema>,
 	/// Whether a field is written though its object's `required` leaves it
-	/// out: an undeclared one, or one that may be null.
+	/// out: an untyped one, or one that may be null.
 	#[serde(skip_serializing_if = "core::ops::Not::not")]
 	pub required: bool,
 	/// Whether a value no object's `nullable` can name may be null: an
-	/// undeclared field, a list's item, a map's value.
+	/// untyped field, a list's item, a map's value.
 	#[serde(skip_serializing_if = "core::ops::Not::not")]
 	pub nullable: bool,
 	/// The label a form shows for the field.
@@ -116,7 +116,7 @@ pub enum LexiconMissing {
 	Default(Value),
 }
 
-/// A bound of a value, named as the lexicon language names it.
+/// A bound of a value, by the key it is written under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LexiconBound {
@@ -126,10 +126,10 @@ pub enum LexiconBound {
 	Maximum,
 	/// What a number is a multiple of.
 	Step,
-	/// The shortest string.
-	MinLength,
-	/// The longest string.
-	MaxLength,
+	/// The fewest characters of a string.
+	MinChars,
+	/// The most characters of a string.
+	MaxChars,
 }
 
 /// One case of a choice.
@@ -150,7 +150,7 @@ impl LexiconShape {
 	pub(super) fn schemas_mut(
 		&mut self,
 	) -> impl Iterator<Item = &mut LexiconSchema> {
-		self.undeclared
+		self.untyped
 			.values_mut()
 			.chain(
 				self.variants
@@ -169,7 +169,13 @@ impl LexiconShape {
 			LexiconSchema::from(kind).with_description(description)
 		};
 		let flag = |description| {
-			property(LexiconKind::Boolean { default: None }, description)
+			property(
+				LexiconKind::Boolean {
+					default: None,
+					r#const: None,
+				},
+				description,
+			)
 		};
 		let string =
 			|description| property(LexiconKind::String(default()), description);
@@ -201,7 +207,7 @@ impl LexiconShape {
 				),
 			),
 			(
-				"undeclared",
+				"untyped",
 				unknown(
 					"Each field of an object whose value no lexicon type describes, by name, as a schema.",
 				),
@@ -279,9 +285,80 @@ impl LexiconShape {
 		}))
 		.with_description(
 			"What the schema holding this key says of its shape beyond the \
-			 lexicon language. `minimum`, `maximum` and `step` bound a \
-			 number, and `missing` is what an absent field reads: `zero`, \
-			 `error` or an object of one key, `default`.",
+			 lexicon language.",
 		)
+		.xtap(|schema| {
+			schema.shape_mut().untyped = [
+				("minimum", "The least value of a float."),
+				("maximum", "The greatest value of a float."),
+				("step", "What a number is a multiple of."),
+				(
+					"missing",
+					"What an absent field reads: `zero`, `error` or an \
+					 object of one key, `default`.",
+				),
+			]
+			.into_iter()
+			.map(|(key, description)| {
+				(SmolStr::new_static(key), unknown(description))
+			})
+			.collect();
+		})
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+
+	/// The def published describes every key a shape is written with, and no
+	/// other.
+	#[crate::test]
+	fn its_def_names_each_key() {
+		let unknown = || LexiconSchema::from(LexiconKind::Unknown);
+		let shape = LexiconShape {
+			order: vec!["key".into()],
+			closed: true,
+			untyped: [("key".into(), unknown())].into_iter().collect(),
+			required: true,
+			nullable: true,
+			label: Some("Label".into()),
+			write: Some(default()),
+			missing: Some(LexiconMissing::Zero),
+			minimum: Some(value!(0)),
+			maximum: Some(value!(1)),
+			step: Some(value!(1)),
+			min_chars: Some(1),
+			max_chars: Some(1),
+			adjusts: vec![LexiconBound::Step],
+			unsigned: true,
+			email: true,
+			sensitive: true,
+			multiline: true,
+			entity: true,
+			unique: true,
+			variants: Some(Vec::new()),
+			values: Some(Box::new(unknown())),
+			keyed: true,
+			items: Some(Vec::new()),
+			described_by: Some("key".into()),
+		};
+		let written = Value::from_serde(&shape)
+			.unwrap()
+			.as_map()
+			.unwrap()
+			.keys()
+			.cloned()
+			.collect::<BTreeSet<_>>();
+		let def = LexiconShape::schema();
+		let LexiconKind::Object(object) = def.kind else {
+			panic!("a shape is an object");
+		};
+		object
+			.properties
+			.into_keys()
+			.chain(def.shape.unwrap().untyped.into_keys())
+			.collect::<BTreeSet<_>>()
+			.xpect_eq(written);
 	}
 }

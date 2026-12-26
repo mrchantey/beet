@@ -1065,6 +1065,20 @@ impl RuntimeRecords {
 		}))
 	}
 
+	/// The bytes of the record `write` puts, none where it removes one.
+	///
+	/// ## Errors
+	/// Errors where they are more than one record may be.
+	pub(crate) fn check_size(write: &TableWrite) -> Result<usize> {
+		let TableWrite::Put { row, .. } = write else {
+			return 0.xok();
+		};
+		match Self::size_of(row)? {
+			size if size > Self::MAX_RECORD => Err(Self::too_large(size)),
+			size => size.xok(),
+		}
+	}
+
 	/// How many bytes `row` is as a record.
 	fn size_of(row: &StoredRow) -> Result<usize> {
 		MediaType::Json.serialize(row.row())?.len().xok()

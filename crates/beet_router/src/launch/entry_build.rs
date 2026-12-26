@@ -467,25 +467,13 @@ impl EntryLink {
 					|| matches!(store.id(), "fs" | "memory" | "replica");
 				let compile = match compiles {
 					true => {
-						let (parsers, registration, lexicons) = world
-							.with(|world: &mut World| {
-								(
-									DocParsers::of(world).clone(),
-									CrateRegistration::primary(world),
-									world
-										.get_resource_or_init::<CollectionLexicons>(
-										)
-										.clone(),
-								)
-							})
-							.await;
+						let pds = compile_pds(store)?;
 						SourceCompile::new(
-							PackageCompiler::new(parsers, compile_pds(store)?)
-								.with_directory(
-									PdsDirectory::network_or_offline(),
-								)
-								.with_lexicons(lexicons)
-								.with_registration(registration),
+							world
+								.with(|world: &mut World| {
+									PackageCompiler::of_world(world, pds)
+								})
+								.await,
 							store.clone(),
 							entry.clone(),
 							cache,
@@ -1262,6 +1250,47 @@ mod test {
 			.unwrap();
 			opened().await.xpect_eq(Some(name.to_string()));
 		}
+	}
+
+	/// A package is told apart from its path dependency where both are entered
+	/// by a document of one name.
+	///
+	/// REGRESSION: a browser runtime, which reads the compiled form alone,
+	/// refused a package depending on another by path as two packages.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn opens_the_package_and_never_its_dependency() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let store = test_package::store(&[
+			(
+				"main.bsx",
+				r#"<Package name="desk" version="0.1.0"><Dependency path="widgets"/></Package><Router/>"#,
+			),
+			(
+				"widgets/main.bsx",
+				r#"<Package name="widgets" version="0.1.0"/><Router/>"#,
+			),
+		])
+		.await;
+		load(
+			&mut world,
+			ResolvedEntry::source(store.clone(), fwd_path!("main.bsx")),
+		)
+		.await
+		.unwrap();
+		open_compiled(
+			&store,
+			&fwd_path!("main.bsx"),
+			BlobCache::new(BlobStore::temp()),
+		)
+		.await
+		.unwrap()
+		.unwrap()
+		.package()
+		.package()
+		.name
+		.as_str()
+		.xpect_eq("desk");
 	}
 
 	/// The readiness gate settles and returns once the entry has nothing pending.

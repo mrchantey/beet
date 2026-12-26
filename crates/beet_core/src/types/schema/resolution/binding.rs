@@ -112,7 +112,7 @@ impl MapSchema {
 	/// `value`, or the schema `resolver` holds under the key of a
 	/// [`Keyed`](Self::Keyed) map, a def id, registered first and reflected
 	/// second
-	/// ([`SchemaResolver::type_schema`]), so a component map resolves every
+	/// ([`SchemaResolver::def_schema`]), so a component map resolves every
 	/// registered component whether or not a schema was authored for it.
 	///
 	/// The one place a keyed map is resolved, shared by validation, the field
@@ -133,7 +133,7 @@ impl MapSchema {
 		match self {
 			Self::Uniform { value } => Cow::Borrowed(value.as_ref()).xok(),
 			Self::Keyed => DefId::parse(key)
-				.and_then(|def| resolver.type_schema(&def))
+				.and_then(|def| resolver.def_schema(&def))
 				.map_err(|_| {
 					bevyhow!("no schema is registered under the key `{key}`")
 				}),

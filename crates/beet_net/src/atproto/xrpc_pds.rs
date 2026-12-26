@@ -1298,9 +1298,9 @@ impl PdsProvider for XrpcPds {
 	fn did(&self) -> &Did { &self.did }
 
 	fn keeps_spaces(&self) -> bool {
-		self.granted.as_deref().is_none_or(|granted| {
-			AtprotoOAuth::is_of_spaces(granted)
-		})
+		self.granted
+			.as_deref()
+			.is_none_or(|granted| AtprotoOAuth::is_of_spaces(granted))
 	}
 
 	/// Only a signed-in account's own repo proxies, never a read-only one

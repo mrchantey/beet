@@ -374,7 +374,9 @@ impl UserRecordsPart {
 				)
 				.into()
 			}),
-			Self::Ungranted => kept.ungranted_host.is_some().then(SmolStr::default),
+			Self::Ungranted => {
+				kept.ungranted_host.is_some().then(SmolStr::default)
+			}
 			Self::UngrantedHost => kept.ungranted_host.as_ref().map(|host| {
 				format!(
 					"Your sign in does not let this page reach {host} yet. \
@@ -604,16 +606,16 @@ impl UserRecordsView {
 	fn keep(
 		ev: On<PointerUp>,
 		views: AncestorQuery<Entity, With<UserRecordsView>>,
-		tables: UserTableStoreQuery,
+		tables: UserTablesQuery,
 		kept: Query<&KeptRecords>,
 		accounts: AncestorQuery<&'static UserAccount>,
 		mut commands: Commands,
 	) -> Result {
 		let view = views.get(ev.event_target())?;
-		let agreed = kept
-			.get(tables.declaration(view)?)?
-			.host
-			.as_ref()
+		let agreed = tables
+			.get(view)
+			.and_then(|tables| kept.get(tables).ok())
+			.and_then(|kept| kept.host.as_ref())
 			.map(|host| host.says.clone());
 		if agreed.is_some() {
 			Self::ask_host(&mut commands, view, &accounts, agreed);
@@ -861,7 +863,7 @@ impl UserRecordsView {
 	/// where no runtime keeps any for them.
 	pub(crate) fn show(
 		parts: Query<(Entity, &UserRecordsPart, Option<&Children>)>,
-		tables: UserTableStoreQuery,
+		tables: UserTablesQuery,
 		kept: Query<&KeptRecords>,
 		outcomes: AncestorQuery<&'static UserRecordsOutcome>,
 		accounts: AncestorQuery<&'static UserAccount>,
@@ -874,8 +876,7 @@ impl UserRecordsView {
 				.ok()
 				.filter(|outcome| outcome.user == user);
 			let text = tables
-				.declaration(entity)
-				.ok()
+				.get(entity)
 				.and_then(|tables| kept.get(tables).ok())
 				.and_then(|kept| part.text(kept, outcome));
 			if let Ok(mut element) = nodes.p0().get_mut(entity)

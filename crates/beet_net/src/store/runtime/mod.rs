@@ -29,6 +29,8 @@
 //!   ([`BackgroundClient`])
 //! - [`CallbackGate`]: what a vendor posts, and whose it is
 //! - [`PartitionSecretStore`]: what the runtime acts for an account by, sealed
+//! - [`SpaceRuntimeTables`]: the partition read and written with no copy, by
+//!   somebody connected to the runtime itself
 mod account_host;
 mod account_runtime;
 #[cfg(feature = "background")]
@@ -49,6 +51,8 @@ mod runtime_records;
 mod runtime_sync;
 mod runtime_table_store;
 mod runtime_term;
+mod space_runtime_tables;
+mod surface_runtime;
 pub use account_host::*;
 pub use account_runtime::*;
 #[cfg(feature = "background")]
@@ -69,3 +73,5 @@ pub use runtime_records::*;
 pub use runtime_sync::*;
 pub use runtime_table_store::*;
 pub use runtime_term::*;
+pub(crate) use space_runtime_tables::*;
+pub use surface_runtime::*;

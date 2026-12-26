@@ -4,8 +4,8 @@ use crate::prelude::*;
 use core::any::TypeId;
 
 /// Marks an entity whose content is still arriving: a scene blob, a
-/// document blob, a document naming a located schema, a record its url or
-/// a script is still answering, from its spawn until its read lands.
+/// document blob, a document whose fields another package's record holds, a
+/// record its url or a script is still answering, from its spawn until its read lands.
 ///
 /// One mark for every reader, so "has this tree settled" is one walk
 /// ([`TemplatePending::arriving_at`]): a surface waits on it before its first

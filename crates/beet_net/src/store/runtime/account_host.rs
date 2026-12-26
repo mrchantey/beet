@@ -840,6 +840,7 @@ impl AccountHost {
 	/// ## Errors
 	/// Errors as [`HostTerms::of`] does, and where the package has no tables of
 	/// its own to hold a line for each account in.
+	#[cfg(feature = "std")]
 	pub async fn of(entity: &AsyncEntity) -> Result<Option<Self>> {
 		match HostTerms::of(entity).await? {
 			Some(terms) => {

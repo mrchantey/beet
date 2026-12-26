@@ -2,14 +2,14 @@
 //! entity.
 
 use crate::prelude::*;
-use beet_action::prelude::*;
 use beet_core::prelude::*;
-use beet_net::prelude::*;
 use beet_ui::prelude::*;
 
-/// A live-TUI server adding a facet to its entity's [`RunningSet`] with its
-/// router as a child: the facet whose `--server` selects `"tui"` boots the
-/// navigable terminal surface. The interactive sibling of the one-shot [`CliServer`].
+/// A live-TUI server adding a facet to its entity's
+/// [`RunningSet`](beet_action::prelude::RunningSet) with its router as a child:
+/// the facet whose `--server` selects `"tui"` boots the navigable terminal
+/// surface. The interactive sibling of the one-shot
+/// [`CliServer`](beet_net::prelude::CliServer).
 ///
 /// A long-running server: it never resolves the parked call, so the entity's
 /// [`Running<Response>`](beet_action::prelude::Running) parks the process up. The
@@ -41,31 +41,18 @@ impl Default for TuiServer {
 }
 
 impl TuiServer {
-	/// This server's [`RunningSet`] facet: spawn the live host, hold it open until
+	/// This server's facet: spawn the live host, hold it open until
 	/// the shutdown signal, then despawn it.
 	fn add_facet(&self) -> impl FnOnce(&mut EntityCommands) + use<> {
 		// selection is read once here, when the server is declared, so the facet
 		// decides without a world access.
 		let default_boot = self.default_boot;
 		move |entity: &mut EntityCommands| {
-			RunningSet::<Request, Response>::add(
+			LocalSurface::add_server(
 				entity,
 				"tui",
-				move |request: &Request| {
-					ServerFilter::selects(request.params(), "tui", default_boot)
-				},
-				|entity, request, shutdown| {
-					// the future owns what it needs, so nothing borrows the input
-					// past this call; a start request is argv-shaped and carries no
-					// body, so cloning the parts is the whole copy.
-					let parts = request.request_parts().clone();
-					Box::pin(LocalSurface::serve(
-						entity,
-						parts,
-						shutdown,
-						Self::spawn_terminal,
-					))
-				},
+				default_boot,
+				Self::spawn_terminal,
 			);
 		}
 	}
@@ -73,7 +60,7 @@ impl TuiServer {
 	/// A stdio terminal paired with the buffer its page is painted in
 	/// (rendered together by `render_terminal`), a child of the server so it
 	/// goes with it, as an ssh session's surface goes with its connection.
-	fn spawn_terminal(world: &mut World, server: Entity) -> Entity {
+	fn spawn_terminal(world: &mut World, server: Entity) -> Result<Entity> {
 		world
 			.spawn((
 				StdioTerminal::default(),
@@ -81,6 +68,7 @@ impl TuiServer {
 				ChildOf(server),
 			))
 			.id()
+			.xok()
 	}
 }
 

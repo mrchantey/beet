@@ -48,8 +48,10 @@ pub trait CallbackProvider: 'static + Send + Sync {
 	///
 	/// ## Errors
 	/// Errors where the vendor does not take the token.
-	fn prove(&self, token: SecretValue)
-	-> SendBoxedFuture<Result<CallbackProof>>;
+	fn prove(
+		&self,
+		token: SecretValue,
+	) -> SendBoxedFuture<Result<CallbackProof>>;
 }
 
 /// What a vendor says a token is.
@@ -235,9 +237,7 @@ impl Redelivery {
 	}
 
 	/// The index of a table of them, over each row's `began`.
-	pub fn index() -> TableIndex {
-		TableIndex::new(Self::BEGAN, [Self::BEGAN])
-	}
+	pub fn index() -> TableIndex { TableIndex::new(Self::BEGAN, [Self::BEGAN]) }
 
 	/// Forget some of the rows of `tables` that began too long before `now` to
 	/// come again.

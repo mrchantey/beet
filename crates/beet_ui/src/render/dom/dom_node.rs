@@ -69,6 +69,30 @@ impl DomNode {
 		}
 	}
 
+	/// Moves the document's focus to the element, one no step of it reaches
+	/// made to take it, answering whether it did: one not shown yet takes none.
+	pub fn focus(&self) -> bool {
+		let Some(element) = self
+			.element()
+			.and_then(|element| element.dyn_ref::<web_sys::HtmlElement>())
+		else {
+			return false;
+		};
+		// a control and a link take the focus by themselves
+		if element.tab_index() < 0 && !element.has_attribute("tabindex") {
+			element.set_attribute("tabindex", "-1").ok();
+		}
+		element.focus().ok();
+		self.is_active()
+	}
+
+	/// Whether the element has the document's focus.
+	pub fn is_active(&self) -> bool {
+		self.element().is_some_and(|element| {
+			document_ext::document().active_element().as_ref() == Some(element)
+		})
+	}
+
 	/// Stamp `entity` onto `node`, so the node answers [`Self::entity_of`].
 	pub fn stamp(node: &web_sys::Node, entity: Entity) {
 		js_sys::Reflect::set(

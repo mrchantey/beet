@@ -458,9 +458,7 @@ async fn write_seed_file(
 		.with(move |entity| -> Result<SeedDocument> {
 			let value = entity
 				.get::<RecordDefault>()
-				.ok_or_else(|| {
-					bevyhow!("`{subject}` holds no document to write")
-				})?
+				.ok_or_else(|| bevyhow!("`{subject}` holds no seed to write"))?
 				.0
 				.clone();
 			let schema = entity

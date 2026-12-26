@@ -319,6 +319,56 @@ mod test {
 		),
 	];
 
+	/// A page of records of each kind: notes the runtime keeps, a task its
+	/// package's members alone create, and a draft held by a session layer
+	/// declared above every page.
+	const KEPT: &[(&str, &str)] = &[
+		(
+			"main.bsx",
+			r#"<Package name="garden" version="0.1.0"/>
+<Collection name="org.beet.beetmania.note" kept="runtime" key="tid">
+	<StringField name="title"/>
+</Collection>
+<Collection name="org.beet.beetmania.task" owner="package" key="tid"
+	read="anyone" create="members">
+	<StringField name="title"/>
+</Collection>
+<InMemoryTableStore {(PackageTableStore, RuntimeTableStore)}/>
+<Route path="serve" {(SshTuiServer, SshSignIn, Theme{scheme:"dark"})}>
+	<Router {Layout(Document("Layout.bsx"))}>
+		<AtprotoSignInRoutes space=true/>
+		<Route path="beds" {ScenePage{document:"beds.bsx"}}/>
+		<InMemoryTableStore {SessionTableStore}>
+			<Route path="drafts" {ScenePage{document:"drafts.bsx"}}/>
+		</InMemoryTableStore>
+	</Router>
+</Route>"#,
+		),
+		FILES[1],
+		(
+			"beds.bsx",
+			r#"<article bx:scope="beds">
+	<p>Watered</p>
+	<ul bx:for="$collection:org.beet.beetmania.note"><li>note {$record:title}</li></ul>
+	<ul bx:for="$collection:org.beet.beetmania.task"><li>task {$record:title}</li></ul>
+	<button bx:event:click="target.create_record('org.beet.beetmania.note', {title: 'plant'})">Note</button>
+	<button bx:event:click="target.create_record('org.beet.beetmania.task', {title: 'dig'})">Task</button>
+	<UserAccountControl/>
+</article>"#,
+		),
+		(
+			"drafts.bsx",
+			r#"<article bx:scope="drafts">
+	<p>Watered {$record:count=0} times</p>
+	<button bx:event:click="target.with_field('count', count => count + 1)">Water</button>
+</article>"#,
+		),
+	];
+
+	fn did_of(name: &str) -> Did {
+		Did::parse(&format!("did:plc:{name:a<24}")).unwrap()
+	}
+
 	struct Garden {
 		app: App,
 		/// The clients, in a world of their own.
@@ -343,12 +393,19 @@ mod test {
 	impl Garden {
 		/// A garden whose users are the accounts `names`.
 		async fn serve(names: &[&str]) -> Self {
-			let did = |name: &str| {
-				Did::parse(&format!("did:plc:{name:a<24}")).unwrap()
-			};
-			let host = TestPds::spawn(did(names[0])).await;
+			Self::serve_page(names, FILES, "beds").await
+		}
+
+		/// One of the package `files`, everyone connected opening its page
+		/// `path`.
+		async fn serve_page(
+			names: &[&str],
+			files: &[(&str, &str)],
+			path: &str,
+		) -> Self {
+			let host = TestPds::spawn(did_of(names[0])).await;
 			for name in names {
-				let did = did(name);
+				let did = did_of(name);
 				if did != host.did {
 					host.add_account(&did).await;
 				}
@@ -362,7 +419,7 @@ mod test {
 				.homepage = Some(Url::coerce(SITE));
 			test_package::load_own_files_as(
 				app.world_mut(),
-				FILES,
+				files,
 				PackageStore,
 			)
 			.await;
@@ -385,11 +442,13 @@ mod test {
 			app.world_mut().entity_mut(server).insert(
 				SshSignInKeep::new(kept.clone()).with_handles(host.handles()),
 			);
+			let serve =
+				format!("/serve --path={path} --server=ssh --ssh-port=0");
 			app.world_mut().entity_mut(server).run_async_local(
-				async |server: AsyncEntity| -> Result {
+				async move |server: AsyncEntity| -> Result {
 					server
 						.call::<Request, Response>(Request::from_cli_str(
-							"/serve --path=beds --server=ssh --ssh-port=0",
+							&serve,
 						))
 						.await?;
 					OK
@@ -530,6 +589,16 @@ mod test {
 					.map(|_| ())
 			})
 			.await
+		}
+
+		/// What `connection`'s terminal shows.
+		fn frame(&self, connection: Connection) -> String {
+			self.app
+				.world()
+				.get::<DoubleBuffer>(connection.surface)
+				.unwrap()
+				.front_buffer()
+				.render_plain()
 		}
 
 		/// The button, field or link of `words` on `connection`'s page, by its
@@ -867,6 +936,410 @@ mod test {
 		}
 		garden.sweep().await;
 		garden.kept.folders().unwrap().is_empty().xpect_true();
+	}
+
+	/// The garden's own records service, and the one another server of its
+	/// package has.
+	const GARDEN: &str = "did:web:garden.example#beet_records";
+	const SHED: &str = "did:web:shed.example#beet_records";
+
+	/// The part of the garden's runtime tables that is `name`'s.
+	fn runtime_partition(garden: &mut Garden, name: &str) -> TableStore {
+		garden
+			.app
+			.world_mut()
+			.with_state::<(RuntimeTableStoreQuery, LinkedPackageQuery), _>(
+				|(tables, linked)| {
+					let package = linked.get(garden.server).unwrap();
+					tables
+						.get(garden.server)
+						.unwrap()
+						.partition(
+							RuntimeTableStore::partition_id(
+								&did_of(name),
+								&package.address().unwrap(),
+							)
+							.unwrap(),
+						)
+						.unwrap()
+				},
+			)
+	}
+
+	/// The titles of the notes `partition` holds.
+	async fn notes_of(partition: &TableStore) -> Vec<String> {
+		partition
+			.scan_all("org.beet.beetmania.note", default())
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|row| {
+				row.into_row()
+					.field("title")
+					.unwrap()
+					.as_str()
+					.unwrap()
+					.to_string()
+			})
+			.collect()
+	}
+
+	/// What the runtime keeps for `name`, by the title of each note.
+	async fn runtime_notes(garden: &mut Garden, name: &str) -> Vec<String> {
+		notes_of(&runtime_partition(garden, name)).await
+	}
+
+	/// The account `name` as it is signed in at the garden, and which of the
+	/// garden and `shed`, that server's tables, keeps its records, asked as a
+	/// device of theirs asks it.
+	fn account_runtime(
+		garden: &mut Garden,
+		name: &str,
+		shed: &TableStore,
+	) -> (Pds, AccountRuntime) {
+		let partition = runtime_partition(garden, name);
+		let server = garden.server;
+		let (package, collections) = garden
+			.app
+			.world_mut()
+			.with_state::<LinkedPackageQuery, _>(|linked| {
+				let package = linked.get(server).unwrap();
+				(
+					package.address().unwrap(),
+					package
+						.package()
+						.body()
+						.try_get::<Collections>()
+						.unwrap()
+						.unwrap(),
+				)
+			});
+		let account = garden
+			.app
+			.world_mut()
+			.query_once::<&Pds>()
+			.into_iter()
+			.find(|account| *account.did() == did_of(name))
+			.unwrap()
+			.clone();
+		let garden = RuntimeRecords::new(partition, &collections);
+		let shed = RuntimeRecords::new(shed.clone(), &collections);
+		let runtime = AccountRuntime::new(account.clone(), &package, GARDEN)
+			.with_reach(move |service| match service {
+				GARDEN => garden.in_process(service),
+				_ => shed.in_process(service),
+			});
+		let space = UpstreamRecord::new(package.unpinned())
+			.space_of(did_of(name))
+			.and_then(|space| account.space(space))
+			.unwrap();
+		(space, runtime)
+	}
+
+	/// Have the account whose space is `space` name what `change` makes of the
+	/// runtime it names now.
+	async fn name_runtime(
+		space: &Pds,
+		runtime: &AccountRuntime,
+		change: impl FnOnce(ActiveRuntimeRecord) -> ActiveRuntimeRecord,
+	) {
+		space
+			.put(&Rkeyed::new(
+				ActiveRuntimeRecord::rkey(),
+				change(runtime.active().await.unwrap()),
+			))
+			.await
+			.unwrap();
+	}
+
+	/// Move the account's records to `service`, a device of theirs finishing
+	/// what another asked for.
+	async fn move_runtime(
+		space: &Pds,
+		runtime: &AccountRuntime,
+		service: &str,
+	) {
+		name_runtime(space, runtime, |active| ActiveRuntimeRecord {
+			next: Some(service.into()),
+			..active
+		})
+		.await;
+		runtime
+			.settle()
+			.await
+			.unwrap()
+			.active
+			.service
+			.xpect_eq(service);
+	}
+
+	/// Somebody whose records were moved to another server is told where they
+	/// are and neither shown nor let change what was left, one moving them
+	/// while connected and one while the server was away alike, until they move
+	/// them back.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn what_was_moved_is_no_longer_theirs_here() {
+		let mut garden =
+			Garden::serve_page(&["ada", "ben"], KEPT, "beds").await;
+		garden
+			.app
+			.world_mut()
+			.get_resource_or_init::<RuntimeConfig>()
+			.homepage = Some(Url::parse("https://garden.example").unwrap());
+		let shed = || TableStore::new(InMemoryTableStore::new());
+		let key = SshHostKey::generate().unwrap();
+		let ada = garden.connect(Some(&key)).await;
+		garden.sign_in(ada, "ada").await;
+		garden.click(ada, "Note").await;
+		garden.shows(ada, "note plant").await;
+		let ada_shed = shed();
+		let (space, runtime) = account_runtime(&mut garden, "ada", &ada_shed);
+		move_runtime(&space, &runtime, SHED).await;
+		notes_of(&ada_shed).await.xpect_eq(vec!["plant"]);
+		RaisedErrors::take();
+		garden.click(ada, "Note").await;
+		garden
+			.until("the note to be refused", |_| {
+				RaisedErrors::take()
+					.iter()
+					.any(|err| {
+						err.to_string().contains("kept by `shed.example`")
+					})
+					.then_some(())
+			})
+			.await;
+		garden.hang_up(ada).await;
+		let ada = garden.connect(Some(&key)).await;
+		garden.shows(ada, "shed.example").await;
+		garden.frame(ada).xnot().xpect_contains("note plant");
+		runtime_notes(&mut garden, "ada").await.len().xpect_eq(1);
+		garden.hang_up(ada).await;
+		move_runtime(&space, &runtime, GARDEN).await;
+		let ada = garden.connect(Some(&key)).await;
+		garden.shows(ada, "note plant").await;
+
+		// ben's account says so, and nobody told the garden
+		let ben_key = SshHostKey::generate().unwrap();
+		let ben = garden.connect(Some(&ben_key)).await;
+		garden.sign_in(ben, "ben").await;
+		garden.click(ben, "Note").await;
+		garden.shows(ben, "note plant").await;
+		let (space, runtime) = account_runtime(&mut garden, "ben", &shed());
+		garden.hang_up(ben).await;
+		name_runtime(&space, &runtime, |active| active.next(SHED)).await;
+		let ben = garden.connect(Some(&ben_key)).await;
+		garden.shows(ben, "shed.example").await;
+		garden.frame(ben).xnot().xpect_contains("note plant");
+	}
+
+	/// A record the package's runtime keeps is in the person's own partition
+	/// of the server's tables, that runtime being what they are connected to:
+	/// one saved before they signed in goes there with them, one saved after
+	/// lands there, and nobody else reads either.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn the_runtime_keeps_what_it_is_connected_to() {
+		let mut garden =
+			Garden::serve_page(&["ada", "ben"], KEPT, "beds").await;
+		let key = SshHostKey::generate().unwrap();
+		let ada = garden.connect(Some(&key)).await;
+		garden.click(ada, "Note").await;
+		garden.shows(ada, "note plant").await;
+		garden.sign_in(ada, "ada").await;
+		garden
+			.until("the note to be taken along", |garden| {
+				let held = async_ext::block_on(runtime_notes(garden, "ada"));
+				(held == ["plant"]).then_some(())
+			})
+			.await;
+		garden.shows(ada, "note plant").await;
+		garden.click(ada, "Note").await;
+		garden
+			.until("the second note", |garden| {
+				let held = async_ext::block_on(runtime_notes(garden, "ada"));
+				(held == ["plant", "plant"]).then_some(())
+			})
+			.await;
+
+		let ben = garden.connect(None).await;
+		garden.sign_in(ben, "ben").await;
+		garden.click(ben, "Note").await;
+		garden.shows(ben, "note plant").await;
+		runtime_notes(&mut garden, "ben").await.len().xpect_eq(1);
+		runtime_notes(&mut garden, "ada").await.len().xpect_eq(2);
+		garden.hang_up(ada).await;
+		let ada = garden.connect(Some(&key)).await;
+		garden.shows(ada, "note plant").await;
+	}
+
+	/// Where the runtime keeps records on terms, somebody connected has none
+	/// kept before they agreed to them, nor a place made by looking. From then
+	/// on each write counts as a call of theirs, refused past what their plan
+	/// has, while what is kept is shown still.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn a_write_keeps_to_the_terms() {
+		const SAYS: &str = "Free while this is tried out.";
+		let (path, document) = KEPT[0];
+		let document = document.replace(
+			"RuntimeTableStore)",
+			&format!(
+				"RuntimeTableStore, HostTerms{{says:\"{SAYS}\", \
+				 plans:[{{label:\"trial\", calls:2}}]}})"
+			),
+		);
+		let mut files = KEPT.to_vec();
+		files[0] = (path, &document);
+		let mut garden = Garden::serve_page(&["ada"], &files, "beds").await;
+		let ada = garden.connect(None).await;
+		garden.sign_in(ada, "ada").await;
+		garden.shows(ada, SAYS).await;
+		let refused = async |garden: &mut Garden, why: &str| {
+			RaisedErrors::take();
+			garden.click(ada, "Note").await;
+			garden
+				.until("the note to be refused", |_| {
+					RaisedErrors::take()
+						.iter()
+						.any(|err| err.to_string().contains(why))
+						.then_some(())
+				})
+				.await;
+		};
+		refused(&mut garden, "once you ask it to").await;
+		let partition = runtime_partition(&mut garden, "ada");
+		partition.tables().await.unwrap().xpect_empty();
+
+		let server = garden.server;
+		let host =
+			garden
+				.app
+				.world_mut()
+				.with_state::<(RuntimeTableStoreQuery, Query<&HostTerms>), _>(
+					|(tables, terms)| {
+						let terms = terms.get(tables.marked(server).unwrap());
+						AccountHost::new(
+							tables.get(server).unwrap(),
+							terms.unwrap().clone(),
+						)
+						.unwrap()
+					},
+				);
+		host.begin(&did_of("ada"), &partition, SAYS, None)
+			.await
+			.unwrap();
+		for held in 1..=2 {
+			garden.click(ada, "Note").await;
+			garden
+				.until("the note to be kept", |_| {
+					let notes = async_ext::block_on(notes_of(&partition));
+					(notes.len() == held).then_some(())
+				})
+				.await;
+		}
+		garden.shows(ada, "note plant").await;
+		refused(&mut garden, "in a month").await;
+		notes_of(&partition).await.len().xpect_eq(2);
+		garden.frame(ada).xpect_contains("note plant");
+		let used = host
+			.standing(&did_of("ada"), &partition)
+			.await
+			.unwrap()
+			.used;
+		used.calls.xpect_eq(3);
+		(used.received_bytes > 0).xpect_true();
+	}
+
+	/// A save landing in the session once its user has signed in goes with
+	/// them all the same, however late.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn a_save_under_way_goes_with_them() {
+		let mut garden = Garden::serve(&["ada"]).await;
+		let ada = garden.connect(None).await;
+		// what a save begun signed out writes to, whoever they are by the time
+		// it does
+		let page = garden.control(ada, "Water");
+		let begun = garden
+			.app
+			.world_mut()
+			.with_state::<RecordsQuery, _>(|records| records.of(page))
+			.unwrap();
+		garden.sign_in(ada, "ada").await;
+		garden.shows(ada, "Watered 0 times").await;
+		let id = garden
+			.app
+			.world_mut()
+			.query_once::<&Record>()
+			.into_iter()
+			.find_map(|record| record.id.clone())
+			.unwrap();
+		begun
+			.put(&id, value!({ "beds": { "count": 7 } }))
+			.await
+			.unwrap();
+		garden.shows(ada, "Watered 7 times").await;
+		begun.stored(&id).await.unwrap().xpect_none();
+	}
+
+	/// A session layer declared above every page is each connected person's
+	/// own, so none reads another's draft.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn a_session_layer_above_holds_no_two_peoples_drafts() {
+		let mut garden = Garden::serve_page(&["ada"], KEPT, "drafts").await;
+		let ada = garden.connect(None).await;
+		let ben = garden.connect(None).await;
+		garden.water(ada, 1).await;
+		garden.water(ada, 2).await;
+		garden.water(ben, 1).await;
+		garden.shows(ada, "Watered 2 times").await;
+		let next = garden.connect(None).await;
+		garden.shows(next, "Watered 0 times").await;
+	}
+
+	/// A grant to `members` admits somebody connected who is one, as it does in
+	/// a browser, and refuses everybody else, an account its package was never
+	/// said to be of among them.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn a_member_is_let_do_what_members_may() {
+		let mut garden =
+			Garden::serve_page(&["ada", "ben"], KEPT, "beds").await;
+		// the package is the garden club's, whose members are ada alone
+		let club = Pds::temp();
+		let space = club.package_space("garden").unwrap();
+		space.create_space().await.unwrap();
+		space
+			.update_space(SpacePolicy::member(false))
+			.await
+			.unwrap();
+		space
+			.put_members(vec![SpaceMember::writer(did_of("ada"))])
+			.await
+			.unwrap();
+		let ben = garden.connect(None).await;
+		garden.sign_in(ben, "ben").await;
+		garden.click(ben, "Task").await;
+		garden
+			.until("the task to be refused", |_| {
+				RaisedErrors::take()
+					.iter()
+					.any(|err| {
+						err.to_string()
+							.contains("held by the package's members")
+					})
+					.then_some(())
+			})
+			.await;
+
+		let server = garden.server;
+		let root = garden.app.world_mut().with_state::<AncestorQuery<
+			Entity,
+			With<UpstreamRecord>,
+		>, _>(|roots| {
+			roots.get(server).unwrap()
+		});
+		garden.app.world_mut().entity_mut(root).insert(club);
+		let ada = garden.connect(None).await;
+		garden.sign_in(ada, "ada").await;
+		garden.click(ada, "Task").await;
+		garden.shows(ada, "task dig").await;
 	}
 
 	/// A server whose package asks nobody for their space fails as it

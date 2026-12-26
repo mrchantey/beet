@@ -21,7 +21,8 @@ pub struct WebLock {
 }
 
 impl WebLock {
-	/// Wait for the lock on `name`, in the order it was asked for.
+	/// Wait for the lock on `name`, in the order it was asked for. One dropped
+	/// while it waits, ie by a cancelled task, passes the lock on when granted.
 	///
 	/// ## Errors
 	/// Errors where this scope has no lock manager (an insecure origin, a
@@ -33,11 +34,12 @@ impl WebLock {
 			.map_jserr()?
 			.dyn_into()
 			.map_err(|_| bevyhow!("web locks: `request` is not a function"))?;
-		let (sender, receiver) = async_channel::bounded::<Function>(1);
-		// the grant: held for as long as the promise it returns is pending
+		let (sender, receiver) = async_channel::bounded::<Self>(1);
+		// the grant: held for as long as the promise it returns is pending, sent
+		// as the lock itself, so one nobody receives is dropped and released
 		let granted = Closure::once_into_js(move |_lock: JsValue| {
-			Promise::new(&mut |resolve, _reject| {
-				sender.try_send(resolve).ok();
+			Promise::new(&mut |release, _reject| {
+				sender.try_send(Self { release }).ok();
 			})
 		});
 		let requested: Promise = request
@@ -55,7 +57,6 @@ impl WebLock {
 			receiver
 				.recv()
 				.await
-				.map(|release| Self { release })
 				.map_err(|_| bevyhow!("web locks: `{name}` was never granted"))
 		};
 		futures_lite::future::or(granted, refused).await
@@ -100,5 +101,24 @@ mod test {
 		drop(first);
 		second.await;
 		order.get().xpect_eq(vec![1, 2]);
+	}
+
+	/// REGRESSION: a request cancelled as it waited was granted the lock with
+	/// nobody to release it, so no other was ever granted it.
+	#[crate::test(browser)]
+	async fn a_cancelled_request_passes_the_lock_on() {
+		let name = "beet-test:web-lock-cancelled";
+		let first = WebLock::acquire(name).await.unwrap();
+		futures_lite::future::poll_once(core::pin::pin!(WebLock::acquire(
+			name
+		)))
+		.await
+		.is_none()
+		.xpect_true();
+		drop(first);
+		async_ext::timeout(Duration::from_secs(5), WebLock::acquire(name))
+			.await
+			.unwrap()
+			.unwrap();
 	}
 }

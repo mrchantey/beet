@@ -63,9 +63,9 @@ pub(crate) fn mount_page(
 	(host, page)
 }
 
-/// A few frames, enough for the rows, the document chain and the
-/// paint to settle.
-pub(crate) fn settle(app: &mut App) { (0..4).for_each(|_| app.update()); }
+/// A few frames, enough for the rows, the document chain, a transcript's
+/// follow of its tail and the paint to settle.
+pub(crate) fn settle(app: &mut App) { (0..8).for_each(|_| app.update()); }
 
 /// The host's painted frame as plain text.
 pub(crate) fn frame(app: &App, host: Entity) -> String {
@@ -123,13 +123,19 @@ pub(crate) fn surface_frame(app: &mut App, surface: Entity) -> String {
 		.unwrap_or_default()
 }
 
-/// Drive the `App` until `surface`'s frame contains `needle`, returning it.
+/// Drive the `App` until `surface`'s frame contains `needle`, returning the
+/// frame it settles to: text is painted before its container has its size and
+/// its scroll, by how many frames depending on how its page loaded.
 pub(crate) fn drive_until(
 	app: &mut App,
 	surface: Entity,
 	needle: &str,
 ) -> String {
 	for _ in 0..200 {
+		if !surface_frame(app, surface).contains(needle) {
+			continue;
+		}
+		settle(app);
 		let frame = surface_frame(app, surface);
 		if frame.contains(needle) {
 			return frame;

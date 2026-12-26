@@ -9,7 +9,8 @@ use bevy::platform::sync::Arc;
 use bevy::platform::sync::Mutex;
 use bevy::platform::sync::MutexGuard;
 
-/// Brings the records kept in a [`UserTableStore`] together with those the
+/// Brings the records kept in a [`UserTableStore`], or in a package's
+/// [`DeviceTables`] where it designates none, together with those the
 /// package's runtime keeps for the account signed in
 /// ([`Records::sync_runtime`]), for a package declaring a collection
 /// `kept="runtime"`: as the tables land, so a page opens with what other
@@ -37,10 +38,11 @@ impl RuntimeFollower {
 	/// How long after a copy that failed another is tried.
 	const COPY_AGAIN: Duration = Duration::from_secs(5 * 60);
 
-	/// Observer: follow the runtime over the tables landed.
-	pub(crate) fn landed(
-		ev: On<Insert<(TableStore, UserTableStore)>>,
-		stores: Query<(), (With<TableStore>, With<UserTableStore>)>,
+	/// Observer: follow the runtime over the tables marked by a `Designation`,
+	/// a [`UserTableStore`] or a [`DeviceTablesOf`], as they land.
+	pub(crate) fn landed<Designation: Component>(
+		ev: On<Insert<(TableStore, Designation)>>,
+		stores: Query<(), (With<TableStore>, With<Designation>)>,
 		mut commands: Commands,
 	) {
 		if !stores.contains(ev.entity) {
@@ -61,8 +63,14 @@ impl RuntimeFollower {
 
 	/// Sync until the tables of `entity` are followed by another than `nudge`.
 	async fn follow(entity: AsyncEntity, nudge: RuntimeNudge) -> Result {
+		// a device's stand beside the package they are of, not beneath it
+		let subject =
+			match entity.get::<DeviceTablesOf, _>(|package| package.0).await {
+				Ok(package) => entity.world().entity(package),
+				Err(_) => entity.clone(),
+			};
 		// tables of no linked package, ie a test's, belong to no runtime's
-		let is_linked = entity
+		let is_linked = subject
 			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
 				linked.get(entity).is_ok()
 			})
@@ -75,7 +83,7 @@ impl RuntimeFollower {
 		let copying = CopyTurn::default();
 		loop {
 			// one read that fails is no word on what the package keeps
-			let has_runtime = PackageCollections::of(&entity)
+			let has_runtime = PackageCollections::of(&subject)
 				.await
 				.map(|package| package.records.has_runtime_records());
 			if let Ok(false) = has_runtime {
@@ -85,10 +93,10 @@ impl RuntimeFollower {
 			let is_due = settled.is_none_or(|settled| {
 				Timestamp::now() >= settled + Self::SETTLE_EVERY
 			});
-			if is_due && Self::settle(&entity, &nudge).await {
+			if is_due && Self::settle(&entity, &subject, &nudge).await {
 				settled = Some(Timestamp::now());
 			}
-			let synced = Self::sync(&entity, &mut seen).await;
+			let synced = Self::sync(&subject, &mut seen).await;
 			match &synced {
 				Ok((true, _)) => {
 					RecordsChannel::announce();
@@ -102,7 +110,7 @@ impl RuntimeFollower {
 				),
 			}
 			let is_synced = synced.is_ok();
-			if let Ok(package) = PackageCollections::of(&entity).await
+			if let Ok(package) = PackageCollections::of(&subject).await
 				&& package.records.is_followed_by(&nudge)
 			{
 				KeptRecords::tell(
@@ -114,7 +122,7 @@ impl RuntimeFollower {
 				.ok();
 			}
 			if is_synced {
-				copying.begin(&entity).await;
+				copying.begin(&entity, &subject).await;
 			}
 			AsyncSpawner::idle(async_ext::select(
 				nudge.nudged(),
@@ -131,11 +139,16 @@ impl RuntimeFollower {
 		}
 	}
 
-	/// Find the runtime keeping the user's records and ask about what the one
+	/// Find the runtime keeping the records of `subject`'s package, `entity`
+	/// holding their tables, and ask about what the one
 	/// before it changed late, answering whether both could be.
-	async fn settle(entity: &AsyncEntity, nudge: &RuntimeNudge) -> bool {
+	async fn settle(
+		entity: &AsyncEntity,
+		subject: &AsyncEntity,
+		nudge: &RuntimeNudge,
+	) -> bool {
 		let settled: Result<bool> = async {
-			let records = PackageCollections::of(entity).await?.records;
+			let records = PackageCollections::of(subject).await?.records;
 			if !records.is_runtime_synced() || !records.is_followed_by(nudge) {
 				return false.xok();
 			}
@@ -146,7 +159,7 @@ impl RuntimeFollower {
 			}
 			settled?;
 			if let Err(err) =
-				KeptRecords::ask_background(entity, &records).await
+				KeptRecords::ask_background(entity, subject, &records).await
 			{
 				debug!(
 					"what is done while the user's devices are off is unknown: \
@@ -163,14 +176,14 @@ impl RuntimeFollower {
 		})
 	}
 
-	/// Sync once, answering whether what is shown changed and why any record
+	/// Sync the records of `subject`'s package once, answering whether what is shown changed and why any record
 	/// is kept on this device alone, `seen` the place the device's copy had
 	/// come to when it was last shown.
 	async fn sync(
-		entity: &AsyncEntity,
+		subject: &AsyncEntity,
 		seen: &mut Option<u64>,
 	) -> Result<(bool, Vec<SmolStr>)> {
-		let records = PackageCollections::of(entity).await?.records;
+		let records = PackageCollections::of(subject).await?.records;
 		if !records.is_runtime_synced() {
 			return (false, Vec::new()).xok();
 		}
@@ -216,8 +229,9 @@ impl CopyTurn {
 		self.next.lock().unwrap_or_else(|err| err.into_inner())
 	}
 
-	/// Copy them where it is due and nothing is copying them.
-	async fn begin(&self, entity: &AsyncEntity) {
+	/// Copy the records of `subject`'s package, their tables on `entity`,
+	/// where it is due and nothing is copying them.
+	async fn begin(&self, entity: &AsyncEntity, subject: &AsyncEntity) {
 		{
 			let mut next = self.next();
 			let is_waiting =
@@ -228,11 +242,12 @@ impl CopyTurn {
 			next.0 = true;
 		}
 		let turn = self.clone();
+		let subject = subject.clone();
 		let begun = entity
 			.run_async_local(async move |entity: AsyncEntity| -> Result {
 				let copied: Result = async {
 					let records =
-						PackageCollections::of(&entity).await?.records;
+						PackageCollections::of(&subject).await?.records;
 					let copied = records.runtime_sync()?.copy_due().await;
 					let failure = copied
 						.as_ref()
@@ -262,7 +277,7 @@ impl CopyTurn {
 	}
 }
 
-/// On the [`UserTableStore`] of a package whose runtime keeps records for its
+/// On the tables ([`UserTablesQuery`]) of a package whose runtime keeps records for its
 /// users (`<Collection kept="runtime">`), while one is signed in: where theirs
 /// are, and what is amiss with that, for a page to say
 /// (`beet_ui`'s `UserRecordsControl`) or a binding to read.
@@ -393,8 +408,12 @@ impl KeptRecords {
 
 	/// Ask the runtime what it does while the user's devices are off, where
 	/// the package says it does anything.
-	async fn ask_background(entity: &AsyncEntity, records: &Records) -> Result {
-		let declared = entity
+	async fn ask_background(
+		entity: &AsyncEntity,
+		subject: &AsyncEntity,
+		records: &Records,
+	) -> Result {
+		let declared = subject
 			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
 				linked.get(entity)?.package().body().try_get::<Background>()
 			})
@@ -426,10 +445,8 @@ impl KeptRecords {
 		entity: &AsyncEntity,
 		records: &Records,
 	) -> Result {
-		let standing = records
-			.runtime_sync()?
-			.host(None, HostOp::Describe)
-			.await?;
+		let standing =
+			records.runtime_sync()?.host(None, HostOp::Describe).await?;
 		Self::tell_host(entity, records, standing).await
 	}
 
@@ -524,7 +541,7 @@ impl KeptRecords {
 	}
 }
 
-/// On a [`UserTableStore`]: the runtime the user's records were moved from
+/// On a package's tables, as [`KeptRecords`] is: the runtime the user's records were moved from
 /// without being reached changed some past the copy the next began from
 /// ([`AccountRuntime::late`]), so the user is asked whether to take them.
 #[derive(Debug, Clone, Component)]

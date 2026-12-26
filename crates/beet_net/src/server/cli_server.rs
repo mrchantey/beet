@@ -98,6 +98,7 @@ impl CliServer {
 		let default_boot = self.default_boot;
 		let accept = self.accept.clone();
 		move |entity: &mut EntityCommands| {
+			OperatorServers::declare(entity, "cli");
 			RunningSet::<Request, Response>::add(
 				entity,
 				"cli",

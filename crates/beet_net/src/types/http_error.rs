@@ -128,6 +128,65 @@ impl HttpError {
 		})
 	}
 
+	/// `answer` as an xrpc method gives it: a failure told as json, its `error`
+	/// named for its status and its `message` saying why, the one form a PDS
+	/// proxying the call hands on to whoever made it.
+	#[cfg(feature = "json")]
+	pub async fn answer_xrpc(answer: Result<Response>) -> Response {
+		let error = match answer {
+			Ok(answer)
+				if answer.status().is_ok()
+					|| answer
+						.parts
+						.headers
+						.first_raw("content-type")
+						.is_some_and(|media| {
+							media.starts_with("application/json")
+						}) =>
+			{
+				return answer;
+			}
+			Ok(answer) => answer.into_error().await,
+			Err(err) => Self::from_opaque(err),
+		};
+		let name = match error.status_code {
+			StatusCode::UNAUTHORIZED => "AuthenticationRequired",
+			StatusCode::FORBIDDEN => "Forbidden",
+			StatusCode::NOT_FOUND => "NotFound",
+			StatusCode::TOO_MANY_REQUESTS => "RateLimitExceeded",
+			StatusCode::SERVICE_UNAVAILABLE => "NotEnoughResources",
+			status if status.is_server_error() => "InternalServerError",
+			_ => "InvalidRequest",
+		};
+		let mut answer = Response::from_status_body(
+			error.status_code,
+			value!({
+				"error": name,
+				"message": (match error.message.is_empty() {
+					true => error.status_code.message().to_string(),
+					false => error.message,
+				})
+			})
+			.to_json_string(),
+			MediaType::Json,
+		);
+		answer.parts.report = error.report;
+		answer
+	}
+
+	/// This error saying what the xrpc failure its body is says
+	/// ([`answer_xrpc`](Self::answer_xrpc)), itself where that is none.
+	#[cfg(feature = "json")]
+	pub fn from_xrpc(mut self) -> Self {
+		if let Some(message) =
+			Value::parse_json(&self.message).ok().and_then(|body| {
+				body["message"].as_str().ok().map(ToString::to_string)
+			}) {
+			self.message = message;
+		}
+		self
+	}
+
 	/// What a PDS in this process refused, told to whoever asked.
 	fn refused(error: &BevyError) -> Option<Self> {
 		cfg_if! {
@@ -306,6 +365,31 @@ mod test {
 		));
 		error.status_code.xpect_eq(StatusCode::UNAUTHORIZED);
 		error.message.xpect_eq("`ada.pds.example` is taken");
+	}
+
+	/// What went wrong in an xrpc method reads the same once a PDS has handed
+	/// it on, which keeps no other form.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn an_xrpc_failure_says_why() {
+		let kept =
+			HttpError::answer_xrpc(Response::ok_text("kept").xok()).await;
+		kept.text().await.unwrap().xpect_eq("kept");
+		for failure in [
+			Err(HttpError::new(StatusCode::FORBIDDEN, "not yours").into()),
+			Response::status_text(StatusCode::FORBIDDEN, "not yours").xok(),
+		] {
+			let told = HttpError::answer_xrpc(failure).await.into_error().await;
+			told.message
+				.clone()
+				.xpect_eq(r#"{"error":"Forbidden","message":"not yours"}"#);
+			// and as it is where it is told so already
+			let again =
+				HttpError::answer_xrpc(Response::from(told).xok()).await;
+			let told = again.into_error().await;
+			told.status_code.xpect_eq(StatusCode::FORBIDDEN);
+			told.from_xrpc().message.xpect_contains("not yours");
+		}
 	}
 
 	/// A writer collecting what a subscriber writes.

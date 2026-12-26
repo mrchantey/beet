@@ -86,12 +86,9 @@ impl RuntimeBuild {
 		use beet_net::prelude::*;
 		use beet_scene::prelude::*;
 		let source = BlobStore::new(FsStore::new(dir.clone()));
-		let parsers =
-			world.with(|world: &mut World| DocParsers::of(world)).await;
 		let entry = FwdPath::new(entry.unwrap_or_default())?;
 		let (_, mut runtimes) =
-			PackageCompiler::buildable_runtimes(&parsers, &source, &entry)
-				.await?;
+			PackageCompiler::buildable_runtimes(world, &source, &entry).await?;
 		runtimes.0.retain(|declared| {
 			keep(declared.platform)
 				&& runtime.is_none_or(|name| &declared.name == name)

@@ -56,7 +56,7 @@ Any other change is a fix, ie a default, a label or what a document paints.
 
 - A dependency's new version is a fix, unless it changes something above. Where an exported document's props are described by a dependency's document, that dependency leaving its caret range is a break.
 - A newest release whose records no longer read is a break, and the release says so.
-- A collection's lexicon is numbered by none of these. Records stored under it outlive the package, so a change that strands them is refused, and takes a new collection name.
+- A collection's lexicon is numbered by none of these. Records stored under it outlive the package, and other tools read them by the lexicon they hold, so a change to a published field is refused, accepting more included, and takes a new field or a new collection name. A field is added as optional.
 
 ## Before a release
 

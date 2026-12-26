@@ -270,11 +270,12 @@ impl ServedBackground {
 	}
 
 	/// `response`, kept by no cache and telling no other site where it was.
-	fn private(mut response: Response) -> Response {
-		let headers = &mut response.parts.headers;
-		headers
-			.set::<header::CacheControl>(CacheHeaders::no_store().value(None));
-		headers.set_raw("referrer-policy", "no-referrer");
+	fn private(response: Response) -> Response {
+		let mut response = CacheHeaders::never(response);
+		response
+			.parts
+			.headers
+			.set_raw("referrer-policy", "no-referrer");
 		response
 	}
 

@@ -2,6 +2,7 @@
 use crate::prelude::*;
 use async_channel::Receiver;
 use async_channel::Sender;
+use async_channel::WeakSender;
 use beet_core::prelude::*;
 
 /// What tells one waiter that a store was written, whoever wrote it through
@@ -27,6 +28,8 @@ use beet_core::prelude::*;
 #[derive(Debug, Clone)]
 pub struct TableWrites {
 	written: Receiver<()>,
+	/// Whoever waits, told with no write.
+	woken: WeakSender<()>,
 }
 
 impl TableWrites {
@@ -34,18 +37,28 @@ impl TableWrites {
 	/// through `store` itself, or in another process, is not.
 	pub fn of(store: TableStore) -> (TableStore, Self) {
 		let (sender, written) = async_channel::bounded(1);
+		let woken = sender.downgrade();
 		(
 			TableStore::new(LayeredTables(ToldTables {
 				inner: store,
 				written: sender,
 			})),
-			Self { written },
+			Self { written, woken },
 		)
 	}
 
 	/// Wait for a write, answering `true`, those landed since the last wait
 	/// being one, or `false` once nothing holds the store any more.
 	pub async fn next(&self) -> bool { self.written.recv().await.is_ok() }
+
+	/// Wake whoever waits as a write would, ie to look again at what a sign in
+	/// changed.
+	pub fn wake(&self) {
+		if let Some(woken) = self.woken.upgrade() {
+			// full, it is told already
+			woken.try_send(()).ok();
+		}
+	}
 }
 
 /// Tables telling of each write that landed.

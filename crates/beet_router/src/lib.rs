@@ -28,6 +28,9 @@ mod router;
 mod scene_management;
 #[cfg(feature = "std")]
 mod scene_routes;
+// panes opened from a runtime's own routes, and a page shown in one
+#[cfg(feature = "workspace")]
+mod workspace;
 // the acceptance harness: one case driving every surface
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -53,4 +56,6 @@ pub mod prelude {
 	pub use crate::scene_routes::*;
 	#[cfg(feature = "testing")]
 	pub use crate::testing::*;
+	#[cfg(feature = "workspace")]
+	pub use crate::workspace::*;
 }
