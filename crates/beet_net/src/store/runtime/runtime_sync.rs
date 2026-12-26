@@ -898,6 +898,16 @@ impl RuntimeSync {
 						"the runtime loses what it is told as it is told it"
 					);
 				}
+				// what it lost may be that it closed for another
+				if self.settle().await? != *active {
+					return Err(RuntimeElsewhere {
+						standing: RuntimeStanding {
+							term: active.term,
+							state: RuntimeState::Closed { is_whole: false },
+						},
+					}
+					.into());
+				}
 				self.send_back(
 					(active, &client),
 					(&cursor, cut, reply.lines),

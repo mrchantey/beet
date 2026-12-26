@@ -1,6 +1,8 @@
 //! [`RuntimeRecords`]: an account's records as its package's runtime holds
 //! them, each device's changes made once.
 use super::record_feed::ChangeMark;
+use super::record_feed::DeviceLanding;
+use super::record_feed::FeedHead;
 use super::record_feed::FeedRemade;
 use super::record_feed::FeedVersion;
 use super::record_feed::Landing;
@@ -199,7 +201,7 @@ pub(super) struct DeviceCursor {
 	seen: Timestamp,
 	/// The line of places it was made in ([`FeedLine::id`]).
 	line: Tid,
-	/// The last place before it.
+	/// The place it came to.
 	place: u64,
 }
 
@@ -209,6 +211,20 @@ impl TableStoreRow for DeviceCursor {
 }
 
 impl DeviceCursor {
+	/// This call's, landed as `head` says.
+	pub fn landed(&self, head: &FeedHead) -> Self {
+		let line = head.lines.last().map(|line| line.id);
+		Self {
+			// the first there ever was begins the line it lands in
+			line: match self.line == Tid::default() {
+				true => line.unwrap_or_default(),
+				false => self.line,
+			},
+			place: head.seq,
+			..self.clone()
+		}
+	}
+
 	/// The bytes it takes, counted among its account's.
 	pub fn bytes(&self) -> Result<i64> {
 		(MediaType::Json.serialize(self)?.len() as i64).xok()
@@ -573,28 +589,28 @@ impl RuntimeRecords {
 					outcomes: outcomes.iter().map(Self::brief).collect(),
 					seen: now,
 					line,
-					place: head.seq,
+					// said as it lands, no longer than the last there may be
+					place: FeedLines::LAST,
 				};
 				let before = match &held {
 					Some((held, _)) => held.bytes()?,
 					None => 0,
 				};
-				landing.beside = cursor.bytes()? - before;
 				if held.is_none()
-					&& landing.beside > room + Self::DEVICE_ROOM as i64
+					&& cursor.bytes()? > room + Self::DEVICE_ROOM as i64
 				{
 					bevybail!(
 						"this account keeps all it may here, so no other \
 						 device can be added until something is removed"
 					);
 				}
-				writes.push(devices.put_write(
+				landing.device = Some(DeviceLanding {
 					cursor,
-					match held {
-						Some((_, cid)) => Precondition::Matches(cid),
-						None => Precondition::Absent,
-					},
-				)?);
+					precondition: Precondition::over(
+						held.as_ref().map(|(_, cid)| cid),
+					),
+					before,
+				});
 				self.feed.land_marked(writes, landing).await?;
 				(outcomes, request.number).xsome().xok()
 			})

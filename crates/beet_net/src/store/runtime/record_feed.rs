@@ -1,5 +1,6 @@
 //! [`RecordFeed`]: which of a partition's records changed, in order.
 use super::runtime_part::PartRecord;
+use super::runtime_records::DeviceCursor;
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
@@ -258,12 +259,24 @@ pub(super) struct ChangeMark {
 pub(super) struct Landing {
 	/// What is said of each record written, by its table and key.
 	pub marks: HashMap<(SmolStr, TableKey), ChangeMark>,
-	/// The bytes a device's own row takes beside them.
-	pub beside: i64,
+	/// The device whose call it is.
+	pub device: Option<DeviceLanding>,
 	/// Whether each was found to have room already, so none is refused.
 	pub is_measured: bool,
 	/// The lines records brought back came through.
 	pub branch: Option<FeedLines>,
+}
+
+/// The row of the device whose call lands ([`Landing`]), told the place the
+/// call comes to.
+#[derive(Debug)]
+pub(super) struct DeviceLanding {
+	/// The row.
+	pub cursor: DeviceCursor,
+	/// What it rests on.
+	pub precondition: Precondition,
+	/// The bytes of the one it replaces.
+	pub before: i64,
 }
 
 /// A record as it was at a place, kept once a later line changes it.
@@ -991,7 +1004,7 @@ impl RecordFeed {
 				(place, FeedEntry::bytes_of(write)?).xok()
 			})
 			.collect::<Result<BTreeMap<_, _>>>()?;
-		if changed.is_empty() && !is_waking && landing.beside == 0 {
+		if changed.is_empty() && !is_waking && landing.device.is_none() {
 			return self.tables.apply(writes).await;
 		}
 		for write in writes
@@ -1044,7 +1057,16 @@ impl RecordFeed {
 					writes.extend(beside);
 					writes.push(entries.put_write(entry, Precondition::Any)?);
 				}
-				head.bytes = head.bytes.saturating_add_signed(landing.beside);
+				if let Some(device) = &landing.device {
+					let cursor = device.cursor.landed(&head);
+					let beside = cursor.bytes()? - device.before;
+					head.bytes = head.bytes.saturating_add_signed(beside);
+					writes.push(
+						self.tables
+							.table::<DeviceCursor>()
+							.put_write(cursor, device.precondition.clone())?,
+					);
+				}
 				if let Some(lines) = &landing.branch {
 					head.add_branch(lines);
 				}
