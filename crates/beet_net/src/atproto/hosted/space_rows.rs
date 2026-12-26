@@ -153,15 +153,15 @@ impl TableStoreRow for HostedCredential {
 	fn key(&self) -> TableKey { self.id.clone().into() }
 }
 
-/// A token asking for a space's credential in the name of the group the
-/// account is, kept until it lapses so what is given for it is known to be
-/// the member's who asked.
+/// A token asking for a space's credential in the account's name, kept until
+/// it lapses so what is given for it is known to be the member's who asked,
+/// where the account is a group.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 pub struct HostedDelegation {
 	/// Its `jti`.
 	pub id: SmolStr,
-	/// The member.
-	pub approver: Did,
+	/// The member, `None` for the account itself.
+	pub approver: Option<Did>,
 	/// When it lapses.
 	pub expiry: Timestamp,
 }
@@ -230,19 +230,25 @@ impl HostedReporter {
 	/// How often one may ask within a day.
 	const DAILY: usize = 100;
 
-	/// Ask once more at `now`, `false` for one time too many.
-	pub fn ask(&mut self, now: Timestamp) -> bool {
+	/// Ask once more at `now`, or when they may again.
+	pub fn ask(&mut self, now: Timestamp) -> Result<(), Timestamp> {
 		self.asked.retain(|asked| *asked + Self::DAY > now);
-		let burst = self
-			.asked
-			.iter()
-			.filter(|asked| **asked + Self::MINUTE * 5 > now)
-			.count();
-		let may = burst < Self::BURST && self.asked.len() < Self::DAILY;
-		if may {
-			self.asked.push(now);
+		// the last so many of a while hold off the next until the first of
+		// them is as old as it
+		let until = |most: usize, window: Duration| {
+			let first = self.asked.len().checked_sub(most)?;
+			let until = *self.asked.get(first)? + window;
+			(until > now).then_some(until)
+		};
+		match until(Self::DAILY, Self::DAY)
+			.max(until(Self::BURST, Self::MINUTE * 5))
+		{
+			Some(until) => Err(until),
+			None => {
+				self.asked.push(now);
+				Ok(())
+			}
 		}
-		may
 	}
 }
 
