@@ -70,9 +70,8 @@
 //! 	.with_value(style::properties::BackgroundColor, Color::BLACK);
 //! ```
 //!
-//! The focus of a view losing its subject passes to another view of the same
-//! surface whose subject is here and which is laid out, one holding its lease
-//! first, and stays where there is none.
+//! Focus stays on a view losing its subject, so what is still typed at a
+//! program as it ends reaches no other, whatever `Enter` is in it.
 //!
 //! # The lease
 //!
