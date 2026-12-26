@@ -494,6 +494,17 @@ impl RouteTree {
 		tree.node.as_ref()
 	}
 
+	/// The longest route `path` runs on past that takes a tail after a `--`,
+	/// ie `run-wasm` for `run-wasm app.wasm`.
+	pub fn before_tail(&self, path: &[impl AsRef<str>]) -> Option<&ActionNode> {
+		(1..path.len())
+			.rev()
+			.find_map(|index| self.find(&path[..index]))
+			.filter(|node| {
+				node.params.declares_flag(RequestParams::NESTED_ARGS)
+			})
+	}
+
 	/// The route `path` most plausibly misspells, for a "did you mean" hint:
 	/// the first segment no tree node matches, swapped for its
 	/// [`str_ext::closest`] static sibling. `None` when nothing is that close,
