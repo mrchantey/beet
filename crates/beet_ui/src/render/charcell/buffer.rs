@@ -1,5 +1,6 @@
 use crate::render::Clip;
 use crate::render::DoubleBuffer;
+use crate::render::text_ext;
 use crate::render::unicode_width;
 use crate::style::VisualStyle;
 use beet_core::prelude::*;
@@ -86,7 +87,8 @@ pub trait AsBuffer {
 	/// width, dropping any cell outside `clip`.
 	///
 	/// Wide (CJK/fullwidth) characters occupy 2 columns; the trailing column is
-	/// written as a `None`-symbol placeholder so the diff sees it as changed.
+	/// written as a `None`-symbol placeholder so the diff sees it as changed. A
+	/// combining mark joins the cell of the character it is drawn over.
 	fn write_text(
 		&mut self,
 		pos: IVec2,
@@ -95,10 +97,16 @@ pub trait AsBuffer {
 		entity: Entity,
 		clip: Clip,
 	) {
-		let mut col = 0i32;
-		for ch in text.chars() {
-			let w = unicode_width(ch) as i32;
+		for (ch, col, w) in text_ext::place_chars(text) {
+			let (col, w) = (col as i32, w as i32);
 			let cell_pos = IVec2::new(pos.x + col, pos.y);
+			if unicode_width(ch) == 0 {
+				// one with nothing before it has nothing to be drawn over
+				if w > 0 {
+					self.join_mark(cell_pos, ch, clip);
+				}
+				continue;
+			}
 			// a wide glyph displays 2 columns, so stop before one that can't fit
 			// both rather than overflowing the right edge by a column.
 			if cell_pos.x + w > self.size().x as i32 {
@@ -124,7 +132,20 @@ pub trait AsBuffer {
 					clip,
 				);
 			}
-			col += w;
+		}
+	}
+
+	/// Draw the combining mark `ch` over the character at signed `pos`, where
+	/// one was written.
+	fn join_mark(&mut self, pos: IVec2, ch: char, clip: Clip) {
+		let Some(mut cell) =
+			clip.cell(pos).and_then(|pos| self.get(pos)).cloned()
+		else {
+			return;
+		};
+		if let Some(symbol) = &mut cell.symbol {
+			*symbol = format!("{symbol}{ch}").into();
+			self.set_clipped(pos, cell, clip);
 		}
 	}
 
@@ -462,6 +483,25 @@ mod tests {
 
 	fn bordered() -> BoxStyle {
 		BoxStyle::default().with_border(Spacing::all(Length::Px(1.)))
+	}
+
+	/// A combining mark shares the cell of the character it is drawn over, so
+	/// what follows it keeps its column.
+	#[beet_core::test]
+	fn a_mark_joins_its_character() {
+		let mut buffer = Buffer::new(UVec2::new(6, 1));
+		buffer.write_text(
+			IVec2::ZERO,
+			"e\u{301}中\u{3099}a",
+			VisualStyle::DEFAULT,
+			Entity::PLACEHOLDER,
+			Clip::NONE,
+		);
+		let symbol = |x| buffer.get(UVec2::new(x, 0)).unwrap().symbol.clone();
+		symbol(0).unwrap().xpect_eq("e\u{301}");
+		symbol(1).unwrap().xpect_eq("中\u{3099}");
+		symbol(2).xpect_none();
+		symbol(3).unwrap().xpect_eq("a");
 	}
 
 	#[beet_core::test]

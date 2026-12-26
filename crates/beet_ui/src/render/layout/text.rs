@@ -214,17 +214,15 @@ pub(crate) fn align_line(line: &str, width: u32, align: TextAlign) -> String {
 	let w = width as usize;
 	let len = text_ext::display_width(line);
 	if len >= w {
-		return line.chars().take(w).collect();
+		return truncate_to_width(line, w).to_string();
 	}
 	let pad = w - len;
-	match align {
-		TextAlign::Left => format!("{line:<w$}"),
-		TextAlign::Right => format!("{line:>w$}"),
-		TextAlign::Center => {
-			let l = pad / 2;
-			format!("{}{line}{}", " ".repeat(l), " ".repeat(pad - l))
-		}
-	}
+	let left = match align {
+		TextAlign::Left => 0,
+		TextAlign::Right => pad,
+		TextAlign::Center => pad / 2,
+	};
+	format!("{}{line}{}", " ".repeat(left), " ".repeat(pad - left))
 }
 
 #[cfg(test)]
@@ -376,6 +374,16 @@ mod tests {
 		text_ext::display_width("ＡＢＣ").xpect_eq(6);
 		// ASCII is 1 column each
 		text_ext::display_width("abc").xpect_eq(3);
+	}
+
+	/// A line is cut and padded by the columns it takes, never by its count of
+	/// characters.
+	#[beet_core::test]
+	fn aligns_by_columns() {
+		align_line("中文", 6, TextAlign::Left).xpect_eq("中文  ");
+		align_line("中文", 6, TextAlign::Right).xpect_eq("  中文");
+		align_line("中文", 3, TextAlign::Left).xpect_eq("中");
+		align_line("e\u{301}", 3, TextAlign::Center).xpect_eq(" e\u{301} ");
 	}
 
 	/// A wide glyph (width-2 emoji) in a 1-cell column hard-breaks without
