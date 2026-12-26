@@ -62,7 +62,7 @@ pub enum ScrollDirection {
 
 impl ScrollDirection {
 	/// How many lines one notch of the wheel scrolls.
-	pub(super) const NOTCH_LINES: i32 = 3;
+	pub(crate) const NOTCH_LINES: i32 = 3;
 }
 
 impl MouseEventKind {
