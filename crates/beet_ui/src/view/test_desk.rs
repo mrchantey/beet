@@ -16,6 +16,7 @@ use bevy::input::mouse::MouseButton;
 use bevy::input::mouse::MouseButtonInput;
 use bevy::math::UVec2;
 use bevy::math::Vec2;
+use bevy::time::TimeUpdateStrategy;
 use bevy::window::CursorMoved;
 
 /// One world with a terminal, a panel of pixels and the two subjects, each
@@ -36,12 +37,17 @@ impl Desk {
 	pub(crate) const TERMINAL: UVec2 = UVec2::new(50, 8);
 	pub(crate) const PANEL: UVec2 = UVec2::new(240, 120);
 
+	/// How long the world is told each frame took, past any transition's end.
+	const FRAME: Duration = Duration::from_secs(1);
+
 	/// Both surfaces, the package at each and the owner of both subjects.
 	pub(crate) fn new() -> Self {
 		let mut host = TestHost::sized(Self::TERMINAL);
 		host.app
 			.install_types::<(PixelPlugin, MaterialStylePlugin, TestSubjectPlugin)>(
 			);
+		host.app
+			.insert_resource(TimeUpdateStrategy::ManualDuration(Self::FRAME));
 		let world = host.app.world_mut();
 		// a view is `100%` of its pane, a pane half its row and less tall
 		// than the pattern

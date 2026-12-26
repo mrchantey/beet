@@ -18,6 +18,7 @@
 use crate::prelude::ElementState;
 use crate::prelude::ElementStateMap;
 use crate::prelude::PointerDown;
+use crate::prelude::RenderTreeQuery;
 #[cfg(feature = "template")]
 use crate::prelude::Submit;
 use crate::prelude::SurfaceQuery;
@@ -255,7 +256,7 @@ fn infer_focusable(
 
 /// Observer: a click focuses the innermost [`Focusable`] around what was
 /// clicked (the `on_add` hook clears focus from others), through each
-/// [`Portal`], so the text of a page shown in a pane focuses the pane.
+/// [`Portal`](crate::prelude::Portal), so the text of a page shown in a pane focuses the pane.
 fn focus_on_click(
 	ev: On<PointerDown>,
 	focusables: Query<(), With<Focusable>>,
@@ -472,6 +473,7 @@ fn sync_focus_state(
 #[cfg(test)]
 mod test {
 	use super::*;
+	use crate::prelude::Portal;
 	use crate::prelude::SurfaceRef;
 
 	/// Builds an [`App`] with the focus model wired up.
