@@ -61,16 +61,16 @@ pub fn location_args() -> Vec<SmolStr> {
 /// The pure core of [`location_args`]: convert a URL `pathname` and `search` into
 /// CLI-style args, so the conversion is testable off a browser. Path segments become
 /// positionals and the query its occurrences as CLI tokens, both decoded, through
-/// the one query parser.
+/// the one query parser. A `nested-args` in the query is no `--` tail, which is
+/// a command line's alone: read as one it would swallow whatever the page's
+/// own launch adds after it.
 fn args_from_location(pathname: &str, search: &str) -> Vec<SmolStr> {
+	let mut params =
+		RequestParams::parse_query(search.trim_start_matches('?'));
+	params.remove(RequestParams::NESTED_ARGS);
 	crate::prelude::Url::split_path(pathname)
 		.into_iter()
-		.chain(
-			RequestParams::parse_query(search.trim_start_matches('?'))
-				.to_argv()
-				.into_iter()
-				.map(SmolStr::from),
-		)
+		.chain(params.to_argv().into_iter().map(SmolStr::from))
 		.collect()
 }
 
@@ -294,6 +294,9 @@ mod test {
 		args_from_location("/", "?verbose")
 			.xpect_eq(vec![SmolStr::new("--verbose")]);
 		args_from_location("", "").xpect_eq(Vec::<SmolStr>::new());
+		// an address never ends the launch's flags
+		args_from_location("/docs", "?nested-args=x&verbose")
+			.xpect_eq(vec![SmolStr::from("docs"), "--verbose".into()]);
 		// decoded, path and query alike, a json input keeping its marker
 		args_from_location("/my%20docs", "?query=a%20b&rest=a+b&tags:=%5B%5D")
 			.xpect_eq(vec![

@@ -122,8 +122,10 @@ cfg_if! {
 								parents.root_ancestor(entity)
 							});
 						RouteTree::of(world, root).is_ok_and(|tree| {
-							tree.find(&["xrpc", SpaceSyncer::NOTIFY_SPACE_UPDATE])
-								.is_some()
+							tree.find(&Url::split_path(&Nsid::xrpc_path(
+								SpaceSyncer::NOTIFY_SPACE_UPDATE,
+							)))
+							.is_some()
 						})
 					})
 					.await?
