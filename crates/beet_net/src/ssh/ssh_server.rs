@@ -113,7 +113,7 @@ impl SshCredentials {
 ///
 /// Register handlers as global observers, not per-server observers:
 /// ```rust,ignore
-/// app.add_observer(my_listener).world_mut().spawn(SshServer::default());
+/// app.add_observer(example_listener).world_mut().spawn(SshServer::default());
 /// ```
 #[derive(Clone, Component)]
 #[component(on_add = on_add)]

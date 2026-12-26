@@ -100,12 +100,12 @@ impl From<Value> for DataLiteral {
 }
 
 /// A name plus its fields, used for enum variants (`Center`, `Rgb(..)`) and
-/// spread components/templates (`MyComponent { .. }`). The name disambiguates a
+/// spread components/templates (`ExampleComponent { .. }`). The name disambiguates a
 /// bare enum variant from a typed component only at resolution, against the
 /// target's `TypeInfo`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NamedLiteral {
-	/// The variant or type name, eg `Center`, `Rgb`, `MyComponent`.
+	/// The variant or type name, eg `Center`, `Rgb`, `ExampleComponent`.
 	pub name: SmolStr,
 	/// The variant/struct fields.
 	pub fields: NamedFields,
@@ -135,7 +135,7 @@ impl NamedLiteral {
 /// The fields of a [`NamedLiteral`]: unit, tuple, or named-struct.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NamedFields {
-	/// No fields, ie a unit variant `Center` or a bare component `MyComponent`.
+	/// No fields, ie a unit variant `Center` or a bare component `ExampleComponent`.
 	Unit,
 	/// Positional fields, ie a tuple variant `Rgb(1, 2, 3)`.
 	Tuple(Vec<DataLiteral>),

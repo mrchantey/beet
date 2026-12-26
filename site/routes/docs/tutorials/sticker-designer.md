@@ -137,7 +137,7 @@ Run it on the terminal surface:
 beet --server=tui
 ```
 
-The sticker's picture and words sit on the left. On the right are the designs, `default` and `square`, each marked `published`, and below them a form with a box for each knob.
+The sticker's picture and words sit on the left. On the right are the designs, `default` and `square`, each marked `upstream`, and below them a form with a box for each knob.
 
 Click into the `Hue` box, press Backspace once and type `5`, so it reads `145`, then press Tab. The sentence on the left now reads `A sticker of 5 sides at hue 145`, the picture turns a little bluer, and the `default` row is marked `unsaved`. Click `Discard` and the sticker goes back to 140.
 

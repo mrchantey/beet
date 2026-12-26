@@ -339,13 +339,13 @@ mod test {
 		captures.push("run-wasm-args", ["tmp".into(), "module.wasm".into()]);
 		parts.set_captures(captures);
 		RunWasm::module_args(&AnyParams::from(&parts), &pattern, &[
-			"my_filter".into(),
+			"example_filter".into(),
 		])
 		.xpect_eq(vec![
 			"--nocapture".to_string(),
 			"--exact".into(),
 			"--test-threads=1".into(),
-			"my_filter".into(),
+			"example_filter".into(),
 		]);
 	}
 }

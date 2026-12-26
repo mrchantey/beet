@@ -359,6 +359,25 @@ mod test {
 		world.query::<&Probe>().iter(&world).count().xpect_eq(0);
 	}
 
+	/// A widget reading its request in a `<template>`, built once for every
+	/// request, is an error saying where it builds, never a panic.
+	#[beet_core::test]
+	async fn refuses_a_request_widget_in_a_template() {
+		let (mut world, router) = router_world("");
+		let body = beet_scene::prelude::BsxParser::body(
+			&world,
+			r#"<Route path="notes" {PrefabPage}><template><RouteSidebar/></template></Route>"#,
+		)
+		.unwrap();
+		world
+			.spawn(ChildOf(router))
+			.insert_template(body)
+			.map(|_| ())
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("built per request");
+	}
+
 	/// A route holding no `<template>`, or two, is refused naming it.
 	#[beet_core::test]
 	async fn refuses_a_route_without_one_template() {

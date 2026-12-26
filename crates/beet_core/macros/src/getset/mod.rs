@@ -779,18 +779,18 @@ mod test {
 
 	#[test]
 	fn trait_wrapper_detects_box_dyn() {
-		let ty: Type = syn::parse_quote!(Box<dyn MyTrait>);
+		let ty: Type = syn::parse_quote!(Box<dyn ExampleTrait>);
 		let (kind, inner) = trait_wrapper_info(&ty).unwrap();
 		assert_eq!(kind, TraitWrapperKind::Box);
-		assert_eq!(quote!(#inner).to_string(), "dyn MyTrait");
+		assert_eq!(quote!(#inner).to_string(), "dyn ExampleTrait");
 	}
 
 	#[test]
 	fn trait_wrapper_detects_arc_dyn() {
-		let ty: Type = syn::parse_quote!(Arc<dyn MyTrait>);
+		let ty: Type = syn::parse_quote!(Arc<dyn ExampleTrait>);
 		let (kind, inner) = trait_wrapper_info(&ty).unwrap();
 		assert_eq!(kind, TraitWrapperKind::Arc);
-		assert_eq!(quote!(#inner).to_string(), "dyn MyTrait");
+		assert_eq!(quote!(#inner).to_string(), "dyn ExampleTrait");
 	}
 
 	#[test]
@@ -801,7 +801,7 @@ mod test {
 
 	#[test]
 	fn trait_wrapper_ignores_other_wrappers() {
-		let ty: Type = syn::parse_quote!(Vec<dyn MyTrait>);
+		let ty: Type = syn::parse_quote!(Vec<dyn ExampleTrait>);
 		assert!(trait_wrapper_info(&ty).is_none());
 	}
 
@@ -815,16 +815,16 @@ mod test {
 
 	#[test]
 	fn trait_bounds_strips_dyn() {
-		let ty: Type = syn::parse_quote!(dyn MyTrait);
+		let ty: Type = syn::parse_quote!(dyn ExampleTrait);
 		let tokens = trait_bounds_tokens(&ty).unwrap();
-		assert_eq!(tokens.to_string(), "MyTrait");
+		assert_eq!(tokens.to_string(), "ExampleTrait");
 	}
 
 	#[test]
 	fn trait_bounds_multi() {
-		let ty: Type = syn::parse_quote!(dyn MyTrait + Send);
+		let ty: Type = syn::parse_quote!(dyn ExampleTrait + Send);
 		let tokens = trait_bounds_tokens(&ty).unwrap();
-		assert_eq!(tokens.to_string(), "MyTrait + Send");
+		assert_eq!(tokens.to_string(), "ExampleTrait + Send");
 	}
 
 	#[test]

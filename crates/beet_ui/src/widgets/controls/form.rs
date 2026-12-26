@@ -82,7 +82,8 @@ pub fn TextField(
 ///
 /// Typing preserves the bound value's numeric kind: [`Value::edit_text`]
 /// stringifies, edits and re-parses into the same variant, so an `i64` field
-/// never degrades into a string. A generated one writes on
+/// never degrades into a string. In a terminal it can be emptied and retyped, the
+/// value the last number typed meanwhile (`NumberDraft`). A generated one writes on
 /// [`Blur`](WritePolicy::Blur), a number mid-edit not yet being the number;
 /// an authored one with no `write` writes as typed.
 #[template]

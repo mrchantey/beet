@@ -22,18 +22,18 @@ use beet_net::prelude::*;
 #[reflect(Default, Serialize, Deserialize)]
 #[reflect(@ValueSchema::unit_enum("UserReach", ["site", "everywhere"]))]
 pub enum UserReach {
-	/// This site alone: a patch in my space for the package, setting the
+	/// This site alone: a patch in the user's space for the package, setting the
 	/// component where it stands.
 	#[default]
 	Site,
-	/// Everywhere: my home's record of the component's collection, laid
-	/// over every component of its type in every package I open.
+	/// Everywhere: the user's home record of the component's collection, laid
+	/// over every component of its type in every package they open.
 	Everywhere,
 }
 
 /// The fields the user sets of one component at one [`UserReach`], a sparse map
-/// of its fields: a patch's set at the component's place, or my home's
-/// record of its collection.
+/// of its fields: a patch's set at the component's place, or the user's
+/// home record of its collection.
 ///
 /// A field it sets is kept even when it equals what the layers below show,
 /// since it says "this value", and goes only by [`unset`](Self::unset) or
@@ -291,7 +291,7 @@ mod test {
 			.xpect_true();
 	}
 
-	/// A field set everywhere is my home's record, laid under this site's,
+	/// A field set everywhere is the user's home record, laid under this site's,
 	/// and cleared it leaves the package's again.
 	#[beet_core::test]
 	async fn sets_everywhere_under_this_site() {

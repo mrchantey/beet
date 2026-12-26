@@ -23,7 +23,7 @@ use core::any::Any;
 
 /// Reads the bytes of the media types it names into a [`ParsedDocument`],
 /// touching no world. Registered in [`DocParsers`] by installing it,
-/// `app.install(MyParser)`; its [`Installer`] impl, a
+/// `app.install(ExampleParser)`; its [`Installer`] impl, a
 /// supertrait so no parser skips it, forwards to [`DocParsers::register_on`].
 ///
 /// The registry clones the registered instance for every parse, so its
@@ -79,7 +79,7 @@ pub trait DocParser: 'static + Send + Sync + Clone + Installer {
 
 /// Every [`DocParser`] this world reads.
 ///
-/// A parser is installed by value, `app.install(MyParser)`. For an
+/// A parser is installed by value, `app.install(ExampleParser)`. For an
 /// overlapping media type the parser registered last wins, so a downstream
 /// crate replaces a base format by registering its own, a
 /// [base parser](Self::register_base) ranking behind every other whenever it

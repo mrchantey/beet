@@ -33,7 +33,8 @@ use beet_ui::prelude::Reset;
 /// The page wears the scheme `?color-scheme` pins, else the one its user set,
 /// else the OS's: on the web a class of the document's root
 /// ([`ColorScheme::user_class`]), on a terminal the body's
-/// ([`PageClasses`]).
+/// ([`PageClasses`]). [`SessionTheme`] lays the theme keys its url sets over
+/// its sheet.
 ///
 /// One named slot, `head`: extra head content appended to the chrome (a
 /// page's `<Wasm>` launch, a font). The default slot is the body.
@@ -64,26 +65,41 @@ pub fn PageShell(
 	// its user's laid over it as it changes; the web ignores it and follows
 	// the OS or its user's pin.
 	themes: AncestorQuery<&Theme>,
+	registry: Res<AppTypeRegistry>,
 ) -> Result<impl Bundle> {
-	let cx = stack.current();
+	let cx = stack.current()?;
+	let theme = themes.get(entity).ok();
 	let is_html = cx.parts().accepts(MediaType::Html);
 	// a document's scheme is its root's, where the browser's own paint and
 	// the OS's preference meet it, a terminal page's the body's
 	let body_classes = match is_html {
 		true => Classes::new([classes::PAGE]),
-		false => PageClasses::resolve(cx.parts(), themes.get(entity).ok())?,
+		false => PageClasses::resolve(cx.parts(), theme)?,
 	};
 	let scheme = ColorScheme::user_class().into_attribute(
 		"class",
 		ColorSchemeParams::of(cx.parts()).map(ColorScheme::into_pin),
 	);
-	let html_head = is_html.then(|| {
-		rsx! {
-			<Preflight/>
-			<Reset/>
-			<Stylesheet/>
+	let html_head = match is_html {
+		true => {
+			// the keys the page's url sets, over the sheet its scope bakes
+			let url_theme = theme
+				.map(|theme| {
+					SessionTheme::css(cx.parts().params(), theme, &registry)
+				})
+				.transpose()?
+				.flatten()
+				.map(|css| rsx! { <style>{css}</style> });
+			rsx! {
+				<Preflight/>
+				<Reset/>
+				<Stylesheet/>
+				{url_theme}
+			}
+			.xsome()
 		}
-	});
+		false => None,
+	};
 	// the page's channel script, compiled to nothing without the channel's
 	// server half
 	#[cfg(all(
@@ -335,6 +351,19 @@ mod test {
 		render(request("?color-scheme=light", MediaType::Html))
 			.xpect_contains(classes::PAGE.as_selector().as_str())
 			.xpect_contains(classes::LIGHT_SCHEME.as_selector().as_str());
+	}
+
+	/// A theme key in the url is declared after the sheet it lays over.
+	#[beet_core::test]
+	fn a_url_theme_follows_the_sheet() {
+		let red = "?theme.primary=%23ff0000";
+		let html = render(request(red, MediaType::Html));
+		let sheet = html.find("data-beet-sheet").unwrap();
+		let laid = html.rfind("<style>:root{--org-beet-ui-themeTones").unwrap();
+		(laid > sheet).xpect_true();
+		render(request("", MediaType::Html))
+			.xnot()
+			.xpect_contains("<style>:root{--org-beet-ui-themeTones");
 	}
 
 	/// The head links the declared icon set, and no icon without one.

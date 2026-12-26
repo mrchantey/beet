@@ -579,7 +579,7 @@ impl Records {
 	/// the user's there another defined.
 	///
 	/// ## Errors
-	/// Errors when nothing declares its collection, or it lives in my public
+	/// Errors when nothing declares its collection, or it lives in the user's public
 	/// repo, which is no layer.
 	pub fn layer(&self, id: &RecordId) -> Result<Layer> {
 		if let Some((collection, requested)) = self.requested(id) {
@@ -822,8 +822,8 @@ impl Records {
 		if let Some(stored) = stored {
 			value.merge(stored);
 		}
+		self.hide_undeclared(id, &mut value);
 		if let Some(fields) = self.fields(id) {
-			Self::hide_undeclared(fields, &mut value);
 			self.validate(id, fields, &mut value).await?;
 		}
 		value.xok()
@@ -851,9 +851,16 @@ impl Records {
 		}
 	}
 
-	/// Drop each key of `value` that `fields` do not declare, through nested
-	/// groups, so a removed field's key is read by nothing.
-	fn hide_undeclared(fields: &ValueSchema, value: &mut Value) {
+	/// Drop each key of `value` that the fields of the record `id` do not
+	/// declare, so a removed field's key is read by nothing.
+	pub fn hide_undeclared(&self, id: &RecordId, value: &mut Value) {
+		if let Some(fields) = self.fields(id) {
+			Self::hide_undeclared_by(fields, value);
+		}
+	}
+
+	/// [`hide_undeclared`](Self::hide_undeclared)'s, through nested groups.
+	fn hide_undeclared_by(fields: &ValueSchema, value: &mut Value) {
 		let (ValueSchema::Struct(schema), Value::Map(map)) = (fields, value)
 		else {
 			return;
@@ -865,7 +872,7 @@ impl Records {
 		}
 		for field in &schema.fields {
 			if let Some(child) = map.0.get_mut(field.key.as_str()) {
-				Self::hide_undeclared(&field.schema, child);
+				Self::hide_undeclared_by(&field.schema, child);
 			}
 		}
 	}
@@ -888,7 +895,10 @@ impl Records {
 	/// Where `id` stands across the layers ([`RecordState`]): an inline
 	/// record's default is the release's, a named record's upstream its
 	/// seed, and the user's what the user's space or the session holds.
-	pub async fn state(&self, id: &RecordId) -> Result<RecordState> {
+	pub async fn state(
+		&self,
+		id: &RecordId,
+	) -> Result<RecordState, RecordFailure> {
 		if self.requested(id).is_some() {
 			return match self.stored(id).await? {
 				Some(_) => RecordState::Local,
@@ -896,17 +906,9 @@ impl Records {
 			}
 			.xok();
 		}
-		let (_, key) = Self::table_key(id);
 		let upstream = match id {
 			RecordId::Inline { .. } => Some(Value::Null),
-			RecordId::Named { collection, .. } => self
-				.collections
-				.get(collection)
-				.and_then(|declared| declared.seed.as_ref())
-				.and_then(|seed| {
-					seed.records.iter().find(|(seeded, _)| *seeded == key)
-				})
-				.map(|(_, record)| record.clone()),
+			RecordId::Named { .. } => self.seeded(id),
 		};
 		let mut local = None;
 		for store in self.local_stores(id)? {
@@ -929,9 +931,12 @@ impl Records {
 
 	/// The stores of the user's own layers `id` may be held in, the user's space then the
 	/// session.
-	fn local_stores(&self, id: &RecordId) -> Result<Vec<&TableStore>> {
+	fn local_stores(
+		&self,
+		id: &RecordId,
+	) -> Result<Vec<&TableStore>, RecordFailure> {
 		let mut stores = Vec::new();
-		match self.owner(id)? {
+		match self.resolved_owner(id)? {
 			Owner::Package => {}
 			Owner::User => {
 				if let LayerStore::Store(store) = &self.user {
@@ -962,7 +967,7 @@ impl Records {
 	) -> Result {
 		if let Some(fields) = self.fields(id) {
 			let mut declared = value.clone();
-			Self::hide_undeclared(fields, &mut declared);
+			Self::hide_undeclared_by(fields, &mut declared);
 			self.validate(id, fields, &mut declared).await?;
 		}
 		self.apply_over(vec![LayerWrite::Put(id.clone(), value)], precondition)
@@ -1221,6 +1226,46 @@ impl Records {
 			.await?;
 		}
 		OK
+	}
+
+	/// The record its collection's seed gives `id`, `None` for one seeded no
+	/// such record.
+	fn seeded(&self, id: &RecordId) -> Option<Value> {
+		let RecordId::Named { collection, .. } = id else {
+			return None;
+		};
+		let (_, key) = Self::table_key(id);
+		self.collections
+			.get(collection)?
+			.seed
+			.as_ref()?
+			.records
+			.iter()
+			.find(|(seeded, _)| *seeded == key)
+			.map(|(_, record)| record.clone())
+	}
+
+	/// Put `id` back as upstream holds it, every edit its user made of it,
+	/// saved and unsaved, gone: an inline record's patch removed, a seeded
+	/// one written as its seed.
+	///
+	/// ## Errors
+	/// Errors when `id` is a record its user created, which upstream does
+	/// not hold, and as [`apply`](Self::apply) does.
+	pub async fn revert(&self, id: &RecordId) -> Result {
+		let seeded = self.seeded(id);
+		if matches!(id, RecordId::Named { .. }) && seeded.is_none() {
+			bevybail!(
+				"the record `{id}` is its user's own, which is deleted \
+				 rather than reverted"
+			);
+		}
+		self.discard(id).await?;
+		let below = self.clone().without_session();
+		match seeded {
+			Some(seeded) => below.put(id, seeded).await,
+			None => below.remove(id).await,
+		}
 	}
 
 	/// Drop the session's unsaved value of `id`, where one scopes it, so it
@@ -1679,7 +1724,7 @@ impl Records {
 			.xok()
 	}
 
-	/// Write `value` as my home's record of `collection` at `self`, laid
+	/// Write `value` as the user's home record of `collection` at `self`, laid
 	/// over every component of the type whose collection it is in every
 	/// package this runtime opens.
 	///
@@ -1718,7 +1763,7 @@ impl Records {
 			.await
 	}
 
-	/// My home's tables, refused where none is read.
+	/// The tables of the user's home, refused where none is read.
 	fn home_store(&self) -> Result<&TableStore> {
 		self.home.as_ref().ok_or_else(|| {
 			bevyhow!(
@@ -1729,7 +1774,7 @@ impl Records {
 		})
 	}
 
-	/// The patch at `target` in the layer my writes land in, my space or the
+	/// The patch at `target` in the layer the user's writes land in, the user's space or the
 	/// session, `None` where it holds none there.
 	pub async fn patch_at(
 		&self,
@@ -1747,7 +1792,7 @@ impl Records {
 	}
 
 	/// The record the session holds of `collection` at `self`, which lays
-	/// over every component of the type whose collection it is as the user's home's
+	/// over every component of the type whose collection it is as the user's home
 	/// does, nearer: what the session's own request set, ie a terminal's
 	/// `--theme.primary`. `None` where no session is read or it holds none.
 	pub async fn session(&self, collection: &Nsid) -> Result<Option<Value>> {
@@ -1889,7 +1934,7 @@ impl Records {
 	/// Apply every write or none, all in one layer: writes spanning two are
 	/// refused, since no store applies across another. The first write to
 	/// the user's space writes the [`UpstreamRecord`] it follows beside it. Every
-	/// write here is announced ([`RecordsChannel::announce`]).
+	/// write here is announced ([`RecordsChannel`]).
 	pub async fn apply(&self, writes: Vec<LayerWrite>) -> Result {
 		self.apply_over(writes, None).await
 	}
@@ -2492,7 +2537,7 @@ impl Records {
 		store.apply(writes).await
 	}
 
-	/// Sync my space on this device with the tables its package designates
+	/// Sync the user's space on this device with the tables its package designates
 	/// [`SyncTableStore`], three ways ([`LayerSync`]): its patches, its
 	/// records of every collection of the user's, its seeds' marks and the upstream
 	/// it follows.
@@ -2994,7 +3039,7 @@ enum PackageChange {
 /// ([`NearestTablesQuery`]), the last else the signed-in user's
 /// ([`AccountPublicTables`]), and the package its space follows
 /// ([`UpstreamRecord`] on its linked package's root), which is the package
-/// asking for the user's home's grants.
+/// asking for the grants of the user's home.
 #[derive(SystemParam)]
 pub struct RecordsQuery<'w, 's> {
 	user: UserTableStoreQuery<'w, 's>,
@@ -3472,6 +3517,47 @@ mod test {
 				.unwrap();
 		}
 		records.list(&todos()).await.unwrap().xpect_empty();
+	}
+
+	/// A seeded record its user changed reverts to the seed, and one they
+	/// created is refused, being deleted rather than reverted.
+	#[beet_core::test]
+	async fn a_seeded_record_reverts_to_its_seed() {
+		let user = tables();
+		let records = seeded(&user, "plant");
+		let plant = todo("3lf2a7kq3xc2a");
+		records
+			.put(&plant, value!({ "title": "water", "done": true }))
+			.await
+			.unwrap();
+		records
+			.state(&plant)
+			.await
+			.unwrap()
+			.xpect_eq(RecordState::Changed);
+		records.revert(&plant).await.unwrap();
+		records
+			.state(&plant)
+			.await
+			.unwrap()
+			.xpect_eq(RecordState::Upstream);
+		records
+			.stored(&plant)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "title": "plant", "done": false })));
+
+		let own = todo("3lf2a7kq3xd3b");
+		records
+			.put(&own, value!({ "title": "own", "done": false }))
+			.await
+			.unwrap();
+		records
+			.revert(&own)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("deleted rather than reverted");
 	}
 
 	/// A user's layer kept in their own repo in a package's space, as a

@@ -12,16 +12,16 @@ use crate::testing::runner::TestType;
 /// # use beet_core::prelude::*;
 ///
 /// // Create a test descriptor with should_panic
-/// let desc = test_ext::new_desc("my_test", file!())
+/// let desc = test_ext::new_desc("example_test", file!())
 ///     .with_should_panic();
 ///
 /// // Chain multiple builders
-/// let desc = test_ext::new_desc("my_test", file!())
+/// let desc = test_ext::new_desc("example_test", file!())
 ///     .with_ignore(true)
 ///     .with_should_panic_message("expected error");
 ///
 /// // Use with TestDescAndFn
-/// let test = test_ext::new("my_test", file!(), || Ok(()))
+/// let test = test_ext::new("example_test", file!(), || Ok(()))
 ///     .with_should_panic()
 ///     .with_ignore(false);
 /// ```
