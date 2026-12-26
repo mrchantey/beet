@@ -1,5 +1,6 @@
-//! Keyboard focus scroll-into-view: when [`Focus`] lands on an element, its
-//! nearest scrollable ancestor scrolls the minimum needed to reveal it.
+//! Scroll-into-view: when [`Focus`] lands on an element, its nearest scrollable
+//! ancestor scrolls the minimum needed to reveal it, and on a surface that
+//! [reveals its claims](RevealClaims) so does what its controls activate.
 //!
 //! The browser behavior Tab traversal depends on. Without it a page taller than
 //! the terminal leaves the typist editing a control below the fold, which is the
@@ -9,6 +10,7 @@ use super::*;
 use crate::input::ScrollPosition;
 use crate::prelude::*;
 use beet_core::prelude::*;
+use bevy::math::IRect;
 use bevy::math::IVec2;
 
 /// Cells of context kept between the focused element and the scrollport edge:
@@ -16,7 +18,15 @@ use bevy::math::IVec2;
 /// deliberate stop.
 const FOCUS_SCROLL_MARGIN: i32 = 1;
 
-/// ECS system: scroll a newly focused element into its scrollport.
+/// A surface whose controls press elements of its page and never scroll it, ie
+/// a board of two buttons: the elements newly [claiming](Claims) a control are
+/// scrolled into view together, so what a control does is on screen.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct RevealClaims;
+
+/// ECS system: scroll a newly focused element, and the elements newly claiming
+/// a control of a [`RevealClaims`] surface, into their scrollport.
 ///
 /// Gated on `Added<Focus>`, so a settled focus never re-scrolls: someone who has
 /// deliberately scrolled away from their focused field keeps their position, and
@@ -26,8 +36,10 @@ const FOCUS_SCROLL_MARGIN: i32 = 1;
 /// [`LayoutRect`](super::LayoutRect)s it reads, and before
 /// [`clamp_scroll_positions`](super::clamp_scroll_positions), so the write is
 /// settled and painted in the same frame the focus moved.
-pub(crate) fn scroll_focus_into_view(
-	focused: Populated<Entity, Added<Focus>>,
+pub(crate) fn scroll_into_view(
+	moved: Populated<Entity, Or<(Added<Focus>, Added<Claims>)>>,
+	focused: Query<(), Added<Focus>>,
+	revealing: Query<(), With<RevealClaims>>,
 	surfaces: SurfaceQuery,
 	contexts: SurfaceContexts,
 	tree: RenderTreeQuery,
@@ -35,14 +47,20 @@ pub(crate) fn scroll_focus_into_view(
 	// `&mut ScrollPosition` writer (p1) outside a `ParamSet`.
 	mut params: ParamSet<(CharcellQuery, Query<&mut ScrollPosition>)>,
 ) {
-	// resolve each newly focused element against its own surface's geometry,
-	// snapshotting the writes (the read and write borrows can't overlap).
-	let mut targets = Vec::new();
-	for entity in focused.iter() {
-		let Some(surface) = surfaces
-			.surface_of(entity)
-			.and_then(|root| contexts.get(root))
-		else {
+	// resolve each element against its own surface's geometry, joining those of
+	// one container, then snapshot the writes (the read and write borrows can't
+	// overlap). A focus move outranks the claims beside it.
+	let mut revealed =
+		HashMap::<Entity, (bool, IRect, SurfaceContext)>::default();
+	for entity in moved.iter() {
+		let Some(root) = surfaces.surface_of(entity) else {
+			continue;
+		};
+		let is_focus = focused.contains(entity);
+		if !is_focus && !revealing.contains(root) {
+			continue;
+		}
+		let Some(surface) = contexts.get(root) else {
 			continue;
 		};
 		let charcell = params.p0();
@@ -60,13 +78,27 @@ pub(crate) fn scroll_focus_into_view(
 		else {
 			continue;
 		};
+		let rect = focus_node.layout_rect();
+		revealed
+			.entry(container)
+			.and_modify(|(was_focus, joined, _)| {
+				if is_focus && !*was_focus {
+					(*was_focus, *joined) = (true, rect);
+				} else if is_focus == *was_focus {
+					*joined = joined.union(rect);
+				}
+			})
+			.or_insert((is_focus, rect, surface));
+	}
+	let mut targets = Vec::new();
+	for (container, (_, rect, surface)) in revealed {
+		let charcell = params.p0();
 		let Ok(node) = charcell.unresolved_node(container) else {
 			continue;
 		};
 		// the scrollport is the window the container currently shows, in the same
-		// unscrolled layout space the focused rect is in.
+		// unscrolled layout space the revealed rect is in.
 		let port = scrollport_rect(&node, &charcell, surface);
-		let rect = focus_node.layout_rect();
 		let offset = node.scroll_offset();
 		let delta = IVec2::new(
 			axis_delta(

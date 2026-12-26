@@ -10,6 +10,10 @@
 //! [`Agreement`], whose metrics forgive the edges renderers draw apart and
 //! the edges an encode smears, and a raster is kept as a
 //! png snapshot compared pixel for pixel, `resvg` repeating itself exactly.
+#[cfg(feature = "images")]
+mod image_loader;
+#[cfg(feature = "images")]
+pub use image_loader::*;
 mod svg_markup;
 pub use svg_markup::*;
 #[cfg(feature = "raster")]

@@ -148,12 +148,15 @@ impl LabelSubject {
 	}
 
 	/// The space `group` labels it in: the record's own, and its members
-	/// space for an account and a public record. `None` for a record of a
-	/// space that is not the group's, which it has no say in.
+	/// space for an account. `None` for a record of no space of the group's,
+	/// a public one among them, which it has no say in.
 	pub fn labeled_in(&self, group: &Did) -> Option<SpaceRef> {
-		match self.space() {
-			Some(space) => (&space.authority == group).then(|| space.clone()),
-			None => Some(SpaceRef::members(group.clone())),
+		match self {
+			Self::Account(_) => Some(SpaceRef::members(group.clone())),
+			Self::Record(_) => self
+				.space()
+				.filter(|space| &space.authority == group)
+				.cloned(),
 		}
 	}
 }
@@ -469,8 +472,8 @@ mod test {
 		)
 	}
 
-	/// A group labels a record where it is, everything else in its members
-	/// space, and nothing in another's.
+	/// A group labels a record where it is, an account in its members space,
+	/// and nothing public or in another's.
 	#[crate::test]
 	fn is_labeled_where_it_is_read() {
 		let members = SpaceRef::members(garden());
@@ -480,11 +483,11 @@ mod test {
 			.xpect_eq(Some(todos));
 		LabelSubject::Account(ada())
 			.labeled_in(&garden())
-			.xpect_eq(Some(members.clone()));
+			.xpect_eq(Some(members));
 		LabelSubject::parse("at://did:web:ada.example/com.example.post/a")
 			.unwrap()
 			.labeled_in(&garden())
-			.xpect_eq(Some(members));
+			.xpect_none();
 		LabelSubject::Record(post(
 			SpaceRef::package(ada(), "todos").unwrap(),
 			garden(),

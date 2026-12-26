@@ -15,9 +15,9 @@ use beet_core::prelude::*;
 /// };
 /// ```
 ///
-/// A verb naming a key or a file ([`RenameRecord`], [`SaveRecordAs`],
-/// [`CommitRecord`], [`CaptureRecord`]) names none, so it takes the list's
-/// [`RecordNameField`] where that holds a name.
+/// A verb naming a key or a file ([`CreateRecord`], [`RenameRecord`],
+/// [`SaveRecordAs`], [`CommitRecord`], [`CaptureRecord`]) names none, so it
+/// takes the list's [`RecordNameField`] where that holds a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, NeedsRuntime)]
 #[component(
@@ -31,6 +31,9 @@ pub enum RecordAction {
 	SaveDraft,
 	/// [`DiscardDraft`]: discard the draft the control is beneath.
 	DiscardDraft,
+	/// [`CreateRecord`]: create a record of the list's collection from its
+	/// fields' defaults, and open it.
+	Create,
 	/// [`SaveRecordAs`]: save the open value as a new record.
 	SaveAs,
 	/// [`ResetRecord`]: reset the record to its defaults.
@@ -50,6 +53,9 @@ pub enum RecordAction {
 	/// [`CaptureRecord`]: save the component the list's collection stores,
 	/// as it stands, as a new record.
 	Capture,
+	/// [`ShareUrl`]: copy a link showing the record as it stands, to anyone,
+	/// to the [`Clipboard`] of whoever the surface is shown to.
+	Share,
 }
 
 /// A page holding one boots its runtime at once, which makes the verb.
@@ -86,6 +92,17 @@ impl RecordAction {
 			Self::DiscardDraft => {
 				target.trigger(|entity| DiscardDraft { entity })
 			}
+			Self::Create => {
+				target.queue(|mut entity: EntityWorldMut| -> Result {
+					let entity_id = entity.id();
+					entity.world_scope(|world| Self::create(world, entity_id))
+				});
+				return;
+			}
+			Self::Share => {
+				target.queue_async(Self::share);
+				return;
+			}
 			Self::SaveAs => {
 				target.trigger(|entity| SaveRecordAs { entity, key: None })
 			}
@@ -103,5 +120,62 @@ impl RecordAction {
 				target.trigger(|entity| CaptureRecord { entity, key: None })
 			}
 		};
+	}
+
+	/// Create a record of the collection of the list `control` acts on from
+	/// its fields' defaults.
+	#[cfg(feature = "scene")]
+	fn create(world: &mut World, control: Entity) -> Result {
+		use beet_scene::prelude::RecordRows;
+		let Some(collection) = RecordRows::list_of(world, control)
+			.and_then(|(list, _)| world.get::<RecordRows>(list))
+			.and_then(|rows| rows.collection.clone())
+		else {
+			bevybail!(
+				"{control} acts on no list of a collection to create a \
+				 record of"
+			);
+		};
+		world.entity_mut(control).trigger(|entity| CreateRecord {
+			entity,
+			collection,
+			value: Value::Map(default()),
+			key: None,
+		});
+		OK
+	}
+
+	/// No list holds a collection without the scene.
+	#[cfg(not(feature = "scene"))]
+	fn create(_world: &mut World, control: Entity) -> Result {
+		bevybail!("{control} acts on no list of a collection")
+	}
+
+	/// Copy the share link of the record `control` acts on.
+	async fn share(control: AsyncEntity) -> Result {
+		let (reply, link) = EventReply::new();
+		let asked = reply.clone();
+		control
+			.with_world(move |world, control| {
+				world.entity_mut(control).trigger(|entity| ShareUrl {
+					entity,
+					reply: asked,
+				});
+			})
+			.await?;
+		if !reply.is_claimed() {
+			bevybail!("nothing here answers a share link");
+		}
+		let link = link.wait().await?;
+		let link = SmolStr::new(link.as_str()?);
+		control
+			.with_world(move |world, control| {
+				let surface = world.with_state::<SurfaceQuery, _>(|surfaces| {
+					surfaces.render_root(control)
+				});
+				Clipboard::copy(&mut world.commands(), surface, link);
+				world.flush();
+			})
+			.await
 	}
 }

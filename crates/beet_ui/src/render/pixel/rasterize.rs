@@ -1,5 +1,7 @@
 use super::*;
 use crate::prelude::BitmapFace;
+use crate::prelude::PixelFrame;
+use crate::render::text_ext;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::IVec2;
@@ -114,6 +116,9 @@ impl<'a> Canvas<'a> {
 					scratch,
 				);
 			}
+			Primitive::Image { rect, frame } => {
+				self.image(region, *rect, frame);
+			}
 		}
 	}
 
@@ -193,6 +198,31 @@ impl<'a> Canvas<'a> {
 		}
 	}
 
+	/// Draw `frame` over `rect`, within `region`: each pixel the mean of those
+	/// it covers where the frame is larger, and the one it falls in where it
+	/// is smaller, so a picture scaled up stays crisp.
+	fn image(&mut self, region: IRect, rect: IRect, frame: &PixelFrame) {
+		let (size, extent) = (frame.size(), rect.size().as_uvec2());
+		if size.cmpeq(UVec2::ZERO).any() {
+			return;
+		}
+		for y in region.min.y..region.max.y {
+			for x in region.min.x..region.max.x {
+				let within = (IVec2::new(x, y) - rect.min).as_uvec2();
+				let color = match size == extent {
+					true => Rgba8(frame.pixel(within)),
+					false => {
+						let start = within * size / extent;
+						let end = ((within + UVec2::ONE) * size / extent)
+							.max(start + UVec2::ONE);
+						mean_color(frame, start, end)
+					}
+				};
+				self.blend(x, y, color, 255);
+			}
+		}
+	}
+
 	/// Draw `text` from `origin` in `face` at `multiple`, within `region`.
 	fn glyphs(
 		&mut self,
@@ -205,20 +235,52 @@ impl<'a> Canvas<'a> {
 	) {
 		let multiple = multiple.max(1) as i32;
 		let cell = face.glyph_size().as_ivec2() * multiple;
-		for (column, ch) in text.chars().enumerate() {
+		for (ch, column, columns) in text_ext::place_chars(text) {
+			let Some(glyph) = face.glyph(ch, columns) else {
+				continue;
+			};
 			let corner = origin + IVec2::new(column as i32 * cell.x, 0);
-			let glyph =
-				IRect::from_corners(corner, corner + cell).intersect(region);
-			for y in glyph.min.y..glyph.max.y {
-				for x in glyph.min.x..glyph.max.x {
-					let at = (IVec2::new(x, y) - corner) / multiple;
-					if face.inks(ch, at.x as u32, at.y as u32) {
+			let size = IVec2::new(columns.max(1) as i32, 1) * cell;
+			let cells =
+				IRect::from_corners(corner, corner + size).intersect(region);
+			for y in cells.min.y..cells.max.y {
+				for x in cells.min.x..cells.max.x {
+					let pixel = (IVec2::new(x, y) - corner) / multiple;
+					if glyph.inks(pixel.x as u32, pixel.y as u32) {
 						self.blend(x, y, color, 255);
 					}
 				}
 			}
 		}
 	}
+}
+
+/// The mean of the pixels of `frame` from `start` to before `end`, each
+/// weighed by its opacity so what is transparent lends no color.
+fn mean_color(frame: &PixelFrame, start: UVec2, end: UVec2) -> Rgba8 {
+	if end - start == UVec2::ONE {
+		return Rgba8(frame.pixel(start));
+	}
+	let mut sums = [0u64; 4];
+	for y in start.y..end.y {
+		for x in start.x..end.x {
+			let [red, green, blue, alpha] =
+				frame.pixel(UVec2::new(x, y)).map(u64::from);
+			sums[0] += red * alpha;
+			sums[1] += green * alpha;
+			sums[2] += blue * alpha;
+			sums[3] += alpha;
+		}
+	}
+	let [red, green, blue, alpha] = sums;
+	if alpha == 0 {
+		return Rgba8([0; 4]);
+	}
+	let count = (end - start).as_u64vec2().element_product();
+	Rgba8(
+		[red / alpha, green / alpha, blue / alpha, alpha / count]
+			.map(|channel| channel as u8),
+	)
 }
 
 /// Add `rect` to `commands`, its corners rounded by `radii` clockwise from the

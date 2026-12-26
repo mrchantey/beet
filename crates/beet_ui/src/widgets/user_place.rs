@@ -1,6 +1,6 @@
 //! [`UserPlace`]: where a user's own fields of a component are kept, whichever
 //! tier they are using, and what reads and writes them through it: a
-//! [`UserFieldRef`] and an [`EditUserField`].
+//! [`UserFieldRef`] and an [`AccessUserField`].
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -52,7 +52,7 @@ impl UserPlace {
 		subject: &AsyncEntity,
 		component: DefId,
 	) -> Result<Self> {
-		if let Some(session) = Self::session(subject, &component).await {
+		if let Some(session) = Self::session(subject, &component).await? {
 			return session.xok();
 		}
 		let (id, def) = (subject.id(), component.clone());
@@ -90,23 +90,37 @@ impl UserPlace {
 	}
 
 	/// The session `subject`'s surface wears `component` from, `None` where it
-	/// wears it from none.
-	async fn session(subject: &AsyncEntity, component: &DefId) -> Option<Self> {
+	/// wears it from none: a [`Theme`]'s alone, the one component a surface
+	/// wears ([`UserTheme`]).
+	///
+	/// ## Errors
+	/// Errors where the session does not read, which is never there being none.
+	async fn session(
+		subject: &AsyncEntity,
+		component: &DefId,
+	) -> Result<Option<Self>> {
 		if *component != DefId::of::<Theme>() {
-			return None;
+			return None.xok();
 		}
 		let id = subject.id();
-		let surface = subject
+		let Some(surface) = subject
 			.world()
 			.with(move |world: &mut World| Self::surface(world, id))
-			.await?
-			.xmap(|surface| subject.world().entity(surface));
-		let records = UserTheme::records(&surface).await.ok()?;
+			.await
+			.map(|surface| subject.world().entity(surface))
+		else {
+			return None.xok();
+		};
+		if Records::of(&surface).await?.is_none() {
+			return None.xok();
+		}
+		let records = UserTheme::records(&surface).await?;
 		records
 			.stores()
 			.iter()
 			.any(|(layer, _)| *layer == Layer::Session)
 			.then_some(Self::Session { surface, records })
+			.xok()
 	}
 
 	fn surface(world: &mut World, subject: Entity) -> Option<Entity> {
@@ -170,10 +184,6 @@ impl UserPlace {
 		let before = Value::Map(self.read().await?);
 		let mut after = before.clone();
 		edit(&mut after)?;
-		// what is unset whole is null
-		if after.is_null() {
-			after = Value::Map(default());
-		}
 		match after == before {
 			true => OK,
 			false => self.replace(after.into_map()?).await,
@@ -206,12 +216,12 @@ impl UserPlace {
 
 /// The bindings and events reading and writing through a [`UserPlace`].
 impl UserPlace {
-	/// Observer: answer an [`EditUserField`] from the place it reaches.
-	pub(super) fn answer(ev: On<EditUserField>, mut commands: Commands) {
+	/// Observer: answer an [`AccessUserField`] from the place it reaches.
+	pub(super) fn answer(ev: On<AccessUserField>, mut commands: Commands) {
 		let Some(reply) = ev.reply.claim() else {
 			return;
 		};
-		let EditUserField {
+		let AccessUserField {
 			entity,
 			component,
 			path,
@@ -229,22 +239,9 @@ impl UserPlace {
 						.ok()
 						.cloned()
 						.xok(),
-					UserFieldOp::Set(value) => {
+					op => {
 						Self::release(&world, entity, &def, &path).await;
-						place
-							.edit(|fields| {
-								*fields.init_field(&path, &Value::Null)? =
-									value;
-								OK
-							})
-							.await?;
-						None.xok()
-					}
-					UserFieldOp::Unset => {
-						Self::release(&world, entity, &def, &path).await;
-						place
-							.edit(|fields| fields.unset_field(&path, None))
-							.await?;
+						place.edit(|fields| op.apply(fields, &path)).await?;
 						None.xok()
 					}
 				}

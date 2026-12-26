@@ -106,12 +106,12 @@ impl AsyncWorld {
 	/// use bevy::platform::sync::atomic::Ordering;
 	/// use beet_async::prelude::*;
 	///
-	/// struct MySyncPoint;
+	/// struct ExampleSyncPoint;
 	/// static ACCESS_RAN: AtomicBool = AtomicBool::new(false);
 	/// fn main() {
 	///   let mut app = App::new();
 	///   app.add_plugins((AsyncPlugin::default(), ScheduleRunnerPlugin::default(), TaskPoolPlugin::default()));
-	///   app.add_systems(Update, async_world_sync_point::<MySyncPoint>);
+	///   app.add_systems(Update, async_world_sync_point::<ExampleSyncPoint>);
 	///   app.add_systems(Startup, move |world: Res<AsyncWorld>| {
 	///       let world = world.clone();
 	///       // `spawn_local`: the sync point ticks this thread's executor, so the
@@ -119,7 +119,7 @@ impl AsyncWorld {
 	///       // races it, needing more updates.
 	///       AsyncComputeTaskPool::get().spawn_local(async move {
 	///           let system_state = world.system_state::<Commands>();
-	///           system_state.bridge(MySyncPoint, |mut commands: Commands| {
+	///           system_state.bridge(ExampleSyncPoint, |mut commands: Commands| {
 	///               commands.spawn_empty();
 	///               ACCESS_RAN.store(true, Ordering::Relaxed);
 	///           }).await.unwrap();

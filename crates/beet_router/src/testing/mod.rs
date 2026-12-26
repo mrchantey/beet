@@ -7,10 +7,11 @@
 //! its text, type, press a key, wait for text and for its absence, read a
 //! document from the published store), instantiated once per surface:
 //! [`TuiHost`] boots the entry into an in-process terminal and drives it
-//! with terminal bytes, [`BrowserHost`] serves it as the binary does and
+//! with terminal bytes, [`PixelHost`] onto the pixels a window shows and
+//! drives it with the messages a window writes, [`BrowserHost`] serves it as the binary does and
 //! drives a real tab with trusted input. Each host's own methods stay
 //! reachable for a case that inspects what only its surface can, the world
-//! in a terminal, adoption and the network in a browser.
+//! in a terminal or in pixels, adoption and the network in a browser.
 //!
 //! An example is booted from an in-memory copy of its files
 //! ([`ExampleStore`]), so every case is a first boot over the authored files
@@ -24,7 +25,11 @@
 //! ```
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 mod browser_host;
+#[cfg(any(feature = "tui", all(feature = "pixel", feature = "surface_input")))]
+mod entry_host;
 mod example_store;
+#[cfg(all(feature = "pixel", feature = "surface_input"))]
+mod pixel_host;
 #[cfg(all(
 	feature = "pds_host",
 	feature = "sqlite",
@@ -36,7 +41,14 @@ mod surface_host;
 mod tui_host;
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 pub use browser_host::*;
+#[cfg(any(
+	feature = "tui",
+	all(feature = "pixel", feature = "surface_input")
+))]
+pub use entry_host::*;
 pub use example_store::*;
+#[cfg(all(feature = "pixel", feature = "surface_input"))]
+pub use pixel_host::*;
 #[cfg(all(
 	feature = "pds_host",
 	feature = "sqlite",

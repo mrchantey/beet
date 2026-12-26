@@ -17,14 +17,14 @@
 //! use beet_core::prelude::*;
 //!
 //! #[derive(Reflect)]
-//! struct MyRequest {
+//! struct ExampleRequest {
 //!     name: String,
 //!     count: u32,
 //!     enabled: Option<bool>,
 //! }
 //!
 //! // A JSON Schema object with properties, required fields, etc.
-//! let schema = JsonSchema::new::<MyRequest>().unwrap();
+//! let schema = JsonSchema::new::<ExampleRequest>().unwrap();
 //! ```
 use crate::prelude::*;
 use bevy::reflect::TypeInfo;
@@ -417,8 +417,8 @@ fn string_schema(schema: &StringSchema) -> Map {
 }
 
 /// The value a commit assigns when the field is absent, the only
-/// [`OnMissing`] arm JSON Schema can state. `Error` is the absence of a default
-/// and `Computed` runs a script, neither of which is a `default` keyword.
+/// [`OnMissing`] arm JSON Schema can state: `Error` is the absence of a default
+/// and `Zero` the schema's own.
 fn default_of(field: &NamedFieldSchema) -> Option<&Value> {
 	match &field.on_missing {
 		Some(OnMissing::Default(value)) => Some(value),
@@ -867,7 +867,7 @@ mod test {
 	}
 
 	/// A field whose commit policy assigns a value states it as the `default`
-	/// keyword. `Error` and `Computed` have no such value to state.
+	/// keyword. `Error` has no such value to state.
 	#[crate::test]
 	fn a_field_default_is_exported() {
 		let schema = ValueSchema::Struct(StructSchema {

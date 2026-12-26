@@ -565,9 +565,13 @@ impl CloudflareDeployCredential {
 		let (id, value) = mint
 			.create_token(&account, terms.body(name, lowered.to_json()))
 			.await?;
-		let (url, what) = Self::deploy_proof(lowered)?;
-		mint.prove_or_discard(&account, &id, &value, url, what)
-			.await?;
+		mint.prove_or_discard(
+			&account,
+			&id,
+			&value,
+			&TokenProof::deploy(lowered)?,
+		)
+		.await?;
 		document.set(
 			&identity,
 			group,
@@ -665,15 +669,14 @@ impl CloudflareDeployCredential {
 		let terms = terms.elevated(Timestamp::now());
 		// settled before the mint, so nothing fallible but the proof, which
 		// discards on failure, comes between the token and its deletion
-		let (url, what) = Self::deploy_proof(&elevated)?;
+		let proof = TokenProof::deploy(&elevated)?;
 		// a token a crash left behind is never the one this run holds
 		let leftover = mint.find_tokens(&account, &name).await?;
 		mint.delete_others(&account, &leftover, "").await?;
 		let (id, value) = mint
 			.create_token(&account, terms.body(&name, elevated.to_json()))
 			.await?;
-		mint.prove_or_discard(&account, &id, &value, url, what)
-			.await?;
+		mint.prove_or_discard(&account, &id, &value, &proof).await?;
 		let line = format!(
 			"{name} ({id}) minted for this deploy, which also holds {}",
 			lowered
@@ -740,60 +743,6 @@ impl CloudflareDeployCredential {
 			"verifying the sealed token",
 		)
 		.await
-	}
-
-	/// Prove a freshly minted token before anything relies on it, with a read
-	/// `what` describes: one page of the zone's records for a token that
-	/// deploys, its own verify for one scoped to a bucket's objects (whose S3
-	/// pair is a derivation no bearer call can exercise).
-	///
-	/// Retried rather than slept through, since a new token answers `1000
-	/// Invalid API Token` for a few seconds. A failure here leaves the previous
-	/// credential in place, sealed or parked.
-	async fn prove_token(value: &str, url: String, what: &str) -> Result {
-		const ATTEMPTS: usize = 10;
-		let mut last = None;
-		for attempt in 0..ATTEMPTS {
-			match cloudflare_api_ext::send(
-				Request::get(url.clone()).with_auth_bearer(value),
-				"proving the minted token",
-			)
-			.await
-			{
-				Ok(_) => return OK,
-				Err(err) => {
-					last = Some(err);
-					time_ext::sleep_secs(1 + attempt as u64 / 3).await;
-				}
-			}
-		}
-		bevybail!(
-			"the minted token never managed to {what}, so nothing was sealed or \
-			parked and the previous one is untouched: {}",
-			last.map(|err| err.to_string()).unwrap_or_default()
-		)
-	}
-
-	/// Where a deploy token proves itself: one page of the zone's records, the
-	/// read every plan of it makes, or its own verify when it is scoped to no
-	/// zone at all.
-	fn deploy_proof(
-		lowered: &CloudflareDeployToken,
-	) -> Result<(String, &'static str)> {
-		match lowered.zones().values().next() {
-			Some(zone) => (
-				format!("{API_BASE}/zones/{zone}/dns_records?per_page=1"),
-				"read the zone's records",
-			),
-			None => (
-				format!(
-					"{API_BASE}/accounts/{}/tokens/verify",
-					lowered.account()?
-				),
-				"verify itself",
-			),
-		}
-		.xok()
 	}
 
 	/// Converge the token of every `<R2BucketBlock/>` this launch declares as
@@ -906,8 +855,7 @@ impl CloudflareDeployCredential {
 			&account,
 			&id,
 			&value,
-			format!("{API_BASE}/accounts/{account}/tokens/verify"),
-			"verify itself",
+			&TokenProof::bucket(&account, block.bucket_name(stack)),
 		)
 		.await?;
 		// the SECRET half first, and the order is the recovery: a failure
@@ -1026,6 +974,131 @@ impl CloudflareDeployCredential {
 	/// SHA-256 of the token value, so neither half survives the other.
 	#[cfg(feature = "cloudflare_dns")]
 	fn bucket_roll() -> SecretRoll { SecretRoll::Elevated }
+}
+
+/// How a freshly minted token proves itself before anything relies on it.
+///
+/// Cloudflare's api and R2's S3 api each learn a new token in their own time,
+/// refusing it until then (`1000 Invalid API Token`, a bare `401`), so a token
+/// reaching a bucket's objects proves itself at both.
+struct TokenProof {
+	/// The read made with the token as the bearer.
+	url: String,
+	/// What that read does, completing `never managed to ..`.
+	what: &'static str,
+	/// A bucket whose objects the token reaches, asked for over the S3 api.
+	bucket: Option<S3Store>,
+}
+
+impl TokenProof {
+	/// The tries each api has to learn the token, a little over a minute.
+	const ATTEMPTS: usize = 20;
+	/// The answers in a row R2 must recognize the pair in, since one alone
+	/// says nothing of the next.
+	const STREAK: usize = 3;
+
+	/// The proof of a token that deploys: one page of the zone's records, the
+	/// read every plan of it makes, or its own verify when it is scoped to no
+	/// zone at all, then a bucket it writes, if any.
+	fn deploy(lowered: &CloudflareDeployToken) -> Result<Self> {
+		let bucket = match lowered.buckets().keys().next() {
+			Some(bucket) => {
+				S3Store::r2(lowered.account()?, bucket.clone()).xsome()
+			}
+			None => None,
+		};
+		let (url, what) = match lowered.zones().values().next() {
+			Some(zone) => (
+				format!("{API_BASE}/zones/{zone}/dns_records?per_page=1"),
+				"read the zone's records",
+			),
+			None => (Self::verify_url(lowered.account()?), "verify itself"),
+		};
+		Self { url, what, bucket }.xok()
+	}
+
+	/// The proof of a token scoped to the objects of `bucket`: its own verify,
+	/// then the bucket.
+	#[cfg(feature = "cloudflare_dns")]
+	fn bucket(account: &str, bucket: impl Into<SmolStr>) -> Self {
+		Self {
+			url: Self::verify_url(account),
+			what: "verify itself",
+			bucket: Some(S3Store::r2(account, bucket)),
+		}
+	}
+
+	fn verify_url(account: &str) -> String {
+		format!("{API_BASE}/accounts/{account}/tokens/verify")
+	}
+
+	/// Prove the token `id`, whose value is `value`. A failure leaves the
+	/// previous credential in place, sealed or parked.
+	async fn run(&self, id: &str, value: &str) -> Result {
+		Self::retry(self.what, 1, || {
+			cloudflare_api_ext::send(
+				Request::get(self.url.clone()).with_auth_bearer(value),
+				"proving the minted token",
+			)
+		})
+		.await?;
+		let Some(bucket) = &self.bucket else {
+			return OK;
+		};
+		Self::recognized(bucket.clone().with_credentials(AwsCredentials::new(
+			id,
+			cloudflare_api_ext::derive_secret_key(value),
+		)))
+		.await
+	}
+
+	/// Wait until R2 recognizes the pair `bucket` signs with. Any answer but a
+	/// `401` or a fault does: a stage's first deploy proves its token before
+	/// the bucket exists, and a pair R2 knows is answered `404` or `403`.
+	async fn recognized(bucket: S3Store) -> Result {
+		Self::retry("reach R2", Self::STREAK, || async {
+			match bucket.store_exists().await {
+				Err(err)
+					if !AwsError::of(&err).is_some_and(|err| {
+						err.status() != 401 && !err.is_retryable()
+					}) =>
+				{
+					Err(err)
+				}
+				_ => OK,
+			}
+		})
+		.await
+	}
+
+	/// Run `ask` until it succeeds `streak` times in a row, retried rather
+	/// than slept through.
+	async fn retry<T, Fut: Future<Output = Result<T>>>(
+		what: &str,
+		streak: usize,
+		ask: impl Fn() -> Fut,
+	) -> Result {
+		let mut last = None;
+		let mut held = 0;
+		for attempt in 0..Self::ATTEMPTS {
+			match ask().await {
+				Ok(_) => held += 1,
+				Err(err) => {
+					held = 0;
+					last = Some(err);
+				}
+			}
+			if held == streak {
+				return OK;
+			}
+			time_ext::sleep_secs(1 + attempt as u64 / 3).await;
+		}
+		bevybail!(
+			"the minted token never managed to {what}, so nothing was sealed or \
+			parked and the previous one is untouched: {}",
+			last.map(|err| err.to_string()).unwrap_or_default()
+		)
+	}
 }
 
 /// The mint token one run acts as: taken for the run and written nowhere.
@@ -1170,7 +1243,7 @@ impl MintToken {
 		}
 	}
 
-	/// [`CloudflareDeployCredential::prove_token`], deleting the new token `id`
+	/// Run `proof` for the new token `id`, deleting it
 	/// when it fails: unproven and unsealed, it would stay live beside the
 	/// token it was to replace, under the same name, with a value nobody holds.
 	async fn prove_or_discard(
@@ -1178,12 +1251,9 @@ impl MintToken {
 		account: &str,
 		id: &str,
 		value: &str,
-		url: String,
-		what: &str,
+		proof: &TokenProof,
 	) -> Result {
-		let Err(err) =
-			CloudflareDeployCredential::prove_token(value, url, what).await
-		else {
+		let Err(err) = proof.run(id, value).await else {
 			return OK;
 		};
 		match self.delete_token(account, id).await {
@@ -1605,6 +1675,52 @@ mod test {
 			.address(&block.secret_key_secret())
 			.as_str()
 			.xpect_contains("/mail/prod/cold-backups-secret-access-key");
+	}
+
+	/// A pair R2 has not learned yet is waited for, and one it knows is proven
+	/// by whatever it answers, ie `404` before the bucket exists.
+	///
+	/// REGRESSION: a new token was proven at Cloudflare's api alone, so an
+	/// elevated deploy's first read of its package store answered 401.
+	#[beet_core::test]
+	async fn waits_for_r2_to_learn_the_token() {
+		use std::io::Read;
+		use std::io::Write;
+		let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		let endpoint = format!("http://{}", listener.local_addr().unwrap());
+		let server = std::thread::spawn(move || {
+			[
+				"401 Unauthorized",
+				"404 Not Found",
+				"403 Forbidden",
+				"200 OK",
+			]
+			.into_iter()
+			.map(|status| {
+				let (mut stream, _) = listener.accept().unwrap();
+				let mut request = Vec::new();
+				let mut chunk = [0; 1024];
+				while !request.ends_with(b"\r\n\r\n") {
+					let read = stream.read(&mut chunk).unwrap();
+					request.extend_from_slice(&chunk[..read]);
+				}
+				write!(
+					stream,
+					"HTTP/1.1 {status}\r\ncontent-length: 0\r\n\
+						connection: close\r\n\r\n"
+				)
+				.unwrap();
+			})
+			.count()
+		});
+		super::TokenProof::recognized(
+			S3Store::new("package", "auto")
+				.with_endpoint(endpoint)
+				.with_credentials(AwsCredentials::new("id", "secret")),
+		)
+		.await
+		.unwrap();
+		server.join().unwrap().xpect_eq(4);
 	}
 
 	/// The steps an operator is relayed to run an elevated deploy, rendered

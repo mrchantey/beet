@@ -139,9 +139,63 @@ impl SeedFile {
 		RecordId::inline(path.clone().into(), vec![EntityKey::ROOT])
 	}
 
+	/// The document the `bytes` of the package's file at `path` hold, every
+	/// document its schema names package absolute.
+	///
+	/// ## Errors
+	/// Errors where the bytes are no [`SeedDocument`].
+	pub fn decode(
+		path: &FwdPath,
+		bytes: impl Into<Bytes>,
+	) -> Result<SeedDocument> {
+		let mut document =
+			MediaBytes::new(super::document_media_type(path), bytes)
+				.deserialize::<SeedDocument>()?;
+		document.schema = document.schema.resolve_documents(path)?;
+		document.xok()
+	}
+
+	/// Write `document` as the file `blob`, its author's commit: a new file
+	/// with `create`, else into the file held.
+	///
+	/// ## Errors
+	/// Errors where a new file is already held, or one written into is not.
+	pub async fn write(
+		blob: &Blob,
+		document: &SeedDocument,
+		create: bool,
+	) -> Result {
+		Self::assert_target(blob, create).await?;
+		let (_, bytes) = document
+			.to_bytes(super::document_media_type(blob.path()))?
+			.take();
+		blob.insert(bytes).await
+	}
+
+	/// Assert `blob` is held, or with `create` that it is not.
+	async fn assert_target(blob: &Blob, create: bool) -> Result {
+		let path = blob.path();
+		match (create, blob.exists().await?) {
+			(true, true) => HttpError::new(
+				StatusCode::CONFLICT,
+				format!("`{path}` is held: a new file takes a name of its own"),
+			)
+			.xmap(|err| Err(err.into())),
+			(false, false) => HttpError::new(
+				StatusCode::NOT_FOUND,
+				format!("the package holds no `{path}` to commit into"),
+			)
+			.xmap(|err| Err(err.into())),
+			_ => OK,
+		}
+	}
+
 	/// Write `entity`'s file as its author's: a seed's [`RecordDefault`], a
 	/// schema document's [`Record`], under its [`DocumentSchema`]. A user's
 	/// write never comes through here.
+	///
+	/// ## Errors
+	/// Errors where the package no longer holds the file.
 	pub async fn commit(entity: AsyncEntity) -> Result {
 		let (seed, blob) = entity
 			.with(|entity| -> Result<(SeedFile, Blob)> {
@@ -157,6 +211,7 @@ impl SeedFile {
 					.xok()
 			})
 			.await??;
+		Self::assert_target(&blob, false).await?;
 		let (trigger, last_written) = (seed.write_trigger, seed.last_written);
 		trigger
 			.run_flush(async move || {

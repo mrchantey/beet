@@ -34,9 +34,9 @@ pub use live_page::*;
 mod url_mount;
 pub use url_mount::*;
 #[cfg(feature = "json")]
-mod caller_standing;
+mod caller_access;
 #[cfg(feature = "json")]
-pub(crate) use caller_standing::*;
+pub(crate) use caller_access::*;
 // each server island on a page resolved as its preparation's caller asks
 mod island_step;
 pub use island_step::IslandFallbacks;
@@ -115,6 +115,7 @@ pub use serve_tables::*;
 mod serve_records;
 #[cfg(all(feature = "json", feature = "scene"))]
 pub use serve_records::*;
+// who may start something of the machine's own over a route
 // what its runtime does for them while their devices are off
 #[cfg(all(feature = "background", feature = "scene"))]
 mod serve_background;
@@ -122,8 +123,13 @@ mod serve_background;
 pub use serve_background::*;
 // a shell kept running by the runtime, opened, read and worked by its owner
 #[cfg(all(feature = "std", feature = "json"))]
-mod shell;
+mod opened_to;
 #[cfg(all(feature = "std", feature = "json"))]
+pub use opened_to::*;
+// a shell kept running by the runtime, opened, read and worked by its owner
+#[cfg(feature = "shell")]
+mod shell;
+#[cfg(feature = "shell")]
 pub use shell::*;
 // the verbs copying a partition between table stores, comparing two, and
 // exporting one to a file

@@ -24,6 +24,8 @@ pub(crate) struct SceneSet {
 	/// Each dependency's document in reach, by that name, with its package
 	/// record, which holds what that package's compile derived of it.
 	pub dependencies: BTreeMap<FwdPath, DependencyDocument>,
+	/// Every shape a schema of the package names by its def id.
+	pub schema_defs: SchemaDefs,
 }
 
 /// What one document brings to every load set holding it.
@@ -191,9 +193,11 @@ impl SceneSet {
 
 	/// The by-location index of every scene in reach: each document's
 	/// [`DocumentSchema`] by its path, one declaring no field recorded as such, so a
-	/// reference resolving to neither is missing.
+	/// reference resolving to neither is missing, and each shape named by its
+	/// def id.
 	pub fn schemas(&self) -> Result<SchemaRegistry> {
 		let mut schemas = SchemaRegistry::default();
+		self.schema_defs.register(&mut schemas);
 		for (path, record) in &self.records {
 			match record.try_get::<DocumentSchema>()? {
 				Some(props) => {
@@ -203,6 +207,57 @@ impl SceneSet {
 			}
 		}
 		schemas.xok()
+	}
+
+	/// The fields the document at `path` declares, each document they name
+	/// read into them ([`inlined`](Self::inlined)). `None` where it declares
+	/// no field.
+	///
+	/// ## Errors
+	/// Errors as [`inlined`](Self::inlined) does.
+	#[cfg(feature = "compile")]
+	pub fn shape_of(
+		&self,
+		path: &FwdPath,
+		offered: &BTreeMap<FwdPath, DefId>,
+	) -> Result<Option<ValueSchema>> {
+		self.named_schema(path, offered)?
+			.map(|schema| self.inlined(schema, path, offered))
+			.transpose()
+	}
+
+	/// `schema`, written in the document at `path`, with each document it
+	/// names read into it, an object named by the def id `offered` gives its
+	/// document, else by the document's name.
+	///
+	/// ## Errors
+	/// Errors when a document named declares no field or names itself.
+	#[cfg(feature = "compile")]
+	pub fn inlined(
+		&self,
+		schema: ValueSchema,
+		path: &FwdPath,
+		offered: &BTreeMap<FwdPath, DefId>,
+	) -> Result<ValueSchema> {
+		schema.resolve_documents(path)?.inline_documents(&|path| {
+			self.named_schema(path, offered).ok().flatten()
+		})
+	}
+
+	/// The fields the document at `path` declares, named by its def id where
+	/// it is offered under one.
+	#[cfg(feature = "compile")]
+	fn named_schema(
+		&self,
+		path: &FwdPath,
+		offered: &BTreeMap<FwdPath, DefId>,
+	) -> Result<Option<ValueSchema>> {
+		self.meta::<DocumentSchema>(path)?
+			.map(|fields| match offered.get(path) {
+				Some(def) => fields.schema.with_name(def.as_str()),
+				None => fields.schema,
+			})
+			.xok()
 	}
 
 	/// The chain of root schemas from `path` back to itself, for the refusal.
@@ -499,6 +554,7 @@ impl SceneSet {
 					documents,
 					scenes: &self.records,
 					dependencies: &self.dependencies,
+					schema_defs: &self.schema_defs,
 					meta,
 				})
 				.map_err(|err| {

@@ -1,0 +1,138 @@
+[
+{
+	"name": "open",
+	"cursor": [
+		0,
+		1
+	],
+	"alternate_screen": true,
+	"app_cursor": true,
+	"mouse": false,
+	"sgr_mouse": false,
+	"rows": [
+		"\u001b[7m  GNU nano 7.2                       borscht.rs                                 ",
+		"\u001b[0m//! Borscht, by the bowl.               ",
+		"use std::fmt;       ",
+		"",
+		"/// How the beets are cut.              ",
+		"#[derive(Debug, Clone, PartialEq)]      ",
+		"pub enum Cut {      ",
+		"        Grated,     ",
+		"        Diced(u32), ",
+		"}                   ",
+		"",
+		"pub struct Borscht {                    ",
+		"        pub cut: Cut,                   ",
+		"        pub bowls: u32, // one each     ",
+		"}                   ",
+		"",
+		"impl fmt::Display for Borscht {         ",
+		"        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {                  ",
+		"                write!(f, \"{} bowls of borscht, {:?}\", self.bowls, self.cut)    ",
+		"        }           ",
+		"}                   ",
+		"                               \u001b[7m[ Read 29 lines ]\u001b[0m                                ",
+		"\u001b[7m^G\u001b[0m Help      \u001b[7m^O\u001b[0m Write Out \u001b[7m^W\u001b[0m Where Is  \u001b[7m^K\u001b[0m Cut       \u001b[7m^T\u001b[0m Execute   \u001b[7m^C\u001b[0m Location    ",
+		"\u001b[7m^X\u001b[0m Exit      \u001b[7m^R\u001b[0m Read File \u001b[7m^\\\u001b[0m Replace   \u001b[7m^U\u001b[0m Paste     \u001b[7m^J\u001b[0m Justify   \u001b[7m^/\u001b[0m Go To Line  "
+	]
+},
+{
+	"name": "edited",
+	"cursor": [
+		0,
+		3
+	],
+	"alternate_screen": true,
+	"app_cursor": true,
+	"mouse": false,
+	"sgr_mouse": false,
+	"rows": [
+		"\u001b[7m  GNU nano 7.2                       borscht.rs                       Modified  ",
+		"\u001b[0muse std::fmt;       ",
+		"//! Borscht, by the bowl.               ",
+		"",
+		"/// How the beets are cut.              ",
+		"#[derive(Debug, Clone, PartialEq)]      ",
+		"pub enum Cut {      ",
+		"        Grated,     ",
+		"        Diced(u32), ",
+		"}                   ",
+		"",
+		"pub struct Borscht {                    ",
+		"        pub cut: Cut,                   ",
+		"        pub bowls: u32, // one each     ",
+		"}                   ",
+		"",
+		"impl fmt::Display for Borscht {         ",
+		"        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {                  ",
+		"                write!(f, \"{} bowls of borscht, {:?}\", self.bowls, self.cut)    ",
+		"        }           ",
+		"}                   ",
+		"",
+		"\u001b[7m^G\u001b[0m Help      \u001b[7m^O\u001b[0m Write Out \u001b[7m^W\u001b[0m Where Is  \u001b[7m^K\u001b[0m Cut       \u001b[7m^T\u001b[0m Execute   \u001b[7m^C\u001b[0m Location    ",
+		"\u001b[7m^X\u001b[0m Exit      \u001b[7m^R\u001b[0m Read File \u001b[7m^\\\u001b[0m Replace   \u001b[7m^U\u001b[0m Paste     \u001b[7m^J\u001b[0m Justify   \u001b[7m^/\u001b[0m Go To Line  "
+	]
+},
+{
+	"name": "narrow",
+	"cursor": [
+		0,
+		3
+	],
+	"alternate_screen": true,
+	"app_cursor": true,
+	"mouse": false,
+	"sgr_mouse": false,
+	"rows": [
+		"\u001b[7m  GNU nano 7.2             borscht.rs             Modified  ",
+		"\u001b[0m        }      ",
+		"}              ",
+		"",
+		"fn main() {    ",
+		"        let soup = Borscht { cut: Cut::Diced(4), bowls: 12 \u001b[7m>",
+		"\u001b[0m        println!(\"{soup}\");   ",
+		"        // 甜菜 is beet, and so is beterraba                ",
+		"        for bowl in 0..soup.bowls {                         ",
+		"                println!(\"bowl {bowl} is served with a spoo\u001b[7m>",
+		"\u001b[0m        }      ",
+		"}              ",
+		"",
+		"",
+		"",
+		"",
+		"\u001b[7m^G\u001b[0m Help     \u001b[7m^O\u001b[0m Write Out\u001b[7m^W\u001b[0m Where Is \u001b[7m^K\u001b[0m Cut      \u001b[7m^T\u001b[0m Execute  ",
+		"\u001b[7m^X\u001b[0m Exit     \u001b[7m^R\u001b[0m Read File\u001b[7m^\\\u001b[0m Replace  \u001b[7m^U\u001b[0m Paste    \u001b[7m^J\u001b[0m Justify  "
+	]
+},
+{
+	"name": "returned",
+	"cursor": [
+		19,
+		1
+	],
+	"alternate_screen": false,
+	"app_cursor": false,
+	"mouse": false,
+	"sgr_mouse": false,
+	"rows": [
+		"\u001b[1m\u001b[32mguest@beetmania\u001b[0m:\u001b[38;5;69m~\u001b[39m# nano --ignorercfiles borscht.rs          ",
+		"\u001b[1m\u001b[32mguest@beetmania\u001b[0m:\u001b[38;5;69m~\u001b[39m#            ",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		""
+	]
+}
+]

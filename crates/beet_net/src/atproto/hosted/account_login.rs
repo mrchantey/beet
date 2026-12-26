@@ -276,6 +276,21 @@ impl TryLimit {
 		most: 6,
 		window: Duration::from_hours(1),
 	};
+
+	/// Refuse what was done too often at `now`, saying `why`, until
+	/// `until`.
+	pub fn exceeded(why: &str, until: Timestamp, now: Timestamp) -> BevyError {
+		let wait = SpaceToken::secs(until)
+			.saturating_sub(SpaceToken::secs(now))
+			.max(1);
+		PdsRefusal::new(
+			"RateLimitExceeded",
+			format!("{why}, try again in {} minutes", wait.div_ceil(60)),
+		)
+		.with_status(StatusCode::TOO_MANY_REQUESTS)
+		.with_header("retry-after", wait.to_string())
+		.into()
+	}
 }
 
 /// How often one thing was tried lately, in the host's partition.
@@ -719,6 +734,67 @@ impl PdsHost {
 			.await
 	}
 
+	/// Every sign in to another account of this host that rests on one to
+	/// `approver`, ie an app they let act as a group, each with that account,
+	/// the latest first. One stays listed once they are no member of the
+	/// group, when it can do nothing.
+	pub async fn approved_sign_ins(
+		&self,
+		approver: &Did,
+	) -> Result<Vec<(Did, HostedSignIn)>> {
+		let mut held = Vec::new();
+		for did in self.approved_accounts(approver).await? {
+			match self.sign_ins(&did).await {
+				Ok(sign_ins) => held.extend(
+					sign_ins
+						.into_iter()
+						.filter(|sign_in| sign_in.rests_on.contains(approver))
+						.map(|sign_in| (did.clone(), sign_in)),
+				),
+				// deleted since, and its sign ins with it
+				Err(err) if PdsRefusal::of(&err).is_some() => {}
+				Err(err) => return Err(err),
+			}
+		}
+		held.sort_by(|(_, first), (_, second)| {
+			second.created.cmp(&first.created)
+		});
+		held.xok()
+	}
+
+	/// End the sign in `id`, one of `approver`'s
+	/// [`approved_sign_ins`](Self::approved_sign_ins).
+	///
+	/// ## Errors
+	/// Errors where it is none of them.
+	pub async fn end_approved_sign_in(
+		&self,
+		approver: &Did,
+		id: &str,
+	) -> Result {
+		let (did, _) = self
+			.approved_sign_ins(approver)
+			.await?
+			.into_iter()
+			.find(|(_, sign_in)| sign_in.id == id)
+			.ok_or_else(|| {
+				PdsRefusal::invalid("you let in no such sign in, or it ended")
+			})?;
+		self.end_sign_in(&did, id).await
+	}
+
+	/// Every account a sign in to `approver` let someone in to, one it lets
+	/// nobody in to any more among them.
+	async fn approved_accounts(&self, approver: &Did) -> Result<BTreeSet<Did>> {
+		self.rows()
+			.table::<HostedApprovals>()
+			.get(approver.as_str())
+			.await?
+			.map(|row| row.accounts)
+			.unwrap_or_default()
+			.xok()
+	}
+
 	/// End every sign in to `did` but `kept`, among them any that one of
 	/// them lets in as this is done, and every one to another account that
 	/// `did` [approved](Self::end_approved).
@@ -765,13 +841,8 @@ impl PdsHost {
 	/// ## Errors
 	/// Errors where any account's sign ins may stand still.
 	pub(super) async fn end_approved(&self, approver: &Did) -> Result {
-		let row = self
-			.rows()
-			.table::<HostedApprovals>()
-			.get(approver.as_str())
-			.await?;
 		let mut ended = OK;
-		for did in row.into_iter().flat_map(|row| row.accounts) {
+		for did in self.approved_accounts(approver).await? {
 			match self.end_resting_on(&did, approver).await {
 				// deleted since, and its sign ins with it
 				Err(err) if PdsRefusal::of(&err).is_some() => {}
@@ -823,19 +894,11 @@ impl PdsHost {
 						expiry: now + limit.window,
 					});
 				if row.count >= limit.most {
-					let wait = SpaceToken::secs(row.expiry)
-						.saturating_sub(SpaceToken::secs(now))
-						.max(1);
-					return Err(PdsRefusal::new(
-						"RateLimitExceeded",
-						format!(
-							"too many tries, try again in {} minutes",
-							wait.div_ceil(60)
-						),
-					)
-					.with_status(StatusCode::TOO_MANY_REQUESTS)
-					.with_header("retry-after", wait.to_string())
-					.into());
+					return Err(TryLimit::exceeded(
+						"too many tries",
+						row.expiry,
+						now,
+					));
 				}
 				row.count += 1;
 				table.put_if(row, precondition).await?;

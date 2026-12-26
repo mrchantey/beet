@@ -1,15 +1,21 @@
 //! The pixel surface end to end: a tree laid out in pixels, painted as a
 //! png, damaged only where it changed, hit by the inline text under a point,
 //! drawing svg as resvg does and rendered as a document.
+use super::paint_pixels;
 use crate::prelude::*;
+use crate::render::layout::layout_nodes;
+use crate::render::layout::measure_nodes;
+use crate::render::layout::surfaces_changed;
 use crate::style::material::MaterialStylePlugin;
 use crate::style::material::classes;
 use crate::style::material::geometry;
 use crate::style::properties::*;
 use crate::style::*;
 use beet_core::prelude::*;
+use bevy::ecs::relationship::Relationship;
 use bevy::math::IRect;
 use bevy::math::IVec2;
+use bevy::math::URect;
 use bevy::math::UVec2;
 
 /// A world painting pixel surfaces in the material theme, `rules` added.
@@ -39,6 +45,21 @@ fn paint(world: &mut World, size: UVec2, bundle: impl Bundle) -> Entity {
 fn raster(world: &World, root: Entity) -> Raster {
 	let buffer = world.get::<PixelBuffer>(root).unwrap();
 	Raster::from_rgba(buffer.size(), &buffer.to_rgba()).unwrap()
+}
+
+/// Each run of text painted, in paint order.
+fn painted_texts(world: &World, root: Entity) -> Vec<String> {
+	world
+		.get::<PixelBuffer>(root)
+		.unwrap()
+		.painted()
+		.unwrap()
+		.paints()
+		.filter_map(|paint| match &paint.primitive {
+			Primitive::Glyphs { text, .. } => Some(text.trim().to_string()),
+			_ => None,
+		})
+		.collect()
 }
 
 /// The text node holding `text`.
@@ -215,6 +236,247 @@ fn a_changed_label_damages_only_its_rectangle() {
 		.xpect_true();
 }
 
+#[beet_core::test]
+fn a_changed_word_damages_none_of_its_paragraph() {
+	let mut world = world(vec![]);
+	let root = paint(&mut world, UVec2::new(100, 120), rsx! {
+		<p>"clicked " "7" " times, and counting"</p>
+	});
+	world.get_mut::<PixelBuffer>(root).unwrap().take_damage();
+	let word = text_node(&mut world, "7");
+	world.entity_mut(word).insert(Value::str("8"));
+	world.run_schedule(PostParseTree);
+	let drawn = world
+		.query::<&InlineRects>()
+		.iter(&world)
+		.flat_map(|spans| spans.0.clone())
+		.filter(|(span, _)| *span == word)
+		.map(|(_, rect)| rect)
+		.collect::<Vec<_>>();
+	drawn.len().xpect_eq(1);
+	world
+		.get_mut::<PixelBuffer>(root)
+		.unwrap()
+		.take_damage()
+		.xpect_eq(drawn);
+}
+
+/// A page of everything a decoration, a transition or the layout writes to.
+fn busy_page(world: &mut World) -> Entity {
+	paint(world, UVec2::new(300, 1000), rsx! {
+		<main>
+			<p>"go to "<a href="/beet">"beet"</a></p>
+			<button class="btn-filled">"Press"</button>
+			<ul><li>"one"</li><li>"two"</li></ul>
+			<hr/>
+			<details><summary>"More"</summary><p>"body"</p></details>
+			<table class="table-vertical-borders">
+				<tr><td>"a"</td><td>"b"</td></tr>
+			</table>
+			<input type="checkbox"/>
+			<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>
+		</main>
+	})
+}
+
+/// Whether a surface moved since this was last asked.
+fn moved(world: &mut World) -> bool {
+	world.run_system_cached(surfaces_changed).unwrap()
+}
+
+/// A page nothing changes settles, so its frames lay out and paint nothing.
+#[beet_core::test]
+fn a_still_page_settles() {
+	let mut world = world(vec![]);
+	busy_page(&mut world);
+	// the first frames write what they resolved, the last of it seen after
+	for _ in 0..4 {
+		world.run_schedule(PostParseTree);
+	}
+	moved(&mut world);
+	world.run_schedule(PostParseTree);
+	moved(&mut world).xpect_false();
+}
+
+/// Each kind of change reaches the surface on its own frame, leaving nothing
+/// for a layout and paint run regardless to find.
+#[beet_core::test]
+fn every_change_reaches_a_still_page() {
+	fn tagged(world: &mut World, tag: &str) -> Entity {
+		world
+			.query::<(Entity, &Element)>()
+			.iter(world)
+			.find(|(_, element)| element.tag() == tag)
+			.map(|(entity, _)| entity)
+			.unwrap()
+	}
+	/// The field holding the number.
+	#[cfg(feature = "keyboard")]
+	fn number(world: &mut World) -> Entity {
+		world
+			.query::<(Entity, &Value)>()
+			.iter(world)
+			.find(|(_, value)| **value == Value::Int(52))
+			.map(|(entity, _)| entity)
+			.unwrap()
+	}
+	#[allow(unused_mut)]
+	let mut changes: Vec<(&str, fn(&mut World, Entity))> = vec![
+		("text", |world, _| {
+			let text = text_node(world, "one");
+			world.entity_mut(text).insert(Value::str("changed"));
+		}),
+		("class", |world, _| {
+			let list = tagged(world, "ul");
+			world.entity_mut(list).insert(Classes::new(["tinted"]));
+		}),
+		("state", |world, _| {
+			let button = tagged(world, "button");
+			world
+				.entity_mut(button)
+				.insert(ElementStateMap::with(ElementState::Focused));
+		}),
+		("rules", |world, _| {
+			world.global_mut().get_or_init::<RuleSet>().extend_rules([
+				Rule::new()
+					.with_selector(Selector::tag("p"))
+					.with_value(BackgroundColor, Color::srgb(0.9, 0.1, 0.1)),
+			]);
+		}),
+		("attribute", |world, _| {
+			let details = tagged(world, "details");
+			world.spawn((
+				AttributeOf::new(details),
+				Attribute::new("open"),
+				Value::Null,
+			));
+		}),
+		("child", |world, _| {
+			let main = tagged(world, "main");
+			world.entity_mut(main).with_child(rsx! { <p>"added"</p> });
+		}),
+		("despawn", |world, _| {
+			let button = tagged(world, "button");
+			world.entity_mut(button).despawn();
+		}),
+		("hidden", |world, _| {
+			let list = tagged(world, "ul");
+			world.entity_mut(list).insert(NotRendered);
+		}),
+		("shown", |world, _| {
+			let list = tagged(world, "ul");
+			world.entity_mut(list).remove::<NotRendered>();
+		}),
+		("resize", |world, root| {
+			world
+				.get_mut::<PixelBuffer>(root)
+				.unwrap()
+				.resize(UVec2::new(240, 1000));
+		}),
+		("picture", |world, _| {
+			let details = tagged(world, "details");
+			world
+				.entity_mut(details)
+				.insert(PixelFrame::filled(UVec2::splat(20), [
+					200, 30, 30, 255,
+				]));
+		}),
+		("frame", |world, _| {
+			let details = tagged(world, "details");
+			world
+				.get_mut::<PixelFrame>(details)
+				.unwrap()
+				.copy_from(URect::new(0, 0, 1, 1), &[30, 30, 200, 255])
+				.unwrap();
+		}),
+		("no picture", |world, _| {
+			let details = tagged(world, "details");
+			world.entity_mut(details).remove::<PixelFrame>();
+		}),
+		("subject", |world, _| {
+			let details = tagged(world, "details");
+			let mut grid = CellGrid::new(UVec2::new(4, 2));
+			grid.set_cursor(Some(UVec2::ZERO));
+			let subject = world.spawn(grid).id();
+			world
+				.entity_mut(details)
+				.insert(<SubjectRef as Relationship>::from(subject));
+		}),
+		("cursor", |world, _| {
+			let details = tagged(world, "details");
+			let subject = world.get::<SubjectRef>(details).unwrap().subject();
+			world
+				.get_mut::<CellGrid>(subject)
+				.unwrap()
+				.set_cursor(Some(UVec2::X));
+		}),
+		("a view's own grid", |world, _| {
+			let details = tagged(world, "details");
+			world.entity_mut(details).insert(
+				CellGrid::new(UVec2::new(4, 2))
+					.with_cursor(Some(UVec2::new(3, 1))),
+			);
+		}),
+		("selection", |world, _| {
+			let details = tagged(world, "details");
+			let mut grid = world.get_mut::<CellGrid>(details).unwrap();
+			*grid = grid.clone().with_selection(Some((UVec2::ZERO, UVec2::X)));
+		}),
+		("its subject's grid again", |world, _| {
+			let details = tagged(world, "details");
+			world.entity_mut(details).remove::<CellGrid>();
+		}),
+		("no subject", |world, _| {
+			let details = tagged(world, "details");
+			world.entity_mut(details).remove::<SubjectRef>();
+		}),
+	];
+	#[cfg(feature = "keyboard")]
+	changes.extend::<[(&str, fn(&mut World, Entity)); 3]>([
+		("number", |world, _| {
+			let main = tagged(world, "main");
+			world
+				.entity_mut(main)
+				.with_child((Element::new("input"), Value::Int(52)));
+		}),
+		("draft", |world, _| {
+			let (_, draft) =
+				NumberDraft::edit(&Value::Int(52), None, String::clear)
+					.unwrap();
+			let field = number(world);
+			world.entity_mut(field).insert(draft.unwrap());
+		}),
+		("no draft", |world, _| {
+			let field = number(world);
+			world.entity_mut(field).remove::<NumberDraft>();
+		}),
+	]);
+	let mut world = world(vec![
+		Rule::class("tinted")
+			.with_value(BackgroundColor, Color::srgb(0.2, 0.4, 0.9)),
+		// the color a subject's cursor takes, white on this white page else
+		Rule::new()
+			.with_selector(Selector::tag("details"))
+			.with_value(ForegroundColor, Color::srgb(0.1, 0.1, 0.1)),
+	]);
+	let root = busy_page(&mut world);
+	for (name, change) in changes {
+		for _ in 0..4 {
+			world.run_schedule(PostParseTree);
+		}
+		let still = raster(&world, root);
+		change(&mut world, root);
+		world.run_schedule(PostParseTree);
+		let gated = raster(&world, root);
+		(name, gated != still).xpect_eq((name, true));
+		// the same passes, run whatever moved
+		world.run_system_cached::<(), _, _>(measure_nodes).unwrap();
+		world.run_system_cached::<(), _, _>(layout_nodes).unwrap();
+		world.run_system_cached::<(), _, _>(paint_pixels).unwrap();
+		(name, raster(&world, root) == gated).xpect_eq((name, true));
+	}
+}
+
 /// A point on a link's words resolves to the link's text, flowed inline by
 /// its paragraph, with no painted cells to read.
 #[beet_core::test]
@@ -358,6 +620,88 @@ fn paints_list_markers_and_a_scrollbar() {
 	raster(&world, root).xpect_file_snapshot_as("list-and-scrollbar");
 }
 
+/// What a browser never lays out stays out of a page of pixels too: a hidden
+/// element, a hidden input and a select's options, its label the one chosen.
+#[beet_core::test]
+fn leaves_out_what_a_browser_does() {
+	let mut world = world(vec![]);
+	let root = paint(&mut world, UVec2::new(240, 120), rsx! {
+		<p>"shown"</p>
+		<p hidden>"absent"</p>
+		<input type="hidden" value="secret"/>
+		<select><option value="one">"One"</option><option>"Two"</option></select>
+	});
+	painted_texts(&world, root)
+		.xpect_eq(vec!["shown".to_string(), "One ▾".to_string()]);
+}
+
+/// A picture is a css px to each of its own, whatever a css px is worth.
+#[beet_core::test]
+fn a_picture_grows_with_the_scale() {
+	let width_at = |scale: f32| {
+		let mut world = world(vec![]);
+		let root = world
+			.spawn((
+				PixelBuffer::new(UVec2::splat(200), PixelFormat::Rgb888),
+				PixelBuffer::metrics(scale),
+				SurfaceRef::self_referential(),
+			))
+			.with_child((
+				Element::new("img"),
+				PixelFrame::filled(UVec2::new(40, 20), [255; 4]),
+			))
+			.id();
+		world.run_schedule(PostParseTree);
+		world
+			.get::<PixelBuffer>(root)
+			.unwrap()
+			.painted()
+			.unwrap()
+			.paints()
+			.find_map(|paint| match &paint.primitive {
+				Primitive::Image { rect, .. } => Some(rect.size()),
+				_ => None,
+			})
+			.unwrap()
+	};
+	width_at(1.).xpect_eq(IVec2::new(40, 20));
+	width_at(2.).xpect_eq(IVec2::new(80, 40));
+}
+
+/// A closed group's caret points right and an open one's down, the glyphs a
+/// terminal shows, where a browser rotates one.
+#[beet_core::test]
+fn a_group_says_whether_it_is_open() {
+	let mut world = world(vec![]);
+	let group = || Classes::new([classes::SIDEBAR_GROUP]);
+	let root = paint(&mut world, UVec2::new(240, 120), rsx! {
+		<details {group()}>
+			<summary>{crate::widgets::sidebar_caret_glyphs()}</summary>
+		</details>
+		<details {group()} open>
+			<summary>{crate::widgets::sidebar_caret_glyphs()}</summary>
+		</details>
+	});
+	painted_texts(&world, root)
+		.xpect_eq(vec!["▸".to_string(), "▾".to_string()]);
+}
+
+/// A checkbox is its whole box, in a line of text and as a row's own item.
+#[beet_core::test]
+fn paints_checkboxes() {
+	let mut world = world(vec![
+		Rule::class("row").with_value(DisplayProp, Display::Flex),
+	]);
+	let root = paint(&mut world, UVec2::new(160, 60), rsx! {
+		<p><input type="checkbox" class="checkbox"/>" idle"</p>
+		<div class="row">
+			<input type="checkbox" class="checkbox" checked/>
+			<span>"done"</span>
+		</div>
+	});
+	raster(&world, root).xpect_file_snapshot_as("checkboxes");
+}
+
 /// An svg's text sets in the bitmap face at its scaled size, centered on
 /// its anchor, over the shapes before it.
 #[beet_core::test]
@@ -372,4 +716,93 @@ fn paints_svg_text() {
 		</svg>
 	});
 	raster(&world, root).xpect_file_snapshot_as("svg-text");
+}
+
+/// A page longer than a screen no control scrolls opens on what its controls
+/// press, the words above them scrolled away, and only where the surface
+/// reveals its claims.
+#[cfg(feature = "serde")]
+#[beet_core::test]
+fn reveals_what_its_controls_press() {
+	let offset = |reveal: bool| {
+		let mut world =
+			(PixelPlugin, MaterialStylePlugin::default(), IntentPlugin)
+				.into_world();
+		world
+			.global_mut()
+			.get_or_init::<RuleSet>()
+			.extend_rules(vec![
+				Rule::new()
+					.with_selector(Selector::class(classes::PAGE))
+					.with_value(OverflowYProp, Overflow::Auto),
+				Rule::class("press")
+					.with_value(Activate, ControlBinding::new("ButtonA")),
+			]);
+		let size = UVec2::new(135, 240);
+		let root = world
+			.spawn((
+				Element::new("body"),
+				PixelBuffer::new(size, PixelFormat::Rgb888),
+				Classes::new([classes::PAGE]),
+			))
+			.id();
+		world.entity_mut(root).insert(SurfaceRef(root));
+		if reveal {
+			world.entity_mut(root).insert(RevealClaims);
+		}
+		world.entity_mut(root).with_child(rsx! {
+			<main>
+				<h1>"Counter"</h1>
+				<p>"A reactive counter with no rust: each button runs a two-line event script that mutates a document field, and the count reads it back."</p>
+				<section>"You have clicked 0 times."</section>
+				<div>
+					<button class="btn-filled press">"More"</button>
+					<button class="btn-tonal press">"Less"</button>
+				</div>
+			</main>
+		});
+		for _ in 0..3 {
+			world.run_schedule(PreUpdate);
+			world.run_schedule(PostParseTree);
+		}
+		let offset = world.get::<ScrollPosition>(root).unwrap().offset.y;
+		let visible = world
+			.query::<(&Element, &LayoutRect)>()
+			.iter(&world)
+			.filter(|(element, _)| {
+				matches!(element.tag(), "section" | "button")
+			})
+			.map(|(_, rect)| {
+				rect.0.min.y >= offset && rect.0.max.y <= offset + size.y as i32
+			})
+			.collect::<Vec<_>>();
+		(offset, visible)
+	};
+	let (still, _) = offset(false);
+	still.xpect_eq(0);
+	let (scrolled, visible) = offset(true);
+	(scrolled > 0).xpect_true();
+	visible.xpect_eq(vec![true, true, true]);
+}
+
+/// A terminal's glyphs: a frame of box drawing that joins, wide characters
+/// over two columns each, marks over the letters they follow, braille, and a
+/// box for a character the face lacks, each ending its line at the frame.
+#[cfg(feature = "pixel_unicode")]
+#[beet_core::test]
+fn paints_a_terminals_glyphs() {
+	let mut world = world(vec![
+		Rule::tag("pre").with_value(Padding, Spacing::all(Length::Px(0.))),
+	]);
+	let root = paint(&mut world, UVec2::new(200, 160), rsx! {
+		<pre>{"\
+┌──────┬─────┐
+│ café │ ±°µ │
+│ e\u{301}n\u{303}o  │ ⣿⠿⠛ │
+├──────┼─────┤
+│ 中文 │ 한글│
+│ ▁▃▅█ │ 🦀  │
+└──────┴─────┘"}</pre>
+	});
+	raster(&world, root).xpect_file_snapshot_as("terminal-glyphs");
 }

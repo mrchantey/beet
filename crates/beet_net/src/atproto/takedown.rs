@@ -147,16 +147,36 @@ impl Pds {
 		reviewing
 	}
 
-	/// Whether `err` says there is no such space, or none this account may
-	/// read, which a host need not tell apart.
-	fn is_unreadable(err: &BevyError) -> bool {
+	/// Whether `err` is a host refusing the account or its session a space,
+	/// rather than one that did not answer.
+	pub(crate) fn is_refused(err: &BevyError) -> bool {
 		#[cfg(feature = "atproto")]
-		if XrpcError::is_unreadable(err) {
+		if XrpcError::is_ungranted(err) {
 			return true;
 		}
-		["SpaceNotFound", "NotAuthorized", "RepoNotFound"]
-			.iter()
-			.any(|name| PdsRefusal::is(err, name))
+		Self::is_unreadable(err)
+	}
+
+	/// The errors a space's host refuses a reader it does not let in with.
+	/// The protocol lets it answer as if there were no such space, so nobody
+	/// learns of one they are kept out of, and the reference hosts do.
+	const UNREADABLE: [&'static str; 4] = [
+		"SpaceNotFound",
+		"AccountNotAuthorized",
+		"NotAuthorized",
+		"RepoNotFound",
+	];
+
+	/// Whether `err` refuses the account a space it may not read, or that is
+	/// not there, which a host need not tell apart.
+	pub(crate) fn is_unreadable(err: &BevyError) -> bool {
+		Self::UNREADABLE.iter().any(|name| {
+			#[cfg(feature = "atproto")]
+			if XrpcError::is(err, name) {
+				return true;
+			}
+			PdsRefusal::is(err, name)
+		})
 	}
 }
 

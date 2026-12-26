@@ -48,11 +48,6 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use web_sys::MessageEvent;
 
-/// How long after its document loads a frame has to announce itself. Its script
-/// runs before the load event does, so this covers only a message overtaken by
-/// it.
-const ANNOUNCE_GRACE: Duration = Duration::from_secs(1);
-
 /// Evaluate `request` in a sandboxed worker, forwarding each console line to
 /// `sink`, serving each world call through `bridge`, and returning the script's
 /// completion value. The frame loads the document `sandbox` names, or the same
@@ -225,7 +220,7 @@ impl FrameGuard {
 		});
 		let silent = core::pin::pin!(async {
 			loaded.next_event().await;
-			time_ext::sleep(ANNOUNCE_GRACE).await;
+			time_ext::sleep(ScriptSandbox::GRACE).await;
 		});
 		match async_ext::select(ready, silent).await {
 			Either::Left(_) => Ok(()),
@@ -371,10 +366,11 @@ mod test {
 		.xpect_eq("undefined".to_string());
 	}
 
-	/// The opaque origin is the guarantee this backend does provide: the parent
-	/// document and same-origin storage are both unreachable.
+	/// A script holds no name for the page it runs in, nor for a page's storage:
+	/// what stands where one is found is
+	/// [`cannot_reach_the_pages_storage`].
 	#[beet_core::test(browser)]
-	async fn cannot_reach_the_parent_realm() {
+	async fn has_no_name_for_the_page() {
 		for source in [
 			"parent.document.title",
 			"localStorage.getItem('x')",
@@ -496,6 +492,53 @@ mod test {
 			run_open(false, &source).await.xpect_eq(value!(true));
 			run_open(true, &source).await.xpect_eq(value!(false));
 		}
+	}
+
+	/// The frame's opaque origin alone, its policy down and every global left in
+	/// place, keeps the page's storage from a script: what opens for the page is
+	/// refused to it, and what it says on a channel of the origin's is not heard.
+	#[beet_core::test(browser)]
+	async fn cannot_reach_the_pages_storage() {
+		const REACH: &str = r#"(async () => {
+			const name = "beet-sandbox-canary";
+			const tried = async (func) => {
+				try { await func(); return "reached"; } catch { return "refused"; }
+			};
+			const reached = [
+				await tried(() => new Promise((resolve, reject) => {
+					const open = indexedDB.open(name);
+					open.onsuccess = () => resolve(open.result.close());
+					open.onerror = reject;
+				})),
+				await tried(() => caches.open(name)),
+			];
+			const channel = new BroadcastChannel(name);
+			channel.postMessage(reached.join());
+			// what was said is sent by the time this answers
+			await new Promise((done) => setTimeout(done, 200));
+			channel.close();
+			return reached;
+		})()"#;
+		let mut heard =
+			WebChannel::listen("beet-sandbox-canary").unwrap().unwrap();
+		let mut said = async || {
+			async_ext::select(
+				core::pin::pin!(heard.next_event()),
+				core::pin::pin!(time_ext::sleep(SETTLE)),
+			)
+			.await
+			.xmap(|either| match either {
+				Either::Left((message, _)) => message?.data().as_string(),
+				Either::Right(_) => None,
+			})
+		};
+		run_open(false, REACH)
+			.await
+			.xpect_eq(value!(["refused", "refused"]));
+		said().await.xpect_none();
+		// the page itself reaches each, so the frame is what refused
+		js_sys::eval(REACH).unwrap();
+		said().await.unwrap().xpect_eq("reached,reached");
 	}
 
 	/// A script has no address to leave by: assigning one does nothing, and the

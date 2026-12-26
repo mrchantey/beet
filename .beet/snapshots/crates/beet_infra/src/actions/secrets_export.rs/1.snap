@@ -1,5 +1,5 @@
 [origin]
-app = "mail"
+stack_name = "mail"
 stage = "prod"
 provider = "document"
 

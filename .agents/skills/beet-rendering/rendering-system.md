@@ -45,7 +45,7 @@ Families: `BTN*`, `CARD_*`, the type scale (`TEXT_DISPLAY/HEADLINE/TITLE/BODY/LA
 - `DynamicForm`/`DynamicView` are the write and read halves of the same schema walk, both taking a `schema` plus the `field` they bind under. The form emits a `<form>` with one control per editable leaf: a struct or tuple recurses into a `<details>` group, a list or map into one control per item with add/remove buttons, and a payload-carrying enum into a variant `<select>` plus the selected payload's own controls. Only a kind no control can produce a value for (`Entity`, `Any`, an unresolved reference) renders read-only, marked `UneditableField`. The view emits `key: value` lines, a struct as a `<strong>` title between `<hr>` rules, and a list of structs as a table whose columns are the item's fields.
 - A schema-driven widget has three grains of reactivity, and they are independent: a leaf's value through its own binding, the layout the *schema* decides through `SchemaRebuild` (keyed on the registry), and the controls the *value* decides through `ValueRebuild` (keyed on a list's length, a map's keys, an enum's variant, or the schema a sibling field names). `SchemaEditor` is a `DynamicForm` over `ValueSchema::meta()` bound to a `DraftOf` the schema document, committing through `TypedDocument::commit_schema`.
 - `Table` (slots `head`/default/`foot`), `Header` (`nav` slot), `Footer`, `Head`, `PageLayout`, `ContentLayout`, `HtmlDocument`, `PageBreak`.
-- Web-only head pieces: `Preflight`, `Reset`, `Stylesheet`, `ColorSchemeScript`.
+- Web-only head pieces: `Preflight`, `Reset`, `Stylesheet`.
 
 Slotted children use `slot="name"`.
 

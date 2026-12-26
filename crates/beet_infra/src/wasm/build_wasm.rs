@@ -34,7 +34,8 @@ pub struct BuildWasm {
 	/// The binary target to build (`--bin`).
 	#[set_with(unwrap_option)]
 	bin: Option<String>,
-	/// The example target to build, ie `--example my_scene`, overriding `bin`.
+	/// The example target to build, ie `--example example_scene`, overriding
+	/// `bin`.
 	#[set_with(unwrap_option)]
 	example: Option<String>,
 	/// Comma-separated features to activate (`--features`).

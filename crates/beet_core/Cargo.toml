@@ -140,7 +140,7 @@ custom_test_frameworks = [
 	"testing",
 	"nightly",
 ]
-crossterm = ["dep:crossterm", "dep:libc"]
+crossterm = ["dep:crossterm", "dep:libc", "dep:signal-hook"]
 bevy_default = ["serde", "bevy_multithreaded", "bevy_asset", "bevy_world_serialization"]
 bevy_keyboard = ["bevy/keyboard"]
 bevy_mouse = ["bevy/mouse"]
@@ -374,6 +374,8 @@ async-executor = { workspace = true, optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ## async
 crossterm = { version = "0.29", optional = true }
+# a terminal's `SIGWINCH` (`terminal_ext::on_resize`), the version crossterm links
+signal-hook = { version = "0.3", optional = true }
 # stdout/stderr fd redirection for `terminal_ext::redirect_std_to_file` (the
 # live TUI keeping logs off the alternate screen, with `crossterm`) and the
 # no-echo tty prompt `terminal_ext::read_secret_line` (`vault`).

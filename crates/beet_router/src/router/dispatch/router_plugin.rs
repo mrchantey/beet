@@ -27,6 +27,17 @@ impl Plugin for RouterPlugin {
 		// the handler its host runs it with
 		#[cfg(feature = "std")]
 		app.install_types::<PartitionActionMiddleware>();
+		// the login of the person running the process
+		#[cfg(all(
+			feature = "std",
+			feature = "json",
+			not(target_arch = "wasm32")
+		))]
+		app.register_type::<OperatorLogin>()
+			.register_type::<OperatorOnly>()
+			.register_type::<OperatorLink>()
+			.register_type::<OperatorSignIn>()
+			.register_type::<OperatorSignOut>();
 		// the pages of a PDS (`<PdsPages/>`)
 		#[cfg(feature = "pds_host")]
 		app.install_types::<PdsPages>();
@@ -190,6 +201,7 @@ impl Plugin for RouterPlugin {
 				// what a `<FolderIndex item=..>` card reads beside its entry's frontmatter
 				.register_type::<FolderEntry>()
 				.install(PageClasses::declare_scheme_on::<Layout>())
+				.install(SessionTheme::declare_on::<Layout>())
 				.install_types::<(
 					RouteHead,
 					RouteSidebar,
@@ -308,9 +320,19 @@ impl Plugin for RouterPlugin {
 				PageClasses::declare_scheme_on::<TuiServer>(),
 				SessionTheme::declare_on::<TuiServer>(),
 			));
+			// the window server, on every target as the browser's is, its facet
+			// opening a window when the start walk selects `window`.
+			app.register_type::<WindowServer>().install((
+				SubtreeParams::declare_on::<
+					WindowServer,
+					(BootParams, ServerParams),
+				>(),
+				PageClasses::declare_scheme_on::<WindowServer>(),
+				SessionTheme::declare_on::<WindowServer>(),
+			));
 			// whoever is at the terminal let go once anybody else is served
 			#[cfg(all(
-				feature = "tui",
+				any(feature = "tui", feature = "window"),
 				feature = "atproto",
 				feature = "native",
 				feature = "vault",
@@ -318,7 +340,7 @@ impl Plugin for RouterPlugin {
 			))]
 			app.add_systems(
 				Update,
-				TerminalUser::close.run_if(resource_exists::<UserSignIn>),
+				LocalUser::close.run_if(resource_exists::<UserSignIn>),
 			);
 			// the multi-tenant SSH-TUI server, likewise declarable in a markup
 			// spread. Registered by feature rather than by `SshTuiPlugin` (which
@@ -333,6 +355,7 @@ impl Plugin for RouterPlugin {
 				// each session's request pins its scheme, ie the one its
 				// layer sets, on every page it opens
 				PageClasses::declare_scheme_on::<SshTuiServer>(),
+				SessionTheme::declare_on::<SshTuiServer>(),
 			));
 		}
 		// last, so each is marked as registering only what nothing above does.

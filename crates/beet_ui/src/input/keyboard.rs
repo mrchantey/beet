@@ -11,6 +11,10 @@
 //! feature: a browser's native controls own their text, caret and IME, so
 //! the web composes the [`focus`](super::focus) model without this half.
 //!
+//! A paste is one press of [`KeyCode::Paste`] whose text is the whole of it,
+//! its lines ended by `\n`, so it keeps its place among the keys typed around
+//! it and its line breaks press no `Enter`.
+//!
 //! Text entry knows nothing about [`Record`](beet_core::prelude::Record)
 //! or [`FieldRef`](beet_core::prelude::FieldRef): it only writes
 //! `Changed<Value>` on the focused entity. The bidi sync chain carries that
@@ -54,27 +58,17 @@ pub(super) fn install_key_bindings(app: &mut App) {
 /// press, so a held `Tab` walks focus as a browser's does.
 pub(super) fn write_key_controls(
 	mut keys: MessageReader<KeyboardInput>,
-	surfaces: Query<&Controls>,
-	controls: Query<(&Control, &ControlState)>,
+	controls: ControlRouter,
 	mut commands: Commands,
 ) {
 	for key in keys.read() {
-		let Ok(surface_controls) = surfaces.get(key.window) else {
-			continue;
-		};
 		let name = key_control_name(key.key_code);
-		let Some((control, state)) =
-			surface_controls.iter().find_map(|entity| {
-				let (control, state) = controls.get(entity).ok()?;
-				(control.name().as_str() == name.as_str())
-					.then_some((entity, state))
-			})
-		else {
+		let Some(control) = controls.named(key.window, &name) else {
 			continue;
 		};
 		match key.state {
 			ButtonState::Pressed => {
-				if key.repeat || state.value != 0. {
+				if key.repeat || controls.value(control) != 0. {
 					commands.trigger(ControlInput::new(control, 0.));
 				}
 				commands.trigger(ControlInput::new(control, 1.));
@@ -88,7 +82,7 @@ pub(super) fn write_key_controls(
 
 /// The control a key is: a modifier's either side alike, ie `Shift`,
 /// `Control`, `Alt` and `Super`, else its code's name, ie `Enter`, `KeyZ`.
-fn key_control_name(code: KeyCode) -> SmolStr {
+pub(crate) fn key_control_name(code: KeyCode) -> SmolStr {
 	match code {
 		KeyCode::ShiftLeft | KeyCode::ShiftRight => "Shift".into(),
 		KeyCode::ControlLeft | KeyCode::ControlRight => "Control".into(),
@@ -101,54 +95,28 @@ fn key_control_name(code: KeyCode) -> SmolStr {
 /// System: a key pressed with ctrl, alt or meta held raises a [`KeyChord`]
 /// on the focused element of its surface, else on the page the surface shows.
 ///
-/// The modifiers held are kept per surface across frames, since a window's
-/// ctrl is pressed frames before its `z`, while the terminal bridge brackets
-/// the key's press with its modifiers' in one frame.
 pub(super) fn emit_key_chords(
-	mut keys: MessageReader<KeyboardInput>,
-	mut held: Local<HashMap<Entity, Modifiers>>,
+	mut keys: MessageReader<SurfaceKey>,
 	focused: Query<Entity, With<Focus>>,
 	pages: Query<&SurfaceRefs>,
 	surfaces: SurfaceQuery,
 	mut commands: Commands,
 ) {
-	for key in keys.read() {
-		let modifiers = held.entry(key.window).or_default();
-		let modifier = match key.key_code {
-			KeyCode::ControlLeft
-			| KeyCode::ControlRight
-			| KeyCode::SuperLeft
-			| KeyCode::SuperRight => Some(Modifiers::CTRL),
-			KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(Modifiers::SHIFT),
-			KeyCode::AltLeft | KeyCode::AltRight => Some(Modifiers::ALT),
-			_ => None,
+	for SurfaceKey { key, modifiers } in keys.read() {
+		if !modifiers.intersects(Modifiers::CTRL | Modifiers::ALT) {
+			continue;
+		}
+		let Some(chord_key) = chord_key(key.key_code) else {
+			continue;
 		};
-		match (modifier, key.state) {
-			(Some(modifier), ButtonState::Pressed) => {
-				modifiers.insert(modifier)
-			}
-			(Some(modifier), ButtonState::Released) => {
-				modifiers.remove(modifier)
-			}
-			(None, ButtonState::Pressed)
-				if modifiers.intersects(Modifiers::CTRL | Modifiers::ALT) =>
-			{
-				let Some(chord_key) = chord_key(key.key_code) else {
-					continue;
-				};
-				let target = focused
-					.iter()
-					.find(|entity| surfaces.matches(*entity, key.window))
-					.or_else(|| {
-						pages.get(key.window).ok().map(SurfaceRefs::page)
-					});
-				if let Some(target) = target {
-					commands
-						.entity(target)
-						.trigger(KeyChord::new(chord_key, *modifiers));
-				}
-			}
-			_ => {}
+		let target = focused
+			.iter()
+			.find(|entity| surfaces.matches(*entity, key.window))
+			.or_else(|| pages.get(key.window).ok().map(SurfaceRefs::page));
+		if let Some(target) = target {
+			commands
+				.entity(target)
+				.trigger(KeyChord::new(chord_key, *modifiers));
 		}
 	}
 }
@@ -163,29 +131,54 @@ fn chord_key(code: KeyCode) -> Option<SmolStr> {
 		.map(|key| SmolStr::new(key.to_lowercase()))
 }
 
-/// Turns buffered key presses into text edits on the focused entity's [`Value`],
-/// scoped per surface so each session types into its own focused field.
+/// The press and release of a paste of `text` into the surface `window`.
+#[cfg(feature = "tui")]
+pub(crate) fn paste_inputs(text: &str, window: Entity) -> [KeyboardInput; 2] {
+	[ButtonState::Pressed, ButtonState::Released].map(|state| KeyboardInput {
+		key_code: KeyCode::Paste,
+		logical_key: Key::Paste,
+		state,
+		text: Some(text.into()),
+		repeat: false,
+		window,
+	})
+}
+
+/// The text `key` pastes, `None` for any other key, a keyboard's own paste key
+/// among them, which holds no text.
+pub(crate) fn pasted_text(key: &KeyboardInput) -> Option<&str> {
+	(key.key_code == KeyCode::Paste)
+		.then_some(key.text.as_deref())
+		.flatten()
+}
+
+/// Turns buffered key presses, a paste among them, into text edits on the focused
+/// entity's [`Value`], scoped per surface so each session types into its own focused field.
 ///
-/// Only acts on `ButtonState::Pressed` (repeats flow through so held keys
-/// repeat), and never on a [`NoTextEntry`] focusable, whose keys are its own. With no focused entity, no `Value`, or no editing keys this turn,
+/// Only acts on a press (repeats flow through so held keys repeat), never on a
+/// [`NoTextEntry`] focusable, whose keys are its own, and never on a character
+/// of a chord, ie the `z` of ctrl+z. With no focused entity, no `Value`, or no editing keys this turn,
 /// it is a no-op and never marks `Changed`. A key's edits reach the focused
 /// element whose surface matches the key's `window`. `pub` so consumers can
 /// order against it (eg form submit runs after, so a one-frame input batch's
 /// chars land before its Enter gathers them).
 pub(crate) fn write_focus_input(
-	mut keys: MessageReader<KeyboardInput>,
+	mut keys: MessageReader<SurfaceKey>,
 	mut focused: Query<
-		(Entity, &mut Value, Option<&Element>),
+		(Entity, &mut Value, Option<&Element>, Option<&NumberDraft>),
 		(With<Focus>, Without<NoTextEntry>),
 	>,
 	cells: Query<(Entity, &CellEdit), With<Focus>>,
 	mut drafts: Query<&mut Value, Without<Focus>>,
 	surfaces: SurfaceQuery,
+	mut commands: Commands,
 ) {
 	// collect editing keys grouped by their source surface (window).
 	let mut edits_by_window = HashMap::<Entity, Vec<KeyEdit>>::default();
-	for key in keys.read().filter(|key| key.state == ButtonState::Pressed) {
+	for SurfaceKey { key, modifiers } in keys.read() {
 		let edit = match &key.logical_key {
+			// a chord's character, which a window names as it does typing
+			Key::Character(_) if !modifiers.types_text() => None,
 			// normal typing, terminals also map space to a ' ' character
 			Key::Character(chars) => Some(KeyEdit::Insert(chars.to_string())),
 			// some backends send space distinctly
@@ -193,6 +186,9 @@ pub(crate) fn write_focus_input(
 			Key::Backspace => Some(KeyEdit::Backspace),
 			// forward delete: drops the first character in this append-at-end model
 			Key::Delete => Some(KeyEdit::Delete),
+			Key::Paste => {
+				pasted_text(key).map(|text| KeyEdit::Paste(text.to_string()))
+			}
 			// Enter, arrows, Tab, Escape, etc belong to navigation/shortcuts
 			_ => None,
 		};
@@ -220,39 +216,49 @@ pub(crate) fn write_focus_input(
 		if !edits.is_empty()
 			&& let Ok(draft) = drafts.get_mut(edit.text())
 		{
-			apply_text_edits(draft, edits);
+			apply_text_edits(draft, edits, false);
 		}
 	}
-	for (entity, value, element) in focused.iter_mut() {
+	for (entity, value, element, draft) in focused.iter_mut() {
 		if element.is_some_and(|element| element.tag() == "select") {
 			continue;
 		}
 		let edits = edits_of(entity);
-		if !edits.is_empty() {
-			apply_text_edits(value, edits);
+		if edits.is_empty() {
+			continue;
+		}
+		if !matches!(*value, Value::Int(_) | Value::Uint(_) | Value::Float(_)) {
+			let multiline =
+				element.is_some_and(|element| element.tag() == "textarea");
+			apply_text_edits(value, edits, multiline);
+			continue;
+		}
+		match apply_number_edits(value, draft.cloned(), edits) {
+			Some(draft) => {
+				commands.entity(entity).try_insert(draft);
+			}
+			None if draft.is_some() => {
+				commands.entity(entity).try_remove::<NumberDraft>();
+			}
+			None => {}
 		}
 	}
 }
 
 /// Apply text `edits` to a focused [`Value`] through change-detection bypass, so a
 /// non-text sink or no-op never dirties `Changed`; flags `Changed` once if an edit
-/// actually landed.
-fn apply_text_edits(mut value: Mut<Value>, edits: Vec<KeyEdit>) {
+/// actually landed. A paste keeps its line breaks where the field is `multiline`
+/// and drops them where it is not, as a browser's does.
+fn apply_text_edits(
+	mut value: Mut<Value>,
+	edits: Vec<KeyEdit>,
+	multiline: bool,
+) {
 	let bypass = value.bypass_change_detection();
 	let changed = edits.into_iter().fold(false, |changed, edit| {
 		let did_edit = bypass
-			.edit_text(|text| match edit {
-				KeyEdit::Insert(chars) => text.push_str(&chars),
-				KeyEdit::Backspace => {
-					text.pop();
-				}
-				KeyEdit::Delete => {
-					if !text.is_empty() {
-						text.remove(0);
-					}
-				}
-			})
-			// a rejected edit (eg a non-numeric key in a number field) is a no-op
+			.edit_text(|text| edit.apply(text, multiline))
+			// what holds no text, ie a bool, is not edited
 			.unwrap_or(false);
 		changed || did_edit
 	});
@@ -261,15 +267,59 @@ fn apply_text_edits(mut value: Mut<Value>, edits: Vec<KeyEdit>) {
 	}
 }
 
+/// Apply `edits` to the number a focused field holds, returning what is typed
+/// over it where the number does not spell it. An edit that starts no number,
+/// ie a letter, is refused, and the value is marked changed only as it changes.
+fn apply_number_edits(
+	mut value: Mut<Value>,
+	mut draft: Option<NumberDraft>,
+	edits: Vec<KeyEdit>,
+) -> Option<NumberDraft> {
+	for edit in edits {
+		if let Some((number, next)) =
+			NumberDraft::edit(&value, draft.as_ref(), |text| {
+				edit.apply(text, false)
+			}) {
+			value.set_if_neq(number);
+			draft = next;
+		}
+	}
+	draft
+}
+
 /// A single resolved keyboard edit applied to the focused text.
 #[derive(Clone)]
 enum KeyEdit {
 	/// Append the given characters at the end.
 	Insert(String),
+	/// Append pasted text at the end.
+	Paste(String),
 	/// Remove the last character.
 	Backspace,
 	/// Remove the first character (forward delete).
 	Delete,
+}
+
+impl KeyEdit {
+	/// Make the edit to `text`, a paste keeping its line breaks only where
+	/// the field is `multiline`.
+	fn apply(self, text: &mut String, multiline: bool) {
+		match self {
+			Self::Insert(chars) => text.push_str(&chars),
+			Self::Paste(pasted) if multiline => text.push_str(&pasted),
+			Self::Paste(pasted) => {
+				text.extend(pasted.chars().filter(|ch| *ch != '\n'))
+			}
+			Self::Backspace => {
+				text.pop();
+			}
+			Self::Delete => {
+				if !text.is_empty() {
+					text.remove(0);
+				}
+			}
+		}
+	}
 }
 
 #[cfg(test)]
@@ -380,9 +430,11 @@ mod test {
 		);
 		let key = |code: KeyCode, state: ButtonState| KeyboardInput {
 			key_code: code,
-			logical_key: Key::Unidentified(
-				bevy::input::keyboard::NativeKey::Unidentified,
-			),
+			// a window names the character whatever is held with it
+			logical_key: match code {
+				KeyCode::KeyZ => char_key("z"),
+				_ => Key::Control,
+			},
 			state,
 			text: None,
 			repeat: false,
@@ -489,6 +541,62 @@ mod test {
 		type_keys(&mut app, window, [char_key("x")]);
 		value_of(&app, entity).xpect_eq(Value::Int(5));
 		changed_count(&mut app).xpect_eq(0);
+	}
+
+	/// A number field is emptied and typed afresh, its value the last number
+	/// typed throughout.
+	#[beet_core::test]
+	fn number_is_emptied_then_retyped() {
+		let mut app = app();
+		let (window, entity) = on_surface(&mut app, (Focus, Value::Int(5)));
+		let typed = |app: &App| {
+			let value = value_of(app, entity);
+			app.world()
+				.get::<NumberDraft>(entity)
+				.and_then(|draft| draft.over(&value).cloned())
+		};
+		type_keys(&mut app, window, [Key::Backspace]);
+		value_of(&app, entity).xpect_eq(Value::Int(5));
+		typed(&app).xpect_eq(Some(Value::str("")));
+		type_keys(&mut app, window, [char_key("-")]);
+		value_of(&app, entity).xpect_eq(Value::Int(5));
+		type_keys(&mut app, window, [char_key("7")]);
+		value_of(&app, entity).xpect_eq(Value::Int(-7));
+		typed(&app).xpect_none();
+
+		// left empty, it shows its number again
+		type_keys(&mut app, window, [Key::Backspace, Key::Backspace]);
+		typed(&app).xpect_eq(Some(Value::str("")));
+		app.world_mut().entity_mut(entity).remove::<Focus>();
+		app.update();
+		app.world().get::<NumberDraft>(entity).xpect_none();
+	}
+
+	/// A decimal point typed on its way to a fraction is kept.
+	#[beet_core::test]
+	fn fraction_is_typed() {
+		let mut app = app();
+		let (window, entity) = on_surface(&mut app, (Focus, Value::Float(3.)));
+		type_keys(&mut app, window, [char_key("."), char_key("5")]);
+		value_of(&app, entity).xpect_eq(Value::Float(3.5));
+	}
+
+	/// A number pasted with its line's end lands in a number field, and words
+	/// do not.
+	#[cfg(feature = "tui")]
+	#[beet_core::test]
+	fn number_is_pasted() {
+		let mut app = app();
+		let (window, entity) = on_surface(&mut app, (Focus, Value::Int(5)));
+		let mut paste = |text: &str| {
+			for input in paste_inputs(text, window) {
+				app.world_mut().write_message(input);
+			}
+			app.update();
+			value_of(&app, entity)
+		};
+		paste("12\n").xpect_eq(Value::Int(512));
+		paste("beets").xpect_eq(Value::Int(512));
 	}
 
 	#[beet_core::test]

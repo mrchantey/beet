@@ -10,8 +10,19 @@ mod beet_plugins;
 // the package store as bevy's default asset source, for a native render binary
 #[cfg(all(feature = "winit", feature = "net", not(target_arch = "wasm32")))]
 mod package_assets;
-// the winit loop resting while no window exists
-#[cfg(all(feature = "winit", feature = "std", not(target_arch = "wasm32")))]
+// the winit loop ending with its last window, and resting while nothing it
+// shows moves
+#[cfg(all(
+	any(feature = "winit", feature = "window"),
+	feature = "std",
+	not(target_arch = "wasm32")
+))]
+mod winit_exit;
+#[cfg(all(
+	any(feature = "winit", feature = "window"),
+	feature = "std",
+	not(target_arch = "wasm32")
+))]
 mod winit_pacing;
 
 
@@ -55,7 +66,7 @@ pub use beet_router as router;
 pub use beet_scene as scene;
 #[cfg(feature = "spatial")]
 pub use beet_spatial as spatial;
-#[cfg(feature = "thread")]
+#[cfg(feature = "thread_view")]
 pub use beet_thread as thread;
 #[cfg(any(feature = "ui", feature = "pixel"))]
 pub use beet_ui as ui;
@@ -77,17 +88,27 @@ pub mod prelude {
 	pub use crate::net::prelude::Command;
 	#[cfg(feature = "std")]
 	pub use crate::beet_plugins::*;
-	#[cfg(all(feature = "winit", feature = "std", not(target_arch = "wasm32")))]
+	#[cfg(all(
+		any(feature = "winit", feature = "window"),
+		feature = "std",
+		not(target_arch = "wasm32")
+	))]
+	pub use crate::winit_exit::*;
+	#[cfg(all(
+		any(feature = "winit", feature = "window"),
+		feature = "std",
+		not(target_arch = "wasm32")
+	))]
 	pub use crate::winit_pacing::*;
 	pub use crate::core::prelude::*;
 	#[cfg(feature = "infra")]
 	pub use crate::infra::prelude::*;
 	// `TableStore` overlaps: `beet_net`'s store struct (json+std) vs
-	// `beet_thread`'s trait. `thread` transitively compiles beet_net with
+	// `beet_thread`'s trait. `thread_view` transitively compiles beet_net with
 	// json+std, so cover it too; prefer the net store.
 	#[cfg(all(
 		feature = "net",
-		any(all(feature = "json", feature = "std"), feature = "thread")
+		any(all(feature = "json", feature = "std"), feature = "thread_view")
 	))]
 	pub use crate::net::prelude::TableStore;
 	#[cfg(feature = "net")]
@@ -112,7 +133,7 @@ pub mod prelude {
 	pub use beet_core::value;
 	#[cfg(feature = "scene")]
 	pub use crate::scene::prelude::*;
-	#[cfg(feature = "thread")]
+	#[cfg(feature = "thread_view")]
 	pub use crate::thread::prelude::*;
 	#[cfg(feature = "extra")]
 	pub use crate::extra::prelude::*;

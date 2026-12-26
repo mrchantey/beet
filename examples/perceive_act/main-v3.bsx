@@ -33,7 +33,8 @@ LLM, `secure` the TLS serving; the page + assets ride the default native router.
 	<Package name="perceive-act" version="0.1.0">
 		<Runtime name="beet-full" platform="browser" features=["web_full"]/>
 	</Package>
-	<RequireCfg cfg="feature:thread && feature:sockets && feature:secure && feature:extra"/>
+	<!-- the server's binary, or the runtime a page boots -->
+	<RequireCfg cfg="feature:web_full || (feature:thread && feature:sockets && feature:secure && feature:extra)"/>
 	<!-- the always-socket agent: a socket server whose head capabilities forward to the
 	     browser head over the socket, bound by the `whoami` handshake. -->
 	<Instance document="./agent.bsx"/>

@@ -1,13 +1,5 @@
 (() => {
-	// a thrown value as one message. QuickJS's `stack` carries only the frames
-	// where V8's starts with the message, so the message is prepended unless the
-	// stack already opens with it. Mirrors `protocol::JS_RUNNER`, which does the
-	// same job for the host-realm backends.
-	const describe = (err) => {
-		if (!(err instanceof Error)) return String(err);
-		const stack = String(err.stack || "");
-		return stack.startsWith(err.name) ? stack : String(err) + "\n" + stack;
-	};
+	__DESCRIBE__
 
 	// the embedded engine has no host realm to post to, so a call is handed
 	// straight over as an encoding the pump loop on the rust side decodes.

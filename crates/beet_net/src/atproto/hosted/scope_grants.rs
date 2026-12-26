@@ -317,6 +317,31 @@ impl ScopeGrants {
 		}
 	}
 
+	/// `scope` without what asks nothing these reach as the account `did`: a
+	/// scope they reach a part of stays whole, each call bound by both.
+	///
+	/// ## Errors
+	/// Errors as [`parse`](Self::parse) does.
+	pub(super) fn reached(&self, scope: &str, did: &Did) -> Result<String> {
+		let mut reached = Vec::new();
+		for text in PermissionSet::expand(scope).split_whitespace() {
+			if text == AtprotoOAuth::ATPROTO
+				|| Self::permission_of_app(text, did)?
+					.iter()
+					.any(|asked| self.0.iter().any(|held| held.meets(asked)))
+			{
+				reached.push(text.to_string());
+			}
+		}
+		reached.join(" ").xok()
+	}
+
+	/// The grants of one scope `text` an app asks by.
+	fn permission_of_app(text: &str, did: &Did) -> Result<Vec<ScopeGrant>> {
+		Self::parse(&format!("{} {text}", AtprotoOAuth::ATPROTO), did)
+			.map(|grants| grants.0)
+	}
+
 	/// Whether everything `scope` names is beneath `group`, ie
 	/// `com.example.calendar.`.
 	pub(super) fn is_within(scope: &str, group: &str, did: &Did) -> bool {
@@ -551,6 +576,112 @@ impl ScopeGrants {
 }
 
 impl ScopeGrant {
+	/// Whether there is anything both this and `other` let their holder do.
+	fn meets(&self, other: &Self) -> bool {
+		let named = |left: &str, right: &str| {
+			left == "*" || right == "*" || left == right
+		};
+		let any = |left: &[SmolStr], right: &[SmolStr]| {
+			left.iter()
+				.any(|left| right.iter().any(|right| named(left, right)))
+		};
+		let media = |left: &str, right: &str| {
+			let kind = |media: &str| {
+				media.split('/').next().unwrap_or_default().to_lowercase()
+			};
+			left == "*/*"
+				|| right == "*/*"
+				|| (kind(left) == kind(right)
+					&& (left.ends_with("/*")
+						|| right.ends_with("/*")
+						|| left.eq_ignore_ascii_case(right)))
+		};
+		match (self, other) {
+			// every public write, file and most services
+			(Self::Generic, other) | (other, Self::Generic) => matches!(
+				other,
+				Self::Generic
+					| Self::Repo { .. }
+					| Self::Blob { .. }
+					| Self::Rpc { .. }
+			),
+			(Self::Chat, Self::Chat) => true,
+			(Self::Chat, Self::Rpc { lxm, .. })
+			| (Self::Rpc { lxm, .. }, Self::Chat) => lxm
+				.iter()
+				.any(|lxm| lxm == "*" || lxm.starts_with(ScopeGrants::CHAT)),
+			(
+				Self::Repo {
+					collections,
+					actions,
+				},
+				Self::Repo {
+					collections: other_collections,
+					actions: other_actions,
+				},
+			) => {
+				any(collections, other_collections)
+					&& any(actions, other_actions)
+			}
+			(Self::Blob { accept }, Self::Blob { accept: other }) => accept
+				.iter()
+				.any(|left| other.iter().any(|right| media(left, right))),
+			(
+				Self::Rpc { lxm, aud },
+				Self::Rpc {
+					lxm: other_lxm,
+					aud: other_aud,
+				},
+			) => any(lxm, other_lxm) && named(aud, other_aud),
+			(
+				Self::Space {
+					r#type,
+					authority,
+					key,
+					collections,
+					actions,
+					manage,
+				},
+				Self::Space {
+					r#type: other_type,
+					authority: other_authority,
+					key: other_key,
+					collections: other_collections,
+					actions: other_actions,
+					manage: other_manage,
+				},
+			) => {
+				let is_read = |action: &SmolStr| action.starts_with("read");
+				let writes = |actions: &[SmolStr]| {
+					actions
+						.iter()
+						.filter(|action| !is_read(action))
+						.cloned()
+						.collect::<Vec<_>>()
+				};
+				named(r#type, other_type)
+					&& named(authority, other_authority)
+					&& named(key, other_key)
+					&& (any(manage, other_manage)
+						// one reading only its own repo reads some of all
+						|| (actions.iter().any(is_read)
+							&& other_actions.iter().any(is_read))
+						|| (any(collections, other_collections)
+							&& any(&writes(actions), &writes(other_actions))))
+			}
+			(
+				Self::Account { attr, .. },
+				Self::Account {
+					attr: other_attr, ..
+				},
+			) => attr == other_attr,
+			(Self::Identity { attr }, Self::Identity { attr: other_attr }) => {
+				named(attr, other_attr)
+			}
+			_ => false,
+		}
+	}
+
 	/// What it lets an app do as `account`, as whoever acts as it reads it.
 	fn words(&self, account: &Did) -> String {
 		let list = |names: &[SmolStr], any: &str| match names
@@ -760,6 +891,46 @@ mod test {
 			"notes",
 		)
 		.unwrap()
+	}
+
+	/// Of what an app asks, a member is asked only for what their roles
+	/// reach any of.
+	#[beet_core::test]
+	fn keeps_what_is_reached() {
+		let held = ScopeGrants::union(
+			&[
+				"repo:com.example.note?action=create".into(),
+				"space:com.example.space?collection=com.example.note&action=read&action=create"
+					.into(),
+				"blob:image/png".into(),
+			],
+			&did(),
+		);
+		for (asked, is_reached) in [
+			("repo:com.example.note", true),
+			("repo:*", true),
+			("repo:com.example.note?action=delete", false),
+			("repo:com.example.post", false),
+			("blob:image/*", true),
+			("blob:video/*", false),
+			("transition:generic", true),
+			("space:com.example.space?action=read_self", true),
+			("space:com.example.space?collection=*&action=delete", false),
+			(
+				"space:com.example.space?collection=*&action=delete&manage=update",
+				false,
+			),
+			("space:com.example.other", false),
+			("identity:handle", false),
+			("rpc:com.example.search?aud=*", false),
+		] {
+			held.reached(&format!("atproto {asked}"), &did())
+				.unwrap()
+				.xpect_eq(match is_reached {
+					true => format!("atproto {asked}"),
+					false => "atproto".into(),
+				});
+		}
 	}
 
 	#[beet_core::test]

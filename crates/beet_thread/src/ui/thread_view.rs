@@ -169,6 +169,9 @@ pub struct ThreadScroll {
 	/// The scrollable extent last seen, so growing content is not mistaken for
 	/// the reader scrolling.
 	last_max: i32,
+	/// The container that extent is of, which changes hands as a transcript
+	/// outgrows its host.
+	last_scroller: Option<Entity>,
 }
 
 impl Default for ThreadScroll {
@@ -178,6 +181,7 @@ impl Default for ThreadScroll {
 			pending_follow: 0,
 			keep_place: 0,
 			last_max: 0,
+			last_scroller: None,
 		}
 	}
 }
@@ -753,9 +757,15 @@ fn place_row(
 /// ([`ReadingOlder`]), and none while the rows of the last are still landing,
 /// before the view has drawn them and held the reader's place.
 pub(crate) fn read_older_on_scroll(
-	mut commands: AsyncCommands,
+	mut commands: Commands,
 	views: Query<(Entity, &ThreadView, &ThreadRef, &ThreadScroll, &ThreadRows)>,
-	windows: Query<&ThreadRecords, (With<ThreadStore>, Without<ReadingOlder>)>,
+	windows: Query<
+		&ThreadRecords,
+		(
+			Or<(With<ThreadStore>, With<TabWindow>)>,
+			Without<ReadingOlder>,
+		),
+	>,
 	tree: RenderTreeQuery,
 	scrolls: Query<&ScrollPosition>,
 ) {
@@ -780,13 +790,28 @@ pub(crate) fn read_older_on_scroll(
 				});
 		if near_oldest {
 			commands.entity(window).insert(ReadingOlder);
-			commands.run(async move |world: AsyncWorld| -> Result {
-				let window = world.entity(window);
-				let read = ThreadStore::read_older_into(&window).await;
-				window.take::<ReadingOlder>().await?;
-				read.map(|_| ())
+			commands.trigger(AskThread {
+				window,
+				asker: view,
+				actor: None,
+				intent: ThreadIntent::ReadOlder,
 			});
 		}
+	}
+}
+
+/// Observer: a window whose older posts were read may be asked again.
+pub(crate) fn read_older_answered(
+	ev: On<ThreadAnswer>,
+	mut commands: Commands,
+) -> Result {
+	if ev.intent != ThreadIntent::ReadOlder {
+		return Ok(());
+	}
+	commands.entity(ev.window).try_remove::<ReadingOlder>();
+	match &ev.refused {
+		Some(refused) => bevybail!("older posts were not read: {refused}"),
+		None => Ok(()),
 	}
 }
 
@@ -812,12 +837,11 @@ pub struct ReadingOlder;
 /// for a few frames follows the tail whichever container ends up owning it, and
 /// each container simply clamps to its own bottom.
 ///
-/// A reader who has scrolled up is left there. Their intent is read only on
-/// *settled* frames (no new content, no moving extent), where the scroll
-/// position is theirs alone: at the bottom keeps the tail on, anywhere else
-/// turns it off until they scroll back. Sampling it while content lands would
-/// instead read a transcript that has simply outgrown the viewport as a reader
-/// who scrolled away, and stop following on the first burst. Rows landing
+/// A reader who scrolls up is left there from that frame on, a reply still
+/// streaming or not, until they scroll back to the tail. Growing content
+/// leaves an offset where it was, at the end of the extent last seen, so one
+/// short of that extent is the reader's doing and never the content's, as long
+/// as it is of the container it was seen on. Rows landing
 /// above such a reader, older posts read in, grow the extent above them, and
 /// the follow moves the reader's offset by that growth, so the rows they were
 /// reading stay put.
@@ -848,12 +872,14 @@ pub(crate) fn follow_thread_scroll(
 		// position; with nothing scrollable yet there is nothing to follow.
 		let scroller = path
 			.iter()
-			.filter_map(|entity| scrolls.get(*entity).ok())
-			.find(|scroll| scroll.max.y > 0);
-		let max = scroller.map(|scroll| scroll.max.y).unwrap_or_default();
+			.filter_map(|entity| {
+				scrolls.get(*entity).ok().map(|scroll| (*entity, *scroll))
+			})
+			.find(|(_, scroll)| scroll.max.y > 0);
+		let max = scroller.map(|(_, scroll)| scroll.max.y).unwrap_or_default();
 		// the tail is the bottom oldest first, the top newest first
 		let at_tail =
-			scroller.is_none_or(|scroll| match thread_view.newest_first {
+			scroller.is_none_or(|(_, scroll)| match thread_view.newest_first {
 				false => scroll.at_bottom(),
 				true => scroll.offset.y <= 0,
 			});
@@ -862,6 +888,21 @@ pub(crate) fn follow_thread_scroll(
 		let Ok(mut thread_scroll) = transcripts.get_mut(transcript) else {
 			continue;
 		};
+		// the reader's own scroll, read whatever the content is doing
+		let left_tail = scroller.is_some_and(|(entity, scroll)| {
+			thread_scroll.last_scroller == Some(entity)
+				&& match thread_view.newest_first {
+					false => scroll.offset.y < max.min(thread_scroll.last_max),
+					true => scroll.offset.y > 0,
+				}
+		});
+		thread_scroll.last_scroller = scroller.map(|(entity, _)| entity);
+		if at_tail {
+			thread_scroll.following = true;
+		} else if left_tail {
+			thread_scroll.following = false;
+			thread_scroll.pending_follow = 0;
+		}
 		// rows landed above a reader who scrolled up: move them by the growth
 		if !thread_scroll.following && thread_scroll.keep_place > 0 {
 			thread_scroll.keep_place -= 1;
@@ -880,11 +921,6 @@ pub(crate) fn follow_thread_scroll(
 			}
 			thread_scroll.last_max = max;
 			continue;
-		}
-		// with the geometry stable and no new content, wherever the reader has
-		// left the scroll *is* their intent: at the bottom means keep tailing.
-		if !new_content && max == thread_scroll.last_max {
-			thread_scroll.following = at_tail;
 		}
 		// new posts, or rows still laying out (the extent is still moving, and
 		// which container scrolls can change hands as the transcript outgrows
@@ -1032,6 +1068,7 @@ mod test {
 	use crate::ui::test_ext;
 	use beet_core::prelude::*;
 	use beet_scene::prelude::*;
+	use beet_ui::prelude::*;
 	use bevy::math::UVec2;
 
 	/// A log post's row is a divider in its own words, beside the posts of
@@ -1293,6 +1330,46 @@ mod test {
 		frame(&app, host).xpect_contains("post 19");
 
 		// and it keeps following as later posts arrive
+		push_post(&mut app, thread, "newest post");
+		settle(&mut app);
+		frame(&app, host).xpect_contains("newest post");
+	}
+
+	/// A reader who scrolls up while posts are still landing stays there, and
+	/// follows again once back at the tail.
+	#[beet_core::test]
+	fn a_reader_scrolls_up_while_posts_land() {
+		let (mut app, thread, host) = live_host();
+		(0..20).for_each(|index| {
+			push_post(&mut app, thread, &format!("post {index}"))
+		});
+		settle(&mut app);
+		let scroller = app
+			.world_mut()
+			.query::<(Entity, &ScrollPosition)>()
+			.iter(app.world())
+			.find(|(_, scroll)| scroll.max.y > 0)
+			.unwrap()
+			.0;
+		let offset = |app: &mut App, to: Option<i32>| {
+			let mut scroll =
+				app.world_mut().get_mut::<ScrollPosition>(scroller).unwrap();
+			if let Some(to) = to {
+				scroll.offset.y = to;
+			}
+			scroll.offset.y
+		};
+		// a post each frame, so no frame is a settled one
+		push_post(&mut app, thread, "landing");
+		app.update();
+		offset(&mut app, Some(3));
+		for index in 0..8 {
+			push_post(&mut app, thread, &format!("landing {index}"));
+			app.update();
+			offset(&mut app, None).xpect_eq(3);
+		}
+		offset(&mut app, Some(ScrollPosition::END));
+		settle(&mut app);
 		push_post(&mut app, thread, "newest post");
 		settle(&mut app);
 		frame(&app, host).xpect_contains("newest post");

@@ -118,7 +118,7 @@ impl Router {
 					in_flight: _in_flight,
 					rejects_unknown_params,
 					incomplete,
-					misspells,
+					unreachable,
 				} = find_route(&world, caller.id(), path.clone(), nested).await;
 				// the tail after a `--` filled the route's greedy capture, so
 				// it is path from here on
@@ -208,11 +208,9 @@ impl Router {
 						// a strict url space refuses a misspelt route exactly as
 						// it refuses a misspelt param
 						if incomplete.is_none()
-							&& let Some(near) = misspells
+							&& let Some(refusal) = unreachable
 						{
-							return RouteTree::misspelt_route(&path, &near)
-								.xmap(Response::from)
-								.xok();
+							return Response::from(refusal).xok();
 						}
 						let action = match incomplete {
 							// a strict url space names the positional a path stops
@@ -304,9 +302,9 @@ struct FoundRoute {
 	/// For no match in a strict url space, the route the path stops short of
 	/// ([`RouteTree::incomplete`]).
 	incomplete: Option<ActionNode>,
-	/// For no match in a strict url space, the route the path most plausibly
-	/// misspells ([`RouteTree::closest`]).
-	misspells: Option<String>,
+	/// For no match in a strict url space, the refusal naming the route the
+	/// path means ([`RouteTree::unreachable`]).
+	unreachable: Option<HttpError>,
 }
 
 /// The route matching `path` and the `nested` tail after a `--`
@@ -335,7 +333,7 @@ async fn find_route(
 					in_flight: None,
 					rejects_unknown_params,
 					incomplete: None,
-					misspells: None,
+					unreachable: None,
 				};
 			};
 			let (node, answered) = tree.find_nested(&path, &nested).unzip();
@@ -347,8 +345,8 @@ async fn find_route(
 				incomplete: (rejects_unknown_params && node.is_none())
 					.then(|| tree.incomplete(&path).cloned())
 					.flatten(),
-				misspells: (rejects_unknown_params && node.is_none())
-					.then(|| tree.closest(&path))
+				unreachable: (rejects_unknown_params && node.is_none())
+					.then(|| tree.unreachable(&path))
 					.flatten(),
 				node: Ok(node.cloned()),
 				rejects_unknown_params,

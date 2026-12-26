@@ -3,62 +3,40 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_ui::prelude::*;
 
-/// Every site this extension may be shared, each with a button that shares it
-/// or takes it back, by the scene's [`TakeBackSite`] route:
+/// Every site this extension may be shared as they are now, each with a button
+/// that shares it or takes it back:
 ///
 /// ```bsx
-/// <SiteList take_back="sites/take-back"/>
+/// <SiteList take_back_route="sites/take-back"/>
 /// ```
 ///
 /// A browser shares one only from a click on one of the extension's own pages,
 /// so `panel.js` asks as a button holding `data-share` is clicked, and the user
 /// answers the browser's own prompt.
-#[derive(Debug, Default, Clone, Component, Reflect)]
-#[reflect(Component, Default)]
-#[component(on_add = hook_ext::entity_hook(SiteList::show))]
-pub struct SiteList {
-	/// The path of the [`TakeBackSite`] a site is taken back at.
-	pub take_back: FwdPath,
+#[template(system)]
+pub fn SiteList(
+	/// The path of the scene's [`TakeBackSite`].
+	#[prop(required)]
+	take_back_route: FwdPath,
+	extensions: Query<&BrowserExtension>,
+	shared: Query<&SharedSites>,
+) -> impl Bundle {
+	let rows = extensions
+		.iter()
+		.flat_map(|extension| extension.sites.iter())
+		.map(|site| {
+			let held = shared.iter().any(|shared| shared.holds(site));
+			SiteList::row(site, held, &take_back_route)
+		})
+		.collect::<Vec<_>>();
+	rsx! { <ul>{rows}</ul> }
 }
 
 impl SiteList {
-	/// Fill a list with the sites as they are now, on add since each request
-	/// adds its own.
-	fn show(entity: &mut EntityCommands) {
-		entity.queue(|mut entity: EntityWorldMut| -> Result {
-			let take_back = &entity.get_or_else::<Self>()?.take_back;
-			if take_back.is_empty() {
-				bevybail!(
-					"`<SiteList/>` posts nowhere: give `take_back` the path of the scene's `{{TakeBackSite}}` route"
-				);
-			}
-			let take_back = take_back.with_leading_slash();
-			let rows = entity.world_scope(|world| {
-				world
-					.with_state::<(Query<&BrowserExtension>, Query<&SharedSites>), _>(
-						|(extensions, shared)| {
-							extensions
-								.iter()
-								.flat_map(|extension| extension.sites.iter())
-								.map(|site| {
-									let held = shared
-										.iter()
-										.any(|shared| shared.holds(site));
-									Self::row(site, held, &take_back)
-								})
-								.collect::<Vec<_>>()
-						},
-					)
-			});
-			entity.with_child(rsx! { <ul>{rows}</ul> });
-			Ok(())
-		});
-	}
-
 	fn row(
 		site: &SitePattern,
 		held: bool,
-		take_back: &str,
+		take_back_route: &FwdPath,
 	) -> impl Bundle + use<> {
 		let share = (!held).then(|| {
 			rsx! {
@@ -71,7 +49,7 @@ impl SiteList {
 		});
 		let take_back = held.then(|| {
 			rsx! {
-				<form method="post" action={take_back.to_string()}>
+				<form method="post" action={take_back_route.with_leading_slash()}>
 					<input type="hidden" name="site" value={site.to_string()}/>
 					<button {Classes::new([classes::BTN, classes::BTN_OUTLINED])}>"Take back"</button>
 				</form>
@@ -147,7 +125,7 @@ mod test {
 			.spawn((Router::with_defaults(), children![
 				render_action::fixed_func_route(
 					"",
-					|| rsx! { <SiteList take_back="sites/take-back"/> }
+					|| rsx! { <SiteList take_back_route="sites/take-back"/> }
 				)
 			]))
 			.id();

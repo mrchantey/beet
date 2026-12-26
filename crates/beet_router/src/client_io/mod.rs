@@ -3,11 +3,13 @@
 //!
 //! A message is an [`OpenUnion`](beet_core::prelude::OpenUnion), the open
 //! union the lexicon registries read, sent as its json in a websocket text
-//! frame ([`ClientIoBroadcast`]). Where it arrives it is parsed through
+//! frame ([`ClientIoSend`]). Where it arrives it is parsed through
 //! [`LexiconParsers`](beet_ui::prelude::LexiconParsers) onto a fresh entity
 //! under the socket, so dispatch needs nothing new: a scene body message
 //! loads that scene, and an event is one generic parser registered per type
-//! ([`ClientIoEvent`]) triggering it on the channel.
+//! ([`ClientIoEvent`]) triggering it on that socket. A client is anyone who
+//! connected, so a server reads from one only the events registered as a
+//! client's.
 //!
 //! - A server's channel is [`ClientIo`], each connected client a child
 //!   socket, joined over the main port at [`ClientIoRoute`] (native).

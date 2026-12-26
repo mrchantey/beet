@@ -156,17 +156,18 @@ impl KeyShortcuts {
 
 	/// Whether `shortcuts`, an [`ATTRIBUTE`](Self::ATTRIBUTE)'s value, names
 	/// `key`, a `KeyboardEvent.key`, pressed with `held` and no other
-	/// modifier.
+	/// modifier, in any case and order. `pre_boot_keys.js` answers the same.
 	pub fn names(shortcuts: &str, key: &str, held: &[&str]) -> bool {
+		let keys_of = |keys: &mut dyn Iterator<Item = &str>| {
+			let mut keys = keys.map(str::to_lowercase).collect::<Vec<_>>();
+			keys.sort();
+			keys
+		};
 		let key = if key == " " { "Space" } else { key };
-		shortcuts.split_whitespace().any(|shortcut| {
-			let mut parts = shortcut.split('+').collect::<Vec<_>>();
-			parts
-				.pop()
-				.is_some_and(|name| name.eq_ignore_ascii_case(key))
-				&& parts.len() == held.len()
-				&& parts.iter().all(|part| held.contains(part))
-		})
+		let pressed = keys_of(&mut held.iter().copied().chain([key]));
+		shortcuts
+			.split_whitespace()
+			.any(|shortcut| keys_of(&mut shortcut.split('+')) == pressed)
 	}
 }
 

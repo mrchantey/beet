@@ -149,14 +149,8 @@ impl ScriptDerivation {
 			Some(path) => {
 				let bytes = cx.input.get(path).await?;
 				read.push(ProvenanceSource::file(path.clone(), &bytes));
-				let seed = MediaBytes::new(
-					path.media_type().unwrap_or(MediaType::Json),
-					bytes,
-				)
-				.deserialize::<SeedDocument>()?;
-				if seed.schema.resolve_documents(path)?
-					!= ValueSchema::document(prefab.path().clone())
-				{
+				let seed = SeedFile::decode(path, bytes)?;
+				if seed.schema != ValueSchema::document(prefab.path().clone()) {
 					bevybail!(
 						"the design `{path}` names a schema other than the \
 						 fields of `{}`, the document the derivation names",

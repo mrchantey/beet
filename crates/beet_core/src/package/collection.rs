@@ -62,7 +62,7 @@ use alloc::collections::BTreeMap;
 ///   is read and never rewritten by a read, a value they refuse failing the
 ///   whole record ([`RecordFailure`]); the fields change only by a release,
 ///   which refuses a change stranding stored records
-///   ([`LexiconDoc::breaks_from`]).
+///   ([`ValueSchema::record_breaks_from`]).
 /// - `read`, `create`, `delete` and `set` grant the collection's verbs, and a
 ///   field's `set` or a [`CounterField`]'s `increment` and `decrement` its
 ///   own, each a comma separated list of [`Grantee`]s; a verb nobody grants
@@ -72,7 +72,7 @@ use alloc::collections::BTreeMap;
 ///   `delete="author, role:moderator"` lets a moderator delete what another
 ///   wrote.
 /// - `labels` names another collection the package keeps itself, whose rows
-///   its moderators label in this one ([`RecordLabel`]), declaring who may as
+///   its moderators label in this one ([`LabelRow`]), declaring who may as
 ///   its `create` and `delete` and nothing more:
 ///   `<Collection name="org.beet.beetmania.messageLabel" labels="org.beet.beetmania.message" create="role:moderator" delete="role:moderator"/>`.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
@@ -248,7 +248,7 @@ impl Collection {
 	}
 
 	/// The declaration of `name`, whose records label the rows of `subject`:
-	/// the package's own and [`RecordLabel`]s, `read` the subject's once
+	/// the package's own and [`LabelRow`]s, `read` the subject's once
 	/// [filled](Collections::fill_labels).
 	fn label_decl(
 		cx: &SceneMetaContext,
@@ -517,18 +517,27 @@ impl Collections {
 		}
 	}
 
-	/// Each declared collection's lexicon, generated from its fields, those
-	/// another package or a crate's typed row table defined left to their
-	/// own publisher.
+	/// Each lexicon the package publishes: one per declared collection,
+	/// generated from its fields, and each shape of `schema_defs` a document
+	/// of the package declares, under its own def id. Those another package
+	/// or a crate's typed row table defined are left to their own publisher.
 	///
 	/// ## Errors
 	/// Errors when a field has no lexicon form.
-	pub fn lexicons(&self) -> Result<LexiconSet> {
+	pub fn lexicons(&self, schema_defs: &SchemaDefs) -> Result<LexiconSet> {
 		let mut set = LexiconSet::default();
+		for (def, schema) in schema_defs.published() {
+			set.insert_value_schema(def, schema)?;
+		}
 		for decl in self.0.iter().filter(|decl| !decl.typed) {
 			decl.insert_lexicon(&mut set)?;
 		}
-		set.xok()
+		// a def a field refers to by its id is its own publisher's
+		set.retain(|id| {
+			self.0.iter().any(|decl| decl.name == *id)
+				|| schema_defs.published().any(|(def, _)| def.lexicon() == *id)
+		})
+		.xok()
 	}
 }
 
@@ -580,7 +589,7 @@ pub struct CollectionDecl {
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
 	#[reflect(@OnMissing::Zero)]
 	pub typed: bool,
-	/// The collection whose rows its records label, each a [`RecordLabel`],
+	/// The collection whose rows its records label, each a [`LabelRow`],
 	/// `None` for any other.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub labels: Option<Nsid>,
@@ -654,7 +663,7 @@ impl CollectionDecl {
 	}
 
 	/// The collection `name` of the package's own whose records, each a
-	/// [`RecordLabel`], label the rows of `subject`: every verb held by the
+	/// [`LabelRow`], label the rows of `subject`: every verb held by the
 	/// package's own process alone until [`with_grant`](Self::with_grant)
 	/// extends one, `read` as its subject's is read
 	/// ([`Collections::fill_labels`]).
@@ -662,7 +671,7 @@ impl CollectionDecl {
 		Self {
 			typed: false,
 			labels: Some(subject),
-			..Self::table(name, RecordKeyKind::Any, RecordLabel::fields())
+			..Self::table(name, RecordKeyKind::Any, LabelRow::fields())
 		}
 	}
 

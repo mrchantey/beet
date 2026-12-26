@@ -27,6 +27,16 @@ pub(crate) mod test_ext;
 pub use input::*;
 mod prose;
 pub use prose::*;
+mod thread_ask;
+pub use thread_ask::*;
+mod tab_window;
+mod thread_wire;
+pub use tab_window::*;
+// a tab is served by a native runtime
+#[cfg(not(target_arch = "wasm32"))]
+mod thread_tabs;
+#[cfg(not(target_arch = "wasm32"))]
+pub use thread_tabs::*;
 mod thread_ref;
 pub use thread_ref::*;
 mod thread_view;
@@ -39,6 +49,7 @@ mod voice_surface;
 
 use beet_core::prelude::*;
 use beet_router::prelude::*;
+use thread_wire::*;
 
 /// Registers the views' row drawing, their scroll and the reactive UI
 /// types. Pairs with `beet_ui`'s [`CharcellTuiPlugin`](beet_ui::prelude::CharcellTuiPlugin) (or any renderer that
@@ -60,7 +71,33 @@ impl Plugin for ThreadUiPlugin {
 			// the keyboard
 			.install_types::<bevy::input::InputPlugin>()
 			.add_observer(input::post_on_submit)
+			.add_observer(input::show_answer)
+			.add_observer(thread_ask::answer_ask)
+			.add_observer(read_older_answered)
 			.add_systems(Update, input::stop_on_escape);
+		// a tab's thread, over the channel to its server
+		app.install_types::<ClientIoPlugin>()
+			.register_type::<TabWindow>()
+			.install(ClientIoEvent::<JoinThread>::from_client())
+			.install(ClientIoEvent::<GotPosts>::from_client())
+			.install(ClientIoEvent::<TabAsk>::from_client())
+			.install(ClientIoEvent::<ThreadPosts>::from_server())
+			.install(ClientIoEvent::<TabAnswer>::from_server())
+			.install(ClientIoEvent::<JoinRefused>::from_server())
+			.add_observer(tab_window::join_on_open)
+			.add_observer(tab_window::refuse_on_close)
+			.add_observer(tab_window::take_posts)
+			.add_observer(tab_window::hear_refusal)
+			.add_observer(tab_window::send_ask)
+			.add_observer(tab_window::hear_answer);
+		#[cfg(not(target_arch = "wasm32"))]
+		app.register_type::<ThreadTabs>()
+			.add_observer(thread_tabs::join_tab)
+			.add_observer(thread_tabs::tab_drew)
+			.add_observer(thread_tabs::tab_asked)
+			.add_observer(thread_tabs::answer_tab)
+			// after window sync, so a change is sent the frame it lands
+			.add_systems(Last, thread_tabs::send_tab_posts);
 		// draw what changed in each view's rows, pin to the bottom or hold a
 		// scrolled up reader's place, and read older posts near the top
 		app.add_systems(

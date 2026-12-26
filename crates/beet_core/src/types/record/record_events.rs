@@ -5,7 +5,7 @@
 //! [`CommitRecord`], [`ApplyRecord`] and [`CaptureRecord`], a draft's,
 //! [`SaveDraft`] and [`DiscardDraft`], a params-bound record's, [`ShareUrl`],
 //! the user's space's, [`ResetSpace`] and [`SyncSpace`], the user's own
-//! fields of a component, [`EditUserField`], and the user's account's,
+//! fields of a component, [`AccessUserField`], and the user's account's,
 //! [`SignIn`], [`OfferAccount`], [`CreateAccount`] and [`SignOut`]:
 //! triggered by whatever asks (a script's `target.create_record(..)`, a
 //! test, a widget) and answered by the runtime that keeps the package's
@@ -198,11 +198,11 @@ pub struct DiscardDraft {
 	pub entity: Entity,
 }
 
-/// Answer the share link of the record `entity` is bound to under a url
-/// state, the nearest as [`DeleteRecord`] finds it: its changes from the
-/// defaults every recipient holds, the selection dropped, refused where it is
-/// longer than a `RecordParams` writes, so a link too long to share is never
-/// offered as current.
+/// Answer the share link of the record `entity` is bound to by a
+/// `RecordParams`, as [`DeleteRecord`] finds it: its changes from what every
+/// recipient holds, the fields' defaults or the file its list opens, the
+/// selection dropped, refused where it is longer than a `RecordParams`
+/// writes, so a link too long to share is never offered as current.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct ShareUrl {
 	/// The record's entity, or one under it.
@@ -217,7 +217,7 @@ pub struct ShareUrl {
 /// set everywhere are never answered, only what a write here would replace.
 /// Its refusal is answered to whatever asked, never raised.
 #[derive(Debug, Clone, EntityEvent)]
-pub struct EditUserField {
+pub struct AccessUserField {
 	/// The entity asking, which finds the component.
 	pub entity: Entity,
 	/// The component's def id.
@@ -231,7 +231,7 @@ pub struct EditUserField {
 	pub reply: EventReply<Result<Option<Value>>>,
 }
 
-/// What an [`EditUserField`] does.
+/// What an [`AccessUserField`] does.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UserFieldOp {
 	/// Read the field.
@@ -240,6 +240,30 @@ pub enum UserFieldOp {
 	Set(Value),
 	/// Unset it, so what is beneath shows.
 	Unset,
+}
+
+impl UserFieldOp {
+	/// Do this to `path` of `fields`, a map of what a user set of a component:
+	/// a set makes the maps missing on its way, an unset takes each it empties
+	/// but `fields` itself, and a read changes nothing.
+	///
+	/// ## Errors
+	/// Errors at a path `fields` cannot hold, ie an item of a list unset.
+	pub fn apply(self, fields: &mut Value, path: &FieldPath) -> Result {
+		match self {
+			Self::Get => {}
+			Self::Set(value) => {
+				*fields.init_field(path, &Value::Null)? = value;
+			}
+			Self::Unset => {
+				fields.unset_field(path, None)?;
+				if fields.is_null() {
+					*fields = Value::Map(default());
+				}
+			}
+		}
+		OK
+	}
 }
 
 /// Discard everything the user's space on this device holds for the package
@@ -262,7 +286,7 @@ impl ResetSpace {
 	}
 }
 
-/// Sync my space on this device for the package `entity` is under with the
+/// Sync the user's space on this device for the package `entity` is under with the
 /// tables the package designates for it, so what another device wrote
 /// reaches this one and this one's reaches the rest. Its refusal is answered
 /// to whatever asked, never raised.

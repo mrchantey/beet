@@ -48,20 +48,22 @@ impl ThinWebRuntime {
 				ThinWebRuntime::names(&[
 					("GLOBAL", PreBoot::GLOBAL),
 					("RECORDS", RecordsChannel::NAME),
-					("WRITTEN", RecordsChannel::WRITTEN),
+					("WRITTEN", WebChannel::WRITTEN),
 					("UPSTREAM", UpstreamRecord::COLLECTION.as_str()),
 					("BLOBS", IndexedDbProtocol::OBJECT_STORE),
-					("FILE", JsonTableStore::FILE),
-					("EXTENSION", JsonTableStore::EXTENSION),
 					("HOME", HomeTableStore::DEVICE_DB),
 					("SANDBOX", ScriptSandbox::SANDBOX),
 					("READY", ScriptSandbox::READY),
 				]),
 				ThinWebRuntime::value_names(),
 				format!(
-					"const CONTRACT={},REPLICA_BYTES={};",
+					"const CONTRACT={},REPLICA_BYTES={},GRACE={};\n\
+					 const fileOf=partition=>partition?`{}`:{:?};",
 					PageTable::CONTRACT,
-					PaintReplica::MAX_BYTES
+					PaintReplica::MAX_BYTES,
+					ScriptSandbox::GRACE.as_millis(),
+					JsonTableStore::file_name(Some("${partition}")),
+					JsonTableStore::file_name(None),
 				),
 				js_ext::compact(&IndexedDbProtocol::script()),
 				js_ext::compact(include_str!("write.js")),
@@ -78,15 +80,14 @@ impl ThinWebRuntime {
 	pub fn head() -> &'static str {
 		static HEAD: LazyLock<String> = LazyLock::new(|| {
 			format!(
-				"(()=>{{{}\n{}\n{}\n{}}})()",
+				"(()=>{{{}\n{}\n{}\n{}\n{}}})()",
 				ThinWebRuntime::names(&[
 					("GLOBAL", PreBoot::GLOBAL),
 					("TABLE", PageTable::SCRIPT_TYPE),
-					("REPLICA", PaintReplica::PREFIX),
-					("PARTITION", PaintReplica::PARTITION),
 					("HOME", HomeTableStore::DEVICE_DB),
 				]),
 				ThinWebRuntime::value_names(),
+				PaintReplica::script(),
 				js_ext::compact(include_str!("value.js")),
 				js_ext::compact(include_str!("head.js")),
 			)
@@ -99,6 +100,7 @@ impl ThinWebRuntime {
 		Self::names(&[
 			("FLOAT", AtprotoValue::FLOAT.as_str()),
 			("PATCHES", PatchRecord::COLLECTION.as_str()),
+			("SELF", Rkey::SELF.as_str()),
 		])
 	}
 
@@ -118,6 +120,7 @@ impl ThinWebRuntime {
 #[cfg(all(test, feature = "quickjs", not(target_arch = "wasm32")))]
 mod test {
 	use super::*;
+	use beet_scene::prelude::*;
 
 	/// The length of `text`, and compressed as a server sends it.
 	fn weigh(text: &str) -> (usize, usize) {
@@ -139,12 +142,17 @@ mod test {
 			 await mod.start?.();",
 			module.integrity().unwrap()
 		);
-		let pre_boot =
-			PreBoot::script(BootPolicy::Never, Some(&loader), true, false);
-		let (raw, sent) =
-			weigh(&format!("{pre_boot}{}", ThinWebRuntime::head()));
+		let weigh_head = |shortcuts: bool| {
+			PreBoot::script(BootPolicy::Never, Some(&loader), true, shortcuts)
+				.xmap(|script| weigh(&(script + ThinWebRuntime::head())))
+		};
+		let (raw, sent) = weigh_head(false);
 		raw.xpect_less_than(6073);
 		sent.xpect_less_than(2056);
+		// what a page claiming a key carries besides
+		let (keyed_raw, keyed_sent) = weigh_head(true);
+		(keyed_raw - raw).xpect_less_than(1025);
+		(keyed_sent - sent).xpect_less_than(513);
 		let (raw, sent) = weigh(ThinWebRuntime::body());
 		raw.xpect_less_than(12289);
 		sent.xpect_less_than(4097);
@@ -260,7 +268,7 @@ mod test {
 	async fn merges_as_a_full_runtime_does() {
 		conform(
 			include_str!("conformance/merge.json"),
-			"({ under, over }) => lay(under, over)",
+			"({ under, over }) => merge(under, over)",
 			|case| {
 				given(case, "under")
 					.xtap(|under| under.merge(given(case, "over")))
@@ -307,7 +315,7 @@ mod test {
 	/// read as the case's.
 	async fn full_write(given: &Value) -> Option<Value> {
 		let field = |name: &str| given.get(name).unwrap().clone();
-		let file = FwdPath::from_canonical(JsonTableStore::FILE);
+		let file = FwdPath::new(JsonTableStore::file_name(None)).unwrap();
 		let blobs = BlobStore::new(InMemoryBlobStore::new());
 		if let Value::Str(text) = field("file") {
 			blobs.insert(&file, text.to_string()).await.unwrap();
@@ -370,6 +378,7 @@ mod test {
 			.xinto::<Value>()
 			.xsome()
 	}
+
 	/// Make `writes` to a record as its entity does, one with no value unset.
 	async fn write_record(
 		records: &Records,
@@ -395,39 +404,88 @@ mod test {
 		}
 	}
 
+
 	/// Make `writes` to the fields a user sets of the component `target`
-	/// addresses.
+	/// addresses, as [`UserPlace`] does.
 	async fn write_component(
 		records: &Records,
 		target: &str,
 		writes: Vec<(Vec<FieldSegment>, Option<Value>)>,
 	) {
 		let target = SceneAddress::parse(target, AddressRoot::Scene).unwrap();
+		let place = UserFields::at(target.clone()).unwrap();
 		for (path, to) in writes {
-			let FieldSegment::ObjectKey(key) = &path[0] else {
-				panic!("a component's field is a key");
+			let op = match to {
+				Some(to) => UserFieldOp::Set(to),
+				None => UserFieldOp::Unset,
 			};
-			let mut set = match records.patch_at(&target).await.unwrap() {
-				Some(patch) => match patch.op() {
-					PatchOp::Set(Value::Map(set)) => set.clone(),
-					_ => panic!("the patch sets fields"),
-				},
-				None => Map::default(),
-			};
-			match to {
-				Some(to) => set.insert(key.clone(), to),
-				None => set.remove(key.as_str()),
-			};
-			match set.is_empty() {
-				true => records.remove_patch(&target).await.unwrap(),
-				false => PatchRecord::new(
-					target.clone(),
-					PatchOp::Set(Value::Map(set)),
-				)
-				.xmap(|patch| records.put_patch(patch))
-				.await
-				.unwrap(),
+			let mut fields = Value::Map(place.read(records).await.unwrap());
+			op.apply(&mut fields, &FieldPath::new(path)).unwrap();
+			match UserFields::patch(&target, fields.into_map().unwrap()) {
+				Some(patch) => records.put_patch(patch).await.unwrap(),
+				None => records.remove_patch(&target).await.unwrap(),
 			}
 		}
+	}
+
+	/// JavaScript holds what Rust says it does, which decides what a page shows
+	/// with no world.
+	#[beet_core::test]
+	async fn holds_what_a_full_runtime_says_it_does() {
+		conform(
+			include_str!("conformance/portable.json"),
+			"isPortable",
+			|value| {
+				AtprotoValue::from_wire(value.clone())
+					.unwrap()
+					.decode()
+					.xmap(|value| PaintReplica::is_portable(&value))
+					.xmap(Value::Bool)
+					.xsome()
+			},
+		)
+		.await;
+	}
+
+	/// A key pressed names a shortcut before any world as it does in one.
+	#[beet_core::test]
+	async fn answers_the_keys_a_full_runtime_does() {
+		conform(
+			include_str!("conformance/keys.json"),
+			&format!(
+				"({{ shortcuts, key, held }}) => {{\n\
+				 let clicked = false;\n\
+				 const extras = {{}}, SHORTCUTS = '', OWNS_KEYS = '';\n\
+				 const document = {{ querySelectorAll: () => [{{\n\
+				 getAttribute: () => shortcuts,\n\
+				 click: () => {{ clicked = true; }},\n\
+				 }}] }};\n\
+				 {}\n\
+				 extras.keydown({{\n\
+				 key, target: {{}}, preventDefault() {{}},\n\
+				 getModifierState: (name) => held.includes(name),\n\
+				 }});\n\
+				 return clicked;\n\
+				 }}",
+				js_ext::compact(include_str!("../pre_boot_keys.js"))
+			),
+			|case| {
+				let held = case.get("held").unwrap();
+				let held = held
+					.as_list()
+					.unwrap()
+					.iter()
+					.map(|name| name.as_str().unwrap())
+					.collect::<Vec<_>>();
+				KeyShortcuts::names(
+					given(case, "shortcuts").as_str().unwrap(),
+					given(case, "key").as_str().unwrap(),
+					&held,
+				)
+				.xmap(Value::Bool)
+				.xsome()
+			},
+		)
+		.await;
 	}
 }

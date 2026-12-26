@@ -8,11 +8,11 @@ const ESCALATE = Symbol("escalate");
  * Whether JavaScript holds a value as it was written: no integer past the 53
  * bits of its number, no bytes, no float spelled another way than beet's own.
  */
-const isHeld = (value) =>
+const isPortable = (value) =>
 	isFloat(value)
 		? /^-?(0|[1-9]\d*)(\.\d*[1-9])?$/.test(value.value)
 		: typeof value === "object" && value
-		? !("$bytes" in value) && Object.values(value).every(isHeld)
+		? !("$bytes" in value) && Object.values(value).every(isPortable)
 		: typeof value !== "number" || Number.isSafeInteger(value);
 
 /**
@@ -20,9 +20,9 @@ const isHeld = (value) =>
  * A patch doing anything else, or holding what JavaScript would lose, did not
  * read, which is never the same as there being none.
  */
-const patchOf = (row, { target }) => {
+const setOf = (row, { target }) => {
 	if (!row) return;
-	if (row.target !== target || !("set" in row) || !isHeld(row.set)) {
+	if (row.target !== target || !("set" in row) || !isPortable(row.set)) {
 		throw ESCALATE;
 	}
 	return row.set;
@@ -30,17 +30,17 @@ const patchOf = (row, { target }) => {
 
 /** A subject's value under the row of its patch. */
 const valueOf = (row, subject) => {
-	const set = patchOf(row, subject);
-	return set === undefined ? subject.default : lay(subject.default, set);
+	const set = setOf(row, subject);
+	return set === undefined ? subject.default : merge(subject.default, set);
 };
 
-/** A value with `change` made to each it holds. */
-const mapEach = (value, change) =>
+/** A value with each it holds replaced by what `func` makes of it. */
+const mapEach = (value, func) =>
 	Array.isArray(value)
-		? value.map(change)
+		? value.map(func)
 		: typeof value === "object" && value
 		? Object.fromEntries(
-			Object.entries(value).map(([key, value]) => [key, change(value)]),
+			Object.entries(value).map(([key, value]) => [key, func(value)]),
 		)
 		: value;
 
@@ -60,12 +60,12 @@ const toScript = (value) =>
 	isFloat(value) ? +value.value : mapEach(value, toScript);
 
 /**
- * `value` with `to` at a path of keys, a missing or null parent made a map.
+ * `value` with `slot` at a path of keys, a missing or null parent made a map.
  * An element of a list is no one's to assign, nor is the whole value.
  */
-const assign = (value, path, to) => {
+const assign = (value, path, slot) => {
 	const set = (value, [step, ...rest]) => {
-		if (step === undefined) return to;
+		if (step === undefined) return slot;
 		const map = value ?? {};
 		if (typeof step === "number" || !isMap(map)) throw ESCALATE;
 		return { ...map, [step]: set(fieldOf(map, step), rest) };
@@ -91,10 +91,10 @@ const unset = (value, base, [step, ...rest]) => {
 };
 
 /** A subject's value with a script's write made, `undefined` unsetting. */
-const change = (value, subject, path, to) =>
-	to === undefined
+const change = (value, subject, path, slot) =>
+	slot === undefined
 		? unset(value, subject.default, steps(path))
-		: assign(value, path, fromScript(to));
+		: assign(value, path, fromScript(slot));
 
 /** Whether a change at one path is a change at another, either within the other. */
 const overlaps = (left, right) => {
@@ -105,7 +105,7 @@ const overlaps = (left, right) => {
 };
 
 /** Whether two values are one. */
-const isSame = (left, right) => written(left) === written(right);
+const isSame = (left, right) => encode(left) === encode(right);
 
 /**
  * What `value` sets over `base`, `undefined` where they agree: each key that
@@ -125,31 +125,31 @@ const difference = (value, base) => {
 };
 
 /** A value as a store writes it: two spaces a level, each map sorted. */
-const written = (value, pad = "\n") => {
+const encode = (value, pad = "\n") => {
 	const inner = `${pad}  `;
 	const block = ([open, close], items) =>
 		items.length
 			? open + inner + items.join(`,${inner}`) + pad + close
 			: open + close;
 	return Array.isArray(value)
-		? block("[]", value.map((item) => written(item, inner)))
+		? block("[]", value.map((item) => encode(item, inner)))
 		: typeof value === "object" && value
 		? block(
 			"{}",
 			Object.keys(value).sort(byPoint).map((key) =>
-				`${JSON.stringify(key)}: ${written(value[key], inner)}`
+				`${JSON.stringify(key)}: ${encode(value[key], inner)}`
 			),
 		)
 		: JSON.stringify(value);
 };
 
 /**
- * The text of a written map with the member `name` changed: `change` is given
+ * The text of a written map with the member `name` replaced: `func` is given
  * the member's own text, `undefined` where there is none, and answers what it
  * becomes, `undefined` for nothing. Every other member keeps each byte.
  * `undefined` where no member is left.
  */
-const changeMember = (text, name, change, pad = "\n") => {
+const replaceMember = (text, name, func, pad = "\n") => {
 	const inner = `${pad}  `;
 	const [open, close] = [`{${inner}`, `${pad}}`];
 	if (text !== undefined && !(text.startsWith(open) && text.endsWith(close))) {
@@ -165,7 +165,7 @@ const changeMember = (text, name, change, pad = "\n") => {
 			if (!key) throw ESCALATE;
 			return [JSON.parse(key), value, member];
 		});
-	const changed = change(members.find(([key]) => key === name)?.[1], inner);
+	const changed = func(members.find(([key]) => key === name)?.[1], inner);
 	const kept = members.filter(([key]) => key !== name);
 	if (changed !== undefined) {
 		kept.push([name, , `${JSON.stringify(name)}: ${changed}`]);
@@ -181,14 +181,14 @@ const changeMember = (text, name, change, pad = "\n") => {
  * `undefined`: `undefined` where nothing is left of it.
  */
 const putRow = (file, table, key, row) => {
-	const text = changeMember(
+	const text = replaceMember(
 		file?.slice(0, -1),
 		table,
 		(rows, pad) =>
-			changeMember(
+			replaceMember(
 				rows,
 				key,
-				(_, pad) => (row === undefined ? undefined : written(row, pad)),
+				(_, pad) => (row === undefined ? undefined : encode(row, pad)),
 				pad,
 			),
 	);
@@ -202,16 +202,16 @@ const putRow = (file, table, key, row) => {
  * removed where that is nothing. The first write names the package the rows
  * follow.
  */
-const commit = (file, upstream, now, changes) => {
+const commit = (file, upstream, written, changes) => {
 	const tables = file && JSON.parse(file);
 	const put = changes.reduce((text, [subject, writes]) => {
 		const row = tables?.[PATCHES]?.[subject.key];
 		const value = writes.reduce(
-			(value, [path, to]) => change(value, subject, path, to),
+			(value, [path, slot]) => change(value, subject, path, slot),
 			valueOf(row, subject),
 		);
 		const set = difference(value, subject.default);
-		if (isSame(set, patchOf(row, subject))) return text;
+		if (isSame(set, setOf(row, subject))) return text;
 		return putRow(
 			text,
 			PATCHES,
@@ -220,11 +220,11 @@ const commit = (file, upstream, now, changes) => {
 				$type: PATCHES,
 				set,
 				target: subject.target,
-				written: now,
+				written,
 			},
 		);
 	}, file);
 	return put === file || !upstream || tables?.[UPSTREAM]
 		? put
-		: putRow(put, UPSTREAM, "self", upstream);
+		: putRow(put, UPSTREAM, SELF, upstream);
 };

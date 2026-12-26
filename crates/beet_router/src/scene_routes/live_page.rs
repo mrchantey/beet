@@ -269,7 +269,7 @@ impl LivePage {
 
 	/// The route `path` matches in the route tree `router` sits in, `None`
 	/// for no match.
-	pub(crate) async fn find_route(
+	pub async fn find_route(
 		router: &AsyncEntity,
 		path: Vec<SmolStr>,
 	) -> Result<Option<ActionNode>> {

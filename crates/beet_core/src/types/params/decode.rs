@@ -100,7 +100,7 @@ impl<'a> Target<'a> {
 	}
 
 	/// This list target's item.
-	fn item(self, list: &'a ListSchema) -> Self {
+	pub fn item(self, list: &'a ListSchema) -> Self {
 		self.with(
 			&list.item,
 			self.info.and_then(|info| match info {
@@ -109,6 +109,23 @@ impl<'a> Target<'a> {
 				_ => None,
 			}),
 		)
+	}
+
+	/// The text form of `value` here, which a flag, a query and a segment all
+	/// hold: as its type's parser writes it, a string as it is, else its JSON.
+	pub fn text(self, value: &Value) -> SmolStr {
+		self.parsed_text(value).unwrap_or_else(|| match value {
+			Value::Str(string) => string.clone(),
+			value => value.to_json_string().into(),
+		})
+	}
+
+	/// The [`text`](Self::text) of `value` where its type's parser writes one.
+	pub fn parsed_text(self, value: &Value) -> Option<SmolStr> {
+		self.unwrap()
+			.info
+			.and_then(|info| LiteralParser::get(info.type_id()))
+			.and_then(|parser| parser.format(value))
 	}
 
 	/// Whether a segment of a path supplies a value here, or, `joined`, every
@@ -486,16 +503,10 @@ fn typed_at(
 		}
 		(ValueSchema::Map(_), _) => mismatch("expected a JSON object"),
 		(ValueSchema::List(list), Value::List(items)) => {
-			let info = target.info.and_then(|info| match info {
-				TypeInfo::List(list) => list.item_info(),
-				TypeInfo::Array(array) => array.item_info(),
-				_ => None,
-			});
+			let item_target = target.item(list);
 			items
 				.into_iter()
-				.map(|item| {
-					typed_at(item, target.with(&list.item, info), field_path)
-				})
+				.map(|item| typed_at(item, item_target, field_path))
 				.collect::<Result<Vec<_>, _>>()
 				.map(Value::List)
 		}

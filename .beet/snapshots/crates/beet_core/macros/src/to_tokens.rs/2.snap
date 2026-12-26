@@ -1,4 +1,4 @@
-impl beet_core::prelude::TokenizeSelf for MyNamedStruct {
+impl beet_core::prelude::TokenizeSelf for ExampleNamedStruct {
     fn self_tokens(&self, tokens: &mut beet_core::exports::proc_macro2::TokenStream) {
         use beet_core::exports::quote;
         use beet_core::exports::proc_macro2;

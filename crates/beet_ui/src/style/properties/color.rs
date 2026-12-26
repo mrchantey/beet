@@ -23,6 +23,7 @@ css_property!(ColorSchemeProp, ColorScheme, "color-scheme");
 css_property!(ColorRoleProps, ColorRole, "background-color", "color");
 
 /// The css of each property this module declares.
+#[cfg(feature = "css")]
 pub(crate) fn token_map() -> CssTokenMap {
 	CssTokenMap::default()
 		.insert(ForegroundColor)

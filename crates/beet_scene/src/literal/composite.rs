@@ -357,7 +357,7 @@ fn assert_variant_complete(
 }
 
 /// Build a [`DynamicStruct`] from a named literal targeting a struct component,
-/// eg a `{MyComponent{foo:"bar"}}` spread. The unit form is an empty patch over
+/// eg a `{ExampleComponent{foo:"bar"}}` spread. The unit form is an empty patch over
 /// default; the positional form is an error, since a struct with named fields
 /// has no position for a value to land in and an empty patch would build the
 /// default in silence.

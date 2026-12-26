@@ -51,7 +51,7 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 		<!-- the package's runtimes, built into it so the push ships them: the
 		     native one the image runs, the wasm one the site's pages boot -->
 		<NativeRuntime package="examples/beetmania"/>
-		<WasmRuntime package="examples/beetmania"/>
+		<WebRuntime package="examples/beetmania"/>
 		<PackagePush package="examples/beetmania"/>
 		<CloudflareContainerDeployAction/>
 		<!-- the Cloudflare rollout is instant, so tail briefly then exit -->

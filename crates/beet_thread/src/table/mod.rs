@@ -230,6 +230,12 @@
 //!   changes nothing. Each surface on a url builds its own page, so each is
 //!   a window of its own, and the page leaving, navigated from or its client
 //!   gone, is its window leaving.
+//! - **A tab's window.** A window in a runtime that holds no store, ie a
+//!   browser tab ([`TabWindow`](crate::prelude::TabWindow)): the server keeps
+//!   a page of its own for the tab, sends it what that page shows and does
+//!   what the tab asks, where the route takes tabs (`ThreadTabs`). A tab is
+//!   never sent what is not shown, ie a deleted post's text, and asks for what
+//!   a person would press, never for a change to the records.
 //! - **Window sync.** Within one runtime, a post pushed to one window's
 //!   records, and any change to it, is applied to every other window of the
 //!   same stored thread that loaded it at once ([`ThreadChanges`]), a post in

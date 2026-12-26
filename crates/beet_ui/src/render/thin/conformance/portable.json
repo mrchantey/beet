@@ -1,0 +1,103 @@
+[
+	{
+		"name": "a null",
+		"given": null,
+		"expect": true
+	},
+	{
+		"name": "a bool",
+		"given": true,
+		"expect": true
+	},
+	{
+		"name": "text",
+		"given": "one",
+		"expect": true
+	},
+	{
+		"name": "the largest integer a number holds",
+		"given": 9007199254740991,
+		"expect": true
+	},
+	{
+		"name": "one past it",
+		"given": 9007199254740992,
+		"expect": false
+	},
+	{
+		"name": "the least integer a number holds",
+		"given": -9007199254740991,
+		"expect": true
+	},
+	{
+		"name": "one before it",
+		"given": -9007199254740992,
+		"expect": false
+	},
+	{
+		"name": "a float",
+		"given": {
+			"$type": "org.beet.core#float",
+			"value": "1.5"
+		},
+		"expect": true
+	},
+	{
+		"name": "a whole float",
+		"given": {
+			"$type": "org.beet.core#float",
+			"value": "1"
+		},
+		"expect": true
+	},
+	{
+		"name": "a negative float",
+		"given": {
+			"$type": "org.beet.core#float",
+			"value": "-0.25"
+		},
+		"expect": true
+	},
+	{
+		"name": "bytes",
+		"given": {
+			"$bytes": "aGk"
+		},
+		"expect": false
+	},
+	{
+		"name": "a list holding bytes",
+		"given": [
+			1,
+			{
+				"$bytes": "aGk"
+			}
+		],
+		"expect": false
+	},
+	{
+		"name": "a map of what it holds",
+		"given": {
+			"a": {
+				"b": [
+					1,
+					"two",
+					{
+						"$type": "org.beet.core#float",
+						"value": "1.5"
+					}
+				]
+			}
+		},
+		"expect": true
+	},
+	{
+		"name": "a map holding an integer past it",
+		"given": {
+			"a": {
+				"b": 9007199254740993
+			}
+		},
+		"expect": false
+	}
+]

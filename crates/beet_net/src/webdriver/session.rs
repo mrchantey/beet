@@ -1,3 +1,4 @@
+use super::BrowserProfile;
 use crate::prelude::*;
 use crate::sockets::Message;
 use crate::sockets::*;
@@ -34,7 +35,7 @@ struct SessionInner {
 
 	/// The browser profile the session made for itself, removed with the
 	/// last clone, `None` for one its caller keeps.
-	_profile: Option<TempDir>,
+	_profile: Option<BrowserProfile>,
 }
 
 /// A BiDi command the driver refused, parsed from the response's `error`
@@ -296,7 +297,7 @@ impl Session {
 		driver_url: &str,
 		session_id: &str,
 		socket_url: &str,
-		profile: Option<TempDir>,
+		profile: Option<BrowserProfile>,
 	) -> Result<Self> {
 		let (cmd_tx, cmd_rx) = async_channel::unbounded::<String>();
 

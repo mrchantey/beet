@@ -49,7 +49,7 @@ fn setup(mut commands: Commands) {
 	// terminal.
 	commands.spawn((
 		StdioTerminal::default(),
-		PageHost::bundle(terminal_ext::size()),
+		PageHost::bundle(DoubleBuffer::new(terminal_ext::size())),
 		Navigator::new(Url::coerce(&url)),
 	));
 	// an editable URL bar bound to the document field `url`.

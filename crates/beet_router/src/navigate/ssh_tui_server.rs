@@ -246,7 +246,7 @@ fn on_ssh_recv(
 			commands.entity(connection).try_insert((
 				channel,
 				terminal,
-				PageHost::bundle(size),
+				PageHost::bundle(DoubleBuffer::new(size)),
 				// graphics support is the *client's* capability: detect it from the
 				// pty's forwarded terminal name, not the server's own env, so a kitty
 				// client renders rasters while a plain terminal keeps the alt marker.

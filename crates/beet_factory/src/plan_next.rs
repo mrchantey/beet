@@ -23,7 +23,7 @@ pub fn PlanNexts(
 	linked: LinkedPackageQuery,
 	pages: DocumentPages,
 ) -> Result<impl Bundle> {
-	let cx = stack.current();
+	let cx = stack.current()?;
 	let linked = linked.get(cx.route())?;
 	let plans = PlanIndex::started(
 		linked.package().files().scenes().map(|(path, _)| path),

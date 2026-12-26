@@ -278,11 +278,11 @@ mod test {
 	fn names_its_scope() {
 		let home = AbsPath::new_unchecked("/tmp");
 		let unit = EnvironmentUnit::new(&spec(
-			Environment::new("my env", home.clone())
+			Environment::new("example env", home.clone())
 				.with_slice("agents-r4.slice"),
 		));
 		unit.slice().xpect_eq("agents-r4.slice");
-		unit.scope(7).xpect_eq("beet-env-my_env-7.scope");
+		unit.scope(7).xpect_eq("beet-env-example_env-7.scope");
 		// a planned kill's unit is named for its group
 		EnvironmentUnit::new(&spec(
 			Environment::new("test", home).with_slice(EnvironmentUnit::OOMTEST),

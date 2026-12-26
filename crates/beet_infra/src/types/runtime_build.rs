@@ -49,6 +49,10 @@ pub struct RuntimeBuild {
 	/// own checkout holds no beet crates; the current one when `None`.
 	#[set_with(unwrap_option)]
 	workspace_dir: Option<AbsPath>,
+	/// The root of the system a native runtime will run on, whose C
+	/// libraries it links ([`CargoBuild::sysroot`]).
+	#[set_with(unwrap_option)]
+	sysroot: Option<AbsPath>,
 }
 
 impl Default for RuntimeBuild {
@@ -58,6 +62,7 @@ impl Default for RuntimeBuild {
 			bin: "beet".into(),
 			wasm_profile: "wasm-release".into(),
 			workspace_dir: None,
+			sysroot: None,
 		}
 	}
 }
@@ -216,9 +221,10 @@ impl RuntimeBuild {
 			.with_binary(self.bin.clone())
 			.with_no_default_features(true)
 			.with_features(features.to_vec());
-		match &self.workspace_dir {
-			Some(dir) => build.with_workspace_dir(dir.clone()),
-			None => build,
+		CargoBuild {
+			workspace_dir: self.workspace_dir.clone(),
+			sysroot: self.sysroot.clone(),
+			..build
 		}
 	}
 }

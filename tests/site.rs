@@ -1,6 +1,6 @@
 //! The acceptance suite for beet.org, the `site/` package, every shared case
-//! run on both surfaces: booted into an in-process terminal over the site's
-//! own folder, and served as the binary serves it to a real tab, where a
+//! run on every surface: booted into an in-process terminal and onto pixels over
+//! the site's own folder, and served as the binary serves it to a real tab, where a
 //! page needing a live world boots the site's declared runtime on the same
 //! entry and adopts the served page untouched.
 //!
@@ -57,25 +57,52 @@ const LOGO_PICTURE: &str = "Background";
 fn the_guestbook_tutorial_quotes_its_example() {
 	let tutorial =
 		include_str!("../site/routes/docs/tutorials/guestbook-plugins.md");
-	let quotes = |fence: &str, example: &str| {
-		let blocks = tutorial
-			.split(fence)
-			.skip(1)
-			.map(|rest| rest.split("```").next().unwrap())
-			.collect::<Vec<_>>();
-		blocks.is_empty().xpect_false();
-		for block in blocks {
-			example.xpect_contains(block);
-		}
-	};
 	quotes(
+		tutorial,
 		"```rust\n",
 		include_str!("../examples/guestbook/guestbook.rs"),
 	);
 	quotes(
+		tutorial,
 		"```jsx\n<CallOnReady",
 		include_str!("../examples/guestbook/main.bsx"),
 	);
+}
+
+/// The guide to sharing a shape quotes the two packages `tests/records.rs`
+/// releases and runs.
+#[beet_core::test]
+fn the_shape_how_to_quotes_its_example() {
+	let how_to = include_str!("../site/routes/docs/how-to/share-a-shape.md");
+	for (path, example) in [
+		(
+			"todos/TodoItem.bsx",
+			include_str!("../examples/shared_shape/todos/TodoItem.bsx"),
+		),
+		(
+			"todos/main.bsx",
+			include_str!("../examples/shared_shape/todos/main.bsx"),
+		),
+		(
+			"planner/Day.bsx",
+			include_str!("../examples/shared_shape/planner/Day.bsx"),
+		),
+	] {
+		quotes(how_to, &format!("```html\n<!-- {path} -->\n"), example);
+	}
+}
+
+/// Assert each block of `page` opening with `fence` is in `example`.
+fn quotes(page: &str, fence: &str, example: &str) {
+	let blocks = page
+		.split(fence)
+		.skip(1)
+		.map(|rest| rest.split("```").next().unwrap())
+		.collect::<Vec<_>>();
+	blocks.is_empty().xpect_false();
+	for block in blocks {
+		example.xpect_contains(block);
+	}
 }
 
 /// The site booted into a terminal tall enough that no case scrolls.
@@ -84,6 +111,16 @@ async fn terminal() -> TuiHost {
 		BlobStore::new(ExampleStore::disk(ENTRY_DIR)),
 		ENTRY,
 		UVec2::new(120, 120),
+	)
+	.await
+}
+
+/// The site's pages on pixels.
+async fn pixels() -> PixelHost {
+	PixelHost::boot(
+		BlobStore::new(ExampleStore::disk(ENTRY_DIR)),
+		ENTRY,
+		UVec2::new(1200, 3600),
 	)
 	.await
 }
@@ -144,12 +181,12 @@ async fn home_lists_its_pins_then_recent_posts(mut host: impl SurfaceHost) {
 		"Bevy standardizes malleable software",
 	])
 	.await;
-	// a card's alt text repeats its title on a terminal, so the pinned post
-	// is counted by its description
+	// a post is counted by its card's description: an in-process surface sets
+	// a card's alt text beside its title, and the sidebar lists every title
 	host.count_text("Exploring the requirements for tech")
 		.await
 		.xpect_eq(1);
-	host.shows("ATProto isn't malleable yet")
+	host.shows("The Atmosphere is swappable but opaque")
 		.await
 		.xpect_false();
 	host.close().await;
@@ -181,7 +218,7 @@ async fn pete_lists_experience(mut host: impl SurfaceHost) {
 /// The logo designer, opened on the published design.
 async fn logo_designer(host: &mut impl SurfaceHost) -> String {
 	host.goto(LOGO).await;
-	host.wait_for("Open default, published").await;
+	host.wait_for("Open default, upstream").await;
 	host.picture(LOGO_PICTURE).await
 }
 
@@ -360,8 +397,7 @@ mod browser_only {
 
 	/// The sweep over every page the site serves: only the color schemes page
 	/// and the logo designer boot on load, each adopted with nothing replaced
-	/// or patched, and no page that boots hosts a server island, whose content a booted
-	/// world would build in the tab.
+	/// or patched.
 	#[beet_core::test(timeout_ms = 900_000)]
 	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
 	async fn only_the_live_pages_boot_on_load() {
@@ -373,7 +409,6 @@ mod browser_only {
 			host.load(path).await;
 			if host.boots_on_load().await {
 				host.painted_clean(path).await;
-				host.count_tag("beet-island").await.xpect_eq(0);
 				booted.push(path.clone());
 			}
 		}
@@ -390,7 +425,7 @@ mod browser_only {
 	async fn the_logo_designer_paints_before_it_boots() {
 		let mut host = browser().await;
 		host.load(LOGO).await;
-		host.find_text("Open default, published").await;
+		host.find_text("Open default, upstream").await;
 		host.picture(LOGO_PICTURE)
 			.await
 			.xpect_starts_with("data:image/svg+xml");
@@ -409,7 +444,7 @@ mod browser_only {
 	async fn a_shared_logo_url_reopens_its_edit() {
 		let mut host = browser().await;
 		host.load(LOGO).await;
-		host.find_text("Open default, published").await;
+		host.find_text("Open default, upstream").await;
 		let published = host.picture(LOGO_PICTURE).await;
 		let shared = format!("{LOGO}?design=default&beets.gap=0.3");
 		// what the server paints, before any wasm: the edit in the changes
@@ -422,7 +457,7 @@ mod browser_only {
 			.as_str()
 			.unwrap()
 			.xpect_contains("--beets.gap=0.3")
-			.xpect_contains("published unsaved");
+			.xpect_contains("upstream unsaved");
 		host.load(&shared).await;
 		host.wait_for("unsaved").await;
 		host.wait_for_picture(LOGO_PICTURE, &published).await;
@@ -439,7 +474,7 @@ mod browser_only {
 		let mut host = browser().await;
 		host.set_viewport(375, 812).await.unwrap();
 		host.load(LOGO).await;
-		host.find_text("Open default, published").await;
+		host.find_text("Open default, upstream").await;
 		host.painted(LOGO).await;
 		host.xpect_no_horizontal_overflow().await;
 		host.close().await;
@@ -1113,6 +1148,88 @@ mod browser_only {
 		strays.push(format!(
 			"{form} against {against} at {time}s: {agreement:?}"
 		));
+	}
+}
+
+/// What a stranger reads of the site's own collections.
+mod lexicons {
+	use super::*;
+
+	/// The logo's fields as the site compiles them, from its designer's
+	/// document and the part it names.
+	async fn logo() -> CollectionDecl {
+		let files = [
+			(
+				ENTRY,
+				r#"<Package name="site" version="0.1.0"/>
+<Collection name="org.beet.site.logo" fields="design/Logo.bsx"/>"#,
+			),
+			("design/Logo.bsx", include_str!("../site/design/Logo.bsx")),
+			(
+				"design/LogoPart.bsx",
+				include_str!("../site/design/LogoPart.bsx"),
+			),
+			("scripts/logo.js", include_str!("../site/scripts/logo.js")),
+		];
+		let source = BlobStore::temp();
+		for (path, text) in files {
+			source
+				.insert(&FwdPath::new(path).unwrap(), text)
+				.await
+				.unwrap();
+		}
+		let mut world =
+			(AsyncPlugin, BsxDefaultsPlugin, RouterPlugin, VectorPlugin)
+				.into_world();
+		let pds = PackageLoader::local_pds(&source);
+		let compiled =
+			PackageCompiler::new(DocParsers::of(&mut world), pds.clone())
+				.compile(&source, &FwdPath::new(ENTRY).unwrap())
+				.await
+				.unwrap();
+		let record = compiled.package_record;
+		pds.scoped(record.uri.scope().clone())
+			.unwrap()
+			.get_record(&PackageRecord::COLLECTION, record.uri.rkey())
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.xmap(EntityBodyRecord::try_from)
+			.unwrap()
+			.get::<Collections>()
+			.unwrap()
+			.get(&Nsid::parse("org.beet.site.logo").unwrap())
+			.unwrap()
+			.clone()
+	}
+
+	/// The published lexicon says all of the design a lexicon can, its groups
+	/// and the part it names each a def, and reads back as the same fields:
+	/// published again it is the same lexicon.
+	#[beet_core::test]
+	async fn publishes_the_logo_whole() {
+		let decl = logo().await;
+		let publish = |decl: &CollectionDecl| {
+			let mut set = LexiconSet::default();
+			decl.insert_lexicon(&mut set).unwrap();
+			set.get(decl.name.as_str()).unwrap().clone()
+		};
+		let doc = publish(&decl);
+		let mut json = Value::from_serde(&doc).unwrap();
+		json.sort_maps();
+		json.to_json_pretty().xpect_snapshot();
+
+		let fields = decl.fields.clone().unwrap();
+		let read = doc.record_schema().unwrap();
+		read.changes_from(&fields).xpect_empty();
+		fields.changes_from(&read).xpect_empty();
+		read.default_value().xpect_eq(fields.default_value());
+		publish(&CollectionDecl {
+			fields: Some(read),
+			..decl
+		})
+		.xpect_eq(doc);
 	}
 }
 

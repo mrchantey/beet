@@ -28,6 +28,19 @@ pub struct Nsid(SmolStr);
 impl Nsid {
 	/// The longest nsid the protocol allows.
 	pub const MAX_LEN: usize = 317;
+	/// Where a server answers the xrpc methods nsids name, below its origin.
+	pub const XRPC: &'static str = "/xrpc";
+
+	/// The path a server answers the xrpc `method` at, by its nsid.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// Nsid::xrpc_path("com.atproto.repo.getRecord")
+	/// 	.xpect_eq("/xrpc/com.atproto.repo.getRecord");
+	/// ```
+	pub fn xrpc_path(method: impl core::fmt::Display) -> String {
+		format!("{}/{method}", Self::XRPC)
+	}
 
 	/// Parse an nsid, refusing a `#` fragment.
 	///

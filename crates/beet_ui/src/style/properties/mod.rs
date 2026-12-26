@@ -19,6 +19,7 @@ mod motion;
 mod position;
 mod svg;
 mod text;
+#[cfg(feature = "css")]
 mod token_map;
 mod typography;
 mod visual;
@@ -30,6 +31,7 @@ pub use motion::*;
 pub use position::*;
 pub use svg::*;
 pub use text::*;
+#[cfg(feature = "css")]
 pub(crate) use token_map::token_map;
 pub use typography::*;
 pub use visual::*;

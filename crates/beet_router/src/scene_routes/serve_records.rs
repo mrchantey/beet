@@ -219,7 +219,6 @@ impl ServeRecords {
 			))
 			.into());
 		}
-		let (_, bytes) = document.to_bytes(MediaType::Json)?.take();
 		let blob = route
 			.with_state::<(LinkedPackageQuery, PackageFilesQuery), _>({
 				let path = path.clone();
@@ -239,26 +238,7 @@ impl ServeRecords {
 				}
 			})
 			.await??;
-		match (create, blob.exists().await?) {
-			(true, true) => {
-				return Err(HttpError::new(
-					StatusCode::CONFLICT,
-					format!(
-						"`{path}` is held: a new file takes a name of its own"
-					),
-				)
-				.into());
-			}
-			(false, false) => {
-				return Err(HttpError::new(
-					StatusCode::NOT_FOUND,
-					format!("the package holds no `{path}` to commit into"),
-				)
-				.into());
-			}
-			_ => {}
-		}
-		blob.insert(bytes).await?;
+		SeedFile::write(&blob, &document, create).await?;
 		Self::no_store(Response::ok()).xok()
 	}
 
@@ -284,27 +264,10 @@ impl ServeRecords {
 		if !PeerAddr::is_local(request) {
 			return refuse("this request came from elsewhere");
 		}
-		let host = request
-			.headers()
-			.get::<header::Host>()
-			.and_then(Result::ok)
-			.unwrap_or_default();
-		match Self::is_loopback_host(&host) {
+		match SameOrigin::is_loopback(request.parts()) {
 			true => OK,
-			false => refuse(&format!("`{host}` is no name of this machine")),
+			false => refuse("its `Host` is no name of this machine"),
 		}
-	}
-
-	/// Whether `host`, a `Host` header with any port, names this machine:
-	/// `localhost`, a name beneath it or a loopback address.
-	fn is_loopback_host(host: &str) -> bool {
-		let name = match host.strip_prefix('[') {
-			Some(bracketed) => bracketed
-				.split_once(']')
-				.map_or(bracketed, |(name, _)| name),
-			None => host.rsplit_once(':').map_or(host, |(name, _)| name),
-		};
-		Url::is_loopback_host(name)
 	}
 
 	/// Answer `request`, a call of one of the records' methods.
@@ -372,22 +335,22 @@ impl ServeRecords {
 					format!("the package serves no collection `{collection}`"),
 				)
 			})?;
-		let space = CallerStanding::space(route).await?;
+		let space = CallerAccessResolver::space(route).await?;
 		// whoever labels what was taken down reads it, so their role counts
-		let needs_standing = decl.grants.needs_standing()
+		let needs_access = decl.grants.needs_access()
 			|| package
 				.collections
 				.labels_of(&collection)
-				.is_some_and(|labels| labels.grants.needs_standing());
-		let standing = match needs_standing {
-			true => CallerStanding::resolve(&space, &caller).await?,
-			false => MemberStanding::None,
+				.is_some_and(|labels| labels.grants.needs_access());
+		let access = match needs_access {
+			true => CallerAccessResolver::resolve(&space, &caller).await?,
+			false => CallerAccess::None,
 		};
-		let member = standing.access().cloned();
+		let member = access.known().cloned();
 		let records = package
 			.records
 			.with_space(space)
-			.with_caller(caller, standing);
+			.with_caller(caller, access);
 		let answer = match (method, key) {
 			(method, Some(key)) if method == RecordsClient::GET_RECORD => {
 				records
@@ -1293,8 +1256,8 @@ mod test {
 		.await
 		.unwrap();
 		let label =
-			RecordLabel::new(Rkey::parse(KEY).unwrap(), LabelValue::TAKEDOWN);
-		let label_key = RecordLabel::key_of(&label.subject).unwrap();
+			LabelRow::new(Rkey::parse(KEY).unwrap(), LabelValue::TAKEDOWN);
+		let label_key = LabelRow::key_of(&label.subject).unwrap();
 		let labeling = |ops: Vec<RecordOp>| {
 			call(
 				&RecordsClient::CHANGE_RECORD,

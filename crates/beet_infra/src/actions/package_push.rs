@@ -27,13 +27,13 @@ use beet_scene::prelude::*;
 /// The release is held on the store's declaration for the steps after it:
 /// the apply renders each compute booting it, and [`LightsailRelease`] rolls
 /// a box onto it. Declare it after the steps building what the package
-/// ships ([`NativeRuntime`], [`WasmRuntime`], a [`Derive`]) and before the
+/// ships ([`NativeRuntime`], [`WebRuntime`], a [`Derive`]) and before the
 /// full apply:
 ///
 /// ```bsx
 /// <TofuApply layer="storage"/>
 /// <NativeRuntime package="site"/>
-/// <WasmRuntime package="site"/>
+/// <WebRuntime package="site"/>
 /// <PackagePush package="site"/>
 /// <TofuApply/>
 /// ```

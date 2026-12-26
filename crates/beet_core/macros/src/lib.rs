@@ -107,7 +107,7 @@ pub fn as_any(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// #[event(propagate = &'static ChildOf)]
 /// /// Always propagate
 /// #[event(auto_propagate)]
-/// struct MyEvent;
+/// struct ExampleEvent;
 /// ```
 #[proc_macro_derive(ActionEvent, attributes(event))]
 pub fn action_event(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
@@ -121,7 +121,7 @@ pub fn action_event(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// #[event(propagate = &'static ChildOf)]
 /// /// Always propagate
 /// #[event(auto_propagate)]
-/// struct MyEvent;
+/// struct ExampleEvent;
 /// ```
 #[proc_macro_derive(EntityTargetEvent, attributes(event))]
 pub fn entity_target_event(
@@ -146,17 +146,17 @@ pub fn entity_target_event(
 /// # use beet::prelude::*;
 ///
 /// #[beet::test]
-/// fn my_test() {
+/// fn example_test() {
 /// 	assert_eq!(2 + 2, 4);
 /// }
 ///
 /// #[beet::test]
-/// async fn my_async_test() {
+/// async fn example_async_test() {
 /// 	// some cross-platform async function 🥳
 /// }
 ///
 /// #[beet::test(timeout_ms = 100)]
-/// async fn my_quick_test() {
+/// async fn example_quick_test() {
 /// 	// this test will timeout after 100ms
 /// }
 ///
@@ -238,7 +238,7 @@ pub fn crate_lexicon(
 /// ## Example
 ///
 /// ```rust ignore
-/// fn my_ui() -> impl Bundle {
+/// fn example_ui() -> impl Bundle {
 ///     rsx! {
 ///         <div class="container">
 ///             <span>"hello"</span>

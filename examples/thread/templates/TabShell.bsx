@@ -1,0 +1,6 @@
+<!-- The page shell of a thread shown in a browser, booting the tab's own entry, served
+     at `/tab`, once the page has loaded. A terminal draws the page alone. -->
+<PageShell>
+	<Wasm slot="head" runtime="beet-thread" package="/tab" entry="main.bsx" server="dom"/>
+	<slot/>
+</PageShell>

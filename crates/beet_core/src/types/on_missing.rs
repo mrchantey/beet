@@ -27,13 +27,6 @@ pub enum OnMissing {
 	/// when it fills, so a group composes its fields' own defaults and a
 	/// document reference reads the document it names.
 	Zero,
-	/// Compute the value by running a script.
-	Computed {
-		/// The script source, receiving the field's current [`Value`]
-		/// (possibly null) as `input` and returning the new value, which is
-		/// validated against the field's schema before assignment.
-		script: String,
-	},
 }
 
 impl Default for OnMissing {
@@ -45,15 +38,13 @@ impl Default for OnMissing {
 impl OnMissing {
 	/// Resolve this policy into the value to assign to `field`.
 	///
-	/// `input` is the field's current value, `None` when it is absent, and
-	/// `schema` the field's, read only for [`OnMissing::Zero`]. The result is
-	/// *not* validated here; the caller validates it against `schema`.
-	pub async fn resolve(
+	/// `schema` is the field's, read only for [`OnMissing::Zero`]. The result
+	/// is *not* validated here; the caller validates it against `schema`.
+	pub fn resolve(
 		&self,
 		resolver: SchemaResolver<'_>,
 		field: &str,
 		schema: &ValueSchema,
-		input: Option<&Value>,
 	) -> Result<Value> {
 		match self {
 			Self::Error => {
@@ -61,12 +52,6 @@ impl OnMissing {
 			}
 			Self::Default(value) => value.clone().xok(),
 			Self::Zero => schema.default_value_in(resolver).xok(),
-			Self::Computed { script } => {
-				let _ = (script, input);
-				unimplemented!(
-					"`OnMissing::Computed` needs the js runtime seam"
-				)
-			}
 		}
 	}
 }
@@ -76,43 +61,29 @@ mod test {
 	use crate::prelude::*;
 
 	#[crate::test]
-	async fn default_resolves_to_its_value() {
+	fn default_resolves_to_its_value() {
 		OnMissing::Default(value!(7))
-			.resolve(
-				SchemaResolver::default(),
-				"count",
-				&ValueSchema::Any,
-				None,
-			)
-			.await
+			.resolve(SchemaResolver::default(), "count", &ValueSchema::Any)
 			.unwrap()
 			.xpect_eq(value!(7));
 	}
 
 	#[crate::test]
-	async fn zero_resolves_to_the_schema_zero() {
+	fn zero_resolves_to_the_schema_zero() {
 		OnMissing::Zero
 			.resolve(
 				SchemaResolver::default(),
 				"count",
 				&ValueSchema::of::<u32>(),
-				None,
 			)
-			.await
 			.unwrap()
 			.xpect_eq(Value::Uint(0));
 	}
 
 	#[crate::test]
-	async fn error_names_the_field() {
+	fn error_names_the_field() {
 		OnMissing::Error
-			.resolve(
-				SchemaResolver::default(),
-				"count",
-				&ValueSchema::Any,
-				None,
-			)
-			.await
+			.resolve(SchemaResolver::default(), "count", &ValueSchema::Any)
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("count");
@@ -123,16 +94,5 @@ mod test {
 	#[crate::test]
 	fn defaults_to_a_null_seed() {
 		OnMissing::default().xpect_eq(OnMissing::Default(Value::Null));
-	}
-
-	#[crate::test]
-	#[should_panic(expected = "js runtime seam")]
-	async fn computed_is_unimplemented() {
-		OnMissing::Computed {
-			script: "input + 1".into(),
-		}
-		.resolve(SchemaResolver::default(), "count", &ValueSchema::Any, None)
-		.await
-		.ok();
 	}
 }

@@ -1,8 +1,10 @@
 use super::*;
+use crate::prelude::Cell;
 use crate::style::DecorationLine;
 use crate::style::ScrollbarStyle;
 use crate::style::ScrollbarWidth;
 use crate::style::Visibility;
+use crate::view::*;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
 use bevy::math::IRect;
@@ -18,12 +20,19 @@ pub(crate) fn paint_pixels(
 	mut scratch: Local<PaintScratch>,
 ) -> Result {
 	for (root, mut buffer) in roots.iter_mut() {
-		let Some(list) = nodes.display_list(root, buffer.ink()) else {
+		let Some(list) = nodes.display_list(root, buffer.paper(), buffer.ink())
+		else {
 			continue;
 		};
 		buffer.paint(list, &mut scratch);
 	}
 	Ok(())
+}
+
+/// Run condition: a surface shows nothing yet, whether or not its tree moved,
+/// ie one given another paper.
+pub(crate) fn pixels_unpainted(buffers: Query<&PixelBuffer>) -> bool {
+	buffers.iter().any(PixelBuffer::is_unpainted)
 }
 
 /// What a pixel surface reads of its tree to list the primitives it paints.
@@ -37,10 +46,11 @@ pub(crate) struct PixelNodes<'w, 's> {
 
 impl PixelNodes<'_, '_> {
 	/// Every primitive the surface rooted at `root` paints, in paint order,
-	/// `ink` the color of text and borders that set none.
+	/// on `paper`, `ink` the color of text and borders that set none.
 	pub fn display_list(
 		&self,
 		root: Entity,
+		paper: Rgba8,
 		ink: Rgba8,
 	) -> Option<DisplayList> {
 		let surface = self.surfaces.get(root)?;
@@ -69,19 +79,32 @@ impl PixelNodes<'_, '_> {
 			};
 			let cx = contexts.get(&entity).copied().unwrap_or_default();
 			let clip = cx.clip.intersect(screen);
-			let paints = self
-				.node_paints(&node, surface, cx, ink)
-				.into_iter()
-				.map(|primitive| Paint::new(primitive, clip))
-				.filter(|paint| !paint.bounds.is_empty())
-				.collect();
+			// what a subject gives keeps to its view's own scrollport
+			let place = ContentPlace::new(&node, &self.charcell, surface, cx);
+			let content_clip = place.clip.intersect(screen);
+			let content = node.view_content().map(|content| {
+				view_paints(&node, content, place.origin, surface, (paper, ink))
+			});
+			let paints =
+				self.node_paints(&node, surface, cx, ink)
+					.into_iter()
+					.map(|primitive| Paint::new(primitive, clip))
+					.chain(
+						content.into_iter().flatten().map(|primitive| {
+							Paint::new(primitive, content_clip)
+						}),
+					)
+					.filter(|paint| !paint.bounds.is_empty())
+					.collect();
 			list.push(entity, paints);
 		}
 		Some(list)
 	}
 
 	/// The primitives `node` paints: its background, its border, its
-	/// outline, then its content, an svg's drawing, the inline text it flows or its own text.
+	/// outline, then its content, a picture, an svg's drawing, the inline
+	/// text it flows or its own text, nothing for a view's (see
+	/// [`view_paints`]).
 	fn node_paints(
 		&self,
 		node: &CharcellNodeData,
@@ -204,7 +227,15 @@ impl PixelNodes<'_, '_> {
 			box_model.content_rect(layout_rect),
 			-node.scroll_offset(),
 		);
-		if let Ok(drawing) = self.drawings.get(node.entity) {
+		let mut caret = None;
+		if node.view_content().is_some() {
+			// painted within its own clip by `view_paints`
+		} else if let Some(picture) = node.picture() {
+			paints.push(Primitive::Image {
+				rect: content_rect,
+				frame: picture.clone(),
+			});
+		} else if let Ok(drawing) = self.drawings.get(node.entity) {
 			let placement = drawing.placement(content_rect);
 			for shape in &drawing.shapes {
 				let shape = match shape {
@@ -248,23 +279,29 @@ impl PixelNodes<'_, '_> {
 					ink,
 				);
 			}
-		} else if let Some(text) = node
-			.marker()
-			.map(str::to_string)
-			.or_else(|| node.value().map(|value| value.to_string()))
+		} else if let Some((setting, lines)) =
+			place_own_text(node, content_rect, surface)
 		{
-			let setting = TextSetting::of(visual, surface);
-			let columns = setting.columns(content_rect.width().max(0) as u32);
-			let cell = setting.extent(UVec2::ONE).as_ivec2();
-			for (row, line) in
-				word_wrap(&text, columns, ' ').into_iter().enumerate()
-			{
-				let width = text_ext::display_width(&line) as u32;
-				let offset =
-					align_offset(width, columns, visual.text_align) as i32;
-				let origin = content_rect.min
-					+ IVec2::new(offset * cell.x, row as i32 * cell.y);
-				text_paints(&mut paints, origin, line, visual, setting, ink);
+			caret = lines
+				.last()
+				.map(|(rect, _)| IVec2::new(rect.max.x, rect.min.y));
+			for (rect, line) in lines {
+				text_paints(&mut paints, rect.min, line, visual, setting, ink);
+			}
+		}
+		// a focused text control shows where the next character lands
+		if node.takes_caret() {
+			let cell = TextSetting::of(visual, surface)
+				.extent(UVec2::ONE)
+				.as_ivec2();
+			let min = caret.unwrap_or(content_rect.min);
+			let max = min + IVec2::new((cell.x / 5).max(1), cell.y);
+			if max.x <= content_rect.max.x {
+				paints.push(Primitive::Rect {
+					rect: IRect::from_corners(min, max),
+					radii: [0.; 4],
+					color: foreground,
+				});
 			}
 		}
 
@@ -278,7 +315,7 @@ impl PixelNodes<'_, '_> {
 				geometry,
 				node.scrollbar_style(),
 				surface.metrics.scrollbar,
-				ink,
+				foreground,
 			);
 		}
 		paints
@@ -308,7 +345,8 @@ fn svg_text_paint(
 	let cell = face.glyph_size();
 	let multiple =
 		(ops::round(text.size * scale / cell.y as f32) as u32).max(1);
-	let width = (text.text.chars().count() as u32 * cell.x * multiple) as f32;
+	let width =
+		(text_ext::display_width(&text.text) as u32 * cell.x * multiple) as f32;
 	let start = match text.anchor {
 		SvgTextAnchor::Start => 0.,
 		SvgTextAnchor::Middle => width / 2.,
@@ -325,6 +363,76 @@ fn svg_text_paint(
 		multiple,
 		color,
 	})
+}
+
+/// The primitives of what a view's subject gives, from its top left at
+/// `origin`: a frame whole, or a grid's cells as rows of runs, each run of one
+/// background a rect and each run of one style its glyphs.
+fn view_paints(
+	node: &CharcellNodeData,
+	content: ViewContent,
+	origin: IVec2,
+	surface: SurfaceContext,
+	(paper, ink): (Rgba8, Rgba8),
+) -> Vec<Primitive> {
+	let style = node.visual_style();
+	let setting = TextSetting::of(style, surface);
+	let unit = setting.extent(UVec2::ONE).as_ivec2();
+	let grid = match content {
+		ViewContent::Cells(grid) => grid,
+		ViewContent::Pixels(frame) => {
+			return vec![Primitive::Image {
+				rect: content_rect_at(origin, frame.size()),
+				frame: frame.clone(),
+			}];
+		}
+	};
+	// what a cell of no color is drawn over and in, to swap
+	let mut base = style.clone();
+	base.foreground.get_or_insert(ink.into());
+	base.background.get_or_insert(paper.into());
+	let cells = grid.painted(node.entity, base).collect::<Vec<_>>();
+	let mut paints = Vec::new();
+
+	// 1. the backgrounds, beneath every glyph
+	for run in cells.chunk_by(|(before, cell), (position, next)| {
+		*position == *before + UVec2::X
+			&& cell.style.background == next.style.background
+	}) {
+		let (start, cell) = &run[0];
+		if let Some(background) = cell.style.background {
+			let min = origin + start.as_ivec2() * unit;
+			let extent = IVec2::new(run.len() as i32, 1) * unit;
+			paints.push(Primitive::Rect {
+				rect: IRect::from_corners(min, min + extent),
+				radii: [0.; 4],
+				color: Rgba8::from(background),
+			});
+		}
+	}
+
+	// 2. the glyphs, a symbol of more or less than one character to a cell a
+	// run of its own, so what follows it keeps its column
+	let is_single = |cell: &Cell| {
+		cell.symbol.as_ref().is_some_and(|symbol| {
+			symbol.chars().count() == 1 && text_ext::display_width(symbol) == 1
+		})
+	};
+	for run in cells.chunk_by(|(before, cell), (position, next)| {
+		*position == *before + UVec2::X
+			&& cell.style == next.style
+			&& is_single(cell)
+			&& is_single(next)
+	}) {
+		let (start, cell) = &run[0];
+		let text = run
+			.iter()
+			.filter_map(|(_, cell)| cell.symbol.as_deref())
+			.collect::<String>();
+		let start = origin + start.as_ivec2() * unit;
+		text_paints(&mut paints, start, text, &cell.style, setting, ink);
+	}
+	paints
 }
 
 /// Paint a scroll container's bars from the geometry the hit test reads: a
@@ -407,7 +515,7 @@ fn text_paints(
 	let color = style.foreground.map(Rgba8::from).unwrap_or(ink);
 	let multiple = setting.multiple as i32;
 	let cell = face.glyph_size().as_ivec2() * multiple;
-	let width = text.chars().count() as i32 * cell.x;
+	let width = text_ext::display_width(&text) as i32 * cell.x;
 	let decoration = style.decoration_color.map(Rgba8::from).unwrap_or(color);
 	let line = |y: i32| Primitive::Rect {
 		rect: IRect::new(origin.x, y, origin.x + width, y + multiple),

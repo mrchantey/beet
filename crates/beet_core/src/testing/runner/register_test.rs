@@ -140,7 +140,7 @@ struct TestRegistration {
 /// The macro:
 /// ```ignore
 /// #[beet_core::test(timeout_ms = 1000)]
-/// async fn my_test() {
+/// async fn example_test() {
 ///     assert!(true);
 /// }
 /// ```
@@ -148,7 +148,7 @@ struct TestRegistration {
 /// Expands to:
 /// ```ignore
 /// #[test]
-/// fn my_test() {
+/// fn example_test() {
 ///     beet_core::testing::register_test(
 ///         beet_core::testing::TestCaseParams::new().with_timeout_ms(1000),
 ///         async { assert!(true); }

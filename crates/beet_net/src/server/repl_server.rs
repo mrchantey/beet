@@ -178,7 +178,9 @@ async fn dispatch(entity: &AsyncEntity, request: Request) -> Result {
 async fn render(entity: &AsyncEntity, request: Request) -> Result {
 	let accept = vec![MediaType::AnsiTerm, MediaType::Markdown];
 	let response = entity
-		.exchange_child(request.with_header::<header::Accept>(accept))
+		.exchange_child(Operator::stamp(
+			request.with_header::<header::Accept>(accept),
+		))
 		.await;
 	let (parts, body) = response.into_parts();
 	stream_body_to_stdout(body).await?;

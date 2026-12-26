@@ -34,6 +34,7 @@ pub struct KeptPatch {
 	/// The patch record's address and its cid as read.
 	pub record: StrongRef,
 	/// The record as stored, ie `{ target, branch, madeAgainst, set }`.
+	#[reflect(@ValueSchema::Map(default()))]
 	pub patch: Value,
 	/// What resolve made of it.
 	pub status: KeptStatus,

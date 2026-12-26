@@ -1,6 +1,7 @@
 //! [`Draft`]: a subtree whose edits wait in a session layer of its own until
 //! they are saved or discarded.
 use super::inline_record::LayeredRecord;
+use super::inline_record::RecordWrites;
 use super::named_record::PackageCollections;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -68,9 +69,11 @@ impl Draft {
 	}
 
 	/// Empty `draft`, first writing what it holds to its owner's layer where
-	/// it is `saved`, then read each record it held again.
+	/// it is `saved`, then read each record it held again. An edit made as
+	/// late as the same frame is held by then.
 	async fn write(draft: &AsyncEntity, saved: bool) -> Result {
 		let records = Self::records(draft).await?;
+		RecordWrites::land(draft.world(), &records).await;
 		let ids = records.drafted().await?;
 		if ids.is_empty() {
 			return OK;
@@ -288,6 +291,26 @@ mod test {
 			.xpect_eq(Some(value!({ "motto": "carrots" })));
 		shown(&mut world, "p").xpect_eq(value!({ "motto": "carrots" }));
 		shown(&mut world, "h2").xpect_eq(value!({ "motto": "carrots" }));
+		unsaved(&mut world, "h2").xpect_false();
+	}
+
+	/// An edit made in the frame of the save is saved with it, none of it left
+	/// drafted.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn an_edit_as_it_saves_is_saved() {
+		let device = Device::default();
+		let mut world = boot(&[("main.bsx", ENTRY)], &device).await;
+		let (edited, button) = (holder(&mut world, "h2"), button(&mut world));
+		world.get_mut::<Record>(edited).unwrap().value =
+			value!({ "motto": "carrots" });
+		world
+			.entity_mut(button)
+			.trigger(|entity| SaveDraft { entity });
+		settle(&mut world).await;
+		stored(&device)
+			.await
+			.xpect_eq(Some(value!({ "motto": "carrots" })));
+		shown(&mut world, "p").xpect_eq(value!({ "motto": "carrots" }));
 		unsaved(&mut world, "h2").xpect_false();
 	}
 

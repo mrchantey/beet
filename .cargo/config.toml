@@ -14,7 +14,7 @@ runner = [
 	'-u', 'CARGO_PKG_NAME', '-u', 'CARGO_PKG_VERSION_MAJOR',
 	'-u', 'CARGO_PKG_VERSION_MINOR', '-u', 'CARGO_PKG_VERSION_PATCH',
 	'-u', 'CARGO_PKG_VERSION_PRE',
-	'cargo', 'run', '-p', 'beet-cli', '--', 'run-wasm',
+	'cargo', 'run', '-p', 'beet-cli', '--', 'run-wasm', '--',
 ]
 # Bump the wasm stack from LLD's 1MB default. A feature-heavy bevy `App` future
 # built at `opt-level=0` (the test profile) overflows 1MB and traps with a

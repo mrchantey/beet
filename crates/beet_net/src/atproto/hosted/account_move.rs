@@ -76,37 +76,20 @@ impl AccountMove {
 		arrival: &MoveArrival,
 	) -> Result<Self> {
 		let did = PdsProvider::did(from).clone();
-		let host = Self::describe_host(&did, url).await?;
-		let token = from
-			.call("com.atproto.server.getServiceAuth", true, |url| {
-				Request::get(url)
-					.with_param("aud", host.as_str())
-					.with_param("lxm", "com.atproto.server.createAccount")
-					.xok()
-			})
-			.await?
-			.json::<Value>()
+		let host = XrpcPds::host_did(url).await?;
+		let token = Pds::new(from.clone())
+			.service_token(
+				host.as_str(),
+				&nsid!("com.atproto.server.createAccount"),
+			)
 			.await?;
 		Self {
 			from: from.clone(),
-			to: Self::arrive(&did, url, token["token"].as_str()?, arrival)
+			to: Self::arrive(&did, url, &token, arrival)
 				.await?
 				.with_resolver(from.resolver().clone()),
 		}
 		.xok()
-	}
-
-	/// The did of the host at `url`.
-	pub(super) async fn describe_host(did: &Did, url: &str) -> Result<Did> {
-		let host = XrpcPds::new(did.clone())
-			.with_endpoint(url.trim_end_matches('/'))
-			.call("com.atproto.server.describeServer", false, |url| {
-				Request::get(url).xok()
-			})
-			.await?
-			.json::<Value>()
-			.await?;
-		Did::parse(host["did"].as_str()?)
 	}
 
 	/// Bring `did` to the host at `url` on the word of `token`, its own
@@ -789,9 +772,7 @@ impl AccountMove {
 		params: &[(&str, &str)],
 		name: &str,
 	) -> Result<Vec<Value>> {
-		let mut items = Vec::new();
-		let mut cursor = None::<String>;
-		loop {
+		XrpcPds::every_page(|cursor| async move {
 			let mut params = params.to_vec();
 			params.push(("limit", Self::PAGE));
 			if let Some(cursor) = &cursor {
@@ -800,14 +781,13 @@ impl AccountMove {
 			let page = Self::read(host, method, &params)
 				.await?
 				.xmap(|page| Value::parse_json(core::str::from_utf8(&page)?))?;
-			let listed = page[name].as_list()?.to_vec();
-			let done = listed.is_empty();
-			items.extend(listed);
-			cursor = page["cursor"].as_str().ok().map(str::to_string);
-			if done || cursor.is_none() {
-				return items.xok();
-			}
-		}
+			(
+				page[name].as_list()?.to_vec(),
+				page["cursor"].as_str().ok().map(SmolStr::new),
+			)
+				.xok()
+		})
+		.await
 	}
 
 	/// Give `host` `body`.
