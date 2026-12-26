@@ -152,7 +152,7 @@ async fn a_runtime_works_in_objects_while_devices_are_off() {
 #[ignore = "needs the Worker `just test-pds-worker` starts"]
 async fn records_move_to_objects_and_back() {
 	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
-	let native = runtime_records_test::ServedRuntime::spawn(
+	let native = crate::testing::ServedRuntime::spawn(
 		runtime_records_test::document("notes"),
 		&store,
 		&dir,

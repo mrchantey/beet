@@ -337,7 +337,7 @@ async fn moves_to_blueskys_and_back() {
 #[ignore = "needs the servers `just test-pds-peers` starts"]
 async fn their_accounts_keep_records_with_a_runtime() {
 	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
-	let runtime = runtime_records_test::ServedRuntime::spawn(
+	let runtime = crate::testing::ServedRuntime::spawn(
 		runtime_records_test::document("notes"),
 		&store,
 		&dir,
@@ -361,7 +361,7 @@ async fn their_accounts_move_records_between_runtimes() {
 	let mut runtimes = Vec::new();
 	for _ in 0..2 {
 		let dir = TempDir::new_ws().unwrap();
-		let runtime = runtime_records_test::ServedRuntime::spawn(
+		let runtime = crate::testing::ServedRuntime::spawn(
 			runtime_records_test::document("notes"),
 			&BlobStore::temp(),
 			&dir,

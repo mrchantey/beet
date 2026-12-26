@@ -31,6 +31,8 @@ mod example_store;
 	not(target_arch = "wasm32")
 ))]
 mod served_pds;
+#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+mod served_runtime;
 mod surface_host;
 #[cfg(feature = "tui")]
 mod tui_host;
@@ -43,6 +45,8 @@ pub use example_store::*;
 	not(target_arch = "wasm32")
 ))]
 pub use served_pds::*;
+#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+pub use served_runtime::*;
 pub use surface_host::*;
 #[cfg(feature = "tui")]
 pub use tui_host::*;

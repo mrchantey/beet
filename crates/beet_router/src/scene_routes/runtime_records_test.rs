@@ -6,13 +6,11 @@ use super::callback_test::CallbackTestGate;
 use super::callback_test::MockVendor;
 use crate::prelude::*;
 use crate::testing::ServedPds;
+use crate::testing::ServedRuntime;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use bevy::tasks::futures_lite;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 
 /// The document of the package the suite runs: notes and drafts kept with its
 /// runtime, each account's finished by an action.
@@ -59,110 +57,7 @@ fn collections() -> Collections {
 	])
 }
 
-/// A native runtime of the suite's package served over http, its users'
-/// records in SQLite files beneath a directory.
-pub(super) struct ServedRuntime {
-	/// Its records service, which an account's PDS proxies a call to.
-	pub service: SmolStr,
-	/// Where it is served.
-	pub url: String,
-	/// The world serving it.
-	world: AsyncWorld,
-	/// The router serving it.
-	router: AsyncEntity,
-	/// Whether it answers nobody.
-	down: Arc<AtomicBool>,
-}
-
 impl ServedRuntime {
-	/// One of the package `document` declares, its source in `store`, keeping its
-	/// tables in `dir`, its callers' dids resolved by `resolver`.
-	pub async fn spawn(
-		document: String,
-		store: &BlobStore,
-		dir: &TempDir,
-		resolver: DidResolver,
-	) -> Self {
-		Self::spawn_kept(document, store, dir, resolver, None).await
-	}
-
-	/// [`spawn`](Self::spawn), its tables kept in `bucket` too where one is
-	/// given.
-	async fn spawn_kept(
-		document: String,
-		store: &BlobStore,
-		dir: &TempDir,
-		resolver: DidResolver,
-		bucket: Option<BlobStore>,
-	) -> Self {
-		store
-			.insert(&fwd_path!("main.bsx"), document)
-			.await
-			.unwrap();
-		let (send, recv) = std::sync::mpsc::channel();
-		let (store, tables) = (store.clone(), dir.path().clone());
-		std::thread::spawn(move || {
-			let mut app = App::new();
-			app.add_plugins((WakeRunnerPlugin::minimal(), RouterPlugin));
-			let router = futures_lite::future::block_on(
-				test_package::load_own(app.world_mut(), &store),
-			);
-			let world = app.world_mut();
-			let declared = world
-				.query_filtered::<Entity, With<DurableObjectStore>>()
-				.single(world)
-				.unwrap();
-			world
-				.entity_mut(declared)
-				.insert(DurableObjectStore::new("TABLES").with_dir(tables));
-			if let Some(bucket) = bucket {
-				let bucket = world.spawn(bucket).id();
-				world.entity_mut(declared).insert(RollupTo(bucket));
-			}
-			world.insert_resource(resolver);
-			world
-				.entity_mut(router)
-				.insert(SecretStore::new(MemorySecretStore::default()));
-			world.flush();
-			let async_world = world.resource::<AsyncWorld>().clone();
-			send.send((async_world, router)).ok();
-			app.run();
-		});
-		let (world, router) = recv.recv().unwrap();
-		let served = world.entity(router);
-		let down = Arc::new(AtomicBool::new(false));
-		let is_down = down.clone();
-		let url = HttpServer::spawn_test(exchange_ext::handler_async(
-			move |request: Request| {
-				let served = served.clone();
-				let is_down = is_down.load(Ordering::SeqCst);
-				async move {
-					match is_down {
-						true => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-						false => served.exchange(request).await,
-					}
-				}
-			},
-		))
-		.await
-		// the name Bluesky's PDS asks this machine by without tls
-		.replace("127.0.0.1", "localhost");
-		let homepage = Url::parse(&url).unwrap();
-		let service = RecordsClient::service(homepage.authority().unwrap());
-		world
-			.with(move |world: &mut World| {
-				world.resource_mut::<RuntimeConfig>().homepage = Some(homepage);
-			})
-			.await;
-		Self {
-			service,
-			url,
-			router: world.entity(router),
-			world,
-			down,
-		}
-	}
-
 	/// The partition of `account`, as the runtime itself has it.
 	async fn partition(&self, account: &Did) -> TableStore {
 		let package =
@@ -211,28 +106,6 @@ impl ServedRuntime {
 		}
 	}
 
-	/// Whether it answers nobody from here, as one out of reach.
-	fn set_down(&self, is_down: bool) {
-		self.down.store(is_down, Ordering::SeqCst);
-	}
-
-	/// Run what is due by the clock, as one whose own server listens does.
-	async fn listen(&self) {
-		self.world
-			.with(|world: &mut World| {
-				let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
-				world.spawn(Listening(addr.into()));
-			})
-			.await;
-	}
-
-	async fn stop(self) {
-		self.world
-			.with(|world: &mut World| {
-				world.write_message(AppExit::Success);
-			})
-			.await;
-	}
 }
 
 /// One device of an account's, over nothing yet.
@@ -596,36 +469,16 @@ pub(super) fn hosting_document(terms: &str) -> String {
 
 const TRIAL: &str = "Free while this is tried out.";
 
-impl ServedRuntime {
-	/// The answer of one of the verbs of whoever runs this.
-	async fn verb(&self, verb: &str, params: &[(&str, &str)]) -> Value {
-		let mut request = Request::post(format!("{}/{verb}", self.url));
-		for (name, value) in params {
-			request = request.with_param(*name, *value);
-		}
-		request
-			.send()
-			.await
-			.unwrap()
-			.into_result()
-			.await
-			.unwrap()
-			.json()
-			.await
-			.unwrap()
-	}
-}
-
 impl Device {
 	/// Why each change of this device's was not made as it synced.
-	async fn refused(&self) -> Vec<SmolStr> {
+	async fn refused(&self) -> Vec<String> {
 		self.records
 			.sync_runtime()
 			.await
 			.unwrap()
 			.refused
 			.into_iter()
-			.map(|(_, _, reason)| reason)
+			.map(|(_, _, reason)| reason.to_string())
 			.collect()
 	}
 
@@ -665,7 +518,7 @@ async fn a_runtime_keeps_them_for_those_that_ask() {
 
 	// kept here until asked for, and nothing written there
 	laptop.put(NOTE, note("plant")).await;
-	laptop.refused().await[0].xpect_contains("until you ask it to");
+	laptop.refused().await[0].as_str().xpect_contains("until you ask it to");
 	let partition = runtime.partition(ada.did()).await;
 	partition.tables().await.unwrap().xpect_empty();
 	laptop
@@ -701,16 +554,15 @@ async fn a_runtime_keeps_them_for_those_that_ask() {
 		])
 		.await;
 	laptop.put(DRAFT, value!({ "text": "dear garden" })).await;
-	laptop.refused().await[0].xpect_contains("a rehearsal");
+	laptop.refused().await[0].as_str().xpect_contains("a rehearsal");
 	phone.sync().await;
 	phone.records.remove(&Device::id(NOTE)).await.unwrap();
 	phone.sync().await;
 	laptop.refused().await;
 	laptop.held(NOTE).await.xpect_none();
-	let refused = laptop
+	laptop
 		.runtime()
-		.background(BackgroundAsk::Begin { back: None });
-	refused
+		.background(BackgroundAsk::Begin { back: None })
 		.await
 		.unwrap_err()
 		.to_string()
