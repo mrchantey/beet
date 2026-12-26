@@ -712,8 +712,8 @@ pub(crate) mod held_test {
 		what: &str,
 		holds: impl Fn(&mut World) -> bool,
 	) {
-		let start = Instant::now();
-		while start.elapsed() < Duration::from_secs(10) {
+		let clock = OwnClock::start();
+		while clock.elapsed() < Duration::from_secs(10) {
 			if holds(app.world_mut()) {
 				return;
 			}
