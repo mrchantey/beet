@@ -125,7 +125,9 @@ impl LexiconSource {
 	/// `<pds>/xrpc/com.atproto.sync.getBlob?did=<did>&cid=<cid>`.
 	pub fn blob_url(&self, cid: &Cid) -> Url {
 		let mut path = self.pds.path().clone();
-		path.extend(["xrpc".into(), "com.atproto.sync.getBlob".into()]);
+		path.extend(Url::split_path(&Nsid::xrpc_path(
+			"com.atproto.sync.getBlob",
+		)));
 		self.pds
 			.clone()
 			.with_rooted(true)

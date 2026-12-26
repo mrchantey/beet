@@ -224,30 +224,27 @@ impl OpenBook {
 pub fn GuestbookPanel(
 	/// The path of the scene's [`GuestbookReply`].
 	#[prop(required)]
-	reply: FwdPath,
+	reply_route: FwdPath,
 	/// The path of the scene's [`TakeBackSite`].
 	#[prop(required)]
-	take_back: FwdPath,
+	take_back_route: FwdPath,
 	/// The path of the scene's [`StartDebugger`].
 	#[prop(required)]
-	start_debugger: FwdPath,
+	start_debugger_route: FwdPath,
 	/// The path of the scene's [`SignUserIn`], where its user signs in.
 	#[prop]
-	sign_in: FwdPath,
+	sign_in_route: Option<FwdPath>,
 	/// The path of the scene's [`SignUserOut`], where its user signs in.
 	#[prop]
-	sign_out: FwdPath,
+	sign_out_route: Option<FwdPath>,
 ) -> impl Bundle {
 	render_action::async_route("", move |cx: ActionContext<Request>| {
 		GuestbookPanel::page(
 			cx,
-			reply.clone(),
-			take_back.clone(),
-			start_debugger.clone(),
-			(!sign_in.is_empty()).then(|| ExtensionAccount {
-				sign_in: sign_in.clone(),
-				sign_out: sign_out.clone(),
-			}),
+			reply_route.clone(),
+			take_back_route.clone(),
+			start_debugger_route.clone(),
+			sign_in_route.clone().zip(sign_out_route.clone()),
 		)
 	})
 }
@@ -255,13 +252,13 @@ pub fn GuestbookPanel(
 impl GuestbookPanel {
 	async fn page(
 		cx: ActionContext<Request>,
-		reply: FwdPath,
-		take_back: FwdPath,
-		start_debugger: FwdPath,
-		account: Option<ExtensionAccount>,
+		reply_route: FwdPath,
+		take_back_route: FwdPath,
+		start_debugger_route: FwdPath,
+		account_routes: Option<(FwdPath, FwdPath)>,
 	) -> impl Bundle {
-		let account = account.map(|ExtensionAccount { sign_in, sign_out }| {
-			rsx! { <ExtensionAccount sign_in=sign_in sign_out=sign_out/> }
+		let account = account_routes.map(|(sign_in, sign_out)| {
+			rsx! { <ExtensionAccount sign_in_route=sign_in sign_out_route=sign_out/> }
 		});
 		let (messages, replies) =
 			Self::kept(&cx.caller).await.unwrap_or_else(|err| {
@@ -282,11 +279,11 @@ impl GuestbookPanel {
 			.collect::<Vec<_>>();
 		rsx! {
 			<main>
-				<section id="sites"><SiteList take_back=take_back/><DebuggerSwitch start=start_debugger/></section>
+				<section id="sites"><SiteList take_back_route=take_back_route/><DebuggerSwitch start_debugger_route=start_debugger_route/></section>
 				{account}
 				<ol id="messages">{messages}</ol>
 				<ol id="replies">{replies}</ol>
-				<form id="reply" method="post" action={reply.with_leading_slash()}>
+				<form id="reply" method="post" action={reply_route.with_leading_slash()}>
 					<input name="text"/>
 					<button>"Reply"</button>
 				</form>

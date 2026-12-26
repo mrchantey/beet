@@ -7,9 +7,26 @@ use beet_net::prelude::*;
 
 /// Marker for a route that runs a [`Group`], forward or reversed:
 ///
-/// ```bsx
-/// <Route path="deploy" {(ExchangeGroup, RunGroup{group: $entity:up})}/>
-/// <Route path="destroy" {(ExchangeGroup{force_param:"force"}, RunGroup{group: $entity:down, reverse: true})}/>
+/// ```
+/// # use beet_action::prelude::*;
+/// # use beet_core::prelude::*;
+/// # use beet_net::prelude::*;
+/// # use beet_router::prelude::*;
+/// # let mut world = (AsyncPlugin, RouterPlugin).into_world();
+/// let up = world.spawn(Group).id();
+/// let down = world.spawn(Group).id();
+/// world.spawn((Router, children![
+/// 	(
+/// 		PathPartial::new("deploy"),
+/// 		ExchangeGroup::default(),
+/// 		RunGroup::<Request, Response>::new(up),
+/// 	),
+/// 	(
+/// 		PathPartial::new("destroy"),
+/// 		ExchangeGroup::forced_by("force"),
+/// 		RunGroup::<Request, Response>::reversed(down),
+/// 	),
+/// ]));
 /// ```
 ///
 /// The sibling of [`ExchangeSequence`], and the same shell: route dispatch

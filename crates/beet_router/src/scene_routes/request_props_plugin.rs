@@ -502,17 +502,32 @@ mod test {
 	/// A runtime serving `card`, the card instanced per request under
 	/// `adapter`, its router `strict` where asked.
 	async fn serve(adapter: &str, strict: bool) -> (World, Entity) {
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let strict = match strict {
 			true => " {RejectUnknownParams}",
 			false => "",
 		};
-		let main = format!(
+		load(&format!(
 			r#"<Router {{HelpHandler}}{strict}><Route path="card" {{PrefabPage}}><template><Instance document="./Card" props={{title:"Hi", mode:"light"}} {{{adapter}}}/></template></Route></Router>"#
-		);
+		))
+		.await
+	}
+
+	/// A runtime whose one route, `mount` over [`PrefabPage`], instances the
+	/// card per request.
+	async fn serve_at(mount: &str) -> (World, Entity) {
+		load(&format!(
+			r#"<Router><Route path="{mount}" {{PrefabPage}}><template><Instance document="./Card" props={{title:"Hi"}} {{RequestProps}}/></template></Route></Router>"#
+		))
+		.await
+	}
+
+	/// A runtime of `main` beside the card, what its build raised recorded.
+	async fn load(main: &str) -> (World, Entity) {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		RaisedErrors::record(&mut world);
 		let root = test_package::load_files(&mut world, &[
 			("Card.bsx", CARD),
-			("main.bsx", &main),
+			("main.bsx", main),
 		])
 		.await;
 		(world, root)
@@ -570,25 +585,6 @@ mod test {
 			.xpect_contains("<h2>Hi</h2>");
 	}
 
-	/// A runtime whose one route, `mount` over [`PrefabPage`], instances the
-	/// card per request, beside what its loading raised.
-	async fn serve_at(mount: &str) -> (World, Entity) {
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		// a refused route raises as it builds, so log rather than panic
-		world.insert_resource(bevy::ecs::error::FallbackErrorHandler(
-			bevy::ecs::error::warn,
-		));
-		let main = format!(
-			r#"<Router><Route path="{mount}" {{PrefabPage}}><template><Instance document="./Card" props={{title:"Hi"}} {{RequestProps}}/></template></Route></Router>"#
-		);
-		let root = test_package::load_files(&mut world, &[
-			("Card.bsx", CARD),
-			("main.bsx", &main),
-		])
-		.await;
-		(world, root)
-	}
-
 	/// A capture the scene names is the document's input of that name, read as
 	/// the input's own type and no longer a flag.
 	#[beet_core::test]
@@ -613,13 +609,11 @@ mod test {
 	/// A capture its input could never read is refused as the route builds.
 	#[beet_core::test]
 	async fn a_capture_an_input_cannot_read_is_refused() {
-		let (mut world, root) = serve_at("card/*count").await;
-		world
-			.run_system_cached_with::<_, Result, _, _>(RouteTree::rebuild, root)
-			.unwrap()
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("`*count` from `<Route path=\"card/*count\">`")
+		serve_at("card/*count").await;
+		RaisedErrors::take_one()
+			.xpect_contains(
+				"`*count` from the path `card/*count` of `<Route>` at main.bsx:1:9",
+			)
 			.xpect_contains("supplies an input of `RequestProps`");
 	}
 

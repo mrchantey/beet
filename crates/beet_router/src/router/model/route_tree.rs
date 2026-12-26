@@ -37,8 +37,9 @@ pub struct PageRoute;
 /// arranges them into a validated tree.
 ///
 /// Inserted on each url space's root as its routes rebuild, woken by a
-/// [`PathPartial`], a route's action or the params either declares landing or
-/// leaving; the rebuild writes each route's [`PathPattern`].
+/// [`PathPartial`] or a [`RouteHidden`] landing or leaving, a route's action or
+/// the params it declares landing, and a built or loaded template settling; the
+/// rebuild writes each route's [`PathPattern`].
 /// Ensures there is only a single route for any given path pattern and
 /// detects conflicts between dynamic and greedy segments that would
 /// cause ambiguous routing.
@@ -491,6 +492,17 @@ impl RouteTree {
 			})?;
 		}
 		tree.node.as_ref()
+	}
+
+	/// The longest route `path` runs on past that takes a tail after a `--`,
+	/// ie `run-wasm` for `run-wasm app.wasm`.
+	pub fn before_tail(&self, path: &[impl AsRef<str>]) -> Option<&ActionNode> {
+		(1..path.len())
+			.rev()
+			.find_map(|index| self.find(&path[..index]))
+			.filter(|node| {
+				node.params.declares_flag(RequestParams::NESTED_ARGS)
+			})
 	}
 
 	/// The route `path` most plausibly misspells, for a "did you mean" hint:

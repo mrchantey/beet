@@ -121,7 +121,8 @@ impl DocumentInputs {
 
 	/// The declaration a route serving the document makes of these inputs,
 	/// by the name [`RequestProps`] declares under, a capture supplying each
-	/// but one a [`RecordParams`] owns, which writes it back as a flag.
+	/// but one a [`RecordParams`] owns, which writes it back as a flag, and
+	/// refused where it names a pin.
 	///
 	/// ## Errors
 	/// Errors as [`contract`](Self::contract) does.
@@ -136,8 +137,10 @@ impl DocumentInputs {
 		.with_capturable(
 			self.fields
 				.iter()
-				.map(|field| field.key.clone())
-				.filter(|key| !self.owned.contains(key)),
+				.map(|field| &field.key)
+				.filter(|key| !self.owned.contains(key))
+				.chain(self.pins.iter().filter_map(|pin| pin.path.first()))
+				.cloned(),
 		)
 		.xok()
 	}

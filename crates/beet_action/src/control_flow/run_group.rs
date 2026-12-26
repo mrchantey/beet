@@ -22,8 +22,11 @@ use bevy::ecs::system::SystemParam;
 ///     <RemoveTheStore/>   // converges first, so it tears down last
 ///     <RemoveTheThing/>
 /// </Group>
-/// <Route path="destroy" {RunGroup{group: $entity:down, reverse: true}}/>
+/// <RunGroup group=$entity:down reverse=true/>
 /// ```
+///
+/// Markup writes the `RunGroup<(), ()>`. A route's, over a request and a
+/// response, is spawned in Rust, see `ExchangeGroup` in `beet_router`.
 ///
 /// Returns the first [`Outcome::Fail`] immediately, or [`Outcome::Pass`] with
 /// the final input if every member passed. Under `continue_on_failure` it runs

@@ -62,7 +62,10 @@ impl PdsHost {
 
 	async fn try_answer(&self, request: Request) -> Result<Response> {
 		let path = request.url().path_string();
-		let xrpc = path.strip_prefix("/xrpc/").map(str::to_string);
+		let xrpc = path
+			.strip_prefix(Nsid::XRPC)
+			.and_then(|path| path.strip_prefix('/'))
+			.map(str::to_string);
 		let call = match xrpc.as_deref() {
 			// read by whichever answers it, once it knows who brings it
 			Some(
@@ -283,9 +286,10 @@ impl PdsHost {
 		self.check_service(&caller, service, &lxm)?;
 		let endpoint = self.service_endpoint(service).await?;
 		let query = call.parts.query_string();
+		let url = format!("{endpoint}{}", Nsid::xrpc_path(&lxm));
 		let url = match query.is_empty() {
-			true => format!("{endpoint}/xrpc/{lxm}"),
-			false => format!("{endpoint}/xrpc/{lxm}?{query}"),
+			true => url,
+			false => format!("{url}?{query}"),
 		};
 		let mut request = Request::new(*call.parts.method(), url)
 			.with_header_raw(
