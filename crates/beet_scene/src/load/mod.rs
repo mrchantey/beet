@@ -27,6 +27,8 @@
 #[cfg(feature = "json")]
 mod account_tables;
 #[cfg(feature = "json")]
+mod device_tables;
+#[cfg(feature = "json")]
 mod home_sync;
 mod linked_package;
 mod package_loader;
@@ -44,6 +46,8 @@ mod scene_set;
 mod user_request;
 #[cfg(feature = "json")]
 pub(crate) use account_tables::*;
+#[cfg(feature = "json")]
+pub(crate) use device_tables::*;
 #[cfg(feature = "json")]
 pub use home_sync::*;
 pub use linked_package::*;

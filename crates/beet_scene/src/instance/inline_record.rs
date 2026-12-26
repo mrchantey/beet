@@ -494,7 +494,7 @@ impl LayeredRecord {
 				if drafted {
 					Self::mark_unsaved(world, entity, true);
 				}
-				RecordWrites::send(world, id, records, read, set)
+				RecordWrites::send(world, entity, id, records, read, set)
 			});
 		}
 	}
@@ -551,9 +551,11 @@ impl RecordWrites {
 	}
 
 	/// Store `set` as the record `id`, last known to be stored as `read`,
-	/// behind any write of it in flight.
+	/// behind any write of it in flight, saying `entity` saved it once it
+	/// lands.
 	fn send(
 		world: &mut World,
+		entity: Entity,
 		id: RecordId,
 		records: Records,
 		read: Option<Value>,
@@ -580,17 +582,23 @@ impl RecordWrites {
 			while let Some((read, set)) =
 				Self::next(&world, &id, &records).await
 			{
-				let stored = records.change_from(&id, read.as_ref(), set).await;
-				if let Err(err) = stored {
-					let (id, records) = (id.clone(), records.clone());
-					world
-						.with(move |world: &mut World| {
-							world
-								.resource_mut::<Self>()
-								.keep_failed(id, records, read);
-							world.handle_command_error::<Self>(err)
-						})
-						.await;
+				let place = set.is_some().then(|| records.save_place(&id));
+				match records.change_from(&id, read.as_ref(), set).await {
+					Ok(()) => {
+						UserSaved::tell(&world.entity(entity), place.flatten())
+							.await
+					}
+					Err(err) => {
+						let (id, records) = (id.clone(), records.clone());
+						world
+							.with(move |world: &mut World| {
+								world
+									.resource_mut::<Self>()
+									.keep_failed(id, records, read);
+								world.handle_command_error::<Self>(err)
+							})
+							.await;
+					}
 				}
 			}
 		});

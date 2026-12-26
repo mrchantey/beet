@@ -2,6 +2,7 @@
 //! they are saved or discarded.
 use super::inline_record::LayeredRecord;
 use super::named_record::PackageCollections;
+use super::user_saved::UserSaved;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -89,6 +90,8 @@ impl Draft {
 				writes.extend(Self::saved(&records, &below, &held, id).await?);
 			}
 			below.apply(writes).await?;
+			let place = ids.iter().find_map(|id| below.save_place(id));
+			UserSaved::tell(draft, place).await;
 		}
 		records
 			.apply(ids.iter().cloned().map(LayerWrite::Remove).collect())

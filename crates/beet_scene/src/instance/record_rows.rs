@@ -1131,12 +1131,9 @@ impl RecordRows {
 		let mut record = fields.default_value();
 		record.merge(value);
 		// a create is a save, beneath any draft
-		resolved
-			.records
-			.clone()
-			.without_session()
-			.put(&id, record)
-			.await?;
+		let records = resolved.records.clone().without_session();
+		records.put(&id, record).await?;
+		UserSaved::tell(entity, records.save_place(&id)).await;
 		key.xok()
 	}
 

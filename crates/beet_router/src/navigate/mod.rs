@@ -55,6 +55,15 @@ pub use session_theme::*;
 mod record_params_sync;
 #[cfg(feature = "std")]
 pub use record_params_sync::*;
+// the device of whoever is at a terminal, the operator's own
+#[cfg(all(feature = "tui", feature = "native", not(target_arch = "wasm32")))]
+mod terminal_device;
+#[cfg(all(
+	feature = "tui",
+	feature = "native",
+	not(target_arch = "wasm32")
+))]
+pub(crate) use terminal_device::*;
 // terminal-only: the live-TUI server entry (needs beet_ui StdioTerminal).
 #[cfg(all(
 	feature = "tui",

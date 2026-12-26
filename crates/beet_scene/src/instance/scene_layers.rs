@@ -141,6 +141,7 @@ impl SceneLayers {
 	) -> Result {
 		let records = Self::records(subject).await?;
 		records.put_patch(patch).await?;
+		UserSaved::tell(subject, records.patch_place()).await;
 		Self::read_again(subject.world(), records).await
 	}
 
@@ -173,6 +174,7 @@ impl SceneLayers {
 	) -> Result {
 		let records = Self::records(subject).await?;
 		records.change_patch(target, change).await?;
+		UserSaved::tell(subject, records.patch_place()).await;
 		Self::read_again(subject.world(), records).await
 	}
 
