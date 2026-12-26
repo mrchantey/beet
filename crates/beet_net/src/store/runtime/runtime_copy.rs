@@ -4,7 +4,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// The copy of what a runtime keeps for one account, in the account's own space
-/// for the package at its PDS ([`SnapshotRecord`]), so the runtime's provider
+/// for the package at its PDS ([`RuntimeCopyRecord`]), so the runtime's provider
 /// may vanish and another go on from there with the user's sign in alone.
 ///
 /// ```mermaid
@@ -27,7 +27,7 @@ pub struct RuntimeCopy {
 /// One chain of a [`RuntimeCopy`], its parts in order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CopyChain {
-	parts: Vec<SnapshotRecord>,
+	parts: Vec<RuntimeCopyRecord>,
 }
 
 impl CopyChain {
@@ -40,7 +40,7 @@ impl CopyChain {
 	/// Which chain it is, by when it was begun.
 	pub fn id(&self) -> Tid { self.parts[0].chain }
 	/// Its parts, first to last.
-	pub fn parts(&self) -> &[SnapshotRecord] { &self.parts }
+	pub fn parts(&self) -> &[RuntimeCopyRecord] { &self.parts }
 	/// The place it comes to.
 	pub fn place(&self) -> u64 {
 		self.parts.last().map_or(0, |part| part.place)
@@ -97,7 +97,7 @@ impl RuntimeCopy {
 	pub async fn chains(&self) -> Result<Vec<CopyChain>> {
 		let mut parts = self
 			.space
-			.list::<SnapshotRecord>()
+			.list::<RuntimeCopyRecord>()
 			.await?
 			.into_iter()
 			.map(|entry| entry.value)
@@ -134,7 +134,7 @@ impl RuntimeCopy {
 	///
 	/// ## Errors
 	/// Errors where its file is gone or is no part.
-	pub async fn read(&self, part: &SnapshotRecord) -> Result<RuntimePart> {
+	pub async fn read(&self, part: &RuntimeCopyRecord) -> Result<RuntimePart> {
 		let bytes =
 			self.space
 				.get_blob(&part.content.cid)
@@ -213,7 +213,7 @@ impl RuntimeCopy {
 			if part.is_whole() && is_whole && part.place() == after {
 				break;
 			}
-			let record = SnapshotRecord {
+			let record = RuntimeCopyRecord {
 				term,
 				chain: id,
 				part: parts.len() as u32,
@@ -280,13 +280,13 @@ impl RuntimeCopy {
 	/// Remove every part `is_gone` says is.
 	async fn remove(
 		&self,
-		is_gone: impl Fn(&SnapshotRecord) -> bool,
+		is_gone: impl Fn(&RuntimeCopyRecord) -> bool,
 	) -> Result {
-		let parts = self.space.list::<SnapshotRecord>().await?;
+		let parts = self.space.list::<RuntimeCopyRecord>().await?;
 		// from the last, so a chain is never left with a hole in it
 		for part in parts.iter().rev().filter(|part| is_gone(&part.value)) {
 			self.space
-				.delete_record(&SnapshotRecord::COLLECTION, part.uri.rkey())
+				.delete_record(&RuntimeCopyRecord::COLLECTION, part.uri.rkey())
 				.await?;
 		}
 		OK

@@ -84,7 +84,7 @@ impl HttpError {
 	/// server's own: an [`HttpError`] is itself, a [`ParamError`], a request
 	/// param the caller got wrong, a `400` carrying its message, a
 	/// `PdsRefusal` the status and reason a PDS gave, and a
-	/// `BackgroundUnasked`, what an account has yet to agree to, a `403` saying
+	/// `BackgroundUnagreed`, what an account has yet to agree to, a `403` saying
 	/// so, as is a `HostRefusal`. Each is found however it was shared ([`CloneError`]), ie by the template build it failed.
 	pub fn find(error: &BevyError) -> Option<Self> {
 		CloneError::find::<HttpError>(error)
@@ -106,7 +106,7 @@ impl HttpError {
 					return Self::new(refusal.status(), refusal.to_string())
 						.xsome();
 				}
-				CloneError::find::<crate::prelude::BackgroundUnasked>(error)
+				CloneError::find::<crate::prelude::BackgroundUnagreed>(error)
 					.map(|unasked| {
 						Self::new(StatusCode::FORBIDDEN, unasked.to_string())
 					})

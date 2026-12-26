@@ -318,8 +318,9 @@ pub struct MoveUserRecords {
 	pub entity: Entity,
 	/// Where the other serves the package, ie `todos.example`.
 	pub host: SmolStr,
-	/// Whether the user gave up on the one keeping them, so the other begins
-	/// from the last copy at their own account.
+	/// Whether the user gave up on the one keeping them, so where that still
+	/// does not answer the other begins from the last copy at their own
+	/// account.
 	pub is_from_copy: bool,
 	/// The terms the next keeps them on, as the user read and agreed to them,
 	/// `None` where it asks for none or they have yet to.
@@ -479,11 +480,9 @@ impl SignIn {
 	/// Refuse `reply`, of this or any other event asked of a user's account,
 	/// where nothing in the runtime answered it.
 	pub fn refuse_unanswered<T>(reply: &EventReply<Result<T>>) {
-		if let Some(reply) = reply.claim() {
-			reply.signal(Err(bevyhow!(
-				"this runtime keeps no account: its build has no `atproto`"
-			)));
-		}
+		reply.refuse_unclaimed(
+			"this runtime keeps no account: its build has no `atproto`",
+		);
 	}
 }
 

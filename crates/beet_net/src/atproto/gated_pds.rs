@@ -140,8 +140,8 @@ impl PdsProvider for GatedPds {
 
 	fn keeps_spaces(&self) -> bool { self.repo.keeps_spaces() }
 
-	fn find_service(&self, aud: SmolStr) -> SendBoxedFuture<Result> {
-		self.provider().find_service(aud)
+	fn assert_service(&self, aud: SmolStr) -> SendBoxedFuture<Result> {
+		self.provider().assert_service(aud)
 	}
 
 	fn proxy(

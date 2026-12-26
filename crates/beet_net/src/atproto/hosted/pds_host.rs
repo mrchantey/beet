@@ -142,7 +142,7 @@ pub(super) struct HostMemory {
 	/// When each account written to lately was noted as [`HostedDue`].
 	pub noted: Mutex<HashMap<Did, Timestamp>>,
 	/// The groups being taken in just now, one try at a time.
-	pub copying: Mutex<HashSet<Did>>,
+	pub copying: ExclusiveKeys<Did>,
 	/// When the relays were last told of this host.
 	pub crawled: Mutex<Option<Timestamp>>,
 	/// How many windows ahead of the clock its nonces are.
@@ -285,7 +285,7 @@ impl PdsHost {
 		let Some(authority) = url.authority() else {
 			bevybail!("a PDS at `{}` has no address", self.url());
 		};
-		Did::parse(&format!("did:web:{}", authority.replace(':', "%3A")))
+		Did::web(authority)
 	}
 
 	pub(super) fn outbound(&self) -> Outbound { Outbound::of(self.url()) }
@@ -443,9 +443,7 @@ impl PdsHost {
 		};
 		self.document(&Did::parse(did)?, false)
 			.await?
-			.service
-			.into_iter()
-			.find(|service| service.id.rsplit('#').next() == Some(fragment))
+			.service_named(fragment)
 			.map(|service| {
 				service.service_endpoint.trim_end_matches('/').into()
 			})

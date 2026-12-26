@@ -24,6 +24,11 @@ pub(super) struct RepoExport {
 	scan: Option<Scan>,
 }
 
+/// The repo it names took a record's place before it was read.
+#[derive(Debug, thiserror::Error)]
+#[error("{0} was written as it was read, ask again")]
+struct RepoOvertaken(String);
+
 impl RepoExport {
 	/// About how many bytes of records a page is read for.
 	const PAGE: usize = 1_000_000;
@@ -56,8 +61,10 @@ impl RepoExport {
 					)
 					.xok();
 				}
-				Err(err) if tries >= Self::MAX_READS => return Err(err),
-				Err(_) => {}
+				Err(err)
+					if tries < Self::MAX_READS
+						&& err.downcast_ref::<RepoOvertaken>().is_some() => {}
+				Err(err) => return Err(err),
 			}
 		}
 	}
@@ -137,10 +144,9 @@ impl RepoExport {
 			match page.cursor {
 				Some(cursor) => scan.cursor = Some(cursor),
 				None if self.awaited.is_empty() => {}
-				None => bevybail!(
-					"{} was written as it was read, ask again",
-					self.pds.describe()
-				),
+				None => {
+					return Err(RepoOvertaken(self.pds.describe()).into());
+				}
 			}
 			scan.limit = (count * Self::PAGE / size.max(1))
 				.clamp(1, Self::MAX_ROWS)
