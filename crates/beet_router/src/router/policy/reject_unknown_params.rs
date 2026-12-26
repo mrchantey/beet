@@ -54,13 +54,25 @@ impl ActionNode {
 
 impl RouteTree {
 	/// The `400` for an unmatched `path` in a strict url space, naming the
-	/// route `near` it most plausibly misspells ([`RouteTree::closest`]), so
-	/// `serv` answers `did you mean serve?` rather than not found.
-	pub(crate) fn misspelt_route(path: &[SmolStr], near: &str) -> HttpError {
+	/// route it means rather than not found: the one taking the rest of it
+	/// after a `--` ([`before_tail`](Self::before_tail)), else the one it most
+	/// plausibly misspells ([`closest`](Self::closest)), so `serv` answers `did
+	/// you mean serve?`.
+	pub(crate) fn unreachable(&self, path: &[SmolStr]) -> Option<HttpError> {
+		if let Some(node) = self.before_tail(path) {
+			let route = node.path.annotated_path();
+			return HttpError::bad_request(format!(
+				"`{route}` takes what follows it after a `--`, ie `{route} -- ..`\n{}\n",
+				node.help_hint()
+			))
+			.xsome();
+		}
+		let near = self.closest(path)?;
 		HttpError::bad_request(format!(
 			"unknown route `{}`, did you mean `{near}`?\n`--help` lists the routes\n",
 			path.join("/")
 		))
+		.xsome()
 	}
 }
 
@@ -219,6 +231,43 @@ mod test {
 			.await
 			.status()
 			.xpect_eq(StatusCode::NOT_FOUND);
+	}
+
+	/// Stands in for a command running another.
+	#[action(exchange)]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component)]
+	async fn Exec(
+		#[param] nested_args: Vec<String>,
+		_cx: ActionContext<RequestParts>,
+	) -> Result<String> {
+		nested_args.join(" ").xok()
+	}
+
+	/// What a command takes after a `--`, given without one, is refused
+	/// showing where it goes.
+	#[beet_core::test]
+	async fn names_the_tail_a_positional_belongs_in() {
+		let mut world = router_world();
+		let root = world
+			.spawn((CliServer::default(), children![(Router, children![(
+				PathPartial::new("exec"),
+				Exec,
+			)])]))
+			.flush();
+		let response = send(&mut world, root, "exec ./app.wasm").await;
+		response.status().xpect_eq(StatusCode::BAD_REQUEST);
+		response
+			.text()
+			.await
+			.unwrap()
+			.xpect_contains("after a `--`, ie `exec -- ..`")
+			.xpect_contains("`exec --help`");
+		send(&mut world, root, "exec -- ./app.wasm")
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains("./app.wasm");
 	}
 
 	/// Stands in for a command taking a positional.

@@ -887,9 +887,9 @@ impl PdsHost {
 			self.outbound()
 				.json(
 					Request::post(format!(
-						"{}/xrpc/{}",
+						"{}{}",
 						asked.endpoint,
-						SpaceSyncer::CONFIRM_REGISTRATION
+						Nsid::xrpc_path(SpaceSyncer::CONFIRM_REGISTRATION)
 					))
 					.with_json_body(&value!({
 						"space": (space.to_string()),

@@ -54,6 +54,28 @@ impl RaisedErrors {
 		taken.into_iter().map(|(_, fault)| fault).collect()
 	}
 
+	/// [`take`](Self::take) the one fault raised, however often, as its
+	/// message.
+	///
+	/// ## Panics
+	///
+	/// Panics where none was raised, or two that differ.
+	#[track_caller]
+	pub fn take_one() -> String {
+		let mut messages = Self::take()
+			.into_iter()
+			.map(|fault| match fault {
+				FaultBody::Error(error) => error.message,
+				FaultBody::Panic(panic) => panic.to_string(),
+			})
+			.collect::<Vec<_>>();
+		messages.dedup();
+		match messages.as_slice() {
+			[message] => message.clone(),
+			messages => panic!("expected one error raised, found {messages:?}"),
+		}
+	}
+
 	/// Keep `err`, attributed to the test it was raised in.
 	fn handle(err: BevyError, cx: ErrorContext) {
 		let fault = FaultBody::new(&err, cx.name().to_string(), None);

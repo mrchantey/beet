@@ -80,9 +80,9 @@ impl GroupSource<'_> {
 		of: Option<(&str, &str)>,
 	) -> Result<Response> {
 		let mut request = Request::get(format!(
-			"{}/xrpc/{}",
+			"{}{}",
 			self.pds,
-			GroupMoveMethod::EXPORT
+			Nsid::xrpc_path(GroupMoveMethod::EXPORT)
 		))
 		.with_param("group", self.group.as_str())
 		.with_param("token", self.token)

@@ -62,7 +62,7 @@ pub enum DiagnosticKind {
 	/// An action answering a request that nothing names a path for, ie a bare
 	/// `<ServePackage/>` where a `<Route path="package" {ServePackage}/>` was
 	/// meant ([`RouteTreeBuilder::unmounted`]).
-	UnmountedRoute,
+	UnmountedAction,
 	/// An internal `href="/.."` with no matching route in the route tree.
 	BrokenHref,
 	/// A url a standard.site document was ever published at, as the site's
@@ -175,7 +175,7 @@ pub struct RenderDiagnostics {
 	/// A tag, spread or body key resolving to nothing. Default [`Error`](DiagnosticSeverity::Error).
 	pub unregistered: DiagnosticSeverity,
 	/// An action answering at no path. Default [`Error`](DiagnosticSeverity::Error).
-	pub unmounted_route: DiagnosticSeverity,
+	pub unmounted_action: DiagnosticSeverity,
 	/// An internal href with no matching route. Default [`Error`](DiagnosticSeverity::Error).
 	pub broken_href: DiagnosticSeverity,
 	/// A url ever published that neither routes nor redirects. Default [`Error`](DiagnosticSeverity::Error).
@@ -214,7 +214,7 @@ impl Default for RenderDiagnostics {
 	fn default() -> Self {
 		Self {
 			unregistered: DiagnosticSeverity::Error,
-			unmounted_route: DiagnosticSeverity::Error,
+			unmounted_action: DiagnosticSeverity::Error,
 			broken_href: DiagnosticSeverity::Error,
 			dead_published_url: DiagnosticSeverity::Error,
 			unknown_class: DiagnosticSeverity::Warn,
@@ -240,7 +240,7 @@ impl RenderDiagnostics {
 	pub fn severity(&self, kind: DiagnosticKind) -> DiagnosticSeverity {
 		match kind {
 			DiagnosticKind::Unregistered => self.unregistered,
-			DiagnosticKind::UnmountedRoute => self.unmounted_route,
+			DiagnosticKind::UnmountedAction => self.unmounted_action,
 			DiagnosticKind::BrokenHref => self.broken_href,
 			DiagnosticKind::DeadPublishedUrl => self.dead_published_url,
 			DiagnosticKind::UnknownClass => self.unknown_class,

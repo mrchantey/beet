@@ -34,16 +34,10 @@ impl CliApp {
 }
 
 /// The capabilities this binary links on top of the trusted defaults: the
-/// native-only dev commands, inert until a `main.bsx` names them, and the one
-/// among them that runs ANOTHER program, whose `--entry`/`--package` the
-/// loader must therefore leave alone.
+/// native-only dev commands, inert until a `main.bsx` names them.
 fn cli_plugins(app: &mut App) {
 	#[cfg(not(target_arch = "wasm32"))]
-	app.add_plugins(crate::prelude::CliCommandsPlugin)
-		.insert_resource(ArgvPassthrough::new(
-			crate::prelude::RunWasm::hosts_module,
-		));
-	// the wasm binary is a module a runner HOSTS, never the runner itself
+	app.add_plugins(crate::prelude::CliCommandsPlugin);
 	#[cfg(target_arch = "wasm32")]
 	let _ = app;
 }
