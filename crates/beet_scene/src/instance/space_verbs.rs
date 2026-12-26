@@ -217,8 +217,12 @@ impl SpaceVerbs {
 						} => {
 							let service = RecordsClient::service_at(&host)?;
 							let sync = records.runtime_sync()?;
-							sync.ask_host(&service, agreed.as_deref()).await?;
-							let moved = match sync.move_to(&service).await {
+							let moved = async {
+								sync.ask_host(&service, agreed.as_deref())
+									.await?;
+								sync.move_to(&service).await
+							};
+							let moved = match moved.await {
 								Err(err)
 									if is_from_copy
 										&& RuntimeUnreached::of(&err)

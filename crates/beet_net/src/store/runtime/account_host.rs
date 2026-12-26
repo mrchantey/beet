@@ -47,7 +47,8 @@ use serde::Serialize;
 /// let place = tables();
 /// // nobody has a turn before they ask
 /// host.turn(&ada, &place, KeptWork::Call).await?.xpect_none();
-/// host.begin(&ada, &place, "Free while this is tried out.").await?;
+/// let agreed = "Free while this is tried out.";
+/// host.begin(&ada, &place, agreed, None).await?;
 /// let call = host.turn(&ada, &place, KeptWork::Call).await?.unwrap();
 /// call.count(100).await?.refusal().xpect_none();
 /// // that was all its plan allows in a month

@@ -125,7 +125,7 @@ pub struct HomeOffer {
 impl HomeOffer {
 	/// The table of an account's home here saying it was asked, no
 	/// collection's and so never synced.
-	const ANSWERED: &'static str = "home-offer-answered";
+	const ANSWERED: &'static str = "home_offer_answered";
 
 	/// `visitor`'s home offered to `account`'s.
 	pub(crate) fn new(visitor: TableStore, account: TableStore) -> Self {
