@@ -12,8 +12,10 @@ use bevy::platform::sync::Arc;
 use bevy::render::MainWorld;
 use bevy::render::camera::CameraRenderGraph;
 use bevy::render::camera::ExtractedCamera;
+use bevy::render::sync_world::RenderEntity;
 use bevy::render::view::Msaa;
 use bevy::render::view::screenshot::Screenshot;
+use bevy::window::RawHandleWrapper;
 use bevy::window::Window;
 use bevy::window::WindowFocused;
 use bevy::window::WindowOccluded;
@@ -50,6 +52,22 @@ impl SurfacePresenter {
 	/// How many frames were shown, unmoved while nothing changes.
 	pub fn frame_count(&self) -> u64 {
 		self.frames.count.load(Ordering::Relaxed)
+	}
+
+	/// Stop showing `surface`, its window taken from it and its next frame
+	/// painted into its [`PixelBuffer`], ready to be shown there or by a new
+	/// presenter. The window's swapchain is gone after the next update.
+	pub fn remove_from(surface: &mut EntityWorldMut) {
+		surface
+			.remove::<(RawHandleWrapper, Window)>()
+			.remove_with_requires::<Self>()
+			// bevy despawns the render world's half as its marker goes, among
+			// what the presenter requires, and leaves this naming it, where a
+			// marker added again panics
+			.remove::<RenderEntity>();
+		if let Some(mut buffer) = surface.get_mut::<PixelBuffer>() {
+			buffer.set_rastered(true);
+		}
 	}
 
 	/// What the render world shares.
