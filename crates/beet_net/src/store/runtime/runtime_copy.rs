@@ -268,6 +268,9 @@ impl RuntimeCopy {
 		.await
 	}
 
+	/// Remove every copy, the files they name going with them.
+	pub async fn clear(&self) -> Result { self.remove(|_| true).await }
+
 	/// Remove every part `is_gone` says is.
 	async fn remove(
 		&self,

@@ -237,6 +237,15 @@ impl AtprotoOAuth {
 	/// The account this credential writes as.
 	pub fn did(&self) -> &Did { &self.did }
 
+	/// Refresh the session now, however long its token has left, so its server
+	/// says whether it still lets this client in.
+	///
+	/// ## Errors
+	/// Errors with an [`OAuthSessionError::SignedOut`] where it does not.
+	pub async fn refresh(&self) -> Result<AtprotoSession> {
+		self.fresh_session(true).await
+	}
+
 	/// The session with a fresh access token: read from the secret on first
 	/// use, refreshed when inside its refresh window or when `refused`.
 	async fn fresh_session(&self, refused: bool) -> Result<AtprotoSession> {

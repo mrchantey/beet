@@ -497,19 +497,37 @@ impl ServeRecords {
 			)
 			.into());
 		}
-		let tables = RuntimeTableStore::resolve(route).await?.partition(
-			RuntimeTableStore::partition_id(&did, &package.package)?,
-		)?;
-		let records = RuntimeRecords::new(tables, &package.collections)
+		let id = RuntimeTableStore::partition_id(&did, &package.package)?;
+		let tables = RuntimeTableStore::resolve(route)
+			.await?
+			.partition(id.clone())?;
+		// what it does for them while their devices are off
+		#[cfg(feature = "background")]
+		let background = BackgroundRuntime::account(route, &tables, &id).await?;
+		let records = RuntimeRecords::new(tables.clone(), &package.collections)
 			.with_limit(RuntimeTableStore::of(route).await?.account_bytes);
 		let refuse = |err: BevyError| {
 			HttpError::bad_request(format!("`{method}` body: {err}"))
 		};
 		match is_sync {
 			true => {
-				let request =
+				let request: RuntimeSyncRequest =
 					MediaType::Json.deserialize(&body).map_err(refuse)?;
-				Response::with_json(&records.sync(request).await?)
+				#[cfg(feature = "background")]
+				let is_changing = !request.changes.is_empty();
+				let reply = records.sync(request).await?;
+				#[cfg(feature = "background")]
+				if let Some(background) = &background
+					&& (is_changing || reply.elsewhere.is_some())
+					&& background.grant().await?.is_some()
+				{
+					match reply.elsewhere.is_some() {
+						// kept elsewhere now, where they agree again
+						true => BackgroundRuntime::stop(route, background).await?,
+						false => background.ask_copy(&tables).await?,
+					}
+				}
+				Response::with_json(&reply)
 			}
 			false => {
 				let mut verb =
@@ -520,7 +538,38 @@ impl ServeRecords {
 						paths.contains(wake.action.trim_matches('/'))
 					});
 				}
-				Response::with_json(&records.manage(verb).await?)
+				#[cfg(feature = "background")]
+				if let RuntimeVerb::Background(ask) = verb {
+					let standing = BackgroundRuntime::answer(
+						route,
+						background.as_ref(),
+						ask,
+					)
+					.await?;
+					let reply = records.manage(RuntimeVerb::Standing).await?;
+					return Response::with_json(&RuntimeVerbReply {
+						background: Some(standing),
+						..reply
+					})?
+					.xmap(Self::no_store)
+					.xok();
+				}
+				#[cfg(feature = "background")]
+				if let Some(background) = &background
+					&& verb == RuntimeVerb::Erase
+				{
+					// its session there ends, which erasing alone would lose
+					BackgroundRuntime::stop(route, background).await?;
+				}
+				let reply = records.manage(verb).await?;
+				#[cfg(feature = "background")]
+				if let Some(background) = &background
+					&& !reply.standing.is_keeping()
+					&& background.grant().await?.is_some()
+				{
+					BackgroundRuntime::stop(route, background).await?;
+				}
+				Response::with_json(&reply)
 			}
 		}?
 		.xmap(Self::no_store)

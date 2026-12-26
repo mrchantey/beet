@@ -95,6 +95,12 @@ pub enum RuntimeVerb {
 		/// Each record as that one last had it.
 		records: Vec<RuntimeRecord>,
 	},
+	/// Forget them all and never take one of them again, whatever this is to
+	/// them ([`RuntimeRecords::erase`]).
+	Erase,
+	/// Say or change what it may do for the account while its devices are off,
+	/// which its package's site answers and never the records.
+	Background(BackgroundAsk),
 	/// Keep them under `term`.
 	Open {
 		/// The term.
@@ -106,6 +112,87 @@ pub enum RuntimeVerb {
 		#[serde(default, skip_serializing_if = "core::ops::Not::not")]
 		is_partial: bool,
 	},
+}
+
+/// What an account asks of what a runtime does for it while its devices are
+/// off ([`Background`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BackgroundAsk {
+	/// What it would do, and whether the account lets it.
+	Standing,
+	/// Let it: where the person consents, going back to the page `back` of
+	/// its site, or to one saying they are done.
+	Begin {
+		/// The page's path.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		back: Option<SmolStr>,
+	},
+	/// Do nothing more, and drop everything it did that by.
+	Stop,
+	/// Answer what a vendor posts for whatever `token` acts for there, kept
+	/// sealed for as long as it does.
+	Connect {
+		/// The vendor, as its callback's gate names it.
+		vendor: SmolStr,
+		/// The account's token for it.
+		token: VendorToken,
+	},
+	/// Answer nothing more of a vendor's, and drop its token.
+	Disconnect {
+		/// The vendor.
+		vendor: SmolStr,
+	},
+}
+
+/// An account's token for a vendor on its way to the runtime that will act by
+/// it, shown to nobody.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct VendorToken(SmolStr);
+
+impl core::fmt::Debug for VendorToken {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.write_str("VendorToken(<redacted>)")
+	}
+}
+
+impl VendorToken {
+	/// The token `text` is.
+	pub fn new(text: impl Into<SmolStr>) -> Self { Self(text.into()) }
+
+	/// The token itself.
+	pub fn secret(&self) -> SecretValue { SecretValue::new(self.0.clone()) }
+}
+
+/// What a runtime does for an account while its devices are off.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundStanding {
+	/// What it would do, in its package's words, `None` where it does nothing.
+	pub reason: Option<SmolStr>,
+	/// What the account agreed to, `None` where it did not.
+	pub agreed: Option<BackgroundAgreed>,
+	/// Each vendor it answers for the account.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub vendors: Vec<SmolStr>,
+	/// Where the person consents, where that was asked for.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub consent: Option<String>,
+}
+
+/// What an account agreed to a runtime doing while its devices are off.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundAgreed {
+	/// What it was shown.
+	pub reason: SmolStr,
+	/// When it agreed.
+	pub since: Timestamp,
+	/// Whether its PDS is to be asked again, the account having gone to
+	/// another or what stands there being unknown.
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	pub is_unconfirmed: bool,
 }
 
 /// What a runtime answers a [`RuntimeVerb`].
@@ -122,12 +209,18 @@ pub struct RuntimeVerbReply {
 	/// The lines its places are of.
 	#[serde(default)]
 	pub lines: FeedLines,
+	/// The lines of the records the account erased.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub erased: Vec<Tid>,
 	/// The part asked for.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub part: Option<RuntimePart>,
 	/// What became of each record to take.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub outcomes: Vec<ChangeOutcome>,
+	/// What it does while the account's devices are off, where that was asked.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub background: Option<BackgroundStanding>,
 }
 
 /// A runtime asked under a term it does not keep the account's records for:
@@ -197,7 +290,13 @@ impl FeedHead {
 impl RuntimeRecords {
 	/// What this partition is to its account's records.
 	pub async fn standing(&self) -> Result<RuntimeStanding> {
-		self.feed().head().await?.0.standing().xok()
+		let held = self.feed().head().await?;
+		if held.0.is_erasing {
+			// one stopped as it erased them
+			self.remove_erased(held).await?;
+			return self.feed().head().await?.0.standing().xok();
+		}
+		held.0.standing().xok()
 	}
 
 	/// ## Errors
@@ -223,10 +322,45 @@ impl RuntimeRecords {
 		reply.xok()
 	}
 
+	/// These records as the runtime at the records service `service` answers for
+	/// them, asked here rather than over any network.
+	pub fn in_process(&self, service: &str) -> RecordsClient {
+		let records = self.clone();
+		RecordsClient::new(service, move |request| {
+			let records = records.clone();
+			Box::pin(async move {
+				let method = request.path().last().cloned();
+				if method.as_deref() != Some(RecordsClient::MANAGE_RUNTIME.as_str())
+				{
+					bevybail!(
+						"a runtime asks itself `{}` alone",
+						RecordsClient::MANAGE_RUNTIME
+					);
+				}
+				let (_, body) = request.into_parts();
+				let body =
+					body.into_bytes_within(RuntimePart::MAX_BODY).await?;
+				let verb = MediaType::Json.deserialize(&body)?;
+				Response::with_json(&records.manage(verb).await?)
+			})
+		})
+	}
+
+	/// Wait until every change made so far outlives this machine.
+	pub async fn kept(&self) -> Result { self.feed().tables().kept().await }
+
 	async fn do_verb(&self, verb: RuntimeVerb) -> Result<RuntimeVerbReply> {
 		let (mut part, mut outcomes) = (None, Vec::new());
+		self.standing().await?;
 		match verb {
 			RuntimeVerb::Standing => {}
+			RuntimeVerb::Erase => {
+				self.erase().await?;
+			}
+			RuntimeVerb::Background(_) => bevybail!(
+				"what is done while an account's devices are off is asked of \
+				 its package's site"
+			),
 			RuntimeVerb::Close(term) => {
 				self.close(term).await?;
 			}
@@ -276,8 +410,10 @@ impl RuntimeRecords {
 			limit: self.feed().limit(),
 			place: head.seq,
 			lines: head.lines,
+			erased: head.erased,
 			part,
 			outcomes,
+			background: None,
 		}
 		.xok()
 	}
@@ -444,7 +580,7 @@ impl RuntimeRecords {
 			};
 			heads.put_if(begun, held.1).await?;
 			held = self.feed().head().await?;
-			self.erase(&held).await?;
+			self.remove_all(&held).await?;
 		}
 		// between two moments it may hold what neither did
 		let limit = self.feed().limit();
@@ -473,6 +609,10 @@ impl RuntimeRecords {
 			standing: Some(standing.clone()),
 			wakes: whole.map(|whole| whole.wakes.clone()).unwrap_or_default(),
 			loads: head.loads,
+			erased: whole
+				.map(|whole| whole.head.erased.clone())
+				.unwrap_or_default(),
+			is_erasing: false,
 		};
 		heads.put_if(next, precondition).await?;
 		standing.xok()
@@ -567,9 +707,68 @@ impl RuntimeRecords {
 			.await
 	}
 
+	/// Forget every record of the account's here and everything kept beside
+	/// them, a runtime keeping them going on with none.
+	///
+	/// What stays is a mark of each line they were of, which goes along with a
+	/// move and is in every copy: a device that knew any of them is told so and
+	/// removes its own ([`RuntimeSyncReply::is_erased`]), and one sent back is
+	/// not taken. What a device never told anyone of is a new record as ever.
+	pub async fn erase(&self) -> Result<RuntimeStanding> {
+		let standing = self
+			.change_head(|head, _| {
+				let standing = head.standing();
+				let state = match standing.state {
+					RuntimeState::Empty => return Ok(None),
+					RuntimeState::Open => RuntimeState::Open,
+					_ => RuntimeState::Closed { is_whole: false },
+				};
+				let mut erased = head.erased.clone();
+				let lines = head.branches.iter().chain([&head.lines]);
+				for line in lines.flat_map(FeedLines::iter) {
+					if !erased.contains(&line.id) {
+						erased.push(line.id);
+					}
+				}
+				let forgotten = erased.len().saturating_sub(Self::MOST_ERASED);
+				erased.drain(..forgotten);
+				let next = FeedHead {
+					standing: Some(RuntimeStanding { state, ..standing }),
+					loads: head.loads + 1,
+					erased,
+					is_erasing: true,
+					..default()
+				};
+				(next, Vec::new()).xsome().xok()
+			})
+			.await?;
+		// what they held goes as the standing is next asked
+		self.standing().await?;
+		self.feed().tables().kept().await?;
+		standing.xok()
+	}
+
+	/// How many lines erased are remembered, the oldest forgotten first.
+	const MOST_ERASED: usize = 1024;
+
+	/// Remove what `held` says was erased.
+	async fn remove_erased(&self, held: (FeedHead, Precondition)) -> Result {
+		self.remove_all(&held).await?;
+		let heads = self.feed().tables().table::<FeedHead>();
+		let next = FeedHead {
+			is_erasing: false,
+			..held.0
+		};
+		match heads.put_if(next, held.1).await {
+			// another call did as much
+			Err(err) if TableError::is_conflict(&err) => OK,
+			written => written.map(|_| ()),
+		}
+	}
+
 	/// Remove everything this partition holds but its `head`, stopping where
 	/// that changes.
-	async fn erase(
+	async fn remove_all(
 		&self,
 		(head, precondition): &(FeedHead, Precondition),
 	) -> Result {

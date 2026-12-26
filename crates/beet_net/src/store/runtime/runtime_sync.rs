@@ -906,6 +906,18 @@ impl RuntimeSync {
 				return Err(RuntimeElsewhere { standing }.into());
 			}
 			reply.check()?;
+			if reply.is_erased {
+				cuts += 1;
+				if cuts > Self::MOST_CUTS {
+					bevybail!(
+						"the runtime says these records are erased, however \
+						 often this device removes them"
+					);
+				}
+				report.pulled.extend(self.forget().await?);
+				(more, is_pulled) = (false, false);
+				continue;
+			}
 			if let Some(cut) = reply.cut {
 				cuts += 1;
 				if cuts > Self::MOST_CUTS {
@@ -952,6 +964,88 @@ impl RuntimeSync {
 	const MOST_CALLS: usize = 100_000;
 	/// The most times it is told in one that the runtime lost something.
 	const MOST_CUTS: usize = 8;
+
+	/// Ask the runtime keeping the account's records about what it does while
+	/// the account's devices are off ([`BackgroundAsk`]).
+	///
+	/// ## Errors
+	/// Errors where it cannot be reached, or answers for nothing of the kind.
+	pub async fn background(
+		&self,
+		ask: BackgroundAsk,
+	) -> Result<BackgroundStanding> {
+		let active = self.active().await?;
+		self.noting(
+			self.runtime
+				.client(&active)
+				.manage_runtime(&RuntimeVerb::Background(ask))
+				.await,
+		)
+		.await?
+		.background
+		.ok_or_else(|| {
+			bevyhow!(
+				"`{}` says nothing of what it does while an account's devices \
+				 are off",
+				active.service
+			)
+		})
+	}
+
+	/// Erase every record the runtime keeps for the account, everywhere they
+	/// are kept ([`AccountRuntime::erase`]), and this device's own. Answers the
+	/// records service of each earlier runtime that could not be told.
+	///
+	/// ## Errors
+	/// Errors where the runtime keeping them or the account's PDS cannot be
+	/// reached.
+	pub async fn erase(&self) -> Result<Vec<SmolStr>> {
+		let unreached = self.noting(self.runtime.erase().await).await?;
+		self.sync().await?;
+		unreached.xok()
+	}
+
+	/// Remove each record the runtime told this device of or was told by it,
+	/// the account having erased them, and begin again as one that knows
+	/// nothing: a record it never sent is sent then as a new one. Answers those
+	/// removed.
+	async fn forget(&self) -> Result<Vec<(SmolStr, TableKey)>> {
+		let mut removed = Vec::new();
+		let known = self
+			.local
+			.table::<RuntimeKnown>()
+			.scan_all(default())
+			.await?;
+		for known in known {
+			let is_shown = self
+				.retry
+				.run(|| async {
+					let mut record = self
+						.read(known.table.clone(), known.record.clone())
+						.await?;
+					let is_shown = record.read.record.is_some();
+					record.next = default();
+					self.local.apply(self.writes(record)?).await?;
+					is_shown.xok()
+				})
+				.await?;
+			if is_shown {
+				removed.push((known.table, known.record));
+			}
+		}
+		// last, so one stopped before is told the same again
+		self.change_cursor(|cursor| {
+			*cursor = RuntimeCursor {
+				active: cursor.active.take(),
+				left: core::mem::take(&mut cursor.left),
+				ungranted: cursor.ungranted.take(),
+				stays: cursor.stays.take(),
+				..RuntimeCursor::new()
+			};
+		})
+		.await?;
+		removed.xok()
+	}
 
 	/// Send back what this device knows past `cut`, the place a runtime lost
 	/// and restored came back to, then go on from there.

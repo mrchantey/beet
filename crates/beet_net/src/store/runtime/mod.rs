@@ -22,8 +22,21 @@
 //!   [`RuntimePart`] at a time
 //! - [`RuntimeCopy`]: the copy its devices make at the account's own PDS
 //! - [`RuntimeNudge`]: how a write asks to be sent
+//! - [`BackgroundAccount`]: what an account let the runtime do while its
+//!   devices are off, let in by its PDS as a client of its own
+//!   ([`BackgroundHost`])
+//! - [`CallbackGate`]: what a vendor posts, and whose it is
+//! - [`PartitionSecretStore`]: what the runtime acts for an account by, sealed
 mod account_runtime;
+#[cfg(feature = "background")]
+mod background_account;
+#[cfg(feature = "background")]
+mod background_host;
+#[cfg(feature = "background")]
+mod callback_gate;
 mod feed_lines;
+#[cfg(feature = "host_secret")]
+mod partition_secret_store;
 mod record_feed;
 #[cfg(feature = "atproto")]
 mod runtime_copy;
@@ -34,7 +47,15 @@ mod runtime_sync;
 mod runtime_table_store;
 mod runtime_term;
 pub use account_runtime::*;
+#[cfg(feature = "background")]
+pub use background_account::*;
+#[cfg(feature = "background")]
+pub use background_host::*;
+#[cfg(feature = "background")]
+pub use callback_gate::*;
 pub use feed_lines::*;
+#[cfg(feature = "host_secret")]
+pub use partition_secret_store::*;
 pub use record_feed::*;
 #[cfg(feature = "atproto")]
 pub use runtime_copy::*;

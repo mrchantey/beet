@@ -8,9 +8,10 @@ use chacha20poly1305::XNonce;
 use chacha20poly1305::aead::Aead;
 use chacha20poly1305::aead::Payload;
 
-/// What a host seals its accounts' keys and signs its own tokens with: 32
-/// random bytes kept in a [`SecretStore`], so a copy of its tables alone
-/// signs nothing and opens nothing.
+/// What a host, a PDS or a package's runtime, seals the secrets of its
+/// accounts and signs its own tokens with: 32 random bytes kept in a
+/// [`SecretStore`], so a copy of its tables alone signs nothing and opens
+/// nothing.
 ///
 /// Each use derives a key of its own by [`HostSecretUse`], so what is made
 /// for one never passes for another. [`Debug`] shows no bytes.
@@ -37,6 +38,14 @@ pub enum HostSecretUse {
 	Visitor,
 	/// Hashing the token a group moving away is pulled with.
 	ExportToken,
+	/// Sealing what a runtime holds to act for an account by, ie a vendor's
+	/// token ([`PartitionSecretStore`]).
+	AccountSecret,
+	/// The key a runtime proves itself with to its accounts' PDSes
+	/// ([`HostSecret::client_key`]).
+	ClientKey,
+	/// Sealing what a consent hands back.
+	Consent,
 }
 
 impl HostSecretUse {
@@ -50,6 +59,9 @@ impl HostSecretUse {
 			Self::Tries => b"beet pds tries",
 			Self::Visitor => b"beet pds visitor",
 			Self::ExportToken => b"beet pds export token",
+			Self::AccountSecret => b"beet runtime account secret",
+			Self::ClientKey => b"beet runtime client key",
+			Self::Consent => b"beet runtime consent",
 		}
 	}
 }
@@ -88,7 +100,7 @@ impl HostSecret {
 		.and_then(|bytes| bytes.try_into().ok())
 		.ok_or_else(|| {
 			bevyhow!(
-				"a secret of a PDS is 32 random bytes in hex or base64url, ie \
+				"the secret of a host is 32 random bytes in hex or base64url, ie \
 				 `openssl rand -hex 32`"
 			)
 		})
@@ -101,10 +113,10 @@ impl HostSecret {
 	pub async fn ensure(stored: &StoredSecret) -> Result<Self> {
 		let value = stored
 			.ensure(
-				Some("what a PDS seals its accounts' keys with"),
+				Some("what a host seals its accounts' secrets with"),
 				SecretRoll::manual(
-					"never: every account's key is sealed with it, and lost \
-					 none of them signs again",
+					"never: every account's secrets are sealed with it, and \
+					 lost none of them opens again",
 				),
 				async || Ok(Self::generate()?.to_text().into()),
 			)
@@ -115,6 +127,18 @@ impl HostSecret {
 	/// The MAC of `message` for `purpose`.
 	pub fn mac(&self, purpose: HostSecretUse, message: &[u8]) -> [u8; 32] {
 		HmacSha256::sign(&self.derive(purpose), message)
+	}
+
+	/// The key a host signs with as a client of other servers, the same as
+	/// long as this secret is.
+	pub fn client_key(&self) -> Result<Es256Key> {
+		// one of 2^32 is no key, the next then taken
+		(0..u8::MAX)
+			.find_map(|round| {
+				let bytes = self.mac(HostSecretUse::ClientKey, &[round]);
+				Es256Key::from_secret(&Es256Key::encode(&bytes)).ok()
+			})
+			.ok_or_else(|| bevyhow!("this secret makes no client key"))
 	}
 
 	/// Whether `mac` is [`mac`](Self::mac)'s, compared in constant time.
@@ -141,7 +165,7 @@ impl HostSecret {
 				msg: secret,
 				aad: owner.as_bytes(),
 			})
-			.map_err(|_| bevyhow!("could not seal a key of {owner}"))?;
+			.map_err(|_| bevyhow!("could not seal a secret of {owner}"))?;
 		[nonce.as_slice(), &sealed].concat().xok()
 	}
 
@@ -157,8 +181,8 @@ impl HostSecret {
 	) -> Result<Vec<u8>> {
 		let refusal = || {
 			bevyhow!(
-				"a key of {owner} was sealed by another secret than this \
-				 host's"
+				"a secret of {owner} was sealed by another host's secret than \
+				 this one's"
 			)
 		};
 		let Some((nonce, sealed)) = sealed.split_at_checked(Self::NONCE) else {
@@ -221,7 +245,7 @@ mod test {
 				.open(purpose, owner, &sealed)
 				.unwrap_err()
 				.to_string()
-				.xpect_contains("sealed by another secret");
+				.xpect_contains("sealed by another host's secret");
 		}
 	}
 

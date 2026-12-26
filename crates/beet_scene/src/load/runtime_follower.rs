@@ -140,6 +140,12 @@ impl RuntimeFollower {
 				return false.xok();
 			}
 			records.runtime_sync()?.settle().await?;
+			if let Err(err) = KeptRecords::ask_background(entity, &records).await {
+				debug!(
+					"what is done while the user's devices are off is unknown: \
+					 {err}"
+				);
+			}
 			LateRecords::raise(entity, &records).await?;
 			true.xok()
 		}
@@ -275,9 +281,73 @@ pub struct KeptRecords {
 	/// Why they can neither move nor be copied, ie an account whose host keeps
 	/// no private space, and what still works.
 	pub stays: Option<SmolStr>,
+	/// What the package does while every device of the user's is off, `None`
+	/// where it does nothing then or what it does is yet to be known.
+	pub background: Option<KeptBackground>,
+}
+
+/// What a package does for its user while every device of theirs is off
+/// ([`Background`]), as the runtime keeping their records last said.
+#[derive(Debug, Default, Clone, PartialEq, Reflect)]
+pub struct KeptBackground {
+	/// What it does, or would, in the package's words.
+	pub reason: SmolStr,
+	/// When the user let it, `None` where they have not.
+	pub since: Option<Timestamp>,
+	/// Whether they are to agree again, their account having gone to another
+	/// server.
+	pub is_unconfirmed: bool,
+	/// The services it answers as them.
+	pub vendors: Vec<SmolStr>,
+}
+
+impl KeptBackground {
+	/// What `standing` tells, `None` where nothing is done then.
+	fn of(standing: BackgroundStanding) -> Option<Self> {
+		let agreed = standing.agreed;
+		Self {
+			reason: standing.reason?,
+			since: agreed.as_ref().map(|agreed| agreed.since),
+			is_unconfirmed: agreed
+				.is_some_and(|agreed| agreed.is_unconfirmed),
+			vendors: standing.vendors,
+		}
+		.xsome()
+	}
 }
 
 impl KeptRecords {
+	/// Say what is done while the user's devices are off, as `standing` has
+	/// it.
+	pub(crate) async fn tell_background(
+		entity: &AsyncEntity,
+		records: &Records,
+		standing: BackgroundStanding,
+	) -> Result {
+		Self::change(entity, records, |kept| {
+			kept.background = KeptBackground::of(standing);
+		})
+		.await
+	}
+
+	/// Ask the runtime what it does while the user's devices are off, where
+	/// the package says it does anything.
+	async fn ask_background(entity: &AsyncEntity, records: &Records) -> Result {
+		let declared = entity
+			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
+				linked.get(entity)?.package().body().try_get::<Background>()
+			})
+			.await??;
+		if declared.is_none() {
+			return OK;
+		}
+		let standing = records
+			.runtime_sync()?
+			.background(BackgroundAsk::Standing)
+			.await?;
+		Self::tell_background(entity, records, standing).await
+	}
+
 	/// Why any record of `report` is on this device alone, each reason once.
 	pub(crate) fn reasons(report: &RuntimeSyncReport) -> Vec<SmolStr> {
 		let mut reasons = report

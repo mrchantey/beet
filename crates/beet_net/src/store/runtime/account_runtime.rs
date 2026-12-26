@@ -398,7 +398,9 @@ impl AccountRuntime {
 		active: &ActiveRuntime,
 		reply: &RuntimeVerbReply,
 	) -> Result<Option<CopyChain>> {
-		let chains = space.copy.last_of(active.term).await?;
+		let mut chains = space.copy.last_of(active.term).await?;
+		// one of records erased since is replaced
+		chains.retain(|chain| !reply.erased.contains(&chain.line()));
 		let mut is_told = true;
 		for chain in &chains {
 			let is_held = reply.lines.iter().any(|line| {
@@ -479,6 +481,55 @@ impl AccountRuntime {
 			taken.extend(records.into_iter().zip(outcomes));
 		}
 		taken.xok()
+	}
+
+	/// Erase every record of the account's: at the runtime keeping them, at
+	/// each known to have kept them before, and the copies at the account's
+	/// PDS, where nothing else changes. Its devices remove theirs as they next
+	/// ask ([`RuntimeRecords::erase`]). Answers the records service of each
+	/// runtime that could not be told, asked again by the next call.
+	///
+	/// ## Errors
+	/// Errors where the one keeping them or the account's space cannot be
+	/// reached, some of them then being erased already.
+	pub async fn erase(&self) -> Result<Vec<SmolStr>> {
+		let active = self.settle().await?.active;
+		let Ok(space) = self.space() else {
+			// it has no other, and nothing is copied
+			self.manage(&active.service, RuntimeVerb::Erase).await?;
+			return Vec::new().xok();
+		};
+		let (record, _) = self.read(space).await?;
+		// what is copied first, so nothing takes it back from there
+		space.copy.clear().await?;
+		self.manage(&active.service, RuntimeVerb::Erase).await?;
+		let mut before = record
+			.left
+			.iter()
+			.map(|left| left.service.clone())
+			.chain(record.former.clone())
+			.filter(|service| *service != active.service)
+			.collect::<Vec<_>>();
+		before.sort();
+		before.dedup();
+		let mut unreached = Vec::new();
+		for service in before {
+			match self.manage(&service, RuntimeVerb::Erase).await {
+				Err(err) if ServiceUngranted::of(&err).is_some() => {
+					return Err(err);
+				}
+				Err(err) => {
+					debug!("`{service}` was not told to erase: {err}");
+					unreached.push(service);
+				}
+				Ok(_) => {}
+			}
+		}
+		// what those changed late went with the rest
+		self.late().await?;
+		// so one begun from a copy knows they were erased
+		self.copy(&active).await?;
+		unreached.xok()
 	}
 
 	/// Move the records to the runtime at `service`: the account's space names
@@ -1333,6 +1384,15 @@ impl AccountRuntime {
 	/// Nothing, no PDS being reached.
 	pub async fn copy(&self, _active: &ActiveRuntime) -> Result<Option<u64>> {
 		None.xok()
+	}
+
+	/// Erase every record of the account's at the one runtime it has
+	/// ([`RuntimeRecords::erase`]).
+	pub async fn erase(&self) -> Result<Vec<SmolStr>> {
+		self.client(&self.own())
+			.manage_runtime(&RuntimeVerb::Erase)
+			.await?;
+		Vec::new().xok()
 	}
 
 	/// ## Errors
@@ -2315,6 +2375,85 @@ mod test {
 			.xpect_eq(SECOND);
 		device.sync().await;
 		providers.held(SECOND).await.len().xpect_eq(2);
+	}
+
+	/// What the account erases is gone from the runtime, the one before it, the
+	/// copy and each device, one that was off when it was erased among them:
+	/// what that never sent alone is kept.
+	#[beet_core::test]
+	async fn erased_records_are_gone_everywhere() {
+		let providers = Providers::new();
+		let [laptop, phone] = begun(&providers).await;
+		laptop.runtime().move_to(SECOND).await.unwrap();
+		laptop.sync().await;
+		phone.sync().await;
+		providers.copy(SECOND, 2).await;
+		// off from here, with one changed and one it alone knows
+		phone.visit("plant").await;
+		phone.set("own", "own").await;
+
+		laptop.0.runtime_sync().unwrap().erase().await.unwrap();
+		laptop.held("plant").await.xpect_none();
+		for service in [FIRST, SECOND] {
+			providers.held(service).await.xpect_empty();
+		}
+		let runtime = providers.runtime();
+		let copy = runtime.space().unwrap().copy.clone();
+		let chains = copy.chains().await.unwrap();
+		chains.len().xpect_eq(1);
+		copy.read(&chains[0].parts()[0])
+			.await
+			.unwrap()
+			.records()
+			.count()
+			.xpect_eq(0);
+
+		// a runtime begun again from that copy knows as much
+		providers.wipe(SECOND);
+		phone.sync().await;
+		for key in ["plant", "water"] {
+			phone.held(key).await.xpect_none();
+		}
+		laptop.sync().await;
+		laptop
+			.held("own")
+			.await
+			.unwrap()
+			.xpect_eq(note("own", 0));
+		providers.held(SECOND).await.len().xpect_eq(1);
+
+		// what comes after is kept as ever
+		laptop.set("plant", "again").await;
+		laptop.sync().await;
+		phone.sync().await;
+		phone
+			.held("plant")
+			.await
+			.unwrap()
+			.xpect_eq(note("again", 0));
+	}
+
+	/// Erasing stopped anywhere is asked for again and leaves nothing.
+	#[beet_core::test]
+	async fn erasing_stopped_anywhere_is_finished() {
+		for is_made in [false, true] {
+			for calls in 0..8 {
+				let providers = Providers::new();
+				let [laptop, phone] = begun(&providers).await;
+				providers.copy(FIRST, 1).await;
+				providers
+					.clone()
+					.losing(calls, is_made)
+					.runtime()
+					.erase()
+					.await
+					.ok();
+				laptop.0.runtime_sync().unwrap().erase().await.unwrap();
+				phone.sync().await;
+				phone.held("plant").await.xpect_none();
+				providers.held(FIRST).await.xpect_empty();
+			}
+		}
 	}
 
 	/// A copy begun again and never finished is no reason to forget the whole

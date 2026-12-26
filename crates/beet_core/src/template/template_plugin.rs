@@ -100,6 +100,7 @@ impl Plugin for PackageTypesPlugin {
 			.register_type::<DerivedFolders>()
 			.register_type::<Collection>()
 			.register_type::<Collections>()
+			.register_type::<Background>()
 			.register_type::<MissingDerivedFiles>()
 			.register_type::<CompileWarnings>()
 			.register_type::<KeptPatches>()

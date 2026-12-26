@@ -32,6 +32,9 @@ impl Plugin for SitePlugin {
 		// a package's own records served to its visitors (`<ServeRecords/>`)
 		#[cfg(all(feature = "json", feature = "scene"))]
 		app.install_types::<ServeRecords>();
+		#[cfg(feature = "background")]
+		app.install_types::<ServeBackground>()
+			.register_type::<CopyAccountRecords>();
 		// the signed purge of a Worker's cache (`<PurgeCache path=".."/>`)
 		#[cfg(feature = "json")]
 		app.install_types::<PurgeCache>()

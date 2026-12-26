@@ -52,6 +52,8 @@
 //!   sends it ([`RecordOp`]), from a [`Caller`], and the [`GrantRefusal`] of a
 //!   verb its grants do not give the caller; and a [`RecordLabel`], what one
 //!   declared to label another holds
+//! - [`Background`], why the package works for a user while their devices are
+//!   off
 //! - [`AuthorizationRecord`], the permissions the user authorized a
 //!   package, kept in their home
 //! - [`Home`], an account's home package by name
@@ -71,6 +73,8 @@ mod active_runtime;
 mod authorization;
 #[cfg(feature = "serde")]
 mod automerge_files;
+#[cfg(feature = "serde")]
+mod background;
 #[cfg(feature = "serde")]
 mod branch;
 #[cfg(feature = "serde")]
@@ -128,6 +132,8 @@ pub use active_runtime::*;
 pub use authorization::*;
 #[cfg(feature = "serde")]
 pub use automerge_files::*;
+#[cfg(feature = "serde")]
+pub use background::*;
 #[cfg(feature = "serde")]
 pub use branch::*;
 #[cfg(feature = "serde")]

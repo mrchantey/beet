@@ -1,14 +1,15 @@
-//! The user's space's verbs, [`ResetSpace`], [`SyncSpace`] and
-//! [`MoveUserRecords`], each moving what is stored around every record shown,
-//! so each is read again.
+//! The user's space's verbs, [`ResetSpace`], [`SyncSpace`],
+//! [`MoveUserRecords`] and [`EraseUserRecords`], each moving what is stored
+//! around every record shown, so each is read again, and [`LetBackground`],
+//! which moves nothing.
 use super::inline_record::LayeredRecord;
 use crate::prelude::*;
 use beet_core::prelude::*;
 #[cfg(feature = "json")]
 use beet_net::prelude::*;
 
-/// Answers [`ResetSpace`], [`SyncSpace`] and [`MoveUserRecords`] for the
-/// package an entity is under, then reads every record and layer shown again
+/// Answers [`ResetSpace`], [`SyncSpace`], [`MoveUserRecords`],
+/// [`EraseUserRecords`] and [`LetBackground`] for the package an entity is under, then reads every record and layer shown again
 /// ([`read_again`](Self::read_again)).
 pub(crate) struct SpaceVerbs;
 
@@ -29,6 +30,9 @@ enum SpaceOp {
 		/// does not answer.
 		is_from_copy: bool,
 	},
+	/// [`RuntimeSync::erase`].
+	#[cfg(feature = "json")]
+	Erase,
 }
 
 impl SpaceVerbs {
@@ -56,6 +60,86 @@ impl SpaceVerbs {
 			is_from_copy: ev.is_from_copy,
 		};
 		Self::run(&mut commands, ev.entity, &ev.reply, op);
+	}
+
+	/// Erase the records the user keeps with the package's runtime
+	/// ([`RuntimeSync::erase`]).
+	#[cfg(feature = "json")]
+	pub(crate) fn erase(ev: On<EraseUserRecords>, mut commands: Commands) {
+		Self::run(&mut commands, ev.entity, &ev.reply, SpaceOp::Erase);
+	}
+
+	/// Let the package's runtime work while the user's devices are off, the
+	/// page left for where they agree, or take that back
+	/// ([`RuntimeSync::background`]).
+	#[cfg(feature = "json")]
+	pub(crate) fn let_background(
+		ev: On<LetBackground>,
+		mut commands: Commands,
+	) {
+		let Some(reply) = ev.reply.claim() else {
+			return;
+		};
+		let is_let = ev.is_let;
+		commands.entity(ev.entity).queue_async_local(
+			async move |entity: AsyncEntity| -> Result {
+				reply.signal(Self::ask_background(&entity, is_let).await);
+				OK
+			},
+		);
+	}
+
+	#[cfg(feature = "json")]
+	async fn ask_background(
+		entity: &AsyncEntity,
+		is_let: bool,
+	) -> Result<Option<SmolStr>> {
+		let records = PackageCollections::of(entity).await?.records;
+		let ask = match is_let {
+			true => BackgroundAsk::Begin { back: Self::here() },
+			false => BackgroundAsk::Stop,
+		};
+		let mut standing = records.runtime_sync()?.background(ask).await?;
+		let consent = standing.consent.take();
+		if let Some(tables) = Self::tables(entity).await? {
+			KeptRecords::tell_background(&tables, &records, standing).await?;
+		}
+		let Some(consent) = consent else {
+			return None.xok();
+		};
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				document_ext::assign_location(&consent)?;
+				None.xok()
+			} else {
+				Some(consent.into()).xok()
+			}
+		}
+	}
+
+	/// The page the user is on, a path of its site, `None` for a runtime that
+	/// is no page. One kept elsewhere sends them back to a page of its own.
+	#[cfg(feature = "json")]
+	fn here() -> Option<SmolStr> {
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				Some(document_ext::location_path().into())
+			} else {
+				None
+			}
+		}
+	}
+
+	/// The entity of the tables the user's records of the package `entity` is
+	/// under are kept in on this device.
+	#[cfg(feature = "json")]
+	async fn tables(entity: &AsyncEntity) -> Result<Option<AsyncEntity>> {
+		let tables = entity
+			.with_state::<UserTableStoreQuery, _>(|entity, query| {
+				query.declaration(entity)
+			})
+			.await?;
+		tables.ok().map(|tables| entity.world().entity(tables)).xok()
 	}
 
 	/// Run `op` over the records of `entity`'s package, then read what it
@@ -113,6 +197,26 @@ impl SpaceVerbs {
 								.await?;
 							moved?;
 						}
+						#[cfg(feature = "json")]
+						SpaceOp::Erase => {
+							let unreached =
+								records.runtime_sync()?.erase().await?;
+							if !unreached.is_empty() {
+								bevybail!(
+									"they are gone but for what {} still \
+									 has, which did not answer: ask again \
+									 once it does",
+									unreached
+										.iter()
+										.map(|service| {
+											RecordsClient::host_of(service)
+												.unwrap_or(service.clone())
+										})
+										.collect::<Vec<_>>()
+										.join(" and ")
+								);
+							}
+						}
 					}
 					match refused.first() {
 						Some((table, key, reason)) => bevybail!(
@@ -140,15 +244,9 @@ impl SpaceVerbs {
 		records: &Records,
 		is_moved: bool,
 	) -> Result {
-		let tables = entity
-			.with_state::<UserTableStoreQuery, _>(|entity, query| {
-				query.declaration(entity)
-			})
-			.await?;
-		let Ok(tables) = tables else {
+		let Some(tables) = Self::tables(entity).await? else {
 			return OK;
 		};
-		let tables = entity.world().entity(tables);
 		if !is_moved {
 			return KeptRecords::tell_kept(&tables, records).await;
 		}

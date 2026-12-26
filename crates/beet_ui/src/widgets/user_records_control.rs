@@ -24,7 +24,12 @@ use beet_scene::prelude::*;
 /// space, with what still works. A visitor's records are nowhere but on their
 /// device, so they are shown nothing.
 ///
-/// An author wanting other words reads [`KeptRecords`], and calls the event.
+/// Where the package works for them while their devices are off
+/// (`<Background reason=".."/>`) they are shown why, with a button to let it or
+/// to stop it ([`LetBackground`]). Another erases what the runtime keeps, asked
+/// twice since nothing brings it back ([`EraseUserRecords`]).
+///
+/// An author wanting other words reads [`KeptRecords`], and calls the events.
 #[template]
 pub fn UserRecordsControl() -> impl Bundle {
 	rsx! {
@@ -71,6 +76,33 @@ pub fn UserRecordsControl() -> impl Bundle {
 				/>
 				<Button variant=ButtonVariant::Text>"Move them there"</Button>
 			</Form>
+			<div {(UserRecordsPart::Background, Attribute::bundle("hidden", ""))}>
+				<p {UserRecordsPart::BackgroundReason}>""</p>
+				<Button
+					variant=ButtonVariant::Text
+					action=true
+					{(
+						UserRecordsPart::BackgroundAgree,
+						OnSpawn::observe(UserRecordsView::let_background),
+					)}
+				>""</Button>
+				<Button
+					variant=ButtonVariant::Text
+					action=true
+					{(
+						UserRecordsPart::BackgroundStop,
+						OnSpawn::observe(UserRecordsView::stop_background),
+					)}
+				>""</Button>
+			</div>
+			<Button
+				variant=ButtonVariant::Text
+				action=true
+				{(
+					UserRecordsPart::Erase,
+					OnSpawn::observe(UserRecordsView::erase),
+				)}
+			>""</Button>
 			<p {(
 				UserRecordsPart::Outcome,
 				Attribute::bundle("hidden", ""),
@@ -123,7 +155,17 @@ pub(crate) enum UserRecordsPart {
 	Stays,
 	/// The form moving them.
 	Move,
-	/// How the last move asked for here went.
+	/// What the package does while every device of the user's is off.
+	Background,
+	/// Why, and whether they let it.
+	BackgroundReason,
+	/// The button letting it.
+	BackgroundAgree,
+	/// The button stopping it.
+	BackgroundStop,
+	/// The button erasing what the runtime keeps.
+	Erase,
+	/// How the last thing asked for here went.
 	Outcome,
 	/// The offer to make it from the copy, the one keeping them having not
 	/// answered.
@@ -132,13 +174,16 @@ pub(crate) enum UserRecordsPart {
 	ForcedFrom,
 }
 
-/// On a [`UserRecordsView`]: how the last move asked for here went.
+/// On a [`UserRecordsView`]: how the last thing asked for here went.
 #[derive(Debug, Clone, Component)]
 pub(crate) struct UserRecordsOutcome {
 	/// Whose records it was of, so nobody signing in after is told it.
 	user: Option<Did>,
 	/// In words for the user.
 	said: SmolStr,
+	/// Whether they were asked if they mean to erase them, so the next press
+	/// does.
+	is_erasing: bool,
 	/// The move the one keeping them did not answer, which may be made from
 	/// the copy.
 	forced: Option<ForcedMove>,
@@ -158,6 +203,7 @@ impl UserRecordsOutcome {
 		Self {
 			user,
 			said: said.into(),
+			is_erasing: false,
 			forced: None,
 		}
 	}
@@ -192,6 +238,7 @@ impl UserRecordsOutcome {
 			return Self {
 				user,
 				said: format!("{} does not answer.", unreached.host).into(),
+				is_erasing: false,
 				forced: Some(ForcedMove {
 					site: site.into(),
 					from: from.into(),
@@ -207,7 +254,10 @@ impl UserRecordsPart {
 	fn is_group(self) -> bool {
 		matches!(
 			self,
-			Self::Whole | Self::Move | Self::Ungranted | Self::Forced
+			Self::Whole
+				| Self::Move | Self::Ungranted
+				| Self::Background
+				| Self::Forced
 		)
 	}
 
@@ -264,6 +314,59 @@ impl UserRecordsPart {
 				let mut letters = stays.chars();
 				let first = letters.next().unwrap_or_default();
 				format!("{}{}.", first.to_uppercase(), letters.as_str()).into()
+			}),
+			Self::Background => {
+				kept.background.is_some().then(SmolStr::default)
+			}
+			Self::BackgroundReason => {
+				kept.background.as_ref().map(|background| {
+					let reason = background.reason.trim_end_matches('.');
+					match (background.since, background.is_unconfirmed) {
+						(None, _) => format!(
+							"While your devices are off, this can go on \
+							 working for you: {reason}. It does nothing then \
+							 until you let it, which you may take back here or \
+							 at your own server."
+						),
+						(Some(_), true) => format!(
+							"This works for you while your devices are off: \
+							 {reason}. Your server has yet to say you still let \
+							 it, ie since your account moved to it: let it again."
+						),
+						(Some(since), false) => format!(
+							"This works for you while your devices are off, as \
+							 you let it on {}: {reason}.{}",
+							since.format_iso8601_mins(),
+							match background.vendors.is_empty() {
+								true => String::new(),
+								false => format!(
+									" It answers {} as you.",
+									background.vendors.join(", ")
+								),
+							}
+						),
+					}
+					.into()
+				})
+			}
+			Self::BackgroundAgree => kept
+				.background
+				.as_ref()
+				.filter(|background| {
+					background.since.is_none() || background.is_unconfirmed
+				})
+				.map(|_| "Let it".into()),
+			Self::BackgroundStop => kept
+				.background
+				.as_ref()
+				.filter(|background| background.since.is_some())
+				.map(|_| "Stop it".into()),
+			Self::Erase => kept.keeper.as_ref().map(|_| {
+				match outcome.is_some_and(|outcome| outcome.is_erasing) {
+					true => "Erase them for good",
+					false => "Erase them",
+				}
+				.into()
 			}),
 			Self::Outcome => outcome.map(|outcome| outcome.said.clone()),
 			Self::Forced => outcome
@@ -339,6 +442,124 @@ impl UserRecordsView {
 				view.insert(outcome).await.ok();
 				OK
 			});
+	}
+
+	/// Observer: the user lets the package work while their devices are off.
+	fn let_background(
+		ev: On<PointerUp>,
+		views: AncestorQuery<Entity, With<UserRecordsView>>,
+		accounts: Query<&UserAccount>,
+		mut commands: Commands,
+	) -> Result {
+		let view = views.get(ev.event_target())?;
+		Self::ask_background(&mut commands, view, &accounts, true);
+		OK
+	}
+
+	/// Observer: the user takes that back.
+	fn stop_background(
+		ev: On<PointerUp>,
+		views: AncestorQuery<Entity, With<UserRecordsView>>,
+		accounts: Query<&UserAccount>,
+		mut commands: Commands,
+	) -> Result {
+		let view = views.get(ev.event_target())?;
+		Self::ask_background(&mut commands, view, &accounts, false);
+		OK
+	}
+
+	fn ask_background(
+		commands: &mut Commands,
+		view: Entity,
+		accounts: &Query<&UserAccount>,
+		is_let: bool,
+	) {
+		let user = UserRecordsOutcome::user(accounts);
+		let (event, outcome) = LetBackground::new(view, is_let);
+		let reply = event.reply.clone();
+		let said = match is_let {
+			true => "Asking your server…",
+			false => "Stopping it…",
+		};
+		commands
+			.entity(view)
+			.insert(UserRecordsOutcome::new(user.clone(), said))
+			.trigger(|_| event)
+			.queue(move |_: EntityWorldMut| {
+				if let Some(reply) = reply.claim() {
+					reply.signal(Err(bevyhow!(
+						"this runtime asks for nothing of the kind: its build \
+						 has no `json`"
+					)));
+				}
+			})
+			.queue_async(async move |view: AsyncEntity| -> Result {
+				let said = match (outcome.wait().await, is_let) {
+					(Err(err), _) => err.to_string(),
+					(Ok(Some(url)), _) => {
+						format!("Open this in a browser to let it: {url}")
+					}
+					(Ok(None), true) => "Your server asks you now.".into(),
+					(Ok(None), false) => {
+						"It does nothing more while your devices are off."
+							.into()
+					}
+				};
+				view.insert(UserRecordsOutcome::new(user, said)).await.ok();
+				OK
+			});
+	}
+
+	/// Observer: the user erases what the runtime keeps, asked first whether
+	/// they mean to.
+	fn erase(
+		ev: On<PointerUp>,
+		views: AncestorQuery<Entity, With<UserRecordsView>>,
+		outcomes: Query<&UserRecordsOutcome>,
+		accounts: Query<&UserAccount>,
+		mut commands: Commands,
+	) -> Result {
+		let view = views.get(ev.event_target())?;
+		let user = UserRecordsOutcome::user(&accounts);
+		let is_asked = outcomes
+			.get(view)
+			.is_ok_and(|outcome| outcome.is_erasing && outcome.user == user);
+		if !is_asked {
+			commands.entity(view).insert(UserRecordsOutcome {
+				is_erasing: true,
+				..UserRecordsOutcome::new(
+					user,
+					"Every record kept here is erased, on each of your \
+					 devices and in the copy at your own account, and nothing \
+					 brings them back. Your account stays as it is. Press \
+					 again if you mean to.",
+				)
+			});
+			return OK;
+		}
+		let (event, outcome) = EraseUserRecords::new(view);
+		let reply = event.reply.clone();
+		commands
+			.entity(view)
+			.insert(UserRecordsOutcome::new(user.clone(), "Erasing them…"))
+			.trigger(|_| event)
+			.queue(move |_: EntityWorldMut| {
+				if let Some(reply) = reply.claim() {
+					reply.signal(Err(bevyhow!(
+						"this runtime erases no records: its build has no \
+						 `json`"
+					)));
+				}
+			})
+			.queue_async(async move |view: AsyncEntity| -> Result {
+				let said = match outcome.wait().await {
+					Ok(()) => "They are gone.".to_string(),
+					Err(err) => err.to_string(),
+				};
+				view.insert(UserRecordsOutcome::new(user, said)).await.ok();
+				OK
+			});
+		OK
 	}
 
 	/// Observer: the user signs in again, the page leaving for their server.
@@ -658,5 +879,83 @@ mod test {
 		text(&mut world, page)
 			.xpect_contains("Your host keeps no private space.")
 			.xpect_contains("<form hidden");
+	}
+
+	fn press(world: &mut World, part: UserRecordsPart) {
+		let button = world
+			.query_once::<(Entity, &UserRecordsPart)>()
+			.into_iter()
+			.find(|(_, held)| **held == part)
+			.unwrap()
+			.0;
+		world.entity_mut(button).trigger(PointerUp::new(button));
+	}
+
+	/// A user is shown what is done while their devices are off and why, and
+	/// lets it or stops it, a runtime that is no page telling them where to
+	/// agree. They are asked twice before anything is erased.
+	#[beet_core::test]
+	async fn lets_it_work_and_erases() {
+		let background = KeptBackground {
+			reason: "Answers your guests while your phone is off".into(),
+			..default()
+		};
+		let (mut world, page) = self::world(
+			Some(KeptRecords {
+				background: Some(background.clone()),
+				..kept()
+			}),
+			|_| OK,
+		);
+		let asked = Store::<Vec<&'static str>>::default();
+		world.add_observer(move |ev: On<LetBackground>| {
+			asked.push(if ev.is_let { "let" } else { "stop" });
+			let url = ev.is_let.then(|| "https://pds.example/consent".into());
+			ev.reply.claim().unwrap().signal(Ok(url));
+		});
+		world.add_observer(move |ev: On<EraseUserRecords>| {
+			asked.push("erase");
+			ev.reply.claim().unwrap().signal(OK);
+		});
+		text(&mut world, page)
+			.xpect_contains("for you: Answers your guests while your phone")
+			.xpect_contains("It does nothing then until you let it")
+			.xpect_contains("Let it<")
+			.xnot()
+			.xpect_contains("Stop it");
+		press(&mut world, UserRecordsPart::BackgroundAgree);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		text(&mut world, page).xpect_contains(
+			"Open this in a browser to let it: https://pds.example/consent",
+		);
+
+		let tables = world.query_filtered_once::<Entity, With<KeptRecords>>()[0];
+		world.entity_mut(tables).insert(KeptRecords {
+			background: Some(KeptBackground {
+				since: Some(Timestamp::from_secs(1_760_000_000)),
+				vendors: vec!["whatsapp".into()],
+				..background
+			}),
+			..kept()
+		});
+		text(&mut world, page)
+			.xpect_contains("as you let it on 2025-10-09")
+			.xpect_contains("It answers whatsapp as you.")
+			.xpect_contains("Stop it")
+			.xnot()
+			.xpect_contains("Let it<");
+		press(&mut world, UserRecordsPart::BackgroundStop);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		asked.get().xpect_eq(vec!["let", "stop"]);
+
+		press(&mut world, UserRecordsPart::Erase);
+		text(&mut world, page)
+			.xpect_contains("nothing brings them back")
+			.xpect_contains("Erase them for good");
+		asked.get().len().xpect_eq(2);
+		press(&mut world, UserRecordsPart::Erase);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		asked.get().xpect_eq(vec!["let", "stop", "erase"]);
+		text(&mut world, page).xpect_contains("They are gone.");
 	}
 }

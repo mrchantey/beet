@@ -96,6 +96,10 @@ impl OAuthState {
 	/// A fresh state.
 	pub fn new() -> Result<Self> { Self(Self::random_token()?).xok() }
 
+	/// The state `value` is, one no other can guess that says more than that,
+	/// ie whose sign in it is, sealed.
+	pub fn of(value: impl Into<SmolStr>) -> Self { Self(value.into()) }
+
 	/// The value.
 	pub fn as_str(&self) -> &str { &self.0 }
 

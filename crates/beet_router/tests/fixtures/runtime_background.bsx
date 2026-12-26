@@ -1,0 +1,3 @@
+	<Background reason="Answers your guests while your phone is off"/>
+	<ServeBackground/>
+	<Route path="xrpc/org.beet.beetmania.remind" {CallbackTestRemind}/>

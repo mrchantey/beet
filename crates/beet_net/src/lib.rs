@@ -57,6 +57,8 @@ mod oauth;
 mod password_verifier;
 #[cfg(all(feature = "std", feature = "json"))]
 mod runtime_key;
+#[cfg(feature = "host_secret")]
+mod host_secret;
 #[cfg(feature = "vault")]
 mod secrets;
 // programs kept running on a pseudoterminal with nothing showing them
@@ -165,6 +167,8 @@ pub mod prelude {
 	pub use crate::pty::*;
 	#[cfg(all(feature = "std", feature = "json"))]
 	pub use crate::runtime_key::*;
+	#[cfg(feature = "host_secret")]
+	pub use crate::host_secret::*;
 	#[cfg(feature = "vault")]
 	pub use crate::secrets::*;
 	pub use crate::server::*;

@@ -100,6 +100,9 @@ impl ServedRuntime {
 				.entity_mut(declared)
 				.insert(DurableObjectStore::new("TABLES").with_dir(tables));
 			world.insert_resource(resolver);
+			world.entity_mut(router).insert(SecretStore::new(
+				MemorySecretStore::default(),
+			));
 			world.flush();
 			let async_world = world.resource::<AsyncWorld>().clone();
 			send.send((async_world, router)).ok();
@@ -143,6 +146,16 @@ impl ServedRuntime {
 	/// Whether it answers nobody from here, as one out of reach.
 	fn set_down(&self, is_down: bool) {
 		self.down.store(is_down, Ordering::SeqCst);
+	}
+
+	/// Run what is due by the clock, as one whose own server listens does.
+	async fn listen(&self) {
+		self.world
+			.with(|world: &mut World| {
+				let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+				world.spawn(Listening(addr.into()));
+			})
+			.await;
 	}
 
 	async fn stop(self) {
@@ -617,6 +630,411 @@ async fn a_restart_loses_nothing_and_another_package_reads_nothing() {
 	other.put(NOTE, note("write")).await;
 	other.sync().await.pushed.len().xpect_eq(1);
 	phone.sync().await.is_quiet().xpect_true();
+}
+
+/// The document of the package whose runtime works while its users' devices are
+/// off, answering what the vendor at `vendor` posts.
+pub(super) fn background_document(vendor: &str) -> String {
+	document("notes").replace(
+		"</Router>",
+		&format!(
+			r#"{}<Route path="{HOOK}" {{(CallbackTestAnswer, CallbackTestGate{{url:"{vendor}"}})}}/>
+</Router>"#,
+			include_str!("../../tests/fixtures/runtime_background.bsx")
+		),
+	)
+}
+
+/// Where a vendor posts to the package's site.
+const HOOK: &str = "hooks/whatsapp";
+const REMIND: Nsid = nsid!("org.beet.beetmania.remind");
+/// The accounts' own tokens of the vendor.
+const TOKENS: [&str; 2] = ["EAAG-ada-of-the-garden", "EAAG-ben-of-the-orchard"];
+
+impl Device {
+	/// The titles of the notes held here, each with whether it is done.
+	async fn notes(&self) -> Vec<(String, bool)> {
+		let mut notes = self
+			.records
+			.list(&NOTE)
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|(_, note)| {
+				let note = note.unwrap();
+				(
+					note["title"].as_str().unwrap().to_string(),
+					note["done"].as_bool().unwrap(),
+				)
+			})
+			.collect::<Vec<_>>();
+		notes.sort();
+		notes
+	}
+
+	async fn background(&self, ask: BackgroundAsk) -> BackgroundStanding {
+		self.runtime().background(ask).await.unwrap()
+	}
+
+	/// Agree, at the PDS `pds`, to what the runtime at `url` does while the
+	/// devices of `account` are off, answering the address they are sent back
+	/// to.
+	async fn agree(&self, pds: &str, account: &Pds, back: &str) -> String {
+		let consent = self
+			.background(BackgroundAsk::Begin {
+				back: Some(back.into()),
+			})
+			.await
+			.consent
+			.unwrap();
+		consent_to(&consent, pds, account).await.unwrap()
+	}
+
+	async fn remind(&self, millis: u64) -> Result {
+		self.records
+			.call_runtime(&REMIND, &value!({ "millis": millis }))
+			.await?
+			.into_result()
+			.await
+			.map(|_| ())
+	}
+
+	/// Every change the runtime at `service` answers a runtime taking over
+	/// with, as it came.
+	async fn read_part(&self, account: &Pds, service: &str) -> String {
+		let package =
+			PackageAddress::parse("@did:web:localhost/notes").unwrap();
+		let reply = RecordsClient::through(account.clone(), service)
+			.of_package(&package)
+			.unwrap()
+			.manage_runtime(&RuntimeVerb::Read(0))
+			.await
+			.unwrap();
+		String::from_utf8(MediaType::Json.serialize(&reply).unwrap()).unwrap()
+	}
+
+	/// Sync until the note `title` is here.
+	async fn sync_until(&self, title: &str) {
+		for _ in 0..200 {
+			self.sync().await;
+			if self.notes().await.iter().any(|(held, _)| held == title) {
+				return;
+			}
+			time_ext::sleep_millis(50).await;
+		}
+		panic!("`{title}` never came: {:?}", self.notes().await);
+	}
+}
+
+/// Agree as `account` at the page `consent` of the PDS at `pds`, answering the
+/// address they are sent back to, `None` where they are told it is done.
+async fn consent_to(consent: &str, pds: &str, account: &Pds) -> Option<String> {
+	consent.starts_with(pds).xpect_true();
+	let request = Url::parse(consent)
+		.unwrap()
+		.get_param("request_uri")
+		.unwrap()
+		.to_string();
+	let landing = Request::post(format!("{pds}/pds/app/approve"))
+		.with_param("account", account.did().as_str())
+		.with_param("request", &request)
+		.send()
+		.await
+		.unwrap()
+		.into_result()
+		.await
+		.unwrap()
+		.text()
+		.await
+		.unwrap();
+	let landed = Request::get(landing)
+		.with_redirects(Redirects::None)
+		.send()
+		.await
+		.unwrap();
+	let back = landed
+		.headers()
+		.first_raw("location")
+		.map(ToString::to_string);
+	landed.status().xpect_eq(match back {
+		Some(_) => StatusCode::TEMPORARY_REDIRECT,
+		None => StatusCode::OK,
+	});
+	back
+}
+
+/// What every runtime does for two people while every device of theirs is off,
+/// at the records service `service` over `url`, signed in to the PDS at `pds`:
+/// nothing until they agree there, then a message of `vendor`'s answered once
+/// however often it is sent and seen as a device wakes, a timer run, neither
+/// for anyone but whose it is, and nothing again once either takes it back.
+pub(super) async fn background_suite(
+	url: &str,
+	service: &str,
+	pds: &str,
+	vendor: &MockVendor,
+	[ada, ben]: [&Pds; 2],
+) {
+	let hook = format!("{url}/{HOOK}");
+	let tell = async |messages: &[(&str, &str, &str)]| {
+		MockVendor::tell(&hook, messages).await
+	};
+	vendor.give(TOKENS[0], "100");
+	vendor.give(TOKENS[1], "200");
+	let laptop = Device::moving(ada, service);
+	let other = Device::moving(ben, service);
+	laptop.put(NOTE, value!({ "title": "plant", "done": false })).await;
+	laptop.sync().await;
+	other.sync().await;
+
+	// nothing before they agree, whoever asks
+	let told = laptop.background(BackgroundAsk::Standing).await;
+	told.reason
+		.as_deref()
+		.xpect_eq(Some("Answers your guests while your phone is off"));
+	told.agreed.xpect_none();
+	let connect = |token: &str| BackgroundAsk::Connect {
+		vendor: CallbackTestGate::VENDOR.into(),
+		token: VendorToken::new(token),
+	};
+	for refused in [
+		laptop.remind(0).await.unwrap_err(),
+		laptop
+			.runtime()
+			.background(connect(TOKENS[0]))
+			.await
+			.unwrap_err(),
+	] {
+		refused
+			.to_string()
+			.xpect_contains("has not let the package work");
+	}
+	tell(&[("100", "m0", "too soon")]).await.xpect_eq(StatusCode::OK);
+
+	// they agree at their own PDS, and connect what is theirs
+	for (device, account, token) in
+		[(&laptop, ada, TOKENS[0]), (&other, ben, TOKENS[1])]
+	{
+		let back = device.agree(pds, account, "/settings").await;
+		back.ends_with("/settings").xpect_true();
+		device
+			.runtime()
+			.background(connect("no token of the vendor's"))
+			.await
+			.unwrap_err();
+		let told = device.background(connect(token)).await;
+		told.vendors.xpect_eq(vec![CallbackTestGate::VENDOR.into()]);
+		let agreed = told.agreed.unwrap();
+		Some(agreed.reason).xpect_eq(told.reason);
+		agreed.is_unconfirmed.xpect_false();
+	}
+
+	// the vendor alone is answered
+	Request::get(&hook)
+		.with_param("hub.mode", "subscribe")
+		.with_param("hub.verify_token", CallbackTestGate::VERIFY)
+		.with_param("hub.challenge", "1158201444")
+		.send()
+		.await
+		.unwrap()
+		.text()
+		.await
+		.unwrap()
+		.xpect_eq("1158201444");
+	let forged = MediaType::Json
+		.serialize(&MockVendor::body(&[("100", "m0", "forged")]))
+		.unwrap();
+	MockVendor::post(&hook, forged, "sha256=00")
+		.await
+		.xpect_eq(StatusCode::UNAUTHORIZED);
+	// nor is a timer's action or the runtime's own anyone's to run
+	Request::post(format!("{url}/{}", BackgroundAccount::COPY))
+		.send()
+		.await
+		.unwrap()
+		.status()
+		.is_success()
+		.xpect_false();
+
+	// every device off: each message answered once, however it is sent
+	let first = [
+		("100", "m1", "is the garden open"),
+		("200", "m1", "are there plums"),
+		("999", "m1", "nobody's"),
+	];
+	let (once, again) =
+		futures_lite::future::zip(tell(&first), tell(&first)).await;
+	(once, again).xpect_eq((StatusCode::OK, StatusCode::OK));
+	tell(&first).await.xpect_eq(StatusCode::OK);
+	vendor
+		.sent("100")
+		.xpect_eq(vec!["Got: is the garden open".to_string()]);
+	vendor
+		.sent("200")
+		.xpect_eq(vec!["Got: are there plums".to_string()]);
+	// one the vendor refuses is asked for again, and answered then
+	vendor.fail_next(StatusCode::TOO_MANY_REQUESTS, false);
+	let second = [("100", "m2", "and on sunday")];
+	tell(&second).await.xpect_eq(StatusCode::SERVICE_UNAVAILABLE);
+	tell(&second).await.xpect_eq(StatusCode::OK);
+	// one nobody heard the end of is never sent twice, and said to be so
+	vendor.fail_next(StatusCode::BAD_GATEWAY, true);
+	let third = [("100", "m3", "with a dog")];
+	tell(&third).await.xpect_eq(StatusCode::OK);
+	tell(&third).await.xpect_eq(StatusCode::OK);
+	vendor.sent("100").len().xpect_eq(3);
+
+	// a device wakes to them, and no other person's does
+	laptop.sync().await;
+	let mut seen = vec![
+		("and on sunday".to_string(), true),
+		("is the garden open".to_string(), true),
+		("plant".to_string(), false),
+		("with a dog".to_string(), false),
+	];
+	laptop.notes().await.xpect_eq(seen.clone());
+	other.sync().await;
+	other
+		.notes()
+		.await
+		.xpect_eq(vec![("are there plums".to_string(), true)]);
+
+	// a timer, asked for by a device that sleeps before it is due
+	laptop.remind(600).await.unwrap();
+	laptop.notes().await.xpect_eq(seen.clone());
+	laptop.sync_until("reminded").await;
+	seen.insert(3, ("reminded".to_string(), true));
+	laptop.notes().await.xpect_eq(seen.clone());
+
+	// the token is nowhere the account's records go
+	for (account, device) in [(ada, &laptop), (ben, &other)] {
+		let part = device.read_part(account, service).await;
+		for token in TOKENS {
+			part.contains(token).xpect_false();
+		}
+	}
+
+	// taken back by one, and still so for the other
+	laptop.remind(600).await.unwrap();
+	let told = laptop.background(BackgroundAsk::Stop).await;
+	told.agreed.xpect_none();
+	told.vendors.xpect_empty();
+	tell(&[("100", "m4", "too late"), ("200", "m4", "and pears")])
+		.await
+		.xpect_eq(StatusCode::OK);
+	time_ext::sleep_millis(1200).await;
+	laptop.sync().await;
+	laptop.notes().await.xpect_eq(seen);
+	other.sync_until("and pears").await;
+	vendor.sent("100").len().xpect_eq(3);
+	laptop
+		.remind(0)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("has not let the package work");
+
+	// all this runtime keeps for one is gone, their account and the rest not
+	other.runtime().erase().await.unwrap().xpect_empty();
+	other.notes().await.xpect_empty();
+	other
+		.background(BackgroundAsk::Standing)
+		.await
+		.agreed
+		.xpect_none();
+	tell(&[("200", "m5", "anyone there")])
+		.await
+		.xpect_eq(StatusCode::OK);
+	other.sync().await;
+	other.notes().await.xpect_empty();
+	vendor.sent("200").len().xpect_eq(2);
+	laptop.sync().await.is_quiet().xpect_true();
+}
+
+/// A native runtime works for its users while their devices are off.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_native_runtime_works_while_devices_are_off() {
+	let served = ServedPds::spawn().await;
+	let [ada, ben] = people(&served).await;
+	let vendor = MockVendor::spawn(0);
+	let dir = TempDir::new_ws().unwrap();
+	let runtime = ServedRuntime::spawn(
+		background_document(&vendor.url),
+		&BlobStore::temp(),
+		&dir,
+		served.plc.resolver(),
+	)
+	.await;
+	runtime.listen().await;
+	background_suite(&runtime.url, &runtime.service, &served.url, &vendor, [
+		&ada, &ben,
+	])
+	.await;
+	// nor in what the runtime wrote, whoever takes its disk
+	for token in TOKENS {
+		files_hold(dir.path(), token).xpect_false();
+	}
+	files_hold(dir.path(), "is the garden open").xpect_true();
+}
+
+/// A page tells its user what is done while their devices are off, asks their
+/// server to let it, and tells them of it as they return.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_page_asks_its_user_to_let_it() {
+	let served = ServedPds::spawn().await;
+	let [ada, _] = people(&served).await;
+	let document = format!(
+		"{}{}</Router>",
+		MOVING.trim_end_matches("</Router>"),
+		include_str!("../../tests/fixtures/runtime_background.bsx")
+	);
+	let dir = TempDir::new_ws().unwrap();
+	let runtime = ServedRuntime::spawn(
+		document.clone(),
+		&BlobStore::temp(),
+		&dir,
+		served.plc.resolver(),
+	)
+	.await;
+	let ask = async |page: &mut World, is_let: bool| {
+		let entity = list(page);
+		let (event, outcome) = LetBackground::new(entity, is_let);
+		page.entity_mut(entity).trigger(|_| event);
+		settle(page).await;
+		outcome.wait().await.unwrap()
+	};
+	let mut phone = open_page(&document, &runtime).await;
+	sign_in(&mut phone, &ada).await;
+	let told = kept(&mut phone).background.unwrap();
+	told.reason
+		.xpect_eq("Answers your guests while your phone is off");
+	told.since.xpect_none();
+	let consent = ask(&mut phone, true).await.unwrap();
+	// what comes back from the server is what a page opened after is told
+	consent_to(&consent, &served.url, &ada).await.xpect_none();
+	let mut phone = open_page(&document, &runtime).await;
+	sign_in(&mut phone, &ada).await;
+	kept(&mut phone)
+		.background
+		.unwrap()
+		.since
+		.is_some()
+		.xpect_true();
+	ask(&mut phone, false).await.xpect_none();
+	kept(&mut phone).background.unwrap().since.xpect_none();
+}
+
+/// Whether any file beneath `dir` holds `text`.
+fn files_hold(dir: &AbsPathBuf, text: &str) -> bool {
+	ReadDir::files_recursive(dir)
+		.unwrap()
+		.into_iter()
+		.any(|file| {
+			fs_ext::read(file)
+				.unwrap()
+				.windows(text.len())
+				.any(|part| part == text.as_bytes())
+		})
 }
 
 /// The titles of the notes a page shows, sorted.

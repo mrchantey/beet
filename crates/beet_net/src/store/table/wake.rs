@@ -26,7 +26,20 @@ pub struct Wake {
 	/// How many runs failed since it was asked for.
 	#[serde(default)]
 	pub tries: u32,
+	/// When it was due, where it waits for its account to let the package work
+	/// while its devices are off ([`Background`]).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub held: Option<Timestamp>,
 }
+
+/// An account's action asked to be woken for one that let nothing be done
+/// while its devices are off ([`Background`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+	"this account has not let the package work while its devices are off, so \
+	 nothing is run for it then: ask it to first (`<Background reason=\"..\"/>`)"
+)]
+pub struct BackgroundUnasked;
 
 impl TableStoreRow for Wake {
 	fn table_name() -> SmolStr { Self::TABLE.into() }
@@ -41,6 +54,8 @@ impl Wake {
 	pub const TABLE: &'static str = "wakes";
 	/// The index the next is found by.
 	const DUE: &'static str = "due";
+	/// The due of one held, the last of the year 9999.
+	const NEVER: Timestamp = Timestamp::from_secs(253_402_300_799);
 
 	/// The action at `action` run once `due` has come.
 	pub fn new(action: impl Into<SmolStr>, due: Timestamp) -> Self {
@@ -48,6 +63,25 @@ impl Wake {
 			action: action.into(),
 			due,
 			tries: 0,
+			held: None,
+		}
+	}
+
+	/// This wake, never due until [`released`](Self::released).
+	pub fn hold(self) -> Self {
+		Self {
+			due: Self::NEVER,
+			held: Some(self.held.unwrap_or(self.due)),
+			..self
+		}
+	}
+
+	/// This wake, due when it was before it was [held](Self::hold).
+	pub fn released(self) -> Self {
+		Self {
+			due: self.held.unwrap_or(self.due),
+			held: None,
+			..self
 		}
 	}
 
@@ -59,6 +93,7 @@ impl Wake {
 			.await?
 			.rows
 			.first()
+			.filter(|wake| wake.held.is_none())
 			.map(|wake| wake.due)
 			.xok()
 	}
@@ -114,6 +149,10 @@ impl Wake {
 			.await?
 			.rows;
 		for wake in due {
+			// one before it in this turn may have changed or forgotten it
+			if table.get(wake.action.as_str()).await?.as_ref() != Some(&wake) {
+				continue;
+			}
 			let scope = PartitionScope::over(inner.clone(), id.clone());
 			scope
 				.store()
@@ -123,6 +162,8 @@ impl Wake {
 			let mut request =
 				Request::post(format!("/{}", wake.action.trim_matches('/')));
 			address(&mut request);
+			// what tells it from the same action called by a device
+			request.extensions.insert(wake.clone());
 			let answer = TableWire::run_action(&scope, handler, request).await;
 			if answer.status().is_success() {
 				continue;

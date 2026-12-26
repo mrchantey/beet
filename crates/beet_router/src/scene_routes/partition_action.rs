@@ -26,6 +26,9 @@ use beet_scene::prelude::*;
 /// what they grant it. Beneath none, no collection is declared and it runs
 /// as the process's own.
 ///
+/// An action of [`PartitionAction::Callback`] is sent to the partition of each
+/// account a vendor posted something for ([`ServeBackground`]).
+///
 /// An action of [`PartitionAction::Account`] is sent instead to the partition
 /// of the account its caller proves it is, as [`ServeRecords`] is proved one,
 /// and holds every verb on the records that account keeps with the package's
@@ -58,6 +61,8 @@ impl TypeInstaller for PartitionActionMiddleware {
 			.add_observer(PartitionActionHandler::on_insert_cell);
 		#[cfg(any(test, feature = "testing"))]
 		partition_test::install(app);
+		#[cfg(all(any(test, feature = "testing"), feature = "background"))]
+		callback_test::install(app);
 	}
 }
 
@@ -87,9 +92,12 @@ impl PartitionActionMiddleware {
 				PartitionAction::Package => {
 					Self::granted(&route, scope, request).await?
 				}
-				PartitionAction::Account => {
-					Self::account_records(&route, scope, request).await?
-				}
+				_ => match Self::in_account(&route, action, scope, request)
+					.await?
+				{
+					Ok(request) => request,
+					Err(answer) => return answer.xok(),
+				},
 			};
 			return next.call(request).await;
 		}
@@ -115,6 +123,22 @@ impl PartitionActionMiddleware {
 			}
 			PartitionAction::Account => {
 				Self::call_as_account(&parent, request).await
+			}
+			PartitionAction::Callback => {
+				cfg_if! {
+					if #[cfg(all(feature = "background", feature = "scene"))] {
+						BackgroundRuntime::deliver(&route, &parent, request)
+							.await
+					} else {
+						bevybail!(
+							"a vendor is answered for a user whose devices are \
+							 off, which needs the `background` feature"
+						)
+					}
+				}
+			}
+			PartitionAction::Runtime => {
+				Err(HttpError::from_status(StatusCode::NOT_FOUND).into())
 			}
 		}
 	}
@@ -174,6 +198,46 @@ impl PartitionActionMiddleware {
 			.await
 	}
 
+	/// `request` of `action` as it runs in the account's partition `scope` is,
+	/// over the records it keeps with the package unless the work is the
+	/// runtime's own, or what to answer where it does not: one woken, or
+	/// posted by a vendor, runs only for an account that let the package work
+	/// while its devices are off.
+	async fn in_account(
+		route: &AsyncEntity,
+		action: PartitionAction,
+		scope: PartitionScope,
+		request: Request,
+	) -> Result<Result<Request, Response>> {
+		cfg_if! {
+			if #[cfg(feature = "background")] {
+				let request =
+					match BackgroundRuntime::admit(route, action, &scope, request)
+						.await?
+					{
+						Ok(request) => request,
+						Err(answer) => return Ok(Err(answer)),
+					};
+				let is_let = BackgroundAccount::of(&request).is_ok();
+			} else {
+				if action != PartitionAction::Account
+					|| request.extensions.get::<Wake>().is_some()
+				{
+					return Err(BackgroundUnasked.into());
+				}
+				let is_let = false;
+			}
+		}
+		if action == PartitionAction::Runtime {
+			return Ok(Ok(request));
+		}
+		let scope = match is_let {
+			true => scope,
+			false => scope.without_wakes(),
+		};
+		Self::account_records(route, scope, request).await.map(Ok)
+	}
+
 	/// `request` carrying `scope` over the records its account keeps with the
 	/// package linked above `route`.
 	///
@@ -229,11 +293,12 @@ impl PartitionActionMiddleware {
 		bevybail!("{}", Self::NO_PACKAGE)
 	}
 
-	async fn account_records(
+	async fn in_account(
 		_route: &AsyncEntity,
+		_action: PartitionAction,
 		_scope: PartitionScope,
 		_request: Request,
-	) -> Result<Request> {
+	) -> Result<Result<Request, Response>> {
 		bevybail!("{}", Self::NO_PACKAGE)
 	}
 }

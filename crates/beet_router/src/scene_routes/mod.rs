@@ -102,6 +102,8 @@ pub use partition_action::*;
 // the partition actions every host is tested with, a Worker's included
 #[cfg(any(test, feature = "testing"))]
 pub mod partition_test;
+#[cfg(all(any(test, feature = "testing"), feature = "background"))]
+pub mod callback_test;
 // the table wire protocol over a mounted route, the table twin of `ServeBlobs`
 #[cfg(feature = "json")]
 mod serve_tables;
@@ -113,6 +115,11 @@ pub use serve_tables::*;
 mod serve_records;
 #[cfg(all(feature = "json", feature = "scene"))]
 pub use serve_records::*;
+// what its runtime does for them while their devices are off
+#[cfg(all(feature = "background", feature = "scene"))]
+mod serve_background;
+#[cfg(all(feature = "background", feature = "scene"))]
+pub use serve_background::*;
 // a shell kept running by the runtime, opened, read and worked by its owner
 #[cfg(all(feature = "std", feature = "json"))]
 mod shell;

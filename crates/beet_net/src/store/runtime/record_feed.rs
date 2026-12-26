@@ -89,6 +89,13 @@ pub(super) struct FeedHead {
 	/// to begin goes on.
 	#[serde(default)]
 	pub loads: u32,
+	/// Each line of the records the account erased, whose devices remove
+	/// what they have of them too.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub erased: Vec<Tid>,
+	/// Whether what was erased is still being removed here.
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	pub is_erasing: bool,
 }
 
 impl FeedHead {

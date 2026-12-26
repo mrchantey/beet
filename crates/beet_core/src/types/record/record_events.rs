@@ -322,6 +322,64 @@ impl MoveUserRecords {
 	}
 }
 
+/// Let the package `entity` is under work for its user while every device of
+/// theirs is off, for the reason it gives
+/// ([`Background`](crate::prelude::Background)), or take that back, whatever
+/// waited to be done forgotten.
+///
+/// They agree at their own server, which the page is left for and returns
+/// from, so an outcome is mostly a refusal. A runtime that is no page answers
+/// the address they agree at.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct LetBackground {
+	/// Any entity under the package.
+	pub entity: Entity,
+	/// Whether they let it.
+	pub is_let: bool,
+	/// Where the outcome goes.
+	pub reply: EventReply<Result<Option<SmolStr>>>,
+}
+
+impl LetBackground {
+	/// `entity`'s package let work, where `is_let`, and the receiver awaiting
+	/// the outcome.
+	pub fn new(
+		entity: Entity,
+		is_let: bool,
+	) -> (Self, OnceValueRx<Result<Option<SmolStr>>>) {
+		let (reply, receiver) = EventReply::new();
+		(
+			Self {
+				entity,
+				is_let,
+				reply,
+			},
+			receiver,
+		)
+	}
+}
+
+/// Erase every record the runtime of the package `entity` is under keeps for
+/// its user, there, in the copy at their own account and on this device, each
+/// other device of theirs as it next syncs. Their account is untouched, and
+/// nothing brings the records back.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct EraseUserRecords {
+	/// Any entity under the package.
+	pub entity: Entity,
+	/// Where the outcome goes.
+	pub reply: EventReply<Result>,
+}
+
+impl EraseUserRecords {
+	/// An erasing of `entity`'s package's records, and the receiver awaiting
+	/// its outcome.
+	pub fn new(entity: Entity) -> (Self, OnceValueRx<Result>) {
+		let (reply, receiver) = EventReply::new();
+		(Self { entity, reply }, receiver)
+	}
+}
+
 /// Sign the runtime's user in to their own account, an atproto handle or did,
 /// for what the package `entity` is under asks of it. Where the user consents
 /// at their server the page is left for it, and returns signed in to the

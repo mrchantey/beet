@@ -97,6 +97,7 @@ entity_record! {
 		ExportRuntimes,
 		DerivedFolders,
 		Collections,
+		Background,
 	],
 	rkey: |body| body.get::<Branch>().map(|branch| branch.rkey()),
 }
@@ -128,6 +129,7 @@ entity_record! {
 		TypeSchemas,
 		DerivedFolders,
 		Collections,
+		Background,
 		MissingDerivedFiles,
 		CompileWarnings,
 		KeptPatches,
@@ -165,6 +167,7 @@ entity_record! {
 		TypeSchemas,
 		DerivedFolders,
 		Collections,
+		Background,
 		MissingDerivedFiles,
 		CompileWarnings,
 		KeptPatches,
@@ -207,6 +210,7 @@ entity_record! {
 		ExportRuntimes,
 		DerivedFolders,
 		Collections,
+		Background,
 	],
 	rkey: |body| {
 		body.get::<BlobRef>().and_then(|blob| Rkey::parse(blob.cid.as_str()))
