@@ -98,8 +98,8 @@ impl DisplayList {
 	/// `previous`: the bounds of each primitive an entity painted then or
 	/// paints now and not both, and of an [`Image`](Primitive::Image) in its
 	/// place, only what its frame changed. A change in paint order, which may
-	/// restack any overlap, damages the whole surface. In reading order, a line
-	/// of text one region however many of its runs changed.
+	/// restack any overlap, damages the whole surface. None overlap, and those
+	/// close together along a line are one ([`join_line`]).
 	pub fn damage(&self, previous: &DisplayList, surface: IRect) -> Vec<IRect> {
 		let order = |list: &DisplayList| {
 			list.items
@@ -144,7 +144,7 @@ impl DisplayList {
 			paints.iter().for_each(|paint| add(paint.bounds));
 		}
 		let mut damage = Vec::new();
-		for rect in join_rows(changed) {
+		for rect in join_line(changed) {
 			merge_damage(&mut damage, rect);
 		}
 		damage
@@ -187,11 +187,10 @@ fn changed_paints<'a>(
 		.collect()
 }
 
-/// Those of `rects` as high as each other and side by side joined into one, or
-/// with a gap between them no wider than they are high, which costs less to
-/// repaint than a region more: a line of text changed in many places is one
-/// region, not one a run.
-fn join_rows(mut rects: Vec<IRect>) -> Vec<IRect> {
+/// Those of `rects` with one top and one bottom joined along that line, where
+/// what lies between two is no more than [`JOINED_GAP`]: a line of text changed
+/// in many places is a region or two, not one a run.
+fn join_line(mut rects: Vec<IRect>) -> Vec<IRect> {
 	rects.sort_unstable_by_key(|rect| (rect.min.y, rect.max.y, rect.min.x));
 	let mut joined = Vec::<IRect>::new();
 	for rect in rects {
@@ -199,15 +198,21 @@ fn join_rows(mut rects: Vec<IRect>) -> Vec<IRect> {
 			Some(last)
 				if last.min.y == rect.min.y
 					&& last.max.y == rect.max.y
-					&& rect.min.x - last.max.x <= rect.height() =>
+					&& (rect.min.x - last.max.x) * rect.height()
+						<= JOINED_GAP =>
 			{
-				last.max.x = last.max.x.max(rect.max.x);
+				*last = last.union(rect);
 			}
 			_ => joined.push(rect),
 		}
 	}
 	joined
 }
+
+/// The most unchanged pixels repainted to spare a region, each of which tests
+/// every paint of the surface: ten cells of a line of text, and little of what
+/// lies between two pictures.
+const JOINED_GAP: i32 = 2048;
 
 /// Add `rect` to `damage`, merging it with every rectangle it overlaps so no
 /// pixel repaints twice.
@@ -364,13 +369,30 @@ mod test {
 		}
 	}
 
+	/// The regions `after` damages of `before`, repainting which alone leaves
+	/// the surface as repainting all of it does.
+	fn repainted(
+		size: UVec2,
+		before: &DisplayList,
+		after: &DisplayList,
+	) -> Vec<IRect> {
+		let surface = IRect::from_corners(IVec2::ZERO, size.as_ivec2());
+		let mut bytes = vec![0; PixelFormat::Rgb888.len(size)];
+		paint(&mut bytes, size, before, &[surface]);
+		let mut whole = bytes.clone();
+		let damage = after.damage(before, surface);
+		paint(&mut bytes, size, after, &damage);
+		paint(&mut whole, size, after, &[surface]);
+		(bytes == whole).xpect_true();
+		damage
+	}
+
 	/// Repainting only what a write to a picture damaged leaves the surface
 	/// as repainting all of it does, at its own size, scaled either way and
 	/// clipped, and never repaints it whole.
 	#[beet_core::test]
 	fn repaints_what_a_picture_wrote() {
 		let size = UVec2::new(40, 40);
-		let surface = IRect::new(0, 0, 40, 40);
 		let clip = IRect::new(0, 0, 30, 40);
 		let list = |rect: IRect, frame: &PixelFrame| {
 			let mut list = DisplayList::default();
@@ -389,20 +411,12 @@ mod test {
 				let mut frame =
 					PixelFrame::filled(UVec2::new(16, 16), [90, 0, 0, 255]);
 				let before = list(rect, &frame);
-				let mut bytes = vec![0; 40 * 40 * 3];
-				paint(&mut bytes, size, &before, &[surface]);
-				let mut whole = bytes.clone();
 				let written =
 					URect::from_corners(position, position + UVec2::new(2, 3));
 				frame
 					.copy_from(written, &[0, 200, 40, 255].repeat(6))
 					.unwrap();
-				let after = list(rect, &frame);
-				let damage = after.damage(&before, surface);
-				paint(&mut bytes, size, &after, &damage);
-				paint(&mut whole, size, &after, &[surface]);
-				(bytes == whole).xpect_true();
-				damage
+				repainted(size, &before, &list(rect, &frame))
 					.iter()
 					.map(|rect| rect.width() * rect.height())
 					.sum::<i32>()
@@ -412,11 +426,10 @@ mod test {
 	}
 
 	/// A line changed in many places is one region, repainted as it would be
-	/// whole, a gap in it wider than it is high kept, at any scale and clipped.
+	/// whole, at any scale and clipped.
 	#[beet_core::test]
 	fn repaints_a_line_once() {
 		let size = UVec2::new(400, 120);
-		let surface = IRect::from_corners(IVec2::ZERO, size.as_ivec2());
 		let clip = IRect::new(3, 2, 391, 118);
 		let list = |multiple: u32, shade: u8| {
 			let cell = BitmapFace::Fixed10x20.cell_size() * multiple;
@@ -456,18 +469,29 @@ mod test {
 			list
 		};
 		for (multiple, lines) in [(1, 2), (2, 1)] {
-			let (before, after) = (list(multiple, 40), list(multiple, 200));
-			let damage = after.damage(&before, surface);
-			damage.len().xpect_eq(lines);
-			let mut bytes = vec![0; 400 * 120 * 3];
-			paint(&mut bytes, size, &before, &[surface]);
-			paint(&mut bytes, size, &after, &damage);
-			let mut whole = vec![0; 400 * 120 * 3];
-			paint(&mut whole, size, &after, &[surface]);
-			(bytes == whole).xpect_true();
+			repainted(size, &list(multiple, 40), &list(multiple, 200))
+				.len()
+				.xpect_eq(lines);
 		}
-		let far = [IRect::new(0, 0, 8, 8), IRect::new(17, 0, 25, 8)];
-		join_rows(far.to_vec()).xpect_eq(far.to_vec());
+	}
+
+	/// A short gap in a line is repainted with it, and what lies between two
+	/// pictures or two lines is not.
+	#[beet_core::test]
+	fn joins_only_across_a_short_gap() {
+		let pair = |gap: i32, height: i32| {
+			vec![
+				IRect::new(0, 0, 10, height),
+				IRect::new(10 + gap, 0, 20 + gap, height),
+			]
+		};
+		join_line(pair(30, 20)).xpect_eq(vec![IRect::new(0, 0, 50, 20)]);
+		for apart in [pair(200, 20), pair(30, 400), vec![
+			IRect::new(0, 0, 10, 20),
+			IRect::new(0, 20, 10, 40),
+		]] {
+			join_line(apart.clone()).xpect_eq(apart);
+		}
 	}
 
 	/// A picture moved, or replaced by another, is repainted whole, where it
@@ -482,7 +506,7 @@ mod test {
 			list.push(Entity::PLACEHOLDER, vec![Paint::new(image, surface)]);
 			list
 		};
-		let (here, there) = (IRect::new(0, 0, 8, 8), IRect::new(20, 0, 28, 8));
+		let (here, there) = (IRect::new(0, 0, 8, 8), IRect::new(20, 9, 28, 17));
 		let frame = PixelFrame::filled(UVec2::new(8, 8), [0; 4]);
 		let other = PixelFrame::filled(UVec2::new(8, 8), [0; 4]);
 		let before = list(here, &frame);
