@@ -21,6 +21,7 @@ impl Plugin for ViewPlugin {
 			.add_observer(view::find_subject)
 			.add_observer(view::find_views)
 			.add_observer(view::lose_subject)
+			.add_observer(view::pass_focus)
 			.add_observer(lease::show_lease)
 			.add_observer(lease::show_no_lease)
 			.add_observer(lease::drop_lease_with_subject)
