@@ -76,12 +76,19 @@ impl HakoniwaEngine {
 		// sandbox's processes together at the ceiling rather than the machine's
 		let mut resources = hakoniwa::cgroups::Resources::default();
 		if let Some(memory_mib) = unit.memory_mib() {
-			let bytes = memory_mib as i64 * 1024 * 1024;
+			let bytes = |mib: u32| mib as i64 * 1024 * 1024;
 			let mut memory = hakoniwa::cgroups::Memory::default();
-			// memory and swap together, so no swap beyond it
-			memory.limit(bytes).swap(bytes);
+			memory.limit(bytes(memory_mib));
+			match unit.squeeze_mib() {
+				Some(squeeze_mib) => memory.high(bytes(squeeze_mib)),
+				// memory and swap together, so no swap beyond it
+				None => memory.swap(bytes(memory_mib)),
+			};
 			resources.memory(memory);
 		}
+		resources
+			.oom_score_adj(unit.oom_score_adj())
+			.oom_group(true);
 		container
 			.cgroups_resources(resources)
 			.cgroups_slice(match unit.parent() {
