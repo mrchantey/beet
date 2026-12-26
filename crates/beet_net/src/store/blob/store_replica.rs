@@ -598,6 +598,8 @@ impl BlobProvider for StoreReplica {
 		self.upstream.base_dir().or_else(|| self.local.base_dir())
 	}
 
+	fn write_dir(&self) -> Option<AbsPath> { self.local.write_dir() }
+
 	/// A change keyed to this replica, or to either half, is a change to it.
 	fn did_change(&self, event: &BlobEvent) -> bool {
 		(self.root_key() == event.store.root_key()

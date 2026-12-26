@@ -399,6 +399,7 @@ impl BlobProvider for BlobStore {
 	fn subfolder(&self) -> FwdPath { self.provider.subfolder() }
 	fn watch_dir(&self) -> Option<AbsPath> { self.provider.watch_dir() }
 	fn base_dir(&self) -> Option<AbsPath> { self.provider.base_dir() }
+	fn write_dir(&self) -> Option<AbsPath> { self.provider.write_dir() }
 	fn did_change(&self, event: &BlobEvent) -> bool {
 		self.provider.did_change(event)
 	}

@@ -261,6 +261,12 @@ pub trait BlobProvider: StoreBackend {
 	/// routes via [`did_change`](Self::did_change). `None` for a non-fs store.
 	fn base_dir(&self) -> Option<AbsPath> { None }
 
+	/// The directory this store's own writes land in, its base joined with its
+	/// subfolder, ie where a lock guarding them belongs: a replica's is its
+	/// local half's, since its upstream may be a folder this process cannot
+	/// write. `None` for a non-fs store.
+	fn write_dir(&self) -> Option<AbsPath> { None }
+
 	/// True if `event` concerns an object inside this store's scope: same
 	/// backing, and the event's root-relative location is this scope or a child
 	/// of it.
@@ -820,6 +826,7 @@ impl BlobProvider for Box<dyn BlobProvider> {
 	fn subfolder(&self) -> FwdPath { self.as_ref().subfolder() }
 	fn watch_dir(&self) -> Option<AbsPath> { self.as_ref().watch_dir() }
 	fn base_dir(&self) -> Option<AbsPath> { self.as_ref().base_dir() }
+	fn write_dir(&self) -> Option<AbsPath> { self.as_ref().write_dir() }
 	fn did_change(&self, event: &BlobEvent) -> bool {
 		self.as_ref().did_change(event)
 	}
