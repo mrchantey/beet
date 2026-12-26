@@ -44,6 +44,10 @@ pub trait LogEntries: 'static + Send + Sync + Clone {
 	/// The last number given, zero where there is none.
 	fn latest(&self) -> impl MaybeSend + Future<Output = Result<u64>>;
 
+	/// [`latest`](Self::latest) where it is known without a read, so a reader
+	/// opened at the live end misses nothing numbered before it first reads.
+	fn latest_held(&self) -> Option<u64> { None }
+
 	/// The number of the oldest entry kept, `None` where none is.
 	fn oldest(&self) -> impl MaybeSend + Future<Output = Result<Option<u64>>>;
 
@@ -80,6 +84,9 @@ impl<E: LogEntries> CursorLog<E> {
 	/// A reader of every entry after `cursor`, the last number it was given,
 	/// from the live end where it names none, and from the oldest kept where
 	/// it is zero, told nothing of what is gone.
+	///
+	/// The live end is where it is now, or as the reader first reads where
+	/// only a read tells it ([`LogEntries::latest_held`]).
 	pub fn subscribe(&self, cursor: Option<u64>) -> LogReader<E> {
 		let (sender, wakes) = async_channel::bounded(1);
 		let waker = Arc::new(LogWaker(sender));
@@ -89,7 +96,9 @@ impl<E: LogEntries> CursorLog<E> {
 			.push(Arc::downgrade(&waker));
 		LogReader {
 			log: self.clone(),
-			position: ReaderPosition::Opening(cursor),
+			position: ReaderPosition::Opening(
+				cursor.or_else(|| self.entries.latest_held()),
+			),
 			wakes,
 			_waker: waker,
 		}
@@ -273,6 +282,9 @@ mod test {
 		async fn latest(&self) -> Result<u64> {
 			self.held.lock().unwrap().0.xok()
 		}
+		fn latest_held(&self) -> Option<u64> {
+			self.held.lock().unwrap().0.xsome()
+		}
 		async fn oldest(&self) -> Result<Option<u64>> {
 			self.held.lock().unwrap().1.front().copied().xok()
 		}
@@ -328,6 +340,19 @@ mod test {
 			.xpect_eq(Some(LogRead::Entries(vec![8, 9])));
 		next(&mut reader).await.xpect_none();
 		next(&mut log.subscribe(None)).await.xpect_none();
+	}
+
+	/// REGRESSION: a reader of the live end was given nothing numbered
+	/// between its opening and its first read, and waited for the next.
+	#[beet_core::test]
+	async fn reads_from_where_it_opened() {
+		let log = Numbers::log(10);
+		log.push(3);
+		let mut live = log.subscribe(None);
+		log.push(1);
+		next(&mut live)
+			.await
+			.xpect_eq(Some(LogRead::Entries(vec![4])));
 	}
 
 	/// A cursor nothing follows any more is told so and carries on from
