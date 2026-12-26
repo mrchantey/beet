@@ -161,6 +161,28 @@ on_every_surface!(
 	shows_a_closed_view_again,
 );
 
+/// A route that opens nothing says so where it was asked, and raises why.
+#[beet::test]
+async fn says_what_did_not_open() {
+	let mut host = pixels().await;
+	host.wait_for("Notes").await;
+	let world = host.app.world_mut();
+	RaisedErrors::record(world);
+	let entity = world
+		.query_filtered::<Entity, With<Panes>>()
+		.single(world)
+		.unwrap();
+	world.trigger(OpenPane {
+		entity,
+		route: "nowhere".into(),
+		replaces: None,
+	});
+	host.wait_for("nowhere did not open").await;
+	RaisedErrors::take().len().xpect_eq(1);
+	host.count_text("This has ended.").await.xpect_eq(0);
+	host.close().await;
+}
+
 /// The desk in pixels: tabs beside a stack beside a pane made wide, each line
 /// between them and the name of every tab drawn.
 #[beet::test(timeout_ms = 120_000)]
