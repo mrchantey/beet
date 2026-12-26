@@ -126,30 +126,34 @@
 //! ```
 mod cell_grid;
 pub use cell_grid::*;
+#[cfg(feature = "views")]
 mod lease;
+#[cfg(feature = "views")]
 pub use lease::*;
 mod pixel_frame;
 pub use pixel_frame::*;
 mod subject;
 pub use subject::*;
-#[cfg(feature = "keyboard")]
+#[cfg(all(feature = "views", feature = "keyboard"))]
 mod subject_input;
-#[cfg(feature = "keyboard")]
+#[cfg(all(feature = "views", feature = "keyboard"))]
 pub use subject_input::*;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(all(feature = "views", any(test, feature = "testing")))]
 mod test_subject;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(all(feature = "views", any(test, feature = "testing")))]
 pub use test_subject::*;
 #[allow(clippy::module_inception)]
 mod view;
 pub use view::*;
 mod view_content;
 pub(crate) use view_content::*;
-#[cfg(feature = "keyboard")]
+#[cfg(all(feature = "views", feature = "keyboard"))]
 mod view_input;
-#[cfg(feature = "keyboard")]
+#[cfg(all(feature = "views", feature = "keyboard"))]
 pub use view_input::*;
+#[cfg(feature = "views")]
 mod view_plugin;
+#[cfg(feature = "views")]
 pub use view_plugin::*;
 #[cfg(all(
 	test,
@@ -159,3 +163,5 @@ pub use view_plugin::*;
 	feature = "testing"
 ))]
 mod test;
+#[cfg(feature = "views")]
+mod view_subject;

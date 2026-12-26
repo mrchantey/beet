@@ -274,7 +274,7 @@ russh_server = [
 	"dep:tokio",
 	# `SecureRandom`, the rng a generated host key takes
 	"beet_core/rand",
-	# base64-decode a declared `SshHostKey` into a stable fingerprint
+	# base64-decode a declared `SshHostKey`
 	"dep:base64",
 	"server",
 ]
@@ -284,6 +284,8 @@ russh_client = [
 	"russh?/ring",
 	"beet_core/tokio",
 	"dep:tokio",
+	# base64-decode the `SshHostKey` a session connects with
+	"dep:base64",
 ]
 # A WebRTC peer, its tracks carrying encoded frames and its data channels,
 # native only. webrtc-rs on its smol runtime, the async-* crates underneath,

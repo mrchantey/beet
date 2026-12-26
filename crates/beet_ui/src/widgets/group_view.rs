@@ -25,12 +25,11 @@ pub(crate) trait GroupView:
 	/// The class each control of a group carries, beside its own.
 	const CLASS: ClassName = ClassName::new_static("group-control");
 
-	/// The runtime's user, `None` where nobody is signed in.
-	fn user(world: &mut World) -> Option<Did> {
-		world
-			.global_mut()
-			.get::<UserAccount>()
-			.and_then(|account| account.did.clone())
+	/// Who `view` is shown to, `None` where they are signed out.
+	fn user(world: &mut World, view: Entity) -> Option<Did> {
+		world.with_state::<AncestorQuery<&UserAccount>, _>(|users| {
+			users.get(view).ok()?.did.clone()
+		})
 	}
 
 	/// The group a control on `view` is of: the one `named`, else the account
@@ -65,13 +64,18 @@ pub(crate) trait GroupView:
 		commands.queue(move |world: &mut World| Self::refresh(world, view));
 	}
 
-	/// Observer: read every control again as another user signs in, or out.
+	/// Observer: read each control shown to a user again as another signs in,
+	/// or they sign out.
 	fn user_changed(
-		_ev: On<UserAccountChanged>,
+		ev: On<UserAccountChanged>,
 		views: Query<Entity, With<Self>>,
+		users: AncestorQuery,
 		mut commands: Commands,
 	) {
-		for view in views.iter() {
+		for view in views
+			.iter()
+			.filter(|view| users.lineage(*view).contains(&ev.entity))
+		{
 			commands.queue(move |world: &mut World| Self::refresh(world, view));
 		}
 	}
@@ -82,7 +86,7 @@ pub(crate) trait GroupView:
 		if world.get_entity(view).is_err() || Prefab::holds(world, view) {
 			return;
 		}
-		let is_signed_in = Self::user(world).is_some();
+		let is_signed_in = Self::user(world, view).is_some();
 		let Ok(mut entity) = world.get_entity_mut(view) else {
 			return;
 		};
@@ -196,7 +200,9 @@ pub(super) mod test_ext {
 			did: Some(did.clone()),
 			..default()
 		});
-		world.trigger(UserAccountChanged);
+		world
+			.global_mut()
+			.trigger(|entity| UserAccountChanged { entity });
 		AsyncRunner::settle_async_tasks(world).await;
 	}
 

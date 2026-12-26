@@ -15,6 +15,7 @@ mod scene_layers;
 mod scene_target;
 mod space_verbs;
 mod user_fields;
+mod user_saved;
 
 pub use address_target::*;
 pub use draft::Draft;
@@ -39,8 +40,8 @@ pub(crate) use record_recovery::RecordRecovery;
 pub use record_rows::*;
 pub use scene_layers::LayeredPatch;
 pub use scene_layers::LayeredScene;
-pub use scene_layers::LayersRefreshed;
 pub use scene_layers::SceneLayers;
 pub use scene_target::*;
 pub(crate) use space_verbs::SpaceVerbs;
 pub use user_fields::*;
+pub use user_saved::UserSaved;

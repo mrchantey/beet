@@ -109,7 +109,7 @@ fn apply(ev: On<ApplyRecord>, mut commands: Commands) {
 		let reach = in_reach(world, subject, &collection)?;
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
 			UserPlace::of(
-				&world,
+				&world.entity(subject),
 				reach.target,
 				reach.def.clone(),
 				UserReach::Site,
@@ -165,7 +165,6 @@ mod test {
 	use crate::widgets::test_ext::click_world;
 	use crate::widgets::test_ext::element_in;
 	use beet_core::prelude::*;
-	use beet_net::prelude::Records;
 	use beet_scene::prelude::*;
 
 	/// A page themed plum by its `<main>`, its palettes listed and kept.
@@ -262,8 +261,7 @@ mod test {
 		.unwrap();
 		world
 			.run_async_local_then(async move |world| {
-				let records = Records::of(&world.entity(main)).await?.unwrap();
-				fields.read(&records).await
+				fields.read(&world.entity(main)).await
 			})
 			.await
 			.unwrap()

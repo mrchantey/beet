@@ -1,5 +1,4 @@
 use crate::ssh::*;
-use base64::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
 use russh::Channel;
@@ -10,6 +9,7 @@ use russh::keys::ssh_key::AuthorizedKeys;
 use russh::server::Auth;
 use russh::server::ChannelOpenHandle;
 use russh::server::Msg;
+use russh::server::Response;
 use russh::server::Server as RusshServer;
 use russh::server::Session;
 use std::sync::Arc;
@@ -25,6 +25,7 @@ pub(crate) struct NewConnectionInfo {
 	pub from_client: async_channel::Receiver<SshEvent>,
 	pub username: Option<String>,
 	pub peer_addr: Option<std::net::SocketAddr>,
+	pub key: Option<SshKeyId>,
 }
 
 /// Beet async fn: binds the SSH server and enters the accept loop.
@@ -46,11 +47,21 @@ pub(crate) async fn start_russh_server_with_tcp(
 		.local_addr()
 		.map_err(|e| bevyhow!("Failed to get local address: {}", e))?;
 
-	let (credentials, authorized, idle_timeout, pty_timeout, declared) = entity
-		.get::<SshServer, _>(|server| {
+	let (
+		credentials,
+		authorized,
+		asks_key,
+		idle_timeout,
+		pty_timeout,
+		declared,
+	) = entity
+		.get_mut::<SshServer, _>(move |mut server| {
+			// where to connect, the OS having chosen perhaps
+			server.port = Some(addr.port());
 			(
 				server.credentials.clone(),
 				server.authorized_keys.clone(),
+				server.ask_key,
 				server.idle_timeout,
 				server.pty_timeout,
 				server.host_key.clone(),
@@ -75,6 +86,7 @@ pub(crate) async fn start_russh_server_with_tcp(
 			Some(text) => Some(parse_authorized_keys(&text)?),
 			None => None,
 		},
+		asks_key,
 	};
 
 	let (new_conn_tx, new_conn_rx) =
@@ -120,6 +132,7 @@ async fn handle_connection(
 	let from_client = info.from_client;
 	let username = info.username.map(|u| u.into());
 	let peer_addr = info.peer_addr;
+	let key = info.key;
 
 	// Clone for the send observer (the recv loop takes the original).
 	let to_client_obs = to_client.clone();
@@ -136,6 +149,7 @@ async fn handle_connection(
 					SshPeerInfo {
 						username,
 						peer_addr,
+						key,
 					},
 					ChildOf(server_id),
 					// the pty requirement, if this server sets one, starts ticking
@@ -217,7 +231,7 @@ async fn run_russh_server_inner(
 /// 1. the `declared` key ([`SshServer::host_key`], else its entity's
 ///    [`SshHostKeyRef`], a secret in the store the declaration names: a
 ///    deployed box's stack store, a local launch's environment), in any form
-///    [`parse_host_key`] reads.
+///    [`SshHostKey::private_key`] reads.
 /// 2. debug builds: the stable [`SshHostKey::DEBUG`].
 /// 3. release builds: a fresh random key.
 ///
@@ -225,39 +239,22 @@ async fn run_russh_server_inner(
 /// serve a new fingerprint every start.
 fn host_key(declared: Option<&SshHostKey>) -> Result<PrivateKey> {
 	if let Some(key) = declared {
-		return parse_host_key(key.encoded())
+		return key
+			.private_key()
 			.map_err(|err| bevyhow!("malformed declared ssh host key: {err}"));
 	}
 	#[cfg(debug_assertions)]
-	return parse_host_key(SshHostKey::DEBUG);
+	return SshHostKey::parse(SshHostKey::DEBUG)?.private_key();
 	#[cfg(not(debug_assertions))]
-	return PrivateKey::random(
+	return random_key();
+}
+
+/// An ed25519 key like no other.
+pub(crate) fn random_key() -> Result<PrivateKey> {
+	PrivateKey::random(
 		&mut SecureRandom::new()?,
 		russh::keys::Algorithm::Ed25519,
 	)?
-	.xok();
-}
-
-/// Parses an OpenSSH private key from the file `ssh-keygen` writes (its PEM
-/// armor), or from base64 of either that file or the binary encoding inside
-/// it. Whitespace in base64 is ignored, so wrapped `base64` output reads too.
-pub(crate) fn parse_host_key(value: &str) -> Result<PrivateKey> {
-	const PEM_PREFIX: &str = "-----BEGIN";
-	let value = value.trim();
-	let bytes = if value.starts_with(PEM_PREFIX) {
-		value.as_bytes().to_vec()
-	} else {
-		// base64's no_std DecodeError lacks a std::error::Error impl, so render
-		// it into a message rather than relying on the `?`/`From<Error>` path.
-		BASE64_STANDARD
-			.decode(value.split_whitespace().collect::<String>())
-			.map_err(|err| bevyhow!("{err}"))?
-	};
-	if bytes.starts_with(PEM_PREFIX.as_bytes()) {
-		PrivateKey::from_openssh(&bytes)
-	} else {
-		PrivateKey::from_bytes(&bytes)
-	}?
 	.xok()
 }
 
@@ -289,6 +286,8 @@ pub(crate) fn parse_authorized_keys(text: &str) -> Result<Vec<PublicKey>> {
 struct SshLogin {
 	credentials: Option<SshCredentials>,
 	keys: Option<Vec<PublicKey>>,
+	/// Whether a client is asked for a key before it is let in with none.
+	asks_key: bool,
 }
 
 impl SshLogin {
@@ -296,6 +295,10 @@ impl SshLogin {
 	fn is_open(&self) -> bool {
 		self.credentials.is_none() && self.keys.is_none()
 	}
+
+	/// Whether a client may log in with nothing, before it has been asked
+	/// for the keys it holds.
+	fn accepts_none(&self) -> bool { self.is_open() && !self.asks_key }
 
 	/// Whether the holder of `key` may log in.
 	fn accepts_key(&self, key: &PublicKey) -> bool {
@@ -346,6 +349,7 @@ impl RusshServer for BeetSshServer {
 			new_conn_tx: self.new_conn_tx.clone(),
 			login: self.login.clone(),
 			authenticated_user: None,
+			proven_key: None,
 			from_client_tx: None,
 			client_closed_tx: None,
 			channel_id: None,
@@ -391,6 +395,8 @@ struct BeetSshHandler {
 	new_conn_tx: async_channel::Sender<NewConnectionInfo>,
 	login: Arc<SshLogin>,
 	authenticated_user: Option<String>,
+	/// The key the client signed with, `None` where it logged in without one.
+	proven_key: Option<SshKeyId>,
 	from_client_tx: Option<async_channel::Sender<SshEvent>>,
 	/// Dropped when the client answers a close with its own (or the session
 	/// ends), how the forwarding task learns the client hung up by itself.
@@ -485,6 +491,7 @@ impl russh::server::Handler for BeetSshHandler {
 				from_client: from_client_rx,
 				username: self.authenticated_user.clone(),
 				peer_addr: self.peer_addr,
+				key: self.proven_key.clone(),
 			})
 			.await
 			.map_err(|err| {
@@ -504,7 +511,7 @@ impl russh::server::Handler for BeetSshHandler {
 		&mut self,
 		user: &str,
 	) -> std::result::Result<Auth, Self::Error> {
-		let accepted = self.login.is_open();
+		let accepted = self.login.accepts_none();
 		if accepted {
 			self.authenticated_user = Some(user.to_owned());
 		}
@@ -525,7 +532,26 @@ impl russh::server::Handler for BeetSshHandler {
 		user: &str,
 		key: &PublicKey,
 	) -> std::result::Result<Auth, Self::Error> {
+		// called only once the client's signature is verified, so the key is
+		// its holder's, where one merely offered is anyone's to name
 		let accepted = self.login.accepts_key(key);
+		if accepted {
+			self.authenticated_user = Some(user.to_owned());
+			self.proven_key =
+				SshKeyId::new(key.fingerprint(default()).to_string()).xsome();
+		}
+		Ok(SshLogin::answer(accepted))
+	}
+
+	/// Lets in a client holding no key on a server that asked for one, with
+	/// no question: the client tries this once its keys are spent.
+	async fn auth_keyboard_interactive<'a>(
+		&'a mut self,
+		user: &str,
+		_submethods: &str,
+		_response: Option<Response<'a>>,
+	) -> std::result::Result<Auth, Self::Error> {
+		let accepted = self.login.is_open();
 		if accepted {
 			self.authenticated_user = Some(user.to_owned());
 		}
@@ -674,6 +700,15 @@ impl russh::server::Handler for BeetSshHandler {
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 mod tests {
 	use super::*;
+	use base64::prelude::*;
+
+	/// The key a debug build presents undeclared.
+	fn debug_key() -> PrivateKey {
+		SshHostKey::parse(SshHostKey::DEBUG)
+			.unwrap()
+			.private_key()
+			.unwrap()
+	}
 
 	/// An undeclared key is the debug key in a debug build, one fingerprint
 	/// across calls and restarts.
@@ -681,7 +716,7 @@ mod tests {
 	fn undeclared_is_the_debug_key() {
 		let fingerprint =
 			|key: PrivateKey| key.public_key().fingerprint(Default::default());
-		let expected = fingerprint(parse_host_key(SshHostKey::DEBUG).unwrap());
+		let expected = fingerprint(debug_key());
 		fingerprint(host_key(None).unwrap()).xpect_eq(expected);
 		fingerprint(host_key(None).unwrap()).xpect_eq(expected);
 	}
@@ -691,7 +726,7 @@ mod tests {
 	/// Every form a rolled key takes parses to the same key.
 	#[beet_core::test]
 	fn parses_every_host_key_encoding() {
-		let key = parse_host_key(SshHostKey::DEBUG).unwrap();
+		let key = debug_key();
 		let expected = key.public_key().fingerprint(Default::default());
 		let pem = key
 			.to_openssh(russh::keys::ssh_key::LineEnding::LF)
@@ -712,13 +747,15 @@ mod tests {
 			wrapped,
 			SshHostKey::DEBUG.to_string(),
 		] {
-			parse_host_key(&value)
+			SshHostKey::parse(value)
+				.unwrap()
+				.private_key()
 				.unwrap()
 				.public_key()
 				.fingerprint(Default::default())
 				.xpect_eq(expected);
 		}
-		parse_host_key(&BASE64_STANDARD.encode("not a key")).unwrap_err();
+		SshHostKey::parse(BASE64_STANDARD.encode("not a key")).unwrap_err();
 	}
 
 	/// A test [`SecretStore`] holding `0` under every key, read-only.
@@ -813,13 +850,11 @@ mod tests {
 	/// pinned. An optional one absent is the process default.
 	#[beet_core::test]
 	async fn serves_the_declared_key_or_fails() {
-		let pem = parse_host_key(SshHostKey::DEBUG)
-			.unwrap()
+		let pem = debug_key()
 			.to_openssh(russh::keys::ssh_key::LineEnding::LF)
 			.unwrap()
 			.to_string();
-		let expected = parse_host_key(SshHostKey::DEBUG)
-			.unwrap()
+		let expected = debug_key()
 			.public_key()
 			.fingerprint(Default::default())
 			.to_string();

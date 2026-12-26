@@ -176,6 +176,15 @@ pub(crate) async fn open_page(
 	url: &str,
 ) -> Entity {
 	let surface = open_surface(app, router, url, UVec2::new(48, 16));
+	bound_page(app, surface).await;
+	surface
+}
+
+/// Drive the `App` until `surface`'s first page is bound
+/// ([`PageHost::bound_page`]), answering the page and panicking with the
+/// [`NavigationError`] of one that failed to load. Only a bound page's
+/// entities resolve to their surface, ie the window it holds.
+pub(crate) async fn bound_page(app: &mut App, surface: Entity) -> Entity {
 	let page = app
 		.world_mut()
 		.entity_mut(surface)
@@ -185,9 +194,9 @@ pub(crate) async fn open_page(
 		.await
 		.unwrap();
 	if let Some(NavigationError(message)) = app.world().get(page) {
-		panic!("the page at `{url}` failed to load: {message}");
+		panic!("the page failed to load: {message}");
 	}
-	surface
+	page
 }
 
 /// The composer of the page `surface` shows, its first by tree order.

@@ -14,11 +14,12 @@ pub struct AccountRef(#[entities] pub Entity);
 /// The [`Pds`] an entity reads and writes: the nearest at or above it, a
 /// tree built apart reached through its [`ScopeOf`], that carries a `Pds` (an
 /// `<AtprotoAccount/>` or any other provider) or an [`AccountRef`] naming one,
-/// else the account the runtime's user is signed in as ([`UserAccount`]).
+/// else the account whoever it is shown to is signed in as ([`UserAccount`]).
 #[derive(SystemParam)]
 pub struct PdsQuery<'w, 's> {
 	accounts: AncestorQuery<'w, 's, AnyOf<(&'static Pds, &'static AccountRef)>>,
 	pds: Query<'w, 's, &'static Pds>,
+	users: Query<'w, 's, (), With<UserAccount>>,
 }
 
 impl PdsQuery<'_, '_> {
@@ -52,11 +53,11 @@ impl PdsQuery<'_, '_> {
 	}
 
 	/// Whether `entity` declares no account at or above it, so what it reads
-	/// and writes is the runtime's user's, or nobody's until they sign in.
+	/// and writes is its user's, or nobody's until they sign in.
 	pub fn is_user(&self, entity: Entity) -> bool {
-		self.accounts
-			.get_entity(entity)
-			.map_or(true, |found| found == self.accounts.global_entity())
+		self.accounts.get_entity(entity).map_or(true, |found| {
+			found == self.accounts.global_entity() || self.users.contains(found)
+		})
 	}
 }
 

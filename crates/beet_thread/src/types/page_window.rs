@@ -34,7 +34,10 @@ use bevy::ecs::world::DeferredWorld;
 ///    joining ([`ThreadJoins::join`]), through the route's [`HoldThread`]
 ///    when the mount was the route's: a held thread's behavior starts with
 ///    its first window and stops a linger after its last leaves, which is
-///    this page despawning, ie navigated away from or its client gone;
+///    this page despawning, ie navigated away from or its client gone. The
+///    page is bound to its surface only once rendered, after this, so a
+///    window joining is on none yet: its surface is the request's, and
+///    `PageHost::bound_page` waits for the binding;
 /// 4. when the request asks, by a `voice` param ([`VoiceParams`]), turning
 ///    voice on in the thread, its canonical window's state flipped through
 ///    the page's thread ([`VoiceState::set`]).
@@ -453,6 +456,10 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 	use beet_router::prelude::*;
+	use beet_ui::prelude::Focus;
+	use beet_ui::prelude::FocusOnAdd;
+	use beet_ui::prelude::SurfaceQuery;
+	use beet_ui::prelude::SurfaceRefs;
 	use bevy::ecs::lifecycle::HookContext;
 	use bevy::ecs::world::DeferredWorld;
 
@@ -613,12 +620,7 @@ mod test {
 			.world_mut()
 			.spawn(PageHost::open_unpainted(router, "stream/rust"))
 			.id();
-		pump_until_yielding(&mut app, "joined", |world| {
-			page_windows(world)
-				.iter()
-				.any(|window| world.get::<PresentActors>(*window).is_some())
-		})
-		.await;
+		bound_page(&mut app, surface).await;
 		let window = window_of(app.world_mut(), surface);
 		pump_until(&mut app, "streamed to its window", |world| {
 			streams(world, window, "thinking")
@@ -629,6 +631,133 @@ mod test {
 		})
 		.await;
 		page_windows(app.world_mut()).xpect_empty();
+	}
+
+	/// Parks the page it is built in until its [`PendingDependency`] is
+	/// removed, as anything a page still waits on once its window has joined.
+	#[derive(Default, Component, Reflect)]
+	#[reflect(Component, Default)]
+	#[component(on_add = park_page)]
+	struct ParkPage;
+
+	fn park_page(mut world: DeferredWorld, cx: HookContext) {
+		let built = world
+			.get_resource::<RequestContextStack>()
+			.and_then(RequestContextStack::try_current)
+			.is_some();
+		// the template a route holds is no page
+		if !built {
+			return;
+		}
+		let entity = cx.entity;
+		let root = TemplateBuildRoot::resolve(&world, entity);
+		world.commands().queue(move |world: &mut World| {
+			let guard = TemplatePending::park_on(
+				world,
+				root,
+				PendingKind::Passive,
+				"a parked page",
+			);
+			world
+				.entity_mut(entity)
+				.insert(PendingDependency::new(guard));
+		});
+	}
+
+	/// The served stack over one page, `ann`, a window and its composer,
+	/// parked until [`unpark`].
+	async fn parked_pages() -> (App, Entity) {
+		let mut app = thread_app();
+		app.register_type::<ParkPage>();
+		let (app, router, _) = url_space_in(
+			app,
+			&[],
+			r#"<Route path="ann" {(PrefabPage, MountThreadStore{path:"people"})}>
+				<template>
+					<Thread bx:ref="ann" {PageWindow}><CreateActor name="Ann" kind="User"/></Thread>
+					<CreatePostForm {ThreadRef($entity:ann)}/>
+					<p {ParkPage}/>
+				</template>
+			</Route>"#,
+		)
+		.await;
+		(app, router)
+	}
+
+	/// Let every parked page be bound.
+	fn unpark(app: &mut App) {
+		let world = app.world_mut();
+		let parked = world
+			.query_filtered::<Entity, (With<ParkPage>, With<PendingDependency>)>(
+			)
+			.iter(world)
+			.collect::<Vec<_>>();
+		for entity in parked {
+			world.entity_mut(entity).remove::<PendingDependency>();
+		}
+	}
+
+	/// A window joins its thread while its page is still being built, on no
+	/// surface until the page is bound to the one it was built for.
+	#[beet_core::test]
+	async fn a_window_joins_before_its_page_is_bound() {
+		let (mut app, router) = parked_pages().await;
+		let surface = app
+			.world_mut()
+			.spawn(PageHost::open_unpainted(router, "ann"))
+			.id();
+		pump_until_yielding(&mut app, "joined", |world| {
+			page_windows(world)
+				.iter()
+				.any(|window| world.get::<PresentActors>(*window).is_some())
+		})
+		.await;
+		let window = page_windows(app.world_mut())[0];
+		app.world_mut()
+			.with_state::<SurfaceQuery, _>(|surfaces| {
+				surfaces.surface_of(window)
+			})
+			.xpect_none();
+		app.world().get::<SurfaceRefs>(surface).xpect_none();
+
+		unpark(&mut app);
+		bound_page(&mut app, surface).await;
+		window_of(app.world_mut(), surface).xpect_eq(window);
+	}
+
+	/// Two people opening a page at once each find their composer focused,
+	/// neither page bound to its surface while the other is built.
+	#[beet_core::test]
+	async fn pages_built_at_once_each_keep_their_focus() {
+		let (mut app, router) = parked_pages().await;
+		let surfaces = [(); 2].map(|_| {
+			open_surface(
+				&mut app,
+				router,
+				"ann",
+				bevy::math::UVec2::new(48, 16),
+			)
+		});
+		let composers = |world: &mut World| {
+			world
+				.query_filtered::<Entity, With<FocusOnAdd>>()
+				.iter(world)
+				.collect::<Vec<_>>()
+		};
+		pump_until_yielding(&mut app, "both built", |world| {
+			composers(world).len() == 2
+		})
+		.await;
+		for surface in surfaces {
+			app.world().get::<SurfaceRefs>(surface).xpect_none();
+		}
+		unpark(&mut app);
+		for surface in surfaces {
+			bound_page(&mut app, surface).await;
+		}
+		for input in composers(app.world_mut()) {
+			app.world().get::<Focus>(input).xpect_some();
+		}
 	}
 
 	/// A client disconnecting, its surface despawned as an ssh session's is,

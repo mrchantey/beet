@@ -208,11 +208,12 @@ impl UserRecordsOutcome {
 		}
 	}
 
-	/// Who is signed in.
-	fn user<'a>(
-		accounts: impl IntoIterator<Item = &'a UserAccount>,
+	/// Who is signed in where `entity` is shown.
+	fn user(
+		accounts: &AncestorQuery<&'static UserAccount>,
+		entity: Entity,
 	) -> Option<Did> {
-		accounts.into_iter().find_map(|account| account.did.clone())
+		accounts.get(entity).ok()?.did.clone()
 	}
 
 	/// How the move of `user`'s to `site` went.
@@ -384,10 +385,10 @@ impl UserRecordsView {
 	fn ask(
 		ev: On<Submit>,
 		views: AncestorQuery<Entity, With<UserRecordsView>>,
-		accounts: Query<&UserAccount>,
+		accounts: AncestorQuery<&'static UserAccount>,
 		mut commands: Commands,
 	) -> Result {
-		let user = UserRecordsOutcome::user(&accounts);
+		let user = UserRecordsOutcome::user(&accounts, ev.form);
 		let site = ev.values[UserRecordsControl::FIELD]
 			.as_str()
 			.unwrap_or_default()
@@ -401,11 +402,11 @@ impl UserRecordsView {
 	fn ask_from_copy(
 		ev: On<PointerUp>,
 		views: AncestorQuery<(Entity, &'static UserRecordsOutcome)>,
-		accounts: Query<&UserAccount>,
+		accounts: AncestorQuery<&'static UserAccount>,
 		mut commands: Commands,
 	) -> Result {
 		let (view, outcome) = views.get(ev.event_target())?;
-		let user = UserRecordsOutcome::user(&accounts);
+		let user = UserRecordsOutcome::user(&accounts, view);
 		if let Some(forced) = &outcome.forced
 			&& outcome.user == user
 		{
@@ -448,7 +449,7 @@ impl UserRecordsView {
 	fn let_background(
 		ev: On<PointerUp>,
 		views: AncestorQuery<Entity, With<UserRecordsView>>,
-		accounts: Query<&UserAccount>,
+		accounts: AncestorQuery<&'static UserAccount>,
 		mut commands: Commands,
 	) -> Result {
 		let view = views.get(ev.event_target())?;
@@ -460,7 +461,7 @@ impl UserRecordsView {
 	fn stop_background(
 		ev: On<PointerUp>,
 		views: AncestorQuery<Entity, With<UserRecordsView>>,
-		accounts: Query<&UserAccount>,
+		accounts: AncestorQuery<&'static UserAccount>,
 		mut commands: Commands,
 	) -> Result {
 		let view = views.get(ev.event_target())?;
@@ -471,10 +472,10 @@ impl UserRecordsView {
 	fn ask_background(
 		commands: &mut Commands,
 		view: Entity,
-		accounts: &Query<&UserAccount>,
+		accounts: &AncestorQuery<&'static UserAccount>,
 		is_let: bool,
 	) {
-		let user = UserRecordsOutcome::user(accounts);
+		let user = UserRecordsOutcome::user(accounts, view);
 		let (event, outcome) = LetBackground::new(view, is_let);
 		let reply = event.reply.clone();
 		let said = match is_let {
@@ -516,11 +517,11 @@ impl UserRecordsView {
 		ev: On<PointerUp>,
 		views: AncestorQuery<Entity, With<UserRecordsView>>,
 		outcomes: Query<&UserRecordsOutcome>,
-		accounts: Query<&UserAccount>,
+		accounts: AncestorQuery<&'static UserAccount>,
 		mut commands: Commands,
 	) -> Result {
 		let view = views.get(ev.event_target())?;
-		let user = UserRecordsOutcome::user(&accounts);
+		let user = UserRecordsOutcome::user(&accounts, view);
 		let is_asked = outcomes
 			.get(view)
 			.is_ok_and(|outcome| outcome.is_erasing && outcome.user == user);
@@ -566,11 +567,11 @@ impl UserRecordsView {
 	fn sign_in_again(
 		ev: On<PointerUp>,
 		views: AncestorQuery<Entity, With<UserRecordsView>>,
-		accounts: Query<&UserAccount>,
+		accounts: AncestorQuery<&'static UserAccount>,
 		mut commands: Commands,
 	) -> Result {
 		let view = views.get(ev.event_target())?;
-		let Some(did) = UserRecordsOutcome::user(&accounts) else {
+		let Some(did) = UserRecordsOutcome::user(&accounts, view) else {
 			return OK;
 		};
 		let (event, outcome) = SignIn::new(view, did.as_str());
@@ -602,11 +603,11 @@ impl UserRecordsView {
 		tables: UserTableStoreQuery,
 		kept: Query<&KeptRecords>,
 		outcomes: AncestorQuery<&'static UserRecordsOutcome>,
-		accounts: Query<&UserAccount>,
+		accounts: AncestorQuery<&'static UserAccount>,
 		mut nodes: ParamSet<(ElementQueryMut, Query<&mut Value>)>,
 	) {
-		let user = UserRecordsOutcome::user(&accounts);
 		for (entity, part, children) in parts.iter() {
+			let user = UserRecordsOutcome::user(&accounts, entity);
 			let outcome = outcomes
 				.get(entity)
 				.ok()

@@ -53,7 +53,7 @@ default = ["std","rsx", "style", "template", "scene", "libm", "widgets"]
 libm = ["beet_core/libm"]
 # Without it the style system (values, tokens, rules and the cascade) and the
 # charcell renderer build for bare metal, held by `just check-embedded`.
-std = ["css", "beet_core/std", "beet_core/toml", "beet_net/std", "beet_action?/std", "beet_scene?/std", "zeno?/std"]
+std = ["css", "views", "beet_core/std", "beet_core/toml", "beet_net/std", "beet_action?/std", "beet_scene?/std", "zeno?/std"]
 # Backend-agnostic keyboard input: the keyboard half of the focus model
 # (`input/keyboard.rs`) reads bevy `KeyboardInput` messages, writing each key
 # into its surface's `Control` with the keyboard's default bindings (Tab and
@@ -114,6 +114,10 @@ thin = ["std", "json", "action"]
 # an svg draws. A surface of pixels or cells reads its tokens typed, so a bare
 # metal build with only that goes without it.
 css = []
+# A page's views of what runs outside it (`ViewPlugin`): their subjects found,
+# the lease of each held for its owner, and input handed to it. Without it a
+# surface paints pages that show none, ie a board's.
+views = []
 style = ["json", "dep:material-colors", "beet_core/bevy_color", "beet_core/bevy_curve", "dep:heck"]
 serde = ["dep:serde"]
 

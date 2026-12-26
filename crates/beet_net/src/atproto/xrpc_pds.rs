@@ -275,6 +275,9 @@ impl XrpcPds {
 		}
 		let endpoint =
 			self.resolver.resolve(&self.did).await?.pds_endpoint()?;
+		if let Some(outbound) = &self.outbound {
+			outbound.check(&Url::parse(&endpoint)?)?;
+		}
 		*self
 			.endpoint
 			.write()

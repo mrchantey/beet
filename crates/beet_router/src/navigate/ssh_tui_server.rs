@@ -33,7 +33,9 @@ use bevy::math::UVec2;
 /// Presents the key an [`SshHostKeyRef`] beside it declares, failing the run
 /// when that key cannot be read (see [`SshHostKey`] for the default without
 /// one). Anyone may log in unless an [`SshAuthorizedKeys`] beside it names the
-/// keys that may. Add [`SshTuiPlugin`] once for the per-connection behavior. Coexists with an
+/// keys that may. What each person connected saves is theirs alone and goes as
+/// they disconnect ([`ConnectedUser`]), unless an [`SshSignIn`] beside it lets
+/// them sign in. Add [`SshTuiPlugin`] once for the per-connection behavior. Coexists with an
 /// [`HttpServer`] on the same root, so one process answers http and ssh at once.
 #[derive(Component, Reflect)]
 #[reflect(Default, Component)]
@@ -124,6 +126,17 @@ async fn serve_ssh_tui(
 	// likewise the keys that may log in, so a file that cannot be read never
 	// leaves the server open
 	server.authorized_keys = SshAuthorizedKeys::resolve(&entity).await?;
+	// and what it keeps of the people it signs in, so one whose package asks
+	// them for nothing fails as it starts
+	#[cfg(all(
+		feature = "atproto",
+		feature = "native",
+		feature = "vault",
+		not(target_arch = "wasm32")
+	))]
+	{
+		server.ask_key = SshSignIn::open(&entity).await?;
+	}
 	// the opening route each session navigates to, recorded on the server (the
 	// shared mechanism the local TUI server also reads), resolved against this
 	// server's own url space.
@@ -153,6 +166,7 @@ impl Plugin for SshTuiPlugin {
 		app.install_types::<(PageHostPlugin, SshServerPlugin)>()
 			.register_type::<SshTuiServer>()
 			.add_observer(on_ssh_recv)
+			.add_observer(caller_signed_in)
 			// drain each surface's painted frame to its client after the render
 			// pipeline (PostParseTree, which RealtimeParsePlugin runs after Update).
 			.add_systems(PostUpdate, ssh_write)
@@ -298,6 +312,24 @@ fn on_ssh_recv(
 	Ok(())
 }
 
+/// Observer: whoever is at a [`ConnectedUser`]'s surface is the account they
+/// signed in as ([`SurfaceCaller`]), and nobody again once they sign out, so
+/// what is the package's own is never theirs.
+fn caller_signed_in(
+	ev: On<UserAccountChanged>,
+	users: Query<&UserAccount, With<ConnectedUser>>,
+	mut commands: Commands,
+) {
+	let Ok(account) = users.get(ev.entity) else {
+		return;
+	};
+	let caller = match account.did.clone() {
+		Some(did) => Caller::Account(did),
+		None => Caller::Anonymous,
+	};
+	commands.entity(ev.entity).try_insert(SurfaceCaller(caller));
+}
+
 /// Start a session once its client asks for one: a shell (`ssh -t <host>`)
 /// opens at the server's opening route, an exec at the path it names
 /// (`ssh -t <host> /docs/design/counter`), so an unlisted page is reachable by
@@ -310,10 +342,12 @@ fn on_ssh_recv(
 /// insert: a trigger does not flush, so the surface may not have landed when
 /// the request arrives. `country` is the peer's, stamped on every page view.
 ///
-/// The surface is the session's own layer ([`SessionTheme`]), its theme
-/// seeded by the path's `color-scheme` and `theme.<key>` params
-/// (`ssh -t <host> '/?theme.primary=%23ff0000'`) and read back before the
-/// first page, so one session's colors are no other's. A malformed key is
+/// The surface is one person's among many ([`ConnectedUser`]), known by the
+/// key it proved where the server signs people in ([`SshSignIn`]). It wears
+/// what its user set of each theme, read before the first page, beneath the
+/// path's `color-scheme` and `theme.<key>` params ([`SessionTheme`],
+/// `ssh -t <host> '/?theme.primary=%23ff0000'`), so one session's colors are
+/// no other's. A malformed key is
 /// told on stderr and exits 2, as a refused request.
 fn start_session(
 	commands: &mut Commands,
@@ -339,14 +373,14 @@ fn start_session(
 				close_with(&mut entity, hint, 1, "no pty");
 				return;
 			}
-			let seed = entity.world_scope(|world| {
+			let pinned = entity.world_scope(|world| {
 				SessionTheme::seed(
 					url.params(),
 					world.resource::<AppTypeRegistry>(),
 				)
 			});
-			let seed = match seed {
-				Ok(seed) => seed,
+			let pinned = match pinned {
+				Ok(pinned) => pinned,
 				Err(err) => {
 					close_with(
 						&mut entity,
@@ -361,9 +395,17 @@ fn start_session(
 				Navigator::in_world(router, SessionTheme::strip(url))
 					.with_country(country)
 					.with_arrived_by(ArrivedBy::Server);
-			entity.insert(SessionTheme::layer()).run_async_local(
-				async move |entity: AsyncEntity| -> Result {
-					let opened = SessionTheme::open(&entity, seed).await;
+			entity
+				.insert((ConnectedUser, SessionTheme::surface(pinned)))
+				.run_async_local(async move |entity: AsyncEntity| -> Result {
+					#[cfg(all(
+						feature = "atproto",
+						feature = "native",
+						feature = "vault",
+						not(target_arch = "wasm32")
+					))]
+					SshSignIn::connect(&entity).await?;
+					let opened = UserTheme::read(&entity).await;
 					let id = entity.id();
 					// a client gone while its layers were read leaves
 					// nothing to open, and no error
@@ -379,8 +421,7 @@ fn start_session(
 							OK
 						})
 						.await
-				},
-			);
+				});
 		},
 	);
 }
@@ -520,7 +561,7 @@ fn restore_session(
 }
 
 #[cfg(test)]
-mod test {
+pub(super) mod test {
 	use super::*;
 	use bevy::math::UVec2;
 
@@ -558,6 +599,34 @@ mod test {
 				])],
 			))
 			.flush()
+	}
+
+	/// A session acts as the account signed in on it, and as nobody once it is
+	/// signed out, another session as nobody throughout.
+	#[beet_core::test]
+	fn a_session_acts_as_its_account() {
+		let mut app = ssh_tui_app();
+		let world = app.world_mut();
+		let [ada, signed_out] =
+			[(); 2].map(|_| world.spawn(ConnectedUser).id());
+		let did = Did::parse("did:plc:begunbegunbegunbegunbegu").unwrap();
+		let caller = |world: &World, surface: Entity| {
+			world
+				.get::<SurfaceCaller>(surface)
+				.map(|caller| caller.0.clone())
+				.unwrap_or_default()
+		};
+		UserAccount {
+			did: Some(did.clone()),
+			..default()
+		}
+		.land(&mut world.entity_mut(ada));
+		world.flush();
+		caller(world, ada).xpect_eq(Caller::Account(did));
+		caller(world, signed_out).xpect_eq(Caller::Anonymous);
+		UserAccount::default().land(&mut world.entity_mut(ada));
+		world.flush();
+		caller(world, ada).xpect_eq(Caller::Anonymous);
 	}
 
 	/// Spawn a simulated SSH connection (a child of `server` with [`SshPeerInfo`])
@@ -1213,18 +1282,28 @@ mod test {
 	#[beet_core::test]
 	async fn a_toggled_scheme_shows_on_the_page_shown() {
 		let mut app = ssh_tui_app();
-		let server = app
-			.world_mut()
-			.spawn((
-				SshTuiServer::default(),
-				OpeningRoute(Url::coerce("alpha")),
-				children![(Router, Layout::of::<PageShell>(), children![
-					render_action::fixed_func_route("alpha", || {
-						rsx! { <div><p>"Alpha page"</p><ColorSchemeToggle/></div> }
-					}),
-				])],
-			))
-			.flush();
+		let files = [
+			(
+				"main.bsx",
+				r#"<Package name="garden" version="0.1.0"/>
+<Route path="serve" {(SshTuiServer, Theme)}>
+	<Router {Layout(Template("PageShell"))}>
+		<Route path="alpha" {ScenePage{document:"alpha.bsx"}}/>
+	</Router>
+</Route>"#,
+			),
+			(
+				"alpha.bsx",
+				"<div><p>Alpha page</p><ColorSchemeToggle/></div>",
+			),
+		];
+		test_package::load_own_files_as(app.world_mut(), &files, PackageStore)
+			.await;
+		let server =
+			app.world_mut().query_once::<(Entity, &SshTuiServer)>()[0].0;
+		app.world_mut()
+			.entity_mut(server)
+			.insert(OpeningRoute::new("alpha"));
 		let toggled = exec_session(&mut app, server, "/alpha");
 		let other = exec_session(&mut app, server, "/alpha");
 		drive_until(&mut app, toggled, "Alpha page").await;
@@ -1327,6 +1406,7 @@ mod test {
 				SshPeerInfo {
 					username: None,
 					peer_addr: Some(peer),
+					..default()
 				},
 				ChildOf(server),
 			))
@@ -1476,7 +1556,12 @@ mod test {
 	/// An SGR mouse sequence: button `b` at 1-indexed cell `(col+1, row+1)`,
 	/// pressed (`M`) or released (`m`). Mirrors the private helper the `beet_ui`
 	/// hit-test tests use.
-	fn sgr(b: u32, col: u32, row: u32, pressed: bool) -> Vec<u8> {
+	pub(in crate::navigate) fn sgr(
+		b: u32,
+		col: u32,
+		row: u32,
+		pressed: bool,
+	) -> Vec<u8> {
 		let m = if pressed { 'M' } else { 'm' };
 		format!("\x1b[<{b};{};{}{m}", col + 1, row + 1).into_bytes()
 	}
@@ -1486,7 +1571,7 @@ mod test {
 	/// [`CharcellTuiPlugin`] brings `pointer_input`/`scroll_input`, the
 	/// disclosure observers, and `sync_sidebar_breakpoint`, so concurrent SGR
 	/// input is exercised.
-	fn ssh_tui_live_app() -> App {
+	pub(in crate::navigate) fn ssh_tui_live_app() -> App {
 		let mut app = App::new();
 		app.add_plugins((
 			MinimalPlugins,
@@ -1590,7 +1675,7 @@ mod test {
 
 	/// The first painted cell in `surface`'s front buffer owned by `target`'s
 	/// subtree, for aiming an SGR click at a rendered element.
-	fn cell_of(
+	pub(in crate::navigate) fn cell_of(
 		app: &mut App,
 		surface: Entity,
 		target: Entity,
@@ -1670,17 +1755,9 @@ mod test {
 		after_b.xpect_eq(before_b);
 	}
 
-	/// Regression (multi-tenant reactive state): incrementing session A's counter
-	/// advances only A's own count; the idle session B's count is unchanged, the
-	/// deploy's multi-tenant check asserting independent per-session counts.
-	/// Driven through the full input pipeline (SGR bytes, hit-test, then the
-	/// `bx:event:click` script's own round trips through the world bridge) over the
-	/// real shared-content Portal structure: the `bx:scope`/`$record:count` reactive
-	/// document is parsed fresh per session, so each binds its own.
+	/// A server of one page holding a counter.
 	#[cfg(all(feature = "scene", feature = "scripting"))]
-	#[beet_core::test]
-	async fn counter_increments_only_its_own_session() {
-		let mut app = ssh_tui_live_app();
+	async fn counter_server(app: &mut App) -> Entity {
 		let store = BlobStore::temp();
 		store
 			.insert(
@@ -1698,8 +1775,7 @@ mod test {
 			.await
 			.unwrap();
 		let linked = test_package::link(app.world_mut(), &store).await;
-		let server = app
-			.world_mut()
+		app.world_mut()
 			.spawn((
 				SshTuiServer::default(),
 				OpeningRoute(Url::coerce("counter")),
@@ -1714,7 +1790,21 @@ mod test {
 					)]
 				)],
 			))
-			.flush();
+			.flush()
+	}
+
+	/// Regression (multi-tenant reactive state): incrementing session A's counter
+	/// advances only A's own count; the idle session B's count is unchanged, the
+	/// deploy's multi-tenant check asserting independent per-session counts.
+	/// Driven through the full input pipeline (SGR bytes, hit-test, then the
+	/// `bx:event:click` script's own round trips through the world bridge) over the
+	/// real shared-content Portal structure: the `bx:scope`/`$record:count` reactive
+	/// document is parsed fresh per session, so each binds its own.
+	#[cfg(all(feature = "scene", feature = "scripting"))]
+	#[beet_core::test]
+	async fn counter_increments_only_its_own_session() {
+		let mut app = ssh_tui_live_app();
+		let server = counter_server(&mut app).await;
 		let session_a = open_connection(&mut app, server, UVec2::new(40, 8));
 		let session_b = open_connection(&mut app, server, UVec2::new(40, 8));
 		drive_until(&mut app, session_a, "clicked 0 times").await;
@@ -1733,6 +1823,42 @@ mod test {
 			.xpect_contains("clicked 0 times")
 			.xnot()
 			.xpect_contains("clicked 1 times");
+	}
+
+	/// A process serving people over ssh keeps nothing of theirs on its
+	/// device, though it was a terminal's own before: each save lasts the
+	/// session, whose page says so once.
+	#[cfg(all(
+		feature = "compile",
+		feature = "scripting",
+		feature = "native",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn keeps_no_save_of_theirs_on_the_device() {
+		let mut app = ssh_tui_live_app();
+		let server = counter_server(&mut app).await;
+		let folders = BlobStore::temp();
+		app.world_mut()
+			.global_mut()
+			.insert(DeviceSpaces::new(folders.clone()));
+		crate::launch::test_server::serve(app.world_mut(), "ssh").await;
+		let session = open_connection(&mut app, server, UVec2::new(40, 8));
+		drive_until(&mut app, session, "clicked 0 times").await;
+		app.world()
+			.global()
+			.contains::<DeviceSpaces>()
+			.xpect_false();
+
+		let button = element_on(&mut app, session, "button");
+		let cell = cell_of(&mut app, session, button).unwrap();
+		click_at(&mut app, session, cell);
+		drive_until(&mut app, session, "Saved until this session ends").await;
+		close_connection(&mut app, session);
+		folders.list().await.unwrap().xpect_empty();
+
+		let next = open_connection(&mut app, server, UVec2::new(40, 8));
+		drive_until(&mut app, next, "clicked 0 times").await;
 	}
 
 	// ================================================================
@@ -2082,7 +2208,9 @@ mod test {
 		async fn await_stress_server(addr: &str) {
 			poll_ext::poll_result_async_with(
 				async || {
-					SshSession::connect_raw(addr, None, None).await.map(drop)
+					SshSession::connect_raw(addr, None, None, None)
+						.await
+						.map(drop)
 				},
 				Duration::from_secs(10),
 				Duration::from_millis(50),

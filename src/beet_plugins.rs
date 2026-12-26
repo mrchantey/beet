@@ -1034,7 +1034,7 @@ mod test {
 						PixelBuffer::metrics(scale),
 						SurfacePresenter::default(),
 						painter,
-						SessionTheme::layer(),
+						SessionTheme::surface(default()),
 						Navigator::in_world(router, "/"),
 					))
 					.id();

@@ -12,7 +12,7 @@ use bytes::Bytes;
 /// A name resolving to a private address is not caught here, the resolver
 /// being the platform's: a host on a network with something to protect gives
 /// the process no route to it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct Outbound {
 	/// Whether this machine's own addresses are let through.
 	pub local: bool,

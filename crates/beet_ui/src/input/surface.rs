@@ -59,6 +59,16 @@ impl SurfaceQuery<'_, '_> {
 		})
 	}
 
+	/// Whether `left` and `right` render on one surface, or in one tree while
+	/// on none, ie a page still being built.
+	///
+	/// The one comparison of two entities' surfaces: two trees on no surface
+	/// have none in common, where comparing two
+	/// [`surface_of`](Self::surface_of) answers would call them the same.
+	pub fn share_root(&self, left: Entity, right: Entity) -> bool {
+		self.render_root(left) == self.render_root(right)
+	}
+
 	/// Whether `entity` should receive input sourced from `window`: its surface
 	/// must resolve and equal `window`.
 	///
@@ -180,6 +190,27 @@ mod test {
 			})
 			.xpect_eq(host_a);
 		(host_a != host_b).xpect_true();
+	}
+
+	/// Two trees on no surface share nothing, each holding its own elements
+	/// together, and what binds a tree to a surface keeps them together.
+	#[beet_core::test]
+	fn unbound_trees_share_no_root() {
+		let mut world = World::new();
+		let [first, second] = [(); 2].map(|_| world.spawn_empty().id());
+		let [left, right, other] =
+			[first, first, second].map(|page| world.spawn(ChildOf(page)).id());
+		let shares = |world: &mut World, right: Entity| {
+			world.with_state::<SurfaceQuery, _>(|surfaces| {
+				surfaces.share_root(left, right)
+			})
+		};
+		shares(&mut world, right).xpect_true();
+		shares(&mut world, other).xpect_false();
+		let window = world.spawn_empty().id();
+		world.entity_mut(first).insert(SurfaceRef(window));
+		shares(&mut world, right).xpect_true();
+		shares(&mut world, other).xpect_false();
 	}
 
 	/// A bare element outside any surface (no `SurfaceRef` ancestor, no holder)

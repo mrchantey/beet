@@ -125,9 +125,8 @@ pub(super) fn step_on_key(
 	let Some(action) = HistoryAction::of(ev.event()) else {
 		return;
 	};
-	let surface = surfaces.surface_of(pressed);
 	for (_, record) in editors.iter().filter(|(editor, _)| {
-		!previewed.contains(*editor) && surfaces.surface_of(*editor) == surface
+		!previewed.contains(*editor) && surfaces.share_root(*editor, pressed)
 	}) {
 		let host = record.record();
 		commands.queue(move |world: &mut World| action.step(world, host));

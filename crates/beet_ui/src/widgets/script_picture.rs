@@ -733,7 +733,7 @@ mod test {
 		}
 		.fields(&world.resource::<AppTypeRegistry>().read())
 		.unwrap();
-		let surface = world.spawn(UserTheme::new(Value::Map(keys))).id();
+		let surface = world.spawn(UserTheme::new(keys)).id();
 		world.entity_mut(site).insert(SurfaceRef(surface));
 		world.run_schedule(PreUpdate);
 		AsyncRunner::settle_async_tasks(&mut world).await;

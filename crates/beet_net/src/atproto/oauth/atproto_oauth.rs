@@ -272,7 +272,6 @@ impl AtprotoOAuth {
 
 	/// Send whatever this credential asks of the account's PDS itself by
 	/// `outbound`.
-	#[cfg(feature = "background")]
 	pub(crate) fn with_outbound(mut self, outbound: Outbound) -> Self {
 		self.outbound = Some(outbound);
 		self

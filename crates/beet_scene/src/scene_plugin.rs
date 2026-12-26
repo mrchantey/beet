@@ -181,6 +181,12 @@ impl Plugin for SceneStorePlugin {
 			)
 			.register_type::<KeptRecords>()
 			.add_observer(RuntimeFollower::landed)
+			.add_observer(
+				AccountTables::landed::<beet_net::prelude::DeviceTablesOf>,
+			)
+			.add_observer(LandDeviceTables::opened)
+			.add_observer(LandDeviceTables::linked)
+			.add_observer(LandDeviceTables::closed)
 			.add_observer(crate::instance::SpaceVerbs::move_records)
 			.add_observer(crate::instance::SpaceVerbs::erase)
 			.add_observer(crate::instance::SpaceVerbs::let_background)
