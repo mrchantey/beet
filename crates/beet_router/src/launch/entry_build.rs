@@ -662,26 +662,39 @@ pub async fn open_compiled(
 ///
 /// ## Errors
 /// Errors when another process writes the store's `.beet/pds/`
-/// ([`PackageLoader::writable_pds`]).
+/// ([`PackageLoader::writable_pds`]), or it holds one this process may not
+/// write.
 #[cfg(feature = "compile")]
 pub fn compile_pds(store: &BlobStore) -> Result<Pds> {
-	if matches!(store.id(), "fs" | "memory" | "replica") {
-		match PackageLoader::writable_pds(store) {
-			Err(err)
-				if err
-					.downcast_ref::<FsError>()
-					.is_some_and(FsError::is_read_only) =>
-			{
-				info!("compiling `{}` in memory: {err}", store.describe());
-			}
-			pds => return pds,
-		}
+	match store.id() {
+		"fs" | "memory" | "replica" => PackageLoader::writable_pds(store)
+			.or_else(|refusal| read_only_pds(store, refusal)),
+		_ => PackageLoader::local_pds(&BlobStore::temp()).xok(),
 	}
-	Pds::new(EmulatorPds::new(
-		Did::parse(PackageLoader::LOCAL_DID).expect("a valid did"),
-		BlobStore::temp(),
-	))
-	.xok()
+}
+
+/// The PDS in memory a `store` this process may only read compiles to, where
+/// `refusal` is what writing to it met.
+///
+/// ## Errors
+/// Errors with any other `refusal`, and where the store already holds a
+/// `.beet/pds/`: a user's edits are kept there, and compiling past them would
+/// drop what they saved.
+#[cfg(feature = "compile")]
+fn read_only_pds(store: &BlobStore, refusal: BevyError) -> Result<Pds> {
+	let refused = refusal
+		.downcast_ref::<FsError>()
+		.is_some_and(FsError::is_access_refused);
+	let compiled = store.with_subfolder(PackageLoader::PDS_FOLDER);
+	let holds_one = match compiled.base_dir() {
+		Some(base) => fs_ext::exists(base.join(compiled.subfolder().as_str()))?,
+		None => false,
+	};
+	if !refused || holds_one {
+		return Err(refusal);
+	}
+	info!("compiling `{}` in memory: {refusal}", store.describe());
+	PackageLoader::local_pds(&BlobStore::temp()).xok()
 }
 
 /// Load a resolved entry: link its package ([`EntryLink`]), load the secrets
@@ -1185,6 +1198,30 @@ mod test {
 		fs_ext::exists(dir.join(".beet"))
 			.unwrap()
 			.xpect_eq(writable);
+	}
+
+	/// Only a directory this process may not write, holding nothing compiled
+	/// before, compiles in memory.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	fn compiles_past_no_saved_edits() {
+		use std::io::ErrorKind;
+		let dir = TempDir::new().unwrap();
+		let store = BlobStore::new(FsStore::new(dir.path().clone()));
+		let compiles_in_memory = |kind: ErrorKind| {
+			read_only_pds(&store, FsError::io(dir.path(), kind.into()).into())
+				.is_ok()
+		};
+		compiles_in_memory(ErrorKind::ReadOnlyFilesystem).xpect_true();
+		compiles_in_memory(ErrorKind::PermissionDenied).xpect_true();
+		compiles_in_memory(ErrorKind::StorageFull).xpect_false();
+		read_only_pds(&store, bevyhow!("another process writes there"))
+			.is_ok()
+			.xpect_false();
+
+		fs_ext::create_dir_all(dir.join(".beet/pds")).unwrap();
+		compiles_in_memory(ErrorKind::ReadOnlyFilesystem).xpect_false();
+		compiles_in_memory(ErrorKind::PermissionDenied).xpect_false();
 	}
 
 	/// The shared core loads an entry from any store: an in-memory store here, so

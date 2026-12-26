@@ -100,9 +100,9 @@ impl FsError {
 		}
 	}
 
-	/// Whether the filesystem refused a write to this process: a path it has
-	/// no permission to write, or a filesystem mounted read only.
-	pub fn is_read_only(&self) -> bool {
+	/// Whether the filesystem refused this process access: a path it has no
+	/// permission for, or a write to a filesystem mounted read only.
+	pub fn is_access_refused(&self) -> bool {
 		matches!(self, Self::Io { err, .. } if matches!(
 			err.kind(),
 			io::ErrorKind::PermissionDenied
