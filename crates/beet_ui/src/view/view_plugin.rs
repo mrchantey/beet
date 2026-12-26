@@ -4,7 +4,8 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// Shows subjects in views: finds each view its subject, keeps the lease its
-/// owner's and offers the subject the leasing view's size.
+/// owner's and offers the subject the size of the view
+/// holding it.
 ///
 /// Every surface has it, by [`SurfaceLayoutPlugin`](crate::prelude::SurfaceLayoutPlugin).
 #[derive(Default)]
@@ -25,14 +26,25 @@ impl Plugin for ViewPlugin {
 			.add_observer(lease::drop_lease_with_subject)
 			.add_observer(lease::take_on_activate)
 			.add_systems(
+				PreUpdate,
+				lease::free_fallen_leases.in_set(FreeLeasesSet),
+			)
+			.add_systems(
 				PostParseTree,
-				view_content::offer_sizes.after(SurfaceLayoutSet),
+				(lease::free_fallen_leases, view_content::offer_sizes)
+					.chain()
+					.after(SurfaceLayoutSet),
 			);
 		#[cfg(feature = "action")]
 		app.register_type::<TakeLease>()
-			.register_type::<GiveUpLease>();
+			.register_type::<GiveUpLease>()
+			.register_type::<EndShownSubject>();
 	}
 }
+
+/// [`PreUpdate`] set freeing each lease whose owner has left its surface.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+pub(super) struct FreeLeasesSet;
 
 /// Hands each subject the input of the focused view holding its lease, ahead
 /// of everything else reading it, in [`ViewInputSet`].
@@ -59,6 +71,7 @@ impl Plugin for ViewInputPlugin {
 				PreUpdate,
 				ViewInputSet
 					.after(ResolveClaimsSet)
+					.after(FreeLeasesSet)
 					.before(bevy::input::InputSystems),
 			)
 			.add_systems(
@@ -66,13 +79,13 @@ impl Plugin for ViewInputPlugin {
 				view_input::take_view_keys.in_set(ViewInputSet),
 			);
 		view_input::install_view_bindings(app);
-		#[cfg(feature = "pointer")]
+		#[cfg(feature = "surface_input")]
 		app.add_message::<bevy::window::CursorMoved>()
 			.add_message::<bevy::input::mouse::MouseButtonInput>()
 			.add_message::<bevy::input::mouse::MouseWheel>()
 			.add_systems(
 				PreUpdate,
-				view_input::take_view_pointer
+				view_input::take_subject_pointer
 					.in_set(ViewInputSet)
 					.after(view_input::take_view_keys),
 			);

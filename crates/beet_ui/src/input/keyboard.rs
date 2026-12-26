@@ -11,6 +11,10 @@
 //! feature: a browser's native controls own their text, caret and IME, so
 //! the web composes the [`focus`](super::focus) model without this half.
 //!
+//! A paste is one press of [`KeyCode::Paste`] whose text is the whole of it,
+//! its lines ended by `\n`, so it keeps its place among the keys typed around
+//! it and its line breaks press no `Enter`.
+//!
 //! Text entry knows nothing about [`Record`](beet_core::prelude::Record)
 //! or [`FieldRef`](beet_core::prelude::FieldRef): it only writes
 //! `Changed<Value>` on the focused entity. The bidi sync chain carries that
@@ -91,56 +95,41 @@ pub(crate) fn key_control_name(code: KeyCode) -> SmolStr {
 /// System: a key pressed with ctrl, alt or meta held raises a [`KeyChord`]
 /// on the focused element of its surface, else on the page the surface shows.
 ///
-/// The modifiers held are kept per surface across frames, since a window's
-/// ctrl is pressed frames before its `z`, while the terminal bridge brackets
-/// the key's press with its modifiers' in one frame.
+/// The modifiers held are the surface's ([`SurfaceModifiers`]), whatever the
+/// frame they were pressed in.
 pub(super) fn emit_key_chords(
 	mut keys: MessageReader<KeyboardInput>,
-	mut held: Local<HashMap<Entity, Modifiers>>,
+	mut modifiers: ResMut<SurfaceModifiers>,
 	focused: Query<Entity, With<Focus>>,
 	pages: Query<&SurfaceRefs>,
 	surfaces: SurfaceQuery,
 	mut commands: Commands,
 ) {
 	for key in keys.read() {
-		let modifiers = held.entry(key.window).or_default();
-		let modifier = match key.key_code {
-			// a mac's command is its ctrl
-			KeyCode::SuperLeft | KeyCode::SuperRight => Some(Modifiers::CTRL),
-			code => modifier_named(code),
+		if modifiers.track(key) || key.state == ButtonState::Released {
+			continue;
+		}
+		let held = modifiers.chord(key.window);
+		if !held.intersects(Modifiers::CTRL | Modifiers::ALT) {
+			continue;
+		}
+		let Some(chord_key) = chord_key(key.key_code) else {
+			continue;
 		};
-		match (modifier, key.state) {
-			(Some(modifier), ButtonState::Pressed) => {
-				modifiers.insert(modifier)
-			}
-			(Some(modifier), ButtonState::Released) => {
-				modifiers.remove(modifier)
-			}
-			(None, ButtonState::Pressed)
-				if modifiers.intersects(Modifiers::CTRL | Modifiers::ALT) =>
-			{
-				let Some(chord_key) = chord_key(key.key_code) else {
-					continue;
-				};
-				let target = focused
-					.iter()
-					.find(|entity| surfaces.matches(*entity, key.window))
-					.or_else(|| {
-						pages.get(key.window).ok().map(SurfaceRefs::page)
-					});
-				if let Some(target) = target {
-					commands
-						.entity(target)
-						.trigger(KeyChord::new(chord_key, *modifiers));
-				}
-			}
-			_ => {}
+		let target = focused
+			.iter()
+			.find(|entity| surfaces.matches(*entity, key.window))
+			.or_else(|| pages.get(key.window).ok().map(SurfaceRefs::page));
+		if let Some(target) = target {
+			commands
+				.entity(target)
+				.trigger(KeyChord::new(chord_key, held));
 		}
 	}
 }
 
 /// The modifier the key `code` holds while it is down, either side alike.
-pub(crate) fn modifier_named(code: KeyCode) -> Option<Modifiers> {
+fn modifier_named(code: KeyCode) -> Option<Modifiers> {
 	match code {
 		KeyCode::ControlLeft | KeyCode::ControlRight => Some(Modifiers::CTRL),
 		KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(Modifiers::SHIFT),
@@ -159,18 +148,90 @@ fn chord_key(code: KeyCode) -> Option<SmolStr> {
 		.map(|key| SmolStr::new(key.to_lowercase()))
 }
 
-/// Text pasted into a surface, whole: into its focused field, or the subject
-/// of its focused [`View`] holding the lease. A paste comes before the keys of
-/// its frame.
-#[derive(Debug, Clone, Message)]
-pub struct PasteInput {
-	/// The surface it was pasted into.
-	pub window: Entity,
-	/// The text, its lines ended by `\n`.
-	pub text: String,
+/// The press and release of a paste of `text` into the surface `window`.
+#[cfg(feature = "tui")]
+pub(crate) fn paste_inputs(text: &str, window: Entity) -> [KeyboardInput; 2] {
+	[ButtonState::Pressed, ButtonState::Released].map(|state| KeyboardInput {
+		key_code: KeyCode::Paste,
+		logical_key: Key::Paste,
+		state,
+		text: Some(text.into()),
+		repeat: false,
+		window,
+	})
 }
 
-/// Turns buffered key presses and pastes into text edits on the focused
+/// The text `key` pastes, `None` for any other key, a keyboard's own paste key
+/// among them, which holds no text.
+pub(crate) fn pasted_text(key: &KeyboardInput) -> Option<&str> {
+	(key.key_code == KeyCode::Paste)
+		.then_some(key.text.as_deref())
+		.flatten()
+}
+
+/// The modifiers held on each surface, kept across frames since a window's
+/// ctrl is pressed frames before its `z`. Whatever takes a key out of its
+/// surface's stream tracks it here, so what reads the next one still knows
+/// what is held.
+#[derive(Debug, Default, Resource)]
+pub(crate) struct SurfaceModifiers(HashMap<Entity, HeldModifiers>);
+
+/// What is held on one surface.
+#[derive(Debug, Default, Clone, Copy)]
+struct HeldModifiers {
+	modifiers: Modifiers,
+	/// A mac's command, which a chord reads as ctrl.
+	command: bool,
+}
+
+impl SurfaceModifiers {
+	/// Tracks `key` where it is a modifier, answering whether it is one.
+	pub fn track(&mut self, key: &KeyboardInput) -> bool {
+		let held = self.0.entry(key.window).or_default();
+		let pressed = key.state == ButtonState::Pressed;
+		match key.key_code {
+			KeyCode::SuperLeft | KeyCode::SuperRight => held.command = pressed,
+			code => match modifier_named(code) {
+				Some(modifier) => held.modifiers.set(modifier, pressed),
+				None => return false,
+			},
+		}
+		true
+	}
+
+	/// The modifiers held on `surface`, a super key none of them.
+	pub fn held(&self, surface: Entity) -> Modifiers {
+		self.0
+			.get(&surface)
+			.map(|held| held.modifiers)
+			.unwrap_or_default()
+	}
+
+	/// The modifiers a chord on `surface` is pressed with.
+	fn chord(&self, surface: Entity) -> Modifiers {
+		let command = self.0.get(&surface).is_some_and(|held| held.command);
+		match command {
+			true => self.held(surface) | Modifiers::CTRL,
+			false => self.held(surface),
+		}
+	}
+}
+
+/// System: forgets what was held on a surface that closed.
+pub(super) fn forget_closed_surfaces(
+	mut modifiers: ResMut<SurfaceModifiers>,
+	entities: Query<Entity>,
+) {
+	if modifiers
+		.0
+		.keys()
+		.any(|surface| !entities.contains(*surface))
+	{
+		modifiers.0.retain(|surface, _| entities.contains(*surface));
+	}
+}
+
+/// Turns buffered key presses, a paste among them, into text edits on the focused
 /// entity's [`Value`], scoped per surface so each session types into its own focused field.
 ///
 /// Only acts on `ButtonState::Pressed` (repeats flow through so held keys
@@ -181,7 +242,6 @@ pub struct PasteInput {
 /// chars land before its Enter gathers them).
 pub(crate) fn write_focus_input(
 	mut keys: MessageReader<KeyboardInput>,
-	mut pastes: MessageReader<PasteInput>,
 	mut focused: Query<
 		(Entity, &mut Value, Option<&Element>),
 		(With<Focus>, Without<NoTextEntry>),
@@ -192,12 +252,6 @@ pub(crate) fn write_focus_input(
 ) {
 	// collect editing keys grouped by their source surface (window).
 	let mut edits_by_window = HashMap::<Entity, Vec<KeyEdit>>::default();
-	for paste in pastes.read() {
-		edits_by_window
-			.entry(paste.window)
-			.or_default()
-			.push(KeyEdit::Paste(paste.text.clone()));
-	}
 	for key in keys.read().filter(|key| key.state == ButtonState::Pressed) {
 		let edit = match &key.logical_key {
 			// normal typing, terminals also map space to a ' ' character
@@ -207,6 +261,9 @@ pub(crate) fn write_focus_input(
 			Key::Backspace => Some(KeyEdit::Backspace),
 			// forward delete: drops the first character in this append-at-end model
 			Key::Delete => Some(KeyEdit::Delete),
+			Key::Paste => {
+				pasted_text(key).map(|text| KeyEdit::Paste(text.to_string()))
+			}
 			// Enter, arrows, Tab, Escape, etc belong to navigation/shortcuts
 			_ => None,
 		};

@@ -33,18 +33,33 @@ pub struct SubjectOwner(pub Caller);
 
 impl SubjectOwner {
 	/// Whether `caller` is the owner.
-	pub fn admits(&self, caller: &Caller) -> bool {
-		self.0 != Caller::Anonymous && self.0 == *caller
-	}
+	pub fn admits(&self, caller: &Caller) -> bool { caller.is_owner(&self.0) }
 }
 
 /// The size the box of the view holding a [`Subject`]'s lease has room for,
 /// in cells where the subject gives a [`CellGrid`](crate::prelude::CellGrid)
 /// and in pixels where it gives a [`PixelFrame`](crate::prelude::PixelFrame).
 /// The last one offered stands while nobody holds the lease.
+///
+/// A box as tall as its content offers that content's own height back, so a
+/// view whose layout is to size its subject is given a height.
+///
+/// A subject sized before it has anything to show, ie a window told its size
+/// before it first draws, starts with content of no size, whose kind says
+/// which unit it is offered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component)]
 pub struct OfferedSize(pub UVec2);
+
+/// Asks a [`Subject`] to end, triggered on it for its owner by
+/// [`LeaseQuery::end`](crate::prelude::LeaseQuery::end). Its runtime
+/// observes this on the subject, which it despawns once it has ended.
+#[derive(Debug, Clone, PartialEq, Eq, EntityEvent)]
+pub struct EndSubject {
+	/// The subject.
+	#[event_target]
+	pub subject: Entity,
+}
 
 #[cfg(test)]
 mod test {

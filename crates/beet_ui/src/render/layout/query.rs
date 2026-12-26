@@ -205,24 +205,32 @@ impl CharcellNodeData<'_> {
 		}
 	}
 
-	/// Whether this node is a raster with no explicit `width`: a replaced box
-	/// layout contains within its column and its scroll port, so it is never
-	/// overflow of the rect it is given (its measured [`IntrinsicSize`] is the
-	/// raster bounded only by the viewport), and a scroll container around it
-	/// reserves no gutter for it.
+	/// Whether this node is a terminal's raster with no explicit `width`: a
+	/// replaced box layout contains within its column and its scroll port, so
+	/// it is never overflow of the rect it is given (its measured
+	/// [`IntrinsicSize`] is the raster bounded only by the viewport), and a
+	/// scroll container around it reserves no gutter for it.
 	pub fn is_auto_width_raster(&self) -> bool {
-		(self.kitty.is_some() || self.picture.is_some())
-			&& self.box_style.is_none_or(|style| style.width.is_none())
+		self.kitty.is_some() && self.has_auto_width()
+	}
+
+	fn has_auto_width(&self) -> bool {
+		self.box_style.is_none_or(|style| style.width.is_none())
 	}
 
 	/// The size this node asks of a scroll container around it past the rect
-	/// it was given: none for a view, which clips or scrolls its own content.
+	/// it was given: none for a view, which clips or scrolls its own content,
+	/// nor for a panel's picture narrowed to its column, whose rect is as
+	/// tall as it draws.
 	pub fn overflow_size(&self) -> UVec2 {
-		match self.subject {
-			Some(_) => UVec2::ZERO,
-			None => self.intrinsic_size(),
+		match self.subject.is_some()
+			|| (self.picture.is_some() && self.has_auto_width())
+		{
+			true => UVec2::ZERO,
+			false => self.intrinsic_size(),
 		}
 	}
+
 	/// Flexbox config from the layout style.
 	pub fn flexbox(&self) -> &FlexBox { &self.layout_style().flex_box }
 
