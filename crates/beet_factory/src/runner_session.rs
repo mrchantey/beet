@@ -52,7 +52,7 @@ use std::path::PathBuf;
 /// plan moves to the service by being started from it.
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(CallOnStart, Action<(), Outcome> = RunnerSessions::take_up())]
+#[require(CallOnStart, LiveStates, Action<(), Outcome> = RunnerSessions::take_up())]
 pub struct RunnerSessions {
 	/// The harness's ACP adapter, ie `claude-agent-acp`.
 	pub harness: SmolStr,
@@ -103,7 +103,7 @@ pub struct RunnerSession {
 }
 
 /// Where a [`RunnerSession`] stands, read from its thread and its plan
-/// rather than a screen.
+/// rather than a screen. Every machine's list shows it ([`LiveState`]).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 pub enum SessionState {

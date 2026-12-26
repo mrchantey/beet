@@ -7,6 +7,7 @@ mod decision;
 mod factory_plugin;
 mod goal;
 mod goal_board;
+mod live_state;
 mod plan_goals;
 mod plan_next;
 mod review;
@@ -23,6 +24,7 @@ pub mod prelude {
 	pub use crate::factory_plugin::*;
 	pub use crate::goal::*;
 	pub use crate::goal_board::*;
+	pub use crate::live_state::*;
 	pub use crate::plan_goals::*;
 	pub use crate::plan_next::*;
 	pub use crate::review::*;

@@ -59,6 +59,7 @@ impl Plugin for FactoryPlugin {
 		.register_type::<RunnerSessions>()
 		.register_type::<RunnerSession>()
 		.register_type::<SessionState>()
+		.register_type::<LiveStates>()
 		.register_type::<StartPlan>()
 		.register_type::<SessionList>()
 		.register_type::<SessionDecisions>()
@@ -72,6 +73,12 @@ impl Plugin for FactoryPlugin {
 				(
 					crate::session_list::refresh_session_lists,
 					crate::decision::refresh_decisions,
+				)
+					.after(crate::runner_session::tend_sessions)
+					.run_if(Self::every(RunnerSessions::TEND)),
+				(
+					crate::live_state::report_live_states,
+					crate::live_state::fetch_live_states,
 				)
 					.after(crate::runner_session::tend_sessions)
 					.run_if(Self::every(RunnerSessions::TEND)),
