@@ -28,7 +28,8 @@
 //!
 //! It hears its input as [`SubjectInput`] and its owner ending it as
 //! [`EndSubject`], entity events on itself. A copy of a subject running
-//! elsewhere carries the same components and answers the same events, so a view cannot tell one from the other.
+//! elsewhere carries the same components and answers the same events, so a
+//! view cannot tell one from the other.
 //!
 //! # The view
 //!
@@ -81,9 +82,23 @@
 //! view watches: it shows what the subject gives, clipped to its box or
 //! scrolled in it, and sends nothing.
 //!
-//! Watching asks nobody: a view shows whatever subject its key names, so a
-//! runtime holding private subjects opens a page naming one only for whom it
-//! may show it.
+//! Watching asks nobody: a view shows whatever subject its key names, but for
+//! a [`PrivateSubject`], which it shows only while the subject's owner is at
+//! its surface.
+//!
+//! # What is a view's own
+//!
+//! A kind of view may keep a place or a selection no other view of its
+//! subject shows:
+//!
+//! - A [`CellGrid`] on the view itself is painted in place of its subject's,
+//!   ie an earlier part of a program's output.
+//! - [`ViewHistory`] says how much there is to scroll to either side of it.
+//! - `ViewPointer` is the pointer over a view that does not take it for its
+//!   subject, ie to select in one that watches. The page hears it too, but
+//!   for a wheel with history left its way.
+//! - [`ViewDrag`] marks a drag the view acted on, whose release then takes no
+//!   lease.
 //!
 //! # Input
 //!

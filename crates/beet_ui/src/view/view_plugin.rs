@@ -4,8 +4,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// Shows subjects in views: finds each view its subject, keeps the lease its
-/// owner's and offers the subject the size of the view
-/// holding it.
+/// owner's and offers the subject the size of the view holding it.
 ///
 /// Every surface has it, by [`SurfaceLayoutPlugin`](crate::prelude::SurfaceLayoutPlugin).
 #[derive(Default)]
@@ -14,10 +13,13 @@ pub struct ViewPlugin;
 impl Plugin for ViewPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<Subject>()
+			.register_type::<PrivateSubject>()
 			.register_type::<OfferedSize>()
 			.register_type::<View>()
 			.register_type::<SubjectRef>()
 			.register_type::<SubjectRefs>()
+			.register_type::<ViewHistory>()
+			.register_type::<ViewDrag>()
 			.add_observer(view::find_subject)
 			.add_observer(view::find_views)
 			.add_observer(view::lose_subject)
@@ -27,13 +29,18 @@ impl Plugin for ViewPlugin {
 			.add_observer(lease::take_on_activate)
 			.add_systems(
 				PreUpdate,
-				lease::free_fallen_leases.in_set(FreeLeasesSet),
+				(lease::free_fallen_leases, view::show_private_subjects)
+					.chain()
+					.in_set(FreeLeasesSet),
 			)
 			.add_systems(
 				PostParseTree,
-				(lease::free_fallen_leases, view_content::offer_sizes)
-					.chain()
-					.after(SurfaceLayoutSet),
+				(
+					view::show_private_subjects.before(SurfaceLayoutSet),
+					(lease::free_fallen_leases, view_content::offer_sizes)
+						.chain()
+						.after(SurfaceLayoutSet),
+				),
 			);
 		#[cfg(feature = "action")]
 		app.register_type::<TakeLease>()
@@ -42,7 +49,8 @@ impl Plugin for ViewPlugin {
 	}
 }
 
-/// [`PreUpdate`] set freeing each lease whose owner has left its surface.
+/// [`PreUpdate`] set freeing each lease whose owner has left its surface, and
+/// hiding each subject only they may watch.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub(super) struct FreeLeasesSet;
 

@@ -20,7 +20,8 @@ pub(crate) fn paint_pixels(
 	mut scratch: Local<PaintScratch>,
 ) -> Result {
 	for (root, mut buffer) in roots.iter_mut() {
-		let Some(list) = nodes.display_list(root, buffer.ink()) else {
+		let Some(list) = nodes.display_list(root, buffer.paper(), buffer.ink())
+		else {
 			continue;
 		};
 		buffer.paint(list, &mut scratch);
@@ -39,10 +40,11 @@ pub(crate) struct PixelNodes<'w, 's> {
 
 impl PixelNodes<'_, '_> {
 	/// Every primitive the surface rooted at `root` paints, in paint order,
-	/// `ink` the color of text and borders that set none.
+	/// on `paper`, `ink` the color of text and borders that set none.
 	pub fn display_list(
 		&self,
 		root: Entity,
+		paper: Rgba8,
 		ink: Rgba8,
 	) -> Option<DisplayList> {
 		let surface = self.surfaces.get(root)?;
@@ -75,7 +77,7 @@ impl PixelNodes<'_, '_> {
 			let place = ContentPlace::new(&node, &self.charcell, surface, cx);
 			let content_clip = place.clip.intersect(screen);
 			let content = node.view_content().map(|content| {
-				view_paints(&node, content, place.origin, surface, ink)
+				view_paints(&node, content, place.origin, surface, (paper, ink))
 			});
 			let paints =
 				self.node_paints(&node, surface, cx, ink)
@@ -365,7 +367,7 @@ fn view_paints(
 	content: ViewContent,
 	origin: IVec2,
 	surface: SurfaceContext,
-	ink: Rgba8,
+	(paper, ink): (Rgba8, Rgba8),
 ) -> Vec<Primitive> {
 	let style = node.visual_style();
 	let setting = TextSetting::of(style, surface);
@@ -379,7 +381,11 @@ fn view_paints(
 			}];
 		}
 	};
-	let cells = grid.painted(node.entity, style.clone()).collect::<Vec<_>>();
+	// what a cell of no color is drawn over and in, to swap
+	let mut base = style.clone();
+	base.foreground.get_or_insert(ink.into());
+	base.background.get_or_insert(paper.into());
+	let cells = grid.painted(node.entity, base).collect::<Vec<_>>();
 	let mut paints = Vec::new();
 
 	// 1. the backgrounds, beneath every glyph

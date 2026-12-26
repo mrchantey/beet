@@ -39,6 +39,23 @@ impl SubjectInput {
 	}
 }
 
+/// The pointer over a [`View`] taking none of it for its subject, ie one
+/// watching, triggered on the view for what it does with no lease: scroll
+/// through its own history or select what it shows.
+///
+/// A press, with every move and the release after it, wherever the drag
+/// leads, is the page's too. A wheel the view has room for is the view's
+/// alone ([`ViewHistory`]), and any other the page's alone.
+#[cfg(feature = "surface_input")]
+#[derive(Debug, Clone, Copy, PartialEq, EntityEvent)]
+pub struct ViewPointer {
+	/// The view.
+	#[event_target]
+	pub view: Entity,
+	/// What the pointer did, in the coordinates of what the view shows.
+	pub input: PointerInput,
+}
+
 /// One input of a [`SubjectInput`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum SubjectInputKind {
@@ -106,7 +123,7 @@ pub enum PointerInputKind {
 	Pressed(MouseButton),
 	/// A button was released.
 	Released(MouseButton),
-	/// The wheel turned by `delta`, positive toward the top and the left.
+	/// The wheel turned by `delta`, positive toward the top and the right.
 	Scrolled {
 		/// What `delta` counts.
 		unit: MouseScrollUnit,
