@@ -1,7 +1,11 @@
 //! [`UserSignIn`]: the sign in of a runtime's own user, across the pages it
 //! leaves for.
 use crate::prelude::*;
+use alloc::sync::Arc;
 use beet_core::prelude::*;
+use bevy::platform::sync::atomic::AtomicU64;
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::platform::sync::atomic::Ordering;
 
 /// How a runtime signs its user in and keeps them so, talking to their PDS
 /// itself with no server of a site's between. A browser's page leaves for the
@@ -13,8 +17,8 @@ use beet_core::prelude::*;
 ///   [`OAuthPublic::CALLBACK_PATH`], where [`finish`](Self::finish) trades
 ///   the answer for a session and answers the page the sign in began on.
 /// - **Restore.** Every later page reads the session kept here
-///   ([`restore`](Self::restore)) and lands it on the global entity: the
-///   [`UserAccount`], its [`Pds`] and its public repo's tables.
+///   ([`restore`](Self::restore)) and lands it on the entity standing for the
+///   user: the [`UserAccount`], its [`Pds`] and its public repo's tables.
 /// - **One session per origin.** Every tab shares one store, so a refresh
 ///   token, good once, is redeemed by one of them ([`AtprotoOAuth`]), and a
 ///   sign in or out in one is told to the rest.
@@ -30,10 +34,19 @@ use beet_core::prelude::*;
 /// session is kept in the user's own directory, so every terminal of theirs is
 /// signed in.
 ///
-/// A resource where a runtime keeps its user's account: a browser's
-/// ([`open`](Self::open)), and a terminal's while it serves nobody else
-/// ([`terminal`](Self::terminal)).
-#[derive(Debug, Clone, Resource, SetWith)]
+/// Someone connected to a server, ie over ssh, has no browser beside it and
+/// no page to return to ([`connected`](Self::connected)): they are shown the
+/// address to consent at ([`begin_pasted`](Self::begin_pasted)), and paste
+/// the one line it ends on back ([`finish_pasted`](Self::finish_pasted)), so
+/// whoever finishes a sign in holds both the connection that began it and the
+/// browser that approved it. It asks for no home, and keeps what they save in
+/// their own space for the package ([`AccountSpaceTables`]).
+///
+/// On the entity standing for the user: the global one of a runtime that is
+/// one person's, a browser's ([`open`](Self::open)) or a terminal's while it
+/// serves nobody else ([`terminal`](Self::terminal)), else the surface of the
+/// [`ConnectedUser`]. A runtime with none signs nobody in.
+#[derive(Debug, Clone, Component, SetWith)]
 pub struct UserSignIn {
 	/// Where the session and each sign in under way are kept.
 	#[set_with(skip)]
@@ -53,6 +66,28 @@ pub struct UserSignIn {
 	/// Where its user is shown their server, `None` where a page leaves for
 	/// it.
 	window: Option<SignInWindow>,
+	/// How a connected person signs in, `None` for the user of a runtime of
+	/// their own.
+	#[set_with(skip)]
+	pasted: Option<PastedSignIn>,
+	/// Moved each time what is kept changes, so every connection it is kept
+	/// for lands it again.
+	#[set_with(skip)]
+	#[cfg_attr(target_arch = "wasm32", expect(dead_code))]
+	changes: Arc<AtomicU64>,
+}
+
+/// How a [`ConnectedUser`] signs in, an answer pasted back.
+#[derive(Debug, Clone)]
+struct PastedSignIn {
+	/// The https site whose client they sign in as, `None` for the localhost
+	/// client of a package with no homepage.
+	site: Option<SmolStr>,
+	/// This connection's own memory: a sign in under way, and a session not
+	/// kept past it.
+	connection: SecretStore,
+	/// Where a session kept for their key is, `None` where they showed none.
+	kept: Option<SecretStore>,
 }
 
 /// Opens a url in the browser of a terminal's user, answering where it landed
@@ -97,6 +132,8 @@ impl UserSignIn {
 	/// How long a sign in may be under way, a server forgetting a pushed
 	/// request sooner.
 	const PENDING_LIFETIME: Duration = Duration::from_secs(60 * 60);
+	/// The longest a public client's session lasts, however it is used.
+	const SESSION_LIFETIME: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 	/// What a user is told of a session that lapsed.
 	const LAPSED: &'static str = "your sign in has ended, sign in again";
 
@@ -117,7 +154,7 @@ impl UserSignIn {
 		}
 	}
 
-	/// Sign in at a terminal, keeping what is kept in `store`, ie
+	/// Sign in at this process's own terminal, keeping what is kept in `store`, ie
 	/// [`terminal_store`](Self::terminal_store).
 	pub fn terminal(store: SecretStore) -> Self {
 		Self {
@@ -133,6 +170,69 @@ impl UserSignIn {
 			handles: default(),
 			resolver: default(),
 			clock: Timestamp::now,
+			pasted: None,
+			changes: default(),
+		}
+	}
+
+	/// The sign in of someone connected to a server, as the client of the
+	/// https `site`, `None` for a package with none. The session is kept in
+	/// `kept`, the store of the key they showed, where they ask it to be, and
+	/// otherwise lasts the connection.
+	pub fn connected(site: Option<SmolStr>, kept: Option<SecretStore>) -> Self {
+		let connection = SecretStore::new(MemorySecretStore::default());
+		Self {
+			pasted: Some(PastedSignIn {
+				site,
+				connection: connection.clone(),
+				kept: kept.clone(),
+			}),
+			..Self::terminal(kept.unwrap_or(connection))
+		}
+	}
+
+	/// Let go of a session kept past the two weeks it can last, however it is
+	/// used, telling whoever is still connected, and answer whether one is
+	/// left.
+	///
+	/// ## Errors
+	/// Errors where the store cannot be read or written.
+	pub async fn sweep_lapsed(&self) -> Result<bool> {
+		{
+			// a refresh under way would write the session back
+			let _lock = self.store.lock(&Self::SESSION).await?;
+			let Some(session) = self.session().await? else {
+				return Ok(false);
+			};
+			let end = session.tokens().signed_in_at() + Self::SESSION_LIFETIME;
+			if end >= self.now() {
+				return Ok(true);
+			}
+			self.store.delete(&[Self::SESSION]).await?;
+		}
+		self.fail(Self::LAPSED).await?;
+		Ok(false)
+	}
+
+	/// What `provider` says of the accounts it gives, asked only where a
+	/// server may be sent for whoever is connected to it.
+	///
+	/// ## Errors
+	/// Errors as [`AtprotoSignIn::offer`] does.
+	pub async fn offer(&self, provider: &str) -> Result<AccountOffer> {
+		AtprotoSignIn::offer_by(
+			provider,
+			self.pasted.as_ref().map(|_| self.outbound()),
+		)
+		.await
+	}
+
+	/// Hear what `other` changes of what is kept and tell it alike, both being
+	/// connections of one key.
+	pub fn sharing(self, other: &Self) -> Self {
+		Self {
+			changes: other.changes.clone(),
+			..self
 		}
 	}
 
@@ -143,9 +243,15 @@ impl UserSignIn {
 		SecretStore::new(UserSecretStore::default().with_folder(Self::FOLDER))
 	}
 
-	/// Whether the user is at a terminal, so signs in by
+	/// Whether the user is at this process's own terminal, so signs in by
 	/// [`login`](Self::login) rather than leaving a page.
-	pub fn is_terminal(&self) -> bool { self.origin.is_none() }
+	pub fn is_local_terminal(&self) -> bool {
+		self.origin.is_none() && self.pasted.is_none()
+	}
+
+	/// Whether the user is connected to a server ([`ConnectedUser`]), so signs
+	/// in by [`begin_pasted`](Self::begin_pasted).
+	pub fn signs_in_by_paste(&self) -> bool { self.pasted.is_some() }
 
 	/// Where its user is shown their server, `None` where a page leaves for
 	/// it.
@@ -185,16 +291,8 @@ impl UserSignIn {
 		match Self::open_device(world).await {
 			Ok(stay) => stay,
 			Err(err) => {
-				warn!("the user's account did not open: {err}");
-				let failure = SmolStr::new(err.to_string()).xsome();
-				world
-					.with(move |world: &mut World| {
-						world.global_mut().insert(UserAccount {
-							failure,
-							..default()
-						});
-					})
-					.await;
+				let user = UserAccount::of_runtime(world).await;
+				UserAccount::land_failure(&user, &err).await;
 				true
 			}
 		}
@@ -219,21 +317,28 @@ impl UserSignIn {
 			document_ext::replace_location(&next)?;
 			return Ok(false);
 		}
-		sign_in.restore(world).await?;
+		sign_in
+			.restore(&UserAccount::of_runtime(world).await)
+			.await?;
 		world
 			.with(move |world: &mut World| {
 				let watch = sign_in.clone();
 				// no page waits on the directory
 				world.commands().queue_async_local(
 					async move |world: AsyncWorld| -> Result {
-						if let Err(err) = watch.watch_identity(&world).await {
+						if let Err(err) = watch
+							.watch_identity(
+								&UserAccount::of_runtime(&world).await,
+							)
+							.await
+						{
 							debug!("the user's did was not looked at: {err}");
 						}
 						OK
 					},
 				);
 				sign_in.clone().follow(world);
-				world.insert_resource(sign_in);
+				world.global_mut().insert(sign_in);
 			})
 			.await;
 		Ok(true)
@@ -270,7 +375,8 @@ impl UserSignIn {
 				};
 				// parked on the next change, so a settle reads it idle
 				while AsyncSpawner::idle(changes.next()).await.is_some() {
-					if let Err(err) = self.restore(&world).await {
+					let user = UserAccount::of_runtime(&world).await;
+					if let Err(err) = self.restore(&user).await {
 						warn!("the user's account was not followed: {err}");
 					}
 				}
@@ -332,6 +438,149 @@ impl UserSignIn {
 			.await?
 			.0
 			.xok()
+	}
+
+	/// Begin `sign_in`, to an account or to one begun, for someone connected
+	/// to a server, asked for `scope` by `package`, answering where they
+	/// consent. The page it ends on shows the line they paste back
+	/// ([`finish_pasted`](Self::finish_pasted)).
+	///
+	/// ## Errors
+	/// Errors as [`begin`](Self::begin) does, and where the account's server
+	/// is at an address only this machine reaches.
+	pub async fn begin_pasted(
+		&self,
+		sign_in: AtprotoSignIn,
+		scope: &str,
+		package: PackageAddress,
+	) -> Result<String> {
+		let pasted = self.pasted()?;
+		let (client, redirect) = match &pasted.site {
+			Some(site) => {
+				let pages = (
+					OAuthPublic::METADATA_PATH,
+					OAuthPublic::TERMINAL_CALLBACK_PATH,
+				);
+				OAuthPublic::of_pages(site, pages, scope)?
+			}
+			None => (
+				OAuthPublic::new(scope),
+				SmolStr::new_static(OAuthPublic::REDIRECT),
+			),
+		};
+		let begun = self
+			.connection()?
+			.begin_as(sign_in, client, redirect, scope, package, "/".into())
+			.await?
+			.0;
+		self.store.delete(&[Self::FAILURE]).await?;
+		begun.xok()
+	}
+
+	/// Whether a sign in is under way here, its answer still to be pasted.
+	pub async fn is_under_way(&self) -> Result<bool> {
+		self.connection()?
+			.store
+			.list()
+			.await?
+			.iter()
+			.any(|entry| entry.secret.label().starts_with(Self::PENDING))
+			.xok()
+	}
+
+	/// Finish the sign in this connection began by `answer`, what they pasted,
+	/// their space for the package made where they have none, answering the
+	/// sign in to go on with: kept for their key where `keep`, else for the
+	/// connection. Whoever was signed in here before is signed out.
+	///
+	/// ## Errors
+	/// Errors where `answer` is of no sign in begun on this connection, where
+	/// their server refuses, and where it keeps no spaces.
+	pub async fn finish_pasted(
+		&self,
+		answer: &str,
+		keep: bool,
+	) -> Result<Self> {
+		let connection = self.connection()?;
+		let Some(KeptSignIn {
+			pending, package, ..
+		}) = connection.taken(answer).await?
+		else {
+			bevybail!(
+				"that is not the answer to the sign in begun here: paste what the page you approved it on shows"
+			);
+		};
+		let session = match pending.clone().finish(answer, self.now()).await {
+			Ok(session) => session,
+			Err(err) => {
+				pending.abandon().await?;
+				return Err(err);
+			}
+		};
+		// apart from whoever is signed in here until it is known to serve
+		let fresh = Self {
+			store: SecretStore::new(MemorySecretStore::default()),
+			changes: default(),
+			..self.clone()
+		};
+		fresh.keep(session, package.clone()).await?;
+		if let Err(err) = fresh.create_space().await {
+			fresh.sign_out().await?;
+			bevybail!(
+				"what you save here is kept in a space of your account, and the server hosting it makes none: {err}"
+			);
+		}
+		self.sign_out().await?;
+		connection.sign_out().await?;
+		let signed_in = match self.pasted()?.kept.clone().filter(|_| keep) {
+			Some(store) => Self {
+				store,
+				..self.clone()
+			},
+			None => connection,
+		};
+		// read back, its tokens renewed perhaps as the space was made
+		if let Some(session) = fresh.session().await? {
+			signed_in.keep(session, package).await?;
+		}
+		signed_in.xok()
+	}
+
+	/// Make the signed-in user's space for the package they signed in to,
+	/// where their account has none.
+	async fn create_space(&self) -> Result {
+		let Some(session) = self.session().await? else {
+			return OK;
+		};
+		let (did, package) = (session.did.clone(), session.package.clone());
+		let Some(package) = package else {
+			return OK;
+		};
+		self.pds(
+			did.clone(),
+			session.scope.clone(),
+			session.tokens().signed_in_at(),
+		)
+		.space(UpstreamRecord::new(package).space_of(did)?)?
+		.create_space()
+		.await?;
+		OK
+	}
+
+	/// How the connected person signs in.
+	fn pasted(&self) -> Result<&PastedSignIn> {
+		self.pasted.as_ref().ok_or_else(|| {
+			bevyhow!("this runtime is its user's own, who pastes no answer")
+		})
+	}
+
+	/// This sign in over the connection's own memory.
+	fn connection(&self) -> Result<Self> {
+		Self {
+			store: self.pasted()?.connection.clone(),
+			..self.clone()
+		}
+		.xok()
 	}
 
 	/// Finish `sign_in`, to an account or to one begun, by the runtime's
@@ -403,6 +652,11 @@ impl UserSignIn {
 		return_to: SmolStr,
 	) -> Result<(String, SecretRef)> {
 		self.sweep().await?;
+		let sign_in = match self.pasted {
+			// a server is sent nowhere only its own network reaches
+			Some(_) => sign_in.with_outbound(self.outbound()),
+			None => sign_in,
+		};
 		let pending = sign_in
 			.with_scope(scope)
 			.with_handles(self.handles.clone())
@@ -432,21 +686,11 @@ impl UserSignIn {
 	/// ## Errors
 	/// Errors where the store cannot be read or written.
 	pub async fn finish(&self, landed: &str) -> Result<SmolStr> {
-		let kept = match AuthorizationAnswer::of_redirect(landed).state {
-			Some(state) => {
-				let secret = Self::pending(&state);
-				let kept = self.store.get(&secret).await?;
-				// an answer is good once
-				self.store.delete(&[secret]).await?;
-				kept
-			}
-			None => None,
-		};
 		let Some(KeptSignIn {
 			pending,
 			package,
 			return_to,
-		}) = kept.and_then(|kept| KeptSignIn::parse(&kept))
+		}) = self.taken(landed).await?
 		else {
 			self.fail("that sign in is no longer under way, start again")
 				.await?;
@@ -461,6 +705,18 @@ impl UserSignIn {
 			}
 		}
 		self.page(&return_to).xok()
+	}
+
+	/// The sign in under way that `landed` answers, let go of since an answer
+	/// is good once.
+	async fn taken(&self, landed: &str) -> Result<Option<KeptSignIn>> {
+		let Some(state) = AuthorizationAnswer::of_redirect(landed).state else {
+			return Ok(None);
+		};
+		let secret = Self::pending(&state);
+		let kept = self.store.get(&secret).await?;
+		self.store.delete(&[secret]).await?;
+		kept.and_then(|kept| KeptSignIn::parse(&kept)).xok()
 	}
 
 	/// `session` with the handle of its account, one just begun being known by
@@ -486,7 +742,7 @@ impl UserSignIn {
 	}
 
 	/// Sign `account`, a handle or a did, in for `scope` at a terminal, asked
-	/// by `package`: `world` is told where the user consents
+	/// by `package`: `user` is told where they consent
 	/// ([`UserAccount::consent`]) until they have, then lands who they are.
 	///
 	/// ## Errors
@@ -495,13 +751,13 @@ impl UserSignIn {
 	#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 	pub async fn login(
 		&self,
-		world: &AsyncWorld,
+		user: &AsyncEntity,
 		account: &str,
 		scope: &str,
 		package: PackageAddress,
 	) -> Result {
 		let sign_in = AtprotoSignIn::public(account);
-		self.consent(world, sign_in, scope, package).await
+		self.consent(user, sign_in, scope, package).await
 	}
 
 	/// Begin an account at `provider` from a terminal, signed in to as
@@ -513,55 +769,54 @@ impl UserSignIn {
 	#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 	pub async fn login_new(
 		&self,
-		world: &AsyncWorld,
+		user: &AsyncEntity,
 		provider: &str,
 		scope: &str,
 		package: PackageAddress,
 	) -> Result {
 		let sign_in = AtprotoSignIn::create(ProviderLack::address(provider)?);
-		self.consent(world, sign_in, scope, package).await
+		self.consent(user, sign_in, scope, package).await
 	}
 
 	/// Run `sign_in`, one a terminal's user consents to in their browser.
 	#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 	async fn consent(
 		&self,
-		world: &AsyncWorld,
+		user: &AsyncEntity,
 		sign_in: AtprotoSignIn,
 		scope: &str,
 		package: PackageAddress,
 	) -> Result {
-		let (browser, shown) = (self.browser, world.clone());
+		let (browser, shown) = (self.browser, user.clone());
 		let session = sign_in
 			.with_scope(scope)
 			.with_handles(self.handles.clone())
 			.with_resolver(self.resolver.clone())
 			.with_clock(self.clock)
 			.with_presenter(move |url| {
-				let world = shown.clone();
+				let user = shown.clone();
 				Box::pin(async move {
-					Self::show_consent(&world, Some(url.as_str().into())).await;
+					Self::show_consent(&user, Some(url.as_str().into())).await;
 					browser(url).await
 				})
 			})
-			.login(world)
+			.login(user.world())
 			.await;
-		Self::show_consent(world, None).await;
+		Self::show_consent(user, None).await;
 		self.keep(session?, package).await?;
-		self.restore(world).await
+		self.restore(user).await
 	}
 
-	/// Tell `world`'s user where they consent, `None` once they have.
-	#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
-	async fn show_consent(world: &AsyncWorld, consent: Option<SmolStr>) {
-		world
-			.with(move |world: &mut World| {
-				let mut global = world.global_mut();
-				let account =
-					global.get::<UserAccount>().cloned().unwrap_or_default();
-				global.insert(UserAccount { consent, ..account });
-			})
-			.await;
+	/// Tell `user` where they consent, `None` once they have, or no more.
+	pub async fn show_consent(user: &AsyncEntity, consent: Option<SmolStr>) {
+		user.with(move |mut user: EntityWorldMut| {
+			let account =
+				user.get::<UserAccount>().cloned().unwrap_or_default();
+			user.insert(UserAccount { consent, ..account });
+		})
+		.await
+		// they left
+		.ok();
 	}
 
 	/// Keep `session`, asked by `package`, in place of the last, which is
@@ -587,7 +842,7 @@ impl UserSignIn {
 			last
 		};
 		self.store.delete(&[Self::FAILURE]).await?;
-		Self::announce();
+		self.announce();
 		if let Some(last) = last {
 			self.end(last).await;
 		}
@@ -618,16 +873,58 @@ impl UserSignIn {
 			self.store.delete(&[Self::SESSION, Self::FAILURE]).await?;
 			session
 		};
-		Self::announce();
+		self.announce();
 		if let Some(session) = session {
 			self.end(session).await;
 		}
 		OK
 	}
 
-	/// Land the user's kept session on the global entity of `world`, or
-	/// what is left of the last where there is none.
-	pub async fn restore(&self, world: &AsyncWorld) -> Result {
+	/// The PDS of the user who signed in as `did` at `signed_in`, granted
+	/// `scope`, their session on every call.
+	fn pds(
+		&self,
+		did: Did,
+		scope: impl Into<SmolStr>,
+		signed_in: Timestamp,
+	) -> Pds {
+		let secret = StoredSecret::new(self.store.clone(), Self::SESSION);
+		let auth = UserAuth {
+			oauth: AtprotoOAuth::new(did.clone(), secret)
+				.with_clock(self.clock),
+			sign_in: self.clone(),
+			end: self
+				.pasted
+				.as_ref()
+				.map(|_| signed_in + Self::SESSION_LIFETIME),
+		};
+		let pds = XrpcPds::new(did)
+			.with_resolver(self.resolver.clone())
+			.with_granted(scope)
+			.with_auth(Some(auth));
+		Pds::new(match self.pasted {
+			Some(_) => pds.with_outbound(self.outbound()),
+			None => pds,
+		})
+	}
+
+	/// Where a server may be sent for whoever is connected to it: a public
+	/// address, unless its directory is this machine's own, a test's.
+	fn outbound(&self) -> Outbound { Outbound::of(self.directory()) }
+
+	/// Land the user's kept session on `user`, the entity standing for them,
+	/// or what is left of the last where there is none, ie why a connected
+	/// person's lapsed.
+	pub async fn restore(&self, user: &AsyncEntity) -> Result {
+		if self.signs_in_by_paste() {
+			self.sweep_lapsed().await?;
+		}
+		// one changed as it is read here is heard of after, and read again
+		#[cfg(not(target_arch = "wasm32"))]
+		let heard = HeardChanges(self.changes.load(Ordering::Relaxed));
+		// what they have yet to approve stands, whatever another connection did
+		let is_under_way =
+			self.signs_in_by_paste() && self.is_under_way().await?;
 		let failure = self
 			.store
 			.get(&Self::FAILURE)
@@ -647,13 +944,19 @@ impl UserSignIn {
 			.unwrap_or_default();
 		let package =
 			session.as_ref().and_then(|session| session.package.clone());
-		let account = UserAccount {
+		let mut account = UserAccount {
 			did: session.as_ref().map(|session| session.did.clone()),
 			handle: session.and_then(|session| session.handle),
 			failure,
 			..default()
 		};
 		let landed = LandedSession(signed_in);
+		// what a connected person saves is kept in their own space for the
+		// package they signed in to
+		let space = package
+			.clone()
+			.filter(|_| self.signs_in_by_paste())
+			.map(UpstreamRecord::new);
 		// the rest of the scope is no record's
 		let granted = package.map(|package| PublicGrant {
 			package,
@@ -665,22 +968,22 @@ impl UserSignIn {
 		let pds = account
 			.did
 			.clone()
-			.map(|did| {
-				let secret =
-					StoredSecret::new(self.store.clone(), Self::SESSION);
-				let auth = UserAuth {
-					oauth: AtprotoOAuth::new(did.clone(), secret)
-						.with_clock(self.clock),
-					sign_in: self.clone(),
-				};
+			.zip(signed_in)
+			.map(|(did, signed_in)| {
 				let grants_home = AtprotoOAuth::grants_home(&scope);
 				let home = SpaceRef::home(did.clone());
-				let pds = Pds::new(
-					XrpcPds::new(did)
-						.with_resolver(self.resolver.clone())
-						.with_granted(scope)
-						.with_auth(Some(auth)),
-				);
+				let pds = self.pds(did.clone(), scope, signed_in);
+				let space = space
+					.map(|upstream| {
+						AccountSpaceTables {
+							package: upstream.space_key()?,
+							tables: TableStore::new(PdsTableStore::new(
+								pds.space(upstream.space_of(did)?)?,
+							)),
+						}
+						.xok::<BevyError>()
+					})
+					.transpose()?;
 				let public = TableStore::new(PdsTableStore::new(pds.public()?));
 				let home = grants_home
 					.then(|| pds.space(home))
@@ -697,52 +1000,54 @@ impl UserSignIn {
 						granted,
 					},
 					home,
+					space,
 				))
 			})
 			.transpose()?;
-		world
-			.with(move |world: &mut World| {
-				let mut global = world.global_mut();
-				let same = global.get::<LandedSession>() == Some(&landed)
-					&& global
-						.get::<UserAccount>()
-						.is_some_and(|held| held.did == account.did);
-				global.insert(account);
-				if same {
-					return;
+		user.with(move |mut user: EntityWorldMut| {
+			#[cfg(not(target_arch = "wasm32"))]
+			user.insert(heard);
+			if is_under_way {
+				account.consent = user
+					.get::<UserAccount>()
+					.and_then(|held| held.consent.clone());
+			}
+			let same = user.get::<LandedSession>() == Some(&landed)
+				&& user
+					.get::<UserAccount>()
+					.is_some_and(|held| held.did == account.did);
+			user.insert(account);
+			if same {
+				return;
+			}
+			user.remove::<(LandedAccount, IdentityChange)>();
+			user.insert(landed);
+			if let Some((pds, public, home, space)) = pds {
+				user.insert((pds, public));
+				if let Some(home) = home {
+					user.insert(home);
 				}
-				global.remove::<(
-					Pds,
-					AccountPublicTables,
-					AccountHomeTables,
-					IdentityChange,
-				)>();
-				global.insert(landed);
-				if let Some((pds, public, home)) = pds {
-					global.insert((pds, public));
-					if let Some(home) = home {
-						global.insert(home);
-					}
+				if let Some(space) = space {
+					user.insert(space);
 				}
+			}
+			user.world_scope(|world| {
 				if let Some(origin) = world.get_resource::<OriginRecords>() {
 					origin.forget_accounts();
 				}
-				world.trigger(UserAccountChanged);
-			})
-			.await;
-		OK
+			});
+			user.trigger(|entity| UserAccountChanged { entity });
+		})
+		.await
 	}
 
-	/// Take the user's account from `world`, a visitor's from then on, the
-	/// session kept as it was.
-	pub fn forget(world: &mut World) {
-		world.global_mut().remove::<(
-			Pds,
-			AccountPublicTables,
-			AccountHomeTables,
-			LandedSession,
-		)>();
-		UserAccount::default().land(world);
+	/// Take the account from `user`, signed out here from then on, the session
+	/// kept as it was.
+	pub fn forget(user: &mut EntityWorldMut) {
+		#[cfg(not(target_arch = "wasm32"))]
+		user.remove::<HeardChanges>();
+		user.remove::<(LandedAccount, LandedSession)>();
+		UserAccount::default().land(user);
 	}
 
 	/// Tell the user why, here and in every tab until the next sign in.
@@ -750,7 +1055,7 @@ impl UserSignIn {
 		self.store
 			.overwrite(&Self::FAILURE, why, None, None)
 			.await?;
-		Self::announce();
+		self.announce();
 		OK
 	}
 
@@ -801,10 +1106,42 @@ impl UserSignIn {
 		OK
 	}
 
-	/// Tell every tab the kept session changed.
-	fn announce() {
-		#[cfg(all(target_arch = "wasm32", feature = "std"))]
-		WebChannel::announce(Self::CHANNEL, WebChannel::WRITTEN);
+	/// Tell every tab, or every connection of one key, that the kept session
+	/// changed.
+	fn announce(&self) {
+		cfg_if! {
+			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
+				WebChannel::announce(Self::CHANNEL, WebChannel::WRITTEN);
+			} else {
+				self.changes.fetch_add(1, Ordering::Relaxed);
+			}
+		}
+	}
+
+	/// System: land what is kept again on whoever it is kept for, each time it
+	/// changes, ie the session their server ended or another connection of
+	/// theirs signed out of.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn follow_changes(
+		mut users: Query<(Entity, &Self, &mut HeardChanges)>,
+		mut commands: Commands,
+	) {
+		for (entity, sign_in, mut heard) in &mut users {
+			let changes = sign_in.changes.load(Ordering::Relaxed);
+			if heard.0 == changes {
+				continue;
+			}
+			heard.0 = changes;
+			let sign_in = sign_in.clone();
+			commands.entity(entity).queue_async(
+				async move |user: AsyncEntity| -> Result {
+					if let Err(err) = sign_in.restore(&user).await {
+						warn!("the user's account was not followed: {err}");
+					}
+					OK
+				},
+			);
+		}
 	}
 
 	/// What the sign in of `state` is kept as.
@@ -817,10 +1154,24 @@ impl UserSignIn {
 	}
 }
 
-/// On the global entity beside its [`UserAccount`]: when the session its
-/// [`Pds`] was landed for was signed in, so one told of twice lands once.
+/// Everything the session of a [`UserAccount`] is landed as, beside it.
+type LandedAccount = (
+	Pds,
+	AccountPublicTables,
+	AccountHomeTables,
+	AccountSpaceTables,
+);
+
+/// Beside its [`UserAccount`]: when the session its [`Pds`] was landed for was
+/// signed in, so one told of twice lands once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
 struct LandedSession(Option<Timestamp>);
+
+/// Beside its [`UserSignIn`]: the changes of what is kept that were made as it
+/// was last landed, so one made since is landed again.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
+pub(crate) struct HeardChanges(u64);
 
 /// The user's session on every call, a session their server ended signing
 /// them out rather than refusing each call to come.
@@ -828,6 +1179,9 @@ struct LandedSession(Option<Timestamp>);
 struct UserAuth {
 	oauth: AtprotoOAuth,
 	sign_in: UserSignIn,
+	/// When a connected person's sign in ends however it is used, `None` for
+	/// one their server alone ends.
+	end: Option<Timestamp>,
 }
 
 impl UserAuth {
@@ -847,9 +1201,13 @@ impl UserAuth {
 impl RequestAuth for UserAuth {
 	fn authorize(&self, request: Request) -> SendBoxedFuture<Result<Request>> {
 		let this = self.clone();
-		Box::pin(
-			async move { this.told(this.oauth.authorize(request).await).await },
-		)
+		Box::pin(async move {
+			if this.end.is_some_and(|end| end < this.sign_in.now()) {
+				this.sign_in.sweep_lapsed().await?;
+				bevybail!("{}", UserSignIn::LAPSED);
+			}
+			this.told(this.oauth.authorize(request).await).await
+		})
 	}
 
 	fn recover(&self, failure: &AuthFailure) -> SendBoxedFuture<Result<bool>> {
@@ -955,7 +1313,10 @@ mod test {
 		let (host, first, world) =
 			page_of(TestPds::spawn_apart(did()).await).await;
 		host.issuer().xpect_not_eq(host.url.clone());
-		first.restore(&world).await.unwrap();
+		first
+			.restore(&UserAccount::of_runtime(&world).await)
+			.await
+			.unwrap();
 		let (visitor, pds) = account(&world).await;
 		visitor.did.xpect_none();
 		pds.xpect_none();
@@ -965,7 +1326,10 @@ mod test {
 
 		// another page, over what the last kept
 		let later = open(&host, first.store.clone());
-		later.restore(&world).await.unwrap();
+		later
+			.restore(&UserAccount::of_runtime(&world).await)
+			.await
+			.unwrap();
 		let (user, pds) = account(&world).await;
 		user.did.xpect_eq(Some(host.did.clone()));
 		user.handle.as_deref().xpect_eq(Some(HANDLE));
@@ -982,7 +1346,10 @@ mod test {
 			.xpect_some();
 
 		later.sign_out().await.unwrap();
-		later.restore(&world).await.unwrap();
+		later
+			.restore(&UserAccount::of_runtime(&world).await)
+			.await
+			.unwrap();
 		let (visitor, pds) = account(&world).await;
 		visitor.did.xpect_none();
 		visitor.failure.xpect_none();
@@ -1034,7 +1401,9 @@ mod test {
 			.await
 			.unwrap();
 		page.finish(&landed).await.unwrap().as_str().xpect_eq(TODOS);
-		page.restore(&world).await.unwrap();
+		page.restore(&UserAccount::of_runtime(&world).await)
+			.await
+			.unwrap();
 		let (user, _) = account(&world).await;
 		user.failure.xpect_none();
 		user.did.xpect_eq(Some(ada));
@@ -1058,7 +1427,10 @@ mod test {
 				)
 				.await
 				.unwrap();
-			sign_in.restore(&world).await.unwrap();
+			sign_in
+				.restore(&UserAccount::of_runtime(&world).await)
+				.await
+				.unwrap();
 			account(&world).await.0
 		};
 		let closed = by(SignInWindow::new(WINDOW, |_| {
@@ -1110,7 +1482,9 @@ mod test {
 		let state = AuthorizationAnswer::of_redirect(&landed).state.unwrap();
 		let denied = format!("{callback}#error=access_denied&state={state}");
 		page.finish(&denied).await.unwrap().as_str().xpect_eq(TODOS);
-		page.restore(&world).await.unwrap();
+		page.restore(&UserAccount::of_runtime(&world).await)
+			.await
+			.unwrap();
 		let (visitor, _) = account(&world).await;
 		visitor.did.xpect_none();
 		visitor
@@ -1155,12 +1529,16 @@ mod test {
 	async fn a_lapsed_session_signs_out() {
 		let (host, page, world) = page().await;
 		sign_in(&page).await;
-		page.restore(&world).await.unwrap();
+		page.restore(&UserAccount::of_runtime(&world).await)
+			.await
+			.unwrap();
 		let pds = account(&world).await.1.unwrap();
 		host.expire_sessions().await;
 		let (collection, record) = like();
 		pds.put_record(&collection, record).await.unwrap_err();
-		page.restore(&world).await.unwrap();
+		page.restore(&UserAccount::of_runtime(&world).await)
+			.await
+			.unwrap();
 		let (visitor, pds) = account(&world).await;
 		visitor.did.xpect_none();
 		visitor
@@ -1177,7 +1555,9 @@ mod test {
 	async fn another_tabs_change_stands() {
 		let (host, page, world) = page().await;
 		sign_in(&page).await;
-		page.restore(&world).await.unwrap();
+		page.restore(&UserAccount::of_runtime(&world).await)
+			.await
+			.unwrap();
 		let pds = account(&world).await.1.unwrap();
 		let session = page.session().await.unwrap().unwrap();
 		session.package.clone().xpect_eq(Some(package()));
@@ -1272,7 +1652,12 @@ mod test {
 			})
 			.await;
 		terminal()
-			.login(&world, HANDLE, SCOPE, package())
+			.login(
+				&UserAccount::of_runtime(&world).await,
+				HANDLE,
+				SCOPE,
+				package(),
+			)
 			.await
 			.unwrap();
 		shown.recv().await.unwrap().xpect_true();
@@ -1283,8 +1668,165 @@ mod test {
 
 		// another terminal, over what the first kept
 		let other = crate::oauth::threaded_world();
-		terminal().restore(&other).await.unwrap();
+		terminal()
+			.restore(&UserAccount::of_runtime(&other).await)
+			.await
+			.unwrap();
 		account(&other).await.0.did.xpect_eq(Some(host.did.clone()));
+	}
+
+	/// Someone connected signs in by the answer their browser shows, pasted
+	/// where they began it and nowhere else, and is known by it on their next
+	/// connection where they asked to be, for two weeks.
+	#[beet_core::test]
+	async fn signs_in_by_a_pasted_answer() {
+		let host = TestPds::spawn(did()).await;
+		host.set_handle(&host.did, HANDLE).await;
+		let scope = format!(
+			"{} {}",
+			AtprotoOAuth::ATPROTO,
+			AtprotoOAuth::package_scope(
+				&UpstreamRecord::new(package()).space_key().unwrap()
+			)
+		);
+		host.publish_client(OAuthPublic::metadata(
+			SITE,
+			"Beetmania",
+			&scope,
+			&[],
+		));
+		let kept = SecretStore::new(MemorySecretStore::default());
+		let connect = || {
+			UserSignIn::connected(Some(SITE.into()), Some(kept.clone()))
+				.with_handles(host.handles())
+				.with_resolver(host.resolver())
+		};
+		let begin = async |sign_in: &UserSignIn| {
+			let url = sign_in
+				.begin_pasted(AtprotoSignIn::public(HANDLE), &scope, package())
+				.await
+				.unwrap();
+			let landed = TestPds::approve(url).await.unwrap().unwrap();
+			landed.as_str().xpect_starts_with(&format!(
+				"{SITE}{}#",
+				OAuthPublic::TERMINAL_CALLBACK_PATH
+			));
+			// the line the page shows
+			landed[landed.find('#').unwrap()..].to_string()
+		};
+
+		let (visitor, other) = (connect(), connect());
+		let answer = begin(&visitor).await;
+		visitor.is_under_way().await.unwrap().xpect_true();
+		other
+			.finish_pasted(&answer, true)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("not the answer");
+		let world = crate::oauth::threaded_world();
+		let user = UserAccount::of_runtime(&world).await;
+		// signed in for the connection alone
+		let signed_in = visitor.finish_pasted(&answer, false).await.unwrap();
+		signed_in.restore(&user).await.unwrap();
+		account(&world).await.0.did.xpect_eq(Some(host.did.clone()));
+		kept.list().await.unwrap().xpect_empty();
+		// an answer is good once
+		visitor.finish_pasted(&answer, true).await.xpect_err();
+
+		// kept for the next, their space for the package and never their home
+		let answer = begin(&other).await;
+		other.finish_pasted(&answer, true).await.unwrap();
+		let world = crate::oauth::threaded_world();
+		let user = UserAccount::of_runtime(&world).await;
+		connect().restore(&user).await.unwrap();
+		account(&world).await.0.did.xpect_eq(Some(host.did.clone()));
+		let (space, has_home) = world
+			.with(|world: &mut World| {
+				let global = world.global_mut();
+				(
+					global.get::<AccountSpaceTables>().cloned().unwrap(),
+					global.contains::<AccountHomeTables>(),
+				)
+			})
+			.await;
+		has_home.xpect_false();
+		space
+			.package
+			.xpect_eq(UpstreamRecord::new(package()).space_key().unwrap());
+		space.tables.store_exists().await.unwrap().xpect_true();
+
+		// let go of past its two weeks, and no sooner
+		connect().sweep_lapsed().await.unwrap().xpect_true();
+		connect()
+			.with_clock(|| {
+				Timestamp::now() + Duration::from_secs(15 * 24 * 60 * 60)
+			})
+			.restore(&user)
+			.await
+			.unwrap();
+		let (lapsed, pds) = account(&world).await;
+		lapsed.did.xpect_none();
+		lapsed.failure.as_deref().xpect_eq(Some(UserSignIn::LAPSED));
+		pds.xpect_none();
+		connect().sweep_lapsed().await.unwrap().xpect_false();
+		// one connected as it ends is refused from then on
+		space.tables.tables().await.xpect_err();
+	}
+
+	/// An answer that comes to nothing leaves whoever was signed in signed in,
+	/// and what another connection of the key changes leaves a sign in under
+	/// way to be finished.
+	#[beet_core::test]
+	async fn a_failed_answer_leaves_them_signed_in() {
+		let host = TestPds::spawn(did()).await;
+		host.set_handle(&host.did, HANDLE).await;
+		let scope = format!(
+			"{} {}",
+			AtprotoOAuth::ATPROTO,
+			AtprotoOAuth::package_scope(
+				&UpstreamRecord::new(package()).space_key().unwrap()
+			)
+		);
+		host.publish_client(OAuthPublic::metadata(
+			SITE,
+			"Beetmania",
+			&scope,
+			&[],
+		));
+		let kept = SecretStore::new(MemorySecretStore::default());
+		let ada = UserSignIn::connected(Some(SITE.into()), Some(kept))
+			.with_handles(host.handles())
+			.with_resolver(host.resolver());
+		let begin = async |scope: &str| {
+			let url = ada
+				.begin_pasted(AtprotoSignIn::public(HANDLE), scope, package())
+				.await
+				.unwrap();
+			let landed = TestPds::approve(url.clone()).await.unwrap().unwrap();
+			(url, landed[landed.find('#').unwrap()..].to_string())
+		};
+		let (_, answer) = begin(&scope).await;
+		ada.finish_pasted(&answer, true).await.unwrap();
+		// one granting no space has none to make
+		let (url, answer) = begin(AtprotoOAuth::ATPROTO).await;
+		let world = crate::oauth::threaded_world();
+		let user = UserAccount::of_runtime(&world).await;
+		UserSignIn::show_consent(&user, Some(url.clone().into())).await;
+		ada.restore(&user).await.unwrap();
+		let (held, _) = account(&world).await;
+		held.did.xpect_eq(Some(host.did.clone()));
+		held.consent.as_deref().xpect_eq(Some(url.as_str()));
+
+		ada.finish_pasted(&answer, true)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("a space of your account");
+		ada.restore(&user).await.unwrap();
+		let (held, _) = account(&world).await;
+		held.did.xpect_eq(Some(host.did.clone()));
+		held.consent.xpect_none();
 	}
 
 	/// A terminal's user with no account begins one at a provider the same
@@ -1299,7 +1841,12 @@ mod test {
 			.with_handles(host.handles())
 			.with_resolver(host.resolver())
 			.with_browser(|url| Box::pin(TestPds::approve(url)))
-			.login_new(&world, &host.url, SCOPE, package())
+			.login_new(
+				&UserAccount::of_runtime(&world).await,
+				&host.url,
+				SCOPE,
+				package(),
+			)
 			.await
 			.unwrap();
 		account(&world).await.0.did.xpect_eq(Some(begun));
@@ -1325,7 +1872,10 @@ mod test {
 				.unwrap();
 			let landed = TestPds::approve(url).await.unwrap().unwrap();
 			sign_in.finish(&landed).await.unwrap();
-			sign_in.restore(&world).await.unwrap();
+			sign_in
+				.restore(&UserAccount::of_runtime(&world).await)
+				.await
+				.unwrap();
 			world
 				.with(|world: &mut World| {
 					world.global_mut().get::<AccountHomeTables>().cloned()

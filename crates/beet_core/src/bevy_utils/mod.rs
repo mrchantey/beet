@@ -47,7 +47,8 @@
 //! `ActionOf` (the entity actions act on, falling back to the tree's root),
 //! [`RecordRef`] (the record fields bind into, ending the walk loudly),
 //! `StoreRef` (the store a subtree reads, falling back to the global
-//! entity's). Whether a relation is inherited is said in its docs, beside its
+//! entity's), [`UserSurfaceRef`] (the surface whose user a tree was built for,
+//! falling back to the runtime's own). Whether a relation is inherited is said in its docs, beside its
 //! fallback, and is independent of its form.
 //!
 //! # Debugging

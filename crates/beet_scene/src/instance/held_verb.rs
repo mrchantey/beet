@@ -49,14 +49,18 @@ impl HeldVerbs {
 		}
 	}
 
-	/// Observer: ask of every control again, now that its user is another
-	/// account or none.
+	/// Observer: ask of each control shown to a user again, now that they are
+	/// another account or none.
 	pub(crate) fn user_account_changed(
-		_ev: On<UserAccountChanged>,
+		ev: On<UserAccountChanged>,
 		controls: Query<Entity, With<AskedOf>>,
+		users: AncestorQuery,
 		mut commands: Commands,
 	) {
-		for control in controls.iter() {
+		for control in controls
+			.iter()
+			.filter(|control| users.lineage(*control).contains(&ev.entity))
+		{
 			commands.entity(control).try_remove::<AskedOf>();
 		}
 	}
@@ -303,7 +307,9 @@ mod test {
 			(None, vec![]),
 		] {
 			world.insert_resource(origin(member));
-			world.trigger(UserAccountChanged);
+			world
+				.global_mut()
+				.trigger(|entity| UserAccountChanged { entity });
 			settle(&mut world).await;
 			let mut shown = shown(&mut world);
 			shown.sort();

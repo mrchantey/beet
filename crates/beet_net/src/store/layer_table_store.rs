@@ -22,19 +22,59 @@ use bevy::ecs::system::SystemParam;
 #[reflect(Component, Default)]
 pub struct SessionTableStore;
 
-/// On the root of a tree built for one session, ie a page a terminal session
-/// shows: that session's tables, which keep its user's records where the
-/// package designates no [`UserTableStore`]. An anonymous terminal has no
-/// device of its user's to keep a space on, so what they save lasts the
-/// session, as its theme does, and the changes text is how they keep it
-/// longer. Found by ancestry, so a [`Draft`](https://docs.rs/beet_scene)
-/// within the tree still holds its edits until they are saved here.
-///
-/// Lent by whatever builds the tree for the session, never authored: the
-/// tables are the session's own, a [`SessionTableStore`] on the surface the
-/// tree is shown on.
+/// On the surface of a terminal session: the session's own tables, in memory
+/// and gone with it, which keep its user's records in the trees built for it
+/// ([`UserSurfaceRef`]) where the package designates no [`UserTableStore`] and no
+/// device of its user's own does ([`DeviceTables`]), and always those of a
+/// [`ConnectedUser`] who is signed out. A [`Draft`](https://docs.rs/beet_scene)
+/// within such a tree still holds its edits until they are saved here.
 #[derive(Debug, Clone, Component)]
-pub struct SessionUserTables(pub TableStore);
+pub struct SurfaceUserTables(pub TableStore);
+
+impl Default for SurfaceUserTables {
+	fn default() -> Self { Self(TableStore::new(InMemoryTableStore::new())) }
+}
+
+/// On the surface of someone connected to a runtime many people use at once,
+/// ie over ssh: their records in the trees built for it ([`UserSurfaceRef`]) are
+/// theirs alone. Signed in, they are kept in their own space for the package
+/// ([`AccountSpaceTables`]), and signed out in the surface's tables
+/// ([`SurfaceUserTables`]), gone as they disconnect. The [`UserTableStore`] the
+/// package designates, the [`DeviceTables`] of the runtime, its
+/// [`HomeTableStore`] and its [`PublicTableStore`] are the runtime's own, so
+/// never read as theirs.
+///
+/// A page still being built as they disconnect is left nobody's
+/// ([`UserlessPage`]), so what it does reaches no records of the runtime's own.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+#[component(on_remove = ConnectedUser::on_remove())]
+#[require(SurfaceUserTables)]
+pub struct ConnectedUser;
+
+impl ConnectedUser {
+	/// The `on_remove` hook: leave each page shown to them nobody's.
+	fn on_remove() -> impl FnOnce(
+		bevy::ecs::world::DeferredWorld,
+		bevy::ecs::lifecycle::HookContext,
+	) {
+		|mut world, cx| {
+			let pages = world
+				.get::<UserSurfaceRefs>(cx.entity)
+				.map(|shows| shows.iter().collect::<Vec<_>>())
+				.unwrap_or_default();
+			for page in pages {
+				world.commands().entity(page).try_insert(UserlessPage);
+			}
+		}
+	}
+}
+
+/// On the root of a page that is no one user's: one a runtime builds once and
+/// shows on every surface at it, ie a chat's, or one whose surface closed as it
+/// was built. The records of a user in it read as their defaults and saving one
+/// is refused.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+pub struct UserlessPage;
 
 /// Designates the [`TableStore`] declared on this entity as the user's home on this
 /// device (design items 135 and 140): records that apply in every package
@@ -112,7 +152,8 @@ impl HomeTableStore {
 ///
 /// Declared by the runtime above whatever package it opens, as
 /// [`HomeTableStore`] is; undeclared, it is the repo of the account the user
-/// is signed in as ([`AccountPublicTables`]).
+/// is signed in as ([`AccountPublicTables`]), as it always is for a
+/// [`ConnectedUser`].
 ///
 /// ```html
 /// <InMemoryTableStore {PublicTableStore}/>
@@ -121,8 +162,8 @@ impl HomeTableStore {
 #[reflect(Component, Default)]
 pub struct PublicTableStore;
 
-/// The public repo of the account a runtime's user is signed in as, on the
-/// global entity beside its [`UserAccount`]: what a
+/// The public repo of the account a user is signed in as, beside its
+/// [`UserAccount`]: what a
 /// `<Collection from="public">` reads and writes where nothing designates a
 /// [`PublicTableStore`]. Lent by the sign in, never authored.
 #[derive(Debug, Clone, Component)]
@@ -135,7 +176,7 @@ pub struct AccountPublicTables {
 }
 
 /// The home the account a runtime's user is signed in as keeps, its own repo
-/// in its [`SpaceRef::home`], on the global entity beside its
+/// in its [`SpaceRef::home`], beside its
 /// [`UserAccount`]: what the [`HomeTableStore`] on this device is synced
 /// with, so what they set on one device they find on another. Lent by a sign
 /// in granted the whole home (`AtprotoOAuth::HOME`), never authored, and
@@ -143,6 +184,19 @@ pub struct AccountPublicTables {
 /// or not.
 #[derive(Debug, Clone, Component, Deref)]
 pub struct AccountHomeTables(pub TableStore);
+
+/// The space a [`ConnectedUser`] keeps for the one package they signed in to,
+/// their own repo in it ([`UpstreamRecord::space_of`]), beside their
+/// [`UserAccount`]: where their records of that package are read and written.
+/// Lent by the sign in, never authored.
+#[derive(Debug, Clone, Component)]
+pub struct AccountSpaceTables {
+	/// The package, by the key of its space
+	/// ([`UpstreamRecord::space_key`]).
+	pub package: Rkey,
+	/// The repo's tables.
+	pub tables: TableStore,
+}
 
 /// What a user granted one package of their public repo, at their own server
 /// as they signed in on its pages: an authorization needing no second one in

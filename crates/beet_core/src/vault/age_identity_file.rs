@@ -101,6 +101,26 @@ impl AgeIdentityFile {
 		fs_ext::write_private(path, self.to_string())?.xok()
 	}
 
+	/// The file at `path`, one holding a fresh identity written there first
+	/// where there is none: a machine's own, ie what a server seals what it
+	/// keeps with.
+	///
+	/// ## Errors
+	/// Errors as [`read`](Self::read) and [`write`](Self::write) do.
+	pub fn read_or_generate(path: impl AsRef<Path>) -> Result<Self> {
+		let path = path.as_ref();
+		if fs_ext::exists(path)? {
+			return Self::read(path);
+		}
+		if let Some(dir) = path.parent() {
+			fs_ext::create_dir_all(dir)?;
+		}
+		let mut file = Self::default();
+		file.push(AgeIdentity::generate());
+		file.write(path)?;
+		file.xok()
+	}
+
 	/// Every identity in the file, in order.
 	pub fn identities(&self) -> impl Iterator<Item = &AgeIdentity> {
 		self.lines.iter().filter_map(|line| match line {

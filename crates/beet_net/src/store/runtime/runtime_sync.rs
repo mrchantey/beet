@@ -212,7 +212,8 @@ impl RuntimeSync {
 	/// `table` and what that was begun from, as the writes telling `to`,
 	/// another copy, to land with the record there: a visitor's records go to
 	/// whoever signs in, and so to their runtime, one from before anything
-	/// marked a change among them.
+	/// marked a change among them. Nothing where `to` keeps records alone, an
+	/// account's own space, which is no copy its runtime is synced with.
 	///
 	/// ## Errors
 	/// Errors where either copy cannot be read.
@@ -222,6 +223,9 @@ impl RuntimeSync {
 		table: &str,
 		row: &StoredRow,
 	) -> Result<Vec<TableWrite>> {
+		if to.is_records_only() {
+			return Vec::new().xok();
+		}
 		let place = Self::place(table, row.key());
 		let mut writes = Vec::new();
 		let edits = from.table::<RuntimeEdit>();
@@ -244,6 +248,22 @@ impl RuntimeSync {
 			}
 		}
 		writes.xok()
+	}
+
+	/// Whether the change `local` holds of the record at `key` of `table` is
+	/// its runtime's to be told of.
+	///
+	/// ## Errors
+	/// Errors where the copy cannot be read.
+	pub async fn is_marked(
+		local: &TableStore,
+		table: &str,
+		key: &TableKey,
+	) -> Result<bool> {
+		local
+			.table::<RuntimeEdit>()
+			.exists(Self::place(table, key))
+			.await
 	}
 
 	/// Whether the copy `local` has asked its runtime after the collection the
@@ -333,7 +353,7 @@ impl RuntimeSync {
 	}
 
 	/// Whether the runtime keeps the record at `key` of `table`.
-	fn is_kept(
+	pub(crate) fn is_kept(
 		collections: &Collections,
 		table: &SmolStr,
 		key: &TableKey,

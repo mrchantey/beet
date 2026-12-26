@@ -4,25 +4,27 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// On a [`UserTableStore`] or a [`HomeTableStore`] while an account is signed
-/// in ([`UserAccount`]): the entity's [`TableStore`] is that account's own
-/// partition of the tables declared there, so two people of one device read,
-/// write and sync nothing of each other's.
+/// On a [`UserTableStore`], a package's [`DeviceTables`] or a
+/// [`HomeTableStore`] while an account is signed in ([`UserAccount`]): the
+/// entity's [`TableStore`] is that account's own partition of the tables
+/// declared there, so two people of one device read, write and sync nothing of
+/// each other's.
 ///
 /// - **A visitor's** are the declared tables themselves, shown again once
 ///   the account signs out.
-/// - **What a visitor made** of a package's goes with them as they sign in,
-///   moved to the account's tables, so signing in to keep some work keeps it.
-///   A row the account already holds otherwise stays the visitor's. What
-///   nobody's home holds applies everywhere, so it is offered instead
-///   ([`HomeOffer`]), and never taken unasked.
+/// - **What a visitor made** in tables a package designates goes with them as
+///   they sign in, moved to the account's tables, so signing in to keep some
+///   work keeps it. A row the account already holds otherwise stays the
+///   visitor's. What nobody's home holds applies everywhere, and a
+///   terminal's device kept what it did without their signing in, so either
+///   is offered instead ([`DeviceOffer`]), and never taken unasked.
 /// - **An account's home** is synced with the one the account keeps
 ///   ([`HomeSync`]).
 /// - **Tables that keep no partitions** are an account's already, ie a
 ///   [`PackageSpaceStore`]'s, and are left as they are.
 ///
-/// A runtime of many people's, ie a server, signs nobody in and so never has
-/// one.
+/// A runtime of many people's, ie a server, signs each in on their own
+/// surface instead ([`ConnectedUser`]) and so never has one.
 #[derive(Debug, Clone, Component)]
 pub(crate) struct AccountTables {
 	/// The tables declared, a visitor's.
@@ -32,8 +34,8 @@ pub(crate) struct AccountTables {
 }
 
 impl AccountTables {
-	/// Observer: keep tables designated by a `Designation`, a
-	/// [`UserTableStore`] or a [`HomeTableStore`], for whoever is signed in
+	/// Observer: keep tables marked by a `Designation`, a [`UserTableStore`],
+	/// a [`DeviceTablesOf`] or a [`HomeTableStore`], for whoever is signed in
 	/// as they land, ie once a page's package loads or its store is declared
 	/// anew.
 	pub(crate) fn landed<Designation: Component>(
@@ -64,7 +66,7 @@ impl AccountTables {
 			_ => store.clone(),
 		};
 		// the last account's sync and offer end with it
-		entity.remove::<(HomeSync, HomeOffer)>();
+		entity.remove::<(HomeSync, DeviceOffer)>();
 		let (did, pds, upstream) = entity.world_scope(|world| {
 			let global = world.global_mut();
 			(
@@ -77,11 +79,20 @@ impl AccountTables {
 					.map(|tables| tables.0.clone()),
 			)
 		});
+		// what is kept here for nobody, asked about rather than brought
+		let held = match (
+			entity.contains::<HomeTableStore>(),
+			entity.contains::<DeviceTablesOf>(),
+		) {
+			(true, _) => Some(DeviceHeld::Settings),
+			(_, true) => Some(DeviceHeld::Saves),
+			_ => None,
+		};
 		let account = did.map(|did| {
 			PartitionId::of_account(&did).and_then(|id| visitor.partition(id))
 		});
-		match account {
-			Some(Ok(local)) if entity.contains::<HomeTableStore>() => {
+		match (account, held) {
+			(Some(Ok(local)), Some(held)) => {
 				let (account, writes) = TableWrites::of(local.clone());
 				entity.insert((
 					Self {
@@ -96,14 +107,15 @@ impl AccountTables {
 					HomeSync::start(
 						&mut entity,
 						pds,
-						HomeOffer::new(visitor, account),
+						DeviceOffer::new(held, visitor, account),
 						local,
 						writes,
-						upstream,
+						// the home alone is synced as it is kept
+						upstream.filter(|_| held == DeviceHeld::Settings),
 					);
 				}
 			}
-			Some(Ok(account)) => {
+			(Some(Ok(account)), None) => {
 				entity.insert((
 					Self {
 						visitor: visitor.clone(),
@@ -120,24 +132,69 @@ impl AccountTables {
 				});
 			}
 			// an account's repo, which has no visitor's rows to keep apart
-			Some(Err(err)) => {
+			(Some(Err(err)), _) => {
 				debug!("the user's tables are kept as declared: {err}")
 			}
-			None if store.same(&visitor) => {}
-			None => {
+			(None, _) if store.same(&visitor) => {}
+			(None, _) => {
 				entity.insert(visitor);
 			}
 		}
 	}
 
+	/// Move what `surface`'s user, a [`ConnectedUser`], saved signed out to
+	/// the space they signed in to, where they have, telling them what stays
+	/// behind and goes as they disconnect, then show them what is
+	/// theirs.
+	pub(crate) fn bring_session(mut surface: EntityWorldMut) {
+		let user = surface.id();
+		surface.world_scope(|world| SpaceVerbs::read_again_of(world, user));
+		let (Some(session), Some(space)) = (
+			surface.get::<SurfaceUserTables>().cloned(),
+			surface.get::<AccountSpaceTables>().cloned(),
+		) else {
+			return;
+		};
+		surface.run_async(async move |surface: AsyncEntity| -> Result {
+			let brought = Self::bring(&session.0, &space.tables).await;
+			let failure = brought.as_ref().err().map(|err| {
+				SmolStr::from(format!(
+					"some of what you saved before signing in was not taken \
+					 to your account and goes as you disconnect: {err}"
+				))
+			});
+			surface
+				.world()
+				.with(move |world: &mut World| {
+					if let Some(failure) = failure
+						&& let Some(mut account) =
+							world.get_mut::<UserAccount>(user)
+					{
+						account.failure = Some(failure);
+					}
+					SpaceVerbs::read_again_of(world, user)
+				})
+				.await;
+			brought.map(drop)
+		});
+	}
+
 	/// Move the rows of `visitor` to `account`, answering whether any was,
 	/// one the account holds another version of left where it is.
+	///
+	/// ## Errors
+	/// Errors where a store cannot be read, and once every other row is moved
+	/// where one was refused, which stays with the visitor: `account` refused
+	/// it, or it is one a package's runtime keeps and `account` a space of the
+	/// user's own.
 	pub(crate) async fn bring(
 		visitor: &TableStore,
 		account: &TableStore,
 	) -> Result<bool> {
 		let synced = LayerSync::tables();
 		let mut is_moved = false;
+		let mut refusal = None;
+		let mut refused = HashSet::<SmolStr>::default();
 		// what a visitor last synced says nothing of an account's sync, and
 		// kept would read the rows moved as rows removed
 		#[cfg(feature = "json")]
@@ -155,6 +212,23 @@ impl AccountTables {
 			}
 			for row in visitor.scan_all(table.as_str(), default()).await? {
 				let (key, cid) = (row.key().clone(), row.cid().clone());
+				let is_mark = table.as_str() == SeededMark::COLLECTION.as_str();
+				if is_mark && refused.contains(key.as_str()) {
+					continue;
+				}
+				#[cfg(feature = "json")]
+				if account.is_records_only()
+					&& RuntimeSync::is_marked(visitor, &table, &key).await?
+				{
+					refusal.get_or_insert_with(|| {
+						bevyhow!(
+							"`{table}` is kept by its package's runtime, \
+							 never in an account's own space: save it in a \
+							 browser instead"
+						)
+					});
+					continue;
+				}
 				let mut gone = vec![TableWrite::Remove {
 					table: table.clone().into(),
 					key: key.clone(),
@@ -188,7 +262,12 @@ impl AccountTables {
 								continue;
 							}
 						}
-						Err(err) => return Err(err),
+						// the rest of what they saved goes all the same
+						Err(err) => {
+							refused.insert(table.clone());
+							refusal.get_or_insert(err);
+							continue;
+						}
 					}
 				}
 				// another tab signed in at once may have taken it already
@@ -200,7 +279,10 @@ impl AccountTables {
 				}
 			}
 		}
-		is_moved.xok()
+		match refusal {
+			Some(err) => Err(err),
+			None => is_moved.xok(),
+		}
 	}
 }
 
@@ -302,6 +384,85 @@ mod test {
 		}
 	}
 
+	/// A space of the user's own is given their records and nothing a sync
+	/// keeps for itself: one a runtime keeps stays with the visitor, who is
+	/// told so before they save it and as they sign in, and is refused there
+	/// after.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn brings_records_alone_to_a_space() {
+		let visitor = store();
+		let space = TableStore::new(PdsTableStore::new(Pds::temp()));
+		let decl = |name: &str, kept: RecordsKept| {
+			let mut decl = CollectionDecl::table(
+				Nsid::parse(name).unwrap(),
+				RecordKeyKind::Any,
+				ValueSchema::Any,
+			);
+			decl.owner = Owner::User;
+			decl.kept = kept;
+			decl
+		};
+		let collections = Collections(vec![
+			decl("org.beet.beetmania.bed", default()),
+			decl("org.beet.beetmania.note", RecordsKept::Runtime),
+		]);
+		let [bed, note] = ["bed", "note"].map(|name| {
+			RecordId::named(
+				Nsid::parse(&format!("org.beet.beetmania.{name}")).unwrap(),
+				Rkey::SELF,
+			)
+		});
+		let records_of = |store: &TableStore| {
+			Records::user(store.clone()).with_collections(&collections)
+		};
+		// signed out over ssh, the tables of their surface
+		let mut world = (AsyncPlugin, StorePlugin).into_world();
+		let surface = world
+			.spawn((ConnectedUser, SurfaceUserTables(visitor.clone())))
+			.id();
+		let page = world.spawn(UserSurfaceRef(surface)).id();
+		let connected = world
+			.with_state::<RecordsQuery, _>(|query| query.of(page))
+			.unwrap()
+			.with_collections(&collections);
+		connected
+			.save_place(&bed)
+			.xpect_eq(Some(SavePlace::Surface));
+		connected
+			.save_place(&note)
+			.xpect_eq(Some(SavePlace::SurfaceAlone));
+		for id in [&bed, &note] {
+			connected
+				.put(id, value!({ "title": "beets" }))
+				.await
+				.unwrap();
+		}
+		AccountTables::bring(&visitor, &space)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`org.beet.beetmania.note` is kept by");
+		for (store, held, left) in
+			[(&space, "bed", "note"), (&visitor, "note", "bed")]
+		{
+			for (name, is_held) in [(held, true), (left, false)] {
+				store
+					.get(format!("org.beet.beetmania.{name}").as_str(), "self")
+					.await
+					.unwrap()
+					.is_some()
+					.xpect_eq(is_held);
+			}
+		}
+		records_of(&space)
+			.put(&note, value!({ "title": "beets" }))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("kept by its package's runtime");
+	}
+
 	/// What a visitor made before the package's runtime kept its collection
 	/// reaches the runtime of an account that asked after it already.
 	#[cfg(feature = "json")]
@@ -353,6 +514,26 @@ mod test {
 			.pushed
 			.len()
 			.xpect_eq(1);
+	}
+
+	/// One record an account refuses costs the visitor no other, and stays
+	/// with them.
+	#[beet_core::test]
+	async fn brings_the_rest_past_a_refusal() {
+		const NOTE: &str = "org.beet.beetmania.note";
+		let visitor = store();
+		let space = TableStore::new(PdsTableStore::new(Pds::temp()));
+		// a table that is no collection, which a space refuses
+		for table in ["bed", NOTE] {
+			let record = value!({ "$type": table, "title": "beets" });
+			let row = StoredRow::new("self", Row::from_value(record).unwrap())
+				.unwrap();
+			put(&visitor, table, row).await;
+		}
+		AccountTables::bring(&visitor, &space).await.unwrap_err();
+		space.get(NOTE, "self").await.unwrap().xpect_some();
+		visitor.get(NOTE, "self").await.unwrap().xpect_none();
+		visitor.get("bed", "self").await.unwrap().xpect_some();
 	}
 
 	/// A seed's mark is brought after the records it says are there, wherever

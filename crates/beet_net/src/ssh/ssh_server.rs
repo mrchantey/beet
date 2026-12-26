@@ -118,7 +118,8 @@ impl SshCredentials {
 #[derive(Clone, Component)]
 #[component(on_add = on_add)]
 pub struct SshServer {
-	/// The port to bind to. `None` means the OS will assign a port.
+	/// The port to bind to, `None` or `0` for one the OS assigns, which is
+	/// set here once it listens.
 	pub port: Option<u16>,
 	/// The host address to bind to. Defaults to `[127, 0, 0, 1]` (localhost); use
 	/// `[0, 0, 0, 0]` to listen on all interfaces (required for deployed servers).
@@ -130,6 +131,16 @@ pub struct SshServer {
 	/// log in, beside any [`credentials`](Self::credentials). When `None` the
 	/// listener reads the file an [`SshAuthorizedKeys`] on its entity names.
 	pub authorized_keys: Option<String>,
+	/// Whether each client is asked for a public key, so a person is known
+	/// again on their next visit by the one they proved ([`SshPeerInfo::key`]),
+	/// `false` by default.
+	///
+	/// A client tries to log in with nothing first, and an open server
+	/// letting it in would never see a key. Asking refuses that first try, so
+	/// the client offers what keys it has, and one with none is let in by a
+	/// `keyboard-interactive` login of no questions. Who may log in is the
+	/// same either way.
+	pub ask_key: bool,
 	/// How long a connection may go without traffic before the transport drops
 	/// it, [`DEFAULT_IDLE_TIMEOUT`] by default.
 	///
@@ -174,6 +185,7 @@ impl std::fmt::Debug for SshServer {
 				},
 			)
 			.field("authorized_keys", &self.authorized_keys.is_some())
+			.field("ask_key", &self.ask_key)
 			.field("idle_timeout", &self.idle_timeout)
 			.field("pty_timeout", &self.pty_timeout)
 			.field("host_key", &self.host_key)
@@ -220,6 +232,7 @@ impl SshServer {
 			host,
 			credentials: None,
 			authorized_keys: None,
+			ask_key: false,
 			idle_timeout: DEFAULT_IDLE_TIMEOUT,
 			pty_timeout: None,
 			host_key: None,
@@ -249,6 +262,12 @@ impl SshServer {
 		authorized_keys: impl Into<String>,
 	) -> Self {
 		self.authorized_keys = Some(authorized_keys.into());
+		self
+	}
+
+	/// Asks each client for a public key, see [`ask_key`](Self::ask_key).
+	pub fn with_ask_key(mut self) -> Self {
+		self.ask_key = true;
 		self
 	}
 
@@ -336,19 +355,60 @@ impl SshHostKey {
 	/// under every feature set stores this one.
 	pub const DEBUG: &'static str = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZWQyNTUxOQAAACBUG35nYe8356vXPMw3zqK4+Q9H1/XX4UuCrbu2tQrSZAAAAIjdqOuF3ajrhQAAAAtzc2gtZWQyNTUxOQAAACBUG35nYe8356vXPMw3zqK4+Q9H1/XX4UuCrbu2tQrSZAAAAEDSBMO7QAGg41Elgt3IFRQGvS69bvIuQ7eNMcDGmcM9K1Qbfmdh7zfnq9c8zDfOorj5D0fX9dfhS4Ktu7a1CtJkAAAAAAECAwQF";
 
-	/// `encoded` as a host key, checked to parse wherever this build can serve
+	/// `encoded` as a host key, checked to parse wherever this build speaks
 	/// ssh, so a malformed key fails whoever declared it rather than the
 	/// listener later.
 	pub fn parse(encoded: impl Into<String>) -> Result<Self> {
 		let key = Self(encoded.into());
-		#[cfg(all(feature = "russh_server", not(target_arch = "wasm32")))]
-		super::impl_russh_server::parse_host_key(&key.0)?;
+		#[cfg(all(
+			any(feature = "russh_client", feature = "russh_server"),
+			not(target_arch = "wasm32")
+		))]
+		key.private_key()?;
 		key.xok()
 	}
 
-	/// The key as given, for the listener to parse.
-	#[allow(unused)]
-	pub(crate) fn encoded(&self) -> &str { &self.0 }
+	/// A key of its own, unlike any other's.
+	///
+	/// ## Errors
+	/// Errors where the operating system gives no randomness.
+	#[cfg(all(feature = "russh_server", not(target_arch = "wasm32")))]
+	pub fn generate() -> Result<Self> {
+		super::impl_russh_server::random_key()?
+			.to_openssh(russh::keys::ssh_key::LineEnding::LF)?
+			.to_string()
+			.xmap(Self)
+			.xok()
+	}
+
+	/// The key itself, read from the file `ssh-keygen` writes (its PEM armor),
+	/// or from base64 of either that file or the binary encoding inside it.
+	/// Whitespace in base64 is ignored, so wrapped `base64` output reads too.
+	#[cfg(all(
+		any(feature = "russh_client", feature = "russh_server"),
+		not(target_arch = "wasm32")
+	))]
+	pub(crate) fn private_key(&self) -> Result<russh::keys::PrivateKey> {
+		use base64::prelude::*;
+		use russh::keys::PrivateKey;
+		const PEM_PREFIX: &str = "-----BEGIN";
+		let value = self.0.trim();
+		let bytes = if value.starts_with(PEM_PREFIX) {
+			value.as_bytes().to_vec()
+		} else {
+			// base64's no_std DecodeError lacks a std::error::Error impl, so render
+			// it into a message rather than relying on the `?`/`From<Error>` path.
+			BASE64_STANDARD
+				.decode(value.split_whitespace().collect::<String>())
+				.map_err(|err| bevyhow!("{err}"))?
+		};
+		if bytes.starts_with(PEM_PREFIX.as_bytes()) {
+			PrivateKey::from_openssh(&bytes)
+		} else {
+			PrivateKey::from_bytes(&bytes)
+		}?
+		.xok()
+	}
 
 	/// The key `entity` declares through its [`SshHostKeyRef`], `None` when it
 	/// declares none or its [`StoredSecret`] holds none and allows that (the
@@ -497,7 +557,11 @@ mod tests {
 	/// a fixed sleep cannot promise on a loaded machine.
 	async fn connect_then_disconnect(addr: &str) {
 		poll_ext::poll_result_async_with(
-			async || SshSession::connect_raw(addr, None, None).await.map(drop),
+			async || {
+				SshSession::connect_raw(addr, None, None, None)
+					.await
+					.map(drop)
+			},
 			Duration::from_secs(2),
 			Duration::from_millis(20),
 		)
@@ -827,7 +891,8 @@ mod tests {
 
 		// wrong password — should fail
 		let result =
-			SshSession::connect_raw(&addr, Some("admin"), Some("wrong")).await;
+			SshSession::connect_raw(&addr, Some("admin"), Some("wrong"), None)
+				.await;
 		result.xpect_err();
 	}
 
@@ -835,12 +900,14 @@ mod tests {
 	/// another key, no key and a password.
 	#[beet_core::test]
 	async fn authorized_keys_alone_log_in() {
-		use crate::ssh::impl_russh_server::parse_host_key;
 		use russh::keys::PrivateKey;
 		use russh::keys::PrivateKeyWithHashAlg;
 		use std::sync::Arc;
 
-		let held = parse_host_key(SshHostKey::DEBUG).unwrap();
+		let held = SshHostKey::parse(SshHostKey::DEBUG)
+			.unwrap()
+			.private_key()
+			.unwrap();
 		let (server, on_spawn) = SshServer::new_test();
 		let server = server.with_authorized_keys(format!(
 			"# mine\n{} laptop\n",
@@ -883,8 +950,8 @@ mod tests {
 					&[7; 32],
 				),
 			)),
-			SshSession::connect_raw(&addr, None, None),
-			SshSession::connect_raw(&addr, Some("me"), Some("password")),
+			SshSession::connect_raw(&addr, None, None, None),
+			SshSession::connect_raw(&addr, Some("me"), Some("password"), None),
 		)
 		.await;
 		other.xpect_false();
@@ -892,17 +959,65 @@ mod tests {
 		password.xpect_err();
 	}
 
+	/// Asked for a key, a client is known by the one it proved, and one with
+	/// none still gets in, known by nothing, its user name included.
+	#[beet_core::test]
+	async fn a_proven_key_names_its_holder() {
+		let held = SshHostKey::parse(SshHostKey::DEBUG).unwrap();
+		let expected = held
+			.private_key()
+			.unwrap()
+			.public_key()
+			.fingerprint(default())
+			.to_string();
+		let (server, on_spawn) = SshServer::new_test();
+		let server = server.with_ask_key();
+		let addr = server.local_address();
+		let peers: Store<Vec<SshPeerInfo>> = default();
+		std::thread::spawn(move || {
+			let mut app = App::new();
+			app.add_plugins((MinimalPlugins, SshServerPlugin));
+			app.add_observer(
+				move |ev: On<SshRecv>, query: Query<&SshPeerInfo>| {
+					if let (SshEvent::Connect, Ok(peer)) =
+						(ev.event().inner(), query.get(ev.target()))
+					{
+						peers.push(peer.clone());
+					}
+				},
+			);
+			app.world_mut().spawn((server, on_spawn));
+			app.run();
+		});
+		// one with no key, then one holding a key of the same user name
+		SshSession::connect_raw(&addr, Some("mallory"), None, None)
+			.await
+			.xpect_ok();
+		// offered only once refused with none, as `ssh` does
+		SshSession::connect_raw(&addr, Some("mallory"), None, Some(held))
+			.await
+			.unwrap();
+		poll_until(|| peers.len() == 2, "both should connect").await;
+		let known = peers
+			.get()
+			.iter()
+			.map(|peer| peer.key.as_ref().map(ToString::to_string))
+			.collect::<Vec<_>>();
+		known.xpect_eq(vec![None, Some(expected)]);
+	}
+
 	/// Keys that cannot be read or enforced are an error, never an open
 	/// server.
 	#[beet_core::test]
 	async fn unreadable_authorized_keys_are_refused() {
 		use crate::ssh::impl_russh_server::parse_authorized_keys;
-		let key =
-			crate::ssh::impl_russh_server::parse_host_key(SshHostKey::DEBUG)
-				.unwrap()
-				.public_key()
-				.to_openssh()
-				.unwrap();
+		let key = SshHostKey::parse(SshHostKey::DEBUG)
+			.unwrap()
+			.private_key()
+			.unwrap()
+			.public_key()
+			.to_openssh()
+			.unwrap();
 		parse_authorized_keys(&key).unwrap().len().xpect_eq(1);
 		parse_authorized_keys("# none\n").xpect_err();
 		parse_authorized_keys("ssh-ed25519 nonsense\n").xpect_err();

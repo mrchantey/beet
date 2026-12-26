@@ -376,30 +376,27 @@ impl Inspection {
 		reach: UserReach,
 		edited: Map,
 	) -> Result {
-		if reach == UserReach::Site {
-			for key in edited.keys() {
-				let field = FieldPath::new([key.clone()]);
-				UserPlace::release(world, entity, &aimed.def, &field).await;
-			}
-		}
-		Self::place(world, aimed, reach)
+		Self::place(world, entity, aimed, reach)
 			.await?
-			.edit(|fields| {
-				for (key, value) in edited {
-					fields.as_map_mut()?.insert(key, value);
-				}
-				OK
-			})
+			.set(edited)
 			.await
 	}
 
-	/// Where the fields set at `reach` of the component `aimed` names are kept.
+	/// Where the fields the user of the form `entity` sets at `reach` of the
+	/// component `aimed` names are kept.
 	async fn place(
 		world: &AsyncWorld,
+		entity: Entity,
 		aimed: &ComponentInReach,
 		reach: UserReach,
 	) -> Result<UserPlace> {
-		UserPlace::of(world, aimed.target, aimed.def.clone(), reach).await
+		UserPlace::of(
+			&world.entity(entity),
+			aimed.target,
+			aimed.def.clone(),
+			reach,
+		)
+		.await
 	}
 
 	/// Leave `err` in the form's note, or clear it.
@@ -448,24 +445,11 @@ fn reset_fields(
 	let reach = Inspection::reach(record);
 	commands.queue_async_local(async move |world: AsyncWorld| -> Result {
 		let reset = async {
-			let place = Inspection::place(&world, &aimed, reach).await?;
+			let place =
+				Inspection::place(&world, entity, &aimed, reach).await?;
 			match reset {
-				InspectorReset::Field(key) => {
-					place
-						.edit(|fields| {
-							fields.as_map_mut()?.remove(&key);
-							OK
-						})
-						.await
-				}
-				InspectorReset::All => {
-					place
-						.edit(|fields| {
-							fields.as_map_mut()?.clear();
-							OK
-						})
-						.await
-				}
+				InspectorReset::Field(key) => place.unset(key).await,
+				InspectorReset::All => place.replace(default()).await,
 			}
 		}
 		.await;
@@ -552,10 +536,13 @@ mod test {
 		let main = themed(world);
 		let fields =
 			UserFields::new(world, main, DefId::of::<Theme>(), reach).unwrap();
-		let records = world
-			.with_state::<RecordsQuery, _>(|query| query.of(root))
-			.unwrap();
-		Value::Map(fields.read(&records).await.unwrap())
+		world
+			.run_async_local_then(async move |world| {
+				fields.read(&world.entity(root)).await
+			})
+			.await
+			.unwrap()
+			.xmap(Value::Map)
 	}
 
 	/// The reset button `reset` names.
