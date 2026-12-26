@@ -152,6 +152,8 @@ async fn start_tui(
 				.spawn((
 					StdioTerminal::default(),
 					PageHost::bundle(terminal_ext::size()),
+					// whoever is at the process's own terminal runs it
+					SurfaceCaller(Caller::Package),
 					SessionTheme::layer(),
 					ScopeOf(router),
 					ChildOf(server),

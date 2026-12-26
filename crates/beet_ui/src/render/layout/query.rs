@@ -34,6 +34,8 @@ pub(crate) struct CharcellNodeData<'a> {
 	kitty: Option<&'a KittyImage>,
 	aspect: Option<&'a IntrinsicAspect>,
 	drawing: Option<&'a CellDrawing>,
+	picture: Option<&'a PixelFrame>,
+	subject: Option<ViewContent<'a>>,
 	focused: bool,
 	typing: bool,
 }
@@ -158,14 +160,68 @@ impl CharcellNodeData<'_> {
 	/// The picture this replaced box is painted as, in character cells.
 	pub fn cell_drawing(&self) -> Option<&CellDrawing> { self.drawing }
 
+	/// The picture this `<img>` is drawn from on a surface of pixels, if
+	/// attached.
+	pub fn picture(&self) -> Option<&PixelFrame> { self.picture }
+
+	/// What the subject this view shows gives it, `None` for any other node
+	/// and before the subject gives anything.
+	pub fn view_content(&self) -> Option<ViewContent<'_>> { self.subject }
+
+	/// The units of `surface` what the subject of this view gives takes,
+	/// whatever the view's own box, see [`view_content`](Self::view_content).
+	pub fn view_content_size(&self, surface: SurfaceContext) -> Option<UVec2> {
+		self.subject.map(|content| {
+			ContentUnit::new(content, self, surface).to_surface(content.size())
+		})
+	}
+
+	/// The box the raster this node is painted as takes within `bounds`, a
+	/// missing axis of `width` and `height` following its aspect: a
+	/// terminal's [`KittyImage`] or a panel's [`picture`](Self::picture),
+	/// `None` for any other node.
+	pub fn raster_size(
+		&self,
+		width: Option<u32>,
+		height: Option<u32>,
+		bounds: CellBounds,
+	) -> Option<UVec2> {
+		match (self.kitty, self.picture) {
+			(Some(image), _) => {
+				Some(image.cell_size_constrained(width, height, bounds))
+			}
+			(None, Some(picture)) => {
+				// a pixel each where neither axis is set, narrowed to its
+				// column
+				let natural = picture.size();
+				let width = width.or_else(|| {
+					height.is_none().then(|| natural.x.min(bounds.cols))
+				});
+				IntrinsicAspect(natural.as_vec2())
+					.size(width, height, bounds.cols)
+					.xsome()
+			}
+			(None, None) => None,
+		}
+	}
+
 	/// Whether this node is a raster with no explicit `width`: a replaced box
 	/// layout contains within its column and its scroll port, so it is never
 	/// overflow of the rect it is given (its measured [`IntrinsicSize`] is the
 	/// raster bounded only by the viewport), and a scroll container around it
 	/// reserves no gutter for it.
 	pub fn is_auto_width_raster(&self) -> bool {
-		self.kitty.is_some()
+		(self.kitty.is_some() || self.picture.is_some())
 			&& self.box_style.is_none_or(|style| style.width.is_none())
+	}
+
+	/// The size this node asks of a scroll container around it past the rect
+	/// it was given: none for a view, which clips or scrolls its own content.
+	pub fn overflow_size(&self) -> UVec2 {
+		match self.subject {
+			Some(_) => UVec2::ZERO,
+			None => self.intrinsic_size(),
+		}
 	}
 	/// Flexbox config from the layout style.
 	pub fn flexbox(&self) -> &FlexBox { &self.layout_style().flex_box }
@@ -313,14 +369,27 @@ pub(crate) struct CharcellTree<'w, 's> {
 	// transparent grouping wrappers spliced out of the flow (see
 	// [`WrapperQuery`]).
 	wrappers: WrapperQuery<'w, 's>,
-	// boxes painted as a picture, whose children are what it was drawn from.
-	pictures: Query<'w, 's, (), Or<(With<KittyImage>, With<CellDrawing>)>>,
+	// boxes painted as a picture, whose children are what it was drawn from,
+	// or as what a subject gives, whose children stand in for it while it is
+	// gone.
+	pictures: Query<
+		'w,
+		's,
+		(),
+		Or<(
+			With<KittyImage>,
+			With<CellDrawing>,
+			With<PixelFrame>,
+			With<SubjectRef>,
+		)>,
+	>,
 }
 
 impl CharcellTree<'_, '_> {
 	/// Resolved children of `entity`: holders replaced by their referents and
 	/// tag-less grouping wrappers spliced out so their children are hoisted.
-	/// A box painted as a picture has none, ie an `<svg>`'s shapes and text.
+	/// A box painted as a picture has none, ie an `<svg>`'s shapes and text,
+	/// nor has a view while its subject is here.
 	fn children(&self, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
 		let mut out = Vec::new();
 		if self.pictures.contains(entity) {
@@ -420,9 +489,13 @@ pub(crate) struct CharcellQuery<'w, 's> {
 				Option<&'static KittyImage>,
 				Option<&'static IntrinsicAspect>,
 				Option<&'static CellDrawing>,
+				Option<&'static PixelFrame>,
+				Option<&'static SubjectRef>,
 			),
 		),
 	>,
+	// what the subject of each view gives it
+	subjects: Query<'w, 's, SubjectContent>,
 	// the flow `child_nodes` reads, shared with every phase's traversal.
 	tree: CharcellTree<'w, 's>,
 	// the focused entity, so a control can paint its caret. Gated with [`Focus`]
@@ -440,6 +513,16 @@ impl CharcellQuery<'_, '_> {
 			.get(entity)
 			.map(|element| element.colspan().max(1))
 			.unwrap_or(1)
+	}
+
+	/// What `entity` is called where it cannot be shown: its `aria-label`,
+	/// else its `title`.
+	pub fn label(&self, entity: Entity) -> Option<String> {
+		let element = self.elements.get(entity).ok()?;
+		["aria-label", "title"]
+			.into_iter()
+			.map(|name| element.attribute_string(name))
+			.find(|label| !label.is_empty())
 	}
 
 	/// Whether `entity` holds keyboard focus. Always false without the `keyboard`
@@ -471,7 +554,7 @@ impl CharcellQuery<'_, '_> {
 			position,
 			scrollbar,
 			transition,
-			(kitty, aspect, drawing),
+			(kitty, aspect, drawing, picture, subject),
 		) = self.nodes.get(entity)?;
 		Ok(CharcellNodeData {
 			intrinsic_size,
@@ -491,6 +574,10 @@ impl CharcellQuery<'_, '_> {
 			kitty,
 			aspect,
 			drawing,
+			picture,
+			subject: subject
+				.and_then(|subject| self.subjects.get(subject.subject()).ok())
+				.and_then(ViewContent::of),
 			focused: self.is_focused(entity),
 			typing: self.cells.contains(entity),
 		})

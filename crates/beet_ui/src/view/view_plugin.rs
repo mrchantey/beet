@@ -1,0 +1,80 @@
+//! [`ViewPlugin`], views and their subjects.
+use super::*;
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// Shows subjects in views: finds each view its subject, keeps the lease its
+/// owner's and offers the subject the leasing view's size.
+///
+/// Every surface has it, by [`SurfaceLayoutPlugin`](crate::prelude::SurfaceLayoutPlugin).
+#[derive(Default)]
+pub struct ViewPlugin;
+
+impl Plugin for ViewPlugin {
+	fn build(&self, app: &mut App) {
+		app.register_type::<Subject>()
+			.register_type::<OfferedSize>()
+			.register_type::<View>()
+			.register_type::<SubjectRef>()
+			.register_type::<SubjectRefs>()
+			.add_observer(view::find_subject)
+			.add_observer(view::find_views)
+			.add_observer(view::lose_subject)
+			.add_observer(lease::show_lease)
+			.add_observer(lease::show_no_lease)
+			.add_observer(lease::drop_lease_with_subject)
+			.add_observer(lease::take_on_activate)
+			.add_systems(
+				PostParseTree,
+				view_content::offer_sizes.after(SurfaceLayoutSet),
+			);
+		#[cfg(feature = "action")]
+		app.register_type::<TakeLease>()
+			.register_type::<GiveUpLease>();
+	}
+}
+
+/// Hands each subject the input of the focused view holding its lease, ahead
+/// of everything else reading it, in [`ViewInputSet`].
+///
+/// Wherever there is focus there is this, by [`FocusPlugin`].
+#[cfg(feature = "keyboard")]
+#[derive(Default)]
+pub struct ViewInputPlugin;
+
+/// [`PreUpdate`] set taking a view's input out of its surface's streams,
+/// which whatever writes them comes before.
+#[cfg(feature = "keyboard")]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+pub struct ViewInputSet;
+
+#[cfg(feature = "keyboard")]
+impl Plugin for ViewInputPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<LeaveView>()
+			.add_observer(view_input::leave_view)
+			.add_observer(view_input::release_held::<LeaseHolderOf>)
+			.add_observer(view_input::release_held::<Focus>)
+			.configure_sets(
+				PreUpdate,
+				ViewInputSet
+					.after(ResolveClaimsSet)
+					.before(bevy::input::InputSystems),
+			)
+			.add_systems(
+				PreUpdate,
+				view_input::take_view_keys.in_set(ViewInputSet),
+			);
+		view_input::install_view_bindings(app);
+		#[cfg(feature = "pointer")]
+		app.add_message::<bevy::window::CursorMoved>()
+			.add_message::<bevy::input::mouse::MouseButtonInput>()
+			.add_message::<bevy::input::mouse::MouseWheel>()
+			.add_systems(
+				PreUpdate,
+				view_input::take_view_pointer
+					.in_set(ViewInputSet)
+					.after(view_input::take_view_keys),
+			);
+	}
+}

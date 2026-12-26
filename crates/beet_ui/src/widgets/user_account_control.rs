@@ -487,10 +487,13 @@ mod test {
 	}
 
 	fn submit(world: &mut World, account: &str) {
+		// the line beneath the form is the visitor's too
 		let form = world
-			.query_once::<(Entity, &UserAccountPart)>()
+			.query_once::<(Entity, &UserAccountPart, &Element)>()
 			.into_iter()
-			.find(|(_, part)| **part == UserAccountPart::Visitor)
+			.find(|(_, part, element)| {
+				**part == UserAccountPart::Visitor && element.tag() == "form"
+			})
 			.unwrap()
 			.0;
 		let values = value!({ "account": account });

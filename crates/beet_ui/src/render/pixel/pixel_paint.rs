@@ -1,8 +1,10 @@
 use super::*;
+use crate::prelude::Cell;
 use crate::style::DecorationLine;
 use crate::style::ScrollbarStyle;
 use crate::style::ScrollbarWidth;
 use crate::style::Visibility;
+use crate::view::*;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
 use bevy::math::IRect;
@@ -69,19 +71,32 @@ impl PixelNodes<'_, '_> {
 			};
 			let cx = contexts.get(&entity).copied().unwrap_or_default();
 			let clip = cx.clip.intersect(screen);
-			let paints = self
-				.node_paints(&node, surface, cx, ink)
-				.into_iter()
-				.map(|primitive| Paint::new(primitive, clip))
-				.filter(|paint| !paint.bounds.is_empty())
-				.collect();
+			// what a subject gives keeps to its view's own scrollport
+			let place = ContentPlace::new(&node, &self.charcell, surface, cx);
+			let content_clip = place.clip.intersect(screen);
+			let content = node.view_content().map(|content| {
+				view_paints(&node, content, place.origin, surface, ink)
+			});
+			let paints =
+				self.node_paints(&node, surface, cx, ink)
+					.into_iter()
+					.map(|primitive| Paint::new(primitive, clip))
+					.chain(
+						content.into_iter().flatten().map(|primitive| {
+							Paint::new(primitive, content_clip)
+						}),
+					)
+					.filter(|paint| !paint.bounds.is_empty())
+					.collect();
 			list.push(entity, paints);
 		}
 		Some(list)
 	}
 
 	/// The primitives `node` paints: its background, its border, its
-	/// outline, then its content, an svg's drawing, the inline text it flows or its own text.
+	/// outline, then its content, a picture, an svg's drawing, the inline
+	/// text it flows or its own text, nothing for a view's (see
+	/// [`view_paints`]).
 	fn node_paints(
 		&self,
 		node: &CharcellNodeData,
@@ -204,7 +219,14 @@ impl PixelNodes<'_, '_> {
 			box_model.content_rect(layout_rect),
 			-node.scroll_offset(),
 		);
-		if let Ok(drawing) = self.drawings.get(node.entity) {
+		if node.view_content().is_some() {
+			// painted within its own clip by `view_paints`
+		} else if let Some(picture) = node.picture() {
+			paints.push(Primitive::Image {
+				rect: content_rect,
+				frame: picture.clone(),
+			});
+		} else if let Ok(drawing) = self.drawings.get(node.entity) {
 			let placement = drawing.placement(content_rect);
 			for shape in &drawing.shapes {
 				let shape = match shape {
@@ -325,6 +347,72 @@ fn svg_text_paint(
 		multiple,
 		color,
 	})
+}
+
+/// The primitives of what a view's subject gives, from its top left at
+/// `origin`: a frame whole, or a grid's cells as rows of runs, each run of one
+/// background a rect and each run of one style its glyphs.
+fn view_paints(
+	node: &CharcellNodeData,
+	content: ViewContent,
+	origin: IVec2,
+	surface: SurfaceContext,
+	ink: Rgba8,
+) -> Vec<Primitive> {
+	let style = node.visual_style();
+	let setting = TextSetting::of(style, surface);
+	let unit = setting.extent(UVec2::ONE).as_ivec2();
+	let grid = match content {
+		ViewContent::Cells(grid) => grid,
+		ViewContent::Pixels(frame) => {
+			return vec![Primitive::Image {
+				rect: content_rect_at(origin, frame.size()),
+				frame: frame.clone(),
+			}];
+		}
+	};
+	let cells = grid.painted(node.entity, style.clone()).collect::<Vec<_>>();
+	let mut paints = Vec::new();
+
+	// 1. the backgrounds, beneath every glyph
+	for run in cells.chunk_by(|(before, cell), (position, next)| {
+		*position == *before + UVec2::X
+			&& cell.style.background == next.style.background
+	}) {
+		let (start, cell) = &run[0];
+		if let Some(background) = cell.style.background {
+			let min = origin + start.as_ivec2() * unit;
+			let extent = IVec2::new(run.len() as i32, 1) * unit;
+			paints.push(Primitive::Rect {
+				rect: IRect::from_corners(min, min + extent),
+				radii: [0.; 4],
+				color: Rgba8::from(background),
+			});
+		}
+	}
+
+	// 2. the glyphs, a symbol of more or less than one character to a cell a
+	// run of its own, so what follows it keeps its column
+	let is_single = |cell: &Cell| {
+		cell.symbol.as_ref().is_some_and(|symbol| {
+			symbol.chars().count() == 1 && text_ext::display_width(symbol) == 1
+		})
+	};
+	for run in cells.chunk_by(|(before, cell), (position, next)| {
+		*position == *before + UVec2::X
+			&& cell.style == next.style
+			&& is_single(cell)
+			&& is_single(next)
+	}) {
+		let (start, cell) = &run[0];
+		let text = run
+			.iter()
+			.filter_map(|(_, cell)| cell.symbol.as_deref())
+			.collect::<String>();
+		let start = origin + start.as_ivec2() * unit;
+		text_paints(&mut paints, start, text, &cell.style, setting, ink);
+	}
+	paints
 }
 
 /// Paint a scroll container's bars from the geometry the hit test reads: a

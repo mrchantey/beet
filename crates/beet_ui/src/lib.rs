@@ -18,6 +18,8 @@ mod render;
 pub mod style;
 mod token;
 mod types;
+#[cfg(feature = "style")]
+mod view;
 #[cfg(feature = "template")]
 mod widgets;
 /// A test/authoring [`World`](beet_core::prelude::World) wired with the minimal
@@ -94,6 +96,8 @@ pub mod prelude {
 	pub use beet_core::types::snippet::*;
 
 	pub use crate::types::*;
+	#[cfg(feature = "style")]
+	pub use crate::view::*;
 	#[cfg(feature = "template")]
 	pub use crate::widgets::*;
 

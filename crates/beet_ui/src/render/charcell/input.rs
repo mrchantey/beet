@@ -63,7 +63,7 @@ impl InputParser {
 pub enum TerminalEvent {
 	Key(KeyPress),
 	Mouse(MouseEvent),
-	/// A bracketed paste payload, requires [`TerminalConfig::bracketed_paste`] to be enabled.
+	/// A paste whole, under [`TerminalConfig::bracketed_paste`].
 	Paste(String),
 	/// Terminal was resized, ie via `SIGWINCH`.
 	Resize(UVec2),
@@ -283,10 +283,11 @@ impl Perform for Performer {
 
 	/// Handle C0 control characters (0x00–0x1F).
 	fn execute(&mut self, byte: u8) {
-		// Include newlines inside paste content.
+		// a paste keeps its tabs and the ends of its lines, which it spells
+		// as one `\n` each as it ends
 		if self.in_paste {
 			match byte {
-				0x0A | 0x0D => self.paste_buf.push('\n'),
+				b'\t' | b'\n' | b'\r' => self.paste_buf.push(byte as char),
 				_ => {}
 			}
 			return;
@@ -310,12 +311,12 @@ impl Perform for Performer {
 				let (key, _) = char_to_key(ch);
 				KeyPress::new(key, KeyModifier::CTRL)
 			}
-			// Ctrl+\ through Ctrl+_ (0x1C–0x1F)
-			c @ 0x1C..=0x1F => {
-				let ch = (c - 0x1C + b'4') as char;
-				let (key, _) = char_to_key(ch);
-				KeyPress::new(key, KeyModifier::CTRL)
-			}
+			// the keys whose character each one is with ctrl held, as
+			// Ctrl+] is 0x1D
+			0x1C => KeyPress::new(KeyCode::Backslash, KeyModifier::CTRL),
+			0x1D => KeyPress::new(KeyCode::BracketRight, KeyModifier::CTRL),
+			0x1E => KeyPress::new(KeyCode::Digit6, KeyModifier::CTRL),
+			0x1F => KeyPress::new(KeyCode::Minus, KeyModifier::CTRL),
 			_ => return,
 		};
 		self.push_key(key);
@@ -393,9 +394,10 @@ impl Perform for Performer {
 			}
 			(b"", '~') if p.first() == Some(&201) => {
 				self.in_paste = false;
-				self.events.push(TerminalEvent::Paste(core::mem::take(
-					&mut self.paste_buf,
-				)));
+				let text = core::mem::take(&mut self.paste_buf)
+					.replace("\r\n", "\n")
+					.replace('\r', "\n");
+				self.events.push(TerminalEvent::Paste(text));
 			}
 
 			// ── Tilde-terminated special keys and F-keys ──────────────────────────

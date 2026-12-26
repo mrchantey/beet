@@ -1,29 +1,21 @@
 //! Raster images in the terminal via the kitty graphics protocol.
 //!
 //! Supported terminals (kitty, ghostty, WezTerm) draw real images over the
-//! cell grid using APC escapes. `attach_kitty_images` fetches each `<img>`'s
-//! `src` over HTTP — an absolute `http(s)://` directly, a site-rooted
-//! `/assets/…` looped back to our own canonical server (which maps it to its
-//! blob store), exactly as a browser resolves it against the document origin, so
-//! there is no filesystem dependency on the render host (Lambda/Fargate). The
-//! bytes then go through [`attach_raster`], shared with the diagram raster
-//! (`formats/mermaid`): PNG bytes transmit directly, an svg (an `<img src=*.svg>`,
-//! a rendered diagram) is rasterised to PNG (resvg), any other raster format
-//! decodes and re-encodes to PNG, then a [`KittyImage`] and the `graphics`
-//! element state attach so the terminal-gated user-agent rule gives an `<img>`
-//! a block box. The measure and layout phases size that box from the picture's
-//! css size (the pixels over the [`KittyImage::scale`] an svg rasterised at),
-//! contained within its [`CellBounds`] so no raster wants a box its scroll
-//! port could never show; paint reserves its cells; and
-//! `place_kitty_images` transmits the bytes once and (re)places the picture
-//! whenever its on-screen rect changes — scroll, reflow, or resize — cropping
-//! to the visible part of a box the port only partly shows. An `<img>` whose
-//! `src` changes is visited again ([`revisit_changed_images`]), ie a picture
-//! redrawn as a new `data:` url.
+//! cell grid using APC escapes. An `<img>` ([`ImagePlugin`]), an `<svg>`
+//! ([`attach_svgs`]) and a diagram's picture (`formats/mermaid`) each attach a
+//! [`KittyImage`]: PNG bytes transmit directly, an svg is rasterised to PNG
+//! (resvg), any other raster format decodes and re-encodes to PNG. The measure
+//! and layout phases size its box from the picture's css size (the pixels over
+//! the [`KittyImage::scale`] an svg rasterised at), contained within its
+//! [`CellBounds`] so no raster wants a box its scroll port could never show;
+//! paint reserves its cells; and `place_kitty_images` transmits the bytes once
+//! and (re)places the picture whenever its on-screen rect changes (scroll,
+//! reflow, or resize), cropping to the visible part of a box the port only
+//! partly shows. A view of pixels ([`View`]) is drawn the same way, its frame
+//! transmitted as it is each time its subject writes one.
 //!
-//! On any failure (no canonical server, a refused/non-2xx fetch, a decode error)
-//! the element shows both its `[image]: alt` marker and the styled error message
-//! ([`render_image_errors`]); unsupported terminals keep just the marker.
+//! A terminal without the protocol shows neither, and keeps the `[image]: alt`
+//! marker.
 //!
 //! Protocol reference: <https://sw.kovidgoyal.net/kitty/graphics-protocol/>
 
@@ -34,6 +26,8 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 #[cfg(feature = "tui")]
 use bevy::math::IRect;
+#[cfg(feature = "tui")]
+use bevy::math::IVec2;
 #[cfg(feature = "tui")]
 use bevy::math::URect;
 use bevy::math::UVec2;
@@ -88,14 +82,19 @@ impl CellBounds {
 }
 
 impl KittyImage {
+	/// The css pixels a cell is taken to be, whatever font the terminal sets.
+	pub const CELL_PX: UVec2 = UVec2::new(10, 20);
+
 	/// The cell footprint within `bounds`: a nominal 10px column of the
 	/// picture's css width (the raster's over its [`scale`](Self::scale)) and
 	/// the ~2:1 cell aspect, preserving the raster's aspect ratio. The terminal
 	/// scales the image to exactly this rect (`c=`/`r=`).
 	pub fn cell_size(&self, bounds: CellBounds) -> UVec2 {
-		const CELL_PX_WIDTH: u32 = 10;
 		let css_width = self.px.x.div_ceil(self.scale.max(1));
-		self.contain(css_width.div_ceil(CELL_PX_WIDTH).min(bounds.cols), bounds)
+		self.contain(
+			css_width.div_ceil(Self::CELL_PX.x).min(bounds.cols),
+			bounds,
+		)
 	}
 
 	/// The cell footprint honoring explicit box dimensions: a missing axis
@@ -232,159 +231,31 @@ impl Default for KittyGraphicsSupport {
 	}
 }
 
+/// Whether a surface's terminal draws images over its cells
+/// ([`KittyGraphicsSupport`]), never in a build with no terminal.
+#[derive(SystemParam)]
+pub(crate) struct GraphicsQuery<'w, 's> {
+	#[cfg(feature = "tui")]
+	support: Query<'w, 's, &'static KittyGraphicsSupport>,
+	#[cfg(not(feature = "tui"))]
+	_marker: PhantomData<(&'w (), &'s ())>,
+}
+
+impl GraphicsQuery<'_, '_> {
+	/// Whether the terminal of `surface` draws images.
+	#[cfg(feature = "tui")]
+	pub fn supports(&self, surface: Entity) -> bool {
+		self.support
+			.get(surface)
+			.is_ok_and(|support| support.enabled)
+	}
+
+	/// Whether the terminal of `surface` draws images.
+	#[cfg(not(feature = "tui"))]
+	pub fn supports(&self, _surface: Entity) -> bool { false }
+}
+
 // ── Attach ────────────────────────────────────────────────────────────────────
-
-/// Marks an `<img>` whose `src` could not back a raster (a failed or non-2xx
-/// fetch, not a decodable image), so the attach system tries it exactly once and
-/// the marker + error fallback presents it. Carries the failure message, rendered
-/// alongside the `[image]: alt` marker by [`render_image_errors`].
-#[cfg(feature = "tui")]
-#[derive(Debug, Clone, Component)]
-pub struct KittyImageUnavailable {
-	/// The failure message, rendered in the material [`Error`] box.
-	pub error: SmolStr,
-}
-
-/// Marks an unavailable `<img>` whose alt + error fallback has been spawned, so
-/// [`render_image_errors`] builds it exactly once.
-#[cfg(feature = "tui")]
-#[derive(Debug, Clone, Copy, Component)]
-pub struct KittyErrorShown;
-
-/// Marks an `<img>` whose remote `src` is being fetched, so exactly one fetch
-/// is in flight. The alt marker presents until the bytes arrive.
-#[cfg(feature = "tui")]
-#[derive(Debug, Clone, Copy, Component)]
-pub struct KittyImageLoading;
-
-/// The `src` an `<img>`'s raster was made from and the kitty id it attaches
-/// as, so a changed `src` is visited again ([`revisit_changed_images`]) and a
-/// raster still landing for the old one is dropped ([`attach_raster`]).
-#[cfg(feature = "tui")]
-#[derive(Debug, Clone, Component)]
-pub(crate) struct KittySource {
-	/// The `src` visited.
-	src: String,
-	/// The kitty image id its raster attaches as.
-	id: u32,
-}
-
-/// ECS system: forget the raster of each `<img>` whose `src` changed since it
-/// was visited, its error box included, so [`attach_kitty_images`] visits it
-/// again, ie a picture redrawn as a new `data:` url.
-#[cfg(feature = "tui")]
-pub(crate) fn revisit_changed_images(
-	elements: ElementQuery,
-	sources: Query<(Entity, &KittySource, Has<KittyErrorShown>)>,
-	mut commands: Commands,
-) {
-	for (entity, source, error_shown) in sources.iter() {
-		let changed = elements
-			.get(entity)
-			.is_ok_and(|view| view.attribute_string("src") != source.src);
-		if !changed {
-			continue;
-		}
-		let mut entity = commands.entity(entity);
-		entity.remove::<(
-			KittySource,
-			KittyImage,
-			KittyImageLoading,
-			KittyImageUnavailable,
-			KittyErrorShown,
-		)>();
-		// the error box `render_image_errors` spawned is the only child
-		if error_shown {
-			entity.despawn_related::<Children>();
-		}
-	}
-}
-
-/// ECS system: back each new `<img>` with a [`KittyImage`] when the terminal
-/// supports graphics, attaching on arrival. A `data:` `src` decodes from its
-/// own bytes; any other fetches over HTTP (`net` feature), an absolute
-/// `http(s)://` directly and a site-rooted `/assets/…` looping back to our own
-/// canonical server, exactly as a browser resolves it against the document
-/// origin. Without the `net` feature a fetched `<img>` is marked unavailable.
-#[cfg(feature = "tui")]
-pub(crate) fn attach_kitty_images(
-	mut placements: ResMut<KittyPlacements>,
-	elements: ElementQuery,
-	surfaces: SurfaceQuery,
-	support: Query<&KittyGraphicsSupport>,
-	unvisited: Query<
-		(),
-		(
-			With<Element>,
-			Without<KittyImage>,
-			Without<KittyImageLoading>,
-			Without<KittyImageUnavailable>,
-		),
-	>,
-	mut commands: Commands,
-) {
-	for view in elements.iter() {
-		if view.tag() != "img" || !unvisited.contains(view.entity) {
-			continue;
-		}
-		// the img's own surface must render the graphics protocol; resolve it
-		// across the page's portal transclusion (route content has no `ChildOf`
-		// path to the page root that carries the surface). A session whose terminal
-		// has no graphics keeps the `[image]: alt` marker.
-		let supported = surfaces
-			.surface_of(view.entity)
-			.and_then(|surface| support.get(surface).ok())
-			.is_some_and(|support| support.enabled);
-		if !supported {
-			continue;
-		}
-		let src = view.attribute_string("src");
-		if src.is_empty() {
-			continue;
-		}
-		// a `data:` url carries its bytes, ie a picture read from an Office
-		// file, so it decodes with no fetch and no transport
-		if let Ok(bytes) = Url::coerce(&src).media_bytes() {
-			let id = placements.alloc_id();
-			let subject =
-				SmolStr::from(format!("img src data:{}", bytes.media_type()));
-			commands
-				.entity(view.entity)
-				.insert((KittyImageLoading, KittySource { src, id }));
-			commands.entity(view.entity).queue_async(move |entity| {
-				attach_raster(entity, Ok(bytes.bytes().to_vec()), id, subject)
-			});
-			continue;
-		}
-		// fetch the `src` over HTTP in the background and attach on arrival. An
-		// authority-less `/assets/…` loops back to the canonical server (Part A).
-		#[cfg(feature = "net")]
-		{
-			let id = placements.alloc_id();
-			commands.entity(view.entity).insert((
-				KittyImageLoading,
-				KittySource {
-					src: src.clone(),
-					id,
-				},
-			));
-			commands
-				.entity(view.entity)
-				.queue_async(move |entity| fetch_remote(entity, src, id));
-		}
-		// no transport compiled in: nothing can load the image.
-		#[cfg(not(feature = "net"))]
-		commands.entity(view.entity).insert((
-			KittyImageUnavailable {
-				error: "the 'net' feature is required to load images".into(),
-			},
-			KittySource {
-				src,
-				id: placements.alloc_id(),
-			},
-		));
-	}
-}
 
 /// The markup an `<svg>`'s raster was made from, its variables resolved, so
 /// a tree since writing other markup is rasterised again
@@ -440,8 +311,8 @@ pub(crate) fn attach_svgs(
 	svgs: Query<
 		(Entity, &Element, Option<&SvgRaster>),
 		(
-			Without<KittyImageLoading>,
-			Without<KittyImageUnavailable>,
+			Without<ImageLoading>,
+			Without<ImageUnavailable>,
 			// a picture drawn in cells is no raster
 			Without<CellDrawing>,
 		),
@@ -473,110 +344,11 @@ pub(crate) fn attach_svgs(
 		let id = placements.alloc_id();
 		commands
 			.entity(entity)
-			.insert((SvgRaster(markup.clone()), KittyImageLoading))
+			.insert((SvgRaster(markup.clone()), ImageLoading))
 			.queue_async(move |entity| {
-				attach_raster(entity, Ok(markup.into_bytes()), id, "svg".into())
-			});
-	}
-}
-
-/// Insert the raster and the `graphics` element state driving its block box,
-/// merging into any states the element already carries (eg hover).
-#[cfg(feature = "tui")]
-pub(crate) fn attach_image(mut entity: EntityWorldMut, image: KittyImage) {
-	entity.insert(image);
-	match entity.get_mut::<ElementStateMap>() {
-		Some(mut map) => {
-			map.insert(graphics_state());
-		}
-		None => {
-			entity.insert(ElementStateMap::with(graphics_state()));
-		}
-	}
-}
-
-/// The bytes for a raster have arrived (`bytes`), or the fetch for them failed:
-/// decode them to PNG on the blocking pool, then attach the [`KittyImage`] as
-/// `id`, or mark the element [`KittyImageUnavailable`] carrying the failure so
-/// [`render_image_errors`] shows it. A raster whose `<img>` was since visited
-/// for another `src` ([`KittySource`]) is dropped. `subject` names the raster in the warning
-/// (`img src "x.png"`, `mermaid diagram sequenceDiagram`), so a no-port error
-/// reads differently from a refused connection, a non-2xx, or a decode error,
-/// instead of a silent blank.
-///
-/// Never decodes inline: beet runs bevy single-threaded, so every detached task
-/// shares the one world thread, and an inline `image::load_from_memory`, a
-/// `resvg::render` of up to 4096², or the one-time `fontdb::load_system_fonts()`
-/// directory walk freezes every other connection for as long as it runs. On a
-/// throttled 2-vCPU box that is a multi-second stall of the whole server per
-/// raster. Wasm has no blocking pool and one thread, so there it decodes
-/// inline.
-#[cfg(feature = "tui")]
-pub(crate) async fn attach_raster(
-	entity: AsyncEntity,
-	bytes: Result<Vec<u8>>,
-	id: u32,
-	subject: SmolStr,
-) -> Result {
-	let loaded = match bytes {
-		Ok(bytes) => {
-			let decode = move || decode_image(bytes, id);
-			cfg_if! {
-				if #[cfg(target_arch = "wasm32")] {
-					decode()
-				} else {
-					blocking::unblock(decode).await
-				}
-			}
-		}
-		Err(err) => Err(err),
-	};
-	if let Err(err) = &loaded {
-		warn!("{subject}: {err}");
-	}
-	entity
-		.with(move |mut entity| {
-			if entity
-				.get::<KittySource>()
-				.is_some_and(|source| source.id != id)
-			{
-				return;
-			}
-			entity.remove::<KittyImageLoading>();
-			match loaded {
-				Ok(image) => {
-					attach_image(entity, image);
-				}
-				Err(err) => {
-					entity.insert(KittyImageUnavailable {
-						error: err.to_string().into(),
-					});
-				}
-			}
-		})
-		.await
-}
-
-/// System: render an unavailable `<img>`'s error once, alongside its existing
-/// `[image]: alt` marker. The failed `<img>` keeps its [`Marker`] (the
-/// `[image]: alt` text, rendered as the gutter once it has children), and this
-/// spawns the material [`Error`] box carrying the failure as a child, so a failed
-/// image shows both what it was and why it could not load.
-#[cfg(feature = "tui")]
-pub(crate) fn render_image_errors(
-	unavailable: Query<
-		(Entity, &KittyImageUnavailable),
-		Without<KittyErrorShown>,
-	>,
-	mut commands: Commands,
-) {
-	for (entity, image) in unavailable.iter() {
-		let error = image.error.clone();
-		commands
-			.entity(entity)
-			.insert(KittyErrorShown)
-			.with_children(|parent| {
-				parent.spawn(rsx! { <Error>{error}</Error> });
+				let form = RasterForm::Kitty { id };
+				let bytes = Ok(markup.into_bytes());
+				attach_raster(entity, bytes, form, None, "svg".into())
 			});
 	}
 }
@@ -634,18 +406,6 @@ pub(crate) fn to_png_bytes(bytes: Vec<u8>) -> Result<Png> {
 	})
 }
 
-/// Whether `bytes` look like an SVG: valid-ish UTF-8 text whose first non-blank
-/// byte opens a tag and which contains an `<svg` within the sniffed head. PNGs
-/// are returned before this is reached, and the other raster formats are binary
-/// (JPEG `\xff\xd8`, GIF `GIF8`, WebP `RIFF`), so none of them misfire here.
-#[cfg(feature = "tui")]
-fn is_svg(bytes: &[u8]) -> bool {
-	let head = &bytes[..bytes.len().min(1024)];
-	let text = String::from_utf8_lossy(head);
-	let trimmed = text.trim_start_matches('\u{feff}').trim_start();
-	trimmed.starts_with('<') && text.contains("<svg")
-}
-
 /// Raster pixels per css pixel an svg rasterises at ([`svg_to_png`]).
 #[cfg(feature = "tui")]
 const SVG_SCALE: u32 = 2;
@@ -661,33 +421,6 @@ fn svg_to_png(bytes: &[u8]) -> Result<Vec<u8>> {
 		.parse(core::str::from_utf8(bytes)?)?
 		.render(RasterFit::Scale(SVG_SCALE as f32))?
 		.to_png()
-}
-
-/// Background fetch for an image `src` over HTTP, attached through
-/// [`attach_raster`] on arrival: the raster, or the alt marker plus the styled
-/// failure.
-#[cfg(all(feature = "tui", feature = "net"))]
-async fn fetch_remote(entity: AsyncEntity, src: String, id: u32) -> Result {
-	let bytes = fetch_image_bytes(&src).await;
-	attach_raster(entity, bytes, id, format!("img src {src:?}").into()).await
-}
-
-/// The raw response bytes for an image `src`, fetched over HTTP, or the precise
-/// failure: a refused/failed send (incl the no-port error when no canonical
-/// server is up), a non-2xx status, or a body-read error.
-#[cfg(all(feature = "tui", feature = "net"))]
-async fn fetch_image_bytes(src: &str) -> Result<Vec<u8>> {
-	use beet_net::prelude::*;
-	// no `Accept` constraint: the server returns the stored file (jpg/png/…) and
-	// `to_png_bytes` decodes it; pinning `Accept: png` would reject a jpg asset. An
-	// authority-less `/assets/…` loopback-rewrites in `send` (Part A).
-	Request::get(src)
-		.send()
-		.await?
-		.into_result()
-		.await?
-		.bytes_vec()
-		.await
 }
 
 /// Validate and base64-encode PNG bytes, with their parsed dimensions.
@@ -720,6 +453,10 @@ struct TerminalPlacements {
 	transmitted: HashSet<u32>,
 	/// The placed on-screen rect of each image entity.
 	placed: HashMap<Entity, PlacedImage>,
+	/// The revision of the frame each view last transmitted and the image
+	/// that carries it, an id of its own so the frame before stands until it
+	/// is placed.
+	frames: HashMap<Entity, (usize, u32)>,
 }
 
 /// One image's on-screen placement: where it is drawn and which part of the
@@ -818,6 +555,7 @@ pub(crate) fn place_kitty_images(
 	tree: CharcellTree,
 	images: Query<&KittyImage>,
 ) -> Result {
+	let placements = &mut *placements;
 	for (root, mut terminal, buffer, support) in terminals.iter_mut() {
 		// only place into a surface whose terminal renders the graphics protocol.
 		if !support.is_some_and(|support| support.enabled) {
@@ -838,6 +576,9 @@ pub(crate) fn place_kitty_images(
 			}
 			state.placed.clear();
 			state.transmitted.clear();
+			for (_, (_, id)) in state.frames.drain() {
+				write_free(writer, id)?;
+			}
 			state.viewport = viewport;
 		}
 
@@ -851,7 +592,10 @@ pub(crate) fn place_kitty_images(
 		let stale = state
 			.placed
 			.iter()
-			.filter(|(entity, _)| !desired.contains_key(*entity))
+			.filter(|(entity, _)| {
+				!desired.contains_key(*entity)
+					&& !state.frames.contains_key(*entity)
+			})
 			.map(|(&entity, &placed)| (entity, placed))
 			.collect::<Vec<_>>();
 		for (entity, placed) in stale {
@@ -879,6 +623,91 @@ pub(crate) fn place_kitty_images(
 			write_place(writer, &placed)?;
 			state.placed.insert(entity, placed);
 		}
+
+		place_view_frames(
+			root,
+			surface,
+			&charcell,
+			&tree,
+			&mut placements.next_id,
+			state,
+			writer,
+		)?;
+	}
+	Ok(())
+}
+
+/// Transmit the frame each view of pixels shows as its subject writes another,
+/// and place it where the view's box shows it. The frame before is deleted
+/// once the new one stands over it, so nothing shows between the two, and its
+/// data with it.
+#[cfg(feature = "tui")]
+fn place_view_frames(
+	root: Entity,
+	surface: SurfaceContext,
+	charcell: &CharcellQuery,
+	tree: &CharcellTree,
+	next_id: &mut u32,
+	state: &mut TerminalPlacements,
+	writer: &mut (impl Write + ?Sized),
+) -> Result {
+	let ordered = tree.pre_order(root);
+	let contexts = resolve_contexts(root, &ordered, charcell, tree, surface);
+	let screen = IRect::from_corners(IVec2::ZERO, surface.size.as_ivec2());
+	let mut shown = HashSet::<Entity>::default();
+	for &entity in &ordered {
+		let Ok(node) = charcell.unresolved_node(entity) else {
+			continue;
+		};
+		let Some(ViewContent::Pixels(frame)) = node.view_content() else {
+			continue;
+		};
+		let cx = contexts.get(&entity).copied().unwrap_or_default();
+		let place = ContentPlace::new(&node, charcell, surface, cx);
+		let rect = content_rect_at(
+			place.origin,
+			node.view_content_size(surface).unwrap_or_default(),
+		);
+		let visible = screen.intersect(place.clip.intersect(rect));
+		if visible.is_empty() {
+			continue;
+		}
+		shown.insert(entity);
+		let previous = state.frames.get(&entity).copied();
+		let id = match previous {
+			Some((revision, id)) if revision == frame.revision() => id,
+			_ => {
+				*next_id += 1;
+				write_transmit_frame(writer, *next_id, frame)?;
+				state.frames.insert(entity, (frame.revision(), *next_id));
+				*next_id
+			}
+		};
+		let placed = PlacedImage::new(id, frame.size(), rect, visible);
+		let before = state.placed.insert(entity, placed);
+		if before == Some(placed) {
+			continue;
+		}
+		// moved, it leaves where it was
+		if before.is_some_and(|before| before.id == id) {
+			write_delete(writer, id)?;
+		}
+		write_place(writer, &placed)?;
+		if let Some((_, old)) = previous.filter(|(_, old)| *old != id) {
+			write_free(writer, old)?;
+		}
+	}
+	// a view gone from the screen takes its frame with it
+	let gone = state
+		.frames
+		.iter()
+		.filter(|(entity, _)| !shown.contains(*entity))
+		.map(|(entity, (_, id))| (*entity, *id))
+		.collect::<Vec<_>>();
+	for (entity, id) in gone {
+		write_free(writer, id)?;
+		state.frames.remove(&entity);
+		state.placed.remove(&entity);
 	}
 	Ok(())
 }
@@ -936,11 +765,38 @@ fn desired_placements(
 #[cfg(feature = "tui")]
 const CHUNK: usize = 4096;
 
-/// Transmit a base64 PNG payload (`a=t`), chunked at [`CHUNK`] bytes.
+/// Transmit a base64 PNG payload.
 #[cfg(feature = "tui")]
 fn write_transmit(
 	w: &mut (impl Write + ?Sized),
 	id: u32,
+	data: &str,
+) -> Result {
+	write_payload(w, &format!("f=100,q=2,i={id}"), data)
+}
+
+/// Transmit a frame's rgba as it stands, nothing to encode or decode.
+#[cfg(feature = "tui")]
+fn write_transmit_frame(
+	w: &mut (impl Write + ?Sized),
+	id: u32,
+	frame: &PixelFrame,
+) -> Result {
+	use base64::Engine;
+	let UVec2 { x, y } = frame.size();
+	write_payload(
+		w,
+		&format!("f=32,s={x},v={y},q=2,i={id}"),
+		&base64::engine::general_purpose::STANDARD.encode(frame.pixels()),
+	)
+}
+
+/// Transmit base64 `data` as an image of the control `keys` (`a=t`), chunked
+/// at [`CHUNK`] bytes.
+#[cfg(feature = "tui")]
+fn write_payload(
+	w: &mut (impl Write + ?Sized),
+	keys: &str,
 	data: &str,
 ) -> Result {
 	let mut chunks = data.as_bytes().chunks(CHUNK).peekable();
@@ -949,8 +805,8 @@ fn write_transmit(
 		let more = chunks.peek().is_some() as u8;
 		match (first, more) {
 			// a single-chunk payload omits the continuation key entirely
-			(true, 0) => write!(w, "\x1b_Ga=t,f=100,q=2,i={id};")?,
-			(true, _) => write!(w, "\x1b_Ga=t,f=100,q=2,i={id},m=1;")?,
+			(true, 0) => write!(w, "\x1b_Ga=t,{keys};")?,
+			(true, _) => write!(w, "\x1b_Ga=t,{keys},m=1;")?,
 			(false, more) => write!(w, "\x1b_Gm={more};")?,
 		}
 		w.write_all(chunk)?;
@@ -996,6 +852,13 @@ fn write_delete(w: &mut (impl Write + ?Sized), id: u32) -> Result {
 	Ok(())
 }
 
+/// Delete image `id` whole (`a=d,d=I`), its placements and its data.
+#[cfg(feature = "tui")]
+fn write_free(w: &mut (impl Write + ?Sized), id: u32) -> Result {
+	write!(w, "\x1b_Ga=d,d=I,i={id},q=2\x1b\\")?;
+	Ok(())
+}
+
 /// Delete every visible placement (`a=d,d=a`), used on resize.
 #[cfg(feature = "tui")]
 fn write_delete_all(w: &mut (impl Write + ?Sized)) -> Result {
@@ -1016,8 +879,6 @@ mod test {
 	use crate::style::Length;
 	#[cfg(feature = "tui")]
 	use crate::style::Overflow;
-	#[cfg(feature = "tui")]
-	use bevy::math::IVec2;
 
 	/// Minimal PNG header bytes for a `width`x`height` image: enough for the
 	/// loader (magic + IHDR dimensions); the terminal never sees it in tests.
@@ -1618,7 +1479,7 @@ mod test {
 		// until the element is marked unavailable, then the error fallback spawns.
 		app_ext::update_until(&mut host.app, |world| {
 			world
-				.query_filtered::<(), With<KittyImageUnavailable>>()
+				.query_filtered::<(), With<ImageUnavailable>>()
 				.iter(world)
 				.next()
 				.is_some()

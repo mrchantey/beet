@@ -1,0 +1,141 @@
+//! Views: an element showing something that lives outside its page and may
+//! outlast it, its *subject*, ie a program on a pseudoterminal or a window of
+//! another process.
+//!
+//! ```mermaid
+//! flowchart TD
+//!     subject["Subject, by its key<br/>SubjectOwner, CellGrid or PixelFrame"]
+//!     view["View, naming that key"]
+//!     view -->|SubjectRef, while both are here| subject
+//!     subject -->|cells or a frame| paint[painted in the view's box, on any surface]
+//!     view -->|LeaseHolderOf, one view at a time| holds[the lease]
+//!     holds -->|its box, OfferedSize| subject
+//!     holds -->|its keys, pointer and pastes, SubjectInput| subject
+//! ```
+//!
+//! # The subject
+//!
+//! A subject is an entity that is a child of no page, so despawning a page
+//! leaves it running, and a view despawned never ends one. It carries:
+//!
+//! - [`Subject`], its key, which its runtime never gives another subject.
+//! - [`SubjectOwner`], who may type into it, resize it and end it.
+//! - [`CellGrid`] or [`PixelFrame`], what its views show, written by whatever
+//!   runs it.
+//! - [`OfferedSize`], written by the view holding its lease: the size its
+//!   box has room for, in cells or in pixels. A subject takes the offer by
+//!   writing content of that size, in its own time or never.
+//!
+//! It hears its input as [`SubjectInput`], an entity event on itself. A copy
+//! of a subject running elsewhere carries the same components and answers the
+//! same event, so a view cannot tell one from the other.
+//!
+//! # The view
+//!
+//! Each kind of subject has a tag of its own, a component requiring [`View`],
+//! which names the subject by its key:
+//!
+//! ```
+//! # use beet_core::prelude::*;
+//! # use beet_ui::prelude::*;
+//! /// A view of a clock.
+//! #[derive(Default, Component, Reflect)]
+//! #[reflect(Component, Default)]
+//! #[require(View)]
+//! struct ClockView;
+//!
+//! let mut world = ViewPlugin::world();
+//! let key = Rkey::parse("clock").unwrap();
+//! let view = world.spawn((ClockView, View::new(key.clone()))).id();
+//! // no clock is running yet
+//! world.get::<SubjectRef>(view).xpect_none();
+//! let clock = world.spawn(Subject::new(key)).id();
+//! world.get::<SubjectRef>(view).unwrap().subject().xpect_eq(clock);
+//! ```
+//!
+//! While its subject is here a view is a replaced box, painted from the
+//! subject's content and its children never laid out. While it is gone the
+//! view's children are shown in its place, ie what offers to start another.
+//! It carries [`View::STATE`], beside [`View::GONE`] while its subject is gone
+//! and [`View::LEASED`] while it holds the lease, element states a rule
+//! selects:
+//!
+//! ```
+//! # use beet_core::prelude::*;
+//! # use beet_ui::prelude::*;
+//! # use beet_ui::style::*;
+//! Rule::new()
+//! 	.with_selector(Selector::state(View::GONE))
+//! 	.with_value(style::properties::BackgroundColor, Color::BLACK);
+//! ```
+//!
+//! # The lease
+//!
+//! One view of a subject at a time holds its lease ([`LeaseHolderOf`]), and
+//! only at a surface its owner is at ([`SurfaceCaller`]). [`LeaseQuery`] is
+//! the one way it is taken and given up, checking that, so the
+//! [`TakeLease`] and [`GiveUpLease`] actions, a press on a view and a route
+//! each refuse the same callers. Taking it moves it from the view that held
+//! it. Every other view watches: it shows what the subject gives, clipped to
+//! its box or scrolled in it, and sends nothing. A view or its surface
+//! despawned gives it up.
+//!
+//! Watching asks nobody: a view shows whatever subject its key names, so a
+//! runtime holding private subjects opens a page naming one only for whom it
+//! may show it.
+//!
+//! # Input
+//!
+//! A focused view holding the lease takes every key, paste and pointer edge
+//! for its subject before the page hears it, `Tab` and `Ctrl+C` included.
+//! The exception is an intent the document keeps for itself: a claim declared
+//! on the view element, ie [`LeaveView`], bound to `Ctrl+]` as a rule any
+//! document rebinds.
+//!
+//! ```
+//! # use beet_core::prelude::*;
+//! # use beet_ui::prelude::*;
+//! # use beet_ui::style::*;
+//! // Ctrl+Tab steps to the next view rather than reaching the subject
+//! Rule::new()
+//! 	.with_selector(Selector::state(View::STATE))
+//! 	.with_value(
+//! 		FocusNext,
+//! 		ControlBinding::new("Tab").with_held(vec!["Control".into()]),
+//! 	);
+//! ```
+mod cell_grid;
+pub use cell_grid::*;
+mod lease;
+pub use lease::*;
+mod pixel_frame;
+pub use pixel_frame::*;
+mod subject;
+pub use subject::*;
+#[cfg(feature = "keyboard")]
+mod subject_input;
+#[cfg(feature = "keyboard")]
+pub use subject_input::*;
+#[cfg(any(test, feature = "testing"))]
+mod test_subject;
+#[cfg(any(test, feature = "testing"))]
+pub use test_subject::*;
+#[allow(clippy::module_inception)]
+mod view;
+pub use view::*;
+mod view_content;
+pub(crate) use view_content::*;
+#[cfg(feature = "keyboard")]
+mod view_input;
+#[cfg(feature = "keyboard")]
+pub use view_input::*;
+mod view_plugin;
+pub use view_plugin::*;
+#[cfg(all(
+	test,
+	feature = "tui",
+	feature = "pixel",
+	feature = "scene",
+	feature = "testing"
+))]
+mod test;

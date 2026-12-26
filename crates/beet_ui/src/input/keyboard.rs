@@ -54,27 +54,17 @@ pub(super) fn install_key_bindings(app: &mut App) {
 /// press, so a held `Tab` walks focus as a browser's does.
 pub(super) fn write_key_controls(
 	mut keys: MessageReader<KeyboardInput>,
-	surfaces: Query<&Controls>,
-	controls: Query<(&Control, &ControlState)>,
+	controls: ControlRouter,
 	mut commands: Commands,
 ) {
 	for key in keys.read() {
-		let Ok(surface_controls) = surfaces.get(key.window) else {
-			continue;
-		};
 		let name = key_control_name(key.key_code);
-		let Some((control, state)) =
-			surface_controls.iter().find_map(|entity| {
-				let (control, state) = controls.get(entity).ok()?;
-				(control.name().as_str() == name.as_str())
-					.then_some((entity, state))
-			})
-		else {
+		let Some(control) = controls.named(key.window, &name) else {
 			continue;
 		};
 		match key.state {
 			ButtonState::Pressed => {
-				if key.repeat || state.value != 0. {
+				if key.repeat || controls.value(control) != 0. {
 					commands.trigger(ControlInput::new(control, 0.));
 				}
 				commands.trigger(ControlInput::new(control, 1.));
@@ -88,7 +78,7 @@ pub(super) fn write_key_controls(
 
 /// The control a key is: a modifier's either side alike, ie `Shift`,
 /// `Control`, `Alt` and `Super`, else its code's name, ie `Enter`, `KeyZ`.
-fn key_control_name(code: KeyCode) -> SmolStr {
+pub(crate) fn key_control_name(code: KeyCode) -> SmolStr {
 	match code {
 		KeyCode::ShiftLeft | KeyCode::ShiftRight => "Shift".into(),
 		KeyCode::ControlLeft | KeyCode::ControlRight => "Control".into(),
@@ -115,13 +105,9 @@ pub(super) fn emit_key_chords(
 	for key in keys.read() {
 		let modifiers = held.entry(key.window).or_default();
 		let modifier = match key.key_code {
-			KeyCode::ControlLeft
-			| KeyCode::ControlRight
-			| KeyCode::SuperLeft
-			| KeyCode::SuperRight => Some(Modifiers::CTRL),
-			KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(Modifiers::SHIFT),
-			KeyCode::AltLeft | KeyCode::AltRight => Some(Modifiers::ALT),
-			_ => None,
+			// a mac's command is its ctrl
+			KeyCode::SuperLeft | KeyCode::SuperRight => Some(Modifiers::CTRL),
+			code => modifier_named(code),
 		};
 		match (modifier, key.state) {
 			(Some(modifier), ButtonState::Pressed) => {
@@ -153,6 +139,16 @@ pub(super) fn emit_key_chords(
 	}
 }
 
+/// The modifier the key `code` holds while it is down, either side alike.
+pub(crate) fn modifier_named(code: KeyCode) -> Option<Modifiers> {
+	match code {
+		KeyCode::ControlLeft | KeyCode::ControlRight => Some(Modifiers::CTRL),
+		KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(Modifiers::SHIFT),
+		KeyCode::AltLeft | KeyCode::AltRight => Some(Modifiers::ALT),
+		_ => None,
+	}
+}
+
 /// The key a chord names for a physical `code`, a letter or a digit, ie
 /// `z` for [`KeyCode::KeyZ`], `None` for any other.
 fn chord_key(code: KeyCode) -> Option<SmolStr> {
@@ -163,8 +159,19 @@ fn chord_key(code: KeyCode) -> Option<SmolStr> {
 		.map(|key| SmolStr::new(key.to_lowercase()))
 }
 
-/// Turns buffered key presses into text edits on the focused entity's [`Value`],
-/// scoped per surface so each session types into its own focused field.
+/// Text pasted into a surface, whole: into its focused field, or the subject
+/// of its focused [`View`] holding the lease. A paste comes before the keys of
+/// its frame.
+#[derive(Debug, Clone, Message)]
+pub struct PasteInput {
+	/// The surface it was pasted into.
+	pub window: Entity,
+	/// The text, its lines ended by `\n`.
+	pub text: String,
+}
+
+/// Turns buffered key presses and pastes into text edits on the focused
+/// entity's [`Value`], scoped per surface so each session types into its own focused field.
 ///
 /// Only acts on `ButtonState::Pressed` (repeats flow through so held keys
 /// repeat), and never on a [`NoTextEntry`] focusable, whose keys are its own. With no focused entity, no `Value`, or no editing keys this turn,
@@ -174,6 +181,7 @@ fn chord_key(code: KeyCode) -> Option<SmolStr> {
 /// chars land before its Enter gathers them).
 pub(crate) fn write_focus_input(
 	mut keys: MessageReader<KeyboardInput>,
+	mut pastes: MessageReader<PasteInput>,
 	mut focused: Query<
 		(Entity, &mut Value, Option<&Element>),
 		(With<Focus>, Without<NoTextEntry>),
@@ -184,6 +192,12 @@ pub(crate) fn write_focus_input(
 ) {
 	// collect editing keys grouped by their source surface (window).
 	let mut edits_by_window = HashMap::<Entity, Vec<KeyEdit>>::default();
+	for paste in pastes.read() {
+		edits_by_window
+			.entry(paste.window)
+			.or_default()
+			.push(KeyEdit::Paste(paste.text.clone()));
+	}
 	for key in keys.read().filter(|key| key.state == ButtonState::Pressed) {
 		let edit = match &key.logical_key {
 			// normal typing, terminals also map space to a ' ' character
@@ -220,7 +234,7 @@ pub(crate) fn write_focus_input(
 		if !edits.is_empty()
 			&& let Ok(draft) = drafts.get_mut(edit.text())
 		{
-			apply_text_edits(draft, edits);
+			apply_text_edits(draft, edits, false);
 		}
 	}
 	for (entity, value, element) in focused.iter_mut() {
@@ -229,20 +243,31 @@ pub(crate) fn write_focus_input(
 		}
 		let edits = edits_of(entity);
 		if !edits.is_empty() {
-			apply_text_edits(value, edits);
+			let multiline =
+				element.is_some_and(|element| element.tag() == "textarea");
+			apply_text_edits(value, edits, multiline);
 		}
 	}
 }
 
 /// Apply text `edits` to a focused [`Value`] through change-detection bypass, so a
 /// non-text sink or no-op never dirties `Changed`; flags `Changed` once if an edit
-/// actually landed.
-fn apply_text_edits(mut value: Mut<Value>, edits: Vec<KeyEdit>) {
+/// actually landed. A paste keeps its line breaks where the field is `multiline`
+/// and drops them where it is not, as a browser's does.
+fn apply_text_edits(
+	mut value: Mut<Value>,
+	edits: Vec<KeyEdit>,
+	multiline: bool,
+) {
 	let bypass = value.bypass_change_detection();
 	let changed = edits.into_iter().fold(false, |changed, edit| {
 		let did_edit = bypass
 			.edit_text(|text| match edit {
 				KeyEdit::Insert(chars) => text.push_str(&chars),
+				KeyEdit::Paste(pasted) if multiline => text.push_str(&pasted),
+				KeyEdit::Paste(pasted) => {
+					text.extend(pasted.chars().filter(|ch| *ch != '\n'))
+				}
 				KeyEdit::Backspace => {
 					text.pop();
 				}
@@ -266,6 +291,8 @@ fn apply_text_edits(mut value: Mut<Value>, edits: Vec<KeyEdit>) {
 enum KeyEdit {
 	/// Append the given characters at the end.
 	Insert(String),
+	/// Append pasted text at the end.
+	Paste(String),
 	/// Remove the last character.
 	Backspace,
 	/// Remove the first character (forward delete).

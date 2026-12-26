@@ -3,9 +3,11 @@ use crate::style::BoxStyle;
 use crate::style::ScrollbarWidth;
 use crate::style::VisualStyle;
 
+use crate::view::*;
 use beet_core::prelude::*;
 use bevy::ecs::component::Mutable;
 use bevy::math::IVec2;
+use bevy::math::UVec2;
 
 /// ECS system: paint all nodes in each [`DoubleBuffer`] tree.
 ///
@@ -24,6 +26,7 @@ pub(crate) fn paint_nodes<B: Component<Mutability = Mutable> + AsBuffer>(
 	surfaces: SurfaceContexts,
 	charcell: CharcellQuery,
 	tree: CharcellTree,
+	graphics: GraphicsQuery,
 ) -> Result {
 	for (root, mut buffer) in roots.iter_mut() {
 		let Some(surface) = surfaces.get(root) else {
@@ -49,6 +52,17 @@ pub(crate) fn paint_nodes<B: Component<Mutability = Mutable> + AsBuffer>(
 			};
 			let cx = contexts.get(&entity).copied().unwrap_or_default();
 			paint_node(&node, &charcell, surface, &mut *buffer, cx)?;
+			if let Some(content) = node.view_content() {
+				paint_view_content(
+					&node,
+					content,
+					&charcell,
+					surface,
+					&mut *buffer,
+					cx,
+					graphics.supports(root),
+				);
+			}
 		}
 	}
 	Ok(())
@@ -105,6 +119,8 @@ fn paint_node(
 			Cell::new(" ", node.visual_style().clone(), node.entity),
 			clip,
 		);
+	} else if node.view_content().is_some() {
+		// painted after the box, by `paint_view_content`
 	} else if let Some(drawing) = node.cell_drawing() {
 		for (position, cell) in &drawing.cells {
 			buffer.set_composite_clipped(
@@ -127,6 +143,55 @@ fn paint_node(
 	}
 
 	Ok(())
+}
+
+/// Paint what a view's subject gives over the view's box: its cells, or for
+/// pixels the box a terminal with `graphics` draws the frame over
+/// (`place_kitty_images`), and on any other a line saying what is there.
+fn paint_view_content(
+	node: &CharcellNodeData,
+	content: ViewContent,
+	query: &CharcellQuery,
+	surface: SurfaceContext,
+	buffer: &mut impl AsBuffer,
+	cx: PaintContext,
+	graphics: bool,
+) {
+	let place = ContentPlace::new(node, query, surface, cx);
+	let style = node.visual_style();
+	match content {
+		ViewContent::Cells(grid) => {
+			for (position, cell) in grid.painted(node.entity, style.clone()) {
+				buffer.set_composite_clipped(
+					place.origin + position.as_ivec2(),
+					cell,
+					place.clip,
+				);
+			}
+		}
+		ViewContent::Pixels(_) if graphics => {
+			let size = node.view_content_size(surface).unwrap_or_default();
+			buffer.fill_rect(
+				content_rect_at(place.origin, size),
+				Cell::new(" ", style.clone(), node.entity),
+				place.clip,
+			);
+		}
+		ViewContent::Pixels(frame) => {
+			let UVec2 { x, y } = frame.size();
+			let label = query
+				.label(node.entity)
+				.map(|label| format!(" {label}"))
+				.unwrap_or_default();
+			buffer.write_text(
+				place.origin,
+				&format!("[pixels]:{label} {x}x{y}"),
+				style.clone(),
+				node.entity,
+				place.clip,
+			);
+		}
+	}
 }
 
 /// Mark the outline of a node, ie the focus ring, on its own edge cells: `[`

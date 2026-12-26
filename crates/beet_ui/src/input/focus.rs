@@ -64,6 +64,13 @@ impl Focus {
 	}
 }
 
+/// Where the next step of focus starts while nothing on the surface is
+/// focused, ie the element a user left, so stepping goes on past it rather
+/// than from the top. Gone once anything is focused.
+#[derive(Debug, Default, Clone, Copy, Reflect, Component)]
+#[reflect(Component)]
+pub struct FocusStart;
+
 /// Marks a focusable whose [`Value`] is never typed text: the keyboard edits
 /// it some other way, ie a [`Slider`](crate::prelude::Slider)'s arrow keys
 /// step it, so a typed character never lands in it as text.
@@ -182,9 +189,11 @@ impl Plugin for FocusPlugin {
 		app.register_type::<Focus>()
 			.register_type::<FocusOnAdd>()
 			.register_type::<Focusable>()
+			.register_type::<FocusStart>()
 			.register_type::<NoTextEntry>()
 			.register_type::<ClearOnSubmit>()
 			.add_observer(infer_focusable)
+			.add_observer(clear_focus_start)
 			.add_observer(focus_on_click)
 			.add_systems(PostUpdate, sync_focus_state);
 		// `clear_on_submit` reads the `Submit` event, which lives in the
@@ -205,7 +214,9 @@ impl Plugin for FocusPlugin {
 		#[cfg(feature = "keyboard")]
 		{
 			super::keyboard::install_key_bindings(app);
+			app.install_types::<crate::prelude::ViewInputPlugin>();
 			app.add_message::<bevy::input::keyboard::KeyboardInput>()
+				.add_message::<super::keyboard::PasteInput>()
 				.add_systems(
 					Update,
 					(
@@ -245,6 +256,22 @@ fn focus_on_click(
 	}
 }
 
+/// Observer: a surface with focus has no [`FocusStart`].
+fn clear_focus_start(
+	ev: On<Add<Focus>>,
+	starts: Query<Entity, With<FocusStart>>,
+	surfaces: SurfaceQuery,
+	mut commands: Commands,
+) {
+	let surface = surfaces.surface_of(ev.entity);
+	for start in starts
+		.iter()
+		.filter(|start| surfaces.surface_of(*start) == surface)
+	{
+		commands.entity(start).try_remove::<FocusStart>();
+	}
+}
+
 /// Observer: a [`FocusNext`] or [`FocusPrevious`] press moves [`Focus`] to
 /// the next or previous [`Focusable`] of its claimant's surface in document
 /// order, wrapping at the ends, the first where nothing is focused.
@@ -260,6 +287,7 @@ fn step_focus(
 	layouts: LayoutQuery,
 	surfaces: SurfaceQuery,
 	focused: Query<Entity, With<Focus>>,
+	starts: Query<Entity, With<FocusStart>>,
 	mut commands: Commands,
 ) {
 	let direction = match ev.pressed {
@@ -280,6 +308,7 @@ fn step_focus(
 	}
 	let current = focused
 		.iter()
+		.chain(starts.iter())
 		.find(|entity| surfaces.matches(*entity, surface))
 		.and_then(|current| order.iter().position(|entity| *entity == current));
 	let next = match current {
@@ -295,17 +324,26 @@ fn step_focus(
 
 cfg_if! {
 	if #[cfg(feature = "style")] {
-		/// The resolved layouts a focus walk prunes by.
+		/// The resolved layouts a focus walk prunes by, and the views whose
+		/// children are not laid out while their subject is here.
 		#[cfg(feature = "serde")]
-		type LayoutQuery<'w, 's> =
-			Query<'w, 's, &'static crate::style::LayoutStyle>;
+		type LayoutQuery<'w, 's> = (
+			Query<'w, 's, &'static crate::style::LayoutStyle>,
+			Query<'w, 's, (), With<crate::prelude::SubjectRef>>,
+		);
 		/// Whether `entity` is removed from layout (`display: none`, ie a
 		/// `hidden` element), taking its subtree with it.
 		#[cfg(feature = "serde")]
 		fn is_removed(layouts: &LayoutQuery, entity: Entity) -> bool {
-			layouts.get(entity).is_ok_and(|layout| {
+			layouts.0.get(entity).is_ok_and(|layout| {
 				layout.display == crate::style::Display::None
 			})
+		}
+		/// Whether the children of `entity` are removed from layout, ie what
+		/// a view shows while its subject is gone.
+		#[cfg(feature = "serde")]
+		fn hides_children(layouts: &LayoutQuery, entity: Entity) -> bool {
+			layouts.1.contains(entity)
 		}
 	} else {
 		/// Without the style pipeline nothing resolves a display.
@@ -313,6 +351,10 @@ cfg_if! {
 		type LayoutQuery<'w, 's> = ();
 		#[cfg(feature = "serde")]
 		fn is_removed(_layouts: &LayoutQuery, _entity: Entity) -> bool { false }
+		#[cfg(feature = "serde")]
+		fn hides_children(_layouts: &LayoutQuery, _entity: Entity) -> bool {
+			false
+		}
 	}
 }
 
@@ -354,7 +396,9 @@ fn focusables_in_order(
 			if is_focusable.contains(&entity) {
 				order.push(entity);
 			}
-			if let Ok(child_list) = children.get(entity) {
+			if !hides_children(layouts, entity)
+				&& let Ok(child_list) = children.get(entity)
+			{
 				stack.extend(child_list.iter().rev());
 			}
 		}

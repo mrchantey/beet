@@ -150,7 +150,8 @@ pub struct TerminalConfig {
 	/// Whether to hide the cursor when rendering, defaults to true.
 	hide_cursor: bool,
 	enable_mouse: bool,
-	/// Enable bracketed paste mode for structured [`TerminalEvent::Paste`] events.
+	/// Whether a paste arrives whole, as one [`TerminalEvent::Paste`], rather
+	/// than as if typed, its line ends pressing `Enter`. Defaults to true.
 	bracketed_paste: bool,
 }
 
@@ -176,7 +177,7 @@ impl Default for TerminalConfig {
 			alternate_screen: true,
 			hide_cursor: true,
 			enable_mouse: true,
-			bracketed_paste: false,
+			bracketed_paste: true,
 		}
 	}
 }

@@ -427,6 +427,7 @@ fn resolve_content_height(
 		_ if node.is_text_leaf() => {
 			measure_text(node, content_width, surface).y
 		}
+		_ if let Some(size) = node.view_content_size(surface) => size.y,
 		Display::Flex => resolve_flex_height(
 			node,
 			query,
@@ -444,6 +445,12 @@ fn resolve_content_height(
 			surface,
 			child_port_rows,
 		),
+		_ if let Some(aspect) = node.intrinsic_aspect() => {
+			aspect
+				.size(box_model.width, box_model.height, content_width)
+				.y
+		}
+		_ if let Some(drawing) = node.cell_drawing() => drawing.rows,
 		// a kitty raster contains within the assigned width *and* its scroll port's
 		// rows: it honors an explicit `height` only while that height's aspect-width
 		// still fits `content_width` and the height itself fits the port, and past
@@ -451,20 +458,13 @@ fn resolve_content_height(
 		// so the picture stays inside the port and aspect-correct rather than
 		// overflowing. The generic explicit-`height` override in `resolve_height`
 		// is skipped for rasters so it cannot re-impose the overflowing height.
-		_ if let Some(aspect) = node.intrinsic_aspect() => {
-			aspect
-				.size(box_model.width, box_model.height, content_width)
-				.y
-		}
-		_ if let Some(drawing) = node.cell_drawing() => drawing.rows,
-		_ if let Some(image) = node.kitty_image() => {
-			image
-				.cell_size_constrained(
-					box_model.width,
-					box_model.height,
-					CellBounds::new(content_width, port_rows),
-				)
-				.y
+		_ if let Some(size) = node.raster_size(
+			box_model.width,
+			box_model.height,
+			CellBounds::new(content_width, port_rows),
+		) =>
+		{
+			size.y
 		}
 		// block leaf whose content is generated (eg `<hr>`, `<img>` alt, a
 		// `<select>`'s label). Before the value branch, as in `measure_node`: a
@@ -733,12 +733,12 @@ pub(crate) fn flex_layout_rects(
 		// available width (the measure pass could only clamp to the viewport,
 		// which overflows a container narrower than the screen), aspect-
 		// containing so a tall `height` never pushes it past the line.
-		if let Some(image) = child.kitty_image() {
-			return image.cell_size_constrained(
-				explicit_w,
-				explicit_h,
-				CellBounds::new(available.x, port_rows),
-			);
+		if let Some(size) = child.raster_size(
+			explicit_w,
+			explicit_h,
+			CellBounds::new(available.x, port_rows),
+		) {
+			return size;
 		}
 		let intrinsic = child.intrinsic_size();
 		let width = explicit_w.unwrap_or(intrinsic.x);

@@ -80,6 +80,143 @@ impl ControlInput {
 	}
 }
 
+/// The controls and the claims on them: which control a name is, and which
+/// claim an edge goes to.
+#[derive(SystemParam)]
+pub(crate) struct ControlRouter<'w, 's> {
+	controls: Query<
+		'w,
+		's,
+		(
+			&'static mut ControlState,
+			&'static mut ControlCapture,
+			Option<&'static Claimants>,
+			&'static ControlOf,
+		),
+	>,
+	#[cfg(feature = "keyboard")]
+	names: Query<'w, 's, &'static Control>,
+	#[cfg(feature = "keyboard")]
+	boards: Query<'w, 's, &'static Controls>,
+	claims: Query<'w, 's, &'static Claims>,
+	focused: Query<'w, 's, Entity, With<Focus>>,
+	surfaces: SurfaceQuery<'w, 's>,
+	pages: Query<'w, 's, &'static SurfaceRefs>,
+	tree: RenderTreeQuery<'w, 's>,
+}
+
+impl ControlRouter<'_, '_> {
+	/// The control of `surface` named `name`, `None` where no claim names it.
+	#[cfg(feature = "keyboard")]
+	pub fn named(&self, surface: Entity, name: &str) -> Option<Entity> {
+		self.boards.get(surface).ok()?.iter().find(|control| {
+			self.names
+				.get(*control)
+				.is_ok_and(|control| control.name().as_str() == name)
+		})
+	}
+
+	/// The live value of `control`.
+	#[cfg(feature = "keyboard")]
+	pub fn value(&self, control: Entity) -> f32 {
+		self.controls
+			.get(control)
+			.map(|(state, ..)| state.value)
+			.unwrap_or_default()
+	}
+
+	/// Writes the value of `control` without routing its edge, so a claim
+	/// holding it beside another control sees it held.
+	#[cfg(feature = "keyboard")]
+	pub fn set_value(&mut self, control: Entity, value: f32) {
+		if let Ok((mut state, ..)) = self.controls.get_mut(control) {
+			state.set_if_neq(ControlState { value });
+		}
+	}
+
+	/// The element whose claim a move of `control` from `previous` to `value`
+	/// goes to, `None` where it presses none.
+	#[cfg(feature = "keyboard")]
+	pub fn claimant(
+		&self,
+		control: Entity,
+		previous: f32,
+		value: f32,
+	) -> Option<Entity> {
+		self.winner(control, previous, value)
+			.map(|winner| winner.entity)
+	}
+
+	/// The claim a move of `control` from `previous` to `value` presses, of
+	/// those whose held controls are down: the one holding most, then the
+	/// strongest origin, then the nearest the focus, then the most specific.
+	fn winner(
+		&self,
+		control: Entity,
+		previous: f32,
+		value: f32,
+	) -> Option<Capture> {
+		let (_, _, claimants, surface) = self.controls.get(control).ok()?;
+		let surface = surface.0;
+
+		// the focus path nearness is measured along, nearest first
+		let focus_path = match self
+			.focused
+			.iter()
+			.find(|entity| self.surfaces.matches(*entity, surface))
+		{
+			Some(focus) => self.tree.iter_ancestors_inclusive(focus).collect(),
+			None => self
+				.pages
+				.get(surface)
+				.map(|refs| vec![refs.page()])
+				.unwrap_or_default(),
+		};
+		let nearness = |entity: Entity| {
+			focus_path
+				.iter()
+				.position(|step| *step == entity)
+				.unwrap_or(usize::MAX)
+		};
+
+		// every claim this edge presses, with its held controls down
+		let is_down = |held: &Entity| {
+			self.controls.get(*held).is_ok_and(|(state, ..)| {
+				state.value >= AxisShape::default().threshold
+			})
+		};
+		claimants?
+			.0
+			.iter()
+			.filter_map(|entity| {
+				self.claims.get(*entity).ok().map(|list| (*entity, list))
+			})
+			.flat_map(|(entity, list)| {
+				list.iter()
+					.filter(|claim| claim.control == control)
+					.map(move |claim| (entity, claim))
+			})
+			.filter(|(_, claim)| {
+				claim.shape.is_pressed(value)
+					&& !claim.shape.is_pressed(previous)
+					&& claim.held.iter().all(is_down)
+			})
+			.min_by_key(|(entity, claim)| {
+				(
+					core::cmp::Reverse(claim.held.len()),
+					core::cmp::Reverse(claim.rank.origin),
+					nearness(*entity),
+					core::cmp::Reverse(claim.rank.specificity),
+				)
+			})
+			.map(|(entity, claim)| Capture {
+				entity,
+				intent: claim.intent.clone(),
+				shape: claim.shape,
+			})
+	}
+}
+
 /// Observer: writes a [`ControlInput`] into its [`ControlState`] and routes
 /// its edge, a press to the winning claim, captured, and a release to the
 /// captured one.
@@ -92,24 +229,13 @@ impl ControlInput {
 /// specific.
 pub(super) fn route_control_input(
 	ev: On<ControlInput>,
-	mut controls: Query<(
-		&mut ControlState,
-		&mut ControlCapture,
-		Option<&Claimants>,
-		&ControlOf,
-	)>,
-	claims: Query<&Claims>,
-	focused: Query<Entity, With<Focus>>,
-	surfaces: SurfaceQuery,
-	pages: Query<&SurfaceRefs>,
-	tree: RenderTreeQuery,
+	mut router: ControlRouter,
 	mut commands: Commands,
 ) -> Result {
 	let control = ev.entity;
 	let value = ev.value;
-	let (previous, claimants, surface) = {
-		let (mut state, mut capture, claimants, surface) =
-			controls.get_mut(control)?;
+	let previous = {
+		let (mut state, mut capture, ..) = router.controls.get_mut(control)?;
 		let previous = state.value;
 		state.set_if_neq(ControlState { value });
 		// a captured press is released by its own shape, at its own claimant
@@ -125,64 +251,9 @@ pub(super) fn route_control_input(
 			}
 			return Ok(());
 		}
-		let claimants =
-			claimants.map(|list| list.0.clone()).unwrap_or_default();
-		(previous, claimants, surface.0)
+		previous
 	};
-
-	// the focus path nearness is measured along, nearest first
-	let focus_path = match focused
-		.iter()
-		.find(|entity| surfaces.matches(*entity, surface))
-	{
-		Some(focus) => tree.iter_ancestors_inclusive(focus).collect(),
-		None => pages
-			.get(surface)
-			.map(|refs| vec![refs.page()])
-			.unwrap_or_default(),
-	};
-	let nearness = |entity: Entity| {
-		focus_path
-			.iter()
-			.position(|step| *step == entity)
-			.unwrap_or(usize::MAX)
-	};
-
-	// every claim this edge presses, with its held controls down
-	let is_down = |held: &Entity| {
-		controls.get(*held).is_ok_and(|(state, ..)| {
-			state.value >= AxisShape::default().threshold
-		})
-	};
-	let winner = claimants
-		.iter()
-		.filter_map(|entity| {
-			claims.get(*entity).ok().map(|list| (*entity, list))
-		})
-		.flat_map(|(entity, list)| {
-			list.iter()
-				.filter(|claim| claim.control == control)
-				.map(move |claim| (entity, claim))
-		})
-		.filter(|(_, claim)| {
-			claim.shape.is_pressed(value)
-				&& !claim.shape.is_pressed(previous)
-				&& claim.held.iter().all(is_down)
-		})
-		.min_by_key(|(entity, claim)| {
-			(
-				core::cmp::Reverse(claim.held.len()),
-				core::cmp::Reverse(claim.rank.origin),
-				nearness(*entity),
-				core::cmp::Reverse(claim.rank.specificity),
-			)
-		})
-		.map(|(entity, claim)| Capture {
-			entity,
-			intent: claim.intent.clone(),
-			shape: claim.shape,
-		});
-	let Some(winner) = winner else {
+	let Some(winner) = router.winner(control, previous, value) else {
 		return Ok(());
 	};
 	commands.trigger(IntentEdge {
@@ -191,6 +262,6 @@ pub(super) fn route_control_input(
 		control,
 		pressed: true,
 	});
-	controls.get_mut(control)?.1.0 = Some(winner);
+	router.controls.get_mut(control)?.1.0 = Some(winner);
 	Ok(())
 }

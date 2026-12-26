@@ -105,7 +105,7 @@ pub(crate) fn scroll_state(
 		scrollport.height().max(0) as u32,
 	);
 	ScrollState::new(
-		scroll_content_size(node, query, scrollport),
+		scroll_content_size(node, query, scrollport, surface),
 		scrollport_size,
 	)
 }
@@ -126,16 +126,21 @@ pub(crate) fn scroll_content_size(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	origin: IRect,
+	surface: SurfaceContext,
 ) -> UVec2 {
 	let mut content =
 		UVec2::new(origin.width().max(0) as u32, origin.height().max(0) as u32);
+	// a view scrolls what its subject gives, and has no children to lay out
+	if let Some(size) = node.view_content_size(surface) {
+		return content.max(size);
+	}
 	for child in node
 		.child_nodes(query)
 		.filter(|child| !child.is_auto_width_raster())
 	{
 		let rect = child.layout_rect();
 		let offset = rect.min - origin.min;
-		let intrinsic = child.intrinsic_size();
+		let intrinsic = child.overflow_size();
 		let extent = IVec2::new(
 			offset.x + (rect.width().max(intrinsic.x as i32)),
 			offset.y + (rect.height().max(intrinsic.y as i32)),
@@ -220,6 +225,7 @@ pub(crate) fn node_gutters(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	content_rect: IRect,
+	surface: SurfaceContext,
 ) -> ScrollGutters {
 	let layout = node.layout_style();
 	if !layout.overflow_x.is_scroll() && !layout.overflow_y.is_scroll() {
@@ -237,7 +243,7 @@ pub(crate) fn node_gutters(
 	ScrollGutters::resolve(
 		layout.overflow_x,
 		layout.overflow_y,
-		scroll_content_size(node, query, content_rect),
+		scroll_content_size(node, query, content_rect, surface),
 		port,
 	)
 }
@@ -259,12 +265,15 @@ pub(crate) fn horizontal_gutter_rows(
 		return 0;
 	}
 	let layout = node.layout_style();
-	let widest = node
-		.child_nodes(query)
-		.filter(|child| !child.is_auto_width_raster())
-		.map(|child| child.intrinsic_size().x)
-		.max()
-		.unwrap_or(0);
+	let widest = match node.view_content_size(surface) {
+		Some(size) => size.x,
+		None => node
+			.child_nodes(query)
+			.filter(|child| !child.is_auto_width_raster())
+			.map(|child| child.overflow_size().x)
+			.max()
+			.unwrap_or(0),
+	};
 	ScrollGutters::resolve(
 		layout.overflow_x,
 		layout.overflow_y,
@@ -286,7 +295,7 @@ pub(crate) fn scrollport_of(
 ) -> IRect {
 	inset_rect(
 		content_rect,
-		node_gutters(node, query, content_rect)
+		node_gutters(node, query, content_rect, surface)
 			.inset(surface.metrics.scrollbar),
 	)
 }
@@ -365,7 +374,7 @@ pub(crate) fn scrollbar_geometry(
 	let layout_rect = translate_rect(node.layout_rect(), screen_offset);
 	let content_rect =
 		BoxModel::from_node(node, surface).content_rect(layout_rect);
-	let gutters = node_gutters(node, query, content_rect);
+	let gutters = node_gutters(node, query, content_rect, surface);
 	if !gutters.any() {
 		return None;
 	}

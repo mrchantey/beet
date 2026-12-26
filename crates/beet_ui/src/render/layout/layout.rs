@@ -276,21 +276,19 @@ pub(crate) fn block_layout_rects(
 		}
 		// an explicit (percent/absolute) width takes the child off full-bleed block
 		// flow, clamped to the available width; otherwise it fills the content box.
-		// A kitty raster is a replaced element: like CSS `width: auto` on an
+		// A raster is a replaced element: like CSS `width: auto` on an
 		// `<img>`, its box hugs the raster's cell width (aspect-derived from an
 		// explicit height when one is given), narrowed to hold the aspect when its
 		// rows would outgrow the scroll port.
 		let (explicit_w, explicit_h) =
 			explicit_box_size(child, surface, containing);
-		let raster_w = child.kitty_image().map(|image| {
-			image
-				.cell_size_constrained(
-					explicit_w,
-					explicit_h,
-					CellBounds::new(full_width, port_rows),
-				)
-				.x
-		});
+		let raster_w = child
+			.raster_size(
+				explicit_w,
+				explicit_h,
+				CellBounds::new(full_width, port_rows),
+			)
+			.map(|size| size.x);
 		let child_width = explicit_w
 			.or(raster_w)
 			.unwrap_or(full_width)

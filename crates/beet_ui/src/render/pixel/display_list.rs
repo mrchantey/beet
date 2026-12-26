@@ -1,8 +1,11 @@
 use super::*;
 use crate::prelude::BitmapFace;
+use crate::prelude::PixelFrame;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::IVec2;
+use bevy::math::URect;
+use bevy::math::UVec2;
 use zeno::Command;
 use zeno::Fill;
 use zeno::Transform;
@@ -60,6 +63,9 @@ pub enum Primitive {
 		style: PathStyle,
 		color: Rgba8,
 	},
+	/// A picture filling `rect`, a pixel each where their sizes agree and
+	/// scaled where they do not.
+	Image { rect: IRect, frame: PixelFrame },
 }
 
 /// How a [`Primitive::Path`] covers its pixels.
@@ -85,9 +91,10 @@ impl DisplayList {
 	}
 
 	/// The regions within `surface` that differ between this list and
-	/// `previous`: where an entity painted something else, the bounds of what
-	/// it painted and paints. A change in paint order, which may restack any
-	/// overlap, damages the whole surface.
+	/// `previous`: the bounds of each primitive an entity painted then or
+	/// paints now and not both, and of an [`Image`](Primitive::Image) in its
+	/// place, only what its frame changed. A change in paint order, which may
+	/// restack any overlap, damages the whole surface.
 	pub fn damage(&self, previous: &DisplayList, surface: IRect) -> Vec<IRect> {
 		let order = |list: &DisplayList| {
 			list.items
@@ -101,29 +108,74 @@ impl DisplayList {
 		if !kept.eq(kept_before) {
 			return vec![surface];
 		}
-		let paints_of = |list: &DisplayList, entity: Entity| {
-			list.items
-				.iter()
-				.find(|(other, _)| *other == entity)
-				.map(|(_, paints)| paints.clone())
-				.unwrap_or_default()
-		};
+		let mut painted = previous
+			.items
+			.iter()
+			.map(|(entity, paints)| (*entity, paints.as_slice()))
+			.collect::<HashMap<_, _>>();
 		let mut damage = Vec::<IRect>::new();
-		for entity in now.iter().chain(before.iter()) {
-			let (paints, painted) =
-				(paints_of(self, *entity), paints_of(previous, *entity));
-			if paints == painted {
-				continue;
+		let mut add = |rect: IRect| {
+			let rect = rect.intersect(surface);
+			if !rect.is_empty() {
+				merge_damage(&mut damage, rect);
 			}
-			for paint in paints.iter().chain(painted.iter()) {
-				let rect = paint.bounds.intersect(surface);
-				if !rect.is_empty() {
-					merge_damage(&mut damage, rect);
+		};
+		for (entity, paints) in &self.items {
+			let painted = painted.remove(entity).unwrap_or_default();
+			for (paint, painted) in changed_paints(paints, painted) {
+				match (paint, painted) {
+					(Some(paint), Some(painted)) => {
+						paint.damage(painted).into_iter().for_each(&mut add)
+					}
+					(paint, painted) => paint
+						.into_iter()
+						.chain(painted)
+						.for_each(|paint| add(paint.bounds)),
 				}
 			}
 		}
+		// what is gone since
+		for (_, paints) in painted {
+			paints.iter().for_each(|paint| add(paint.bounds));
+		}
 		damage
 	}
+}
+
+/// The paints of `now` and `before` that differ, each beside the one it
+/// replaced: place by place where as many are painted, else all between
+/// those the two lists begin and end with alike, ie the rows either side of
+/// one now broken into more runs.
+fn changed_paints<'a>(
+	now: &'a [Paint],
+	before: &'a [Paint],
+) -> Vec<(Option<&'a Paint>, Option<&'a Paint>)> {
+	if now.len() == before.len() {
+		return now
+			.iter()
+			.zip(before)
+			.filter(|(now, before)| now != before)
+			.map(|(now, before)| (Some(now), Some(before)))
+			.collect();
+	}
+	let start = now
+		.iter()
+		.zip(before)
+		.take_while(|(now, before)| now == before)
+		.count();
+	let (now, before) = (&now[start..], &before[start..]);
+	let end = now
+		.iter()
+		.rev()
+		.zip(before.iter().rev())
+		.take_while(|(now, before)| now == before)
+		.count();
+	let (now, before) =
+		(&now[..now.len() - end], &before[..before.len() - end]);
+	now.iter()
+		.map(|paint| (Some(paint), None))
+		.chain(before.iter().map(|paint| (None, Some(paint))))
+		.collect()
 }
 
 /// Add `rect` to `damage`, merging it with every rectangle it overlaps so no
@@ -148,13 +200,54 @@ impl Paint {
 			bounds,
 		}
 	}
+
+	/// The regions that differ where this replaces `before`: the bounds of
+	/// both, or for a frame written since in the same place, what was
+	/// written.
+	fn damage(&self, before: &Self) -> Vec<IRect> {
+		match (&self.primitive, &before.primitive) {
+			(
+				Primitive::Image { rect, frame },
+				Primitive::Image {
+					rect: rect_before,
+					frame: frame_before,
+				},
+			) if rect == rect_before
+				&& self.clip == before.clip
+				&& frame.size() == frame_before.size()
+				&& let Some(written) =
+					frame.damage_since(frame_before.revision()) =>
+			{
+				written
+					.into_iter()
+					.map(|written| {
+						scale_damage(written, frame.size(), *rect)
+							.intersect(self.bounds)
+					})
+					.collect()
+			}
+			_ => vec![self.bounds, before.bounds],
+		}
+	}
+}
+
+/// The pixels of `rect` showing any of `written`, part of a picture `size`
+/// large drawn over it.
+fn scale_damage(written: URect, size: UVec2, rect: IRect) -> IRect {
+	let extent = rect.size().as_uvec2();
+	let start = written.min * extent / size;
+	let end = UVec2::new(
+		(written.max.x * extent.x).div_ceil(size.x),
+		(written.max.y * extent.y).div_ceil(size.y),
+	);
+	IRect::from_corners(rect.min + start.as_ivec2(), rect.min + end.as_ivec2())
 }
 
 impl Primitive {
 	/// The pixels this primitive can touch.
 	pub fn bounds(&self) -> IRect {
 		match self {
-			Self::Rect { rect, .. } => *rect,
+			Self::Rect { rect, .. } | Self::Image { rect, .. } => *rect,
 			Self::Ring { outer, .. } => *outer,
 			Self::Glyphs {
 				origin,
@@ -216,4 +309,99 @@ pub(crate) fn from_transform(transform: &Transform) -> [f32; 6] {
 		transform.x,
 		transform.y,
 	]
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A `size` surface showing `frame` over `rect`, and its pixels where
+	/// only `regions` of what `bytes` holds are painted again.
+	fn paint(
+		bytes: &mut [u8],
+		size: UVec2,
+		list: &DisplayList,
+		regions: &[IRect],
+	) {
+		let mut canvas = Canvas::new(bytes, size, PixelFormat::Rgb888);
+		let mut scratch = PaintScratch::default();
+		for region in regions {
+			canvas.clear(*region, Rgba8([255; 4]));
+			for paint in list.paints() {
+				canvas.draw(paint, *region, &mut scratch);
+			}
+		}
+	}
+
+	/// Repainting only what a write to a picture damaged leaves the surface
+	/// as repainting all of it does, at its own size, scaled either way and
+	/// clipped, and never repaints it whole.
+	#[beet_core::test]
+	fn repaints_what_a_picture_wrote() {
+		let size = UVec2::new(40, 40);
+		let surface = IRect::new(0, 0, 40, 40);
+		let clip = IRect::new(0, 0, 30, 40);
+		let list = |rect: IRect, frame: &PixelFrame| {
+			let mut list = DisplayList::default();
+			let frame = frame.clone();
+			let image = Primitive::Image { rect, frame };
+			list.push(Entity::PLACEHOLDER, vec![Paint::new(image, clip)]);
+			list
+		};
+		for rect in [
+			IRect::new(3, 5, 19, 21),
+			IRect::new(3, 5, 40, 34),
+			IRect::new(3, 5, 10, 14),
+		] {
+			for position in [UVec2::ZERO, UVec2::new(5, 9), UVec2::new(14, 13)]
+			{
+				let mut frame =
+					PixelFrame::filled(UVec2::new(16, 16), [90, 0, 0, 255]);
+				let before = list(rect, &frame);
+				let mut bytes = vec![0; 40 * 40 * 3];
+				paint(&mut bytes, size, &before, &[surface]);
+				let mut whole = bytes.clone();
+				let written =
+					URect::from_corners(position, position + UVec2::new(2, 3));
+				frame
+					.copy_from(written, &[0, 200, 40, 255].repeat(6))
+					.unwrap();
+				let after = list(rect, &frame);
+				let damage = after.damage(&before, surface);
+				paint(&mut bytes, size, &after, &damage);
+				paint(&mut whole, size, &after, &[surface]);
+				(bytes == whole).xpect_true();
+				damage
+					.iter()
+					.map(|rect| rect.width() * rect.height())
+					.sum::<i32>()
+					.xpect_less_than(rect.width() * rect.height() / 4);
+			}
+		}
+	}
+
+	/// A picture moved, or replaced by another, is repainted whole, where it
+	/// was and where it is.
+	#[beet_core::test]
+	fn repaints_a_picture_moved_or_replaced() {
+		let surface = IRect::new(0, 0, 40, 40);
+		let list = |rect: IRect, frame: &PixelFrame| {
+			let mut list = DisplayList::default();
+			let frame = frame.clone();
+			let image = Primitive::Image { rect, frame };
+			list.push(Entity::PLACEHOLDER, vec![Paint::new(image, surface)]);
+			list
+		};
+		let (here, there) = (IRect::new(0, 0, 8, 8), IRect::new(20, 0, 28, 8));
+		let frame = PixelFrame::filled(UVec2::new(8, 8), [0; 4]);
+		let other = PixelFrame::filled(UVec2::new(8, 8), [0; 4]);
+		let before = list(here, &frame);
+		before.damage(&before, surface).xpect_empty();
+		list(there, &frame)
+			.damage(&before, surface)
+			.xpect_eq(vec![there, here]);
+		list(here, &other)
+			.damage(&before, surface)
+			.xpect_eq(vec![here]);
+	}
 }

@@ -47,29 +47,32 @@ impl TestHost {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, CharcellTuiPlugin, BsxDefaultsPlugin));
 
-		// the host entity stands in for a window surface: it carries the channel
-		// terminal, its paired Terminal, and the DoubleBuffer the pipeline paints.
-		//
-		// `SurfaceRef(self)` makes it its own surface, which is what the
-		// per-surface input systems resolve against: its controls and
-		// `write_focus_input` scope their work to elements whose surface matches
-		// the key's window, so without it every keystroke in a test is discarded
-		// as belonging to no session.
-		let (channel, terminal) =
-			ChannelTerminal::new(TerminalConfig::default());
-		let host = app
-			.world_mut()
-			.spawn((
-				channel,
-				terminal,
-				DoubleBuffer::new(size),
-				SurfaceRef::self_referential(),
-			))
-			.id();
+		let host = app.world_mut().spawn(Self::surface(size)).id();
 		// the host carries its own Pointer (required by Terminal); run one update
 		// to settle Startup before any stepping.
 		app.update();
 		Self { app, host }
+	}
+
+	/// A terminal surface of `size`: the channel terminal, its paired
+	/// Terminal and the DoubleBuffer the pipeline paints, standing in for a
+	/// window. Spawn another for a second session, making it
+	/// [`host`](Self::host) to drive it.
+	///
+	/// `SurfaceRef(self)` makes it its own surface, which is what the
+	/// per-surface input systems resolve against: its controls and
+	/// `write_focus_input` scope their work to elements whose surface matches
+	/// the key's window, so without it every keystroke in a test is discarded
+	/// as belonging to no session.
+	pub fn surface(size: UVec2) -> impl Bundle {
+		let (channel, terminal) =
+			ChannelTerminal::new(TerminalConfig::default());
+		(
+			channel,
+			terminal,
+			DoubleBuffer::new(size),
+			SurfaceRef::self_referential(),
+		)
 	}
 
 	/// Spawn `bundle` as the content tree under the host buffer entity.

@@ -62,6 +62,9 @@ std = ["beet_core/std", "beet_core/toml", "beet_net/std", "beet_action?/std", "b
 # `bevy/keyboard`. Terminal renderers enable it; the browser's native
 # controls own their keys.
 keyboard = ["style", "serde", "beet_core/bevy_keyboard"]
+# The pointer taken by a focused view for its subject (`view/view_input.rs`),
+# from bevy's mouse messages in any surface's units.
+pointer = ["keyboard", "beet_core/bevy_mouse", "beet_core/bevy_window"]
 action = ["dep:beet_action", "beet_net/action"]
 # The std half of the `beet_net` integration: the `BlobStore` + serde. wasm-safe
 # — it deliberately omits the native-only `fs`/`http` (a render/document consumer
@@ -108,12 +111,16 @@ serde = ["dep:serde"]
 # terminal, the social cards, the icon set and a timeline frame, with the metrics two
 # rasters of one scene are compared by.
 raster = ["std", "style", "dep:resvg", "beet_core/bevy_async"]
+# An `<img>` fetched and decoded into what its surface draws, a terminal's kitty
+# image or a panel's frame of pixels (`render/raster/image_loader.rs`). A build
+# without it, ie a board's, keeps an `<img>`'s alt text.
+images = ["raster", "template", "dep:image", "dep:blocking"]
 # A surface of pixels (`PixelBuffer`) laid out by the one layout engine and
 # painted through zeno's path coverage: backgrounds, borders and rounded
 # corners, text in a bitmap face and inline svg shapes, into a panel's own
 # pixel format with the damage each frame leaves. no_std.
 pixel = ["style", "dep:zeno"]
-tui = ["style", "raster", "keyboard", "dep:vte", "dep:libc", "dep:base64", "dep:image", "dep:blocking", "beet_core/ctrlc", "beet_core/crossterm", "beet_core/bevy_mouse", "beet_core/bevy_window"]
+tui = ["style", "images", "keyboard", "pointer", "dep:vte", "dep:libc", "dep:base64", "beet_core/ctrlc", "beet_core/crossterm"]
 
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]
 postcard = ["serde", "beet_core/postcard"]
@@ -191,8 +198,7 @@ libc = { workspace = true, optional = true }
 libm.workspace = true
 vte = { version = "0.15.0", optional = true }
 base64 = { workspace = true, optional = true }
-# terminal raster decoding: a non-PNG `<img>` (eg a `.jpg`) is decoded and
-# re-encoded to PNG for the kitty `f=100` transmit. PNG + common web formats only.
+# an `<img>` decoded (`images`), PNG and the common web formats only
 image = { workspace = true, optional = true, features = ["png", "jpeg", "gif", "webp"] }
 # svg rasterisation (`raster`): resvg bundles usvg and tiny-skia, its default
 # features the text layout and system fonts the terminal's labelled diagrams

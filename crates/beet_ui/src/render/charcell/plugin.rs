@@ -2,6 +2,8 @@ use super::*;
 #[cfg(feature = "tui")]
 use crate::formats::RealtimeParsePlugin;
 #[cfg(feature = "tui")]
+use crate::render::raster::*;
+#[cfg(feature = "tui")]
 use crate::style::ResolveStylesSet;
 use beet_core::prelude::PostParseTree;
 use beet_core::prelude::*;
@@ -55,7 +57,9 @@ impl Plugin for CharcellTuiPlugin {
 		// this frame so `ButtonInput` reflects them immediately.
 		.add_systems(
 			PreUpdate,
-			terminal_input_bridge.before(bevy::input::InputSystems),
+			terminal_input_bridge
+				.before(crate::prelude::ViewInputSet)
+				.before(bevy::input::InputSystems),
 		)
 		// SIGWINCH-equivalent: poll the real tty size and resize stdio buffers.
 		.add_systems(PreUpdate, resize_stdio_buffers)
@@ -148,7 +152,7 @@ impl Plugin for CharcellPlugin {
 			attach_svgs
 				.run_if(svgs_may_have_changed)
 				.in_set(SvgRasterSet)
-				.after(attach_kitty_images)
+				.after(attach_images)
 				.before(render_image_errors),
 		);
 		#[cfg(feature = "tui")]
@@ -156,19 +160,7 @@ impl Plugin for CharcellPlugin {
 			// a surface's placements are per-terminal state in a resource, so they
 			// leave with their terminal rather than with its entity.
 			.add_observer(clear_kitty_placements)
-			// before the cascade so the `graphics` state (and the block box it
-			// selects) resolves the same frame the raster attaches — no
-			// one-frame alt-text flash.
-			.add_systems(
-				PostParseTree,
-				(
-					revisit_changed_images,
-					attach_kitty_images,
-					render_image_errors,
-				)
-					.chain()
-					.before(ResolveStylesSet),
-			)
+			.install_types::<ImagePlugin>()
 			.register_type::<crate::prelude::Title>()
 			.add_message::<crate::prelude::CopyToClipboard>()
 			.add_systems(

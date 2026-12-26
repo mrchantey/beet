@@ -4,6 +4,7 @@
 //! the spans the layout recorded ([`InlineRects`]).
 use super::*;
 use crate::prelude::CellDrawing;
+use crate::view::*;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::IVec2;
@@ -45,6 +46,39 @@ impl SurfaceHit<'_, '_> {
 				})
 			})
 			.or(Some(owner))
+	}
+
+	/// Where `point` on the surface rooted at `root` falls on the subject
+	/// `view` shows, `None` where it shows none or is not laid out. A point
+	/// off the view still falls somewhere past the subject's edge, for a drag
+	/// that left it.
+	pub fn view_point(
+		&self,
+		root: Entity,
+		view: Entity,
+		point: IVec2,
+	) -> Option<ViewPoint> {
+		let surface = self.surfaces.get(root)?;
+		let node = self.charcell.unresolved_node(view).ok()?;
+		let content = node.view_content()?;
+		let ordered = self.tree.pre_order(root);
+		let cx = resolve_contexts(
+			root,
+			&ordered,
+			&self.charcell,
+			&self.tree,
+			surface,
+		)
+		.get(&view)
+		.copied()?;
+		let place = ContentPlace::new(&node, &self.charcell, surface, cx);
+		let shown = place.clip.cell(point).is_some()
+			&& self.box_at(root, point) == Some(view);
+		Some(ViewPoint {
+			position: ContentUnit::new(content, &node, surface)
+				.point(point - place.origin),
+			shown,
+		})
 	}
 
 	/// The part of the [`CellDrawing`] `owner` is drawn at `point`, where it

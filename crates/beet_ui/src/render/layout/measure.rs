@@ -105,6 +105,12 @@ pub(crate) fn measure_node(
 		_ if node.is_text_leaf() => {
 			measure_text(node, content_available.x, surface)
 		}
+		// a view is as large as what its subject gives, held to the screen
+		// since it clips or scrolls the rest, however it lays out its own
+		// children while its subject is gone
+		_ if let Some(size) = node.view_content_size(surface) => {
+			UVec2::new(size.x.min(content_available.x), size.y)
+		}
 		Display::Flex => {
 			measure_flex(node, query, sizes, content_available, surface)?
 		}
@@ -116,21 +122,23 @@ pub(crate) fn measure_node(
 		_ if let Some(drawing) = node.cell_drawing() => {
 			UVec2::new(content_available.x, drawing.rows)
 		}
-		// a kitty-graphics raster occupies its scaled cell rect, an explicit
+		_ if let Some(aspect) = node.intrinsic_aspect() => {
+			aspect.size(box_model.width, box_model.height, content_available.x)
+		}
+		// a raster occupies its box, a terminal's scaled to cells, an explicit
 		// `width`/`height` constraining it (a missing axis follows the
 		// aspect); the marker alt text presents only when no raster attached.
 		// The measure pass is bottom-up, so it cannot know which scroll port the
 		// raster will land in and bounds it by the viewport; the layout pass
 		// re-sizes it against the real port (see `child_port_rows`).
-		_ if let Some(aspect) = node.intrinsic_aspect() => {
-			aspect.size(box_model.width, box_model.height, content_available.x)
+		_ if let Some(size) = node.raster_size(
+			box_model.width,
+			box_model.height,
+			CellBounds::new(content_available.x, content_available.y),
+		) =>
+		{
+			size
 		}
-		_ if let Some(image) = node.kitty_image() => image
-			.cell_size_constrained(
-				box_model.width,
-				box_model.height,
-				CellBounds::new(content_available.x, content_available.y),
-			),
 		// leaf whose content is generated (the `<hr>` rule, `<img>` alt, a
 		// `<select>`'s label). Checked before the value branch: a `<select>`
 		// carries its submission state in [`Value`], and its marker — not that

@@ -22,6 +22,12 @@ mod key_shortcuts;
 pub use key_shortcuts::*;
 #[cfg(feature = "keyboard")]
 mod keyboard;
+#[cfg(feature = "keyboard")]
+pub use keyboard::PasteInput;
+#[cfg(feature = "keyboard")]
+pub(crate) use keyboard::key_control_name;
+#[cfg(feature = "keyboard")]
+pub(crate) use keyboard::modifier_named;
 // a terminal's form submits on the Enter its field did not take
 #[cfg(feature = "tui")]
 pub(crate) use keyboard::write_focus_input;

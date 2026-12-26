@@ -4,8 +4,8 @@ use beet_core::prelude::*;
 use bevy::math::UVec2;
 
 /// Pixel surfaces: the shared [`SurfaceLayoutPlugin`] with each
-/// [`PixelBuffer`] synced, its `<svg>`s read into drawings before the layout
-/// sizes them, and painted in [`PixelRenderSet`].
+/// [`PixelBuffer`] synced, its `<svg>`s read into drawings and under `images`
+/// its `<img>`s loaded before the layout sizes them, and painted in [`PixelRenderSet`].
 #[derive(Default)]
 pub struct PixelPlugin;
 
@@ -31,6 +31,8 @@ impl Plugin for PixelPlugin {
 				PixelRenderSet.after(SurfaceLayoutSet),
 			)
 			.add_systems(PostParseTree, paint_pixels.in_set(PixelRenderSet));
+		#[cfg(feature = "images")]
+		app.install_types::<crate::prelude::ImagePlugin>();
 	}
 }
 
