@@ -682,7 +682,9 @@ mod test {
 	/// A cursor the shell has printed past is told what is left.
 	#[beet_core::test]
 	async fn tells_an_overflowed_cursor() {
-		with_shell(&format!("{BASH} history=4096"), async |router| {
+		// what is let go of goes a whole read at a time, up to 16 KiB, so this
+		// holds the last of them and never all 128 KB printed
+		with_shell(&format!("{BASH} history=65536"), async |router| {
 			let mut shell = Working::open(&router).await;
 			// far past what is kept, told or not as it is printed
 			shell.write("seq 1 20000; exit\n").await;
