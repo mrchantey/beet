@@ -212,19 +212,18 @@ impl Plugin for FocusPlugin {
 		#[cfg(feature = "keyboard")]
 		{
 			super::keyboard::install_key_bindings(app);
-			app.install_types::<(
-				crate::prelude::ViewInputPlugin,
-				crate::prelude::SurfaceKeyPlugin,
-			)>()
-			.add_observer(super::NumberDraft::drop_on_blur)
-			.add_systems(
-				Update,
-				(
-					super::keyboard::write_key_controls,
-					super::keyboard::write_focus_input,
-					super::keyboard::emit_key_chords,
-				),
-			);
+			#[cfg(feature = "views")]
+			app.install_types::<crate::prelude::ViewInputPlugin>();
+			app.install_types::<crate::prelude::SurfaceKeyPlugin>()
+				.add_observer(super::NumberDraft::drop_on_blur)
+				.add_systems(
+					Update,
+					(
+						super::keyboard::write_key_controls,
+						super::keyboard::write_focus_input,
+						super::keyboard::emit_key_chords,
+					),
+				);
 		}
 	}
 }

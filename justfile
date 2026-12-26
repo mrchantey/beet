@@ -604,6 +604,8 @@ check-embedded:
 	check cargo check -p beet_ui $bare_metal --features pixel
 	# a panel under a finger: pixels and the pointer, no terminal
 	check cargo check -p beet_ui $bare_metal --features pixel,surface_input
+	# and one showing what runs outside its page
+	check cargo check -p beet_ui $bare_metal --features pixel,surface_input,views
 	# a scene's tags register the widget templates
 	check cargo check -p beet_ui $bare_metal --features template,scene
 	check cargo check -p beet_ui $bare_metal --features scripting,keyboard

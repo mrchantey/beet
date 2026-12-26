@@ -703,6 +703,9 @@ template = ["ui", "beet_ui?/template"]
 style = ["ui", "beet_ui?/style", "beet_router?/style"]
 # Backend-agnostic keyboard input routed to the focused entity (`FocusPlugin`).
 keyboard = ["ui", "beet_ui?/keyboard"]
+# A page's views of what runs outside it (`ViewPlugin`), which any `std` build
+# has and a bare metal one asks for.
+views = ["ui", "beet_ui?/views"]
 # The input of a surface beet paints, its keyboard, pointer and wheel, which a
 # view hands its subject.
 surface_input = ["keyboard", "beet_ui?/surface_input"]

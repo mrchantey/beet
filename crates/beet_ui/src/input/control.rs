@@ -127,7 +127,7 @@ impl ControlRouter<'_, '_> {
 
 	/// Writes the value of `control` without routing its edge, so a claim
 	/// holding it beside another control sees it held.
-	#[cfg(feature = "keyboard")]
+	#[cfg(all(feature = "views", feature = "keyboard"))]
 	pub fn set_value(&mut self, control: Entity, value: f32) {
 		if let Ok((mut state, ..)) = self.controls.get_mut(control) {
 			state.set_if_neq(ControlState { value });
@@ -138,7 +138,7 @@ impl ControlRouter<'_, '_> {
 	/// claim declared on `view`, one its document keeps from its subject. A
 	/// page root's defaults are declared on no element, and activating a view
 	/// means nothing to one holding the lease, so neither is.
-	#[cfg(feature = "keyboard")]
+	#[cfg(all(feature = "views", feature = "keyboard"))]
 	pub fn is_kept(
 		&self,
 		view: Entity,

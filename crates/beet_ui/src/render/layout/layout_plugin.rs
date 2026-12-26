@@ -19,7 +19,9 @@ pub struct SurfaceLayoutPlugin;
 
 impl Plugin for SurfaceLayoutPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(StylePlugin, crate::prelude::ViewPlugin)>()
+		#[cfg(feature = "views")]
+		app.install_types::<crate::prelude::ViewPlugin>();
+		app.install_types::<StylePlugin>()
 			.register_type::<crate::prelude::ScrollPosition>()
 			.register_type::<MediaViewport>()
 			.register_type::<Medium>()
