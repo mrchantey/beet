@@ -10,8 +10,12 @@ mod beet_plugins;
 // the package store as bevy's default asset source, for a native render binary
 #[cfg(all(feature = "winit", feature = "net", not(target_arch = "wasm32")))]
 mod package_assets;
-// the winit loop resting while no window exists
-#[cfg(all(feature = "winit", feature = "std", not(target_arch = "wasm32")))]
+// the winit loop resting while nothing it shows moves
+#[cfg(all(
+	any(feature = "winit", feature = "window"),
+	feature = "std",
+	not(target_arch = "wasm32")
+))]
 mod winit_pacing;
 
 
@@ -77,7 +81,11 @@ pub mod prelude {
 	pub use crate::net::prelude::Command;
 	#[cfg(feature = "std")]
 	pub use crate::beet_plugins::*;
-	#[cfg(all(feature = "winit", feature = "std", not(target_arch = "wasm32")))]
+	#[cfg(all(
+		any(feature = "winit", feature = "window"),
+		feature = "std",
+		not(target_arch = "wasm32")
+	))]
 	pub use crate::winit_pacing::*;
 	pub use crate::core::prelude::*;
 	#[cfg(feature = "infra")]

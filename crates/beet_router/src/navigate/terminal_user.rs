@@ -1,11 +1,11 @@
-//! [`TerminalUser`]: the account of whoever is at a terminal.
+//! [`TerminalUser`]: the account of whoever is at a terminal, or at a window.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Whether this process is one person's, whoever is at its terminal, whose
-/// account ([`UserSignIn`]) and home ([`HomeTableStore`]) it then holds as a
-/// browser holds its user's.
+/// Whether this process is one person's, whoever is at its terminal or its
+/// window, whose account ([`UserSignIn`]) and home ([`HomeTableStore`]) it then
+/// holds as a browser holds its user's.
 ///
 /// Both are on the global entity, where every page the process renders reads
 /// them, so they are opened only where:

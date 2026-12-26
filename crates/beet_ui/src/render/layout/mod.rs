@@ -24,6 +24,12 @@ mod inline;
 mod layout;
 mod layout_plugin;
 mod measure;
+// a leaf's own lines, painted in pixels and found under a pointer
+#[cfg(any(
+	feature = "pixel",
+	all(feature = "surface_input", feature = "template")
+))]
+mod own_text;
 mod paint_context;
 mod prepare;
 mod query;
@@ -55,6 +61,11 @@ pub use layout_plugin::*;
 pub use measure::IntrinsicAspect;
 pub use measure::IntrinsicSize;
 pub(crate) use measure::*;
+#[cfg(any(
+	feature = "pixel",
+	all(feature = "surface_input", feature = "template")
+))]
+pub(crate) use own_text::*;
 pub use paint_context::Clip;
 pub(crate) use paint_context::*;
 pub(crate) use prepare::*;

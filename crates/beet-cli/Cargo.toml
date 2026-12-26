@@ -130,6 +130,11 @@ standard_site_extra = ["beet/standard_site_extra"]
 # `extra` links `beet_extra`, which is how the registration reports it to a
 # `<RequireCfg cfg="feature:extra"/>`.
 winit = ["extra", "beet/winit", "beet/spatial"]
+# A page in a window of its own (`--server=window`), painted in pixels: winit's
+# event loop and the part of bevy's render stack that takes, started only by a
+# launch naming it. Opt-in, as `winit` is, since either links wgpu.
+# Run one with: `cargo run -p beet-cli --features window -- --entry=<entry.bsx> --server=window`.
+window = ["beet/window"]
 # The burn ML backend + the ml example types/scenes, sharing bevy's wgpu device via
 # `SharedBurnWgpuPlugin` rather than a second wgpu instance. Requires `winit` (the
 # windowed stack the ml scenes draw into); `beet/ml` forwards `beet_extra/ml`, whose

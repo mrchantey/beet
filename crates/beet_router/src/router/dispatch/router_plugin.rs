@@ -307,9 +307,19 @@ impl Plugin for RouterPlugin {
 				PageClasses::declare_scheme_on::<TuiServer>(),
 				SessionTheme::declare_on::<TuiServer>(),
 			));
+			// the window server, on every target as the browser's is, its facet
+			// opening a window when the start walk selects `window`.
+			app.register_type::<WindowServer>().install((
+				SubtreeParams::declare_on::<
+					WindowServer,
+					(BootParams, ServerParams),
+				>(),
+				PageClasses::declare_scheme_on::<WindowServer>(),
+				SessionTheme::declare_on::<WindowServer>(),
+			));
 			// whoever is at the terminal let go once anybody else is served
 			#[cfg(all(
-				feature = "tui",
+				any(feature = "tui", feature = "window"),
 				feature = "atproto",
 				feature = "native",
 				feature = "vault",

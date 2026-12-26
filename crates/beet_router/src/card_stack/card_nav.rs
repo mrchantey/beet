@@ -243,7 +243,7 @@ impl CardDeck {
 /// [`NavigatorTransport::InWorld`] router carries [`CardDeck`] navigates, and
 /// Alt+arrows are left to [`nav_shortcuts`](crate::prelude::nav_shortcuts)
 /// (history), so a plain-arrow docs TUI keeps scrolling.
-#[cfg(feature = "tui")]
+#[cfg(feature = "surface_input")]
 pub(crate) fn card_nav(
 	mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
 	navigators: Query<(Entity, &Navigator)>,

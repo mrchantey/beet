@@ -23,6 +23,7 @@ so local and deployed take the same path.
 
     beet --entry=site serve --server=http      # the website over http
     beet --entry=site serve --server=tui       # ..as a live terminal (like `beet present`)
+    beet --entry=site serve --server=window    # ..in a window, by a binary built with `window`
     beet --entry=site serve --server=http,ssh  # ..http plus a multi-tenant ssh terminal
 
 A `Router` is a url space, so the site's own routes stay rooted at `/` despite
@@ -52,10 +53,10 @@ The job is the `analytics/rollup` route, an action run inside the package's tabl
 
 ## The served site
 
-`<Route path="serve" {(HttpServer, TuiServer, SshTuiServer)}>` is the serve route
+`<Route path="serve" {(HttpServer, TuiServer, WindowServer, SshTuiServer)}>` is the serve route
 and the server host in one: dispatching it calls the route's `RunningSet`, which
-parks and starts the three long-running servers (`HttpServer`, the local live
-`TuiServer`, and the multi-tenant `SshTuiServer`). They dispatch into the content
+parks and starts the long-running servers the launch names (`HttpServer`, the
+local live `TuiServer` and `WindowServer`, and the multi-tenant `SshTuiServer`). They dispatch into the content
 `Router` child, whose middleware and layout attach as component spreads: request
 logging, analytics, `--help`, terminal link navigation, the layout, and the cache
 policy (`CacheHeadersMiddleware` + `CacheHeaders` mark html pages cacheable,
@@ -547,7 +548,7 @@ binary serves the records and the comments (`atproto`).
 	<Collection name="org.beet.visits" owner="package" key="literal:self" read="anyone">
 		<CounterField name="count" increment="anyone"/>
 	</Collection>
-	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer, SshHostKeyRef($entity:ssh_host_key))}>
+	<Route path="serve" {(HttpServer, TuiServer, WindowServer, SshTuiServer, DomServer, SshHostKeyRef($entity:ssh_host_key))}>
 		<Router {(RequestLogger, AnalyticsMiddleware, AnalyticsConfig, GeoIpDb, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
 			<Instance document="templates/Styles.bsx"/>
 			<Route path="status" {Status}/>

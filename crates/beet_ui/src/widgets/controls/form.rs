@@ -273,7 +273,7 @@ impl Plugin for FormPlugin {
 			// plugin that fires the event declares the bridge that carries it.
 			.install_types::<AsyncPlugin>();
 		// Enter-to-submit and the slider's keys and drag need the keyboard/focus
-		// stack, gated with the renderer.
+		// stack of a surface Beet paints.
 		// `InputPlugin` is a hard dependency of it, not an ambient assumption: the
 		// `MessageReader` fails validation every frame without the message type,
 		// so the plugin that reads it declares it.
@@ -281,7 +281,7 @@ impl Plugin for FormPlugin {
 		// frame (a paste, fast typing, or a cooked-mode terminal sending the whole
 		// line at once) has its typed chars committed to the field `Value` before
 		// the Enter in that same batch gathers and submits them.
-		#[cfg(feature = "tui")]
+		#[cfg(feature = "surface_input")]
 		app.install_types::<(bevy::input::InputPlugin, super::SliderPlugin)>()
 			.add_systems(
 				Update,
@@ -368,7 +368,7 @@ fn fire_form_submit(
 /// Enter. The focused control is resolved per surface, so a multi-tenant terminal
 /// submits only the session that pressed Enter. A focused `<button>` is left to
 /// the click/activation path ([`fire_form_submit`]).
-#[cfg(feature = "tui")]
+#[cfg(feature = "surface_input")]
 fn submit_form_on_enter(
 	mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
 	focused: Query<Entity, With<Focus>>,

@@ -74,7 +74,7 @@ pub fn sidebar_branch() -> Rule {
 /// the down glyph alone and rotates it to point right when the group is
 /// collapsed (see [`sidebar_caret_collapsed`]), the transition smoothing the
 /// turn, and the terminal, which can't rotate, shows the right glyph instead
-/// ([`sidebar_caret_collapsed_terminal`]).
+/// ([`sidebar_caret_collapsed_painted`]).
 pub fn sidebar_caret() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR_CARET))
@@ -98,18 +98,18 @@ pub fn sidebar_caret_web() -> Rule {
 		.with_value(style::properties::Height, Length::Rem(2.))
 }
 
-/// The caret's right glyph - hidden on every target but a terminal's collapsed
-/// group, see [`sidebar_caret_collapsed_terminal`].
+/// The caret's right glyph - hidden on every target but a painted surface's
+/// collapsed group, see [`sidebar_caret_collapsed_painted`].
 pub fn sidebar_caret_closed() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR_CARET_CLOSED))
 		.with_value(style::properties::DisplayProp, Display::None)
 }
 
-/// The caret of a terminal's collapsed group - the right glyph shown and the
-/// down glyph hidden, the terminal's stand-in for [`sidebar_caret_collapsed`]'s
-/// rotation. Terminal-gated, so the web keeps its single rotating glyph.
-pub fn sidebar_caret_collapsed_terminal() -> [Rule; 2] {
+/// A painted surface's caret of a collapsed group - the right glyph shown and
+/// the down glyph hidden, its stand-in for [`sidebar_caret_collapsed`]'s
+/// rotation. The web keeps its single rotating glyph.
+pub fn sidebar_caret_collapsed_painted() -> [Rule; 2] {
 	let collapsed = |glyph: ClassName| {
 		Selector::descendant(
 			Selector::AllOf(vec![
@@ -121,20 +121,20 @@ pub fn sidebar_caret_collapsed_terminal() -> [Rule; 2] {
 	};
 	[
 		Rule::new()
-			.with_media(MediaQuery::Terminal)
+			.with_media(MediaQuery::Painted)
 			.with_selector(collapsed(SIDEBAR_CARET_OPEN))
 			.with_value(style::properties::DisplayProp, Display::None),
 		Rule::new()
-			.with_media(MediaQuery::Terminal)
+			.with_media(MediaQuery::Painted)
 			.with_selector(collapsed(SIDEBAR_CARET_CLOSED))
 			.with_value(style::properties::DisplayProp, Display::Inline),
 	]
 }
 
 /// Web caret rotation - a collapsed `<details>` (no `open` attribute) points its
-/// caret right via a 90° rotation. Screen-gated: the terminal can't rotate a
+/// caret right via a 90° rotation. Screen-gated: a surface beet paints rotates no
 /// glyph, so it shows the right glyph instead
-/// ([`sidebar_caret_collapsed_terminal`]).
+/// ([`sidebar_caret_collapsed_painted`]).
 pub fn sidebar_caret_collapsed() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Screen)

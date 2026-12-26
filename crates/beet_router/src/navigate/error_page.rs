@@ -84,7 +84,7 @@ pub fn LoadingPage() -> impl Bundle {
 /// replaces it. Mirrors
 /// [`set_error_page`]: built through `spawn_template` and marked
 /// [`DespawnAfterRender`] so the next page cleans it up.
-#[cfg(feature = "tui")]
+#[cfg(any(feature = "tui", feature = "window"))]
 pub(crate) fn set_loading_page(world: &mut World, host: Entity) {
 	let page = world
 		.spawn_template(Snippet::from_bundle((
@@ -141,7 +141,7 @@ mod test {
 		let mut app = live_app();
 		let host = app
 			.world_mut()
-			.spawn(PageHost::bundle(UVec2::new(60, 8)))
+			.spawn(PageHost::bundle(DoubleBuffer::new(UVec2::new(60, 8))))
 			.id();
 		set_error_page(app.world_mut(), host, "network down");
 		frame(&mut app, host)

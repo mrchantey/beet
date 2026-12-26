@@ -31,11 +31,29 @@ pub struct RequestFrame;
 ///
 /// Wakes coalesce: any number of each kind before the runner next rests are
 /// one.
+///
+/// A runner parked in a loop of the operating system's, which waits on neither,
+/// has each wake [relayed](Self::relay) to it.
 #[cfg(feature = "std")]
 #[derive(Debug, Clone, Default, Resource)]
 pub struct FrameWaker {
 	frame: Signal,
 	requests: Signal,
+	relay: Relay,
+}
+
+/// What a [`FrameWaker`] calls on a wake.
+#[cfg(feature = "std")]
+#[derive(Clone, Default)]
+struct Relay(Arc<std::sync::OnceLock<Box<dyn 'static + Send + Sync + Fn()>>>);
+
+#[cfg(feature = "std")]
+impl core::fmt::Debug for Relay {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.debug_tuple("Relay")
+			.field(&self.0.get().is_some())
+			.finish()
+	}
 }
 
 /// What woke a resting runner.
@@ -51,10 +69,30 @@ pub(crate) enum Wake {
 #[cfg(feature = "std")]
 impl FrameWaker {
 	/// Wake the runner for an update.
-	pub fn wake(&self) { self.frame.send(); }
+	pub fn wake(&self) { self.send(&self.frame); }
+
+	/// Calls `func` on each wake that is not one already pending, from
+	/// whichever thread woke, ie sending an event loop the event that ends its
+	/// wait. The first given is kept.
+	pub fn relay(&self, func: impl 'static + Send + Sync + Fn()) {
+		self.relay.0.set(Box::new(func)).ok();
+	}
+
+	/// Whether a wake has come that no update has answered.
+	pub fn is_pending(&self) -> bool {
+		self.frame.is_pending() || self.requests.is_pending()
+	}
+
+	fn send(&self, signal: &Signal) {
+		if signal.send()
+			&& let Some(relay) = self.relay.0.get()
+		{
+			relay();
+		}
+	}
 
 	/// Wake the runner to serve the world requests a task queued.
-	pub(crate) fn wake_for_requests(&self) { self.requests.send(); }
+	pub(crate) fn wake_for_requests(&self) { self.send(&self.requests); }
 
 	/// Ready once woken, consuming the wake.
 	#[cfg(not(target_arch = "wasm32"))]
@@ -112,8 +150,8 @@ impl Default for Signal {
 
 #[cfg(feature = "std")]
 impl Signal {
-	/// A no-op when a wake is already pending.
-	fn send(&self) { self.sender.try_send(()).ok(); }
+	/// Whether this wake is the one now pending, `false` where one already was.
+	fn send(&self) -> bool { self.sender.try_send(()).is_ok() }
 
 	#[cfg(not(target_arch = "wasm32"))]
 	async fn recv(&self) { self.receiver.recv().await.ok(); }
@@ -121,7 +159,6 @@ impl Signal {
 	#[cfg(not(target_arch = "wasm32"))]
 	fn clear(&self) { self.receiver.try_recv().ok(); }
 
-	#[cfg(all(test, not(target_arch = "wasm32")))]
 	fn is_pending(&self) -> bool { !self.receiver.is_empty() }
 }
 
@@ -205,6 +242,24 @@ mod test {
 		waker.wake();
 		waker.woken().await.xpect_eq(Wake::Frame);
 		waker.frame.is_pending().xpect_false();
+	}
+
+	/// An event loop hears of a wake once, however many come before the update
+	/// answering them.
+	#[crate::test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn relays_each_pending_wake_once() {
+		let waker = FrameWaker::default();
+		let relayed = Store::<u32>::default();
+		waker.relay(move || relayed.set(relayed.get() + 1));
+		waker.wake();
+		waker.wake();
+		relayed.get().xpect_eq(1);
+		waker.is_pending().xpect_true();
+		waker.clear();
+		waker.is_pending().xpect_false();
+		waker.wake();
+		relayed.get().xpect_eq(2);
 	}
 
 	#[crate::test]
