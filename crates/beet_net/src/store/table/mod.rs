@@ -45,8 +45,10 @@ mod table_index;
 mod table_layer;
 mod table_provider;
 // every change shipped to a bucket, and a partition restored from one
+#[cfg(feature = "std")]
 mod rollup_folder;
 mod rollup_to;
+#[cfg(feature = "std")]
 mod table_rollup;
 mod table_store;
 mod table_writes;
@@ -73,7 +75,9 @@ pub use json_table_store::*;
 pub use partition_host::*;
 pub(crate) use partition_rows::*;
 pub use partition_scope::*;
+#[cfg(feature = "std")]
 pub use rollup_folder::RollupLost;
+#[cfg(feature = "std")]
 pub(crate) use rollup_folder::*;
 pub use rollup_to::*;
 pub use row::*;
@@ -88,6 +92,7 @@ pub use table_export::*;
 pub use table_index::*;
 pub(crate) use table_layer::*;
 pub use table_provider::*;
+#[cfg(feature = "std")]
 pub use table_rollup::*;
 pub use table_store::*;
 pub use table_verify::*;

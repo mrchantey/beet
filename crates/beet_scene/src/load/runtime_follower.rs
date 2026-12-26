@@ -5,9 +5,9 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::MutexGuard;
+use bevy::platform::sync::Arc;
+use bevy::platform::sync::Mutex;
+use bevy::platform::sync::MutexGuard;
 
 /// Brings the records kept in a [`UserTableStore`] together with those the
 /// package's runtime keeps for the account signed in

@@ -93,6 +93,7 @@ impl RuntimePart {
 	pub(super) const MOST_WAKES: usize = 1000;
 	/// The most parts a partition is read in, past any an account's records
 	/// take, so one answering without end is given up.
+	#[cfg(feature = "atproto")]
 	pub(super) const MOST: usize = 20_000;
 	/// The longest body one is sent in: a part's worth of records and the
 	/// longest one after them with the versions kept of it.

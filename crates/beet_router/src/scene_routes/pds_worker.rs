@@ -143,7 +143,7 @@ async fn records_move_to_objects_and_back() {
 	let worker = RecordsClient::service("localhost:8788");
 	runtime_records_test::moving_suite(
 		WORKER,
-		&Pds::new(worker_account("mover").await),
+		&Pds::new(worker_account("moving").await),
 		&native.service,
 		&worker,
 	)

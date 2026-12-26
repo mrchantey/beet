@@ -97,9 +97,20 @@ impl RollupTo {
 		tables: TableStore,
 		bucket: Option<BlobStore>,
 	) -> Result<TableStore> {
-		match bucket {
-			Some(bucket) => TableRollup::new(tables, bucket)?.store().xok(),
-			None => tables.xok(),
+		let Some(bucket) = bucket else {
+			return tables.xok();
+		};
+		cfg_if! {
+			if #[cfg(feature = "std")] {
+				TableRollup::new(tables, bucket)?.store().xok()
+			} else {
+				bevybail!(
+					"`{}` cannot be kept in `{}`: shipping what changes needs \
+					 the `std` feature",
+					tables.describe(),
+					bucket.describe()
+				)
+			}
 		}
 	}
 }
