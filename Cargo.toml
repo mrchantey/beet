@@ -705,6 +705,8 @@ tui = ["ui", "beet_ui?/tui"]
 # A terminal emulator (`TerminalEmulator`): a program's output read into cells.
 terminal_emulator = ["ui", "beet_ui?/terminal_emulator"]
 markdown = ["beet_router?/markdown", "beet_scene?/markdown", "beet_ui?/markdown"]
+# Rust sources read as documents, each declaration a `Symbol`
+rust = ["beet_scene?/rust"]
 syntax_highlighting = ["ui", "style", "beet_ui?/syntax_highlighting"]
 # ```mermaid fences render as box-drawing text on every sink.
 mermaid = ["ui", "style", "beet_ui?/mermaid", "beet_router?/mermaid"]

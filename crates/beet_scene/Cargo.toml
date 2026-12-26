@@ -34,11 +34,18 @@ bsx = ["beet_core/bsx"]
 # fragment primitive, so BSX is the single markup authority and an embedded
 # component, template or `bx:` directive is the one it is in BSX.
 markdown = ["bsx", "dep:pulldown-cmark"]
+# Rust source as a document of its symbols (`RustParser`), over
+# rust-analyzer's syntax tree. A wasm build sets `--cfg no_salsa_async_drops`, as
+# `just test-wasm-rust` does, and is refused without it.
+rust = ["std", "dep:ra_ap_syntax"]
 # The compiler: a branch of a package compiled into scene records and a
 # package record in the package's space, a scene body's blob being its
 # postcard and every record DAG-CBOR in an `EmulatorPds`. The loader needs no
 # feature: every build reads a package record and its scene bodies.
 compile = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(no_salsa_async_drops)"] }
 
 [lib]
 harness = false
@@ -56,6 +63,8 @@ serde.workspace = true
 thiserror.workspace = true
 pulldown-cmark = { version = "0.13", optional = true, features = ["html"] }
 bytes.workspace = true
+# pre-release and pinned: its types stay inside `formats/rust/rust_parser.rs`
+ra_ap_syntax = { version = "=0.0.373", optional = true }
 
 # the types of the crates below, through the toolchain
 [[test]]
@@ -74,3 +83,4 @@ beet_scene = { path = ".", features = ["json", "toml", "bsx", "markdown", "compi
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 beet_core = { workspace = true, features = ["fs", "rand"] }
 beet_net = { workspace = true, features = ["fs"] }
+beet_scene = { path = ".", features = ["rust"] }
