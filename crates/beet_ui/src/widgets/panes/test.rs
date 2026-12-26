@@ -324,46 +324,35 @@ fn acts_from_the_page_around_its_panes() {
 		.xpect_eq(Some(focused));
 }
 
-/// The focus of a view whose subject goes passes to one its user can see,
-/// never into a tab not shown or a closed pane, and stays put with no other.
+/// A pane whose subject goes keeps its user, whose next `Tab` is at what the
+/// pane then offers.
 #[beet_core::test]
-fn focus_passes_to_a_pane_in_sight() {
+fn a_pane_keeps_its_user_as_its_subject_goes() {
 	let mut desk = Desk::new();
 	let host = desk.host.host;
-	let [hidden, other] = ["hidden", "other"].map(|key| {
-		desk.world()
-			.spawn((
-				PatternSubject,
-				Subject::new(Rkey::parse(key).unwrap()),
-				SubjectOwner(Caller::Package),
-			))
-			.id()
-	});
 	desk.open(
 		host,
 		r#"
 <Panes bx:token:height=ViewportHeight(100.0)>
-	<Pane title="notes" tabbed=true shown=true><PaneBody><p>words</p></PaneBody></Pane>
-	<Pane title="hidden" row=1 tabbed=true><PaneBody><PatternView {View{subject:"hidden"}}/></PaneBody></Pane>
-	<Pane title="closed" closed=true><PaneBody><PatternView {View{subject:"pattern"}}/></PaneBody></Pane>
-	<Pane title="echo" column=1><PaneBody><EchoView {View{subject:"echo"}}/></PaneBody></Pane>
-	<Pane title="other" column=2><PaneBody><PatternView {View{subject:"other"}}/></PaneBody></Pane>
+	<Pane title="pattern"><PaneBody><PatternView {View{subject:"pattern"}}/></PaneBody></Pane>
+	<Pane title="echo" column=1>
+		<PaneBody><EchoView {View{subject:"echo"}}/></PaneBody>
+		<PaneGone><button>again</button></PaneGone>
+	</Pane>
 </Panes>"#,
 	);
 	let echo = desk.echo;
-	let echo_view = desk.view(host, echo);
-	desk.world().entity_mut(echo_view).insert(Focus);
-	desk.settle();
-	arrangement(&mut desk, host).xpect_eq("[notes]|hidden *echo other");
-	let other_view = desk.view(host, other);
-
+	let echo_view = desk.take(host, echo);
 	desk.world().entity_mut(echo).despawn();
 	desk.settle();
-	desk.focused(host).xpect_eq(Some(other_view));
-	arrangement(&mut desk, host).xpect_eq("[notes]|hidden echo *other");
-
-	desk.world().entity_mut(other).despawn();
-	desk.settle();
-	desk.focused(host).xpect_eq(Some(other_view));
-	desk.world().get_entity(hidden).is_ok().xpect_true();
+	desk.focused(host).xpect_eq(Some(echo_view));
+	arrangement(&mut desk, host).xpect_eq("pattern *echo");
+	desk.tab(host);
+	let button = desk.focused(host).unwrap();
+	desk.world()
+		.get::<Element>(button)
+		.unwrap()
+		.tag()
+		.xpect_eq("button");
+	arrangement(&mut desk, host).xpect_eq("pattern *echo");
 }
