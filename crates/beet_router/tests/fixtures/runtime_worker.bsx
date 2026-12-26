@@ -3,7 +3,8 @@
 
 The document a Worker built with `testing` serves to prove it keeps its users'
 records as a native runtime does (`runtime_records.bsx`): each account's in a
-Durable Object of their own, an action over them run there. It resolves its
+Durable Object of their own, an action over them run there, and works for them
+while their devices are off, answering a vendor its test serves. It resolves its
 callers by a directory on this machine, so this document stays local.
 
 ## Usage
@@ -27,4 +28,8 @@ the PDS its callers come through, and runs the tests of `beet_router`'s
 	</Collection>
 	<ServeRecords/>
 	<Route path="xrpc/org.beet.beetmania.finish" {PartitionTestFinish}/>
+	<Background reason="Answers your guests while your phone is off"/>
+	<ServeBackground/>
+	<Route path="xrpc/org.beet.beetmania.remind" {CallbackTestRemind}/>
+	<Route path="hooks/whatsapp" {(CallbackTestAnswer, CallbackTestGate{url:"http://127.0.0.1:2586"})}/>
 </Router>

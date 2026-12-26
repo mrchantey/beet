@@ -66,6 +66,8 @@ pub(super) struct ServedRuntime {
 	pub url: String,
 	/// The world serving it.
 	world: AsyncWorld,
+	/// The router serving it.
+	router: AsyncEntity,
 	/// Whether it answers nobody.
 	down: Arc<AtomicBool>,
 }
@@ -137,12 +139,57 @@ impl ServedRuntime {
 		Self {
 			service,
 			url,
+			router: world.entity(router),
 			world,
 			down,
 		}
 	}
 
-	/// Stop serving, as a runtime restarted elsewhere over its files was.
+	/// The partition of `account`, as the runtime itself has it.
+	async fn partition(&self, account: &Did) -> TableStore {
+		let package =
+			PackageAddress::parse("@did:web:localhost/notes").unwrap();
+		RuntimeTableStore::resolve(&self.router)
+			.await
+			.unwrap()
+			.partition(
+				RuntimeTableStore::partition_id(account, &package).unwrap(),
+			)
+			.unwrap()
+	}
+
+	/// Every wake `account` waits on due now.
+	async fn wake_now(&self, account: &Did) {
+		let wakes = self.partition(account).await.table::<Wake>();
+		for wake in wakes.scan_all(default()).await.unwrap() {
+			wakes
+				.put(Wake {
+					due: Timestamp::now(),
+					..wake
+				})
+				.await
+				.unwrap();
+		}
+	}
+
+	/// What `account` agreed to as it would stand an hour from now.
+	async fn an_hour_on(&self, account: &Did) {
+		let grants = self.partition(account).await.table::<BackgroundGrant>();
+		for grant in grants.scan_all(default()).await.unwrap() {
+			let before = |time: Timestamp| {
+				Timestamp::from_secs(time.secs() - 60 * 60)
+			};
+			grants
+				.put(BackgroundGrant {
+					confirmed: before(grant.confirmed),
+					asked: before(grant.asked),
+					..grant
+				})
+				.await
+				.unwrap();
+		}
+	}
+
 	/// Whether it answers nobody from here, as one out of reach.
 	fn set_down(&self, is_down: bool) {
 		self.down.store(is_down, Ordering::SeqCst);
@@ -1022,6 +1069,231 @@ async fn a_page_asks_its_user_to_let_it() {
 		.xpect_true();
 	ask(&mut phone, false).await.xpect_none();
 	kept(&mut phone).background.unwrap().since.xpect_none();
+}
+
+/// A person whose devices are off, with a message come for them that no device
+/// has seen: their server, runtime, a device of theirs and the vendor.
+async fn answered_while_off() -> (ServedPds, Pds, TempDir, ServedRuntime, Device, MockVendor)
+{
+	let served = ServedPds::spawn().await;
+	let [ada, _] = people(&served).await;
+	let vendor = MockVendor::spawn(0);
+	vendor.give(TOKENS[0], "100");
+	let dir = TempDir::new_ws().unwrap();
+	let runtime = ServedRuntime::spawn(
+		background_document(&vendor.url),
+		&BlobStore::temp(),
+		&dir,
+		served.plc.resolver(),
+	)
+	.await;
+	runtime.listen().await;
+	let laptop = Device::moving(&ada, &runtime.service);
+	laptop.sync().await;
+	laptop.agree(&served.url, &ada, "/").await;
+	laptop
+		.background(BackgroundAsk::Connect {
+			vendor: CallbackTestGate::VENDOR.into(),
+			token: VendorToken::new(TOKENS[0]),
+		})
+		.await;
+	runtime.hear("m1", "is the garden open").await;
+	vendor.sent("100").len().xpect_eq(1);
+	(served, ada, dir, runtime, laptop, vendor)
+}
+
+impl ServedRuntime {
+	/// Told by the vendor of one message, `id`, to the number `100`.
+	async fn hear(&self, id: &str, text: &str) {
+		MockVendor::tell(&format!("{}/{HOOK}", self.url), &[("100", id, text)])
+			.await
+			.xpect_eq(StatusCode::OK);
+	}
+}
+
+/// What came while every device was off is copied to the person's own server
+/// by the runtime itself, so one lost before any device wakes loses nothing
+/// the copy has.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_runtime_copies_what_no_device_has_seen() {
+	let (served, ada, _dir, runtime, laptop, _vendor) =
+		answered_while_off().await;
+	let space = UpstreamRecord::new(
+		PackageAddress::parse("@did:web:localhost/notes").unwrap(),
+	)
+	.space_of(ada.did().clone())
+	.unwrap();
+	let copies = async || {
+		ada.space(space.clone())
+			.unwrap()
+			.list::<SnapshotRecord>()
+			.await
+			.unwrap()
+			.len()
+	};
+	copies().await.xpect_eq(0);
+	runtime.wake_now(ada.did()).await;
+	for _ in 0..200 {
+		if copies().await > 0 {
+			break;
+		}
+		time_ext::sleep_millis(50).await;
+	}
+	runtime.set_down(true);
+	let (_next_dir, next) = runtime_of(&served).await;
+	laptop.runtime().move_from_copy(&next.service).await.unwrap();
+	laptop.sync().await;
+	laptop
+		.notes()
+		.await
+		.xpect_eq(vec![("is the garden open".to_string(), true)]);
+	// the one that is back learns it was left with no device to tell it
+	runtime.set_down(false);
+	runtime.hear("m2", "and on sunday").await;
+	runtime.wake_now(ada.did()).await;
+	for _ in 0..200 {
+		let grants = runtime.partition(ada.did()).await;
+		let grants = grants.table::<BackgroundGrant>();
+		if grants.scan_all(default()).await.unwrap().is_empty() {
+			break;
+		}
+		time_ext::sleep_millis(50).await;
+	}
+	runtime
+		.partition(ada.did())
+		.await
+		.table::<BackgroundGrant>()
+		.scan_all(default())
+		.await
+		.unwrap()
+		.xpect_empty();
+}
+
+/// Taken off the list their own server keeps, the runtime is stopped by the
+/// next it is asked to do past the hour, and holds nothing of theirs to act
+/// by.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_person_stops_it_at_their_own_server() {
+	let (served, ada, _dir, runtime, laptop, vendor) =
+		answered_while_off().await;
+	let did = ada.did().clone();
+	served
+		.world
+		.with(|world: &mut World| {
+			world
+				.query_filtered_once::<Entity, With<PdsService>>()
+				.into_iter()
+				.next()
+				.unwrap()
+		})
+		.await
+		.xmap(|entity| served.world.entity(entity))
+		.xmap(async move |entity| {
+			PdsService::host(&entity)
+				.await
+				.unwrap()
+				.end_sign_ins(&did, None)
+				.await
+				.unwrap()
+		})
+		.await;
+	runtime.hear("m2", "within the hour").await;
+	vendor.sent("100").len().xpect_eq(2);
+	runtime.an_hour_on(ada.did()).await;
+	runtime.hear("m3", "past it").await;
+	runtime.hear("m4", "and after").await;
+	vendor.sent("100").len().xpect_eq(2);
+	let own = runtime.partition(ada.did()).await;
+	own.table::<BackgroundGrant>()
+		.scan_all(default())
+		.await
+		.unwrap()
+		.xpect_empty();
+	own.table::<Wake>()
+		.scan_all(default())
+		.await
+		.unwrap()
+		.xpect_empty();
+	// what came before is theirs still, once they sign in again
+	drop(laptop);
+	let code = served.verb(&format!("account/code/{}", ada.did())).await;
+	let again = Pds::new(
+		PdsSession::sign_in(&served.url, ada.did().as_str(), &code)
+			.await
+			.unwrap()
+			.with_resolver(served.plc.resolver()),
+	);
+	let laptop = Device::moving(&again, &runtime.service);
+	laptop.sync().await;
+	laptop.notes().await.len().xpect_eq(2);
+	let told = laptop.background(BackgroundAsk::Standing).await;
+	told.agreed.xpect_none();
+	told.vendors.xpect_empty();
+}
+
+/// An account that went to another server took nothing back: what needs no
+/// word of its server goes on, and its person is asked to let the runtime in
+/// at the new one.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn an_account_moved_is_worked_for_still() {
+	let served = ServedPds::spawn().await;
+	let next = ServedPds::spawn_with(served.plc.clone(), |_, _| {}).await;
+	let vendor = MockVendor::spawn(0);
+	vendor.give(TOKENS[0], "100");
+	let dir = TempDir::new_ws().unwrap();
+	let runtime = ServedRuntime::spawn(
+		background_document(&vendor.url),
+		&BlobStore::temp(),
+		&dir,
+		served.plc.resolver(),
+	)
+	.await;
+	let did = Did::parse(&served.verb("account/create/ada.pds.example").await)
+		.unwrap();
+	let sign_in = async |served: &ServedPds| {
+		let code = served.verb(&format!("account/code/{did}")).await;
+		PdsSession::sign_in(&served.url, did.as_str(), &code)
+			.await
+			.unwrap()
+			.with_resolver(served.plc.resolver())
+	};
+	let from = sign_in(&served).await;
+	let there = Pds::new(from.clone());
+	let laptop = Device::moving(&there, &runtime.service);
+	laptop.sync().await;
+	laptop.agree(&served.url, &there, "/").await;
+	laptop
+		.background(BackgroundAsk::Connect {
+			vendor: CallbackTestGate::VENDOR.into(),
+			token: VendorToken::new(TOKENS[0]),
+		})
+		.await;
+
+	let moving = AccountMove::begin(&from, &next.url, &MoveArrival {
+		handle: "ada-there.pds.example".into(),
+		..default()
+	})
+	.await
+	.unwrap();
+	moving.carry().await.unwrap();
+	let code = served
+		.verb(&format!("account/code/{did}?for=identity"))
+		.await;
+	moving.switch(&code).await.unwrap();
+	runtime.an_hour_on(&did).await;
+	runtime.hear("m1", "is the garden open").await;
+	vendor.sent("100").len().xpect_eq(1);
+
+	let there = Pds::new(sign_in(&next).await);
+	let laptop = laptop.through(&there, &runtime.service);
+	laptop.sync().await;
+	laptop.notes().await.len().xpect_eq(1);
+	let told = laptop.background(BackgroundAsk::Standing).await;
+	told.agreed.unwrap().is_unconfirmed.xpect_true();
+	laptop.agree(&next.url, &there, "/").await;
+	let told = laptop.background(BackgroundAsk::Standing).await;
+	told.agreed.unwrap().is_unconfirmed.xpect_false();
+	told.vendors.len().xpect_eq(1);
 }
 
 /// Whether any file beneath `dir` holds `text`.

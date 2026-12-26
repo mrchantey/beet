@@ -488,7 +488,7 @@ test-pds-worker *args:
 	rm -rf "$dir"; mkdir -p "$dir/data/pds"
 	cp "$fixtures"/pds_peers/* "$dir/"
 	(cd "$dir" && npm install --no-audit --no-fund)
-	worker-build --profile worker-release --no-opt crates/beet-cli -- --no-default-features --features cloudflare,sqlite,pds_host,beet/compile,beet/testing
+	worker-build --profile worker-release --no-opt crates/beet-cli -- --no-default-features --features cloudflare,sqlite,pds_host,background,beet/compile,beet/testing
 	export BEET_RUNTIME_KEY=$(openssl rand -hex 16 | tr 01 gh) WRANGLER_SEND_METRICS=false
 	config=(--config "$fixtures/pds_worker.jsonc" --persist-to "$dir/state")
 	wrangler r2 object put package/main.bsx --file "$fixtures/pds_worker.bsx" --local "${config[@]}"
@@ -505,7 +505,8 @@ test-pds-worker *args:
 	runtime=(--config "$fixtures/runtime_worker.jsonc" --persist-to "$dir/runtime")
 	wrangler r2 object put runtime-package/main.bsx --file "$fixtures/runtime_worker.bsx" --local "${runtime[@]}"
 	wrangler dev --local --port 8788 "${runtime[@]}" \
-		--var "BEET_RUNTIME_KEY:$BEET_RUNTIME_KEY" > "$dir/runtime.log" 2>&1 &
+		--var "BEET_RUNTIME_KEY:$BEET_RUNTIME_KEY" \
+		--var "RUNTIME_SECRET:$(openssl rand -hex 32)" > "$dir/runtime.log" 2>&1 &
 	just _await-url http://127.0.0.1:8788
 	cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored pds_worker
 
