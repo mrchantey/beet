@@ -179,6 +179,25 @@ impl RepoTree {
 		.xok()
 	}
 
+	/// Every path and its cid in the tree rooted at `root`, in path order, its
+	/// own blocks among `blocks`.
+	pub fn entries(
+		root: &Cid,
+		blocks: impl IntoIterator<Item = (Cid, Bytes)>,
+	) -> Result<Vec<(String, Cid)>> {
+		let held = blocks
+			.into_iter()
+			.map(|(cid, block)| (Self::to_tree(&cid)?, block).xok())
+			.collect::<Result<HashMap<_, _>>>()?
+			.xmap(HeldBlocks);
+		DetachedTree::load(Self::to_tree(root)?)
+			.entries(&held)?
+			.into_iter()
+			.map(|(path, cid)| (path, Self::of_tree(&cid)))
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
 	/// Every path and its cid in the tree rooted at `root`, in path order,
 	/// and the cids of the tree's own blocks, all of it in `blocks`.
 	///

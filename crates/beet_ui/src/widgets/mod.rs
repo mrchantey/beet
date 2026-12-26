@@ -99,6 +99,8 @@ mod save_place_told;
 pub(crate) mod scene_editor;
 mod schema_ui;
 mod user_account_control;
+#[cfg(feature = "scene")]
+mod user_records_control;
 // a drawing script runs on beet_action's `Script`
 #[cfg(feature = "scripting")]
 mod script_call;
@@ -157,6 +159,8 @@ pub use toast::*;
 pub use user_account_control::*;
 #[cfg(feature = "scene")]
 pub use user_place::*;
+#[cfg(feature = "scene")]
+pub use user_records_control::*;
 pub use widget_plugin::ChromePlugin;
 pub use widget_plugin::ControlsPlugin;
 #[cfg(feature = "scene")]

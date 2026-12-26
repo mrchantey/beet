@@ -13,6 +13,7 @@ the PDS its callers come through, and runs the tests of `beet_router`'s
 `pds_worker`.
 -->
 <Router>
+	<Package name="notes" version="0.1.0"/>
 	<RuntimeKey/>
 	<RuntimeConfig homepage="http://localhost:8788"/>
 	<PartitionTestDirectory url="http://127.0.0.1:2582"/>
