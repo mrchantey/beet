@@ -408,10 +408,9 @@ impl DeclaresField for DocumentField {
 }
 
 field_component! {
-	/// A schema by name: a schema registry name (an NSID like
-	/// `org.beet.core#color`), a `::` path naming a reflected Rust type, or
-	/// the def id of a shape another package publishes ([`SchemaDef`]), read
-	/// from its lexicon as the package compiles.
+	/// A schema by def id, ie `org.beet.core#color`: a reflected Rust type's,
+	/// which its `::` path names too, or a shape another package publishes
+	/// ([`SchemaDef`]), read from its lexicon as the package compiles.
 	SchemaField {
 		/// The schema's name.
 		schema: SmolStr,

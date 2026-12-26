@@ -566,7 +566,7 @@ impl WorldWrite {
 			return None.xok();
 		}
 		let schema = schema.clone();
-		// a `Reference` names a schema the registry holds, so it is resolved
+		// a reference names a schema the registry holds, so it is resolved
 		// here, where the world is available, rather than deferred to a
 		// validation that would treat it as a wildcard.
 		world

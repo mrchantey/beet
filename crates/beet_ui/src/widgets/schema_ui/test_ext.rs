@@ -8,7 +8,6 @@ pub(in crate::widgets) use crate::widgets::test_ext::*;
 
 use super::collection_edit::CollectionButton;
 use super::collection_edit::CollectionEdit;
-use super::variant_select::VariantSelect;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -26,7 +25,7 @@ pub(in crate::widgets) fn build_form(
 	field: &str,
 	document: Value,
 ) -> (World, Entity) {
-	build_form_at(schema, FieldRef::new(field), document)
+	build_form_in(form_world(), schema, FieldRef::new(field), document)
 }
 
 /// [`build_form`] over the whole of `document`, ie a form whose schema is the
@@ -35,16 +34,17 @@ pub(in crate::widgets) fn build_root_form(
 	schema: ValueSchema,
 	document: Value,
 ) -> (World, Entity) {
-	build_form_at(schema, FieldRef::default(), document)
+	build_form_in(form_world(), schema, FieldRef::default(), document)
 }
 
-/// The form both builders spawn, bound to `field`.
-fn build_form_at(
+/// [`build_form`] in a `world` of the caller's, ie one holding the shapes the
+/// form names.
+pub(in crate::widgets) fn build_form_in(
+	mut world: World,
 	schema: ValueSchema,
 	field: FieldRef,
 	document: Value,
 ) -> (World, Entity) {
-	let mut world = form_world();
 	let root = world
 		.spawn_template(rsx! {
 			<div>
@@ -75,20 +75,6 @@ pub(in crate::widgets) fn bound(world: &mut World, path: &str) -> Entity {
 		.find(|(_, resolved)| resolved.field_path.to_string() == path)
 		.map(|(entity, _)| entity)
 		.unwrap_or_else(|| panic!("no control is bound to `{path}`"))
-}
-
-/// The generated variant `<select>` choosing the enum at `path`, which binds no
-/// field of its own (its value is the variant name).
-pub(in crate::widgets) fn variant_select(
-	world: &mut World,
-	path: &str,
-) -> Entity {
-	world
-		.query_once::<(Entity, &VariantSelect)>()
-		.into_iter()
-		.find(|(_, select)| select.field.field_path.to_string() == path)
-		.map(|(entity, _)| entity)
-		.unwrap_or_else(|| panic!("no variant select chooses `{path}`"))
 }
 
 /// The generated add button of the collection control bound to `path`.

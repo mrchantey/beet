@@ -1044,7 +1044,7 @@ impl PackageCompiler {
 					seeds.insert(path, bytes);
 				}
 			}
-			Self::check_collections(
+			let leftover = Self::check_collections(
 				&documents,
 				&collections,
 				&scenes.schema_defs,
@@ -1052,6 +1052,8 @@ impl PackageCompiler {
 				&seeds,
 			)
 			.await?;
+			PatchedScenes::log(&leftover);
+			warnings.extend(leftover);
 
 			// the writes, each only where its content moved, and none where the
 			// server would refuse one part way through
@@ -4358,6 +4360,56 @@ pub(super) mod test {
 				"load set main.bsx".to_string(),
 				"load set widgets/Card.bsx".to_string(),
 			]);
+	}
+
+	/// A seed behind its fields compiles, warned of on the package record
+	/// with each key they do not declare at any depth, where a value they
+	/// refuse is refused.
+	#[beet_core::test]
+	async fn a_seed_behind_its_fields_compiles() {
+		let compile = async |seed: &str| {
+			compile_registered(&[
+				(
+					"todos/main.bsx",
+					r#"<Collection name="org.beet.beetmania.todo" seed="seeds/todos.json">
+						<StringField name="title"/>
+						<ListField name="steps"><GroupField><StringField name="text"/></GroupField></ListField>
+					</Collection>"#,
+				),
+				("todos/seeds/todos.json", seed),
+			])
+			.await
+		};
+		let (_, package) = compile(
+			r#"{"3lf2a7kq3xc2a": {"title": "plant", "done": true, "steps": [{"text": "dig", "tool": "spade"}]}}"#,
+		)
+		.await
+		.unwrap();
+		package
+			.body()
+			.get::<CompileWarnings>()
+			.unwrap()
+			.0
+			.into_iter()
+			.map(|warning| match warning {
+				CompileWarning::UndeclaredSeedKey { seed, record, key } => {
+					format!("{seed} {record} {key}")
+				}
+				other => bevyhow!("{other}").to_string(),
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				"seeds/todos.json 3lf2a7kq3xc2a steps.[0].tool".to_string(),
+				"seeds/todos.json 3lf2a7kq3xc2a done".to_string(),
+			]);
+		compile(r#"{"3lf2a7kq3xc2a": {"title": 7, "done": true}}"#)
+			.await
+			.err()
+			.unwrap()
+			.to_string()
+			.xpect_contains("seeds/todos.json")
+			.xpect_contains("3lf2a7kq3xc2a")
+			.xpect_contains("title");
 	}
 
 	/// A runtime declared with no build compiles, warned of on the package

@@ -145,7 +145,7 @@ impl PartialEq for SceneBody {
 impl SceneBody {
 	/// The def a scene body is as an atproto lexicon object, the `$type` a
 	/// structured document carries to say it is one.
-	pub const DEF: DefId = def_id!("org.beet.scene#body");
+	pub const DEF: DefId = ValueSchema::SCENE;
 
 	/// Whether `value` is a body: an object whose `$type` names one.
 	pub fn is_body(value: &Value) -> bool {

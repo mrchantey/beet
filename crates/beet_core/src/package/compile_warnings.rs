@@ -89,6 +89,17 @@ pub enum CompileWarning {
 		/// Why the hoist refused.
 		reason: SmolStr,
 	},
+	/// A key a seed's record holds that its collection's fields do not
+	/// declare, ie of a field since removed or renamed: kept in the seed and
+	/// read by nothing.
+	UndeclaredSeedKey {
+		/// The seed file.
+		seed: FwdPath,
+		/// The seed's record, by its key.
+		record: SmolStr,
+		/// The key's path in the record.
+		key: SmolStr,
+	},
 	/// A document that failed to compile, served as a page naming the
 	/// refusal in its place while every other document serves as written.
 	FailedDocument {
@@ -187,6 +198,12 @@ impl core::fmt::Display for CompileWarning {
 				f,
 				"{document}: {reason}, so the package keeps the meta its \
 				 source compiles to"
+			),
+			Self::UndeclaredSeedKey { seed, record, key } => write!(
+				f,
+				"the seed `{seed}` holds `{key}` in `{record}`, which its \
+				 fields do not declare, so nothing reads it: remove it, or \
+				 declare the field again"
 			),
 			Self::FailedDocument { document, reason } => {
 				write!(

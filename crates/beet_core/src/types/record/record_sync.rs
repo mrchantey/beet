@@ -303,8 +303,8 @@ pub(super) fn sync_schema(
 		{
 			continue;
 		}
-		// a schema that does not resolve (a schema document still arriving, a
-		// type path no registry in hand knows) leaves the field unseeded
+		// a schema that does not resolve (a document still arriving, a def
+		// id no registry in hand knows) leaves the field unseeded
 		// nor does an instance's, its props', describe a record beside them
 		let Some(schema) = schemas
 			.get(field_of.record)

@@ -8,7 +8,7 @@ use beet_core::prelude::*;
 /// The field view of the type `schema` describes, where `resolver`'s type
 /// registry marks it with one ([`ReflectFieldView`]): a struct or enum
 /// schema by the def id or short type path it is named by, a reference by
-/// def id, and a color by the name it is described by.
+/// def id.
 pub(super) fn view_of(
 	resolver: SchemaResolver,
 	schema: &ValueSchema,
@@ -26,16 +26,13 @@ pub(super) fn view_of(
 			.map(|(_, view)| *view)
 	};
 	match schema {
+		// described by beet's def id, never the one its own type names
 		#[cfg(feature = "style")]
-		ValueSchema::Ref(SchemaRef::Name(name))
-			if name.as_str() == ValueSchema::COLOR =>
-		{
-			types
-				.get_type_data::<ReflectFieldView>(core::any::TypeId::of::<
-					bevy::color::Color,
-				>())
-				.copied()
-		}
+		ValueSchema::Ref(SchemaRef::Def(def)) if *def == ValueSchema::COLOR => types
+			.get_type_data::<ReflectFieldView>(core::any::TypeId::of::<
+				bevy::color::Color,
+			>())
+			.copied(),
 		ValueSchema::Ref(SchemaRef::Def(def)) => by_def(def),
 		ValueSchema::Struct(StructSchema {
 			name: Some(name), ..
@@ -79,9 +76,7 @@ pub(super) fn view_field(
 	parts.name = None;
 	parts.description = None;
 	let whole_control = match schema {
-		ValueSchema::Ref(SchemaRef::Name(name))
-			if name.as_str() == ValueSchema::COLOR =>
-		{
+		ValueSchema::Ref(SchemaRef::Def(def)) if *def == ValueSchema::COLOR => {
 			Some(super::scalar_field::color_field(
 				field.clone(),
 				caption.clone(),

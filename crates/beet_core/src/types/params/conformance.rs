@@ -518,7 +518,7 @@ fn encodes_a_formatted_leaf() {
 fn encodes_a_nested_named_type() {
 	let accent = NamedFieldSchema::new(
 		"accent",
-		ValueSchema::Ref(SchemaRef::Name(ValueSchema::COLOR.into())),
+		ValueSchema::reference(ValueSchema::COLOR),
 	);
 	let style = NamedFieldSchema::new(
 		"style",

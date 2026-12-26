@@ -7,17 +7,16 @@ use crate::prelude::*;
 /// [`RecordPath::Ancestor`], the default, walks up until it finds a record.
 /// A `RecordRef` on that walk ends it, redirecting the whole subtree at the entity
 /// it targets wherever that entity lives in the tree, so a form nested anywhere
-/// edits a record it is not under: the schema editor binding the record a
-/// schema document is read into, or a row's detail form binding that row's
-/// slice of a seed's.
+/// edits a record it is not under: a scene's inspector binding the document
+/// it edits, or a row's detail form binding that row's record.
 ///
 /// It is the only markup-authorable way to name a foreign record; the
 /// [`RecordPath::Entity`] it resolves to is resolution's output, never an
 /// authored input. Target it by `bx:ref`, exactly like `StoreRef`:
 ///
 /// ```html
-/// <Entity bx:ref="schema" {schema.bundle()}/>
-/// <SchemaEditor {RecordRef($entity:schema)}/>
+/// <Entity bx:ref="todo" {todo.bundle()}/>
+/// <DynamicForm {RecordRef($entity:todo)}/>
 /// ```
 ///
 /// A `RecordRef` co-located with a [`Record`] wins over it: the redirect is

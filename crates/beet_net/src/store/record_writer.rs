@@ -499,7 +499,7 @@ impl RecordWriter {
 					self.refuse_hidden(held).await?;
 				}
 				if let Some(made) = &made {
-					self.validate(made).await?;
+					self.validate(made, held.as_ref()).await?;
 				}
 				let mut writes = also().await?;
 				writes.push(match made.clone() {
@@ -660,12 +660,24 @@ impl RecordWriter {
 		}
 	}
 
-	/// Refuse a record the collection's fields refuse.
-	pub(super) async fn validate(&self, record: &StoredRecord) -> Result {
+	/// Refuse a record the collection's fields refuse, a key they do not
+	/// declare too unless the record `held` has it, ie of a field since
+	/// removed.
+	pub(super) async fn validate(
+		&self,
+		record: &StoredRecord,
+		held: Option<&StoredRecord>,
+	) -> Result {
 		let Some(fields) = &self.decl.fields else {
 			return OK;
 		};
-		let errors = fields.validate(&mut record.value.clone()).await;
+		let mut errors = fields.validate(&mut record.value.clone()).await;
+		errors.retain(|error| {
+			!(error.undeclared
+				&& held.is_some_and(|held| {
+					held.value.get_path(&error.path).is_some()
+				}))
+		});
 		match errors.is_empty() {
 			true => self.check_label(record),
 			false => bevybail!(
@@ -1293,6 +1305,52 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_none();
+	}
+
+	/// A record holding a key of a field since removed is still edited, the
+	/// key kept, where a write bringing one is refused.
+	#[beet_core::test]
+	async fn an_undeclared_key_is_kept_and_never_brought() {
+		let decl = |fields: Option<ValueSchema>| CollectionDecl {
+			fields,
+			..decl(
+				"org.beet.beetmania.note",
+				["anyone", "anyone", "anyone"],
+				&[("text", "anyone")],
+			)
+		};
+		let text = ValueSchema::Struct(StructSchema {
+			fields: vec![NamedFieldSchema::new(
+				"text",
+				ValueSchema::String(default()),
+			)],
+			..default()
+		});
+		let store = store();
+		RecordWriter::new(store.clone(), decl(None), ada())
+			.apply(
+				&key(),
+				vec![RecordOp::Create {
+					value: value!({ "text": "hi", "mood": "glad" }),
+				}],
+				None,
+			)
+			.await
+			.unwrap();
+		let writer = RecordWriter::new(store, decl(Some(text)), ada());
+		writer
+			.apply(&key(), vec![set("text", "bye")], None)
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.xpect_eq(value!({ "text": "bye", "mood": "glad" }));
+		writer
+			.apply(&key(), vec![set("weather", "wet")], None)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("weather");
 	}
 
 	#[beet_core::test]

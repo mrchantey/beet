@@ -81,8 +81,7 @@ pub fn DynamicView(
 	/// rules.
 	#[prop]
 	vertical_lines: bool,
-	/// The by-name registry a [`SchemaRef::Name`] resolves against;
-	/// absent until [`RecordPlugin`] has initialized it, which leaves every
+	/// The registry a [`SchemaRef`] resolves against; absent until [`RecordPlugin`] has initialized it, which leaves every
 	/// reference unresolved and reads its value raw.
 	schemas: Option<Res<SchemaRegistry>>,
 	/// The reflect fallback a keyed map's entry resolves through.
@@ -95,8 +94,8 @@ pub fn DynamicView(
 		types.as_deref(),
 		def_ids.as_deref(),
 	);
-	// the laid-out value is one generation, respawned when a committed schema
-	// edit changes what this schema resolves to (a table gaining a column)
+	// the laid-out value is one generation, respawned when an edit to
+	// its fields changes what this schema resolves to (a table gaining a column)
 	let rows = {
 		let field = field.clone();
 		move |resolver: SchemaResolver, schema: &ValueSchema| {
@@ -577,19 +576,20 @@ mod test {
 
 	/// A reference resolves against the registry and lays out the schema it
 	/// names, which is what lets a seed composing
-	/// `List(Reference("TodoItem"))` still generate a real table.
+	/// a list of `com.example.todo#item` still generate a real table.
 	#[beet_core::test]
 	fn a_reference_resolves_through_the_registry() {
 		let mut world = world_ext::ui_world();
-		world
-			.get_resource_or_init::<SchemaRegistry>()
-			.insert("TodoItem", ValueSchema::of::<TodoItem>());
+		world.get_resource_or_init::<SchemaRegistry>().insert(
+			def_id!("com.example.todo#item"),
+			ValueSchema::of::<TodoItem>(),
+		);
 		let root = world
 			.spawn_template(rsx! {
 				<div>
 					<DynamicView
 						schema={ValueSchema::List(ListSchema {
-							item: Box::new(ValueSchema::reference("TodoItem")),
+							item: Box::new(ValueSchema::reference(def_id!("com.example.todo#item"))),
 							..default()
 						})}
 						field={FieldRef::new("items")}

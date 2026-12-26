@@ -36,8 +36,8 @@ impl ValueSchema {
 				ValueSchema::Any => return Ok(Cow::Borrowed(current)),
 				// a reference descends into its target, or swallows the rest of
 				// the path like `Any` while it is still arriving
-				ValueSchema::Ref(SchemaRef::Name(name)) => {
-					match resolver.schema(name) {
+				ValueSchema::Ref(SchemaRef::Def(def)) => {
+					match resolver.schema(def) {
 						Some(target) => target,
 						None => return Ok(Cow::Borrowed(current)),
 					}
@@ -77,9 +77,7 @@ impl ValueSchema {
 							}
 						},
 						// an enum is externally tagged, so its payload sits
-						// under the variant name the value itself carries: a
-						// schema document's `Struct.fields` is this hop then a
-						// struct one.
+						// under the variant name the value itself carries
 						(
 							ValueSchema::Enum(schema),
 							FieldSegment::ObjectKey(key),
@@ -224,30 +222,33 @@ mod test {
 	}
 
 	/// An enum's payload is reached by its variant name, the key the externally
-	/// tagged value itself carries. This is what makes a *schema* document's
-	/// own fields addressable: `Struct.fields` is the list of a struct schema's
-	/// fields, which is what a schema editor binds.
+	/// tagged value itself carries.
 	#[crate::test]
 	fn get_field_schema_walks_an_enum_payload() {
-		let meta = ValueSchema::meta();
-		matches!(
-			*meta
-				.get_field_schema(&[
-					FieldSegment::key("Struct"),
-					FieldSegment::key("fields")
-				])
-				.unwrap(),
-			ValueSchema::List(_)
-		)
-		.xpect_true();
+		#[derive(Reflect)]
+		#[allow(dead_code)]
+		enum Shape {
+			Empty,
+			Circle { radius: u64 },
+		}
+		let shape = ValueSchema::of::<Shape>();
+		shape
+			.get_field_schema(&[
+				FieldSegment::key("Circle"),
+				FieldSegment::key("radius"),
+			])
+			.unwrap()
+			.into_owned()
+			.xpect_eq(ValueSchema::U64(default()));
 		// a unit variant carries no payload to descend into
-		meta.get_field_schema(&[
-			FieldSegment::key("Any"),
-			FieldSegment::key("nope"),
-		])
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("Any");
+		shape
+			.get_field_schema(&[
+				FieldSegment::key("Empty"),
+				FieldSegment::key("nope"),
+			])
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("Empty");
 	}
 
 	/// A keyed map's entry is the schema its key names, both mid-path and as the

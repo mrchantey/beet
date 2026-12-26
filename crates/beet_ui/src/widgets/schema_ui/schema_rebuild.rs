@@ -200,17 +200,18 @@ mod test {
 	}
 
 	/// A form over a named schema regenerates its controls when that schema is
-	/// edited: the rebuild is what makes item 3's "the form gains a field" true
-	/// of a form that was built before the edit.
+	/// edited: the rebuild is what grows a field in a form
+	/// built before the edit.
 	#[beet_core::test]
 	fn a_registry_edit_regenerates_the_form() {
 		let mut world = world_ext::ui_world();
-		world
-			.get_resource_or_init::<SchemaRegistry>()
-			.insert("RebuildProfile", ValueSchema::of::<RebuildProfile>());
+		world.get_resource_or_init::<SchemaRegistry>().insert(
+			def_id!("com.example.team#profile"),
+			ValueSchema::of::<RebuildProfile>(),
+		);
 		let root = world
 			.spawn_template(rsx! {
-				<DynamicForm schema={ValueSchema::reference("RebuildProfile")}/>
+				<DynamicForm schema={ValueSchema::reference(def_id!("com.example.team#profile"))}/>
 			})
 			.unwrap()
 			.id();
@@ -220,7 +221,7 @@ mod test {
 			.xpect_contains("type=\"checkbox\"");
 
 		world.get_resource_or_init::<SchemaRegistry>().insert(
-			"RebuildProfile",
+			def_id!("com.example.team#profile"),
 			ValueSchema::Struct(StructSchema {
 				name: Some("RebuildProfile".into()),
 				description: None,
@@ -241,24 +242,96 @@ mod test {
 			.xpect_contains("type=\"checkbox\"");
 	}
 
+	/// REGRESSION: a form whose field takes a shape by its def id kept that
+	/// shape's old fields once it was edited, since resolving the form's
+	/// schema left the id in place and so answered as before. Shapes naming
+	/// themselves, one directly and one through the other, still end.
+	#[beet_core::test]
+	fn an_edit_to_a_shape_named_by_a_field_regenerates_the_form() {
+		let team = def_id!("com.example.team#team");
+		let member = def_id!("com.example.team#member");
+		let shape = |fields: Vec<NamedFieldSchema>| {
+			ValueSchema::Struct(StructSchema {
+				fields,
+				..default()
+			})
+		};
+		let list_of = |def: &DefId| {
+			ValueSchema::List(ListSchema {
+				item: Box::new(ValueSchema::reference(def.clone())),
+				..default()
+			})
+		};
+		let member_shape = |extra: Option<NamedFieldSchema>| {
+			shape(
+				[
+					NamedFieldSchema::new(
+						"name",
+						ValueSchema::String(default()),
+					),
+					NamedFieldSchema::new("mentors", list_of(&member)),
+					NamedFieldSchema::new("teams", list_of(&team)),
+				]
+				.into_iter()
+				.chain(extra)
+				.collect(),
+			)
+		};
+		let mut world = test_ext::form_world();
+		world
+			.get_resource_or_init::<SchemaRegistry>()
+			.insert(
+				team.clone(),
+				shape(vec![NamedFieldSchema::new("members", list_of(&member))]),
+			)
+			.insert(member.clone(), member_shape(None));
+		let (mut world, root) = test_ext::build_form_in(
+			world,
+			shape(vec![NamedFieldSchema::new(
+				"lead",
+				ValueSchema::reference(member.clone()),
+			)]),
+			FieldRef::default(),
+			value!({ "lead": { "name": "ada", "mentors": [], "teams": [] } }),
+		);
+		test_ext::render_world(&mut world, root)
+			.xpect_contains("name=\"lead.name\"")
+			.xnot()
+			.xpect_contains("type=\"checkbox\"");
+
+		world.get_resource_or_init::<SchemaRegistry>().insert(
+			member.clone(),
+			member_shape(Some(NamedFieldSchema::new(
+				"away",
+				ValueSchema::Bool(default()),
+			))),
+		);
+		test_ext::settle_world(&mut world);
+		test_ext::render_world(&mut world, root)
+			.xpect_contains("name=\"lead.name\"")
+			.xpect_contains("name=\"lead.away\"");
+	}
+
 	/// The rebuild replaces exactly one generation: the previous controls are
 	/// gone rather than accumulating, so a form does not grow a duplicate field
 	/// per edit.
 	#[beet_core::test]
 	fn a_rebuild_replaces_rather_than_appends() {
 		let mut world = world_ext::ui_world();
-		world
-			.get_resource_or_init::<SchemaRegistry>()
-			.insert("RebuildProfile", ValueSchema::of::<RebuildProfile>());
+		world.get_resource_or_init::<SchemaRegistry>().insert(
+			def_id!("com.example.team#profile"),
+			ValueSchema::of::<RebuildProfile>(),
+		);
 		world
 			.spawn_template(rsx! {
-				<DynamicForm schema={ValueSchema::reference("RebuildProfile")}/>
+				<DynamicForm schema={ValueSchema::reference(def_id!("com.example.team#profile"))}/>
 			})
 			.unwrap();
 		world.update_local();
-		world
-			.get_resource_or_init::<SchemaRegistry>()
-			.insert("RebuildProfile", ValueSchema::of::<RebuildProfile>());
+		world.get_resource_or_init::<SchemaRegistry>().insert(
+			def_id!("com.example.team#profile"),
+			ValueSchema::of::<RebuildProfile>(),
+		);
 		world.update_local();
 
 		world
@@ -275,12 +348,13 @@ mod test {
 	#[beet_core::test]
 	fn a_rebuild_keeps_the_slot() {
 		let mut world = world_ext::ui_world();
-		world
-			.get_resource_or_init::<SchemaRegistry>()
-			.insert("RebuildProfile", ValueSchema::of::<RebuildProfile>());
+		world.get_resource_or_init::<SchemaRegistry>().insert(
+			def_id!("com.example.team#profile"),
+			ValueSchema::of::<RebuildProfile>(),
+		);
 		let root = world
 			.spawn_template(rsx! {
-				<DynamicForm schema={ValueSchema::reference("RebuildProfile")}>
+				<DynamicForm schema={ValueSchema::reference(def_id!("com.example.team#profile"))}>
 					<Button>"Save"</Button>
 				</DynamicForm>
 			})
@@ -288,7 +362,7 @@ mod test {
 			.id();
 		world.update_local();
 		world.get_resource_or_init::<SchemaRegistry>().insert(
-			"RebuildProfile",
+			def_id!("com.example.team#profile"),
 			ValueSchema::Struct(StructSchema {
 				name: Some("RebuildProfile".into()),
 				description: None,
@@ -328,14 +402,17 @@ mod test {
 		};
 		let label =
 			NamedFieldSchema::new("label", ValueSchema::String(default()));
-		world
-			.get_resource_or_init::<SchemaRegistry>()
-			.insert("TodoItem", item(vec![label.clone()]));
+		world.get_resource_or_init::<SchemaRegistry>().insert(
+			def_id!("com.example.todo#item"),
+			item(vec![label.clone()]),
+		);
 		let root = world
 			.spawn((
 				Record::inline(value!([{ "label": "buy milk" }])),
 				DocumentSchema::new(ValueSchema::List(ListSchema {
-					item: Box::new(ValueSchema::reference("TodoItem")),
+					item: Box::new(ValueSchema::reference(def_id!(
+						"com.example.todo#item"
+					))),
 					min_items: None,
 					max_items: None,
 					unique: false,
@@ -348,7 +425,7 @@ mod test {
 		test_ext::render_world(&mut world, root).xpect_contains("buy milk");
 
 		world.get_resource_or_init::<SchemaRegistry>().insert(
-			"TodoItem",
+			def_id!("com.example.todo#item"),
 			item(vec![
 				label,
 				NamedFieldSchema::new("done", ValueSchema::Bool(default())),

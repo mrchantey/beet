@@ -20,13 +20,18 @@ use bevy::reflect::tuple_struct::TupleStructInfo;
 use core::any::TypeId;
 
 impl ValueSchema {
-	/// The registry name of a bevy `Color`'s schema, [`color`](Self::color).
-	pub const COLOR: &'static str = "org.beet.core#color";
+	/// The def id of a bevy `Color`'s schema, [`color`](Self::color).
+	pub const COLOR: DefId = def_id!("org.beet.core#color");
 
 	/// Build a schema for `T` via its bevy reflect type info.
 	pub fn of<T: Typed>() -> Self { Self::from_type_info(T::type_info()) }
 
 	/// Build a schema from a bevy reflect [`TypeInfo`].
+	///
+	/// # Panics
+	/// Panics naming a type that contains itself and has no def id for the
+	/// inner one to be referred to by, ie a crate whose lexicon is past an
+	/// NSID's limits.
 	pub fn from_type_info(type_info: &TypeInfo) -> Self {
 		Builder::default().build(type_info)
 	}
@@ -34,8 +39,8 @@ impl ValueSchema {
 	/// The schema of a bevy `Color`, the enum of color spaces it reflects
 	/// and is stored as (`{"Srgba": {"red": 1.0, ..}}`). Registered under
 	/// [`COLOR`](Self::COLOR) by every [`SchemaRegistry`], and a `Color`
-	/// field anywhere lowers to a reference to that name, so a form knows the
-	/// field is a color by the name it is described by.
+	/// field anywhere lowers to a reference to it, so a form knows the field
+	/// is a color by the def id it is described by.
 	#[cfg(feature = "bevy_color")]
 	pub fn color() -> Self {
 		Builder::default().build_type(bevy::color::Color::type_info())
@@ -58,7 +63,7 @@ impl Builder {
 		if type_info.type_id() == TypeId::of::<Value>() {
 			return ValueSchema::Any;
 		}
-		// a color is described by name, so a form tells it from any other
+		// a color is described by its def id, so a form tells it from any other
 		// enum and gives it a color control
 		#[cfg(feature = "bevy_color")]
 		if type_info.type_id() == TypeId::of::<bevy::color::Color>() {
@@ -70,7 +75,7 @@ impl Builder {
 		self.build_type(type_info)
 	}
 
-	/// [`build`](Self::build) without the types described by name.
+	/// [`build`](Self::build) without the types described by reference.
 	fn build_type(&mut self, type_info: &TypeInfo) -> ValueSchema {
 		// only named types (struct/tuple-struct/enum) can cycle
 		let named = matches!(
@@ -80,13 +85,9 @@ impl Builder {
 		let path = SmolStr::from(type_info.type_path());
 		if named {
 			if self.visiting.contains(&path) {
-				return match DefId::computed(type_info.type_path_table(), None)
-				{
-					Ok(Some(def)) => ValueSchema::Ref(SchemaRef::Def(def)),
-					_ => ValueSchema::reference(
-						type_info.type_path_table().short_path(),
-					),
-				};
+				return ValueSchema::reference(DefId::of_table(
+					type_info.type_path_table(),
+				));
 			}
 			self.visiting.push(path);
 		}

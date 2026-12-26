@@ -259,31 +259,17 @@ mod test {
 	#[crate::test]
 	fn a_reference_resolves_to_the_zero_it_names() {
 		let mut registry = SchemaRegistry::default();
-		registry.insert("TodoItem", ValueSchema::of::<TodoItem>());
+		registry.insert(
+			def_id!("com.example.todo#item"),
+			ValueSchema::of::<TodoItem>(),
+		);
 		let resolver = SchemaResolver::default().with_schemas(&registry);
-		ValueSchema::reference("TodoItem")
+		ValueSchema::reference(def_id!("com.example.todo#item"))
 			.default_value_in(resolver)
 			.xpect_eq(value!({ "label": "", "done": false }));
-		ValueSchema::reference("NotRegistered")
+		ValueSchema::reference(def_id!("com.example.todo#missing"))
 			.default_value_in(resolver)
 			.xpect_eq(Value::Null);
-	}
-
-	/// The meta-schema is self-recursive, so its own zero is the case the hop
-	/// budget exists for: it terminates, and it is a schema.
-	#[crate::test]
-	async fn the_meta_schema_has_a_zero() {
-		let registry = SchemaRegistry::default();
-		let resolver = SchemaResolver::default().with_schemas(&registry);
-		let mut zero = ValueSchema::meta().default_value_in(resolver);
-		ValueSchema::meta()
-			.assert_valid_in(resolver, "the meta-schema's zero", &mut zero)
-			.await
-			.unwrap();
-		zero.into_serde::<ValueSchema>().unwrap().xpect_eq(
-			// `Any`, the first variant it declares
-			ValueSchema::Any,
-		);
 	}
 
 	/// A variant's own zero is what an enum control writes when that variant is
@@ -291,11 +277,16 @@ mod test {
 	#[crate::test]
 	fn a_variant_zero_resolves_its_payload() {
 		let mut registry = SchemaRegistry::default();
-		registry.insert("TodoItem", ValueSchema::of::<TodoItem>());
+		registry.insert(
+			def_id!("com.example.todo#item"),
+			ValueSchema::of::<TodoItem>(),
+		);
 		let resolver = SchemaResolver::default().with_schemas(&registry);
 		VariantSchema {
 			name: "Item".into(),
-			payload: Some(ValueSchema::reference("TodoItem")),
+			payload: Some(ValueSchema::reference(def_id!(
+				"com.example.todo#item"
+			))),
 		}
 		.default_value_in(resolver)
 		.xpect_eq(value!({ "Item": { "label": "", "done": false } }));
@@ -307,19 +298,19 @@ mod test {
 	fn a_self_recursive_schema_terminates() {
 		let mut registry = SchemaRegistry::default();
 		registry.insert(
-			"Node",
+			def_id!("com.example.todo#node"),
 			ValueSchema::Struct(StructSchema {
 				name: Some("Node".into()),
 				description: None,
 				allow_additional: false,
 				fields: vec![NamedFieldSchema::new(
 					"child",
-					ValueSchema::reference("Node"),
+					ValueSchema::reference(def_id!("com.example.todo#node")),
 				)],
 			}),
 		);
 		let resolver = SchemaResolver::default().with_schemas(&registry);
-		ValueSchema::reference("Node")
+		ValueSchema::reference(def_id!("com.example.todo#node"))
 			.default_value_in(resolver)
 			.is_map()
 			.xpect_true();
@@ -330,11 +321,14 @@ mod test {
 	#[crate::test]
 	fn a_keyed_entry_starts_as_its_schema_zero() {
 		let mut registry = SchemaRegistry::default();
-		registry.insert("Count", ValueSchema::U64(default()));
+		registry.insert(
+			def_id!("com.example.todo#count"),
+			ValueSchema::U64(default()),
+		);
 		let resolver = SchemaResolver::default().with_schemas(&registry);
 		let components = MapSchema::Keyed;
 		components
-			.entry_schema(resolver, "Count")
+			.entry_schema(resolver, "com.example.todo#count")
 			.unwrap()
 			.default_value_in(resolver)
 			.xpect_eq(value!(0u64));

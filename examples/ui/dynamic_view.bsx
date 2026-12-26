@@ -29,7 +29,8 @@ give it a `BoolField` and name it `difficult`, and the table has a new column
 and the form a new control, because both are generated from the schema that
 just changed. Every field holds a value, its default or its kind's zero, so
 the rows already written stay valid and read `false` for the new field, and
-nothing is backfilled.
+nothing is backfilled. Remove a field and its column goes, the rows reading on
+though the seed still holds the key, which its author is warned of.
 
 Naming which document is which is the whole wiring. `<SeedFile>` is a seed
 that lives in the store (here the entry's own folder), the subtree

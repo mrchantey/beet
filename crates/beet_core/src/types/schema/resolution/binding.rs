@@ -40,8 +40,8 @@ impl ValueSchema {
 	/// The recursion stops at a nested [`ValueSchema::Struct`], which opens its
 	/// own scope and binds its own fields when the walk reaches it. A key the
 	/// scope does not hold, or holds something that is not a schema, is left in
-	/// place: it resolves to [`ValueSchema::Any`] downstream, deferring exactly as
-	/// an unregistered name does, since a document can legitimately be read
+	/// place: it resolves to [`ValueSchema::Any`] downstream, deferring as a
+	/// document still loading does, since a value can legitimately be read
 	/// before the field describing it has arrived.
 	pub fn bind(&self, scope: &Map) -> Self {
 		match self {
@@ -92,14 +92,14 @@ impl ValueSchema {
 	}
 
 	/// Read `value` as the schema it describes: a map as a [`ValueSchema`], a
-	/// bare string as a [`SchemaRef::Name`].
+	/// string as the [`SchemaRef::Def`] it spells.
 	///
 	/// The string arm is the discriminator idiom, where the field naming the
-	/// shape holds a name rather than a schema
-	/// (`{ "kind": "circle", "props": .. }`).
+	/// shape holds its def id rather than a schema
+	/// (`{ "kind": "com.example.shapes#circle", "props": .. }`).
 	fn from_described(value: &Value) -> Option<Self> {
 		match value {
-			Value::Str(name) => Some(Self::reference(name.clone())),
+			Value::Str(def) => DefId::parse(def).ok().map(Self::reference),
 			#[cfg(feature = "serde")]
 			Value::Map(_) => value.clone().into_serde().ok(),
 			_ => None,
@@ -110,7 +110,8 @@ impl ValueSchema {
 impl MapSchema {
 	/// The schema of the entry at `key`: a [`Uniform`](Self::Uniform) map's
 	/// `value`, or the schema `resolver` holds under the key of a
-	/// [`Keyed`](Self::Keyed) map, by name first and by reflection second
+	/// [`Keyed`](Self::Keyed) map, a def id, registered first and reflected
+	/// second
 	/// ([`SchemaResolver::type_schema`]), so a component map resolves every
 	/// registered component whether or not a schema was authored for it.
 	///
@@ -131,13 +132,11 @@ impl MapSchema {
 	) -> Result<Cow<'a, ValueSchema>> {
 		match self {
 			Self::Uniform { value } => Cow::Borrowed(value.as_ref()).xok(),
-			Self::Keyed => match DefId::parse(key) {
-				Ok(def) => resolver.type_schema(&def).ok(),
-				Err(_) => resolver.schema(key).map(Cow::Borrowed),
-			}
-			.ok_or_else(|| {
-				bevyhow!("no schema is registered under the key `{key}`")
-			}),
+			Self::Keyed => DefId::parse(key)
+				.and_then(|def| resolver.type_schema(&def))
+				.map_err(|_| {
+					bevyhow!("no schema is registered under the key `{key}`")
+				}),
 		}
 	}
 }
@@ -147,15 +146,14 @@ mod test {
 	use crate::prelude::*;
 	use alloc::borrow::Cow;
 
-	/// The self-describing pair, now written in the schema language rather than
-	/// hardcoded at the document root: `value` is whatever `schema` says.
+	/// The self-describing pair: `value` is whatever `schema` says.
 	fn pair() -> ValueSchema {
 		ValueSchema::Struct(StructSchema {
 			name: Some("Pair".into()),
 			description: None,
 			allow_additional: false,
 			fields: vec![
-				NamedFieldSchema::new("schema", ValueSchema::meta()),
+				NamedFieldSchema::new("schema", ValueSchema::Any),
 				NamedFieldSchema::new("value", ValueSchema::at_field("schema")),
 			],
 		})
@@ -187,13 +185,13 @@ mod test {
 			.xpect_contains("value");
 	}
 
-	/// A bare string names a registered schema, which is the discriminator
+	/// A string is the def id of a registered shape, which is the discriminator
 	/// shape: one field says what the other one is.
 	#[crate::test]
 	async fn a_named_sibling_resolves_through_the_registry() {
 		let mut registry = SchemaRegistry::default();
 		registry.insert(
-			"Circle",
+			def_id!("com.example.shapes#circle"),
 			ValueSchema::Struct(StructSchema {
 				name: Some("Circle".into()),
 				description: None,
@@ -218,7 +216,7 @@ mod test {
 			.assert_valid_in(
 				resolver,
 				"shape",
-				&mut value!({ "kind": "Circle", "props": { "radius": 3 } }),
+				&mut value!({ "kind": "com.example.shapes#circle", "props": { "radius": 3 } }),
 			)
 			.await
 			.unwrap();
@@ -226,7 +224,7 @@ mod test {
 			.assert_valid_in(
 				resolver,
 				"shape",
-				&mut value!({ "kind": "Circle", "props": { "radius": "big" } }),
+				&mut value!({ "kind": "com.example.shapes#circle", "props": { "radius": "big" } }),
 			)
 			.await
 			.unwrap_err()
@@ -235,7 +233,7 @@ mod test {
 	}
 
 	/// A key the enclosing struct has no value for defers to a wildcard, exactly
-	/// as an unregistered name does: a document may be read before the field
+	/// as a document still loading does: a value may be read before the field
 	/// describing it has arrived.
 	#[crate::test]
 	async fn an_unresolvable_key_defers() {
@@ -262,7 +260,7 @@ mod test {
 			description: None,
 			allow_additional: false,
 			fields: vec![
-				NamedFieldSchema::new("schema", ValueSchema::meta()),
+				NamedFieldSchema::new("schema", ValueSchema::Any),
 				NamedFieldSchema::new("value", ValueSchema::at_field("schema")),
 			],
 		});
@@ -271,7 +269,7 @@ mod test {
 			description: None,
 			allow_additional: false,
 			fields: vec![
-				NamedFieldSchema::new("schema", ValueSchema::meta()),
+				NamedFieldSchema::new("schema", ValueSchema::Any),
 				NamedFieldSchema::new("inner", inner),
 			],
 		});
@@ -291,14 +289,17 @@ mod test {
 			.unwrap();
 	}
 
-	/// `{ "Circle": .., "Count": .. }`: each entry is whatever the registry
+	/// `{ "com.example.stats#count": .. }`: each entry is whatever the registry
 	/// holds under its key, so a keyed map is described once at the schema
 	/// level rather than per widget.
 	fn keyed_map() -> ValueSchema { ValueSchema::Map(MapSchema::Keyed) }
 
 	fn count_registry() -> SchemaRegistry {
 		let mut registry = SchemaRegistry::default();
-		registry.insert("Count", ValueSchema::U64(default()));
+		registry.insert(
+			def_id!("com.example.stats#count"),
+			ValueSchema::U64(default()),
+		);
 		registry
 	}
 
@@ -307,15 +308,23 @@ mod test {
 		let registry = count_registry();
 		let resolver = SchemaResolver::default().with_schemas(&registry);
 		keyed_map()
-			.assert_valid_in(resolver, "map", &mut value!({ "Count": 3 }))
+			.assert_valid_in(
+				resolver,
+				"map",
+				&mut value!({ "com.example.stats#count": 3 }),
+			)
 			.await
 			.unwrap();
 		keyed_map()
-			.assert_valid_in(resolver, "map", &mut value!({ "Count": "many" }))
+			.assert_valid_in(
+				resolver,
+				"map",
+				&mut value!({ "com.example.stats#count": "many" }),
+			)
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("Count");
+			.xpect_contains("com.example.stats#count");
 	}
 
 	/// A key no schema was authored for still resolves when it is a registered
@@ -334,7 +343,8 @@ mod test {
 		let map = MapSchema::Keyed;
 		// the authored schema is borrowed, the reflected one owned
 		matches!(
-			map.entry_schema(resolver, "Count").unwrap(),
+			map.entry_schema(resolver, "com.example.stats#count")
+				.unwrap(),
 			Cow::Borrowed(ValueSchema::U64(_))
 		)
 		.xpect_true();

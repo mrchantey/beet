@@ -11,6 +11,10 @@ pub struct ValidationError {
 	pub path: FieldPath,
 	/// A human readable description of what failed.
 	pub message: SmolStr,
+	/// Whether `path` is a key its schema does not declare rather than a
+	/// value it refuses, which a stored value keeps
+	/// ([`ValueSchema::validate_stored_in`]).
+	pub undeclared: bool,
 }
 
 impl ValidationError {
@@ -19,8 +23,31 @@ impl ValidationError {
 		Self {
 			path,
 			message: message.into(),
+			undeclared: false,
 		}
 	}
+
+	/// The error of `key` at `path`, which its schema does not declare.
+	fn undeclared(path: &FieldPath, key: &SmolStr) -> Self {
+		Self {
+			undeclared: true,
+			..Self::new(
+				path.with_pushed(key.clone()),
+				format!("unknown field `{key}`"),
+			)
+		}
+	}
+}
+
+/// What validating a stored value finds
+/// ([`ValueSchema::validate_stored_in`]).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct StoredValidation {
+	/// Each value the schema refuses.
+	pub refused: Vec<ValidationError>,
+	/// Each key the schema does not declare, ie of a field since removed or
+	/// renamed.
+	pub undeclared: Vec<FieldPath>,
 }
 
 impl core::fmt::Display for ValidationError {
@@ -47,9 +74,8 @@ impl ValueSchema {
 	/// [`validate`](Self::validate), resolving each [`ValueSchema::Ref`]
 	/// against `resolver` where the walk meets it.
 	///
-	/// Lazy rather than eager, so a self-recursive schema (a composed authored
-	/// schema, the meta-schema) descends exactly as far as the data does
-	/// instead of being expanded ahead of time.
+	/// Lazy rather than eager, so a self-recursive schema descends exactly as
+	/// far as the data does instead of being expanded ahead of time.
 	pub async fn validate_in(
 		&self,
 		resolver: SchemaResolver<'_>,
@@ -59,13 +85,36 @@ impl ValueSchema {
 		self.apply_in(resolver, &path, value).await
 	}
 
+	/// [`validate_in`](Self::validate_in) for a value written before its
+	/// schema last changed, ie a seed or a user's record: a key the schema
+	/// does not declare is told apart from a value it refuses and left in
+	/// `value`, since the field may return.
+	pub async fn validate_stored_in(
+		&self,
+		resolver: SchemaResolver<'_>,
+		value: &mut Value,
+	) -> StoredValidation {
+		let (undeclared, refused) = self
+			.validate_in(resolver, value)
+			.await
+			.into_iter()
+			.partition::<Vec<_>, _>(|error| error.undeclared);
+		StoredValidation {
+			refused,
+			undeclared: undeclared
+				.into_iter()
+				.map(|error| error.path)
+				.collect(),
+		}
+	}
+
 	/// Validate `value`, collecting every error into one [`Result`] naming
-	/// `subject` (the document, field or commit the value belongs to).
+	/// `subject` (the document or field the value belongs to).
 	///
 	/// The read backstop: data must never observably violate its schema, so a
 	/// document that diverged outside the editor fails loudly here rather than
-	/// being silently patched. [`OnMissing`] policies deliberately play no part;
-	/// they belong to [`SchemaCommit`].
+	/// being silently patched. [`OnMissing`] policies deliberately play no
+	/// part.
 	pub async fn assert_valid(
 		&self,
 		subject: &str,
@@ -371,10 +420,7 @@ async fn validate_struct(
 			.collect();
 		for key in map.0.keys() {
 			if !allowed.contains(key.as_str()) {
-				errors.push(ValidationError::new(
-					path.with_pushed(key.clone()),
-					format!("unknown field `{}`", key),
-				));
+				errors.push(ValidationError::undeclared(path, key));
 			}
 		}
 	}
@@ -576,6 +622,34 @@ mod test {
 		let errors = schema.validate(&mut value).await;
 		errors.len().xpect_eq(1);
 		errors[0].path.to_string().xpect_eq("age");
+	}
+
+	/// A key a stored value holds beside its schema's is told apart at any
+	/// depth and left in the value, where a value the schema refuses is
+	/// refused still.
+	#[crate::test]
+	async fn a_stored_value_keeps_an_undeclared_key() {
+		let schema = ValueSchema::List(ListSchema {
+			item: Box::new(ValueSchema::of::<ValidUserProfile>()),
+			..default()
+		});
+		let mut stored = value!([
+			{ "name": "ada", "age": 36, "nickname": "countess" },
+			{ "name": "bob", "age": "old" }
+		]);
+		let before = stored.clone();
+		let found = schema
+			.validate_stored_in(SchemaResolver::default(), &mut stored)
+			.await;
+		stored.xpect_eq(before);
+		found
+			.undeclared
+			.iter()
+			.map(ToString::to_string)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["[0].nickname".to_string()]);
+		found.refused.len().xpect_eq(1);
+		found.refused[0].to_string().xpect_contains("[1].age");
 	}
 
 	#[crate::test]

@@ -225,13 +225,6 @@ pub struct EditorsPlugin;
 #[cfg(feature = "scene")]
 impl Plugin for EditorsPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(SchemaEditor, ToggleSchemaEditor)>();
-		// a schema editor commits every change of the schema document it names
-		// against the seed it sits in, the one transaction an edit rides;
-		// the commit evolves data off a task, so the plugin that registers it
-		// declares the bridge that carries it
-		app.install_types::<AsyncPlugin>()
-			.add_systems(Update, super::schema_ui::editor::commit_schema_edits);
 		// the scene editor: its tag survives a fork as a reflected component, its
 		// frame binds the scene it sits in, and its tree and inspector follow the
 		// scene's selection

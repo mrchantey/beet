@@ -833,20 +833,24 @@ impl Records {
 		value.xok()
 	}
 
-	/// Refuse `value` `invalid` where `fields` refuse it.
+	/// Refuse `value` `invalid` where `fields` refuse it, a key they do not
+	/// declare no refusal.
 	async fn validate(
 		&self,
 		id: &RecordId,
 		fields: &ValueSchema,
 		value: &mut Value,
 	) -> Result<(), RecordFailure> {
-		let errors = fields.validate(value).await;
-		match errors.is_empty() {
+		let found = fields
+			.validate_stored_in(SchemaResolver::default(), value)
+			.await;
+		match found.refused.is_empty() {
 			true => Ok(()),
 			false => Err(self.failure(
 				id,
 				RecordFailureKind::Invalid,
-				errors
+				found
+					.refused
 					.iter()
 					.map(ToString::to_string)
 					.collect::<Vec<_>>()
@@ -970,9 +974,7 @@ impl Records {
 		precondition: Option<Precondition>,
 	) -> Result {
 		if let Some(fields) = self.fields(id) {
-			let mut declared = value.clone();
-			Self::hide_undeclared_by(fields, &mut declared);
-			self.validate(id, fields, &mut declared).await?;
+			self.validate(id, fields, &mut value.clone()).await?;
 		}
 		self.apply_over(vec![LayerWrite::Put(id.clone(), value)], precondition)
 			.await

@@ -137,8 +137,10 @@ impl PackageCompiler {
 
 	/// Refuse a `<Collection>` or a `<SchemaDef>` declared outside the entry,
 	/// a name of `collections` or `schema_defs`, the entry's, outside the
-	/// package's authority and a seed its collection's fields refuse. A typed row table's name is its
-	/// type's, under the authority of the crate defining it.
+	/// package's authority and a seed its collection's fields refuse,
+	/// answering each key a seed holds that they do not declare. A typed row
+	/// table's name is its type's, under the authority of the crate defining
+	/// it.
 	///
 	/// A name is checked against each `<AtprotoAccount handle>` the entry
 	/// declares, its handle reversed: under one of them or refused, and with
@@ -149,7 +151,7 @@ impl PackageCompiler {
 		schema_defs: &SchemaDefs,
 		entry: &FwdPath,
 		seeds: &BTreeMap<FwdPath, Bytes>,
-	) -> Result {
+	) -> Result<Vec<CompileWarning>> {
 		for document in
 			documents.iter().filter(|document| document.path != *entry)
 		{
@@ -175,8 +177,9 @@ impl PackageCompiler {
 				);
 			}
 		}
+		let mut warnings = Vec::new();
 		if collections.0.is_empty() && schema_defs.0.is_empty() {
-			return OK;
+			return warnings.xok();
 		}
 		let entry_document = documents
 			.iter()
@@ -207,9 +210,10 @@ impl PackageCompiler {
 					decl.name
 				)
 			})?;
-			Self::check_seed(decl, fields, &path, bytes).await?;
+			warnings
+				.extend(Self::check_seed(decl, fields, &path, bytes).await?);
 		}
-		OK
+		warnings.xok()
 	}
 
 	/// The authority each account the entry declares names, its handle
@@ -259,30 +263,43 @@ impl PackageCompiler {
 	}
 
 	/// Refuse a seed that is no map of record key to record, or holding a
-	/// record the collection's fields refuse.
+	/// record the collection's fields refuse, answering each key they do not
+	/// declare.
 	async fn check_seed(
 		decl: &CollectionDecl,
 		fields: &ValueSchema,
 		path: &FwdPath,
 		bytes: Bytes,
-	) -> Result {
+	) -> Result<Vec<CompileWarning>> {
 		let media = path.media_type().unwrap_or(MediaType::Json);
 		let value = MediaBytes::new(media, bytes).deserialize::<Value>()?;
 		let seed = Seed::new("", value).map_err(|err| {
 			bevyhow!("the seed `{path}` of `{}`: {err}", decl.name)
 		})?;
+		let mut warnings = Vec::new();
 		for (key, record) in seed.records() {
 			decl.check_key(key)?;
-			let mut record = record.clone();
-			let errors = fields.validate(&mut record).await;
-			if let Some(error) = errors.first() {
+			let found = fields
+				.validate_stored_in(
+					SchemaResolver::default(),
+					&mut record.clone(),
+				)
+				.await;
+			if let Some(error) = found.refused.first() {
 				bevybail!(
 					"the seed `{path}` of `{}` holds `{key}`, which its \
 					 fields refuse: {error}",
 					decl.name
 				);
 			}
+			warnings.extend(found.undeclared.into_iter().map(|field| {
+				CompileWarning::UndeclaredSeedKey {
+					seed: path.clone(),
+					record: key.to_string().into(),
+					key: field.to_string().into(),
+				}
+			}));
 		}
-		OK
+		warnings.xok()
 	}
 }

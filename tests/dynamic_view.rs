@@ -75,7 +75,7 @@ async fn seeded_label(host: &impl SurfaceHost, row: usize) -> String {
 }
 
 /// The todo list boots: the seed is read out of the store, the row schema
-/// out of the schema document beside it, and the view generated from the pair
+/// out of the document of fields beside it, and the view generated from the pair
 /// paints a column per field and a row per todo.
 async fn boots_and_paints_the_rows(mut host: impl SurfaceHost) {
 	let (first, second) =
@@ -231,6 +231,41 @@ async fn adding_a_field_grows_the_table_and_survives_a_reload<
 	host.close().await;
 }
 
+/// ...and shrink it: removing a field of the row schema in the scene editor
+/// takes its column and its control with it, one document edited, while the
+/// rows, each still holding the key in the store, read on through a reload.
+async fn removing_a_field_shrinks_the_table_and_the_rows_still_read<
+	H: SurfaceHost,
+>(
+	mut host: H,
+) {
+	let rows = host.stored(TODOS).await.value;
+	let (first, second) =
+		(seeded_label(&host, 0).await, seeded_label(&host, 1).await);
+	host.wait_for(&first).await;
+	host.wait_for("Done").await;
+	host.click_text("Edit the row schema").await;
+	host.wait_for("BoolField").await;
+
+	host.click_text("BoolField").await;
+	host.wait_for("Add child").await;
+	host.click_text("Remove").await;
+	host.wait_for_absence("BoolField").await;
+
+	// back on the page the column is gone and every row reads
+	host.back().await;
+	host.wait_for(&first).await;
+	host.wait_for(&second).await;
+	host.wait_for_absence("Done").await;
+	host.reload().await;
+	host.wait_for(&first).await;
+	host.wait_for(&second).await;
+	host.wait_for_absence("Done").await;
+	// the seed is the author's, its rows holding the key still
+	host.stored(TODOS).await.value.xpect_eq(rows);
+	host.close().await;
+}
+
 on_every_surface!(
 	boots_and_paints_the_rows,
 	an_edit_reaches_the_view_and_survives_a_reload,
@@ -238,4 +273,5 @@ on_every_surface!(
 	the_add_button_survives_its_own_append,
 	the_row_schema_opens_in_the_editor,
 	adding_a_field_grows_the_table_and_survives_a_reload,
+	removing_a_field_shrinks_the_table_and_the_rows_still_read,
 );

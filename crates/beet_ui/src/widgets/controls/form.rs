@@ -269,8 +269,7 @@ impl Plugin for FormPlugin {
 			.add_observer(super::write_policy::hold_write_on_focus)
 			.add_observer(super::write_policy::release_write_on_blur)
 			.add_systems(Update, ensure_form_field_value)
-			// a `Submit` handler doing real work is async by nature (the
-			// `SchemaEditor`'s commit evolves data through a js seam), so the
+			// a `Submit` handler doing real work is async by nature, so the
 			// plugin that fires the event declares the bridge that carries it.
 			.install_types::<AsyncPlugin>();
 		// Enter-to-submit and the slider's keys and drag need the keyboard/focus

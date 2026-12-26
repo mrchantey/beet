@@ -2,8 +2,9 @@
 use crate::prelude::*;
 
 impl ValueSchema {
-	/// The registry name of the scene schema, [`scene`](Self::scene).
-	pub const SCENE: &'static str = "Scene";
+	/// The def id of the scene schema, [`scene`](Self::scene): the
+	/// [`SceneBody`]'s own.
+	pub const SCENE: DefId = def_id!("org.beet.scene#body");
 
 	/// The schema describing a scene document as data, the [`SceneBody`]
 	/// shape, flat at every level:
@@ -18,7 +19,7 @@ impl ValueSchema {
 	/// validates wherever it is read.
 	pub fn scene() -> ValueSchema {
 		ValueSchema::Struct(StructSchema {
-			name: Some(Self::SCENE.into()),
+			name: Some(Self::SCENE.as_str().into()),
 			description: Some(
 				"A scene: resources plus file-keyed entities, in child order"
 					.into(),
@@ -86,7 +87,7 @@ mod test {
 		let registry = registry();
 		let resolver = SchemaResolver::default().with_schemas(&registry);
 		resolver
-			.schema(ValueSchema::SCENE)
+			.schema(&ValueSchema::SCENE)
 			.unwrap()
 			.assert_valid_in(resolver, "scene.json", &mut scene())
 			.await

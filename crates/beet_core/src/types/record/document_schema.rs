@@ -68,10 +68,11 @@ impl DocumentSchema {
 	/// The read backstop: documents can diverge from their schema outside the
 	/// editor, so a required field missing at read is a hard error naming the
 	/// field and the document, never a silently substituted default.
-	/// [`OnMissing`] policies deliberately play no part here; they belong to
-	/// [`SchemaCommit`].
+	/// [`OnMissing`] policies deliberately play no part here. A key the
+	/// schema does not declare is kept and warned of
+	/// ([`ValueSchema::validate_stored_in`]).
 	///
-	/// A schema that cannot yet be resolved (a schema document still in flight)
+	/// A schema that cannot yet be resolved (a document still in flight)
 	/// validates as a wildcard, so an arriving schema tightens the invariant
 	/// rather than a missing one inventing failures. A record's read is never
 	/// that wildcard: a named record whose fields cannot be resolved fails
@@ -83,17 +84,33 @@ impl DocumentSchema {
 		subject: &str,
 		value: &mut Value,
 	) -> Result {
-		self.schema
+		let found = self
+			.schema
 			.resolve(resolver)?
-			.assert_valid_in(resolver, subject, value)
-			.await
+			.validate_stored_in(resolver, value)
+			.await;
+		if !found.refused.is_empty() {
+			bevybail!(
+				"{subject} does not match its schema:\n{}",
+				found
+					.refused
+					.iter()
+					.map(ToString::to_string)
+					.collect::<Vec<_>>()
+					.join("\n")
+			);
+		}
+		for key in &found.undeclared {
+			warn!("{subject} holds `{key}`, which its schema does not declare");
+		}
+		OK
 	}
 
 	/// Assert the field at `path` accepts a value of type `T`.
 	///
 	/// Mirrors `ValueSchema::assert_eq_ty` on the token side. Passes silently
-	/// when the schema does not resolve (no registry in hand, or a schema
-	/// document still arriving) or when either side is [`ValueSchema::Any`].
+	/// when the schema does not resolve (no registry in hand, or a document
+	/// still arriving) or when either side is [`ValueSchema::Any`].
 	pub fn assert_field_type<T: Typed>(
 		&self,
 		resolver: SchemaResolver<'_>,
@@ -203,9 +220,14 @@ mod test {
 	#[crate::test]
 	fn a_referenced_schema_is_reachable() {
 		let mut registry = SchemaRegistry::default();
-		registry.insert("TodoItem", ValueSchema::of::<CountDoc>());
+		registry.insert(
+			def_id!("com.example.todo#item"),
+			ValueSchema::of::<CountDoc>(),
+		);
 		let resolver = SchemaResolver::default().with_schemas(&registry);
-		let schema = DocumentSchema::new(ValueSchema::reference("TodoItem"));
+		let schema = DocumentSchema::new(ValueSchema::reference(def_id!(
+			"com.example.todo#item"
+		)));
 		schema
 			.assert_field_type::<i64>(resolver, &[FieldSegment::key("count")])
 			.unwrap();

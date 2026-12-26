@@ -2,7 +2,7 @@
 //! [`LexiconSchema`], one of its defs.
 use crate::prelude::*;
 
-/// One lexicon, a schema document naming its defs under one NSID: the body
+/// One lexicon, an atproto document naming its defs under one NSID: the body
 /// of a `com.atproto.lexicon.schema` record, rkey its [`id`](Self::id), in
 /// the public repo of the account its authority's `_lexicon` record names
 /// ([`Nsid::lexicon_record`]).

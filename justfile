@@ -848,11 +848,11 @@ _test-site-browser *args:
 	just beet-site site/assets
 	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo sqlite vector_static_player vector_raster vector_chart" {{ args }} -- --include-ignored --test-threads=1
 
-# The todo list's six cases in an in-process terminal.
+# The todo list's cases in an in-process terminal.
 test-dynamic-view *args:
 	cargo test --test dynamic_view --features "{{ _surface-features }}" {{ args }}
 
-# The todo list's six cases on both surfaces: build `beet-ui.wasm`, then each in
+# The todo list's cases on both surfaces: build `beet-ui.wasm`, then each in
 # a terminal and in a real tab, the tab's adopting the served page untouched.
 test-dynamic-view-browser *args:
 	just build-wasm-ui build-wasm-sw

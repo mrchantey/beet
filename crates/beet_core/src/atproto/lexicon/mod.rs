@@ -1,4 +1,4 @@
-//! Lexicons, the protocol's schema documents, generated from the types they
+//! Lexicons, atproto's documents of shapes, generated from the types they
 //! describe so a stranger reads beet's records by the `$type` each carries.
 //!
 //! - [`LexiconDoc`], one lexicon as a `com.atproto.lexicon.schema` record

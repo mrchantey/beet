@@ -155,7 +155,7 @@ impl SchemaDefsRead<'_> {
 	fn is_type(&self, def: &DefId) -> Result<bool> {
 		let types = self.parsers.types().read();
 		let is_type = self.parsers.def_ids().find(&types, def)?.is_some();
-		(is_type || SchemaRegistry::default().contains(def.as_str())).xok()
+		(is_type || SchemaRegistry::default().contains(def)).xok()
 	}
 
 	/// The shape `def` names: a dependency's own reading of it, else its

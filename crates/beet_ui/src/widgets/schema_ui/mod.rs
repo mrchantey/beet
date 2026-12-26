@@ -1,7 +1,6 @@
 //! The widgets a [`ValueSchema`](beet_core::prelude::ValueSchema) generates
 //! rather than an author writing: [`DynamicForm`] (one control per editable
-//! leaf), [`DynamicView`] (the read side of the same walk) and [`SchemaEditor`]
-//! (a form over the meta-schema, editing the schema itself).
+//! leaf) and [`DynamicView`] (the read side of the same walk).
 //!
 //! The generated controls are the [`controls`](super::controls) ones; what is
 //! owned here is the walk that chooses them ([`form`], with an arm file per
@@ -17,7 +16,6 @@ pub(in crate::widgets) mod collection_edit;
 pub(in crate::widgets) mod component_picker;
 mod composite_field;
 mod dependent_field;
-pub(in crate::widgets) mod editor;
 pub(in crate::widgets) mod entity_picker;
 pub(in crate::widgets) mod field_layout;
 pub(in crate::widgets) mod field_view_field;
@@ -31,14 +29,13 @@ pub(in crate::widgets) mod value_rebuild;
 pub(in crate::widgets) mod variant_select;
 mod view;
 
-pub use editor::*;
 pub use form::*;
 pub use view::*;
 
 use beet_core::prelude::*;
 use bevy::reflect::TypeRegistry;
 
-/// The resolver a schema-driven widget generates against: the by-name
+/// The resolver a schema-driven widget generates against: the schema
 /// registry, bevy's type registry and its [`DefIds`], whichever the world
 /// holds.
 ///

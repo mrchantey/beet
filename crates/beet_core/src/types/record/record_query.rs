@@ -145,7 +145,7 @@ pub struct RecordQuery<'w, 's> {
 	/// Shared upward resolver for the [`FieldScope`] prefix, so reads and
 	/// writes scope through the same walk.
 	scopes: FieldScopeQuery<'w, 's>,
-	/// The one by-name and by-location schema namespace, so a record naming
+	/// The shapes a reference resolves to, so a record naming
 	/// its shape indirectly type-checks a write like an inline one.
 	schema_registry: Option<Res<'w, SchemaRegistry>>,
 	commands: Commands<'w, 's>,
