@@ -103,6 +103,7 @@ mod test {
 	use beet_core::prelude::*;
 	use bevy::asset::AssetId;
 	use bevy::asset::RenderAssetUsages;
+	use bevy::camera::Camera;
 	use bevy::camera::RenderTarget;
 	use bevy::ecs::entity::EntityHash;
 	use bevy::image::Image;
@@ -518,5 +519,61 @@ mod test {
 		step_until(&mut app, |app| frame_count(app, surface) > count);
 		let shown = read_back(&mut app, &image);
 		differences(&app, surface, &shown).xpect_empty();
+	}
+
+	/// A surface no longer shown is painted for whatever else shows it, and
+	/// shown again as if for the first time, at rest or not.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn is_shown_again() {
+		let size = UVec2::new(200, 100);
+		for painter in [SurfacePainter::Cpu, SurfacePainter::Gpu] {
+			let (mut app, surface, image) =
+				presented(page(), painter, size, 1.);
+			for _ in 0..2 {
+				SurfacePresenter::remove_from(
+					&mut app.world_mut().entity_mut(surface),
+				);
+				app.update();
+				app.update();
+				let entity = app.world().entity(surface);
+				entity.contains::<Camera>().xpect_false();
+				let buffer = entity.get::<PixelBuffer>().unwrap();
+				buffer.is_rastered().xpect_true();
+				buffer.bytes().is_empty().xpect_false();
+				app.world_mut().entity_mut(surface).insert((
+					SurfacePresenter::default(),
+					painter,
+					RenderTarget::Image(image.clone().into()),
+				));
+				step_until(&mut app, |app| frame_count(app, surface) > 0);
+				let shown = read_back(&mut app, &image);
+				differences(&app, surface, &shown).xpect_empty();
+			}
+		}
+	}
+
+	/// The first frames asked for are shown of a page at rest, and no more.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn shows_its_first_frames_at_rest() {
+		for painter in [SurfacePainter::Cpu, SurfacePainter::Gpu] {
+			let (mut app, surface, image) =
+				presented(page(), painter, UVec2::new(200, 100), 1.);
+			SurfacePresenter::remove_from(
+				&mut app.world_mut().entity_mut(surface),
+			);
+			app.update();
+			app.world_mut().entity_mut(surface).insert((
+				SurfacePresenter::with_first_frames(4),
+				painter,
+				RenderTarget::Image(image.into()),
+			));
+			step_until(&mut app, |app| frame_count(app, surface) >= 4);
+			for _ in 0..10 {
+				app.update();
+			}
+			frame_count(&app, surface).xpect_eq(4);
+		}
 	}
 }
