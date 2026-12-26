@@ -49,7 +49,8 @@ impl PackageCompiler {
 	}
 
 	/// Fill each collection of the entry's `declarations` taking its fields
-	/// from a document with that document's [`DocumentSchema`], and each
+	/// from a document with that document's [`DocumentSchema`], each document
+	/// a field takes its own from read into it, and each
 	/// labeling another with who reads that ([`Collections::fill_labels`]),
 	/// answering every collection the entry declares.
 	///
@@ -65,45 +66,44 @@ impl PackageCompiler {
 		else {
 			return Collections::default().xok();
 		};
-		for decl in collections.0.iter_mut() {
-			let Some(document) = &decl.fields_document else {
-				continue;
-			};
-			let path = document.resolve(entry)?;
-			let schema = documents
+		let schema_of = |path: &FwdPath| {
+			documents
 				.iter()
-				.find(|document| document.path == path)
-				.ok_or_else(|| {
-					bevyhow!(
-						"the collection `{}` takes its fields from `{path}`, \
-						 no document of its package",
-						decl.name
-					)
-				})?
+				.find(|document| document.path == *path)?
 				.record
-				.try_get::<DocumentSchema>()?
-				.ok_or_else(|| {
-					bevyhow!(
-						"the collection `{}` takes its fields from `{path}`, \
-						 which declares no field",
-						decl.name
-					)
-				})?;
+				.try_get::<DocumentSchema>()
+				.ok()?
+				.map(|schema| schema.schema)
+		};
+		for decl in collections.0.iter_mut() {
+			// where its fields are written, and what
+			let (path, fields) = match (&decl.fields_document, &decl.fields) {
+				(Some(document), _) => {
+					let path = document.resolve(entry)?;
+					if !documents.iter().any(|document| document.path == path) {
+						bevybail!(
+							"the collection `{}` takes its fields from \
+							 `{path}`, no document of its package",
+							decl.name
+						);
+					}
+					let fields = schema_of(&path).ok_or_else(|| {
+						bevyhow!(
+							"the collection `{}` takes its fields from \
+							 `{path}`, which declares no field",
+							decl.name
+						)
+					})?;
+					(path, fields)
+				}
+				(None, Some(fields)) => (entry.clone(), fields.clone()),
+				(None, None) => continue,
+			};
 			// self-contained, so a store checks a record against them with
 			// no resolver, each document they name inlined
-			let lookup = |named: &FwdPath| {
-				documents
-					.iter()
-					.find(|document| document.path == *named)
-					.and_then(|document| {
-						document.record.try_get::<DocumentSchema>().ok()?
-					})
-					.map(|schema| schema.schema)
-			};
-			let fields = schema
-				.schema
+			let fields = fields
 				.resolve_documents(&path)?
-				.inline_documents(&lookup)
+				.inline_documents(&schema_of)
 				.map_err(|err| {
 					bevyhow!(
 						"the collection `{}` takes its fields from `{path}`: {err}",

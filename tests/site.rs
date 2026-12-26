@@ -1126,6 +1126,88 @@ mod browser_only {
 	}
 }
 
+/// What a stranger reads of the site's own collections.
+mod lexicons {
+	use super::*;
+
+	/// The logo's fields as the site compiles them, from its designer's
+	/// document and the part it names.
+	async fn logo() -> CollectionDecl {
+		let files = [
+			(
+				ENTRY,
+				r#"<Package name="site" version="0.1.0"/>
+<Collection name="org.beet.site.logo" fields="design/Logo.bsx"/>"#,
+			),
+			("design/Logo.bsx", include_str!("../site/design/Logo.bsx")),
+			(
+				"design/LogoPart.bsx",
+				include_str!("../site/design/LogoPart.bsx"),
+			),
+			("scripts/logo.js", include_str!("../site/scripts/logo.js")),
+		];
+		let source = BlobStore::temp();
+		for (path, text) in files {
+			source
+				.insert(&FwdPath::new(path).unwrap(), text)
+				.await
+				.unwrap();
+		}
+		let mut world =
+			(AsyncPlugin, BsxDefaultsPlugin, RouterPlugin, VectorPlugin)
+				.into_world();
+		let pds = PackageLoader::local_pds(&source);
+		let compiled =
+			PackageCompiler::new(DocParsers::of(&mut world), pds.clone())
+				.compile(&source, &FwdPath::new(ENTRY).unwrap())
+				.await
+				.unwrap();
+		let record = compiled.package_record;
+		pds.scoped(record.uri.scope().clone())
+			.unwrap()
+			.get_record(&PackageRecord::COLLECTION, record.uri.rkey())
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.xmap(EntityBodyRecord::try_from)
+			.unwrap()
+			.get::<Collections>()
+			.unwrap()
+			.get(&Nsid::parse("org.beet.site.logo").unwrap())
+			.unwrap()
+			.clone()
+	}
+
+	/// The published lexicon says all of the design a lexicon can, its groups
+	/// and the part it names each a def, and reads back as the same fields:
+	/// published again it is the same lexicon.
+	#[beet_core::test]
+	async fn publishes_the_logo_whole() {
+		let decl = logo().await;
+		let publish = |decl: &CollectionDecl| {
+			let mut set = LexiconSet::default();
+			decl.insert_lexicon(&mut set).unwrap();
+			set.get(decl.name.as_str()).unwrap().clone()
+		};
+		let doc = publish(&decl);
+		let mut json = Value::from_serde(&doc).unwrap();
+		json.sort_maps();
+		json.to_json_pretty().xpect_snapshot();
+
+		let fields = decl.fields.clone().unwrap();
+		let read = doc.record_schema().unwrap();
+		read.changes_from(&fields).xpect_empty();
+		fields.changes_from(&read).xpect_empty();
+		read.default_value().xpect_eq(fields.default_value());
+		publish(&CollectionDecl {
+			fields: Some(read),
+			..decl
+		})
+		.xpect_eq(doc);
+	}
+}
+
 /// What the entry declares for its deploy, read from its source, since the
 /// lean binary the box runs never builds the deploy machinery a load would
 /// show.

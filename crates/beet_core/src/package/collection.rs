@@ -62,7 +62,7 @@ use alloc::collections::BTreeMap;
 ///   is read and never rewritten by a read, a value they refuse failing the
 ///   whole record ([`RecordFailure`]); the fields change only by a release,
 ///   which refuses a change stranding stored records
-///   ([`LexiconDoc::breaks_from`]).
+///   ([`ValueSchema::record_breaks_from`]).
 /// - `read`, `create`, `delete` and `set` grant the collection's verbs, and a
 ///   field's `set` or a [`CounterField`]'s `increment` and `decrement` its
 ///   own, each a comma separated list of [`Grantee`]s; a verb nobody grants
@@ -528,7 +528,9 @@ impl Collections {
 		for decl in self.0.iter().filter(|decl| !decl.typed) {
 			decl.insert_lexicon(&mut set)?;
 		}
-		set.xok()
+		// a def a field refers to by its id is its own publisher's
+		set.retain(|id| self.0.iter().any(|decl| decl.name == *id))
+			.xok()
 	}
 }
 

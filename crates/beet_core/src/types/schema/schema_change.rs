@@ -1,12 +1,12 @@
 //! [`SchemaChange`]: what one schema accepts that another did not, and what
 //! it no longer does.
 //!
-//! The comparison is one way, asking of each value the old schema accepted
-//! whether the new one does, since that is what a caller passing the value
-//! needs. A record is read and written both ways, so its lexicon keeps a
-//! stricter comparison of its own ([`LexiconDoc::breaks_from`]), over a
-//! language this one cannot lower without loss: a cid link, a blob, a union
-//! and an outside reference are all any value here.
+//! A caller passes a value one way, so the comparison asks of each value the
+//! old schema accepted whether the new one does
+//! ([`ValueSchema::changes_from`]). A record is stored, then read and written
+//! by whoever holds either schema, so its rule is atproto's
+//! ([`ValueSchema::record_breaks_from`]): a field left out was always allowed,
+//! and a value's kind is fixed.
 use crate::prelude::*;
 
 /// One difference between two [`ValueSchema`]s, at a field.
@@ -86,21 +86,81 @@ impl ValueSchema {
 		before: &Self,
 		before_resolver: SchemaResolver<'_>,
 	) -> Vec<SchemaChange> {
-		let mut comparison = Comparison {
+		Comparison {
 			before: before_resolver,
 			after: resolver,
+			rule: ChangeRule::Passed,
 			compared: default(),
 			changes: default(),
-		};
-		comparison.compare("", before, self);
-		comparison.changes
+		}
+		.changes(before, self)
 	}
+
+	/// Each change from `before` that strands a record stored under it, or
+	/// writes one its readers refuse, by atproto's rule: a field's kind
+	/// changed, a bound tightened, a choice dropped, a field added or made
+	/// required, a required one removed, at any depth. Allowed and so not
+	/// listed: a field added that is not required, one removed that was not,
+	/// a bound loosened, a choice gained, and what a group is called.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let fields = |keys: &[&str]| {
+	/// 	ValueSchema::Struct(StructSchema {
+	/// 		fields: keys
+	/// 			.iter()
+	/// 			.map(|key| {
+	/// 				NamedFieldSchema::new(*key, ValueSchema::String(default()))
+	/// 			})
+	/// 			.collect(),
+	/// 		..default()
+	/// 	})
+	/// };
+	/// fields(&[]).record_breaks_from(&fields(&["title"]))[0]
+	/// 	.to_string()
+	/// 	.xpect_eq("`title` was required and is removed");
+	/// ```
+	pub fn record_breaks_from(&self, before: &Self) -> Vec<SchemaChange> {
+		self.breaks_by(ChangeRule::Stored, before)
+	}
+
+	/// The narrowing changes from `before` by `rule`.
+	pub(crate) fn breaks_by(
+		&self,
+		rule: ChangeRule,
+		before: &Self,
+	) -> Vec<SchemaChange> {
+		Comparison {
+			before: default(),
+			after: default(),
+			rule,
+			compared: default(),
+			changes: default(),
+		}
+		.changes(before, self)
+		.into_iter()
+		.filter(SchemaChange::is_narrowed)
+		.collect()
+	}
+}
+
+/// What a [`Comparison`] asks of the two schemas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChangeRule {
+	/// Which values passed under the old schema the new one takes.
+	Passed,
+	/// Which changes strand a stored record.
+	Stored,
+	/// [`Stored`](Self::Stored), the old schema read from a lexicon that
+	/// says no more than the language can.
+	Published,
 }
 
 /// One comparison under way.
 struct Comparison<'a> {
 	before: SchemaResolver<'a>,
 	after: SchemaResolver<'a>,
+	rule: ChangeRule,
 	/// Each pair of documents compared or being compared, so a schema naming
 	/// itself ends.
 	compared: Vec<(DocPath, DocPath)>,
@@ -108,6 +168,22 @@ struct Comparison<'a> {
 }
 
 impl Comparison<'_> {
+	/// Every change from `before` to `after`.
+	fn changes(
+		mut self,
+		before: &ValueSchema,
+		after: &ValueSchema,
+	) -> Vec<SchemaChange> {
+		self.compare("", before, after);
+		self.changes
+	}
+
+	/// Whether the schemas describe stored records.
+	fn is_stored(&self) -> bool { self.rule != ChangeRule::Passed }
+
+	/// Whether the old schema leaves out what its lexicon had no word for.
+	fn is_published(&self) -> bool { self.rule == ChangeRule::Published }
+
 	fn push(
 		&mut self,
 		field: &str,
@@ -153,7 +229,16 @@ impl Comparison<'_> {
 		let after = &Self::follow(self.after, after);
 		match (before, after) {
 			(Any, Any) => {}
-			(_, Any) => self.widened(field, "takes any value"),
+			// an `unknown` was any object, and a string any of its choices
+			(
+				Any,
+				Struct(_) | Map(_) | Enum(_) | Ref(SchemaRef::AtField(_)),
+			)
+			| (String(_), Enum(_) | Entity(_))
+				if self.is_published() => {}
+			(_, Any) if !self.is_stored() => {
+				self.widened(field, "takes any value")
+			}
 			(Any, _) => self.narrowed(
 				field,
 				format!("took any value and is now {}", Self::kind(after)),
@@ -171,7 +256,8 @@ impl Comparison<'_> {
 				self.narrowed(field, "is no longer nullable");
 				self.compare(field, before, after);
 			}
-			(I64(_) | U64(_), F64(_)) => {
+			// a record writes a float in a form of its own
+			(I64(_) | U64(_), F64(_)) if !self.is_stored() => {
 				self.widened(
 					field,
 					format!("changed from {} to a number", Self::kind(before)),
@@ -179,6 +265,10 @@ impl Comparison<'_> {
 				self.compare_bounds(field, before, after);
 			}
 			(I64(_), I64(_)) | (U64(_), U64(_)) | (F64(_), F64(_)) => {
+				self.compare_bounds(field, before, after)
+			}
+			// and either integer in one
+			(I64(_) | U64(_), I64(_) | U64(_)) if self.is_stored() => {
 				self.compare_bounds(field, before, after)
 			}
 			(String(before), String(after)) => {
@@ -194,6 +284,7 @@ impl Comparison<'_> {
 			{
 				self.widened(field, "takes any string")
 			}
+			(Bytes(_), Bytes(_)) if self.is_published() => {}
 			(Bytes(before), Bytes(after)) => {
 				self.compare_most(
 					field,
@@ -219,6 +310,9 @@ impl Comparison<'_> {
 			}
 			(Null, Null) | (Bool(_), Bool(_)) | (Entity(_), Entity(_)) => {}
 			(Ref(before), Ref(after)) if before == after => {}
+			// a registered name and a type's def id spell one def alike
+			(Ref(before), Ref(after))
+				if self.is_stored() && before.as_str() == after.as_str() => {}
 			(before, after) => self.narrowed(
 				field,
 				format!(
@@ -347,8 +441,18 @@ impl Comparison<'_> {
 		before: &ValueSchema,
 		after: &ValueSchema,
 	) {
-		let before = NumberBounds::refusing(before).unwrap_or_default();
-		let after = NumberBounds::refusing(after).unwrap_or_default();
+		if self.is_published() && matches!(after, ValueSchema::F64(_)) {
+			return;
+		}
+		let bounds = |schema: &ValueSchema| {
+			let mut bounds = NumberBounds::refusing(schema).unwrap_or_default();
+			if self.is_stored() && matches!(schema, ValueSchema::U64(_)) {
+				bounds.min = bounds.min.or(Some(0.));
+			}
+			bounds
+		};
+		let before = bounds(before);
+		let after = bounds(after);
 		self.compare_least(field, "value", before.min, after.min);
 		self.compare_most(field, "value", before.max, after.max);
 		// every multiple of the old step is one of the new where the old is
@@ -363,6 +467,7 @@ impl Comparison<'_> {
 					field,
 					format!("loosened its step from {before} to {after}"),
 				),
+			(_, Some(_)) if self.is_published() => {}
 			(_, Some(after)) => {
 				self.narrowed(field, format!("took a step of {after}"))
 			}
@@ -410,9 +515,11 @@ impl Comparison<'_> {
 				.contains(&StringConstraint::Email)
 				.then_some("email")
 		};
-		self.compare_least(field, "length", least(before), least(after));
-		self.compare_most(field, "length", most(before), most(after));
-		self.compare_pattern(field, "format", email(before), email(after));
+		if !self.is_published() {
+			self.compare_least(field, "length", least(before), least(after));
+			self.compare_most(field, "length", most(before), most(after));
+			self.compare_pattern(field, "format", email(before), email(after));
+		}
 		self.compare_pattern(field, "format", before.format(), after.format());
 	}
 
@@ -429,16 +536,28 @@ impl Comparison<'_> {
 		let find = |schema: &'_ StructSchema, key: &str| {
 			schema.fields.iter().find(|field| field.key == key).cloned()
 		};
+		let stored = self.is_stored();
+		// a field that may be null is one a writer may leave out
+		let required = |field: &NamedFieldSchema| {
+			field.required
+				&& !(stored && matches!(field.schema, ValueSchema::Optional(_)))
+		};
 		for old in &before.fields {
 			let path = path(&old.key);
 			let Some(new) = find(after, &old.key) else {
+				if stored {
+					if required(old) {
+						self.narrowed(&path, "was required and is removed");
+					}
+					continue;
+				}
 				match after.allow_additional {
 					true => self.widened(&path, "is no longer checked"),
 					false => self.narrowed(&path, "removed"),
 				}
 				continue;
 			};
-			match (old.required, new.required) {
+			match (required(old), required(&new)) {
 				(false, true) => self.narrowed(&path, "made required"),
 				(true, false) => self.widened(&path, "made optional"),
 				_ => {}
@@ -447,10 +566,11 @@ impl Comparison<'_> {
 		}
 		for new in &after.fields {
 			if find(before, &new.key).is_none() {
-				match (new.required, before.allow_additional) {
+				match (required(new), before.allow_additional) {
 					(true, _) => {
 						self.narrowed(&path(&new.key), "added as required")
 					}
+					_ if stored => {}
 					// any value passed under the name was accepted
 					(false, true) if new.schema != ValueSchema::Any => {
 						self.narrowed(&path(&new.key), "is now checked")
@@ -459,6 +579,10 @@ impl Comparison<'_> {
 					(false, false) => self.widened(&path(&new.key), "added"),
 				}
 			}
+		}
+		// a record keeps a key its reader was not told of
+		if stored {
+			return;
 		}
 		match (before.allow_additional, after.allow_additional) {
 			(true, false) => {
@@ -502,6 +626,10 @@ impl Comparison<'_> {
 		before: &ListSchema,
 		after: &ListSchema,
 	) {
+		self.compare(&format!("{field}[]"), &before.item, &after.item);
+		if self.is_published() {
+			return;
+		}
 		let least =
 			|schema: &ListSchema| schema.min_items.filter(|least| *least > 0);
 		self.compare_least(field, "item count", least(before), least(after));
@@ -518,7 +646,6 @@ impl Comparison<'_> {
 			(true, false) => self.widened(field, "takes one item twice"),
 			_ => {}
 		}
-		self.compare(&format!("{field}[]"), &before.item, &after.item);
 	}
 
 	fn compare_maps(
@@ -841,5 +968,76 @@ mod test {
 		compare(&registry(fwd_path!("parts/Card.bsx"), false)).xpect_empty();
 		compare(&registry(fwd_path!("parts/Card.bsx"), true))
 			.xpect_eq(vec!["`year` added as required".to_string()]);
+	}
+
+	/// What strands a stored record and what does not, however deep, where a
+	/// caller's values would answer otherwise.
+	#[crate::test]
+	fn breaks_what_strands_a_record() {
+		let fields = |fields: &[(&str, ValueSchema, bool)]| {
+			ValueSchema::Struct(StructSchema {
+				fields: fields
+					.iter()
+					.map(|(key, schema, required)| {
+						let field = NamedFieldSchema::new(*key, schema.clone());
+						match required {
+							true => field,
+							false => field.optional(),
+						}
+					})
+					.collect(),
+				..default()
+			})
+		};
+		let nullable = |schema| ValueSchema::Optional(Box::new(schema));
+		let group = |name: &str, max| match fields(&[(
+			"tone",
+			int(Some(0), Some(max)),
+			true,
+		)]) {
+			ValueSchema::Struct(schema) => ValueSchema::Struct(StructSchema {
+				name: Some(name.into()),
+				..schema
+			}),
+			_ => unreachable!(),
+		};
+		let before = fields(&[
+			("title", string(), true),
+			("note", string(), false),
+			("count", int(None, None), false),
+			("framing", group("com.example.logo#framing", 9), true),
+			("tone", choice(&["a", "b"]), true),
+		]);
+		fields(&[
+			// moved, a group renamed, a choice gained, fields added and one
+			// removed that was never required
+			("framing", group("com.example.logo#frame", 9), true),
+			("title", nullable(string()), true),
+			("count", int(None, None), false),
+			("tone", choice(&["b", "a", "c"]), true),
+			("done", ValueSchema::Bool(default()), false),
+			("due", nullable(string()), true),
+		])
+		.record_breaks_from(&before)
+		.xpect_empty();
+		fields(&[
+			("note", string(), true),
+			("count", step(1.), false),
+			("framing", group("com.example.logo#framing", 8), true),
+			("tone", choice(&["a"]), true),
+			("due", string(), true),
+		])
+		.record_breaks_from(&before)
+		.into_iter()
+		.map(|change| change.to_string())
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![
+			"`title` was required and is removed".to_string(),
+			"`note` made required".to_string(),
+			"`count` changed from an integer to a number".to_string(),
+			"`framing.tone` lowered its maximum value from 9 to 8".to_string(),
+			"`tone` dropped the choice `b`".to_string(),
+			"`due` added as required".to_string(),
+		]);
 	}
 }
