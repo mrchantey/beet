@@ -1,6 +1,7 @@
 use crate::prelude::*;
 use async_channel::Receiver;
 use async_channel::Sender;
+use async_channel::TrySendError;
 use beet_core::prelude::*;
 use bevy::app::AppExit;
 use bevy::ecs::schedule::common_conditions;
@@ -111,8 +112,6 @@ impl core::fmt::Display for PtySessionKey {
 impl PtySessionProcess {
 	/// How many writes wait for a program not reading them.
 	const TYPED: usize = 64;
-	/// The most bytes read at once.
-	const CHUNK: usize = 16 * 1024;
 
 	/// Start passing bytes between `process` and the session at `entity`.
 	fn new(
@@ -146,6 +145,23 @@ impl PtySessionProcess {
 	/// The command that started it.
 	pub fn command(&self) -> &SmolStr { &self.command }
 
+	/// Type `bytes` to the program without waiting, after all it was typed
+	/// before.
+	///
+	/// ## Errors
+	/// Errors where the program has ended, or reads nothing and too much waits
+	/// for it already, `bytes` then dropped.
+	pub fn try_write(&self, bytes: Bytes) -> Result {
+		self.input.try_send(bytes).map_err(|err| match err {
+			TrySendError::Full(_) => {
+				bevyhow!("the session's program reads nothing it is typed")
+			}
+			TrySendError::Closed(_) => {
+				bevyhow!("the session's program has ended")
+			}
+		})
+	}
+
 	/// Passes bytes between the program and its session until it exits, then
 	/// tells its end to the log and the entity, and drops `ending`.
 	async fn hold(
@@ -163,7 +179,7 @@ impl PtySessionProcess {
 			..
 		} = process;
 		let read = async {
-			let mut buffer = vec![0u8; Self::CHUNK];
+			let mut buffer = vec![0u8; PtyLog::MIN_BOUND];
 			loop {
 				match output.read(&mut buffer).await {
 					Ok(0) => break,
@@ -175,6 +191,7 @@ impl PtySessionProcess {
 						break;
 					}
 				}
+				log.paced().await;
 				// a program that never stops printing is always ready
 				async_ext::yield_now().await;
 			}
@@ -192,7 +209,9 @@ impl PtySessionProcess {
 			drop(typed);
 			future::pending().await
 		};
-		let (exit, ()) = future::or(future::zip(exit, read), write).await;
+		// the program works on its own time, whoever types to it on theirs
+		let ran = future::or(future::zip(exit, read), write);
+		let (exit, ()) = AsyncSpawner::idle(ran).await;
 		let exit = PtyExit::of(exit);
 		tell_end.exit = exit.clone();
 		// told on the session first, so whoever reads its end finds it there,
@@ -257,23 +276,29 @@ impl PtySession {
 	/// Errors where the terminal is gone.
 	pub async fn resize(session: &AsyncEntity, size: PtySize) -> Result {
 		session
-			.with(move |mut session| -> Result {
-				if let PtySessionState::Ended { .. } =
-					session.get_or_else::<PtySessionState>()?
-				{
-					bevybail!("the session's program has ended");
-				}
-				session
-					.get_or_else::<PtySessionProcess>()?
-					.control
-					.resize(size)?;
-				session
-					.get_or_else::<PtyLog>()?
-					.push(PtyEvent::Resized(size));
-				session.insert(size);
-				OK
-			})
+			.with(move |mut session| Self::apply_size(&mut session, size))
 			.await?
+	}
+
+	/// [`resize`](Self::resize), for whoever holds the world.
+	///
+	/// ## Errors
+	/// Errors as [`resize`](Self::resize) does.
+	pub fn apply_size(session: &mut EntityWorldMut, size: PtySize) -> Result {
+		if let PtySessionState::Ended { .. } =
+			session.get_or_else::<PtySessionState>()?
+		{
+			bevybail!("the session's program has ended");
+		}
+		session
+			.get_or_else::<PtySessionProcess>()?
+			.control
+			.resize(size)?;
+		session
+			.get_or_else::<PtyLog>()?
+			.push(PtyEvent::Resized(size));
+		session.insert(size);
+		OK
 	}
 
 	/// End `session`: its program and every job it started, then the session
@@ -643,6 +668,67 @@ mod test {
 			(oldest > 90).xpect_true();
 		})
 		.await;
+	}
+
+	/// The session's own terminal is given every entry once and in order,
+	/// however far past the bound its program prints, which waits for it.
+	#[beet_core::test]
+	async fn a_program_waits_for_its_own_terminal() {
+		with_script(PtyLog::MIN_BOUND, async |_, script, log| {
+			let mut taken = log.take();
+			let line = |line: usize| format!("{line:04096}");
+			for number in 0..40 {
+				script.print(line(number));
+			}
+			// it prints no more than the bound until it is read
+			for _ in 0..200 {
+				async_ext::yield_now().await;
+			}
+			log.entries().last_seq().xpect_less_than(6);
+			while taken.len() < 41 {
+				taken.extend(log.take());
+				async_ext::yield_now().await;
+			}
+			taken
+				.iter()
+				.map(|entry| entry.seq)
+				.collect::<Vec<_>>()
+				.xpect_eq((1..=41).collect::<Vec<_>>());
+			taken
+				.into_iter()
+				.skip(1)
+				.map(|entry| entry.event)
+				.collect::<Vec<_>>()
+				.xpect_eq(
+					(0..40)
+						.map(|number| PtyEvent::Output(line(number).into()))
+						.collect::<Vec<_>>(),
+				);
+			log.take().xpect_empty();
+		})
+		.await;
+	}
+
+	/// REGRESSION: a program that prints nothing kept its runtime from ever
+	/// settling, though nothing of the runtime's was at work.
+	#[beet_core::test]
+	async fn a_waiting_program_is_no_work() {
+		let mut world = (AsyncPlugin, PtySessionPlugin).into_world();
+		let (process, script) = ScriptedPty::new();
+		let (session, _) = PtySession::spawn(
+			&mut world,
+			Caller::Package,
+			"script",
+			default(),
+			PtyLog::DEFAULT_BOUND,
+			process,
+		);
+		script.print("beets");
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world.resource::<AsyncSpawner>().in_flight().xpect_eq(0);
+		// what it printed first is in by then
+		let log = world.entity(session).get::<PtyLog>().unwrap();
+		log.entries().last_seq().xpect_eq(2);
 	}
 
 	/// A session is ended before its runtime's process exits, and one whose
