@@ -34,6 +34,12 @@ pub(crate) trait TableLayer: 'static + Send + Sync + Clone {
 		let inner = self.inner().clone();
 		Box::pin(async move { inner.store_remove().await })
 	}
+	/// [`TableProvider::painted`]: the tables beneath where they copy what is
+	/// written, every write of this layer passing them.
+	#[cfg(feature = "json")]
+	fn painted(&self) -> Option<PaintedTableStore> {
+		self.inner().provider().painted()
+	}
 	/// Whether the table `name` is this layer's own, listed to nobody.
 	fn hides(&self, name: &str) -> bool {
 		let _ = name;
@@ -86,12 +92,8 @@ impl<L: TableLayer> TableProvider for LayeredTables<L> {
 	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {
 		Ok(Box::new(Self(self.0.partition(id)?)))
 	}
-	/// The tables beneath where they copy what is written, every write of
-	/// this layer passing them.
 	#[cfg(feature = "json")]
-	fn painted(&self) -> Option<PaintedTableStore> {
-		self.0.inner().provider().painted()
-	}
+	fn painted(&self) -> Option<PaintedTableStore> { self.0.painted() }
 	/// Whatever the tables beneath do, but for sql, whose writes would pass
 	/// the layer by.
 	fn supports(&self, capability: Capability) -> bool {
