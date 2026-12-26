@@ -204,6 +204,7 @@ mod test {
 		(app, surface, image)
 	}
 
+	#[track_caller]
 	fn step_until(app: &mut App, mut done: impl FnMut(&App) -> bool) {
 		for _ in 0..200 {
 			app.update();
@@ -288,7 +289,7 @@ mod test {
 		for painter in [SurfacePainter::Raster, SurfacePainter::Gpu] {
 			let picture = PixelFrame::filled(UVec2::splat(24), [200, 0, 0, 255]);
 			let (mut app, surface, image) = presented(
-				rsx! { <div>{page()}<img {picture}/></div> },
+				rsx! { <div><img {picture}/>{page()}</div> },
 				painter,
 				SIZE,
 				1.,
