@@ -33,7 +33,9 @@ use bevy::math::UVec2;
 /// Presents the key an [`SshHostKeyRef`] beside it declares, failing the run
 /// when that key cannot be read (see [`SshHostKey`] for the default without
 /// one). Anyone may log in unless an [`SshAuthorizedKeys`] beside it names the
-/// keys that may. Add [`SshTuiPlugin`] once for the per-connection behavior. Coexists with an
+/// keys that may. Each connection is a visitor's, whose saves are theirs alone
+/// and go as they disconnect ([`ConnectedUser`]), unless an [`SshSignIn`] beside
+/// it lets them sign in. Add [`SshTuiPlugin`] once for the per-connection behavior. Coexists with an
 /// [`HttpServer`] on the same root, so one process answers http and ssh at once.
 #[derive(Component, Reflect)]
 #[reflect(Default, Component)]
@@ -124,6 +126,17 @@ async fn serve_ssh_tui(
 	// likewise the keys that may log in, so a file that cannot be read never
 	// leaves the server open
 	server.authorized_keys = SshAuthorizedKeys::resolve(&entity).await?;
+	// and what it keeps of the people it signs in, so one whose package asks
+	// them for nothing fails as it starts
+	#[cfg(all(
+		feature = "atproto",
+		feature = "native",
+		feature = "vault",
+		not(target_arch = "wasm32")
+	))]
+	{
+		server.ask_key = SshSignIn::open(&entity).await?;
+	}
 	// the opening route each session navigates to, recorded on the server (the
 	// shared mechanism the local TUI server also reads), resolved against this
 	// server's own url space.
@@ -310,10 +323,12 @@ fn on_ssh_recv(
 /// insert: a trigger does not flush, so the surface may not have landed when
 /// the request arrives. `country` is the peer's, stamped on every page view.
 ///
-/// The surface is the session's own layer ([`SessionTheme`]), its theme
-/// seeded by the path's `color-scheme` and `theme.<key>` params
-/// (`ssh -t <host> '/?theme.primary=%23ff0000'`) and read back before the
-/// first page, so one session's colors are no other's. A malformed key is
+/// The surface is one person's among many ([`ConnectedUser`]), known by the
+/// key it proved where the server signs people in ([`SshSignIn`]). It wears
+/// what its user set of each theme, read before the first page, beneath the
+/// path's `color-scheme` and `theme.<key>` params ([`SessionTheme`],
+/// `ssh -t <host> '/?theme.primary=%23ff0000'`), so one session's colors are
+/// no other's. A malformed key is
 /// told on stderr and exits 2, as a refused request.
 fn start_session(
 	commands: &mut Commands,
@@ -361,9 +376,17 @@ fn start_session(
 				Navigator::in_world(router, SessionTheme::strip(url))
 					.with_country(country)
 					.with_arrived_by(ArrivedBy::Server);
-			entity.insert(SessionTheme::layer()).run_async_local(
-				async move |entity: AsyncEntity| -> Result {
-					let opened = SessionTheme::open(&entity, seed).await;
+			entity
+				.insert((ConnectedUser, SessionTheme::layer(seed)))
+				.run_async_local(async move |entity: AsyncEntity| -> Result {
+					#[cfg(all(
+						feature = "atproto",
+						feature = "native",
+						feature = "vault",
+						not(target_arch = "wasm32")
+					))]
+					SshSignIn::connect(&entity).await?;
+					let opened = UserTheme::read(&entity).await;
 					let id = entity.id();
 					// a client gone while its layers were read leaves
 					// nothing to open, and no error
@@ -379,8 +402,7 @@ fn start_session(
 							OK
 						})
 						.await
-				},
-			);
+				});
 		},
 	);
 }
@@ -520,7 +542,7 @@ fn restore_session(
 }
 
 #[cfg(test)]
-mod test {
+pub(super) mod test {
 	use super::*;
 	use bevy::math::UVec2;
 
@@ -1213,18 +1235,28 @@ mod test {
 	#[beet_core::test]
 	async fn a_toggled_scheme_shows_on_the_page_shown() {
 		let mut app = ssh_tui_app();
-		let server = app
-			.world_mut()
-			.spawn((
-				SshTuiServer::default(),
-				OpeningRoute(Url::coerce("alpha")),
-				children![(Router, Layout::of::<PageShell>(), children![
-					render_action::fixed_func_route("alpha", || {
-						rsx! { <div><p>"Alpha page"</p><ColorSchemeToggle/></div> }
-					}),
-				])],
-			))
-			.flush();
+		let files = [
+			(
+				"main.bsx",
+				r#"<Package name="garden" version="0.1.0"/>
+<Route path="serve" {(SshTuiServer, Theme)}>
+	<Router {Layout(Template("PageShell"))}>
+		<Route path="alpha" {ScenePage{document:"alpha.bsx"}}/>
+	</Router>
+</Route>"#,
+			),
+			(
+				"alpha.bsx",
+				"<div><p>Alpha page</p><ColorSchemeToggle/></div>",
+			),
+		];
+		test_package::load_own_files_as(app.world_mut(), &files, PackageStore)
+			.await;
+		let server =
+			app.world_mut().query_once::<(Entity, &SshTuiServer)>()[0].0;
+		app.world_mut()
+			.entity_mut(server)
+			.insert(OpeningRoute::new("alpha"));
 		let toggled = exec_session(&mut app, server, "/alpha");
 		let other = exec_session(&mut app, server, "/alpha");
 		drive_until(&mut app, toggled, "Alpha page").await;
@@ -1327,6 +1359,7 @@ mod test {
 				SshPeerInfo {
 					username: None,
 					peer_addr: Some(peer),
+					..default()
 				},
 				ChildOf(server),
 			))
@@ -1476,7 +1509,12 @@ mod test {
 	/// An SGR mouse sequence: button `b` at 1-indexed cell `(col+1, row+1)`,
 	/// pressed (`M`) or released (`m`). Mirrors the private helper the `beet_ui`
 	/// hit-test tests use.
-	fn sgr(b: u32, col: u32, row: u32, pressed: bool) -> Vec<u8> {
+	pub(in crate::navigate) fn sgr(
+		b: u32,
+		col: u32,
+		row: u32,
+		pressed: bool,
+	) -> Vec<u8> {
 		let m = if pressed { 'M' } else { 'm' };
 		format!("\x1b[<{b};{};{}{m}", col + 1, row + 1).into_bytes()
 	}
@@ -1486,7 +1524,7 @@ mod test {
 	/// [`CharcellTuiPlugin`] brings `pointer_input`/`scroll_input`, the
 	/// disclosure observers, and `sync_sidebar_breakpoint`, so concurrent SGR
 	/// input is exercised.
-	fn ssh_tui_live_app() -> App {
+	pub(in crate::navigate) fn ssh_tui_live_app() -> App {
 		let mut app = App::new();
 		app.add_plugins((
 			MinimalPlugins,
@@ -1590,7 +1628,7 @@ mod test {
 
 	/// The first painted cell in `surface`'s front buffer owned by `target`'s
 	/// subtree, for aiming an SGR click at a rendered element.
-	fn cell_of(
+	pub(in crate::navigate) fn cell_of(
 		app: &mut App,
 		surface: Entity,
 		target: Entity,

@@ -54,6 +54,8 @@ pub struct XrpcPds {
 	/// What the server says of its largest blob, once asked.
 	blob_limit: Arc<RwLock<Option<Option<u64>>>>,
 	resolver: DidResolver,
+	/// Where it may be sent, `None` for wherever its did names.
+	outbound: Option<Outbound>,
 	auth: Option<Arc<dyn RequestAuth>>,
 	/// The reader of another member's repo, when the scope's author is not
 	/// this account.
@@ -97,6 +99,7 @@ impl XrpcPds {
 			endpoint: default(),
 			blob_limit: default(),
 			resolver: default(),
+			outbound: None,
 			auth: None,
 			foreign: None,
 			granted: None,
@@ -120,6 +123,13 @@ impl XrpcPds {
 	/// Resolve dids through `resolver` rather than the public directory.
 	pub fn with_resolver(mut self, resolver: DidResolver) -> Self {
 		self.resolver = resolver;
+		self
+	}
+
+	/// Be sent only where `outbound` allows, for a server acting for whoever
+	/// is connected to it.
+	pub(crate) fn with_outbound(mut self, outbound: Outbound) -> Self {
+		self.outbound = Some(outbound);
 		self
 	}
 
@@ -250,6 +260,9 @@ impl XrpcPds {
 		}
 		let endpoint =
 			self.resolver.resolve(&self.did).await?.pds_endpoint()?;
+		if let Some(outbound) = &self.outbound {
+			outbound.check(&Url::parse(&endpoint)?)?;
+		}
 		*self
 			.endpoint
 			.write()

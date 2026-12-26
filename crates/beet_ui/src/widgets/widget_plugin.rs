@@ -131,10 +131,14 @@ impl Plugin for ChromePlugin {
 				.run_if(any_with_component::<super::BakedStylesheet>)
 				.before(crate::prelude::DomRenderSet),
 		);
-		// the theme a user set on another device or in another tab, worn as it
-		// arrives
+		// the theme each terminal session's user set, worn as it arrives
 		#[cfg(feature = "scene")]
-		app.add_observer(crate::style::material::UserTheme::follow);
+		app.add_systems(
+			RecordSync,
+			crate::style::material::UserTheme::follow
+				.run_if(any_with_component::<crate::style::material::UserTheme>)
+				.in_set(RecordSyncSet::Seed),
+		);
 		// register the `RenderConsole` rules into the global entity's rule set at build time, so
 		// `<Stylesheet>` emits them without coupling a generic widget to the material
 		// `classes` module (the line classes are set by `render_console.js`).

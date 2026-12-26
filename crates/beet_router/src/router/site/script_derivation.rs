@@ -402,7 +402,7 @@ mod test {
 		}
 		.fields(&world.resource::<AppTypeRegistry>().read())
 		.unwrap();
-		let surface = world.spawn(UserTheme::new(Value::Map(keys))).id();
+		let surface = world.spawn(UserTheme::new(keys)).id();
 		let page = world
 			.spawn((SurfaceRef(surface), children![declaration(
 				"Swatch.files",

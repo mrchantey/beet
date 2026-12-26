@@ -100,9 +100,8 @@ impl TuiHost {
 				channel,
 				terminal,
 				PageHost::bundle(size),
-				// the session's own layer, as a served terminal's surface
-				// carries it
-				SessionTheme::layer(),
+				// the session's own, as a served terminal's surface carries it
+				SessionTheme::layer(default()),
 				Navigator::in_world(router, "/"),
 				// deterministic frames whatever terminal runs the tests
 				KittyGraphicsSupport { enabled: false },
