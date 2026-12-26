@@ -26,6 +26,9 @@ impl Plugin for SitePlugin {
 		// check g's run through a deployed stage's mount
 		#[cfg(all(feature = "json", feature = "testing"))]
 		app.register_type::<TableConformance>();
+		// the runtime's own shell, opened by whom its entry says (`<Shell/>`)
+		#[cfg(all(feature = "std", feature = "json"))]
+		app.install_types::<Shell>();
 		// a package's own records served to its visitors (`<ServeRecords/>`)
 		#[cfg(all(feature = "json", feature = "scene"))]
 		app.install_types::<ServeRecords>();

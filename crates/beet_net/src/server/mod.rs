@@ -61,6 +61,12 @@ mod server_backend;
 #[cfg(feature = "action")]
 pub use server_backend::*;
 
+// Whether every server running is reached by the process's operator alone.
+#[cfg(feature = "action")]
+mod sole_user;
+#[cfg(feature = "action")]
+pub use sole_user::*;
+
 // The bind knobs a booting server reads off its start request. Action-free: it
 // is a plain params type over a `Request`.
 mod server_params;

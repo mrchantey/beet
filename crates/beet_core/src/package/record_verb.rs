@@ -475,9 +475,13 @@ impl Grantee {
 	/// Whether any of `grantees` is held by what an account is in the
 	/// package's space.
 	fn any_needs_standing(grantees: &[Self]) -> bool {
-		grantees
-			.iter()
-			.any(|grantee| matches!(grantee, Self::Members | Self::Role(_)))
+		grantees.iter().any(Self::needs_standing)
+	}
+
+	/// Whether it is held by what an account is in the package's space, so a
+	/// check needs the caller's [`MemberStanding`].
+	pub fn needs_standing(&self) -> bool {
+		matches!(self, Self::Members | Self::Role(_))
 	}
 }
 

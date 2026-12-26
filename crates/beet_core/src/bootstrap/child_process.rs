@@ -30,6 +30,7 @@ pub struct ChildProcess {
 	/// Environment variables to remove from the inherited environment, eg an
 	/// `AWS_SESSION_TOKEN` that must not ride beside an explicitly handed pair.
 	#[set_with(skip)]
+	#[get]
 	env_removals: Vec<SmolStr>,
 	/// Optional working directory for the command. If `None`, uses the current directory.
 	#[set_with(unwrap_option)]
@@ -96,6 +97,9 @@ impl ChildHandle {
 			.kill()
 			.map_err(|err| bevyhow!("failed to kill child process: {err}"))
 	}
+
+	/// The child's process id.
+	pub fn id(&self) -> u32 { self.inner.id() }
 
 	/// Wait for the child process to complete and return its exit status.
 	pub async fn status(&mut self) -> Result<std::process::ExitStatus> {
@@ -333,7 +337,7 @@ impl ChildProcess {
 	/// Built as a `std` command because the unix process-group extension applies
 	/// there and `async_process`'s sealed `CommandExt` does not expose it; an
 	/// async caller converts with `async_process::Command::from`.
-	fn into_command_std(&self) -> std::process::Command {
+	pub(super) fn into_command_std(&self) -> std::process::Command {
 		let mut cmd = std::process::Command::new(self.command.as_str());
 		// removals first, so an explicit value beats a blanket strip: a
 		// `without_launch_env` child still receives a document record that
@@ -489,7 +493,7 @@ impl ChildProcess {
 
 	/// Spawn a prepared command, mapping a missing executable onto the
 	/// configured [`not_found`](Self::with_not_found) message.
-	fn spawn_with(
+	pub(super) fn spawn_with(
 		&self,
 		mut cmd: async_process::Command,
 	) -> Result<ChildHandle> {

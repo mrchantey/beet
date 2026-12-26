@@ -13,6 +13,9 @@ mod types;
 // The hosts an environment reaches, whatever enforces them: a proxy's
 // decider or a page's policy.
 mod allowed_hosts;
+// Entries numbered once and read from a cursor, whatever holds them.
+#[cfg(feature = "std")]
+mod cursor_log;
 // An account's PDS as a provider, and the converge over it. The family rides
 // `dag_cbor`; its network half is behind `atproto` inside the module.
 #[cfg(feature = "dag_cbor")]
@@ -56,6 +59,9 @@ mod password_verifier;
 mod runtime_key;
 #[cfg(feature = "vault")]
 mod secrets;
+// programs kept running on a pseudoterminal with nothing showing them
+#[cfg(all(feature = "std", feature = "json"))]
+mod pty;
 #[cfg(feature = "std")]
 mod store_actions;
 #[cfg(feature = "vault")]
@@ -136,6 +142,8 @@ pub mod prelude {
 	pub use crate::atproto::*;
 	pub use crate::byte_stream::*;
 	pub use crate::client::*;
+	#[cfg(feature = "std")]
+	pub use crate::cursor_log::*;
 	#[cfg(feature = "http_signature")]
 	pub use crate::http_signature::*;
 	#[cfg(feature = "std")]
@@ -153,6 +161,8 @@ pub mod prelude {
 	pub use crate::peer::*;
 	#[cfg(feature = "proxy")]
 	pub use crate::proxy::*;
+	#[cfg(all(feature = "std", feature = "json"))]
+	pub use crate::pty::*;
 	#[cfg(all(feature = "std", feature = "json"))]
 	pub use crate::runtime_key::*;
 	#[cfg(feature = "vault")]

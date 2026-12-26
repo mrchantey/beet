@@ -1,0 +1,877 @@
+//! [`Shell`]: the PTY sessions a caller opens, reads and works over routes.
+use super::CallerStanding;
+use crate::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+
+/// A shell of the runtime's machine, or of the environment it is declared
+/// beneath, as routes: the one way a runtime has one, declared by its entry
+/// and never implied.
+///
+/// ```bsx
+/// <Route path="shell"><Shell/></Route>
+/// <Environment name="lab"><Route path="lab"><Shell open="role:admin"/></Route></Environment>
+/// ```
+///
+/// | Route | Does |
+/// | --- | --- |
+/// | `shell/open?cols=80&rows=24` | starts one, answering its [`PtySessionInfo`] |
+/// | `shell/list` | each the caller owns |
+/// | `shell/read/<key>?cursor=<seq>` | its log from there on, a [`PtyRead`] a line, until it ends |
+/// | `shell/write/<key>` | types the body to its program |
+/// | `shell/resize/<key>?cols=100&rows=30` | gives its terminal a size |
+/// | `shell/end/<key>` | ends its program and every job it started |
+///
+/// Each opened is a [`PtySession`] of the runtime, which leaving a `read`
+/// never ends. **Whoever holds a shell holds all its machine's user does**,
+/// so who may is refused by default:
+///
+/// - `open` says who, in the words a collection grants a verb, ie
+///   `role:admin` or `members`. With none said it is the [`SoleUser`] of the
+///   process, and nobody where it serves anyone else.
+/// - A session answers its owner alone, whoever opened it. Another's key is
+///   a `404`, the same as one that never was.
+/// - Every route asks who the caller is as `open` does, so one whose role was
+///   taken works a session of theirs no longer.
+///
+/// A caller is who an in-world exchange carries in its extensions
+/// ([`Caller`]), else the sole user, else anonymous, who holds no session. A
+/// request of another site's page is a `403` ([`SameOrigin`]).
+#[template]
+pub fn Shell(
+	/// Who may open one, comma separated: `signed-in`, `members`,
+	/// `role:<name>`, `action:<path>` or `nobody`.
+	#[prop(default)]
+	open: Option<SmolStr>,
+	/// The program, the user's own shell (`$SHELL`) unless given.
+	#[prop(default)]
+	command: Option<SmolStr>,
+	/// What the program is given.
+	#[prop(default)]
+	args: Vec<SmolStr>,
+	/// Where it starts, the runtime's own directory unless given.
+	#[prop(default)]
+	cwd: Option<SmolStr>,
+	/// The most bytes kept of what each printed.
+	#[prop(default = PtyLog::DEFAULT_BOUND)]
+	history: usize,
+) -> Result<impl Bundle> {
+	let shell = ShellDecl {
+		grants: ShellDecl::grants(open.as_deref())?,
+		command,
+		args,
+		cwd: cwd.as_deref().map(AbsPath::new).transpose()?,
+		history,
+	};
+	children![
+		(PathPartial::new("open"), ShellOpen, shell.clone()),
+		(PathPartial::new("list"), ShellList, shell.clone()),
+		(PathPartial::new("read"), ShellRead, shell.clone()),
+		(PathPartial::new("write"), ShellWrite, shell.clone()),
+		(PathPartial::new("resize"), ShellResize, shell.clone()),
+		(PathPartial::new("end"), ShellEnd, shell),
+	]
+	.xok()
+}
+
+/// On each route of a [`Shell`]: what it was declared with.
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+struct ShellDecl {
+	/// Who may open one beside the process's own person.
+	grants: Vec<Grantee>,
+	command: Option<SmolStr>,
+	args: Vec<SmolStr>,
+	cwd: Option<AbsPath>,
+	history: usize,
+}
+
+impl ShellDecl {
+	/// The most bytes typed at once.
+	const MAX_WRITE: usize = 64 * 1024;
+	/// What a program is told its terminal is.
+	const TERM: &'static str = "xterm-256color";
+	/// What a program is told of its terminal's colors, which no terminfo
+	/// says.
+	const COLORTERM: &'static str = "truecolor";
+
+	/// The grantees `open` names, refusing one that names no owner.
+	fn grants(open: Option<&str>) -> Result<Vec<Grantee>> {
+		let grants = open
+			.map(Grantee::parse_list)
+			.transpose()?
+			.unwrap_or_default();
+		if let Some(grantee) = grants.iter().find(|grantee| {
+			matches!(grantee, Grantee::Anyone | Grantee::Author)
+		}) {
+			bevybail!(
+				"a shell is opened by an owner it then answers, and \
+				 `{grantee}` names none: write `signed-in`, `members` or a role"
+			);
+		}
+		grants.xok()
+	}
+
+	/// Whoever sends `request` to `route`, where the shell is theirs to use.
+	///
+	/// ## Errors
+	/// Errors with a `403` for anyone it is not opened to.
+	async fn admit(route: &AsyncEntity, request: &Request) -> Result<Caller> {
+		SameOrigin::check(request.parts())?;
+		let grants = route.get::<Self, _>(|shell| shell.grants.clone()).await?;
+		let caller = match request.extensions.get::<Caller>() {
+			Some(caller) => caller.clone(),
+			None => {
+				route
+					.world()
+					.with_state::<SoleUser, _>(|user| match user.is_served() {
+						true => Caller::Package,
+						false => Caller::Anonymous,
+					})
+					.await
+			}
+		};
+		let standing = match grants.iter().any(Grantee::needs_standing) {
+			true => {
+				CallerStanding::resolve(
+					&CallerStanding::space(route).await?,
+					&caller,
+				)
+				.await?
+			}
+			false => MemberStanding::None,
+		};
+		let cx = GrantContext {
+			caller: &caller,
+			author: None,
+			standing: &standing,
+		};
+		match caller == Caller::Package
+			|| grants.iter().any(|grantee| grantee.admits(&cx))
+		{
+			true => caller.xok(),
+			false => Err(HttpError::new(
+				StatusCode::FORBIDDEN,
+				format!("{caller} may open no shell here"),
+			)
+			.into()),
+		}
+	}
+
+	/// The session at `key` where it is `request`'s caller's.
+	///
+	/// ## Errors
+	/// Errors as [`admit`](Self::admit) does, and with a `404` where the
+	/// caller holds none at `key`.
+	async fn session(
+		route: &AsyncEntity,
+		request: &Request,
+		key: &str,
+	) -> Result<AsyncEntity> {
+		let caller = Self::admit(route, request).await?;
+		let key = PtySessionKey::parse(key)
+			.map_err(|err| HttpError::bad_request(err.to_string()))?;
+		route
+			.with_state::<PtySessionQuery, _>(move |_, sessions| {
+				sessions.owned(&caller, key)
+			})
+			.await??
+			.xmap(|session| route.world().entity(session))
+			.xok()
+	}
+
+	/// The program this declares, sharing nothing of the runtime's own
+	/// launch.
+	fn process(&self) -> ChildProcess {
+		let command = self
+			.command
+			.clone()
+			.or_else(|| env_ext::var("SHELL").ok().map(SmolStr::from))
+			.unwrap_or_else(|| "sh".into());
+		let process = ChildProcess::new(command)
+			.with_args(self.args.iter().cloned())
+			.without_launch_env()
+			.with_env("TERM", Self::TERM)
+			.with_env("COLORTERM", Self::COLORTERM);
+		match &self.cwd {
+			Some(cwd) => process.with_cwd(cwd.clone()),
+			None => process,
+		}
+	}
+
+	/// `response`, which no cache keeps.
+	fn no_store(mut response: Response) -> Response {
+		response
+			.parts
+			.headers
+			.set::<header::CacheControl>(CacheHeaders::no_store().value(None));
+		response
+	}
+}
+
+/// Start a shell, answering what names it.
+#[action]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn ShellOpen(
+	/// The columns of its terminal, 80 unless given.
+	#[param]
+	cols: Option<u16>,
+	/// The rows of its terminal, 24 unless given.
+	#[param]
+	rows: Option<u16>,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let caller = ShellDecl::admit(&cx.caller, &cx.input).await?;
+	let size = PtySize::default();
+	let size =
+		PtySize::new(cols.unwrap_or(size.cols()), rows.unwrap_or(size.rows()))
+			.map_err(|err| HttpError::bad_request(err.to_string()))?;
+	let shell = cx.caller.get_cloned::<ShellDecl>().await?;
+	let process = shell.process();
+	let command = process.command().clone();
+	let process = PtyLauncher::launch(&cx.caller, process, size).await?;
+	let info = cx
+		.caller
+		.world()
+		.with(move |world: &mut World| {
+			let (_, key) = PtySession::spawn(
+				world,
+				caller.clone(),
+				command,
+				size,
+				shell.history,
+				process,
+			);
+			world.with_state::<PtySessionQuery, _>(|sessions| {
+				sessions
+					.list(&caller)
+					.into_iter()
+					.find(|session| session.key == *key)
+			})
+		})
+		.await;
+	Response::with_json(&info)?.xmap(ShellDecl::no_store).xok()
+}
+
+/// Every shell you hold, oldest first.
+#[action]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn ShellList(cx: ActionContext<Request>) -> Result<Response> {
+	let caller = ShellDecl::admit(&cx.caller, &cx.input).await?;
+	let sessions = cx
+		.caller
+		.with_state::<PtySessionQuery, _>(move |_, sessions| {
+			sessions.list(&caller)
+		})
+		.await?;
+	Response::with_json(&sessions)?
+		.xmap(ShellDecl::no_store)
+		.xok()
+}
+
+/// What a shell printed and the sizes it was given, from a cursor and on
+/// as it happens, a line to each.
+#[action]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn ShellRead(
+	/// What names the shell.
+	#[param(path)]
+	key: SmolStr,
+	/// The number of the last entry you were given, the first kept unless
+	/// given.
+	#[param]
+	cursor: Option<u64>,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let session = ShellDecl::session(&cx.caller, &cx.input, &key).await?;
+	let log = session.get_cloned::<PtyLog>().await?;
+	Response::ok_body(
+		Body::stream(PtyRead::stream(
+			log.subscribe(cursor.unwrap_or(0).into()),
+		)),
+		MediaType::Jsonl,
+	)
+	.xmap(ShellDecl::no_store)
+	.xok()
+}
+
+/// Type the body to a shell, each byte as it is.
+#[action]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn ShellWrite(
+	/// What names the shell.
+	#[param(path)]
+	key: SmolStr,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let session = ShellDecl::session(&cx.caller, &cx.input, &key).await?;
+	let bytes = cx
+		.take()
+		.into_parts()
+		.1
+		.into_bytes_within(ShellDecl::MAX_WRITE)
+		.await?;
+	PtySession::write(&session, bytes).await.map_err(gone)?;
+	Response::ok().xok()
+}
+
+/// Give a shell's terminal a size.
+#[action]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn ShellResize(
+	/// What names the shell.
+	#[param(path)]
+	key: SmolStr,
+	/// Its columns.
+	#[param]
+	cols: u16,
+	/// Its rows.
+	#[param]
+	rows: u16,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let session = ShellDecl::session(&cx.caller, &cx.input, &key).await?;
+	let size = PtySize::new(cols, rows)
+		.map_err(|err| HttpError::bad_request(err.to_string()))?;
+	PtySession::resize(&session, size).await.map_err(gone)?;
+	Response::ok().xok()
+}
+
+/// End a shell and every job it started.
+#[action]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn ShellEnd(
+	/// What names the shell.
+	#[param(path)]
+	key: SmolStr,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let session = ShellDecl::session(&cx.caller, &cx.input, &key).await?;
+	PtySession::end(&session).await?;
+	Response::ok().xok()
+}
+
+/// The `410` of a session whose program has ended.
+fn gone(err: BevyError) -> HttpError {
+	HttpError::new(StatusCode::GONE, err.to_string().trim())
+}
+
+#[cfg(all(test, feature = "compile", target_os = "linux"))]
+mod test {
+	use crate::launch::test_package;
+	use crate::prelude::*;
+	use beet_action::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+	use std::collections::VecDeque;
+
+	/// An interactive bash reading nothing of a person's own.
+	const BASH: &str =
+		r#"command="bash" args=["--norc", "--noprofile", "--noediting", "-i"]"#;
+
+	/// Drives `func` over the router serving a `<Shell/>` declared with
+	/// `attributes` at `/shell`.
+	async fn with_shell(
+		attributes: &str,
+		func: impl 'static + AsyncFnOnce(AsyncEntity),
+	) {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let main = format!(
+			r#"<Router><Route path="shell"><Shell {attributes}/></Route></Router>"#
+		);
+		let router =
+			test_package::load_own_files(&mut world, &[("main.bsx", &main)])
+				.await;
+		world
+			.run_async_local_then(async move |world| {
+				func(world.entity(router)).await
+			})
+			.await;
+	}
+
+	/// The answer of `path` to `caller`, who sends `body`.
+	async fn call(
+		router: &AsyncEntity,
+		caller: Option<&Caller>,
+		path: &str,
+		body: impl AsRef<[u8]>,
+	) -> Response {
+		let mut request = Request::post(&format!("/shell/{path}"))
+			.with_body(body.as_ref().to_vec());
+		if let Some(caller) = caller {
+			request.extensions.insert(caller.clone());
+		}
+		router.exchange(request).await
+	}
+
+	async fn open(router: &AsyncEntity, path: &str) -> PtySessionInfo {
+		call(router, None, path, "")
+			.await
+			.into_result()
+			.await
+			.unwrap()
+			.json()
+			.await
+			.unwrap()
+	}
+
+	async fn list(
+		router: &AsyncEntity,
+		caller: Option<&Caller>,
+	) -> Vec<PtySessionInfo> {
+		call(router, caller, "list", "").await.json().await.unwrap()
+	}
+
+	/// A reader of a shell through its route.
+	struct Reading {
+		body: Body,
+		/// What has arrived of the next line.
+		part: String,
+		read: VecDeque<PtyRead>,
+		/// Every entry it was given.
+		entries: Vec<PtyEntry>,
+		/// What was printed since [`until`](Self::until) last answered.
+		printed: String,
+	}
+
+	impl Reading {
+		async fn open(router: &AsyncEntity, key: Tid, cursor: u64) -> Self {
+			let response =
+				call(router, None, &format!("read/{key}?cursor={cursor}"), "")
+					.await;
+			response.status().xpect_eq(StatusCode::OK);
+			Self {
+				body: response.body,
+				part: default(),
+				read: default(),
+				entries: default(),
+				printed: default(),
+			}
+		}
+
+		/// The next line, `None` at the end.
+		async fn next(&mut self) -> Option<PtyRead> {
+			while self.read.is_empty() {
+				let chunk = self.body.next().await.unwrap()?;
+				self.part.push_str(core::str::from_utf8(&chunk).unwrap());
+				while let Some((line, rest)) = self.part.split_once('\n') {
+					self.read.push_back(PtyRead::parse_line(line).unwrap());
+					self.part = rest.to_string();
+				}
+			}
+			let read = self.read.pop_front();
+			if let Some(PtyRead::Entry(entry)) = &read {
+				if let PtyEvent::Output(bytes) = &entry.event {
+					self.printed.push_str(&String::from_utf8_lossy(bytes));
+				}
+				self.entries.push(entry.clone());
+			}
+			read
+		}
+
+		/// Reads until what was printed holds `text`, answering that much.
+		async fn until(&mut self, text: &str) -> String {
+			loop {
+				if let Some(start) = self.printed.find(text) {
+					let rest = self.printed.split_off(start + text.len());
+					return core::mem::replace(&mut self.printed, rest);
+				}
+				if self.next().await.is_none() {
+					panic!("ended before {text:?}: {:?}", self.printed);
+				}
+			}
+		}
+
+		fn cursor(&self) -> u64 {
+			self.entries.last().map_or(0, |entry| entry.seq)
+		}
+	}
+
+	/// A shell and the one reading it, its prompt and echo turned off.
+	struct Working {
+		router: AsyncEntity,
+		info: PtySessionInfo,
+		reading: Reading,
+	}
+
+	impl Working {
+		async fn open(router: &AsyncEntity) -> Self {
+			let info = open(router, "open?cols=90&rows=20").await;
+			let reading = Reading::open(router, info.key, 0).await;
+			let mut shell = Self {
+				router: router.clone(),
+				info,
+				reading,
+			};
+			// the quotes keep what is echoed from reading as what is printed
+			shell.write("stty -echo; PS1=; echo rea''dy\n").await;
+			shell.reading.until("ready\r\n").await;
+			shell
+		}
+
+		async fn write(&self, bytes: impl AsRef<[u8]>) {
+			call(
+				&self.router,
+				None,
+				&format!("write/{}", self.info.key),
+				bytes,
+			)
+			.await
+			.status()
+			.xpect_eq(StatusCode::OK);
+		}
+
+		async fn resize(&self, cols: u16, rows: u16) {
+			let path =
+				format!("resize/{}?cols={cols}&rows={rows}", self.info.key);
+			call(&self.router, None, &path, "")
+				.await
+				.status()
+				.xpect_eq(StatusCode::OK);
+		}
+
+		/// Runs `command`, answering what it prints.
+		async fn run(&mut self, command: &str) -> String {
+			self.write(format!("{command}; echo do''ne\n")).await;
+			self.reading
+				.until("done\r\n")
+				.await
+				.trim_end_matches("done\r\n")
+				.trim()
+				.to_string()
+		}
+	}
+
+	fn is_running(pid: &str) -> bool {
+		fs_ext::read_to_string(format!("/proc/{pid}/stat"))
+			.is_ok_and(|stat| !stat.contains(") Z"))
+	}
+
+	/// A shell works as at any terminal: its size and a new one, a job
+	/// interrupted, every byte typed as it is, and its last words read.
+	#[beet_core::test]
+	async fn works_a_shell() {
+		with_shell(BASH, async |router| {
+			let mut shell = Working::open(&router).await;
+			shell
+				.run(
+					"test -t 0 && test -t 1 && stty size && echo $TERM $COLORTERM",
+				)
+				.await
+				.xpect_eq("20 90\r\nxterm-256color truecolor");
+			shell.resize(132, 43).await;
+			shell.run("stty size").await.xpect_eq("43 132");
+
+			shell
+				.write("sh -c 'echo star''ted; exec sleep 1011'\n")
+				.await;
+			shell.reading.until("started\r\n").await;
+			shell.write([3]).await;
+			shell.run("echo $?").await.xpect_eq("130");
+
+			shell
+				.write(
+					"stty raw; echo ra''w; head -c 6 | od -An -tx1; stty -raw\n",
+				)
+				.await;
+			shell.reading.until("raw").await;
+			shell.write([0, 3, 4, 13, 128, 255]).await;
+			shell.reading.until("00 03 04 0d 80 ff").await;
+
+			shell.write("echo last; exit 7\n").await;
+			while shell.reading.next().await.is_some() {}
+			shell.reading.printed.as_str().xpect_contains("last");
+			let ended = PtyExit {
+				code: Some(7),
+				failure: None,
+			};
+			shell
+				.reading
+				.entries
+				.last()
+				.unwrap()
+				.event
+				.clone()
+				.xpect_eq(PtyEvent::Ended(ended.clone()));
+			call(&router, None, &format!("write/{}", shell.info.key), "x")
+				.await
+				.status()
+				.xpect_eq(StatusCode::GONE);
+			list(&router, None).await[0]
+				.ended
+				.clone()
+				.xpect_eq(Some(ended));
+		})
+		.await;
+	}
+
+	/// A reader that leaves while a command runs comes back to the same
+	/// shell with every line it printed told once, as another beside it was,
+	/// a size given between them in its place.
+	#[beet_core::test]
+	async fn returns_to_a_running_shell() {
+		with_shell(BASH, async |router| {
+			let mut shell = Working::open(&router).await;
+			shell.run("cd /tmp").await;
+			let start = shell.reading.cursor();
+			let mut beside =
+				Reading::open(&router, shell.info.key, start).await;
+			shell
+				.write(
+					"for i in {1..60}; do echo line$i; sleep 0.002; done; \
+					 echo finis''hed\n",
+				)
+				.await;
+			shell.reading.until("line20\r\n").await;
+			let left = shell.reading.cursor();
+			let before = shell.reading.entries.clone();
+			shell.reading = Reading::open(&router, shell.info.key, left).await;
+			shell.resize(70, 10).await;
+			shell.reading.until("finished\r\n").await;
+
+			let returned = before
+				.into_iter()
+				.chain(shell.reading.entries.clone())
+				.filter(|entry| entry.seq > start)
+				.collect::<Vec<_>>();
+			beside.until("finished\r\n").await;
+			beside.entries.clone().xpect_eq(returned);
+			beside
+				.entries
+				.iter()
+				.map(|entry| entry.seq)
+				.collect::<Vec<_>>()
+				.xpect_eq((start + 1..=beside.cursor()).collect::<Vec<_>>());
+			beside
+				.entries
+				.iter()
+				.filter(|entry| matches!(entry.event, PtyEvent::Resized(_)))
+				.count()
+				.xpect_eq(1);
+			let lines = beside
+				.entries
+				.iter()
+				.filter_map(|entry| match &entry.event {
+					PtyEvent::Output(bytes) => {
+						Some(String::from_utf8_lossy(bytes).to_string())
+					}
+					_ => None,
+				})
+				.collect::<String>();
+			lines
+				.lines()
+				.filter(|line| line.starts_with("line"))
+				.count()
+				.xpect_eq(60);
+
+			let pid = shell.info.pid.unwrap();
+			shell
+				.run("echo $$ $PWD")
+				.await
+				.xpect_eq(format!("{pid} /tmp"));
+		})
+		.await;
+	}
+
+	/// A cursor the shell has printed past is told what is left.
+	#[beet_core::test]
+	async fn tells_an_overflowed_cursor() {
+		with_shell(&format!("{BASH} history=4096"), async |router| {
+			let mut shell = Working::open(&router).await;
+			// far past what is kept, told or not as it is printed
+			shell.write("seq 1 20000; exit\n").await;
+			poll_ext::poll_async(async || {
+				match list(&router, None).await[0].ended.is_some() {
+					true => ControlFlow::Break(()),
+					false => ControlFlow::Continue(()),
+				}
+				.xok()
+			})
+			.await
+			.unwrap();
+			shell.reading = Reading::open(&router, shell.info.key, 2).await;
+			let Some(PtyRead::Outdated { oldest }) = shell.reading.next().await
+			else {
+				panic!("the cursor is outdated");
+			};
+			while shell.reading.next().await.is_some() {}
+			shell.reading.entries[0].seq.xpect_eq(oldest);
+			shell.reading.printed.as_str().xpect_contains("20000");
+		})
+		.await;
+	}
+
+	/// Ending a shell ends its background jobs, tells its reader, and leaves
+	/// its key naming nothing; one that never started leaves no session.
+	#[beet_core::test]
+	async fn ends_with_its_jobs() {
+		with_shell(BASH, async |router| {
+			let mut shell = Working::open(&router).await;
+			let job = shell.run("(trap '' HUP; sleep 1012) & echo $!").await;
+			let job = job.lines().last().unwrap().to_string();
+			is_running(&job).xpect_true();
+			let end = format!("end/{}", shell.info.key);
+			call(&router, None, &end, "")
+				.await
+				.status()
+				.xpect_eq(StatusCode::OK);
+			is_running(&job).xpect_false();
+			while shell.reading.next().await.is_some() {}
+			let last = shell.reading.entries.last().unwrap();
+			matches!(last.event, PtyEvent::Ended(_)).xpect_true();
+			call(&router, None, &end, "")
+				.await
+				.status()
+				.xpect_eq(StatusCode::NOT_FOUND);
+			let next = open(&router, "open").await;
+			next.key.xpect_not_eq(shell.info.key);
+		})
+		.await;
+		with_shell(r#"command="beet-no-such-executable""#, async |router| {
+			call(&router, None, "open", "")
+				.await
+				.status()
+				.is_ok()
+				.xpect_false();
+			list(&router, None).await.xpect_empty();
+		})
+		.await;
+	}
+
+	/// Every verb of a shell is refused to all but its owner, and every one
+	/// to whoever may open none, a page of another site among them.
+	#[beet_core::test]
+	async fn answers_its_owner_alone() {
+		with_shell(&format!(r#"{BASH} open="signed-in""#), async |router| {
+			let account = |name: &str| {
+				Did::parse(&format!("did:web:{name}.example"))
+					.unwrap()
+					.xmap(Caller::Account)
+			};
+			let ada = account("ada");
+			let bob = account("bob");
+			let opened: PtySessionInfo = call(&router, Some(&ada), "open", "")
+				.await
+				.json()
+				.await
+				.unwrap();
+			let key = opened.key;
+			let verbs = [
+				format!("read/{key}"),
+				format!("write/{key}"),
+				format!("resize/{key}?cols=9&rows=9"),
+				format!("end/{key}"),
+			];
+			for verb in &verbs {
+				// the process's own person holds no shell of another's
+				for caller in [Some(&bob), None] {
+					call(&router, caller, verb, "x")
+						.await
+						.status()
+						.xpect_eq(StatusCode::NOT_FOUND);
+				}
+			}
+			list(&router, Some(&bob)).await.xpect_empty();
+			for verb in verbs.iter().map(String::as_str).chain(["open", "list"])
+			{
+				call(&router, Some(&Caller::Anonymous), verb, "x")
+					.await
+					.status()
+					.xpect_eq(StatusCode::FORBIDDEN);
+			}
+			let mut foreign = Request::post("/shell/open")
+				.with_header_raw("sec-fetch-site", "cross-site");
+			foreign.extensions.insert(ada.clone());
+			router
+				.exchange(foreign)
+				.await
+				.status()
+				.xpect_eq(StatusCode::FORBIDDEN);
+			let held = list(&router, Some(&ada)).await;
+			held.len().xpect_eq(1);
+			held[0].size.xpect_eq(default());
+		})
+		.await;
+	}
+
+	/// With nobody named a shell is the process's own person's, and nobody's
+	/// once the process serves anyone else.
+	#[beet_core::test]
+	async fn is_nobodys_where_others_are_served() {
+		with_shell(BASH, async |router| {
+			let opened = open(&router, "open").await;
+			let account =
+				Caller::Account(Did::parse("did:web:ada.example").unwrap());
+			call(&router, Some(&account), "open", "")
+				.await
+				.status()
+				.xpect_eq(StatusCode::FORBIDDEN);
+			let server = router
+				.world()
+				.with(|world: &mut World| {
+					let server = world.spawn_empty().id();
+					RunningSet::<Request, Response>::add(
+						&mut world.commands().entity(server),
+						"http",
+						|_| true,
+						|_, _, shutdown| {
+							Box::pin(async move {
+								shutdown.wait().await;
+								OK
+							})
+						},
+					);
+					world.flush();
+					server
+				})
+				.await;
+			router
+				.world()
+				.entity(server)
+				.run_async_local(async move |server: AsyncEntity| {
+					server
+						.call::<Request, Response>(Request::get("/"))
+						.await
+						.ok();
+				})
+				.await
+				.unwrap();
+			// refused from the moment the server runs, its own shell too
+			poll_ext::poll_async(async || {
+				let answer = call(&router, None, "list", "").await;
+				match answer.status() == StatusCode::FORBIDDEN {
+					true => ControlFlow::Break(()),
+					false => ControlFlow::Continue(()),
+				}
+				.xok()
+			})
+			.await
+			.unwrap();
+			for verb in ["open".into(), format!("write/{}", opened.key)] {
+				call(&router, None, &verb, "x")
+					.await
+					.status()
+					.xpect_eq(StatusCode::FORBIDDEN);
+			}
+		})
+		.await;
+	}
+
+	/// A shell opened to whoever asks would answer nobody.
+	#[beet_core::test]
+	fn refuses_an_ownerless_grant() {
+		for open in ["anyone", "role:admin, author"] {
+			super::ShellDecl::grants(Some(open))
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("names none");
+		}
+		super::ShellDecl::grants(None).unwrap().xpect_empty();
+	}
+}

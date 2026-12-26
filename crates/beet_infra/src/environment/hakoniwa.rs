@@ -1,6 +1,8 @@
 use crate::prelude::*;
 use beet_core::exports::async_channel;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
+use std::sync::Arc;
 
 /// `sandbox`: hakoniwa, linked (design item 50). The machine's own tools read
 /// only, a fresh `/dev`, `/tmp` and `/run`, and writes confined to the
@@ -202,6 +204,126 @@ impl EnvironmentEngineProvider for HakoniwaEngine {
 		spec: &EnvironmentSpec,
 		process: &ChildProcess,
 	) -> SendBoxedFuture<Result<EnvironmentProcess>> {
+		let started = Self::launch(spec, process, None);
+		Box::pin(async move {
+			let Sandboxed {
+				stdin,
+				stdout,
+				stderr,
+				kill,
+				scope,
+				exit,
+				..
+			} = started.await?;
+			let stdin =
+				stdin.map(|pipe| Box::new(blocking::Unblock::new(pipe)) as _);
+			let stdout =
+				stdout.map(|pipe| Box::new(blocking::Unblock::new(pipe)) as _);
+			let stderr =
+				stderr.map(|pipe| Box::new(blocking::Unblock::new(pipe)) as _);
+			EnvironmentProcess::new(stdin, stdout, stderr, async move {
+				let answer = exit.await;
+				kill.disarm();
+				answer
+			})
+			.with_scope(scope)
+			.xok()
+		})
+	}
+
+	fn start_pty(
+		&self,
+		spec: &EnvironmentSpec,
+		process: &ChildProcess,
+		size: PtySize,
+	) -> SendBoxedFuture<Result<PtyProcess>> {
+		let started = Pseudoterminal::open(size).map(|terminal| {
+			(
+				Self::launch(spec, process, Some(terminal.clone())),
+				terminal,
+			)
+		});
+		Box::pin(async move {
+			let (started, terminal) = started?;
+			let Sandboxed {
+				pid,
+				pidfd,
+				kill,
+				exit,
+				..
+			} = started.await?;
+			PtyProcess {
+				pid: Some(pid),
+				output: Box::new(terminal.reader()),
+				input: Box::new(terminal.writer()),
+				control: Arc::new(SandboxTerminal { terminal, pidfd }),
+				exit: Box::pin(async move {
+					let answer = exit.await;
+					kill.disarm();
+					answer
+				}),
+			}
+			.xok()
+		})
+	}
+}
+
+/// A process started in a sandbox.
+struct Sandboxed {
+	pid: u32,
+	pidfd: Option<Arc<PidFd>>,
+	stdin: Option<std::io::PipeWriter>,
+	stdout: Option<std::io::PipeReader>,
+	stderr: Option<std::io::PipeReader>,
+	/// Kills the sandbox and all in it.
+	kill: KillOnDrop,
+	/// The systemd scope it runs in.
+	scope: SmolStr,
+	/// Resolves to its exit code.
+	exit: SendBoxedFuture<Result<i32>>,
+}
+
+/// The terminal of a process in a sandbox, which ends whole.
+struct SandboxTerminal {
+	terminal: Pseudoterminal,
+	pidfd: Option<Arc<PidFd>>,
+}
+
+impl PtyControl for SandboxTerminal {
+	fn resize(&self, size: PtySize) -> Result { self.terminal.resize(size) }
+
+	fn end(&self) -> SendBoxedFuture<Result> {
+		let terminal = self.terminal.clone();
+		let pidfd = self.pidfd.clone();
+		Box::pin(async move {
+			terminal.hangup();
+			if async_ext::timeout(
+				Pseudoterminal::HANGUP_GRACE,
+				terminal.closed(),
+			)
+			.await
+			.is_ok()
+			{
+				return OK;
+			}
+			match pidfd {
+				Some(pidfd) => pidfd.kill(),
+				None => bevybail!("this kernel kills no sandbox by its pidfd"),
+			}
+			terminal.closed().await;
+			OK
+		})
+	}
+}
+
+impl HakoniwaEngine {
+	/// Starts `process` in the sandbox `spec` declares, its stdio piped or
+	/// all of it `terminal`, the controlling terminal of a session it leads.
+	fn launch(
+		spec: &EnvironmentSpec,
+		process: &ChildProcess,
+		terminal: Option<Pseudoterminal>,
+	) -> SendBoxedFuture<Result<Sandboxed>> {
 		let envs = spec.process_envs(process);
 		let unit = EnvironmentUnit::new(spec);
 		let container = Self::container(spec, &envs, &unit);
@@ -213,7 +335,19 @@ impl EnvironmentEngineProvider for HakoniwaEngine {
 			.map(|arg| arg.to_string())
 			.collect::<Vec<_>>();
 		Box::pin(async move {
-			let container = container?;
+			let mut container = container?;
+			if terminal.is_some() {
+				container.runctl(hakoniwa::Runctl::NewSession);
+			}
+			let stdio = || -> Result<hakoniwa::Stdio> {
+				match &terminal {
+					Some(terminal) => terminal.program_side()?.into(),
+					None => hakoniwa::Stdio::piped(),
+				}
+				.xok()
+			};
+			let (stdin, stdout, stderr) = (stdio()?, stdio()?, stdio()?);
+			let terminal = terminal.clone();
 			let (spawned_send, spawned) = async_channel::bounded(1);
 			let (exited_send, exited) = async_channel::bounded(1);
 			std::thread::Builder::new()
@@ -223,9 +357,9 @@ impl EnvironmentEngineProvider for HakoniwaEngine {
 					command
 						.args(&args)
 						.current_dir(cwd.to_string())
-						.stdin(hakoniwa::Stdio::piped())
-						.stdout(hakoniwa::Stdio::piped())
-						.stderr(hakoniwa::Stdio::piped());
+						.stdin(stdin)
+						.stdout(stdout)
+						.stderr(stderr);
 					for (key, value) in &envs {
 						command.env(key, value);
 					}
@@ -246,7 +380,12 @@ impl EnvironmentEngineProvider for HakoniwaEngine {
 					);
 					let scope = unit.scope(child.id());
 					spawned_send
-						.send_blocking(Ok((pipes, pidfd, scope.clone())))
+						.send_blocking(Ok((
+							child.id(),
+							pipes,
+							pidfd,
+							scope.clone(),
+						)))
 						.ok();
 					// the scope is delegated, which systemd watches no memory of,
 					// so its kills are read as they happen until the exit
@@ -262,38 +401,41 @@ impl EnvironmentEngineProvider for HakoniwaEngine {
 							0 => Ok(code),
 							_ => Err(unit.killed(&scope)),
 						});
+					// what it printed is read to its end from here, whoever is
+					// left to ask how it ended
+					if let Some(terminal) = terminal {
+						terminal.close();
+					}
 					exited_send.send_blocking(answer).ok();
 				})?;
-			let ((stdin, stdout, stderr), pidfd, scope) = spawned
+			let (pid, (stdin, stdout, stderr), pidfd, scope) = spawned
 				.recv()
 				.await
 				.map_err(|_| bevyhow!("sandbox spawn: its thread ended"))?
 				.map_err(|err| bevyhow!("sandbox spawn: {err}"))?;
-			let kill = match pidfd {
+			let pidfd = pidfd.map(Arc::new);
+			let kill = match pidfd.clone() {
 				Some(pidfd) => KillOnDrop::new(move || pidfd.kill()),
 				None => KillOnDrop::new(|| {}),
 			};
-			let stdin =
-				stdin.map(|pipe| Box::new(blocking::Unblock::new(pipe)) as _);
-			let stdout =
-				stdout.map(|pipe| Box::new(blocking::Unblock::new(pipe)) as _);
-			let stderr =
-				stderr.map(|pipe| Box::new(blocking::Unblock::new(pipe)) as _);
-			EnvironmentProcess::new(stdin, stdout, stderr, async move {
-				let answer = exited
-					.recv()
-					.await
-					.map_err(|_| bevyhow!("sandbox wait: its thread ended"))?;
-				kill.disarm();
-				answer
-			})
-			.with_scope(scope)
+			Sandboxed {
+				pid,
+				pidfd,
+				stdin,
+				stdout,
+				stderr,
+				kill,
+				scope,
+				exit: Box::pin(async move {
+					exited.recv().await.map_err(|_| {
+						bevyhow!("sandbox wait: its thread ended")
+					})?
+				}),
+			}
 			.xok()
 		})
 	}
-}
 
-impl HakoniwaEngine {
 	/// The code a finished sandbox answers.
 	fn exit_code(status: hakoniwa::ExitStatus) -> Result<i32> {
 		match status.exit_code {

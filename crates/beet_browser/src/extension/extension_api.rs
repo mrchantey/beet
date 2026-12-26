@@ -89,10 +89,10 @@ extern "C" {
 		method: &str,
 		params: &JsValue,
 	) -> Result<JsValue, JsValue>;
-	/// Stops the debugger or starts it again, as `background.js` keeps it.
+	/// Keeps whether the debugger is stopped, as `background.js` does.
 	#[cfg(feature = "debugger")]
-	#[wasm_bindgen(js_namespace = ["beetDebugger"], js_name = stop, catch)]
-	async fn debugger_stop(stopped: bool) -> Result<JsValue, JsValue>;
+	#[wasm_bindgen(js_namespace = ["beetDebugger"], js_name = setStopped, catch)]
+	async fn debugger_set_stopped(stopped: bool) -> Result<JsValue, JsValue>;
 
 	/// One end of a channel to a page's script.
 	type Port;
@@ -316,9 +316,10 @@ impl ExtensionApi {
 	/// Whether the debugger may be used now.
 	pub fn debugger_allowed() -> bool { Self::debugger().unwrap_or(false) }
 
-	/// Stop the debugger, or have it used again.
-	pub async fn stop_debugger(stopped: bool) -> Result {
-		answer(debugger_stop(stopped).await)?;
+	/// Keep whether the user has stopped the debugger, which is not used while
+	/// they have.
+	pub async fn set_debugger_stopped(stopped: bool) -> Result {
+		answer(debugger_set_stopped(stopped).await)?;
 		Ok(())
 	}
 
@@ -334,9 +335,13 @@ impl ExtensionApi {
 		Ok(())
 	}
 
-	/// Send the debugger on `tab` one command, which its one caller,
-	/// [`Debugger::send`](super::Debugger::send), holds to a list.
-	pub async fn debug(tab: i32, method: &str, params: Value) -> Result<Value> {
+	/// Send the debugger on `tab` one command. Any command would do, so this is
+	/// [`Debugger`](super::Debugger)'s alone, which sends the ones on its list.
+	pub async fn send_debugger_command(
+		tab: i32,
+		method: &str,
+		params: Value,
+	) -> Result<Value> {
 		let answer = answer(
 			debugger_send(&target(tab)?, method, &to_js(&params)?).await,
 		)?;

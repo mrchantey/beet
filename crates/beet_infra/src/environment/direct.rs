@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 
 /// `direct`: no isolation, its processes started directly on the machine as
 /// arch-config provisions it. Outside the gateway (design item 60), so it
@@ -38,36 +39,88 @@ impl EnvironmentEngineProvider for DirectEngine {
 		spec: &EnvironmentSpec,
 		process: &ChildProcess,
 	) -> SendBoxedFuture<Result<EnvironmentProcess>> {
-		// a scope execs in place, so it starts with the variables and the
-		// directory the process does
-		let place = |started: ChildProcess| {
-			started
-				.with_envs(spec.process_envs(process))
-				.with_cwd(spec.process_cwd(process))
-		};
+		let placed = Self::place(spec, process);
+		Box::pin(async move {
+			let (process, kill, scope) = placed?;
+			Self::spawn(process, kill, true, scope)
+		})
+	}
+
+	fn start_pty(
+		&self,
+		spec: &EnvironmentSpec,
+		process: &ChildProcess,
+		size: PtySize,
+	) -> SendBoxedFuture<Result<PtyProcess>> {
+		let placed = Self::place(spec, process);
+		Box::pin(async move {
+			let (process, kill, scope) = placed?;
+			let mut process = PtyProcess::spawn(process, size)?;
+			process.exit =
+				Box::pin(Self::answer(process.exit, kill, true, scope));
+			process.xok()
+		})
+	}
+}
+
+/// The unit a process runs in and its scope's name.
+type UnitScope = (EnvironmentUnit, SmolStr);
+
+impl DirectEngine {
+	/// `process` as it is started in `spec`, with what kills all it started
+	/// and the scope it runs in. A scope execs in place, so it starts with
+	/// the variables and the directory the process does.
+	fn place(
+		spec: &EnvironmentSpec,
+		process: &ChildProcess,
+	) -> Result<(ChildProcess, KillOnDrop, Option<UnitScope>)> {
 		cfg_if! {
 			if #[cfg(target_os = "linux")] {
 				let unit = EnvironmentUnit::new(spec);
 				let scope = unit.scope(EnvironmentUnit::next_id());
-				let process = place(unit.wrap(&scope, process));
-				let kill = KillOnDrop::command(EnvironmentUnit::kill(&scope));
-				Box::pin(async move {
-					Self::spawn(process, kill?, true, Some((unit, scope)))
-				})
+				let started = unit.wrap(&scope, process);
+				let kill = KillOnDrop::command(EnvironmentUnit::kill(&scope))?;
+				let scope = Some((unit, scope));
 			} else {
-				let process = place(
-					ChildProcess::new(process.command().clone())
-						.with_args(process.args().iter().cloned()),
-				);
-				Box::pin(async move {
-					Self::spawn(process, KillOnDrop::new(|| {}), true, None)
-				})
+				let started = ChildProcess::new(process.command().clone())
+					.with_args(process.args().iter().cloned());
+				let kill = KillOnDrop::new(|| {});
+				let scope = None;
 			}
 		}
+		let started = process
+			.env_removals()
+			.iter()
+			.cloned()
+			.fold(started, ChildProcess::without_env)
+			.with_envs(spec.process_envs(process))
+			.with_cwd(spec.process_cwd(process));
+		(started, kill, scope).xok()
 	}
-}
 
-impl DirectEngine {
+	/// The answer of a process whose `exit` resolves to its code, holding its
+	/// `kill` until then: that code, or its unit's
+	/// [`answer`](EnvironmentUnit::answer) where it runs in a scope. With
+	/// `sweep`, `kill` also runs then, taking what it left running.
+	async fn answer(
+		exit: impl Future<Output = Result<i32>>,
+		kill: KillOnDrop,
+		sweep: bool,
+		scope: Option<UnitScope>,
+	) -> Result<i32> {
+		let code = exit.await?;
+		// read before the sweep, which would leave the scope killed
+		let answer = match scope {
+			Some((unit, scope)) => unit.answer(&scope, code).await,
+			None => code.xok(),
+		};
+		match sweep {
+			true => drop(kill),
+			false => kill.disarm(),
+		}
+		answer
+	}
+
 	/// Spawns `process` as it is, its stdio piped, `kill` held by its exit
 	/// beside the process itself: how every engine driven as a binary starts
 	/// that binary. With `sweep`, `kill` also runs once the process exits,
@@ -78,43 +131,54 @@ impl DirectEngine {
 		process: ChildProcess,
 		kill: KillOnDrop,
 		sweep: bool,
-		scope: Option<(EnvironmentUnit, SmolStr)>,
+		scope: Option<UnitScope>,
 	) -> Result<EnvironmentProcess> {
 		let scope_name = scope.as_ref().map(|(_, scope)| scope.clone());
 		let mut handle = process.spawn_piped()?;
 		let stdin = handle.take_stdin().map(|pipe| Box::new(pipe) as _);
 		let stdout = handle.take_stdout().map(|pipe| Box::new(pipe) as _);
 		let stderr = handle.take_stderr().map(|pipe| Box::new(pipe) as _);
-		EnvironmentProcess::new(stdin, stdout, stderr, async move {
-			let status = handle.status().await?;
-			// a process killed by a signal answers 128 and its number, as a
-			// shell's `$?` does
-			let signal = || {
-				cfg_if! {
-					if #[cfg(unix)] {
-						use std::os::unix::process::ExitStatusExt;
-						status.signal().map(|signal| 128 + signal)
-					} else {
-						None
-					}
-				}
-			};
-			let code = status.code().or_else(signal).unwrap_or(-1);
-			// read before the sweep, which would leave the scope killed
-			let answer = match scope {
-				Some((unit, scope)) => unit.answer(&scope, code).await,
-				None => code.xok(),
-			};
-			match sweep {
-				true => drop(kill),
-				false => kill.disarm(),
-			}
-			answer
-		})
+		let exit =
+			async move { handle.status().await.map(process_ext::exit_code) };
+		EnvironmentProcess::new(
+			stdin,
+			stdout,
+			stderr,
+			Self::answer(exit, kill, sweep, scope),
+		)
 		.xmap(|process| match scope_name {
 			Some(scope) => process.with_scope(scope),
 			None => process,
 		})
 		.xok()
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// A variable a process does without is absent from it in its scope too,
+	/// which starts with this process's own.
+	#[beet_core::test]
+	fn keeps_what_a_process_does_without() {
+		let spec = EnvironmentSpec {
+			environment: Environment::new(
+				"apart",
+				AbsPath::new_unchecked("/tmp"),
+			)
+			.with_env("SHARED", "yes"),
+			fragments: default(),
+			hosts: None,
+		};
+		let process = ChildProcess::new("env").without_env("BEET_TEST_OWN");
+		let (placed, kill, _) = DirectEngine::place(&spec, &process).unwrap();
+		kill.disarm();
+		placed
+			.env_removals()
+			.iter()
+			.any(|key| key == "BEET_TEST_OWN")
+			.xpect_true();
 	}
 }

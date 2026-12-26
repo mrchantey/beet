@@ -30,17 +30,6 @@ impl TableStoreRow for KeptSite {
 }
 
 impl SharedSites {
-	/// The channel the extension's own pages hear that they are to be shown
-	/// again on.
-	pub const CHANNEL: &'static str = "beet:panel";
-
-	/// Have the extension's own pages show themselves again, as what they show
-	/// has changed.
-	pub fn announce() {
-		#[cfg(target_arch = "wasm32")]
-		WebChannel::announce(Self::CHANNEL, WebChannel::WRITTEN);
-	}
-
 	/// Whether `site` is shared.
 	pub fn holds(&self, site: &SitePattern) -> bool {
 		self.find(site).is_some()
@@ -52,12 +41,11 @@ impl SharedSites {
 	}
 
 	/// Run `func` over what is kept of the shared site `site` is one of, the
-	/// site tables ([`SiteTableStore`]) of the package `browser` is of, a
+	/// site tables ([`SharedSiteTableStore`]) of the package `browser` is of, a
 	/// partition of its own.
 	///
-	/// A browser tells of a tab and of its site at once, so a site not yet read is
-	/// waited out. What `func` keeps is removed again where the site was taken back
-	/// while it ran.
+	/// What `func` keeps is removed again where the site was taken back while it
+	/// ran.
 	///
 	/// ## Errors
 	/// Errors where the site is not shared, before `func` runs or after, and as
@@ -70,12 +58,8 @@ impl SharedSites {
 	where
 		Fut: Future<Output = Result<T>>,
 	{
-		let kept = SiteTableStore::resolve(browser).await?;
-		let mut backoff = Backoff::default().with_max_attempts(5).stream();
-		let mut sites = browser.get_cloned::<Self>().await?;
-		while !sites.holds(site) && backoff.next().await.is_some() {
-			sites = browser.get_cloned::<Self>().await?;
-		}
+		let kept = SharedSiteTableStore::resolve(browser).await?;
+		let sites = browser.get_cloned::<Self>().await?;
 		let Some(shared) = sites.find(site) else {
 			bevybail!("{site} is not shared with this extension");
 		};
@@ -126,12 +110,17 @@ impl SharedSites {
 mod follow {
 	use super::*;
 	use crate::extension::ExtensionApi;
+	use crate::extension::KnownSites;
 	use beet_core::exports::async_channel;
 
 	impl SharedSites {
 		/// Keep these on the entity of `browser`, and the pages of each telling
-		/// this extension as they load, for as long as it is there.
-		pub(crate) async fn follow(browser: AsyncEntity) -> Result {
+		/// this extension as they load, for as long as it is there. Each is
+		/// `known` once it is on the entity.
+		pub(crate) async fn follow(
+			browser: AsyncEntity,
+			known: KnownSites,
+		) -> Result {
 			let (ticker, ticks) = async_channel::bounded(1);
 			// the first look is owed at once
 			ticker.try_send(()).ok();
@@ -146,22 +135,42 @@ mod follow {
 					.map(|site| SitePattern::parse(site))
 					.collect::<Result<Vec<_>>>()?
 					.xmap(Self);
-				match SiteTableStore::resolve(&browser).await {
-					Ok(tables) => {
-						shared.note(&tables).await?;
-						// told of before any is cleared, see `with_tables`
-						browser.insert(shared.clone()).await?;
-						shared.clear_others(&tables).await?;
-					}
-					// an entry keeping nothing declares no tables
+				let tables = Self::tables(&browser).await;
+				if let Ok(Some(tables)) = &tables {
+					shared.note(tables).await?;
+				}
+				// told of before any is cleared, see `with_tables`
+				browser.insert(shared.clone()).await?;
+				known.set(shared.clone());
+				match tables {
+					Ok(Some(tables)) => shared.clear_others(&tables).await?,
+					Ok(None) => {}
+					// what a site taken back had may be there still
 					Err(err) => {
-						debug!("keeping nothing of any site: {err}");
-						browser.insert(shared).await?;
+						browser.world().handle_command_error::<Self>(err).await
 					}
 				}
-				Self::announce();
+				ExtensionPanel::show_again();
 			}
 			Ok(())
+		}
+
+		/// The tables of its package's shared sites, `None` where the entry
+		/// declares none and so keeps nothing.
+		async fn tables(browser: &AsyncEntity) -> Result<Option<TableStore>> {
+			type Tables<'w, 's> =
+				DesignatedTablesQuery<'w, 's, SharedSiteTableStore>;
+			let is_declared = browser
+				.with_state::<Tables, _>(|entity, tables| {
+					tables.designated(entity).is_some()
+				})
+				.await?;
+			match is_declared {
+				true => {
+					SharedSiteTableStore::resolve(browser).await?.xsome().xok()
+				}
+				false => None.xok(),
+			}
 		}
 	}
 }
@@ -182,7 +191,7 @@ mod test {
 		let mut world = (AsyncPlugin, StorePlugin).into_world();
 		let tables = TableStore::new(InMemoryTableStore::new());
 		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
-		world.spawn((ChildOf(root), tables.clone(), SiteTableStore));
+		world.spawn((ChildOf(root), tables.clone(), SharedSiteTableStore));
 		let browser =
 			world.spawn((ChildOf(root), sites([GARDEN, MARKET]))).id();
 		(world, browser, tables)

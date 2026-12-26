@@ -12,6 +12,8 @@ impl ExtensionScripts {
 		"// What a page may be asked, written by `beet build-extension`.\n";
 	const PAGE: &'static str = include_str!("../../static/page.js");
 	const PAGE_REALM: &'static str = include_str!("../../static/page_realm.js");
+	/// The site a page is on, as `ExtensionTabs` spells one.
+	const SITE: &'static str = "`${location.protocol}//${location.hostname}/*`";
 	const BACKGROUND: &'static str = include_str!("../../static/background.js");
 	const PANEL: &'static str = include_str!("../../static/panel.js");
 	const PANEL_HTML: &'static str = include_str!("../../static/panel.html");
@@ -19,6 +21,7 @@ impl ExtensionScripts {
 	/// `page.js`, a page's half, put into one as it is first asked something.
 	pub fn page() -> String {
 		Self::PAGE
+			.replace("BEET_SITE", Self::SITE)
 			.replace("BEET_PLAIN", PageFunction::PLAIN.source())
 			.replace("BEET_FIND_TEXT", Locator::FIND_TEXT.source())
 			.replace("BEET_SYNTHETIC_INPUT", InputAction::SYNTHETIC.source())
@@ -39,6 +42,7 @@ impl ExtensionScripts {
 					source = function.source(),
 					page_realm = Self::PAGE_REALM
 						.trim_end()
+						.replace("BEET_SITE", Self::SITE)
 						.replace("BEET_PLAIN", PageFunction::PLAIN.source())
 						.replace("BEET_FUNCTION", function.source()),
 				)
@@ -51,7 +55,7 @@ impl ExtensionScripts {
 
 	/// `panel.js`, the panel's half, showing it again as the world says to.
 	pub fn panel() -> String {
-		Self::PANEL.replace("BEET_CHANNEL", SharedSites::CHANNEL)
+		Self::PANEL.replace("BEET_CHANNEL", ExtensionPanel::CHANNEL)
 	}
 
 	/// `panel.html`, the page a browser opens the panel at.

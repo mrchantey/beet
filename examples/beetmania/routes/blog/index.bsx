@@ -4,8 +4,10 @@ the posts in this document's folder, newest first. The `{DocMeta{..}}` spread
 is the page's metadata, what frontmatter is to a markdown page, its `created`
 the date of the folder's announcement, and the heading is written here because
 a folder's index takes no `FrontmatterBody` from its route, declaring none.
+The `{FolderMeta{..}}` dates each post's announcement the day it goes out, so
+an old post is announced as news.
 -->
-<Entity {DocMeta{title: "The Beetmania Almanac", description: "News, harvests and the odd experiment from the Beetmania patch.", created: "2025-03-14"}} {RouteMeta{sidebar_label: "Almanac", order: 2, expanded: true}}>
+<Entity {DocMeta{title: "The Beetmania Almanac", description: "News, harvests and the odd experiment from the Beetmania patch.", created: "2025-03-14"}} {RouteMeta{sidebar_label: "Almanac", order: 2, expanded: true}} {FolderMeta{announce_date: AnnounceDate::Posted}}>
 	<h1>The Beetmania Almanac</h1>
 	<p>News, harvests and the odd experiment from the Beetmania patch, also published on Bluesky.</p>
 	<FolderIndex sort="order desc"/>

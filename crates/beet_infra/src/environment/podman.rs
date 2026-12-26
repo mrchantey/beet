@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 
 /// `container`: rootless podman, driven as a binary (design item 50). Its own
 /// tools from an image built off the environment's fragments, the machine's
@@ -100,6 +101,10 @@ impl EnvironmentEngineProvider for PodmanEngine {
 	fn limits(&self) -> EngineLimits {
 		EngineLimits {
 			no_subordinate_ids: true,
+			// the terminal would be the podman client's, its bytes and size
+			// passed on by the container's monitor and a signal to the
+			// foreground job reaching the client in place of the job
+			no_terminal: true,
 			..default()
 		}
 	}
@@ -154,5 +159,19 @@ impl EnvironmentEngineProvider for PodmanEngine {
 				})
 			}
 		}
+	}
+
+	fn start_pty(
+		&self,
+		spec: &EnvironmentSpec,
+		_process: &ChildProcess,
+		_size: PtySize,
+	) -> SendBoxedFuture<Result<PtyProcess>> {
+		let name = spec.name().to_string();
+		Box::pin(async move {
+			bevybail!(
+				"environment {name} is a container, which holds no terminal"
+			)
+		})
 	}
 }

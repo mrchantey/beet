@@ -18,7 +18,10 @@
 //! | --- | --- | --- | --- |
 //! | [`DirectEngine`] | `direct`, the machine as it is | verifying its tools | a closed network, a read only share, a mask |
 //! | [`HakoniwaEngine`] | `sandbox`, linked | verifying its tools | nothing |
-//! | [`PodmanEngine`] | `container`, driven as a binary | building its image | subordinate ids |
+//! | [`PodmanEngine`] | `container`, driven as a binary | building its image | subordinate ids, a terminal |
+//!
+//! A PTY session opened beneath an environment, ie a `<Shell/>`'s, runs in it
+//! on a pseudoterminal ([`EnvironmentEngine::start_pty`]).
 //!
 //! [`ProvisionEnvironment`] and [`RunInEnvironment`] are the routes over
 //! whichever environment they sit beneath, resolved by [`EnvironmentQuery`],

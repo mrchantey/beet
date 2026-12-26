@@ -23,6 +23,8 @@
 //!   a real browser driven from outside.
 //! - `WindowPage`, wasm: the window this runtime runs in or a frame of it,
 //!   driven from inside.
+//! - `ExtensionPage`, `beet_browser`'s: a tab of the browser this runtime is an
+//!   extension of.
 //!
 //! What one may lack is a [`PageAbility`], asked with [`Page::supports`]. A
 //! caller names no provider, so what it does without one is its own to say,
@@ -33,8 +35,8 @@
 //!
 //! What a page is asked to run is a [`PageFunction`], declared beside its
 //! caller, so a provider may hold every function it will ever call. Text sent
-//! to run is [`Page::evaluate`], which only a provider driving the browser
-//! from outside has, [`PageAbility::Evaluate`]: a test's to use, never an
+//! to run is [`Page::evaluate`], which no browser lets an extension do, so an
+//! ability of its own, [`PageAbility::Evaluate`]: a test's to use, never an
 //! adapter's.
 //!
 //! # Realms

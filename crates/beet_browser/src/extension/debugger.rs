@@ -20,14 +20,24 @@ use wasm_bindgen_futures::spawn_local;
 pub(crate) struct Debugger;
 
 /// A tab the debugger holds.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 struct HeldTab {
 	/// The site it was taken hold of on.
-	site: SmolStr,
+	site: SitePattern,
 	/// Where the pointer is, in css px of the viewport.
 	pointer: (f64, f64),
 	/// Each modifier held, as the protocol sums them.
 	modifiers: i64,
+}
+
+impl HeldTab {
+	fn new(page: &ExtensionPage) -> Self {
+		Self {
+			site: page.site().clone(),
+			pointer: default(),
+			modifiers: 0,
+		}
+	}
 }
 
 thread_local! {
@@ -91,9 +101,10 @@ impl Debugger {
 			);
 		}
 		Self::hold(page).await?;
-		let answer = ExtensionApi::debug(page.tab(), method, params)
-			.await
-			.map_err(Self::refusal)?;
+		let answer =
+			ExtensionApi::send_debugger_command(page.tab(), method, params)
+				.await
+				.map_err(Self::refusal)?;
 		// what it read is of the page only while the tab is still there, and
 		// input may be what sent it elsewhere
 		if !method.starts_with("Input.") {
@@ -136,25 +147,20 @@ impl Debugger {
 		let held =
 			HELD.with_borrow(|held| held.get(&tab).map(|tab| tab.site.clone()));
 		match held {
-			Some(site) if site == page.site() => return Ok(()),
+			Some(site) if &site == page.site() => return Ok(()),
 			Some(_) => Self::let_go(tab).await,
 			None => {}
 		}
 		Self::listen();
 		ExtensionApi::attach_debugger(tab).await?;
-		HELD.with_borrow_mut(|held| {
-			held.insert(tab, HeldTab {
-				site: page.site().into(),
-				..default()
-			})
-		});
+		HELD.with_borrow_mut(|held| held.insert(tab, HeldTab::new(page)));
 		// gone meanwhile, before anything was listening for it
 		if let Err(err) = page.require_here().await {
 			Self::let_go(tab).await;
 			return Err(err);
 		}
 		// so a tab behind the user's takes input as the one in front does
-		ExtensionApi::debug(
+		ExtensionApi::send_debugger_command(
 			tab,
 			"Emulation.setFocusEmulationEnabled",
 			value!({ "enabled": true }),
@@ -180,7 +186,7 @@ impl Debugger {
 		});
 		listeners.push(ExtensionApi::on_debugger_detached(|tab| {
 			HELD.with_borrow_mut(|held| held.remove(&tab));
-			SharedSites::announce();
+			ExtensionPanel::show_again();
 		}));
 		LISTENERS.set(listeners);
 	}
@@ -257,7 +263,7 @@ impl Debugger {
 	) -> T {
 		HELD.with_borrow_mut(|held| match held.get_mut(&page.tab()) {
 			Some(held) => func(held),
-			None => func(&mut default()),
+			None => func(&mut HeldTab::new(page)),
 		})
 	}
 

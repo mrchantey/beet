@@ -33,6 +33,26 @@ pub struct FolderMeta {
 	/// less than a top-level post, a tool either way (the publishing docs,
 	/// `site/routes/docs/publishing.md`, "Threads").
 	pub threaded_announce: bool,
+	/// What dates the announcement of each item in the folder, by variant
+	/// name, ie `announce_date = "posted"`. The folder's own announcement
+	/// is dated by the folder listing it.
+	pub announce_date: AnnounceDate,
+}
+
+/// What an announcement is dated, which is where an AppView places it in a
+/// feed: a catalog's items are history, dated when they were written, a
+/// blog's are news, dated when they go out (the publishing docs,
+/// `site/routes/docs/publishing.md`, "What dates an announcement").
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum AnnounceDate {
+	/// When the item was written, its `created`: an older one reaches no
+	/// follower's timeline, and is never reposted.
+	#[default]
+	Created,
+	/// When it was posted, however long ago the item was written.
+	Posted,
 }
 
 impl FolderMeta {
@@ -69,7 +89,7 @@ mod test {
 			("site/main.bsx", "<main/>"),
 			(
 				"site/presentations/index.md",
-				"+++\ntitle = \"Presentations\"\n\n[FolderMeta]\nthreaded_announce = true\n+++\n\n# Presentations",
+				"+++\ntitle = \"Presentations\"\n\n[FolderMeta]\nthreaded_announce = true\nannounce_date = \"posted\"\n+++\n\n# Presentations",
 			),
 		])
 		.await;
@@ -93,6 +113,7 @@ mod test {
 			.unwrap()
 			.xpect_eq(FolderMeta {
 				threaded_announce: true,
+				announce_date: AnnounceDate::Posted,
 			});
 	}
 }

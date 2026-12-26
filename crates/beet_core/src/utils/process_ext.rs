@@ -32,6 +32,22 @@ pub fn exit(exit_code: i32) {
 	}
 }
 
+/// The exit code `status` stands for, 128 and the signal's number for a
+/// process a signal killed, as a shell's `$?` answers, and -1 where it says
+/// neither.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn exit_code(status: std::process::ExitStatus) -> i32 {
+	cfg_if! {
+		if #[cfg(unix)] {
+			use std::os::unix::process::ExitStatusExt;
+			let signal = status.signal().map(|signal| 128 + signal);
+		} else {
+			let signal = None;
+		}
+	}
+	status.code().or(signal).unwrap_or(-1)
+}
+
 /// This test binary run again as a child with `args`, ie a test name and a
 /// marker flag, for a test that needs a second process.
 ///

@@ -1,0 +1,732 @@
+use crate::prelude::*;
+use async_channel::Receiver;
+use async_channel::Sender;
+use beet_core::prelude::*;
+use bevy::app::AppExit;
+use bevy::ecs::schedule::common_conditions;
+use bytes::Bytes;
+use futures_lite::AsyncReadExt;
+use futures_lite::AsyncWriteExt;
+use futures_lite::future;
+use std::sync::Arc;
+
+/// A program this runtime runs on a pseudoterminal and keeps running with
+/// nothing showing it, spawned by [`PtySession::spawn`] as an entity of its
+/// own, a child of nothing that shows it.
+///
+/// | Component | Holds |
+/// | --- | --- |
+/// | [`PtySessionKey`] | what names it, never given to another |
+/// | [`PtySessionOwner`] | whose it is, the one caller it answers |
+/// | [`PtySessionProcess`] | its program |
+/// | [`PtySessionState`] | whether it runs, and how it ended |
+/// | [`PtySize`] | its terminal's size as applied |
+/// | [`PtyLog`] | all it printed, numbered |
+///
+/// It ends when its program exits, when its owner ends it
+/// ([`end`](Self::end)) and when the runtime stops, each time with every job
+/// the program started. Despawning it kills them at once. One whose program
+/// exited stays [`KEPT`](Self::KEPT) for a reader that was away, or until
+/// its owner ends it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+#[require(PtySessionState, PtySize)]
+pub struct PtySession;
+
+/// What names a [`PtySession`]. A timestamp this runtime mints once, so one
+/// kept past its session's end names nothing, in this runtime or a later
+/// one, rather than whatever was opened since.
+#[derive(
+	Debug, Clone, Copy, PartialEq, Eq, Hash, Deref, Component, Reflect,
+)]
+#[component(immutable)]
+#[reflect(Component)]
+pub struct PtySessionKey(Tid);
+
+/// Whose a [`PtySession`] is: whoever opened it.
+#[derive(Debug, Clone, PartialEq, Eq, Deref, Component)]
+#[component(immutable)]
+pub struct PtySessionOwner(Caller);
+
+/// Whether a [`PtySession`]'s program runs.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub enum PtySessionState {
+	/// It runs.
+	#[default]
+	Running,
+	/// It has exited, and its jobs with it.
+	Ended {
+		/// How.
+		exit: PtyExit,
+		/// When.
+		ended: Timestamp,
+	},
+}
+
+/// The program of a [`PtySession`], held by the task passing its bytes
+/// between it and the session, which removing this ends.
+#[derive(Component)]
+pub struct PtySessionProcess {
+	/// Its process id, where it is a process of this machine.
+	pid: Option<u32>,
+	/// Its command, as it may be shown.
+	command: SmolStr,
+	control: Arc<dyn PtyControl>,
+	/// What is typed, taken in order.
+	input: Sender<Bytes>,
+	/// Closed once the program has ended and the session says so.
+	ended: Receiver<()>,
+	/// Holds the program, ending it as it drops.
+	_task: AsyncTask,
+}
+
+/// Tells a log how its session ended as the task feeding it stops, however
+/// it does, so a reader of a session despawned is not left waiting.
+struct TellEnd {
+	log: PtyLog,
+	exit: PtyExit,
+}
+
+impl Drop for TellEnd {
+	fn drop(&mut self) {
+		self.log
+			.push(PtyEvent::Ended(core::mem::take(&mut self.exit)));
+	}
+}
+
+impl PtySessionKey {
+	/// The key written as `text`.
+	pub fn parse(text: &str) -> Result<Self> {
+		Tid::parse(text)?.xmap(Self).xok()
+	}
+}
+
+impl core::fmt::Display for PtySessionKey {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		self.0.fmt(f)
+	}
+}
+
+impl PtySessionProcess {
+	/// How many writes wait for a program not reading them.
+	const TYPED: usize = 64;
+	/// The most bytes read at once.
+	const CHUNK: usize = 16 * 1024;
+
+	/// Start passing bytes between `process` and the session at `entity`.
+	fn new(
+		entity: &mut EntityWorldMut,
+		log: PtyLog,
+		command: SmolStr,
+		process: PtyProcess,
+	) -> Self {
+		let (input, typed) = async_channel::bounded(Self::TYPED);
+		let (ending, ended) = async_channel::bounded(1);
+		// made here, since a task may be cancelled before it first runs
+		let tell_end = TellEnd {
+			log,
+			exit: default(),
+		};
+		Self {
+			pid: process.pid,
+			command,
+			control: process.control.clone(),
+			input,
+			ended,
+			_task: entity.run_task(move |entity| {
+				Self::hold(entity, tell_end, process, typed, ending)
+			}),
+		}
+	}
+
+	/// The program's process id, where it is a process of this machine.
+	pub fn pid(&self) -> Option<u32> { self.pid }
+
+	/// The command that started it.
+	pub fn command(&self) -> &SmolStr { &self.command }
+
+	/// Passes bytes between the program and its session until it exits, then
+	/// tells its end to the log and the entity, and drops `ending`.
+	async fn hold(
+		entity: AsyncEntity,
+		mut tell_end: TellEnd,
+		process: PtyProcess,
+		typed: Receiver<Bytes>,
+		ending: Sender<()>,
+	) {
+		let log = tell_end.log.clone();
+		let PtyProcess {
+			mut output,
+			mut input,
+			exit,
+			..
+		} = process;
+		let read = async {
+			let mut buffer = vec![0u8; Self::CHUNK];
+			loop {
+				match output.read(&mut buffer).await {
+					Ok(0) => break,
+					Ok(read) => log.push(PtyEvent::Output(
+						Bytes::copy_from_slice(&buffer[..read]),
+					)),
+					Err(err) => {
+						warn!("a PTY session's output was lost: {err}");
+						break;
+					}
+				}
+				// a program that never stops printing is always ready
+				async_ext::yield_now().await;
+			}
+		};
+		// a program that has closed its terminal is typed nothing more, and
+		// what waits is refused as the channel closes
+		let write = async move {
+			while let Ok(bytes) = typed.recv().await {
+				if input.write_all(&bytes).await.is_err()
+					|| input.flush().await.is_err()
+				{
+					break;
+				}
+			}
+			drop(typed);
+			future::pending().await
+		};
+		let (exit, ()) = future::or(future::zip(exit, read), write).await;
+		let exit = PtyExit::of(exit);
+		tell_end.exit = exit.clone();
+		// told on the session first, so whoever reads its end finds it there,
+		// and one despawned is gone already
+		entity
+			.insert(PtySessionState::Ended {
+				exit,
+				ended: Timestamp::now(),
+			})
+			.await
+			.ok();
+		drop(tell_end);
+		drop(ending);
+	}
+}
+
+impl PtySession {
+	/// How long a session whose program exited is kept.
+	pub const KEPT: Duration = Duration::from_mins(10);
+
+	/// Hold `process`, started as `command` on a terminal of `size`, as a
+	/// session of `owner`'s keeping at most `history` bytes of what it
+	/// prints.
+	pub fn spawn(
+		world: &mut World,
+		owner: Caller,
+		command: impl Into<SmolStr>,
+		size: PtySize,
+		history: usize,
+		process: PtyProcess,
+	) -> (Entity, PtySessionKey) {
+		let key = PtySessionKey(Tid::now());
+		let log = PtyLog::new(history);
+		log.push(PtyEvent::Resized(size));
+		let mut entity =
+			world.spawn((Self, key, PtySessionOwner(owner), size, log.clone()));
+		let process =
+			PtySessionProcess::new(&mut entity, log, command.into(), process);
+		entity.insert(process);
+		(entity.id(), key)
+	}
+
+	/// Type `bytes` to the program at `session`, waiting where it has yet to
+	/// read what was typed before.
+	///
+	/// ## Errors
+	/// Errors where the program has ended.
+	pub async fn write(session: &AsyncEntity, bytes: Bytes) -> Result {
+		let input = session
+			.get::<PtySessionProcess, _>(|process| process.input.clone())
+			.await?;
+		input
+			.send(bytes)
+			.await
+			.map_err(|_| bevyhow!("the session's program has ended"))
+	}
+
+	/// Give `session`'s terminal `size`, told to its program and numbered in
+	/// its log.
+	///
+	/// ## Errors
+	/// Errors where the terminal is gone.
+	pub async fn resize(session: &AsyncEntity, size: PtySize) -> Result {
+		session
+			.with(move |mut session| -> Result {
+				if let PtySessionState::Ended { .. } =
+					session.get_or_else::<PtySessionState>()?
+				{
+					bevybail!("the session's program has ended");
+				}
+				session
+					.get_or_else::<PtySessionProcess>()?
+					.control
+					.resize(size)?;
+				session
+					.get_or_else::<PtyLog>()?
+					.push(PtyEvent::Resized(size));
+				session.insert(size);
+				OK
+			})
+			.await?
+	}
+
+	/// End `session`: its program and every job it started, then the session
+	/// itself, a reader of it given the last of the output first.
+	///
+	/// ## Errors
+	/// Errors where a process outlives being killed, the session then left
+	/// as it is.
+	pub async fn end(session: &AsyncEntity) -> Result {
+		let (control, ended) = session
+			.get::<PtySessionProcess, _>(|process| {
+				(process.control.clone(), process.ended.clone())
+			})
+			.await?;
+		if !ended.is_closed() {
+			control.end().await?;
+			ended.recv().await.ok();
+		}
+		// another asking to end it may have despawned it first
+		session.despawn().await.ok();
+		OK
+	}
+
+	/// System: let go of each session that ended [`KEPT`](Self::KEPT) ago.
+	fn forget_ended(
+		sessions: Populated<(Entity, &PtySessionState), With<Self>>,
+		mut commands: Commands,
+	) {
+		let before = Timestamp::now() - Self::KEPT;
+		for (entity, _) in sessions.iter().filter(|(_, state)| {
+			matches!(state, PtySessionState::Ended { ended, .. } if *ended < before)
+		}) {
+			commands.entity(entity).try_despawn();
+		}
+	}
+
+	/// System: end every session as the runtime stops, before its process
+	/// exits, since an exit runs no destructor.
+	fn end_all(sessions: Populated<&PtySessionProcess>) {
+		let ends = sessions
+			.iter()
+			.filter(|process| !process.ended.is_closed())
+			.map(|process| process.control.end())
+			.collect::<Vec<_>>();
+		for ended in async_ext::block_on(async_ext::join_all(ends)) {
+			if let Err(err) = ended {
+				warn!("a PTY session outlived its runtime: {err}");
+			}
+		}
+	}
+}
+
+/// Finds the [`PtySession`]s a caller owns, the one way a caller's request
+/// reaches one.
+#[derive(SystemParam)]
+pub struct PtySessionQuery<'w, 's> {
+	sessions: Query<
+		'w,
+		's,
+		(
+			Entity,
+			&'static PtySessionKey,
+			&'static PtySessionOwner,
+			&'static PtySessionProcess,
+			&'static PtySessionState,
+			&'static PtySize,
+			&'static PtyLog,
+		),
+		With<PtySession>,
+	>,
+}
+
+/// One [`PtySession`] as its owner is told of it.
+#[derive(Debug, Clone, PartialEq, Reflect, Serialize, Deserialize)]
+#[reflect(Serialize, Deserialize)]
+pub struct PtySessionInfo {
+	/// What names it.
+	pub key: Tid,
+	/// The command its program was started as.
+	pub command: SmolStr,
+	/// Its program's process id, where it runs and is a process of this
+	/// machine.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pid: Option<u32>,
+	/// Its terminal's size.
+	pub size: PtySize,
+	/// The number of the last entry of its log.
+	pub latest: u64,
+	/// How it ended, `None` while it runs.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub ended: Option<PtyExit>,
+}
+
+impl PtySessionQuery<'_, '_> {
+	/// The session `key` names, where it is `caller`'s: one of another's is
+	/// refused as one that never was, telling nobody what others run. An
+	/// anonymous caller owns none, being whoever asks.
+	pub fn owned(&self, caller: &Caller, key: PtySessionKey) -> Result<Entity> {
+		self.sessions
+			.iter()
+			.find(|session| {
+				*session.1 == key && Self::is_owner(caller, session.2)
+			})
+			.map(|session| session.0)
+			.ok_or_else(|| {
+				HttpError::new(
+					StatusCode::NOT_FOUND,
+					format!("{caller} holds no PTY session {key}"),
+				)
+				.into()
+			})
+	}
+
+	/// Every session of `caller`'s, oldest first.
+	pub fn list(&self, caller: &Caller) -> Vec<PtySessionInfo> {
+		let mut sessions = self
+			.sessions
+			.iter()
+			.filter(|session| Self::is_owner(caller, session.2))
+			.map(|(_, key, _, process, state, size, log)| PtySessionInfo {
+				key: **key,
+				command: process.command.clone(),
+				// an ended program's may name another by now
+				pid: process.pid.filter(|_| *state == PtySessionState::Running),
+				size: *size,
+				latest: log.entries().last_seq(),
+				ended: match state {
+					PtySessionState::Running => None,
+					PtySessionState::Ended { exit, .. } => Some(exit.clone()),
+				},
+			})
+			.collect::<Vec<_>>();
+		sessions.sort_by_key(|session| session.key);
+		sessions
+	}
+
+	fn is_owner(caller: &Caller, owner: &PtySessionOwner) -> bool {
+		*caller != Caller::Anonymous && **owner == *caller
+	}
+}
+
+/// Ends each [`PtySession`] with the runtime, and forgets one that ended.
+#[derive(Default)]
+pub struct PtySessionPlugin;
+
+impl Plugin for PtySessionPlugin {
+	fn build(&self, app: &mut App) {
+		app.register_type::<PtySession>()
+			.register_type::<PtySessionKey>()
+			.register_type::<PtySessionState>()
+			.register_type::<PtySize>()
+			.add_systems(Update, PtySession::forget_ended)
+			.add_systems(
+				Last,
+				PtySession::end_all
+					.before(AppExitSet)
+					.run_if(common_conditions::on_message::<AppExit>),
+			);
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use bytes::Bytes;
+
+	/// Drives `func` over a world of sessions, with one of `ada`'s whose
+	/// program is scripted.
+	async fn with_script<Out: 'static>(
+		history: usize,
+		func: impl 'static + AsyncFnOnce(AsyncEntity, ScriptedPty, PtyLog) -> Out,
+	) -> Out {
+		let mut world = (AsyncPlugin, PtySessionPlugin).into_world();
+		world
+			.run_async_local_then(async move |world| {
+				let (process, script) = ScriptedPty::new();
+				let (entity, log) = world
+					.with(move |world: &mut World| {
+						let (entity, _) = PtySession::spawn(
+							world,
+							account("ada"),
+							"script",
+							default(),
+							history,
+							process,
+						);
+						let log = world.entity(entity).get::<PtyLog>();
+						(entity, log.unwrap().clone())
+					})
+					.await;
+				func(world.entity(entity), script, log).await
+			})
+			.await
+	}
+
+	fn account(name: &str) -> Caller {
+		Did::parse(&format!("did:web:{name}.example"))
+			.unwrap()
+			.xmap(Caller::Account)
+	}
+
+	/// What `reader` is given until it has `count` entries or its last.
+	async fn read(reader: &mut PtyLogReader, count: usize) -> Vec<PtyEntry> {
+		let mut entries = Vec::new();
+		while entries.len() < count
+			&& let Some(LogRead::Entries(read)) = reader.next().await.unwrap()
+		{
+			entries.extend(read);
+		}
+		entries
+	}
+
+	/// What the program prints and each size applied are one order, read by
+	/// two readers alike, one away while it was told.
+	#[beet_core::test]
+	async fn numbers_output_and_sizes_together() {
+		with_script(PtyLog::DEFAULT_BOUND, async |session, script, log| {
+			let size = PtySize::new(100, 30).unwrap();
+			let mut watching = log.subscribe(None);
+			script.print("one");
+			read(&mut watching, 1).await[0].seq.xpect_eq(2);
+			PtySession::resize(&session, size).await.unwrap();
+			script.resized().await.xpect_eq(Some(size));
+			script.print("two");
+			let watched = read(&mut watching, 2).await;
+			watched
+				.iter()
+				.map(|entry| &entry.event)
+				.collect::<Vec<_>>()
+				.xpect_eq(vec![
+					&PtyEvent::Resized(size),
+					&PtyEvent::Output("two".into()),
+				]);
+			read(&mut log.subscribe(Some(2)), 2).await.xpect_eq(watched);
+			session
+				.get_cloned::<PtySize>()
+				.await
+				.unwrap()
+				.xpect_eq(size);
+			PtySession::write(&session, Bytes::from_static(&[0, 3, 255]))
+				.await
+				.unwrap();
+			script
+				.typed()
+				.await
+				.unwrap()
+				.to_vec()
+				.xpect_eq(vec![0, 3, 255]);
+		})
+		.await;
+	}
+
+	/// A program's exit ends its session with the last of its output read,
+	/// which then takes nothing typed and no size, and stays to be read.
+	#[beet_core::test]
+	async fn ends_with_its_program() {
+		with_script(PtyLog::DEFAULT_BOUND, async |session, script, log| {
+			script.print("last");
+			script.exit(3);
+			let exit = PtyExit {
+				code: Some(3),
+				failure: None,
+			};
+			read(&mut log.subscribe(Some(1)), 9)
+				.await
+				.into_iter()
+				.map(|entry| entry.event)
+				.collect::<Vec<_>>()
+				.xpect_eq(vec![
+					PtyEvent::Output("last".into()),
+					PtyEvent::Ended(exit.clone()),
+				]);
+			PtySession::write(&session, "x".into())
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("has ended");
+			let info = session
+				.with_state::<PtySessionQuery, _>(|_, sessions| {
+					sessions.list(&account("ada"))
+				})
+				.await
+				.unwrap();
+			info[0].ended.xpect_eq(Some(exit));
+			PtySession::end(&session).await.unwrap();
+			session.is_alive().await.xpect_false();
+		})
+		.await;
+	}
+
+	/// A session ended by its owner, and one despawned, each tell a reader
+	/// so.
+	#[beet_core::test]
+	async fn tells_a_reader_its_end() {
+		for is_ended in [true, false] {
+			with_script(
+				PtyLog::DEFAULT_BOUND,
+				async move |session, _script, log| {
+					let mut reader = log.subscribe(Some(1));
+					match is_ended {
+						true => PtySession::end(&session).await.unwrap(),
+						false => session.despawn().await.unwrap(),
+					}
+					let entries = read(&mut reader, 9).await;
+					entries.len().xpect_eq(1);
+					matches!(entries[0].event, PtyEvent::Ended(_)).xpect_true();
+				},
+			)
+			.await;
+		}
+	}
+
+	/// REGRESSION: a session despawned before its task first ran told its
+	/// reader nothing, which waited for good.
+	#[beet_core::test]
+	async fn tells_the_end_of_one_never_begun() {
+		let mut world = (AsyncPlugin, PtySessionPlugin).into_world();
+		let (process, _script) = ScriptedPty::new();
+		let (session, _) = PtySession::spawn(
+			&mut world,
+			Caller::Package,
+			"script",
+			default(),
+			PtyLog::DEFAULT_BOUND,
+			process,
+		);
+		let log = world.entity(session).get::<PtyLog>().unwrap().clone();
+		world.despawn(session);
+		world
+			.run_async_local_then(async move |_| {
+				read(&mut log.subscribe(Some(1)), 1).await
+			})
+			.await[0]
+			.event
+			.xpect_eq(PtyEvent::Ended(default()));
+	}
+
+	/// A program printing past what is kept is never held up, its reader told
+	/// what it missed.
+	#[beet_core::test]
+	async fn keeps_the_newest() {
+		with_script(4 * 1024, async |_session, script, log| {
+			let mut slow = log.subscribe(Some(0));
+			read(&mut slow, 1).await[0].seq.xpect_eq(1);
+			for i in 0..100 {
+				script.print(vec![i; 1024]);
+			}
+			script.exit(0);
+			// its first size, what it printed and its end
+			poll_ext::poll(|| {
+				match log.entries().last_seq() {
+					102 => ControlFlow::Break(()),
+					_ => ControlFlow::Continue(()),
+				}
+				.xok()
+			})
+			.await
+			.unwrap();
+			let Some(LogRead::TooSlow { oldest }) = slow.next().await.unwrap()
+			else {
+				panic!("the reader was passed by");
+			};
+			slow.next().await.unwrap().xpect_none();
+			let Some(LogRead::Outdated { oldest: told }) =
+				log.subscribe(Some(5)).next().await.unwrap()
+			else {
+				panic!("the cursor is outdated");
+			};
+			told.xpect_eq(oldest);
+			(oldest > 90).xpect_true();
+		})
+		.await;
+	}
+
+	/// A session is ended before its runtime's process exits, and one whose
+	/// program exited is let go of in time.
+	#[beet_core::test]
+	fn ends_with_its_runtime() {
+		let mut app = App::new();
+		app.add_plugins((AsyncPlugin, PtySessionPlugin));
+		let (process, script) = ScriptedPty::new();
+		PtySession::spawn(
+			app.world_mut(),
+			Caller::Package,
+			"script",
+			default(),
+			PtyLog::DEFAULT_BOUND,
+			process,
+		);
+		app.update();
+		script.is_ended().xpect_false();
+		app.world_mut().write_message(AppExit::Success);
+		app.update();
+		script.is_ended().xpect_true();
+
+		#[cfg(all(feature = "fs", target_os = "linux"))]
+		{
+			let process =
+				ChildProcess::new("sh").with_args(["-c", "sleep 1013 & wait"]);
+			let process = PtyProcess::spawn(process, default()).unwrap();
+			let stat = format!("/proc/{}/stat", process.pid.unwrap());
+			PtySession::spawn(
+				app.world_mut(),
+				Caller::Package,
+				"sh",
+				default(),
+				PtyLog::DEFAULT_BOUND,
+				process,
+			);
+			app.update();
+			fs_ext::exists(&stat).unwrap().xpect_true();
+			app.world_mut().write_message(AppExit::Success);
+			app.update();
+			fs_ext::read_to_string(&stat)
+				.is_ok_and(|stat| !stat.contains(") Z"))
+				.xpect_false();
+		}
+
+		let ended = |ago: Duration| PtySessionState::Ended {
+			exit: default(),
+			ended: Timestamp::now() - ago,
+		};
+		let world = app.world_mut();
+		let recent = world.spawn((PtySession, ended(default()))).id();
+		let past = PtySession::KEPT + Duration::from_secs(1);
+		let old = world.spawn((PtySession, ended(past))).id();
+		app.update();
+		app.world().get_entity(recent).is_ok().xpect_true();
+		app.world().get_entity(old).is_err().xpect_true();
+	}
+
+	/// A session is found by its owner alone, and by nobody unnamed.
+	#[beet_core::test]
+	async fn answers_its_owner_alone() {
+		with_script(PtyLog::DEFAULT_BOUND, async |session, _script, _| {
+			let key = session.get_cloned::<PtySessionKey>().await.unwrap();
+			let found = async |caller: Caller| {
+				session
+					.with_state::<PtySessionQuery, _>(move |_, sessions| {
+						(
+							sessions.owned(&caller, key).is_ok(),
+							sessions.list(&caller).len(),
+						)
+					})
+					.await
+					.unwrap()
+			};
+			found(account("ada")).await.xpect_eq((true, 1));
+			for other in [account("bob"), Caller::Package, Caller::Anonymous] {
+				found(other).await.xpect_eq((false, 0));
+			}
+		})
+		.await;
+	}
+}

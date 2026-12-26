@@ -114,9 +114,11 @@ pub(super) struct Announceable {
 	/// The name of the folder index whose announcement this one replies to,
 	/// its folder's where that threads and is announced beside it.
 	pub thread: Option<FwdPath>,
+	/// What dates its announcement, as its folder's index declares.
+	pub date: AnnounceDate,
 	/// How far past the instant its `created` begins its announcement is
 	/// dated, setting it apart from its account's others dated that instant
-	/// ([`Publishing::announced_at`]).
+	/// ([`Publishing::announced_at`]). Zero where it is dated as posted.
 	pub offset: Duration,
 }
 
@@ -490,13 +492,25 @@ impl Publishing {
 		Ok(text)
 	}
 
-	/// The instant an announcement of `item` is dated, when it was written:
-	/// the instant its `created` unit begins, past it by the item's
-	/// [`offset`](Announceable::offset).
+	/// The instant the announcement of `item` at the key `post` is dated,
+	/// as its folder declares ([`AnnounceDate`]): when it was posted, which
+	/// its key says, or [when it was written](Self::written_at).
+	///
+	/// # Errors
+	/// Errors as [`written_at`](Self::written_at).
+	pub fn announced_at(item: &Announceable, post: Tid) -> Result<Timestamp> {
+		match item.date {
+			AnnounceDate::Created => Self::written_at(item),
+			AnnounceDate::Posted => post.timestamp().xok(),
+		}
+	}
+
+	/// The instant `item` was written: the instant its `created` unit
+	/// begins, past it by the item's [`offset`](Announceable::offset).
 	///
 	/// # Errors
 	/// Errors for an item with no `created`.
-	pub fn announced_at(item: &Announceable) -> Result<Timestamp> {
+	fn written_at(item: &Announceable) -> Result<Timestamp> {
 		let start = item
 			.meta
 			.created
@@ -515,7 +529,8 @@ impl Publishing {
 	/// accident: dated more than [`ARCHIVE_AFTER`](Self::ARCHIVE_AFTER) and
 	/// less than [`ARCHIVE_INTENDED`](Self::ARCHIVE_INTENDED) before `now`,
 	/// a current page whose `created` is a stale UTC day. Older is an
-	/// intended archive, a back catalogue announced as it was written.
+	/// intended archive, a back catalogue announced as it was written, and
+	/// one dated as posted is never archived.
 	///
 	/// # Errors
 	/// Errors naming the UTC day to write instead and the flag allowing it.
@@ -523,7 +538,10 @@ impl Publishing {
 		item: &Announceable,
 		now: Timestamp,
 	) -> Result {
-		let created = Self::announced_at(item)?;
+		if item.date == AnnounceDate::Posted {
+			return Ok(());
+		}
+		let created = Self::written_at(item)?;
 		let age = now.millis() - created.millis();
 		let (after, intended) = (
 			Self::ARCHIVE_AFTER.as_millis() as i64,
@@ -973,13 +991,17 @@ impl PublishingQuery<'_, '_> {
 	/// an AppView lists one post an author dates an instant, so a folder and
 	/// its items written the same day would otherwise collapse into one entry
 	/// of the author's feed. A `created` written with a time is dated as
-	/// written. Derived from the content alone, so a second run dates each
-	/// alike.
+	/// written, and an item dated as posted shares no instant. Derived from
+	/// the content alone, so a second run dates each alike.
 	fn spread(publications: &mut [Publishing]) -> Result {
 		let mut taken = HashMap::<(Did, i64), u64>::default();
 		for publishing in publications {
 			let did = publishing.pds.did().clone();
-			for item in &mut publishing.announceables {
+			for item in publishing
+				.announceables
+				.iter_mut()
+				.filter(|item| item.date == AnnounceDate::Created)
+			{
 				let Some(created) = item.meta.created else {
 					continue;
 				};
@@ -998,8 +1020,8 @@ impl PublishingQuery<'_, '_> {
 
 	/// What a publication announces: each of its listed `pages` that is a
 	/// folder index or dated, and each dated listed document of `pageless`,
-	/// which no route serves, each threaded under its folder's index where
-	/// that folder threads, every folder index ahead, shallowest first.
+	/// which no route serves, each threaded and dated as its folder's index
+	/// declares, every folder index ahead, shallowest first.
 	fn announceables<'a>(
 		pages: impl Iterator<Item = &'a SyndicationPage>,
 		pageless: impl Iterator<Item = &'a FrontmatterMirror>,
@@ -1015,6 +1037,7 @@ impl PublishingQuery<'_, '_> {
 				document: page.document.clone(),
 				page: Some(page.clone()),
 				thread: None,
+				date: default(),
 				offset: Duration::ZERO,
 			})
 			.chain(pageless.filter_map(|mirror| {
@@ -1026,39 +1049,40 @@ impl PublishingQuery<'_, '_> {
 						document: Some(mirror.path().clone()),
 						page: None,
 						thread: None,
+						date: default(),
 						offset: Duration::ZERO,
 					},
 				)
 			}))
 			.collect::<Vec<_>>();
-		// the index of the folder listing `document`, where it threads
-		let threading = |document: &FwdPath| {
+		// the index of the folder listing `document`, and what it declares
+		let listing = |document: &FwdPath| {
 			let folder = FolderMeta::listing_folder(document)?;
-			mirrors
-				.iter()
-				.find(|mirror| {
-					FolderMeta::is_index(mirror.path())
-						&& mirror.path().parent().unwrap_or_default() == folder
-				})
-				.filter(|index| {
-					index
-						.get::<FolderMeta>()
-						.is_some_and(|meta| meta.threaded_announce)
-				})
-				.map(|index| index.path().clone())
+			let index = mirrors.iter().find(|mirror| {
+				FolderMeta::is_index(mirror.path())
+					&& mirror.path().parent().unwrap_or_default() == folder
+			})?;
+			(index.path().clone(), index.get::<FolderMeta>()?).xsome()
 		};
-		let roots = announceables
+		let declared = announceables
 			.iter()
 			.map(|item| {
-				let index = item.document.as_ref().and_then(threading)?;
-				announceables
+				let Some((index, meta)) =
+					item.document.as_ref().and_then(listing)
+				else {
+					return default();
+				};
+				let thread = announceables
 					.iter()
+					.filter(|_| meta.threaded_announce)
 					.find(|root| root.document.as_ref() == Some(&index))
-					.map(|root| root.name.clone())
+					.map(|root| root.name.clone());
+				(thread, meta.announce_date)
 			})
 			.collect::<Vec<_>>();
-		for (item, thread) in announceables.iter_mut().zip(roots) {
+		for (item, (thread, date)) in announceables.iter_mut().zip(declared) {
 			item.thread = thread;
+			item.date = date;
 		}
 		// each tier in its folders' order, the order a listing reads them in
 		let mut announceables =
@@ -2638,6 +2662,97 @@ pub(super) mod test {
 			.await
 			.unwrap()
 			.xpect_empty();
+	}
+
+	/// The fixture's folders beside notes written long ago, in a folder
+	/// dating its announcements as they are posted.
+	#[cfg(feature = "markdown")]
+	async fn dated_as_posted() -> Site {
+		folders(&[
+			(
+				"routes/notes/index.md",
+				"+++\ntitle = \"Notes\"\ndescription = \"all about Notes\"\ncreated = \"2025-02-01\"\n\n[FolderMeta]\nannounce_date = \"posted\"\n+++\n\n# Notes",
+			),
+			(
+				"routes/notes/old.md",
+				"+++\ntitle = \"Old\"\ndescription = \"all about Old\"\ncreated = \"2025-02-01\"\nauthors = [\"Beet Lover\"]\n+++\n\n# Old",
+			),
+		])
+		.await
+	}
+
+	/// The post embedding the old note's page.
+	#[cfg(feature = "markdown")]
+	async fn old_note(site: &Site) -> RecordEntry<FeedPost> {
+		post_at(&site.beetmania, "https://beetmania.beet.org/notes/old").await
+	}
+
+	/// An old page in a folder dating its announcements as posted goes out
+	/// as news, reposted, while the folder's own keeps its `created`.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn an_announcement_dated_as_posted_is_news() {
+		let mut site = dated_as_posted().await;
+		let before = Timestamp::now();
+		site.publish("--only=notes/old --announce=notes --announce=notes/old")
+			.await
+			.unwrap();
+		let post = old_note(&site).await;
+		let created = Timestamp::parse_iso8601(&post.value.created_at).unwrap();
+		(created >= before && created <= Timestamp::now()).xpect_true();
+		site.beetlover
+			.list::<FeedRepost>()
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|repost| repost.value.subject.uri)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![post.uri.clone()]);
+		created_at(&site, "notes")
+			.await
+			.xpect_eq("2025-02-01T00:00:00");
+		// the date is the post's own, so a second run writes nothing
+		let versions = site.versions().await;
+		site.publish("").await.unwrap();
+		site.versions().await.xpect_eq(versions);
+	}
+
+	/// A post dated by its page's `created` before its folder said
+	/// otherwise takes up the instant its key says it was posted, and a
+	/// reannouncement is posted afresh as news.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn a_post_is_redated_as_posted() {
+		let mut site = dated_as_posted().await;
+		site.publish("--only=notes/old --announce=notes/old")
+			.await
+			.unwrap();
+		let post = old_note(&site).await;
+		site.beetmania
+			.put(&Rkeyed::new(post.rkey().clone(), FeedPost {
+				created_at: "2025-02-01T00:00:00.270Z".into(),
+				..post.value.clone()
+			}))
+			.await
+			.unwrap();
+		site.publish("").await.unwrap();
+		old_note(&site)
+			.await
+			.value
+			.created_at
+			.xpect_eq(post.value.created_at.clone());
+		site.publish("--reannounce=notes/old").await.unwrap();
+		let renewed = old_note(&site).await;
+		renewed.uri.clone().xpect_not_eq(post.uri);
+		(renewed.value.created_at > post.value.created_at).xpect_true();
+		site.beetlover
+			.list::<FeedRepost>()
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|repost| repost.value.subject.uri)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![renewed.uri]);
 	}
 
 	/// A repost made while its announcement was fresh stays once the
