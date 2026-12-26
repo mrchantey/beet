@@ -154,12 +154,12 @@ async fn home_lists_its_pins_then_recent_posts(mut host: impl SurfaceHost) {
 		"Bevy standardizes malleable software",
 	])
 	.await;
-	// a card's alt text repeats its title on a terminal, so the pinned post
-	// is counted by its description
+	// a post is counted by its card's description: an in-process surface sets
+	// a card's alt text beside its title, and the sidebar lists every title
 	host.count_text("Exploring the requirements for tech")
 		.await
 		.xpect_eq(1);
-	host.shows("ATProto isn't malleable yet")
+	host.shows("The Atmosphere is swappable but opaque")
 		.await
 		.xpect_false();
 	host.close().await;

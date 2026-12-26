@@ -34,8 +34,8 @@ impl Plugin for SurfaceInputPlugin {
 			SelectPlugin,
 		)>()
 		// window messages, which no `WindowPlugin` need be there to register
-		.add_message::<bevy::window::CursorMoved>()
-		.add_message::<bevy::window::CursorLeft>()
+		.add_message::<bevy_window::CursorMoved>()
+		.add_message::<bevy_window::CursorLeft>()
 		// the pointer first, so a wheel scrolls what this frame's own move
 		// hovered and a press on a bar reads where the pointer now is
 		.add_systems(
@@ -82,7 +82,7 @@ mod test {
 	use bevy::input::mouse::MouseWheel;
 	use bevy::math::IVec2;
 	use bevy::math::UVec2;
-	use bevy::window::CursorMoved;
+	use bevy_window::CursorMoved;
 
 	/// The device pixels to the css px of every page here, so no case passes
 	/// by reading one as the other.

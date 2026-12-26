@@ -104,4 +104,7 @@ pub mod prelude {
 pub mod exports {
 	// used by the value! macro
 	pub use beet_core::prelude::HashMap;
+	/// The messages a driver writes a surface's pointer with.
+	#[cfg(feature = "surface_input")]
+	pub use bevy_window;
 }

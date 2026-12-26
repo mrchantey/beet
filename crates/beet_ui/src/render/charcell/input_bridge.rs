@@ -22,7 +22,7 @@ use bevy::input::mouse::MouseScrollUnit;
 use bevy::input::mouse::MouseWheel;
 use bevy::input::touch::TouchPhase;
 use bevy::math::Vec2;
-use bevy::window::CursorMoved;
+use bevy_window::CursorMoved;
 
 /// ECS system: read each terminal's parsed input and emit bevy input messages.
 ///

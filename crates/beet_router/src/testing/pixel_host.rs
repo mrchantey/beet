@@ -4,6 +4,7 @@ use super::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_ui::exports::bevy_window::CursorMoved;
 use beet_ui::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
@@ -12,7 +13,6 @@ use bevy::input::mouse::MouseButton;
 use bevy::input::mouse::MouseButtonInput;
 use bevy::math::IRect;
 use bevy::math::IVec2;
-use bevy::window::CursorMoved;
 
 /// A booted page of pixels: an entry built into a router root ([`EntryHost`]),
 /// a page host over a [`PixelBuffer`] and an in-world navigator, driven by the

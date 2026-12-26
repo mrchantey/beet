@@ -19,8 +19,8 @@ use bevy::input::ButtonState;
 use bevy::input::mouse::MouseButton;
 use bevy::input::mouse::MouseButtonInput;
 use bevy::math::IVec2;
-use bevy::window::CursorLeft;
-use bevy::window::CursorMoved;
+use bevy_window::CursorLeft;
+use bevy_window::CursorMoved;
 
 /// How far in css px a pointer may stray from where it pressed and still
 /// complete the press where it landed, as a hand on a mouse or a finger on

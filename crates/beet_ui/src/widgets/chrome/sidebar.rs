@@ -131,9 +131,9 @@ pub fn MenuButton() -> impl Bundle {
 /// It holds both glyphs and the cascade shows one by the group's `open`
 /// attribute, so nothing rewrites the scene as a group opens and closes: the
 /// web shows the down caret alone and rotates it to point right while the
-/// group is collapsed, which animates, and the terminal, which cannot rotate,
-/// shows the right caret instead ([`classes::sidebar_caret_collapsed`] and
-/// its terminal twins).
+/// group is collapsed, which animates, and a surface beet paints, which
+/// rotates no glyph, shows the right caret instead
+/// ([`classes::sidebar_caret_collapsed`] and its painted twins).
 pub(crate) fn sidebar_caret_glyphs() -> impl Bundle {
 	rsx! {
 		<span {Classes::new([classes::SIDEBAR_CARET])}>

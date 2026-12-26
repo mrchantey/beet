@@ -201,7 +201,7 @@ pub fn all_rules() -> Vec<Rule> {
 	// the terminal's collapsed caret, outranking `sidebar_caret_closed` by
 	// specificity rather than order
 	#[cfg(feature = "chrome")]
-	rules.extend(sidebar_caret_collapsed_terminal());
+	rules.extend(sidebar_caret_collapsed_painted());
 	rules
 }
 
