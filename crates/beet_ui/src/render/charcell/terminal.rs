@@ -47,7 +47,7 @@ impl Default for StdioTerminal {
 		Self {
 			restore_hook: true,
 			ctrl_c_exit: true,
-			log_file: Some(PathBuf::from("target/beet-log.txt")),
+			log_file: Some(Self::default_log_file()),
 			headless: BootstrapConfig::get().headless,
 			config: TerminalConfig::default().with_raw_mode(true),
 		}
@@ -55,6 +55,17 @@ impl Default for StdioTerminal {
 }
 
 impl StdioTerminal {
+	/// `target/beet-log.txt` where the working directory has a cargo
+	/// `target`, else `beet/log.txt` in the user's cache directory, so a
+	/// runtime started from someone's home leaves no folder there.
+	fn default_log_file() -> PathBuf {
+		let target = PathBuf::from("target");
+		match fs_ext::cache_dir() {
+			Ok(cache) if !target.is_dir() => cache.join("beet/log.txt"),
+			_ => target.join("beet-log.txt"),
+		}
+	}
+
 	pub fn inline() -> Self {
 		Self {
 			config: TerminalConfig::inline(),
