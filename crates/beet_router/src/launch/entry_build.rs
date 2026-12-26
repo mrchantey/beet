@@ -594,7 +594,8 @@ impl EntryLink {
 /// ## Errors
 /// Errors when the compiled form holds the package but its record does not
 /// read or verify, and when several packages there are entered by a
-/// document of that name, ie one compiled before its package was renamed.
+/// document of that name and none depends on the others, ie one compiled
+/// before its package was renamed.
 pub async fn open_compiled(
 	store: &BlobStore,
 	entry: &FwdPath,
@@ -610,6 +611,9 @@ pub async fn open_compiled(
 	};
 	let entry_name = entry.file_name().unwrap_or_default();
 	let mut found = Vec::new();
+	// a path dependency compiles beside the package naming it, and may be
+	// entered by a document of the same name
+	let mut dependencies = HashSet::<AtUri>::default();
 	for space in spaces {
 		let name = PackageName::parse(space.key.as_str())?;
 		let branch = PackageVariant::Branch(BranchName::MAIN);
@@ -620,13 +624,27 @@ pub async fn open_compiled(
 		else {
 			continue;
 		};
-		let named = EntityBodyRecord::try_from(Value::from(record.value))?
+		let body = EntityBodyRecord::try_from(Value::from(record.value))?;
+		dependencies.extend(
+			body.try_get::<Dependencies>()?
+				.unwrap_or_default()
+				.0
+				.into_values()
+				.filter_map(|dependency| dependency.resolved)
+				.map(|resolved| resolved.record.uri),
+		);
+		let named = body
 			.try_get::<EntryDocument>()?
 			.is_some_and(|document| document.0.as_str() == entry_name);
 		if named {
-			found.push(name);
+			found.push((name, record.uri));
 		}
 	}
+	let found = found
+		.into_iter()
+		.filter(|(_, uri)| !dependencies.contains(uri))
+		.map(|(name, _)| name)
+		.collect::<Vec<_>>();
 	let name = match found.as_slice() {
 		[] => return Ok(None),
 		[name] => name,
@@ -1254,6 +1272,47 @@ mod test {
 		.to_string()
 		.xpect_contains("`new`")
 		.xpect_contains("`old`");
+	}
+
+	/// A package is told apart from its path dependency where both are entered
+	/// by a document of one name.
+	///
+	/// REGRESSION: a browser runtime, which reads the compiled form alone,
+	/// refused a package depending on another by path as two packages.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn opens_the_package_and_never_its_dependency() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let store = test_package::store(&[
+			(
+				"main.bsx",
+				r#"<Package name="desk" version="0.1.0"><Dependency path="widgets"/></Package><Router/>"#,
+			),
+			(
+				"widgets/main.bsx",
+				r#"<Package name="widgets" version="0.1.0"/><Router/>"#,
+			),
+		])
+		.await;
+		load(
+			&mut world,
+			ResolvedEntry::source(store.clone(), fwd_path!("main.bsx")),
+		)
+		.await
+		.unwrap();
+		open_compiled(
+			&store,
+			&fwd_path!("main.bsx"),
+			BlobCache::new(BlobStore::temp()),
+		)
+		.await
+		.unwrap()
+		.unwrap()
+		.package()
+		.package()
+		.name
+		.as_str()
+		.xpect_eq("desk");
 	}
 
 	/// The readiness gate settles and returns once the entry has nothing pending.
