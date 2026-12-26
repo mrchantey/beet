@@ -2317,8 +2317,9 @@ impl Records {
 	///
 	/// A user holds every verb on a record of their own. On the package's a
 	/// visitor's runtime asks by what the server last answered, the record's
-	/// creator and its user's roles ([`RecordsClient::known`]), and the
-	/// package's own process, which knows no user, as anyone.
+	/// creator and its user's roles ([`RecordsClient::known`]), the
+	/// package's own process for whoever is connected to it, and for no user
+	/// it knows as anyone.
 	///
 	/// ## Errors
 	/// Errors where the collection is not declared here, or the package's
@@ -2343,7 +2344,13 @@ impl Records {
 				client.caller(collection),
 				client.known(collection, key).await?,
 			),
-			None => (Caller::Anonymous, KnownRecord::default()),
+			None => match (&self.caller, key) {
+				(Caller::Package, _) => default(),
+				(caller, None) => (caller.clone(), default()),
+				(caller, Some(key)) => {
+					(caller.clone(), self.known(collection, key).await?)
+				}
+			},
 		};
 		decl.grants
 			.holds(verb, field, &GrantContext {
@@ -3116,6 +3123,7 @@ pub struct RecordsQuery<'w, 's> {
 			&'static SessionUserTables,
 			Has<ConnectedUser>,
 			Option<&'static AccountSpaceTables>,
+			Option<&'static UserAccount>,
 		),
 	>,
 	/// Whether the nearest page built whole is shared: a layout around one is
@@ -3207,12 +3215,12 @@ impl RecordsQuery<'_, '_> {
 		let is_shared = self.shared.get(shown).unwrap_or(false);
 		let session_user = self.session_user.get(shown).ok();
 		let is_connected =
-			session_user.is_some_and(|(_, is_connected, _)| is_connected);
+			session_user.is_some_and(|(_, is_connected, _, _)| is_connected);
 		let upstream = self.upstream.get(subject).ok().cloned();
 		// what a connected person keeps in their own account for this package
 		let space = session_user
 			.filter(|_| is_connected)
-			.and_then(|(_, _, space)| space)
+			.and_then(|(_, _, space, _)| space)
 			.filter(|space| {
 				upstream
 					.as_ref()
@@ -3229,7 +3237,7 @@ impl RecordsQuery<'_, '_> {
 			.and_then(|device| self.device_tables.get(device.tables()).ok())
 			.map(|tables| (tables.clone(), SavePlace::Device))
 			.or_else(|| {
-				session_user.map(|(tables, _, _)| {
+				session_user.map(|(tables, _, _, _)| {
 					(tables.0.clone(), SavePlace::Session)
 				})
 			});
@@ -3309,6 +3317,16 @@ impl RecordsQuery<'_, '_> {
 					None,
 				),
 			};
+		// a page here is the package's own process to one person, and to many
+		// what each may change is what its server would let them
+		let caller = match is_connected || is_shared {
+			true => session_user
+				.filter(|_| !is_shared)
+				.and_then(|(_, _, _, account)| account?.did.clone())
+				.map(Caller::Account)
+				.unwrap_or_default(),
+			false => Caller::Package,
+		};
 		let place = match &user {
 			Some(_) => None,
 			None => lent.as_ref().map(|(_, place)| *place),
@@ -3357,7 +3375,7 @@ impl RecordsQuery<'_, '_> {
 				.and_then(|tables| self.nudges.get(tables).ok())
 				.cloned(),
 			package_client,
-			caller: Caller::Package,
+			caller,
 			standing: default(),
 			space: None,
 		}
@@ -3928,6 +3946,101 @@ mod test {
 			.unwrap();
 		records.in_memory(&counter()).xpect_true();
 		records.stored(&counter()).await.unwrap().xpect_none();
+	}
+
+	/// A page whose user left as it was built is nobody's, so what it goes on
+	/// to save reaches neither the runtime's own records nor the package's.
+	#[beet_core::test]
+	async fn a_page_outliving_its_user_is_nobodys() {
+		let mut world = StorePlugin.into_world();
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		let own = tables();
+		world.spawn((ChildOf(root), own.clone(), UserTableStore));
+		world.spawn((ChildOf(root), tables(), PackageTableStore));
+		let surface = world.spawn(ConnectedUser).id();
+		let page = world.spawn((ChildOf(root), ShownOn(surface))).id();
+		world.entity_mut(surface).despawn();
+		let records = world
+			.with_state::<RecordsQuery, _>(|query| query.of(page))
+			.unwrap();
+		records
+			.put(&counter(), value!({ "count": 1 }))
+			.await
+			.xpect_err();
+		records
+			.put(&todo("3lf2a7kq3xc2a"), value!({ "title": "plant" }))
+			.await
+			.xpect_err();
+		own.tables().await.unwrap().xpect_empty();
+	}
+
+	/// Someone connected to the package's own process changes its records as
+	/// the package grants whoever they are signed in as, never as the package.
+	#[beet_core::test]
+	async fn a_connected_person_holds_what_they_are_granted() {
+		let mut decl =
+			CollectionDecl::table(todos(), RecordKeyKind::Tid, todo_fields());
+		decl.owner = Owner::Package;
+		decl.grants = Grants {
+			read: vec![Grantee::Anyone],
+			create: vec![Grantee::SignedIn],
+			delete: vec![Grantee::Author],
+			fields: default(),
+		};
+		let collections = Collections(vec![decl]);
+		let mut world = StorePlugin.into_world();
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		world.spawn((ChildOf(root), tables(), PackageTableStore));
+		let [ada, ben] = [
+			"did:plc:adaaaaaaaaaaaaaaaaaaaaaa",
+			"did:plc:benaaaaaaaaaaaaaaaaaaaaa",
+		]
+		.map(|did| UserAccount {
+			did: Some(Did::parse(did).unwrap()),
+			..default()
+		});
+		let [ada, ben, visitor] = [Some(ada), Some(ben), None].map(|account| {
+			let mut surface = world.spawn(ConnectedUser);
+			if let Some(account) = account {
+				surface.insert(account);
+			}
+			surface.id()
+		});
+		let mut records_of = |user: Option<Entity>| {
+			let page = world.spawn(ChildOf(root)).id();
+			if let Some(user) = user {
+				world.entity_mut(page).insert(ShownOn(user));
+			}
+			world
+				.with_state::<RecordsQuery, _>(|query| query.of(page))
+				.unwrap()
+				.with_collections(&collections)
+		};
+		let [own, ada, ben, visitor] =
+			[None, Some(ada), Some(ben), Some(visitor)].map(&mut records_of);
+		let id = todo("3lf2a7kq3xc2a");
+		let value = value!({ "title": "plant", "done": false });
+		visitor.put(&id, value.clone()).await.xpect_err();
+		ada.put(&id, value.clone()).await.unwrap();
+		let holds = async |records: &Records| {
+			records
+				.user_holds(
+					&todos(),
+					Some(&Rkey::parse("3lf2a7kq3xc2a").unwrap()),
+					RecordVerb::Delete,
+					None,
+				)
+				.await
+				.unwrap()
+		};
+		holds(&ada).await.xpect_true();
+		for records in [&ben, &visitor] {
+			holds(records).await.xpect_false();
+			records.remove(&id).await.xpect_err();
+		}
+		ada.remove(&id).await.unwrap();
+		// the package itself still writes as it will
+		own.put(&id, value).await.unwrap();
 	}
 
 	/// A visitor, a runtime holding none of its package's runtime keys,
