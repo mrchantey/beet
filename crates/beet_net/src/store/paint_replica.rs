@@ -606,6 +606,20 @@ impl TableProvider for PaintedTableStore {
 		self.inner.holds_blob(event)
 	}
 
+	fn is_records_only(&self) -> bool { self.inner.is_records_only() }
+
+	fn write_log(&self) -> Option<Box<dyn TableWriteLog>> {
+		self.inner.write_log()
+	}
+
+	fn kept(&self) -> SendBoxedFuture<Result> { self.inner.provider().kept() }
+
+	fn compact(&self) -> SendBoxedFuture<Result> {
+		self.inner.provider().compact()
+	}
+
+	fn take(&self) -> SendBoxedFuture<Result> { self.inner.provider().take() }
+
 	fn get_row(
 		&self,
 		table: &TableSpec,
@@ -756,6 +770,38 @@ mod test {
 			&key,
 			Some(&StoredRow::new(key.clone(), row).unwrap()),
 		)
+	}
+
+	/// REGRESSION: a browser's tables over a user's space passed for ones that
+	/// keep more than records, so what each device notes beside them was sent
+	/// to the space, which refused it and the user's edit with it.
+	#[cfg(feature = "dag_cbor")]
+	#[beet_core::test]
+	async fn a_space_beneath_keeps_an_edit() {
+		let space = Pds::temp().package_space("todos").unwrap();
+		space.create_space().await.unwrap();
+		let tables = TableStore::new(PaintedTableStore::new(
+			TableStore::new(PdsTableStore::new(space.clone())),
+			claims(),
+		));
+		tables.write_log().is_some().xpect_true();
+		Records::user(tables)
+			.change_from(
+				&RecordId::inline(
+					DocPath::parse("routes/index.md").unwrap(),
+					vec![EntityKey::ROOT],
+				),
+				None,
+				value!({ "count": 3 }).xsome(),
+			)
+			.await
+			.unwrap();
+		space
+			.list_records(&PatchRecord::COLLECTION)
+			.await
+			.unwrap()
+			.len()
+			.xpect_eq(1);
 	}
 
 	/// A layer over tables that copy is one, a signed-in user's home told of

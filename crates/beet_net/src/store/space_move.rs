@@ -87,7 +87,14 @@ impl SpaceMove {
 		{
 			return false.xok();
 		}
-		self.account_spaces().await.is_empty().xok()
+		match self.account_spaces().await {
+			Ok(spaces) => spaces.is_empty().xok(),
+			// asked again at the next launch
+			Err(err) => {
+				warn!("what the account keeps did not read: {err}");
+				true.xok()
+			}
+		}
 	}
 
 	/// Carry all of it to the package's new address.
@@ -97,7 +104,7 @@ impl SpaceMove {
 	/// carrying again carries what is left.
 	pub async fn carry(&self) -> Result {
 		// the account first, the one part that crosses a network
-		for old in self.account_spaces().await {
+		for old in self.account_spaces().await? {
 			self.carry_space(&old).await?;
 		}
 		if let Some(device) = &self.device
@@ -150,40 +157,44 @@ impl SpaceMove {
 	}
 
 	/// Each space of the account's that follows the package where it was. One
-	/// that does not read is passed over with a warning, ie by a session
-	/// signed in before the package moved, whose permission is for the
-	/// package's new address alone.
-	async fn account_spaces(&self) -> Vec<Pds> {
+	/// the session may not read stays where it is, saying so: signed in to
+	/// since the package moved, its permission is for the new address alone.
+	///
+	/// ## Errors
+	/// Errors where the account's host is out of reach, so nothing is taken
+	/// for carried that was only not read.
+	async fn account_spaces(&self) -> Result<Vec<Pds>> {
 		let Some(account) = &self.account else {
-			return Vec::new();
+			return Vec::new().xok();
 		};
 		let mut spaces = Vec::new();
 		for from in &self.from {
-			let space: Result<Option<Pds>> = async {
-				let space = UpstreamRecord::new(from.clone())
-					.space_of(account.did().clone())?;
-				let space = account.space(space)?;
-				if space.get_space().await?.is_none() {
-					return Ok(None);
-				}
-				space
-					.get::<UpstreamRecord>(&UpstreamRecord::rkey())
-					.await?
-					.filter(|upstream| self.is_old(&upstream.value))
-					.map(|_| space)
-					.xok()
-			}
-			.await;
-			match space {
+			let space = UpstreamRecord::new(from.clone())
+				.space_of(account.did().clone())?;
+			match self.follows_old_space(account.space(space)?).await {
 				Ok(space) => spaces.extend(space),
-				Err(err) => warn!(
-					"what {} keeps for `{from}` does not read, so it stays \
-					 there: {err}",
+				Err(err) if Pds::is_refused(&err) => warn!(
+					"what {} keeps for `{from}` is not this session's to \
+					 read, so it stays there: {err}",
 					account.did()
 				),
+				Err(err) => return Err(err),
 			}
 		}
-		spaces
+		spaces.xok()
+	}
+
+	/// `space` where it is there and follows the package where it was.
+	async fn follows_old_space(&self, space: Pds) -> Result<Option<Pds>> {
+		if space.get_space().await?.is_none() {
+			return Ok(None);
+		}
+		space
+			.get::<UpstreamRecord>(&UpstreamRecord::rkey())
+			.await?
+			.filter(|upstream| self.is_old(&upstream.value))
+			.map(|_| space)
+			.xok()
 	}
 
 	/// Copy every record of the space `old` into the one following the
@@ -263,6 +274,37 @@ mod test {
 			.package
 			.xpect_eq(address(NEW));
 		space_move.is_empty().await.unwrap().xpect_true();
+	}
+
+	/// An account out of reach carries nothing, so the device still follows
+	/// the package where it was and the user is asked again.
+	#[cfg(all(
+		feature = "ureq",
+		feature = "atproto",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn an_account_out_of_reach_is_asked_again() {
+		let store = TableStore::new(InMemoryTableStore::new());
+		store
+			.table::<Rkeyed<UpstreamRecord>>()
+			.put(Rkeyed::new(
+				UpstreamRecord::rkey(),
+				UpstreamRecord::new(address(OLD)),
+			))
+			.await
+			.unwrap();
+		// nothing listens at the discard port
+		let account = Pds::new(
+			XrpcPds::new(Did::parse("did:web:bob.example").unwrap())
+				.with_endpoint("http://127.0.0.1:9")
+				.with_auth(Some(NoAuth)),
+		);
+		let space_move = space_move()
+			.with_device(store.clone())
+			.with_account(account);
+		space_move.carry().await.unwrap_err();
+		space_move.is_empty().await.unwrap().xpect_false();
 	}
 
 	/// Everything the account keeps for the package goes, its files too, a

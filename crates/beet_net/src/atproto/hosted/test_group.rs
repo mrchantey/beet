@@ -32,18 +32,25 @@ impl TestPds {
 		OK
 	}
 
+	/// Have this host and `other` know where each other's groups are.
+	pub fn meet(&self, other: &Self) -> Result {
+		for host in [self, other] {
+			for named in [self, other] {
+				host.add_service(&named.host.group_service()?, &named.url);
+			}
+		}
+		OK
+	}
+
 	/// Have `group` let people in by `join_policy`.
 	pub async fn set_join_policy(
 		&self,
 		group: &Did,
 		join_policy: JoinPolicy,
 	) -> Result {
-		self.repo(group)
+		GroupRoster::new(self.repo(group).await)
+			.set_join_policy(join_policy)
 			.await
-			.space(SpaceRef::meta(group.clone()))?
-			.put(&Rkeyed::new(Rkey::SELF, GroupConfigRecord { join_policy }))
-			.await?;
-		OK
 	}
 
 	/// Have `member` approve each sign in as `group` from here on.
@@ -434,18 +441,32 @@ mod test {
 			.unwrap();
 		refused(&bob_groups, &post).await;
 
-		// a label of the post in the members space, where more may read it
-		garden
-			.group_members(&group())
-			.unwrap()
-			.put(&Rkeyed::new(
-				Rkey::from(Tid::now()),
-				LabelRecord::new(post, LabelValue::TAKEDOWN),
-			))
-			.await
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("written in the space of its subject");
+		// a member's public record is no group's to say anything of
+		let public =
+			LabelSubject::parse(&format!("at://{}/com.example.post/a", bob()))
+				.unwrap();
+		refused(&bob_groups, &public).await;
+		// a label of the post in the members space, where more may read it, of
+		// him where no appeal reads it, and of what he wrote publicly
+		let members = garden.group_members(&group()).unwrap();
+		let todos = garden
+			.space(uri.scope().space_ref().unwrap().clone())
+			.unwrap();
+		for (space, subject) in [
+			(&members, post),
+			(&todos, LabelSubject::Account(bob())),
+			(&members, public),
+		] {
+			space
+				.put(&Rkeyed::new(
+					Rkey::from(Tid::now()),
+					LabelRecord::new(subject, LabelValue::TAKEDOWN),
+				))
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("written in the space of its subject");
+		}
 	}
 
 	/// Whoever is taken down leaves the writer set each space's syncers are
@@ -504,8 +525,11 @@ mod test {
 			.unwrap();
 		let ask = async || groups.join(&group(), Some("I dig")).await.unwrap();
 		ask().await.xpect_eq(JoinOutcome::Waiting);
-		// asking again is the same request
-		ask().await.xpect_eq(JoinOutcome::Waiting);
+		// asking again is the same request, whatever the group says since
+		for join_policy in [JoinPolicy::Invite, JoinPolicy::Approval] {
+			members.set_join_policy(join_policy).await.unwrap();
+			ask().await.xpect_eq(JoinOutcome::Waiting);
+		}
 		let requests = members.requests().await.unwrap();
 		requests.len().xpect_eq(1);
 		requests[0].message.as_deref().xpect_eq(Some("I dig"));
@@ -520,7 +544,11 @@ mod test {
 		members.requests().await.unwrap().xpect_empty();
 		// in already, so asking again confirms
 		ask().await.xpect_eq(JoinOutcome::Joined);
+		// put out, what they said of it is still theirs to take back
+		members.remove(&bob()).await.unwrap();
+		groups.list().await.unwrap().len().xpect_eq(1);
 		groups.leave(&group()).await.unwrap();
+		groups.list().await.unwrap().xpect_empty();
 
 		host.set_join_policy(&group(), JoinPolicy::Open)
 			.await
@@ -604,6 +632,30 @@ mod test {
 
 		members.remove(&bob()).await.unwrap();
 		garden.put_record(&release, note()).await.unwrap_err();
+	}
+
+	/// An app is let act as the group only by what the member's roles hold
+	/// any of as they let it in, and told so.
+	#[beet_core::test]
+	async fn an_app_is_granted_what_its_member_holds() {
+		let host = garden().await;
+		let garden = account(&host, &group()).await;
+		package(&garden).await;
+		GroupRoster::new(garden)
+			.admit(&bob(), vec![RoleId::MEMBER])
+			.await
+			.unwrap();
+		let everything = host.login_as(&group()).await.scope.to_string();
+		everything.as_str().xpect_contains("repo:");
+		host.approve_as(&group(), &bob());
+		host.login_as(&group())
+			.await
+			.scope
+			.as_str()
+			.xpect_contains("atproto")
+			.xpect_contains("space:")
+			.xnot()
+			.xpect_contains("repo:");
 	}
 
 	/// A session granted less than a beet login asks works for what it was

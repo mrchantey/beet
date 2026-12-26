@@ -12,12 +12,12 @@ use beet::prelude::*;
 /// address says it came back:
 ///
 /// ```sh
-/// beet move site --account=ada.example --to=@garden.example/site
+/// beet redirect site --account=ada.example --to=@garden.example/site
 /// ```
 #[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-pub async fn MovePackage(
+pub async fn RedirectPackage(
 	package: Params<PackagePath>,
 	/// Where the package is now, `@<account>/<name>`, by handle or did.
 	#[param]
@@ -107,7 +107,7 @@ mod test {
 			run(&mut world, host, "publish .").await;
 			(world, host)
 		};
-		const THERE: &str = "move . --to=@did:web:localhost/garden";
+		const THERE: &str = "redirect . --to=@did:web:localhost/garden";
 		let (mut world, host) = publish("site").await;
 		call(&mut world, host, THERE)
 			.await
@@ -137,7 +137,7 @@ mod test {
 			.matches("unchanged")
 			.count()
 			.xpect_eq(2);
-		run(&mut world, host, "move . --to=@did:web:localhost/site")
+		run(&mut world, host, "redirect . --to=@did:web:localhost/site")
 			.await
 			.matches("updated")
 			.count()
