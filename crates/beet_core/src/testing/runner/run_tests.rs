@@ -186,7 +186,7 @@ fn run_test(
 	#[cfg(all(feature = "std", feature = "testing"))]
 	let scope = TestScope::new();
 	#[cfg(all(feature = "std", feature = "testing"))]
-	let func = move || TestScope::enter(Some(scope), func);
+	let func = move || scope.hold(func);
 	#[cfg(feature = "testing")]
 	if let Some(guard) = guard {
 		guard.started(scope, test);
