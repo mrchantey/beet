@@ -81,6 +81,13 @@ pub struct CargoBuild {
 	/// in the current workspace.
 	#[set_with(unwrap_option)]
 	pub workspace_dir: Option<AbsPath>,
+	/// The root of the system the binary will run on, whose C libraries a
+	/// cross build links in place of this machine's: a binding finds them
+	/// through the `pkg-config` files under its `usr/lib` and `usr/share`. A
+	/// [`BuildTarget::Zigbuild`] also links the glibc its headers name, zig's
+	/// default being older than what the system's own libraries need.
+	#[set_with(unwrap_option)]
+	pub sysroot: Option<AbsPath>,
 }
 
 impl CargoBuild {
@@ -157,6 +164,12 @@ impl CargoBuild {
 
 	/// Build the cargo command arguments, beginning with the `build` subcommand.
 	pub fn cargo_args(&self) -> Vec<SmolStr> {
+		self.cargo_args_for(self.target.target_triple())
+	}
+
+	/// The [`cargo_args`](Self::cargo_args) naming `target`, none for this
+	/// machine's own.
+	fn cargo_args_for(&self, target: Option<&str>) -> Vec<SmolStr> {
 		let mut args: Vec<SmolStr> = vec!["build".into()];
 		if let Some(pkg) = &self.package {
 			args.push("--package".into());
@@ -178,9 +191,9 @@ impl CargoBuild {
 			None if self.release => args.push("--release".into()),
 			None => {}
 		}
-		if let Some(triple) = self.target.target_triple() {
+		if let Some(target) = target {
 			args.push("--target".into());
-			args.push(triple.into());
+			args.push(target.into());
 		}
 		if self.no_default_features {
 			args.push("--no-default-features".into());
@@ -210,15 +223,71 @@ impl CargoBuild {
 			Some(triple) => SmolStr::from(triple),
 			None => SmolStr::from(self.rustc_print("host-tuple").await?),
 		};
-		let mut args = self.cargo_args();
+		let glibc_target = self.glibc_target()?;
+		let mut args = self.cargo_args_for(
+			glibc_target.as_deref().or(self.target.target_triple()),
+		);
 		args.push("--config".into());
 		args.push(Self::remap_config(&triple, &Self::cargo_home()?, &sysroot));
 		let process = self
 			.in_workspace(ChildProcess::new(self.target.program()))
-			.with_args(args);
+			.with_args(args)
+			.with_envs(self.sysroot_env());
 		info!("building: {process}");
 		process.run_async().await?;
 		Ok(())
+	}
+
+	/// The target naming the glibc of [`sysroot`](Self::sysroot), ie
+	/// `aarch64-unknown-linux-gnu.2.41`, which only `cargo-zigbuild` reads.
+	/// `None` for any other build, or a sysroot of another C library.
+	fn glibc_target(&self) -> Result<Option<SmolStr>> {
+		let (BuildTarget::Zigbuild(_), Some(sysroot), Some(triple)) =
+			(&self.target, &self.sysroot, self.target.target_triple())
+		else {
+			return None.xok();
+		};
+		let features =
+			fs_ext::read_to_string(sysroot.join("usr/include/features.h"))?;
+		let version = |name: &str| {
+			features.lines().find_map(|line| {
+				let mut words = line.split_whitespace();
+				(words.next() == Some("#define") && words.next() == Some(name))
+					.then(|| words.next())
+					.flatten()
+			})
+		};
+		version("__GLIBC__")
+			.zip(version("__GLIBC_MINOR__"))
+			.map(|(major, minor)| format!("{triple}.{major}.{minor}").into())
+			.xok()
+	}
+
+	/// The environment pointing `pkg-config` at [`sysroot`](Self::sysroot)
+	/// for the build's own target, a build script's still finding this
+	/// machine's. Empty for a build with no sysroot or for this machine.
+	fn sysroot_env(&self) -> Vec<(SmolStr, SmolStr)> {
+		let (Some(sysroot), Some(triple)) =
+			(&self.sysroot, self.target.target_triple())
+		else {
+			return Vec::new();
+		};
+		let target = triple.replace('-', "_");
+		[
+			("SYSROOT_DIR", sysroot.to_string()),
+			(
+				"LIBDIR",
+				format!(
+					"{sysroot}/usr/lib/pkgconfig:{sysroot}/usr/share/pkgconfig"
+				),
+			),
+			("ALLOW_CROSS", "1".to_string()),
+		]
+		.into_iter()
+		.map(|(name, value)| {
+			(format!("PKG_CONFIG_{name}_{target}").into(), value.into())
+		})
+		.collect()
 	}
 
 	/// The cargo config naming this machine's cargo home and toolchain by one
@@ -305,6 +374,67 @@ mod test {
 			 '--remap-path-prefix=/home/ada/.cargo=/cargo',\
 			 '--remap-path-prefix=/home/ada/.rustup/toolchains/nightly=/toolchain']",
 		);
+	}
+
+	/// A sysroot is read for the build's own target alone, never by a build
+	/// script of this machine's.
+	#[beet_core::test]
+	fn a_sysroot_is_the_targets() {
+		let build = CargoBuild::default()
+			.with_target(BuildTarget::Zigbuild(Platform::LinuxArm64))
+			.with_sysroot(AbsPath::new("/image/staging").unwrap());
+		build.sysroot_env().xpect_eq(vec![
+			(
+				"PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu".into(),
+				"/image/staging".into(),
+			),
+			(
+				"PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu".into(),
+				"/image/staging/usr/lib/pkgconfig:\
+				 /image/staging/usr/share/pkgconfig"
+					.into(),
+			),
+			(
+				"PKG_CONFIG_ALLOW_CROSS_aarch64_unknown_linux_gnu".into(),
+				"1".into(),
+			),
+		]);
+		build
+			.with_target(BuildTarget::Native)
+			.sysroot_env()
+			.is_empty()
+			.xpect_true();
+	}
+
+	/// zig links the glibc the sysroot's own libraries were built against,
+	/// and no other build is told of one.
+	#[beet_core::test]
+	fn links_the_sysroots_glibc() {
+		let dir = TempDir::new().unwrap();
+		let features = dir.join("usr/include/features.h");
+		fs_ext::write(
+			&features,
+			"#if defined __GLIBC__\n#endif\n#define\t__GLIBC__\t2\n\
+			 #define\t__GLIBC_MINOR__\t41\n",
+		)
+		.unwrap();
+		let build = CargoBuild::default()
+			.with_target(BuildTarget::Zigbuild(Platform::LinuxArm64))
+			.with_sysroot(dir.join(""));
+		build
+			.glibc_target()
+			.unwrap()
+			.unwrap()
+			.xpect_eq("aarch64-unknown-linux-gnu.2.41");
+		build
+			.clone()
+			.with_target(BuildTarget::Cross(Platform::LinuxArm64))
+			.glibc_target()
+			.unwrap()
+			.xpect_none();
+		// another C library names no glibc
+		fs_ext::write(&features, "#define _FEATURES_H\n").unwrap();
+		build.glibc_target().unwrap().xpect_none();
 	}
 
 	#[test]
