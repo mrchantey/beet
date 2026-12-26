@@ -1,10 +1,10 @@
 //! Terminal input to bevy input bridge.
 //!
 //! Translates the [`InputParser`]'s [`TerminalEvent`]s into bevy's own input
-//! messages ([`KeyboardInput`], [`MouseButtonInput`], [`CursorMoved`],
-//! [`MouseWheel`]), and a paste is one press of a key, so everything reads one
-//! unified input path with zero terminal awareness. The terminal host entity
-//! doubles as the `window` surface on every emitted event.
+//! messages ([`KeyboardInput`], and the mouse's by a [`PointerWriter`]), and a
+//! paste is one press of a key, so everything reads one unified input path with
+//! zero terminal awareness. The terminal host entity doubles as the `window`
+//! surface on every emitted event.
 //!
 //! Terminal input is a stream of discrete keystrokes/clicks with no separate
 //! key-up, so each key emits a paired Pressed+Released within the frame: the
@@ -12,30 +12,26 @@
 //! and `just_pressed`, the Released keeps `ButtonInput` from latching keys down.
 
 use super::*;
+use crate::input::PointerWriter;
 use crate::input::paste_inputs;
 use beet_core::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
 use bevy::input::keyboard::KeyboardInput;
-use bevy::input::mouse::MouseButtonInput;
 use bevy::input::mouse::MouseScrollUnit;
 use bevy::input::mouse::MouseWheel;
 use bevy::input::touch::TouchPhase;
-use bevy::math::Vec2;
-use bevy_window::CursorMoved;
 
 /// ECS system: read each terminal's parsed input and emit bevy input messages.
 ///
 /// Replaces the old `TerminalEvent`-trigger path: keys become [`KeyboardInput`],
-/// mouse buttons [`MouseButtonInput`], motion [`CursorMoved`], wheel
-/// [`MouseWheel`], and a resize reallocates the host [`DoubleBuffer`]. The host
-/// entity is the `window` surface for every event.
+/// the mouse what a window's pointer writes ([`PointerWriter`]), and a resize
+/// reallocates the host [`DoubleBuffer`]. The host entity is the `window`
+/// surface for every event.
 pub(crate) fn terminal_input_bridge(
 	mut keyboard: MessageWriter<KeyboardInput>,
-	mut mouse_button: MessageWriter<MouseButtonInput>,
-	mut cursor: MessageWriter<CursorMoved>,
-	mut wheel: MessageWriter<MouseWheel>,
+	mut pointer: PointerWriter,
 	mut query: Populated<(Entity, &mut Terminal, Option<&mut DoubleBuffer>)>,
 ) -> Result {
 	for (surface, mut terminal, mut buffer) in query.iter_mut() {
@@ -47,13 +43,7 @@ pub(crate) fn terminal_input_bridge(
 					}
 				}
 				TerminalEvent::Mouse(mouse) => {
-					emit_mouse(
-						mouse,
-						surface,
-						&mut mouse_button,
-						&mut cursor,
-						&mut wheel,
-					);
+					emit_mouse(mouse, surface, &mut pointer);
 				}
 				TerminalEvent::Paste(text) => {
 					keyboard.write_batch(paste_inputs(&text, surface));
@@ -203,37 +193,18 @@ fn modifier_key(code: KeyCode) -> Key {
 	}
 }
 
-/// Emit the bevy messages for one terminal mouse event: a [`CursorMoved`] for the
-/// new position plus, per kind, a [`MouseButtonInput`] (press/release) or a
-/// [`MouseWheel`] (scroll). Motion-only events emit just the cursor move.
-fn emit_mouse(
-	mouse: MouseEvent,
-	window: Entity,
-	button: &mut MessageWriter<MouseButtonInput>,
-	cursor: &mut MessageWriter<CursorMoved>,
-	wheel: &mut MessageWriter<MouseWheel>,
-) {
+/// Emit the bevy messages for one terminal mouse event: a move to the new
+/// position plus, per kind, a button pressed or released or a [`MouseWheel`]
+/// (scroll). Motion-only events emit just the move.
+fn emit_mouse(mouse: MouseEvent, window: Entity, pointer: &mut PointerWriter) {
 	// the surface is a 1:1 cell grid, so cell coordinates cast straight to pixels.
-	let position = Vec2::new(mouse.position.x as f32, mouse.position.y as f32);
-	cursor.write(CursorMoved {
-		window,
-		position,
-		delta: None,
-	});
+	pointer.moved(window, mouse.position.as_vec2());
 	match mouse.kind {
-		MouseEventKind::Press(b) => {
-			button.write(MouseButtonInput {
-				button: b,
-				state: ButtonState::Pressed,
-				window,
-			});
+		MouseEventKind::Press(button) => {
+			pointer.button(window, button, ButtonState::Pressed);
 		}
-		MouseEventKind::Release(b) => {
-			button.write(MouseButtonInput {
-				button: b,
-				state: ButtonState::Released,
-				window,
-			});
+		MouseEventKind::Release(button) => {
+			pointer.button(window, button, ButtonState::Released);
 		}
 		MouseEventKind::Scroll(dir) => {
 			let (x, y) = match dir {
@@ -242,7 +213,7 @@ fn emit_mouse(
 				ScrollDirection::Left => (-1., 0.),
 				ScrollDirection::Right => (1., 0.),
 			};
-			wheel.write(MouseWheel {
+			pointer.wheel(MouseWheel {
 				unit: MouseScrollUnit::Line,
 				x,
 				y,
@@ -250,7 +221,7 @@ fn emit_mouse(
 				phase: TouchPhase::Moved,
 			});
 		}
-		// motion/drag: the cursor move above is the whole signal
+		// motion/drag: the move above is the whole signal
 		MouseEventKind::Move | MouseEventKind::Drag(_) => {}
 	}
 }
@@ -328,6 +299,7 @@ mod test {
 	use crate::prelude::*;
 	use crate::render::charcell::test_host::TestHost;
 	use bevy::app::AppExit;
+	use bevy::input::mouse::MouseButtonInput;
 
 	/// The single pressed [`KeyboardInput`] for a logical key (the bridge emits a
 	/// matching Released too).

@@ -1,12 +1,12 @@
 //! [`Clipboard`]: text copied to the clipboard of whoever a surface is shown
 //! to.
-#[cfg(any(feature = "tui", target_arch = "wasm32"))]
+#[cfg(any(feature = "tui", feature = "window", target_arch = "wasm32"))]
 use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// The clipboard of whoever a surface is shown to: a terminal's client, over
 /// ssh too, by an OSC-52 escape ([`CopyToClipboard`](crate::prelude::CopyToClipboard)),
-/// and a browser tab's own. Each copy is confirmed by a toast on the surface.
+/// a window's desktop, and a browser tab's own. Each copy is confirmed by a toast on the surface.
 pub struct Clipboard;
 
 impl Clipboard {
@@ -28,6 +28,14 @@ impl Clipboard {
 					surface,
 					content: text,
 				});
+				return OK;
+			}
+			#[cfg(feature = "window")]
+			if world.get::<bevy::window::Window>(surface).is_some() {
+				world
+					.resource_mut::<bevy::clipboard::Clipboard>()
+					.set_text(text.as_str())?;
+				Toast::show(&mut world.commands(), surface, Self::COPIED);
 				return OK;
 			}
 			Self::copy_in_browser(world, surface, text)

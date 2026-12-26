@@ -22,9 +22,10 @@ pub struct CascadeChanges<'w, 's> {
 	// so this fires on a real resize or first sight, not on paint's per-frame
 	// buffer writes.
 	resized: Query<'w, 's, Entity, Changed<MediaViewport>>,
-	// content shown somewhere new, ie a page bound to its surface, inherits
-	// from there and takes its medium, whatever it was resolved for before
-	transcluded: Query<'w, 's, Entity, Changed<Portal>>,
+	// what shows content for another medium, or other content, ie a page bound
+	// to its surface: the content inherits from there and takes its medium,
+	// whatever it was resolved for before
+	holders: Query<'w, 's, Entity, Or<(Changed<Portal>, Changed<Medium>)>>,
 	// a surface whose user laid other defaults or rules over its pages
 	// re-resolves its whole tree, what it shows being its user's
 	reviewed: Query<'w, 's, Entity, Changed<UserDefaults>>,
@@ -138,10 +139,11 @@ impl CascadeChanges<'_, '_> {
 		// a resized surface seeds the traversal (its whole tree, portals
 		// included, re-resolves below), only worth it when a width-gated rule
 		// exists to change the outcome, as does a surface whose user's
-		// defaults moved, and a holder shown other content. The seeds are the
-		// nearest nodes the cascade owns: a bare buffer host, or a text node carrying an authored style, is
-		// walked through rather than resolved, so a resize never touches a
-		// node nothing in the cascade would otherwise reach.
+		// defaults moved, and a holder of other content or another medium. The
+		// seeds are the nearest nodes the cascade owns: a bare buffer host, or
+		// a text node carrying an authored style, is walked through rather
+		// than resolved, so a resize never touches a node nothing in the
+		// cascade would otherwise reach.
 		let width_media = || {
 			self.rule_sets
 				.iter()
@@ -154,7 +156,7 @@ impl CascadeChanges<'_, '_> {
 		let mut pending = resized
 			.into_iter()
 			.chain(self.reviewed.iter())
-			.chain(self.transcluded.iter())
+			.chain(self.holders.iter())
 			.map(|entity| self.tree.resolve(entity))
 			.collect::<Vec<_>>();
 		while let Some(entity) = pending.pop() {
