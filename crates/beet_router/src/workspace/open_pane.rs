@@ -101,7 +101,8 @@ impl OpenAnother {
 /// A page holding one boots its runtime at once, which opens it.
 impl NeedsRuntime for OpenAnother {}
 
-/// Observer: asks the route for its page, then opens the pane showing it.
+/// Observer: asks the route for its page, then opens the pane showing it. One
+/// that opens nothing, ie refusing whoever is at the surface, says so there.
 pub(super) fn open_pane(
 	ev: On<OpenPane>,
 	panes: PaneQuery,
@@ -126,9 +127,24 @@ pub(super) fn open_pane(
 				&world.entity(container),
 				surface,
 				caller,
-				route,
+				route.clone(),
 			)
-			.await?;
+			.await;
+			if let (Err(_), Some(surface)) = (&opened, surface) {
+				let label =
+					OpenedPage::label(&world.entity(container), route).await;
+				world
+					.with(move |world: &mut World| {
+						Toast::show(
+							&mut world.commands(),
+							surface,
+							format!("{label} did not open"),
+						);
+						world.flush();
+					})
+					.await;
+			}
+			let opened = opened?;
 			world
 				.with(move |world: &mut World| {
 					opened.land(world, container, replaces)
@@ -155,6 +171,21 @@ struct OpenedPage {
 impl OpenedPage {
 	/// The most redirects followed.
 	const REDIRECT_LIMIT: usize = 8;
+
+	/// What a user pressed to open `route`, itself where nothing is served
+	/// there.
+	async fn label(container: &AsyncEntity, route: SmolStr) -> SmolStr {
+		let path = Url::coerce(&route).with_rooted(true).path().to_vec();
+		let Ok(Some(node)) = LivePage::find_page(container, path).await else {
+			return route;
+		};
+		container
+			.with_state::<PaneRouteQuery, _>(move |_, routes| {
+				routes.label(node.entity)
+			})
+			.await
+			.unwrap_or(route)
+	}
 
 	/// Asks `route` for its page, as `caller` at `surface`.
 	///
