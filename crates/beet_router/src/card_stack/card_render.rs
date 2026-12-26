@@ -643,7 +643,7 @@ mod test {
 		let host = app
 			.world_mut()
 			.spawn((
-				PageHost::bundle(UVec2::new(60, 12)),
+				PageHost::bundle(DoubleBuffer::new(UVec2::new(60, 12))),
 				// the opening route a launch's `--slide=3` makes
 				Navigator::in_world(root, "/?slide=3"),
 			))

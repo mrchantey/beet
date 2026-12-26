@@ -12,45 +12,36 @@ use bevy::math::UVec2;
 
 /// Paint text into the buffer from a [`CharcellNodeData`].
 ///
-/// Uses the node's generated [`Marker`] (eg the `<hr>` rule or a `<select>`'s
-/// label — generated content replaces a raw [`Value`], which for a form
-/// control is submission state, not display text), else its [`Value`]; a
-/// no-op when it has neither.
+/// Sets the lines of the node's [`own_text`]; a no-op when it has none.
 ///
 /// A focused text control also paints an insertion [`CARET`] past its value.
 pub(super) fn paint_text(
 	node: &CharcellNodeData,
 	content_rect: IRect,
+	surface: SurfaceContext,
 	buffer: &mut impl AsBuffer,
 	clip: Clip,
 ) -> Result {
-	// a focused text control shows where the next character lands. A `<select>`
-	// or checkbox is excluded by its [`Marker`]: state to read, not text to type.
-	let caret =
-		node.is_focused() && node.is_control() && node.marker().is_none();
-	let mut text = match (node.marker(), node.value()) {
-		(Some(marker), _) => marker.to_string(),
-		(None, Some(value)) => value.to_string(),
+	// a focused text control shows where the next character lands.
+	let caret = node.takes_caret();
+	let Some((setting, lines)) = place_own_text(node, content_rect, surface)
+	else {
 		// nothing typed: the caret alone, in the cell [`measure_text`] reserves
-		(None, None) => {
-			if caret {
-				paint_caret(node, content_rect, content_rect.min, buffer, clip);
-			}
-			return Ok(());
+		if caret {
+			paint_caret(node, content_rect, content_rect.min, buffer, clip);
 		}
+		return Ok(());
 	};
 	let mut visual = node.visual_style().clone();
 	let entity = node.entity;
 	// font-size scaling: the block font paints its own multi-row glyphs and
-	// returns; fullwidth remaps the text and falls through to the normal path,
-	// where fullwidth glyphs lay out as wide characters and words are joined by
-	// the 2-cell `FULLWIDTH_SPACE`. Both scaled paths hardcode bold — thin wide
+	// returns; fullwidth falls through to the normal path, where its glyphs lay
+	// out as wide characters. Both scaled paths hardcode bold — thin wide
 	// glyphs read spindly — rather than leaving weight to the cascade.
-	let scale = FontScale::of_style(&visual);
-	match scale {
+	match setting.font_scale {
 		FontScale::Block => {
 			paint_block_text(
-				&text,
+				&own_text(node).unwrap_or_default(),
 				content_rect,
 				&visual,
 				visual.text_align,
@@ -61,7 +52,6 @@ pub(super) fn paint_text(
 			return Ok(());
 		}
 		FontScale::Wide => {
-			text = to_fullwidth(&text);
 			visual.font_weight = FontWeight::Bold;
 			// an underline (eg a wide link) reads poorly under fullwidth glyphs, so
 			// drop the decoration at this scale; the link color and hover remain.
@@ -69,10 +59,6 @@ pub(super) fn paint_text(
 		}
 		FontScale::Normal => {}
 	}
-	let space = match scale {
-		FontScale::Wide => FULLWIDTH_SPACE,
-		_ => ' ',
-	};
 	// a marker-only leaf can still carry a link (eg an `<iframe>`/`<img>` collapsed
 	// to its title/alt text); wrap its painted cells in the OSC-8 link, matching
 	// the inline flow.
@@ -85,22 +71,17 @@ pub(super) fn paint_text(
 	let undecorated =
 		visual.clone().with_decoration_line(DecorationLine::DEFAULT);
 	let width = content_rect.width().max(0) as u32;
-	let lines = word_wrap(&text, width, space);
 	// the caret follows the last painted line's glyphs: the edit model is
 	// append-only, so the insertion point is always the end of the value.
 	let mut caret_pos = None;
-	for (i, line) in lines.iter().enumerate() {
-		let y = content_rect.min.y + i as i32;
-		if y >= content_rect.max.y {
-			break;
-		}
+	for (rect, line) in &lines {
+		let IVec2 { x, y } = rect.min;
 		let aligned = align_line(line, width, visual.text_align);
 		let origin = IVec2::new(content_rect.min.x, y);
 		// the glyph columns this row actually paints, used by both the decorated
 		// overlay and the OSC-8 link so neither bleeds into the padding.
 		let glyphs = truncate_to_width(line, width as usize);
 		let glyph_width = text_ext::display_width(glyphs) as u32;
-		let offset = align_offset(glyph_width, width, visual.text_align);
 		if decorated {
 			buffer.write_text(
 				origin,
@@ -110,7 +91,7 @@ pub(super) fn paint_text(
 				clip,
 			);
 			buffer.write_text(
-				IVec2::new(content_rect.min.x + offset as i32, y),
+				IVec2::new(x, y),
 				glyphs,
 				visual.clone(),
 				entity,
@@ -122,16 +103,13 @@ pub(super) fn paint_text(
 		// the link covers only the painted glyph columns, not the row-filling
 		// padding, so the terminal's hyperlink underline ends at the text.
 		if let Some(link) = link {
-			let start = (content_rect.min.x + offset as i32).max(0) as u32;
+			let start = x.max(0) as u32;
 			for col in start..start + glyph_width {
 				buffer.set_link(UVec2::new(col, y.max(0) as u32), link);
 			}
 		}
 		if caret {
-			caret_pos = Some(IVec2::new(
-				content_rect.min.x + (offset + glyph_width) as i32,
-				y,
-			));
+			caret_pos = Some(IVec2::new(x + glyph_width as i32, y));
 		}
 	}
 	// painted last, so the caret is never overwritten by its own line

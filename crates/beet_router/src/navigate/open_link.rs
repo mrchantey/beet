@@ -98,9 +98,9 @@ fn on_link_click(
 	// an `<img>`/`<iframe>` collapsed to its alt/title link carries a `Hyperlink`
 	// (its src/alt-src), so the fallback follows its link exactly like an anchor.
 	hyperlinks: Query<&Hyperlink>,
-	// a raster-backed `<img>` is drawn as a real image, not a link, so it is not
-	// clickable; only the alt-text fallback (no `KittyImage`) acts as an anchor.
-	kitty: Query<(), With<KittyImage>>,
+	// an `<img>` drawn as its picture, a terminal's or a pixel surface's, is no
+	// link; only the alt-text fallback (neither loaded) acts as an anchor.
+	pictures: Query<(), Or<(With<KittyImage>, With<PixelFrame>)>>,
 	mut open: MessageWriter<OpenExternalLink>,
 	// a remote surface routes external links to the client clipboard instead of a
 	// server-side browser; both only exist under the terminal renderer.
@@ -108,8 +108,7 @@ fn on_link_click(
 	#[cfg(feature = "tui")] mut copy: MessageWriter<CopyToClipboard>,
 ) -> Result {
 	let link_entity = ev.event().target;
-	// a kitty-rendered image is its picture, not a link.
-	if kitty.contains(link_entity) {
+	if pictures.contains(link_entity) {
 		return Ok(());
 	}
 	// an `<a>`'s href (LinkView), or an `<img>`/`<iframe>`'s collapsed hyperlink;
@@ -541,20 +540,26 @@ mod test {
 		copies[0].as_str().xpect_contains("youtu.be/abc123");
 	}
 
-	/// A raster-backed `<img>` (one carrying a [`KittyImage`]) is its picture, not
-	/// a link: clicking it does nothing, so only the alt-text fallback is an anchor.
+	/// An `<img>` drawn as its picture, a terminal's [`KittyImage`] or a pixel
+	/// surface's [`PixelFrame`], is no link: clicking it does nothing, so only
+	/// the alt-text fallback is an anchor.
 	#[beet_core::test]
-	fn kitty_rendered_image_is_not_clickable() {
+	fn a_drawn_picture_is_not_clickable() {
 		let mut app = link_app();
-		let img =
-			spawn_media_link(&mut app, "img", false, "/assets/blog/x.jpg");
-		app.world_mut().entity_mut(img).insert(KittyImage {
+		let [in_terminal, in_pixels] = [(); 2].map(|_| {
+			spawn_media_link(&mut app, "img", false, "/assets/blog/x.jpg")
+		});
+		app.world_mut().entity_mut(in_terminal).insert(KittyImage {
 			id: 1,
 			data: String::new(),
 			px: UVec2::ONE,
 			scale: 1,
 		});
-		click(&mut app, img);
+		app.world_mut()
+			.entity_mut(in_pixels)
+			.insert(PixelFrame::filled(UVec2::ONE, [255; 4]));
+		click(&mut app, in_terminal);
+		click(&mut app, in_pixels);
 		app.world()
 			.resource::<ExternalOpens>()
 			.0

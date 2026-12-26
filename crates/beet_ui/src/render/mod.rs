@@ -100,6 +100,11 @@ pub use charcell::*;
 mod pixel;
 #[cfg(feature = "pixel")]
 pub use pixel::*;
+// a pixel surface in a window or on an image, shown by the gpu
+#[cfg(feature = "window")]
+mod window;
+#[cfg(feature = "window")]
+pub use window::*;
 #[cfg(feature = "style")]
 mod raster;
 #[cfg(feature = "style")]
