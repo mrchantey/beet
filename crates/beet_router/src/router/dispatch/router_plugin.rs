@@ -346,7 +346,7 @@ impl Plugin for RouterPlugin {
 			))]
 			app.add_systems(
 				Update,
-				LocalUser::close.run_if(resource_exists::<UserSignIn>),
+				LocalUser::close.run_if(any_with_component::<UserSignIn>),
 			);
 			// the multi-tenant SSH-TUI server, likewise declarable in a markup
 			// spread. Registered by feature rather than by `SshTuiPlugin` (which
@@ -363,6 +363,14 @@ impl Plugin for RouterPlugin {
 				PageClasses::declare_scheme_on::<SshTuiServer>(),
 				SessionTheme::declare_on::<SshTuiServer>(),
 			));
+			#[cfg(all(
+				feature = "ssh",
+				feature = "atproto",
+				feature = "native",
+				feature = "vault",
+				not(target_arch = "wasm32")
+			))]
+			app.register_type::<SshSignIn>();
 		}
 		// last, so each is marked as registering only what nothing above does.
 		// A site's user signed in to their own account from its pages

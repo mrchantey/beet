@@ -45,7 +45,11 @@ impl UserGroupsPlugin {
 		};
 		let (entity, ask) = (ev.entity, ev.ask.clone());
 		commands.queue(move |world: &mut World| {
-			let Some(account) = world.global().get::<Pds>().cloned() else {
+			let account = world
+				.with_state::<AncestorQuery<&Pds, With<UserAccount>>, _>(
+					|users| users.get(entity).ok().cloned(),
+				);
+			let Some(account) = account else {
 				return reply.signal(Err(bevyhow!("sign in to be in a group")));
 			};
 			let resolver = world

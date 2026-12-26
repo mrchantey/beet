@@ -23,8 +23,8 @@ use beet_net::prelude::*;
 /// - **Tables that keep no partitions** are an account's already, ie a
 ///   [`PackageSpaceStore`]'s, and are left as they are.
 ///
-/// A runtime of many people's, ie a server, signs nobody in and so never has
-/// one.
+/// A runtime of many people's, ie a server, signs each in on their own
+/// surface instead ([`ConnectedUser`]) and so never has one.
 #[derive(Debug, Clone, Component)]
 pub(crate) struct AccountTables {
 	/// The tables declared, a visitor's.
@@ -142,8 +142,34 @@ impl AccountTables {
 		}
 	}
 
+	/// Move what `surface`'s user, a [`ConnectedUser`], saved as a visitor to
+	/// the space they signed in to, where they have, then show them what is
+	/// theirs.
+	pub(crate) fn bring_session(mut surface: EntityWorldMut) {
+		let user = surface.id();
+		surface.world_scope(|world| SpaceVerbs::read_again_of(world, user));
+		let (Some(session), Some(space)) = (
+			surface.get::<SessionUserTables>().cloned(),
+			surface.get::<AccountSpaceTables>().cloned(),
+		) else {
+			return;
+		};
+		surface.run_async(async move |surface: AsyncEntity| -> Result {
+			if Self::bring(&session.0, &space.tables).await? {
+				surface
+					.world()
+					.with(move |world: &mut World| {
+						SpaceVerbs::read_again_of(world, user)
+					})
+					.await;
+			}
+			OK
+		});
+	}
+
 	/// Move the rows of `visitor` to `account`, answering whether any was,
-	/// one the account holds another version of left where it is.
+	/// one the account holds another version of left where it is, as is one a
+	/// package's runtime keeps where `account` is a space of the user's own.
 	pub(crate) async fn bring(
 		visitor: &TableStore,
 		account: &TableStore,
@@ -167,6 +193,12 @@ impl AccountTables {
 			}
 			for row in visitor.scan_all(table.as_str(), default()).await? {
 				let (key, cid) = (row.key().clone(), row.cid().clone());
+				#[cfg(feature = "json")]
+				if account.is_records_only()
+					&& RuntimeSync::is_marked(visitor, &table, &key).await?
+				{
+					continue;
+				}
 				let mut gone = vec![TableWrite::Remove {
 					table: table.clone().into(),
 					key: key.clone(),
@@ -312,6 +344,67 @@ mod test {
 					.xpect_eq(count);
 			}
 		}
+	}
+
+	/// A space of the user's own is given their records and nothing a sync
+	/// keeps for itself: one a runtime keeps stays with the visitor, and is
+	/// refused there after.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn brings_records_alone_to_a_space() {
+		let visitor = store();
+		let space = TableStore::new(PdsTableStore::new(Pds::temp()));
+		let decl = |name: &str, kept: RecordsKept| {
+			let mut decl = CollectionDecl::table(
+				Nsid::parse(name).unwrap(),
+				RecordKeyKind::Any,
+				ValueSchema::Any,
+			);
+			decl.owner = Owner::User;
+			decl.kept = kept;
+			decl
+		};
+		let collections = Collections(vec![
+			decl("org.beet.beetmania.bed", default()),
+			decl("org.beet.beetmania.note", RecordsKept::Runtime),
+		]);
+		let [bed, note] = ["bed", "note"].map(|name| {
+			RecordId::named(
+				Nsid::parse(&format!("org.beet.beetmania.{name}")).unwrap(),
+				Rkey::SELF,
+			)
+		});
+		let records_of = |store: &TableStore| {
+			Records::user(store.clone()).with_collections(&collections)
+		};
+		for id in [&bed, &note] {
+			records_of(&visitor)
+				.put(id, value!({ "title": "beets" }))
+				.await
+				.unwrap();
+		}
+		AccountTables::bring(&visitor, &space)
+			.await
+			.unwrap()
+			.xpect_true();
+		for (store, held, left) in
+			[(&space, "bed", "note"), (&visitor, "note", "bed")]
+		{
+			for (name, is_held) in [(held, true), (left, false)] {
+				store
+					.get(format!("org.beet.beetmania.{name}").as_str(), "self")
+					.await
+					.unwrap()
+					.is_some()
+					.xpect_eq(is_held);
+			}
+		}
+		records_of(&space)
+			.put(&note, value!({ "title": "beets" }))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("kept by its package's runtime");
 	}
 
 	/// What a visitor made before the package's runtime kept its collection

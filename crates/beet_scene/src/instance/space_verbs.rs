@@ -3,6 +3,8 @@
 use super::inline_record::LayeredRecord;
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::AccountSpaceTables;
+use beet_net::prelude::SessionUserTables;
 
 /// Answers [`ResetSpace`] and [`SyncSpace`] for the package an entity is
 /// under, then reads every record and layer shown again
@@ -91,12 +93,44 @@ impl SpaceVerbs {
 	/// for a change made around them: each list's rows cloned afresh, each
 	/// bound record read over its default ([`LayeredRecord::read_again`]).
 	pub(crate) fn read_again(world: &mut World) {
+		Self::read_again_of(world, world.global().id());
+	}
+
+	/// [`read_again`](Self::read_again) what is shown to `user` alone, the
+	/// surface of a [`ConnectedUser`], or to everyone for the global entity.
+	pub(crate) fn read_again_of(world: &mut World, user: Entity) {
+		let is_shown = |world: &World, entity: &Entity| {
+			user == world.global().id()
+				|| AncestorQuery::world_lineage(world, *entity).contains(&user)
+		};
 		// an edit made since the last run is no part of what is stored yet
 		world.run_system_cached(LayeredRecord::store_changed).ok();
-		SceneLayers::refresh(world);
+		match user == world.global().id() {
+			true => SceneLayers::refresh(world),
+			false => {
+				let stores = world
+					.get_entity(user)
+					.map(|user| {
+						[
+							user.get::<SessionUserTables>()
+								.map(|session| session.0.clone()),
+							user.get::<AccountSpaceTables>()
+								.map(|space| space.tables.clone()),
+						]
+						.into_iter()
+						.flatten()
+						.collect::<Vec<_>>()
+					})
+					.unwrap_or_default();
+				SceneLayers::refresh_stores(world, &stores);
+			}
+		}
 		let rows = world
 			.query_filtered::<Entity, With<RecordRow>>()
 			.iter(world)
+			.collect::<Vec<_>>()
+			.into_iter()
+			.filter(|row| is_shown(world, row))
 			.collect::<Vec<_>>();
 		for row in rows {
 			world.entity_mut(row).despawn();
@@ -104,6 +138,9 @@ impl SpaceVerbs {
 		let lists = world
 			.query_filtered::<Entity, With<RecordRows>>()
 			.iter(world)
+			.collect::<Vec<_>>()
+			.into_iter()
+			.filter(|list| is_shown(world, list))
 			.collect::<Vec<_>>();
 		for list in lists {
 			RecordRows::list(world, list);
@@ -117,6 +154,9 @@ impl SpaceVerbs {
 				*is_layered || matches!(record.id, Some(RecordId::Named { .. }))
 			})
 			.map(|(entity, ..)| entity)
+			.collect::<Vec<_>>()
+			.into_iter()
+			.filter(|entity| is_shown(world, entity))
 			.collect::<Vec<_>>();
 		for entity in bound {
 			LayeredRecord::read_again(world, entity);
@@ -511,13 +551,17 @@ mod test {
 			key: None,
 		};
 		world.global_mut().insert(Pds::new(EmulatorPds::temp()));
-		world.trigger(UserAccountChanged);
+		world
+			.global_mut()
+			.trigger(|entity| UserAccountChanged { entity });
 		settle(&mut world).await;
 		trigger(&mut world, water).await;
 		titles(&mut world).xpect_eq(vec!["plant", "water"]);
 
 		world.global_mut().remove::<Pds>();
-		world.trigger(UserAccountChanged);
+		world
+			.global_mut()
+			.trigger(|entity| UserAccountChanged { entity });
 		settle(&mut world).await;
 		titles(&mut world).xpect_eq(vec!["plant"]);
 	}
@@ -586,7 +630,9 @@ mod test {
 		world
 			.entity_mut(user)
 			.insert(TableStore::new(store("the user's").await));
-		world.trigger(UserAccountChanged);
+		world
+			.global_mut()
+			.trigger(|entity| UserAccountChanged { entity });
 		turns(&mut world).await;
 		motto(&mut world).unwrap().xpect_eq("the user's");
 		drop(held);
@@ -633,7 +679,9 @@ mod test {
 		let beetmania = signed_in("did:plc:7bxw2ljdoqcny4rio7oiqsru");
 		let become_user = async |world: &mut World, account: &UserAccount| {
 			world.global_mut().insert(account.clone());
-			world.trigger(UserAccountChanged);
+			world
+				.global_mut()
+				.trigger(|entity| UserAccountChanged { entity });
 			settle(world).await;
 			titles(world)
 		};
@@ -809,7 +857,9 @@ mod test {
 				did: did.map(|did| Did::parse(did).unwrap()),
 				..default()
 			});
-			world.trigger(UserAccountChanged);
+			world
+				.global_mut()
+				.trigger(|entity| UserAccountChanged { entity });
 			settle(world).await;
 			titles(world)
 		};

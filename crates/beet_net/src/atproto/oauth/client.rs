@@ -104,6 +104,10 @@ impl OAuthPublic {
 	/// The page of a site its consent redirects to, its path.
 	pub const CALLBACK_PATH: &'static str = "/oauth/public-callback";
 
+	/// The page of a site the consent of someone connected to its server, ie
+	/// over ssh, redirects to, its path: it shows the line they paste back.
+	pub const TERMINAL_CALLBACK_PATH: &'static str = "/oauth/terminal-callback";
+
 	/// The localhost client asking for `scope`, redirected to a terminal's
 	/// loopback receiver.
 	pub fn new(scope: &str) -> Self { Self::localhost(Self::REDIRECT, scope) }
@@ -189,7 +193,8 @@ impl OAuthPublic {
 
 	/// The metadata document `site` serves at the client's id, for a client
 	/// named `name` asking for at most `scope`, its person sent back to the
-	/// site's own callback or any of `redirects`, ie an extension's.
+	/// site's own callback, the one for whoever is connected to its server, or
+	/// any of `redirects`, ie an extension's.
 	pub fn metadata(
 		site: &str,
 		name: &str,
@@ -197,7 +202,15 @@ impl OAuthPublic {
 		redirects: &[SmolStr],
 	) -> Value {
 		let pages = (Self::METADATA_PATH, Self::CALLBACK_PATH);
-		Self::metadata_of_pages(site, pages, name, scope, redirects)
+		let terminal = format!(
+			"{}{}",
+			site.trim_end_matches('/'),
+			Self::TERMINAL_CALLBACK_PATH
+		);
+		let redirects = core::iter::once(SmolStr::from(terminal))
+			.chain(redirects.iter().cloned())
+			.collect::<Vec<_>>();
+		Self::metadata_of_pages(site, pages, name, scope, &redirects)
 	}
 
 	/// [`metadata`](Self::metadata) of a client at `pages`, see

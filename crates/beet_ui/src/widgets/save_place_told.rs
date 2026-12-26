@@ -17,6 +17,7 @@ impl SavePlaceTold {
 		ev: On<UserSaved>,
 		surfaces: SurfaceQuery,
 		told: Query<&Self>,
+		pastes: Query<(), With<SignInPaste>>,
 		mut commands: Commands,
 	) {
 		let Some(surface) = surfaces.surface_of(ev.entity).filter(|surface| {
@@ -27,6 +28,9 @@ impl SavePlaceTold {
 		commands.entity(surface).try_insert(Self(ev.place));
 		Toast::show(&mut commands, surface, match ev.place {
 			SavePlace::Device => "Saved on this device",
+			SavePlace::Session if pastes.contains(surface) => {
+				"Saved until you disconnect, sign in to keep it"
+			}
 			SavePlace::Session => "Saved until this session ends",
 		});
 	}

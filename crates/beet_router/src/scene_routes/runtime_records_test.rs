@@ -397,7 +397,9 @@ async fn sign_in(world: &mut World, account: &Pds) {
 		..default()
 	};
 	world.global_mut().insert((user, account.clone()));
-	world.trigger(UserAccountChanged);
+	world
+		.global_mut()
+		.trigger(|entity| UserAccountChanged { entity });
 	settle(world).await;
 }
 

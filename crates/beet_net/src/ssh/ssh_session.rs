@@ -1,3 +1,4 @@
+use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// Helpers for connecting to an SSH server.
@@ -22,10 +23,42 @@ impl SshSession {
 					addr,
 					Some(user),
 					Some(password),
+					None,
 				)
 				.await
 			} else {
 				let _ = (addr, user, password);
+				Err(bevyhow!(
+					"SSH client requires the 'russh_client' feature on non-wasm32 targets"
+				))
+			}
+			}
+		})
+	}
+
+	/// Returns an [`OnSpawn`] that connects as `user`, offering `key` where
+	/// the server asks who they are ([`SshServer::ask_key`]).
+	pub fn insert_with_key(
+		addr: impl AsRef<str>,
+		user: impl AsRef<str>,
+		key: SshHostKey,
+	) -> OnSpawn {
+		let addr = addr.as_ref().to_owned();
+		let user = user.as_ref().to_owned();
+		OnSpawn::new_async_local(async move |_entity| -> Result {
+			cfg_if! {
+				if #[cfg(all(feature = "russh_client", not(target_arch = "wasm32")))]
+			{
+				super::impl_russh_client::connect_and_setup_entity(
+					_entity,
+					addr,
+					Some(user),
+					None,
+					Some(key),
+				)
+				.await
+			} else {
+				let _ = (addr, user, key);
 				Err(bevyhow!(
 					"SSH client requires the 'russh_client' feature on non-wasm32 targets"
 				))
@@ -42,7 +75,7 @@ impl SshSession {
 				if #[cfg(all(feature = "russh_client", not(target_arch = "wasm32")))]
 			{
 				super::impl_russh_client::connect_and_setup_entity(
-					_entity, addr, None, None,
+					_entity, addr, None, None, None,
 				)
 				.await
 			} else {

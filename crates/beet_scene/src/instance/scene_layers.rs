@@ -45,13 +45,6 @@ pub struct SceneLayers {
 	raised: HashSet<(Layer, TableKey, Cid)>,
 }
 
-/// Every layer a runtime shows is read again ([`SceneLayers::refresh`]), a
-/// write having reached it from around it: another tab's, another device's,
-/// or another account signed in. Whatever keeps its own reading of a user's
-/// record, ie the theme a surface wears, reads it again too.
-#[derive(Debug, Clone, Copy, Event)]
-pub struct LayersRefreshed;
-
 /// The stores a [`Records`] reads above the release, by layer and
 /// identity.
 type LayersKey = Vec<(Layer, usize)>;
@@ -160,19 +153,19 @@ impl SceneLayers {
 		Self::read_again(subject.world(), records).await
 	}
 
-	/// Lay what `change` makes of the patch at `target` in the layer
-	/// `subject`'s writes land in ([`Records::change_patch`]), then read that
-	/// layer again.
+	/// Lay what `change` makes of the patch at `target`, the place of
+	/// `holder`, in the layer the user of `subject` writes there
+	/// ([`Records::change_patch`]), then read that layer again.
 	///
 	/// ## Errors
-	/// Errors when nothing keeps `subject`'s records, and as the write
-	/// does.
+	/// Errors when nothing keeps their records, and as the write does.
 	pub async fn change_patch(
 		subject: &AsyncEntity,
+		holder: Entity,
 		target: &SceneAddress,
 		change: impl Fn(Option<PatchRecord>) -> Option<PatchRecord>,
 	) -> Result {
-		let records = Self::records(subject).await?;
+		let records = Self::records_of(subject, holder).await?;
 		records.change_patch(target, change).await?;
 		UserSaved::tell(subject, records.patch_place()).await;
 		Self::read_again(subject.world(), records).await
@@ -210,12 +203,23 @@ impl SceneLayers {
 	}
 
 	/// Read every layer again, for a write made around this cache, ie one
-	/// arriving from another device, and say so ([`LayersRefreshed`]).
+	/// arriving from another device.
 	pub fn refresh(world: &mut World) {
 		let mut layers = world.get_resource_or_init::<Self>();
 		layers.reads.clear();
 		layers.epoch += 1;
-		world.trigger(LayersRefreshed);
+	}
+
+	/// [`refresh`](Self::refresh) what is read of `stores` alone, so nobody
+	/// else's pages wait on it.
+	pub fn refresh_stores(world: &mut World, stores: &[TableStore]) {
+		let mut layers = world.get_resource_or_init::<Self>();
+		layers.reads.retain(|key, _| {
+			!key.iter().any(|(_, held)| {
+				stores.iter().any(|store| store.identity() == *held)
+			})
+		});
+		layers.epoch += 1;
 	}
 
 	/// How many times what the layers hold has moved, so what is derived from
@@ -228,8 +232,8 @@ impl SceneLayers {
 
 	/// The fields the user of `subject` set of the `component` on `holder`,
 	/// those they set everywhere with this site's laid over them
-	/// ([`UserReach`]), null where they set none, and until the layers holding
-	/// them have been read, asked for here where no scene has. The author's
+	/// ([`UserReach`]), null where they set none, and `None` until the layers
+	/// holding them have been read, asked for here where none is. The author's
 	/// value is no part of it.
 	///
 	/// A `holder` no scene built, the global entity's own ie, has only what
@@ -239,11 +243,11 @@ impl SceneLayers {
 		subject: Entity,
 		holder: Entity,
 		component: &DefId,
-	) -> Value {
-		let Some(records) =
-			world.with_state::<RecordsQuery, _>(|query| query.of(subject))
-		else {
-			return Value::Null;
+	) -> Option<Value> {
+		let Some(records) = world.with_state::<RecordsQuery, _>(|query| {
+			query.of_user(holder, subject)
+		}) else {
+			return Value::Null.xsome();
 		};
 		let site =
 			UserFields::new(world, holder, component.clone(), UserReach::Site)
@@ -252,20 +256,19 @@ impl SceneLayers {
 		if Self::has_home(&records) {
 			Self::ask_home(world, &records, vec![collection.clone()]);
 		}
+		if site.is_some() {
+			Self::ask_patches(world, &records);
+		}
 		let layers = world.get_resource_or_init::<Self>();
-		let Some(read) = layers.reads.get(&Self::key(&records)) else {
-			return Value::Null;
+		let read = layers.reads.get(&Self::key(&records));
+		let mut fields = match Self::has_home(&records) {
+			true => read?.home.get(&collection)?.clone().unwrap_or_default(),
+			false => Value::Null,
 		};
-		let mut fields = read
-			.home
-			.get(&collection)
-			.cloned()
-			.flatten()
-			.unwrap_or_default();
 		if let Some(site) = site
 			&& let Some(target) = site.target()
-			&& let Some(patches) = &read.patches
 		{
+			let patches = read?.patches.as_ref()?;
 			for layer in [Layer::User, Layer::Session] {
 				for held in patches.iter().filter(|held| {
 					held.layer() == layer && held.patch().target() == target
@@ -276,7 +279,60 @@ impl SceneLayers {
 				}
 			}
 		}
-		fields
+		fields.xsome()
+	}
+
+	/// Read what [`set_of`](Self::set_of) answers of the `component` on
+	/// `holder` where it is not held yet, for whoever waits on it, ie a
+	/// surface before its first page.
+	///
+	/// ## Errors
+	/// Errors as the reads do.
+	pub async fn read_set(
+		subject: &AsyncEntity,
+		holder: Entity,
+		component: &DefId,
+	) -> Result {
+		let Some(records) = subject
+			.with_state::<RecordsQuery, _>(move |subject, query| {
+				query.of_user(holder, subject)
+			})
+			.await?
+		else {
+			return OK;
+		};
+		let (world, collection) = (subject.world(), component.collection());
+		let asked = (records.clone(), collection.clone());
+		let (has_patches, has_home) = world
+			.with(move |world: &mut World| {
+				let (records, collection) = asked;
+				let read = world
+					.get_resource_or_init::<Self>()
+					.reads
+					.get(&Self::key(&records))
+					.cloned()
+					.unwrap_or_default();
+				(
+					read.patches.is_some(),
+					!Self::has_home(&records)
+						|| read.home.contains_key(&collection),
+				)
+			})
+			.await;
+		if !has_patches {
+			Self::read_again(world, records.clone()).await?;
+		}
+		if !has_home {
+			let value = records.home(&collection).await?;
+			world
+				.with(move |world: &mut World| {
+					let mut layers = world.get_resource_or_init::<Self>();
+					layers.read_mut(&records).home.insert(collection, value);
+					layers.epoch += 1;
+				})
+				.await;
+		}
+		OK
 	}
 
 	/// System: read every layer and each record shown again each time another
@@ -307,13 +363,27 @@ impl SceneLayers {
 
 	/// The records `subject` writes, refused where nothing keeps them.
 	async fn records(subject: &AsyncEntity) -> Result<Records> {
+		Self::records_of(subject, subject.id()).await
+	}
+
+	/// The records the user of `subject` writes of `holder`, refused where
+	/// nothing keeps them ([`RecordsQuery::of_user`]).
+	async fn records_of(
+		subject: &AsyncEntity,
+		holder: Entity,
+	) -> Result<Records> {
 		let id = subject.id();
-		Records::of(subject).await?.ok_or_else(|| {
-			bevyhow!(
-				"nothing keeps the records of {id}: designate a \
+		subject
+			.with_state::<RecordsQuery, _>(move |subject, query| {
+				query.of_user(holder, subject)
+			})
+			.await?
+			.ok_or_else(|| {
+				bevyhow!(
+					"nothing keeps the records of {id}: designate a \
 				 `UserTableStore`, or wrap it in a `SessionTableStore`"
-			)
-		})
+				)
+			})
 	}
 
 	/// Read the patches `records` holds again and lay them.
@@ -570,12 +640,9 @@ impl SceneLayers {
 		Self::ask_home(world, records, Self::home_collections(body, records));
 		// asking is no change of what is read, so nothing following the layers
 		// reads again for it
+		Self::ask_patches(world, records);
 		let mut layers = world.resource_mut::<Self>();
 		let read = layers.bypass_change_detection().read_mut(records);
-		let ask_patches = read.patches.is_none() && !read.reading;
-		if ask_patches {
-			read.reading = true;
-		}
 		let ready = read.patches.clone().filter(|_| read.asking.is_empty());
 		let home = read
 			.home
@@ -584,13 +651,23 @@ impl SceneLayers {
 				value.clone().map(|value| (collection.clone(), value))
 			})
 			.collect::<HashMap<_, _>>();
-		if ask_patches {
-			let records = records.clone();
-			world.run_async_local(async move |world: AsyncWorld| -> Result {
-				Self::read_again(&world, records).await
-			});
-		}
 		ready.map(|patches| (patches, home))
+	}
+
+	/// Ask for the patches `records` holds, where they are neither read nor
+	/// asked for.
+	fn ask_patches(world: &mut World, records: &Records) {
+		let mut layers = world.get_resource_or_init::<Self>();
+		// no change of what is read, as in `read_for`
+		let read = layers.bypass_change_detection().read_mut(records);
+		if read.patches.is_some() || read.reading {
+			return;
+		}
+		read.reading = true;
+		let records = records.clone();
+		world.run_async_local(async move |world: AsyncWorld| -> Result {
+			Self::read_again(&world, records).await
+		});
 	}
 
 	/// Whether `records` reads its user's home.

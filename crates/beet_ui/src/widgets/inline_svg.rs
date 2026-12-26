@@ -371,11 +371,7 @@ mod test {
 		)
 		.unwrap();
 		let store = store(&[("art/dot.svg", SVG)]).await;
-		host.spawn_content((
-			store,
-			Theme::default(),
-			UserTheme::new(Value::Map(keys)),
-		));
+		host.spawn_content((store, Theme::default(), UserTheme::new(keys)));
 		let host_id = host.host;
 		host.app
 			.world_mut()

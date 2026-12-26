@@ -45,7 +45,6 @@
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
-use beet_net::prelude::*;
 
 /// Render middleware wrapping every descendant render route in a layout, with
 /// the route's content transcluded into its default `<slot/>` by reference.
@@ -111,13 +110,13 @@ fn push_layout_middleware(mut world: DeferredWorld, cx: HookContext) {
 	world.commands().entity(declarer).queue(
 		move |mut entity: EntityWorldMut| {
 			entity
-				.get_mut_or_default::<MiddlewareList<RequestParts, Entity>>()
+				.get_mut_or_default::<MiddlewareList<RenderRequest, Entity>>()
 				.add(
-					move |parts: RequestParts,
-					      next: Next<RequestParts, Entity>| {
+					move |request: RenderRequest,
+					      next: Next<RenderRequest, Entity>| {
 						async move {
 							// resolve the inner content render root, then wrap it
-							let content = next.call(parts.clone()).await?;
+							let content = next.call(request.clone()).await?;
 							// the middleware runs with the matched route as caller, the
 							// reliable in-tree anchor for tree-scoped widgets (the
 							// rendered content may be detached)
@@ -134,7 +133,7 @@ fn push_layout_middleware(mut world: DeferredWorld, cx: HookContext) {
 								.clone()
 								.with(move |world: &mut World| {
 									wrap_content(
-										world, parts, route, content, source,
+										world, request, route, content, source,
 									)
 								})
 								.await?;
@@ -157,7 +156,7 @@ fn push_layout_middleware(mut world: DeferredWorld, cx: HookContext) {
 /// despawned here, so a persistent fixed route survives request after request.
 fn wrap_content(
 	world: &mut World,
-	parts: RequestParts,
+	request: RenderRequest,
 	route: Entity,
 	content: Entity,
 	source: LoadedTemplate,
@@ -187,11 +186,13 @@ fn wrap_content(
 	// detached), and its tree-owning router, resolved once so a tree-scoped
 	// widget reads the tree with an O(1) get. Scoped to the synchronous layout
 	// build, a stack, so the content's own context (pushed around its build)
-	// and any nested render are restored on completion. Middleware receives
-	// the request's parts alone, so a layout's context has no surface.
-	let cx = RequestContext::of_route(world, parts, page_content, route)?;
+	// and any nested render are restored on completion.
+	let cx =
+		RequestContext::of_route(world, request.parts, page_content, route)?
+			.with_extensions(request.extensions);
+	let surface = cx.surface();
 	let layout = RequestContextStack::scoped(world, cx, |world| {
-		build_layout(world, source, route, rendered)
+		build_layout(world, source, route, rendered, surface)
 	})?;
 
 	// link the layout root to the transcluded content, distinct from its
@@ -231,7 +232,8 @@ async fn settle_layout(world: &AsyncWorld, layout: Entity) -> Result {
 /// Build `source` around `rendered`: the slot child carrying the content
 /// [`Portal`] spawns first, then the layout builds below the same entity, whose
 /// slot-resolution pass routes the content into the layout's default `<slot/>`.
-/// Anchored at `route`, so the layout resolves the route's theme and rules.
+/// Anchored at `route`, so the layout resolves the route's theme and rules,
+/// and shown on the `surface` it is built for.
 ///
 /// Below it always, since a layout is a DOCUMENT: a passthrough whose whole body
 /// is `<slot/>` would otherwise land its `SlotTarget` on the very entity holding
@@ -241,6 +243,7 @@ fn build_layout(
 	source: LoadedTemplate,
 	route: Entity,
 	rendered: Entity,
+	surface: Option<Entity>,
 ) -> Result<Entity> {
 	let layout = world
 		.spawn((ScopeOf(route), children![(
@@ -248,6 +251,9 @@ fn build_layout(
 			SlotChild::new()
 		)]))
 		.id();
+	if let Some(surface) = surface {
+		LiveSurface::show(world, surface, layout);
+	}
 	source.build(&mut world.entity_mut(layout))?;
 	layout.xok()
 }

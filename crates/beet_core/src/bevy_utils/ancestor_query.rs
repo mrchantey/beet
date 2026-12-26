@@ -16,7 +16,10 @@
 //!   scope of the global entity isolates a tree mounted under another, ie a
 //!   package hosted under a route of the host's.
 //! - **lineage**: an entity, then each `next`, stopping at the first entity
-//!   revisited, then the global entity where the walk did not reach it.
+//!   revisited, then the global entity where the walk did not reach it. The
+//!   surface a tree was built for, which the nearest [`ShownOn`] names, comes
+//!   just before the global entity: what everyone on a runtime reads there,
+//!   each person of a shared one has on their own surface.
 //!
 //! A lookup reads the first entity of the lineage matching, a layered read
 //! ([`AncestorQuery::get_entities`]) every one, nearest first.
@@ -26,7 +29,8 @@
 //! 	widget --> page[page root, ScopeOf]
 //! 	page -. scope of .-> route
 //! 	route --> router
-//! 	router -. walk ends .-> global[global entity]
+//! 	router -. walk ends .-> surface[surface, where the page is ShownOn one]
+//! 	surface -.-> global[global entity]
 //! ```
 //!
 //! ## Inherited relations
@@ -75,6 +79,7 @@ pub struct AncestorQuery<
 	parents: Query<'w, 's, &'static ChildOf>,
 	attributes: Query<'w, 's, &'static AttributeOf>,
 	scopes: Query<'w, 's, &'static ScopeOf>,
+	shown: Query<'w, 's, &'static ShownOn>,
 	global: GlobalEntity,
 }
 
@@ -112,12 +117,11 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 
 	/// `entity`'s lineage, see the [module docs](self).
 	pub fn lineage(&self, entity: Entity) -> Vec<Entity> {
-		let global = self.global_entity();
-		let mut lineage = self.ancestors_inclusive(entity).collect::<Vec<_>>();
-		if !lineage.contains(&global) {
-			lineage.push(global);
-		}
-		lineage
+		AncestorQuery::end_lineage(
+			self.ancestors_inclusive(entity).collect(),
+			|entity| self.shown.get(entity).ok().map(ShownOn::surface),
+			self.global_entity(),
+		)
 	}
 
 	/// Whether `entity`'s lineage matches the query, ie
@@ -244,7 +248,31 @@ impl AncestorQuery<'static, 'static> {
 			lineage.push(next);
 			current = next;
 		}
-		let global = IsGlobal::expect(world);
+		Self::end_lineage(
+			lineage,
+			|entity| world.get::<ShownOn>(entity).map(ShownOn::surface),
+			IsGlobal::expect(world),
+		)
+	}
+
+	/// The walk `lineage` with what applies to it last: the surface the
+	/// nearest [`ShownOn`] names, then the `global` entity.
+	fn end_lineage(
+		mut lineage: Vec<Entity>,
+		surface_of: impl Fn(Entity) -> Option<Entity>,
+		global: Entity,
+	) -> Vec<Entity> {
+		if let Some(surface) = lineage
+			.iter()
+			.find_map(|entity| surface_of(*entity))
+			.filter(|surface| !lineage.contains(surface))
+		{
+			let end = lineage
+				.iter()
+				.position(|entity| *entity == global)
+				.unwrap_or(lineage.len());
+			lineage.insert(end, surface);
+		}
 		if !lineage.contains(&global) {
 			lineage.push(global);
 		}
@@ -312,6 +340,29 @@ impl ScopeOf {
 #[derive(Debug, Default, Component)]
 #[relationship_target(relationship = ScopeOf)]
 pub struct Scopes(Vec<Entity>);
+
+/// On the root of a tree built for one surface of a runtime several people
+/// use at once: the surface showing it, the source half of the [`Shows`]
+/// relationship. Lookups beneath it reach the surface last, just before the
+/// global entity, so whoever is at it stands in for the runtime's one user,
+/// ie their account, while whatever the package declares still wins.
+///
+/// Not linked by spawn: a page is released by its host, and one outliving its
+/// surface is nobody's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
+#[relationship(relationship_target = Shows)]
+pub struct ShownOn(#[entities] pub Entity);
+
+impl ShownOn {
+	/// The surface the tree was built for.
+	pub fn surface(&self) -> Entity { self.0 }
+}
+
+/// Every tree built for this surface: the target half of the [`ShownOn`]
+/// relationship.
+#[derive(Debug, Default, Component)]
+#[relationship_target(relationship = ShownOn)]
+pub struct Shows(Vec<Entity>);
 
 #[cfg(test)]
 mod test {
@@ -387,6 +438,35 @@ mod test {
 		let element = world.spawn(Ink(5)).id();
 		let attribute = world.spawn(AttributeOf::new(element)).id();
 		ink(&mut world, attribute).xpect_eq(Some(5));
+	}
+
+	/// A surface stands in for the global entity in the trees built for it
+	/// alone, whatever is declared nearer still winning.
+	#[crate::test]
+	fn a_surface_stands_in_for_the_global() {
+		let mut world = world();
+		let global = world.global().id();
+		let route = world.spawn_empty().id();
+		let surface = world.spawn(Ink(8)).id();
+		let other = world.spawn(Ink(9)).id();
+		let page = world.spawn((ScopeOf(route), ShownOn(surface))).id();
+		let leaf = world.spawn(ChildOf(page)).id();
+		let beside = world.spawn((ScopeOf(route), ShownOn(other))).id();
+		let shared = world.spawn(ScopeOf(route)).id();
+		ink(&mut world, leaf).xpect_eq(Some(8));
+		ink(&mut world, beside).xpect_eq(Some(9));
+		ink(&mut world, shared).xpect_eq(Some(0));
+		AncestorQuery::world_lineage(&world, leaf)
+			.xpect_eq(vec![leaf, page, route, surface, global]);
+		// a walk reaching the global entity by scope passes the surface first
+		world.entity_mut(route).insert(ScopeOf(global));
+		AncestorQuery::world_lineage(&world, leaf)
+			.xpect_eq(vec![leaf, page, route, surface, global]);
+		world.entity_mut(route).insert(Ink(10));
+		ink(&mut world, leaf).xpect_eq(Some(10));
+		world.entity_mut(route).remove::<Ink>();
+		world.entity_mut(surface).despawn();
+		ink(&mut world, leaf).xpect_eq(Some(0));
 	}
 
 	/// A malformed scope loop ends rather than spinning.

@@ -1,4 +1,5 @@
 //! [`LiveSurface`], the surface a request's page is being built for.
+use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -29,26 +30,35 @@ impl LiveSurface {
 		extensions.get::<Self>().map(|surface| surface.0)
 	}
 
-	/// Lend `root`, a tree built for `surface`, the session `surface` keeps
-	/// ([`SessionTableStore`]) as its user's tables ([`SessionUserTables`]),
-	/// so a package designating none keeps what the session's user saves
-	/// for the session. A surface keeping none lends nothing.
-	#[cfg(feature = "json")]
-	pub(crate) fn lend_session(
-		world: &mut World,
-		surface: Entity,
-		root: Entity,
-	) {
-		let Some(tables) = world
-			.get_entity(surface)
-			.ok()
-			.filter(|surface| surface.contains::<SessionTableStore>())
-			.and_then(|surface| surface.get::<TableStore>().cloned())
-		else {
+	/// Say `root`, a tree built for `surface`, is shown on it ([`ShownOn`]),
+	/// so what it reads and saves is its user's. A page every surface shares
+	/// ([`PersistentPage`]) is no one surface's, so where `surface` is one of
+	/// many people's ([`ConnectedUser`]) it is marked theirs together
+	/// ([`SharedPage`]).
+	pub(crate) fn show(world: &mut World, surface: Entity, root: Entity) {
+		// a surface may close while its page builds
+		let Ok(surface_ref) = world.get_entity(surface) else {
 			return;
 		};
-		if let Ok(mut root) = world.get_entity_mut(root) {
-			root.insert(SessionUserTables(tables));
+		#[cfg(feature = "json")]
+		let is_connected = surface_ref.contains::<ConnectedUser>();
+		#[cfg(not(feature = "json"))]
+		let is_connected = {
+			let _ = surface_ref;
+			false
+		};
+		let Ok(mut root) = world.get_entity_mut(root) else {
+			return;
+		};
+		match (root.contains::<PersistentPage>(), is_connected) {
+			(false, _) => {
+				root.insert(ShownOn(surface));
+			}
+			#[cfg(feature = "json")]
+			(true, true) => {
+				root.insert(SharedPage);
+			}
+			_ => {}
 		}
 	}
 }

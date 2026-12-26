@@ -57,11 +57,11 @@ impl LocalUser<'_, '_> {
 		let opened = sign_in.clone();
 		world
 			.with(move |world: &mut World| {
-				world.global_mut().insert(home);
-				world.insert_resource(opened);
+				world.global_mut().insert((home, opened));
 			})
 			.await;
-		if let Err(err) = sign_in.restore(world).await {
+		let user = UserAccount::of_runtime(world).await;
+		if let Err(err) = sign_in.restore(&user).await {
 			warn!("the user's account did not open: {err}");
 			let failure = SmolStr::new(err.to_string()).xsome();
 			world
@@ -70,7 +70,7 @@ impl LocalUser<'_, '_> {
 						failure,
 						..default()
 					}
-					.land(world);
+					.land(&mut world.global_mut());
 				})
 				.await;
 		}
@@ -80,10 +80,12 @@ impl LocalUser<'_, '_> {
 	/// serves anybody else, before that server answers its first request.
 	pub(crate) fn close(
 		user: LocalUser,
-		sign_in: Res<UserSignIn>,
+		sign_ins: Query<&UserSignIn>,
 		mut commands: Commands,
 	) {
-		if user.sole_user.is_served() || !sign_in.is_terminal() {
+		if user.sole_user.is_served()
+			|| !sign_ins.iter().any(UserSignIn::is_terminal)
+		{
 			return;
 		}
 		warn!(
@@ -92,9 +94,9 @@ impl LocalUser<'_, '_> {
 			 with `--server=tui` or `--server=window`"
 		);
 		commands.queue(|world: &mut World| {
-			world.remove_resource::<UserSignIn>();
-			UserSignIn::forget(world);
-			world.global_mut().remove::<(HomeTableStore, TableStore)>();
+			let mut user = world.global_mut();
+			UserSignIn::forget(&mut user);
+			user.remove::<(UserSignIn, HomeTableStore, TableStore)>();
 		});
 	}
 }
@@ -197,7 +199,7 @@ mod test {
 				poll_ext::poll_async(async || {
 					let is_open = world
 						.with(|world: &mut World| {
-							world.contains_resource::<UserSignIn>()
+							world.global().contains::<UserSignIn>()
 						})
 						.await;
 					Ok(match is_open {
@@ -222,6 +224,6 @@ mod test {
 		.await;
 		let store = SecretStore::new(MemorySecretStore::default());
 		let (world, _) = terminal(&host, &store, "").await;
-		world.contains_resource::<UserSignIn>().xpect_false();
+		world.global().contains::<UserSignIn>().xpect_false();
 	}
 }
