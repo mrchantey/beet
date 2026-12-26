@@ -1,0 +1,23 @@
+<!--
+A package holding a workspace it depends on, mounting two kinds of subject and
+a page for it to open.
+-->
+<Package name="desk" version="0.1.0">
+	<Dependency path="../../packages/workspace"/>
+	<Runtime name="beet-desk" platform="browser" features=["web_workspace_test"]/>
+</Package>
+<Collection name="org.beet.ui.pane"/>
+<CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
+	<RequireCfg cfg="feature:tui || feature:web"/>
+	<LocalStorageStore store_name="workspace" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<Router {Layout(Document("workspace/Shell.bsx"))}>
+		<Route path="package" {ServePackage}/>
+		<ServeRuntimes/>
+		<Route path="/" {ScenePage{document:"workspace/Workspace.bsx"}}/>
+		<Route path="echo" {(EchoOpen, HttpMethod::Post, PaneOpener, RouteMeta{sidebar_label:"Echo"})}/>
+		<Route path="echo/:key" {ScenePage{document:"Echo.bsx"}}/>
+		<Route path="pattern" {(PatternOpen, HttpMethod::Post, PaneOpener, RouteMeta{sidebar_label:"Pattern"})}/>
+		<Route path="pattern/:key" {ScenePage{document:"Pattern.bsx"}}/>
+		<RoutesFolder src="routes"/>
+	</Router>
+</CallOnReady>

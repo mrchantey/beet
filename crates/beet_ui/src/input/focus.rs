@@ -18,6 +18,7 @@
 use crate::prelude::ElementState;
 use crate::prelude::ElementStateMap;
 use crate::prelude::PointerDown;
+use crate::prelude::RenderTreeQuery;
 #[cfg(feature = "template")]
 use crate::prelude::Submit;
 use crate::prelude::SurfaceQuery;
@@ -62,6 +63,15 @@ impl Focus {
 			}
 		});
 	}
+}
+
+/// Asks the surface showing `entity` to focus it, as the surface moves its focus:
+/// a terminal's is [`Focus`], and a browser's its document's, which [`Focus`]
+/// mirrors.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct RequestFocus {
+	/// What to focus, whether or not it is a [`Focusable`] a step reaches.
+	pub entity: Entity,
 }
 
 /// Where the next step of focus starts while nothing on the surface is
@@ -195,6 +205,7 @@ impl Plugin for FocusPlugin {
 			.add_observer(infer_focusable)
 			.add_observer(clear_focus_start)
 			.add_observer(focus_on_click)
+			.add_observer(focus_on_request)
 			.add_systems(PostUpdate, sync_focus_state);
 		// `clear_on_submit` reads the `Submit` event, which lives in the
 		// `template`-gated form widgets.
@@ -241,18 +252,40 @@ fn infer_focusable(
 	}
 }
 
-/// Observer: clicking a [`Focusable`] focuses it (the `on_add` hook clears focus
-/// from others). `PointerDown` auto-propagates, so a click on text inside a
-/// focusable still focuses the focusable.
+/// Observer: a click focuses the innermost [`Focusable`] around what was
+/// clicked (the `on_add` hook clears focus from others), through each
+/// [`Portal`](crate::prelude::Portal), so the text of a page shown in a pane focuses the pane.
 fn focus_on_click(
 	ev: On<PointerDown>,
 	focusables: Query<(), With<Focusable>>,
+	tree: RenderTreeQuery,
 	mut commands: Commands,
 ) {
-	let target = ev.event_target();
-	if focusables.contains(target) {
-		commands.entity(target).insert(Focus);
+	// once a press, whatever it bubbles through
+	let clicked = ev.original_event_target();
+	if ev.event_target() != clicked {
+		return;
 	}
+	if let Some(focusable) = tree
+		.iter_ancestors_inclusive(clicked)
+		.find(|entity| focusables.contains(*entity))
+	{
+		commands.entity(focusable).try_insert(Focus);
+	}
+}
+
+/// Observer: moves the focus as asked, a browser's document taking it first and
+/// [`Focus`] following it, else [`Focus`] itself.
+fn focus_on_request(
+	ev: On<RequestFocus>,
+	#[cfg(target_arch = "wasm32")] nodes: Query<&crate::prelude::DomNode>,
+	mut commands: Commands,
+) {
+	#[cfg(target_arch = "wasm32")]
+	if let Ok(node) = nodes.get(ev.entity) {
+		return node.focus();
+	}
+	commands.entity(ev.entity).try_insert(Focus);
 }
 
 /// Observer: a surface with focus has no [`FocusStart`].
@@ -438,6 +471,7 @@ fn sync_focus_state(
 #[cfg(test)]
 mod test {
 	use super::*;
+	use crate::prelude::Portal;
 	use crate::prelude::SurfaceRef;
 
 	/// Builds an [`App`] with the focus model wired up.
@@ -487,6 +521,34 @@ mod test {
 		app.update();
 		is_focused(&app, field_a).xpect_true();
 		is_focused(&app, field_b).xpect_true();
+	}
+
+	/// A click focuses the innermost [`Focusable`] around it and none further
+	/// out, whether they hold it as a child or show it by a [`Portal`].
+	#[beet_core::test]
+	fn click_focuses_the_innermost() {
+		let mut app = app();
+		let surface = app.world_mut().spawn_empty().id();
+		let text = app.world_mut().spawn(Value::str("text")).id();
+		let control = app.world_mut().spawn(Focusable).add_child(text).id();
+		let words = app.world_mut().spawn(Value::str("words")).id();
+		let page = app.world_mut().spawn_empty().add_child(words).id();
+		let slot = app.world_mut().spawn(Portal::new(page)).id();
+		let pane = app
+			.world_mut()
+			.spawn((Focusable, SurfaceRef(surface)))
+			.add_children(&[control, slot])
+			.id();
+		app.update();
+		let mut click = |target: Entity| {
+			app.world_mut()
+				.entity_mut(target)
+				.trigger(PointerDown::new(surface));
+			app.update();
+			[control, pane].map(|entity| is_focused(&app, entity))
+		};
+		click(text).xpect_eq([true, false]);
+		click(words).xpect_eq([false, true]);
 	}
 
 	/// `<input>`/`<button>`/`<a>` infer [`Focusable`]; a `<span>` does not.

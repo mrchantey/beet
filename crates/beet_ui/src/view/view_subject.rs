@@ -3,6 +3,8 @@
 use super::*;
 use crate::prelude::*;
 use crate::render::*;
+use crate::style::Display;
+use crate::style::LayoutStyle;
 use beet_core::prelude::*;
 use bevy::math::IVec2;
 use bevy::math::UVec2;
@@ -113,7 +115,8 @@ pub(super) fn lose_subject(ev: On<Remove<SubjectRef>>, mut commands: Commands) {
 
 /// Observer: the focus of a view whose subject went moves to another of its
 /// surface whose subject is here, one holding its lease first, so a program
-/// exiting leaves its user at what is still running. With none it stays.
+/// exiting leaves its user at what is still running. One removed from layout,
+/// ie in a tab not shown, takes none of it, and with no other it stays.
 ///
 /// A view despawned, or shown another subject meanwhile, moves nothing.
 pub(super) fn pass_focus(
@@ -129,14 +132,23 @@ pub(super) fn pass_focus(
 		let next = world.with_state::<(
 			Query<(), (With<Focus>, Without<SubjectRef>)>,
 			Query<(Entity, Has<LeaseHolderOf>), With<SubjectRef>>,
+			Query<&LayoutStyle>,
+			RenderTreeQuery,
 			SurfaceQuery,
-		), _>(|(left, live, surfaces)| {
+		), _>(|(left, live, layouts, tree, surfaces)| {
 			let surface = left
 				.contains(view)
 				.then(|| surfaces.surface_of(view))
 				.flatten()?;
 			live.iter()
 				.filter(|(entity, _)| surfaces.matches(*entity, surface))
+				.filter(|(entity, _)| {
+					!tree.iter_ancestors_inclusive(*entity).any(|entity| {
+						layouts
+							.get(entity)
+							.is_ok_and(|layout| layout.display == Display::None)
+					})
+				})
 				.min_by_key(|(entity, holds)| (!holds, *entity))
 				.map(|(entity, _)| entity)
 		});
