@@ -32,7 +32,8 @@
 //! A closed pane is shown again from a [`ClosedPanes`].
 //!
 //! A pane whose subject is gone stays where it is and shows its [`PaneGone`],
-//! where a document says so and offers what may be done about it.
+//! where a document says so and offers what may be done about it. After its
+//! [`PaneBody`] that is a `Tab` from where its user was left.
 //!
 //! | Keys | Intent | Does |
 //! | --- | --- | --- |

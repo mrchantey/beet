@@ -12,12 +12,12 @@
 			width=$record:width height=$record:height
 			tabbed=$record:tabbed shown=$record:shown closed=$record:closed>
 			<PaneTabs/>
+			<PaneBody {PageInstance{route:$record:page}}/>
 			<PaneGone>
 				<p>This has ended.</p>
 				<Button variant=ButtonVariant::Text {ReopenPane}>Open again</Button>
 				<Button variant=ButtonVariant::Text {PaneOp::Close}>Dismiss</Button>
 			</PaneGone>
-			<PaneBody {PageInstance{route:$record:page}}/>
 		</Pane>
 	</Panes>
 </div>

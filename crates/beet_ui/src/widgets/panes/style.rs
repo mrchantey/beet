@@ -113,6 +113,13 @@ pub(super) fn pane_rules() -> Vec<Rule> {
 			))
 			.with_value(DisplayProp, Display::Block)
 			.with_value(FlexShrinkProp, 0_f32),
+		// its view shows nothing, so what the pane says has its room
+		Rule::new()
+			.with_selector(Selector::child(
+				Selector::class(GONE_PANE),
+				Selector::class(PANE_BODY),
+			))
+			.with_value(FlexGrowProp, 0_f32),
 		Rule::new()
 			.with_selector(Selector::class(PANE_TAB))
 			.with_value(BorderWidth, Length::Px(0.))
