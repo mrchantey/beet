@@ -88,6 +88,12 @@ impl ServerFilter {
 	/// `--server` flags accumulate.
 	pub fn extend(&mut self, value: &str) { self.0.extend(Self::new(value).0); }
 
+	/// Whether this names `name` and nothing else, as it is spelled: a glob
+	/// passing it does not.
+	pub fn is_only(&self, name: &str) -> bool {
+		matches!(self.0.as_slice(), [only] if only == name)
+	}
+
 	/// Whether `name` is selected. An empty filter passes everything, matching
 	/// [`GlobFilter`]'s empty-include semantics.
 	pub fn passes(&self, name: &str) -> bool {

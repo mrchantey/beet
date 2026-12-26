@@ -22,6 +22,9 @@
 //! screen reads [`TerminalScreen`]. The same changes give the same screen on
 //! every target, however the bytes were split.
 //!
+//! What it holds at a moment is a [`TerminalSnapshot`], which another, in
+//! another process or of a later version, takes up and reads on from.
+//!
 //! The grid, its modes, its history and its reflow are
 //! [`alacritty_terminal`]'s, whose types stay inside this module.
 //!
@@ -52,6 +55,7 @@ mod recording;
 mod terminal_feed;
 mod terminal_modes;
 mod terminal_palette;
+mod terminal_snapshot;
 
 pub use emulator::*;
 #[cfg(all(test, feature = "json"))]
@@ -59,3 +63,4 @@ pub(crate) use recording::*;
 pub use terminal_feed::*;
 pub use terminal_modes::*;
 pub use terminal_palette::*;
+pub use terminal_snapshot::*;

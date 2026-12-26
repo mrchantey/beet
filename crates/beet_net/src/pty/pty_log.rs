@@ -138,9 +138,29 @@ impl PtyLog {
 	/// call on, a program printing faster than its terminal reads is paused.
 	pub fn take(&self) -> Vec<PtyEntry> { self.0.entries().take() }
 
+	/// The number of the last entry the session's own terminal took, zero where
+	/// it took none.
+	pub fn taken(&self) -> u64 {
+		self.0.entries().held().taken.unwrap_or_default()
+	}
+
+	/// Take `entries` of another process's log of this session, each keeping
+	/// its number, one this holds already passed over. Where some between are
+	/// missing, what this held before them is let go, so a reader of it is told
+	/// of the gap as of any other.
+	pub fn mirror(&self, entries: impl IntoIterator<Item = PtyEntry>) {
+		self.0.entries().mirror(entries);
+		self.0.wake();
+	}
+
+	/// Count every entry up to `seq` as taken by the session's own terminal,
+	/// which holds what they left it by other means. The next entry follows
+	/// `seq` where this had yet to reach it.
+	pub fn resume_after(&self, seq: u64) { self.0.entries().resume_after(seq); }
+
 	/// Resolves once the session's own terminal, where it has one, has read
 	/// enough for the program to print more.
-	pub(super) async fn paced(&self) {
+	pub async fn paced(&self) {
 		while self.0.entries().outpaces_terminal() {
 			self.0.entries().resume.1.recv().await.ok();
 		}
@@ -171,6 +191,9 @@ impl PtyHistory {
 	/// The last number given.
 	pub fn last_seq(&self) -> u64 { self.held().latest }
 
+	/// The most bytes this keeps.
+	pub fn bound(&self) -> usize { self.bound }
+
 	/// The most bytes read at once.
 	const PAGE: usize = 64 * 1024;
 
@@ -180,12 +203,24 @@ impl PtyHistory {
 
 	fn take(&self) -> Vec<PtyEntry> {
 		let mut held = self.held();
-		let latest = held.latest;
-		let last = held.taken.replace(latest).unwrap_or_default();
+		let last = held.taken.unwrap_or_default();
+		held.taken = Some(last.max(held.latest));
 		held.untaken_bytes = 0;
 		// a full channel has a wake waiting already
 		self.resume.0.try_send(()).ok();
 		held.after(last).cloned().collect()
+	}
+
+	fn resume_after(&self, seq: u64) {
+		let mut held = self.held();
+		held.taken = Some(seq);
+		if held.latest < seq {
+			held.entries.clear();
+			held.bytes = 0;
+			held.latest = seq;
+		}
+		held.untaken_bytes = held.after(seq).map(PtyEntry::bytes).sum();
+		self.resume.0.try_send(()).ok();
 	}
 
 	/// What the session's own terminal has yet to read.
@@ -199,17 +234,33 @@ impl PtyHistory {
 
 	fn push(&self, event: PtyEvent) {
 		let mut held = self.held();
+		let seq = held.latest + 1;
+		self.hold(&mut held, PtyEntry { seq, event });
+	}
+
+	fn mirror(&self, entries: impl IntoIterator<Item = PtyEntry>) {
+		let mut held = self.held();
+		for entry in entries {
+			if entry.seq <= held.latest {
+				continue;
+			}
+			if entry.seq > held.latest + 1 {
+				held.entries.clear();
+				held.bytes = 0;
+			}
+			self.hold(&mut held, entry);
+		}
+	}
+
+	/// Holds the next entry, nothing following a session's end.
+	fn hold(&self, held: &mut HeldEntries, entry: PtyEntry) {
 		if held.ended {
 			return;
 		}
-		held.ended = matches!(event, PtyEvent::Ended(_));
-		held.latest += 1;
-		let entry = PtyEntry {
-			seq: held.latest,
-			event,
-		};
+		held.ended = matches!(entry.event, PtyEvent::Ended(_));
+		held.latest = entry.seq;
 		held.bytes += entry.bytes();
-		if held.taken.is_some() {
+		if held.taken.is_some_and(|taken| entry.seq > taken) {
 			held.untaken_bytes += entry.bytes();
 		}
 		held.entries.push_back(entry);

@@ -26,11 +26,13 @@
 //! The router crate's `<Shell/>` routes are how a caller opens, reads and works
 //! one, and the ui crate's `pty_view` is the terminal its program runs in and
 //! the element showing it.
+mod pty_launch;
 mod pty_log;
 mod pty_process;
 mod pty_read;
 mod pty_session;
 mod scripted_pty;
+pub use pty_launch::*;
 pub use pty_log::*;
 pub use pty_process::*;
 pub use pty_read::*;
