@@ -210,7 +210,7 @@ impl<'a> Canvas<'a> {
 		color: Rgba8,
 	) {
 		let multiple = multiple.max(1) as i32;
-		let cell = face.glyph_size().as_ivec2() * multiple;
+		let cell = face.cell_size().as_ivec2() * multiple;
 		for (ch, column, columns) in text_ext::place_chars(text) {
 			let Some(glyph) = face.glyph(ch, columns) else {
 				continue;

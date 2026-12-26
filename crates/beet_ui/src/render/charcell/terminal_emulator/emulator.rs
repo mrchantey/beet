@@ -39,9 +39,6 @@ pub struct TerminalEmulator {
 	stale: bool,
 	/// The number of the primary screen's first row.
 	screen_start: u64,
-	/// What the engine's count of rows scrolled is short of it: a reflow to
-	/// fewer columns makes rows of history that never scrolled.
-	reflowed: u64,
 }
 
 /// A cell of what a [`TerminalEmulator`] holds, in reading order.
@@ -140,7 +137,6 @@ impl TerminalEmulator {
 			config,
 			stale: true,
 			screen_start: 0,
-			reflowed: 0,
 		}
 	}
 
@@ -174,6 +170,13 @@ impl TerminalEmulator {
 
 	/// The colors it shows a program's as.
 	pub fn palette(&self) -> &TerminalPalette { &self.palette }
+
+	/// What a program about to end would write to leave its terminal as it
+	/// found it: the primary screen, its characters read as they are, wrapping
+	/// at its edge and scrolling whole, the pointer the user's and the cursor
+	/// where it was. The engine reads no `DECSTR`, the sequence for most of it.
+	pub const SOFT_RESET: &'static str = "\x1b[?1049l\x1b[?1000;1002;1003l\
+		\x1b7\x1b[?6l\x1b[r\x1b8\x1b[4l\x1b[?6l\x1b[?7h\x1b(B\x0f\x1b[m";
 
 	/// The size of its cell grid.
 	pub fn size(&self) -> UVec2 {
@@ -230,14 +233,9 @@ impl TerminalEmulator {
 	/// Takes up where the engine's rows now are, but for the alternate
 	/// screen's, a grid of its own.
 	fn number_rows(&mut self) {
-		if self.term.mode().contains(TermMode::ALT_SCREEN) {
-			return;
+		if !self.term.mode().contains(TermMode::ALT_SCREEN) {
+			self.screen_start = self.term.grid().scrolled_lines() as u64;
 		}
-		let scrolled = self.term.grid().scrolled_lines() as u64;
-		self.reflowed = self
-			.reflowed
-			.max((self.history() as u64).saturating_sub(scrolled));
-		self.screen_start = scrolled + self.reflowed;
 	}
 
 	/// Reads `bytes` a program is writing now, however they are split, and
@@ -831,6 +829,36 @@ mod tests {
 		let mut narrowed = emulator(size(12, 3), "beetroot soup\r\n");
 		narrowed.resize(size(3, 1));
 		narrowed.kept_rows().xpect_eq(0..6);
+		// which are the rows they were, none of them let go, once it is wide
+		narrowed.resize(size(12, 3));
+		narrowed.kept_rows().xpect_eq(0..3);
+		narrowed
+			.text(place(0, 0), place(2, 9))
+			.xpect_eq("beetroot soup");
+	}
+
+	/// Whatever a program left its terminal drawing, what is written after a
+	/// [`SOFT_RESET`](TerminalEmulator::SOFT_RESET) is read as it is.
+	#[beet_core::test]
+	fn a_soft_reset_leaves_the_screen_as_it_is() {
+		let mut emulator = emulator(
+			size(12, 5),
+			// line drawing in both sets, a region, insertion, reverse video
+			"beets\r\nand\x1b)0\x1b(0\x0e\x1b[1;2r\x1b[?6h\x1b[4h\x1b[?7l\x1b[2;2H\x1b[7m",
+		);
+		emulator.replay(TerminalEmulator::SOFT_RESET.as_bytes());
+		emulator.replay(b"\r\nlqk turnips are");
+		let place = |row, column| TerminalPlace { row, column };
+		emulator
+			.text(place(0, 0), place(4, 9))
+			.trim_end()
+			.xpect_eq("beets\nand\nlqk turnips are");
+		emulator
+			.rows(Entity::PLACEHOLDER, 2..3)
+			.get(UVec2::ZERO)
+			.unwrap()
+			.style
+			.xpect_eq(VisualStyle::DEFAULT);
 	}
 
 	/// A line wrapped over two rows is one line of text, and a wide glyph is

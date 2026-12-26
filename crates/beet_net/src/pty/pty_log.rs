@@ -25,10 +25,11 @@ pub type PtyLogReader = LogReader<PtyHistory>;
 #[derive(Clone)]
 pub struct PtyHistory {
 	held: Arc<Mutex<HeldEntries>>,
-	/// The most bytes held.
+	/// The most bytes held, passed only by what the session's own terminal has
+	/// yet to take.
 	bound: usize,
-	/// Told as the session's own terminal takes what it had not.
-	taken: (Sender<()>, Receiver<()>),
+	/// Wakes the program's reader as that terminal takes what it had not.
+	resume: (Sender<()>, Receiver<()>),
 }
 
 #[derive(Default)]
@@ -45,6 +46,19 @@ struct HeldEntries {
 	taken: Option<u64>,
 	/// What the entries since take together.
 	untaken_bytes: usize,
+}
+
+impl HeldEntries {
+	/// The entries numbered after `seq`, oldest first.
+	fn after(&self, seq: u64) -> impl Iterator<Item = &PtyEntry> {
+		// numbered with none passed over, so a number is a place
+		let start = self
+			.entries
+			.front()
+			.map_or(0, |oldest| (seq + 1).saturating_sub(oldest.seq));
+		self.entries
+			.range((start as usize).min(self.entries.len())..)
+	}
 }
 
 /// One entry of a [`PtyLog`].
@@ -104,16 +118,18 @@ impl PtyExit {
 impl PtyLog {
 	/// What is held where nothing says another bound, 1 MiB.
 	pub const DEFAULT_BOUND: usize = 1024 * 1024;
-	/// The least bound worth declaring, the most a program is read at once: a
-	/// log holding less may keep nothing but its newest entry.
-	pub const MIN_BOUND: usize = 16 * 1024;
+	/// The least bound worth declaring, 64 KiB: several of the largest
+	/// entries a program's output makes, where one holding less may keep
+	/// nothing but its newest.
+	pub const MIN_BOUND: usize = 64 * 1024;
 
-	/// An empty log holding at most `bound` bytes.
+	/// An empty log holding at most `bound` bytes, or its newest entry and all
+	/// the session's own terminal has yet to take where those are more.
 	pub fn new(bound: usize) -> Self {
 		Self(CursorLog::new(PtyHistory {
 			held: default(),
 			bound,
-			taken: async_channel::bounded(1),
+			resume: async_channel::bounded(1),
 		}))
 	}
 
@@ -125,8 +141,8 @@ impl PtyLog {
 	/// Resolves once the session's own terminal, where it has one, has read
 	/// enough for the program to print more.
 	pub(super) async fn paced(&self) {
-		while self.0.entries().is_ahead() {
-			self.0.entries().taken.1.recv().await.ok();
+		while self.0.entries().outpaces_terminal() {
+			self.0.entries().resume.1.recv().await.ok();
 		}
 	}
 
@@ -168,16 +184,18 @@ impl PtyHistory {
 		let last = held.taken.replace(latest).unwrap_or_default();
 		held.untaken_bytes = 0;
 		// a full channel has a wake waiting already
-		self.taken.0.try_send(()).ok();
-		held.entries
-			.iter()
-			.skip_while(|entry| entry.seq <= last)
-			.cloned()
-			.collect()
+		self.resume.0.try_send(()).ok();
+		held.after(last).cloned().collect()
 	}
 
+	/// What the session's own terminal has yet to read.
+	#[cfg(test)]
+	pub(super) fn untaken_bytes(&self) -> usize { self.held().untaken_bytes }
+
 	/// Whether the session's own terminal has half the bound to read yet.
-	fn is_ahead(&self) -> bool { self.held().untaken_bytes > self.bound / 2 }
+	pub(super) fn outpaces_terminal(&self) -> bool {
+		self.held().untaken_bytes > self.bound / 2
+	}
 
 	fn push(&self, event: PtyEvent) {
 		let mut held = self.held();
@@ -220,16 +238,9 @@ impl LogEntries for PtyHistory {
 	}
 
 	async fn after(&self, seq: u64) -> Result<Vec<PtyEntry>> {
-		let held = self.held();
-		// numbered with none passed over, so a number is a place
-		let start = held
-			.entries
-			.front()
-			.map_or(0, |oldest| (seq + 1).saturating_sub(oldest.seq));
 		let mut bytes = 0;
-		held.entries
-			.iter()
-			.skip(start as usize)
+		self.held()
+			.after(seq)
 			.take_while(|entry| {
 				let is_first = bytes == 0;
 				bytes += entry.bytes();
