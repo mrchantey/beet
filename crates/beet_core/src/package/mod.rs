@@ -50,7 +50,7 @@
 //!   lexicon, or the [`Permission`]s one of the user's requests; a package
 //!   collection's six [`RecordVerb`]s, a change to one of its records as its client
 //!   sends it ([`RecordOp`]), from a [`Caller`], and the [`GrantRefusal`] of a
-//!   verb its grants do not give the caller; and a [`RecordLabel`], what one
+//!   verb its grants do not give the caller; and a [`LabelRow`], what one
 //!   declared to label another holds
 //! - [`AuthorizationRecord`], the permissions the user authorized a
 //!   package, kept in their home
@@ -88,6 +88,8 @@ mod home;
 #[cfg(feature = "serde")]
 mod kept_patches;
 #[cfg(feature = "serde")]
+mod label_row;
+#[cfg(feature = "serde")]
 mod lexicons;
 #[cfg(feature = "serde")]
 mod moved;
@@ -102,8 +104,6 @@ mod paint_fields;
 mod patch;
 #[cfg(feature = "serde")]
 mod permission;
-#[cfg(feature = "serde")]
-mod record_label;
 #[cfg(feature = "serde")]
 mod record_verb;
 #[cfg(feature = "serde")]
@@ -141,6 +141,8 @@ pub use home::*;
 #[cfg(feature = "serde")]
 pub use kept_patches::*;
 #[cfg(feature = "serde")]
+pub use label_row::*;
+#[cfg(feature = "serde")]
 pub use moved::*;
 pub use names::*;
 #[cfg(feature = "serde")]
@@ -152,8 +154,6 @@ pub use paint_fields::*;
 pub use patch::*;
 #[cfg(feature = "serde")]
 pub use permission::*;
-#[cfg(feature = "serde")]
-pub use record_label::*;
 #[cfg(feature = "serde")]
 pub use record_verb::*;
 #[cfg(feature = "serde")]

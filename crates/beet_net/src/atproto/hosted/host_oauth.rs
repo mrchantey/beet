@@ -1,4 +1,5 @@
 //! A [`PdsHost`] as an OAuth authorization server.
+use super::hosted_group::GroupBook;
 use super::pds_call::*;
 use super::pds_host::*;
 use crate::prelude::*;
@@ -441,6 +442,32 @@ impl PdsHost {
 		request.xok()
 	}
 
+	/// What `request` asks of `approver` as `account`: all of it as
+	/// themself, and as a group they are in only what their roles there
+	/// reach any of.
+	///
+	/// ## Errors
+	/// Errors where a scope of it is none this host understands.
+	pub async fn asked_of(
+		&self,
+		request: &AppRequest,
+		account: &Did,
+		approver: &str,
+	) -> Result<String> {
+		// each scope read as this account's
+		ScopeGrants::parse(&request.scope, account)?;
+		let member = Did::parse(approver).ok().filter(|did| did != account);
+		match (
+			member,
+			GroupBook::read(&self.account(account).await?).await?,
+		) {
+			(Some(member), Some(book)) => {
+				book.grants(&member).scopes.reached(&request.scope, account)
+			}
+			_ => request.scope.clone().xok(),
+		}
+	}
+
 	/// Let the app that asked at `uri` in as the account of whoever `proven`
 	/// is, who has said so, answering where to send them.
 	pub async fn approve_app(
@@ -448,10 +475,11 @@ impl PdsHost {
 		uri: &str,
 		proven: &ProvenSignIn,
 	) -> Result<String> {
-		let request = self.take_request(uri).await?;
+		let mut request = self.take_request(uri).await?;
 		self.listing(&proven.did).await?;
-		// each scope read as this account's
-		ScopeGrants::parse(&request.scope, &proven.did)?;
+		request.scope = self
+			.asked_of(&request, &proven.did, &proven.approver)
+			.await?;
 		let code = Es256Key::encode(&SecureRandom::new()?.bytes::<32>());
 		let redirect = request.redirect(self.url(), &[("code", &code)])?;
 		self.rows()
