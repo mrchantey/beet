@@ -232,17 +232,34 @@ impl CallOnReady {
 
 /// On the entity's [`Ready`], queue [`CallOnReady::call`] with the process
 /// request if its [`LoadGate`] opens. A failed build exits with an error code,
-/// the process's answer; an [`Inert`] subtree owes nothing.
+/// the process's answer; an [`Inert`] subtree owes nothing, nor does a tree
+/// built apart from the runtime ([`ScopeOf`]), ie an entry served as a page,
+/// which is a request's and never the process's load.
 fn on_ready_call(
 	ev: On<Ready>,
 	gate: LoadGateQuery,
+	parents: Query<&ChildOf>,
+	scopes: Query<(), With<ScopeOf>>,
+	errors: Query<&TemplateError>,
 	mut exit: MessageWriter<AppExit>,
 	mut commands: Commands,
 ) {
+	if parents
+		.iter_ancestors_inclusive(ev.entity)
+		.any(|entity| scopes.contains(entity))
+	{
+		return;
+	}
 	match gate.gate(ev.entity) {
 		LoadGate::Run => {}
 		LoadGate::Inert => return,
 		LoadGate::Failed => {
+			// the process ends here, so it says why here
+			for entity in parents.iter_ancestors_inclusive(ev.entity) {
+				if let Ok(failed) = errors.get(entity) {
+					error!("the load of {entity} failed: {}", failed.error);
+				}
+			}
 			exit.write(AppExit::error());
 			return;
 		}
@@ -541,6 +558,39 @@ mod test {
 		app.run_async().await.xpect_eq(AppExit::Success);
 		asked.get().xpect_eq(vec![true]);
 		started.get().xpect_empty();
+	}
+
+	/// REGRESSION: an entry served as a page is a request's, so building it
+	/// calls nothing, and one that does not build never ends the process.
+	#[beet_core::test]
+	fn a_page_never_ends_its_server() {
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, TemplatePlugin, ServerPlugin));
+		let called = Store::<Vec<&'static str>>::default();
+		let route = app.world_mut().spawn_empty().id();
+		let answers = exchange_ext::handler({
+			let called = called.clone();
+			move |_| {
+				called.push("called");
+				Response::ok()
+			}
+		});
+		let page = app.world_mut().spawn(ScopeOf(route)).id();
+		app.world_mut()
+			.spawn((ChildOf(page), CallOnReady, answers))
+			.trigger(|entity| Ready { entity });
+		let broken = app
+			.world_mut()
+			.spawn((ScopeOf(route), TemplateError::new(bevyhow!("broken"))))
+			.id();
+		app.world_mut()
+			.spawn((ChildOf(broken), CallOnReady))
+			.trigger(|entity| Ready { entity });
+		for _ in 0..5 {
+			app.update();
+		}
+		called.get().xpect_empty();
+		app.should_exit().xpect_none();
 	}
 
 	/// The exit an `entity`'s load ends with.
