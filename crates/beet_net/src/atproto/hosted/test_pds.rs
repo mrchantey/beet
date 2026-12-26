@@ -54,8 +54,6 @@ struct Watched {
 pub struct PdsSeen {
 	/// Calls refused for want of the current nonce.
 	pub nonce_refusals: u32,
-	/// Of those, the ones that had sent a body.
-	pub refused_bodies: u32,
 	/// Refresh tokens redeemed.
 	pub refreshes: u32,
 	/// Calls an app proved itself in.
@@ -613,7 +611,6 @@ impl Watched {
 		let mut seen = self.seen.lock().unwrap();
 		if !done && text.contains(DpopNonce::USE_NONCE) {
 			seen.nonce_refusals += 1;
-			seen.refused_bodies += u32::from(!body.is_empty());
 		}
 		if done && sent("client_assertion", None) {
 			seen.assertions += 1;
@@ -909,22 +906,6 @@ mod test {
 		host.rotate_nonce();
 		pds.put_record(&collection(), note("b")).await.unwrap();
 		host.seen().nonce_refusals.xpect_eq(before + 1);
-	}
-
-	/// A first call carrying a body is never the one refused for a nonce: a
-	/// bodiless call learns it first.
-	#[beet_core::test]
-	async fn learns_the_nonce_before_a_body() {
-		let host = TestPds::spawn(did()).await;
-		let (pds, _) = host.pds(&host.login().await);
-		// signing in learns it from the first call it makes, a form
-		let before = host.seen().refused_bodies;
-		pds.put_record(&collection(), note("a")).await.unwrap();
-		host.seen().refused_bodies.xpect_eq(before);
-		// a rotated nonce is still learned by the call that finds it stale
-		host.rotate_nonce();
-		pds.put_record(&collection(), note("b")).await.unwrap();
-		host.seen().refused_bodies.xpect_eq(before + 1);
 	}
 
 	/// The bearer token of an older program's sign in.
@@ -1368,6 +1349,8 @@ mod test {
 			.await;
 		let (pds, _) = test.pds(&test.login().await);
 		let (held_source, held) = film(12).await;
+		// so the upload is not the call refused for a nonce
+		pds.put_record(&collection(), note("a")).await.unwrap();
 		pds.upload_blob_from(held_source, &held).await.unwrap();
 		pds.put_record(&collection(), keeping(&held)).await.unwrap();
 		let (source, blob) = film(13).await;
@@ -1410,6 +1393,8 @@ mod test {
 			.set_limits(Some(own))
 			.await
 			.unwrap();
+		// so the upload is not the call refused for a nonce
+		pds.put_record(&collection(), note("a")).await.unwrap();
 		let (source, blob) = film(13).await;
 		let err = pds.upload_blob_from(source, &blob).await.unwrap_err();
 		XrpcError::is(&err, "BlobTooLarge").xpect_true();

@@ -43,15 +43,28 @@ impl<'a> Canvas<'a> {
 		}
 	}
 
-	/// Fill `region` with `color`, its opacity ignored.
+	/// Fill `region`, which lies on the surface, with `color`, its opacity
+	/// ignored: its first row written, and the rest copied from it.
 	pub fn clear(&mut self, region: IRect, color: Rgba8) {
+		if region.is_empty() {
+			return;
+		}
 		let [red, green, blue, _] = color.0;
-		for y in region.min.y..region.max.y {
-			for x in region.min.x..region.max.x {
-				let index = self.index(x, y);
-				self.format
-					.write(&mut self.bytes[index..], [red, green, blue]);
-			}
+		let pixel = self.format.bytes_per_pixel();
+		let length = region.width() as usize * pixel;
+		let first = self.index(region.min.x, region.min.y);
+		self.format
+			.write(&mut self.bytes[first..], [red, green, blue]);
+		let mut written = pixel;
+		while written < length {
+			let copied = written.min(length - written);
+			self.bytes
+				.copy_within(first..first + copied, first + written);
+			written += copied;
+		}
+		for y in region.min.y + 1..region.max.y {
+			let row = self.index(region.min.x, y);
+			self.bytes.copy_within(first..first + length, row);
 		}
 	}
 
@@ -142,6 +155,10 @@ impl<'a> Canvas<'a> {
 
 	/// Fill `rect`, which lies on the surface, with `color`.
 	fn fill(&mut self, rect: IRect, color: Rgba8) {
+		if color.alpha() == 255 {
+			self.clear(rect, color);
+			return;
+		}
 		for y in rect.min.y..rect.max.y {
 			for x in rect.min.x..rect.max.x {
 				self.blend(x, y, color, 255);
@@ -210,7 +227,7 @@ impl<'a> Canvas<'a> {
 		color: Rgba8,
 	) {
 		let multiple = multiple.max(1) as i32;
-		let cell = face.glyph_size().as_ivec2() * multiple;
+		let cell = face.cell_size().as_ivec2() * multiple;
 		for (ch, column, columns) in text_ext::place_chars(text) {
 			let Some(glyph) = face.glyph(ch, columns) else {
 				continue;
@@ -219,12 +236,33 @@ impl<'a> Canvas<'a> {
 			let size = IVec2::new(columns.max(1) as i32, 1) * cell;
 			let cells =
 				IRect::from_corners(corner, corner + size).intersect(region);
-			for y in cells.min.y..cells.max.y {
-				for x in cells.min.x..cells.max.x {
-					let pixel = (IVec2::new(x, y) - corner) / multiple;
-					if glyph.inks(pixel.x as u32, pixel.y as u32) {
-						self.blend(x, y, color, 255);
+			if cells.is_empty() {
+				continue;
+			}
+			// each run of ink along a line of the glyph is one rectangle
+			let first = (cells.min - corner) / multiple;
+			let last = (cells.max - corner - IVec2::ONE) / multiple;
+			for y in first.y..=last.y {
+				let inks = |x: i32| glyph.inks(x as u32, y as u32);
+				let mut x = first.x;
+				while x <= last.x {
+					if !inks(x) {
+						x += 1;
+						continue;
 					}
+					let start = x;
+					while x <= last.x && inks(x) {
+						x += 1;
+					}
+					let run = IRect::new(start, y, x, y + 1);
+					self.fill(
+						IRect::from_corners(
+							corner + run.min * multiple,
+							corner + run.max * multiple,
+						)
+						.intersect(cells),
+						color,
+					);
 				}
 			}
 		}

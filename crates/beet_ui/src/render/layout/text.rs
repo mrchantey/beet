@@ -211,18 +211,13 @@ pub(crate) fn word_wrap(text: &str, max_w: u32, space: char) -> Vec<String> {
 }
 
 pub(crate) fn align_line(line: &str, width: u32, align: TextAlign) -> String {
-	let w = width as usize;
-	let len = text_ext::display_width(line);
-	if len >= w {
-		return truncate_to_width(line, w).to_string();
+	let len = text_ext::display_width(line) as u32;
+	if len >= width {
+		return truncate_to_width(line, width as usize).to_string();
 	}
-	let pad = w - len;
-	let left = match align {
-		TextAlign::Left => 0,
-		TextAlign::Right => pad,
-		TextAlign::Center => pad / 2,
-	};
-	format!("{}{line}{}", " ".repeat(left), " ".repeat(pad - left))
+	let left = align_offset(len, width, align);
+	let blank = |columns: u32| " ".repeat(columns as usize);
+	format!("{}{line}{}", blank(left), blank(width - len - left))
 }
 
 #[cfg(test)]

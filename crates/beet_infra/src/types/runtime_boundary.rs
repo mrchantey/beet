@@ -65,7 +65,7 @@ pub struct RuntimeBoundary {
 impl RuntimeBoundary {
 	/// The resource types whose body carries a policy document: an inline
 	/// one, or a managed one the render declares and attaches.
-	const INLINE_POLICY_TYPES: &'static [&'static str] = &[
+	const POLICY_TYPES: &'static [&'static str] = &[
 		"aws_iam_role_policy",
 		"aws_iam_user_policy",
 		"aws_iam_policy",
@@ -242,7 +242,7 @@ impl RuntimeBoundary {
 				}
 			}
 		}
-		for resource_type in Self::INLINE_POLICY_TYPES {
+		for resource_type in Self::POLICY_TYPES {
 			for (label, body) in config.resources_of_type(resource_type) {
 				let document = body
 					.get("policy")

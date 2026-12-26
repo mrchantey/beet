@@ -11,8 +11,13 @@ use std::sync::mpsc;
 use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::resolver::ResolvedSocketAddrs;
 use ureq::unversioned::resolver::Resolver;
-use ureq::unversioned::transport::DefaultConnector;
+use ureq::unversioned::transport::Buffers;
+use ureq::unversioned::transport::ConnectProxyConnector;
+use ureq::unversioned::transport::ConnectionDetails;
+use ureq::unversioned::transport::Connector;
 use ureq::unversioned::transport::NextTimeout;
+use ureq::unversioned::transport::TcpConnector;
+use ureq::unversioned::transport::Transport;
 
 pub(super) async fn send_ureq(req: Request) -> Result<Response> {
 	super::send::check_https_features(&req)?;
@@ -290,7 +295,10 @@ fn agent() -> &'static ureq::Agent {
 		std::sync::LazyLock::new(|| {
 			ureq::Agent::with_parts(
 				agent_config().xmap(with_tls).build(),
-				DefaultConnector::new(),
+				ConnectProxyConnector::default()
+					.chain(TcpConnector::default())
+					.chain(EarlyAnswerConnector)
+					.xmap(with_tls_connector),
 				ReachableFirst::default(),
 			)
 		});
@@ -310,6 +318,95 @@ fn agent_config() -> AgentConfig {
 		.timeout_connect(Some(CONNECT_TIMEOUT))
 }
 
+/// Wraps each socket as an [`EarlyAnswer`], chained beneath the tls so an
+/// `https` answer is kept as a plain one is.
+#[derive(Debug)]
+struct EarlyAnswerConnector;
+
+impl<In: Transport> Connector<In> for EarlyAnswerConnector {
+	type Out = EarlyAnswer<In>;
+
+	fn connect(
+		&self,
+		_details: &ConnectionDetails,
+		chained: Option<In>,
+	) -> Result<Option<Self::Out>, ureq::Error> {
+		Ok(chained.map(|socket| EarlyAnswer {
+			socket,
+			refused: None,
+			answered: false,
+		}))
+	}
+}
+
+/// A socket whose peer may answer before it has read the whole request, ie a
+/// `401` to an upload, then close on the rest of the body.
+///
+/// ureq reads no answer until the body is sent, so the refused write would
+/// fail the request with the reason unread. Here that write and any after it
+/// are dropped, and the read that follows finds the answer, else fails as the
+/// write did. The rest of the body is still taken from its source.
+#[derive(Debug)]
+struct EarlyAnswer<T> {
+	socket: T,
+	/// How the first refused write failed.
+	refused: Option<std::io::ErrorKind>,
+	/// Whether anything was read since.
+	answered: bool,
+}
+
+impl<T: Transport> Transport for EarlyAnswer<T> {
+	fn buffers(&mut self) -> &mut dyn Buffers { self.socket.buffers() }
+
+	fn transmit_output(
+		&mut self,
+		amount: usize,
+		timeout: NextTimeout,
+	) -> Result<(), ureq::Error> {
+		use std::io::ErrorKind;
+		if self.refused.is_some() {
+			return Ok(());
+		}
+		match self.socket.transmit_output(amount, timeout) {
+			Err(ureq::Error::Io(err))
+				if matches!(
+					err.kind(),
+					ErrorKind::BrokenPipe
+						| ErrorKind::ConnectionReset
+						| ErrorKind::ConnectionAborted
+				) =>
+			{
+				self.refused = Some(err.kind());
+				Ok(())
+			}
+			result => result,
+		}
+	}
+
+	fn await_input(
+		&mut self,
+		timeout: NextTimeout,
+	) -> Result<bool, ureq::Error> {
+		let result = self.socket.await_input(timeout);
+		match (self.refused, &result) {
+			(Some(_), Ok(true)) => self.answered = true,
+			(Some(kind), Ok(false) | Err(ureq::Error::Io(_)))
+				if !self.answered =>
+			{
+				return Err(std::io::Error::from(kind).into());
+			}
+			_ => {}
+		}
+		result
+	}
+
+	fn is_open(&mut self) -> bool {
+		self.refused.is_none() && self.socket.is_open()
+	}
+
+	fn is_tls(&self) -> bool { self.socket.is_tls() }
+}
+
 /// A request pinned to a peer's key ([`PeerTrust::PinnedKey`]) runs on an
 /// agent of its own, its tls ureq's rustls connector over a config ureq's
 /// `TlsConfig` cannot express.
@@ -318,13 +415,8 @@ mod pinned {
 	use super::*;
 	use futures_rustls::rustls;
 	use std::io::Write;
-	use ureq::unversioned::transport::Buffers;
-	use ureq::unversioned::transport::ConnectionDetails;
-	use ureq::unversioned::transport::Connector;
 	use ureq::unversioned::transport::Either;
 	use ureq::unversioned::transport::LazyBuffers;
-	use ureq::unversioned::transport::TcpConnector;
-	use ureq::unversioned::transport::Transport;
 	use ureq::unversioned::transport::TransportAdapter;
 
 	/// The agent a request pinned to `pin` runs on, one per pin, so each pinned
@@ -340,9 +432,11 @@ mod pinned {
 		let tls = PeerTrust::PinnedKey(pin.clone()).rustls_client_config()?;
 		let agent = ureq::Agent::with_parts(
 			agent_config().build(),
-			TcpConnector::default().chain(PinnedTlsConnector {
-				config: Arc::new(tls),
-			}),
+			TcpConnector::default().chain(EarlyAnswerConnector).chain(
+				PinnedTlsConnector {
+					config: Arc::new(tls),
+				},
+			),
 			ReachableFirst::default(),
 		);
 		agents.insert(pin.clone(), agent.clone());
@@ -601,6 +695,14 @@ cfg_if! {
 					.build(),
 			)
 		}
+
+		fn with_tls_connector<In: Transport>(
+			connector: impl Connector<(), Out = In>,
+		) -> impl Connector<()> {
+			connector.chain(
+				ureq::unversioned::transport::NativeTlsConnector::default(),
+			)
+		}
 	} else if #[cfg(feature = "rustls-tls")] {
 		fn with_tls(config: AgentConfig) -> AgentConfig {
 			config.tls_config(
@@ -609,8 +711,22 @@ cfg_if! {
 					.build(),
 			)
 		}
+
+		fn with_tls_connector<In: Transport>(
+			connector: impl Connector<(), Out = In>,
+		) -> impl Connector<()> {
+			connector.chain(
+				ureq::unversioned::transport::RustlsConnector::default(),
+			)
+		}
 	} else {
 		fn with_tls(config: AgentConfig) -> AgentConfig { config }
+
+		fn with_tls_connector(
+			connector: impl Connector<()>,
+		) -> impl Connector<()> {
+			connector
+		}
 	}
 }
 
@@ -985,6 +1101,48 @@ mod test {
 			if arrived != "cut short" {
 				arrived.xpect_eq("65536 none 65536");
 			}
+		}
+	}
+
+	/// A server refusing an upload unread, closing on the rest of its body, is
+	/// heard, whether the body is held or streamed.
+	#[beet_core::test]
+	async fn reads_an_answer_sent_before_the_body() {
+		use std::io::Read;
+		use std::io::Write;
+		let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		let url = format!("http://{}", listener.local_addr().unwrap());
+		std::thread::spawn(move || {
+			for stream in listener.incoming() {
+				let mut stream = stream.unwrap();
+				// the head and perhaps some body, the rest left unread, so
+				// the close is a reset
+				stream.read(&mut [0; 1024]).unwrap();
+				stream
+					.write_all(
+						b"HTTP/1.1 401 Unauthorized\r\n\
+						DPoP-Nonce: n1\r\n\
+						Connection: close\r\n\
+						Content-Length: 7\r\n\r\nrefused",
+					)
+					.unwrap();
+			}
+		});
+		let chunks = (0..128)
+			.map(|_| Ok(bytes::Bytes::from(vec![7; 64 * 1024])))
+			.collect::<Vec<_>>()
+			.xmap(futures_lite::stream::iter)
+			.xmap(Body::stream);
+		for body in [Body::from(vec![7; BODY_LEN]), chunks] {
+			let response =
+				Request::post(&url).with_body(body).send().await.unwrap();
+			response.status().xpect_eq(StatusCode::UNAUTHORIZED);
+			response
+				.headers()
+				.first_raw("dpop-nonce")
+				.unwrap()
+				.xpect_eq("n1");
+			response.text().await.unwrap().xpect_eq("refused");
 		}
 	}
 

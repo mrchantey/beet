@@ -149,7 +149,6 @@ impl Plugin for InfraPlugin {
 			);
 		#[cfg(feature = "lightsail_block")]
 		app.register_type::<crate::prelude::LightsailBlock>()
-			.register_type::<crate::prelude::CaddyHost>()
 			.register_type::<crate::prelude::LightsailNetworking>()
 			.add_systems(
 				DeployRender,

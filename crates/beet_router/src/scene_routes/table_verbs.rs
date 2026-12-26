@@ -180,8 +180,7 @@ pub async fn VerifyStores(
 
 /// Runs the table conformance suite through a Worker's signed
 /// `{ServeTables}` mount in a partition of its own, removed after, then sends
-/// the mount an unsigned read and write, each refused `401`: check g's object
-/// path. The mount is `--mount`, else the one the package's tables declare for
+/// the mount an unsigned read and write, each refused `401`. The mount is `--mount`, else the one the package's tables declare for
 /// the launch's stage, and each request is signed with the package's runtime
 /// key as the launch resolves it: under remote access the stack's secret
 /// store, so the key never leaves the process, and locally the launch's own
@@ -270,8 +269,8 @@ impl TableConformance {
 		if stage == StageName::PROD {
 			bevybail!(
 				"`tables/conformance` leaves its partition's object in the \
-				 namespace, so it never runs at `prod`: check g there is a \
-				 signed read and an unsigned refusal"
+				 namespace, so it never runs at `prod`: check that stage \
+				 with a signed read and an unsigned one refused"
 			);
 		}
 		if let Some(mount) = mount {

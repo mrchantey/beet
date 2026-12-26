@@ -134,8 +134,9 @@ impl DynamoStore {
 		self.client()?.call_json(action, &body).await
 	}
 
-	/// The most writes one `TransactWriteItems` takes.
-	pub const MAX_BATCH: usize = 100;
+	/// The most writes one `TransactWriteItems` takes, the smallest limit any
+	/// backend sets and so the batch a [`TableCopy`] writes.
+	pub const MAX_BATCH: usize = TableCopy::BATCH;
 	/// The global secondary index slots every table is created with.
 	pub const INDEX_SLOTS: usize = 4;
 	/// The attribute an expiring item carries its expiry in, epoch seconds.

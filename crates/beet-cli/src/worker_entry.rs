@@ -95,8 +95,8 @@ async fn fetch(
 /// failed invoke failing the invocation. An invoke runs one of the entry's
 /// commands ([`FetchWorld::exchange_command`]), which no fetch reaches, as
 /// a function runs the command it launches on.
-// written out rather than `#[event(scheduled)]`, whose export resolves every
-// invocation as a success whatever the handler did
+// written out rather than `#[event(scheduled)]`, whose export, as of worker
+// 0.10, resolves every invocation as a success whatever the handler did
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub async fn scheduled(
 	event: worker::worker_sys::ScheduledEvent,
@@ -120,7 +120,7 @@ pub async fn scheduled(
 async fn dispatch_scheduled(cron: &str) -> Result {
 	let invokes = CronInvokes::from_env()?;
 	for invoke in invokes.fired_by(cron)?.iter().cloned() {
-		let mut turn = turn(&WORKER_WORLD).await;
+		let mut turn = WORKER_WORLD.lock().await;
 		let heartbeat = turn.heartbeat();
 		let world = turn.get_or_build(build_worker_world).await?;
 		let report = heartbeat
@@ -160,7 +160,7 @@ fn seed_env(env: &Env) {
 async fn handle(req: WorkerRequest, ctx: &Context) -> Result<WorkerResponse> {
 	let request = WorkerEnv::to_request(req).await?;
 	// one request at a time has a world, so a burst builds it once
-	let mut turn = turn(&WORKER_WORLD).await;
+	let mut turn = WORKER_WORLD.lock().await;
 	let heartbeat = turn.heartbeat();
 	let world = turn.get_or_build(build_worker_world).await?;
 	let response = heartbeat.during(world.exchange(request)).await;
@@ -181,7 +181,7 @@ async fn object_action(request: Request) -> Result<Response> {
 		seed_env(env);
 		Ok(())
 	})?;
-	let mut turn = turn(&OBJECT_WORLD).await;
+	let mut turn = OBJECT_WORLD.lock().await;
 	let heartbeat = turn.heartbeat();
 	let fetch_world = turn
 		.get_or_build(async || {
@@ -209,14 +209,4 @@ async fn build(app: App) -> Result<FetchWorld> {
 	.await?
 	.pinned(config.package_cid.as_ref())?;
 	FetchWorld::build(app, resolved).await
-}
-
-/// A turn with `slot`'s world, polled on this request's own timer, in
-/// arrival order. The runtime cancels as hung a request whose context has
-/// nothing pending, which a request parked on the lock while another awaits
-/// a bucket or an object would be, and abandons a cancelled request's
-/// future undropped, so each turn beats while it works ([`Heartbeat`]) and
-/// one gone silent is taken over rather than held forever.
-async fn turn(slot: &FetchSlot) -> FetchTurn<'_> {
-	slot.polled(Duration::from_millis(1)).await
 }

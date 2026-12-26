@@ -195,6 +195,15 @@ impl RenderTreeQuery<'_, '_> {
 			})
 	}
 
+	/// The innermost entity holding both `first` and `second`, one of them
+	/// where it holds the other, `None` where they share no tree.
+	pub fn shared(&self, first: Entity, second: Entity) -> Option<Entity> {
+		let holders =
+			self.iter_ancestors_inclusive(first).collect::<HashSet<_>>();
+		self.iter_ancestors_inclusive(second)
+			.find(|entity| holders.contains(entity))
+	}
+
 	/// `entity` and its visual ancestors, innermost first, each hop through
 	/// [`visual_parent`](Self::visual_parent).
 	pub fn iter_ancestors_inclusive(

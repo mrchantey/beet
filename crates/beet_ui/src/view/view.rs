@@ -59,14 +59,15 @@ impl SubjectRef {
 	pub fn subject(&self) -> Entity { self.0 }
 }
 
-/// How much there is to scroll to beside what a [`View`] shows, on one that
-/// keeps its own place in its subject's history, in rows.
+/// How far a [`View`] may scroll from what it shows, on one that keeps its
+/// own place in its subject, in rows.
 ///
-/// The wheel over a view with room its way is the view's, told to it as a
-/// `ViewPointer`, and the page's everywhere else.
+/// The wheel over a view that does not take it for its subject is the view's
+/// where there is room its way, told to it as a `ViewPointer`, and the page's
+/// otherwise.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
-pub struct ViewHistory {
+pub struct ViewScrollRoom {
 	/// The rows before its first.
 	pub above: u32,
 	/// The rows after its last.

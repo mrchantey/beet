@@ -572,7 +572,6 @@ impl BackgroundAccount {
 		let this = self.clone();
 		AtprotoOAuth::new(self.did.clone(), self.secret(Self::SESSION))
 			.with_clock(self.clock)
-			.with_outbound(self.outbound())
 			.with_before_refresh(move |session| {
 				let this = this.clone();
 				async move { this.mark_refresh(&session).await }
