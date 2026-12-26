@@ -545,7 +545,7 @@ binary serves the records and the comments (`atproto`).
 	<Collection name="org.beet.visits" owner="package" key="literal:self" read="anyone">
 		<CounterField name="count" increment="anyone"/>
 	</Collection>
-	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer, SshHostKeyRef($entity:ssh_host_key))}>
+	<Route path="serve" {(HttpServer, TuiServer, WindowServer, SshTuiServer, DomServer, SshHostKeyRef($entity:ssh_host_key))}>
 		<Router {(RequestLogger, AnalyticsMiddleware, AnalyticsConfig, GeoIpDb, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
 			<Instance document="templates/Styles.bsx"/>
 			<Route path="status" {Status}/>

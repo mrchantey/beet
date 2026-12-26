@@ -88,6 +88,16 @@ async fn terminal() -> TuiHost {
 	.await
 }
 
+/// The site's pages on pixels.
+async fn pixels() -> PixelHost {
+	PixelHost::boot(
+		BlobStore::new(ExampleStore::disk(ENTRY_DIR)),
+		ENTRY,
+		UVec2::new(1200, 2400),
+	)
+	.await
+}
+
 /// The site served and a tab opened on nothing yet, with the deploy blocks
 /// the binary registers, so its package tables bind, and its shapes and
 /// players, so the splash page's player renders.

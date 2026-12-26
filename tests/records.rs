@@ -74,6 +74,12 @@ async fn terminal() -> TuiHost {
 	TuiHost::boot(BlobStore::new(store), ENTRY, TERMINAL).await
 }
 
+/// The fixture's page on pixels, tall enough that nothing is scrolled away.
+async fn pixels() -> PixelHost {
+	let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
+	PixelHost::boot(BlobStore::new(store), ENTRY, UVec2::new(1200, 2600)).await
+}
+
 /// The fixture served and its page opened, the runtime booting at once.
 async fn browser() -> BrowserHost {
 	let paths = [SEEDED, RUNTIME].concat();

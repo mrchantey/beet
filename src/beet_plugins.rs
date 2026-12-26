@@ -3,8 +3,8 @@ use bevy::app::PluginGroupBuilder;
 
 /// The default plugin set for a beet runtime, the trusted way to get sensible
 /// defaults. It selects the runner (a real winit window with the `winit` feature,
-/// the winit-less browser render runner on wasm, else the resting headless
-/// [`WakeRunnerPlugin`]), installs beet's tracing [`LogPlugin`] and the async/exit runtime, and
+/// or with `window` where the launch opens a page in one, the winit-less browser
+/// render runner on wasm, else the resting headless [`WakeRunnerPlugin`]), installs beet's tracing [`LogPlugin`] and the async/exit runtime, and
 /// links the router/scene/server capabilities a served or presented site needs,
 /// each gated on the relevant feature.
 ///
@@ -22,6 +22,12 @@ use bevy::app::PluginGroupBuilder;
 /// does ([`WinitPacingPlugin`]). The window lifecycle (escape/close-to-exit, the
 /// screenshot harness) is the binary's concern, added on top of this group (eg
 /// beet-cli's `render_window_plugin` under its own `winit` feature).
+///
+/// ## A page's window (`window` feature)
+/// A launch naming `--server=window` runs the same event loop over the part of
+/// the render stack a page takes ([`SurfaceRenderPlugins`]); any other launch of
+/// that binary runs headless and starts no renderer. With `winit` too the whole
+/// stack is linked and a page's window opens in it like any other.
 pub struct BeetPlugins;
 
 impl PluginGroup for BeetPlugins {
@@ -53,6 +59,11 @@ impl PluginGroup for BeetPlugins {
 				} else {
 					builder = builder.add_group(headless_render_runner());
 				}
+			} else if #[cfg(all(feature = "window", not(target_arch = "wasm32")))] {
+				builder = match opens_page_window() {
+					true => builder.add_group(page_window_runner()),
+					false => builder.add_group(headless_runner()),
+				};
 			} else {
 				builder = builder.add_group(headless_runner());
 			}
@@ -101,6 +112,17 @@ impl PluginGroup for BeetPlugins {
 		cfg_if! {
 			if #[cfg(all(not(target_arch = "wasm32"), feature = "tui_server"))] {
 				builder = builder.add(tui_server_plugin);
+			}
+		}
+		// the live window target the `WindowServer` boots into, on a runner with
+		// an event loop: a headless one opens no window.
+		cfg_if! {
+			if #[cfg(all(not(target_arch = "wasm32"), feature = "window"))] {
+				if env_ext::has_display()
+					&& (cfg!(feature = "winit") || opens_page_window())
+				{
+					builder = builder.add(page_window_plugin);
+				}
 			}
 		}
 		// the multi-tenant SSH-TUI server's per-connection behavior.
@@ -201,6 +223,44 @@ fn headless_runner() -> PluginGroupBuilder {
 				.add(WakeRunnerPlugin::new(FRAME))
 		}
 	}
+}
+
+/// Whether this launch opens a page in a window: it names the server that does,
+/// and there is a display to open it on. Without one the headless runner runs
+/// and the server says what it lacks.
+#[cfg(all(not(target_arch = "wasm32"), feature = "window"))]
+fn opens_page_window() -> bool {
+	env_ext::has_display()
+		&& BootstrapConfig::get()
+			.server
+			.as_ref()
+			.is_some_and(|server| server.passes(WindowServer::LABEL))
+}
+
+/// The runner of a launch whose pages are in windows: winit's event loop, paced
+/// by what the pages have to show ([`WinitPacingPlugin`]), over the part of the
+/// render stack they take.
+#[cfg(all(
+	not(target_arch = "wasm32"),
+	feature = "window",
+	not(feature = "winit")
+))]
+fn page_window_runner() -> PluginGroupBuilder {
+	MinimalPlugins
+		.build()
+		.disable::<bevy::app::ScheduleRunnerPlugin>()
+		.add_group(SurfaceRenderPlugins)
+		.add(bevy::a11y::AccessibilityPlugin)
+		.add(bevy::winit::WinitPlugin::default())
+		.add(WinitPacingPlugin::new(FRAME))
+}
+
+/// The window the `WindowServer` boots a page into, plus live-page repaint.
+#[cfg(all(not(target_arch = "wasm32"), feature = "window"))]
+fn page_window_plugin(app: &mut App) {
+	app.install_types::<(WindowSurfacePlugin, NavigatorPlugin, PageHostPlugin)>(
+	)
+	.init_resource::<OpensWindows>();
 }
 
 /// The winit-compiled fallback when no display server is reachable (headless WSL,

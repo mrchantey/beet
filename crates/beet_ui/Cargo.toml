@@ -119,6 +119,10 @@ raster = ["std", "style", "dep:resvg", "beet_core/bevy_async"]
 # corners, text in a bitmap face and inline svg shapes, into a panel's own
 # pixel format with the damage each frame leaves. no_std.
 pixel = ["style", "dep:zeno"]
+# A surface of pixels shown by the gpu, in a window or on an image
+# (`SurfacePresenter`), through no more of bevy's render stack than that takes
+# (`SurfaceRenderPlugins`). The event loop opening windows is the runtime's.
+window = ["std", "pixel", "surface_input", "beet_core/bevy_asset", "beet_core/bevy_async", "bevy/bevy_core_pipeline"]
 tui = ["style", "raster", "surface_input", "dep:vte", "dep:libc", "dep:base64", "dep:image", "dep:blocking", "beet_core/ctrlc", "beet_core/crossterm"]
 
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]

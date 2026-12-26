@@ -7,24 +7,15 @@ use beet_net::prelude::*;
 use beet_ui::prelude::*;
 use bevy::input::keyboard::Key;
 
-/// A booted live terminal: an entry built into a router root, a page host
-/// and an in-world navigator, driven through a channel terminal exactly as
-/// the binary's `--server=tui` boot is, the world in reach for a case that
-/// inspects it.
+/// A booted live terminal: an entry built into a router root ([`EntryHost`]),
+/// a page host and an in-world navigator, driven through a channel terminal
+/// exactly as the binary's `--server=tui` boot is.
+#[derive(Deref, DerefMut)]
 pub struct TuiHost {
-	/// The `App` the entry runs in.
-	pub app: App,
-	/// The terminal's page host, carrying its navigator.
-	pub host: Entity,
-	/// The store the entry was built from, so a case reads back what an edit
-	/// persisted.
-	pub store: BlobStore,
-	/// The entry within the store.
-	entry: FwdPath,
+	#[deref]
+	entry: EntryHost,
 	/// The viewport in cells.
 	size: UVec2,
-	/// The router the navigator serves pages from.
-	router: Entity,
 }
 
 /// An SGR mouse sequence: button `button` at 0-indexed cell `(col, row)`,
@@ -35,131 +26,32 @@ fn sgr(button: u32, col: u32, row: u32, pressed: bool) -> Vec<u8> {
 }
 
 impl TuiHost {
-	/// How many frames a wait steps before it fails.
-	const MAX_FRAMES: usize = 200;
-
-	/// Boot the entry at `entry` within `store` at a `size`-cell viewport:
-	/// load it as the launch does, its package compiled and its entry
-	/// activated onto a root carrying the store, settle the async reads, then
-	/// pair a channel terminal with a page host and an in-world navigator.
-	///
-	/// The entry is built to be driven, not to boot: its `<CallOnReady>`
-	/// would start the real stdio `TuiServer` inside the test process, giving
-	/// a `FixedPage` tree a second surface that scoped input would be routed
-	/// to, so the load is held [`Inert`]. Only the load: once its `Ready`
-	/// sweep has passed, the root is released, so a click runs a
-	/// `bx:event:<event>` script as a person's would.
+	/// Boot the entry at `entry` within `store` at a `size`-cell viewport,
+	/// then pair a channel terminal with a page host.
 	pub async fn boot(store: BlobStore, entry: &str, size: UVec2) -> Self {
-		let entry = FwdPath::new(entry).unwrap();
-		let mut app = App::new();
-		app.add_plugins((
-			RouterPlugin,
-			CharcellTuiPlugin,
-			NavigatorPlugin,
-			PageHostPlugin,
-		))
-		.insert_resource(pkg_config!());
-		// the primary registration a binary spawns, here one painting a
-		// terminal, so an entry's `<RequireCfg>` checks against it
-		app.world_mut().spawn(
-			crate_registration!().with_feature("tui").with_skip_prefix(),
-		);
-		let resolved = ResolvedEntry::source(store.clone(), entry.clone());
-		let root = app
-			.world_mut()
-			.run_async_local_then(async move |world| {
-				entry_build::load_entry(
-					&world,
-					&resolved,
-					BlobCache::new(BlobStore::temp()),
-					Inert,
-				)
-				.await
-			})
-			.await
-			.unwrap();
-		// the store reads answering the documents are tasks, so the tree
-		// exists frames before they do; settling here is the boot
-		AsyncRunner::settle_async_tasks(app.world_mut()).await;
-		app.world_mut().entity_mut(root).remove::<Inert>();
-		let router = app
-			.world_mut()
-			.run_system_cached_with::<_, Result<Entity>, _, _>(
-				find_router,
-				root,
-			)
-			.unwrap()
-			.unwrap();
+		let mut entry =
+			EntryHost::load(store, entry, "tui", CharcellTuiPlugin).await;
 		let (channel, terminal) =
 			ChannelTerminal::new(TerminalConfig::default());
-		let host = app
-			.world_mut()
-			.spawn((
-				channel,
-				terminal,
-				PageHost::bundle(size),
-				// the session's own layer, as a served terminal's surface
-				// carries it
-				SessionTheme::layer(),
-				Navigator::in_world(router, "/"),
-				// deterministic frames whatever terminal runs the tests
-				KittyGraphicsSupport { enabled: false },
-			))
-			.id();
-		app.update();
-		Self {
-			app,
-			host,
-			store,
-			entry,
-			size,
-			router,
-		}
-	}
-
-	/// The path of every page the navigated router serves, sorted, read off
-	/// its route tree, so a case sweeps a site's pages whatever names its
-	/// posts take.
-	pub fn page_paths(&self) -> Vec<String> {
-		RouteTree::of(self.app.world(), self.router)
-			.unwrap()
-			.flatten_nodes()
-			.into_iter()
-			.filter(|node| node.is_page_route)
-			.map(|node| {
-				format!("/{}", node.path.to_string().trim_start_matches('/'))
-			})
-			.collect::<Vec<_>>()
-			.xmap(|mut paths| {
-				paths.sort();
-				paths
-			})
+		entry.open((
+			channel,
+			terminal,
+			PageHost::bundle(DoubleBuffer::new(size)),
+			// deterministic frames whatever terminal runs the tests
+			KittyGraphicsSupport { enabled: false },
+		));
+		Self { entry, size }
 	}
 
 	/// Push raw input bytes (keys, SGR mouse) into the channel terminal.
 	pub fn send(&mut self, data: &[u8]) {
+		let host = self.host;
 		self.app
 			.world_mut()
-			.get_mut::<ChannelTerminal>(self.host)
+			.get_mut::<ChannelTerminal>(host)
 			.unwrap()
 			.send_input(data)
 			.unwrap();
-	}
-
-	/// Advance `frames` frames, for a settle with no distinctive needle.
-	pub fn settle(&mut self, frames: usize) {
-		for _ in 0..frames {
-			self.app.update();
-		}
-	}
-
-	/// Run frames and tasks until the async work a gesture started has
-	/// landed: a navigation, a write, a reload.
-	pub async fn settle_tasks(&mut self) {
-		for _ in 0..8 {
-			self.app.update();
-			AsyncRunner::settle_async_tasks(self.app.world_mut()).await;
-		}
 	}
 
 	/// The painted frame as plain text.
@@ -228,7 +120,7 @@ impl TuiHost {
 	/// a frame after the layout it sits in. Several generated controls share
 	/// a label (every collection has an `add`), so a click names which one.
 	pub fn cell_of_nth(&mut self, text: &str, nth: usize) -> (u32, u32) {
-		for _ in 0..Self::MAX_FRAMES {
+		for _ in 0..EntryHost::MAX_FRAMES {
 			if let Some(cell) = self.cells_of(text).get(nth) {
 				return *cell;
 			}
@@ -271,7 +163,7 @@ impl TuiHost {
 		waiting: &str,
 		mut done: impl FnMut(&str) -> bool,
 	) -> String {
-		for _ in 0..Self::MAX_FRAMES {
+		for _ in 0..EntryHost::MAX_FRAMES {
 			AsyncRunner::step(&mut self.app).await;
 			let frame = self.folded_frame();
 			if done(&frame) {
@@ -280,133 +172,42 @@ impl TuiHost {
 		}
 		panic!("{waiting}, frame:\n{}", self.folded_frame());
 	}
-
-	/// The `<a>` whose text reads `text`.
-	fn link(&mut self, text: &str) -> Option<Entity> {
-		self.app
-			.world_mut()
-			.run_system_once_with(
-				|text: In<String>,
-				 values: Query<(Entity, &Value)>,
-				 parents: Query<&ChildOf>,
-				 elements: Query<&Element>| {
-					values
-						.iter()
-						.filter(|(_, value)| {
-							value.as_str().ok() == Some(text.as_str())
-						})
-						.find_map(|(entity, _)| {
-							parents.iter_ancestors(entity).find(|ancestor| {
-								elements
-									.get(*ancestor)
-									.is_ok_and(|element| element.tag() == "a")
-							})
-						})
-				},
-				text.to_string(),
-			)
-			.unwrap()
-	}
-
-	/// The navigator's url as the address the page is at.
-	fn current_url(&self) -> Url {
-		self.app
-			.world()
-			.get::<Navigator>(self.host)
-			.unwrap()
-			.current_url()
-			.clone()
-	}
-
-	/// Run `step` on the terminal's navigator, then settle.
-	async fn navigate(
-		&mut self,
-		step: impl 'static + AsyncFnOnce(AsyncEntity) -> Result,
-	) {
-		let navigator = self.host;
-		self.app
-			.world_mut()
-			.run_async_local_then(async move |world| {
-				step(world.entity(navigator)).await
-			})
-			.await
-			.unwrap();
-		self.settle_tasks().await;
-	}
 }
 
 impl SurfaceHost for TuiHost {
 	type Focus = Entity;
 	const KIND: SurfaceKind = SurfaceKind::Terminal;
 
-	async fn goto(&mut self, path: &str) {
-		let url = Url::from(path);
-		self.navigate(async move |navigator| {
-			Navigator::navigate_to(navigator, url).await
-		})
-		.await;
-	}
+	async fn goto(&mut self, path: &str) { self.entry.goto(path).await }
 
 	async fn reload(&mut self) {
 		let location = self.current_url();
-		*self = Self::boot(self.store.clone(), self.entry.as_str(), self.size)
-			.await;
+		*self = Self::boot(
+			self.store.clone(),
+			self.entry.entry().as_str(),
+			self.size,
+		)
+		.await;
 		if location.path_and_query() != "/" {
 			self.goto(&location.path_and_query()).await;
 		}
 	}
 
-	async fn back(&mut self) {
-		self.navigate(async move |navigator| Navigator::back(navigator).await)
-			.await;
-	}
+	async fn back(&mut self) { self.entry.back().await }
 
-	async fn location(&mut self) -> String {
-		// a frame first, so a poll of it sees the world move
-		self.app.update();
-		self.current_url().path_and_query()
-	}
+	async fn location(&mut self) -> String { self.entry.location() }
 
 	async fn click_text(&mut self, text: &str) {
 		self.click_nth(text, 0);
 		self.settle(4);
 	}
 
-	async fn activate(&mut self, text: &str) {
-		let shown = self
-			.app
-			.world_mut()
-			.query::<(Entity, &Value)>()
-			.iter(self.app.world())
-			.find(|(_, value)| value.as_str().ok() == Some(text))
-			.map(|(entity, _)| entity)
-			.unwrap_or_else(|| panic!("nothing shows {text:?}"));
-		let pointer = self.host;
-		self.app
-			.world_mut()
-			.entity_mut(shown)
-			.trigger(PointerUp::new(pointer));
-		self.settle(8);
-	}
+	async fn activate(&mut self, text: &str) { self.entry.activate(text) }
 
 	async fn click_link(&mut self, text: &str) {
-		let mut link = None;
-		for _ in 0..Self::MAX_FRAMES {
-			link = self.link(text);
-			if link.is_some() {
-				break;
-			}
-			AsyncRunner::step(&mut self.app).await;
+		if !self.entry.click_link(text).await {
+			panic!("no link reads {text:?} in frame:\n{}", self.frame());
 		}
-		let link = link.unwrap_or_else(|| {
-			panic!("no link reads {text:?} in frame:\n{}", self.frame())
-		});
-		let pointer = self.host;
-		self.app
-			.world_mut()
-			.entity_mut(link)
-			.trigger(PointerUp::new(pointer));
-		self.settle_tasks().await;
 	}
 
 	async fn set_color(&mut self, current: &str, next: &str) {
@@ -430,7 +231,7 @@ impl SurfaceHost for TuiHost {
 				.find(|glyph| **glyph != ' ')
 				== Some(&'\u{2502}')
 		};
-		for _ in 0..Self::MAX_FRAMES {
+		for _ in 0..EntryHost::MAX_FRAMES {
 			let cells = self.cells();
 			if let Some((col, row)) = self
 				.cells_of(value)
@@ -560,72 +361,16 @@ impl SurfaceHost for TuiHost {
 	}
 
 	async fn count_tag(&mut self, tag: &str) -> usize {
-		self.app
-			.world_mut()
-			.query::<&Element>()
-			.iter(self.app.world())
-			.filter(|element| element.tag() == tag)
-			.count()
+		self.entry.count_tag(tag)
 	}
 
-	async fn picture(&mut self, alt: &str) -> String {
-		self.app.update();
-		self.app
-			.world_mut()
-			.run_system_once_with(
-				|In(alt): In<String>, elements: ElementQuery| {
-					elements.iter().find_map(|element| {
-						let shows = |key: &str| {
-							element
-								.attribute(key)
-								.and_then(|attribute| {
-									attribute.value.as_str().ok()
-								})
-								.map(str::to_string)
-						};
-						(element.tag() == "img"
-							&& shows("alt").as_deref() == Some(alt.as_str()))
-						.then(|| shows("src"))
-						.flatten()
-					})
-				},
-				alt.to_string(),
-			)
-			.unwrap()
-			.unwrap_or_else(|| panic!("the page holds no image {alt:?}"))
-	}
+	async fn picture(&mut self, alt: &str) -> String { self.entry.picture(alt) }
 
 	async fn wait_for_tags(&mut self, tag: &str, count: usize) {
-		for _ in 0..Self::MAX_FRAMES {
-			AsyncRunner::step(&mut self.app).await;
-			if self.count_tag(tag).await == count {
-				return;
-			}
-		}
-		panic!(
-			"the page never held {count} `{tag}`, but {}",
-			self.count_tag(tag).await
-		);
+		self.entry.wait_for_tags(tag, count).await
 	}
 
-	async fn focused(&mut self) -> Entity {
-		// each persistent page keeps its own focus, so the one on the page
-		// this terminal shows
-		self.app
-			.world_mut()
-			.run_system_once_with(
-				|surface: In<Entity>,
-				 focused: Query<Entity, With<Focus>>,
-				 surfaces: SurfaceQuery| {
-					focused.iter().find(|entity| {
-						surfaces.surface_of(*entity) == Some(*surface)
-					})
-				},
-				self.host,
-			)
-			.unwrap()
-			.expect("nothing focused on the page shown")
-	}
+	async fn focused(&mut self) -> Entity { self.entry.focused() }
 
 	async fn stored(&self, path: &str) -> SeedDocument {
 		ExampleStore::document(&self.store, path).await

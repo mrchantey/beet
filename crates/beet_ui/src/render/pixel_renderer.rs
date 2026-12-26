@@ -6,7 +6,7 @@ use beet_net::prelude::*;
 
 /// The pixel target's own render params, which every scene route takes
 /// through its render params, read by [`PixelRenderer`].
-#[derive(Debug, Default, Clone, PartialEq, Eq, Reflect)]
+#[derive(Debug, Default, Clone, PartialEq, Reflect)]
 pub struct PixelParams {
 	/// The width a pixel render lays out at, in pixels,
 	/// `--pixel-width=135`; unset, 480.
@@ -14,6 +14,9 @@ pub struct PixelParams {
 	/// The height of a pixel render in pixels, `--pixel-height=240`; unset,
 	/// as tall as the page.
 	pub pixel_height: Option<u32>,
+	/// The pixels a css px is worth, `--pixel-scale=2` the picture a screen of
+	/// that scale factor shows; unset, one.
+	pub pixel_scale: Option<f32>,
 }
 
 #[cfg(feature = "pixel")]
@@ -34,19 +37,20 @@ impl PixelParams {
 	) -> Result<PixelBuffer> {
 		let params = request.parse_params::<Self>()?;
 		let width = params.pixel_width.unwrap_or(Self::DEFAULT_WIDTH).max(1);
+		let metrics = PixelBuffer::metrics(params.pixel_scale.unwrap_or(1.));
 		let format = PixelFormat::Rgb888;
 		match params.pixel_height {
 			Some(height) => {
-				world.entity_mut(entity).insert(PixelBuffer::new(
-					UVec2::new(width, height.max(1)),
-					format,
+				world.entity_mut(entity).insert((
+					PixelBuffer::new(UVec2::new(width, height.max(1)), format),
+					metrics,
 				));
 			}
 			// laid out unbounded first, then painted as tall as it measured
 			None => {
 				world
 					.entity_mut(entity)
-					.insert(PixelBuffer::unbounded(width, format));
+					.insert((PixelBuffer::unbounded(width, format), metrics));
 				let _ = world.try_run_schedule(PostParseTree);
 				let height = world
 					.get::<IntrinsicSize>(entity)

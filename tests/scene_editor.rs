@@ -64,6 +64,16 @@ async fn terminal() -> TuiHost {
 	host
 }
 
+/// As the terminal, on pixels.
+async fn pixels() -> PixelHost {
+	let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
+	let mut host =
+		PixelHost::boot(BlobStore::new(store), ENTRY, UVec2::new(1600, 1000))
+			.await;
+	host.wait_for("carrots").await;
+	host
+}
+
 /// The page served and opened in a tab wide enough for the editor's columns
 /// and the shell's sidebar: inert, its wasm loading only once someone
 /// reaches for an edit button.

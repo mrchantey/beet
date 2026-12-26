@@ -51,6 +51,12 @@ async fn terminal() -> TuiHost {
 	TuiHost::boot(BlobStore::new(store), ENTRY, UVec2::new(120, 260)).await
 }
 
+/// As the terminal, on pixels.
+async fn pixels() -> PixelHost {
+	let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
+	PixelHost::boot(BlobStore::new(store), ENTRY, UVec2::new(1200, 2600)).await
+}
+
 /// The todo list served and its page opened, the runtime booting at once and
 /// adopting the served page untouched.
 async fn browser() -> BrowserHost {

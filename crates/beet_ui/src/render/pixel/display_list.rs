@@ -79,6 +79,9 @@ impl DisplayList {
 		}
 	}
 
+	/// Each entity with what it paints, in paint order.
+	pub fn items(&self) -> &[(Entity, Vec<Paint>)] { &self.items }
+
 	/// Every paint in paint order.
 	pub fn paints(&self) -> impl Iterator<Item = &Paint> {
 		self.items.iter().flat_map(|(_, paints)| paints)

@@ -1,10 +1,11 @@
-//! [`TerminalUser`]: the account of whoever is at a terminal.
+//! [`TerminalUser`]: the account of whoever is at a terminal, or at a window.
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Whether this process is one person's, whoever is at its terminal, whose
+/// Whether this process is one person's, whoever is at its terminal or its
+/// window, whose
 /// account ([`UserSignIn`]) and home ([`HomeTableStore`]) it then holds as a
 /// browser holds its user's.
 ///
@@ -25,7 +26,7 @@ pub(crate) struct TerminalUser<'w, 's> {
 
 impl TerminalUser<'_, '_> {
 	/// The label of each server only the operator of the process reaches.
-	const OWN: [&'static str; 3] = ["tui", "cli", "repl"];
+	const OWN: [&'static str; 4] = ["tui", "window", "cli", "repl"];
 
 	/// Whether the package signs its user in and nobody else is served.
 	fn is_one_person(&self) -> bool { !self.asks.is_empty() && self.is_own() }

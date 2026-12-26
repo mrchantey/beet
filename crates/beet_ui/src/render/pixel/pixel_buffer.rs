@@ -147,6 +147,9 @@ impl PixelBuffer {
 		core::mem::take(&mut self.damage)
 	}
 
+	/// What the last frame painted, `None` before the first.
+	pub fn painted(&self) -> Option<&DisplayList> { self.painted.as_ref() }
+
 	/// Paint `list`, repainting only what differs from the last list painted,
 	/// or everything on the first paint.
 	pub(crate) fn paint(

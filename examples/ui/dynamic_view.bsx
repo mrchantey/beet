@@ -3,6 +3,7 @@ A todo list with nothing todo-specific in it. Run it through the one binary:
 
     beet --entry=examples/ui/dynamic_view.bsx                # the terminal, and the site
     beet --entry=examples/ui/dynamic_view.bsx --server=http  # the site alone
+    beet --entry=examples/ui/dynamic_view.bsx --server=window  # a window, with the `window` feature
 
 The same entry serves itself and boots in the tab: `{ServeBlobs}` publishes
 this folder at `/package`, and the served page's `<Wasm/>`
@@ -51,10 +52,10 @@ over its source until discarded.
 	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
 	<Runtime name="beet-sw" platform="browser" features=["web_sw"]/>
 </Package>
-<CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
+<CallOnReady {(HttpServer, TuiServer, WindowServer, DomServer, SweepDescendants)}>
 	<!-- one entry, three launches, as `scene_editor.bsx` says: each names the
 	     server it has, and a binary that could paint on none is refused. -->
-	<RequireCfg cfg="feature:tui || feature:web"/>
+	<RequireCfg cfg="feature:tui || feature:window || feature:web"/>
 	<Router {Layout(Document("templates/TodoShell.bsx"))}>
 		<!-- the store the browser reads this entry through, and at `/runtime`
 		     the runtimes the package declares, its page's and its service
