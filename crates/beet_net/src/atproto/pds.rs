@@ -542,11 +542,10 @@ impl Pds {
 	/// are an error naming both. The whole blob is held:
 	/// [`fetch_blob`](Self::fetch_blob) writes one of any length to a store.
 	pub async fn get_blob(&self, cid: &Cid) -> Result<Option<Bytes>> {
-		let Some(content) = self.provider.open_blob(cid.clone()).await? else {
+		let Some(bytes) = self.provider.get_blob(cid.clone()).await? else {
 			return Ok(None);
 		};
-		// checked whole, as it is held whole
-		BlobContent::Body(content.into_bytes().await?.into())
+		BlobContent::Body(bytes.into())
 			.checked(&self.describe(), cid)?
 			.into_bytes()
 			.await?
@@ -1233,6 +1232,20 @@ pub trait PdsProvider: 'static + Send + Sync {
 		&self,
 		cid: Cid,
 	) -> SendBoxedFuture<Result<Option<BlobContent>>>;
+
+	/// The blob `cid` held whole, `None` where the repo holds none, unchecked
+	/// as [`open_blob`](Self::open_blob) is. The default reads what that
+	/// opens; a repo that must ask a store for a blob's size to open it
+	/// overrides this, a whole read needing none.
+	fn get_blob(&self, cid: Cid) -> SendBoxedFuture<Result<Option<Bytes>>> {
+		let content = self.open_blob(cid);
+		Box::pin(async move {
+			match content.await? {
+				Some(content) => content.into_bytes().await?.xsome().xok(),
+				None => Ok(None),
+			}
+		})
+	}
 
 	/// See [`Pds::has_blob`].
 	fn has_blob(&self, blob: BlobRef) -> SendBoxedFuture<Result<bool>>;

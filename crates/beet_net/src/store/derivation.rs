@@ -264,14 +264,13 @@ impl Derivation {
 
 	/// The derived file in `store`, `None` when absent.
 	pub async fn read(&self, store: &BlobStore) -> Result<Option<EntityBody>> {
-		match store.exists(&self.path).await? {
-			true => self
-				.media_type()?
-				.deserialize::<EntityBody>(&store.get(&self.path).await?)?
-				.xmap(Some)
-				.xok(),
-			false => None.xok(),
-		}
+		let Some(bytes) = store.try_get(&self.path).await? else {
+			return Ok(None);
+		};
+		self.media_type()?
+			.deserialize::<EntityBody>(&bytes)?
+			.xsome()
+			.xok()
 	}
 
 	/// Whether the derived file `entity` declares is fresh in `store`, and
@@ -353,10 +352,9 @@ impl Derivation {
 		store: &BlobStore,
 		digests: &SourceDigests,
 	) -> Result<Freshness> {
-		if !store.exists(&self.path).await? {
+		let Some(bytes) = store.try_get(&self.path).await? else {
 			return Freshness::Missing.xok();
-		}
-		let bytes = store.get(&self.path).await?;
+		};
 		// a file that is no derived document is regenerated, never trusted
 		let (provenance, outputs) = match self
 			.media_type()?

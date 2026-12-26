@@ -2,6 +2,7 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
+use bytes::Bytes;
 
 /// A [`PdsProvider`] over another repo that keeps every write in memory:
 /// reads fall through to the repo beneath unless this run wrote or deleted
@@ -359,6 +360,19 @@ impl PdsProvider for DryRunPds {
 			match uploaded {
 				Some(origin) => origin.open(&cid).await?.xsome().xok(),
 				None => repo.open_blob(&cid).await,
+			}
+		})
+	}
+
+	fn get_blob(&self, cid: Cid) -> SendBoxedFuture<Result<Option<Bytes>>> {
+		let uploaded = self.uploaded(&cid);
+		let repo = self.repo.clone();
+		Box::pin(async move {
+			match uploaded {
+				Some(origin) => {
+					origin.open(&cid).await?.into_bytes().await?.xsome().xok()
+				}
+				None => repo.get_blob(&cid).await,
 			}
 		})
 	}

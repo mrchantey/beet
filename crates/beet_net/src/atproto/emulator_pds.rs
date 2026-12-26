@@ -526,14 +526,13 @@ impl EmulatorPds {
 
 	/// The body stored at `path`, `None` when there is none.
 	async fn read(&self, path: &FwdPath) -> Result<Option<AtprotoValue>> {
-		if !self.store.exists(path).await? {
-			return Ok(None);
-		}
-		let bytes = self.store.get(path).await?;
-		self.storage_format
-			.deserialize::<AtprotoValue>(&bytes)?
-			.xmap(Some)
-			.xok()
+		self.store
+			.try_get(path)
+			.await?
+			.map(|bytes| {
+				self.storage_format.deserialize::<AtprotoValue>(&bytes)
+			})
+			.transpose()
 	}
 
 	async fn get(
@@ -1252,14 +1251,13 @@ impl EmulatorPds {
 
 	/// The body stored at `path` beneath the root rather than this scope.
 	async fn read_root(&self, path: &FwdPath) -> Result<Option<AtprotoValue>> {
-		if !self.root.exists(path).await? {
-			return Ok(None);
-		}
-		let bytes = self.root.get(path).await?;
-		self.storage_format
-			.deserialize::<AtprotoValue>(&bytes)?
-			.xmap(Some)
-			.xok()
+		self.root
+			.try_get(path)
+			.await?
+			.map(|bytes| {
+				self.storage_format.deserialize::<AtprotoValue>(&bytes)
+			})
+			.transpose()
 	}
 
 	/// The blobs the `previous` version of a record references that `kept`
@@ -1427,6 +1425,11 @@ impl PdsProvider for EmulatorPds {
 				})
 				.xok()
 		})
+	}
+
+	/// The blob's own file in one read.
+	fn get_blob(&self, cid: Cid) -> SendBoxedFuture<Result<Option<Bytes>>> {
+		self.store.try_get(&Self::blob_path(&cid))
 	}
 
 	fn has_blob(&self, blob: BlobRef) -> SendBoxedFuture<Result<bool>> {
@@ -1714,6 +1717,41 @@ mod test {
 			.unwrap()
 			.as_ref()
 			.xpect_eq(b"spaced");
+	}
+
+	/// A blob read whole is one read of the store, as a record is, and one no
+	/// repo holds is asked for once too.
+	#[beet_core::test]
+	async fn reads_a_blob_and_a_record_once() {
+		let written = EmulatorPds::temp();
+		let blob = Pds::new(written.clone())
+			.upload_blob("png", MediaType::Png)
+			.await
+			.unwrap();
+		let counting = CountingBlobStore::new(written.store().clone());
+		let pds = Pds::new(EmulatorPds::new(
+			written.did().clone(),
+			BlobStore::new(counting.clone()),
+		));
+		pds.get_blob(&blob.cid)
+			.await
+			.unwrap()
+			.unwrap()
+			.as_ref()
+			.xpect_eq(b"png");
+		counting.calls(BlobOp::Get).xpect_eq(1);
+		counting.total_calls().xpect_eq(1);
+		let missing = Cid::new(Cid::RAW, b"missing");
+		pds.get_blob(&missing).await.unwrap().xpect_none();
+		counting.total_calls().xpect_eq(2);
+		pds.get_record(
+			&BranchRecord::COLLECTION,
+			&Rkey::parse("missing").unwrap(),
+		)
+		.await
+		.unwrap()
+		.xpect_none();
+		counting.total_calls().xpect_eq(3);
 	}
 
 	/// An upload over a blob altered in the store rewrites it.

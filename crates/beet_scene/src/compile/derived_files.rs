@@ -35,11 +35,11 @@ impl DerivedFiles {
 	) -> Result<Self> {
 		let mut read = Vec::new();
 		for output in &outputs.0 {
-			let listed = match store.exists(&output.manifest).await? {
-				false => None,
-				true => match DerivationOutputs::of_document(
+			let listed = match store.try_get(&output.manifest).await? {
+				None => None,
+				Some(bytes) => match DerivationOutputs::of_document(
 					&output.manifest,
-					&store.get(&output.manifest).await?,
+					&bytes,
 				) {
 					Ok(outputs) => Some(outputs.paths().cloned().collect()),
 					Err(err) => {

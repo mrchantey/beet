@@ -60,15 +60,15 @@ impl Blob {
 		self.store.matches_object(event, &self.path)
 	}
 
-	/// The file this names, its extension written: the file itself, else the
-	/// one file beside it of its name with an extension.
+	/// The file this names and its bytes, its extension written: the file
+	/// itself, else the one file beside it of its name with an extension.
 	///
 	/// ## Errors
 	/// Errors with a [`MissingDocument`] when no file is, and when several
 	/// are.
-	pub async fn complete(&self) -> Result<Self> {
-		if self.exists().await? {
-			return self.clone().xok();
+	pub async fn get_completed(&self) -> Result<(Self, Bytes)> {
+		if let Some(bytes) = self.store.try_get(&self.path).await? {
+			return (self.clone(), bytes).xok();
 		}
 		let folder = self.path.parent().unwrap_or_default();
 		let name = self.path.file_name().unwrap_or_default();
@@ -84,7 +84,11 @@ impl Blob {
 			.filter(|file| file.file_stem() == Some(name))
 			.collect::<Vec<_>>();
 		match found.as_slice() {
-			[found] => self.store.blob(found.clone()).xok(),
+			[found] => {
+				let found = self.store.blob(found.clone());
+				let bytes = found.get().await?;
+				(found, bytes).xok()
+			}
 			[] => MissingDocument {
 				path: self.path.clone(),
 				store: self.store.describe().into(),

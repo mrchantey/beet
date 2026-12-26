@@ -378,22 +378,26 @@ impl StoreReplica {
 		&self,
 		path: &FwdPath,
 	) -> Result<Option<(Bytes, BlobVersion)>> {
-		let exists = self
-			.read_upstream(|store| store.exists(path), async |_, _| OK)
-			.await?;
-		if !exists {
-			return Ok(None);
-		}
-		let bytes = self
-			.read_upstream(
-				|store| store.get(path),
-				async |cache, bytes: &Bytes| {
-					cache.insert(path, bytes.clone()).await
-				},
-			)
-			.await?;
-		let version = BlobVersion::of(&bytes);
-		Some((bytes, version)).xok()
+		self.upstream_bytes(path)
+			.await?
+			.map(|bytes| {
+				let version = BlobVersion::of(&bytes);
+				(bytes, version)
+			})
+			.xok()
+	}
+
+	/// The upstream's bytes at `path`, kept in the cache, `None` where the
+	/// upstream holds none.
+	async fn upstream_bytes(&self, path: &FwdPath) -> Result<Option<Bytes>> {
+		self.read_upstream(
+			|store| store.try_get(path),
+			async |cache, bytes: &Option<Bytes>| match bytes {
+				Some(bytes) => cache.insert(path, bytes.clone()).await,
+				None => OK,
+			},
+		)
+		.await
 	}
 
 	/// What the replica shows at `path` with its version: the local copy, a
@@ -713,6 +717,23 @@ impl BlobProvider for StoreReplica {
 		})
 	}
 
+	fn try_get(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<Bytes>>> {
+		let replica = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			if let Some(bytes) = replica.local.try_get(&path).await? {
+				return Some(bytes).xok();
+			}
+			if replica.is_removed(&path).await? {
+				return Ok(None);
+			}
+			replica.upstream_bytes(&path).await
+		})
+	}
+
 	/// Edited as [`insert`](Self::insert) is, the file landing in the local
 	/// half as that store takes one.
 	fn insert_from(
@@ -779,6 +800,43 @@ impl BlobProvider for StoreReplica {
 			}
 			replica
 				.read_upstream(|store| store.exists(&path), async |_, _| OK)
+				.await
+		})
+	}
+
+	/// As whichever half holds it says, the upstream asked for no bytes.
+	fn stat(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<BlobStat>>> {
+		let replica = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			if let Some(stat) = replica.local.stat(&path).await? {
+				return Some(stat).xok();
+			}
+			if replica.is_removed(&path).await? {
+				return Ok(None);
+			}
+			replica
+				.read_upstream(|store| store.stat(&path), async |_, _| OK)
+				.await
+		})
+	}
+
+	/// As [`stat`](Self::stat) is answered.
+	fn size(&self, path: &FwdPath) -> SendBoxedFuture<Result<Option<u64>>> {
+		let replica = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			if let Some(size) = replica.local.size(&path).await? {
+				return Some(size).xok();
+			}
+			if replica.is_removed(&path).await? {
+				return Ok(None);
+			}
+			replica
+				.read_upstream(|store| store.size(&path), async |_, _| OK)
 				.await
 		})
 	}
@@ -1437,6 +1495,66 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(Bytes::from_static(b"made offline"));
+	}
+
+	/// The upstream is asked once for each read, whichever read it is, and
+	/// never for a file's bytes to say its size.
+	///
+	/// REGRESSION: a replica's `size` and `stat` were the provider's default,
+	/// an existence check and a whole read, so a tab booting a package asked
+	/// its server three times for each blob.
+	#[beet_core::test]
+	async fn asks_the_upstream_once() {
+		let upstream = BlobStore::temp();
+		let path = fwd_path!("upstream.txt");
+		upstream.insert(&path, "upstream").await.unwrap();
+		let counting = CountingBlobStore::new(upstream);
+		let cache = BlobStore::temp();
+		let replica = BlobStore::new(
+			StoreReplica::new(
+				BlobStore::temp(),
+				BlobStore::new(counting.clone()),
+			)
+			.with_cache(cache.clone()),
+		);
+		replica.size(&path).await.unwrap().xpect_eq(Some(8));
+		counting.calls(BlobOp::Size).xpect_eq(1);
+		counting.total_calls().xpect_eq(1);
+		replica
+			.stat(&path)
+			.await
+			.unwrap()
+			.xpect_eq(Some(BlobStat::of(b"upstream")));
+		counting.calls(BlobOp::Stat).xpect_eq(1);
+		counting.total_calls().xpect_eq(2);
+		replica
+			.try_get(&path)
+			.await
+			.unwrap()
+			.xpect_eq(Some(Bytes::from_static(b"upstream")));
+		counting.total_calls().xpect_eq(3);
+		// kept for when the upstream cannot be reached
+		cache.exists(&path).await.unwrap().xpect_true();
+		replica.get_versioned(&path).await.unwrap().xpect_some();
+		counting.total_calls().xpect_eq(4);
+		let missing = fwd_path!("missing.txt");
+		replica.try_get(&missing).await.unwrap().xpect_none();
+		counting.total_calls().xpect_eq(5);
+
+		// a local copy, and a removal, each shadow the upstream
+		replica.insert(&path, "edited here").await.unwrap();
+		let asked = counting.total_calls();
+		replica.size(&path).await.unwrap().xpect_eq(Some(11));
+		replica
+			.stat(&path)
+			.await
+			.unwrap()
+			.xpect_eq(Some(BlobStat::of(b"edited here")));
+		replica.remove(&path).await.unwrap();
+		replica.size(&path).await.unwrap().xpect_none();
+		replica.stat(&path).await.unwrap().xpect_none();
+		replica.try_get(&path).await.unwrap().xpect_none();
+		counting.total_calls().xpect_eq(asked);
 	}
 
 	/// Both halves rebase together, so a key keeps naming the same file on
