@@ -593,17 +593,17 @@ mod test {
 	use super::*;
 	use crate::render::charcell::test_host::TestHost;
 	use bevy::math::UVec2;
-	use std::sync::Mutex;
 
 	/// A key typed at a runtime with nothing else to do is read at once, not
 	/// at the heartbeat.
+	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	fn a_byte_wakes_a_resting_runtime() {
 		let (source, mut keyboard) = std::io::pipe().unwrap();
 		let mut app = App::new();
 		app.add_plugins((WakeRunnerPlugin::minimal(), AsyncPlugin::default()));
 		let waker = app.world().resource::<FrameWaker>().clone();
-		let reader = Mutex::new(AsyncReader::spawn(source, waker));
+		let reader = std::sync::Mutex::new(AsyncReader::spawn(source, waker));
 		app.add_systems(Update, move |mut exit: MessageWriter<AppExit>| {
 			if reader.lock().unwrap().read(&mut [0; 8]).unwrap() > 0 {
 				exit.write(AppExit::Success);
