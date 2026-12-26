@@ -213,7 +213,7 @@ judge or delete.
 		client="https://beetmania.beet.org" client_key="BEETMANIA_CLIENT_KEY"/>
 	<!-- a user's own tables in a browser, what they set for this site (the
 	     scheme the header's toggle sets), kept in this browser's IndexedDB;
-	     a terminal session keeps its own in its session layer -->
+	     a terminal of their own keeps theirs on its device -->
 	<IndexedDbStore bx:cfg="feature:web" db_name="beetmania" {(JsonTableStore{path:".records"}, UserTableStore)}/>
 	<Route path="serve" {(HttpServer, TuiServer, WindowServer, SshTuiServer, DomServer)}>
 		<!-- the theme covers every page the router serves -->

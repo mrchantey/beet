@@ -55,6 +55,19 @@ pub use session_theme::*;
 mod record_params_sync;
 #[cfg(feature = "std")]
 pub use record_params_sync::*;
+// the device of whoever is at this process's own terminal or window
+#[cfg(all(
+	any(feature = "tui", feature = "window"),
+	feature = "native",
+	not(target_arch = "wasm32")
+))]
+mod local_device;
+#[cfg(all(
+	any(feature = "tui", feature = "window"),
+	feature = "native",
+	not(target_arch = "wasm32")
+))]
+pub(crate) use local_device::*;
 // the account of whoever is at this process's own terminal or window
 #[cfg(all(
 	any(feature = "tui", feature = "window"),
