@@ -15,6 +15,7 @@ impl Plugin for ViewPlugin {
 		app.register_type::<Subject>()
 			.register_type::<PrivateSubject>()
 			.register_type::<OfferedSize>()
+			.register_type::<OfferedScale>()
 			.register_type::<View>()
 			.register_type::<SubjectRef>()
 			.register_type::<SubjectRefs>()

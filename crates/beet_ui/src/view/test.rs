@@ -451,6 +451,32 @@ fn offers_a_size_before_there_is_content() {
 		.xpect_eq(UVec2::new(120, 30));
 }
 
+/// A subject is told how large a css pixel is where it is typed into, on a
+/// screen of any scale and in a terminal's cells.
+#[beet_core::test]
+fn offers_the_scale_of_its_surface() {
+	let mut desk = Desk::new();
+	let (terminal, panel) = (desk.host.host, desk.panel);
+	let pattern = desk.pattern;
+	desk.open(terminal, PANES);
+	desk.open(panel, PANES);
+	let mut scale_on = |surface| {
+		desk.take(surface, pattern);
+		desk.world().get::<OfferedScale>(pattern).unwrap().0
+	};
+	scale_on(panel).xpect_eq(1.);
+	// a nominal cell of 20 pixels holding text of 16
+	scale_on(terminal).xpect_eq(1.25);
+	let mut metrics = desk.world().get_mut::<SurfaceMetrics>(panel).unwrap();
+	*metrics = metrics.with_scale(2.);
+	desk.take(panel, pattern);
+	desk.world()
+		.get::<OfferedScale>(pattern)
+		.unwrap()
+		.0
+		.xpect_eq(2.);
+}
+
 /// Despawning a page leaves its subjects running and frees their leases, and
 /// a new page's views find them again, on either surface.
 #[beet_core::test]
