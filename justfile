@@ -748,6 +748,8 @@ test-browser *args:
 	just test-thread-browser {{ args }}
 	just build-wasm-records
 	just _test-records-browser {{ args }}
+	just build-wasm-workspace
+	just _test-workspace-browser {{ args }}
 	just test-thin-browser {{ args }}
 	just test-sign-in-browser {{ args }}
 	just build-wasm-site
@@ -894,6 +896,19 @@ test-records-browser *args:
 _test-records-browser *args:
 	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored
 
+# The workspace package's cases in an in-process terminal and on pixels: test subjects and a
+# page opened from their routes, arranged by keys alone, found again on a reload.
+test-workspace *args:
+	cargo test --test workspace --features "{{ _surface-features }} quickjs workspace" {{ args }}
+
+# The same on every surface, building the fixture's runtime first.
+test-workspace-browser *args:
+	just build-wasm-workspace
+	just _test-workspace-browser {{ args }}
+
+_test-workspace-browser *args:
+	cargo test --test workspace --features "{{ _surface-features }} quickjs workspace" {{ args }} -- --include-ignored
+
 # The thin runtime's fixture: build both its runtimes, then each case in a tab
 # that asks for no wasm.
 test-thin-browser *args:
@@ -954,6 +969,9 @@ build-wasm-thread: (build-runtimes "examples/thread/group_chat.bsx" "--name=beet
 
 # The records acceptance fixture's runtime, `beet-ui` built into `tests/records`.
 build-wasm-records: (build-runtimes "tests/records" "--name=beet-ui")
+
+# The workspace fixture's runtime, holding the test subjects.
+build-wasm-workspace: (build-runtimes "tests/workspace")
 
 # The thin runtime fixture's two, the full one writing what the thin one shows.
 build-wasm-thin: (build-runtimes "tests/thin")

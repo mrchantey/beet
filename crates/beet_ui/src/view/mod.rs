@@ -70,8 +70,8 @@
 //! ```
 //!
 //! The focus of a view losing its subject passes to another view of the same
-//! surface whose subject is here, one holding its lease first, and stays where
-//! there is none.
+//! surface whose subject is here and which is laid out, one holding its lease
+//! first, and stays where there is none.
 //!
 //! # The lease
 //!
@@ -144,3 +144,19 @@ pub use view_plugin::*;
 	feature = "testing"
 ))]
 mod test;
+#[cfg(all(
+	test,
+	feature = "tui",
+	feature = "pixel",
+	feature = "scene",
+	feature = "testing"
+))]
+mod test_desk;
+#[cfg(all(
+	test,
+	feature = "tui",
+	feature = "pixel",
+	feature = "scene",
+	feature = "testing"
+))]
+pub(crate) use test_desk::Desk;

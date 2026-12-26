@@ -12,6 +12,7 @@ use bevy::input::mouse::MouseButton;
 use bevy::input::mouse::MouseButtonInput;
 use bevy::math::IRect;
 use bevy::math::IVec2;
+use bevy::reflect::enums::DynamicEnum;
 
 /// A booted page of pixels: an entry on a [`PixelBuffer`] ([`EntryHost`]), so
 /// the page a `--server=window` boot shows runs with no window, display or gpu.
@@ -124,17 +125,28 @@ impl PixelHost {
 
 	/// Press and release `key`, which types `text`.
 	fn key(&mut self, key_code: KeyCode, logical_key: Key, text: Option<&str>) {
-		let window = self.host;
 		for state in [ButtonState::Pressed, ButtonState::Released] {
-			self.app.world_mut().write_message(KeyboardInput {
-				key_code,
-				logical_key: logical_key.clone(),
-				state,
-				text: text.map(Into::into),
-				repeat: false,
-				window,
-			});
+			self.key_edge(key_code, logical_key.clone(), state, text);
 		}
+	}
+
+	/// One edge of `key`, which types `text`.
+	fn key_edge(
+		&mut self,
+		key_code: KeyCode,
+		logical_key: Key,
+		state: ButtonState,
+		text: Option<&str>,
+	) {
+		let window = self.host;
+		self.app.world_mut().write_message(KeyboardInput {
+			key_code,
+			logical_key,
+			state,
+			text: text.map(Into::into),
+			repeat: false,
+			window,
+		});
 	}
 
 	/// The border of each form control a person types into or opens, a
@@ -282,7 +294,28 @@ impl PaintedSurface for PixelSurface {
 	}
 
 	fn press(host: &mut PixelHost, key: &Key) {
-		let key_code = match key {
+		host.key(Self::key_code(key), key.clone(), None);
+	}
+
+	fn chord(host: &mut PixelHost, held: &[Key], key: &Key) {
+		let edges = held
+			.iter()
+			.chain([key])
+			.map(|key| (Self::key_code(key), key.clone()))
+			.collect::<Vec<_>>();
+		for (key_code, key) in edges.iter().cloned() {
+			host.key_edge(key_code, key, ButtonState::Pressed, None);
+		}
+		for (key_code, key) in edges.into_iter().rev() {
+			host.key_edge(key_code, key, ButtonState::Released, None);
+		}
+	}
+}
+
+impl PixelSurface {
+	/// The physical key a window names beside `key`.
+	fn key_code(key: &Key) -> KeyCode {
+		match key {
 			Key::Enter => KeyCode::Enter,
 			Key::Tab => KeyCode::Tab,
 			Key::Escape => KeyCode::Escape,
@@ -291,8 +324,17 @@ impl PaintedSurface for PixelSurface {
 			Key::Home => KeyCode::Home,
 			Key::ArrowUp => KeyCode::ArrowUp,
 			Key::ArrowDown => KeyCode::ArrowDown,
+			Key::ArrowLeft => KeyCode::ArrowLeft,
+			Key::ArrowRight => KeyCode::ArrowRight,
+			Key::Shift => KeyCode::ShiftLeft,
+			Key::Control => KeyCode::ControlLeft,
+			Key::Alt => KeyCode::AltLeft,
+			Key::Character(letter) => KeyCode::from_reflect(&DynamicEnum::new(
+				format!("Key{}", letter.to_uppercase()),
+				(),
+			))
+			.unwrap_or_else(|| panic!("no key code for {letter:?}")),
 			other => panic!("no key code for {other:?}"),
-		};
-		host.key(key_code, key.clone(), None);
+		}
 	}
 }

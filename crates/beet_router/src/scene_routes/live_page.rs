@@ -287,6 +287,28 @@ impl LivePage {
 			.await?
 	}
 
+	/// [`find_route`](Self::find_route), a draft in production matching nothing,
+	/// as dispatch has it.
+	pub(crate) async fn find_page(
+		router: &AsyncEntity,
+		path: Vec<SmolStr>,
+	) -> Result<Option<ActionNode>> {
+		match Self::find_route(router, path).await? {
+			Some(node)
+				if hides_draft(
+					router.world(),
+					node.entity,
+					BootstrapConfig::get().is_prod(),
+				)
+				.await =>
+			{
+				None
+			}
+			node => node,
+		}
+		.xok()
+	}
+
 	/// Prepare the page `request` names, hand it to `func` to render through
 	/// any target, then release it whether `func` succeeds or fails, so no
 	/// page outlives its scope.
@@ -549,6 +571,58 @@ impl LivePage {
 			.map(|(_, page, _, _)| page)
 	}
 
+	/// The content the scene route `node` builds for `request` as
+	/// [`build_content`](Self::build_content) does, its islands resolved and its
+	/// urls rooted where it is served, to be shown in another page: all it was
+	/// built of, which the caller [despawns](Self::despawn), and the content.
+	#[cfg(feature = "workspace")]
+	pub(crate) async fn build_shown(
+		router: &AsyncEntity,
+		node: ActionNode,
+		request: Request,
+	) -> Result<(Vec<Entity>, Entity)> {
+		let (route, content, parts, extensions) =
+			Self::build(router, node, request).await?;
+		let world = route.world().clone();
+		let mount = UrlMount::of(&parts);
+		let route = route.id();
+		let cx = world
+			.with(move |world: &mut World| {
+				RequestContext::of_route(world, parts, content, route)
+			})
+			.await;
+		let islands = match cx {
+			Ok(cx) => {
+				IslandScope::Inline
+					.for_extensions(&extensions)
+					.resolve(&world, content, cx.with_extensions(extensions))
+					.await
+			}
+			Err(err) => Err(err),
+		};
+		let islands = match islands {
+			Ok(islands) => islands,
+			Err(err) => {
+				Self::discard(&world, content).await;
+				return Err(err);
+			}
+		};
+		world
+			.with(move |world: &mut World| {
+				if let Some(mount) = mount {
+					mount.rebase_tree(world, content);
+				}
+				let mut built = world
+					.get::<DespawnAfterRender>(content)
+					.map(|despawn| despawn.0.clone())
+					.unwrap_or_default();
+				built.extend(islands.spawned);
+				(built, content)
+			})
+			.await
+			.xok()
+	}
+
 	/// Releases content [`build_content`](Self::build_content) built: its
 	/// ephemerals, itself among them.
 	pub(crate) fn despawn_content(world: &mut World, page: Entity) {
@@ -669,7 +743,8 @@ impl LivePage {
 			.await;
 	}
 
-	fn despawn(world: &mut World, entities: Vec<Entity>) {
+	/// Despawns each of `entities` still here.
+	pub(crate) fn despawn(world: &mut World, entities: Vec<Entity>) {
 		for entity in entities {
 			if let Ok(entity) = world.get_entity_mut(entity) {
 				entity.despawn();

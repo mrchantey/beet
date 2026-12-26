@@ -10,7 +10,8 @@
 //! Grouped by what a widget *is*: [`Icon`] the line icons every control
 //! shares, [`controls`] the authored form controls,
 //! [`schema_ui`] the ones a schema generates, [`scene_editor`] the ones that
-//! edit the scene a page is, [`chrome`] the page frame, [`browser`] the
+//! edit the scene a page is, [`chrome`] the page frame,
+//! [`panes`] a page divided between what it holds, [`browser`] the
 //! web-target `<style>`/`<script>` emitters, [`debug`] the ones that
 //! surface the running runtime to whoever is working on it, and, with
 //! `scripting`, `ScriptPicture` the picture a drawing script draws,
@@ -84,6 +85,8 @@ mod inline_svg;
 // `<Mermaid src>` reads through `beet_net`'s `BlobStore`.
 #[cfg(all(feature = "net", feature = "mermaid"))]
 mod mermaid;
+// what divides a box between terminals, windows and pages
+mod panes;
 // a package's `PermissionRequest` for a record of the user's, `beet_scene`'s
 #[cfg(feature = "scene")]
 mod permission_prompt;
@@ -136,6 +139,7 @@ pub use inline_svg::*;
 pub use mermaid::*;
 #[cfg(feature = "scene")]
 pub use moderation_controls::*;
+pub use panes::*;
 #[cfg(feature = "scene")]
 pub use permission_prompt::*;
 pub use record_action::*;
