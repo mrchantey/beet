@@ -14,11 +14,9 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
 use bevy::input::keyboard::KeyboardInput;
-use bevy::input::mouse::MouseButtonInput;
 use bevy::input::mouse::MouseScrollUnit;
 use bevy::input::mouse::MouseWheel;
 use bevy::input::touch::TouchPhase;
-use bevy::window::CursorMoved;
 
 /// A terminal, a panel of pixels and a session, whoever runs the package at
 /// both and the owner of the session.
@@ -159,18 +157,14 @@ impl Bench {
 
 	/// Moves the pointer of `surface` to `position`, in its own units.
 	fn move_to(&mut self, surface: Entity, position: (f32, f32)) {
-		self.world().write_message(CursorMoved {
-			window: surface,
-			position: position.into(),
-			delta: None,
+		self.world().with_state::<PointerWriter, _>(|mut writer| {
+			writer.moved(surface, position.into());
 		});
 	}
 
 	fn button(&mut self, surface: Entity, state: ButtonState) {
-		self.world().write_message(MouseButtonInput {
-			button: MouseButton::Left,
-			state,
-			window: surface,
+		self.world().with_state::<PointerWriter, _>(|mut writer| {
+			writer.button(surface, MouseButton::Left, state);
 		});
 	}
 
@@ -210,12 +204,14 @@ impl Bench {
 	async fn wheel(&mut self, surface: Entity, notches: i32) {
 		self.move_to(surface, (1., 1.));
 		for _ in 0..notches.abs() {
-			self.world().write_message(MouseWheel {
-				unit: MouseScrollUnit::Line,
-				x: 0.,
-				y: notches.signum() as f32,
-				phase: TouchPhase::Moved,
-				window: surface,
+			self.world().with_state::<PointerWriter, _>(|mut writer| {
+				writer.wheel(MouseWheel {
+					unit: MouseScrollUnit::Line,
+					x: 0.,
+					y: notches.signum() as f32,
+					phase: TouchPhase::Moved,
+					window: surface,
+				});
 			});
 		}
 		self.settle().await;

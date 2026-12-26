@@ -1,13 +1,17 @@
 use super::*;
 use beet_core::prelude::*;
 use bevy::camera::Camera;
+use bevy::camera::Camera2d;
+use bevy::camera::CompositingSpace;
 use bevy::camera::OrthographicProjection;
 use bevy::camera::Projection;
 use bevy::camera::RenderTarget;
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::world::DeferredWorld;
 use bevy::platform::sync::Arc;
+use bevy::render::MainWorld;
 use bevy::render::camera::CameraRenderGraph;
+use bevy::render::camera::ExtractedCamera;
 use bevy::render::view::Msaa;
 use bevy::render::view::screenshot::Screenshot;
 use bevy::window::Window;
@@ -26,8 +30,11 @@ use core::sync::atomic::Ordering;
 /// active for exactly the updates that owe it a frame.
 #[derive(Default, Component)]
 #[require(
+	SurfacePainter,
+	Camera2d,
 	Camera = Camera { is_active: false, ..default() },
-	CameraRenderGraph = CameraRenderGraph::new(PresentSurface),
+	CompositingSpace = CompositingSpace::Srgb,
+	CameraRenderGraph = CameraRenderGraph::new(ShowSurface),
 	Projection = Projection::Orthographic(OrthographicProjection::default_2d()),
 	Msaa = Msaa::Off
 )]
@@ -57,13 +64,23 @@ impl SurfacePresenter {
 		}
 	}
 
+	/// Extract system: decides which surfaces are drawn as the frame is handed
+	/// over, once every task of the update has run and no frame before it is
+	/// still being shown.
+	pub(super) fn activate_before_extract(
+		mut main_world: ResMut<MainWorld>,
+	) -> Result {
+		main_world.run_system_cached(Self::activate)?;
+		OK
+	}
+
 	/// System: a surface whose paint left damage is owed a frame, and one
 	/// owed a frame has its camera active for this update. A screenshot
 	/// captures what is drawn while it is taken, so it owes every surface one.
 	///
 	/// A window uncovered or focused is owed one too, a screen with no
 	/// compositor keeping nothing of what was covered.
-	pub(super) fn activate(
+	fn activate(
 		captures: Query<(), Added<Screenshot>>,
 		mut focuses: MessageReader<WindowFocused>,
 		mut occlusions: MessageReader<WindowOccluded>,
@@ -114,5 +131,24 @@ impl PresentedFrames {
 	pub(super) fn record_shown(&self) {
 		self.is_owed.store(false, Ordering::Relaxed);
 		self.count.fetch_add(1, Ordering::Relaxed);
+	}
+
+	/// System: a surface still owed the frame its camera was active for, ie a
+	/// window whose swapchain had no texture to give, brings the runner back
+	/// to try again, whoever painted it.
+	pub(super) fn wake_where_owed(
+		rastered: Query<&PixelTexture, With<ExtractedCamera>>,
+		painted: Query<&GpuPaint, With<ExtractedCamera>>,
+		waker: Option<Res<FrameWaker>>,
+	) {
+		let mut frames = rastered
+			.iter()
+			.map(PixelTexture::frames)
+			.chain(painted.iter().map(GpuPaint::frames));
+		if let Some(waker) = waker
+			&& frames.any(Self::is_owed)
+		{
+			waker.wake();
+		}
 	}
 }

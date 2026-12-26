@@ -69,7 +69,7 @@ impl Plugin for RecordPlugin {
 			.register_type::<Map>()
 			.register_type::<ValueSchema>()
 			.register_type::<RelationMeta>()
-			// the one by-name schema namespace, seeded with the intrinsic schemas
+			// the shapes a reference resolves to, the intrinsic ones held
 			.init_resource::<SchemaRegistry>();
 		// the hierarchy is the relation bevy keeps acyclic in the world, so a
 		// scene edit is checked against it before the world sees the write

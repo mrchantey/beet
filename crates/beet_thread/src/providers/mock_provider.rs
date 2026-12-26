@@ -203,30 +203,17 @@ impl MockPostStreamer {
 	/// as a JSON object.
 	///
 	/// Reads the exported JSON Schema back into a [`ValueSchema`] and takes its
-	/// [`default_value_in`](ValueSchema::default_value_in), so the mock answers
+	/// [`default_value`](ValueSchema::default_value), so the mock answers
 	/// whatever the schema layer already defines a zero to be: a field's own
 	/// [`OnMissing::Default`], a declared numeric floor, an enum's first variant
 	/// carrying its payload's zero.
-	///
-	/// The schema's `$defs` seed a [`SchemaRegistry`] first, so a nested composite
-	/// property (which the exporter hoists into `$defs` and references with a
-	/// `$ref`) resolves to that composite's real default rather than a wildcard.
 	///
 	/// # Errors
 	///
 	/// Returns an error if the tool's schema is not a readable JSON Schema.
 	fn default_arguments(schema: &JsonSchema) -> Result<String> {
-		let json = schema.clone().into_inner();
-		let mut registry = SchemaRegistry::new();
-		if let Some(defs) =
-			json.get("$defs").and_then(|defs| defs.as_map().ok())
-		{
-			for (name, def) in defs.iter() {
-				registry.insert(name.as_str(), ValueSchema::from_value(def)?);
-			}
-		}
-		ValueSchema::from_value(&json)?
-			.default_value_in(SchemaResolver::default().with_schemas(&registry))
+		ValueSchema::from_value(&schema.clone().into_inner())?
+			.default_value()
 			.to_json_string()
 			.xok()
 	}

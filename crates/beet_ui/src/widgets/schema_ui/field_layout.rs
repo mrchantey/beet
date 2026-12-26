@@ -130,8 +130,8 @@ fn hint_style() -> impl Bundle {
 /// in the page's outline. Unboxed (the web's reset strips a fieldset's own
 /// border), since a list's rows already sit in cards and a box per group
 /// would nest one inside each; a page wanting its groups outlined styles
-/// `fieldset` itself. A collapsible group is the document's call, which
-/// `ToggleSchemaEditor` makes by authoring its own `<details>`.
+/// `fieldset` itself. A collapsible group is the document's call, a
+/// `<details>` of its own.
 pub(super) fn group<M>(
 	FieldCaption { label, hint }: FieldCaption,
 	rows: impl IntoSnippet<M>,

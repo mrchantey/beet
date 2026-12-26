@@ -6,19 +6,18 @@ use bevy_reflect::TypeRegistry;
 /// The registries a [`ValueSchema`] or [`SchemaRef`] resolves against,
 /// threaded through every resolution and validation seam.
 ///
-/// [`SchemaRegistry`] is the one by-name namespace, authored and reflect-derived
-/// schemas alike, plus the by-location index a schema document registers into.
-/// Bevy's [`TypeRegistry`] is the reflect fallback a [`SchemaRef::Def`]
-/// resolves through, and the only place the schema layer meets reflection: the
-/// by-name registry answers first, so a hand-authored schema registered under a
-/// def id wins over what reflection would derive for it. A def id resolves
-/// to its type through [`DefIds`], a world's own where
+/// [`SchemaRegistry`] holds the shapes registered by def id and the fields
+/// each document declares. Bevy's [`TypeRegistry`] is the reflect fallback a
+/// [`SchemaRef::Def`] resolves through, and the only place the schema layer
+/// meets reflection: the schema registry answers first, so a hand-authored
+/// schema registered under a def id wins over what reflection would derive for
+/// it. A def id resolves to its type through [`DefIds`], a world's own where
 /// [`with_def_ids`](Self::with_def_ids) gives one.
 ///
-/// Both borrows are optional, so [`SchemaResolver::default`] resolves no name
-/// and every name defers to [`ValueSchema::Any`], exactly as a schema still
-/// arriving does. A document reference is told apart ([`SchemaLookup`]): only
-/// one still loading defers, and one missing or cyclic is an error.
+/// Both borrows are optional, so [`SchemaResolver::default`] follows nothing
+/// and a walk takes each reference for a wildcard. A document reference is told
+/// apart ([`SchemaLookup`]): only one still loading defers, and one missing or
+/// cyclic is an error.
 #[derive(Default, Clone, Copy)]
 pub struct SchemaResolver<'a> {
 	schemas: Option<&'a SchemaRegistry>,
@@ -39,7 +38,7 @@ pub enum SchemaLookup<'a> {
 	/// The schema it names.
 	Found(&'a ValueSchema),
 	/// Not yet arrived: a document its package names whose record has not
-	/// landed, or a name not yet registered. The one outcome that defers.
+	/// landed, or a def id not registered. The one outcome that defers.
 	Loading,
 	/// No such document, or one declaring no field.
 	Missing,
@@ -61,14 +60,14 @@ impl<'a> SchemaLookup<'a> {
 impl core::fmt::Debug for SchemaResolver<'_> {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		f.debug_struct("SchemaResolver")
-			.field("schemas", &self.schemas.map(SchemaRegistry::len))
+			.field("schemas", &self.schemas.is_some())
 			.field("types", &self.types.is_some())
 			.finish()
 	}
 }
 
-/// Bound on a chain of [`SchemaRef::Name`] hops, so a cyclic graph
-/// (`A -> B -> A`) terminates at a deferred wildcard rather than looping.
+/// Bound on a chain of [`SchemaRef::Def`] hops, so a cyclic graph
+/// (`A -> B -> A`) terminates rather than looping.
 const MAX_REFERENCE_HOPS: usize = 64;
 
 impl<'a> SchemaResolver<'a> {
@@ -97,7 +96,7 @@ impl<'a> SchemaResolver<'a> {
 		self
 	}
 
-	/// Add the by-name schema registry.
+	/// Add the schema registry.
 	pub fn with_schemas(mut self, schemas: &'a SchemaRegistry) -> Self {
 		self.schemas = Some(schemas);
 		self
@@ -116,7 +115,7 @@ impl<'a> SchemaResolver<'a> {
 		self
 	}
 
-	/// The by-name registry, when this resolver has one.
+	/// The schema registry, when this resolver has one.
 	pub fn registry(&self) -> Option<&'a SchemaRegistry> { self.schemas }
 
 	/// Bevy's type registry, when this resolver has one.
@@ -125,22 +124,33 @@ impl<'a> SchemaResolver<'a> {
 	/// The def id index of [`types`](Self::types), when this resolver has one.
 	pub fn def_ids(&self) -> Option<&'a DefIds> { self.def_ids }
 
-	/// The schema registered under `name`, following a chain of references to
-	/// the first schema that is not itself a reference.
+	/// The shape registered under `def`, following a chain of references to
+	/// the first schema that is not itself one.
 	///
-	/// `None` when the name is unregistered (still arriving, or never coming) or
-	/// when the chain cycles. Self-recursion is *not* a cycle: a schema reaches
-	/// its own reference only by descending into data, which is finite.
-	pub fn schema(&self, name: &str) -> Option<&'a ValueSchema> {
-		let registry = self.schemas?;
-		let mut name = name;
+	/// `None` when the def id is unregistered or when the chain cycles.
+	/// Self-recursion is *not* a cycle: a schema reaches its own reference only
+	/// by descending into data, which is finite.
+	pub fn schema(&self, def: &DefId) -> Option<&'a ValueSchema> {
+		self.lookup_def(def).found()
+	}
+
+	/// Follow `def` through the schema registry to a shape that is no
+	/// reference to another def.
+	fn lookup_def(&self, def: &DefId) -> SchemaLookup<'a> {
+		let Some(registry) = self.schemas else {
+			return SchemaLookup::Loading;
+		};
+		let mut target = registry.get(def);
 		for _ in 0..MAX_REFERENCE_HOPS {
-			match registry.get(name)? {
-				ValueSchema::Ref(SchemaRef::Name(next)) => name = next.as_str(),
-				schema => return Some(schema),
-			}
+			target = match target {
+				Some(ValueSchema::Ref(SchemaRef::Def(next))) => {
+					registry.get(next)
+				}
+				Some(schema) => return SchemaLookup::Found(schema),
+				None => return SchemaLookup::Loading,
+			};
 		}
-		None
+		SchemaLookup::Cyclic
 	}
 
 	/// Follow one [`SchemaRef`] to the schema it names, `None` for anything
@@ -151,28 +161,20 @@ impl<'a> SchemaResolver<'a> {
 
 	/// Follow one [`SchemaRef`] to what it names, where the walk meets it.
 	///
-	/// A name not registered is still arriving, and one whose chain cycles is
-	/// cyclic. A document is found, loading (its package names it, its record
-	/// not landed), missing, or cyclic when its root names another document's
+	/// A def id not registered loads, and one whose chain cycles is cyclic. A
+	/// document is found, loading (its package names it, its record not
+	/// landed), missing, or cyclic when its root names another document's
 	/// whose root names it again. An [`AtField`](SchemaRef::AtField) only the
 	/// struct holding it can resolve, so it is bound before the walk descends
 	/// and loads here.
 	///
-	/// A [`Def`](SchemaRef::Def) resolves through the by-name
-	/// registry here rather than through reflection, because reflection builds
-	/// an owned schema and this hop borrows. The reflect fallback lives at the
+	/// A [`Def`](SchemaRef::Def) resolves through the schema registry here
+	/// rather than through reflection, because reflection builds an owned
+	/// schema and this hop borrows. The reflect fallback lives at the
 	/// declaration seam ([`ValueSchema::resolve`]), which returns one.
 	pub fn lookup(&self, schema_ref: &SchemaRef) -> SchemaLookup<'a> {
 		match schema_ref {
-			SchemaRef::Name(name) => match self.schema(name) {
-				Some(schema) => SchemaLookup::Found(schema),
-				None if self.name_cycles(name) => SchemaLookup::Cyclic,
-				None => SchemaLookup::Loading,
-			},
-			SchemaRef::Def(def) => match self.schema(def.as_str()) {
-				Some(schema) => SchemaLookup::Found(schema),
-				None => SchemaLookup::Loading,
-			},
+			SchemaRef::Def(def) => self.lookup_def(def),
 			SchemaRef::Document(path) => match path.fwd_path() {
 				Ok(path) => self.lookup_document(&path, &mut Vec::new()),
 				Err(_) => SchemaLookup::Missing,
@@ -212,37 +214,16 @@ impl<'a> SchemaResolver<'a> {
 		}
 	}
 
-	/// Whether the chain of names from `name` cycles rather than ending
-	/// unregistered.
-	fn name_cycles(&self, name: &str) -> bool {
-		let Some(registry) = self.schemas else {
-			return false;
-		};
-		let mut name = name;
-		for _ in 0..MAX_REFERENCE_HOPS {
-			match registry.get(name) {
-				Some(ValueSchema::Ref(SchemaRef::Name(next))) => {
-					name = next.as_str()
-				}
-				_ => return false,
-			}
-		}
-		true
-	}
-
 	/// The schema of the document at `path` of the resolver's package, once
 	/// it has arrived.
-	///
-	/// Resolution by *location*: a second way in to the one stored schema, not
-	/// a second copy of it.
 	pub fn located(&self, path: &FwdPath) -> Option<&'a ValueSchema> {
 		self.lookup_document(path, &mut Vec::new()).found()
 	}
 
-	/// The schema of the registered Rust type `def` names: the by-name
-	/// registry's, borrowed, else the one reflection derives, owned.
+	/// The shape `def` names: the schema registry's, borrowed, else the one
+	/// reflection derives of the registered Rust type, owned.
 	pub fn type_schema(&self, def: &DefId) -> Result<Cow<'a, ValueSchema>> {
-		if let Some(schema) = self.schema(def.as_str()) {
+		if let Some(schema) = self.schema(def) {
 			return Cow::Borrowed(schema).xok();
 		}
 		match (self.types, self.def_ids) {
@@ -263,8 +244,8 @@ impl ValueSchema {
 	/// names nothing.
 	///
 	/// One hop, not a deep expansion: [`SchemaRegistry::resolve`] is the eager
-	/// walk, and validation follows a reference lazily where it meets it. A name
-	/// or a document still loading defers to [`ValueSchema::Any`], and so does
+	/// walk, and validation follows a reference lazily where it meets it. A
+	/// document still loading defers to [`ValueSchema::Any`], and so does
 	/// [`AtField`](SchemaRef::AtField), which only the struct holding it can
 	/// answer. A document missing or cyclic errors, never validating as `Any`,
 	/// and so does an unregistered [`Def`](SchemaRef::Def), a build
@@ -299,38 +280,45 @@ mod test {
 	#[crate::test]
 	fn follows_a_reference_chain() {
 		let mut registry = SchemaRegistry::default();
-		registry.insert("A", ValueSchema::reference("B"));
-		registry.insert("B", ValueSchema::of::<i64>());
+		registry.insert(
+			def_id!("com.example.todo#a"),
+			ValueSchema::reference(def_id!("com.example.todo#b")),
+		);
+		registry
+			.insert(def_id!("com.example.todo#b"), ValueSchema::of::<i64>());
 		SchemaResolver::default()
 			.with_schemas(&registry)
-			.schema("A")
+			.schema(&def_id!("com.example.todo#a"))
 			.unwrap()
 			.xpect_eq(ValueSchema::of::<i64>());
 	}
 
 	#[crate::test]
-	fn a_cyclic_chain_defers() {
+	fn a_cyclic_chain_names_no_schema() {
 		let mut registry = SchemaRegistry::default();
-		registry.insert("A", ValueSchema::reference("B"));
-		registry.insert("B", ValueSchema::reference("A"));
+		registry.insert(
+			def_id!("com.example.todo#a"),
+			ValueSchema::reference(def_id!("com.example.todo#b")),
+		);
+		registry.insert(
+			def_id!("com.example.todo#b"),
+			ValueSchema::reference(def_id!("com.example.todo#a")),
+		);
 		SchemaResolver::default()
 			.with_schemas(&registry)
-			.schema("A")
+			.schema(&def_id!("com.example.todo#a"))
 			.is_none()
 			.xpect_true();
 	}
 
-	/// The by-name registry answers before reflection, which is how the
-	/// hand-authored meta-schema stands in for the opaque `ValueSchema` type.
+	/// The schema registry answers before reflection, which is how a [`Name`]
+	/// reads as text though its type is opaque.
 	#[crate::test]
 	fn an_authored_schema_wins_over_reflection() {
 		let mut types = bevy_reflect::TypeRegistry::default();
 		types.register::<ResolverCount>();
 		let mut registry = SchemaRegistry::default();
-		registry.insert(
-			DefId::of::<ResolverCount>().as_str(),
-			ValueSchema::of::<i64>(),
-		);
+		registry.insert(DefId::of::<ResolverCount>(), ValueSchema::of::<i64>());
 		SchemaResolver::new(&registry, &types)
 			.type_schema(&DefId::of::<ResolverCount>())
 			.unwrap()

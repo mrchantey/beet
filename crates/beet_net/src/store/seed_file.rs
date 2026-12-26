@@ -4,8 +4,7 @@
 //! A seed is its author's: a user's write to the record it lands as is kept
 //! in the user's layer ([`Records`], through the scene's inline records),
 //! named by the file it patches, and never reaches the file. The file is
-//! written by its author alone, a schema commit ([`SeedFile::commit`]) or an
-//! edit of a schema document, whose value is the author's own.
+//! written by its author alone, a commit ([`SeedFile::commit`]).
 //!
 //! The file is reached through the [`Blob`] its derived [`BlobPath`] resolves
 //! from the nearest ancestor store, so the read keys on `Changed<Blob>`: the
@@ -49,22 +48,12 @@ use bytes::Bytes;
 /// and an author's changed seed reaches every field nobody wrote. Where the package designates no user
 /// tables a user's write stays on the entity.
 ///
-/// A **schema document** (one whose declared schema is the meta-schema) is
-/// its author's to edit, so its record is written back to the file on every
-/// change. It also registers into the [`SchemaRegistry`] by location as it
-/// lands, under the name it declares for itself. That is what lets a seed
-/// composing only the row schema (`List(Ref(Name("TodoItem")))`) resolve it
-/// without knowing where it is stored, and it is the same
-/// [`SchemaRegistry::insert_located`] entry point
-/// [`read_located_schemas`](super::read_located_schemas) uses, so the two ways
-/// a schema document is reached can never disagree.
-///
 /// The document arrives frames after the tree that binds it is built, which is
 /// deliberate and is what the widgets are built for: a binding into a document
 /// that has not answered syncs nothing, and a form or view reading its schema
 /// generates itself the moment it does. A write to the file made elsewhere
 /// (another process, another tab on the same store) lands the same way; the
-/// entity's own write is recognized by its stat and never re-read.
+/// entity's own commit is recognized by its stat and never re-read.
 /// [`Loading`] marks the entity from spawn until the document lands, so a
 /// surface and a settle know the content is still on its way.
 #[derive(Debug, Default, Clone, Component, Reflect)]
@@ -79,9 +68,9 @@ pub struct SeedFile {
 	/// plus one queued behind it, and the queued one reads the latest bytes.
 	#[reflect(ignore)]
 	read_trigger: CoalescingTrigger,
-	/// Coalesces the writes: a burst of edits is at most one write in flight
-	/// plus one queued behind it, rather than a queue per keystroke, and the
-	/// queued one re-reads the document so it persists the latest state.
+	/// Coalesces the writes: a burst of commits is at most one write in flight
+	/// plus one queued behind it, and the queued one re-reads the document so
+	/// it persists the latest state.
 	#[reflect(ignore)]
 	write_trigger: CoalescingTrigger,
 	/// The stat of the bytes this entity last wrote, so the change its own
@@ -190,9 +179,8 @@ impl SeedFile {
 		}
 	}
 
-	/// Write `entity`'s file as its author's: a seed's [`RecordDefault`], a
-	/// schema document's [`Record`], under its [`DocumentSchema`]. A user's
-	/// write never comes through here.
+	/// Write `entity`'s file as its author's: its [`RecordDefault`] under its
+	/// [`DocumentSchema`]. A user's write never comes through here.
 	///
 	/// ## Errors
 	/// Errors where the package no longer holds the file.
@@ -227,10 +215,11 @@ impl SeedFile {
 	/// over the fields' defaults, every absent field its default and each
 	/// value coerced to its field, so a seed of a document's fields
 	/// (`{"Ref": {"Document": "design/Logo.bsx"}}`) reads as the document's
-	/// props do ([`DocumentSchema::complete_design`]). A value the fields
+	/// props do ([`DocumentSchema::complete_design`]). A key the fields no
+	/// longer declare is kept in the record and read by nothing. A value they
 	/// refuse marks the record invalid ([`RecordFailure`]), what was read
-	/// kept. A schema still arriving fills nothing, so completing again
-	/// once it lands fills the rest.
+	/// kept. A schema still arriving fills nothing, so completing again once
+	/// it lands fills the rest.
 	pub fn complete(
 		world: &mut World,
 		entity: Entity,
@@ -259,6 +248,7 @@ impl SeedFile {
 			resolver = resolver.with_package(package);
 		}
 		let design = format!("`{path}`");
+		let uncompleted = default.clone();
 		let completed = async_ext::try_block_on(schema.complete_design(
 			resolver,
 			&design,
@@ -268,6 +258,10 @@ impl SeedFile {
 		.flatten()
 		.and_then(|default| {
 			let record = match record {
+				// nothing set over the seed, so completed once
+				Some(record) if record == uncompleted => {
+					default.clone().xsome()
+				}
 				Some(record) => {
 					async_ext::try_block_on(schema.complete_design(
 						resolver,
@@ -307,11 +301,6 @@ impl SeedFile {
 		}
 	}
 }
-
-/// Marks a [`SeedFile`] whose document has arrived, so the write-back only
-/// ever mirrors an edit and never echoes the read that produced it.
-#[derive(Component)]
-pub struct SeedFileLoaded;
 
 /// Read each [`SeedFile`] whose [`Blob`] changed out of its store onto its own
 /// entity: the blob arriving, re-resolving, or the object changing. The entity
@@ -359,7 +348,7 @@ pub(crate) fn read_seed_files(
 }
 
 /// The read itself: the object's bytes, the document they hold, and the pair
-/// it lands as. Bytes this entity itself last wrote are its own write
+/// it lands as. Bytes this entity itself last wrote are its own commit
 /// surfacing through the store's watcher, and land nothing. A document that
 /// does not decode or that its schema refuses marks the entity with its
 /// [`RecordFailure`], what it last read kept.
@@ -418,33 +407,8 @@ async fn read_seed_file(
 		}
 	};
 	document.schema = document.schema.resolve_documents(&path)?;
-	// a schema document is a `ValueSchema` stored as data, so its own declared
-	// schema is the meta-schema by definition; that is the whole test for one.
-	let schema = document
-		.is_schema_document()
-		.then(|| document.to_schema())
-		.transpose()?
-		.map(|schema| schema.resolve_documents(&path))
-		.transpose()?;
 	entity
-		.with(move |mut entity| {
-			// registered before the document lands, so the read backstop and
-			// every binding see the schema in the frame the pair appears
-			match schema {
-				Some(schema) => {
-					entity.world_scope(|world| {
-						world
-							.get_resource_or_init::<SchemaRegistry>()
-							.insert_located(path, schema);
-					});
-					// removed then re-added: a replace keeps the `added` tick,
-					// and the write-back's echo guard reads `Added<SeedFileLoaded>`
-					entity.remove::<SeedFileLoaded>();
-					entity.insert((document.bundle(), SeedFileLoaded));
-				}
-				None => land_seed(&mut entity, document, id),
-			}
-		})
+		.with(move |mut entity| land_seed(&mut entity, document, id))
 		.await?;
 	OK
 }
@@ -458,8 +422,6 @@ fn land_seed(
 	id: RecordId,
 ) {
 	let SeedDocument { schema, value } = document;
-	// removed then re-added, so each landing is an `Added<SeedFileLoaded>`
-	entity.remove::<SeedFileLoaded>();
 	let previous = entity.get::<RecordDefault>().cloned();
 	match (previous, entity.get_mut::<Record>()) {
 		(Some(previous), Some(mut record)) => {
@@ -481,49 +443,7 @@ fn land_seed(
 			));
 		}
 	}
-	entity.insert((
-		RecordDefault(value),
-		DocumentSchema::new(schema),
-		SeedFileLoaded,
-	));
-}
-
-/// Write each edited schema document's [`SeedFile`] back to its store, its
-/// value being its author's own.
-pub(crate) fn write_seed_files(
-	mut async_commands: AsyncCommands,
-	edited: Populated<
-		(Entity, &SeedFile, &Blob),
-		// a seed has a default, which its user's writes are laid over
-		(
-			With<SeedFileLoaded>,
-			Changed<Record>,
-			Without<RecordDefault>,
-		),
-	>,
-	just_loaded: Query<(), Added<SeedFileLoaded>>,
-) {
-	for (entity, seed, blob) in edited.iter() {
-		// the frame the read landed is not an edit: writing it back would echo
-		// the file at itself and race a concurrent editor for nothing
-		if just_loaded.contains(entity) {
-			continue;
-		}
-		let (trigger, last_written, blob) = (
-			seed.write_trigger.clone(),
-			seed.last_written.clone(),
-			blob.clone(),
-		);
-		async_commands
-			.entity(entity)
-			.queue_async(async move |entity| {
-				trigger
-					.run_flush(async move || {
-						write_seed_file(&entity, &blob, &last_written).await
-					})
-					.await
-			});
-	}
+	entity.insert((RecordDefault(value), DocumentSchema::new(schema)));
 }
 
 /// One write: the document as it stands *now*, so the retry queued behind an
@@ -536,17 +456,13 @@ async fn write_seed_file(
 	let subject = blob.path().clone();
 	let document = entity
 		.with(move |entity| -> Result<SeedDocument> {
-			// a seed's file holds its default, a schema document's its record
-			let value = match entity.get::<RecordDefault>() {
-				Some(default) => default.0.clone(),
-				None => entity
-					.get::<Record>()
-					.ok_or_else(|| {
-						bevyhow!("`{subject}` holds no document to write")
-					})?
-					.value
-					.clone(),
-			};
+			let value = entity
+				.get::<RecordDefault>()
+				.ok_or_else(|| {
+					bevyhow!("`{subject}` holds no document to write")
+				})?
+				.0
+				.clone();
 			let schema = entity
 				.get::<DocumentSchema>()
 				.ok_or_else(|| {
@@ -569,8 +485,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// `{ label: String, done: bool }` named for the registry, the todo list's
-	/// row schema.
+	/// `{ label: String, done: bool }`, a todo list's row.
 	fn todo_schema() -> ValueSchema {
 		ValueSchema::Struct(StructSchema {
 			name: Some("TodoItem".into()),
@@ -583,30 +498,21 @@ mod test {
 		})
 	}
 
-	/// The list of rows the seed composes by reference, the entry's own
-	/// shape: the schema document holds the row, the seed the list.
+	/// The list of rows the seed holds.
 	fn rows_schema() -> ValueSchema {
 		ValueSchema::List(ListSchema {
-			item: Box::new(ValueSchema::reference("TodoItem")),
+			item: Box::new(todo_schema()),
 			min_items: None,
 			max_items: None,
 			unique: false,
 		})
 	}
 
-	/// A store holding the todo list's two documents, as the entry ships them. The
-	/// concrete [`InMemoryBlobStore`] so spawning it subscribes its watcher, the way
+	/// A store holding the todo list's seed. The concrete [`InMemoryBlobStore`] so spawning it subscribes its watcher, the way
 	/// a store declared in markup does.
 	async fn todo_store() -> InMemoryBlobStore {
 		let inner = InMemoryBlobStore::new();
 		let store = BlobStore::new(inner.clone());
-		store
-			.insert_document(
-				&fwd_path!("schema.json"),
-				&SeedDocument::schema_document(&todo_schema()).unwrap(),
-			)
-			.await
-			.unwrap();
 		store
 			.insert_document(
 				&fwd_path!("todos.json"),
@@ -620,27 +526,22 @@ mod test {
 		inner
 	}
 
-	/// An `App` under a store: the schema document and the seed, spawned
-	/// as the entry authors them.
-	async fn todo_app() -> (App, Entity, Entity) {
+	/// An `App` under a store, the seed spawned as an entry authors it.
+	async fn todo_app() -> (App, Entity) {
 		todo_app_over(todo_store().await).await
 	}
 
 	/// [`todo_app`] over `store`.
-	async fn todo_app_over(store: impl Bundle) -> (App, Entity, Entity) {
+	async fn todo_app_over(store: impl Bundle) -> (App, Entity) {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, AsyncPlugin, StorePlugin));
-		let schema = app
-			.world_mut()
-			.spawn(SeedFile::new(fwd_path!("schema.json")))
-			.id();
 		let data = app
 			.world_mut()
 			.spawn(SeedFile::new(fwd_path!("todos.json")))
 			.id();
-		app.world_mut().spawn(store).add_children(&[schema, data]);
+		app.world_mut().spawn(store).add_child(data);
 		app.update_async().await;
-		(app, schema, data)
+		(app, data)
 	}
 
 	/// The `App`'s store, for a test writing beside the entity.
@@ -660,23 +561,21 @@ mod test {
 	fn count_loads(app: &mut App) {
 		app.init_resource::<Loads>().add_systems(
 			Update,
-			|loaded: Query<(), Added<SeedFileLoaded>>,
+			|loaded: Query<(), Changed<DocumentSchema>>,
 			 mut loads: ResMut<Loads>| {
 				loads.0 += loaded.iter().count();
 			},
 		);
-		// a fresh system sees every existing marker as added on its first
-		// run: absorb that, so the count starts at the documents landing next
+		// a fresh system sees everything existing as changed on its first run:
+		// absorb that, so the count starts at the documents landing next
 		app.update();
 		app.world_mut().resource_mut::<Loads>().0 = 0;
 	}
 
-	/// Both documents land as the pair every binding resolves against, and the
-	/// schema document joins the one namespace under the name it declares, so
-	/// the seed's `List(Ref("TodoItem"))` resolves.
+	/// A seed lands as the pair every binding resolves against.
 	#[beet_core::test]
 	async fn a_stored_document_lands_as_a_document() {
-		let (app, schema, data) = todo_app().await;
+		let (app, data) = todo_app().await;
 		app.world()
 			.get::<Record>(data)
 			.unwrap()
@@ -689,20 +588,6 @@ mod test {
 			.schema
 			.clone()
 			.xpect_eq(rows_schema());
-		app.world()
-			.get::<Record>(schema)
-			.unwrap()
-			.value
-			.clone()
-			.into_serde::<ValueSchema>()
-			.unwrap()
-			.xpect_eq(todo_schema());
-		app.world()
-			.resource::<SchemaRegistry>()
-			.get("TodoItem")
-			.unwrap()
-			.clone()
-			.xpect_eq(todo_schema());
 	}
 
 	/// A settle waits for a seed still arriving, so whatever reads its record
@@ -712,15 +597,11 @@ mod test {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, AsyncPlugin, StorePlugin));
 		let store = todo_store().await;
-		let schema = app
-			.world_mut()
-			.spawn(SeedFile::new(fwd_path!("schema.json")))
-			.id();
 		let data = app
 			.world_mut()
 			.spawn(SeedFile::new(fwd_path!("todos.json")))
 			.id();
-		app.world_mut().spawn(store).add_children(&[schema, data]);
+		app.world_mut().spawn(store).add_child(data);
 		app.world_mut()
 			.run_async_then(async move |world| -> Result<Option<Value>> {
 				TemplatePending::settle_before(&world, Duration::from_secs(5))
@@ -754,7 +635,7 @@ mod test {
 	/// file, while a commit, the author's, writes the seed it is laid over.
 	#[beet_core::test]
 	async fn only_a_commit_reaches_the_file() {
-		let (mut app, _, data) = todo_app().await;
+		let (mut app, data) = todo_app().await;
 		let seeded = value!([{ "label": "buy milk", "done": false }]);
 		app.world_mut().get_mut::<Record>(data).unwrap().value =
 			value!([{ "label": "buy milk", "done": true }]);
@@ -767,38 +648,10 @@ mod test {
 		app.world_mut()
 			.entity_mut(data)
 			.insert(RecordDefault(committed.clone()));
-		app.world_mut()
-			.run_async_then(async move |world| {
-				SeedFile::commit(world.entity(data)).await
-			})
-			.await
-			.unwrap();
+		commit(&mut app, data).await;
 		stored(&mut app, fwd_path!("todos.json"))
 			.await
 			.xpect_eq(committed);
-	}
-
-	/// A schema document is its author's, so an edit of it is written back.
-	#[beet_core::test]
-	async fn a_schema_edit_reaches_the_file() {
-		let (mut app, schema, _) = todo_app().await;
-		let edited = ValueSchema::Struct(StructSchema {
-			name: Some("TodoItem".into()),
-			description: None,
-			allow_additional: false,
-			fields: vec![NamedFieldSchema::new(
-				"label",
-				ValueSchema::String(default()),
-			)],
-		});
-		app.world_mut().get_mut::<Record>(schema).unwrap().value =
-			Value::from_serde(&edited).unwrap();
-		app.update_async().await;
-		stored(&mut app, fwd_path!("schema.json"))
-			.await
-			.into_serde::<ValueSchema>()
-			.unwrap()
-			.xpect_eq(edited);
 	}
 
 	/// An edit made through another handle on the same store (another process,
@@ -806,7 +659,7 @@ mod test {
 	/// changed and the document is read again.
 	#[beet_core::test]
 	async fn an_external_write_is_read() {
-		let (mut app, _, data) = todo_app().await;
+		let (mut app, data) = todo_app().await;
 		count_loads(&mut app);
 		store_of(&mut app)
 			.insert_document(
@@ -829,7 +682,7 @@ mod test {
 	/// and the file never rewritten, and a valid edit clears the mark.
 	#[beet_core::test]
 	async fn a_refused_file_is_marked_and_kept() {
-		let (mut app, _, data) = todo_app().await;
+		let (mut app, data) = todo_app().await;
 		let refused = SeedDocument::new(
 			rows_schema(),
 			value!([{ "label": 3, "done": false }]),
@@ -870,29 +723,34 @@ mod test {
 			.xpect_eq(value!([]));
 	}
 
-	/// The entity's own write surfaces through the store's watcher like any
+	/// Commit the seed of `data` as it stands.
+	async fn commit(app: &mut App, data: Entity) {
+		app.world_mut()
+			.run_async_then(async move |world| {
+				SeedFile::commit(world.entity(data)).await
+			})
+			.await
+			.unwrap();
+		app.update_async().await;
+	}
+
+	/// The entity's own commit surfaces through the store's watcher like any
 	/// other change, and is recognized by its bytes: nothing is read back,
 	/// so a write never clobbers the edit that follows it.
 	#[beet_core::test]
-	async fn a_write_back_is_not_read() {
-		let (mut app, schema, _) = todo_app().await;
+	async fn a_commit_is_not_read_back() {
+		let (mut app, data) = todo_app().await;
 		count_loads(&mut app);
-		app.world_mut().get_mut::<Record>(schema).unwrap().value =
-			Value::from_serde(&todo_schema()).unwrap();
-		app.world_mut()
-			.get_mut::<Record>(schema)
-			.unwrap()
-			.set_changed();
-		app.update_async().await;
+		commit(&mut app, data).await;
 		app.world().resource::<Loads>().0.xpect_eq(0);
 	}
 
 	/// The same where the store announces a write well before it answers it,
 	/// so the read it raises starts while the write is still under way.
 	#[beet_core::test]
-	async fn a_write_back_still_landing_is_not_read() {
+	async fn a_commit_still_landing_is_not_read_back() {
 		let inner = todo_store().await;
-		let (mut app, schema, _) = todo_app_over(BlobStore::new(
+		let (mut app, data) = todo_app_over(BlobStore::new(
 			CountingBlobStore::new(inner.clone())
 				.with_late_answers(Duration::from_millis(50)),
 		))
@@ -901,11 +759,7 @@ mod test {
 		app.world_mut().spawn(inner);
 		app.update_async().await;
 		count_loads(&mut app);
-		app.world_mut()
-			.get_mut::<Record>(schema)
-			.unwrap()
-			.set_changed();
-		app.update_async().await;
+		commit(&mut app, data).await;
 		app.world().resource::<Loads>().0.xpect_eq(0);
 	}
 }

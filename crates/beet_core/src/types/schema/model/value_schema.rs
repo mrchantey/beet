@@ -108,9 +108,6 @@ impl Default for ValueSchema {
 impl ValueSchema {
 	/// This schema's variant name, ie its externally tagged serde key and the
 	/// kind a diagnostic names.
-	///
-	/// The match is exhaustive, so adding a variant fails to compile until the
-	/// meta-schema (which round trips through these names) describes it.
 	pub fn variant_name(&self) -> &'static str {
 		match self {
 			Self::Any => "Any",
@@ -141,7 +138,7 @@ impl ValueSchema {
 		}
 	}
 
-	/// The Rust type this schema stands for by name, seen through
+	/// The Rust type this schema stands for by def id, seen through
 	/// `Optional`: a bevy `Color` by [`COLOR`](Self::COLOR), a
 	/// [`SchemaRef::Def`] its registered type. What reads the authored
 	/// spelling of a value of it, ie a color's hex, through its
@@ -152,7 +149,7 @@ impl ValueSchema {
 	) -> Option<&'static bevy::reflect::TypeInfo> {
 		match self.through_optional() {
 			#[cfg(feature = "bevy_color")]
-			Self::Ref(SchemaRef::Name(name)) if name == Self::COLOR => {
+			Self::Ref(SchemaRef::Def(def)) if *def == Self::COLOR => {
 				use bevy::reflect::Typed;
 				Some(bevy::color::Color::type_info())
 			}
@@ -396,8 +393,8 @@ impl ValueSchema {
 
 	/// The name a composite schema declares for itself, if any.
 	///
-	/// The authored equivalent of a Rust type's short path, and the key an
-	/// authored schema joins the one by-name namespace under.
+	/// What a caption reads and an export names its definition by: a def id, or
+	/// the stem of the document declaring it.
 	pub fn name(&self) -> Option<&SmolStr> {
 		match self {
 			ValueSchema::Struct(schema) => schema.name.as_ref(),
