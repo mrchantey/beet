@@ -140,7 +140,9 @@ impl RuntimeFollower {
 				return false.xok();
 			}
 			records.runtime_sync()?.settle().await?;
-			if let Err(err) = KeptRecords::ask_background(entity, &records).await {
+			if let Err(err) =
+				KeptRecords::ask_background(entity, &records).await
+			{
 				debug!(
 					"what is done while the user's devices are off is unknown: \
 					 {err}"
@@ -306,10 +308,12 @@ impl KeptBackground {
 	fn of(standing: BackgroundStanding) -> Option<Self> {
 		let agreed = standing.agreed;
 		Self {
-			reason: standing.reason?,
+			// one its package says no more has its own words to stop it by
+			reason: standing
+				.reason
+				.or(agreed.as_ref().map(|agreed| agreed.reason.clone()))?,
 			since: agreed.as_ref().map(|agreed| agreed.since),
-			is_unconfirmed: agreed
-				.is_some_and(|agreed| agreed.is_unconfirmed),
+			is_unconfirmed: agreed.is_some_and(|agreed| agreed.is_unconfirmed),
 			vendors: standing.vendors,
 		}
 		.xsome()

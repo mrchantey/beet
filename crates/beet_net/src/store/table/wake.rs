@@ -13,9 +13,9 @@ use serde::Serialize;
 /// An action asks with [`PartitionScope::wake`]. When its time comes the host
 /// posts the action an empty request under the partition's lock, the row gone
 /// in the same transaction as the action's own writes, so an action may ask
-/// to be woken again. One that fails is tried again, later each time and never
-/// given up on, so an action runs at least once: a host stopped amid it runs
-/// it again.
+/// to be woken again. One that fails, or takes more than five minutes, is
+/// tried again, later each time and never given up on, so an action runs at
+/// least once: a host stopped amid it runs it again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 pub struct Wake {
 	/// The action's path, as [`TableStore::call`] takes it, and the row's
@@ -108,6 +108,9 @@ impl Wake {
 	/// How long after a first failure a wake is tried again, doubling each
 	/// time.
 	pub(crate) const RETRY: Duration = Duration::from_secs(1);
+	/// The longest one run may take, its partition answering nobody else
+	/// meanwhile.
+	const DEADLINE: Duration = Duration::from_mins(5);
 	/// The longest a failing wake waits.
 	const RETRY_MOST: Duration = Duration::from_secs(60 * 60);
 
@@ -164,7 +167,21 @@ impl Wake {
 			address(&mut request);
 			// what tells it from the same action called by a device
 			request.extensions.insert(wake.clone());
-			let answer = TableWire::run_action(&scope, handler, request).await;
+			let answer = match async_ext::timeout(
+				Self::DEADLINE,
+				TableWire::run_action(&scope, handler, request),
+			)
+			.await
+			{
+				Ok(answer) => answer,
+				Err(err) => {
+					scope.discard();
+					Response::status_text(
+						StatusCode::GATEWAY_TIMEOUT,
+						err.to_string(),
+					)
+				}
+			};
 			if answer.status().is_success() {
 				continue;
 			}

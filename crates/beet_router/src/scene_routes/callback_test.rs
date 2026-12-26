@@ -8,8 +8,8 @@
 //! the phone number it came to, which an account proves it holds by a token of
 //! the vendor's own.
 use beet_core::prelude::*;
-use beet_net::prelude::*;
 use beet_net::exports::bytes::Bytes;
+use beet_net::prelude::*;
 use std::sync::Arc;
 
 const NOTES: &str = "org.beet.beetmania.note";
@@ -92,7 +92,12 @@ impl CallbackProvider for CallbackTestGate {
 					.to_string();
 				return match is_known {
 					true => CallbackRead::Answer(Response::ok_text(challenge)),
-					false => return Err(HttpError::from_status(StatusCode::UNAUTHORIZED).into()),
+					false => {
+						return Err(HttpError::from_status(
+							StatusCode::UNAUTHORIZED,
+						)
+						.into());
+					}
 				}
 				.xok();
 			}
@@ -105,7 +110,9 @@ impl CallbackProvider for CallbackTestGate {
 					HmacSha256::verify(Self::SIGNING.as_bytes(), &body, &mac)
 				});
 			if !is_signed {
-				return Err(HttpError::from_status(StatusCode::UNAUTHORIZED).into());
+				return Err(
+					HttpError::from_status(StatusCode::UNAUTHORIZED).into()
+				);
 			}
 			CallbackRead::Deliveries(Self::deliveries(
 				&MediaType::Json.deserialize(&body)?,
@@ -148,7 +155,12 @@ pub async fn CallbackTestAnswer(
 		.caller
 		.get::<CallbackTestGate, _>(|gate| gate.url.clone())
 		.await?;
-	let delivery = cx.take().into_parts().1.into_json::<CallbackDelivery>().await?;
+	let delivery = cx
+		.take()
+		.into_parts()
+		.1
+		.into_json::<CallbackDelivery>()
+		.await?;
 	let text = delivery.body["text"]["body"].as_str().unwrap_or_default();
 	let token = account
 		.secret(CallbackGate::token_label(CallbackTestGate::VENDOR))

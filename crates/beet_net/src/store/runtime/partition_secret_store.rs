@@ -49,6 +49,17 @@ pub struct PartitionSecretStore {
 	secret: HostSecret,
 }
 
+/// A sealed value this host's secret does not open: another host sealed it, or
+/// this one with a secret it has no more.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+	"`{address}` was sealed by another secret than this host has: {reason}"
+)]
+pub struct SecretUnopened {
+	address: SmolStr,
+	reason: SmolStr,
+}
+
 /// One secret, sealed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 struct SealedSecret {
@@ -91,9 +102,7 @@ impl PartitionSecretStore {
 	fn table(&self) -> Table<SealedSecret> { self.tables.table() }
 
 	/// Whose secret `label` is, which sealing binds it to.
-	fn named(&self, label: &str) -> String {
-		format!("{}#{label}", self.owner)
-	}
+	fn named(&self, label: &str) -> String { format!("{}#{label}", self.owner) }
 
 	fn sealed(
 		&self,
@@ -116,19 +125,29 @@ impl PartitionSecretStore {
 		.xok()
 	}
 
-	/// Remove every one of them at once.
-	pub async fn clear(&self) -> Result {
+	/// The write keeping `value` as `secret`, to land beside others of the
+	/// partition's.
+	pub fn put_write(
+		&self,
+		secret: &SecretRef,
+		value: &str,
+		meta: SecretMeta,
+	) -> Result<TableWrite> {
+		self.table()
+			.put_write(self.sealed(secret, value, meta)?, Precondition::Any)
+	}
+
+	/// The writes removing every one of them, to land beside others of the
+	/// partition's.
+	pub async fn clear_writes(&self) -> Result<Vec<TableWrite>> {
 		let table = self.table();
-		let writes = table
+		table
 			.scan_all(default())
 			.await?
 			.into_iter()
 			.map(|held| table.remove_write(held.key(), Precondition::Any))
-			.collect::<Vec<_>>();
-		match writes.is_empty() {
-			true => OK,
-			false => self.tables.apply(writes).await,
-		}
+			.collect::<Vec<_>>()
+			.xok()
 	}
 }
 
@@ -165,12 +184,23 @@ impl SecretStoreProvider for PartitionSecretStore {
 			let Some(held) = this.table().get(label.as_str()).await? else {
 				return None.xok();
 			};
-			let opened = this.secret.open(
-				HostSecretUse::AccountSecret,
-				&this.named(label),
-				&Es256Key::decode(&held.sealed)?,
-			)?;
-			String::from_utf8(opened)?.xsome().xok()
+			Es256Key::decode(&held.sealed)
+				.and_then(|sealed| {
+					this.secret.open(
+						HostSecretUse::AccountSecret,
+						&this.named(label),
+						&sealed,
+					)
+				})
+				.and_then(|opened| String::from_utf8(opened)?.xok())
+				.map(Some)
+				.map_err(|err| {
+					SecretUnopened {
+						address: this.address(&secret),
+						reason: err.to_string().into(),
+					}
+					.into()
+				})
 		})
 	}
 
@@ -288,7 +318,13 @@ mod test {
 			store("ben", &host),
 			store("ada", &HostSecret::generate().unwrap()),
 		] {
-			other.get(&token).await.unwrap_err();
+			other
+				.get(&token)
+				.await
+				.unwrap_err()
+				.downcast_ref::<SecretUnopened>()
+				.is_some()
+				.xpect_true();
 		}
 		ada.delete(&[token.clone(), SecretRef::new("none")])
 			.await

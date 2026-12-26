@@ -330,7 +330,8 @@ impl RuntimeRecords {
 			let records = records.clone();
 			Box::pin(async move {
 				let method = request.path().last().cloned();
-				if method.as_deref() != Some(RecordsClient::MANAGE_RUNTIME.as_str())
+				if method.as_deref()
+					!= Some(RecordsClient::MANAGE_RUNTIME.as_str())
 				{
 					bevybail!(
 						"a runtime asks itself `{}` alone",
@@ -751,9 +752,12 @@ impl RuntimeRecords {
 	/// How many lines erased are remembered, the oldest forgotten first.
 	const MOST_ERASED: usize = 1024;
 
-	/// Remove what `held` says was erased.
+	/// Remove what `held` says was erased, from wherever the tables are kept
+	/// too: a bucket they are shipped to holds every row there was until it is
+	/// folded.
 	async fn remove_erased(&self, held: (FeedHead, Precondition)) -> Result {
 		self.remove_all(&held).await?;
+		self.feed().tables().compact().await?;
 		let heads = self.feed().tables().table::<FeedHead>();
 		let next = FeedHead {
 			is_erasing: false,

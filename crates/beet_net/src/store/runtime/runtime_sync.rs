@@ -996,10 +996,17 @@ impl RuntimeSync {
 	/// are kept ([`AccountRuntime::erase`]), and this device's own. Answers the
 	/// records service of each earlier runtime that could not be told.
 	///
+	/// A runtime that lost what it kept has it back from this device first, so
+	/// it knows what was erased and no device brings that back.
+	///
 	/// ## Errors
 	/// Errors where the runtime keeping them or the account's PDS cannot be
 	/// reached.
 	pub async fn erase(&self) -> Result<Vec<SmolStr>> {
+		// one too full to take anything more is erased all the same
+		if let Err(err) = self.sync().await {
+			debug!("erasing what was not synced first: {err}");
+		}
 		let unreached = self.noting(self.runtime.erase().await).await?;
 		self.sync().await?;
 		unreached.xok()

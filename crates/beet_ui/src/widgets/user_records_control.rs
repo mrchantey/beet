@@ -929,7 +929,8 @@ mod test {
 			"Open this in a browser to let it: https://pds.example/consent",
 		);
 
-		let tables = world.query_filtered_once::<Entity, With<KeptRecords>>()[0];
+		let tables =
+			world.query_filtered_once::<Entity, With<KeptRecords>>()[0];
 		world.entity_mut(tables).insert(KeptRecords {
 			background: Some(KeptBackground {
 				since: Some(Timestamp::from_secs(1_760_000_000)),

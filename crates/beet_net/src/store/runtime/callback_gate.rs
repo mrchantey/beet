@@ -105,14 +105,12 @@ impl CallbackClaim {
 		vendor: &str,
 		name: &str,
 	) -> Result<Option<Self>> {
-		tables
-			.table::<Self>()
-			.get(Self::key_of(vendor, name))
-			.await
+		tables.table::<Self>().get(Self::key_of(vendor, name)).await
 	}
 
 	/// Give each of `names` at `vendor` to `did`, which just proved it holds
-	/// them.
+	/// them, and then take back any other it held there: no moment has one it
+	/// keeps be nobody's.
 	pub async fn give(
 		tables: &TableStore,
 		vendor: &str,
@@ -130,7 +128,7 @@ impl CallbackClaim {
 				})
 				.await?;
 		}
-		tables.kept().await
+		Self::forget_but(tables, Some(vendor), did, names).await
 	}
 
 	/// Forget every name `did` holds, at `vendor` alone where one is given.
@@ -138,6 +136,15 @@ impl CallbackClaim {
 		tables: &TableStore,
 		vendor: Option<&str>,
 		did: &Did,
+	) -> Result {
+		Self::forget_but(tables, vendor, did, &[]).await
+	}
+
+	async fn forget_but(
+		tables: &TableStore,
+		vendor: Option<&str>,
+		did: &Did,
+		kept: &[SmolStr],
 	) -> Result {
 		let claims = tables.table::<Self>();
 		let scan = IndexScan::default().eq([Value::from(did.as_str())]);
@@ -147,15 +154,94 @@ impl CallbackClaim {
 				.scan_index(Self::DID, scan.clone().with_cursor(cursor))
 				.await?;
 			for claim in page.rows {
-				if vendor.is_none_or(|vendor| claim.vendor == vendor) {
-					claims.remove(claim.key()).await?;
+				if vendor.is_none_or(|vendor| claim.vendor == vendor)
+					&& !kept.contains(&claim.name)
+				{
+					Self::take_back(tables, &claim).await?;
 				}
 			}
 			cursor = page.cursor;
 			if cursor.is_none() {
-				return OK;
+				return tables.kept().await;
 			}
 		}
+	}
+
+	/// Remove `claim`, unless another account proved since that it holds it.
+	async fn take_back(tables: &TableStore, claim: &Self) -> Result {
+		let claims = tables.table::<Self>();
+		let Some((held, cid)) = claims.get_with_cid(claim.key()).await? else {
+			return OK;
+		};
+		if held.did != claim.did {
+			return OK;
+		}
+		let write =
+			claims.remove_write(claim.key(), Precondition::Matches(cid));
+		match tables.apply(vec![write]).await {
+			Err(err) if TableError::is_conflict(&err) => OK,
+			removed => removed,
+		}
+	}
+}
+
+/// A delivery an account's action failed to answer, one row of its partition
+/// from the first time it did.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct CallbackFailure {
+	/// What the delivery is known by ([`CallbackGate::once_id`]), digested.
+	id: SmolStr,
+	/// When it first failed.
+	began: Timestamp,
+}
+
+impl TableStoreRow for CallbackFailure {
+	fn table_name() -> SmolStr { "callback_failures".into() }
+	fn key(&self) -> TableKey { self.id.as_str().into() }
+	fn indexes() -> Vec<TableIndex> {
+		vec![TableIndex::new(Self::BEGAN, ["began"])]
+	}
+}
+
+impl CallbackFailure {
+	const BEGAN: &'static str = "began";
+	/// How long a delivery is asked for again. A vendor posts for every
+	/// account to one address and gives up on an address that keeps failing,
+	/// so one account's fault may not stand between it and the others.
+	pub const MOST: Duration = Duration::from_hours(1);
+	/// How long one is remembered, past which no vendor sends the same again.
+	const KEPT: Duration = Duration::from_hours(30 * 24);
+	/// The most forgotten at a time.
+	const FORGOTTEN: usize = 32;
+
+	/// Note that the delivery known by `once_id` failed at `now` in `tables`,
+	/// its account's partition: whether it is to be asked for again.
+	pub async fn note(
+		tables: &TableStore,
+		once_id: &str,
+		now: Timestamp,
+	) -> Result<bool> {
+		let failures = tables.table::<Self>();
+		let failure = Self {
+			id: digest_ext::hex::<sha2::Sha256>(once_id.as_bytes()).into(),
+			began: now,
+		};
+		if let Some(held) = failures.get(failure.key()).await? {
+			return (now < held.began + Self::MOST).xok();
+		}
+		let old = failures
+			.scan_index(
+				Self::BEGAN,
+				IndexScan::default()
+					.through([Value::from_serde(&(now - Self::KEPT))?])
+					.limit(Self::FORGOTTEN),
+			)
+			.await?;
+		for old in old.rows {
+			failures.remove(old.key()).await?;
+		}
+		failures.put(failure).await?;
+		true.xok()
 	}
 }
 
@@ -187,5 +273,77 @@ impl CallbackGate {
 	/// another's too.
 	pub fn once_id(vendor: &str, delivery: &CallbackDelivery) -> String {
 		format!("callback\0{vendor}\0{}\0{}", delivery.name, delivery.id)
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A name is whoever last proved it holds it, given up by nobody else, and
+	/// one an account proves again is never nobody's between.
+	#[beet_core::test]
+	async fn a_claim_is_its_holders_alone() {
+		let tables = TableStore::new(InMemoryTableStore::new());
+		let [ada, ben] = ["did:web:ada.example", "did:web:ben.example"]
+			.map(|did| Did::parse(did).unwrap());
+		let names = |names: &[&'static str]| {
+			names
+				.iter()
+				.map(|name| SmolStr::new_static(name))
+				.collect::<Vec<_>>()
+		};
+		let holder = async |name: &str| {
+			CallbackClaim::find(&tables, "vendor", name)
+				.await
+				.unwrap()
+				.map(|claim| claim.did)
+		};
+		let give = async |held: &[&'static str], did: &Did| {
+			CallbackClaim::give(&tables, "vendor", &names(held), did)
+				.await
+				.unwrap()
+		};
+		give(&["100", "200"], &ada).await;
+		let read = CallbackClaim::find(&tables, "vendor", "100")
+			.await
+			.unwrap()
+			.unwrap();
+		give(&["100"], &ben).await;
+		// ada's as it was read before ben proved it
+		CallbackClaim::take_back(&tables, &read).await.unwrap();
+		CallbackClaim::forget(&tables, None, &ada).await.unwrap();
+		holder("100").await.xpect_eq(Some(ben.clone()));
+		holder("200").await.xpect_none();
+		// a token acting for others now holds those alone
+		give(&["100", "300"], &ben).await;
+		give(&["300"], &ben).await;
+		holder("100").await.xpect_none();
+		holder("300").await.xpect_eq(Some(ben));
+	}
+
+	/// A delivery is asked for again for an hour and no longer.
+	#[beet_core::test]
+	async fn a_failing_delivery_is_given_up() {
+		let tables = TableStore::new(InMemoryTableStore::new());
+		let began = Timestamp::from_secs(1_700_000_000);
+		let note = async |id: &str, since: Duration| {
+			CallbackFailure::note(&tables, id, began + since)
+				.await
+				.unwrap()
+		};
+		note("m1", Duration::ZERO).await.xpect_true();
+		note("m1", Duration::from_mins(59)).await.xpect_true();
+		note("m1", CallbackFailure::MOST).await.xpect_false();
+		note("m2", CallbackFailure::MOST).await.xpect_true();
+		// and is forgotten once none comes again
+		note("m3", CallbackFailure::KEPT).await.xpect_true();
+		tables
+			.table::<CallbackFailure>()
+			.get_all()
+			.await
+			.unwrap()
+			.len()
+			.xpect_eq(2);
 	}
 }

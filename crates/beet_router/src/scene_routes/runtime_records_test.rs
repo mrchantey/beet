@@ -2,9 +2,9 @@
 //! runtime keeping them, a native one here and a Worker's Durable Objects in
 //! `pds_worker`, called by accounts of beet's PDS and, in `pds_peers`, of
 //! Bluesky's.
-use crate::prelude::*;
 use super::callback_test::CallbackTestGate;
 use super::callback_test::MockVendor;
+use crate::prelude::*;
 use crate::testing::ServedPds;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -83,6 +83,18 @@ impl ServedRuntime {
 		dir: &TempDir,
 		resolver: DidResolver,
 	) -> Self {
+		Self::spawn_kept(document, store, dir, resolver, None).await
+	}
+
+	/// [`spawn`](Self::spawn), its tables kept in `bucket` too where one is
+	/// given.
+	async fn spawn_kept(
+		document: String,
+		store: &BlobStore,
+		dir: &TempDir,
+		resolver: DidResolver,
+		bucket: Option<BlobStore>,
+	) -> Self {
 		store
 			.insert(&fwd_path!("main.bsx"), document)
 			.await
@@ -103,10 +115,14 @@ impl ServedRuntime {
 			world
 				.entity_mut(declared)
 				.insert(DurableObjectStore::new("TABLES").with_dir(tables));
+			if let Some(bucket) = bucket {
+				let bucket = world.spawn(bucket).id();
+				world.entity_mut(declared).insert(RollupTo(bucket));
+			}
 			world.insert_resource(resolver);
-			world.entity_mut(router).insert(SecretStore::new(
-				MemorySecretStore::default(),
-			));
+			world
+				.entity_mut(router)
+				.insert(SecretStore::new(MemorySecretStore::default()));
 			world.flush();
 			let async_world = world.resource::<AsyncWorld>().clone();
 			send.send((async_world, router)).ok();
@@ -176,11 +192,14 @@ impl ServedRuntime {
 
 	/// What `account` agreed to as it would stand an hour from now.
 	async fn an_hour_on(&self, account: &Did) {
+		self.later(account, Duration::from_hours(1)).await;
+	}
+
+	/// What `account` agreed to as it would stand `wait` from now.
+	async fn later(&self, account: &Did, wait: Duration) {
 		let grants = self.partition(account).await.table::<BackgroundGrant>();
 		for grant in grants.scan_all(default()).await.unwrap() {
-			let before = |time: Timestamp| {
-				Timestamp::from_secs(time.secs() - 60 * 60)
-			};
+			let before = |time: Timestamp| time - wait;
 			grants
 				.put(BackgroundGrant {
 					confirmed: before(grant.confirmed),
@@ -832,7 +851,9 @@ pub(super) async fn background_suite(
 	vendor.give(TOKENS[1], "200");
 	let laptop = Device::moving(ada, service);
 	let other = Device::moving(ben, service);
-	laptop.put(NOTE, value!({ "title": "plant", "done": false })).await;
+	laptop
+		.put(NOTE, value!({ "title": "plant", "done": false }))
+		.await;
 	laptop.sync().await;
 	other.sync().await;
 
@@ -858,7 +879,9 @@ pub(super) async fn background_suite(
 			.to_string()
 			.xpect_contains("has not let the package work");
 	}
-	tell(&[("100", "m0", "too soon")]).await.xpect_eq(StatusCode::OK);
+	tell(&[("100", "m0", "too soon")])
+		.await
+		.xpect_eq(StatusCode::OK);
 
 	// they agree at their own PDS, and connect what is theirs
 	for (device, account, token) in
@@ -925,8 +948,16 @@ pub(super) async fn background_suite(
 	// one the vendor refuses is asked for again, and answered then
 	vendor.fail_next(StatusCode::TOO_MANY_REQUESTS, false);
 	let second = [("100", "m2", "and on sunday")];
-	tell(&second).await.xpect_eq(StatusCode::SERVICE_UNAVAILABLE);
+	tell(&second)
+		.await
+		.xpect_eq(StatusCode::SERVICE_UNAVAILABLE);
 	tell(&second).await.xpect_eq(StatusCode::OK);
+	// nor does one saying it is gone take back what the account agreed to
+	vendor.fail_next(StatusCode::GONE, false);
+	let gone = [("200", "m2", "and apples")];
+	tell(&gone).await.xpect_eq(StatusCode::SERVICE_UNAVAILABLE);
+	tell(&gone).await.xpect_eq(StatusCode::OK);
+	vendor.sent("200").len().xpect_eq(2);
 	// one nobody heard the end of is never sent twice, and said to be so
 	vendor.fail_next(StatusCode::BAD_GATEWAY, true);
 	let third = [("100", "m3", "with a dog")];
@@ -944,10 +975,10 @@ pub(super) async fn background_suite(
 	];
 	laptop.notes().await.xpect_eq(seen.clone());
 	other.sync().await;
-	other
-		.notes()
-		.await
-		.xpect_eq(vec![("are there plums".to_string(), true)]);
+	other.notes().await.xpect_eq(vec![
+		("and apples".to_string(), true),
+		("are there plums".to_string(), true),
+	]);
 
 	// a timer, asked for by a device that sleeps before it is due
 	laptop.remind(600).await.unwrap();
@@ -976,6 +1007,7 @@ pub(super) async fn background_suite(
 	laptop.sync().await;
 	laptop.notes().await.xpect_eq(seen);
 	other.sync_until("and pears").await;
+	vendor.sent("200").len().xpect_eq(3);
 	vendor.sent("100").len().xpect_eq(3);
 	laptop
 		.remind(0)
@@ -997,7 +1029,7 @@ pub(super) async fn background_suite(
 		.xpect_eq(StatusCode::OK);
 	other.sync().await;
 	other.notes().await.xpect_empty();
-	vendor.sent("200").len().xpect_eq(2);
+	vendor.sent("200").len().xpect_eq(3);
 	laptop.sync().await.is_quiet().xpect_true();
 }
 
@@ -1008,11 +1040,13 @@ async fn a_native_runtime_works_while_devices_are_off() {
 	let [ada, ben] = people(&served).await;
 	let vendor = MockVendor::spawn(0);
 	let dir = TempDir::new_ws().unwrap();
-	let runtime = ServedRuntime::spawn(
+	let bucket = BlobStore::temp();
+	let runtime = ServedRuntime::spawn_kept(
 		background_document(&vendor.url),
 		&BlobStore::temp(),
 		&dir,
 		served.plc.resolver(),
+		Some(bucket.clone()),
 	)
 	.await;
 	runtime.listen().await;
@@ -1025,6 +1059,19 @@ async fn a_native_runtime_works_while_devices_are_off() {
 		files_hold(dir.path(), token).xpect_false();
 	}
 	files_hold(dir.path(), "is the garden open").xpect_true();
+	// nor in the bucket keeping it, which holds nothing of one erased
+	runtime.partition(ada.did()).await.kept().await.unwrap();
+	let blobs = bucket.get_all().await.unwrap();
+	let is_kept = |text: &str| {
+		blobs.iter().any(|(_, blob)| {
+			blob.windows(text.len()).any(|held| held == text.as_bytes())
+		})
+	};
+	is_kept("is the garden open").xpect_true();
+	is_kept("are there plums").xpect_false();
+	for token in TOKENS {
+		is_kept(token).xpect_false();
+	}
 }
 
 /// A page tells its user what is done while their devices are off, asks their
@@ -1076,8 +1123,8 @@ async fn a_page_asks_its_user_to_let_it() {
 
 /// A person whose devices are off, with a message come for them that no device
 /// has seen: their server, runtime, a device of theirs and the vendor.
-async fn answered_while_off() -> (ServedPds, Pds, TempDir, ServedRuntime, Device, MockVendor)
-{
+async fn answered_while_off()
+-> (ServedPds, Pds, TempDir, ServedRuntime, Device, MockVendor) {
 	let served = ServedPds::spawn().await;
 	let [ada, _] = people(&served).await;
 	let vendor = MockVendor::spawn(0);
@@ -1144,7 +1191,11 @@ async fn a_runtime_copies_what_no_device_has_seen() {
 	}
 	runtime.set_down(true);
 	let (_next_dir, next) = runtime_of(&served).await;
-	laptop.runtime().move_from_copy(&next.service).await.unwrap();
+	laptop
+		.runtime()
+		.move_from_copy(&next.service)
+		.await
+		.unwrap();
 	laptop.sync().await;
 	laptop
 		.notes()
@@ -1172,6 +1223,79 @@ async fn a_runtime_copies_what_no_device_has_seen() {
 		.xpect_empty();
 }
 
+/// Whoever `served`'s `did` let in is let in no more.
+async fn taken_off(served: &ServedPds, did: &Did) {
+	let entity = served
+		.world
+		.with(|world: &mut World| {
+			world.query_filtered_once::<Entity, With<PdsService>>()[0]
+		})
+		.await;
+	PdsService::host(&served.world.entity(entity))
+		.await
+		.unwrap()
+		.end_sign_ins(did, None)
+		.await
+		.unwrap();
+}
+
+/// A refusal this runtime may have brought on itself, the answer to the refresh
+/// before being lost, stops everything and drops nothing until the person lets
+/// it in again, or a week has gone.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn an_answer_lost_is_no_refusal() {
+	let (served, ada, _dir, runtime, laptop, vendor) =
+		answered_while_off().await;
+	let grants = async || {
+		runtime
+			.partition(ada.did())
+			.await
+			.table::<BackgroundGrant>()
+	};
+	let lose = async || {
+		let grants = grants().await;
+		let grant = grants.get_all().await.unwrap().remove(0);
+		grants
+			.put(BackgroundGrant {
+				is_refreshing: true,
+				..grant
+			})
+			.await
+			.unwrap();
+		taken_off(&served, ada.did()).await;
+		runtime.an_hour_on(ada.did()).await;
+	};
+	let hook = format!("{}/{HOOK}", runtime.url);
+	let held = [("100", "m2", "and on sunday")];
+	lose().await;
+	MockVendor::tell(&hook, &held)
+		.await
+		.xpect_eq(StatusCode::SERVICE_UNAVAILABLE);
+	vendor.sent("100").len().xpect_eq(1);
+	// let in again, it goes on as it was
+	let ada = served.sign_in(ada.did()).await;
+	let laptop = laptop.through(&ada, &runtime.service);
+	let told = laptop.background(BackgroundAsk::Standing).await;
+	told.agreed.unwrap().is_unconfirmed.xpect_true();
+	told.vendors.len().xpect_eq(1);
+	laptop.agree(&served.url, &ada, "/").await;
+	runtime.hear("m2", "and on sunday").await;
+	vendor.sent("100").len().xpect_eq(2);
+	// nobody answering, all of it is dropped
+	lose().await;
+	runtime.later(ada.did(), Duration::from_hours(7 * 24)).await;
+	runtime.hear("m3", "anyone there").await;
+	vendor.sent("100").len().xpect_eq(2);
+	grants().await.get_all().await.unwrap().xpect_empty();
+	runtime
+		.partition(ada.did())
+		.await
+		.scan_all(PartitionSecretStore::TABLE, default())
+		.await
+		.unwrap()
+		.xpect_empty();
+}
+
 /// Taken off the list their own server keeps, the runtime is stopped by the
 /// next it is asked to do past the hour, and holds nothing of theirs to act
 /// by.
@@ -1179,27 +1303,7 @@ async fn a_runtime_copies_what_no_device_has_seen() {
 async fn a_person_stops_it_at_their_own_server() {
 	let (served, ada, _dir, runtime, laptop, vendor) =
 		answered_while_off().await;
-	let did = ada.did().clone();
-	served
-		.world
-		.with(|world: &mut World| {
-			world
-				.query_filtered_once::<Entity, With<PdsService>>()
-				.into_iter()
-				.next()
-				.unwrap()
-		})
-		.await
-		.xmap(|entity| served.world.entity(entity))
-		.xmap(async move |entity| {
-			PdsService::host(&entity)
-				.await
-				.unwrap()
-				.end_sign_ins(&did, None)
-				.await
-				.unwrap()
-		})
-		.await;
+	taken_off(&served, ada.did()).await;
 	runtime.hear("m2", "within the hour").await;
 	vendor.sent("100").len().xpect_eq(2);
 	runtime.an_hour_on(ada.did()).await;
@@ -1663,9 +1767,8 @@ async fn a_page_says_to_sign_in_again() {
 #[beet_core::test(timeout_ms = 120_000)]
 async fn a_pages_own_sign_in_makes_the_copy() {
 	let served = ServedPds::spawn().await;
-	let did =
-		Did::parse(&served.verb("account/create/ada.pds.example").await)
-			.unwrap();
+	let did = Did::parse(&served.verb("account/create/ada.pds.example").await)
+		.unwrap();
 	let (_dir, own) = runtime_of(&served).await;
 	let mut phone = open_page(MOVING, &own).await;
 	let homepage = Url::parse(&own.url).unwrap();

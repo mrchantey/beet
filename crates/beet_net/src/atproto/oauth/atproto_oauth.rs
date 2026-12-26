@@ -144,6 +144,21 @@ impl AtprotoOAuth {
 			})
 	}
 
+	/// Whether `scope` grants what copying a package's records to the account's
+	/// space for it takes ([`RuntimeCopy`]): that space, and the files of it.
+	#[cfg(feature = "background")]
+	pub(crate) fn grants_copy(scope: &str) -> bool {
+		let scope = PermissionSet::expand(scope);
+		let mut asked = scope.split(' ');
+		let space = format!("space:{}", SpaceRef::PACKAGE);
+		asked.clone().any(|asked| asked.starts_with(&space))
+			&& asked.any(|asked| {
+				asked == "blob"
+					|| asked.starts_with("blob:")
+					|| asked.starts_with("blob?")
+			})
+	}
+
 	/// The scope to call `method` at the service `aud`, a did and
 	/// `#fragment`, through the account's PDS.
 	pub fn rpc_scope(method: &Nsid, aud: &str) -> SmolStr {
@@ -449,6 +464,19 @@ mod test {
 			"atproto space:org.beet.space.home?collection=org.beet.profile&action=read",
 		)
 		.xpect_false();
+	}
+
+	/// A copy of a package's records takes its space and the files of it.
+	#[cfg(feature = "background")]
+	#[beet_core::test]
+	fn grants_a_copy() {
+		let space = AtprotoOAuth::package_scope(&"key".parse().unwrap());
+		let whole = format!("atproto {space} {}", RuntimeCopy::SCOPE);
+		AtprotoOAuth::grants_copy(&whole).xpect_true();
+		AtprotoOAuth::grants_copy(AtprotoOAuth::SCOPE).xpect_true();
+		for part in ["atproto", space.as_str(), RuntimeCopy::SCOPE] {
+			AtprotoOAuth::grants_copy(part).xpect_false();
+		}
 	}
 
 	/// Publishing a lexicon asks for none, and for nothing a client declaring

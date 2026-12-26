@@ -86,17 +86,21 @@ impl BackgroundHost {
 		self
 	}
 
-	/// The part of the account whose partition `id` is `tables`.
+	/// The part of the account whose partition `id` is `tables`, what it
+	/// answers of a vendor's being claimed in `claims`, the package's own
+	/// where it has any.
 	///
 	/// ## Errors
 	/// Errors where `id` is no account's.
 	pub fn account(
 		&self,
 		tables: TableStore,
+		claims: Option<TableStore>,
 		id: &PartitionId,
 	) -> Result<BackgroundAccount> {
 		BackgroundAccount::new(
 			tables,
+			claims,
 			id,
 			self.secret.clone(),
 			self.resolver.clone(),

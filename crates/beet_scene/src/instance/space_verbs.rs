@@ -107,6 +107,15 @@ impl SpaceVerbs {
 		let Some(consent) = consent else {
 			return None.xok();
 		};
+		// whoever keeps the records says where, so it may only be a site
+		if Url::parse(&consent)
+			.ok()
+			.as_ref()
+			.and_then(OutboundHosts::secured_host)
+			.is_none()
+		{
+			bevybail!("the runtime asks for consent at `{consent}`, no site");
+		}
 		cfg_if! {
 			if #[cfg(target_arch = "wasm32")] {
 				document_ext::assign_location(&consent)?;
@@ -139,7 +148,10 @@ impl SpaceVerbs {
 				query.declaration(entity)
 			})
 			.await?;
-		tables.ok().map(|tables| entity.world().entity(tables)).xok()
+		tables
+			.ok()
+			.map(|tables| entity.world().entity(tables))
+			.xok()
 	}
 
 	/// Run `op` over the records of `entity`'s package, then read what it

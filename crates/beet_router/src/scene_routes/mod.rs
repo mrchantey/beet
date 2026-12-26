@@ -100,10 +100,10 @@ pub use serve_blobs::*;
 mod partition_action;
 pub use partition_action::*;
 // the partition actions every host is tested with, a Worker's included
-#[cfg(any(test, feature = "testing"))]
-pub mod partition_test;
 #[cfg(all(any(test, feature = "testing"), feature = "background"))]
 pub mod callback_test;
+#[cfg(any(test, feature = "testing"))]
+pub mod partition_test;
 // the table wire protocol over a mounted route, the table twin of `ServeBlobs`
 #[cfg(feature = "json")]
 mod serve_tables;

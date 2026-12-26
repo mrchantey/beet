@@ -26,19 +26,13 @@ use crate::prelude::*;
 	Serialize,
 	Deserialize,
 )]
-#[reflect(
-	Component,
-	Default,
-	SceneMeta,
-	LexiconDef,
-	Serialize,
-	Deserialize
-)]
+#[reflect(Component, Default, SceneMeta, LexiconDef, Serialize, Deserialize)]
 pub struct Background {
 	/// What it does then, as its user reads it.
 	pub reason: SmolStr,
-	/// How many times in an hour it may run for one account by itself, what is
-	/// due past that waiting for the next hour.
+	/// How many times in an hour the clock may run it for one account, what is
+	/// due past that waiting for the next hour. What a vendor tells it of is
+	/// answered as it comes.
 	#[serde(default = "Background::default_runs_per_hour")]
 	#[reflect(default = "Background::default_runs_per_hour")]
 	pub runs_per_hour: u32,

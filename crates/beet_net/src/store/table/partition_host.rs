@@ -148,6 +148,8 @@ impl PartitionHost {
 	/// Where the bucket keeps when each partition is due, which no
 	/// [`PartitionId`] spells.
 	const WAKES: &'static str = "+wakes";
+	/// How many partitions are woken at once.
+	const WOKEN_AT_ONCE: usize = 16;
 
 	/// A host of SQLite files under `dir`.
 	pub fn new(dir: impl Into<AbsPath>) -> Self {
@@ -359,11 +361,17 @@ impl PartitionHost {
 			)
 			.await?
 			.rows;
-		for time in due {
-			if let Err(err) = self.wake_partition(&time, handler, now).await {
-				error!("waking the partition `{}`: {err}", time.partition);
-			}
-		}
+		// one waiting on somebody slow keeps no other from its time
+		async_ext::join_all_bounded(
+			Self::WOKEN_AT_ONCE,
+			due.iter().map(async |time| {
+				let woken = self.wake_partition(time, handler, now).await;
+				if let Err(err) = woken {
+					error!("waking the partition `{}`: {err}", time.partition);
+				}
+			}),
+		)
+		.await;
 		if let Some(time) = times
 			.scan_index(WakeTime::DUE, IndexScan::default().limit(1))
 			.await?
@@ -623,6 +631,50 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_none();
+	}
+
+	/// A partition whose action waits on somebody who never answers keeps no
+	/// other from its time.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn one_waiting_holds_no_other() {
+		let host = PartitionHost::memory("one-waiting");
+		host.handler_cell()
+			.set(PartitionHandler::new(async |request: Request| {
+				let scope = PartitionScope::of(&request)?;
+				let is_waiting =
+					scope.id().is_some_and(|id| id.as_str() == "ada");
+				let is_woken = request.extensions.get::<Wake>().is_some();
+				if !is_woken {
+					scope.wake(Wake::new("tick", Timestamp::now()))?;
+				} else if is_waiting {
+					core::future::pending::<()>().await;
+				}
+				scope
+					.store()
+					.table()
+					.put(table_test::NamedRow::new("count", is_woken as i64))
+					.await?;
+				Response::ok().xok()
+			}))
+			.unwrap();
+		let store = TableStore::new(host.client().await.unwrap());
+		for id in ["ada", "bob"] {
+			let store = store.partition(id).unwrap();
+			store.call(Request::post("/ask")).await.unwrap();
+		}
+		let bob = store.partition("bob").unwrap();
+		futures_lite::future::or(
+			async {
+				host.run_wakes().await.unwrap();
+				unreachable!("ada's never answers");
+			},
+			async {
+				while count(&bob).await == 0 {
+					time_ext::sleep_millis(5).await;
+				}
+			},
+		)
+		.await;
 	}
 
 	/// A wake that fails keeps none of its writes and is tried again, by

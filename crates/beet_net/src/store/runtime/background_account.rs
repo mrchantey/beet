@@ -13,7 +13,8 @@ use serde::Serialize;
 /// So the runtime is on the list their PDS keeps of what they let in, and is
 /// stopped by being taken off it there as by [`stop`](Self::stop) here: nothing
 /// runs an hour after it last asked without asking again
-/// ([`confirm`](Self::confirm)).
+/// ([`confirm`](Self::confirm)), and nothing a week after that PDS last let it
+/// in, whatever kept it from saying so since.
 ///
 /// ```mermaid
 /// flowchart TD
@@ -28,18 +29,25 @@ use serde::Serialize;
 /// ```
 ///
 /// An account that went to another PDS took nothing back, so what needs no
-/// word of a PDS goes on, its person asked to let the runtime in at the new
-/// one before anything reaches it ([`BackgroundGrant::is_moved`]).
+/// word of a PDS goes on for that week, its person asked to let the runtime in
+/// at the new one before anything reaches it ([`BackgroundGrant::is_moved`]).
+/// A refusal that may be of a session this runtime lost the answer to, a
+/// refresh being good once, takes nothing back either: nothing runs until the
+/// person lets it in again.
 ///
 /// What it acts by, that session and a vendor's token, is a secret of the
-/// partition's ([`PartitionSecretStore`]).
+/// partition's ([`PartitionSecretStore`]), landing and leaving in one
+/// transaction with what they agreed to.
 #[derive(Debug, Clone)]
 pub struct BackgroundAccount {
 	/// The account.
 	did: Did,
 	/// The partition's own rows.
 	tables: TableStore,
-	secrets: SecretStore,
+	/// The package's own, saying whose each vendor's name is, `None` where it
+	/// has none and so answers no vendor.
+	claims: Option<TableStore>,
+	secrets: PartitionSecretStore,
 	resolver: DidResolver,
 	clock: fn() -> Timestamp,
 }
@@ -59,10 +67,15 @@ pub struct BackgroundGrant {
 	/// runtime in.
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
 	pub is_moved: bool,
-	/// Whether the PDS let the runtime in no more and where their account is
-	/// could not be found out since, so nothing runs until it is.
+	/// Whether the PDS let the runtime in no more and why is not known: where
+	/// their account is could not be found out since, or an answer to the
+	/// refresh before was never heard. Nothing runs until it is.
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
 	pub is_refused: bool,
+	/// Whether the session was being refreshed, what came of it not being
+	/// known yet.
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	pub is_refreshing: bool,
 	/// The server that let the runtime in.
 	pub issuer: SmolStr,
 	/// The PDS the account was at then, which may be let in to by another
@@ -71,7 +84,9 @@ pub struct BackgroundGrant {
 }
 
 /// How often one account was run for by itself in the hour it last was.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+#[derive(
+	Debug, Default, Clone, PartialEq, Serialize, Deserialize, TypePath,
+)]
 struct BackgroundRuns {
 	/// The hour, counted from the first of 1970.
 	hour: i64,
@@ -120,6 +135,18 @@ impl TableStoreRow for BackgroundGrant {
 	fn key(&self) -> TableKey { BackgroundAccount::KEY.into() }
 }
 
+impl BackgroundGrant {
+	/// How long the PDS is left alone after it was last asked, longer the
+	/// longer it let nothing in.
+	fn wait(&self) -> Duration {
+		let silent = self.asked.millis() - self.confirmed.millis();
+		(Duration::from_millis(silent.max(0) as u64) / 12).clamp(
+			BackgroundAccount::ASK_AGAIN,
+			BackgroundAccount::CONFIRM_EVERY,
+		)
+	}
+}
+
 impl TableStoreRow for BackgroundRuns {
 	fn table_name() -> SmolStr { "background_runs".into() }
 	fn key(&self) -> TableKey { BackgroundAccount::KEY.into() }
@@ -139,6 +166,24 @@ impl OnceMark {
 	const KEPT: Duration = Duration::from_hours(30 * 24);
 	/// The most forgotten at a time.
 	const FORGOTTEN: usize = 32;
+
+	/// Forget some of what `tables` hold from too long before `now` to come
+	/// again.
+	async fn forget_old(tables: &TableStore, now: Timestamp) -> Result {
+		let marks = tables.table::<Self>();
+		let old = marks
+			.scan_index(
+				Self::BEGAN,
+				IndexScan::default()
+					.through([Value::from_serde(&(now - Self::KEPT))?])
+					.limit(Self::FORGOTTEN),
+			)
+			.await?;
+		for old in old.rows {
+			marks.remove(old.key()).await?;
+		}
+		OK
+	}
 
 	fn new(id: &str, now: Timestamp) -> Self {
 		Self {
@@ -161,28 +206,38 @@ impl BackgroundAccount {
 	pub const COPY: &'static str = "background/copy";
 	/// How long what changed waits to be copied.
 	const COPY_EVERY: Duration = Duration::from_hours(1);
-	/// How long a PDS that did not answer is left alone.
+	/// How long a PDS that did not answer is left alone at first, later
+	/// longer.
 	const ASK_AGAIN: Duration = Duration::from_mins(5);
+	/// The longest anything runs with no word of the account's PDS, or is
+	/// held for one.
+	pub const MOST_UNCONFIRMED: Duration = Duration::from_hours(7 * 24);
+	/// The header marking a refusal to run anything for an account that lets
+	/// nothing be done, whatever an action's own answer says.
+	pub const NOT_LET: &'static str = "beet-not-let";
 
-	/// The account `did`'s part, over `tables`, its partition `id`, whose
-	/// secrets `secret` seals.
+	/// The account's part, over `tables`, its partition `id`, whose secrets
+	/// `secret` seals and whose names at a vendor are `claims`' to say, the
+	/// package's own.
 	///
 	/// ## Errors
 	/// Errors where `id` is no account's partition.
 	pub fn new(
 		tables: TableStore,
+		claims: Option<TableStore>,
 		id: &PartitionId,
 		secret: HostSecret,
 		resolver: DidResolver,
 	) -> Result<Self> {
 		Self {
 			did: RuntimeTableStore::account_of(id)?,
-			secrets: SecretStore::new(PartitionSecretStore::new(
+			secrets: PartitionSecretStore::new(
 				tables.clone(),
 				id.as_str(),
 				secret,
-			)),
+			),
 			tables,
+			claims,
 			resolver,
 			clock: Timestamp::now,
 		}
@@ -214,13 +269,16 @@ impl BackgroundAccount {
 	/// What this runtime holds for the account under `label`, ie a vendor's
 	/// token: sealed, and gone as they take back what they agreed to.
 	pub fn secret(&self, label: impl Into<SmolStr>) -> StoredSecret {
-		StoredSecret::new(self.secrets.clone(), SecretRef::new(label.into()))
+		StoredSecret::new(
+			SecretStore::new(self.secrets.clone()),
+			SecretRef::new(label.into()),
+		)
 	}
 
 	/// Each vendor this runtime holds a token of the account's for.
 	pub async fn vendors(&self) -> Result<Vec<SmolStr>> {
 		let prefix = CallbackGate::token_label("");
-		self.secrets
+		SecretStore::new(self.secrets.clone())
 			.list()
 			.await?
 			.iter()
@@ -232,23 +290,44 @@ impl BackgroundAccount {
 			.xok()
 	}
 
+	/// What the account whose partition is `tables` agreed to, `None` where it
+	/// did not.
+	pub async fn grant_of(
+		tables: &TableStore,
+	) -> Result<Option<BackgroundGrant>> {
+		tables.table::<BackgroundGrant>().get(Self::KEY).await
+	}
+
 	/// What they agreed to, `None` where they did not.
 	pub async fn grant(&self) -> Result<Option<BackgroundGrant>> {
-		self.tables
-			.table::<BackgroundGrant>()
-			.get(Self::KEY)
-			.await
+		Self::grant_of(&self.tables).await
 	}
 
 	/// The person agreed to `reason`, `session` being what their PDS let this
-	/// runtime in with. What waited for them to runs from here.
+	/// runtime in with, ended again where it is of no use. What waited for them
+	/// to runs from here.
 	///
 	/// ## Errors
-	/// Errors where the session is another account's.
+	/// Errors where the session is another account's or lets this runtime do
+	/// less than keep a copy of its records.
 	pub async fn agree(
 		&self,
 		session: &AtprotoSession,
 		reason: impl Into<SmolStr>,
+	) -> Result {
+		let before = self.session().await?;
+		if let Err(err) = self.agree_by(session, reason.into()).await {
+			self.end(Some(session.clone())).await;
+			return Err(err);
+		}
+		self.end(before).await;
+		OK
+	}
+
+	async fn agree_by(
+		&self,
+		session: &AtprotoSession,
+		reason: SmolStr,
 	) -> Result {
 		if session.did != self.did {
 			bevybail!(
@@ -257,41 +336,122 @@ impl BackgroundAccount {
 				self.did
 			);
 		}
-		let before = self.session().await?;
-		let roll = SecretRoll::manual("agree to it again");
-		self.secrets
-			.overwrite(
-				&SecretRef::new(Self::SESSION),
-				&session.to_secret()?,
-				Some("this runtime's session at the account's PDS"),
-				Some(roll),
-			)
-			.await?;
+		if !AtprotoOAuth::grants_copy(&session.scope) {
+			bevybail!(
+				"the PDS of {} let this runtime in for `{}`, which is not \
+				 enough to keep a copy of its records there",
+				self.did,
+				session.scope
+			);
+		}
 		let now = (self.clock)();
 		let grant = BackgroundGrant {
-			reason: reason.into(),
+			reason,
 			agreed: now,
 			confirmed: now,
 			asked: now,
 			is_moved: false,
 			is_refused: false,
+			is_refreshing: false,
 			issuer: session.server.issuer.clone(),
 			pds: self.resolver.resolve(&self.did).await?.pds_endpoint()?,
 		};
-		let mut writes =
-			vec![self.tables.table().put_write(grant, Precondition::Any)?];
+		// one held from before what is agreed to now is of no token here
+		if self.grant().await?.is_none() {
+			self.forget_claims(None).await?;
+		}
+		let mut writes = vec![
+			self.tables.table().put_write(grant, Precondition::Any)?,
+			self.secrets.put_write(
+				&SecretRef::new(Self::SESSION),
+				&session.to_secret()?,
+				SecretMeta::new(
+					Some("this runtime's session at the account's PDS"),
+					Some(SecretRoll::manual("agree to it again")),
+				),
+			)?,
+		];
 		let wakes = self.tables.table::<Wake>();
 		for wake in wakes.scan_all(default()).await? {
 			if wake.held.is_some() {
-				writes.push(
-					wakes.put_write(wake.released(), Precondition::Any)?,
-				);
+				writes
+					.push(wakes.put_write(wake.released(), Precondition::Any)?);
 			}
 		}
 		self.tables.apply(writes).await?;
-		self.tables.kept().await?;
-		self.end(before).await;
+		self.tables.kept().await
+	}
+
+	/// Answer what `vendor` posts for each of `names`, which `token` was just
+	/// proven to act for there, keeping the token for as long as they agree.
+	///
+	/// ## Errors
+	/// Errors with a [`BackgroundUnasked`] where they agreed to nothing, or
+	/// took it back meanwhile.
+	pub async fn connect(
+		&self,
+		vendor: &str,
+		token: &SecretValue,
+		names: &[SmolStr],
+	) -> Result {
+		let claims = self.claims.as_ref().ok_or_else(|| {
+			bevyhow!(
+				"a package answering a vendor keeps whose each name of the \
+				 vendor's is in its own tables, and this one designates none: \
+				 `<TableStore {{PackageTableStore}}>`"
+			)
+		})?;
+		let grants = self.tables.table::<BackgroundGrant>();
+		ConflictRetry::default()
+			.run(|| async {
+				let (grant, cid) = grants
+					.get_with_cid(Self::KEY)
+					.await?
+					.ok_or(BackgroundUnasked)?;
+				let writes = vec![
+					grants.put_write(grant, Precondition::Matches(cid))?,
+					self.secrets.put_write(
+						&SecretRef::new(CallbackGate::token_label(vendor)),
+						token.expose(),
+						SecretMeta::new(
+							Some("the account's token for a vendor"),
+							Some(SecretRoll::manual(
+								"connect the vendor again",
+							)),
+						),
+					)?,
+				];
+				self.tables.apply(writes).await
+			})
+			.await?;
+		CallbackClaim::give(claims, vendor, names, &self.did).await?;
+		// stopped meanwhile, it had no name of the vendor's to give up yet
+		if self.grant().await?.is_none() {
+			self.forget_claims(None).await?;
+			return Err(BackgroundUnasked.into());
+		}
 		OK
+	}
+
+	/// Give up every name it holds, at `vendor` alone where one is given.
+	async fn forget_claims(&self, vendor: Option<&str>) -> Result {
+		match &self.claims {
+			Some(claims) => {
+				CallbackClaim::forget(claims, vendor, &self.did).await
+			}
+			None => OK,
+		}
+	}
+
+	/// Answer nothing more of `vendor`'s, its token dropped.
+	pub async fn disconnect(&self, vendor: &str) -> Result {
+		self.forget_claims(Some(vendor)).await?;
+		let token = self.secret(CallbackGate::token_label(vendor));
+		token
+			.store()
+			.delete(core::slice::from_ref(token.secret()))
+			.await?;
+		self.tables.kept().await
 	}
 
 	/// End `session` at its PDS, though that be out of reach.
@@ -304,37 +464,36 @@ impl BackgroundAccount {
 	}
 
 	/// Do nothing more for the account by itself: what waited to be is forgotten,
-	/// every secret held for it dropped, and the session at its PDS ended,
-	/// though that be out of reach. Its records are untouched.
+	/// no vendor's name is its any longer, every secret held for it is dropped,
+	/// and the session at its PDS ended, though that be out of reach. Its
+	/// records are untouched.
 	pub async fn stop(&self) -> Result {
 		let session = self.session().await?;
-		let grants = self.tables.table::<BackgroundGrant>();
-		let mut writes = vec![
-			grants.remove_write(Self::KEY, Precondition::Any),
+		// first, there being no telling later that any is left
+		self.forget_claims(None).await?;
+		let mut writes = self.secrets.clear_writes().await?;
+		writes.extend([
+			self.tables
+				.table::<BackgroundGrant>()
+				.remove_write(Self::KEY, Precondition::Any),
 			self.tables
 				.table::<BackgroundRuns>()
 				.remove_write(Self::KEY, Precondition::Any),
-		];
+		]);
 		let wakes = self.tables.table::<Wake>();
 		for wake in wakes.scan_all(default()).await? {
 			writes.push(wakes.remove_write(wake.key(), Precondition::Any));
 		}
 		self.tables.apply(writes).await?;
-		let held = self.secrets.list().await?;
-		self.secrets
-			.delete(
-				&held
-					.into_iter()
-					.map(|entry| entry.secret)
-					.collect::<Vec<_>>(),
-			)
-			.await?;
 		self.tables.kept().await?;
 		self.end(session).await;
 		OK
 	}
 
 	/// The session at the account's PDS, `None` where there is none to open.
+	///
+	/// ## Errors
+	/// Errors where whether there is one could not be read.
 	async fn session(&self) -> Result<Option<AtprotoSession>> {
 		let secret = self.secret(Self::SESSION);
 		match secret.get().await {
@@ -343,11 +502,11 @@ impl BackgroundAccount {
 					.map(Some)
 			}
 			Ok(None) => Ok(None),
-			// sealed by a secret this host has no more
-			Err(err) => {
+			Err(err) if err.downcast_ref::<SecretUnopened>().is_some() => {
 				warn!("{err}");
 				Ok(None)
 			}
+			Err(err) => Err(err),
 		}
 	}
 
@@ -356,11 +515,28 @@ impl BackgroundAccount {
 	/// ## Errors
 	/// Errors where it is not.
 	pub async fn pds(&self) -> Result<Pds> {
-		let session =
-			self.session().await?.ok_or(BackgroundUnasked)?;
+		let grant = self.grant().await?.ok_or(BackgroundUnasked)?;
+		let mut session = self.session().await?.ok_or(BackgroundUnasked)?;
+		if !session.tokens().is_fresh((self.clock)()) {
+			session = match self.refresh(&grant).await {
+				Err(err) if OAuthSessionError::is_signed_out(&err) => {
+					// what that means is asked before anything more is run
+					self.keep_as(BackgroundGrant {
+						is_refused: true,
+						..grant
+					})
+					.await?;
+					return Err(err);
+				}
+				refreshed => refreshed?,
+			};
+			self.keep(grant).await?;
+		}
 		Pds::new(
 			XrpcPds::new(self.did.clone())
 				.with_resolver(self.resolver.clone())
+				// the person says where it is, and this host is not theirs
+				.with_outbound(Outbound::of(&self.resolver.plc_directory))
 				.with_auth(Some(self.auth()))
 				.with_granted(session.scope),
 		)
@@ -372,6 +548,19 @@ impl BackgroundAccount {
 			.with_clock(self.clock)
 	}
 
+	/// Refresh the session, `grant` saying until it is next
+	/// [kept](Self::keep) that what came of it is not known.
+	async fn refresh(&self, grant: &BackgroundGrant) -> Result<AtprotoSession> {
+		self.tables
+			.table()
+			.put(BackgroundGrant {
+				is_refreshing: true,
+				..grant.clone()
+			})
+			.await?;
+		self.auth().refresh().await
+	}
+
 	/// What this runtime may do for the account by itself now, its PDS asked
 	/// where that is due, all of it stopped where that says no.
 	pub async fn confirm(&self) -> Result<BackgroundLeave> {
@@ -379,14 +568,18 @@ impl BackgroundAccount {
 			return BackgroundLeave::None.xok();
 		};
 		let now = (self.clock)();
-		let again = grant.asked + Self::ASK_AGAIN;
-		if grant.is_refused && now < again {
+		let is_past = now >= grant.confirmed + Self::MOST_UNCONFIRMED;
+		let again = grant.asked + grant.wait();
+		if grant.is_refused && now < again && !is_past {
 			return BackgroundLeave::Later(again).xok();
 		}
 		let is_fresh = now < grant.confirmed + Self::CONFIRM_EVERY
 			|| (grant.asked > grant.confirmed && now < again);
-		if grant.is_moved || (is_fresh && !grant.is_refused) {
+		if !is_past && (grant.is_moved || (is_fresh && !grant.is_refused)) {
 			return BackgroundLeave::Run.xok();
+		}
+		if grant.is_moved {
+			return self.stopped("its account moved a week ago").await;
 		}
 		let asked = BackgroundGrant {
 			asked: now,
@@ -395,7 +588,7 @@ impl BackgroundAccount {
 		// one refused before has no session left to ask with
 		let is_let_in = match self.session().await? {
 			None => false,
-			Some(_) => match self.auth().refresh().await {
+			Some(_) => match self.refresh(&asked).await {
 				// one left may let in what it did before for as long as it likes
 				Ok(_) => match self.is_gone_from(&grant).await {
 					Ok(is_gone) => !is_gone,
@@ -405,9 +598,13 @@ impl BackgroundAccount {
 					}
 				},
 				Err(err) if OAuthSessionError::is_signed_out(&err) => false,
+				Err(_) if is_past => {
+					return self
+						.stopped("its PDS said nothing for a week")
+						.await;
+				}
 				Err(err) => {
 					debug!("{} is not asked for now: {err}", self.did);
-					self.keep(asked).await?;
 					return BackgroundLeave::Run.xok();
 				}
 			},
@@ -422,6 +619,9 @@ impl BackgroundAccount {
 			return BackgroundLeave::Run.xok();
 		}
 		match self.is_gone_from(&grant).await {
+			_ if is_past => {
+				self.stopped("its PDS has not let it in for a week").await
+			}
 			Ok(true) => {
 				self.keep(BackgroundGrant {
 					is_moved: true,
@@ -431,22 +631,40 @@ impl BackgroundAccount {
 				.await?;
 				BackgroundLeave::Run.xok()
 			}
-			Ok(false) => {
-				info!("{} no longer lets this runtime in", self.did);
-				self.stop().await?;
-				BackgroundLeave::Stopped.xok()
+			Ok(false) if !grant.is_refreshing => {
+				self.stopped("its PDS lets this runtime in no more").await
 			}
 			// they may have taken it back, so nothing runs until it is known
-			Err(err) => {
-				debug!("where {} is could not be found out: {err}", self.did);
-				self.keep(BackgroundGrant {
+			told => {
+				match told {
+					Err(err) => debug!(
+						"where {} is could not be found out: {err}",
+						self.did
+					),
+					Ok(_) => warn!(
+						"{} is to let this runtime in again: an answer of its \
+						 PDS never came",
+						self.did
+					),
+				}
+				let refused = BackgroundGrant {
 					is_refused: true,
+					// kept as it was, the next refusal being no clearer
+					is_refreshing: grant.is_refreshing,
 					..asked
-				})
-				.await?;
-				BackgroundLeave::Later(now + Self::ASK_AGAIN).xok()
+				};
+				let again = now + refused.wait();
+				self.keep_as(refused).await?;
+				BackgroundLeave::Later(again).xok()
 			}
 		}
+	}
+
+	/// Stop, there being no more to wait for, as `reason` says.
+	async fn stopped(&self, reason: &str) -> Result<BackgroundLeave> {
+		info!("nothing more is done for {}: {reason}", self.did);
+		self.stop().await?;
+		BackgroundLeave::Stopped.xok()
 	}
 
 	/// Whether the account is at another server than let this runtime in as
@@ -465,7 +683,16 @@ impl BackgroundAccount {
 		(server.issuer != grant.issuer).xok()
 	}
 
+	/// Keep `grant`, what came of any refresh before it being known.
 	async fn keep(&self, grant: BackgroundGrant) -> Result {
+		self.keep_as(BackgroundGrant {
+			is_refreshing: false,
+			..grant
+		})
+		.await
+	}
+
+	async fn keep_as(&self, grant: BackgroundGrant) -> Result {
 		self.tables.table().put(grant).await?;
 		self.tables.kept().await
 	}
@@ -522,6 +749,7 @@ impl BackgroundAccount {
 				.map_or(OnceAnswer::Unknown, OnceAnswer::Done)
 				.xok();
 		}
+		OnceMark::forget_old(&self.tables, mark.began).await?;
 		marks.put(mark.clone()).await?;
 		// one a machine lost would be done again
 		self.tables.kept().await?;
@@ -564,19 +792,7 @@ impl BackgroundAccount {
 		if marks.get(mark.key()).await?.is_some() {
 			return true.xok();
 		}
-		let old = self
-			.tables
-			.table::<OnceMark>()
-			.scan_index(
-				OnceMark::BEGAN,
-				IndexScan::default()
-					.through([Value::from_serde(&(now - OnceMark::KEPT))?])
-					.limit(OnceMark::FORGOTTEN),
-			)
-			.await?;
-		for old in old.rows {
-			marks.remove(old.key()).await?;
-		}
+		OnceMark::forget_old(scope.store(), now).await?;
 		marks.put(mark).await?;
 		false.xok()
 	}
@@ -584,7 +800,7 @@ impl BackgroundAccount {
 	/// Copy `records`, this account's of `package`, to its own PDS, as a device
 	/// of its would ([`AccountRuntime::copy`]), this runtime being the one at
 	/// the records service `own`. One the account moved from since, which its
-	/// devices could not tell, stops keeping them.
+	/// devices could not tell, stops keeping them and does nothing more.
 	///
 	/// ## Errors
 	/// Errors where the account's PDS cannot be reached or refuses it.
@@ -612,9 +828,10 @@ impl BackgroundAccount {
 		let active = runtime.active().await?;
 		if active.service != own {
 			let standing = records.standing().await?;
-			if standing.is_keeping() && standing.term < active.term {
-				records.close(standing.term).await?;
-				records.kept().await?;
+			if standing.term < active.term {
+				if standing.is_keeping() {
+					records.close(standing.term).await?;
+				}
 				self.stop().await?;
 			}
 			return OK;

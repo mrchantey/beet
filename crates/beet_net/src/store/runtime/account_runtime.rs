@@ -2415,11 +2415,7 @@ mod test {
 			phone.held(key).await.xpect_none();
 		}
 		laptop.sync().await;
-		laptop
-			.held("own")
-			.await
-			.unwrap()
-			.xpect_eq(note("own", 0));
+		laptop.held("own").await.unwrap().xpect_eq(note("own", 0));
 		providers.held(SECOND).await.len().xpect_eq(1);
 
 		// what comes after is kept as ever

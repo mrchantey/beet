@@ -61,6 +61,9 @@ pub struct XrpcPds {
 	/// The scope its session was granted, `None` where it was granted
 	/// whatever is asked of it.
 	granted: Option<SmolStr>,
+	/// How it sends where the person whose PDS it is chose that address and
+	/// this process is not theirs.
+	outbound: Option<Outbound>,
 	/// Each space's credential, shared by every scope of this handle.
 	spaces: Arc<RwLock<HashMap<SpaceRef, SpaceAccess>>>,
 }
@@ -100,6 +103,7 @@ impl XrpcPds {
 			auth: None,
 			foreign: None,
 			granted: None,
+			outbound: None,
 			spaces: default(),
 		}
 	}
@@ -112,6 +116,28 @@ impl XrpcPds {
 			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner) =
 			Some(SmolStr::new(endpoint.as_ref().trim_end_matches('/')));
 		self
+	}
+
+	/// What it answers one call with, sent by [`outbound`](Self::with_outbound).
+	const BOUNDS: AnswerBounds = AnswerBounds {
+		max_bytes: 32 << 20,
+		timeout: Duration::from_secs(60),
+	};
+
+	/// Send as a server does to an address one of its users chose: to a public
+	/// https host alone, following no redirect, each answer within a minute.
+	pub(crate) fn with_outbound(mut self, outbound: Outbound) -> Self {
+		self.outbound = Some(outbound);
+		self
+	}
+
+	async fn send(&self, request: Request) -> Result<Response> {
+		match &self.outbound {
+			Some(outbound) => {
+				outbound.send(request.with_bounds(Self::BOUNDS)).await
+			}
+			None => request.send().await,
+		}
 	}
 
 	/// What resolves its dids.
@@ -423,7 +449,7 @@ impl XrpcPds {
 			if authorized {
 				request = self.auth()?.authorize(request).await?;
 			}
-			let response = request.send().await?;
+			let response = self.send(request).await?;
 			if response.status().is_ok() {
 				return Ok(response);
 			}
@@ -482,7 +508,7 @@ impl XrpcPds {
 					.with_body(body.clone());
 			}
 			let response =
-				self.auth()?.authorize(request).await?.send().await?;
+				self.send(self.auth()?.authorize(request).await?).await?;
 			if response.status().is_ok() {
 				return Ok(response);
 			}

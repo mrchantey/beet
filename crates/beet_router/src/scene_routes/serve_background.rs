@@ -73,12 +73,18 @@ pub struct BackgroundRuntime {
 }
 
 impl BackgroundRuntime {
+	/// How many of a vendor's customers one post of its is answered for at
+	/// once.
+	const ANSWERED_AT_ONCE: usize = 8;
+
 	/// The runtime of `route`'s package as its accounts' PDSes know it, `None`
 	/// where it declares nothing done while a user's devices are off.
 	///
 	/// ## Errors
 	/// Errors where it declares two, or names no homepage.
-	async fn host(route: &AsyncEntity) -> Result<Option<BackgroundHost>> {
+	async fn host(
+		route: &AsyncEntity,
+	) -> Result<Option<(BackgroundHost, Option<TableStore>)>> {
 		let declared = route
 			.with_state::<(
 				Query<(Entity, &Self)>,
@@ -104,6 +110,7 @@ impl BackgroundRuntime {
 						)
 					})?;
 				Ok(Some((
+					entity,
 					homepage.to_string(),
 					config
 						.map(|config| config.title.clone())
@@ -113,39 +120,56 @@ impl BackgroundRuntime {
 				)))
 			})
 			.await??;
-		let Some((site, name, secret, resolver)) = declared else {
+		let Some((entity, site, name, secret, resolver)) = declared else {
 			return Ok(None);
 		};
 		// what no store holds is made there once
 		let secret =
 			StoredSecret::new(secret.store().clone(), secret.secret().clone());
-		BackgroundHost::new(&site, name, HostSecret::ensure(&secret).await?)
-			.with_resolver(resolver)
-			.xsome()
-			.xok()
+		let host = BackgroundHost::new(
+			&site,
+			name,
+			HostSecret::ensure(&secret).await?,
+		)
+		.with_resolver(resolver);
+		// a package with no tables of its own answers no vendor
+		let claims = PackageTableStore::resolve(&route.world().entity(entity))
+			.await
+			.inspect_err(|err| debug!("no vendor is answered here: {err}"))
+			.ok();
+		(host, claims).xsome().xok()
 	}
 
 	/// The part of the account whose partition `id` is `tables`, `None` where
-	/// `route`'s runtime does nothing while its devices are off.
-	pub(crate) async fn account(
+	/// this runtime does nothing while its devices are off. One whose package
+	/// says no more why it would still has what it was let in with to give up.
+	async fn account(
 		route: &AsyncEntity,
 		tables: &TableStore,
 		id: &PartitionId,
 	) -> Result<Option<BackgroundAccount>> {
-		match Self::declared(route).await? {
-			None => Ok(None),
-			Some(_) => Self::host(route)
-				.await?
-				.map(|host| host.account(tables.clone(), id))
-				.transpose(),
+		Self::host(route)
+			.await?
+			.map(|(host, claims)| host.account(tables.clone(), claims, id))
+			.transpose()
+	}
+
+	/// [`account`](Self::account) where it agreed to anything, so nobody who
+	/// did not waits on this runtime's secret.
+	pub(crate) async fn agreed(
+		route: &AsyncEntity,
+		tables: &TableStore,
+		id: &PartitionId,
+	) -> Result<Option<BackgroundAccount>> {
+		match BackgroundAccount::grant_of(tables).await? {
+			None => None.xok(),
+			Some(_) => Self::account(route, tables, id).await,
 		}
 	}
 
 	/// What `route`'s package does while its users' devices are off, `None`
 	/// where it says nothing or this runtime does none of it.
-	pub(crate) async fn declared(
-		route: &AsyncEntity,
-	) -> Result<Option<Background>> {
+	async fn declared(route: &AsyncEntity) -> Result<Option<Background>> {
 		route
 			.with_state::<(LinkedPackageQuery, Query<(), With<Self>>), _>(
 				|entity, (linked, declared)| match declared.is_empty() {
@@ -179,7 +203,9 @@ impl BackgroundRuntime {
 	}
 
 	/// The host `route` asks to work through, refused where it does not.
-	async fn required(route: &AsyncEntity) -> Result<BackgroundHost> {
+	async fn required(
+		route: &AsyncEntity,
+	) -> Result<(BackgroundHost, Option<TableStore>)> {
 		Self::host(route).await?.ok_or_else(|| {
 			HttpError::new(
 				StatusCode::NOT_FOUND,
@@ -190,7 +216,7 @@ impl BackgroundRuntime {
 	}
 
 	async fn metadata(route: &AsyncEntity) -> Result<Response> {
-		let host = Self::required(route).await?;
+		let (host, _) = Self::required(route).await?;
 		host.metadata(&Self::scope(route).await?)?
 			.xmap(|metadata| Response::ok_text(metadata.to_json_string()))
 			.with_content_type(MediaType::Json)
@@ -200,11 +226,11 @@ impl BackgroundRuntime {
 	/// Take what a person came back from their PDS with, and send them on to
 	/// the page they began on.
 	async fn land(route: &AsyncEntity, request: Request) -> Result<Response> {
-		let host = Self::required(route).await?;
+		let (host, claims) = Self::required(route).await?;
 		let did =
 			host.account_of(request.get_param("state").unwrap_or_default())?;
 		let (tables, id) = Self::partition(route, &did).await?;
-		let account = host.account(tables.clone(), &id)?;
+		let account = host.account(tables.clone(), claims, &id)?;
 		let landed = request.url().to_string();
 		let back = host.finish(&account, &landed).await?;
 		account.ask_copy(&tables).await?;
@@ -240,11 +266,6 @@ impl BackgroundRuntime {
 		(tables.partition(id.clone())?, id).xok()
 	}
 
-	/// The tables whose a vendor's name is are kept in, the package's own.
-	async fn claims(route: &AsyncEntity) -> Result<TableStore> {
-		PackageTableStore::resolve(route).await
-	}
-
 	/// The gate of `vendor`'s callback.
 	async fn gate(route: &AsyncEntity, vendor: &str) -> Result<CallbackGate> {
 		let vendor = SmolStr::from(vendor);
@@ -265,77 +286,55 @@ impl BackgroundRuntime {
 			.await?
 	}
 
-	/// Do what the person of `account` asks, whose partition is `tables`.
+	/// Do what the person asks whose partition `id` is `tables`.
 	pub(crate) async fn answer(
 		route: &AsyncEntity,
-		account: Option<&BackgroundAccount>,
+		tables: &TableStore,
+		id: &PartitionId,
 		ask: BackgroundAsk,
 	) -> Result<BackgroundStanding> {
 		let declared = Self::declared(route).await?;
-		let (Some(account), Some(declared)) = (account, declared) else {
-			return match ask {
-				BackgroundAsk::Standing | BackgroundAsk::Stop => {
-					BackgroundStanding::default().xok()
-				}
-				_ => Self::required(route).await.and_then(|_| {
-					bevybail!(
-						"this package does nothing while a user's devices are \
-						 off: `<Background reason=\"..\"/>` says what it would"
-					)
-				}),
-			};
+		if declared.is_none()
+			&& matches!(
+				ask,
+				BackgroundAsk::Begin { .. } | BackgroundAsk::Connect { .. }
+			) {
+			Self::required(route).await?;
+			bevybail!(
+				"this package does nothing while a user's devices are off: \
+				 `<Background reason=\"..\"/>` says what it would"
+			);
+		}
+		let Some(account) = Self::account(route, tables, id).await? else {
+			return BackgroundStanding::default().xok();
 		};
+		let reason = declared.map(|declared| declared.reason);
 		let mut consent = None;
 		match ask {
 			BackgroundAsk::Standing => {}
 			BackgroundAsk::Begin { back } => {
-				consent = Self::required(route)
-					.await?
+				let (host, _) = Self::required(route).await?;
+				consent = host
 					.begin(
-						account,
+						&account,
 						&Self::scope(route).await?,
-						declared.reason.clone(),
+						reason.clone().unwrap_or_default(),
 						back,
 					)
 					.await?
 					.xsome();
 			}
-			BackgroundAsk::Stop => Self::stop(route, account).await?,
+			BackgroundAsk::Stop => account.stop().await?,
 			BackgroundAsk::Connect { vendor, token } => {
 				if account.grant().await?.is_none() {
 					return Err(BackgroundUnasked.into());
 				}
 				let gate = Self::gate(route, &vendor).await?;
 				let names = gate.provider().prove(token.secret()).await?;
-				let secret = account.secret(CallbackGate::token_label(&vendor));
-				let roll = SecretRoll::manual("connect the vendor again");
-				secret
-					.store()
-					.overwrite(
-						secret.secret(),
-						token.secret().expose(),
-						Some("the account's token for a vendor"),
-						Some(roll),
-					)
-					.await?;
-				let claims = Self::claims(route).await?;
-				CallbackClaim::forget(&claims, Some(&vendor), account.did())
-					.await?;
-				CallbackClaim::give(&claims, &vendor, &names, account.did())
-					.await?;
+				account.connect(&vendor, &token.secret(), &names).await?;
 			}
 			BackgroundAsk::Disconnect { vendor } => {
-				let secret = account.secret(CallbackGate::token_label(&vendor));
-				secret
-					.store()
-					.delete(core::slice::from_ref(secret.secret()))
-					.await?;
-				CallbackClaim::forget(
-					&Self::claims(route).await?,
-					Some(&vendor),
-					account.did(),
-				)
-				.await?;
+				account.disconnect(&vendor).await?;
 			}
 		}
 		let agreed = account.grant().await?.map(|grant| BackgroundAgreed {
@@ -344,30 +343,12 @@ impl BackgroundRuntime {
 			is_unconfirmed: grant.is_moved || grant.is_refused,
 		});
 		BackgroundStanding {
-			reason: Some(declared.reason),
+			reason,
 			agreed,
 			vendors: account.vendors().await?,
 			consent,
 		}
 		.xok()
-	}
-
-	/// Do nothing more for `account`, no vendor's name being its any longer.
-	pub(crate) async fn stop(
-		route: &AsyncEntity,
-		account: &BackgroundAccount,
-	) -> Result {
-		let is_connected = !account.vendors().await?.is_empty();
-		account.stop().await?;
-		if is_connected {
-			CallbackClaim::forget(
-				&Self::claims(route).await?,
-				None,
-				account.did(),
-			)
-			.await?;
-		}
-		OK
 	}
 
 	/// Answer what a vendor posted to `route`, whose gate says whose each part
@@ -378,15 +359,17 @@ impl BackgroundRuntime {
 		parent: &AsyncEntity,
 		request: Request,
 	) -> Result<Response> {
-		let gate = route.get::<CallbackGate, _>(Clone::clone).await.map_err(
-			|_| {
-				bevyhow!(
-					"`{}` answers a vendor, and no `CallbackGate` beside it \
+		let gate =
+			route
+				.get::<CallbackGate, _>(Clone::clone)
+				.await
+				.map_err(|_| {
+					bevyhow!(
+						"`{}` answers a vendor, and no `CallbackGate` beside it \
 					 says which",
-					request.path_string()
-				)
-			},
-		)?;
+						request.path_string()
+					)
+				})?;
 		let vendor = gate.provider().id();
 		let path = request.path_string();
 		let (parts, body) = request.into_parts();
@@ -396,36 +379,72 @@ impl BackgroundRuntime {
 			CallbackRead::Answer(response) => return response.xok(),
 			CallbackRead::Deliveries(deliveries) => deliveries,
 		};
-		let mut is_lost = false;
+		// each customer's in the order they came, none waiting on another's
+		let mut customers = Vec::<(SmolStr, Vec<CallbackDelivery>)>::new();
 		for delivery in deliveries {
-			let delivered =
-				Self::deliver_one(parent, &vendor, &path, &delivery).await;
-			if let Err(err) = delivered {
-				error!("a delivery of `{vendor}` is asked for again: {err}");
-				is_lost = true;
+			match customers
+				.iter_mut()
+				.find(|(name, _)| *name == delivery.name)
+			{
+				Some((_, held)) => held.push(delivery),
+				None => customers.push((delivery.name.clone(), vec![delivery])),
 			}
 		}
-		match is_lost {
+		let lost = async_ext::join_all_bounded(
+			Self::ANSWERED_AT_ONCE,
+			customers.into_iter().map(|(_, deliveries)| {
+				Self::deliver_in_order(parent, &vendor, &path, deliveries)
+			}),
+		)
+		.await;
+		match lost.contains(&true) {
 			true => Response::from_status(StatusCode::SERVICE_UNAVAILABLE),
 			false => Response::ok(),
 		}
 		.xok()
 	}
 
+	/// Deliver each of `deliveries`, one customer's: whether any is to be
+	/// asked for again.
+	async fn deliver_in_order(
+		parent: &AsyncEntity,
+		vendor: &str,
+		path: &str,
+		deliveries: Vec<CallbackDelivery>,
+	) -> bool {
+		let mut is_lost = false;
+		for delivery in deliveries {
+			let delivered =
+				Self::deliver_one(parent, vendor, path, &delivery).await;
+			match delivered {
+				Ok(is_kept) => is_lost |= !is_kept,
+				Err(err) => {
+					error!(
+						"a delivery of `{vendor}` is asked for again: {err}"
+					);
+					is_lost = true;
+				}
+			}
+		}
+		is_lost
+	}
+
 	/// Have the action at `path` answer `delivery` for the account it is for,
-	/// dropped where it is nobody's.
+	/// dropped where it is nobody's and where the action has failed it for as
+	/// long as one is asked for ([`CallbackFailure::MOST`]): whether the
+	/// vendor may forget it.
 	async fn deliver_one(
 		parent: &AsyncEntity,
 		vendor: &str,
 		path: &str,
 		delivery: &CallbackDelivery,
-	) -> Result {
-		let claims = Self::claims(parent).await?;
+	) -> Result<bool> {
+		let claims = PackageTableStore::resolve(parent).await?;
 		let Some(claim) =
 			CallbackClaim::find(&claims, vendor, &delivery.name).await?
 		else {
 			debug!("`{vendor}` told of `{}`, which is nobody's", delivery.name);
-			return OK;
+			return true.xok();
 		};
 		let (tables, _) = Self::partition(parent, &claim.did).await?;
 		let answer = tables
@@ -435,16 +454,48 @@ impl BackgroundRuntime {
 					.with_content_type(MediaType::Json),
 			)
 			.await?;
-		match answer.status() {
-			// it took back what it agreed to
-			StatusCode::GONE => {
-				CallbackClaim::forget(&claims, None, &claim.did).await
-			}
-			_ => {
-				answer.into_result().await?;
-				tables.kept().await
-			}
+		// it took back what it agreed to
+		if answer
+			.headers()
+			.first_raw(BackgroundAccount::NOT_LET)
+			.is_some()
+		{
+			CallbackClaim::forget(&claims, None, &claim.did).await?;
+			return true.xok();
 		}
+		let Err(err) = answer.into_result().await else {
+			tables.kept().await?;
+			return true.xok();
+		};
+		let once = CallbackGate::once_id(vendor, delivery);
+		let is_asked =
+			CallbackFailure::note(&tables, &once, Timestamp::now()).await?;
+		match is_asked {
+			true => warn!(
+				"what `{vendor}` told {} is asked for again: {err}",
+				claim.did
+			),
+			false => error!(
+				"what `{vendor}` told {} is given up, having failed for an \
+				 hour: {err}",
+				claim.did
+			),
+		}
+		Ok(!is_asked)
+	}
+
+	/// Whether the runtime keeps no more the records of the account `scope` is.
+	async fn is_closed(
+		route: &AsyncEntity,
+		scope: &PartitionScope,
+	) -> Result<bool> {
+		let package = PackageCollections::of(route).await?;
+		RuntimeRecords::new(scope.direct().clone(), &package.collections)
+			.standing()
+			.await
+			.map(|standing| {
+				matches!(standing.state, RuntimeState::Closed { .. })
+			})
 	}
 
 	/// `request` of `action` in the partition `scope` is, as it is to run, or
@@ -457,7 +508,7 @@ impl BackgroundRuntime {
 	) -> Result<Result<Request, Response>> {
 		let wake = request.extensions.get::<Wake>().cloned();
 		let account = match scope.id() {
-			Some(id) => Self::account(route, scope.direct(), id).await?,
+			Some(id) => Self::agreed(route, scope.direct(), id).await?,
 			None => None,
 		};
 		let most = Self::declared(route)
@@ -465,7 +516,19 @@ impl BackgroundRuntime {
 			.map_or(0, |background| background.runs_per_hour);
 		let leave = match (&account, &wake) {
 			(None, _) => BackgroundLeave::None,
-			_ if most == 0 => BackgroundLeave::None,
+			// its package does nothing then any more, so gives back what it had
+			(Some(account), _) if most == 0 => {
+				account.stop().await?;
+				BackgroundLeave::Stopped
+			}
+			// one that moved its records on lets the runtime they went to
+			(Some(account), _)
+				if (wake.is_some() || action == PartitionAction::Callback)
+					&& Self::is_closed(route, scope).await? =>
+			{
+				account.stop().await?;
+				BackgroundLeave::Stopped
+			}
 			(Some(account), Some(_)) if action == PartitionAction::Account => {
 				account.admit(most).await?
 			}
@@ -484,11 +547,18 @@ impl BackgroundRuntime {
 							"whether the account still lets this be done is \
 							 not known",
 						),
-						_ => refuse(
-							StatusCode::GONE,
-							"the account lets nothing be done while its \
-							 devices are off",
-						),
+						_ => {
+							let mut refused = Response::status_text(
+								StatusCode::GONE,
+								"the account lets nothing be done while its \
+								 devices are off",
+							);
+							refused
+								.parts
+								.headers
+								.set_raw(BackgroundAccount::NOT_LET, "true");
+							Ok(Err(refused))
+						}
 					};
 				};
 				let vendor = route
@@ -508,10 +578,15 @@ impl BackgroundRuntime {
 			}
 			(PartitionAction::Account, None) => {
 				if let Some(account) = account {
+					// what it writes may be the last this device sends
+					account.ask_copy(scope.store()).await?;
 					request.extensions.insert(account);
 				}
 			}
-			(PartitionAction::Account | PartitionAction::Runtime, Some(wake)) => {
+			(
+				PartitionAction::Account | PartitionAction::Runtime,
+				Some(wake),
+			) => {
 				let Some(account) = account else {
 					let table = scope.store().table::<Wake>();
 					match leave {
