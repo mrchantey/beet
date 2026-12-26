@@ -4,6 +4,7 @@
 use super::inline_record::LayeredRecord;
 use crate::prelude::*;
 use beet_core::prelude::*;
+#[cfg(feature = "json")]
 use beet_net::prelude::*;
 
 /// Answers [`ResetSpace`], [`SyncSpace`] and [`MoveUserRecords`] for the
@@ -20,6 +21,7 @@ enum SpaceOp {
 	/// runtime keeps any of the user's records.
 	Sync,
 	/// [`RuntimeSync::move_to`].
+	#[cfg(feature = "json")]
 	Move {
 		/// The host of the next.
 		host: SmolStr,
@@ -44,6 +46,7 @@ impl SpaceVerbs {
 
 	/// Move the records the user keeps with the package's runtime to another
 	/// ([`RuntimeSync::move_to`]).
+	#[cfg(feature = "json")]
 	pub(crate) fn move_records(
 		ev: On<MoveUserRecords>,
 		mut commands: Commands,
@@ -92,6 +95,7 @@ impl SpaceVerbs {
 								debug!("synced with the runtime: {report:?}");
 							}
 						}
+						#[cfg(feature = "json")]
 						SpaceOp::Move { host, is_from_copy } => {
 							let service = RecordsClient::service_at(&host)?;
 							let sync = records.runtime_sync()?;
@@ -130,6 +134,7 @@ impl SpaceVerbs {
 	/// Say where the user's `records` are now, and where a move of them was
 	/// made bring the rest together with the next, what the runtime before
 	/// changed late asked about.
+	#[cfg(feature = "json")]
 	async fn moved(
 		entity: &AsyncEntity,
 		records: &Records,
