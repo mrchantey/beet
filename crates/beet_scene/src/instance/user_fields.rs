@@ -88,24 +88,6 @@ impl UserFields {
 		.xok()
 	}
 
-	/// The fields set at [`UserReach::Site`] of the component `target`
-	/// addresses.
-	///
-	/// ## Errors
-	/// Errors where `target` names no component by its def id.
-	pub fn at(target: SceneAddress) -> Result<Self> {
-		let def = target
-			.def()
-			.cloned()
-			.ok_or_else(|| bevyhow!("`{target}` addresses no component"))?;
-		Self {
-			def,
-			reach: UserReach::Site,
-			target: Some(target),
-		}
-		.xok()
-	}
-
 	/// The patch setting `set` whole at [`UserReach::Site`], `None` where it is
 	/// empty, since nothing set is no patch.
 	pub fn patch(target: &SceneAddress, set: Map) -> Option<PatchRecord> {
@@ -139,8 +121,8 @@ impl UserFields {
 		.xok()
 	}
 
-	/// The fields `patch` sets.
-	fn of_patch(patch: Option<PatchRecord>) -> Map {
+	/// The fields `patch` sets, empty for one setting none.
+	pub fn of_patch(patch: Option<PatchRecord>) -> Map {
 		Self::of_value(patch.and_then(|patch| match patch.op() {
 			PatchOp::Set(value) => Some(value.clone()),
 			_ => None,
