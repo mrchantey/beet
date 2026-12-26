@@ -12,8 +12,10 @@ use bevy::platform::sync::Arc;
 use bevy::render::MainWorld;
 use bevy::render::camera::CameraRenderGraph;
 use bevy::render::camera::ExtractedCamera;
+use bevy::render::sync_world::RenderEntity;
 use bevy::render::view::Msaa;
 use bevy::render::view::screenshot::Screenshot;
+use bevy::window::RawHandleWrapper;
 use bevy::window::Window;
 use bevy::window::WindowFocused;
 use bevy::window::WindowOccluded;
@@ -50,6 +52,35 @@ impl SurfacePresenter {
 	/// How many frames were shown, unmoved while nothing changes.
 	pub fn frame_count(&self) -> u64 {
 		self.frames.count.load(Ordering::Relaxed)
+	}
+
+	/// Shows at least its first `count` frames one after another, the page at
+	/// rest or not, for a swapchain that shows one frame only as it is asked
+	/// for others.
+	pub fn with_first_frames(count: u64) -> Self {
+		Self {
+			frames: Arc::new(PresentedFrames {
+				first: count,
+				..default()
+			}),
+			..default()
+		}
+	}
+
+	/// Stop showing `surface`, its window taken from it and its next frame
+	/// painted into its [`PixelBuffer`], ready to be shown there or by a new
+	/// presenter. The window's swapchain is gone after the next update.
+	pub fn remove_from(surface: &mut EntityWorldMut) {
+		surface
+			.remove::<(RawHandleWrapper, Window)>()
+			.remove_with_requires::<Self>()
+			// bevy despawns the render world's half as its marker goes, among
+			// what the presenter requires, and leaves this naming it, where a
+			// marker added again panics
+			.remove::<RenderEntity>();
+		if let Some(mut buffer) = surface.get_mut::<PixelBuffer>() {
+			buffer.set_rastered(true);
+		}
 	}
 
 	/// What the render world shares.
@@ -98,7 +129,10 @@ impl SurfacePresenter {
 			}
 		}
 		for (buffer, presenter, mut camera) in surfaces.iter_mut() {
-			if !buffer.damage().is_empty() || !captures.is_empty() {
+			// one new to a page at rest has shown none of it
+			let is_unshown = presenter.is_added() && !buffer.is_unpainted();
+			if is_unshown || !buffer.damage().is_empty() || !captures.is_empty()
+			{
 				presenter.frames.owe();
 			}
 			let is_active = presenter.frames.is_owed()
@@ -118,6 +152,8 @@ impl SurfacePresenter {
 pub(crate) struct PresentedFrames {
 	is_owed: AtomicBool,
 	count: AtomicU64,
+	/// How many are each owed as the one before is shown.
+	first: u64,
 }
 
 impl PresentedFrames {
@@ -127,10 +163,10 @@ impl PresentedFrames {
 		self.is_owed.load(Ordering::Relaxed)
 	}
 
-	/// Count the frame owed as shown.
+	/// Count the frame owed as shown, another owed while they are the first.
 	pub(super) fn record_shown(&self) {
-		self.is_owed.store(false, Ordering::Relaxed);
-		self.count.fetch_add(1, Ordering::Relaxed);
+		let count = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+		self.is_owed.store(count < self.first, Ordering::Relaxed);
 	}
 
 	/// System: a surface still owed the frame its camera was active for, ie a
