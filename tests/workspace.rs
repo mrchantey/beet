@@ -122,8 +122,8 @@ async fn arranges_by_keys_and_is_found_again(
 	host.close().await;
 }
 
-/// Ending a subject changes its own view alone and leaves its user at the one
-/// still running, and its pane opens another in its place or is dismissed.
+/// Ending a subject changes its own view alone and leaves its user there,
+/// where its pane opens another in its place or is dismissed.
 async fn ends_one_and_only_its_view_changes(
 	mut host: impl SurfaceHost + ArrangedPanes,
 ) {
@@ -135,14 +135,13 @@ async fn ends_one_and_only_its_view_changes(
 	host.chord(&[Key::Shift, Key::Alt], character("w")).await;
 	host.wait_for("This has ended.").await;
 	host.count_text("This has ended.").await.xpect_eq(1);
-	host.wait_for_arrangement("Echo* Pattern").await;
+	host.wait_for_arrangement("Echo Pattern*").await;
 	host.click_text("Open another").await;
 	host.wait_for_absence("This has ended.").await;
 	host.wait_for_arrangement("Echo Pattern*").await;
 	host.chord(&[Key::Shift, Key::Alt], character("w")).await;
 	host.wait_for("This has ended.").await;
-	host.wait_for_arrangement("Echo* Pattern").await;
-	host.chord(&[Key::Alt], Key::ArrowRight).await;
+	host.wait_for_arrangement("Echo Pattern*").await;
 	host.chord(&[Key::Alt], character("w")).await;
 	host.wait_for_arrangement("Echo*").await;
 	// and by a pointer alone

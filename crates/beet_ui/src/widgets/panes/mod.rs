@@ -33,7 +33,8 @@
 //!
 //! A pane whose subject is gone stays where it is and shows its
 //! [`WithoutSubject`], where a document says so and offers what may be done
-//! about it, in place of its [`WithSubject`].
+//! about it, in place of its [`WithSubject`]. After its [`PaneBody`] that is a
+//! `Tab` from where its user was left.
 //!
 //! | Keys | Intent | Does |
 //! | --- | --- | --- |

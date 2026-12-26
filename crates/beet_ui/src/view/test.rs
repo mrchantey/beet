@@ -480,49 +480,31 @@ fn a_view_outlives_its_subject() {
 	desk.host.frame_plain().xpect_contains("[pixels]");
 }
 
-/// The focus of a view whose subject goes passes to a live view of its own
-/// surface, one holding its lease ahead of an older one, and stays put once
-/// none is left.
+/// What is still typed at a subject as it goes reaches no other, the focus
+/// staying where it was and the neighbor keeping its lease and its size.
 #[beet_core::test]
-fn focus_passes_from_a_gone_subject() {
-	const THREE: &str = r#"
-<PatternView {View{subject:"pattern"}}/>
-<PatternView {View{subject:"other"}}/>
-<EchoView {View{subject:"echo"}}/>
-"#;
+fn focus_stays_where_a_subject_went() {
 	let mut desk = Desk::new();
 	let (surface, echo, pattern) = (desk.panel, desk.echo, desk.pattern);
-	let other = desk
-		.world()
-		.spawn((
-			PatternSubject,
-			Subject::new(Rkey::parse("other").unwrap()),
-			SubjectOwner(Caller::Package),
-		))
-		.id();
-	for surface in desk.surfaces() {
-		desk.open(surface, THREE);
-	}
-	let terminal = desk.host.host;
-	let elsewhere = desk.view(terminal, other);
-	desk.world().entity_mut(elsewhere).insert(Focus);
+	desk.open(surface, PANES);
 	let echo_view = desk.take(surface, echo);
-	let other_view = desk.view(surface, other);
 	let gone = desk.take(surface, pattern);
-	desk.focused(surface).xpect_eq(Some(gone));
-
 	desk.world().entity_mut(pattern).despawn();
 	desk.settle();
-	desk.focused(surface).xpect_eq(Some(echo_view));
-	desk.focused(terminal).xpect_eq(Some(elsewhere));
-
-	desk.world().entity_mut(echo).despawn();
-	desk.settle();
-	desk.focused(surface).xpect_eq(Some(other_view));
-
-	desk.world().entity_mut(other).despawn();
-	desk.settle();
-	desk.focused(surface).xpect_eq(Some(other_view));
+	desk.focused(surface).xpect_eq(Some(gone));
+	for (key_code, key, text) in [
+		(KeyCode::KeyA, Key::Character("a".into()), "a"),
+		(KeyCode::Enter, Key::Enter, "\n"),
+		(KeyCode::KeyB, Key::Character("b".into()), "b"),
+	] {
+		desk.press(surface, key_code, key, text);
+	}
+	desk.focused(surface).xpect_eq(Some(gone));
+	desk.world()
+		.entity(echo_view)
+		.contains::<LeaseHolderOf>()
+		.xpect_true();
+	desk.typed().xpect_eq("");
 }
 
 /// The box of the view holding the lease is offered in the subject's own
