@@ -45,6 +45,16 @@ pub trait EnvironmentEngineProvider: 'static + Send + Sync {
 		spec: &EnvironmentSpec,
 		process: &ChildProcess,
 	) -> SendBoxedFuture<Result<EnvironmentProcess>>;
+
+	/// Starts `process` inside `spec` on a pseudoterminal of `size`, its
+	/// controlling terminal, never asked of an engine whose limits say it
+	/// carries none ([`EngineLimits::no_terminal`]).
+	fn start_pty(
+		&self,
+		spec: &EnvironmentSpec,
+		process: &ChildProcess,
+		size: PtySize,
+	) -> SendBoxedFuture<Result<PtyProcess>>;
 }
 
 impl core::fmt::Debug for EnvironmentEngine {
@@ -106,6 +116,25 @@ impl EnvironmentEngine {
 	) -> Result<EnvironmentProcess> {
 		self.limits().refuse(spec)?;
 		self.provider.start(spec, process).await
+	}
+
+	/// Starts `process` inside `spec` on a pseudoterminal of `size`, ie a
+	/// shell, refusing what the engine cannot carry, a terminal among it.
+	pub async fn start_pty(
+		&self,
+		spec: &EnvironmentSpec,
+		process: &ChildProcess,
+		size: PtySize,
+	) -> Result<PtyProcess> {
+		let limits = self.limits();
+		limits.refuse(spec)?;
+		if limits.no_terminal {
+			bevybail!(
+				"environment {} asks what its engine cannot carry: a terminal",
+				spec.name()
+			);
+		}
+		self.provider.start_pty(spec, process, size).await
 	}
 
 	/// Builds `spec` where it is built, then proves every tool and device it
@@ -183,6 +212,9 @@ pub struct EngineLimits {
 	pub no_device: bool,
 	/// Subordinate ids cannot be mapped ([`UserIds::Subordinate`]).
 	pub no_subordinate_ids: bool,
+	/// A process cannot be started on a pseudoterminal
+	/// ([`EnvironmentEngine::start_pty`]).
+	pub no_terminal: bool,
 }
 
 impl EngineLimits {

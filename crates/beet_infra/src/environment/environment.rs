@@ -40,8 +40,12 @@ use beet_net::prelude::*;
 ///
 /// A path is shared at the path it has on the machine, so a runner is one tree
 /// at one path in every environment and a link in a message still opens.
+///
+/// A [`PtySession`] opened beneath it runs in it, on its engine
+/// ([`EnvironmentEngine::start_pty`]).
 #[derive(Debug, Clone, Default, SetWith, Component, Reflect)]
 #[reflect(Component, Default)]
+#[require(PtyLauncher = Environment::pty_launcher())]
 pub struct Environment {
 	/// Names the environment in a refusal, and the image a built engine tags.
 	#[set_with(into)]
@@ -123,6 +127,18 @@ pub enum UserIds {
 }
 
 impl Environment {
+	/// Starts each PTY session opened beneath an environment in it.
+	fn pty_launcher() -> PtyLauncher {
+		PtyLauncher::new(|entity, process, size| async move {
+			let (spec, engine) = entity
+				.with_state::<EnvironmentQuery, _>(|entity, query| {
+					query.resolve(entity)
+				})
+				.await??;
+			engine.start_pty(&spec, &process, size).await
+		})
+	}
+
 	/// An environment with nothing shared and the network closed.
 	pub fn new(name: impl Into<SmolStr>, home: AbsPath) -> Self {
 		Self::default().with_name(name).with_home(home)

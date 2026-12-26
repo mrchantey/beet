@@ -1,6 +1,5 @@
 //! [`TerminalUser`]: the account of whoever is at a terminal.
 use crate::prelude::*;
-use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -12,7 +11,7 @@ use beet_net::prelude::*;
 /// them, so they are opened only where:
 ///
 /// - the package signs its user in, declaring an `<AtprotoSignInRoutes/>`;
-/// - every server running is the operator's own ([`OWN`](Self::OWN)). One
+/// - every server running is the operator's own ([`SoleUser`]). One
 ///   that serves anybody else, ie `--server=http,tui`, shows its pages to
 ///   them too, so the terminal beside it stays a visitor's.
 ///
@@ -20,22 +19,13 @@ use beet_net::prelude::*;
 #[derive(SystemParam)]
 pub(crate) struct TerminalUser<'w, 's> {
 	asks: Query<'w, 's, (), With<SignInAsks>>,
-	servers: Query<'w, 's, &'static RunningSet<Request, Response>>,
+	sole_user: SoleUser<'w, 's>,
 }
 
 impl TerminalUser<'_, '_> {
-	/// The label of each server only the operator of the process reaches.
-	const OWN: [&'static str; 3] = ["tui", "cli", "repl"];
-
 	/// Whether the package signs its user in and nobody else is served.
-	fn is_one_person(&self) -> bool { !self.asks.is_empty() && self.is_own() }
-
-	/// Whether every server running is the operator's own.
-	fn is_own(&self) -> bool {
-		self.servers
-			.iter()
-			.flat_map(RunningSet::running)
-			.all(|label| Self::OWN.contains(&label.as_str()))
+	fn is_one_person(&self) -> bool {
+		!self.asks.is_empty() && self.sole_user.is_served()
 	}
 
 	/// Open the account and home of whoever is at the terminal, before its
@@ -92,7 +82,7 @@ impl TerminalUser<'_, '_> {
 		sign_in: Res<UserSignIn>,
 		mut commands: Commands,
 	) {
-		if user.is_own() || !sign_in.is_terminal() {
+		if user.sole_user.is_served() || !sign_in.is_terminal() {
 			return;
 		}
 		warn!(
@@ -112,6 +102,7 @@ impl TerminalUser<'_, '_> {
 mod test {
 	use super::*;
 	use crate::launch::test_package;
+	use beet_action::prelude::*;
 
 	/// A package's terminal, its user kept in `store` and their home in
 	/// memory.

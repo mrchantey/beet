@@ -47,6 +47,9 @@ impl Plugin for NetPlugin {
 		// whoever carries a runtime's mail, ie `<SesMail from="hi@example.com"/>`
 		#[cfg(feature = "std")]
 		app.install_types::<MailPlugin>();
+		// a program's sessions ended with the runtime holding them
+		#[cfg(all(feature = "std", feature = "json"))]
+		app.install_types::<PtySessionPlugin>();
 		#[cfg(feature = "vault")]
 		app.install_types::<SecretsPlugin>();
 		// a package's runtime key, so a stack declares `<RuntimeKey/>` and a
