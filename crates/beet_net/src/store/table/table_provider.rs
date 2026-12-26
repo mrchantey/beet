@@ -179,6 +179,11 @@ pub trait TableProvider: StoreBackend {
 	/// one kept beside them for a device's own sake has no place here.
 	fn is_records_only(&self) -> bool { false }
 
+	/// Whether a user's record of a collection `kept="runtime"` is written
+	/// here ([`RecordsKept::Runtime`]): in a device's copy, which is synced with
+	/// the runtime's, and never in an account's own space.
+	fn keeps_runtime_records(&self) -> bool { !self.is_records_only() }
+
 	/// Whether `event` is of a blob these tables are kept in, which a watcher
 	/// of the blob store around them does not take for content. None for a
 	/// backend keeping no blobs.
