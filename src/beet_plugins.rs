@@ -506,6 +506,17 @@ fn tui_server_plugin(app: &mut App) {
 	app.install_types::<(CharcellTuiPlugin, NavigatorPlugin, PageHostPlugin)>();
 }
 
+#[cfg(all(
+	test,
+	not(target_arch = "wasm32"),
+	feature = "window",
+	feature = "testing",
+	feature = "pty_view",
+	not(feature = "winit")
+))]
+#[path = "terminal_costs.rs"]
+mod terminal_costs;
+
 /// A page presented as a window presents it, driven by the messages a window
 /// writes: in a real window of winit's own event loop, on whatever display the
 /// environment names, and offscreen on an image.

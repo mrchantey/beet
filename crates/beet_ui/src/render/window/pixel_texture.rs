@@ -175,6 +175,7 @@ fn upload_surfaces(
 	queue: Res<RenderQueue>,
 	mut commands: Commands,
 ) -> Result {
+	let costs = main_world.get_resource::<SurfaceCosts>().cloned();
 	let surfaces =
 		surfaces.get_or_insert_with(|| PresentedSurfaces::new(&mut main_world));
 	for (render_entity, mut buffer, presenter, camera) in
@@ -198,6 +199,11 @@ fn upload_surfaces(
 			);
 		}
 		let damage = buffer.take_damage();
+		let start = Instant::now();
+		let bytes = damage
+			.iter()
+			.map(|region| (region.width() * region.height() * 4) as usize)
+			.sum::<usize>();
 		match textures.get(render_entity) {
 			Ok(texture) if texture.size == buffer.size() => {
 				for region in damage {
@@ -217,6 +223,12 @@ fn upload_surfaces(
 				texture.upload(&queue, &buffer, whole);
 				commands.entity(render_entity).insert(texture);
 			}
+		}
+		if let Some(costs) = &costs {
+			costs.add(|costs| {
+				costs.upload += start.elapsed();
+				costs.bytes += bytes;
+			});
 		}
 	}
 	OK
