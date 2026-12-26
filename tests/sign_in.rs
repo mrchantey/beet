@@ -633,7 +633,9 @@ async fn a_club_is_joined_and_moderated(driver: Driver) {
 	host.click_text("Join").await;
 	host.wait_for("You are in Garden club: member").await;
 	host.click_text("Report").await;
-	fill(&mut host, "What is wrong", "spam again").await;
+	host.wait_for("Report to Garden club").await;
+	host.click_control("What is wrong").await;
+	host.type_text("spam again").await;
 	host.click_text("Report to Garden club").await;
 	host.wait_for("The moderators of Garden club will look at it")
 		.await;
