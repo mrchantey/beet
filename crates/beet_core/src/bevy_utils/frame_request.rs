@@ -118,8 +118,9 @@ impl FrameWaker {
 		self.requests.clear();
 	}
 
-	/// Wakes the runner for the frames requested this update.
-	pub(crate) fn wake_on_request(
+	/// System: wakes the runner for the frames requested this update. It runs
+	/// in [`Last`], so a system requesting one there is ordered before it.
+	pub fn wake_on_request(
 		mut requests: MessageReader<RequestFrame>,
 		waker: Res<Self>,
 	) {

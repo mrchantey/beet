@@ -1,4 +1,4 @@
-//! [`OpenedTo`], who may start something of the runtime's own over a route.
+//! [`OpenedTo`], who may use what is the machine's own over a route.
 use super::CallerAccessResolver;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -29,8 +29,9 @@ impl OpenedTo {
 			matches!(grantee, Grantee::Anyone | Grantee::Author)
 		}) {
 			bevybail!(
-				"this is opened by an owner it then answers, and `{grantee}` \
-				 names none: write `signed-in`, `members` or a role"
+				"a route handing its caller something of the machine answers \
+				 that caller alone, and `{grantee}` names none: write \
+				 `signed-in`, `members` or a role"
 			);
 		}
 		Self(grants).xok()
@@ -82,7 +83,7 @@ impl OpenedTo {
 			true => caller.xok(),
 			false => Err(HttpError::new(
 				StatusCode::FORBIDDEN,
-				format!("{caller} may open nothing here"),
+				format!("{caller} may not use this"),
 			)
 			.into()),
 		}
