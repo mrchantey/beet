@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::input::ButtonState;
+use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
 use bevy::input::keyboard::KeyboardInput;
 
@@ -90,7 +91,9 @@ impl SurfaceModifiers {
 	/// Tracks `key` where it is a modifier, answering whether it is one.
 	pub fn track(&mut self, key: &KeyboardInput) -> bool {
 		let held = self.0.entry(key.window).or_default();
-		let pressed = key.state == ButtonState::Pressed;
+		// AltGr chooses a character, which the key pressed with it then types
+		let pressed = key.state == ButtonState::Pressed
+			&& key.logical_key != Key::AltGraph;
 		match key.key_code {
 			KeyCode::SuperLeft | KeyCode::SuperRight => held.command = pressed,
 			code => match modifier_named(code) {
@@ -137,5 +140,35 @@ fn modifier_named(code: KeyCode) -> Option<Modifiers> {
 		KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(Modifiers::SHIFT),
 		KeyCode::AltLeft | KeyCode::AltRight => Some(Modifiers::ALT),
 		_ => None,
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// AltGr chooses the character of the key pressed with it, which types
+	/// as itself, where Alt is a modifier of it.
+	#[beet_core::test]
+	fn altgr_is_no_alt() {
+		for (logical_key, is_held) in [(Key::Alt, true), (Key::AltGraph, false)]
+		{
+			let mut modifiers = SurfaceModifiers::default();
+			let window = Entity::PLACEHOLDER;
+			modifiers
+				.track(&KeyboardInput {
+					key_code: KeyCode::AltRight,
+					logical_key,
+					state: ButtonState::Pressed,
+					text: None,
+					repeat: false,
+					window,
+				})
+				.xpect_true();
+			modifiers
+				.held(window)
+				.contains(Modifiers::ALT)
+				.xpect_eq(is_held);
+		}
 	}
 }

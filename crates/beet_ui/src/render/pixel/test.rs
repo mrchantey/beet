@@ -410,6 +410,22 @@ fn every_change_reaches_a_still_page() {
 				.unwrap()
 				.set_cursor(Some(UVec2::X));
 		}),
+		("a view's own grid", |world, _| {
+			let details = tagged(world, "details");
+			world.entity_mut(details).insert(
+				CellGrid::new(UVec2::new(4, 2))
+					.with_cursor(Some(UVec2::new(3, 1))),
+			);
+		}),
+		("selection", |world, _| {
+			let details = tagged(world, "details");
+			let mut grid = world.get_mut::<CellGrid>(details).unwrap();
+			*grid = grid.clone().with_selection(Some((UVec2::ZERO, UVec2::X)));
+		}),
+		("its subject's grid again", |world, _| {
+			let details = tagged(world, "details");
+			world.entity_mut(details).remove::<CellGrid>();
+		}),
 		("no subject", |world, _| {
 			let details = tagged(world, "details");
 			world.entity_mut(details).remove::<SubjectRef>();

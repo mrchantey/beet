@@ -36,6 +36,13 @@ impl SubjectOwner {
 	pub fn admits(&self, caller: &Caller) -> bool { caller.is_owner(&self.0) }
 }
 
+/// On a [`Subject`] its owner alone may watch, ie one showing whatever they
+/// type: a view shows it only while its owner is at the view's surface, and
+/// says it is gone at any other, as of a subject that never was.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct PrivateSubject;
+
 /// The size the box of the view holding a [`Subject`]'s lease has room for,
 /// in cells where the subject gives a [`CellGrid`](crate::prelude::CellGrid)
 /// and in pixels where it gives a [`PixelFrame`](crate::prelude::PixelFrame).

@@ -59,6 +59,27 @@ impl SubjectRef {
 	pub fn subject(&self) -> Entity { self.0 }
 }
 
+/// How much there is to scroll to beside what a [`View`] shows, on one that
+/// keeps its own place in its subject's history, in rows.
+///
+/// The wheel over a view with room its way is the view's, told to it as a
+/// `ViewPointer`, and the page's everywhere else.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct ViewHistory {
+	/// The rows before its first.
+	pub above: u32,
+	/// The rows after its last.
+	pub below: u32,
+}
+
+/// On a [`View`] whose last press became a drag its kind acted on, ie text
+/// selected, so letting go is no click on it and takes no lease. Its kind
+/// inserts it as the drag begins, and it goes once the button is up.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct ViewDrag;
+
 /// Every view showing a [`Subject`], on whatever surface. None is despawned
 /// with it.
 #[derive(Debug, Default, Clone, Deref, Component, Reflect)]
@@ -67,12 +88,12 @@ impl SubjectRef {
 pub struct SubjectRefs(Vec<Entity>);
 
 /// Observer: a view finds the subject its key names, forgetting the one it
-/// showed.
+/// showed. A private one is [shown apart](show_private_subjects).
 pub(super) fn find_subject(
 	ev: On<Insert<View>>,
 	views: Query<&View>,
 	shown: Query<&SubjectRef>,
-	subjects: Query<(Entity, &Subject)>,
+	subjects: Query<(Entity, &Subject), Without<PrivateSubject>>,
 	mut commands: Commands,
 ) -> Result {
 	let key = &views.get(ev.entity)?.subject;
@@ -104,6 +125,7 @@ pub(super) fn find_subject(
 pub(super) fn find_views(
 	ev: On<Insert<Subject>>,
 	subjects: Query<(Entity, &Subject)>,
+	private: Query<(), With<PrivateSubject>>,
 	views: Query<(Entity, &View, Option<&SubjectRef>)>,
 	mut commands: Commands,
 ) -> Result {
@@ -117,6 +139,9 @@ pub(super) fn find_views(
 			subject.key
 		);
 	}
+	if private.contains(ev.entity) {
+		return OK;
+	}
 	for (view, ..) in views.iter().filter(|(_, view, shown)| {
 		view.subject.as_ref() == Some(&subject.key)
 			&& *shown != Some(&SubjectRef(ev.entity))
@@ -126,6 +151,35 @@ pub(super) fn find_views(
 		view.try_insert(SubjectRef(ev.entity));
 	}
 	OK
+}
+
+/// System: each view naming a [`PrivateSubject`] shows it while its owner is
+/// at the view's surface, which a page is only once it is there.
+pub(super) fn show_private_subjects(
+	private: Populated<(Entity, &Subject, &SubjectOwner), With<PrivateSubject>>,
+	views: Query<(Entity, &View, Option<&SubjectRef>)>,
+	leases: LeaseQuery,
+	mut commands: Commands,
+) {
+	for (view, named, shown) in views.iter() {
+		let Some((subject, _, owner)) =
+			private.iter().find(|(_, subject, _)| {
+				Some(&subject.key) == named.subject.as_ref()
+			})
+		else {
+			continue;
+		};
+		let is_admitted = owner.admits(&leases.caller(view));
+		if is_admitted == (shown == Some(&SubjectRef(subject))) {
+			continue;
+		}
+		let mut view = commands.entity(view);
+		ElementStateMap::queue_set(&mut view, View::NO_SUBJECT, !is_admitted);
+		match is_admitted {
+			true => view.try_insert(SubjectRef(subject)),
+			false => view.try_remove::<SubjectRef>(),
+		};
+	}
 }
 
 /// Observer: a view whose subject went says so, in the frame it went.
