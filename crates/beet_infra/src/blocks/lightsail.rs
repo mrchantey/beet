@@ -84,15 +84,6 @@ pub struct LightsailBlock {
 	/// merged in at render time.
 	#[serde(default)]
 	bootstrap: BootstrapConfig,
-	/// Hostnames Caddy serves over HTTPS, with automatic Let's Encrypt
-	/// certificates, that this block publishes no record for: its
-	/// [`CaddyHost`] children the stage names, served ahead of the
-	/// [`dns`](Self::with_dns) authorities. With neither, the runtime's own
-	/// port is opened for plain HTTP.
-	#[get(skip)]
-	#[serde(default)]
-	#[set_with(skip)]
-	hosts: Vec<SmolStr>,
 	/// AWS availability zone. Defaults to the stack's region with suffix 'a', ie `us-west-2a`.
 	#[set_with(unwrap_option, into)]
 	availability_zone: Option<SmolStr>,
@@ -131,7 +122,6 @@ impl Default for LightsailBlock {
 	fn default() -> Self {
 		Self {
 			label: "main-lightsail".into(),
-			hosts: Vec::new(),
 			availability_zone: None,
 			blueprint_id: "amazon_linux_2023".into(),
 			bundle_id: "nano_3_0".into(),
@@ -148,67 +138,10 @@ impl Default for LightsailBlock {
 	}
 }
 
-/// A hostname a box's Caddy serves that the box publishes no record for,
-/// declared as a child of the [`LightsailBlock`]: a host another compute
-/// answers at this stage, kept while a rollback may move its record back,
-/// since a change to the Caddyfile's names changes the box's `user_data`
-/// and so replaces it. A host naming a [`stage`](Self::stage) is served at
-/// that stage alone, as a [`DnsRecord`] is published.
-///
-/// ```bsx
-/// <LightsailBlock allow_ssh=true>
-/// 	<CaddyHost authority="example.org" stage="prod"/>
-/// 	<DnsRecord authority="app.example.org" stage="prod"/>
-/// </LightsailBlock>
-/// ```
-#[derive(Debug, Default, Clone, Component, Reflect)]
-#[reflect(Component, Default)]
-pub struct CaddyHost {
-	/// Fully-qualified hostname, eg `example.org`.
-	pub authority: SmolStr,
-	/// The one stage that serves this host, every stage when absent.
-	pub stage: Option<StageName>,
-}
-
-/// What a [`LightsailBlock`]'s stage serves beneath it: the [`DnsRecord`]
-/// children it publishes and the [`CaddyHost`] children it serves without
-/// one.
-#[derive(SystemParam)]
-pub struct LightsailHosts<'w, 's> {
-	records: DnsRecords<'w, 's>,
-	stacks: StackQuery<'w, 's>,
-	children: Query<'w, 's, &'static Children>,
-	hosts: Query<'w, 's, &'static CaddyHost>,
-}
-
-impl LightsailHosts<'_, '_> {
-	/// The [`CaddyHost`] authorities beneath `block` its stack's stage
-	/// serves, in declaration order.
-	pub fn served(&self, block: Entity) -> Vec<SmolStr> {
-		let stack = self.stacks.resolve(block);
-		self.children
-			.get(block)
-			.into_iter()
-			.flatten()
-			.filter_map(|child| self.hosts.get(*child).ok())
-			.filter(|host| {
-				host.stage
-					.as_ref()
-					.is_none_or(|stage| stage == stack.stage())
-			})
-			.map(|host| host.authority.clone())
-			.collect()
-	}
-}
-
 impl LightsailBlock {
 	/// The Caddy release installed as the TLS terminator, pinned so a box built
 	/// today and a box built next month are the same box. Bump deliberately.
 	pub const CADDY_VERSION: &'static str = "2.11.4";
-
-	/// The managed policy the box's runtime user is attached to, rendered
-	/// untyped since no binding is generated for it.
-	const RUNTIME_POLICY_TYPE: &'static str = "aws_iam_policy";
 
 	/// How many CONSECUTIVE passes the release gate needs before it calls a box
 	/// served.
@@ -247,7 +180,7 @@ impl LightsailBlock {
 
 	/// The pointer's variable naming the runtime's blob in the package
 	/// bucket, the file the unit downloads and runs.
-	pub const RUNTIME_KEY_VAR: &'static str = "BEET_RUNTIME_KEY";
+	pub const RUNTIME_BLOB_VAR: &'static str = "BEET_RUNTIME_BLOB";
 
 	/// The box's machine bucket, ie `beet-site--prod--main-lightsail-machine`:
 	/// what the box needs before beet runs and keeps across a rebuild, its
@@ -259,11 +192,11 @@ impl LightsailBlock {
 
 	/// The bootstrap pointer for `served`: the release this box runs, its
 	/// package uri and the cid it must hash to, as the launch parses them
-	/// ([`BootstrapConfig::to_env`]), and [`RUNTIME_KEY_VAR`] naming its
+	/// ([`BootstrapConfig::to_env`]), and [`RUNTIME_BLOB_VAR`] naming its
 	/// runtime's blob, an env file one shell `.` and one systemd
 	/// `EnvironmentFile=` both read.
 	///
-	/// [`RUNTIME_KEY_VAR`]: Self::RUNTIME_KEY_VAR
+	/// [`RUNTIME_BLOB_VAR`]: Self::RUNTIME_BLOB_VAR
 	///
 	/// ## Errors
 	/// Errors when the release ships no runtime for this box.
@@ -275,7 +208,7 @@ impl LightsailBlock {
 			.to_env()
 			.into_iter()
 			.chain([(
-				SmolStr::from(Self::RUNTIME_KEY_VAR),
+				SmolStr::from(Self::RUNTIME_BLOB_VAR),
 				SmolStr::from(ServedRelease::blob_key(&blob).as_str()),
 			)])
 			.map(|(key, value)| {
@@ -351,43 +284,30 @@ impl LightsailBlock {
 		self
 	}
 
-	/// Serve `host` through Caddy with no record published for it (repeatable,
-	/// see [`hosts`](Self::hosts)).
-	pub fn with_host(mut self, host: impl Into<SmolStr>) -> Self {
-		self.hosts.push(host.into());
-		self
-	}
-
 	/// This block as its stage publishes it: its own records, then the
-	/// [`DnsRecord`] children of `entity` the stage names, and the
-	/// [`CaddyHost`] children it names.
+	/// [`DnsRecord`] children of `entity` the stage names.
 	pub fn published(
 		&self,
-		hosts: &LightsailHosts,
+		records: &DnsRecords,
 		entity: Entity,
 	) -> Result<Self> {
-		let block = hosts
-			.served(entity)
-			.into_iter()
-			.fold(self.clone(), Self::with_host);
-		hosts
-			.records
+		records
 			.of(entity)?
 			.into_iter()
-			.fold(block, Self::with_dns)
+			.fold(self.clone(), Self::with_dns)
 			.xok()
 	}
 
-	/// Every hostname Caddy serves, each [`host`](Self::with_host) and
-	/// [`dns`](Self::with_dns) authority, sorted and unique so a host moving
-	/// between the two leaves the Caddyfile, and with it the box, as it was.
-	/// Non-empty means Caddy terminates TLS on 80/443 and the runtime's port
-	/// stays private.
+	/// Every hostname Caddy serves, each [`dns`](Self::with_dns) authority,
+	/// sorted and unique so a reordering leaves the Caddyfile, and with it
+	/// the box, as it was. Non-empty means Caddy terminates TLS on 80/443,
+	/// with automatic Let's Encrypt certificates, and the runtime's port
+	/// stays private; with none that port is opened for plain HTTP.
 	fn caddy_hostnames(&self) -> Vec<&SmolStr> {
 		let mut hostnames = self
-			.hosts
+			.dns
 			.iter()
-			.chain(self.dns.iter().map(|dns| dns.authority()))
+			.map(|dns| dns.authority())
 			.collect::<Vec<_>>();
 		hostnames.sort();
 		hostnames.dedup();
@@ -975,12 +895,12 @@ if ! aws s3 cp --no-progress "s3://__MACHINE__/__POINTER__" "$tmp/release.env" >
 	echo "beet: no release pointer at s3://__MACHINE__/__POINTER__, keeping the installed binary" >&2
 elif ! . "$tmp/release.env"; then
 	echo "beet: release pointer is unreadable, keeping the installed binary" >&2
-elif [ -z "${__RUNTIME_KEY_VAR__:-}" ]; then
+elif [ -z "${__RUNTIME_BLOB_VAR__:-}" ]; then
 	# guarded: under `set -u` a bare expansion of a missing var would abort the
 	# whole script instead of landing here
-	echo "beet: release pointer names no __RUNTIME_KEY_VAR__, keeping the installed binary" >&2
-elif ! aws s3 cp --no-progress __PACKAGE_ARGS__"s3://__BUCKET__/$__RUNTIME_KEY_VAR__" "$tmp/app" >&2; then
-	echo "beet: cannot download $__RUNTIME_KEY_VAR__, keeping the installed binary" >&2
+	echo "beet: release pointer names no __RUNTIME_BLOB_VAR__, keeping the installed binary" >&2
+elif ! aws s3 cp --no-progress __PACKAGE_ARGS__"s3://__BUCKET__/$__RUNTIME_BLOB_VAR__" "$tmp/app" >&2; then
+	echo "beet: cannot download $__RUNTIME_BLOB_VAR__, keeping the installed binary" >&2
 else
 	# staged in the destination directory then renamed, so the swap is atomic
 	# and never truncates an inode something is still executing
@@ -1004,7 +924,7 @@ touch /etc/__APP__/release.env
 				("__BUCKET__", &package.name),
 				("__MACHINE__", &self.machine_bucket(stack)),
 				("__POINTER__", Self::RELEASE_POINTER),
-				("__RUNTIME_KEY_VAR__", Self::RUNTIME_KEY_VAR),
+				("__RUNTIME_BLOB_VAR__", Self::RUNTIME_BLOB_VAR),
 			],
 		)
 		.xok()
@@ -1378,7 +1298,7 @@ impl LightsailBlock {
 		mut scopes: AncestorQuery<&mut RenderScope>,
 		stacks: StackQuery,
 		blocks: Query<(Entity, &LightsailBlock)>,
-		hosts: LightsailHosts,
+		records: DnsRecords,
 		package_stores: PackageStoreQuery,
 		reads: ReadsSecretsQuery,
 		reaches: ReachesQuery,
@@ -1388,7 +1308,7 @@ impl LightsailBlock {
 			let Ok(mut scope) = scopes.get_mut(entity) else {
 				continue;
 			};
-			let block = match block.published(&hosts, entity) {
+			let block = match block.published(&records, entity) {
 				Ok(block) => block,
 				Err(err) => {
 					scope.error(bevyhow!(
@@ -1500,12 +1420,10 @@ impl LightsailBlock {
 		// One least-privilege policy naming exactly the resources this box
 		// uses, managed rather than inline: a user's inline policies share
 		// 2048 bytes, which a box reaching an old backend and its successor
-		// at once exceeds, and a managed one holds 6144. Lightsail cannot carry an IAM role (a hard service limit, which is
-		// why this block issues a static key at all), so the key is the whole
-		// security boundary and its scope is the only thing that bounds a
-		// compromise. It previously carried `AmazonS3FullAccess` +
-		// `AmazonDynamoDBFullAccess`, ie every bucket and every table in the
-		// account, readable from the metadata service and from the unit file.
+		// at once exceeds, and a managed one holds 6144. Lightsail cannot
+		// carry an IAM role (a hard service limit, which is why this block
+		// issues a static key at all), so the key is the whole security
+		// boundary and its scope is the only thing that bounds a compromise.
 		//
 		// IAM Roles Anywhere would retire the static key entirely, but it needs a
 		// CA, cert issuance and renewal, and a credential helper on a box that is
@@ -1513,34 +1431,31 @@ impl LightsailBlock {
 		// and roll carry the weight instead.
 		let policy_ident =
 			stack.resource_ident(self.build_label("runtime-policy"));
-		let policy_label = policy_ident.label().to_string();
-		config.add_untyped_resource(
-			Self::RUNTIME_POLICY_TYPE,
-			&policy_label,
-			&value!({
-				"name": (policy_ident.primary_identifier().to_string()),
-				"policy": (self.runtime_policy(
-					stack,
-					package,
-					access,
-					&secrets
-						.iter()
-						.map(ReadSecret::secret)
-						.chain(self.ssh_host(stack).host_secrets())
-						.collect::<Vec<_>>(),
-				)?),
-				"tags": (Value::from_serde(stack.tags())?)
-			}),
-		)?;
 		let policy = terra::ResourceDef::new_secondary(
+			policy_ident.clone(),
+			AwsIamPolicyDetails {
+				name: Some(policy_ident.primary_identifier().clone()),
+				policy: self
+					.runtime_policy(
+						stack,
+						package,
+						access,
+						&secrets
+							.iter()
+							.map(ReadSecret::secret)
+							.chain(self.ssh_host(stack).host_secrets())
+							.collect::<Vec<_>>(),
+					)?
+					.into(),
+				tags: Some(stack.tags()),
+				..default()
+			},
+		);
+		let policy_attachment = terra::ResourceDef::new_secondary(
 			stack.resource_ident(self.build_label("runtime-policy-attachment")),
 			AwsIamUserPolicyAttachmentDetails {
 				user: user_name_ref.clone().into(),
-				policy_arn: format!(
-					"${{{}.{policy_label}.arn}}",
-					Self::RUNTIME_POLICY_TYPE
-				)
-				.into(),
+				policy_arn: policy.field_ref("arn").into(),
 				..default()
 			},
 		);
@@ -1650,7 +1565,7 @@ impl LightsailBlock {
 				// its host key, so a refused policy fails the apply before a
 				// replacement box exists
 				depends_on: Some(
-					[log_group.address(), policy.address()]
+					[log_group.address(), policy_attachment.address()]
 						.into_iter()
 						.chain(secrets.iter().filter_map(|secret| {
 							secret.parameter_address(stack)
@@ -1711,6 +1626,7 @@ impl LightsailBlock {
 		config
 			.add_resource(&user)?
 			.add_resource(&policy)?
+			.add_resource(&policy_attachment)?
 			.add_resource(&access_key)?
 			.xmap(|config| {
 				// roll on the deploy-scoped trigger declared above
@@ -2101,49 +2017,6 @@ mod tests {
 			.xpect_contains("\"example.org\"");
 	}
 
-	/// A `CaddyHost` child is served and publishes no record, so a host
-	/// moving between it and a `DnsRecord`, to another compute or back,
-	/// leaves the Caddyfile, and with it the box, as it was; one naming
-	/// another stage is not served.
-	#[cfg(feature = "cloudflare_dns")]
-	#[beet_core::test]
-	fn serves_a_host_it_publishes_no_record_for() {
-		let json = |stage: &str, published: bool| {
-			RenderScope::test_json_staged("example.org", stage, |parent| {
-				parent.spawn(PackageStoreBlock::test_store());
-				let mut block =
-					parent.spawn((LightsailBlock::default(), children![
-						DnsRecord {
-							authority: "app.example.org".into(),
-							..default()
-						},
-					]));
-				match published {
-					true => block.with_child(DnsRecord {
-						authority: "example.org".into(),
-						stage: Some(StageName::PROD),
-						..default()
-					}),
-					false => block.with_child(CaddyHost {
-						authority: "example.org".into(),
-						stage: Some(StageName::PROD),
-					}),
-				};
-			})
-		};
-		json("prod", false)
-			.xpect_contains("app.example.org, example.org {")
-			.xnot()
-			.xpect_contains("\"example.org\"");
-		json("prod", true)
-			.xpect_contains("app.example.org, example.org {")
-			.xpect_contains("\"example.org\"");
-		json("dev", false)
-			.xpect_contains("app.example.org {")
-			.xnot()
-			.xpect_contains("example.org, ");
-	}
-
 	/// A code-only deploy renders the SAME box, so terraform plans no change to
 	/// the instance and the running unit is rolled onto the new binary instead
 	/// (`<LightsailRelease/>`).
@@ -2358,7 +2231,7 @@ mod tests {
 			.xpect_contains(&format!(
 				"aws s3 cp --no-progress \"s3://{}/${}\"",
 				PackageStoreBlock::TEST_BUCKET,
-				LightsailBlock::RUNTIME_KEY_VAR
+				LightsailBlock::RUNTIME_BLOB_VAR
 			))
 			// a pointer missing the key lands in the narrated keep-serving
 			// path rather than aborting the fetch under `set -u`. Escaped
@@ -2367,7 +2240,7 @@ mod tests {
 			// mis-render: unescaped, `tofu validate` rejects the whole config.
 			.xpect_contains(&format!(
 				"[ -z \"$${{{}:-}}\" ]",
-				LightsailBlock::RUNTIME_KEY_VAR
+				LightsailBlock::RUNTIME_BLOB_VAR
 			))
 			// the launcher exports the pointer's identity into the process
 			.xpect_contains(". /etc/beet-infra/release.env");
@@ -2697,13 +2570,10 @@ mod tests {
 			.xpect_contains("only a `LightsailBlock` grants");
 	}
 
-	/// The IAM user carries ONE inline policy naming exactly the resources the
-	/// box uses, and none of the account-wide managed policies.
-	///
-	/// Lightsail cannot carry an IAM role, so this key is the whole security
-	/// boundary: it used to grant `AmazonS3FullAccess` + `AmazonDynamoDBFullAccess`,
-	/// ie every bucket and table in the account, from a key readable via the
-	/// instance metadata service and the unit file.
+	/// The IAM user is attached to one policy, naming exactly the resources
+	/// the box uses: Lightsail cannot carry an IAM role, so this key is the
+	/// whole security boundary, readable through the instance metadata service
+	/// and the unit file.
 	#[beet_core::test]
 	fn grants_only_least_privilege_policies() {
 		let block = LightsailBlock::default();
@@ -2975,7 +2845,7 @@ mod tests {
 			))
 			.xpect_contains(&format!(
 				"{}=blobs/{}\n",
-				LightsailBlock::RUNTIME_KEY_VAR,
+				LightsailBlock::RUNTIME_BLOB_VAR,
 				blob.cid
 			));
 	}

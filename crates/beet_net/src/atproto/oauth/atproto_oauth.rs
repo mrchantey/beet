@@ -22,10 +22,7 @@ use beet_core::prelude::*;
 ///   [`OAuthSessionError::SignedOut`], the session removed from its store.
 /// - **Nonces.** The PDS's DPoP nonce is kept apart from the authorization
 ///   server's ([`DpopNonce`]); a `use_dpop_nonce` refusal carries a fresh
-///   one and the call is retried with it. A PDS may refuse a call unread,
-///   closing the connection while its body is still being sent, so a call
-///   carrying a body is never the one that learns the nonce: a bodiless
-///   call learns it first.
+///   one and the call is retried with it.
 ///
 /// [`Debug`] names the account and the secret, never a token.
 #[derive(Clone)]
@@ -286,41 +283,6 @@ impl AtprotoOAuth {
 		}
 		session.xok()
 	}
-
-	/// Learn the PDS's nonce from a bodiless call to the origin of `url`, the
-	/// `use_dpop_nonce` refusal of its `getSession` carrying it. A probe that
-	/// fails learns nothing, and the call it precedes is refused as before.
-	async fn learn_resource_nonce(
-		&self,
-		url: &Url,
-		session: &AtprotoSession,
-	) -> Result {
-		let Some(authority) = url.authority() else {
-			return Ok(());
-		};
-		let probe = format!(
-			"{}://{authority}/xrpc/com.atproto.server.getSession",
-			url.scheme()
-		);
-		let token = session.tokens().access_token().to_string();
-		let proof = DpopProof {
-			method: "GET",
-			url: &probe,
-			nonce: None,
-			access_token: Some(&token),
-		}
-		.sign(&session.dpop_key().await?, (self.clock)())
-		.await?;
-		if let Ok(response) = Request::get(probe.as_str())
-			.with_header_raw("Authorization", &format!("DPoP {token}"))
-			.with_header_raw("DPoP", &proof)
-			.send()
-			.await
-		{
-			self.resource_nonce.update(response.headers());
-		}
-		Ok(())
-	}
 }
 
 impl RequestAuth for AtprotoOAuth {
@@ -328,11 +290,6 @@ impl RequestAuth for AtprotoOAuth {
 		let this = self.clone();
 		Box::pin(async move {
 			let session = this.fresh_session(false).await?;
-			if this.resource_nonce.get().is_none()
-				&& !matches!(&request.body, Body::Bytes(bytes) if bytes.is_empty())
-			{
-				this.learn_resource_nonce(request.url(), &session).await?;
-			}
 			let url = request.url().to_string();
 			let method = request.method().into_http().as_str().to_string();
 			let token = session.tokens().access_token().to_string();

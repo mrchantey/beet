@@ -70,12 +70,11 @@ them, so the browser refuses a fetch to any other. The package exports the
 file, so a device showing the site behind a gateway includes the same
 declaration for its own rules.
 
-Cloudflare's edge caches what the origin's `Cache-Control` allows:
-`CacheHeadersMiddleware` + `CacheHeaders` mark html edge-cacheable for a week,
-and `cache="1h"` the assets and the wasm. So everything that changes what is
-served purges this stack's hostnames from the edge (`<CloudflarePurgeCache/>`,
-never the site's, which shares the zone): the deploy and `sync` alike after
-the upload. Each publishes a version: the package compiled, released at the
+The Worker's cache holds what its `Cache-Control` allows:
+`CacheHeadersMiddleware` + `CacheHeaders` mark html cacheable for a week, and
+`cache="1h"` the assets and the wasm. It is keyed by the Worker's version, so
+the deploy and `sync`, each uploading one, start it empty and purge nothing.
+Each publishes a version of the site too: the package compiled, released at the
 version the push picks (its `<Package>` version a floor, changed content the
 next patch, an unchanged package nothing new) and published into the package
 store, then the Worker uploaded with that release pinned in its `vars`, so its
@@ -283,8 +282,6 @@ judge or delete.
 			     the Worker uploads with the release in its `vars` -->
 			<TofuApply/>
 			<CloudflareWorkerDeployAction/>
-			<!-- after the upload, so the edge refills from the new release -->
-			<CloudflarePurgeCache/>
 			<CloudflareWatch timeout="10s"/>
 		</Group>
 		<!-- authored in convergence order, `destroy` running it backwards: the
@@ -295,9 +292,7 @@ judge or delete.
 			<CloudflareDestroy/>
 		</Group>
 		<DeployRoutes deploy=$entity:beetmania_up destroy=$entity:beetmania_down/>
-		<!-- a release of what changed: the deploy without its storage layer.
-		     The purge follows the upload, since purging while the old release
-		     serves re-caches it. -->
+		<!-- a release of what changed: the deploy without its storage layer -->
 		<Route path="sync" {ExchangeSequence}>
 			<WebRuntime package="examples/beetmania"/>
 			<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={include:["fonts/FiraSans-Bold.ttf"]}/>
@@ -305,7 +300,6 @@ judge or delete.
 			<PackagePush package="examples/beetmania"/>
 			<TofuApply/>
 			<CloudflareWorkerDeployAction/>
-			<CloudflarePurgeCache/>
 		</Route>
 		<!-- the deploy under a local `wrangler dev`, serving until it exits,
 		     with no account and no token -->

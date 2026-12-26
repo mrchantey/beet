@@ -434,30 +434,38 @@ impl EmulatorPds {
 				);
 				continue;
 			}
-			let whole = found.size == size
-				&& match &found.md5 {
-					Some(md5) => *md5 == copy.md5().await?,
-					// a listing with no digest, ie a multipart object, is read
-					None => {
-						let held = BlobSource::new(
-							repo.clone(),
-							key.clone(),
-							found.clone(),
-						);
-						held.hash().await?.cid() == cid
-					}
-				};
-			if whole {
+			let held =
+				BlobSource::new(repo.clone(), key.clone(), found.clone());
+			if Self::holds(&held, &copy, &cid).await? {
 				continue;
 			}
-			warn!(
-				"blob {cid} in {} does not hash to its cid, rewriting it",
-				repo.describe()
-			);
 			repo.insert_from(&key, copy.with_cid(cid.clone())).await?;
 			repaired.push(cid);
 		}
 		repaired.xok()
+	}
+
+	/// Whether `held` is the blob `cid`, judged against `source`, which is:
+	/// by size, then by the digest its listing has, and read where it has
+	/// none, ie a multipart object. One that is not is about to be rewritten,
+	/// and said to be.
+	async fn holds(
+		held: &BlobSource,
+		source: &BlobSource,
+		cid: &Cid,
+	) -> Result<bool> {
+		let whole = held.stat().size == source.stat().size
+			&& match &held.stat().md5 {
+				Some(md5) => *md5 == source.md5().await?,
+				None => held.hash().await?.cid() == *cid,
+			};
+		if !whole {
+			warn!(
+				"blob {cid} in {} does not hash to its cid, rewriting it",
+				held.store().describe()
+			);
+		}
+		whole.xok()
 	}
 
 	/// The [`FolderRecord`] at `path` of `store`, a store any repo is laid
@@ -776,31 +784,13 @@ impl EmulatorPds {
 		// a blob already here is checked rather than trusted, so a push
 		// repairs one a failed write or a hand left altered, which every boot
 		// of a release naming it would otherwise refuse
-		let held = match self.store.stat(&path).await? {
-			None => None,
-			Some(stat) if stat.size != blob.size => Some(false),
-			Some(stat) => match stat.md5.clone() {
-				Some(md5) => Some(md5 == source.md5().await?),
-				// a backend with no digest for it is read
-				None => {
-					let held =
-						BlobSource::new(self.store.clone(), path.clone(), stat);
-					Some(held.hash().await?.cid() == blob.cid)
-				}
-			},
-		};
-		match held {
-			Some(true) => {}
-			Some(false) => {
-				warn!(
-					"blob {} in {} does not hash to its cid, rewriting it",
-					blob.cid,
-					self.store.describe()
-				);
-				self.store.insert_from(&path, source).await?;
+		if let Some(stat) = self.store.stat(&path).await? {
+			let held = BlobSource::new(self.store.clone(), path.clone(), stat);
+			if Self::holds(&held, &source, &blob.cid).await? {
+				return blob.xok();
 			}
-			None => self.store.insert_from(&path, source).await?,
 		}
+		self.store.insert_from(&path, source).await?;
 		blob.xok()
 	}
 

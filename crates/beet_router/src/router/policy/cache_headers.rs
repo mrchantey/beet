@@ -17,18 +17,20 @@ use beet_net::prelude::*;
 /// media type gets `no-store`: routes content-negotiate on `Accept` (a page
 /// serves html to a browser and markdown to a terminal from the same URL), and
 /// most edges key their cache on the URL alone, so a cached non-html variant
-/// would answer browser requests too. Single-media routes (static files) opt
-/// out with [`media_agnostic`](Self::media_agnostic).
+/// would answer browser requests too. The html that is cached says `Vary:
+/// Accept`, so an edge honoring it (Workers Cache does) never answers a
+/// request for markdown with it. Single-media routes (static files) opt out
+/// with [`media_agnostic`](Self::media_agnostic).
 ///
 /// Browsers cannot be purged, so [`browser_max_age`](Self::browser_max_age)
-/// stays short and the edge revalidates on their behalf; the purge on deploy /
-/// content sync is what refreshes [`edge_max_age`](Self::edge_max_age)-held
-/// responses early.
+/// stays short and the edge revalidates on their behalf. What the edge holds for
+/// [`edge_max_age`](Self::edge_max_age) is refreshed early by a release, a
+/// Worker's cache being keyed per version, or by a purge.
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct CacheHeaders {
 	/// How long a shared cache (the CDN edge) may hold the response
-	/// (`s-maxage`). Long by default: the deploy/sync purge refreshes earlier.
+	/// (`s-maxage`). Long by default: a release refreshes it earlier.
 	pub edge_max_age: Duration,
 	/// How long a browser may reuse the response without revalidating
 	/// (`max-age`). Zero by default: browsers cannot be purged.
@@ -98,6 +100,14 @@ impl CacheHeaders {
 		response
 	}
 
+	/// Whether a response of `media_type` is stored as one answer of several
+	/// its URL gives, so must say which header chose it.
+	fn varies(&self, media_type: Option<&MediaType>) -> bool {
+		!self.no_store
+			&& !self.media_agnostic
+			&& media_type == Some(&MediaType::Html)
+	}
+
 	/// The `Cache-Control` value for a response of `media_type` under this
 	/// policy.
 	pub(crate) fn value(&self, media_type: Option<MediaType>) -> String {
@@ -158,6 +168,9 @@ pub async fn CacheHeadersMiddleware(
 	let media_type = headers
 		.get::<header::ContentType>()
 		.and_then(|result| result.ok());
+	if policy.varies(media_type.as_ref()) {
+		headers.set_raw("vary", "Accept");
+	}
 	headers.set::<header::CacheControl>(policy.value(media_type));
 	Ok(response)
 }
@@ -226,6 +239,39 @@ mod test {
 			.await
 			.as_str()
 			.xpect_eq("no-store");
+	}
+
+	/// A cached page names the header that chose it, beside any other its
+	/// handler named, and what is stored for every request or not at all
+	/// names none.
+	///
+	/// REGRESSION: Workers Cache answered a request for markdown with the
+	/// html a browser had it store.
+	#[beet_core::test]
+	async fn cached_html_varies_on_accept() {
+		let mut world = router_world();
+		let root = world
+			.spawn((caching_router(), children![
+				route::exchange("page", HelloHtml),
+				route::exchange("page.md", HelloMarkdown),
+				(route::exchange("file", HelloHtml), CacheHeaders::assets()),
+				(route::exchange("live", HelloHtml), CacheHeaders::no_store()),
+			]))
+			.flush();
+		for (path, expected) in [
+			("page", Some("Accept")),
+			("page.md", None),
+			("file", None),
+			("live", None),
+		] {
+			world
+				.entity_mut(root)
+				.exchange(Request::get(path))
+				.await
+				.headers
+				.first_raw("vary")
+				.xpect_eq(expected);
+		}
 	}
 
 	/// A response declaring nothing leaves as `no-store`, and one declaring
