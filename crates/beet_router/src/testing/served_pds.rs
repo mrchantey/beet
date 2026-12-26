@@ -103,6 +103,12 @@ impl ServedPds {
 		self.sign_in_as(did, None).await.unwrap()
 	}
 
+	/// The account `did` signed in to by an app its operator lets in for
+	/// `scope` alone, as a package's page is.
+	pub async fn sign_in_for(&self, did: &Did, scope: &str) -> Pds {
+		self.sign_in_of(did, None, scope).await.unwrap()
+	}
+
 	/// [`sign_in`](Self::sign_in), `member` the one acting where `did` is a
 	/// group.
 	pub async fn sign_in_as(
@@ -110,9 +116,18 @@ impl ServedPds {
 		did: &Did,
 		member: Option<&Did>,
 	) -> Result<Pds> {
+		self.sign_in_of(did, member, AtprotoOAuth::SCOPE).await
+	}
+
+	async fn sign_in_of(
+		&self,
+		did: &Did,
+		member: Option<&Did>,
+		scope: &str,
+	) -> Result<Pds> {
 		let (url, account, member) =
 			(self.url.clone(), did.clone(), member.cloned());
-		self.try_sign_in_by(did, move |page| {
+		self.try_sign_in_by(did, scope, move |page| {
 			let (url, account, member) =
 				(url.clone(), account.clone(), member.clone());
 			Box::pin(async move {
@@ -179,12 +194,15 @@ impl ServedPds {
 		+ Sync
 		+ Fn(String) -> BoxedFuture<'static, Result<String>>,
 	) -> Pds {
-		self.try_sign_in_by(did, visit).await.unwrap()
+		self.try_sign_in_by(did, AtprotoOAuth::SCOPE, visit)
+			.await
+			.unwrap()
 	}
 
 	async fn try_sign_in_by(
 		&self,
 		did: &Did,
+		scope: &str,
 		visit: impl 'static
 		+ Send
 		+ Sync
@@ -200,6 +218,7 @@ impl ServedPds {
 		let visit = Arc::new(visit);
 		let session = AtprotoSignIn::public(did.as_str())
 			.with_pds(self.url.as_str())
+			.with_scope(scope)
 			.with_presenter(move |page| {
 				let visit = visit.clone();
 				Box::pin(async move {
@@ -223,7 +242,8 @@ impl ServedPds {
 				.with_auth(Some(AtprotoOAuth::new(
 					did.clone(),
 					StoredSecret::new(store, secret),
-				))),
+				)))
+				.with_granted(session.scope),
 		)
 		.xok()
 	}

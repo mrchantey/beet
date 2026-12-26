@@ -965,6 +965,30 @@ async fn a_page_says_to_sign_in_again() {
 	kept(&mut tablet).ungranted.xpect_none();
 }
 
+/// A user signed in for what a page asks, and nothing beside, keeps their
+/// records with its runtime and a copy of them at their own server.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn a_pages_own_sign_in_makes_the_copy() {
+	let served = ServedPds::spawn().await;
+	let did = Did::parse(&served.verb("account/create/ada.pds.example").await)
+		.unwrap();
+	let (_dir, own) = runtime_of(&served).await;
+	let mut phone = open_page(MOVING, &own).await;
+	let homepage = Url::parse(&own.url).unwrap();
+	phone.resource_mut::<RuntimeConfig>().homepage = Some(homepage);
+	let router = phone.query_filtered_once::<Entity, With<Router>>()[0];
+	let scope = phone
+		.with_state::<SignInScope, _>(|scope| scope.get(router))
+		.unwrap();
+	let account = served.sign_in_for(&did, &scope).await;
+	account.proxies(&own.service).xpect_true();
+	sign_in(&mut phone, &account).await;
+	create(&mut phone, "plant").await;
+	let told = kept(&mut phone);
+	told.uncopied.xpect_none();
+	told.copied.is_some().xpect_true();
+}
+
 /// A page whose records are kept in its user's space alone says nothing they
 /// change is saved, where the account's host keeps no space.
 #[beet_core::test(timeout_ms = 120_000)]
