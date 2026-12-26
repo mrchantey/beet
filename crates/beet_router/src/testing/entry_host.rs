@@ -292,8 +292,8 @@ impl<S: PaintedSurface> EntryHost<S> {
 		waiting: &str,
 		mut done: impl FnMut(&str) -> bool,
 	) {
-		let deadline = Instant::now() + Self::TEXT_DEADLINE;
-		while Instant::now() < deadline {
+		let clock = OwnClock::start();
+		while clock.elapsed() < Self::TEXT_DEADLINE {
 			AsyncRunner::step(&mut self.app).await;
 			if done(&S::text(self)) {
 				return;

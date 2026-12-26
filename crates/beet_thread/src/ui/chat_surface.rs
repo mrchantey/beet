@@ -479,7 +479,7 @@ mod test {
 			.store_thread(&stored, vec![Actor::user()], posts)
 			.await
 			.unwrap();
-		let start = Instant::now();
+		let clock = OwnClock::start();
 		app.world_mut()
 			.run_async_local_then(async move |world: AsyncWorld| -> Result {
 				Thread::enter(
@@ -493,7 +493,7 @@ mod test {
 			})
 			.await
 			.unwrap();
-		let entered = start.elapsed();
+		let entered = clock.elapsed();
 		(app, surface, window, entered)
 	}
 
@@ -502,10 +502,10 @@ mod test {
 	async fn open_paint_post(count: usize) -> [std::time::Duration; 3] {
 		let (mut app, surface, window, opened) =
 			serve_stored(count, MountThreadStore::DEFAULT_LOAD).await;
-		let start = Instant::now();
+		let clock = OwnClock::start();
 		drive_until(&mut app, surface, &format!("line {:06}", count - 1));
-		let painted = start.elapsed();
-		let start = Instant::now();
+		let painted = clock.elapsed();
+		let clock = OwnClock::start();
 		submit(&mut app, "hello all");
 		drive_until(&mut app, surface, "hello all");
 		app.world_mut()
@@ -514,7 +514,7 @@ mod test {
 			})
 			.await
 			.unwrap();
-		let posted = start.elapsed();
+		let posted = clock.elapsed();
 		// the window holds the newest posts, its join and the new post
 		let records = app.world().get::<ThreadRecords>(window).unwrap();
 		records
