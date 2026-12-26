@@ -256,10 +256,12 @@ fn emit_mouse(
 }
 
 /// ECS system: resize a [`StdioTerminal`]'s [`DoubleBuffer`] to the real tty size
-/// when it changes, the cross-platform stand-in for a `SIGWINCH` handler.
+/// when it changes.
 ///
 /// Polls `terminal_ext::size()` each frame and reallocates on a change, forcing a
-/// full repaint. Only [`StdioTerminal`]s are polled, and the system is skipped
+/// full repaint. A resting runtime is woken for one by `terminal_ext::on_resize`,
+/// which only unix announces, so elsewhere it shows by the runner's heartbeat.
+/// Only [`StdioTerminal`]s are polled, and the system is skipped
 /// while there are none; a [`ChannelTerminal`] has a fixed, caller-controlled
 /// size (and is resized via `DoubleBuffer::resize` directly in tests), so it is
 /// left alone.
