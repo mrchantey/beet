@@ -916,7 +916,9 @@ impl RuntimeRecords {
 				author: None,
 				labels: Vec::new(),
 			};
-			if let Err(err) = writer.validate(&made).await {
+			// a runtime took each part of it once, so a key of a field removed
+			// since stays as it does in a record held here
+			if let Err(err) = writer.validate(&made, Some(&made)).await {
 				return Ok(Err(Self::refused(&err)));
 			}
 			let size = MediaType::Json.serialize(&made)?.len();
@@ -1135,6 +1137,75 @@ mod test {
 			.digest()
 			.unwrap()
 			.xpect_eq(call(again).digest().unwrap());
+	}
+
+	/// A record a runtime lost comes back with the key of a field its package
+	/// removed since, where a value the fields refuse does not.
+	#[beet_core::test]
+	async fn a_field_since_removed_comes_back() {
+		const NOTE: Nsid = nsid!("org.beet.beetmania.note");
+		let mut decl = CollectionDecl::table(
+			NOTE,
+			RecordKeyKind::Any,
+			ValueSchema::Struct(StructSchema {
+				fields: vec![NamedFieldSchema::new(
+					"title",
+					ValueSchema::String(default()),
+				)],
+				..default()
+			}),
+		);
+		decl.owner = Owner::User;
+		decl.kept = RecordsKept::Runtime;
+		let records = RuntimeRecords::new(
+			TableStore::new(InMemoryTableStore::new()),
+			&Collections(vec![decl]),
+		);
+		let term = ActiveRuntimeRecord::FIRST;
+		records
+			.manage(RuntimeVerb::Open {
+				term,
+				is_copy: false,
+				is_partial: true,
+			})
+			.await
+			.unwrap();
+		let lost = |key: &str, value: Value| {
+			let key = Rkey::parse(key).unwrap();
+			let record = StoredRecord {
+				key: key.clone(),
+				value,
+				author: None,
+				labels: Vec::new(),
+			};
+			RuntimeRecord {
+				collection: NOTE,
+				key,
+				place: default(),
+				written: Timestamp::from_secs(1),
+				calls: default(),
+				record: record
+					.into_row(&NOTE)
+					.unwrap()
+					.into_row()
+					.into_json_form()
+					.xsome(),
+			}
+		};
+		let outcomes = records
+			.manage(RuntimeVerb::Take {
+				term,
+				lines: default(),
+				records: vec![
+					lost("a", value!({ "title": "plant", "mood": "glad" })),
+					lost("b", value!({ "title": 3 })),
+				],
+			})
+			.await
+			.unwrap()
+			.outcomes;
+		outcomes[0].clone().xpect_eq(ChangeOutcome::Made);
+		matches!(outcomes[1], ChangeOutcome::Refused(_)).xpect_true();
 	}
 
 	/// A call none of which is taken for now leaves its number to the next,

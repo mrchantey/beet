@@ -300,6 +300,7 @@ mod test {
 	use crate::render::charcell::test_host::TestHost;
 	use bevy::app::AppExit;
 	use bevy::input::mouse::MouseButtonInput;
+	use bevy_window::CursorMoved;
 
 	/// The single pressed [`KeyboardInput`] for a logical key (the bridge emits a
 	/// matching Released too).
