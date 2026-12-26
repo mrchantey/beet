@@ -470,3 +470,29 @@ fn paints_svg_text() {
 	});
 	raster(&world, root).xpect_file_snapshot_as("svg-text");
 }
+
+/// A page styled before it is on a surface takes that surface's medium as it is
+/// bound: its heading the ink of a page of pixels, not a terminal's accent.
+#[beet_core::test]
+fn a_page_bound_late_is_styled_for_its_surface() {
+	let [early, late] = [false, true].map(|is_late| {
+		let mut world = world(vec![]);
+		let page = world
+			.spawn((
+				Classes::new([classes::PAGE]),
+				rsx! { <main><h1>"Bound"</h1></main> },
+			))
+			.id();
+		let surface = world
+			.spawn(PixelBuffer::new(UVec2::new(240, 60), PixelFormat::Rgb888))
+			.id();
+		if is_late {
+			world.run_schedule(PostParseTree);
+		}
+		world.spawn((Portal::new(page), ChildOf(surface)));
+		world.run_schedule(PostParseTree);
+		painted_texts(&world, surface).xpect_eq(vec!["Bound".to_string()]);
+		raster(&world, surface)
+	});
+	(early == late).xpect_true();
+}
