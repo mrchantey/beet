@@ -93,6 +93,22 @@ impl Did {
 		)
 	}
 
+	/// The `did:web` of `host`, a hostname with its port where it has one, ie
+	/// `did:web:localhost%3A8080`.
+	///
+	/// ## Errors
+	/// Errors where it is no host.
+	pub fn web(host: &str) -> Result<Self> {
+		Self::parse(&format!("did:web:{}", host.replace(':', "%3A")))
+	}
+
+	/// The host a `did:web` names, its port with it, the inverse of
+	/// [`web`](Self::web), `None` for any other.
+	pub fn web_host(&self) -> Option<String> {
+		(self.method() == DidMethod::Web)
+			.then(|| self.identifier().replace("%3A", ":"))
+	}
+
 	/// The method this did was issued by.
 	pub fn method(&self) -> DidMethod {
 		match self.0.starts_with("did:web:") {
@@ -121,6 +137,18 @@ mod test {
 			.unwrap()
 			.identifier()
 			.xpect_eq("localhost%3A8080");
+	}
+
+	#[crate::test]
+	fn names_a_host() {
+		let did = Did::web("localhost:8080").unwrap();
+		did.as_str().xpect_eq("did:web:localhost%3A8080");
+		did.web_host().unwrap().xpect_eq("localhost:8080");
+		Did::web("").unwrap_err();
+		Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru")
+			.unwrap()
+			.web_host()
+			.xpect_none();
 	}
 
 	#[crate::test]

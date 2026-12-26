@@ -169,14 +169,6 @@ impl ShellDecl {
 		}
 	}
 
-	/// `response`, which no cache keeps.
-	fn no_store(mut response: Response) -> Response {
-		response
-			.parts
-			.headers
-			.set::<header::CacheControl>(CacheHeaders::no_store().value(None));
-		response
-	}
 }
 
 /// Start a shell, answering what names it or sending you to its page.
@@ -230,7 +222,7 @@ pub async fn ShellOpen(
 		)),
 		_ => Response::with_json(&info)?,
 	}
-	.xmap(ShellDecl::no_store)
+	.xmap(CacheHeaders::never)
 	.xok()
 }
 
@@ -247,7 +239,7 @@ pub async fn ShellList(cx: ActionContext<Request>) -> Result<Response> {
 		})
 		.await?;
 	Response::with_json(&sessions)?
-		.xmap(ShellDecl::no_store)
+		.xmap(CacheHeaders::never)
 		.xok()
 }
 
@@ -274,7 +266,7 @@ pub async fn ShellRead(
 		)),
 		MediaType::Jsonl,
 	)
-	.xmap(ShellDecl::no_store)
+	.xmap(CacheHeaders::never)
 	.xok()
 }
 

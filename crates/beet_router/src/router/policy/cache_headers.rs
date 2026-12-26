@@ -85,6 +85,15 @@ impl CacheHeaders {
 		}
 	}
 
+	/// `response`, stored by no cache whatever policy it declared.
+	pub fn never(mut response: Response) -> Response {
+		response
+			.parts
+			.headers
+			.set::<header::CacheControl>(Self::no_store().value(None));
+		response
+	}
+
 	/// `response` as an edge that stores what declares nothing should see
 	/// it: one declaring no `Cache-Control` gains `no-store`. Workers Cache
 	/// holds an undeclared response for hours (RFC 9111 heuristic freshness)

@@ -24,7 +24,7 @@ use serde::Serialize;
 ///
 /// Only what the space names is followed, never a runtime's word for where the
 /// records went. Where the old one cannot be reached its last copy is loaded
-/// instead ([`SnapshotRecord`]), and the new one begins a new line of places
+/// instead ([`RuntimeCopyRecord`]), and the new one begins a new line of places
 /// ([`FeedLines`]), so the devices tell it what the copy lacks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuntimeStanding {
@@ -65,9 +65,9 @@ pub enum RuntimeState {
 /// the body of its [`RecordsClient::MANAGE_RUNTIME`] call.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RuntimeVerb {
+pub enum RuntimeOp {
 	/// Say what it is to them.
-	Standing,
+	Describe,
 	/// Take no more changes under this term.
 	Close(u64),
 	/// Never keep them under this term where it does not yet, whatever of them
@@ -101,10 +101,10 @@ pub enum RuntimeVerb {
 	Erase,
 	/// Say or change what it may do for the account while its devices are off,
 	/// which its package's site answers and never the records.
-	Background(BackgroundAsk),
+	Background(BackgroundOp),
 	/// Say or change whether it keeps records for the account at all, which
 	/// its package's site answers and never the records.
-	Host(HostAsk),
+	Host(HostOp),
 	/// Keep them under `term`.
 	Open {
 		/// The term.
@@ -122,9 +122,9 @@ pub enum RuntimeVerb {
 /// off ([`Background`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum BackgroundAsk {
+pub enum BackgroundOp {
 	/// What it would do, and whether the account lets it.
-	Standing,
+	Describe,
 	/// Let it: where the person consents, going back to the page `back` of
 	/// its site, or to one saying they are done.
 	Begin {
@@ -199,9 +199,9 @@ pub struct BackgroundAgreed {
 	pub is_unconfirmed: bool,
 }
 
-/// What a runtime answers a [`RuntimeVerb`].
+/// What a runtime answers a [`RuntimeOp`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RuntimeVerbReply {
+pub struct RuntimeOpReply {
 	/// What it is to the records now.
 	pub standing: RuntimeStanding,
 	/// The bytes of records it keeps.
@@ -323,7 +323,7 @@ impl RuntimeRecords {
 	/// ## Errors
 	/// Errors where a step before it was not done, and where what is loaded
 	/// is more than an account may keep here.
-	pub async fn manage(&self, verb: RuntimeVerb) -> Result<RuntimeVerbReply> {
+	pub async fn manage(&self, verb: RuntimeOp) -> Result<RuntimeOpReply> {
 		let reply = self.do_verb(verb).await?;
 		// a step another rests on is never taken back by a machine that dies
 		self.feed().tables().kept().await?;
@@ -358,28 +358,28 @@ impl RuntimeRecords {
 	/// Wait until every change made so far outlives this machine.
 	pub async fn kept(&self) -> Result { self.feed().tables().kept().await }
 
-	async fn do_verb(&self, verb: RuntimeVerb) -> Result<RuntimeVerbReply> {
+	async fn do_verb(&self, verb: RuntimeOp) -> Result<RuntimeOpReply> {
 		let (mut part, mut outcomes) = (None, Vec::new());
 		self.standing().await?;
 		match verb {
-			RuntimeVerb::Standing => {}
-			RuntimeVerb::Erase => {
+			RuntimeOp::Describe => {}
+			RuntimeOp::Erase => {
 				self.erase().await?;
 			}
-			RuntimeVerb::Background(_) | RuntimeVerb::Host(_) => bevybail!(
+			RuntimeOp::Background(_) | RuntimeOp::Host(_) => bevybail!(
 				"what is done for an account, and whether it is kept at all, \
 				 is asked of its package's site"
 			),
-			RuntimeVerb::Close(term) => {
+			RuntimeOp::Close(term) => {
 				self.close(term).await?;
 			}
-			RuntimeVerb::Forgo(term) => {
+			RuntimeOp::Forgo(term) => {
 				self.forgo(term).await?;
 			}
-			RuntimeVerb::Read(after) => {
+			RuntimeOp::Read(after) => {
 				part = self.part(after).await?.xsome();
 			}
-			RuntimeVerb::Load {
+			RuntimeOp::Load {
 				term,
 				source,
 				index,
@@ -387,7 +387,7 @@ impl RuntimeRecords {
 			} => {
 				self.load(term, source, index, part).await?;
 			}
-			RuntimeVerb::Take {
+			RuntimeOp::Take {
 				term,
 				lines,
 				records,
@@ -397,14 +397,14 @@ impl RuntimeRecords {
 				}
 				outcomes = self.take_back(&records, &lines).await?;
 			}
-			RuntimeVerb::Open {
+			RuntimeOp::Open {
 				term,
 				is_copy,
 				is_partial: false,
 			} => {
 				self.open(term, is_copy).await?;
 			}
-			RuntimeVerb::Open {
+			RuntimeOp::Open {
 				term,
 				is_partial: true,
 				..
@@ -413,7 +413,7 @@ impl RuntimeRecords {
 			}
 		}
 		let (head, _) = self.feed().head().await?;
-		RuntimeVerbReply {
+		RuntimeOpReply {
 			standing: head.standing(),
 			bytes: head.bytes,
 			limit: self.feed().limit(),

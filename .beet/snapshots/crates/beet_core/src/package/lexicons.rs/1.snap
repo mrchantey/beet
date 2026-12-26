@@ -2853,7 +2853,7 @@
       "type": "record"
     }
   },
-  "id": "org.beet.snapshot",
+  "id": "org.beet.runtimeCopy",
   "lexicon": 1
 }
 {
@@ -2885,7 +2885,7 @@
         "org.beet.authorization",
         "org.beet.moved",
         "org.beet.runtime",
-        "org.beet.snapshot"
+        "org.beet.runtimeCopy"
       ],
       "key": "any",
       "title": "Beet package",

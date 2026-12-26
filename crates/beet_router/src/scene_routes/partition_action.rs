@@ -142,7 +142,7 @@ impl PartitionActionMiddleware {
 			PartitionAction::Callback => {
 				cfg_if! {
 					if #[cfg(all(feature = "background", feature = "scene"))] {
-						BackgroundRuntime::deliver(&route, &parent, request)
+						ServedBackground::deliver(&route, &parent, request)
 							.await
 					} else {
 						bevybail!(
@@ -239,7 +239,7 @@ impl PartitionActionMiddleware {
 		cfg_if! {
 			if #[cfg(feature = "background")] {
 				let mut request =
-					match BackgroundRuntime::admit(route, action, &scope, request)
+					match ServedBackground::admit(route, action, &scope, request)
 						.await?
 					{
 						Ok(request) => request,
@@ -250,7 +250,7 @@ impl PartitionActionMiddleware {
 				if action != PartitionAction::Account
 					|| request.extensions.get::<Wake>().is_some()
 				{
-					return Err(BackgroundUnasked.into());
+					return Err(BackgroundUnagreed.into());
 				}
 				let mut request = request;
 				let is_let = false;

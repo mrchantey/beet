@@ -92,7 +92,7 @@ pub fn UserRecordsControl() -> impl Bundle {
 					)}
 				>""</Button>
 			</div>
-			<p {(UserRecordsPart::Stays, Attribute::bundle("hidden", ""))}>""</p>
+			<p {(UserRecordsPart::Immovable, Attribute::bundle("hidden", ""))}>""</p>
 			<Form {(UserRecordsPart::Move, OnSpawn::observe(UserRecordsView::ask))}>
 				<TextField
 					name={UserRecordsControl::FIELD}
@@ -194,7 +194,7 @@ pub(crate) enum UserRecordsPart {
 	/// The button ending it.
 	HostEnd,
 	/// Why they can neither move nor be copied.
-	Stays,
+	Immovable,
 	/// The form moving them.
 	Move,
 	/// What the package does while every device of the user's is off.
@@ -346,7 +346,7 @@ impl UserRecordsPart {
 	) -> Option<SmolStr> {
 		match self {
 			Self::Whole => SmolStr::default().xsome(),
-			Self::Move => kept.stays.is_none().then(SmolStr::default),
+			Self::Move => kept.immovable.is_none().then(SmolStr::default),
 			Self::Keeper => {
 				let copied = match kept.copied {
 					Some(copied) => format!(
@@ -373,8 +373,8 @@ impl UserRecordsPart {
 				)
 				.into()
 			}),
-			Self::Ungranted => kept.ungranted.is_some().then(SmolStr::default),
-			Self::UngrantedHost => kept.ungranted.as_ref().map(|host| {
+			Self::Ungranted => kept.ungranted_host.is_some().then(SmolStr::default),
+			Self::UngrantedHost => kept.ungranted_host.as_ref().map(|host| {
 				format!(
 					"Your sign in does not let this page reach {host} yet. \
 					 Sign in again to let it."
@@ -399,7 +399,7 @@ impl UserRecordsPart {
 				.as_ref()
 				.filter(|host| host.since.is_some())
 				.map(|_| "Keep nothing here".into()),
-			Self::Stays => kept.stays.as_ref().map(|stays| {
+			Self::Immovable => kept.immovable.as_ref().map(|stays| {
 				let mut letters = stays.chars();
 				let first = letters.next().unwrap_or_default();
 				format!("{}{}.", first.to_uppercase(), letters.as_str()).into()
@@ -1081,7 +1081,7 @@ mod test {
 	async fn signs_in_again_to_reach_it() {
 		let (mut world, page) = self::world(
 			Some(KeptRecords {
-				ungranted: Some("shed.example".into()),
+				ungranted_host: Some("shed.example".into()),
 				..kept()
 			}),
 			|_| OK,
@@ -1125,7 +1125,7 @@ mod test {
 
 		let (mut world, page) = self::world(
 			Some(KeptRecords {
-				stays: Some("your host keeps no private space".into()),
+				immovable: Some("your host keeps no private space".into()),
 				..kept()
 			}),
 			|_| OK,

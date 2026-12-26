@@ -26,6 +26,8 @@ pub struct CallbackTestGate {
 impl CallbackTestGate {
 	/// The vendor.
 	pub const VENDOR: &'static str = "whatsapp";
+	/// The application this is there.
+	pub const APPLICATION: &'static str = "100200300";
 	/// What the vendor signs a callback with, the application's own.
 	pub const SIGNING: &'static str = "the application's signing secret";
 	/// What the vendor says as it first asks whether a callback answers.
@@ -123,10 +125,12 @@ impl CallbackProvider for CallbackTestGate {
 		})
 	}
 
+	fn application(&self) -> SmolStr { Self::APPLICATION.into() }
+
 	fn prove(
 		&self,
 		token: SecretValue,
-	) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
+	) -> SendBoxedFuture<Result<CallbackProof>> {
 		let url = self.url.clone();
 		Box::pin(async move {
 			Request::get(format!("{url}/phone_numbers"))
@@ -135,8 +139,22 @@ impl CallbackProvider for CallbackTestGate {
 				.await?
 				.into_result()
 				.await?
-				.json::<Vec<SmolStr>>()
-				.await
+				.json::<Value>()
+				.await?
+				.xmap(|answer| CallbackProof {
+					application: answer["app_id"]
+						.as_str()
+						.unwrap_or_default()
+						.into(),
+					names: answer["phone_numbers"]
+						.as_list()
+						.into_iter()
+						.flatten()
+						.filter_map(|name| name.as_str().ok())
+						.map(SmolStr::from)
+						.collect(),
+				})
+				.xok()
 		})
 	}
 }
@@ -247,6 +265,8 @@ pub struct MockVendor {
 struct MockVendorState {
 	/// The number each token acts for.
 	numbers: Vec<(String, SmolStr)>,
+	/// The tokens issued to an application of somebody else's.
+	elsewhere: Vec<String>,
 	/// The text of each message sent, by the number it is from.
 	sent: Vec<(SmolStr, String)>,
 	/// The number whose messages it sends and answers nobody of.
@@ -286,6 +306,12 @@ impl MockVendor {
 	/// `token` acts for the phone number `number` from here.
 	pub fn give(&self, token: &str, number: &str) {
 		self.state().numbers.push((token.into(), number.into()));
+	}
+
+	/// `token` acts for `number` from here, as another application does.
+	pub fn give_elsewhere(&self, token: &str, number: &str) {
+		self.give(token, number);
+		self.state().elsewhere.push(token.into());
 	}
 
 	/// The text of each message sent from `number`.
@@ -398,7 +424,15 @@ impl MockVendor {
 			.filter(|_| path.len() == 2)
 			.map(|number| SmolStr::from(number.as_str()))
 		else {
-			return Response::with_json(&numbers);
+			let application = match state().elsewhere.contains(&token) {
+				true => "somebody else's",
+				false => CallbackTestGate::APPLICATION,
+			};
+			let numbers = numbers.iter().map(|name| Value::str(name.as_str()));
+			return Response::with_json(&value!({
+				"app_id": application,
+				"phone_numbers": (Value::List(numbers.collect())),
+			}));
 		};
 		if !numbers.contains(&number) {
 			return Err(HttpError::from_status(StatusCode::FORBIDDEN).into());

@@ -1,4 +1,4 @@
-//! [`BackgroundHost`]: a runtime as the client each account lets in to work
+//! [`BackgroundClient`]: a runtime as the client each account lets in to work
 //! while its devices are off.
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -22,7 +22,7 @@ use serde::Serialize;
 /// hands back names the account, sealed, so the answer finds the partition it
 /// began in and nothing is kept beside those.
 #[derive(Debug, Clone)]
-pub struct BackgroundHost {
+pub struct BackgroundClient {
 	/// The site's origin.
 	site: SmolStr,
 	/// What the person's PDS calls it.
@@ -42,7 +42,7 @@ struct PendingBackground {
 	back: Option<SmolStr>,
 }
 
-impl BackgroundHost {
+impl BackgroundClient {
 	/// Where a site serves the client's metadata, its path.
 	pub const METADATA_PATH: &'static str =
 		"/oauth/background-client-metadata.json";

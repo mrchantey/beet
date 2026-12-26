@@ -38,6 +38,8 @@ pub mod automerge_ext;
 pub mod env_ext;
 mod file_span;
 mod glob_filter;
+#[cfg(feature = "std")]
+mod held_keys;
 /// HTML vocabulary: element kinds and character references.
 pub mod html_ext;
 mod into_option;
@@ -127,6 +129,8 @@ pub use debounce::*;
 pub use fast_random::*;
 pub use file_span::*;
 pub use glob_filter::*;
+#[cfg(feature = "std")]
+pub use held_keys::*;
 pub use line_col::*;
 pub use once_value::*;
 #[cfg(any(feature = "std", feature = "testing_embedded"))]

@@ -240,7 +240,7 @@ impl ServeRecords {
 			})
 			.await??;
 		SeedFile::write(&blob, &document, create).await?;
-		Self::no_store(Response::ok()).xok()
+		CacheHeaders::never(Response::ok()).xok()
 	}
 
 	/// Refuse `request` unless its caller is the package's author on this
@@ -317,7 +317,7 @@ impl ServeRecords {
 		if collection == PatchRecord::COLLECTION {
 			return Self::patches(route, &method, &request, key.as_ref())
 				.await?
-				.xmap(Self::no_store)
+				.xmap(CacheHeaders::never)
 				.xok();
 		}
 		let (caller, request) =
@@ -402,7 +402,7 @@ impl ServeRecords {
 				None => return Err(err),
 			},
 		};
-		Self::no_store(response).xok()
+		CacheHeaders::never(response).xok()
 	}
 
 	/// Answer `method`, one of the calling account's about its own records
@@ -511,7 +511,7 @@ impl ServeRecords {
 				#[cfg(feature = "background")]
 				if (is_changing || reply.elsewhere.is_some())
 					&& let Some(background) =
-						BackgroundRuntime::agreed(route, &tables, &id).await?
+						ServedBackground::agreed(route, &tables, &id).await?
 				{
 					// kept elsewhere now, where they agree again, and not
 					// asked for by a device behind this runtime's own term
@@ -527,7 +527,7 @@ impl ServeRecords {
 				MediaType::Json.serialize(&reply)?
 			}
 			false => {
-				let mut verb: RuntimeVerb =
+				let mut verb: RuntimeOp =
 					MediaType::Json.deserialize(&body).map_err(refuse)?;
 				if let Some(refusal) = refusal
 					&& refusal.holds_back(&verb)
@@ -536,58 +536,67 @@ impl ServeRecords {
 				}
 				is_bringing |= matches!(
 					verb,
-					RuntimeVerb::Load { .. }
-						| RuntimeVerb::Take { .. }
-						| RuntimeVerb::Open { .. }
+					RuntimeOp::Load { .. }
+						| RuntimeOp::Take { .. }
+						| RuntimeOp::Open { .. }
 				);
 				// a device moving them here reads whether they would be taken
-				if verb == RuntimeVerb::Standing {
-					verb = RuntimeVerb::Host(HostAsk::Standing);
+				if verb == RuntimeOp::Describe {
+					verb = RuntimeOp::Host(HostOp::Describe);
 				}
-				if let RuntimeVerb::Host(ask) = verb {
+				if let RuntimeOp::Host(ask) = verb {
 					let host =
 						Self::host_account(route, &did, &id, &records, ask)
 							.await?;
-					let reply = records.manage(RuntimeVerb::Standing).await?;
-					return Response::with_json(&RuntimeVerbReply {
+					let reply = records.manage(RuntimeOp::Describe).await?;
+					return Response::with_json(&RuntimeOpReply {
 						host,
 						..reply
 					})?
-					.xmap(Self::no_store)
+					.xmap(CacheHeaders::never)
 					.xok();
 				}
-				if let RuntimeVerb::Load { part, .. } = &mut verb {
+				if let RuntimeOp::Load { part, .. } = &mut verb {
 					let paths = Self::account_actions(route).await?;
 					part.retain_wakes(|wake| {
 						paths.contains(wake.action.trim_matches('/'))
 					});
 				}
 				#[cfg(feature = "background")]
-				if let RuntimeVerb::Background(ask) = verb {
+				if let RuntimeOp::Background(ask) = verb {
 					let standing =
-						BackgroundRuntime::answer(route, &tables, &id, ask)
+						ServedBackground::answer(route, &tables, &id, ask)
 							.await?;
-					let reply = records.manage(RuntimeVerb::Standing).await?;
-					return Response::with_json(&RuntimeVerbReply {
+					let reply = records.manage(RuntimeOp::Describe).await?;
+					return Response::with_json(&RuntimeOpReply {
 						background: Some(standing),
 						..reply
 					})?
-					.xmap(Self::no_store)
+					.xmap(CacheHeaders::never)
 					.xok();
 				}
+				// what a first part is laid in place of is removed with it
 				#[cfg(feature = "background")]
-				if verb == RuntimeVerb::Erase
+				let is_removing = match &verb {
+					RuntimeOp::Erase => true,
+					RuntimeOp::Load { index: 0, .. } => {
+						records.standing().await?.state != RuntimeState::Open
+					}
+					_ => false,
+				};
+				#[cfg(feature = "background")]
+				if is_removing
 					&& let Some(background) =
-						BackgroundRuntime::agreed(route, &tables, &id).await?
+						ServedBackground::agreed(route, &tables, &id).await?
 				{
-					// its session there ends, which erasing alone would lose
+					// its session there ends, which removing alone would lose
 					background.stop().await?;
 				}
 				let reply = records.manage(verb).await?;
 				#[cfg(feature = "background")]
 				if !reply.standing.is_keeping()
 					&& let Some(background) =
-						BackgroundRuntime::agreed(route, &tables, &id).await?
+						ServedBackground::agreed(route, &tables, &id).await?
 				{
 					background.stop().await?;
 				}
@@ -603,7 +612,7 @@ impl ServeRecords {
 			turn.answered(response.len()).await?;
 		}
 		Response::ok_body(response, MediaType::Json)
-			.xmap(Self::no_store)
+			.xmap(CacheHeaders::never)
 			.xok()
 	}
 
@@ -615,7 +624,7 @@ impl ServeRecords {
 		did: &Did,
 		id: &PartitionId,
 		records: &RuntimeRecords,
-		ask: HostAsk,
+		ask: HostOp,
 	) -> Result<Option<HostStanding>> {
 		let Some(host) = AccountHost::of(route).await? else {
 			return None.xok();
@@ -624,15 +633,15 @@ impl ServeRecords {
 			.await?
 			.partition(id.clone())?;
 		match ask {
-			HostAsk::Standing => host.standing(did, tables).await,
-			HostAsk::Begin { agreed, term } => {
+			HostOp::Describe => host.standing(did, tables).await,
+			HostOp::Begin { agreed, term } => {
 				if host.is_end_cut_short(did).await? {
 					Self::end_account(route, &host, did, id, records, true)
 						.await?;
 				}
 				host.begin(did, tables, &agreed, term).await
 			}
-			HostAsk::End { moved } => {
+			HostOp::End { moved } => {
 				let is_left = moved.is_some()
 					&& matches!(
 						records.standing().await?.state,
@@ -699,7 +708,7 @@ impl ServeRecords {
 				}
 				#[cfg(feature = "background")]
 				if let Some(background) =
-					BackgroundRuntime::agreed(route, &tables, id).await?
+					ServedBackground::agreed(route, &tables, id).await?
 				{
 					background.stop().await?;
 				}
@@ -752,14 +761,6 @@ impl ServeRecords {
 		.xok()
 	}
 
-	/// `response`, never stored by a cache, as every answer here is.
-	fn no_store(mut response: Response) -> Response {
-		response
-			.parts
-			.headers
-			.set::<header::CacheControl>(CacheHeaders::no_store().value(None));
-		response
-	}
 
 	/// The package's own patches, the layer every visitor's runtime lays
 	/// over its scenes: the one at `key`, else a page after the request's

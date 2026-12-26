@@ -45,7 +45,7 @@ impl ServedDid {
 			.ok_or_else(|| bevyhow!("`{url}` names no host"))?;
 		let endpoint = SmolStr::from(format!("{}://{host}", parsed.scheme()));
 		Self {
-			did: Self::did_of(host)?,
+			did: Did::web(host)?,
 			services: services
 				.into_iter()
 				.map(|(id, r#type)| DidService {
@@ -56,11 +56,6 @@ impl ServedDid {
 				.collect(),
 		}
 		.xok()
-	}
-
-	/// The did of the address `host`, its port with it.
-	fn did_of(host: &str) -> Result<Did> {
-		Did::parse(&format!("did:web:{}", host.replace(':', "%3A")))
 	}
 
 	/// The document naming these, which any page may read.
@@ -77,7 +72,7 @@ impl ServedDid {
 	/// What `parts` are known as together at `host`, or where none has that
 	/// address the first's.
 	fn at(host: Option<&str>, parts: Vec<Self>) -> Option<Self> {
-		let asked = host.and_then(|host| Self::did_of(host).ok());
+		let asked = host.and_then(|host| Did::web(host).ok());
 		let did = parts
 			.iter()
 			.map(|part| &part.did)

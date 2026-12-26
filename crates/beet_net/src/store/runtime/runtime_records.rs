@@ -844,6 +844,8 @@ impl RuntimeRecords {
 			.is_none_or(|entry| lost.written > entry.written);
 		let writer =
 			RecordWriter::new(self.feed.store(), decl.clone(), Caller::Package);
+		let current = held.clone();
+		let mut is_merged = false;
 		let next = match base {
 			LostBase::Known => return Ok(Ok(None)),
 			LostBase::Unknown if is_later => row,
@@ -890,6 +892,7 @@ impl RuntimeRecords {
 									.map(|made| made.value);
 							}
 						}
+						is_merged = true;
 						let merged = RecordOp::merge(
 							&decl,
 							base.as_ref(),
@@ -909,19 +912,28 @@ impl RuntimeRecords {
 				}
 			}
 		};
-		if let Some(row) = &next {
-			let made = StoredRecord {
-				key: lost.key.clone(),
-				value: Self::value_of(&lost.key, row.clone())?,
-				author: None,
-				labels: Vec::new(),
-			};
-			// a runtime took each part of it once, so a key of a field removed
-			// since stays as it does in a record held here
-			if let Err(err) = writer.validate(&made, Some(&made)).await {
-				return Ok(Err(Self::refused(&err)));
+		// a runtime took each of the two once, whatever its package's fields say
+		// by now, so where the two make no record together the later stands
+		let next = match next {
+			Some(row) if is_merged => {
+				let made = StoredRecord {
+					key: lost.key.clone(),
+					value: Self::value_of(&lost.key, row.clone())?,
+					author: None,
+					labels: Vec::new(),
+				};
+				let is_record = Self::size_of(&row)? <= Self::MAX_RECORD
+					&& writer.validate(&made, Some(&made)).await.is_ok();
+				match (is_record, is_later) {
+					(true, _) => Some(row),
+					(false, true) => lost.stored()?,
+					(false, false) => current,
+				}
 			}
-			let size = MediaType::Json.serialize(&made)?.len();
+			next => next,
+		};
+		if let Some(row) = &next {
+			let size = Self::size_of(row)?;
 			if size > Self::MAX_RECORD {
 				return Ok(Err(Self::refused(&Self::too_large(size))));
 			}
@@ -1053,6 +1065,11 @@ impl RuntimeRecords {
 		}))
 	}
 
+	/// How many bytes `row` is as a record.
+	fn size_of(row: &StoredRow) -> Result<usize> {
+		MediaType::Json.serialize(row.row())?.len().xok()
+	}
+
 	/// The refusal of a record of `size` bytes.
 	pub(super) fn too_large(size: usize) -> BevyError {
 		bevyhow!(
@@ -1163,7 +1180,7 @@ mod test {
 		);
 		let term = ActiveRuntimeRecord::FIRST;
 		records
-			.manage(RuntimeVerb::Open {
+			.manage(RuntimeOp::Open {
 				term,
 				is_copy: false,
 				is_partial: true,
@@ -1193,7 +1210,7 @@ mod test {
 			}
 		};
 		let outcomes = records
-			.manage(RuntimeVerb::Take {
+			.manage(RuntimeOp::Take {
 				term,
 				lines: default(),
 				records: vec![

@@ -57,10 +57,11 @@ pub struct RuntimeSyncReport {
 	/// Records both changed, merged.
 	pub merged: Vec<(SmolStr, TableKey)>,
 	/// Records the runtime refuses as this device has them, with why: kept
-	/// here as they are, and sent again once they change.
+	/// here as they are, and sent again once they change or, where
+	/// there was no room, once there is.
 	pub refused: Vec<(SmolStr, TableKey, SmolStr)>,
-	/// The place this device's copy came to, one on for each record changed
-	/// there since it began.
+	/// The place this device's copy came to ([`FeedLines`]), further on with
+	/// each record changed there.
 	pub seq: u64,
 }
 
@@ -220,17 +221,17 @@ struct RuntimeCursor {
 	left: Vec<SmolStr>,
 	/// The runtimes the records are gone from for good, each to be told so
 	/// until it hears, since one keeping them on terms has a place for them
-	/// yet ([`HostAsk::End`]), for [a month](RuntimeSync::GONE_FOR) at the most.
+	/// yet ([`HostOp::End`]), for [a month](RuntimeSync::GONE_FOR) at the most.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	gone: Vec<GoneRuntime>,
 	/// A records service the last sign in let nobody reach, asked for by the
 	/// next ([`ServiceUngranted`]).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	ungranted: Option<SmolStr>,
+	ungranted_host: Option<SmolStr>,
 	/// Why the records can neither move nor be copied
 	/// ([`AccountRuntime::stays`]).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	stays: Option<SmolStr>,
+	immovable: Option<SmolStr>,
 	/// The copy at the account's PDS as this device last knew it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	copied: Option<CopiedPlace>,
@@ -265,12 +266,12 @@ pub struct RuntimeKept {
 	/// since yet to be taken or left.
 	pub left: Vec<SmolStr>,
 	/// A records service the user is to sign in again to reach.
-	pub ungranted: Option<SmolStr>,
+	pub ungranted_host: Option<SmolStr>,
 	/// When the runtime's records were last copied to the account's PDS, as
 	/// this device knows.
 	pub copied: Option<Timestamp>,
 	/// Why they can neither move nor be copied, `None` where they can.
-	pub stays: Option<SmolStr>,
+	pub immovable: Option<SmolStr>,
 }
 
 impl TableStoreRow for RuntimeCursor {
@@ -289,7 +290,7 @@ impl RuntimeCursor {
 			.into_iter()
 			.chain(self.left)
 			.chain(self.gone.into_iter().map(|gone| gone.service))
-			.chain(self.ungranted)
+			.chain(self.ungranted_host)
 			.filter(|service| service != own)
 			.collect::<Vec<_>>();
 		services.sort();
@@ -311,8 +312,8 @@ impl RuntimeCursor {
 			active: None,
 			left: Vec::new(),
 			gone: Vec::new(),
-			ungranted: None,
-			stays: None,
+			ungranted_host: None,
+			immovable: None,
 			copied: None,
 		}
 	}
@@ -386,7 +387,7 @@ struct LocalRows {
 impl RuntimeSync {
 	/// How long what a runtime keeps may go uncopied, and so what is lost
 	/// where it vanishes with every device that knew of it.
-	const COPY_EVERY: Duration = Duration::from_hours(1);
+	pub(super) const COPY_EVERY: Duration = Duration::from_hours(1);
 
 	/// The table of the device's copy keeping each record as both sides last
 	/// had it, keyed `<table>/<key>`.
@@ -621,11 +622,11 @@ impl RuntimeSync {
 		RuntimeKept {
 			active: cursor.active.unwrap_or_else(|| self.runtime.own()),
 			left: cursor.left,
-			ungranted: cursor
-				.ungranted
+			ungranted_host: cursor
+				.ungranted_host
 				.filter(|service| !self.runtime.is_granted(service)),
 			copied: cursor.copied.map(|copied| copied.copied),
-			stays: cursor.stays,
+			immovable: cursor.immovable,
 		}
 		.xok()
 	}
@@ -686,7 +687,7 @@ impl RuntimeSync {
 			&& let Some(ServiceUngranted(service)) = ServiceUngranted::of(err)
 		{
 			self.change_cursor(|cursor| {
-				cursor.ungranted = Some(service.clone());
+				cursor.ungranted_host = Some(service.clone());
 			})
 			.await?;
 		}
@@ -709,8 +710,8 @@ impl RuntimeSync {
 			.await?
 			.filter(|cursor| {
 				cursor.since > 0
-					&& cursor.stays.is_none()
-					&& self.runtime.stays().is_none()
+					&& cursor.immovable.is_none()
+					&& self.runtime.immovable().is_none()
 			})
 		else {
 			return OK;
@@ -780,8 +781,8 @@ impl RuntimeSync {
 			.is_err_and(|err| ServiceUngranted::of(err).is_some());
 		if !is_ungranted {
 			self.change_cursor(|cursor| {
-				if cursor.ungranted.as_deref() == Some(service) {
-					cursor.ungranted = None;
+				if cursor.ungranted_host.as_deref() == Some(service) {
+					cursor.ungranted_host = None;
 				}
 			})
 			.await?;
@@ -809,7 +810,7 @@ impl RuntimeSync {
 		&self,
 	) -> Result<Vec<(LateRuntime, Vec<RuntimeRecord>)>> {
 		let mut apart = Vec::new();
-		if self.runtime.stays().is_some() {
+		if self.runtime.immovable().is_some() {
 			return apart.xok();
 		}
 		for late in self.noting(self.runtime.late().await).await? {
@@ -834,7 +835,7 @@ impl RuntimeSync {
 				}
 			}
 			match records.is_empty() {
-				true => self.runtime.leave_late(&[late]).await?,
+				true => self.runtime.finish_late(&[late]).await?,
 				false => apart.push((late, records)),
 			}
 		}
@@ -863,7 +864,7 @@ impl RuntimeSync {
 				})
 				.map(|(late, _)| late)
 				.collect::<Vec<_>>();
-			self.runtime.leave_late(&left).await?;
+			self.runtime.finish_late(&left).await?;
 			self.settle().await?;
 			return Vec::new().xok();
 		}
@@ -890,7 +891,7 @@ impl RuntimeSync {
 	/// Errors where the account's PDS or a runtime cannot be reached.
 	pub async fn settle(&self) -> Result<ActiveRuntime> {
 		let settled = self.noting(self.runtime.settle().await).await;
-		let stays = self.runtime.stays();
+		let stays = self.runtime.immovable();
 		let named = match &settled {
 			// nothing said where they are, so they are where they were
 			_ if stays.is_some() => None,
@@ -898,7 +899,7 @@ impl RuntimeSync {
 			Err(_) => self.runtime.named().await.ok(),
 		};
 		self.change_cursor(|cursor| {
-			cursor.stays = stays.clone();
+			cursor.immovable = stays.clone();
 			let Some(SettledRuntime { active, left }) = &named else {
 				return;
 			};
@@ -922,9 +923,9 @@ impl RuntimeSync {
 			});
 			// it was reached, and is asked for as the one keeping them
 			if settled.is_ok()
-				&& cursor.ungranted.as_ref() == Some(&active.service)
+				&& cursor.ungranted_host.as_ref() == Some(&active.service)
 			{
-				cursor.ungranted = None;
+				cursor.ungranted_host = None;
 			}
 		})
 		.await?;
@@ -959,7 +960,7 @@ impl RuntimeSync {
 			.xsome();
 		let asks = cursor.gone.into_iter().map(async |gone| {
 			let service = gone.service;
-			let ask = RuntimeVerb::Host(HostAsk::End { moved: term });
+			let ask = RuntimeOp::Host(HostOp::End { moved: term });
 			// nobody is asked to sign in again for it
 			let told = async_ext::timeout(
 				Self::GONE_WITHIN,
@@ -1085,19 +1086,19 @@ impl RuntimeSync {
 	const MOST_CUTS: usize = 8;
 
 	/// Ask the runtime keeping the account's records about what it does while
-	/// the account's devices are off ([`BackgroundAsk`]).
+	/// the account's devices are off ([`BackgroundOp`]).
 	///
 	/// ## Errors
 	/// Errors where it cannot be reached, or answers for nothing of the kind.
 	pub async fn background(
 		&self,
-		ask: BackgroundAsk,
+		ask: BackgroundOp,
 	) -> Result<BackgroundStanding> {
 		let active = self.active().await?;
 		self.noting(
 			self.runtime
 				.client(&active)
-				.manage_runtime(&RuntimeVerb::Background(ask))
+				.manage_runtime(&RuntimeOp::Background(ask))
 				.await,
 		)
 		.await?
@@ -1112,7 +1113,7 @@ impl RuntimeSync {
 	}
 
 	/// Ask the runtime keeping the account's records, or the one at `service`,
-	/// whether it does and on what terms ([`HostAsk`]), `None` for one keeping
+	/// whether it does and on what terms ([`HostOp`]), `None` for one keeping
 	/// them for anybody.
 	///
 	/// ## Errors
@@ -1120,7 +1121,7 @@ impl RuntimeSync {
 	pub async fn host(
 		&self,
 		service: Option<&str>,
-		ask: HostAsk,
+		ask: HostOp,
 	) -> Result<Option<HostStanding>> {
 		let active = self.active().await?;
 		let service = match service {
@@ -1128,13 +1129,13 @@ impl RuntimeSync {
 			None => active.service,
 		};
 		let ask = match ask {
-			HostAsk::Begin { agreed, .. } => HostAsk::Begin {
+			HostOp::Begin { agreed, .. } => HostOp::Begin {
 				agreed,
 				term: active.term.xsome(),
 			},
 			ask => ask,
 		};
-		let asked = self.runtime.manage(&service, RuntimeVerb::Host(ask));
+		let asked = self.runtime.manage(&service, RuntimeOp::Host(ask));
 		self.noting(asked.await).await?.host.xok()
 	}
 
@@ -1151,7 +1152,7 @@ impl RuntimeSync {
 		agreed: Option<&str>,
 	) -> Result {
 		self.runtime.find(service).await?;
-		let standing = self.host(Some(service), HostAsk::Standing).await?;
+		let standing = self.host(Some(service), HostOp::Describe).await?;
 		let Some(standing) = standing else {
 			return OK;
 		};
@@ -1162,7 +1163,7 @@ impl RuntimeSync {
 				if let Err(err) = self.settle().await {
 					debug!("asked by what this device last knew: {err}");
 				}
-				self.host(Some(service), HostAsk::begin(agreed))
+				self.host(Some(service), HostOp::begin(agreed))
 					.await
 					.map(|_| ())
 			}
@@ -1179,10 +1180,20 @@ impl RuntimeSync {
 	///
 	/// ## Errors
 	/// Errors where the runtime keeping them or the account's PDS cannot be
-	/// reached.
+	/// reached, and where one that lost them was not told of them again.
 	pub async fn erase(&self) -> Result<Vec<SmolStr>> {
-		// one too full to take anything more is erased all the same
 		if let Err(err) = self.sync().await {
+			let active = self.active().await?;
+			let reply = self
+				.runtime
+				.client(&active)
+				.manage_runtime(&RuntimeOp::Describe)
+				.await?;
+			// one too full to take anything more is erased all the same, and
+			// one that lost everything would not know what was erased
+			if reply.standing.state == RuntimeState::Empty {
+				return Err(err);
+			}
 			debug!("erasing what was not synced first: {err}");
 		}
 		let unreached = self.noting(self.runtime.erase().await).await?;
@@ -1224,8 +1235,8 @@ impl RuntimeSync {
 				active: cursor.active.take(),
 				left: core::mem::take(&mut cursor.left),
 				gone: core::mem::take(&mut cursor.gone),
-				ungranted: cursor.ungranted.take(),
-				stays: cursor.stays.take(),
+				ungranted_host: cursor.ungranted_host.take(),
+				immovable: cursor.immovable.take(),
 				..RuntimeCursor::new()
 			};
 		})

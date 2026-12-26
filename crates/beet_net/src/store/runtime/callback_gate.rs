@@ -40,14 +40,26 @@ pub trait CallbackProvider: 'static + Send + Sync {
 		arrived: Timestamp,
 	) -> SendBoxedFuture<Result<CallbackRead>>;
 
-	/// Every name `token` acts for at the vendor, asked of the vendor.
+	/// The application the package is at the vendor, ie its id there, which
+	/// the vendor posts to this gate for.
+	fn application(&self) -> SmolStr;
+
+	/// What `token` is at the vendor, asked of the vendor.
 	///
 	/// ## Errors
 	/// Errors where the vendor does not take the token.
-	fn prove(
-		&self,
-		token: SecretValue,
-	) -> SendBoxedFuture<Result<Vec<SmolStr>>>;
+	fn prove(&self, token: SecretValue)
+	-> SendBoxedFuture<Result<CallbackProof>>;
+}
+
+/// What a vendor says a token is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallbackProof {
+	/// The application it was issued to, as
+	/// [`application`](CallbackProvider::application) names one.
+	pub application: SmolStr,
+	/// Every name it acts for there.
+	pub names: Vec<SmolStr>,
 }
 
 /// What a vendor posted.
@@ -203,21 +215,61 @@ pub struct CallbackFailure {
 impl TableStoreRow for CallbackFailure {
 	fn table_name() -> SmolStr { "callback_failures".into() }
 	fn key(&self) -> TableKey { self.id.as_str().into() }
-	fn indexes() -> Vec<TableIndex> {
-		vec![TableIndex::new(Self::BEGAN, ["began"])]
+	fn indexes() -> Vec<TableIndex> { vec![Redelivery::index()] }
+}
+
+/// What may be sent again, told by a digest of what it is known by from when it
+/// `began`, for as long as anything sends the same.
+pub(super) struct Redelivery;
+
+impl Redelivery {
+	const BEGAN: &'static str = "began";
+	/// How long one is remembered, past which nobody sends the same again.
+	const KEPT: Duration = Duration::from_hours(30 * 24);
+	/// The most forgotten at a time.
+	const FORGOTTEN: usize = 32;
+
+	/// What `id` is kept by.
+	pub fn digest(id: &str) -> SmolStr {
+		digest_ext::hex::<sha2::Sha256>(id.as_bytes()).into()
+	}
+
+	/// The index of a table of them, over each row's `began`.
+	pub fn index() -> TableIndex {
+		TableIndex::new(Self::BEGAN, [Self::BEGAN])
+	}
+
+	/// Forget some of the rows of `tables` that began too long before `now` to
+	/// come again.
+	pub async fn forget_old<T: TableStoreRow>(
+		tables: &TableStore,
+		now: Timestamp,
+	) -> Result {
+		let table = tables.table::<T>();
+		let old = table
+			.scan_index(
+				Self::BEGAN,
+				IndexScan::default()
+					.through([Value::from_serde(&(now - Self::KEPT))?])
+					.limit(Self::FORGOTTEN),
+			)
+			.await?
+			.rows
+			.iter()
+			.map(TableStoreRow::key)
+			.collect::<Vec<_>>();
+		match old.is_empty() {
+			true => OK,
+			false => tables.expire(table.spec().clone(), old).await,
+		}
 	}
 }
 
 impl CallbackFailure {
-	const BEGAN: &'static str = "began";
 	/// How long a delivery is asked for again. A vendor posts for every
 	/// account to one address and gives up on an address that keeps failing,
 	/// so one account's fault may not stand between it and the others.
 	pub const MOST: Duration = Duration::from_hours(1);
-	/// How long one is remembered, past which no vendor sends the same again.
-	const KEPT: Duration = Duration::from_hours(30 * 24);
-	/// The most forgotten at a time.
-	const FORGOTTEN: usize = 32;
 
 	/// Note that the delivery known by `once_id` failed at `now` in `tables`,
 	/// the package's own, its account's partition being what may not answer:
@@ -229,23 +281,13 @@ impl CallbackFailure {
 	) -> Result<bool> {
 		let failures = tables.table::<Self>();
 		let failure = Self {
-			id: digest_ext::hex::<sha2::Sha256>(once_id.as_bytes()).into(),
+			id: Redelivery::digest(once_id),
 			began: now,
 		};
 		if let Some(held) = failures.get(failure.key()).await? {
 			return (now < held.began + Self::MOST).xok();
 		}
-		let old = failures
-			.scan_index(
-				Self::BEGAN,
-				IndexScan::default()
-					.through([Value::from_serde(&(now - Self::KEPT))?])
-					.limit(Self::FORGOTTEN),
-			)
-			.await?;
-		for old in old.rows {
-			failures.remove(old.key()).await?;
-		}
+		Redelivery::forget_old::<Self>(tables, now).await?;
 		failures.put(failure).await?;
 		true.xok()
 	}
@@ -259,7 +301,7 @@ impl core::fmt::Debug for CallbackGate {
 
 impl CallbackGate {
 	/// The most a vendor may post at once.
-	pub const MAX_BODY: usize = 1 << 20;
+	pub const MAX_BODY: usize = 4 << 20;
 
 	/// The gate `provider` keeps.
 	pub fn new(provider: impl CallbackProvider) -> Self {
@@ -268,6 +310,25 @@ impl CallbackGate {
 
 	/// The vendor.
 	pub fn provider(&self) -> &Arc<dyn CallbackProvider> { &self.0 }
+
+	/// Every name `token` acts for at the vendor, a token its customer gave
+	/// this package's own application.
+	///
+	/// ## Errors
+	/// Errors where the vendor does not take it, or says it was issued to
+	/// another application: whoever else a customer once let in holds such a
+	/// one, and would be told what is meant for that customer.
+	pub async fn prove(&self, token: SecretValue) -> Result<Vec<SmolStr>> {
+		let CallbackProof { application, names } = self.0.prove(token).await?;
+		if application != self.0.application() {
+			bevybail!(
+				"that token lets another application answer for you at `{}`: \
+				 let this one in there, and give the token it has then",
+				self.0.id()
+			);
+		}
+		names.xok()
+	}
 
 	/// The secret an account's token for `vendor` is
 	/// ([`BackgroundAccount::secret`]).

@@ -346,7 +346,7 @@ async fn nothing_is_public(pds: &str, account: &Pds) {
 	let copies = account
 		.space(space)
 		.unwrap()
-		.list::<SnapshotRecord>()
+		.list::<RuntimeCopyRecord>()
 		.await
 		.unwrap();
 	copies.is_empty().xpect_false();
@@ -367,7 +367,7 @@ async fn nothing_is_public(pds: &str, account: &Pds) {
 	let (is_ok, archive) =
 		ask("com.atproto.sync.getRepo", &[("did", did.as_str())]).await;
 	is_ok.xpect_true();
-	for private in ["past the copy", "org.beet.snapshot", "org.beet.runtime"] {
+	for private in ["past the copy", "org.beet.runtimeCopy", "org.beet.runtime"] {
 		holds(&archive, private).xpect_false();
 	}
 	let (_, blobs) =
@@ -384,7 +384,7 @@ async fn nothing_is_public(pds: &str, account: &Pds) {
 		.xpect_false();
 	}
 	for collection in [
-		SnapshotRecord::COLLECTION,
+		RuntimeCopyRecord::COLLECTION,
 		ActiveRuntimeRecord::COLLECTION,
 		NOTE,
 	] {
@@ -475,12 +475,12 @@ impl Device {
 			.collect()
 	}
 
-	async fn host(&self, ask: HostAsk) -> Result<HostStanding> {
+	async fn host(&self, ask: HostOp) -> Result<HostStanding> {
 		self.runtime().host(None, ask).await.map(Option::unwrap)
 	}
 
 	async fn begin(&self) -> Result<HostStanding> {
-		self.host(HostAsk::begin(TRIAL)).await
+		self.host(HostOp::begin(TRIAL)).await
 	}
 }
 
@@ -538,7 +538,7 @@ pub(super) async fn hosting_suite(
 	let partition = ServedRuntime::partition_of(operator, ada.did()).await;
 	partition.tables().await.unwrap().xpect_empty();
 	laptop
-		.host(HostAsk::begin("Free for good."))
+		.host(HostOp::begin("Free for good."))
 		.await
 		.unwrap_err();
 	laptop.begin().await.unwrap().refusal.xpect_none();
@@ -578,7 +578,7 @@ pub(super) async fn hosting_suite(
 	laptop.held(NOTE).await.xpect_none();
 	laptop
 		.runtime()
-		.background(BackgroundAsk::Begin { back: None })
+		.background(BackgroundOp::Begin { back: None })
 		.await
 		.unwrap_err()
 		.to_string()
@@ -600,7 +600,7 @@ pub(super) async fn hosting_suite(
 		laptop.records.sync_runtime().await.unwrap();
 	}
 	laptop.refused().await;
-	let standing = laptop.host(HostAsk::Standing).await.unwrap();
+	let standing = laptop.host(HostOp::Describe).await.unwrap();
 	standing.refusal.unwrap().xpect_contains("40 calls");
 	phone.refused().await.xpect_empty();
 	verb("accounts/plan", &[("did", &ada_did), ("plan", "more")]).await;
@@ -621,10 +621,10 @@ pub(super) async fn hosting_suite(
 	(listed[0]["bytes"].as_i64().unwrap() > 0).xpect_true();
 
 	// it ends once nothing is kept, the account itself as it was
-	let end = || HostAsk::End { moved: None };
+	let end = || HostOp::End { moved: None };
 	for moved in [None, Some(7)] {
 		laptop
-			.host(HostAsk::End { moved })
+			.host(HostOp::End { moved })
 			.await
 			.unwrap_err()
 			.to_string()
@@ -632,7 +632,7 @@ pub(super) async fn hosting_suite(
 	}
 	laptop.runtime().erase().await.unwrap();
 	// erased, it is kept as it was, on its plan and with its count
-	let standing = laptop.host(HostAsk::Standing).await.unwrap();
+	let standing = laptop.host(HostOp::Describe).await.unwrap();
 	standing.plan.label.xpect_eq("more");
 	(standing.used.calls > 40).xpect_true();
 	verb("accounts/suspend", &[
@@ -689,26 +689,26 @@ async fn one_that_never_asked_leaves_no_trace() {
 		.put(NOTE, value!({ "title": "plant", "done": false }))
 		.await;
 	laptop.refused().await.len().xpect_eq(1);
-	laptop.host(HostAsk::Standing).await.unwrap();
+	laptop.host(HostOp::Describe).await.unwrap();
 	laptop
-		.host(HostAsk::begin("Free for good."))
+		.host(HostOp::begin("Free for good."))
 		.await
 		.unwrap_err();
 	let client = RecordsClient::through(ada.clone(), runtime.service.as_str())
 		.of_package(&PackageAddress::parse("@did:web:localhost/notes").unwrap())
 		.unwrap();
 	for verb in [
-		RuntimeVerb::Close(1),
-		RuntimeVerb::Forgo(7),
-		RuntimeVerb::Read(0),
-		RuntimeVerb::Erase,
-		RuntimeVerb::Host(HostAsk::End { moved: Some(7) }),
-		RuntimeVerb::Background(BackgroundAsk::Standing),
+		RuntimeOp::Close(1),
+		RuntimeOp::Forgo(7),
+		RuntimeOp::Read(0),
+		RuntimeOp::Erase,
+		RuntimeOp::Host(HostOp::End { moved: Some(7) }),
+		RuntimeOp::Background(BackgroundOp::Describe),
 	] {
 		client.manage_runtime(&verb).await.unwrap();
 	}
 	client
-		.manage_runtime(&RuntimeVerb::Open {
+		.manage_runtime(&RuntimeOp::Open {
 			term: 1,
 			is_copy: false,
 			is_partial: true,
@@ -716,7 +716,7 @@ async fn one_that_never_asked_leaves_no_trace() {
 		.await
 		.unwrap_err();
 	client
-		.manage_runtime(&RuntimeVerb::Take {
+		.manage_runtime(&RuntimeOp::Take {
 			term: 1,
 			lines: default(),
 			records: Vec::new(),
@@ -784,10 +784,22 @@ async fn a_host_works_for_those_it_lets() {
 	laptop.begin().await.unwrap();
 	laptop.sync().await;
 	laptop.agree(&served.url, &ada, "/").await;
-	let connect = || BackgroundAsk::Connect {
+	let connect = || BackgroundOp::Connect {
 		vendor: CallbackTestGate::VENDOR.into(),
 		token: VendorToken::new(TOKENS[0]),
 	};
+	// one its number once let in is told nothing by the token it has
+	vendor.give_elsewhere("EAAG-an-agency", "100");
+	laptop
+		.runtime()
+		.background(BackgroundOp::Connect {
+			vendor: CallbackTestGate::VENDOR.into(),
+			token: VendorToken::new("EAAG-an-agency"),
+		})
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("another application");
 	laptop.background(connect()).await;
 	runtime.hear("m1", "is the garden open").await;
 	vendor.sent("100").len().xpect_eq(1);
@@ -814,7 +826,7 @@ async fn a_host_works_for_those_it_lets() {
 	// the month's are spent, of each kind apart
 	runtime.hear("m4", "or a cat").await;
 	vendor.sent("100").len().xpect_eq(2);
-	let used = laptop.host(HostAsk::Standing).await.unwrap().used;
+	let used = laptop.host(HostOp::Describe).await.unwrap().used;
 	(used.runs, used.messages).xpect_eq((1, 2));
 	laptop.remind(0).await.unwrap();
 	time_ext::sleep(Duration::from_secs(1)).await;
@@ -829,7 +841,7 @@ async fn a_host_works_for_those_it_lets() {
 
 	// one consenting as it ends begins nothing
 	let consent = laptop
-		.background(BackgroundAsk::Begin { back: None })
+		.background(BackgroundOp::Begin { back: None })
 		.await
 		.consent
 		.unwrap();
@@ -1001,7 +1013,7 @@ async fn records_come_to_a_host_and_leave_it() {
 	let sync = laptop.runtime();
 	sync.ask_host(&host.service, Some(TRIAL)).await.unwrap();
 	let moved = sync.settle().await.unwrap().term.xsome();
-	sync.host(Some(&host.service), HostAsk::End { moved })
+	sync.host(Some(&host.service), HostOp::End { moved })
 		.await
 		.unwrap()
 		.unwrap()
@@ -1178,7 +1190,7 @@ impl Device {
 		notes
 	}
 
-	async fn background(&self, ask: BackgroundAsk) -> BackgroundStanding {
+	async fn background(&self, ask: BackgroundOp) -> BackgroundStanding {
 		self.runtime().background(ask).await.unwrap()
 	}
 
@@ -1187,7 +1199,7 @@ impl Device {
 	/// to.
 	async fn agree(&self, pds: &str, account: &Pds, back: &str) -> String {
 		let consent = self
-			.background(BackgroundAsk::Begin {
+			.background(BackgroundOp::Begin {
 				back: Some(back.into()),
 			})
 			.await
@@ -1213,7 +1225,7 @@ impl Device {
 		let reply = RecordsClient::through(account.clone(), service)
 			.of_package(&package)
 			.unwrap()
-			.manage_runtime(&RuntimeVerb::Read(0))
+			.manage_runtime(&RuntimeOp::Read(0))
 			.await
 			.unwrap();
 		String::from_utf8(MediaType::Json.serialize(&reply).unwrap()).unwrap()
@@ -1296,12 +1308,12 @@ pub(super) async fn background_suite(
 	other.sync().await;
 
 	// nothing before they agree, whoever asks
-	let told = laptop.background(BackgroundAsk::Standing).await;
+	let told = laptop.background(BackgroundOp::Describe).await;
 	told.reason
 		.as_deref()
 		.xpect_eq(Some("Answers your guests while your phone is off"));
 	told.agreed.xpect_none();
-	let connect = |token: &str| BackgroundAsk::Connect {
+	let connect = |token: &str| BackgroundOp::Connect {
 		vendor: CallbackTestGate::VENDOR.into(),
 		token: VendorToken::new(token),
 	};
@@ -1438,7 +1450,7 @@ pub(super) async fn background_suite(
 	let wait = Duration::from_secs(4);
 	laptop.remind(wait.as_millis() as u64).await.unwrap();
 	let due = Instant::now() + wait;
-	let told = laptop.background(BackgroundAsk::Stop).await;
+	let told = laptop.background(BackgroundOp::Stop).await;
 	told.agreed.xpect_none();
 	told.vendors.xpect_empty();
 	tell(&[("100", "m4", "too late"), ("200", "m4", "and pears")])
@@ -1463,7 +1475,7 @@ pub(super) async fn background_suite(
 	other.runtime().erase().await.unwrap().xpect_empty();
 	other.notes().await.xpect_empty();
 	other
-		.background(BackgroundAsk::Standing)
+		.background(BackgroundOp::Describe)
 		.await
 		.agreed
 		.xpect_none();
@@ -1585,7 +1597,7 @@ async fn answered_while_off()
 	laptop.sync().await;
 	laptop.agree(&served.url, &ada, "/").await;
 	laptop
-		.background(BackgroundAsk::Connect {
+		.background(BackgroundOp::Connect {
 			vendor: CallbackTestGate::VENDOR.into(),
 			token: VendorToken::new(TOKENS[0]),
 		})
@@ -1619,7 +1631,7 @@ async fn a_runtime_copies_what_no_device_has_seen() {
 	let copies = async || {
 		ada.space(space.clone())
 			.unwrap()
-			.list::<SnapshotRecord>()
+			.list::<RuntimeCopyRecord>()
 			.await
 			.unwrap()
 			.len()
@@ -1678,7 +1690,7 @@ async fn one_slow_holds_up_nobody() {
 	other.sync().await;
 	other.agree(&served.url, &cyd, "/").await;
 	other
-		.background(BackgroundAsk::Connect {
+		.background(BackgroundOp::Connect {
 			vendor: CallbackTestGate::VENDOR.into(),
 			token: VendorToken::new(TOKENS[1]),
 		})
@@ -1719,7 +1731,7 @@ async fn one_that_slept_through_a_move_stops_nothing() {
 	}
 	laptop.agree(&served.url, &ada, "/").await;
 	laptop
-		.background(BackgroundAsk::Connect {
+		.background(BackgroundOp::Connect {
 			vendor: CallbackTestGate::VENDOR.into(),
 			token: VendorToken::new(TOKENS[0]),
 		})
@@ -1791,7 +1803,7 @@ async fn an_answer_lost_is_no_refusal() {
 	// let in again, it goes on as it was
 	let ada = served.sign_in(ada.did()).await;
 	let laptop = laptop.through(&ada, &runtime.service);
-	let told = laptop.background(BackgroundAsk::Standing).await;
+	let told = laptop.background(BackgroundOp::Describe).await;
 	told.agreed.unwrap().is_unconfirmed.xpect_true();
 	told.vendors.len().xpect_eq(1);
 	laptop.agree(&served.url, &ada, "/").await;
@@ -1843,7 +1855,7 @@ async fn a_person_stops_it_at_their_own_server() {
 	let laptop = Device::moving(&again, &runtime.service);
 	laptop.sync().await;
 	laptop.notes().await.len().xpect_eq(2);
-	let told = laptop.background(BackgroundAsk::Standing).await;
+	let told = laptop.background(BackgroundOp::Describe).await;
 	told.agreed.xpect_none();
 	told.vendors.xpect_empty();
 }
@@ -1880,7 +1892,7 @@ async fn an_account_moved_is_worked_for_still() {
 	laptop.sync().await;
 	laptop.agree(&served.url, &there, "/").await;
 	laptop
-		.background(BackgroundAsk::Connect {
+		.background(BackgroundOp::Connect {
 			vendor: CallbackTestGate::VENDOR.into(),
 			token: VendorToken::new(TOKENS[0]),
 		})
@@ -1905,10 +1917,10 @@ async fn an_account_moved_is_worked_for_still() {
 	let laptop = laptop.through(&there, &runtime.service);
 	laptop.sync().await;
 	laptop.notes().await.len().xpect_eq(1);
-	let told = laptop.background(BackgroundAsk::Standing).await;
+	let told = laptop.background(BackgroundOp::Describe).await;
 	told.agreed.unwrap().is_unconfirmed.xpect_true();
 	laptop.agree(&next.url, &there, "/").await;
-	let told = laptop.background(BackgroundAsk::Standing).await;
+	let told = laptop.background(BackgroundOp::Describe).await;
 	told.agreed.unwrap().is_unconfirmed.xpect_false();
 	told.vendors.len().xpect_eq(1);
 }
@@ -2131,7 +2143,7 @@ async fn a_page_moves_its_users_records() {
 	create(&mut phone, "plant").await;
 	let told = kept(&mut phone);
 	told.keeper.xpect_eq(host(own));
-	told.stays.xpect_none();
+	told.immovable.xpect_none();
 	told.unreached.xpect_none();
 	told.copied.is_some().xpect_true();
 	move_to(&mut phone, other, false).await;
@@ -2225,13 +2237,13 @@ async fn a_page_says_to_sign_in_again() {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains(refusal);
-		kept(&mut phone).ungranted.xpect_none();
+		kept(&mut phone).ungranted_host.xpect_none();
 	}
 	let host = RecordsClient::host_of(&other.service).unwrap();
 	let refused = ask_move(&mut phone, &host, false).await.unwrap_err();
 	ServiceUngranted::of(&refused).is_some().xpect_true();
 	let told = kept(&mut phone);
-	told.ungranted.xpect_eq(Some(host.clone()));
+	told.ungranted_host.xpect_eq(Some(host.clone()));
 	told.unreached.xpect_none();
 	told.keeper.xpect_eq(RecordsClient::host_of(&own.service));
 
@@ -2248,12 +2260,12 @@ async fn a_page_says_to_sign_in_again() {
 	sign_in(&mut phone, &account).await;
 	// asked for nothing more, whether they go on with the move or not
 	let told = kept(&mut phone);
-	told.ungranted.xpect_none();
+	told.ungranted_host.xpect_none();
 	told.keeper.xpect_eq(RecordsClient::host_of(&own.service));
 	ask_move(&mut phone, &host, false).await.unwrap();
 	let told = kept(&mut phone);
 	told.keeper.xpect_eq(Some(host));
-	told.ungranted.xpect_none();
+	told.ungranted_host.xpect_none();
 	titles(&mut phone).xpect_eq(vec!["plant"]);
 
 	// a new device, which no one told where they went, says so and asks no
@@ -2266,14 +2278,14 @@ async fn a_page_says_to_sign_in_again() {
 	sign_in(&mut tablet, &account).await;
 	let host = RecordsClient::host_of(&other.service);
 	let told = kept(&mut tablet);
-	told.ungranted.xpect_eq(host.clone());
+	told.ungranted_host.xpect_eq(host.clone());
 	told.keeper.xpect_eq(host);
 	told.synced.xpect_none();
 	titles(&mut tablet).xpect_empty();
 	let account = granted(&mut tablet).await;
 	sign_in(&mut tablet, &account).await;
 	titles(&mut tablet).xpect_eq(vec!["plant"]);
-	kept(&mut tablet).ungranted.xpect_none();
+	kept(&mut tablet).ungranted_host.xpect_none();
 }
 
 /// A user signed in for what a page asks, and nothing beside, keeps their
