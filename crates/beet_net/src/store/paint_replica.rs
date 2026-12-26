@@ -400,19 +400,26 @@ impl PaintedTableStore {
 		self.inner.provider().browser_database()
 	}
 
-	/// Whether `store`, designated a user's in `world`, is yet to be landed as
-	/// one of these, which lands it again. Never in a world holding no
-	/// [`PaintClaims`], which lands none.
-	pub fn is_due(world: &World, store: &TableStore) -> bool {
+	/// Whether the tables on `entity`, designated its user's or their home, are
+	/// yet to be landed as one of these, which lands them again. Never any
+	/// other tables, ie a package's [`DeviceTables`], which no page shows, nor
+	/// in a world holding no [`PaintClaims`], which lands none.
+	pub fn is_due(world: &World, entity: Entity) -> bool {
 		cfg_if! {
 			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
 				// a worker writes none of them, and has no page's storage to
 				// tell what one copied
 				web_sys::window().is_some()
 					&& world.contains_resource::<PaintClaims>()
-					&& store.provider().painted().is_none()
+					&& world.get_entity(entity).is_ok_and(|entity| {
+						(entity.contains::<UserTableStore>()
+							|| entity.contains::<HomeTableStore>())
+							&& entity.get::<TableStore>().is_some_and(|store| {
+								store.provider().painted().is_none()
+							})
+					})
 			} else {
-				let _ = (world, store);
+				let _ = (world, entity);
 				false
 			}
 		}
@@ -430,7 +437,7 @@ impl PaintedTableStore {
 		let Some(store) = entity.get::<TableStore>().cloned() else {
 			return;
 		};
-		if Self::is_due(entity.world(), &store) {
+		if Self::is_due(entity.world(), entity.id()) {
 			entity.insert(Self::over(store, claims));
 			return;
 		}
