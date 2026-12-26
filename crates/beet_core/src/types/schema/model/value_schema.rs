@@ -231,7 +231,12 @@ impl ValueSchema {
 		mut self,
 		lookup: &impl Fn(&DefId) -> Option<ValueSchema>,
 	) -> Self {
-		self.inline_defs_in(lookup, &mut Vec::new());
+		let mut visiting = self
+			.name()
+			.and_then(|name| DefId::parse(name).ok())
+			.into_iter()
+			.collect();
+		self.inline_defs_in(lookup, &mut visiting);
 		self
 	}
 
@@ -268,7 +273,8 @@ impl ValueSchema {
 	///
 	/// # Errors
 	/// Errors when `lookup` answers no schema for a document named, or a
-	/// document names itself through others.
+	/// document names itself through others with no def id to refer to it
+	/// by.
 	pub fn inline_documents(
 		mut self,
 		lookup: &impl Fn(&FwdPath) -> Option<ValueSchema>,
@@ -287,12 +293,18 @@ impl ValueSchema {
 				continue;
 			};
 			let path = path.fwd_path()?;
-			if visiting.contains(&path) {
-				bevybail!("the document `{path}` names itself");
-			}
 			let Some(target) = lookup(&path) else {
 				bevybail!("the document `{path}` declares no field");
 			};
+			if visiting.contains(&path) {
+				let Some(def) =
+					target.name().and_then(|name| DefId::parse(name).ok())
+				else {
+					bevybail!("the document `{path}` names itself");
+				};
+				*named = Self::reference(def);
+				continue;
+			}
 			let mut target = target.resolve_documents(&path)?;
 			visiting.push(path);
 			target.inline_documents_in(lookup, visiting)?;
@@ -468,5 +480,30 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("names itself");
+	}
+
+	/// A document naming itself is read once where it has a def id, then
+	/// referred to by that.
+	#[crate::test]
+	fn a_document_with_an_id_names_itself_by_it() {
+		let node = def_id!("com.example.todo#node");
+		let list = |item: ValueSchema| {
+			ValueSchema::Struct(StructSchema {
+				name: Some(node.as_str().into()),
+				fields: vec![NamedFieldSchema::new(
+					"nodes",
+					ValueSchema::List(ListSchema {
+						item: Box::new(item),
+						..default()
+					}),
+				)],
+				..default()
+			})
+		};
+		let document = || ValueSchema::document(fwd_path!("Node.bsx"));
+		document()
+			.inline_documents(&|_| list(document()).xsome())
+			.unwrap()
+			.xpect_eq(list(ValueSchema::reference(node.clone())));
 	}
 }

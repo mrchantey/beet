@@ -667,7 +667,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("is not one of `Swatch.bsx`");
+			.xpect_contains("the design `swatch/red.json` of `Swatch.bsx`");
 	}
 
 	#[beet_core::test]

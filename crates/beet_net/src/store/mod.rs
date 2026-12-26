@@ -160,9 +160,9 @@ mod layer_sync;
 #[cfg(feature = "json")]
 pub use layer_sync::*;
 #[cfg(feature = "json")]
-mod collection_lexicons;
+mod published_lexicons;
 #[cfg(feature = "json")]
-pub use collection_lexicons::*;
+pub use published_lexicons::*;
 
 // the analytics types + emission need only serde (which `std` pulls); the store
 // persistence inside needs `json` (the TableStore surface) and gates itself.

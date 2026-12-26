@@ -83,6 +83,17 @@ impl ApplyConstraints for StringSchema {
 							}
 						}
 					}
+					StringConstraint::Limit(limit) => {
+						if let Some(length) = limit.exceeded_by(value) {
+							errors.push(ValidationError::new(
+								path.clone(),
+								format!(
+									"must be at most {limit}, got {}",
+									limit.describe(&length)
+								),
+							));
+						}
+					}
 					StringConstraint::Email => {
 						// Minimal email check: contains '@' and a '.' after it.
 						let string = value.as_str();

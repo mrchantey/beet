@@ -467,25 +467,13 @@ impl EntryLink {
 					|| matches!(store.id(), "fs" | "memory" | "replica");
 				let compile = match compiles {
 					true => {
-						let (parsers, registration, lexicons) = world
-							.with(|world: &mut World| {
-								(
-									DocParsers::of(world).clone(),
-									CrateRegistration::primary(world),
-									world
-										.get_resource_or_init::<CollectionLexicons>(
-										)
-										.clone(),
-								)
-							})
-							.await;
+						let pds = compile_pds(store)?;
 						SourceCompile::new(
-							PackageCompiler::new(parsers, compile_pds(store)?)
-								.with_directory(
-									PdsDirectory::network_or_offline(),
-								)
-								.with_lexicons(lexicons)
-								.with_registration(registration),
+							world
+								.with(|world: &mut World| {
+									PackageCompiler::of_world(world, pds)
+								})
+								.await,
 							store.clone(),
 							entry.clone(),
 							cache,

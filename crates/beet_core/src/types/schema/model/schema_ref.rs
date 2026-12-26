@@ -93,7 +93,7 @@ impl SchemaRef {
 impl core::fmt::Display for SchemaRef {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
-			Self::Def(def) => write!(f, "type `{def}`"),
+			Self::Def(def) => write!(f, "shape `{def}`"),
 			Self::Document(path) => write!(f, "document `{path}`"),
 			Self::AtField(key) => write!(f, "the schema at `{key}`"),
 		}

@@ -50,6 +50,33 @@ pub struct StoredValidation {
 	pub undeclared: Vec<FieldPath>,
 }
 
+impl StoredValidation {
+	/// Refuse what the schema refuses, naming `subject`, the value it is
+	/// of, and warn of each key it does not declare.
+	///
+	/// ## Errors
+	/// Errors naming `subject` and every value refused.
+	pub fn check(&self, subject: &str) -> Result {
+		if !self.refused.is_empty() {
+			bevybail!(
+				"{subject} does not match its schema:\n{}",
+				self.refused
+					.iter()
+					.map(ToString::to_string)
+					.collect::<Vec<_>>()
+					.join("\n")
+			);
+		}
+		for key in &self.undeclared {
+			warn!(
+				"{subject} holds `{key}`, which its schema does not declare: \
+				 remove it, or declare the field again"
+			);
+		}
+		OK
+	}
+}
+
 impl core::fmt::Display for ValidationError {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		if self.path.is_empty() {
@@ -132,19 +159,11 @@ impl ValueSchema {
 		subject: &str,
 		value: &mut Value,
 	) -> Result {
-		self.validate_in(resolver, value).await.xmap(|errors| {
-			match errors.is_empty() {
-				true => OK,
-				false => bevybail!(
-					"{subject} does not match its schema:\n{}",
-					errors
-						.iter()
-						.map(ToString::to_string)
-						.collect::<Vec<_>>()
-						.join("\n")
-				),
-			}
-		})
+		StoredValidation {
+			refused: self.validate_in(resolver, value).await,
+			undeclared: default(),
+		}
+		.check(subject)
 	}
 
 	/// The walk every validation entrypoint runs, carrying the `resolver` a
@@ -179,7 +198,14 @@ impl ValueSchema {
 					validate_entity(schema, path, value).await
 				}
 				ValueSchema::Struct(schema) => {
-					validate_struct(resolver, schema, path, value).await
+					let scope = resolver.scope(self);
+					validate_struct(
+						resolver.within(&scope),
+						schema,
+						path,
+						value,
+					)
+					.await
 				}
 				ValueSchema::Tuple(schema) => {
 					validate_tuple(resolver, schema, path, value).await
