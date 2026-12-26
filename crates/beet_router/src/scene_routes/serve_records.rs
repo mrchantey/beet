@@ -622,7 +622,8 @@ impl ServeRecords {
 
 	/// Do what the account `did`, whose records here are `records` in the
 	/// partition `id`, asks of whether this site keeps any for it. `None`
-	/// where it does for anybody.
+	/// where it does for anybody, what is left of an account's that moved then
+	/// gone from here all the same.
 	async fn host_account(
 		route: &AsyncEntity,
 		did: &Did,
@@ -631,6 +632,14 @@ impl ServeRecords {
 		ask: HostOp,
 	) -> Result<Option<HostStanding>> {
 		let Some(host) = AccountHost::of(route).await? else {
+			if let HostOp::End { moved: Some(moved) } = ask {
+				let standing = records.standing().await?;
+				if matches!(standing.state, RuntimeState::Closed { .. })
+					&& standing.term < moved
+				{
+					records.forget().await?;
+				}
+			}
 			return None.xok();
 		};
 		let tables = &RuntimeTableStore::resolve(route)

@@ -291,6 +291,8 @@ pub struct KeptRecords {
 	/// When they were last copied to the user's own server, from which another
 	/// runtime goes on where this one vanishes.
 	pub copied: Option<Timestamp>,
+	/// Whether the user wants no such copy.
+	pub is_uncopied: bool,
 	/// Why the last copy failed, so the one there is grows older.
 	pub uncopied: Option<SmolStr>,
 	/// Why the runtime is out of reach, what changes here kept until it is.
@@ -530,6 +532,7 @@ impl KeptRecords {
 				let mut told = entity.take::<Self>().unwrap_or_default();
 				told.keeper = RecordsClient::host_of(&kept.active.service);
 				told.copied = kept.copied;
+				told.is_uncopied = kept.is_uncopied;
 				told.immovable = kept.immovable;
 				told.ungranted_host = kept
 					.ungranted_host
