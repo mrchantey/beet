@@ -13,9 +13,17 @@ use beet_core::prelude::*;
 /// same slice and prefix. An environment declaring its
 /// [`slice`](Environment::slice) runs there instead, ie a test proving a
 /// ceiling kills runs in [`OOMTEST`](Self::OOMTEST).
+///
+/// A runtime that is itself a system service, ie an appliance's, has no
+/// user's systemd. Where its unit delegates it its cgroup (`Delegate=yes`),
+/// the runtime in a child of it (`DelegateSubgroup=`), the slice is that
+/// service's cgroup by its path, ie `/system.slice/beet-runtime.service`, and
+/// `sandbox` makes the scope there itself. `direct` and `container` need the
+/// user's systemd.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvironmentUnit {
-	/// The slice the scope is made beneath, ie `agents-r4.slice`.
+	/// The slice the scope is made beneath, ie `agents-r4.slice`, or a
+	/// delegated cgroup's absolute path.
 	slice: SmolStr,
 	/// The scope's name before its id, ie `beet-env-rust`.
 	prefix: SmolStr,
@@ -30,12 +38,22 @@ impl EnvironmentUnit {
 	pub const OOMTEST: &str = "oomtest.slice";
 	/// The slice a user's transient scope lands in when none is named.
 	const APP: &str = "app.slice";
+	/// Where the unified hierarchy is mounted.
+	const CGROUPS: &str = "/sys/fs/cgroup";
 
 	/// The unit `spec`'s processes run in.
 	pub fn new(spec: &EnvironmentSpec) -> Self {
-		let slice = spec.environment.slice.clone().unwrap_or_else(|| {
-			Self::current_slice().unwrap_or(Self::APP.into())
-		});
+		let declared = spec.environment.slice.clone();
+		let group = match declared.as_deref() == Some(Self::OOMTEST) {
+			true => "oomtest",
+			false => "beet-env",
+		};
+		let slice = match (Self::delegated_service(), declared) {
+			(Some(service), Some(slice)) => format!("{service}/{slice}").into(),
+			(Some(service), None) => service,
+			(None, Some(slice)) => slice,
+			(None, None) => Self::current_slice().unwrap_or(Self::APP.into()),
+		};
 		// a unit name holds no dash of its own beyond the separators
 		let name = spec
 			.name()
@@ -45,10 +63,6 @@ impl EnvironmentUnit {
 				false => '_',
 			})
 			.collect::<String>();
-		let group = match slice == Self::OOMTEST {
-			true => "oomtest",
-			false => "beet-env",
-		};
 		Self {
 			slice,
 			prefix: format!("{group}-{name}").into(),
@@ -56,7 +70,8 @@ impl EnvironmentUnit {
 		}
 	}
 
-	/// The slice the scope is made beneath.
+	/// The slice the scope is made beneath, an absolute path where it is a
+	/// delegated cgroup.
 	pub fn slice(&self) -> &str { &self.slice }
 
 	/// The scope's name before its id.
@@ -86,9 +101,7 @@ impl EnvironmentUnit {
 	/// The deepest slice this process runs in beneath the user's systemd,
 	/// read from `/proc/self/cgroup`, `None` outside it.
 	pub fn current_slice() -> Option<SmolStr> {
-		let cgroup = fs_ext::read_to_string("/proc/self/cgroup").ok()?;
-		// the unified hierarchy's line, `0::/user.slice/..`
-		let path = cgroup.lines().find_map(|line| line.strip_prefix("0::"))?;
+		let path = Self::current_cgroup()?;
 		let mut components = path.split('/');
 		components.find(|component| {
 			component.starts_with("user@") && component.ends_with(".service")
@@ -99,11 +112,53 @@ impl EnvironmentUnit {
 			.map(SmolStr::from)
 	}
 
-	/// `scope`'s cgroup directory, beneath the user's systemd this process
-	/// runs under, `None` outside it.
+	/// This process's cgroup in the unified hierarchy, ie `/user.slice/..`.
+	fn current_cgroup() -> Option<String> {
+		fs_ext::read_to_string("/proc/self/cgroup")
+			.ok()?
+			.lines()
+			.find_map(|line| line.strip_prefix("0::"))
+			.map(str::to_string)
+	}
+
+	/// The cgroup of the system service this process runs in, where it is
+	/// delegated to this process's user.
+	fn delegated_service() -> Option<SmolStr> {
+		cfg_if! {
+			if #[cfg(target_os = "linux")] {
+				use std::os::unix::fs::MetadataExt;
+				let path = Self::current_cgroup()?;
+				let service = Self::service_above(&path)?;
+				let owner = |path: &str| {
+					std::fs::metadata(path).ok().map(|meta| meta.uid())
+				};
+				(owner(&format!("{}{service}", Self::CGROUPS))?
+					== owner("/proc/self")?)
+				.then(|| service.into())
+			} else {
+				None
+			}
+		}
+	}
+
+	/// The system service a process at cgroup `path` runs in a child of, ie
+	/// `/system.slice/beet-runtime.service` for its `/runtime`. A cgroup
+	/// holding a process itself can cap no child, so its own service is none,
+	/// nor is one beneath a user's systemd, which makes its scopes.
+	fn service_above(path: &str) -> Option<&str> {
+		let end = path.find(".service/")? + ".service".len();
+		let service = &path[..end];
+		(!service.rsplit('/').next()?.starts_with("user@")).then_some(service)
+	}
+
+	/// `scope`'s cgroup directory, beneath the delegated service or the user's
+	/// systemd this process runs under, `None` outside both.
 	pub fn cgroup(&self, scope: &str) -> Option<std::path::PathBuf> {
-		let cgroup = fs_ext::read_to_string("/proc/self/cgroup").ok()?;
-		let path = cgroup.lines().find_map(|line| line.strip_prefix("0::"))?;
+		let mut dir = std::path::PathBuf::from(Self::CGROUPS);
+		if let Some(delegated) = self.slice.strip_prefix('/') {
+			return dir.join(delegated).join(scope).xsome();
+		}
+		let path = Self::current_cgroup()?;
 		let end = path.find(".service/").or_else(|| {
 			path.ends_with(".service")
 				.then(|| path.len() - ".service".len())
@@ -119,7 +174,6 @@ impl EnvironmentUnit {
 			.match_indices('-')
 			.map(|(i, _)| format!("{}.slice", &stem[..i]))
 			.chain([self.slice.to_string()]);
-		let mut dir = std::path::PathBuf::from("/sys/fs/cgroup");
 		dir.push(manager.trim_start_matches('/'));
 		for slice in slices {
 			dir.push(slice);
@@ -289,6 +343,38 @@ mod test {
 		))
 		.scope(7)
 		.xpect_eq("oomtest-test-7.scope");
+	}
+
+	#[beet_core::test]
+	fn finds_the_service_above() {
+		EnvironmentUnit::service_above(
+			"/system.slice/beet-runtime.service/runtime",
+		)
+		.xpect_eq(Some("/system.slice/beet-runtime.service"));
+		// the service itself, a user's systemd and a bare container
+		for path in [
+			"/system.slice/beet-runtime.service",
+			"/user.slice/user-1000.slice/user@1000.service/app.slice/foo.scope",
+			"/",
+		] {
+			EnvironmentUnit::service_above(path).xpect_none();
+		}
+	}
+
+	#[beet_core::test]
+	fn finds_a_delegated_cgroup() {
+		EnvironmentUnit {
+			slice: "/system.slice/beet-runtime.service".into(),
+			prefix: "beet-env-client".into(),
+			memory_mib: None,
+		}
+		.cgroup("beet-env-client-7.scope")
+		.unwrap()
+		.to_string_lossy()
+		.to_string()
+		.xpect_eq(
+			"/sys/fs/cgroup/system.slice/beet-runtime.service/beet-env-client-7.scope",
+		);
 	}
 
 	#[beet_core::test]

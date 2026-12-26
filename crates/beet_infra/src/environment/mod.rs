@@ -11,8 +11,9 @@
 //! killed with all it started when its handle drops or this process ends,
 //! however it ends. On Linux each process runs in a systemd unit of its own
 //! beneath the slice this process runs in, ie its runner's, holding the
-//! environment's memory ceiling ([`EnvironmentUnit`]). What an engine cannot
-//! carry it refuses by name ([`EngineLimits`]):
+//! environment's memory ceiling ([`EnvironmentUnit`]), or beneath the
+//! delegated cgroup of the system service this process is. What an engine
+//! cannot carry it refuses by name ([`EngineLimits`]):
 //!
 //! | Engine | Kind | Provisioned by | Refuses |
 //! | --- | --- | --- | --- |
