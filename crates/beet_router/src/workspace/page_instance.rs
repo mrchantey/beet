@@ -78,9 +78,8 @@ impl PageInstance {
 			if asked == Some(&ask) {
 				continue;
 			}
-			commands.queue(move |world: &mut World| {
-				Self::ask(world, entity, ask)
-			});
+			commands
+				.queue(move |world: &mut World| Self::ask(world, entity, ask));
 		}
 	}
 
@@ -184,9 +183,9 @@ impl PageInstance {
 				move |entity, (tree, scopes)| {
 					tree.iter_ancestors_inclusive(entity).any(|ancestor| {
 						ancestor == serving
-							|| scopes.get(ancestor).is_ok_and(|scope| {
-								scope.anchor() == serving
-							})
+							|| scopes
+								.get(ancestor)
+								.is_ok_and(|scope| scope.anchor() == serving)
 					})
 				},
 			)

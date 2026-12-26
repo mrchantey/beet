@@ -73,7 +73,9 @@ fn character(text: &str) -> Key { Key::Character(text.into()) }
 
 /// Both subjects and a page are opened beside each other, stacked, resized and
 /// closed by keys alone, and the next launch finds them where they were.
-async fn arranges_by_keys_and_is_found_again(mut host: impl SurfaceHost + ArrangedPanes) {
+async fn arranges_by_keys_and_is_found_again(
+	mut host: impl SurfaceHost + ArrangedPanes,
+) {
 	open(&mut host, 0).await;
 	host.wait_for_arrangement("Echo").await;
 	open(&mut host, 1).await;
@@ -106,7 +108,9 @@ async fn arranges_by_keys_and_is_found_again(mut host: impl SurfaceHost + Arrang
 
 /// Ending a subject changes its own view alone, and its pane opens another in
 /// its place or is dismissed.
-async fn ends_one_and_only_its_view_changes(mut host: impl SurfaceHost + ArrangedPanes) {
+async fn ends_one_and_only_its_view_changes(
+	mut host: impl SurfaceHost + ArrangedPanes,
+) {
 	open(&mut host, 0).await;
 	host.wait_for_arrangement("Echo").await;
 	open(&mut host, 1).await;
@@ -156,8 +160,9 @@ on_every_surface!(
 #[beet::test(timeout_ms = 120_000)]
 async fn is_drawn_on_a_panel_of_pixels() {
 	let mut panel = Panel::open(UVec2::new(720, 360)).await;
-	for (nth, arrangement) in
-		["Echo", "Echo Pattern", "Echo Pattern Notes"].iter().enumerate()
+	for (nth, arrangement) in ["Echo", "Echo Pattern", "Echo Pattern Notes"]
+		.iter()
+		.enumerate()
 	{
 		panel.chord(&[Key::Alt], KeyCode::KeyO);
 		for _ in 0..nth {
@@ -220,10 +225,10 @@ impl Panel {
 			_ => Key::Unidentified(NativeKey::Unidentified),
 		};
 		let pressed = held.chain([(key, logical_key)]).collect::<Vec<_>>();
-		let edges = pressed
-			.iter()
-			.map(|key| (key, ButtonState::Pressed))
-			.chain(pressed.iter().rev().map(|key| (key, ButtonState::Released)));
+		let edges =
+			pressed.iter().map(|key| (key, ButtonState::Pressed)).chain(
+				pressed.iter().rev().map(|key| (key, ButtonState::Released)),
+			);
 		for ((key_code, logical_key), state) in edges {
 			self.host.app.world_mut().write_message(KeyboardInput {
 				key_code: *key_code,
@@ -323,7 +328,11 @@ trait ArrangedPanes {
 			.unwrap_or_default()
 	}
 	/// Wait until `is_met` by the share of the pane titled `title`.
-	async fn wait_for_share(&mut self, title: &str, is_met: impl Fn(u32) -> bool) {
+	async fn wait_for_share(
+		&mut self,
+		title: &str,
+		is_met: impl Fn(u32) -> bool,
+	) {
 		poll_ext::poll_async_with(
 			async || {
 				Ok(match is_met(self.share_of(title).await) {
@@ -351,35 +360,41 @@ impl ArrangedPanes for TuiHost {
 
 /// The panes of `surface` as they are arranged.
 fn shown_panes(world: &mut World, surface: Entity) -> Vec<ShownPane> {
-	world.with_state::<(Query<Entity, With<Panes>>, PaneQuery, SurfaceQuery), _>(
-		|(containers, panes, surfaces)| {
-			let Some(container) = containers
-				.iter()
-				.find(|container| surfaces.matches(*container, surface))
-			else {
-				return Vec::new();
-			};
-			let columns = panes.columns(container);
-			let whole = columns.iter().map(|column| column.width).sum::<f32>();
-			let mut left = 0.;
-			let mut shown = Vec::new();
-			for column in columns {
-				let width = column.width / whole;
-				for (row, (pane, _)) in column.panes.iter().enumerate() {
-					if !column.tabbed || row == column.shown {
-						shown.push(ShownPane {
-							title: panes.place(*pane).unwrap().title.to_string(),
-							left,
-							top: row as f32,
-							width,
-						});
+	world
+		.with_state::<(Query<Entity, With<Panes>>, PaneQuery, SurfaceQuery), _>(
+			|(containers, panes, surfaces)| {
+				let Some(container) = containers
+					.iter()
+					.find(|container| surfaces.matches(*container, surface))
+				else {
+					return Vec::new();
+				};
+				let columns = panes.columns(container);
+				let whole =
+					columns.iter().map(|column| column.width).sum::<f32>();
+				let mut left = 0.;
+				let mut shown = Vec::new();
+				for column in columns {
+					let width = column.width / whole;
+					for (row, (pane, _)) in column.panes.iter().enumerate() {
+						if !column.tabbed || row == column.shown {
+							shown.push(ShownPane {
+								title: panes
+									.place(*pane)
+									.unwrap()
+									.title
+									.to_string(),
+								left,
+								top: row as f32,
+								width,
+							});
+						}
 					}
+					left += width;
 				}
-				left += width;
-			}
-			shown
-		},
-	)
+				shown
+			},
+		)
 }
 
 impl ArrangedPanes for BrowserHost {

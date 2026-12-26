@@ -142,7 +142,8 @@ pub(super) fn arrange_pane(
 				.iter_descendants_inclusive(pane)
 				.find(|entity| subjects.contains(*entity))
 			{
-				commands.queue(move |world: &mut World| end_subject(world, view));
+				commands
+					.queue(move |world: &mut World| end_subject(world, view));
 			}
 			None
 		}
@@ -198,15 +199,15 @@ fn write(
 	entity: Entity,
 	func: impl 'static + Send + Sync + FnOnce(&mut Pane),
 ) {
-	commands
-		.entity(entity)
-		.queue_silenced(move |mut entity: EntityWorldMut| {
+	commands.entity(entity).queue_silenced(
+		move |mut entity: EntityWorldMut| {
 			if let Some(mut pane) = entity.get_mut::<Pane>() {
 				let mut next = pane.clone();
 				func(&mut next);
 				pane.set_if_neq(next);
 			}
-		});
+		},
+	);
 }
 
 /// The columns of a [`Panes`] as an operation rearranges them.
@@ -301,11 +302,8 @@ impl PaneLayout {
 		};
 		match side {
 			PaneSide::Left | PaneSide::Right => {
-				let shares = self
-					.0
-					.iter_mut()
-					.map(|column| &mut column.width)
-					.collect();
+				let shares =
+					self.0.iter_mut().map(|column| &mut column.width).collect();
 				Self::move_edge(shares, column, forward);
 			}
 			// tabs share one height
@@ -325,7 +323,8 @@ impl PaneLayout {
 	/// `forward` or back, leaving neither side less than
 	/// [`Pane::MIN_FRACTION`] of them all.
 	fn move_edge(mut shares: Vec<&mut f32>, idx: usize, forward: bool) {
-		let Some(before) = shares.len().checked_sub(2).map(|last| idx.min(last))
+		let Some(before) =
+			shares.len().checked_sub(2).map(|last| idx.min(last))
 		else {
 			return;
 		};

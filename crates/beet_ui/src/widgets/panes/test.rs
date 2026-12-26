@@ -60,11 +60,9 @@ fn arrangement(desk: &mut Desk, surface: Entity) -> String {
 							.panes
 							.iter()
 							.enumerate()
-							.map(|(row, (pane, _))| {
-								match row == column.shown {
-									true => format!("[{}]", title(*pane)),
-									false => title(*pane),
-								}
+							.map(|(row, (pane, _))| match row == column.shown {
+								true => format!("[{}]", title(*pane)),
+								false => title(*pane),
 							})
 							.collect::<Vec<_>>()
 							.join("|"),
@@ -244,7 +242,11 @@ fn shows_the_tab_pressed() {
 	<Pane title="second" row=1 tabbed=true><PaneTabs/><PaneBody><p>two</p></PaneBody></Pane>
 </Panes>"#,
 	);
-	desk.host.frame_plain().xpect_contains("one").xnot().xpect_contains("two");
+	desk.host
+		.frame_plain()
+		.xpect_contains("one")
+		.xnot()
+		.xpect_contains("two");
 	let second = pane(&mut desk, host, "second");
 	let tab = desk
 		.world()
@@ -256,7 +258,11 @@ fn shows_the_tab_pressed() {
 	desk.world().trigger(PointerUp::new(host)(tab));
 	desk.settle();
 	arrangement(&mut desk, host).xpect_eq("first|[*second]");
-	desk.host.frame_plain().xpect_contains("two").xnot().xpect_contains("one");
+	desk.host
+		.frame_plain()
+		.xpect_contains("two")
+		.xnot()
+		.xpect_contains("one");
 }
 
 /// A page's own controls act on its panes, each in a row of a list: a subject
@@ -288,9 +294,8 @@ fn acts_from_the_page_around_its_panes() {
 	</Panes>
 </div>"#,
 	);
-	let ended = |desk: &mut Desk| {
-		desk.host.frame_plain().matches("ended").count()
-	};
+	let ended =
+		|desk: &mut Desk| desk.host.frame_plain().matches("ended").count();
 	arrangement(&mut desk, host).xpect_eq("echo pattern");
 	ended(&mut desk).xpect_eq(0);
 	desk.chord(host, SHIFT_ALT, KeyCode::KeyW);

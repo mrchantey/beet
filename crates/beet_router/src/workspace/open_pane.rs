@@ -121,9 +121,13 @@ pub(super) fn open_pane(
 	commands.queue(move |world: &mut World| {
 		// a task of the world, since the pane it is asked from may close
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
-			let opened =
-				OpenedPage::ask(&world.entity(container), surface, caller, route)
-					.await?;
+			let opened = OpenedPage::ask(
+				&world.entity(container),
+				surface,
+				caller,
+				route,
+			)
+			.await?;
 			world
 				.with(move |world: &mut World| {
 					opened.land(world, container, replaces)
@@ -204,11 +208,12 @@ impl OpenedPage {
 					response.status()
 				);
 			}
-			let location = response
-				.parts
-				.headers
-				.get::<header::Location>()
-				.ok_or_else(|| bevyhow!("`{url}` redirects nowhere"))??;
+			let location =
+				response
+					.parts
+					.headers
+					.get::<header::Location>()
+					.ok_or_else(|| bevyhow!("`{url}` redirects nowhere"))??;
 			url = url.join(Url::coerce(location));
 			if url.authority().is_some() {
 				bevybail!("`{route}` leads out of this runtime, to `{url}`");
@@ -262,9 +267,9 @@ impl OpenedPage {
 				)
 			})?;
 		let key = self.key.unwrap_or_else(|| Tid::now().into());
-		if let Some(pane) = world
-			.with_state::<PaneQuery, _>(|panes| pane_named(&panes, container, &key))
-		{
+		if let Some(pane) = world.with_state::<PaneQuery, _>(|panes| {
+			pane_named(&panes, container, &key)
+		}) {
 			world.trigger(ArrangePane {
 				entity: pane,
 				op: PaneOp::Show,
@@ -336,15 +341,12 @@ fn pane_named(
 	container: Entity,
 	key: &Rkey,
 ) -> Option<Entity> {
-	panes
-		.panes(container)
-		.map(|(pane, _)| pane)
-		.find(|pane| {
-			panes.record_of(*pane).is_some_and(|(_, record)| {
-				matches!(
-					&record.id,
-					Some(RecordId::Named { key: named, .. }) if named == key
-				)
-			})
+	panes.panes(container).map(|(pane, _)| pane).find(|pane| {
+		panes.record_of(*pane).is_some_and(|(_, record)| {
+			matches!(
+				&record.id,
+				Some(RecordId::Named { key: named, .. }) if named == key
+			)
 		})
+	})
 }

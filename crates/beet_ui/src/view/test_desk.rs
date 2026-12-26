@@ -94,7 +94,11 @@ impl Desk {
 	}
 
 	/// Opens `markup` as a page tied to its surface by `place`, settled.
-	pub(crate) fn open_in(&mut self, place: impl Bundle, markup: &str) -> Entity {
+	pub(crate) fn open_in(
+		&mut self,
+		place: impl Bundle,
+		markup: &str,
+	) -> Entity {
 		let world = self.host.app.world_mut();
 		let body = BsxParser::body(world, markup).unwrap();
 		let page = world.spawn(place).id();
@@ -104,7 +108,9 @@ impl Desk {
 	}
 
 	/// The two surfaces.
-	pub(crate) fn surfaces(&self) -> [Entity; 2] { [self.host.host, self.panel] }
+	pub(crate) fn surfaces(&self) -> [Entity; 2] {
+		[self.host.host, self.panel]
+	}
 
 	/// A frame for the input, one for what it moved and one to paint it.
 	pub(crate) fn settle(&mut self) { (0..3).for_each(|_| self.host.step()); }
@@ -147,7 +153,12 @@ impl Desk {
 
 	/// Moves the pointer of `surface` to `position` and presses the left
 	/// button there, or releases it.
-	pub(crate) fn point(&mut self, surface: Entity, position: Vec2, state: ButtonState) {
+	pub(crate) fn point(
+		&mut self,
+		surface: Entity,
+		position: Vec2,
+		state: ButtonState,
+	) {
 		self.world().write_message(CursorMoved {
 			window: surface,
 			position,
@@ -172,7 +183,9 @@ impl Desk {
 	}
 
 	/// Takes the edges of keys heard since the last call.
-	pub(crate) fn heard_keys(&mut self) -> Vec<(KeyCode, ButtonState, Modifiers)> {
+	pub(crate) fn heard_keys(
+		&mut self,
+	) -> Vec<(KeyCode, ButtonState, Modifiers)> {
 		core::mem::take(&mut self.world().resource_mut::<Heard>().0)
 			.into_iter()
 			.filter_map(|heard| match heard.input {

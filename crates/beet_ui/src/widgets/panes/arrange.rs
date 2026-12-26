@@ -1,8 +1,8 @@
 //! Where each pane sits, from the fields of all of them.
 use super::*;
 use crate::prelude::*;
-use crate::style::properties::*;
 use crate::style::material::geometry::OutlineWidthThin;
+use crate::style::properties::*;
 use crate::style::*;
 use beet_core::prelude::*;
 
@@ -96,11 +96,10 @@ impl PaneQuery<'_, '_> {
 	/// The [`Panes`] around `entity`, itself where it is one, else the first of
 	/// the page it is on.
 	pub fn container_of(&self, entity: Entity) -> Option<Entity> {
-		self.container_around(entity)
-			.or_else(|| {
-				self.on_page_of(entity)
-					.find(|entity| self.containers.contains(*entity))
-			})
+		self.container_around(entity).or_else(|| {
+			self.on_page_of(entity)
+				.find(|entity| self.containers.contains(*entity))
+		})
 	}
 
 	/// The first control of the [`PaneMenu`] of the page `entity` is on.
@@ -261,7 +260,8 @@ pub(super) fn arrange_panes(
 		let mut left = 0.;
 		for column in &columns {
 			let right = left + column.width / whole;
-			let stack = column.panes.iter().map(|(_, height)| height).sum::<f32>();
+			let stack =
+				column.panes.iter().map(|(_, height)| height).sum::<f32>();
 			let mut top = 0.;
 			for (idx, (pane, height)) in column.panes.iter().enumerate() {
 				let bottom = top + height / stack;
@@ -284,8 +284,7 @@ pub(super) fn arrange_panes(
 			left = right;
 		}
 		for (pane, _) in panes.panes(container) {
-			let mut style =
-				styles.get(pane).cloned().unwrap_or_default();
+			let mut style = styles.get(pane).cloned().unwrap_or_default();
 			match placed.get(&pane) {
 				Some([top, right, bottom, left]) => {
 					let percent = |fraction: &f32| {

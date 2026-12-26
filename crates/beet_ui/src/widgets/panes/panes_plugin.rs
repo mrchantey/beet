@@ -24,8 +24,7 @@ impl Plugin for PanesPlugin {
 			.add_observer(pane::follow_focus)
 			.add_systems(
 				Update,
-				pane::focus_panes
-					.run_if(any_with_component::<FocusPane>),
+				pane::focus_panes.run_if(any_with_component::<FocusPane>),
 			)
 			.add_systems(
 				RecordSync,

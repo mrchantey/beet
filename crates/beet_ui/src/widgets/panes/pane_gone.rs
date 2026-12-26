@@ -41,10 +41,7 @@ pub(super) fn mark_gone_panes(
 			*shows.entry(pane).or_default() |= is_here;
 		}
 	}
-	for pane in marked
-		.iter()
-		.filter(|pane| shows.get(pane) != Some(&false))
-	{
+	for pane in marked.iter().filter(|pane| shows.get(pane) != Some(&false)) {
 		commands.entity(pane).try_remove::<GonePane>();
 	}
 	for (pane, _) in shows

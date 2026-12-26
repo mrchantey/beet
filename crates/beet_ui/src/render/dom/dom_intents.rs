@@ -83,8 +83,12 @@ fn spell(is_held: impl Fn(&str) -> bool, code: &str) -> String {
 
 /// The modifiers `key` holds.
 fn held_by(key: &web_sys::KeyboardEvent) -> Vec<&'static str> {
-	let held =
-		[key.ctrl_key(), key.alt_key(), key.shift_key(), key.meta_key()];
+	let held = [
+		key.ctrl_key(),
+		key.alt_key(),
+		key.shift_key(),
+		key.meta_key(),
+	];
 	MODIFIERS
 		.into_iter()
 		.zip(held)

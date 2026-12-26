@@ -91,11 +91,7 @@ pane_intents! {
 
 /// Observer: a pane's intent pressed asks for its operation, of the current pane
 /// whichever view's claim won it, since any does while nothing is focused.
-fn ask_by_intent(
-	ev: On<IntentEdge>,
-	panes: PaneQuery,
-	mut commands: Commands,
-) {
+fn ask_by_intent(ev: On<IntentEdge>, panes: PaneQuery, mut commands: Commands) {
 	if ev.pressed
 		&& let Some(op) = op_of(&ev)
 		&& let Some(entity) = panes.container_of(ev.entity)

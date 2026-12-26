@@ -107,7 +107,9 @@ pub(super) fn draw_closed_panes(
 			.map(|container| panes.closed(container))
 			.unwrap_or_default()
 			.into_iter()
-			.filter_map(|tab| Some((tab, panes.place(tab)?.title.clone(), false)))
+			.filter_map(|tab| {
+				Some((tab, panes.place(tab)?.title.clone(), false))
+			})
 			.collect();
 		DrawnTabs::draw(drawn, list, tabs, &mut commands);
 	}
