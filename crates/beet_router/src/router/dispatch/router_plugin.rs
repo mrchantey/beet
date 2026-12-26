@@ -329,6 +329,13 @@ impl Plugin for RouterPlugin {
 				PageClasses::declare_scheme_on::<WindowServer>(),
 				SessionTheme::declare_on::<WindowServer>(),
 			));
+			// their device let go once anybody else is served
+			#[cfg(all(
+				any(feature = "tui", feature = "window"),
+				feature = "native",
+				not(target_arch = "wasm32")
+			))]
+			app.add_systems(Update, LocalDevice::close);
 			// whoever is at the terminal let go once anybody else is served
 			#[cfg(all(
 				any(feature = "tui", feature = "window"),

@@ -180,6 +180,12 @@ impl Plugin for SceneStorePlugin {
 				AccountTables::landed::<beet_net::prelude::HomeTableStore>,
 			)
 			.add_observer(RuntimeFollower::landed)
+			.add_observer(
+				AccountTables::landed::<beet_net::prelude::DeviceTablesOf>,
+			)
+			.add_observer(LandDeviceTables::opened)
+			.add_observer(LandDeviceTables::linked)
+			.add_observer(LandDeviceTables::closed)
 			.add_observer(MoveRequest::carry)
 			.add_observer(PackageMoves::space_landed)
 			.add_observer(PackageMoves::user_account_changed);
