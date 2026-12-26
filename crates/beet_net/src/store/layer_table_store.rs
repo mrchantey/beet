@@ -24,10 +24,10 @@ pub struct SessionTableStore;
 
 /// On the root of a tree built for one session, ie a page a terminal session
 /// shows: that session's tables, which keep its user's records where the
-/// package designates no [`UserTableStore`]. An anonymous terminal has no
-/// device of its user's to keep a space on, so what they save lasts the
-/// session, as its theme does, and the changes text is how they keep it
-/// longer. Found by ancestry, so a [`Draft`](https://docs.rs/beet_scene)
+/// package designates no [`UserTableStore`] and no device of its user's own
+/// does ([`DeviceTables`]). A terminal served to others has no such device,
+/// so what they save lasts the session, as its theme does, and the changes
+/// text is how they keep it longer. Found by ancestry, so a [`Draft`](https://docs.rs/beet_scene)
 /// within the tree still holds its edits until they are saved here.
 ///
 /// Lent by whatever builds the tree for the session, never authored: the

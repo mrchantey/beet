@@ -4,18 +4,20 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// On a [`UserTableStore`] or a [`HomeTableStore`] while an account is signed
-/// in ([`UserAccount`]): the entity's [`TableStore`] is that account's own
-/// partition of the tables declared there, so two people of one device read,
-/// write and sync nothing of each other's.
+/// On a [`UserTableStore`], a package's [`DeviceTables`] or a
+/// [`HomeTableStore`] while an account is signed in ([`UserAccount`]): the
+/// entity's [`TableStore`] is that account's own partition of the tables
+/// declared there, so two people of one device read, write and sync nothing of
+/// each other's.
 ///
 /// - **A visitor's** are the declared tables themselves, shown again once
 ///   the account signs out.
-/// - **What a visitor made** of a package's goes with them as they sign in,
-///   moved to the account's tables, so signing in to keep some work keeps it.
-///   A row the account already holds otherwise stays the visitor's. What
-///   nobody's home holds applies everywhere, so it is offered instead
-///   ([`HomeOffer`]), and never taken unasked.
+/// - **What a visitor made** in tables a package designates goes with them as
+///   they sign in, moved to the account's tables, so signing in to keep some
+///   work keeps it. A row the account already holds otherwise stays the
+///   visitor's. What nobody's home holds applies everywhere, and a
+///   terminal's device kept what it did without their signing in, so either
+///   is offered instead ([`DeviceOffer`]), and never taken unasked.
 /// - **An account's home** is synced with the one the account keeps
 ///   ([`HomeSync`]).
 /// - **Tables that keep no partitions** are an account's already, ie a
@@ -32,8 +34,8 @@ pub(crate) struct AccountTables {
 }
 
 impl AccountTables {
-	/// Observer: keep tables designated by a `Designation`, a
-	/// [`UserTableStore`] or a [`HomeTableStore`], for whoever is signed in
+	/// Observer: keep tables marked by a `Designation`, a [`UserTableStore`],
+	/// a [`DeviceTablesOf`] or a [`HomeTableStore`], for whoever is signed in
 	/// as they land, ie once a page's package loads or its store is declared
 	/// anew.
 	pub(crate) fn landed<Designation: Component>(
@@ -64,7 +66,7 @@ impl AccountTables {
 			_ => store.clone(),
 		};
 		// the last account's sync and offer end with it
-		entity.remove::<(HomeSync, HomeOffer)>();
+		entity.remove::<(HomeSync, DeviceOffer)>();
 		let (did, pds, upstream) = entity.world_scope(|world| {
 			let global = world.global_mut();
 			(
@@ -77,11 +79,20 @@ impl AccountTables {
 					.map(|tables| tables.0.clone()),
 			)
 		});
+		// what is kept here for nobody, asked about rather than brought
+		let held = match (
+			entity.contains::<HomeTableStore>(),
+			entity.contains::<DeviceTablesOf>(),
+		) {
+			(true, _) => Some(DeviceHeld::Settings),
+			(_, true) => Some(DeviceHeld::Saves),
+			_ => None,
+		};
 		let account = did.map(|did| {
 			PartitionId::of_account(&did).and_then(|id| visitor.partition(id))
 		});
-		match account {
-			Some(Ok(local)) if entity.contains::<HomeTableStore>() => {
+		match (account, held) {
+			(Some(Ok(local)), Some(held)) => {
 				let (account, writes) = TableWrites::of(local.clone());
 				entity.insert((
 					Self {
@@ -96,14 +107,15 @@ impl AccountTables {
 					HomeSync::start(
 						&mut entity,
 						pds,
-						HomeOffer::new(visitor, account),
+						DeviceOffer::new(held, visitor, account),
 						local,
 						writes,
-						upstream,
+						// the home alone is synced as it is kept
+						upstream.filter(|_| held == DeviceHeld::Settings),
 					);
 				}
 			}
-			Some(Ok(account)) => {
+			(Some(Ok(account)), None) => {
 				entity.insert((
 					Self {
 						visitor: visitor.clone(),
@@ -120,11 +132,11 @@ impl AccountTables {
 				});
 			}
 			// an account's repo, which has no visitor's rows to keep apart
-			Some(Err(err)) => {
+			(Some(Err(err)), _) => {
 				debug!("the user's tables are kept as declared: {err}")
 			}
-			None if store.same(&visitor) => {}
-			None => {
+			(None, _) if store.same(&visitor) => {}
+			(None, _) => {
 				entity.insert(visitor);
 			}
 		}

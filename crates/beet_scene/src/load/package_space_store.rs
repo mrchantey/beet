@@ -58,7 +58,11 @@ impl PackageSpaceStore {
 		device: Query<
 			Entity,
 			(
-				Or<(With<UserTableStore>, With<HomeTableStore>)>,
+				Or<(
+					With<UserTableStore>,
+					With<DeviceTablesOf>,
+					With<HomeTableStore>,
+				)>,
 				Without<PackageSpaceStore>,
 			),
 		>,

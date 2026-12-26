@@ -41,8 +41,11 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	app.install_types::<(
 		super::permission_prompt::PermissionPromptPlugin,
 		super::RequestPromptPlugin<beet_scene::prelude::MoveRequest>,
-		super::RequestPromptPlugin<beet_scene::prelude::HomeOffer>,
+		super::RequestPromptPlugin<beet_scene::prelude::DeviceOffer>,
 	)>();
+	// where the runtime keeps what its user saves, told as they do
+	#[cfg(feature = "scene")]
+	app.add_observer(super::SavePlaceTold::tell);
 	// what the user set of a component, bound by `$user:` and reached by a script
 	#[cfg(feature = "scene")]
 	app.add_observer(super::UserPlace::answer).add_systems(

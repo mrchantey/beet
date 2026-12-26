@@ -1,6 +1,6 @@
 //! [`HomeSync`]: a user's home on this device kept the same as their
-//! account's, and [`HomeOffer`], what this device's home held before they
-//! signed in, offered to it.
+//! account's, and [`DeviceOffer`], what this device held before they signed in,
+//! offered to it.
 use crate::instance::SpaceVerbs;
 use crate::prelude::*;
 #[cfg(all(target_arch = "wasm32", feature = "std"))]
@@ -32,7 +32,7 @@ impl HomeSync {
 	pub(crate) fn start(
 		entity: &mut EntityWorldMut,
 		pds: Pds,
-		offer: HomeOffer,
+		offer: DeviceOffer,
 		local: TableStore,
 		writes: TableWrites,
 		upstream: Option<TableStore>,
@@ -52,7 +52,7 @@ impl HomeSync {
 	async fn follow(
 		entity: &AsyncEntity,
 		pds: Pds,
-		offer: HomeOffer,
+		offer: DeviceOffer,
 		local: TableStore,
 		writes: TableWrites,
 		upstream: TableStore,
@@ -120,26 +120,46 @@ impl HomeSync {
 	}
 }
 
-/// What this device's home held for nobody, offered to the account that
-/// signed in, on the [`HomeTableStore`]: taken along only as they agree
-/// ([`AccountTables`]), since the device may be shared and what is there
-/// someone else's. Asked once an account and device, whichever the answer.
+/// What this device held for nobody, offered to the account that signed in,
+/// on the [`HomeTableStore`] or the [`DeviceTables`] holding it: taken along
+/// only as they agree ([`AccountTables`]), since the device may be shared and
+/// what is there someone else's. Asked once an account and device of each,
+/// whichever the answer.
 #[derive(Debug, Clone, Component)]
-pub struct HomeOffer {
-	/// Nobody's home.
+pub struct DeviceOffer {
+	/// What is offered.
+	held: DeviceHeld,
+	/// Nobody's tables.
 	visitor: TableStore,
 	/// The account's.
 	account: TableStore,
 }
 
-impl HomeOffer {
-	/// The table of an account's home here saying it was asked, no
-	/// collection's and so never synced.
+/// What a [`DeviceOffer`] offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeviceHeld {
+	/// A home, what applies in every package.
+	Settings,
+	/// What was saved for the package open.
+	Saves,
+}
+
+impl DeviceOffer {
+	/// The table of an account's here saying it was asked, no collection's
+	/// and so never synced.
 	const ANSWERED: &'static str = "home-offer-answered";
 
-	/// `visitor`'s home offered to `account`'s.
-	pub(crate) fn new(visitor: TableStore, account: TableStore) -> Self {
-		Self { visitor, account }
+	/// What `visitor`'s tables hold offered to `account`'s.
+	pub(crate) fn new(
+		held: DeviceHeld,
+		visitor: TableStore,
+		account: TableStore,
+	) -> Self {
+		Self {
+			held,
+			visitor,
+			account,
+		}
 	}
 
 	/// Ask on `entity`, where there is anything to ask about.
@@ -150,8 +170,8 @@ impl HomeOffer {
 		OK
 	}
 
-	/// Whether the account was never asked, and nobody's home holds a record
-	/// its own does not.
+	/// Whether the account was never asked, and nobody's tables hold a
+	/// record its own do not.
 	async fn is_due(&self) -> Result<bool> {
 		if self
 			.account
@@ -190,7 +210,7 @@ impl HomeOffer {
 			.await
 	}
 
-	/// Answer the offer on `entity`, moving what nobody's home holds to the
+	/// Answer the offer on `entity`, moving what nobody's tables hold to the
 	/// account's first where they are `is_taken`.
 	fn answer(entity: &mut EntityCommands, is_taken: bool) {
 		entity.queue_async(async move |entity: AsyncEntity| -> Result {
@@ -211,14 +231,22 @@ impl HomeOffer {
 	}
 }
 
-impl UserRequest for HomeOffer {
-	const CLASS: &'static str = "home-prompt";
+impl UserRequest for DeviceOffer {
+	const CLASS: &'static str = "device-prompt";
 	const AGREE: &'static str = "Take it along";
 	const DECLINE: &'static str = "Leave it here";
 	fn summary(&self) -> String {
-		"This device holds settings made while nobody was signed in. Take them \
-		 along to your account?"
-			.to_string()
+		match self.held {
+			DeviceHeld::Settings => {
+				"This device holds settings made while nobody was signed in. \
+				 Take them along to your account?"
+			}
+			DeviceHeld::Saves => {
+				"This device holds what was saved here while nobody was signed \
+				 in. Take it along to your account?"
+			}
+		}
+		.to_string()
 	}
 	fn agree(entity: &mut EntityCommands) { Self::answer(entity, true); }
 	fn decline(entity: &mut EntityCommands) { Self::answer(entity, false); }
@@ -318,15 +346,17 @@ mod test {
 			self.records().home(&THEME).await.unwrap()
 		}
 
-		fn is_offered(&self) -> bool { self.0.global().contains::<HomeOffer>() }
+		fn is_offered(&self) -> bool {
+			self.0.global().contains::<DeviceOffer>()
+		}
 
 		async fn answer(mut self, agree: bool) -> Self {
 			let global = self.0.global().id();
 			let mut commands = self.0.commands();
 			let mut entity = commands.entity(global);
 			match agree {
-				true => HomeOffer::agree(&mut entity),
-				false => HomeOffer::decline(&mut entity),
+				true => DeviceOffer::agree(&mut entity),
+				false => DeviceOffer::decline(&mut entity),
 			}
 			self.0.flush();
 			self.settled().await

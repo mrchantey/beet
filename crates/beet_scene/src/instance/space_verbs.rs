@@ -667,4 +667,175 @@ mod test {
 		titles(&mut boot(lover).await).xpect_eq(vec!["plant", "water", "weed"]);
 		titles(&mut boot(beetmania).await).xpect_eq(vec!["plant"]);
 	}
+
+	/// What each save said of where it went, in order.
+	fn saved_places(world: &mut World) -> Store<Vec<SavePlace>> {
+		let places = Store::<Vec<SavePlace>>::default();
+		world.add_observer({
+			let places = places.clone();
+			move |ev: On<UserSaved>| {
+				places.push(ev.place);
+			}
+		});
+		places
+	}
+
+	/// The package `name`, designating no user tables, opened by a runtime
+	/// whose device keeps them in `folders`.
+	#[cfg(feature = "json")]
+	async fn boot_on_device(name: &str, folders: &BlobStore) -> World {
+		let entry =
+			format!(r#"<Package name="{name}" version="0.1.0"/>{MAIN}"#);
+		let spaces = DeviceSpaces::new(folders.clone());
+		let mut world = unsettled_with(
+			&[("main.bsx", &entry), ("seeds/todos.json", SEED)],
+			(),
+			move |world| {
+				world.global_mut().insert(spaces);
+			},
+		)
+		.await
+		.unwrap();
+		settle(&mut world).await;
+		world
+	}
+
+	#[cfg(feature = "json")]
+	async fn create(world: &mut World, title: &str) {
+		let title = title.to_string();
+		trigger(world, move |entity| CreateRecord {
+			entity,
+			collection: Nsid::parse("org.beet.beetmania.todo").unwrap(),
+			value: value!({ "title": title }),
+			key: None,
+		})
+		.await;
+	}
+
+	#[cfg(feature = "json")]
+	fn plant_one(world: &mut World) {
+		let entity = counter(world);
+		world
+			.get_mut::<Record>(entity)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key("count")], 1)
+			.unwrap();
+	}
+
+	/// A device keeps what its user saves of a package designating no tables
+	/// for it, there the next time it is opened, no other package reading it,
+	/// and each save says where it went.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_device_keeps_each_packages_saves() {
+		let folders = BlobStore::temp();
+		let mut world = boot_on_device("garden", &folders).await;
+		folders.list().await.unwrap().xpect_empty();
+		let places = saved_places(&mut world);
+		create(&mut world, "water").await;
+		plant_one(&mut world);
+		settle(&mut world).await;
+		places
+			.get()
+			.xpect_eq(vec![SavePlace::Device, SavePlace::Device]);
+
+		let mut world = boot_on_device("garden", &folders).await;
+		titles(&mut world).xpect_eq(vec!["plant", "water"]);
+		count(&mut world).xpect_eq(1);
+		let mut world = boot_on_device("shop", &folders).await;
+		titles(&mut world).xpect_eq(vec!["plant"]);
+		count(&mut world).xpect_eq(0);
+	}
+
+	/// A device let go of shows what it kept no longer and is written no
+	/// more, what it holds left there.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_device_let_go_keeps_nothing_more() {
+		let folders = BlobStore::temp();
+		let mut world = boot_on_device("garden", &folders).await;
+		plant_one(&mut world);
+		settle(&mut world).await;
+		world.global_mut().remove::<DeviceSpaces>();
+		settle(&mut world).await;
+		count(&mut world).xpect_eq(0);
+		world.query_once::<&DeviceTablesOf>().len().xpect_eq(0);
+		count(&mut boot_on_device("garden", &folders).await).xpect_eq(1);
+	}
+
+	/// A package designating its user's tables keeps them itself, the device
+	/// written nothing and nothing said of where they went.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn a_designation_wins_over_the_device() {
+		let folders = BlobStore::temp();
+		let device = Device::default();
+		let mut world = unsettled_with(
+			&[("main.bsx", MAIN), ("seeds/todos.json", SEED)],
+			(UserTableStore, device.0.clone()),
+			{
+				let spaces = DeviceSpaces::new(folders.clone());
+				move |world| {
+					world.global_mut().insert(spaces);
+				}
+			},
+		)
+		.await
+		.unwrap();
+		settle(&mut world).await;
+		let places = saved_places(&mut world);
+		create(&mut world, "water").await;
+		titles(&mut world).xpect_eq(vec!["plant", "water"]);
+		places.get().xpect_empty();
+		folders.list().await.unwrap().xpect_empty();
+	}
+
+	/// Signing in moves nothing a device kept for nobody: it is offered,
+	/// left where it is until they agree, and theirs once they do.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_devices_saves_are_offered_as_its_user_signs_in() {
+		let folders = BlobStore::temp();
+		let mut world = boot_on_device("garden", &folders).await;
+		create(&mut world, "water").await;
+		let become_user = async |world: &mut World, did: Option<&str>| {
+			let mut global = world.global_mut();
+			match did {
+				Some(_) => global.insert(Pds::new(EmulatorPds::temp())),
+				None => global.remove::<Pds>(),
+			};
+			global.insert(UserAccount {
+				did: did.map(|did| Did::parse(did).unwrap()),
+				..default()
+			});
+			world.trigger(UserAccountChanged);
+			settle(world).await;
+			titles(world)
+		};
+		let offers = |world: &mut World| {
+			world.query_filtered_once::<Entity, With<DeviceOffer>>()
+		};
+		let lover = Some("did:plc:xfhml5eyathkdgloyiresv4d");
+
+		become_user(&mut world, lover).await.xpect_eq(vec!["plant"]);
+		offers(&mut world).len().xpect_eq(1);
+		become_user(&mut world, None)
+			.await
+			.xpect_eq(vec!["plant", "water"]);
+		offers(&mut world).xpect_empty();
+
+		become_user(&mut world, lover).await;
+		let offered = offers(&mut world)[0];
+		world
+			.get::<DeviceOffer>(offered)
+			.unwrap()
+			.summary()
+			.xpect_contains("what was saved here");
+		DeviceOffer::agree(&mut world.commands().entity(offered));
+		world.flush();
+		settle(&mut world).await;
+		titles(&mut world).xpect_eq(vec!["plant", "water"]);
+		become_user(&mut world, None).await.xpect_eq(vec!["plant"]);
+	}
 }

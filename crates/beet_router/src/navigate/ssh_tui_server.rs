@@ -1670,17 +1670,9 @@ mod test {
 		after_b.xpect_eq(before_b);
 	}
 
-	/// Regression (multi-tenant reactive state): incrementing session A's counter
-	/// advances only A's own count; the idle session B's count is unchanged, the
-	/// deploy's multi-tenant check asserting independent per-session counts.
-	/// Driven through the full input pipeline (SGR bytes, hit-test, then the
-	/// `bx:event:click` script's own round trips through the world bridge) over the
-	/// real shared-content Portal structure: the `bx:scope`/`$record:count` reactive
-	/// document is parsed fresh per session, so each binds its own.
+	/// A server of one page holding a counter.
 	#[cfg(all(feature = "scene", feature = "scripting"))]
-	#[beet_core::test]
-	async fn counter_increments_only_its_own_session() {
-		let mut app = ssh_tui_live_app();
+	async fn counter_server(app: &mut App) -> Entity {
 		let store = BlobStore::temp();
 		store
 			.insert(
@@ -1698,8 +1690,7 @@ mod test {
 			.await
 			.unwrap();
 		let linked = test_package::link(app.world_mut(), &store).await;
-		let server = app
-			.world_mut()
+		app.world_mut()
 			.spawn((
 				SshTuiServer::default(),
 				OpeningRoute(Url::coerce("counter")),
@@ -1714,7 +1705,21 @@ mod test {
 					)]
 				)],
 			))
-			.flush();
+			.flush()
+	}
+
+	/// Regression (multi-tenant reactive state): incrementing session A's counter
+	/// advances only A's own count; the idle session B's count is unchanged, the
+	/// deploy's multi-tenant check asserting independent per-session counts.
+	/// Driven through the full input pipeline (SGR bytes, hit-test, then the
+	/// `bx:event:click` script's own round trips through the world bridge) over the
+	/// real shared-content Portal structure: the `bx:scope`/`$record:count` reactive
+	/// document is parsed fresh per session, so each binds its own.
+	#[cfg(all(feature = "scene", feature = "scripting"))]
+	#[beet_core::test]
+	async fn counter_increments_only_its_own_session() {
+		let mut app = ssh_tui_live_app();
+		let server = counter_server(&mut app).await;
 		let session_a = open_connection(&mut app, server, UVec2::new(40, 8));
 		let session_b = open_connection(&mut app, server, UVec2::new(40, 8));
 		drive_until(&mut app, session_a, "clicked 0 times").await;
@@ -1733,6 +1738,58 @@ mod test {
 			.xpect_contains("clicked 0 times")
 			.xnot()
 			.xpect_contains("clicked 1 times");
+	}
+
+	/// A process serving people over ssh keeps nothing of theirs on its
+	/// device, though it was a terminal's own before: each save lasts the
+	/// session, whose page says so once.
+	#[cfg(all(feature = "scene", feature = "scripting", feature = "native"))]
+	#[beet_core::test]
+	async fn keeps_no_visitors_save_on_the_device() {
+		let mut app = ssh_tui_live_app();
+		let server = counter_server(&mut app).await;
+		let folders = BlobStore::temp();
+		app.world_mut()
+			.global_mut()
+			.insert(DeviceSpaces::new(folders.clone()));
+		// what a process serving others runs, without binding a port
+		let serving = app.world_mut().spawn_empty().id();
+		RunningSet::<Request, Response>::add(
+			&mut app.world_mut().commands().entity(serving),
+			"ssh",
+			|_| true,
+			|_, _, shutdown| {
+				Box::pin(async move {
+					shutdown.wait().await;
+					OK
+				})
+			},
+		);
+		app.world_mut().flush();
+		app.world_mut().entity_mut(serving).run_async_local(
+			async move |serving: AsyncEntity| {
+				serving
+					.call::<Request, Response>(Request::get("/"))
+					.await
+					.ok();
+			},
+		);
+		let session = open_connection(&mut app, server, UVec2::new(40, 8));
+		drive_until(&mut app, session, "clicked 0 times").await;
+		app.world()
+			.global()
+			.contains::<DeviceSpaces>()
+			.xpect_false();
+
+		let button = element_on(&mut app, session, "button");
+		let cell = cell_of(&mut app, session, button).unwrap();
+		click_at(&mut app, session, cell);
+		drive_until(&mut app, session, "Saved until this session ends").await;
+		close_connection(&mut app, session);
+		folders.list().await.unwrap().xpect_empty();
+
+		let next = open_connection(&mut app, server, UVec2::new(40, 8));
+		drive_until(&mut app, next, "clicked 0 times").await;
 	}
 
 	// ================================================================

@@ -71,6 +71,9 @@ impl LocalSurface {
 		// it back here. The server is route-agnostic; a downstream plugin (eg
 		// `CardStackPlugin`) may patch a more specific opening route after boot.
 		let home = server.get(|route: &OpeningRoute| route.0.clone()).await?;
+		// what whoever is at the surface saves is kept on their device
+		#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+		LocalDevice::open(server.world()).await;
 		// whoever is at the surface is signed in before their first page, which
 		// their home's theme is worn by
 		#[cfg(all(
