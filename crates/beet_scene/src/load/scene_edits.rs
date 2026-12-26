@@ -786,6 +786,7 @@ impl BranchRecordEdit {
 			files: self.files.clone(),
 			dependency_sets: default(),
 			dependencies: default(),
+			schema_defs: self.body.try_get()?.unwrap_or_default(),
 		}
 		.xok()
 	}

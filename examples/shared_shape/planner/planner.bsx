@@ -1,0 +1,4 @@
+<main>
+	<h1>Planner</h1>
+	<Designer document="Day.bsx" presets="days" collection="org.beet.beetlover.day"/>
+</main>
