@@ -151,6 +151,7 @@ pub use records_channel::*;
 mod paint_replica;
 #[cfg(feature = "json")]
 pub use paint_replica::*;
+#[cfg(feature = "json")]
 mod begun_record;
 #[cfg(feature = "json")]
 mod layer_races;
