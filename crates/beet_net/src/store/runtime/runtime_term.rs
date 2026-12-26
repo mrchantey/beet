@@ -1,5 +1,6 @@
 //! [`RuntimeStanding`]: whether a runtime is the one keeping an account's
 //! records, and the verbs moving them to another.
+use super::account_host::KeptBook;
 use super::record_feed::FeedHead;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -101,6 +102,9 @@ pub enum RuntimeVerb {
 	/// Say or change what it may do for the account while its devices are off,
 	/// which its package's site answers and never the records.
 	Background(BackgroundAsk),
+	/// Say or change whether it keeps records for the account at all, which
+	/// its package's site answers and never the records.
+	Host(HostAsk),
 	/// Keep them under `term`.
 	Open {
 		/// The term.
@@ -221,6 +225,10 @@ pub struct RuntimeVerbReply {
 	/// What it does while the account's devices are off, where that was asked.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub background: Option<BackgroundStanding>,
+	/// Whether it keeps records for the account and on what terms, where its
+	/// standing was asked, `None` for one keeping them for anybody.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub host: Option<HostStanding>,
 }
 
 /// A runtime asked under a term it does not keep the account's records for:
@@ -358,9 +366,9 @@ impl RuntimeRecords {
 			RuntimeVerb::Erase => {
 				self.erase().await?;
 			}
-			RuntimeVerb::Background(_) => bevybail!(
-				"what is done while an account's devices are off is asked of \
-				 its package's site"
+			RuntimeVerb::Background(_) | RuntimeVerb::Host(_) => bevybail!(
+				"what is done for an account, and whether it is kept at all, \
+				 is asked of its package's site"
 			),
 			RuntimeVerb::Close(term) => {
 				self.close(term).await?;
@@ -415,8 +423,27 @@ impl RuntimeRecords {
 			part,
 			outcomes,
 			background: None,
+			host: None,
 		}
 		.xok()
+	}
+
+	/// Whether any record of the account's is here, wherever they are kept:
+	/// one moving away is read from here until it came.
+	pub async fn holds_any(&self) -> Result<bool> {
+		self.standing().await?;
+		for collection in &self.collections().0 {
+			let table = collection.name.as_str();
+			let page = self
+				.feed()
+				.tables()
+				.scan(table, Scan::default().limit(1))
+				.await?;
+			if !page.rows.is_empty() {
+				return true.xok();
+			}
+		}
+		false.xok()
 	}
 
 	/// `None` where this partition keeps the records under `term`, else what
@@ -716,6 +743,17 @@ impl RuntimeRecords {
 	/// removes its own ([`RuntimeSyncReply::is_erased`]), and one sent back is
 	/// not taken. What a device never told anyone of is a new record as ever.
 	pub async fn erase(&self) -> Result<RuntimeStanding> {
+		self.clear(true).await
+	}
+
+	/// Forget every record of the account's here, as [`erase`](Self::erase)
+	/// does, and mark none of it: the account goes on with them elsewhere, so
+	/// no device removes its own and one sent back is taken.
+	pub async fn forget(&self) -> Result<RuntimeStanding> {
+		self.clear(false).await
+	}
+
+	async fn clear(&self, is_marked: bool) -> Result<RuntimeStanding> {
 		let standing = self
 			.change_head(|head, _| {
 				let standing = head.standing();
@@ -725,7 +763,11 @@ impl RuntimeRecords {
 					_ => RuntimeState::Closed { is_whole: false },
 				};
 				let mut erased = head.erased.clone();
-				let lines = head.branches.iter().chain([&head.lines]);
+				let lines = head
+					.branches
+					.iter()
+					.chain([&head.lines])
+					.filter(|_| is_marked);
 				for line in lines.flat_map(FeedLines::iter) {
 					if !erased.contains(&line.id) {
 						erased.push(line.id);
@@ -770,8 +812,8 @@ impl RuntimeRecords {
 		}
 	}
 
-	/// Remove everything this partition holds but its `head`, stopping where
-	/// that changes.
+	/// Remove everything this partition holds but its `head` and what was
+	/// counted for its account, stopping where the head changes.
 	async fn remove_all(
 		&self,
 		(head, precondition): &(FeedHead, Precondition),
@@ -779,7 +821,9 @@ impl RuntimeRecords {
 		let tables = self.feed().tables();
 		let heads = tables.table::<FeedHead>();
 		for name in tables.tables().await? {
-			if name == FeedHead::table_name() {
+			// whether the account is kept at all outlives what is
+			if [FeedHead::table_name(), KeptBook::table_name()].contains(&name)
+			{
 				continue;
 			}
 			loop {

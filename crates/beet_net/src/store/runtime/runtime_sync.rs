@@ -104,6 +104,10 @@ struct EditRefusal {
 	/// once there are more.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	room: Option<u64>,
+	/// Whether the runtime made nobody's change of the account's: it is sent
+	/// again once it does.
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	is_held: bool,
 }
 
 impl EditRefusal {
@@ -112,6 +116,7 @@ impl EditRefusal {
 		Self {
 			reason: reason.into(),
 			room: None,
+			is_held: false,
 		}
 	}
 
@@ -125,6 +130,7 @@ impl EditRefusal {
 			)
 			.into(),
 			room: Some(room),
+			is_held: false,
 		}
 	}
 
@@ -132,15 +138,21 @@ impl EditRefusal {
 	fn of(outcome: &ChangeOutcome) -> Option<Self> {
 		match outcome {
 			ChangeOutcome::Full(room) => Self::full(*room).xsome(),
+			ChangeOutcome::Held(reason) => Self {
+				is_held: true,
+				..Self::new(reason.clone())
+			}
+			.xsome(),
 			ChangeOutcome::Refused(reason) => Self::new(reason.clone()).xsome(),
 			ChangeOutcome::Made | ChangeOutcome::Overtaken => None,
 		}
 	}
 
-	/// Whether `room` bytes are more than there were when it was refused for
-	/// want of them.
-	fn is_over(&self, room: u64) -> bool {
-		self.room.is_some_and(|before| before < room)
+	/// Whether what it was refused for is over, `reply` leaving more room than
+	/// there was or holding nothing back any more.
+	fn is_over(&self, reply: &RuntimeSyncReply) -> bool {
+		self.room.is_some_and(|before| before < reply.room)
+			|| (self.is_held && reply.held.is_none())
 	}
 }
 
@@ -168,7 +180,7 @@ impl RuntimeEdit {
 }
 
 impl TableStoreRow for RuntimeEdit {
-	fn table_name() -> SmolStr { "runtime-edits".into() }
+	fn table_name() -> SmolStr { "runtime_edits".into() }
 	fn key(&self) -> TableKey { RuntimeSync::place(&self.table, &self.record) }
 }
 
@@ -206,6 +218,11 @@ struct RuntimeCursor {
 	/// taken or left ([`SettledRuntime::left`]).
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	left: Vec<SmolStr>,
+	/// The runtimes the records are gone from for good, each to be told so
+	/// until it hears, since one keeping them on terms has a place for them
+	/// yet ([`HostAsk::End`]), for [a month](RuntimeSync::GONE_FOR) at the most.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	gone: Vec<GoneRuntime>,
 	/// A records service the last sign in let nobody reach, asked for by the
 	/// next ([`ServiceUngranted`]).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,6 +234,14 @@ struct RuntimeCursor {
 	/// The copy at the account's PDS as this device last knew it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	copied: Option<CopiedPlace>,
+}
+
+/// A runtime the account's records are gone from for good.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct GoneRuntime {
+	service: SmolStr,
+	/// When this device first knew.
+	since: Timestamp,
 }
 
 /// How far a runtime's records were copied to the account's PDS.
@@ -249,7 +274,7 @@ pub struct RuntimeKept {
 }
 
 impl TableStoreRow for RuntimeCursor {
-	fn table_name() -> SmolStr { "runtime-cursor".into() }
+	fn table_name() -> SmolStr { "runtime_cursor".into() }
 	fn key(&self) -> TableKey { Self::KEY.into() }
 }
 
@@ -263,6 +288,7 @@ impl RuntimeCursor {
 			.map(|active| active.service)
 			.into_iter()
 			.chain(self.left)
+			.chain(self.gone.into_iter().map(|gone| gone.service))
 			.chain(self.ungranted)
 			.filter(|service| service != own)
 			.collect::<Vec<_>>();
@@ -284,6 +310,7 @@ impl RuntimeCursor {
 			sent: default(),
 			active: None,
 			left: Vec::new(),
+			gone: Vec::new(),
 			ungranted: None,
 			stays: None,
 			copied: None,
@@ -317,7 +344,7 @@ struct RuntimeKnown {
 }
 
 impl TableStoreRow for RuntimeKnown {
-	fn table_name() -> SmolStr { "runtime-known".into() }
+	fn table_name() -> SmolStr { "runtime_known".into() }
 	fn key(&self) -> TableKey { RuntimeSync::place(&self.table, &self.record) }
 }
 
@@ -363,7 +390,7 @@ impl RuntimeSync {
 
 	/// The table of the device's copy keeping each record as both sides last
 	/// had it, keyed `<table>/<key>`.
-	pub const BASE: &'static str = "runtime-base";
+	pub const BASE: &'static str = "runtime_base";
 
 	/// The sync of `local`, this device's copy, with the account's `runtime`,
 	/// for each of `collections` it keeps.
@@ -875,9 +902,24 @@ impl RuntimeSync {
 			let Some(SettledRuntime { active, left }) = &named else {
 				return;
 			};
-			cursor.active =
-				(*active != self.runtime.own()).then(|| active.clone());
-			cursor.left = left.clone();
+			let own = self.runtime.own();
+			let before = cursor.active.take().unwrap_or_else(|| own.clone());
+			cursor.active = (*active != own).then(|| active.clone());
+			let was_left = core::mem::replace(&mut cursor.left, left.clone());
+			for gone in [before.service].into_iter().chain(was_left) {
+				if !cursor.gone.iter().any(|known| known.service == gone) {
+					cursor.gone.push(GoneRuntime {
+						service: gone,
+						since: Timestamp::now(),
+					});
+				}
+			}
+			// one keeping them again, or that may have some of its own still
+			cursor.gone.retain(|gone| {
+				gone.service != active.service
+					&& !cursor.left.contains(&gone.service)
+					&& gone.since + Self::GONE_FOR > Timestamp::now()
+			});
 			// it was reached, and is asked for as the one keeping them
 			if settled.is_ok()
 				&& cursor.ungranted.as_ref() == Some(&active.service)
@@ -887,7 +929,64 @@ impl RuntimeSync {
 		})
 		.await?;
 		settled?;
+		self.leave_gone().await?;
 		self.active().await
+	}
+
+	/// How long one is told, that may have gone itself.
+	const GONE_FOR: Duration = Duration::from_hours(30 * 24);
+	/// How long each is waited for.
+	const GONE_WITHIN: Duration = Duration::from_secs(5);
+
+	/// Tell each runtime the records are gone from that they are kept
+	/// elsewhere, so one keeping them on terms has what is left of them removed
+	/// and its place free. One that does not answer is told as this next
+	/// settles.
+	async fn leave_gone(&self) -> Result {
+		let cursor = self
+			.local
+			.table::<RuntimeCursor>()
+			.get(RuntimeCursor::KEY)
+			.await?
+			.filter(|cursor| !cursor.gone.is_empty());
+		let Some(cursor) = cursor else {
+			return OK;
+		};
+		let term = cursor
+			.active
+			.unwrap_or_else(|| self.runtime.own())
+			.term
+			.xsome();
+		let asks = cursor.gone.into_iter().map(async |gone| {
+			let service = gone.service;
+			let ask = RuntimeVerb::Host(HostAsk::End { moved: term });
+			// nobody is asked to sign in again for it
+			let told = async_ext::timeout(
+				Self::GONE_WITHIN,
+				self.runtime.manage(&service, ask),
+			)
+			.await
+			.unwrap_or_else(|_| Err(bevyhow!("it does not answer")));
+			match told {
+				Ok(_) => service.xsome(),
+				Err(err) => {
+					debug!(
+						"`{service}` keeps a place for records gone from it: \
+						 {err}"
+					);
+					None
+				}
+			}
+		});
+		let told = async_ext::join_all(asks)
+			.await
+			.into_iter()
+			.flatten()
+			.collect::<Vec<_>>();
+		self.change_cursor(|cursor| {
+			cursor.gone.retain(|gone| !told.contains(&gone.service));
+		})
+		.await
 	}
 
 	/// See [`sync`](Self::sync), with the runtime at `active`.
@@ -1012,6 +1111,65 @@ impl RuntimeSync {
 		})
 	}
 
+	/// Ask the runtime keeping the account's records, or the one at `service`,
+	/// whether it does and on what terms ([`HostAsk`]), `None` for one keeping
+	/// them for anybody.
+	///
+	/// ## Errors
+	/// Errors where it cannot be reached or refuses, ie as it takes nobody new.
+	pub async fn host(
+		&self,
+		service: Option<&str>,
+		ask: HostAsk,
+	) -> Result<Option<HostStanding>> {
+		let active = self.active().await?;
+		let service = match service {
+			Some(service) => service.into(),
+			None => active.service,
+		};
+		let ask = match ask {
+			HostAsk::Begin { agreed, .. } => HostAsk::Begin {
+				agreed,
+				term: active.term.xsome(),
+			},
+			ask => ask,
+		};
+		let asked = self.runtime.manage(&service, RuntimeVerb::Host(ask));
+		self.noting(asked.await).await?.host.xok()
+	}
+
+	/// Have the runtime at `service` keep the account's records on its terms
+	/// before they move there, `agreed` those its person read and agreed to.
+	///
+	/// ## Errors
+	/// Errors with a [`HostUnasked`] saying the terms where they have yet to,
+	/// and where it would take none of them now, before any runtime is told of
+	/// a move.
+	pub async fn ask_host(
+		&self,
+		service: &str,
+		agreed: Option<&str>,
+	) -> Result {
+		self.runtime.find(service).await?;
+		let standing = self.host(Some(service), HostAsk::Standing).await?;
+		let Some(standing) = standing else {
+			return OK;
+		};
+		let taken = standing.takes(service);
+		match (agreed, &taken) {
+			(Some(agreed), Err(err)) if err.is::<HostUnasked>() => {
+				// so what it is told of where they are is as they are
+				if let Err(err) = self.settle().await {
+					debug!("asked by what this device last knew: {err}");
+				}
+				self.host(Some(service), HostAsk::begin(agreed))
+					.await
+					.map(|_| ())
+			}
+			_ => taken,
+		}
+	}
+
 	/// Erase every record the runtime keeps for the account, everywhere they
 	/// are kept ([`AccountRuntime::erase`]), and this device's own. Answers the
 	/// records service of each earlier runtime that could not be told.
@@ -1065,6 +1223,7 @@ impl RuntimeSync {
 			*cursor = RuntimeCursor {
 				active: cursor.active.take(),
 				left: core::mem::take(&mut cursor.left),
+				gone: core::mem::take(&mut cursor.gone),
 				ungranted: cursor.ungranted.take(),
 				stays: cursor.stays.take(),
 				..RuntimeCursor::new()
@@ -1552,7 +1711,9 @@ impl RuntimeSync {
 					report.pushed.push(place);
 				}
 				ChangeOutcome::Overtaken => {}
-				ChangeOutcome::Full(_) | ChangeOutcome::Refused(_) => {
+				ChangeOutcome::Full(_)
+				| ChangeOutcome::Held(_)
+				| ChangeOutcome::Refused(_) => {
 					let Some(refusal) = EditRefusal::of(outcome) else {
 						continue;
 					};
@@ -1598,7 +1759,7 @@ impl RuntimeSync {
 			});
 			self.lay(&mut records[idx], row, upstream.written, &mut report)?;
 		}
-		self.make_room(&mut records, reply.room).await?;
+		self.make_room(&mut records, &reply).await?;
 		let mut writes = Vec::new();
 		for record in records {
 			writes.extend(self.writes(record)?);
@@ -1659,12 +1820,12 @@ impl RuntimeSync {
 	async fn make_room(
 		&self,
 		records: &mut Vec<LocalRecord>,
-		room: u64,
+		reply: &RuntimeSyncReply,
 	) -> Result {
 		let is_over = |edit: &RuntimeEdit| {
 			edit.refused
 				.as_ref()
-				.is_some_and(|refusal| refusal.is_over(room))
+				.is_some_and(|refusal| refusal.is_over(reply))
 		};
 		let edits = self.local.table::<RuntimeEdit>();
 		for edit in edits.scan_all(default()).await? {

@@ -439,7 +439,8 @@ impl WorkerArtifacts {
 	/// flags its package metadata sets it adds `--debuginfo`, which keeps
 	/// every function name.
 	pub(crate) async fn build(block: &CloudflareWorkerBlock) -> Result<Self> {
-		let cli_dir = AbsPath::new_workspace_rel("crates/beet-cli")?;
+		let checkout = block.checkout();
+		let cli_dir = checkout.join("crates/beet-cli");
 		let cli_arg = cli_dir.to_string();
 		let features = core::iter::once("cloudflare")
 			.chain(block.features().iter().map(SmolStr::as_str))
@@ -460,6 +461,7 @@ impl WorkerArtifacts {
 				"--features",
 				features.as_str(),
 			])
+			.with_cwd(checkout)
 			.run_async()
 			.await?;
 		let build_dir = cli_dir.join("build");
