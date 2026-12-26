@@ -103,7 +103,13 @@ impl PartitionActionMiddleware {
 			};
 			#[cfg(feature = "background")]
 			let background = BackgroundAccount::of(&request).ok();
+			#[cfg(all(feature = "json", feature = "scene"))]
+			let turn = request.extensions.get::<KeptTurn>().cloned();
 			let answer = next.call(request).await;
+			#[cfg(all(feature = "json", feature = "scene"))]
+			if let (Some(turn), Ok(answer)) = (turn, &answer) {
+				turn.answered(Self::length(answer.body())).await?;
+			}
 			#[cfg(feature = "background")]
 			if let Some(background) = background {
 				background.finish(&whole).await?;
@@ -199,6 +205,12 @@ impl PartitionActionMiddleware {
 				Err(refusal) => return refusal.xok(),
 			};
 		request.headers_mut().remove::<header::Authorization>();
+		if let Some(host) = AccountHost::of(parent).await?
+			&& !host.line(&did).await?.is_some_and(|line| line.is_kept())
+		{
+			// it has no partition, nor is one made by its call
+			return Err(HostRefusal::Unasked.into());
+		}
 		let package = PackageCollections::of(parent).await?.package;
 		RuntimeTableStore::resolve(parent)
 			.await?
@@ -218,9 +230,15 @@ impl PartitionActionMiddleware {
 		scope: PartitionScope,
 		request: Request,
 	) -> Result<Result<Request, Response>> {
+		// before anything is written of it: a copy for its account, a count of
+		// its runs
+		let turn = match Self::turn(route, action, &scope, &request).await? {
+			Ok(turn) => turn,
+			Err(answer) => return Ok(Err(answer)),
+		};
 		cfg_if! {
 			if #[cfg(feature = "background")] {
-				let request =
+				let mut request =
 					match BackgroundRuntime::admit(route, action, &scope, request)
 						.await?
 					{
@@ -234,17 +252,133 @@ impl PartitionActionMiddleware {
 				{
 					return Err(BackgroundUnasked.into());
 				}
+				let mut request = request;
 				let is_let = false;
 			}
 		}
 		if action == PartitionAction::Runtime {
+			// not of the account's asking, so never counted as such
+			if let Some(turn) = turn {
+				request.extensions.insert(turn);
+			}
 			return Ok(Ok(request));
 		}
 		let scope = match is_let {
 			true => scope,
 			false => scope.without_wakes(),
 		};
+		if let Some(turn) = turn {
+			// known whole, so that what is brought is what is counted
+			let body = core::mem::take(&mut request.body)
+				.into_bytes_within(RuntimePart::MAX_BODY)
+				.await?;
+			let turn = turn.count(body.len()).await?;
+			request.body = body.into();
+			if let Some(refusal) = turn.refusal() {
+				// others took what was left of it meanwhile
+				return Self::refused(&scope, action, &request, refusal)
+					.await
+					.map(Err);
+			}
+			request.extensions.insert(turn);
+		}
 		Self::account_records(route, scope, request).await.map(Ok)
+	}
+
+	/// The turn `request` of `action` has in the account's partition `scope`
+	/// is, `None` where its host does as much as anybody asks ([`HostTerms`]),
+	/// or what to answer where it has none.
+	async fn turn(
+		route: &AsyncEntity,
+		action: PartitionAction,
+		scope: &PartitionScope,
+		request: &Request,
+	) -> Result<Result<Option<KeptTurn>, Response>> {
+		let Some(terms) = HostTerms::of(route).await? else {
+			return Ok(Ok(None));
+		};
+		let is_woken = request.extensions.get::<Wake>().is_some();
+		let work = match (action, is_woken) {
+			(_, true) => KeptWork::Run,
+			(PartitionAction::Callback, false) => KeptWork::Message,
+			(_, false) => KeptWork::Call,
+		};
+		let turn = terms.turn(scope.direct(), work).await?;
+		match turn.refusal() {
+			// what the runtime does for its own part, ie the copy an account
+			// leaves by, goes on until the account ends
+			Some(HostRefusal::Suspended(_) | HostRefusal::Spent { .. })
+				if action == PartitionAction::Runtime =>
+			{
+				Ok(Ok(Some(turn)))
+			}
+			Some(refusal) => Self::refused(scope, action, request, refusal)
+				.await
+				.map(Err),
+			None => Ok(Ok(Some(turn))),
+		}
+	}
+
+	/// What `request` of `action` is answered where the account's host does
+	/// nothing new for it, for `refusal`.
+	///
+	/// ## Errors
+	/// Errors with that where its own device asked.
+	async fn refused(
+		scope: &PartitionScope,
+		action: PartitionAction,
+		request: &Request,
+		refusal: &HostRefusal,
+	) -> Result<Response> {
+		let is_unasked = matches!(refusal, HostRefusal::Unasked);
+		match (action, request.extensions.get::<Wake>()) {
+			(_, Some(wake)) => {
+				// its time comes again, by when it may be let, but never for
+				// one no longer kept
+				if !is_unasked {
+					let due = Timestamp::now() + Self::ASK_AGAIN;
+					scope
+						.store()
+						.table::<Wake>()
+						.put(Wake {
+							due,
+							..wake.clone()
+						})
+						.await?;
+				}
+				Response::ok().xok()
+			}
+			// its vendor is told apart, whose address every account shares
+			#[cfg(feature = "background")]
+			(PartitionAction::Callback, None) => {
+				let mut refused = Response::status_text(
+					refusal.status(),
+					refusal.to_string(),
+				);
+				refused.parts.headers.set_raw(
+					match is_unasked {
+						true => BackgroundAccount::NOT_LET,
+						false => BackgroundAccount::NOT_NOW,
+					},
+					"true",
+				);
+				refused.xok()
+			}
+			_ => Err(refusal.clone().into()),
+		}
+	}
+
+	/// How long until a timer is tried again that came while its account's
+	/// host does nothing new for it.
+	const ASK_AGAIN: Duration = Duration::from_hours(1);
+
+	/// The bytes of the answer `body`, none where it is a stream, whose length
+	/// nobody knows before it ends.
+	fn length(body: &Body) -> usize {
+		match body {
+			Body::Bytes(bytes) => bytes.len(),
+			_ => 0,
+		}
 	}
 
 	/// `request` carrying `scope` over the records its account keeps with the
@@ -274,7 +408,10 @@ impl PartitionActionMiddleware {
 			})
 			.await??
 			.unwrap_or_default();
-		let account_bytes = RuntimeTableStore::of(route).await?.account_bytes;
+		let account_bytes = match request.extensions.get::<KeptTurn>() {
+			Some(turn) => turn.records_bytes(),
+			None => RuntimeTableStore::of(route).await?.account_bytes,
+		};
 		// one whose records went elsewhere is told so, not shown what it left
 		RuntimeRecords::new(scope.direct().clone(), &collections)
 			.assert_open()

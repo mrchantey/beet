@@ -38,6 +38,8 @@ mod pixel_host;
 	not(target_arch = "wasm32")
 ))]
 mod served_pds;
+#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+mod served_runtime;
 mod surface_host;
 #[cfg(feature = "workspace")]
 mod test_openers;
@@ -61,6 +63,8 @@ pub use pixel_host::*;
 	not(target_arch = "wasm32")
 ))]
 pub use served_pds::*;
+#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+pub use served_runtime::*;
 pub use surface_host::*;
 #[cfg(feature = "workspace")]
 pub use test_openers::*;

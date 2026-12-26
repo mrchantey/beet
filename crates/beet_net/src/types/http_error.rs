@@ -85,7 +85,7 @@ impl HttpError {
 	/// param the caller got wrong, a `400` carrying its message, a
 	/// `PdsRefusal` the status and reason a PDS gave, and a
 	/// `BackgroundUnasked`, what an account has yet to agree to, a `403` saying
-	/// so. Each is found however it was shared ([`CloneError`]), ie by the template build it failed.
+	/// so, as is a `HostRefusal`. Each is found however it was shared ([`CloneError`]), ie by the template build it failed.
 	pub fn find(error: &BevyError) -> Option<Self> {
 		CloneError::find::<HttpError>(error)
 			.cloned()
@@ -97,11 +97,15 @@ impl HttpError {
 			.or_else(|| Self::unasked(error))
 	}
 
-	/// What an account has yet to let its package do, told to whoever asked
-	/// that of it.
+	/// What an account has yet to let its package do or its host refuses it,
+	/// told to whoever asked that.
 	fn unasked(error: &BevyError) -> Option<Self> {
 		cfg_if! {
 			if #[cfg(feature = "json")] {
+				if let Some(refusal) = crate::prelude::HostRefusal::of(error) {
+					return Self::new(refusal.status(), refusal.to_string())
+						.xsome();
+				}
 				CloneError::find::<crate::prelude::BackgroundUnasked>(error)
 					.map(|unasked| {
 						Self::new(StatusCode::FORBIDDEN, unasked.to_string())

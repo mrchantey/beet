@@ -94,8 +94,16 @@ impl<M: TableDesignation> DesignatedTablesQuery<'_, '_, M> {
 	/// ## Errors
 	/// Errors as [`find`](Self::find) does but for a partition action.
 	pub fn marker(&self, subject: Entity) -> Result<&M> {
-		let (entity, _) = self.sole(subject)?;
-		self.markers.get(entity)?.xok()
+		self.markers.get(self.marked(subject)?)?.xok()
+	}
+
+	/// The declaration [`marker`](Self::marker) is on, for what else it says of
+	/// how they are kept.
+	///
+	/// ## Errors
+	/// Errors as [`marker`](Self::marker) does.
+	pub fn marked(&self, subject: Entity) -> Result<Entity> {
+		self.sole(subject).map(|(entity, _)| entity)
 	}
 
 	/// The tables of `subject`'s package.

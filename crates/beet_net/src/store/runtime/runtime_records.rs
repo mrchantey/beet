@@ -48,6 +48,8 @@ pub struct RuntimeRecords {
 	feed: RecordFeed,
 	/// The collections kept here.
 	collections: Collections,
+	/// Why no change is made but one removing something, where none is.
+	held: Option<HostRefusal>,
 }
 
 /// What a device asks of an account's runtime, the body of its
@@ -114,6 +116,9 @@ pub enum ChangeOutcome {
 	/// It was not, the account keeping all it may here
 	/// ([`RuntimeTableStore::account_bytes`]) but for this many bytes.
 	Full(u64),
+	/// It was not, the runtime doing nothing new for the account for now, for
+	/// this reason ([`HostRefusal`]).
+	Held(SmolStr),
 	/// It was not, and as it stands never will be, ie a value its collection's
 	/// fields refuse, for this reason.
 	Refused(SmolStr),
@@ -155,6 +160,10 @@ pub struct RuntimeSyncReply {
 	pub more: bool,
 	/// The bytes of records the account may still keep here.
 	pub room: u64,
+	/// Why the runtime makes no change of the account's for now but one
+	/// removing something, `None` where it makes any.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub held: Option<SmolStr>,
 }
 
 impl RuntimeSyncReply {
@@ -335,7 +344,16 @@ impl RuntimeRecords {
 			feed: RecordFeed::of(tables, collections)
 				.with_limit(RuntimeTableStore::ACCOUNT_BYTES),
 			collections: collections.runtime_kept(),
+			held: None,
 		}
+	}
+
+	/// These records taking no change of a device's but one removing something,
+	/// for the reason `held` where it is one, and nothing at all of an account
+	/// that never asked to be kept.
+	pub fn with_held(mut self, held: Option<HostRefusal>) -> Self {
+		self.held = held;
+		self
 	}
 
 	/// These records at most `bytes` of them
@@ -385,6 +403,7 @@ impl RuntimeRecords {
 			lines: default(),
 			more: false,
 			room: 0,
+			held: self.held.as_ref().map(HostRefusal::said),
 		};
 		if let Some(standing) = self.admit(request.term).await? {
 			return RuntimeSyncReply {
@@ -400,11 +419,26 @@ impl RuntimeRecords {
 			}
 			.xok();
 		}
+		// where they went, or that they are erased, is told before
+		if let Some(held @ HostRefusal::Unasked) = &self.held {
+			let held = ChangeOutcome::Held(held.said());
+			return RuntimeSyncReply {
+				// a call none of which was made leaves its number to the next
+				number: match request.changes.is_empty() {
+					true => request.number,
+					false => request.number.saturating_sub(1),
+				},
+				outcomes: vec![held; request.changes.len()],
+				lines: request.lines,
+				..nothing
+			}
+			.xok();
+		}
 		if let Some(cut) =
 			self.feed.cut_before(&request.lines, request.seen).await?
 		{
 			return RuntimeSyncReply {
-				outcomes: self.take_back(&request.lost, &request.lines).await?,
+				outcomes: self.take_lost(&request).await?,
 				cut: Some(cut),
 				lines: self.feed.head().await?.0.lines,
 				room: self.feed.room().await?,
@@ -459,8 +493,37 @@ impl RuntimeRecords {
 			lines: page.lines,
 			more: page.more,
 			room: self.feed.room().await?,
+			held: self.held.as_ref().map(HostRefusal::said),
 		}
 		.xok()
+	}
+
+	/// Take back what `request` says this lost, a removal alone where nothing
+	/// new is taken, the rest then its device's to send again.
+	async fn take_lost(
+		&self,
+		request: &RuntimeSyncRequest,
+	) -> Result<Vec<ChangeOutcome>> {
+		let Some(held) = &self.held else {
+			return self.take_back(&request.lost, &request.lines).await;
+		};
+		let removed = request
+			.lost
+			.iter()
+			.filter(|lost| lost.record.is_none())
+			.cloned()
+			.collect::<Vec<_>>();
+		let mut taken =
+			self.take_back(&removed, &request.lines).await?.into_iter();
+		request
+			.lost
+			.iter()
+			.map(|lost| match lost.record {
+				None => taken.next().unwrap_or(ChangeOutcome::Made),
+				Some(_) => ChangeOutcome::Held(held.said()),
+			})
+			.collect::<Vec<_>>()
+			.xok()
 	}
 
 	/// The record `change` asks to change, as it is.
@@ -516,6 +579,16 @@ impl RuntimeRecords {
 					};
 					return (outcomes, last).xsome().xok();
 				}
+				// nothing is written for a call none of which is made
+				if let Some(held) = &self.held
+					&& !request.changes.iter().any(Self::is_removal)
+				{
+					let held = ChangeOutcome::Held(held.said());
+					let outcomes = vec![held; request.changes.len()];
+					// its number is left to the next, never one before what a
+					// record of the device's says it was made by
+					return (outcomes, request.number - 1).xsome().xok();
+				}
 				let (head, _) = self.feed.head().await?;
 				let line =
 					head.lines.last().map(|line| line.id).unwrap_or_default();
@@ -558,6 +631,12 @@ impl RuntimeRecords {
 				for change in &request.changes {
 					let table = SmolStr::from(change.collection.as_str());
 					let key = TableKey::from(change.key.as_str());
+					if let Some(held) = &self.held
+						&& !Self::is_removal(change)
+					{
+						outcomes.push(ChangeOutcome::Held(held.said()));
+						continue;
+					}
 					// made before this partition was brought back, its answer
 					// never heard, and sent back by another device told of it
 					if self.feed.is_made(&table, &key, &call).await? {
@@ -642,6 +721,11 @@ impl RuntimeRecords {
 				(outcomes, request.number).xsome().xok()
 			})
 			.await
+	}
+
+	/// Whether `change` leaves no record, whoever has made it.
+	fn is_removal(change: &DeviceChange) -> bool {
+		matches!(change.ops.last(), Some(RecordOp::Delete))
 	}
 
 	/// `outcome` as it is kept for a call made again.
@@ -969,17 +1053,17 @@ impl RuntimeRecords {
 		}))
 	}
 
-	/// Refuse a `write` of a record larger than one may be.
+	/// The bytes of the record `write` puts, none where it removes one.
 	///
 	/// ## Errors
-	/// Errors where it is.
-	pub(crate) fn check_size(write: &TableWrite) -> Result {
+	/// Errors where they are more than one record may be.
+	pub(crate) fn check_size(write: &TableWrite) -> Result<usize> {
 		let TableWrite::Put { row, .. } = write else {
-			return OK;
+			return 0.xok();
 		};
 		match MediaType::Json.serialize(row.row())?.len() {
 			size if size > Self::MAX_RECORD => Err(Self::too_large(size)),
-			_ => OK,
+			size => size.xok(),
 		}
 	}
 
@@ -1136,5 +1220,48 @@ mod test {
 			.outcomes;
 		outcomes[0].clone().xpect_eq(ChangeOutcome::Made);
 		matches!(outcomes[1], ChangeOutcome::Refused(_)).xpect_true();
+	}
+
+	/// A call none of which is taken for now leaves its number to the next,
+	/// though the runtime forgot its device, whose records say they were made
+	/// by ones as late.
+	#[beet_core::test]
+	async fn a_held_call_leaves_its_number() {
+		let records = |held: Option<HostRefusal>| {
+			RuntimeRecords::new(
+				TableStore::new(InMemoryTableStore::new()),
+				&default(),
+			)
+			.with_held(held)
+		};
+		let suspended = HostRefusal::Suspended(HostSuspension {
+			since: Timestamp::from_secs(1),
+			reason: "a test".into(),
+		});
+		let request = RuntimeSyncRequest {
+			device: Uuid::nil(),
+			number: 6,
+			changes: vec![DeviceChange {
+				collection: nsid!("org.beet.beetmania.note"),
+				key: Rkey::SELF,
+				ops: vec![RecordOp::Set {
+					value: value!({ "title": "plant" }),
+				}],
+				saw: None,
+				written: Timestamp::from_secs(1),
+			}],
+			term: ActiveRuntimeRecord::FIRST,
+			since: 0,
+			lines: default(),
+			seen: 0,
+			joined: None,
+			lost: Vec::new(),
+		};
+		for held in [HostRefusal::Unasked, suspended] {
+			let reply =
+				records(Some(held)).sync(request.clone()).await.unwrap();
+			reply.number.xpect_eq(5);
+			matches!(reply.outcomes[..], [ChangeOutcome::Held(_)]).xpect_true();
+		}
 	}
 }
