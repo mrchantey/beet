@@ -1301,9 +1301,7 @@ mod test {
 	use super::*;
 	use beet_scene::prelude::*;
 
-	/// A Latin subset of Inter Bold, the font every test card is set in.
-	const FONT: &[u8] = include_bytes!("fixtures/inter-bold-latin.ttf");
-	/// Where the test store holds [`FONT`].
+	/// Where the test store holds [`FontFace::TEST_FONT`].
 	const FONT_PATH: FwdPath = fwd_path!("fonts/inter.ttf");
 
 	/// A `width` by `height` png of one `color`.
@@ -1347,7 +1345,7 @@ mod test {
 					fwd_path!("main.bsx"),
 					br#"<RoutesFolder src="routes"/>"#.to_vec(),
 				),
-				(FONT_PATH, FONT.to_vec()),
+				(FONT_PATH, FontFace::TEST_FONT.to_vec()),
 			]
 			.into_iter()
 			.chain(files.iter().map(|(path, bytes)| {
@@ -1724,7 +1722,7 @@ mod test {
 
 	#[beet_core::test]
 	fn escapes_card_svg_text_and_attributes() {
-		let mut font = CardFont::new(FONT.to_vec()).unwrap();
+		let mut font = CardFont::new(FontFace::TEST_FONT.to_vec()).unwrap();
 		font.family = "A \"B\" & C".into();
 		let palette = CardPalette::new(&ThemeTones::default()).unwrap();
 		let card = Card {
@@ -1747,7 +1745,7 @@ mod test {
 	/// nor date gives it no room.
 	#[beet_core::test]
 	fn credits_the_page() {
-		let font = CardFont::new(FONT.to_vec()).unwrap();
+		let font = CardFont::new(FontFace::TEST_FONT.to_vec()).unwrap();
 		let palette = CardPalette::new(&ThemeTones::default()).unwrap();
 		let svg = |meta: DocMeta, media: Option<CardMedia>| {
 			let page = CardPage {
@@ -1818,7 +1816,7 @@ mod test {
 	/// whatever the blocks above it took.
 	#[beet_core::test]
 	fn fills_the_room_left() {
-		let font = CardFont::new(FONT.to_vec()).unwrap();
+		let font = CardFont::new(FontFace::TEST_FONT.to_vec()).unwrap();
 		let lines = |title: &str, media: bool| {
 			let page = CardPage {
 				path: fwd_path!("post"),
@@ -1880,7 +1878,7 @@ mod test {
 	/// ellipsized.
 	#[beet_core::test]
 	fn wraps_a_long_title() {
-		let font = CardFont::new(FONT.to_vec()).unwrap();
+		let font = CardFont::new(FontFace::TEST_FONT.to_vec()).unwrap();
 		for media in [false, true] {
 			let style = CardLayout::title(media);
 			let lines = font

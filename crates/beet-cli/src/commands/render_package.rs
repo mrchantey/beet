@@ -284,9 +284,9 @@ mod test {
 
 	/// A package drawing one picture, `logo.bsx`, beside a router serving it
 	/// as its `logo` page in a layout, with an `about` page holding no
-	/// picture, its text in a face it declares from the workspace assets, and
-	/// `grow.bsx`, a dot whose fill a tween turns from black to white over its
-	/// first second, served as its `grow` page too, in a temporary directory.
+	/// picture, its text in a face it declares, and `grow.bsx`, a dot whose
+	/// fill a tween turns from black to white over its first second, served as
+	/// its `grow` page too, in a temporary directory.
 	#[cfg(feature = "vector")]
 	fn picture_package() -> TempDir {
 		let dir = TempDir::new().unwrap();
@@ -300,7 +300,7 @@ mod test {
 			(
 				"main.bsx",
 				r#"<Router {Layout(Document("Layout.bsx"))}>
-	<FontFace family="Fira Sans" src=["fonts/FiraSans-Bold.ttf"]/>
+	<FontFace family="Inter" src=["fonts/inter.ttf"]/>
 	<RoutesFolder src="routes"/>
 </Router>"#,
 			),
@@ -316,13 +316,7 @@ mod test {
 		] {
 			fs_ext::write(dir.path().join(path), content).unwrap();
 		}
-		AbsPath::new_workspace_rel("assets/fonts/FiraSans-Bold.ttf")
-			.unwrap()
-			.xmap(fs_ext::read)
-			.unwrap()
-			.xmap(|bytes| {
-				fs_ext::write(dir.path().join("fonts/FiraSans-Bold.ttf"), bytes)
-			})
+		fs_ext::write(dir.path().join("fonts/inter.ttf"), FontFace::TEST_FONT)
 			.unwrap();
 		dir
 	}
