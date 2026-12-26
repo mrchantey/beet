@@ -268,6 +268,8 @@ mod test {
 	/// A paint binds a design token as the paint of it.
 	#[beet_core::test]
 	fn binds_a_token_in_a_paint() {
+		// a token is named once a world installs the style system
+		let _world = MaterialStylePlugin::world();
 		let ValueExpr::Literal(literal) =
 			ValueExpr::parse_str("{fill:$token:Primary}").unwrap()
 		else {
