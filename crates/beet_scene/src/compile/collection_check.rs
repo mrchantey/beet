@@ -67,7 +67,7 @@ impl PackageCompiler {
 			return Collections::default().xok();
 		};
 		let defs = &scenes.schema_defs;
-		let offered = defs.offered(entry)?;
+		let offered = defs.offered_paths(entry)?;
 		for decl in collections.0.iter_mut() {
 			// where its fields are written, and what
 			let (path, fields) = match (&decl.fields_document, &decl.fields) {
@@ -186,7 +186,7 @@ impl PackageCompiler {
 			.find(|document| document.path == *entry)
 			.expect("the entry is a document");
 		let authorities = Self::authorities(entry_document)?;
-		for (def, _) in schema_defs.published() {
+		for (def, _) in schema_defs.offered() {
 			Self::check_authority("schema", def.as_str(), &authorities)?;
 		}
 		for decl in collections

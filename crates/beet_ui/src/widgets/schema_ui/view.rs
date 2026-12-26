@@ -222,27 +222,9 @@ fn list_block<'a>(
 	field: FieldRef,
 	label: Option<String>,
 ) -> Snippet {
-	match resolved(cx.resolver, &schema.item) {
-		Some(ValueSchema::Struct(item)) => {
-			titled(label, item_table(cx, item, field))
-		}
+	match schema.item.through_references(cx.resolver) {
+		ValueSchema::Struct(item) => titled(label, item_table(cx, item, field)),
 		_ => titled(label, value_list(field)),
-	}
-}
-
-/// Follow `Optional`/`Reference` hops to the schema they name, `None` when a
-/// reference never resolved. The two arms [`view_field`] recurses through
-/// without changing what is being described.
-fn resolved<'a>(
-	resolver: SchemaResolver<'a>,
-	schema: &'a ValueSchema,
-) -> Option<&'a ValueSchema> {
-	match schema {
-		ValueSchema::Optional(inner) => resolved(resolver, inner),
-		ValueSchema::Ref(schema_ref) => {
-			resolved(resolver, resolver.lookup(schema_ref).found()?)
-		}
-		schema => Some(schema),
 	}
 }
 

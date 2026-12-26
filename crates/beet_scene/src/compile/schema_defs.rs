@@ -26,7 +26,7 @@ pub(super) struct SchemaDefsRead<'a> {
 	/// Each dependency, whose own shapes are read before any lexicon.
 	pub dependencies: &'a BTreeMap<PackageName, DependencyPackage>,
 	/// The published lexicons.
-	pub lexicons: &'a CollectionLexicons,
+	pub lexicons: &'a PublishedLexicons,
 	/// The shapes the last compile read, a lexicon's kept where it cannot be
 	/// read now.
 	pub previous: &'a SchemaDefs,
@@ -44,7 +44,7 @@ impl SchemaDefsRead<'_> {
 			.declarations
 			.try_get::<SchemaDefs>()?
 			.unwrap_or_default();
-		let offered = declared.offered(self.entry)?;
+		let offered = declared.offered_paths(self.entry)?;
 		let mut defs = SchemaDefs::default();
 		for (path, def) in &offered {
 			let schema = self
@@ -73,7 +73,7 @@ impl SchemaDefsRead<'_> {
 		// each id a schema names, then those the shapes read name in turn
 		let mut wanted = self.named()?;
 		wanted.extend(
-			defs.published()
+			defs.offered()
 				.flat_map(|(_, schema)| Self::defs_of(schema))
 				.collect::<Vec<_>>(),
 		);
@@ -92,7 +92,7 @@ impl SchemaDefsRead<'_> {
 		// a shape offered is published and checked whole, as a collection's
 		// fields are
 		let whole = defs
-			.published()
+			.offered()
 			.map(|(def, schema)| {
 				let lookup = |def: &DefId| defs.schema(def).cloned();
 				(def.clone(), schema.clone().inline_defs(&lookup))
@@ -162,7 +162,7 @@ impl SchemaDefsRead<'_> {
 	/// lexicon's, else the last compile's copy of that.
 	///
 	/// ## Errors
-	/// Errors when none holds it.
+	/// Errors when none holds it, and where it names a collection.
 	async fn find(&self, def: &DefId) -> Result<SchemaDefDecl> {
 		for (name, dependency) in self.dependencies {
 			let held = dependency
@@ -179,6 +179,18 @@ impl SchemaDefsRead<'_> {
 			}
 		}
 		match self.lexicons.read(&def.lexicon()).await {
+			Ok((_, lexicon))
+				if let Some(LexiconSchema {
+					kind: LexiconKind::Record { .. },
+					..
+				}) = lexicon.defs.get(def.name()) =>
+			{
+				bevybail!(
+					"it is a collection, whose record no lexicon may refer \
+					 to: take a shape its publisher offers beside it, or \
+					 name one of its records by a `StrongRef`"
+				)
+			}
 			Ok((cid, lexicon)) => SchemaDefDecl {
 				source: SchemaDefSource::Lexicon(cid),
 				schema: Some(lexicon.def_schema(def.name())?),
@@ -312,7 +324,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_field_takes_a_published_shape() {
 		let lexicons =
-			CollectionLexicons::offline().with_lexicon(published().await);
+			PublishedLexicons::offline().with_lexicon(published().await);
 		let source = source(&[
 			(
 				"todos/main.bsx",
@@ -367,6 +379,43 @@ mod test {
 		.xpect_contains("Next.bsx:1:")
 		.xpect_contains("unknown schema `org.beet.beetmania.todo#item`: ")
 		.xpect_contains("no lexicon is fetched here");
+	}
+
+	/// A collection's id names a record, which no lexicon refers to and no
+	/// field holds.
+	#[beet_core::test]
+	async fn refuses_a_field_shaped_by_a_collection() {
+		let mut set = LexiconSet::default();
+		set.insert_value_schema(
+			&DefId::parse("com.example.people#author").unwrap(),
+			&ValueSchema::Struct(default()),
+		)
+		.unwrap();
+		let mut lexicon = set.get("com.example.people").unwrap().clone();
+		let object = lexicon.defs.remove("author").unwrap();
+		lexicon.defs.insert(
+			LexiconDoc::MAIN.into(),
+			LexiconSchema::from(LexiconKind::Record {
+				key: "tid".into(),
+				record: Box::new(object),
+			}),
+		);
+		let source = source(&[
+			("todos/main.bsx", "<Entity/>"),
+			(
+				"todos/Next.bsx",
+				r#"<SchemaField name="author" schema="com.example.people"/>"#,
+			),
+		])
+		.await;
+		compiler(&source)
+			.with_lexicons(PublishedLexicons::offline().with_lexicon(lexicon))
+			.compile(&source, &fwd_path!("todos/main.bsx"))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("Next.bsx:1:")
+			.xpect_contains("it is a collection");
 	}
 
 	/// A dependency's shape is read of its package, no lexicon needed.

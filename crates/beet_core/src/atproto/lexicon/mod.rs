@@ -9,8 +9,9 @@
 //!   collection's from its [`LexiconRecord`], moved under another authority
 //!   for a rehearsal, and the validator checking a value against one
 //!
-//! What may change between two of them is asked of the fields, never of the
-//! lexicon ([`ValueSchema::record_breaks_from`]).
+//! What may change between two of them is asked of the fields each reads
+//! back as ([`LexiconDoc::broken_by`]), by the rule a package's own releases
+//! keep ([`ValueSchema::record_breaks_from`]).
 //!
 //! A lexicon resolves by its authority: `org.beet.scene`'s is `beet.org`,
 //! whose `_lexicon.beet.org` TXT record names the account publishing it

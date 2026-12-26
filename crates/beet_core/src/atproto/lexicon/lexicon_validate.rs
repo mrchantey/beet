@@ -59,12 +59,30 @@ impl LexiconSet {
 			(LexiconKind::Object(_), _) => refuse(path, "an object"),
 			(LexiconKind::Null, Value::Null) => Ok(()),
 			(LexiconKind::Null, _) => refuse(path, "null"),
-			(LexiconKind::Boolean { .. }, Value::Bool(_)) => Ok(()),
+			(LexiconKind::Boolean { r#const, .. }, Value::Bool(value)) => {
+				Self::validate_allowed(
+					value,
+					r#const.as_ref(),
+					Default::default(),
+					path,
+				)
+			}
 			(LexiconKind::Boolean { .. }, _) => refuse(path, "a boolean"),
 			(LexiconKind::Integer(integer), value) => {
 				let Some(number) = Self::integer(value) else {
 					return refuse(path, "an integer");
 				};
+				Self::validate_allowed(
+					&number,
+					integer.r#const.map(i128::from).as_ref(),
+					&integer
+						.r#enum
+						.iter()
+						.copied()
+						.map(i128::from)
+						.collect::<Vec<_>>(),
+					path,
+				)?;
 				Self::validate_range(
 					"",
 					number,
@@ -77,12 +95,22 @@ impl LexiconSet {
 				Self::validate_string(string, text, path)
 			}
 			(LexiconKind::String(_), _) => refuse(path, "a string"),
-			(LexiconKind::Bytes { max_length }, Value::Map(map))
-				if let Ok(Value::Str(base64)) = map.get("$bytes") =>
-			{
+			(
+				LexiconKind::Bytes {
+					min_length,
+					max_length,
+				},
+				Value::Map(map),
+			) if let Ok(Value::Str(base64)) = map.get("$bytes") => {
 				// unpadded, every four characters hold three bytes
 				let bytes = base64.trim_end_matches('=').len() * 3 / 4;
-				Self::validate_length(bytes, "bytes", None, *max_length, path)
+				Self::validate_length(
+					bytes,
+					"bytes",
+					*min_length,
+					*max_length,
+					path,
+				)
 			}
 			(LexiconKind::Bytes { .. }, _) => refuse(path, "`$bytes`"),
 			(LexiconKind::CidLink, Value::Map(map)) => {
@@ -134,7 +162,15 @@ impl LexiconSet {
 			(LexiconKind::Union { .. }, _) => refuse(path, "a union member"),
 			(LexiconKind::Unknown, Value::Map(_)) => Ok(()),
 			(LexiconKind::Unknown, _) => refuse(path, "an object"),
-			(kind @ (LexiconKind::Space { .. } | LexiconKind::Token), _) => {
+			(
+				kind @ (LexiconKind::Space { .. }
+				| LexiconKind::Token
+				| LexiconKind::Query(_)
+				| LexiconKind::Procedure(_)
+				| LexiconKind::Subscription(_)
+				| LexiconKind::PermissionSet(_)),
+				_,
+			) => {
 				bevybail!(
 					"{}: a `{}` describes no value",
 					Self::location(path),
@@ -160,14 +196,12 @@ impl LexiconSet {
 				Self::location(path)
 			);
 		}
-		if !string.r#enum.is_empty()
-			&& !string.r#enum.iter().any(|allowed| allowed == text)
-		{
-			bevybail!(
-				"{}: `{text}` is none of the values allowed",
-				Self::location(path)
-			);
-		}
+		Self::validate_allowed(
+			&SmolStr::new(text),
+			string.r#const.as_ref(),
+			&string.r#enum,
+			path,
+		)?;
 		Self::validate_length(
 			text.len(),
 			"bytes",
@@ -175,15 +209,34 @@ impl LexiconSet {
 			string.max_length,
 			path,
 		)?;
-		match string.max_graphemes {
-			Some(most) => Self::validate_length(
+		match (string.min_graphemes, string.max_graphemes) {
+			(None, None) => Ok(()),
+			(least, most) => Self::validate_length(
 				text.graphemes(true).count(),
 				"graphemes",
-				None,
-				Some(most),
+				least,
+				most,
 				path,
 			),
-			None => Ok(()),
+		}
+	}
+
+	/// `value` the `only` one allowed, where there is one, and one of
+	/// `allowed`, where any is.
+	fn validate_allowed<T: PartialEq + core::fmt::Display>(
+		value: &T,
+		only: Option<&T>,
+		allowed: &[T],
+		path: &[SmolStr],
+	) -> Result {
+		let is_allowed = only.is_none_or(|only| only == value)
+			&& (allowed.is_empty() || allowed.contains(value));
+		match is_allowed {
+			true => Ok(()),
+			false => bevybail!(
+				"{}: `{value}` is none of the values allowed",
+				Self::location(path)
+			),
 		}
 	}
 

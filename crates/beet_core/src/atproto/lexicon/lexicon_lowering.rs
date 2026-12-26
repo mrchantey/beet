@@ -10,7 +10,8 @@ pub(super) struct Lowering<'a> {
 	root: Place,
 	/// The defs being lowered, so a recursive one refers to itself.
 	visiting: Vec<SmolStr>,
-	/// The field each def was declared for, to name the two that share one.
+	/// The field of this def each was declared for, to name the two that
+	/// share one.
 	declared: BTreeMap<SmolStr, String>,
 }
 
@@ -200,9 +201,10 @@ impl<'a> Lowering<'a> {
 			// `unknown` is any object, and this may be no object
 			ValueSchema::Any => Lowered::unsayable(LexiconKind::Unknown),
 			ValueSchema::Null => Lowered::unsayable(LexiconKind::Null),
-			ValueSchema::Bool(_) => {
-				Lowered::sayable(LexiconKind::Boolean { default: None })
-			}
+			ValueSchema::Bool(_) => Lowered::sayable(LexiconKind::Boolean {
+				default: None,
+				r#const: None,
+			}),
 			ValueSchema::I64(schema) => {
 				let mut shape = LexiconShape::default();
 				let (minimum, maximum, step) =
@@ -211,7 +213,7 @@ impl<'a> Lowering<'a> {
 				Lowered::sayable(LexiconKind::Integer(LexiconInteger {
 					minimum,
 					maximum,
-					default: None,
+					..default()
 				}))
 				.shaped(shape)
 			}
@@ -228,7 +230,7 @@ impl<'a> Lowering<'a> {
 				Lowered::sayable(LexiconKind::Integer(LexiconInteger {
 					minimum: minimum.and_then(signed).or(Some(0)),
 					maximum: maximum.and_then(signed),
-					default: None,
+					..default()
 				}))
 				.shaped(shape)
 			}
@@ -248,6 +250,7 @@ impl<'a> Lowering<'a> {
 			ValueSchema::String(schema) => Self::string(schema),
 			ValueSchema::Bytes(schema) => {
 				Lowered::sayable(LexiconKind::Bytes {
+					min_length: None,
 					max_length: schema.max_len,
 				})
 			}
@@ -337,12 +340,18 @@ impl<'a> Lowering<'a> {
 				StringConstraint::MinLength { value, behavior } => {
 					string.min_length = Some(*value);
 					shape.min_chars = Some(*value);
-					shape.set_adjusts(LexiconBound::MinLength, *behavior);
+					shape.set_adjusts(LexiconBound::MinChars, *behavior);
 				}
 				StringConstraint::MaxLength { value, behavior } => {
 					string.max_graphemes = Some(*value);
 					shape.max_chars = Some(*value);
-					shape.set_adjusts(LexiconBound::MaxLength, *behavior);
+					shape.set_adjusts(LexiconBound::MaxChars, *behavior);
+				}
+				StringConstraint::Limit(limit) => {
+					let most =
+						|most: usize| (most != usize::MAX).then_some(most);
+					string.max_graphemes = most(limit.graphemes);
+					string.max_length = most(limit.bytes);
 				}
 				StringConstraint::Email => shape.email = true,
 				StringConstraint::Format(_) => {}
@@ -459,11 +468,14 @@ impl<'a> Lowering<'a> {
 			{
 				bevybail!(
 					"`{other}` and `{}` are two shapes that would both be \
-					 published as `{id}`: rename one",
+					 published as `{id}`: rename one, or offer the document \
+					 of one under a name of its own with `<SchemaDef>`",
 					place.path
 				);
 			}
-			self.set.insert(&def, object)?;
+			self.set
+				.insert(&def, object)
+				.map_err(|err| bevyhow!("`{}`: {err}", place.path))?;
 			self.declared.insert(id.clone(), place.path.clone());
 		}
 		Lowered::sayable(LexiconSchema::reference(id)).xok()
@@ -481,10 +493,10 @@ impl<'a> Lowering<'a> {
 
 	/// The def `name` of `lexicon`, never its `main`, which is the record.
 	fn local(lexicon: &Nsid, name: &str) -> Result<DefId> {
-		match name {
-			LexiconDoc::MAIN => DefId::parse(&format!("{lexicon}#mainGroup")),
-			name => DefId::parse(&format!("{lexicon}#{name}")),
-		}
+		DefId::new(lexicon, match name {
+			LexiconDoc::MAIN => "mainGroup",
+			name => name,
+		})
 	}
 
 	/// A struct's fields as an object: required unless it may be null or is
@@ -541,7 +553,7 @@ impl<'a> Lowering<'a> {
 				if nullable {
 					property.shape_mut().nullable = true;
 				}
-				shape.undeclared.insert(key, property);
+				shape.untyped.insert(key, property);
 				continue;
 			}
 			if field.required && !nullable {
@@ -582,9 +594,10 @@ impl<'a> Lowering<'a> {
 			_ => None,
 		};
 		match (&mut property.kind, value) {
-			(LexiconKind::Boolean { default }, Some(Value::Bool(value)))
-				if plain =>
-			{
+			(
+				LexiconKind::Boolean { default, .. },
+				Some(Value::Bool(value)),
+			) if plain => {
 				*default = Some(*value);
 				return;
 			}
@@ -680,7 +693,7 @@ mod test {
 				shape: {
 					"closed": true,
 					"order": ["day", "anything"],
-					"undeclared": { "anything": {
+					"untyped": { "anything": {
 						"type": "unknown", shape: { "required": true }
 					} }
 				}

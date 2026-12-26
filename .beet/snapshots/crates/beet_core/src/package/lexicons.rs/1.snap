@@ -208,7 +208,7 @@
           "typed",
           "labels"
         ],
-        "undeclared": {
+        "untyped": {
           "fields": {
             "description": "The record's schema, `None` where `from` names its lexicon.",
             "org.beet.core#shape": {
@@ -722,7 +722,7 @@
           "default",
           "description"
         ],
-        "undeclared": {
+        "untyped": {
           "default": {
             "description": "The value an omitted root takes, an unnamed root field's `default`, the root's zero where absent.",
             "org.beet.core#shape": {
@@ -1751,7 +1751,7 @@
           "source",
           "schema"
         ],
-        "undeclared": {
+        "untyped": {
           "schema": {
             "description": "The shape, an object named by its def id, `None` until a compile reads it.",
             "org.beet.core#shape": {
@@ -1827,7 +1827,27 @@
       "type": "object"
     },
     "shape": {
-      "description": "What the schema holding this key says of its shape beyond the lexicon language. `minimum`, `maximum` and `step` bound a number, and `missing` is what an absent field reads: `zero`, `error` or an object of one key, `default`.",
+      "description": "What the schema holding this key says of its shape beyond the lexicon language.",
+      "org.beet.core#shape": {
+        "untyped": {
+          "maximum": {
+            "description": "The greatest value of a float.",
+            "type": "unknown"
+          },
+          "minimum": {
+            "description": "The least value of a float.",
+            "type": "unknown"
+          },
+          "missing": {
+            "description": "What an absent field reads: `zero`, `error` or an object of one key, `default`.",
+            "type": "unknown"
+          },
+          "step": {
+            "description": "What a number is a multiple of.",
+            "type": "unknown"
+          }
+        }
+      },
       "properties": {
         "adjusts": {
           "description": "Each bound that adjusts a value rather than refusing it.",
@@ -1898,10 +1918,6 @@
           "description": "Whether a string is a secret.",
           "type": "boolean"
         },
-        "undeclared": {
-          "description": "Each field of an object whose value no lexicon type describes, by name, as a schema.",
-          "type": "unknown"
-        },
         "unique": {
           "description": "Whether a list holds no item twice.",
           "type": "boolean"
@@ -1909,6 +1925,10 @@
         "unsigned": {
           "description": "Whether an integer is unsigned.",
           "type": "boolean"
+        },
+        "untyped": {
+          "description": "Each field of an object whose value no lexicon type describes, by name, as a schema.",
+          "type": "unknown"
         },
         "values": {
           "description": "The schema of the value under every key of a map.",
@@ -2260,7 +2280,7 @@
             "insert",
             "move"
           ],
-          "undeclared": {
+          "untyped": {
             "set": {
               "description": "Fields merged into the component the target names.",
               "type": "unknown"
