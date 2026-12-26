@@ -1,5 +1,5 @@
 //! The user's space's verbs, [`ResetSpace`], [`SyncSpace`],
-//! [`MoveUserRecords`] and [`EraseUserRecords`], each moving what is stored
+//! [`MoveUserRecords`] and [`KeepUserRecords`] and [`EraseUserRecords`], each moving what is stored
 //! around every record shown, so each is read again, and [`LetBackground`],
 //! which moves nothing.
 use super::inline_record::LayeredRecord;
@@ -30,7 +30,12 @@ enum SpaceOp {
 		/// [`RuntimeSync::move_from_copy`] where the one keeping them still
 		/// does not answer.
 		is_from_copy: bool,
+		/// [`MoveUserRecords::agreed`].
+		agreed: Option<SmolStr>,
 	},
+	/// [`RuntimeSync::host`], as [`KeepUserRecords`] asks.
+	#[cfg(feature = "json")]
+	Keep(HostAsk),
 	/// [`RuntimeSync::erase`].
 	#[cfg(feature = "json")]
 	Erase,
@@ -59,8 +64,20 @@ impl SpaceVerbs {
 		let op = SpaceOp::Move {
 			host: ev.host.clone(),
 			is_from_copy: ev.is_from_copy,
+			agreed: ev.agreed.clone(),
 		};
 		Self::run(&mut commands, ev.entity, &ev.reply, op);
+	}
+
+	/// Have the package's runtime keep the user's records on its terms, or
+	/// keep none ([`RuntimeSync::host`]).
+	#[cfg(feature = "json")]
+	pub(crate) fn keep(ev: On<KeepUserRecords>, mut commands: Commands) {
+		let ask = match ev.agreed.clone() {
+			Some(agreed) => HostAsk::Begin { agreed },
+			None => HostAsk::End,
+		};
+		Self::run(&mut commands, ev.entity, &ev.reply, SpaceOp::Keep(ask));
 	}
 
 	/// Erase the records the user keeps with the package's runtime
@@ -193,9 +210,14 @@ impl SpaceVerbs {
 							}
 						}
 						#[cfg(feature = "json")]
-						SpaceOp::Move { host, is_from_copy } => {
+						SpaceOp::Move {
+							host,
+							is_from_copy,
+							agreed,
+						} => {
 							let service = RecordsClient::service_at(&host)?;
 							let sync = records.runtime_sync()?;
+							sync.ask_host(&service, agreed.as_deref()).await?;
 							let moved = match sync.move_to(&service).await {
 								Err(err)
 									if is_from_copy
@@ -209,6 +231,19 @@ impl SpaceVerbs {
 							Self::moved(&entity, &records, moved.is_ok())
 								.await?;
 							moved?;
+							if let Some(tables) = Self::tables(&entity).await? {
+								KeptRecords::ask_host(&tables, &records)
+									.await?;
+							}
+						}
+						#[cfg(feature = "json")]
+						SpaceOp::Keep(ask) => {
+							let sync = records.runtime_sync()?;
+							let standing = sync.host(None, ask).await?;
+							// what waited for it goes at once
+							let synced = records.sync_runtime().await;
+							Self::told(&entity, &records, standing, synced)
+								.await?;
 						}
 						#[cfg(feature = "json")]
 						SpaceOp::Erase => {
@@ -246,6 +281,27 @@ impl SpaceVerbs {
 				reply.signal(outcome);
 			});
 		});
+	}
+
+	/// Say on what terms the user's `records` are kept, as `standing` has it,
+	/// and how the sync after it went.
+	#[cfg(feature = "json")]
+	async fn told(
+		entity: &AsyncEntity,
+		records: &Records,
+		standing: Option<HostStanding>,
+		synced: Result<RuntimeSyncReport>,
+	) -> Result {
+		let Some(tables) = Self::tables(entity).await? else {
+			return OK;
+		};
+		KeptRecords::tell_host(&tables, records, standing).await?;
+		KeptRecords::tell(
+			&tables,
+			records,
+			synced.map(|report| KeptRecords::reasons(&report)),
+		)
+		.await
 	}
 
 	/// Say where the user's `records` are now, and where a move of them was

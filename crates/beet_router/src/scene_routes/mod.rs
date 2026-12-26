@@ -125,6 +125,11 @@ pub use serve_background::*;
 mod shell;
 #[cfg(all(feature = "std", feature = "json"))]
 pub use shell::*;
+// the verbs of whoever runs a runtime keeping records for those that ask
+#[cfg(all(feature = "json", feature = "scene"))]
+mod host_verbs;
+#[cfg(all(feature = "json", feature = "scene"))]
+pub use host_verbs::*;
 // the verbs copying a partition between table stores, comparing two, and
 // exporting one to a file
 #[cfg(feature = "json")]

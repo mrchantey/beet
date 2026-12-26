@@ -148,6 +148,9 @@ impl RuntimeFollower {
 					 {err}"
 				);
 			}
+			if let Err(err) = KeptRecords::ask_host(entity, &records).await {
+				debug!("on what terms they are kept is unknown: {err}");
+			}
 			LateRecords::raise(entity, &records).await?;
 			true.xok()
 		}
@@ -286,6 +289,58 @@ pub struct KeptRecords {
 	/// What the package does while every device of the user's is off, `None`
 	/// where it does nothing then or what it does is yet to be known.
 	pub background: Option<KeptBackground>,
+	/// On what terms the runtime keeps them, `None` where it does for anybody
+	/// or it is yet to be known.
+	pub host: Option<KeptHost>,
+}
+
+/// On what terms a runtime keeps its user's records, and how much of what it
+/// does in a month it did (`beet_net`'s `HostTerms`), as it last said.
+#[derive(Debug, Default, Clone, PartialEq, Reflect)]
+pub struct KeptHost {
+	/// The terms, as the user reads and agrees to them.
+	pub says: SmolStr,
+	/// When the user asked it to keep them, `None` where they have yet to.
+	pub since: Option<Timestamp>,
+	/// Whether it takes anybody new.
+	pub is_open: bool,
+	/// Why it makes no change of theirs for now, `None` where it does.
+	pub refusal: Option<SmolStr>,
+	/// The plan they are on, or would begin on.
+	pub plan: SmolStr,
+	/// Each thing the plan bounds: what it is, how much of it was done this
+	/// month and the most that is.
+	pub used: Vec<(SmolStr, u64, u64)>,
+	/// The most bytes of records it keeps.
+	pub records_bytes: u64,
+	/// For how many days what they remove is still in its backups.
+	pub backup_days: u32,
+}
+
+impl KeptHost {
+	fn of(standing: HostStanding) -> Self {
+		let (plan, used) = (&standing.plan, &standing.used);
+		Self {
+			since: standing.account.map(|account| account.since),
+			// said by itself where they have yet to ask
+			refusal: standing.refusal,
+			is_open: standing.terms.is_open,
+			says: standing.terms.says,
+			used: [
+				("calls", used.calls, plan.calls),
+				("timed runs", used.runs, plan.runs),
+				("messages", used.messages, plan.messages),
+				("bytes", used.transfer_bytes(), plan.transfer_bytes),
+			]
+			.into_iter()
+			.filter(|(_, _, most)| *most != HostPlan::UNBOUNDED)
+			.map(|(what, used, most)| (what.into(), used, most))
+			.collect(),
+			plan: plan.label.clone(),
+			records_bytes: plan.records_bytes,
+			backup_days: standing.terms.backup_days,
+		}
+	}
 }
 
 /// What a package does for its user while every device of theirs is off
@@ -350,6 +405,30 @@ impl KeptRecords {
 			.background(BackgroundAsk::Standing)
 			.await?;
 		Self::tell_background(entity, records, standing).await
+	}
+
+	/// Say on what terms the user's records are kept, as `standing` has it.
+	pub(crate) async fn tell_host(
+		entity: &AsyncEntity,
+		records: &Records,
+		standing: Option<HostStanding>,
+	) -> Result {
+		Self::change(entity, records, |kept| {
+			kept.host = standing.map(KeptHost::of);
+		})
+		.await
+	}
+
+	/// Ask the runtime on what terms it keeps the user's records.
+	pub(crate) async fn ask_host(
+		entity: &AsyncEntity,
+		records: &Records,
+	) -> Result {
+		let standing = records
+			.runtime_sync()?
+			.host(None, HostAsk::Standing)
+			.await?;
+		Self::tell_host(entity, records, standing).await
 	}
 
 	/// Why any record of `report` is on this device alone, each reason once.

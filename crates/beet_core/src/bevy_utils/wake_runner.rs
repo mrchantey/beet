@@ -295,6 +295,48 @@ mod test {
 		frames.xpect_less_than(10);
 	}
 
+	/// A request queued as the rest before an update ends is served by that
+	/// update, past the systems ahead of its sync point, which see what it
+	/// changed in the next rather than at the heartbeat.
+	#[crate::test]
+	fn a_request_served_by_an_update_brings_the_next() {
+		#[derive(Component)]
+		struct Asked;
+
+		let start = Instant::now();
+		let mut app = App::new();
+		app.add_plugins((
+			MinimalPlugins
+				.build()
+				.disable::<ScheduleRunnerPlugin>()
+				.add(WakeRunnerPlugin::new(FRAME)),
+			AsyncPlugin::default(),
+		))
+		.add_systems(
+			First,
+			|_: Populated<(), With<Asked>>, mut exit: MessageWriter<AppExit>| {
+				exit.write(AppExit::Success);
+			},
+		);
+		app.world_mut().run_async_local(async move |world| {
+			// past the first update, then holding the thread till the next is
+			// due, the request queued in the meantime
+			time_ext::sleep(Duration::from_millis(1)).await;
+			std::thread::spawn(move || {
+				futures_lite::future::block_on(async {
+					world
+						.with(|world: &mut World| {
+							world.spawn(Asked);
+						})
+						.await;
+				});
+			});
+			std::thread::sleep(FRAME * 2);
+		});
+		app.run();
+		start.elapsed().xpect_less_than(WakeRunnerPlugin::REST / 2);
+	}
+
 	/// A system requesting frames keeps them coming while nothing else
 	/// happens.
 	#[crate::test]

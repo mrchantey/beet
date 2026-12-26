@@ -31,7 +31,12 @@ impl Plugin for SitePlugin {
 		app.install_types::<Shell>();
 		// a package's own records served to its visitors (`<ServeRecords/>`)
 		#[cfg(all(feature = "json", feature = "scene"))]
-		app.install_types::<ServeRecords>();
+		app.install_types::<ServeRecords>()
+			.register_type::<ListAccounts>()
+			.register_type::<SuspendAccount>()
+			.register_type::<ResumeAccount>()
+			.register_type::<PlanAccount>()
+			.register_type::<EndAccount>();
 		#[cfg(feature = "background")]
 		app.install_types::<ServeBackground>()
 			.register_type::<CopyAccountRecords>();

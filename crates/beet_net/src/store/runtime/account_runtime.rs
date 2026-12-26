@@ -445,6 +445,11 @@ impl AccountRuntime {
 					record.collection,
 					record.key
 				),
+				ChangeOutcome::Held(reason) => bevybail!(
+					"`{}` lost some of these records and takes none back from \
+					 the copy for now: {reason}",
+					active.service
+				),
 				// the package no longer keeps such a record anywhere
 				ChangeOutcome::Refused(reason) => warn!(
 					"`{}/{}` of a copy is not taken back: {reason}",
@@ -1020,7 +1025,7 @@ impl AccountRuntime {
 		.xok()
 	}
 
-	async fn manage(
+	pub(super) async fn manage(
 		&self,
 		service: &str,
 		verb: RuntimeVerb,

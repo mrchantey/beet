@@ -296,6 +296,9 @@ pub struct MoveUserRecords {
 	/// Whether the user gave up on the one keeping them, so the other begins
 	/// from the last copy at their own account.
 	pub is_from_copy: bool,
+	/// The terms the next keeps them on, as the user read and agreed to them,
+	/// `None` where it asks for none or they have yet to.
+	pub agreed: Option<SmolStr>,
 	/// Where the outcome goes.
 	pub reply: EventReply<Result>,
 }
@@ -315,6 +318,39 @@ impl MoveUserRecords {
 				entity,
 				host,
 				is_from_copy,
+				agreed: None,
+				reply,
+			},
+			receiver,
+		)
+	}
+}
+
+/// Have the runtime of the package `entity` is under keep its user's records on
+/// the terms they were shown (`beet_net`'s `HostTerms`), or
+/// keep none any more, theirs having moved elsewhere or been erased.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct KeepUserRecords {
+	/// Any entity under the package.
+	pub entity: Entity,
+	/// The terms as they read them, agreed to by asking, `None` to end it.
+	pub agreed: Option<SmolStr>,
+	/// Where the outcome goes.
+	pub reply: EventReply<Result>,
+}
+
+impl KeepUserRecords {
+	/// The records of `entity`'s package's user kept as they `agreed`, and the
+	/// receiver awaiting the outcome.
+	pub fn new(
+		entity: Entity,
+		agreed: Option<SmolStr>,
+	) -> (Self, OnceValueRx<Result>) {
+		let (reply, receiver) = EventReply::new();
+		(
+			Self {
+				entity,
+				agreed,
 				reply,
 			},
 			receiver,

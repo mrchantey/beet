@@ -501,12 +501,23 @@ impl ServeRecords {
 		let tables = RuntimeTableStore::resolve(route)
 			.await?
 			.partition(id.clone())?;
+		let received = body.len();
+		// one kept for whoever asked is held to their plan
+		let turn = match HostTerms::of(route).await? {
+			Some(terms) => terms.turn(&tables, KeptWork::Call).await?.xsome(),
+			None => None,
+		};
+		let refusal = turn.as_ref().and_then(KeptTurn::refusal).cloned();
 		let records = RuntimeRecords::new(tables.clone(), &package.collections)
-			.with_limit(RuntimeTableStore::of(route).await?.account_bytes);
+			.with_limit(match &turn {
+				Some(turn) => turn.records_bytes(),
+				None => RuntimeTableStore::of(route).await?.account_bytes,
+			})
+			.with_held(refusal.clone());
 		let refuse = |err: BevyError| {
 			HttpError::bad_request(format!("`{method}` body: {err}"))
 		};
-		match is_sync {
+		let response = match is_sync {
 			true => {
 				let request: RuntimeSyncRequest =
 					MediaType::Json.deserialize(&body).map_err(refuse)?;
@@ -529,11 +540,28 @@ impl ServeRecords {
 						false => background.ask_copy(&tables).await?,
 					}
 				}
-				Response::with_json(&reply)
+				MediaType::Json.serialize(&reply)?
 			}
 			false => {
-				let mut verb =
+				let mut verb: RuntimeVerb =
 					MediaType::Json.deserialize(&body).map_err(refuse)?;
+				if let Some(refusal) = refusal
+					&& verb.is_new()
+				{
+					return Err(refusal.into());
+				}
+				if let RuntimeVerb::Host(ask) = verb {
+					let host =
+						Self::host_account(route, &did, &id, &records, ask)
+							.await?;
+					let reply = records.manage(RuntimeVerb::Standing).await?;
+					return Response::with_json(&RuntimeVerbReply {
+						host,
+						..reply
+					})?
+					.xmap(Self::no_store)
+					.xok();
+				}
 				if let RuntimeVerb::Load { part, .. } = &mut verb {
 					let paths = Self::account_actions(route).await?;
 					part.retain_wakes(|wake| {
@@ -569,11 +597,73 @@ impl ServeRecords {
 				{
 					background.stop().await?;
 				}
-				Response::with_json(&reply)
+				MediaType::Json.serialize(&reply)?
 			}
-		}?
-		.xmap(Self::no_store)
-		.xok()
+		};
+		if let Some(turn) = turn {
+			turn.count(received, response.len()).await?;
+		}
+		Response::ok_body(response, MediaType::Json)
+			.xmap(Self::no_store)
+			.xok()
+	}
+
+	/// Do what the account `did`, whose records here are `records` in the
+	/// partition `id`, asks of whether this site keeps any for it. `None`
+	/// where it does for anybody.
+	async fn host_account(
+		route: &AsyncEntity,
+		did: &Did,
+		id: &PartitionId,
+		records: &RuntimeRecords,
+		ask: HostAsk,
+	) -> Result<Option<HostStanding>> {
+		let Some(host) = AccountHost::of(route).await? else {
+			return None.xok();
+		};
+		let tables = &RuntimeTableStore::resolve(route)
+			.await?
+			.partition(id.clone())?;
+		match ask {
+			HostAsk::Standing => host.terms().standing(tables).await,
+			HostAsk::Begin { agreed } => host.begin(did, tables, &agreed).await,
+			HostAsk::End => {
+				if records.is_keeping_any().await? {
+					return Err(HttpError::new(
+						StatusCode::CONFLICT,
+						"this site keeps records of yours still: move them \
+						 elsewhere or erase them first",
+					)
+					.into());
+				}
+				Self::end_account(route, &host, did, id, records).await
+			}
+		}
+		.map(Some)
+	}
+
+	/// Keep nothing for `did` any more, whose records here are `records` in
+	/// the partition `id`: what is done for it while its devices are off is
+	/// over, and any record still here is gone from here and nowhere else.
+	pub(crate) async fn end_account(
+		route: &AsyncEntity,
+		host: &AccountHost,
+		did: &Did,
+		id: &PartitionId,
+		records: &RuntimeRecords,
+	) -> Result<HostStanding> {
+		let tables = RuntimeTableStore::resolve(route)
+			.await?
+			.partition(id.clone())?;
+		#[cfg(feature = "background")]
+		if let Some(background) =
+			BackgroundRuntime::agreed(route, &tables, id).await?
+		{
+			background.stop().await?;
+		}
+		records.forget().await?;
+		host.end(did, &tables).await?;
+		host.terms().standing(&tables).await
 	}
 
 	/// The path of each action here run over an account's own records, the only

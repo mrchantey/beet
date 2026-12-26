@@ -101,6 +101,9 @@ pub enum RuntimeVerb {
 	/// Say or change what it may do for the account while its devices are off,
 	/// which its package's site answers and never the records.
 	Background(BackgroundAsk),
+	/// Say or change whether it keeps records for the account at all, which
+	/// its package's site answers and never the records.
+	Host(HostAsk),
 	/// Keep them under `term`.
 	Open {
 		/// The term.
@@ -221,6 +224,31 @@ pub struct RuntimeVerbReply {
 	/// What it does while the account's devices are off, where that was asked.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub background: Option<BackgroundStanding>,
+	/// Whether it keeps records for the account and on what terms, `None` for
+	/// one keeping them for anybody.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub host: Option<HostStanding>,
+}
+
+impl RuntimeVerb {
+	/// Whether it brings the runtime anything new to keep or to do, which one
+	/// keeping nothing for the account does not take. Reading, leaving and
+	/// erasing are never held back.
+	pub fn is_new(&self) -> bool {
+		match self {
+			Self::Standing
+			| Self::Close(_)
+			| Self::Forgo(_)
+			| Self::Read(_)
+			| Self::Erase
+			| Self::Host(_) => false,
+			Self::Background(ask) => matches!(
+				ask,
+				BackgroundAsk::Begin { .. } | BackgroundAsk::Connect { .. }
+			),
+			Self::Load { .. } | Self::Take { .. } | Self::Open { .. } => true,
+		}
+	}
 }
 
 /// A runtime asked under a term it does not keep the account's records for:
@@ -358,9 +386,9 @@ impl RuntimeRecords {
 			RuntimeVerb::Erase => {
 				self.erase().await?;
 			}
-			RuntimeVerb::Background(_) => bevybail!(
-				"what is done while an account's devices are off is asked of \
-				 its package's site"
+			RuntimeVerb::Background(_) | RuntimeVerb::Host(_) => bevybail!(
+				"what is done for an account, and whether it is kept at all, \
+				 is asked of its package's site"
 			),
 			RuntimeVerb::Close(term) => {
 				self.close(term).await?;
@@ -415,8 +443,28 @@ impl RuntimeRecords {
 			part,
 			outcomes,
 			background: None,
+			host: None,
 		}
 		.xok()
+	}
+
+	/// Whether this is where the account's records are and there is one.
+	pub async fn is_keeping_any(&self) -> Result<bool> {
+		if !self.standing().await?.is_keeping() {
+			return false.xok();
+		}
+		for collection in &self.collections().0 {
+			let table = collection.name.as_str();
+			let page = self
+				.feed()
+				.tables()
+				.scan(table, Scan::default().limit(1))
+				.await?;
+			if !page.rows.is_empty() {
+				return true.xok();
+			}
+		}
+		false.xok()
 	}
 
 	/// `None` where this partition keeps the records under `term`, else what
@@ -716,6 +764,17 @@ impl RuntimeRecords {
 	/// removes its own ([`RuntimeSyncReply::is_erased`]), and one sent back is
 	/// not taken. What a device never told anyone of is a new record as ever.
 	pub async fn erase(&self) -> Result<RuntimeStanding> {
+		self.clear(true).await
+	}
+
+	/// Forget every record of the account's here, as [`erase`](Self::erase)
+	/// does, and mark none of it: the account goes on with them elsewhere, so
+	/// no device removes its own and one sent back is taken.
+	pub async fn forget(&self) -> Result<RuntimeStanding> {
+		self.clear(false).await
+	}
+
+	async fn clear(&self, is_marked: bool) -> Result<RuntimeStanding> {
 		let standing = self
 			.change_head(|head, _| {
 				let standing = head.standing();
@@ -725,7 +784,11 @@ impl RuntimeRecords {
 					_ => RuntimeState::Closed { is_whole: false },
 				};
 				let mut erased = head.erased.clone();
-				let lines = head.branches.iter().chain([&head.lines]);
+				let lines = head
+					.branches
+					.iter()
+					.chain([&head.lines])
+					.filter(|_| is_marked);
 				for line in lines.flat_map(FeedLines::iter) {
 					if !erased.contains(&line.id) {
 						erased.push(line.id);

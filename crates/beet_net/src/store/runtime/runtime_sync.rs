@@ -104,6 +104,10 @@ struct EditRefusal {
 	/// once there are more.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	room: Option<u64>,
+	/// Whether the runtime made nobody's change of the account's: it is sent
+	/// again once it does.
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	is_held: bool,
 }
 
 impl EditRefusal {
@@ -112,6 +116,7 @@ impl EditRefusal {
 		Self {
 			reason: reason.into(),
 			room: None,
+			is_held: false,
 		}
 	}
 
@@ -125,6 +130,7 @@ impl EditRefusal {
 			)
 			.into(),
 			room: Some(room),
+			is_held: false,
 		}
 	}
 
@@ -132,15 +138,21 @@ impl EditRefusal {
 	fn of(outcome: &ChangeOutcome) -> Option<Self> {
 		match outcome {
 			ChangeOutcome::Full(room) => Self::full(*room).xsome(),
+			ChangeOutcome::Held(reason) => Self {
+				is_held: true,
+				..Self::new(reason.clone())
+			}
+			.xsome(),
 			ChangeOutcome::Refused(reason) => Self::new(reason.clone()).xsome(),
 			ChangeOutcome::Made | ChangeOutcome::Overtaken => None,
 		}
 	}
 
-	/// Whether `room` bytes are more than there were when it was refused for
-	/// want of them.
-	fn is_over(&self, room: u64) -> bool {
-		self.room.is_some_and(|before| before < room)
+	/// Whether what it was refused for is over, `reply` leaving more room than
+	/// there was or holding nothing back any more.
+	fn is_over(&self, reply: &RuntimeSyncReply) -> bool {
+		self.room.is_some_and(|before| before < reply.room)
+			|| (self.is_held && reply.held.is_none())
 	}
 }
 
@@ -705,8 +717,18 @@ impl RuntimeSync {
 		if self.kept().await?.left.iter().any(|left| left == service) {
 			self.late().await?;
 		}
-		self.moving(service, self.runtime.move_to(service).await)
-			.await
+		let before = self.active().await?.service;
+		let moved = self
+			.moving(service, self.runtime.move_to(service).await)
+			.await?;
+		// one that kept them on its terms has a place free again, and may be
+		// told so later where it does not hear
+		if before != moved.service
+			&& let Err(err) = self.host(Some(&before), HostAsk::End).await
+		{
+			debug!("`{before}` keeps a place for records gone from it: {err}");
+		}
+		moved.xok()
 	}
 
 	/// Move the account's records to the runtime at `service` from the last
@@ -990,6 +1012,59 @@ impl RuntimeSync {
 				active.service
 			)
 		})
+	}
+
+	/// Ask the runtime keeping the account's records, or the one at `service`,
+	/// whether it does and on what terms ([`HostAsk`]), `None` for one keeping
+	/// them for anybody.
+	///
+	/// ## Errors
+	/// Errors where it cannot be reached or refuses, ie as it takes nobody new.
+	pub async fn host(
+		&self,
+		service: Option<&str>,
+		ask: HostAsk,
+	) -> Result<Option<HostStanding>> {
+		let service = match service {
+			Some(service) => service.into(),
+			None => self.active().await?.service,
+		};
+		let asked = self.runtime.manage(&service, RuntimeVerb::Host(ask));
+		self.noting(asked.await).await?.host.xok()
+	}
+
+	/// Have the runtime at `service` keep the account's records on its terms
+	/// before they move there, `agreed` those its person read and agreed to.
+	///
+	/// ## Errors
+	/// Errors with a [`HostUnasked`] saying the terms where they have yet to.
+	pub async fn ask_host(
+		&self,
+		service: &str,
+		agreed: Option<&str>,
+	) -> Result {
+		let standing = self.host(Some(service), HostAsk::Standing).await?;
+		match (standing, agreed) {
+			(Some(HostStanding { account: None, .. }), Some(agreed)) => self
+				.host(Some(service), HostAsk::Begin {
+					agreed: agreed.into(),
+				})
+				.await
+				.map(|_| ()),
+			(
+				Some(HostStanding {
+					account: None,
+					terms,
+					..
+				}),
+				None,
+			) => Err(HostUnasked {
+				host: RecordsClient::host_of(service).unwrap_or(service.into()),
+				says: terms.says,
+			}
+			.into()),
+			_ => OK,
+		}
 	}
 
 	/// Erase every record the runtime keeps for the account, everywhere they
@@ -1532,7 +1607,9 @@ impl RuntimeSync {
 					report.pushed.push(place);
 				}
 				ChangeOutcome::Overtaken => {}
-				ChangeOutcome::Full(_) | ChangeOutcome::Refused(_) => {
+				ChangeOutcome::Full(_)
+				| ChangeOutcome::Held(_)
+				| ChangeOutcome::Refused(_) => {
 					let Some(refusal) = EditRefusal::of(outcome) else {
 						continue;
 					};
@@ -1578,7 +1655,7 @@ impl RuntimeSync {
 			});
 			self.lay(&mut records[idx], row, upstream.written, &mut report)?;
 		}
-		self.make_room(&mut records, reply.room).await?;
+		self.make_room(&mut records, &reply).await?;
 		let mut writes = Vec::new();
 		for record in records {
 			writes.extend(self.writes(record)?);
@@ -1639,12 +1716,12 @@ impl RuntimeSync {
 	async fn make_room(
 		&self,
 		records: &mut Vec<LocalRecord>,
-		room: u64,
+		reply: &RuntimeSyncReply,
 	) -> Result {
 		let is_over = |edit: &RuntimeEdit| {
 			edit.refused
 				.as_ref()
-				.is_some_and(|refusal| refusal.is_over(room))
+				.is_some_and(|refusal| refusal.is_over(reply))
 		};
 		let edits = self.local.table::<RuntimeEdit>();
 		for edit in edits.scan_all(default()).await? {

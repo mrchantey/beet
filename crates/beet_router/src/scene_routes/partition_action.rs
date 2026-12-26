@@ -103,7 +103,19 @@ impl PartitionActionMiddleware {
 			};
 			#[cfg(feature = "background")]
 			let background = BackgroundAccount::of(&request).ok();
+			#[cfg(all(feature = "json", feature = "scene"))]
+			let turn = request.extensions.get::<KeptTurn>().cloned();
+			#[cfg(all(feature = "json", feature = "scene"))]
+			let received = Self::length(request.body());
 			let answer = next.call(request).await;
+			// one that failed was done all the same
+			#[cfg(all(feature = "json", feature = "scene"))]
+			if let Some(turn) = turn {
+				let sent = answer
+					.as_ref()
+					.map_or(0, |answer| Self::length(answer.body()));
+				turn.count(received, sent).await?;
+			}
 			#[cfg(feature = "background")]
 			if let Some(background) = background {
 				background.finish(&whole).await?;
@@ -244,7 +256,61 @@ impl PartitionActionMiddleware {
 			true => scope,
 			false => scope.without_wakes(),
 		};
-		Self::account_records(route, scope, request).await.map(Ok)
+		match Self::within_plan(route, action, &scope, request).await? {
+			Ok(request) => {
+				Self::account_records(route, scope, request).await.map(Ok)
+			}
+			Err(answer) => Ok(Err(answer)),
+		}
+	}
+
+	/// `request` of `action` in the account's partition `scope` is, counted
+	/// against what its host does for it ([`HostTerms`]), or what to answer
+	/// where that is no more.
+	async fn within_plan(
+		route: &AsyncEntity,
+		action: PartitionAction,
+		scope: &PartitionScope,
+		mut request: Request,
+	) -> Result<Result<Request, Response>> {
+		let Some(terms) = HostTerms::of(route).await? else {
+			return Ok(Ok(request));
+		};
+		let wake = request.extensions.get::<Wake>().cloned();
+		let work = match (action, &wake) {
+			(_, Some(_)) => KeptWork::Run,
+			(PartitionAction::Callback, None) => KeptWork::Message,
+			(_, None) => KeptWork::Call,
+		};
+		let turn = terms.turn(scope.direct(), work).await?;
+		if let Some(refusal) = turn.refusal() {
+			let Some(wake) = wake else {
+				return Err(refusal.clone().into());
+			};
+			// its time comes again, by when it may be let
+			let due = Timestamp::now() + Self::ASK_AGAIN;
+			scope
+				.store()
+				.table::<Wake>()
+				.put(Wake { due, ..wake })
+				.await?;
+			return Ok(Err(Response::ok()));
+		}
+		request.extensions.insert(turn);
+		Ok(Ok(request))
+	}
+
+	/// How long until a timer is tried again that came while its account's
+	/// host does nothing new for it.
+	const ASK_AGAIN: Duration = Duration::from_hours(1);
+
+	/// The bytes of `body` where they are known, a stream's being told of by
+	/// nobody before it ends.
+	fn length(body: &Body) -> usize {
+		match body {
+			Body::Bytes(bytes) => bytes.len(),
+			_ => 0,
+		}
 	}
 
 	/// `request` carrying `scope` over the records its account keeps with the
@@ -274,7 +340,10 @@ impl PartitionActionMiddleware {
 			})
 			.await??
 			.unwrap_or_default();
-		let account_bytes = RuntimeTableStore::of(route).await?.account_bytes;
+		let account_bytes = match request.extensions.get::<KeptTurn>() {
+			Some(turn) => turn.records_bytes(),
+			None => RuntimeTableStore::of(route).await?.account_bytes,
+		};
 		// one whose records went elsewhere is told so, not shown what it left
 		RuntimeRecords::new(scope.direct().clone(), &collections)
 			.assert_open()

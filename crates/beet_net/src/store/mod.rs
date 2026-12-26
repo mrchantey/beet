@@ -343,6 +343,7 @@ impl Plugin for StorePlugin {
 			.register_type::<UserTableStore>()
 			.register_type::<SyncTableStore>()
 			.register_type::<RuntimeTableStore>()
+			.register_type::<HostTerms>()
 			.register_type::<RecordsRoute>()
 			.register_type::<SessionTableStore>()
 			.register_type::<HomeTableStore>()
