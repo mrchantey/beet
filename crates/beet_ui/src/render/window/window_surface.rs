@@ -521,6 +521,30 @@ mod test {
 		differences(&app, surface, &shown).xpect_empty();
 	}
 
+	/// The first frames asked for are shown of a page at rest, and no more.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn shows_its_first_frames_at_rest() {
+		for painter in [SurfacePainter::Cpu, SurfacePainter::Gpu] {
+			let (mut app, surface, image) =
+				presented(page(), painter, UVec2::new(200, 100), 1.);
+			SurfacePresenter::remove_from(
+				&mut app.world_mut().entity_mut(surface),
+			);
+			app.update();
+			app.world_mut().entity_mut(surface).insert((
+				SurfacePresenter::with_first_frames(4),
+				painter,
+				RenderTarget::Image(image.into()),
+			));
+			step_until(&mut app, |app| frame_count(app, surface) >= 4);
+			for _ in 0..10 {
+				app.update();
+			}
+			frame_count(&app, surface).xpect_eq(4);
+		}
+	}
+
 	/// A surface no longer shown is painted for whatever else shows it, and
 	/// shown again as if for the first time.
 	#[beet_core::test]

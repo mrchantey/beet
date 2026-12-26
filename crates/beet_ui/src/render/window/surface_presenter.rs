@@ -54,6 +54,19 @@ impl SurfacePresenter {
 		self.frames.count.load(Ordering::Relaxed)
 	}
 
+	/// Shows at least its first `count` frames one after another, the page at
+	/// rest or not, for a swapchain that shows one frame only as it is asked
+	/// for others.
+	pub fn with_first_frames(count: u64) -> Self {
+		Self {
+			frames: Arc::new(PresentedFrames {
+				first: count,
+				..default()
+			}),
+			..default()
+		}
+	}
+
 	/// Stop showing `surface`, its window taken from it and its next frame
 	/// painted into its [`PixelBuffer`], ready to be shown there or by a new
 	/// presenter. The window's swapchain is gone after the next update.
@@ -136,6 +149,8 @@ impl SurfacePresenter {
 pub(crate) struct PresentedFrames {
 	is_owed: AtomicBool,
 	count: AtomicU64,
+	/// How many are each owed as the one before is shown.
+	first: u64,
 }
 
 impl PresentedFrames {
@@ -145,10 +160,10 @@ impl PresentedFrames {
 		self.is_owed.load(Ordering::Relaxed)
 	}
 
-	/// Count the frame owed as shown.
+	/// Count the frame owed as shown, another owed while they are the first.
 	pub(super) fn record_shown(&self) {
-		self.is_owed.store(false, Ordering::Relaxed);
-		self.count.fetch_add(1, Ordering::Relaxed);
+		let count = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+		self.is_owed.store(count < self.first, Ordering::Relaxed);
 	}
 
 	/// System: a surface still owed the frame its camera was active for, ie a
