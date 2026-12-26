@@ -23,7 +23,7 @@ pub(crate) struct BegunRecord {
 }
 
 impl TableStoreRow for BegunRecord {
-	fn table_name() -> SmolStr { "sync-begun".into() }
+	fn table_name() -> SmolStr { "sync_begun".into() }
 	fn key(&self) -> TableKey { Self::key_of(&self.table, &self.record) }
 }
 

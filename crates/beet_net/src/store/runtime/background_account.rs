@@ -222,6 +222,9 @@ impl BackgroundAccount {
 	/// The header marking a refusal to run anything for an account that lets
 	/// nothing be done, whatever an action's own answer says.
 	pub const NOT_LET: &'static str = "beet-not-let";
+	/// The header marking a vendor's message refused by the account's host for
+	/// now ([`HostTerms`]), which the vendor is not to send again.
+	pub const NOT_NOW: &'static str = "beet-not-now";
 
 	/// The account's part, over `tables`, its partition `id`, whose secrets
 	/// `secret` seals and whose names at a vendor are `claims`' to say, the

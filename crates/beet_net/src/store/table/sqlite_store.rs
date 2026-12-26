@@ -248,7 +248,8 @@ impl SqliteStore {
 	/// Open the database at `path`, creating it. WAL
 	/// journaling with full sync: a write answered is on the disk, whatever
 	/// stops the process or the machine, and a reader never blocks the
-	/// writer.
+	/// writer. What is removed is overwritten in the file rather than left in
+	/// it until its place is needed.
 	///
 	/// Both of those are about a real file, so neither happens for a database
 	/// held [`in memory`](Self::in_memory), whose `path` is a name rather than
@@ -267,6 +268,7 @@ impl SqliteStore {
 				let conn = Connection::open(path.as_str())?;
 				conn.pragma_update(None, "journal_mode", "WAL")?;
 				conn.pragma_update(None, "synchronous", "FULL")?;
+				conn.pragma_update(None, "secure_delete", "ON")?;
 				conn
 			}
 		};
@@ -491,6 +493,16 @@ impl TableProvider for SqliteStore {
 		self.run(move |conn| SqlTable::apply(conn, &writes))
 	}
 
+	/// Empty the write ahead log, which holds what a removed row said until it
+	/// is written over. One another process is reading keeps it until the last
+	/// connection closes.
+	fn compact(&self) -> SendBoxedFuture<Result> {
+		self.run(|conn| {
+			conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+			OK
+		})
+	}
+
 	fn scan_index(
 		&self,
 		table: &TableSpec,
@@ -638,6 +650,37 @@ mod test {
 	async fn table() {
 		let (_dir, store) = temp_store();
 		table_test::run(TableStore::new(store)).await;
+	}
+
+	/// What a removed row said is in no file of the store's once it is folded.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn leaves_nothing_of_a_removed_row() {
+		use table_test::NamedRow;
+		let dir = TempDir::new_ws().unwrap();
+		let store = TableStore::new(SqliteStore::new(dir.join("store.db")));
+		let rows = store.table::<NamedRow>();
+		let long = "ask the miller ".repeat(1_000);
+		for name in [long.as_str(), "ask the miller once", "stays"] {
+			rows.put(NamedRow::new(name, 1)).await.unwrap();
+		}
+		let holds = |text: &str| {
+			ReadDir::files_recursive(dir.path())
+				.unwrap()
+				.into_iter()
+				.any(|file| {
+					fs_ext::read(file)
+						.unwrap()
+						.windows(text.len())
+						.any(|part| part == text.as_bytes())
+				})
+		};
+		rows.remove(long.clone()).await.unwrap();
+		rows.remove("ask the miller once").await.unwrap();
+		holds("ask the miller").xpect_true();
+		store.compact().await.unwrap();
+		holds("ask the miller").xpect_false();
+		holds("stays").xpect_true();
 	}
 
 	#[beet_core::test]

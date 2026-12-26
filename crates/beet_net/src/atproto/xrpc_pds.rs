@@ -118,7 +118,7 @@ impl XrpcPds {
 		self
 	}
 
-	/// What it answers one call with, sent by [`outbound`](Self::with_outbound).
+	/// What it answers one call with, sent `outbound`.
 	const BOUNDS: AnswerBounds = AnswerBounds {
 		max_bytes: 32 << 20,
 		timeout: Duration::from_secs(60),
