@@ -176,6 +176,7 @@ impl Plugin for SceneStorePlugin {
 			);
 		#[cfg(feature = "json")]
 		app.register_type::<PackageSpaceStore>()
+			.add_systems(Update, AccountTables::tell_refusal)
 			.add_observer(PackageSpaceStore::user_account_changed)
 			.add_observer(
 				AccountTables::landed::<beet_net::prelude::UserTableStore>,
@@ -184,7 +185,12 @@ impl Plugin for SceneStorePlugin {
 				AccountTables::landed::<beet_net::prelude::HomeTableStore>,
 			)
 			.register_type::<KeptRecords>()
-			.add_observer(RuntimeFollower::landed)
+			.add_observer(
+				RuntimeFollower::landed::<beet_net::prelude::UserTableStore>,
+			)
+			.add_observer(
+				RuntimeFollower::landed::<beet_net::prelude::DeviceTablesOf>,
+			)
 			.add_observer(
 				AccountTables::landed::<beet_net::prelude::DeviceTablesOf>,
 			)

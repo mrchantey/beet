@@ -161,6 +161,9 @@ impl<L: TableLayer> TableProvider for LayeredTables<L> {
 	fn compact(&self) -> SendBoxedFuture<Result> { self.0.compact() }
 	fn take(&self) -> SendBoxedFuture<Result> { self.0.take() }
 	fn is_records_only(&self) -> bool { self.0.inner().is_records_only() }
+	fn keeps_runtime_records(&self) -> bool {
+		self.0.inner().keeps_runtime_records()
+	}
 
 	fn write_log(&self) -> Option<Box<dyn TableWriteLog>> {
 		self.0.inner().write_log()
