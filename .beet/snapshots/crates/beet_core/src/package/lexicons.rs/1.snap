@@ -2585,6 +2585,7 @@
             "begunFrom",
             "opened",
             "left",
+            "uncopied",
             "createdAt"
           ]
         },
@@ -2642,6 +2643,10 @@
               "unsigned": true
             },
             "type": "integer"
+          },
+          "uncopied": {
+            "description": "Whether the user wants no copy of the records in this space.",
+            "type": "boolean"
           }
         },
         "required": [

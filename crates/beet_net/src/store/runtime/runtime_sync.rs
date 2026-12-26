@@ -235,6 +235,9 @@ struct RuntimeCursor {
 	/// The copy at the account's PDS as this device last knew it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	copied: Option<CopiedPlace>,
+	/// Whether the user wants none.
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	is_uncopied: bool,
 }
 
 /// A runtime the account's records are gone from for good.
@@ -270,6 +273,8 @@ pub struct RuntimeKept {
 	/// When the runtime's records were last copied to the account's PDS, as
 	/// this device knows.
 	pub copied: Option<Timestamp>,
+	/// Whether the user wants no such copy ([`RuntimeSync::set_copied`]).
+	pub is_uncopied: bool,
 	/// Why they can neither move nor be copied, `None` where they can.
 	pub immovable: Option<SmolStr>,
 }
@@ -315,6 +320,7 @@ impl RuntimeCursor {
 			ungranted_host: None,
 			immovable: None,
 			copied: None,
+			is_uncopied: false,
 		}
 	}
 
@@ -626,6 +632,7 @@ impl RuntimeSync {
 				.ungranted_host
 				.filter(|service| !self.runtime.is_granted(service)),
 			copied: cursor.copied.map(|copied| copied.copied),
+			is_uncopied: cursor.is_uncopied,
 			immovable: cursor.immovable,
 		}
 		.xok()
@@ -710,6 +717,7 @@ impl RuntimeSync {
 			.await?
 			.filter(|cursor| {
 				cursor.since > 0
+					&& !cursor.is_uncopied
 					&& cursor.immovable.is_none()
 					&& self.runtime.immovable().is_none()
 			})
@@ -735,6 +743,22 @@ impl RuntimeSync {
 		};
 		self.change_cursor(|cursor| cursor.copied = Some(copied.clone()))
 			.await
+	}
+
+	/// Have the records copied to the account's PDS from here on, or no more
+	/// and what was copied removed ([`AccountRuntime::set_copied`]). Each other
+	/// device goes by it as it next [settles](Self::settle).
+	///
+	/// ## Errors
+	/// Errors as that does.
+	pub async fn set_copied(&self, is_copied: bool) -> Result {
+		self.noting(self.runtime.set_copied(is_copied).await)
+			.await?;
+		self.settle().await?;
+		match is_copied {
+			true => self.copy_due().await,
+			false => OK,
+		}
 	}
 
 	/// Move the account's records to the runtime at `service`
@@ -902,9 +926,18 @@ impl RuntimeSync {
 		};
 		self.change_cursor(|cursor| {
 			cursor.immovable = stays.clone();
-			let Some(SettledRuntime { active, left }) = &named else {
+			let Some(SettledRuntime {
+				active,
+				left,
+				is_uncopied,
+			}) = &named
+			else {
 				return;
 			};
+			cursor.is_uncopied = *is_uncopied;
+			if cursor.is_uncopied {
+				cursor.copied = None;
+			}
 			let own = self.runtime.own();
 			let before = cursor.active.take().unwrap_or_else(|| own.clone());
 			cursor.active = (*active != own).then(|| active.clone());
