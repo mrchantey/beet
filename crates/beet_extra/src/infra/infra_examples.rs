@@ -221,8 +221,9 @@ mod test {
 	}
 
 	/// What a page served by a thin runtime loads leaves the Worker with the
-	/// headers it needs: the runtime cached and a script, and the document its
-	/// scripts run in cached for good under the policy that walls them off.
+	/// headers it needs: the runtime a script, and the document its scripts run
+	/// in under the policy that walls them off, each cached for good since its
+	/// address changes with what it holds.
 	///
 	/// Run as [`serves_beetmania_under_wrangler_dev`] is.
 	#[ignore = "needs the example's `local` verb serving on 8787"]
@@ -259,7 +260,7 @@ mod test {
 			.headers
 			.first_raw("cache-control")
 			.unwrap()
-			.xpect_contains("max-age=3600");
+			.xpect_contains("immutable");
 		let sandbox = get(&between("\"sandbox\":\"", "\"")).await;
 		sandbox
 			.parts

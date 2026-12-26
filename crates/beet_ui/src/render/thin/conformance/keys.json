@@ -1,0 +1,94 @@
+[
+	{
+		"name": "a key alone",
+		"given": {
+			"shortcuts": "Enter",
+			"key": "Enter",
+			"held": []
+		},
+		"expect": true
+	},
+	{
+		"name": "a modifier no shortcut names",
+		"given": {
+			"shortcuts": "Enter",
+			"key": "Enter",
+			"held": [
+				"Shift"
+			]
+		},
+		"expect": false
+	},
+	{
+		"name": "a modifier not held",
+		"given": {
+			"shortcuts": "Shift+Enter",
+			"key": "Enter",
+			"held": []
+		},
+		"expect": false
+	},
+	{
+		"name": "the second of two",
+		"given": {
+			"shortcuts": "Control+Z Shift+Enter",
+			"key": "Enter",
+			"held": [
+				"Shift"
+			]
+		},
+		"expect": true
+	},
+	{
+		"name": "a letter as it is typed",
+		"given": {
+			"shortcuts": "Control+Z",
+			"key": "z",
+			"held": [
+				"Control"
+			]
+		},
+		"expect": true
+	},
+	{
+		"name": "the space bar",
+		"given": {
+			"shortcuts": "Space",
+			"key": " ",
+			"held": []
+		},
+		"expect": true
+	},
+	{
+		"name": "a modifier in another case",
+		"given": {
+			"shortcuts": "shift+enter",
+			"key": "Enter",
+			"held": [
+				"Shift"
+			]
+		},
+		"expect": true
+	},
+	{
+		"name": "modifiers in another order",
+		"given": {
+			"shortcuts": "Shift+Control+Z",
+			"key": "z",
+			"held": [
+				"Control",
+				"Shift"
+			]
+		},
+		"expect": true
+	},
+	{
+		"name": "another key",
+		"given": {
+			"shortcuts": "Enter",
+			"key": "Escape",
+			"held": []
+		},
+		"expect": false
+	}
+]

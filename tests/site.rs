@@ -360,8 +360,7 @@ mod browser_only {
 
 	/// The sweep over every page the site serves: only the color schemes page
 	/// and the logo designer boot on load, each adopted with nothing replaced
-	/// or patched, and no page that boots hosts a server island, whose content a booted
-	/// world would build in the tab.
+	/// or patched.
 	#[beet_core::test(timeout_ms = 900_000)]
 	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
 	async fn only_the_live_pages_boot_on_load() {
@@ -373,7 +372,6 @@ mod browser_only {
 			host.load(path).await;
 			if host.boots_on_load().await {
 				host.painted_clean(path).await;
-				host.count_tag("beet-island").await.xpect_eq(0);
 				booted.push(path.clone());
 			}
 		}

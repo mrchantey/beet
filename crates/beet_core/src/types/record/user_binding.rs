@@ -7,7 +7,7 @@
 //! set nothing, so a control can show their choice rather than its effect.
 //!
 //! What fills it knows where a user's fields are kept (beet_ui's `UserPlace`),
-//! as what answers an [`EditUserField`] does.
+//! as what answers an [`AccessUserField`] does.
 use crate::prelude::*;
 
 /// Binds this entity's [`Value`] to what the user set of `field` of the

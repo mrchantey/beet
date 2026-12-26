@@ -79,7 +79,33 @@ impl UserFields {
 		Self { def, reach, target }.xok()
 	}
 
-	/// The collection my home keeps the component's fields in.
+	/// The fields set at [`UserReach::Site`] of the component `target`
+	/// addresses.
+	///
+	/// ## Errors
+	/// Errors where `target` names no component by its def id.
+	pub fn at(target: SceneAddress) -> Result<Self> {
+		let def = target
+			.def()
+			.cloned()
+			.ok_or_else(|| bevyhow!("`{target}` addresses no component"))?;
+		Self {
+			def,
+			reach: UserReach::Site,
+			target: Some(target),
+		}
+		.xok()
+	}
+
+	/// The patch setting `set` whole at [`UserReach::Site`], `None` where it is
+	/// empty, since nothing set is no patch.
+	pub fn patch(target: &SceneAddress, set: Map) -> Option<PatchRecord> {
+		(!set.is_empty()).then(|| {
+			PatchRecord::new(target.clone(), PatchOp::Set(Value::Map(set)))
+		})
+	}
+
+	/// The collection the user's home keeps the component's fields in.
 	pub fn collection(&self) -> Nsid { self.def.collection() }
 
 	/// The fields set, empty where none are.
@@ -183,12 +209,7 @@ impl UserFields {
 		};
 		SceneLayers::change_patch(subject, target, |held| {
 			match change(Self::of_patch(held.clone())) {
-				Some(set) => (!set.is_empty()).then(|| {
-					PatchRecord::new(
-						target.clone(),
-						PatchOp::Set(Value::Map(set)),
-					)
-				}),
+				Some(set) => Self::patch(target, set),
 				None => held,
 			}
 		})

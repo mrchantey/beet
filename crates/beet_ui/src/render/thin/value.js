@@ -51,14 +51,14 @@ const read = (value, path) =>
 		value,
 	);
 
-/** `over` laid onto `under`: maps merged by key, anything else replaced. */
-const lay = (under, over) =>
-	isMap(under) && isMap(over)
+/** `over` merged into `base`: maps by key, anything else replaced. */
+const merge = (base, over) =>
+	isMap(base) && isMap(over)
 		? Object.fromEntries([
-			...Object.entries(under),
+			...Object.entries(base),
 			...Object.entries(over).map(([key, value]) => [
 				key,
-				lay(fieldOf(under, key), value),
+				merge(fieldOf(base, key), value),
 			]),
 		])
 		: over;

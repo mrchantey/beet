@@ -111,7 +111,7 @@ the package all the same. A few files it serves are owned by the workspace tree
 `fs:assets` filtered to them is the one declaration of what is borrowed, run by
 the deploy, the `sync` and the `assets` verb alike. Only source files are
 borrowed, never a build output: the site's runtimes are built into the package
-by `<NativeRuntime/>` and `<WasmRuntime/>` right before each push (see "Live
+by `<NativeRuntime/>` and `<WebRuntime/>` right before each push (see "Live
 pages" and "The deploy" below).
 
 ## Live pages
@@ -126,7 +126,7 @@ same entry in the tab. The `<Package>` above declares it, `beet-site`, the
 page set with the embedded QuickJS engine (`web_ui` and `quickjs`), so a
 page's event scripts run in the one engine the build and the terminal run
 them in. `just build-wasm-site` builds it into `runtime/beet-site/browser/`,
-gitignored, and the deploy's `<WasmRuntime/>` before it publishes.
+gitignored, and the deploy's `<WebRuntime/>` before it publishes.
 `{ServePackage}` publishes this folder at `/package`, the
 store the tab reads this entry through (never the secrets document), and on
 the deployed box, which runs from the release, the public repo it read, so
@@ -184,7 +184,7 @@ with the verbs it hosts) adds the tofu lifecycle routes
 stack hosts it, plus the two lifecycle verbs that run the `<Group>`s it names:
 `deploy` forward and `destroy` in reverse.
 
-The deploy publishes a version. Its group applies once per layer, and the order is the point: `<EnsureRuntimeKey/>` mints the package's runtime key ahead of the first apply that renders a reader of it, and `<TofuApply layer="storage"/>` brings up the package store, the cold archive and the box's machine bucket. `<NativeRuntime/>` and `<WasmRuntime/>` build the runtimes into the site, the borrowed and derived files land in its tree, and `<PackagePush/>` compiles the site into `site/.beet/pds/` (where a local `serve` compiles too, so an edit made there ships, each scene resolved), releases it at the version the push picks and publishes the release into the package store: the account's public repo, records and blobs by cid, so an unchanged file or runtime is never sent again. A release is created and never rewritten, so the push picks the version: the `<Package>` version is a floor, changed content ships as the next patch, an unchanged site publishes nothing, and a minor or major bump is declared there. A bare `<TofuApply/>` then converges the whole stack, removing any record a Worker's custom domain now holds, `<CloudflareWorkerDeployAction/>` builds the Worker and uploads it with the release pinned in its `vars`, its custom domains, its cron trigger and its secrets, and `<LightsailRelease/>` points the box at the release and rolls the unit onto it, the Worker first so the box's tables are reachable when it boots. Naming a layer no block declares is a loud error, never a silent skip.
+The deploy publishes a version. Its group applies once per layer, and the order is the point: `<EnsureRuntimeKey/>` mints the package's runtime key ahead of the first apply that renders a reader of it, and `<TofuApply layer="storage"/>` brings up the package store, the cold archive and the box's machine bucket. `<NativeRuntime/>` and `<WebRuntime/>` build the runtimes into the site, the borrowed and derived files land in its tree, and `<PackagePush/>` compiles the site into `site/.beet/pds/` (where a local `serve` compiles too, so an edit made there ships, each scene resolved), releases it at the version the push picks and publishes the release into the package store: the account's public repo, records and blobs by cid, so an unchanged file or runtime is never sent again. A release is created and never rewritten, so the push picks the version: the `<Package>` version is a floor, changed content ships as the next patch, an unchanged site publishes nothing, and a minor or major bump is declared there. A bare `<TofuApply/>` then converges the whole stack, removing any record a Worker's custom domain now holds, `<CloudflareWorkerDeployAction/>` builds the Worker and uploads it with the release pinned in its `vars`, its custom domains, its cron trigger and its secrets, and `<LightsailRelease/>` points the box at the release and rolls the unit onto it, the Worker first so the box's tables are reachable when it boots. Naming a layer no block declares is a loud error, never a silent skip.
 
 Most deploys do NOT replace the box. The instance's cloud-init renders machine
 config only (Caddy, the sshd relocation, the CloudWatch agent, the unit), never a
@@ -432,7 +432,7 @@ binary serves the records and the comments (`atproto`).
 -->
 <!-- the package and the runtimes it ships, built under `runtime/`: the
      browser runtime its live pages boot (`just build-wasm-site`, or the
-     deploy's `<WasmRuntime/>`), the page set with the embedded engine, so a
+     deploy's `<WebRuntime/>`), the page set with the embedded engine, so a
      page's scripts run in the one engine the build and the terminal run them
      in, and the player, so the splash plays live once a page boots and in the
      logo designer; the service worker answering a returning user's pages; the
@@ -776,7 +776,7 @@ binary serves the records and the comments (`atproto`).
 				<TofuApply layer="storage"/>
 				<!-- the runtimes this release ships, built into the package -->
 				<NativeRuntime package="site"/>
-				<WasmRuntime package="site"/>
+				<WebRuntime package="site"/>
 				<!-- what the site borrows from the workspace and derives, into
 				     its own tree -->
 				<StoreSync src="fs:assets" dest="fs:site/assets" filter={include:["extra/robot-eyes/**", "databases/country.mmdb"]}/>
@@ -809,7 +809,7 @@ binary serves the records and the comments (`atproto`).
 			     Worker's upload pinning the release in its `vars` -->
 			<Route path="sync" {ExchangeSequence}>
 				<NativeRuntime package="site"/>
-				<WasmRuntime package="site"/>
+				<WebRuntime package="site"/>
 				<StoreSync src="fs:assets" dest="fs:site/assets" filter={include:["extra/robot-eyes/**", "databases/country.mmdb"]}/>
 				<Derive/>
 				<PackagePush package="site"/>
@@ -821,7 +821,7 @@ binary serves the records and the comments (`atproto`).
 			     exits: the push publishes into the local bucket's directory,
 			     and the Worker boots the release through its binding -->
 			<Route path="local" {(ExchangeSequence, WranglerDev)}>
-				<WasmRuntime package="site"/>
+				<WebRuntime package="site"/>
 				<StoreSync src="fs:assets" dest="fs:site/assets" filter={include:["extra/robot-eyes/**", "databases/country.mmdb"]}/>
 				<Derive/>
 				<PackagePush package="site"/>

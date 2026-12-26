@@ -147,7 +147,7 @@ beet_router = { workspace = true, optional = true, features = ["json"] }
 # the thin web runtime's script, which a build of one writes into the package
 beet_ui = { workspace = true, optional = true }
 # a package's declared runtimes, read off its entry, which `build-runtimes`
-# and a deploy's `<WasmRuntime/>` build
+# and a deploy's `<WebRuntime/>` build
 beet_scene = { workspace = true, features = ["std", "compile"] }
 serde.workspace = true
 heck.workspace = true

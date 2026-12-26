@@ -2,9 +2,9 @@
 // the lines it prepends: the import of the build's glue (`init`, `respond`),
 // the launch (`globalThis.beetBootstrap`), the build's wasm url (`WASM`),
 // whether a page visited is to serve offline (`OFFLINE`), the keys this
-// browser's own writes are marked under (`MARKS`, `MARK_DB`, `MARK_STORE`): the
-// replica's, where the launch reads one, and the user's records', and
-// `IndexedDbProtocol`'s `openIndexedDb`, the one way it opens a database. Only
+// rows only a world shows are marked under (`MARKS`, `MARK_DB`, `MARK_STORE`): the
+// replica's, where the launch reads one, and the user's records', the word a tab
+// says once none is left (`RESET`), and `IndexedDbProtocol`'s `openIndexedDb`, the one way it opens a database. Only
 // navigations are answered here, every other request reaching the network
 // untouched, and every decision about a page is the world's: this script reads
 // one bit and routes.
@@ -13,10 +13,14 @@ let booted;
 /** Instantiate the build once per worker. */
 const boot = () => (booted ??= init({ module_or_path: WASM }));
 
-let edited;
-/** Whether this browser holds writes of its own, read once per worker. */
-const isEdited = () =>
-	(edited ??= openIndexedDb(
+let marked;
+/**
+ * Whether this browser holds a row no page shows without a world, read once per
+ * worker: an edit of the package, or a record of its user's a page's own script
+ * does not show.
+ */
+const isMarked = () =>
+	(marked ??= openIndexedDb(
 		MARK_DB,
 		// a database nobody wrote stays uncreated, so its writer creates it
 		(open) => open.transaction.abort(),
@@ -42,7 +46,7 @@ const isEdited = () =>
 					settle();
 				}
 			}),
-		// uncreated, blocked or refused its lock: nothing of this browser's
+		// uncreated, blocked or refused its lock: nothing is marked
 		() => false,
 	));
 
@@ -53,14 +57,14 @@ const isEdited = () =>
 const preload = async () => {
 	const navigation = self.registration.navigationPreload;
 	if (!navigation) return;
-	await ((await isEdited()) ? navigation.disable() : navigation.enable());
+	await ((await isMarked()) ? navigation.disable() : navigation.enable());
 };
 
-// a tab says so after each change under a mark: `written`, or `reset` once
-// its last edit was pushed or discarded, so every mark is read again
+// a tab says so after each change under a mark, `RESET` once nothing is left
+// under it, so every mark is read again
 for (const mark of MARKS) {
 	new BroadcastChannel(mark).onmessage = (ev) => {
-		edited = ev.data === "reset" ? undefined : Promise.resolve(true);
+		marked = ev.data === RESET ? undefined : Promise.resolve(true);
 		preload();
 	};
 }
@@ -90,7 +94,7 @@ self.addEventListener("fetch", (ev) => {
  */
 async function answer(ev) {
 	const request = ev.request;
-	if (!(await isEdited())) {
+	if (!(await isMarked())) {
 		try {
 			const preloaded = await ev.preloadResponse;
 			// turned off for writes since discarded: on again for the next

@@ -4,7 +4,7 @@ use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// `<WasmRuntime package="examples/beetmania"/>`: a deploy step that builds
+/// `<WebRuntime package="examples/beetmania"/>`: a deploy step that builds
 /// the web runtimes the package declares, the wasm ones and the thin
 /// ([`Platform::is_web`], [`Runtime`] under its `<Package>`) into the package, so the [`PackagePush`] after it releases
 /// the runtimes this deploy built. `runtime` builds the one of that name
@@ -21,7 +21,7 @@ use beet_net::prelude::*;
 #[action]
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Component, Default)]
-pub async fn WasmRuntime(
+pub async fn WebRuntime(
 	/// The package's directory, holding its entry, workspace relative.
 	#[field(required)]
 	package: WsPath,
@@ -65,7 +65,7 @@ mod test {
 	async fn runs_as_a_deploy_step() {
 		(AsyncPlugin, InfraPlugin)
 			.into_world()
-			.spawn((ExchangeSequence, children![WasmRuntime::default()]))
+			.spawn((ExchangeSequence, children![WebRuntime::default()]))
 			.call::<Request, Outcome<Request, Response>>(Request::get(""))
 			.await
 			.unwrap_err()

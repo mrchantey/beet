@@ -163,10 +163,5 @@ impl ColorScheme {
 	}
 
 	/// Flip between light and dark.
-	pub fn toggle(&mut self) {
-		*self = match self {
-			Self::Light => Self::Dark,
-			Self::Dark => Self::Light,
-		};
-	}
+	pub fn toggle(&mut self) { *self = self.other(); }
 }

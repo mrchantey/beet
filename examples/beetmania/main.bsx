@@ -33,7 +33,7 @@ store the browser process reads this entry through (deployed, the public repo
 its function read the release from, which the tab boots by record), and `<ServeRuntimes>` serves
 the runtime its `<Package>` declares at `/runtime`: `runtime/beet-ui/browser/` holds
 the build, at the features the `<Runtime>` names, which `just build-wasm-ui`
-provides and a deploy builds before publishing (`<WasmRuntime/>`), and
+provides and a deploy builds before publishing (`<WebRuntime/>`), and
 `runtime/beet-thin/thin-web/` the script that shows and answers what needs no
 world, the counter's bindings and event scripts, run in the sandbox
 `<ServeScriptSandbox/>` serves. A page asking for more boots this same entry in
@@ -159,7 +159,7 @@ judge or delete.
 -->
 <!-- the package, the browser runtime its page boots and the thin one that
      serves a page with no world, both built under `runtime/`
-     (`just build-wasm-ui`, or the deploy's `<WasmRuntime/>`) -->
+     (`just build-wasm-ui`, or the deploy's `<WebRuntime/>`) -->
 <Package name="beetmania" version="0.1.0">
 	<!-- the hosts its pages reach, which a device showing it includes -->
 	<Export path="hosts.bsx"/>
@@ -269,7 +269,7 @@ judge or delete.
 		<Group bx:ref="beetmania_up">
 			<TofuApply layer="storage"/>
 			<NativeRuntime package="examples/beetmania"/>
-			<WasmRuntime package="examples/beetmania"/>
+			<WebRuntime package="examples/beetmania"/>
 			<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={include:["fonts/FiraSans-Bold.ttf"]}/>
 			<Derive/>
 			<!-- compiled, released, and published as the release the stage serves -->
@@ -290,7 +290,7 @@ judge or delete.
 		     them. -->
 		<Route path="sync" {ExchangeSequence}>
 			<NativeRuntime package="examples/beetmania"/>
-			<WasmRuntime package="examples/beetmania"/>
+			<WebRuntime package="examples/beetmania"/>
 			<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={include:["fonts/FiraSans-Bold.ttf"]}/>
 			<Derive/>
 			<PackagePush package="examples/beetmania"/>

@@ -18,7 +18,7 @@ default = ["std", "site"]
 testing = ["std", "compile", "beet_core/testing", "beet_core/bevy_keyboard", "beet_net/testing", "beet_ui/testing"]
 # The browser's `BrowserHost`: an entry served over http and driven in a
 # real tab through the webdriver client.
-webdriver = ["testing", "http", "beet_net/webdriver", "beet_net/ureq"]
+webdriver = ["testing", "http", "beet_core/toml", "beet_net/webdriver", "beet_net/ureq"]
 # The std render surface: the scene-rendering router pieces (help/navigate scene
 # routes + rendering via `beet_ui`), media parsing, sidebar, help, the route tree,
 # the runtime BSX parser, and the system-browser link opener (`open_link`, native

@@ -80,9 +80,9 @@ pub struct PageBinding {
 	pub subject: u32,
 	/// The field shown.
 	pub field: SmolStr,
-	/// What a value is shown as in place of itself, by its text ([`ShownAs`]).
+	/// What a value is shown as in place of itself, by its text.
 	#[serde(default, skip_serializing_if = "ShownAs::is_empty")]
-	pub words: ShownAs,
+	pub shown: ShownAs,
 	/// The text as served: the field's own for a text node, the whole value
 	/// for an attribute.
 	pub served: SmolStr,
