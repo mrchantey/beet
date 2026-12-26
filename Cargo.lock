@@ -1458,6 +1458,7 @@ dependencies = [
  "serde_json",
  "serde_plain",
  "sha2 0.11.0",
+ "signal-hook",
  "smol_str 0.2.2",
  "syn 2.0.117",
  "thiserror 2.0.21",
