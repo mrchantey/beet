@@ -77,8 +77,8 @@ pub enum MediaQuery {
 	/// `@media print`, matching a [`Medium::Print`] target: a printed page or
 	/// a Word file.
 	Print,
-	/// `@media screen`, matching a [`Medium::Screen`] target: the web, a
-	/// slide deck or a workbook.
+	/// `@media screen`, matching a [`Medium::Screen`] or [`Medium::Pixels`]
+	/// target: the web, a window, a slide deck or a workbook.
 	///
 	/// Prefer [`Terminal`](Self::Terminal) for terminal-only styling: a `Screen`
 	/// rule is dropped in print contexts, so gating layout behind it breaks
@@ -90,6 +90,12 @@ pub enum MediaQuery {
 	/// The idiom for terminal-only styling (eg the colored prose headings) that
 	/// must not leak into web or print.
 	Terminal,
+	/// A surface beet paints and reads input for itself, matching a
+	/// [`Medium::Terminal`] or [`Medium::Pixels`] target, so it has none of
+	/// the controls a browser brings: the idiom for what stands in for one,
+	/// ie the hex field beside a color's swatch. *Excluded* from the
+	/// serialized stylesheet, as [`Terminal`](Self::Terminal) is.
+	Painted,
 	/// `@media (prefers-reduced-motion: reduce)`. No target declares the
 	/// preference yet, so the cascade never matches it; the browser evaluates
 	/// the serialized rule.
@@ -103,13 +109,13 @@ pub enum MediaQuery {
 
 impl MediaQuery {
 	/// The CSS condition placed after `@media`, or `None` for a query with no
-	/// web equivalent ([`Terminal`](Self::Terminal)), which is skipped during
-	/// CSS serialization.
+	/// web equivalent ([`Terminal`](Self::Terminal),
+	/// [`Painted`](Self::Painted)), which is skipped during CSS serialization.
 	pub fn as_css(&self) -> Option<String> {
 		match self {
 			MediaQuery::Print => Some("print".into()),
 			MediaQuery::Screen => Some("screen".into()),
-			MediaQuery::Terminal => None,
+			MediaQuery::Terminal | MediaQuery::Painted => None,
 			MediaQuery::ReducedMotion => {
 				Some("(prefers-reduced-motion: reduce)".into())
 			}
@@ -118,7 +124,7 @@ impl MediaQuery {
 	}
 
 	/// Whether a rule gated by this query applies on a `medium` target whose
-	/// viewport is `viewport`: each medium query its own medium,
+	/// viewport is `viewport`: each medium query the mediums its variant names,
 	/// [`MaxWidth`](Self::MaxWidth) a viewport at or below the breakpoint
 	/// (`None`, ie a server building static HTML, leaves width rules to the
 	/// browser's own evaluator), and [`ReducedMotion`](Self::ReducedMotion)
@@ -130,8 +136,11 @@ impl MediaQuery {
 	) -> bool {
 		match self {
 			Self::Print => medium == Medium::Print,
-			Self::Screen => medium == Medium::Screen,
+			Self::Screen => matches!(medium, Medium::Screen | Medium::Pixels),
 			Self::Terminal => medium == Medium::Terminal,
+			Self::Painted => {
+				matches!(medium, Medium::Terminal | Medium::Pixels)
+			}
 			Self::ReducedMotion => false,
 			Self::MaxWidth(px) => viewport
 				.is_some_and(|viewport| viewport.width_px() <= px as f32),
@@ -151,8 +160,10 @@ impl MediaQuery {
 #[reflect(Component, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum Medium {
-	/// A screen: a window, a slide deck, a workbook.
+	/// A screen another program shows from a file: a slide deck, a workbook.
 	Screen,
+	/// A screen of pixels beet paints itself: a window, a panel, a picture.
+	Pixels,
 	/// A printed page, or a Word file laid out as one.
 	Print,
 	/// A character cell grid.

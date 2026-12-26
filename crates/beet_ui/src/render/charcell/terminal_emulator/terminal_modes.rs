@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::prelude::ScrollPosition;
 use beet_core::prelude::*;
 use bevy::prelude::KeyCode;
 
@@ -146,7 +147,7 @@ impl TerminalModes {
 				.then(|| self.encode_key(&KeyPress::unmodified(key)))
 				.flatten()
 				.map(|bytes| {
-					bytes.repeat(ScrollDirection::NOTCH_LINES as usize)
+					bytes.repeat(ScrollPosition::NOTCH_LINES as usize)
 				});
 		}
 		// every move is asked for apart from those with a button held

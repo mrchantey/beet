@@ -113,7 +113,16 @@ ooxml = ["std", "beet_ui/ooxml"]
 style = ["beet_ui?/style"]
 # The live, interactive terminal target: the charcell TUI host + stdio terminal,
 # behind which the in-world `Navigator` browses the runtime's own routes (`TuiServer`).
-tui = ["std", "style", "beet_ui/tui"]
+tui = ["surface_input", "beet_ui/tui"]
+# The keys a live surface answers beyond its page's own, a terminal's or a
+# window's: history (`alt+left`) and stepping a deck's cards.
+surface_input = ["std", "style", "beet_ui/surface_input"]
+# The surface of pixels the acceptance harness drives (`PixelHost`), with
+# `surface_input` and `testing`.
+pixel = ["beet_ui?/pixel"]
+# A page in a window of its own (`WindowServer`), painted in pixels. The event
+# loop opening it is the runtime's.
+window = ["surface_input", "pixel", "beet_ui/window"]
 # A mermaid diagram (`beet_ui/mermaid`) read as the fence it was written as,
 # by a target that writes the source rather than the picture (Leaflet).
 mermaid = ["std", "beet_ui/mermaid"]

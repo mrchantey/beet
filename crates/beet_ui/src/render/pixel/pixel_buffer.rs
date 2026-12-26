@@ -13,7 +13,7 @@ use bevy::math::UVec2;
 #[derive(Component)]
 #[require(
 	MediaViewport,
-	Medium = Medium::Screen,
+	Medium = Medium::Pixels,
 	SurfaceMetrics = SurfaceMetrics::pixel(PixelBuffer::REM_PX),
 	TextMeasure = TextMeasure::Bitmap(BitmapFace::Fixed10x20)
 )]
@@ -32,8 +32,14 @@ pub struct PixelBuffer {
 }
 
 impl PixelBuffer {
-	/// The device pixels a rem is worth, a css px being one device pixel.
+	/// The css px a rem is worth.
 	pub const REM_PX: f32 = 16.;
+
+	/// The metrics of a surface on a screen of `scale` device pixels to the
+	/// css px, inserted beside it where that is not one.
+	pub fn metrics(scale: f32) -> SurfaceMetrics {
+		SurfaceMetrics::pixel(Self::REM_PX).with_scale(scale)
+	}
 
 	/// A `size` surface in `format`, black text on white paper as a page
 	/// starts, painted whole by its first frame.
@@ -141,6 +147,9 @@ impl PixelBuffer {
 		core::mem::take(&mut self.damage)
 	}
 
+	/// What the last frame painted, `None` before the first.
+	pub fn painted(&self) -> Option<&DisplayList> { self.painted.as_ref() }
+
 	/// Paint `list`, repainting only what differs from the last list painted,
 	/// or everything on the first paint.
 	pub(crate) fn paint(
@@ -177,6 +186,10 @@ pub enum PixelFormat {
 	Rgb565,
 	/// A byte each of red, green and blue.
 	Rgb888,
+	/// A byte each of blue, green and red, then one opaque: what a Linux
+	/// screen scans out as `XRGB8888`, its name reading a little endian word,
+	/// and what a window's texture takes as `Bgra8UnormSrgb`, both unchanged.
+	Bgra8888,
 }
 
 impl PixelFormat {
@@ -185,6 +198,7 @@ impl PixelFormat {
 		match self {
 			Self::Rgb565 => 2,
 			Self::Rgb888 => 3,
+			Self::Bgra8888 => 4,
 		}
 	}
 
@@ -214,6 +228,7 @@ impl PixelFormat {
 				]
 			}
 			Self::Rgb888 => [bytes[0], bytes[1], bytes[2]],
+			Self::Bgra8888 => [bytes[2], bytes[1], bytes[0]],
 		}
 	}
 
@@ -227,6 +242,9 @@ impl PixelFormat {
 				bytes[..2].copy_from_slice(&packed.to_be_bytes());
 			}
 			Self::Rgb888 => bytes[..3].copy_from_slice(&[red, green, blue]),
+			Self::Bgra8888 => {
+				bytes[..4].copy_from_slice(&[blue, green, red, 255])
+			}
 		}
 	}
 }
@@ -280,5 +298,15 @@ mod test {
 		format.write(&mut bytes, [255, 0, 0]);
 		bytes.xpect_eq([0xf8, 0x00]);
 		format.read(&bytes).xpect_eq([255, 0, 0]);
+	}
+
+	/// The word a screen scans out is opaque red as `XRGB8888` names it.
+	#[beet_core::test]
+	fn bgra8888_is_a_little_endian_xrgb_word() {
+		let format = PixelFormat::Bgra8888;
+		let mut bytes = [0; 4];
+		format.write(&mut bytes, [255, 1, 2]);
+		u32::from_le_bytes(bytes).xpect_eq(0xff_ff_01_02);
+		format.read(&bytes).xpect_eq([255, 1, 2]);
 	}
 }

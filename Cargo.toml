@@ -153,6 +153,9 @@ bevy = { version = "0.20", default-features = false, features = [
 	# "keyboard",
 ] }
 bevy_reflect = { version = "0.20", default-features = false, features = ["smol_str"] }
+# the messages a window writes and no more: `bevy/bevy_window` brings bevy's
+# images and assets with it, which need std
+bevy_window = { version = "0.20", default-features = false, features = ["bevy_reflect"] }
 
 #💡 utility
 # default-features disabled so beet_core can build no_std; std consumers get the
@@ -416,6 +419,11 @@ client_io = ["http_server", "tungstenite", "beet_router?/client_io"]
 # `beet_ui/net` lets the live TUI fetch remote `<img>` rasters (kitty
 # graphics); the host runtime supplies the HTTP transport (eg `ureq` + a TLS).
 tui_server = ["tui","router", "markdown", "beet_router?/tui", "beet_ui?/net"]
+# A page in a window of its own (`WindowServer`, `--server=window`): the pages a
+# terminal shows, painted in pixels and shown by the gpu, on winit's event loop
+# with the part of bevy's render stack that takes and no `bevy_ui`. A launch
+# naming another server starts neither, the headless runner running it.
+window = ["ui", "router", "markdown", "beet_ui?/window", "beet_router?/window", "beet_core/bevy_window", "bevy/bevy_winit", "bevy/x11", "bevy/wayland"]
 
 # 💡 Core
 
@@ -682,7 +690,7 @@ formulas = ["ui", "beet_ui?/formulas"]
 patches = ["ui", "beet_ui?/patches"]
 # The pixel surface and the input model without std, a device's panel and
 # controls: `beet_ui`'s `pixel`, never `ui`'s renderers and widgets.
-pixel = ["dep:beet_ui", "beet_ui?/pixel"]
+pixel = ["dep:beet_ui", "beet_ui?/pixel", "beet_router?/pixel"]
 # The `beet_ui` function-component widget set (Header, Button, Sidebar, Table)
 # and the `rsx!`/`#[template]` lowering runtime. no_std.
 template = ["ui", "beet_ui?/template"]
@@ -1028,7 +1036,7 @@ required-features = ["router", "style", "json", "fs", "http_server", "scene", "t
 name = "scene_editor"
 path = "tests/scene_editor.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "scene", "testing", "webdriver", "compile"]
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "pixel", "tui_server", "scene", "testing", "webdriver", "compile"]
 
 # the embodiment gate on both surfaces: the on-disk `examples/ui/dynamic_view.bsx`
 # todo list, its schema and data documents and the schema-edit loop, each case
@@ -1038,7 +1046,7 @@ required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui
 name = "dynamic_view"
 path = "tests/dynamic_view.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "scene", "testing", "webdriver", "compile"]
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "pixel", "tui_server", "scene", "testing", "webdriver", "compile"]
 
 # The cross-transport analytics flow: an http request + web beacon persist to the
 # store (with prior data retained), the web half of the deploy skill's check `e`.
@@ -1055,7 +1063,7 @@ required-features = ["router", "json", "fs", "testing", "compile", "sqlite"]
 name = "records"
 path = "tests/records.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile"]
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "pixel", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile"]
 
 # The thin web runtime over `tests/thin`: a tab shows its user's records, and
 # follows another's, with no wasm asked for.
@@ -1077,7 +1085,7 @@ required-features = ["router", "style", "json", "fs", "http_server", "scene", "t
 name = "site"
 path = "tests/site.rs"
 harness = false
-required-features = ["router", "style", "json", "markdown", "fs", "http_server", "tui", "tui_server", "quickjs", "bindings_aws_dynamo", "sqlite", "scene", "compile", "testing", "webdriver", "vector_static_player", "vector_raster", "vector_chart"]
+required-features = ["router", "style", "json", "markdown", "fs", "http_server", "tui", "pixel", "tui_server", "quickjs", "bindings_aws_dynamo", "sqlite", "scene", "compile", "testing", "webdriver", "vector_static_player", "vector_raster", "vector_chart"]
 
 # the deploy skill's check `b`: drive the live site (`BEET_BASE_URL`) through the
 # in-house webdriver, failing on any console error or 4xx/5xx response, and
