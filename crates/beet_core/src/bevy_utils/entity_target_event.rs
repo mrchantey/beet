@@ -376,17 +376,20 @@ mod test {
 	use crate::prelude::*;
 
 	#[derive(EntityTargetEvent)]
-	struct MyEvent;
+	struct ExampleEvent;
 
 	#[crate::test]
 	fn works() {
 		let mut world = World::new();
 		let entity = world.spawn_empty().id();
 		let store = Store::new(Entity::PLACEHOLDER);
-		world.add_observer(move |ev: On<MyEvent>| {
+		world.add_observer(move |ev: On<ExampleEvent>| {
 			store.set(ev.target());
 		});
-		world.entity_mut(entity).trigger_target(MyEvent).flush();
+		world
+			.entity_mut(entity)
+			.trigger_target(ExampleEvent)
+			.flush();
 		store.get().xpect_eq(entity);
 	}
 
@@ -400,12 +403,12 @@ mod test {
 		let mut world = World::new();
 		let entity = world.spawn_empty().id();
 		let store = Store::new(false);
-		world.add_observer(move |_: On<MyEvent>| store.set(true));
+		world.add_observer(move |_: On<ExampleEvent>| store.set(true));
 
 		world
 			.run_system_once(move |mut commands: Commands| {
 				commands.entity(entity).despawn();
-				commands.entity(entity).try_trigger_target(MyEvent);
+				commands.entity(entity).try_trigger_target(ExampleEvent);
 			})
 			.unwrap();
 

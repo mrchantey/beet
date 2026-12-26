@@ -435,7 +435,7 @@ impl CssTokenMap {
 /// ```rust
 /// # use beet_ui::prelude::*;
 /// # use beet_ui::prelude::style::*;
-/// css_property!(MyOpacity, f32, "opacity");
+/// css_property!(ExampleOpacity, f32, "opacity");
 /// ```
 #[macro_export]
 macro_rules! css_property {
@@ -536,7 +536,7 @@ macro_rules! canonical_property {
 /// #[lexicon_def(lexicon = "com.example.ui")]
 /// struct Fade;
 ///
-/// css_variable!(MyOpacityVar, f32);
+/// css_variable!(ExampleOpacityVar, f32);
 /// css_variable!(FadeOpacity, f32, record = Fade, field = "opacity");
 /// FadeOpacity
 /// 	.fixed_name()

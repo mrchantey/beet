@@ -38,7 +38,7 @@ pub async fn SecretsLs(
 		writeln!(
 			out,
 			"origin: {}/{} from {} at {}",
-			origin.app,
+			origin.stack_name,
 			origin.stage,
 			origin.provider,
 			origin.exported.format_iso8601()

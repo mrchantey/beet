@@ -509,7 +509,7 @@ mod test {
 		let mut world = TemplatePlugin::world();
 		let root = world
 			.spawn((Unregistered::new("Rooty", Value::map()), children![
-				(Unregistered::new("my_crate::First", 1u64), children![
+				(Unregistered::new("example_crate::First", 1u64), children![
 					Unregistered::new("Deep", Value::Null)
 				]),
 				Unregistered::new("Second", Value::Null),
@@ -533,16 +533,14 @@ mod test {
 				.xpect_eq(vec![
 					"Rooty",
 					"OnAttribute",
-					"my_crate::First",
+					"example_crate::First",
 					"Deep",
 					"Second",
 				]);
 			query.collect(root)[1].0.xpect_eq(attribute);
-			query
-				.refuse(root)
-				.unwrap_err()
-				.to_string()
-				.xpect_contains("`Rooty`, `OnAttribute`, `my_crate::First`");
+			query.refuse(root).unwrap_err().to_string().xpect_contains(
+				"`Rooty`, `OnAttribute`, `example_crate::First`",
+			);
 			query.refuse(outside).unwrap_err();
 		});
 		// removing the last entry drops the marker

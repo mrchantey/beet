@@ -135,6 +135,28 @@ impl InstancePrefab {
 	/// The document's schema, `None` for one declaring no field.
 	pub fn schema(&self) -> Option<&DocumentSchema> { self.schema.as_ref() }
 
+	/// The document's fields, each document they name inlined, so they read
+	/// with no resolver.
+	///
+	/// ## Errors
+	/// Errors when the document, or one its fields name, declares no field.
+	pub fn fields(&self, schemas: &SchemaRegistry) -> Result<ValueSchema> {
+		let schema = self
+			.schema
+			.as_ref()
+			.ok_or_else(|| bevyhow!("`{}` declares no field", self.path))?;
+		schema
+			.schema
+			.clone()
+			.resolve_documents(&self.path)?
+			.inline_documents(&|named: &FwdPath| match schemas
+				.lookup_located(Some(&self.package), named)
+			{
+				SchemaLookup::Found(schema) => Some(schema.clone()),
+				_ => None,
+			})
+	}
+
 	/// A design of this document, `value` or its defaults where `None`,
 	/// completed against its fields within its package
 	/// ([`DocumentSchema::complete_design`]): the props a derivation draws.

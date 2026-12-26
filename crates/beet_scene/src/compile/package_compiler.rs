@@ -250,14 +250,25 @@ impl PackageCompiler {
 	}
 
 	/// Compile the package whose entry is `entry` in the source directory
-	/// `source`: the entry's folder is the package's root.
+	/// `source`: the entry's folder is the package's root, which keeps the
+	/// package's name for its entry ([`CompiledEntries`]).
 	pub async fn compile(
 		&self,
 		source: &BlobStore,
 		entry: &FwdPath,
 	) -> Result<CompileReport> {
-		self.compile_package(source.clone(), entry.clone(), Vec::new())
-			.await
+		let report = self
+			.compile_package(source.clone(), entry.clone(), Vec::new())
+			.await?;
+		let (root, root_entry) = Self::package_root(source, entry);
+		// a read only source compiles without it
+		if let Err(err) =
+			CompiledEntries::record(&root, &root_entry, &report.package.name)
+				.await
+		{
+			debug!("the package `{entry}` compiled to was not kept: {err}");
+		}
+		report.xok()
 	}
 
 	/// [`compile`](Self::compile), again where a compile of the same branch

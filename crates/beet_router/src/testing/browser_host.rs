@@ -830,8 +830,8 @@ impl SurfaceHost for BrowserHost {
 
 	async fn set_color(&mut self, current: &str, next: &str) {
 		// a picker's choice reaches the page as its `input` and `change`,
-		// once a picker shows `current`, which a form its runtime fills
-		// shows only once booted
+		// once a picker shows `current`: a served page's does before its
+		// runtime boots, which reads the choice as it adopts the page
 		poll_ext::poll_async_with(
 			async || {
 				let set = self

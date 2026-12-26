@@ -91,7 +91,7 @@ impl Plugin for RecordPlugin {
 		// resource field, the generalization of the `Value`-component bind. They
 		// run after the record drives `Value` so the read direction lands first.
 		// Launch params and resources sync before components so a chained pair
-		// (eg `<MyComponent value=$res:Type.field>`) seeds outside-in: the
+		// (eg `<ExampleComponent value=$res:Type.field>`) seeds outside-in: the
 		// source fills the `Value`, which the component sync then propagates.
 		#[cfg(feature = "serde")]
 		let reflect_sync = (

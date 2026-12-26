@@ -74,14 +74,17 @@ impl RequestContextStack {
 
 	/// The active (top) context.
 	///
-	/// # Panics
+	/// # Errors
 	///
-	/// Panics if read with an empty stack, ie outside a render. A route widget
-	/// never is: the content build and the layout middleware each push a context
-	/// around their build (see [`scoped`](Self::scoped)).
-	pub fn current(&self) -> &RequestContext {
-		self.try_current()
-			.expect("no active RequestContext: read outside a layout render")
+	/// Errors outside a request, ie a widget in a `PrefabPage`'s `<template>`,
+	/// built once for every request. A page or layout built per request always
+	/// has one (see [`scoped`](Self::scoped)).
+	pub fn current(&self) -> Result<&RequestContext> {
+		self.try_current().ok_or_else(|| {
+			bevyhow!(
+				"no request is being rendered: a widget reading its request builds in a page built per request, ie a `ScenePage` document"
+			)
+		})
 	}
 
 	/// The active (top) context, if a request is being built for.
@@ -264,7 +267,7 @@ mod test {
 		world.insert_resource(stack);
 		world
 			.run_system_cached(|stack: Res<RequestContextStack>| {
-				stack.current().current_path().clone()
+				stack.current().unwrap().current_path().clone()
 			})
 			.unwrap()
 			.xpect_eq(fwd_path!("docs/intro"));
@@ -296,8 +299,8 @@ mod test {
 			)
 			.unwrap(),
 		);
-		stack.current().route().xpect_eq(inner);
+		stack.current().unwrap().route().xpect_eq(inner);
 		stack.pop();
-		stack.current().route().xpect_eq(outer);
+		stack.current().unwrap().route().xpect_eq(outer);
 	}
 }

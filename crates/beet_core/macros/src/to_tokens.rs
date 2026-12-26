@@ -238,13 +238,13 @@ mod test {
 	#[test]
 	fn named_struct() {
 		let input: DeriveInput = syn::parse_quote! {
-			struct MyNamedStruct {
+			struct ExampleNamedStruct {
 				field1: u32,
 				field2: String,
 			}
 		};
 		let result = parse(input).unwrap().to_string();
-		let expected = "impl beet_core :: prelude :: TokenizeSelf for MyNamedStruct { fn self_tokens (& self , tokens : & mut beet_core :: exports :: proc_macro2 :: TokenStream) { use beet_core :: exports :: quote ; use beet_core :: exports :: proc_macro2 ; let field1 = self . field1 . self_token_stream () ; let field2 = self . field2 . self_token_stream () ; tokens . extend (quote :: quote ! { MyNamedStruct { field1 : # field1 , field2 : # field2 } }) ; } }";
+		let expected = "impl beet_core :: prelude :: TokenizeSelf for ExampleNamedStruct { fn self_tokens (& self , tokens : & mut beet_core :: exports :: proc_macro2 :: TokenStream) { use beet_core :: exports :: quote ; use beet_core :: exports :: proc_macro2 ; let field1 = self . field1 . self_token_stream () ; let field2 = self . field2 . self_token_stream () ; tokens . extend (quote :: quote ! { ExampleNamedStruct { field1 : # field1 , field2 : # field2 } }) ; } }";
 		assert_eq!(expected, result);
 	}
 
@@ -252,24 +252,24 @@ mod test {
 	fn named_struct_constructor() {
 		let input: DeriveInput = syn::parse_quote! {
 			#[to_tokens(Self::new)]
-			struct MyNamedStruct {
+			struct ExampleNamedStruct {
 				field1: u32,
 				field2: String,
 			}
 		};
 		let result = parse(input).unwrap().to_string();
-		let expected = "impl beet_core :: prelude :: TokenizeSelf for MyNamedStruct { fn self_tokens (& self , tokens : & mut beet_core :: exports :: proc_macro2 :: TokenStream) { use beet_core :: exports :: quote ; use beet_core :: exports :: proc_macro2 ; let field1 = self . field1 . self_token_stream () ; let field2 = self . field2 . self_token_stream () ; tokens . extend (quote :: quote ! { Self :: new (# field1 , # field2) }) ; } }";
+		let expected = "impl beet_core :: prelude :: TokenizeSelf for ExampleNamedStruct { fn self_tokens (& self , tokens : & mut beet_core :: exports :: proc_macro2 :: TokenStream) { use beet_core :: exports :: quote ; use beet_core :: exports :: proc_macro2 ; let field1 = self . field1 . self_token_stream () ; let field2 = self . field2 . self_token_stream () ; tokens . extend (quote :: quote ! { Self :: new (# field1 , # field2) }) ; } }";
 		assert_eq!(expected, result);
 	}
 
 	#[test]
 	fn tuple_struct() {
 		let input: DeriveInput = syn::parse_quote! {
-			struct MyTupleStruct(u32, String);
+			struct ExampleTupleStruct(u32, String);
 		};
 
 		let result = parse(input).unwrap().to_string();
-		let expected = "impl beet_core :: prelude :: TokenizeSelf for MyTupleStruct { fn self_tokens (& self , tokens : & mut beet_core :: exports :: proc_macro2 :: TokenStream) { use beet_core :: exports :: quote ; use beet_core :: exports :: proc_macro2 ; let field0 = self . 0 . self_token_stream () ; let field1 = self . 1 . self_token_stream () ; tokens . extend (quote :: quote ! { MyTupleStruct (# field0 , # field1) }) ; } }";
+		let expected = "impl beet_core :: prelude :: TokenizeSelf for ExampleTupleStruct { fn self_tokens (& self , tokens : & mut beet_core :: exports :: proc_macro2 :: TokenStream) { use beet_core :: exports :: quote ; use beet_core :: exports :: proc_macro2 ; let field0 = self . 0 . self_token_stream () ; let field1 = self . 1 . self_token_stream () ; tokens . extend (quote :: quote ! { ExampleTupleStruct (# field0 , # field1) }) ; } }";
 		assert_eq!(expected, result);
 	}
 
@@ -277,18 +277,18 @@ mod test {
 	fn tuple_struct_constructor() {
 		let input: DeriveInput = syn::parse_quote! {
 			#[to_tokens(Self::new)]
-			struct MyTupleStruct(u32, String);
+			struct ExampleTupleStruct(u32, String);
 		};
 
 		let result = parse(input).unwrap().to_string();
-		let expected = "impl beet_core :: prelude :: TokenizeSelf for MyTupleStruct { fn self_tokens (& self , tokens : & mut beet_core :: exports :: proc_macro2 :: TokenStream) { use beet_core :: exports :: quote ; use beet_core :: exports :: proc_macro2 ; let field0 = self . 0 . self_token_stream () ; let field1 = self . 1 . self_token_stream () ; tokens . extend (quote :: quote ! { Self :: new (# field0 , # field1) }) ; } }";
+		let expected = "impl beet_core :: prelude :: TokenizeSelf for ExampleTupleStruct { fn self_tokens (& self , tokens : & mut beet_core :: exports :: proc_macro2 :: TokenStream) { use beet_core :: exports :: quote ; use beet_core :: exports :: proc_macro2 ; let field0 = self . 0 . self_token_stream () ; let field1 = self . 1 . self_token_stream () ; tokens . extend (quote :: quote ! { Self :: new (# field0 , # field1) }) ; } }";
 		assert_eq!(expected, result);
 	}
 
 	#[test]
 	fn r#enum() {
 		let input: DeriveInput = syn::parse_quote! {
-			enum MyEnum {
+			enum ExampleEnum {
 				A,
 				B(u32),
 				C { value: String },
@@ -296,18 +296,18 @@ mod test {
 		};
 
 		let result = parse(input).unwrap().to_string();
-		let expected = "impl beet_core :: prelude :: TokenizeSelf for MyEnum { fn self_tokens (& self , tokens : & mut beet_core :: exports :: proc_macro2 :: TokenStream) { use beet_core :: exports :: quote ; use beet_core :: exports :: proc_macro2 ; match self { Self :: A => { tokens . extend (quote :: quote ! { MyEnum :: A }) ; } , Self :: B (field0) => { let field0 = field0 . self_token_stream () ; tokens . extend (quote :: quote ! { MyEnum :: B (# field0) }) ; } , Self :: C { value } => { let value = value . self_token_stream () ; tokens . extend (quote :: quote ! { MyEnum :: C { value : # value } }) ; } } } }";
+		let expected = "impl beet_core :: prelude :: TokenizeSelf for ExampleEnum { fn self_tokens (& self , tokens : & mut beet_core :: exports :: proc_macro2 :: TokenStream) { use beet_core :: exports :: quote ; use beet_core :: exports :: proc_macro2 ; match self { Self :: A => { tokens . extend (quote :: quote ! { ExampleEnum :: A }) ; } , Self :: B (field0) => { let field0 = field0 . self_token_stream () ; tokens . extend (quote :: quote ! { ExampleEnum :: B (# field0) }) ; } , Self :: C { value } => { let value = value . self_token_stream () ; tokens . extend (quote :: quote ! { ExampleEnum :: C { value : # value } }) ; } } } }";
 		assert_eq!(expected, result);
 	}
 
 	#[test]
 	fn generics() {
 		let input: DeriveInput = syn::parse_quote! {
-			struct MyGenericStruct<U:Clone>{}
+			struct ExampleGenericStruct<U:Clone>{}
 		};
 
 		let result = parse(input).unwrap().to_string();
-		let expected = "impl < U : Clone > beet_core :: prelude :: TokenizeSelf for MyGenericStruct < U > where U : beet_core :: prelude :: TokenizeSelf { fn self_tokens (& self , tokens : & mut beet_core :: exports :: proc_macro2 :: TokenStream) { use beet_core :: exports :: quote ; use beet_core :: exports :: proc_macro2 ; let generic0 = beet_core :: prelude :: tokens_ext :: short_type_path :: < U > () ; tokens . extend (quote :: quote ! { MyGenericStruct :: < # generic0 > { } }) ; } }";
+		let expected = "impl < U : Clone > beet_core :: prelude :: TokenizeSelf for ExampleGenericStruct < U > where U : beet_core :: prelude :: TokenizeSelf { fn self_tokens (& self , tokens : & mut beet_core :: exports :: proc_macro2 :: TokenStream) { use beet_core :: exports :: quote ; use beet_core :: exports :: proc_macro2 ; let generic0 = beet_core :: prelude :: tokens_ext :: short_type_path :: < U > () ; tokens . extend (quote :: quote ! { ExampleGenericStruct :: < # generic0 > { } }) ; } }";
 		assert_eq!(expected, result);
 	}
 }

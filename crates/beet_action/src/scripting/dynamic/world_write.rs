@@ -233,7 +233,7 @@ impl WorldWrite {
 		Self::answered(world, subject, event.reply.clone(), event, receiver)
 	}
 
-	/// Sync my space on this device for `subject`'s package: a
+	/// Sync the user's space on this device for `subject`'s package: a
 	/// [`SyncSpace`] the runtime keeping the package's records answers
 	/// through the receiver returned, its refusal the caller's.
 	///

@@ -233,7 +233,7 @@ fn is_selector_attr(key: &str) -> bool {
 /// `class="color-box" + class child`), and a `class=["a", "b"]` list is
 /// itself an `AllOf` of class selectors. `within` names the classes of an
 /// ancestor the element sits in, a [`Selector::descendant`], ie
-/// `within="record-published" class="row-delete"`. `context` names the tag
+/// `within="record-upstream" class="row-delete"`. `context` names the tag
 /// for error messages, ie `<Rule>`.
 fn parse_selector(context: &str, el: &BsxElement) -> Result<Option<Selector>> {
 	let selector = parse_own_selector(context, el)?;
@@ -637,12 +637,12 @@ mod test {
 	#[beet_core::test]
 	fn within_narrows_to_a_descendant() {
 		rule_from(
-			r#"<Rule within="record-published" class="row-delete" display=None/>"#,
+			r#"<Rule within="record-upstream" class="row-delete" display=None/>"#,
 		)
 		.selector()
 		.clone()
 		.xpect_eq(Selector::descendant(
-			Selector::class("record-published"),
+			Selector::class("record-upstream"),
 			Selector::class("row-delete"),
 		));
 	}

@@ -22,18 +22,18 @@ use beet_net::prelude::*;
 #[reflect(Default, Serialize, Deserialize)]
 #[reflect(@ValueSchema::unit_enum("UserReach", ["site", "everywhere"]))]
 pub enum UserReach {
-	/// This site alone: a patch in my space for the package, setting the
+	/// This site alone: a patch in the user's space for the package, setting the
 	/// component where it stands.
 	#[default]
 	Site,
-	/// Everywhere: my home's record of the component's collection, laid
-	/// over every component of its type in every package I open.
+	/// Everywhere: the user's home record of the component's collection, laid
+	/// over every component of its type in every package they open.
 	Everywhere,
 }
 
 /// The fields the user sets of one component at one [`UserReach`], a sparse map
-/// of its fields: a patch's set at the component's place, or my home's
-/// record of its collection.
+/// of its fields: a patch's set at the component's place, the user's home
+/// record of its collection, or their session's.
 ///
 /// A field it sets is kept even when it equals what the layers below show,
 /// since it says "this value", and goes only by [`unset`](Self::unset) or
@@ -43,13 +43,21 @@ pub enum UserReach {
 pub struct UserFields {
 	/// The component's def id.
 	def: DefId,
-	/// Where the fields apply.
-	#[get(copy)]
-	reach: UserReach,
-	/// The component where it stands, the patch's target, at
-	/// [`UserReach::Site`].
+	/// What keeps the fields.
 	#[get(skip)]
-	target: Option<SceneAddress>,
+	kept: KeptFields,
+}
+
+/// What keeps a [`UserFields`].
+#[derive(Debug, Clone, PartialEq)]
+enum KeptFields {
+	/// A patch in the user's space for the package, its target the component
+	/// where it stands.
+	Site(SceneAddress),
+	/// The user's home record of the component's collection.
+	Home,
+	/// The session's record of the component's collection, gone with it.
+	Session,
 }
 
 impl UserFields {
@@ -64,7 +72,7 @@ impl UserFields {
 		def: DefId,
 		reach: UserReach,
 	) -> Result<Self> {
-		let target = match reach {
+		let kept = match reach {
 			UserReach::Site => {
 				let place = SceneTarget::place(world, entity)?;
 				let scene = place.scene().clone().ok_or_else(|| {
@@ -73,14 +81,24 @@ impl UserFields {
 				SceneAddress::of_component(AddressComponent::Def(def.clone()))
 					.with_place(place.place().clone())
 					.with_scene(scene)
-					.xsome()
+					.xmap(KeptFields::Site)
 			}
-			UserReach::Everywhere => None,
+			UserReach::Everywhere => KeptFields::Home,
 		};
-		Self { def, reach, target }.xok()
+		Self { def, kept }.xok()
 	}
 
-	/// The collection my home keeps the component's fields in.
+	/// The fields the user's session sets of every `def` component it
+	/// shows, ie a terminal session's theme, ending with the session.
+	pub fn session(def: DefId) -> Self {
+		Self {
+			def,
+			kept: KeptFields::Session,
+		}
+	}
+
+	/// The collection the user's home and session keep the component's
+	/// fields in.
 	pub fn collection(&self) -> Nsid { self.def.collection() }
 
 	/// The fields set, empty where none are.
@@ -88,15 +106,16 @@ impl UserFields {
 	/// ## Errors
 	/// Errors as the read does.
 	pub async fn read(&self, records: &Records) -> Result<Map> {
-		let value = match &self.target {
-			Some(target) => match records.patch_at(target).await? {
+		let value = match &self.kept {
+			KeptFields::Site(target) => match records.patch_at(target).await? {
 				Some(patch) => match patch.op() {
 					PatchOp::Set(value) => Some(value.clone()),
 					_ => None,
 				},
 				None => None,
 			},
-			None => records.home(&self.collection()).await?,
+			KeptFields::Home => records.home(&self.collection()).await?,
+			KeptFields::Session => records.session(&self.collection()).await?,
 		};
 		match value {
 			Some(Value::Map(map)) => map,
@@ -163,21 +182,31 @@ impl UserFields {
 
 	/// Write `set` whole, an empty one removing what holds it.
 	async fn write(&self, subject: &AsyncEntity, set: Map) -> Result {
-		match (&self.target, set.is_empty()) {
-			(Some(target), true) => {
+		match (&self.kept, set.is_empty()) {
+			(KeptFields::Site(target), true) => {
 				SceneLayers::remove_patch(subject, target).await
 			}
-			(Some(target), false) => {
+			(KeptFields::Site(target), false) => {
 				let patch = PatchRecord::new(
 					target.clone(),
 					PatchOp::Set(Value::Map(set)),
 				);
 				SceneLayers::put_patch(subject, patch).await
 			}
-			(None, true) => {
+			(KeptFields::Home, true) => {
 				SceneLayers::remove_home(subject, &self.collection()).await
 			}
-			(None, false) => {
+			(KeptFields::Session, is_empty) => {
+				let id = RecordId::named(self.collection(), Rkey::SELF);
+				let records = Self::records(subject)
+					.await?
+					.with_collection(self.collection(), Owner::User);
+				match is_empty {
+					true => records.remove(&id).await,
+					false => records.put(&id, Value::Map(set)).await,
+				}
+			}
+			(KeptFields::Home, false) => {
 				SceneLayers::put_home(
 					subject,
 					&self.collection(),
@@ -271,7 +300,7 @@ mod test {
 			.xpect_true();
 	}
 
-	/// A field set everywhere is my home's record, laid under this site's,
+	/// A field set everywhere is the user's home record, laid under this site's,
 	/// and cleared it leaves the package's again.
 	#[beet_core::test]
 	async fn sets_everywhere_under_this_site() {

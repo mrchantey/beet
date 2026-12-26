@@ -197,18 +197,15 @@ impl SchemeToggle {
 /// the surface showing it keeps one, a terminal session's, else this
 /// site's patch of the theme it wears.
 #[cfg(feature = "scene")]
-enum SchemeWrites {
-	/// The surface's session record of [`Theme`].
-	Session {
-		surface: AsyncEntity,
-		records: Records,
-	},
-	/// This site's patch of the theme at `scope`, set by `toggle`.
-	Site {
-		toggle: Entity,
-		scope: AsyncEntity,
-		fields: UserFields,
-	},
+struct SchemeWrites {
+	/// The surface whose session keeps the fields, else the entity wearing
+	/// the theme.
+	subject: AsyncEntity,
+	/// The [`Theme`]'s fields there.
+	fields: UserFields,
+	/// The toggle, where this site keeps them and so the browser's pin
+	/// follows, `None` in a session.
+	toggle: Option<Entity>,
 }
 
 #[cfg(feature = "scene")]
@@ -236,7 +233,12 @@ impl SchemeWrites {
 				.iter()
 				.any(|(layer, _)| *layer == Layer::Session)
 		{
-			return Self::Session { surface, records }.xok();
+			return Self {
+				subject: surface,
+				fields: UserFields::session(DefId::of::<Theme>()),
+				toggle: None,
+			}
+			.xok();
 		}
 		let scope = scope.ok_or_else(|| {
 			bevyhow!("the scheme toggle {toggle} wears no theme to set")
@@ -251,30 +253,20 @@ impl SchemeWrites {
 				)
 			})
 			.await?;
-		Self::Site {
-			toggle,
-			scope: world.entity(scope),
+		Self {
+			subject: world.entity(scope),
 			fields,
+			toggle: Some(toggle),
 		}
 		.xok()
 	}
 
 	/// The scheme set there, `None` for auto.
 	async fn current(&self) -> Result<Option<ColorScheme>> {
-		let fields = match self {
-			Self::Session { records, .. } => records
-				.session(&UserTheme::collection())
-				.await?
-				.map(Value::into_map)
-				.transpose()?
-				.unwrap_or_default(),
-			Self::Site { scope, fields, .. } => {
-				let Some(records) = Records::of(scope).await? else {
-					return Ok(None);
-				};
-				fields.read(&records).await?
-			}
+		let Some(records) = Records::of(&self.subject).await? else {
+			return Ok(None);
 		};
+		let fields = self.fields.read(&records).await?;
 		fields
 			.get("scheme")
 			.ok()
@@ -287,48 +279,21 @@ impl SchemeWrites {
 	/// [`SchemePin`], released from the page's own pin so it shows.
 	async fn write(&self, scheme: Option<ColorScheme>) -> Result {
 		let key = SmolStr::new_static("scheme");
-		match self {
-			Self::Session { surface, records } => {
-				let id = RecordId::named(UserTheme::collection(), Rkey::SELF);
-				let mut fields = records
-					.session(&UserTheme::collection())
-					.await?
-					.map(Value::into_map)
-					.transpose()?
-					.unwrap_or_default();
-				match scheme {
-					Some(scheme) => {
-						fields.insert(key, Value::from_serde(scheme)?);
-					}
-					None => {
-						fields.remove(key.as_str());
-					}
-				}
-				match fields.is_empty() {
-					true => records.remove(&id).await?,
-					false => records.put(&id, Value::Map(fields)).await?,
-				}
-				UserTheme::read(surface).await
+		match scheme {
+			Some(scheme) => {
+				let set = Map::new([(key, Value::from_serde(scheme)?)]);
+				self.fields.set(&self.subject, set).await?;
 			}
-			Self::Site {
-				toggle,
-				scope,
-				fields,
-			} => {
-				match scheme {
-					Some(scheme) => {
-						fields
-							.set(
-								scope,
-								Map::new([(key, Value::from_serde(scheme)?)]),
-							)
-							.await?
-					}
-					None => fields.unset(scope, [key]).await?,
-				}
-				SchemePin::release_page(scope, *toggle).await;
-				SchemePin::copy(scope).await
+			None => self.fields.unset(&self.subject, [key]).await?,
+		}
+		match self.toggle {
+			// copied now rather than as the write is heard of, so the page
+			// released from its pin never shows the scheme set before
+			Some(toggle) => {
+				SchemePin::release_page(&self.subject, toggle).await;
+				SchemePin::copy(&self.subject).await
 			}
+			None => UserTheme::read(&self.subject).await,
 		}
 	}
 }

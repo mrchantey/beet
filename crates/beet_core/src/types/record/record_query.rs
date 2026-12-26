@@ -253,15 +253,15 @@ impl<'w, 's> RecordQuery<'w, 's> {
 			Some(value) => value.clone().xok(),
 			None => match &field.on_missing {
 				OnMissing::Default(value) => value.clone().xok(),
-				// a sync read runs no script, holds no schema for a zero, and
-				// an error policy is an error
-				OnMissing::Error
-				| OnMissing::Zero
-				| OnMissing::Computed { .. } => Err(RecordError::ObjectKeyNotFound {
-					key: format!("{field_path}"),
-					path: field_path,
+				// a read holds no schema for a zero, and an error policy is
+				// an error
+				OnMissing::Error | OnMissing::Zero => {
+					Err(RecordError::ObjectKeyNotFound {
+						key: format!("{field_path}"),
+						path: field_path,
+					}
+					.into())
 				}
-				.into()),
 			},
 		}
 	}

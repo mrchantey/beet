@@ -64,7 +64,7 @@ pub(crate) fn parse_value_expr(cursor: &mut Cursor) -> Result<ValueExpr> {
 	}
 }
 
-/// Parse a bare-position spread `{MyComponent{..}}` or `{(A, B)}`. A tuple item
+/// Parse a bare-position spread `{ExampleComponent{..}}` or `{(A, B)}`. A tuple item
 /// may also be a binding, eg `{(Bar{boo:"bazz"}, $entity:Bar.boo)}`.
 pub(crate) fn parse_spread(cursor: &mut Cursor) -> Result<SpreadExpr> {
 	cursor.skip_ws();
@@ -593,11 +593,12 @@ mod test {
 	#[crate::test]
 	fn spread_named_and_tuple() {
 		let SpreadExpr::Named(named) =
-			parse_spread(&mut Cursor::new("MyComponent{foo:\"bar\"}")).unwrap()
+			parse_spread(&mut Cursor::new("ExampleComponent{foo:\"bar\"}"))
+				.unwrap()
 		else {
 			panic!("expected named spread");
 		};
-		named.name.as_str().xpect_eq("MyComponent");
+		named.name.as_str().xpect_eq("ExampleComponent");
 
 		let SpreadExpr::Tuple(items) =
 			parse_spread(&mut Cursor::new("(A, B)")).unwrap()

@@ -205,7 +205,8 @@ impl Plugin for FocusPlugin {
 		#[cfg(feature = "keyboard")]
 		{
 			super::keyboard::install_key_bindings(app);
-			app.add_message::<bevy::input::keyboard::KeyboardInput>()
+			app.add_observer(super::NumberDraft::drop_on_blur)
+				.add_message::<bevy::input::keyboard::KeyboardInput>()
 				.add_systems(
 					Update,
 					(

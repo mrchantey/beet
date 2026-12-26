@@ -263,7 +263,7 @@ impl PaintClaims {
 			return Ok(false);
 		}
 		if table != PatchRecord::COLLECTION.as_str() {
-			// my home's record of a component's fields
+			// the home's record of a component's fields
 			return self
 				.components
 				.iter()

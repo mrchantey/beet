@@ -25,7 +25,7 @@ impl SpaceVerbs {
 		Self::run(&mut commands, ev.entity, &ev.reply, SpaceOp::Reset);
 	}
 
-	/// Sync my space for the package a [`SyncSpace`] reaches with the tables
+	/// Sync the user's space for the package a [`SyncSpace`] reaches with the tables
 	/// it designates ([`Records::sync`]).
 	pub(crate) fn sync(ev: On<SyncSpace>, mut commands: Commands) {
 		Self::run(&mut commands, ev.entity, &ev.reply, SpaceOp::Sync);

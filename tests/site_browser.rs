@@ -367,7 +367,7 @@ async fn verify_presentation_videos(page: &DrivenPage) {
 				const width = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
 				const box = frame.getBoundingClientRect();
 				const faults = [];
-				if (Math.abs(box.width - width) > 1)
+				if (Math.abs(box.width - Math.min(width, cap)) > 1)
 					faults.push(`${frame.src}: ${box.width}px wide in a ${width}px column`);
 				if (Math.abs(box.left + box.width / 2 - (left + width / 2)) > 1)
 					faults.push(`${frame.src}: not centered`);

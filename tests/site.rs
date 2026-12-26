@@ -183,7 +183,7 @@ async fn pete_lists_experience(mut host: impl SurfaceHost) {
 /// The logo designer, opened on the published design.
 async fn logo_designer(host: &mut impl SurfaceHost) -> String {
 	host.goto(LOGO).await;
-	host.wait_for("Open default, published").await;
+	host.wait_for("Open default, upstream").await;
 	host.picture(LOGO_PICTURE).await
 }
 
@@ -385,7 +385,7 @@ mod browser_only {
 	async fn the_logo_designer_paints_before_it_boots() {
 		let mut host = browser().await;
 		host.load(LOGO).await;
-		host.find_text("Open default, published").await;
+		host.find_text("Open default, upstream").await;
 		host.picture(LOGO_PICTURE)
 			.await
 			.xpect_starts_with("data:image/svg+xml");
@@ -404,7 +404,7 @@ mod browser_only {
 	async fn a_shared_logo_url_reopens_its_edit() {
 		let mut host = browser().await;
 		host.load(LOGO).await;
-		host.find_text("Open default, published").await;
+		host.find_text("Open default, upstream").await;
 		let published = host.picture(LOGO_PICTURE).await;
 		let shared = format!("{LOGO}?design=default&beets.gap=0.3");
 		// what the server paints, before any wasm: the edit in the changes
@@ -417,7 +417,7 @@ mod browser_only {
 			.as_str()
 			.unwrap()
 			.xpect_contains("--beets.gap=0.3")
-			.xpect_contains("published unsaved");
+			.xpect_contains("upstream unsaved");
 		host.load(&shared).await;
 		host.wait_for("unsaved").await;
 		host.wait_for_picture(LOGO_PICTURE, &published).await;
@@ -434,7 +434,7 @@ mod browser_only {
 		let mut host = browser().await;
 		host.set_viewport(375, 812).await.unwrap();
 		host.load(LOGO).await;
-		host.find_text("Open default, published").await;
+		host.find_text("Open default, upstream").await;
 		host.painted(LOGO).await;
 		host.xpect_no_horizontal_overflow().await;
 		host.close().await;

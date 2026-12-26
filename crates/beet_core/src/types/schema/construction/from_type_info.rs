@@ -588,7 +588,8 @@ mod test {
 			.xpect_eq(ValueSchema::Entity(default()));
 		// nothing is known about an unregistered opaque type, which is `Any`
 		// rather than a `Null` that would reject every value it holds
-		type_path_schema("my_crate::MyCustomType").xpect_eq(ValueSchema::Any);
+		type_path_schema("example_crate::ExampleCustomType")
+			.xpect_eq(ValueSchema::Any);
 
 		type_path_schema("alloc::vec::Vec<alloc::string::String>").xpect_eq(
 			ValueSchema::List(ListSchema {

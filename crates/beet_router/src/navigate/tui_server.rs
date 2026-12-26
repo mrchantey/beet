@@ -190,18 +190,32 @@ mod test {
 	/// scheme, so `--help` lists each.
 	#[beet_core::test]
 	async fn help_lists_the_session_theme() {
+		assert_help_lists_theme(TuiServer {
+			default_boot: false,
+		})
+		.await;
+	}
+
+	/// An ssh server's sessions take the same keys.
+	#[cfg(feature = "ssh")]
+	#[beet_core::test]
+	async fn ssh_help_lists_the_session_theme() {
+		assert_help_lists_theme(SshTuiServer {
+			default_boot: false,
+			..default()
+		})
+		.await;
+	}
+
+	/// The help of a route `server` serves lists every session key.
+	async fn assert_help_lists_theme(server: impl Bundle) {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let server = world
-			.spawn((
-				TuiServer {
-					default_boot: false,
-				},
-				children![(Router::with_defaults(), children![
-					render_action::fixed_func_route("alpha", || {
-						rsx! { <p>"Alpha page"</p> }
-					})
-				])],
-			))
+			.spawn((server, children![(Router::with_defaults(), children![
+				render_action::fixed_func_route("alpha", || {
+					rsx! { <p>"Alpha page"</p> }
+				})
+			])]))
 			.flush();
 		let router = world.entity(server).get::<Children>().unwrap()[0];
 		world

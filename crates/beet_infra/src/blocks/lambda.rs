@@ -413,9 +413,10 @@ impl LambdaBlock {
 				})
 				.to_json_string()
 				.into(),
-				// every principal a credentialed deploy creates is capped by its app's
-				// boundary, which is what stops an `iam:*` on this app's names
-				// from being a route to an administrator
+				// every principal a credentialed deploy creates is capped by
+				// its stack name's boundary, which is what stops an `iam:*` on
+				// names under this stack name from being a route to an
+				// administrator
 				permissions_boundary: boundary,
 				..default()
 			},

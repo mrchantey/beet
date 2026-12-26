@@ -357,7 +357,7 @@ impl TableStore {
 
 	/// Component hook that reads a concrete table provider component from the
 	/// entity and inserts a [`TableStore`] wrapping it.
-	/// Use with `#[component(on_insert = TableStore::on_insert::<MyStore>)]`.
+	/// Use with `#[component(on_insert = TableStore::on_insert::<ExampleStore>)]`.
 	pub fn on_insert<T: Component + Clone + TableProvider>(
 		mut world: DeferredWorld,
 		cx: HookContext,
