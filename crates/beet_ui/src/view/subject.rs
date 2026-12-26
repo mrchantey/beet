@@ -52,7 +52,8 @@ impl SubjectOwner {
 pub struct OfferedSize(pub UVec2);
 
 /// Asks a [`Subject`] to end, triggered on it for its owner by
-/// [`LeaseQuery::end`](crate::prelude::LeaseQuery::end). Its runtime
+/// [`LeaseQuery::end`](crate::prelude::LeaseQuery::end) or
+/// [`end_subject`](crate::prelude::LeaseQuery::end_subject). Its runtime
 /// observes this on the subject, which it despawns once it has ended.
 #[derive(Debug, Clone, PartialEq, Eq, EntityEvent)]
 pub struct EndSubject {

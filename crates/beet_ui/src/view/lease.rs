@@ -112,6 +112,16 @@ impl LeaseQuery<'_, '_> {
 		if !self.holds(view, subject) {
 			bevybail!("{view} holds no lease of its subject, so cannot end it");
 		}
+		self.end_subject(subject, caller)
+	}
+
+	/// Asks `subject` to end ([`EndSubject`]), whether or not any view shows
+	/// it, ie for a route its owner calls.
+	///
+	/// # Errors
+	/// Errors where `subject` is none, or `caller` is not its owner.
+	pub fn end_subject(&mut self, subject: Entity, caller: &Caller) -> Result {
+		self.refuse_others(subject, caller)?;
 		self.commands
 			.entity(subject)
 			.try_trigger_target(|subject| EndSubject { subject });
@@ -146,14 +156,18 @@ impl LeaseQuery<'_, '_> {
 		let (subject, _) = self.views.get(view).map_err(|_| {
 			bevyhow!("{view} is no view of a subject that is here")
 		})?;
-		let (named, owner) = self.owners.get(subject.subject())?;
+		let subject = subject.subject();
+		self.refuse_others(subject, caller)?;
+		subject.xok()
+	}
+
+	/// Errors unless `caller` is the owner of `subject`.
+	fn refuse_others(&self, subject: Entity, caller: &Caller) -> Result {
+		let (named, owner) = self.owners.get(subject)?;
 		if !owner.admits(caller) {
-			bevybail!(
-				"the lease of `{}` is its owner's, and {caller} is not",
-				named.key
-			);
+			bevybail!("`{}` is its owner's, and {caller} is not", named.key);
 		}
-		subject.subject().xok()
+		OK
 	}
 }
 

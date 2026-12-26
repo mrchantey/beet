@@ -168,6 +168,17 @@ impl Desk {
 		self.settle();
 	}
 
+	/// Moves the pointer of the panel to `position`.
+	fn hover(&mut self, position: Vec2) {
+		let window = self.panel;
+		self.world().write_message(CursorMoved {
+			window,
+			position,
+			delta: None,
+		});
+		self.settle();
+	}
+
 	/// The input the echo and the pattern are sent from here on.
 	fn listen(&mut self) {
 		self.world().init_resource::<Heard>();
@@ -809,6 +820,7 @@ fn points_in_the_subjects_own_units() {
 			[
 				PointerInputKind::Moved,
 				PointerInputKind::Released(MouseButton::Left),
+				PointerInputKind::Left,
 			]
 			.map(|kind| {
 				SubjectInputKind::Pointer(PointerInput {
@@ -819,6 +831,36 @@ fn points_in_the_subjects_own_units() {
 			})
 			.to_vec(),
 		);
+
+	// what it hovers over is told as it goes, by an edge and with the focus
+	for leave in [
+		|desk: &mut Desk| desk.hover(Vec2::new(110., 6.)),
+		|desk: &mut Desk| {
+			let panel = desk.panel;
+			desk.leave(panel)
+		},
+	] {
+		desk.take(panel, pattern);
+		desk.hover(Vec2::new(125., 6.));
+		desk.world().resource_mut::<Heard>().0.clear();
+		leave(&mut desk);
+		desk.world()
+			.resource::<Heard>()
+			.0
+			.iter()
+			.filter(|heard| {
+				matches!(
+					heard.input,
+					SubjectInputKind::Pointer(PointerInput {
+						kind: PointerInputKind::Left,
+						..
+					})
+				)
+			})
+			.count()
+			.xpect_eq(1);
+	}
+	desk.take(panel, pattern);
 
 	// past the subject's edge is no part of it, though its view is there
 	desk.world().resource_mut::<Heard>().0.clear();
