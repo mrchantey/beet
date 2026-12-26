@@ -4,19 +4,24 @@
      pane sits is a record of its user's, one of the collection the entry
      declares. -->
 <div class="workspace">
-	<PaneOpeners/>
+	<OpenPaneMenu/>
 	<ClosedPanes aria-label="Closed"/>
 	<Panes bx:for="$collection:org.beet.ui.pane">
 		<Pane title=$record:title page=$record:page opener=$record:opener
 			column=$record:column row=$record:row
 			width=$record:width height=$record:height
 			tabbed=$record:tabbed shown=$record:shown closed=$record:closed>
-			<PaneTabs/>
-			<PaneGone>
+			<PaneHeading>
+				<PaneTabs/>
+				<WithSubject>
+					<Button variant=ButtonVariant::Text {PaneOp::EndSubject}>End</Button>
+				</WithSubject>
+				<Button variant=ButtonVariant::Text {PaneOp::Close}>Close</Button>
+			</PaneHeading>
+			<WithoutSubject>
 				<p>This has ended.</p>
-				<Button variant=ButtonVariant::Text {ReopenPane}>Open again</Button>
-				<Button variant=ButtonVariant::Text {PaneOp::Close}>Dismiss</Button>
-			</PaneGone>
+				<Button variant=ButtonVariant::Text {OpenAnother}>Open another</Button>
+			</WithoutSubject>
 			<PaneBody {PageInstance{route:$record:page}}/>
 		</Pane>
 	</Panes>

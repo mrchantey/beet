@@ -27,10 +27,16 @@ pub(super) const SHOWN_PANE_TAB: ClassName = ClassName::new_static("shown-pane-t
 pub(super) const WORKSPACE: ClassName = ClassName::new_static("workspace");
 /// What panes are opened from.
 pub(super) const PANE_MENU: ClassName = ClassName::new_static("pane-menu");
-/// What a pane says once its subject is gone.
-pub(super) const PANE_GONE: ClassName = ClassName::new_static("pane-gone");
-/// A pane whose subject is gone.
-pub(super) const GONE_PANE: ClassName = ClassName::new_static("gone-pane");
+/// A pane's heading beside the controls acting on it.
+pub(super) const PANE_HEADING: ClassName = ClassName::new_static("pane-heading");
+/// What a pane shows while its subject is here.
+pub(super) const WITH_SUBJECT: ClassName = ClassName::new_static("with-subject");
+/// What a pane shows while its subject is not here.
+pub(super) const WITHOUT_SUBJECT: ClassName = ClassName::new_static("without-subject");
+/// A pane whose subject is here.
+pub(super) const SUBJECT_HERE: ClassName = ClassName::new_static("subject-here");
+/// A pane whose subject is not here.
+pub(super) const SUBJECT_MISSING: ClassName = ClassName::new_static("subject-missing");
 
 /// Every rule panes need, in cascade order. A pane's insets are its own
 /// declarations, written as it is arranged.
@@ -104,13 +110,47 @@ pub(super) fn pane_rules() -> Vec<Rule> {
 			.with_value(OverflowXProp, Overflow::Auto)
 			.with_value(OverflowYProp, Overflow::Hidden),
 		Rule::new()
-			.with_selector(Selector::class(PANE_GONE))
-			.with_value(DisplayProp, Display::None),
+			.with_selector(Selector::class(PANE_HEADING))
+			.with_value(DisplayProp, Display::Flex)
+			.with_value(FlexDirectionProp, Direction::Horizontal)
+			.with_value(AlignItemsProp, AlignItems::Center)
+			.with_value(FlexShrinkProp, 0_f32)
+			.with_value(ColumnGapProp, Length::Rem(0.))
+			.with_token(BackgroundColor, colors::SurfaceContainer).unwrap(),
+		// as tight as the tabs beside them
+		Rule::new()
+			.with_selector(Selector::descendant(
+				Selector::class(PANE_HEADING),
+				Selector::tag("button"),
+			))
+			.with_value(BorderWidth, Length::Px(0.))
+			.with_value(Padding, Spacing { left: Length::Rem(0.5), right: Length::Rem(0.5), ..Default::default() }),
+		// the tabs give way to the controls
 		Rule::new()
 			.with_selector(Selector::child(
-				Selector::class(GONE_PANE),
-				Selector::class(PANE_GONE),
+				Selector::class(PANE_HEADING),
+				Selector::class(PANE_TABS),
 			))
+			.with_value(FlexGrowProp, 1_f32)
+			.with_value(FlexShrinkProp, 1_f32)
+			.with_value(FlexBasisProp, Length::Px(0.)),
+		Rule::new()
+			.with_selector(Selector::AnyOf(vec![
+				Selector::class(WITH_SUBJECT),
+				Selector::class(WITHOUT_SUBJECT),
+			]))
+			.with_value(DisplayProp, Display::None),
+		Rule::new()
+			.with_selector(Selector::AnyOf(vec![
+				Selector::descendant(
+					Selector::class(SUBJECT_HERE),
+					Selector::class(WITH_SUBJECT),
+				),
+				Selector::descendant(
+					Selector::class(SUBJECT_MISSING),
+					Selector::class(WITHOUT_SUBJECT),
+				),
+			]))
 			.with_value(DisplayProp, Display::Block)
 			.with_value(FlexShrinkProp, 0_f32),
 		Rule::new()

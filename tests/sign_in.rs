@@ -541,9 +541,26 @@ async fn a_home_follows_its_person(driver: Driver) {
 	)
 	.await;
 
+	// whose settings the next page shows before a runtime starts
+	let settings_of = async |host: &SignInHost| {
+		host.evaluate(&format!(
+			"localStorage.getItem({:?})",
+			format!("{}{}", PaintReplica::PARTITION, HomeTableStore::DEVICE_DB)
+		))
+		.await
+		.unwrap()
+		.as_str()
+		.ok()
+		.map(str::to_string)
+	};
+	settings_of(&laptop).await.xpect_none();
 	laptop.check_out_as(HANDLE).await;
 	laptop.wait_for("Hello Ada").await;
 	laptop.wait_for("Not now").await;
+	settings_of(&laptop)
+		.await
+		.unwrap()
+		.xpect_eq(ada.to_string());
 	laptop.shows("Melbourne").await.xpect_false();
 	laptop.click_text("Allow").await;
 	laptop.wait_for("Shipping to Melbourne").await;
@@ -594,12 +611,17 @@ async fn a_home_follows_its_person(driver: Driver) {
 	laptop.wait_for_absence("Signed in as").await;
 	laptop.shows("Melbourne").await.xpect_false();
 	laptop.wait_for("Hello stranger").await;
+	settings_of(&laptop).await.xpect_none();
 	let grace = Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap();
 	let handle = format!("grace.{PROVIDER}");
 	pds.add_account(&grace).await;
 	pds.set_handle(&grace, &handle).await;
 	laptop.check_out_as(&handle).await;
 	laptop.wait_for("Not now").await;
+	settings_of(&laptop)
+		.await
+		.unwrap()
+		.xpect_eq(grace.to_string());
 	laptop.click_text("Allow").await;
 	laptop.wait_for_absence("Not now").await;
 	laptop.shows("Shipping to your address").await.xpect_true();

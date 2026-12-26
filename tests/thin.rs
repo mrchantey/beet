@@ -390,26 +390,9 @@ async fn a_thin_page_keeps_accounts_apart() {
 		)
 		.await;
 	};
-	// as a full runtime signing them in or out does
-	let open = async |host: &BrowserHost, account: Option<&str>| {
-		let item = format!("{}beet-test-thin", PaintReplica::PARTITION);
-		let edit = match account {
-			Some(did) => format!("setItem({item:?}, {did:?})"),
-			None => format!("removeItem({item:?})"),
-		};
-		host.evaluate(&format!(
-			"(() => {{ localStorage.{edit}; \
-			 new BroadcastChannel({:?}).postMessage({:?}); return true; }})()",
-			RecordsChannel::NAME,
-			WebChannel::WRITTEN,
-		))
-		.await
-		.unwrap();
-	};
-	let lover = "did:plc:xfhml5eyathkdgloyiresv4d";
 	click(&host, "document", "Plant", 1).await;
 	planted(&host, 1).await;
-	open(&host, Some(lover)).await;
+	open(&host, Some(LOVER)).await;
 	planted(&host, 0).await;
 	click(&host, "document", "Plant", 3).await;
 	planted(&host, 3).await;
@@ -418,13 +401,109 @@ async fn a_thin_page_keeps_accounts_apart() {
 	open(&host, None).await;
 	planted(&host, 1).await;
 	// a full runtime with nobody signed in opens the visitor's
-	open(&host, Some(lover)).await;
+	open(&host, Some(LOVER)).await;
 	host.load("/full").await;
 	host.painted("/full").await;
 	planted(&host, 1).await;
 	host.load("/").await;
 	planted(&host, 1).await;
 	host.close().await;
+}
+
+/// The account a case signs in.
+const LOVER: &str = "did:plc:xfhml5eyathkdgloyiresv4d";
+
+/// Open `account`'s records and settings, a visitor's for `None`, as a full
+/// runtime signing them in or out does.
+async fn open(host: &BrowserHost, account: Option<&str>) {
+	let edits = ["beet-test-thin", HomeTableStore::DEVICE_DB]
+		.map(|database| {
+			let item = format!("{}{database}", PaintReplica::PARTITION);
+			match account {
+				Some(did) => format!("localStorage.setItem({item:?}, {did:?})"),
+				None => format!("localStorage.removeItem({item:?})"),
+			}
+		})
+		.join("; ");
+	host.evaluate(&format!(
+		"(() => {{ {edits}; \
+		 new BroadcastChannel({:?}).postMessage({:?}); return true; }})()",
+		RecordsChannel::NAME,
+		WebChannel::WRITTEN,
+	))
+	.await
+	.unwrap();
+}
+
+/// An account signed in is shown its own settings and never a visitor's of the
+/// same browser, in any frame, the page's own default where the browser holds
+/// none of the account's yet, and signed out the visitor's are shown again.
+///
+/// REGRESSION: a page showed a visitor's settings to whoever was signed in.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn an_account_is_shown_its_own_settings() {
+	let mut host = fresh("/theme").await;
+	let choose = async |host: &BrowserHost, account, scheme: &str| {
+		write_beside(
+			host,
+			HomeTableStore::DEVICE_DB,
+			&JsonTableStore::file_name(account),
+			&format!(
+				"() => JSON.stringify({{ 'org.beet.ui.theme': \
+				 {{ self: {{ scheme: {scheme:?} }} }} }})"
+			),
+		)
+		.await;
+		wait_says(host, &format!("scheme {scheme}")).await;
+	};
+	choose(&host, None, "Light").await;
+	frames(&host, "/theme").await.xpect_eq("scheme Light");
+	open(&host, Some(LOVER)).await;
+	wait_says(&host, "scheme null").await;
+	frames(&host, "/theme").await.xpect_eq("scheme null");
+	choose(&host, Some(LOVER), "Dark").await;
+	frames(&host, "/theme").await.xpect_eq("scheme Dark");
+	open(&host, None).await;
+	wait_says(&host, "scheme Light").await;
+	frames(&host, "/theme").await.xpect_eq("scheme Light");
+	fetched_wasm(&mut host).xpect_false();
+	// a full runtime with nobody signed in opens the visitor's
+	open(&host, Some(LOVER)).await;
+	host.load("/theme-full").await;
+	host.painted("/theme-full").await;
+	host.load("/theme").await;
+	wait_says(&host, "scheme Light").await;
+	host.close().await;
+}
+
+/// Each text the first paragraph of the page at `path` shows as the page
+/// arrives, and once its scripts have read the store, a line each.
+async fn frames(host: &BrowserHost, path: &str) -> String {
+	host.evaluate(&format!(
+		r#"(async () => {{
+			const html = await (await fetch({path:?})).text();
+			const frame = document.createElement("iframe");
+			document.body.append(frame);
+			const page = frame.contentDocument;
+			const seen = new Set();
+			const tick = () => {{
+				const text = page.querySelector("main p")?.textContent;
+				if (text) seen.add(text);
+				frame.contentWindow?.requestAnimationFrame(tick);
+			}};
+			page.open();
+			tick();
+			page.write(html);
+			page.close();
+			await new Promise((done) => setTimeout(done, 500));
+			frame.remove();
+			return [...seen].join("\n");
+		}})()"#
+	))
+	.await
+	.unwrap()
+	.to_string()
 }
 
 /// Two tabs writing at once lose nothing of each other's.

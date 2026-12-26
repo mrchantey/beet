@@ -417,17 +417,12 @@ impl<'a> LexiconReading<'a> {
 				behavior: shape.behavior(LexiconBound::MinChars),
 			}
 		});
-		let limit = TextLimit {
-			// beet's own says the same of its characters
-			graphemes: string
-				.max_graphemes
-				.filter(|_| shape.max_chars.is_none())
-				.unwrap_or(usize::MAX),
-			bytes: string.max_length.unwrap_or(usize::MAX),
-			..default()
-		};
-		let limit = (limit != TextLimit::UNLIMITED)
-			.then_some(StringConstraint::Limit(limit));
+		// beet's own says the same of its characters
+		let graphemes = string
+			.max_graphemes
+			.filter(|_| shape.max_chars.is_none())
+			.map(StringConstraint::MaxGraphemes);
+		let bytes = string.max_length.map(StringConstraint::MaxBytes);
 		let most = shape.max_chars.map(|value| StringConstraint::MaxLength {
 			value,
 			behavior: shape.behavior(LexiconBound::MaxChars),
@@ -441,7 +436,7 @@ impl<'a> LexiconReading<'a> {
 		ValueSchema::String(StringSchema {
 			sensitive: shape.sensitive,
 			multiline: shape.multiline,
-			constraints: [least, most, limit, email, format]
+			constraints: [least, most, graphemes, bytes, email, format]
 				.into_iter()
 				.flatten()
 				.collect(),
@@ -763,7 +758,8 @@ mod test {
 				"title",
 				ValueSchema::String(
 					StringSchema::default()
-						.with(StringConstraint::Limit(TextLimit::new(30, 300))),
+						.with(StringConstraint::MaxGraphemes(30))
+						.with(StringConstraint::MaxBytes(300)),
 				),
 			),
 		]));

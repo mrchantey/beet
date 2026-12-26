@@ -15,8 +15,22 @@ use beet_core::prelude::*;
 )]
 pub struct PaneTabs;
 
+/// A row of a [`Pane`]'s [`PaneTabs`] and the controls acting on it, which the
+/// tabs give way to.
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default, ElementAttributes)]
+#[require(
+	Element = Element::new("div"),
+	Classes = Classes::new([PANE_HEADING]),
+)]
+pub struct PaneHeading;
+
+impl ElementAttributes for PaneHeading {
+	const ATTRIBUTES: &'static [&'static str] = &["class", "id"];
+}
+
 /// What a user opens panes from, its controls the document's own. `Alt+O`
-/// focuses the first ([`PaneOp::Menu`]).
+/// focuses the first ([`PaneOp::FocusMenu`]).
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default, ElementAttributes)]
 #[require(
@@ -75,7 +89,7 @@ pub(super) fn draw_pane_tabs(
 			.unwrap_or_default();
 		let tabs = columns
 			.into_iter()
-			.find(|column| column.panes.iter().any(|(held, _)| *held == pane))
+			.find(|column| column.panes.iter().any(|(other, _)| *other == pane))
 			.filter(|column| column.tabbed)
 			.map(|column| {
 				column
@@ -88,7 +102,7 @@ pub(super) fn draw_pane_tabs(
 			.unwrap_or_else(|| vec![(pane, true)])
 			.into_iter()
 			.filter_map(|(tab, is_shown)| {
-				Some((tab, panes.place(tab)?.title.clone(), is_shown))
+				Some((tab, panes.get(tab)?.title.clone(), is_shown))
 			})
 			.collect::<Vec<_>>();
 		DrawnTabs::draw(drawn, heading, tabs, &mut commands);
@@ -107,9 +121,7 @@ pub(super) fn draw_closed_panes(
 			.map(|container| panes.closed(container))
 			.unwrap_or_default()
 			.into_iter()
-			.filter_map(|tab| {
-				Some((tab, panes.place(tab)?.title.clone(), false))
-			})
+			.filter_map(|tab| Some((tab, panes.get(tab)?.title.clone(), false)))
 			.collect();
 		DrawnTabs::draw(drawn, list, tabs, &mut commands);
 	}

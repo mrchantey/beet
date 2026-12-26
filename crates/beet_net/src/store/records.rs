@@ -3709,7 +3709,11 @@ mod test {
 			..default()
 		}] {
 			let surface = world
-				.spawn((ConnectedUser, SurfaceUserTables::default(), account))
+				.spawn((
+					ConnectedUser,
+					SurfaceUserTables::new(tables()),
+					account,
+				))
 				.id();
 			let page = world.spawn(UserSurfaceRef(surface)).id();
 			world

@@ -318,9 +318,10 @@ pub enum StringConstraint {
 		/// What to do if the string is too long.
 		behavior: ConstraintBehavior,
 	},
-	/// The most the string holds in graphemes and in bytes, as a lexicon
-	/// counts them.
-	Limit(TextLimit),
+	/// The most graphemes the string holds, a lexicon's `maxGraphemes`.
+	MaxGraphemes(usize),
+	/// The most utf-8 bytes the string holds, a lexicon's `maxLength`.
+	MaxBytes(usize),
 	/// String must look like an email address.
 	Email,
 	/// String must parse as `format`, one of the AT Protocol's string formats.
