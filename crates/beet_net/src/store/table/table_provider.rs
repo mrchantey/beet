@@ -158,10 +158,11 @@ pub trait TableProvider: StoreBackend {
 	/// answers at once: what it holds is as kept as it will be.
 	fn kept(&self) -> SendBoxedFuture<Result> { Box::pin(async { OK }) }
 
-	/// Fold whatever keeps this store elsewhere into as little as it can
-	/// ([`TableRollup`]), so a row removed here leaves it too: what a caller
-	/// asks of a partition gone quiet. A store kept nowhere else has nothing
-	/// to fold.
+	/// Fold what this store keeps besides its rows into as little as it can,
+	/// so a row removed leaves that too: a log it writes ahead
+	/// ([`SqliteStore`]) and whatever keeps it elsewhere ([`TableRollup`]).
+	/// What a caller asks of a partition gone quiet. A store of rows alone has
+	/// nothing to fold.
 	fn compact(&self) -> SendBoxedFuture<Result> { Box::pin(async { OK }) }
 
 	/// Take this partition for this machine whichever has it, what is held

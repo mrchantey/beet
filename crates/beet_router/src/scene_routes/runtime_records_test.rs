@@ -657,7 +657,8 @@ pub(super) async fn hosting_suite(
 	// a device asleep until now is told they were erased
 	phone.sync().await;
 	phone.held(DRAFT).await.xpect_none();
-	ada.latest_commit().await.unwrap();
+	// their account is as it was, what else it holds too
+	ada.packages().await.unwrap();
 	// its place is another's
 	other.begin().await.unwrap();
 	other.refused().await.xpect_empty();

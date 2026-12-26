@@ -181,7 +181,7 @@ impl TableStore {
 	/// told otherwise waits for it.
 	pub async fn kept(&self) -> Result { self.provider.kept().await }
 
-	/// Fold whatever keeps this store elsewhere into as little as it can
+	/// Fold what this store keeps besides its rows into as little as it can
 	/// ([`TableProvider::compact`]).
 	pub async fn compact(&self) -> Result { self.provider.compact().await }
 

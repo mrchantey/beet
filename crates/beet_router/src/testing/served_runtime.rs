@@ -21,7 +21,8 @@ pub struct ServedRuntime {
 	/// The router serving it, the one its `HttpServer` holds where the entry
 	/// has commands of its own, else the entry's.
 	pub router: AsyncEntity,
-	/// The entry's root, whose url space its operator's verbs are in.
+	/// The entry's outermost router, whose url space its operator's verbs are
+	/// in.
 	pub entry: AsyncEntity,
 	/// Whether it answers nobody.
 	down: Arc<AtomicBool>,
@@ -41,7 +42,7 @@ impl ServedRuntime {
 	}
 
 	/// [`spawn`](Self::spawn), its tables kept in `bucket` too where one is
-	/// given.
+	/// given, in place of any the document names ([`RollupTo`]).
 	pub async fn spawn_kept(
 		document: String,
 		store: &BlobStore,
@@ -72,6 +73,20 @@ impl ServedRuntime {
 			let mut app = App::new();
 			app.add_plugins((WakeRunnerPlugin::minimal(), RouterPlugin));
 			setup(&mut app);
+			if let Some(bucket) = bucket.clone() {
+				// a deploy's own is no store on this machine
+				app.world_mut().add_observer(
+					move |ev: On<Insert<RollupTo>>,
+					      kept: Query<&RollupTo>,
+					      mut commands: Commands|
+					      -> Result {
+						commands
+							.entity(kept.get(ev.entity)?.0)
+							.insert(bucket.clone());
+						OK
+					},
+				);
+			}
 			let entry = futures_lite::future::block_on(async {
 				let source =
 					ResolvedEntry::source(store, fwd_path!("main.bsx"));
@@ -82,13 +97,24 @@ impl ServedRuntime {
 				entry
 			});
 			let world = app.world_mut();
+			// the outermost url space, beneath a server where the entry is one
+			let verbs = world
+				.with_state::<(Query<Entity, With<Router>>, Query<&ChildOf>), _>(
+					|(routers, parents)| {
+						routers.iter().find(|router| {
+							let mut above = parents.iter_ancestors(*router);
+							above.all(|entity| !routers.contains(entity))
+						})
+					},
+				)
+				.expect("the document holds no router");
 			let router = world
 				.query_filtered::<&Children, With<HttpServer>>()
 				.iter(world)
 				.flatten()
 				.copied()
 				.find(|child| world.entity(*child).contains::<Router>())
-				.unwrap_or(entry);
+				.unwrap_or(verbs);
 			let declared = world
 				.query_filtered::<Entity, With<DurableObjectStore>>()
 				.single(world)
@@ -96,8 +122,10 @@ impl ServedRuntime {
 			world
 				.entity_mut(declared)
 				.insert(DurableObjectStore::new("TABLES").with_dir(tables));
-			if let Some(bucket) = bucket {
-				let bucket = world.spawn(bucket).id();
+			if bucket.is_some()
+				&& !world.entity(declared).contains::<RollupTo>()
+			{
+				let bucket = world.spawn_empty().id();
 				world.entity_mut(declared).insert(RollupTo(bucket));
 			}
 			world.insert_resource(resolver);
@@ -106,7 +134,7 @@ impl ServedRuntime {
 				.insert(SecretStore::new(MemorySecretStore::default()));
 			world.flush();
 			let async_world = world.resource::<AsyncWorld>().clone();
-			send.send((async_world, router, entry)).ok();
+			send.send((async_world, router, verbs)).ok();
 			app.run();
 		});
 		let (world, router, entry) = recv.recv().unwrap();
@@ -185,7 +213,7 @@ impl ServedRuntime {
 	}
 
 	/// [`verb`](Self::verb) of an operator's own runtime over the package,
-	/// `entry` its root.
+	/// `entry` its outermost router.
 	pub async fn verb_of(
 		entry: &AsyncEntity,
 		verb: &str,

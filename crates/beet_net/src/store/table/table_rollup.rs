@@ -942,7 +942,7 @@ impl KeptPartition {
 				return Err(err);
 			}
 		}
-		OK
+		self.tables.compact().await
 	}
 
 	/// The partition is this machine's as of now, else it writes no more.
