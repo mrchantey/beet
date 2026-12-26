@@ -627,6 +627,10 @@ fn js_strings(array: &js_sys::Array) -> Vec<SmolStr> {
 /// today's trap behavior, so the unified path still holds. The escape-buffer
 /// attribution design is platform-independent and stays.
 ///
+/// A trap runs no destructor between the panic and here, so what a guard
+/// there was to restore stays as it was. Those of the test runner are ended
+/// here (`OpenGuards`), any other is its caller's to restore.
+///
 /// Returns `Ok(Ok(()))` on success, `Ok(Err(msg))` if the function returned
 /// an error string, or `Err(())` if a panic occurred.
 pub fn catch_no_abort(
@@ -636,6 +640,8 @@ pub fn catch_no_abort(
 		// no JS catch frame available: run directly and map the error string.
 		return Ok(func());
 	}
+	#[cfg(feature = "testing")]
+	let guards = OpenGuards::note();
 	let mut opt = Some(func);
 	let outcome = raw::catch_no_abort_inner(&mut || {
 		opt.take().expect("function already called")()
@@ -645,7 +651,11 @@ pub fn catch_no_abort(
 		Err(err) if err.is_string() => {
 			Ok(Err(err.as_string().expect("checked")))
 		}
-		Err(_) => Err(()),
+		Err(_) => {
+			#[cfg(feature = "testing")]
+			guards.close_later();
+			Err(())
+		}
 	}
 }
 
