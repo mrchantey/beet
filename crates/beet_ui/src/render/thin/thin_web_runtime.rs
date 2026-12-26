@@ -413,13 +413,14 @@ mod test {
 		writes: Vec<(Vec<FieldSegment>, Option<Value>)>,
 	) {
 		let target = SceneAddress::parse(target, AddressRoot::Scene).unwrap();
-		let place = UserFields::at(target.clone()).unwrap();
 		for (path, to) in writes {
 			let op = match to {
 				Some(to) => UserFieldOp::Set(to),
 				None => UserFieldOp::Unset,
 			};
-			let mut fields = Value::Map(place.read(records).await.unwrap());
+			let mut fields = Value::Map(UserFields::of_patch(
+				records.patch_at(&target).await.unwrap(),
+			));
 			op.apply(&mut fields, &FieldPath::new(path)).unwrap();
 			match UserFields::patch(&target, fields.into_map().unwrap()) {
 				Some(patch) => records.put_patch(patch).await.unwrap(),
