@@ -527,7 +527,6 @@ mod test {
 	use bevy::input::keyboard::Key;
 	use bevy::input::keyboard::KeyboardInput;
 	use bevy::input::mouse::MouseButton;
-	use bevy::input::mouse::MouseButtonInput;
 	use bevy::input::mouse::MouseScrollUnit;
 	use bevy::input::mouse::MouseWheel;
 	use bevy::math::UVec2;
@@ -535,7 +534,6 @@ mod test {
 	use bevy::render::render_resource::TextureUsages;
 	use bevy::render::view::screenshot::Screenshot;
 	use bevy::render::view::screenshot::ScreenshotCaptured;
-	use bevy::window::CursorMoved;
 	use bevy::window::Window;
 
 	/// How many updates the loop has run.
@@ -545,13 +543,16 @@ mod test {
 	/// What the page's driver saw, read once the loop has ended.
 	#[derive(Debug, Default, Clone)]
 	struct Observed {
-		/// Whether the page was painted as the png renderer paints it, in turn
-		/// as it opened, was resized, rescaled and reloaded with a new title.
-		painted_as_png: Vec<bool>,
+		/// Whether the page's list came to rasterize as the png renderer's
+		/// picture, in turn as it opened, was resized, rescaled and reloaded
+		/// with a new title.
+		listed_as_png: Vec<bool>,
 		/// Whether the surface showed what was painted, in turn after each of
 		/// those, typed into, scrolled and handed to its other painter.
 		shown: Vec<bool>,
 		typed: String,
+		/// The field after a copy from the page was pasted into it, in a window.
+		pasted: Option<String>,
 		scrolled: i32,
 		/// The updates run and the frames shown over a second of rest.
 		idle: (u64, u64),
@@ -624,9 +625,9 @@ mod test {
 				.await;
 		}
 
-		/// Whether the page comes to be painted as the png renderer paints it
-		/// at this size, scale and title.
-		async fn paints_png(&self) -> bool {
+		/// Whether the page's list comes to rasterize as the png renderer's
+		/// picture at this size, scale and title.
+		async fn lists_png(&self) -> bool {
 			let (surface, scale) = (self.surface, self.scale);
 			let title = self.title.get();
 			let expected = self
@@ -636,7 +637,7 @@ mod test {
 				})
 				.await
 				.xmap(|size| png(size, scale, title));
-			Self::until(&self.world, "painted the png", move |world| {
+			Self::until(&self.world, "listed the png", move |world| {
 				(world.get::<PixelBuffer>(surface)?.to_rgba() == expected)
 					.then_some(())
 			})
@@ -680,10 +681,11 @@ mod test {
 						let raster = |pixels: &[u8]| {
 							Raster::from_rgba(buffer.size(), pixels).unwrap()
 						};
-						raster(&shown)
-							.agreement(&raster(&painted))
-							.unwrap()
-							.agrees_as_shapes()
+						SurfacePainter::differences(buffer, &shown).is_empty()
+							&& raster(&shown)
+								.agreement(&raster(&painted))
+								.unwrap()
+								.agrees_as_shapes()
 					};
 				// a page of one color would agree with a blank surface
 				let is_blank =
@@ -713,10 +715,8 @@ mod test {
 				.await?;
 			let scale = self.scale;
 			self.input(move |world, window| {
-				world.write_message(CursorMoved {
-					window,
-					position: position / scale,
-					delta: None,
+				world.with_state::<PointerWriter, _>(|mut writer| {
+					writer.moved(window, position / scale);
 				});
 			})
 			.await;
@@ -726,7 +726,7 @@ mod test {
 		async fn drive(mut self) -> Result<Observed> {
 			let mut observed = Observed::default();
 			let surface = self.surface;
-			observed.painted_as_png.push(self.paints_png().await);
+			observed.listed_as_png.push(self.lists_png().await);
 			observed.shown.push(self.shows_painted().await?);
 
 			// resize
@@ -738,7 +738,7 @@ mod test {
 				.then_some(())
 			})
 			.await?;
-			observed.painted_as_png.push(self.paints_png().await);
+			observed.listed_as_png.push(self.lists_png().await);
 			observed.shown.push(self.shows_painted().await?);
 
 			// moved to a screen of another scale
@@ -763,25 +763,23 @@ mod test {
 					.then_some(())
 			})
 			.await?;
-			observed.painted_as_png.push(self.paints_png().await);
+			observed.listed_as_png.push(self.lists_png().await);
 			observed.shown.push(self.shows_painted().await?);
 
 			// reload, the page built with another title since
 			self.title.set("Edited");
 			Navigator::reload(self.world.entity(surface)).await?;
-			observed.painted_as_png.push(self.paints_png().await);
+			observed.listed_as_png.push(self.lists_png().await);
 			observed.shown.push(self.shows_painted().await?);
 
 			// click the text field and type
 			self.point("input").await?;
 			self.input(|world, window| {
-				for state in [ButtonState::Pressed, ButtonState::Released] {
-					world.write_message(MouseButtonInput {
-						button: MouseButton::Left,
-						state,
-						window,
-					});
-				}
+				world.with_state::<PointerWriter, _>(|mut writer| {
+					for state in [ButtonState::Pressed, ButtonState::Released] {
+						writer.button(window, MouseButton::Left, state);
+					}
+				});
 			})
 			.await;
 			Self::until(&self.world, "focused its field", |world| {
@@ -809,15 +807,78 @@ mod test {
 			.await?;
 			observed.shown.push(self.shows_painted().await?);
 
+			// copy from the page and paste into the field, where the surface
+			// has a desktop
+			let has_desktop = self
+				.world
+				.with(move |world: &mut World| {
+					world.get::<Window>(surface).is_some()
+				})
+				.await;
+			if has_desktop {
+				self.input(|world, window| {
+					Clipboard::copy(&mut world.commands(), window, "copied");
+					world.flush();
+					for (key_code, key, state) in [
+						(
+							KeyCode::ControlLeft,
+							Key::Control,
+							ButtonState::Pressed,
+						),
+						(
+							KeyCode::KeyV,
+							Key::Character("v".into()),
+							ButtonState::Pressed,
+						),
+						(
+							KeyCode::ControlLeft,
+							Key::Control,
+							ButtonState::Released,
+						),
+					] {
+						world.write_message(KeyboardInput {
+							key_code,
+							logical_key: key,
+							state,
+							text: None,
+							repeat: false,
+							window,
+						});
+					}
+				})
+				.await;
+				Self::until(&self.world, "pasted", |world| {
+					world
+						.query_filtered::<&Value, With<Focus>>()
+						.iter(world)
+						.map(|value| value.to_string())
+						.find(|value| value.contains("copied"))
+				})
+				.await?
+				.xmap(|text| observed.pasted = Some(text));
+				// the toast saying so, which would draw as it leaves
+				Self::until(&self.world, "put its toast away", |world| {
+					world
+						.query_filtered::<(), With<Toast>>()
+						.iter(world)
+						.next()
+						.is_none()
+						.then_some(())
+				})
+				.await?;
+			}
+
 			// scroll the list
 			self.point("li").await?;
 			self.input(|world, window| {
-				world.write_message(MouseWheel {
-					unit: MouseScrollUnit::Line,
-					x: 0.,
-					y: -2.,
-					window,
-					phase: bevy::input::touch::TouchPhase::Moved,
+				world.with_state::<PointerWriter, _>(|mut writer| {
+					writer.wheel(MouseWheel {
+						unit: MouseScrollUnit::Line,
+						x: 0.,
+						y: -2.,
+						window,
+						phase: bevy::input::touch::TouchPhase::Moved,
+					});
 				});
 			})
 			.await;
@@ -839,7 +900,7 @@ mod test {
 			self.input(move |world, surface| {
 				world.entity_mut(surface).insert(match before {
 					true => SurfacePainter::Gpu,
-					false => SurfacePainter::Raster,
+					false => SurfacePainter::Cpu,
 				});
 			})
 			.await;
@@ -869,10 +930,10 @@ mod test {
 	}
 
 	impl Observed {
-		/// Assert the page was shown as painted throughout, in the png
-		/// renderer's own pixels, and drew nothing at rest.
+		/// Assert the page listed the png renderer's own picture and showed
+		/// what it listed throughout, and drew nothing at rest.
 		fn assert_shown(&self) {
-			self.painted_as_png.clone().xpect_eq(vec![true; 4]);
+			self.listed_as_png.clone().xpect_eq(vec![true; 4]);
 			self.shown.clone().xpect_eq(vec![true; 7]);
 			self.typed.xpect_eq("seedz");
 			self.scrolled.xpect_greater_than(0);
@@ -946,6 +1007,7 @@ mod test {
 				.unwrap();
 		});
 		observed.assert_shown();
+		observed.pasted.as_deref().xpect_eq(Some("seedzcopied"));
 		// the reads themselves may each run one update
 		observed.idle.0.xpect_less_or_equal_to(2);
 	}
@@ -954,9 +1016,7 @@ mod test {
 	#[ignore = "needs a gpu adapter: `just test-window`"]
 	fn a_page_lives_offscreen() {
 		use SurfacePainter::*;
-		for (painter, scale) in
-			[(Raster, 1.), (Raster, 2.), (Gpu, 1.), (Gpu, 2.)]
-		{
+		for (painter, scale) in [(Cpu, 1.), (Cpu, 2.), (Gpu, 1.), (Gpu, 2.)] {
 			let mut app = App::new();
 			app.add_plugins((MinimalPlugins, SurfaceRenderPlugins));
 			observe(app, scale, move |world, _, router| {
@@ -1011,11 +1071,8 @@ mod test {
 			DocumentUiPlugin,
 			BsxDefaultsPlugin,
 			material::MaterialStylePlugin::default(),
-			// a field's authored value, seeded as an update runs
-			FormPlugin,
 		));
 		let entity = app.world_mut().spawn(page(title)).id();
-		app.update();
 		let request = RequestParts::get("/")
 			.with_param("pixel-width", size.x.to_string())
 			.with_param("pixel-height", size.y.to_string())

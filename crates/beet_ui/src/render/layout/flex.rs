@@ -29,7 +29,6 @@ use super::node_bottom_margin;
 use super::query::CharcellNodeData;
 use super::query::CharcellQuery;
 use super::resolve_table_height;
-use super::scrollport_of;
 
 // ── Helper functions ──────────────────────────────────────────────────────────
 
@@ -691,20 +690,13 @@ fn resolve_line_sizes(
 pub(crate) fn flex_layout_rects(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
-	container_rect: IRect,
+	content_rect: IRect,
 	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
 	port_rows: u32,
 ) -> Result {
 	let flexbox = node.flexbox();
 
-	let box_model = BoxModel::from_node(node, surface);
-	let content_rect = scrollport_of(
-		node,
-		query,
-		box_model.content_rect(container_rect),
-		surface,
-	);
 	// flex math works in unsigned cell sizes; the signed content rect origin is
 	// re-added when each child rect is placed.
 	let available = UVec2::new(
