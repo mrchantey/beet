@@ -461,6 +461,13 @@ path = "tests/guides.rs"
 harness = false
 required-features = ["vector"]
 
+# shells held by a process of their own, over processes started and killed
+[[test]]
+name = "held_shells"
+path = "tests/held_shells.rs"
+harness = false
+required-features = ["shell"]
+
 # heard and seen on the audio rig, ignored by default: `just test-cli-rig`
 [[test]]
 name = "rig"

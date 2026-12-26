@@ -31,6 +31,10 @@ use std::sync::atomic::Ordering;
 /// the program started. Despawning it kills them at once. One whose program
 /// exited stays [`KEPT`](Self::KEPT) for a reader that was away, or until
 /// its owner ends it.
+///
+/// One another process holds is shown by a replica, the same components with
+/// a [`PtySessionProcess`] that only passes on what it is asked
+/// ([`replicate`](Self::replicate)).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(PtySessionState, PtySize)]
@@ -40,7 +44,17 @@ pub struct PtySession;
 /// kept past its session's end names nothing, in this runtime or a later
 /// one, rather than whatever was opened since.
 #[derive(
-	Debug, Clone, Copy, PartialEq, Eq, Hash, Deref, Component, Reflect,
+	Debug,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	Hash,
+	Deref,
+	Component,
+	Reflect,
+	Serialize,
+	Deserialize,
 )]
 #[component(immutable)]
 #[reflect(Component)]
@@ -52,7 +66,18 @@ pub struct PtySessionKey(Tid);
 pub struct PtySessionOwner(Caller);
 
 /// Whether a [`PtySession`]'s program runs.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Component,
+	Reflect,
+	Serialize,
+	Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 #[reflect(Component, Default)]
 pub enum PtySessionState {
 	/// It runs.
@@ -77,36 +102,80 @@ pub struct PtySessionProcess {
 	command: SmolStr,
 	control: Arc<dyn PtyControl>,
 	typed: TypedSender,
-	/// Closed once the program has ended and the session says so.
-	ended: Receiver<()>,
-	/// Holds the program, ending it as it drops.
+	/// Closed once the program has ended and the session says so, `None` where
+	/// another process holds the program, which alone knows.
+	ended: Option<Receiver<()>>,
+	/// Holds the program, ending it as it drops, or the way to one held
+	/// elsewhere.
 	_task: AsyncTask,
+}
+
+/// A [`PtySession`] another process holds, for this one to show it by
+/// ([`PtySession::replicate`]).
+pub struct HeldPtySession {
+	/// What names it, there and here.
+	pub key: PtySessionKey,
+	/// Whose it is.
+	pub owner: Caller,
+	/// The command its program was started as.
+	pub command: SmolStr,
+	/// Its program's process id, where it is a process of this machine.
+	pub pid: Option<u32>,
+	/// Its terminal's size.
+	pub size: PtySize,
+	/// Its log as far as it is here, told the rest as it comes
+	/// ([`PtyLog::mirror`]).
+	pub log: PtyLog,
+	/// Asks whoever holds it for a size, which its log then tells, and for its
+	/// end.
+	pub control: Arc<dyn PtyControl>,
 }
 
 /// Types to a [`PtySession`]'s program, each write whole and in order.
 #[derive(Clone)]
 struct TypedSender {
 	/// The writes, bounded by what they hold, never by their count.
-	writes: Sender<Bytes>,
+	writes: Sender<PtyWrite>,
 	/// The bytes of those the program has yet to read.
 	waiting: Arc<AtomicUsize>,
 	/// Wakes a write waiting for room.
 	room: (Sender<()>, Receiver<()>),
 }
 
-/// What a [`TypedSender`] types, read by the task writing it to the program.
-struct TypedReceiver {
-	writes: Receiver<Bytes>,
+/// What is typed to a [`PtySession`]'s program, read by whatever passes it on
+/// to it. Dropped, the program is typed nothing more.
+pub struct PtyTyped {
+	writes: Receiver<PtyWrite>,
 	waiting: Arc<AtomicUsize>,
 	room: Sender<()>,
 }
 
+/// One write typed to a [`PtySession`]'s program.
+pub struct PtyWrite {
+	/// What is typed.
+	pub bytes: Bytes,
+	/// Tells whoever typed it how it went.
+	pub answer: PtyWriteAnswer,
+}
+
+/// Tells whoever waits on a [`PtyWrite`] whether the program was typed it.
+/// Dropped with nothing told, it was not.
+pub struct PtyWriteAnswer(Option<Sender<Result<(), String>>>);
+
+impl PtyWriteAnswer {
+	/// The write reached the program's session, or the reason it did not.
+	pub fn tell(self, answer: Result<(), String>) {
+		// whoever typed it may have stopped waiting
+		self.0.map(|sender| sender.try_send(answer).ok());
+	}
+}
+
 impl TypedSender {
-	fn new() -> (Self, TypedReceiver) {
+	fn new() -> (Self, PtyTyped) {
 		let (sender, writes) = async_channel::unbounded();
 		let room = async_channel::bounded(1);
 		let waiting = Arc::<AtomicUsize>::default();
-		let receiver = TypedReceiver {
+		let receiver = PtyTyped {
 			writes,
 			waiting: waiting.clone(),
 			room: room.0.clone(),
@@ -127,18 +196,20 @@ impl TypedSender {
 		self.waiting.load(Ordering::Acquire) < PtySessionProcess::TYPED
 	}
 
-	/// Types `bytes`, however much waits already.
-	fn push(&self, bytes: Bytes) -> Result {
+	/// Types `bytes`, however much waits already, `answer` told how it went.
+	fn push(&self, bytes: Bytes, answer: PtyWriteAnswer) -> Result {
 		let len = bytes.len();
 		self.waiting.fetch_add(len, Ordering::AcqRel);
-		self.writes.try_send(bytes).map_err(|_| {
-			self.waiting.fetch_sub(len, Ordering::AcqRel);
-			PtySession::program_ended()
-		})
+		self.writes
+			.try_send(PtyWrite { bytes, answer })
+			.map_err(|_| {
+				self.waiting.fetch_sub(len, Ordering::AcqRel);
+				PtySession::program_ended()
+			})
 	}
 
-	/// Types `bytes` once there is room.
-	async fn send(&self, bytes: Bytes) -> Result {
+	/// Types `bytes` once there is room, `answer` told how it went.
+	async fn send(&self, bytes: Bytes, answer: PtyWriteAnswer) -> Result {
 		while !self.has_room() {
 			self.room
 				.1
@@ -146,7 +217,7 @@ impl TypedSender {
 				.await
 				.map_err(|_| PtySession::program_ended())?;
 		}
-		self.push(bytes)?;
+		self.push(bytes, answer)?;
 		// one wake may be room for several
 		if self.has_room() {
 			self.room.0.try_send(()).ok();
@@ -155,18 +226,18 @@ impl TypedSender {
 	}
 }
 
-impl TypedReceiver {
+impl PtyTyped {
 	/// The next write, `None` once nothing can type.
-	async fn next(&self) -> Option<Bytes> {
-		let bytes = self.writes.recv().await.ok()?;
-		self.waiting.fetch_sub(bytes.len(), Ordering::AcqRel);
+	pub async fn next(&self) -> Option<PtyWrite> {
+		let write = self.writes.recv().await.ok()?;
+		self.waiting.fetch_sub(write.bytes.len(), Ordering::AcqRel);
 		// a full channel has a wake waiting already
 		self.room.try_send(()).ok();
-		Some(bytes)
+		Some(write)
 	}
 }
 
-impl Drop for TypedReceiver {
+impl Drop for PtyTyped {
 	fn drop(&mut self) { self.room.close(); }
 }
 
@@ -217,7 +288,7 @@ impl PtySessionProcess {
 			command,
 			control: process.control.clone(),
 			typed,
-			ended,
+			ended: Some(ended),
 			_task: entity.run_task(move |entity| {
 				Self::hold(entity, tell_end, process, receiver, ending)
 			}),
@@ -226,6 +297,10 @@ impl PtySessionProcess {
 
 	/// The program's process id, where it is a process of this machine.
 	pub fn pid(&self) -> Option<u32> { self.pid }
+
+	/// Whether another process holds the program, this session a replica of the
+	/// one there.
+	pub fn is_replica(&self) -> bool { self.ended.is_none() }
 
 	/// The command that started it.
 	pub fn command(&self) -> &SmolStr { &self.command }
@@ -243,7 +318,7 @@ impl PtySessionProcess {
 				.with_severity(Severity::Warning)
 				.xmap(Err);
 		}
-		self.typed.push(bytes).ok();
+		self.typed.push(bytes, PtyWriteAnswer(None)).ok();
 		OK
 	}
 
@@ -259,7 +334,7 @@ impl PtySessionProcess {
 		entity: AsyncEntity,
 		mut tell_end: TellEnd,
 		process: PtyProcess,
-		typed: TypedReceiver,
+		typed: PtyTyped,
 		ending: Sender<()>,
 	) {
 		let log = tell_end.log.clone();
@@ -290,7 +365,7 @@ impl PtySessionProcess {
 		// a program that has closed its terminal is typed nothing more, and
 		// what waits is refused as the channel closes
 		let write = async move {
-			while let Some(bytes) = typed.next().await {
+			while let Some(PtyWrite { bytes, .. }) = typed.next().await {
 				if input.write_all(&bytes).await.is_err()
 					|| input.flush().await.is_err()
 				{
@@ -345,17 +420,65 @@ impl PtySession {
 		(entity.id(), key)
 	}
 
+	/// Show the session `held` by another process as one of this runtime's,
+	/// its owner's to read and work the same way: a replica. `pass_on` hands
+	/// what is typed to whoever holds it.
+	///
+	/// It lives as long as the entity does, which whoever spawned it despawns
+	/// once the session there is gone. The runtime stopping, or despawning it,
+	/// ends nothing.
+	pub fn replicate<Fut>(
+		world: &mut World,
+		held: HeldPtySession,
+		pass_on: impl 'static + Send + FnOnce(PtyTyped) -> Fut,
+	) -> Entity
+	where
+		Fut: 'static + MaybeSend + Future<Output = ()>,
+	{
+		let (typed, receiver) = TypedSender::new();
+		let mut entity = world.spawn_empty();
+		let process = PtySessionProcess {
+			pid: held.pid,
+			command: held.command,
+			control: held.control,
+			typed,
+			ended: None,
+			_task: entity.run_task(move |_| pass_on(receiver)),
+		};
+		entity
+			.insert((
+				Self,
+				held.key,
+				PtySessionOwner(held.owner),
+				held.size,
+				held.log,
+				process,
+			))
+			.id()
+	}
+
 	/// Type `bytes` to the program at `session`, waiting where it has yet to
-	/// read what was typed before.
+	/// read what was typed before. Where another process holds the program, it
+	/// has the bytes once this returns.
 	///
 	/// ## Errors
-	/// Errors where the program has ended.
+	/// Errors where the program has ended, or whoever holds it is gone.
 	pub async fn write(session: &AsyncEntity, bytes: Bytes) -> Result {
-		session
-			.get::<PtySessionProcess, _>(|process| process.typed.clone())
-			.await?
-			.send(bytes)
-			.await
+		let (typed, is_replica) = session
+			.get::<PtySessionProcess, _>(|process| {
+				(process.typed.clone(), process.is_replica())
+			})
+			.await?;
+		if !is_replica {
+			return typed.send(bytes, PtyWriteAnswer(None)).await;
+		}
+		let (answer, answered) = async_channel::bounded(1);
+		typed.send(bytes, PtyWriteAnswer(Some(answer))).await?;
+		match answered.recv().await {
+			Ok(Ok(())) => OK,
+			Ok(Err(reason)) => bevybail!("{reason}"),
+			Err(_) => bevybail!("what holds the PTY session is gone"),
+		}
 	}
 
 	fn program_ended() -> BevyError {
@@ -363,17 +486,41 @@ impl PtySession {
 	}
 
 	/// Give `session`'s terminal `size`, told to its program and numbered in
-	/// its log.
+	/// its log, which has it once this returns.
 	///
 	/// ## Errors
 	/// Errors where the terminal is gone.
 	pub async fn resize(session: &AsyncEntity, size: PtySize) -> Result {
-		session
-			.with(move |mut session| Self::apply_size(&mut session, size))
-			.await?
+		let told = session
+			.with(move |mut session| -> Result<Option<PtyLogReader>> {
+				let log = session.get_or_else::<PtyLog>()?;
+				// from before it is asked, so the answer is not missed
+				let told = log.subscribe(Some(log.entries().last_seq()));
+				let is_replica =
+					session.get_or_else::<PtySessionProcess>()?.is_replica();
+				Self::apply_size(&mut session, size)?;
+				is_replica.then_some(told).xok()
+			})
+			.await??;
+		let Some(mut told) = told else { return OK };
+		while let Some(read) = told.next().await? {
+			let LogRead::Entries(entries) = read else {
+				continue;
+			};
+			for entry in entries {
+				match entry.event {
+					PtyEvent::Resized(applied) if applied == size => return OK,
+					PtyEvent::Ended(_) => return Err(Self::program_ended()),
+					_ => {}
+				}
+			}
+		}
+		Err(Self::program_ended())
 	}
 
-	/// [`resize`](Self::resize), for whoever holds the world.
+	/// [`resize`](Self::resize), for whoever holds the world. Where another
+	/// process holds the program it is asked, the session's log telling once
+	/// it has.
 	///
 	/// ## Errors
 	/// Errors as [`resize`](Self::resize) does.
@@ -383,10 +530,12 @@ impl PtySession {
 		{
 			return Err(Self::program_ended());
 		}
-		session
-			.get_or_else::<PtySessionProcess>()?
-			.control
-			.resize(size)?;
+		let process = session.get_or_else::<PtySessionProcess>()?;
+		process.control.resize(size)?;
+		if process.is_replica() {
+			// its log tells of it once it is
+			return OK;
+		}
 		session
 			.get_or_else::<PtyLog>()?
 			.push(PtyEvent::Resized(size));
@@ -406,34 +555,71 @@ impl PtySession {
 				(process.control.clone(), process.ended.clone())
 			})
 			.await?;
-		if !ended.is_closed() {
-			control.end().await?;
-			ended.recv().await.ok();
+		match ended {
+			// whoever holds it lets go of one that has ended too
+			None => control.end().await?,
+			Some(ended) if ended.is_closed() => {}
+			Some(ended) => {
+				control.end().await?;
+				ended.recv().await.ok();
+			}
 		}
 		// another asking to end it may have despawned it first
 		session.despawn().await.ok();
 		OK
 	}
 
+	/// Ends every session held here, whoever's it is, one held elsewhere left.
+	///
+	/// ## Errors
+	/// Errors where one does not end, the rest ended all the same.
+	pub async fn end_every(world: &AsyncWorld) -> Result {
+		let sessions = world
+			.with(|world: &mut World| {
+				world
+					.query::<(Entity, &PtySessionProcess)>()
+					.iter(world)
+					.filter(|(_, process)| !process.is_replica())
+					.map(|(session, _)| session)
+					.collect::<Vec<_>>()
+			})
+			.await;
+		let mut ended = OK;
+		for session in sessions {
+			ended = ended.and(Self::end(&world.entity(session)).await);
+		}
+		ended
+	}
+
 	/// System: let go of each session that ended [`KEPT`](Self::KEPT) ago.
 	fn forget_ended(
-		sessions: Populated<(Entity, &PtySessionState), With<Self>>,
+		sessions: Populated<
+			(Entity, &PtySessionState, Option<&PtySessionProcess>),
+			With<Self>,
+		>,
 		mut commands: Commands,
 	) {
 		let before = Timestamp::now() - Self::KEPT;
-		for (entity, _) in sessions.iter().filter(|(_, state)| {
-			matches!(state, PtySessionState::Ended { ended, .. } if *ended < before)
+		// a replica goes with the session it is of
+		for (entity, ..) in sessions.iter().filter(|(_, state, process)| {
+			!process.is_some_and(PtySessionProcess::is_replica)
+				&& matches!(state, PtySessionState::Ended { ended, .. } if *ended < before)
 		}) {
 			commands.entity(entity).try_despawn();
 		}
 	}
 
-	/// System: end every session as the runtime stops, before its process
+	/// System: end every session held here as the runtime stops, before its process
 	/// exits, since an exit runs no destructor.
 	fn end_all(sessions: Populated<&PtySessionProcess>) {
 		let ends = sessions
 			.iter()
-			.filter(|process| !process.ended.is_closed())
+			.filter(|process| {
+				process
+					.ended
+					.as_ref()
+					.is_some_and(|ended| !ended.is_closed())
+			})
 			.map(|process| process.control.end())
 			.collect::<Vec<_>>();
 		for ended in async_ext::block_on(async_ext::join_all(ends)) {
