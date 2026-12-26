@@ -41,8 +41,9 @@ pub(crate) struct ElevationParams {
 /// - **`deploy`** never asks a person for anything. Before its first step it
 ///   asks every declared credential whether the sealed one holds what the
 ///   declarations need, and plans the verb it gates against the stack's state
-///   (no refresh and no lock, a few seconds) when one guards a type the stack
-///   declares, for a change no stored credential may make: the apply's plan
+///   (no refresh and no lock, a few seconds), for a change no stored
+///   credential may make, the last resources of a provider the stack no
+///   longer declares included: the apply's plan
 ///   for a `deploy`, the destroy's for a `destroy`, so a teardown is judged on
 ///   the deletions it makes. Either answer refuses the run before anything is
 ///   written, naming every reason and the command with `--elevated`.
@@ -318,9 +319,10 @@ impl DeployGate {
 	}
 
 	/// Ask every declared credential where it stands, once, and plan the
-	/// gated verb on each of `stacks` that declares a type a credential held
-	/// sealed guards; a plan a stale credential cannot run counts as
-	/// protected ([`Self::unplanned`]).
+	/// gated verb on each of `stacks` that declares a resource, each change
+	/// judged by the held credentials guarding its type ([`Self::protect`]); a
+	/// plan a stale credential cannot run counts as protected
+	/// ([`Self::unplanned`]).
 	async fn assess(
 		self,
 		caller: &AsyncEntity,
@@ -375,6 +377,10 @@ impl DeployGate {
 				}
 			};
 			let declared = project.config().declared_types();
+			// nothing declared, nothing planned
+			if declared.is_empty() {
+				continue;
+			}
 			let guarding = held
 				.iter()
 				.copied()
@@ -384,9 +390,6 @@ impl DeployGate {
 						.any(|kind| assessed[*index].credential.guards(kind))
 				})
 				.collect::<Vec<_>>();
-			if guarding.is_empty() {
-				continue;
-			}
 			let changes = match self.planned_changes(&project, input).await {
 				Ok(changes) => changes,
 				Err(err) => {
@@ -410,21 +413,44 @@ impl DeployGate {
 					change.action,
 					change.address
 				);
-				for index in guarding.iter() {
-					if let Some(reason) = assessed[*index].credential.protects(
-						&change,
-						project.stack(),
-						&declared,
-					) {
-						assessed[*index].protected.push(match label {
-							Some(label) => format!("{label}: {reason}"),
-							None => reason,
-						});
-					}
-				}
+				Self::protect(
+					&mut assessed,
+					&held,
+					label.as_deref(),
+					&change,
+					project.stack(),
+					&declared,
+				);
 			}
 		}
 		assessed.xok()
+	}
+
+	/// Counts `change` against each of the `held` credentials that protects
+	/// it, its own provider's whatever `stack` still declares there: the state
+	/// may hold the last resource of a provider the declarations have left.
+	fn protect(
+		assessed: &mut [Assessed],
+		held: &[usize],
+		label: Option<&str>,
+		change: &tofu::PlannedChange,
+		stack: &ResolvedStack,
+		declared: &[&str],
+	) {
+		for index in held {
+			let one = &mut assessed[*index];
+			if !one.credential.guards(&change.resource_type) {
+				continue;
+			}
+			if let Some(reason) =
+				one.credential.protects(change, stack, declared)
+			{
+				one.protected.push(match label {
+					Some(label) => format!("{label}: {reason}"),
+					None => reason,
+				});
+			}
+		}
 	}
 
 	/// The writes the gated verb would make, planned against the stack's
@@ -1487,6 +1513,39 @@ mod test {
 			},
 			protected: protected.iter().map(ToString::to_string).collect(),
 		}
+	}
+
+	/// A stack that left a provider still answers to its credential for what
+	/// the state holds there, and to no other's.
+	///
+	/// REGRESSION: a stack moved from a function to a Worker declared nothing
+	/// at AWS, so no planned removal was judged: the function's was called
+	/// current, for a key that could not make it, and `--elevated` had nothing
+	/// to elevate.
+	#[beet_core::test]
+	fn protects_what_a_departed_provider_left() {
+		let mut held = vec![super::Assessed {
+			credential: DeployCredential::new(AwsDeployCredential),
+			..assessed(&[], &[])
+		}];
+		held.push(assessed(&[], &[]));
+		super::DeployGate::protect(
+			&mut held,
+			&[0, 1],
+			None,
+			&tofu::PlannedChange {
+				address: "aws_lambda_function.x".into(),
+				resource_type: "aws_lambda_function".into(),
+				action: "delete".into(),
+			},
+			&Stack::new(stack_name!("app")).resolve(&default()),
+			&["cloudflare_r2_bucket"],
+		);
+		held[0].blocks().xpect_true();
+		held[0].protected[0]
+			.as_str()
+			.xpect_contains("service `lambda`");
+		held[1].blocks().xpect_false();
 	}
 
 	/// A refusal names every reason of every credential that blocks, the human

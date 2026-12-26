@@ -115,7 +115,7 @@ Beetmania is also beet's live test account: `just test-atproto-live` writes to i
 
 ## The deploy
 
-`main.bsx` declares its own infrastructure: a Lambda function serving this folder out of an S3 bucket at `beetmania.beet.org`, and the atproto handle records for its two accounts. Both publish only from the production stage, so the example deploys as `--stage=prod`:
+`main.bsx` declares its own infrastructure: a Cloudflare Worker serving this folder's release out of an R2 bucket at `beetmania.beet.org`, and the atproto handle records for its two accounts. Both publish only from the production stage, so the example deploys as `--stage=prod`:
 
 ```sh
 just beetmania deploy --stage=prod

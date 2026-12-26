@@ -185,7 +185,8 @@ mod test {
 
 	/// The Worker example's `local` verb serves beetmania's published release
 	/// through the Worker under `wrangler dev`: its pages render, the browser
-	/// runtime the release ships is served, and a missing file is a `404`.
+	/// runtime the release ships is served whole, its wasm larger than any
+	/// buffering host answers, and a missing file is a `404`.
 	/// Run while `beet --entry=examples/infra/cloudflare_workers.bsx local`
 	/// serves.
 	///
@@ -212,6 +213,33 @@ mod test {
 				.unwrap()
 				.xpect_contains(expected);
 		}
+		// over the 6 MB a function's response holds, streamed from the bucket at
+		// the length it declares, which a compressed reply does not
+		let wasm =
+			Request::get(format!("{origin}/runtime/beet-ui/browser/main.wasm"))
+				.with_header_raw("accept-encoding", "identity")
+				.send()
+				.await
+				.unwrap()
+				.into_result()
+				.await
+				.unwrap();
+		wasm.headers()
+			.first_raw("content-type")
+			.unwrap()
+			.xpect_eq("application/wasm");
+		let length = wasm
+			.headers()
+			.first_raw("content-length")
+			.unwrap()
+			.parse::<usize>()
+			.unwrap();
+		let bytes = wasm.bytes().await.unwrap();
+		bytes
+			.len()
+			.xpect_eq(length)
+			.xpect_greater_than(6 * 1024 * 1024);
+		bytes.starts_with(b"\0asm").xpect_true();
 		Request::get(format!("{origin}/package/no/such.js"))
 			.send()
 			.await

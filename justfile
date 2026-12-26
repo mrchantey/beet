@@ -167,7 +167,7 @@ site-audit *args:
 # The beetmania example (`examples/beetmania`, https://beetmania.beet.org), every
 # command its entry declares: `just beetmania serve --server=http` to serve it,
 # `assets` to borrow and derive its icons, cards and images, `deploy|sync|watch
-# --stage=prod` for its lambda stack, `social deploy|probe --stage=prod` for its
+# --stage=prod` for its Worker stack, `social deploy|probe --stage=prod` for its
 # handle record and `social publish --only=blog/<slug> --announce=blog/<slug>` for its
 # blog. Prod only: its hostname and handle record publish from no other stage.
 # `infra` links the deploy verbs and `atproto` the social ones, both in the
@@ -572,6 +572,7 @@ check-runtimes:
 	cargo check -p beet-cli --bin beet --no-default-features --features infra,extra,lambda
 	cargo check -p beet-cli --bin beet --no-default-features --features aws,ssh,geoip,atproto,sqlite
 	cargo check -p beet-cli --lib --target wasm32-unknown-unknown --no-default-features --features cloudflare
+	cargo check -p beet-cli --lib --target wasm32-unknown-unknown --no-default-features --features cloudflare,atproto
 	cargo check -p beet-cli --lib --target wasm32-unknown-unknown --no-default-features --features cloudflare,sqlite,atproto,static_player
 
 check-embedded:

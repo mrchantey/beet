@@ -270,10 +270,10 @@ pub trait DeployCredentialProvider: 'static + Send + Sync {
 	/// the ones the launch loaded before them.
 	fn records(&self) -> &'static [&'static str];
 
-	/// Whether a change to the `declared` type can be one no stored credential
-	/// of this provider may make, so a stack declaring none is never planned
-	/// for the check.
-	fn guards(&self, declared: &str) -> bool;
+	/// Whether a change to the `kind` type can be one no stored credential
+	/// of this provider may make, so any other is never put to
+	/// [`protects`](Self::protects).
+	fn guards(&self, kind: &str) -> bool;
 
 	/// Why `change`, planned under `stack`, whose config declares the
 	/// `declared` types, is one no stored credential of this provider may

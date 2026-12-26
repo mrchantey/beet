@@ -30,7 +30,7 @@ the site `Layout`.
 
 `{ServePackage}` publishes this folder read-only at `/package`, the
 store the browser process reads this entry through (deployed, the public repo
-its function read the release from, which the tab boots by record), and `<ServeRuntimes>` serves
+its Worker read the release from, which the tab boots by record), and `<ServeRuntimes>` serves
 the runtime its `<Package>` declares at `/runtime`: `runtime/beet-ui/browser/` holds
 the build, at the features the `<Runtime>` names, which `just build-wasm-ui`
 provides and a deploy builds before publishing (`<WebRuntime/>`), and
@@ -54,11 +54,14 @@ copy it publishes, so nothing it writes is committed.
 
 ## The deploy
 
-The site runs on AWS Lambda behind Cloudflare at `beetmania.beet.org`, the
-`beetmania` stack. Its `<LambdaBlock>`'s hostname is a `<DnsRecord>` the
-production stage alone publishes, so the example deploys as `--stage=prod` of
-its own app; any other stage answers only at its gateway url. The deploy machinery sits behind
-`bx:cfg`, absent from a lean binary that only serves.
+The site runs on a Cloudflare Worker at `beetmania.beet.org`, the `beetmania`
+stack: `beet-cli` compiled to wasm, reading its release from the R2 bucket it
+binds and answering every file of it as the bucket streams it. The Worker's
+hostname is a `<DnsRecord>` the production stage alone publishes, a custom
+domain wrangler creates and certifies, so the example deploys as `--stage=prod`
+of its own stack; any other stage answers only at its `workers.dev` url. The
+deploy machinery sits behind `bx:cfg`, absent from a lean binary that only
+serves.
 
 The site declares the hosts its pages reach in `hosts.bsx`, its own and
 Bluesky's image CDN for a post's author avatar (`AllowedHosts`), and
@@ -72,16 +75,16 @@ Cloudflare's edge caches what the origin's `Cache-Control` allows:
 and `cache="1h"` the assets and the wasm. So everything that changes what is
 served purges this stack's hostnames from the edge (`<CloudflarePurgeCache/>`,
 never the site's, which shares the zone): the deploy and `sync` alike after
-their apply. Each publishes a version: the package compiled, released at the
+the upload. Each publishes a version: the package compiled, released at the
 version the push picks (its `<Package>` version a floor, changed content the
 next patch, an unchanged package nothing new) and published into the package
-store, then the function's environment moved onto it, so its next request
-boots the new release.
+store, then the Worker uploaded with that release pinned in its `vars`, so its
+next request boots it.
 
-    just beetmania deploy --stage=prod   # bucket, runtimes, release, function, hostname
+    just beetmania deploy --stage=prod   # bucket, runtimes, release, Worker, hostname
     just beetmania deploy --stage=prod --elevated   # ..converging this entry's deploy credentials first
     just beetmania sync --stage=prod     # release what changed, no storage layer
-    just beetmania watch --stage=prod    # tail the function's logs
+    just beetmania watch --stage=prod    # tail the Worker's logs
     just beetmania destroy --stage=prod --force
 
 ## The publication
@@ -165,9 +168,9 @@ judge or delete.
 	<Export path="hosts.bsx"/>
 	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
 	<Runtime name="beet-thin" platform="thin-web"/>
-	<!-- the server every compute deploying this package runs, the function
-	     below and the infra examples' box and task, a lambda-featured binary
-	     serving plainly anywhere but a function -->
+	<!-- the server a native compute deploying this package runs, the infra
+	     examples' function, box and task, a lambda-featured binary serving
+	     plainly anywhere but a function. The Worker below is its own build. -->
 	<Runtime name="beetmania-server" platform="linux-x64" features=["lambda", "atproto"]/>
 </Package>
 <!-- the borrowed and derived assets are gitignored, and still files of the
@@ -259,50 +262,66 @@ judge or delete.
 	<AwsAccount name="beet"/>
 	<AwsDeployCredential/>
 	<CloudflareDeployCredential/>
-	<!-- the deploy: a lambda running the release its package store serves,
+	<!-- the deploy: a Worker running the release its package store serves,
 	     at `beetmania.beet.org` -->
 	<Stack name="beetmania">
-		<LambdaBlock exec_route="serve">
-			<DnsRecord authority="beetmania.beet.org" proxied=true stage="prod"/>
-		</LambdaBlock>
-		<S3BucketBlock label="package" {PackageStoreBlock}/>
+		<!-- the package store, every release of the site, which the Worker
+		     reads through its `PACKAGE` binding. Every byte is rebuilt from
+		     the source of record, so it admits the loss rather than locking. -->
+		<R2BucketBlock bx:ref="package" label="package" accept_data_loss=true {(PackageStoreBlock, R2Binding("PACKAGE"))}/>
+		<CloudflareWorkerBlock label="site" features=["atproto"] {R2BucketRef($entity:package)}>
+			<DnsRecord authority="beetmania.beet.org" stage="prod"/>
+		</CloudflareWorkerBlock>
 		<Group bx:ref="beetmania_up">
 			<TofuApply layer="storage"/>
-			<NativeRuntime package="examples/beetmania"/>
 			<WebRuntime package="examples/beetmania"/>
 			<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={include:["fonts/FiraSans-Bold.ttf"]}/>
 			<Derive/>
 			<!-- compiled, released, and published as the release the stage serves -->
 			<PackagePush package="examples/beetmania"/>
+			<!-- the apply removes any record the custom domain now takes, then
+			     the Worker uploads with the release in its `vars` -->
 			<TofuApply/>
-			<!-- after the apply rolls the function, so the edge refills from it -->
+			<CloudflareWorkerDeployAction/>
+			<!-- after the upload, so the edge refills from the new release -->
 			<CloudflarePurgeCache/>
-			<LambdaWatch timeout="30s"/>
+			<CloudflareWatch timeout="10s"/>
 		</Group>
+		<!-- authored in convergence order, `destroy` running it backwards: the
+		     Worker first, emptying the bucket the destroy then removes -->
 		<Group bx:ref="beetmania_down">
 			<StackTeardown/>
 			<TofuDestroy/>
+			<CloudflareDestroy/>
 		</Group>
 		<DeployRoutes deploy=$entity:beetmania_up destroy=$entity:beetmania_down/>
-		<!-- a release of what changed: the deploy without its storage layer,
-		     the apply moving the function's environment onto it. Before the
-		     purge, since purging while the old environments serve re-caches
-		     them. -->
+		<!-- a release of what changed: the deploy without its storage layer.
+		     The purge follows the upload, since purging while the old release
+		     serves re-caches it. -->
 		<Route path="sync" {ExchangeSequence}>
-			<NativeRuntime package="examples/beetmania"/>
 			<WebRuntime package="examples/beetmania"/>
 			<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={include:["fonts/FiraSans-Bold.ttf"]}/>
 			<Derive/>
 			<PackagePush package="examples/beetmania"/>
 			<TofuApply/>
+			<CloudflareWorkerDeployAction/>
 			<CloudflarePurgeCache/>
 		</Route>
+		<!-- the deploy under a local `wrangler dev`, serving until it exits,
+		     with no account and no token -->
+		<Route path="local" {(ExchangeSequence, WranglerDev)}>
+			<WebRuntime package="examples/beetmania"/>
+			<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={include:["fonts/FiraSans-Bold.ttf"]}/>
+			<Derive/>
+			<PackagePush package="examples/beetmania"/>
+			<WranglerDevServe/>
+		</Route>
 		<Route path="watch" {ExchangeSequence}>
-			<LambdaWatch/>
+			<CloudflareWatch/>
 		</Route>
 	</Stack>
 	<!-- the handles and the publication: their own stack, since the handle
-	     records share nothing with the function but the zone, and only
+	     records share nothing with the Worker but the zone, and only
 	     `--stage=prod` publishes them -->
 	<Route path="social" bx:cfg="feature:atproto">
 		<Stack name="beetmania-social">

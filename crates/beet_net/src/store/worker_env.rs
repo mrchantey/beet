@@ -2,6 +2,7 @@
 //! [`worker::Env`] each invocation carries, and the request and response
 //! conversions between the runtime's types and beet's.
 use crate::prelude::*;
+use beet_core::exports::futures_lite::StreamExt;
 use beet_core::prelude::*;
 use std::cell::RefCell;
 
@@ -178,21 +179,45 @@ impl WorkerEnv {
 		worker::Request::new_with_init(url, &init)?.xok()
 	}
 
-	/// A beet [`Response`] as a [`worker::Response`]: the body bytes, the
-	/// status and the headers. An empty body is no body at all, as a `204`
+	/// A beet [`Response`] as a [`worker::Response`]: the body, the status
+	/// and the headers. A streamed body is piped as it arrives, at the length
+	/// its `content-length` declares. An empty body is no body at all, as a `204`
 	/// or `304` must be: workerd warns on a null body status carrying a
 	/// zero-length one.
 	pub async fn to_worker_response(
 		response: Response,
 	) -> Result<worker::Response> {
 		let (parts, body) = response.into_parts();
-		let bytes = body.into_bytes().await?;
-		let body = match bytes.is_empty() {
-			true => worker::ResponseBody::Empty,
-			false => worker::ResponseBody::Body(bytes.to_vec()),
-		};
-		let mut worker_response = worker::Response::from_body(body)?
-			.with_status(parts.status().as_u16());
+		let mut worker_response = match body {
+			Body::Bytes(bytes) if bytes.is_empty() => {
+				worker::Response::from_body(worker::ResponseBody::Empty)?
+			}
+			Body::Bytes(bytes) => worker::Response::from_body(
+				worker::ResponseBody::Body(bytes.to_vec()),
+			)?,
+			body => {
+				let stream = body.map(|chunk| match chunk {
+					Ok(chunk) => Ok(chunk.to_vec()),
+					Err(err) => Err(worker::Error::RustError(err.to_string())),
+				});
+				match parts
+					.headers
+					.first_raw("content-length")
+					.and_then(|length| length.parse::<u64>().ok())
+				{
+					Some(length) => {
+						let fixed = worker::worker_sys::FixedLengthStream::from(
+							worker::FixedLengthStream::wrap(stream, length),
+						);
+						worker::Response::from_body(
+							worker::ResponseBody::Stream(fixed.readable()),
+						)?
+					}
+					None => worker::Response::from_stream(stream)?,
+				}
+			}
+		}
+		.with_status(parts.status().as_u16());
 		let headers = worker_response.headers_mut();
 		for (key, values) in parts.headers.iter_all() {
 			for value in values {
