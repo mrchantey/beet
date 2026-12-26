@@ -72,7 +72,7 @@ use alloc::collections::BTreeMap;
 ///   `delete="author, role:moderator"` lets a moderator delete what another
 ///   wrote.
 /// - `labels` names another collection the package keeps itself, whose rows
-///   its moderators label in this one ([`RecordLabel`]), declaring who may as
+///   its moderators label in this one ([`LabelRow`]), declaring who may as
 ///   its `create` and `delete` and nothing more:
 ///   `<Collection name="org.beet.beetmania.messageLabel" labels="org.beet.beetmania.message" create="role:moderator" delete="role:moderator"/>`.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
@@ -248,7 +248,7 @@ impl Collection {
 	}
 
 	/// The declaration of `name`, whose records label the rows of `subject`:
-	/// the package's own and [`RecordLabel`]s, `read` the subject's once
+	/// the package's own and [`LabelRow`]s, `read` the subject's once
 	/// [filled](Collections::fill_labels).
 	fn label_decl(
 		cx: &SceneMetaContext,
@@ -589,7 +589,7 @@ pub struct CollectionDecl {
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
 	#[reflect(@OnMissing::Zero)]
 	pub typed: bool,
-	/// The collection whose rows its records label, each a [`RecordLabel`],
+	/// The collection whose rows its records label, each a [`LabelRow`],
 	/// `None` for any other.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub labels: Option<Nsid>,
@@ -663,7 +663,7 @@ impl CollectionDecl {
 	}
 
 	/// The collection `name` of the package's own whose records, each a
-	/// [`RecordLabel`], label the rows of `subject`: every verb held by the
+	/// [`LabelRow`], label the rows of `subject`: every verb held by the
 	/// package's own process alone until [`with_grant`](Self::with_grant)
 	/// extends one, `read` as its subject's is read
 	/// ([`Collections::fill_labels`]).
@@ -671,7 +671,7 @@ impl CollectionDecl {
 		Self {
 			typed: false,
 			labels: Some(subject),
-			..Self::table(name, RecordKeyKind::Any, RecordLabel::fields())
+			..Self::table(name, RecordKeyKind::Any, LabelRow::fields())
 		}
 	}
 
