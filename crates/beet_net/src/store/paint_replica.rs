@@ -15,7 +15,7 @@ pub struct PaintReplica;
 
 impl PaintReplica {
 	/// What every item's key starts with.
-	pub const PREFIX: &'static str = "beet:replica:";
+	pub const PREFIX: &'static str = "beet:paint:";
 
 	/// What the key of the item naming the partition of a database its user's
 	/// records are in starts with, the database's name after it. There while
@@ -28,12 +28,54 @@ impl PaintReplica {
 
 	/// The place of the row at `key` in `table` of `database`, naming it here
 	/// and in a [`RecordsMark`].
-	pub fn place(database: &str, table: &str, key: &TableKey) -> SmolStr {
+	pub fn place(
+		database: &str,
+		table: &str,
+		key: impl core::fmt::Display,
+	) -> SmolStr {
 		format!("{database}/{table}/{key}").into()
 	}
 
+	/// The name the places in `partition` of `database` start with.
+	fn partitioned(database: &str, partition: &str) -> String {
+		format!("{database}@{partition}")
+	}
+
+	/// The item naming the partition of `database` its user's records are in.
+	fn partition_item(database: &str) -> String {
+		format!("{}{database}", Self::PARTITION)
+	}
+
+	/// How a page's script names what is here, each format the one above:
+	/// `partitionOf` the partition of a database its user's records are in,
+	/// empty for a visitor, and `itemOf` the item a row is copied to.
+	///
+	/// ```
+	/// # use beet_net::prelude::*;
+	/// assert!(PaintReplica::script().contains(
+	/// 	"`beet:paint:${partition?`${database}@${partition}`:database}/${table}/${key}`"
+	/// ));
+	/// ```
+	pub fn script() -> String {
+		format!(
+			"const partitionOf=database=>localStorage.getItem(`{}`)??\"\";\n\
+			 const itemOf=(database,table,key)=>{{\
+			 const partition=partitionOf(database);\
+			 return`{}`}};",
+			Self::partition_item("${database}"),
+			Self::item(&Self::place(
+				&format!(
+					"${{partition?`{}`:database}}",
+					Self::partitioned("${database}", "${partition}")
+				),
+				"${table}",
+				"${key}"
+			)),
+		)
+	}
+
 	/// Whether a script holds `value` whole: it has one number, exact to 53
-	/// bits and finite, and no bytes.
+	/// bits and finite, and no bytes. `isPortable` to the thin web runtime.
 	pub fn is_portable(value: &Value) -> bool {
 		const MAX_SAFE: u64 = (1 << 53) - 1;
 		match value {
@@ -66,7 +108,7 @@ impl PaintReplica {
 		let Some(storage) = Self::storage() else {
 			return;
 		};
-		let item = format!("{}{database}", Self::PARTITION);
+		let item = Self::partition_item(database);
 		let partition = partition.map(PartitionId::as_str);
 		if storage.get_item(&item).ok().flatten().as_deref() == partition {
 			return;
@@ -268,7 +310,7 @@ impl PaintClaims {
 			return Ok(false);
 		}
 		if table != PatchRecord::COLLECTION.as_str() {
-			// my home's record of a component's fields
+			// the user's home record of a component's fields
 			return self
 				.components
 				.iter()
@@ -347,6 +389,16 @@ impl PaintedTableStore {
 		}
 	}
 
+	/// [These tables](Self::new) as a store.
+	pub fn over(inner: TableStore, claims: PaintClaims) -> TableStore {
+		TableStore::new(LayeredTables(Self::new(inner, claims)))
+	}
+
+	/// The browser's database keeping them, if one does.
+	fn browser_database(&self) -> Option<SmolStr> {
+		self.inner.provider().browser_database()
+	}
+
 	/// Whether `store`, designated a user's in `world`, is yet to be landed as
 	/// one of these, which lands it again. Never in a world holding no
 	/// [`PaintClaims`], which lands none.
@@ -378,7 +430,7 @@ impl PaintedTableStore {
 			return;
 		};
 		if Self::is_due(entity.world(), &store) {
-			entity.insert(TableStore::new(Self::new(store, claims)));
+			entity.insert(Self::over(store, claims));
 			return;
 		}
 		let landed = PaintedTables(store.identity());
@@ -404,7 +456,7 @@ impl PaintedTableStore {
 	fn database(&self) -> SmolStr {
 		match (self.browser_database(), &self.partition) {
 			(Some(database), Some(partition)) => {
-				format!("{database}@{partition}").into()
+				PaintReplica::partitioned(&database, partition.as_str()).into()
 			}
 			(Some(database), None) => database,
 			(None, _) => self.inner.describe().into(),
@@ -554,36 +606,10 @@ pub(crate) fn paint_user_tables<T: Component>(
 	OK
 }
 
-impl StoreBackend for PaintedTableStore {
-	fn id(&self) -> &'static str { self.inner.provider().id() }
-	fn describe(&self) -> String { self.inner.describe() }
-	fn region(&self) -> Option<String> { self.inner.provider().region() }
-	fn browser_database(&self) -> Option<SmolStr> {
-		self.inner.provider().browser_database()
-	}
-	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
-		self.inner.provider().store_exists()
-	}
-	fn store_create(&self) -> SendBoxedFuture<Result> {
-		self.inner.provider().store_create()
-	}
-	fn store_remove(&self) -> SendBoxedFuture<Result> {
-		let this = self.clone();
-		Box::pin(async move {
-			this.inner.store_remove().await?;
-			this.reconcile().await?;
-			RecordsChannel::announce();
-			OK
-		})
-	}
-}
+impl TableLayer for PaintedTableStore {
+	fn inner(&self) -> &TableStore { &self.inner }
 
-impl TableProvider for PaintedTableStore {
-	fn box_clone_table(&self) -> Box<dyn TableProvider> {
-		Box::new(self.clone())
-	}
-
-	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {
+	fn partition(&self, id: &PartitionId) -> Result<Self> {
 		Self {
 			inner: self.inner.partition(id)?,
 			claims: self.claims.clone(),
@@ -592,78 +618,12 @@ impl TableProvider for PaintedTableStore {
 				None => id.clone(),
 			}),
 		}
-		.xmap(|painted| Box::new(painted) as Box<dyn TableProvider>)
 		.xok()
 	}
 
 	fn painted(&self) -> Option<PaintedTableStore> { Some(self.clone()) }
 
-	fn supports(&self, capability: Capability) -> bool {
-		self.inner.supports(capability)
-	}
-
-	fn holds_blob(&self, event: &BlobEvent) -> bool {
-		self.inner.holds_blob(event)
-	}
-
-	fn get_row(
-		&self,
-		table: &TableSpec,
-		key: &TableKey,
-	) -> SendBoxedFuture<Result<Option<StoredRow>>> {
-		self.inner.provider().get_row(table, key)
-	}
-
-	fn put_row(
-		&self,
-		table: &TableSpec,
-		row: StoredRow,
-		precondition: Precondition,
-	) -> SendBoxedFuture<Result> {
-		let this = self.clone();
-		let table = table.clone();
-		Box::pin(async move {
-			this.inner
-				.provider()
-				.put_row(&table, row.clone(), precondition)
-				.await?;
-			this.written(vec![(table.name, row.key().clone(), Some(row))])
-				.await;
-			OK
-		})
-	}
-
-	fn remove_row(
-		&self,
-		table: &TableSpec,
-		key: &TableKey,
-		precondition: Precondition,
-	) -> SendBoxedFuture<Result> {
-		let this = self.clone();
-		let (table, key) = (table.clone(), key.clone());
-		Box::pin(async move {
-			this.inner
-				.provider()
-				.remove_row(&table, &key, precondition)
-				.await?;
-			this.written(vec![(table.name, key, None)]).await;
-			OK
-		})
-	}
-
-	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
-		self.inner.provider().tables()
-	}
-
-	fn scan_rows(
-		&self,
-		table: &TableSpec,
-		scan: Scan,
-	) -> SendBoxedFuture<Result<ScanPage>> {
-		self.inner.provider().scan_rows(table, scan)
-	}
-
-	fn apply(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {
+	fn land(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {
 		let this = self.clone();
 		Box::pin(async move {
 			if writes.is_empty() {
@@ -685,38 +645,14 @@ impl TableProvider for PaintedTableStore {
 		})
 	}
 
-	fn expire_rows(
-		&self,
-		table: &TableSpec,
-		keys: Vec<TableKey>,
-	) -> SendBoxedFuture<Result> {
+	fn remove(&self) -> SendBoxedFuture<Result> {
 		let this = self.clone();
-		let table = table.clone();
 		Box::pin(async move {
-			this.inner
-				.provider()
-				.expire_rows(&table, keys.clone())
-				.await?;
-			let written = keys
-				.into_iter()
-				.map(|key| (table.name.clone(), key, None))
-				.collect();
-			this.written(written).await;
+			this.inner.store_remove().await?;
+			this.reconcile().await?;
+			RecordsChannel::announce();
 			OK
 		})
-	}
-
-	fn call(&self, request: Request) -> SendBoxedFuture<Result<Response>> {
-		self.inner.provider().call(request)
-	}
-
-	fn scan_index(
-		&self,
-		table: &TableSpec,
-		index: &TableIndex,
-		scan: IndexScan,
-	) -> SendBoxedFuture<Result<ScanPage>> {
-		self.inner.provider().scan_index(table, index, scan)
 	}
 }
 
@@ -762,10 +698,10 @@ mod test {
 	/// each write to sync it, or it would be landed as another over them.
 	#[beet_core::test]
 	fn a_layer_over_them_copies() {
-		let tables = TableStore::new(PaintedTableStore::new(
+		let tables = PaintedTableStore::over(
 			TableStore::new(InMemoryTableStore::new()),
 			claims(),
-		));
+		);
 		TableWrites::of(tables)
 			.0
 			.provider()
@@ -786,15 +722,32 @@ mod test {
 			.map(|_| {
 				let mut entity = world.entity_mut(entity);
 				entity.remove::<TableStore>();
-				entity.insert(TableStore::new(PaintedTableStore::new(
+				entity.insert(PaintedTableStore::over(
 					TableStore::new(InMemoryTableStore::new()),
 					claims(),
-				)));
+				));
 				PaintedTableStore::land(entity, claims());
 				world.query_once::<&PaintedTables>()[0].0
 			})
 			.collect::<HashSet<_>>();
 		landed.len().xpect_eq(64);
+	}
+
+	/// REGRESSION: a user's records kept in their account's repo were refused
+	/// in a browser, whose copying tables did not say that they hold records
+	/// alone.
+	#[beet_core::test]
+	fn a_repo_that_copies_holds_records_alone() {
+		let repo = EmulatorPds::new(
+			Did::parse(EmulatorPds::TEST_DID).unwrap(),
+			BlobStore::temp(),
+		);
+		PaintedTableStore::over(
+			TableStore::new(PdsTableStore::new(Pds::new(repo))),
+			claims(),
+		)
+		.is_records_only()
+		.xpect_true();
 	}
 
 	/// A row is copied or marked and never both, by whether the page shows
@@ -842,7 +795,7 @@ mod test {
 			.xpect_eq(marked);
 	}
 
-	/// My home's record of a claimed field is copied, the rows kept about
+	/// The user's home record of a claimed field is copied, the rows kept about
 	/// records nowhere, nor a row that is gone, and one too long to be read
 	/// before a paint is left for the store to show.
 	#[beet_core::test]
@@ -968,7 +921,7 @@ mod browser_test {
 	#[beet_core::test(browser)]
 	async fn follows_each_write() {
 		let name = "beet-test-painted-writes";
-		let tables = TableStore::new(painted(name, &[COUNTER]));
+		let tables = TableStore::new(LayeredTables(painted(name, &[COUNTER])));
 		let mut told = RecordsChannel::listen().unwrap().unwrap();
 		let (shown, hidden) = (patch(COUNTER, 1), patch(OTHER, 1));
 		for row in [&shown, &hidden] {
@@ -1022,7 +975,7 @@ mod browser_test {
 			shown.len().xpect_eq(2);
 			listed.is_empty().xpect_true();
 		}
-		page.store_remove().await.unwrap();
+		page.remove().await.unwrap();
 		copies(name).await.xpect_eq(default());
 	}
 
@@ -1033,7 +986,7 @@ mod browser_test {
 		let name = "beet-test-painted-partition";
 		let account = "did:plc:xfhml5eyathkdgloyiresv4d";
 		let row = patch(COUNTER, 1);
-		let visitor = TableStore::new(painted(name, &[COUNTER]));
+		let visitor = TableStore::new(LayeredTables(painted(name, &[COUNTER])));
 		let tables = visitor.partition(account).unwrap();
 		tables
 			.put(PATCHES.as_str(), row.clone(), Precondition::Any)
