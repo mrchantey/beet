@@ -13,6 +13,7 @@
 //!   components in, read by markdown and plain text alike.
 //! - `structured_parser`: json, toml and postcard.
 //! - `plain_text_parser` and `script_parser`: text and javascript.
+//! - [`rust`] (`rust`): Rust source as its symbols.
 //! - `fence_params`: what a markdown fence becomes, and its params.
 #[cfg(doc)]
 use crate::prelude::*;
@@ -25,6 +26,8 @@ mod frontmatter;
 #[cfg(feature = "markdown")]
 mod markdown;
 mod plain_text_parser;
+#[cfg(feature = "rust")]
+pub mod rust;
 mod script_parser;
 mod structured_parser;
 
@@ -36,5 +39,7 @@ pub use frontmatter::*;
 #[cfg(feature = "markdown")]
 pub use markdown::*;
 pub use plain_text_parser::*;
+#[cfg(feature = "rust")]
+pub use rust::*;
 pub use script_parser::*;
 pub use structured_parser::*;

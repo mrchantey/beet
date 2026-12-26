@@ -6,7 +6,7 @@
 //!
 //! ```mermaid
 //! flowchart TD
-//!     page["a review's page, ReviewForm"] -->|POST| route["AnswerReview, same origin only"]
+//!     page["a review's page, ReviewForm"] -->|POST| route["AnswerReview, the operator only"]
 //!     window["a session's window, SessionDecisions"] -->|Submit| answer
 //!     route --> answer["Answer::write"]
 //!     answer --> check{"a started plan, its open review, an option it offers"}
@@ -84,16 +84,16 @@ pub fn ReviewForm(
 /// ```
 ///
 /// What a page may write is checked here, never trusted to the page: a
-/// browser's request from another site is refused ([`SameOrigin`]), and the
-/// rest as [`Answer::write`] checks it. It authenticates nobody, so a device
-/// that reaches the server answers as the operator.
+/// request that is not the operator's, or that another site's page sent, is
+/// refused ([`OperatorOnly`]), and the rest as [`Answer::write`] checks it.
+/// A browser answers once signed in through an [`OperatorLogin`] above.
 ///
 /// The factory is the folder of this runtime's [`RunnerSessions`], else the
 /// process's own.
 #[action]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(HttpMethod = HttpMethod::Post)]
+#[require(HttpMethod = HttpMethod::Post, OperatorOnly)]
 pub async fn AnswerReview(
 	/// The started plan, its folder's name.
 	#[param]
@@ -118,7 +118,6 @@ pub async fn AnswerReview(
 	send: bool,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	SameOrigin::check(cx.input.request_parts())?;
 	let answer = Answer {
 		plan,
 		review,
@@ -618,16 +617,17 @@ mod test {
 			.await
 	}
 
-	/// The form `body` posted from the page, as a browser posts it.
+	/// The form `body` posted from the page, as the operator's browser posts
+	/// it.
 	async fn post(world: &mut World, root: Entity, body: &str) -> Response {
 		world
 			.entity_mut(root)
-			.exchange(
+			.exchange(Operator::stamp(
 				Request::post("/answer")
 					.with_header_raw("sec-fetch-site", "same-origin")
 					.with_content_type(MediaType::FormUrlEncoded)
 					.with_body(body.to_string()),
-			)
+			))
 			.await
 	}
 
@@ -730,7 +730,7 @@ mod test {
 
 	/// The page writes the reply of the open review alone: another plan, a
 	/// path, another review, an option the summary does not offer, another
-	/// site's page and a review already answered are each refused, and no
+	/// site's page, a browser not signed in and a review already answered are each refused, and no
 	/// file is written.
 	#[beet_core::test]
 	async fn a_write_to_any_other_path_is_refused() {
@@ -784,18 +784,26 @@ mod test {
 		] {
 			post(&mut world, root, body).await.status().xpect_eq(status);
 		}
-		// another site's page
+		let answer = |site: &str| {
+			Request::post("/answer")
+				.with_header_raw("sec-fetch-site", site)
+				.with_content_type(MediaType::FormUrlEncoded)
+				.with_body("plan=chat&review=1-words&decision=1&option=a")
+		};
+		// another site's page, sent by the operator's own browser
 		world
 			.entity_mut(root)
-			.exchange(
-				Request::post("/answer")
-					.with_header_raw("sec-fetch-site", "cross-site")
-					.with_content_type(MediaType::FormUrlEncoded)
-					.with_body("plan=chat&review=1-words&decision=1&option=a"),
-			)
+			.exchange(Operator::stamp(answer("cross-site")))
 			.await
 			.status()
 			.xpect_eq(StatusCode::FORBIDDEN);
+		// a browser that never signed in
+		world
+			.entity_mut(root)
+			.exchange(answer("same-origin"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::UNAUTHORIZED);
 		// a link, which writes nothing
 		world
 			.entity_mut(root)

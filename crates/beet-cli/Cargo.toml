@@ -397,6 +397,8 @@ beet = { workspace = true, features = [
 	# records.
 	"cloudflare_dns",
 	"webdriver",
+	# the Rust sources `beet concept-diff` reads
+	"rust",
 	# the `serve` command spawns and serves a no-code BSX site
 	"http_server",
 	# fenced code blocks in served/presented decks render highlighted
