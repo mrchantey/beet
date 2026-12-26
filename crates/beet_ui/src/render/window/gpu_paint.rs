@@ -200,6 +200,7 @@ fn extract_lists(
 	mut lists: Local<HashMap<MainEntity, ExtractedList>>,
 	mut commands: Commands,
 ) {
+	let costs = main_world.get_resource::<SurfaceCosts>().cloned();
 	let surfaces =
 		surfaces.get_or_insert_with(|| ListedSurfaces::new(&mut main_world));
 	let mut gone = core::mem::take(&mut *lists);
@@ -213,6 +214,7 @@ fn extract_lists(
 			lists.extend(before.map(|before| (entity, before)));
 			continue;
 		}
+		let start = Instant::now();
 		buffer.take_damage();
 		// the textures drawn before, taken up again by what still draws them
 		let mut before = before
@@ -259,6 +261,9 @@ fn extract_lists(
 		commands.entity(render_entity).insert(GpuPaint {
 			frames: presenter.frames().clone(),
 		});
+		if let Some(costs) = &costs {
+			costs.add(|costs| costs.upload += start.elapsed());
+		}
 	}
 	for list in gone.into_values() {
 		remove_nodes(&mut nodes, list.nodes, &mut commands);

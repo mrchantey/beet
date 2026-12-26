@@ -173,7 +173,7 @@ impl PixelBuffer {
 			let mut raster = Self::new(self.size, PixelFormat::Rgb888);
 			raster.paper = self.paper;
 			if let Some(list) = &self.painted {
-				raster.paint(list.clone(), &mut default());
+				raster.paint(list.clone(), &mut default(), None);
 			}
 			return raster.to_rgba();
 		}
@@ -206,15 +206,19 @@ impl PixelBuffer {
 		&mut self,
 		list: DisplayList,
 		scratch: &mut PaintScratch,
+		costs: Option<&SurfaceCosts>,
 	) {
 		if self.is_unbounded() {
 			return;
 		}
 		let surface = IRect::from_corners(IVec2::ZERO, self.size.as_ivec2());
+		let start = Instant::now();
 		let damage = match &self.painted {
 			Some(painted) => list.damage(painted, surface),
 			None => vec![surface],
 		};
+		let damaged = start.elapsed();
+		let start = Instant::now();
 		if self.is_rastered {
 			let mut canvas =
 				Canvas::new(&mut self.bytes, self.size, self.format);
@@ -224,6 +228,13 @@ impl PixelBuffer {
 					canvas.draw(paint, region, scratch);
 				}
 			}
+		}
+		if let Some(costs) = costs {
+			costs.add(|costs| {
+				costs.damage += damaged;
+				costs.raster += start.elapsed();
+				costs.regions += damage.len();
+			});
 		}
 		self.damage.extend(damage);
 		self.painted = Some(list);
