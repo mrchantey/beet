@@ -17,7 +17,7 @@ use core::fmt;
 /// limit.exceeded_by("beet").xpect_none();
 /// limit.exceeded_by("beets").unwrap().utf16.xpect_eq(5);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 #[reflect(Debug, Default, PartialEq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]

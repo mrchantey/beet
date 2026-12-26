@@ -4,7 +4,7 @@
 //! resolves its two kinds of edge: a [`SchemaRef::Def`] by the shape's public
 //! id, and a [`SchemaRef::Document`] by where the document declaring its
 //! fields stands. A Rust type needs no entry, reflection deriving its schema
-//! where no entry stands in for it ([`SchemaResolver::type_schema`]).
+//! where no entry stands in for it ([`SchemaResolver::def_schema`]).
 //!
 //! References may resolve asynchronously (a document whose scene is still
 //! being read), so one not yet answered defers to [`ValueSchema::Any`] rather
@@ -222,9 +222,8 @@ impl SchemaRegistry {
 	}
 
 	/// Whether a package names the document at `path` and its record has not
-	/// landed, so its schema arrives with its scene record rather than by
-	/// reading its source.
-	pub fn is_a_package_document(&self, path: &FwdPath) -> bool {
+	/// landed, so its schema arrives with that.
+	pub fn is_awaited(&self, path: &FwdPath) -> bool {
 		self.located.iter().any(|(key, located)| {
 			key.package.is_some()
 				&& &key.path == path
@@ -308,7 +307,7 @@ impl SchemaRegistry {
 			ValueSchema::Struct(struct_schema) => {
 				ValueSchema::Struct(StructSchema {
 					name: struct_schema.name.clone(),
-					description: None,
+					description: struct_schema.description.clone(),
 					allow_additional: struct_schema.allow_additional,
 					fields: struct_schema
 						.fields
@@ -327,7 +326,7 @@ impl SchemaRegistry {
 			}
 			ValueSchema::Tuple(tuple) => ValueSchema::Tuple(TupleSchema {
 				name: tuple.name.clone(),
-				description: None,
+				description: tuple.description.clone(),
 				fields: tuple
 					.fields
 					.iter()
@@ -340,7 +339,7 @@ impl SchemaRegistry {
 			}),
 			ValueSchema::Enum(enum_schema) => ValueSchema::Enum(EnumSchema {
 				name: enum_schema.name.clone(),
-				description: None,
+				description: enum_schema.description.clone(),
 				variants: enum_schema
 					.variants
 					.iter()
@@ -406,7 +405,7 @@ mod test {
 		let resolver = SchemaResolver::new(&registry, &types);
 		for def in [DefId::of::<Name>(), DefId::of::<Value>()] {
 			resolver
-				.type_schema(&def)
+				.def_schema(&def)
 				.unwrap()
 				.into_owned()
 				.xpect_eq(ValueSchema::String(default()));
@@ -589,5 +588,26 @@ mod test {
 			.await
 			.is_empty()
 			.xpect_false();
+	}
+
+	/// What a group says of itself resolves with it, so a form showing it
+	/// follows an edit.
+	#[crate::test]
+	fn a_resolved_shape_keeps_its_description() {
+		let item = def_id!("com.example.todo#item");
+		let mut registry = SchemaRegistry::default();
+		registry.insert(
+			item.clone(),
+			ValueSchema::Struct(StructSchema {
+				description: Some("What to do".into()),
+				..default()
+			}),
+		);
+		registry
+			.resolve(&ValueSchema::reference(item))
+			.description()
+			.unwrap()
+			.as_str()
+			.xpect_eq("What to do");
 	}
 }

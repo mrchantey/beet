@@ -84,26 +84,11 @@ impl DocumentSchema {
 		subject: &str,
 		value: &mut Value,
 	) -> Result {
-		let found = self
-			.schema
+		self.schema
 			.resolve(resolver)?
 			.validate_stored_in(resolver, value)
-			.await;
-		if !found.refused.is_empty() {
-			bevybail!(
-				"{subject} does not match its schema:\n{}",
-				found
-					.refused
-					.iter()
-					.map(ToString::to_string)
-					.collect::<Vec<_>>()
-					.join("\n")
-			);
-		}
-		for key in &found.undeclared {
-			warn!("{subject} holds `{key}`, which its schema does not declare");
-		}
-		OK
+			.await
+			.check(subject)
 	}
 
 	/// Assert the field at `path` accepts a value of type `T`.

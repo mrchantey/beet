@@ -661,8 +661,8 @@ impl RecordWriter {
 	}
 
 	/// Refuse a record the collection's fields refuse, a key they do not
-	/// declare too unless the record `held` has it, ie of a field since
-	/// removed.
+	/// declare too unless the record `held` has it as it is, ie of a field
+	/// since removed, wherever in its list the item holding it now stands.
 	pub(super) async fn validate(
 		&self,
 		record: &StoredRecord,
@@ -674,9 +674,11 @@ impl RecordWriter {
 		let mut errors = fields.validate(&mut record.value.clone()).await;
 		errors.retain(|error| {
 			!(error.undeclared
-				&& held.is_some_and(|held| {
-					held.value.get_path(&error.path).is_some()
-				}))
+				&& held.zip(record.value.get_path(&error.path)).is_some_and(
+					|(held, value)| {
+						Self::is_held(&held.value, &error.path, value)
+					},
+				))
 		});
 		match errors.is_empty() {
 			true => self.check_label(record),
@@ -690,6 +692,20 @@ impl RecordWriter {
 					.collect::<Vec<_>>()
 					.join("; ")
 			),
+		}
+	}
+
+	/// Whether `held` holds `value` at `path`, any item of a list standing
+	/// for the one it names.
+	fn is_held(held: &Value, path: &[FieldSegment], value: &Value) -> bool {
+		match (path, held) {
+			([], held) => held == value,
+			([FieldSegment::ArrayIndex(_), rest @ ..], Value::List(items)) => {
+				items.iter().any(|item| Self::is_held(item, rest, value))
+			}
+			([segment, rest @ ..], held) => held
+				.get_path(core::slice::from_ref(segment))
+				.is_some_and(|held| Self::is_held(held, rest, value)),
 		}
 	}
 
@@ -1351,6 +1367,77 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("weather");
+	}
+
+	/// A key of a list's item since removed is kept wherever the item moves,
+	/// and never brought to another.
+	#[beet_core::test]
+	async fn an_undeclared_key_moves_with_its_item() {
+		let decl = |fields: Option<ValueSchema>| CollectionDecl {
+			fields,
+			..decl(
+				"org.beet.beetmania.note",
+				["anyone", "anyone", "anyone"],
+				&[("lines", "anyone")],
+			)
+		};
+		let lines = ValueSchema::Struct(StructSchema {
+			fields: vec![NamedFieldSchema::new(
+				"lines",
+				ValueSchema::List(ListSchema {
+					item: Box::new(ValueSchema::Struct(StructSchema {
+						fields: vec![NamedFieldSchema::new(
+							"text",
+							ValueSchema::String(default()),
+						)],
+						..default()
+					})),
+					..default()
+				}),
+			)],
+			..default()
+		});
+		let store = store();
+		RecordWriter::new(store.clone(), decl(None), ada())
+			.apply(
+				&key(),
+				vec![RecordOp::Create {
+					value: value!({ "lines": [
+						{ "text": "a" },
+						{ "text": "b", "mood": "glad" }
+					] }),
+				}],
+				None,
+			)
+			.await
+			.unwrap();
+		let writer = RecordWriter::new(store, decl(Some(lines)), ada());
+		let moved = value!([{ "text": "b", "mood": "glad" }, { "text": "a" }]);
+		writer
+			.apply(
+				&key(),
+				vec![RecordOp::Set {
+					value: value!({ "lines": moved.clone() }),
+				}],
+				None,
+			)
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.xpect_eq(value!({ "lines": moved }));
+		writer
+			.apply(
+				&key(),
+				vec![RecordOp::Set {
+					value: value!({ "lines": [{ "text": "a", "mood": "sad" }] }),
+				}],
+				None,
+			)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("mood");
 	}
 
 	#[beet_core::test]

@@ -412,7 +412,7 @@ impl Resolve<'_> {
 		if *def == DefId::of::<Value>() {
 			return None;
 		}
-		self.resolver.type_schema(def).ok().map(Cow::into_owned)
+		self.resolver.def_schema(def).ok().map(Cow::into_owned)
 	}
 
 	/// Remove the component `def` from `entity`, shadowing every earlier
@@ -783,9 +783,7 @@ impl SetMerge<'_, '_> {
 						MapSchema::Uniform { value } => Some((**value).clone()),
 						MapSchema::Keyed => DefId::parse(&key)
 							.ok()
-							.and_then(|def| {
-								self.resolver.type_schema(&def).ok()
-							})
+							.and_then(|def| self.resolver.def_schema(&def).ok())
 							.map(Cow::into_owned),
 					};
 					path.push(key.clone());

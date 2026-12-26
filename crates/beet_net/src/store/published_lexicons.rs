@@ -1,4 +1,4 @@
-//! [`CollectionLexicons`]: the lexicons of collections and shapes another
+//! [`PublishedLexicons`]: the lexicons of collections and shapes another
 //! package or app defined, read once and kept.
 #[cfg(feature = "atproto")]
 use crate::prelude::*;
@@ -16,7 +16,7 @@ use bevy::platform::sync::Mutex;
 /// A lexicon given up front ([`with_lexicon`](Self::with_lexicon)) stands in
 /// for the account publishing it, ie a local fixture for another account.
 #[derive(Debug, Default, Clone, Resource)]
-pub struct CollectionLexicons {
+pub struct PublishedLexicons {
 	/// Each lexicon read, by NSID.
 	cache: Arc<Mutex<HashMap<Nsid, CachedLexicon>>>,
 	/// Whether only the lexicons given are read.
@@ -31,7 +31,7 @@ struct CachedLexicon {
 	doc: LexiconDoc,
 }
 
-impl CollectionLexicons {
+impl PublishedLexicons {
 	/// Lexicons that fetch nothing, answering only those given.
 	pub fn offline() -> Self {
 		Self {
@@ -152,7 +152,7 @@ mod test {
 
 	#[beet_core::test]
 	async fn reads_a_given_lexicon_and_refuses_a_missing_one() {
-		let lexicons = CollectionLexicons::offline().with_lexicon(profile());
+		let lexicons = PublishedLexicons::offline().with_lexicon(profile());
 		let profile = Nsid::parse("app.bsky.actor.profile").unwrap();
 		lexicons
 			.record_schema(&profile)
@@ -163,7 +163,7 @@ mod test {
 		lexicons.cid(&profile).unwrap().xpect_eq(
 			AtprotoValue::from_serde(&self::profile()).unwrap().cid(),
 		);
-		CollectionLexicons::offline()
+		PublishedLexicons::offline()
 			.record_schema(&Nsid::parse("com.example.nothing").unwrap())
 			.await
 			.unwrap_err()

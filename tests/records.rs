@@ -950,7 +950,7 @@ mod terminal_only {
 			host.goto("/").await;
 			let world = host.app.world_mut();
 			world.insert_resource(
-				CollectionLexicons::default()
+				PublishedLexicons::default()
 					.with_lexicon(Self::lexicon(
 						"app.bsky.actor.profile",
 						"displayName",
@@ -1155,7 +1155,7 @@ mod terminal_only {
 						PackageLoader::local_pds(&planner),
 					)
 					.with_lexicons(
-						CollectionLexicons::offline().with_lexicon(lexicon),
+						PublishedLexicons::offline().with_lexicon(lexicon),
 					)
 					.compile(&planner, &fwd_path!("main.bsx"))
 					.await?;

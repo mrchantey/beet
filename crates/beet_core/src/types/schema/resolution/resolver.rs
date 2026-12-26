@@ -30,6 +30,26 @@ pub struct SchemaResolver<'a> {
 	/// Whether a document not in hand is still loading rather than missing,
 	/// for a check that sees one document and defers the rest.
 	defer_documents: bool,
+	/// The shape named by a def id the walk is within, so one naming itself
+	/// resolves with no registry.
+	within: Option<&'a SchemaScope<'a>>,
+}
+
+/// A struct named by its def id that a walk is within, and the one around
+/// that.
+#[derive(Clone, Copy)]
+pub(crate) struct SchemaScope<'a> {
+	schema: &'a ValueSchema,
+	around: Option<&'a SchemaScope<'a>>,
+}
+
+impl<'a> SchemaScope<'a> {
+	fn find(&self, def: &DefId) -> Option<&'a ValueSchema> {
+		match self.schema.name().is_some_and(|name| name == def.as_str()) {
+			true => Some(self.schema),
+			false => self.around?.find(def),
+		}
+	}
 }
 
 /// What a [`SchemaRef`] names, as [`SchemaResolver::lookup`] finds it.
@@ -43,7 +63,7 @@ pub enum SchemaLookup<'a> {
 	/// No such document, or one declaring no field.
 	Missing,
 	/// A chain of references reaching itself with no composite between,
-	/// `A`'s root naming `B`'s naming `A`.
+	/// `A`'s root naming `B`'s naming `A`, or a nullable `A`.
 	Cyclic,
 }
 
@@ -66,8 +86,8 @@ impl core::fmt::Debug for SchemaResolver<'_> {
 	}
 }
 
-/// Bound on a chain of [`SchemaRef::Def`] hops, so a cyclic graph
-/// (`A -> B -> A`) terminates rather than looping.
+/// Bound on a chain of references with no composite between, so a cyclic
+/// graph (`A -> B -> A`) terminates rather than looping.
 const MAX_REFERENCE_HOPS: usize = 64;
 
 impl<'a> SchemaResolver<'a> {
@@ -79,6 +99,7 @@ impl<'a> SchemaResolver<'a> {
 			def_ids: None,
 			package: None,
 			defer_documents: false,
+			within: None,
 		}
 	}
 
@@ -93,6 +114,22 @@ impl<'a> SchemaResolver<'a> {
 	/// document that defers the rest to the compile.
 	pub fn deferring_documents(mut self) -> Self {
 		self.defer_documents = true;
+		self
+	}
+
+	/// The scope of a walk entering `schema`, a struct.
+	pub(crate) fn scope(&self, schema: &'a ValueSchema) -> SchemaScope<'a> {
+		SchemaScope {
+			schema,
+			around: self.within,
+		}
+	}
+
+	/// Resolve a def id nothing registers against the shapes the walk is
+	/// within, `scope` the innermost: a shape naming itself holds its own
+	/// reference, whether or not a registry holds the shape.
+	pub(crate) fn within(mut self, scope: &'a SchemaScope<'a>) -> Self {
+		self.within = Some(scope);
 		self
 	}
 
@@ -131,23 +168,63 @@ impl<'a> SchemaResolver<'a> {
 	/// Self-recursion is *not* a cycle: a schema reaches its own reference only
 	/// by descending into data, which is finite.
 	pub fn schema(&self, def: &DefId) -> Option<&'a ValueSchema> {
-		self.lookup_def(def).found()
+		self.settle(self.registered_def(def)).found()
 	}
 
-	/// Follow `def` through the schema registry to a shape that is no
-	/// reference to another def.
-	fn lookup_def(&self, def: &DefId) -> SchemaLookup<'a> {
-		let Some(registry) = self.schemas else {
-			return SchemaLookup::Loading;
+	/// The schema registered under `def`, else the shape around this walk
+	/// `def` names.
+	fn registered_def(&self, def: &DefId) -> SchemaLookup<'a> {
+		self.schemas
+			.and_then(|schemas| schemas.get(def))
+			.or_else(|| self.within?.find(def))
+			.map(SchemaLookup::Found)
+			.unwrap_or(SchemaLookup::Loading)
+	}
+
+	/// The fields the document at `path` declares, one not in hand loading
+	/// where this resolver defers it.
+	fn located_document(&self, path: &FwdPath) -> SchemaLookup<'a> {
+		let found = match self.schemas {
+			Some(schemas) => schemas.lookup_located(self.package, path),
+			None => SchemaLookup::Missing,
 		};
-		let mut target = registry.get(def);
+		match found {
+			SchemaLookup::Missing if self.defer_documents => {
+				SchemaLookup::Loading
+			}
+			found => found,
+		}
+	}
+
+	/// `first`, a reference followed to the first schema that is not itself
+	/// one, cyclic where it reaches itself: through references alone, or
+	/// through a nullable value, which holds the same value again. So a walk
+	/// following what this finds always ends.
+	fn settle(&self, first: SchemaLookup<'a>) -> SchemaLookup<'a> {
+		let SchemaLookup::Found(mut schema) = first else {
+			return first;
+		};
+		let mut settled = None;
 		for _ in 0..MAX_REFERENCE_HOPS {
-			target = match target {
-				Some(ValueSchema::Ref(SchemaRef::Def(next))) => {
-					registry.get(next)
+			if !matches!(schema, ValueSchema::Ref(_)) {
+				settled.get_or_insert(schema);
+			}
+			let next = match schema.through_optional() {
+				ValueSchema::Ref(SchemaRef::Def(def)) => {
+					self.registered_def(def)
 				}
-				Some(schema) => return SchemaLookup::Found(schema),
-				None => return SchemaLookup::Loading,
+				ValueSchema::Ref(SchemaRef::Document(path)) => {
+					match path.fwd_path() {
+						Ok(path) => self.located_document(&path),
+						Err(_) => SchemaLookup::Missing,
+					}
+				}
+				_ => return SchemaLookup::Found(settled.unwrap_or(schema)),
+			};
+			schema = match (next, settled) {
+				(SchemaLookup::Found(next), _) => next,
+				(_, Some(settled)) => return SchemaLookup::Found(settled),
+				(next, None) => return next,
 			};
 		}
 		SchemaLookup::Cyclic
@@ -161,10 +238,11 @@ impl<'a> SchemaResolver<'a> {
 
 	/// Follow one [`SchemaRef`] to what it names, where the walk meets it.
 	///
-	/// A def id not registered loads, and one whose chain cycles is cyclic. A
-	/// document is found, loading (its package names it, its record not
-	/// landed), missing, or cyclic when its root names another document's
-	/// whose root names it again. An [`AtField`](SchemaRef::AtField) only the
+	/// A def id not registered loads, unless it names a shape the walk is
+	/// within. A document is found, loading (its package names it, its record
+	/// not landed) or missing. Either is cyclic where it reaches itself with
+	/// no composite between, ie a document whose root names another's whose
+	/// root names it again. An [`AtField`](SchemaRef::AtField) only the
 	/// struct holding it can resolve, so it is bound before the walk descends
 	/// and loads here.
 	///
@@ -173,56 +251,25 @@ impl<'a> SchemaResolver<'a> {
 	/// schema and this hop borrows. The reflect fallback lives at the
 	/// declaration seam ([`ValueSchema::resolve`]), which returns one.
 	pub fn lookup(&self, schema_ref: &SchemaRef) -> SchemaLookup<'a> {
-		match schema_ref {
-			SchemaRef::Def(def) => self.lookup_def(def),
+		self.settle(match schema_ref {
+			SchemaRef::Def(def) => self.registered_def(def),
 			SchemaRef::Document(path) => match path.fwd_path() {
-				Ok(path) => self.lookup_document(&path, &mut Vec::new()),
+				Ok(path) => self.located_document(&path),
 				Err(_) => SchemaLookup::Missing,
 			},
 			SchemaRef::AtField(_) => SchemaLookup::Loading,
-		}
-	}
-
-	/// The schema of the document at `path`, following a root that is itself
-	/// a document reference, `visited` the chain so far.
-	fn lookup_document(
-		&self,
-		path: &FwdPath,
-		visited: &mut Vec<FwdPath>,
-	) -> SchemaLookup<'a> {
-		if visited.contains(path) {
-			return SchemaLookup::Cyclic;
-		}
-		let found = match self.schemas {
-			Some(schemas) => schemas.lookup_located(self.package, path),
-			None => SchemaLookup::Missing,
-		};
-		match found {
-			SchemaLookup::Found(ValueSchema::Ref(SchemaRef::Document(
-				next,
-			))) => {
-				visited.push(path.clone());
-				match next.fwd_path() {
-					Ok(next) => self.lookup_document(&next, visited),
-					Err(_) => SchemaLookup::Missing,
-				}
-			}
-			SchemaLookup::Missing if self.defer_documents => {
-				SchemaLookup::Loading
-			}
-			found => found,
-		}
+		})
 	}
 
 	/// The schema of the document at `path` of the resolver's package, once
 	/// it has arrived.
 	pub fn located(&self, path: &FwdPath) -> Option<&'a ValueSchema> {
-		self.lookup_document(path, &mut Vec::new()).found()
+		self.settle(self.located_document(path)).found()
 	}
 
 	/// The shape `def` names: the schema registry's, borrowed, else the one
 	/// reflection derives of the registered Rust type, owned.
-	pub fn type_schema(&self, def: &DefId) -> Result<Cow<'a, ValueSchema>> {
+	pub fn def_schema(&self, def: &DefId) -> Result<Cow<'a, ValueSchema>> {
 		if let Some(schema) = self.schema(def) {
 			return Cow::Borrowed(schema).xok();
 		}
@@ -231,7 +278,7 @@ impl<'a> SchemaResolver<'a> {
 			(Some(types), None) => DefIds::default().find(types, def)?,
 			(None, _) => None,
 		}
-		.ok_or_else(|| bevyhow!("type `{def}` is not registered"))?
+		.ok_or_else(|| bevyhow!("no schema is registered as `{def}`"))?
 		.type_info()
 		.xmap(ValueSchema::from_type_info)
 		.xmap(Cow::<'a, ValueSchema>::Owned)
@@ -253,7 +300,7 @@ impl ValueSchema {
 	pub fn resolve(&self, resolver: SchemaResolver<'_>) -> Result<ValueSchema> {
 		match self {
 			Self::Ref(SchemaRef::Def(def)) => {
-				resolver.type_schema(def).map(Cow::into_owned)
+				resolver.def_schema(def).map(Cow::into_owned)
 			}
 			Self::Ref(schema_ref) => match resolver.lookup(schema_ref) {
 				SchemaLookup::Found(schema) => schema.clone().xok(),
@@ -320,7 +367,7 @@ mod test {
 		let mut registry = SchemaRegistry::default();
 		registry.insert(DefId::of::<ResolverCount>(), ValueSchema::of::<i64>());
 		SchemaResolver::new(&registry, &types)
-			.type_schema(&DefId::of::<ResolverCount>())
+			.def_schema(&DefId::of::<ResolverCount>())
 			.unwrap()
 			.into_owned()
 			.xpect_eq(ValueSchema::of::<i64>());
@@ -411,9 +458,93 @@ mod test {
 	#[crate::test]
 	fn an_unregistered_type_errors() {
 		SchemaResolver::default()
-			.type_schema(&def_id!("org.beet.nope#nope"))
+			.def_schema(&def_id!("org.beet.nope#nope"))
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("org.beet.nope#nope");
+	}
+
+	/// A shape reaching only itself through a nullable value, by id, by
+	/// document or by both, is cyclic: a walk following it would never end.
+	#[crate::test]
+	async fn a_nullable_shape_of_itself_is_cyclic() {
+		let nullable =
+			|schema: ValueSchema| ValueSchema::Optional(Box::new(schema));
+		let one = def_id!("com.example.todo#one");
+		let other = def_id!("com.example.todo#other");
+		let document = || ValueSchema::document(fwd_path!("Node.bsx"));
+		let mut registry = SchemaRegistry::default();
+		registry
+			.insert(one.clone(), nullable(ValueSchema::reference(one.clone())));
+		registry.insert(other.clone(), nullable(document()));
+		registry.insert_located(
+			fwd_path!("Node.bsx"),
+			nullable(ValueSchema::reference(other.clone())),
+		);
+		let resolver = SchemaResolver::default().with_schemas(&registry);
+		for schema in [
+			ValueSchema::reference(one),
+			ValueSchema::reference(other),
+			document(),
+		] {
+			schema
+				.validate_in(resolver, &mut value!(5))
+				.await
+				.first()
+				.unwrap()
+				.to_string()
+				.xpect_contains("names itself");
+			schema.through_references(resolver).xpect_eq(schema.clone());
+		}
+	}
+
+	/// A shape naming itself is checked as deep as its value goes with no
+	/// registry holding it, as a store checks a record.
+	#[crate::test]
+	async fn a_shape_naming_itself_is_checked_alone() {
+		let comment = def_id!("com.example.todo#comment");
+		let fields = |replies: ValueSchema| {
+			ValueSchema::Struct(StructSchema {
+				name: Some(comment.as_str().into()),
+				fields: vec![
+					NamedFieldSchema::new(
+						"text",
+						ValueSchema::String(default()),
+					),
+					NamedFieldSchema::new(
+						"replies",
+						ValueSchema::List(ListSchema {
+							item: Box::new(replies),
+							..default()
+						}),
+					)
+					.optional(),
+				],
+				..default()
+			})
+		};
+		let schema = fields(ValueSchema::reference(comment.clone()))
+			.inline_defs(&|_| {
+				fields(ValueSchema::reference(comment.clone())).xsome()
+			});
+		let reply = |innermost: Value| {
+			value!({ "text": "a", "replies": [
+				{ "text": "b", "replies": [
+					{ "text": "c", "replies": [innermost] }
+				] }
+			] })
+		};
+		schema
+			.clone()
+			.xpect_eq(fields(ValueSchema::reference(comment.clone())));
+		schema
+			.validate(&mut reply(value!({ "text": "d" })))
+			.await
+			.xpect_empty();
+		schema
+			.validate(&mut reply(value!({ "text": 7, "bogus": true })))
+			.await
+			.len()
+			.xpect_eq(2);
 	}
 }

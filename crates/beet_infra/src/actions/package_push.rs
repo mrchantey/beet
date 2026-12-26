@@ -56,11 +56,9 @@ pub async fn PackagePush(
 		})
 		.await??;
 	let reach = decl.reach(&cx.caller).await?;
-	let (parsers, registration) = cx
+	let parsers = cx
 		.world()
-		.with(|world: &mut World| {
-			(DocParsers::of(world), CrateRegistration::primary(world))
-		})
+		.with(|world: &mut World| DocParsers::of(world))
 		.await;
 
 	// compile into the package's own compiled form
@@ -69,14 +67,14 @@ pub async fn PackagePush(
 	let entry = PackageCompiler::entry_in(&parsers, &source, &entry).await?;
 	let pds = PackageLoader::writable_pds(&source)?;
 	let pds_store = source.with_subfolder(PackageLoader::PDS_FOLDER);
-	let compiled = PackagePush::compile(
-		parsers.clone(),
-		registration,
-		pds.clone(),
-		&source,
-		&entry,
-	)
-	.await?;
+	let compiler = cx
+		.world()
+		.with({
+			let pds = pds.clone();
+			|world: &mut World| PackageCompiler::of_world(world, pds)
+		})
+		.await;
+	let compiled = PackagePush::compile(&compiler, &source, &entry).await?;
 	info!("{compiled}");
 	// the commit the package record names, best effort: a push from outside
 	// a git checkout ships anyway
@@ -132,22 +130,16 @@ impl PackagePush {
 		}
 	}
 
-	/// Compile the package `entry` of `source` names into `pds`, its
-	/// compiled form, again where another compile of it wrote between this
+	/// Compile the package `entry` of `source` names through `compiler` into
+	/// its compiled form, again where another compile of it wrote between this
 	/// one's read and its write, ie the launch's own watch recompiling a
 	/// source a `<Derive/>` just rewrote.
 	async fn compile(
-		parsers: DocParsers,
-		registration: Option<CrateRegistration>,
-		pds: Pds,
+		compiler: &PackageCompiler,
 		source: &BlobStore,
 		entry: &FwdPath,
 	) -> Result<CompileReport> {
-		PackageCompiler::new(parsers, pds)
-			.with_directory(PdsDirectory::network_or_offline())
-			.with_registration(registration)
-			.compile_current(source, entry)
-			.await
+		compiler.compile_current(source, entry).await
 	}
 
 	/// Refuse a prerelease, which `latest` never names, so a stage would
@@ -242,7 +234,6 @@ mod test {
 		let mut world =
 			(AsyncPlugin, BootstrapPlugin, InfraPlugin).into_world();
 		let parsers = DocParsers::of(&world);
-		let registration = CrateRegistration::primary(&mut world);
 		let entry = PackageCompiler::entry_in(
 			&parsers,
 			&source,
@@ -252,6 +243,7 @@ mod test {
 		.unwrap();
 		let pds = PackageLoader::writable_pds(&source).unwrap();
 		let (gated, gate) = pds.gated(BranchRecord::COLLECTION);
+		let compiler = PackageCompiler::of_world(&mut world, gated);
 		let other = async {
 			gate.arrived().await;
 			let landed = PackageCompiler::new(parsers.clone(), pds.clone())
@@ -261,13 +253,7 @@ mod test {
 			landed
 		};
 		let (pushed, other) = beet_core::exports::futures_lite::future::zip(
-			PackagePush::compile(
-				parsers.clone(),
-				registration,
-				gated,
-				&source,
-				&entry,
-			),
+			PackagePush::compile(&compiler, &source, &entry),
 			other,
 		)
 		.await;
