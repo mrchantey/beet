@@ -69,6 +69,10 @@
 //! 	.with_value(style::properties::BackgroundColor, Color::BLACK);
 //! ```
 //!
+//! The focus of a view losing its subject passes to another view of the same
+//! surface whose subject is here, one holding its lease first, and stays where
+//! there is none.
+//!
 //! # The lease
 //!
 //! One view of a subject at a time holds its lease ([`LeaseHolderOf`]), and

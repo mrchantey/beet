@@ -136,3 +136,38 @@ pub(super) fn lose_subject(ev: On<Remove<SubjectRef>>, mut commands: Commands) {
 		true,
 	);
 }
+
+/// Observer: the focus of a view whose subject went moves to another of its
+/// surface whose subject is here, one holding its lease first, so a program
+/// exiting leaves its user at what is still running. With none it stays.
+///
+/// A view despawned, or shown another subject meanwhile, moves nothing.
+pub(super) fn pass_focus(
+	ev: On<Remove<SubjectRef>>,
+	focused: Query<(), With<Focus>>,
+	mut commands: Commands,
+) {
+	if !focused.contains(ev.entity) {
+		return;
+	}
+	let view = ev.entity;
+	commands.queue(move |world: &mut World| {
+		let next = world.with_state::<(
+			Query<(), (With<Focus>, Without<SubjectRef>)>,
+			Query<(Entity, Has<LeaseHolderOf>), With<SubjectRef>>,
+			SurfaceQuery,
+		), _>(|(left, live, surfaces)| {
+			let surface = left
+				.contains(view)
+				.then(|| surfaces.surface_of(view))
+				.flatten()?;
+			live.iter()
+				.filter(|(entity, _)| surfaces.matches(*entity, surface))
+				.min_by_key(|(entity, holds)| (!holds, *entity))
+				.map(|(entity, _)| entity)
+		});
+		if let Some(next) = next {
+			world.entity_mut(next).insert(Focus);
+		}
+	});
+}

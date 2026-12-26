@@ -700,6 +700,51 @@ fn a_view_outlives_its_subject() {
 	desk.host.frame_plain().xpect_contains("[pixels]");
 }
 
+/// The focus of a view whose subject goes passes to a live view of its own
+/// surface, one holding its lease ahead of an older one, and stays put once
+/// none is left.
+#[beet_core::test]
+fn focus_passes_from_a_gone_subject() {
+	const THREE: &str = r#"
+<PatternView {View{subject:"pattern"}}/>
+<PatternView {View{subject:"other"}}/>
+<EchoView {View{subject:"echo"}}/>
+"#;
+	let mut desk = Desk::new();
+	let (surface, echo, pattern) = (desk.panel, desk.echo, desk.pattern);
+	let other = desk
+		.world()
+		.spawn((
+			PatternSubject,
+			Subject::new(Rkey::parse("other").unwrap()),
+			SubjectOwner(Caller::Package),
+		))
+		.id();
+	for surface in desk.surfaces() {
+		desk.open(surface, THREE);
+	}
+	let terminal = desk.host.host;
+	let elsewhere = desk.view(terminal, other);
+	desk.world().entity_mut(elsewhere).insert(Focus);
+	let echo_view = desk.take(surface, echo);
+	let other_view = desk.view(surface, other);
+	let gone = desk.take(surface, pattern);
+	desk.focused(surface).xpect_eq(Some(gone));
+
+	desk.world().entity_mut(pattern).despawn();
+	desk.settle();
+	desk.focused(surface).xpect_eq(Some(echo_view));
+	desk.focused(terminal).xpect_eq(Some(elsewhere));
+
+	desk.world().entity_mut(echo).despawn();
+	desk.settle();
+	desk.focused(surface).xpect_eq(Some(other_view));
+
+	desk.world().entity_mut(other).despawn();
+	desk.settle();
+	desk.focused(surface).xpect_eq(Some(other_view));
+}
+
 /// The box of the view holding the lease is offered in the subject's own
 /// units, and a view without it offers nothing.
 #[beet_core::test]
