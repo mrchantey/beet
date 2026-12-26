@@ -40,4 +40,40 @@ impl ElementStateMap {
 		map.insert(state);
 		map
 	}
+
+	/// Sets whether `entity` carries `state`, touching its map only where
+	/// that changes, so its style resolves again only then.
+	pub fn set(
+		entity: &mut EntityWorldMut,
+		state: ElementState,
+		carried: bool,
+	) {
+		let current = entity
+			.get::<Self>()
+			.is_some_and(|states| states.contains(&state));
+		if current == carried {
+			return;
+		}
+		if !entity.contains::<Self>() {
+			entity.insert(Self::new());
+		}
+		if let Some(mut states) = entity.get_mut::<Self>() {
+			match carried {
+				true => states.insert(state),
+				false => states.remove(&state),
+			};
+		}
+	}
+
+	/// Queues [`Self::set`], which does nothing where the entity is
+	/// despawned by then.
+	pub fn queue_set(
+		entity: &mut EntityCommands,
+		state: ElementState,
+		carried: bool,
+	) {
+		entity.queue_silenced(move |mut entity: EntityWorldMut| {
+			Self::set(&mut entity, state, carried);
+		});
+	}
 }

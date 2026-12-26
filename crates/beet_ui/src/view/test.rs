@@ -97,9 +97,14 @@ impl Desk {
 
 	/// Opens `markup` as a page of `surface`, settled.
 	fn open(&mut self, surface: Entity, markup: &str) -> Entity {
+		self.open_in(ChildOf(surface), markup)
+	}
+
+	/// Opens `markup` as a page tied to its surface by `place`, settled.
+	fn open_in(&mut self, place: impl Bundle, markup: &str) -> Entity {
 		let world = self.host.app.world_mut();
 		let body = BsxParser::body(world, markup).unwrap();
-		let page = world.spawn(ChildOf(surface)).id();
+		let page = world.spawn(place).id();
 		world.entity_mut(page).insert_template(body).unwrap();
 		self.settle();
 		page
@@ -178,7 +183,7 @@ impl Desk {
 		core::mem::take(&mut self.world().resource_mut::<Heard>().0)
 			.into_iter()
 			.filter_map(|heard| match heard.input {
-				ViewInput::Key(key) => {
+				SubjectInputKind::Key(key) => {
 					Some((key.key_code, key.state, key.modifiers))
 				}
 				_ => None,
@@ -326,7 +331,7 @@ fn keeps_what_the_document_claims() {
 		.global_mut()
 		.get_or_init::<RuleSet>()
 		.extend_rules([Rule::new()
-			.with_selector(Selector::state(View::LEASED))
+			.with_selector(Selector::state(View::HOLDS_LEASE))
 			.with_value(FocusNext, ControlBinding::new("F6"))
 			.with_value(LeaveView, Binding::default())]);
 	let surface = desk.host.host;
@@ -370,19 +375,30 @@ fn a_terminal_types_and_pastes() {
 	desk.host.send_input(b"\x1b[200~one\r\ntwo\x1b[201~");
 	desk.settle();
 	desk.typed().xpect_eq("ls\\tone\ntwo");
-	// what follows the key that leaves, in the same read, is the page's
-	desk.host.send_input(b"\x1dq");
+	// a paste keeps its place among the keys of the same read
+	desk.host.send_input(b"a\x1b[200~b\x1b[201~c");
 	desk.settle();
-	desk.typed().xpect_eq("ls\\tone\ntwo");
+	desk.typed().xpect_eq("ls\\tone\ntwoabc");
+	// what follows the key that leaves, in the same read, is the page's
+	desk.host.send_input(b"\x1dq\x1b[200~pasted\x1b[201~");
+	desk.settle();
+	desk.typed().xpect_eq("ls\\tone\ntwoabc");
 	desk.focused(surface).xpect_none();
 }
 
-/// A view on a second surface watches: it sends nothing, and only the owner
-/// takes the lease there, which moves it.
+/// A view on a second surface watches, whichever of the two surfaces it is:
+/// it sends nothing, and only the owner takes the lease there, which moves it.
 #[beet_core::test]
 fn a_second_surface_watches() {
+	let [terminal, panel] = [0, 1];
+	watches(terminal, panel);
+	watches(panel, terminal);
+}
+
+/// The surface numbered `second` watches the one numbered `first`.
+fn watches(first: usize, second: usize) {
 	let mut desk = Desk::new();
-	let [first, second] = desk.surfaces();
+	let [first, second] = [first, second].map(|index| desk.surfaces()[index]);
 	desk.world()
 		.entity_mut(second)
 		.insert(SurfaceCaller(Caller::Anonymous));
@@ -394,8 +410,14 @@ fn a_second_surface_watches() {
 	// focused, pressed and typed into, it stays a watcher
 	let watching = desk.take(second, echo);
 	desk.focused(second).xpect_eq(Some(watching));
+	desk.listen();
 	desk.press(second, KeyCode::KeyB, Key::Character("b".into()), "b");
-	desk.typed().xpect_eq("");
+	for input in crate::input::paste_inputs("pasted", second) {
+		desk.world().write_message(input);
+	}
+	desk.point(second, Vec2::ONE, ButtonState::Pressed);
+	desk.point(second, Vec2::ONE, ButtonState::Released);
+	desk.world().resource::<Heard>().0.len().xpect_eq(0);
 	desk.holder(echo).xpect_eq(Some(held));
 	// refused where it is asked for, not where the control is drawn
 	desk.world()
@@ -420,12 +442,209 @@ fn a_second_surface_watches() {
 	desk.host.frame_plain().xpect_starts_with("b");
 }
 
+/// A lease stands only while the owner is at its view's surface: another
+/// caller there, the page shown on another surface and a surface closed each
+/// free it before a key typed after reaches the subject.
+#[beet_core::test]
+fn a_lease_leaves_with_its_owner() {
+	let mut desk = Desk::new();
+	let [first, second] = desk.surfaces();
+	let echo = desk.echo;
+	desk.world()
+		.entity_mut(second)
+		.insert(SurfaceCaller(Caller::Anonymous));
+	// a page of its own beside its surface, as a router binds one
+	desk.world().entity_mut(first).remove::<SurfaceRef>();
+	let page = desk.open_in(SurfaceRef(first), PANES);
+	let view = desk.take(first, echo);
+	desk.holder(echo).xpect_eq(Some(view));
+	let size = desk.world().get::<OfferedSize>(echo).cloned();
+
+	let types_nothing = |desk: &mut Desk, surface| {
+		desk.key(
+			surface,
+			KeyCode::KeyA,
+			Key::Character("a".into()),
+			"a",
+			ButtonState::Pressed,
+		);
+		desk.settle();
+		desk.holder(echo).xpect_none();
+		desk.typed().xpect_eq("");
+		desk.world()
+			.get::<OfferedSize>(echo)
+			.cloned()
+			.xpect_eq(size.clone());
+	};
+	// someone else signs in
+	desk.world()
+		.entity_mut(first)
+		.insert(SurfaceCaller(Caller::Anonymous));
+	types_nothing(&mut desk, first);
+
+	// the page is shown to someone else
+	desk.world()
+		.entity_mut(first)
+		.insert(SurfaceCaller(Caller::Package));
+	desk.take(first, echo);
+	desk.holder(echo).xpect_eq(Some(view));
+	desk.world().entity_mut(second).remove::<SurfaceRef>();
+	desk.world().entity_mut(page).insert(SurfaceRef(second));
+	types_nothing(&mut desk, second);
+
+	// the surface closes, its page left behind
+	desk.world().entity_mut(page).insert(SurfaceRef(first));
+	desk.settle();
+	desk.take(first, echo);
+	desk.holder(echo).xpect_eq(Some(view));
+	desk.world().entity_mut(first).despawn();
+	desk.settle();
+	desk.world().get_entity(view).unwrap();
+	desk.holder(echo).xpect_none();
+}
+
+/// A view named again, or a subject, keeps the lease it held.
+#[beet_core::test]
+fn naming_the_same_subject_keeps_the_lease() {
+	let mut desk = Desk::new();
+	let (surface, echo) = (desk.panel, desk.echo);
+	desk.open(surface, PANES);
+	let view = desk.take(surface, echo);
+	let named = desk.world().get::<View>(view).unwrap().clone();
+	desk.world().entity_mut(view).insert(named);
+	let subject = desk.world().get::<Subject>(echo).unwrap().clone();
+	desk.world().entity_mut(echo).insert(subject);
+	desk.settle();
+	desk.holder(echo).xpect_eq(Some(view));
+}
+
+/// Rules meant for every focused element, and the defaults of a page a view is
+/// the whole of, keep no key from its subject.
+#[beet_core::test]
+fn takes_keys_no_claim_of_its_own_keeps() {
+	let mut desk = Desk::new();
+	desk.world()
+		.global_mut()
+		.get_or_init::<RuleSet>()
+		.extend_rules([Rule::new()
+			.with_selector(Selector::state(ElementState::Focused))
+			.with_value(Activate, ControlBinding::new("Space"))]);
+	let (surface, echo) = (desk.panel, desk.echo);
+	desk.world().entity_mut(surface).remove::<SurfaceRef>();
+	let view = desk
+		.world()
+		.spawn((
+			EchoView,
+			View::new(Rkey::parse("echo").unwrap()),
+			SurfaceRef(surface),
+			Focus,
+		))
+		.id();
+	desk.settle();
+	desk.press(surface, KeyCode::Space, Key::Space, " ");
+	desk.holder(echo).xpect_eq(Some(view));
+	desk.press(surface, KeyCode::Space, Key::Space, " ");
+	desk.tab(surface);
+	desk.typed().xpect_eq(" \\t");
+	desk.focused(surface).xpect_eq(Some(view));
+}
+
+/// A modifier held through the key that leaves a view is held on the page too.
+#[beet_core::test]
+fn a_modifier_held_as_a_view_is_left_is_the_pages() {
+	#[derive(Default, Resource)]
+	struct Chords(Vec<String>);
+	let mut desk = Desk::new();
+	let (surface, echo) = (desk.panel, desk.echo);
+	desk.open(surface, PANES);
+	desk.take(surface, echo);
+	desk.world().init_resource::<Chords>();
+	desk.host.app.add_observer(
+		|ev: On<KeyChord>, mut chords: ResMut<Chords>| {
+			chords.0.push(ev.key.to_string());
+		},
+	);
+	for (code, key) in [
+		(KeyCode::ControlLeft, Key::Control),
+		(KeyCode::BracketRight, Key::Character("]".into())),
+		(KeyCode::KeyZ, Key::Character("z".into())),
+	] {
+		desk.key(surface, code, key, "", ButtonState::Pressed);
+		desk.settle();
+	}
+	desk.world()
+		.resource::<Chords>()
+		.0
+		.contains(&"z".to_string())
+		.xpect_true();
+	desk.typed().xpect_eq("");
+}
+
+/// Ending is the lease's right: the view holding it ends its subject and no
+/// other does, and only its owner asks.
+#[beet_core::test]
+fn the_lease_ends_its_subject() {
+	let mut desk = Desk::new();
+	let (surface, echo) = (desk.panel, desk.echo);
+	desk.open(surface, PANES);
+	let view = desk.view(surface, echo);
+	let end = |desk: &mut Desk, caller: Caller| {
+		desk.world().with_state::<LeaseQuery, _>(|mut leases| {
+			leases.end(view, &caller).map_err(|err| err.to_string())
+		})
+	};
+	end(&mut desk, Caller::Package)
+		.unwrap_err()
+		.xpect_contains("holds no lease");
+	desk.take(surface, echo);
+	end(&mut desk, Caller::Anonymous)
+		.unwrap_err()
+		.xpect_contains("is its owner's");
+	desk.world().get_entity(echo).unwrap();
+	end(&mut desk, Caller::Package).unwrap();
+	desk.settle();
+	desk.world().get_entity(echo).is_err().xpect_true();
+	desk.world().get_entity(view).unwrap();
+}
+
+/// A subject with nothing to show yet is offered a size in the unit its empty
+/// content counts.
+#[beet_core::test]
+fn offers_a_size_before_there_is_content() {
+	let mut desk = Desk::new();
+	let (surface, pattern) = (desk.panel, desk.pattern);
+	desk.world()
+		.global_mut()
+		.get_or_init::<RuleSet>()
+		.extend_rules([Rule::new()
+			.with_selector(Selector::state(View::ANY))
+			.with_value(Height, Length::Percent(100.))]);
+	desk.world()
+		.entity_mut(pattern)
+		.insert(PixelFrame::filled(UVec2::ZERO, [0; 4]));
+	desk.open(surface, PANES);
+	desk.take(surface, pattern);
+	desk.world()
+		.get::<OfferedSize>(pattern)
+		.unwrap()
+		.0
+		.xpect_eq(UVec2::new(120, 30));
+}
+
 /// Despawning a page leaves its subjects running and frees their leases, and
-/// a new page's views find them again.
+/// a new page's views find them again, on either surface.
 #[beet_core::test]
 fn a_new_page_finds_the_subjects() {
+	for index in [0, 1] {
+		finds_again(index);
+	}
+}
+
+/// A second page of the surface numbered `index` finds what the first showed.
+fn finds_again(index: usize) {
 	let mut desk = Desk::new();
-	let (surface, echo, pattern) = (desk.host.host, desk.echo, desk.pattern);
+	let (echo, pattern) = (desk.echo, desk.pattern);
+	let surface = desk.surfaces()[index];
 	let page = desk.open(surface, PANES);
 	desk.take(surface, echo);
 	desk.press(surface, KeyCode::KeyA, Key::Character("a".into()), "a");
@@ -436,14 +655,12 @@ fn a_new_page_finds_the_subjects() {
 	desk.typed().xpect_eq("a");
 
 	desk.open(surface, PANES);
-	desk.host.frame_plain().xpect_starts_with("a");
+	if index == 0 {
+		desk.host.frame_plain().xpect_starts_with("a");
+	}
+	desk.view(surface, pattern);
 	let view = desk.take(surface, echo);
 	desk.holder(echo).xpect_eq(Some(view));
-
-	// a surface closed frees it as its page does
-	desk.world().entity_mut(surface).despawn();
-	desk.world().flush();
-	desk.holder(echo).xpect_none();
 }
 
 /// A view whose subject is gone says so, showing its own children, and finds
@@ -458,7 +675,7 @@ fn a_view_outlives_its_subject() {
 		desk.world()
 			.get::<ElementStateMap>(view)
 			.unwrap()
-			.contains(&View::GONE)
+			.contains(&View::NO_SUBJECT)
 	};
 	is_gone(&mut desk).xpect_false();
 	desk.host.frame_plain().xpect_contains("[pixels]");
@@ -549,7 +766,7 @@ fn points_in_the_subjects_own_units() {
 				PointerInputKind::Released(MouseButton::Left),
 			]
 			.map(|kind| {
-				ViewInput::Pointer(PointerInput {
+				SubjectInputKind::Pointer(PointerInput {
 					position: Vec2::new(-10., 6.),
 					modifiers: Modifiers::empty(),
 					kind,
@@ -557,6 +774,12 @@ fn points_in_the_subjects_own_units() {
 			})
 			.to_vec(),
 		);
+
+	// past the subject's edge is no part of it, though its view is there
+	desk.world().resource_mut::<Heard>().0.clear();
+	desk.point(panel, Vec2::new(200., 6.), ButtonState::Pressed);
+	desk.point(panel, Vec2::new(200., 6.), ButtonState::Released);
+	desk.world().resource::<Heard>().0.len().xpect_eq(0);
 
 	// a terminal's pointer lands in the middle of its cell, the first press
 	// only taking the view
@@ -625,6 +848,37 @@ fn draws_frames_on_a_terminal_with_graphics() {
 	desk.host.frame_plain().xnot().xpect_contains("[pixels]");
 }
 
+/// A view larger than its pane is clipped by the pane on a terminal too, its
+/// cells and its frame alike.
+#[beet_core::test]
+fn a_terminal_clips_as_the_pane_does() {
+	let mut desk = Desk::new();
+	desk.world()
+		.global_mut()
+		.get_or_init::<RuleSet>()
+		.extend_rules([
+			Rule::class("pane").with_value(Width, Length::Px(30.)),
+			Rule::new()
+				.with_selector(Selector::state(View::ANY))
+				.with_value(Width, Length::Px(80.))
+				.with_value(Height, Length::Px(100.)),
+		]);
+	let (surface, echo) = (desk.host.host, desk.echo);
+	desk.world()
+		.entity_mut(surface)
+		.insert(KittyGraphicsSupport { enabled: true });
+	desk.world().get_mut::<EchoSubject>(echo).unwrap().typed =
+		"abcdefghijklmnopqrstuvwxyz".repeat(3);
+	desk.open(surface, PANES);
+	let placed = String::from_utf8_lossy(&desk.host.frame_ansi())
+		.split("\x1b_G")
+		.filter(|escape| escape.starts_with("a=p"))
+		.map(|escape| escape.split('\x1b').next().unwrap().to_string())
+		.collect::<Vec<_>>()
+		.join("\n");
+	format!("{}\n{placed}", desk.host.frame_plain()).xpect_snapshot();
+}
+
 /// A watcher scrolls what its box is too small for, by its own scroll.
 #[beet_core::test]
 fn a_watcher_scrolls_its_own_view() {
@@ -633,7 +887,7 @@ fn a_watcher_scrolls_its_own_view() {
 		.global_mut()
 		.get_or_init::<RuleSet>()
 		.extend_rules([Rule::new()
-			.with_selector(Selector::state(View::STATE))
+			.with_selector(Selector::state(View::ANY))
 			.with_value(Height, Length::Percent(100.))
 			.with_value(OverflowYProp, Overflow::Scroll)]);
 	let (surface, echo) = (desk.host.host, desk.echo);
@@ -691,6 +945,30 @@ async fn the_actions_ask_who_is_there() {
 		.call::<(), ()>(())
 		.await
 		.unwrap();
+	desk.holder(echo).xpect_eq(Some(view));
+	// and one pressed on another surface is refused by who is there
+	let panel = desk.panel;
+	desk.world()
+		.entity_mut(panel)
+		.insert(SurfaceCaller(Caller::Anonymous));
+	for elsewhere in [
+		desk.world()
+			.spawn((GiveUpLease, ActionOf(view), ChildOf(panel)))
+			.id(),
+		desk.world()
+			.spawn((EndShownSubject, ActionOf(view), ChildOf(panel)))
+			.id(),
+		// a route is on no surface
+		desk.world().spawn((GiveUpLease, ActionOf(view))).id(),
+	] {
+		desk.world()
+			.entity_mut(elsewhere)
+			.call::<(), ()>(())
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("is its owner's");
+	}
 	desk.holder(echo).xpect_eq(Some(view));
 	desk.world().entity_mut(view).insert(GiveUpLease);
 	desk.world()

@@ -126,27 +126,28 @@ impl ContentPlace {
 }
 
 /// Where a point on a surface falls on the subject of a view, as
-/// [`SurfaceHit::view_point`] answers.
+/// [`SurfaceHit::subject_point`] answers.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ViewPoint {
+pub struct SubjectPoint {
 	/// The place from the subject's top left, in its cells or its pixels.
 	pub position: Vec2,
-	/// Whether the view shows its subject there, `false` on its border and
-	/// everywhere off it, as a drag that began on it ends.
+	/// Whether the view shows its subject there: `false` past the subject's
+	/// edge, on the view's border and everywhere off it, as a drag that began
+	/// on it ends.
 	pub shown: bool,
 }
 
-/// ECS system: offer each subject the size its leasing view's box has room
-/// for, where it holds content to be sized by.
+/// ECS system: offer each subject the size the box of the view holding its
+/// lease has room for, where it holds content to be sized by.
 pub(super) fn offer_sizes(
-	leased: Populated<(Entity, &LeaseHolderOf)>,
+	holders: Populated<(Entity, &LeaseHolderOf)>,
 	mut offered: Query<Option<&mut OfferedSize>>,
 	charcell: CharcellQuery,
 	surfaces: SurfaceContexts,
 	surface_of: SurfaceQuery,
 	mut commands: Commands,
 ) {
-	for (view, lease) in leased.iter() {
+	for (view, lease) in holders.iter() {
 		let Some(surface) = surface_of
 			.surface_of(view)
 			.and_then(|root| surfaces.get(root))
