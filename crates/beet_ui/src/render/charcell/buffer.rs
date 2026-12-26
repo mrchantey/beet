@@ -209,6 +209,10 @@ impl Buffer {
 	/// Raw cell slice.
 	pub fn cells(&self) -> &[Cell] { &self.cells }
 
+	/// The cells in reading order, to restyle.
+	#[cfg(feature = "pty_view")]
+	pub(crate) fn cells_mut(&mut self) -> &mut [Cell] { &mut self.cells }
+
 	/// Convert position to buffer index, or `None` when out of bounds.
 	fn index(&self, pos: UVec2) -> Option<usize> {
 		if pos.x >= self.size.x || pos.y >= self.size.y {

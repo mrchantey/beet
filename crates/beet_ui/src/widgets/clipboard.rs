@@ -34,6 +34,31 @@ impl Clipboard {
 		});
 	}
 
+	/// [`copy`](Self::copy) where `surface` is shown to a clipboard, for what
+	/// a gesture copies unasked, ie a selection let go of.
+	pub fn copy_where_held(
+		commands: &mut Commands,
+		surface: Entity,
+		text: impl Into<SmolStr>,
+	) {
+		let text = text.into();
+		commands.queue(move |world: &mut World| {
+			if Self::is_held(world, surface) {
+				Self::copy(&mut world.commands(), surface, text);
+			}
+		});
+	}
+
+	/// Whether `surface` is shown to a clipboard.
+	fn is_held(world: &World, surface: Entity) -> bool {
+		#[cfg(feature = "tui")]
+		if world.get::<Terminal>(surface).is_some() {
+			return true;
+		}
+		let _ = (world, surface);
+		cfg!(target_arch = "wasm32")
+	}
+
 	/// Write `text` to the browser's clipboard, then confirm it on
 	/// `surface`.
 	#[cfg(target_arch = "wasm32")]
