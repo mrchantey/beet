@@ -200,7 +200,9 @@ impl OriginRecords {
 	/// The store and client `account` reaches these records through, its
 	/// calls sent through its PDS to the origin's records service, held
 	/// once per account; the anonymous ones where the account's PDS
-	/// proxies it no call or the origin names no service.
+	/// proxies it no call or the origin names no service. A package sharing
+	/// no records asks its user for no reading of them, so what it shows
+	/// everyone is read as anyone does.
 	#[cfg(feature = "atproto")]
 	pub fn account(&self, account: &Pds) -> (TableStore, RecordsClient) {
 		let Some(service) = self
@@ -217,7 +219,13 @@ impl OriginRecords {
 			.or_insert_with(|| {
 				let client =
 					RecordsClient::through(account.clone(), service.clone());
-				(TableStore::new(client.clone()), client)
+				let reads = RecordsClient::LIST_RECORDS;
+				let store = match account.proxies_call(service, reads.as_str())
+				{
+					true => TableStore::new(client.clone()),
+					false => self.store.clone(),
+				};
+				(store, client)
 			})
 			.clone()
 	}
@@ -1000,5 +1008,33 @@ mod test {
 			.unwrap()
 			.author
 			.xpect_eq(Some(did()));
+	}
+
+	/// What a package shows everyone is read as anyone does where its user
+	/// was asked for no reading of its records, their own calls still theirs.
+	///
+	/// REGRESSION: a page of a package keeping its users' records with its
+	/// runtime, and sharing none, read its package's patches as its user, which
+	/// their PDS refused to send.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn reads_as_anyone_what_it_may_not_as_itself() {
+		let host = TestPds::spawn(did()).await;
+		let session = host.login().await;
+		let service = RecordsClient::service("beetmania.beet.org");
+		let origin = OriginRecords::new(
+			RecordsClient::http("http://localhost:1/xrpc").unwrap(),
+		)
+		.with_service(service.clone());
+		for (method, reads) in [
+			(RecordsClient::SYNC_RECORDS, false),
+			(RecordsClient::LIST_RECORDS, true),
+		] {
+			let scope = AtprotoOAuth::rpc_scope(&method, &service);
+			let account = Pds::new(host.xrpc(&session).with_granted(scope));
+			let (store, client) = origin.account(&account);
+			client.account().xpect_eq(Some(&did()));
+			store.same(origin.store()).xpect_eq(!reads);
+			origin.forget_accounts();
+		}
 	}
 }
