@@ -995,15 +995,20 @@ pub(super) async fn background_suite(
 		}
 	}
 
-	// taken back by one, and still so for the other
-	laptop.remind(600).await.unwrap();
+	// taken back by one before its next timer is due, and still agreed to by
+	// the other
+	let wait = Duration::from_secs(4);
+	laptop.remind(wait.as_millis() as u64).await.unwrap();
+	let due = Instant::now() + wait;
 	let told = laptop.background(BackgroundAsk::Stop).await;
 	told.agreed.xpect_none();
 	told.vendors.xpect_empty();
 	tell(&[("100", "m4", "too late"), ("200", "m4", "and pears")])
 		.await
 		.xpect_eq(StatusCode::OK);
-	time_ext::sleep_millis(1200).await;
+	let left = due.saturating_duration_since(Instant::now());
+	left.is_zero().xpect_false();
+	time_ext::sleep(left + Duration::from_secs(1)).await;
 	laptop.sync().await;
 	laptop.notes().await.xpect_eq(seen);
 	other.sync_until("and pears").await;

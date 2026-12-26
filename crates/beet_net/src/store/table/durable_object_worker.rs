@@ -174,10 +174,13 @@ impl ObjectCost {
 	fn log(&self, what: &str) {
 		let since = Self::begin();
 		debug!(
-			"object cost: {} ms, {} rows read, {} written, {what}",
+			"object cost: {} ms, {} rows read, {} written, {} MB held by its \
+			 isolate, {what}",
 			self.began.elapsed().as_millis(),
 			since.read - self.read,
 			since.written - self.written,
+			// pages of 64 KB, a wasm memory never giving one back
+			core::arch::wasm32::memory_size(0) / 16,
 		);
 	}
 }
