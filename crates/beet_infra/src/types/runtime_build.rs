@@ -45,8 +45,8 @@ pub struct RuntimeBuild {
 	/// The cargo profile a browser runtime builds under.
 	#[set_with(into)]
 	wasm_profile: SmolStr,
-	/// The cargo workspace a native runtime builds in, for a package whose
-	/// own checkout holds no beet crates; the current one when `None`.
+	/// The cargo workspace a runtime builds in, for a package whose own
+	/// checkout holds no beet crates; the current one when `None`.
 	#[set_with(unwrap_option)]
 	workspace_dir: Option<AbsPath>,
 	/// The root of the system a native runtime will run on, whose C
@@ -164,7 +164,11 @@ impl RuntimeBuild {
 			info!("building `{}` with {features}", runtime.folder());
 			match runtime.platform {
 				Platform::Browser => {
-					let report = BuildWasm::default()
+					let mut build = BuildWasm::default();
+					if let Some(dir) = &self.workspace_dir {
+						build = build.with_workspace_dir(dir.to_string());
+					}
+					let report = build
 						.with_release(true)
 						.with_profile(self.wasm_profile.to_string())
 						.with_cargo_package(self.cargo_package.to_string())

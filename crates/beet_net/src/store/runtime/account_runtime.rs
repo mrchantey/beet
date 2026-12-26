@@ -223,6 +223,29 @@ impl AccountRuntime {
 }
 
 impl AccountRuntime {
+	/// Ask `verb` of the runtime at `service`.
+	pub(super) async fn manage(
+		&self,
+		service: &str,
+		verb: RuntimeVerb,
+	) -> Result<RuntimeVerbReply> {
+		(self.reach)(service).manage_runtime(&verb).await
+	}
+
+	/// ## Errors
+	/// Errors where there is no such `service`, whether or not this device may
+	/// reach it.
+	pub(super) async fn find(&self, service: &str) -> Result {
+		cfg_if! {
+			if #[cfg(feature = "atproto")] {
+				self.space()?.repo.find_service(service).await
+			} else {
+				let _ = service;
+				OK
+			}
+		}
+	}
+
 	/// The runtime the account's space names, whatever has come of it.
 	pub async fn named(&self) -> Result<SettledRuntime> {
 		cfg_if! {
@@ -444,6 +467,11 @@ impl AccountRuntime {
 					active.service,
 					record.collection,
 					record.key
+				),
+				ChangeOutcome::Held(reason) => bevybail!(
+					"`{}` lost some of these records and takes none back from \
+					 the copy for now: {reason}",
+					active.service
 				),
 				// the package no longer keeps such a record anywhere
 				ChangeOutcome::Refused(reason) => warn!(
@@ -1020,14 +1048,6 @@ impl AccountRuntime {
 		.xok()
 	}
 
-	async fn manage(
-		&self,
-		service: &str,
-		verb: RuntimeVerb,
-	) -> Result<RuntimeVerbReply> {
-		(self.reach)(service).manage_runtime(&verb).await
-	}
-
 	/// What the runtime at `service` keeps after `place`.
 	///
 	/// ## Errors
@@ -1069,8 +1089,9 @@ impl AccountRuntime {
 	/// heard of the move, it closes.
 	///
 	/// ## Errors
-	/// Errors where it has no room for them, and where it keeps some for the
-	/// account that nothing here knows of.
+	/// Errors where it has no room for them, where its terms have it take none
+	/// now ([`HostStanding::takes`]), and where it keeps some for the account
+	/// that nothing here knows of.
 	async fn free(
 		&self,
 		service: &str,
@@ -1081,6 +1102,9 @@ impl AccountRuntime {
 			return OK;
 		}
 		let next = self.manage(service, RuntimeVerb::Standing).await?;
+		if let Some(host) = &next.host {
+			host.takes(service)?;
+		}
 		if bytes > next.limit {
 			bevybail!(
 				"these records take {bytes} bytes, and `{service}` keeps at \

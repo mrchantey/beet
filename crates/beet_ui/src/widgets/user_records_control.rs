@@ -24,6 +24,12 @@ use beet_scene::prelude::*;
 /// space, with what still works. A visitor's records are nowhere but on their
 /// device, so they are shown nothing.
 ///
+/// Where the runtime keeps records for those alone that ask it to
+/// (`beet_net`'s `HostTerms`) they are shown the terms with a button agreeing
+/// to them, and from then on what it did for them this month, the most that is
+/// and how to end it ([`KeepUserRecords`]). A move to such a runtime shows its
+/// terms first.
+///
 /// Where the package works for them while their devices are off
 /// (`<Background reason=".."/>`) they are shown why, with a button to let it or
 /// to stop it ([`LetBackground`]). Another erases what the runtime keeps, asked
@@ -66,6 +72,25 @@ pub fn UserRecordsControl() -> impl Bundle {
 					action=true
 					{OnSpawn::observe(UserRecordsView::sign_in_again)}
 				>"Sign in again"</Button>
+			</div>
+			<div {(UserRecordsPart::Host, Attribute::bundle("hidden", ""))}>
+				<p {UserRecordsPart::HostTerms}>""</p>
+				<Button
+					variant=ButtonVariant::Text
+					action=true
+					{(
+						UserRecordsPart::HostAgree,
+						OnSpawn::observe(UserRecordsView::keep),
+					)}
+				>""</Button>
+				<Button
+					variant=ButtonVariant::Text
+					action=true
+					{(
+						UserRecordsPart::HostEnd,
+						OnSpawn::observe(UserRecordsView::end),
+					)}
+				>""</Button>
 			</div>
 			<p {(UserRecordsPart::Stays, Attribute::bundle("hidden", ""))}>""</p>
 			<Form {(UserRecordsPart::Move, OnSpawn::observe(UserRecordsView::ask))}>
@@ -116,6 +141,14 @@ pub fn UserRecordsControl() -> impl Bundle {
 					{OnSpawn::observe(UserRecordsView::ask_from_copy)}
 				>"Move them without it"</Button>
 			</div>
+			<div {(UserRecordsPart::Unasked, Attribute::bundle("hidden", ""))}>
+				<p {UserRecordsPart::UnaskedTerms}>""</p>
+				<Button
+					variant=ButtonVariant::Text
+					action=true
+					{OnSpawn::observe(UserRecordsView::agree_and_move)}
+				>"Agree and move them there"</Button>
+			</div>
 		</div>
 	}
 }
@@ -151,6 +184,15 @@ pub(crate) enum UserRecordsPart {
 	Ungranted,
 	/// To reach which site.
 	UngrantedHost,
+	/// On what terms the runtime keeps them, where it does for those alone
+	/// that ask.
+	Host,
+	/// Those terms, and how much was done.
+	HostTerms,
+	/// The button agreeing to them.
+	HostAgree,
+	/// The button ending it.
+	HostEnd,
 	/// Why they can neither move nor be copied.
 	Stays,
 	/// The form moving them.
@@ -172,6 +214,10 @@ pub(crate) enum UserRecordsPart {
 	Forced,
 	/// What that begins from.
 	ForcedFrom,
+	/// The offer to agree to the terms of the site they are to move to.
+	Unasked,
+	/// Those terms.
+	UnaskedTerms,
 }
 
 /// On a [`UserRecordsView`]: how the last thing asked for here went.
@@ -187,6 +233,17 @@ pub(crate) struct UserRecordsOutcome {
 	/// The move the one keeping them did not answer, which may be made from
 	/// the copy.
 	forced: Option<ForcedMove>,
+	/// The move to a site whose terms the user has yet to agree to.
+	unasked: Option<UnaskedMove>,
+}
+
+/// A move to a site keeping records on terms.
+#[derive(Debug, Clone)]
+struct UnaskedMove {
+	/// Where to.
+	site: SmolStr,
+	/// The terms, as the site says them.
+	says: SmolStr,
 }
 
 /// A move that would begin without the runtime keeping the records.
@@ -205,6 +262,7 @@ impl UserRecordsOutcome {
 			said: said.into(),
 			is_erasing: false,
 			forced: None,
+			unasked: None,
 		}
 	}
 
@@ -222,6 +280,22 @@ impl UserRecordsOutcome {
 			return Self::new(user, format!("{site} keeps them now."));
 		};
 		#[cfg(feature = "json")]
+		if let Some(unasked) = err.downcast_ref::<HostUnasked>() {
+			return Self {
+				unasked: Some(UnaskedMove {
+					site: site.into(),
+					says: unasked.says.clone(),
+				}),
+				..Self::new(
+					user,
+					format!(
+						"{} keeps records for those that ask it to.",
+						unasked.host
+					),
+				)
+			};
+		}
+		#[cfg(feature = "json")]
 		if let Some(unreached) = RuntimeUnreached::of(&err) {
 			let from = match unreached.copied {
 				Some(copied) => format!(
@@ -237,13 +311,14 @@ impl UserRecordsOutcome {
 					.into(),
 			};
 			return Self {
-				user,
-				said: format!("{} does not answer.", unreached.host).into(),
-				is_erasing: false,
 				forced: Some(ForcedMove {
 					site: site.into(),
 					from: from.into(),
 				}),
+				..Self::new(
+					user,
+					format!("{} does not answer.", unreached.host),
+				)
 			};
 		}
 		Self::new(user, err.to_string())
@@ -258,7 +333,8 @@ impl UserRecordsPart {
 			Self::Whole
 				| Self::Move | Self::Ungranted
 				| Self::Background
-				| Self::Forced
+				| Self::Host | Self::Forced
+				| Self::Unasked
 		)
 	}
 
@@ -279,7 +355,7 @@ impl UserRecordsPart {
 					),
 					None => String::new(),
 				};
-				kept.keeper.as_ref().map(|keeper| {
+				Self::keeper(kept).map(|keeper| {
 					format!("{keeper} keeps your records here.{copied}").into()
 				})
 			}
@@ -311,6 +387,18 @@ impl UserRecordsPart {
 				})
 				.into()
 			}),
+			Self::Host => kept.host.is_some().then(SmolStr::default),
+			Self::HostTerms => kept.host.as_ref().map(Self::host_terms),
+			Self::HostAgree => kept
+				.host
+				.as_ref()
+				.filter(|host| host.since.is_none() && host.is_open)
+				.map(|_| "Keep them here".into()),
+			Self::HostEnd => kept
+				.host
+				.as_ref()
+				.filter(|host| host.since.is_some())
+				.map(|_| "Keep nothing here".into()),
 			Self::Stays => kept.stays.as_ref().map(|stays| {
 				let mut letters = stays.chars();
 				let first = letters.next().unwrap_or_default();
@@ -362,7 +450,7 @@ impl UserRecordsPart {
 				.as_ref()
 				.filter(|background| background.since.is_some())
 				.map(|_| "Stop it".into()),
-			Self::Erase => kept.keeper.as_ref().map(|_| {
+			Self::Erase => Self::keeper(kept).map(|_| {
 				match outcome.is_some_and(|outcome| outcome.is_erasing) {
 					true => "Erase them for good",
 					false => "Erase them",
@@ -376,7 +464,82 @@ impl UserRecordsPart {
 			Self::ForcedFrom => outcome
 				.and_then(|outcome| outcome.forced.as_ref())
 				.map(|forced| forced.from.clone()),
+			Self::Unasked => outcome
+				.is_some_and(|outcome| outcome.unasked.is_some())
+				.then(SmolStr::default),
+			Self::UnaskedTerms => outcome
+				.and_then(|outcome| outcome.unasked.as_ref())
+				.map(|unasked| unasked.says.clone()),
 		}
+	}
+
+	/// Who keeps the records, `None` for one the user has yet to ask to.
+	fn keeper(kept: &KeptRecords) -> Option<&SmolStr> {
+		kept.keeper.as_ref().filter(|_| {
+			kept.host.as_ref().is_none_or(|host| host.since.is_some())
+		})
+	}
+
+	/// `bytes` as a person reads them.
+	fn bytes(bytes: u64) -> String {
+		match bytes {
+			0..1_000 => format!("{bytes} bytes"),
+			1_000..1_000_000 => format!("{} KB", bytes / 1_000),
+			1_000_000..1_000_000_000 => format!("{} MB", bytes / 1_000_000),
+			_ => format!("{:.1} GB", bytes as f64 / 1e9),
+		}
+	}
+
+	/// On what terms `host` keeps them and how much of what it does it did.
+	fn host_terms(host: &KeptHost) -> SmolStr {
+		let backups = match host.backup_days {
+			0 => String::new(),
+			1 => " What you remove is in its backups for a day.".into(),
+			days => {
+				format!(" What you remove is in its backups for {days} days.")
+			}
+		};
+		let Some(since) = host.since else {
+			return match host.is_open {
+				true => format!(
+					"This site keeps your records only if you ask it to. {}{}",
+					host.says, backups
+				),
+				false => "This site is taking nobody new for now, so your \
+				          records stay on this device."
+					.into(),
+			}
+			.into();
+		};
+		let used = host
+			.used
+			.iter()
+			.map(|(what, used, most)| match what.as_str() {
+				"bytes" => format!(
+					"{} of {} sent",
+					Self::bytes(*used),
+					Self::bytes(*most)
+				),
+				what => format!("{used} of {most} {what}"),
+			})
+			.collect::<Vec<_>>();
+		format!(
+			"This site keeps {} of records for you, at most {}, since \
+			 {}{}.{}{}",
+			Self::bytes(host.records_bytes.0),
+			Self::bytes(host.records_bytes.1),
+			since.format_iso8601_mins(),
+			match used.is_empty() {
+				true => String::new(),
+				false => format!(", and this month did {}", used.join(", ")),
+			},
+			backups,
+			match &host.refusal {
+				Some(refusal) => format!(" For now {refusal}."),
+				None => String::new(),
+			}
+		)
+		.into()
 	}
 }
 
@@ -394,7 +557,7 @@ impl UserRecordsView {
 			.unwrap_or_default()
 			.trim();
 		let view = views.get(ev.form)?;
-		Self::begin(&mut commands, view, user, site.into(), false);
+		Self::begin(&mut commands, view, user, site.into(), false, None);
 		OK
 	}
 
@@ -410,21 +573,111 @@ impl UserRecordsView {
 		if let Some(forced) = &outcome.forced
 			&& outcome.user == user
 		{
-			Self::begin(&mut commands, view, user, forced.site.clone(), true);
+			let site = forced.site.clone();
+			Self::begin(&mut commands, view, user, site, true, None);
 		}
 		OK
 	}
 
-	/// Move `user`'s to `site`, said on `view`.
+	/// Observer: the user agreed to the terms of the site they are to move to.
+	fn agree_and_move(
+		ev: On<PointerUp>,
+		views: AncestorQuery<(Entity, &'static UserRecordsOutcome)>,
+		accounts: AncestorQuery<&'static UserAccount>,
+		mut commands: Commands,
+	) -> Result {
+		let (view, outcome) = views.get(ev.event_target())?;
+		let user = UserRecordsOutcome::user(&accounts, view);
+		if let Some(unasked) = &outcome.unasked
+			&& outcome.user == user
+		{
+			let UnaskedMove { site, says } = unasked.clone();
+			Self::begin(&mut commands, view, user, site, false, says.xsome());
+		}
+		OK
+	}
+
+	/// Observer: the user has their records kept here on the terms shown.
+	fn keep(
+		ev: On<PointerUp>,
+		views: AncestorQuery<Entity, With<UserRecordsView>>,
+		tables: UserTableStoreQuery,
+		kept: Query<&KeptRecords>,
+		accounts: AncestorQuery<&'static UserAccount>,
+		mut commands: Commands,
+	) -> Result {
+		let view = views.get(ev.event_target())?;
+		let agreed = kept
+			.get(tables.declaration(view)?)?
+			.host
+			.as_ref()
+			.map(|host| host.says.clone());
+		if agreed.is_some() {
+			Self::ask_host(&mut commands, view, &accounts, agreed);
+		}
+		OK
+	}
+
+	/// Observer: the user has nothing kept here any more.
+	fn end(
+		ev: On<PointerUp>,
+		views: AncestorQuery<Entity, With<UserRecordsView>>,
+		accounts: AncestorQuery<&'static UserAccount>,
+		mut commands: Commands,
+	) -> Result {
+		let view = views.get(ev.event_target())?;
+		Self::ask_host(&mut commands, view, &accounts, None);
+		OK
+	}
+
+	fn ask_host(
+		commands: &mut Commands,
+		view: Entity,
+		accounts: &AncestorQuery<&'static UserAccount>,
+		agreed: Option<SmolStr>,
+	) {
+		let user = UserRecordsOutcome::user(accounts, view);
+		let (asking, done) = match agreed.is_some() {
+			true => ("Asking it to…", "It keeps your records from here on."),
+			false => ("Ending it…", "It keeps nothing for you any more."),
+		};
+		let (event, outcome) = KeepUserRecords::new(view, agreed);
+		let reply = event.reply.clone();
+		commands
+			.entity(view)
+			.insert(UserRecordsOutcome::new(user.clone(), asking))
+			.trigger(|_| event)
+			.queue(move |_: EntityWorldMut| {
+				if let Some(reply) = reply.claim() {
+					reply.signal(Err(bevyhow!(
+						"this runtime asks for nothing of the kind: its build \
+						 has no `json`"
+					)));
+				}
+			})
+			.queue_async(async move |view: AsyncEntity| -> Result {
+				let said = match outcome.wait().await {
+					Ok(()) => done.to_string(),
+					Err(err) => err.to_string(),
+				};
+				view.insert(UserRecordsOutcome::new(user, said)).await.ok();
+				OK
+			});
+	}
+
+	/// Move `user`'s to `site`, on the terms of its they `agreed` to where it
+	/// has any, said on `view`.
 	fn begin(
 		commands: &mut Commands,
 		view: Entity,
 		user: Option<Did>,
 		site: SmolStr,
 		is_from_copy: bool,
+		agreed: Option<SmolStr>,
 	) {
-		let (event, outcome) =
+		let (mut event, outcome) =
 			MoveUserRecords::new(view, site.clone(), is_from_copy);
+		event.agreed = agreed;
 		let reply = event.reply.clone();
 		commands
 			.entity(view)
@@ -960,5 +1213,105 @@ mod test {
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		asked.get().xpect_eq(vec!["let", "stop", "erase"]);
 		text(&mut world, page).xpect_contains("They are gone.");
+	}
+
+	/// Where records are kept for those alone that ask, a user is shown on what
+	/// terms and agrees to those, then what was done for them, and ends it.
+	#[beet_core::test]
+	async fn asks_it_to_keep_them() {
+		let host = KeptHost {
+			says: "Free while this is tried out.".into(),
+			is_open: true,
+			backup_days: 30,
+			records_bytes: (2_000, 50_000_000),
+			..default()
+		};
+		let kept_by = |host: &KeptHost| KeptRecords {
+			host: Some(host.clone()),
+			..kept()
+		};
+		let (mut world, page) = self::world(Some(kept_by(&host)), |_| OK);
+		let asked = Store::<Vec<Option<SmolStr>>>::default();
+		world.add_observer(move |ev: On<KeepUserRecords>| {
+			asked.push(ev.agreed.clone());
+			ev.reply.claim().unwrap().signal(OK);
+		});
+		text(&mut world, page)
+			.xpect_contains("only if you ask it to. Free while")
+			.xpect_contains("in its backups for 30 days")
+			.xpect_contains("Keep them here<")
+			.xnot()
+			.xpect_contains("todos.example keeps your records")
+			.xnot()
+			.xpect_contains("Erase them<")
+			.xnot()
+			.xpect_contains("Keep nothing here<");
+		press_part(&mut world, UserRecordsPart::HostAgree);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		text(&mut world, page).xpect_contains("keeps your records from here");
+
+		let tables =
+			world.query_filtered_once::<Entity, With<KeptRecords>>()[0];
+		world.entity_mut(tables).insert(kept_by(&KeptHost {
+			since: Some(Timestamp::from_secs(1_760_000_000)),
+			used: vec![
+				("calls".into(), 12, 500),
+				("bytes".into(), 3_000, 1_000_000_000),
+			],
+			refusal: Some("it was suspended (a rehearsal)".into()),
+			..host.clone()
+		}));
+		text(&mut world, page)
+			.xpect_contains(
+				"keeps 2 KB of records for you, at most 50 MB, since 2025-10-09",
+			)
+			.xpect_contains("12 of 500 calls, 3 KB of 1.0 GB sent")
+			.xpect_contains("For now it was suspended (a rehearsal).")
+			.xpect_contains("Erase them<")
+			.xnot()
+			.xpect_contains("Keep them here<");
+		press_part(&mut world, UserRecordsPart::HostEnd);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		asked
+			.get()
+			.xpect_eq(vec![Some("Free while this is tried out.".into()), None]);
+
+		// one taking nobody new offers nothing
+		world.entity_mut(tables).insert(kept_by(&KeptHost {
+			is_open: false,
+			..host
+		}));
+		text(&mut world, page)
+			.xpect_contains("taking nobody new for now")
+			.xnot()
+			.xpect_contains("Keep them here<");
+	}
+
+	/// A move to a site keeping records on terms waits for the user to agree to
+	/// those.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn agrees_before_they_move() {
+		let (mut world, page) =
+			self::world(Some(kept()), |ev| match &ev.agreed {
+				Some(agreed) => {
+					agreed.as_str().xpect_eq("Free for a year.");
+					OK
+				}
+				None => Err(HostUnasked {
+					host: "shed.example".into(),
+					says: "Free for a year.".into(),
+				}
+				.into()),
+			});
+		submit(&mut world, page, "shed.example")
+			.await
+			.xpect_contains("for those that ask it to.")
+			.xpect_contains("Free for a year.");
+		press(&mut world, page, UserRecordsPart::Unasked)
+			.await
+			.xpect_contains("shed.example keeps them now.")
+			.xnot()
+			.xpect_contains("Free for a year.");
 	}
 }

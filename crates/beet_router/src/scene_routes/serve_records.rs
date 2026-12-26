@@ -152,6 +152,7 @@ impl ServeRecords {
 	}
 
 	/// The package's homepage, `None` where it declares none.
+	#[cfg(feature = "atproto")]
 	async fn homepage(route: &AsyncEntity) -> Option<Url> {
 		route
 			.world()
@@ -461,18 +462,49 @@ impl ServeRecords {
 			.into());
 		}
 		let id = RuntimeTableStore::partition_id(&did, &package.package)?;
-		let tables = RuntimeTableStore::resolve(route)
+		let partition = RuntimeTableStore::resolve(route)
 			.await?
 			.partition(id.clone())?;
+		// one kept for whoever asked is held to their plan
+		let host = AccountHost::of(route).await?;
+		let turn = match &host {
+			Some(host) => host.turn(&did, &partition, KeptWork::Call).await?,
+			None => None,
+		};
+		let turn = match turn {
+			Some(turn) => turn.count(body.len()).await?.xsome(),
+			None => None,
+		};
+		let (tables, limit, refusal) = match (&host, &turn) {
+			(_, Some(turn)) => {
+				(partition, turn.records_bytes(), turn.refusal().cloned())
+			}
+			// one that never asked has no place, nor is one made by its call:
+			// it is answered as an empty one that remembers nothing would
+			(Some(host), None) => (
+				TableStore::new(InMemoryTableStore::new()),
+				host.terms().records_bytes(),
+				HostRefusal::Unasked.xsome(),
+			),
+			(None, None) => (
+				partition,
+				RuntimeTableStore::of(route).await?.account_bytes,
+				None,
+			),
+		};
 		let records = RuntimeRecords::new(tables.clone(), &package.collections)
-			.with_limit(RuntimeTableStore::of(route).await?.account_bytes);
+			.with_limit(limit)
+			.with_held(refusal.clone());
 		let refuse = |err: BevyError| {
 			HttpError::bad_request(format!("`{method}` body: {err}"))
 		};
-		match is_sync {
+		let mut is_bringing = false;
+		let response = match is_sync {
 			true => {
 				let request: RuntimeSyncRequest =
 					MediaType::Json.deserialize(&body).map_err(refuse)?;
+				is_bringing =
+					!(request.changes.is_empty() && request.lost.is_empty());
 				#[cfg(feature = "background")]
 				let is_changing = !request.changes.is_empty();
 				let reply = records.sync(request).await?;
@@ -492,11 +524,38 @@ impl ServeRecords {
 						false => background.ask_copy(&tables).await?,
 					}
 				}
-				Response::with_json(&reply)
+				MediaType::Json.serialize(&reply)?
 			}
 			false => {
-				let mut verb =
+				let mut verb: RuntimeVerb =
 					MediaType::Json.deserialize(&body).map_err(refuse)?;
+				if let Some(refusal) = refusal
+					&& refusal.holds_back(&verb)
+				{
+					return Err(refusal.into());
+				}
+				is_bringing |= matches!(
+					verb,
+					RuntimeVerb::Load { .. }
+						| RuntimeVerb::Take { .. }
+						| RuntimeVerb::Open { .. }
+				);
+				// a device moving them here reads whether they would be taken
+				if verb == RuntimeVerb::Standing {
+					verb = RuntimeVerb::Host(HostAsk::Standing);
+				}
+				if let RuntimeVerb::Host(ask) = verb {
+					let host =
+						Self::host_account(route, &did, &id, &records, ask)
+							.await?;
+					let reply = records.manage(RuntimeVerb::Standing).await?;
+					return Response::with_json(&RuntimeVerbReply {
+						host,
+						..reply
+					})?
+					.xmap(Self::no_store)
+					.xok();
+				}
 				if let RuntimeVerb::Load { part, .. } = &mut verb {
 					let paths = Self::account_actions(route).await?;
 					part.retain_wakes(|wake| {
@@ -532,11 +591,126 @@ impl ServeRecords {
 				{
 					background.stop().await?;
 				}
-				Response::with_json(&reply)
+				MediaType::Json.serialize(&reply)?
 			}
-		}?
-		.xmap(Self::no_store)
-		.xok()
+		};
+		if let Some(turn) = turn {
+			if is_bringing && turn.is_ended().await? {
+				// what came as it ended has nobody to stay for
+				records.forget().await?;
+				return Err(HostRefusal::Unasked.into());
+			}
+			turn.answered(response.len()).await?;
+		}
+		Response::ok_body(response, MediaType::Json)
+			.xmap(Self::no_store)
+			.xok()
+	}
+
+	/// Do what the account `did`, whose records here are `records` in the
+	/// partition `id`, asks of whether this site keeps any for it. `None`
+	/// where it does for anybody.
+	async fn host_account(
+		route: &AsyncEntity,
+		did: &Did,
+		id: &PartitionId,
+		records: &RuntimeRecords,
+		ask: HostAsk,
+	) -> Result<Option<HostStanding>> {
+		let Some(host) = AccountHost::of(route).await? else {
+			return None.xok();
+		};
+		let tables = &RuntimeTableStore::resolve(route)
+			.await?
+			.partition(id.clone())?;
+		match ask {
+			HostAsk::Standing => host.standing(did, tables).await,
+			HostAsk::Begin { agreed, term } => {
+				if host.is_end_cut_short(did).await? {
+					Self::end_account(route, &host, did, id, records, true)
+						.await?;
+				}
+				host.begin(did, tables, &agreed, term).await
+			}
+			HostAsk::End { moved } => {
+				let is_left = moved.is_some()
+					&& matches!(
+						records.standing().await?.state,
+						RuntimeState::Closed { .. }
+					);
+				if !is_left && records.holds_any().await? {
+					return Err(Self::still_kept());
+				}
+				let standing = host.standing(did, tables).await?;
+				let is_asked_since = standing
+					.account
+					.as_ref()
+					.and_then(|account| account.term)
+					.is_some_and(|asked| {
+						moved.is_some_and(|moved| moved <= asked)
+					});
+				match is_asked_since {
+					// a device telling of what was before its person asked
+					true => standing.xok(),
+					false => {
+						Self::end_account(
+							route, &host, did, id, records, is_left,
+						)
+						.await
+					}
+				}
+			}
+		}
+		.map(Some)
+	}
+
+	fn still_kept() -> BevyError {
+		HttpError::new(
+			StatusCode::CONFLICT,
+			"this site keeps records of yours still: move them elsewhere or \
+			 erase them first",
+		)
+		.into()
+	}
+
+	/// Keep nothing for `did` any more, whose records here are `records` in
+	/// the partition `id`: what is done for it while its devices are off is
+	/// over, and where `is_clearing` any record still here is gone from here
+	/// and nowhere else.
+	///
+	/// ## Errors
+	/// Errors where a record is here and not to be, one brought as this was
+	/// asked among them, the account then going on as it was.
+	pub(crate) async fn end_account(
+		route: &AsyncEntity,
+		host: &AccountHost,
+		did: &Did,
+		id: &PartitionId,
+		records: &RuntimeRecords,
+		is_clearing: bool,
+	) -> Result<HostStanding> {
+		let tables = RuntimeTableStore::resolve(route)
+			.await?
+			.partition(id.clone())?;
+		let is_ended = host
+			.end(did, &tables, async {
+				if !is_clearing && records.holds_any().await? {
+					return false.xok();
+				}
+				#[cfg(feature = "background")]
+				if let Some(background) =
+					BackgroundRuntime::agreed(route, &tables, id).await?
+				{
+					background.stop().await?;
+				}
+				records.forget().await?;
+				true.xok()
+			})
+			.await?;
+		match is_ended {
+			true => host.standing(did, &tables).await,
+			false => Err(Self::still_kept()),
+		}
 	}
 
 	/// The path of each action here run over an account's own records, the only
