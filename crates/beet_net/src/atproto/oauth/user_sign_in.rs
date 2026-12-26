@@ -387,7 +387,8 @@ impl UserSignIn {
 		let _ = world;
 	}
 
-	/// Begin signing `account`, a handle or a did, in for `scope`, asked by
+	/// Begin signing `account`, a handle or a did, in for `scope`, or for as
+	/// much of it as needs no private space where its server grants none, asked by
 	/// `package`, from the page `return_to`, a path within the origin,
 	/// answering where the user consents.
 	///
@@ -433,8 +434,8 @@ impl UserSignIn {
 		let origin = self.origin.as_ref().ok_or_else(|| {
 			bevyhow!("a terminal has no page for a sign in to return to")
 		})?;
-		let (client, redirect) = OAuthPublic::of_origin(origin, scope)?;
-		self.begin_as(sign_in, client, redirect, scope, package, return_to)
+		let client = |scope: &str| OAuthPublic::of_origin(origin, scope);
+		self.begin_as(sign_in, client, scope, package, return_to)
 			.await?
 			.0
 			.xok()
@@ -455,22 +456,23 @@ impl UserSignIn {
 		package: PackageAddress,
 	) -> Result<String> {
 		let pasted = self.pasted()?;
-		let (client, redirect) = match &pasted.site {
+		let client = |scope: &str| match &pasted.site {
 			Some(site) => {
 				let pages = (
 					OAuthPublic::METADATA_PATH,
 					OAuthPublic::TERMINAL_CALLBACK_PATH,
 				);
-				OAuthPublic::of_pages(site, pages, scope)?
+				OAuthPublic::of_pages(site, pages, scope)
 			}
 			None => (
 				OAuthPublic::new(scope),
 				SmolStr::new_static(OAuthPublic::REDIRECT),
-			),
+			)
+				.xok(),
 		};
 		let begun = self
 			.connection()?
-			.begin_as(sign_in, client, redirect, scope, package, "/".into())
+			.begin_as(sign_in, client, scope, package, "/".into())
 			.await?
 			.0;
 		self.store.delete(&[Self::FAILURE]).await?;
@@ -601,21 +603,16 @@ impl UserSignIn {
 		let Some(window) = &self.window else {
 			bevybail!("this runtime has no window to sign in by");
 		};
-		let begun = match OAuthPublic::of_site(site) {
-			Ok(client) => {
-				let redirect = window.redirect().clone();
-				self.begin_as(
-					sign_in,
-					client,
-					redirect,
-					scope,
-					package,
-					"/".into(),
-				)
-				.await
-			}
-			Err(err) => Err(err),
+		let client = |scope: &str| {
+			(
+				OAuthPublic::of_site(site, scope)?,
+				window.redirect().clone(),
+			)
+				.xok()
 		};
+		let begun = self
+			.begin_as(sign_in, client, scope, package, "/".into())
+			.await;
 		let (url, pending) = match begun {
 			Ok(begun) => begun,
 			Err(err) => return self.fail(&err.to_string()).await,
@@ -640,13 +637,13 @@ impl UserSignIn {
 		}
 	}
 
-	/// Begin `sign_in` as `client`, sent back to `redirect`, answering where the
-	/// user consents and what it is kept by.
+	/// Begin `sign_in` as the client `client_of` answers for a scope, and sent
+	/// back where it says, answering where the user consents and what it is kept
+	/// by.
 	async fn begin_as(
 		&self,
 		sign_in: AtprotoSignIn,
-		client: OAuthPublic,
-		redirect: SmolStr,
+		client_of: impl Fn(&str) -> Result<(OAuthPublic, SmolStr)>,
 		scope: &str,
 		package: PackageAddress,
 		return_to: SmolStr,
@@ -657,14 +654,33 @@ impl UserSignIn {
 			Some(_) => sign_in.with_outbound(self.outbound()),
 			None => sign_in,
 		};
-		let pending = sign_in
-			.with_scope(scope)
+		let sign_in = sign_in
 			.with_handles(self.handles.clone())
 			.with_resolver(self.resolver.clone())
 			.with_clock(self.clock)
-			.with_fragment()
-			.begin(AtprotoClient::OauthPublic(client), redirect)
-			.await?;
+			.with_fragment();
+		let begin = async |scope: &str| {
+			let (client, redirect) = client_of(scope)?;
+			sign_in
+				.clone()
+				.with_scope(scope)
+				.begin(AtprotoClient::OauthPublic(client), redirect)
+				.await
+		};
+		// a server granting no private space signs in for the rest, and what
+		// is kept in one stays on the device, but for somebody connected, who
+		// has none here
+		let pending = match begin(scope).await {
+			Err(err)
+				if TokenRefusal::is_of_scope(&err) && self.pasted.is_none() =>
+			{
+				match AtprotoOAuth::without_spaces(scope) {
+					Some(lesser) => begin(&lesser).await.map_err(|_| err)?,
+					None => return Err(err),
+				}
+			}
+			begun => begun?,
+		};
 		let url = pending.url();
 		let secret = Self::pending(pending.state().as_str());
 		let kept = KeptSignIn {
@@ -677,6 +693,18 @@ impl UserSignIn {
 			.await?;
 		self.store.delete(&[Self::FAILURE]).await?;
 		(url, secret).xok()
+	}
+
+	/// The did `account` is, a handle or a did as a user types it.
+	///
+	/// ## Errors
+	/// Errors where the handle does not resolve.
+	pub async fn account_of(&self, account: &str) -> Result<Did> {
+		let account = account.trim().trim_start_matches('@');
+		match account.starts_with("did:") {
+			true => Did::parse(account),
+			false => self.handles.resolve(&account.to_ascii_lowercase()).await,
+		}
 	}
 
 	/// Finish the sign in `landed`, the callback's whole address, answers,
@@ -1016,6 +1044,12 @@ impl UserSignIn {
 				&& user
 					.get::<UserAccount>()
 					.is_some_and(|held| held.did == account.did);
+			if same {
+				// found out as its tables landed, which they do once
+				account.lacks = user
+					.get::<UserAccount>()
+					.and_then(|held| held.lacks.clone());
+			}
 			user.insert(account);
 			if same {
 				return;

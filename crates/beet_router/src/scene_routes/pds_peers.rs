@@ -13,7 +13,7 @@ use bevy::tasks::futures_lite::StreamExt;
 /// The directory of dids.
 const PLC: &str = "http://localhost:2582";
 /// Bluesky's PDS.
-const PEER: &str = "http://localhost:2583";
+pub(super) const PEER: &str = "http://localhost:2583";
 /// The code it last mailed to `/<did>`.
 const MAIL: &str = "http://localhost:2584";
 /// Bluesky's relay.
@@ -35,7 +35,7 @@ fn picture(key: &str, blob: &BlobRef) -> Rkeyed<AtprotoValue> {
 	)
 }
 
-fn resolver() -> DidResolver {
+pub(super) fn resolver() -> DidResolver {
 	DidResolver {
 		plc_directory: PLC.into(),
 	}
@@ -349,6 +349,32 @@ async fn their_accounts_keep_records_with_a_runtime() {
 		&runtime.service,
 		&Pds::new(peer_account("keeper").await),
 		&Pds::new(peer_account("other-keeper").await),
+	)
+	.await;
+}
+
+/// An account of Bluesky's PDS moves its records between runtimes, which it
+/// says in a space of its own there and copies them to.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the servers `just test-pds-peers` starts"]
+async fn their_accounts_move_records_between_runtimes() {
+	let mut runtimes = Vec::new();
+	for _ in 0..2 {
+		let dir = TempDir::new_ws().unwrap();
+		let runtime = runtime_records_test::ServedRuntime::spawn(
+			runtime_records_test::document("notes"),
+			&BlobStore::temp(),
+			&dir,
+			resolver(),
+		)
+		.await;
+		runtimes.push((dir, runtime));
+	}
+	runtime_records_test::moving_suite(
+		PEER,
+		&Pds::new(peer_account("record-mover").await),
+		&runtimes[0].1.service,
+		&runtimes[1].1.service,
 	)
 	.await;
 }
