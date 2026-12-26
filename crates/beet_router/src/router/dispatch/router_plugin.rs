@@ -362,6 +362,8 @@ impl Plugin for RouterPlugin {
 		app.install(CargoFeature::<AtprotoSignInPlugin>::new("atproto"));
 		#[cfg(feature = "site")]
 		app.install(CargoFeature::<SitePlugin>::new("site"));
+		#[cfg(feature = "workspace")]
+		app.install(CargoFeature::<WorkspacePlugin>::new("workspace"));
 	}
 }
 

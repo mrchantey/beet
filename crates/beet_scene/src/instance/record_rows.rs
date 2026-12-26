@@ -1189,6 +1189,15 @@ impl RecordRows {
 		}
 	}
 
+	/// What a verb removing the record of `entity` runs on: its list where it
+	/// is a row of one, since any listing landing meanwhile despawns the row.
+	fn row_owner(world: &World, entity: Entity) -> Entity {
+		world
+			.get::<ChildOf>(entity)
+			.filter(|_| world.entity(entity).contains::<RecordRow>())
+			.map_or(entity, ChildOf::parent)
+	}
+
 	/// Delete the named record a [`DeleteRecord`] reaches, then list its
 	/// collection again, which despawns its row: announced as
 	/// [`RecordDeleted`], with what a create undoing it needs, from the list
@@ -1202,7 +1211,8 @@ impl RecordRows {
 				.map(|(list, _)| list)
 				.unwrap_or(subject);
 			let id = RecordId::named(collection.clone(), key.clone());
-			world.entity_mut(entity).run_async_local(
+			let owner = Self::row_owner(world, entity);
+			world.entity_mut(owner).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
 					let resolved = PackageCollections::of(&entity).await?;
 					let value = resolved.records.stored(&id).await?;
@@ -1258,7 +1268,8 @@ impl RecordRows {
 				world.get::<OpenRow>(*list)
 					== Some(&OpenRow(RowEntry::Record(from.clone())))
 			});
-			world.entity_mut(entity).run_async_local(
+			let owner = Self::row_owner(world, entity);
+			world.entity_mut(owner).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
 					let resolved = PackageCollections::of(&entity).await?;
 					resolved.decl(&collection)?.check_key(&key)?;
@@ -2093,6 +2104,29 @@ mod test {
 			.trigger(|entity| DeleteRecord { entity });
 		settle(&mut world).await;
 		rows(&mut world).len().xpect_eq(3);
+	}
+
+	/// REGRESSION: a delete ran on the row it deletes, so another listing
+	/// landing first, ie of a record created as this one is deleted, despawned
+	/// the row and cancelled what was left of it.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_delete_outlives_its_row() {
+		let device = Device::default();
+		plant(&device, "coral", "pink").await;
+		let mut world = boot_swatches(&device).await;
+		let deleted = Store::<Vec<RecordDeleted>>::default();
+		world.add_observer(move |ev: On<RecordDeleted>| {
+			deleted.push(ev.event().clone());
+		});
+		let coral = row(&mut world, "coral");
+		world
+			.entity_mut(coral)
+			.trigger(|entity| DeleteRecord { entity });
+		world.flush();
+		world.entity_mut(coral).despawn();
+		settle(&mut world).await;
+		stored(&device, &swatch("coral")).await.xpect_none();
+		deleted.get()[0].key.as_str().xpect_eq("coral");
 	}
 
 	/// A page built for a url naming a row opens it, the url's edit laid into

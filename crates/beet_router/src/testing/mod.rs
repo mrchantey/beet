@@ -37,6 +37,8 @@ mod pixel_host;
 ))]
 mod served_pds;
 mod surface_host;
+#[cfg(feature = "workspace")]
+mod test_openers;
 #[cfg(feature = "tui")]
 mod tui_host;
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
@@ -56,5 +58,7 @@ pub use pixel_host::*;
 ))]
 pub use served_pds::*;
 pub use surface_host::*;
+#[cfg(feature = "workspace")]
+pub use test_openers::*;
 #[cfg(feature = "tui")]
 pub use tui_host::*;

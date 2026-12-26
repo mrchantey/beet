@@ -1,0 +1,50 @@
+//! [`PanesPlugin`], the widgets and what arranges them.
+use super::style::pane_rules;
+use super::*;
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// Registers [`Panes`], [`Pane`] and what each holds, [`PaneOp`], the intents
+/// asking for each and what answers them, on every target.
+#[derive(Default)]
+pub struct PanesPlugin;
+
+impl Plugin for PanesPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<(PaneIntentPlugin, ViewPlugin)>()
+			.register_type::<Panes>()
+			.register_type::<Pane>()
+			.register_type::<PaneTabs>()
+			.register_type::<PaneBody>()
+			.register_type::<PaneGone>()
+			.register_type::<PaneMenu>()
+			.register_type::<ClosedPanes>()
+			.register_type::<PaneOp>()
+			.add_observer(pane_op::arrange_pane)
+			.add_observer(pane::follow_focus)
+			.add_systems(
+				Update,
+				pane::focus_panes.run_if(any_with_component::<FocusPane>),
+			)
+			.add_systems(
+				RecordSync,
+				(
+					arrange::arrange_panes,
+					pane_tabs::draw_pane_tabs,
+					pane_gone::mark_gone_panes,
+				)
+					.run_if(any_with_component::<Pane>)
+					.after(RecordSyncSet::Seed),
+			)
+			.add_systems(
+				RecordSync,
+				pane_tabs::draw_closed_panes
+					.run_if(any_with_component::<ClosedPanes>)
+					.after(RecordSyncSet::Seed),
+			);
+		app.world_mut()
+			.global_mut()
+			.get_or_init::<RuleSet>()
+			.extend_rules(pane_rules());
+	}
+}

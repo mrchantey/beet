@@ -20,6 +20,7 @@ examples/beetmania/assets/logo/*
 # the browser runtimes built into a package, `runtime/<name>/<platform>/`
 # (`just build-wasm-*`), build outputs a package's `<Runtime>` declares
 examples/*/runtime/
+packages/*/runtime/
 # the dynamic_view example's user tables, the records laid over its seed
 tests/*/runtime/
 site/runtime/
@@ -36,6 +37,8 @@ examples/thread/thread/
 examples/thread/thread_*/
 examples/router/router_serde.json
 examples/todo/todos.json
+# where a terminal keeps its user's records
+packages/*/.records/
 examples/guestbook/guestbook.json
 examples/ui/scene_editor/scene.json
 Cargo.toml.full

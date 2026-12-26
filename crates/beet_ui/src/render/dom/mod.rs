@@ -28,6 +28,8 @@
 //! [`Value`]: beet_core::prelude::Value
 mod dom_cell;
 mod dom_input;
+#[cfg(all(feature = "style", feature = "serde"))]
+mod dom_intents;
 mod dom_node;
 mod dom_renderer;
 mod dom_scroll;

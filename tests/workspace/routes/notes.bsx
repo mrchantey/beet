@@ -1,0 +1,4 @@
+<main {DocMeta{title: "Notes"}}>
+<p>beets need thinning</p>
+<label>Note <input name="note" type="text"/></label>
+</main>

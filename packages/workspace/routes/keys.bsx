@@ -1,0 +1,17 @@
+<!-- what each key does in a workspace -->
+<main {DocMeta{title: "Keys", description: "What each key does in a workspace."}}>
+	<h1>Keys</h1>
+	<table>
+		<thead><tr><th>Key</th><th>Does</th></tr></thead>
+		<tbody>
+			<tr><td>Alt+O</td><td>goes to what may be opened</td></tr>
+			<tr><td>Alt+Arrow</td><td>goes to the pane that way</td></tr>
+			<tr><td>Control+Alt+Arrow</td><td>moves the pane that way</td></tr>
+			<tr><td>Shift+Alt+Arrow</td><td>moves the edge beside it</td></tr>
+			<tr><td>Alt+Page Up, Alt+Page Down</td><td>shows another tab</td></tr>
+			<tr><td>Alt+T</td><td>turns a column into tabs, and back</td></tr>
+			<tr><td>Alt+W</td><td>closes the pane, what it shows going on</td></tr>
+			<tr><td>Shift+Alt+W</td><td>ends what it shows</td></tr>
+		</tbody>
+	</table>
+</main>

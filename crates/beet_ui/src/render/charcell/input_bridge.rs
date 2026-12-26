@@ -441,6 +441,29 @@ mod test {
 		key.text.xpect_eq(Some("a".into()));
 	}
 
+	/// A letter after an escape is that key with `Alt` held, and a capital with
+	/// `Shift` held too.
+	#[beet_core::test]
+	fn reads_the_modifiers_of_an_escaped_letter() {
+		let pressed = |bytes: &[u8]| {
+			let mut host = TestHost::new();
+			host.send_input(bytes);
+			host.step();
+			host.messages::<KeyboardInput>()
+				.into_iter()
+				.filter(|input| input.state == ButtonState::Pressed)
+				.map(|input| input.key_code)
+				.collect::<HashSet<_>>()
+		};
+		pressed(b"\x1bw")
+			.xpect_eq([KeyCode::AltLeft, KeyCode::KeyW].into_iter().collect());
+		pressed(b"\x1bW").xpect_eq(
+			[KeyCode::AltLeft, KeyCode::ShiftLeft, KeyCode::KeyW]
+				.into_iter()
+				.collect(),
+		);
+	}
+
 	/// Named keys (enter, backspace, arrows) map to their named logical keys.
 	#[beet_core::test]
 	fn named_keys_map_to_named_logical_keys() {

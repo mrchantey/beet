@@ -7,6 +7,8 @@ use beet_net::prelude::*;
 use beet_ui::prelude::*;
 use bevy::input::keyboard::Key;
 use bevy::math::IVec2;
+use bevy::time::TimePlugin;
+use bevy::time::TimeUpdateStrategy;
 
 /// An entry built into a router root and opened on a surface `S` this process
 /// paints, a page host with an in-world navigator, the world in reach for a
@@ -69,9 +71,14 @@ pub trait PaintedSurface: 'static + Sized {
 	fn type_text(host: &mut EntryHost<Self>, text: &str);
 	/// Send the press and release of the named `key`.
 	fn press(host: &mut EntryHost<Self>, key: &Key);
+	/// Send the press and release of `key` with each of `held` down.
+	fn chord(host: &mut EntryHost<Self>, held: &[Key], key: &Key);
 }
 
 impl<S: PaintedSurface> EntryHost<S> {
+	/// How long the world is told each frame took, ie a transition is over
+	/// after as many on any machine.
+	const FRAME: Duration = Duration::from_millis(16);
 	/// How many frames a wait steps before it fails.
 	const MAX_FRAMES: usize = 200;
 
@@ -94,7 +101,9 @@ impl<S: PaintedSurface> EntryHost<S> {
 			S::plugin(),
 			NavigatorPlugin,
 			PageHostPlugin,
+			TimePlugin,
 		))
+		.insert_resource(TimeUpdateStrategy::ManualDuration(Self::FRAME))
 		.insert_resource(pkg_config!())
 		// a suite reads no lexicon over the network, only those it gives
 		.insert_resource(CollectionLexicons::offline());
@@ -135,6 +144,8 @@ impl<S: PaintedSurface> EntryHost<S> {
 			.world_mut()
 			.spawn((
 				S::bundle(size),
+				// whoever is at it runs the process, as at a served one
+				SurfaceCaller(Caller::Package),
 				// the session's own layer, as a served surface carries it
 				SessionTheme::layer(),
 				Navigator::in_world(router, "/"),
@@ -432,6 +443,11 @@ impl<S: PaintedSurface> SurfaceHost for EntryHost<S> {
 			Key::Character(text) => S::type_text(self, text),
 			key => S::press(self, key),
 		}
+		self.settle(8);
+	}
+
+	async fn chord(&mut self, held: &[Key], key: Key) {
+		S::chord(self, held, &key);
 		self.settle(8);
 	}
 

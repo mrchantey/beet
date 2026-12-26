@@ -1,0 +1,41 @@
+<!--
+A workspace: terminals, windows and pages side by side, arranged by keys and
+found again on the next launch.
+
+    beet --entry=packages/workspace                # in the terminal
+    beet --entry=packages/workspace --server=http  # in a browser
+
+It opens what its runtime mounts, so this entry, mounting no subject, opens the
+one page beside it. Another package names it and mounts its own:
+
+    <Package name="desk">
+    	<Dependency package="@beetmania.beet.org/workspace@0.1"/>
+    </Package>
+    <Collection name="org.beet.ui.pane"/>
+    ..
+    <Route path="/" {ScenePage{document:"workspace/Workspace.bsx"}}/>
+    <Route path="clock" {(StartClock, HttpMethod::Post, PaneOpener)}/>
+    <Route path="clock/:key" {ScenePage{document:"Clock.bsx"}}/>
+
+`clock` starts one and redirects to its page, whose last segment is the
+key of what it started.
+-->
+<Package name="workspace" version="0.1.0">
+	<Export path="Workspace.bsx"/>
+	<Export path="templates/Shell.bsx"/>
+	<Runtime name="beet-workspace" platform="browser" features=["web_ui", "workspace"]/>
+</Package>
+<!-- where each pane sits, the fields of `Pane` itself -->
+<Collection name="org.beet.ui.pane"/>
+<CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
+	<RequireCfg cfg="feature:tui || feature:web"/>
+	<!-- the user's device: the browser's storage in a tab, and in a terminal,
+	     where that is inert, the store above it -->
+	<IndexedDbStore db_name="workspace" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<Router {Layout(Document("templates/Shell.bsx"))}>
+		<Route path="package" {ServePackage}/>
+		<ServeRuntimes/>
+		<Route path="/" {ScenePage{document:"Workspace.bsx"}}/>
+		<RoutesFolder src="routes"/>
+	</Router>
+</CallOnReady>
