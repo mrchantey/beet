@@ -20,6 +20,9 @@
 //!   is earliness, ie an element that has not rendered, where an error type
 //!   would carry no more information than its message already does.
 //!
+//! A deadline counts none of the time another test held the thread
+//! ([`OwnClock`]).
+//!
 //! Each family takes a sync or an async probe. Only the sync ones can be
 //! awaited from a future that must be `Send`, ie an `#[action]` body: see
 //! [`poll_with`] for why an `async ||` probe cannot.
@@ -52,9 +55,9 @@ pub async fn poll_async_with<T>(
 	timeout: Duration,
 	interval: Duration,
 ) -> Result<T> {
-	let start = Instant::now();
+	let clock = OwnClock::start();
 	loop {
-		let expired = start.elapsed() >= timeout;
+		let expired = clock.elapsed() >= timeout;
 		match func().await? {
 			ControlFlow::Break(value) => return Ok(value),
 			ControlFlow::Continue(()) if expired => {
@@ -84,9 +87,9 @@ pub async fn poll_with<T>(
 	timeout: Duration,
 	interval: Duration,
 ) -> Result<T> {
-	let start = Instant::now();
+	let clock = OwnClock::start();
 	loop {
-		let expired = start.elapsed() >= timeout;
+		let expired = clock.elapsed() >= timeout;
 		match func()? {
 			ControlFlow::Break(value) => return Ok(value),
 			ControlFlow::Continue(()) if expired => {
@@ -114,9 +117,9 @@ pub async fn poll_result_async_with<T>(
 	timeout: Duration,
 	interval: Duration,
 ) -> Result<T> {
-	let start = Instant::now();
+	let clock = OwnClock::start();
 	loop {
-		let expired = start.elapsed() >= timeout;
+		let expired = clock.elapsed() >= timeout;
 		match func().await {
 			Ok(value) => return Ok(value),
 			Err(err) if expired => return Err(err),
@@ -139,9 +142,9 @@ pub async fn poll_result_with<T>(
 	timeout: Duration,
 	interval: Duration,
 ) -> Result<T> {
-	let start = Instant::now();
+	let clock = OwnClock::start();
 	loop {
-		let expired = start.elapsed() >= timeout;
+		let expired = clock.elapsed() >= timeout;
 		match func() {
 			Ok(value) => return Ok(value),
 			Err(err) if expired => return Err(err),
@@ -213,6 +216,62 @@ mod test {
 			Duration::from_millis(30),
 			Duration::from_millis(10),
 		)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("timed out");
+	}
+
+	/// REGRESSION: a test computing past a neighbour's deadline failed it, the
+	/// neighbour stopped with all it waited on while the clock ran.
+	#[crate::test]
+	async fn a_neighbours_hold_is_no_part_of_the_deadline() {
+		const DEADLINE: Duration = Duration::from_secs(1);
+		let (test, neighbour) =
+			TestScope::enter(Some(TestScope::new()), || {
+				(TestScope::new(), TestScope::new())
+			});
+		let mut attempts = 0;
+		TestScope::enter(Some(test), || {
+			TestScope::propagate(poll_with(
+				move || {
+					attempts += 1;
+					if attempts == 1 {
+						neighbour.hold(|| std::thread::sleep(DEADLINE));
+					}
+					match attempts >= 3 {
+						true => ControlFlow::Break(attempts),
+						false => ControlFlow::Continue(()),
+					}
+					.xok()
+				},
+				DEADLINE,
+				QUICK,
+			))
+		})
+		.await
+		.unwrap()
+		.xpect_eq(3);
+	}
+
+	/// A wait that never ends fails by its deadline, a neighbour holding the
+	/// thread between its every attempt.
+	#[crate::test]
+	async fn a_neighbour_holds_off_no_deadline_for_good() {
+		let (test, neighbour) =
+			TestScope::enter(Some(TestScope::new()), || {
+				(TestScope::new(), TestScope::new())
+			});
+		TestScope::enter(Some(test), || {
+			TestScope::propagate(poll_with(
+				move || {
+					neighbour.hold(|| std::thread::sleep(QUICK));
+					Ok::<ControlFlow<()>, BevyError>(ControlFlow::Continue(()))
+				},
+				Duration::from_millis(50),
+				QUICK,
+			))
+		})
 		.await
 		.unwrap_err()
 		.to_string()

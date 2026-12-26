@@ -58,12 +58,12 @@ impl Page {
 	///
 	/// What is not displayed is left out, and so is where a link goes.
 	pub async fn outline(&self) -> Result<Vec<OutlineItem>> {
-		let start = Instant::now();
+		let clock = OwnClock::start();
 		loop {
 			match self.try_outline().await {
 				Err(err)
 					if BrowserError::is_stale(&err)
-						&& start.elapsed() < self.timeout() =>
+						&& clock.elapsed() < self.timeout() =>
 				{
 					time_ext::sleep(poll_ext::DEFAULT_INTERVAL).await;
 				}

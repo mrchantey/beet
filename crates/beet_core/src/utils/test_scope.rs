@@ -15,6 +15,8 @@ use core::sync::atomic::Ordering;
 use core::task::Context;
 use core::task::Poll;
 use std::cell::Cell;
+use std::sync::Mutex;
+use std::sync::MutexGuard;
 
 std::thread_local! {
 	/// The scope of the test whose code this thread is running.
@@ -30,7 +32,11 @@ impl TestScope {
 	/// A scope no other test run shares.
 	pub fn new() -> Self {
 		static NEXT: AtomicU64 = AtomicU64::new(0);
-		Self(NEXT.fetch_add(1, Ordering::Relaxed))
+		let scope = Self(NEXT.fetch_add(1, Ordering::Relaxed));
+		if let Some(outer) = Self::current() {
+			Holds::lock().outer.insert(scope, outer);
+		}
+		scope
 	}
 
 	/// The scope this thread is running code for, if any.
@@ -43,12 +49,47 @@ impl TestScope {
 		func()
 	}
 
-	/// `fut` with every poll run in this scope.
+	/// Run `func` in this scope, its time counted as this test's hold on the
+	/// thread every test shares.
+	pub fn hold<T>(self, func: impl FnOnce() -> T) -> T {
+		let _hold = OpenHold::new(self);
+		Self::enter(Some(self), func)
+	}
+
+	/// `fut` with every poll a [`hold`](Self::hold) by this scope.
 	pub fn scope<F: Future>(self, fut: F) -> Scoped<F> {
 		Scoped {
 			scope: Some(self),
+			holds: true,
 			fut,
 		}
+	}
+
+	/// How long tests beside this one have held the thread, in all. A test
+	/// running a suite of its own holds it for as long as that suite does, so
+	/// what is beside the outer test is beside each of the inner ones too.
+	pub(crate) fn held_by_others(self) -> Duration {
+		let holds = Holds::lock();
+		let mut total = Duration::ZERO;
+		let mut scope = Some(self);
+		while let Some(inner) = scope {
+			let outer = holds.outer.get(&inner).copied();
+			let of = |held: &HashMap<_, Duration>, key| {
+				held.get(&key).copied().unwrap_or_default()
+			};
+			total += of(&holds.within, outer) - of(&holds.held, Some(inner));
+			// one still going, seen from another thread
+			total += holds
+				.open
+				.iter()
+				.filter(|(open, _)| {
+					*open != inner && holds.outer.get(open).copied() == outer
+				})
+				.map(|(_, since)| since.elapsed())
+				.sum::<Duration>();
+			scope = outer;
+		}
+		total
 	}
 
 	/// Run `func`, marking every escape while it runs expected, for a test
@@ -67,6 +108,7 @@ impl TestScope {
 	pub fn propagate<F: Future>(fut: F) -> Scoped<F> {
 		Scoped {
 			scope: Self::current(),
+			holds: false,
 			fut,
 		}
 	}
@@ -90,6 +132,52 @@ impl Drop for CloseExpecting {
 	fn drop(&mut self) { EXPECTING.fetch_sub(1, Ordering::SeqCst); }
 }
 
+/// Every [`TestScope::hold`] of the process.
+#[derive(Default)]
+struct Holds {
+	/// The scope each was made in, where it was made in one.
+	outer: HashMap<TestScope, TestScope>,
+	/// Each scope's ended holds, in all.
+	held: HashMap<Option<TestScope>, Duration>,
+	/// The ended holds of the scopes made in each, in all.
+	within: HashMap<Option<TestScope>, Duration>,
+	/// The holds still going, and since when.
+	open: Vec<(TestScope, Instant)>,
+}
+
+impl Holds {
+	fn lock() -> MutexGuard<'static, Self> {
+		static HOLDS: std::sync::LazyLock<Mutex<Holds>> =
+			std::sync::LazyLock::new(default);
+		HOLDS.lock().unwrap_or_else(|err| err.into_inner())
+	}
+}
+
+/// A [`TestScope::hold`] still going, ended on drop, even on unwind.
+struct OpenHold(TestScope);
+
+impl OpenHold {
+	fn new(scope: TestScope) -> Self {
+		Holds::lock().open.push((scope, Instant::now()));
+		Self(scope)
+	}
+}
+
+impl Drop for OpenHold {
+	fn drop(&mut self) {
+		let mut holds = Holds::lock();
+		let Some(index) =
+			holds.open.iter().rposition(|(scope, _)| *scope == self.0)
+		else {
+			return;
+		};
+		let held = holds.open.remove(index).1.elapsed();
+		let outer = holds.outer.get(&self.0).copied();
+		*holds.held.entry(Some(self.0)).or_default() += held;
+		*holds.within.entry(outer).or_default() += held;
+	}
+}
+
 /// Restores the scope a [`TestScope::enter`] replaced.
 struct Restore(Option<TestScope>);
 
@@ -100,6 +188,8 @@ impl Drop for Restore {
 /// A future polled in a [`TestScope`], see [`TestScope::scope`].
 pub struct Scoped<F> {
 	scope: Option<TestScope>,
+	/// Whether each poll is a [`TestScope::hold`].
+	holds: bool,
 	fut: F,
 }
 
@@ -107,6 +197,7 @@ impl<F: Future> Future for Scoped<F> {
 	type Output = F::Output;
 	fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
 		let scope = self.scope;
+		let _hold = scope.filter(|_| self.holds).map(OpenHold::new);
 		// SAFETY: structural pinning of `fut`, which is never moved out of
 		// `self`, and `Scoped` implements neither `Drop` nor `Unpin` by hand.
 		let fut = unsafe { self.map_unchecked_mut(|this| &mut this.fut) };
