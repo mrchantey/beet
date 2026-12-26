@@ -1,4 +1,4 @@
-//! [`PaneOpeners`], what a workspace may open.
+//! [`OpenPaneMenu`], what a workspace may open.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -51,7 +51,8 @@ impl PaneRouteQuery<'_, '_> {
 				&& meta.is_none_or(|meta| meta.is_browsable(is_prod)))
 	}
 
-	/// Whether `node` starts something, and where its user put it.
+	/// Where `node` is listed: what starts something first, then by the order
+	/// its author gave.
 	fn rank(&self, node: &ActionNode) -> (bool, u32) {
 		let Ok((_, meta, _, is_opener)) = self.routes.get(node.entity) else {
 			return (true, u32::MAX);
@@ -67,7 +68,7 @@ impl PaneRouteQuery<'_, '_> {
 ///
 /// Builds in a page, reading its [`RequestContext`].
 #[template(system)]
-pub fn PaneOpeners(
+pub fn OpenPaneMenu(
 	stack: Res<RequestContextStack>,
 	trees: Query<&RouteTree>,
 	routes: PaneRouteQuery,
@@ -93,7 +94,7 @@ pub fn PaneOpeners(
 			let label = routes.label(node.entity);
 			let route = SmolStr::from(node.path.annotated_path().as_str());
 			rsx! {
-				<Button variant={ButtonVariant::Text} {OpensPane { route }}>
+				<Button variant={ButtonVariant::Text} {OpenPaneControl { route }}>
 					{label}
 				</Button>
 			}

@@ -46,7 +46,7 @@ fn arrangement(desk: &mut Desk, surface: Entity) -> String {
 			|(panes, current)| {
 				let container = panes.container_of(any).unwrap();
 				let title = |pane: Entity| {
-					let title = &panes.place(pane).unwrap().title;
+					let title = &panes.get(pane).unwrap().title;
 					match current.contains(pane) {
 						true => format!("*{title}"),
 						false => title.to_string(),
@@ -281,13 +281,13 @@ fn acts_from_the_page_around_its_panes() {
 	<Panes bx:token:height=ViewportHeight(50.0)>
 		<Entity>
 			<Pane title="echo">
-				<PaneTabs/><PaneGone>ended</PaneGone>
+				<PaneTabs/><WithoutSubject>ended</WithoutSubject>
 				<PaneBody><EchoView {View{subject:"echo"}}/></PaneBody>
 			</Pane>
 		</Entity>
 		<Entity>
 			<Pane title="pattern" column=1>
-				<PaneTabs/><PaneGone>ended</PaneGone>
+				<PaneTabs/><WithoutSubject>ended</WithoutSubject>
 				<PaneBody><PatternView {View{subject:"pattern"}}/></PaneBody>
 			</Pane>
 		</Entity>
@@ -366,4 +366,76 @@ fn focus_passes_to_a_pane_in_sight() {
 	desk.settle();
 	desk.focused(host).xpect_eq(Some(other_view));
 	desk.world().get_entity(hidden).is_ok().xpect_true();
+}
+
+/// Two people at one server each have a page of their own, so what one asks of
+/// panes from outside them, ie a menu, reaches their own alone.
+///
+/// REGRESSION: the page was taken for the top of the tree, which every session
+/// of an ssh server shares.
+#[beet_core::test]
+fn sessions_of_one_server_keep_their_own_panes() {
+	const MENU: &str = r#"
+<div>
+	<nav {PaneMenu}><button>open</button></nav>
+	<Panes><Pane title="notes"><PaneBody><p>words</p></PaneBody></Pane></Panes>
+</div>"#;
+	let mut desk = Desk::new();
+	let server = desk.world().spawn_empty().id();
+	let pages = [0, 1].map(|_| {
+		let session = desk.world().spawn(ChildOf(server)).id();
+		let page = desk.open_in(SurfaceRef(session), MENU);
+		desk.world().spawn((ChildOf(session), Portal::new(page)));
+		page
+	});
+	desk.settle();
+	for page in pages {
+		desk.world()
+			.with_state::<(PaneQuery, SurfaceQuery, Query<Entity, With<PaneMenu>>), _>(
+				|(panes, surfaces, menus)| {
+					let menu = menus
+						.iter()
+						.find(|menu| surfaces.share_root(*menu, page))
+						.unwrap();
+					let container = panes.container_of(menu).unwrap();
+					surfaces.share_root(container, page).xpect_true();
+					let control = panes.first_of_menu(container).unwrap();
+					surfaces.share_root(control, page).xpect_true();
+				},
+			);
+	}
+}
+
+/// A pane closed while its page is still built is kept while something was
+/// started for it, whose view may yet come, and any other is gone.
+#[beet_core::test]
+fn keeps_what_closes_while_loading() {
+	let mut desk = Desk::new();
+	let host = desk.host.host;
+	desk.open(host, DESK);
+	let panes = [None, Some("clock")].map(|opener| {
+		let body = desk.world().spawn(Loading::InFlight).id();
+		let notes = pane(&mut desk, host, "notes");
+		let container = desk.world().get::<ChildOf>(notes).unwrap().parent();
+		desk.world()
+			.spawn((ChildOf(container), Pane {
+				title: "opened".into(),
+				column: 3,
+				opener: opener.map(SmolStr::from),
+				..default()
+			}))
+			.add_child(body)
+			.id()
+	});
+	desk.settle();
+	for entity in panes {
+		desk.world().trigger(ArrangePane {
+			entity,
+			op: PaneOp::Close,
+		});
+	}
+	desk.settle();
+	panes
+		.map(|pane| desk.world().get::<Pane>(pane).map(|pane| pane.closed))
+		.xpect_eq([None, Some(true)]);
 }

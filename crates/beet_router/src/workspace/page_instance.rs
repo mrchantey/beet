@@ -173,10 +173,11 @@ impl PageInstance {
 	) -> Result<(Vec<Entity>, Entity)> {
 		let mut request = Request::get(Url::coerce(route).with_rooted(true));
 		LiveSurface::insert(&mut request, surface);
-		let node = LivePage::find_page(instance, request.path().clone())
-			.await?
-			.filter(ActionNode::is_scene)
-			.ok_or_else(|| bevyhow!("No page is served at `{route}`"))?;
+		let node =
+			LivePage::find_served_route(instance, request.path().clone())
+				.await?
+				.filter(ActionNode::is_scene)
+				.ok_or_else(|| bevyhow!("No page is served at `{route}`"))?;
 		let serving = node.entity;
 		let is_within = instance
 			.with_state::<(RenderTreeQuery, Query<&ScopeOf>), _>(

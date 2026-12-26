@@ -76,17 +76,17 @@ pane_intents! {
 	/// Moves the edge below a pane down.
 	ResizePaneDown, "resize-pane-down", PaneOp::Resize(PaneSide::Down), "Shift+Alt+ArrowDown";
 	/// Shows the next tab of a pane's column.
-	NextPaneTab, "next-pane-tab", PaneOp::NextTab, "Alt+PageDown";
+	NextPaneTab, "next-pane-tab", PaneOp::ShowNextTab, "Alt+PageDown";
 	/// Shows the previous tab of a pane's column.
-	PreviousPaneTab, "previous-pane-tab", PaneOp::PreviousTab, "Alt+PageUp";
+	PreviousPaneTab, "previous-pane-tab", PaneOp::ShowPreviousTab, "Alt+PageUp";
 	/// Makes a pane's column tabs, or a stack again.
 	TogglePaneTabs, "toggle-pane-tabs", PaneOp::ToggleTabs, "Alt+KeyT";
 	/// Closes a pane.
 	ClosePane, "close-pane", PaneOp::Close, "Alt+KeyW";
-	/// Ends what a pane shows.
-	EndPaneSubject, "end-pane-subject", PaneOp::End, "Shift+Alt+KeyW";
+	/// Ends the subject a pane shows.
+	EndPaneSubject, "end-pane-subject", PaneOp::EndSubject, "Shift+Alt+KeyW";
 	/// Focuses what a user opens panes from.
-	FocusPaneMenu, "focus-pane-menu", PaneOp::Menu, "Alt+KeyO";
+	FocusPaneMenu, "focus-pane-menu", PaneOp::FocusMenu, "Alt+KeyO";
 }
 
 /// Observer: a pane's intent pressed asks for its operation, of the current pane

@@ -59,6 +59,19 @@ impl SurfaceQuery<'_, '_> {
 		})
 	}
 
+	/// The root of the page `entity` is on, which carries its [`SurfaceRef`],
+	/// else the top of its visual ancestry when it renders on no surface.
+	///
+	/// What a page holds is searched from here, never from further up: as with
+	/// [`render_root`](Self::render_root), above it are every other session's.
+	pub fn page_of(&self, entity: Entity) -> Entity {
+		self.tree
+			.iter_ancestors_inclusive(entity)
+			.find(|ancestor| self.surfaces.contains(*ancestor))
+			.or_else(|| self.tree.iter_ancestors_inclusive(entity).last())
+			.unwrap_or(entity)
+	}
+
 	/// Whether `left` and `right` render on one surface, or in one tree while
 	/// on none, ie a page still being built.
 	///

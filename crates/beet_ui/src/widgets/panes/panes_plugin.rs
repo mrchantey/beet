@@ -16,7 +16,9 @@ impl Plugin for PanesPlugin {
 			.register_type::<Pane>()
 			.register_type::<PaneTabs>()
 			.register_type::<PaneBody>()
-			.register_type::<PaneGone>()
+			.register_type::<PaneHeading>()
+			.register_type::<WithSubject>()
+			.register_type::<WithoutSubject>()
 			.register_type::<PaneMenu>()
 			.register_type::<ClosedPanes>()
 			.register_type::<PaneOp>()
@@ -29,9 +31,9 @@ impl Plugin for PanesPlugin {
 			.add_systems(
 				RecordSync,
 				(
-					arrange::arrange_panes,
+					arrange::place_panes,
 					pane_tabs::draw_pane_tabs,
-					pane_gone::mark_gone_panes,
+					pane_subject::mark_pane_subjects,
 				)
 					.run_if(any_with_component::<Pane>)
 					.after(RecordSyncSet::Seed),
