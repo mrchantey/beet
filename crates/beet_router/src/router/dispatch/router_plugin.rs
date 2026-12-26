@@ -330,7 +330,7 @@ impl Plugin for RouterPlugin {
 			));
 			// whoever is at the terminal let go once anybody else is served
 			#[cfg(all(
-				any(feature = "tui", feature = "window"),
+				feature = "surface_input",
 				feature = "atproto",
 				feature = "native",
 				feature = "vault",

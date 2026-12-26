@@ -56,46 +56,43 @@ impl WindowServer {
 	pub const LABEL: &'static str = "window";
 
 	/// This server's [`RunningSet`] facet: open the window, hold it until the
-	/// shutdown signal, then despawn it.
+	/// shutdown signal, then despawn it. It boots only where named.
 	fn add_facet(&self) -> impl FnOnce(&mut EntityCommands) + use<> {
 		|entity: &mut EntityCommands| {
-			RunningSet::<Request, Response>::add(
-				entity,
-				Self::LABEL,
-				|request: &Request| {
-					ServerFilter::selects(request.params(), Self::LABEL, false)
-				},
-				|entity, request, shutdown| {
-					let parts = request.request_parts().clone();
-					Box::pin(async move {
-						entity
-							.world()
-							.with(|world: &mut World| Self::assert_opens(world))
-							.await?;
-						cfg_if! {
-							if #[cfg(feature = "window")] {
-								LocalSurface::serve(
-									entity,
-									parts,
-									shutdown,
-									Self::spawn_window,
-								)
-								.await
-							} else {
-								let _ = (parts, shutdown);
-								OK
-							}
-						}
-					})
-				},
-			);
+			cfg_if! {
+				if #[cfg(feature = "window")] {
+					LocalSurface::add_server(
+						entity,
+						Self::LABEL,
+						false,
+						Self::spawn_window,
+					);
+				} else {
+					RunningSet::<Request, Response>::add(
+						entity,
+						Self::LABEL,
+						|request: &Request| {
+							ServerFilter::selects(
+								request.params(),
+								Self::LABEL,
+								false,
+							)
+						},
+						|entity, _request, _shutdown| {
+							Box::pin(async move {
+								entity.world().with(Self::assert_opens).await
+							})
+						},
+					);
+				}
+			}
 		}
 	}
 
 	/// ## Errors
 	/// Errors where the runtime opens no window.
 	#[cfg_attr(not(feature = "window"), allow(unused_variables))]
-	fn assert_opens(world: &World) -> Result {
+	fn assert_opens(world: &mut World) -> Result {
 		#[cfg(feature = "window")]
 		if world.contains_resource::<OpensWindows>() {
 			return OK;
@@ -110,7 +107,8 @@ impl WindowServer {
 
 	/// The window a page is shown in, titled by the runtime's package.
 	#[cfg(feature = "window")]
-	fn spawn_window(world: &mut World, server: Entity) -> Entity {
+	fn spawn_window(world: &mut World, server: Entity) -> Result<Entity> {
+		Self::assert_opens(world)?;
 		let window = Window {
 			title: world
 				.get_resource::<RuntimeConfig>()
@@ -130,6 +128,7 @@ impl WindowServer {
 				PageWindowOf(server),
 			))
 			.id()
+			.xok()
 	}
 }
 

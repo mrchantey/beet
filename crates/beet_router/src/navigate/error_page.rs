@@ -84,7 +84,7 @@ pub fn LoadingPage() -> impl Bundle {
 /// replaces it. Mirrors
 /// [`set_error_page`]: built through `spawn_template` and marked
 /// [`DespawnAfterRender`] so the next page cleans it up.
-#[cfg(any(feature = "tui", feature = "window"))]
+#[cfg(feature = "surface_input")]
 pub(crate) fn set_loading_page(world: &mut World, host: Entity) {
 	let page = world
 		.spawn_template(Snippet::from_bundle((

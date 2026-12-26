@@ -1,11 +1,11 @@
-//! [`LocalUser`]: the account of whoever is at this process's own terminal or
-//! window.
+//! [`LocalUser`]: the account of whoever is at this process's own terminal,
+//! window or screen.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Whether this process is one person's, whoever is at its terminal or its
-/// window, whose account ([`UserSignIn`]) and home ([`HomeTableStore`]) it then
+/// Whether this process is one person's, whoever is at its terminal, its window
+/// or its screen, whose account ([`UserSignIn`]) and home ([`HomeTableStore`]) it then
 /// holds as a browser holds its user's.
 ///
 /// Both are on the global entity, where every page the process renders reads
@@ -87,9 +87,9 @@ impl LocalUser<'_, '_> {
 			return;
 		}
 		warn!(
-			"this process now serves others, so whoever is at its own terminal \
-			 or window is signed in to it no longer: open one of their own \
-			 with `--server=tui` or `--server=window`"
+			"this process now serves others, so whoever is at its own surface \
+			 is signed in to it no longer: open one of their own by naming its \
+			 server alone, ie `--server=tui`"
 		);
 		commands.queue(|world: &mut World| {
 			world.remove_resource::<UserSignIn>();

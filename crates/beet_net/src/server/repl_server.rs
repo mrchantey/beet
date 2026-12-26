@@ -86,6 +86,7 @@ impl ReplServer {
 		let default_boot = self.default_boot;
 		let lines = self.lines.clone();
 		move |entity: &mut EntityCommands| {
+			OperatorServers::declare(entity, "repl");
 			RunningSet::<Request, Response>::add(
 				entity,
 				"repl",
