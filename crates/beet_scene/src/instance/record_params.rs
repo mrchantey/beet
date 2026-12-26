@@ -202,6 +202,7 @@ impl RecordParamsBinder {
 		entity_mut.insert(RecordParamsBinding {
 			schema,
 			defaults,
+			is_shareable: true,
 			base,
 			selected: None,
 		});
@@ -318,6 +319,7 @@ impl RecordParamsBinder {
 				world.entity_mut(entity).insert(RecordParamsBinding {
 					schema,
 					defaults,
+					is_shareable: true,
 					base: base.clone(),
 					selected: None,
 				});

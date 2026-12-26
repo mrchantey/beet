@@ -33,11 +33,13 @@ use bevy::ecs::query::Allow;
 ///   ([`SeedFile`]), a file declaring other fields left out, and a user's
 ///   edit of it is a patch over the file in their layer, never a write to
 ///   it. Without `fields` a file row holds no value, only its path.
-/// - **A record** of the collection is the user's, every verb offered.
-/// - **Each row is marked** ([`RowMark`]) where it lives: `upstream`, a
-///   file only upstream holds; `changed`, a file the user's patch lies over;
-///   `created`, a record the user created. Beside it a row the draft holds an edit of
-///   is marked unsaved ([`UnsavedRecord`]).
+/// - **A record** of the collection is one its seed gives or one the user
+///   created.
+/// - **Each row is marked** ([`RowMark`]) where it lives: `upstream`, a file
+///   or a seeded record the user has changed nothing of; `changed`, one they
+///   have; `created`, a record they created. What a row offers follows from
+///   it. Beside it a row the draft holds an edit of is marked unsaved
+///   ([`UnsavedRecord`]).
 /// - **Open** ([`OpenRecord`]) binds a row's record into every editor bound
 ///   to the list (`{RecordRef($entity:list)}`), retargeting each to the row,
 ///   so the editor edits the row's own record and the row shows each edit.
@@ -47,8 +49,8 @@ use bevy::ecs::query::Allow;
 /// - **The verbs** a row answers each write the record's layer beneath any
 ///   draft, never over a record held: [`CreateRecord`], [`SaveRecordAs`],
 ///   [`RenameRecord`] (one apply), [`DeleteRecord`] (announced as
-///   [`RecordDeleted`] for its undo), [`RevertRecord`] (a file's patch
-///   removed) and [`CommitRecord`] (a file written as its author's, here or
+///   [`RecordDeleted`] for its undo), [`RevertRecord`] (a file or
+///   a seeded record as upstream holds it) and [`CommitRecord`] (a file written as its author's, here or
 ///   through the source launch serving the page). A verb naming no key
 ///   takes the text of the list's [`RecordNameField`] where it holds one.
 ///
@@ -89,8 +91,9 @@ pub struct RecordRows {
 	/// where `fields` or `collection` says what a row's are.
 	#[reflect(default)]
 	pub select: Option<SmolStr>,
-	/// The row the list opens where the url names none, ie the
-	/// published design a plain url shows.
+	/// The row the list opens where the url names none, ie the design a
+	/// plain url shows and a share link is laid over. A list opening none
+	/// has no share link.
 	#[reflect(default)]
 	pub open: Option<SmolStr>,
 	/// The params of the request the list is built for, captured as it is
@@ -341,13 +344,27 @@ impl RecordRows {
 			async move |entity: AsyncEntity| -> Result {
 				let listed = Self::list_rows(&entity, generation).await;
 				if listed.is_err() && Self::is_linked(&entity).await {
-					// nothing lists it again, so a page waiting on it is
-					// answered with the rows it has
-					Loading::clear(&entity).await?;
+					// a page waiting on it is answered with the rows it has
+					Self::end_loading(&entity, generation).await?;
 				}
 				listed
 			},
 		);
+	}
+
+	/// Let a page waiting on the list `entity` be answered, unless a later
+	/// listing than `generation` began, which it waits on instead.
+	async fn end_loading(
+		entity: &AsyncEntity,
+		generation: RowsListed,
+	) -> Result {
+		entity
+			.with(move |mut entity| {
+				if entity.get::<RowsListed>() == Some(&generation) {
+					Loading::clear_on(&mut entity);
+				}
+			})
+			.await
 	}
 
 	/// Whether `entity`'s package is linked, before which a listing fails and
@@ -368,7 +385,9 @@ impl RecordRows {
 	/// Errors where the package or its collections cannot be read.
 	async fn list_rows(entity: &AsyncEntity, generation: RowsListed) -> Result {
 		let rows = entity.get(|rows: &RecordRows| rows.clone()).await?;
-		let opening = !entity.contains::<RowsOpened>().await;
+		// a row its user opened meanwhile is not taken back by the url
+		let opening = !entity.contains::<RowsOpened>().await
+			&& !entity.contains::<OpenEntry>().await;
 		let mut resolved = PackageCollections::of(entity).await?;
 		let files = Self::files(entity, &rows, &resolved.records).await?;
 		let records = match &rows.collection {
@@ -377,7 +396,7 @@ impl RecordRows {
 					Some(records) => Some(records),
 					// a collection the user has not shared asks, never
 					// raises, the list as listed as it will be
-					None => return Loading::clear(entity).await,
+					None => return Self::end_loading(entity, generation).await,
 				}
 			}
 			None => None,
@@ -386,15 +405,22 @@ impl RecordRows {
 		// opens, so one ending early, ie before the package is linked,
 		// or whose collection would not list, leaves it for the next
 		if opening && rows.reads_opened(&files, records.as_ref()) {
-			let opened = match Self::lay_url(
+			let laid = Self::lay_url(
 				entity,
 				&rows,
 				&files,
 				records.as_ref(),
 				&mut resolved,
 			)
-			.await
-			{
+			.await;
+			// a layer that did not answer leaves the url for the next
+			// listing too, its edit never lost to one failed read
+			let is_read = !laid.as_ref().is_err_and(|err| {
+				err.downcast_ref::<RecordFailure>().is_some_and(|failure| {
+					failure.kind == RecordFailureKind::Unreachable
+				})
+			});
+			let opened = match laid {
 				Ok(opened) => opened,
 				// a warning: a row the url names that does not read is its
 				// own problem, the rest listed
@@ -412,17 +438,19 @@ impl RecordRows {
 					None
 				}
 			};
-			entity
-				.with(move |mut entity| {
-					if let Some(entry) = opened {
-						entity.insert(OpenEntry(entry));
-					}
-					entity.insert(RowsOpened);
-					if let Some(mut rows) = entity.get_mut::<RecordRows>() {
-						rows.bypass_change_detection().request = None;
-					}
-				})
-				.await?;
+			if is_read {
+				entity
+					.with(move |mut entity| {
+						if let Some(entry) = opened {
+							entity.insert(OpenEntry(entry));
+						}
+						entity.insert(RowsOpened);
+						if let Some(mut rows) = entity.get_mut::<RecordRows>() {
+							rows.bypass_change_detection().request = None;
+						}
+					})
+					.await?;
+			}
 		}
 		entity
 			.with_world(move |world, entity| {
@@ -552,7 +580,8 @@ impl RecordRows {
 	/// fields its file or its collection declares, its saved value, beneath
 	/// any draft, and what a share link encodes from, which every recipient
 	/// holds: the file the list opens for a url selecting none, `open`, else
-	/// the fields' defaults.
+	/// the fields' defaults. A list opening no row has no share link, which
+	/// would show none.
 	async fn row_binding(
 		entity: &AsyncEntity,
 		rows: &RecordRows,
@@ -604,6 +633,7 @@ impl RecordRows {
 		RecordParamsBinding {
 			schema,
 			defaults,
+			is_shareable: rows.open.is_some(),
 			base,
 			selected: None,
 		}
@@ -921,14 +951,27 @@ impl RecordRows {
 	}
 
 	/// Mark `row` `mark`, where it is marked otherwise, or failed where its
-	/// layer would not say, its mark kept as it last read.
+	/// layer would not say, its mark kept as it last read. One whose layer
+	/// answers again is read again, which clears its failure.
 	fn mark(world: &mut World, row: Entity, mark: ListedMark) {
-		match mark {
-			Ok(mark) if world.get::<RowMark>(row) != Some(&mark) => {
-				world.entity_mut(row).insert(mark);
-			}
-			Ok(_) => {}
-			Err(failure) => LayeredRecord::fail(world, row, failure),
+		let mark = match mark {
+			Ok(mark) => mark,
+			Err(failure) => return LayeredRecord::fail(world, row, failure),
+		};
+		if world.get::<RowMark>(row) != Some(&mark) {
+			world.entity_mut(row).insert(mark);
+		}
+		let Some(failure) = world
+			.get::<RecordFailure>(row)
+			.filter(|failure| failure.kind == RecordFailureKind::Unreachable)
+			.cloned()
+		else {
+			return;
+		};
+		match world.entity(row).contains::<Record>() {
+			true => LayeredRecord::read_again(world, row),
+			// a file listed by its path alone holds no record to read
+			false => RecordFailures::clear(world, row, &failure.id),
 		}
 	}
 
@@ -1671,14 +1714,13 @@ impl RecordRows {
 		OK
 	}
 
-	/// Revert the listed file a [`RevertRecord`] reaches: the user's patch
-	/// over it and any unsaved edit of it removed, so it reads as its package
-	/// holds it.
+	/// Put the listed row a [`RevertRecord`] reaches back as upstream holds
+	/// it ([`Records::revert`]).
 	pub(crate) fn revert(ev: On<RevertRecord>, mut commands: Commands) {
 		let subject = ev.entity;
 		commands.queue(move |world: &mut World| -> Result {
 			let Some((list, Some(row))) = Self::list_of(world, subject) else {
-				bevybail!("{subject} is bound to no listed file to revert");
+				bevybail!("{subject} is bound to no listed row to revert");
 			};
 			let collection = world
 				.get::<RecordRows>(list)
@@ -1890,6 +1932,11 @@ mod test {
 	/// `swatch` param naming its open row, else `blue`, as a router captures
 	/// it.
 	async fn boot_swatches_at(device: &Device, query: &str) -> World {
+		boot_swatches_over(TableStore::new(device.0.clone()), query).await
+	}
+
+	/// [`boot_swatches_at`], the user's records in `tables`.
+	async fn boot_swatches_over(tables: TableStore, query: &str) -> World {
 		let entry = ENTRY.replace(
 			r#"fields:"design/Swatch.bsx"}}"#,
 			r#"fields:"design/Swatch.bsx", select:"swatch", open:"blue"}}"#,
@@ -1902,7 +1949,7 @@ mod test {
 				("design/Swatch.bsx", FIELDS),
 				("design/swatch/blue.json", &blue),
 			],
-			(UserTableStore, device.0.clone()),
+			(UserTableStore, tables),
 			move |world| {
 				world.add_observer(
 					move |ev: On<Insert<RecordRows>>,
@@ -2496,6 +2543,75 @@ mod test {
 		rows(&mut world)[0].2.clone().xpect_eq(Value::str("navy"));
 	}
 
+	/// A store that does not answer as the page opens leaves the url's edit
+	/// for the listing made once it does, and the row it marked unreachable
+	/// is read again then.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_store_that_answers_again_mends_the_list() {
+		let tables = FaultyTableStore::new(InMemoryTableStore::new())
+			.with_fault(TableOp::Get, TableFault::Unavailable);
+		let mut world = boot_swatches_over(
+			TableStore::new(tables.clone()),
+			"swatch=blue&hue=navy",
+		)
+		.await;
+		let list = list(&mut world);
+		let blue = row(&mut world, "blue");
+		world.entity(list).contains::<Loading>().xpect_false();
+		world.entity(blue).contains::<OpenRow>().xpect_false();
+		world
+			.get::<RecordFailure>(blue)
+			.map(|failure| failure.kind)
+			.xpect_eq(Some(RecordFailureKind::Unreachable));
+		RaisedErrors::take().is_empty().xpect_false();
+
+		tables.set_fault(TableOp::Get, None);
+		SceneLayers::refresh(&mut world);
+		settle(&mut world).await;
+		world.entity(blue).contains::<RecordFailure>().xpect_false();
+		world
+			.resource::<RecordFailures>()
+			.found()
+			.is_empty()
+			.xpect_true();
+		world.entity(blue).contains::<OpenRow>().xpect_true();
+		edited(&mut world).xpect_eq(Value::str("navy"));
+
+		// one failing later marks its row, until it answers
+		for fault in [Some(TableFault::Unavailable), None] {
+			tables.set_fault(TableOp::Get, fault);
+			SceneLayers::refresh(&mut world);
+			settle(&mut world).await;
+			world
+				.entity(blue)
+				.contains::<RecordFailure>()
+				.xpect_eq(fault.is_some());
+		}
+		RaisedErrors::take().is_empty().xpect_false();
+		edited(&mut world).xpect_eq(Value::str("navy"));
+	}
+
+	/// A listing overtaken by a later one leaves the page waiting on that.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn an_overtaken_listing_ends_no_wait() {
+		let mut world = boot_swatches(&Device::default()).await;
+		let list = list(&mut world);
+		let latest = *world.get::<RowsListed>(list).unwrap();
+		world.entity_mut(list).insert(Loading::Pending);
+		for (generation, waits) in
+			[(RowsListed::default(), true), (latest, false)]
+		{
+			world
+				.run_async_local_then(async move |world| {
+					RecordRows::end_loading(&world.entity(list), generation)
+						.await
+				})
+				.await
+				.unwrap();
+			world.entity(list).contains::<Loading>().xpect_eq(waits);
+		}
+	}
+
 	/// The way the url of the list is wrong, where it is.
 	fn fault(world: &mut World) -> Option<RecordParamsFaultKind> {
 		let list = list(world);
@@ -2540,12 +2656,24 @@ mod test {
 		let binding = world.get::<RecordParamsBinding>(blue).unwrap();
 		binding.base["hue"].clone().xpect_eq(Value::str("navy"));
 		binding.defaults["hue"].clone().xpect_eq(Value::str("blue"));
+		binding.is_shareable.xpect_true();
 
 		open(&mut world, "coral").await;
 		let coral = row(&mut world, "coral");
 		world.get::<RecordParamsBinding>(coral).unwrap().defaults["hue"]
 			.clone()
 			.xpect_eq(Value::str("blue"));
+
+		// a list opening no row has none to encode one from
+		let open = list(&mut world);
+		world.get_mut::<RecordRows>(open).unwrap().open = None;
+		SceneLayers::refresh(&mut world);
+		settle(&mut world).await;
+		world
+			.get::<RecordParamsBinding>(coral)
+			.unwrap()
+			.is_shareable
+			.xpect_false();
 
 		// with nothing to lay, the reader's own edit of the file is shown
 		let mut world = boot_swatches_at(&device, "").await;

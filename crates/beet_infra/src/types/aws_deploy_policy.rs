@@ -50,7 +50,7 @@ use beet_core::prelude::*;
 /// access to another stack name's buckets or state, and nothing at the account
 /// level.
 ///
-/// Every name pattern is per APP and not per stage, so one mint covers every
+/// Every name pattern is per STACK NAME and not per stage, so one mint covers every
 /// stage of it. That is not a scoping the pair has to give up: a credential is
 /// per entry, so the same key deploys `dev` and `prod`, and a policy
 /// split by stage would draw a boundary the key does not have.
@@ -537,7 +537,7 @@ impl AwsDeployPolicy {
 	/// there is no uncapped role to pass.
 	///
 	/// **Every boundary deny is scoped to this stack name's own principals**,
-	/// which is not tidiness: one deploy user carries one policy PER APP, an
+	/// which is not tidiness: one deploy user carries one policy PER NAME, an
 	/// explicit deny is a union across all of them, and a deny on `*` would
 	/// therefore make each stack name's policy refuse every other stack name's
 	/// deploys, since their boundaries differ. `NeverUncap` is the deliberate
@@ -1074,12 +1074,12 @@ mod test {
 			.xpect_contains("--deploy");
 	}
 
-	/// One deploy user carries one policy PER APP and an explicit deny is a
+	/// One deploy user carries one policy PER NAME and an explicit deny is a
 	/// union across all of them, so a boundary deny on `*` would make each
 	/// stack name's policy refuse every other stack name's deploys. The package
 	/// that found this has three stack names on one user.
 	#[beet_core::test]
-	fn one_app_s_deny_does_not_reach_another_s() {
+	fn one_stack_names_deny_does_not_reach_another() {
 		let document = |stack_name: &str| {
 			let (scope, _dir) = RenderScope::test_render_stack(
 				(

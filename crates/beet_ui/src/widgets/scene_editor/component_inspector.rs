@@ -634,7 +634,7 @@ mod test {
 
 	/// Chosen everywhere, an edit is the user's home record.
 	#[beet_core::test]
-	async fn an_edit_everywhere_is_my_homes() {
+	async fn an_edit_everywhere_is_the_homes() {
 		let (mut world, root) = inspector().await;
 		edit(&mut world, &["reach"], Value::str("everywhere")).await;
 		edit(&mut world, &["value", "primary"], red()).await;

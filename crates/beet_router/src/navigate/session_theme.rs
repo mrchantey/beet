@@ -1,15 +1,17 @@
-//! [`SessionTheme`]: a terminal session's theme, what its request pins and
-//! what its user set beneath it.
+//! [`SessionTheme`]: the theme a request sets, a terminal session's pinned
+//! over what its user set, a web page's for as long as its url says it.
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_ui::prelude::*;
 
-/// The keys a terminal session's request sets over every theme it shows,
-/// beside the `--color-scheme` [`ColorSchemeParams`] declares, read under
-/// the name [`SessionTheme`] by every server opening sessions.
+/// The keys a request sets over every theme it shows, a terminal's for its
+/// session and a web page's for its url, beside the `--color-scheme`
+/// [`ColorSchemeParams`] declares, read under the name [`SessionTheme`] by
+/// every server opening sessions and declared by every page's layout.
 #[derive(Debug, Default, Clone, Reflect)]
 pub struct SessionThemeParams {
-	/// Theme keys this session wears over every theme it shows, ie
+	/// Theme keys worn over every theme shown, by a terminal for its session
+	/// and by a web page while its url holds them, ie
 	/// `--theme.primary=#ff0000`.
 	pub theme: ThemeKeys,
 }
@@ -39,10 +41,10 @@ pub struct SessionTheme;
 
 impl SessionTheme {
 	/// The [`Installer`] declaring the session's keys on every entity
-	/// `Server` is inserted on, so `--help` lists them and a malformed one
+	/// `Declarer` is inserted on, so `--help` lists them and a malformed one
 	/// is refused.
-	pub fn declare_on<Server: Component>() -> impl Installer {
-		SubtreeParams::declare_on_with::<Server>(ParamsDeclaration::new::<
+	pub fn declare_on<Declarer: Component>() -> impl Installer {
+		SubtreeParams::declare_on_with::<Declarer>(ParamsDeclaration::new::<
 			Self,
 			SessionThemeParams,
 		>())
