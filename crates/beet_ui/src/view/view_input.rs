@@ -18,9 +18,7 @@ use bevy::math::IVec2;
 #[cfg(feature = "surface_input")]
 use bevy::math::Vec2;
 #[cfg(feature = "surface_input")]
-use bevy_window::CursorLeft;
-#[cfg(feature = "surface_input")]
-use bevy_window::CursorMoved;
+use bevy_window::WindowEvent;
 
 crate::intent!(
 	/// Leaves the focused view, so its surface's keys are the page's again
@@ -286,10 +284,10 @@ impl PointedViews<'_, '_> {
 /// ([`ViewPointer`]) and left to the page.
 #[cfg(feature = "surface_input")]
 pub(super) fn take_subject_pointer(
-	mut moves: MessageReader<CursorMoved>,
-	mut exits: MessageReader<CursorLeft>,
+	mut events: ResMut<Messages<WindowEvent>>,
 	mut buttons: ResMut<Messages<MouseButtonInput>>,
 	mut wheels: ResMut<Messages<MouseWheel>>,
+	mut event_cursor: Local<MessageCursor<WindowEvent>>,
 	mut button_cursor: Local<MessageCursor<MouseButtonInput>>,
 	mut wheel_cursor: Local<MessageCursor<MouseWheel>>,
 	modifiers: Res<SurfaceModifiers>,
@@ -365,137 +363,153 @@ pub(super) fn take_subject_pointer(
 		}
 	};
 
-	// where each surface's pointer went since it was last placed
+	// where each surface's pointer went since it was last placed, each button
+	// and wheel read where it was
 	let mut moved_to = HashMap::<Entity, IVec2>::default();
-	for moved in moves.read() {
-		let Some(surface) = surfaces.get(moved.window) else {
-			continue;
-		};
-		let position = surface.metrics.units_at(moved.position);
-		moved_to.insert(moved.window, position);
-		if let Some((view, _)) = pointed.pressed.get(&moved.window).copied()
-			&& let Some(point) =
-				pointed.hit.subject_point(moved.window, view, position)
-		{
-			tell(
-				(moved.window, view),
-				point.position,
-				PointerInputKind::Moved,
-			);
-		} else if let Some((view, point)) =
-			over(&pointed, &views, moved.window, position)
-			&& (point.shown
-				|| views
-					.holding(moved.window, |held| !held.buttons.is_empty())
-					.is_some())
-		{
-			send(
-				&mut views,
-				(moved.window, view),
-				point.position,
-				PointerInputKind::Moved,
-			);
-		} else {
-			leave(&mut views, moved.window);
-		}
-	}
-
-	for left in exits.read() {
-		leave(&mut views, left.window);
-	}
-
-	let position_on = |window: Entity| {
+	let position_on = |moved_to: &HashMap<Entity, IVec2>, window: Entity| {
 		moved_to.get(&window).copied().or_else(|| {
 			let pointer = pointers.get(window).ok()?;
 			pointer.position.map(|position| position.as_ivec2())
 		})
 	};
+	// what the subjects took, to leave the streams of their own kinds too
+	let mut taken_buttons = Vec::new();
+	let mut taken_wheels = Vec::new();
 
-	take_messages(&mut buttons, &mut button_cursor, |input| {
-		let position = position_on(input.window);
-		match input.state {
-			ButtonState::Pressed => {
-				let kind = PointerInputKind::Pressed(input.button);
-				let Some((view, point)) = position
-					.and_then(|position| {
-						over(&pointed, &views, input.window, position)
-					})
-					.filter(|(_, point)| point.shown)
-				else {
-					if let Some((view, point)) = position
-						.and_then(|position| pointed.at(input.window, position))
-					{
-						pointed
-							.pressed
-							.insert(input.window, (view, input.button));
-						tell((input.window, view), point.position, kind);
-					}
-					return Some(input);
-				};
-				send(&mut views, (input.window, view), point.position, kind);
-			}
-			ButtonState::Released => {
-				let kind = PointerInputKind::Released(input.button);
-				let point_of = |pointed: &PointedViews, view: Entity| {
-					position.and_then(|position| {
-						pointed.hit.subject_point(input.window, view, position)
-					})
-				};
-				// a button goes up where it went down
-				let Some(view) = views.holding(input.window, |held| {
-					held.buttons.contains(&input.button)
-				}) else {
-					if let Some((view, button)) =
-						pointed.pressed.get(&input.window).copied()
-						&& button == input.button
-					{
-						pointed.pressed.remove(&input.window);
-						tell(
-							(input.window, view),
-							point_of(&pointed, view)
-								.map(|point| point.position)
-								.unwrap_or_default(),
-							kind,
-						);
-					}
-					return Some(input);
-				};
-				let point = point_of(&pointed, view);
-				let position =
-					point.map(|point| point.position).unwrap_or_default();
-				send(&mut views, (input.window, view), position, kind);
-				// a drag may end anywhere
-				if !point.is_some_and(|point| point.shown) {
-					leave(&mut views, input.window);
+	take_messages(&mut events, &mut event_cursor, |event| match &event {
+		WindowEvent::CursorMoved(moved) => {
+			let window = moved.window;
+			if let Some(surface) = surfaces.get(window) {
+				let position = surface.metrics.units_at(moved.position);
+				moved_to.insert(window, position);
+				if let Some((view, _)) = pointed.pressed.get(&window).copied()
+					&& let Some(point) =
+						pointed.hit.subject_point(window, view, position)
+				{
+					let kind = PointerInputKind::Moved;
+					tell((window, view), point.position, kind);
+				} else if let Some((view, point)) =
+					over(&pointed, &views, window, position)
+					&& (point.shown
+						|| views
+							.holding(window, |held| !held.buttons.is_empty())
+							.is_some())
+				{
+					let kind = PointerInputKind::Moved;
+					send(&mut views, (window, view), point.position, kind);
+				} else {
+					leave(&mut views, window);
 				}
 			}
+			Some(event)
 		}
-		None
+		WindowEvent::CursorLeft(left) => {
+			leave(&mut views, left.window);
+			Some(event)
+		}
+		WindowEvent::MouseButtonInput(input) => {
+			let window = input.window;
+			let position = position_on(&moved_to, window);
+			match input.state {
+				ButtonState::Pressed => {
+					let kind = PointerInputKind::Pressed(input.button);
+					let Some((view, point)) = position
+						.and_then(|position| {
+							over(&pointed, &views, window, position)
+						})
+						.filter(|(_, point)| point.shown)
+					else {
+						if let Some((view, point)) = position
+							.and_then(|position| pointed.at(window, position))
+						{
+							pointed
+								.pressed
+								.insert(window, (view, input.button));
+							tell((window, view), point.position, kind);
+						}
+						return Some(event);
+					};
+					send(&mut views, (window, view), point.position, kind);
+				}
+				ButtonState::Released => {
+					let kind = PointerInputKind::Released(input.button);
+					let point_of = |pointed: &PointedViews, view: Entity| {
+						position.and_then(|position| {
+							pointed.hit.subject_point(window, view, position)
+						})
+					};
+					// a button goes up where it went down
+					let Some(view) = views.holding(window, |held| {
+						held.buttons.contains(&input.button)
+					}) else {
+						if let Some((view, button)) =
+							pointed.pressed.get(&window).copied()
+							&& button == input.button
+						{
+							pointed.pressed.remove(&window);
+							let position = point_of(&pointed, view)
+								.map(|point| point.position)
+								.unwrap_or_default();
+							tell((window, view), position, kind);
+						}
+						return Some(event);
+					};
+					let point = point_of(&pointed, view);
+					let position =
+						point.map(|point| point.position).unwrap_or_default();
+					send(&mut views, (window, view), position, kind);
+					// a drag may end anywhere
+					if !point.is_some_and(|point| point.shown) {
+						leave(&mut views, window);
+					}
+				}
+			}
+			taken_buttons.push(*input);
+			None
+		}
+		WindowEvent::MouseWheel(wheel) => {
+			let window = wheel.window;
+			let position = position_on(&moved_to, window);
+			let delta = Vec2::new(wheel.x, wheel.y);
+			let kind = PointerInputKind::Scrolled {
+				unit: wheel.unit,
+				delta,
+			};
+			if let Some((view, point)) = position
+				.and_then(|position| over(&pointed, &views, window, position))
+				.filter(|(_, point)| point.shown)
+			{
+				send(&mut views, (window, view), point.position, kind);
+			} else if let Some((view, point)) = position
+				.and_then(|position| pointed.at(window, position))
+				.filter(|(view, _)| pointed.scrolls(*view, delta))
+			{
+				tell((window, view), point.position, kind);
+			} else {
+				return Some(event);
+			}
+			taken_wheels.push(*wheel);
+			None
+		}
+		_ => Some(event),
 	});
 
-	take_messages(&mut wheels, &mut wheel_cursor, |wheel| {
-		let position = position_on(wheel.window);
-		let delta = Vec2::new(wheel.x, wheel.y);
-		let kind = PointerInputKind::Scrolled {
-			unit: wheel.unit,
-			delta,
-		};
-		let Some((view, point)) = position
-			.and_then(|position| over(&pointed, &views, wheel.window, position))
-			.filter(|(_, point)| point.shown)
-		else {
-			let Some((view, point)) = position
-				.and_then(|position| pointed.at(wheel.window, position))
-				.filter(|(view, _)| pointed.scrolls(*view, delta))
-			else {
-				return Some(wheel);
-			};
-			tell((wheel.window, view), point.position, kind);
-			return None;
-		};
-		send(&mut views, (wheel.window, view), point.position, kind);
-		None
+	take_messages(&mut buttons, &mut button_cursor, |button| {
+		(!take_equal(&mut taken_buttons, &button)).then_some(button)
 	});
+	take_messages(&mut wheels, &mut wheel_cursor, |wheel| {
+		(!take_equal(&mut taken_wheels, &wheel)).then_some(wheel)
+	});
+}
+
+/// Takes the first of `items` equal to `item`, whether there was one.
+#[cfg(feature = "surface_input")]
+fn take_equal<T: PartialEq>(items: &mut Vec<T>, item: &T) -> bool {
+	items
+		.iter()
+		.position(|taken| taken == item)
+		.map(|index| items.remove(index))
+		.is_some()
 }
 
 /// Takes from `messages` each one since `cursor` that `keep` does not hand

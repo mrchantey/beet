@@ -424,7 +424,7 @@ client_io = ["http_server", "tungstenite", "beet_router?/client_io"]
 tui_server = ["tui","router", "markdown", "beet_router?/tui", "beet_ui?/net"]
 # A page in a window of its own (`WindowServer`, `--server=window`): the pages a
 # terminal shows, painted in pixels and shown by the gpu, on winit's event loop
-# with the part of bevy's render stack that takes and no `bevy_ui`. A launch
+# with the part of bevy's render stack that takes and no `bevy_ui` node. A launch
 # naming another server starts neither, the headless runner running it.
 window = ["ui", "router", "markdown", "beet_ui?/window", "beet_router?/window", "beet_core/bevy_window", "bevy/bevy_winit", "bevy/x11", "bevy/wayland"]
 

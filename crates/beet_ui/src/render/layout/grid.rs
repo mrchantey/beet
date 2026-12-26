@@ -74,17 +74,10 @@ pub(crate) fn measure_grid(
 pub(crate) fn grid_layout_rects(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
-	container_rect: IRect,
+	content_rect: IRect,
 	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
 ) -> Result {
-	let box_model = BoxModel::from_node(node, surface);
-	let content_rect = scrollport_of(
-		node,
-		query,
-		box_model.content_rect(container_rect),
-		surface,
-	);
 	let geometry =
 		GridGeometry::new(node, content_rect.width().max(0) as u32, surface);
 	let row_gap = surface.gap(node.flexbox().row_gap, LayoutAxis::Vertical);

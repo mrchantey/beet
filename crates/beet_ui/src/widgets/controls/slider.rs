@@ -12,6 +12,10 @@
 //! stays an integer, whichever surface moved it ([`RangeInput::write`]). Its
 //! default [`WritePolicy`] is [`Input`](WritePolicy::Input), landing every
 //! step of a drag so a preview follows it.
+#[cfg(feature = "surface_input")]
+use crate::input::PointerChange;
+#[cfg(feature = "surface_input")]
+use crate::input::PointerChanged;
 use crate::prelude::*;
 use beet_core::prelude::*;
 #[cfg(feature = "surface_input")]
@@ -72,10 +76,8 @@ impl Plugin for SliderPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<bevy::input::InputPlugin>()
 			.add_observer(press_slider)
-			.add_systems(
-				Update,
-				(step_focused_slider, drag_slider.after(PointerInputSet)),
-			);
+			.add_observer(drag_slider)
+			.add_systems(Update, step_focused_slider);
 	}
 }
 
@@ -244,32 +246,27 @@ fn press_slider(
 	});
 }
 
-/// System: a held slider follows its pointer along its track until the
+/// Observer: a held slider follows its pointer along its track until the
 /// release, which lets it go.
 #[cfg(feature = "surface_input")]
 fn drag_slider(
-	mut buttons: MessageReader<bevy::input::mouse::MouseButtonInput>,
-	drags: Populated<(Entity, &SliderDrag)>,
-	moved: Query<&crate::input::Pointer, Changed<crate::input::Pointer>>,
+	ev: On<PointerChanged>,
+	drags: Query<(Entity, &SliderDrag)>,
 	mut sliders: SliderQuery,
 	mut commands: Commands,
 ) {
-	let released = buttons
-		.read()
-		.filter(|button| button.state == bevy::input::ButtonState::Released)
-		.map(|button| button.window)
-		.collect::<HashSet<_>>();
-	for (entity, drag) in drags.iter() {
-		if let Some(position) = moved
-			.get(drag.surface)
-			.ok()
-			.and_then(|pointer| pointer.position)
-		{
-			let point = IVec2::new(position.x as i32, drag.y);
-			sliders.set_at(drag.surface, entity, point);
-		}
-		if released.contains(&drag.surface) {
-			commands.entity(entity).try_remove::<SliderDrag>();
+	for (entity, drag) in
+		drags.iter().filter(|(_, drag)| drag.surface == ev.surface)
+	{
+		match ev.change {
+			PointerChange::Moved => {
+				let point = IVec2::new(ev.position.x, drag.y);
+				sliders.set_at(drag.surface, entity, point);
+			}
+			PointerChange::Released => {
+				commands.entity(entity).try_remove::<SliderDrag>();
+			}
+			PointerChange::Pressed => {}
 		}
 	}
 }
