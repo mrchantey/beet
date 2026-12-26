@@ -123,13 +123,17 @@ images = ["raster", "template", "dep:image", "dep:blocking"]
 # corners, text in a bitmap face and inline svg shapes, into a panel's own
 # pixel format with the damage each frame leaves. no_std.
 pixel = ["style", "dep:zeno"]
+# The rest of the pixel surface's bitmap face, 0.9 MB compiled in: accents, box
+# drawing, braille and the characters two columns wide. A panel without it draws
+# ASCII, and a box for what it lacks.
+pixel_unicode = ["pixel"]
 # A terminal emulator (`TerminalEmulator`): a program's output read into cells
 # and a user's input written as its bytes, on every target.
 terminal_emulator = ["std", "style", "keyboard", "dep:alacritty_terminal", "beet_core/bevy_mouse"]
 # A surface of pixels shown by the gpu, in a window or on an image
 # (`SurfacePresenter`), through no more of bevy's render stack than that takes
 # (`SurfaceRenderPlugins`). The event loop opening windows is the runtime's.
-window = ["std", "pixel", "images", "surface_input", "beet_core/bevy_window", "beet_core/bevy_asset", "beet_core/bevy_async", "bevy/bevy_core_pipeline"]
+window = ["std", "pixel_unicode", "images", "surface_input", "beet_core/bevy_window", "beet_core/bevy_asset", "beet_core/bevy_async", "bevy/bevy_core_pipeline"]
 tui = ["style", "images", "surface_input", "dep:vte", "dep:libc", "dep:base64", "beet_core/ctrlc", "beet_core/crossterm"]
 
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]

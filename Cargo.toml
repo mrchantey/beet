@@ -691,6 +691,8 @@ patches = ["ui", "beet_ui?/patches"]
 # The pixel surface and the input model without std, a device's panel and
 # controls: `beet_ui`'s `pixel`, never `ui`'s renderers and widgets.
 pixel = ["dep:beet_ui", "beet_ui?/pixel", "beet_router?/pixel"]
+# `pixel` with every glyph its face has, 0.9 MB, rather than ASCII.
+pixel_unicode = ["pixel", "beet_ui?/pixel_unicode"]
 # The `beet_ui` function-component widget set (Header, Button, Sidebar, Table)
 # and the `rsx!`/`#[template]` lowering runtime. no_std.
 template = ["ui", "beet_ui?/template"]
