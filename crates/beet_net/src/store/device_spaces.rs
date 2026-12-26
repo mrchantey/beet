@@ -2,6 +2,7 @@
 //! package a runtime opens, and [`DeviceTables`], the tables of one.
 use crate::prelude::*;
 use beet_core::prelude::*;
+use bevy::ecs::system::SystemParam;
 
 /// On the global entity of a runtime that is one person's, where the device
 /// keeps what they save for each package designating no [`UserTableStore`]:
@@ -71,6 +72,25 @@ impl DeviceTables {
 #[derive(Debug, Clone, Component)]
 #[relationship(relationship_target = DeviceTables)]
 pub struct DeviceTablesOf(#[entities] pub Entity);
+
+/// The tables the records of the user of a subject are kept in on this device,
+/// by the entity carrying them: its package's [`UserTableStore`], else its
+/// [`DeviceTables`].
+#[derive(SystemParam)]
+pub struct UserTablesQuery<'w, 's> {
+	designated: UserTableStoreQuery<'w, 's>,
+	device: AncestorQuery<'w, 's, &'static DeviceTables>,
+}
+
+impl UserTablesQuery<'_, '_> {
+	/// The tables of `subject`'s user, `None` where nothing keeps them.
+	pub fn get(&self, subject: Entity) -> Option<Entity> {
+		self.designated
+			.declaration(subject)
+			.ok()
+			.or_else(|| self.device.get(subject).ok().map(DeviceTables::tables))
+	}
+}
 
 #[cfg(test)]
 mod test {
