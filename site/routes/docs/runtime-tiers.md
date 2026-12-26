@@ -7,7 +7,7 @@ visibility = "unlisted"
 
 # Runtime tiers
 
-A runtime tier is a named subset of what a page can ask of its runtime: the calls its scripts make, the records it reads and writes, and the bindings it keeps current. A runtime of a tier serves its subset exactly as a full runtime does, and hands the page to a full runtime for anything else. This page states the two tiers, as contract `1`.
+A runtime tier is a named subset of what a page can ask of its runtime: the calls its scripts make, the records it reads and writes, and the bindings it keeps current. A runtime of a tier serves its subset as a full runtime does, a script that throws the one exception ([Events](#events)), and hands the page to a full runtime for anything else. This page states the two tiers, as contract `1`.
 
 | | full | thin |
 |---|---|---|
@@ -27,7 +27,7 @@ A runtime tier is a named subset of what a page can ask of its runtime: the call
 
 A package ships a thin runtime by declaring one for the platform `thin-web`, which takes no features and is built from no crate. Its router serves `<ServeRuntimes/>`, which serves the runtime's files, and `<ServeScriptSandbox/>`, which serves the document a page runs its scripts in. Without the second a full runtime runs every script.
 
-Nothing else of a package names a tier. A type's `NeedsRuntime` says which policy boots a full runtime for it and which a thin one, and a type that says neither needs none. The need of a page is computed as it is rendered.
+Nothing else of a package names a tier. A type's `NeedsRuntime` says how soon it needs a runtime, and whether a thin one serves it, and a type that says nothing needs none. The need of a page is computed as it is rendered.
 
 ## What a page needs
 
@@ -64,9 +64,9 @@ A page with anything thin carries one `<script type="application/vnd.beet.page+j
 
 A **subject** has the address its patch is made at, `target`, the patch's `key`, and the `default` its document declares. What a user sets of a component is a subject too, its `default` empty and its `home` the collection of the record setting it in every package. `full` lists the fields something other than a binding follows.
 
-A **binding** has a `node`, the index of its `subject`, a `field`, the text it was `served` with, the `words` shown in place of a value, and a `slot`: `text`, with the `offset` it starts at in UTF-16 units, or `attribute`, with its `name` and, for a `class`, the element's other `classes`.
+A **binding** has a `node`, the index of its `subject`, a `field`, the text it was `served` with, the text each value is `shown` as in place of its own, and a `slot`: `text`, with the `offset` it starts at in UTF-16 units, or `attribute`, with its `name` and, for a `class`, the element's other `classes`.
 
-A **script** has a `node`, an `event`, its `source`, a `timeout` in milliseconds, whether it has a `console`, the `record` it reaches with the `scope` its fields are under, and the `user` fields it reaches by component. A reach names its subject and the refusal a `read` or a `write` is answered with, absent where it is allowed.
+A **script** has a `node`, an `event`, its `source`, a `timeout` in milliseconds, whether it has a `console`, the `record` it reaches with the `scope` its fields are under, and the `user` fields it reaches by component. A reach names its subject and the refusal a `read` or a `write` is answered with, absent where it is allowed. One of a component also lists the `fields` the page shows everything of, and a write to any other hands over.
 
 A **node** is its path from the document, `html`, or `head` or `body` and the index of each child node after it, ie `body/3/0`, comments and texts counted.
 
@@ -87,7 +87,7 @@ A value is held in the wire form of the [AT Protocol](https://atproto.com/specs/
 - An attribute's text is its value's, and a null is the attribute present and empty.
 - A `class` is the words of each text the field holds beside the element's other classes, sorted, each once. With none the attribute is removed.
 - A path is keys joined by dots, `[n]` the index of a list. A read of a path that is not there is nothing. A write makes the maps missing on its way.
-- A number a script writes is an integer where it has no fraction, and a float otherwise.
+- A number a script writes is an integer where it has no fraction, and a float otherwise. One past 2^53 - 1, or whose text has an exponent, hands over.
 
 ## Layers
 
@@ -123,7 +123,7 @@ A call is a line of JSON, `{"id":1,"op":"get_field","entity":"..","path":"count"
 - `click` is the one event the thin tier answers. It runs the script of each element clicked, from the inmost outwards.
 - A key an element claims, ie `bx:token:activate=$token:PrimaryInput`, clicks it in either tier. The element's `aria-keyshortcuts` names the key and exactly the modifiers held with it, and a key pressed in a control or an editable text is the browser's own. Any other intent is a full runtime's.
 - A page's scripts run one at a time, in the order of their events, in either tier.
-- Each script runs in a sandbox of its own and is stopped at its `timeout`.
+- Each script runs in a [sandbox](#sandbox) of its own and is stopped at its `timeout`.
 - One event is one run. A thin run reads its records once, its scripts see each other's writes, and its writes are stored together as it ends.
 - A script that throws or is stopped has its error written to the console. In the thin tier none of its writes is stored, and in the full tier those made before it threw are.
 
@@ -145,14 +145,38 @@ A write is stored as an `org.beet.patch` in the user's own store, the same bytes
 - A record's `set` is what differs from its default, and the patch is removed where nothing does. A component's is every field its user set.
 - The first patch of a store is written with the page's `upstream` row.
 - Every other row of the store keeps its bytes.
-- A write is announced to the origin's other tabs, which show it.
+- A write is announced to the origin's other tabs, which show it: the string `written` posted on the `BroadcastChannel` named `beet:records`.
+
+## Store
+
+A tab keeps its user's records in the IndexedDB database `store.database`, at version `1`, in its one object store `blobs`. Each open runs under the exclusive [Web Lock](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) `beet:indexed-db:<database>`, and an open that only reads aborts the creation of a database that is not there.
+
+The records are one file, a value of bytes under the key `<path>/@root.json`, or `<path>/<partition>.json` for a signed-in account, with no `<path>/` where the table names none. It is JSON of each table by its collection and each row by its key, indented by two spaces, every map sorted by the UTF-8 bytes of its keys, ending in one newline. A patch is a row of `org.beet.patch` and the `upstream` the row `self` of `org.beet.upstream`. A table left with no row is removed, and so is a file left with no table. A write reads the file and replaces it in one transaction.
+
+What a user sets of a component in every package is the row `self` of the component's collection, in the database `beet:home`, which the thin tier only reads.
+
+## First paint
+
+`localStorage` holds a copy of each row a page shows, so a page shows it before anything paints, and the store corrects it after. A copy is the row's JSON under `beet:paint:<database>/<collection>/<key>`, `<database>@<partition>` for a signed-in account, and a row whose JSON is over 4096 bytes has none.
+
+A row no page shows without a world, ie a patch that inserts an element, is marked for the origin's service worker instead, which renders the pages of a browser holding one. A thin runtime writes no such row, so it marks none.
+
+## Sandbox
+
+A script runs in a worker, made by a frame whose `sandbox` attribute is `allow-scripts` alone, showing the document at the table's `sandbox`. That document is served with this policy, its one script named by its hash:
+
+```
+default-src 'none'; script-src 'sha256-..' 'unsafe-eval'; worker-src blob:; sandbox allow-scripts
+```
+
+So a script has no origin, no storage and no network, and reaches the page by its calls alone. The frame posts `beet:ready`, is handed one request, `source`, `input`, `world` and `console`, and posts a line of JSON an event: `world` with a `call`, `console` with a `stream` and a `line`, `output`, or `error` with a `message`. A frame silent a second after it loads hands over.
 
 ## Handing over
 
 A thin runtime boots the page's full runtime, and changes nothing in the page after, where:
 
 - a script makes any other call, names another entity, or passes a value or a path the thin tier has none of
-- a store, a patch or a node is not as the page's table says
+- a call reaches a store or a patch that did not read, or a node is not as the page's table says
 - a write is to a field listed in `full`, once it is stored
 - an element marked `data-beet-boot` is clicked or toggled
 - the page's table is of another contract
@@ -170,3 +194,5 @@ The event is answered again from its start by the full runtime, with none of the
 | `merge.json` | one layer over another |
 | `difference.json` | what a patch sets over a default |
 | `write.json` | a user's store after a run's writes |
+| `portable.json` | whether JavaScript holds a value |
+| `keys.json` | whether a key pressed is one an element claims |

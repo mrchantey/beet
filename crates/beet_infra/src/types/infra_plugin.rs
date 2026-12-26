@@ -534,14 +534,14 @@ impl Plugin for InfraPlugin {
 			)>();
 
 		// publishing a package: the runtimes a deploy builds into it before
-		// releasing them (`<NativeRuntime/>`, `<WasmRuntime/>`), its derived
+		// releasing them (`<NativeRuntime/>`, `<WebRuntime/>`), its derived
 		// files (`<Derive/>`), the push compiling, releasing and publishing it
 		// into the package store (`<PackagePush/>`), and the one sync between
 		// any two stores (`<StoreSync src=".." dest=$entity:bucket/>`). Plain fs
 		// and `BlobStore` work, so none needs a cloud backend.
 		#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
 		app.register_type::<crate::prelude::NativeRuntime>()
-			.register_type::<crate::prelude::WasmRuntime>()
+			.register_type::<crate::prelude::WebRuntime>()
 			.register_type::<crate::prelude::Derive>()
 			.register_type::<crate::prelude::PackagePush>()
 			.register_type::<crate::prelude::StoreSync>();

@@ -56,7 +56,7 @@ impl WorldWrite {
 	}
 
 	/// Do `op` to what the user set of `path` of the nearest component `ident`
-	/// names, an [`EditUserField`] the runtime keeping the user's fields answers
+	/// names, an [`AccessUserField`] the runtime keeping the user's fields answers
 	/// through the receiver returned. The reach checked is the component's own,
 	/// never [`Record`]'s: a script granted the page's records may not recolor
 	/// it.
@@ -64,7 +64,7 @@ impl WorldWrite {
 	/// # Errors
 	/// Errors when the identifier is unknown, the config excludes it, the
 	/// subject is gone, or nothing in the world keeps a user's fields.
-	pub fn edit_user_field(
+	pub fn access_user_field(
 		world: &mut World,
 		subject: Entity,
 		ident: &str,
@@ -78,7 +78,7 @@ impl WorldWrite {
 			_ => config.assert_writable(&ident)?,
 		}
 		let (reply, receiver) = EventReply::new();
-		Self::entity_mut(world, subject)?.trigger(|entity| EditUserField {
+		Self::entity_mut(world, subject)?.trigger(|entity| AccessUserField {
 			entity,
 			component: ident.name,
 			path,

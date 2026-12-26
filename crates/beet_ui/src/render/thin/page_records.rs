@@ -107,7 +107,7 @@ impl PageTable {
 					records.push_script(&mut builder, &record, handler);
 				}
 			});
-			builder.push_user_reaches(world, &components, &handlers)?;
+			builder.push_component_reaches(world, &components, &handlers)?;
 		}
 		builder.push_followers(world);
 		(builder.table, builder.needs_full).xok()
@@ -214,7 +214,7 @@ impl PageRecords<'_, '_> {
 						slot,
 						subject: self.subject(builder, *record)?,
 						field: path.to_string().into(),
-						words: default(),
+						shown: default(),
 						served,
 					}
 					.xsome()
@@ -244,7 +244,7 @@ impl PageRecords<'_, '_> {
 					slot,
 					subject,
 					field: field.field.to_string().into(),
-					words: field.shown.clone(),
+					shown: field.shown.clone(),
 					served,
 				})
 			}
@@ -464,8 +464,6 @@ impl PageRecords<'_, '_> {
 		// script calls of it is a full runtime's
 		builder.needs_full |=
 			subject.is_none() && self.any_record.contains(record);
-		let refusal =
-			|result: Result| result.err().map(|err| err.to_string().into());
 		builder.table.scripts.push(PageScript {
 			node,
 			event: OnEvent::CLICK.into(),
@@ -475,12 +473,8 @@ impl PageRecords<'_, '_> {
 			.into(),
 			timeout: config.limits.timeout.as_millis() as u64,
 			console: config.console,
-			record: subject.map(|subject| PageReach {
-				subject,
-				fields: Vec::new(),
-				read: refusal(config.assert_readable(ident)),
-				write: refusal(config.assert_writable(ident)),
-			}),
+			record: subject
+				.map(|subject| PageReach::new(subject, ident, &config)),
 			scope,
 			user: default(),
 		});
@@ -551,7 +545,7 @@ impl TableBuilder<'_> {
 
 	/// Say what each script may do with what the user set of each of
 	/// `components`, `handlers` being the page's.
-	fn push_user_reaches(
+	fn push_component_reaches(
 		&mut self,
 		world: &mut World,
 		components: &HashSet<DefId>,
@@ -594,14 +588,9 @@ impl TableBuilder<'_> {
 					.get::<ScriptConfig>(handler.host)
 					.cloned()
 					.unwrap_or_default();
-				let refusal = |result: Result| {
-					result.err().map(|err| err.to_string().into())
-				};
 				let reach = PageReach {
-					subject,
 					fields: fields.clone(),
-					read: refusal(config.assert_readable(&ident)),
-					write: refusal(config.assert_writable(&ident)),
+					..PageReach::new(subject, &ident, &config)
 				};
 				for script in self
 					.table
@@ -674,5 +663,24 @@ impl TableBuilder<'_> {
 					.reflect(entity)
 					.is_some_and(|value| needs.follows(value))
 			})
+	}
+}
+
+impl PageReach {
+	/// What `config` lets a script do with the subject at `subject`, reached as
+	/// `ident`.
+	fn new(
+		subject: u32,
+		ident: &ComponentIdent,
+		config: &ScriptConfig,
+	) -> Self {
+		let refusal =
+			|result: Result| result.err().map(|err| err.to_string().into());
+		Self {
+			subject,
+			fields: default(),
+			read: refusal(config.assert_readable(ident)),
+			write: refusal(config.assert_writable(ident)),
+		}
 	}
 }

@@ -39,9 +39,8 @@ use bytes::Bytes;
 /// - **It needs conditional writes**, so a blob store without them (a
 ///   package's files on a PDS, a read-only projection) is refused.
 /// - **As safe as those writes are**: across processes on a filesystem (see
-///   [`FsStore`]'s docs) and in a bucket, and within one tab in a browser's
-///   storage, where two tabs writing one partition may erase each other's
-///   rows.
+///   [`FsStore`]'s docs) and in a bucket, and across tabs in a browser's
+///   storage, each write the one transaction it was checked in.
 /// - **Its lifecycle is the blob store's**: it is created with it, and
 ///   [`store_remove`](StoreBackend::store_remove) removes the partition files
 ///   alone, refused where the blob store holds anything else below `path`,
@@ -76,10 +75,22 @@ impl JsonTableStore {
 		JsonTableProvider::new(blobs)?.xmap(TableStore::new).xok()
 	}
 
-	/// The file of `blobs` holding the rows of no partition.
-	pub const FILE: &'static str = "@root.json";
+	/// The name of the declaration's own partition, whose `@` no partition id
+	/// holds.
+	const ROOT: &'static str = "@root";
 	/// The extension of every partition's file, its id before it.
-	pub const EXTENSION: &'static str = ".json";
+	const EXTENSION: &'static str = ".json";
+
+	/// The file holding the rows of `partition`, the declaration's own for
+	/// `None`.
+	///
+	/// ```
+	/// # use beet_net::prelude::*;
+	/// assert_eq!(JsonTableStore::file_name(None), "@root.json");
+	/// ```
+	pub fn file_name(partition: Option<&str>) -> String {
+		format!("{}{}", partition.unwrap_or(Self::ROOT), Self::EXTENSION)
+	}
 
 	/// The tables this declares in `blobs`.
 	pub fn tables(&self, blobs: &BlobStore) -> Result<TableStore> {
@@ -107,10 +118,6 @@ pub struct JsonTableProvider {
 }
 
 impl JsonTableProvider {
-	/// The file of the declaration's own partition, whose `@` no partition id
-	/// holds.
-	const ROOT: &'static str = "@root";
-
 	/// The provider of the tables in `blobs`.
 	///
 	/// # Errors
@@ -137,11 +144,9 @@ impl JsonTableProvider {
 
 	/// The file name this partition is.
 	fn file_name(&self) -> String {
-		let name = self
-			.partition
-			.as_ref()
-			.map_or(Self::ROOT, PartitionId::as_str);
-		format!("{name}{}", JsonTableStore::EXTENSION)
+		JsonTableStore::file_name(
+			self.partition.as_ref().map(PartitionId::as_str),
+		)
 	}
 
 	/// The file this partition is.
@@ -152,7 +157,7 @@ impl JsonTableProvider {
 		path.as_str()
 			.strip_suffix(JsonTableStore::EXTENSION)
 			.is_some_and(|name| {
-				name == Self::ROOT || PartitionId::parse(name).is_ok()
+				name == JsonTableStore::ROOT || PartitionId::parse(name).is_ok()
 			})
 	}
 
@@ -661,7 +666,7 @@ mod test {
 		let mut paths = blobs.list().await.unwrap();
 		paths.sort();
 		paths.xpect_eq(vec![
-			FwdPath::from_canonical(JsonTableStore::FILE),
+			FwdPath::new(JsonTableStore::file_name(None)).unwrap(),
 			fwd_path!("did:plc:abc/child.json"),
 		]);
 		blobs

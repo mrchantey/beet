@@ -1,6 +1,8 @@
 //! [`WebChannel`]: a named word every runtime of a browser's origin hears.
 
+#[cfg(all(target_arch = "wasm32", feature = "std"))]
 use crate::prelude::*;
+#[cfg(all(target_arch = "wasm32", feature = "std"))]
 use wasm_bindgen::JsValue;
 
 /// A named [`BroadcastChannel`](https://developer.mozilla.org/en-US/docs/Web/API/BroadcastChannel)
@@ -8,7 +10,8 @@ use wasm_bindgen::JsValue;
 /// other on that something they share changed, so each reads it again. What
 /// is told is that it changed, never the change.
 ///
-/// A scope with none, ie a Worker or Deno, tells nobody and hears nothing.
+/// A scope with none, ie a Worker or Deno, tells nobody and hears nothing. The
+/// words are every target's, for the script a server writes to say and hear.
 pub struct WebChannel;
 
 impl WebChannel {
@@ -16,7 +19,10 @@ impl WebChannel {
 	pub const WRITTEN: &'static str = "written";
 	/// Said once nothing of what was written is left.
 	pub const RESET: &'static str = "reset";
+}
 
+#[cfg(all(target_arch = "wasm32", feature = "std"))]
+impl WebChannel {
 	/// Tell every listener of `name` in this origin `word`, this runtime's
 	/// own included.
 	pub fn announce(name: &str, word: &str) {
@@ -50,7 +56,7 @@ impl WebChannel {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "wasm32", feature = "std"))]
 mod test {
 	use crate::prelude::*;
 
@@ -59,7 +65,10 @@ mod test {
 	#[crate::test]
 	fn outside_a_browser_hears_nothing() {
 		js_runtime::environment().is_browser().xpect_false();
-		WebChannel::listen("beet-test").unwrap().is_none().xpect_true();
+		WebChannel::listen("beet-test")
+			.unwrap()
+			.is_none()
+			.xpect_true();
 		WebChannel::announce("beet-test", WebChannel::WRITTEN);
 	}
 }

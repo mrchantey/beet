@@ -40,7 +40,7 @@ Live deploy needs AWS credentials in the environment, plus `tofu` and `cargo-zig
 			<!-- the runtimes the release ships, then the package compiled,
 			     released and published as the release the stage serves -->
 			<NativeRuntime package="examples/beetmania"/>
-			<WasmRuntime package="examples/beetmania"/>
+			<WebRuntime package="examples/beetmania"/>
 			<PackagePush package="examples/beetmania"/>
 			<TofuApply/>
 			<!-- the box pointed at the release and rolled onto it -->
@@ -57,7 +57,7 @@ Live deploy needs AWS credentials in the environment, plus `tofu` and `cargo-zig
 		<!-- a release of what changed, the deploy without its storage layer -->
 		<Route path="sync" {ExchangeSequence}>
 			<NativeRuntime package="examples/beetmania"/>
-			<WasmRuntime package="examples/beetmania"/>
+			<WebRuntime package="examples/beetmania"/>
 			<PackagePush package="examples/beetmania"/>
 			<LightsailRelease/>
 		</Route>

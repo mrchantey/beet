@@ -25,10 +25,10 @@ pub fn ColorSchemeToggle() -> impl Bundle {
 			<span data-color-scheme-icon={keyword(scheme)}><Icon name={name}/></span>
 		}
 	};
-	// a script reaching nothing but the theme it sets
-	#[cfg(feature = "scripting")]
+	// a script reaching nothing but the theme it sets, whatever renders it
+	#[cfg(feature = "action")]
 	let reach = beet_action::prelude::ScriptConfig::new(["Theme"]);
-	#[cfg(not(feature = "scripting"))]
+	#[cfg(not(feature = "action"))]
 	let reach = ();
 	rsx! {
 		<button

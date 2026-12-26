@@ -106,6 +106,8 @@ pub mod uuid_ext;
 pub use lazy_pool::*;
 pub use units::*;
 mod tree;
+/// A named word every runtime of a browser's origin hears.
+mod web_channel;
 mod xtend;
 pub use as_any::*;
 pub use backend_slot::*;
@@ -138,4 +140,5 @@ pub use text_limit::*;
 pub use throttle::*;
 pub use tree::*;
 pub use type_filter::*;
+pub use web_channel::*;
 pub use xtend::*;

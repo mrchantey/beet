@@ -719,6 +719,7 @@ test-video *args:
 test-browser *args:
 	cargo test -p beet_net --features webdriver,testing --lib {{ args }} -- --include-ignored --include '*webdriver*'
 	just test-wasm-browser beet_net --features page {{ args }}
+	just test-sandbox-browser {{ args }}
 	just _test-animated-svg-browser {{ args }}
 	just _test-player-browser {{ args }}
 	just test-narrow-browser {{ args }}
@@ -736,6 +737,12 @@ test-browser *args:
 	just test-sign-in-browser {{ args }}
 	just build-wasm-site
 	just _test-site-browser {{ args }}
+
+# The sandbox a page's script runs in, each of its walls tried in a real browser:
+# the frame a script is run in, then the document a site serves it from.
+test-sandbox-browser *args:
+	just test-wasm-browser beet_action {{ args }}
+	cargo test -p beet_router --lib --all-features {{ args }} -- --include-ignored --include '*serve_script_sandbox*'
 
 # Animated svgs seeked in headless Chromium, each instant agreeing with the
 # sampler's frame: every ease and every kind of change.
@@ -894,7 +901,7 @@ _test-sign-in-browser *args:
 # every feature, which always selects the embedded `quickjs` engine and compiles
 # the fallback out. The deno test harness has no DOM, so this drives the
 # iframe's protocol twin, a permissionless deno Worker; the iframe itself runs
-# under `test-browser`, the beetmania counter's `bx:click` script.
+# under `test-sandbox-browser`.
 test-scripting-fallback *args:
 	{{ _wasm-test }} -p beet_action --lib {{ args }} -- {{ test-threads }}
 
@@ -904,7 +911,7 @@ test-scripting-fallback *args:
 # the declaration names, which `<ServeRuntimes/>` serves at the same url path and
 # a compile lists as files of the package. Build outputs, so gitignored and never
 # stored: every consumer (a test, a check, a served example) builds what it boots
-# first, and a deploy shipping one builds it (`<WasmRuntime/>`). A browser runtime
+# first, and a deploy shipping one builds it (`<WebRuntime/>`). A browser runtime
 # builds under the `wasm-release` size profile; a second package taking the same
 # build reuses the first's optimized module.
 
@@ -944,7 +951,7 @@ build-wasm-counter: (build-runtimes "tests/counter")
 # and its terminal run them in (see the `quickjs` comment in
 # crates/beet-cli/Cargo.toml), and `beet-sw`, its service worker answering a
 # returning user's pages, beside `beet-thin`, the script serving the pages that
-# only set values. A deploy builds each with `<WasmRuntime/>`.
+# only set values. A deploy builds each with `<WebRuntime/>`.
 build-wasm-site: (build-runtimes "site" "--name=beet-site") (build-runtimes "site" "--name=beet-sw") (build-runtimes "site" "--name=beet-thin")
 
 # The service worker (`beet-sw`): the browser binary answering its origin's

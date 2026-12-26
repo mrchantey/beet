@@ -1059,10 +1059,18 @@ mod page_test {
 			"<p>{$record:count=9007199254740993}</p>",
 			// a named record is a row of its own, no patch
 			r#"<Entity {Record{id:"org.beet.beetmania.visits"}}><p>{$record:count=0}</p></Entity>"#,
+			// one in the user's home is no patch of this package's
+			r#"<Entity {Record{id:"org.beet.profile"}}><p>{$record:city="nowhere"}</p></Entity>"#,
+			// the session's layer is above the store a script writes
+			"<section {Draft}><p>{$record:count=0}</p><button>Save</button></section>",
+			"<section {(InMemoryTableStore, SessionTableStore)}><p>{$record:count=0}</p></section>",
+			// the page's address holds what the record shows
+			"<p {Record{value:{count:0}}} {RecordParams}>{$record:count}</p>",
 		] {
 			let main = format!(
 				r#"{}
-<Collection name="org.beet.beetmania.visits"><U32Field name="count"/></Collection>"#,
+<Collection name="org.beet.beetmania.visits"><U32Field name="count"/></Collection>
+<Collection name="org.beet.profile" from="home" key="literal:self"/>"#,
 				thin_main(&format!("{FULL}{THIN}"))
 			);
 			let page = served_thin(&main, page).await.unwrap_str().await;

@@ -5,16 +5,15 @@
 //! a request the origin answers before any runtime exists. The service worker
 //! is the runtime that answers it: the entry, headless, under a server whose
 //! transport is the worker's `fetch` event, reading the same replica the tab
-//! writes, linking and rendering and never compiling or writing (design item
-//! 125, which this module implements).
+//! writes, linking and rendering and never compiling or writing.
 //!
 //! ```mermaid
 //! flowchart TD
-//!     nav[a navigation] --> edited{this browser's replica edited?}
-//!     edited -->|no| network[the preload or the network answers]
+//!     nav[a navigation] --> marked{a row only a world shows?}
+//!     marked -->|no| network[the preload or the network answers]
 //!     network -->|unreachable| world
 //!     network --> warm[the world warms behind it]
-//!     edited -->|yes| world[the worker's world]
+//!     marked -->|yes| world[the worker's world]
 //!     world --> serves{a page its router serves?}
 //!     serves -->|yes| render[rendered from the replica]
 //!     serves -->|no| passthrough[the network]
@@ -28,8 +27,8 @@ use beet_net::prelude::*;
 /// script [`ServeRuntimes`](crate::prelude::ServeRuntimes) serves beside it at
 /// `/runtime/<runtime>/browser/worker.js`, sent with
 /// `Service-Worker-Allowed: /` so its scope is every page. The script is
-/// the launch the worker runs, its build and the marks of this browser's own
-/// writes, its replica's and its user's records', around the script that routes each navigation
+/// the launch the worker runs, its build and the marks of the rows only a world
+/// shows, its replica's and its user's records', around the script that routes each navigation
 /// (`service_worker.js`). It names its build's glue and wasm by the cid its
 /// package record holds, so the script changes with every build and the browser, which
 /// checks the script on each navigation, installs the new worker, which
@@ -38,15 +37,15 @@ use beet_net::prelude::*;
 /// The worker answers only navigations, and only those its world serves as
 /// a page ([`FetchWorld::serves`](crate::prelude::FetchWorld::serves)): the package mount, the runtimes, the
 /// `ClientIo` socket, a route only the server has (a server island and its
-/// script among them) and every request but a read reach the network untouched. A browser holding no writes of
-/// its own, in its replica or its user's records, is answered by the network
+/// script among them) and every request but a read reach the network untouched. A browser holding no such
+/// row, in its replica or its user's records, is answered by the network
 /// through the navigation preload, so a first visitor never waits on a cold
 /// worker nor fetches its runtime. Where the package asks for
 /// [`offline`](Self::offline) the worker renders the same page behind that
 /// answer, so a page visited serves with the network off, each visitor's
-/// browser fetching the runtime to do so. A returning editor's navigation, or that of a user who
-/// set a theme, waits for the worker's world instead, which renders the
-/// page in what they set (design item 315), and never reaches the origin. The tab stays the one writer and announces each
+/// browser fetching the runtime to do so. A returning editor's navigation, or that of a user
+/// who set what no page's own script shows, waits for the worker's world instead,
+/// which renders the page in what they set, and never reaches the origin. The tab stays the one writer and announces each
 /// write, and the worker reads its package record again on every navigation
 /// it answers.
 ///
@@ -73,8 +72,8 @@ pub struct ServiceWorker {
 	/// The entry document within `package`, eg `main.bsx`.
 	pub entry: Option<SmolStr>,
 	/// Whether a page anyone visited is to serve offline, at the cost of the
-	/// runtime's download for each visitor. A browser holding writes of its own
-	/// is answered by the worker either way.
+	/// runtime's download for each visitor. A browser holding a row only a world
+	/// shows is answered by the worker either way.
 	#[reflect(default)]
 	pub offline: bool,
 }
@@ -126,11 +125,11 @@ impl ServiceWorker {
 		.xok()
 	}
 
-	/// The keys this browser's writes of its own are marked under in
+	/// The keys the rows only a world shows are marked under in
 	/// [`StoreReplica::MARK_DB`], each also the `BroadcastChannel` a write is
 	/// announced on: its replica's, where the worker reads one, and its user's
-	/// records' ([`RecordsMark`]), so a user who set a theme is answered
-	/// in it as an editor is in their edits.
+	/// records' ([`RecordsMark`]), so a user who set what no page's own script
+	/// shows is answered in it as an editor is in their edits.
 	fn marks(&self) -> Result<Vec<SmolStr>> {
 		self.package
 			.as_ref()
@@ -144,7 +143,7 @@ impl ServiceWorker {
 	}
 
 	/// The worker's script: its build's glue imported and its launch, in
-	/// `server`'s stage, its wasm and the marks of its edited state set, and
+	/// `server`'s stage, its wasm and its marks set, and
 	/// [`IndexedDbProtocol::script`], before `service_worker.js`. A `server`
 	/// booted from records launches the worker on the release `repo` holds,
 	/// by record through `package`, as a page's `<Wasm>` boots its tab, since
@@ -184,12 +183,14 @@ impl ServiceWorker {
 			 const MARKS = [{marks}];\n\
 			 const MARK_DB = {mark_db:?};\n\
 			 const MARK_STORE = {mark_store:?};\n\
+			 const RESET = {reset:?};\n\
 			 {indexed_db}\n\
 			 {body}",
 			global = BootstrapConfig::GLOBAL,
 			offline = self.offline,
 			mark_db = StoreReplica::MARK_DB,
 			mark_store = StoreReplica::MARK_STORE,
+			reset = WebChannel::RESET,
 			indexed_db = IndexedDbProtocol::script(),
 			body = include_str!("./service_worker.js"),
 		)
@@ -226,7 +227,8 @@ pub fn ServiceWorkerScript(workers: Query<&ServiceWorker>) -> Result<Snippet> {
 		.marks()?
 		.iter()
 		.map(|mark| format!(
-			"new BroadcastChannel({mark:?}).onmessage=e=>e.data!==\"reset\"&&navigator.serviceWorker.ready.then(r=>r.navigationPreload?.disable());"
+			"new BroadcastChannel({mark:?}).onmessage=e=>e.data!=={:?}&&navigator.serviceWorker.ready.then(r=>r.navigationPreload?.disable());",
+			WebChannel::RESET
 		))
 		.collect::<String>();
 	let body = format!(
@@ -293,6 +295,7 @@ mod test {
 			)
 			.xpect_contains("const OFFLINE = false")
 			.xpect_contains("const MARK_DB = \"beet-replica\"")
+			.xpect_contains("const RESET = \"reset\"")
 			.xpect_contains("self.addEventListener(\"fetch\"");
 		let wasm = world
 			.entity_mut(router)

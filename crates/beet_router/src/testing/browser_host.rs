@@ -192,6 +192,50 @@ impl BrowserHost {
 		}
 	}
 
+	/// The registration of the binary serving an entry, the primary the binary
+	/// spawns: no browser's, so what a tab alone declares is not built here.
+	/// Its graph is that of the binary the served runtimes are built from, read
+	/// off the manifest, so an entry is checked against the runtime its page
+	/// boots and not one written out here.
+	fn registration() -> CrateRegistration {
+		let manifest = WsPath::new("crates/beet-cli/Cargo.toml")
+			.unwrap()
+			.into_abs();
+		let manifest =
+			MediaBytes::new(MediaType::Toml, fs_ext::read(&manifest).unwrap())
+				.deserialize::<Value>()
+				.unwrap();
+		let graph = manifest
+			.get("features")
+			.unwrap()
+			.as_map()
+			.unwrap()
+			.iter()
+			.map(|(feature, enables)| {
+				let enables = enables
+					.as_list()
+					.unwrap()
+					.iter()
+					.filter_map(|entry| entry.as_str().ok())
+					// another crate's, or a dependency
+					.filter(|entry| {
+						!entry.contains('/') && !entry.starts_with("dep:")
+					})
+					.collect::<Vec<_>>();
+				(feature.as_str(), enables)
+			})
+			.collect::<Vec<_>>();
+		crate_registration!()
+			.with_graph(
+				&graph
+					.iter()
+					.map(|(feature, enables)| (*feature, enables.as_slice()))
+					.collect::<Vec<_>>(),
+			)
+			.with_feature("tui")
+			.with_skip_prefix()
+	}
+
 	/// Serve the entry at `entry` within `store` as `beet --entry --watch`
 	/// would: the package compiled and its entry loaded through the launch
 	/// path, its directory watched where it has one, so a write to `store`
@@ -230,22 +274,7 @@ impl BrowserHost {
 				// directory, and the package follows it
 				let store = BlobStore::new(provider.clone());
 				app.world_mut().spawn(provider);
-				// the primary registration the binary spawns: no browser's, so
-				// what a tab alone declares is not built here, its graph
-				// saying what the web runtime the page names does build
-				app.world_mut().spawn(
-					crate_registration!()
-						.with_graph(&[
-							("web_ui", &["web"]),
-							("web_sw", &["web"]),
-							("web", &[]),
-							("quickjs", &[]),
-							("player", &[]),
-							("static_player", &[]),
-						])
-						.with_feature("tui")
-						.with_skip_prefix(),
-				);
+				app.world_mut().spawn(Self::registration());
 				app.world_mut().run_async_local(async move |world| {
 					let watch = WatchDir::for_entry(&store, entry.as_str());
 					let resolved = ResolvedEntry::source(

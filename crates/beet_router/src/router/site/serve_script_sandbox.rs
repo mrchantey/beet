@@ -97,7 +97,7 @@ mod test {
 /// and a server counting what arrives.
 ///
 /// ```sh
-/// cargo test -p beet_router --lib --all-features -- --include-ignored --include '*serve_script_sandbox*'
+/// just test-sandbox-browser
 /// ```
 #[cfg(all(test, feature = "webdriver", not(target_arch = "wasm32")))]
 mod browser_test {

@@ -401,7 +401,7 @@ async fn a_thin_page_keeps_accounts_apart() {
 			"(() => {{ localStorage.{edit}; \
 			 new BroadcastChannel({:?}).postMessage({:?}); return true; }})()",
 			RecordsChannel::NAME,
-			RecordsChannel::WRITTEN,
+			WebChannel::WRITTEN,
 		))
 		.await
 		.unwrap();
@@ -642,10 +642,101 @@ async fn stored(host: &BrowserHost) -> Value {
 		 done(get.result ? new TextDecoder().decode(get.result) \
 		 .replace(/\"written\": \"[^\"]*\"/g, '') : null); }}; }}; }})",
 		blobs = IndexedDbProtocol::OBJECT_STORE,
-		file = JsonTableStore::FILE,
+		file = JsonTableStore::file_name(None),
 	))
 	.await
 	.unwrap()
+}
+
+/// Change the text of the file `file` of `database` to what the script function
+/// `func` makes of it, `undefined` where nothing is kept, then tell every
+/// runtime of the origin, as another tab would.
+async fn write_beside(
+	host: &BrowserHost,
+	database: &str,
+	file: &str,
+	func: &str,
+) {
+	host.evaluate(&format!(
+		"new Promise((done, fail) => {{ \
+		 const open = indexedDB.open({database:?}, {version}); \
+		 open.onupgradeneeded = () => open.result.createObjectStore({blobs:?}); \
+		 open.onerror = () => fail(open.error); \
+		 open.onsuccess = () => {{ \
+		 const change = open.result.transaction({blobs:?}, 'readwrite'); \
+		 const store = change.objectStore({blobs:?}); \
+		 const get = store.get({file:?}); \
+		 get.onsuccess = () => store.put(new TextEncoder().encode(({func})( \
+		 get.result && new TextDecoder().decode(get.result))), {file:?}); \
+		 change.onabort = () => fail(change.error); \
+		 change.oncomplete = () => {{ open.result.close(); \
+		 new BroadcastChannel({channel:?}).postMessage({written:?}); \
+		 done(true); }}; }}; }})",
+		version = IndexedDbProtocol::VERSION,
+		blobs = IndexedDbProtocol::OBJECT_STORE,
+		channel = RecordsChannel::NAME,
+		written = WebChannel::WRITTEN,
+	))
+	.await
+	.unwrap();
+}
+
+/// REGRESSION: a patch a script cannot hold, or that is no `set`, showed the
+/// default in place of the user's own value, and said nothing.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_patch_that_did_not_read_changes_nothing_shown() {
+	let mut host = fresh("/scripts").await;
+	click(&host, "document", "Plant", 2).await;
+	wait_says(&host, "planted 2 beets").await;
+	host.evaluate(
+		"(() => { window.said = ''; const { error } = console; \
+		 console.error = (...args) => { window.said += args.join(' '); \
+		 error(...args); }; return true; })()",
+	)
+	.await
+	.unwrap();
+	write_beside(
+		&host,
+		"beet-test-thin",
+		&format!(".records/{}", JsonTableStore::file_name(None)),
+		"(text) => text.replace(/: 2$/m, ': 9007199254740993')",
+	)
+	.await;
+	wait_until(&host, "window.said.includes('did not read')").await;
+	says(&host, "planted 2 beets").await.xpect_true();
+	host.quiesce().await;
+	host.claim_faults("did not read").len().xpect_eq(1);
+	host.close().await;
+}
+
+/// REGRESSION: a click whose write was stored stayed on the queue where the
+/// page then failed to read, so a full runtime answered it a second time.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_stored_click_is_answered_whatever_reads_after() {
+	let mut host = fresh("/theme").await;
+	write_beside(
+		&host,
+		HomeTableStore::DEVICE_DB,
+		&JsonTableStore::file_name(None),
+		"() => 'no json'",
+	)
+	.await;
+	click(&host, "document", "Light", 1).await;
+	wait_until(
+		&host,
+		&format!("globalThis.{}.queue.length === 0", PreBoot::GLOBAL),
+	)
+	.await;
+	stored(&host)
+		.await
+		.to_string()
+		.xpect_contains("org.beet.ui#theme");
+	host.quiesce().await;
+	host.claim_faults("JSON").is_empty().xpect_false();
+	fetched_wasm(&mut host).xpect_false();
+	host.close().await;
 }
 
 /// One script setting and unsetting its user's theme leaves the same file

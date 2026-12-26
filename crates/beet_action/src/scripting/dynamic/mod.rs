@@ -57,7 +57,7 @@
 //!
 //! `target.user("Theme")` answers the same four verbs over what the user set
 //! of the nearest component of a type
-//! ([`EditUserField`](beet_core::prelude::EditUserField)), where `get` reads
+//! ([`AccessUserField`](beet_core::prelude::AccessUserField)), where `get` reads
 //! what the component holds, whoever set it: a page its author made dark
 //! answers `undefined` for `target.user("Theme").get_field("scheme")` until
 //! its user chooses. Reach is checked against the component itself, so a
