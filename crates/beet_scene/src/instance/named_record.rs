@@ -182,9 +182,9 @@ impl PackageCollections {
 		let labels = &labels.name;
 		let changes = match is_labeled {
 			true => {
-				let label = RecordLabel::new(key.clone(), val);
+				let label = LabelRow::new(key.clone(), val);
 				let value = Value::from_serde(&label)?;
-				vec![(RecordLabel::key_of(key)?, RecordOp::Create { value })]
+				vec![(LabelRow::key_of(key)?, RecordOp::Create { value })]
 			}
 			false => self
 				.records
@@ -196,7 +196,7 @@ impl PackageCollections {
 						.as_ref()
 						.ok()
 						.and_then(|label| {
-							label.clone().into_serde::<RecordLabel>().ok()
+							label.clone().into_serde::<LabelRow>().ok()
 						})
 						.is_some_and(|label| {
 							&label.subject == key && label.val == val

@@ -3,7 +3,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// What was taken out of one of a package's own collections: each row its
-/// moderators labeled so in the collection labeling it ([`RecordLabel`]), and
+/// moderators labeled so in the collection labeling it ([`LabelRow`]), and
 /// all an account taken down in the package's space wrote.
 #[derive(Debug, Default, Clone)]
 pub(super) struct RowTakedowns {
@@ -42,7 +42,7 @@ impl RowTakedowns {
 	) -> Result<StoredRecord> {
 		// the row's own labels alone, `;` following `:`
 		let scan = Scan::default()
-			.from(RecordLabel::prefix(&record.key))
+			.from(LabelRow::prefix(&record.key))
 			.before(format!("{};", record.key));
 		record.labels = self
 			.labels_in(store, scan)
@@ -139,7 +139,7 @@ impl RowTakedowns {
 				.and_then(|key| {
 					StoredRecord::from_row(key, row.into_json_form())
 				})
-				.and_then(|record| record.value.into_serde::<RecordLabel>())
+				.and_then(|record| record.value.into_serde::<LabelRow>())
 			else {
 				continue;
 			};
