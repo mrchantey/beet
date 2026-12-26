@@ -541,7 +541,7 @@ binary serves the records and the comments (`atproto`).
 	<!-- a user's own tables in a browser, what they set for this site (a
 	     theme patched on the color schemes page), kept in this browser's
 	     IndexedDB, which the tab and the service worker both read; a
-	     terminal session keeps its own in its session layer -->
+	     terminal of their own keeps theirs on its device -->
 	<IndexedDbStore bx:cfg="feature:web" db_name="beet-site" {(JsonTableStore{path:".records"}, UserTableStore)}/>
 	<!-- the page loads the site has counted, a counter anyone moves by one
 	     per load and nobody sets, shown by the home page's `<VisitCount/>` -->

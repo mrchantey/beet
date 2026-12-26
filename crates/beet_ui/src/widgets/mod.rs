@@ -97,6 +97,8 @@ mod record_action;
 #[cfg(feature = "scene")]
 mod record_list;
 #[cfg(feature = "scene")]
+mod save_place_told;
+#[cfg(feature = "scene")]
 pub(crate) mod scene_editor;
 mod schema_ui;
 mod user_account_control;
@@ -145,6 +147,8 @@ pub use record_action::*;
 pub use record_list::*;
 #[cfg(feature = "scene")]
 pub use request_prompt::*;
+#[cfg(feature = "scene")]
+pub use save_place_told::*;
 #[cfg(feature = "scene")]
 pub use scene_editor::*;
 pub use schema_ui::*;
