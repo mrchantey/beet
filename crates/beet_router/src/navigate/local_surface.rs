@@ -1,18 +1,79 @@
 use crate::prelude::*;
+use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_ui::prelude::*;
 
-/// A surface this process paints for whoever runs it, a terminal's or a
-/// window's: what [`TuiServer`] and [`WindowServer`] boot alike, each giving
-/// the surface itself.
+/// A surface this process paints for whoever runs it, a terminal's, a window's
+/// or a screen's: what `TuiServer`, [`WindowServer`] and a downstream's own
+/// server boot alike, each giving the surface itself.
 ///
 /// The surface is a session's own layer ([`SessionTheme`]), its theme seeded by
 /// the request, and browses the server's router with an in-world [`Navigator`]
 /// from the request's opening route.
-pub(crate) struct LocalSurface;
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// # use beet_ui::prelude::*;
+/// # use beet_router::prelude::*;
+/// /// A page on a panel of its own, `--server=panel`.
+/// #[derive(Default, Component)]
+/// #[component(on_add = hook_ext::component_hook(PanelServer::add_facet))]
+/// struct PanelServer;
+///
+/// impl PanelServer {
+/// 	fn add_facet(&self) -> impl FnOnce(&mut EntityCommands) + use<> {
+/// 		|entity: &mut EntityCommands| {
+/// 			LocalSurface::add_server(entity, "panel", true, |world, server| {
+/// 				world
+/// 					.spawn((
+/// 						PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))),
+/// 						ChildOf(server),
+/// 					))
+/// 					.id()
+/// 					.xok()
+/// 			});
+/// 		}
+/// 	}
+/// }
+/// # use bevy::math::UVec2;
+/// # World::new().spawn(PanelServer);
+/// ```
+pub struct LocalSurface;
 
 impl LocalSurface {
+	/// Adds the server `label` to `entity`, a facet of its [`RunningSet`] that
+	/// boots the surface `spawn` makes where `--server` names it, or with none
+	/// named where it is a `default_boot`. It serves the operator of the
+	/// process alone ([`SoleUser`]). `spawn` is given the server's entity, by
+	/// whose despawn the surface it answers must go too.
+	pub fn add_server(
+		entity: &mut EntityCommands,
+		label: &'static str,
+		default_boot: bool,
+		spawn: impl 'static
+		+ Send
+		+ Sync
+		+ Clone
+		+ Fn(&mut World, Entity) -> Result<Entity>,
+	) {
+		OperatorServers::declare(entity, label);
+		RunningSet::<Request, Response>::add(
+			entity,
+			label,
+			move |request: &Request| {
+				ServerFilter::selects(request.params(), label, default_boot)
+			},
+			move |entity, request, shutdown| {
+				// the future owns what it needs, so nothing borrows the input
+				// past this call; a start request is argv-shaped and carries no
+				// body, so cloning the parts is the whole copy.
+				let parts = request.request_parts().clone();
+				Box::pin(Self::serve(entity, parts, shutdown, spawn.clone()))
+			},
+		);
+	}
+
 	/// Boot the surface `spawn` makes for a server, hold it open, and despawn
 	/// it once the shutdown signal resolves, so it does not leak past a
 	/// reload or an interrupt. What `spawn` makes goes with a despawned
@@ -21,11 +82,11 @@ impl LocalSurface {
 	///
 	/// The host is a local rather than a slot on the server: one future owns
 	/// the whole lifecycle.
-	pub async fn serve(
+	async fn serve(
 		server: AsyncEntity,
 		parts: RequestParts,
 		shutdown: OnceValueRx<()>,
-		spawn: impl 'static + Send + FnOnce(&mut World, Entity) -> Entity,
+		spawn: impl 'static + Send + FnOnce(&mut World, Entity) -> Result<Entity>,
 	) -> Result {
 		// the opening route is recorded on the server (the shared mechanism the
 		// SSH server also reads), resolved against this server's own url space.
@@ -51,7 +112,7 @@ impl LocalSurface {
 	async fn start(
 		server: AsyncEntity,
 		parts: RequestParts,
-		spawn: impl 'static + Send + FnOnce(&mut World, Entity) -> Entity,
+		spawn: impl 'static + Send + FnOnce(&mut World, Entity) -> Result<Entity>,
 	) -> Result<Option<Entity>> {
 		// a briefly-spawned server (eg during serialization) has no business booting
 		if !server.is_alive().await {
@@ -94,7 +155,7 @@ impl LocalSurface {
 					parts.params(),
 					world.resource::<AppTypeRegistry>(),
 				)?;
-				let host = spawn(world, server_entity);
+				let host = spawn(world, server_entity)?;
 				world.entity_mut(host).insert((
 					// whoever is at the process's own surface runs it
 					SurfaceCaller(Caller::Package),

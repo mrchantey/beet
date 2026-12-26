@@ -45,6 +45,10 @@ pub struct RuntimeBuild {
 	/// The cargo profile a browser runtime builds under.
 	#[set_with(into)]
 	wasm_profile: SmolStr,
+	/// The cargo profile a native runtime builds under, one its workspace
+	/// declares, ie for a smaller binary than `release`.
+	#[set_with(into)]
+	native_profile: SmolStr,
 	/// The cargo workspace a native runtime builds in, for a package whose
 	/// own checkout holds no beet crates; the current one when `None`.
 	#[set_with(unwrap_option)]
@@ -61,6 +65,7 @@ impl Default for RuntimeBuild {
 			cargo_package: "beet-cli".into(),
 			bin: "beet".into(),
 			wasm_profile: "wasm-release".into(),
+			native_profile: "release".into(),
 			workspace_dir: None,
 			sysroot: None,
 		}
@@ -215,7 +220,7 @@ impl RuntimeBuild {
 			(false, _) => BuildTarget::Cross(platform),
 		};
 		let build = CargoBuild::default()
-			.with_release(true)
+			.with_profile(self.native_profile.clone())
 			.with_target(target)
 			.with_package(self.cargo_package.clone())
 			.with_binary(self.bin.clone())
@@ -236,7 +241,7 @@ mod test {
 	use beet_ui::prelude::ThinWebRuntime;
 
 	/// A Linux runtime is always cross linked through zigbuild, wherever it
-	/// is built, so a box with an older glibc runs it.
+	/// is built, so a box with an older glibc runs it, under the profile named.
 	#[beet_core::test]
 	fn a_linux_runtime_builds_through_zigbuild() {
 		let build = RuntimeBuild::default()
@@ -245,12 +250,18 @@ mod test {
 			.target
 			.xpect_eq(BuildTarget::Zigbuild(Platform::LinuxX64));
 		build.cargo_args().join(" ").xpect_eq(
-			"build --package beet-cli --bin beet --release --target \
+			"build --package beet-cli --bin beet --profile release --target \
 				 x86_64-unknown-linux-gnu --no-default-features --features aws,ssh",
 		);
 		build
 			.exe_path()
 			.ends_with("x86_64-unknown-linux-gnu/release/beet")
+			.xpect_true();
+		RuntimeBuild::default()
+			.with_native_profile("small")
+			.native(Platform::LinuxX64, &[])
+			.exe_path()
+			.ends_with("x86_64-unknown-linux-gnu/small/beet")
 			.xpect_true();
 	}
 
