@@ -18,7 +18,6 @@ mod export_video;
 mod groups;
 #[cfg(feature = "atproto")]
 mod members;
-mod move_package;
 mod package_account;
 mod package_params;
 mod package_server;
@@ -27,6 +26,7 @@ pub mod pdf_ext;
 mod permissions;
 #[cfg(feature = "qrcode")]
 mod qrcode;
+mod redirect_package;
 mod render_package;
 mod run_wasm;
 mod run_wasm_browser;
@@ -62,13 +62,13 @@ pub use export_video::*;
 pub use groups::*;
 #[cfg(feature = "atproto")]
 pub use members::*;
-pub use move_package::*;
 pub(crate) use package_account::*;
 pub(crate) use package_params::*;
 pub(crate) use package_server::*;
 pub use permissions::*;
 #[cfg(feature = "qrcode")]
 pub use qrcode::*;
+pub use redirect_package::*;
 pub use render_package::*;
 pub use run_wasm::*;
 pub use schema::*;
@@ -96,7 +96,7 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<Release>()
 			.register_type::<Publish>()
 			.register_type::<Prune>()
-			.register_type::<MovePackage>()
+			.register_type::<RedirectPackage>()
 			.register_type::<Verify>()
 			.register_type::<Diff>()
 			.register_type::<EditsList>()
@@ -125,6 +125,7 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<GroupsInvites>()
 			.register_type::<GroupsJoin>()
 			.register_type::<GroupsLeave>()
+			.register_type::<GroupsPolicy>()
 			.register_type::<GroupsMove>()
 			.register_type::<RolesList>()
 			.register_type::<RolesSet>()

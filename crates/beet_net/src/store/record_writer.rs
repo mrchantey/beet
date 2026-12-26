@@ -18,7 +18,7 @@ use beet_core::prelude::*;
 /// record it made, so the same change sent again answers that record and
 /// changes nothing, for a day and the day after.
 ///
-/// A row the package's moderators took down ([`RecordLabel`]) is there for its
+/// A row the package's moderators took down ([`LabelRow`]) is there for its
 /// author and for them alone, and takes no change but theirs, its author
 /// still removing it.
 ///
@@ -60,7 +60,7 @@ pub struct RecordWriter {
 	/// Who asks.
 	caller: Caller,
 	/// What the caller is in the package's space.
-	standing: MemberStanding,
+	access: CallerAccess,
 	/// What was taken out of the collection.
 	takedowns: RowTakedowns,
 	/// The records a layer holding none of the collection reads through,
@@ -139,7 +139,7 @@ pub struct StoredRecord {
 	/// signed in.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub author: Option<Did>,
-	/// What the package's moderators label it now ([`RecordLabel`]), read
+	/// What the package's moderators label it now ([`LabelRow`]), read
 	/// beside it from the collection labeling its own and never stored with
 	/// it.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -207,7 +207,7 @@ impl RecordWriter {
 			store,
 			decl,
 			caller,
-			standing: default(),
+			access: default(),
 			takedowns: default(),
 			seed: default(),
 			retry: default(),
@@ -222,9 +222,9 @@ impl RecordWriter {
 		self
 	}
 
-	/// These verbs with `standing` what the caller is in the package's space.
-	pub fn with_standing(mut self, standing: MemberStanding) -> Self {
-		self.standing = standing;
+	/// These verbs with `access` what the caller is in the package's space.
+	pub fn with_access(mut self, access: CallerAccess) -> Self {
+		self.access = access;
 		self
 	}
 
@@ -281,7 +281,7 @@ impl RecordWriter {
 		GrantContext {
 			caller: &self.caller,
 			author,
-			standing: &self.standing,
+			access: &self.access,
 		}
 	}
 
@@ -648,13 +648,13 @@ impl RecordWriter {
 		let Some(subject) = &self.decl.labels else {
 			return OK;
 		};
-		let label = record.value.clone().into_serde::<RecordLabel>()?;
+		let label = record.value.clone().into_serde::<LabelRow>()?;
 		match label.is_kept_at(&record.key) {
 			true => OK,
 			false => bevybail!(
 				"a label of `{subject}/{}` is keyed `{}<tid>`, never `{}`",
 				label.subject,
-				RecordLabel::prefix(&label.subject),
+				LabelRow::prefix(&label.subject),
 				record.key
 			),
 		}
@@ -960,10 +960,10 @@ mod test {
 		);
 		let store = store();
 		let writer = |caller: Caller, read: bool| {
-			let standing =
+			let access =
 				MemberAccess::listed(caller.did().unwrap().clone(), read, read);
 			RecordWriter::new(store.clone(), todos.clone(), caller)
-				.with_standing(standing.into())
+				.with_access(access.into())
 		};
 		// a stranger creates none
 		refusal(
@@ -1080,12 +1080,12 @@ mod test {
 		);
 		let store = store();
 		let writer = |caller: Caller, role: RoleId| {
-			let standing = MemberAccess {
+			let access = MemberAccess {
 				roles: vec![role],
 				..MemberAccess::none(caller.did().unwrap().clone())
 			};
 			RecordWriter::new(store.clone(), messages.clone(), caller)
-				.with_standing(standing.into())
+				.with_access(access.into())
 		};
 		writer(ada(), RoleId::MEMBER)
 			.apply(&key(), vec![create("text", "hi")], None)
@@ -1133,7 +1133,7 @@ mod test {
 		let store = store();
 		// who asks of either collection, holding `role`
 		let records = |caller: Caller, role: Option<&str>| {
-			let standing = caller
+			let access = caller
 				.did()
 				.map(|did| MemberAccess {
 					read: true,
@@ -1143,12 +1143,12 @@ mod test {
 						.collect(),
 					..MemberAccess::none(did.clone())
 				})
-				.map(MemberStanding::from)
+				.map(CallerAccess::from)
 				.unwrap_or_default();
 			let records = Records::user(store.clone())
 				.with_package(store.clone())
 				.with_collections(&collections)
-				.with_caller(caller, standing);
+				.with_caller(caller, access);
 			async move |collection: &Nsid| {
 				records.package_writer(collection).await.unwrap()
 			}
@@ -1165,13 +1165,13 @@ mod test {
 				.unwrap();
 		}
 
-		let label = RecordLabel::new(key(), LabelValue::TAKEDOWN);
+		let label = LabelRow::new(key(), LabelValue::TAKEDOWN);
 		let labeled = || {
 			vec![RecordOp::Create {
 				value: Value::from_serde(&label).unwrap(),
 			}]
 		};
-		let label_key = RecordLabel::key_of(&key()).unwrap();
+		let label_key = LabelRow::key_of(&key()).unwrap();
 		refusal(
 			author(&labels.name)
 				.await
@@ -1181,7 +1181,7 @@ mod test {
 		// beside another row it would never be found
 		moderator(&labels.name)
 			.await
-			.apply(&RecordLabel::key_of(&other).unwrap(), labeled(), None)
+			.apply(&LabelRow::key_of(&other).unwrap(), labeled(), None)
 			.await
 			.unwrap_err()
 			.to_string()
