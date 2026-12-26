@@ -748,13 +748,7 @@ impl BrowserHost {
 	/// page or injected at once for a returning editor; a page booting on
 	/// intent, or not at all, is ready as it loads.
 	async fn settled(&mut self) {
-		let booting = self
-			.evaluate("!!document.querySelector('script[type=module]')")
-			.await
-			.unwrap()
-			.as_bool()
-			.unwrap_or_default();
-		if booting {
+		if self.boots_on_load().await {
 			self.console_until("dom host painted ").await;
 		}
 	}
