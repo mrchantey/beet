@@ -49,6 +49,31 @@ impl LexiconDoc {
 		Rkeyed::new(Rkey::parse(self.id.as_str())?, self.clone()).xok()
 	}
 
+	/// Whether a def of it says more than the lexicon language can: beet
+	/// published it, its [`LexiconShape`]s beside what every reader reads.
+	pub fn is_shaped(&self) -> bool {
+		self.defs.values().any(LexiconSchema::is_shaped)
+	}
+
+	/// Whether this lexicon, as published, holds every def of `generated` as
+	/// it is, beside any it keeps from before.
+	pub fn holds(&self, generated: &Self) -> bool {
+		self.lexicon == generated.lexicon
+			&& self.id == generated.id
+			&& generated
+				.defs
+				.iter()
+				.all(|(name, def)| self.defs.get(name) == Some(def))
+	}
+
+	/// Shorten each description to the first paragraph of the Rust docs it was
+	/// taken from, which a stranger reads with no crate to follow a link into.
+	pub fn summarize(&mut self) {
+		for schema in self.defs.values_mut() {
+			schema.summarize();
+		}
+	}
+
 	/// Rewrite every NSID the doc names, its id, each ref, each record
 	/// property keyed by one and each collection a space expects, through
 	/// `rewrite`, which answers `None` to leave one as it is.
@@ -66,19 +91,35 @@ impl LexiconDoc {
 	}
 }
 
-/// One def of a [`LexiconDoc`], or the schema of one property within one,
-/// tagged by its `type` as the lexicon language writes it: the types beet
-/// generates, so a lexicon declaring another (a `query`, a `token`) does not
-/// read as a [`LexiconDoc`].
+/// One def of a [`LexiconDoc`], or the schema of one property within one: its
+/// [`LexiconKind`], what it is for, and the [`LexiconShape`] beet adds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LexiconSchema {
+	/// What the value is, tagged by its `type`.
+	#[serde(flatten)]
+	pub kind: LexiconKind,
+	/// What the value is for, as a person reads it: a record's on a consent
+	/// to share it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub description: Option<SmolStr>,
+	/// What the lexicon language has no word for, dropped by a reader who
+	/// knows nothing of beet.
+	#[serde(
+		default,
+		rename = "org.beet.core#shape",
+		skip_serializing_if = "Option::is_none"
+	)]
+	pub shape: Option<Box<LexiconShape>>,
+}
+
+/// What a [`LexiconSchema`] describes, tagged by its `type` as the lexicon
+/// language writes it: the types beet reads and generates, so a lexicon
+/// declaring another (a `query`) does not read as a [`LexiconDoc`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
-pub enum LexiconSchema {
+pub enum LexiconKind {
 	/// A record collection, only ever a lexicon's `main`.
 	Record {
-		/// What a record of the collection is, as a person reads it, ie on
-		/// a consent to share it.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		description: Option<SmolStr>,
 		/// The kind of rkey a record is stored at: `tid`, `nsid`, `any` or
 		/// `literal:<key>`.
 		key: SmolStr,
@@ -87,43 +128,32 @@ pub enum LexiconSchema {
 	},
 	/// An object with named properties, any other key allowed.
 	Object(LexiconObject),
-	/// The data model's null.
+	/// The data model's null, which no other reader takes as a type, so one
+	/// is only ever within a [`LexiconShape`].
 	Null,
 	/// A boolean.
-	Boolean,
+	Boolean {
+		/// What an absent property reads.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		default: Option<bool>,
+	},
 	/// An integer within the data model's `i64`.
-	Integer {
-		/// The least value allowed.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		minimum: Option<i64>,
-		/// The greatest value allowed.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		maximum: Option<i64>,
-	},
+	Integer(LexiconInteger),
 	/// A string.
-	String {
-		/// What the string holds, a [`StringFormat`] by its lexicon name.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		format: Option<SmolStr>,
-		/// The values a writer is known to use, never a restriction.
-		#[serde(
-			default,
-			rename = "knownValues",
-			skip_serializing_if = "Vec::is_empty"
-		)]
-		known_values: Vec<SmolStr>,
-	},
+	String(LexiconString),
 	/// Raw bytes, `$bytes` in json.
-	Bytes,
+	#[serde(rename_all = "camelCase")]
+	Bytes {
+		/// The most bytes held.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		max_length: Option<usize>,
+	},
 	/// A cid as a link, `$link` in json.
 	CidLink,
 	/// A blob reference, `$type: blob`.
 	Blob,
 	/// A list, each item one schema.
-	Array {
-		/// Each item's schema.
-		items: Box<LexiconSchema>,
-	},
+	Array(LexiconArray),
 	/// Another def, by def id: `org.beet.core#provenance`, or a bare `<id>`
 	/// for its `main`.
 	Ref {
@@ -139,19 +169,10 @@ pub enum LexiconSchema {
 		closed: bool,
 	},
 	/// Any object, validated by nothing.
-	Unknown {
-		/// What the object holds, where the shape is beet's alone, ie a map
-		/// keyed by path.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		description: Option<SmolStr>,
-	},
+	Unknown,
 	/// A word that means itself alone: no value has this shape, a string holds
 	/// its id, ie a report's `org.atgrp.mod.defs#reasonSpam`.
-	Token {
-		/// What the word means.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		description: Option<SmolStr>,
-	},
+	Token,
 	/// A space type, only ever a lexicon's `main`: a declaration defining no
 	/// schema, the consent boundary a space's access is granted by.
 	Space {
@@ -166,89 +187,80 @@ pub enum LexiconSchema {
 	},
 }
 
-impl LexiconDoc {
-	/// The schema of the record this lexicon's `main` declares, its fields
-	/// read back from the protocol's types: what a collection another
-	/// package or app defined holds. A reference within this lexicon is
-	/// followed, one beyond it, a union and an `unknown` holding any value.
-	///
-	/// ## Errors
-	/// Errors when `main` declares no record.
-	pub fn record_schema(&self) -> Result<ValueSchema> {
-		match self.defs.get(Self::MAIN) {
-			Some(LexiconSchema::Record {
-				record,
-				description,
-				..
-			}) => {
-				let mut schema = self.value_schema(record, 0);
-				// the collection's own description, where its body has none
-				if let ValueSchema::Struct(object) = &mut schema
-					&& object.description.is_none()
-				{
-					object.description = description.clone();
-				}
-				schema.xok()
-			}
-			_ => bevybail!("the lexicon `{}` declares no record", self.id),
+/// What a [`LexiconKind::Integer`] holds.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LexiconInteger {
+	/// The least value allowed.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub minimum: Option<i64>,
+	/// The greatest value allowed.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub maximum: Option<i64>,
+	/// What an absent property reads.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub default: Option<i64>,
+}
+
+/// What a [`LexiconKind::String`] holds.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LexiconString {
+	/// What the string holds, a [`StringFormat`] by its lexicon name.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub format: Option<SmolStr>,
+	/// The fewest UTF-8 bytes held.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub min_length: Option<usize>,
+	/// The most UTF-8 bytes held.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub max_length: Option<usize>,
+	/// The most graphemes held, ie an accented letter one however it is
+	/// written.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub max_graphemes: Option<usize>,
+	/// The values a writer is known to use, never a restriction.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub known_values: Vec<SmolStr>,
+	/// The only values allowed, empty for any: never written by beet, whose
+	/// choices may gain a case.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub r#enum: Vec<SmolStr>,
+	/// What an absent property reads.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub default: Option<SmolStr>,
+}
+
+/// What a [`LexiconKind::Array`] holds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LexiconArray {
+	/// Each item's schema.
+	pub items: Box<LexiconSchema>,
+	/// The fewest items held.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub min_length: Option<usize>,
+	/// The most items held.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub max_length: Option<usize>,
+}
+
+/// A list of any objects.
+impl Default for LexiconArray {
+	fn default() -> Self {
+		Self {
+			items: Box::new(LexiconKind::Unknown.into()),
+			min_length: None,
+			max_length: None,
 		}
 	}
+}
 
-	/// `schema` as a [`ValueSchema`], `depth` bounding the references
-	/// followed so a recursive def terminates.
-	fn value_schema(
-		&self,
-		schema: &LexiconSchema,
-		depth: usize,
-	) -> ValueSchema {
-		match schema {
-			LexiconSchema::Object(object) => {
-				ValueSchema::Struct(StructSchema {
-					name: None,
-					description: object.description.clone(),
-					allow_additional: true,
-					fields: object
-						.properties
-						.iter()
-						.map(|(key, property)| {
-							let mut schema = self.value_schema(property, depth);
-							if object.nullable.contains(key) {
-								schema =
-									ValueSchema::Optional(Box::new(schema));
-							}
-							let field =
-								NamedFieldSchema::new(key.clone(), schema);
-							match object.required.contains(key) {
-								true => field,
-								false => field.optional(),
-							}
-						})
-						.collect(),
-				})
-			}
-			LexiconSchema::Null => ValueSchema::Null,
-			LexiconSchema::Boolean => ValueSchema::Bool(default()),
-			LexiconSchema::Integer { minimum, maximum } => {
-				ValueSchema::I64(I64Schema::bounded(*minimum, *maximum, None))
-			}
-			LexiconSchema::String { .. } => ValueSchema::String(default()),
-			LexiconSchema::Bytes => ValueSchema::Bytes(default()),
-			LexiconSchema::Array { items } => ValueSchema::List(ListSchema {
-				item: Box::new(self.value_schema(items, depth)),
-				..default()
-			}),
-			LexiconSchema::Ref { r#ref } if depth < 16 => {
-				let local = r#ref.strip_prefix('#').or_else(|| {
-					r#ref
-						.strip_prefix(self.id.as_str())
-						.and_then(|rest| rest.strip_prefix('#'))
-				});
-				match local.and_then(|name| self.defs.get(name)) {
-					Some(def) => self.value_schema(def, depth + 1),
-					None => ValueSchema::Any,
-				}
-			}
-			_ => ValueSchema::Any,
+impl From<LexiconKind> for LexiconSchema {
+	fn from(kind: LexiconKind) -> Self {
+		Self {
+			kind,
+			description: None,
+			shape: None,
 		}
 	}
 }
@@ -259,44 +271,91 @@ impl LexiconSchema {
 
 	/// A reference to the def `nsid` names.
 	pub fn reference(nsid: impl Into<SmolStr>) -> Self {
-		Self::Ref { r#ref: nsid.into() }
+		LexiconKind::Ref { r#ref: nsid.into() }.into()
 	}
 
 	/// A string of `format`.
 	pub fn string_format(format: Option<StringFormat>) -> Self {
-		Self::String {
+		LexiconKind::String(LexiconString {
 			format: format.map(|format| format.as_str().into()),
-			known_values: Vec::new(),
-		}
+			..default()
+		})
+		.into()
 	}
 
-	/// Unknown, described by `description`.
+	/// Any object, described by `description`.
 	pub fn unknown(description: impl Into<SmolStr>) -> Self {
-		Self::Unknown {
-			description: Some(description.into()),
+		Self::from(LexiconKind::Unknown).with_description(description)
+	}
+
+	/// This schema, `description` saying what it is for.
+	pub fn with_description(mut self, description: impl Into<SmolStr>) -> Self {
+		self.description = Some(description.into());
+		self
+	}
+
+	/// The [`is_shaped`](LexiconDoc::is_shaped) of one def.
+	fn is_shaped(&self) -> bool {
+		self.shape.is_some()
+			|| match &self.kind {
+				LexiconKind::Record { record, .. } => record.is_shaped(),
+				LexiconKind::Object(object) => {
+					object.properties.values().any(Self::is_shaped)
+				}
+				LexiconKind::Array(array) => array.items.is_shaped(),
+				_ => false,
+			}
+	}
+
+	/// The [`summarize`](LexiconDoc::summarize) of one def.
+	fn summarize(&mut self) {
+		if let Some(description) = &mut self.description {
+			*description = Self::summary(description);
+		}
+		let Self { kind, shape, .. } = self;
+		let within: Vec<&mut Self> = match kind {
+			LexiconKind::Record { record, .. } => vec![record],
+			LexiconKind::Object(object) => {
+				object.properties.values_mut().collect()
+			}
+			LexiconKind::Array(array) => vec![&mut array.items],
+			_ => Vec::new(),
+		};
+		let shaped = shape.iter_mut().flat_map(|shape| shape.schemas_mut());
+		for schema in within.into_iter().chain(shaped) {
+			schema.summarize();
 		}
 	}
 
-	/// The `type` this schema is tagged by, as a lexicon spells it, ie
-	/// `cid-link`.
-	pub fn kind(&self) -> &'static str {
-		match self {
-			Self::Record { .. } => "record",
-			Self::Object(_) => "object",
-			Self::Null => "null",
-			Self::Boolean => "boolean",
-			Self::Integer { .. } => "integer",
-			Self::String { .. } => "string",
-			Self::Bytes => "bytes",
-			Self::CidLink => "cid-link",
-			Self::Blob => "blob",
-			Self::Array { .. } => "array",
-			Self::Ref { .. } => "ref",
-			Self::Union { .. } => "union",
-			Self::Unknown { .. } => "unknown",
-			Self::Token { .. } => "token",
-			Self::Space { .. } => "space",
+	/// The first paragraph of a doc comment on one line, each link its text.
+	fn summary(docs: &str) -> SmolStr {
+		let paragraph = docs
+			.split("\n\n")
+			.next()
+			.unwrap_or_default()
+			.replace('\n', " ");
+		let mut summary = String::new();
+		let mut rest = paragraph.as_str();
+		while let Some((before, link)) = rest.split_once("[`") {
+			summary.push_str(before);
+			let Some((text, after)) = link.split_once("`]") else {
+				summary.push_str("[`");
+				rest = link;
+				continue;
+			};
+			summary.push_str(&format!("`{text}`"));
+			rest = after
+				.strip_prefix('(')
+				.and_then(|target| target.split_once(')'))
+				.map_or(after, |(_, after)| after);
 		}
+		summary.push_str(rest);
+		summary.trim().into()
+	}
+
+	/// The shape to add to, an empty one where it has none.
+	pub(super) fn shape_mut(&mut self) -> &mut LexiconShape {
+		self.shape.get_or_insert_default()
 	}
 
 	/// The [`rewrite_nsids`](LexiconDoc::rewrite_nsids) of one def.
@@ -309,30 +368,71 @@ impl LexiconSchema {
 				*text = rewritten.into();
 			}
 		};
-		match self {
-			Self::Record { record, .. } => record.rewrite_nsids(rewrite)?,
-			Self::Object(object) => object.rewrite_nsids(rewrite)?,
-			Self::Array { items } => items.rewrite_nsids(rewrite)?,
-			Self::Ref { r#ref } => rewrite_str(r#ref),
-			Self::Union { refs, .. } => refs.iter_mut().for_each(rewrite_str),
-			Self::Space { collections, .. } => {
+		match &mut self.kind {
+			LexiconKind::Record { record, .. } => {
+				record.rewrite_nsids(rewrite)?
+			}
+			LexiconKind::Object(object) => object.rewrite_nsids(rewrite)?,
+			LexiconKind::Array(array) => array.items.rewrite_nsids(rewrite)?,
+			LexiconKind::Ref { r#ref } => rewrite_str(r#ref),
+			LexiconKind::Union { refs, .. } => {
+				refs.iter_mut().for_each(rewrite_str)
+			}
+			LexiconKind::Space { collections, .. } => {
 				for collection in collections {
 					if let Some(rewritten) = rewrite(collection.as_str()) {
 						*collection = Nsid::parse(&rewritten)?;
 					}
 				}
 			}
-			Self::Null
-			| Self::Boolean
-			| Self::Integer { .. }
-			| Self::String { .. }
-			| Self::Bytes
-			| Self::CidLink
-			| Self::Blob
-			| Self::Unknown { .. }
-			| Self::Token { .. } => {}
+			LexiconKind::Null
+			| LexiconKind::Boolean { .. }
+			| LexiconKind::Integer(_)
+			| LexiconKind::String(_)
+			| LexiconKind::Bytes { .. }
+			| LexiconKind::CidLink
+			| LexiconKind::Blob
+			| LexiconKind::Unknown
+			| LexiconKind::Token => {}
+		}
+		if let Some(shape) = &mut self.shape {
+			shape.order.iter_mut().for_each(rewrite_str);
+			shape.undeclared = core::mem::take(&mut shape.undeclared)
+				.into_iter()
+				.map(|(mut key, schema)| {
+					rewrite_str(&mut key);
+					(key, schema)
+				})
+				.collect();
+			for schema in shape.schemas_mut() {
+				schema.rewrite_nsids(rewrite)?;
+			}
 		}
 		Ok(())
+	}
+}
+
+impl LexiconKind {
+	/// The `type` this kind is tagged by, as a lexicon spells it, ie
+	/// `cid-link`.
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Record { .. } => "record",
+			Self::Object(_) => "object",
+			Self::Null => "null",
+			Self::Boolean { .. } => "boolean",
+			Self::Integer(_) => "integer",
+			Self::String(_) => "string",
+			Self::Bytes { .. } => "bytes",
+			Self::CidLink => "cid-link",
+			Self::Blob => "blob",
+			Self::Array(_) => "array",
+			Self::Ref { .. } => "ref",
+			Self::Union { .. } => "union",
+			Self::Unknown => "unknown",
+			Self::Token => "token",
+			Self::Space { .. } => "space",
+		}
 	}
 }
 
@@ -342,10 +442,6 @@ impl LexiconSchema {
 /// `unknown`.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LexiconObject {
-	/// What the object holds where its properties do not say, ie a map
-	/// keyed by path.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub description: Option<SmolStr>,
 	/// The properties a writer always writes.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub required: Vec<SmolStr>,

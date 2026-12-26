@@ -49,71 +49,70 @@ impl LexiconSet {
 				value.kind()
 			)
 		};
-		match (schema, value) {
-			(LexiconSchema::Record { record, .. }, _) => {
+		match (&schema.kind, value) {
+			(LexiconKind::Record { record, .. }, _) => {
 				self.validate_schema(record, value, path)
 			}
-			(LexiconSchema::Object(object), Value::Map(map)) => {
+			(LexiconKind::Object(object), Value::Map(map)) => {
 				self.validate_object(object, map, path)
 			}
-			(LexiconSchema::Object(_), _) => refuse(path, "an object"),
-			(LexiconSchema::Null, Value::Null) => Ok(()),
-			(LexiconSchema::Null, _) => refuse(path, "null"),
-			(LexiconSchema::Boolean, Value::Bool(_)) => Ok(()),
-			(LexiconSchema::Boolean, _) => refuse(path, "a boolean"),
-			(LexiconSchema::Integer { minimum, maximum }, value) => {
+			(LexiconKind::Object(_), _) => refuse(path, "an object"),
+			(LexiconKind::Null, Value::Null) => Ok(()),
+			(LexiconKind::Null, _) => refuse(path, "null"),
+			(LexiconKind::Boolean { .. }, Value::Bool(_)) => Ok(()),
+			(LexiconKind::Boolean { .. }, _) => refuse(path, "a boolean"),
+			(LexiconKind::Integer(integer), value) => {
 				let Some(number) = Self::integer(value) else {
 					return refuse(path, "an integer");
 				};
-				if minimum.is_some_and(|minimum| number < minimum as i128)
-					|| maximum.is_some_and(|maximum| number > maximum as i128)
-				{
-					bevybail!(
-						"{}: {number} is outside {minimum:?} to {maximum:?}",
-						Self::location(path)
-					);
-				}
-				Ok(())
+				Self::validate_range(
+					"",
+					number,
+					integer.minimum.map(i128::from),
+					integer.maximum.map(i128::from),
+					path,
+				)
 			}
-			(LexiconSchema::String { format, .. }, Value::Str(text)) => {
-				match format.as_deref().and_then(StringFormat::from_name) {
-					Some(format) => format.check(text).map_err(|err| {
-						bevyhow!(
-							"{}: `{text}` is no `{format}`: {err}",
-							Self::location(path)
-						)
-					}),
-					None => Ok(()),
-				}
+			(LexiconKind::String(string), Value::Str(text)) => {
+				Self::validate_string(string, text, path)
 			}
-			(LexiconSchema::String { .. }, _) => refuse(path, "a string"),
-			(LexiconSchema::Bytes, Value::Map(map))
-				if map.contains("$bytes") =>
+			(LexiconKind::String(_), _) => refuse(path, "a string"),
+			(LexiconKind::Bytes { max_length }, Value::Map(map))
+				if let Ok(Value::Str(base64)) = map.get("$bytes") =>
 			{
-				Ok(())
+				// unpadded, every four characters hold three bytes
+				let bytes = base64.trim_end_matches('=').len() * 3 / 4;
+				Self::validate_length(bytes, "bytes", None, *max_length, path)
 			}
-			(LexiconSchema::Bytes, _) => refuse(path, "`$bytes`"),
-			(LexiconSchema::CidLink, Value::Map(map)) => {
+			(LexiconKind::Bytes { .. }, _) => refuse(path, "`$bytes`"),
+			(LexiconKind::CidLink, Value::Map(map)) => {
 				Self::link(map, path).map(|_| ())
 			}
-			(LexiconSchema::CidLink, _) => refuse(path, "a `$link`"),
-			(LexiconSchema::Blob, Value::Map(map)) => {
+			(LexiconKind::CidLink, _) => refuse(path, "a `$link`"),
+			(LexiconKind::Blob, Value::Map(map)) => {
 				Self::validate_blob(map, path)
 			}
-			(LexiconSchema::Blob, _) => refuse(path, "a blob"),
-			(LexiconSchema::Array { items }, Value::List(list)) => {
+			(LexiconKind::Blob, _) => refuse(path, "a blob"),
+			(LexiconKind::Array(array), Value::List(list)) => {
+				Self::validate_length(
+					list.len(),
+					"items",
+					array.min_length,
+					array.max_length,
+					path,
+				)?;
 				for (index, item) in list.iter().enumerate() {
 					path.push(index.to_string().into());
-					self.validate_schema(items, item, path)?;
+					self.validate_schema(&array.items, item, path)?;
 					path.pop();
 				}
 				Ok(())
 			}
-			(LexiconSchema::Array { .. }, _) => refuse(path, "an array"),
-			(LexiconSchema::Ref { r#ref }, value) => {
+			(LexiconKind::Array(_), _) => refuse(path, "an array"),
+			(LexiconKind::Ref { r#ref }, value) => {
 				self.validate_ref(r#ref, value, path)
 			}
-			(LexiconSchema::Union { refs, closed }, Value::Map(map)) => {
+			(LexiconKind::Union { refs, closed }, Value::Map(map)) => {
 				let Some(member) = map
 					.get("$type")
 					.ok()
@@ -132,17 +131,101 @@ impl LexiconSet {
 					Ok(())
 				}
 			}
-			(LexiconSchema::Union { .. }, _) => refuse(path, "a union member"),
-			(LexiconSchema::Unknown { .. }, Value::Map(_)) => Ok(()),
-			(LexiconSchema::Unknown { .. }, _) => refuse(path, "an object"),
-			(LexiconSchema::Space { .. } | LexiconSchema::Token { .. }, _) => {
+			(LexiconKind::Union { .. }, _) => refuse(path, "a union member"),
+			(LexiconKind::Unknown, Value::Map(_)) => Ok(()),
+			(LexiconKind::Unknown, _) => refuse(path, "an object"),
+			(kind @ (LexiconKind::Space { .. } | LexiconKind::Token), _) => {
 				bevybail!(
 					"{}: a `{}` describes no value",
 					Self::location(path),
-					schema.kind()
+					kind.as_str()
 				)
 			}
 		}
+	}
+
+	/// A string's format, lengths and allowed values.
+	fn validate_string(
+		string: &LexiconString,
+		text: &str,
+		path: &[SmolStr],
+	) -> Result {
+		use unicode_segmentation::UnicodeSegmentation;
+		if let Some(format) =
+			string.format.as_deref().and_then(StringFormat::from_name)
+			&& let Err(err) = format.check(text)
+		{
+			bevybail!(
+				"{}: `{text}` is no `{format}`: {err}",
+				Self::location(path)
+			);
+		}
+		if !string.r#enum.is_empty()
+			&& !string.r#enum.iter().any(|allowed| allowed == text)
+		{
+			bevybail!(
+				"{}: `{text}` is none of the values allowed",
+				Self::location(path)
+			);
+		}
+		Self::validate_length(
+			text.len(),
+			"bytes",
+			string.min_length,
+			string.max_length,
+			path,
+		)?;
+		match string.max_graphemes {
+			Some(most) => Self::validate_length(
+				text.graphemes(true).count(),
+				"graphemes",
+				None,
+				Some(most),
+				path,
+			),
+			None => Ok(()),
+		}
+	}
+
+	/// A `length` counted in `unit` within `least` and `most`.
+	fn validate_length(
+		length: usize,
+		unit: &str,
+		least: Option<usize>,
+		most: Option<usize>,
+		path: &[SmolStr],
+	) -> Result {
+		let wide = |length: usize| length as i128;
+		Self::validate_range(
+			&format!(" {unit}"),
+			wide(length),
+			least.map(wide),
+			most.map(wide),
+			path,
+		)
+	}
+
+	/// `number`, printed with its `unit`, within `least` and `most`.
+	fn validate_range(
+		unit: &str,
+		number: i128,
+		least: Option<i128>,
+		most: Option<i128>,
+		path: &[SmolStr],
+	) -> Result {
+		if let Some(least) = least.filter(|least| number < *least) {
+			bevybail!(
+				"{}: {number}{unit} is less than {least}",
+				Self::location(path)
+			);
+		}
+		if let Some(most) = most.filter(|most| number > *most) {
+			bevybail!(
+				"{}: {number}{unit} is more than {most}",
+				Self::location(path)
+			);
+		}
+		Ok(())
 	}
 
 	/// Each required property present and not null unless nullable, and each

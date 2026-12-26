@@ -19,7 +19,8 @@ impl LexiconSet {
 	/// [`AuthorizationRecord`]'s and [`MovedRecord`]'s,
 	/// the scene body a standard site document's `content` carries inline
 	/// and the [`SceneLink`] its `links` carries, the float every record
-	/// writes a float as, and the two space types, a package's
+	/// writes a float as, the [`LexiconShape`] a lexicon says more by, and
+	/// the two space types, a package's
 	/// `org.beet.space.package` and a person's home, `org.beet.space.home`,
 	/// which define no schema.
 	///
@@ -81,29 +82,39 @@ impl LexiconSet {
 		set.insert(&SceneBody::DEF, Self::scene_body())?;
 		set.insert_type::<SceneLink>()?;
 		set.insert(&AtprotoValue::FLOAT, Self::float())?;
-		set.insert(&SpaceRef::PACKAGE.main(), LexiconSchema::Space {
-			key: "any".into(),
-			title: Some(Self::PACKAGE_SPACE_TITLE.into()),
-			collections: vec![
-				BranchRecord::COLLECTION,
-				PackageRecord::COLLECTION,
-				ReleaseRecord::COLLECTION,
-				SceneRecord::COLLECTION,
-				FolderRecord::COLLECTION,
-				EntityRecord::COLLECTION,
-				PatchRecord::COLLECTION,
-				UpstreamRecord::COLLECTION,
-				AuthorizationRecord::COLLECTION,
-				MovedRecord::COLLECTION,
-			],
-		})?;
+		set.insert(&LexiconShape::DEF, LexiconShape::schema())?;
+		set.insert(
+			&SpaceRef::PACKAGE.main(),
+			LexiconKind::Space {
+				key: "any".into(),
+				title: Some(Self::PACKAGE_SPACE_TITLE.into()),
+				collections: vec![
+					BranchRecord::COLLECTION,
+					PackageRecord::COLLECTION,
+					ReleaseRecord::COLLECTION,
+					SceneRecord::COLLECTION,
+					FolderRecord::COLLECTION,
+					EntityRecord::COLLECTION,
+					PatchRecord::COLLECTION,
+					UpstreamRecord::COLLECTION,
+					AuthorizationRecord::COLLECTION,
+					MovedRecord::COLLECTION,
+				],
+			}
+			.into(),
+		)?;
 		// a home also holds a record of any component type its owner sets
 		// everywhere, ie a theme, whose crates this one cannot name
-		set.insert(&SpaceRef::HOME.main(), LexiconSchema::Space {
-			key: "literal:self".into(),
-			title: Some(Self::HOME_SPACE_TITLE.into()),
-			collections: vec![AuthorizationRecord::COLLECTION],
-		})?;
+		set.insert(
+			&SpaceRef::HOME.main(),
+			LexiconKind::Space {
+				key: "literal:self".into(),
+				title: Some(Self::HOME_SPACE_TITLE.into()),
+				collections: vec![AuthorizationRecord::COLLECTION],
+			}
+			.into(),
+		)?;
+		let set = set.summarized();
 		let authority = domain.split('.').rev().collect::<Vec<_>>().join(".");
 		match authority.as_str() {
 			Self::BEET => set.xok(),
@@ -117,12 +128,7 @@ impl LexiconSet {
 	/// `org.beet.scene#body`, a scene body inline in a record: its
 	/// components keyed by def id, each value beet's to read.
 	fn scene_body() -> LexiconSchema {
-		LexiconSchema::Object(LexiconObject {
-			description: Some(
-				"A beet scene: its resources and entities, each a map of \
-				 components keyed by def id."
-					.into(),
-			),
+		LexiconSchema::from(LexiconKind::Object(LexiconObject {
 			properties: [
 				(
 					SmolStr::new_static("resources"),
@@ -142,17 +148,16 @@ impl LexiconSet {
 			.into_iter()
 			.collect(),
 			..default()
-		})
+		}))
+		.with_description(
+			"A beet scene: its resources and entities, each a map of \
+			 components keyed by def id.",
+		)
 	}
 
 	/// [`AtprotoValue::FLOAT`], a float in a data model that has none.
 	fn float() -> LexiconSchema {
-		LexiconSchema::Object(LexiconObject {
-			description: Some(
-				"A float, as the shortest decimal reading back to the same \
-				 64 bit float, `NaN`, `inf`, `-inf` and `-0` included."
-					.into(),
-			),
+		LexiconSchema::from(LexiconKind::Object(LexiconObject {
 			required: vec!["value".into()],
 			properties: [(
 				SmolStr::new_static("value"),
@@ -161,7 +166,11 @@ impl LexiconSet {
 			.into_iter()
 			.collect(),
 			..default()
-		})
+		}))
+		.with_description(
+			"A float, as the shortest decimal reading back to the same 64 bit \
+			 float, `NaN`, `inf`, `-inf` and `-0` included.",
+		)
 	}
 }
 
