@@ -10,7 +10,11 @@
 <IndexedDbStore db_name="guestbook" {(JsonTableStore, SharedSiteTableStore)}/>
 <ExtensionBrowser {Guestbook}/>
 <Router {Layout(Template("PageShell"))}>
-	<GuestbookPanel reply="reply" take_back="sites/take-back" start_debugger="debugger/start"/>
+	<GuestbookPanel
+		reply_route="reply"
+		take_back_route="sites/take-back"
+		start_debugger_route="debugger/start"
+	/>
 	<Route path="reply" {GuestbookReply}/>
 	<Route path="sites/take-back" {TakeBackSite}/>
 	<Route path="debugger/start" {StartDebugger}/>

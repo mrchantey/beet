@@ -193,12 +193,19 @@ impl ChildProcess {
 	/// What a declared secret prints as.
 	pub const REDACTED: &'static str = "<redacted>";
 
-	/// Sets the arguments to pass to the command, replacing any set before.
+	/// Sets the arguments to pass to the command, replacing any set before;
+	/// [`with_arg`](Self::with_arg) adds one.
 	pub fn with_args(
 		mut self,
 		args: impl IntoIterator<Item = impl Into<SmolStr>>,
 	) -> Self {
 		self.args = args.into_iter().map(Into::into).collect();
+		self
+	}
+
+	/// Adds one argument, after those already set.
+	pub fn with_arg(mut self, arg: impl Into<SmolStr>) -> Self {
+		self.args.push(arg.into());
 		self
 	}
 
