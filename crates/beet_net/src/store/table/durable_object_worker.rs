@@ -345,6 +345,7 @@ mod class {
 		/// The address in its storage, once it has looked.
 		address: Option<DurableObjectAddress>,
 		/// Its partition kept in its bucket.
+		#[cfg(feature = "sqlite")]
 		rollup: Option<TableRollup>,
 	}
 
@@ -395,6 +396,7 @@ mod class {
 		/// How long what lands waits to be shipped unasked: Cloudflare keeps
 		/// an object itself, so its rollup is for leaving, and is shipped at
 		/// once for whoever waits on it.
+		#[cfg(feature = "sqlite")]
 		const SHIP: Duration = Duration::from_secs(60 * 60);
 		/// How long after a failed alarm it is tried again.
 		const RETRY: Duration = Duration::from_secs(60);
@@ -420,6 +422,11 @@ mod class {
 		}
 
 		/// The partition's tables, kept in the bucket `address` names.
+		///
+		/// ## Errors
+		/// Errors where it names one and this build holds no `sqlite`, which
+		/// writes what a bucket keeps.
+		#[cfg_attr(not(feature = "sqlite"), allow(unused_variables))]
 		fn tables(
 			&self,
 			clock: &mut Clock,
@@ -429,18 +436,28 @@ mod class {
 			let Some(binding) = address.rollup() else {
 				return Ok(alloc::sync::Arc::new(own));
 			};
-			let rollup = match &clock.rollup {
-				Some(rollup) => rollup,
-				None => clock.rollup.insert(TableRollup::of_partition(
-					address.partition().clone(),
-					TableStore::new(own),
-					BlobStore::new(R2WorkersStore::new(binding.clone())),
-				)?),
-			};
-			alloc::sync::Arc::<dyn TableProvider>::from(
-				rollup.store().provider().box_clone_table(),
-			)
-			.xok()
+			cfg_if! {
+				if #[cfg(feature = "sqlite")] {
+					let rollup = match &clock.rollup {
+						Some(rollup) => rollup,
+						None => clock.rollup.insert(TableRollup::of_partition(
+							address.partition().clone(),
+							TableStore::new(own),
+							BlobStore::new(R2WorkersStore::new(binding.clone())),
+						)?),
+					};
+					alloc::sync::Arc::<dyn TableProvider>::from(
+						rollup.store().provider().box_clone_table(),
+					)
+					.xok()
+				} else {
+					bevybail!(
+						"an object keeps its partition in the bucket \
+						 `{binding}` with the feature `sqlite`, which this \
+						 Worker is built without"
+					)
+				}
+			}
 		}
 
 		/// Do what is due: the wakes whose time has come, and the rollup.
@@ -477,12 +494,15 @@ mod class {
 			address: &DurableObjectAddress,
 		) -> Result {
 			let own = DurableObjectSql::new(self.state.storage());
+			#[cfg(feature = "sqlite")]
 			let ship = match &clock.rollup {
 				Some(rollup) if rollup.is_waiting().await? => {
 					Some(Timestamp::now() + Self::SHIP)
 				}
 				_ => None,
 			};
+			#[cfg(not(feature = "sqlite"))]
+			let ship = None;
 			let next = [Wake::next(&TableStore::new(own)).await?, ship]
 				.into_iter()
 				.flatten()
