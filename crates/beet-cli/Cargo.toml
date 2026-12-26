@@ -113,6 +113,10 @@ atproto = ["beet/atproto"]
 # arrives as one of any size. Never in the default set: a binary that hosts no
 # one carries none of it.
 pds_host = ["beet/pds_host", "beet/hyper", "sqlite"]
+# A package's runtime working for its users while their devices are off
+# (`<ServeBackground/>`). Never in the default set, as `pds_host`: only the
+# server that keeps users' records does any of it.
+background = ["beet/background", "sqlite"]
 # The optional standard site content formats, Leaflet today, for a publication
 # naming `content="pub.leaflet.content"`. The site needs none of them, so it
 # never joins a deployed binary's features.

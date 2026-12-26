@@ -60,6 +60,8 @@ pub struct PartitionScope {
 	inner: Arc<dyn TableProvider>,
 	/// The partition, `None` for the declaration's own.
 	id: Option<PartitionId>,
+	/// Whether the action may ask to be woken.
+	may_wake: bool,
 }
 
 impl PartitionScope {
@@ -102,15 +104,25 @@ impl PartitionScope {
 	/// any table no collection declares refused. Its writes are held in the
 	/// same transaction, so the host committing this scope lands them.
 	pub fn with_grants(self, caller: Caller, collections: Collections) -> Self {
-		Self::scoped(
-			self.inner,
-			self.id,
-			self.transaction,
-			Some(Arc::new(ScopeGrants {
-				caller,
-				collections,
-			})),
-		)
+		Self {
+			may_wake: self.may_wake,
+			..Self::scoped(
+				self.inner,
+				self.id,
+				self.transaction,
+				Some(Arc::new(ScopeGrants {
+					caller,
+					collections,
+				})),
+			)
+		}
+	}
+
+	/// This scope of an account that let nothing be done while its devices are
+	/// off, whose action [asking to be woken](Self::wake) is refused.
+	pub fn without_wakes(mut self) -> Self {
+		self.may_wake = false;
+		self
 	}
 
 	/// This scope over the records its partition's account keeps with the
@@ -137,15 +149,18 @@ impl PartitionScope {
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
 			.through = Some(inner.clone());
-		Self::scoped(
-			inner,
-			self.id,
-			self.transaction,
-			Some(Arc::new(ScopeGrants {
-				caller: Caller::Package,
-				collections: records.collections().clone(),
-			})),
-		)
+		Self {
+			may_wake: self.may_wake,
+			..Self::scoped(
+				inner,
+				self.id,
+				self.transaction,
+				Some(Arc::new(ScopeGrants {
+					caller: Caller::Package,
+					collections: records.collections().clone(),
+				})),
+			)
+		}
 	}
 
 	/// The scope over `inner`'s partition `id`, holding its writes in
@@ -170,6 +185,7 @@ impl PartitionScope {
 			transaction,
 			inner,
 			id,
+			may_wake: true,
 		}
 	}
 
@@ -186,7 +202,14 @@ impl PartitionScope {
 	/// action's own writes, so it is asked for exactly when they land. An
 	/// action may be woken whatever its grants, a wake being the host's row
 	/// and no collection of the package's.
+	///
+	/// ## Errors
+	/// Errors with a [`BackgroundUnasked`] for an account that let the package
+	/// do nothing while its devices are off.
 	pub fn wake(&self, wake: Wake) -> Result {
+		if !self.may_wake {
+			return Err(BackgroundUnasked.into());
+		}
 		self.hold_wake(wake.action.clone(), Some(wake))
 	}
 
@@ -279,11 +302,18 @@ impl FromRequest<Self> for PartitionScope {
 /// [`PartitionHandlerCell`], and a Worker's objects the one its entry
 /// registers; a host with none answers an action `501` naming it.
 #[derive(Clone)]
-pub struct PartitionHandler(
-	Arc<dyn Fn(Request) -> SendBoxedFuture<Result<Response>> + Send + Sync>,
-);
+pub struct PartitionHandler {
+	func:
+		Arc<dyn Fn(Request) -> SendBoxedFuture<Result<Response>> + Send + Sync>,
+	/// The longest it takes over one request.
+	deadline: Duration,
+}
 
 impl PartitionHandler {
+	/// The longest one action may take, its partition answering nobody else
+	/// meanwhile.
+	pub const DEADLINE: Duration = Duration::from_mins(5);
+
 	/// The handler answering each action request with `func`.
 	pub fn new<Fut>(
 		func: impl 'static + Send + Sync + Fn(Request) -> Fut,
@@ -291,12 +321,34 @@ impl PartitionHandler {
 	where
 		Fut: 'static + Send + Future<Output = Result<Response>>,
 	{
-		Self(Arc::new(move |request| Box::pin(func(request))))
+		Self {
+			func: Arc::new(move |request| Box::pin(func(request))),
+			deadline: Self::DEADLINE,
+		}
 	}
 
-	/// Answer `request`, which carries its scope.
+	/// This handler taking at most `deadline` over one request.
+	pub fn with_deadline(mut self, deadline: Duration) -> Self {
+		self.deadline = deadline;
+		self
+	}
+
+	/// Answer `request`, which carries its scope: a `504` and the work dropped
+	/// where that takes longer than it may.
 	pub async fn call(&self, request: Request) -> Result<Response> {
-		(self.0)(request).await
+		let path = request.path_string();
+		async_ext::timeout(self.deadline, (self.func)(request))
+			.await
+			.unwrap_or_else(|_| {
+				Response::status_text(
+					StatusCode::GATEWAY_TIMEOUT,
+					format!(
+						"the action `{path}` took longer than {:?}",
+						self.deadline
+					),
+				)
+				.xok()
+			})
 	}
 }
 
@@ -358,7 +410,21 @@ pub enum PartitionAction {
 	/// proof of who it is names; anyone proving none is refused. A proof holds
 	/// for a minute, so whoever sees one may send it again in that time: such
 	/// an action is one safe to repeat.
+	///
+	/// It [asks to be woken](PartitionScope::wake) only for an account that let
+	/// the package work while its devices are off
+	/// ([`Background`]), and runs then as it does for a device.
 	Account,
+	/// As [`Account`](Self::Account), for each thing a vendor posts to its
+	/// route (a `CallbackDelivery`, its request's body), whose
+	/// `CallbackGate` beside it says the vendor sent it and whose it is. It
+	/// runs once however often the vendor sends one, for an account that let
+	/// the package work while its devices are off, and the vendor is answered
+	/// once what the action wrote is kept.
+	Callback,
+	/// In an account's partition over everything kept there, the runtime's own
+	/// work and no package's: run as it is woken, and refused to any caller.
+	Runtime,
 }
 
 impl PartitionAction {

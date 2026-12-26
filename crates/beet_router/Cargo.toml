@@ -95,6 +95,9 @@ atproto = ["dag_cbor", "json", "scene", "beet_net/atproto"]
 # A PDS of this runtime's own (`<PdsService/>`, `<ServePds/>`), for the binary
 # hosting accounts.
 pds_host = ["atproto", "beet_net/pds_host"]
+# A package's runtime working for its users while their devices are off
+# (`<ServeBackground/>`), and what a vendor posts it (`CallbackGate`).
+background = ["atproto", "beet_net/background"]
 # Deriving the site's images: an `<IconSet/>`'s files from its source image
 # (decode, resize and encode through `image`, `ico` for the multi-size favicon,
 # svg rasterisation through `beet_ui`'s raster) and a `<SocialCards/>` set (an

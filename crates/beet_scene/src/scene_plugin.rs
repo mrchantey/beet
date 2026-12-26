@@ -188,6 +188,8 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(LandDeviceTables::linked)
 			.add_observer(LandDeviceTables::closed)
 			.add_observer(crate::instance::SpaceVerbs::move_records)
+			.add_observer(crate::instance::SpaceVerbs::erase)
+			.add_observer(crate::instance::SpaceVerbs::let_background)
 			.add_observer(MoveRequest::carry)
 			.add_observer(PackageMoves::space_landed)
 			.add_observer(PackageMoves::user_account_changed);
