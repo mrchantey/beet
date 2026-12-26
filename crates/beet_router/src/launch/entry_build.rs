@@ -467,11 +467,14 @@ impl EntryLink {
 					|| matches!(store.id(), "fs" | "memory" | "replica");
 				let compile = match compiles {
 					true => {
-						let (parsers, registration) = world
+						let (parsers, registration, lexicons) = world
 							.with(|world: &mut World| {
 								(
 									DocParsers::of(world).clone(),
 									CrateRegistration::primary(world),
+									world
+										.get_resource_or_init::<CollectionLexicons>()
+										.clone(),
 								)
 							})
 							.await;
@@ -480,6 +483,7 @@ impl EntryLink {
 								.with_directory(
 									PdsDirectory::network_or_offline(),
 								)
+								.with_lexicons(lexicons)
 								.with_registration(registration),
 							store.clone(),
 							entry.clone(),

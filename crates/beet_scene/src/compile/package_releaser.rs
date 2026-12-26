@@ -845,12 +845,12 @@ impl PackageReleaser {
 		}
 	}
 
-	/// Converge the lexicon of each collection the release declares into
-	/// `public`, one `com.atproto.lexicon.schema` record at its id, so a
-	/// stranger reading a record of it resolves its `$type`. A def published
-	/// before that the collection no longer reaches is kept as it was. A
-	/// collection another package defined is its publisher's, and touched
-	/// nowhere here.
+	/// Converge the lexicon of each collection and each shape the release
+	/// declares into `public`, one `com.atproto.lexicon.schema` record at
+	/// its id, so a stranger reading a record of it resolves its `$type`. A
+	/// def published before that the package no longer reaches is kept as it
+	/// was. A collection or a shape another package defined is its
+	/// publisher's, and touched nowhere here.
 	async fn converge_lexicons(
 		public: &Pds,
 		body: &EntityBodyRecord,
@@ -859,7 +859,7 @@ impl PackageReleaser {
 		let mut lexicons = body
 			.try_get::<Collections>()?
 			.unwrap_or_default()
-			.lexicons()?;
+			.lexicons(&body.try_get()?.unwrap_or_default())?;
 		let ids = lexicons
 			.docs()
 			.map(|doc| doc.id.clone())
@@ -892,11 +892,12 @@ impl PackageReleaser {
 	}
 
 	/// Refuse `body` where a collection's fields strand the records stored
-	/// under the `newest` release's, by atproto's rule
-	/// ([`ValueSchema::record_breaks_from`]): each break named with its
-	/// collection and field, and atproto's fix. A collection no release
-	/// that reads declares is compared with the lexicon last published at
-	/// its id, one first published with nothing.
+	/// under the `newest` release's, or a shape it offers the values stored
+	/// under that, by atproto's rule ([`ValueSchema::record_breaks_from`]):
+	/// each break named with its collection or shape and its field, and
+	/// atproto's fix. One no release that reads declares is compared with
+	/// the lexicon last published at its id, one first published with
+	/// nothing.
 	async fn assert_evolves(
 		&self,
 		body: &EntityBodyRecord,
@@ -907,25 +908,57 @@ impl PackageReleaser {
 			.and_then(|entry| {
 				EntityBodyRecord::try_from(entry.value.clone()).ok()
 			})
-			.and_then(|body| body.try_get::<Collections>().ok()?)
+			.map(|body| {
+				(
+					body.try_get::<Collections>().ok().flatten(),
+					body.try_get::<SchemaDefs>().ok().flatten(),
+				)
+			})
 			.unwrap_or_default();
+		let (before, before_defs) = (
+			released.0.unwrap_or_default(),
+			released.1.unwrap_or_default(),
+		);
 		let collections = body.try_get::<Collections>()?.unwrap_or_default();
+		let defs = body.try_get::<SchemaDefs>()?.unwrap_or_default();
 		// refused here too where one has no lexicon form
-		collections.lexicons()?;
-		for decl in collections.0.iter().filter(|decl| !decl.typed) {
-			let Some(fields) = &decl.fields else {
-				continue;
-			};
-			let before = released
-				.get(&decl.name)
-				.and_then(|released| released.fields.as_ref());
-			let breaks = match before {
-				Some(before) => fields.record_breaks_from(before),
+		collections.lexicons(&defs)?;
+		// each shape stored values are of, with the one released before it
+		let shapes = collections
+			.0
+			.iter()
+			.filter(|decl| !decl.typed)
+			.filter_map(|decl| {
+				let released = before
+					.get(&decl.name)
+					.and_then(|released| released.fields.as_ref());
+				(
+					"collection",
+					"NSID",
+					decl.name.main(),
+					decl.fields.as_ref()?,
+					released,
+				)
+					.xsome()
+			})
+			.chain(defs.published().map(|(def, schema)| {
+				let released = before_defs
+					.published()
+					.find(|(released, _)| *released == def)
+					.map(|(_, schema)| schema);
+				("schema", "name", def.clone(), schema, released)
+			}));
+		for (kind, renamed, def, fields, released) in shapes {
+			let breaks = match released {
+				Some(released) => fields.record_breaks_from(released),
 				None => match public
-					.get::<LexiconDoc>(&Rkey::parse(decl.name.as_str())?)
+					.get::<LexiconDoc>(&Rkey::parse(def.lexicon().as_str())?)
 					.await?
+					.filter(|entry| entry.value.defs.contains_key(def.name()))
 				{
-					Some(published) => published.value.record_breaks(fields)?,
+					Some(published) => {
+						published.value.breaks(def.name(), fields)?
+					}
 					None => continue,
 				},
 			};
@@ -933,11 +966,10 @@ impl PackageReleaser {
 				continue;
 			}
 			bevybail!(
-				"the collection `{}` changed from what it last published in \
+				"the {kind} `{def}` changed from what it last published in \
 				 ways that strand the records stored under it: {}. Keep the \
 				 old field and add a new one under a new name, or give the \
-				 collection a new NSID",
-				decl.name,
+				 {kind} a new {renamed}",
 				breaks
 					.iter()
 					.map(ToString::to_string)

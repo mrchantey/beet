@@ -576,19 +576,22 @@ impl FieldFold {
 
 	/// The schema a [`SchemaField`]'s `word` names: a `::` path or a def id
 	/// a Rust type, referred to by its def id, any other word a name in the
-	/// schema registry.
+	/// schema registry. A def id neither holds is a published shape
+	/// ([`SchemaDefs`]), which the compile finds or refuses.
 	fn named(&self, word: &str, name: &str) -> Result<ValueSchema, String> {
 		if word.is_empty() {
 			return Err(format!("the field `{name}` names no `schema`"));
 		}
 		let types = self.types.read();
-		let registration = match (word.contains("::"), DefId::parse(word)) {
-			(true, _) => types.get_with_type_path(word),
-			(false, Ok(def)) => self
+		let is_path = word.contains("::");
+		let def = DefId::parse(word).ok().filter(|_| !is_path);
+		let registration = match &def {
+			Some(def) => self
 				.def_ids
-				.find(&types, &def)
+				.find(&types, def)
 				.map_err(|err| err.to_string())?,
-			(false, Err(_)) => None,
+			None if is_path => types.get_with_type_path(word),
+			None => None,
 		};
 		let found = match registration {
 			Some(registration) => self
@@ -601,7 +604,8 @@ impl FieldFold {
 			None => self
 				.schemas
 				.contains(word)
-				.then(|| ValueSchema::reference(word)),
+				.then(|| ValueSchema::reference(word))
+				.or_else(|| def.map(SchemaRef::Def).map(ValueSchema::Ref)),
 		};
 		found.ok_or_else(|| {
 			let names = self

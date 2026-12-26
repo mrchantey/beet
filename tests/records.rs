@@ -879,7 +879,6 @@ mod terminal_only {
 			world.insert_resource(
 				CollectionLexicons::default()
 					.with_lexicon(
-						"bafybsky",
 						Self::lexicon(
 							"app.bsky.actor.profile",
 							"displayName",
@@ -887,7 +886,6 @@ mod terminal_only {
 						),
 					)
 					.with_lexicon(
-						"bafyprofile",
 						Self::lexicon(
 							"org.beet.profile",
 							"city",
@@ -1042,6 +1040,101 @@ mod terminal_only {
 		host.wait_for_absence("[invalid]").await;
 		host.shows("done").await.xpect_false();
 		stored(&host).await.xnot().xpect_contains("3lf2a7kq3xc2a");
+		host.close().await;
+	}
+
+	/// Compile and release the package `files` of the `examples/shared_shape`
+	/// one named `name`, over what `store` holds of it already.
+	async fn released(
+		store: &BlobStore,
+		world: &AsyncWorld,
+		edit: Option<(&FwdPath, &str)>,
+	) -> Result<LexiconDoc> {
+		let entry = fwd_path!("main.bsx");
+		let cache = || BlobCache::new(BlobStore::temp());
+		let linked =
+			LinkedPackage::compile(world, store, &entry, cache()).await?;
+		if let Some((path, edited)) = edit {
+			let parsers = world.with(|world| DocParsers::of(world)).await;
+			let edited = parsers.body(&MediaBytes::new_string(
+				MediaType::Bsx,
+				edited.to_string(),
+			))?;
+			linked.write_patches(&parsers, path, &edited).await?;
+		}
+		let linked =
+			LinkedPackage::compile(world, store, &entry, cache()).await?;
+		let pds = PackageLoader::local_pds(store);
+		let releaser = PackageReleaser::new(default(), pds.clone());
+		let released =
+			releaser.release(linked.package().record()).await?.record;
+		releaser.publish(&released, false).await?;
+		pds.public()?
+			.get::<LexiconDoc>(&Rkey::parse("org.beet.beetmania.todoList")?)
+			.await?
+			.ok_or_else(|| bevyhow!("the release published no lexicon"))?
+			.value
+			.xok()
+	}
+
+	/// The two packages of `examples/shared_shape`: the todos package's item
+	/// gains a field as the scene editor writes one, a release publishes it,
+	/// and the planner, taking the item by its id, draws its form with the
+	/// labels and bounds the todos package wrote, with no network once it
+	/// compiled.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn a_shape_is_shared_by_its_id() {
+		const DIR: &str = "examples/shared_shape";
+		let todos = ExampleStore::seeded(&format!("{DIR}/todos"), &[
+			"main.bsx",
+			"TodoItem.bsx",
+		])
+		.await
+		.xmap(BlobStore::new);
+		let planner = ExampleStore::seeded(&format!("{DIR}/planner"), &[
+			"main.bsx",
+			"planner.bsx",
+			"Day.bsx",
+			"days/default.json",
+		])
+		.await
+		.xmap(BlobStore::new);
+		let item = fwd_path!("TodoItem.bsx");
+		let edited = format!(
+			"{}<StringField name=\"note\" label=\"Notes\"/>\n",
+			String::from_utf8_lossy(&todos.get(&item).await.unwrap())
+		);
+		let mut world = RouterPlugin.into_world();
+		let compiled = {
+			let planner = planner.clone();
+			world
+				.run_async_local_then(async move |world| -> Result {
+					let lexicon =
+						released(&todos, &world, Some((&item, &edited)))
+							.await?;
+					let parsers =
+						world.with(|world| DocParsers::of(world)).await;
+					PackageCompiler::new(
+						parsers,
+						PackageLoader::local_pds(&planner),
+					)
+					.with_lexicons(
+						CollectionLexicons::offline().with_lexicon(lexicon),
+					)
+					.compile(&planner, &fwd_path!("main.bsx"))
+					.await?;
+					OK
+				})
+				.await
+		};
+		compiled.unwrap();
+
+		// the page as a runtime with no lexicon to read serves it
+		let mut host = TuiHost::boot(planner, "main.bsx", TERMINAL).await;
+		host.wait_for("Water the beets").await;
+		for label in ["First job", "What to do", "Effort", "Notes"] {
+			host.wait_for(label).await;
+		}
 		host.close().await;
 	}
 

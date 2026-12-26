@@ -398,10 +398,14 @@ impl CompileRun {
 		branch: Option<BranchName>,
 		pds: impl FnOnce(&BlobStore) -> Result<Pds>,
 	) -> Result<Self> {
-		let (parsers, registration) = cx
+		let (parsers, registration, lexicons) = cx
 			.world()
 			.with(|world: &mut World| {
-				(DocParsers::of(world), CrateRegistration::primary(world))
+				(
+					DocParsers::of(world),
+					CrateRegistration::primary(world),
+					world.get_resource_or_init::<CollectionLexicons>().clone(),
+				)
 			})
 			.await;
 		let entry = PackageCompiler::entry_in(&parsers, &source, path).await?;
@@ -409,6 +413,7 @@ impl CompileRun {
 		let pds = pds(&root)?;
 		let compiler = PackageCompiler::new(parsers, pds.clone())
 			.with_directory(PdsDirectory::network_or_offline())
+			.with_lexicons(lexicons)
 			.with_registration(registration);
 		let compiler = match branch {
 			Some(branch) => compiler.with_branch(branch),

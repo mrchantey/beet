@@ -195,7 +195,6 @@ mod test {
 	fn lexicons() -> CollectionLexicons {
 		CollectionLexicons::default()
 			.with_lexicon(
-				"bafybsky",
 				lexicon(
 					"app.bsky.actor.profile",
 					"displayName",
@@ -203,7 +202,6 @@ mod test {
 				),
 			)
 			.with_lexicon(
-				"bafyprofile",
 				lexicon(
 					"org.beet.profile",
 					"city",
