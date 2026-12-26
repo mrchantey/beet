@@ -562,13 +562,16 @@ test-core-wasm *args:
 # The server runtimes a deploy builds, `beet-cli` with no default features and
 # each feature set a `<Runtime platform="linux-x64">` declares (the site's,
 # beetmania's, a lambda's), so a name gated on a default feature (ie `tui`) is
-# caught here rather than by a deploy's `<NativeRuntime/>`. Add a set when an
-# entry declares a new one.
+# caught here rather than by a deploy's `<NativeRuntime/>`. Then the Workers, each
+# feature set a `<CloudflareWorkerBlock>` declares. Add a set when an entry
+# declares a new one.
 check-runtimes:
 	cargo check -p beet-cli --bin beet --no-default-features --features lambda
 	cargo check -p beet-cli --bin beet --no-default-features --features lambda,atproto
 	cargo check -p beet-cli --bin beet --no-default-features --features infra,extra,lambda
 	cargo check -p beet-cli --bin beet --no-default-features --features aws,ssh,geoip,atproto,sqlite
+	cargo check -p beet-cli --lib --target wasm32-unknown-unknown --no-default-features --features cloudflare
+	cargo check -p beet-cli --lib --target wasm32-unknown-unknown --no-default-features --features cloudflare,sqlite,atproto,static_player
 
 check-embedded:
 	#!/usr/bin/env bash
