@@ -72,7 +72,8 @@
 //!
 //! The focus of a view losing its subject passes to another view of the same
 //! surface whose subject is here and which is laid out, one holding its lease
-//! first, and stays where there is none.
+//! first, and stays where there is none. It passes without a lease, so what is
+//! typed at a program as it ends reaches no other.
 //!
 //! # The lease
 //!

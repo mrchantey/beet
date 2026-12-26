@@ -491,6 +491,11 @@ fn focus_passes_from_a_gone_subject() {
 	desk.settle();
 	desk.focused(surface).xpect_eq(Some(echo_view));
 	desk.focused(terminal).xpect_eq(Some(elsewhere));
+	// what was still being typed at the pattern is not the echo's
+	desk.world()
+		.entity(echo_view)
+		.contains::<LeaseHolderOf>()
+		.xpect_false();
 
 	desk.world().entity_mut(echo).despawn();
 	desk.settle();

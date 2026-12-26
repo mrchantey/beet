@@ -118,6 +118,9 @@ pub(super) fn lose_subject(ev: On<Remove<SubjectRef>>, mut commands: Commands) {
 /// exiting leaves its user at what is still running. One removed from layout,
 /// ie in a tab not shown, takes none of it, and with no other it stays.
 ///
+/// The lease of the one it moves to is freed, since what its user is still
+/// typing was meant for the program that went, never for that one.
+///
 /// A view despawned, or shown another subject meanwhile, moves nothing.
 pub(super) fn pass_focus(
 	ev: On<Remove<SubjectRef>>,
@@ -153,7 +156,10 @@ pub(super) fn pass_focus(
 				.map(|(entity, _)| entity)
 		});
 		if let Some(next) = next {
-			world.entity_mut(next).insert(Focus);
+			world
+				.entity_mut(next)
+				.remove::<LeaseHolderOf>()
+				.insert(Focus);
 		}
 	});
 }
