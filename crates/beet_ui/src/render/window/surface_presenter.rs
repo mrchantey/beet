@@ -1,6 +1,8 @@
 use super::*;
 use beet_core::prelude::*;
 use bevy::camera::Camera;
+use bevy::camera::Camera2d;
+use bevy::camera::CompositingSpace;
 use bevy::camera::OrthographicProjection;
 use bevy::camera::Projection;
 use bevy::camera::RenderTarget;
@@ -26,8 +28,11 @@ use core::sync::atomic::Ordering;
 /// active for exactly the updates that owe it a frame.
 #[derive(Default, Component)]
 #[require(
+	SurfacePainter,
+	Camera2d,
 	Camera = Camera { is_active: false, ..default() },
-	CameraRenderGraph = CameraRenderGraph::new(PresentSurface),
+	CompositingSpace = CompositingSpace::Srgb,
+	CameraRenderGraph = CameraRenderGraph::new(ShowSurface),
 	Projection = Projection::Orthographic(OrthographicProjection::default_2d()),
 	Msaa = Msaa::Off
 )]
