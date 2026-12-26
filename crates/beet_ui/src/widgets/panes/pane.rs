@@ -1,0 +1,189 @@
+//! [`Panes`] and [`Pane`], a box and the children dividing it.
+use super::style::*;
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// A box divided between its [`Pane`] children, a row of columns, see the
+/// [module docs](super). A child that is no element is stepped through, so a
+/// list's rows each hold one. It fills what holds it, which gives it a height.
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default, ElementAttributes, NeedsRuntime)]
+#[require(
+	Element = Element::new("div"),
+	Classes = Classes::new([PANES]),
+)]
+pub struct Panes;
+
+impl ElementAttributes for Panes {
+	const ATTRIBUTES: &'static [&'static str] = &["class", "id", "aria-label"];
+}
+
+/// A page holding one boots its runtime at once, which arranges it as its user
+/// asks.
+impl NeedsRuntime for Panes {}
+
+/// One pane of a [`Panes`]: what it is called, what it shows and where it sits.
+///
+/// Columns and rows are ranks, left to right and top to bottom, so a pane gone
+/// leaves no hole. What a column has one of, its width and whether it is tabs,
+/// each of its panes says and the first is heard.
+#[derive(Debug, Clone, PartialEq, Component, Reflect)]
+#[reflect(Component, Default, ElementAttributes)]
+#[require(
+	Element = Element::new("section"),
+	Classes = Classes::new([PANE]),
+	Focusable,
+	NoTextEntry,
+)]
+pub struct Pane {
+	/// What it is called.
+	#[reflect(default)]
+	pub title: SmolStr,
+	/// The route whose page it shows, `None` for one showing the children its
+	/// document wrote.
+	#[reflect(default)]
+	pub page: Option<SmolStr>,
+	/// The route that opened what it shows, which opens another once that is
+	/// gone.
+	#[reflect(default)]
+	pub opener: Option<SmolStr>,
+	/// The column it is in.
+	#[reflect(default)]
+	pub column: u32,
+	/// Where it is in its column.
+	#[reflect(default)]
+	pub row: u32,
+	/// Its column's share of the width, beside the other columns' shares.
+	#[reflect(default = "Pane::share")]
+	pub width: f32,
+	/// Its share of its column's height, beside the other panes' shares.
+	#[reflect(default = "Pane::share")]
+	pub height: f32,
+	/// Whether its column is tabs rather than a stack.
+	#[reflect(default)]
+	pub tabbed: bool,
+	/// Whether it is the tab its column shows, the first where none is.
+	#[reflect(default)]
+	pub shown: bool,
+	/// Whether it is closed: it sits nowhere and keeps its place.
+	#[reflect(default)]
+	pub closed: bool,
+}
+
+impl ElementAttributes for Pane {
+	const ATTRIBUTES: &'static [&'static str] = &["class", "id"];
+}
+
+impl Default for Pane {
+	fn default() -> Self {
+		Self {
+			title: default(),
+			page: None,
+			opener: None,
+			column: 0,
+			row: 0,
+			width: Self::share(),
+			height: Self::share(),
+			tabbed: false,
+			shown: false,
+			closed: false,
+		}
+	}
+}
+
+impl Pane {
+	/// The least of its row or its column a pane is resized to.
+	pub const MIN_FRACTION: f32 = 0.1;
+
+	/// The share a pane takes until it is resized.
+	fn share() -> f32 { 1. }
+}
+
+/// What a [`Pane`] holds under its heading, filling the rest of it and scrolling
+/// within it. A [`View`] directly in it fills it, so a subject is offered
+/// the whole of it.
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default, ElementAttributes)]
+#[require(
+	Element = Element::new("div"),
+	Classes = Classes::new([PANE_BODY]),
+)]
+pub struct PaneBody;
+
+impl ElementAttributes for PaneBody {
+	const ATTRIBUTES: &'static [&'static str] = &["class", "id"];
+}
+
+/// On the pane of a [`Panes`] its user last focused, the one an operation asked
+/// from outside every pane acts on.
+#[derive(Debug, Default, Clone, Copy, Component)]
+#[component(
+	on_insert = Classes::mark(|_: &CurrentPane| [CURRENT_PANE]),
+	on_discard = Classes::unmark(|_: &CurrentPane| [CURRENT_PANE]),
+)]
+pub struct CurrentPane;
+
+/// Focuses the pane it is on once what it shows has arrived, then is gone: a
+/// view in it, taking its subject's lease where nobody holds it, else the pane.
+#[derive(Debug, Default, Clone, Copy, Component)]
+#[component(storage = "SparseSet")]
+pub struct FocusPane;
+
+/// System: focuses each pane asked to be whose content has arrived.
+pub(super) fn focus_panes(
+	asked: Populated<Entity, With<FocusPane>>,
+	loading: Query<(), With<Loading>>,
+	views: Query<Has<LeaseHolder>, With<Subject>>,
+	shown: Query<Option<&SubjectRef>, With<View>>,
+	tree: RenderTreeQuery,
+	mut leases: LeaseQuery,
+	mut commands: Commands,
+) -> Result {
+	for pane in asked.iter() {
+		let held = tree.iter_descendants_inclusive(pane).collect::<Vec<_>>();
+		if held.iter().any(|entity| loading.contains(*entity)) {
+			continue;
+		}
+		commands.entity(pane).try_remove::<FocusPane>();
+		let view = held.into_iter().find(|entity| shown.contains(*entity));
+		commands.trigger(RequestFocus {
+			entity: view.unwrap_or(pane),
+		});
+		let Some(view) = view else {
+			continue;
+		};
+		let is_free = shown
+			.get(view)?
+			.and_then(|subject| views.get(subject.subject()).ok())
+			.is_some_and(|is_held| !is_held);
+		let caller = leases.caller(view);
+		if is_free && leases.admits(view, &caller) {
+			leases.take(view, &caller)?;
+		}
+	}
+	OK
+}
+
+/// Observer: the pane around what is focused is its [`Panes`]' current one.
+pub(super) fn follow_focus(
+	ev: On<Insert<Focus>>,
+	panes: PaneQuery,
+	current: Query<(), With<CurrentPane>>,
+	mut commands: Commands,
+) {
+	let Some(pane) = panes.pane_of(ev.entity) else {
+		return;
+	};
+	if current.contains(pane) {
+		return;
+	}
+	if let Some(container) = panes.container_of(pane) {
+		for (other, _) in panes
+			.panes(container)
+			.filter(|(other, _)| current.contains(*other))
+		{
+			commands.entity(other).try_remove::<CurrentPane>();
+		}
+	}
+	commands.entity(pane).try_insert(CurrentPane);
+}

@@ -5,6 +5,7 @@ use js_sys::Function;
 use js_sys::Promise;
 use js_sys::Reflect;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 
 /// The [clipboard](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard)
@@ -13,13 +14,12 @@ use wasm_bindgen_futures::JsFuture;
 pub struct WebClipboard;
 
 impl WebClipboard {
-	/// Write `text` to the clipboard.
-	///
-	/// ## Errors
-	/// Errors where this scope has no clipboard (an insecure origin, a
-	/// runtime outside the browser), and where the browser refuses the
-	/// write, ie one made with no click to answer.
-	pub async fn write_text(text: &str) -> Result {
+	/// Whether this scope has a clipboard, as an insecure origin and a runtime
+	/// outside the browser do not.
+	pub fn is_supported() -> bool { Self::get().is_ok() }
+
+	/// The scope's own `navigator.clipboard`.
+	fn get() -> Result<JsValue> {
 		let navigator = Reflect::get(&js_sys::global(), &"navigator".into())
 			.map_jserr()?;
 		let clipboard =
@@ -27,6 +27,17 @@ impl WebClipboard {
 		if clipboard.is_undefined() {
 			bevybail!("clipboard: not supported");
 		}
+		clipboard.xok()
+	}
+
+	/// Write `text` to the clipboard.
+	///
+	/// ## Errors
+	/// Errors where this scope has no clipboard
+	/// ([`is_supported`](Self::is_supported)), and where the browser refuses
+	/// the write, ie one made with no click to answer.
+	pub async fn write_text(text: &str) -> Result {
+		let clipboard = Self::get()?;
 		let write: Function = Reflect::get(&clipboard, &"writeText".into())
 			.map_jserr()?
 			.dyn_into()
