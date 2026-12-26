@@ -71,7 +71,7 @@ pub enum BlobOp {
 	InsertBody,
 	/// [`BlobProvider::insert_if`].
 	InsertIf,
-	/// [`BlobProvider::get`].
+	/// [`BlobProvider::get`] and [`BlobProvider::try_get`].
 	Get,
 	/// [`BlobProvider::get_range`].
 	GetRange,
@@ -302,6 +302,12 @@ impl BlobProvider for CountingBlobStore {
 	}
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
 		self.call(BlobOp::Get, self.inner.get(path))
+	}
+	fn try_get(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<Bytes>>> {
+		self.call(BlobOp::Get, self.inner.try_get(path))
 	}
 	fn get_range(
 		&self,

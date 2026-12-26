@@ -158,10 +158,9 @@ impl SourceSync {
 	/// Errors when the state does not read.
 	pub async fn synced(&self) -> Result<SyncedFiles> {
 		let path = self.state_path()?;
-		match self.directory.exists(&path).await? {
-			true => MediaType::Json
-				.deserialize::<SyncedFiles>(&self.directory.get(&path).await?),
-			false => SyncedFiles::default().xok(),
+		match self.directory.try_get(&path).await? {
+			Some(bytes) => MediaType::Json.deserialize::<SyncedFiles>(&bytes),
+			None => SyncedFiles::default().xok(),
 		}
 	}
 

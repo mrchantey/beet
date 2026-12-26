@@ -160,9 +160,10 @@ impl PackageLoader {
 	/// against the version it names.
 	///
 	/// ## Errors
-	/// Errors when the repo holds no such record, when a record does not hash
-	/// to the cid its repo answered with, when `latest` and its version
-	/// disagree, and when the record is no package record.
+	/// Errors with a [`MissingPackage`] when the repo holds no such record, and
+	/// when a record does not hash to the cid its repo answered with, when
+	/// `latest` and its version disagree, and when the record is no package
+	/// record.
 	pub async fn read(
 		&self,
 		name: &PackageName,
@@ -413,10 +414,12 @@ impl PackageLoader {
 						true => "release it (`beet release`)",
 						false => "compile it (`beet compile`)",
 					};
-					bevyhow!(
-						"{} holds no `{collection}` at `{rkey}`: {hint}",
-						self.pds.describe()
-					)
+					MissingPackage {
+						repo: self.pds.describe(),
+						collection: collection.clone(),
+						rkey: rkey.clone(),
+						hint,
+					}
 				})?;
 		let found = entry.value.cid();
 		if found != entry.cid {
@@ -474,6 +477,22 @@ impl PackageLoader {
 			.map(|blob| (blob.bytes, blob.fetched))
 			.map_err(|err| bevyhow!("`{path}`: {err}"))
 	}
+}
+
+/// A repo holds no record of a package at the variant asked for, the error a
+/// caller matches to tell a package never compiled there from one that does
+/// not read.
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{repo} holds no `{collection}` at `{rkey}`: {hint}")]
+pub struct MissingPackage {
+	/// The repo, as it describes itself.
+	pub repo: String,
+	/// The collection looked in.
+	pub collection: Nsid,
+	/// The key looked for.
+	pub rkey: Rkey,
+	/// How such a record comes to be.
+	pub hint: &'static str,
 }
 
 /// A package record or a release as a runtime reads it, verified: its

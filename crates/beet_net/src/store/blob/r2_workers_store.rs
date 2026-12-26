@@ -201,6 +201,15 @@ impl BlobProvider for R2WorkersStore {
 		}))
 	}
 
+	/// The size R2 keeps beside the object, none of it read.
+	fn size(&self, path: &FwdPath) -> SendBoxedFuture<Result<Option<u64>>> {
+		let bucket = self.bucket();
+		let key = self.effective_key(path);
+		Box::pin(SendWrapper::new(async move {
+			bucket?.head(key).await?.map(|object| object.size()).xok()
+		}))
+	}
+
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		let bucket = self.bucket();
 		let prefix = self.subfolder.as_ref().map(|sub| format!("{sub}/"));

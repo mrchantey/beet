@@ -547,6 +547,38 @@ pub trait BlobProvider: StoreBackend {
 		Box::pin(async { Ok(None) })
 	}
 
+	/// The object's bytes, `None` where there is no object: one read, where
+	/// an [`exists`](Self::exists) before a [`get`](Self::get) is two, each a
+	/// round trip to a store across a network.
+	///
+	/// # Example
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// # async_ext::block_on(async {
+	/// let store = BlobStore::temp();
+	/// let path = fwd_path!("file.txt");
+	/// store.try_get(&path).await?.xpect_none();
+	/// store.insert(&path, "hello").await?;
+	/// store.try_get(&path).await?.unwrap().xpect_eq("hello");
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
+	/// ```
+	fn try_get(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<Bytes>>> {
+		let get = self.get(path);
+		Box::pin(async move {
+			match get.await {
+				Ok(bytes) => Some(bytes).xok(),
+				Err(err) if BlobStore::is_not_found(&err) => Ok(None),
+				Err(err) => Err(err),
+			}
+		})
+	}
+
 	/// The bytes of the object at `path` within `range`, less where the object
 	/// ends first and none past its end, reading no more of it than that: how
 	/// a [`BlobSource`] reads an object of any size. A store whose storage
@@ -651,10 +683,10 @@ pub trait BlobProvider: StoreBackend {
 					.map(|(_, version)| version)
 					.xok();
 			}
-			match this.exists(&path).await? {
-				true => Some(BlobVersion::of(&this.get(&path).await?)).xok(),
-				false => Ok(None),
-			}
+			this.try_get(&path)
+				.await?
+				.map(|bytes| BlobVersion::of(&bytes))
+				.xok()
 		})
 	}
 
@@ -703,16 +735,10 @@ pub trait BlobProvider: StoreBackend {
 		&self,
 		path: &FwdPath,
 	) -> SendBoxedFuture<Result<Option<BlobStat>>> {
-		let this = self.box_clone();
-		let path = path.clone();
-		Box::pin(async move {
-			if !this.exists(&path).await? {
-				return Ok(None);
-			}
-			this.get(&path)
-				.await
-				.map(|bytes| Some(BlobStat::of(&bytes)))
-		})
+		let bytes = self.try_get(path);
+		Box::pin(
+			async move { bytes.await?.map(|bytes| BlobStat::of(&bytes)).xok() },
+		)
 	}
 
 	/// The object's size alone, `None` where there is no object: the cheap
@@ -878,6 +904,12 @@ impl BlobProvider for Box<dyn BlobProvider> {
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
 		self.as_ref().get(path)
 	}
+	fn try_get(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<Bytes>>> {
+		self.as_ref().try_get(path)
+	}
 	fn get_range(
 		&self,
 		path: &FwdPath,
@@ -900,6 +932,12 @@ impl BlobProvider for Box<dyn BlobProvider> {
 		path: &FwdPath,
 	) -> SendBoxedFuture<Result<Option<(Bytes, BlobVersion)>>> {
 		self.as_ref().get_versioned(path)
+	}
+	fn version(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<BlobVersion>>> {
+		self.as_ref().version(path)
 	}
 	fn insert_if(
 		&self,

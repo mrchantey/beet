@@ -593,24 +593,18 @@ pub async fn open_compiled(
 	};
 	let space = PackageLoader::local_pds(store).package_space(name.as_str())?;
 	let branch = PackageVariant::Branch(BranchName::MAIN);
-	// it may have compiled into another PDS, ie an account's
-	if space
-		.get_record(&PackageRecord::COLLECTION, &branch.rkey(&name))
-		.await?
-		.is_none()
-	{
-		return Ok(None);
-	}
-	LinkedPackage::open(
-		PackageLoader::new(space)
-			.with_cache(cache)
-			.with_directory(PdsDirectory::network_or_offline()),
-		&name,
-		&branch,
-	)
-	.await?
-	.xsome()
-	.xok()
+	let loader = PackageLoader::new(space)
+		.with_cache(cache)
+		.with_directory(PdsDirectory::network_or_offline());
+	let package = match loader.read(&name, &branch).await {
+		Ok(package) => package,
+		// it may have compiled into another PDS, ie an account's
+		Err(err) if err.downcast_ref::<MissingPackage>().is_some() => {
+			return Ok(None);
+		}
+		Err(err) => return Err(err),
+	};
+	LinkedPackage::link(loader, package).await?.xsome().xok()
 }
 
 /// Where a source directory's package compiles to: the store's own

@@ -115,8 +115,7 @@ impl BlobCache {
 	/// hashing to another cid, and when the cache cannot be read or written.
 	pub async fn get(&self, pds: &Pds, cid: &Cid) -> Result<CachedBlob> {
 		let path = Self::path(cid);
-		if self.store.exists(&path).await? {
-			let bytes = self.store.get(&path).await?;
+		if let Some(bytes) = self.store.try_get(&path).await? {
 			let found = Cid::new(cid.codec(), &bytes);
 			if &found != cid {
 				bevybail!(
