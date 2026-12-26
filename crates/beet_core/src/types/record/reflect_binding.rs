@@ -556,6 +556,49 @@ mod test {
 		dial.value.xpect_eq(7);
 	}
 
+	/// A component only an insert changes is inserted again, its observers
+	/// hearing each change and nothing else.
+	#[crate::test]
+	fn document_replaces_an_immutable_component() {
+		#[derive(Component, Reflect, Default, Clone, PartialEq, Debug)]
+		#[component(immutable)]
+		#[reflect(Component, Default)]
+		struct Plate {
+			text: SmolStr,
+			size: i64,
+		}
+		#[derive(Resource, Default)]
+		struct Inserts(usize);
+
+		let mut world = world();
+		world
+			.resource_mut::<AppTypeRegistry>()
+			.write()
+			.register::<Plate>();
+		world.init_resource::<Inserts>();
+		world.add_observer(
+			|_: On<Insert<Plate>>, mut inserts: ResMut<Inserts>| inserts.0 += 1,
+		);
+		let doc = world.spawn(Record::inline(value!({ "name": "beet" }))).id();
+		world.spawn((
+			ChildOf(doc),
+			Plate {
+				text: default(),
+				size: 3,
+			},
+			Value::default(),
+			FieldRef::new("name"),
+			ReflectFieldRef::of::<Plate>("text").unwrap(),
+		));
+		world.update_local();
+		world.update_local();
+		world.query_once::<&Plate>()[0].clone().xpect_eq(Plate {
+			text: "beet".into(),
+			size: 3,
+		});
+		world.resource::<Inserts>().0.xpect_eq(2);
+	}
+
 	#[crate::test]
 	fn component_field_writes_back_to_document() {
 		let mut world = world();
