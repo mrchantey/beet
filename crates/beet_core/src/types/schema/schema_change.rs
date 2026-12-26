@@ -572,16 +572,25 @@ impl Comparison<'_> {
 				})
 				.min()
 		};
-		let limit = |schema: &StringSchema, unit: fn(&TextLimit) -> usize| {
+		let graphemes = |schema: &StringSchema| {
 			schema
 				.constraints
 				.iter()
 				.filter_map(|constraint| match constraint {
-					StringConstraint::Limit(limit) => Some(unit(limit)),
+					StringConstraint::MaxGraphemes(most) => Some(*most),
 					_ => None,
 				})
 				.min()
-				.filter(|most| *most != usize::MAX)
+		};
+		let bytes = |schema: &StringSchema| {
+			schema
+				.constraints
+				.iter()
+				.filter_map(|constraint| match constraint {
+					StringConstraint::MaxBytes(most) => Some(*most),
+					_ => None,
+				})
+				.min()
 		};
 		let email = |schema: &StringSchema| {
 			schema
@@ -617,15 +626,15 @@ impl Comparison<'_> {
 			field,
 			true,
 			"length in graphemes",
-			limit(before, |limit| limit.graphemes),
-			limit(after, |limit| limit.graphemes),
+			graphemes(before),
+			graphemes(after),
 		);
 		self.compare_most(
 			field,
 			true,
 			"length in bytes",
-			limit(before, |limit| limit.bytes),
-			limit(after, |limit| limit.bytes),
+			bytes(before),
+			bytes(after),
 		);
 	}
 

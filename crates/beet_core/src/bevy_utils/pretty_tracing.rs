@@ -3,10 +3,11 @@ use bevy::log::tracing;
 use bevy::log::tracing_subscriber;
 use std::str::FromStr;
 use tracing::level_filters::LevelFilter;
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::Targets;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::time::FormatTime;
+use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 /// Drop-in replacement for bevy's [`bevy::log::LogPlugin`] that installs beet's
@@ -161,19 +162,19 @@ impl PrettyTracing {
 	}
 
 	/// Builds the subscriber, writing formatted events to `writer` through
-	/// the environment's [`env_filter`](Self::env_filter).
+	/// the environment's [`env_targets`](Self::env_targets).
 	fn dispatch<W>(&self, writer: W) -> tracing::Dispatch
 	where
 		W: 'static + Send + Sync + for<'a> MakeWriter<'a>,
 	{
-		self.dispatch_filtered(writer, self.env_filter())
+		self.dispatch_filtered(writer, self.env_targets())
 	}
 
-	/// Builds the subscriber, writing the events `filter` passes to `writer`.
+	/// Builds the subscriber, writing the events `targets` passes to `writer`.
 	fn dispatch_filtered<W>(
 		&self,
 		writer: W,
-		filter: EnvFilter,
+		targets: Targets,
 	) -> tracing::Dispatch
 	where
 		W: 'static + Send + Sync + for<'a> MakeWriter<'a>,
@@ -191,11 +192,17 @@ impl PrettyTracing {
 			// best effort like `cross_log!`: the subscriber's own report of
 			// the failure is an `eprintln!`, which panics on that same stream
 			.log_internal_errors(false)
-			.with_env_filter(filter);
+			// `targets` alone decides what passes
+			.with_max_level(LevelFilter::TRACE);
 		match self.interactive {
 			// a human at a terminal: colored and roomy, and the wall clock is a
 			// glance away so the timestamp is just noise.
-			true => builder.pretty().without_time().finish().into(),
+			true => builder
+				.pretty()
+				.without_time()
+				.finish()
+				.with(targets)
+				.into(),
 			// a log file, a pipe or a log shipper: one grep-able line per event,
 			// stamped so it can be correlated with other systems, and free of ansi
 			// escapes that a log viewer would render as garbage.
@@ -203,6 +210,7 @@ impl PrettyTracing {
 				.with_ansi(false)
 				.with_timer(Iso8601Timer)
 				.finish()
+				.with(targets)
 				.into(),
 		}
 	}
@@ -232,17 +240,19 @@ impl PrettyTracing {
 		name.replace('-', "_").xsome()
 	}
 
-	/// The resolved [`EnvFilter`], see [`PrettyTracing`]'s levels.
-	fn env_filter(&self) -> EnvFilter {
+	/// The resolved [`Targets`], see [`PrettyTracing`]'s levels: tracing's
+	/// `EnvFilter` also matches spans by their fields' values, for which it
+	/// brings a regex engine into every browser runtime.
+	fn env_targets(&self) -> Targets {
 		let env = env_ext::var("AWS_LAMBDA_LOG_LEVEL")
 			.or_else(|_| env_ext::var("RUST_LOG"))
 			.ok();
-		self.filter_with(env.as_deref())
+		self.targets_with(env.as_deref())
 	}
 
-	/// The filter for the environment's directive list `env`, the pure half of
-	/// [`env_filter`](Self::env_filter).
-	fn filter_with(&self, env: Option<&str>) -> EnvFilter {
+	/// The targets for the environment's directive list `env`, the pure half
+	/// of [`env_targets`](Self::env_targets).
+	fn targets_with(&self, env: Option<&str>) -> Targets {
 		let directives = env
 			.into_iter()
 			.chain(core::iter::once(self.filter.as_str()))
@@ -256,23 +266,21 @@ impl PrettyTracing {
 			.filter_map(|directive| LevelFilter::from_str(directive).ok())
 			.last()
 			.unwrap_or_else(|| self.default_level.into());
-		let defaults = EnvFilter::default()
-			.add_directive(LevelFilter::WARN.into())
-			.add_directive("wgpu=error".parse().unwrap());
-		let own = self
-			.own_targets
-			.iter()
-			.filter_map(|target| format!("{target}={level}").parse().ok())
-			.fold(defaults, |filter, directive| {
-				filter.add_directive(directive)
-			});
-		// every target directive after the defaults, so it wins; an
-		// unparseable one is dropped, as `EnvFilter` itself would
-		directives
-			.iter()
-			.filter(|directive| LevelFilter::from_str(directive).is_err())
-			.filter_map(|directive| directive.parse().ok())
-			.fold(own, |filter, directive| filter.add_directive(directive))
+		Targets::new()
+			.with_default(LevelFilter::WARN)
+			.with_target("wgpu", LevelFilter::ERROR)
+			.with_targets(self.own_targets.iter().map(|target| (target, level)))
+			// every target directive after the defaults, so it wins; an
+			// unparseable one is dropped
+			.with_targets(
+				directives
+					.iter()
+					.filter(|directive| {
+						LevelFilter::from_str(directive).is_err()
+					})
+					.filter_map(|directive| Targets::from_str(directive).ok())
+					.flatten(),
+			)
 	}
 }
 
@@ -440,7 +448,7 @@ mod test {
 			interactive: false,
 			..config.clone()
 		}
-		.dispatch_filtered(writer.clone(), config.filter_with(env));
+		.dispatch_filtered(writer.clone(), config.targets_with(env));
 		tracing::dispatcher::with_default(&dispatch, emit);
 		writer.into_string()
 	}
