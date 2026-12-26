@@ -453,41 +453,6 @@ impl HakoniwaEngine {
 	}
 }
 
-/// A process's pidfd, which signals that process alone however long it is
-/// held, unlike its pid, which is free for reuse once it is reaped.
-struct PidFd(std::os::fd::OwnedFd);
-
-impl PidFd {
-	/// Opens `pid`'s pidfd, `None` where the kernel has none (before 5.3).
-	fn open(pid: u32) -> Option<Self> {
-		use std::os::fd::FromRawFd;
-		// SAFETY: `pidfd_open` takes a pid and no flags, and answers a new
-		// file descriptor this process owns, or -1
-		let fd = unsafe {
-			libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0)
-		};
-		// SAFETY: a nonnegative answer is a descriptor no one else holds
-		(fd >= 0).then(|| {
-			Self(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd as i32) })
-		})
-	}
-
-	/// Sends `SIGKILL`, a no-op once the process is reaped.
-	fn kill(&self) {
-		use std::os::fd::AsRawFd;
-		// SAFETY: a valid pidfd, a signal number, no siginfo and no flags
-		unsafe {
-			libc::syscall(
-				libc::SYS_pidfd_send_signal,
-				self.0.as_raw_fd(),
-				libc::SIGKILL,
-				core::ptr::null::<libc::siginfo_t>(),
-				0u32,
-			);
-		}
-	}
-}
-
 /// A cgroup's `memory.events`, which the kernel bumps and wakes a poller on
 /// as it kills in the cgroup for want of memory.
 struct MemoryEvents(std::fs::File);
@@ -514,12 +479,13 @@ impl MemoryEvents {
 	/// Blocks until `process` exits, answering the most kills read: each is
 	/// read as the kernel announces it, while the cgroup still stands.
 	fn kills_until(&self, process: &PidFd) -> u64 {
+		use std::os::fd::AsFd;
 		use std::os::fd::AsRawFd;
 		let mut kills = self.kills().unwrap_or_default();
 		loop {
 			let mut fds = [
 				libc::pollfd {
-					fd: process.0.as_raw_fd(),
+					fd: process.as_fd().as_raw_fd(),
 					events: libc::POLLIN,
 					revents: 0,
 				},

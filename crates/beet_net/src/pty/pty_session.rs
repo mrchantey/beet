@@ -487,7 +487,9 @@ mod test {
 	async fn numbers_output_and_sizes_together() {
 		with_script(PtyLog::DEFAULT_BOUND, async |session, script, log| {
 			let size = PtySize::new(100, 30).unwrap();
-			let mut watching = log.subscribe(None);
+			// from the first size on, since a reader of what is to come begins
+			// where the log ends at its first read, which "one" may be ahead of
+			let mut watching = log.subscribe(Some(1));
 			script.print("one");
 			read(&mut watching, 1).await[0].seq.xpect_eq(2);
 			PtySession::resize(&session, size).await.unwrap();
