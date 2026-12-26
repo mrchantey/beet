@@ -320,13 +320,17 @@ pub(crate) fn add_rounded_rect(
 	rect: IRect,
 	radii: [f32; 4],
 ) {
-	let rect = rect.as_rect();
-	let limit = rect.size().min_element().max(0.) / 2.;
 	add_elliptic_rect(
 		commands,
-		rect,
-		radii.map(|radius| Vec2::splat(radius.clamp(0., limit))),
+		rect.as_rect(),
+		hold_radii(radii, rect).map(Vec2::splat),
 	);
+}
+
+/// The corner `radii` of `rect`, each held within half its shorter side.
+pub(crate) fn hold_radii(radii: [f32; 4], rect: IRect) -> [f32; 4] {
+	let limit = rect.size().min_element().max(0) as f32 / 2.;
+	radii.map(|radius| radius.clamp(0., limit))
 }
 
 /// Add `rect` to `commands`, each corner a quarter ellipse of its radii in

@@ -1,4 +1,4 @@
-//! The render world's half of a presented surface: its texture, what is
+//! The render world's half of a surface the cpu rasters: its texture, what is
 //! uploaded to it and the pass that shows it.
 use super::*;
 use beet_core::prelude::*;
@@ -7,14 +7,15 @@ use bevy::core_pipeline::blit::BlitPipeline;
 use bevy::core_pipeline::blit::BlitPipelineKey;
 use bevy::ecs::query::QueryState;
 use bevy::ecs::schedule::ScheduleLabel;
+use bevy::image::ToExtents;
 use bevy::math::IRect;
+use bevy::math::URect;
 use bevy::math::UVec2;
 use bevy::platform::sync::Arc;
 use bevy::render::ExtractSchedule;
 use bevy::render::MainWorld;
 use bevy::render::Render;
 use bevy::render::RenderSystems;
-use bevy::render::camera::ExtractedCamera;
 use bevy::render::render_resource::*;
 use bevy::render::renderer::RenderContext;
 use bevy::render::renderer::RenderDevice;
@@ -58,16 +59,14 @@ impl PixelTexture {
 			.add_systems(ShowSurface, show_surface)
 			.add_systems(
 				ExtractSchedule,
-				upload_surfaces.after(SurfacePresenter::activate_extracted),
+				upload_surfaces
+					.after(SurfacePresenter::activate_before_extract),
 			)
 			.add_systems(
 				Render,
-				(
-					prepare_surface_passes
-						.in_set(RenderSystems::Prepare)
-						.ambiguous_with_all(),
-					wake_for_owed_frames.in_set(RenderSystems::Cleanup),
-				),
+				prepare_surface_passes
+					.in_set(RenderSystems::Prepare)
+					.ambiguous_with_all(),
 			);
 	}
 
@@ -77,16 +76,11 @@ impl PixelTexture {
 		size: UVec2,
 		frames: Arc<PresentedFrames>,
 	) -> Self {
-		let texture = device.create_texture(&TextureDescriptor {
-			label: Some("surface"),
-			size: Self::extent(size),
-			mip_level_count: 1,
-			sample_count: 1,
-			dimension: TextureDimension::D2,
-			format: Self::FORMAT,
-			usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-			view_formats: &[],
-		});
+		let texture = device.create_texture(&Self::descriptor(
+			"surface",
+			size,
+			Self::FORMAT,
+		));
 		Self {
 			texture,
 			size,
@@ -94,13 +88,54 @@ impl PixelTexture {
 		}
 	}
 
-	fn extent(size: UVec2) -> Extent3d {
-		Extent3d {
-			width: size.x,
-			height: size.y,
-			depth_or_array_layers: 1,
+	/// A `size` texture a pass reads and [`Self::write`] fills.
+	pub(super) fn descriptor(
+		label: &'static str,
+		size: UVec2,
+		format: TextureFormat,
+	) -> TextureDescriptor<'static> {
+		TextureDescriptor {
+			label: Some(label),
+			size: size.to_extents(),
+			mip_level_count: 1,
+			sample_count: 1,
+			dimension: TextureDimension::D2,
+			format,
+			usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+			view_formats: &[],
 		}
 	}
+
+	/// Write the `region` of `texture` with `pixels`, four bytes each, the
+	/// first that of its corner and a row of them `width` long.
+	pub(super) fn write(
+		queue: &RenderQueue,
+		texture: &Texture,
+		region: URect,
+		pixels: &[u8],
+		width: u32,
+	) {
+		queue.write_texture(
+			TexelCopyTextureInfo {
+				origin: Origin3d {
+					x: region.min.x,
+					y: region.min.y,
+					z: 0,
+				},
+				..texture.as_image_copy()
+			},
+			pixels,
+			TexelCopyBufferLayout {
+				offset: 0,
+				bytes_per_row: Some(width * 4),
+				rows_per_image: None,
+			},
+			region.size().to_extents(),
+		);
+	}
+
+	/// The frames it owes.
+	pub(super) fn frames(&self) -> &PresentedFrames { &self.frames }
 
 	/// Copy the `region` of `buffer` into the texture.
 	fn upload(&self, queue: &RenderQueue, buffer: &PixelBuffer, region: IRect) {
@@ -110,27 +145,14 @@ impl PixelTexture {
 		if region.is_empty() {
 			return;
 		}
-		let (origin, size) = (region.min.as_uvec2(), region.size().as_uvec2());
-		let format = buffer.format();
-		let start = format.index(self.size, origin);
-		queue.write_texture(
-			TexelCopyTextureInfo {
-				origin: Origin3d {
-					x: origin.x,
-					y: origin.y,
-					z: 0,
-				},
-				..self.texture.as_image_copy()
-			},
+		let region = region.as_urect();
+		let start = buffer.format().index(self.size, region.min);
+		Self::write(
+			queue,
+			&self.texture,
+			region,
 			&buffer.bytes()[start..],
-			TexelCopyBufferLayout {
-				offset: 0,
-				bytes_per_row: Some(
-					self.size.x * format.bytes_per_pixel() as u32,
-				),
-				rows_per_image: None,
-			},
-			Self::extent(size),
+			self.size.x,
 		);
 	}
 }
@@ -267,23 +289,4 @@ fn show_surface(
 	render_pass.set_bind_group(0, &pass.bind_group, &[]);
 	render_pass.draw(0..3, 0..1);
 	surface.frames.record_shown();
-}
-
-/// System: a surface still owed the frame its camera was active for, ie a
-/// window whose swapchain had no texture to give, brings the runner back to
-/// try again.
-fn wake_for_owed_frames(
-	rastered: Query<&PixelTexture, With<ExtractedCamera>>,
-	painted: Query<&GpuPaint, With<ExtractedCamera>>,
-	waker: Option<Res<FrameWaker>>,
-) {
-	let mut frames = rastered
-		.iter()
-		.map(|surface| &*surface.frames)
-		.chain(painted.iter().map(GpuPaint::frames));
-	if let Some(waker) = waker
-		&& frames.any(PresentedFrames::is_owed)
-	{
-		waker.wake();
-	}
 }
