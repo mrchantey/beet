@@ -26,8 +26,9 @@ use beet_core::prelude::*;
 /// Marker for the focused entity that receives keyboard input on a surface.
 ///
 /// At most one entity carries `Focus` *per surface* (per
-/// [`SurfaceRef`](crate::prelude::SurfaceRef)): the
-/// `on_add` hook clears `Focus` from every other entity on the same surface, so
+/// [`SurfaceRef`](crate::prelude::SurfaceRef)), or per page while the page is
+/// bound to none, ie still being built: the `on_add` hook clears `Focus` from
+/// every other entity of the same [render root](SurfaceQuery::render_root), so
 /// each session (one per SSH connection) keeps its own focused element. Having no
 /// focused entity is a valid steady state.
 #[derive(Debug, Default, Clone, Copy, Reflect, Component)]
@@ -36,8 +37,8 @@ use beet_core::prelude::*;
 pub struct Focus;
 
 impl Focus {
-	/// Clears `Focus` from other entities on the same surface so only the newest
-	/// one keeps it, leaving other surfaces' focus untouched.
+	/// Clears `Focus` from other entities of the same render root so only the
+	/// newest one keeps it, leaving other surfaces' and pages' focus untouched.
 	///
 	/// A [`DeferredWorld`] cannot run an arbitrary query inline, so the
 	/// full-world work is queued as a command closure.
@@ -47,12 +48,11 @@ impl Focus {
 			let stale = world
 				.with_state::<(Query<Entity, With<Focus>>, SurfaceQuery), _>(
 					|(focused, surfaces)| {
-						let added_surface = surfaces.surface_of(added);
 						focused
 							.iter()
 							.filter(|entity| *entity != added)
 							.filter(|entity| {
-								surfaces.surface_of(*entity) == added_surface
+								surfaces.share_root(*entity, added)
 							})
 							.collect::<Vec<_>>()
 					},
@@ -262,10 +262,9 @@ fn clear_focus_start(
 	surfaces: SurfaceQuery,
 	mut commands: Commands,
 ) {
-	let surface = surfaces.surface_of(ev.entity);
 	for start in starts
 		.iter()
-		.filter(|start| surfaces.surface_of(*start) == surface)
+		.filter(|start| surfaces.share_root(*start, ev.entity))
 	{
 		commands.entity(start).try_remove::<FocusStart>();
 	}
@@ -460,8 +459,9 @@ mod test {
 	#[beet_core::test]
 	fn single_focus_invariant() {
 		let mut app = app();
-		let first = app.world_mut().spawn(Focus).id();
-		let second = app.world_mut().spawn(Focus).id();
+		let page = app.world_mut().spawn_empty().id();
+		let first = app.world_mut().spawn((ChildOf(page), Focus)).id();
+		let second = app.world_mut().spawn((ChildOf(page), Focus)).id();
 		app.update(); // flush the queued on_add command
 		app.world().entity(first).contains::<Focus>().xpect_false();
 		app.world().entity(second).contains::<Focus>().xpect_true();
@@ -487,6 +487,31 @@ mod test {
 		app.update();
 		is_focused(&app, field_a).xpect_true();
 		is_focused(&app, field_b).xpect_true();
+	}
+
+	/// Two pages built at once, neither bound to its surface yet, each keep
+	/// their own focused field and the place a step of focus starts from.
+	#[beet_core::test]
+	fn focus_is_per_unbound_page() {
+		let mut app = app();
+		let [first, second] = [(); 2].map(|_| {
+			let page = app.world_mut().spawn_empty().id();
+			app.world_mut().spawn((ChildOf(page), FocusOnAdd)).id()
+		});
+		app.update();
+		is_focused(&app, first).xpect_true();
+		is_focused(&app, second).xpect_true();
+
+		app.world_mut()
+			.entity_mut(first)
+			.remove::<Focus>()
+			.insert(FocusStart);
+		app.world_mut()
+			.entity_mut(second)
+			.remove::<Focus>()
+			.insert(Focus);
+		app.update();
+		app.world().get::<FocusStart>(first).xpect_some();
 	}
 
 	/// `<input>`/`<button>`/`<a>` infer [`Focusable`]; a `<span>` does not.
@@ -525,8 +550,12 @@ mod test {
 	#[beet_core::test]
 	fn focus_sets_focused_state() {
 		let mut app = app();
-		let a = app.world_mut().spawn((Focusable, Focus)).id();
-		let b = app.world_mut().spawn(Focusable).id();
+		let page = app.world_mut().spawn_empty().id();
+		let a = app
+			.world_mut()
+			.spawn((ChildOf(page), Focusable, Focus))
+			.id();
+		let b = app.world_mut().spawn((ChildOf(page), Focusable)).id();
 		app.update();
 		app.world()
 			.entity(a)
