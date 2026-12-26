@@ -113,6 +113,11 @@ pub use serve_tables::*;
 mod serve_records;
 #[cfg(all(feature = "json", feature = "scene"))]
 pub use serve_records::*;
+// who may start something of the machine's own over a route
+#[cfg(all(feature = "std", feature = "json"))]
+mod opened_to;
+#[cfg(all(feature = "std", feature = "json"))]
+pub use opened_to::*;
 // a shell kept running by the runtime, opened, read and worked by its owner
 #[cfg(all(feature = "std", feature = "json"))]
 mod shell;

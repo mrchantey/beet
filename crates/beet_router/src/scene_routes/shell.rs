@@ -1,5 +1,4 @@
 //! [`Shell`]: the PTY sessions a caller opens, reads and works over routes.
-use super::CallerAccessResolver;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -57,7 +56,7 @@ pub fn Shell(
 	history: usize,
 ) -> Result<impl Bundle> {
 	let shell = ShellDecl {
-		grants: ShellDecl::grants(open.as_deref())?,
+		opened_to: OpenedTo::parse(open.as_deref())?,
 		command,
 		args,
 		cwd: cwd.as_deref().map(AbsPath::new).transpose()?,
@@ -79,7 +78,7 @@ pub fn Shell(
 #[reflect(Component, Default)]
 struct ShellDecl {
 	/// Who may open one beside the process's own person.
-	grants: Vec<Grantee>,
+	opened_to: OpenedTo,
 	command: Option<SmolStr>,
 	args: Vec<SmolStr>,
 	cwd: Option<AbsPath>,
@@ -95,67 +94,13 @@ impl ShellDecl {
 	/// says.
 	const COLORTERM: &'static str = "truecolor";
 
-	/// The grantees `open` names, refusing one that names no owner.
-	fn grants(open: Option<&str>) -> Result<Vec<Grantee>> {
-		let grants = open
-			.map(Grantee::parse_list)
-			.transpose()?
-			.unwrap_or_default();
-		if let Some(grantee) = grants.iter().find(|grantee| {
-			matches!(grantee, Grantee::Anyone | Grantee::Author)
-		}) {
-			bevybail!(
-				"a shell is opened by an owner it then answers, and \
-				 `{grantee}` names none: write `signed-in`, `members` or a role"
-			);
-		}
-		grants.xok()
-	}
-
-	/// Whoever sends `request` to `route`, where the shell is theirs to use.
-	///
-	/// ## Errors
-	/// Errors with a `403` for anyone it is not opened to.
+	/// Whoever sends `request` to `route`, as [`OpenedTo::admit`] says.
 	async fn admit(route: &AsyncEntity, request: &Request) -> Result<Caller> {
-		SameOrigin::check(request.parts())?;
-		let grants = route.get::<Self, _>(|shell| shell.grants.clone()).await?;
-		let caller = match request.extensions.get::<Caller>() {
-			Some(caller) => caller.clone(),
-			None => {
-				route
-					.world()
-					.with_state::<SoleUser, _>(|user| match user.is_served() {
-						true => Caller::Package,
-						false => Caller::Anonymous,
-					})
-					.await
-			}
-		};
-		let access = match grants.iter().any(Grantee::needs_access) {
-			true => {
-				CallerAccessResolver::resolve(
-					&CallerAccessResolver::space(route).await?,
-					&caller,
-				)
-				.await?
-			}
-			false => CallerAccess::None,
-		};
-		let cx = GrantContext {
-			caller: &caller,
-			author: None,
-			access: &access,
-		};
-		match caller == Caller::Package
-			|| grants.iter().any(|grantee| grantee.admits(&cx))
-		{
-			true => caller.xok(),
-			false => Err(HttpError::new(
-				StatusCode::FORBIDDEN,
-				format!("{caller} may open no shell here"),
-			)
-			.into()),
-		}
+		route
+			.get::<Self, _>(|shell| shell.opened_to.clone())
+			.await?
+			.admit(route, request)
+			.await
 	}
 
 	/// The session at `key` where it is `request`'s caller's.
@@ -863,17 +808,5 @@ mod test {
 			}
 		})
 		.await;
-	}
-
-	/// A shell opened to whoever asks would answer nobody.
-	#[beet_core::test]
-	fn refuses_an_ownerless_grant() {
-		for open in ["anyone", "role:admin, author"] {
-			super::ShellDecl::grants(Some(open))
-				.unwrap_err()
-				.to_string()
-				.xpect_contains("names none");
-		}
-		super::ShellDecl::grants(None).unwrap().xpect_empty();
 	}
 }
