@@ -382,8 +382,8 @@ fn fail_reason(outcome: &TestFail, color: bool) -> String {
 			}
 			if !stalls.is_empty() {
 				lines.push(bold.paint(
-					"Tests holding the runner's thread during the window, \
-					 starving every test in flight:",
+					"Tests that held the runner's thread meanwhile, another's \
+					 time never counted as this one's:",
 				));
 				lines.extend(stalls.iter().map(|stall| {
 					format!(
