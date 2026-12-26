@@ -72,14 +72,10 @@ async fn browser() -> BrowserHost {
 	host
 }
 
-/// Activates the `nth` control of the page's menu, by the keyboard alone.
-async fn open(host: &mut impl SurfaceHost, nth: usize) {
+/// Activates the `nth` control of the page's menu once it shows.
+async fn open(host: &mut impl ArrangedPanes, nth: usize) {
 	host.wait_for("Notes").await;
-	host.chord(&[Key::Alt], character("o")).await;
-	for _ in 0..nth {
-		host.press(Key::Tab).await;
-	}
-	host.press(Key::Enter).await;
+	host.open_from_menu(nth).await;
 }
 
 /// The key writing `text`.
@@ -87,9 +83,7 @@ fn character(text: &str) -> Key { Key::Character(text.into()) }
 
 /// Both subjects and a page are opened beside each other, stacked, resized and
 /// closed by keys alone, and the next launch finds them where they were.
-async fn arranges_by_keys_and_is_found_again(
-	mut host: impl SurfaceHost + ArrangedPanes,
-) {
+async fn arranges_by_keys_and_is_found_again(mut host: impl ArrangedPanes) {
 	open(&mut host, 0).await;
 	host.wait_for_arrangement("Echo*").await;
 	open(&mut host, 1).await;
@@ -124,9 +118,7 @@ async fn arranges_by_keys_and_is_found_again(
 
 /// Ending a subject changes its own view alone and leaves its user there,
 /// where its pane opens another in its place or is dismissed.
-async fn ends_one_and_only_its_view_changes(
-	mut host: impl SurfaceHost + ArrangedPanes,
-) {
+async fn ends_one_and_only_its_view_changes(mut host: impl ArrangedPanes) {
 	open(&mut host, 0).await;
 	host.wait_for_arrangement("Echo*").await;
 	open(&mut host, 1).await;
@@ -149,7 +141,7 @@ async fn ends_one_and_only_its_view_changes(
 
 /// Closing a view leaves its subject running and offers it again, and the next
 /// launch, which runs neither, says both are gone.
-async fn shows_a_closed_view_again(mut host: impl SurfaceHost + ArrangedPanes) {
+async fn shows_a_closed_view_again(mut host: impl ArrangedPanes) {
 	open(&mut host, 0).await;
 	host.wait_for_arrangement("Echo*").await;
 	open(&mut host, 1).await;
@@ -193,6 +185,39 @@ async fn says_what_did_not_open() {
 	host.close().await;
 }
 
+/// A pane that opens once its user has moved on leaves them where they are.
+#[beet::test]
+async fn opens_beside_a_user_who_moved_on() {
+	let mut host = pixels().await;
+	open(&mut host, 0).await;
+	host.wait_for_arrangement("Echo*").await;
+	let world = host.app.world_mut();
+	let entity = world
+		.query_filtered::<Entity, With<Panes>>()
+		.single(world)
+		.unwrap();
+	world.trigger(OpenPane {
+		entity,
+		route: "pattern".into(),
+		replaces: None,
+	});
+	// as its route is still being asked
+	let elsewhere = world
+		.query_filtered::<Entity, With<OpensPane>>()
+		.iter(world)
+		.next()
+		.unwrap();
+	world.entity_mut(elsewhere).insert(Focus);
+	host.wait_for_arrangement("Echo* Pattern").await;
+	host.settle_tasks().await;
+	host.app
+		.world()
+		.entity(elsewhere)
+		.contains::<Focus>()
+		.xpect_true();
+	host.close().await;
+}
+
 /// The desk in pixels: tabs beside a stack beside a pane made wide, each line
 /// between them and the name of every tab drawn.
 #[beet::test(timeout_ms = 120_000)]
@@ -210,198 +235,9 @@ async fn is_drawn_in_pixels() {
 	host.chord(&[Key::Alt], Key::ArrowLeft).await;
 	host.chord(&[Key::Shift, Key::Alt], Key::ArrowLeft).await;
 	host.wait_for_share("Echo", |share| share < 50).await;
-	picture(&mut host)
-		.await
-		.xpect_file_snapshot_as("stacked_desk");
+	host.picture().await.xpect_file_snapshot_as("stacked_desk");
 	host.chord(&[Key::Alt], Key::ArrowRight).await;
 	host.chord(&[Key::Alt], character("t")).await;
 	host.wait_for_arrangement("Echo Notes*").await;
-	picture(&mut host)
-		.await
-		.xpect_file_snapshot_as("tabbed_desk");
-}
-
-/// What `host` paints once nothing is loading, every transition over.
-async fn picture(host: &mut PixelHost) -> Raster {
-	host.settle_tasks().await;
-	host.settle(60);
-	let buffer = host.app.world().get::<PixelBuffer>(host.host).unwrap();
-	Raster::from_rgba(buffer.size(), &buffer.to_rgba()).unwrap()
-}
-
-/// A pane as a surface lays it out.
-struct ShownPane {
-	/// Its shown tab.
-	title: String,
-	/// Where it starts and how wide it is, each of the box all share.
-	left: f32,
-	top: f32,
-	width: f32,
-	/// Whether it is the one its user is in.
-	is_current: bool,
-}
-
-/// What this suite reads of a surface beyond [`SurfaceHost`]: where its panes
-/// sit.
-trait ArrangedPanes {
-	/// Every pane shown.
-	async fn panes(&mut self) -> Vec<ShownPane>;
-
-	/// The panes shown, left to right, those of one column joined by `/` and
-	/// the one its user is in marked `*`.
-	async fn arrangement(&mut self) -> String {
-		let mut panes = self.panes().await;
-		panes.sort_by(|a, b| {
-			(a.left, a.top).partial_cmp(&(b.left, b.top)).unwrap()
-		});
-		panes
-			.chunk_by(|above, below| (above.left - below.left).abs() < 0.01)
-			.map(|column| {
-				column
-					.iter()
-					.map(|pane| match pane.is_current {
-						true => format!("{}*", pane.title),
-						false => pane.title.clone(),
-					})
-					.collect::<Vec<_>>()
-					.join("/")
-			})
-			.collect::<Vec<_>>()
-			.join(" ")
-	}
-	/// Wait until the panes sit as `expected`.
-	async fn wait_for_arrangement(&mut self, expected: &str) {
-		let mut last = String::new();
-		poll_ext::poll_async_with(
-			async || {
-				last = self.arrangement().await;
-				Ok(match last == expected {
-					true => ControlFlow::Break(()),
-					false => ControlFlow::Continue(()),
-				})
-			},
-			Duration::from_secs(30),
-			Duration::from_millis(50),
-		)
-		.await
-		.unwrap_or_else(|err| {
-			panic!("the panes never sat {expected:?}, last {last:?}: {err}")
-		})
-	}
-	/// The width of the pane titled `title`, in hundredths of what all share.
-	async fn share_of(&mut self, title: &str) -> u32 {
-		self.panes()
-			.await
-			.into_iter()
-			.find(|pane| pane.title == title)
-			.map(|pane| (pane.width * 100.).round() as u32)
-			.unwrap_or_default()
-	}
-	/// Wait until `is_met` by the share of the pane titled `title`.
-	async fn wait_for_share(
-		&mut self,
-		title: &str,
-		is_met: impl Fn(u32) -> bool,
-	) {
-		poll_ext::poll_async_with(
-			async || {
-				Ok(match is_met(self.share_of(title).await) {
-					true => ControlFlow::Break(()),
-					false => ControlFlow::Continue(()),
-				})
-			},
-			Duration::from_secs(30),
-			Duration::from_millis(50),
-		)
-		.await
-		.unwrap_or_else(|err| {
-			panic!("the pane {title:?} never took its width: {err}")
-		})
-	}
-}
-
-impl<S: PaintedSurface> ArrangedPanes for EntryHost<S> {
-	async fn panes(&mut self) -> Vec<ShownPane> {
-		AsyncRunner::step(&mut self.app).await;
-		let surface = self.host;
-		shown_panes(self.app.world_mut(), surface)
-	}
-}
-
-/// The panes of `surface` as they are arranged.
-fn shown_panes(world: &mut World, surface: Entity) -> Vec<ShownPane> {
-	world.with_state::<(
-		Query<Entity, With<Panes>>,
-		Query<(), With<CurrentPane>>,
-		PaneQuery,
-		SurfaceQuery,
-	), _>(|(containers, current, panes, surfaces)| {
-		let Some(container) = containers
-			.iter()
-			.find(|container| surfaces.matches(*container, surface))
-		else {
-			return Vec::new();
-		};
-		let columns = panes.columns(container);
-		let whole = columns.iter().map(|column| column.width).sum::<f32>();
-		let mut left = 0.;
-		let mut shown = Vec::new();
-		for column in columns {
-			let width = column.width / whole;
-			for (row, (pane, _)) in column.panes.iter().enumerate() {
-				if !column.tabbed || row == column.shown {
-					shown.push(ShownPane {
-						title: panes.place(*pane).unwrap().title.to_string(),
-						left,
-						top: row as f32,
-						width,
-						is_current: current.contains(*pane),
-					});
-				}
-			}
-			left += width;
-		}
-		shown
-	})
-}
-
-impl ArrangedPanes for BrowserHost {
-	async fn panes(&mut self) -> Vec<ShownPane> {
-		let shown = self
-			.evaluate(
-				"JSON.stringify([...document.querySelectorAll('.pane')]
-					.filter(pane => pane.getClientRects().length)
-					.map(pane => {
-						const box = pane.getBoundingClientRect();
-						const whole = pane.parentElement.getBoundingClientRect();
-						return {
-							title: pane.querySelector('.shown-pane-tab')?.textContent ?? '',
-							left: (box.left - whole.left) / whole.width,
-							top: (box.top - whole.top) / whole.height,
-							width: box.width / whole.width,
-							current: pane.classList.contains('current-pane'),
-						};
-					}))",
-			)
-			.await
-			.unwrap();
-		Value::parse_json(shown.as_str().unwrap())
-			.unwrap()
-			.as_list()
-			.unwrap()
-			.iter()
-			.map(|pane| {
-				let number = |field: &str| {
-					pane.get(field).unwrap().as_f64().unwrap() as f32
-				};
-				ShownPane {
-					title: pane.get("title").unwrap().as_str().unwrap().into(),
-					left: number("left"),
-					top: number("top"),
-					width: number("width"),
-					is_current: pane.get("current").unwrap().as_bool().unwrap(),
-				}
-			})
-			.collect()
-	}
+	host.picture().await.xpect_file_snapshot_as("tabbed_desk");
 }
