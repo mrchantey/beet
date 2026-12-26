@@ -6,10 +6,10 @@
 //!   rounded box and border.
 //! - [`Primitive::Glyphs`] are read from a texture of the bitmap face.
 //! - A [`Primitive::Path`] is covered by the rasterizer into a texture kept for
-//!   as long as the surface paints it, and tinted by the pipeline.
-//! - A [`Primitive::Image`] is its frame's own texture, written only where the
-//!   frame was, or one scaled by the rasterizer where it is shown at another
-//!   size.
+//!   as long as the surface paints it, wherever that is, and tinted by the
+//!   pipeline.
+//! - A [`Primitive::Image`] is a texture of its frame, scaled by the rasterizer
+//!   where it is shown at another size, and written only where the frame was.
 //!
 //! Colors are blended as the rasterizer blends them, in srgb: the surface's
 //! camera composites there, into a texture that holds encoded colors, so every
@@ -20,11 +20,11 @@ use crate::prelude::PixelFrame;
 use beet_core::prelude::*;
 use beet_net::prelude::Uuid;
 use bevy::asset::AssetId;
+use bevy::color::ColorToPacked;
 use bevy::core_pipeline::upscaling::upscaling;
 use bevy::ecs::query::QueryState;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::image::Image;
-use bevy::image::ToExtents;
 use bevy::math::Affine2;
 use bevy::math::IRect;
 use bevy::math::IVec2;
@@ -47,6 +47,7 @@ use bevy::render::renderer::ViewQuery;
 use bevy::render::sync_world::MainEntity;
 use bevy::render::sync_world::RenderEntity;
 use bevy::render::texture::GpuImage;
+use bevy::render::view::ExtractedView;
 use bevy::render::view::ViewTarget;
 use bevy::sprite::BorderRect;
 use bevy::ui::CalculatedClip;
@@ -58,6 +59,7 @@ use bevy::ui_render::ExtractedUiNodes;
 use bevy::ui_render::ImageNodeBindGroups;
 use bevy::ui_render::NodeType;
 use bevy::ui_render::TransparentUi;
+use bevy::ui_render::UiCameraView;
 use bevy::ui_render::shader_flags;
 use bevy::ui_render::ui_pass;
 
@@ -69,9 +71,15 @@ pub(crate) struct PaintSurface;
 /// A surface the gpu paints, on its render entity.
 #[derive(Component)]
 pub(crate) struct GpuPaint {
-	/// The textures its list draws, in paint order.
-	textures: Vec<PaintTexture>,
 	frames: Arc<PresentedFrames>,
+}
+
+/// What draws the list last extracted from a surface. It outlives the render
+/// entity, which goes with its surface and would leave the textures behind.
+struct ExtractedList {
+	render_entity: Entity,
+	/// The textures the list draws, in paint order.
+	textures: Vec<PaintTexture>,
 }
 
 /// A texture one primitive draws.
@@ -80,22 +88,21 @@ struct PaintTexture {
 	image: AssetId<Image>,
 }
 
-/// What a [`PaintTexture`] holds.
-#[derive(PartialEq)]
+/// What a [`PaintTexture`] holds: the pixels within `bounds` of a primitive,
+/// measured from its corner, so one that only moved is drawn from the texture
+/// it had.
 enum TextureSource {
-	/// The coverage of a path over `bounds`, in white.
+	/// The coverage of a path, in white.
 	Coverage {
 		commands: Vec<zeno::Command>,
 		transform: [f32; 6],
 		style: PathStyle,
 		bounds: IRect,
 	},
-	/// A frame, a pixel each.
-	Frame(PixelFrame),
-	/// The part within `bounds` of a frame scaled to `rect`.
-	Scaled {
+	/// A frame shown `size` large.
+	Picture {
 		frame: PixelFrame,
-		rect: IRect,
+		size: IVec2,
 		bounds: IRect,
 	},
 }
@@ -104,8 +111,8 @@ enum TextureSource {
 #[derive(Default, Resource)]
 struct FaceTextures(HashMap<BitmapFace, AssetId<Image>>);
 
-/// What [`extract_lists`] reads of the main world.
-type PaintedSurfaces = QueryState<(
+/// The surfaces [`extract_lists`] reads of the main world.
+type ListedSurfaces = QueryState<(
 	Entity,
 	RenderEntity,
 	&'static mut PixelBuffer,
@@ -132,7 +139,7 @@ impl GpuPaint {
 			.add_systems(
 				ExtractSchedule,
 				extract_lists
-					.after(SurfacePresenter::activate_extracted)
+					.after(SurfacePresenter::activate_before_extract)
 					.ambiguous_with_all(),
 			)
 			.add_systems(
@@ -148,78 +155,103 @@ impl GpuPaint {
 	pub(super) fn frames(&self) -> &PresentedFrames { &self.frames }
 
 	/// System: the frame the ui pass drew is shown, where the view had
-	/// somewhere to show it.
-	pub(super) fn record_shown(view: ViewQuery<(&ViewTarget, &GpuPaint)>) {
-		let (target, paint) = view.into_inner();
-		if target.out_texture_view_format().is_some() {
+	/// somewhere to show it. One whose pipeline is not made yet, ie its shader
+	/// still loading, was drawn without what it paints, so it stays owed.
+	pub(super) fn record_shown(
+		view: ViewQuery<(&ViewTarget, &GpuPaint, &UiCameraView)>,
+		ui_views: Query<&ExtractedView>,
+		phases: Res<ViewSortedRenderPhases<TransparentUi>>,
+		pipeline_cache: Res<PipelineCache>,
+	) {
+		let (target, paint, ui_view) = view.into_inner();
+		let is_drawn = ui_views
+			.get(ui_view.0)
+			.ok()
+			.and_then(|view| phases.get(&view.retained_view_entity))
+			.is_some_and(|phase| {
+				!phase.items.is_empty()
+					&& phase.items.values().all(|item| {
+						pipeline_cache
+							.get_render_pipeline(item.pipeline)
+							.is_some()
+					})
+			});
+		if is_drawn && target.out_texture_view_format().is_some() {
 			paint.frames.record_shown();
 		}
 	}
 }
 
 /// Extract system: the nodes of each surface a gpu paints, made again where
-/// its paint changed.
+/// its paint changed, and forgotten with its textures where it is gone or the
+/// rasterizer's.
 fn extract_lists(
 	mut main_world: ResMut<MainWorld>,
-	mut surfaces: Local<Option<PaintedSurfaces>>,
-	mut painted: Query<&mut GpuPaint>,
+	mut surfaces: Local<Option<ListedSurfaces>>,
 	mut nodes: ResMut<ExtractedUiNodes>,
-	mut painter: PaintTextures,
-	mut listed: Local<HashSet<MainEntity>>,
+	mut builder: NodeBuilder,
+	mut lists: Local<HashMap<MainEntity, ExtractedList>>,
 	mut commands: Commands,
 ) {
 	let surfaces =
-		surfaces.get_or_insert_with(|| PaintedSurfaces::new(&mut main_world));
-	let mut live = HashSet::default();
-	for (entity, render_entity, mut buffer, presenter) in
-		surfaces.iter_mut(&mut main_world)
+		surfaces.get_or_insert_with(|| ListedSurfaces::new(&mut main_world));
+	let mut gone = core::mem::take(&mut *lists);
+	for (entity, render_entity, mut buffer, presenter) in surfaces
+		.iter_mut(&mut main_world)
+		.filter(|(_, _, buffer, _)| !buffer.is_rastered())
 	{
-		if buffer.is_rastered() {
-			if let Ok(mut paint) = painted.get_mut(render_entity) {
-				painter.remove(core::mem::take(&mut paint.textures));
-				commands.entity(render_entity).remove::<GpuPaint>();
-			}
-			continue;
-		}
 		let entity = MainEntity::from(entity);
-		live.insert(entity);
+		let before = gone.remove(&entity);
 		if buffer.damage().is_empty() {
+			lists.extend(before.map(|before| (entity, before)));
 			continue;
 		}
 		buffer.take_damage();
 		remove_nodes(&mut nodes, entity, &mut commands);
-		let Some(list) = buffer.painted() else {
-			continue;
-		};
 		// the textures drawn before, taken up again by what still draws them
-		let mut before = painted
-			.get_mut(render_entity)
-			.map(|mut paint| core::mem::take(&mut paint.textures))
-			.unwrap_or_default();
+		let mut before =
+			before.map(|before| before.textures).unwrap_or_default();
 		let mut textures = Vec::new();
 		let surface =
 			IRect::from_corners(IVec2::ZERO, buffer.size().as_ivec2());
 		let extracted = core::iter::once(paper(surface, buffer.paper()))
-			.chain(list.paints().filter_map(|paint| {
-				painter.node(paint, &mut before, &mut textures)
-			}))
+			.chain(
+				buffer
+					.display_list()
+					.into_iter()
+					.flat_map(DisplayList::paints)
+					.filter_map(|paint| {
+						builder.node(
+							paint,
+							buffer.size(),
+							&mut before,
+							&mut textures,
+						)
+					}),
+			)
 			.enumerate()
 			.map(|(index, mut node)| {
 				node.z_order = index as f32;
 				(commands.spawn_empty().id(), node)
 			})
 			.collect();
-		painter.remove(before);
+		builder.remove(before);
 		nodes.uinodes.insert(entity, (render_entity, extracted));
-		commands.entity(render_entity).insert(GpuPaint {
+		lists.insert(entity, ExtractedList {
+			render_entity,
 			textures,
+		});
+		commands.entity(render_entity).insert(GpuPaint {
 			frames: presenter.frames().clone(),
 		});
 	}
-	for gone in listed.difference(&live) {
-		remove_nodes(&mut nodes, *gone, &mut commands);
+	for (entity, list) in gone {
+		remove_nodes(&mut nodes, entity, &mut commands);
+		builder.remove(list.textures);
+		if let Ok(mut render_entity) = commands.get_entity(list.render_entity) {
+			render_entity.try_remove::<GpuPaint>();
+		}
 	}
-	*listed = live;
 }
 
 /// Forget the nodes of the surface `entity`.
@@ -241,24 +273,21 @@ fn await_pipelines(
 	mut pipeline_cache: ResMut<PipelineCache>,
 	phases: Res<ViewSortedRenderPhases<TransparentUi>>,
 	surfaces: Query<(), With<GpuPaint>>,
-	mut ready: Local<HashSet<CachedRenderPipelineId>>,
 ) {
 	if surfaces.is_empty() {
 		return;
 	}
-	for phase in phases.values() {
-		for item in phase.items.values() {
-			if ready.insert(item.pipeline) {
-				pipeline_cache.block_on_render_pipeline(item.pipeline);
-			}
+	for item in phases.values().flat_map(|phase| phase.items.values()) {
+		if pipeline_cache.get_render_pipeline(item.pipeline).is_none() {
+			pipeline_cache.block_on_render_pipeline(item.pipeline);
 		}
 	}
 }
 
-/// The textures of what a surface paints, kept among Bevy's own images, whose
-/// ids the ui pipeline draws by.
+/// Makes the node each paint is drawn by, and the textures nodes read, which
+/// are kept among Bevy's own images since the ui pipeline draws by their ids.
 #[derive(SystemParam)]
-struct PaintTextures<'w, 's> {
+struct NodeBuilder<'w, 's> {
 	images: ResMut<'w, RenderAssets<GpuImage>>,
 	bind_groups: ResMut<'w, ImageNodeBindGroups>,
 	faces: ResMut<'w, FaceTextures>,
@@ -267,25 +296,38 @@ struct PaintTextures<'w, 's> {
 	queue: Res<'w, RenderQueue>,
 }
 
-impl PaintTextures<'_, '_> {
-	/// The node drawing `paint`, or `None` for a frame of no pixels, its
-	/// texture taken from those of `before` or made, and added to `textures`.
+impl NodeBuilder<'_, '_> {
+	/// The node drawing `paint` on a `surface` that large, or `None` for a
+	/// frame of no pixels, its texture taken from those of `before` or made,
+	/// and added to `textures`.
 	fn node(
 		&mut self,
 		paint: &Paint,
+		surface: UVec2,
 		before: &mut Vec<PaintTexture>,
 		textures: &mut Vec<PaintTexture>,
 	) -> Option<ExtractedUiNode> {
-		// a texture made over its bounds is clipped already
-		let clip = (paint.bounds != paint.primitive.bounds())
-			.then(|| clip_to(paint.clip));
-		match &paint.primitive {
-			Primitive::Rect { rect, radii, color } => box_node(
-				*rect,
-				*color,
-				rounded(*radii, *rect),
-				BorderRect::ZERO,
-				NodeType::Rect,
+		let whole = paint.primitive.bounds();
+		// a texture holds all it can of what it draws, clipped as it is drawn,
+		// so scrolling only moves it
+		let part =
+			|limit: UVec2| match whole.size().cmple(limit.as_ivec2()).all() {
+				true => whole,
+				false => paint.bounds,
+			};
+		let from_corner = |part: IRect| {
+			IRect::from_corners(part.min - whole.min, part.max - whole.min)
+		};
+		let (node, drawn) = match &paint.primitive {
+			Primitive::Rect { rect, radii, color } => (
+				box_node(
+					*rect,
+					*color,
+					rounded(*radii, *rect),
+					BorderRect::ZERO,
+					NodeType::Rect,
+				),
+				whole,
 			),
 			Primitive::Ring {
 				outer,
@@ -293,15 +335,18 @@ impl PaintTextures<'_, '_> {
 				inner,
 				color,
 				..
-			} => box_node(
-				*outer,
-				*color,
-				rounded(*outer_radii, *outer),
-				BorderRect {
-					min_inset: (inner.min - outer.min).as_vec2(),
-					max_inset: (outer.max - inner.max).as_vec2(),
-				},
-				NodeType::Border(shader_flags::BORDER_ALL),
+			} => (
+				box_node(
+					*outer,
+					*color,
+					rounded(*outer_radii, *outer),
+					BorderRect {
+						min_inset: (inner.min - outer.min).as_vec2(),
+						max_inset: (outer.max - inner.max).as_vec2(),
+					},
+					NodeType::Border(shader_flags::BORDER_ALL),
+				),
+				whole,
 			),
 			Primitive::Glyphs {
 				origin,
@@ -311,48 +356,56 @@ impl PaintTextures<'_, '_> {
 				color,
 			} => {
 				let image = self.face(*face);
-				glyph_node(image, *origin, text, *face, *multiple, *color)
+				(
+					glyph_node(image, *origin, text, *face, *multiple, *color),
+					whole,
+				)
 			}
 			Primitive::Path {
 				commands,
-				transform,
+				transform: [a, b, c, d, x, y],
 				style,
 				color,
 			} => {
+				let part = part(surface);
+				let corner = whole.min.as_vec2();
 				let source = TextureSource::Coverage {
 					commands: commands.clone(),
-					transform: *transform,
+					transform: [*a, *b, *c, *d, x - corner.x, y - corner.y],
 					style: *style,
-					bounds: paint.bounds,
+					bounds: from_corner(part),
 				};
 				let image = self.texture(source, before, textures);
-				return Some(picture_node(image, paint.bounds, *color));
+				(picture_node(image, part, *color), part)
 			}
 			Primitive::Image { frame, .. }
 				if frame.size().cmpeq(UVec2::ZERO).any() =>
 			{
 				return None;
 			}
-			Primitive::Image { rect, frame }
-				if frame.size() == rect.size().as_uvec2()
-					&& frame.size().max_element()
-						<= self.device.limits().max_texture_dimension_2d =>
-			{
-				let source = TextureSource::Frame(frame.clone());
-				let image = self.texture(source, before, textures);
-				picture_node(image, *rect, Rgba8::WHITE)
-			}
 			Primitive::Image { rect, frame } => {
-				let source = TextureSource::Scaled {
+				// a frame at its own size is uploaded as it is
+				let part = part(match frame.size() == rect.size().as_uvec2() {
+					true => self
+						.device
+						.limits()
+						.max_texture_dimension_2d
+						.xmap(UVec2::splat),
+					false => surface,
+				});
+				let source = TextureSource::Picture {
 					frame: frame.clone(),
-					rect: *rect,
-					bounds: paint.bounds,
+					size: rect.size(),
+					bounds: from_corner(part),
 				};
 				let image = self.texture(source, before, textures);
-				return Some(picture_node(image, paint.bounds, Rgba8::WHITE));
+				(picture_node(image, part, Rgba8::WHITE), part)
 			}
+		};
+		ExtractedUiNode {
+			clip: (paint.bounds != drawn).then(|| clip_to(paint.clip)),
+			..node
 		}
-		.xmap(|node| ExtractedUiNode { clip, ..node })
 		.xsome()
 	}
 
@@ -364,41 +417,51 @@ impl PaintTextures<'_, '_> {
 		before: &mut Vec<PaintTexture>,
 		textures: &mut Vec<PaintTexture>,
 	) -> AssetId<Image> {
-		let image = match before
-			.iter()
-			.position(|texture| texture.source.becomes(&source))
-		{
-			Some(index) => {
-				let texture = before.remove(index);
-				self.rewrite(&texture, &source);
-				texture.image
+		let kept = before.iter().enumerate().find_map(|(index, texture)| {
+			Some((index, texture.source.damage(&source)?))
+		});
+		let texture = match kept {
+			Some((index, damage)) if damage.is_empty() => before.remove(index),
+			Some((index, damage)) => {
+				let PaintTexture { image, .. } = before.remove(index);
+				for region in damage {
+					self.write_source(image, &source, region);
+				}
+				PaintTexture { source, image }
 			}
 			None => {
-				let (size, pixels) = source.pixels(&mut self.scratch);
-				self.insert(size, &pixels)
+				let size = source.bounds().size().as_uvec2();
+				let image = self.create(size);
+				let whole = URect::from_corners(UVec2::ZERO, size);
+				self.write_source(image, &source, whole);
+				PaintTexture { source, image }
 			}
 		};
-		textures.push(PaintTexture { source, image });
+		let image = texture.image;
+		textures.push(texture);
 		image
 	}
 
-	/// Write what changed between the frame `texture` holds and the one that is
-	/// now `source`.
-	fn rewrite(&self, texture: &PaintTexture, source: &TextureSource) {
-		if let TextureSource::Frame(before) = &texture.source
-			&& let TextureSource::Frame(frame) = source
-			&& let Some(damage) = frame.damage_since(before.revision())
-			&& let Some(image) = self.images.get(texture.image)
+	/// Write the `region` of the texture `image` that `source` fills.
+	fn write_source(
+		&mut self,
+		image: AssetId<Image>,
+		source: &TextureSource,
+		region: URect,
+	) {
+		if let TextureSource::Picture {
+			frame,
+			size,
+			bounds,
+		} = source && frame.size() == size.as_uvec2()
+			&& bounds.size() == *size
 		{
-			for region in damage {
-				self.write(
-					&image.texture,
-					frame.size(),
-					frame.pixels(),
-					region,
-				);
-			}
+			let start = frame.index(region.min);
+			self.write(image, region, &frame.pixels()[start..], frame.size().x);
+			return;
 		}
+		let pixels = source.pixels(region, &mut self.scratch);
+		self.write(image, region, &pixels, region.width());
 	}
 
 	/// The texture of every glyph of `face`, inked in white.
@@ -419,28 +482,23 @@ impl PaintTextures<'_, '_> {
 				pixels.extend_from_slice(&[255, 255, 255, alpha]);
 			}
 		}
-		let image = self.insert(size, &pixels);
+		let image = self.create(size);
+		let whole = URect::from_corners(UVec2::ZERO, size);
+		self.write(image, whole, &pixels, size.x);
 		self.faces.0.insert(face, image);
 		image
 	}
 
-	/// A `size` texture of `pixels`, straight rgba row by row, read a pixel at
-	/// a time and never between two.
-	fn insert(&mut self, size: UVec2, pixels: &[u8]) -> AssetId<Image> {
-		let texture_descriptor = TextureDescriptor {
-			label: Some("surface_paint"),
-			size: size.to_extents(),
-			mip_level_count: 1,
-			sample_count: 1,
-			dimension: TextureDimension::D2,
-			// encoded colors, blended as they are
-			format: TextureFormat::Rgba8Unorm,
-			usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-			view_formats: &[][..],
-		};
+	/// A `size` texture of straight rgba, read a pixel at a time and never
+	/// between two.
+	fn create(&mut self, size: UVec2) -> AssetId<Image> {
+		// encoded colors, blended as they are
+		let texture_descriptor = PixelTexture::descriptor(
+			"surface_paint",
+			size,
+			TextureFormat::Rgba8Unorm,
+		);
 		let texture = self.device.create_texture(&texture_descriptor);
-		let whole = URect::from_corners(UVec2::ZERO, size);
-		self.write(&texture, size, pixels, whole);
 		let image = AssetId::Uuid {
 			uuid: Uuid::new_v4(),
 		};
@@ -455,34 +513,24 @@ impl PaintTextures<'_, '_> {
 		image
 	}
 
-	/// Write the `region` of `pixels`, those of a `size` texture.
+	/// Write the `region` of the texture `image` with `pixels`, the first that
+	/// of its corner, a row of them `width` long.
 	fn write(
 		&self,
-		texture: &Texture,
-		size: UVec2,
-		pixels: &[u8],
+		image: AssetId<Image>,
 		region: URect,
+		pixels: &[u8],
+		width: u32,
 	) {
-		let row = size.x * PixelFrame::BYTES_PER_PIXEL as u32;
-		let start = region.min.y * row
-			+ region.min.x * PixelFrame::BYTES_PER_PIXEL as u32;
-		self.queue.write_texture(
-			TexelCopyTextureInfo {
-				origin: Origin3d {
-					x: region.min.x,
-					y: region.min.y,
-					z: 0,
-				},
-				..texture.as_image_copy()
-			},
-			&pixels[start as usize..],
-			TexelCopyBufferLayout {
-				offset: 0,
-				bytes_per_row: Some(row),
-				rows_per_image: None,
-			},
-			region.size().to_extents(),
-		);
+		if let Some(image) = self.images.get(image) {
+			PixelTexture::write(
+				&self.queue,
+				&image.texture,
+				region,
+				pixels,
+				width,
+			);
+		}
 	}
 
 	/// Drop `textures`, which nothing draws any more.
@@ -495,62 +543,107 @@ impl PaintTextures<'_, '_> {
 }
 
 impl TextureSource {
-	/// Whether the texture of this holds `next`, but for what a frame's
-	/// writes changed since.
-	fn becomes(&self, next: &Self) -> bool {
-		match (self, next) {
-			(Self::Frame(before), Self::Frame(frame)) => {
-				before.size() == frame.size()
-					&& frame.damage_since(before.revision()).is_some()
+	/// How far apart in pixels two placements of one path are still covered
+	/// alike, since one only scrolled is placed from its corner a rounding
+	/// error away.
+	const SAME_PLACE: f32 = 1. / 256.;
+
+	/// The part of the primitive the texture holds, from its corner.
+	fn bounds(&self) -> IRect {
+		match self {
+			Self::Coverage { bounds, .. } | Self::Picture { bounds, .. } => {
+				*bounds
 			}
-			_ => self == next,
 		}
 	}
 
-	/// The size and the pixels of its texture, straight rgba row by row.
-	fn pixels(&self, scratch: &mut PaintScratch) -> (UVec2, Vec<u8>) {
+	/// The regions to write where a texture of this becomes one of `next`,
+	/// `None` where it is another's.
+	fn damage(&self, next: &Self) -> Option<Vec<URect>> {
+		match (self, next) {
+			(
+				Self::Coverage {
+					commands,
+					transform,
+					style,
+					bounds,
+				},
+				Self::Coverage {
+					commands: next_commands,
+					transform: next_transform,
+					style: next_style,
+					bounds: next_bounds,
+				},
+			) => (bounds == next_bounds
+				&& style == next_style
+				&& transform[..4] == next_transform[..4]
+				&& transform[4..].iter().zip(&next_transform[4..]).all(
+					|(before, next)| (before - next).abs() < Self::SAME_PLACE,
+				) && commands == next_commands)
+				.then(Vec::new),
+			(
+				Self::Picture {
+					frame,
+					size,
+					bounds,
+				},
+				Self::Picture {
+					frame: next_frame,
+					size: next_size,
+					bounds: next_bounds,
+				},
+			) if size == next_size && bounds == next_bounds => {
+				let shown = IRect::from_corners(IVec2::ZERO, *size);
+				next_frame
+					.damage_since(frame.revision())?
+					.into_iter()
+					.map(|written| {
+						scale_damage(written, next_frame.size(), shown)
+							.intersect(*bounds)
+					})
+					.filter(|region| !region.is_empty())
+					.map(|region| {
+						URect::from_corners(
+							(region.min - bounds.min).as_uvec2(),
+							(region.max - bounds.min).as_uvec2(),
+						)
+					})
+					.collect::<Vec<_>>()
+					.xsome()
+			}
+			_ => None,
+		}
+	}
+
+	/// The pixels of the `region` of its texture, straight rgba row by row.
+	fn pixels(&self, region: URect, scratch: &mut PaintScratch) -> Vec<u8> {
+		let corner = self.bounds().min;
+		let region = IRect::from_corners(
+			region.min.as_ivec2() + corner,
+			region.max.as_ivec2() + corner,
+		);
 		match self {
 			Self::Coverage {
 				commands,
 				transform,
 				style,
-				bounds,
-			} => (
-				bounds.size().as_uvec2(),
-				scratch
-					.cover_path(*bounds, commands, transform, *style)
-					.iter()
-					.flat_map(|coverage| [255, 255, 255, *coverage])
-					.collect(),
-			),
-			Self::Frame(frame) => (frame.size(), frame.pixels().to_vec()),
-			Self::Scaled {
-				frame,
-				rect,
-				bounds,
-			} => (
-				bounds.size().as_uvec2(),
-				(bounds.min.y..bounds.max.y)
+				..
+			} => scratch
+				.cover_path(region, commands, transform, *style)
+				.iter()
+				.flat_map(|coverage| [255, 255, 255, *coverage])
+				.collect(),
+			Self::Picture { frame, size, .. } => {
+				let shown = IRect::from_corners(IVec2::ZERO, *size);
+				(region.min.y..region.max.y)
 					.flat_map(|y| {
-						(bounds.min.x..bounds.max.x).flat_map(move |x| {
-							picture_color(frame, *rect, IVec2::new(x, y)).0
+						(region.min.x..region.max.x).flat_map(move |x| {
+							picture_color(frame, shown, IVec2::new(x, y)).0
 						})
 					})
-					.collect(),
-			),
+					.collect()
+			}
 		}
-	}
-}
-
-/// `color` as the ui pipeline passes it through, its channels still encoded.
-fn encoded(color: Rgba8) -> LinearRgba {
-	let [red, green, blue, alpha] =
-		color.0.map(|channel| channel as f32 / 255.);
-	LinearRgba {
-		red,
-		green,
-		blue,
-		alpha,
 	}
 }
 
@@ -566,12 +659,10 @@ fn paper(surface: IRect, color: Rgba8) -> ExtractedUiNode {
 	)
 }
 
-/// The corner radii of `rect`, each held within half its shorter side as the
-/// rasterizer holds them.
+/// The corner radii of `rect`, held as the rasterizer holds them.
 fn rounded(radii: [f32; 4], rect: IRect) -> ResolvedBorderRadius {
-	let limit = rect.size().min_element().max(0) as f32 / 2.;
 	let [top_left, top_right, bottom_right, bottom_left] =
-		radii.map(|radius| Vec2::splat(radius.clamp(0., limit)));
+		hold_radii(radii, rect).map(Vec2::splat);
 	ResolvedBorderRadius {
 		top_left,
 		top_right,
@@ -601,7 +692,8 @@ fn box_node(
 		image: AssetId::default(),
 		clip: None,
 		item: ExtractedUiItem::Node {
-			color: encoded(color),
+			// still encoded, as the pipeline passes it through
+			color: LinearRgba::from_u8_array(color.0),
 			rect: Rect::from_corners(Vec2::ZERO, rect.size()),
 			atlas_scaling: None,
 			flip_x: false,
@@ -643,7 +735,7 @@ fn glyph_node(
 	color: Rgba8,
 ) -> ExtractedUiNode {
 	let cell = face.glyph_size().as_vec2();
-	let color = encoded(color);
+	let color = LinearRgba::from_u8_array(color.0);
 	let glyphs = text
 		.chars()
 		.enumerate()

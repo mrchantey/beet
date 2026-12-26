@@ -3,11 +3,14 @@
 //! [`Pointer*`](PointerDown) events.
 //!
 //! A driver, the terminal's bridge, a window or a panel's touch controller,
-//! writes bevy's [`CursorMoved`] and [`MouseButtonInput`] with the surface as
-//! their `window`, and nothing past it knows which it was. The position becomes
-//! the surface's own units ([`SurfaceMetrics::units_at`]) and resolves through
-//! [`SurfaceHit`], the scroll transform, clip and stacking order the paint
-//! applied, so a press lands where the paint drew.
+//! writes bevy's [`WindowEvent`] with the surface as its `window`
+//! ([`PointerWriter`]), and nothing past it knows which it was. That stream
+//! alone keeps a move and a press in the order they happened, so a press lands
+//! where the pointer was when the button went down, however far it went on
+//! before the frame. The position becomes the surface's own units
+//! ([`SurfaceMetrics::units_at`]) and resolves through [`SurfaceHit`], the
+//! scroll transform, clip and stacking order the paint applied, so a press
+//! lands where the paint drew.
 use crate::prelude::*;
 use beet_core::prelude::*;
 // bevy's same-named picking types arrive through `beet_core::prelude` under
@@ -15,17 +18,106 @@ use beet_core::prelude::*;
 use crate::prelude::Pointer;
 use crate::prelude::PointerOut;
 use crate::prelude::PointerOver;
+use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::mouse::MouseButton;
 use bevy::input::mouse::MouseButtonInput;
+use bevy::input::mouse::MouseWheel;
 use bevy::math::IVec2;
-use bevy_window::CursorLeft;
+use bevy::math::Vec2;
 use bevy_window::CursorMoved;
+use bevy_window::WindowEvent;
 
 /// How far in css px a pointer may stray from where it pressed and still
 /// complete the press where it landed, as a hand on a mouse or a finger on
 /// glass does: within a terminal's cell, a few pixels on a panel.
 const PRESS_SLOP_PX: f32 = 4.;
+
+/// Writes what a surface's pointer did as a window does: each message in the
+/// stream of its own kind, and in the [`WindowEvent`] keeping their order.
+#[derive(SystemParam)]
+pub struct PointerWriter<'w> {
+	events: MessageWriter<'w, WindowEvent>,
+	moves: MessageWriter<'w, CursorMoved>,
+	buttons: MessageWriter<'w, MouseButtonInput>,
+	wheels: MessageWriter<'w, MouseWheel>,
+}
+
+impl PointerWriter<'_> {
+	/// The pointer of `surface` moved to `position`, in its logical pixels, a
+	/// terminal's cells.
+	pub fn moved(&mut self, surface: Entity, position: Vec2) -> &mut Self {
+		let moved = CursorMoved {
+			window: surface,
+			position,
+			delta: None,
+		};
+		self.events.write(moved.clone().into());
+		self.moves.write(moved);
+		self
+	}
+
+	/// The pointer of `surface` pressed or released `button`.
+	pub fn button(
+		&mut self,
+		surface: Entity,
+		button: MouseButton,
+		state: ButtonState,
+	) -> &mut Self {
+		let button = MouseButtonInput {
+			button,
+			state,
+			window: surface,
+		};
+		self.events.write(button.into());
+		self.buttons.write(button);
+		self
+	}
+
+	/// The wheel turned over the surface `wheel` names.
+	pub fn wheel(&mut self, wheel: MouseWheel) -> &mut Self {
+		self.events.write(wheel.into());
+		self.wheels.write(wheel);
+		self
+	}
+}
+
+/// One thing a surface's pointer did, told to the surface in the order it
+/// happened, so what follows a press by position, a scrollbar's thumb or a
+/// slider's, reads each where it was.
+#[derive(Debug, Clone, EntityEvent)]
+pub(crate) struct PointerChanged {
+	/// The surface the pointer is on.
+	#[event_target]
+	pub surface: Entity,
+	/// Where the pointer was, in the surface's units.
+	pub position: IVec2,
+	pub change: PointerChange,
+}
+
+impl PointerChanged {
+	/// The `change` of a pointer at `position`, its surface deferred.
+	fn new(
+		position: IVec2,
+		change: PointerChange,
+	) -> impl FnOnce(Entity) -> Self {
+		move |surface| Self {
+			surface,
+			position,
+			change,
+		}
+	}
+}
+
+/// What a pointer did, see [`PointerChanged`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PointerChange {
+	Moved,
+	/// The primary button went down.
+	Pressed,
+	/// The primary button went up.
+	Released,
+}
 
 /// The press a surface's pointer holds.
 #[derive(Debug, Clone, Copy)]
@@ -36,8 +128,9 @@ pub(crate) struct HeldPress {
 	target: Entity,
 }
 
-/// ECS system: dispatch [`Pointer*`](PointerDown) events from each surface's
-/// cursor and buttons, maintaining its [`Pointer`].
+/// ECS system: dispatch [`PointerChanged`] and the
+/// [`Pointer*`](PointerDown) events from each surface's cursor and buttons,
+/// maintaining its [`Pointer`].
 ///
 /// A move updates the hover (firing [`PointerOver`] and [`PointerOut`] on enter
 /// and leave) and the primary button fires [`PointerDown`] and [`PointerUp`] on
@@ -50,9 +143,7 @@ pub(crate) struct HeldPress {
 /// opening), and a stationary click is one target. A release elsewhere (a drag)
 /// re-resolves under the cursor.
 pub(crate) fn pointer_input(
-	mut cursor: MessageReader<CursorMoved>,
-	mut left: MessageReader<CursorLeft>,
-	mut buttons: MessageReader<MouseButtonInput>,
+	mut events: MessageReader<WindowEvent>,
 	hit: SurfaceHit,
 	surfaces: SurfaceContexts,
 	entities: Query<Entity>,
@@ -63,71 +154,105 @@ pub(crate) fn pointer_input(
 	// state outside the world outlives the surface it belongs to, so a closed
 	// session (an ssh client disconnecting) is pruned by hand
 	pressed.retain(|surface, _| entities.contains(*surface));
+	// where each pointer went in these events, its `Pointer` told as they apply
+	let mut moved_to = HashMap::<Entity, IVec2>::default();
 
-	for moved in cursor.read() {
-		let surface = moved.window;
-		let (Ok(mut pointer), Some(context)) =
-			(pointers.get_mut(surface), surfaces.get(surface))
-		else {
-			continue;
-		};
-		let point = context.metrics.units_at(moved.position);
-		pointer.position = Some(point.as_vec2());
-		let target = hit.entity_at(surface, point);
-		hover(&mut commands, &mut pointer, surface, target);
-	}
-
-	// a cursor off the surface is over nothing on it
-	for left in left.read() {
-		if let Ok(mut pointer) = pointers.get_mut(left.window) {
-			hover(&mut commands, &mut pointer, left.window, None);
-		}
-	}
-
-	// a button lands where its surface's pointer last was
-	for button in buttons
-		.read()
-		.filter(|button| button.button == MouseButton::Left)
-	{
-		let surface = button.window;
-		let (Some(point), Some(context)) = (
-			pointers
-				.get(surface)
-				.ok()
-				.and_then(|pointer| pointer.position)
-				.map(|position| position.as_ivec2()),
-			surfaces.get(surface),
-		) else {
-			continue;
-		};
-		match button.state {
-			ButtonState::Pressed => {
-				let Some(target) = hit.entity_at(surface, point) else {
-					continue;
-				};
-				pressed.insert(surface, HeldPress { point, target });
-				commands.entity(target).trigger(PointerDown::new(surface));
-			}
-			ButtonState::Released => {
-				let slop = context.metrics.size.x.quantize(PRESS_SLOP_PX);
-				// the held press completes where it landed; a drag, or a
-				// pressed entity gone since, re-resolves under the cursor
-				let held = pressed
-					.remove(&surface)
-					.filter(|held| {
-						let strayed = (held.point - point).abs();
-						strayed.max_element() <= slop
-							&& entities.contains(held.target)
-					})
-					.map(|held| held.target);
-				let Some(target) =
-					held.or_else(|| hit.entity_at(surface, point))
+	for event in events.read() {
+		match event {
+			WindowEvent::CursorMoved(moved) => {
+				let surface = moved.window;
+				let (Ok(mut pointer), Some(context)) =
+					(pointers.get_mut(surface), surfaces.get(surface))
 				else {
 					continue;
 				};
-				commands.entity(target).trigger(PointerUp::new(surface));
+				let position = context.metrics.units_at(moved.position);
+				moved_to.insert(surface, position);
+				commands.entity(surface).try_trigger_target(
+					PointerChanged::new(position, PointerChange::Moved),
+				);
+				let target = hit.entity_at(surface, position);
+				hover(&mut commands, &mut pointer, surface, target);
 			}
+			// a cursor off the surface is over nothing on it
+			WindowEvent::CursorLeft(left) => {
+				if let Ok(mut pointer) = pointers.get_mut(left.window) {
+					hover(&mut commands, &mut pointer, left.window, None);
+				}
+			}
+			WindowEvent::MouseButtonInput(button)
+				if button.button == MouseButton::Left =>
+			{
+				let surface = button.window;
+				let (Ok(pointer), Some(context)) =
+					(pointers.get(surface), surfaces.get(surface))
+				else {
+					continue;
+				};
+				let Some(point) = moved_to
+					.get(&surface)
+					.copied()
+					.or(pointer.position.map(|position| position.as_ivec2()))
+				else {
+					continue;
+				};
+				let change = match button.state {
+					ButtonState::Pressed => PointerChange::Pressed,
+					ButtonState::Released => PointerChange::Released,
+				};
+				commands
+					.entity(surface)
+					.try_trigger_target(PointerChanged::new(point, change));
+				match button.state {
+					ButtonState::Pressed => {
+						let Some(target) = hit.entity_at(surface, point) else {
+							continue;
+						};
+						pressed.insert(surface, HeldPress { point, target });
+						commands
+							.entity(target)
+							.trigger(PointerDown::new(surface));
+					}
+					ButtonState::Released => {
+						let slop =
+							context.metrics.size.x.quantize(PRESS_SLOP_PX);
+						// the held press completes where it landed; a drag, or
+						// a pressed entity gone since, re-resolves under the
+						// cursor
+						let held = pressed
+							.remove(&surface)
+							.filter(|held| {
+								let strayed = (held.point - point).abs();
+								strayed.max_element() <= slop
+									&& entities.contains(held.target)
+							})
+							.map(|held| held.target);
+						let Some(target) =
+							held.or_else(|| hit.entity_at(surface, point))
+						else {
+							continue;
+						};
+						commands
+							.entity(target)
+							.trigger(PointerUp::new(surface));
+					}
+				}
+			}
+			_ => {}
 		}
+	}
+}
+
+/// Observer: places a surface's [`Pointer`] where it just moved to, so what a
+/// press or a release triggers next reads where that one was.
+pub(crate) fn place_pointer(
+	ev: On<PointerChanged>,
+	mut pointers: Query<&mut Pointer>,
+) {
+	if ev.change == PointerChange::Moved
+		&& let Ok(mut pointer) = pointers.get_mut(ev.surface)
+	{
+		pointer.position = Some(ev.position.as_vec2());
 	}
 }
 

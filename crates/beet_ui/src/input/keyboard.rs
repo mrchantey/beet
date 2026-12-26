@@ -132,7 +132,7 @@ fn chord_key(code: KeyCode) -> Option<SmolStr> {
 }
 
 /// The press and release of a paste of `text` into the surface `window`.
-#[cfg(feature = "tui")]
+#[cfg(any(feature = "tui", feature = "window"))]
 pub(crate) fn paste_inputs(text: &str, window: Entity) -> [KeyboardInput; 2] {
 	[ButtonState::Pressed, ButtonState::Released].map(|state| KeyboardInput {
 		key_code: KeyCode::Paste,

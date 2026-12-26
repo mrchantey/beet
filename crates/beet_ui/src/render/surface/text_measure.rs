@@ -63,34 +63,65 @@ pub enum BitmapFace {
 }
 
 impl BitmapFace {
+	/// How many printable ASCII characters there are, the first of
+	/// [`Self::GLYPHS`].
+	const ASCII: usize = 95;
+
+	/// The shapes a document's markers draw, which the packed glyphs lack: each
+	/// says whether it inks a pixel by its center from the cell's middle at
+	/// x-height, given half the x-height, a marker's extent about it.
+	const SHAPES: [(char, fn(Vec2, f32) -> bool); 9] = [
+		// a bullet, `•`
+		('\u{2022}', |place, half| place.length() <= half * 0.75),
+		// a light horizontal line, `─`, across the whole cell
+		('\u{2500}', |place, _| ops::floor(place.y + 0.5) == 0.),
+		// a light vertical line, `│`, down the whole cell
+		('\u{2502}', |place, _| ops::floor(place.x + 0.5) == 0.),
+		// a full block, `█`
+		('\u{2588}', |_, _| true),
+		// a left half block, `▌`
+		('\u{258C}', |place, _| place.x < 0.),
+		// a heavy horizontal line, `━`, a slider's filled track
+		('\u{2501}', |place, _| ops::floor(place.y / 3. + 0.5) == 0.),
+		// a filled circle, `●`, a slider's thumb
+		('\u{25CF}', |place, half| place.length() <= half),
+		// a small right-pointing triangle, `▸`
+		('\u{25B8}', |place, half| {
+			place.x >= -half * 0.6
+				&& place.y.abs() <= (half * 0.6 - place.x) * 0.66
+		}),
+		// a small down-pointing triangle, `▾`
+		('\u{25BE}', |place, half| {
+			place.y >= -half * 0.6
+				&& place.x.abs() <= (half * 0.6 - place.y) * 0.66
+		}),
+	];
+
 	/// Every character the face has a glyph of: its printable ASCII, then the
 	/// shapes a document's markers draw.
-	pub const GLYPHS: [char; 104] = {
-		let shapes = [
-			'\u{2022}', '\u{2500}', '\u{2502}', '\u{2588}', '\u{258C}',
-			'\u{2501}', '\u{25CF}', '\u{25B8}', '\u{25BE}',
-		];
-		let mut glyphs = [' '; 104];
+	pub const GLYPHS: [char; Self::ASCII + Self::SHAPES.len()] = {
+		let mut glyphs = [' '; Self::ASCII + Self::SHAPES.len()];
 		let mut index = 0;
 		while index < glyphs.len() {
-			glyphs[index] = match index < 95 {
+			glyphs[index] = match index < Self::ASCII {
 				true => (b' ' + index as u8) as char,
-				false => shapes[index - 95],
+				false => Self::SHAPES[index - Self::ASCII].0,
 			};
 			index += 1;
 		}
 		glyphs
 	};
 
-	/// Where `ch`'s glyph is in [`Self::GLYPHS`], `?` for every character the
-	/// face lacks.
+	/// Where `ch`'s glyph is in [`Self::GLYPHS`], that of `?` for every
+	/// character the face lacks.
 	pub fn glyph_index(&self, ch: char) -> usize {
 		match ch {
-			' '..='~' => Self::index(ch) as usize,
-			_ => Self::GLYPHS
+			' '..='~' => ch as usize - ' ' as usize,
+			_ => Self::SHAPES
 				.iter()
-				.position(|glyph| *glyph == ch)
-				.unwrap_or(Self::index('?') as usize),
+				.position(|(shape, _)| *shape == ch)
+				.map(|index| Self::ASCII + index)
+				.unwrap_or('?' as usize - ' ' as usize),
 		}
 	}
 
@@ -115,25 +146,22 @@ impl BitmapFace {
 		}
 	}
 
-	/// The atlas index of `ch`, its printable ASCII from the space, `?` for
-	/// every character the face lacks.
-	fn index(ch: char) -> u32 {
-		match ch {
-			' '..='~' => ch as u32 - ' ' as u32,
-			_ => '?' as u32 - ' ' as u32,
-		}
-	}
-
 	/// Whether `ch`'s glyph inks the pixel at `x`, `y` of its cell.
 	pub fn inks(&self, ch: char, x: u32, y: u32) -> bool {
 		let size = self.glyph_size();
 		if x >= size.x || y >= size.y {
 			return false;
 		}
-		if let Some(inked) = self.shape_inks(ch, x, y) {
-			return inked;
+		let index = self.glyph_index(ch);
+		if let Some(shape) = index.checked_sub(Self::ASCII) {
+			let (_, inks) = Self::SHAPES[shape];
+			let cell = size.as_vec2();
+			let middle =
+				Vec2::new(cell.x / 2., self.baseline() as f32 - cell.y / 4.);
+			let center = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+			return inks(center - middle, cell.y / 5.);
 		}
-		let index = Self::index(ch);
+		let index = index as u32;
 		let row_bytes = (size.x * 16).div_ceil(8);
 		let px = (index % 16) * size.x + x;
 		let py = (index / 16) * size.y + y;
@@ -141,47 +169,7 @@ impl BitmapFace {
 			.get((py * row_bytes + px / 8) as usize)
 			.is_some_and(|byte| byte >> (7 - px % 8) & 1 == 1)
 	}
-
-	/// Whether the pixel at `x`, `y` is inked for one of the geometric glyphs
-	/// a document's markers draw and the ASCII atlas lacks, drawn from its
-	/// shape about the cell's middle, or `None` for any other character.
-	fn shape_inks(&self, ch: char, x: u32, y: u32) -> Option<bool> {
-		let size = self.glyph_size().as_vec2();
-		// the pixel's center against the cell's center at x-height
-		let middle =
-			Vec2::new(size.x / 2., self.baseline() as f32 - size.y / 4.);
-		let at = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - middle;
-		// half the x-height, the extent of a marker about its middle
-		let half = size.y / 5.;
-		let inked = match ch {
-			// a bullet, `•`
-			'\u{2022}' => at.length() <= half * 0.75,
-			// a light horizontal line, `─`, across the whole cell
-			'\u{2500}' => ops::floor(at.y + 0.5) == 0.,
-			// a light vertical line, `│`, down the whole cell
-			'\u{2502}' => ops::floor(at.x + 0.5) == 0.,
-			// a full block, `█`
-			'\u{2588}' => true,
-			// a left half block, `▌`
-			'\u{258C}' => at.x < 0.,
-			// a heavy horizontal line, `━`, a slider's filled track
-			'\u{2501}' => ops::floor(at.y / 3. + 0.5) == 0.,
-			// a filled circle, `●`, a slider's thumb
-			'\u{25CF}' => at.length() <= half,
-			// a small right-pointing triangle, `▸`
-			'\u{25B8}' => {
-				at.x >= -half * 0.6 && at.y.abs() <= (half * 0.6 - at.x) * 0.66
-			}
-			// a small down-pointing triangle, `▾`
-			'\u{25BE}' => {
-				at.y >= -half * 0.6 && at.x.abs() <= (half * 0.6 - at.y) * 0.66
-			}
-			_ => return None,
-		};
-		Some(inked)
-	}
 }
-
 
 #[cfg(test)]
 mod test {
@@ -214,8 +202,7 @@ mod test {
 	/// The markers a document draws are drawn from their shapes, never `?`.
 	#[beet_core::test]
 	fn draws_marker_shapes() {
-		for ch in ['•', '─', '━', '●', '│', '█', '▌', '▸', '▾']
-		{
+		for ch in BitmapFace::GLYPHS.into_iter().skip(BitmapFace::ASCII) {
 			let index = BitmapFace::Fixed10x20.glyph_index(ch);
 			BitmapFace::GLYPHS[index].xpect_eq(ch);
 			glyph(ch).contains('#').xpect_true();

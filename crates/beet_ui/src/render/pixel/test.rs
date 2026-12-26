@@ -52,7 +52,7 @@ fn painted_texts(world: &World, root: Entity) -> Vec<String> {
 	world
 		.get::<PixelBuffer>(root)
 		.unwrap()
-		.painted()
+		.display_list()
 		.unwrap()
 		.paints()
 		.filter_map(|paint| match &paint.primitive {
@@ -274,6 +274,7 @@ fn busy_page(world: &mut World) -> Entity {
 				<tr><td>"a"</td><td>"b"</td></tr>
 			</table>
 			<input type="checkbox"/>
+			<input value="seed"/>
 			<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>
 		</main>
 	})
@@ -308,6 +309,15 @@ fn every_change_reaches_a_still_page() {
 			.iter(world)
 			.find(|(_, element)| element.tag() == tag)
 			.map(|(entity, _)| entity)
+			.unwrap()
+	}
+	/// The one authored `value` attribute, and the field it is on.
+	fn authored_value(world: &mut World) -> (Entity, Entity) {
+		world
+			.query::<(Entity, &Attribute, &AttributeOf)>()
+			.iter(world)
+			.find(|(_, attribute, _)| attribute.as_str() == "value")
+			.map(|(entity, _, field)| (entity, field.get()))
 			.unwrap()
 	}
 	let changes: Vec<(&str, fn(&mut World, Entity))> = vec![
@@ -362,6 +372,36 @@ fn every_change_reaches_a_still_page() {
 				.unwrap()
 				.resize(UVec2::new(240, 1000));
 		}),
+		("authored value", |world, _| {
+			let (attribute, _) = authored_value(world);
+			world.entity_mut(attribute).insert(Value::str("grown"));
+		}),
+		("typed value", |world, _| {
+			let (_, field) = authored_value(world);
+			world.entity_mut(field).insert(Value::str("typed"));
+		}),
+		("scroll container", |world, _| {
+			let list = tagged(world, "ul");
+			world
+				.entity_mut(list)
+				.insert(Classes::new(["tinted", "scroller"]));
+		}),
+		("scrolled", |world, _| {
+			let list = tagged(world, "ul");
+			world.entity_mut(list).insert(ScrollPosition {
+				offset: IVec2::new(0, 10),
+				..default()
+			});
+		}),
+		("scrolled padding", |world, _| {
+			let list = tagged(world, "ul");
+			world
+				.entity_mut(list)
+				.insert(Classes::new(["tinted", "scroller", "padded"]));
+		}),
+		("scale", |world, root| {
+			world.entity_mut(root).insert(PixelBuffer::metrics(2.));
+		}),
 		("picture", |world, _| {
 			let details = tagged(world, "details");
 			world
@@ -407,10 +447,10 @@ fn every_change_reaches_a_still_page() {
 	let mut world = world(vec![
 		Rule::class("tinted")
 			.with_value(BackgroundColor, Color::srgb(0.2, 0.4, 0.9)),
-		// the color a subject's cursor takes, white on this white page else
-		Rule::new()
-			.with_selector(Selector::tag("details"))
-			.with_value(ForegroundColor, Color::srgb(0.1, 0.1, 0.1)),
+		Rule::class("scroller")
+			.with_value(Height, Length::Px(30.))
+			.with_value(OverflowYProp, Overflow::Scroll),
+		Rule::class("padded").with_value(Padding, Spacing::all(Length::Px(8.))),
 	]);
 	let root = busy_page(&mut world);
 	for (name, change) in changes {
@@ -427,6 +467,29 @@ fn every_change_reaches_a_still_page() {
 		world.run_system_cached::<(), _, _>(layout_nodes).unwrap();
 		world.run_system_cached::<(), _, _>(paint_pixels).unwrap();
 		(name, raster(&world, root) == gated).xpect_eq((name, true));
+	}
+}
+
+/// A still page handed to another painter is listed for it on the next frame,
+/// and painted again as it is handed back.
+#[beet_core::test]
+fn a_still_page_changes_painter() {
+	let mut world = world(vec![]);
+	let root = busy_page(&mut world);
+	for _ in 0..4 {
+		world.run_schedule(PostParseTree);
+	}
+	let still = raster(&world, root);
+	for is_rastered in [false, true] {
+		world
+			.get_mut::<PixelBuffer>(root)
+			.unwrap()
+			.set_rastered(is_rastered);
+		world.run_schedule(PostParseTree);
+		let buffer = world.get::<PixelBuffer>(root).unwrap();
+		buffer.display_list().is_some().xpect_true();
+		buffer.bytes().is_empty().xpect_eq(!is_rastered);
+		(raster(&world, root) == still).xpect_true();
 	}
 }
 
@@ -608,7 +671,7 @@ fn a_picture_grows_with_the_scale() {
 		world
 			.get::<PixelBuffer>(root)
 			.unwrap()
-			.painted()
+			.display_list()
 			.unwrap()
 			.paints()
 			.find_map(|paint| match &paint.primitive {
@@ -760,6 +823,29 @@ fn a_page_bound_late_is_styled_for_its_surface() {
 		world.run_schedule(PostParseTree);
 		painted_texts(&world, surface).xpect_eq(vec!["Bound".to_string()]);
 		raster(&world, surface)
+	});
+	(early == late).xpect_true();
+}
+
+/// A tree styled before its root is a surface takes that surface's medium as
+/// it becomes one.
+#[beet_core::test]
+fn a_root_made_a_surface_late_is_styled_for_it() {
+	let [early, late] = [false, true].map(|is_late| {
+		let mut world = world(vec![]);
+		let root = world
+			.spawn(Classes::new([classes::PAGE]))
+			.with_child(rsx! { <main><h1>"Bound"</h1></main> })
+			.id();
+		if is_late {
+			world.run_schedule(PostParseTree);
+		}
+		world
+			.entity_mut(root)
+			.insert(PixelBuffer::new(UVec2::new(240, 60), PixelFormat::Rgb888));
+		world.run_schedule(PostParseTree);
+		painted_texts(&world, root).xpect_eq(vec!["Bound".to_string()]);
+		raster(&world, root)
 	});
 	(early == late).xpect_true();
 }

@@ -576,6 +576,15 @@ impl CharcellQuery<'_, '_> {
 			transition,
 			(kitty, aspect, drawing, picture, subject),
 		) = self.nodes.get(entity)?;
+		// a text field a page drawn once shows, or one no update has reached
+		// yet, holds its authored value until something edits it
+		let value = value.or_else(|| {
+			if element?.tag() != "input" || marker.is_some() {
+				return None;
+			}
+			let view = self.elements.get(entity).ok()?;
+			view.attribute("value").map(|attribute| attribute.value)
+		});
 		Ok(CharcellNodeData {
 			intrinsic_size,
 			layout_rect,

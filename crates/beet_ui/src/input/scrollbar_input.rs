@@ -4,6 +4,8 @@
 //! The geometry it acts on is the paint's own, `scrollbar_geometry`, so a press
 //! lands on the bar that was drawn, and a press outside every gutter is left to
 //! [`pointer_input`].
+use super::pointer_input::PointerChange;
+use super::pointer_input::PointerChanged;
 use crate::prelude::*;
 use crate::render::layout::AxisBar;
 use crate::render::layout::CharcellQuery;
@@ -14,11 +16,7 @@ use crate::render::layout::scrollbar_geometry;
 use beet_core::prelude::*;
 // bevy's same-named types arrive through `beet_core::prelude` under
 // `bevy_default`
-use crate::prelude::Pointer;
 use crate::prelude::ScrollPosition;
-use bevy::input::ButtonState;
-use bevy::input::mouse::MouseButton;
-use bevy::input::mouse::MouseButtonInput;
 use bevy::math::IVec2;
 
 /// The two scroll axes a scrollbar drives.
@@ -51,7 +49,7 @@ struct ScrollbarHit {
 }
 
 /// An in-progress thumb drag, persisted across frames (press → move → release)
-/// as the [`scrollbar_input`] system's `Local` state.
+/// as the [`scrollbar_input`] observer's `Local` state.
 pub(crate) struct ScrollbarDrag {
 	container: Entity,
 	axis: ScrollAxis,
@@ -202,18 +200,16 @@ fn set_axis_offset(offset: &mut IVec2, axis: ScrollAxis, value: i32) {
 	}
 }
 
-/// ECS system: drive a container's scroll from mouse interaction with its
+/// Observer: drive a container's scroll from mouse interaction with its
 /// scrollbar, like a browser: click the track to page toward the click, drag the
 /// thumb to scroll proportionally.
 ///
-/// Sits alongside [`scroll_input`] (wheel/keys), after [`pointer_input`] has
-/// placed the pointer. A press in a gutter pages or begins a thumb drag; a move
-/// while dragging maps the pointer to a clamped offset; a release ends the drag. A press outside every
-/// gutter is ignored here and falls through to the normal pointer hit-test.
+/// Sits alongside [`scroll_input`] (wheel/keys). A press in a gutter pages or
+/// begins a thumb drag; a move while dragging maps the pointer to a clamped
+/// offset; a release ends the drag. A press outside every gutter is ignored here
+/// and falls through to the normal pointer hit-test.
 pub(crate) fn scrollbar_input(
-	mut buttons: MessageReader<MouseButtonInput>,
-	pointers: Query<&Pointer>,
-	moved: Query<(Entity, &Pointer), Changed<Pointer>>,
+	ev: On<PointerChanged>,
 	// the hit-test reads ScrollPosition (via CharcellQuery), so it cannot coexist
 	// with the mutable write query; a ParamSet keeps the accesses disjoint.
 	mut params: ParamSet<(
@@ -225,51 +221,28 @@ pub(crate) fn scrollbar_input(
 	// another's scrollbar.
 	mut drag: Local<HashMap<Entity, ScrollbarDrag>>,
 ) {
-	// per-surface state outside the world outlives the surface it belongs to, so
-	// a closed session (an ssh client disconnecting) is pruned by hand.
-	drag.retain(|surface, _| surfaces.contains(*surface));
-	// phase 1 (read-only hit-test): collect the offset writes this frame implies.
-	let mut writes = Vec::<ScrollWrite>::new();
-	{
-		let hit_test = params.p0();
+	let surface = ev.surface;
+	let write = match ev.change {
 		// a move while dragging maps the cursor along the track to a scroll offset.
-		for (surface, pointer) in moved.iter() {
-			let Some(position) = pointer.position else {
-				continue;
-			};
-			let Some(state) = drag.get(&surface) else {
-				continue;
-			};
-			let Some(bar) = hit_test.bar(surface, state.container, state.axis)
-			else {
-				continue;
-			};
-			let along = axis_offset(position.as_ivec2(), state.axis);
-			writes.push(ScrollWrite::Set {
+		PointerChange::Moved => drag.get(&surface).and_then(|state| {
+			let bar = params.p0().bar(surface, state.container, state.axis)?;
+			let along = axis_offset(ev.position, state.axis);
+			Some(ScrollWrite::Set {
 				container: state.container,
 				axis: state.axis,
 				offset: bar.offset_at(along, state.grab),
-			});
-		}
-		for button in buttons
-			.read()
-			.filter(|button| button.button == MouseButton::Left)
-		{
-			let surface = button.window;
-			match button.state {
-				ButtonState::Pressed => {
-					let Some(position) = pointers
-						.get(surface)
-						.ok()
-						.and_then(|pointer| pointer.position)
-					else {
-						continue;
-					};
-					let Some(hit) =
-						hit_test.hit_surface(surface, position.as_ivec2())
-					else {
-						continue;
-					};
+			})
+		}),
+		PointerChange::Pressed => {
+			// per-surface state outside the world outlives the surface it belongs
+			// to, so a closed session (an ssh client disconnecting) is pruned by
+			// hand.
+			drag.retain(|surface, _| surfaces.contains(*surface));
+			params
+				.p0()
+				.hit_surface(surface, ev.position)
+				.and_then(|hit| {
+					let page = hit.bar.track_len as i32;
 					match hit.region {
 						ScrollbarRegion::Thumb { grab } => {
 							drag.insert(surface, ScrollbarDrag {
@@ -277,40 +250,34 @@ pub(crate) fn scrollbar_input(
 								axis: hit.axis,
 								grab,
 							});
+							None
 						}
 						// click the track to page one scrollport toward the click.
 						ScrollbarRegion::PageBackward => {
-							writes.push(ScrollWrite::page(
-								&hit,
-								-(hit.bar.track_len as i32),
-							));
+							Some(ScrollWrite::page(&hit, -page))
 						}
 						ScrollbarRegion::PageForward => {
-							writes.push(ScrollWrite::page(
-								&hit,
-								hit.bar.track_len as i32,
-							));
+							Some(ScrollWrite::page(&hit, page))
 						}
 					}
-				}
-				// any release ends this surface's drag (clamp settles it).
-				ButtonState::Released => {
-					drag.remove(&surface);
-				}
-			}
+				})
 		}
-	}
-
-	// phase 2 (mutable): apply the collected offset writes.
+		// a release ends this surface's drag (clamp settles it).
+		PointerChange::Released => {
+			drag.remove(&surface);
+			None
+		}
+	};
+	let Some(write) = write else {
+		return;
+	};
 	let mut scrolls = params.p1();
-	for write in writes {
-		let Ok(mut scroll) = scrolls.get_mut(write.container()) else {
-			continue;
-		};
-		let next = write.resolve(scroll.offset);
-		if next != scroll.offset {
-			scroll.offset = next;
-		}
+	let Ok(mut scroll) = scrolls.get_mut(write.container()) else {
+		return;
+	};
+	let next = write.resolve(scroll.offset);
+	if next != scroll.offset {
+		scroll.offset = next;
 	}
 }
 

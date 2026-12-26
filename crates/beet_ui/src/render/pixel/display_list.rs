@@ -236,7 +236,7 @@ impl Paint {
 
 /// The pixels of `rect` showing any of `written`, part of a picture `size`
 /// large drawn over it.
-fn scale_damage(written: URect, size: UVec2, rect: IRect) -> IRect {
+pub(crate) fn scale_damage(written: URect, size: UVec2, rect: IRect) -> IRect {
 	let extent = rect.size().as_uvec2();
 	let start = written.min * extent / size;
 	let end = UVec2::new(
