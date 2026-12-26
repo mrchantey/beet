@@ -1053,6 +1053,20 @@ impl RuntimeRecords {
 		}))
 	}
 
+	/// The bytes of the record `write` puts, none where it removes one.
+	///
+	/// ## Errors
+	/// Errors where they are more than one record may be.
+	pub(crate) fn check_size(write: &TableWrite) -> Result<usize> {
+		let TableWrite::Put { row, .. } = write else {
+			return 0.xok();
+		};
+		match MediaType::Json.serialize(row.row())?.len() {
+			size if size > Self::MAX_RECORD => Err(Self::too_large(size)),
+			size => size.xok(),
+		}
+	}
+
 	/// The refusal of a record of `size` bytes.
 	pub(super) fn too_large(size: usize) -> BevyError {
 		bevyhow!(

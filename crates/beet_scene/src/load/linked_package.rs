@@ -313,11 +313,10 @@ impl LinkedPackage {
 		entry: &FwdPath,
 		cache: BlobCache,
 	) -> Result<Self> {
-		let parsers = world
-			.with(|world: &mut World| DocParsers::of(world).clone())
-			.await;
 		let pds = PackageLoader::writable_pds(source)?;
-		let compiler = PackageCompiler::new(parsers, pds);
+		let compiler = world
+			.with(|world: &mut World| PackageCompiler::of_world(world, pds))
+			.await;
 		let entry = compiler.entry_of(source, entry).await?;
 		SourceCompile::new(compiler, source.clone(), entry, cache)
 			.link()
@@ -939,7 +938,7 @@ pub(crate) fn load_located_scenes(
 		.into_iter()
 		.filter_map(|document| {
 			let path = document.fwd_path().ok()?;
-			registry.is_a_package_document(&path).then_some(())?;
+			registry.is_awaited(&path).then_some(())?;
 			let (owner, document) = linked.locate(document).ok()?;
 			let (path, _) = owner.package().scene(&document).ok()?;
 			(owner, path).xsome()

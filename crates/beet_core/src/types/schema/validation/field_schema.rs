@@ -119,24 +119,18 @@ impl ValueSchema {
 	/// [`Optional`](Self::Optional) to one that is neither.
 	///
 	/// Still a [`Ref`](Self::Ref) where nothing in hand resolves it, or where
-	/// it reaches only itself, ie `a` naming an optional `a`.
+	/// it reaches only itself ([`SchemaLookup::Cyclic`]).
 	pub fn through_references<'a>(
 		&'a self,
 		resolver: SchemaResolver<'a>,
 	) -> &'a ValueSchema {
 		let mut current = self;
-		let mut followed = Vec::new();
 		loop {
 			current = match current {
 				ValueSchema::Optional(inner) => inner,
-				ValueSchema::Ref(reference)
-					if !followed.contains(&reference) =>
-				{
+				ValueSchema::Ref(reference) => {
 					match resolver.follow(reference) {
-						Some(target) => {
-							followed.push(reference);
-							target
-						}
+						Some(target) => target,
 						None => return current,
 					}
 				}

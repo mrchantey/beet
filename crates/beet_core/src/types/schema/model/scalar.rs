@@ -318,6 +318,9 @@ pub enum StringConstraint {
 		/// What to do if the string is too long.
 		behavior: ConstraintBehavior,
 	},
+	/// The most the string holds in graphemes and in bytes, as a lexicon
+	/// counts them.
+	Limit(TextLimit),
 	/// String must look like an email address.
 	Email,
 	/// String must parse as `format`, one of the AT Protocol's string formats.
@@ -344,6 +347,14 @@ pub enum StringFormat {
 	Tid,
 	/// A record key, `record-key`.
 	RecordKey,
+	/// An address of any scheme, `uri`.
+	Uri,
+	/// An account's name, a domain, `handle`.
+	Handle,
+	/// An account by its did or its handle, `at-identifier`.
+	AtIdentifier,
+	/// A language tag, ie `en-AU`, `language`.
+	Language,
 }
 
 impl StringFormat {
@@ -357,6 +368,10 @@ impl StringFormat {
 			Self::Cid => "cid",
 			Self::Tid => "tid",
 			Self::RecordKey => "record-key",
+			Self::Uri => "uri",
+			Self::Handle => "handle",
+			Self::AtIdentifier => "at-identifier",
+			Self::Language => "language",
 		}
 	}
 
@@ -371,6 +386,10 @@ impl StringFormat {
 			Self::Cid,
 			Self::Tid,
 			Self::RecordKey,
+			Self::Uri,
+			Self::Handle,
+			Self::AtIdentifier,
+			Self::Language,
 		]
 		.into_iter()
 		.find(|format| format.as_str() == name)
@@ -389,7 +408,67 @@ impl StringFormat {
 			Self::Cid => Cid::parse(text).map(|_| ()),
 			Self::Tid => Tid::parse(text).map(|_| ()),
 			Self::RecordKey => Rkey::parse(text).map(|_| ()),
+			Self::Uri => Self::refuse_unless(Self::is_uri(text)),
+			Self::Handle => Self::refuse_unless(Self::is_handle(text)),
+			Self::AtIdentifier if text.starts_with("did:") => {
+				Self::Did.check(text)
+			}
+			Self::AtIdentifier => Self::Handle.check(text),
+			Self::Language => Self::refuse_unless(Self::is_language(text)),
 		}
+	}
+
+	fn refuse_unless(is_valid: bool) -> Result {
+		match is_valid {
+			true => OK,
+			false => bevybail!("it is not written as one"),
+		}
+	}
+
+	/// A scheme, a colon and something after it, with no whitespace.
+	fn is_uri(text: &str) -> bool {
+		text.split_once(':').is_some_and(|(scheme, rest)| {
+			let rest = rest.strip_prefix("//").unwrap_or(rest);
+			scheme.starts_with(|char: char| char.is_ascii_alphabetic())
+				&& scheme.chars().all(|char| {
+					char.is_ascii_alphanumeric() || "+.-".contains(char)
+				}) && !rest.is_empty()
+				&& !rest.starts_with('/')
+				&& !rest.contains(char::is_whitespace)
+		})
+	}
+
+	/// A domain of two labels or more, the last beginning with a letter.
+	fn is_handle(text: &str) -> bool {
+		let labels = text.split('.').collect::<Vec<_>>();
+		text.len() <= 253
+			&& labels.len() > 1
+			&& labels.iter().all(|label| {
+				(1..=63).contains(&label.len())
+					&& !label.starts_with('-')
+					&& !label.ends_with('-')
+					&& label
+						.chars()
+						.all(|char| char.is_ascii_alphanumeric() || char == '-')
+			}) && labels.last().is_some_and(|label| {
+			label.starts_with(|char: char| char.is_ascii_alphabetic())
+		})
+	}
+
+	/// Subtags joined by hyphens, the first a language's letters or the `i`
+	/// or `x` of a tag of its own, by BCP 47's lengths and never its
+	/// registry.
+	fn is_language(text: &str) -> bool {
+		let mut subtags = text.split('-');
+		let language = subtags.next().unwrap_or_default();
+		let is_named = (2..=8).contains(&language.len());
+		let is_own = matches!(language, "i" | "x" | "X") && text.len() > 2;
+		(is_named || is_own)
+			&& language.chars().all(|char| char.is_ascii_alphabetic())
+			&& subtags.all(|subtag| {
+				(1..=8).contains(&subtag.len())
+					&& subtag.chars().all(|char| char.is_ascii_alphanumeric())
+			})
 	}
 }
 
@@ -503,4 +582,47 @@ pub struct EntitySchema {}
 pub struct BytesSchema {
 	/// Optional max byte length.
 	pub max_len: Option<usize>,
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+
+	/// The formats with no type of their own take and refuse what atproto's
+	/// own parser does.
+	#[crate::test]
+	fn checks_a_format_as_atproto_does() {
+		for (format, valid, invalid) in [
+			(
+				StringFormat::Uri,
+				&["https://example.com/a", "mailto:ada@example.com"][..],
+				&["example.com", "https://", "a b:c", "https:///a", "1a:b"][..],
+			),
+			(StringFormat::Handle, &["ada.example.com", "4chan.org"], &[
+				"ada",
+				"-ada.com",
+				"ada..com",
+				"ada.4com",
+				"ada_b.com",
+			]),
+			(
+				StringFormat::AtIdentifier,
+				&["did:web:example.com", "ada.example.com"],
+				&["did:", "ada"],
+			),
+			(
+				StringFormat::Language,
+				&["en", "en-AU", "zh-Hant-TW", "i-klingon", "x-own"],
+				&["", "e", "en-", "en_AU", "12"],
+			),
+		] {
+			for text in valid {
+				format.check(text).is_ok().xpect_eq(true);
+			}
+			for text in invalid {
+				format.check(text).is_err().xpect_eq(true);
+			}
+			StringFormat::from_name(format.as_str()).xpect_eq(Some(format));
+		}
+	}
 }

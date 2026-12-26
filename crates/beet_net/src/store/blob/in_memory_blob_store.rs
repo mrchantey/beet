@@ -170,6 +170,29 @@ impl InMemoryBlobStore {
 		self
 	}
 
+	/// The folder of the backing `root` names, relative to the subfolder.
+	///
+	/// ## Errors
+	/// Errors where it is above the backing, which holds nothing there.
+	fn climb(&self, root: &SmolPath) -> Result<FwdPath> {
+		let climbed = self.subfolder().as_smol_path().join(root.as_str());
+		if climbed.first_segment() == Some("..") {
+			bevybail!(
+				"the root `{root}` is above the store itself, and a `memory` \
+				 store has no parent universe, so it holds nothing there"
+			);
+		}
+		FwdPath::new(climbed.as_str())
+	}
+
+	/// This backing scoped to `folder` of it.
+	fn scoped(&self, folder: FwdPath) -> Box<dyn BlobProvider> {
+		Box::new(Self {
+			subfolder: Some(folder).filter(|folder| !folder.is_empty()),
+			..self.clone()
+		})
+	}
+
 	/// A fresh backing with initial state `map`, registered under a minted
 	/// name no live backing holds (a hand-chosen name may share the spelling).
 	fn minted(map: Option<HashMap<FwdPath, Bytes>>) -> Self {
@@ -304,6 +327,27 @@ impl BlobProvider for InMemoryBlobStore {
 			subfolder: None,
 			..self.clone()
 		})
+	}
+
+	/// A `..` climbs out of the subfolder, never above the backing.
+	fn rebase(
+		&self,
+		entry_name: &FwdPath,
+		root: &SmolPath,
+	) -> Result<(Box<dyn BlobProvider>, FwdPath)> {
+		let root = self.climb(root)?;
+		let entry_name = self
+			.resolve_key(entry_name)
+			.strip_prefix(&root)
+			.ok_or_else(|| {
+				bevyhow!("`{entry_name}` is not under the root `{root}`")
+			})?;
+		(self.scoped(root), entry_name).xok()
+	}
+
+	/// A `..` climbs out of the subfolder, never above the backing.
+	fn reroot(&self, root: &SmolPath) -> Result<Box<dyn BlobProvider>> {
+		self.scoped(self.climb(root)?).xok()
 	}
 
 	fn root_key(&self) -> SmolStr { format!("memory:{}", self.name).into() }
@@ -544,6 +588,35 @@ mod test {
 	async fn works() {
 		let provider = InMemoryBlobStore::new_empty();
 		store_test::run(provider).await;
+	}
+
+	/// A store of one folder reaches the folder beside it, a package its path
+	/// dependency, and nothing above the backing.
+	#[beet_core::test]
+	async fn climbs_within_its_backing() {
+		let backing = InMemoryBlobStore::new();
+		backing
+			.insert(&fwd_path!("kit/main.bsx"), Bytes::from_static(b"kit"))
+			.await
+			.unwrap();
+		let desk = backing.clone().with_subfolder(fwd_path!("pages/desk"));
+		let kit = desk.reroot(&SmolPath::new("../../kit")).unwrap();
+		kit.root_key().xpect_eq(backing.root_key());
+		kit.get(&fwd_path!("main.bsx"))
+			.await
+			.unwrap()
+			.xpect_eq("kit");
+		desk.reroot(&SmolPath::new("../../../kit"))
+			.map(drop)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no parent universe");
+
+		let (pages, entry) = desk
+			.rebase(&fwd_path!("main.bsx"), &SmolPath::new(".."))
+			.unwrap();
+		pages.subfolder().xpect_eq(fwd_path!("pages"));
+		entry.xpect_eq(fwd_path!("desk/main.bsx"));
 	}
 
 	/// Two handles on one name are one store, and a subfolder view keeps the

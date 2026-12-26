@@ -9,7 +9,8 @@ use bevy_reflect::TypeRegistry;
 impl SceneSet {
 	/// Check every document's interface and every instance of one: each field
 	/// naming another document's schema resolves to one declaring fields, no
-	/// schema names itself through roots or through fields alone,
+	/// schema names itself through roots or through fields alone, by path or
+	/// by def id,
 	/// each `$prop` read is declared, and each instance's props complete against
 	/// its target's [`DocumentSchema`], a part a binding fills present.
 	///
@@ -22,6 +23,15 @@ impl SceneSet {
 	) -> Result {
 		let schemas = self.schemas()?;
 		let resolver = SchemaResolver::new(&schemas, types);
+		for def in self.schema_defs.0.keys() {
+			let lookup = resolver.lookup(&SchemaRef::Def(def.clone()));
+			if lookup == SchemaLookup::Cyclic {
+				bevybail!(
+					"the schema `{def}` names itself and nothing else, so no \
+					 value is one"
+				);
+			}
+		}
 		for document in documents {
 			let located = |key: &EntityKey, message: String| {
 				bevyhow!("{}: {message}", document.position(key))
@@ -561,6 +571,60 @@ mod test {
 		.xpect_contains(
 			"the schema of `Node.bsx` names itself through fields alone (`next`), so no value is finite: make one nullable or a list",
 		);
+		// a root nullable is still no value of its own
+		compile_err(&[
+			("todos/main.bsx", "<Entity/>"),
+			(
+				"todos/Node.bsx",
+				r#"<DocumentField document="./Node.bsx" nullable/>"#,
+			),
+		])
+		.await
+		.xpect_contains("the schema of `Node.bsx` names itself");
+		// by def id as by path
+		let node = |fields: &str| {
+			let fields = fields.to_string();
+			async move {
+				compile_err(&[
+					(
+						"todos/main.bsx",
+						r#"<SchemaDef name="org.beet.beetmania.todo#node" document="Node.bsx"/>"#,
+					),
+					("todos/Node.bsx", fields.as_str()),
+				])
+				.await
+			}
+		};
+		node(
+			r#"<U8Field name="value"/><SchemaField name="next" schema="org.beet.beetmania.todo#node"/>"#,
+		)
+		.await
+		.xpect_contains("names itself through fields alone (`next`)");
+	}
+
+	/// A document offered by id may name itself by its path or that id
+	/// where a finite value ends it.
+	#[beet_core::test]
+	async fn takes_an_offered_shape_naming_itself() {
+		for reference in [
+			r#"<DocumentField document="./Node.bsx"/>"#,
+			r#"<SchemaField schema="org.beet.beetmania.todo#node"/>"#,
+		] {
+			let files = source(&[
+				(
+					"todos/main.bsx",
+					r#"<SchemaDef name="org.beet.beetmania.todo#node" document="Node.bsx"/>"#,
+				),
+				(
+					"todos/Node.bsx",
+					&format!(
+						r#"<U8Field name="value"/><ListField name="nodes">{reference}</ListField>"#
+					),
+				),
+			])
+			.await;
+			compile(&files).await.unwrap();
+		}
 	}
 
 	// rows 39 to 44, uses and reads refused

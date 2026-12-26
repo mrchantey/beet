@@ -61,6 +61,15 @@ impl TableStore {
 		}
 	}
 
+	/// This very store ([`same`](Self::same)) through `provider`, which reads
+	/// and writes its tables and more beside them.
+	pub(crate) fn with_provider(self, provider: impl TableProvider) -> Self {
+		Self {
+			provider: Arc::new(provider),
+			..self
+		}
+	}
+
 	/// The table store a [`StoreUri`] names, for a caller with no entity to
 	/// land the concrete component on, see [`TableStoreProvider::from_uri`].
 	#[cfg(feature = "std")]
@@ -203,6 +212,11 @@ impl TableStore {
 
 	/// See [`TableProvider::is_records_only`].
 	pub fn is_records_only(&self) -> bool { self.provider.is_records_only() }
+
+	/// See [`TableProvider::keeps_runtime_records`].
+	pub fn keeps_runtime_records(&self) -> bool {
+		self.provider.keeps_runtime_records()
+	}
 
 	/// See [`TableProvider::write_log`].
 	pub fn write_log(&self) -> Option<Box<dyn TableWriteLog>> {

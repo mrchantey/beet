@@ -337,7 +337,7 @@ impl PackageCollections {
 		let lexicons = entity
 			.world()
 			.with(|world: &mut World| {
-				world.get_resource_or_init::<CollectionLexicons>().clone()
+				world.get_resource_or_init::<PublishedLexicons>().clone()
 			})
 			.await;
 		let fields = lexicons
@@ -1424,7 +1424,7 @@ mod test {
 			}),
 		)
 		.unwrap();
-		let lexicons = CollectionLexicons::default().with_lexicon(
+		let lexicons = PublishedLexicons::default().with_lexicon(
 			set.get("com.example.actor.profile").unwrap().clone(),
 		);
 		// the user's public repo, where a `from="public"` collection lives

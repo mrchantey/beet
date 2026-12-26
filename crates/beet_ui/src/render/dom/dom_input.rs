@@ -35,7 +35,8 @@ use wasm_bindgen::JsCast;
 ///   flagged when the world already holds it. Native controls own text, caret
 ///   and IME, so no key ever reaches the world as text.
 /// - `focusin`/`focusout` insert and remove [`Focus`]: the world mirrors the
-///   document's focus rather than driving it.
+///   document's focus, and moves it by [`RequestFocus`], or by painting what it
+///   has focused already.
 /// - In a table cell being typed in ([`CellEdit`]) `input` mirrors the text the
 ///   browser edits into its draft, Enter moves the document's focus down a
 ///   row and Escape puts back what was there; its focus shows its source as
@@ -43,6 +44,9 @@ use wasm_bindgen::JsCast;
 /// - Enter or Space on a focusable with no native activation (a tree row) is
 ///   the pointer pair, the twin of the terminal's Enter activation; its default
 ///   (Space scrolling the page) is prevented.
+/// - A key an element claims an [`Intent`] by is that intent, its default
+///   prevented, and pressed through the surface's [`Control`]s as a terminal's
+///   key is.
 /// - `submit` is prevented at dispatch and lands [`Submit`] with the form's
 ///   world values, however the document submitted it: a button's click, Enter
 ///   in a field, a page script's `requestSubmit(button)`. The mount root is
@@ -66,7 +70,13 @@ impl Plugin for DomInputPlugin {
 			.add_observer(settle_left_cell)
 			// the frame's first thing, so a control's write reaches its document
 			// in this frame's sync pass rather than the next
-			.add_systems(First, drain_dom_input);
+			.add_systems(First, drain_dom_input)
+			.add_systems(PostUpdate, focus_painted.after(DomRenderSet));
+		#[cfg(all(feature = "style", feature = "serde"))]
+		app.add_systems(
+			PostUpdate,
+			dom_intents::sync_key_intents.after(DomRenderSet),
+		);
 		#[cfg(feature = "controls")]
 		app.install_types::<FormPlugin>();
 	}
@@ -101,6 +111,7 @@ impl DomListeners {
 				ends_a_line(ev)
 					|| activates_without_native(ev)
 					|| shortcut_pressed(ev)
+					|| intent_pressed(ev)
 					|| chord_claimed(ev)
 			})
 			.listen_filtered("submit", target, |ev| {
@@ -184,7 +195,7 @@ fn is_internal_link(ev: &web_sys::Event) -> bool {
 
 /// Whether `element` takes a key as text, or activates by it, with no help of
 /// the world's.
-fn owns_its_keys(element: &web_sys::Element) -> bool {
+pub(super) fn owns_its_keys(element: &web_sys::Element) -> bool {
 	element.matches(KeyShortcuts::OWNS_KEYS).unwrap_or_default()
 		|| element
 			.dyn_ref::<web_sys::HtmlElement>()
@@ -215,6 +226,18 @@ fn shortcut_pressed(ev: &web_sys::Event) -> bool {
 /// With no style system no element claims a shortcut.
 #[cfg(not(feature = "style"))]
 fn shortcut_pressed(_ev: &web_sys::Event) -> bool { false }
+
+/// Whether a key event is one an element of the page claims an intent by, the
+/// browser's own action for it prevented.
+fn intent_pressed(ev: &web_sys::Event) -> bool {
+	#[cfg(all(feature = "style", feature = "serde"))]
+	if dom_intents::key_claimant(ev).is_some() {
+		ev.prevent_default();
+		return true;
+	}
+	let _ = ev;
+	false
+}
 
 /// The first element of the page whose [`KeyShortcuts::ATTRIBUTE`] names the
 /// key pressed, `None` where the key is a native control's own, ie Enter on a
@@ -371,6 +394,27 @@ fn replay_pre_boot(world: &mut World, root: Entity) {
 	}
 }
 
+/// On what a [`RequestFocus`] gave [`Focus`] while its element could take none
+/// of the document's, being unpainted or not shown, until it does.
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub(crate) struct AwaitsFocus;
+
+/// System: what took [`Focus`] before it was painted or shown, ie a pane opened
+/// and focused at once, takes the document's as it is.
+fn focus_painted(
+	painted: Populated<
+		(Entity, &DomNode),
+		(With<Focus>, Or<(Changed<DomNode>, With<AwaitsFocus>)>),
+	>,
+	mut commands: Commands,
+) {
+	for (entity, node) in painted.iter() {
+		if node.is_active() || node.focus() {
+			commands.entity(entity).try_remove::<AwaitsFocus>();
+		}
+	}
+}
+
 /// System: every event the mount roots queued since the last frame, dispatched
 /// in order. Exclusive, so each lands before the next is read: the activation
 /// a checkbox's `change` follows has toggled the world by the time the change
@@ -401,6 +445,14 @@ fn dispatch(world: &mut World, root: Entity, ev: &web_sys::Event) {
 			.filter(|claimant| world.get_entity(*claimant).is_ok())
 	{
 		return activate(world, root, claimant);
+	}
+	#[cfg(all(feature = "style", feature = "serde"))]
+	if ev.type_() == "keydown"
+		&& let Some(claimant) = dom_intents::key_claimant(ev)
+			.and_then(|element| DomNode::entity_of(&element))
+			.filter(|claimant| world.get_entity(*claimant).is_ok())
+	{
+		return dom_intents::press_key_intent(world, claimant, ev);
 	}
 	let Some(target) = ev
 		.target()
@@ -778,6 +830,71 @@ mod test {
 		html_element(app.world(), input).blur().unwrap();
 		app.update();
 		app.world().entity(input).contains::<Focus>().xpect_false();
+	}
+
+	/// What is focused before it is painted has the document's focus once it is,
+	/// and a later request moves it.
+	#[beet_core::test(browser)]
+	fn focus_ahead_of_its_paint_is_the_documents() {
+		// the cases share one document, and one before may leave its focus
+		if let Some(left) = document_ext::document()
+			.active_element()
+			.and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+		{
+			left.blur().unwrap();
+		}
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! {
+			<section>"pane"</section>
+			<button>"go"</button>
+		});
+		let section = element(app.world_mut(), "section");
+		let button = element(app.world_mut(), "button");
+		app.world_mut().trigger(RequestFocus { entity: section });
+		paint(&mut app, host);
+		let focused = || {
+			document_ext::document()
+				.active_element()
+				.and_then(|element| DomNode::entity_of(&element))
+		};
+		focused().xpect_eq(Some(section));
+		app.world_mut().trigger(RequestFocus { entity: button });
+		focused().xpect_eq(Some(button));
+		html_element(app.world(), button).blur().unwrap();
+	}
+
+	/// What is focused in the frame it is shown again has the document's focus
+	/// once that is painted, though a hidden element takes none.
+	///
+	/// REGRESSION: a closed pane shown again left its page's focus on nothing.
+	#[beet_core::test(browser)]
+	fn focus_ahead_of_its_showing_is_the_documents() {
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! {
+			<section hidden=true>"pane"</section>
+		});
+		paint(&mut app, host);
+		let section = element(app.world_mut(), "section");
+		let node = html_element(app.world(), section);
+		app.world_mut().trigger(RequestFocus { entity: section });
+		app.world_mut().flush();
+		app.world().entity(section).contains::<Focus>().xpect_true();
+		let is_active = || {
+			document_ext::document()
+				.active_element()
+				.and_then(|element| DomNode::entity_of(&element))
+				== Some(section)
+		};
+		app.update();
+		is_active().xpect_false();
+		node.set_hidden(false);
+		app.update();
+		is_active().xpect_true();
+		app.world()
+			.entity(section)
+			.contains::<AwaitsFocus>()
+			.xpect_false();
+		node.blur().unwrap();
 	}
 
 	/// A `Blur` control holds what is typed into it and lands it on

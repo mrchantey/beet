@@ -126,7 +126,6 @@ impl XrpcPds {
 
 	/// Send as a server does to an address one of its users chose: to a public
 	/// https host alone, following no redirect, each answer within a minute.
-	#[cfg(feature = "background")]
 	pub(crate) fn with_outbound(mut self, outbound: Outbound) -> Self {
 		self.outbound = Some(outbound);
 		self

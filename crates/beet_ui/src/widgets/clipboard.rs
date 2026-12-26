@@ -70,7 +70,13 @@ impl Clipboard {
 			return true;
 		}
 		let _ = (world, surface);
-		cfg!(target_arch = "wasm32")
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				WebClipboard::is_supported()
+			} else {
+				false
+			}
+		}
 	}
 
 	/// Write `text` to the browser's clipboard, then confirm it on

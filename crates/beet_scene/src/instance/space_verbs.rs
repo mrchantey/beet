@@ -161,14 +161,9 @@ impl SpaceVerbs {
 	#[cfg(feature = "json")]
 	async fn tables(entity: &AsyncEntity) -> Result<Option<AsyncEntity>> {
 		let tables = entity
-			.with_state::<UserTableStoreQuery, _>(|entity, query| {
-				query.declaration(entity)
-			})
+			.with_state::<UserTablesQuery, _>(|entity, query| query.get(entity))
 			.await?;
-		tables
-			.ok()
-			.map(|tables| entity.world().entity(tables))
-			.xok()
+		tables.map(|tables| entity.world().entity(tables)).xok()
 	}
 
 	/// Run `op` over the records of `entity`'s package, then read what it
@@ -373,7 +368,7 @@ impl SpaceVerbs {
 					.map(|user| {
 						[
 							user.get::<SurfaceUserTables>()
-								.map(|session| session.0.clone()),
+								.map(|session| session.tables().clone()),
 							user.get::<AccountSpaceTables>()
 								.map(|space| space.tables.clone()),
 						]

@@ -60,6 +60,8 @@ pub trait SurfaceHost {
 	async fn type_text(&mut self, text: &str);
 	/// Press `key` on the focused element.
 	async fn press(&mut self, key: Key);
+	/// Press `key` with each of `held` down, ie `&[Key::Alt]` and an arrow.
+	async fn chord(&mut self, held: &[Key], key: Key);
 	/// Wait until the page shows `text`.
 	async fn wait_for(&mut self, text: &str) {
 		self.wait_for_count(text, 1).await

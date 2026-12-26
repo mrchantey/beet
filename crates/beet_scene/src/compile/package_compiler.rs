@@ -96,7 +96,7 @@ pub struct PackageCompiler {
 	/// Where another account's repos are read, a dependency's.
 	directory: PdsDirectory,
 	/// Where a shape another package publishes is read.
-	lexicons: CollectionLexicons,
+	lexicons: PublishedLexicons,
 	/// Resolve every dependency by address again rather than keep its pin.
 	update: bool,
 	/// The compiling binary's own registration, which a declared runtime's
@@ -145,6 +145,20 @@ impl PackageCompiler {
 	/// what the commit linked. Never a file of the package.
 	pub const PINS: FwdPath = fwd_path!("derived/dependencies.json");
 
+	/// A compiler into `pds` reading what `world` holds for one: its parsers,
+	/// the binary's own [`CrateRegistration`] and its [`PublishedLexicons`],
+	/// other accounts read over the network where this build speaks atproto.
+	/// What a launch, a verb and a deploy each compile by, so a package one
+	/// takes the others do.
+	pub fn of_world(world: &mut World, pds: Pds) -> Self {
+		Self::new(DocParsers::of(world), pds)
+			.with_directory(PdsDirectory::network_or_offline())
+			.with_lexicons(
+				world.get_resource_or_init::<PublishedLexicons>().clone(),
+			)
+			.with_registration(CrateRegistration::primary(world))
+	}
+
 	/// A compiler reading documents through `parsers`, whose types are the
 	/// compiling binary's, and writing into `pds`, each package
 	/// into its own space.
@@ -154,7 +168,7 @@ impl PackageCompiler {
 			pds,
 			branch: BranchName::MAIN,
 			directory: default(),
-			lexicons: CollectionLexicons::offline(),
+			lexicons: PublishedLexicons::offline(),
 			update: false,
 			registration: None,
 			runs_on: None,
@@ -240,7 +254,7 @@ impl PackageCompiler {
 	/// Read each shape a field names by its def id
 	/// (`<SchemaField schema="com.example.todo#item"/>`) from `lexicons`,
 	/// without which only a dependency's and the last compile's are.
-	pub fn with_lexicons(mut self, lexicons: CollectionLexicons) -> Self {
+	pub fn with_lexicons(mut self, lexicons: PublishedLexicons) -> Self {
 		self.lexicons = lexicons;
 		self
 	}
@@ -379,25 +393,28 @@ impl PackageCompiler {
 
 	/// [`declared_runtimes`](Self::declared_runtimes), each at the features it
 	/// builds with: one writing none has them derived by compiling the
-	/// package, into a store of its own that nothing else reads.
+	/// package as `world` compiles one ([`of_world`](Self::of_world)), into
+	/// a store of its own that nothing else reads.
 	///
 	/// ## Errors
 	/// Errors when the entry does not read, or a derived runtime's package
 	/// does not compile.
 	pub async fn buildable_runtimes(
-		parsers: &DocParsers,
+		world: &AsyncWorld,
 		source: &BlobStore,
 		path: &FwdPath,
 	) -> Result<(FwdPath, ExportRuntimes)> {
+		let pds = PackageLoader::local_pds(&BlobStore::temp());
+		let compiler = world
+			.with(|world: &mut World| Self::of_world(world, pds))
+			.await;
 		let (entry, declared) =
-			Self::declared_runtimes(parsers, source, path).await?;
+			Self::declared_runtimes(&compiler.parsers, source, path).await?;
 		if declared.0.iter().all(|runtime| {
 			!runtime.features.is_empty() || runtime.platform.floor().is_none()
 		}) {
 			return (entry, declared).xok();
 		}
-		let pds = PackageLoader::local_pds(&BlobStore::temp());
-		let compiler = Self::new(parsers.clone(), pds);
 		let report = compiler.compile(source, &entry).await?;
 		let runtimes = compiler
 			.space_of(report.package.name.as_str())?
@@ -3755,22 +3772,28 @@ pub(super) mod test {
 			])
 			.await;
 			let mut app = App::new();
-			app.install_types::<ScenePlugin>().install(
-				CargoFeature::<LampPlugin>::new("lamps")
-					.with_attribute("data-lamp"),
-			);
-			PackageCompiler::buildable_runtimes(
-				&DocParsers::of(app.world()),
-				&source,
-				&fwd_path!("todos/main.bsx"),
-			)
-			.await
-			.unwrap()
-			.1
-			.0
-			.into_iter()
-			.map(|runtime| runtime.features.join(","))
-			.collect::<Vec<_>>()
+			app.add_plugins(AsyncPlugin)
+				.install_types::<ScenePlugin>()
+				.install(
+					CargoFeature::<LampPlugin>::new("lamps")
+						.with_attribute("data-lamp"),
+				);
+			app.world_mut()
+				.run_async_local_then(async move |world| {
+					PackageCompiler::buildable_runtimes(
+						&world,
+						&source,
+						&fwd_path!("todos/main.bsx"),
+					)
+					.await
+				})
+				.await
+				.unwrap()
+				.1
+				.0
+				.into_iter()
+				.map(|runtime| runtime.features.join(","))
+				.collect::<Vec<_>>()
 		};
 		features("<p>dark</p>")
 			.await
@@ -3782,6 +3805,61 @@ pub(super) mod test {
 		features(r#"<p data-lamp="on">lit</p>"#)
 			.await
 			.xpect_eq(vec!["web,lamps", "web_ui"]);
+	}
+
+	/// A world's compiler takes a shape another publishes, its runtimes
+	/// derived from the same package.
+	///
+	/// REGRESSION: only `beet compile` and a launch read a published
+	/// lexicon, so a push or a build of the same package was refused.
+	#[beet_core::test]
+	async fn a_worlds_compiler_reads_a_published_shape() {
+		let mut set = LexiconSet::default();
+		set.insert_value_schema(
+			&DefId::parse("com.example.people#author").unwrap(),
+			&ValueSchema::Struct(StructSchema {
+				fields: vec![NamedFieldSchema::new(
+					"name",
+					ValueSchema::String(default()),
+				)],
+				..default()
+			}),
+		)
+		.unwrap();
+		let source = source(&[
+			(
+				"todos/main.bsx",
+				r#"<Package name="todos" version="0.1.0"><Runtime name="page" platform="browser"/></Package>"#,
+			),
+			(
+				"todos/Note.bsx",
+				r#"<SchemaField name="author" schema="com.example.people#author"/>"#,
+			),
+		])
+		.await;
+		let mut app = App::new();
+		app.add_plugins(AsyncPlugin)
+			.install_types::<ScenePlugin>()
+			.insert_resource(
+				PublishedLexicons::offline().with_lexicon(
+					set.get("com.example.people").unwrap().clone(),
+				),
+			);
+		app.world_mut()
+			.run_async_local_then(async move |world| {
+				PackageCompiler::buildable_runtimes(
+					&world,
+					&source,
+					&fwd_path!("todos/main.bsx"),
+				)
+				.await
+			})
+			.await
+			.unwrap()
+			.1
+			.0
+			.len()
+			.xpect_eq(1);
 	}
 
 	/// A package shipping no runtime of its own runs on its dependency's.

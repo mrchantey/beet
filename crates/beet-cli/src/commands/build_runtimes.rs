@@ -22,15 +22,10 @@ pub async fn BuildRuntimes(
 	name: Option<RuntimeName>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let (source, parsers) = cx
-		.world()
-		.with(|world: &mut World| -> Result<_> {
-			(PackageStore::get(world)?, DocParsers::of(world)).xok()
-		})
-		.await?;
+	let world = cx.world();
+	let source = world.with(PackageStore::get).await?;
 	let (entry, mut runtimes) =
-		PackageCompiler::buildable_runtimes(&parsers, &source, &package)
-			.await?;
+		PackageCompiler::buildable_runtimes(&world, &source, &package).await?;
 	runtimes.0.retain(|runtime| {
 		name.as_ref().is_none_or(|name| &runtime.name == name)
 	});

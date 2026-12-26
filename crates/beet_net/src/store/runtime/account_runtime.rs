@@ -191,6 +191,30 @@ impl AccountRuntime {
 		}
 	}
 
+	/// The account, `None` where nothing says whose the records are.
+	pub(super) fn did(&self) -> Option<&Did> {
+		cfg_if! {
+			if #[cfg(feature = "atproto")] {
+				self.account.as_ref().map(Pds::did)
+			} else {
+				None
+			}
+		}
+	}
+
+	/// The runtime the account says keeps the records, the package's own for one
+	/// whose host has nowhere to say it.
+	pub(super) async fn said(&self) -> Result<ActiveRuntime> {
+		if self.stays().is_some() {
+			return self.own().xok();
+		}
+		match self.named().await {
+			// that host answered so only now
+			Err(_) if self.stays().is_some() => self.own().xok(),
+			named => named.map(|named| named.active),
+		}
+	}
+
 	/// The runtime at `active`, as the account.
 	pub fn client(&self, active: &ActiveRuntime) -> RecordsClient {
 		(self.reach)(&active.service)

@@ -236,8 +236,8 @@ impl BrowserHost {
 			.with_skip_prefix()
 	}
 
-	/// Serve the entry at `entry` within `store` as `beet --entry --watch`
-	/// would: the package compiled and its entry loaded through the launch
+	/// Serve the entry at `entry` within `store`, rooted at the entry's
+	/// directory as a launch roots it, as `beet --entry --watch` would: the package compiled and its entry loaded through the launch
 	/// path, its directory watched where it has one, so a write to `store`
 	/// (a new runtime build among them) compiles the package again and the
 	/// served package follows it, its declared `<HttpServer>` booting on an
@@ -753,6 +753,17 @@ impl BrowserHost {
 		}
 	}
 
+	/// Let the page run a frame, as it does between any two keys a hand
+	/// presses, so the next is heard where this one moved the focus. A key that
+	/// left the page has no frame to wait for.
+	async fn frame(&mut self) {
+		self.evaluate(
+			"new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
+		)
+		.await
+		.ok();
+	}
+
 	/// The page's path and query, an error where the read raced a
 	/// navigation replacing its context.
 	async fn try_location(&self) -> Result<String> {
@@ -921,7 +932,21 @@ impl SurfaceHost for BrowserHost {
 		}
 	}
 
-	async fn press(&mut self, key: Key) { self.page.press(key).await.unwrap(); }
+	async fn press(&mut self, key: Key) {
+		self.page.press(key).await.unwrap();
+		self.frame().await;
+	}
+
+	async fn chord(&mut self, held: &[Key], key: Key) {
+		let presses = held.iter().cloned().map(InputAction::PressKey);
+		let releases = held.iter().rev().cloned().map(InputAction::ReleaseKey);
+		let steps = presses
+			.chain(InputAction::tap(key))
+			.chain(releases)
+			.collect();
+		self.page.provider().input(steps).await.unwrap();
+		self.frame().await;
+	}
 
 	async fn wait_for_count(&mut self, text: &str, count: usize) {
 		self.text_until(

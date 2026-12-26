@@ -83,8 +83,8 @@ impl LexiconSet {
 	/// Declare `def` as `schema`.
 	///
 	/// # Errors
-	/// Errors when the name is declared already as something else, two types
-	/// lowering to one def, ie two structs of one name in one lexicon.
+	/// Errors when the name is declared already as something else, two shapes
+	/// of one name in one lexicon.
 	pub fn insert(&mut self, def: &DefId, schema: LexiconSchema) -> Result {
 		let id = def.lexicon();
 		let name = def.name();
@@ -94,8 +94,9 @@ impl LexiconSet {
 			.or_insert_with(|| LexiconDoc::new(id));
 		match doc.defs.get(name) {
 			Some(existing) if *existing != schema => bevybail!(
-				"`{def}` is declared twice, as two different defs: two types \
-				 of one name lower to it"
+				"`{def}` is published already as another shape of the \
+				 package: rename one, or offer the document of one under a \
+				 name of its own with `<SchemaDef>`"
 			),
 			_ => {
 				doc.defs.insert(name.into(), schema);
@@ -124,14 +125,14 @@ impl LexiconSet {
 		Ok(())
 	}
 
-	/// Declare `T`'s def at its [`LexiconDef::DEF`], and every named type it
+	/// Declare `T`'s def at its [`LexiconDef::DEF`], and every struct it
 	/// reaches beside it.
 	pub fn insert_type<T: LexiconDef + Typed>(&mut self) -> Result {
 		self.insert_value_schema(&T::DEF, &ValueSchema::of::<T>())
 	}
 
-	/// Declare `def` as the lexicon form of `schema`, and every named type
-	/// it reaches beside it.
+	/// Declare `def` as the lexicon form of `schema`, and every struct it
+	/// reaches beside it.
 	pub fn insert_value_schema(
 		&mut self,
 		def: &DefId,

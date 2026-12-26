@@ -192,8 +192,8 @@ mod test {
 	}
 
 	/// The lexicons of both collections the shop requests.
-	fn lexicons() -> CollectionLexicons {
-		CollectionLexicons::default()
+	fn lexicons() -> PublishedLexicons {
+		PublishedLexicons::default()
 			.with_lexicon(lexicon(
 				"app.bsky.actor.profile",
 				"displayName",
