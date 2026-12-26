@@ -219,6 +219,22 @@ impl HostPattern {
 	/// The domain below which a `*.` rule matches, `None` for an exact one.
 	pub fn wildcard_domain(&self) -> Option<&str> { self.0.strip_prefix("*.") }
 
+	/// The host as a url writes it, and a `Content-Security-Policy` source: an
+	/// IPv6 literal bracketed.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// HostPattern::new("::1").url_host().xpect_eq("[::1]");
+	/// HostPattern::new("*.example.org").url_host().xpect_eq("*.example.org");
+	/// ```
+	pub fn url_host(&self) -> SmolStr {
+		match self.0.contains(':') {
+			true => format!("[{}]", self.0).into(),
+			false => self.0.clone(),
+		}
+	}
+
 	/// Whether this rule matches `host`.
 	pub fn matches(&self, host: &str) -> bool {
 		let host = host.strip_suffix('.').unwrap_or(host).as_bytes();

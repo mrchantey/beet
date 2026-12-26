@@ -18,9 +18,18 @@ function(worked){
 		if (tag(node) === 'a' && !node.hasAttribute('href')) return '';
 		return roles[tag(node)] ?? (node.isContentEditable ? 'textbox' : '');
 	};
-	// what only its user may type
-	const secret = (node) => node.type === 'password'
-		|| /\b(current-password|new-password|one-time-code)\b/.test(node.getAttribute('autocomplete') ?? '');
+	// a field once seen as a password's is one still where its page shows it as text
+	const passwords = (globalThis[Symbol.for('beet/passwords')] ??= new WeakSet());
+	const spelled = /\b(pass ?(word|code|phrase)|passwd|pwd|otp|totp|pin|2fa|mfa|(one time|verification|security|login|sign in|auth(entication)?) (pass)?code)\b/i;
+	// what only its user may type: what the page says is so, or calls so
+	const secret = (node) => {
+		if (node.type === 'password') passwords.add(node);
+		if (passwords.has(node)) return true;
+		const typed = tag(node) === 'textarea' || node.isContentEditable
+			|| (tag(node) === 'input' && !inputs[node.type]);
+		return typed && [node.getAttribute('autocomplete'), node.getAttribute('name'), node.id, name(node)]
+			.some((said) => spelled.test((said ?? '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[^\p{L}\p{N}]+/gu, ' ')));
+	};
 	const texts = (nodes) => clean([...nodes].map((node) => node?.textContent).join(' '));
 	// a label's words but what the field in it holds, which changes as it is typed in
 	const said = (label, field) => {

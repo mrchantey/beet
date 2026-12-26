@@ -33,7 +33,7 @@ globalThis.beet ??= (() => {
 	};
 	const call = async (func, self, args, site) => {
 		// asked for another site, which this tab has left
-		if (`${location.protocol}//${location.hostname}/*` !== site) return "elsewhere";
+		if (BEET_SITE !== site) return "elsewhere";
 		try {
 			const bound = self == null ? undefined : node(self);
 			return `{"ok":${plain(await func.apply(bound, args))}}`;

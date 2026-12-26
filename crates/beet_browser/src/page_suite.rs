@@ -38,7 +38,7 @@ mod suite {
 	use beet_net::prelude::*;
 
 	pub(super) async fn run() -> Result {
-		let browser = Browser::new(ExtensionTabs);
+		let browser = Browser::new(ExtensionTabs::default());
 		let origin = origin(&browser).await?;
 		// a wasm panic aborts, so the hook is the last to speak
 		let hook = std::panic::take_hook();
@@ -50,10 +50,12 @@ mod suite {
 				let url = format!(
 					"{origin}{}/{}",
 					PageSuite::FAILED,
-					hex(&what[..what.floor_char_boundary(1500)])
+					digest_ext::to_hex(
+						what[..what.floor_char_boundary(1500)].as_bytes()
+					)
 				);
 				wasm_bindgen_futures::spawn_local(async move {
-					Browser::new(ExtensionTabs)
+					Browser::new(ExtensionTabs::default())
 						.open(Url::coerce(url), false)
 						.await
 						.ok();
@@ -63,7 +65,12 @@ mod suite {
 		// a case that fails panics, so what returns has passed
 		page_test::run(browser.clone(), {
 			let origin = origin.clone();
-			move |html| Url::coerce(format!("{origin}/{}", hex(html)))
+			move |html| {
+				Url::coerce(format!(
+					"{origin}/{}",
+					digest_ext::to_hex(html.as_bytes())
+				))
+			}
 		})
 		.await;
 		refuses_what_it_was_not_given(&browser, &origin).await;
@@ -125,7 +132,10 @@ mod suite {
 	async fn holds_the_debugger(browser: &Browser, origin: &str) {
 		let html = "<button onclick=\"this.textContent = event.isTrusted\">\
 			Press</button>";
-		let url = Url::coerce(format!("{origin}/{}", hex(html)));
+		let url = Url::coerce(format!(
+			"{origin}/{}",
+			digest_ext::to_hex(html.as_bytes())
+		));
 		let tab = browser.open(url.clone(), false).await.unwrap();
 		let id = tab.as_str().parse::<i32>().unwrap();
 		let extension = ExtensionPage::new(id, &url.to_string()).unwrap();
@@ -154,7 +164,7 @@ mod suite {
 		page.find("button").await.xpect_text("true").await;
 
 		// as `Cancel` on the browser's bar does
-		ExtensionApi::stop_debugger(true).await.unwrap();
+		ExtensionApi::set_debugger_stopped(true).await.unwrap();
 		Debugger::let_go(id).await;
 		for ability in Debugger::ABILITIES {
 			page.supports(ability).xpect_false();
@@ -163,7 +173,7 @@ mod suite {
 		page.click("button").await.unwrap();
 		page.find("button").await.xpect_text("false").await;
 
-		ExtensionApi::stop_debugger(false).await.unwrap();
+		ExtensionApi::set_debugger_stopped(false).await.unwrap();
 		page.click("button").await.unwrap();
 		page.find("button").await.xpect_text("true").await;
 		browser.close(&tab).await.unwrap();
@@ -181,9 +191,5 @@ mod suite {
 			}
 		}
 		bevybail!("no tab opened at {}", PageSuite::START)
-	}
-
-	fn hex(text: &str) -> String {
-		text.bytes().map(|byte| format!("{byte:02x}")).collect()
 	}
 }

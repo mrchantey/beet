@@ -59,6 +59,82 @@ impl Browser {
 		self.provider.open(&url.into(), focus).await
 	}
 
+	/// Open a tab at `url` as [`open`](Self::open) does, in the browser at or
+	/// above `caller`, answering the tab's own entity once the browser has told
+	/// of it.
+	///
+	/// ## Errors
+	/// Errors where no browser is above, and where it never tells of the tab, ie
+	/// its user closed it at once. Any such tab is closed.
+	pub async fn open_tab(
+		caller: &AsyncEntity,
+		url: impl Into<Url>,
+		focus: bool,
+	) -> Result<AsyncEntity> {
+		let (entity, browser) = caller
+			.with_state::<AncestorQuery<(Entity, &Self)>, _>(
+				|entity, browsers| {
+					browsers
+						.get(entity)
+						.map(|(entity, browser)| (entity, browser.clone()))
+				},
+			)
+			.await??;
+		let id = browser.open(url, focus).await?;
+		let (told, tab) = OnceValue::oneshot();
+		// heard from here on, whether or not it was told of already
+		let listener = caller
+			.world()
+			.with({
+				let id = id.clone();
+				move |world: &mut World| {
+					let open = TabChange::tabs(world, entity)
+						.into_iter()
+						.find(|(_, tab)| *tab == id);
+					if let Some((tab, _)) = open {
+						told.signal(tab);
+						return None;
+					}
+					let mut told = Some(told);
+					world
+						.add_observer(
+							move |ev: On<Insert<Tab>>,
+							      tabs: Query<(&Tab, &ChildOf)>| {
+								if let Ok((tab, browser)) = tabs.get(ev.entity)
+									&& tab.id == id && browser.0 == entity
+									&& let Some(told) = told.take()
+								{
+									told.signal(ev.entity);
+								}
+							},
+						)
+						.id()
+						.xsome()
+				}
+			})
+			.await;
+		let tab = async_ext::timeout(Self::TELLING, tab.wait()).await;
+		if let Some(listener) = listener {
+			caller
+				.world()
+				.with(move |world: &mut World| world.despawn(listener))
+				.await;
+		}
+		match tab {
+			Ok(tab) => caller.world().entity(tab).xok(),
+			Err(_) => {
+				browser.close(&id).await.ok();
+				bevybail!(
+					"{} never told of the tab it opened",
+					browser.describe()
+				)
+			}
+		}
+	}
+
+	/// How long a browser may take to tell of a tab it has opened.
+	const TELLING: Duration = Duration::from_secs(10);
+
 	/// Close `tab`.
 	pub async fn close(&self, tab: &TabId) -> Result {
 		self.provider.close(tab).await

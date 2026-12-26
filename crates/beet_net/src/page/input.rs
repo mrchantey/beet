@@ -84,14 +84,22 @@ impl WebElement {
 	/// Click the element's center. Hit-testing applies: a covered or invisible
 	/// element does not receive the click.
 	pub async fn click(&self) -> Result {
+		self.point_at().await?;
+		self.press_pointer().await
+	}
+
+	/// Move the pointer to the element's center, which does nothing yet.
+	async fn point_at(&self) -> Result {
 		// a pointer cannot reach what is out of view
 		self.read(Self::SCROLL_INTO_VIEW, default()).await?;
-		self.input(vec![
-			InputAction::MovePointer(self.node().clone()),
-			InputAction::PressPointer,
-			InputAction::ReleasePointer,
-		])
-		.await
+		self.input(vec![InputAction::MovePointer(self.node().clone())])
+			.await
+	}
+
+	/// Press and release the pointer where it is.
+	async fn press_pointer(&self) -> Result {
+		self.input(vec![InputAction::PressPointer, InputAction::ReleasePointer])
+			.await
 	}
 
 	/// Focus the element as a page script does (`focus()`): the `focusin`
@@ -165,9 +173,12 @@ impl Page {
 		self.provider().input(InputAction::tap(key).into()).await
 	}
 
-	/// Find the first match and click it, looking again on staleness: a render
-	/// between locate and click replaces the node, so each retry starts from a
-	/// fresh find. Bounded by [`Page::timeout`].
+	/// Find the first match and click it, looking again until the pointer is on
+	/// it: a render between the two replaces the node, so each retry starts from
+	/// a fresh find. Bounded by [`Page::timeout`].
+	///
+	/// It is pressed once whatever comes of that, since a press that failed may
+	/// still have done what it does, ie sent a message.
 	///
 	/// Open-coded rather than through `poll_ext` for the same `Send`-inference
 	/// reason as [`Page::try_find`], and this one is load-bearing downstream:
@@ -181,8 +192,8 @@ impl Page {
 		loop {
 			let expired = start.elapsed() >= self.timeout();
 			let located = self.poll_for(&locator, None).await?;
-			match located.click().await {
-				Ok(()) => return Ok(()),
+			match located.point_at().await {
+				Ok(()) => return located.press_pointer().await,
 				Err(err) if expired => return Err(err),
 				Err(_) => time_ext::sleep(poll_ext::DEFAULT_INTERVAL).await,
 			}

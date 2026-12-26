@@ -229,11 +229,10 @@ impl PageWindow {
 
 	/// Load `url`, resolving once it has.
 	async fn navigate(&self, url: &Url) -> Result {
+		let is_within =
+			url.is_within(&Url::parse(self.document()?.url().map_jserr()?)?);
 		let url = url.to_string();
-		let here = self.document()?.url().map_jserr()?;
-		let page = |url: &str| url.split('#').next().map(str::to_string);
-		// a fragment moves within the document, which loads nothing
-		if url.contains('#') && page(&url) == page(&here) {
+		if is_within {
 			return self
 				.window()?
 				.location()

@@ -65,11 +65,7 @@ fn policy_of(hosts: &AllowedHosts) -> String {
 		.hosts()
 		.iter()
 		.flat_map(|pattern| {
-			// an IPv6 literal is bracketed in a source, as in a url
-			let host = match pattern.as_str().contains(':') {
-				true => format!("[{}]", pattern.as_str()),
-				false => pattern.to_string(),
-			};
+			let host = pattern.url_host();
 			hosts.ports().iter().map(move |port| match port {
 				443 => format!(" https://{host}"),
 				port => format!(" https://{host}:{port}"),

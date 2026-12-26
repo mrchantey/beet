@@ -61,7 +61,7 @@ impl DidResolver {
 			);
 		}
 		if let Ok(pds) = document.pds_endpoint() {
-			OutboundHosts::resolved(did, &pds);
+			OutboundHosts::allow_resolved(did, &pds);
 		}
 		document.xok()
 	}

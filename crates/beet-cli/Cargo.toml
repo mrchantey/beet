@@ -252,12 +252,12 @@ web_sw = ["web", "chrome", "controls", "beet/editors", "patches", "charts", "sit
 # A browser extension's background: the `web_page` surface linking a package its build
 # compiled, so no compiler, and the providers over the browser's extension apis.
 # Exports `run_extension`, which its script calls. Built by a package's
-# `beet build-extension`.
+# `beet build-extension`, beet's own naming it `beet-extension-min`.
 web_extension = ["web_page", "beet/extension"]
 # The same given Chromium's debugger, for input a site cannot tell from a
 # person's, roles as the browser computes them and a picture of a tab behind the
 # user's. Chromium warns of it as the extension is installed, so it is one of its
-# own.
+# own, `beet-extension-full` where the extension is beet's.
 web_extension_full = ["web_extension", "beet/extension_debugger"]
 # The same holding `<PageSuite/>`, what `just test-extension` installs.
 web_extension_test = ["web_extension", "beet/testing"]

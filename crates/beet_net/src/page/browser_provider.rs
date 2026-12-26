@@ -48,7 +48,7 @@ pub enum TabChange {
 	Moved(Tab),
 	/// A tab closed.
 	Closed(TabId),
-	/// The browser's user took a tab back, so its page answers
+	/// The browser's user took a tab's site back, so its page answers
 	/// [`BrowserError::TakenBack`].
 	TakenBack(TabId),
 }

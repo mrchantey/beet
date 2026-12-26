@@ -134,8 +134,9 @@ impl ExtensionManifest {
 		let hosts = Self::hosts(sends, sign_in);
 		core::iter::once("'self'".to_string())
 			.chain(any.then(|| "https:".to_string()))
-			.chain(hosts.iter().filter_map(|host| {
-				match Url::is_loopback_host(host.as_str()) {
+			.chain(hosts.iter().filter_map(|pattern| {
+				let host = pattern.url_host();
+				match Url::is_loopback_host(pattern.as_str()) {
 					// no certificate is given for this machine
 					true => Some(format!("http://{host}:*")),
 					false => (!any).then(|| format!("https://{host}")),
