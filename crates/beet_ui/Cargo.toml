@@ -149,6 +149,12 @@ window = ["std", "pixel_unicode", "images", "surface_input", "beet_core/bevy_win
 # A PTY session on a page (`PtyView`): each session given a terminal emulator that
 # answers its program, and shown, typed into, scrolled and selected in a view.
 pty_view = ["terminal_emulator", "net", "json", "template", "surface_input"]
+# PTY sessions another process holds, shown as this one's own (`ReplicaFeed`) over
+# whatever carries their messages, on any target.
+pty_replica = ["pty_view", "dep:async-channel", "dep:futures-lite"]
+# PTY sessions held by a runtime of their own (`PtyHolder`), so each outlives the
+# runtimes showing it, reached over a unix socket: nothing on another target.
+pty_holder = ["pty_replica", "beet_net/fs", "beet_net/byte_stream"]
 tui = ["style", "images", "surface_input", "dep:vte", "dep:libc", "dep:base64", "beet_core/ctrlc", "beet_core/crossterm"]
 
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]
@@ -230,6 +236,8 @@ libc = { workspace = true, optional = true }
 libm.workspace = true
 vte = { workspace = true, optional = true }
 alacritty_terminal = { workspace = true, optional = true }
+async-channel = { workspace = true, optional = true }
+futures-lite = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 # an `<img>` decoded (`images`), PNG and the common web formats only
 image = { workspace = true, optional = true, features = ["png", "jpeg", "gif", "webp"] }
