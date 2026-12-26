@@ -19,22 +19,13 @@ pub fn display_width(s: &str) -> usize {
 	w
 }
 
-/// Returns the display width (in terminal columns) for a character.
+/// Returns the display width (in terminal columns) for a character, by the
+/// table terminals place characters with.
 ///
-/// Wide characters (CJK, fullwidth) return 2; everything else returns 1.
-pub(crate) fn unicode_width(c: char) -> u16 {
-	match c as u32 {
-		0x1100..=0x115F
-		| 0x2E80..=0x303E
-		| 0x3040..=0xA4CF
-		| 0xA960..=0xA97F
-		| 0xAC00..=0xD7FF
-		| 0xF900..=0xFAFF
-		| 0xFE10..=0xFE1F
-		| 0xFE30..=0xFE4F
-		| 0xFF01..=0xFF60
-		| 0xFFE0..=0xFFE6
-		| 0x1F300..=0x1FAFF => 2,
-		_ => 1,
-	}
+/// Wide characters (CJK, fullwidth, most emoji) return 2; everything else,
+/// a combining mark among it, returns 1.
+pub(crate) fn unicode_width(char: char) -> u16 {
+	unicode_width::UnicodeWidthChar::width(char)
+		.unwrap_or(1)
+		.max(1) as u16
 }
