@@ -358,11 +358,10 @@ impl AccountRuntime {
 			.filter(|chain| !chain.is_worn(reply.bytes));
 		let written = space
 			.copy
-			.write(active.term, chain, async |place| {
+			.write(active.term, chain, |place| {
 				self.part(&active.service, place, |standing| {
 					Self::is_kept(standing, active.term)
 				})
-				.await
 			})
 			.await;
 		let place = match written {
@@ -2463,9 +2462,12 @@ mod test {
 		providers.copy(FIRST, 1).await;
 		let runtime = providers.runtime();
 		let copy = runtime.space().unwrap().copy.clone();
-		copy.write(1, None, async |place| match place {
-			0 => runtime.part(FIRST, place, |_| true).await,
-			_ => bevybail!("the device was closed"),
+		let runtime = &runtime;
+		copy.write(1, None, |place| async move {
+			match place {
+				0 => runtime.part(FIRST, place, |_| true).await,
+				_ => bevybail!("the device was closed"),
+			}
 		})
 		.await
 		.unwrap_err();

@@ -797,10 +797,10 @@ impl BackgroundAccount {
 	/// ## Errors
 	/// Errors where `func` was refused by whoever it asked, an [`HttpError`]
 	/// of the four hundreds, so was not done and may be tried again.
-	pub async fn once(
+	pub async fn once<Fut: Future<Output = Result<Value>>>(
 		&self,
 		id: &str,
-		func: impl AsyncFnOnce() -> Result<Value>,
+		func: impl FnOnce() -> Fut,
 	) -> Result<OnceAnswer> {
 		let marks = self.tables.table::<OnceMark>();
 		let mark = OnceMark::new(id, (self.clock)());

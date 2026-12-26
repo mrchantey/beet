@@ -13,7 +13,7 @@ use std::sync::RwLock;
 ///   handle's, their account's PDS and the server it signs in at. Each is named
 ///   by one already let through, so nothing but a sign in adds the first.
 /// - **What is sent** goes over https or wss but to this machine
-///   ([`secured_host`](Self::secured_host)), and no redirect is followed, the
+///   ([`Url::secured_host`]), and no redirect is followed, the
 ///   next host being one nobody declared.
 ///
 /// ```
@@ -52,20 +52,6 @@ impl OutboundHosts {
 	/// Errors where it is held already.
 	pub fn hold(self) -> Result { HELD.install(RwLock::new(self)) }
 
-	/// The host `url` is sent to, `None` where it goes in the clear past this
-	/// machine, or is spelled so that a browser may read another in it.
-	pub fn secured_host(url: &Url) -> Option<&str> {
-		let safe = matches!(url.scheme(), Scheme::Https | Scheme::Wss)
-			|| url.is_loopback();
-		let plain = url.authority().is_some_and(|authority| {
-			authority.chars().all(|char| {
-				char.is_ascii_alphanumeric()
-					|| matches!(char, '.' | '-' | '_' | ':' | '[' | ']')
-			})
-		});
-		url.host().filter(|_| safe && plain)
-	}
-
 	/// Whether `url` is the runtime's own, ie a file of its extension's: a path
 	/// from its root, written so that no browser mends it into a host.
 	fn is_own(url: &Url) -> bool {
@@ -84,7 +70,7 @@ impl OutboundHosts {
 	/// Errors with a `403` naming the host.
 	pub fn check(&self, url: &Url) -> Result {
 		let is_known = Self::is_own(url)
-			|| Self::secured_host(url).is_some_and(|host| {
+			|| url.secured_host().is_some_and(|host| {
 				self.declared.iter().any(|pattern| pattern.matches(host))
 					|| self.found.contains(&*host.to_ascii_lowercase())
 			});
@@ -106,7 +92,7 @@ impl OutboundHosts {
 	/// Let the host of `url` through, one a sign in found.
 	fn allow_url(&mut self, url: &str) {
 		if let Ok(url) = Url::parse(url)
-			&& let Some(host) = Self::secured_host(&url)
+			&& let Some(host) = url.secured_host()
 		{
 			self.found.insert(host.to_ascii_lowercase().into());
 		}

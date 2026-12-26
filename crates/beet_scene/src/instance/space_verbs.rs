@@ -9,7 +9,8 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// Answers [`ResetSpace`], [`SyncSpace`], [`MoveUserRecords`],
-/// [`EraseUserRecords`] and [`LetBackground`] for the package an entity is under, then reads every record and layer shown again
+/// [`EraseUserRecords`] and [`LetBackground`] for the package an entity is
+/// under, then reads every record and layer shown again
 /// ([`read_again`](Self::read_again)).
 pub(crate) struct SpaceVerbs;
 
@@ -111,7 +112,7 @@ impl SpaceVerbs {
 		if Url::parse(&consent)
 			.ok()
 			.as_ref()
-			.and_then(OutboundHosts::secured_host)
+			.and_then(Url::secured_host)
 			.is_none()
 		{
 			bevybail!("the runtime asks for consent at `{consent}`, no site");

@@ -881,7 +881,8 @@ mod test {
 			.xpect_contains("<form hidden");
 	}
 
-	fn press(world: &mut World, part: UserRecordsPart) {
+	/// Press `part`, itself a button.
+	fn press_part(world: &mut World, part: UserRecordsPart) {
 		let button = world
 			.query_once::<(Entity, &UserRecordsPart)>()
 			.into_iter()
@@ -923,7 +924,7 @@ mod test {
 			.xpect_contains("Let it<")
 			.xnot()
 			.xpect_contains("Stop it");
-		press(&mut world, UserRecordsPart::BackgroundAgree);
+		press_part(&mut world, UserRecordsPart::BackgroundAgree);
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		text(&mut world, page).xpect_contains(
 			"Open this in a browser to let it: https://pds.example/consent",
@@ -945,16 +946,16 @@ mod test {
 			.xpect_contains("Stop it")
 			.xnot()
 			.xpect_contains("Let it<");
-		press(&mut world, UserRecordsPart::BackgroundStop);
+		press_part(&mut world, UserRecordsPart::BackgroundStop);
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		asked.get().xpect_eq(vec!["let", "stop"]);
 
-		press(&mut world, UserRecordsPart::Erase);
+		press_part(&mut world, UserRecordsPart::Erase);
 		text(&mut world, page)
 			.xpect_contains("nothing brings them back")
 			.xpect_contains("Erase them for good");
 		asked.get().len().xpect_eq(2);
-		press(&mut world, UserRecordsPart::Erase);
+		press_part(&mut world, UserRecordsPart::Erase);
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		asked.get().xpect_eq(vec!["let", "stop", "erase"]);
 		text(&mut world, page).xpect_contains("They are gone.");

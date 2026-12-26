@@ -34,7 +34,7 @@ use serde::Serialize;
 /// store.get(&token).await?.xpect_eq(Some("hunter2".into()));
 /// // the rows hold nothing to read
 /// for row in tables.scan_all(PartitionSecretStore::TABLE, default()).await? {
-/// 	row.text().xnot().xpect_contains("hunter2");
+/// 	format!("{row:?}").xnot().xpect_contains("hunter2");
 /// }
 /// # Ok::<_, BevyError>(())
 /// # })

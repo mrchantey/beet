@@ -170,7 +170,7 @@ pub async fn CallbackTestAnswer(
 		.await?
 		.ok_or_else(|| bevyhow!("the vendor's token is gone"))?;
 	let sent = account
-		.once(&format!("answer {}", delivery.id), async || {
+		.once(&format!("answer {}", delivery.id), || async {
 			Request::post(format!("{url}/{}/messages", delivery.name))
 				.with_auth_bearer(token.expose())
 				.with_json_body(&value!({

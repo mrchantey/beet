@@ -207,7 +207,6 @@ pub struct PartitionClock {
 }
 
 /// What came of one look of a [`PartitionClock`].
-#[cfg_attr(not(feature = "action"), expect(dead_code))]
 pub struct PartitionLook {
 	/// What is due, each run to its end beside the looks after this one.
 	pub begun: Vec<SendBoxedFuture<()>>,

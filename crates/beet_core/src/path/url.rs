@@ -389,6 +389,31 @@ impl Url {
 			&& self.host().is_some_and(Self::is_loopback_host)
 	}
 
+	/// The host this url is sent to, `None` where it goes in the clear past this
+	/// machine, or is spelled so that a browser may read another in it.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let host = |url: &str| {
+	/// 	Url::parse(url).unwrap().secured_host().map(str::to_string)
+	/// };
+	/// host("https://pds.example:8443/x").xpect_eq(Some("pds.example".into()));
+	/// host("http://localhost:3000").xpect_eq(Some("localhost".into()));
+	/// host("http://pds.example").xpect_none();
+	/// host("https://pds.example@evil.example").xpect_none();
+	/// ```
+	pub fn secured_host(&self) -> Option<&str> {
+		let safe = matches!(self.scheme(), Scheme::Https | Scheme::Wss)
+			|| self.is_loopback();
+		let plain = self.authority().is_some_and(|authority| {
+			authority.chars().all(|char| {
+				char.is_ascii_alphanumeric()
+					|| matches!(char, '.' | '-' | '_' | ':' | '[' | ']')
+			})
+		});
+		self.host().filter(|_| safe && plain)
+	}
+
 	/// Whether `host`, with no port, is the machine reading it: `localhost`,
 	/// a name beneath it or a loopback address, an ipv6 one bracketed or not.
 	pub fn is_loopback_host(host: &str) -> bool {

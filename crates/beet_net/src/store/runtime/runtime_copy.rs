@@ -179,16 +179,17 @@ impl RuntimeCopy {
 	/// Copy what the runtime of `term` keeps past `chain`, one after every
 	/// other from its start where that is `None`, answering the place the copy
 	/// has come to: `read` answers the part after a place
-	/// ([`RuntimeRecords::part`]).
+	/// ([`RuntimeRecords::part`]), a plain [`Fn`] since an [`AsyncFn`]'s borrowing
+	/// future is not proven `Send` inside a caller's.
 	///
 	/// ## Errors
 	/// Errors where the PDS cannot be reached or refuses a part, those before
 	/// it kept, and where another copy goes on with the chain at once.
-	pub async fn write(
+	pub async fn write<Fut: Future<Output = Result<RuntimePart>>>(
 		&self,
 		term: u64,
 		chain: Option<CopyChain>,
-		read: impl AsyncFn(u64) -> Result<RuntimePart>,
+		read: impl Fn(u64) -> Fut,
 	) -> Result<u64> {
 		let (id, mut parts) = match chain {
 			Some(chain) => (chain.id(), chain.parts),

@@ -624,8 +624,8 @@ mod test {
 				Reading::open(&router, shell.info.key, start).await;
 			shell
 				.write(
-					"for i in {1..60}; do echo line$i; sleep 0.002; done; \
-					 echo finis''hed\n",
+					"for i in {1..60}; do echo line$i; \
+					 test $i = 20 && read; done; echo finis''hed\n",
 				)
 				.await;
 			shell.reading.until("line20\r\n").await;
@@ -633,6 +633,8 @@ mod test {
 			let before = shell.reading.entries.clone();
 			shell.reading = Reading::open(&router, shell.info.key, left).await;
 			shell.resize(70, 10).await;
+			// the rest is printed only now, so none of it was read before
+			shell.write("\n").await;
 			shell.reading.until("finished\r\n").await;
 
 			let returned = before

@@ -75,7 +75,7 @@ impl Sends {
 			SentContent::Page => ("a page", &self.pages),
 		};
 		let host = url.host().unwrap_or_default();
-		if OutboundHosts::secured_host(url).is_some_and(|host| {
+		if url.secured_host().is_some_and(|host| {
 			hosts.iter().any(|pattern| pattern.matches(host))
 		}) {
 			return Ok(());
