@@ -20,7 +20,8 @@ pub struct PackageSpaceQuery<'w, 's> {
 
 impl PackageSpaceQuery<'_, '_> {
 	/// The space of `entity`'s package under its account, `None` where only
-	/// the placeholder has it.
+	/// the placeholder has it, whoever is signed in being who looks at it and
+	/// not whose it is.
 	///
 	/// ## Errors
 	/// Errors where no package is linked above `entity`.
@@ -33,6 +34,7 @@ impl PackageSpaceQuery<'_, '_> {
 				.accounts
 				.get(entity)
 				.ok()
+				.filter(|_| !self.accounts.is_user(entity))
 				.map(|account| account.package_space(name))
 				.transpose();
 		}
