@@ -1,6 +1,7 @@
 use super::*;
 use crate::prelude::BitmapFace;
 use crate::prelude::PixelFrame;
+use crate::render::text_ext;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::IVec2;
@@ -257,7 +258,7 @@ impl Primitive {
 				..
 			} => {
 				let cell = face.glyph_size() * *multiple;
-				let columns = text.chars().count() as i32;
+				let columns = text_ext::display_width(text) as i32;
 				IRect::from_corners(
 					*origin,
 					*origin

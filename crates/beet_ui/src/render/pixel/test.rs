@@ -373,3 +373,25 @@ fn paints_svg_text() {
 	});
 	raster(&world, root).xpect_file_snapshot_as("svg-text");
 }
+
+/// A terminal's glyphs: a frame of box drawing that joins, wide characters
+/// over two columns each, marks over the letters they follow, braille, and a
+/// box for a character the face lacks, each ending its line at the frame.
+#[cfg(feature = "pixel_unicode")]
+#[beet_core::test]
+fn paints_a_terminals_glyphs() {
+	let mut world = world(vec![
+		Rule::tag("pre").with_value(Padding, Spacing::all(Length::Px(0.))),
+	]);
+	let root = paint(&mut world, UVec2::new(200, 160), rsx! {
+		<pre>{"\
+┌──────┬─────┐
+│ café │ ±°µ │
+│ e\u{301}n\u{303}o  │ ⣿⠿⠛ │
+├──────┼─────┤
+│ 中文 │ 한글│
+│ ▁▃▅█ │ 🦀  │
+└──────┴─────┘"}</pre>
+	});
+	raster(&world, root).xpect_file_snapshot_as("terminal-glyphs");
+}
