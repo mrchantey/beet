@@ -356,6 +356,9 @@ impl TableProvider for FaultyTableStore {
 	}
 	fn take(&self) -> SendBoxedFuture<Result> { self.inner.provider().take() }
 	fn is_records_only(&self) -> bool { self.inner.is_records_only() }
+	fn keeps_runtime_records(&self) -> bool {
+		self.inner.keeps_runtime_records()
+	}
 
 	fn write_log(&self) -> Option<Box<dyn TableWriteLog>> {
 		self.inner.write_log()

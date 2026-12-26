@@ -600,7 +600,7 @@ impl UserRecordsView {
 	/// where no runtime keeps any for them.
 	pub(crate) fn show(
 		parts: Query<(Entity, &UserRecordsPart, Option<&Children>)>,
-		tables: UserTableStoreQuery,
+		tables: UserTablesQuery,
 		kept: Query<&KeptRecords>,
 		outcomes: AncestorQuery<&'static UserRecordsOutcome>,
 		accounts: AncestorQuery<&'static UserAccount>,
@@ -613,8 +613,7 @@ impl UserRecordsView {
 				.ok()
 				.filter(|outcome| outcome.user == user);
 			let text = tables
-				.declaration(entity)
-				.ok()
+				.get(entity)
 				.and_then(|tables| kept.get(tables).ok())
 				.and_then(|kept| part.text(kept, outcome));
 			if let Ok(mut element) = nodes.p0().get_mut(entity)
