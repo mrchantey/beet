@@ -51,7 +51,7 @@ impl GroupPage {
 					"you were signed out, so sign in again",
 				)
 			})?;
-		if !Self::check(visitor)?.is_founder(&founder.did) {
+		if !Self::check(visitor)?.may_found(&founder.did) {
 			return Err(PdsRefusal::forbidden(
 				"NotAuthorized",
 				Self::not_founder(visitor, &founder),
@@ -110,7 +110,7 @@ impl GroupPage {
 			.map(|person| -> Result<_> {
 				let other = format!("{}?other=1", Self::PATH)
 					.xmap(|path| visitor.link(&path))?;
-				let (form, refusal) = match groups.is_founder(&person.did) {
+				let (form, refusal) = match groups.may_found(&person.did) {
 					true => (Some(Self::form(visitor, &person)), None),
 					false => (None, Some(Self::not_founder(visitor, &person))),
 				};

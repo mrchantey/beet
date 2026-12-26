@@ -662,6 +662,7 @@ widgets = ["ui", "beet_ui?/widgets"]
 chrome = ["ui", "beet_ui?/chrome"]
 controls = ["ui", "beet_ui?/controls"]
 editors = ["ui", "beet_ui?/editors"]
+groups = ["ui", "beet_ui?/groups"]
 # A table's formulas and the cells a person types them into (`beet_ui`'s
 # `formulas`), which `editors` brings.
 formulas = ["ui", "beet_ui?/formulas"]

@@ -370,9 +370,9 @@ mod std_impl {
 		/// handed the server and its listener to spawn wherever the test
 		/// needs it, ie beneath a package root with a router beneath it.
 		///
-		/// Its thread outlives the test, so `build` adds a runner that rests
-		/// ([`WakeRunnerPlugin::minimal`]), where bevy's own takes a core from
-		/// every test after it.
+		/// It runs under [`WakeRunnerPlugin`] whatever runner `build` adds:
+		/// a server outlives its test, and under bevy's own it would take a
+		/// core from every test after it.
 		pub async fn spawn_test_world(
 			build: impl 'static + Send + FnOnce(&mut App, (Self, OnSpawn)),
 		) -> String {
@@ -382,6 +382,12 @@ mod std_impl {
 			std::thread::spawn(move || {
 				let mut app = App::new();
 				build(&mut app, (server, on_spawn));
+				// the last runner added is the one that runs
+				if !app.is_plugin_added::<WakeRunnerPlugin>() {
+					app.add_plugins(WakeRunnerPlugin::new(
+						Duration::from_millis(1),
+					));
+				}
 				app.run();
 			});
 			// listening once a connect is accepted

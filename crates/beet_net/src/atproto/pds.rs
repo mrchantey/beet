@@ -698,6 +698,25 @@ impl Pds {
 		self.create_space_under(policy).await
 	}
 
+	/// Create the account's home ([`SpaceRef::home`]) where it has none,
+	/// answering whether it keeps one. A group keeps none: it is several
+	/// people's to act as, so what one of them set or allowed is not the
+	/// others'.
+	///
+	/// ## Errors
+	/// Errors where the session may not create it.
+	pub async fn create_home_space(&self) -> Result<bool> {
+		let home = self.space(SpaceRef::home(self.did().clone()))?;
+		if home.get_space().await?.is_some() {
+			return Ok(true);
+		}
+		if self.is_group().await? {
+			return Ok(false);
+		}
+		home.create_space().await?;
+		Ok(true)
+	}
+
 	/// Whether this handle's account is a group: it keeps a members space.
 	pub async fn is_group(&self) -> Result<bool> {
 		self.group_members(self.did())?

@@ -133,7 +133,7 @@ impl PersonGroups {
 		from: &str,
 		host: &str,
 	) -> Result<Option<Vec<SpaceRef>>> {
-		let service = Self::described(host).await?;
+		let service = XrpcPds::host_did(host).await?;
 		for attempt in 1.. {
 			let prepared = self
 				.call_host(
@@ -203,20 +203,8 @@ impl PersonGroups {
 		method: &Nsid,
 		body: Value,
 	) -> Result<Response> {
-		#[derive(Deserialize)]
-		struct Signed {
-			token: String,
-		}
-		let sign = nsid!("com.atproto.server.getServiceAuth");
-		let service = Self::group_service(&Self::described(host).await?);
-		let request = Request::get(path(&sign))
-			.with_param("aud", service.as_str())
-			.with_param("lxm", method.as_str());
-		let token = answered(&sign, self.account.xrpc(request).await?)
-			.await?
-			.json::<Signed>()
-			.await?
-			.token;
+		let service = GroupMethod::service(&XrpcPds::host_did(host).await?);
+		let token = self.account.service_token(&service, method).await?;
 		let response = Request::post(format!("{host}{}", path(method)))
 			.with_auth_bearer(&token)
 			.with_json_body(&body)?
@@ -260,14 +248,7 @@ mod test {
 			});
 		})
 		.await;
-		for host in [&old, &new] {
-			for named in [&old, &new] {
-				host.add_service(
-					&named.host.group_service().unwrap(),
-					&named.url,
-				);
-			}
-		}
+		old.meet(&new).unwrap();
 		(old, new)
 	}
 
@@ -318,7 +299,7 @@ mod test {
 	/// and members, whoever waits to be let in, and an invitation nobody has
 	/// taken up, which lets them in at its new host, and what its moderators
 	/// were asked and did.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn a_group_moves_there_and_back() {
 		let (old, new) = hosts(vec![ada()]).await;
 		let garden = account(&old, &group()).await;

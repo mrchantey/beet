@@ -197,6 +197,14 @@ pub enum JoinAnswer {
 pub struct GroupMethod;
 
 impl GroupMethod {
+	/// The fragment of its host's did a group's methods are called at.
+	pub const SERVICE: &'static str = "atgrp";
+
+	/// The service of the host `did` its groups are called at.
+	pub fn service(did: &Did) -> SmolStr {
+		format!("{did}#{}", Self::SERVICE).into()
+	}
+
 	/// Ask to join, or take up an invitation, answered with a
 	/// [`JoinAnswer`].
 	pub const REQUEST_JOIN: Nsid = nsid!("org.atgrp.requestJoin");

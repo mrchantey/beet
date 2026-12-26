@@ -27,10 +27,11 @@ impl HomeSync {
 	/// Keep `account`, the home's tables here, the same as `upstream` for as
 	/// long as this is on `entity`, syncing after each of `writes`, and offer
 	/// what `visitor`'s home holds once the first sync says what the
-	/// account's own does. With no `upstream`, a sign in granted no home,
-	/// only the offer is made.
+	/// account's own does. With no `upstream`, a sign in granted no home, or
+	/// where the account is a group, which keeps none, only the offer is made.
 	pub(crate) fn start(
 		entity: &mut EntityWorldMut,
+		pds: Pds,
 		offer: HomeOffer,
 		local: TableStore,
 		writes: TableWrites,
@@ -39,7 +40,8 @@ impl HomeSync {
 		let task = entity.run_task_local(async move |entity| -> Result {
 			match upstream {
 				Some(upstream) => {
-					Self::follow(&entity, offer, local, writes, upstream).await
+					Self::follow(&entity, pds, offer, local, writes, upstream)
+						.await
 				}
 				None => offer.raise(&entity).await,
 			}
@@ -49,20 +51,27 @@ impl HomeSync {
 
 	async fn follow(
 		entity: &AsyncEntity,
+		pds: Pds,
 		offer: HomeOffer,
 		local: TableStore,
 		writes: TableWrites,
 		upstream: TableStore,
 	) -> Result {
 		let mut offer = Some(offer);
-		let sync = LayerSync::new(local, upstream.clone());
+		let sync = LayerSync::new(local, upstream);
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
 		let mut shown = js_runtime::environment()
 			.is_browser()
 			.then(document_ext::shown_listener);
 		loop {
-			match Self::sync(&sync, &upstream).await {
-				Ok(report) => {
+			match Self::sync(&pds, &sync).await {
+				Ok(None) => {
+					return match offer.take() {
+						Some(offer) => offer.raise(entity).await,
+						None => OK,
+					};
+				}
+				Ok(Some(report)) => {
 					if report.is_pulled() {
 						RecordsChannel::announce();
 						entity.world().with(SpaceVerbs::read_again).await;
@@ -90,13 +99,17 @@ impl HomeSync {
 		}
 	}
 
-	/// Sync once, the account's space made where it has none.
+	/// Sync once with the home of the account `pds` is signed in to, made
+	/// where it has none, `None` where it keeps none.
 	async fn sync(
+		pds: &Pds,
 		sync: &LayerSync,
-		upstream: &TableStore,
-	) -> Result<LayerSyncReport> {
-		upstream.store_create().await?;
-		sync.sync_all().await
+	) -> Result<Option<LayerSyncReport>> {
+		match pds.create_home_space().await? {
+			true => sync.sync_all().await?.xsome(),
+			false => None,
+		}
+		.xok()
 	}
 }
 
@@ -241,13 +254,24 @@ mod test {
 		/// Sign `did` in as a sign in lands it, its home at its own server
 		/// `upstream`, `None` for one that cannot be reached.
 		async fn sign_in(
+			self,
+			did: &str,
+			upstream: Option<&TableStore>,
+		) -> Self {
+			self.sign_in_to(Pds::new(EmulatorPds::temp()), did, upstream)
+				.await
+		}
+
+		/// [`sign_in`](Self::sign_in) to the account `pds` reaches.
+		async fn sign_in_to(
 			mut self,
+			pds: Pds,
 			did: &str,
 			upstream: Option<&TableStore>,
 		) -> Self {
 			let mut global = self.0.global_mut();
 			global.remove::<AccountHomeTables>();
-			global.insert(Pds::new(EmulatorPds::temp()));
+			global.insert(pds);
 			if let Some(upstream) = upstream {
 				global.insert(AccountHomeTables(upstream.clone()));
 			}
@@ -346,6 +370,31 @@ mod test {
 				.unwrap()
 				.xpect_eq(value!({ "scheme": "Light", "contrast": 1.0 }));
 		}
+	}
+
+	/// Signed in as a group, what a moderator sets stays on their device,
+	/// where the group's others would else wear it.
+	#[beet_core::test]
+	async fn a_group_keeps_no_home() {
+		let account = upstream();
+		let pds = Pds::new(EmulatorPds::temp());
+		pds.create_home_space().await.unwrap().xpect_true();
+		let group = Pds::new(EmulatorPds::temp());
+		group
+			.group_members(group.did())
+			.unwrap()
+			.create_space()
+			.await
+			.unwrap();
+		group.create_home_space().await.unwrap().xpect_false();
+		let device = Device::new(&upstream())
+			.await
+			.sign_in_to(group, ADA, Some(&account))
+			.await
+			.set(value!({ "scheme": "Dark" }))
+			.await;
+		device.theme().await.xpect_some();
+		account.tables().await.unwrap().xpect_empty();
 	}
 
 	/// A second account on one device sees none of the first's, nor does
