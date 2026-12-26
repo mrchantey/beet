@@ -142,7 +142,7 @@ impl ParamsQuery<'_, '_> {
 
 	/// Every step of `route`: what runs beneath it, down to, and excluding,
 	/// the next [`PathPartial`] on each branch.
-	fn steps(&self, route: Entity) -> Vec<Entity> {
+	pub(crate) fn steps(&self, route: Entity) -> Vec<Entity> {
 		let mut steps = Vec::new();
 		let mut visited = HashSet::<Entity>::default();
 		let mut stack = self.runs(route);

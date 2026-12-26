@@ -314,13 +314,9 @@ impl RouteCapture {
 		match (&self.param, value) {
 			(_, Value::Null) => Vec::new().xok(),
 			(Some(param), value) => param.segments(value),
-			(None, Value::Str(text)) if self.greedy => text
-				.split('/')
-				.filter(|segment| !segment.is_empty())
-				.map(SmolStr::from)
-				.collect::<Vec<_>>()
-				.xok(),
-			(None, Value::Str(text)) => vec![text].xok(),
+			(None, Value::Str(text)) => {
+				PathCapture::split(&text, self.greedy).xok()
+			}
 			(None, other) => bevybail!("expected a string, found {other}"),
 		}
 	}

@@ -126,7 +126,7 @@ impl SpaceRepoReader {
 				}
 				None => None,
 			};
-			let mut request = Request::get(format!("{host}/xrpc/{method}"))
+			let mut request = Request::get(format!("{host}{}", Nsid::xrpc_path(method)))
 				.with_param("space", &space)
 				.with_param("repo", self.author().as_str());
 			for (key, value) in params {

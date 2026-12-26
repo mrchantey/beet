@@ -356,7 +356,7 @@ impl PdsService {
 #[template]
 pub fn ServePds() -> impl Bundle {
 	children![
-		(PathPartial::new("xrpc/*method"), PdsXrpcRoute),
+		(PathPartial::new(Nsid::xrpc_path("*method")), PdsXrpcRoute),
 		(PathPartial::new("oauth/par"), PdsRequestSignIn),
 		(PathPartial::new("oauth/token"), PdsToken),
 		(PathPartial::new("oauth/revoke"), PdsRevokeToken),

@@ -259,7 +259,7 @@ impl CheckReport {
 					})
 					.collect::<Vec<_>>();
 				let mut unserved = unregistered_tags(world, root, &config);
-				unserved.extend(unmounted_routes(world, root, &config));
+				unserved.extend(unmounted_actions(world, root, &config));
 				Ok((route_entities, Arc::new(route_tree), config, unserved))
 			})
 			.await?;
@@ -329,13 +329,13 @@ fn unregistered_tags(
 }
 
 /// Every action under `root` answering a request at no path, as an
-/// [`UnmountedRoute`](DiagnosticKind::UnmountedRoute) diagnostic.
-fn unmounted_routes(
+/// [`UnmountedAction`](DiagnosticKind::UnmountedAction) diagnostic.
+fn unmounted_actions(
 	world: &mut World,
 	root: Entity,
 	config: &RenderDiagnostics,
 ) -> Vec<Diagnostic> {
-	let severity = config.severity(DiagnosticKind::UnmountedRoute);
+	let severity = config.severity(DiagnosticKind::UnmountedAction);
 	if severity == DiagnosticSeverity::Off {
 		return Vec::new();
 	}
@@ -345,12 +345,18 @@ fn unmounted_routes(
 				.unmounted(root)
 				.into_iter()
 				.map(|(entity, name)| {
-					Diagnostic::new(
-						DiagnosticKind::UnmountedRoute,
-						severity,
-						format!(
-							"the action `{name}` answers a request at no path: spread the tag written here on the route mounting it, `<Route path=\"..\" {{Tag}}/>`"
+					let message = match sources.tag(entity) {
+						Some(tag) => format!(
+							"`<{tag}>` answers a request at no path and no route runs it: mount it, `<Route path=\"..\" {{{tag}}}/>`"
 						),
+						None => format!(
+							"the action `{name}` answers a request at no path and no route runs it: spread it on the route mounting it"
+						),
+					};
+					Diagnostic::new(
+						DiagnosticKind::UnmountedAction,
+						severity,
+						message,
 					)
 					.with_position(sources.position(entity))
 				})
@@ -1264,15 +1270,23 @@ mod test {
 	}
 
 	/// An action written as a bare tag answers nowhere, which this pass says
-	/// of it alone: a mounted one, a step and a hidden route are as meant.
+	/// of it and of one in a group nothing runs, by the tag written: a mounted
+	/// one, a step, a member a route runs and a hidden route are as meant.
 	#[beet_core::test]
-	async fn an_unmounted_route_errors() {
+	async fn an_unmounted_action_errors() {
 		let mut world = check_world();
 		let router = world.spawn(Router).id();
 		ParseContext::new(
 			&mut world.entity_mut(router),
 			&MediaBytes::new_bsx(
-				r#"<ServePackage/><Route path="package" {ServePackage}/><Route path="run" {ExchangeSequence}><Status/></Route>"#,
+				r#"
+<ServePackage/>
+<Route path="package" {ServePackage}/>
+<Route path="run" {ExchangeSequence}><Status/></Route>
+<Route path="hidden" {(ServePackage, RouteHidden)}/>
+<entity #audits {Group}><Status/></entity>
+<Route path="audit" {RunGroup{group: #audits}}/>
+<entity #orphans {Group}><Status/></entity>"#,
 			),
 		)
 		.parse()
@@ -1283,14 +1297,20 @@ mod test {
 			.diagnostics
 			.iter()
 			.filter(|diagnostic| {
-				diagnostic.kind == DiagnosticKind::UnmountedRoute
+				diagnostic.kind == DiagnosticKind::UnmountedAction
 			})
-			.map(|diagnostic| diagnostic.message.as_str())
+			.map(|diagnostic| {
+				let tag = diagnostic.message.split('`').nth(1).unwrap();
+				let line = diagnostic
+					.position
+					.as_ref()
+					.and_then(|position| position.line_col)
+					.unwrap()
+					.line;
+				(tag, line)
+			})
 			.collect::<Vec<_>>()
-			.join("\n")
-			.xpect_contains("the action `ServeBlobsHandler` answers")
-			.xnot()
-			.xpect_contains("Status");
+			.xpect_eq(vec![("<ServePackage>", 2), ("<Status>", 8)]);
 	}
 
 	/// A scene body naming a component this binary never registered spawns its

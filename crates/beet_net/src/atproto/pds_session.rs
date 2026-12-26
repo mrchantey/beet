@@ -59,7 +59,7 @@ impl PdsSession {
 		if let Some(code) = code {
 			asked.insert("authFactorToken", code)?;
 		}
-		let response = Request::post(format!("{url}/xrpc/{method}"))
+		let response = Request::post(format!("{url}{}", Nsid::xrpc_path(method)))
 			.with_json_body(&asked)?
 			.send()
 			.await?;
@@ -106,7 +106,7 @@ impl RequestAuth for PdsSessionAuth {
 			}
 			let method = "com.atproto.server.refreshSession";
 			let mut session = session.lock().await;
-			let response = Request::post(format!("{url}/xrpc/{method}"))
+			let response = Request::post(format!("{url}{}", Nsid::xrpc_path(method)))
 				.with_auth_bearer(&session.refresh_jwt)
 				.send()
 				.await?;

@@ -401,6 +401,32 @@ pub struct PathCapture {
 	pub segments: Vec<SmolStr>,
 }
 
+impl PathCapture {
+	/// The segments a capture reads `text` from, the inverse of
+	/// [`PathCaptures::joined`] for one taking the `rest` of a path: split at
+	/// each `/`, but a `/` splitting off an empty segment, ie a url's scheme,
+	/// is kept by the one segment holding the text whole, as any other
+	/// capture's is. None for an empty text.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// PathCapture::split("a/b", true).len().xpect_eq(2);
+	/// PathCapture::split("http://a.example", true).len().xpect_eq(1);
+	/// PathCapture::split("a/b", false).len().xpect_eq(1);
+	/// PathCapture::split("", true).len().xpect_eq(0);
+	/// ```
+	pub fn split(text: &str, rest: bool) -> Vec<SmolStr> {
+		if text.is_empty() {
+			return Vec::new();
+		}
+		let segments = text.split('/').collect::<Vec<_>>();
+		match rest && !segments.contains(&"") {
+			true => segments.into_iter().map(SmolStr::from).collect(),
+			false => vec![text.into()],
+		}
+	}
+}
+
 impl PathCaptures {
 	/// No captures.
 	pub const fn new() -> Self { Self(Vec::new()) }

@@ -149,16 +149,24 @@ pub struct RequestPropsBinding {
 	base: Value,
 	/// The request's params.
 	params: RequestParams,
+	/// What the route's path captured, which no param may set.
+	captures: PathCaptures,
 }
 
 impl RequestPropsBinding {
-	/// Whether an address sets the top level `field` of the props, nothing
-	/// pinned within it.
+	/// Whether an address's params set the top level `field` of the props,
+	/// nothing pinned within it and the route's path not capturing it.
 	pub fn reads(&self, field: &str) -> bool {
 		let RequestProps {
-			only, except, pin, ..
+			only,
+			except,
+			pin,
+			key,
+			..
 		} = &self.adapter;
-		(only.is_empty() || only.iter().any(|only| only == field))
+		self.captures
+			.get(key.as_deref().unwrap_or(field))
+			.is_none() && (only.is_empty() || only.iter().any(|only| only == field))
 			&& !except.iter().any(|except| except == field)
 			&& !pin.iter().any(|pin| pin.split('.').next() == Some(field))
 	}
@@ -185,7 +193,9 @@ impl RequestPropsBinding {
 	}
 
 	/// The params of the page's request with those this reads replaced, so
-	/// the page is built with `props`, every other param kept in place.
+	/// the page is built with `props`, every other param kept in place. A
+	/// field the route's path captures is the path's to say, so it is none of
+	/// them.
 	///
 	/// ## Errors
 	///
@@ -197,7 +207,16 @@ impl RequestPropsBinding {
 			&projection.base(self.base.clone())?,
 		);
 		self.params
-			.replacing(|entry| self.contract.declares(&entry.key), changes)
+			.replacing(
+				|entry| self.contract.declares(&entry.key),
+				changes
+					.into_iter()
+					.filter(|entry| {
+						let root = entry.key.split('.').next();
+						self.captures.get(root.unwrap_or_default()).is_none()
+					})
+					.collect(),
+			)
 			.xok()
 	}
 }
@@ -302,6 +321,7 @@ impl RequestProps {
 		RequestPropsBinding {
 			contract: self.contract(resolver, schema, Some(&base))?,
 			params: request.params.clone(),
+			captures: request.captures.clone(),
 			adapter: Self {
 				request: None,
 				..self.clone()
@@ -435,6 +455,35 @@ mod test {
 			.xpect_eq(Value::str("auto"));
 	}
 
+	/// What the route's path captured is no flag of an address of the page,
+	/// which its route would refuse.
+	#[beet_core::test]
+	fn an_address_leaves_a_captured_field_to_the_path() {
+		let mut captures = PathCaptures::new();
+		captures.push("mode", ["dark".into()]);
+		let mut props = RequestProps::default();
+		props.set_request(Some(PropsRequest {
+			params: RequestParams::parse_query("lang=en"),
+			captures,
+			body: None,
+		}));
+		let binding = props
+			.binding(default(), &schema(), inline())
+			.unwrap()
+			.unwrap();
+		binding
+			.params(&value!({
+				"mode": "dark",
+				"stem": { "height": 0.7, "width": 3 },
+				"tags": ["a"]
+			}))
+			.unwrap()
+			.to_query()
+			.xpect_eq("lang=en&tags=a");
+		binding.reads("mode").xpect_false();
+		binding.reads("tags").xpect_true();
+	}
+
 	#[beet_core::test]
 	fn passes_the_inline_props_outside_a_request() {
 		RequestProps::default()
@@ -508,6 +557,14 @@ mod test {
 			.map(|field| field.key.as_str())
 			.collect::<Vec<_>>()
 			.xpect_eq(vec!["width"]);
+		// nor may the path supply one
+		props
+			.declaration(default(), &schema(), Some(&inline()))
+			.unwrap()
+			.with_capture("mode", PathPatternModifier::Required)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`mode` is pinned to its inline value");
 		// a pin keeps a value the inline props must give
 		RequestProps {
 			pin: vec!["tags".into()],

@@ -209,7 +209,7 @@ impl PersonGroups {
 		}
 		let sign = nsid!("com.atproto.server.getServiceAuth");
 		let service = Self::group_service(&Self::described(host).await?);
-		let request = Request::get(path(&sign))
+		let request = Request::get(Nsid::xrpc_path(&sign))
 			.with_param("aud", service.as_str())
 			.with_param("lxm", method.as_str());
 		let token = answered(&sign, self.account.xrpc(request).await?)
@@ -217,7 +217,7 @@ impl PersonGroups {
 			.json::<Signed>()
 			.await?
 			.token;
-		let response = Request::post(format!("{host}{}", path(method)))
+		let response = Request::post(format!("{host}{}", Nsid::xrpc_path(method)))
 			.with_auth_bearer(&token)
 			.with_json_body(&body)?
 			.with_bounds(Self::MOVE_BOUNDS)

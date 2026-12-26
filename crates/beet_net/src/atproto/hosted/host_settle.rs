@@ -321,9 +321,9 @@ impl PdsHost {
 			}
 			rows.kept().await?;
 			let request = Request::post(format!(
-				"{}/xrpc/{}",
+				"{}{}",
 				owed.endpoint,
-				SpaceSyncer::NOTIFY_SPACE_UPDATE
+				Nsid::xrpc_path(SpaceSyncer::NOTIFY_SPACE_UPDATE)
 			))
 			.with_json_body(&owed.body)?;
 			let handed = self.hand(request).await;
@@ -383,7 +383,7 @@ impl PdsHost {
 		let endpoint =
 			self.document(&owed.repo, false).await?.pds_endpoint()?;
 		let lxm = nsid!("com.atproto.space.notifyCredentialsRevoked");
-		let request = Request::post(format!("{endpoint}/xrpc/{lxm}"))
+		let request = Request::post(format!("{endpoint}{}", Nsid::xrpc_path(&lxm)))
 			.with_header_raw(
 				"authorization",
 				&self.service_auth(did, owed.repo.as_str(), lxm).await?,
@@ -404,7 +404,7 @@ impl PdsHost {
 		body: Value,
 	) -> Result<Handed> {
 		let endpoint = self.service_endpoint(service).await?;
-		let request = Request::post(format!("{endpoint}/xrpc/{lxm}"))
+		let request = Request::post(format!("{endpoint}{}", Nsid::xrpc_path(&lxm)))
 			.with_header_raw(
 				"authorization",
 				&self.service_auth(did, service, lxm).await?,

@@ -247,7 +247,7 @@ pub struct RecordsPage {
 
 impl RecordsClient {
 	/// Where a package serves its records' methods, below its origin.
-	pub const PATH: &'static str = "/xrpc";
+	pub const PATH: &'static str = Nsid::XRPC;
 	/// The method reading one record.
 	pub const GET_RECORD: Nsid = nsid!("org.beet.records.getRecord");
 	/// The method reading a page of a collection's records.

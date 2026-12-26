@@ -172,7 +172,7 @@ impl SpaceAccess {
 			body.insert("notify", registration.to_value())?;
 		}
 		let method = "com.atproto.space.authorizeSpaceSync";
-		let response = Request::post(format!("{host}/xrpc/{method}"))
+		let response = Request::post(format!("{host}{}", Nsid::xrpc_path(method)))
 			.with_json_body(&body)?
 			.send()
 			.await?;
@@ -251,7 +251,7 @@ impl SpaceAccess {
 
 	async fn list_writers_at(&self, host: &str) -> Result<Vec<WriterState>> {
 		let method = "com.atproto.space.listWriters";
-		let url = format!("{host}/xrpc/{method}");
+		let url = format!("{host}{}", Nsid::xrpc_path(method));
 		let space = self.space.to_string();
 		let mut writers = Vec::new();
 		let mut cursor: Option<SmolStr> = None;

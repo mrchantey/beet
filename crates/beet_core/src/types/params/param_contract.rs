@@ -386,13 +386,19 @@ impl ParamContract {
 	///
 	/// ## Errors
 	///
-	/// Errors where the param cannot be read from such a capture, see
+	/// Errors where `name` reaches a pin, which no request may set, or the
+	/// param cannot be read from such a capture, see
 	/// [`ParamField::assert_captured`].
 	pub fn capture(
 		&mut self,
 		name: &str,
 		modifier: PathPatternModifier,
 	) -> Result {
+		if self.pinned(name).is_some() {
+			bevybail!(
+				"`{name}` is pinned to its inline value, so the path cannot capture it"
+			);
+		}
 		for field in &mut self.fields {
 			if field.matches(name) {
 				field.assert_captured(modifier)?;
@@ -669,41 +675,24 @@ impl ParamField {
 	/// Errors where `value` is not of the param's type.
 	pub fn segments(&self, value: Value) -> Result<Vec<SmolStr>> {
 		let flag = self.flag();
-		let value = decode::typed(value, self.decode_target(&flag))
+		let target = self.decode_target(&flag);
+		let value = decode::typed(value, target)
 			.map_err(|reason| bevyhow!("{reason}"))?;
-		let text = |value: &Value, info: Option<&'static TypeInfo>| {
-			info.and_then(|info| LiteralParser::get(info.type_id()))
-				.and_then(|parser| parser.format(value))
-				.unwrap_or_else(|| match value {
-					Value::Null => default(),
-					Value::Str(string) => string.clone(),
-					value => value.to_json_string().into(),
-				})
-		};
-		let segments = match &value {
-			Value::List(items) if !self.is_rest() => {
-				let item = self.leaf_inner().and_then(|info| match info {
-					TypeInfo::List(list) => list.item_info(),
-					_ => None,
-				});
-				items.iter().map(|value| text(value, item)).collect()
+		match (target.unwrap().schema, &value) {
+			(_, Value::Null) => Vec::new(),
+			(ValueSchema::List(list), Value::List(items)) if !self.is_rest() => {
+				let item = target.unwrap().item(list);
+				items
+					.iter()
+					.map(|value| item.text(value))
+					.filter(|segment| !segment.is_empty())
+					.collect()
 			}
-			value => {
-				let text = text(value, self.leaf_inner());
-				let split = text.split('/').collect::<Vec<_>>();
-				// a `/` splitting off an empty segment, ie a url's scheme, is
-				// kept by the one segment holding the text whole
-				match self.is_rest() && !split.contains(&"") {
-					true => split.into_iter().map(SmolStr::from).collect(),
-					false => vec![text],
-				}
+			(_, value) => {
+				PathCapture::split(&target.text(value), self.is_rest())
 			}
-		};
-		segments
-			.into_iter()
-			.filter(|segment| !segment.is_empty())
-			.collect::<Vec<_>>()
-			.xok()
+		}
+		.xok()
 	}
 
 	/// What a decode of this param reads into, `flag` its spelling.

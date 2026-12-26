@@ -43,6 +43,13 @@ impl SceneSource {
 			.get_file_key(entity)
 			.and_then(|key| self.source.position(key))
 	}
+
+	/// The tag `entity` was written as, if this document wrote it as one.
+	pub fn tag(&self, entity: Entity) -> Option<SmolStr> {
+		self.keys
+			.get_file_key(entity)
+			.and_then(|key| self.source.positions().tag(key))
+	}
 }
 
 /// Where an entity was written: in the nearest document above it that wrote
@@ -58,15 +65,30 @@ impl SourceQuery<'_, '_> {
 	/// Where `entity` was written, `None` for one no document did, or one whose
 	/// format has no positions.
 	pub fn position(&self, entity: Entity) -> Option<SourcePosition> {
+		self.nearest(entity, SceneSource::position)
+	}
+
+	/// The tag `entity` was written as, ie `Route`, `None` for one no document
+	/// wrote or that its document wrote no tag for.
+	pub fn tag(&self, entity: Entity) -> Option<SmolStr> {
+		self.nearest(entity, SceneSource::tag)
+	}
+
+	/// What the nearest document above `entity` answering `read` says of it.
+	fn nearest<T>(
+		&self,
+		entity: Entity,
+		read: impl Fn(&SceneSource, Entity) -> Option<T>,
+	) -> Option<T> {
 		let mut next = Some(entity);
 		while let Some(above) = next {
-			if let Some(position) = self
+			if let Some(found) = self
 				.sources
 				.get(above)
 				.ok()
-				.and_then(|source| source.position(entity))
+				.and_then(|source| read(source, entity))
 			{
-				return Some(position);
+				return Some(found);
 			}
 			next = self
 				.parents
@@ -127,6 +149,30 @@ mod test {
 			("main".into(), "a.bsx:1:1".into()),
 			("p".into(), "a.bsx:3:2".into()),
 		]);
+	}
+
+	/// A tag is the name written, a type's as much as an element's, and
+	/// nothing for an entity no document wrote.
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	fn a_built_entity_answers_the_tag_it_was_written_as() {
+		let mut world = ScenePlugin::world();
+		let root = world.spawn_empty().id();
+		ParseContext::new(
+			&mut world.entity_mut(root),
+			&MediaBytes::new_bsx("<Entity><my-card class=\"wide\"/></Entity>"),
+		)
+		.with_path(FwdPath::new("a.bsx").unwrap())
+		.parse()
+		.unwrap();
+		let element =
+			world.query_filtered::<Entity, With<Element>>().single(&world);
+		let unwritten = world.spawn(ChildOf(root)).id();
+		world.with_state::<SourceQuery, _>(|sources| {
+			sources.tag(element.unwrap()).unwrap().xpect_eq("my-card");
+			sources.tag(root).unwrap().xpect_eq("Entity");
+			sources.tag(unwritten).xpect_none();
+		});
 	}
 
 	/// What a directive wrote stands where its host does.

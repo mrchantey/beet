@@ -19,6 +19,7 @@
 //!
 //! No emitted path is a prefix of another.
 
+use super::decode::Target;
 use crate::prelude::*;
 use bevy::reflect::TypeInfo;
 
@@ -141,54 +142,35 @@ impl Encoder<'_> {
 		info: Option<&'static TypeInfo>,
 		value: &Value,
 	) {
-		let text = |text: SmolStr| ParamInput::Text(text);
-		if let Some(info) = info
-			&& let Some(parser) = LiteralParser::get(info.type_id())
-			&& let Some(formatted) = parser.format(value)
-		{
-			return self.params.push(path, text(formatted));
-		}
+		let target = Target {
+			schema,
+			info,
+			path: "",
+		};
+		let mut push =
+			|text: SmolStr| self.params.push(path.clone(), ParamInput::Text(text));
 		match (schema, value) {
+			_ if let Some(text) = target.parsed_text(value) => push(text),
 			(ValueSchema::Any | ValueSchema::Ref(_), value) => self
 				.params
 				.push(path, ParamInput::Json(value.to_json_string().into())),
-			(_, Value::Str(string)) => {
-				self.params.push(path, text(string.clone()))
-			}
-			(
-				_,
-				Value::Bool(_)
-				| Value::Int(_)
-				| Value::Uint(_)
-				| Value::Float(_),
-			) => self.params.push(path, text(value.to_json_string().into())),
-			(ValueSchema::List(list), Value::List(items))
-				if Self::repeats(&list.item, items) =>
-			{
-				match items.is_empty() {
-					true => self.params.push(path, text("[]".into())),
-					false => {
-						for item in items {
-							let item = match item {
-								Value::Str(string) => string.clone(),
-								other => other.to_json_string().into(),
-							};
-							self.params.push(path.clone(), text(item));
-						}
-					}
+			(ValueSchema::List(list), Value::List(items)) => {
+				match Self::repeated(target.item(list), items) {
+					Some(items) if items.is_empty() => push("[]".into()),
+					Some(items) => items.into_iter().for_each(push),
+					None => push(target.text(value)),
 				}
 			}
-			(_, value) => {
-				self.params.push(path, text(value.to_json_string().into()))
-			}
+			(_, value) => push(target.text(value)),
 		}
 	}
 
-	/// Whether a list of `items` under the item `schema` writes as repeated
-	/// items: scalars, none of whose text opens with `[`.
-	fn repeats(schema: &ValueSchema, items: &[Value]) -> bool {
+	/// The text of each of `items`, a list writing as repeated items: scalars,
+	/// none null and none whose text opens with `[`, which would read as the
+	/// whole list.
+	fn repeated(target: Target, items: &[Value]) -> Option<Vec<SmolStr>> {
 		let scalar = matches!(
-			Self::unwrap(schema, None).0,
+			target.unwrap().schema,
 			ValueSchema::String(_)
 				| ValueSchema::Bool(_)
 				| ValueSchema::I64(_)
@@ -196,12 +178,18 @@ impl Encoder<'_> {
 				| ValueSchema::F64(_)
 				| ValueSchema::Enum(_)
 		);
-		scalar
-			&& items.iter().all(|item| match item {
-				Value::Str(string) => !string.starts_with('['),
-				Value::Map(_) | Value::List(_) => false,
-				_ => true,
+		if !scalar {
+			return None;
+		}
+		items
+			.iter()
+			.map(|item| match item {
+				Value::Map(_) | Value::List(_) | Value::Null => None,
+				item => {
+					Some(target.text(item)).filter(|text| !text.starts_with('['))
+				}
 			})
+			.collect()
 	}
 
 	/// `schema` with any `Optional` seen through, beside its reflected type.
