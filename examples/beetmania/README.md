@@ -80,6 +80,7 @@ The same site renders on the web (a full HTML document), in the terminal (charce
 
 `routes/counter.bsx` is a single no-code page that runs on every target, unchanged:
 
+- **Window (in-process):** `beet serve --server=window` draws the same page in pixels in a window of its own, by a binary built with the `window` feature.
 - **Terminal (in-process):** `beet serve --server=tui` drives the same `$record:count` and event scripts natively through the document sync, the count repainting in charcell on each click.
 - **Web (the thin runtime):** `beet serve --server=http` serves the page as its first paint, its bindings listed beside it with the script of each click. The thin runtime the `<Package>` ships (`<Runtime name="beet-thin" platform="thin-web"/>`), a few kilobytes of JavaScript, runs a click's `bx:event:click` script in the sandboxed frame `<ServeScriptSandbox/>` serves, stores the count in the browser's own IndexedDB and shows it in place, with no wasm and no network round-trip.
 

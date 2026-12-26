@@ -1,3 +1,4 @@
+use super::SurfaceMetrics;
 use crate::style::Length;
 use beet_core::prelude::*;
 use bevy::math::UVec2;
@@ -21,16 +22,12 @@ impl TextMeasure {
 	/// The multiple a run of text at `font_size` is set at, the nearest whole
 	/// multiple of the face's line height and at least one. Cells set every
 	/// size at one, their scaling being glyphs rather than units.
-	pub fn scale(&self, font_size: Length, rem_px: f32) -> u32 {
+	pub fn scale(&self, font_size: Length, metrics: &SurfaceMetrics) -> u32 {
 		match self {
 			Self::Cells => 1,
 			Self::Bitmap(face) => {
-				let px = match font_size {
-					Length::Px(px) => px,
-					Length::Rem(rem) => rem * rem_px,
-					other => other.into_rem(Vec2::ZERO) * rem_px,
-				};
-				(ops::round(px / face.glyph_size().y as f32) as u32).max(1)
+				let size = metrics.font_units(font_size);
+				(ops::round(size / face.glyph_size().y as f32) as u32).max(1)
 			}
 		}
 	}
@@ -136,6 +133,10 @@ impl BitmapFace {
 			'\u{2588}' => true,
 			// a left half block, `▌`
 			'\u{258C}' => at.x < 0.,
+			// a heavy horizontal line, `━`, a slider's filled track
+			'\u{2501}' => ops::floor(at.y / 3. + 0.5) == 0.,
+			// a filled circle, `●`, a slider's thumb
+			'\u{25CF}' => at.length() <= half,
 			// a small right-pointing triangle, `▸`
 			'\u{25B8}' => {
 				at.x >= -half * 0.6 && at.y.abs() <= (half * 0.6 - at.x) * 0.66
@@ -182,7 +183,8 @@ mod test {
 	/// The markers a document draws are drawn from their shapes, never `?`.
 	#[beet_core::test]
 	fn draws_marker_shapes() {
-		for ch in ['•', '─', '│', '█', '▌', '▸', '▾'] {
+		for ch in ['•', '─', '━', '●', '│', '█', '▌', '▸', '▾']
+		{
 			glyph(ch).contains('#').xpect_true();
 			(glyph(ch) != glyph('?')).xpect_true();
 		}
@@ -196,11 +198,16 @@ mod test {
 	#[beet_core::test]
 	fn scales_by_font_size() {
 		let text = TextMeasure::Bitmap(BitmapFace::Fixed10x20);
-		text.scale(Length::Rem(1.), 20.).xpect_eq(1);
-		text.scale(Length::Rem(2.), 20.).xpect_eq(2);
-		text.scale(Length::Px(8.), 20.).xpect_eq(1);
+		let metrics = SurfaceMetrics::pixel(20.);
+		text.scale(Length::Rem(1.), &metrics).xpect_eq(1);
+		text.scale(Length::Rem(2.), &metrics).xpect_eq(2);
+		text.scale(Length::Px(8.), &metrics).xpect_eq(1);
+		text.scale(Length::Rem(1.), &metrics.with_scale(2.))
+			.xpect_eq(2);
 		text.extent(UVec2::new(3, 2), 2)
 			.xpect_eq(UVec2::new(60, 80));
-		TextMeasure::Cells.scale(Length::Rem(3.), 16.).xpect_eq(1);
+		TextMeasure::Cells
+			.scale(Length::Rem(3.), &SurfaceMetrics::CHARCELL)
+			.xpect_eq(1);
 	}
 }

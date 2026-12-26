@@ -792,6 +792,25 @@ fn points_in_the_subjects_own_units() {
 	pixel(&mut desk, 15, 10).xpect_eq([255; 4]);
 }
 
+/// A press on a surface of two pixels to the css px lands on the pixel under
+/// the cursor, whose place a window gives in css px.
+#[beet_core::test]
+fn points_at_a_pixel_under_a_scale() {
+	let mut desk = Desk::new();
+	let (panel, pattern) = (desk.panel, desk.pattern);
+	desk.world()
+		.entity_mut(panel)
+		.insert(PixelBuffer::metrics(2.));
+	desk.open(panel, PANES);
+	desk.take(panel, pattern);
+	desk.point(panel, Vec2::new(62.5, 3.), ButtonState::Pressed);
+	desk.world()
+		.get::<PixelFrame>(pattern)
+		.unwrap()
+		.pixel(UVec2::new(5, 6))
+		.xpect_eq([255; 4]);
+}
+
 /// A key held as the view loses its focus goes up in the subject, once.
 #[beet_core::test]
 fn releases_what_is_held() {

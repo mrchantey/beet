@@ -1,7 +1,8 @@
-//! Native `<select>` dropdown interaction for the live TUI.
+//! The `<select>` dropdown of a surface Beet paints, which a browser draws
+//! itself.
 //!
 //! The closed control renders its selected option's label plus a caret as a
-//! [`Marker`] (its `<option>` children are `display: none` on the terminal,
+//! [`Marker`] (its `<option>` children are `display: none` there,
 //! like a browser's closed select). Activating the select — click, or Enter
 //! while focused — spawns a dropdown panel: an absolutely positioned element
 //! anchored below the control, overlaying subsequent content. Each option
@@ -149,19 +150,26 @@ fn close_on_press_away(
 	}
 }
 
-/// ECS system: Escape dismisses every open select, refocusing the control.
+/// ECS system: Escape dismisses the open selects of the surface it was pressed
+/// on, refocusing the control.
 fn close_on_escape(
 	mut keys: MessageReader<KeyboardInput>,
 	open: Query<(Entity, &SelectOpen)>,
+	surfaces: SurfaceQuery,
 	mut commands: Commands,
 ) {
-	let escaped = keys.read().any(|key| {
-		key.state == ButtonState::Pressed && key.logical_key == Key::Escape
-	});
-	if !escaped {
-		return;
-	}
-	for (select, select_open) in open.iter() {
+	let escaped = keys
+		.read()
+		.filter(|key| {
+			key.state == ButtonState::Pressed && key.logical_key == Key::Escape
+		})
+		.map(|key| key.window)
+		.collect::<HashSet<_>>();
+	for (select, select_open) in open.iter().filter(|(select, _)| {
+		escaped
+			.iter()
+			.any(|surface| surfaces.matches(*select, *surface))
+	}) {
 		close_select(&mut commands, select, select_open.dropdown, true);
 	}
 }
@@ -172,7 +180,7 @@ fn close_on_escape(
 /// follows typing, so Enter chooses it and the panel scrolls it into view. A
 /// key reaches the select whose surface it came from.
 fn refine_on_type(
-	mut keys: MessageReader<KeyboardInput>,
+	mut keys: MessageReader<SurfaceKey>,
 	focused: Query<Entity, With<Focus>>,
 	elements: ElementQuery,
 	values: Query<&Value>,
@@ -184,8 +192,9 @@ fn refine_on_type(
 ) {
 	// the typed edits, grouped by the surface they came from
 	let mut edits = HashMap::<Entity, Vec<Option<String>>>::default();
-	for key in keys.read().filter(|key| key.state == ButtonState::Pressed) {
+	for SurfaceKey { key, modifiers } in keys.read() {
 		let edit = match &key.logical_key {
+			Key::Character(_) if !modifiers.types_text() => None,
 			Key::Character(chars) => Some(Some(chars.to_string())),
 			Key::Space => Some(Some(" ".to_string())),
 			Key::Backspace => Some(None),
@@ -412,10 +421,11 @@ fn ancestors_inclusive<'a>(
 	[entity].into_iter().chain(parents.iter_ancestors(entity))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "tui"))]
 mod test {
 	use super::*;
 	use crate::render::charcell::test_host::TestHost;
+	use bevy::input::keyboard::KeyCode;
 	use bevy::math::UVec2;
 
 	/// A host showing `content`, stepped once so it is painted. Material rules
@@ -508,6 +518,40 @@ mod test {
 			.entity_mut(entity)
 			.trigger(PointerUp::new(pointer));
 		host.step();
+	}
+
+	/// A chord's character refines no select, and Escape closes the one open on
+	/// the surface it was pressed on alone.
+	#[beet_core::test]
+	fn keys_reach_their_own_select() {
+		let mut host = select_host();
+		let select = select_entity(&mut host);
+		host.app.world_mut().entity_mut(select).insert(Focus);
+		host.step();
+		let window = host.host;
+		let other = host.app.world_mut().spawn_empty().id();
+		let key = |host: &mut TestHost,
+		           window: Entity,
+		           key_code: KeyCode,
+		           logical_key: Key| {
+			host.app.world_mut().write_message(KeyboardInput {
+				key_code,
+				logical_key,
+				state: ButtonState::Pressed,
+				text: None,
+				repeat: false,
+				window,
+			});
+			host.step();
+		};
+		key(&mut host, window, KeyCode::ControlLeft, Key::Control);
+		key(&mut host, window, KeyCode::KeyD, Key::Character("d".into()));
+		dropdown(&mut host).xpect_none();
+		activate(&mut host, select);
+		key(&mut host, other, KeyCode::Escape, Key::Escape);
+		dropdown(&mut host).xpect_some();
+		key(&mut host, window, KeyCode::Escape, Key::Escape);
+		dropdown(&mut host).xpect_none();
 	}
 
 	/// A `<select>` that is the only child of a block container keeps its box and

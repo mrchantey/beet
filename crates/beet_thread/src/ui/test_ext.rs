@@ -41,7 +41,10 @@ pub(crate) fn mount_page(
 	size: UVec2,
 	page: Snippet,
 ) -> (Entity, Entity) {
-	let host = app.world_mut().spawn(PageHost::bundle(size)).id();
+	let host = app
+		.world_mut()
+		.spawn(PageHost::bundle(DoubleBuffer::new(size)))
+		.id();
 	let page = app.world_mut().spawn_template(page).unwrap().id();
 	// bind the page to the host surface (`bind_surface_page` is
 	// router-internal; a fresh host has no outgoing page to clean up). The
@@ -102,7 +105,11 @@ pub(crate) fn open_surface(
 ) -> Entity {
 	let (channel, terminal) = ChannelTerminal::new(TerminalConfig::default());
 	app.world_mut()
-		.spawn((channel, terminal, PageHost::open(router, url, size)))
+		.spawn((
+			channel,
+			terminal,
+			PageHost::open(router, url, DoubleBuffer::new(size)),
+		))
 		.id()
 }
 

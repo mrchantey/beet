@@ -135,6 +135,7 @@ pub(crate) fn measure_node(
 			box_model.width,
 			box_model.height,
 			CellBounds::new(content_available.x, content_available.y),
+			surface,
 		) =>
 		{
 			size

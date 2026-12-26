@@ -1804,6 +1804,7 @@ dependencies = [
  "beet_net",
  "beet_scene",
  "bevy",
+ "bevy_window",
  "bitflags 2.13.1",
  "blocking",
  "brotli",

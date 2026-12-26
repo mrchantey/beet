@@ -34,6 +34,8 @@ pub struct ScrollPosition {
 }
 
 impl ScrollPosition {
+	/// Lines of text one notch of a wheel scrolls.
+	pub(crate) const NOTCH_LINES: i32 = 3;
 	/// An offset past any content on an axis, the "jump to the end" a follow or
 	/// an `End` key writes; the clamp pass settles it to the real maximum. Half
 	/// the range, so layout (which runs before the clamp) can translate by it.
