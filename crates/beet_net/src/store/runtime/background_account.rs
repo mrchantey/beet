@@ -605,7 +605,11 @@ impl BackgroundAccount {
 				}
 				Err(err) => {
 					debug!("{} is not asked for now: {err}", self.did);
-					return BackgroundLeave::Run.xok();
+					return match grant.is_refused {
+						true => BackgroundLeave::Later(now + asked.wait()),
+						false => BackgroundLeave::Run,
+					}
+					.xok();
 				}
 			},
 		};
