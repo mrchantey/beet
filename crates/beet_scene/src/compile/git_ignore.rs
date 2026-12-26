@@ -15,7 +15,7 @@ use beet_core::prelude::*;
 /// across them. The last pattern matching a path decides it, and a folder
 /// ignored is never walked, so nothing beneath it is re-included, as in git.
 #[derive(Debug, Default, Clone)]
-pub(super) struct GitIgnore {
+pub struct GitIgnore {
 	patterns: Vec<Pattern>,
 	/// What a package path is joined beneath before it is matched.
 	prefix: FwdPath,
