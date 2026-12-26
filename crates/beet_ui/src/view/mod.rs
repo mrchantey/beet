@@ -26,9 +26,9 @@
 //!   box has room for, in cells or in pixels. A subject takes the offer by
 //!   writing content of that size, in its own time or never.
 //!
-//! It hears its input as [`SubjectInput`], an entity event on itself. A copy
-//! of a subject running elsewhere carries the same components and answers the
-//! same event, so a view cannot tell one from the other.
+//! It hears its input as [`SubjectInput`] and its owner ending it as
+//! [`EndSubject`], entity events on itself. A copy of a subject running
+//! elsewhere carries the same components and answers the same events, so a view cannot tell one from the other.
 //!
 //! # The view
 //!
@@ -56,8 +56,8 @@
 //! While its subject is here a view is a replaced box, painted from the
 //! subject's content and its children never laid out. While it is gone the
 //! view's children are shown in its place, ie what offers to start another.
-//! It carries [`View::STATE`], beside [`View::GONE`] while its subject is gone
-//! and [`View::LEASED`] while it holds the lease, element states a rule
+//! It carries [`View::ANY`], beside [`View::NO_SUBJECT`] while its subject is gone
+//! and [`View::HOLDS_LEASE`] while it holds the lease, element states a rule
 //! selects:
 //!
 //! ```
@@ -65,20 +65,21 @@
 //! # use beet_ui::prelude::*;
 //! # use beet_ui::style::*;
 //! Rule::new()
-//! 	.with_selector(Selector::state(View::GONE))
+//! 	.with_selector(Selector::state(View::NO_SUBJECT))
 //! 	.with_value(style::properties::BackgroundColor, Color::BLACK);
 //! ```
 //!
 //! # The lease
 //!
 //! One view of a subject at a time holds its lease ([`LeaseHolderOf`]), and
-//! only at a surface its owner is at ([`SurfaceCaller`]). [`LeaseQuery`] is
-//! the one way it is taken and given up, checking that, so the
-//! [`TakeLease`] and [`GiveUpLease`] actions, a press on a view and a route
-//! each refuse the same callers. Taking it moves it from the view that held
-//! it. Every other view watches: it shows what the subject gives, clipped to
-//! its box or scrolled in it, and sends nothing. A view or its surface
-//! despawned gives it up.
+//! only while its owner is at that view's surface ([`SurfaceCaller`]): a
+//! surface closed, given another caller or shown another page frees it.
+//! [`LeaseQuery`] is the one way it is taken and given up and its subject
+//! ended, checking who asks, so the [`TakeLease`], [`GiveUpLease`] and
+//! [`EndShownSubject`] actions, a press on a view and a route each refuse the
+//! same callers. Taking it moves it from the view that held it. Every other
+//! view watches: it shows what the subject gives, clipped to its box or
+//! scrolled in it, and sends nothing.
 //!
 //! Watching asks nobody: a view shows whatever subject its key names, so a
 //! runtime holding private subjects opens a page naming one only for whom it
@@ -98,7 +99,7 @@
 //! # use beet_ui::style::*;
 //! // Ctrl+Tab steps to the next view rather than reaching the subject
 //! Rule::new()
-//! 	.with_selector(Selector::state(View::STATE))
+//! 	.with_selector(Selector::state(View::ANY))
 //! 	.with_value(
 //! 		FocusNext,
 //! 		ControlBinding::new("Tab").with_held(vec!["Control".into()]),

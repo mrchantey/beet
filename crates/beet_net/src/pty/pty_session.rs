@@ -374,9 +374,7 @@ impl PtySessionQuery<'_, '_> {
 	pub fn owned(&self, caller: &Caller, key: PtySessionKey) -> Result<Entity> {
 		self.sessions
 			.iter()
-			.find(|session| {
-				*session.1 == key && Self::is_owner(caller, session.2)
-			})
+			.find(|session| *session.1 == key && caller.is_owner(session.2))
 			.map(|session| session.0)
 			.ok_or_else(|| {
 				HttpError::new(
@@ -392,7 +390,7 @@ impl PtySessionQuery<'_, '_> {
 		let mut sessions = self
 			.sessions
 			.iter()
-			.filter(|session| Self::is_owner(caller, session.2))
+			.filter(|session| caller.is_owner(session.2))
 			.map(|(_, key, _, process, state, size, log)| PtySessionInfo {
 				key: **key,
 				command: process.command.clone(),
@@ -408,10 +406,6 @@ impl PtySessionQuery<'_, '_> {
 			.collect::<Vec<_>>();
 		sessions.sort_by_key(|session| session.key);
 		sessions
-	}
-
-	fn is_owner(caller: &Caller, owner: &PtySessionOwner) -> bool {
-		*caller != Caller::Anonymous && **owner == *caller
 	}
 }
 
