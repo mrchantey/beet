@@ -51,6 +51,8 @@ pub struct ActionNode {
 	/// route rather than an infrastructure or data route. Drives inclusion in the
 	/// navigation [`RouteSidebar`](crate::prelude::RouteSidebar).
 	pub is_page_route: bool,
+	/// Whether another route may be declared at its path ([`SharedRoute`]).
+	pub is_shared: bool,
 	/// The route's own [`RouteDescription`], which wins over the handler's doc.
 	pub description: Option<SmolStr>,
 }
@@ -138,18 +140,20 @@ pub(crate) type ActionQueryItem<'a> = (
 	&'a ActionMeta,
 	Option<&'a HttpMethod>,
 	Has<PageRoute>,
+	Has<SharedRoute>,
 	Option<&'a RouteDescription>,
 );
 
 impl ActionNode {
 	/// Create an [`ActionNode`] from a fetched [`ActionQueryItem`] and the
-	/// route's `path` and `params`. Takes the query item shape (`Has<PageRoute>` resolves
+	/// route's `path` and `params`. Takes the query item shape (a `Has` resolves
 	/// to a `bool`), not the query-data alias itself.
 	pub fn from_query(
-		(entity, meta, method, is_page_route, description): (
+		(entity, meta, method, is_page_route, is_shared, description): (
 			Entity,
 			&ActionMeta,
 			Option<&HttpMethod>,
+			bool,
 			bool,
 			Option<&RouteDescription>,
 		),
@@ -163,6 +167,7 @@ impl ActionNode {
 			path,
 			method: method.cloned(),
 			is_page_route,
+			is_shared,
 			description: description.map(|described| described.0.clone()),
 		}
 	}

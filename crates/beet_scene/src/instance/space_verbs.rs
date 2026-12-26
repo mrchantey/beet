@@ -1,22 +1,34 @@
-//! The user's space's verbs, [`ResetSpace`] and [`SyncSpace`], each moving what is
-//! stored around every record shown, so each is read again.
+//! The user's space's verbs, [`ResetSpace`], [`SyncSpace`] and
+//! [`MoveUserRecords`], each moving what is stored around every record shown,
+//! so each is read again.
 use super::inline_record::LayeredRecord;
 use crate::prelude::*;
 use beet_core::prelude::*;
+#[cfg(feature = "json")]
+use beet_net::prelude::*;
 
-/// Answers [`ResetSpace`] and [`SyncSpace`] for the package an entity is
-/// under, then reads every record and layer shown again
+/// Answers [`ResetSpace`], [`SyncSpace`] and [`MoveUserRecords`] for the
+/// package an entity is under, then reads every record and layer shown again
 /// ([`read_again`](Self::read_again)).
 pub(crate) struct SpaceVerbs;
 
 /// Which of the user's space's verbs to run.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum SpaceOp {
 	/// [`Records::reset`].
 	Reset,
 	/// [`Records::sync`], and [`Records::sync_runtime`] where the package's
 	/// runtime keeps any of the user's records.
 	Sync,
+	/// [`RuntimeSync::move_to`].
+	#[cfg(feature = "json")]
+	Move {
+		/// The host of the next.
+		host: SmolStr,
+		/// [`RuntimeSync::move_from_copy`] where the one keeping them still
+		/// does not answer.
+		is_from_copy: bool,
+	},
 }
 
 impl SpaceVerbs {
@@ -30,6 +42,20 @@ impl SpaceVerbs {
 	/// it designates ([`Records::sync`]).
 	pub(crate) fn sync(ev: On<SyncSpace>, mut commands: Commands) {
 		Self::run(&mut commands, ev.entity, &ev.reply, SpaceOp::Sync);
+	}
+
+	/// Move the records the user keeps with the package's runtime to another
+	/// ([`RuntimeSync::move_to`]).
+	#[cfg(feature = "json")]
+	pub(crate) fn move_records(
+		ev: On<MoveUserRecords>,
+		mut commands: Commands,
+	) {
+		let op = SpaceOp::Move {
+			host: ev.host.clone(),
+			is_from_copy: ev.is_from_copy,
+		};
+		Self::run(&mut commands, ev.entity, &ev.reply, op);
 	}
 
 	/// Run `op` over the records of `entity`'s package, then read what it
@@ -69,6 +95,24 @@ impl SpaceVerbs {
 								debug!("synced with the runtime: {report:?}");
 							}
 						}
+						#[cfg(feature = "json")]
+						SpaceOp::Move { host, is_from_copy } => {
+							let service = RecordsClient::service_at(&host)?;
+							let sync = records.runtime_sync()?;
+							let moved = match sync.move_to(&service).await {
+								Err(err)
+									if is_from_copy
+										&& RuntimeUnreached::of(&err)
+											.is_some() =>
+								{
+									sync.move_from_copy(&service).await
+								}
+								moved => moved,
+							};
+							Self::moved(&entity, &records, moved.is_ok())
+								.await?;
+							moved?;
+						}
 					}
 					match refused.first() {
 						Some((table, key, reason)) => bevybail!(
@@ -85,6 +129,39 @@ impl SpaceVerbs {
 				reply.signal(outcome);
 			});
 		});
+	}
+
+	/// Say where the user's `records` are now, and where a move of them was
+	/// made bring the rest together with the next, what the runtime before
+	/// changed late asked about.
+	#[cfg(feature = "json")]
+	async fn moved(
+		entity: &AsyncEntity,
+		records: &Records,
+		is_moved: bool,
+	) -> Result {
+		let tables = entity
+			.with_state::<UserTableStoreQuery, _>(|entity, query| {
+				query.declaration(entity)
+			})
+			.await?;
+		let Ok(tables) = tables else {
+			return OK;
+		};
+		let tables = entity.world().entity(tables);
+		if !is_moved {
+			return KeptRecords::tell_kept(&tables, records).await;
+		}
+		// the runtime has them, and what is left of this follows as the page
+		// next syncs
+		let synced = records
+			.sync_runtime()
+			.await
+			.map(|report| KeptRecords::reasons(&report));
+		if let Err(err) = LateRecords::raise(&tables, records).await {
+			debug!("what the runtime before changed late is unknown: {err}");
+		}
+		KeptRecords::tell(&tables, records, synced).await
 	}
 
 	/// Read every layer, list and record shown again from what is stored,

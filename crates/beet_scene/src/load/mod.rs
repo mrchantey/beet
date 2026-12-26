@@ -43,7 +43,7 @@ mod scene_edits;
 mod scene_set;
 mod user_request;
 #[cfg(feature = "json")]
-pub(crate) use account_tables::*;
+pub use account_tables::*;
 #[cfg(feature = "json")]
 pub use home_sync::*;
 pub use linked_package::*;
@@ -56,7 +56,7 @@ pub use package_space_store::*;
 pub use package_watch::*;
 pub(crate) use patched_scenes::*;
 #[cfg(feature = "json")]
-pub(crate) use runtime_follower::*;
+pub use runtime_follower::*;
 pub use scene_edits::*;
 pub(crate) use scene_set::*;
 pub use user_request::*;

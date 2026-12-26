@@ -57,6 +57,14 @@ impl PathPartial {
 	}
 }
 
+/// Marks a route that several parts of one url space each declare, any one of
+/// them answering for all, ie the did document naming every service served
+/// there. Two routes at one path are refused unless both are so marked, and the
+/// first then answers.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct SharedRoute;
+
 /// A completed sequence of [`PathPatternSegment`] for some point in the route tree.
 ///
 /// Marks its entity a route, so it requires the [`RouteInFlight`] count a

@@ -16,7 +16,8 @@ impl LexiconSet {
 	///
 	/// Each record collection of design item 86 with every component it
 	/// names, [`FolderRecord`]'s, [`PatchRecord`]'s, [`UpstreamRecord`]'s,
-	/// [`AuthorizationRecord`]'s and [`MovedRecord`]'s,
+	/// [`AuthorizationRecord`]'s, [`MovedRecord`]'s, [`ActiveRuntimeRecord`]'s
+	/// and [`SnapshotRecord`]'s,
 	/// the scene body a standard site document's `content` carries inline
 	/// and the [`SceneLink`] its `links` carries, the float every record
 	/// writes a float as, and the two space types, a package's
@@ -78,6 +79,16 @@ impl LexiconSet {
 			"any",
 			&MovedRecord::value_schema(),
 		)?;
+		set.insert_collection(
+			&ActiveRuntimeRecord::COLLECTION,
+			"literal:self",
+			&ActiveRuntimeRecord::value_schema(),
+		)?;
+		set.insert_collection(
+			&SnapshotRecord::COLLECTION,
+			"any",
+			&SnapshotRecord::value_schema(),
+		)?;
 		set.insert(&SceneBody::DEF, Self::scene_body())?;
 		set.insert_type::<SceneLink>()?;
 		set.insert(&AtprotoValue::FLOAT, Self::float())?;
@@ -95,6 +106,8 @@ impl LexiconSet {
 				UpstreamRecord::COLLECTION,
 				AuthorizationRecord::COLLECTION,
 				MovedRecord::COLLECTION,
+				ActiveRuntimeRecord::COLLECTION,
+				SnapshotRecord::COLLECTION,
 			],
 		})?;
 		// a home also holds a record of any component type its owner sets

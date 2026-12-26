@@ -42,6 +42,7 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		super::permission_prompt::PermissionPromptPlugin,
 		super::RequestPromptPlugin<beet_scene::prelude::MoveRequest>,
 		super::RequestPromptPlugin<beet_scene::prelude::HomeOffer>,
+		super::RequestPromptPlugin<beet_scene::prelude::LateRecords>,
 	)>();
 	// what the user set of a component, bound by `$user:` and reached by a script
 	#[cfg(feature = "scene")]
@@ -183,6 +184,16 @@ impl Plugin for ControlsPlugin {
 				Update,
 				super::UserAccountView::show
 					.run_if(any_with_component::<super::UserAccountView>),
+			);
+		// where a user's records are, and their move elsewhere
+		#[cfg(feature = "scene")]
+		app.install_types::<super::UserRecordsControl>()
+			.register_type_data::<super::UserRecordsControl, ReflectNeedsRuntime>(
+			)
+			.add_systems(
+				Update,
+				super::UserRecordsView::show
+					.run_if(any_with_component::<super::UserRecordsView>),
 			);
 		// a schema-driven widget regenerates its subtree when the schema it renders
 		// changes, so a committed schema edit reaches every form and view of it,

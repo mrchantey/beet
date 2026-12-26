@@ -536,7 +536,10 @@ impl PdsHost {
 		};
 		match method {
 			// `since` may be answered with more than asked, and is
-			"getRepo" => car(pds.export().await?),
+			"getRepo" => PdsAnswer::bytes(
+				pds.export_body().await?,
+				MediaType::from_content_type(Self::CAR),
+			),
 			"getRecord" => car(pds
 				.prove_record(
 					&call.need("collection", Nsid::parse)?,

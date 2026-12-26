@@ -4,6 +4,25 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
+/// The tables an account has on this device, whether or not it is signed in
+/// ([`get`](Self::get)).
+#[derive(SystemParam)]
+pub struct DeviceTablesQuery<'w, 's> {
+	designated: UserTableStoreQuery<'w, 's>,
+	stores:
+		Query<'w, 's, (&'static TableStore, Option<&'static AccountTables>)>,
+}
+
+impl DeviceTablesQuery<'_, '_> {
+	/// Those of `did` for the package `entity` is under, `None` where the
+	/// device keeps none.
+	pub fn get(&self, entity: Entity, did: &Did) -> Option<TableStore> {
+		let declared = self.designated.declaration(entity).ok()?;
+		let (store, tables) = self.stores.get(declared).ok()?;
+		AccountTables::of_account(store, tables, did)
+	}
+}
+
 /// On a [`UserTableStore`] or a [`HomeTableStore`] while an account is signed
 /// in ([`UserAccount`]): the entity's [`TableStore`] is that account's own
 /// partition of the tables declared there, so two people of one device read,
@@ -32,6 +51,20 @@ pub(crate) struct AccountTables {
 }
 
 impl AccountTables {
+	/// The tables `did` has on this device of those `store` and `tables`, on
+	/// one entity, are of, whoever is signed in, `None` where they are
+	/// declared for one account alone.
+	fn of_account(
+		store: &TableStore,
+		tables: Option<&Self>,
+		did: &Did,
+	) -> Option<TableStore> {
+		let visitor = tables.map_or(store, |tables| &tables.visitor);
+		PartitionId::of_account(did)
+			.and_then(|id| visitor.partition(id))
+			.ok()
+	}
+
 	/// Observer: keep tables designated by a `Designation`, a
 	/// [`UserTableStore`] or a [`HomeTableStore`], for whoever is signed in
 	/// as they land, ie once a page's package loads or its store is declared
@@ -64,7 +97,7 @@ impl AccountTables {
 			_ => store.clone(),
 		};
 		// the last account's sync and offer end with it
-		entity.remove::<(HomeSync, HomeOffer)>();
+		entity.remove::<(HomeSync, HomeOffer, KeptRecords, LateRecords)>();
 		let (did, is_signed_in, upstream) = entity.world_scope(|world| {
 			let global = world.global_mut();
 			(
@@ -110,13 +143,25 @@ impl AccountTables {
 					},
 					account.clone(),
 				));
-				entity.run_async(async move |entity: AsyncEntity| -> Result {
-					if Self::bring(&visitor, &account).await? {
-						RecordsChannel::announce();
-						entity.world().with(SpaceVerbs::read_again).await;
-					}
-					OK
-				});
+				entity.run_async_local(
+					async move |entity: AsyncEntity| -> Result {
+						// whoever signs in next takes what the visitor makes then
+						let held = account.clone();
+						let is_signed_in = async || {
+							entity
+								.get_cloned::<AccountTables>()
+								.await
+								.is_ok_and(|tables| tables.account.same(&held))
+						};
+						if Self::bring_while(&visitor, &account, is_signed_in)
+							.await?
+						{
+							RecordsChannel::announce();
+							entity.world().with(SpaceVerbs::read_again).await;
+						}
+						OK
+					},
+				);
 			}
 			// an account's repo, which has no visitor's rows to keep apart
 			Some(Err(err)) => {
@@ -135,6 +180,16 @@ impl AccountTables {
 		visitor: &TableStore,
 		account: &TableStore,
 	) -> Result<bool> {
+		Self::bring_while(visitor, account, async || true).await
+	}
+
+	/// [`bring`](Self::bring) while `is_signed_in`, so nothing made once the
+	/// account signed out goes with it.
+	async fn bring_while(
+		visitor: &TableStore,
+		account: &TableStore,
+		is_signed_in: impl AsyncFn() -> bool,
+	) -> Result<bool> {
 		let synced = LayerSync::tables();
 		let mut is_moved = false;
 		// what a visitor last synced says nothing of an account's sync, and
@@ -152,7 +207,11 @@ impl AccountTables {
 			if kept.contains(&table) {
 				continue;
 			}
-			for row in visitor.scan_all(table.as_str(), default()).await? {
+			let rows = visitor.scan_all(table.as_str(), default()).await?;
+			if !is_signed_in().await {
+				break;
+			}
+			for row in rows {
 				let (key, cid) = (row.key().clone(), row.cid().clone());
 				let mut gone = vec![TableWrite::Remove {
 					table: table.clone().into(),

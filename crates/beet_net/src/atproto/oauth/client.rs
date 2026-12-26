@@ -83,7 +83,10 @@ impl AtprotoClient {
 ///   machine sign in through.
 /// - **hosted**, the address of the metadata document a site serves
 ///   ([`metadata`](Self::metadata)), one static file, which a page of that
-///   site signs in through with no server of its own behind it.
+///   site signs in through with no server of its own behind it. A server lets
+///   a client ask only for what its document lists, so a user who keeps their
+///   records with a runtime elsewhere signs in through one whose address names
+///   it ([`RUNTIME`](Self::RUNTIME)).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OAuthPublic {
 	client_id: SmolStr,
@@ -103,6 +106,11 @@ impl OAuthPublic {
 		"/oauth/public-client-metadata.json";
 	/// The page of a site its consent redirects to, its path.
 	pub const CALLBACK_PATH: &'static str = "/oauth/public-callback";
+	/// The param of a hosted client's address naming the host of a runtime
+	/// elsewhere it asks to call as its user, one for each.
+	pub const RUNTIME: &'static str = "runtime";
+	/// How many a client may name.
+	const MOST_RUNTIMES: usize = 4;
 
 	/// The localhost client asking for `scope`, redirected to a terminal's
 	/// loopback receiver.
@@ -133,8 +141,56 @@ impl OAuthPublic {
 	/// neither secure nor this machine's, and `http://localhost`, whose own
 	/// storage a redirect to `http://127.0.0.1` would not find.
 	pub fn of_origin(origin: &str, scope: &str) -> Result<(Self, SmolStr)> {
-		let pages = (Self::METADATA_PATH, Self::CALLBACK_PATH);
-		Self::of_pages(origin, pages, scope)
+		let metadata = Self::metadata_for(origin, scope);
+		Self::of_pages(origin, (&metadata, Self::CALLBACK_PATH), scope)
+	}
+
+	/// The address within the site at `origin` of the metadata of a client
+	/// asking for `scope`, naming each runtime elsewhere it asks to call.
+	fn metadata_for(origin: &str, scope: &str) -> String {
+		let own = origin
+			.split_once("://")
+			.map(|(_, host)| host.trim_end_matches('/'))
+			.unwrap_or_default();
+		let mut params = AtprotoOAuth::services(scope)
+			.iter()
+			.filter_map(|service| RecordsClient::host_of(service))
+			.filter(|host| host != own)
+			.map(|host| (Self::RUNTIME, host))
+			.collect::<Vec<_>>();
+		params.sort();
+		params.dedup();
+		match serde_urlencoded::to_string(params) {
+			Ok(params) if !params.is_empty() => {
+				format!("{}?{params}", Self::METADATA_PATH)
+			}
+			_ => Self::METADATA_PATH.to_string(),
+		}
+	}
+
+	/// The records services of the runtimes elsewhere the client whose
+	/// metadata `request` reads asks to call.
+	///
+	/// ## Errors
+	/// Errors where one is named by anything but a host, or more are than a
+	/// client may name.
+	pub fn runtimes_of(request: &RequestParts) -> Result<Vec<SmolStr>> {
+		let hosts = request.get_params(Self::RUNTIME);
+		if hosts.len() > Self::MOST_RUNTIMES
+			|| !hosts.iter().all(|host| RecordsClient::is_host(host))
+		{
+			return HttpError::bad_request(format!(
+				"`{}` names a runtime by its host, at most {} of them",
+				Self::RUNTIME,
+				Self::MOST_RUNTIMES
+			))
+			.xmap(|err| Err(err.into()));
+		}
+		hosts
+			.into_iter()
+			.map(RecordsClient::service)
+			.collect::<Vec<_>>()
+			.xok()
 	}
 
 	/// [`of_origin`](Self::of_origin) for a client whose metadata and
@@ -171,9 +227,9 @@ impl OAuthPublic {
 		)
 	}
 
-	/// The hosted client of the https site at `origin`, whose metadata lists
-	/// wherever else its person is sent back to.
-	pub fn of_site(origin: &str) -> Result<Self> {
+	/// The hosted client of the https site at `origin` asking for `scope`,
+	/// whose metadata lists wherever else its person is sent back to.
+	pub fn of_site(origin: &str, scope: &str) -> Result<Self> {
 		let origin = origin.trim_end_matches('/');
 		if !origin.starts_with("https://") {
 			bevybail!(
@@ -182,7 +238,8 @@ impl OAuthPublic {
 			);
 		}
 		Self {
-			client_id: format!("{origin}{}", Self::METADATA_PATH).into(),
+			client_id: format!("{origin}{}", Self::metadata_for(origin, scope))
+				.into(),
 		}
 		.xok()
 	}
@@ -196,7 +253,8 @@ impl OAuthPublic {
 		scope: &str,
 		redirects: &[SmolStr],
 	) -> Value {
-		let pages = (Self::METADATA_PATH, Self::CALLBACK_PATH);
+		let metadata = Self::metadata_for(site, scope);
+		let pages = (metadata.as_str(), Self::CALLBACK_PATH);
 		Self::metadata_of_pages(site, pages, name, scope, redirects)
 	}
 

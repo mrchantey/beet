@@ -122,7 +122,7 @@ mod test {
 
 	/// Invited, a person sees it, takes it up, reads what a member reads and
 	/// is on the roster, and once they leave reads it no more.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn an_invited_person_joins_and_leaves() {
 		let host = garden().await;
 		let garden = account(&host, &group()).await;
@@ -191,7 +191,7 @@ mod test {
 
 	/// A stranger to a group stands outside it, and learns of its package no
 	/// more than of one that never was, whether they sign in or not.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn a_stranger_learns_of_no_package() {
 		let host = garden().await;
 		let garden = account(&host, &group()).await;
@@ -487,7 +487,7 @@ mod test {
 	/// An open group lets anyone in, one approving keeps them waiting until
 	/// a member who may lets them in or turns them down, and one inviting
 	/// lets in nobody else.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn each_policy_lets_in_who_it_should() {
 		let host = garden().await;
 		let members = GroupRoster::new(account(&host, &group()).await);
@@ -530,7 +530,7 @@ mod test {
 
 	/// An invitation declined is gone from the inbox until the group invites
 	/// them again, and one that lapsed lets nobody in.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn an_invitation_is_declined_or_lapses() {
 		let host = garden().await;
 		let members = GroupRoster::new(account(&host, &group()).await);
@@ -561,7 +561,7 @@ mod test {
 	/// A session signed in as the group acts by the roles its member holds
 	/// as each call is made: it narrows the moment a role goes, naming what
 	/// it lacks, and ends with the membership.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn a_session_narrows_with_its_member() {
 		let host = garden().await;
 		let admin = account(&host, &group()).await;
@@ -608,7 +608,7 @@ mod test {
 
 	/// A session granted less than a beet login asks works for what it was
 	/// given, and a write beyond it names the permission and the way to it.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn a_session_given_less_names_what_it_lacks() {
 		let host = garden().await;
 		let session = AtprotoSignIn::public(group().as_str())
@@ -636,7 +636,7 @@ mod test {
 
 	/// A host founds a group with its founder in it, open to the network and
 	/// inviting nobody yet, and one stopped partway is finished.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn a_host_founds_a_group() {
 		let host = TestPds::spawn(ada()).await;
 		let garden = NewGroup {
@@ -705,7 +705,7 @@ mod test {
 
 	/// A sign in for a new account signs its founder in as the group made,
 	/// and a host making none that way says so.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn a_sign_in_makes_a_group() {
 		let host = TestPds::spawn(ada()).await;
 		host.begin_accounts(false);

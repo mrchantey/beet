@@ -104,6 +104,7 @@ mod published_set;
 mod repo_car;
 mod repo_commit;
 mod repo_event;
+mod repo_export;
 mod repo_tree;
 mod scope_grants;
 mod sign_ins;

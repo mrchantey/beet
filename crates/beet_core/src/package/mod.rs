@@ -66,6 +66,8 @@
 // the names alone build without serde, since a store uri and the schema
 // registry name a package in every build; what a record is made of needs it
 #[cfg(feature = "serde")]
+mod active_runtime;
+#[cfg(feature = "serde")]
 mod authorization;
 #[cfg(feature = "serde")]
 mod automerge_files;
@@ -120,6 +122,8 @@ mod slots;
 mod type_schemas;
 #[cfg(feature = "serde")]
 mod upstream;
+#[cfg(feature = "serde")]
+pub use active_runtime::*;
 #[cfg(feature = "serde")]
 pub use authorization::*;
 #[cfg(feature = "serde")]

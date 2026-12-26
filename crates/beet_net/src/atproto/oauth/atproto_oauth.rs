@@ -89,7 +89,8 @@ impl AtprotoOAuth {
 		rpc:org.beet.records.getRecord?aud=* \
 		rpc:org.beet.records.listRecords?aud=* \
 		rpc:org.beet.records.changeRecord?aud=* \
-		rpc:org.beet.records.syncRecords?aud=*";
+		rpc:org.beet.records.syncRecords?aud=* \
+		rpc:org.beet.records.manageRuntime?aud=*";
 	/// The part of [`SCOPE`](Self::SCOPE) that is the public repo's, all that
 	/// publishing takes. It names no lexicon, so it is granted before any of
 	/// the account's own is published.
@@ -149,6 +150,22 @@ impl AtprotoOAuth {
 		format!("rpc:{method}?aud={}", Self::scope_param(aud)).into()
 	}
 
+	/// `scope` without a private space, what is asked of a server that grants
+	/// none: `None` where it asks for none, or for nothing else worth signing
+	/// in for.
+	pub(crate) fn without_spaces(scope: &str) -> Option<String> {
+		let is_space = |scope: &&str| {
+			scope.starts_with("space:") || scope.starts_with("include:")
+		};
+		let kept = scope
+			.split_whitespace()
+			.filter(|scope| !is_space(scope))
+			.collect::<Vec<_>>();
+		(kept.len() < scope.split_whitespace().count()
+			&& kept.iter().any(|scope| *scope != Self::ATPROTO))
+		.then(|| kept.join(" "))
+	}
+
 	/// Whether `scope` grants a call of the service `aud`, of `method` where it
 	/// names one.
 	pub(crate) fn grants_rpc(
@@ -178,6 +195,21 @@ impl AtprotoOAuth {
 				};
 				param("aud", &aud) && method.is_none_or(is_named)
 			})
+	}
+
+	/// Each service `scope` asks to call, its did and `#fragment`.
+	pub(crate) fn services(scope: &str) -> Vec<SmolStr> {
+		let mut services = scope
+			.split_whitespace()
+			.filter_map(|scope| scope.strip_prefix("rpc:"))
+			.flat_map(|rpc| rpc.split(['?', '&']))
+			.filter_map(|param| param.strip_prefix("aud="))
+			.filter(|aud| *aud != "*")
+			.map(|aud| aud.replace("%23", "#").replace("%25", "%").into())
+			.collect::<Vec<_>>();
+		services.sort();
+		services.dedup();
+		services
 	}
 
 	/// `value` as a scope's parameter spells it, a url's query.
@@ -387,6 +419,7 @@ mod test {
 			RecordsClient::LIST_RECORDS,
 			RecordsClient::CHANGE_RECORD,
 			RecordsClient::SYNC_RECORDS,
+			RecordsClient::MANAGE_RUNTIME,
 		] {
 			AtprotoOAuth::SCOPE
 				.split(' ')

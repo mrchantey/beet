@@ -136,6 +136,14 @@ impl PdsProvider for GatedPds {
 		self.repo.proxies_call(aud, method)
 	}
 
+	fn is_session(&self) -> bool { self.repo.is_session() }
+
+	fn keeps_spaces(&self) -> bool { self.repo.keeps_spaces() }
+
+	fn find_service(&self, aud: SmolStr) -> SendBoxedFuture<Result> {
+		self.provider().find_service(aud)
+	}
+
 	fn proxy(
 		&self,
 		aud: SmolStr,

@@ -74,7 +74,12 @@ pub fn AtprotoSignInRoutes(
 				OAuthPublic::METADATA_PATH,
 				Action::<Request, Response>::new_async(
 					async move |cx: ActionContext<Request>| -> Result<Response> {
-						AtprotoSignInRoutes::metadata(&cx.caller, &extensions).await
+						AtprotoSignInRoutes::metadata(
+							&cx.caller,
+							&cx.input,
+							&extensions,
+						)
+						.await
 					},
 				),
 			),
@@ -121,12 +126,16 @@ impl Plugin for AtprotoSignInPlugin {
 }
 
 impl AtprotoSignInRoutes {
-	/// The client metadata of the site `route` is served by.
+	/// The client metadata of the site `route` is served by, `request` asking
+	/// for that of a client whose user keeps their records with the runtimes
+	/// it names ([`OAuthPublic::RUNTIME`]).
 	async fn metadata(
 		route: &AsyncEntity,
+		request: &Request,
 		extensions: &[SmolStr],
 	) -> Result<Response> {
-		let scope = SignInScope::of(route).await?;
+		let elsewhere = OAuthPublic::runtimes_of(request.parts())?;
+		let scope = SignInScope::of_runtimes(route, elsewhere).await?;
 		let (site, name) = route
 			.with_state::<Res<RuntimeConfig>, _>(|_, config| {
 				Ok::<_, BevyError>((
@@ -151,7 +160,10 @@ impl AtprotoSignInRoutes {
 			ev.entity,
 			&ev.reply,
 			async move |entity, sign_in| {
-				let (scope, package) = Self::asked(&entity).await?;
+				// one that does not resolve is refused as it begins
+				let did = sign_in.account_of(&account).await.ok();
+				let (scope, package) =
+					Self::asked(&entity, did.as_ref()).await?;
 				#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 				if sign_in.is_terminal() {
 					return sign_in
@@ -194,7 +206,7 @@ impl AtprotoSignInRoutes {
 			ev.entity,
 			&ev.reply,
 			async move |entity, sign_in| {
-				let (scope, package) = Self::asked(&entity).await?;
+				let (scope, package) = Self::asked(&entity, None).await?;
 				#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 				if sign_in.is_terminal() {
 					return sign_in
@@ -218,9 +230,13 @@ impl AtprotoSignInRoutes {
 		);
 	}
 
-	/// What the package `entity` is under asks of its user, and its address.
-	async fn asked(entity: &AsyncEntity) -> Result<(String, PackageAddress)> {
-		let scope = SignInScope::of(entity).await?;
+	/// What the package `entity` is under asks of its user, `did` where they
+	/// are known, and its address.
+	async fn asked(
+		entity: &AsyncEntity,
+		did: Option<&Did>,
+	) -> Result<(String, PackageAddress)> {
+		let scope = SignInScope::of(entity, did).await?;
 		let package = entity
 			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
 				linked.get(entity)?.address()
@@ -350,7 +366,8 @@ impl AtprotoSignInRoutes {
 /// - moderating a group as it ([`AtprotoOAuth::MODERATE`]), where
 ///   `moderation=true` says a page does;
 /// - their own space for the package in their account, where a
-///   [`PackageSpaceStore`] keeps their records there;
+///   [`PackageSpaceStore`] keeps their records there, or the package's runtime
+///   keeps them, whose copy and whereabouts are there;
 /// - each method of the package's records service ([`RecordsClient`]), where
 ///   the package serves collections of its own at its homepage, so a change
 ///   there is made as the user, the one its runtime keeps their own records
@@ -369,18 +386,55 @@ pub struct SignInScope<'w, 's> {
 }
 
 impl SignInScope<'_, '_> {
-	/// The scope asked by the package `entity` is under.
+	/// The scope asked by the package `entity` is under of `did`, `None` for
+	/// one yet to be known: with each runtime elsewhere this device last found
+	/// keeping their records, or that they were to sign in again to reach.
 	///
 	/// ## Errors
 	/// Errors where no package is linked above it.
-	pub async fn of(entity: &AsyncEntity) -> Result<String> {
+	pub async fn of(entity: &AsyncEntity, did: Option<&Did>) -> Result<String> {
+		let tables = match did.cloned() {
+			Some(did) => {
+				entity
+					.with_state::<DeviceTablesQuery, _>(
+						move |entity, tables| tables.get(entity, &did),
+					)
+					.await?
+			}
+			None => None,
+		};
+		let elsewhere = match tables {
+			Some(tables) => RuntimeSync::elsewhere_in(&tables, "").await?,
+			None => Vec::new(),
+		};
+		Self::of_runtimes(entity, elsewhere).await
+	}
+
+	/// See [`get_with`](Self::get_with).
+	async fn of_runtimes(
+		entity: &AsyncEntity,
+		elsewhere: Vec<SmolStr>,
+	) -> Result<String> {
 		entity
-			.with_state::<SignInScope, _>(|entity, query| query.get(entity))
+			.with_state::<SignInScope, _>(move |entity, query| {
+				query.get_with(entity, &elsewhere)
+			})
 			.await?
 	}
 
-	/// See [`of`](Self::of).
+	/// See [`of`](Self::of), the user's records kept with none but the
+	/// package's own runtime.
 	pub fn get(&self, entity: Entity) -> Result<String> {
+		self.get_with(entity, &[])
+	}
+
+	/// See [`of`](Self::of), the user's records kept, or to be, by the
+	/// runtimes at the records services `elsewhere` too.
+	fn get_with(
+		&self,
+		entity: Entity,
+		elsewhere: &[SmolStr],
+	) -> Result<String> {
 		let linked = self.linked.get(entity)?;
 		let collections = linked
 			.package()
@@ -405,7 +459,10 @@ impl SignInScope<'_, '_> {
 		if self.asks.iter().any(|asks| asks.home) {
 			scopes.push(AtprotoOAuth::HOME.to_string());
 		}
-		if self.spaces.iter().any(|store| self.accounts.is_user(store)) {
+		let is_runtime_kept = !collections.runtime_kept().0.is_empty();
+		if is_runtime_kept
+			|| self.spaces.iter().any(|store| self.accounts.is_user(store))
+		{
 			// where they kept it before the package moved, for it to go too
 			let moved = self
 				.moves
@@ -430,11 +487,15 @@ impl SignInScope<'_, '_> {
 					RecordsClient::CHANGE_RECORD,
 				]);
 			}
-			if !collections.runtime_kept().0.is_empty() {
-				methods.push(RecordsClient::SYNC_RECORDS);
-			}
 		}
-		methods.extend(
+		let mut account_methods = Vec::new();
+		if is_runtime_kept && !self.records.is_empty() {
+			account_methods.extend([
+				RecordsClient::SYNC_RECORDS,
+				RecordsClient::MANAGE_RUNTIME,
+			]);
+		}
+		account_methods.extend(
 			self.actions
 				.iter()
 				.filter(|(_, action)| **action == PartitionAction::Account)
@@ -447,12 +508,21 @@ impl SignInScope<'_, '_> {
 			.as_ref()
 			.and_then(|config| config.homepage.as_ref())
 			.and_then(|homepage| homepage.authority());
-		if let Some(host) = host {
-			let service = RecordsClient::service(host);
+		let own = host.map(RecordsClient::service);
+		if let Some(service) = &own {
+			methods.extend(account_methods.iter().cloned());
 			scopes.extend(methods.iter().map(|method| {
-				AtprotoOAuth::rpc_scope(method, &service).to_string()
+				AtprotoOAuth::rpc_scope(method, service).to_string()
 			}));
 		}
+		let elsewhere = elsewhere
+			.iter()
+			.filter(|service| Some(*service) != own.as_ref());
+		scopes.extend(elsewhere.flat_map(|service| {
+			account_methods.iter().map(|method| {
+				AtprotoOAuth::rpc_scope(method, service).to_string()
+			})
+		}));
 		scopes.join(" ").xok()
 	}
 }
@@ -737,6 +807,65 @@ mod test {
 		}
 	}
 
+	/// The metadata of a client whose user keeps their records elsewhere lists
+	/// the methods of the runtime its address names, and no other's.
+	#[beet_core::test]
+	async fn a_client_names_the_runtime_elsewhere() {
+		let group = Did::parse("did:plc:gardengardengardengarden").unwrap();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		world.insert_resource(RuntimeConfig {
+			homepage: Some(Url::coerce("https://garden.example")),
+			..default()
+		});
+		site(
+			&mut world,
+			&group,
+			r#"<AtprotoSignInRoutes/><ServeRecords/><Collection name="org.beet.beetmania.note" kept="runtime" key="tid">
+	<StringField name="title"/>
+</Collection>"#,
+		)
+		.await;
+		let router = world.query_filtered_once::<Entity, With<Router>>()[0];
+		let ask = async |world: &mut World, query: &str| {
+			world
+				.entity_mut(router)
+				.exchange(Request::get(format!(
+					"{}{query}",
+					OAuthPublic::METADATA_PATH
+				)))
+				.await
+		};
+		let own = ask(&mut world, "").await.json::<Value>().await.unwrap();
+		own["scope"]
+			.as_str()
+			.unwrap()
+			.xpect_contains("manageRuntime?aud=did:web:garden.example%23")
+			.xpect_contains("space:org.beet.space.package?skey=")
+			.xnot()
+			.xpect_contains("shed.example");
+		let elsewhere = ask(&mut world, "?runtime=shed.example")
+			.await
+			.json::<Value>()
+			.await
+			.unwrap();
+		let scope = elsewhere["scope"].as_str().unwrap().to_string();
+		scope
+			.as_str()
+			.xpect_contains("syncRecords?aud=did:web:shed.example%23")
+			.xpect_contains("manageRuntime?aud=did:web:shed.example%23");
+		// the very address the client signs in by
+		let (client, _) =
+			OAuthPublic::of_origin("https://garden.example", &scope).unwrap();
+		elsewhere["client_id"]
+			.as_str()
+			.unwrap()
+			.xpect_eq(client.client_id());
+		ask(&mut world, "?runtime=shed.example/other")
+			.await
+			.status()
+			.xpect_eq(StatusCode::BAD_REQUEST);
+	}
+
 	/// A site asks for each method of its runtime its pages call as the user,
 	/// and none where nothing of theirs is kept there.
 	#[beet_core::test]
@@ -750,9 +879,11 @@ mod test {
 			("<ServeRecords/>".to_string(), vec![]),
 			(format!("<ServeRecords/>{note}"), vec![
 				"org.beet.records.syncRecords",
+				"org.beet.records.manageRuntime",
 			]),
 			(format!("<ServeRecords/>{note}{finish}"), vec![
 				"org.beet.records.syncRecords",
+				"org.beet.records.manageRuntime",
 				"org.beet.beetmania.finish",
 			]),
 		] {

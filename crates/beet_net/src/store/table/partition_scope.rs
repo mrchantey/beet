@@ -82,6 +82,20 @@ impl PartitionScope {
 		)
 	}
 
+	/// Whether the partition is an account's of a package
+	/// ([`RuntimeTableStore::partition_id`]).
+	pub fn is_account(&self) -> bool {
+		cfg_if! {
+			if #[cfg(feature = "json")] {
+				self.id
+					.as_ref()
+					.is_some_and(|id| RuntimeTableStore::account_of(id).is_ok())
+			} else {
+				false
+			}
+		}
+	}
+
 	/// This scope with every read and write checked as `caller` against the
 	/// grants of `collections`, the package's: a verb `caller` holds on a
 	/// collection declared, refused with a [`GrantRefusal`] otherwise, and
@@ -104,13 +118,19 @@ impl PartitionScope {
 	/// `kept="runtime"` and nothing else, every write of one told to the
 	/// account's devices, a [`direct`](Self::direct) one too. Its writes are
 	/// held in the same transaction, so the host committing this scope lands
-	/// them so.
+	/// them so, at most `account_bytes` of records among them
+	/// ([`RuntimeTableStore::account_bytes`]).
 	#[cfg(feature = "json")]
-	pub fn with_account_records(self, collections: &Collections) -> Self {
+	pub fn with_account_records(
+		self,
+		collections: &Collections,
+		account_bytes: u64,
+	) -> Self {
 		let records = RuntimeRecords::new(
 			TableStore::from_box(self.inner.box_clone_table()),
 			collections,
-		);
+		)
+		.with_limit(account_bytes);
 		let inner: Arc<dyn TableProvider> =
 			records.store().provider().box_clone_table().into();
 		self.transaction

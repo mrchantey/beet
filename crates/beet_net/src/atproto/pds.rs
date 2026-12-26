@@ -131,6 +131,24 @@ impl Pds {
 		self.provider.proxies_call(aud, method)
 	}
 
+	/// Whether this is the session of an account signed in, whatever it was
+	/// granted.
+	pub fn is_session(&self) -> bool { self.provider.is_session() }
+
+	/// Whether this account may keep private spaces here, as far as its
+	/// session says: one signed in without them reaches none.
+	pub fn keeps_spaces(&self) -> bool { self.provider.keeps_spaces() }
+
+	/// Check that `aud`, a did and `#fragment`, is a service its did document
+	/// names, so an address mistyped is refused before the account is asked
+	/// to grant it anything.
+	///
+	/// ## Errors
+	/// Errors where the did does not resolve or names no such service.
+	pub async fn find_service(&self, aud: &str) -> Result {
+		self.provider.find_service(aud.into()).await
+	}
+
 	/// Send `request`, an xrpc call, to the service `aud` names (its did
 	/// and `#fragment`) through this account's PDS, which forwards it with a
 	/// service auth token it signs for the account ([`ServiceAuth`]),
@@ -665,6 +683,19 @@ impl Pds {
 		self.provider.clear_records().await
 	}
 
+	/// Whether `err` is the account's server saying it keeps no spaces at
+	/// all, rather than refusing this one.
+	pub fn is_spaceless(err: &BevyError) -> bool {
+		cfg_if! {
+			if #[cfg(feature = "atproto")] {
+				XrpcError::is_lacking(err)
+			} else {
+				let _ = err;
+				false
+			}
+		}
+	}
+
 	/// The policy of the space this handle is scoped within, `None` when
 	/// the space does not exist. The public repo refuses.
 	pub async fn get_space(&self) -> Result<Option<SpacePolicy>> {
@@ -1088,6 +1119,17 @@ pub trait PdsProvider: 'static + Send + Sync {
 	fn proxies_call(&self, aud: &str, _method: &str) -> bool {
 		self.proxies(aud)
 	}
+
+	/// See [`Pds::is_session`].
+	fn is_session(&self) -> bool { false }
+
+	/// See [`Pds::find_service`]; a repo reaching no network finds each.
+	fn find_service(&self, _aud: SmolStr) -> SendBoxedFuture<Result> {
+		Box::pin(async { OK })
+	}
+
+	/// See [`Pds::keeps_spaces`].
+	fn keeps_spaces(&self) -> bool { true }
 
 	/// See [`Pds::proxy`]; only an account's PDS proxies a call.
 	fn proxy(

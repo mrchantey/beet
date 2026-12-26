@@ -14,16 +14,33 @@
 //!
 //! - [`RuntimeTableStore`]: the tables holding a partition for each account
 //! - [`RecordFeed`]: which records changed, in order, whoever changed them
+//! - [`FeedLines`]: which feed a place is of, one brought back from a copy
+//!   going on apart from what it was copied from
 //! - [`RuntimeRecords`]: the runtime's half, a device's changes made once
 //! - [`RuntimeSync`]: the device's half, over the copy it reads and writes
+//! - [`AccountRuntime`]: which runtime has them, and their move to another, a
+//!   [`RuntimePart`] at a time
+//! - [`RuntimeCopy`]: the copy its devices make at the account's own PDS
 //! - [`RuntimeNudge`]: how a write asks to be sent
+mod account_runtime;
+mod feed_lines;
 mod record_feed;
+#[cfg(feature = "atproto")]
+mod runtime_copy;
 mod runtime_nudge;
+mod runtime_part;
 mod runtime_records;
 mod runtime_sync;
 mod runtime_table_store;
+mod runtime_term;
+pub use account_runtime::*;
+pub use feed_lines::*;
 pub use record_feed::*;
+#[cfg(feature = "atproto")]
+pub use runtime_copy::*;
 pub use runtime_nudge::*;
+pub use runtime_part::*;
 pub use runtime_records::*;
 pub use runtime_sync::*;
 pub use runtime_table_store::*;
+pub use runtime_term::*;
