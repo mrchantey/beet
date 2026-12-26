@@ -897,7 +897,7 @@ mod test {
 	/// tone move the shapes and change the tokens. The bake waits on the
 	/// answered record, so its frame samples it.
 	#[cfg(all(feature = "compile", feature = "vector_audio"))]
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 60_000)]
 	async fn the_splash_ends_on_the_published_logo() {
 		use beet_av::prelude::*;
 		use beet_vector::prelude::*;
@@ -1000,7 +1000,6 @@ mod test {
 					.unwrap()
 					.media
 					.remove(0);
-				let frame = Raster::from_png(png.bytes()).unwrap();
 				let svg = store
 					.get(
 						&FwdPath::new(format!(
@@ -1011,12 +1010,18 @@ mod test {
 					)
 					.await
 					.unwrap();
-				SvgRasterizer::default()
-					.parse(str::from_utf8(&svg).unwrap())
-					.unwrap()
-					.render(fit)
-					.unwrap()
-					.xpect_agrees_with(&frame);
+				// drawn off the thread every test shares
+				let frame = async_ext::unblock(move || {
+					let frame = Raster::from_png(png.bytes()).unwrap();
+					SvgRasterizer::default()
+						.parse(str::from_utf8(&svg).unwrap())
+						.unwrap()
+						.render(fit)
+						.unwrap()
+						.xpect_agrees_with(&frame);
+					frame
+				})
+				.await;
 				frames.push(frame);
 			}
 		}

@@ -188,9 +188,9 @@ impl Page {
 	/// a click chain as `dyn Future + Send` depends on.
 	pub async fn click(&self, locator: impl Into<Locator>) -> Result {
 		let locator = locator.into();
-		let start = Instant::now();
+		let clock = OwnClock::start();
 		loop {
-			let expired = start.elapsed() >= self.timeout();
+			let expired = clock.elapsed() >= self.timeout();
 			let located = self.poll_for(&locator, None).await?;
 			match located.point_at().await {
 				Ok(()) => return located.press_pointer().await,
