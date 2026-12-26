@@ -33,6 +33,18 @@ pub(crate) fn start(world: &mut World, label: &'static str) -> Entity {
 /// [`start`] a server of `label`, returning once it is up.
 pub(crate) async fn serve(world: &mut World, label: &'static str) {
 	let server = start(world, label);
+	until_running(world, server).await;
+}
+
+/// [`serve`] one only the operator of the process reaches, as a terminal's is.
+pub(crate) async fn serve_operator(world: &mut World, label: &'static str) {
+	let server = start(world, label);
+	OperatorServers::declare(&mut world.commands().entity(server), label);
+	world.flush();
+	until_running(world, server).await;
+}
+
+async fn until_running(world: &mut World, server: Entity) {
 	world
 		.run_async_local_then(async move |world| {
 			poll_ext::poll_async(async || {

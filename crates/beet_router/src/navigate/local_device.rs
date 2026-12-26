@@ -1,12 +1,12 @@
 //! [`LocalDevice`]: what the device of whoever is at this process's own
-//! terminal or window keeps for them.
+//! terminal, window or screen keeps for them.
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
 
-/// Keeps what whoever is at this process's own terminal or window saves on
-/// their device, for each package it opens ([`DeviceSpaces`]), signed in or
-/// not, while the process is theirs alone ([`SoleUser`]).
+/// Keeps what whoever is at this process's own terminal, window or screen
+/// saves on their device, for each package it opens ([`DeviceSpaces`]), signed
+/// in or not, while the process is theirs alone ([`SoleUser`]).
 ///
 /// One that serves anybody else shows its pages to them too, so nothing of
 /// theirs is ever kept here, the surface beside it keeping its session
@@ -71,16 +71,17 @@ mod test {
 <Router/>"#;
 
 	/// The package opened at a terminal whose device keeps it in `folders`,
-	/// beside a server of `label` where given.
+	/// where `serves_others` in a process serving over ssh instead.
 	async fn terminal(
 		folders: &BlobStore,
-		label: Option<&'static str>,
+		serves_others: bool,
 	) -> (World, Entity) {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let files = test_package::store(&[("main.bsx", SETTINGS)]).await;
 		let root = test_package::load(&mut world, &files).await;
-		if let Some(label) = label {
-			test_server::serve(&mut world, label).await;
+		match serves_others {
+			true => test_server::serve(&mut world, "ssh").await,
+			false => test_server::serve_operator(&mut world, "tui").await,
 		}
 		let spaces = DeviceSpaces::new(folders.clone());
 		world
@@ -101,7 +102,7 @@ mod test {
 	#[beet_core::test]
 	async fn keeps_for_its_own_terminal() {
 		let folders = BlobStore::temp();
-		let (mut world, root) = terminal(&folders, Some("tui")).await;
+		let (mut world, root) = terminal(&folders, false).await;
 		has_tables(&world, root).xpect_true();
 		test_server::serve(&mut world, "ssh").await;
 		world.update_local();
@@ -112,7 +113,7 @@ mod test {
 	#[beet_core::test]
 	async fn keeps_nothing_beside_a_server() {
 		let folders = BlobStore::temp();
-		let (world, root) = terminal(&folders, Some("ssh")).await;
+		let (world, root) = terminal(&folders, true).await;
 		has_tables(&world, root).xpect_false();
 	}
 }

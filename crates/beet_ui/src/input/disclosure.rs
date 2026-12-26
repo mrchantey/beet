@@ -275,6 +275,30 @@ mod details_test {
 		host.frame_plain().xpect_contains("Body text");
 	}
 
+	/// Keys typed close enough together to come in one frame act in turn, each
+	/// on what the one before it focused, ie a script's or whoever types ahead
+	/// of a busy page.
+	#[beet_core::test]
+	fn keys_of_one_frame_act_in_turn() {
+		let mut host = TestHost::sized(UVec2::new(40, 12));
+		host.spawn_content(rsx! {
+			<main>
+				<details><summary>"First"</summary><p>"one"</p></details>
+				<details><summary>"Second"</summary><p>"two"</p></details>
+			</main>
+		});
+		host.step();
+		host.step();
+		host.send_input(b"\t\t\r");
+		for _ in 0..5 {
+			host.step();
+		}
+		host.frame_plain()
+			.xpect_contains("two")
+			.xnot()
+			.xpect_contains("one");
+	}
+
 	/// A styled disclosure collapses every one of its several children, which is
 	/// the shape a generated form takes: each row of a nested struct is its own
 	/// `<label>`, and the material rule set gives a `<label>` a display of its

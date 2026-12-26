@@ -140,6 +140,7 @@ pub(super) fn take_view_keys(
 	mut keys: ResMut<Messages<KeyboardInput>>,
 	mut key_cursor: Local<MessageCursor<KeyboardInput>>,
 	mut waiting: Local<Vec<KeyboardInput>>,
+	mut frames: MessageWriter<RequestFrame>,
 	mut modifiers: ResMut<SurfaceModifiers>,
 	mut controls: ControlRouter,
 	mut views: InputViews,
@@ -227,6 +228,9 @@ pub(super) fn take_view_keys(
 	if changed {
 		keys.clear();
 		keys.write_batch(kept);
+	}
+	if !waiting.is_empty() {
+		frames.write(RequestFrame);
 	}
 	*key_cursor = keys.get_cursor_current();
 }

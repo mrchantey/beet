@@ -55,22 +55,22 @@ pub use session_theme::*;
 mod record_params_sync;
 #[cfg(feature = "std")]
 pub use record_params_sync::*;
-// the device of whoever is at this process's own terminal or window
+// the device of whoever is at this process's own terminal, window or screen
 #[cfg(all(
-	any(feature = "tui", feature = "window"),
+	feature = "surface_input",
 	feature = "native",
 	not(target_arch = "wasm32")
 ))]
 mod local_device;
 #[cfg(all(
-	any(feature = "tui", feature = "window"),
+	feature = "surface_input",
 	feature = "native",
 	not(target_arch = "wasm32")
 ))]
 pub(crate) use local_device::*;
 // the account of whoever is at this process's own terminal or window
 #[cfg(all(
-	any(feature = "tui", feature = "window"),
+	feature = "surface_input",
 	feature = "atproto",
 	feature = "native",
 	feature = "vault",
@@ -78,18 +78,18 @@ pub(crate) use local_device::*;
 ))]
 mod local_user;
 #[cfg(all(
-	any(feature = "tui", feature = "window"),
+	feature = "surface_input",
 	feature = "atproto",
 	feature = "native",
 	feature = "vault",
 	not(target_arch = "wasm32")
 ))]
 pub(crate) use local_user::*;
-// what a terminal's server and a window's boot alike
-#[cfg(any(feature = "tui", feature = "window"))]
+// what a terminal's server, a window's and a screen's boot alike
+#[cfg(feature = "surface_input")]
 mod local_surface;
-#[cfg(any(feature = "tui", feature = "window"))]
-pub(crate) use local_surface::*;
+#[cfg(feature = "surface_input")]
+pub use local_surface::*;
 // std: a page in a window of its own, registered on every target so an entry
 // keeps its shape, booting only in a runtime that opens windows.
 #[cfg(feature = "std")]
