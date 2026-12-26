@@ -302,7 +302,7 @@ impl LivePage {
 
 	/// [`find_route`](Self::find_route), a draft in production matching nothing,
 	/// as dispatch has it.
-	pub(crate) async fn find_page(
+	pub(crate) async fn find_served_route(
 		router: &AsyncEntity,
 		path: Vec<SmolStr>,
 	) -> Result<Option<ActionNode>> {

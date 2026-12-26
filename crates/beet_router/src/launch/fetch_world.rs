@@ -801,22 +801,26 @@ mod test {
 	/// more of them than the slot holds, and a short one lets none.
 	#[beet_core::test]
 	async fn a_long_turn_lets_another_begin() {
-		let next = async |slot: &FetchSlot, within: Duration| {
-			async_ext::timeout(within, slot.lock()).await.is_ok()
+		// asked at a given instant, since a loaded machine may sleep past any
+		let begins = |slot: &FetchSlot, turn: usize, after: Duration| {
+			let state = slot.state();
+			state.has_turn(state.held[turn].began + after, slot.worlds)
 		};
+		let instant = Duration::from_millis(1);
 		let slot = FetchSlot::new().with_worlds(2);
 		let first = slot.lock().await;
-		next(&slot, FetchSlot::LONG / 5).await.xpect_false();
+		begins(&slot, 0, FetchSlot::LONG - instant).xpect_false();
+		begins(&slot, 0, FetchSlot::LONG).xpect_true();
 		let second = first.heartbeat().during(slot.lock()).await;
 		// both are held long, and no third is stood
-		next(&slot, FetchSlot::LONG * 2).await.xpect_false();
+		begins(&slot, 1, FetchSlot::LONG * 2).xpect_false();
 		drop(first);
-		next(&slot, FetchSlot::LONG / 5).await.xpect_true();
+		begins(&slot, 0, FetchSlot::LONG).xpect_true();
 		drop(second);
 
 		let alone = FetchSlot::new();
 		let _held = alone.lock().await;
-		next(&alone, FetchSlot::LONG * 2).await.xpect_false();
+		begins(&alone, 0, FetchSlot::LONG * 2).xpect_false();
 	}
 
 	/// A request cancelled while it waits leaves the queue, so the next

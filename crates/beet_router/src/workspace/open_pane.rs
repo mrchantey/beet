@@ -1,5 +1,5 @@
 //! [`OpenPane`], a pane opened from a route of the runtime showing it.
-use super::pane_openers::PaneRouteQuery;
+use super::open_pane_menu::PaneRouteQuery;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -8,7 +8,7 @@ use beet_ui::prelude::*;
 
 /// On a route that starts something and answers a redirect to the page showing
 /// it, whose last dynamic segment is the key of what it started: a
-/// [`PaneOpeners`] offers it, under its [`RouteMeta::sidebar_label`].
+/// [`OpenPaneMenu`] offers it, under its [`RouteMeta::sidebar_label`].
 ///
 /// Asked as its own method, by whoever is at the surface asking
 /// ([`SurfaceCaller`]), whose [`Caller`] is among the request's extensions.
@@ -20,27 +20,28 @@ pub struct PaneOpener;
 /// else its page's own: the page it serves, or for any other route the page it
 /// redirects to.
 ///
-/// A pane already showing that is shown rather than opened twice.
+/// A pane already showing that subject is shown rather than opened twice, and a
+/// page of the runtime's own opens another pane each time.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct OpenPane {
 	/// Any entity of the page.
 	pub entity: Entity,
 	/// The route, its path below the router's root.
 	pub route: SmolStr,
-	/// The pane whose place it takes, closed as it opens.
+	/// The pane whose place it takes, gone once this one is there.
 	pub replaces: Option<Entity>,
 }
 
 /// Opens a pane as it is activated ([`OpenPane`]).
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default, NeedsRuntime)]
-#[component(on_add = hook_ext::observe(OpensPane::on_activate))]
-pub struct OpensPane {
+#[component(on_add = hook_ext::observe(OpenPaneControl::on_activate))]
+pub struct OpenPaneControl {
 	/// The route opened.
 	pub route: SmolStr,
 }
 
-impl OpensPane {
+impl OpenPaneControl {
 	/// Observer: an activated control opens its route.
 	fn on_activate(
 		ev: On<PointerUp>,
@@ -59,16 +60,16 @@ impl OpensPane {
 }
 
 /// A page holding one boots its runtime at once, which opens it.
-impl NeedsRuntime for OpensPane {}
+impl NeedsRuntime for OpenPaneControl {}
 
 /// Opens another of what the pane around it showed in its place, asking its
-/// [`Pane::opener`], as it is activated: a control of its [`PaneGone`].
+/// [`Pane::opener`], as it is activated: a control of its [`WithoutSubject`].
 #[derive(Debug, Default, Clone, Copy, Component, Reflect)]
 #[reflect(Component, Default, NeedsRuntime)]
-#[component(on_add = hook_ext::observe(ReopenPane::on_activate))]
-pub struct ReopenPane;
+#[component(on_add = hook_ext::observe(OpenAnother::on_activate))]
+pub struct OpenAnother;
 
-impl ReopenPane {
+impl OpenAnother {
 	/// Observer: an activated control asks the opener of its pane again.
 	///
 	/// # Errors
@@ -80,13 +81,13 @@ impl ReopenPane {
 	) -> Result {
 		let entity = ev.event_target();
 		let Some(pane) = panes.pane_of(entity) else {
-			bevybail!("{entity} is in no pane to open again");
+			bevybail!("{entity} is in no pane to open another of");
 		};
 		let route = panes
-			.place(pane)
-			.and_then(|place| place.opener.clone())
+			.get(pane)
+			.and_then(|pane| pane.opener.clone())
 			.ok_or_else(|| {
-				bevyhow!("no route opened this pane, so none opens it again")
+				bevyhow!("no route opened this pane, so none opens another")
 			})?;
 		commands.trigger(OpenPane {
 			entity,
@@ -98,7 +99,7 @@ impl ReopenPane {
 }
 
 /// A page holding one boots its runtime at once, which opens it.
-impl NeedsRuntime for ReopenPane {}
+impl NeedsRuntime for OpenAnother {}
 
 /// Observer: asks the route for its page, then opens the pane showing it.
 pub(super) fn open_pane(
@@ -146,7 +147,8 @@ struct OpenedPage {
 	page: SmolStr,
 	/// The route asked, where it was not the page itself.
 	opener: Option<SmolStr>,
-	/// The key of the subject the page shows, `None` for a page of its own.
+	/// The last param of the page's path, the key of the subject it shows,
+	/// `None` for a page taking none.
 	key: Option<Rkey>,
 }
 
@@ -157,8 +159,8 @@ impl OpenedPage {
 	/// Asks `route` for its page, as `caller` at `surface`.
 	///
 	/// # Errors
-	/// Errors where nothing is served there, or it answers neither a page nor a
-	/// redirect to one.
+	/// Errors where nothing is served there, with its own reason where it
+	/// refuses, and where it answers neither a page nor a redirect to one.
 	async fn ask(
 		container: &AsyncEntity,
 		surface: Option<Entity>,
@@ -168,9 +170,10 @@ impl OpenedPage {
 		let mut url = Url::coerce(&route).with_rooted(true);
 		let mut title = None;
 		for hop in 0..=Self::REDIRECT_LIMIT {
-			let node = LivePage::find_page(container, url.path().to_vec())
-				.await?
-				.ok_or_else(|| bevyhow!("no route is served at `{url}`"))?;
+			let node =
+				LivePage::find_served_route(container, url.path().to_vec())
+					.await?
+					.ok_or_else(|| bevyhow!("no route is served at `{url}`"))?;
 			let serving = node.entity;
 			let label = container
 				.with_state::<PaneRouteQuery, _>(move |_, routes| {
@@ -202,6 +205,7 @@ impl OpenedPage {
 			let response =
 				container.world().entity(router).exchange(request).await;
 			if !response.status().is_redirect_location() {
+				let response = response.into_result().await?;
 				bevybail!(
 					"`{url}` answered {}, where opening a pane takes a page or a \
 					 redirect to one",
@@ -278,9 +282,37 @@ impl OpenedPage {
 		}
 		let place = world.with_state::<PaneQuery, _>(|panes| {
 			replaces
-				.and_then(|pane| panes.place(pane).cloned())
+				.and_then(|pane| panes.get(pane).cloned())
 				.unwrap_or_else(|| panes.next_place(container))
 		});
+		// past any asked for as this was, whose rows are still to come
+		let mut opening = world
+			.entity_mut(container)
+			.take::<OpeningPanes>()
+			.unwrap_or_default();
+		if opening.0.iter().any(|pane| pane.key == key) {
+			world.entity_mut(container).insert(opening);
+			return OK;
+		}
+		let place = match opening.last_place().filter(|_| replaces.is_none()) {
+			Some(last) if last.tabbed => Pane {
+				row: place.row.max(last.row + 1),
+				..place
+			},
+			Some(last) => Pane {
+				column: place.column.max(last.column + 1),
+				..place
+			},
+			None => place,
+		};
+		opening.0.push(OpeningPane {
+			key: key.clone(),
+			column: place.column,
+			row: place.row,
+			tabbed: place.tabbed,
+			replaces,
+		});
+		world.entity_mut(container).insert(opening);
 		let pane = Pane {
 			title: self.title,
 			page: Some(self.page),
@@ -293,44 +325,73 @@ impl OpenedPage {
 			reflect_value_ext::reflect_to_value(&pane, &registry)
 				.ok_or_else(|| bevyhow!("a `Pane` does not serialize"))?
 		};
-		world.entity_mut(container).insert(OpeningPane(key.clone()));
 		world.trigger(CreateRecord {
 			entity: container,
 			collection,
 			value,
 			key: Some(key),
 		});
-		if let Some(entity) = replaces {
-			let row = world.with_state::<PaneQuery, _>(|panes| {
-				panes.record_of(entity).map(|(row, _)| row)
-			});
-			if let Some(entity) = row {
-				world.trigger(DeleteRecord { entity });
-			}
-		}
 		OK
 	}
 }
 
-/// On a [`Panes`] whose user just opened the pane of that key, which is shown
-/// and focused as its row arrives.
-#[derive(Debug, Clone, Component)]
+/// On a [`Panes`] whose user just opened some: each until its row arrives.
+#[derive(Debug, Default, Clone, Component)]
 #[component(clone_behavior = Ignore)]
-pub(super) struct OpeningPane(Rkey);
+pub(super) struct OpeningPanes(Vec<OpeningPane>);
 
-/// System: shows each pane just opened once its record is listed.
+/// A pane whose record is written and whose row is still to come.
+#[derive(Debug, Clone)]
+struct OpeningPane {
+	/// Its record's key.
+	key: Rkey,
+	/// Where it opens, a [`Pane`]'s own fields.
+	column: u32,
+	row: u32,
+	tabbed: bool,
+	/// The pane whose place it takes, gone once this one is there.
+	replaces: Option<Entity>,
+}
+
+impl OpeningPanes {
+	/// The last opened past every other, in no pane's place.
+	fn last_place(&self) -> Option<&OpeningPane> {
+		self.0.iter().rev().find(|pane| pane.replaces.is_none())
+	}
+}
+
+/// System: shows and focuses each pane just opened once its record is listed,
+/// letting go of the one it replaces.
 pub(super) fn show_opened_panes(
-	opening: Query<(Entity, &OpeningPane)>,
+	mut opening: Query<(Entity, &mut OpeningPanes)>,
 	panes: PaneQuery,
 	mut commands: Commands,
 ) {
-	for (container, OpeningPane(key)) in opening.iter() {
-		if let Some(pane) = pane_named(&panes, container, key) {
-			commands.entity(container).try_remove::<OpeningPane>();
+	for (container, mut opening) in opening.iter_mut() {
+		if !opening
+			.0
+			.iter()
+			.any(|pane| pane_named(&panes, container, &pane.key).is_some())
+		{
+			continue;
+		}
+		opening.0.retain(|opened| {
+			let Some(pane) = pane_named(&panes, container, &opened.key) else {
+				return true;
+			};
+			if let Some((entity, _)) =
+				opened.replaces.and_then(|pane| panes.record_of(pane))
+			{
+				commands.trigger(DeleteRecord { entity });
+			}
 			commands.trigger(ArrangePane {
 				entity: pane,
 				op: PaneOp::Show,
 			});
+			false
+		});
+		if opening.0.is_empty() {
+			commands.entity(container).try_remove::<OpeningPanes>();
 		}
 	}
 }

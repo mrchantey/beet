@@ -17,13 +17,13 @@
 //! pane, and any other by a fresh one.
 //!
 //! ```bsx
-//! <PaneOpeners/>
+//! <OpenPaneMenu/>
 //! <Panes bx:for="$collection:org.beet.ui.pane">
 //! 	<Pane title=$record:title page=$record:page opener=$record:opener
 //! 		column=$record:column row=$record:row width=$record:width height=$record:height
 //! 		tabbed=$record:tabbed shown=$record:shown closed=$record:closed>
 //! 		<PaneTabs/>
-//! 		<PaneGone><button {ReopenPane}>Open again</button><button {PaneOp::Close}>Dismiss</button></PaneGone>
+//! 		<WithoutSubject><button {OpenAnother}>Open another</button></WithoutSubject>
 //! 		<PaneBody {PageInstance{route:$record:page}}/>
 //! 	</Pane>
 //! </Panes>
@@ -35,9 +35,9 @@
 //! [`Pane`]: beet_ui::prelude::Pane
 mod open_pane;
 pub use open_pane::*;
+mod open_pane_menu;
+pub use open_pane_menu::*;
 mod page_instance;
 pub use page_instance::*;
-mod pane_openers;
-pub use pane_openers::*;
 mod workspace_plugin;
 pub use workspace_plugin::*;

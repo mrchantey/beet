@@ -31,8 +31,9 @@
 //!
 //! A closed pane is shown again from a [`ClosedPanes`].
 //!
-//! A pane whose subject is gone stays where it is and shows its [`PaneGone`],
-//! where a document says so and offers what may be done about it.
+//! A pane whose subject is gone stays where it is and shows its
+//! [`WithoutSubject`], where a document says so and offers what may be done
+//! about it, in place of its [`WithSubject`].
 //!
 //! | Keys | Intent | Does |
 //! | --- | --- | --- |
@@ -41,8 +42,8 @@
 //! | `Control+Alt` and an arrow | `move-pane-left` and so on | moves it, joining the column beside it where it is alone in its own |
 //! | `Alt+PageDown`, `Alt+PageUp` | `next-pane-tab`, `previous-pane-tab` | shows another tab of its column |
 //! | `Alt+T` | `toggle-pane-tabs` | makes its column tabs, or a stack again |
-//! | `Alt+W` | `close-pane` | closes it, never ending what it shows |
-//! | `Shift+Alt+W` | `end-pane-subject` | ends what it shows, never closing it |
+//! | `Alt+W` | `close-pane` | closes it, never ending a subject it shows |
+//! | `Shift+Alt+W` | `end-pane-subject` | ends the subject it shows, never closing it |
 //! | `Alt+O` | `focus-pane-menu` | focuses the page's [`PaneMenu`] |
 //!
 //! Each is a claim like any other, declared on [`Panes`] and on every
@@ -52,12 +53,12 @@ mod arrange;
 pub use arrange::*;
 mod pane;
 pub use pane::*;
-mod pane_gone;
-pub use pane_gone::*;
 mod pane_intents;
 pub use pane_intents::*;
 mod pane_op;
 pub use pane_op::*;
+mod pane_subject;
+pub use pane_subject::*;
 mod pane_tabs;
 pub use pane_tabs::*;
 mod panes_plugin;
