@@ -9,8 +9,15 @@ use bytes::Bytes;
 pub struct TerminalEmulatorPlugin;
 
 impl Plugin for TerminalEmulatorPlugin {
-	fn build(&self, app: &mut App) { app.add_systems(Update, feed_emulators); }
+	fn build(&self, app: &mut App) {
+		app.add_systems(Update, feed_emulators.in_set(FeedEmulatorsSet));
+	}
 }
+
+/// [`Update`] set bringing each [`TerminalScreen`] up to what its
+/// [`TerminalFeed`] held.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+pub struct FeedEmulatorsSet;
 
 /// What a [`TerminalEmulator`] has yet to read, in the order it happened.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deref, DerefMut, Component)]
@@ -21,6 +28,12 @@ impl TerminalFeed {
 	pub fn with_change(mut self, change: TerminalChange) -> Self {
 		self.push_back(change);
 		self
+	}
+}
+
+impl FromIterator<TerminalChange> for TerminalFeed {
+	fn from_iter<T: IntoIterator<Item = TerminalChange>>(changes: T) -> Self {
+		Self(changes.into_iter().collect())
 	}
 }
 
@@ -120,74 +133,8 @@ fn feed_emulators(
 mod tests {
 	use super::super::super::*;
 	use super::*;
-	use serde::Deserialize;
-
-	/// A program's recorded output in the asciicast format, `o` its bytes,
-	/// `r` a size applied and `m` a moment its screen was captured.
-	struct Recording {
-		size: PtySize,
-		events: Vec<(char, String)>,
-		screens: Vec<RecordedScreen>,
-	}
-
-	/// What another terminal, tmux, showed at one moment of a [`Recording`].
-	#[derive(Deserialize)]
-	struct RecordedScreen {
-		name: String,
-		cursor: UVec2,
-		alternate_screen: bool,
-		app_cursor: bool,
-		mouse: bool,
-		sgr_mouse: bool,
-		/// Each row's text and the sequences styling it.
-		rows: Vec<String>,
-	}
 
 	impl Recording {
-		/// A shell's prompt, a progress bar, long output, an editor resized
-		/// while open, and the prompt again with its lines rewrapped.
-		fn shell() -> Self {
-			Self::parse(
-				include_str!("fixtures/shell.cast"),
-				include_str!("fixtures/shell.screens.json"),
-			)
-		}
-
-		fn nano() -> Self {
-			Self::parse(
-				include_str!("fixtures/nano.cast"),
-				include_str!("fixtures/nano.screens.json"),
-			)
-		}
-
-		fn less() -> Self {
-			Self::parse(
-				include_str!("fixtures/less.cast"),
-				include_str!("fixtures/less.screens.json"),
-			)
-		}
-
-		fn parse(cast: &str, screens: &str) -> Self {
-			#[derive(Deserialize)]
-			struct Header {
-				width: u16,
-				height: u16,
-			}
-			let (header, events) = cast.split_once('\n').unwrap();
-			let Header { width, height } = json_ext::from_str(header).unwrap();
-			Self {
-				size: PtySize::new(width, height).unwrap(),
-				events: events
-					.lines()
-					.map(|line| {
-						json_ext::from_str::<(f64, char, String)>(line).unwrap()
-					})
-					.map(|(_, kind, data)| (kind, data))
-					.collect(),
-				screens: json_ext::from_str(screens).unwrap(),
-			}
-		}
-
 		/// Feeds an emulator every event, its bytes in chunks of `chunk`,
 		/// comparing it with each captured screen, and answers with its
 		/// replies.
@@ -216,13 +163,8 @@ mod tests {
 							.map(change),
 					),
 					'r' => {
-						let (width, height) = data.split_once('x').unwrap();
 						feed.push_back(TerminalChange::Resized(
-							PtySize::new(
-								width.parse().unwrap(),
-								height.parse().unwrap(),
-							)
-							.unwrap(),
+							Recording::size(data),
 						));
 					}
 					'm' => {

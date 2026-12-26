@@ -1,0 +1,351 @@
+//! What a [`PtyView`] does with its user's input: types it to the program,
+//! or scrolls and selects for itself.
+use super::pty_terminal::write;
+use super::pty_view::PtyViewPress;
+use crate::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+use bevy::ecs::system::SystemParam;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::Key;
+use bevy::input::keyboard::KeyCode;
+
+/// The views of PTY sessions and the sessions they show.
+#[derive(SystemParam)]
+pub(super) struct PtyViewQuery<'w, 's> {
+	views: Query<
+		'w,
+		's,
+		(&'static SubjectRef, &'static mut PtyViewState),
+		With<PtyView>,
+	>,
+	sessions: Query<
+		'w,
+		's,
+		(
+			&'static PtySessionProcess,
+			&'static PtySessionState,
+			&'static TerminalEmulator,
+			&'static TerminalScreen,
+		),
+	>,
+	surfaces: SurfaceQuery<'w, 's>,
+	commands: Commands<'w, 's>,
+}
+
+/// Observer: the view holding a session's lease types to it.
+pub(super) fn take_input(ev: On<SubjectInput>, mut views: PtyViewQuery) {
+	match &ev.input {
+		SubjectInputKind::Key(key) if key.state == ButtonState::Pressed => {
+			views.press_key(ev.view, key)
+		}
+		SubjectInputKind::Key(_) => {}
+		SubjectInputKind::Paste(text) => {
+			views.type_event(ev.view, &TerminalEvent::Paste(text.clone()))
+		}
+		SubjectInputKind::Pointer(input) => views.point(ev.view, *input, true),
+	}
+}
+
+/// Observer: a view with no lease scrolls and selects by the pointer over it.
+pub(super) fn take_pointer(ev: On<ViewPointer>, mut views: PtyViewQuery) {
+	views.point(ev.view, ev.input, false);
+}
+
+impl PtyViewQuery<'_, '_> {
+	fn press_key(&mut self, view: Entity, key: &KeyInput) {
+		let Ok((subject, mut state)) = self.views.get_mut(view) else {
+			return;
+		};
+		let Ok((process, running, emulator, screen)) =
+			self.sessions.get(subject.subject())
+		else {
+			return;
+		};
+		if *running != PtySessionState::Running {
+			if key.key_code == KeyCode::Enter {
+				self.commands
+					.entity(subject.subject())
+					.try_trigger_target(|subject| EndSubject { subject });
+			}
+			return;
+		}
+		if !screen.modes.contains(TerminalModes::ALTERNATE_SCREEN)
+			&& let Some(rows) = scroll_key(key, emulator.size().y)
+		{
+			state.scroll(emulator, rows);
+			return;
+		}
+		if let Some(bytes) = key_bytes(&screen.modes, key) {
+			state.follow();
+			write(process, running, bytes);
+		}
+	}
+
+	/// Types what the program reads `event` as, the view then following it.
+	fn type_event(&mut self, view: Entity, event: &TerminalEvent) {
+		if let Ok((subject, mut state)) = self.views.get_mut(view)
+			&& let Ok((process, running, _, screen)) =
+				self.sessions.get(subject.subject())
+			&& let Some(bytes) = screen.modes.encode(event)
+		{
+			state.follow();
+			write(process, running, bytes);
+		}
+	}
+
+	/// Does what the pointer over `view` asks: the program's where the view
+	/// `holds_lease` and the program reads it, the view's own otherwise.
+	fn point(&mut self, view: Entity, input: PointerInput, holds_lease: bool) {
+		let Ok((subject, mut state)) = self.views.get_mut(view) else {
+			return;
+		};
+		let Ok((process, running, emulator, screen)) =
+			self.sessions.get(subject.subject())
+		else {
+			return;
+		};
+		let size = emulator.size();
+		let cell = input
+			.position
+			.floor()
+			.clamp(Vec2::ZERO, (size - UVec2::ONE).as_vec2())
+			.as_uvec2();
+		let is_alternate =
+			screen.modes.contains(TerminalModes::ALTERNATE_SCREEN);
+		let present = emulator.screen_start();
+		let first_row =
+			state.first_row.filter(|_| !is_alternate).unwrap_or(present);
+		let place = TerminalPlace {
+			row: first_row + u64::from(cell.y),
+			column: cell.x,
+		};
+		let modifier = key_modifier(input.modifiers);
+		// what the program is told, of its present screen alone
+		let encode = |kind: MouseEventKind| {
+			let event = TerminalEvent::Mouse(MouseEvent {
+				position: cell,
+				kind,
+				modifier,
+			});
+			screen.modes.encode(&event)
+		};
+		let is_programs = holds_lease
+			&& first_row == present
+			&& !modifier.contains(KeyModifier::SHIFT)
+			&& *running == PtySessionState::Running;
+
+		match input.kind {
+			PointerInputKind::Scrolled { delta, .. } => {
+				let directions = [
+					(delta.y > 0., ScrollDirection::Up, -1),
+					(delta.y < 0., ScrollDirection::Down, 1),
+					(delta.x > 0., ScrollDirection::Right, 0),
+					(delta.x < 0., ScrollDirection::Left, 0),
+				];
+				for (_, direction, rows) in
+					directions.into_iter().filter(|(turned, ..)| *turned)
+				{
+					match is_programs
+						.then(|| encode(MouseEventKind::Scroll(direction)))
+						.flatten()
+					{
+						Some(bytes) => write(process, running, bytes),
+						None if rows != 0 && !is_alternate => state.scroll(
+							emulator,
+							rows * i64::from(ScrollPosition::NOTCH_LINES),
+						),
+						None => {}
+					}
+				}
+			}
+			PointerInputKind::Pressed(button) => {
+				if state.selection.is_some() {
+					state.selection = None;
+				}
+				state.press = match is_programs
+					.then(|| encode(MouseEventKind::Press(button)))
+					.flatten()
+				{
+					Some(bytes) => {
+						write(process, running, bytes);
+						Some(PtyViewPress::Reported(button))
+					}
+					None => (button == MouseButton::Left)
+						.then_some(PtyViewPress::Selecting(place)),
+				};
+			}
+			PointerInputKind::Moved => match state.press {
+				Some(PtyViewPress::Selecting(from)) => {
+					if state.selection.is_none() && place == from {
+						return;
+					}
+					if state.selection.is_none() && !holds_lease {
+						self.commands.entity(view).try_insert(ViewDrag);
+					}
+					let selection = Some((from.min(place), from.max(place)));
+					if state.selection != selection {
+						state.selection = selection;
+					}
+				}
+				Some(PtyViewPress::Reported(button)) => {
+					if let Some(bytes) = encode(MouseEventKind::Drag(button)) {
+						write(process, running, bytes);
+					}
+				}
+				None => {
+					if is_programs
+						&& let Some(bytes) = encode(MouseEventKind::Move)
+					{
+						write(process, running, bytes);
+					}
+				}
+			},
+			PointerInputKind::Released(button) => {
+				match state.press.take() {
+					Some(PtyViewPress::Reported(pressed)) => {
+						if let Some(bytes) =
+							encode(MouseEventKind::Release(pressed))
+						{
+							write(process, running, bytes);
+						}
+					}
+					Some(PtyViewPress::Selecting(_))
+						if button == MouseButton::Left =>
+					{
+						if let Some((first, last)) = state.selection
+							&& let Some(surface) =
+								self.surfaces.surface_of(view)
+						{
+							Clipboard::copy_where_held(
+								&mut self.commands,
+								surface,
+								emulator.text(first, last),
+							);
+						}
+					}
+					// another button let go while one is held
+					press => state.press = press,
+				}
+			}
+		}
+	}
+}
+
+/// How many rows `key` scrolls a view of `height` rows by, `None` for any
+/// other key: `Shift` with a key that moves a page.
+fn scroll_key(key: &KeyInput, height: u32) -> Option<i64> {
+	if key.modifiers != Modifiers::SHIFT {
+		return None;
+	}
+	// the last row of one page is the first of the next
+	let page = i64::from(height.saturating_sub(1).max(1));
+	match key.key_code {
+		KeyCode::PageUp => Some(-page),
+		KeyCode::PageDown => Some(page),
+		KeyCode::Home => Some(i64::MIN),
+		KeyCode::End => Some(i64::from(u32::MAX)),
+		_ => None,
+	}
+}
+
+/// The bytes a program in `modes` reads `key` as.
+fn key_bytes(modes: &TerminalModes, key: &KeyInput) -> Option<Vec<u8>> {
+	let is_typed = |text: &str| {
+		!text.is_empty() && !text.chars().any(|char| char.is_control())
+	};
+	let text = key.text.as_deref().filter(|text| is_typed(text));
+	// whatever a key typed is typed whole, a dead key's accent and the letter
+	// it failed to join among it
+	if let Some(text) = text
+		&& !key.modifiers.contains(Modifiers::CTRL)
+	{
+		let mut bytes = Vec::new();
+		if key.modifiers.contains(Modifiers::ALT) {
+			bytes.push(0x1b);
+		}
+		bytes.extend(text.as_bytes());
+		return Some(bytes);
+	}
+	let logical = match &key.logical_key {
+		Key::Character(text) if is_typed(text) => Some(text.as_str()),
+		_ => None,
+	};
+	modes.encode(&TerminalEvent::Key(KeyPress::with_char(
+		key.key_code,
+		key_modifier(key.modifiers),
+		logical.or(text).and_then(|text| text.chars().next()),
+	)))
+}
+
+/// `modifiers` as an escape sequence holds them.
+fn key_modifier(modifiers: Modifiers) -> KeyModifier {
+	[
+		(Modifiers::SHIFT, KeyModifier::SHIFT),
+		(Modifiers::ALT, KeyModifier::ALT),
+		(Modifiers::CTRL, KeyModifier::CTRL),
+	]
+	.into_iter()
+	.filter(|(held, _)| modifiers.contains(*held))
+	.fold(KeyModifier::empty(), |all, (_, modifier)| all | modifier)
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	fn key(
+		key_code: KeyCode,
+		logical_key: Key,
+		text: &str,
+		modifiers: Modifiers,
+	) -> KeyInput {
+		KeyInput {
+			key_code,
+			logical_key,
+			text: (!text.is_empty()).then(|| text.into()),
+			state: ButtonState::Pressed,
+			repeat: false,
+			modifiers,
+		}
+	}
+
+	/// A key types what it says, whole, and one that says nothing its
+	/// sequence.
+	#[beet_core::test]
+	fn types_what_a_key_says() {
+		let none = Modifiers::empty();
+		let char = |text: &str| Key::Character(text.into());
+		for (input, bytes) in [
+			(key(KeyCode::KeyA, char("a"), "a", none), "a"),
+			(key(KeyCode::KeyA, char("A"), "A", Modifiers::SHIFT), "A"),
+			(key(KeyCode::KeyA, char("a"), "a", Modifiers::ALT), "\x1ba"),
+			(key(KeyCode::KeyC, char("c"), "c", Modifiers::CTRL), "\x03"),
+			(
+				key(KeyCode::KeyC, char("c"), "\x03", Modifiers::CTRL),
+				"\x03",
+			),
+			// a layout's character, never the key's own
+			(key(KeyCode::KeyQ, char("é"), "é", none), "é"),
+			// a dead accent that joined nothing
+			(key(KeyCode::KeyX, char("x"), "´x", none), "´x"),
+			(key(KeyCode::Space, Key::Space, " ", none), " "),
+			(key(KeyCode::Enter, Key::Enter, "\r", none), "\r"),
+			(
+				key(KeyCode::Tab, Key::Tab, "\t", Modifiers::SHIFT),
+				"\x1b[Z",
+			),
+			(key(KeyCode::ArrowUp, Key::ArrowUp, "", none), "\x1b[A"),
+			(key(KeyCode::Delete, Key::Delete, "\u{7f}", none), "\x1b[3~"),
+		] {
+			key_bytes(&TerminalModes::empty(), &input)
+				.map(|bytes| String::from_utf8(bytes).unwrap())
+				.xpect_eq(Some(bytes.to_string()));
+		}
+		key_bytes(
+			&TerminalModes::empty(),
+			&key(KeyCode::ShiftLeft, Key::Shift, "", Modifiers::SHIFT),
+		)
+		.xpect_none();
+	}
+}
