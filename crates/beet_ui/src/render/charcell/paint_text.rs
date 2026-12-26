@@ -24,10 +24,8 @@ pub(super) fn paint_text(
 	buffer: &mut impl AsBuffer,
 	clip: Clip,
 ) -> Result {
-	// a focused text control shows where the next character lands. A `<select>`
-	// or checkbox is excluded by its [`Marker`]: state to read, not text to type.
-	let caret =
-		node.is_focused() && node.is_control() && node.marker().is_none();
+	// a focused text control shows where the next character lands.
+	let caret = node.takes_caret();
 	let mut text = match (node.marker(), node.value()) {
 		(Some(marker), _) => marker.to_string(),
 		(None, Some(value)) => value.to_string(),

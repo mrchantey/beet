@@ -155,11 +155,11 @@ pub(crate) fn sidebar_caret_glyphs() -> impl Bundle {
 /// same-side resizes, and a freshly built page — its rail carrying no
 /// `aria-hidden`, like a fresh DOM on page load — is seeded once; `Added`
 /// elements are the cheap signal a page may have been (re)built.
-// registered by `CharcellTuiPlugin`, so gated like it.
-#[cfg(feature = "tui")]
+// registered by `SurfaceInputPlugin`, so gated like it.
+#[cfg(feature = "surface_input")]
 pub(crate) fn sync_sidebar_breakpoint(
 	mut was_narrow: Local<HashMap<Entity, bool>>,
-	surfaces: Query<(Entity, &MediaViewport), With<DoubleBuffer>>,
+	surfaces: Query<(Entity, &MediaViewport), With<SurfaceMetrics>>,
 	added_elements: Query<(), Added<Element>>,
 	tree: RenderTreeQuery,
 	mut elements: ElementQueryMut,

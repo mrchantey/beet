@@ -62,6 +62,76 @@ impl SurfaceHit<'_, '_> {
 		drawing.entity_at(point - content.min)
 	}
 
+	/// The line of `entity`'s own text at the height of `point`, on the
+	/// surface rooted at `root`: the rectangle it paints in and the width of a
+	/// character, so a position along it is what a press or a drag on a
+	/// slider's track sets. A control flowed inline on its label's line is
+	/// found where its text flowed.
+	#[cfg(all(feature = "surface_input", feature = "template"))]
+	pub(crate) fn text_line_at(
+		&self,
+		root: Entity,
+		entity: Entity,
+		height: i32,
+	) -> Option<(IRect, u32)> {
+		let surface = self.surfaces.get(root)?;
+		let node = self.charcell.unresolved_node(entity).ok()?;
+		let contexts = resolve_contexts(
+			root,
+			&self.tree.pre_order(root),
+			&self.charcell,
+			&self.tree,
+			surface,
+		);
+		let offset = |entity: Entity| {
+			contexts
+				.get(&entity)
+				.map(|cx| cx.offset)
+				.unwrap_or_default()
+		};
+		let advance = TextSetting::of(node.visual_style(), surface)
+			.extent(bevy::math::UVec2::ONE)
+			.x;
+		// flowed by an ancestor, else set in its own box
+		let flowed = self
+			.tree
+			.pre_order(root)
+			.into_iter()
+			.filter_map(|owner| {
+				self.inline.get(owner).ok().map(|spans| (owner, spans))
+			})
+			.flat_map(|(owner, spans)| {
+				spans
+					.0
+					.iter()
+					.filter(|(span, _)| *span == entity)
+					.map(move |(_, rect)| (owner, *rect))
+			})
+			.map(|(owner, rect)| translate_rect(rect, offset(owner)))
+			.collect::<Vec<_>>();
+		let lines = match flowed.is_empty() {
+			false => flowed,
+			true => {
+				let layout_rect =
+					translate_rect(node.layout_rect(), offset(entity));
+				let content = translate_rect(
+					BoxModel::from_node(&node, surface)
+						.content_rect(layout_rect),
+					-node.scroll_offset(),
+				);
+				place_own_text(&node, content, surface)?
+					.1
+					.into_iter()
+					.map(|(rect, _)| rect)
+					.collect()
+			}
+		};
+		lines
+			.into_iter()
+			.find(|rect| rect.min.y <= height && height < rect.max.y)
+			.map(|rect| (rect, advance))
+	}
+
 	/// The box [`Self::box_at`] finds, beside the scroll translation it
 	/// paints at.
 	fn resolve(&self, root: Entity, point: IVec2) -> Option<(Entity, IVec2)> {

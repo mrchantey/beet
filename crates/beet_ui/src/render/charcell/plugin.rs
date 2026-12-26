@@ -9,18 +9,15 @@ use bevy::ecs::component::Mutable;
 #[allow(unused)]
 use bevy::ecs::schedule::common_conditions;
 
-/// The single plugin a live, interactive terminal runtime adds.
+/// The single plugin a live, interactive terminal runtime adds: the charcell
+/// render pipeline ([`CharcellPlugin`]) with per-frame repaint
+/// ([`RealtimeParsePlugin`]), the reactive document chain
+/// ([`DocumentUiPlugin`]) and what a page needs to be used
+/// ([`SurfaceInputPlugin`]), driven by each terminal's bytes bridged to bevy's
+/// input messages.
 ///
-/// Composes the charcell render pipeline ([`CharcellPlugin`]) with per-frame
-/// repaint ([`RealtimeParsePlugin`]) and the reactive document chain
-/// ([`DocumentUiPlugin`]). Each surface owns its own [`Pointer`] (required by
-/// [`Terminal`]), so input routes per surface and many can coexist (one per SSH
-/// session). The terminal lifecycle (input read, render, flush, restore) ships
-/// with [`CharcellPlugin`] under the `tui` feature, so this is purely the
-/// live-runtime composition.
-///
-/// Later tasks layer the input bridge (terminal bytes to bevy input) and the
-/// hit-test (cursor to [`Pointer`] events) onto this plugin.
+/// Each surface owns its own [`Pointer`] (required by [`Terminal`]), so input
+/// routes per surface and many can coexist (one per SSH session).
 #[cfg(feature = "tui")]
 #[derive(Default)]
 pub struct CharcellTuiPlugin;
@@ -28,28 +25,11 @@ pub struct CharcellTuiPlugin;
 #[cfg(feature = "tui")]
 impl Plugin for CharcellTuiPlugin {
 	fn build(&self, app: &mut App) {
-		// InputPlugin maintains ButtonInput<KeyCode>/<MouseButton> and registers the
-		// input message types from the bridge's emissions; it works headless (no
-		// winit), which is exactly what the terminal needs.
-		if !app.is_plugin_added::<bevy::input::InputPlugin>() {
-			app.add_plugins(bevy::input::InputPlugin);
-		}
-		// CursorMoved is a window message; with no WindowPlugin (no winit) the
-		// terminal host registers it itself so the bridge can emit it.
-		app.add_message::<bevy::window::CursorMoved>();
-		// browser-like form behavior: editable controls and submit, so a live
-		// TUI's `<form>`/`<select>` work out of the box.
-		#[cfg(feature = "controls")]
-		app.install_types::<crate::prelude::FormPlugin>();
 		app.install_types::<(
 			CharcellPlugin,
 			RealtimeParsePlugin,
 			crate::prelude::DocumentUiPlugin,
-			crate::prelude::FocusPlugin,
-			// pointer-driven `:hover` element state for the style cascade
-			crate::prelude::PointerStatePlugin,
-			// the native `<select>` dropdown interaction
-			SelectPlugin,
+			crate::prelude::SurfaceInputPlugin,
 		)>()
 		// terminal bytes to bevy input, before InputPlugin consumes the messages
 		// this frame so `ButtonInput` reflects them immediately.
@@ -59,41 +39,7 @@ impl Plugin for CharcellTuiPlugin {
 		)
 		// SIGWINCH-equivalent: poll the real tty size and resize stdio buffers.
 		.add_systems(PreUpdate, resize_stdio_buffers)
-		// hit-test + scroll input ride the bridged bevy mouse/key messages.
-		// pointer_input runs first so a wheel's own hover is current when
-		// scroll_input reads it; scrollbar_mouse claims gutter presses, others
-		// fall through to pointer_input.
-		.add_systems(
-			Update,
-			(
-				(pointer_input, scroll_input).chain(),
-				scrollbar_mouse,
-				exit_on_ctrl_c,
-			),
-		)
-		// clicking a `<summary>` toggles its `<details>` (the terminal stand-in
-		// for the web's native disclosure).
-		.add_observer(toggle_details_on_click)
-		// clicking a control carrying `aria-controls` toggles `aria-hidden`
-		// on its target (the ARIA disclosure pattern, eg the menu button
-		// collapsing the sidebar rail).
-		.add_observer(toggle_aria_controls_on_click);
-		// the sidebar rail's breakpoint seeding — the native twin of
-		// `sidebar.js`'s init/resize wiring (the menu-button click rides the
-		// `aria-controls` observer above). After the viewport sync so a resize
-		// seeds the same frame the cascade re-evaluates the width rules.
-		#[cfg(feature = "template")]
-		app.add_systems(
-			PostParseTree,
-			(
-				crate::widgets::sync_sidebar_breakpoint,
-				// the native twin of `narrow_list.js`, before the cascade so
-				// an entry hidden leaves the layout the same frame
-				crate::widgets::narrow_lists,
-			)
-				.after(SyncSurfaceSet)
-				.before(ResolveStylesSet),
-		);
+		.add_systems(Update, exit_on_ctrl_c);
 	}
 }
 

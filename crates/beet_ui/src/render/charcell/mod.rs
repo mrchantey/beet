@@ -1,6 +1,6 @@
 //! A terminal's surfaces: the laid-out tree painted into character cells
 //! ([`DoubleBuffer`], [`FlexBuffer`]) and, under `tui`, a live terminal's
-//! input, hit testing and output.
+//! bytes in and out.
 //!
 //! Layout is the shared engine's ([`super::layout`]); this module paints
 //! each node's background, border, text and scrollbar into cells in the
@@ -14,12 +14,8 @@ mod cell_drawing;
 mod charcell_view;
 #[cfg(feature = "tui")]
 mod clipboard;
-#[cfg(feature = "tui")]
-mod disclosure;
 mod double_buffer;
 mod flex_buffer;
-#[cfg(feature = "tui")]
-mod hit_test;
 #[cfg(feature = "tui")]
 mod input;
 #[cfg(feature = "tui")]
@@ -32,14 +28,6 @@ mod paint;
 mod paint_text;
 mod plugin;
 mod renderer;
-#[cfg(feature = "tui")]
-mod scrollbar_hit_test;
-#[cfg(feature = "tui")]
-pub use scrollbar_hit_test::*;
-#[cfg(feature = "tui")]
-mod select;
-#[cfg(feature = "tui")]
-pub use select::*;
 #[cfg(feature = "tui")]
 mod terminal;
 /// In-process test harness for the live TUI, reused by the interaction tasks.
@@ -54,13 +42,8 @@ pub use cell_drawing::*;
 pub use charcell_view::*;
 #[cfg(feature = "tui")]
 pub use clipboard::*;
-// crate-internal: the aria-controls observer
-#[cfg(feature = "tui")]
-pub(crate) use disclosure::*;
 pub use double_buffer::*;
 pub use flex_buffer::*;
-#[cfg(feature = "tui")]
-pub use hit_test::*;
 #[cfg(feature = "tui")]
 pub use input::*;
 #[cfg(feature = "tui")]

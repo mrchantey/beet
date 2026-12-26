@@ -71,7 +71,7 @@ pub(crate) fn clamp_scroll_positions(
 /// The shared "can this container scroll, and how far" question: the wheel and
 /// keyboard routing ask it while walking for a target, and scroll-into-view asks
 /// it to clamp a focused element's rect into the scrollport.
-#[cfg(any(feature = "tui", feature = "keyboard"))]
+#[cfg(feature = "keyboard")]
 pub(crate) fn scrollable_extent(
 	entity: Entity,
 	query: &CharcellQuery,
@@ -314,8 +314,8 @@ pub(crate) struct AxisBar {
 	pub max_offset: i32,
 }
 
-// consumed by the tui-only scrollbar mouse hit-test
-#[cfg_attr(not(feature = "tui"), allow(dead_code))]
+// consumed by the scrollbars' pointer input
+#[cfg_attr(not(feature = "surface_input"), allow(dead_code))]
 impl AxisBar {
 	/// The leftover track the thumb travels across (track minus thumb length).
 	pub fn travel(&self) -> u32 {
