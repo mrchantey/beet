@@ -166,6 +166,28 @@ impl Plugin for RecordPlugin {
 		);
 		#[cfg(not(feature = "bevy_async"))]
 		app.add_systems(PreUpdate, run_record_sync);
+
+		app.add_message::<RequestFrame>();
+		#[cfg(feature = "std")]
+		app.add_systems(
+			Last,
+			request_unsettled_frame.before(FrameWaker::wake_on_request),
+		);
+		#[cfg(not(feature = "std"))]
+		app.add_systems(Last, request_unsettled_frame);
+	}
+}
+
+/// Requests the next frame while this one changed a value or a record, the
+/// live counterpart of [`RecordSync::settle`]: a pass a frame carries a
+/// binding chain one hop, so a typed value reaches its record the frame after
+/// and whatever else is bound to it the frame after that.
+fn request_unsettled_frame(
+	changed: Query<(), Or<(Changed<Value>, Changed<Record>, Changed<Props>)>>,
+	mut frames: MessageWriter<RequestFrame>,
+) {
+	if !changed.is_empty() {
+		frames.write(RequestFrame);
 	}
 }
 
@@ -271,6 +293,64 @@ mod test {
 		// Verify value was updated
 		let (value, _) = &world.query_once::<(&Value, &FieldRef)>()[0];
 		(*value).clone().xpect_eq(Value::Str("Hello".into()));
+	}
+
+	/// Two values bound to one field agree a few frames after either is
+	/// edited, in a runtime with nothing else to wake it.
+	///
+	/// REGRESSION: the second followed at the runner's heartbeat, ten seconds
+	/// on, and an edit quit before then was never saved.
+	#[cfg(all(feature = "bevy_async", not(target_arch = "wasm32")))]
+	#[crate::test]
+	fn an_edit_settles_before_a_runtime_rests() {
+		#[derive(Component)]
+		struct Edited;
+
+		let mut app = App::new();
+		app.add_plugins((
+			WakeRunnerPlugin::minimal(),
+			AsyncPlugin::default(),
+			RecordPlugin,
+		));
+		app.world_mut().spawn((
+			Record::inline(value!({ "name": "old" })),
+			children![
+				(Edited, Value::default(), FieldRef::new("name")),
+				(Value::default(), FieldRef::new("name")),
+			],
+		));
+		let start = Instant::now();
+		let resting = Duration::from_millis(300);
+		app.add_systems(
+			Update,
+			move |mut edited: Local<bool>,
+			      mut values: Query<(&mut Value, Has<Edited>)>,
+			      mut exit: MessageWriter<AppExit>| {
+				let new = Value::Str("new".into());
+				if !*edited && start.elapsed() > resting {
+					*edited = true;
+					for (mut value, _) in
+						values.iter_mut().filter(|(_, edited)| *edited)
+					{
+						*value = new.clone();
+					}
+				}
+				if values
+					.iter()
+					.any(|(value, edited)| !edited && *value == new)
+				{
+					exit.write(AppExit::Success);
+				}
+			},
+		);
+		// the one wake: the update the edit is made in
+		let waker = app.world().resource::<FrameWaker>().clone();
+		std::thread::spawn(move || {
+			std::thread::sleep(resting * 2);
+			waker.wake();
+		});
+		app.run();
+		(start.elapsed() < WakeRunnerPlugin::REST / 2).xpect_true();
 	}
 
 	#[crate::test]
