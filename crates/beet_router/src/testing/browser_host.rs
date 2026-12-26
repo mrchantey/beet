@@ -344,13 +344,13 @@ impl BrowserHost {
 		needle: &str,
 		mut each: impl AsyncFnMut(&PageHarness),
 	) {
-		let deadline = Instant::now() + Self::PAINT_DEADLINE;
+		let clock = OwnClock::start();
 		while !self.log.contains(needle) {
 			self.drain();
 			if self.log.contains("panicked") {
 				panic!("the browser process panicked. console:\n{}", self.log);
 			}
-			if Instant::now() > deadline {
+			if clock.elapsed() > Self::PAINT_DEADLINE {
 				panic!(
 					"the console never said `{needle}`. console:\n{}",
 					self.log
@@ -613,14 +613,14 @@ impl BrowserHost {
 		waiting: &str,
 		mut done: impl FnMut(&str) -> bool,
 	) {
-		let deadline = Instant::now() + Self::TEXT_DEADLINE;
+		let clock = OwnClock::start();
 		loop {
 			self.drain();
 			let text = self.text().await;
 			if done(&text) {
 				return;
 			}
-			if Instant::now() > deadline {
+			if clock.elapsed() > Self::TEXT_DEADLINE {
 				panic!("{waiting}, the page reads:\n{text}");
 			}
 			time_ext::sleep(Duration::from_millis(100)).await;
@@ -652,9 +652,9 @@ impl BrowserHost {
 			"(() => {{ document.querySelectorAll('[{target}]').forEach((el) => el.removeAttribute('{target}')); \
 			const el = ({find}); if (!el) return false; el.setAttribute('{target}', ''); return true; }})()"
 		);
-		let deadline = Instant::now() + Self::TEXT_DEADLINE;
+		let clock = OwnClock::start();
 		let mut last = None;
-		while Instant::now() < deadline {
+		while clock.elapsed() < Self::TEXT_DEADLINE {
 			let marked = self
 				.evaluate(&mark)
 				.await
@@ -1036,9 +1036,9 @@ impl SurfaceHost for BrowserHost {
 	}
 
 	async fn wait_for_tags(&mut self, tag: &str, count: usize) {
-		let deadline = Instant::now() + Self::TEXT_DEADLINE;
+		let clock = OwnClock::start();
 		while self.count_tag(tag).await != count {
-			if Instant::now() > deadline {
+			if clock.elapsed() > Self::TEXT_DEADLINE {
 				panic!(
 					"the page never held {count} `{tag}`, but {}",
 					self.count_tag(tag).await

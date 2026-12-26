@@ -855,9 +855,9 @@ mod test {
 		// the sync runs in a task of the phone's server
 		let reply =
 			session.join("plans/started/chat/reviews/1-words/2-reply.md");
-		let started = Instant::now();
+		let clock = OwnClock::start();
 		while !reply.exists() {
-			if started.elapsed() > Duration::from_secs(10) {
+			if clock.elapsed() > Duration::from_secs(10) {
 				panic!("the sync never carried {}", reply.display());
 			}
 			// each request drives the world, and with it the sync's task
