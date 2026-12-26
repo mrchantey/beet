@@ -28,6 +28,8 @@ pub struct EntryHost<S> {
 	router: Entity,
 	/// The viewport, see [`PaintedSurface::bundle`].
 	size: UVec2,
+	/// What the entry's own runtime adds, see [`Self::boot_with`].
+	plugin: fn(&mut App),
 	surface: PhantomData<S>,
 }
 
@@ -97,6 +99,18 @@ impl<S: PaintedSurface> EntryHost<S> {
 	/// sweep has passed, the root is released, so a click runs a
 	/// `bx:event:<event>` script as a person's would.
 	pub async fn boot(store: BlobStore, entry: &str, size: UVec2) -> Self {
+		Self::boot_with(store, entry, size, |_| {}).await
+	}
+
+	/// [`Self::boot`] of a downstream's entry, `plugin` adding what its runtime
+	/// has beyond beet's own before anything loads, on a
+	/// [reload](SurfaceHost::reload) too.
+	pub async fn boot_with(
+		store: BlobStore,
+		entry: &str,
+		size: UVec2,
+		plugin: fn(&mut App),
+	) -> Self {
 		let entry = FwdPath::new(entry).unwrap();
 		let mut app = App::new();
 		app.add_plugins((
@@ -109,7 +123,8 @@ impl<S: PaintedSurface> EntryHost<S> {
 		.insert_resource(TimeUpdateStrategy::ManualDuration(Self::FRAME))
 		.insert_resource(pkg_config!())
 		// a suite reads no lexicon over the network, only those it gives
-		.insert_resource(CollectionLexicons::offline());
+		.insert_resource(CollectionLexicons::offline())
+		.add_plugins(plugin);
 		// the primary registration a binary spawns, here one painting the
 		// surface, so an entry's `<RequireCfg>` checks against it
 		app.world_mut().spawn(
@@ -162,6 +177,7 @@ impl<S: PaintedSurface> EntryHost<S> {
 			entry,
 			router,
 			size,
+			plugin,
 			surface: PhantomData,
 		}
 	}
@@ -327,8 +343,13 @@ impl<S: PaintedSurface> SurfaceHost for EntryHost<S> {
 
 	async fn reload(&mut self) {
 		let location = self.current_url().path_and_query();
-		*self = Self::boot(self.store.clone(), self.entry.as_str(), self.size)
-			.await;
+		*self = Self::boot_with(
+			self.store.clone(),
+			self.entry.as_str(),
+			self.size,
+			self.plugin,
+		)
+		.await;
 		if location != "/" {
 			self.goto(&location).await;
 		}
