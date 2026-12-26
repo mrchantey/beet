@@ -65,13 +65,13 @@ impl AccountTables {
 		};
 		// the last account's sync and offer end with it
 		entity.remove::<(HomeSync, HomeOffer)>();
-		let (did, is_signed_in, upstream) = entity.world_scope(|world| {
+		let (did, pds, upstream) = entity.world_scope(|world| {
 			let global = world.global_mut();
 			(
 				global
 					.get::<UserAccount>()
 					.and_then(|account| account.did.clone()),
-				global.contains::<Pds>(),
+				global.get::<Pds>().cloned(),
 				global
 					.get::<AccountHomeTables>()
 					.map(|tables| tables.0.clone()),
@@ -92,9 +92,10 @@ impl AccountTables {
 				));
 				// a runtime that only recognizes its user, ie a service
 				// worker, syncs nothing and asks nothing
-				if is_signed_in {
+				if let Some(pds) = pds {
 					HomeSync::start(
 						&mut entity,
+						pds,
 						HomeOffer::new(visitor, account),
 						local,
 						writes,
