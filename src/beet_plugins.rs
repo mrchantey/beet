@@ -644,8 +644,9 @@ mod test {
 			.is_ok()
 		}
 
-		/// Whether the surface shows exactly the page as painted, waiting for a
-		/// frame that owes nothing.
+		/// Whether the surface shows the page as painted, to the pixel where its
+		/// bytes are shown and as closely as two painters agree where a gpu
+		/// painted it.
 		async fn shows_painted(&self) -> Result<bool> {
 			let surface = self.surface;
 			let captured = Store::<Option<Vec<u8>>>::default();
@@ -663,7 +664,7 @@ mod test {
 								.clone()
 								.try_into_dynamic()
 								.unwrap()
-								.to_rgb8()
+								.to_rgba8()
 								.into_raw(),
 						));
 					},
@@ -672,17 +673,22 @@ mod test {
 			.await;
 			Self::until(&self.world, "took a screenshot", move |world| {
 				let shown = captured.get()?;
-				let painted = world
-					.get::<PixelBuffer>(surface)?
-					.to_rgba()
-					.chunks_exact(4)
-					.flat_map(|pixel| pixel[..3].to_vec())
-					.collect::<Vec<_>>();
+				let buffer = world.get::<PixelBuffer>(surface)?;
+				let painted = buffer.to_rgba();
+				let agrees = shown == painted
+					|| !buffer.is_rastered() && {
+						let raster = |pixels: &[u8]| {
+							Raster::from_rgba(buffer.size(), pixels).unwrap()
+						};
+						raster(&shown)
+							.agreement(&raster(&painted))
+							.unwrap()
+							.agrees_as_shapes()
+					};
 				// a page of one color would agree with a blank surface
-				Some(
-					shown == painted
-						&& shown.iter().any(|byte| *byte != shown[0]),
-				)
+				let is_blank =
+					shown.chunks_exact(4).all(|pixel| pixel == &shown[..4]);
+				Some(agrees && !is_blank)
 			})
 			.await
 		}
@@ -929,7 +935,9 @@ mod test {
 	#[test]
 	#[ignore = "needs a gpu adapter: `just test-window`"]
 	fn a_page_lives_offscreen() {
-		for scale in [1., 2.] {
+		use SurfacePainter::*;
+		for (painter, scale) in [(Raster, 1.), (Raster, 2.), (Gpu, 1.), (Gpu, 2.)]
+		{
 			let mut app = App::new();
 			app.add_plugins((MinimalPlugins, SurfaceRenderPlugins));
 			observe(app, scale, move |world, _, router| {
@@ -942,6 +950,7 @@ mod test {
 						)),
 						PixelBuffer::metrics(scale),
 						SurfacePresenter::default(),
+						painter,
 						SessionTheme::layer(),
 						Navigator::in_world(router, "/"),
 					))
