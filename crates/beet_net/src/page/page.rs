@@ -128,9 +128,9 @@ impl Page {
 	/// [`Self::poll_for`]: the expired deadline answers with the last read error
 	/// rather than a generic timeout.
 	pub async fn current_url(&self) -> Result<String> {
-		let start = Instant::now();
+		let clock = OwnClock::start();
 		loop {
-			let expired = start.elapsed() >= self.timeout;
+			let expired = clock.elapsed() >= self.timeout;
 			match self.read_url().await {
 				Ok(url) => return url.xok(),
 				Err(err) if expired || !BrowserError::is_stale(&err) => {
@@ -152,10 +152,10 @@ impl Page {
 		timeout: Duration,
 		predicate: impl Send + Fn(&str) -> bool,
 	) -> Result<String> {
-		let start = Instant::now();
+		let clock = OwnClock::start();
 		let mut last = None;
 		loop {
-			let expired = start.elapsed() >= timeout;
+			let expired = clock.elapsed() >= timeout;
 			match self.read_url().await {
 				Ok(url) if predicate(&url) => return url.xok(),
 				Ok(url) => last = Some(url),
@@ -286,9 +286,9 @@ impl Page {
 		locator: &Locator,
 		within: Option<NodeRef>,
 	) -> Result<WebElement> {
-		let start = Instant::now();
+		let clock = OwnClock::start();
 		loop {
-			let expired = start.elapsed() >= self.timeout;
+			let expired = clock.elapsed() >= self.timeout;
 			let located = self
 				.locate_within(locator.clone(), within.clone(), Some(1))
 				.await

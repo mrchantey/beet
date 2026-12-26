@@ -65,6 +65,9 @@ mod lazy_pool;
 mod line_col;
 /// A no_std one-shot value channel.
 mod once_value;
+/// A deadline's clock, which counts none of another test's time.
+#[cfg(feature = "std")]
+mod own_clock;
 #[cfg(any(feature = "std", feature = "testing_embedded"))]
 mod panic_context;
 /// Poll a function until it finishes or a deadline expires.
@@ -129,6 +132,8 @@ pub use file_span::*;
 pub use glob_filter::*;
 pub use line_col::*;
 pub use once_value::*;
+#[cfg(feature = "std")]
+pub use own_clock::*;
 #[cfg(any(feature = "std", feature = "testing_embedded"))]
 pub(crate) use panic_context::*;
 #[cfg(feature = "rand")]
