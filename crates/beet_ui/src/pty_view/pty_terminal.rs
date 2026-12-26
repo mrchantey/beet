@@ -6,11 +6,11 @@ use bytes::Bytes;
 
 /// The number of the first row of a session no view has shown.
 #[derive(Debug, Default, Clone, Component, Deref, DerefMut)]
-pub(super) struct PtyUnseen(pub u64);
+pub(crate) struct PtyUnseen(pub u64);
 
 /// Whether a session's program was last told that its user is here.
 #[derive(Debug, Default, Clone, Component)]
-pub(super) struct PtyFocused(bool);
+pub(crate) struct PtyFocused(bool);
 
 /// Observer: every session is given a terminal and made a subject its owner
 /// may view.
@@ -81,6 +81,8 @@ pub(super) fn answer_program(
 	sessions: Query<(&PtySessionProcess, &PtySessionState)>,
 ) -> Result {
 	match sessions.get(ev.entity) {
+		// the terminal beside the program has answered
+		Ok((process, _)) if process.is_replica() => OK,
 		Ok((process, state)) => write(process, state, ev.bytes.clone()),
 		Err(_) => OK,
 	}
@@ -98,20 +100,36 @@ pub(super) fn write(
 	}
 }
 
+impl OfferedSize {
+	/// The size a terminal takes to fill it, a wide glyph's two columns at the
+	/// least.
+	pub(crate) fn pty_size(&self) -> Result<PtySize> {
+		let cells =
+			|count: u32, least: u32| count.clamp(least, u16::MAX.into()) as u16;
+		PtySize::new(cells(self.0.x, 2), cells(self.0.y, 1))
+	}
+}
+
 /// System: each session takes the size its lease holder's box offers.
 pub(super) fn take_offered_sizes(
 	sessions: Populated<
-		(Entity, &OfferedSize, &PtySize, &PtySessionState),
+		(
+			Entity,
+			&OfferedSize,
+			&PtySize,
+			&PtySessionState,
+			&PtySessionProcess,
+		),
 		(With<PtySession>, Changed<OfferedSize>),
 	>,
 	mut commands: Commands,
 ) -> Result {
-	for (session, offered, size, state) in sessions.iter() {
-		let cells =
-			|count: u32, least: u32| count.clamp(least, u16::MAX.into()) as u16;
-		// a wide glyph takes two columns
-		let offered =
-			PtySize::new(cells(offered.0.x, 2), cells(offered.0.y, 1))?;
+	// one held elsewhere is offered it there
+	for (session, offered, size, state, _) in sessions
+		.iter()
+		.filter(|(.., process)| !process.is_replica())
+	{
+		let offered = offered.pty_size()?;
 		if offered != *size && *state == PtySessionState::Running {
 			commands.entity(session).queue_handled(
 				move |mut session: EntityWorldMut| {
@@ -164,7 +182,10 @@ pub(super) fn tell_focus(
 	)>,
 	focused: Query<(), With<Focus>>,
 ) -> Result {
-	for (process, state, screen, mut told, holder) in sessions.iter_mut() {
+	for (process, state, screen, mut told, holder) in sessions
+		.iter_mut()
+		.filter(|(process, ..)| !process.is_replica())
+	{
 		let is_focused =
 			holder.is_some_and(|holder| focused.contains(holder.view()));
 		if is_focused == told.0 {

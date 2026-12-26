@@ -7,6 +7,8 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+#[cfg(all(feature = "shell", unix))]
+use beet_ui::prelude::*;
 
 /// Adds the [`Startup`] entry loader, ie the half of a beet binary that is not
 /// its capabilities.
@@ -54,6 +56,24 @@ fn load_entry(world: &mut World) {
 			return;
 		}
 	};
+	// the runtime holding its person's PTY sessions, which loads no entry
+	#[cfg(all(feature = "shell", unix))]
+	if config
+		.server
+		.as_ref()
+		.is_some_and(|server| server.is_only(PtyHolder::SERVER))
+	{
+		match PtyHolderLink::socket() {
+			Ok(socket) => {
+				world.spawn(PtyHolder { socket });
+			}
+			Err(err) => {
+				error!("{err}");
+				world.write_message(AppExit::error());
+			}
+		}
+		return;
+	}
 	world.run_async_local(async move |world: AsyncWorld| {
 		// a browser resolves exactly as every other runtime: its served page's
 		// bootstrap named an http package store, which replicates into IndexedDB.

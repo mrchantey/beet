@@ -32,6 +32,9 @@ impl Plugin for SitePlugin {
 		// and what it runs in and is shown by (`<PtyView/>`)
 		#[cfg(feature = "shell")]
 		app.install_types::<(PtyViewPlugin, Shell)>();
+		// held by a runtime of their own, which outlives those showing it
+		#[cfg(all(feature = "shell", unix))]
+		app.install_types::<PtyHolderPlugin>();
 		// a package's own records served to its visitors (`<ServeRecords/>`)
 		#[cfg(all(feature = "json", feature = "scene"))]
 		app.install_types::<ServeRecords>();
