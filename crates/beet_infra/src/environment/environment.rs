@@ -127,15 +127,35 @@ pub enum UserIds {
 }
 
 impl Environment {
-	/// Starts each PTY session opened beneath an environment in it.
+	/// Starts each PTY session opened beneath an environment in it, here or in
+	/// the process holding the session.
 	fn pty_launcher() -> PtyLauncher {
-		PtyLauncher::new(|entity, process, size| async move {
-			let (spec, engine) = entity
+		let resolve = async |entity: AsyncEntity| {
+			entity
 				.with_state::<EnvironmentQuery, _>(|entity, query| {
 					query.resolve(entity)
 				})
-				.await??;
+				.await?
+		};
+		PtyLauncher::new(move |entity, process, size| async move {
+			let (spec, engine) = resolve(entity).await?;
 			engine.start_pty(&spec, &process, size).await
+		})
+		.described_by(move |entity| async move {
+			let (spec, engine) = resolve(entity.clone()).await?;
+			let place = ResolvedEnvironment {
+				spec: spec.with_inherited(),
+				engine: engine.id().into(),
+			};
+			entity
+				.world()
+				.with(move |world: &mut World| {
+					let registry = world.resource::<AppTypeRegistry>().read();
+					PtyPlace::new(&place, &registry)
+				})
+				.await?
+				.xsome()
+				.xok()
 		})
 	}
 
@@ -186,7 +206,8 @@ impl Environment {
 /// An environment as its engine runs it: its own declaration with the
 /// [`Fragment`]s beneath it, in the order they are authored. Resolved from
 /// the world by [`EnvironmentQuery`], then owned by the engine's futures.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, Reflect)]
+#[reflect(Default)]
 pub struct EnvironmentSpec {
 	/// The environment's own declaration.
 	pub environment: Environment,
@@ -197,7 +218,41 @@ pub struct EnvironmentSpec {
 	pub hosts: Option<AllowedHosts>,
 }
 
+/// An [`Environment`] resolved in another process, what is started beneath its
+/// entity running in it as it would there: nothing around it here is asked.
+#[derive(Debug, Clone, Default, Component, Reflect)]
+#[reflect(Component, Default)]
+#[require(PtyLauncher = ResolvedEnvironment::pty_launcher())]
+pub struct ResolvedEnvironment {
+	/// The environment, each variable it inherits already read.
+	pub spec: EnvironmentSpec,
+	/// The engine running it ([`EnvironmentEngine::id`]).
+	pub engine: SmolStr,
+}
+
+impl ResolvedEnvironment {
+	fn pty_launcher() -> PtyLauncher {
+		PtyLauncher::new(|entity, process, size| async move {
+			let Self { spec, engine } = entity.get_cloned::<Self>().await?;
+			EnvironmentEngine::from_id(&engine)?
+				.start_pty(&spec, &process, size)
+				.await
+		})
+	}
+}
+
 impl EnvironmentSpec {
+	/// This with each variable it inherits read now, for a process holding
+	/// others of the same names.
+	fn with_inherited(mut self) -> Self {
+		for key in core::mem::take(&mut self.environment.inherit) {
+			if let Ok(value) = env_ext::var(&key) {
+				self.environment.envs.entry(key).or_insert(value.into());
+			}
+		}
+		self
+	}
+
 	/// The environment's name.
 	pub fn name(&self) -> &str { &self.environment.name }
 

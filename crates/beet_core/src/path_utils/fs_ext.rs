@@ -782,6 +782,22 @@ pub fn create_dir_private(path: impl AsRef<Path>) -> FsResult {
 	Ok(())
 }
 
+/// Let only the owner read and write the file at `path`, ie a unix socket,
+/// whose file decides who connects. On unix it is `0600`; elsewhere this does
+/// nothing.
+pub fn set_private(path: impl AsRef<Path>) -> FsResult {
+	let path = path.as_ref();
+	cfg_if! {
+		if #[cfg(unix)] {
+			use std::os::unix::fs::PermissionsExt;
+			fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+				.map_err(|err| FsError::io(path, err))?;
+		}
+	}
+	let _ = path;
+	Ok(())
+}
+
 /// Whether only the owner may read `path`: what [`write_private`] leaves and
 /// what a private key must stay, since `age -d -o` and a shell redirect
 /// write `0644`. On unix no group or other bit is set; elsewhere always true.
