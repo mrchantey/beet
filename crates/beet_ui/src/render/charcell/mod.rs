@@ -5,6 +5,9 @@
 //! Layout is the shared engine's ([`super::layout`]); this module paints
 //! each node's background, border, text and scrollbar into cells in the
 //! engine's stacking order.
+//!
+//! Under `terminal_emulator` the terminal is Beet's own: [`TerminalEmulator`] reads a
+//! program's output into the same cells.
 // the metrics, contexts and layout every surface shares
 use super::layout::*;
 use super::surface::*;
@@ -42,6 +45,10 @@ mod select;
 pub use select::*;
 #[cfg(feature = "tui")]
 mod terminal;
+#[cfg(feature = "terminal_emulator")]
+mod terminal_emulator;
+#[cfg(any(feature = "tui", feature = "terminal_emulator"))]
+mod terminal_event;
 /// In-process test harness for the live TUI, reused by the interaction tasks.
 #[cfg(all(test, feature = "tui"))]
 pub(crate) mod test_host;
@@ -70,5 +77,9 @@ pub(self) use paint_text::*;
 pub use plugin::*;
 #[cfg(feature = "tui")]
 pub use terminal::*;
+#[cfg(feature = "terminal_emulator")]
+pub use terminal_emulator::*;
+#[cfg(any(feature = "tui", feature = "terminal_emulator"))]
+pub use terminal_event::*;
 #[cfg(feature = "tui")]
 pub(crate) use title::*;

@@ -256,6 +256,8 @@ bytes = { version = "1", default-features = false }
 smol_str = { version = "0.2", default-features = false }
 # graphemes, as a reader and the atproto lexicons count text
 unicode-segmentation = "1"
+# how many cells of a terminal a character takes
+unicode-width = { version = "0.2", default-features = false }
 # wall clocks in IANA time zones (`beet_core/time_zone`), the zones compiled in
 # so no host's database is read
 jiff = { version = "1.1", default-features = false, features = ["alloc", "tzdb-bundle-always"] }
@@ -328,6 +330,13 @@ qrcode = { version = "0.14", default-features = false }
 #💡 http
 
 #💡 tui
+# the terminal emulator's engine (`beet_ui/terminal_emulator`), with none of its process
+# or its event loop, forked in beet_fork, which names what it changes and when
+# it returns upstream
+alacritty_terminal = { package = "beet_fork_alacritty_terminal", version = "0.26.0-beet.1", path = "../beet_fork/alacritty_terminal", default-features = false }
+# the escape sequence parser under both a terminal's input and that engine, forked
+# beside it
+vte = { package = "beet_fork_vte", version = "0.15.0-beet.1", path = "../beet_fork/vte" }
 
 #💡 web
 js-sys = "0.3"
@@ -681,6 +690,8 @@ style = ["ui", "beet_ui?/style", "beet_router?/style"]
 # Backend-agnostic keyboard input routed to the focused entity (`FocusPlugin`).
 keyboard = ["ui", "beet_ui?/keyboard"]
 tui = ["ui", "beet_ui?/tui"]
+# A terminal emulator (`TerminalEmulator`): a program's output read into cells.
+terminal_emulator = ["ui", "beet_ui?/terminal_emulator"]
 markdown = ["beet_router?/markdown", "beet_scene?/markdown", "beet_ui?/markdown"]
 syntax_highlighting = ["ui", "style", "beet_ui?/syntax_highlighting"]
 # ```mermaid fences render as box-drawing text on every sink.

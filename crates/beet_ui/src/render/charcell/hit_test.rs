@@ -32,8 +32,7 @@ use bevy::math::UVec2;
 use bevy::math::Vec2;
 use bevy::window::CursorMoved;
 
-/// Lines a wheel notch and an arrow key scroll (mirrors the old TUI constants).
-const MOUSE_SCROLL_LINES: i32 = 3;
+/// Lines an arrow key and a page key scroll.
 const KEY_SCROLL_LINES: i32 = 1;
 const PAGE_SCROLL_LINES: i32 = 10;
 
@@ -265,9 +264,10 @@ pub(crate) fn scroll_input(
 	let mut deltas = HashMap::<Entity, IVec2>::default();
 	for ev in wheel.read() {
 		let lines = match ev.unit {
-			MouseScrollUnit::Line => MOUSE_SCROLL_LINES,
 			// pixel deltas are coarse here; treat each as one notch
-			MouseScrollUnit::Pixel => MOUSE_SCROLL_LINES,
+			MouseScrollUnit::Line | MouseScrollUnit::Pixel => {
+				ScrollDirection::NOTCH_LINES
+			}
 		};
 		let delta = deltas.entry(ev.window).or_default();
 		// wheel y is positive up (content scrolls up), so the offset moves opposite;

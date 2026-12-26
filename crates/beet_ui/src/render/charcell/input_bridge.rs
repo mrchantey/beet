@@ -25,9 +25,6 @@ use bevy::input::touch::TouchPhase;
 use bevy::math::Vec2;
 use bevy::window::CursorMoved;
 
-/// How many lines one mouse-wheel notch scrolls (mirrors the old TUI constant).
-const WHEEL_LINES: f32 = 3.;
-
 /// ECS system: read each terminal's parsed input and emit bevy input messages.
 ///
 /// Replaces the old `TerminalEvent`-trigger path: keys become [`KeyboardInput`],
@@ -66,6 +63,8 @@ pub(crate) fn terminal_input_bridge(
 						buffer.resize(size);
 					}
 				}
+				// never asked for
+				TerminalEvent::Focused(_) => {}
 				TerminalEvent::Unsupported(_) => {}
 			}
 		}
@@ -237,11 +236,12 @@ fn emit_mouse(
 			});
 		}
 		MouseEventKind::Scroll(dir) => {
+			let lines = ScrollDirection::NOTCH_LINES as f32;
 			let (x, y) = match dir {
-				ScrollDirection::Up => (0., WHEEL_LINES),
-				ScrollDirection::Down => (0., -WHEEL_LINES),
-				ScrollDirection::Left => (-WHEEL_LINES, 0.),
-				ScrollDirection::Right => (WHEEL_LINES, 0.),
+				ScrollDirection::Up => (0., lines),
+				ScrollDirection::Down => (0., -lines),
+				ScrollDirection::Left => (-lines, 0.),
+				ScrollDirection::Right => (lines, 0.),
 			};
 			wheel.write(MouseWheel {
 				unit: MouseScrollUnit::Line,
