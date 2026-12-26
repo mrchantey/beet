@@ -1,0 +1,24 @@
+<!--
+What a browser runs of `group_chat.bsx`: its two pages, each a window onto the thread the
+server holds. It names no store, agent or thread, only where the pages are, and a tab says
+no more of itself than which page it shows.
+-->
+<Package name="group-chat-tab" version="0.1.0"/>
+<CallOnReady {DomServer}>
+	<Router {Layout(Template("PageShell"))}>
+		<Route path="/" {PrefabPage}>
+			<template>
+				<Thread bx:ref="home" {TabWindow}/>
+				<ThreadView {ThreadRef($entity:home)}/>
+				<CreatePostForm {ThreadRef($entity:home)}/>
+			</template>
+		</Route>
+		<Route path="guest" {PrefabPage}>
+			<template>
+				<Thread bx:ref="guest" {TabWindow}/>
+				<ThreadView {ThreadRef($entity:guest)}/>
+				<CreatePostForm {ThreadRef($entity:guest)}/>
+			</template>
+		</Route>
+	</Router>
+</CallOnReady>

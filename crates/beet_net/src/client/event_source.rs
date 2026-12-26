@@ -20,12 +20,12 @@ use std::task::Poll;
 /// # Example
 /// ```ignore
 /// #[derive(serde::Deserialize)]
-/// struct MyEvent {
+/// struct ExampleEvent {
 ///     id: u64,
 ///     message: String,
 /// }
 ///
-/// let mut stream = response.event_source_typed::<MyEvent>().await?;
+/// let mut stream = response.event_source_typed::<ExampleEvent>().await?;
 /// while let Some(Ok(sse)) = stream.next().await {
 ///     println!("Event type: {}, data: {:?}", sse.event, sse.data);
 /// }
@@ -150,7 +150,7 @@ pub impl Response {
 	/// # Example
 	/// ```ignore
 	/// let stream = response.event_source_mapped(|event| {
-	///     let data: MyType = MediaType::Json.deserialize(event.data.as_bytes())?;
+	///     let data: ExampleType = MediaType::Json.deserialize(event.data.as_bytes())?;
 	///     Ok(SseBody::new(event.event, data))
 	/// }).await?;
 	/// ```

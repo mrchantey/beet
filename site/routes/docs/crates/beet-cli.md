@@ -11,7 +11,7 @@ visibility = "unlisted"
 
 | Command | Description |
 |---|---|
-| `run-wasm` | Cargo runner for `wasm32-unknown-unknown` targets |
+| `run-wasm` | Cargo runner for `wasm32-unknown-unknown` targets, `runner = 'beet run-wasm --'` |
 | `build-wasm` | Build a package for the browser (eg the `beet-min`/`beet-sw`/`beet-full` browser binaries) |
 | `check` | Lint an entry's routes, exiting non-zero on an error |
 | `compile` | Compile an entry into its package records under `.beet/pds` |

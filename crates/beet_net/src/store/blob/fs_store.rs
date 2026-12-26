@@ -331,6 +331,8 @@ impl BlobProvider for FsStore {
 
 	fn base_dir(&self) -> Option<AbsPath> { Some(self.path.clone()) }
 
+	fn write_dir(&self) -> Option<AbsPath> { Some(self.effective_root()) }
+
 	/// The file replaced whole, as an object store's put lands, so a reader
 	/// of a file another process is writing sees the old content or the
 	/// new, never a torn write.

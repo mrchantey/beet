@@ -18,7 +18,7 @@ use beet_scene::prelude::*;
 pub struct RowLabel;
 
 /// Where the listed row it is in lives, as words: its [`RowMark`],
-/// `published`, `changed` or `created`, followed by `unsaved` while a draft
+/// `upstream`, `changed` or `created`, followed by `unsaved` while a draft
 /// holds an edit of it, so a row's mark reads without its styling.
 ///
 /// ```html
@@ -178,7 +178,7 @@ mod test {
 	/// row with its name and its mark.
 	///
 	/// REGRESSION: the labels followed their rows only on a frame, so a
-	/// server painted a shared url's unsaved row as `published` alone.
+	/// server painted a shared url's unsaved row as `upstream` alone.
 	#[beet_core::test]
 	fn a_settle_labels_the_row() {
 		let mut world =
@@ -191,7 +191,7 @@ mod test {
 						"design/logo/default.json"
 					)),
 				},
-				RowMark::Published,
+				RowMark::Upstream,
 				UnsavedRecord,
 			))
 			.id();
@@ -205,6 +205,6 @@ mod test {
 				let text = world.get::<Children>(label).unwrap()[0];
 				world.get::<Value>(text).unwrap().to_string()
 			})
-			.xpect_eq(["default", "published unsaved"].map(String::from));
+			.xpect_eq(["default", "upstream unsaved"].map(String::from));
 	}
 }

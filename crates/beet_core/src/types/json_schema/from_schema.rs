@@ -4,10 +4,10 @@
 //! Schema is an *export* of what it produced, not a second walk over
 //! [`TypeInfo`]. A composite that names itself is hoisted into a root `$defs`
 //! section and referenced with `$ref`, which is also how a recursive schema's
-//! [`SchemaRef::Name`] resolves.
+//! [`SchemaRef::Def`] resolves.
 //!
 //! Export is fallible because a [`ValueSchema`] can name things JSON Schema
-//! cannot: a registered Rust type, a schema document, or a sibling field. See
+//! cannot: a shape held elsewhere, a document, or a sibling field. See
 //! [`JsonSchema::try_from_schema`].
 //!
 //! # Example
@@ -17,14 +17,14 @@
 //! use beet_core::prelude::*;
 //!
 //! #[derive(Reflect)]
-//! struct MyRequest {
+//! struct ExampleRequest {
 //!     name: String,
 //!     count: u32,
 //!     enabled: Option<bool>,
 //! }
 //!
 //! // A JSON Schema object with properties, required fields, etc.
-//! let schema = JsonSchema::new::<MyRequest>().unwrap();
+//! let schema = JsonSchema::new::<ExampleRequest>().unwrap();
 //! ```
 use crate::prelude::*;
 use bevy::reflect::TypeInfo;
@@ -49,7 +49,6 @@ impl JsonSchema {
 	/// A [`SchemaRef::Def`] naming no type written here, a [`SchemaRef::Document`] or
 	/// [`SchemaRef::AtField`] is resolved at runtime against a registry or a
 	/// sibling value and has no JSON Schema equivalent, as is a
-	/// [`SchemaRef::Name`] naming nothing in this schema and a
 	/// [`MapSchema::Keyed`] map, whose entries are typed by the registry. Rather than degrade
 	/// them to an unconstrained `{}`, export says which reference it could not
 	/// write.
@@ -89,7 +88,7 @@ macro_rules! number_keywords {
 /// The export walk.
 ///
 /// `named` is every composite in the schema that declares a name, so a
-/// reference by name resolves without a registry; `defs` is the subset an
+/// reference by def id resolves without a registry; `defs` is the subset an
 /// emitted `$ref` actually reached, and `building` is the set currently being
 /// written into it, which is what stops a recursive schema recursing.
 #[derive(Default)]
@@ -101,7 +100,7 @@ struct Exporter<'a> {
 
 impl<'a> Exporter<'a> {
 	/// Records every named composite in `schema`, outermost first, so a
-	/// by-name reference to an ancestor still under construction resolves.
+	/// reference to an ancestor still under construction resolves.
 	fn index(&mut self, schema: &'a ValueSchema) {
 		if let Some(name) = schema.name()
 			&& !self.named.contains_key(name)
@@ -140,7 +139,6 @@ impl<'a> Exporter<'a> {
 	/// and lets a repeated type be written once.
 	fn nested(&mut self, schema: &'a ValueSchema) -> Result<Value> {
 		match schema {
-			ValueSchema::Ref(SchemaRef::Name(name)) => self.def_ref(name),
 			// a recursive type names itself by its def id, the name it
 			// carries
 			ValueSchema::Ref(SchemaRef::Def(def)) => {
@@ -417,8 +415,8 @@ fn string_schema(schema: &StringSchema) -> Map {
 }
 
 /// The value a commit assigns when the field is absent, the only
-/// [`OnMissing`] arm JSON Schema can state. `Error` is the absence of a default
-/// and `Computed` runs a script, neither of which is a `default` keyword.
+/// [`OnMissing`] arm JSON Schema can state: `Error` is the absence of a default
+/// and `Zero` the schema's own.
 fn default_of(field: &NamedFieldSchema) -> Option<&Value> {
 	match &field.on_missing {
 		Some(OnMissing::Default(value)) => Some(value),
@@ -726,7 +724,7 @@ mod test {
 			.xpect_eq("string");
 	}
 
-	/// A recursive type's by-name reference resolves against the definition the
+	/// A recursive type's reference resolves against the definition the
 	/// export hoists out of the same schema, rather than dangling.
 	#[crate::test]
 	fn a_recursive_type_references_its_own_definition() {
@@ -867,7 +865,7 @@ mod test {
 	}
 
 	/// A field whose commit policy assigns a value states it as the `default`
-	/// keyword. `Error` and `Computed` have no such value to state.
+	/// keyword. `Error` has no such value to state.
 	#[crate::test]
 	fn a_field_default_is_exported() {
 		let schema = ValueSchema::Struct(StructSchema {
@@ -898,9 +896,11 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("the schema at `kind`");
-		JsonSchema::try_from_schema(&ValueSchema::reference("Missing"))
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("Missing");
+		JsonSchema::try_from_schema(&ValueSchema::reference(def_id!(
+			"com.example.missing#missing"
+		)))
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("com.example.missing#missing");
 	}
 }

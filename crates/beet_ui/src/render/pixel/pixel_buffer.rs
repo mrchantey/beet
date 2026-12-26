@@ -8,12 +8,16 @@ use bevy::math::UVec2;
 
 /// A surface of pixels, a panel's frame or a picture rendered to a file: its
 /// tree is laid out in pixels ([`SurfaceMetrics::pixel`]), its text set in a
-/// bitmap face, and each frame painted into [`Self::bytes`] in its
-/// [`PixelFormat`], the rectangles a frame changed left as [`Self::damage`].
+/// bitmap face, and each frame listed as the primitives it paints
+/// ([`Self::display_list`]), the rectangles it changed left as [`Self::damage`].
+///
+/// The list is painted into [`Self::bytes`] in the surface's [`PixelFormat`],
+/// unless what shows the surface paints the list itself, ie a gpu
+/// ([`Self::set_rastered`]).
 #[derive(Component)]
 #[require(
 	MediaViewport,
-	Medium = Medium::Screen,
+	Medium = Medium::Pixels,
 	SurfaceMetrics = SurfaceMetrics::pixel(PixelBuffer::REM_PX),
 	TextMeasure = TextMeasure::Bitmap(BitmapFace::Fixed10x20)
 )]
@@ -25,15 +29,23 @@ pub struct PixelBuffer {
 	/// The color of text and borders that set none.
 	ink: Rgba8,
 	bytes: Vec<u8>,
-	/// The rectangles repainted since the damage was last taken.
+	/// Whether each frame's list is painted into the bytes.
+	is_rastered: bool,
+	/// The rectangles that changed since the damage was last taken.
 	damage: Vec<IRect>,
-	/// What the last paint drew, compared with the next to find its damage.
+	/// The last frame's list, compared with the next to find its damage.
 	painted: Option<DisplayList>,
 }
 
 impl PixelBuffer {
-	/// The device pixels a rem is worth, a css px being one device pixel.
+	/// The css px a rem is worth.
 	pub const REM_PX: f32 = 16.;
+
+	/// The metrics of a surface on a screen of `scale` device pixels to the
+	/// css px, inserted beside it where that is not one.
+	pub fn metrics(scale: f32) -> SurfaceMetrics {
+		SurfaceMetrics::pixel(Self::REM_PX).with_scale(scale)
+	}
 
 	/// A `size` surface in `format`, black text on white paper as a page
 	/// starts, painted whole by its first frame.
@@ -44,6 +56,7 @@ impl PixelBuffer {
 			paper: Rgba8::WHITE,
 			ink: Rgba8::BLACK,
 			bytes: vec![0; format.len(size)],
+			is_rastered: true,
 			damage: Vec::new(),
 			painted: None,
 		}
@@ -59,6 +72,7 @@ impl PixelBuffer {
 			paper: Rgba8::WHITE,
 			ink: Rgba8::BLACK,
 			bytes: Vec::new(),
+			is_rastered: true,
 			damage: Vec::new(),
 			painted: None,
 		}
@@ -68,6 +82,11 @@ impl PixelBuffer {
 	/// paints nothing.
 	pub fn is_unbounded(&self) -> bool {
 		self.size.y >= AUTO_GROW_VIEWPORT_HEIGHT
+	}
+
+	/// Whether the next frame paints this surface whole.
+	pub(crate) fn is_unpainted(&self) -> bool {
+		self.painted.is_none() && !self.is_unbounded()
 	}
 
 	/// The color beneath every box.
@@ -96,7 +115,22 @@ impl PixelBuffer {
 	/// The color of text and borders that set none.
 	pub fn ink(&self) -> Rgba8 { self.ink }
 
-	/// The frame, row by row in [`Self::format`], ready for a panel.
+	/// Whether each frame is painted into [`Self::bytes`], and not only
+	/// listed.
+	pub fn is_rastered(&self) -> bool { self.is_rastered }
+
+	/// Paint each frame into [`Self::bytes`], or only list it for what shows
+	/// the surface to paint, which leaves no bytes. A change is painted whole
+	/// by the next frame.
+	pub fn set_rastered(&mut self, is_rastered: bool) {
+		if is_rastered != self.is_rastered {
+			self.is_rastered = is_rastered;
+			self.restart();
+		}
+	}
+
+	/// The frame, row by row in [`Self::format`], ready for a panel, and empty
+	/// where it is not [rastered](Self::is_rastered).
 	pub fn bytes(&self) -> &[u8] { &self.bytes }
 
 	/// Resize to `size`, painted whole by the next frame.
@@ -105,24 +139,44 @@ impl PixelBuffer {
 			return;
 		}
 		self.size = size;
-		self.bytes = match self.is_unbounded() {
-			true => Vec::new(),
-			false => vec![0; self.format.len(size)],
+		self.restart();
+	}
+
+	/// Forget what was painted, so the next frame paints it whole.
+	fn restart(&mut self) {
+		self.bytes = match self.is_rastered && !self.is_unbounded() {
+			true => vec![0; self.format.len(self.size)],
+			false => Vec::new(),
 		};
 		self.damage.clear();
 		self.painted = None;
 	}
 
-	/// The color at `pos`, `None` outside the surface.
+	/// The color at `pos`, `None` outside the surface or where it is not
+	/// [rastered](Self::is_rastered).
 	pub fn rgb(&self, pos: UVec2) -> Option<[u8; 3]> {
-		(pos.x < self.size.x && pos.y < self.size.y).then(|| {
-			let index = self.format.index(self.size, pos);
-			self.format.read(&self.bytes[index..])
-		})
+		if pos.cmpge(self.size).any() {
+			return None;
+		}
+		let index = self.format.index(self.size, pos);
+		self.bytes
+			.get(index..)
+			.filter(|bytes| !bytes.is_empty())
+			.map(|bytes| self.format.read(bytes))
 	}
 
-	/// The frame as straight rgba, row by row, as an image encoder takes it.
+	/// The frame as straight rgba, row by row, as an image encoder takes it,
+	/// painted from its list here where the surface is not
+	/// [rastered](Self::is_rastered).
 	pub fn to_rgba(&self) -> Vec<u8> {
+		if !self.is_rastered {
+			let mut raster = Self::new(self.size, PixelFormat::Rgb888);
+			raster.paper = self.paper;
+			if let Some(list) = &self.painted {
+				raster.paint(list.clone(), &mut default());
+			}
+			return raster.to_rgba();
+		}
 		let mut rgba =
 			Vec::with_capacity((self.size.x * self.size.y * 4) as usize);
 		for pixel in self.bytes.chunks_exact(self.format.bytes_per_pixel()) {
@@ -132,17 +186,22 @@ impl PixelBuffer {
 		rgba
 	}
 
-	/// The rectangles repainted since the damage was last taken.
+	/// The rectangles that changed since the damage was last taken.
 	pub fn damage(&self) -> &[IRect] { &self.damage }
 
-	/// Takes the rectangles repainted since the damage was last taken, the
+	/// Takes the rectangles that changed since the damage was last taken, the
 	/// regions a panel sends.
 	pub fn take_damage(&mut self) -> Vec<IRect> {
 		core::mem::take(&mut self.damage)
 	}
 
+	/// Every primitive of the last frame, `None` before the first, whether or
+	/// not it was [rastered](Self::is_rastered).
+	pub fn display_list(&self) -> Option<&DisplayList> { self.painted.as_ref() }
+
 	/// Paint `list`, repainting only what differs from the last list painted,
-	/// or everything on the first paint.
+	/// or everything on the first paint, or where nothing is
+	/// [rastered](Self::is_rastered) leaving only the damage.
 	pub(crate) fn paint(
 		&mut self,
 		list: DisplayList,
@@ -156,11 +215,14 @@ impl PixelBuffer {
 			Some(painted) => list.damage(painted, surface),
 			None => vec![surface],
 		};
-		let mut canvas = Canvas::new(&mut self.bytes, self.size, self.format);
-		for &region in &damage {
-			canvas.clear(region, self.paper);
-			for paint in list.paints() {
-				canvas.draw(paint, region, scratch);
+		if self.is_rastered {
+			let mut canvas =
+				Canvas::new(&mut self.bytes, self.size, self.format);
+			for &region in &damage {
+				canvas.clear(region, self.paper);
+				for paint in list.paints() {
+					canvas.draw(paint, region, scratch);
+				}
 			}
 		}
 		self.damage.extend(damage);
@@ -177,6 +239,10 @@ pub enum PixelFormat {
 	Rgb565,
 	/// A byte each of red, green and blue.
 	Rgb888,
+	/// A byte each of blue, green and red, then one opaque: what a Linux
+	/// screen scans out as `XRGB8888`, its name reading a little endian word,
+	/// and what a window's texture takes as `Bgra8UnormSrgb`, both unchanged.
+	Bgra8888,
 }
 
 impl PixelFormat {
@@ -185,6 +251,7 @@ impl PixelFormat {
 		match self {
 			Self::Rgb565 => 2,
 			Self::Rgb888 => 3,
+			Self::Bgra8888 => 4,
 		}
 	}
 
@@ -214,6 +281,7 @@ impl PixelFormat {
 				]
 			}
 			Self::Rgb888 => [bytes[0], bytes[1], bytes[2]],
+			Self::Bgra8888 => [bytes[2], bytes[1], bytes[0]],
 		}
 	}
 
@@ -227,6 +295,9 @@ impl PixelFormat {
 				bytes[..2].copy_from_slice(&packed.to_be_bytes());
 			}
 			Self::Rgb888 => bytes[..3].copy_from_slice(&[red, green, blue]),
+			Self::Bgra8888 => {
+				bytes[..4].copy_from_slice(&[blue, green, red, 255])
+			}
 		}
 	}
 }
@@ -250,6 +321,12 @@ impl Rgba8 {
 		let [red, green, blue, alpha] = self.0;
 		let alpha = ops::round(alpha as f32 * opacity.clamp(0., 1.)) as u8;
 		Self([red, green, blue, alpha])
+	}
+}
+
+impl From<Rgba8> for Color {
+	fn from(Rgba8([red, green, blue, alpha]): Rgba8) -> Self {
+		Color::srgba_u8(red, green, blue, alpha)
 	}
 }
 
@@ -280,5 +357,15 @@ mod test {
 		format.write(&mut bytes, [255, 0, 0]);
 		bytes.xpect_eq([0xf8, 0x00]);
 		format.read(&bytes).xpect_eq([255, 0, 0]);
+	}
+
+	/// The word a screen scans out is opaque red as `XRGB8888` names it.
+	#[beet_core::test]
+	fn bgra8888_is_a_little_endian_xrgb_word() {
+		let format = PixelFormat::Bgra8888;
+		let mut bytes = [0; 4];
+		format.write(&mut bytes, [255, 1, 2]);
+		u32::from_le_bytes(bytes).xpect_eq(0xff_ff_01_02);
+		format.read(&bytes).xpect_eq([255, 1, 2]);
 	}
 }

@@ -20,7 +20,7 @@ const openSandbox = (src) => {
 	sandbox.ready = new Promise((resolve, reject) => {
 		sandbox.hear = (line) => line === READY && resolve();
 		// its script ran before it loaded, a message overtaken by that at most
-		frame.onload = () => setTimeout(reject, 1000, ESCALATE);
+		frame.onload = () => setTimeout(reject, GRACE, ESCALATE);
 	});
 	// heard by the run it is for, if one ever comes
 	sandbox.ready.catch(() => {});
@@ -87,8 +87,8 @@ const openRun = (subjects, readTables, isAlone) => {
 		});
 		const subject = subjects[index];
 		return writes.reduce(
-			(value, [other, path, to]) =>
-				other === index ? change(value, subject, path, to) : value,
+			(value, [other, path, slot]) =>
+				other === index ? change(value, subject, path, slot) : value,
 			valueOf((await tables)?.[PATCHES]?.[subject.key], subject),
 		);
 	};

@@ -33,7 +33,7 @@ pub enum BsxFragmentToken<'a> {
 	/// An opening tag with its tag name, resolved attributes, and whether it is
 	/// self-closing (`<br/>`) or a void element.
 	Open {
-		/// The raw tag text, ie `div`, `MyTemplate`, `path::to::X`.
+		/// The raw tag text, ie `div`, `ExampleTemplate`, `path::to::X`.
 		tag: &'a str,
 		/// The resolved attributes, sharing the [`AttrValue`] grammar with
 		/// [`BsxElement`] so `bx:` directives and spreads resolve natively.
@@ -412,7 +412,7 @@ mod test {
 				.unwrap_err()
 				.to_string()
 		};
-		refused("<el {MyComponent}>").xpect_contains("`.mdx`");
+		refused("<el {ExampleComponent}>").xpect_contains("`.mdx`");
 		refused(r#"<p bx:token:a=b>"#).xpect_contains("`.mdx`");
 	}
 
@@ -421,7 +421,7 @@ mod test {
 	#[crate::test]
 	fn mdx_reads_bsx() {
 		let attributes = attributes(
-			r#"<Rule class=["a", "b"] variant=ButtonVariant::Outlined {MyComponent}>"#,
+			r#"<Rule class=["a", "b"] variant=ButtonVariant::Outlined {ExampleComponent}>"#,
 			BsxParseConfig::bsx(),
 		);
 		attributes[0].value.clone().xpect_eq(AttrValue::Expr(

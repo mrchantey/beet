@@ -9,7 +9,7 @@ use beet_net::prelude::*;
 /// `linux-x64` server among them) into the package, so the
 /// [`PackagePush`] after it releases the binaries this deploy built and
 /// every compute booting the release runs one of them. `runtime` builds the
-/// one of that name alone. The twin of [`WasmRuntime`].
+/// one of that name alone. The twin of [`WebRuntime`].
 ///
 /// A build is the declaration's ([`RuntimeBuild`]), the same one
 /// `beet build-runtimes` runs, its features written once on the

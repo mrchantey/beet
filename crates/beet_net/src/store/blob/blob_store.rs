@@ -246,7 +246,7 @@ impl BlobStore {
 
 	/// Component hook that reads a concrete store component from
 	/// the entity and inserts a [`BlobStore`] wrapping it.
-	/// Use with `#[component(on_insert = BlobStore::on_insert::<MyStore>)]`.
+	/// Use with `#[component(on_insert = BlobStore::on_insert::<ExampleStore>)]`.
 	pub fn on_insert<T: Component + Clone + BlobProvider>(
 		mut world: DeferredWorld,
 		cx: HookContext,
@@ -399,6 +399,7 @@ impl BlobProvider for BlobStore {
 	fn subfolder(&self) -> FwdPath { self.provider.subfolder() }
 	fn watch_dir(&self) -> Option<AbsPath> { self.provider.watch_dir() }
 	fn base_dir(&self) -> Option<AbsPath> { self.provider.base_dir() }
+	fn write_dir(&self) -> Option<AbsPath> { self.provider.write_dir() }
 	fn did_change(&self, event: &BlobEvent) -> bool {
 		self.provider.did_change(event)
 	}

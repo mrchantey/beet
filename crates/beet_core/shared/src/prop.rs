@@ -115,7 +115,7 @@ impl PropArg {
 					),
 					"path" | "rest" if map.get(key).is_some() => synbail!(
 						attr,
-						"`{key}` takes no value: the argument's name is the capture's, and the scene names the route, ie `<Route path=\"get\" {{MyAction}}/>`"
+						"`{key}` takes no value: the argument's name is the capture's, and the scene names the route, ie `<Route path=\"get\" {{ExampleAction}}/>`"
 					),
 					"path" => path = true,
 					"rest" => rest = true,

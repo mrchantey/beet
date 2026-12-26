@@ -120,6 +120,19 @@ pub struct ListSchema {
 	pub unique: bool,
 }
 
+impl ListSchema {
+	/// A list of `item`s, none twice: a set, whose reflection names its item's
+	/// type and never describes it, so a type holding one declares it,
+	/// `#[reflect(@ListSchema::set::<Folder>())]`.
+	pub fn set<T: bevy::reflect::Typed>() -> ValueSchema {
+		ValueSchema::List(Self {
+			item: Box::new(ValueSchema::of::<T>()),
+			unique: true,
+			..default()
+		})
+	}
+}
+
 /// Schema for a map value with string keys: either every entry satisfies one
 /// schema, or each entry satisfies the schema registered under its key.
 ///
@@ -158,9 +171,6 @@ impl MapSchema {
 	}
 
 	/// This map's variant name, ie its externally tagged serde key.
-	///
-	/// The match is exhaustive, so adding a variant fails to compile until the
-	/// meta-schema (which round trips through these names) describes it.
 	pub fn variant_name(&self) -> &'static str {
 		match self {
 			Self::Uniform { .. } => "Uniform",

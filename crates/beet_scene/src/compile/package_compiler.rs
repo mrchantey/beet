@@ -1,6 +1,7 @@
 //! [`PackageCompiler`]: a branch compiled into scenes and one package record,
 //! in the package's space.
 use super::entry_user_store::UserStoreHoist;
+use super::schema_defs::SchemaDefsRead;
 use super::*;
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
@@ -94,6 +95,8 @@ pub struct PackageCompiler {
 	branch: BranchName,
 	/// Where another account's repos are read, a dependency's.
 	directory: PdsDirectory,
+	/// Where a shape another package publishes is read.
+	lexicons: CollectionLexicons,
 	/// Resolve every dependency by address again rather than keep its pin.
 	update: bool,
 	/// The compiling binary's own registration, which a declared runtime's
@@ -151,6 +154,7 @@ impl PackageCompiler {
 			pds,
 			branch: BranchName::MAIN,
 			directory: default(),
+			lexicons: CollectionLexicons::offline(),
 			update: false,
 			registration: None,
 			runs_on: None,
@@ -233,6 +237,14 @@ impl PackageCompiler {
 		self
 	}
 
+	/// Read each shape a field names by its def id
+	/// (`<SchemaField schema="com.example.todo#item"/>`) from `lexicons`,
+	/// without which only a dependency's and the last compile's are.
+	pub fn with_lexicons(mut self, lexicons: CollectionLexicons) -> Self {
+		self.lexicons = lexicons;
+		self
+	}
+
 	/// Resolve every dependency by address again rather than keep the pin
 	/// the last compile wrote: the explicit act that moves a pin.
 	pub fn with_update(mut self, update: bool) -> Self {
@@ -250,14 +262,25 @@ impl PackageCompiler {
 	}
 
 	/// Compile the package whose entry is `entry` in the source directory
-	/// `source`: the entry's folder is the package's root.
+	/// `source`: the entry's folder is the package's root, which keeps the
+	/// package's name for its entry ([`CompiledEntries`]).
 	pub async fn compile(
 		&self,
 		source: &BlobStore,
 		entry: &FwdPath,
 	) -> Result<CompileReport> {
-		self.compile_package(source.clone(), entry.clone(), Vec::new())
-			.await
+		let report = self
+			.compile_package(source.clone(), entry.clone(), Vec::new())
+			.await?;
+		let (root, root_entry) = Self::package_root(source, entry);
+		// a read only source compiles without it
+		if let Err(err) =
+			CompiledEntries::record(&root, &root_entry, &report.package.name)
+				.await
+		{
+			debug!("the package `{entry}` compiled to was not kept: {err}");
+		}
+		report.xok()
 	}
 
 	/// [`compile`](Self::compile), again where a compile of the same branch
@@ -887,6 +910,7 @@ impl PackageCompiler {
 				files: source.files.clone(),
 				dependency_sets: default(),
 				dependencies: default(),
+				schema_defs: default(),
 			};
 			for document in &documents {
 				scenes
@@ -900,6 +924,26 @@ impl PackageCompiler {
 				&mut scenes,
 			)
 			.await?;
+			// every shape named by its def id, read again once patches change
+			// what a document names
+			let previous_defs = previous_package
+				.try_get::<SchemaDefs>()?
+				.unwrap_or_default();
+			let read_defs = async |scenes: &SceneSet| {
+				SchemaDefsRead {
+					parsers,
+					documents: &documents,
+					scenes,
+					entry: &entry_path,
+					declarations: &declarations,
+					dependencies: &resolved,
+					lexicons: &self.lexicons,
+					previous: &previous_defs,
+				}
+				.read()
+				.await
+			};
+			scenes.schema_defs = read_defs(&scenes).await?;
 			scenes.check_props(&types.read(), &documents)?;
 			scenes.check_cycles()?;
 			// the branch's patches laid over the scenes its sources compile
@@ -932,6 +976,7 @@ impl PackageCompiler {
 			if !patched.is_empty() {
 				let paths = patched.records.keys().cloned().collect::<Vec<_>>();
 				patched.apply_to(&mut scenes);
+				scenes.schema_defs = read_defs(&scenes).await?;
 				let mut read = BTreeMap::new();
 				for path in scenes.patched_readers(&paths) {
 					let body = match patched.bodies.get(&path) {
@@ -979,8 +1024,11 @@ impl PackageCompiler {
 				.map(|document| document.record.clone())
 				.expect("the entry is a document");
 			Self::gather_typed_tables(&scenes, &entry_path, &mut declarations)?;
+			if !scenes.schema_defs.0.is_empty() {
+				declarations.insert(&scenes.schema_defs)?;
+			}
 			let collections = Self::fill_collection_fields(
-				&documents,
+				&scenes,
 				&entry_path,
 				&mut declarations,
 			)?;
@@ -996,13 +1044,16 @@ impl PackageCompiler {
 					seeds.insert(path, bytes);
 				}
 			}
-			Self::check_collections(
+			let leftover = Self::check_collections(
 				&documents,
 				&collections,
+				&scenes.schema_defs,
 				&entry_path,
 				&seeds,
 			)
 			.await?;
+			PatchedScenes::log(&leftover);
+			warnings.extend(leftover);
 
 			// the writes, each only where its content moved, and none where the
 			// server would refuse one part way through
@@ -1095,6 +1146,7 @@ impl PackageCompiler {
 				None,
 			)?;
 			Self::copy::<Collections>(&declarations, &mut branch_body, None)?;
+			Self::copy::<SchemaDefs>(&declarations, &mut branch_body, None)?;
 			Self::copy::<Background>(&declarations, &mut branch_body, None)?;
 			let branch_ref = writer
 				.write(previous_branch, branch_body, &source.files)
@@ -1115,6 +1167,7 @@ impl PackageCompiler {
 				None,
 			)?;
 			Self::copy::<Collections>(&declarations, &mut package_body, None)?;
+			Self::copy::<SchemaDefs>(&declarations, &mut package_body, None)?;
 			Self::copy::<Background>(&declarations, &mut package_body, None)?;
 			if !missing.0.is_empty() {
 				package_body.insert(&missing)?;
@@ -1917,10 +1970,10 @@ impl VisitedEntry {
 
 /// One dependency as a compile reads it: its pin, its package read through
 /// the loader of the repo the pin names, and what it exports.
-struct DependencyPackage {
+pub(super) struct DependencyPackage {
 	pin: ResolvedDependency,
 	loader: PackageLoader,
-	package: LoadedPackage,
+	pub(super) package: LoadedPackage,
 	names: ExportedNames,
 	/// Its own compile, for a path dependency.
 	report: Option<CompileReport>,
@@ -2352,6 +2405,8 @@ pub(super) mod test {
 			// `StorePlugin` registers
 			registry.register::<JsonTableStore>();
 			registry.register::<UserTableStore>();
+			// the account every name an entry declares is under
+			registry.register::<AtprotoAccount>();
 		}
 		world
 	}
@@ -4307,6 +4362,56 @@ pub(super) mod test {
 				"load set main.bsx".to_string(),
 				"load set widgets/Card.bsx".to_string(),
 			]);
+	}
+
+	/// A seed behind its fields compiles, warned of on the package record
+	/// with each key they do not declare at any depth, where a value they
+	/// refuse is refused.
+	#[beet_core::test]
+	async fn a_seed_behind_its_fields_compiles() {
+		let compile = async |seed: &str| {
+			compile_registered(&[
+				(
+					"todos/main.bsx",
+					r#"<Collection name="org.beet.beetmania.todo" seed="seeds/todos.json">
+						<StringField name="title"/>
+						<ListField name="steps"><GroupField><StringField name="text"/></GroupField></ListField>
+					</Collection>"#,
+				),
+				("todos/seeds/todos.json", seed),
+			])
+			.await
+		};
+		let (_, package) = compile(
+			r#"{"3lf2a7kq3xc2a": {"title": "plant", "done": true, "steps": [{"text": "dig", "tool": "spade"}]}}"#,
+		)
+		.await
+		.unwrap();
+		package
+			.body()
+			.get::<CompileWarnings>()
+			.unwrap()
+			.0
+			.into_iter()
+			.map(|warning| match warning {
+				CompileWarning::UndeclaredSeedKey { seed, record, key } => {
+					format!("{seed} {record} {key}")
+				}
+				other => bevyhow!("{other}").to_string(),
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				"seeds/todos.json 3lf2a7kq3xc2a steps.[0].tool".to_string(),
+				"seeds/todos.json 3lf2a7kq3xc2a done".to_string(),
+			]);
+		compile(r#"{"3lf2a7kq3xc2a": {"title": 7, "done": true}}"#)
+			.await
+			.err()
+			.unwrap()
+			.to_string()
+			.xpect_contains("seeds/todos.json")
+			.xpect_contains("3lf2a7kq3xc2a")
+			.xpect_contains("title");
 	}
 
 	/// A runtime declared with no build compiles, warned of on the package

@@ -82,7 +82,8 @@ pub fn TextField(
 ///
 /// Typing preserves the bound value's numeric kind: [`Value::edit_text`]
 /// stringifies, edits and re-parses into the same variant, so an `i64` field
-/// never degrades into a string. A generated one writes on
+/// never degrades into a string. In a terminal it can be emptied and retyped, the
+/// value the last number typed meanwhile (`NumberDraft`). A generated one writes on
 /// [`Blur`](WritePolicy::Blur), a number mid-edit not yet being the number;
 /// an authored one with no `write` writes as typed.
 #[template]
@@ -268,12 +269,11 @@ impl Plugin for FormPlugin {
 			.add_observer(super::write_policy::hold_write_on_focus)
 			.add_observer(super::write_policy::release_write_on_blur)
 			.add_systems(Update, ensure_form_field_value)
-			// a `Submit` handler doing real work is async by nature (the
-			// `SchemaEditor`'s commit evolves data through a js seam), so the
+			// a `Submit` handler doing real work is async by nature, so the
 			// plugin that fires the event declares the bridge that carries it.
 			.install_types::<AsyncPlugin>();
 		// Enter-to-submit and the slider's keys and drag need the keyboard/focus
-		// stack, gated with the renderer.
+		// stack of a surface Beet paints.
 		// `InputPlugin` is a hard dependency of it, not an ambient assumption: the
 		// `MessageReader` fails validation every frame without the message type,
 		// so the plugin that reads it declares it.
@@ -281,7 +281,7 @@ impl Plugin for FormPlugin {
 		// frame (a paste, fast typing, or a cooked-mode terminal sending the whole
 		// line at once) has its typed chars committed to the field `Value` before
 		// the Enter in that same batch gathers and submits them.
-		#[cfg(feature = "tui")]
+		#[cfg(feature = "surface_input")]
 		app.install_types::<(bevy::input::InputPlugin, super::SliderPlugin)>()
 			.add_systems(
 				Update,
@@ -368,7 +368,7 @@ fn fire_form_submit(
 /// Enter. The focused control is resolved per surface, so a multi-tenant terminal
 /// submits only the session that pressed Enter. A focused `<button>` is left to
 /// the click/activation path ([`fire_form_submit`]).
-#[cfg(feature = "tui")]
+#[cfg(feature = "surface_input")]
 fn submit_form_on_enter(
 	mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
 	focused: Query<Entity, With<Focus>>,

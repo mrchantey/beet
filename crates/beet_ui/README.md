@@ -29,6 +29,10 @@ Renderers walk the entity tree. The HTML renderer writes markup, the terminal re
 
 Each interactive renderer delivers its input as the same renderer-agnostic events (`PointerDown`/`PointerUp`, `Focus`, a control's `Value`, `Submit`), so a widget never knows which surface it is on: the terminal bridges its bytes through bevy's input messages and a hit test, the browser delegates the document's events to the painted entities (`DomInputPlugin`).
 
+## Views
+
+A `View` is an element showing something that lives outside its page, a program's character cells or a window's pixels, on a terminal and a surface of pixels alike. Its subject outlives the page, and takes its keys and pointer from the one view holding its lease. The `view` module docs hold the contract a new kind of subject meets.
+
 ## Authoring
 
 Trees are written with the `rsx!` macro, and reusable widgets with `#[template]` function components used as capitalized tags. Styling uses semantic `Classes` resolved by a rule set rather than stringly-typed class names.

@@ -38,6 +38,7 @@ css_property!(
 css_property!(MotionProps, Motion, "duration", "timing-function");
 
 /// The css of each property this module declares.
+#[cfg(feature = "css")]
 pub(crate) fn token_map() -> CssTokenMap {
 	CssTokenMap::default()
 		.insert(TransitionDurationProp)

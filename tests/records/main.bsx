@@ -42,8 +42,8 @@ terminal, where no server runs, the same folder of the package store.
 	<StringField name="motto" default="beets"/>
 	<I64Field name="price" default=3/>
 </Collection>
-<CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
-	<RequireCfg cfg="feature:tui || feature:web"/>
+<CallOnReady {(HttpServer, TuiServer, WindowServer, DomServer, SweepDescendants)}>
+	<RequireCfg cfg="feature:tui || feature:window || feature:web"/>
 	<LocalStorageStore store_name="records" {(JsonTableStore{path:".records"}, UserTableStore)}/>
 	<HttpStore bx:cfg="!feature:tui" base="/sync" {(JsonTableStore, SyncTableStore)}/>
 	<JsonTableStore bx:cfg="feature:tui" path=".sync" {SyncTableStore}/>

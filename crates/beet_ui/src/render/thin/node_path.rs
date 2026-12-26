@@ -8,10 +8,9 @@ use beet_core::prelude::*;
 /// A script finds the node by its document's `childNodes`, so text and
 /// comments count as a parser counts them: texts side by side are one node,
 /// and an empty one is none.
-#[derive(
-	Debug, Default, Clone, PartialEq, Eq, Hash, Reflect, Serialize, Deserialize,
-)]
-#[serde(transparent)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Hash, Reflect)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
 pub struct NodePath(SmolStr);
 
 impl NodePath {

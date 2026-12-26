@@ -467,11 +467,15 @@ impl EntryLink {
 					|| matches!(store.id(), "fs" | "memory" | "replica");
 				let compile = match compiles {
 					true => {
-						let (parsers, registration) = world
+						let (parsers, registration, lexicons) = world
 							.with(|world: &mut World| {
 								(
 									DocParsers::of(world).clone(),
 									CrateRegistration::primary(world),
+									world
+										.get_resource_or_init::<CollectionLexicons>(
+										)
+										.clone(),
 								)
 							})
 							.await;
@@ -480,6 +484,7 @@ impl EntryLink {
 								.with_directory(
 									PdsDirectory::network_or_offline(),
 								)
+								.with_lexicons(lexicons)
 								.with_registration(registration),
 							store.clone(),
 							entry.clone(),
@@ -587,62 +592,33 @@ impl EntryLink {
 /// sources beside it.
 ///
 /// ## Errors
-/// Errors when the compiled form holds the package but its record does not
-/// read or verify, and when several packages there are entered by a
-/// document of that name, ie one compiled before its package was renamed.
+/// Errors when the store does not answer, or its compiled form holds the
+/// package but its record does not read or verify.
 pub async fn open_compiled(
 	store: &BlobStore,
 	entry: &FwdPath,
 	cache: BlobCache,
 ) -> Result<Option<LinkedPackage>> {
-	let pds = PackageLoader::local_pds(store);
-	let spaces = match pds.list_spaces(&SpaceRef::PACKAGE).await {
-		Ok(spaces) => spaces,
-		Err(err) => {
-			debug!("`{}` holds no compiled form: {err}", store.describe());
-			return Ok(None);
-		}
+	let entry = FwdPath::new(entry.file_name().unwrap_or_default())?;
+	let Some(name) = CompiledEntries::read(store, &entry).await? else {
+		return Ok(None);
 	};
-	let entry_name = entry.file_name().unwrap_or_default();
-	let mut found = Vec::new();
-	for space in spaces {
-		let name = PackageName::parse(space.key.as_str())?;
-		let branch = PackageVariant::Branch(BranchName::MAIN);
-		let Some(record) = pds
-			.package_space(name.as_str())?
-			.get_record(&PackageRecord::COLLECTION, &branch.rkey(&name))
-			.await?
-		else {
-			continue;
-		};
-		let named = EntityBodyRecord::try_from(Value::from(record.value))?
-			.try_get::<EntryDocument>()?
-			.is_some_and(|document| document.0.as_str() == entry_name);
-		if named {
-			found.push(name);
-		}
+	let space = PackageLoader::local_pds(store).package_space(name.as_str())?;
+	let branch = PackageVariant::Branch(BranchName::MAIN);
+	// it may have compiled into another PDS, ie an account's
+	if space
+		.get_record(&PackageRecord::COLLECTION, &branch.rkey(&name))
+		.await?
+		.is_none()
+	{
+		return Ok(None);
 	}
-	let name = match found.as_slice() {
-		[] => return Ok(None),
-		[name] => name,
-		several => bevybail!(
-			"`{}` holds {} compiled packages entered by `{entry_name}`, {}: \
-			 remove the stale ones from its `.beet/pds/`",
-			store.describe(),
-			several.len(),
-			several
-				.iter()
-				.map(|name| format!("`{name}`"))
-				.collect::<Vec<_>>()
-				.join(", ")
-		),
-	};
 	LinkedPackage::open(
-		PackageLoader::new(pds.package_space(name.as_str())?)
+		PackageLoader::new(space)
 			.with_cache(cache)
 			.with_directory(PdsDirectory::network_or_offline()),
-		name,
-		&PackageVariant::Branch(BranchName::MAIN),
+		&name,
+		&branch,
 	)
 	.await?
 	.xsome()
@@ -651,22 +627,45 @@ pub async fn open_compiled(
 
 /// Where a source directory's package compiles to: the store's own
 /// `.beet/pds/` when the process owns the store (a directory, memory, a
-/// local replica), else an emulated PDS in memory, since a bucket or an http
-/// store is read, never written.
+/// local replica), else an emulated PDS in memory, since a store this process
+/// only reads, ie a bucket, an http store or a directory on a read-only root,
+/// is never written.
 ///
 /// ## Errors
 /// Errors when another process writes the store's `.beet/pds/`
-/// ([`PackageLoader::writable_pds`]).
+/// ([`PackageLoader::writable_pds`]), or it holds one this process may not
+/// write.
 #[cfg(feature = "compile")]
 pub fn compile_pds(store: &BlobStore) -> Result<Pds> {
 	match store.id() {
-		"fs" | "memory" | "replica" => PackageLoader::writable_pds(store),
-		_ => Pds::new(EmulatorPds::new(
-			Did::parse(PackageLoader::LOCAL_DID).expect("a valid did"),
-			BlobStore::temp(),
-		))
-		.xok(),
+		"fs" | "memory" | "replica" => PackageLoader::writable_pds(store)
+			.or_else(|refusal| read_only_pds(store, refusal)),
+		_ => PackageLoader::local_pds(&BlobStore::temp()).xok(),
 	}
+}
+
+/// The PDS in memory a `store` this process may only read compiles to, where
+/// `refusal` is what writing to it met.
+///
+/// ## Errors
+/// Errors with any other `refusal`, and where the store already holds a
+/// `.beet/pds/`: a user's edits are kept there, and compiling past them would
+/// drop what they saved.
+#[cfg(feature = "compile")]
+fn read_only_pds(store: &BlobStore, refusal: BevyError) -> Result<Pds> {
+	let refused = refusal
+		.downcast_ref::<FsError>()
+		.is_some_and(FsError::is_access_refused);
+	let compiled = store.with_subfolder(PackageLoader::PDS_FOLDER);
+	let holds_one = match compiled.base_dir() {
+		Some(base) => fs_ext::exists(base.join(compiled.subfolder().as_str()))?,
+		None => false,
+	};
+	if !refused || holds_one {
+		return Err(refusal);
+	}
+	info!("compiling `{}` in memory: {refusal}", store.describe());
+	PackageLoader::local_pds(&BlobStore::temp()).xok()
 }
 
 /// Load a resolved entry: link its package ([`EntryLink`]), load the secrets
@@ -1129,6 +1128,68 @@ mod test {
 		load(world, ResolvedEntry::source(store, fwd_path!("main.bsx"))).await
 	}
 
+	/// A package in a directory this process may only read, ie an image's
+	/// read-only root, compiles in memory and leaves the directory as it was.
+	/// A process running as root writes there whatever its mode, so it may
+	/// keep the compiled form beside the sources.
+	#[cfg(all(feature = "compile", unix, not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn builds_an_entry_from_a_read_only_directory() {
+		use std::os::unix::fs::PermissionsExt;
+		let dir = TempDir::new().unwrap();
+		fs_ext::write(dir.join("main.bsx"), "<Router/>").unwrap();
+		let set_mode = |mode: u32| {
+			std::fs::set_permissions(
+				dir.as_str(),
+				std::fs::Permissions::from_mode(mode),
+			)
+			.unwrap();
+		};
+		set_mode(0o555);
+		let writable = fs_ext::write(dir.join("probe"), "").is_ok();
+
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let store = BlobStore::new(FsStore::new(dir.path().clone()));
+		let root = load(
+			&mut world,
+			ResolvedEntry::source(store, fwd_path!("main.bsx")),
+		)
+		.await;
+		set_mode(0o755);
+
+		world
+			.entity(root.unwrap())
+			.contains::<LinkedPackage>()
+			.xpect_true();
+		fs_ext::exists(dir.join(".beet"))
+			.unwrap()
+			.xpect_eq(writable);
+	}
+
+	/// Only a directory this process may not write, holding nothing compiled
+	/// before, compiles in memory.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	fn compiles_past_no_saved_edits() {
+		use std::io::ErrorKind;
+		let dir = TempDir::new().unwrap();
+		let store = BlobStore::new(FsStore::new(dir.path().clone()));
+		let compiles_in_memory = |kind: ErrorKind| {
+			read_only_pds(&store, FsError::io(dir.path(), kind.into()).into())
+				.is_ok()
+		};
+		compiles_in_memory(ErrorKind::ReadOnlyFilesystem).xpect_true();
+		compiles_in_memory(ErrorKind::PermissionDenied).xpect_true();
+		compiles_in_memory(ErrorKind::StorageFull).xpect_false();
+		read_only_pds(&store, bevyhow!("another process writes there"))
+			.is_ok()
+			.xpect_false();
+
+		fs_ext::create_dir_all(dir.join(".beet/pds")).unwrap();
+		compiles_in_memory(ErrorKind::ReadOnlyFilesystem).xpect_false();
+		compiles_in_memory(ErrorKind::PermissionDenied).xpect_false();
+	}
+
 	/// The shared core loads an entry from any store: an in-memory store here, so
 	/// it runs storage-agnostic (on wasm too), no filesystem involved. The entry's
 	/// `{Status}` lands on the built router root.
@@ -1157,45 +1218,50 @@ mod test {
 			.xpect_some();
 	}
 
-	/// A compiled form holding two packages entered by the one document, one
-	/// compiled before the package was renamed, is refused by both names,
-	/// never read as holding none.
+	/// The package an entry last compiled to is the one opened, whatever else
+	/// its compiled form holds entered by a document of that name: the package
+	/// as it was called before a rename, or a path dependency.
 	///
-	/// REGRESSION: beet.org's service worker, which has no compiler, read a
-	/// checkout holding the site compiled as `site` and as `beet-site`, and
-	/// reported its entry had no compiled form.
+	/// REGRESSION: beet.org's service worker, which has no compiler, refused a
+	/// checkout holding the site compiled as `site` and as `beet-site`.
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
-	async fn refuses_a_stale_package_beside_its_rename() {
+	async fn opens_the_package_an_entry_last_compiled_to() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let store = test_package::store(&[]).await;
+		let store = test_package::store(&[(
+			"kit/main.bsx",
+			r#"<Package name="kit" version="0.1.0"/><p>kit</p>"#,
+		)])
+		.await;
+		let entry = fwd_path!("main.bsx");
+		let opened = async || {
+			open_compiled(&store, &entry, BlobCache::new(BlobStore::temp()))
+				.await
+				.unwrap()
+				.map(|linked| linked.package().package().name.to_string())
+		};
+		opened().await.xpect_none();
 		for name in ["old", "new"] {
 			store
 				.insert(
-					&fwd_path!("main.bsx"),
+					&entry,
 					format!(
-						r#"<Package name="{name}" version="0.1.0"/><Router/>"#
+						r#"<Package name="{name}" version="0.1.0">
+	<Dependency alias="kit" path="kit"/>
+</Package>
+<Router/>"#
 					),
 				)
 				.await
 				.unwrap();
 			load(
 				&mut world,
-				ResolvedEntry::source(store.clone(), fwd_path!("main.bsx")),
+				ResolvedEntry::source(store.clone(), entry.clone()),
 			)
 			.await
 			.unwrap();
+			opened().await.xpect_eq(Some(name.to_string()));
 		}
-		open_compiled(
-			&store,
-			&fwd_path!("main.bsx"),
-			BlobCache::new(BlobStore::temp()),
-		)
-		.await
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("`new`")
-		.xpect_contains("`old`");
 	}
 
 	/// The readiness gate settles and returns once the entry has nothing pending.

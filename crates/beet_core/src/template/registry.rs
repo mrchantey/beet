@@ -181,8 +181,7 @@ pub struct TemplateMarker;
 
 /// A template installs by type, `app.install_types::<Route>()`: its type and
 /// [`ReflectTemplate`] type-data, which brings its [`ReflectTemplateSchema`]
-/// along, so it resolves by short type path, and its schema in the
-/// [`SchemaRegistry`].
+/// along, so it resolves by short type path.
 impl<T> TypeInstaller<TemplateMarker> for T
 where
 	T: FromReflect
@@ -202,12 +201,6 @@ where
 			.get_mut(TypeId::of::<T>())
 			.expect("registered above")
 			.register_type_data::<ReflectTemplate, T>();
-		drop(registry);
-		// index the schema by short type path so a `SchemaRef::Name` resolves.
-		let name = T::type_info().type_path_table().short_path();
-		world
-			.get_resource_or_init::<SchemaRegistry>()
-			.insert(SmolStr::from(name), T::template_schema());
 	}
 }
 
@@ -509,7 +502,7 @@ mod test {
 		let mut world = TemplatePlugin::world();
 		let root = world
 			.spawn((Unregistered::new("Rooty", Value::map()), children![
-				(Unregistered::new("my_crate::First", 1u64), children![
+				(Unregistered::new("example_crate::First", 1u64), children![
 					Unregistered::new("Deep", Value::Null)
 				]),
 				Unregistered::new("Second", Value::Null),
@@ -533,16 +526,14 @@ mod test {
 				.xpect_eq(vec![
 					"Rooty",
 					"OnAttribute",
-					"my_crate::First",
+					"example_crate::First",
 					"Deep",
 					"Second",
 				]);
 			query.collect(root)[1].0.xpect_eq(attribute);
-			query
-				.refuse(root)
-				.unwrap_err()
-				.to_string()
-				.xpect_contains("`Rooty`, `OnAttribute`, `my_crate::First`");
+			query.refuse(root).unwrap_err().to_string().xpect_contains(
+				"`Rooty`, `OnAttribute`, `example_crate::First`",
+			);
 			query.refuse(outside).unwrap_err();
 		});
 		// removing the last entry drops the marker

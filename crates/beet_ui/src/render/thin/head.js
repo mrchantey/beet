@@ -1,7 +1,8 @@
 // The thin web runtime's head half, after `value.js` and in the page itself:
 // shows the page's bindings as this browser's user last left them, before
 // anything paints. It reads the page's table and the paint replica and nothing
-// else, so whatever it gets wrong the body half puts right from the store.
+// else, so whatever it gets wrong the body half puts right from the store. The
+// replica names its own items, `partitionOf` and `itemOf` (`PaintReplica`).
 //
 // It leaves the page to the body half as `page` on the pre-boot global.
 
@@ -10,22 +11,10 @@ const table = JSON.parse(
 );
 const { store, subjects, bindings } = table;
 
-/**
- * The partition of `database` its user's records are in, a signed-in
- * account's own, empty for a visitor.
- */
-const partitionOf = (database) => localStorage.getItem(PARTITION + database) ?? "";
-
-/** The item of the replica the row at `key` of `table` is copied to. */
-const itemOf = (database, table, key) => {
-	const partition = partitionOf(database);
-	return `${REPLICA}${database}${partition && `@${partition}`}/${table}/${key}`;
-};
-
-/** The row the replica holds of a place, `undefined` where it holds none. */
-const copyOf = (...place) => {
+/** The replica's copy of a row, `undefined` where it holds none. */
+const copyOf = (...row) => {
 	try {
-		return JSON.parse(localStorage.getItem(itemOf(...place)));
+		return JSON.parse(localStorage.getItem(itemOf(...row)));
 	} catch {
 		// refused, or no row: the page as served until the store is read
 	}
@@ -36,8 +25,8 @@ const copyOf = (...place) => {
  * of it here, over what they set everywhere, which only a component's has.
  */
 const values = subjects.map(({ default: base, home, key }) =>
-	lay(
-		lay(base, copyOf(HOME, home, "self") ?? {}),
+	merge(
+		merge(base, copyOf(HOME, home, SELF) ?? {}),
 		copyOf(store.database, PATCHES, key)?.set ?? {},
 	)
 );
@@ -75,13 +64,13 @@ const settle = (place) => {
 	const { path, name, parts } = place;
 	const node = nodeAt(path);
 	if (!node?.[name ? "attributes" : "data"] || !(name || isPast(node))) return false;
-	const now = name ? node.getAttribute(name) ?? "" : node.data;
+	const text = name ? node.getAttribute(name) ?? "" : node.data;
 	if (
 		!parts.every(({ slot, served }) =>
-			name ? now === served : now.startsWith(served, slot.text.offset)
+			name ? text === served : text.startsWith(served, slot.text.offset)
 		)
 	) return false;
-	place.now = place.served = now;
+	place.text = place.served = text;
 	return place.node = node;
 };
 
@@ -107,16 +96,16 @@ const textOf = ({ name, classes = [], parts, served }, held) => {
 const project = () =>
 	places.map((place) => {
 		if (!settle(place)) return false;
-		const { node, name, now, parts } = place;
+		const { node, name, parts } = place;
 		const text = textOf(
 			place,
-			parts.map(({ subject, field, words }) => {
+			parts.map(({ subject, field, shown: names }) => {
 				const value = read(values[subject], field) ?? null;
-				return words?.[shown(value)] ?? value;
+				return names?.[shown(value)] ?? value;
 			}),
 		);
-		if (text === now) return true;
-		place.now = text;
+		if (text === place.text) return true;
+		place.text = text;
 		if (!name) node.data = text;
 		else if (text || name !== "class") node.setAttribute(name, text);
 		else node.removeAttribute(name);
@@ -136,12 +125,12 @@ if (!project()) {
 
 globalThis[GLOBAL].page = {
 	table,
-	/** Show the values the store holds, false where a place is not found. */
+	/** Show the values the store holds, by index, false where a place is not found. */
 	show(held) {
 		Object.assign(values, held);
 		return project();
 	},
 	nodeAt,
 	/** What the body half reads and writes values and rows by. */
-	value: { isFloat, isMap, fieldOf, byPoint, steps, read, lay, partitionOf, itemOf },
+	value: { isFloat, isMap, fieldOf, byPoint, steps, read, merge, partitionOf, itemOf },
 };

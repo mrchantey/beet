@@ -114,7 +114,7 @@ mod test {
 		assert_eq!(crate_lexicon("beet_foo_bar", None), "org.beet.foobar");
 		assert_eq!(crate_lexicon("bevy_ecs", None), "org.beet.vnd.bevyecs");
 		assert_eq!(
-			crate_lexicon("my_plugin", Some("com.example.plugin")),
+			crate_lexicon("example_plugin", Some("com.example.plugin")),
 			"com.example.plugin"
 		);
 	}

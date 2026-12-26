@@ -327,7 +327,7 @@ impl PatchRecord {
 							key("after", "The sibling it follows."),
 							field(
 								"components",
-								ValueSchema::Any,
+								ValueSchema::Map(default()),
 								"Its components by def id.",
 							),
 						],

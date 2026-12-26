@@ -48,8 +48,9 @@ impl Plugin for PerceiveActPlugin {
 mod test {
 	use super::*;
 
-	/// The shared agent boots its socket server once ready: its model mocked,
-	/// its port the OS's, so nothing dials out and nothing collides. Native,
+	/// The shared agent boots its socket server once ready and runs its
+	/// thread, a photo taken: its model mocked, its port the OS's, its store
+	/// the photo fixtures, so nothing dials out and nothing collides. Native,
 	/// as the only socket server backend is.
 	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
@@ -79,12 +80,18 @@ mod test {
 					"<SocketServer {(SocketServer{port:None}, ",
 				);
 		let root = BsxParser::spawn(app.world_mut(), &source).unwrap();
+		app.world_mut()
+			.entity_mut(root)
+			.insert(TakePhoto::fixture_store(1).await);
 		app_ext::update_until(&mut app, move |world| {
 			world
 				.query_filtered::<(), (With<SocketServer>, With<Running<Response>>)>(
 				)
 				.iter(world)
 				.count() == 1
+				&& world
+					.get_resource::<CycleClock>()
+					.is_some_and(|clock| clock.cycle > 0)
 		})
 		.await
 		.xpect_true();

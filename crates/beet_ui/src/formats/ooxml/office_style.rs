@@ -745,7 +745,7 @@ impl OfficeStyleSheet {
 					if let Some(color) = cascade
 						.rules()
 						.resolve_untyped(root, &slot.token(), memo)
-						.and_then(|value| value.into_serde::<Color>().ok())
+						.and_then(|value| value.into_registered::<Color>().ok())
 					{
 						palette = palette.with_color(slot, color);
 						themed = true;

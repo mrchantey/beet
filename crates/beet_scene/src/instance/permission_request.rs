@@ -194,22 +194,16 @@ mod test {
 	/// The lexicons of both collections the shop requests.
 	fn lexicons() -> CollectionLexicons {
 		CollectionLexicons::default()
-			.with_lexicon(
-				"bafybsky",
-				lexicon(
-					"app.bsky.actor.profile",
-					"displayName",
-					"A Bluesky profile.",
-				),
-			)
-			.with_lexicon(
-				"bafyprofile",
-				lexicon(
-					"org.beet.profile",
-					"city",
-					"Where you live, for deliveries.",
-				),
-			)
+			.with_lexicon(lexicon(
+				"app.bsky.actor.profile",
+				"displayName",
+				"A Bluesky profile.",
+			))
+			.with_lexicon(lexicon(
+				"org.beet.profile",
+				"city",
+				"Where you live, for deliveries.",
+			))
 	}
 
 	/// Ada's home and public repo, each holding her profile.

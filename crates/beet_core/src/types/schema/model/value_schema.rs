@@ -108,9 +108,6 @@ impl Default for ValueSchema {
 impl ValueSchema {
 	/// This schema's variant name, ie its externally tagged serde key and the
 	/// kind a diagnostic names.
-	///
-	/// The match is exhaustive, so adding a variant fails to compile until the
-	/// meta-schema (which round trips through these names) describes it.
 	pub fn variant_name(&self) -> &'static str {
 		match self {
 			Self::Any => "Any",
@@ -141,7 +138,7 @@ impl ValueSchema {
 		}
 	}
 
-	/// The Rust type this schema stands for by name, seen through
+	/// The Rust type this schema stands for by def id, seen through
 	/// `Optional`: a bevy `Color` by [`COLOR`](Self::COLOR), a
 	/// [`SchemaRef::Def`] its registered type. What reads the authored
 	/// spelling of a value of it, ie a color's hex, through its
@@ -152,7 +149,7 @@ impl ValueSchema {
 	) -> Option<&'static bevy::reflect::TypeInfo> {
 		match self.through_optional() {
 			#[cfg(feature = "bevy_color")]
-			Self::Ref(SchemaRef::Name(name)) if name == Self::COLOR => {
+			Self::Ref(SchemaRef::Def(def)) if *def == Self::COLOR => {
 				use bevy::reflect::Typed;
 				Some(bevy::color::Color::type_info())
 			}
@@ -185,8 +182,20 @@ impl ValueSchema {
 	/// Every document this schema names by [`SchemaRef::Document`], at any
 	/// depth, in the order the schema writes them.
 	pub fn documents(&self) -> Vec<&DocPath> {
+		self.references()
+			.into_iter()
+			.filter_map(|reference| match reference {
+				SchemaRef::Document(path) => Some(path),
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// Every reference this schema makes, at any depth, in the order the
+	/// schema writes them.
+	pub fn references(&self) -> Vec<&SchemaRef> {
 		let mut found = Vec::new();
-		self.collect_documents(&mut found);
+		self.collect_references(&mut found);
 		found
 	}
 
@@ -194,15 +203,68 @@ impl ValueSchema {
 	/// depth, in the order the schema writes them, to rewrite: how a
 	/// dependency's schema is read under the names its dependent gives it.
 	pub fn documents_mut(&mut self) -> Vec<&mut ValueSchema> {
+		self.references_mut(|reference| {
+			matches!(reference, SchemaRef::Document(_))
+		})
+	}
+
+	/// Every schema at any depth that is a reference `keep` takes, in the
+	/// order the schema writes them, to rewrite.
+	fn references_mut(
+		&mut self,
+		keep: fn(&SchemaRef) -> bool,
+	) -> Vec<&mut ValueSchema> {
 		let mut found = Vec::new();
-		self.collect_documents_mut(&mut found);
+		self.collect_references_mut(keep, &mut found);
 		found
+	}
+
+	/// This schema with each [`SchemaRef::Def`] at any depth that `lookup`
+	/// answers replaced by the shape it names, and that shape's own in turn,
+	/// so it reads with no resolver ([`inline_documents`]). An object is
+	/// named by its def id, which is what its lexicon refers to it by. One
+	/// `lookup` does not answer, a Rust type's, stays a reference, and so
+	/// does one within its own shape.
+	///
+	/// [`inline_documents`]: Self::inline_documents
+	pub fn inline_defs(
+		mut self,
+		lookup: &impl Fn(&DefId) -> Option<ValueSchema>,
+	) -> Self {
+		self.inline_defs_in(lookup, &mut Vec::new());
+		self
+	}
+
+	fn inline_defs_in(
+		&mut self,
+		lookup: &impl Fn(&DefId) -> Option<ValueSchema>,
+		visiting: &mut Vec<DefId>,
+	) {
+		for named in self
+			.references_mut(|reference| matches!(reference, SchemaRef::Def(_)))
+		{
+			let ValueSchema::Ref(SchemaRef::Def(def)) = named else {
+				continue;
+			};
+			let def = def.clone();
+			let Some(target) =
+				lookup(&def).filter(|_| !visiting.contains(&def))
+			else {
+				continue;
+			};
+			let mut target = target.with_name(def.as_str());
+			visiting.push(def);
+			target.inline_defs_in(lookup, visiting);
+			visiting.pop();
+			*named = target;
+		}
 	}
 
 	/// This schema with each [`SchemaRef::Document`] at any depth replaced
 	/// by the schema of the document it names, as `lookup` answers it, and
 	/// that schema's own in turn, so it reads with no resolver, ie the
-	/// fields a store checks a collection's records against.
+	/// fields a store checks a collection's records against. An object
+	/// keeps the document's name, `TodoItem` of `TodoItem.bsx`.
 	///
 	/// # Errors
 	/// Errors when `lookup` answers no schema for a document named, or a
@@ -234,28 +296,41 @@ impl ValueSchema {
 			let mut target = target.resolve_documents(&path)?;
 			visiting.push(path);
 			target.inline_documents_in(lookup, visiting)?;
-			visiting.pop();
+			let path = visiting.pop();
+			if let (Self::Struct(schema), Some(path)) = (&mut target, path)
+				&& schema.name.is_none()
+			{
+				schema.name = path.file_stem().map(SmolStr::from);
+			}
 			*named = target;
 		}
 		OK
 	}
 
-	fn collect_documents_mut<'a>(&'a mut self, found: &mut Vec<&'a mut Self>) {
+	fn collect_references_mut<'a>(
+		&'a mut self,
+		keep: fn(&SchemaRef) -> bool,
+		found: &mut Vec<&'a mut Self>,
+	) {
 		match self {
-			Self::Ref(SchemaRef::Document(_)) => found.push(self),
-			Self::Optional(inner) => inner.collect_documents_mut(found),
-			Self::List(list) => list.item.collect_documents_mut(found),
+			Self::Ref(reference) => {
+				if keep(reference) {
+					found.push(self);
+				}
+			}
+			Self::Optional(inner) => inner.collect_references_mut(keep, found),
+			Self::List(list) => list.item.collect_references_mut(keep, found),
 			Self::Map(MapSchema::Uniform { value }) => {
-				value.collect_documents_mut(found)
+				value.collect_references_mut(keep, found)
 			}
 			Self::Struct(schema) => {
 				for field in &mut schema.fields {
-					field.schema.collect_documents_mut(found);
+					field.schema.collect_references_mut(keep, found);
 				}
 			}
 			Self::Tuple(schema) => {
 				for field in &mut schema.fields {
-					field.schema.collect_documents_mut(found);
+					field.schema.collect_references_mut(keep, found);
 				}
 			}
 			Self::Enum(schema) => {
@@ -264,29 +339,29 @@ impl ValueSchema {
 					.iter_mut()
 					.filter_map(|variant| variant.payload.as_mut())
 				{
-					payload.collect_documents_mut(found);
+					payload.collect_references_mut(keep, found);
 				}
 			}
 			_ => {}
 		}
 	}
 
-	fn collect_documents<'a>(&'a self, found: &mut Vec<&'a DocPath>) {
+	fn collect_references<'a>(&'a self, found: &mut Vec<&'a SchemaRef>) {
 		match self {
-			Self::Ref(SchemaRef::Document(path)) => found.push(path),
-			Self::Optional(inner) => inner.collect_documents(found),
-			Self::List(list) => list.item.collect_documents(found),
+			Self::Ref(reference) => found.push(reference),
+			Self::Optional(inner) => inner.collect_references(found),
+			Self::List(list) => list.item.collect_references(found),
 			Self::Map(MapSchema::Uniform { value }) => {
-				value.collect_documents(found)
+				value.collect_references(found)
 			}
 			Self::Struct(schema) => {
 				for field in &schema.fields {
-					field.schema.collect_documents(found);
+					field.schema.collect_references(found);
 				}
 			}
 			Self::Tuple(schema) => {
 				for field in &schema.fields {
-					field.schema.collect_documents(found);
+					field.schema.collect_references(found);
 				}
 			}
 			Self::Enum(schema) => {
@@ -295,17 +370,31 @@ impl ValueSchema {
 					.iter()
 					.filter_map(|variant| variant.payload.as_ref())
 				{
-					payload.collect_documents(found);
+					payload.collect_references(found);
 				}
 			}
 			_ => {}
 		}
 	}
 
+	/// This schema declaring `name` for itself, any but a composite as it
+	/// was.
+	pub fn with_name(mut self, name: impl Into<SmolStr>) -> Self {
+		match &mut self {
+			ValueSchema::Struct(StructSchema { name: held, .. })
+			| ValueSchema::Tuple(TupleSchema { name: held, .. })
+			| ValueSchema::Enum(EnumSchema { name: held, .. }) => {
+				*held = Some(name.into())
+			}
+			_ => {}
+		}
+		self
+	}
+
 	/// The name a composite schema declares for itself, if any.
 	///
-	/// The authored equivalent of a Rust type's short path, and the key an
-	/// authored schema joins the one by-name namespace under.
+	/// What a caption reads and an export names its definition by: a def id, or
+	/// the stem of the document declaring it.
 	pub fn name(&self) -> Option<&SmolStr> {
 		match self {
 			ValueSchema::Struct(schema) => schema.name.as_ref(),
@@ -333,9 +422,9 @@ impl ValueSchema {
 mod test {
 	use crate::prelude::*;
 
-	fn part() -> ValueSchema {
+	fn part(name: Option<&str>) -> ValueSchema {
 		ValueSchema::Struct(StructSchema {
-			name: None,
+			name: name.map(SmolStr::from),
 			description: None,
 			allow_additional: false,
 			fields: vec![NamedFieldSchema::new(
@@ -345,8 +434,8 @@ mod test {
 		})
 	}
 
-	/// A document named at any depth reads as its schema, and one naming
-	/// itself is refused rather than looped.
+	/// A document named at any depth reads as its schema, an object of the
+	/// document's name, and one naming itself is refused rather than looped.
 	#[beet_core::test]
 	fn inlines_each_document_named() {
 		let logo = ValueSchema::Struct(StructSchema {
@@ -358,14 +447,18 @@ mod test {
 				ValueSchema::document(fwd_path!("design/Part.bsx")),
 			)],
 		});
-		let lookup =
-			|path: &FwdPath| (path.as_str() == "design/Part.bsx").then(part);
+		let lookup = |path: &FwdPath| {
+			(path.as_str() == "design/Part.bsx").then(|| part(None))
+		};
 		let inlined = logo.inline_documents(&lookup).unwrap();
 		inlined.documents().xpect_empty();
 		let ValueSchema::Struct(inlined) = inlined else {
 			panic!("a struct inlines as one");
 		};
-		inlined.fields[0].schema.clone().xpect_eq(part());
+		inlined.fields[0]
+			.schema
+			.clone()
+			.xpect_eq(part(Some("Part")));
 
 		let cyclic = |_: &FwdPath| {
 			ValueSchema::document(fwd_path!("design/Part.bsx")).xsome()

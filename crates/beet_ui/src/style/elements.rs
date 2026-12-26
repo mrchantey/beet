@@ -99,7 +99,8 @@ fn user_agent_rules() -> Vec<Rule> {
 		// `Hyperlink`), so it styles, hovers, and clicks like an `<a>`. The link
 		// color comes from the theme token (`link_fallback_prose`,
 		// `colors::Primary`); only the underline is a user-agent default here.
-		// Terminal-gated: on the web an `<img>` is its picture, never a link. A
+		// Terminal-gated: on the web an `<img>` is its picture, never a link, and on
+		// a surface of pixels a block of its own, loaded or not. A
 		// raster-backed `<img>` overlays this with its block box (the `graphics`
 		// rule below) and is likewise its picture, not a link.
 		inline(&["img"])
@@ -111,13 +112,13 @@ fn user_agent_rules() -> Vec<Rule> {
 		// on its own line. Web serializes the real iframe and ignores this.
 		block_spaced(&["iframe"]).with_canonical(DecorationLine::underline()),
 		// a closed `<select>` shows only its value label (a charcell `Marker`);
-		// its options never lay out — the select dropdown spawns its own rows.
-		// Terminal-gated: the web's native select needs its options visible.
+		// its options never lay out, the select dropdown spawning its own rows.
+		// The web's native select needs its options visible.
 		Rule::tags(&["option", "optgroup"])
-			.with_media(MediaQuery::Terminal)
+			.with_media(MediaQuery::Painted)
 			.with_canonical(Display::None),
-		// a checkbox is its box, ie `[x]`, read on its label's line: inline in
-		// the terminal whether or not it holds a value yet, a parsed `- [x]`
+		// a checkbox is its box, ie `[x]`, read on its label's line: inline
+		// where beet paints it whether or not it holds a value yet, a parsed `- [x]`
 		// carrying its `checked` attribute alone. The web lays out its native
 		// control.
 		Rule::new()
@@ -128,7 +129,7 @@ fn user_agent_rules() -> Vec<Rule> {
 					value: Some(Value::str("checkbox")),
 				},
 			]))
-			.with_media(MediaQuery::Terminal)
+			.with_media(MediaQuery::Painted)
 			.with_canonical(Display::Inline),
 		// a hidden input is a form's field and never its content, as a
 		// browser lays it out natively
@@ -140,7 +141,7 @@ fn user_agent_rules() -> Vec<Rule> {
 					value: Some(Value::str("hidden")),
 				},
 			]))
-			.with_media(MediaQuery::Terminal)
+			.with_media(MediaQuery::Painted)
 			.with_canonical(Display::None),
 		// an inline `<svg>` is a picture the web paints and a char grid cannot;
 		// its `<text>` would otherwise flow as prose. A diagram figure replaces
@@ -165,10 +166,10 @@ fn user_agent_rules() -> Vec<Rule> {
 }
 
 /// User-agent rule removing an element with the HTML `hidden` attribute from
-/// terminal layout: no rect, so it neither paints nor takes a click, and Tab
+/// the layout of a surface beet paints: no rect, so it neither paints nor takes a click, and Tab
 /// skips it (`focusables_in_order`).
 ///
-/// The terminal twin of the web reset's `[hidden]` rule (`preflight.css`),
+/// The painted twin of the web reset's `[hidden]` rule (`preflight.css`),
 /// which also honors `hidden="until-found"`, so the web keeps its own. As a
 /// user agent default any author `display` outranks it, as in a browser, so
 /// a theme repeats it as its own rule, ending its set so it wins the
@@ -176,7 +177,7 @@ fn user_agent_rules() -> Vec<Rule> {
 pub(crate) fn hidden_attribute_rule() -> Rule {
 	Rule::new()
 		.with_selector(Selector::attribute("hidden", None))
-		.with_media(MediaQuery::Terminal)
+		.with_media(MediaQuery::Painted)
 		.with_canonical(Display::None)
 }
 

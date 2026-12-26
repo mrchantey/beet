@@ -574,21 +574,25 @@ impl FieldFold {
 		}
 	}
 
-	/// The schema a [`SchemaField`]'s `word` names: a `::` path or a def id
-	/// a Rust type, referred to by its def id, any other word a name in the
-	/// schema registry.
+	/// The schema a [`SchemaField`]'s `word` names, a reference by def id: a
+	/// `::` path the Rust type's at it, else the def id it spells, a Rust
+	/// type's or a registered shape's. One neither is a shape another package
+	/// publishes ([`SchemaDefs`]), which the compile finds or refuses, but
+	/// where this runtime's own types write its lexicon, which hold no more.
 	fn named(&self, word: &str, name: &str) -> Result<ValueSchema, String> {
 		if word.is_empty() {
 			return Err(format!("the field `{name}` names no `schema`"));
 		}
 		let types = self.types.read();
-		let registration = match (word.contains("::"), DefId::parse(word)) {
-			(true, _) => types.get_with_type_path(word),
-			(false, Ok(def)) => self
+		let is_path = word.contains("::");
+		let def = DefId::parse(word).ok().filter(|_| !is_path);
+		let registration = match &def {
+			Some(def) => self
 				.def_ids
-				.find(&types, &def)
+				.find(&types, def)
 				.map_err(|err| err.to_string())?,
-			(false, Err(_)) => None,
+			None if is_path => types.get_with_type_path(word),
+			None => None,
 		};
 		let found = match registration {
 			Some(registration) => self
@@ -596,20 +600,22 @@ impl FieldFold {
 				.def_of(registration)
 				.map_err(|err| err.to_string())?
 				.ok_or_else(|| format!("the schema `{word}` names no def id"))?
-				.xmap(|def| ValueSchema::Ref(SchemaRef::Def(def)))
 				.xsome(),
-			None => self
-				.schemas
-				.contains(word)
-				.then(|| ValueSchema::reference(word)),
+			None => def.filter(|def| {
+				let lexicon = def.lexicon();
+				self.schemas.contains(def)
+					|| !types
+						.iter_with_data::<ReflectLexiconDef>()
+						.any(|(_, ty)| ty.def().lexicon() == lexicon)
+			}),
 		};
-		found.ok_or_else(|| {
+		found.map(ValueSchema::reference).ok_or_else(|| {
 			let names = self
 				.schemas
 				.iter()
-				.map(|(name, _)| name.clone())
+				.map(|(def, _)| def.clone())
 				.collect::<Vec<_>>();
-			match str_ext::closest(word, names.iter().map(SmolStr::as_str)) {
+			match str_ext::closest(word, names.iter().map(DefId::as_str)) {
 				Some(closest) => format!(
 					"unknown schema `{word}` for the field `{name}`, ie `{closest}`"
 				),

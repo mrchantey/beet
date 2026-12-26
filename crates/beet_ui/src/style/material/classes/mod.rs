@@ -161,10 +161,12 @@ pub fn all_rules() -> Vec<Rule> {
 		print_hidden(),
 		page_break(),
 		// target forks — hide/show per target (eg an icon's svg and glyph);
-		// `terminal_only_shown` after its default so it wins ties
+		// each `_only_shown` after its default so it wins ties
 		terminal_hidden(),
 		terminal_only_hidden(),
 		terminal_only_shown(),
+		painted_only_hidden(),
+		painted_only_shown(),
 		icon(),
 		// the one icon of a scheme toggle its user's scheme shows
 		scheme_icon("auto"),
@@ -173,7 +175,7 @@ pub fn all_rules() -> Vec<Rule> {
 		// reduced motion — gated behind `@media (prefers-reduced-motion)`
 		reduced_motion(),
 		// interaction — shared hover affordance for buttons and links, plus the
-		// terminal-only companions for the `<img>`/`<iframe>` link fallbacks
+		// painted-only companions for the `<img>`/`<iframe>` link fallbacks
 		interactive_transition(),
 		interactive_fallback_transition(),
 		hover_dim(),
@@ -199,7 +201,7 @@ pub fn all_rules() -> Vec<Rule> {
 	// the terminal's collapsed caret, outranking `sidebar_caret_closed` by
 	// specificity rather than order
 	#[cfg(feature = "chrome")]
-	rules.extend(sidebar_caret_collapsed_terminal());
+	rules.extend(sidebar_caret_collapsed_painted());
 	rules
 }
 
@@ -240,10 +242,8 @@ fn control_rules() -> Vec<Rule> {
 		input_filled(),
 		input_text(),
 		checkbox_base(),
-		checkbox_size_screen(),
 		slider_base(),
 		color_field(),
-		color_swatch_screen(),
 		select_base(),
 		select_outlined(),
 		select_filled(),
@@ -290,12 +290,12 @@ fn sidebar_rules() -> Vec<Rule> {
 		sidebar_summary(),
 		sidebar_branch(),
 		sidebar_caret(),
-		sidebar_caret_web(),
+		sidebar_caret_screen(),
 		sidebar_caret_closed(),
 		sidebar_caret_collapsed(),
 		sidebar_list(),
 		sidebar(),
-		sidebar_web(),
+		sidebar_screen(),
 		sidebar_terminal(),
 		// responsive: the narrow-screen drawer overlay (after the width rules so
 		// its `max-width` cap wins the tie), the collapse, and the header toggle
@@ -322,7 +322,7 @@ fn sidebar_rules() -> Vec<Rule> {
 fn page_bar_nav_rules() -> Vec<Rule> {
 	vec![
 		// the `@media screen` app-bar override, ignored by charcell
-		app_bar_nav_web(),
+		app_bar_nav_screen(),
 		// after the nav's display rules so the narrow-viewport hide wins ties
 		app_bar_nav_hidden(),
 	]

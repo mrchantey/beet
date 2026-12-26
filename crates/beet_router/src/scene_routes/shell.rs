@@ -1,8 +1,8 @@
 //! [`Shell`]: the PTY sessions a caller opens, reads and works over routes.
-use super::CallerStanding;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_ui::prelude::*;
 
 /// A shell of the runtime's machine, or of the environment it is declared
 /// beneath, as routes: the one way a runtime has one, declared by its entry
@@ -23,7 +23,15 @@ use beet_net::prelude::*;
 /// | `shell/end/<key>` | ends its program and every job it started |
 ///
 /// Each opened is a [`PtySession`] of the runtime, which leaving a `read`
-/// never ends. **Whoever holds a shell holds all its machine's user does**,
+/// never ends. A page shows one with [`PtyView`], and with `page` naming that
+/// page's route `open` sends its caller there, the key at its end:
+///
+/// ```bsx
+/// <Route path="shell"><Shell page="/terminal"/></Route>
+/// <Route path="terminal/:key" {ScenePage{document:"Terminal.bsx"}}/>
+/// ```
+///
+/// **Whoever holds a shell holds all its machine's user does**,
 /// so who may is refused by default:
 ///
 /// - `open` says who, in the words a collection grants a verb, ie
@@ -52,16 +60,21 @@ pub fn Shell(
 	/// Where it starts, the runtime's own directory unless given.
 	#[prop(default)]
 	cwd: Option<SmolStr>,
-	/// The most bytes kept of what each printed.
+	/// The most bytes kept of what each printed, at least 16 KiB.
 	#[prop(default = PtyLog::DEFAULT_BOUND)]
 	history: usize,
+	/// The url `open` sends its caller to, the key of what it opened after
+	/// it, in place of answering with it.
+	#[prop(default)]
+	page: Option<SmolStr>,
 ) -> Result<impl Bundle> {
 	let shell = ShellDecl {
-		grants: ShellDecl::grants(open.as_deref())?,
+		opened_to: OpenedTo::parse(open.as_deref())?,
 		command,
 		args,
 		cwd: cwd.as_deref().map(AbsPath::new).transpose()?,
-		history,
+		history: ShellDecl::history(history)?,
+		page,
 	};
 	children![
 		(PathPartial::new("open"), ShellOpen, shell.clone()),
@@ -79,83 +92,38 @@ pub fn Shell(
 #[reflect(Component, Default)]
 struct ShellDecl {
 	/// Who may open one beside the process's own person.
-	grants: Vec<Grantee>,
+	opened_to: OpenedTo,
 	command: Option<SmolStr>,
 	args: Vec<SmolStr>,
 	cwd: Option<AbsPath>,
 	history: usize,
+	page: Option<SmolStr>,
 }
 
 impl ShellDecl {
 	/// The most bytes typed at once.
 	const MAX_WRITE: usize = 64 * 1024;
-	/// What a program is told its terminal is.
-	const TERM: &'static str = "xterm-256color";
-	/// What a program is told of its terminal's colors, which no terminfo
-	/// says.
-	const COLORTERM: &'static str = "truecolor";
 
-	/// The grantees `open` names, refusing one that names no owner.
-	fn grants(open: Option<&str>) -> Result<Vec<Grantee>> {
-		let grants = open
-			.map(Grantee::parse_list)
-			.transpose()?
-			.unwrap_or_default();
-		if let Some(grantee) = grants.iter().find(|grantee| {
-			matches!(grantee, Grantee::Anyone | Grantee::Author)
-		}) {
+	/// `history` as a bound on what is kept, refusing one that a single read
+	/// overruns.
+	fn history(history: usize) -> Result<usize> {
+		if history < PtyLog::MIN_BOUND {
 			bevybail!(
-				"a shell is opened by an owner it then answers, and \
-				 `{grantee}` names none: write `signed-in`, `members` or a role"
+				"a shell's `history` is at least {} bytes, the most one read \
+				 brings, and {history} may keep nothing it printed",
+				PtyLog::MIN_BOUND
 			);
 		}
-		grants.xok()
+		history.xok()
 	}
 
-	/// Whoever sends `request` to `route`, where the shell is theirs to use.
-	///
-	/// ## Errors
-	/// Errors with a `403` for anyone it is not opened to.
+	/// Whoever sends `request` to `route`, as [`OpenedTo::admit`] says.
 	async fn admit(route: &AsyncEntity, request: &Request) -> Result<Caller> {
-		SameOrigin::check(request.parts())?;
-		let grants = route.get::<Self, _>(|shell| shell.grants.clone()).await?;
-		let caller = match request.extensions.get::<Caller>() {
-			Some(caller) => caller.clone(),
-			None => {
-				route
-					.world()
-					.with_state::<SoleUser, _>(|user| match user.is_served() {
-						true => Caller::Package,
-						false => Caller::Anonymous,
-					})
-					.await
-			}
-		};
-		let standing = match grants.iter().any(Grantee::needs_standing) {
-			true => {
-				CallerStanding::resolve(
-					&CallerStanding::space(route).await?,
-					&caller,
-				)
-				.await?
-			}
-			false => MemberStanding::None,
-		};
-		let cx = GrantContext {
-			caller: &caller,
-			author: None,
-			standing: &standing,
-		};
-		match caller == Caller::Package
-			|| grants.iter().any(|grantee| grantee.admits(&cx))
-		{
-			true => caller.xok(),
-			false => Err(HttpError::new(
-				StatusCode::FORBIDDEN,
-				format!("{caller} may open no shell here"),
-			)
-			.into()),
-		}
+		route
+			.get::<Self, _>(|shell| shell.opened_to.clone())
+			.await?
+			.admit(route, request)
+			.await
 	}
 
 	/// The session at `key` where it is `request`'s caller's.
@@ -191,8 +159,8 @@ impl ShellDecl {
 		let process = ChildProcess::new(command)
 			.with_args(self.args.iter().cloned())
 			.without_launch_env()
-			.with_env("TERM", Self::TERM)
-			.with_env("COLORTERM", Self::COLORTERM);
+			.with_env("TERM", TerminalEmulator::TERM)
+			.with_env("COLORTERM", TerminalEmulator::COLORTERM);
 		match &self.cwd {
 			Some(cwd) => process.with_cwd(cwd.clone()),
 			None => process,
@@ -209,7 +177,7 @@ impl ShellDecl {
 	}
 }
 
-/// Start a shell, answering what names it.
+/// Start a shell, answering what names it or sending you to its page.
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -231,6 +199,7 @@ pub async fn ShellOpen(
 	let process = shell.process();
 	let command = process.command().clone();
 	let process = PtyLauncher::launch(&cx.caller, process, size).await?;
+	let page = shell.page.clone();
 	let info = cx
 		.caller
 		.world()
@@ -251,7 +220,16 @@ pub async fn ShellOpen(
 			})
 		})
 		.await;
-	Response::with_json(&info)?.xmap(ShellDecl::no_store).xok()
+	match (page, &info) {
+		(Some(page), Some(info)) => Response::see_other(format!(
+			"{}/{}",
+			page.trim_end_matches('/'),
+			info.key
+		)),
+		_ => Response::with_json(&info)?,
+	}
+	.xmap(ShellDecl::no_store)
+	.xok()
 }
 
 /// Every shell you hold, oldest first.
@@ -369,6 +347,10 @@ mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	#[cfg(all(feature = "testing", feature = "tui", feature = "window"))]
+	use bevy::input::keyboard::Key;
+	#[cfg(all(feature = "testing", feature = "tui", feature = "window"))]
+	use bevy::math::UVec2;
 	use std::collections::VecDeque;
 
 	/// An interactive bash reading nothing of a person's own.
@@ -684,7 +666,9 @@ mod test {
 	/// A cursor the shell has printed past is told what is left.
 	#[beet_core::test]
 	async fn tells_an_overflowed_cursor() {
-		with_shell(&format!("{BASH} history=4096"), async |router| {
+		// what is let go of goes a whole read at a time, up to 16 KiB, so this
+		// holds the last of them and never all 128 KB printed
+		with_shell(&format!("{BASH} history=65536"), async |router| {
 			let mut shell = Working::open(&router).await;
 			// far past what is kept, told or not as it is printed
 			shell.write("seq 1 20000; exit\n").await;
@@ -865,15 +849,87 @@ mod test {
 		.await;
 	}
 
-	/// A shell opened to whoever asks would answer nobody.
+	/// `open` sends a caller to the page showing what it opened, where the
+	/// shell is typed into and sized by the page's box, runs on with the page
+	/// left, and is found again as it is then.
+	#[cfg(all(feature = "testing", feature = "tui", feature = "window"))]
+	async fn is_shown_on_a_page<Surface: PaintedSurface>(size: UVec2) {
+		let store = test_package::store(&[
+			(
+				"main.bsx",
+				&format!(
+					r#"<Router>
+	<Route path="shell"><Shell {BASH} page="/terminal"/></Route>
+	<Route path="terminal/:key" {{ScenePage{{document:"Terminal.bsx"}}}}/>
+	<Route path="/" {{ScenePage{{document:"Home.bsx"}}}}/>
+</Router>"#
+				),
+			),
+			("Home.bsx", r#"<a href="/shell/open">Open a shell</a>"#),
+			(
+				"Terminal.bsx",
+				r#"<Instance document="TerminalOf.bsx" {RequestProps}/>"#,
+			),
+			(
+				"TerminalOf.bsx",
+				r#"<StringField name="key"/>
+<PtyView aria-label="a shell" bx:token:height=ViewportHeight(100) {View{subject:$prop:key}}>No such shell</PtyView>"#,
+			),
+		])
+		.await;
+		let mut host =
+			EntryHost::<Surface>::boot(store, "main.bsx", size).await;
+		host.wait_for("Open a shell").await;
+		host.click_text("Open a shell").await;
+		host.wait_for_location("/terminal/").await;
+		let page = host.location().await;
+
+		// a program takes its own time, however many frames pass
+		let printed = async |host: &mut EntryHost<Surface>, text: &str| {
+			let deadline = Instant::now() + Duration::from_secs(20);
+			while !host.shows(text).await {
+				if Instant::now() > deadline {
+					panic!("never printed {text:?}:\n{}", host.frame());
+				}
+				AsyncRunner::step(&mut host.app).await;
+			}
+		};
+		printed(&mut host, "bash").await;
+		host.click_text("bash").await;
+		host.settle_tasks().await;
+		host.type_text(
+			"PS1=; clear; echo is $(stty size); (sleep 0.3; echo la''ter) &",
+		)
+		.await;
+		host.press(Key::Enter).await;
+		printed(&mut host, "is 12 60").await;
+		host.goto("/").await;
+		host.wait_for("Open a shell").await;
+		host.goto(&page).await;
+		printed(&mut host, "later").await;
+		host.goto("/terminal/3kzzzzzzzzz22").await;
+		host.wait_for("No such shell").await;
+	}
+
+	#[cfg(all(feature = "testing", feature = "tui", feature = "window"))]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn is_shown_on_a_page_of_cells() {
+		is_shown_on_a_page::<TerminalSurface>(UVec2::new(60, 12)).await;
+	}
+
+	#[cfg(all(feature = "testing", feature = "tui", feature = "window"))]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn is_shown_on_a_page_of_pixels() {
+		is_shown_on_a_page::<PixelSurface>(UVec2::new(600, 240)).await;
+	}
+
+	/// A history that a single read overruns would keep nothing printed.
 	#[beet_core::test]
-	fn refuses_an_ownerless_grant() {
-		for open in ["anyone", "role:admin, author"] {
-			super::ShellDecl::grants(Some(open))
-				.unwrap_err()
-				.to_string()
-				.xpect_contains("names none");
-		}
-		super::ShellDecl::grants(None).unwrap().xpect_empty();
+	fn refuses_a_history_below_a_read() {
+		super::ShellDecl::history(PtyLog::MIN_BOUND).unwrap();
+		super::ShellDecl::history(1024)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("at least 16384 bytes");
 	}
 }

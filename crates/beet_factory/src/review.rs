@@ -23,7 +23,7 @@ pub fn OpenReviews(
 	pages: DocumentPages,
 	routes: RouteQuery,
 ) -> Result<impl Bundle> {
-	let cx = stack.current();
+	let cx = stack.current()?;
 	let linked = linked.get(cx.route())?;
 	let awaiting = ReviewTurn::awaiting(
 		linked.package().files().scenes().map(|(path, _)| path),

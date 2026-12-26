@@ -124,7 +124,7 @@ pub(crate) fn send_store_changes(world: &mut World) -> Result {
 			query.iter().collect::<Vec<_>>()
 		});
 	for change in unsent {
-		let message = ClientIoBroadcast::new(&change)?;
+		let message = ClientIoSend::new(&change)?;
 		for channel in &channels {
 			world.entity_mut(*channel).trigger_target(message.clone());
 		}

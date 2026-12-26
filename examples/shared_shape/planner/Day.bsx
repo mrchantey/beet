@@ -1,0 +1,3 @@
+<StringField name="day" label="Day" default="Monday"/>
+<SchemaField name="first" label="First job" schema="org.beet.beetmania.todoList#item"/>
+<p>{$prop:day} starts with {$prop:first.title}, effort {$prop:first.effort}</p>

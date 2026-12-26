@@ -1,5 +1,6 @@
 use crate::style::Length;
 use beet_core::prelude::*;
+use bevy::math::IVec2;
 use bevy::math::UVec2;
 
 /// How a surface's layout unit maps lengths, borders, rows and media: one
@@ -30,6 +31,10 @@ pub struct SurfaceMetrics {
 	/// The scrollbar gutter, a vertical bar's columns and a horizontal bar's
 	/// rows.
 	pub scrollbar: UVec2,
+	/// Units a window's logical pixel is worth, the scale of the screen it is
+	/// on, by which a position its driver gives becomes the surface's own
+	/// ([`Self::units_at`]).
+	pub window_scale: f32,
 }
 
 impl Default for SurfaceMetrics {
@@ -160,6 +165,8 @@ impl SurfaceMetrics {
 		unit_aspect: UVec2::new(1, 2),
 		min_block_extent: 1,
 		scrollbar: UVec2::ONE,
+		// a terminal's driver gives its cells
+		window_scale: 1.,
 	};
 
 	/// A pixel panel whose rem is `rem_px` device pixels, a css px being one
@@ -175,7 +182,56 @@ impl SurfaceMetrics {
 			unit_aspect: UVec2::ONE,
 			min_block_extent: 0,
 			scrollbar: UVec2::splat(4),
+			window_scale: 1.,
 		}
+	}
+
+	/// The same panel on a screen of `scale` device pixels to the css px, every
+	/// length, border, bar and glyph that many times as large and its media
+	/// rules reading the css px they did.
+	pub fn with_scale(mut self, scale: f32) -> Self {
+		let grow = |axis: AxisScale| AxisScale {
+			x: UnitScale {
+				per_px: axis.x.per_px * scale,
+				..axis.x
+			},
+			y: UnitScale {
+				per_px: axis.y.per_px * scale,
+				..axis.y
+			},
+		};
+		self.size = grow(self.size);
+		self.spacing = grow(self.spacing);
+		self.media_px_per_unit /= scale;
+		self.scrollbar = (self.scrollbar.as_vec2() * scale)
+			.round()
+			.as_uvec2()
+			.max(UVec2::ONE);
+		self.window_scale *= scale;
+		self
+	}
+
+	/// The unit under `position`, a window's in logical pixels from its top
+	/// left.
+	pub fn units_at(&self, position: Vec2) -> IVec2 {
+		(position * self.window_scale).floor().as_ivec2()
+	}
+
+	/// Units a pixel of the screen is worth, a pixel of a panel being one of
+	/// its own.
+	pub fn units_per_screen_px(&self) -> Vec2 {
+		Vec2::new(self.size.x.per_px, self.size.y.per_px) / self.window_scale
+	}
+
+	/// `length` in units of the vertical axis before rounding, the size a
+	/// face is set at, a length relative to its surface reading as none.
+	pub fn font_units(&self, length: Length) -> f32 {
+		let px = match length {
+			Length::Px(px) => px,
+			Length::Rem(rem) => rem * self.rem_px,
+			other => other.into_rem(Vec2::ZERO) * self.rem_px,
+		};
+		px * self.size.y.per_px
 	}
 
 	/// `length` along `axis` in units, signed since an inset may be negative.
@@ -454,5 +510,33 @@ mod test {
 		resolve(Length::Px(3.)).xpect_eq(3);
 		resolve(Length::Rem(1.5)).xpect_eq(30);
 		resolve(Length::ViewportWidth(10.)).xpect_eq(14);
+	}
+
+	/// A screen of two device pixels to the css px doubles what a length takes
+	/// and what a window's position names, and leaves a media rule reading the
+	/// same width.
+	#[beet_core::test]
+	fn a_scale_grows_units_and_keeps_media() {
+		let plain = SurfaceMetrics::pixel(16.);
+		let scaled = plain.with_scale(2.);
+		let (page, screen) = (UVec2::new(300, 200), UVec2::new(600, 400));
+		let rem = |metrics: SurfaceMetrics, page| {
+			metrics
+				.resolve(
+					Length::Rem(1.5),
+					LengthRole::Spacing,
+					LayoutAxis::Vertical,
+					page,
+					None,
+				)
+				.unwrap()
+		};
+		rem(scaled, screen).xpect_eq(2 * rem(plain, page));
+		scaled.border_units(Length::Px(1.), screen).xpect_eq(2);
+		scaled.media_px(screen).xpect_eq(plain.media_px(page));
+		scaled
+			.units_at(Vec2::new(10.5, 3.))
+			.xpect_eq(IVec2::new(21, 6));
+		scaled.units_per_screen_px().xpect_eq(Vec2::ONE);
 	}
 }

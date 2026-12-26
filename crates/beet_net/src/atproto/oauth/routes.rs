@@ -93,31 +93,21 @@ pub async fn AtprotoLogin(
 		true => AtprotoOAuth::PUBLIC_REPO,
 		false => AtprotoOAuth::SCOPE,
 	});
-	let session = login.login(cx.caller.world()).await?.to_secret()?;
-	match declared
-		.session_store
-		.overwrite(
-			&SecretRef::new(secret.clone()),
-			&session,
-			Some("atproto OAuth session, rotated on refresh"),
-			Some(SecretRoll::manual("beet atproto/login")),
-		)
-		.await
-	{
-		Ok(()) => Response::ok_text(format!(
+	let store = &declared.session_store;
+	let kept = login
+		.login(cx.caller.world())
+		.await?
+		.keep(store, &SecretRef::new(secret))
+		.await?;
+	match kept {
+		None => format!(
 			"signed in {account}, the session kept in {}",
-			declared.session_store.describe()
-		))
-		.xok(),
-		Err(err) => {
-			warn!(
-				"{} would not keep the session ({err}), so it is printed: \
-				 seal it with `beet secrets/set {secret} --role=env_var`",
-				declared.session_store.describe()
-			);
-			Response::ok_text(session).xok()
-		}
+			store.describe()
+		),
+		Some(session) => session,
 	}
+	.xmap(Response::ok_text)
+	.xok()
 }
 
 /// Mint the declared account's confidential client key, kept in its

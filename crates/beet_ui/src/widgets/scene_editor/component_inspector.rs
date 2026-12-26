@@ -1,12 +1,12 @@
 //! [`ComponentInspector`]: one component as its user sees it, edited at
 //! the reach they choose.
+use super::super::component_in_reach::ComponentInReach;
 use super::style::*;
 use crate::prelude::Button;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 use bevy::ecs::change_detection::Tick;
-use bevy::ecs::component::ComponentId;
 
 /// The inspector aimed at one component: the nearest at or above it carrying
 /// `component`, ie the page's [`Theme`], as a form generated from the
@@ -47,7 +47,7 @@ pub(super) struct Inspection {
 	/// The component's type name, as authored.
 	component: SmolStr,
 	/// What the generation was built for, once resolved.
-	aimed: Option<Aimed>,
+	aimed: Option<ComponentInReach>,
 	/// The component's fields as the form last showed or sent them, what a
 	/// change of the form is told from.
 	shown: Map,
@@ -60,19 +60,6 @@ pub(super) struct Inspection {
 	writing: bool,
 	/// The fields edited while a write was in flight, sent once it lands.
 	pending: Option<(UserReach, Map)>,
-}
-
-/// The component an [`Inspection`] is aimed at.
-#[derive(Debug, Clone)]
-struct Aimed {
-	/// The entity carrying it.
-	target: Entity,
-	/// Its def id.
-	def: DefId,
-	/// Its type, to reflect it.
-	type_id: core::any::TypeId,
-	/// Its component id, to read its change ticks.
-	component_id: ComponentId,
 }
 
 /// A reset button of a [`ComponentInspector`].
@@ -167,7 +154,7 @@ impl Inspection {
 		world: &World,
 		entity: Entity,
 		component: &str,
-	) -> Result<Option<(Aimed, ValueSchema, Map)>> {
+	) -> Result<Option<(ComponentInReach, ValueSchema, Map)>> {
 		if component.is_empty() {
 			return Ok(None);
 		}
@@ -181,46 +168,13 @@ impl Inspection {
 			)
 		})?;
 		let type_id = registration.type_id();
-		let Some(component_id) = world.components().get_id(type_id) else {
-			return Ok(None);
-		};
-		let Some(target) = AncestorQuery::<()>::world_lineage(world, entity)
-			.into_iter()
-			.find(|ancestor| world.entity(*ancestor).contains_id(component_id))
+		let Some(aimed) = ComponentInReach::find(world, entity, type_id)?
 		else {
 			return Ok(None);
 		};
-		let def = world
-			.get_resource::<DefIds>()
-			.ok_or_else(|| bevyhow!("no `DefIds`: install `CorePlugin`"))?
-			.of(&registry, type_id)?;
-		let aimed = Aimed {
-			target,
-			def,
-			type_id,
-			component_id,
-		};
 		let schema = ValueSchema::from_type_info(registration.type_info());
-		let value = Self::fields_of(world, &aimed)?;
+		let value = aimed.fields(world)?;
 		Some((aimed, schema, value)).xok()
-	}
-
-	/// The component's fields as its entity carries them now.
-	fn fields_of(world: &World, aimed: &Aimed) -> Result<Map> {
-		let registry = world.resource::<AppTypeRegistry>().read();
-		let reflected = registry
-			.get_type_data::<ReflectComponent>(aimed.type_id)
-			.and_then(|reflect| reflect.reflect(world.entity(aimed.target)))
-			.ok_or_else(|| {
-				bevyhow!("{} carries no `{}`", aimed.target, aimed.def)
-			})?;
-		reflect_value_ext::reflect_to_value(
-			reflected.as_partial_reflect(),
-			&registry,
-		)
-		.ok_or_else(|| bevyhow!("`{}` does not serialize", aimed.def))?
-		.into_map()?
-		.xok()
 	}
 
 	/// Generate the form of `entity` over `schema`, its record holding
@@ -228,7 +182,7 @@ impl Inspection {
 	fn generate(
 		world: &mut World,
 		entity: Entity,
-		aimed: Aimed,
+		aimed: ComponentInReach,
 		schema: ValueSchema,
 		value: Map,
 	) {
@@ -242,7 +196,7 @@ impl Inspection {
 			(Self::VALUE, Value::Map(value.clone())),
 			(Self::NOTE, Value::str("")),
 		])));
-		let seen = Self::changed(world, &aimed);
+		let seen = aimed.changed(world);
 		let mut inspector = world.entity_mut(entity);
 		inspector.despawn_related::<Children>();
 		inspector.insert(record);
@@ -345,15 +299,15 @@ impl Inspection {
 
 	/// Bring the form of `entity` to its component, unless a write is in
 	/// flight.
-	fn follow(world: &mut World, entity: Entity, aimed: &Aimed) {
+	fn follow(world: &mut World, entity: Entity, aimed: &ComponentInReach) {
 		let Some(inspection) = world.get::<Self>(entity) else {
 			return;
 		};
-		let changed = Self::changed(world, aimed);
+		let changed = aimed.changed(world);
 		if inspection.writing || changed == inspection.seen {
 			return;
 		}
-		let Ok(fields) = Self::fields_of(world, aimed) else {
+		let Ok(fields) = aimed.fields(world) else {
 			return;
 		};
 		let same = fields == inspection.shown;
@@ -373,21 +327,11 @@ impl Inspection {
 		}
 	}
 
-	/// The tick the aimed component last changed at, `None` where its
-	/// entity no longer carries it.
-	fn changed(world: &World, aimed: &Aimed) -> Option<Tick> {
-		world
-			.get_entity(aimed.target)
-			.ok()?
-			.get_change_ticks_by_id(aimed.component_id)
-			.map(|ticks| ticks.changed)
-	}
-
 	/// Send `edited` at `reach`, or hold it for the write in flight.
 	fn send(
 		world: &mut World,
 		entity: Entity,
-		aimed: Aimed,
+		aimed: ComponentInReach,
 		reach: UserReach,
 		edited: Map,
 	) {
@@ -428,7 +372,7 @@ impl Inspection {
 	async fn write(
 		world: &AsyncWorld,
 		entity: Entity,
-		aimed: &Aimed,
+		aimed: &ComponentInReach,
 		reach: UserReach,
 		edited: Map,
 	) -> Result {
@@ -452,7 +396,7 @@ impl Inspection {
 	/// Where the fields set at `reach` of the component `aimed` names are kept.
 	async fn place(
 		world: &AsyncWorld,
-		aimed: &Aimed,
+		aimed: &ComponentInReach,
 		reach: UserReach,
 	) -> Result<UserPlace> {
 		UserPlace::of(world, aimed.target, aimed.def.clone(), reach).await
@@ -543,7 +487,7 @@ mod test {
 
 	fn tables() -> TableStore { TableStore::new(InMemoryTableStore::new()) }
 
-	/// [`MAIN`] built with my space for it and my home: `(world, root)`.
+	/// [`MAIN`] built with the user's space for it and the user's home: `(world, root)`.
 	async fn inspector() -> (World, Entity) {
 		let mut world = editor_world();
 		world.global_mut().insert((tables(), HomeTableStore));
@@ -701,7 +645,7 @@ mod test {
 			.xpect_eq(value!({}));
 	}
 
-	/// Chosen everywhere, an edit is my home's record.
+	/// Chosen everywhere, an edit is the user's home record.
 	#[beet_core::test]
 	async fn an_edit_everywhere_is_my_homes() {
 		let (mut world, root) = inspector().await;

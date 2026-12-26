@@ -36,10 +36,8 @@ impl ExampleStore {
 		FsStore::new(AbsPath::new_workspace_rel(dir).unwrap())
 	}
 
-	/// The document at `path` in `store`, read schema-free so a row schema
-	/// the data names, by name or by document, defers to a wildcard, while a
-	/// schema document's own declaration resolves through the intrinsic
-	/// meta-schema.
+	/// The seed at `path` in `store`, read schema-free: the document whose
+	/// fields it is of defers to a wildcard.
 	pub async fn document(store: &BlobStore, path: &str) -> SeedDocument {
 		let registry = SchemaRegistry::default();
 		store

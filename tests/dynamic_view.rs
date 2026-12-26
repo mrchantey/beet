@@ -1,6 +1,7 @@
 //! The acceptance suite for the on-disk `examples/ui/dynamic_view.bsx` todo
-//! list, every case written once and run on both surfaces: booted into an
-//! in-process terminal and driven with terminal bytes, and served as the
+//! list, every case written once and run on every surface: booted into an
+//! in-process terminal and driven with terminal bytes, onto the pixels a window
+//! shows and driven with a window's messages, and served as the
 //! binary serves it to a real tab, whose page boots the wasm `beet` binary on
 //! the same entry and adopts the served page untouched.
 //!
@@ -11,13 +12,13 @@
 //! what those documents declare, and the scene editor growing the row schema
 //! under rows that stay as they were.
 //!
-//! The store is an in-memory copy of the example ([`ExampleStore`]). A
-//! terminal runs over it, so its user's records are written to the package's
+//! The store is an in-memory copy of the example ([`ExampleStore`]). An
+//! in-process surface runs over it, so its user's records are written to the package's
 //! space repo there; a browser writes its own store in front of it, and a
 //! reload proves an edit through it.
 //!
 //! ```sh
-//! cargo test --test dynamic_view --features "router style json fs http_server tui tui_server scene testing webdriver compile"
+//! cargo test --test dynamic_view --features "router style json fs http_server tui pixel tui_server scene testing webdriver compile"
 //! just test-dynamic-view-browser   # the browser half too, building beet-ui.wasm and beet-sw.wasm first
 //! ```
 beet::test_main!();
@@ -51,6 +52,12 @@ async fn terminal() -> TuiHost {
 	TuiHost::boot(BlobStore::new(store), ENTRY, UVec2::new(120, 260)).await
 }
 
+/// As the terminal, on pixels.
+async fn pixels() -> PixelHost {
+	let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
+	PixelHost::boot(BlobStore::new(store), ENTRY, UVec2::new(1200, 2600)).await
+}
+
 /// The todo list served and its page opened, the runtime booting at once and
 /// adopting the served page untouched.
 async fn browser() -> BrowserHost {
@@ -75,7 +82,7 @@ async fn seeded_label(host: &impl SurfaceHost, row: usize) -> String {
 }
 
 /// The todo list boots: the seed is read out of the store, the row schema
-/// out of the schema document beside it, and the view generated from the pair
+/// out of the document of fields beside it, and the view generated from the pair
 /// paints a column per field and a row per todo.
 async fn boots_and_paints_the_rows(mut host: impl SurfaceHost) {
 	let (first, second) =
@@ -171,6 +178,24 @@ async fn the_add_button_survives_its_own_append<H: SurfaceHost>(mut host: H) {
 	host.close().await;
 }
 
+/// A click takes the focus where it lands and `Tab` moves on from there, on
+/// every surface through the same controls in the same order: from the first
+/// row's label past its box to the button that removes the row.
+async fn tab_moves_on_from_a_click(mut host: impl SurfaceHost) {
+	let (first, second) =
+		(seeded_label(&host, 0).await, seeded_label(&host, 1).await);
+	host.wait_for(&first).await;
+	host.click_control(&first).await;
+	let clicked = host.focused().await;
+	host.press(Key::Tab).await;
+	(host.focused().await == clicked).xpect_false();
+	host.press(Key::Tab).await;
+	host.press(Key::Enter).await;
+	host.wait_for_absence(&first).await;
+	host.shows(&second).await.xpect_true();
+	host.close().await;
+}
+
 /// The row schema is a scene like any other: the page's edit button opens
 /// the scene editor on it, its fields the rows of the editor's tree.
 async fn the_row_schema_opens_in_the_editor(mut host: impl SurfaceHost) {
@@ -231,11 +256,48 @@ async fn adding_a_field_grows_the_table_and_survives_a_reload<
 	host.close().await;
 }
 
+/// ...and shrink it: removing a field of the row schema in the scene editor
+/// takes its column and its control with it, one document edited, while the
+/// rows, each still holding the key in the store, read on through a reload.
+async fn removing_a_field_shrinks_the_table_and_the_rows_still_read<
+	H: SurfaceHost,
+>(
+	mut host: H,
+) {
+	let rows = host.stored(TODOS).await.value;
+	let (first, second) =
+		(seeded_label(&host, 0).await, seeded_label(&host, 1).await);
+	host.wait_for(&first).await;
+	host.wait_for("Done").await;
+	host.click_text("Edit the row schema").await;
+	host.wait_for("BoolField").await;
+
+	host.click_text("BoolField").await;
+	host.wait_for("Add child").await;
+	host.click_text("Remove").await;
+	host.wait_for_absence("BoolField").await;
+
+	// back on the page the column is gone and every row reads
+	host.back().await;
+	host.wait_for(&first).await;
+	host.wait_for(&second).await;
+	host.wait_for_absence("Done").await;
+	host.reload().await;
+	host.wait_for(&first).await;
+	host.wait_for(&second).await;
+	host.wait_for_absence("Done").await;
+	// the seed is the author's, its rows holding the key still
+	host.stored(TODOS).await.value.xpect_eq(rows);
+	host.close().await;
+}
+
 on_every_surface!(
 	boots_and_paints_the_rows,
 	an_edit_reaches_the_view_and_survives_a_reload,
 	an_append_leaves_a_focused_control_alone,
 	the_add_button_survives_its_own_append,
+	tab_moves_on_from_a_click,
 	the_row_schema_opens_in_the_editor,
 	adding_a_field_grows_the_table_and_survives_a_reload,
+	removing_a_field_shrinks_the_table_and_the_rows_still_read,
 );

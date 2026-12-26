@@ -1037,7 +1037,7 @@ impl RuntimeRecords {
 				precondition,
 			}));
 		};
-		if let Err(err) = writer.validate(&made).await {
+		if let Err(err) = writer.validate(&made, held.as_ref()).await {
 			return refused(err);
 		}
 		let size = MediaType::Json.serialize(&made)?.len();

@@ -43,7 +43,7 @@ pub(crate) async fn run(
 	cx: &ActionContext<RequestParts>,
 	runner_dir: &Path,
 	bootstrap: &BootstrapConfig,
-	args: Vec<String>,
+	args: Vec<SmolStr>,
 	chrome_args: Vec<String>,
 ) -> Result {
 	// the host page + the runner-provided env
@@ -94,15 +94,10 @@ pub(crate) async fn run(
 		.await;
 	let port = super::wait_for_port().await?;
 
-	// runner args and the bootstrap ride the query, parsed by the wasm side
-	// exactly like argv
-	let mut query_args = args;
-	query_args.extend(
-		bootstrap
-			.to_argv()?
-			.into_iter()
-			.map(|token| token.to_string()),
-	);
+	// the bootstrap and the module's args ride the query, parsed by the wasm
+	// side exactly like argv
+	let mut query_args = bootstrap.to_argv()?;
+	query_args.extend(args);
 	let url = format!("http://127.0.0.1:{port}/{}", args_to_query(&query_args));
 
 	// drive: the console streams live, the verdict lands on `__beet_exit`.
@@ -177,7 +172,7 @@ fn env_json() -> String {
 /// Runner args to url query params: `--flag[=value]` becomes `flag[=value]`,
 /// and a positional name filter becomes `include=<filter>`, since a path
 /// segment would itself parse as a positional and filter everything out.
-fn args_to_query(args: &[String]) -> String {
+fn args_to_query(args: &[SmolStr]) -> String {
 	let pairs = args
 		.iter()
 		.map(|arg| match arg.strip_prefix("--") {

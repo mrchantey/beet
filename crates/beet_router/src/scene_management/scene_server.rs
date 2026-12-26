@@ -9,8 +9,8 @@
 //! no bespoke home route.
 //!
 //! Hardware-agnostic and no_std-friendly, so the same server runs on a host or
-//! on bare-metal firmware. Add [`SceneManagementPlugin`] to register the reflectable
-//! types a scene can carry; spawn the meta-routes under a [`Router`] (itself the
+//! on bare-metal firmware. [`SceneServerPlugin`] is all it needs, so firmware short of
+//! flash adds that alone; spawn the meta-routes under a [`Router`] (itself the
 //! dispatch child of whichever server exposes it) to expose them, with
 //! `<SceneServer/>` in markup or [`SceneServer::routes`] in code.
 
@@ -18,9 +18,33 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_scene::prelude::*;
 
 extern crate alloc;
 use alloc::format;
+
+/// All a device needs to be sent a scene, and nothing a scene may name beyond
+/// it: bsx scenes, the async world and route tree that dispatch a request, and the
+/// tags of its entry,
+/// `<HttpServer {CallOnReady}><Router {RequestLogger}><SceneServer/></Router></HttpServer>`.
+///
+/// A device whose scenes serve routes or run behaviors adds [`RouterPlugin`]
+/// beside it.
+#[derive(Default)]
+pub struct SceneServerPlugin;
+
+impl Plugin for SceneServerPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<(AsyncPlugin, ScenePlugin, RouteTreePlugin)>()
+			.install_types::<(Route, SceneServer)>()
+			.register_type::<HttpServer>()
+			.register_type::<CallOnReady>()
+			.register_type::<Router>()
+			.register_type::<RequestLogger>()
+			.register_type::<BeetSceneRoot>()
+			.register_type::<SceneStore>();
+	}
+}
 
 /// The scene-server meta-routes as a markup-spawnable bundle: place
 /// `<SceneServer/>` under a `<Router>` inside an `<HttpServer>` to expose the
@@ -380,6 +404,47 @@ mod test {
 				.await
 				.xpect_contains("pong");
 		}
+	}
+
+	/// [`SceneServerPlugin`] alone resolves a device's entry, runs the scene
+	/// pushed to it and refuses one of the vocabulary it leaves out by name.
+	#[beet_core::test(timeout_ms = 10000)]
+	async fn serves_scenes_without_the_router_plugin() {
+		let mut world = SceneServerPlugin::world();
+		world.insert_resource(pkg_config!());
+		BsxParser::spawn_checked(
+			&mut world,
+			"<HttpServer {CallOnReady}><Router {RequestLogger}><SceneServer/></Router></HttpServer>",
+		)
+		.unwrap();
+		let router = world
+			.spawn((Router::with_defaults(), SceneServer::routes()))
+			.flush();
+		let page = "<p>hello</p>";
+		world
+			.entity_mut(router)
+			.exchange(Request::put("scene/page.bsx").with_body(page))
+			.await
+			.status()
+			.xpect_eq(StatusCode::NO_CONTENT);
+		world
+			.query_filtered::<(), With<BeetSceneRoot>>()
+			.iter(&world)
+			.count()
+			.xpect_eq(1);
+		world
+			.entity_mut(router)
+			.exchange(Request::get("scene/page.bsx"))
+			.await
+			.unwrap_str()
+			.await
+			.xpect_eq(page);
+		let refused = world
+			.entity_mut(router)
+			.exchange(Request::put("scene/tree.bsx").with_body("<Sequence/>"))
+			.await;
+		refused.status().xpect_eq(StatusCode::BAD_REQUEST);
+		refused.text().await.unwrap().xpect_contains("Sequence");
 	}
 
 	/// A server's router is its child, so a pushed scene lands in the router's

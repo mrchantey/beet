@@ -1,13 +1,6 @@
 use beet_core::prelude::*;
 use bevy::asset::LoadState;
 
-pub fn workspace_asset_plugin() -> AssetPlugin {
-	AssetPlugin {
-		file_path: "../../assets".into(),
-		..default()
-	}
-}
-
 pub fn block_on_asset_load<'a, A: Asset>(
 	app: &'a mut App,
 	path: &'static str,

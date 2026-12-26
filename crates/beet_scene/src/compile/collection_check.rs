@@ -49,7 +49,8 @@ impl PackageCompiler {
 	}
 
 	/// Fill each collection of the entry's `declarations` taking its fields
-	/// from a document with that document's [`DocumentSchema`], and each
+	/// from a document with that document's [`DocumentSchema`], each document
+	/// and each shape a field takes its own from read into it, and each
 	/// labeling another with who reads that ([`Collections::fill_labels`]),
 	/// answering every collection the entry declares.
 	///
@@ -57,7 +58,7 @@ impl PackageCompiler {
 	/// Errors when the document is no document of the package or declares
 	/// no field, and where a collection labels none the package keeps.
 	pub(super) fn fill_collection_fields(
-		documents: &[Arc<CompiledDocument>],
+		scenes: &SceneSet,
 		entry: &FwdPath,
 		declarations: &mut EntityBodyRecord,
 	) -> Result<Collections> {
@@ -65,51 +66,46 @@ impl PackageCompiler {
 		else {
 			return Collections::default().xok();
 		};
+		let defs = &scenes.schema_defs;
+		let offered = defs.offered(entry)?;
 		for decl in collections.0.iter_mut() {
-			let Some(document) = &decl.fields_document else {
-				continue;
+			// where its fields are written, and what
+			let (path, fields) = match (&decl.fields_document, &decl.fields) {
+				(Some(document), _) => {
+					let path = document.resolve(entry)?;
+					if !scenes.records.contains_key(&path) {
+						bevybail!(
+							"the collection `{}` takes its fields from \
+							 `{path}`, no document of its package",
+							decl.name
+						);
+					}
+					let fields = scenes.shape_of(&path, &offered);
+					(path, fields)
+				}
+				(None, Some(fields)) => (
+					entry.clone(),
+					scenes.inlined(fields.clone(), entry, &offered).map(Some),
+				),
+				(None, None) => continue,
 			};
-			let path = document.resolve(entry)?;
-			let schema = documents
-				.iter()
-				.find(|document| document.path == path)
-				.ok_or_else(|| {
-					bevyhow!(
-						"the collection `{}` takes its fields from `{path}`, \
-						 no document of its package",
-						decl.name
-					)
-				})?
-				.record
-				.try_get::<DocumentSchema>()?
-				.ok_or_else(|| {
-					bevyhow!(
-						"the collection `{}` takes its fields from `{path}`, \
-						 which declares no field",
-						decl.name
-					)
-				})?;
+			let fields = fields.map_err(|err| {
+				bevyhow!(
+					"the collection `{}` takes its fields from `{path}`: {err}",
+					decl.name
+				)
+			})?;
+			let Some(fields) = fields else {
+				bevybail!(
+					"the collection `{}` takes its fields from `{path}`, \
+					 which declares no field",
+					decl.name
+				);
+			};
 			// self-contained, so a store checks a record against them with
-			// no resolver, each document they name inlined
-			let lookup = |named: &FwdPath| {
-				documents
-					.iter()
-					.find(|document| document.path == *named)
-					.and_then(|document| {
-						document.record.try_get::<DocumentSchema>().ok()?
-					})
-					.map(|schema| schema.schema)
-			};
-			let fields = schema
-				.schema
-				.resolve_documents(&path)?
-				.inline_documents(&lookup)
-				.map_err(|err| {
-					bevyhow!(
-						"the collection `{}` takes its fields from `{path}`: {err}",
-						decl.name
-					)
-				})?;
+			// no resolver, each document and each shape they name inlined
+			let fields =
+				fields.inline_defs(&|def: &DefId| defs.schema(def).cloned());
 			// a record is an atproto record, an object of named fields
 			if matches!(
 				fields,
@@ -139,10 +135,12 @@ impl PackageCompiler {
 		collections.xok()
 	}
 
-	/// Refuse a `<Collection>` declared outside the entry, a name of
-	/// `collections`, the entry's, outside the package's authority and a seed
-	/// its collection's fields refuse. A typed row table's name is its
-	/// type's, under the authority of the crate defining it.
+	/// Refuse a `<Collection>` or a `<SchemaDef>` declared outside the entry,
+	/// a name of `collections` or `schema_defs`, the entry's, outside the
+	/// package's authority and a seed its collection's fields refuse,
+	/// answering each key a seed holds that they do not declare. A typed row
+	/// table's name is its type's, under the authority of the crate defining
+	/// it.
 	///
 	/// A name is checked against each `<AtprotoAccount handle>` the entry
 	/// declares, its handle reversed: under one of them or refused, and with
@@ -150,9 +148,10 @@ impl PackageCompiler {
 	pub(super) async fn check_collections(
 		documents: &[Arc<CompiledDocument>],
 		collections: &Collections,
+		schema_defs: &SchemaDefs,
 		entry: &FwdPath,
 		seeds: &BTreeMap<FwdPath, Bytes>,
-	) -> Result {
+	) -> Result<Vec<CompileWarning>> {
 		for document in
 			documents.iter().filter(|document| document.path != *entry)
 		{
@@ -168,21 +167,38 @@ impl PackageCompiler {
 					authored.name
 				);
 			}
+			if let Some(declared) = document.record.try_get::<SchemaDefs>()?
+				&& let Some(def) = declared.0.keys().next()
+			{
+				bevybail!(
+					"`{}` declares the schema `{def}`: a `<SchemaDef>` is \
+					 declared in the entry, `{entry}`, alone",
+					document.path
+				);
+			}
 		}
-		if collections.0.is_empty() {
-			return OK;
+		let mut warnings = Vec::new();
+		if collections.0.is_empty() && schema_defs.0.is_empty() {
+			return warnings.xok();
 		}
 		let entry_document = documents
 			.iter()
 			.find(|document| document.path == *entry)
 			.expect("the entry is a document");
 		let authorities = Self::authorities(entry_document)?;
+		for (def, _) in schema_defs.published() {
+			Self::check_authority("schema", def.as_str(), &authorities)?;
+		}
 		for decl in collections
 			.0
 			.iter()
 			.filter(|decl| decl.from.is_none() && !decl.typed)
 		{
-			Self::check_authority(decl, &authorities)?;
+			Self::check_authority(
+				"collection",
+				decl.name.as_str(),
+				&authorities,
+			)?;
 			let (Some(seed), Some(fields)) = (&decl.seed, &decl.fields) else {
 				continue;
 			};
@@ -194,9 +210,10 @@ impl PackageCompiler {
 					decl.name
 				)
 			})?;
-			Self::check_seed(decl, fields, &path, bytes).await?;
+			warnings
+				.extend(Self::check_seed(decl, fields, &path, bytes).await?);
 		}
-		OK
+		warnings.xok()
 	}
 
 	/// The authority each account the entry declares names, its handle
@@ -214,16 +231,16 @@ impl PackageCompiler {
 			.xok()
 	}
 
-	/// Refuse `decl`'s name outside each of `authorities`, warning where
-	/// none is declared.
+	/// Refuse `name`, a `kind`'s, outside each of `authorities`, warning
+	/// where none is declared.
 	fn check_authority(
-		decl: &CollectionDecl,
+		kind: &str,
+		name: &str,
 		authorities: &[String],
 	) -> Result {
-		let name = decl.name.as_str();
 		if authorities.is_empty() {
 			warn!(
-				"the collection `{name}` is named under no declared account: \
+				"the {kind} `{name}` is named under no declared account: \
 				 publishing checks it is under the publisher's handle"
 			);
 			return OK;
@@ -234,7 +251,7 @@ impl PackageCompiler {
 		{
 			true => OK,
 			false => bevybail!(
-				"the collection `{name}` is outside the package's authority: \
+				"the {kind} `{name}` is outside the package's authority: \
 				 name it under {}",
 				authorities
 					.iter()
@@ -246,30 +263,43 @@ impl PackageCompiler {
 	}
 
 	/// Refuse a seed that is no map of record key to record, or holding a
-	/// record the collection's fields refuse.
+	/// record the collection's fields refuse, answering each key they do not
+	/// declare.
 	async fn check_seed(
 		decl: &CollectionDecl,
 		fields: &ValueSchema,
 		path: &FwdPath,
 		bytes: Bytes,
-	) -> Result {
+	) -> Result<Vec<CompileWarning>> {
 		let media = path.media_type().unwrap_or(MediaType::Json);
 		let value = MediaBytes::new(media, bytes).deserialize::<Value>()?;
 		let seed = Seed::new("", value).map_err(|err| {
 			bevyhow!("the seed `{path}` of `{}`: {err}", decl.name)
 		})?;
+		let mut warnings = Vec::new();
 		for (key, record) in seed.records() {
 			decl.check_key(key)?;
-			let mut record = record.clone();
-			let errors = fields.validate(&mut record).await;
-			if let Some(error) = errors.first() {
+			let found = fields
+				.validate_stored_in(
+					SchemaResolver::default(),
+					&mut record.clone(),
+				)
+				.await;
+			if let Some(error) = found.refused.first() {
 				bevybail!(
 					"the seed `{path}` of `{}` holds `{key}`, which its \
 					 fields refuse: {error}",
 					decl.name
 				);
 			}
+			warnings.extend(found.undeclared.into_iter().map(|field| {
+				CompileWarning::UndeclaredSeedKey {
+					seed: path.clone(),
+					record: key.to_string().into(),
+					key: field.to_string().into(),
+				}
+			}));
 		}
-		OK
+		warnings.xok()
 	}
 }

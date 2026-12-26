@@ -148,12 +148,13 @@ impl OwnKey {
 mod test {
 	use super::*;
 
-	/// The text is the multikey `goat key generate --type P-256` prints.
+	/// The text is the multikey `goat key generate --type P-256` prints, whose
+	/// codec fixes its first characters whatever the key.
 	#[beet_core::test]
 	fn reads_back() {
 		let key = OwnKey::generate().unwrap();
 		let text = key.expose().unwrap();
-		text.as_str().xref().xpect_starts_with("z42t");
+		text.as_str().xref().xpect_starts_with("z42");
 		OwnKey::parse(&format!(" {text}\n")).unwrap().xpect_eq(key);
 		OwnKey::parse("correct horse").unwrap_err();
 		// a public half is no key to sign with

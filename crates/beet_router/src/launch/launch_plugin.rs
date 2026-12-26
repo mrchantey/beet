@@ -27,28 +27,6 @@ impl Plugin for LaunchPlugin {
 	fn build(&self, app: &mut App) { app.add_systems(Startup, load_entry); }
 }
 
-/// The action that runs ANOTHER program, by how it reads an argv as its own, so
-/// the `--entry`, `--package` and `--replica` there belong to that program and
-/// are forwarded untouched rather than read as this launch's own.
-///
-/// Asked before any entry is loaded, so of the argv rather than of the path a
-/// scene mounts the action at, which only the entry says.
-///
-/// Absent by default: a binary whose actions all run in-process has nothing to
-/// forward. `{RunWasm}` is the one beet ships, and the crate that owns it is
-/// the one that inserts this.
-#[derive(Debug, Clone, Resource)]
-pub struct ArgvPassthrough(fn(&CliArgs) -> bool);
-
-impl ArgvPassthrough {
-	/// Declare `forwards`, whether an argv is one the action hands on.
-	pub fn new(forwards: fn(&CliArgs) -> bool) -> Self { Self(forwards) }
-
-	/// Whether `args` runs another program, ie whether this launch's
-	/// `--entry`, `--package` and `--replica` are somebody else's.
-	pub fn forwards(&self, args: &CliArgs) -> bool { (self.0)(args) }
-}
-
 /// `Startup`: resolve the package store and load the entry, all on the async
 /// runtime so the compile, the record reads and every fetch go through the
 /// one store and PDS without ever blocking the runtime (which is
@@ -64,15 +42,10 @@ impl ArgvPassthrough {
 /// binary's cargo features, which only the binary knows, so it spawns its own
 /// before `run` (see [`LaunchPlugin`]).
 fn load_entry(world: &mut World) {
-	// the binary consumes only its own args here; the loaded tree re-parses argv.
-	let args = CliArgs::parse_env();
-	// whether those args belong to a CHILD program this process is only hosting,
-	// declared by whichever crate owns such a command.
-	let forwards_argv = world
-		.get_resource::<ArgvPassthrough>()
-		.is_some_and(|passthrough| passthrough.forwards(&args));
 	// the process config, parsed strictly once: entry resolution and the build
 	// both read it, and a malformed knob fails the launch rather than warning.
+	// A command running another program takes that program's flags after a
+	// `--`, so none of them is read here.
 	let config = match BootstrapConfig::from_env() {
 		Ok(config) => config,
 		Err(err) => {
@@ -82,38 +55,23 @@ fn load_entry(world: &mut World) {
 		}
 	};
 	world.run_async_local(async move |world: AsyncWorld| {
-		// the wasm runner forwards the *module's* flags on this same argv, so a
-		// `beet run-wasm <module> --entry=<wasm-entry> --package=fs ...` invocation
-		// carries a `--entry`/`--package` meant for the wasm module, not this native
-		// runner. When acting as the runner ([`ArgvPassthrough`]), drop
-		// them and discover the workspace command entry; the `{RunWasm}` route
-		// forwards the module's own config on via `ChildProcess::with_bootstrap`.
-		let (package_uri, replica, entry) = match forwards_argv {
-			true => (None, None, None),
-			false => (
-				config.package.as_ref(),
-				config.replica.as_ref(),
-				config.entry.as_deref(),
-			),
-		};
 		// a browser resolves exactly as every other runtime: its served page's
 		// bootstrap named an http package store, which replicates into IndexedDB.
-		let resolved =
-			match entry_build::resolve_entry(package_uri, replica, entry)
-				.await
-				.and_then(|resolved| {
-					resolved.pinned(match forwards_argv {
-						true => None,
-						false => config.package_cid.as_ref(),
-					})
-				}) {
-				Ok(resolved) => resolved,
-				Err(err) => {
-					error!("{err}");
-					world.write_message(AppExit::error()).await;
-					return;
-				}
-			};
+		let resolved = match entry_build::resolve_entry(
+			config.package.as_ref(),
+			config.replica.as_ref(),
+			config.entry.as_deref(),
+		)
+		.await
+		.and_then(|resolved| resolved.pinned(config.package_cid.as_ref()))
+		{
+			Ok(resolved) => resolved,
+			Err(err) => {
+				error!("{err}");
+				world.write_message(AppExit::error()).await;
+				return;
+			}
+		};
 		if let Err(err) = launch(&world, &config, resolved).await {
 			error!("{err}");
 			world.write_message(AppExit::error()).await;

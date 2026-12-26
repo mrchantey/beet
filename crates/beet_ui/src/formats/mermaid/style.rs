@@ -170,6 +170,8 @@ mod test {
 	/// rule the svg's `var(--diagram-node-fill)` then reads.
 	#[beet_core::test]
 	fn a_page_repaints_its_diagrams() {
+		// a token is named once a world installs the style system
+		let _world = MaterialStylePlugin::world();
 		let rule =
 			InlineTokens::parse("{diagram-node-fill:$token:TertiaryContainer}")
 				.unwrap()

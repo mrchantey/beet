@@ -34,6 +34,10 @@ pub struct SessionThemeParams {
 /// beet --server=tui --color-scheme=light --theme.primary=#ff0000
 /// ssh -t <host> '/docs?theme.primary=%23ff0000'
 /// ```
+///
+/// A web page's url sets the same keys, `/docs?theme.primary=%23ff0000`, worn
+/// by the page whichever runtime renders it ([`css`](Self::css)) and stored
+/// nowhere: the next page opened without them shows its own.
 pub struct SessionTheme;
 
 impl SessionTheme {
@@ -78,6 +82,42 @@ impl SessionTheme {
 			);
 		}
 		fields.xok()
+	}
+
+	/// The theme a page's url sets over the one it is served in, ie
+	/// `?theme.primary=%23ff0000`, `None` where it sets no key. The scheme
+	/// is the page body's ([`PageClasses`]).
+	///
+	/// ## Errors
+	/// Errors when a key is malformed, ie a color no spelling parses.
+	pub fn of_url(
+		params: &RequestParams,
+		registry: &AppTypeRegistry,
+	) -> Result<Option<UserTheme>> {
+		let mut fields = Self::seed(params, registry)?;
+		fields.remove("scheme");
+		(!fields.is_empty())
+			.then(|| UserTheme::new(Value::Map(fields)))
+			.xok()
+	}
+
+	/// The css laying the theme `params` sets over a page's sheet baked in
+	/// `theme`, `None` where it changes no tone.
+	///
+	/// ## Errors
+	/// Errors as [`of_url`](Self::of_url) does.
+	pub fn css(
+		params: &RequestParams,
+		theme: &Theme,
+		registry: &AppTypeRegistry,
+	) -> Result<Option<String>> {
+		let Some(user) = Self::of_url(params, registry)? else {
+			return Ok(None);
+		};
+		let laid = user.lay(theme, &registry.read())?;
+		ThemeTones::new(&laid)
+			.css_over(&ThemeTones::new(theme))
+			.xok()
 	}
 
 	/// `url` without the scheme and theme keys a session's request seeds
@@ -155,6 +195,29 @@ mod test {
 		theme.scheme.xpect_eq(ColorScheme::Light);
 		theme.primary.xpect_eq(Some(red()));
 		seed(&world, "server=tui").unwrap().is_empty().xpect_true();
+	}
+
+	/// A url's keys declare the tones they change over the page's own and no
+	/// other, and one setting none declares nothing.
+	#[beet_core::test]
+	fn a_url_lays_its_keys_over_the_page() {
+		let world = RouterPlugin::world();
+		let css = |query: &str| {
+			SessionTheme::css(
+				&RequestParams::parse_query(query),
+				&Theme::default(),
+				world.resource::<AppTypeRegistry>(),
+			)
+			.unwrap()
+		};
+		css("color-scheme=light").xpect_none();
+		let tone = |palette| ThemeTones::variable(palette, 40).to_string();
+		css("theme.primary=%23ff0000")
+			.unwrap()
+			.xpect_starts_with(":root{")
+			.xpect_contains(&format!("{}:", tone(ThemePalette::Primary)))
+			.xnot()
+			.xpect_contains(&format!("{}:", tone(ThemePalette::Error)));
 	}
 
 	/// A malformed key is refused by name, as a request is.

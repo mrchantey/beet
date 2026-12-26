@@ -18,13 +18,13 @@ pub struct ClientIoPlugin;
 
 impl Plugin for ClientIoPlugin {
 	fn build(&self, app: &mut App) {
-		app.install(ClientIoEvent::<StoreChange>::default())
+		app.init_resource::<ClientIoEvents>()
+			.install(ClientIoEvent::<StoreChange>::from_server())
 			.add_observer(send_client_io_messages)
 			.add_observer(receive_client_io_messages)
 			.add_observer(feed_watched_stores);
 		#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 		app.init_resource::<UnsentStoreChanges>()
-			.add_observer(adopt_client_io_socket)
 			.add_observer(broadcast_store_changes)
 			.add_systems(
 				Update,
@@ -39,8 +39,8 @@ impl Plugin for ClientIoPlugin {
 
 /// A server's channel to its clients: each client connected over
 /// [`ClientIo::PATH`] is a child [`Socket`], so the channel's children are
-/// its live client registry. [`ClientIoBroadcast`] on it messages every
-/// client, and a message a client sends is received here.
+/// its live client registry. [`ClientIoSend`] on it messages every
+/// client, on a child that client alone, and a message a client sends is received here.
 ///
 /// Spawned by the first client to connect, beside the entry rather than under
 /// it, so a client outlives an entry reloading under it.
@@ -49,24 +49,37 @@ pub struct ClientIo;
 
 /// A runtime's connection to a server's [`ClientIo`] channel, kept open
 /// through a [`PersistentSocket`] that redials a restarted server.
-/// [`ClientIoBroadcast`] on it messages the server, and a message the server
+/// [`ClientIoSend`] on it messages the server, and a message the server
 /// sends is received here.
 #[derive(Debug, Default, Clone, Component)]
 pub struct ClientIoConnection;
 
-/// A message to the other side of a channel, a `$type` tagged value: on a
-/// [`ClientIo`] to every connected client, on a [`ClientIoConnection`] to its
-/// server.
+/// Who a client of a [`ClientIo`] is, beside its socket: the request that
+/// opened it, its cookies among its headers, and the route it opened. What a
+/// client asks is judged by this, since its messages prove nothing.
+#[derive(Debug, Clone, Component)]
+pub struct ClientIoClient {
+	/// The upgrade request, as the server read it.
+	pub request: RequestParts,
+	/// The route joined through.
+	pub route: Entity,
+}
+
+/// A message to the other side of a channel, a `$type` tagged value, its
+/// target saying who hears it: a [`ClientIo`] every connected client, one of
+/// its clients that client alone, and a [`ClientIoConnection`] its server.
+/// Any other target is an error.
 ///
-/// Every message is parsed where it arrives through [`LexiconParsers`] onto a
+/// A message is parsed where it arrives through [`LexiconParsers`] onto a
 /// fresh entity under the socket it arrived on, so dispatch needs nothing of
 /// its own: a scene body message (`org.beet.scene#body`) loads that scene
-/// there, and an event registered as a [`ClientIoEvent`] triggers on the
-/// channel. A def nothing registered is ignored with a `debug!`.
+/// there, and an event registered as a [`ClientIoEvent`] triggers on that
+/// socket. A def nothing registered is ignored with a `debug!`, and so is all
+/// a client sends but the events registered as a client's.
 #[derive(Debug, Clone, EntityTargetEvent)]
-pub struct ClientIoBroadcast(pub OpenUnion);
+pub struct ClientIoSend(pub OpenUnion);
 
-impl ClientIoBroadcast {
+impl ClientIoSend {
 	/// `value` as the member of its def.
 	///
 	/// ## Errors
@@ -110,25 +123,44 @@ impl ClientIo {
 	}
 }
 
-/// Observer: send a [`ClientIoBroadcast`] to every client of a
-/// [`ClientIo`], or the server of a [`ClientIoConnection`].
+/// Which end of a channel a socket is.
+#[derive(SystemParam)]
+pub(crate) struct ClientIoSockets<'w, 's> {
+	channels: Query<'w, 's, Option<&'static Children>, With<ClientIo>>,
+	connections: Query<'w, 's, (), With<ClientIoConnection>>,
+	parents: Query<'w, 's, &'static ChildOf>,
+}
+
+impl ClientIoSockets<'_, '_> {
+	/// Who the socket hears from, `None` for one of no channel.
+	fn sender(&self, socket: Entity) -> Option<ClientIoSender> {
+		if self.connections.contains(socket) {
+			return Some(ClientIoSender::Server);
+		}
+		self.parents
+			.get(socket)
+			.is_ok_and(|parent| self.channels.contains(parent.parent()))
+			.then_some(ClientIoSender::Client)
+	}
+}
+
+/// Observer: send a [`ClientIoSend`] to whom its target says.
 pub(crate) fn send_client_io_messages(
-	ev: On<ClientIoBroadcast>,
-	children: Query<&Children, With<ClientIo>>,
-	connections: Query<(), With<ClientIoConnection>>,
+	ev: On<ClientIoSend>,
+	sockets: ClientIoSockets,
 	mut commands: Commands,
 ) -> Result {
 	let target = ev.target();
 	let message = ClientIo::encode(&ev.event().0)?;
-	let sockets = match connections.contains(target) {
-		true => vec![target],
-		false => children
-			.get(target)
-			.into_iter()
-			.flat_map(|children| children.iter())
-			.collect(),
+	let heard = match sockets.channels.get(target) {
+		Ok(clients) => clients.map(|all| all.to_vec()).unwrap_or_default(),
+		Err(_) if sockets.sender(target).is_some() => vec![target],
+		Err(_) => bevybail!(
+			"{target} is no `ClientIo`, client of one or \
+			 `ClientIoConnection`, so nobody hears its message"
+		),
 	};
-	for socket in sockets {
+	for socket in heard {
 		commands
 			.entity(socket)
 			.trigger_target(MessageSend(message.clone()));
@@ -139,12 +171,13 @@ pub(crate) fn send_client_io_messages(
 /// Observer: parse a text frame arriving on a client of a [`ClientIo`] or on
 /// a [`ClientIoConnection`] onto a fresh entity under the socket it arrived
 /// on, through [`LexiconParsers`]; an entity the parse left holding nothing,
-/// or a def nothing registered, is despawned.
+/// or a def nothing registered, is despawned. A client is anyone who
+/// connected, so what it sends is read only as the events registered as a
+/// client's, and a frame that does not read is its own failure.
 pub(crate) fn receive_client_io_messages(
 	ev: On<MessageRecv>,
-	parents: Query<&ChildOf>,
-	channels: Query<(), With<ClientIo>>,
-	connections: Query<(), With<ClientIoConnection>>,
+	sockets: ClientIoSockets,
+	events: Res<ClientIoEvents>,
 	mut commands: Commands,
 ) -> Result {
 	let socket = ev.original_target();
@@ -152,31 +185,44 @@ pub(crate) fn receive_client_io_messages(
 	if ev.target() != socket {
 		return Ok(());
 	}
-	let joined = connections.contains(socket)
-		|| parents
-			.get(socket)
-			.is_ok_and(|parent| channels.contains(parent.parent()));
-	let Message::Text(text) = ev.event().inner() else {
+	let (Some(sender), Message::Text(text)) =
+		(sockets.sender(socket), ev.event().inner())
+	else {
 		return Ok(());
 	};
-	if !joined {
+	let message = match (ClientIo::decode(text), sender) {
+		(Ok(message), _) => message,
+		(Err(err), ClientIoSender::Server) => return Err(err),
+		(Err(err), ClientIoSender::Client) => {
+			debug!("a client's message was not read: {err}");
+			return Ok(());
+		}
+	};
+	if !events.accepts(message.r#type(), sender) {
+		debug!("a `{}` is not a {sender:?}'s to send", message.r#type());
 		return Ok(());
 	}
-	let message = ClientIo::decode(text)?;
 	commands.queue(move |world: &mut World| -> Result {
 		let Ok(socket) = world.get_entity(socket).map(|entity| entity.id())
 		else {
 			return Ok(());
 		};
 		let mut entity = world.spawn(ChildOf(socket));
-		LexiconParsers::parse(&mut entity, &message, None)?;
-		// an event, or a def ignored, leaves nothing to keep
-		if entity.contains::<UnknownLexicon>()
+		let parsed = LexiconParsers::parse(&mut entity, &message, None);
+		// an event, a def ignored or a failure leaves nothing to keep
+		if parsed.is_err()
+			|| entity.contains::<UnknownLexicon>()
 			|| entity.archetype().components().len() <= 1
 		{
 			entity.despawn();
 		}
-		Ok(())
+		match (parsed, sender) {
+			(Err(err), ClientIoSender::Client) => {
+				debug!("a client's message was not read: {err}");
+				Ok(())
+			}
+			(parsed, _) => parsed.map(|_| ()),
+		}
 	});
 	Ok(())
 }
@@ -211,12 +257,12 @@ mod test {
 	}
 
 	/// The `$type` tagged json a message travels in.
-	fn frame(message: &ClientIoBroadcast) -> Message {
+	fn frame(message: &ClientIoSend) -> Message {
 		Message::text(Value::from(message.0.clone()).to_json_string())
 	}
 
-	fn change() -> ClientIoBroadcast {
-		ClientIoBroadcast::new(&StoreChange {
+	fn change() -> ClientIoSend {
+		ClientIoSend::new(&StoreChange {
 			path: fwd_path!("routes/index.md"),
 			kind: BlobEventKind::Changed,
 		})
@@ -237,6 +283,87 @@ mod test {
 		one.get().xpect_eq(vec![frame(&change())]);
 		two.get().xpect_eq(vec![frame(&change())]);
 		stranger.get().xpect_empty();
+	}
+
+	/// What a client asks of its server, its answer told apart from
+	/// another's.
+	#[derive(
+		Debug,
+		Clone,
+		PartialEq,
+		Serialize,
+		Deserialize,
+		LexiconDef,
+		EntityTargetEvent,
+	)]
+	#[lexicon_def(def = "com.example.ask")]
+	struct Ask {
+		word: String,
+	}
+
+	/// A message to one client reaches it alone, and an entity of no channel is
+	/// nobody's to send to.
+	#[beet_core::test]
+	fn sends_to_one_client() {
+		let mut world = world();
+		let channel = world.spawn(ClientIo).id();
+		let (client, one) = socket(&mut world, channel);
+		let (_, two) = socket(&mut world, channel);
+		world.entity_mut(client).trigger_target(change());
+		world.flush();
+		one.get().xpect_eq(vec![frame(&change())]);
+		two.get().xpect_empty();
+		let stranger = world.spawn_empty().id();
+		world
+			.run_system_once(move |sockets: ClientIoSockets| {
+				(
+					sockets.sender(stranger).is_some(),
+					sockets.sender(client).is_some(),
+				)
+			})
+			.unwrap()
+			.xpect_eq((false, true));
+	}
+
+	/// A client's event is heard on the client that sent it, while an event only a server sends, a scene and a frame that does not
+	/// read leave nothing.
+	#[beet_core::test]
+	fn a_client_sends_only_a_clients_events() {
+		let mut app = App::new();
+		app.add_plugins((AsyncPlugin::default(), RouterPlugin))
+			.install(ClientIoEvent::<Ask>::from_client());
+		let world = app.world_mut();
+		let heard = Store::<Vec<(Entity, String)>>::default();
+		let captor = heard.clone();
+		let changed = Store::<Vec<Entity>>::default();
+		let changes = changed.clone();
+		world.add_observer(move |ev: On<StoreChange>| {
+			changes.push(ev.target());
+		});
+		world.add_observer(move |ev: On<Ask>| {
+			captor.push((ev.target(), ev.event().word.clone()));
+		});
+		let channel = world.spawn(ClientIo).id();
+		let (_, _) = socket(world, channel);
+		let (client, _) = socket(world, channel);
+		let ask = ClientIoSend::new(&Ask { word: "hi".into() }).unwrap();
+		let body = BsxParser::body(world, "<h1>hello</h1>").unwrap();
+		let scene = ClientIoSend(
+			OpenUnion::new(SceneBody::DEF, body.to_value().unwrap()).unwrap(),
+		);
+		for sent in [
+			frame(&ask),
+			frame(&change()),
+			frame(&scene),
+			Message::text("not json"),
+			Message::text(r#"{"$type":"com.example.ask","word":1}"#),
+		] {
+			world.entity_mut(client).trigger_target(MessageRecv(sent));
+			world.flush();
+		}
+		heard.get().xpect_eq(vec![(client, "hi".to_string())]);
+		changed.get().xpect_empty();
+		world.entity(client).contains::<Children>().xpect_false();
 	}
 
 	/// A message arriving as an event's def triggers that event on the
@@ -274,7 +401,7 @@ mod test {
 			OpenUnion::new(def_id!("com.example.ping"), value!({})).unwrap();
 		world
 			.entity_mut(client)
-			.trigger_target(MessageRecv(frame(&ClientIoBroadcast(unknown))));
+			.trigger_target(MessageRecv(frame(&ClientIoSend(unknown))));
 		world.flush();
 		world.entity(client).contains::<Children>().xpect_false();
 	}
@@ -285,7 +412,7 @@ mod test {
 		let mut world = world();
 		let connection = world.spawn(ClientIoConnection).id();
 		let body = BsxParser::body(&world, "<h1>hello</h1>").unwrap();
-		let message = ClientIoBroadcast(
+		let message = ClientIoSend(
 			OpenUnion::new(SceneBody::DEF, body.to_value().unwrap()).unwrap(),
 		);
 		world

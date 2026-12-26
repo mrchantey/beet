@@ -582,7 +582,7 @@ impl AccountCopy {
 		{
 			before = speaking.end(&directory, key, &did).await?;
 		}
-		let host = AccountMove::describe_host(&did, url).await?;
+		let host = XrpcPds::host_did(url).await?;
 		if AccountMove::is_known(&did, url).await? {
 			let is_named = before.is_at(url);
 			let arrived =

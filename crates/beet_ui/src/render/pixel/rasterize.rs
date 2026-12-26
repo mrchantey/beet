@@ -1,5 +1,7 @@
 use super::*;
 use crate::prelude::BitmapFace;
+use crate::prelude::PixelFrame;
+use crate::render::text_ext;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::IVec2;
@@ -71,7 +73,7 @@ impl<'a> Canvas<'a> {
 			Primitive::Rect { rect, radii, color } => {
 				scratch.commands.clear();
 				add_rounded_rect(&mut scratch.commands, *rect, *radii);
-				self.cover(region, Fill::NonZero.into(), None, *color, scratch);
+				self.cover(region, Fill::NonZero, *color, scratch);
 			}
 			Primitive::Ring {
 				outer,
@@ -83,7 +85,7 @@ impl<'a> Canvas<'a> {
 				scratch.commands.clear();
 				add_rounded_rect(&mut scratch.commands, *outer, *outer_radii);
 				add_rounded_rect(&mut scratch.commands, *inner, *inner_radii);
-				self.cover(region, Fill::EvenOdd.into(), None, *color, scratch);
+				self.cover(region, Fill::EvenOdd, *color, scratch);
 			}
 			Primitive::Glyphs {
 				origin,
@@ -98,21 +100,11 @@ impl<'a> Canvas<'a> {
 				style,
 				color,
 			} => {
-				scratch.commands.clear();
-				scratch.commands.extend_from_slice(commands);
-				let style = match style {
-					PathStyle::Fill(fill) => Style::Fill(*fill),
-					PathStyle::Stroke(width) => {
-						Style::Stroke(zeno::Stroke::new(*width))
-					}
-				};
-				self.cover(
-					region,
-					style,
-					Some(to_transform(transform)),
-					*color,
-					scratch,
-				);
+				scratch.cover_path(region, commands, transform, *style);
+				self.blend_coverage(region, *color, scratch);
+			}
+			Primitive::Image { rect, frame } => {
+				self.image(region, *rect, frame);
 			}
 		}
 	}
@@ -158,29 +150,30 @@ impl<'a> Canvas<'a> {
 	}
 
 	/// Blend `color` over `region` through the coverage of the path in
-	/// `scratch.commands` drawn in `style`, placed by `transform`.
+	/// `scratch.commands` filled by `fill`.
 	fn cover(
 		&mut self,
 		region: IRect,
-		style: Style,
-		transform: Option<zeno::Transform>,
+		fill: Fill,
 		color: Rgba8,
 		scratch: &mut PaintScratch,
 	) {
-		let size = region.size().as_uvec2();
-		scratch.coverage.clear();
-		scratch.coverage.resize((size.x * size.y) as usize, 0);
-		// the mask's first pixel is the region's corner on the surface
-		Mask::with_scratch(&scratch.commands, &mut scratch.paths)
-			.style(style)
-			.transform(transform)
-			.size(size.x, size.y)
-			.offset((-region.min.as_vec2()).to_array())
-			.render_into(&mut scratch.coverage, None);
-		for row in 0..size.y as i32 {
-			for column in 0..size.x as i32 {
+		scratch.cover(region, fill.into(), None);
+		self.blend_coverage(region, color, scratch);
+	}
+
+	/// Blend `color` over `region` through the coverage `scratch` holds of it.
+	fn blend_coverage(
+		&mut self,
+		region: IRect,
+		color: Rgba8,
+		scratch: &PaintScratch,
+	) {
+		let size = region.size();
+		for row in 0..size.y {
+			for column in 0..size.x {
 				let coverage =
-					scratch.coverage[(row * size.x as i32 + column) as usize];
+					scratch.coverage[(row * size.x + column) as usize];
 				if coverage > 0 {
 					self.blend(
 						region.min.x + column,
@@ -189,6 +182,19 @@ impl<'a> Canvas<'a> {
 						coverage,
 					);
 				}
+			}
+		}
+	}
+
+	/// Draw `frame` over `rect`, within `region`.
+	fn image(&mut self, region: IRect, rect: IRect, frame: &PixelFrame) {
+		if frame.size().cmpeq(UVec2::ZERO).any() {
+			return;
+		}
+		for y in region.min.y..region.max.y {
+			for x in region.min.x..region.max.x {
+				let color = picture_color(frame, rect, IVec2::new(x, y));
+				self.blend(x, y, color, 255);
 			}
 		}
 	}
@@ -205,20 +211,111 @@ impl<'a> Canvas<'a> {
 	) {
 		let multiple = multiple.max(1) as i32;
 		let cell = face.glyph_size().as_ivec2() * multiple;
-		for (column, ch) in text.chars().enumerate() {
+		for (ch, column, columns) in text_ext::place_chars(text) {
+			let Some(glyph) = face.glyph(ch, columns) else {
+				continue;
+			};
 			let corner = origin + IVec2::new(column as i32 * cell.x, 0);
-			let glyph =
-				IRect::from_corners(corner, corner + cell).intersect(region);
-			for y in glyph.min.y..glyph.max.y {
-				for x in glyph.min.x..glyph.max.x {
-					let at = (IVec2::new(x, y) - corner) / multiple;
-					if face.inks(ch, at.x as u32, at.y as u32) {
+			let size = IVec2::new(columns.max(1) as i32, 1) * cell;
+			let cells =
+				IRect::from_corners(corner, corner + size).intersect(region);
+			for y in cells.min.y..cells.max.y {
+				for x in cells.min.x..cells.max.x {
+					let pixel = (IVec2::new(x, y) - corner) / multiple;
+					if glyph.inks(pixel.x as u32, pixel.y as u32) {
 						self.blend(x, y, color, 255);
 					}
 				}
 			}
 		}
 	}
+}
+
+impl PaintScratch {
+	/// The coverage of a [`Primitive::Path`] over `region`, one value a pixel
+	/// row by row.
+	pub fn cover_path(
+		&mut self,
+		region: IRect,
+		commands: &[Command],
+		transform: &[f32; 6],
+		style: PathStyle,
+	) -> &[u8] {
+		self.commands.clear();
+		self.commands.extend_from_slice(commands);
+		let style = match style {
+			PathStyle::Fill(fill) => Style::Fill(fill),
+			PathStyle::Stroke(width) => Style::Stroke(zeno::Stroke::new(width)),
+		};
+		self.cover(region, style, Some(to_transform(transform)));
+		&self.coverage
+	}
+
+	/// Cover `region` by the path in `commands` drawn in `style`, placed by
+	/// `transform`.
+	fn cover(
+		&mut self,
+		region: IRect,
+		style: Style,
+		transform: Option<zeno::Transform>,
+	) {
+		let size = region.size().as_uvec2();
+		self.coverage.clear();
+		self.coverage.resize((size.x * size.y) as usize, 0);
+		// the mask's first pixel is the region's corner on the surface
+		Mask::with_scratch(&self.commands, &mut self.paths)
+			.style(style)
+			.transform(transform)
+			.size(size.x, size.y)
+			.offset((-region.min.as_vec2()).to_array())
+			.render_into(&mut self.coverage, None);
+	}
+}
+
+/// The color a surface shows at `position` of `frame` drawn over `rect`: the
+/// mean of the pixels it covers where the frame is larger, and the one it
+/// falls in where it is smaller, so a picture scaled up stays crisp.
+pub(crate) fn picture_color(
+	frame: &PixelFrame,
+	rect: IRect,
+	position: IVec2,
+) -> Rgba8 {
+	let (size, extent) = (frame.size(), rect.size().as_uvec2());
+	let within = (position - rect.min).as_uvec2();
+	if size == extent {
+		return Rgba8(frame.pixel(within));
+	}
+	let start = within * size / extent;
+	let end = ((within + UVec2::ONE) * size / extent).max(start + UVec2::ONE);
+	mean_color(frame, start, end)
+}
+
+/// The mean of the pixels of `frame` from `start` to before `end`, each
+/// weighed by its opacity so what is transparent lends no color.
+fn mean_color(frame: &PixelFrame, start: UVec2, end: UVec2) -> Rgba8 {
+	if end - start == UVec2::ONE {
+		return Rgba8(frame.pixel(start));
+	}
+	let mut sums = [0u64; 4];
+	for y in start.y..end.y {
+		for x in start.x..end.x {
+			let [red, green, blue, alpha] =
+				frame.pixel(UVec2::new(x, y)).map(u64::from);
+			sums[0] += red * alpha;
+			sums[1] += green * alpha;
+			sums[2] += blue * alpha;
+			sums[3] += alpha;
+		}
+	}
+	let [red, green, blue, alpha] = sums;
+	if alpha == 0 {
+		return Rgba8([0; 4]);
+	}
+	let count = (end - start).as_u64vec2().element_product();
+	Rgba8(
+		[red / alpha, green / alpha, blue / alpha, alpha / count]
+			.map(|channel| channel as u8),
+	)
 }
 
 /// Add `rect` to `commands`, its corners rounded by `radii` clockwise from the
@@ -228,13 +325,17 @@ pub(crate) fn add_rounded_rect(
 	rect: IRect,
 	radii: [f32; 4],
 ) {
-	let rect = rect.as_rect();
-	let limit = rect.size().min_element().max(0.) / 2.;
 	add_elliptic_rect(
 		commands,
-		rect,
-		radii.map(|radius| Vec2::splat(radius.clamp(0., limit))),
+		rect.as_rect(),
+		hold_radii(radii, rect).map(Vec2::splat),
 	);
+}
+
+/// The corner `radii` of `rect`, each held within half its shorter side.
+pub(crate) fn hold_radii(radii: [f32; 4], rect: IRect) -> [f32; 4] {
+	let limit = rect.size().min_element().max(0) as f32 / 2.;
+	radii.map(|radius| radius.clamp(0., limit))
 }
 
 /// Add `rect` to `commands`, each corner a quarter ellipse of its radii in

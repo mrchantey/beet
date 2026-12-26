@@ -1,10 +1,10 @@
 //! Terminal input to bevy input bridge.
 //!
 //! Translates the [`InputParser`]'s [`TerminalEvent`]s into bevy's own input
-//! messages ([`KeyboardInput`], [`MouseButtonInput`], [`CursorMoved`],
-//! [`MouseWheel`]) so the whole world and the future native renderer consume one
-//! unified input path with zero terminal awareness. The terminal host entity
-//! doubles as the `window` surface on every emitted event.
+//! messages ([`KeyboardInput`], and the mouse's by a [`PointerWriter`]), and a
+//! paste is one press of a key, so everything reads one unified input path with
+//! zero terminal awareness. The terminal host entity doubles as the `window`
+//! surface on every emitted event.
 //!
 //! Terminal input is a stream of discrete keystrokes/clicks with no separate
 //! key-up, so each key emits a paired Pressed+Released within the frame: the
@@ -12,32 +12,26 @@
 //! and `just_pressed`, the Released keeps `ButtonInput` from latching keys down.
 
 use super::*;
+use crate::input::PointerWriter;
+use crate::input::paste_inputs;
 use beet_core::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
 use bevy::input::keyboard::KeyboardInput;
-use bevy::input::mouse::MouseButtonInput;
 use bevy::input::mouse::MouseScrollUnit;
 use bevy::input::mouse::MouseWheel;
 use bevy::input::touch::TouchPhase;
-use bevy::math::Vec2;
-use bevy::window::CursorMoved;
-
-/// How many lines one mouse-wheel notch scrolls (mirrors the old TUI constant).
-const WHEEL_LINES: f32 = 3.;
 
 /// ECS system: read each terminal's parsed input and emit bevy input messages.
 ///
 /// Replaces the old `TerminalEvent`-trigger path: keys become [`KeyboardInput`],
-/// mouse buttons [`MouseButtonInput`], motion [`CursorMoved`], wheel
-/// [`MouseWheel`], and a resize reallocates the host [`DoubleBuffer`]. The host
-/// entity is the `window` surface for every event.
+/// the mouse what a window's pointer writes ([`PointerWriter`]), and a resize
+/// reallocates the host [`DoubleBuffer`]. The host entity is the `window`
+/// surface for every event.
 pub(crate) fn terminal_input_bridge(
 	mut keyboard: MessageWriter<KeyboardInput>,
-	mut mouse_button: MessageWriter<MouseButtonInput>,
-	mut cursor: MessageWriter<CursorMoved>,
-	mut wheel: MessageWriter<MouseWheel>,
+	mut pointer: PointerWriter,
 	mut query: Populated<(Entity, &mut Terminal, Option<&mut DoubleBuffer>)>,
 ) -> Result {
 	for (surface, mut terminal, mut buffer) in query.iter_mut() {
@@ -49,35 +43,18 @@ pub(crate) fn terminal_input_bridge(
 					}
 				}
 				TerminalEvent::Mouse(mouse) => {
-					emit_mouse(
-						mouse,
-						surface,
-						&mut mouse_button,
-						&mut cursor,
-						&mut wheel,
-					);
+					emit_mouse(mouse, surface, &mut pointer);
 				}
 				TerminalEvent::Paste(text) => {
-					// paste has no first-class bevy event; replay it as a character
-					// stream so a focused input receives it (documented choice).
-					for ch in text.chars() {
-						for input in keyboard_inputs(
-							KeyPress::with_char(
-								char_to_keycode(ch),
-								KeyModifier::empty(),
-								Some(ch),
-							),
-							surface,
-						) {
-							keyboard.write(input);
-						}
-					}
+					keyboard.write_batch(paste_inputs(&text, surface));
 				}
 				TerminalEvent::Resize(size) => {
 					if let Some(buffer) = buffer.as_mut() {
 						buffer.resize(size);
 					}
 				}
+				// never asked for
+				TerminalEvent::Focused(_) => {}
 				TerminalEvent::Unsupported(_) => {}
 			}
 		}
@@ -216,46 +193,27 @@ fn modifier_key(code: KeyCode) -> Key {
 	}
 }
 
-/// Emit the bevy messages for one terminal mouse event: a [`CursorMoved`] for the
-/// new position plus, per kind, a [`MouseButtonInput`] (press/release) or a
-/// [`MouseWheel`] (scroll). Motion-only events emit just the cursor move.
-fn emit_mouse(
-	mouse: MouseEvent,
-	window: Entity,
-	button: &mut MessageWriter<MouseButtonInput>,
-	cursor: &mut MessageWriter<CursorMoved>,
-	wheel: &mut MessageWriter<MouseWheel>,
-) {
+/// Emit the bevy messages for one terminal mouse event: a move to the new
+/// position plus, per kind, a button pressed or released or a [`MouseWheel`]
+/// (scroll). Motion-only events emit just the move.
+fn emit_mouse(mouse: MouseEvent, window: Entity, pointer: &mut PointerWriter) {
 	// the surface is a 1:1 cell grid, so cell coordinates cast straight to pixels.
-	let position = Vec2::new(mouse.position.x as f32, mouse.position.y as f32);
-	cursor.write(CursorMoved {
-		window,
-		position,
-		delta: None,
-	});
+	pointer.moved(window, mouse.position.as_vec2());
 	match mouse.kind {
-		MouseEventKind::Press(b) => {
-			button.write(MouseButtonInput {
-				button: b,
-				state: ButtonState::Pressed,
-				window,
-			});
+		MouseEventKind::Press(button) => {
+			pointer.button(window, button, ButtonState::Pressed);
 		}
-		MouseEventKind::Release(b) => {
-			button.write(MouseButtonInput {
-				button: b,
-				state: ButtonState::Released,
-				window,
-			});
+		MouseEventKind::Release(button) => {
+			pointer.button(window, button, ButtonState::Released);
 		}
 		MouseEventKind::Scroll(dir) => {
 			let (x, y) = match dir {
-				ScrollDirection::Up => (0., WHEEL_LINES),
-				ScrollDirection::Down => (0., -WHEEL_LINES),
-				ScrollDirection::Left => (-WHEEL_LINES, 0.),
-				ScrollDirection::Right => (WHEEL_LINES, 0.),
+				ScrollDirection::Up => (0., 1.),
+				ScrollDirection::Down => (0., -1.),
+				ScrollDirection::Left => (-1., 0.),
+				ScrollDirection::Right => (1., 0.),
 			};
-			wheel.write(MouseWheel {
+			pointer.wheel(MouseWheel {
 				unit: MouseScrollUnit::Line,
 				x,
 				y,
@@ -263,16 +221,18 @@ fn emit_mouse(
 				phase: TouchPhase::Moved,
 			});
 		}
-		// motion/drag: the cursor move above is the whole signal
+		// motion/drag: the move above is the whole signal
 		MouseEventKind::Move | MouseEventKind::Drag(_) => {}
 	}
 }
 
 /// ECS system: resize a [`StdioTerminal`]'s [`DoubleBuffer`] to the real tty size
-/// when it changes, the cross-platform stand-in for a `SIGWINCH` handler.
+/// when it changes.
 ///
 /// Polls `terminal_ext::size()` each frame and reallocates on a change, forcing a
-/// full repaint. Only [`StdioTerminal`]s are polled, and the system is skipped
+/// full repaint. A resting runtime is woken for one by `terminal_ext::on_resize`,
+/// which only unix announces, so elsewhere it shows by the runner's heartbeat.
+/// Only [`StdioTerminal`]s are polled, and the system is skipped
 /// while there are none; a [`ChannelTerminal`] has a fixed, caller-controlled
 /// size (and is resized via `DoubleBuffer::resize` directly in tests), so it is
 /// left alone.
@@ -339,6 +299,7 @@ mod test {
 	use crate::prelude::*;
 	use crate::render::charcell::test_host::TestHost;
 	use bevy::app::AppExit;
+	use bevy::input::mouse::MouseButtonInput;
 
 	/// The single pressed [`KeyboardInput`] for a logical key (the bridge emits a
 	/// matching Released too).
@@ -346,6 +307,60 @@ mod test {
 		host.messages::<KeyboardInput>()
 			.into_iter()
 			.find(|input| input.state == ButtonState::Pressed)
+	}
+
+	/// A paste is typed into the focused field whole, one of a single line
+	/// losing the breaks a `<textarea>` keeps, after what was typed before
+	/// it and ahead of what follows, and pressing no other key.
+	#[beet_core::test]
+	fn pastes_into_a_field() {
+		let pasted = |tag: &'static str| {
+			let mut host = TestHost::new();
+			host.spawn_content((Element::new("div"), children![(
+				Element::new(tag),
+				Value::str("> "),
+				Focus
+			)]));
+			host.step();
+			host.send_input(b"a\x1b[200~one\r\n\ttwo\rthree\x1b[201~z");
+			host.step();
+			host.messages::<KeyboardInput>()
+				.into_iter()
+				.filter(|input| input.state == ButtonState::Pressed)
+				.map(|input| input.key_code)
+				.collect::<Vec<_>>()
+				.xpect_eq(vec![KeyCode::KeyA, KeyCode::Paste, KeyCode::KeyZ]);
+			let world = host.app.world_mut();
+			world
+				.query_filtered::<&Value, With<Focus>>()
+				.single(world)
+				.unwrap()
+				.to_string()
+		};
+		pasted("input").xpect_eq("> aone\ttwothreez");
+		pasted("textarea").xpect_eq("> aone\n\ttwo\nthreez");
+	}
+
+	/// The control bytes past the letters are the keys printed on a keyboard.
+	#[beet_core::test]
+	fn names_the_keys_of_control_bytes() {
+		let mut host = TestHost::new();
+		host.send_input(b"\x1c\x1d\x1e\x1f");
+		host.step();
+		host.messages::<KeyboardInput>()
+			.into_iter()
+			.filter(|input| {
+				input.state == ButtonState::Pressed
+					&& input.key_code != KeyCode::ControlLeft
+			})
+			.map(|input| input.key_code)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				KeyCode::Backslash,
+				KeyCode::BracketRight,
+				KeyCode::Digit6,
+				KeyCode::Minus,
+			]);
 	}
 
 	/// A real ctrl+c byte through the full [`CharcellTuiPlugin`] pipeline on a

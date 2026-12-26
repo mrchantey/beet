@@ -145,6 +145,7 @@ fn compiler(pds: &Pds) -> PackageCompiler {
 	let mut world = crate::commands::render_world();
 	PackageCompiler::new(DocParsers::of(&mut world), pds.clone())
 		.with_directory(PdsDirectory::network_or_offline())
+		.with_lexicons(default())
 		.with_registration(CrateRegistration::primary(&mut world))
 }
 

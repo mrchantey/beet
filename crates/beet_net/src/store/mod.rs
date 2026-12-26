@@ -282,22 +282,12 @@ impl Plugin for StorePlugin {
 			.add_observer(add_watch_dir)
 			.add_observer(remove_watch_dir);
 
-		// the by-location half of schema resolution: a document naming its
-		// schema by path has that schema read out of its own store.
+		// the seeds a package holds, read out of the store onto their own
+		// entities
 		#[cfg(feature = "json")]
 		app.init_resource::<SchemaRegistry>()
 			.register_type::<SeedFile>()
-			.add_systems(
-				PreUpdate,
-				(
-					read_located_schemas
-						.run_if(located_schemas_may_be_readable),
-					// the documents a package edits: read out of the store onto
-					// their own entities, and written back on every edit.
-					read_seed_files,
-				),
-			)
-			.add_systems(PostUpdate, write_seed_files);
+			.add_systems(PreUpdate, read_seed_files);
 
 		// wasm localStorage watcher lifecycle (NonSend, owns the JS closure)
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]

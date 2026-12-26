@@ -32,7 +32,7 @@ pub struct RoutePatternQuery<'w, 's> {
 	mounts: RouteMountQuery<'w, 's>,
 }
 
-/// Who gave an entity the path it is mounted at.
+/// What is known of the path an entity is mounted at, for an error to say.
 #[derive(SystemParam)]
 struct RouteMountQuery<'w, 's> {
 	entities: &'w Entities,
@@ -45,51 +45,91 @@ struct RouteMountQuery<'w, 's> {
 }
 
 impl RouteMountQuery<'_, '_> {
-	/// Who mounted `entity`: the component requiring its [`PathPartial`],
-	/// else the `<Route>` a document wrote it as, else the [`PathPartial`]
-	/// Rust spawned it with.
+	/// What is known of the path of `entity`: the tag a document wrote it as
+	/// and where, else the entity, with whatever on it requires a path.
 	fn of(&self, entity: Entity) -> RouteMount {
-		if let Some(name) = self.requires_path(entity) {
-			return RouteMount::Component(name);
-		}
 		#[cfg(feature = "scene")]
 		if let Some(position) = self.sources.position(entity) {
-			return RouteMount::Scene(position.to_string().into());
+			return RouteMount::Written {
+				tag: self.sources.tag(entity),
+				position: position.to_string().into(),
+			};
 		}
-		RouteMount::Rust
+		RouteMount::Spawned {
+			entity,
+			requires: self.requires_path(entity),
+		}
 	}
 
-	/// The component of `entity` whose own requirement is a [`PathPartial`],
-	/// ie a `<ClientIoRoute/>`.
+	/// The component of `entity` requiring a [`PathPartial`] most directly, ie
+	/// a `ClientIoRoute`, whose own path may yet have been written over.
 	fn requires_path(&self, entity: Entity) -> Option<SmolStr> {
 		let path = self.components.component_id::<PathPartial>()?;
 		// a router requires the root of its url space, never a mount in one
 		let router = self.components.component_id::<Router>();
 		let archetype = self.entities.get_spawned(entity).ok()?.archetype_id;
-		self.archetypes
+		let requiring = self
+			.archetypes
 			.get(archetype)?
 			.iter_components()
 			.filter(|component| Some(*component) != router)
-			.filter_map(|component| self.components.get_info(component))
-			.find(|info| {
+			.filter_map(|component| {
+				Some((component, self.components.get_info(component)?))
+			})
+			.filter(|(_, info)| {
 				info.required_components()
 					.iter_ids()
 					.any(|required| required == path)
 			})
-			.map(|info| info.name().shortname().to_string().into())
+			.collect::<Vec<_>>();
+		// one requiring another of them requires a path only through it
+		requiring
+			.iter()
+			.find(|(_, info)| {
+				!info.required_components().iter_ids().any(|required| {
+					requiring.iter().any(|(other, _)| *other == required)
+				})
+			})
+			.map(|(_, info)| info.name().shortname().to_string().into())
 	}
 }
 
-/// See [`RouteMountQuery::of`].
+/// Whose path a segment is part of, see [`RouteMountQuery::of`].
 #[derive(Debug, Clone, PartialEq)]
 enum RouteMount {
-	/// A `<Route>`, written at this place in its document.
+	/// An entity a document wrote.
 	#[cfg(feature = "scene")]
-	Scene(SmolStr),
-	/// The component of this name, which mounts itself.
-	Component(SmolStr),
-	/// A [`PathPartial`] spawned in Rust.
-	Rust,
+	Written {
+		/// The tag it was written as, ie `Route`.
+		tag: Option<SmolStr>,
+		/// Where in its document.
+		position: SmolStr,
+	},
+	/// An entity no document wrote, or whose document says no place.
+	Spawned {
+		entity: Entity,
+		/// The component on it that requires a path.
+		requires: Option<SmolStr>,
+	},
+}
+
+impl core::fmt::Display for RouteMount {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		match self {
+			#[cfg(feature = "scene")]
+			Self::Written { tag, position } => match tag {
+				Some(tag) => write!(f, "`<{tag}>` at {position}"),
+				None => write!(f, "the entity at {position}"),
+			},
+			Self::Spawned { entity, requires } => {
+				write!(f, "{entity}")?;
+				match requires {
+					Some(name) => write!(f, " (`{name}` requires a path)"),
+					None => Ok(()),
+				}
+			}
+		}
+	}
 }
 
 impl RoutePatternQuery<'_, '_> {
@@ -109,7 +149,6 @@ impl RoutePatternQuery<'_, '_> {
 		}
 		let scene = partials.into_iter().rev().flat_map(|(entity, partial)| {
 			let author = SegmentAuthor::Scene {
-				entity,
 				path: partial
 					.iter()
 					.map(PathPatternSegment::to_string_annotated)
@@ -158,13 +197,11 @@ pub struct RoutePattern {
 /// Who authored a segment of a [`RoutePattern`].
 #[derive(Debug, Clone, PartialEq)]
 enum SegmentAuthor {
-	/// The scene, by the path `entity` is mounted at.
+	/// The scene, by a [`PathPartial`] on the route or above it.
 	Scene {
-		/// The entity carrying the [`PathPartial`].
-		entity: Entity,
 		/// The path it names, as authored.
 		path: SmolStr,
-		/// Who gave it that path.
+		/// Whose path it is.
 		mount: RouteMount,
 	},
 	/// The route's action of this name, by a `#[param(path)]` argument.
@@ -174,25 +211,9 @@ enum SegmentAuthor {
 impl core::fmt::Display for SegmentAuthor {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
-			Self::Scene {
-				entity,
-				path,
-				mount,
-			} => match mount {
-				#[cfg(feature = "scene")]
-				RouteMount::Scene(position) => {
-					write!(f, "`<Route path=\"{path}\">` ({position})")
-				}
-				RouteMount::Component(name) => {
-					write!(
-						f,
-						"`{path}`, where `{name}` mounts itself ({entity})"
-					)
-				}
-				RouteMount::Rust => {
-					write!(f, "`PathPartial::new(\"{path}\")` ({entity})")
-				}
-			},
+			Self::Scene { path, mount } => {
+				write!(f, "the path `{path}` of {mount}")
+			}
 			Self::Action(name) => write!(f, "the action `{name}`"),
 		}
 	}
@@ -480,20 +501,35 @@ mod test {
 	/// The error a build of `bundle` under a router raises.
 	fn build_error(bundle: impl Bundle) -> String {
 		let mut world = router_world();
-		// the observer-driven rebuild raises too, so log rather than panic
-		world.insert_resource(bevy::ecs::error::FallbackErrorHandler(
-			bevy::ecs::error::warn,
-		));
-		let router = world.spawn((Router, bundle)).flush();
-		world
-			.run_system_cached_with::<_, Result, _, _>(
-				RouteTree::rebuild,
-				router,
-			)
-			.unwrap()
-			.unwrap_err()
-			.to_string()
+		RaisedErrors::record(&mut world);
+		world.spawn((Router, bundle)).flush();
+		RaisedErrors::take_one()
 	}
+
+	/// The error a build of `markup` under a router raises.
+	#[cfg(feature = "scene")]
+	fn markup_error(markup: &str) -> String {
+		let mut world = router_world();
+		RaisedErrors::record(&mut world);
+		let registry = world.resource::<AppTypeRegistry>().clone();
+		registry.write().register::<ReadName>();
+		registry.write().register::<SelfMounted>();
+		ParseContext::new(
+			&mut world.spawn_empty(),
+			&MediaBytes::new_bsx(format!("<Router>\n{markup}</Router>")),
+		)
+		.with_path(FwdPath::new("main.bsx").unwrap())
+		.parse()
+		.unwrap();
+		world.flush();
+		RaisedErrors::take_one()
+	}
+
+	/// Requires a path, and names its own.
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component, Default)]
+	#[require(PathPartial = PathPartial::new("get/:name"))]
+	struct SelfMounted;
 
 	async fn ask(world: &mut World, router: Entity, args: &str) -> String {
 		world
@@ -685,14 +721,14 @@ mod test {
 		build_error(children![route::new("get/:name", ReadName)])
 			.xpect_contains("`/get/:name/:name`")
 			.xpect_contains("`name` is captured twice")
-			.xpect_contains("`PathPartial::new(\"get/:name\")`")
+			.xpect_contains("`:name` from the path `get/:name` of ")
 			.xpect_contains("ReadName");
 		build_error(children![(PathPartial::new(":id"), children![
 			route::new("get/:id", ReadName)
 		])])
 		.xpect_contains("`id` is captured twice")
-		.xpect_contains("`PathPartial::new(\":id\")`")
-		.xpect_contains("`PathPartial::new(\"get/:id\")`");
+		.xpect_contains("the path `:id` of ")
+		.xpect_contains("the path `get/:id` of ");
 	}
 
 	/// b) nothing follows a greedy capture.
@@ -700,7 +736,7 @@ mod test {
 	fn a_segment_after_a_greedy_capture_is_refused() {
 		build_error(children![route::new("docs/*rest", ReadName)])
 			.xpect_contains("`/docs/*rest/:name`")
-			.xpect_contains("`*rest` from `PathPartial::new(\"docs/*rest\")`")
+			.xpect_contains("`*rest` from the path `docs/*rest` of ")
 			.xpect_contains("`:name` from the action")
 			.xpect_contains("ReadName");
 	}
@@ -711,7 +747,7 @@ mod test {
 		build_error(children![route::new("docs/:lang?", ReadName)])
 			.xpect_contains("`:name` from the action")
 			.xpect_contains(
-				"required after the optional `:lang?` from `PathPartial::new(\"docs/:lang?\")`",
+				"required after the optional `:lang?` from the path `docs/:lang?` of ",
 			);
 	}
 
@@ -759,7 +795,7 @@ mod test {
 					route::new("get/:name", ReadMaybeRest),
 					RouteParams::new::<NameFlag>()
 				)]),
-				"from `PathPartial::new(\"get/:name\")`",
+				"from the path `get/:name` of ",
 				"flag: leave it out of that path and take it as `#[param(path)]` in the route's action, or name one of them otherwise",
 			),
 		] {
@@ -770,44 +806,56 @@ mod test {
 		}
 	}
 
-	/// An error names what gave the path: the place a `<Route>` is written, or
-	/// the component mounting itself.
+	/// An error names whose path it is and never guesses who gave it: the tag
+	/// a document wrote and where, whatever on it requires a path, else the
+	/// entity.
 	#[cfg(feature = "scene")]
 	#[beet_core::test]
-	fn a_refusal_names_what_mounts_the_route() {
-		/// Mounts itself at a path of its own.
-		#[derive(Default, Component)]
-		#[require(PathPartial = PathPartial::new("get/:name"))]
-		struct SelfMounted;
-
+	fn a_refusal_names_whose_path_it_is() {
+		for (markup, whose) in [
+			(
+				r#"<Route path="get/:name" {ReadName}/>"#,
+				"the path `get/:name` of `<Route>` at main.bsx:2:1",
+			),
+			// the scene's path stands over the one the component requires
+			(
+				r#"<Route path="read/:name" {SelfMounted} {ReadName}/>"#,
+				"the path `read/:name` of `<Route>` at main.bsx:2:1",
+			),
+			(
+				"<SelfMounted {ReadName}/>",
+				"the path `get/:name` of `<SelfMounted>` at main.bsx:2:1",
+			),
+		] {
+			markup_error(markup).xpect_contains(whose);
+		}
 		build_error(children![(SelfMounted, ReadName)])
-			.xpect_contains("`get/:name`, where `SelfMounted` mounts itself");
+			.xpect_contains("the path `get/:name` of ")
+			.xpect_contains("(`SelfMounted` requires a path)");
+	}
 
+	/// A capture the route's action declares is that action's own, never an
+	/// input of the document shown there.
+	#[beet_core::test]
+	fn an_actions_capture_is_no_input() {
 		let mut world = router_world();
-		world.insert_resource(bevy::ecs::error::FallbackErrorHandler(
-			bevy::ecs::error::warn,
-		));
-		world
-			.resource_mut::<AppTypeRegistry>()
-			.write()
-			.register::<ReadName>();
+		RaisedErrors::record(&mut world);
 		let router = world.spawn(Router).id();
-		ParseContext::new(
-			&mut world.entity_mut(router),
-			&MediaBytes::new_bsx(r#"<Route path="get/:name" {ReadName}/>"#),
-		)
-		.parse()
-		.unwrap();
-		world.flush();
-		world
-			.run_system_cached_with::<_, Result, _, _>(
-				RouteTree::rebuild,
-				router,
+		let mut route =
+			world.spawn((ChildOf(router), PathPartial::new("get"), ReadName));
+		ParamsScope::Route.push(
+			&mut route,
+			ParamsDeclaration::named(
+				RequestProps::NAME,
+				[ParamField::of_type::<SmolStr>("name").unwrap()],
+				false,
 			)
-			.unwrap()
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("`<Route path=\"get/:name\">` (");
+			.with_capturable(["name".into()]),
+		);
+		world.flush();
+		RaisedErrors::take_one()
+			.xpect_contains("captures `name`, which `RequestProps`")
+			.xpect_contains("takes as a flag");
 	}
 
 	/// e) a step reads the route's capture, never adding one.
@@ -828,7 +876,7 @@ mod test {
 		)])
 		.xpect_contains("NameStep")
 		.xpect_contains("captures as `*name`")
-		.xpect_contains("`PathPartial::new(\"run/*name\")`");
+		.xpect_contains("which the path `run/*name` of ");
 		let mut world = router_world();
 		let router = world
 			.spawn((Router, children![(

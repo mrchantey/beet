@@ -9,9 +9,12 @@ beet::test_main!();
 mod commands;
 
 // the winit render-path runtime (window lifecycle + screenshot verification), added
-// on top of `BeetPlugins` by the binary when the `winit` feature links the windowed
+// on top of `BeetPlugins` by the binary when the `winit` or `window` feature links a
 // render stack. Native-only: the winit/wgpu window has no wasm target here.
-#[cfg(all(not(target_arch = "wasm32"), feature = "winit"))]
+#[cfg(all(
+	not(target_arch = "wasm32"),
+	any(feature = "winit", feature = "window")
+))]
 mod render;
 
 // the one `App` every launch of the binary runs
@@ -38,7 +41,10 @@ pub mod prelude {
 	pub use crate::commands::*;
 	#[cfg(all(target_arch = "wasm32", feature = "web_extension"))]
 	pub use crate::extension_entry::*;
-	#[cfg(all(not(target_arch = "wasm32"), feature = "winit"))]
+	#[cfg(all(
+		not(target_arch = "wasm32"),
+		any(feature = "winit", feature = "window")
+	))]
 	pub use crate::render::*;
 	#[cfg(all(target_arch = "wasm32", feature = "web_sw"))]
 	pub use crate::sw_entry::*;

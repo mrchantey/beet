@@ -1,4 +1,4 @@
-impl beet_core::prelude::TokenizeSelf for MyTupleStruct {
+impl beet_core::prelude::TokenizeSelf for ExampleTupleStruct {
     fn self_tokens(&self, tokens: &mut beet_core::exports::proc_macro2::TokenStream) {
         use beet_core::exports::quote;
         use beet_core::exports::proc_macro2;
@@ -7,7 +7,7 @@ impl beet_core::prelude::TokenizeSelf for MyTupleStruct {
         tokens
             .extend(
                 quote::quote! {
-                    MyTupleStruct(# field0, # field1)
+                    ExampleTupleStruct(# field0, # field1)
                 },
             );
     }

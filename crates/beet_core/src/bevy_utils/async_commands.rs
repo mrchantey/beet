@@ -33,12 +33,12 @@
 //! # use beet_core::prelude::*;
 //!
 //! #[derive(Clone, Resource)]
-//! struct MyResource(u32);
+//! struct ExampleResource(u32);
 //!
-//! fn my_system(mut commands: AsyncCommands) {
+//! fn example_system(mut commands: AsyncCommands) {
 //!     commands.run(async |world| {
-//!         world.insert_resource(MyResource(2)).await;
-//!         let value = world.resource::<MyResource>().await.0;
+//!         world.insert_resource(ExampleResource(2)).await;
+//!         let value = world.resource::<ExampleResource>().await.0;
 //!         assert_eq!(value, 2);
 //!     });
 //! }
@@ -793,6 +793,68 @@ where
 	run_async_task_inner(world, None, func).await
 }
 
+/// What a task its caller waits on answered, or the panic that ended it.
+enum TaskAnswer<Out> {
+	Answered(Out),
+	#[cfg(all(
+		feature = "std",
+		any(
+			feature = "testing",
+			feature = "testing_embedded",
+			not(target_arch = "wasm32")
+		)
+	))]
+	Panicked(PanicBody),
+}
+
+impl<Out> TaskAnswer<Out> {
+	/// The answer of `fut`, as a task runs it. There is no unwinding to catch
+	/// under `panic = abort`, so a panic there still traps.
+	async fn of(fut: impl Future<Output = Out>) -> Self {
+		cfg_if! {
+			if #[cfg(all(
+				feature = "std",
+				any(
+					feature = "testing",
+					feature = "testing_embedded",
+					not(target_arch = "wasm32")
+				)
+			))] {
+				match PanicContext::catch_future(fut).await {
+					Ok(output) => Self::Answered(output),
+					Err(panic) => Self::Panicked(panic),
+				}
+			} else {
+				Self::Answered(fut.await)
+			}
+		}
+	}
+
+	/// What the task answered, its panic an error saying what it said and
+	/// where.
+	fn into_result(answer: Option<Self>) -> Result<Out> {
+		match answer {
+			Some(Self::Answered(output)) => output.xok(),
+			#[cfg(all(
+				feature = "std",
+				any(
+					feature = "testing",
+					feature = "testing_embedded",
+					not(target_arch = "wasm32")
+				)
+			))]
+			Some(Self::Panicked(panic)) => Err(panic.into()),
+			None => bevybail!("the task was cancelled before it answered"),
+		}
+	}
+
+	/// What the task answered, its panic raised again for its caller.
+	#[cfg(feature = "std")]
+	fn unwrap(answer: Option<Self>) -> Out {
+		Self::into_result(answer).unwrap_or_else(|err| panic!("{err}"))
+	}
+}
+
 /// Shared body of [`run_async_task`] and [`run_async_task_entity`]: run `func`
 /// and route any error through the world's error handler, a panic caught as a
 /// [`PanicBody`] at `Error` severity, so it ends only its task. There is no
@@ -1477,16 +1539,14 @@ impl AsyncEntity {
 		let (_waiting, dropped) = OnceValue::<()>::oneshot();
 		self.run_async_local(move |entity: AsyncEntity| {
 			futures_lite::future::or(
-				async move { send.signal(func(entity).await) },
+				async move { send.signal(TaskAnswer::of(func(entity)).await) },
 				async move {
 					dropped.answer().await;
 				},
 			)
 		})
 		.await?;
-		recv.answer().await.unwrap_or_else(|| {
-			bevybail!("the task panicked or was cancelled before it answered")
-		})
+		recv.answer().await.xmap(TaskAnswer::into_result)?
 	}
 
 	/// Spawns an async task on the local thread for this entity, resolving to
@@ -1874,18 +1934,18 @@ pub impl World {
 		let (send, recv) = OnceValue::oneshot();
 		let spawner = self.resource::<AsyncSpawner>().clone();
 		let task = spawner.spawn(async move {
-			send.signal(func(world).await);
+			send.signal(TaskAnswer::of(func(world)).await);
 		});
 		async move {
 			// held across the drive, so dropping this future cancels the task
 			let _task = task;
-			AsyncRunner::poll_and_update(
+			let answer = AsyncRunner::poll_and_update(
 				spawner.clone(),
 				|| self.update_local(),
 				recv.answer(),
 			)
-			.await
-			.expect("the task panicked or was cancelled before it answered")
+			.await;
+			TaskAnswer::unwrap(answer)
 		}
 	}
 
@@ -1906,18 +1966,18 @@ pub impl World {
 		let (send, recv) = OnceValue::oneshot();
 		let spawner = self.resource::<AsyncSpawner>().clone();
 		let task = spawner.spawn_local(async move {
-			send.signal(func(world).await);
+			send.signal(TaskAnswer::of(func(world)).await);
 		});
 		async move {
 			// held across the drive, so dropping this future cancels the task
 			let _task = task;
-			AsyncRunner::poll_and_update(
+			let answer = AsyncRunner::poll_and_update(
 				spawner.clone(),
 				|| self.update_local(),
 				recv.answer(),
 			)
-			.await
-			.expect("the task panicked or was cancelled before it answered")
+			.await;
+			TaskAnswer::unwrap(answer)
 		}
 	}
 }
@@ -2028,18 +2088,18 @@ pub impl EntityWorldMut<'_> {
 		});
 		let entity = async_world.entity(id);
 		let task = spawner.spawn(async move {
-			send.signal(func(entity).await);
+			send.signal(TaskAnswer::of(func(entity)).await);
 		});
 		async move {
 			// held across the drive, so dropping this future cancels the task
 			let _task = task;
-			AsyncRunner::poll_and_update(
+			let answer = AsyncRunner::poll_and_update(
 				spawner.clone(),
 				|| self.world_scope(World::update_local),
 				recv.answer(),
 			)
-			.await
-			.expect("the task panicked or was cancelled before it answered")
+			.await;
+			TaskAnswer::unwrap(answer)
 		}
 	}
 
@@ -2066,18 +2126,18 @@ pub impl EntityWorldMut<'_> {
 		});
 		let entity = async_world.entity(id);
 		let task = spawner.spawn_local(async move {
-			send.signal(func(entity).await);
+			send.signal(TaskAnswer::of(func(entity)).await);
 		});
 		async move {
 			// held across the drive, so dropping this future cancels the task
 			let _task = task;
-			AsyncRunner::poll_and_update(
+			let answer = AsyncRunner::poll_and_update(
 				spawner.clone(),
 				|| self.world_scope(World::update_local),
 				recv.answer(),
 			)
-			.await
-			.expect("the task panicked or was cancelled before it answered")
+			.await;
+			TaskAnswer::unwrap(answer)
 		}
 	}
 }
@@ -2558,17 +2618,44 @@ mod test {
 	}
 
 	/// REGRESSION: a panic inside the task dropped its sender, and the caller
-	/// waited for an answer until the test timed out. A panic on wasm unwinds
-	/// nothing, so drops no sender.
-	#[cfg(not(target_arch = "wasm32"))]
+	/// waited for an answer until the test timed out, then was told only that
+	/// a task had panicked.
 	#[crate::test]
-	#[should_panic]
 	async fn a_panicked_task_fails_its_caller() {
+		let line = line!() + 4;
+		PanicContext::catch_async(async {
+			AsyncPlugin
+				.into_world()
+				.run_async_local_then::<_, _, ()>(async |_| panic!("no beets"))
+				.await
+				.xok()
+		})
+		.await
+		.xmap(|result| match result {
+			PanicResult::Panic(panic) => panic.payload.unwrap(),
+			other => panic!("expected a panic: {other:?}"),
+		})
+		.xpect_contains("no beets at ")
+		.xpect_contains(&format!("async_commands.rs:{line}"));
+	}
+
+	/// A task whose caller takes an error is answered with its panic as one.
+	#[crate::test]
+	async fn a_panicked_entity_task_errs_its_caller() {
 		AsyncPlugin
 			.into_world()
-			.run_async_local_then::<_, _, ()>(async |_| {
-				panic!("inside the task")
+			.run_async_local_then(async |world| {
+				world
+					.spawn(())
+					.await
+					.run_async_local_then::<_, _, ()>(async |_| {
+						panic!("no beets")
+					})
+					.await
 			})
-			.await;
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no beets at ");
 	}
 }

@@ -273,7 +273,7 @@
 //! ```
 //!
 //! A downstream directive is a [`BsxDirective`] installed like any registry
-//! entry, `app.install(MyDirective)`, landing in the set [`DocParsers`]
+//! entry, `app.install(ExampleDirective)`, landing in the set [`DocParsers`]
 //! carries and shadowing an earlier one for the keys it matches. A `bx:` key
 //! nothing matches refuses the document.
 //!
@@ -401,7 +401,7 @@
 //! authorable without a template. A `<Tag>`'s children land as its direct
 //! children (slots are transparent), so a child-reading handler like
 //! `{ExchangeSequence}` reads them:
-//! `<Route path="deploy" {ExchangeSequence}><MyBlock/><MyAction/></Route>`.
+//! `<Route path="deploy" {ExchangeSequence}><ExampleBlock/><ExampleAction/></Route>`.
 //!
 //! Two declarations act before an entry activates, each hoisted by the
 //! compiler as scene meta: a `<RequireCfg>` joins its load set's requirement,

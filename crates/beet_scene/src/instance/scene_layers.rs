@@ -68,6 +68,15 @@ struct LayerRead {
 	home: HashMap<Nsid, Option<Value>>,
 	/// The collections asked of the user's home and not yet answered.
 	asking: HashSet<Nsid>,
+	/// The stores read, which this goes with.
+	stores: Vec<TableStoreLiveness>,
+}
+
+impl LayerRead {
+	/// Whether every store read is still held, so something may ask again.
+	fn is_held(&self) -> bool {
+		self.stores.iter().all(TableStoreLiveness::is_held)
+	}
 }
 
 /// What [`SceneLayers`] laid over the scene built on this entity, an
@@ -167,7 +176,7 @@ impl SceneLayers {
 		Self::read_again(subject.world(), records).await
 	}
 
-	/// Write what `change` makes of my home's record of `collection`, laid
+	/// Write what `change` makes of the user's home record of `collection`, laid
 	/// over every component of its type ([`Records::change_home`]), then read
 	/// it again.
 	///
@@ -185,7 +194,7 @@ impl SceneLayers {
 		OK
 	}
 
-	/// Drop every read of my home's `collection`, so each scene asks again.
+	/// Drop every read of the user's home record of `collection`, so each scene asks again.
 	async fn read_home_again(world: &AsyncWorld, collection: Nsid) {
 		world
 			.with(move |world: &mut World| {
@@ -313,7 +322,6 @@ impl SceneLayers {
 			unreadable,
 			unlisted,
 		} = records.read_patches().await;
-		let key = Self::key(&records);
 		world
 			.with(move |world: &mut World| {
 				Self::raise_unreadable(world, unreadable);
@@ -322,7 +330,7 @@ impl SceneLayers {
 					world.handle_command_error::<Self>(bevyhow!("{layer}"));
 				}
 				let mut layers = world.get_resource_or_init::<Self>();
-				let read = layers.reads.entry(key).or_default();
+				let read = layers.read_mut(&records);
 				read.patches = Some(Arc::new(patches));
 				read.reading = false;
 				layers.epoch += 1;
@@ -366,6 +374,23 @@ impl SceneLayers {
 				row.message()
 			));
 		}
+	}
+
+	/// What is held of `records`' stores, forgetting what was read of any
+	/// store that is gone, ie an ended session's.
+	fn read_mut(&mut self, records: &Records) -> &mut LayerRead {
+		let key = Self::key(records);
+		if !self.reads.contains_key(&key) {
+			self.reads.retain(|_, read| read.is_held());
+		}
+		self.reads.entry(key).or_insert_with(|| LayerRead {
+			stores: records
+				.stores()
+				.into_iter()
+				.map(|(_, store)| store.liveness())
+				.collect(),
+			..default()
+		})
 	}
 
 	/// The key `records`' reads are held under.
@@ -489,6 +514,9 @@ impl SceneLayers {
 			None => (Arc::default(), HashMap::default()),
 		};
 		let chain = SceneTarget::chain(world, built.site);
+		if let Some(records) = &records {
+			Self::recheck_orphans(world, records, built, &chain, &patches);
+		}
 		let site_layers = SiteLayers::collect(
 			&built.path,
 			&chain,
@@ -500,6 +528,36 @@ impl SceneLayers {
 		site_layers.show(world, built, &base, epoch)
 	}
 
+	/// Ask for the scene built, and each it sits in, to be checked for inline
+	/// records it no longer has ([`RecordOrphans`]), where a row names one.
+	fn recheck_orphans(
+		world: &mut World,
+		records: &Records,
+		built: &BuiltAt,
+		chain: &[(FwdPath, EntityKey)],
+		patches: &[LayerPatch],
+	) {
+		let inline = Record::inline_def();
+		let named = patches
+			.iter()
+			.map(|patch| patch.patch().target())
+			.filter(|target| target.def() == Some(&inline))
+			.filter_map(|target| BranchPatches::document_of(target).ok())
+			.collect::<HashSet<_>>();
+		let Some(mut orphans) = world
+			.get_resource_mut::<RecordOrphans>()
+			.filter(|_| !named.is_empty())
+		else {
+			return;
+		};
+		for path in core::iter::once(&built.path)
+			.chain(chain.iter().map(|(outer, _)| outer))
+			.filter(|path| named.contains(*path))
+		{
+			orphans.recheck(DocPath::from(path.clone()), records);
+		}
+	}
+
 	/// What `records`' stores hold for a scene of `body`, asking for what
 	/// is not read yet: `None` while anything it needs is in flight.
 	fn read_for(
@@ -507,16 +565,11 @@ impl SceneLayers {
 		records: &Records,
 		body: &SceneBody,
 	) -> Option<(Arc<Vec<LayerPatch>>, HashMap<Nsid, Value>)> {
-		let key = Self::key(records);
 		Self::ask_home(world, records, Self::home_collections(body, records));
 		// asking is no change of what is read, so nothing following the layers
 		// reads again for it
 		let mut layers = world.resource_mut::<Self>();
-		let read = layers
-			.bypass_change_detection()
-			.reads
-			.entry(key.clone())
-			.or_default();
+		let read = layers.bypass_change_detection().read_mut(records);
 		let ask_patches = read.patches.is_none() && !read.reading;
 		if ask_patches {
 			read.reading = true;
@@ -549,14 +602,9 @@ impl SceneLayers {
 	/// Ask the home `records` reads for its record of each of `wanted` not
 	/// asked for yet.
 	fn ask_home(world: &mut World, records: &Records, wanted: Vec<Nsid>) {
-		let key = Self::key(records);
 		let mut layers = world.get_resource_or_init::<Self>();
 		// no change of what is read, as in `read_for`
-		let read = layers
-			.bypass_change_detection()
-			.reads
-			.entry(key.clone())
-			.or_default();
+		let read = layers.bypass_change_detection().read_mut(records);
 		let ask = wanted
 			.into_iter()
 			.filter(|collection| {
@@ -589,7 +637,7 @@ impl SceneLayers {
 						world.handle_command_error::<Self>(err);
 					}
 					let mut layers = world.resource_mut::<Self>();
-					let read = layers.reads.entry(key).or_default();
+					let read = layers.read_mut(&records);
 					for (collection, value) in answered {
 						read.asking.remove(&collection);
 						read.home.insert(collection, value);
@@ -1077,6 +1125,21 @@ pub(super) mod test {
 		world.get::<Ticks>(a).unwrap().clone().xpect_eq(Ticks(5));
 		let layered = world.get::<LayeredScene>(root).unwrap();
 		layered.shown().clone().xpect_eq(layered.base().clone());
+	}
+
+	/// What was read of a store goes with it, so a server's sessions leave
+	/// nothing behind.
+	#[beet_core::test]
+	fn forgets_a_store_that_is_gone() {
+		let mut layers = SceneLayers::default();
+		let kept = Records::user(tables());
+		layers.read_mut(&kept).reading = true;
+		for _ in 0..3 {
+			layers.read_mut(&Records::user(tables())).reading = true;
+		}
+		// the last session's is there until another is read
+		layers.reads.len().xpect_eq(2);
+		layers.read_mut(&kept).reading.xpect_true();
 	}
 
 	/// An inline record's row, which a binding's record keeps among the

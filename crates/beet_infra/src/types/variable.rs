@@ -259,7 +259,7 @@ impl Variable {
 	}
 
 	/// The terraform variable reference expression for use in config,
-	/// ie `${var.my_key}`.
+	/// ie `${var.example_key}`.
 	pub fn tf_var_ref(&self) -> String { format!("${{var.{}}}", self.key) }
 
 	/// Build the [`terra::Variable`](crate::terra::config::Variable) declaration
@@ -295,12 +295,12 @@ mod test {
 
 	#[beet_core::test]
 	fn fixed_variable() {
-		let var = Variable::fixed("MY_KEY", "my_value");
+		let var = Variable::fixed("MY_KEY", "example_value");
 		let request = RequestParts::default();
 		var.resolve_value(&request)
 			.unwrap()
 			.as_str()
-			.xpect_eq("my_value");
+			.xpect_eq("example_value");
 	}
 
 	#[beet_core::test]

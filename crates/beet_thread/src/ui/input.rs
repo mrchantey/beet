@@ -22,8 +22,12 @@ use bevy::input::keyboard::KeyboardInput;
 /// through the error handler. A person's turn ([`UserInput`]) is a wait on the
 /// records, so the post passes it whichever window it came from.
 ///
+/// What a person does here is asked of the window ([`AskThread`]): the input
+/// empties once the text is posted, and a refusal is shown beneath it, the
+/// text kept.
+///
 /// Its stop control, the `Stop` button or Escape in the focused input,
-/// triggers [`InterruptTurn`] on every actor of its thread, in every window of
+/// interrupts ([`InterruptTurn`]) every actor of its thread, in every window of
 /// the runtime.
 ///
 /// A [`ThreadView`] beside it on its page, bound to the same window, is bound
@@ -31,8 +35,7 @@ use bevy::input::keyboard::KeyboardInput;
 /// change carries `edit` and `delete`. `edit` hands the post's text to the
 /// composer, whose next submit edits that post ([`EditingPost`],
 /// [`EditPost`]) and whose Escape leaves the edit rather than stopping;
-/// `delete` deletes it ([`DeletePost`]). A refused or conflicting change
-/// raises through the error handler.
+/// `delete` deletes it ([`DeletePost`]).
 ///
 /// Host-agnostic content bound to a window with an [`ThreadRef`] relationship.
 /// From markup the two spread together onto one entity:
@@ -68,8 +71,7 @@ impl CreatePostForm {
 /// (`insert(rsx!{..})` merges the `<form>` element onto the entity, so the
 /// widget *is* the form).
 ///
-/// `{FocusOnAdd}` gives the input initial focus and `{ClearOnSubmit}` empties
-/// it each post. The input surface is resolved from the host (which carries
+/// `{FocusOnAdd}` gives the input initial focus. The input surface is resolved from the host (which carries
 /// `SurfaceRef(self)`), so this hook inserts no surface of its own.
 ///
 /// One built for a request no surface holds is a page rendered once, which
@@ -92,7 +94,7 @@ fn create_post_form_on_add(mut world: DeferredWorld, cx: HookContext) {
 			return;
 		}
 		entity.insert(rsx! {
-			<form {(ClearOnSubmit, form_style())}>
+			<form {form_style()}>
 				<input name="message" type="text" {(FocusOnAdd, input_style())}/>
 				<button {button_style()}>"Send"</button>
 				<button type="button" {(button_style(), OnSpawn::observe(stop_on_click))}>"Stop"</button>
@@ -158,6 +160,18 @@ impl ViewComposer<'_, '_> {
 		(post, window, self.form_of(view, window)?).xsome()
 	}
 
+	/// `intent` asked through the composer `form`, of its window as its actor.
+	fn ask(&self, form: Entity, intent: ThreadIntent) -> Result<AskThread> {
+		let (composer, window) = self.forms.get(form)?;
+		AskThread {
+			window: window.thread(),
+			asker: form,
+			actor: composer.actor.clone(),
+			intent,
+		}
+		.xok()
+	}
+
 	/// The `<input>` of the composer `form`.
 	fn input(&self, form: Entity) -> Option<Entity> {
 		self.children.iter_descendants(form).find(|entity| {
@@ -193,66 +207,47 @@ pub(crate) fn edit_on_click(
 	}
 }
 
-/// A row's `delete`: delete the post as the view's composer's actor.
+/// A row's `delete`: ask that the post be deleted.
 pub(crate) fn delete_on_click(
 	ev: On<PointerUp>,
 	composers: ViewComposer,
-	records: Query<&ThreadRecords>,
-	commands: AsyncCommands,
+	mut commands: Commands,
 ) -> Result {
-	let Some((post, window, form)) = composers.control(ev.event_target())
-	else {
-		return Ok(());
-	};
-	let actor = records
-		.get(window)?
-		.author(composers.forms.get(form)?.0.actor.as_ref())?;
-	commands.run(async move |world: AsyncWorld| -> Result {
-		DeletePost::new(actor, post)
-			.apply(&world.entity(window))
-			.await
-	});
+	if let Some((post, _, form)) = composers.control(ev.event_target()) {
+		commands.trigger(composers.ask(form, ThreadIntent::Delete { post })?);
+	}
 	Ok(())
 }
 
-/// An offered option's button: answer the row's choice with it as the
-/// view's composer's actor, unless another window answered first.
+/// An offered option's button: ask that the row's choice be answered with it.
 pub(crate) fn choose_on_click(
 	ev: On<PointerUp>,
 	composers: ViewComposer,
 	options: Query<&OfferedOption>,
-	mut threads: Query<(&Thread, &mut ThreadRecords)>,
+	mut commands: Commands,
 ) -> Result {
 	let button = ev.event_target();
-	let Some((choice, window, form)) = composers.control(button) else {
-		return Ok(());
-	};
-	let OfferedOption(option) = options.get(button)?.clone();
-	let (thread, mut records) = threads.get_mut(window)?;
-	if records.chosen(choice).is_some() {
-		return Ok(());
+	if let Some((choice, _, form)) = composers.control(button) {
+		let OfferedOption(option) = options.get(button)?.clone();
+		commands.trigger(
+			composers.ask(form, ThreadIntent::Choose { choice, option })?,
+		);
 	}
-	let actor = records.author(composers.forms.get(form)?.0.actor.as_ref())?;
-	records.upsert_post(Chosen { option }.into_post(
-		actor,
-		thread.id(),
-		choice,
-	)?);
 	Ok(())
 }
 
-/// Post the submitted message of a [`CreatePostForm`] to its thread, or,
-/// while it is editing a post ([`EditingPost`]), edit that post.
+/// Ask that the submitted message of a [`CreatePostForm`] be posted, or, while
+/// it is editing a post ([`EditingPost`]), that the post say it.
 pub(super) fn post_on_submit(
 	ev: On<Submit>,
 	parents: Query<&ChildOf>,
-	forms: Query<(Entity, &CreatePostForm, &ThreadRef, Option<&EditingPost>)>,
-	mut threads: Query<(&Thread, &mut ThreadRecords)>,
-	mut commands: AsyncCommands,
+	composers: ViewComposer,
+	editing: Query<&EditingPost>,
+	mut commands: Commands,
 ) -> Result {
-	let Some((entity, form, thread_ref, editing)) = parents
+	let Some(form) = parents
 		.iter_ancestors_inclusive(ev.form)
-		.find_map(|entity| forms.get(entity).ok())
+		.find(|entity| composers.forms.contains(*entity))
 	else {
 		return Ok(());
 	};
@@ -260,61 +255,101 @@ pub(super) fn post_on_submit(
 		.values
 		.get("message")
 		.and_then(|message| message.as_str().ok())
-		.unwrap_or_default();
+		.unwrap_or_default()
+		.to_string();
 	if text.trim().is_empty() {
 		return Ok(());
 	}
-	let (thread, mut records) =
-		threads.get_mut(thread_ref.thread()).map_err(|_| {
-			bevyhow!(
-				"the composer's thread {} has no records to post to, has it been entered?",
-				thread_ref.thread()
-			)
-		})?;
-	let author = records.author(form.actor.as_ref())?;
-	if let Some(EditingPost(post)) = editing.copied() {
-		let (window, text) = (thread_ref.thread(), text.to_string());
-		commands.entity(entity).remove::<EditingPost>();
-		commands.run(async move |world: AsyncWorld| -> Result {
-			EditPost::new(author, post, text)
-				.apply(&world.entity(window))
-				.await
-		});
-		return Ok(());
-	}
-	let post =
-		AgentPost::new_text(author, thread.id(), text, PostStatus::Completed);
-	records.upsert_post(post);
+	let intent = match editing.get(form) {
+		Ok(EditingPost(post)) => ThreadIntent::Edit { post: *post, text },
+		Err(_) => ThreadIntent::Post { text },
+	};
+	commands.trigger(composers.ask(form, intent)?);
 	Ok(())
 }
 
-/// The `Stop` button: interrupt every actor of its composer's thread.
-fn stop_on_click(
-	ev: On<PointerUp>,
-	parents: Query<&ChildOf>,
-	forms: Query<&ThreadRef, With<CreatePostForm>>,
-	mut stop: StopThread,
+/// Marks the line of a [`CreatePostForm`] saying why the last thing asked
+/// through it was refused.
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub struct ComposerRefusal;
+
+/// Observer: a composer hears what became of what it asked. Its input empties
+/// once its text is posted, unless the person typed on meanwhile, and a
+/// refusal is shown beneath it, the text kept, until the next answer.
+pub(super) fn show_answer(
+	ev: On<ThreadAnswer>,
+	composers: ViewComposer,
+	editing: Query<&EditingPost>,
+	refusals: Query<(), With<ComposerRefusal>>,
+	values: Query<&Value>,
+	mut commands: Commands,
 ) {
-	if let Some(thread_ref) = parents
-		.iter_ancestors_inclusive(ev.event_target())
-		.find_map(|entity| forms.get(entity).ok())
+	let form = ev.asker;
+	if !composers.forms.contains(form) {
+		return;
+	}
+	for shown in composers
+		.children
+		.iter_descendants(form)
+		.filter(|entity| refusals.contains(*entity))
 	{
-		stop.stop(thread_ref.thread());
+		commands.entity(shown).try_despawn();
+	}
+	if let Some(refused) = &ev.refused {
+		commands.spawn((
+			ChildOf(form),
+			ComposerRefusal,
+			rsx! { <p role="alert" {refusal_style()}>{refused.clone()}</p> },
+		));
+		return;
+	}
+	let text = match &ev.intent {
+		ThreadIntent::Edit { post, text } => {
+			if editing.get(form) == Ok(&EditingPost(*post)) {
+				commands.entity(form).remove::<EditingPost>();
+			}
+			text
+		}
+		ThreadIntent::Post { text } => text,
+		_ => return,
+	};
+	if let Some(input) = composers.input(form)
+		&& values
+			.get(input)
+			.is_ok_and(|value| value.as_str().is_ok_and(|held| held == text))
+	{
+		commands.entity(input).insert(Value::str(""));
 	}
 }
 
+/// The `Stop` button: ask that every actor of its composer's thread stop.
+fn stop_on_click(
+	ev: On<PointerUp>,
+	parents: Query<&ChildOf>,
+	composers: ViewComposer,
+	mut commands: Commands,
+) -> Result {
+	if let Some(form) = parents
+		.iter_ancestors_inclusive(ev.event_target())
+		.find(|entity| composers.forms.contains(*entity))
+	{
+		commands.trigger(composers.ask(form, ThreadIntent::Stop)?);
+	}
+	Ok(())
+}
+
 /// Escape in a composer's focused input, on the surface it was pressed on:
-/// leave the post it is editing, its input emptied, else interrupt every
-/// actor of its thread.
+/// leave the post it is editing, its input emptied, else ask that every
+/// actor of its thread stop.
 pub(super) fn stop_on_escape(
 	mut keys: MessageReader<KeyboardInput>,
 	focused: Query<Entity, With<Focus>>,
 	parents: Query<&ChildOf>,
-	forms: Query<(Entity, &ThreadRef, Has<EditingPost>), With<CreatePostForm>>,
 	composers: ViewComposer,
+	editing: Query<(), With<EditingPost>>,
 	surfaces: SurfaceQuery,
-	mut stop: StopThread,
-) {
+	mut commands: Commands,
+) -> Result {
 	let escaped = keys
 		.read()
 		.filter(|key| {
@@ -327,41 +362,22 @@ pub(super) fn stop_on_escape(
 			.iter()
 			.any(|window| surfaces.matches(*target, *window))
 	}) {
-		match parents
+		let Some(form) = parents
 			.iter_ancestors_inclusive(target)
-			.find_map(|entity| forms.get(entity).ok())
-		{
-			Some((form, _, true)) => {
-				stop.commands.entity(form).remove::<EditingPost>();
-				if let Some(input) = composers.input(form) {
-					stop.commands.entity(input).insert(Value::str(""));
-				}
-			}
-			Some((_, thread_ref, false)) => stop.stop(thread_ref.thread()),
-			None => {}
-		}
-	}
-}
-
-/// Interrupts every actor of a stored thread, in each of its windows.
-#[derive(SystemParam)]
-pub(super) struct StopThread<'w, 's> {
-	threads: Query<'w, 's, &'static Thread>,
-	windows: ThreadWindows<'w, 's>,
-	commands: Commands<'w, 's>,
-}
-
-impl StopThread<'_, '_> {
-	/// Trigger [`InterruptTurn`] on every actor of the stored thread the
-	/// window `window` is open onto.
-	fn stop(&mut self, window: Entity) {
-		let Ok(thread) = self.threads.get(window) else {
-			return;
+			.find(|entity| composers.forms.contains(*entity))
+		else {
+			continue;
 		};
-		for actor in self.windows.actors(thread.id()).collect::<Vec<_>>() {
-			self.commands.trigger(InterruptTurn::new(actor));
+		if editing.contains(form) {
+			commands.entity(form).remove::<EditingPost>();
+			if let Some(input) = composers.input(form) {
+				commands.entity(input).insert(Value::str(""));
+			}
+		} else {
+			commands.trigger(composers.ask(form, ThreadIntent::Stop)?);
 		}
 	}
+	Ok(())
 }
 
 /// The composer row: a stretched horizontal flex, gapped, separated from the
@@ -378,7 +394,8 @@ fn form_style() -> OnSpawn {
 			style::AlignItems::Stretch
 		),
 		(style::properties::ColumnGapProp, style::Length::Rem(1.)),
-		(style::properties::BorderTopWidth, style::Length::Rem(1.)),
+		(style::properties::BorderTopWidth, style::Length::Px(1.)),
+		(style::properties::FlexWrapProp, style::FlexWrap::Wrap),
 		Declaration::token(
 			style::properties::BorderColorProp,
 			colors::OutlineVariant
@@ -398,6 +415,14 @@ fn input_style() -> OnSpawn {
 			style::properties::ForegroundColor,
 			colors::OnSurface
 		),
+	]
+}
+
+/// Why something asked was refused, on a line of its own beneath the input.
+fn refusal_style() -> OnSpawn {
+	inline_class![
+		(style::properties::Width, style::Length::Percent(100.)),
+		Declaration::token(style::properties::ForegroundColor, colors::Error),
 	]
 }
 

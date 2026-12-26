@@ -17,11 +17,11 @@ extension. The account's records and the guestbook's messages are kept apart.
 <ExtensionBrowser {Guestbook}/>
 <Router {Layout(Template("PageShell"))}>
 	<GuestbookPanel
-		reply="reply"
-		take_back="sites/take-back"
-		start_debugger="debugger/start"
-		sign_in="account/sign-in"
-		sign_out="account/sign-out"
+		reply_route="reply"
+		take_back_route="sites/take-back"
+		start_debugger_route="debugger/start"
+		sign_in_route="account/sign-in"
+		sign_out_route="account/sign-out"
 	/>
 	<Route path="reply" {GuestbookReply}/>
 	<Route path="sites/take-back" {TakeBackSite}/>

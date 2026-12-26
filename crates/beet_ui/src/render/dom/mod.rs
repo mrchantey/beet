@@ -30,6 +30,7 @@ mod dom_cell;
 mod dom_input;
 mod dom_node;
 mod dom_renderer;
+mod dom_scroll;
 mod dom_sync;
 mod live_value;
 use dom_cell::*;

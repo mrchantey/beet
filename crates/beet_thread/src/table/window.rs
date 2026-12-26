@@ -26,16 +26,23 @@ impl PresentActors {
 	}
 }
 
+/// Marks a thread another runtime holds, shown here from what that sends
+/// (`TabWindow`): like an [`OpenedThread`] it is no window, so window sync
+/// passes it by and nothing here is written for it.
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub struct RemoteThread;
+
 /// The windows of the world, found by the id of the stored thread they are
 /// open onto, never by walking from one window to another. An opened thread
-/// ([`OpenedThread`]) is no window, so none is found here.
+/// ([`OpenedThread`]) is no window, nor is a [`RemoteThread`], so neither is
+/// found here.
 #[derive(SystemParam)]
 pub struct ThreadWindows<'w, 's> {
 	windows: Query<
 		'w,
 		's,
 		(Entity, &'static Thread, Option<&'static PresentActors>),
-		Without<OpenedThread>,
+		(Without<OpenedThread>, Without<RemoteThread>),
 	>,
 	#[cfg(feature = "action")]
 	children: Query<'w, 's, &'static Children>,
@@ -202,7 +209,8 @@ impl ThreadWindows<'_, '_> {
 /// Window sync: each window's changed posts, in progress or completed, applied
 /// to every other window of the same stored thread, each received post marked
 /// written so only its author's window ever flushes it. An opened thread
-/// ([`OpenedThread`]) is no window, so it neither sends nor receives.
+/// ([`OpenedThread`]) is no window, nor is a [`RemoteThread`], so neither
+/// sends nor receives.
 pub(crate) fn sync_windows(
 	mut windows: Query<
 		(
@@ -211,7 +219,7 @@ pub(crate) fn sync_windows(
 			&mut ThreadRecords,
 			Option<&mut SyncedRecords>,
 		),
-		Without<OpenedThread>,
+		(Without<OpenedThread>, Without<RemoteThread>),
 	>,
 ) {
 	let mut sent = Vec::new();
