@@ -527,7 +527,6 @@ mod test {
 	use bevy::input::keyboard::Key;
 	use bevy::input::keyboard::KeyboardInput;
 	use bevy::input::mouse::MouseButton;
-	use bevy::input::mouse::MouseButtonInput;
 	use bevy::input::mouse::MouseScrollUnit;
 	use bevy::input::mouse::MouseWheel;
 	use bevy::math::UVec2;
@@ -535,7 +534,6 @@ mod test {
 	use bevy::render::render_resource::TextureUsages;
 	use bevy::render::view::screenshot::Screenshot;
 	use bevy::render::view::screenshot::ScreenshotCaptured;
-	use bevy::window::CursorMoved;
 	use bevy::window::Window;
 
 	/// How many updates the loop has run.
@@ -552,6 +550,8 @@ mod test {
 		/// those, typed into, scrolled and handed to its other painter.
 		shown: Vec<bool>,
 		typed: String,
+		/// The field after a copy from the page was pasted into it, in a window.
+		pasted: Option<String>,
 		scrolled: i32,
 		/// The updates run and the frames shown over a second of rest.
 		idle: (u64, u64),
@@ -713,10 +713,8 @@ mod test {
 				.await?;
 			let scale = self.scale;
 			self.input(move |world, window| {
-				world.write_message(CursorMoved {
-					window,
-					position: position / scale,
-					delta: None,
+				world.with_state::<PointerWriter, _>(|mut writer| {
+					writer.moved(window, position / scale);
 				});
 			})
 			.await;
@@ -775,13 +773,11 @@ mod test {
 			// click the text field and type
 			self.point("input").await?;
 			self.input(|world, window| {
-				for state in [ButtonState::Pressed, ButtonState::Released] {
-					world.write_message(MouseButtonInput {
-						button: MouseButton::Left,
-						state,
-						window,
-					});
-				}
+				world.with_state::<PointerWriter, _>(|mut writer| {
+					for state in [ButtonState::Pressed, ButtonState::Released] {
+						writer.button(window, MouseButton::Left, state);
+					}
+				});
 			})
 			.await;
 			Self::until(&self.world, "focused its field", |world| {
@@ -809,15 +805,78 @@ mod test {
 			.await?;
 			observed.shown.push(self.shows_painted().await?);
 
+			// copy from the page and paste into the field, where the surface
+			// has a desktop
+			let has_desktop = self
+				.world
+				.with(move |world: &mut World| {
+					world.get::<Window>(surface).is_some()
+				})
+				.await;
+			if has_desktop {
+				self.input(|world, window| {
+					Clipboard::copy(&mut world.commands(), window, "copied");
+					world.flush();
+					for (key_code, key, state) in [
+						(
+							KeyCode::ControlLeft,
+							Key::Control,
+							ButtonState::Pressed,
+						),
+						(
+							KeyCode::KeyV,
+							Key::Character("v".into()),
+							ButtonState::Pressed,
+						),
+						(
+							KeyCode::ControlLeft,
+							Key::Control,
+							ButtonState::Released,
+						),
+					] {
+						world.write_message(KeyboardInput {
+							key_code,
+							logical_key: key,
+							state,
+							text: None,
+							repeat: false,
+							window,
+						});
+					}
+				})
+				.await;
+				Self::until(&self.world, "pasted", |world| {
+					world
+						.query_filtered::<&Value, With<Focus>>()
+						.iter(world)
+						.map(|value| value.to_string())
+						.find(|value| value.contains("copied"))
+				})
+				.await?
+				.xmap(|text| observed.pasted = Some(text));
+				// the toast saying so, which would draw as it leaves
+				Self::until(&self.world, "put its toast away", |world| {
+					world
+						.query_filtered::<(), With<Toast>>()
+						.iter(world)
+						.next()
+						.is_none()
+						.then_some(())
+				})
+				.await?;
+			}
+
 			// scroll the list
 			self.point("li").await?;
 			self.input(|world, window| {
-				world.write_message(MouseWheel {
-					unit: MouseScrollUnit::Line,
-					x: 0.,
-					y: -2.,
-					window,
-					phase: bevy::input::touch::TouchPhase::Moved,
+				world.with_state::<PointerWriter, _>(|mut writer| {
+					writer.wheel(MouseWheel {
+						unit: MouseScrollUnit::Line,
+						x: 0.,
+						y: -2.,
+						window,
+						phase: bevy::input::touch::TouchPhase::Moved,
+					});
 				});
 			})
 			.await;
@@ -946,6 +1005,7 @@ mod test {
 				.unwrap();
 		});
 		observed.assert_shown();
+		observed.pasted.as_deref().xpect_eq(Some("seedzcopied"));
 		// the reads themselves may each run one update
 		observed.idle.0.xpect_less_or_equal_to(2);
 	}
@@ -1011,11 +1071,8 @@ mod test {
 			DocumentUiPlugin,
 			BsxDefaultsPlugin,
 			material::MaterialStylePlugin::default(),
-			// a field's authored value, seeded as an update runs
-			FormPlugin,
 		));
 		let entity = app.world_mut().spawn(page(title)).id();
-		app.update();
 		let request = RequestParts::get("/")
 			.with_param("pixel-width", size.x.to_string())
 			.with_param("pixel-height", size.y.to_string())

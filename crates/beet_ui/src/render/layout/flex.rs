@@ -18,6 +18,7 @@ use super::SurfaceContext;
 use super::axis_extent;
 use super::establishes_inline_flow;
 use super::explicit_box_size;
+use super::flow_rect_of;
 use super::horizontal_gutter_rows;
 use super::marker_gutter;
 use super::measure_grid;
@@ -29,7 +30,6 @@ use super::node_bottom_margin;
 use super::query::CharcellNodeData;
 use super::query::CharcellQuery;
 use super::resolve_table_height;
-use super::scrollport_of;
 
 // ── Helper functions ──────────────────────────────────────────────────────────
 
@@ -699,7 +699,7 @@ pub(crate) fn flex_layout_rects(
 	let flexbox = node.flexbox();
 
 	let box_model = BoxModel::from_node(node, surface);
-	let content_rect = scrollport_of(
+	let content_rect = flow_rect_of(
 		node,
 		query,
 		box_model.content_rect(container_rect),

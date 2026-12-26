@@ -79,7 +79,7 @@ pub(crate) fn grid_layout_rects(
 	layout_rects: &mut HashMap<Entity, IRect>,
 ) -> Result {
 	let box_model = BoxModel::from_node(node, surface);
-	let content_rect = scrollport_of(
+	let content_rect = flow_rect_of(
 		node,
 		query,
 		box_model.content_rect(container_rect),

@@ -227,7 +227,7 @@ pub(crate) fn table_layout_rects(
 	port_rows: u32,
 ) -> Result {
 	let box_model = BoxModel::from_node(node, surface);
-	let content = scrollport_of(
+	let content = flow_rect_of(
 		node,
 		query,
 		box_model.content_rect(container_rect),

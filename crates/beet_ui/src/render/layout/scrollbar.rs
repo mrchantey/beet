@@ -1,10 +1,14 @@
 //! Scrollbar gutter reservation and geometry.
 //!
 //! The gutter is reserved in layout so content reflows around it, exactly like a
-//! CSS scrollbar: a vertical scrollbar takes the right edge, a horizontal one
-//! the bottom, plus the corner where both scroll, each as wide as the
-//! surface's [`SurfaceMetrics::scrollbar`]. Each surface paints its bar in that
-//! reserved space from the [`ScrollbarGeometry`] its hit test also reads.
+//! CSS scrollbar: a vertical scrollbar takes the padding box's right edge, a
+//! horizontal one its bottom, plus the corner where both scroll, each as wide as
+//! the surface's [`SurfaceMetrics::scrollbar`]. Each surface paints its bar in
+//! that reserved space from the [`ScrollbarGeometry`] its hit test also reads.
+//!
+//! What is left of the padding box is the scrollport, which the content scrolls
+//! through and is clipped to ([`scrollport_rect`]): the padding scrolls with the
+//! content, and the children flow inside it ([`flow_rect_of`]).
 
 use super::*;
 use crate::prelude::*;
@@ -85,28 +89,27 @@ pub(crate) fn scrollable_extent(
 }
 
 /// Build the [`ScrollState`] for a scroll-container node: its scrollable content
-/// size against its scrollport (the laid-out content rect minus the reserved
-/// gutter), recomputed from the box model with the same `viewport` as the layout
-/// pass so it matches exactly.
+/// size against its [scrollport](scrollport_rect), recomputed from the box model
+/// with the same `viewport` as the layout pass so it matches exactly.
 ///
-/// The content size is the extent of the container's laid-out children measured
-/// from the scrollport origin (the scroll overflow region), not the container's
-/// own [`IntrinsicSize`], which an explicit `height` would clamp to the
-/// scrollport and defeat scrolling. A container with only inline/text content
+/// The content size is the extent of the container's laid-out children and the
+/// padding around them (the scroll overflow region), not the container's own
+/// [`IntrinsicSize`], which an explicit `height` would clamp to the scrollport
+/// and defeat scrolling. A container with only inline/text content
 /// (no child boxes) falls back to its own intrinsic content size.
 pub(crate) fn scroll_state(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	surface: SurfaceContext,
 ) -> ScrollState {
-	let scrollport = scrollport_rect(node, query, surface);
-	let scrollport_size = UVec2::new(
-		scrollport.width().max(0) as u32,
-		scrollport.height().max(0) as u32,
-	);
+	let flow = flow_rect(node, query, surface);
+	let flow_size =
+		UVec2::new(flow.width().max(0) as u32, flow.height().max(0) as u32);
+	let padding = BoxModel::from_node(node, surface).padding;
+	let padding = padding.min + padding.max;
 	ScrollState::new(
-		scroll_content_size(node, query, scrollport, surface),
-		scrollport_size,
+		scroll_content_size(node, query, flow, surface) + padding,
+		flow_size + padding,
 	)
 }
 
@@ -151,21 +154,14 @@ pub(crate) fn scroll_content_size(
 	content
 }
 
-/// The scrollport rect of a node from its laid-out [`LayoutRect`]: content rect
-/// (box model) minus the reserved gutter. The single source the clamp and paint
-/// both read, matching the layout pass (same `viewport`).
+/// The scrollport of a node from its laid-out [`LayoutRect`]: its padding box
+/// minus the reserved gutter, the window its content shows through.
 pub(crate) fn scrollport_rect(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	surface: SurfaceContext,
 ) -> IRect {
-	let box_model = BoxModel::from_node(node, surface);
-	scrollport_of(
-		node,
-		query,
-		box_model.content_rect(node.layout_rect()),
-		surface,
-	)
+	scrollport_of(node, query, node.layout_rect(), surface)
 }
 
 /// Which scrollbar gutters a node reserves, derived from its overflow axes and
@@ -200,7 +196,7 @@ impl ScrollGutters {
 		}
 	}
 
-	/// The gutter inset to subtract from the content rect to get the
+	/// The gutter inset to subtract from the padding box to get the
 	/// scrollport: a right column `bar` wide for the vertical bar, a bottom row
 	/// `bar` tall for the horizontal one ([`SurfaceMetrics::scrollbar`]).
 	pub fn inset(&self, bar: UVec2) -> URect {
@@ -284,10 +280,41 @@ pub(crate) fn horizontal_gutter_rows(
 		* surface.metrics.scrollbar.y
 }
 
-/// The scrollport: the node's content rect inset by any reserved scrollbar
-/// gutter. Children lay out within this, and the bar paints in the gutter just
-/// past it. For a non-scroll node this is the content rect unchanged.
-pub(crate) fn scrollport_of(
+/// The [scrollport](scrollport_rect) of a node laid out in `node_rect`, the bar
+/// painting in the gutter just past it.
+fn scrollport_of(
+	node: &CharcellNodeData,
+	query: &CharcellQuery,
+	node_rect: IRect,
+	surface: SurfaceContext,
+) -> IRect {
+	let box_model = BoxModel::from_node(node, surface);
+	inset_rect(
+		box_model.inner_rect(node_rect),
+		node_gutters(node, query, box_model.content_rect(node_rect), surface)
+			.inset(surface.metrics.scrollbar),
+	)
+}
+
+/// The rect a node's children flow in, from its laid-out [`LayoutRect`], see
+/// [`flow_rect_of`].
+pub(crate) fn flow_rect(
+	node: &CharcellNodeData,
+	query: &CharcellQuery,
+	surface: SurfaceContext,
+) -> IRect {
+	flow_rect_of(
+		node,
+		query,
+		BoxModel::from_node(node, surface).content_rect(node.layout_rect()),
+		surface,
+	)
+}
+
+/// The rect a node's children flow in: its content rect inset by any reserved
+/// scrollbar gutter, so a scroller's padding keeps clear of its bar. For a
+/// non-scroll node this is the content rect unchanged.
+pub(crate) fn flow_rect_of(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	content_rect: IRect,
@@ -378,7 +405,7 @@ pub(crate) fn scrollbar_geometry(
 	if !gutters.any() {
 		return None;
 	}
-	let scrollport = scrollport_of(node, query, content_rect, surface);
+	let scrollport = scrollport_of(node, query, layout_rect, surface);
 	let state = scroll_state(node, query, surface);
 	let offset = node.scroll_offset();
 	let max_offset = state.max_offset();
@@ -501,6 +528,26 @@ mod test {
 			.iter_cells()
 			.any(|(_, cell)| matches!(cell.symbol_str(), "│" | "█"));
 		has_bar.xpect_true();
+	}
+
+	/// A padded scroller's bar sits at its padding box's edge, and its content
+	/// scrolls through the padding rather than vanishing short of the edge, the
+	/// end of the scroll showing the padding below the last row.
+	#[beet_core::test]
+	fn padding_scrolls_with_the_content() {
+		let frame = |offset| {
+			let mut rules = scroller_rules(Overflow::Visible, Overflow::Scroll);
+			rules.push(Rule::class("scroller").with_value(
+				style::properties::Padding,
+				Spacing::all(Length::Rem(1.)),
+			));
+			scroll_buffer(UVec2::new(16, 8), rules, 10, IVec2::new(0, offset))
+				.render_plain()
+				.trim_lines()
+		};
+		frame(0).xpect_snapshot();
+		frame(1).xpect_snapshot();
+		frame(99).xpect_snapshot();
 	}
 
 	/// Scrolling to the maximum offset reveals the last rows and pins the thumb

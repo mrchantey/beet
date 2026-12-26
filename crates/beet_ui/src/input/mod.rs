@@ -26,7 +26,7 @@ pub use key_shortcuts::*;
 mod keyboard;
 #[cfg(feature = "keyboard")]
 pub(crate) use keyboard::key_control_name;
-#[cfg(feature = "tui")]
+#[cfg(any(feature = "tui", feature = "window"))]
 pub(crate) use keyboard::paste_inputs;
 #[cfg(feature = "keyboard")]
 pub(crate) use keyboard::pasted_text;
@@ -37,6 +37,10 @@ mod pointer;
 pub use pointer::*;
 #[cfg(feature = "surface_input")]
 mod pointer_input;
+#[cfg(feature = "surface_input")]
+pub use pointer_input::PointerWriter;
+#[cfg(feature = "surface_input")]
+pub(crate) use pointer_input::*;
 mod scroll;
 pub use scroll::*;
 #[cfg(feature = "surface_input")]

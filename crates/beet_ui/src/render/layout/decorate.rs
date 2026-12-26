@@ -524,6 +524,25 @@ mod tests {
 		.xpect_contains("[x] ticked");
 	}
 
+	/// A text field paints what it holds, else its authored value, on a page
+	/// drawn once as on one updated since, where a box beside it paints only its
+	/// state.
+	#[beet_core::test]
+	fn a_text_field_paints_its_authored_value() {
+		render(rsx! { <p><input value="seed"/></p> }).xpect_contains("seed");
+		render(rsx! { <p><input value="seed" {Value::str("typed")}/></p> })
+			.xpect_contains("typed")
+			.xnot()
+			.xpect_contains("seed");
+		render(rsx! { <p><input value="seed" {Value::str("")}/></p> })
+			.xnot()
+			.xpect_contains("seed");
+		render(rsx! { <p><input type="checkbox" value="seed"/></p> })
+			.xpect_contains("[ ]")
+			.xnot()
+			.xpect_contains("seed");
+	}
+
 	#[beet_core::test]
 	fn thematic_break_rule() {
 		render(rsx! { <hr/> }).xpect_contains("────");

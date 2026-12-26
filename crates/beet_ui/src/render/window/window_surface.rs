@@ -19,13 +19,21 @@ pub struct WindowSurfacePlugin;
 
 impl Plugin for WindowSurfacePlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<PixelSurfacePlugin>()
+		app.install_types::<(
+			PixelSurfacePlugin,
+			bevy::clipboard::ClipboardPlugin,
+		)>()
 			.add_message::<bevy::window::WindowOccluded>()
 			.add_message::<bevy::window::WindowFocused>()
 			.register_type::<SurfacePainter>()
 			.add_systems(
 				PreUpdate,
-				(fit_window_surfaces, SurfacePainter::choose),
+				(
+					fit_window_surfaces,
+					SurfacePainter::choose,
+					// a paste is a view's to take as any key is
+					paste_into_windows.before(crate::view::ViewInputSet),
+				),
 			);
 		if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
 			render_app.add_systems(

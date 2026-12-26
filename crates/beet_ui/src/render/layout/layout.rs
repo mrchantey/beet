@@ -203,12 +203,12 @@ pub(crate) fn layout_nodes(
 }
 
 /// The scroll port bounding a node's children, in their layout space: the
-/// window its own scrollport currently shows when it clips its overflow
-/// (nothing inside a scroll port can ever be shown outside the port), else the
-/// port it inherited.
+/// window its own scrollport currently shows inside its padding when it clips
+/// its overflow (nothing inside a scroll port can ever be shown outside the
+/// port), else the port it inherited.
 ///
 /// Layout is unscrolled and paint translates a scroll container's descendants
-/// by `-offset`, so the window is the scrollport shifted by the offset. Its
+/// by `-offset`, so the window is that rect shifted by the offset. Its
 /// rows bound the sizing of any raster laid out below, so a picture is
 /// contained by the port it scrolls in — a nested pane or sidebar just as much
 /// as the window — and its rect is what a flipping box ([`PositionTry`]) must
@@ -225,7 +225,7 @@ fn child_port(
 	}
 	let box_model = BoxModel::from_node(node, surface);
 	translate_rect(
-		scrollport_of(node, query, box_model.content_rect(node_rect), surface),
+		flow_rect_of(node, query, box_model.content_rect(node_rect), surface),
 		node.scroll_offset(),
 	)
 }
@@ -244,8 +244,8 @@ pub(crate) fn block_layout_rects(
 ) -> Result {
 	let box_model = BoxModel::from_node(node, surface);
 	// a scroll container reserves its scrollbar gutter, so children flow within
-	// the scrollport (content rect minus gutter), reflowing around the bar.
-	let content_rect = scrollport_of(
+	// the content rect minus gutter, reflowing around the bar.
+	let content_rect = flow_rect_of(
 		node,
 		query,
 		box_model.content_rect(container_rect),
@@ -332,7 +332,7 @@ pub(crate) fn inline_layout_rects(
 	layout_rects: &mut HashMap<Entity, IRect>,
 ) -> Result {
 	let box_model = BoxModel::from_node(node, surface);
-	let content_rect = scrollport_of(
+	let content_rect = flow_rect_of(
 		node,
 		query,
 		box_model.content_rect(container_rect),
@@ -682,11 +682,11 @@ fn axis_extent(
 	}
 }
 
-/// Clamp a sticky node within its nearest scroll container's scrollport using
+/// Clamp a sticky node within its nearest scroll container's padding using
 /// its insets and the container's scroll offset.
 ///
 /// Sticky lays out in flow, then once the container scrolls past the node's flow
-/// position the node pins to the scrollport edge (per the active inset), and
+/// position the node pins to the padding's edge (per the active inset), and
 /// un-pins again at the container's far edge.
 fn sticky_clamp(
 	entity: Entity,
@@ -714,12 +714,13 @@ fn sticky_clamp(
 	};
 	let style = node.position_style();
 	// the scroller's current rect from the map (its component is flushed only
-	// after layout), then its scrollport (content rect minus gutter).
+	// after layout), then the rect its children flow in: as a browser's, a
+	// sticky node pins inside its scroller's padding.
 	let scroller_rect = layout_rects
 		.get(&scroller.entity)
 		.copied()
 		.unwrap_or_else(|| scroller.layout_rect());
-	let scrollport = scrollport_of(
+	let port = flow_rect_of(
 		&scroller,
 		query,
 		BoxModel::from_node(&scroller, surface).content_rect(scroller_rect),
@@ -728,10 +729,10 @@ fn sticky_clamp(
 	let offset = scroller.scroll_offset();
 	// the node's flow position is fixed in content space; as the container
 	// scrolls (offset), the painted position shifts by -offset. Sticky pins the
-	// painted top to `scrollport.min.y + top` once it would scroll above that.
+	// painted top to `port.min.y + top` once it would scroll above that.
 	let mut sticky = rect;
 	if let Some(top) = style.top() {
-		let pin = scrollport.min.y + inset_units(top, surface, 0, false);
+		let pin = port.min.y + inset_units(top, surface, 0, false);
 		// painted top after scroll = rect.min.y - offset.y; pin to `pin` if higher
 		let painted_top = rect.min.y - offset.y;
 		if painted_top < pin {
@@ -741,7 +742,7 @@ fn sticky_clamp(
 		}
 	}
 	if let Some(left) = style.left() {
-		let pin = scrollport.min.x + inset_units(left, surface, 0, true);
+		let pin = port.min.x + inset_units(left, surface, 0, true);
 		let painted_left = rect.min.x - offset.x;
 		if painted_left < pin {
 			let delta = pin - painted_left;
