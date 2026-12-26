@@ -111,6 +111,9 @@ ooxml = ["std", "beet_ui/ooxml"]
 # A page painted into its charcell cells (`PageRender::view`), the form a
 # review compares by glyph and by color.
 style = ["beet_ui?/style"]
+# A shell of the runtime's machine over routes (`<Shell/>`), each program run in a
+# terminal of its own and shown on a page (`<PtyView/>`).
+shell = ["site", "json", "beet_ui/pty_view"]
 # The live, interactive terminal target: the charcell TUI host + stdio terminal,
 # behind which the in-world `Navigator` browses the runtime's own routes (`TuiServer`).
 tui = ["surface_input", "beet_ui/tui"]

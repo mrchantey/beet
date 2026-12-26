@@ -320,7 +320,8 @@ mod test {
 	/// The markers a document draws are drawn by every face, never as a box.
 	#[beet_core::test]
 	fn draws_markers() {
-		for ch in ['•', '─', '━', '●', '│', '█', '▌', '▸', '▾'] {
+		for ch in ['•', '─', '━', '●', '│', '█', '▌', '▸', '▾']
+		{
 			glyph(ch).contains('#').xpect_true();
 			glyph(ch).xpect_not_eq(glyph('\u{F8FE}'));
 		}

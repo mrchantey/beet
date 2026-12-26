@@ -119,9 +119,9 @@ mod opened_to;
 #[cfg(all(feature = "std", feature = "json"))]
 pub use opened_to::*;
 // a shell kept running by the runtime, opened, read and worked by its owner
-#[cfg(all(feature = "std", feature = "json"))]
+#[cfg(feature = "shell")]
 mod shell;
-#[cfg(all(feature = "std", feature = "json"))]
+#[cfg(feature = "shell")]
 pub use shell::*;
 // the verbs copying a partition between table stores, comparing two, and
 // exporting one to a file
