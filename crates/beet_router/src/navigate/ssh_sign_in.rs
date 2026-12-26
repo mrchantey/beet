@@ -67,6 +67,17 @@ impl SshSignIn {
 		if !server.contains::<SshSignInKeep>().await {
 			server.insert(SshSignInKeep::open(&space)?).await?;
 		}
+		// for as long as the server is up, whoever comes back or none
+		let server_id = server.id();
+		server
+			.world()
+			.run_async_local(async move |world| -> Result {
+				while SshSignInKeep::sweep(&world.entity(server_id)).await {
+					time_ext::sleep(SshSignInKeep::SWEEP_INTERVAL).await;
+				}
+				OK
+			})
+			.await;
 		Ok(true)
 	}
 
@@ -117,19 +128,6 @@ impl SshSignIn {
 				// they left
 				.ok();
 		}
-		// nobody waits on the housekeeping
-		world
-			.with(|world: &mut World| {
-				world.commands().queue_async_local(
-					async move |world: AsyncWorld| -> Result {
-						if let Err(err) = SshSignInKeep::sweep(&world).await {
-							warn!("lapsed sign ins were not let go of: {err}");
-						}
-						OK
-					},
-				);
-			})
-			.await;
 		OK
 	}
 }
@@ -143,8 +141,6 @@ pub(crate) struct SshSignInKeep {
 	handles: HandleResolver,
 	/// The sign in the connections of each key share, by its folder.
 	shared: HashMap<SmolStr, UserSignIn>,
-	/// When what lapsed was last let go of.
-	swept: Option<Timestamp>,
 }
 
 impl SshSignInKeep {
@@ -157,7 +153,6 @@ impl SshSignInKeep {
 			store,
 			handles: default(),
 			shared: default(),
-			swept: None,
 		}
 	}
 
@@ -208,41 +203,46 @@ impl SshSignInKeep {
 		sign_in
 	}
 
-	/// Let go of each sign in kept past its two weeks, once a day.
-	async fn sweep(world: &AsyncWorld) -> Result {
-		let due = world
-			.with(|world: &mut World| {
-				let now = Timestamp::now();
-				world
-					.query::<&mut Self>()
-					.iter_mut(world)
-					.filter(|keep| {
-						keep.swept.is_none_or(|last| {
-							last + Self::SWEEP_INTERVAL < now
-						})
-					})
-					.map(|mut keep| {
-						keep.swept = Some(now);
-						(
-							keep.store.clone(),
-							keep.shared.keys().cloned().collect::<HashSet<_>>(),
-						)
-					})
-					.collect::<Vec<_>>()
-			})
-			.await;
-		for (store, connected) in due {
-			for (key, store) in store.folders()? {
-				let is_live =
-					UserSignIn::terminal(SecretStore::new(store.clone()))
-						.sweep_lapsed()
-						.await?;
-				if !is_live && !connected.contains(&key) {
-					store.remove_folder()?;
+	/// Let go of each sign in kept past its two weeks, one that does not read
+	/// costing no other its turn, and answer whether `server` is still up.
+	async fn sweep(server: &AsyncEntity) -> bool {
+		let Ok(keep) = server.get_cloned::<Self>().await else {
+			return false;
+		};
+		let folders = match keep.store.folders() {
+			Ok(folders) => folders,
+			Err(err) => {
+				warn!("the sign ins kept were not looked over: {err}");
+				return true;
+			}
+		};
+		for (key, store) in folders {
+			if let Err(err) = keep.sweep_folder(&key, store).await {
+				warn!(
+					"the sign in kept for the key `{key}` does not read: {err}"
+				);
+			}
+		}
+		true
+	}
+
+	/// Let go of the sign in of `key`, kept in `store`, where it lapsed,
+	/// telling each connection of the key.
+	async fn sweep_folder(
+		&self,
+		key: &SmolStr,
+		store: UserSecretStore,
+	) -> Result {
+		match self.shared.get(key).filter(|shared| !shared.is_unshared()) {
+			Some(shared) => shared.sweep_lapsed().await.map(drop),
+			None => {
+				let kept = SecretStore::new(store.clone());
+				match UserSignIn::terminal(kept).sweep_lapsed().await? {
+					true => OK,
+					false => store.remove_folder(),
 				}
 			}
 		}
-		OK
 	}
 }
 
