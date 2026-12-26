@@ -158,7 +158,7 @@ stays, an inert tag in a lean build.
 	<Route path="tables/copy" {CopyTables}/>
 	<Route path="tables/verify" {VerifyTables}/>
 	<Route path="tables/export" {ExportTables}/>
-	<!-- check g through a Worker's signed mount, ie a local `wrangler dev`'s
+	<!-- the table conformance suite through a Worker's signed mount, ie a local `wrangler dev`'s
 	     beside the site's compile lock, for a build that links the suites -->
 	<Route path="tables/conformance" bx:cfg="feature:testing" {TableConformance}/>
 	<!-- the workspace's credentials, loaded into the process environment by

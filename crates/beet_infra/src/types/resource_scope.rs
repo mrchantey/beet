@@ -218,17 +218,10 @@ impl RenderScope {
 		self.variables.extend(variables);
 	}
 
-	/// Every grant the stack's blocks declared, as the sorted set it is:
+	/// The grants the blocks on `entities` declared, as the sorted set it is:
 	/// contribution order can never matter, so a reordering of declarations
 	/// never diffs a rendered policy. A compute lowers only those it reaches
 	/// ([`ReachesQuery::access`]).
-	pub fn access(&self) -> AccessGrants {
-		AccessGrants::new(
-			self.grants.iter().map(|(_, grant)| grant.clone()).collect(),
-		)
-	}
-
-	/// The grants the blocks on `entities` declared, as a sorted set.
 	pub fn access_of(
 		&self,
 		entities: impl IntoIterator<Item = Entity>,

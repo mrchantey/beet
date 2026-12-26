@@ -5,10 +5,10 @@ use beet_net::prelude::*;
 
 /// Mounts the purge of a Worker's cache at `path`: a `POST` whose json body
 /// is one [`CachePurge`] selector, run as `ctx.cache.purge`. Workers Cache
-/// is reached from inside the Worker alone, no zone purge touching it, so a
-/// writer outside it (a publish's record sync, an operator's edit) calls
-/// this through a [`RuntimeKeyClient`], and a write through the Worker
-/// purges in process instead.
+/// is reached from inside the Worker alone, no zone purge touching it, so
+/// whoever changes what a cached page shows without a release (a publish's
+/// record sync, an operator's edit) calls this through a
+/// [`RuntimeKeyClient`].
 ///
 /// Signed, with no way to mount it unsigned: it carries
 /// [`RequireRuntimeKey`], so it answers only a request one of the package's

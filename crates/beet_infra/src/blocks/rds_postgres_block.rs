@@ -740,16 +740,20 @@ mod tests {
 	/// itself is a tcp session the security group either admits or does not.
 	#[beet_core::test]
 	fn grants_read_on_its_own_secret() {
+		let mut database_entity = None;
 		let (scope, _dir) =
 			RenderScope::test_render_stack(sydney_stack(), |parent| {
 				let vpc = parent.spawn(VpcBlock::new("net")).id();
 				let db = parent.spawn((database(), VpcRef(vpc))).id();
 				parent.spawn(DatabaseRef(db));
+				database_entity = Some(db);
 			});
-		scope.access().to_vec().xpect_eq(vec![AccessGrant::read(
-			RdsPostgresBlock::ACCESS_KIND,
-			"/beet-infra/dev/db-password",
-		)]);
+		scope.access_of(database_entity).to_vec().xpect_eq(vec![
+			AccessGrant::read(
+				RdsPostgresBlock::ACCESS_KIND,
+				"/beet-infra/dev/db-password",
+			),
+		]);
 	}
 
 	/// The rendered pair, through the real provider. Rendered-json assertions

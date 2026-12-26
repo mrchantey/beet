@@ -561,16 +561,16 @@ mod tests {
 	/// the bucket, so a lowering compute block can tell the two apart.
 	#[beet_core::test]
 	fn runtime_write_escalates_the_grant() {
+		let mut buckets = Vec::new();
 		let (scope, _dir) = RenderScope::test_render(|parent| {
-			parent.spawn(S3BucketBlock::new("app"));
-			parent.spawn(
-				S3BucketBlock::new("mail-blobs")
-					.with_runtime_write(true)
-					.with_object_versioning(true),
-			);
+			buckets.push(parent.spawn(S3BucketBlock::new("app")).id());
+			let mail = S3BucketBlock::new("mail-blobs")
+				.with_runtime_write(true)
+				.with_object_versioning(true);
+			buckets.push(parent.spawn(mail).id());
 		});
 		let stack = scope.stack().clone();
-		scope.access().to_vec().xpect_eq(vec![
+		scope.access_of(buckets).to_vec().xpect_eq(vec![
 			AccessGrant::read(
 				S3BucketBlock::ACCESS_KIND,
 				stack.resource_name("app"),

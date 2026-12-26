@@ -31,6 +31,7 @@ Use `curl` without following redirects when asserting a status or `Location`. Ve
 | `/_tables` and `/_cache/purge` unsigned, any method | `401`, kept to the package's runtimes |
 | prod: `https://www.beet.org/blog?x=1` (dev declares no `www`) | `301` to `https://beet.org/blog?x=1`, the same path and query on the apex |
 | dev and prod: `/` twice | the second answers `cf-cache-status: HIT` |
+| dev and prod: `/docs` once its html answers `cf-cache-status: HIT`, with `Accept: text/markdown`, then `application/json` | markdown, then JSON, never the cached html, which says `Vary: Accept` |
 | dev and prod: the thin runtime's file, the `beet-thin` address in the head of `/`, twice | the second answers `cf-cache-status: HIT`, `text/javascript` and the `Cache-Control` `<ServeRuntimes/>` declares |
 | dev and prod: the script sandbox, the `sandbox` address in the table of `/`, twice | the second answers `cf-cache-status: HIT` and a `Content-Security-Policy` holding `default-src 'none'` and `sandbox allow-scripts` |
 

@@ -185,17 +185,17 @@ mod test {
 	/// declare pass, so a compute lowering the pool sees the table.
 	#[beet_core::test]
 	fn declares_a_read_write_grant() {
+		let mut table = None;
 		let (scope, _dir) = RenderScope::test_render(|parent| {
-			parent.spawn(DynamoTableBlock::new("analytics"));
+			table = Some(parent.spawn(DynamoTableBlock::new("analytics")).id());
 		});
 		let stack = scope.stack().clone();
-		scope
-			.access()
-			.to_vec()
-			.xpect_eq(vec![AccessGrant::read_write(
+		scope.access_of(table).to_vec().xpect_eq(vec![
+			AccessGrant::read_write(
 				DynamoTableBlock::ACCESS_KIND,
 				stack.resource_name("analytics"),
-			)]);
+			),
+		]);
 	}
 
 	/// The declaration's erased root is the table uri a remote process

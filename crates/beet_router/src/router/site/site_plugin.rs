@@ -25,7 +25,7 @@ impl Plugin for SitePlugin {
 			.register_type::<VerifyTables>()
 			.register_type::<VerifyStores>()
 			.register_type::<ExportTables>();
-		// check g's run through a deployed stage's mount
+		// the table conformance suite through a deployed stage's mount
 		#[cfg(all(feature = "json", feature = "testing"))]
 		app.register_type::<TableConformance>();
 		// the runtime's own shell, opened by whom its entry says (`<Shell/>`),
