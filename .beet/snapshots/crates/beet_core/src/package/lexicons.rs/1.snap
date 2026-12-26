@@ -256,7 +256,7 @@
           "type": "string"
         },
         "labels": {
-          "description": "The collection whose rows its records label, each a `RecordLabel`, `None` for any other.",
+          "description": "The collection whose rows its records label, each a `LabelRow`, `None` for any other.",
           "format": "nsid",
           "type": "string"
         },

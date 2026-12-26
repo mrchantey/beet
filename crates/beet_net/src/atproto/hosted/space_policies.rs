@@ -169,8 +169,15 @@ pub struct GroupSpacePolicy;
 impl SpacePolicyProvider for GroupSpacePolicy {
 	fn lexicon(&self) -> Nsid { GroupPolicy::NSID }
 	fn unsupported(&self, policy: &SpacePolicy) -> Option<&'static str> {
-		// one that does not read grants nobody anything
-		policy.group().is_err().then_some("grants")
+		// one that does not read grants nobody anything, and one naming a role
+		// twice says two things of it
+		let is_kept = policy.group().is_ok_and(|policy| {
+			policy.is_none_or(|policy| {
+				let roles = policy.grants.iter().map(|grant| &grant.role);
+				roles.collect::<HashSet<_>>().len() == policy.grants.len()
+			})
+		});
+		(!is_kept).then_some("grants")
 	}
 	fn access(
 		&self,

@@ -127,6 +127,7 @@ stays, an inert tag in a lean build.
 	<Route path="groups/invites" {GroupsInvites}/>
 	<Route path="groups/join" {GroupsJoin}/>
 	<Route path="groups/leave" {GroupsLeave}/>
+	<Route path="groups/policy" {GroupsPolicy}/>
 	<Route path="groups/move" {GroupsMove}/>
 	<Route path="roles/list" {RolesList}/>
 	<Route path="roles/set" {RolesSet}/>
@@ -140,7 +141,7 @@ stays, an inert tag in a lean build.
 	<Route path="release" {Release}/>
 	<Route path="publish" {Publish}/>
 	<Route path="prune" {Prune}/>
-	<Route path="move" {MovePackage}/>
+	<Route path="redirect" {RedirectPackage}/>
 	<Route path="verify" {Verify}/>
 	<Route path="diff" {Diff}/>
 	<Route path="edits/list" {EditsList}/>

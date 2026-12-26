@@ -203,12 +203,13 @@ web = ["scene", "beet/web"]
 # What a document may name beyond the `web` base, a feature each, composed onto a
 # runtime by its `<Runtime>` or, where that names none, by what the package's
 # documents hold (`CargoFeature`): the widgets framing a page, its fields and
-# forms, the editors, and the scripts behind `bx:event:<event>`.
+# forms, the editors, a group's controls, and the scripts behind `bx:event:<event>`.
 # The editors bring the compiler, since what they write compiles in the tab.
-widgets = ["chrome", "controls", "editors", "patches"]
+widgets = ["chrome", "controls", "editors", "groups", "patches"]
 chrome = ["beet/chrome"]
 controls = ["beet/controls"]
 editors = ["controls", "beet/editors", "beet/compile"]
+groups = ["controls", "beet/groups"]
 scripting = ["beet/scripting"]
 # Typed shapes and timelines (`<ShapeView>`).
 shapes = ["beet/vector"]
@@ -248,7 +249,7 @@ web_min = ["web", "beet/compile"]
 # and rendering a package someone compiled and never compiling or writing, so
 # it carries no compiler. Exports `respond`, which its script calls. Build with:
 # `just build-wasm-sw`.
-web_sw = ["web", "chrome", "controls", "beet/editors", "patches", "charts", "site", "automerge"]
+web_sw = ["web", "chrome", "controls", "beet/editors", "groups", "patches", "charts", "site", "automerge"]
 # A browser extension's background: the `web_page` surface linking a package its build
 # compiled, so no compiler, and the providers over the browser's extension apis.
 # Exports `run_extension`, which its script calls. Built by a package's

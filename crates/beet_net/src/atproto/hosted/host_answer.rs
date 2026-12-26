@@ -95,7 +95,7 @@ impl PdsHost {
 					vec![(PlcOperation::PDS, PlcOperation::PDS_TYPE)];
 				if self.options().groups.is_some() {
 					services
-						.push((Self::GROUP_SERVICE, Self::GROUP_SERVICE_TYPE));
+						.push((GroupMethod::SERVICE, Self::GROUP_SERVICE_TYPE));
 				}
 				let services = services
 					.into_iter()
