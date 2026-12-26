@@ -224,7 +224,7 @@ fn extract_lists(
 		let mut textures = Vec::new();
 		let surface =
 			IRect::from_corners(IVec2::ZERO, buffer.size().as_ivec2());
-		let drawn = core::iter::once(paper(surface, buffer.paper()))
+		let spawned = core::iter::once(paper(surface, buffer.paper()))
 			.chain(
 				buffer
 					.display_list()
@@ -240,20 +240,20 @@ fn extract_lists(
 					}),
 			)
 			.enumerate()
-			.map(|(index, mut node)| {
-				node.z_order = index as f32;
-				let entity = commands.spawn_empty().id();
-				let extracted = core::iter::once((entity, node)).collect();
+			.map(|(index, mut extracted)| {
+				extracted.z_order = index as f32;
+				let node = commands.spawn_empty().id();
+				let extracted = core::iter::once((node, extracted)).collect();
 				nodes
 					.uinodes
-					.insert(node_key(entity), (render_entity, extracted));
-				entity
+					.insert(node_key(node), (render_entity, extracted));
+				node
 			})
 			.collect();
 		builder.remove(before);
 		lists.insert(entity, ExtractedList {
 			render_entity,
-			nodes: drawn,
+			nodes: spawned,
 			textures,
 		});
 		commands.entity(render_entity).insert(GpuPaint {
@@ -274,7 +274,8 @@ fn extract_lists(
 /// they reach.
 ///
 /// Each node has its own rather than its surface's, since Bevy queues a node by
-/// a hash of this key alone, and those sharing one would all collide.
+/// a hash of this key alone, and those sharing one would all collide. It goes
+/// once `EntityHasher` mixes in every entity it is given.
 fn node_key(node: Entity) -> MainEntity {
 	const UNREACHED: u32 = 1 << 31;
 	let generation = node.generation().after_versions(UNREACHED);
