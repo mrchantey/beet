@@ -120,6 +120,9 @@ images = ["raster", "template", "dep:image", "dep:blocking"]
 # corners, text in a bitmap face and inline svg shapes, into a panel's own
 # pixel format with the damage each frame leaves. no_std.
 pixel = ["style", "dep:zeno"]
+# A terminal emulator (`TerminalEmulator`): a program's output read into cells
+# and a user's input written as its bytes, on every target.
+terminal_emulator = ["std", "style", "keyboard", "dep:alacritty_terminal", "beet_core/bevy_mouse"]
 tui = ["style", "images", "surface_input", "dep:vte", "dep:libc", "dep:base64", "beet_core/ctrlc", "beet_core/crossterm"]
 
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]
@@ -185,6 +188,7 @@ beet_scene = { workspace = true, optional = true }
 beet_action = { workspace = true, optional = true, features = ["reflect"] }
 bevy.workspace = true
 extend.workspace = true
+unicode-width.workspace = true
 bytes.workspace = true
 # the zip an Office file is, read and written by `OpcPackage`: only deflate,
 # through the pure rust `flate2` below, so it builds on every target; the other
@@ -196,7 +200,8 @@ libc = { workspace = true, optional = true }
 # a formula's roots and powers, whose answers a server and a tab must agree on
 # whichever float math the rest of the build uses
 libm.workspace = true
-vte = { version = "0.15.0", optional = true }
+vte = { workspace = true, optional = true }
+alacritty_terminal = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 # an `<img>` decoded (`images`), PNG and the common web formats only
 image = { workspace = true, optional = true, features = ["png", "jpeg", "gif", "webp"] }
