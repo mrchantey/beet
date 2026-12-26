@@ -5,6 +5,7 @@ use alacritty_terminal::Term;
 use alacritty_terminal::event::Event as EngineEvent;
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::grid::Grid;
 use alacritty_terminal::index::Column;
 use alacritty_terminal::index::Line;
 use alacritty_terminal::index::Point;
@@ -39,6 +40,12 @@ pub struct TerminalEmulator {
 	stale: bool,
 	/// The number of the primary screen's first row.
 	screen_start: u64,
+	/// The number of the engine's own first row, more than zero where it took
+	/// up a [`TerminalSnapshot`].
+	first_row: u64,
+	/// The sequence the program has begun and not ended, or as much of it as
+	/// tells one longer than the engine holds.
+	unfinished: Vec<u8>,
 }
 
 /// A cell of what a [`TerminalEmulator`] holds, in reading order.
@@ -137,6 +144,8 @@ impl TerminalEmulator {
 			config,
 			stale: true,
 			screen_start: 0,
+			first_row: 0,
+			unfinished: default(),
 		}
 	}
 
@@ -230,11 +239,18 @@ impl TerminalEmulator {
 		self.term.bounds_to_string(point(first), point(last))
 	}
 
-	/// Takes up where the engine's rows now are, but for the alternate
-	/// screen's, a grid of its own.
+	/// Takes up where the engine's rows now are, the primary screen's whichever
+	/// is shown, since a new size moves them beneath the alternate one too.
 	fn number_rows(&mut self) {
-		if !self.term.mode().contains(TermMode::ALT_SCREEN) {
-			self.screen_start = self.term.grid().scrolled_lines() as u64;
+		self.screen_start =
+			self.first_row + self.primary_grid().scrolled_lines() as u64;
+	}
+
+	/// The primary screen and its history, whichever screen is shown.
+	fn primary_grid(&self) -> &Grid<EngineCell> {
+		match self.term.mode().contains(TermMode::ALT_SCREEN) {
+			true => self.term.inactive_grid(),
+			false => self.term.grid(),
 		}
 	}
 
@@ -248,11 +264,75 @@ impl TerminalEmulator {
 			.split_inclusive(|byte| matches!(byte, 0x07 | 0x18 | 0x1a | 0x1b))
 		{
 			self.parser.advance(&mut self.term, part);
+			self.keep_unfinished(part);
 			self.take_effects(&mut effects);
 			// before a later part covers the screen with the alternate one
 			self.number_rows();
 		}
 		effects
+	}
+
+	/// The longest unfinished sequence kept whole. The engine lets go of a
+	/// command longer than 1 MiB, and does as much with one cut short here.
+	const UNFINISHED: usize = 1024 * 1024 + 64;
+
+	/// Keeps what of `part`, just read, is a sequence yet to end. A part ends
+	/// at an escape, which begins one whatever it interrupts.
+	fn keep_unfinished(&mut self, part: &[u8]) {
+		if self.parser.parser().is_ground() {
+			self.unfinished.clear();
+		} else if part.ends_with(b"\x1b") {
+			self.unfinished.clear();
+			self.unfinished.push(0x1b);
+		} else {
+			let room = Self::UNFINISHED - self.unfinished.len();
+			self.unfinished
+				.extend_from_slice(&part[..part.len().min(room)]);
+		}
+	}
+
+	/// All it holds now but its palette, its history as much as it keeps.
+	pub fn snapshot(&self) -> TerminalSnapshot {
+		let primary = self.primary_grid();
+		let mut output = SnapshotWriter::write(&self.term).into_bytes();
+		output.extend_from_slice(&self.unfinished);
+		output.extend_from_slice(self.parser.parser().partial_utf8());
+		TerminalSnapshot {
+			size: PtySize::new(
+				self.size().x as u16,
+				self.size().y as u16,
+			)
+			.unwrap_or_default(),
+			first_row: self.first_row
+				+ (primary.scrolled_lines() - primary.history_size()) as u64,
+			output: output.into(),
+		}
+	}
+
+	/// Holds what `snapshot` does in place of all it held, its palette and what
+	/// it was told to keep and allow its own.
+	pub fn restore(&mut self, snapshot: TerminalSnapshot) {
+		self.events = default();
+		self.term = Term::new(
+			self.config.clone(),
+			&EngineSize(snapshot.size),
+			self.events.clone(),
+		);
+		self.parser = default();
+		self.unfinished = default();
+		self.first_row = snapshot.first_row;
+		self.screen_start = snapshot.first_row;
+		self.stale = true;
+		self.replay(&snapshot.output);
+	}
+
+	#[cfg(test)]
+	pub(super) fn engine_modes(&self) -> TermMode { *self.term.mode() }
+
+	/// The grid in use, then the other.
+	#[cfg(test)]
+	pub(super) fn grids(&self) -> [&Grid<EngineCell>; 2] {
+		[self.term.grid(), self.term.inactive_grid()]
 	}
 
 	/// Reads `bytes` a program wrote before, whose queries were answered then
