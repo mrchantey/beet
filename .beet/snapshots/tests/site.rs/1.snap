@@ -1,0 +1,525 @@
+{
+  "defs": {
+    "beets": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "gap",
+          "chamfer",
+          "reach",
+          "round"
+        ],
+        "undeclared": {
+          "reach": {
+            "description": "How far the left and bottom beets reach left past the grid, also the depth of the bottom beet's cuts: the chamfer, so the three beets are identical, or a length of its own",
+            "org.beet.core#shape": {
+              "missing": {
+                "default": "identical"
+              },
+              "variants": [
+                {
+                  "name": "identical"
+                },
+                {
+                  "name": "own",
+                  "payload": {
+                    "ref": "org.beet.site.logo#beetsReachOwn",
+                    "type": "ref"
+                  }
+                }
+              ]
+            },
+            "type": "unknown"
+          }
+        }
+      },
+      "properties": {
+        "chamfer": {
+          "description": "The depth of the left and right beets' cuts, the right beet reaching this far past the grid",
+          "org.beet.core#shape": {
+            "maximum": 0.6,
+            "minimum": 0.0,
+            "missing": {
+              "default": 0.26
+            },
+            "step": 0.005
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        },
+        "gap": {
+          "description": "The channel between neighboring beets, 0 tessellates perfectly",
+          "org.beet.core#shape": {
+            "maximum": 0.5,
+            "minimum": 0.0,
+            "missing": {
+              "default": 0.15
+            },
+            "step": 0.005
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        },
+        "round": {
+          "description": "Corner rounding radius",
+          "org.beet.core#shape": {
+            "maximum": 0.2,
+            "minimum": 0.0,
+            "missing": {
+              "default": 0.04
+            },
+            "step": 0.005
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        }
+      },
+      "type": "object"
+    },
+    "beetsReachOwn": {
+      "org.beet.core#shape": {
+        "closed": true
+      },
+      "properties": {
+        "length": {
+          "description": "The reach, which the hand drawn original makes longer than its cut",
+          "org.beet.core#shape": {
+            "maximum": 0.8,
+            "minimum": 0.0,
+            "missing": {
+              "default": 0.39
+            },
+            "step": 0.005
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        }
+      },
+      "type": "object"
+    },
+    "colors": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "left",
+          "right",
+          "bottom",
+          "stem",
+          "background",
+          "background_opacity",
+          "gradient"
+        ]
+      },
+      "properties": {
+        "background": {
+          "org.beet.core#shape": {
+            "missing": {
+              "default": {
+                "palette": "neutral",
+                "tone_dark": 8,
+                "tone_light": 94
+              }
+            }
+          },
+          "ref": "org.beet.site.logo#logoPart",
+          "type": "ref"
+        },
+        "background_opacity": {
+          "description": "Background opacity, 0 for transparent",
+          "org.beet.core#shape": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "missing": {
+              "default": 1.0
+            },
+            "step": 0.01
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        },
+        "bottom": {
+          "org.beet.core#shape": {
+            "missing": {
+              "default": {
+                "palette": "primary",
+                "tone_dark": 45,
+                "tone_light": 24
+              }
+            }
+          },
+          "ref": "org.beet.site.logo#logoPart",
+          "type": "ref"
+        },
+        "gradient": {
+          "default": 0,
+          "description": "Tones each beet shifts by from its top to its bottom, 0 for flat",
+          "maximum": 50,
+          "minimum": -50,
+          "org.beet.core#shape": {
+            "step": 1
+          },
+          "type": "integer"
+        },
+        "left": {
+          "org.beet.core#shape": {
+            "missing": {
+              "default": {
+                "palette": "primary",
+                "tone_dark": 60,
+                "tone_light": 43
+              }
+            }
+          },
+          "ref": "org.beet.site.logo#logoPart",
+          "type": "ref"
+        },
+        "right": {
+          "org.beet.core#shape": {
+            "missing": {
+              "default": {
+                "palette": "primary",
+                "tone_dark": 90,
+                "tone_light": 65
+              }
+            }
+          },
+          "ref": "org.beet.site.logo#logoPart",
+          "type": "ref"
+        },
+        "stem": {
+          "org.beet.core#shape": {
+            "missing": {
+              "default": {
+                "palette": "secondary",
+                "tone_dark": 65,
+                "tone_light": 52
+              }
+            }
+          },
+          "ref": "org.beet.site.logo#logoPart",
+          "type": "ref"
+        }
+      },
+      "type": "object"
+    },
+    "framing": {
+      "org.beet.core#shape": {
+        "closed": true
+      },
+      "properties": {
+        "rotation": {
+          "default": 0,
+          "description": "Turns the whole logo about its center, in degrees clockwise",
+          "maximum": 180,
+          "minimum": -180,
+          "org.beet.core#shape": {
+            "step": 1
+          },
+          "type": "integer"
+        },
+        "zoom": {
+          "description": "Magnification relative to the fitted artwork",
+          "org.beet.core#shape": {
+            "label": "Zoom",
+            "maximum": 1.5,
+            "minimum": 0.5,
+            "missing": {
+              "default": 0.85
+            },
+            "step": 0.01
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        }
+      },
+      "type": "object"
+    },
+    "logoPart": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "palette",
+          "tone_light",
+          "tone_dark"
+        ]
+      },
+      "properties": {
+        "palette": {
+          "default": "primary",
+          "description": "The theme palette the part's color comes from",
+          "knownValues": [
+            "primary",
+            "secondary",
+            "tertiary",
+            "neutral",
+            "neutral_variant",
+            "error"
+          ],
+          "org.beet.core#shape": {
+            "closed": true
+          },
+          "type": "string"
+        },
+        "tone_dark": {
+          "default": 0,
+          "description": "The palette tone worn in dark mode",
+          "maximum": 100,
+          "minimum": 0,
+          "org.beet.core#shape": {
+            "label": "Dark tone",
+            "unsigned": true
+          },
+          "type": "integer"
+        },
+        "tone_light": {
+          "default": 0,
+          "description": "The palette tone worn in light mode, 0 darkest to 100 lightest",
+          "maximum": 100,
+          "minimum": 0,
+          "org.beet.core#shape": {
+            "label": "Light tone",
+            "unsigned": true
+          },
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "main": {
+      "key": "any",
+      "record": {
+        "org.beet.core#shape": {
+          "closed": true,
+          "order": [
+            "framing",
+            "beets",
+            "stem",
+            "colors",
+            "style"
+          ]
+        },
+        "properties": {
+          "beets": {
+            "org.beet.core#shape": {
+              "label": "Beets",
+              "missing": "zero"
+            },
+            "ref": "org.beet.site.logo#beets",
+            "type": "ref"
+          },
+          "colors": {
+            "org.beet.core#shape": {
+              "label": "Colors",
+              "missing": "zero"
+            },
+            "ref": "org.beet.site.logo#colors",
+            "type": "ref"
+          },
+          "framing": {
+            "org.beet.core#shape": {
+              "label": "Framing",
+              "missing": "zero"
+            },
+            "ref": "org.beet.site.logo#framing",
+            "type": "ref"
+          },
+          "stem": {
+            "org.beet.core#shape": {
+              "label": "Stem",
+              "missing": "zero"
+            },
+            "ref": "org.beet.site.logo#stem",
+            "type": "ref"
+          },
+          "style": {
+            "org.beet.core#shape": {
+              "label": "Style",
+              "missing": "zero"
+            },
+            "ref": "org.beet.site.logo#style",
+            "type": "ref"
+          }
+        },
+        "type": "object"
+      },
+      "type": "record"
+    },
+    "stem": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "height",
+          "depth",
+          "angle",
+          "spread",
+          "inner",
+          "outer",
+          "tip",
+          "flat"
+        ]
+      },
+      "properties": {
+        "angle": {
+          "default": 30,
+          "description": "Rotation from square to the edge in degrees, positive turning upward",
+          "maximum": 90,
+          "minimum": -90,
+          "org.beet.core#shape": {
+            "step": 1
+          },
+          "type": "integer"
+        },
+        "depth": {
+          "description": "How far inside the beet's edge the stem's two sides converge",
+          "org.beet.core#shape": {
+            "maximum": 0.6,
+            "minimum": -0.3,
+            "missing": "zero",
+            "step": 0.005
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        },
+        "flat": {
+          "description": "How much of the tip is cut flat, 0 pointed, 1 square across the shoulders",
+          "org.beet.core#shape": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "missing": "zero",
+            "step": 0.01
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        },
+        "height": {
+          "description": "Where the stem grows from, 0 to 1 down the right beet's outer edge",
+          "org.beet.core#shape": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "missing": {
+              "default": 0.55
+            },
+            "step": 0.01
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        },
+        "inner": {
+          "description": "Distance from the convergence point to the stem's base",
+          "org.beet.core#shape": {
+            "maximum": 0.6,
+            "minimum": 0.0,
+            "missing": {
+              "default": 0.04
+            },
+            "step": 0.005
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        },
+        "outer": {
+          "description": "Distance from the convergence point to the stem's shoulders",
+          "org.beet.core#shape": {
+            "maximum": 1.2,
+            "minimum": 0.0,
+            "missing": {
+              "default": 0.475
+            },
+            "step": 0.005
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        },
+        "spread": {
+          "default": 50,
+          "description": "Angle between the stem's two sides, in degrees",
+          "maximum": 120,
+          "minimum": 0,
+          "org.beet.core#shape": {
+            "step": 1,
+            "unsigned": true
+          },
+          "type": "integer"
+        },
+        "tip": {
+          "description": "Distance from the convergence point to the stem's tip",
+          "org.beet.core#shape": {
+            "maximum": 1.4,
+            "minimum": 0.0,
+            "missing": {
+              "default": 0.555
+            },
+            "step": 0.005
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        }
+      },
+      "type": "object"
+    },
+    "style": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "stroke",
+          "stripes",
+          "stripe_fill",
+          "padding"
+        ]
+      },
+      "properties": {
+        "padding": {
+          "description": "Space around the logo",
+          "org.beet.core#shape": {
+            "maximum": 0.6,
+            "minimum": 0.0,
+            "missing": {
+              "default": 0.08
+            },
+            "step": 0.01
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        },
+        "stripe_fill": {
+          "description": "The filled fraction of each stripe",
+          "org.beet.core#shape": {
+            "maximum": 0.95,
+            "minimum": 0.05,
+            "missing": {
+              "default": 0.6
+            },
+            "step": 0.01
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        },
+        "stripes": {
+          "default": 0,
+          "description": "Horizontal stripes across the whole logo, 0 for none",
+          "maximum": 30,
+          "minimum": 0,
+          "org.beet.core#shape": {
+            "step": 1,
+            "unsigned": true
+          },
+          "type": "integer"
+        },
+        "stroke": {
+          "description": "Outline width, 0 for solid fills",
+          "org.beet.core#shape": {
+            "maximum": 0.1,
+            "minimum": 0.0,
+            "missing": "zero",
+            "step": 0.002
+          },
+          "ref": "org.beet.core#float",
+          "type": "ref"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "id": "org.beet.site.logo",
+  "lexicon": 1
+}
