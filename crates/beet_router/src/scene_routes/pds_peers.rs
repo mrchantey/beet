@@ -353,6 +353,18 @@ async fn their_accounts_keep_records_with_a_runtime() {
 	.await;
 }
 
+/// Accounts of Bluesky's PDS ask a runtime on terms to keep their records.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the servers `just test-pds-peers` starts"]
+async fn their_accounts_ask_to_be_kept() {
+	runtime_records_test::hosting_suite(
+		&Pds::new(peer_account("asker").await),
+		&Pds::new(peer_account("other-asker").await),
+		resolver(),
+	)
+	.await;
+}
+
 /// An account of Bluesky's PDS moves its records between runtimes, which it
 /// says in a space of its own there and copies them to.
 #[beet_core::test(timeout_ms = 120_000)]

@@ -314,7 +314,8 @@ mod test {
 		))
 		.add_systems(
 			First,
-			|_: Populated<(), With<Asked>>, mut exit: MessageWriter<AppExit>| {
+			|_: Populated<(), With<Asked>>,
+			 mut exit: MessageWriter<AppExit>| {
 				exit.write(AppExit::Success);
 			},
 		);

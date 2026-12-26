@@ -223,6 +223,15 @@ impl AccountRuntime {
 }
 
 impl AccountRuntime {
+	/// Ask `verb` of the runtime at `service`.
+	pub(super) async fn manage(
+		&self,
+		service: &str,
+		verb: RuntimeVerb,
+	) -> Result<RuntimeVerbReply> {
+		(self.reach)(service).manage_runtime(&verb).await
+	}
+
 	/// The runtime the account's space names, whatever has come of it.
 	pub async fn named(&self) -> Result<SettledRuntime> {
 		cfg_if! {
@@ -1023,14 +1032,6 @@ impl AccountRuntime {
 			}
 		}
 		.xok()
-	}
-
-	pub(super) async fn manage(
-		&self,
-		service: &str,
-		verb: RuntimeVerb,
-	) -> Result<RuntimeVerbReply> {
-		(self.reach)(service).manage_runtime(&verb).await
 	}
 
 	/// What the runtime at `service` keeps after `place`.

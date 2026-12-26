@@ -58,19 +58,6 @@ fn collections() -> Collections {
 }
 
 impl ServedRuntime {
-	/// The partition of `account`, as the runtime itself has it.
-	async fn partition(&self, account: &Did) -> TableStore {
-		let package =
-			PackageAddress::parse("@did:web:localhost/notes").unwrap();
-		RuntimeTableStore::resolve(&self.router)
-			.await
-			.unwrap()
-			.partition(
-				RuntimeTableStore::partition_id(account, &package).unwrap(),
-			)
-			.unwrap()
-	}
-
 	/// Every wake `account` waits on due now.
 	async fn wake_now(&self, account: &Did) {
 		let wakes = self.partition(account).await.table::<Wake>();
@@ -105,7 +92,6 @@ impl ServedRuntime {
 				.unwrap();
 		}
 	}
-
 }
 
 /// One device of an account's, over nothing yet.
@@ -494,14 +480,21 @@ impl Device {
 	}
 }
 
-/// A runtime keeping records for those alone that ask it to: what waits on a
-/// device until then goes once they do, a plan spent or an account suspended
-/// holds back what is new and nothing of reading, removing, erasing and
-/// leaving, and no other account hears of any of it.
+/// Records kept for those alone that ask, whose accounts are at a PDS of
+/// beet's.
 #[beet_core::test(timeout_ms = 120_000)]
 async fn a_runtime_keeps_them_for_those_that_ask() {
 	let served = ServedPds::spawn().await;
 	let [ada, ben] = people(&served).await;
+	hosting_suite(&ada, &ben, served.plc.resolver()).await;
+}
+
+/// What a runtime keeping records for those alone that ask it to does for two
+/// people whose dids `resolver` resolves: what waits on a device until then goes
+/// once they do, a plan spent or an account suspended holds back what is new
+/// and nothing of reading, removing, erasing and leaving, and no other account
+/// hears of any of it.
+pub(super) async fn hosting_suite(ada: &Pds, ben: &Pds, resolver: DidResolver) {
 	let dir = TempDir::new_ws().unwrap();
 	let runtime = ServedRuntime::spawn(
 		hosting_document(&format!(
@@ -509,16 +502,18 @@ async fn a_runtime_keeps_them_for_those_that_ask() {
 		)),
 		&BlobStore::temp(),
 		&dir,
-		served.plc.resolver(),
+		resolver,
 	)
 	.await;
 	let note = |title: &str| value!({ "title": title, "done": false });
-	let laptop = Device::moving(&ada, &runtime.service);
-	let phone = Device::moving(&ada, &runtime.service);
+	let laptop = Device::moving(ada, &runtime.service);
+	let phone = Device::moving(ada, &runtime.service);
 
 	// kept here until asked for, and nothing written there
 	laptop.put(NOTE, note("plant")).await;
-	laptop.refused().await[0].as_str().xpect_contains("until you ask it to");
+	laptop.refused().await[0]
+		.as_str()
+		.xpect_contains("until you ask it to");
 	let partition = runtime.partition(ada.did()).await;
 	partition.tables().await.unwrap().xpect_empty();
 	laptop
@@ -534,7 +529,7 @@ async fn a_runtime_keeps_them_for_those_that_ask() {
 	phone.held(NOTE).await.xpect_eq(Some(note("plant")));
 
 	// there is no place for another, whose records stay on their device
-	let other = Device::moving(&ben, &runtime.service);
+	let other = Device::moving(ben, &runtime.service);
 	other.put(NOTE, note("mine")).await;
 	other
 		.begin()
@@ -554,7 +549,9 @@ async fn a_runtime_keeps_them_for_those_that_ask() {
 		])
 		.await;
 	laptop.put(DRAFT, value!({ "text": "dear garden" })).await;
-	laptop.refused().await[0].as_str().xpect_contains("a rehearsal");
+	laptop.refused().await[0]
+		.as_str()
+		.xpect_contains("a rehearsal");
 	phone.sync().await;
 	phone.records.remove(&Device::id(NOTE)).await.unwrap();
 	phone.sync().await;
@@ -598,7 +595,10 @@ async fn a_runtime_keeps_them_for_those_that_ask() {
 		.xpect_eq(Some(value!({ "text": "draft 11" })));
 	let listed = runtime.verb("accounts", &[]).await;
 	listed.as_list().unwrap().len().xpect_eq(1);
-	listed[0]["did"].as_str().unwrap().xpect_eq(ada_did.as_str());
+	listed[0]["did"]
+		.as_str()
+		.unwrap()
+		.xpect_eq(ada_did.as_str());
 	listed[0]["plan"].as_str().unwrap().xpect_eq("more");
 	(listed[0]["used"]["calls"].as_i64().unwrap() > 12).xpect_true();
 	(listed[0]["bytes"].as_i64().unwrap() > 0).xpect_true();

@@ -354,7 +354,7 @@ impl UserRecordsPart {
 					),
 					None => String::new(),
 				};
-				kept.keeper.as_ref().map(|keeper| {
+				Self::keeper(kept).map(|keeper| {
 					format!("{keeper} keeps your records here.{copied}").into()
 				})
 			}
@@ -449,7 +449,7 @@ impl UserRecordsPart {
 				.as_ref()
 				.filter(|background| background.since.is_some())
 				.map(|_| "Stop it".into()),
-			Self::Erase => kept.keeper.as_ref().map(|_| {
+			Self::Erase => Self::keeper(kept).map(|_| {
 				match outcome.is_some_and(|outcome| outcome.is_erasing) {
 					true => "Erase them for good",
 					false => "Erase them",
@@ -470,6 +470,13 @@ impl UserRecordsPart {
 				.and_then(|outcome| outcome.unasked.as_ref())
 				.map(|unasked| unasked.says.clone()),
 		}
+	}
+
+	/// Who keeps the records, `None` for one the user has yet to ask to.
+	fn keeper(kept: &KeptRecords) -> Option<&SmolStr> {
+		kept.keeper.as_ref().filter(|_| {
+			kept.host.as_ref().is_none_or(|host| host.since.is_some())
+		})
 	}
 
 	/// `bytes` as a person reads them.
@@ -1203,5 +1210,103 @@ mod test {
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		asked.get().xpect_eq(vec!["let", "stop", "erase"]);
 		text(&mut world, page).xpect_contains("They are gone.");
+	}
+
+	/// Where records are kept for those alone that ask, a user is shown on what
+	/// terms and agrees to those, then what was done for them, and ends it.
+	#[beet_core::test]
+	async fn asks_it_to_keep_them() {
+		let host = KeptHost {
+			says: "Free while this is tried out.".into(),
+			is_open: true,
+			backup_days: 30,
+			records_bytes: 50_000_000,
+			..default()
+		};
+		let kept_by = |host: &KeptHost| KeptRecords {
+			host: Some(host.clone()),
+			..kept()
+		};
+		let (mut world, page) = self::world(Some(kept_by(&host)), |_| OK);
+		let asked = Store::<Vec<Option<SmolStr>>>::default();
+		world.add_observer(move |ev: On<KeepUserRecords>| {
+			asked.push(ev.agreed.clone());
+			ev.reply.claim().unwrap().signal(OK);
+		});
+		text(&mut world, page)
+			.xpect_contains("only if you ask it to. Free while")
+			.xpect_contains("in its backups for 30 days")
+			.xpect_contains("Keep them here<")
+			.xnot()
+			.xpect_contains("todos.example keeps your records")
+			.xnot()
+			.xpect_contains("Erase them<")
+			.xnot()
+			.xpect_contains("Keep nothing here<");
+		press_part(&mut world, UserRecordsPart::HostAgree);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		text(&mut world, page).xpect_contains("keeps your records from here");
+
+		let tables =
+			world.query_filtered_once::<Entity, With<KeptRecords>>()[0];
+		world.entity_mut(tables).insert(kept_by(&KeptHost {
+			since: Some(Timestamp::from_secs(1_760_000_000)),
+			used: vec![
+				("calls".into(), 12, 500),
+				("bytes".into(), 3_000, 1_000_000_000),
+			],
+			refusal: Some("it was suspended (a rehearsal)".into()),
+			..host.clone()
+		}));
+		text(&mut world, page)
+			.xpect_contains("up to 50 MB of records for you since 2025-10-09")
+			.xpect_contains("12 of 500 calls, 3 KB of 1.0 GB sent")
+			.xpect_contains("For now it was suspended (a rehearsal).")
+			.xpect_contains("Erase them<")
+			.xnot()
+			.xpect_contains("Keep them here<");
+		press_part(&mut world, UserRecordsPart::HostEnd);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		asked
+			.get()
+			.xpect_eq(vec![Some("Free while this is tried out.".into()), None]);
+
+		// one taking nobody new offers nothing
+		world.entity_mut(tables).insert(kept_by(&KeptHost {
+			is_open: false,
+			..host
+		}));
+		text(&mut world, page)
+			.xpect_contains("taking nobody new for now")
+			.xnot()
+			.xpect_contains("Keep them here<");
+	}
+
+	/// A move to a site keeping records on terms waits for the user to agree to
+	/// those.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn agrees_before_they_move() {
+		let (mut world, page) =
+			self::world(Some(kept()), |ev| match &ev.agreed {
+				Some(agreed) => {
+					agreed.as_str().xpect_eq("Free for a year.");
+					OK
+				}
+				None => Err(HostUnasked {
+					host: "shed.example".into(),
+					says: "Free for a year.".into(),
+				}
+				.into()),
+			});
+		submit(&mut world, page, "shed.example")
+			.await
+			.xpect_contains("for those that ask it to.")
+			.xpect_contains("Free for a year.");
+		press(&mut world, page, UserRecordsPart::Unasked)
+			.await
+			.xpect_contains("shed.example keeps them now.")
+			.xnot()
+			.xpect_contains("Free for a year.");
 	}
 }

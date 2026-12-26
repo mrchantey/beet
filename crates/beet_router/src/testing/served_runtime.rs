@@ -2,6 +2,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_scene::prelude::*;
 use bevy::tasks::futures_lite;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -48,6 +49,19 @@ impl ServedRuntime {
 		resolver: DidResolver,
 		bucket: Option<BlobStore>,
 	) -> Self {
+		Self::spawn_with(document, store, dir, resolver, bucket, |_| {}).await
+	}
+
+	/// [`spawn_kept`](Self::spawn_kept), its `App` given what the package
+	/// names besides, ie a downstream's own plugin, before it loads.
+	pub async fn spawn_with(
+		document: String,
+		store: &BlobStore,
+		dir: &TempDir,
+		resolver: DidResolver,
+		bucket: Option<BlobStore>,
+		setup: impl 'static + Send + FnOnce(&mut App),
+	) -> Self {
 		store
 			.insert(&fwd_path!("main.bsx"), document)
 			.await
@@ -57,6 +71,7 @@ impl ServedRuntime {
 		std::thread::spawn(move || {
 			let mut app = App::new();
 			app.add_plugins((WakeRunnerPlugin::minimal(), RouterPlugin));
+			setup(&mut app);
 			let entry = futures_lite::future::block_on(async {
 				let source =
 					ResolvedEntry::source(store, fwd_path!("main.bsx"));
@@ -128,6 +143,31 @@ impl ServedRuntime {
 			world,
 			down,
 		}
+	}
+
+	/// The partition of `account`, as the runtime itself has it.
+	pub async fn partition(&self, account: &Did) -> TableStore {
+		let package = PackageCollections::of(&self.router).await.unwrap();
+		RuntimeTableStore::resolve(&self.router)
+			.await
+			.unwrap()
+			.partition(
+				RuntimeTableStore::partition_id(account, &package.package)
+					.unwrap(),
+			)
+			.unwrap()
+	}
+
+	/// Resolves once everything it holds of `account`, and of whom it keeps
+	/// records for, is in its bucket.
+	pub async fn kept(&self, account: &Did) {
+		self.partition(account).await.kept().await.unwrap();
+		PackageTableStore::resolve(&self.router)
+			.await
+			.unwrap()
+			.kept()
+			.await
+			.unwrap();
 	}
 
 	/// The answer of one of the verbs of whoever runs this, a route of the

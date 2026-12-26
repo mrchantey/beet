@@ -28,23 +28,10 @@ pub async fn ListAccounts(
 	limit: Option<usize>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let host = HostVerbs::host(&cx.caller).await?;
-	let scan = Scan::default().limit(limit.unwrap_or(HostVerbs::PAGE));
-	let scan = match after {
-		Some(after) => scan.after(after),
-		None => scan,
-	};
-	let lines = host.accounts(scan).await?.rows;
-	async_ext::join_all_bounded(
-		HostVerbs::READ_AT_ONCE,
-		lines.into_iter().map(|line| {
-			let (caller, terms) = (cx.caller.clone(), host.terms().clone());
-			async move { HostVerbs::report(&caller, &terms, line).await }
-		}),
-	)
-	.await
-	.xref()
-	.xmap(Response::with_json)
+	AccountReport::page(&cx.caller, after.as_deref(), limit)
+		.await?
+		.xref()
+		.xmap(Response::with_json)
 }
 
 /// Does nothing new for the account `--did` until it is resumed, telling its
@@ -155,36 +142,35 @@ struct HostVerbAccount {
 	records: RuntimeRecords,
 }
 
-/// One line of [`ListAccounts`].
+/// What a runtime keeps and did for one account, one line of
+/// [`ListAccounts`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct AccountReport {
-	did: Did,
+pub struct AccountReport {
+	/// The account.
+	pub did: Did,
 	/// When it first asked.
-	since: Timestamp,
-	/// The bytes of records it keeps.
+	pub since: Timestamp,
+	/// The bytes of records it keeps, `None` where it could not be read.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	bytes: Option<u64>,
+	pub bytes: Option<u64>,
+	/// The plan it is on.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	plan: Option<SmolStr>,
+	pub plan: Option<SmolStr>,
+	/// That nothing new is done for it, and why.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	suspended: Option<HostSuspension>,
+	pub suspended: Option<HostSuspension>,
 	/// What was done for it this month.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	used: Option<KeptUsage>,
+	pub used: Option<KeptUsage>,
 	/// What was in the last month before that anything was.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	before: Option<KeptUsage>,
+	pub before: Option<KeptUsage>,
 	/// What is wrong with it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	fault: Option<String>,
+	pub fault: Option<String>,
 }
 
 impl HostVerbs {
-	/// The most accounts one list tells of, where it does not say.
-	const PAGE: usize = 100;
-	/// How many are read at once.
-	const READ_AT_ONCE: usize = 8;
-
 	async fn host(caller: &AsyncEntity) -> Result<AccountHost> {
 		AccountHost::of(caller).await?.ok_or_else(|| {
 			bevyhow!(
@@ -225,19 +211,56 @@ impl HostVerbs {
 		let records = RuntimeRecords::new(tables.clone(), &package.collections);
 		(id, tables, records).xok()
 	}
+}
 
-	async fn report(
+impl AccountReport {
+	/// The most accounts one page tells of, where it does not say.
+	const PAGE: usize = 100;
+	/// How many are read at once.
+	const READ_AT_ONCE: usize = 8;
+
+	/// Those `caller`'s package's runtime keeps records for, in the order of
+	/// their dids, at most `limit` of them after the did `after`.
+	///
+	/// ## Errors
+	/// Errors where it keeps them for anybody.
+	pub async fn page(
+		caller: &AsyncEntity,
+		after: Option<&str>,
+		limit: Option<usize>,
+	) -> Result<Vec<Self>> {
+		let host = HostVerbs::host(caller).await?;
+		let scan = Scan::default().limit(limit.unwrap_or(Self::PAGE));
+		let scan = match after {
+			Some(after) => scan.after(after),
+			None => scan,
+		};
+		let lines = host.accounts(scan).await?.rows;
+		async_ext::join_all_bounded(
+			Self::READ_AT_ONCE,
+			lines.into_iter().map(|line| {
+				let (caller, terms) = (caller.clone(), host.terms().clone());
+				async move { Self::read(&caller, &terms, line).await }
+			}),
+		)
+		.await
+		.xok()
+	}
+
+	/// That of `line`'s, what is wrong with it told rather than raised.
+	async fn read(
 		caller: &AsyncEntity,
 		terms: &HostTerms,
 		line: KeptLine,
-	) -> AccountReport {
+	) -> Self {
 		let read = async {
-			let (_, tables, records) = Self::kept(caller, &line.did).await?;
+			let (_, tables, records) =
+				HostVerbs::kept(caller, &line.did).await?;
 			let standing = terms.standing(&tables).await?;
 			let kept = records.manage(RuntimeVerb::Standing).await?;
 			Ok::<_, BevyError>((standing, kept.bytes))
 		};
-		let empty = AccountReport {
+		let empty = Self {
 			did: line.did.clone(),
 			since: line.since,
 			bytes: None,
@@ -248,11 +271,11 @@ impl HostVerbs {
 			fault: None,
 		};
 		match read.await {
-			Err(err) => AccountReport {
+			Err(err) => Self {
 				fault: err.to_string().xsome(),
 				..empty
 			},
-			Ok((HostStanding { account: None, .. }, _)) => AccountReport {
+			Ok((HostStanding { account: None, .. }, _)) => Self {
 				fault: "it asked and was never heard to the end"
 					.to_string()
 					.xsome(),
@@ -260,7 +283,7 @@ impl HostVerbs {
 			},
 			Ok((standing, bytes)) => {
 				let account = standing.account;
-				AccountReport {
+				Self {
 					bytes: bytes.xsome(),
 					plan: standing.plan.label.xsome(),
 					suspended: account.and_then(|account| account.suspended),
