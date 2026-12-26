@@ -91,8 +91,19 @@ impl AtprotoSignIn {
 	/// Errors with a [`ProviderLack`] where it begins none for a person sent
 	/// there by an app.
 	pub async fn offer(provider: &str) -> Result<AccountOffer> {
+		Self::offer_by(provider, None).await
+	}
+
+	/// [`offer`](Self::offer), sent only where `outbound` allows.
+	pub(crate) async fn offer_by(
+		provider: &str,
+		outbound: Option<Outbound>,
+	) -> Result<AccountOffer> {
 		let pds = ProviderLack::address(provider)?;
-		Self::beginner(&pds, None).await?;
+		if let Some(outbound) = outbound {
+			outbound.check(&Url::parse(&pds)?)?;
+		}
+		Self::beginner(&pds, outbound).await?;
 		let request = Request::get(format!(
 			"{pds}/xrpc/com.atproto.server.describeServer"
 		));
@@ -321,6 +332,7 @@ impl AtprotoSignIn {
 		PendingSignIn {
 			did,
 			resolver: self.resolver.clone(),
+			outbound: self.outbound,
 			handle,
 			server,
 			client,
@@ -381,6 +393,9 @@ pub struct PendingSignIn {
 	/// Resolves an account the consent made.
 	#[serde(default)]
 	resolver: DidResolver,
+	/// Where a server signing in whoever is connected to it may be sent.
+	#[serde(default)]
+	outbound: Option<Outbound>,
 	handle: Option<SmolStr>,
 	server: AuthorizationServer,
 	client: AtprotoClient,
@@ -481,9 +496,12 @@ impl PendingSignIn {
 	/// must lead back to it.
 	async fn made(&self, did: &Did) -> Result<Option<SmolStr>> {
 		let document = self.resolver.resolve(did).await?;
-		let issuer = AuthorizationServer::discover(&document.pds_endpoint()?)
-			.await?
-			.issuer;
+		let issuer = AuthorizationServer::discover_by(
+			&document.pds_endpoint()?,
+			self.outbound,
+		)
+		.await?
+		.issuer;
 		if issuer != self.server.issuer {
 			bevybail!(
 				"{} signed in {did}, which signs in at {issuer}",
