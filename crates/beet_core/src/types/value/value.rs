@@ -594,6 +594,18 @@ impl Value {
 			.read()
 			.map_err(|e| bevyhow!("failed to deserialize from Value: {e}"))
 	}
+
+	/// [`into_serde`](Self::into_serde) for a `T` whose registration also
+	/// reads it, through that one reader, so a binary holds no second of a
+	/// large type, ie `Color`.
+	#[cfg(feature = "serde")]
+	pub fn into_registered<T: ::serde::de::DeserializeOwned>(
+		self,
+	) -> Result<T> {
+		crate::types::value::serde::ValueDeserializer::new(self)
+			.read_seed(core::marker::PhantomData::<T>)
+			.map_err(|e| bevyhow!("failed to deserialize from Value: {e}"))
+	}
 }
 
 

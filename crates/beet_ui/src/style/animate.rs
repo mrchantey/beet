@@ -123,6 +123,11 @@ pub(crate) fn animate_visual_transitions(
 				if style.is_changed() {
 					animated.retarget(transition);
 				}
+				// a settled one displays its target already, and touching it
+				// would have every surface paint again
+				if !animated.is_animating() && animated.current == *style {
+					continue;
+				}
 				animated.tick(time.delta(), &style);
 				if animated.is_animating() {
 					frames.write(RequestFrame);

@@ -1,4 +1,5 @@
 #![cfg_attr(rustfmt, rustfmt_skip)]
+#[cfg(feature = "css")]
 use crate::style::properties::*;
 use crate::prelude::*;
 use crate::style::*;
@@ -40,6 +41,7 @@ css_variable!(OutlineWidthThin,   Length);
 css_variable!(OutlineWidthMedium, Length);
 css_variable!(OutlineWidthThick,  Length);
 
+#[cfg(feature = "css")]
 pub(crate) fn token_map() -> CssTokenMap {
 	CssTokenMap::default()
 		.insert(Elevation0)

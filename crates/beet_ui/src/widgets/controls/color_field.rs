@@ -130,7 +130,7 @@ impl ColorInput {
 
 	/// The color a field value holds, `None` for a value that is no `Color`.
 	fn color_of(value: &Value) -> Option<Color> {
-		value.clone().into_serde::<Color>().ok()
+		value.clone().into_registered::<Color>().ok()
 	}
 
 	/// The color an input's hex names, `None` mid edit.

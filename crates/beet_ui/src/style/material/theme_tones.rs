@@ -16,8 +16,11 @@ use crate::style::CssVariable;
 use crate::style::material::themes;
 use crate::style::material::themes::MaterialColorExt;
 use crate::style::material::tones;
+#[cfg(feature = "css")]
 use crate::style::AsCssRule;
+#[cfg(feature = "css")]
 use crate::style::CssRule;
+#[cfg(feature = "css")]
 use crate::style::CssTokenMap;
 use beet_core::prelude::*;
 use bevy::platform::sync::LazyLock;
@@ -361,6 +364,7 @@ impl ThemeTones {
 	/// The css of every tone: each its field's variable
 	/// ([`Self::variable`]), the [fixed](Self::fixed_tokens) ones declared in
 	/// every sheet and every other only where the sheet reads it.
+	#[cfg(feature = "css")]
 	pub(crate) fn token_map() -> CssTokenMap {
 		let fixed = Self::fixed_tokens()
 			.into_iter()
@@ -379,12 +383,14 @@ impl ThemeTones {
 }
 
 /// The css of one palette tone, its field's variable.
+#[cfg(feature = "css")]
 struct ToneCss {
 	key: TokenKey,
 	variable: CssVariable,
 	on_demand: bool,
 }
 
+#[cfg(feature = "css")]
 impl AsCssRule for ToneCss {
 	fn as_css_rule(&self, value: &TokenValue) -> Result<CssRule> {
 		CssRule::from_key_value::<Color>(&self.key, value)

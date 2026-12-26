@@ -150,8 +150,9 @@ impl Plugin for MaterialStylePlugin {
 			.default_rule_mut()
 			.push_declarations(scheme_independent_declarations());
 		rules.extend_rules(default_material_rules());
+		#[cfg(feature = "css")]
 		app.world_mut()
-			.get_resource_or_init::<CssTokenMap>()
+			.resource_mut::<CssTokenMap>()
 			.extend(default_token_map());
 
 		// Derive each theme's `ThemeTones`, then its layer's `:root` tones from
@@ -256,6 +257,7 @@ fn write_tones(tones: &ThemeTones, rules: &mut RuleSet) {
 		.push_declarations(Rule::new().with_extend(tones.declarations()));
 }
 
+#[cfg(feature = "css")]
 pub(crate) fn default_token_map() -> CssTokenMap {
 	CssTokenMap::default()
 		.with_extend(ThemeTones::token_map())

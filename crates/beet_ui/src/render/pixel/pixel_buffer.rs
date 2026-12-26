@@ -76,6 +76,11 @@ impl PixelBuffer {
 		self.size.y >= AUTO_GROW_VIEWPORT_HEIGHT
 	}
 
+	/// Whether the next frame paints this surface whole.
+	pub(crate) fn is_unpainted(&self) -> bool {
+		self.painted.is_none() && !self.is_unbounded()
+	}
+
 	/// The color beneath every box.
 	pub fn with_paper(mut self, color: Color) -> Self {
 		self.paper = Rgba8::from(color);

@@ -73,7 +73,7 @@ fn resolve_paint(
 	let mut hex = |token: Token| {
 		rules
 			.resolve_untyped(figure, &token, memo)
-			.and_then(|value| value.into_serde::<Color>().ok())
+			.and_then(|value| value.into_registered::<Color>().ok())
 			.map(|color| {
 				let [red, green, blue] =
 					color.to_srgba().to_u8_array_no_alpha();

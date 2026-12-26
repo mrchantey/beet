@@ -1,15 +1,21 @@
 //! The pixel surface end to end: a tree laid out in pixels, painted as a
 //! png, damaged only where it changed, hit by the inline text under a point,
 //! drawing svg as resvg does and rendered as a document.
+use super::paint_pixels;
 use crate::prelude::*;
+use crate::render::layout::layout_nodes;
+use crate::render::layout::measure_nodes;
+use crate::render::layout::surfaces_changed;
 use crate::style::material::MaterialStylePlugin;
 use crate::style::material::classes;
 use crate::style::material::geometry;
 use crate::style::properties::*;
 use crate::style::*;
 use beet_core::prelude::*;
+use bevy::ecs::relationship::Relationship;
 use bevy::math::IRect;
 use bevy::math::IVec2;
+use bevy::math::URect;
 use bevy::math::UVec2;
 
 /// A world painting pixel surfaces in the material theme, `rules` added.
@@ -228,6 +234,200 @@ fn a_changed_label_damages_only_its_rectangle() {
 		.iter()
 		.all(|region| region.union(rect) == rect)
 		.xpect_true();
+}
+
+#[beet_core::test]
+fn a_changed_word_damages_none_of_its_paragraph() {
+	let mut world = world(vec![]);
+	let root = paint(&mut world, UVec2::new(100, 120), rsx! {
+		<p>"clicked " "7" " times, and counting"</p>
+	});
+	world.get_mut::<PixelBuffer>(root).unwrap().take_damage();
+	let word = text_node(&mut world, "7");
+	world.entity_mut(word).insert(Value::str("8"));
+	world.run_schedule(PostParseTree);
+	let drawn = world
+		.query::<&InlineRects>()
+		.iter(&world)
+		.flat_map(|spans| spans.0.clone())
+		.filter(|(span, _)| *span == word)
+		.map(|(_, rect)| rect)
+		.collect::<Vec<_>>();
+	drawn.len().xpect_eq(1);
+	world
+		.get_mut::<PixelBuffer>(root)
+		.unwrap()
+		.take_damage()
+		.xpect_eq(drawn);
+}
+
+/// A page of everything a decoration, a transition or the layout writes to.
+fn busy_page(world: &mut World) -> Entity {
+	paint(world, UVec2::new(300, 1000), rsx! {
+		<main>
+			<p>"go to "<a href="/beet">"beet"</a></p>
+			<button class="btn-filled">"Press"</button>
+			<ul><li>"one"</li><li>"two"</li></ul>
+			<hr/>
+			<details><summary>"More"</summary><p>"body"</p></details>
+			<table class="table-vertical-borders">
+				<tr><td>"a"</td><td>"b"</td></tr>
+			</table>
+			<input type="checkbox"/>
+			<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>
+		</main>
+	})
+}
+
+/// Whether a surface moved since this was last asked.
+fn moved(world: &mut World) -> bool {
+	world.run_system_cached(surfaces_changed).unwrap()
+}
+
+/// A page nothing changes settles, so its frames lay out and paint nothing.
+#[beet_core::test]
+fn a_still_page_settles() {
+	let mut world = world(vec![]);
+	busy_page(&mut world);
+	// the first frames write what they resolved, the last of it seen after
+	for _ in 0..4 {
+		world.run_schedule(PostParseTree);
+	}
+	moved(&mut world);
+	world.run_schedule(PostParseTree);
+	moved(&mut world).xpect_false();
+}
+
+/// Each kind of change reaches the surface on its own frame, leaving nothing
+/// for a layout and paint run regardless to find.
+#[beet_core::test]
+fn every_change_reaches_a_still_page() {
+	fn tagged(world: &mut World, tag: &str) -> Entity {
+		world
+			.query::<(Entity, &Element)>()
+			.iter(world)
+			.find(|(_, element)| element.tag() == tag)
+			.map(|(entity, _)| entity)
+			.unwrap()
+	}
+	let changes: Vec<(&str, fn(&mut World, Entity))> = vec![
+		("text", |world, _| {
+			let text = text_node(world, "one");
+			world.entity_mut(text).insert(Value::str("changed"));
+		}),
+		("class", |world, _| {
+			let list = tagged(world, "ul");
+			world.entity_mut(list).insert(Classes::new(["tinted"]));
+		}),
+		("state", |world, _| {
+			let button = tagged(world, "button");
+			world
+				.entity_mut(button)
+				.insert(ElementStateMap::with(ElementState::Focused));
+		}),
+		("rules", |world, _| {
+			world.global_mut().get_or_init::<RuleSet>().extend_rules([
+				Rule::new()
+					.with_selector(Selector::tag("p"))
+					.with_value(BackgroundColor, Color::srgb(0.9, 0.1, 0.1)),
+			]);
+		}),
+		("attribute", |world, _| {
+			let details = tagged(world, "details");
+			world.spawn((
+				AttributeOf::new(details),
+				Attribute::new("open"),
+				Value::Null,
+			));
+		}),
+		("child", |world, _| {
+			let main = tagged(world, "main");
+			world.entity_mut(main).with_child(rsx! { <p>"added"</p> });
+		}),
+		("despawn", |world, _| {
+			let button = tagged(world, "button");
+			world.entity_mut(button).despawn();
+		}),
+		("hidden", |world, _| {
+			let list = tagged(world, "ul");
+			world.entity_mut(list).insert(NotRendered);
+		}),
+		("shown", |world, _| {
+			let list = tagged(world, "ul");
+			world.entity_mut(list).remove::<NotRendered>();
+		}),
+		("resize", |world, root| {
+			world
+				.get_mut::<PixelBuffer>(root)
+				.unwrap()
+				.resize(UVec2::new(240, 1000));
+		}),
+		("picture", |world, _| {
+			let details = tagged(world, "details");
+			world
+				.entity_mut(details)
+				.insert(PixelFrame::filled(UVec2::splat(20), [
+					200, 30, 30, 255,
+				]));
+		}),
+		("frame", |world, _| {
+			let details = tagged(world, "details");
+			world
+				.get_mut::<PixelFrame>(details)
+				.unwrap()
+				.copy_from(URect::new(0, 0, 1, 1), &[30, 30, 200, 255])
+				.unwrap();
+		}),
+		("no picture", |world, _| {
+			let details = tagged(world, "details");
+			world.entity_mut(details).remove::<PixelFrame>();
+		}),
+		("subject", |world, _| {
+			let details = tagged(world, "details");
+			let mut grid = CellGrid::new(UVec2::new(4, 2));
+			grid.set_cursor(Some(UVec2::ZERO));
+			let subject = world.spawn(grid).id();
+			world
+				.entity_mut(details)
+				.insert(<SubjectRef as Relationship>::from(subject));
+		}),
+		("cursor", |world, _| {
+			let details = tagged(world, "details");
+			let subject = world.get::<SubjectRef>(details).unwrap().subject();
+			world
+				.get_mut::<CellGrid>(subject)
+				.unwrap()
+				.set_cursor(Some(UVec2::X));
+		}),
+		("no subject", |world, _| {
+			let details = tagged(world, "details");
+			world.entity_mut(details).remove::<SubjectRef>();
+		}),
+	];
+	let mut world = world(vec![
+		Rule::class("tinted")
+			.with_value(BackgroundColor, Color::srgb(0.2, 0.4, 0.9)),
+		// the color a subject's cursor takes, white on this white page else
+		Rule::new()
+			.with_selector(Selector::tag("details"))
+			.with_value(ForegroundColor, Color::srgb(0.1, 0.1, 0.1)),
+	]);
+	let root = busy_page(&mut world);
+	for (name, change) in changes {
+		for _ in 0..4 {
+			world.run_schedule(PostParseTree);
+		}
+		let still = raster(&world, root);
+		change(&mut world, root);
+		world.run_schedule(PostParseTree);
+		let gated = raster(&world, root);
+		(name, gated != still).xpect_eq((name, true));
+		// the same passes, run whatever moved
+		world.run_system_cached::<(), _, _>(measure_nodes).unwrap();
+		world.run_system_cached::<(), _, _>(layout_nodes).unwrap();
+		world.run_system_cached::<(), _, _>(paint_pixels).unwrap();
+		(name, raster(&world, root) == gated).xpect_eq((name, true));
+	}
 }
 
 /// A point on a link's words resolves to the link's text, flowed inline by
@@ -469,4 +669,71 @@ fn paints_svg_text() {
 		</svg>
 	});
 	raster(&world, root).xpect_file_snapshot_as("svg-text");
+}
+
+/// A page longer than a screen no control scrolls opens on what its controls
+/// press, the words above them scrolled away, and only where the surface
+/// reveals its claims.
+#[cfg(feature = "serde")]
+#[beet_core::test]
+fn reveals_what_its_controls_press() {
+	let offset = |reveal: bool| {
+		let mut world =
+			(PixelPlugin, MaterialStylePlugin::default(), IntentPlugin)
+				.into_world();
+		world
+			.global_mut()
+			.get_or_init::<RuleSet>()
+			.extend_rules(vec![
+				Rule::new()
+					.with_selector(Selector::class(classes::PAGE))
+					.with_value(OverflowYProp, Overflow::Auto),
+				Rule::class("press")
+					.with_value(Activate, ControlBinding::new("ButtonA")),
+			]);
+		let size = UVec2::new(135, 240);
+		let root = world
+			.spawn((
+				Element::new("body"),
+				PixelBuffer::new(size, PixelFormat::Rgb888),
+				Classes::new([classes::PAGE]),
+			))
+			.id();
+		world.entity_mut(root).insert(SurfaceRef(root));
+		if reveal {
+			world.entity_mut(root).insert(RevealClaims);
+		}
+		world.entity_mut(root).with_child(rsx! {
+			<main>
+				<h1>"Counter"</h1>
+				<p>"A reactive counter with no rust: each button runs a two-line event script that mutates a document field, and the count reads it back."</p>
+				<section>"You have clicked 0 times."</section>
+				<div>
+					<button class="btn-filled press">"More"</button>
+					<button class="btn-tonal press">"Less"</button>
+				</div>
+			</main>
+		});
+		for _ in 0..3 {
+			world.run_schedule(PreUpdate);
+			world.run_schedule(PostParseTree);
+		}
+		let offset = world.get::<ScrollPosition>(root).unwrap().offset.y;
+		let visible = world
+			.query::<(&Element, &LayoutRect)>()
+			.iter(&world)
+			.filter(|(element, _)| {
+				matches!(element.tag(), "section" | "button")
+			})
+			.map(|(_, rect)| {
+				rect.0.min.y >= offset && rect.0.max.y <= offset + size.y as i32
+			})
+			.collect::<Vec<_>>();
+		(offset, visible)
+	};
+	let (still, _) = offset(false);
+	still.xpect_eq(0);
+	let (scrolled, visible) = offset(true);
+	(scrolled > 0).xpect_true();
+	visible.xpect_eq(vec![true, true, true]);
 }

@@ -12,7 +12,8 @@ use beet_core::prelude::*;
 /// The cascade, decorations and layout every surface runs, a terminal's
 /// cells or a panel's pixels: each root carrying [`SurfaceMetrics`] has its
 /// size synced in [`SyncSurfaceSet`], its tree styled and decorated, then
-/// measured and laid out in [`SurfaceLayoutSet`] before its own paint.
+/// measured and laid out in [`SurfaceLayoutSet`] before its own paint. A frame
+/// in which nothing it shows moved does none of it ([`SurfaceChanges`]).
 #[derive(Default)]
 pub struct SurfaceLayoutPlugin;
 
@@ -58,6 +59,7 @@ impl Plugin for SurfaceLayoutPlugin {
 					apply_table_vertical_borders,
 					apply_disclosure,
 				)
+					.run_if(surfaces_changed)
 					.in_set(DecorateSet),
 			);
 	}
@@ -125,18 +127,20 @@ fn settle_layout(world: &mut World) -> Result {
 /// in the [`PostParseTree`] schedule's [`SurfaceLayoutSet`], whatever it
 /// paints into.
 fn layout_plugin(app: &mut App) {
+	#[cfg(feature = "serde")]
+	app.register_type::<RevealClaims>();
 	app.add_systems(
 		PostParseTree,
 		(
-			prepare_charcell_tree,
-			measure_nodes,
-			layout_nodes,
+			(prepare_charcell_tree, measure_nodes, layout_nodes)
+				.chain()
+				.run_if(surfaces_changed),
 			// the rects settle again beneath content that took other rows
 			// than they gave it
 			settle_layout.run_if(on_message::<ContentReflowed>),
 			// re-clamp scroll offsets against the freshly laid-out geometry before
 			// paint reads them to translate descendants.
-			clamp_scroll_positions,
+			clamp_scroll_positions.run_if(surfaces_changed),
 		)
 			.chain()
 			.in_set(SurfaceLayoutSet),
@@ -150,12 +154,13 @@ fn layout_plugin(app: &mut App) {
 	);
 	#[cfg(feature = "mermaid")]
 	app.add_systems(PostParseTree, fit_text_diagrams.in_set(SurfaceReflowSet));
-	// keyboard focus pulls its element into view, against this frame's fresh
-	// rects and before the clamp settles the offset it writes.
-	#[cfg(feature = "keyboard")]
+	// focus, and a claim where the surface reveals them, pulls its element into
+	// view, against this frame's fresh rects and before the clamp settles the
+	// offset it writes.
+	#[cfg(feature = "serde")]
 	app.add_systems(
 		PostParseTree,
-		scroll_focus_into_view
+		scroll_into_view
 			.after(layout_nodes)
 			.before(clamp_scroll_positions)
 			.in_set(SurfaceLayoutSet),

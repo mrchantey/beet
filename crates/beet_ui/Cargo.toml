@@ -53,7 +53,7 @@ default = ["std","rsx", "style", "template", "scene", "libm", "widgets"]
 libm = ["beet_core/libm"]
 # Without it the style system (values, tokens, rules and the cascade) and the
 # charcell renderer build for bare metal, held by `just check-embedded`.
-std = ["beet_core/std", "beet_core/toml", "beet_net/std", "beet_action?/std", "beet_scene?/std", "zeno?/std"]
+std = ["css", "beet_core/std", "beet_core/toml", "beet_net/std", "beet_action?/std", "beet_scene?/std", "zeno?/std"]
 # Backend-agnostic keyboard input: the keyboard half of the focus model
 # (`input/keyboard.rs`) reads bevy `KeyboardInput` messages, writing each key
 # into its surface's `Control` with the keyboard's default bindings (Tab and
@@ -90,7 +90,7 @@ template = ["rsx", "style"]
 widgets = ["chrome", "controls", "editors", "groups", "patches"]
 # What frames a page: `<Head>`, `<Header>`, `<Footer>`, `<Sidebar>`, `<Table>`,
 # the page layouts and the stylesheet they are served with.
-chrome = ["template"]
+chrome = ["template", "css"]
 # Fields and the forms generated from a schema: `<TextField>`, `<Select>`,
 # `<Form>`, `<DynamicForm>`, and a record's marks.
 controls = ["template"]
@@ -110,6 +110,10 @@ patches = ["scene"]
 # Pages a script serves with no world (`ThinWebRuntime`): their table and that
 # script, written by what serves pages. A tab reads a table and writes none.
 thin = ["std", "json", "action"]
+# The css each style property writes (`CssTokenMap`), read by what a browser or
+# an svg draws. A surface of pixels or cells reads its tokens typed, so a bare
+# metal build with only that goes without it.
+css = []
 style = ["json", "dep:material-colors", "beet_core/bevy_color", "beet_core/bevy_curve", "dep:heck"]
 serde = ["dep:serde"]
 
@@ -196,7 +200,7 @@ beet_net.workspace = true
 bevy_window = { workspace = true, optional = true }
 # the documents it reads, optional so a tree of rust renders with no parser
 beet_scene = { workspace = true, optional = true }
-beet_action = { workspace = true, optional = true, features = ["reflect"] }
+beet_action = { workspace = true, optional = true }
 bevy.workspace = true
 extend.workspace = true
 unicode-width.workspace = true
