@@ -29,6 +29,10 @@ impl PluginGroup for SurfaceRenderPlugins {
 			.add(bevy::mesh::MeshPlugin)
 			.add(bevy::camera::CameraPlugin)
 			.add(bevy::core_pipeline::CorePipelinePlugin)
+			// the pipeline a gpu paints a page's list with, and none of
+			// `bevy_ui`'s own plugin
+			.add(bevy::image::TextureAtlasPlugin)
+			.add(bevy::ui_render::UiRenderPlugin)
 			.add(WindowSurfacePlugin)
 	}
 }
