@@ -1,10 +1,11 @@
 //! A pixel surface a gpu shows: a [`PixelBuffer`] beside a [`SurfacePresenter`]
 //! on a [`Window`] entity, or on one whose [`RenderTarget`] is an image.
 //!
-//! Beet lays out, lists and paints the page as it does for any pixel surface,
-//! and Bevy shows it: its render stack holds the frame in a texture, takes
-//! only the rectangles a frame changed ([`PixelBuffer::damage`]) and draws it
-//! one to one. No `bevy_ui` node, focus, picking or widget takes part.
+//! Beet lays out and lists the page as it does for any pixel surface, and Bevy
+//! shows it. A [`SurfacePainter`] says who paints the list: the gpu, through
+//! Bevy's ui pipeline, or the rasterizer, whose frame Bevy holds in a texture,
+//! takes only the changed rectangles of ([`PixelBuffer::damage`]) and draws one
+//! to one. No `bevy_ui` node, focus, picking or widget takes part in either.
 //!
 //! - [`WindowSurfacePlugin`] keeps a window's surface the size and scale of its
 //!   window and presents each surface owed a frame
@@ -15,14 +16,24 @@
 //! a frame, so an update that changed no pixel draws nothing, and an event loop
 //! that rests between updates draws none.
 //!
+//! What a gpu must have is what Bevy's renderer asks of it, and a texture as
+//! large as the surface (`max_texture_dimension_2d`, 8192 on the least of
+//! them). A build that opens windows on a machine with no adapter ends as the
+//! renderer starts, naming it. A device lost while running is Bevy's to
+//! recover, `RenderErrorHandler`.
+//!
 //! [`Window`]: bevy::window::Window
 //! [`RenderTarget`]: bevy::camera::RenderTarget
 use super::pixel::*;
 use super::surface::*;
+mod surface_painter;
+pub use surface_painter::*;
 mod surface_presenter;
 pub use surface_presenter::*;
 mod surface_render_plugins;
 pub use surface_render_plugins::*;
+mod gpu_paint;
+pub(crate) use gpu_paint::*;
 mod pixel_texture;
 pub(crate) use pixel_texture::*;
 mod window_surface;

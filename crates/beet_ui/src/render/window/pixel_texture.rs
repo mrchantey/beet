@@ -23,10 +23,10 @@ use bevy::render::renderer::ViewQuery;
 use bevy::render::sync_world::RenderEntity;
 use bevy::render::view::ViewTarget;
 
-/// The schedule a [`SurfacePresenter`]'s camera runs: its surface shown, and
-/// nothing of a scene.
+/// The schedule the camera of a rastered [`SurfacePresenter`] runs: its bytes
+/// shown, and nothing of a scene.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, ScheduleLabel)]
-pub(crate) struct PresentSurface;
+pub(crate) struct ShowSurface;
 
 /// A surface's pixels on the gpu, on its render entity.
 #[derive(Component)]
@@ -54,8 +54,8 @@ impl PixelTexture {
 	/// Adds the systems uploading and showing surfaces to the render world.
 	pub(super) fn install(render_app: &mut SubApp) {
 		render_app
-			.add_schedule(Schedule::new(PresentSurface))
-			.add_systems(PresentSurface, show_surface)
+			.add_schedule(Schedule::new(ShowSurface))
+			.add_systems(ShowSurface, show_surface)
 			.add_systems(ExtractSchedule, upload_surfaces)
 			.add_systems(
 				Render,
@@ -155,6 +155,14 @@ fn upload_surfaces(
 	for (render_entity, mut buffer, presenter, camera) in
 		surfaces.iter_mut(&mut main_world)
 	{
+		if !buffer.is_rastered() {
+			if textures.contains(render_entity) {
+				commands
+					.entity(render_entity)
+					.remove::<(PixelTexture, SurfacePass)>();
+			}
+			continue;
+		}
 		if !camera.is_active || buffer.damage().is_empty() {
 			continue;
 		}
@@ -262,11 +270,16 @@ fn show_surface(
 /// window whose swapchain had no texture to give, brings the runner back to
 /// try again.
 fn wake_for_owed_frames(
-	surfaces: Query<&PixelTexture, With<ExtractedCamera>>,
+	rastered: Query<&PixelTexture, With<ExtractedCamera>>,
+	painted: Query<&GpuPaint, With<ExtractedCamera>>,
 	waker: Option<Res<FrameWaker>>,
 ) {
+	let mut frames = rastered
+		.iter()
+		.map(|surface| &*surface.frames)
+		.chain(painted.iter().map(GpuPaint::frames));
 	if let Some(waker) = waker
-		&& surfaces.iter().any(|surface| surface.frames.is_owed())
+		&& frames.any(PresentedFrames::is_owed)
 	{
 		waker.wake();
 	}
