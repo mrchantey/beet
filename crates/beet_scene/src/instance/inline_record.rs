@@ -291,21 +291,31 @@ impl LayeredRecord {
 
 	/// Read every copy of the record `id` of `records`' user shown in this
 	/// world again, ie one page open in two sessions, now a write of it made
-	/// through one has landed: nothing where it is shown once.
-	fn follow_copies(world: &mut World, id: &RecordId, records: &Records) {
-		let shown = Self::shown(world, |shown_id, shown_records| {
-			shown_id == id && shown_records.same_user(records)
-		});
-		if shown.len() > 1 {
-			Self::read_shown(world, shown);
+	/// through one has landed: nothing where it is shown once. A copy whose
+	/// last edit, `unsent`, failed to land keeps it.
+	fn follow_copies(
+		world: &mut World,
+		id: &RecordId,
+		records: &Records,
+		unsent: Option<Option<Value>>,
+	) {
+		let is_copy = |shown_id: &RecordId, layered: &Self| {
+			shown_id == id && layered.records.same_user(records)
+		};
+		if Self::shown(world, is_copy).len() < 2 {
+			return;
 		}
+		let shown = Self::shown(world, |id, layered| {
+			is_copy(id, layered) && unsent.as_ref() != Some(&layered.stored)
+		});
+		Self::read_shown(world, shown);
 	}
 
-	/// Each record shown that has loaded and is in no draft, kept by the
-	/// layers `filter` takes.
+	/// Each record shown that has loaded and is in no draft, where `filter`
+	/// keeps it.
 	fn shown(
 		world: &mut World,
-		filter: impl Fn(&RecordId, &Records) -> bool,
+		filter: impl Fn(&RecordId, &Self) -> bool,
 	) -> Vec<ShownRecord> {
 		world
 			.query_once::<(Entity, &Record, &RecordDefault, Ref<Self>)>()
@@ -313,7 +323,7 @@ impl LayeredRecord {
 			.filter(|(_, _, _, layered)| layered.loaded)
 			.filter_map(|(entity, record, default, layered)| {
 				let id = record.id.clone()?;
-				(!layered.in_draft(&id) && filter(&id, &layered.records)).then(
+				(!layered.in_draft(&id) && filter(&id, &layered)).then(
 					|| ShownRecord {
 						entity,
 						id,
@@ -547,19 +557,30 @@ impl LayeredRecord {
 	pub(crate) fn mark_bound(
 		ev: On<Insert<FieldOf>>,
 		fields: Query<&FieldOf>,
-		marks: Query<(Option<&RecordFailure>, Has<UnsavedRecord>)>,
+		marks: Query<
+			(
+				Option<&RecordFailure>,
+				Option<&UnsavedRecord>,
+				Option<&RecordParamsFault>,
+				Option<&RecordParamsStale>,
+			),
+			AnyRecordMark,
+		>,
 		mut commands: Commands,
 	) {
 		let Ok(record) = fields.get(ev.entity).map(|field| field.record) else {
 			return;
 		};
-		let Ok((failure, is_unsaved)) = marks.get(record) else {
+		let Ok((failure, unsaved, fault, stale)) = marks.get(record) else {
 			return;
 		};
-		if failure.is_none() && !is_unsaved {
-			return;
-		}
-		let (field, failure) = (ev.entity, failure.cloned());
+		let field = ev.entity;
+		let marks = (
+			OnSpawn::insert_option(failure.cloned()),
+			OnSpawn::insert_option(unsaved.cloned()),
+			OnSpawn::insert_option(fault.cloned()),
+			OnSpawn::insert_option(stale.cloned()),
+		);
 		commands.queue(move |world: &mut World| {
 			let marked = Self::marked(world, record);
 			let Some(showing) = Self::showing(world, field, &[])
@@ -567,13 +588,7 @@ impl LayeredRecord {
 			else {
 				return;
 			};
-			let mut showing = world.entity_mut(showing);
-			if let Some(failure) = failure {
-				showing.insert(failure);
-			}
-			if is_unsaved {
-				showing.insert(UnsavedRecord);
-			}
+			world.entity_mut(showing).insert(marks);
 		});
 	}
 
@@ -582,7 +597,7 @@ impl LayeredRecord {
 	pub(crate) fn unmark_unbound(
 		ev: On<Discard<FieldOf>>,
 		fields: Query<&FieldOf>,
-		marks: Query<(), Or<(With<RecordFailure>, With<UnsavedRecord>)>>,
+		marks: Query<(), AnyRecordMark>,
 		mut commands: Commands,
 	) {
 		let Ok(record) = fields.get(ev.entity).map(|field| field.record) else {
@@ -598,9 +613,7 @@ impl LayeredRecord {
 				return;
 			};
 			if !Self::marked(world, record).contains(&showing) {
-				world
-					.entity_mut(showing)
-					.remove::<(RecordFailure, UnsavedRecord)>();
+				world.entity_mut(showing).remove::<RecordMarks>();
 			}
 		});
 	}
@@ -634,6 +647,23 @@ impl LayeredRecord {
 		}
 	}
 }
+
+/// Every mark of a record's state that the elements showing it carry
+/// ([`LayeredRecord::marked`]).
+type RecordMarks = (
+	RecordFailure,
+	UnsavedRecord,
+	RecordParamsFault,
+	RecordParamsStale,
+);
+
+/// A record carrying any of [`RecordMarks`].
+type AnyRecordMark = Or<(
+	With<RecordFailure>,
+	With<UnsavedRecord>,
+	With<RecordParamsFault>,
+	With<RecordParamsStale>,
+)>;
 
 /// A record shown, as it was when it is to be read again.
 struct ShownRecord {
@@ -727,13 +757,16 @@ impl RecordWrites {
 			landed: default(),
 		});
 		world.run_async_local(async move |world: AsyncWorld| {
-			let mut landed = true;
+			// whether any write landed, and what the last to fail held
+			let (mut landed, mut unsent) = (false, None);
 			while let Some((read, set)) =
 				Self::next(&world, &id, &records).await
 			{
 				let place = set.is_some().then(|| records.save_place(&id));
-				let stored = records.change_from(&id, read.as_ref(), set).await;
-				landed = stored.is_ok();
+				let stored =
+					records.change_from(&id, read.as_ref(), set.clone()).await;
+				landed |= stored.is_ok();
+				unsent = stored.is_err().then_some(set);
 				match stored {
 					Ok(()) => {
 						UserSaved::tell(&world.entity(entity), place.flatten())
@@ -759,7 +792,7 @@ impl RecordWrites {
 			}
 			world
 				.with(move |world: &mut World| {
-					LayeredRecord::follow_copies(world, &id, &records)
+					LayeredRecord::follow_copies(world, &id, &records, unsent)
 				})
 				.await;
 		});
@@ -1591,10 +1624,13 @@ pub(super) mod test {
 	/// user's: an edit through either shows on both.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn two_copies_of_a_record_follow_each_other() {
-		let tables = TableStore::new(InMemoryTableStore::new());
-		let launch = || (UserTableStore, tables.clone());
-		let mut world =
-			try_boot(&[("main.bsx", COUNTER)], launch()).await.unwrap();
+		let tables = FaultyTableStore::new(InMemoryTableStore::new());
+		let mut world = try_boot(
+			&[("main.bsx", COUNTER)],
+			(UserTableStore, TableStore::new(tables.clone())),
+		)
+		.await
+		.unwrap();
 		let linked = world.query_once::<&LinkedPackage>()[0].clone();
 		// a session's page sits beneath the package it shows
 		let root =
@@ -1610,11 +1646,10 @@ pub(super) mod test {
 		let both = |count: i64| vec![(ROOT.to_string(), count); 2];
 		counts(&mut world).xpect_eq(both(0));
 
-		// either copy, the other following
-		for (copy, count) in [(0, 3), (1, 5)] {
+		let edit = |world: &mut World, copy: usize, count: i64| {
 			let entity = world
 				.query_filtered::<Entity, With<LayeredRecord>>()
-				.iter(&world)
+				.iter(world)
 				.nth(copy)
 				.unwrap();
 			world
@@ -1623,9 +1658,74 @@ pub(super) mod test {
 				.value
 				.set_path(&[FieldSegment::key("count")], count)
 				.unwrap();
+		};
+		// either copy, the other following
+		for (copy, count) in [(0, 3), (1, 5)] {
+			edit(&mut world, copy, count);
 			settle(&mut world).await;
 			counts(&mut world).xpect_eq(both(count));
 		}
+
+		// an edit that landed is followed, one behind it that did not kept
+		// where it was made
+		let held = tables.hold();
+		for count in [7, 9] {
+			edit(&mut world, 0, count);
+			world.update_local();
+		}
+		let landing = tables.calls(TableOp::Apply) + 1;
+		tables.clone().with_fault_after(
+			TableOp::Apply,
+			landing,
+			TableFault::Unavailable,
+		);
+		drop(held);
+		settle(&mut world).await;
+		counts(&mut world)
+			.xpect_eq(vec![(ROOT.to_string(), 7), (ROOT.to_string(), 9)]);
+		RaisedErrors::take().len().xpect_eq(1);
+	}
+
+	/// Every mark of a record leaves an element with its binding, ie a list's
+	/// editor taken to another row.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_rebound_field_leaves_every_mark() {
+		let mut world =
+			boot(&[("main.bsx", COUNTER)], &Device::default()).await;
+		let marked = layered(&mut world, ROOT);
+		let clean = world.spawn(Record::default()).id();
+		let bound_to = |record: Entity| FieldRef {
+			record: RecordPath::Entity(record),
+			field_path: FieldPath::parse("count"),
+			..default()
+		};
+		world.entity_mut(marked).insert((
+			UnsavedRecord,
+			RecordFailure::new(
+				RecordId::parse(ROOT).unwrap(),
+				Owner::User,
+				RecordFailureKind::Unreachable,
+				"gone",
+			),
+			RecordParamsFault::new(RecordParamsFaultKind::Malformed, "wide"),
+			RecordParamsStale::new(RecordParamsStaleKind::Overflow, "long"),
+		));
+		let element = world.spawn(Element::new("p")).id();
+		let field = world.spawn((ChildOf(element), bound_to(marked))).id();
+		world.flush();
+		let marks = |world: &World| {
+			let element = world.entity(element);
+			[
+				element.contains::<UnsavedRecord>(),
+				element.contains::<RecordFailure>(),
+				element.contains::<RecordParamsFault>(),
+				element.contains::<RecordParamsStale>(),
+			]
+		};
+		marks(&world).xpect_eq([true; 4]);
+		world.entity_mut(field).insert(bound_to(clean));
+		world.flush();
+		marks(&world).xpect_eq([false; 4]);
 	}
 
 	/// An element beyond a record's own that a field binds to it carries its

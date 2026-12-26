@@ -350,7 +350,7 @@ async fn the_url_carries_the_count(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
-/// The swatches page, the package's two files listed as published.
+/// The swatches page, the package's two files listed as upstream's.
 async fn swatches(host: &mut impl SurfaceHost) {
 	host.goto("/swatches").await;
 	host.wait_for("row blue is upstream hue blue").await;
@@ -499,7 +499,7 @@ async fn an_external_swatch_is_listed(mut host: impl DeviceHost) {
 /// The alternative text of the sticker the designer's preview draws.
 const STICKER: &str = "The sticker";
 
-/// The stickers page, the second designer, the published sticker open and
+/// The stickers page, the second designer, the package's sticker open and
 /// drawn beside the package's two: the drawing it shows.
 async fn stickers(host: &mut impl SurfaceHost) -> String {
 	host.goto("/stickers").await;
@@ -514,10 +514,10 @@ async fn stickers(host: &mut impl SurfaceHost) -> String {
 /// it and marking its row unsaved, then saved as the user's own under the
 /// name typed beside the list, kept across a reload.
 async fn a_sticker_is_designed_and_saved(mut host: impl SurfaceHost) {
-	let published = stickers(&mut host).await;
+	let packaged = stickers(&mut host).await;
 	host.click_text("Open square").await;
 	host.wait_for("sticker of 4 sides at hue 30").await;
-	let square = host.wait_for_picture(STICKER, &published).await;
+	let square = host.wait_for_picture(STICKER, &packaged).await;
 	host.click_control_of("Hue", 0).await;
 	host.type_text("0").await;
 	host.press(Key::Tab).await;
@@ -536,11 +536,11 @@ async fn a_sticker_is_designed_and_saved(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
-/// The published sticker edited by its author, who runs the package from
+/// The package's sticker edited by its author, who runs the package from
 /// its source, and committed: the package's file rewritten in place, here
 /// on a terminal and through the source launch serving a tab, its row
-/// published with no patch of theirs over it.
-async fn the_published_sticker_is_committed(mut host: impl DeviceHost) {
+/// upstream with no patch of theirs over it.
+async fn the_packages_sticker_is_committed(mut host: impl DeviceHost) {
 	stickers(&mut host).await;
 	host.click_control_of("Hue", 0).await;
 	host.press(Key::Backspace).await;
@@ -632,7 +632,7 @@ async fn a_table_is_typed_into(mut host: impl SurfaceHost) {
 
 on_every_surface!(
 	a_sticker_is_designed_and_saved,
-	the_published_sticker_is_committed,
+	the_packages_sticker_is_committed,
 	a_file_is_edited_saved_and_reverted,
 	the_open_rows_edit_survives_a_reload,
 	save_as_never_overwrites,
@@ -696,13 +696,22 @@ trait DeviceHost: SurfaceHost {
 	async fn has_class(&mut self, class: &str) -> bool;
 	/// Wait until an element carries `class`, or none does.
 	async fn wait_for_class(&mut self, class: &str, carried: bool) {
-		for _ in 0..200 {
-			if self.has_class(class).await == carried {
-				return;
-			}
-			self.step().await;
-		}
-		panic!("waited for `{class}` to be carried: {carried}");
+		poll_ext::poll_async_with(
+			async || {
+				self.step().await;
+				match self.has_class(class).await == carried {
+					true => ControlFlow::Break(()),
+					false => ControlFlow::Continue(()),
+				}
+				.xok()
+			},
+			Duration::from_secs(30),
+			poll_ext::DEFAULT_INTERVAL,
+		)
+		.await
+		.unwrap_or_else(|_| {
+			panic!("waited for `{class}` to be carried: {carried}")
+		});
 	}
 	/// Become another of the user's devices, holding nothing of theirs,
 	/// the current page loaded afresh.

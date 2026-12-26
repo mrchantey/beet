@@ -637,10 +637,10 @@ pub async fn open_compiled(
 /// write.
 #[cfg(feature = "compile")]
 pub fn compile_pds(store: &BlobStore) -> Result<Pds> {
-	match store.id() {
-		"fs" | "memory" | "replica" => PackageLoader::writable_pds(store)
+	match PackageLoader::is_owned(store) {
+		true => PackageLoader::writable_pds(store)
 			.or_else(|refusal| read_only_pds(store, refusal)),
-		_ => PackageLoader::local_pds(&BlobStore::temp()).xok(),
+		false => PackageLoader::local_pds(&BlobStore::temp()).xok(),
 	}
 }
 
@@ -1193,6 +1193,18 @@ mod test {
 		fs_ext::create_dir_all(dir.join(".beet/pds")).unwrap();
 		compiles_in_memory(ErrorKind::ReadOnlyFilesystem).xpect_false();
 		compiles_in_memory(ErrorKind::PermissionDenied).xpect_false();
+	}
+
+	/// A compile keeps its form in a store this process owns, never in one it
+	/// only reads.
+	#[beet_core::test]
+	fn owns_a_directory_alone() {
+		PackageLoader::is_owned(&BlobStore::new(InMemoryBlobStore::new()))
+			.xpect_true();
+		PackageLoader::is_owned(&BlobStore::new(HttpStore::new(
+			"http://localhost:1",
+		)))
+		.xpect_false();
 	}
 
 	/// The shared core loads an entry from any store: an in-memory store here, so
