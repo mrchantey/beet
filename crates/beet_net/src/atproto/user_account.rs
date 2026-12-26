@@ -2,8 +2,11 @@
 //! their device says of it.
 use beet_core::prelude::*;
 
-/// The atproto account a runtime's user is signed in as, on the global
-/// entity ([`World::global`]), where every binding reaches it:
+/// The atproto account a user is signed in as, on the entity standing for
+/// them: the global one ([`World::global`]) of a runtime that is one person's,
+/// a browser's or a terminal serving nobody else, and the surface of each
+/// [`ConnectedUser`] of one that is many people's at once. Every binding of
+/// what is shown to them reaches it ([`AncestorQuery`]):
 ///
 /// ```html
 /// <Show when=$entity:UserAccount/UserAccount.did>
@@ -12,14 +15,12 @@ use beet_core::prelude::*;
 /// </Show>
 /// ```
 ///
-/// Kept only by a runtime that is one person's, a browser's or a terminal
-/// serving nobody else: a server or a terminal over ssh is many people's at
-/// once, so it holds none and a binding to it reads nothing, ie a page as its
-/// server first renders it.
+/// A page a server renders is nobody's yet, so a binding to it there reads
+/// nothing.
 ///
-/// Signed in, the account's [`Pds`](crate::prelude::Pds) is on the global
-/// entity too, so whatever declares no account of its own reads and writes
-/// the user's. [`SignIn`] and [`SignOut`] change it.
+/// Signed in, the account's [`Pds`](crate::prelude::Pds) is beside it, so
+/// whatever declares no account of its own reads and writes the user's.
+/// [`SignIn`] and [`SignOut`] change it.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct UserAccount {
@@ -30,21 +31,28 @@ pub struct UserAccount {
 	/// Why the last sign in failed, or the session ended, in words for its
 	/// user.
 	pub failure: Option<SmolStr>,
-	/// Where the user consents, while a terminal waits for them to. A browser
-	/// leaves for it instead.
+	/// Where the user consents, while a terminal waits for them to, or for
+	/// the answer they paste back ([`SignInPaste`]). A browser leaves for it
+	/// instead.
 	pub consent: Option<SmolStr>,
 }
 
 impl UserAccount {
-	/// Land this as who `world`'s user is, whatever is theirs read again
+	/// The entity standing for the one user of a runtime that is theirs, a
+	/// browser's or a terminal's.
+	pub async fn of_runtime(world: &AsyncWorld) -> AsyncEntity {
+		let user = world.with(|world: &mut World| world.global().id()).await;
+		world.entity(user)
+	}
+
+	/// Land this as who `user` stands for, whatever is theirs read again
 	/// where it is another account ([`UserAccountChanged`]).
-	pub fn land(self, world: &mut World) {
-		let mut global = world.global_mut();
-		let last = global.get::<Self>().and_then(|last| last.did.clone());
+	pub fn land(self, user: &mut EntityWorldMut) {
+		let last = user.get::<Self>().and_then(|last| last.did.clone());
 		let is_changed = last != self.did;
-		global.insert(self);
+		user.insert(self);
 		if is_changed {
-			world.trigger(UserAccountChanged);
+			user.trigger(|entity| UserAccountChanged { entity });
 		}
 	}
 }
@@ -52,10 +60,24 @@ impl UserAccount {
 /// The [`UserAccount`] is another account or none, or the same signed in
 /// afresh, its [`Pds`](crate::prelude::Pds) already landed or gone, so
 /// whatever was read through the last is read again.
-#[derive(Debug, Clone, Copy, Event)]
-pub struct UserAccountChanged;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EntityEvent)]
+pub struct UserAccountChanged {
+	/// The entity standing for the user, the global one or the surface of a
+	/// [`ConnectedUser`].
+	pub entity: Entity,
+}
 
-/// On the global entity beside its [`UserAccount`]: who the user is was
+/// On the surface of a [`ConnectedUser`] the server lets sign in: they finish
+/// a sign in by pasting its answer back ([`AnswerSignIn`]).
+#[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct SignInPaste {
+	/// The key a sign in may be kept for, ie `SHA256:..`, `None` where they
+	/// showed none and it lasts the connection.
+	pub key: Option<SmolStr>,
+}
+
+/// Beside its [`UserAccount`]: who the user is was
 /// changed, their name, their keys or the host that speaks for them, since
 /// this device last looked, by them on another or by whoever else may. Read
 /// from the public directory, which their host has no say in, as a page opens

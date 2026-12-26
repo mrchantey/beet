@@ -15,10 +15,10 @@ use beet_ui::prelude::*;
 /// [`Running<Response>`](beet_action::prelude::Running) parks the process up. The
 /// facet wires the live host: a [`StdioTerminal`] paired with a [`PageHost::bundle`]
 /// buffer, plus an in-world [`Navigator`] pointed at this router, started at the
-/// request path (`-- docs/design/form`, default home `/`). The surface is the
-/// session's own layer ([`SessionTheme`]): `--color-scheme=light|dark` and the
-/// keys `--theme.<key>=<color>` seed its theme, worn on every page it shows
-/// and by no other session, the scope's [`Theme`] left as it is. The surface then runs
+/// request path (`-- docs/design/form`, default home `/`). The session's
+/// theme is its own ([`SessionTheme`]): `--color-scheme=light|dark` and the
+/// keys `--theme.<key>=<color>` are worn on every page it shows and by no
+/// other session, the scope's [`Theme`] left as it is. The surface then runs
 /// persistently, repainting reactively as navigation and input change the page;
 /// the `CharcellTuiPlugin` loop drives it and Ctrl+c exits. On the shutdown
 /// signal it despawns that host, so the terminal does not outlive the run.

@@ -251,13 +251,18 @@ impl PackageMoves {
 		}
 	}
 
-	/// Observer: the user is another account or none, so what they keep is
-	/// asked about again.
+	/// Observer: the runtime's user is another account or none, so what they
+	/// keep is asked about again.
 	pub(crate) fn user_account_changed(
-		_ev: On<UserAccountChanged>,
+		ev: On<UserAccountChanged>,
 		launches: Query<Entity, With<PackageMoves>>,
+		global: GlobalEntity,
 		mut commands: Commands,
 	) {
+		// a connected person is no one the package's operator answers for
+		if ev.entity != global.entity() {
+			return;
+		}
 		for root in launches.iter() {
 			commands.entity(root).remove::<MoveRequest>().queue_async(
 				async |root: AsyncEntity| Self::offer(&root).await,

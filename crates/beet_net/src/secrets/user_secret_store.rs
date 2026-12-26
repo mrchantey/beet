@@ -77,6 +77,49 @@ impl UserSecretStore {
 		self
 	}
 
+	/// The store of each [folder](Self::with_folder) directly below this
+	/// one's, by name, ie one for each person a server keeps a secret of.
+	///
+	/// ## Errors
+	/// Errors where the directory cannot be read.
+	pub fn folders(&self) -> Result<Vec<(SmolStr, Self)>> {
+		let dir = self.dir()?;
+		if !fs_ext::exists(&dir)? {
+			return Vec::new().xok();
+		}
+		ReadDir::dirs(&dir)?
+			.into_iter()
+			.filter_map(|path| {
+				path.file_name()
+					.map(|name| SmolStr::new(name.to_string_lossy()))
+			})
+			.filter(|name| name != Self::LOCKS)
+			.map(|name| {
+				let folder = match &self.folder {
+					Some(folder) => format!("{folder}/{name}"),
+					None => name.to_string(),
+				};
+				(name, self.clone().with_folder(folder))
+			})
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// Remove the store's own folder, whatever it still holds.
+	///
+	/// ## Errors
+	/// Errors where it is no folder's, and where it cannot be removed.
+	pub fn remove_folder(&self) -> Result {
+		if self.folder.is_none() {
+			bevybail!("{} is the whole of the user's store", self.dir()?);
+		}
+		let dir = self.dir()?;
+		if fs_ext::exists(&dir)? {
+			fs_ext::remove(&dir)?;
+		}
+		OK
+	}
+
 	/// Whether `secret` is kept, without opening it.
 	///
 	/// ## Errors

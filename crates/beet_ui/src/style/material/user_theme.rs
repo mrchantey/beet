@@ -3,8 +3,10 @@
 use crate::prelude::*;
 use crate::style::material::*;
 use beet_core::prelude::*;
-#[cfg(feature = "json")]
+#[cfg(feature = "scene")]
 use beet_net::prelude::*;
+#[cfg(feature = "scene")]
+use beet_scene::prelude::*;
 use bevy::ecs::change_detection::ComponentTicks;
 use bevy::ecs::change_detection::Tick;
 use bevy::ecs::system::SystemParam;
@@ -13,10 +15,11 @@ use bevy::reflect::TypeRegistry;
 use bevy::reflect::structs::Struct;
 use core::any::TypeId;
 
-/// The fields the user of one surface lays over every [`Theme`] its pages
-/// resolve through, a sparse map of the theme's own fields: the layers a
-/// session reads above what the package shows, its account's home record
-/// then the session's own, laid in that order by whoever reads them.
+/// The fields the user of one surface lays over each [`Theme`] its pages
+/// resolve through, sparse maps of the theme's own fields: those they set
+/// everywhere, then those they set of that one at this site
+/// ([`UserReach`](https://docs.rs/beet_scene)), then those their session's
+/// request pinned over every theme, ie a terminal's `--theme.primary`.
 ///
 /// On the surface, the entity a page's [`SurfaceRef`] names. What it lays
 /// is the surface's alone: the scopes stay shared, and each surface's
@@ -28,7 +31,7 @@ use core::any::TypeId;
 /// ```
 /// # use beet_ui::prelude::*;
 /// # use beet_core::prelude::*;
-/// let theme = UserTheme::new(value!({ "scheme": "Light" }));
+/// let theme = UserTheme::new(Map::new([("scheme", "Light")]));
 /// let registry = AppTypeRegistry::default();
 /// registry.write().register::<Theme>();
 /// theme
@@ -39,31 +42,76 @@ use core::any::TypeId;
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Component, Get)]
 pub struct UserTheme {
-	/// The fields set, a map of [`Theme`] field to its value.
-	fields: Value,
+	/// The fields pinned over every theme, each [`Theme`] field by name.
+	fields: Map,
+	/// The fields the user set of each scope's theme, everywhere and at this
+	/// site, a scope of which they set none left out.
+	#[get(skip)]
+	scopes: HashMap<Entity, Value>,
 }
 
 impl UserTheme {
-	/// A user setting `fields`, a map of [`Theme`] field to its value.
-	pub fn new(fields: Value) -> Self { Self { fields } }
+	/// A user wearing `fields` over every theme, each [`Theme`] field by name.
+	pub fn new(fields: Map) -> Self {
+		Self {
+			fields,
+			scopes: default(),
+		}
+	}
 
 	/// Whether it sets no field, so every scope's own theme shows.
 	pub fn is_empty(&self) -> bool {
-		self.fields
-			.as_map()
-			.map(|map| map.is_empty())
-			.unwrap_or(true)
+		self.scopes.is_empty() && !self.is_pinned()
 	}
 
-	/// `theme` with these fields laid over it.
+	/// Whether it pins any field over every theme.
+	fn is_pinned(&self) -> bool { !self.fields.is_empty() }
+
+	/// Give up what is pinned at `field`, so what its user set shows.
+	pub fn release(&mut self, field: &FieldPath) {
+		let mut fields = Value::Map(core::mem::take(&mut self.fields));
+		if fields.field_ref(field).is_ok() {
+			fields.unset_field(field, None).ok();
+		}
+		// what is unset whole is null
+		self.fields = fields.into_map().unwrap_or_default();
+	}
+
+	/// The `theme` of `scope` as this user wears it.
+	///
+	/// ## Errors
+	/// Errors as [`lay`](Self::lay) does.
+	pub fn lay_scope(
+		&self,
+		scope: Entity,
+		theme: &Theme,
+		registry: &TypeRegistry,
+	) -> Result<Theme> {
+		let Some(set) = self.scopes.get(&scope) else {
+			return self.lay(theme, registry);
+		};
+		let mut fields = set.clone();
+		fields.merge(Value::Map(self.fields.clone()));
+		Self::lay_fields(fields, theme, registry)
+	}
+
+	/// `theme` with the fields pinned laid over it.
 	///
 	/// ## Errors
 	/// Errors when a field is no field of a [`Theme`], or holds a value its
 	/// field refuses.
 	pub fn lay(&self, theme: &Theme, registry: &TypeRegistry) -> Result<Theme> {
+		Self::lay_fields(Value::Map(self.fields.clone()), theme, registry)
+	}
+
+	fn lay_fields(
+		fields: Value,
+		theme: &Theme,
+		registry: &TypeRegistry,
+	) -> Result<Theme> {
 		let mut value = reflect_value_ext::reflect_to_value(theme, registry)
 			.ok_or_else(|| bevyhow!("a theme serializes, register `Theme`"))?;
-		value.merge(self.fields.clone());
+		value.merge(fields.clone());
 		reflect_value_ext::value_to_reflect(
 			&value,
 			Some(TypeId::of::<Theme>()),
@@ -71,10 +119,7 @@ impl UserTheme {
 		)?
 		.and_then(|reflected| Theme::from_reflect(reflected.as_ref()))
 		.ok_or_else(|| {
-			bevyhow!(
-				"a user's theme sets fields no theme holds: {}",
-				self.fields
-			)
+			bevyhow!("a user's theme sets fields no theme holds: {fields}")
 		})
 	}
 }
@@ -82,84 +127,97 @@ impl UserTheme {
 #[cfg(feature = "json")]
 impl UserTheme {
 	/// The collection a user's theme is a record of, the collection name of
-	/// [`Theme`], whose record lays over every theme.
+	/// [`Theme`], whose record in their home lays over every theme.
 	pub fn collection() -> Nsid { DefId::of::<Theme>().collection() }
+}
 
-	/// The scheme it sets, `None` where it sets none and each scope's own
-	/// shows.
-	pub fn scheme(&self) -> Option<ColorScheme> {
-		self.fields
-			.get("scheme")?
-			.clone()
-			.into_serde::<ColorScheme>()
-			.ok()
-	}
-
-	/// Read `surface`'s layers into its [`UserTheme`] again: its user's
-	/// home record of [`Theme`], then its session's over it.
+#[cfg(feature = "scene")]
+impl UserTheme {
+	/// Read what the user of `surface` set of every theme there is, so its
+	/// first page wears it.
 	///
 	/// ## Errors
-	/// Errors when nothing keeps `surface`'s records, and as a read fails.
+	/// Errors as a read fails.
 	pub async fn read(surface: &AsyncEntity) -> Result {
-		let records = Self::records(surface).await?;
-		let collection = Self::collection();
-		let mut fields = Value::Map(default());
-		for layer in [
-			records.home(&collection).await?,
-			records.session(&collection).await?,
-		]
-		.into_iter()
-		.flatten()
-		{
-			fields.merge(layer);
+		let scopes = surface
+			.world()
+			.with(|world: &mut World| {
+				world
+					.query_filtered::<Entity, With<Theme>>()
+					.iter(world)
+					.collect::<Vec<_>>()
+			})
+			.await;
+		for scope in scopes {
+			SceneLayers::read_set(surface, scope, &DefId::of::<Theme>())
+				.await?;
 		}
-		// a session that ended while its layers were read has no surface
-		// left to wear them
 		let id = surface.id();
 		surface
 			.world()
-			.with(move |world: &mut World| {
-				if let Ok(mut surface) = world.get_entity_mut(id) {
-					surface.insert(UserTheme::new(fields));
-				}
-			})
+			.with(move |world: &mut World| Self::lay_scopes(world, id))
 			.await;
 		OK
 	}
 
-	/// Observer: read each surface's layers again as every layer is, ie what
-	/// its user set on another device. A surface with no session of its own,
-	/// ie a tab's, keeps what it was given.
-	#[cfg(feature = "scene")]
+	/// System: lay what the user of each terminal session set over each theme,
+	/// as a theme lands, what is stored moves or the session opens.
 	pub(crate) fn follow(
-		_ev: On<beet_scene::prelude::LayersRefreshed>,
-		surfaces: Query<Entity, (With<UserTheme>, With<SessionTableStore>)>,
-		mut commands: Commands,
+		world: &mut World,
+		mut last_epoch: Local<Option<u64>>,
 	) {
-		for surface in surfaces.iter() {
-			commands.entity(surface).queue_async_local(
-				async |surface: AsyncEntity| Self::read(&surface).await,
-			);
+		let epoch = SceneLayers::epoch(world);
+		let has_moved = last_epoch.replace(epoch) != Some(epoch)
+			|| world
+				.query_filtered::<(), Added<Theme>>()
+				.iter(world)
+				.next()
+				.is_some();
+		let surfaces = world
+			.query_filtered::<(Entity, Ref<Self>), With<SessionUserTables>>()
+			.iter(world)
+			.filter(|(_, theme)| has_moved || theme.is_added())
+			.map(|(surface, _)| surface)
+			.collect::<Vec<_>>();
+		for surface in surfaces {
+			Self::lay_scopes(world, surface);
 		}
 	}
 
-	/// The records `surface`'s user keeps, the theme's collection declared
-	/// theirs.
-	///
-	/// ## Errors
-	/// Errors when nothing keeps them, ie a surface with no session.
-	pub async fn records(surface: &AsyncEntity) -> Result<Records> {
-		let id = surface.id();
-		Records::of(surface)
-			.await?
-			.ok_or_else(|| {
-				bevyhow!(
-					"nothing keeps the records of the surface {id}: give it a \
-					 session layer, ie a `SessionTableStore`"
-				)
-			})?
-			.with_collection(Self::collection(), Owner::User)
-			.xok()
+	/// Bring what the user of `surface` set of each theme to what is read of
+	/// it, one still being read left as it was.
+	fn lay_scopes(world: &mut World, surface: Entity) {
+		// a session may end while its layers are read
+		let Some(last) = world
+			.get_entity(surface)
+			.ok()
+			.and_then(|surface| surface.get::<Self>().cloned())
+		else {
+			return;
+		};
+		let themes = world
+			.query_filtered::<Entity, With<Theme>>()
+			.iter(world)
+			.collect::<Vec<_>>();
+		let mut scopes = HashMap::default();
+		for scope in themes {
+			let set = SceneLayers::set_of(
+				world,
+				surface,
+				scope,
+				&DefId::of::<Theme>(),
+			)
+			.or_else(|| last.scopes.get(&scope).cloned())
+			.filter(|set| set.as_map().is_ok_and(|map| !map.is_empty()));
+			if let Some(set) = set {
+				scopes.insert(scope, set);
+			}
+		}
+		if scopes != last.scopes
+			&& let Some(mut theme) = world.get_mut::<Self>(surface)
+		{
+			theme.scopes = scopes;
+		}
 	}
 }
 
@@ -333,7 +391,7 @@ impl UserScopes {
 			let mut derived = Self::default();
 			let mut laid = UserDefaults::default();
 			for (scope, theme) in themes.iter() {
-				let theme = match user.lay(&theme, &registry) {
+				let theme = match user.lay_scope(scope, &theme, &registry) {
 					Ok(theme) => theme,
 					Err(err) => {
 						failed.get_or_insert(err);
@@ -460,9 +518,7 @@ mod test {
 			secondary: Some(Color::srgb_u8(0, 0, 0xff)),
 			..default()
 		};
-		let laid = UserTheme::new(Value::Map(fields))
-			.lay(&theme, &registry)
-			.unwrap();
+		let laid = UserTheme::new(fields).lay(&theme, &registry).unwrap();
 		laid.primary.xpect_eq(Some(red()));
 		laid.secondary.xpect_eq(theme.secondary);
 		laid.color.xpect_eq(theme.color);
@@ -473,7 +529,7 @@ mod test {
 	fn refuses_a_stranger() {
 		let world = MaterialStylePlugin::world();
 		let registry = world.resource::<AppTypeRegistry>().read();
-		UserTheme::new(value!({ "scheme": "Purple" }))
+		UserTheme::new(Map::new([("scheme", "Purple")]))
 			.lay(&Theme::default(), &registry)
 			.unwrap_err()
 			.to_string()
@@ -514,7 +570,6 @@ mod test {
 			}
 			.fields(&registry.read())
 			.unwrap()
-			.xmap(Value::Map)
 			.xmap(UserTheme::new)
 		};
 		let red_surface = world.spawn(keys(red())).id();
@@ -555,7 +610,7 @@ mod test {
 		let world = app.world_mut();
 		let scope = world.spawn(Theme::default()).id();
 		let surface = world
-			.spawn(UserTheme::new(value!({ "scheme": "Light" })))
+			.spawn(UserTheme::new(Map::new([("scheme", "Light")])))
 			.id();
 		let paragraph = page_on(world, surface, scope);
 		app.update();

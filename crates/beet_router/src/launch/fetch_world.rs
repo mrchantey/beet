@@ -457,7 +457,7 @@ impl FetchWorld {
 	/// records the device keeps apart: call [`follow`](Self::follow) after,
 	/// which settles what is read again.
 	pub fn land_account(&mut self, account: UserAccount) {
-		account.land(&mut self.world);
+		account.land(&mut self.world.global_mut());
 	}
 
 	/// Answer `request` through the host's router.
