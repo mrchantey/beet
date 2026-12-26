@@ -842,8 +842,7 @@ mod test {
 		});
 		let section = element(app.world_mut(), "section");
 		let button = element(app.world_mut(), "button");
-		app.world_mut()
-			.trigger(RequestFocus { entity: section });
+		app.world_mut().trigger(RequestFocus { entity: section });
 		paint(&mut app, host);
 		let focused = || {
 			document_ext::document()

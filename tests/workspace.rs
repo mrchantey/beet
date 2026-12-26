@@ -77,18 +77,19 @@ async fn arranges_by_keys_and_is_found_again(
 	mut host: impl SurfaceHost + ArrangedPanes,
 ) {
 	open(&mut host, 0).await;
-	host.wait_for_arrangement("Echo").await;
+	host.wait_for_arrangement("Echo*").await;
 	open(&mut host, 1).await;
-	host.wait_for_arrangement("Echo Pattern").await;
+	host.wait_for_arrangement("Echo Pattern*").await;
 	open(&mut host, 2).await;
-	host.wait_for_arrangement("Echo Pattern Notes").await;
+	host.wait_for_arrangement("Echo Pattern Notes*").await;
 	host.wait_for("beets need thinning").await;
 	// each is focused as it opens, so what is typed is the page's
 	host.press(Key::Tab).await;
 	host.chord(&[Key::Control, Key::Alt], Key::ArrowLeft).await;
-	host.wait_for_arrangement("Echo Pattern/Notes").await;
+	host.wait_for_arrangement("Echo Pattern/Notes*").await;
 	let width = host.share_of("Echo").await;
 	host.chord(&[Key::Alt], Key::ArrowLeft).await;
+	host.wait_for_arrangement("Echo* Pattern/Notes").await;
 	host.chord(&[Key::Shift, Key::Alt], Key::ArrowRight).await;
 	host.wait_for_share("Echo", |share| share > width).await;
 	let width = host.share_of("Echo").await;
@@ -99,8 +100,9 @@ async fn arranges_by_keys_and_is_found_again(
 	// a page of its own is gone as it is closed
 	host.chord(&[Key::Alt], Key::ArrowRight).await;
 	host.chord(&[Key::Alt], Key::ArrowDown).await;
+	host.wait_for_arrangement("Echo Pattern/Notes*").await;
 	host.chord(&[Key::Alt], character("w")).await;
-	host.wait_for_arrangement("Echo Pattern").await;
+	host.wait_for_arrangement("Echo Pattern*").await;
 	host.reload().await;
 	host.wait_for_arrangement("Echo Pattern").await;
 	host.close().await;
@@ -112,21 +114,21 @@ async fn ends_one_and_only_its_view_changes(
 	mut host: impl SurfaceHost + ArrangedPanes,
 ) {
 	open(&mut host, 0).await;
-	host.wait_for_arrangement("Echo").await;
+	host.wait_for_arrangement("Echo*").await;
 	open(&mut host, 1).await;
-	host.wait_for_arrangement("Echo Pattern").await;
+	host.wait_for_arrangement("Echo Pattern*").await;
 	host.shows("This has ended.").await.xpect_false();
 	host.chord(&[Key::Shift, Key::Alt], character("w")).await;
 	host.wait_for("This has ended.").await;
 	host.count_text("This has ended.").await.xpect_eq(1);
-	host.wait_for_arrangement("Echo Pattern").await;
+	host.wait_for_arrangement("Echo Pattern*").await;
 	host.click_text("Open again").await;
 	host.wait_for_absence("This has ended.").await;
-	host.wait_for_arrangement("Echo Pattern").await;
+	host.wait_for_arrangement("Echo Pattern*").await;
 	host.chord(&[Key::Shift, Key::Alt], character("w")).await;
 	host.wait_for("This has ended.").await;
 	host.click_text("Dismiss").await;
-	host.wait_for_arrangement("Echo").await;
+	host.wait_for_arrangement("Echo*").await;
 	host.close().await;
 }
 
@@ -134,14 +136,14 @@ async fn ends_one_and_only_its_view_changes(
 /// launch, which runs neither, says both are gone.
 async fn shows_a_closed_view_again(mut host: impl SurfaceHost + ArrangedPanes) {
 	open(&mut host, 0).await;
-	host.wait_for_arrangement("Echo").await;
+	host.wait_for_arrangement("Echo*").await;
 	open(&mut host, 1).await;
-	host.wait_for_arrangement("Echo Pattern").await;
+	host.wait_for_arrangement("Echo Pattern*").await;
 	host.chord(&[Key::Alt], character("w")).await;
-	host.wait_for_arrangement("Echo").await;
+	host.wait_for_arrangement("Echo*").await;
 	// what is closed is listed past what may be opened
 	open(&mut host, 3).await;
-	host.wait_for_arrangement("Echo Pattern").await;
+	host.wait_for_arrangement("Echo Pattern*").await;
 	host.shows("This has ended.").await.xpect_false();
 	host.reload().await;
 	host.wait_for_count("This has ended.", 2).await;
@@ -160,7 +162,7 @@ on_every_surface!(
 #[beet::test(timeout_ms = 120_000)]
 async fn is_drawn_on_a_panel_of_pixels() {
 	let mut panel = Panel::open(UVec2::new(720, 360)).await;
-	for (nth, arrangement) in ["Echo", "Echo Pattern", "Echo Pattern Notes"]
+	for (nth, arrangement) in ["Echo*", "Echo Pattern*", "Echo Pattern Notes*"]
 		.iter()
 		.enumerate()
 	{
@@ -172,14 +174,14 @@ async fn is_drawn_on_a_panel_of_pixels() {
 		panel.wait_for_arrangement(arrangement).await;
 	}
 	panel.chord(&[Key::Control, Key::Alt], KeyCode::ArrowLeft);
-	panel.wait_for_arrangement("Echo Pattern/Notes").await;
+	panel.wait_for_arrangement("Echo Pattern/Notes*").await;
 	panel.chord(&[Key::Alt], KeyCode::ArrowLeft);
 	panel.chord(&[Key::Shift, Key::Alt], KeyCode::ArrowLeft);
 	panel.wait_for_share("Echo", |share| share < 50).await;
 	panel.picture().await.xpect_file_snapshot_as("stacked_desk");
 	panel.chord(&[Key::Alt], KeyCode::ArrowRight);
 	panel.chord(&[Key::Alt], KeyCode::KeyT);
-	panel.wait_for_arrangement("Echo Notes").await;
+	panel.wait_for_arrangement("Echo Notes*").await;
 	panel.picture().await.xpect_file_snapshot_as("tabbed_desk");
 }
 
@@ -273,6 +275,8 @@ struct ShownPane {
 	left: f32,
 	top: f32,
 	width: f32,
+	/// Whether it is the one its user is in.
+	is_current: bool,
 }
 
 /// What this suite reads of a surface beyond [`SurfaceHost`]: where its panes
@@ -281,7 +285,8 @@ trait ArrangedPanes {
 	/// Every pane shown.
 	async fn panes(&mut self) -> Vec<ShownPane>;
 
-	/// The panes shown, left to right, those of one column joined by `/`.
+	/// The panes shown, left to right, those of one column joined by `/` and
+	/// the one its user is in marked `*`.
 	async fn arrangement(&mut self) -> String {
 		let mut panes = self.panes().await;
 		panes.sort_by(|a, b| {
@@ -292,7 +297,10 @@ trait ArrangedPanes {
 			.map(|column| {
 				column
 					.iter()
-					.map(|pane| pane.title.as_str())
+					.map(|pane| match pane.is_current {
+						true => format!("{}*", pane.title),
+						false => pane.title.clone(),
+					})
 					.collect::<Vec<_>>()
 					.join("/")
 			})
@@ -360,41 +368,39 @@ impl ArrangedPanes for TuiHost {
 
 /// The panes of `surface` as they are arranged.
 fn shown_panes(world: &mut World, surface: Entity) -> Vec<ShownPane> {
-	world
-		.with_state::<(Query<Entity, With<Panes>>, PaneQuery, SurfaceQuery), _>(
-			|(containers, panes, surfaces)| {
-				let Some(container) = containers
-					.iter()
-					.find(|container| surfaces.matches(*container, surface))
-				else {
-					return Vec::new();
-				};
-				let columns = panes.columns(container);
-				let whole =
-					columns.iter().map(|column| column.width).sum::<f32>();
-				let mut left = 0.;
-				let mut shown = Vec::new();
-				for column in columns {
-					let width = column.width / whole;
-					for (row, (pane, _)) in column.panes.iter().enumerate() {
-						if !column.tabbed || row == column.shown {
-							shown.push(ShownPane {
-								title: panes
-									.place(*pane)
-									.unwrap()
-									.title
-									.to_string(),
-								left,
-								top: row as f32,
-								width,
-							});
-						}
-					}
-					left += width;
+	world.with_state::<(
+		Query<Entity, With<Panes>>,
+		Query<(), With<CurrentPane>>,
+		PaneQuery,
+		SurfaceQuery,
+	), _>(|(containers, current, panes, surfaces)| {
+		let Some(container) = containers
+			.iter()
+			.find(|container| surfaces.matches(*container, surface))
+		else {
+			return Vec::new();
+		};
+		let columns = panes.columns(container);
+		let whole = columns.iter().map(|column| column.width).sum::<f32>();
+		let mut left = 0.;
+		let mut shown = Vec::new();
+		for column in columns {
+			let width = column.width / whole;
+			for (row, (pane, _)) in column.panes.iter().enumerate() {
+				if !column.tabbed || row == column.shown {
+					shown.push(ShownPane {
+						title: panes.place(*pane).unwrap().title.to_string(),
+						left,
+						top: row as f32,
+						width,
+						is_current: current.contains(*pane),
+					});
 				}
-				shown
-			},
-		)
+			}
+			left += width;
+		}
+		shown
+	})
 }
 
 impl ArrangedPanes for BrowserHost {
@@ -411,6 +417,7 @@ impl ArrangedPanes for BrowserHost {
 							left: (box.left - whole.left) / whole.width,
 							top: (box.top - whole.top) / whole.height,
 							width: box.width / whole.width,
+							current: pane.classList.contains('current-pane'),
 						};
 					}))",
 			)
@@ -430,6 +437,7 @@ impl ArrangedPanes for BrowserHost {
 					left: number("left"),
 					top: number("top"),
 					width: number("width"),
+					is_current: pane.get("current").unwrap().as_bool().unwrap(),
 				}
 			})
 			.collect()
