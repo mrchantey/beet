@@ -507,9 +507,10 @@ impl GroupView for LabelsView {
 			names: Vec::new(),
 			appeal: None,
 		};
+		let id = view.id();
 		let user = view
 			.world()
-			.with(|world: &mut World| Self::user(world))
+			.with(move |world: &mut World| Self::user(world, id))
 			.await;
 		let row = self.target.row(view).await?;
 		let labels = match (&row, &user) {

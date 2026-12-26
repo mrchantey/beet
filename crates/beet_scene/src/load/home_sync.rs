@@ -314,7 +314,9 @@ mod test {
 				did: Did::parse(did).unwrap().xsome(),
 				..default()
 			});
-			self.0.trigger(UserAccountChanged);
+			self.0
+				.global_mut()
+				.trigger(|entity| UserAccountChanged { entity });
 			self.0.flush();
 			self.settled().await
 		}
@@ -323,7 +325,9 @@ mod test {
 			let mut global = self.0.global_mut();
 			global.remove::<(Pds, AccountHomeTables)>();
 			global.insert(UserAccount::default());
-			self.0.trigger(UserAccountChanged);
+			self.0
+				.global_mut()
+				.trigger(|entity| UserAccountChanged { entity });
 			self.0.flush();
 			self.settled().await
 		}

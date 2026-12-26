@@ -7,39 +7,23 @@ use beet_net::prelude::*;
 use beet_scene::prelude::*;
 
 /// Where the fields a user sets of one component are kept, the one a write
-/// goes to.
+/// goes to: a patch of the component where it stands, or their home's record
+/// of it ([`UserFields`]), in the records of whoever the page asking is shown
+/// to, so one user of a runtime never changes what another's pages show.
 ///
 /// What names the component by its type alone, a script or a binding, means
-/// the one its user wears ([`nearest`](Self::nearest)): their session's where
-/// the surface they are using wears it from there, as a terminal's does its
-/// [`Theme`] ([`UserTheme`]), so one user of a shared page never recolors
-/// another's. What aims at a component where it stands, an inspector or an
-/// applied palette, sets its fields there ([`of`](Self::of)), kept as every
-/// patch is ([`UserFields`]).
+/// the nearest above it ([`nearest`](Self::nearest)), and what aims at one,
+/// an inspector or an applied palette, means that one ([`of`](Self::of)).
 ///
-/// ```mermaid
-/// flowchart TD
-///   subject[a script, a binding] --> worn{its surface wears\nthe type from a session?}
-///   worn -- yes --> session[the session's record]
-///   worn -- no --> site[this site's patch of the component]
-///   inspector[an inspector, a palette] --> site
-/// ```
+/// The scene of a runtime many people use at once is one copy they share, so
+/// a [`ConnectedUser`] sets only what their own page holds and the [`Theme`],
+/// which each surface wears its own of ([`UserTheme`]).
 #[derive(Clone)]
-pub enum UserPlace {
-	/// The surface's session record of the component's collection.
-	Session {
-		/// The surface.
-		surface: AsyncEntity,
-		/// Its session's records.
-		records: Records,
-	},
-	/// The component's fields where it stands, or everywhere.
-	Fields {
-		/// The entity holding the component.
-		holder: AsyncEntity,
-		/// Its fields.
-		fields: UserFields,
-	},
+pub struct UserPlace {
+	/// The entity of the user's page asking.
+	subject: AsyncEntity,
+	/// The component's fields.
+	fields: UserFields,
 }
 
 impl UserPlace {
@@ -52,9 +36,6 @@ impl UserPlace {
 		subject: &AsyncEntity,
 		component: DefId,
 	) -> Result<Self> {
-		if let Some(session) = Self::session(subject, &component).await? {
-			return session.xok();
-		}
 		let (id, def) = (subject.id(), component.clone());
 		let holder = subject
 			.world()
@@ -64,63 +45,56 @@ impl UserPlace {
 				})
 			})
 			.await?;
-		Self::of(subject.world(), holder, component, UserReach::Site).await
+		Self::of(subject, holder, component, UserReach::Site).await
 	}
 
-	/// The fields of the `component` on `holder`, set at `reach`.
+	/// The fields the user of `subject` sets of the `component` on `holder`,
+	/// at `reach`.
 	///
 	/// ## Errors
-	/// Errors where no scene built `holder`, so no patch can name its place.
+	/// Errors where no scene built `holder`, so no patch can name its place,
+	/// and where `holder` is of a scene its user shares with others.
 	pub async fn of(
-		world: &AsyncWorld,
+		subject: &AsyncEntity,
 		holder: Entity,
 		component: DefId,
 		reach: UserReach,
 	) -> Result<Self> {
-		let fields = world
+		let id = subject.id();
+		let fields = subject
+			.world()
 			.with(move |world: &mut World| {
+				Self::check_shared(world, id, holder, &component)?;
 				UserFields::new(world, holder, component, reach)
 			})
 			.await?;
-		Self::Fields {
-			holder: world.entity(holder),
+		Self {
+			subject: subject.clone(),
 			fields,
 		}
 		.xok()
 	}
 
-	/// The session `subject`'s surface wears `component` from, `None` where it
-	/// wears it from none: a [`Theme`]'s alone, the one component a surface
-	/// wears ([`UserTheme`]).
-	///
-	/// ## Errors
-	/// Errors where the session does not read, which is never there being none.
-	async fn session(
-		subject: &AsyncEntity,
+	/// Refuse the `component` on `holder` to a [`ConnectedUser`] at `subject`
+	/// whose own page is not where it stands.
+	fn check_shared(
+		world: &mut World,
+		subject: Entity,
+		holder: Entity,
 		component: &DefId,
-	) -> Result<Option<Self>> {
-		if *component != DefId::of::<Theme>() {
-			return None.xok();
+	) -> Result {
+		let is_shared = *component != DefId::of::<Theme>()
+			&& world.with_state::<AncestorQuery<(), With<ConnectedUser>>, _>(
+				|users| users.contains(subject) && !users.contains(holder),
+			);
+		match is_shared {
+			true => bevybail!(
+				"`{component}` is one everybody here shares, so a change of \
+				 it would show on their pages too: open this in a browser to \
+				 change your own"
+			),
+			false => OK,
 		}
-		let id = subject.id();
-		let Some(surface) = subject
-			.world()
-			.with(move |world: &mut World| Self::surface(world, id))
-			.await
-			.map(|surface| subject.world().entity(surface))
-		else {
-			return None.xok();
-		};
-		if Records::of(&surface).await?.is_none() {
-			return None.xok();
-		}
-		let records = UserTheme::records(&surface).await?;
-		records
-			.stores()
-			.iter()
-			.any(|(layer, _)| *layer == Layer::Session)
-			.then_some(Self::Session { surface, records })
-			.xok()
 	}
 
 	fn surface(world: &mut World, subject: Entity) -> Option<Entity> {
@@ -154,22 +128,7 @@ impl UserPlace {
 	/// ## Errors
 	/// Errors as the read does.
 	pub async fn read(&self) -> Result<Map> {
-		match self {
-			Self::Session { records, .. } => records
-				.session(&UserTheme::collection())
-				.await?
-				.map(Value::into_map)
-				.transpose()?
-				.unwrap_or_default()
-				.xok(),
-			Self::Fields { holder, fields } => {
-				match Records::of(holder).await? {
-					Some(records) => fields.read(&records).await,
-					// a page no user writes, ie one a server renders
-					None => Map::default().xok(),
-				}
-			}
-		}
+		self.fields.read(&self.subject).await
 	}
 
 	/// Run `edit` over the fields the user set there, then keep what it leaves
@@ -196,21 +155,7 @@ impl UserPlace {
 	/// ## Errors
 	/// Errors as the write does.
 	pub async fn replace(&self, fields: Map) -> Result {
-		match self {
-			Self::Session { surface, records } => {
-				let id = RecordId::named(UserTheme::collection(), Rkey::SELF);
-				match fields.is_empty() {
-					true => records.remove(&id).await?,
-					false => records.put(&id, Value::Map(fields)).await?,
-				}
-				// so it wears them
-				UserTheme::read(surface).await
-			}
-			Self::Fields {
-				holder,
-				fields: site,
-			} => site.replace(holder, fields).await,
-		}
+		self.fields.replace(&self.subject, fields).await
 	}
 }
 
@@ -252,8 +197,8 @@ impl UserPlace {
 	}
 
 	/// Give up what the address of `subject`'s page pins `field` of
-	/// `component` at ([`UserFieldPin`]), its user setting it being them
-	/// changing their mind.
+	/// `component` at ([`UserFieldPin`]), and what its session's request did
+	/// ([`UserTheme`]), its user setting it being them changing their mind.
 	pub(crate) async fn release(
 		world: &AsyncWorld,
 		subject: Entity,
@@ -272,6 +217,12 @@ impl UserPlace {
 					.map(|(entity, _, pin)| (entity, pin.param.clone()))
 					.collect::<Vec<_>>();
 				let surface = Self::surface(world, subject);
+				if component == DefId::of::<Theme>()
+					&& let Some(mut theme) = surface
+						.and_then(|surface| world.get_mut::<UserTheme>(surface))
+				{
+					theme.release(&field);
+				}
 				for (entity, _param) in pinned {
 					if Self::surface(world, entity) != surface {
 						continue;
@@ -291,7 +242,8 @@ impl UserPlace {
 
 	/// System: write what the user set into the [`Value`] of each
 	/// [`UserFieldRef`], as it is added and each time a layer is read again or
-	/// a surface's user wears another theme.
+	/// a surface's user wears another theme, what their session's request
+	/// pinned of it over what they set.
 	pub(super) fn sync(world: &mut World, mut last_epoch: Local<u64>) {
 		let epoch = SceneLayers::epoch(world);
 		let has_moved = core::mem::replace(&mut *last_epoch, epoch) != epoch
@@ -307,35 +259,34 @@ impl UserPlace {
 			.map(|(entity, binding)| (entity, (*binding).clone()))
 			.collect::<Vec<_>>();
 		// most bindings of a page are to one component
-		let mut worn = HashMap::<(Entity, DefId), Value>::default();
+		let mut worn =
+			HashMap::<(Option<Entity>, Entity, DefId), Value>::default();
 		for (entity, binding) in bindings {
 			let def = &binding.component;
-			let surface = (*def == DefId::of::<Theme>())
-				.then(|| Self::surface(world, entity))
-				.flatten()
-				.filter(|surface| world.get::<UserTheme>(*surface).is_some());
-			let Some(place) =
-				surface.or_else(|| Self::holder(world, entity, def))
-			else {
+			let Some(holder) = Self::holder(world, entity, def) else {
 				continue;
 			};
-			// the runtime's own component is each of its users' to set
-			let wearer = match place == world.global().id() {
-				true => entity,
-				false => place,
+			let surface = Self::surface(world, entity);
+			// the runtime's own component is each of its packages' to set
+			let page = match holder == world.global().id() {
+				true => Some(entity),
+				false => surface,
 			};
-			let fields = match worn.get(&(wearer, def.clone())) {
+			let key = (page, holder, def.clone());
+			let fields = match worn.get(&key) {
 				Some(fields) => fields.clone(),
 				None => {
-					let fields = match surface {
-						Some(surface) => world
-							.get::<UserTheme>(surface)
-							.unwrap()
-							.fields()
-							.clone(),
-						None => SceneLayers::set_of(world, entity, place, def),
-					};
-					worn.insert((wearer, def.clone()), fields.clone());
+					let mut fields =
+						SceneLayers::set_of(world, entity, holder, def)
+							.unwrap_or_default();
+					if *def == DefId::of::<Theme>()
+						&& let Some(theme) = surface
+							.and_then(|surface| world.get::<UserTheme>(surface))
+						&& !theme.is_empty()
+					{
+						fields.merge(Value::Map(theme.fields().clone()));
+					}
+					worn.insert(key, fields.clone());
 					fields
 				}
 			};
@@ -371,11 +322,13 @@ mod test {
 	<button bx:event:click="target.user('Theme').unset_field('scheme')">Auto</button>
 </main>"#;
 
-	async fn page() -> (World, Entity) {
+	async fn page() -> (World, Entity) { page_of(MAIN).await }
+
+	async fn page_of(main: &str) -> (World, Entity) {
 		let mut world = editor_world();
 		RaisedErrors::record(&mut world);
 		let (mut world, root) =
-			user_entry_of(world, &[("main.bsx", MAIN)]).await;
+			user_entry_of(world, &[("main.bsx", main)]).await;
 		settle(&mut world).await;
 		(world, root)
 	}
@@ -485,19 +438,20 @@ mod test {
 		chosen(&mut world).xpect_eq(Value::str("Dark"));
 	}
 
-	/// A user of a surface keeping their session, a terminal's, sets what they
-	/// alone wear: the page they share is left as it was.
+	/// Someone connected to a runtime many use at once sets what they alone
+	/// wear: the scene they share is left as it was.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn a_session_is_its_users_alone() {
-		let (mut world, _) = page().await;
-		let main = elements_in(&mut world, "main")[0];
-		let surface = world
-			.spawn((
-				TableStore::new(InMemoryTableStore::new()),
-				SessionTableStore,
-			))
-			.id();
-		world.entity_mut(main).insert(SurfaceRef(surface));
+		// their own page, beneath the scene everyone shares
+		let shared = MAIN
+			.replace("\"dark\"}}>", "\"dark\"}}><section>")
+			.replace("</main>", "</section></main>");
+		let (mut world, _) = page_of(&shared).await;
+		let page = elements_in(&mut world, "section")[0];
+		let surface = world.spawn((ConnectedUser, UserTheme::default())).id();
+		world
+			.entity_mut(page)
+			.insert((SurfaceRef(surface), ShownOn(surface)));
 		world
 			.run_async_local_then(async move |world| {
 				UserTheme::read(&world.entity(surface)).await
@@ -507,12 +461,13 @@ mod test {
 		settle(&mut world).await;
 		chosen(&mut world).xpect_eq(Value::Null);
 		click(&mut world, 0).await;
+		RaisedErrors::take().xpect_empty();
 		chosen(&mut world).xpect_eq(Value::str("Light"));
 		world
-			.get::<UserTheme>(surface)
-			.unwrap()
-			.scheme()
-			.xpect_eq(Some(ColorScheme::Light));
+			.with_state::<UserTonesQuery, _>(|user| {
+				user.theme(page).unwrap().scheme
+			})
+			.xpect_eq(ColorScheme::Light);
 		worn(&mut world).xpect_eq(ColorScheme::Dark);
 		click(&mut world, 1).await;
 		chosen(&mut world).xpect_eq(Value::Null);

@@ -18,7 +18,10 @@ use beet_net::prelude::*;
 /// ie a handle naming nobody, a sign in the user turned down or a session
 /// that ended ([`UserAccount::failure`]). A terminal, which leaves for
 /// nowhere, shows the address to approve the sign in at until it is
-/// ([`UserAccount::consent`]).
+/// ([`UserAccount::consent`]). Someone connected to a server that lets them
+/// sign in ([`SignInPaste`]) pastes back beneath it what their browser then
+/// shows ([`AnswerSignIn`]), and is asked whether the server keeps them signed
+/// in for the key they connected with.
 ///
 /// One with no account yet is offered one where its author names a provider:
 ///
@@ -117,6 +120,25 @@ pub fn UserAccountControl(
 				"Approve the sign in in your browser, at "
 				<span {UserAccountPart::ConsentUrl}>""</span>
 			</p>
+			<Form {(
+				UserAccountPart::Paste,
+				Attribute::bundle("hidden", ""),
+				OnSpawn::observe(UserAccountView::answer_sign_in),
+			)}>
+				<TextField
+					name={UserAccountControl::ANSWER_FIELD}
+					placeholder="paste the line it shows you"
+					{(
+						Attribute::bundle("aria-label", "The line your browser shows"),
+						Attribute::bundle("autocomplete", "off"),
+					)}
+				/>
+				<label {(UserAccountPart::Keep, Attribute::bundle("hidden", ""))}>
+					<Checkbox name={UserAccountControl::KEEP_FIELD.to_string()}/>
+					<span {UserAccountPart::KeepKey}>""</span>
+				</label>
+				<Button variant=ButtonVariant::Text>"Finish signing in"</Button>
+			</Form>
 			<p {(
 				UserAccountPart::Failure,
 				Attribute::bundle("hidden", ""),
@@ -135,6 +157,10 @@ impl UserAccountControl {
 		 hosting your account can read it.";
 	/// The name of the field taking the handle.
 	const FIELD: &'static str = "account";
+	/// The name of the field taking the answer pasted back.
+	const ANSWER_FIELD: &'static str = "answer";
+	/// The name of the field asking whether the sign in is kept.
+	const KEEP_FIELD: &'static str = "keep";
 }
 
 /// A page holding one shows its user as it opens.
@@ -159,6 +185,12 @@ pub(crate) enum UserAccountPart {
 	Consent,
 	/// The address they do so at.
 	ConsentUrl,
+	/// The form taking the answer, a connected person's.
+	Paste,
+	/// Whether to keep the sign in, one's who connected with a key.
+	Keep,
+	/// The key it is kept for.
+	KeepKey,
 	/// What the provider says of an account there, a visitor's who asked.
 	Offer,
 	/// The provider.
@@ -237,6 +269,32 @@ impl UserAccountView {
 			return OK;
 		}
 		let (event, outcome) = SignIn::new(view, account);
+		Self::ask(&mut commands, view, event.reply.clone(), event, outcome);
+		OK
+	}
+
+	/// Observer: the form answers the sign in under way with what was pasted.
+	fn answer_sign_in(
+		ev: On<Submit>,
+		views: AncestorQuery<Entity, With<UserAccountView>>,
+		mut commands: Commands,
+	) -> Result {
+		let answer = ev.values[UserAccountControl::ANSWER_FIELD]
+			.as_str()
+			.unwrap_or_default()
+			.trim()
+			.to_string();
+		let keep = ev.values[UserAccountControl::KEEP_FIELD]
+			.as_bool()
+			.unwrap_or_default();
+		let view = views.get(ev.form)?;
+		if answer.is_empty() {
+			commands.entity(view).insert(UserAccountRefusal(
+				"paste the line your browser shows once you approve".into(),
+			));
+			return OK;
+		}
+		let (event, outcome) = AnswerSignIn::new(view, answer, keep);
 		Self::ask(&mut commands, view, event.reply.clone(), event, outcome);
 		OK
 	}
@@ -358,6 +416,7 @@ impl UserAccountView {
 		refusals: AncestorQuery<&'static UserAccountRefusal>,
 		offers: AncestorQuery<&'static UserAccountOffer>,
 		changes: AncestorQuery<&'static IdentityChange>,
+		pastes: AncestorQuery<&'static SignInPaste>,
 		mut nodes: ParamSet<(ElementQueryMut, Query<&mut Value>)>,
 	) {
 		for (entity, part, children) in parts.iter() {
@@ -365,6 +424,7 @@ impl UserAccountView {
 			let refusal = refusals.get(entity).ok().map(|held| held.0.clone());
 			let failure = refusal.or(account.failure.clone());
 			let is_visitor = account.did.is_none();
+			let key = pastes.get(entity).ok().and_then(|held| held.key.clone());
 			let offer = offers.get(entity).ok().filter(|_| is_visitor);
 			let link = match (part, offer) {
 				(UserAccountPart::OfferTerms, Some(offer)) => {
@@ -413,6 +473,20 @@ impl UserAccountView {
 				),
 				UserAccountPart::Consent => (account.consent.is_some(), None),
 				UserAccountPart::ConsentUrl => (true, account.consent),
+				UserAccountPart::Paste => {
+					(account.consent.is_some() && pastes.contains(entity), None)
+				}
+				UserAccountPart::Keep => (key.is_some(), None),
+				UserAccountPart::KeepKey => (
+					true,
+					key.map(|key| {
+						format!(
+							"Keep me signed in here for two weeks at most, \
+							 whenever I connect with the key {key}"
+						)
+						.into()
+					}),
+				),
 			};
 			if let Ok(mut element) = nodes.p0().get_mut(entity)
 				&& element.contains_attribute("hidden") == shown
@@ -439,6 +513,7 @@ impl UserAccountView {
 						| UserAccountPart::OfferAsks
 						| UserAccountPart::ChangedWhen
 						| UserAccountPart::ConsentUrl
+						| UserAccountPart::KeepKey
 				) && let Ok(mut value) = nodes.p1().get_mut(*child)
 				{
 					value.set_if_neq(Value::from(text.clone()));
@@ -525,6 +600,48 @@ mod test {
 		text(&mut world, root)
 			.xpect_contains("sign in again")
 			.xpect_contains("<span hidden");
+	}
+
+	/// Someone connected pastes back what their browser shows, asked whether
+	/// it is kept only where they connected with a key.
+	#[beet_core::test]
+	fn takes_a_pasted_answer() {
+		let (mut world, root) = world(None);
+		let answers: Store<Vec<(SmolStr, bool)>> = default();
+		world.add_observer(move |ev: On<AnswerSignIn>| {
+			ev.reply.claim().unwrap().signal(OK);
+			answers.push((ev.answer.clone(), ev.keep));
+		});
+		text(&mut world, root)
+			.contains("whenever I connect with the key")
+			.xpect_false();
+		world.global_mut().insert((
+			UserAccount {
+				consent: Some("https://pds.example/oauth".into()),
+				..default()
+			},
+			SignInPaste {
+				key: Some("SHA256:beets".into()),
+			},
+		));
+		text(&mut world, root).xpect_contains("the key SHA256:beets");
+		let form = world
+			.query_once::<(Entity, &UserAccountPart)>()
+			.into_iter()
+			.find(|(_, part)| **part == UserAccountPart::Paste)
+			.unwrap()
+			.0;
+		world
+			.with_state::<ElementQuery, _>(|query| {
+				query.get(form).unwrap().attribute("hidden").is_some()
+			})
+			.xpect_false();
+		let values = value!({ "answer": " #state=one ", "keep": true });
+		world
+			.entity_mut(form)
+			.trigger(|form| Submit { form, values });
+		world.flush();
+		answers.get().xpect_eq(vec![("#state=one".into(), true)]);
 	}
 
 	/// A visitor reads who would keep their account and what it asks before

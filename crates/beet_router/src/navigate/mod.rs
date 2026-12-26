@@ -45,7 +45,7 @@ pub use dom_server::*;
 mod dom_host;
 #[cfg(feature = "std")]
 pub use dom_host::*;
-// std: a terminal session's theme, the session layer its request seeds
+// std: a terminal session's theme, what its request pins
 #[cfg(feature = "std")]
 mod session_theme;
 #[cfg(feature = "std")]
@@ -101,6 +101,23 @@ mod tui_server;
 #[cfg(feature = "tui")]
 pub use tui_server::*;
 // the multi-tenant SSH-TUI server (needs the russh server transport).
+// people connected over ssh signing in as themselves
+#[cfg(all(
+	feature = "ssh",
+	feature = "atproto",
+	feature = "native",
+	feature = "vault",
+	not(target_arch = "wasm32")
+))]
+mod ssh_sign_in;
+#[cfg(all(
+	feature = "ssh",
+	feature = "atproto",
+	feature = "native",
+	feature = "vault",
+	not(target_arch = "wasm32")
+))]
+pub use ssh_sign_in::*;
 #[cfg(feature = "ssh")]
 mod ssh_tui_server;
 #[cfg(feature = "ssh")]

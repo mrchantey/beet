@@ -162,9 +162,42 @@ pub struct RequestX11 {
 /// Per-connection info inserted on each connection entity when a client opens a session.
 #[derive(Debug, Default, Clone, Component)]
 pub struct SshPeerInfo {
-	/// The username supplied during authentication, if any.
+	/// The username supplied during authentication, if any, which anyone may
+	/// give as anyone's.
 	pub username: Option<SmolStr>,
 	/// The client's network address, if the transport exposed it. Read by
 	/// a terminal session for its country lookup; not all connections carry one.
 	pub peer_addr: Option<std::net::SocketAddr>,
+	/// The key the client proved it holds, the one thing here that recognizes
+	/// a person on their next visit. `None` where it logged in without one,
+	/// which most clients do unless the server [asks](SshServer::ask_key).
+	pub key: Option<SshKeyId>,
+}
+
+/// Names a public key by its fingerprint, ie `SHA256:47DEQpj8HBSa..`, as
+/// `ssh-keygen -l` prints it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SshKeyId(SmolStr);
+
+impl SshKeyId {
+	/// The key of `fingerprint`, whose holder has proven it theirs.
+	#[cfg_attr(
+		not(all(feature = "russh_server", not(target_arch = "wasm32"))),
+		allow(dead_code)
+	)]
+	pub(crate) fn new(fingerprint: impl Into<SmolStr>) -> Self {
+		Self(fingerprint.into())
+	}
+
+	/// The fingerprint, its algorithm first.
+	pub fn as_str(&self) -> &str { &self.0 }
+
+	/// The key's name where a path is one, its fingerprint having a `/`.
+	pub fn file_name(&self) -> String { digest_ext::to_hex(self.0.as_bytes()) }
+}
+
+impl std::fmt::Display for SshKeyId {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(&self.0)
+	}
 }
