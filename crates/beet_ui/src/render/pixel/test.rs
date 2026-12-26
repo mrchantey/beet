@@ -310,7 +310,18 @@ fn every_change_reaches_a_still_page() {
 			.map(|(entity, _)| entity)
 			.unwrap()
 	}
-	let changes: Vec<(&str, fn(&mut World, Entity))> = vec![
+	/// The field holding the number.
+	#[cfg(feature = "keyboard")]
+	fn number(world: &mut World) -> Entity {
+		world
+			.query::<(Entity, &Value)>()
+			.iter(world)
+			.find(|(_, value)| **value == Value::Int(52))
+			.map(|(entity, _)| entity)
+			.unwrap()
+	}
+	#[allow(unused_mut)]
+	let mut changes: Vec<(&str, fn(&mut World, Entity))> = vec![
 		("text", |world, _| {
 			let text = text_node(world, "one");
 			world.entity_mut(text).insert(Value::str("changed"));
@@ -404,6 +415,26 @@ fn every_change_reaches_a_still_page() {
 			world.entity_mut(details).remove::<SubjectRef>();
 		}),
 	];
+	#[cfg(feature = "keyboard")]
+	changes.extend::<[(&str, fn(&mut World, Entity)); 3]>([
+		("number", |world, _| {
+			let main = tagged(world, "main");
+			world
+				.entity_mut(main)
+				.with_child((Element::new("input"), Value::Int(52)));
+		}),
+		("draft", |world, _| {
+			let (_, draft) =
+				NumberDraft::edit(&Value::Int(52), None, String::clear)
+					.unwrap();
+			let field = number(world);
+			world.entity_mut(field).insert(draft.unwrap());
+		}),
+		("no draft", |world, _| {
+			let field = number(world);
+			world.entity_mut(field).remove::<NumberDraft>();
+		}),
+	]);
 	let mut world = world(vec![
 		Rule::class("tinted")
 			.with_value(BackgroundColor, Color::srgb(0.2, 0.4, 0.9)),

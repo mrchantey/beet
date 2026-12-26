@@ -19,6 +19,12 @@ pub struct OnceValue<T>(Arc<Mutex<OnceState<T>>>);
 /// The receiving half of a [`OnceValue::oneshot`] channel.
 pub struct OnceValueRx<T>(Arc<Mutex<OnceState<T>>>);
 
+impl<T> core::fmt::Debug for OnceValue<T> {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.debug_struct("OnceValue").finish_non_exhaustive()
+	}
+}
+
 /// The value and the waker share one lock, so a [`OnceValue::signal`] racing a
 /// poll on another thread either lands before the poll reads the value or
 /// after it stores its waker, never between the two.

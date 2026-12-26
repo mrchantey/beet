@@ -166,7 +166,7 @@ impl SecretsExport {
 	) -> Result<SecretsDocument> {
 		let mut document = SecretsDocument::new(media_type);
 		document.origin = Some(SecretsOrigin {
-			app: stack.name().clone().into(),
+			stack_name: stack.name().clone().into(),
 			stage: stack.stage().clone(),
 			region: store.region(),
 			provider: store.id().into(),
@@ -392,7 +392,7 @@ pub(crate) mod tests {
 		.unwrap();
 		let exported = written.read().await.unwrap();
 		let origin = exported.origin.clone().unwrap();
-		origin.app.as_str().xpect_eq("mail");
+		origin.stack_name.as_str().xpect_eq("mail");
 		origin.stage.as_str().xpect_eq("prod");
 		origin.provider.as_str().xpect_eq("document");
 		exported.groups["default"]

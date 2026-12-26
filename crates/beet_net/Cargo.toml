@@ -221,7 +221,7 @@ ureq = ["std", "http", "dep:ureq", "dep:ureq-proto", "dep:blocking"]
 # the same-port upgrade seam (`WebSocketUpgrade`, the `mini_http_server` hand-off)
 # is a server concern, so `tungstenite` pulls `server`; the side-port `SocketServer`
 # and the `Socket` client ride the same feature.
-tungstenite = ["std", "server", "dep:async-tungstenite","dep:async-io","dep:blocking", "dep:sha1", "dep:base64"]
+tungstenite = ["std", "server", "byte_stream", "dep:async-tungstenite","dep:async-io","dep:blocking", "dep:sha1", "dep:base64"]
 # `Page`, `WebElement` and `Browser`, a web page being worked whoever drives it,
 # and on wasm the provider for the window a runtime runs in. Every target.
 page = ["std", "json", "bevy/keyboard"]

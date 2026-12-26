@@ -100,8 +100,8 @@ pub struct RecordParams {
 pub struct RecordParamsBinding {
 	/// The record's schema, its collection's fields or its default's shape.
 	pub schema: ValueSchema,
-	/// The fields' defaults every recipient holds, what a share link
-	/// encodes from.
+	/// What every recipient holds, the fields' defaults or the file a list
+	/// opens: what a share link encodes from.
 	pub defaults: Value,
 	/// What the url was laid over, the defaults or the selected record as
 	/// its owner's layer holds it: what the address bar encodes from.
@@ -133,7 +133,7 @@ pub enum RecordParamsFaultKind {
 	/// A param the adapter owns does not read under its fields.
 	Malformed,
 	/// The selection names no record of the user's.
-	Unselected,
+	Missing,
 }
 
 impl RecordParamsFaultKind {
@@ -141,7 +141,7 @@ impl RecordParamsFaultKind {
 	pub fn as_str(&self) -> &'static str {
 		match self {
 			Self::Malformed => "malformed",
-			Self::Unselected => "unselected",
+			Self::Missing => "missing",
 		}
 	}
 
@@ -149,7 +149,7 @@ impl RecordParamsFaultKind {
 	pub fn class(&self) -> ClassName {
 		ClassName::new_static(match self {
 			Self::Malformed => "record-params-malformed",
-			Self::Unselected => "record-params-unselected",
+			Self::Missing => "record-params-missing",
 		})
 	}
 }

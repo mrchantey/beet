@@ -234,7 +234,7 @@ mod test {
 			payload: None,
 		};
 		let payload = VariantSchema {
-			name: "Computed".into(),
+			name: "Label".into(),
 			payload: Some(ValueSchema::String(default())),
 		};
 		ValueSchema::Enum(EnumSchema {
@@ -250,7 +250,7 @@ mod test {
 			variants: vec![payload, unit],
 		})
 		.default_value()
-		.xpect_eq(value!({ "Computed": "" }));
+		.xpect_eq(value!({ "Label": "" }));
 	}
 
 	/// A reference resolves through the registry and answers the zero of what it

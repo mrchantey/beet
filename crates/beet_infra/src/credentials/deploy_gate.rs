@@ -1577,7 +1577,7 @@ mod test {
 	/// A plan failing while a held credential is stale counts as protected
 	/// for every credential guarding the stack, since what it changes is
 	/// unknown: a key moved into a new account holds no grant on another
-	/// app's state, so its plan cannot take the lock. So does one whose
+	/// stack name's state, so its plan cannot take the lock. So does one whose
 	/// needed credential is sealed nowhere yet, held or not: an entry's fresh
 	/// document holding a carried over token but no AWS pair cannot reach its
 	/// state backend at all. One failing while every needed credential is

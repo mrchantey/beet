@@ -194,7 +194,7 @@ impl RecordParamsBinder {
 		defaults: Value,
 		base: Value,
 	) {
-		let value = Self::resolve(world, entity, &schema, base.clone());
+		let value = Self::resolve_own(world, entity, &schema, base.clone());
 		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
 			return;
 		};
@@ -210,18 +210,31 @@ impl RecordParamsBinder {
 		}
 	}
 
-	/// The url of the [`RecordParams`] on `entity` laid over `base`, or `base`
-	/// itself with the url marked, where a param does not read.
-	fn resolve(
+	/// [`resolve`](Self::resolve) by the [`RecordParams`] on `entity`, `base`
+	/// itself where it has none.
+	fn resolve_own(
 		world: &mut World,
 		entity: Entity,
 		schema: &ValueSchema,
 		base: Value,
 	) -> Value {
-		let Some(record_params) = world.get::<RecordParams>(entity).cloned()
-		else {
-			return base;
-		};
+		match world.get::<RecordParams>(entity).cloned() {
+			Some(record_params) => {
+				Self::resolve(world, entity, &record_params, schema, base)
+			}
+			None => base,
+		}
+	}
+
+	/// The url of `record_params` laid over `base`, or `base` itself with
+	/// `entity` marked, where a param does not read.
+	pub(super) fn resolve(
+		world: &mut World,
+		entity: Entity,
+		record_params: &RecordParams,
+		schema: &ValueSchema,
+		base: Value,
+	) -> Value {
 		let types = world.resource::<AppTypeRegistry>().clone();
 		let types = types.read();
 		let resolver = SchemaResolver::default().with_types(&types);
@@ -298,16 +311,10 @@ impl RecordParamsBinder {
 					return None;
 				}
 				if stored.is_none() && selected {
-					Self::fault(
-						world,
-						entity,
-						RecordParamsFault::new(
-							RecordParamsFaultKind::Unselected,
-							format!("the selection names no record, `{id}`"),
-						),
-					);
+					Self::missing(world, entity, id.to_string());
 				}
-				let value = Self::resolve(world, entity, &schema, base.clone());
+				let value =
+					Self::resolve_own(world, entity, &schema, base.clone());
 				world.entity_mut(entity).insert(RecordParamsBinding {
 					schema,
 					defaults,
@@ -323,9 +330,27 @@ impl RecordParamsBinder {
 		OK
 	}
 
+	/// Mark `entity` as bound to a url whose selection, `name`, names no
+	/// record its user can read.
+	pub(super) fn missing(
+		world: &mut World,
+		entity: Entity,
+		name: impl core::fmt::Display,
+	) {
+		let fault = RecordParamsFault::new(
+			RecordParamsFaultKind::Missing,
+			format!("the selection names no record, `{name}`"),
+		);
+		Self::fault(world, entity, fault);
+	}
+
 	/// Mark the record on `entity` faulted, and each element it holds, and
 	/// raise it once.
-	fn fault(world: &mut World, entity: Entity, fault: RecordParamsFault) {
+	pub(super) fn fault(
+		world: &mut World,
+		entity: Entity,
+		fault: RecordParamsFault,
+	) {
 		for marked in LayeredRecord::marked(world, entity) {
 			world.entity_mut(marked).insert(fault.clone());
 		}
@@ -561,7 +586,7 @@ mod test {
 			&device,
 		)
 		.await;
-		fault(&mut world).xpect_eq(Some(RecordParamsFaultKind::Unselected));
+		fault(&mut world).xpect_eq(Some(RecordParamsFaultKind::Missing));
 		shown(&mut world).xpect_eq(value!({ "hue": "green", "size": 3 }));
 		RaisedErrors::take()
 			.xfmt_debug()

@@ -200,6 +200,7 @@ impl Plugin for RouterPlugin {
 				// what a `<FolderIndex item=..>` card reads beside its entry's frontmatter
 				.register_type::<FolderEntry>()
 				.install(PageClasses::declare_scheme_on::<Layout>())
+				.install(SessionTheme::declare_on::<Layout>())
 				.install_types::<(
 					RouteHead,
 					RouteSidebar,
@@ -353,6 +354,7 @@ impl Plugin for RouterPlugin {
 				// each session's request pins its scheme, ie the one its
 				// layer sets, on every page it opens
 				PageClasses::declare_scheme_on::<SshTuiServer>(),
+				SessionTheme::declare_on::<SshTuiServer>(),
 			));
 		}
 		// last, so each is marked as registering only what nothing above does.

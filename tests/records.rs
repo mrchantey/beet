@@ -317,21 +317,6 @@ async fn a_named_palette_is_kept_and_applied(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
-/// Wait until the surface's address contains `needle`, a params-bound record's write
-/// landing once its interval has passed.
-async fn wait_for_location(host: &mut impl SurfaceHost, needle: &str) {
-	for _ in 0..100 {
-		if host.location().await.contains(needle) {
-			return;
-		}
-		time_ext::sleep_millis(50).await;
-	}
-	panic!(
-		"the address `{}` never contained `{needle}`",
-		host.location().await
-	);
-}
-
 /// The `RecordParams` page at its query, the count edited once.
 async fn record_params_edited(host: &mut impl SurfaceHost) {
 	host.goto("/record-params?utm_source=x&count=2&name=r%C3%B6ben")
@@ -343,8 +328,7 @@ async fn record_params_edited(host: &mut impl SurfaceHost) {
 		.xpect_contains("/record-params?utm_source=x&count=2&name=r%C3%B6ben");
 	host.click_text("Count up").await;
 	host.wait_for("url count 3 of röben").await;
-	wait_for_location(
-		host,
+	host.wait_for_location(
 		"/record-params?utm_source=x&count=3&name=r%C3%B6ben",
 	)
 	.await;
@@ -369,8 +353,8 @@ async fn the_url_carries_the_count(mut host: impl SurfaceHost) {
 /// The swatches page, the package's two files listed as published.
 async fn swatches(host: &mut impl SurfaceHost) {
 	host.goto("/swatches").await;
-	host.wait_for("row blue is published hue blue").await;
-	host.wait_for("row green is published hue green").await;
+	host.wait_for("row blue is upstream hue blue").await;
+	host.wait_for("row green is upstream hue green").await;
 }
 
 /// A file opened and edited in the draft is marked unsaved on its row,
@@ -381,15 +365,53 @@ async fn a_file_is_edited_saved_and_reverted(mut host: impl SurfaceHost) {
 	host.click_text("Open blue").await;
 	host.wait_for("editing hue blue").await;
 	host.click_text("Hue navy").await;
-	host.wait_for("row blue is published unsaved hue navy")
-		.await;
+	host.wait_for("row blue is upstream unsaved hue navy").await;
 	host.click_text("Save draft").await;
 	host.wait_for("row blue is changed hue navy").await;
 	host.reload().await;
 	host.wait_for("row blue is changed hue navy").await;
 	host.wait_for("editing hue navy").await;
 	host.click_text("Revert").await;
-	host.wait_for("row blue is published hue blue").await;
+	host.wait_for("row blue is upstream hue blue").await;
+	host.close().await;
+}
+
+/// A stored todo its fields refuse is shown as its default and marked,
+/// its bytes untouched across a reload, and gone by its reset.
+async fn an_invalid_todo_is_marked_until_reset(mut host: impl DeviceHost) {
+	let planted = r#"{"org.beet.beetmania.todo":{"3lf2a7kq3xc2a":{"$type":"org.beet.beetmania.todo","title":"plant","done":"yes"}}}"#;
+	host.put_device(STORED, planted.into()).await;
+	host.goto("/todos").await;
+	host.reload().await;
+	host.wait_for_class("record-invalid", true).await;
+	host.shows("plant done").await.xpect_false();
+	host.reload().await;
+	host.wait_for_class("record-invalid", true).await;
+	host.device(STORED).await.xpect_eq(planted);
+	// the row's own, its title the default
+	host.click_text("Reset").await;
+	host.wait_for_class("record-invalid", false).await;
+	host.device(STORED)
+		.await
+		.xnot()
+		.xpect_contains("3lf2a7kq3xc2a");
+	host.allow_faults("is invalid: done: expected bool, got str");
+	host.close().await;
+}
+
+/// An edit too long for a url leaves the url as last written and marks the
+/// record, until an edit fits again.
+async fn an_overflowing_edit_is_marked(mut host: impl DeviceHost) {
+	host.goto("/record-params").await;
+	host.click_text("Count up").await;
+	host.wait_for_location("/record-params?count=1").await;
+	host.click_text("Lengthen name").await;
+	host.wait_for_class("record-params-overflow", true).await;
+	host.location().await.xnot().xpect_contains("name=");
+	host.click_text("Shorten name").await;
+	host.wait_for_class("record-params-overflow", false).await;
+	host.wait_for_location("name=beet").await;
+	host.allow_faults("longer than the 2048 a `RecordParams` writes");
 	host.close().await;
 }
 
@@ -399,21 +421,20 @@ async fn the_open_rows_edit_survives_a_reload(mut host: impl SurfaceHost) {
 	swatches(&mut host).await;
 	host.click_text("Open blue").await;
 	host.click_text("Hue navy").await;
-	host.wait_for("row blue is published unsaved hue navy")
-		.await;
+	host.wait_for("row blue is upstream unsaved hue navy").await;
 	host.click_text("Open green").await;
 	host.wait_for("editing hue green").await;
 	host.click_text("Hue lime").await;
-	host.wait_for("row green is published unsaved hue lime")
+	host.wait_for("row green is upstream unsaved hue lime")
 		.await;
-	host.wait_for("row blue is published unsaved hue navy")
+	host.wait_for("row blue is upstream unsaved hue navy").await;
+	host.wait_for_location("/swatches?swatch=green&hue=lime")
 		.await;
-	wait_for_location(&mut host, "/swatches?swatch=green&hue=lime").await;
 	host.reload().await;
-	host.wait_for("row green is published unsaved hue lime")
+	host.wait_for("row green is upstream unsaved hue lime")
 		.await;
 	host.wait_for("editing hue lime").await;
-	host.wait_for("row blue is published hue blue").await;
+	host.wait_for("row blue is upstream hue blue").await;
 	host.close().await;
 }
 
@@ -426,18 +447,16 @@ async fn save_as_never_overwrites(mut host: impl SurfaceHost) {
 	host.wait_for("row teal is created hue teal").await;
 	host.click_text("Open blue").await;
 	host.click_text("Hue navy").await;
-	host.wait_for("row blue is published unsaved hue navy")
-		.await;
+	host.wait_for("row blue is upstream unsaved hue navy").await;
 	host.click_text("Save as teal").await;
 	host.wait_for("row teal is created hue teal").await;
-	host.wait_for("row blue is published unsaved hue navy")
-		.await;
+	host.wait_for("row blue is upstream unsaved hue navy").await;
 	host.click_text("Save as navy").await;
 	host.wait_for("row navy is created hue navy").await;
 	// the refusal raised by then, the save as after it having landed
 	host.allow_faults("a create never overwrites");
 	host.wait_for("editing hue navy").await;
-	host.wait_for("row blue is published hue blue").await;
+	host.wait_for("row blue is upstream hue blue").await;
 	host.wait_for("row teal is created hue teal").await;
 	host.close().await;
 }
@@ -485,8 +504,8 @@ const STICKER: &str = "The sticker";
 async fn stickers(host: &mut impl SurfaceHost) -> String {
 	host.goto("/stickers").await;
 	host.wait_for("sticker of 5 sides at hue 140").await;
-	host.wait_for("Open default, published").await;
-	host.wait_for("Open square, published").await;
+	host.wait_for("Open default, upstream").await;
+	host.wait_for("Open square, upstream").await;
 	host.picture(STICKER).await
 }
 
@@ -533,7 +552,7 @@ async fn the_published_sticker_is_committed(mut host: impl DeviceHost) {
 	host.click_text("Commit").await;
 	committed(&mut host, "stickers/default.json", 145).await;
 	host.wait_for_absence("unsaved").await;
-	host.wait_for("Open default, published").await;
+	host.wait_for("Open default, upstream").await;
 	host.reload().await;
 	host.wait_for("sticker of 5 sides at hue 145").await;
 	host.close().await;
@@ -620,6 +639,8 @@ on_every_surface!(
 	a_swatch_is_renamed_deleted_and_restored,
 	an_external_swatch_is_listed,
 	the_url_carries_the_count,
+	an_overflowing_edit_is_marked,
+	an_invalid_todo_is_marked_until_reset,
 	two_counters_hold_two_counts,
 	todos_are_created_ticked_and_listed,
 	an_emptied_collection_stays_empty,
@@ -668,6 +689,21 @@ trait DeviceHost: SurfaceHost {
 	}
 	/// Write `body` at `path` in the device's store.
 	async fn put_device(&mut self, path: &str, body: Vec<u8>);
+	/// The text at `path` in the device's store.
+	async fn device(&mut self, path: &str) -> String;
+	/// Whether an element of the page carries `class`, the mark a stylesheet
+	/// draws.
+	async fn has_class(&mut self, class: &str) -> bool;
+	/// Wait until an element carries `class`, or none does.
+	async fn wait_for_class(&mut self, class: &str, carried: bool) {
+		for _ in 0..200 {
+			if self.has_class(class).await == carried {
+				return;
+			}
+			self.step().await;
+		}
+		panic!("waited for `{class}` to be carried: {carried}");
+	}
 	/// Become another of the user's devices, holding nothing of theirs,
 	/// the current page loaded afresh.
 	async fn forget_device(&mut self);
@@ -688,6 +724,18 @@ impl<S: PaintedSurface> DeviceHost for EntryHost<S> {
 			.insert(&FwdPath::new(path).unwrap(), body)
 			.await
 			.unwrap();
+	}
+	async fn device(&mut self, path: &str) -> String {
+		self.settle_tasks().await;
+		let bytes = self.store.get(&FwdPath::new(path).unwrap()).await.unwrap();
+		String::from_utf8(bytes.to_vec()).unwrap()
+	}
+	async fn has_class(&mut self, class: &str) -> bool {
+		self.app
+			.world_mut()
+			.query_once::<&Classes>()
+			.iter()
+			.any(|classes| classes.contains_selector(class))
 	}
 	async fn forget_device(&mut self) {
 		self.settle_tasks().await;
@@ -714,6 +762,24 @@ impl DeviceHost for BrowserHost {
 		))
 		.await
 		.unwrap();
+	}
+	async fn device(&mut self, path: &str) -> String {
+		self.evaluate(&format!(
+			"atob(localStorage.getItem({:?}) ?? '')",
+			format!("store:records:{path}")
+		))
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.to_string()
+	}
+	async fn has_class(&mut self, class: &str) -> bool {
+		self.evaluate(&format!("document.querySelector('.{class}') !== null"))
+			.await
+			.unwrap()
+			.as_bool()
+			.unwrap()
 	}
 	/// A tab forgets the device's store once the page that wrote it is
 	/// gone, so nothing it had in flight lands after.
@@ -1014,35 +1080,6 @@ mod terminal_only {
 			.await
 			.unwrap()
 			.xpect_false();
-		host.close().await;
-	}
-
-	/// A stored todo its fields refuse is shown as its default and marked,
-	/// its bytes untouched across a reload, and gone by its reset.
-	#[beet_core::test(timeout_ms = 120_000)]
-	async fn an_invalid_todo_is_marked_until_reset() {
-		let planted = r#"{"org.beet.beetmania.todo":{"3lf2a7kq3xc2a":{"$type":"org.beet.beetmania.todo","title":"plant","done":"yes"}}}"#;
-		let store =
-			BlobStore::new(ExampleStore::seeded(ENTRY_DIR, SEEDED).await);
-		store.insert(&fwd_path!(STORED), planted).await.unwrap();
-		let stored = async |host: &TuiHost| {
-			host.store
-				.get(&fwd_path!(STORED))
-				.await
-				.unwrap()
-				.xmap(|bytes| String::from_utf8_lossy(&bytes).to_string())
-		};
-		let mut host = TuiHost::boot(store, ENTRY, TERMINAL).await;
-		host.goto("/todos").await;
-		host.wait_for("[invalid]").await;
-		host.shows("plant done").await.xpect_false();
-		host.reload().await;
-		host.wait_for("[invalid]").await;
-		stored(&host).await.xpect_eq(planted);
-		host.click_text("Reset").await;
-		host.wait_for_absence("[invalid]").await;
-		host.shows("done").await.xpect_false();
-		stored(&host).await.xnot().xpect_contains("3lf2a7kq3xc2a");
 		host.close().await;
 	}
 

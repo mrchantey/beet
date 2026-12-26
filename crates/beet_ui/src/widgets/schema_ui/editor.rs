@@ -644,7 +644,7 @@ mod test {
 		.await;
 		error(&mut world)
 			.xpect_contains("label")
-			.xpect_contains("computed conversion");
+			.xpect_contains("no longer accepts");
 		(
 			test_ext::document_of(&mut world, schema_doc),
 			test_ext::document_of(&mut world, data_doc),

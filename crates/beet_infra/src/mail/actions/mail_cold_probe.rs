@@ -92,7 +92,7 @@ impl MailColdProbe {
 			.xok()
 	}
 
-	/// Whether an export is this stack's: its `origin` names the app and
+	/// Whether an export is this stack's: its `origin` names the stack name and
 	/// stage, so a document copied from another stage (a drill's, another
 	/// account's) cannot pass as the one a restore would read.
 	pub fn check_origin(
@@ -104,11 +104,12 @@ impl MailColdProbe {
 				"the export carries no origin, so it is not a stack export"
 			);
 		};
-		if origin.app != stack.name().as_str() || origin.stage != *stack.stage()
+		if origin.stack_name != stack.name().as_str()
+			|| origin.stage != *stack.stage()
 		{
 			bevybail!(
 				"the export came from `{}--{}`, not this stack `{}--{}`",
-				origin.app,
+				origin.stack_name,
 				origin.stage,
 				stack.name(),
 				stack.stage()
@@ -456,7 +457,7 @@ mod tests {
 			.to_string()
 			.xpect_contains("no origin");
 		let origin = SecretsOrigin {
-			app: "beetmash-mail".into(),
+			stack_name: "beetmash-mail".into(),
 			stage: StageName::parse("drill").unwrap(),
 			region: None,
 			provider: "ssm".into(),

@@ -390,6 +390,22 @@ mod test {
 		.xpect_err();
 	}
 
+	/// An address held by a component is stored as serde writes it, and that
+	/// spells as its usual text.
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn a_stored_address_formats() {
+		let mut registry = TypeRegistry::default();
+		registry.register::<IpAddress>();
+		let address = "10.0.0.7".parse::<IpAddress>().unwrap();
+		let stored = patch_to_value(&address, &registry).unwrap();
+		LiteralParser::get(TypeId::of::<IpAddress>())
+			.unwrap()
+			.format(&stored)
+			.unwrap()
+			.xpect_eq("10.0.0.7");
+	}
+
 	/// A parser that declines the shape continues into serde, so a structural
 	/// value never loses to a partial parser.
 	#[crate::test]

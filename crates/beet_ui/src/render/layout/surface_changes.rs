@@ -103,6 +103,11 @@ pub struct SurfaceChanges<'w, 's> {
 	focused: Query<'w, 's, (), Changed<Focus>>,
 	#[cfg(feature = "keyboard")]
 	unfocused: RemovedComponents<'w, 's, Focus>,
+	/// What is typed over a number, shown in its place.
+	#[cfg(feature = "keyboard")]
+	drafted: Query<'w, 's, (), Changed<NumberDraft>>,
+	#[cfg(feature = "keyboard")]
+	undrafted: RemovedComponents<'w, 's, NumberDraft>,
 	#[cfg(feature = "pixel")]
 	drawings: Query<'w, 's, (), Changed<SvgDrawing>>,
 	removed: (
@@ -158,10 +163,13 @@ pub(crate) fn surfaces_changed(mut changes: SurfaceChanges) -> bool {
 		any_removed!(changes.unmarked, 0 1 2 3 4),
 		#[cfg(feature = "keyboard")]
 		(changes.unfocused.read().count() > 0),
+		#[cfg(feature = "keyboard")]
+		(changes.undrafted.read().count() > 0),
 	]
 	.contains(&true);
 	#[cfg(feature = "keyboard")]
-	let removed = removed || !changes.focused.is_empty();
+	let removed =
+		removed || !changes.focused.is_empty() || !changes.drafted.is_empty();
 	#[cfg(feature = "pixel")]
 	let removed = removed || !changes.drawings.is_empty();
 	removed

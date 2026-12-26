@@ -11,9 +11,9 @@ type BackfillFuture<'a> = Pin<Box<dyn 'a + Send + Future<Output = Result>>>;
 /// Evolution happens here, at commit time, not at read time: an edit that would
 /// leave existing data invalid is **rejected** unless every affected field
 /// carries a resolution. An added required field needs an
-/// [`OnMissing::Default`], an [`OnMissing::Computed`], or to be optional; a
-/// retyped field needs its existing values to validate, or an
-/// [`OnMissing::Computed`] conversion. A *removed* field needs nothing: a
+/// [`OnMissing::Default`], an [`OnMissing::Zero`], or to be optional; a
+/// retyped field needs its existing values to validate, its new schema
+/// coercing what it can. A *removed* field needs nothing: a
 /// struct schema that forbids additional keys is the exhaustive statement of
 /// what the data is, so the commit drops the values it no longer declares.
 ///
@@ -129,13 +129,11 @@ impl SchemaCommit {
 			let Some(policy) = &field.on_missing else {
 				bevybail!(
 					"required field `{}` has no value and declares no resolution, \
-					add a default, a computed script, or make it optional",
+					add a default or make it optional",
 					field.key
 				);
 			};
-			let value = policy
-				.resolve(resolver, &field.key, &field.schema, None)
-				.await?;
+			let value = policy.resolve(resolver, &field.key, &field.schema)?;
 			map.insert(
 				field.key.clone(),
 				Self::checked(resolver, field, value).await?,
@@ -152,21 +150,13 @@ impl SchemaCommit {
 			return OK;
 		}
 
-		// a retype: only a computed conversion can rescue an existing value,
-		// since a default would silently discard what the user typed.
-		let Some(policy @ OnMissing::Computed { .. }) = &field.on_missing
-		else {
-			bevybail!(
-				"field `{}` no longer accepts its existing value and declares no \
-				computed conversion",
-				field.key
-			);
-		};
-		let value = policy
-			.resolve(resolver, &field.key, &field.schema, Some(current))
-			.await?;
-		*current = Self::checked(resolver, field, value).await?;
-		OK
+		// a retype its value does not coerce to: assigning a default would
+		// silently discard what the user typed
+		bevybail!(
+			"field `{}` no longer accepts its existing value: add a field of \
+			the new type rather than retyping this one",
+			field.key
+		)
 	}
 
 	/// Validate a resolved value against its field's schema before it is
@@ -358,10 +348,10 @@ mod test {
 		value.xpect_eq(value!({ "label": "buy milk", "note": "later" }));
 	}
 
-	/// A retype with no computed conversion is rejected: the existing value
-	/// stays, and the author is told what is missing.
+	/// A retype the existing value does not coerce to is rejected, the value
+	/// kept.
 	#[crate::test]
-	async fn retype_without_conversion_is_rejected() {
+	async fn a_retype_refusing_its_value_is_rejected() {
 		let mut value = value!({ "label": "buy milk" });
 		SchemaCommit::new(item_schema(vec![NamedFieldSchema::new(
 			"label",
@@ -371,23 +361,7 @@ mod test {
 		.await
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("computed conversion");
-	}
-
-	/// The retype path reaches the js runtime seam, the one piece of the
-	/// evolution mechanism still to be built.
-	#[crate::test]
-	#[should_panic(expected = "js runtime seam")]
-	async fn retype_with_computed_reaches_the_seam() {
-		let mut value = value!({ "label": "12" });
-		SchemaCommit::new(item_schema(vec![
-			NamedFieldSchema::new("label", ValueSchema::I64(default()))
-				.with_on_missing(OnMissing::Computed {
-					script: "parseInt(input)".into(),
-				}),
-		]))
-		.apply(&mut value)
-		.await
-		.ok();
+		.xpect_contains("no longer accepts");
+		value.xpect_eq(value!({ "label": "buy milk" }));
 	}
 }

@@ -7,7 +7,7 @@ use beet_core::prelude::*;
 /// The deploy-side counterpart of [`IamPolicy`]: that lowers a stack's
 /// [`AccessGrant`]s into what the RUNNING process may do, this lowers the
 /// provider types a stack RENDERS into what the credential applying it may do.
-/// One policy per app: every stage of it by name, and the services the
+/// One policy per stack name: every stage of it by name, and the services the
 /// launch's own stage renders.
 ///
 /// The input is the rendered [`terra::Config`] and nothing else, so the policy
@@ -21,16 +21,16 @@ use beet_core::prelude::*;
 /// - `sts:GetCallerIdentity`, which every launch calls to derive its state
 ///   bucket, and any global service the stacks use.
 /// - the state bucket, read-only at the bucket level and read/write on the keys
-///   named for this app alone (`<stack-name>--*`, ie `beetmania--*`, which is
-///   every stage's state object and the lock beside each), so one app's policy
-///   cannot touch another's state.
-/// - `s3:*` on this app's own bucket namespace (`<stack-name>--*`, ie
+///   named for this stack name alone (`<stack-name>--*`, ie `beetmania--*`,
+///   which is every stage's state object and the lock beside each), so one
+///   stack name's policy cannot touch another's state.
+/// - `s3:*` on this stack name's own bucket namespace (`<stack-name>--*`, ie
 ///   `beetmania--*`), which is every bucket a stack of it composes, in any
 ///   stage.
-/// - `iam:*` on this app's own roles, users, policies and instance profiles
-///   (`<stack-name>--*`, ie `beetmania--*`), when a stack renders any; a stack
-///   with no IAM resource gets no IAM statement at all.
-/// - `ssm:*` under this app's own parameter prefix (`/<stack-name>/`, ie
+/// - `iam:*` on this stack name's own roles, users, policies and instance
+///   profiles (`<stack-name>--*`, ie `beetmania--*`), when a stack renders any;
+///   a stack with no IAM resource gets no IAM statement at all.
+/// - `ssm:*` under this stack name's own parameter prefix (`/<stack-name>/`, ie
 ///   `/beetmania/`), which is the stack's secret store, granted whether or not
 ///   the config renders a parameter: a verb that parks a secret writes through
 ///   the store, and tofu's own parameter calls for a rendered one (a
@@ -45,9 +45,10 @@ use beet_core::prelude::*;
 /// The last line is where this stops being least privilege: an action-level
 /// policy per service would be a list nobody can verify without applying every
 /// path of every stack, and a provider refresh reads far more than a deploy
-/// writes. What the scoping does buy is that a leaked deploy key is one app's
-/// blast radius in one region, with no IAM outside that app's names, no access
-/// to another app's buckets or state, and nothing at the account level.
+/// writes. What the scoping does buy is that a leaked deploy key is one stack
+/// name's blast radius in one region, with no IAM outside that stack name, no
+/// access to another stack name's buckets or state, and nothing at the account
+/// level.
 ///
 /// Every name pattern is per APP and not per stage, so one mint covers every
 /// stage of it. That is not a scoping the pair has to give up: a credential is
@@ -75,11 +76,11 @@ use beet_core::prelude::*;
 /// for a hypothetical; what is recorded here is the SYMPTOM, because an
 /// `AccessDenied` is what a reader actually meets.
 ///
-/// - **A bucket outside the app's namespace**, ie a `<StoreUriBlock>` naming
-///   another app's store. The deploy fails with `AccessDenied` on an `s3:` call
-///   against a bucket whose name does not start `<stack-name>--` (ie
-///   `beetmania--`), and no re-mint helps, because the policy follows the
-///   declarations and the declaration is in another app.
+/// - **A bucket outside the stack name's namespace**, ie a `<StoreUriBlock>`
+///   naming another stack name's store. The deploy fails with `AccessDenied` on
+///   an `s3:` call against a bucket whose name does not start `<stack-name>--`
+///   (ie `beetmania--`), and no re-mint helps, because the policy follows the
+///   declarations and the declaration is in another stack name.
 /// - **A resource the config no longer declares but the state still holds**, ie
 ///   a block removed before its resource was destroyed, or a destroy
 ///   interrupted partway. The policy is lowered from what the config declares,
@@ -89,8 +90,8 @@ use beet_core::prelude::*;
 ///   (`AwsDeployCredential::protects`).
 #[derive(Debug, Clone)]
 pub struct AwsDeployPolicy {
-	/// The app every name is scoped to, ie `beet-site`.
-	app: SmolStr,
+	/// The stack name everything is scoped to, ie `beet-site`.
+	stack_name: SmolStr,
 	/// The state bucket of the account the user lives in, ie
 	/// `beet-state-<account id>`, which is not the launch's own while an
 	/// elevated deploy moves the credential into a member account.
@@ -102,20 +103,20 @@ pub struct AwsDeployPolicy {
 	services: BTreeSet<&'static str>,
 	/// Whether a stack reads a parameter as a DATA source, which is AWS's
 	/// public `/aws/service/` tree (a compute block's AMI id) rather than the
-	/// app's own prefix. A rendered parameter RESOURCE (a `<SecretBlock/>`)
-	/// lives under the prefix and needs nothing beyond it.
+	/// stack name's own prefix. A rendered parameter RESOURCE (a
+	/// `<SecretBlock/>`) lives under the prefix and needs nothing beyond it.
 	public_parameters: bool,
 	/// The services whose service-linked role the lowered types need at the
 	/// account ([`SERVICE_LINKED`](Self::SERVICE_LINKED)).
 	service_linked: BTreeSet<&'static str>,
 	/// The stages the lowered stacks declare, which the irreversible deny is
-	/// scoped to alongside `prod`. Collected rather than assumed: an app whose
-	/// only stage is `shared` gets its buckets protected too, where a
+	/// scoped to alongside `prod`. Collected rather than assumed: a stack name
+	/// whose only stage is `shared` gets its buckets protected too, where a
 	/// hard-coded `prod` named nothing that exists.
 	stages: BTreeSet<StageName>,
-	/// Whether every principal the app's stacks render already carries its
-	/// boundary. Until it does, the IAM statement is unconditioned, which is
-	/// the one-time state a migration passes through.
+	/// Whether every principal the stack name's stacks render already carries
+	/// its boundary. Until it does, the IAM statement is unconditioned, which
+	/// is the one-time state a migration passes through.
 	boundary: bool,
 }
 
@@ -201,10 +202,10 @@ impl AwsDeployPolicy {
 	/// This policy never lets the deploy credential create one: a
 	/// service-linked role can carry no boundary
 	/// ([`boundary_statements`](Self::boundary_statements)), so it is outside
-	/// the app's names and `iam:CreateServiceLinkedRole` is never granted. An
-	/// account that has never held such a resource lacks the role, and the
-	/// apply fails mid-way (`AccessDeniedException: Caller does not have
-	/// permissions to create a Service Linked Role`, seen live on an API
+	/// names under the stack name and `iam:CreateServiceLinkedRole` is never
+	/// granted. An account that has never held such a resource lacks the role,
+	/// and the apply fails mid-way (`AccessDeniedException: Caller does not
+	/// have permissions to create a Service Linked Role`, seen live on an API
 	/// Gateway custom domain in a new member account). So the elevated
 	/// converge creates each one the declarations need as an administrator
 	/// ([`AwsDeployCredential`]), and the key's grants record it, which makes
@@ -224,13 +225,14 @@ impl AwsDeployPolicy {
 		("aws_rds_cluster", "rds.amazonaws.com"),
 	];
 
-	/// A policy for `app`, whose stacks keep their state in `state_bucket`.
+	/// A policy for `stack_name`, whose stacks keep their state in
+	/// `state_bucket`.
 	pub fn new(
-		app: impl Into<SmolStr>,
+		stack_name: impl Into<SmolStr>,
 		state_bucket: impl Into<SmolStr>,
 	) -> Self {
 		Self {
-			app: app.into(),
+			stack_name: stack_name.into(),
 			state_bucket: state_bucket.into(),
 			regions: BTreeSet::new(),
 			services: BTreeSet::new(),
@@ -241,31 +243,31 @@ impl AwsDeployPolicy {
 		}
 	}
 
-	/// Condition every IAM write on the app's [`RuntimeBoundary`], which is
-	/// only safe once every principal already carries it: the `StringNotLike`
-	/// deny on `iam:PermissionsBoundary` is TRUE for a principal that has
-	/// none, so an apply that would attach the first one is denied. The mint
-	/// decides by asking the account, so the order is enforced rather than
-	/// remembered.
+	/// Condition every IAM write on the stack name's [`RuntimeBoundary`], which
+	/// is only safe once every principal already carries it: the
+	/// `StringNotLike` deny on `iam:PermissionsBoundary` is TRUE for a
+	/// principal that has none, so an apply that would attach the first one is
+	/// denied. The mint decides by asking the account, so the order is enforced
+	/// rather than remembered.
 	pub fn with_boundary(mut self) -> Self {
 		self.boundary = true;
 		self
 	}
 
-	/// The arn pattern every one of this app's boundaries matches, one per
-	/// stage ([`RuntimeBoundary::policy_name`]). A `StringLike` pattern rather
-	/// than one arn, because a policy covers every stage of its app while a
-	/// boundary's CONTENT is one stage's.
+	/// The arn pattern every one of this stack name's boundaries matches, one
+	/// per stage ([`RuntimeBoundary::policy_name`]). A `StringLike` pattern
+	/// rather than one arn, because a policy covers every stage of its stack
+	/// name while a boundary's CONTENT is one stage's.
 	fn boundary_pattern(&self) -> String {
 		format!(
 			"arn:aws:iam::*:policy/{}--*--{}",
-			self.app,
+			self.stack_name,
 			RuntimeBoundary::SUFFIX
 		)
 	}
 
-	/// The app every name is scoped to, ie `beet-site`.
-	pub fn app(&self) -> &SmolStr { &self.app }
+	/// The stack name everything is scoped to, ie `beet-site`.
+	pub fn stack_name(&self) -> &SmolStr { &self.stack_name }
 
 	/// Whether the IAM statement carries the boundary conditions
 	/// ([`Self::with_boundary`]).
@@ -282,24 +284,26 @@ impl AwsDeployPolicy {
 	/// Deliberately outside the `<stack-name>--<stage>--<label>` (ie
 	/// `beetmania--prod--events`) convention every resource name follows, so no
 	/// stack's own IAM statement can reach the policy that grants it.
-	pub fn policy_name(&self) -> String { format!("{}--deploy", self.app) }
+	pub fn policy_name(&self) -> String {
+		format!("{}--deploy", self.stack_name)
+	}
 
-	/// Lower one of the app's stacks: the services its declared types name and
-	/// the region its regional statement is conditioned on. Fails naming any
-	/// type this lowering cannot place, and naming a stack whose app is not
-	/// this policy's.
+	/// Lower one of the stack name's stacks: the services its declared types
+	/// name and the region its regional statement is conditioned on. Fails
+	/// naming any type this lowering cannot place, and naming a stack whose
+	/// name is not this policy's.
 	pub fn lower(
 		mut self,
 		stack: &ResolvedStack,
 		config: &terra::Config,
 	) -> Result<Self> {
-		if stack.name().as_str() != self.app {
+		if stack.name().as_str() != self.stack_name {
 			bevybail!(
-				"stack `{}--{}` is not an app `{}` stack: one policy covers one \
-				app's stages",
+				"stack `{}--{}` is not a `{}` stack: one policy covers one \
+				stack name's stages",
 				stack.name(),
 				stack.stage(),
-				self.app
+				self.stack_name
 			);
 		}
 		for declared in config.declared_types() {
@@ -367,8 +371,8 @@ impl AwsDeployPolicy {
 				},
 			}));
 		}
-		// the state bucket itself is shared by every app in the account, so
-		// only its keys are scoped: the bucket-level reads are what
+		// the state bucket itself is shared by every stack name in the account,
+		// so only its keys are scoped: the bucket-level reads are what
 		// `ensure_exists` and the region discovery call on every verb
 		statements.push(value!({
 			"Sid": "StateBucket",
@@ -384,12 +388,12 @@ impl AwsDeployPolicy {
 			"Sid": "State",
 			"Effect": "Allow",
 			"Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-			// every key named for this app: each stage's state object
+			// every key named for this stack name: each stage's state object
 			// (`<stack-name>--<stage>--tofu-tfstate`, ie
 			// `beetmania--prod--tofu-tfstate`) and the `.tflock` beside it
 			"Resource": format!(
 				"arn:aws:s3:::{}/{}--*",
-				self.state_bucket, self.app
+				self.state_bucket, self.stack_name
 			),
 		}));
 		if self.services.contains("s3") {
@@ -398,8 +402,8 @@ impl AwsDeployPolicy {
 				"Effect": "Allow",
 				"Action": "s3:*",
 				"Resource": [
-					format!("arn:aws:s3:::{}--*", self.app),
-					format!("arn:aws:s3:::{}--*/*", self.app),
+					format!("arn:aws:s3:::{}--*", self.stack_name),
+					format!("arn:aws:s3:::{}--*/*", self.stack_name),
 				],
 			}));
 		}
@@ -425,19 +429,20 @@ impl AwsDeployPolicy {
 		}
 		statements.push(self.irreversible_statement());
 		statements.extend(self.data_volume_statement());
-		// the app's own parameter prefix, unconditionally: a stack's secret store
-		// defaults to exactly this prefix whether or not the config RENDERS a
-		// parameter, and the verbs that park a secret (`<EnsureSecret/>`, the
-		// bucket credential an elevated deploy parks) write there through the
-		// store rather than through a rendered resource. Gating this on a
-		// rendered `aws_ssm_*` denied those writes for a stack that renders
-		// none, with an `AccessDenied` on `ssm:PutParameter` that no re-mint
-		// could fix, since the lowering follows the declarations.
+		// the stack name's own parameter prefix, unconditionally: a stack's
+		// secret store defaults to exactly this prefix whether or not the
+		// config RENDERS a parameter, and the verbs that park a secret
+		// (`<EnsureSecret/>`, the bucket credential an elevated deploy parks)
+		// write there through the store rather than through a rendered
+		// resource. Gating this on a rendered `aws_ssm_*` denied those writes
+		// for a stack that renders none, with an `AccessDenied` on
+		// `ssm:PutParameter` that no re-mint could fix, since the lowering
+		// follows the declarations.
 		statements.push(value!({
 			"Sid": "Ssm",
 			"Effect": "Allow",
 			"Action": "ssm:*",
-			"Resource": format!("arn:aws:ssm:*:*:parameter/{}/*", self.app),
+			"Resource": format!("arn:aws:ssm:*:*:parameter/{}/*", self.stack_name),
 		}));
 		// listing that store, just as unconditionally: every teardown sweeps
 		// it through `describe-parameters`, which supports no resource-level
@@ -453,12 +458,13 @@ impl AwsDeployPolicy {
 		}));
 		if self.public_parameters {
 			// AWS's own public parameter tree, which a compute block reads its
-			// AMI id out of: public, outside every app's prefix, and the
+			// AMI id out of: public, outside every stack name's prefix, and the
 			// provider's read rather than a verb's, so gated on a parameter
 			// data source. Every call tofu's provider makes for a parameter
 			// RESOURCE (`PutParameter`, `GetParameter`, `ListTagsForResource`,
 			// `AddTagsToResource`, `RemoveTagsFromResource`, `DeleteParameter`)
-			// names the app's prefix, and `DescribeParameters` is granted above.
+			// names the stack name's prefix, and `DescribeParameters` is
+			// granted above.
 			statements.push(value!({
 				"Sid": "SsmPublic",
 				"Effect": "Allow",
@@ -500,8 +506,9 @@ impl AwsDeployPolicy {
 		(!actions.is_empty()).then_some(actions)
 	}
 
-	/// The statements that stop `iam:*` on this app's names from being a route
-	/// to an administrator, absent until the app's principals are all capped.
+	/// The statements that stop `iam:*` on names under this stack name from
+	/// being a route to an administrator, absent until the stack name's
+	/// principals are all capped.
 	///
 	/// Without them the `Iam` statement above is an escalation in three calls:
 	/// create `role/<stack-name>--prod--anything`, attach the AWS-managed
@@ -529,12 +536,12 @@ impl AwsDeployPolicy {
 	/// `role/beetmania--*`) resource: with every role in that namespace capped,
 	/// there is no uncapped role to pass.
 	///
-	/// **Every boundary deny is scoped to this app's own principals**, which is
-	/// not tidiness: one deploy user carries one policy PER APP, an explicit
-	/// deny is a union across all of them, and a deny on `*` would therefore
-	/// make each app's policy refuse every other app's deploys, since their
-	/// boundaries differ. `NeverUncap` is the deliberate exception, being a
-	/// deny nothing should ever be exempt from.
+	/// **Every boundary deny is scoped to this stack name's own principals**,
+	/// which is not tidiness: one deploy user carries one policy PER APP, an
+	/// explicit deny is a union across all of them, and a deny on `*` would
+	/// therefore make each stack name's policy refuse every other stack name's
+	/// deploys, since their boundaries differ. `NeverUncap` is the deliberate
+	/// exception, being a deny nothing should ever be exempt from.
 	fn boundary_statements(&self) -> Vec<Value> {
 		if !self.boundary {
 			return Vec::new();
@@ -558,8 +565,8 @@ impl AwsDeployPolicy {
 					"iam:DetachRolePolicy",
 					"iam:DetachUserPolicy",
 				],
-				// this app's principals only: see the note above about one
-				// user carrying one policy per app
+				// this stack name's principals only: see the note above about
+				// one user carrying one policy per stack name
 				"Resource": Value::new_list(self.principal_resources()),
 				// `StringNotLike`, since one policy covers every stage and
 				// each stage has a boundary of its own.
@@ -591,10 +598,11 @@ impl AwsDeployPolicy {
 				"Sid": "NeverMintOrRewriteACap",
 				"Effect": "Deny",
 				// `CreatePolicy` belongs here because the condition above
-				// admits any boundary of this app: without it the credential
-				// mints `<stack-name>--evil--runtime-boundary` granting `*`,
-				// wears it, and the cap is decorative. The mint runs as an
-				// administrator, so nothing legitimate loses anything.
+				// admits any boundary of this stack name: without it the
+				// credential mints `<stack-name>--evil--runtime-boundary`
+				// granting `*`, wears it, and the cap is decorative. The mint
+				// runs as an administrator, so nothing legitimate loses
+				// anything.
 				"Action": [
 					"iam:CreatePolicy",
 					"iam:CreatePolicyVersion",
@@ -613,8 +621,8 @@ impl AwsDeployPolicy {
 		]
 	}
 
-	/// The speed bump on the genuinely unrecoverable, `None` when the app's
-	/// stacks render nothing that can be one.
+	/// The speed bump on the genuinely unrecoverable, `None` when the stack
+	/// name's stacks render nothing that can be one.
 	///
 	/// Everything else this policy grants is recoverable by design: a bucket is
 	/// versioned, a table has deletion protection, a noncurrent version has a
@@ -631,10 +639,10 @@ impl AwsDeployPolicy {
 	/// deny alone was reached only after the provider had emptied it.
 	///
 	/// It holds the account's Recycle Bin rules ([`AwsAccount`]) too, whatever
-	/// the app renders: a deleted snapshot or data volume is restorable while
-	/// its rule holds, the rules are locked, and starting an unlock's delay is
-	/// the one way to weaken one, so `rbin:UnlockRule`, `UpdateRule` and
-	/// `DeleteRule` are denied on every rule.
+	/// the stack name renders: a deleted snapshot or data volume is restorable
+	/// while its rule holds, the rules are locked, and starting an unlock's
+	/// delay is the one way to weaken one, so `rbin:UnlockRule`, `UpdateRule`
+	/// and `DeleteRule` are denied on every rule.
 	///
 	/// `BoolIfExists`, never `Bool`: `aws:MultiFactorAuthPresent` is ABSENT
 	/// from a long-lived access key's requests rather than false, and a `Bool`
@@ -644,9 +652,9 @@ impl AwsDeployPolicy {
 	///
 	/// Scoped to the stages this launch RENDERED, plus `prod` unconditionally
 	/// and minus the [default stage](StageName::DEV), one
-	/// resource per stage. The rendered stages are what protects an app whose
-	/// only stage is `shared`: the assets buckets are a source of record and
-	/// not a mirror, and a hard-coded `--prod--` pattern named nothing that
+	/// resource per stage. The rendered stages are what protects a stack name
+	/// whose only stage is `shared`: the assets buckets are a source of record
+	/// and not a mirror, and a hard-coded `--prod--` pattern named nothing that
 	/// exists for them, so their own deploy credential could delete them with
 	/// no code. Prod stays named regardless so a converge under the wrong
 	/// stage cannot quietly drop the deny from the stage that matters most.
@@ -685,7 +693,7 @@ impl AwsDeployPolicy {
 		// rendered stages ALONE would mean a mint under the wrong stage dropped
 		// prod from the deny, turning a wrong-stage mint from over-protecting
 		// into silently under-protecting the one stage that matters. A deny
-		// naming a stage an app does not have is inert.
+		// naming a stage a stack name does not have is inert.
 		//
 		// The DEFAULT stage is excluded outright, whatever a launch rendered: it
 		// is the disposable one, stood up and torn down every release cycle, so
@@ -699,7 +707,8 @@ impl AwsDeployPolicy {
 			.collect::<BTreeSet<_>>();
 		let mut per_stage = |template: &str| {
 			resources.extend(stages.iter().map(|stage| {
-				template.replace("{}", &format!("{}--{stage}--*", self.app))
+				template
+					.replace("{}", &format!("{}--{stage}--*", self.stack_name))
 			}))
 		};
 		if self.services.contains("s3") {
@@ -724,10 +733,10 @@ impl AwsDeployPolicy {
 			actions.push("rds:DeleteDBInstance");
 			per_stage("arn:aws:rds:*:*:db:{}");
 		}
-		// the account's Recycle Bin rules, whatever the app renders: a deleted
-		// snapshot or data volume stays restorable only while its rule holds,
-		// and the rules are locked, so the one way to weaken one is to start
-		// its unlock delay, which a deploy credential never may
+		// the account's Recycle Bin rules, whatever the stack name renders: a
+		// deleted snapshot or data volume stays restorable only while its rule
+		// holds, and the rules are locked, so the one way to weaken one is to
+		// start its unlock delay, which a deploy credential never may
 		actions.extend([
 			"rbin:UnlockRule",
 			"rbin:UpdateRule",
@@ -745,9 +754,10 @@ impl AwsDeployPolicy {
 		})
 	}
 
-	/// The data volumes of this app outside the disposable stage, behind the
-	/// same code as [`irreversible_statement`](Self::irreversible_statement),
-	/// `None` when the app renders no `ec2`. A volume has no name an arn can
+	/// The data volumes of this stack name outside the disposable stage, behind
+	/// the same code as
+	/// [`irreversible_statement`](Self::irreversible_statement), `None` when
+	/// the stack name renders no `ec2`. A volume has no name an arn can
 	/// pattern, so the deny keys on the `Project` and `Stage` tags every block
 	/// gives its volume: a plain deploy never deletes one (a replaced
 	/// instance's root volume goes with `DeleteOnTermination`, not this call),
@@ -761,7 +771,7 @@ impl AwsDeployPolicy {
 				"Resource": "*",
 				"Condition": {
 					"BoolIfExists": { "aws:MultiFactorAuthPresent": "false" },
-					"StringEquals": { "aws:ResourceTag/Project": &self.app },
+					"StringEquals": { "aws:ResourceTag/Project": &self.stack_name },
 					"StringNotEquals": {
 						"aws:ResourceTag/Stage": StageName::DEV.as_str()
 					},
@@ -770,36 +780,37 @@ impl AwsDeployPolicy {
 		})
 	}
 
-	/// The two arn patterns naming a PRINCIPAL of this app, which is what a
-	/// boundary condition applies to; the policy and instance-profile patterns
-	/// of [`iam_resources`](Self::iam_resources) carry no boundary.
+	/// The two arn patterns naming a PRINCIPAL of this stack name, which is
+	/// what a boundary condition applies to; the policy and instance-profile
+	/// patterns of [`iam_resources`](Self::iam_resources) carry no boundary.
 	fn principal_resources(&self) -> Vec<String> {
 		["role", "user"]
 			.into_iter()
-			.map(|kind| format!("arn:aws:iam::*:{kind}/{}--*", self.app))
+			.map(|kind| format!("arn:aws:iam::*:{kind}/{}--*", self.stack_name))
 			.collect()
 	}
 
-	/// One IAM arn pattern per resource category, each under the app's own
-	/// name, so the credential can create the roles its stacks declare and
+	/// One IAM arn pattern per resource category, each under the stack name's
+	/// own name, so the credential can create the roles its stacks declare and
 	/// reach nothing else, its own user and policy included (both are named for
 	/// the package and the policy, never `<stack-name>--` (ie `beetmania--`)).
 	fn iam_resources(&self) -> Vec<String> {
 		["role", "user", "policy", "instance-profile"]
 			.into_iter()
-			.map(|kind| format!("arn:aws:iam::*:{kind}/{}--*", self.app))
+			.map(|kind| format!("arn:aws:iam::*:{kind}/{}--*", self.stack_name))
 			.collect()
 	}
 }
 
 #[cfg(test)]
 impl AwsDeployPolicy {
-	/// The policy of `app`'s prod stack holding one bucket and a resource of
-	/// each type in `declared`, as a stack rendering them lowers it.
-	pub(crate) fn test_lowered(app: &str, declared: &[&str]) -> Self {
+	/// The policy of `stack_name`'s prod stack holding one bucket and a
+	/// resource of each type in `declared`, as a stack rendering them lowers
+	/// it.
+	pub(crate) fn test_lowered(stack_name: &str, declared: &[&str]) -> Self {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new(StackName::parse(app).unwrap())
+				Stack::new(StackName::parse(stack_name).unwrap())
 					.with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
@@ -815,7 +826,7 @@ impl AwsDeployPolicy {
 				.add_untyped_resource(kind, "test", &value!({}))
 				.unwrap();
 		}
-		Self::new(app, "beet-state-1234")
+		Self::new(stack_name, "beet-state-1234")
 			.lower(&stack, &config)
 			.unwrap()
 	}
@@ -848,8 +859,8 @@ mod test {
 			.xpect_contains("aws_kinesis_stream");
 	}
 
-	/// The document of a bucket-only app: its own namespace, its own state
-	/// key, no IAM statement and no regional wildcard.
+	/// The document of a bucket-only stack name: its own namespace, its own
+	/// state key, no IAM statement and no regional wildcard.
 	#[beet_core::test]
 	fn lowers_a_bucket_stack() {
 		let (scope, _dir) = RenderScope::test_render_stack(
@@ -873,7 +884,8 @@ mod test {
 		document
 			.as_str()
 			.xpect_contains("arn:aws:s3:::my-egress--*/*")
-			// every stage of the app, so the mint does not depend on `--stage`
+			// every stage of the stack name, so the mint does not depend on
+			// `--stage`
 			.xpect_contains("arn:aws:s3:::beet-state-1234/my-egress--*")
 			.xpect_contains("sts:GetCallerIdentity")
 			// a bucket needs no other service, so there is nothing to condition
@@ -948,8 +960,8 @@ mod test {
 			.xpect_contains("CreateServiceLinkedRole");
 	}
 
-	/// Two stages of one app share one policy and one state key pattern; a
-	/// stack of another app is refused.
+	/// Two stages of one stack name share one policy and one state key pattern;
+	/// a stack of another stack name is refused.
 	#[beet_core::test]
 	fn lowers_every_stage_of_one_app() {
 		let render = |stage: &str| {
@@ -987,7 +999,7 @@ mod test {
 			)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("one app's stages");
+			.xpect_contains("one stack name's stages");
 	}
 
 	/// The escalation the boundary closes, and the shape that closes it: the
@@ -1050,8 +1062,8 @@ mod test {
 		statement("NeverUncap")["Action"]
 			.to_json_string()
 			.xpect_contains("iam:DeleteRolePermissionsBoundary");
-		// the condition admits ANY boundary of this app, so minting one is
-		// what has to be denied or the cap is decorative
+		// the condition admits ANY boundary of this stack name, so minting one
+		// is what has to be denied or the cap is decorative
 		let never_mint = statement("NeverMintOrRewriteACap");
 		never_mint["Action"]
 			.to_json_string()
@@ -1064,14 +1076,14 @@ mod test {
 
 	/// One deploy user carries one policy PER APP and an explicit deny is a
 	/// union across all of them, so a boundary deny on `*` would make each
-	/// app's policy refuse every other app's deploys. The package that found this
-	/// has three apps on one user.
+	/// stack name's policy refuse every other stack name's deploys. The package
+	/// that found this has three stack names on one user.
 	#[beet_core::test]
 	fn one_app_s_deny_does_not_reach_another_s() {
-		let document = |app: &str| {
+		let document = |stack_name: &str| {
 			let (scope, _dir) = RenderScope::test_render_stack(
 				(
-					Stack::new(StackName::parse(app).unwrap())
+					Stack::new(StackName::parse(stack_name).unwrap())
 						.with_stage(StageName::PROD),
 					AwsRegion::new("us-west-2"),
 				),
@@ -1081,14 +1093,14 @@ mod test {
 				},
 			);
 			let (stack, _deployment, config) = scope.finish().unwrap();
-			AwsDeployPolicy::new(app, "state")
+			AwsDeployPolicy::new(stack_name, "state")
 				.lower(&stack, &config)
 				.unwrap()
 				.with_boundary()
 				.to_json()
 		};
-		let deny = |app: &str| {
-			document(app)["Statement"]
+		let deny = |stack_name: &str| {
+			document(stack_name)["Statement"]
 				.as_list()
 				.unwrap()
 				.iter()
@@ -1099,8 +1111,8 @@ mod test {
 				.unwrap()
 				.clone()
 		};
-		// the two apps a package really carries on one user, each scoped to its
-		// own principals, so neither reaches the other's
+		// the two stack names a package really carries on one user, each scoped
+		// to its own principals, so neither reaches the other's
 		let site = deny("beet-site");
 		let social = deny("beet-social");
 		for (held, scoped, other) in [
@@ -1115,11 +1127,12 @@ mod test {
 				.xnot()
 				.xpect_contains(other);
 			// never `*`: a deny unions across every policy on the user, so a
-			// deny on `*` makes each app's policy refuse the others' deploys
+			// deny on `*` makes each stack name's policy refuse the others'
+			// deploys
 			resources.contains("\"*\"").xpect_false();
 		}
-		// and the `--` separator is what keeps an app named `beet` from
-		// matching `beet-site--*`, which is what makes per-app scoping enough
+		// and the `--` separator is what keeps the stack name `beet` from
+		// matching `beet-site--*`, which is what makes per-name scoping enough
 		let beet = deny("beet")["Resource"].to_json_string();
 		beet.as_str().xpect_contains("role/beet--*");
 		beet.contains("beet-site").xpect_false();
@@ -1188,7 +1201,7 @@ mod test {
 			.xpect_contains("my-egress--dev");
 	}
 
-	/// An app rendering `ec2` cannot delete one of its own data volumes
+	/// A stack name rendering `ec2` cannot delete one of its own data volumes
 	/// outside the disposable stage without the code: the deny keys on the
 	/// `Project` and `Stage` tags every block gives a volume, since a volume
 	/// has no name an arn can pattern.
@@ -1217,7 +1230,7 @@ mod test {
 			.as_str()
 			.unwrap()
 			.xpect_eq(StageName::DEV.as_str());
-		// and an app rendering no `ec2` carries no such statement
+		// and a stack name rendering no `ec2` carries no such statement
 		AwsDeployPolicy::new("site", "state")
 			.to_json()
 			.to_json_string()
@@ -1225,9 +1238,9 @@ mod test {
 			.xpect_contains("DataVolumeNeedsMfa");
 	}
 
-	/// The deny follows the stages the launch RENDERED, so an app whose only
-	/// stage is `shared` has its buckets protected too. A hard-coded `prod`
-	/// named nothing that existed for such an app, which left the assets
+	/// The deny follows the stages the launch RENDERED, so a stack name whose
+	/// only stage is `shared` has its buckets protected too. A hard-coded
+	/// `prod` named nothing that existed for such a name, which left the assets
 	/// buckets, a source of record and not a mirror, deletable by their own
 	/// deploy credential with no code.
 	#[beet_core::test]
@@ -1270,14 +1283,14 @@ mod test {
 				.unwrap()["Resource"]
 				.to_json_string()
 		};
-		// a shared-only app protects `shared`, where a hard-coded prod
-		// protected a name the app does not have; prod stays named regardless,
+		// a shared-only stack name protects `shared`, where a hard-coded prod
+		// protected a name no stack of it has; prod stays named regardless,
 		// so a wrong-stage mint cannot drop it
 		resources(&["shared"])
 			.as_str()
 			.xpect_contains("beet-site--shared--*")
 			.xpect_contains("beet-site--prod--*");
-		// and an app rendering both gets one resource each
+		// and a stack name rendering both gets one resource each
 		resources(&["prod", "shared"])
 			.as_str()
 			.xpect_contains("beet-site--prod--*")

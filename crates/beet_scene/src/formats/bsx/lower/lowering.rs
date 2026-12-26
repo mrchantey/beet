@@ -1024,7 +1024,7 @@ mod test {
 	#[beet_core::test]
 	fn a_ref_is_an_identifier() {
 		for (name, nearest) in [
-			("my-ref", "my_ref"),
+			("example-ref", "example_ref"),
 			("a/b", "a_b"),
 			("2nd", "r2nd"),
 			("_x", "r_x"),

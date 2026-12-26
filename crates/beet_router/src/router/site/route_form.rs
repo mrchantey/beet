@@ -48,11 +48,7 @@ pub fn RouteForm(
 	stack: Res<RequestContextStack>,
 	trees: Query<&RouteTree>,
 ) -> Result<impl Bundle> {
-	let cx = stack.try_current().ok_or_else(|| {
-		bevyhow!(
-			"`<RouteForm/>` reads the request rendering it, so it builds in a page built per request, ie a `ScenePage` document"
-		)
-	})?;
+	let cx = stack.current()?;
 	let tree = trees.get(cx.router())?;
 	let current = cx.current_path().to_string();
 	let prefix = route.unwrap_or_else(|| current.clone());

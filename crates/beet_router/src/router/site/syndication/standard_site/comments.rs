@@ -36,7 +36,7 @@ pub fn StandardSiteComments(
 	stack: Res<RequestContextStack>,
 	standard_site: StandardSiteQuery,
 ) -> Result<OnSpawn> {
-	let cx = stack.current();
+	let cx = stack.current()?;
 	match StandardSiteReplyLink::announcement(&standard_site, cx) {
 		None => OnSpawn::new(|_| {}).xok(),
 		Some(announcement) => {
@@ -52,11 +52,11 @@ pub fn StandardSiteComments(
 pub fn StandardSiteReplyLink(
 	stack: Res<RequestContextStack>,
 	standard_site: StandardSiteQuery,
-) -> impl Bundle {
+) -> Result<impl Bundle> {
 	let link =
-		StandardSiteReplyLink::announcement(&standard_site, stack.current())
+		StandardSiteReplyLink::announcement(&standard_site, stack.current()?)
 			.map(|announcement| StandardSiteReplyLink::link(&announcement.uri));
-	rsx! { {link} }
+	rsx! { {link} }.xok()
 }
 
 impl StandardSiteReplyLink {

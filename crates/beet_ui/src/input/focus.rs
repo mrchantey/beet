@@ -216,6 +216,7 @@ impl Plugin for FocusPlugin {
 				crate::prelude::ViewInputPlugin,
 				crate::prelude::SurfaceKeyPlugin,
 			)>()
+			.add_observer(super::NumberDraft::drop_on_blur)
 			.add_systems(
 				Update,
 				(

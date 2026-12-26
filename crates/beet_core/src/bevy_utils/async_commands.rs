@@ -33,12 +33,12 @@
 //! # use beet_core::prelude::*;
 //!
 //! #[derive(Clone, Resource)]
-//! struct MyResource(u32);
+//! struct ExampleResource(u32);
 //!
-//! fn my_system(mut commands: AsyncCommands) {
+//! fn example_system(mut commands: AsyncCommands) {
 //!     commands.run(async |world| {
-//!         world.insert_resource(MyResource(2)).await;
-//!         let value = world.resource::<MyResource>().await.0;
+//!         world.insert_resource(ExampleResource(2)).await;
+//!         let value = world.resource::<ExampleResource>().await.0;
 //!         assert_eq!(value, 2);
 //!     });
 //! }

@@ -146,12 +146,12 @@ fn event_attribute_attaches_observer() {
 	world.resource::<Pinged>().0.xpect_true();
 }
 
-// a reflect-patch component tag: `<MyComponent foo bar="x"/>` lowers to
-// `MyComponent { foo: true.into(), bar: "x".into(), ..Default::default() }`.
+// a reflect-patch component tag: `<ExampleComponent foo bar="x"/>` lowers to
+// `ExampleComponent { foo: true.into(), bar: "x".into(), ..Default::default() }`.
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Default)]
 #[allow(dead_code)]
-struct MyComponent {
+struct ExampleComponent {
 	foo: bool,
 	bar: String,
 }
@@ -160,10 +160,10 @@ struct MyComponent {
 fn component_tag_patches_over_default() {
 	let mut world = world();
 	let root = world
-		.spawn_template(rsx! { <MyComponent foo bar="hello"/> })
+		.spawn_template(rsx! { <ExampleComponent foo bar="hello"/> })
 		.unwrap()
 		.id();
-	let comp = world.entity(root).get::<MyComponent>().unwrap();
+	let comp = world.entity(root).get::<ExampleComponent>().unwrap();
 	comp.foo.xpect_true();
 	comp.bar.as_str().xpect_eq("hello");
 }
@@ -195,7 +195,7 @@ fn component_with_a_private_field_is_authorable() {
 fn component_spread_inserts_additional() {
 	let mut world = world();
 	let root = world
-		.spawn_template(rsx! { <MyComponent foo {Name::new("extra")}/> })
+		.spawn_template(rsx! { <ExampleComponent foo {Name::new("extra")}/> })
 		.unwrap()
 		.id();
 	world

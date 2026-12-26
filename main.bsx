@@ -74,7 +74,7 @@ the condition that excluded it rather than 404ing.
 
 The shared verbs need the AWS deploy pair, plus `tofu`. That pair is this
 entry's own IAM user, `beet-deploy` (named for its `package`), holding the
-managed policy of the `beet` app and nothing else, kept in line with the
+managed policy of the `beet` stack name and nothing else, kept in line with the
 declarations by an elevated deploy (`shared/deploy --elevated`; see
 `crates/beet_infra/README.md`, The AWS deploy credential). Every secret this
 entry and the workspace's tests read (the model-provider keys, this entry's AWS
@@ -175,8 +175,8 @@ stays, an inert tag in a lean build.
 	<Route path="aws" bx:cfg="feature:vault && feature:aws" {AwsExec}/>
 	<Route path="admin" bx:cfg="feature:vault && feature:aws" {AdminElevate}/>
 	<!-- the aws identity this entry deploys as: one iam user, `beet-deploy`,
-	     sealed in this entry's document, and one managed policy per app the
-	     entry declares, here the `beet` app of the stack below. A deploy checks
+	     sealed in this entry's document, and one managed policy per stack name the
+	     entry declares, here the `beet` of the stack below. A deploy checks
 	     it against the declarations before it writes anything, and an elevated
 	     deploy converges it as an administrator: the scoped pair it seals
 	     cannot mint itself -->

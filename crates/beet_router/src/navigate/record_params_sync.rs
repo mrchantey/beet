@@ -5,6 +5,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use beet_ui::prelude::*;
+use bevy::ecs::component::Mutable;
 
 /// Keeps each [`RecordParams`]'s record and the url of the page showing it
 /// together (design items 309 and 345), the record's half being
@@ -26,15 +27,16 @@ use beet_ui::prelude::*;
 /// - **A url too long**, past [`RecordParams::MAX_URL_LENGTH`] counted whole, or
 ///   a history write the tab refuses, leaves the last url written and marks
 ///   the record [`RecordParamsStale`] until the state fits again.
-/// - **A share link** ([`ShareUrl`]) encodes the record's changes from its
-///   fields' defaults with the selection dropped, refused while too long.
+/// - **A share link** ([`ShareUrl`]) encodes the record's changes from what
+///   every recipient holds, its fields' defaults or the file its list opens,
+///   with the selection dropped, refused while too long.
 #[derive(Default)]
 pub struct RecordParamsPlugin;
 
 impl Plugin for RecordParamsPlugin {
 	fn build(&self, app: &mut App) {
-		app.add_observer(capture_request)
-			.add_observer(capture_rows_request)
+		app.add_observer(capture_request::<RecordParams>)
+			.add_observer(capture_request::<RecordRows>)
 			.add_observer(share)
 			.add_systems(PostUpdate, (follow_records, write_urls).chain());
 	}
@@ -75,39 +77,41 @@ impl Default for UrlWrites {
 	}
 }
 
-/// Observer: capture the params of the request the params-bound record's page is
-/// built for, in place, so its record reads them as it lands.
-fn capture_request(
-	ev: On<Insert<RecordParams>>,
-	stack: Option<Res<RequestContextStack>>,
-	// a page's clone lands still held, unheld once whole
-	mut record_params_query: Query<&mut RecordParams, Allow<Held>>,
-) {
-	let Ok(mut record_params) = record_params_query.get_mut(ev.entity) else {
-		return;
-	};
-	let params = stack
-		.as_ref()
-		.and_then(|stack| stack.try_current())
-		.map(|cx| cx.parts().params().clone());
-	record_params.set_request(params);
+/// What reads the params of the request its page is built for.
+trait CaptureRequest: Component<Mutability = Mutable> {
+	/// Capture `params` as that request's.
+	fn capture(&mut self, params: Option<RequestParams>);
 }
 
-/// Observer: capture the params of the request a [`RecordRows`]'s page is
-/// built for, so its first listing opens the row its url selects.
-fn capture_rows_request(
-	ev: On<Insert<RecordRows>>,
+impl CaptureRequest for RecordParams {
+	fn capture(&mut self, params: Option<RequestParams>) {
+		self.set_request(params);
+	}
+}
+
+/// A list's first listing opens the row its url selects.
+impl CaptureRequest for RecordRows {
+	fn capture(&mut self, params: Option<RequestParams>) {
+		self.set_request(params);
+	}
+}
+
+/// Observer: capture the params of the request the page of a `T` is built for,
+/// in place, so it reads them as it lands.
+fn capture_request<T: CaptureRequest>(
+	ev: On<Insert<T>>,
 	stack: Option<Res<RequestContextStack>>,
-	mut rows_query: Query<&mut RecordRows, Allow<Held>>,
+	// a page's clone lands still held, unheld once whole
+	mut captures: Query<&mut T, Allow<Held>>,
 ) {
-	let Ok(mut rows) = rows_query.get_mut(ev.entity) else {
+	let Ok(mut capture) = captures.get_mut(ev.entity) else {
 		return;
 	};
 	let params = stack
 		.as_ref()
 		.and_then(|stack| stack.try_current())
 		.map(|cx| cx.parts().params().clone());
-	rows.set_request(params);
+	capture.capture(params);
 }
 
 /// System: each params-bound record edited, or its base moved, since its url
@@ -270,6 +274,7 @@ fn write_urls(
 /// record it reaches.
 fn share(
 	ev: On<ShareUrl>,
+	records: RecordResolver,
 	record_params_query: AncestorQuery<(
 		Entity,
 		&RecordParams,
@@ -285,7 +290,12 @@ fn share(
 	};
 	let answer = (|| {
 		let (entity, record_params, record, binding) =
-			record_params_query.get(ev.entity).map_err(|_| {
+			// a control beside the record, ie in a list's editor, reaches it
+			// through its binding
+			record_params_query
+				.get(records.entity(ev.entity, &RecordPath::Ancestor))
+				.or_else(|_| record_params_query.get(ev.entity))
+				.map_err(|_| {
 				bevyhow!(
 					"{} is bound under no `RecordParams` to share",
 					ev.entity

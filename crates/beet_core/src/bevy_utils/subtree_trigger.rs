@@ -21,7 +21,7 @@ use core::fmt;
 /// of a subtree, deepest first and the root last.
 ///
 /// The root is the event's target, so a sweep is fired like any other entity
-/// target event: `entity.trigger_target(|entity| MyEvent { entity })`.
+/// target event: `entity.trigger_target(|entity| ExampleEvent { entity })`.
 ///
 /// The subtree is snapshotted before the first observer runs, so an observer
 /// that restructures or despawns part of the tree can neither redirect the
@@ -149,7 +149,7 @@ impl<E: 'static + Send + Sync> fmt::Debug for SweepDescendants<E> {
 /// style sweep, any other target receives the event alone.
 ///
 /// Fired like any other entity target event:
-/// `entity.trigger_target(|entity| MyEvent { entity })`. The sweep semantics
+/// `entity.trigger_target(|entity| ExampleEvent { entity })`. The sweep semantics
 /// (pre-observer snapshot, despawn skipping, per-entity retargeting) match
 /// [`SubtreeTrigger`].
 pub struct ScopedTrigger<E> {
