@@ -198,6 +198,9 @@ impl RuntimeCopy {
 			}
 		};
 		loop {
+			if parts.len() >= RuntimePart::MOST {
+				bevybail!("the runtime tells of its records without end");
+			}
 			let after = parts.last().map_or(0, |part| part.place);
 			let is_whole = parts.last().is_some_and(|part| part.whole);
 			let part = read(after).await?;

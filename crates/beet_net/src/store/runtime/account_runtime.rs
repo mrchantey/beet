@@ -252,6 +252,15 @@ impl AccountRuntime {
 	/// How many steps a move takes at most, past which two runtimes are naming
 	/// each other.
 	const MOST_STEPS: usize = 16;
+	/// The most parts of what a runtime changed late ([`late`](Self::late))
+	/// read at once, the rest asked after once those are decided, so one
+	/// answering without end holds no device up.
+	#[cfg(feature = "atproto")]
+	const MOST_LATE: usize = 32;
+	/// The furthest past the term the account's space says a runtime's may be,
+	/// the space having been brought back as it was before so many moves.
+	#[cfg(feature = "atproto")]
+	const MOST_TERMS: u64 = 1000;
 
 	/// The runtime of `package` the account `pds` reaches, the package's own
 	/// at the records service `own`. The records of a package no did names, ie
@@ -563,7 +572,18 @@ impl AccountRuntime {
 				return self.settle_at(space).await;
 			}
 		}
-		bevybail!("these records are being moved by another device at once")
+		// it says it keeps them under no term it was asked to, so they are
+		// moved without it
+		let (record, _) = self.read(space).await?;
+		Err(self
+			.unreached(
+				space,
+				&record,
+				&record.service,
+				bevyhow!("it answers, and does not let them go"),
+			)
+			.await?
+			.into())
 	}
 
 	/// `err`, or that the runtime `record` takes the records from does not
@@ -778,25 +798,32 @@ impl AccountRuntime {
 		record: &ActiveRuntimeRecord,
 		left: &LeftRuntime,
 	) -> Result<LateRuntime> {
-		let (mut changes, place, is_answered) =
-			match self.late_there(record, left).await {
-				Ok((changes, place)) => (changes, place, true),
-				Err(err) if ServiceUngranted::of(&err).is_some() => {
-					return Err(err);
-				}
-				Err(_) => {
-					let mut changes = LateChanges::default();
-					let mut place = left.place;
-					let chains = space.copy.last_of(left.term).await?;
-					for part in chains.iter().flat_map(CopyChain::parts) {
-						if part.place > left.place {
-							changes.add(&space.copy.read(part).await?);
-							place = place.max(part.place);
-						}
+		let (there, is_answered) = match self.late_there(record, left).await {
+			// one that has less than it was left with lost what it changed
+			Ok(None) => (None, true),
+			Ok(Some((changes, place, is_whole))) => {
+				(Some((changes, place)), is_whole)
+			}
+			Err(err) if ServiceUngranted::of(&err).is_some() => {
+				return Err(err);
+			}
+			Err(_) => (None, false),
+		};
+		let (mut changes, place) = match there {
+			Some(there) => there,
+			None => {
+				let mut changes = LateChanges::default();
+				let mut place = left.place;
+				let chains = space.copy.last_of(left.term).await?;
+				for part in chains.iter().flat_map(CopyChain::parts) {
+					if part.place > left.place {
+						changes.add(&space.copy.read(part).await?);
+						place = place.max(part.place);
 					}
-					(changes, place, false)
 				}
-			};
+				(changes, place)
+			}
+		};
 		changes
 			.records
 			.retain(|record| record.place.seq > left.place);
@@ -809,31 +836,37 @@ impl AccountRuntime {
 		.xok()
 	}
 
-	/// The changes of the runtime `left` past the place it was left at and the
-	/// place they come to, that one closed first where it never heard of the
-	/// move.
+	/// The changes of the runtime `left` past the place it was left at, the
+	/// place they come to and whether those are all, that one closed first
+	/// where it never heard of the move. `None` where it has come to no such
+	/// place, having lost what it kept.
 	async fn late_there(
 		&self,
 		record: &ActiveRuntimeRecord,
 		left: &LeftRuntime,
-	) -> Result<(LateChanges, u64)> {
+	) -> Result<Option<(LateChanges, u64, bool)>> {
 		let service = left.service.as_str();
-		let standing =
-			self.manage(service, RuntimeVerb::Standing).await?.standing;
+		let RuntimeVerbReply {
+			standing, place, ..
+		} = self.manage(service, RuntimeVerb::Standing).await?;
 		if standing.is_keeping() && standing.term < record.term {
 			self.manage(service, RuntimeVerb::Close(standing.term))
 				.await?;
 		}
+		if place < left.place {
+			return Ok(None);
+		}
 		let mut changes = LateChanges::default();
 		let mut place = left.place;
-		loop {
+		for _ in 0..Self::MOST_LATE {
 			let part = self.part(service, place, |_| true).await?;
 			place = part.place();
 			changes.add(&part);
 			if part.is_whole() {
-				return (changes, place).xok();
+				return Some((changes, place, true)).xok();
 			}
 		}
+		Some((changes, place, false)).xok()
 	}
 
 	/// Merge what was kept apart ([`late`](Self::late)) into what the runtime
@@ -1061,6 +1094,19 @@ impl AccountRuntime {
 					self.manage(&record.service, RuntimeVerb::Close(term))
 						.await?;
 				}
+				RuntimeState::Open | RuntimeState::Closed { .. }
+					if term > record.term.saturating_add(Self::MOST_TERMS) =>
+				{
+					return Err(self
+						.unreached(
+							space,
+							&record,
+							&record.service,
+							bevyhow!("it numbers its term past any it had"),
+						)
+						.await?
+						.into());
+				}
 				// the account's space was brought back as it was before
 				RuntimeState::Open | RuntimeState::Closed { .. }
 					if term > record.term =>
@@ -1179,6 +1225,9 @@ impl AccountRuntime {
 		{
 			let (mut parts, mut place, mut is_whole) = begun(source);
 			while !is_whole {
+				if parts as usize >= RuntimePart::MOST {
+					bevybail!("`{source}` tells of its records without end");
+				}
 				let part = self
 					.part(source, place, |standing| {
 						standing.state
@@ -1762,6 +1811,90 @@ mod test {
 				phone.held(key).await.unwrap().xpect_eq(value);
 			}
 		}
+	}
+
+	/// A runtime left by force that lost its records since is moved back to
+	/// like any other.
+	#[beet_core::test]
+	async fn a_runtime_left_and_wiped_is_moved_back_to() {
+		let providers = Providers::new();
+		let [laptop, phone] = begun(&providers).await;
+		let runtime = phone.runtime();
+		providers.copy(FIRST, 1).await;
+		providers.vanish(FIRST);
+		runtime.move_from_copy(SECOND).await.unwrap();
+		phone.sync().await;
+		providers.wipe(FIRST);
+		providers.return_all();
+		runtime.move_to(FIRST).await.unwrap();
+		phone.visit("plant").await;
+		for device in [&phone, &laptop] {
+			device.sync().await;
+			device.held("plant").await.xpect_eq(Some(note("plant", 2)));
+		}
+		let active = runtime.active().await.unwrap();
+		active.left.xpect_empty();
+		active.service.as_str().xpect_eq(FIRST);
+	}
+
+	/// A runtime saying it keeps the records under a term nobody gave it holds
+	/// nobody: they are moved without it, as from one that does not answer.
+	#[beet_core::test]
+	async fn a_runtime_letting_nobody_go_is_left() {
+		let providers = Providers::new();
+		let [_, phone] = begun(&providers).await;
+		providers.copy(FIRST, 1).await;
+		for term in [2, 1 << 50] {
+			providers.wipe(FIRST);
+			providers
+				.records(FIRST)
+				.manage(RuntimeVerb::Open {
+					term,
+					is_copy: false,
+					is_partial: true,
+				})
+				.await
+				.unwrap();
+		}
+		let runtime = phone.runtime();
+		runtime
+			.move_to(SECOND)
+			.await
+			.unwrap_err()
+			.xmap(|err| RuntimeUnreached::of(&err).is_some())
+			.xpect_true();
+		runtime.move_from_copy(SECOND).await.unwrap();
+		phone.sync().await;
+		providers.held(SECOND).await.len().xpect_eq(2);
+	}
+
+	/// More changed late than is read at once is asked about in turns, none of
+	/// it holding a device up.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn late_changes_are_read_in_turns() {
+		let providers = Providers::new();
+		let [laptop, phone] = begun(&providers).await;
+		let runtime = phone.runtime();
+		providers.copy(FIRST, 1).await;
+		providers.vanish(FIRST);
+		runtime.move_from_copy(SECOND).await.unwrap();
+		providers.return_all();
+		let long = "a".repeat(600 * 1024);
+		let count = AccountRuntime::MOST_LATE + 3;
+		for number in 0..count {
+			laptop.set(&format!("late-{number}"), &long).await;
+			laptop.sync().await;
+		}
+		let mut taken = 0;
+		for is_last in [false, true] {
+			let late = runtime.late().await.unwrap();
+			late[0].is_answered.xpect_eq(is_last);
+			taken += late[0].changes.records.len();
+			runtime.leave_late(&late).await.unwrap();
+		}
+		taken.xpect_eq(count);
+		runtime.late().await.unwrap().xpect_empty();
+		runtime.active().await.unwrap().left.xpect_empty();
 	}
 
 	/// A copy goes on from its last part, costs nothing where nothing

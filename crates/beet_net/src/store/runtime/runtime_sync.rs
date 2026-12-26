@@ -188,6 +188,10 @@ struct RuntimeCursor {
 	/// The lines of the places it was told of.
 	#[serde(default)]
 	lines: FeedLines,
+	/// The place before the first change it made in the line it last made one
+	/// in ([`RuntimeSyncRequest::joined`]).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	joined: Option<FeedPlace>,
 	/// The collections it has asked after, so one a newer release declares is
 	/// asked after from the start.
 	collections: BTreeSet<Nsid>,
@@ -275,6 +279,7 @@ impl RuntimeCursor {
 			since: 0,
 			seen: 0,
 			lines: default(),
+			joined: None,
 			collections: default(),
 			sent: default(),
 			active: None,
@@ -767,8 +772,17 @@ impl RuntimeSync {
 					record.collection.as_str(),
 					&record.key.as_str().into(),
 				);
-				let base = self.local.get(Self::BASE, place).await?;
-				if Self::cid(&base) != Self::cid(&record.stored()?) {
+				let base = self.local.get(Self::BASE, place.clone()).await?;
+				let row = record.stored()?;
+				// one removed is known only to a device that was told of it
+				let is_told = row.is_some()
+					|| self
+						.local
+						.table::<RuntimeKnown>()
+						.get(place)
+						.await?
+						.is_some();
+				if !is_told || Self::cid(&base) != Self::cid(&row) {
 					records.push(record.clone());
 				}
 			}
@@ -884,6 +898,7 @@ impl RuntimeSync {
 					since: cursor.since,
 					lines: cursor.lines.clone(),
 					seen: cursor.seen,
+					joined: cursor.joined,
 					lost: Vec::new(),
 				})
 				.await?;
@@ -980,6 +995,7 @@ impl RuntimeSync {
 				since: cursor.since,
 				lines: cursor.lines.clone(),
 				seen: cursor.seen,
+				joined: cursor.joined,
 				lost,
 			};
 			let reply = client.sync_records(&request).await?;
@@ -1466,9 +1482,13 @@ impl RuntimeSync {
 		for record in records {
 			writes.extend(self.writes(record)?);
 		}
+		// a change made as this device is still catching up is told of ahead of
+		// what came before it
+		let told = reply.records.iter().map(|record| record.place.seq);
 		let next = RuntimeCursor {
 			since: reply.seq,
-			seen: held.seen.max(reply.seq),
+			seen: told.fold(held.seen.max(reply.seq), u64::max),
+			joined: Self::joined(&held, reply).or(held.joined),
 			lines: reply.lines.clone(),
 			number: reply.number,
 			sent: default(),
@@ -1480,6 +1500,37 @@ impl RuntimeSync {
 		writes.push(cursors.put_write(next, Precondition::Matches(cid))?);
 		self.local.apply(writes).await?;
 		report.xok()
+	}
+
+	/// The place before the first of the changes `reply` says were made of
+	/// those `cursor` sent, where they are this device's first in their line.
+	fn joined(
+		cursor: &RuntimeCursor,
+		reply: &RuntimeSyncReply,
+	) -> Option<FeedPlace> {
+		cursor
+			.sent
+			.iter()
+			.zip(&reply.outcomes)
+			.filter(|(_, outcome)| **outcome == ChangeOutcome::Made)
+			.filter_map(|(sent, _)| {
+				reply.records.iter().find(|record| {
+					record.collection == sent.change.collection
+						&& record.key == sent.change.key
+				})
+			})
+			.map(|record| record.place)
+			.filter(|place| {
+				reply.lines.last().is_some_and(|line| line.id == place.line)
+					&& cursor
+						.joined
+						.is_none_or(|joined| joined.line != place.line)
+			})
+			.min_by_key(|place| place.seq)
+			.map(|place| FeedPlace {
+				seq: place.seq.saturating_sub(1),
+				..place
+			})
 	}
 
 	/// Send again each record refused where there was less than `room`, those
@@ -2257,6 +2308,7 @@ mod test {
 				since: 0,
 				lines: default(),
 				seen: 0,
+				joined: None,
 				lost: Vec::new(),
 			};
 			if let Err(err) = runtime.records.sync(request).await {
@@ -2279,6 +2331,132 @@ mod test {
 		};
 		lines(64).unwrap();
 		lines(65).unwrap_err();
+	}
+
+	/// A change made by a call that had yet to tell its device of all there
+	/// was before it is known to be lost with the runtime, and told again.
+	#[beet_core::test]
+	async fn a_change_sent_while_catching_up_is_not_lost() {
+		let runtime = Runtime::new();
+		let (laptop, phone) = (runtime.device(), runtime.device());
+		laptop.set(note("plant", false, 0)).await;
+		laptop.sync().await;
+		let mut key = Tid::now();
+		for number in 0..RuntimeRecords::PAGE + 5 {
+			key = Tid::after(key);
+			let value = value!({ "title": (number.to_string()) });
+			phone
+				.0
+				.change(&id(&key.to_string()), vec![RecordOp::Create { value }])
+				.await
+				.unwrap();
+		}
+		phone.sync().await;
+		let copy = copied(&runtime).await;
+		laptop.set(note("water", false, 0)).await;
+		// it is cut off once its change is made and a page is answered
+		let calls = runtime.calls.load(Ordering::SeqCst);
+		runtime.before.lock().unwrap().replace((calls + 1, {
+			let runtime = runtime.clone();
+			Box::pin(async move {
+				runtime.is_losing.store(true, Ordering::SeqCst);
+			})
+		}));
+		laptop.0.sync_runtime().await.unwrap_err();
+		runtime
+			.held(KEY)
+			.await
+			.xpect_eq(Some(note("water", false, 0)));
+
+		let laptop = follow(laptop, &copy);
+		laptop.sync().await;
+		laptop.held().await.xpect_eq(Some(note("water", false, 0)));
+		copy.held(KEY).await.xpect_eq(Some(note("water", false, 0)));
+	}
+
+	/// A record begun with a count in the same call counts it once where that
+	/// call is made again by a runtime brought back, its answer never heard,
+	/// and another device was told of it.
+	#[beet_core::test]
+	async fn a_record_begun_counted_counts_once() {
+		let runtime = Runtime::new();
+		let devices = [runtime.device(), runtime.device()];
+		let [laptop, phone] = &devices;
+		let value = value!({ "title": "water" });
+		laptop
+			.0
+			.change(&id("3lf2a7kq3xc2b"), vec![RecordOp::Create { value }])
+			.await
+			.unwrap();
+		laptop.sync().await;
+		let copy = copied(&runtime).await;
+		laptop
+			.change(RecordOp::Create {
+				value: value!({ "title": "plant" }),
+			})
+			.await;
+		laptop.change(RecordOp::increment("visits")).await;
+		runtime.is_losing.store(true, Ordering::SeqCst);
+		laptop.0.sync_runtime().await.unwrap_err();
+		phone.sync().await;
+		phone.held().await.xpect_eq(Some(note("plant", false, 1)));
+
+		let [laptop, phone] = devices.map(|device| follow(device, &copy));
+		for device in [&laptop, &phone, &laptop] {
+			device.sync().await;
+		}
+		for device in [&laptop, &phone] {
+			device.held().await.xpect_eq(Some(note("plant", false, 1)));
+		}
+		copy.held(KEY).await.xpect_eq(Some(note("plant", false, 1)));
+	}
+
+	/// A disk put back as it was before a device's first call is found out by
+	/// that device's next, though others changed as much since.
+	#[beet_core::test]
+	async fn a_disk_put_back_before_a_device_came_is_found_out() {
+		let runtime = Runtime::new();
+		let devices = [runtime.device(), runtime.device()];
+		let [laptop, phone] = &devices;
+		laptop.set(note("plant", false, 0)).await;
+		laptop.sync().await;
+		let before = tables();
+		TableCopy::new(runtime.records.feed().tables().clone(), before.clone())
+			.run()
+			.await
+			.unwrap();
+		let second = id("3lf2a7kq3xc2b");
+		let begin = async |device: &Device, id: &RecordId, title: &str| {
+			let value = value!({ "title": title });
+			device
+				.0
+				.change(id, vec![RecordOp::Create { value }])
+				.await
+				.unwrap();
+			device.sync().await;
+		};
+		begin(phone, &second, "water").await;
+
+		let restored = Runtime::over(before);
+		let [laptop, phone] = devices.map(|device| follow(device, &restored));
+		let third = id("3lf2a7kq3xc2c");
+		begin(&laptop, &third, "weed").await;
+		phone.change(RecordOp::increment("visits")).await;
+		for device in [&phone, &laptop] {
+			device.sync().await;
+		}
+		for device in [&laptop, &phone] {
+			device.held().await.xpect_eq(Some(note("plant", false, 1)));
+			for (id, title) in [(&second, "water"), (&third, "weed")] {
+				device
+					.0
+					.stored(id)
+					.await
+					.unwrap()
+					.xpect_eq(Some(note(title, false, 0)));
+			}
+			device.sync().await.is_quiet().xpect_true();
+		}
 	}
 
 	/// What a device knows that a runtime brought back has no room for is kept

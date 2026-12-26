@@ -143,23 +143,25 @@ impl AccountTables {
 					},
 					account.clone(),
 				));
-				entity.run_async(async move |entity: AsyncEntity| -> Result {
-					// whoever signs in next takes what the visitor makes then
-					let held = account.clone();
-					let is_signed_in = async || {
-						entity
-							.get_cloned::<AccountTables>()
-							.await
-							.is_ok_and(|tables| tables.account.same(&held))
-					};
-					if Self::bring_while(&visitor, &account, is_signed_in)
-						.await?
-					{
-						RecordsChannel::announce();
-						entity.world().with(SpaceVerbs::read_again).await;
-					}
-					OK
-				});
+				entity.run_async_local(
+					async move |entity: AsyncEntity| -> Result {
+						// whoever signs in next takes what the visitor makes then
+						let held = account.clone();
+						let is_signed_in = async || {
+							entity
+								.get_cloned::<AccountTables>()
+								.await
+								.is_ok_and(|tables| tables.account.same(&held))
+						};
+						if Self::bring_while(&visitor, &account, is_signed_in)
+							.await?
+						{
+							RecordsChannel::announce();
+							entity.world().with(SpaceVerbs::read_again).await;
+						}
+						OK
+					},
+				);
 			}
 			// an account's repo, which has no visitor's rows to keep apart
 			Some(Err(err)) => {

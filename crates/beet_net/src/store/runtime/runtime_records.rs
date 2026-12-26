@@ -73,6 +73,11 @@ pub struct RuntimeSyncRequest {
 	/// The furthest place it was ever told of, past [`since`](Self::since)
 	/// where it asks for some of it again.
 	pub seen: u64,
+	/// The place before the first change it made in the line it last made one
+	/// in, `None` before any, so a runtime that lost all it heard of the
+	/// device knows how far back it was put.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub joined: Option<FeedPlace>,
 	/// What it knows past where the runtime's was cut
 	/// ([`RuntimeSyncReply::cut`]), each record at most once.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -511,6 +516,17 @@ impl RuntimeRecords {
 					self.feed.begin_line_from(held.line, held.place).await?;
 					return Ok(None);
 				}
+				// it joined this line, and nothing here says so
+				if held.is_none()
+					&& let Some(joined) = request.joined
+					&& joined.line == line
+					&& line != Tid::default()
+				{
+					self.feed
+						.begin_line_from(line, joined.seq.min(head.seq))
+						.await?;
+					return Ok(None);
+				}
 				let call = DeviceCall {
 					device: request.device,
 					number: request.number,
@@ -745,22 +761,24 @@ impl RuntimeRecords {
 						let mut base = base
 							.map(|row| Self::value_of(&lost.key, row))
 							.transpose()?;
-						// what a call made in both moved is in both
+						// what a call made in both moved is in both, of a
+						// record begun by it as much as of one there before
 						for remade in self.feed.remade(&table, &key).await? {
 							if lost.calls.includes(&remade.call)
 								&& !calls.includes(&remade.call)
-								&& let Some(value) = base.take()
 							{
+								let held =
+									base.take().map(|value| StoredRecord {
+										key: lost.key.clone(),
+										value,
+										author: None,
+										labels: Vec::new(),
+									});
 								base = writer
 									.make(
 										&lost.key,
 										&remade.ops,
-										Some(&StoredRecord {
-											key: lost.key.clone(),
-											value,
-											author: None,
-											labels: Vec::new(),
-										}),
+										held.as_ref(),
 									)?
 									.map(|made| made.value);
 							}
@@ -1001,6 +1019,7 @@ mod test {
 			since: 0,
 			lines: default(),
 			seen: 0,
+			joined: None,
 			lost: Vec::new(),
 		};
 		let made = value!({ "title": "plant", "author": null });
