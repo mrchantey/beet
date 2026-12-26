@@ -8,7 +8,7 @@ use beet_net::prelude::*;
 /// `<AtprotoLexiconProbe/>`: resolve every lexicon of each
 /// `<AtprotoLexiconBlock/>` this stage publishes through DNS and its
 /// publisher's public repo ([`LexiconResolver`]), asserting each names the
-/// declared account and holds exactly the lexicon beet generates.
+/// declared account and holds every def beet generates, as it generates it.
 ///
 /// The check an apply and a publish cannot make: a `_lexicon` record that
 /// is missing, names another account or sits at a parent domain resolves
@@ -55,7 +55,7 @@ pub async fn AtprotoLexiconProbe(
 					doc.id.lexicon_record()
 				);
 			}
-			if resolved != *doc {
+			if !resolved.holds(doc) {
 				bevybail!(
 					"`{}` resolves to a lexicon other than the one beet \
 					 generates: publish the lexicons again",

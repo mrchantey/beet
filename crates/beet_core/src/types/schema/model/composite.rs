@@ -120,6 +120,19 @@ pub struct ListSchema {
 	pub unique: bool,
 }
 
+impl ListSchema {
+	/// A list of `item`s, none twice: a set, whose reflection names its item's
+	/// type and never describes it, so a type holding one declares it,
+	/// `#[reflect(@ListSchema::set::<Folder>())]`.
+	pub fn set<T: bevy::reflect::Typed>() -> ValueSchema {
+		ValueSchema::List(Self {
+			item: Box::new(ValueSchema::of::<T>()),
+			unique: true,
+			..default()
+		})
+	}
+}
+
 /// Schema for a map value with string keys: either every entry satisfies one
 /// schema, or each entry satisfies the schema registered under its key.
 ///

@@ -136,7 +136,14 @@ impl<T: DerivedOutput> CreateTypeData<T> for ReflectDerivedOutput {
 	Serialize,
 	Deserialize,
 )]
-#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
+#[reflect(
+	Component,
+	Default,
+	LexiconDef,
+	Serialize,
+	Deserialize,
+	@ListSchema::set::<DerivedFolder>()
+)]
 pub struct DerivedFolders(pub BTreeSet<DerivedFolder>);
 
 impl DerivedFolders {
