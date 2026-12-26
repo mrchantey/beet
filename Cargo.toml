@@ -706,6 +706,10 @@ surface_input = ["keyboard", "beet_ui?/surface_input"]
 tui = ["ui", "beet_ui?/tui"]
 # A terminal emulator (`TerminalEmulator`): a program's output read into cells.
 terminal_emulator = ["ui", "beet_ui?/terminal_emulator"]
+# A PTY session on a page (`<PtyView/>`), its program run in an emulator.
+pty_view = ["terminal_emulator", "net", "beet_ui?/pty_view"]
+# The runtime's own shell (`<Shell/>`), which none has unless its entry says so.
+shell = ["router", "json", "pty_view", "beet_router?/shell"]
 markdown = ["beet_router?/markdown", "beet_scene?/markdown", "beet_ui?/markdown"]
 syntax_highlighting = ["ui", "style", "beet_ui?/syntax_highlighting"]
 # ```mermaid fences render as box-drawing text on every sink.
