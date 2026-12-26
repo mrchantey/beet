@@ -3,6 +3,7 @@
 use super::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_scene::prelude::*;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
 
@@ -427,4 +428,40 @@ fn keeps_what_closes_while_loading() {
 	panes
 		.map(|pane| desk.world().get::<Pane>(pane).map(|pane| pane.closed))
 		.xpect_eq([None, Some(true)]);
+}
+
+/// A pane opened on a private subject takes its lease in the frame it opens,
+/// which may be the last until its user types.
+#[beet_core::test]
+fn a_pane_opened_takes_a_private_subjects_lease() {
+	let mut desk = Desk::new();
+	let [surface, _] = desk.surfaces();
+	let echo = desk.echo;
+	desk.world().entity_mut(echo).insert(PrivateSubject);
+	desk.host.app.add_systems(
+		Update,
+		move |world: &mut World, mut has_opened: Local<bool>| -> Result {
+			if core::mem::replace(&mut *has_opened, true) {
+				return OK;
+			}
+			let body = BsxParser::body(world, DESK)?;
+			world.spawn(ChildOf(surface)).insert_template(body)?;
+			let pane = world
+				.query::<(Entity, &Pane)>()
+				.iter(world)
+				.find(|(_, pane)| pane.title == "echo")
+				.unwrap()
+				.0;
+			world.entity_mut(pane).insert(FocusPane);
+			OK
+		},
+	);
+	desk.host.step();
+	let view = desk.view(surface, echo);
+	desk.world()
+		.entity(view)
+		.xmap(|view| {
+			(view.contains::<Focus>(), view.contains::<LeaseHolderOf>())
+		})
+		.xpect_eq((true, true));
 }
