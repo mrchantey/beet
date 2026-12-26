@@ -50,21 +50,24 @@ impl<'a> Canvas<'a> {
 			return;
 		}
 		let [red, green, blue, _] = color.0;
-		let pixel = self.format.bytes_per_pixel();
-		let length = region.width() as usize * pixel;
-		let first = self.index(region.min.x, region.min.y);
+		let pixel_bytes = self.format.bytes_per_pixel();
+		let row_bytes = region.width() as usize * pixel_bytes;
+		let first_row = self.index(region.min.x, region.min.y);
 		self.format
-			.write(&mut self.bytes[first..], [red, green, blue]);
-		let mut written = pixel;
-		while written < length {
-			let copied = written.min(length - written);
-			self.bytes
-				.copy_within(first..first + copied, first + written);
+			.write(&mut self.bytes[first_row..], [red, green, blue]);
+		let mut written = pixel_bytes;
+		while written < row_bytes {
+			let copied = written.min(row_bytes - written);
+			self.bytes.copy_within(
+				first_row..first_row + copied,
+				first_row + written,
+			);
 			written += copied;
 		}
 		for y in region.min.y + 1..region.max.y {
 			let row = self.index(region.min.x, y);
-			self.bytes.copy_within(first..first + length, row);
+			self.bytes
+				.copy_within(first_row..first_row + row_bytes, row);
 		}
 	}
 
