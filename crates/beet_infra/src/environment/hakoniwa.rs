@@ -12,8 +12,9 @@ use std::sync::Arc;
 /// `newgidmap`.
 ///
 /// Each process runs in a scope of its own, its [`EnvironmentUnit`] beneath
-/// its runner's slice, which hakoniwa makes before the process starts and
-/// which holds the environment's memory ceiling.
+/// its runner's slice or the service this process is ([`ScopeParent`]), which
+/// hakoniwa makes before the process starts and which holds the environment's
+/// memory ceiling.
 ///
 /// hakoniwa forks this process and sets the namespaces up before its `exec`,
 /// its fork dying with the thread that made it, so each process is started
@@ -83,8 +84,13 @@ impl HakoniwaEngine {
 		}
 		container
 			.cgroups_resources(resources)
-			.cgroups_slice(unit.slice())
 			.cgroups_scope_prefix(unit.prefix());
+		match unit.parent() {
+			ScopeParent::Slice(slice) => container.cgroups_slice(slice),
+			ScopeParent::Service(path) => {
+				container.cgroups_parent(path.as_str())
+			}
+		};
 		// a podman inside reads which cgroup version the machine runs
 		if environment.ids == UserIds::Subordinate {
 			let (uid, gid) = SubordinateIds::current()?;
@@ -277,7 +283,7 @@ struct Sandboxed {
 	stderr: Option<std::io::PipeReader>,
 	/// Kills the sandbox and all in it.
 	kill: KillOnDrop,
-	/// The systemd scope it runs in.
+	/// The scope it runs in.
 	scope: SmolStr,
 	/// Resolves to its exit code.
 	exit: SendBoxedFuture<Result<i32>>,

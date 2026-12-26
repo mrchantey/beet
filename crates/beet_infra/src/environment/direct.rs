@@ -78,7 +78,7 @@ impl DirectEngine {
 			if #[cfg(target_os = "linux")] {
 				let unit = EnvironmentUnit::new(spec);
 				let scope = unit.scope(EnvironmentUnit::next_id());
-				let started = unit.wrap(&scope, process);
+				let started = unit.wrap(&scope, process)?;
 				let kill = KillOnDrop::command(EnvironmentUnit::kill(&scope))?;
 				let scope = Some((unit, scope));
 			} else {
