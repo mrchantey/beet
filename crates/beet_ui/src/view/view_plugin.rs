@@ -41,7 +41,8 @@ impl Plugin for ViewPlugin {
 				PostParseTree,
 				(
 					view_subject::show_private_subjects
-						.before(SurfaceLayoutSet),
+						.in_set(ShowSubjectsSet)
+						.before(crate::style::ResolveStylesSet),
 					(lease::free_fallen_leases, view_subject::offer_sizes)
 						.chain()
 						.after(SurfaceLayoutSet),
@@ -58,6 +59,11 @@ impl Plugin for ViewPlugin {
 /// hiding each subject only they may watch.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub(super) struct FreeLeasesSet;
+
+/// [`PostParseTree`] set showing each private subject in the views of a page
+/// opened this frame, before they are styled.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+pub(crate) struct ShowSubjectsSet;
 
 /// Hands each subject the input of the focused view holding its lease, ahead
 /// of everything else reading it, in [`ViewInputSet`].
