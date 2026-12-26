@@ -423,6 +423,7 @@ impl PackageMeta for RequestInputs {
 		let types = cx.world.resource::<AppTypeRegistry>().clone();
 		let types = types.read();
 		let mut schemas = SchemaRegistry::default();
+		cx.schema_defs.register(&mut schemas);
 		for (path, scene) in cx.scenes {
 			if let Some(schema) = scene.try_get::<DocumentSchema>()? {
 				schemas.insert_located(path.clone(), schema.schema);

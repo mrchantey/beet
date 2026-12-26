@@ -35,22 +35,53 @@ impl LexiconDoc {
 		schema.xok()
 	}
 
-	/// Each change `fields` makes that strands a record stored under this
-	/// lexicon ([`ValueSchema::record_breaks_from`]). One holding no
+	/// The schema of the value the def `name` describes, a record's the
+	/// object it is, read as [`record_schema`](Self::record_schema) reads
+	/// one and an object named by its def id.
+	///
+	/// ## Errors
+	/// Errors when the lexicon declares no such def, or one describing no
+	/// value, ie a space.
+	pub fn def_schema(&self, name: &str) -> Result<ValueSchema> {
+		let def = match name {
+			Self::MAIN => self.id.main(),
+			name => DefId::new(&self.id, name)?,
+		};
+		match self.defs.get(name).map(|def| &def.kind) {
+			None => bevybail!("the lexicon `{}` declares no `{name}`", self.id),
+			Some(LexiconKind::Record { .. }) => {
+				self.record_schema()?.with_name(def.as_str()).xok()
+			}
+			Some(LexiconKind::Space { .. } | LexiconKind::Token) => {
+				bevybail!("`{def}` describes no value")
+			}
+			Some(_) => LexiconReading {
+				doc: self,
+				visiting: Vec::new(),
+			}
+			.reference(&format!("#{name}"))
+			.xok(),
+		}
+	}
+
+	/// Each change `fields` makes that strands a value stored under the def
+	/// `name` of this lexicon, a record under its `main`
+	/// ([`ValueSchema::record_breaks_from`]). One holding no
 	/// [`LexiconShape`] never said how long a string is, what an `unknown`
 	/// holds or that a choice is closed, so saying it now breaks nothing.
 	///
 	/// ## Errors
-	/// Errors when `main` declares no record.
-	pub fn record_breaks(
+	/// Errors as [`def_schema`](Self::def_schema) does.
+	pub fn breaks(
 		&self,
+		name: &str,
 		fields: &ValueSchema,
 	) -> Result<Vec<SchemaChange>> {
 		let rule = match self.is_shaped() {
 			true => ChangeRule::Stored,
 			false => ChangeRule::Published,
 		};
-		fields.breaks_by(rule, &self.record_schema()?).xok()
+		fields.breaks_by(rule, &self.def_schema(name)?).xok()
 	}
 }
 
@@ -721,7 +752,7 @@ mod test {
 				.unwrap()
 				.into_serde::<LexiconSchema>()
 				.unwrap();
-			doc.record_breaks(&object(after))
+			doc.breaks(LexiconDoc::MAIN, &object(after))
 				.unwrap()
 				.into_iter()
 				.map(|change| change.to_string())

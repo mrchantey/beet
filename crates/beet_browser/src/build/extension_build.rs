@@ -98,6 +98,7 @@ impl ExtensionBuild {
 				Self::local_pds(BlobStore::new(InMemoryBlobStore::new()))?,
 			)
 			.with_directory(PdsDirectory::network_or_offline())
+			.with_lexicons(default())
 			.with_registration(registration),
 			&source,
 			&entry,

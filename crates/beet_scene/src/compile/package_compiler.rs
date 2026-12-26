@@ -1,6 +1,7 @@
 //! [`PackageCompiler`]: a branch compiled into scenes and one package record,
 //! in the package's space.
 use super::entry_user_store::UserStoreHoist;
+use super::schema_defs::SchemaDefsRead;
 use super::*;
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
@@ -94,6 +95,8 @@ pub struct PackageCompiler {
 	branch: BranchName,
 	/// Where another account's repos are read, a dependency's.
 	directory: PdsDirectory,
+	/// Where a shape another package publishes is read.
+	lexicons: CollectionLexicons,
 	/// Resolve every dependency by address again rather than keep its pin.
 	update: bool,
 	/// The compiling binary's own registration, which a declared runtime's
@@ -151,6 +154,7 @@ impl PackageCompiler {
 			pds,
 			branch: BranchName::MAIN,
 			directory: default(),
+			lexicons: CollectionLexicons::offline(),
 			update: false,
 			registration: None,
 			runs_on: None,
@@ -230,6 +234,14 @@ impl PackageCompiler {
 	/// Read another account's repos, a dependency's, through `directory`.
 	pub fn with_directory(mut self, directory: PdsDirectory) -> Self {
 		self.directory = directory;
+		self
+	}
+
+	/// Read each shape a field names by its def id
+	/// (`<SchemaField schema="com.example.todo#item"/>`) from `lexicons`,
+	/// without which only a dependency's and the last compile's are.
+	pub fn with_lexicons(mut self, lexicons: CollectionLexicons) -> Self {
+		self.lexicons = lexicons;
 		self
 	}
 
@@ -887,6 +899,7 @@ impl PackageCompiler {
 				files: source.files.clone(),
 				dependency_sets: default(),
 				dependencies: default(),
+				schema_defs: default(),
 			};
 			for document in &documents {
 				scenes
@@ -900,6 +913,26 @@ impl PackageCompiler {
 				&mut scenes,
 			)
 			.await?;
+			// every shape named by its def id, read again once patches change
+			// what a document names
+			let previous_defs = previous_package
+				.try_get::<SchemaDefs>()?
+				.unwrap_or_default();
+			let read_defs = async |scenes: &SceneSet| {
+				SchemaDefsRead {
+					parsers,
+					documents: &documents,
+					scenes,
+					entry: &entry_path,
+					declarations: &declarations,
+					dependencies: &resolved,
+					lexicons: &self.lexicons,
+					previous: &previous_defs,
+				}
+				.read()
+				.await
+			};
+			scenes.schema_defs = read_defs(&scenes).await?;
 			scenes.check_props(&types.read(), &documents)?;
 			scenes.check_cycles()?;
 			// the branch's patches laid over the scenes its sources compile
@@ -932,6 +965,7 @@ impl PackageCompiler {
 			if !patched.is_empty() {
 				let paths = patched.records.keys().cloned().collect::<Vec<_>>();
 				patched.apply_to(&mut scenes);
+				scenes.schema_defs = read_defs(&scenes).await?;
 				let mut read = BTreeMap::new();
 				for path in scenes.patched_readers(&paths) {
 					let body = match patched.bodies.get(&path) {
@@ -979,8 +1013,11 @@ impl PackageCompiler {
 				.map(|document| document.record.clone())
 				.expect("the entry is a document");
 			Self::gather_typed_tables(&scenes, &entry_path, &mut declarations)?;
+			if !scenes.schema_defs.0.is_empty() {
+				declarations.insert(&scenes.schema_defs)?;
+			}
 			let collections = Self::fill_collection_fields(
-				&documents,
+				&scenes,
 				&entry_path,
 				&mut declarations,
 			)?;
@@ -999,6 +1036,7 @@ impl PackageCompiler {
 			Self::check_collections(
 				&documents,
 				&collections,
+				&scenes.schema_defs,
 				&entry_path,
 				&seeds,
 			)
@@ -1095,6 +1133,7 @@ impl PackageCompiler {
 				None,
 			)?;
 			Self::copy::<Collections>(&declarations, &mut branch_body, None)?;
+			Self::copy::<SchemaDefs>(&declarations, &mut branch_body, None)?;
 			let branch_ref = writer
 				.write(previous_branch, branch_body, &source.files)
 				.await?;
@@ -1114,6 +1153,7 @@ impl PackageCompiler {
 				None,
 			)?;
 			Self::copy::<Collections>(&declarations, &mut package_body, None)?;
+			Self::copy::<SchemaDefs>(&declarations, &mut package_body, None)?;
 			if !missing.0.is_empty() {
 				package_body.insert(&missing)?;
 			}
@@ -1915,10 +1955,10 @@ impl VisitedEntry {
 
 /// One dependency as a compile reads it: its pin, its package read through
 /// the loader of the repo the pin names, and what it exports.
-struct DependencyPackage {
+pub(super) struct DependencyPackage {
 	pin: ResolvedDependency,
 	loader: PackageLoader,
-	package: LoadedPackage,
+	pub(super) package: LoadedPackage,
 	names: ExportedNames,
 	/// Its own compile, for a path dependency.
 	report: Option<CompileReport>,
@@ -2350,6 +2390,8 @@ pub(super) mod test {
 			// `StorePlugin` registers
 			registry.register::<JsonTableStore>();
 			registry.register::<UserTableStore>();
+			// the account every name an entry declares is under
+			registry.register::<AtprotoAccount>();
 		}
 		world
 	}
