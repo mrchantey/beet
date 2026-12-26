@@ -78,8 +78,9 @@ impl<E: LogEntries> CursorLog<E> {
 	pub fn entries(&self) -> &E { &self.entries }
 
 	/// A reader of every entry after `cursor`, the last number it was given,
-	/// from the live end where it names none, and from the oldest kept where
-	/// it is zero, told nothing of what is gone.
+	/// from the oldest kept where it is zero, told nothing of what is gone,
+	/// and where it names none from the end of the log as it is first read: an
+	/// entry numbered between this and that is passed over.
 	pub fn subscribe(&self, cursor: Option<u64>) -> LogReader<E> {
 		let (sender, wakes) = async_channel::bounded(1);
 		let waker = Arc::new(LogWaker(sender));

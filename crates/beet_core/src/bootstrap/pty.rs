@@ -105,8 +105,15 @@ mod unix {
 	pub struct PtyHandle {
 		#[deref]
 		terminal: Pseudoterminal,
-		child: ChildHandle,
+		child: PtyLeader,
 	}
+
+	/// The program on a [`Pseudoterminal`], killed where it is dropped first.
+	#[cfg(target_os = "linux")]
+	type PtyLeader = super::super::session_leader::SessionLeader;
+	/// The program on a [`Pseudoterminal`], killed where it is dropped first.
+	#[cfg(not(target_os = "linux"))]
+	type PtyLeader = ChildHandle;
 
 	impl PtyHandle {
 		/// The program's process id, its session's and its first job's too.
@@ -161,11 +168,25 @@ mod unix {
 		/// # }).unwrap();
 		/// ```
 		pub fn spawn_pty(self, size: PtySize) -> Result<PtyHandle> {
-			use std::os::unix::process::CommandExt;
 			let terminal = Pseudoterminal::open(size)?;
 			// a process leading a group already cannot start a session
-			let process = self.with_group(false);
-			let mut cmd = process.into_command_std();
+			let child = self.with_group(false).spawn_leader(&terminal)?;
+			terminal.shared.leader.set(child.id()).ok();
+			PtyHandle { terminal, child }.xok()
+		}
+
+		/// Starts the command leading a session on `terminal`.
+		#[cfg(target_os = "linux")]
+		fn spawn_leader(&self, terminal: &Pseudoterminal) -> Result<PtyLeader> {
+			PtyLeader::spawn(&self.into_command_std(), terminal.program_side()?)
+				.map_err(|err| self.map_spawn_error(err))
+		}
+
+		/// Starts the command leading a session on `terminal`.
+		#[cfg(not(target_os = "linux"))]
+		fn spawn_leader(&self, terminal: &Pseudoterminal) -> Result<PtyLeader> {
+			use std::os::unix::process::CommandExt;
+			let mut cmd = self.into_command_std();
 			// SAFETY: runs between fork and exec, making only the system
 			// calls `lead_session` names, each safe there, and no allocation
 			unsafe {
@@ -177,9 +198,7 @@ mod unix {
 			cmd.stdin(terminal.program_side()?)
 				.stdout(terminal.program_side()?)
 				.stderr(terminal.program_side()?);
-			let child = process.spawn_with(cmd)?;
-			terminal.shared.leader.set(child.id()).ok();
-			PtyHandle { terminal, child }.xok()
+			self.spawn_with(cmd)
 		}
 	}
 
@@ -311,6 +330,7 @@ mod unix {
 		/// stdin the session's controlling terminal, and lets every signal a
 		/// terminal sends do what it does by default, which a process
 		/// started in a script's background would have inherited ignored.
+		#[cfg(not(target_os = "linux"))]
 		fn lead_session() -> io::Result<()> {
 			let check = |answer: libc::c_int| match answer {
 				-1 => Err(io::Error::last_os_error()),
@@ -880,5 +900,139 @@ mod test {
 		.unwrap();
 		cross_log!("nothing left");
 		process_ext::exit_child(0);
+	}
+
+	/// Marks the child run of [`starts_beside_a_mapping_past_memory`].
+	#[cfg(target_os = "linux")]
+	const MAPPED_FLAG: &str = "--pty-mapped";
+
+	/// One private mapping past the machine's memory and swap, none of it
+	/// touched, as the stacks of many threads side by side make.
+	#[cfg(target_os = "linux")]
+	fn map_past_memory() {
+		let kilobytes = |name: &str| -> usize {
+			fs_ext::read_to_string("/proc/meminfo")
+				.unwrap()
+				.lines()
+				.find_map(|line| line.strip_prefix(name))
+				.unwrap()
+				.trim_matches(|char: char| !char.is_ascii_digit())
+				.parse()
+				.unwrap()
+		};
+		// a quarter past it, given in quarters since no one of them may be
+		// refused, and the kernel then keeps them as one
+		let quarter = ((kilobytes("MemTotal") + kilobytes("SwapTotal")) / 4)
+			.next_multiple_of(1024)
+			* 1024;
+		// SAFETY: reserves addresses nothing else holds, then gives each part
+		// of them its access
+		unsafe {
+			let start = libc::mmap(
+				core::ptr::null_mut(),
+				quarter * 5,
+				libc::PROT_NONE,
+				libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+				-1,
+				0,
+			);
+			(start != libc::MAP_FAILED).xpect_true();
+			for part in 0..5 {
+				libc::mprotect(
+					start.byte_add(part * quarter),
+					quarter,
+					libc::PROT_READ | libc::PROT_WRITE,
+				)
+				.xpect_eq(0);
+			}
+		}
+	}
+
+	/// REGRESSION: a program was started by a fork, which the kernel refuses
+	/// where one mapping is larger than the machine's memory, so a shell
+	/// failed to open with "Cannot allocate memory" on a machine with plenty.
+	/// In a process of its own, whose every fork is refused.
+	#[cfg(target_os = "linux")]
+	#[crate::test]
+	async fn starts_beside_a_mapping_past_memory() {
+		if !env_ext::args().iter().any(|arg| arg == MAPPED_FLAG) {
+			let output = process_ext::this_test([
+				"starts_beside_a_mapping_past_memory",
+				"--quiet",
+				MAPPED_FLAG,
+			])
+			.unwrap()
+			.output()
+			.unwrap();
+			String::from_utf8_lossy(&output.stdout)
+				.xpect_contains("started and stopped");
+			return;
+		}
+		map_past_memory();
+		// the mapping is one that bites, unless this kernel was told to
+		// refuse none
+		if fs_ext::read_to_string("/proc/sys/vm/overcommit_memory")
+			.unwrap()
+			.trim() != "1"
+		{
+			// SAFETY: the child, were there one, exits at once
+			match unsafe { libc::fork() } {
+				0 => unsafe { libc::_exit(0) },
+				pid => {
+					pid.xpect_eq(-1);
+				}
+			}
+		}
+		let mut shell = Shell::spawn().await;
+		shell.write("sh -c 'echo started; exec sleep 1007'\n").await;
+		shell.until("started\r\n").await;
+		shell.write([3]).await;
+		shell.run("echo $?").await.xpect_eq("130");
+		cross_log!("started and stopped");
+		process_ext::exit_child(0);
+	}
+
+	/// A program is found on the `PATH` it is given, starts in the directory
+	/// it is given and is told what is wrong where it cannot.
+	#[crate::test]
+	async fn starts_as_it_is_told() {
+		let dir = TempDir::new().unwrap();
+		let dir = AbsPath::new(dir.path()).unwrap();
+		let program = dir.join("beet-greets");
+		fs_ext::write(&program, "#!/bin/sh\nprintf '%s %s' \"$PWD\" \"$1\"")
+			.unwrap();
+		let greets = || {
+			ChildProcess::new("beet-greets")
+				.with_args(["beets"])
+				.with_env("PATH", dir.to_string())
+				.with_cwd(dir.clone())
+		};
+		greets()
+			.spawn_pty(default())
+			.map(|_| ())
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("Permission denied");
+		std::fs::set_permissions(
+			&program,
+			std::os::unix::fs::PermissionsExt::from_mode(0o755),
+		)
+		.unwrap();
+		let mut handle = greets().spawn_pty(default()).unwrap();
+		let mut printed = String::new();
+		let mut reader = handle.reader();
+		let (read, status) =
+			future::zip(reader.read_to_string(&mut printed), handle.status())
+				.await;
+		read.unwrap();
+		status.unwrap().success().xpect_true();
+		printed.xpect_eq(format!("{dir} beets"));
+		greets()
+			.with_cwd(dir.join("nowhere"))
+			.spawn_pty(default())
+			.map(|_| ())
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("does not exist");
 	}
 }

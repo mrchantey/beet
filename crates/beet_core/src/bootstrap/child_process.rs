@@ -478,7 +478,7 @@ impl ChildProcess {
 	/// `NotFound` names neither the working directory nor the executable: a
 	/// missing [`cwd`](Self::with_cwd) says so, and a missing executable maps
 	/// onto the configured [`not_found`](Self::with_not_found) message.
-	fn map_spawn_error(&self, err: std::io::Error) -> BevyError {
+	pub(super) fn map_spawn_error(&self, err: std::io::Error) -> BevyError {
 		if err.kind() != ErrorKind::NotFound {
 			return err.into();
 		}

@@ -14,9 +14,13 @@ mod bootstrap_config;
 mod child_process;
 mod ip_address;
 mod package_uri;
+#[cfg(all(feature = "fs", target_os = "linux"))]
+mod pid_fd;
 mod pty;
 mod server_filter;
 mod service_access;
+#[cfg(all(feature = "fs", target_os = "linux"))]
+mod session_leader;
 mod stack_name;
 mod stage_name;
 mod store_uri;
@@ -24,6 +28,8 @@ pub use bootstrap_config::*;
 pub use child_process::*;
 pub use ip_address::*;
 pub use package_uri::*;
+#[cfg(all(feature = "fs", target_os = "linux"))]
+pub use pid_fd::*;
 pub use pty::*;
 pub use server_filter::*;
 pub use service_access::*;
