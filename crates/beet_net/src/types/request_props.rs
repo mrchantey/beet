@@ -164,9 +164,8 @@ impl RequestPropsBinding {
 			key,
 			..
 		} = &self.adapter;
-		self.captures
-			.get(key.as_deref().unwrap_or(field))
-			.is_none() && (only.is_empty() || only.iter().any(|only| only == field))
+		self.captures.get(key.as_deref().unwrap_or(field)).is_none()
+			&& (only.is_empty() || only.iter().any(|only| only == field))
 			&& !except.iter().any(|except| except == field)
 			&& !pin.iter().any(|pin| pin.split('.').next() == Some(field))
 	}

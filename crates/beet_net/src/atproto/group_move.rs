@@ -217,12 +217,13 @@ impl PersonGroups {
 			.json::<Signed>()
 			.await?
 			.token;
-		let response = Request::post(format!("{host}{}", Nsid::xrpc_path(method)))
-			.with_auth_bearer(&token)
-			.with_json_body(&body)?
-			.with_bounds(Self::MOVE_BOUNDS)
-			.send()
-			.await?;
+		let response =
+			Request::post(format!("{host}{}", Nsid::xrpc_path(method)))
+				.with_auth_bearer(&token)
+				.with_json_body(&body)?
+				.with_bounds(Self::MOVE_BOUNDS)
+				.send()
+				.await?;
 		answered(method, response).await
 	}
 }

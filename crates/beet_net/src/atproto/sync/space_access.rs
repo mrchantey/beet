@@ -172,10 +172,11 @@ impl SpaceAccess {
 			body.insert("notify", registration.to_value())?;
 		}
 		let method = "com.atproto.space.authorizeSpaceSync";
-		let response = Request::post(format!("{host}{}", Nsid::xrpc_path(method)))
-			.with_json_body(&body)?
-			.send()
-			.await?;
+		let response =
+			Request::post(format!("{host}{}", Nsid::xrpc_path(method)))
+				.with_json_body(&body)?
+				.send()
+				.await?;
 		if !response.status().is_ok() {
 			let refusal = XrpcError::read(method, response).await;
 			return Err(match refusal.error.as_str() {

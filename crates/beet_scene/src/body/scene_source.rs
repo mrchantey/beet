@@ -165,8 +165,9 @@ mod test {
 		.with_path(FwdPath::new("a.bsx").unwrap())
 		.parse()
 		.unwrap();
-		let element =
-			world.query_filtered::<Entity, With<Element>>().single(&world);
+		let element = world
+			.query_filtered::<Entity, With<Element>>()
+			.single(&world);
 		let unwritten = world.spawn(ChildOf(root)).id();
 		world.with_state::<SourceQuery, _>(|sources| {
 			sources.tag(element.unwrap()).unwrap().xpect_eq("my-card");

@@ -505,6 +505,22 @@ impl ParamField {
 		.xok()
 	}
 
+	/// The text a segment named `name` captures under `modifier`, what a
+	/// capture no param declares is read as.
+	pub fn of_capture(name: &str, modifier: PathPatternModifier) -> Self {
+		let info = match modifier.is_optional() {
+			true => Option::<String>::type_info(),
+			false => String::type_info(),
+		};
+		Self {
+			field: Self::reflected_schema(name, info),
+			target: vec![name.into()],
+			short: None,
+			leaf: Some(ParamType(info)),
+			path: Some(modifier),
+		}
+	}
+
 	/// The param a reflected struct's `field` declares, landing at `target`.
 	fn reflected(
 		field: &NamedField,
@@ -680,7 +696,9 @@ impl ParamField {
 			.map_err(|reason| bevyhow!("{reason}"))?;
 		match (target.unwrap().schema, &value) {
 			(_, Value::Null) => Vec::new(),
-			(ValueSchema::List(list), Value::List(items)) if !self.is_rest() => {
+			(ValueSchema::List(list), Value::List(items))
+				if !self.is_rest() =>
+			{
 				let item = target.unwrap().item(list);
 				items
 					.iter()

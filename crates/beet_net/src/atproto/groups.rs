@@ -448,9 +448,10 @@ impl PersonGroups {
 			did: Did,
 		}
 		let method = nsid!("com.atproto.server.describeServer");
-		let response = Request::get(format!("{pds}{}", Nsid::xrpc_path(&method)))
-			.send()
-			.await?;
+		let response =
+			Request::get(format!("{pds}{}", Nsid::xrpc_path(&method)))
+				.send()
+				.await?;
 		answered(&method, response)
 			.await?
 			.json::<Described>()
@@ -467,7 +468,8 @@ impl PersonGroups {
 		body: Value,
 	) -> Result<Response> {
 		let host = self.host(group).await?;
-		let request = Request::post(Nsid::xrpc_path(&method)).with_json_body(&body)?;
+		let request =
+			Request::post(Nsid::xrpc_path(&method)).with_json_body(&body)?;
 		answered(&method, self.account.proxy(&host, request).await?).await
 	}
 }

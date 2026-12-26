@@ -10,19 +10,16 @@ pub struct ExtensionPlugin;
 
 impl Plugin for ExtensionPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<PagePlugin>()
+		app.install_types::<(PagePlugin, SiteList, DebuggerSwitch, ExtensionAccount)>()
 			.register_type::<BrowserExtension>()
 			.register_type::<ExtensionBrowser>()
 			.register_type::<SharedSites>()
 			.register_type::<Sends>()
 			.register_type::<SitePattern>()
-			.register_type::<SiteList>()
 			.register_type::<TakeBackSite>()
-			.register_type::<DebuggerSwitch>()
 			.register_type::<StartDebugger>()
 			.register_type::<SiteTableStore>()
 			.register_type::<ExtensionSignIn>()
-			.register_type::<ExtensionAccount>()
 			.register_type::<StartSignIn>()
 			.register_type::<EndSignIn>()
 			.install((

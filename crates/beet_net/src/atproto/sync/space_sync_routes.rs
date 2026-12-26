@@ -17,7 +17,9 @@ use beet_core::prelude::*;
 pub fn SpaceSyncRoutes() -> impl Bundle {
 	children![
 		(
-			PathPartial::new(Nsid::xrpc_path(SpaceSyncer::CONFIRM_REGISTRATION)),
+			PathPartial::new(Nsid::xrpc_path(
+				SpaceSyncer::CONFIRM_REGISTRATION
+			)),
 			SpaceConfirmRegistration
 		),
 		(

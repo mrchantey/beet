@@ -73,8 +73,10 @@ impl RouteMountQuery<'_, '_> {
 			.get(archetype)?
 			.iter_components()
 			.filter(|component| Some(*component) != router)
-			.filter_map(|component| self.components.get_info(component))
-			.filter(|info| {
+			.filter_map(|component| {
+				Some((component, self.components.get_info(component)?))
+			})
+			.filter(|(_, info)| {
 				info.required_components()
 					.iter_ids()
 					.any(|required| required == path)
@@ -83,12 +85,12 @@ impl RouteMountQuery<'_, '_> {
 		// one requiring another of them requires a path only through it
 		requiring
 			.iter()
-			.find(|info| {
+			.find(|(_, info)| {
 				!info.required_components().iter_ids().any(|required| {
-					requiring.iter().any(|other| other.id() == required)
+					requiring.iter().any(|(other, _)| *other == required)
 				})
 			})
-			.map(|info| info.name().shortname().to_string().into())
+			.map(|(_, info)| info.name().shortname().to_string().into())
 	}
 }
 
@@ -509,12 +511,9 @@ mod test {
 	fn markup_error(markup: &str) -> String {
 		let mut world = router_world();
 		RaisedErrors::record(&mut world);
-		{
-			let mut registry =
-				world.resource_mut::<AppTypeRegistry>().write();
-			registry.register::<ReadName>();
-			registry.register::<SelfMounted>();
-		}
+		let registry = world.resource::<AppTypeRegistry>().clone();
+		registry.write().register::<ReadName>();
+		registry.write().register::<SelfMounted>();
 		let router = world.spawn(Router).id();
 		ParseContext::new(
 			&mut world.entity_mut(router),
@@ -848,6 +847,30 @@ mod test {
 		build_error(children![(SelfMounted, ReadName)])
 			.xpect_contains("the path `get/:name` of ")
 			.xpect_contains("(`SelfMounted` requires a path)");
+	}
+
+	/// A capture the route's action declares is that action's own, never an
+	/// input of the document shown there.
+	#[beet_core::test]
+	fn an_actions_capture_is_no_input() {
+		let mut world = router_world();
+		RaisedErrors::record(&mut world);
+		let router = world.spawn(Router).id();
+		let mut route =
+			world.spawn((ChildOf(router), PathPartial::new("get"), ReadName));
+		ParamsScope::Route.push(
+			&mut route,
+			ParamsDeclaration::named(
+				RequestProps::NAME,
+				[ParamField::of_type::<SmolStr>("name").unwrap()],
+				false,
+			)
+			.with_capturable(["name".into()]),
+		);
+		world.flush();
+		rebuild_error(&mut world, router)
+			.xpect_contains("captures `name`, which `RequestProps`")
+			.xpect_contains("takes as a flag");
 	}
 
 	/// e) a step reads the route's capture, never adding one.

@@ -147,8 +147,9 @@ impl Encoder<'_> {
 			info,
 			path: "",
 		};
-		let mut push =
-			|text: SmolStr| self.params.push(path.clone(), ParamInput::Text(text));
+		let mut push = |text: SmolStr| {
+			self.params.push(path.clone(), ParamInput::Text(text))
+		};
 		match (schema, value) {
 			_ if let Some(text) = target.parsed_text(value) => push(text),
 			(ValueSchema::Any | ValueSchema::Ref(_), value) => self
@@ -185,9 +186,8 @@ impl Encoder<'_> {
 			.iter()
 			.map(|item| match item {
 				Value::Map(_) | Value::List(_) | Value::Null => None,
-				item => {
-					Some(target.text(item)).filter(|text| !text.starts_with('['))
-				}
+				item => Some(target.text(item))
+					.filter(|text| !text.starts_with('[')),
 			})
 			.collect()
 	}

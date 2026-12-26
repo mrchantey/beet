@@ -37,8 +37,9 @@ pub struct PageRoute;
 /// arranges them into a validated tree.
 ///
 /// Inserted on each url space's root as its routes rebuild, woken by a
-/// [`PathPartial`], a route's action or the params either declares landing or
-/// leaving; the rebuild writes each route's [`PathPattern`].
+/// [`PathPartial`] or a [`RouteHidden`] landing or leaving, a route's action or
+/// the params it declares landing, and a built or loaded template settling; the
+/// rebuild writes each route's [`PathPattern`].
 /// Ensures there is only a single route for any given path pattern and
 /// detects conflicts between dynamic and greedy segments that would
 /// cause ambiguous routing.

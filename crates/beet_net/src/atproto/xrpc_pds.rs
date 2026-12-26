@@ -405,7 +405,8 @@ impl XrpcPds {
 	where
 		Fut: Future<Output = Result<Request>>,
 	{
-		let url = format!("{}{}", self.endpoint().await?, Nsid::xrpc_path(method));
+		let url =
+			format!("{}{}", self.endpoint().await?, Nsid::xrpc_path(method));
 		let mut recoveries = 0;
 		loop {
 			let mut request = build(url.clone()).await?;
@@ -455,7 +456,8 @@ impl XrpcPds {
 			.first_raw("content-type")
 			.map(ToString::to_string);
 		let body = request.body.into_bytes().await?;
-		let mut url = format!("{}{}", self.endpoint().await?, Nsid::xrpc_path(lxm));
+		let mut url =
+			format!("{}{}", self.endpoint().await?, Nsid::xrpc_path(lxm));
 		if !query.is_empty() {
 			url = format!("{url}?{query}");
 		}

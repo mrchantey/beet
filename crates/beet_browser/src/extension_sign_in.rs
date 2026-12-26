@@ -40,50 +40,39 @@ impl ExtensionSignIn {
 }
 
 /// Who this extension's user is signed in as, with the form that signs them in
-/// or out, by the scene's [`StartSignIn`] and [`EndSignIn`] routes:
+/// or out:
 ///
 /// ```bsx
-/// <ExtensionAccount sign_in="account/sign-in" sign_out="account/sign-out"/>
+/// <ExtensionAccount
+/// 	sign_in_route="account/sign-in"
+/// 	sign_out_route="account/sign-out"
+/// />
 /// ```
 ///
 /// A refusal is shown beside either, ie a handle naming nobody or a session that
 /// ended ([`UserAccount::failure`]).
-#[derive(Debug, Default, Clone, Component, Reflect)]
-#[reflect(Component, Default)]
-#[component(on_add = hook_ext::entity_hook(ExtensionAccount::show))]
-pub struct ExtensionAccount {
-	/// The path of the [`StartSignIn`] a user signs in at.
-	pub sign_in: FwdPath,
-	/// The path of the [`EndSignIn`] they sign out at.
-	pub sign_out: FwdPath,
+#[template(system)]
+pub fn ExtensionAccount(
+	/// The path of the scene's [`StartSignIn`].
+	#[prop(required)]
+	sign_in_route: FwdPath,
+	/// The path of the scene's [`EndSignIn`].
+	#[prop(required)]
+	sign_out_route: FwdPath,
+	accounts: Query<&UserAccount, With<IsGlobal>>,
+) -> impl Bundle {
+	let account = accounts.single().cloned().unwrap_or_default();
+	ExtensionAccount::view(sign_in_route, sign_out_route, account)
 }
 
 impl ExtensionAccount {
-	/// Fill it with the account as it is now, on add since each request adds
-	/// its own.
-	fn show(entity: &mut EntityCommands) {
-		entity.queue(|mut entity: EntityWorldMut| -> Result {
-			let this = entity.get_or_else::<Self>()?.clone();
-			if this.sign_in.is_empty() || this.sign_out.is_empty() {
-				bevybail!(
-					"`<ExtensionAccount/>` posts nowhere: give `sign_in` and `sign_out` the paths of the scene's `{{StartSignIn}}` and `{{EndSignIn}}` routes"
-				);
-			}
-			let account = entity.world_scope(|world| {
-				world
-					.global_mut()
-					.get::<UserAccount>()
-					.cloned()
-					.unwrap_or_default()
-			});
-			entity.with_child(this.view(account));
-			OK
-		});
-	}
-
-	fn view(&self, account: UserAccount) -> impl Bundle + use<> {
-		let sign_in = self.sign_in.with_leading_slash();
-		let sign_out = self.sign_out.with_leading_slash();
+	fn view(
+		sign_in_route: FwdPath,
+		sign_out_route: FwdPath,
+		account: UserAccount,
+	) -> impl Bundle {
+		let sign_in = sign_in_route.with_leading_slash();
+		let sign_out = sign_out_route.with_leading_slash();
 		let name = account
 			.handle
 			.clone()
