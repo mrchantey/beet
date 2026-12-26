@@ -47,11 +47,15 @@
 //! [`Cell`]: super::Cell
 //! [`TerminalEvent`]: super::TerminalEvent
 mod emulator;
+#[cfg(all(test, feature = "json"))]
+mod recording;
 mod terminal_feed;
 mod terminal_modes;
 mod terminal_palette;
 
 pub use emulator::*;
+#[cfg(all(test, feature = "json"))]
+pub(crate) use recording::*;
 pub use terminal_feed::*;
 pub use terminal_modes::*;
 pub use terminal_palette::*;

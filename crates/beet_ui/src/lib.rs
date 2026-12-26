@@ -13,6 +13,8 @@ mod formats;
 mod formula;
 mod input;
 mod lexicon;
+#[cfg(feature = "pty_view")]
+mod pty_view;
 mod render;
 #[cfg(feature = "style")]
 pub mod style;
@@ -41,6 +43,8 @@ pub mod prelude {
 	pub use crate::inline_class;
 	pub use crate::input::*;
 	pub use crate::lexicon::*;
+	#[cfg(feature = "pty_view")]
+	pub use crate::pty_view::*;
 	pub use crate::render::*;
 	#[cfg(feature = "style")]
 	pub use crate::style;

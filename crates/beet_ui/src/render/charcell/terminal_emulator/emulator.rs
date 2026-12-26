@@ -7,6 +7,7 @@ use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::Column;
 use alacritty_terminal::index::Line;
+use alacritty_terminal::index::Point;
 use alacritty_terminal::term::Config;
 use alacritty_terminal::term::Osc52;
 use alacritty_terminal::term::TermDamage;
@@ -36,6 +37,20 @@ pub struct TerminalEmulator {
 	config: Config,
 	/// Whether every row is projected again, whatever the engine changed.
 	stale: bool,
+	/// The number of the primary screen's first row.
+	screen_start: u64,
+	/// What the engine's count of rows scrolled is short of it: a reflow to
+	/// fewer columns makes rows of history that never scrolled.
+	reflowed: u64,
+}
+
+/// A cell of what a [`TerminalEmulator`] holds, in reading order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Reflect)]
+pub struct TerminalPlace {
+	/// Its row's number, see [`TerminalEmulator::kept_rows`].
+	pub row: u64,
+	/// Its column.
+	pub column: u32,
 }
 
 /// What a [`TerminalEmulator`] shows.
@@ -124,6 +139,8 @@ impl TerminalEmulator {
 			palette: default(),
 			config,
 			stale: true,
+			screen_start: 0,
+			reflowed: 0,
 		}
 	}
 
@@ -155,6 +172,9 @@ impl TerminalEmulator {
 		self.stale = true;
 	}
 
+	/// The colors it shows a program's as.
+	pub fn palette(&self) -> &TerminalPalette { &self.palette }
+
 	/// The size of its cell grid.
 	pub fn size(&self) -> UVec2 {
 		UVec2::new(self.term.columns() as u32, self.term.screen_lines() as u32)
@@ -162,6 +182,63 @@ impl TerminalEmulator {
 
 	/// How many rows of history it holds.
 	pub fn history(&self) -> usize { self.term.history_size() }
+
+	/// The numbers of the rows it holds, history and screen. A row is numbered
+	/// once, from zero, and keeps its number until history lets it go, so one
+	/// remembered is found again or known to be gone. Only a new width, which
+	/// rewraps every line, moves what a number names.
+	///
+	/// The alternate screen's rows are numbered as those of the screen it
+	/// covers.
+	pub fn kept_rows(&self) -> Range<u64> {
+		self.screen_start.saturating_sub(self.history() as u64)
+			..self.screen_start + u64::from(self.size().y)
+	}
+
+	/// The number of the screen's first row.
+	pub fn screen_start(&self) -> u64 { self.screen_start }
+
+	/// The number of the row its cursor is on, shown or not.
+	pub fn cursor_row(&self) -> u64 {
+		self.screen_start + self.term.grid().cursor.point.line.0.max(0) as u64
+	}
+
+	/// What the cells from `first` to `last` say, both included: a line
+	/// wrapped over several rows whole, and the blanks ending one left out.
+	/// Rows it no longer holds say nothing.
+	pub fn text(&self, first: TerminalPlace, last: TerminalPlace) -> String {
+		let kept = self.kept_rows();
+		let first = first.max(TerminalPlace {
+			row: kept.start,
+			column: 0,
+		});
+		let last = last.min(TerminalPlace {
+			row: kept.end - 1,
+			column: u32::MAX,
+		});
+		if first > last {
+			return default();
+		}
+		let point = |place: TerminalPlace| {
+			let row = place.row as i64 - self.screen_start as i64;
+			let column = place.column.min(self.size().x - 1);
+			Point::new(Line(row as i32), Column(column as usize))
+		};
+		self.term.bounds_to_string(point(first), point(last))
+	}
+
+	/// Takes up where the engine's rows now are, but for the alternate
+	/// screen's, a grid of its own.
+	fn number_rows(&mut self) {
+		if self.term.mode().contains(TermMode::ALT_SCREEN) {
+			return;
+		}
+		let scrolled = self.term.grid().scrolled_lines() as u64;
+		self.reflowed = self
+			.reflowed
+			.max((self.history() as u64).saturating_sub(scrolled));
+		self.screen_start = scrolled + self.reflowed;
+	}
 
 	/// Reads `bytes` a program is writing now, however they are split, and
 	/// answers with what they ask for.
@@ -174,6 +251,8 @@ impl TerminalEmulator {
 		{
 			self.parser.advance(&mut self.term, part);
 			self.take_effects(&mut effects);
+			// before a later part covers the screen with the alternate one
+			self.number_rows();
 		}
 		effects
 	}
@@ -204,6 +283,7 @@ impl TerminalEmulator {
 	/// wide.
 	pub fn resize(&mut self, size: PtySize) {
 		self.term.resize(EngineSize(size));
+		self.number_rows();
 	}
 
 	/// Its cells at `rows`, the screen's first row zero and the row of
@@ -719,6 +799,50 @@ mod tests {
 		emulator.history().xpect_eq(0);
 		emulator.replay(b"\x1b[?1049l");
 		emulator.history().xpect_eq(3);
+	}
+
+	/// A row keeps its number however far it scrolls, and one history let go
+	/// of is not among those kept.
+	#[beet_core::test]
+	fn numbers_every_row_once() {
+		let mut printed = TerminalEmulator::new(size(8, 2)).with_history(3);
+		printed.kept_rows().xpect_eq(0..2);
+		for number in 0..100 {
+			printed.replay(format!("row {number}\r\n").as_bytes());
+		}
+		printed.kept_rows().xpect_eq(96..101);
+		printed.screen_start().xpect_eq(99);
+		printed.cursor_row().xpect_eq(100);
+		let place = |row, column| TerminalPlace { row, column };
+		printed.text(place(97, 4), place(98, 2)).xpect_eq("97\nrow");
+		printed.text(place(0, 0), place(96, 9)).xpect_eq("row 96");
+		printed.text(place(0, 0), place(9, 9)).xpect_eq("");
+		// a program covering the screen moves none of them
+		printed.replay(b"\x1b[?1049h");
+		printed.replay(&b"beets\r\n".repeat(50));
+		printed.kept_rows().xpect_eq(99..101);
+		printed.replay(b"\x1b[?1049l");
+		printed.kept_rows().xpect_eq(96..101);
+		// a taller screen takes rows back from history, each its own number
+		printed.resize(size(8, 4));
+		printed.kept_rows().xpect_eq(96..101);
+		printed.screen_start().xpect_eq(97);
+		// and a narrower one makes more rows than were ever printed
+		let mut narrowed = emulator(size(12, 3), "beetroot soup\r\n");
+		narrowed.resize(size(3, 1));
+		narrowed.kept_rows().xpect_eq(0..6);
+	}
+
+	/// A line wrapped over two rows is one line of text, and a wide glyph is
+	/// whole from either half.
+	#[beet_core::test]
+	fn reads_text_as_it_was_printed() {
+		let emulator = emulator(size(8, 4), "beetroot soup  \r\n甜x");
+		let place = |row, column| TerminalPlace { row, column };
+		emulator
+			.text(place(0, 4), place(2, 1))
+			.xpect_eq("root soup\n甜");
+		emulator.text(place(2, 1), place(2, 2)).xpect_eq("甜x");
 	}
 
 	#[beet_core::test]
