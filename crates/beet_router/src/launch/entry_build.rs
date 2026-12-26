@@ -651,22 +651,32 @@ pub async fn open_compiled(
 
 /// Where a source directory's package compiles to: the store's own
 /// `.beet/pds/` when the process owns the store (a directory, memory, a
-/// local replica), else an emulated PDS in memory, since a bucket or an http
-/// store is read, never written.
+/// local replica), else an emulated PDS in memory, since a store this process
+/// only reads, ie a bucket, an http store or a directory on a read-only root,
+/// is never written.
 ///
 /// ## Errors
 /// Errors when another process writes the store's `.beet/pds/`
 /// ([`PackageLoader::writable_pds`]).
 #[cfg(feature = "compile")]
 pub fn compile_pds(store: &BlobStore) -> Result<Pds> {
-	match store.id() {
-		"fs" | "memory" | "replica" => PackageLoader::writable_pds(store),
-		_ => Pds::new(EmulatorPds::new(
-			Did::parse(PackageLoader::LOCAL_DID).expect("a valid did"),
-			BlobStore::temp(),
-		))
-		.xok(),
+	if matches!(store.id(), "fs" | "memory" | "replica") {
+		match PackageLoader::writable_pds(store) {
+			Err(err)
+				if err
+					.downcast_ref::<FsError>()
+					.is_some_and(FsError::is_read_only) =>
+			{
+				info!("compiling `{}` in memory: {err}", store.describe());
+			}
+			pds => return pds,
+		}
 	}
+	Pds::new(EmulatorPds::new(
+		Did::parse(PackageLoader::LOCAL_DID).expect("a valid did"),
+		BlobStore::temp(),
+	))
+	.xok()
 }
 
 /// Load a resolved entry: link its package ([`EntryLink`]), load the secrets
@@ -1132,6 +1142,44 @@ mod test {
 	async fn build_source(world: &mut World, source: &str) -> Result<Entity> {
 		let store = test_package::store(&[("main.bsx", source)]).await;
 		load(world, ResolvedEntry::source(store, fwd_path!("main.bsx"))).await
+	}
+
+	/// A package in a directory this process may only read, ie an image's
+	/// read-only root, compiles in memory and leaves the directory as it was.
+	/// A process running as root writes there whatever its mode, so it may
+	/// keep the compiled form beside the sources.
+	#[cfg(all(feature = "compile", unix, not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn builds_an_entry_from_a_read_only_directory() {
+		use std::os::unix::fs::PermissionsExt;
+		let dir = TempDir::new().unwrap();
+		fs_ext::write(dir.join("main.bsx"), "<Router/>").unwrap();
+		let set_mode = |mode: u32| {
+			std::fs::set_permissions(
+				dir.as_str(),
+				std::fs::Permissions::from_mode(mode),
+			)
+			.unwrap();
+		};
+		set_mode(0o555);
+		let writable = fs_ext::write(dir.join("probe"), "").is_ok();
+
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let store = BlobStore::new(FsStore::new(dir.path().clone()));
+		let root = load(
+			&mut world,
+			ResolvedEntry::source(store, fwd_path!("main.bsx")),
+		)
+		.await;
+		set_mode(0o755);
+
+		world
+			.entity(root.unwrap())
+			.contains::<LinkedPackage>()
+			.xpect_true();
+		fs_ext::exists(dir.join(".beet"))
+			.unwrap()
+			.xpect_eq(writable);
 	}
 
 	/// The shared core loads an entry from any store: an in-memory store here, so
