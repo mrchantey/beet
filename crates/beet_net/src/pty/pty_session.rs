@@ -31,6 +31,10 @@ use std::sync::atomic::Ordering;
 /// the program started. Despawning it kills them at once. One whose program
 /// exited stays [`KEPT`](Self::KEPT) for a reader that was away, or until
 /// its owner ends it.
+///
+/// One another process holds is shown by a replica, the same components with
+/// a [`PtySessionProcess`] that only passes on what it is asked
+/// ([`replicate`](Self::replicate)).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(PtySessionState, PtySize)]
@@ -40,7 +44,17 @@ pub struct PtySession;
 /// kept past its session's end names nothing, in this runtime or a later
 /// one, rather than whatever was opened since.
 #[derive(
-	Debug, Clone, Copy, PartialEq, Eq, Hash, Deref, Component, Reflect,
+	Debug,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	Hash,
+	Deref,
+	Component,
+	Reflect,
+	Serialize,
+	Deserialize,
 )]
 #[component(immutable)]
 #[reflect(Component)]
@@ -77,10 +91,33 @@ pub struct PtySessionProcess {
 	command: SmolStr,
 	control: Arc<dyn PtyControl>,
 	typed: TypedSender,
-	/// Closed once the program has ended and the session says so.
-	ended: Receiver<()>,
-	/// Holds the program, ending it as it drops.
+	/// Closed once the program has ended and the session says so, `None` where
+	/// another process holds the program, which alone knows.
+	ended: Option<Receiver<()>>,
+	/// Holds the program, ending it as it drops, or the way to one held
+	/// elsewhere.
 	_task: AsyncTask,
+}
+
+/// A [`PtySession`] another process holds, for this one to show it by
+/// ([`PtySession::replicate`]).
+pub struct HeldPtySession {
+	/// What names it, there and here.
+	pub key: PtySessionKey,
+	/// Whose it is.
+	pub owner: Caller,
+	/// The command its program was started as.
+	pub command: SmolStr,
+	/// Its program's process id, where it is a process of this machine.
+	pub pid: Option<u32>,
+	/// Its terminal's size.
+	pub size: PtySize,
+	/// Its log as far as it is here, told the rest as it comes
+	/// ([`PtyLog::mirror`]).
+	pub log: PtyLog,
+	/// Asks whoever holds it for a size, which its log then tells, and for its
+	/// end.
+	pub control: Arc<dyn PtyControl>,
 }
 
 /// Types to a [`PtySession`]'s program, each write whole and in order.
@@ -94,19 +131,20 @@ struct TypedSender {
 	room: (Sender<()>, Receiver<()>),
 }
 
-/// What a [`TypedSender`] types, read by the task writing it to the program.
-struct TypedReceiver {
+/// What is typed to a [`PtySession`]'s program, read by whatever passes it on
+/// to it. Dropped, the program is typed nothing more.
+pub struct PtyTyped {
 	writes: Receiver<Bytes>,
 	waiting: Arc<AtomicUsize>,
 	room: Sender<()>,
 }
 
 impl TypedSender {
-	fn new() -> (Self, TypedReceiver) {
+	fn new() -> (Self, PtyTyped) {
 		let (sender, writes) = async_channel::unbounded();
 		let room = async_channel::bounded(1);
 		let waiting = Arc::<AtomicUsize>::default();
-		let receiver = TypedReceiver {
+		let receiver = PtyTyped {
 			writes,
 			waiting: waiting.clone(),
 			room: room.0.clone(),
@@ -155,9 +193,9 @@ impl TypedSender {
 	}
 }
 
-impl TypedReceiver {
+impl PtyTyped {
 	/// The next write, `None` once nothing can type.
-	async fn next(&self) -> Option<Bytes> {
+	pub async fn next(&self) -> Option<Bytes> {
 		let bytes = self.writes.recv().await.ok()?;
 		self.waiting.fetch_sub(bytes.len(), Ordering::AcqRel);
 		// a full channel has a wake waiting already
@@ -166,7 +204,7 @@ impl TypedReceiver {
 	}
 }
 
-impl Drop for TypedReceiver {
+impl Drop for PtyTyped {
 	fn drop(&mut self) { self.room.close(); }
 }
 
@@ -217,7 +255,7 @@ impl PtySessionProcess {
 			command,
 			control: process.control.clone(),
 			typed,
-			ended,
+			ended: Some(ended),
 			_task: entity.run_task(move |entity| {
 				Self::hold(entity, tell_end, process, receiver, ending)
 			}),
@@ -226,6 +264,10 @@ impl PtySessionProcess {
 
 	/// The program's process id, where it is a process of this machine.
 	pub fn pid(&self) -> Option<u32> { self.pid }
+
+	/// Whether another process holds the program, this session a replica of the
+	/// one there.
+	pub fn is_replica(&self) -> bool { self.ended.is_none() }
 
 	/// The command that started it.
 	pub fn command(&self) -> &SmolStr { &self.command }
@@ -259,7 +301,7 @@ impl PtySessionProcess {
 		entity: AsyncEntity,
 		mut tell_end: TellEnd,
 		process: PtyProcess,
-		typed: TypedReceiver,
+		typed: PtyTyped,
 		ending: Sender<()>,
 	) {
 		let log = tell_end.log.clone();
@@ -345,6 +387,43 @@ impl PtySession {
 		(entity.id(), key)
 	}
 
+	/// Show the session `held` by another process as one of this runtime's,
+	/// its owner's to read and work the same way: a replica. `pass_on` hands
+	/// what is typed to whoever holds it.
+	///
+	/// It lives as long as the entity does, which whoever spawned it despawns
+	/// once the session there is gone. The runtime stopping, or despawning it,
+	/// ends nothing.
+	pub fn replicate<Fut>(
+		world: &mut World,
+		held: HeldPtySession,
+		pass_on: impl 'static + Send + FnOnce(PtyTyped) -> Fut,
+	) -> Entity
+	where
+		Fut: 'static + MaybeSend + Future<Output = ()>,
+	{
+		let (typed, receiver) = TypedSender::new();
+		let mut entity = world.spawn_empty();
+		let process = PtySessionProcess {
+			pid: held.pid,
+			command: held.command,
+			control: held.control,
+			typed,
+			ended: None,
+			_task: entity.run_task(move |_| pass_on(receiver)),
+		};
+		entity
+			.insert((
+				Self,
+				held.key,
+				PtySessionOwner(held.owner),
+				held.size,
+				held.log,
+				process,
+			))
+			.id()
+	}
+
 	/// Type `bytes` to the program at `session`, waiting where it has yet to
 	/// read what was typed before.
 	///
@@ -383,10 +462,12 @@ impl PtySession {
 		{
 			return Err(Self::program_ended());
 		}
-		session
-			.get_or_else::<PtySessionProcess>()?
-			.control
-			.resize(size)?;
+		let process = session.get_or_else::<PtySessionProcess>()?;
+		process.control.resize(size)?;
+		if process.is_replica() {
+			// its log tells of it once it is
+			return OK;
+		}
 		session
 			.get_or_else::<PtyLog>()?
 			.push(PtyEvent::Resized(size));
@@ -406,9 +487,14 @@ impl PtySession {
 				(process.control.clone(), process.ended.clone())
 			})
 			.await?;
-		if !ended.is_closed() {
-			control.end().await?;
-			ended.recv().await.ok();
+		match ended {
+			// whoever holds it lets go of one that has ended too
+			None => control.end().await?,
+			Some(ended) if ended.is_closed() => {}
+			Some(ended) => {
+				control.end().await?;
+				ended.recv().await.ok();
+			}
 		}
 		// another asking to end it may have despawned it first
 		session.despawn().await.ok();
@@ -417,23 +503,33 @@ impl PtySession {
 
 	/// System: let go of each session that ended [`KEPT`](Self::KEPT) ago.
 	fn forget_ended(
-		sessions: Populated<(Entity, &PtySessionState), With<Self>>,
+		sessions: Populated<
+			(Entity, &PtySessionState, &PtySessionProcess),
+			With<Self>,
+		>,
 		mut commands: Commands,
 	) {
 		let before = Timestamp::now() - Self::KEPT;
-		for (entity, _) in sessions.iter().filter(|(_, state)| {
-			matches!(state, PtySessionState::Ended { ended, .. } if *ended < before)
+		// a replica goes with the session it is of
+		for (entity, ..) in sessions.iter().filter(|(_, state, process)| {
+			!process.is_replica()
+				&& matches!(state, PtySessionState::Ended { ended, .. } if *ended < before)
 		}) {
 			commands.entity(entity).try_despawn();
 		}
 	}
 
-	/// System: end every session as the runtime stops, before its process
+	/// System: end every session held here as the runtime stops, before its process
 	/// exits, since an exit runs no destructor.
 	fn end_all(sessions: Populated<&PtySessionProcess>) {
 		let ends = sessions
 			.iter()
-			.filter(|process| !process.ended.is_closed())
+			.filter(|process| {
+				process
+					.ended
+					.as_ref()
+					.is_some_and(|ended| !ended.is_closed())
+			})
 			.map(|process| process.control.end())
 			.collect::<Vec<_>>();
 		for ended in async_ext::block_on(async_ext::join_all(ends)) {
