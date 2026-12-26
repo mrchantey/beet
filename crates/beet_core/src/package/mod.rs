@@ -30,6 +30,8 @@
 //!   site's [`LoadRoot`] and [`Preload`]
 //! - the package meta, [`Branch`], [`SourceBranch`], [`SourceCommit`], [`EntryDocument`],
 //!   [`RootFolder`], [`EntryRuntimes`], [`EntryUserStore`] and [`TypeSchemas`], what a binary must reflect alike to read the scenes
+//! - the shapes a package names by def id, [`SchemaDefs`]: each it offers
+//!   others, a [`SchemaDef`], and each it reads of a published lexicon
 //! - the tree of a package's files, [`FolderRecord`], one folder or a part
 //!   of a large one, keyed by content, a [`Folder`] whole, and the
 //!   [`FileIndex`] a reader keeps of the tree by path
@@ -115,6 +117,8 @@ mod scene_meta;
 #[cfg(feature = "serde")]
 mod scenes;
 #[cfg(feature = "serde")]
+mod schema_def;
+#[cfg(feature = "serde")]
 mod slots;
 #[cfg(feature = "serde")]
 mod type_schemas;
@@ -164,6 +168,8 @@ pub use runtime::*;
 pub use scene_meta::*;
 #[cfg(feature = "serde")]
 pub use scenes::*;
+#[cfg(feature = "serde")]
+pub use schema_def::*;
 #[cfg(feature = "serde")]
 pub use slots::*;
 #[cfg(feature = "serde")]

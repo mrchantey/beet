@@ -102,6 +102,7 @@ it is missing `#[reflect(Component)]`"
 	/// reach is checked against: reading or writing a record's field is
 	/// reading or writing the record that holds it, so a config narrowing
 	/// components narrows the helpers with it.
+	#[cfg(feature = "serde")]
 	pub fn record(world: &mut World) -> Result<Self> {
 		let short = <Record as bevy::reflect::TypePath>::short_type_path();
 		Self::resolve(world, short)

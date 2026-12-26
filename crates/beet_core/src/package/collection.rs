@@ -517,20 +517,27 @@ impl Collections {
 		}
 	}
 
-	/// Each declared collection's lexicon, generated from its fields, those
-	/// another package or a crate's typed row table defined left to their
-	/// own publisher.
+	/// Each lexicon the package publishes: one per declared collection,
+	/// generated from its fields, and each shape of `schema_defs` a document
+	/// of the package declares, under its own def id. Those another package
+	/// or a crate's typed row table defined are left to their own publisher.
 	///
 	/// ## Errors
 	/// Errors when a field has no lexicon form.
-	pub fn lexicons(&self) -> Result<LexiconSet> {
+	pub fn lexicons(&self, schema_defs: &SchemaDefs) -> Result<LexiconSet> {
 		let mut set = LexiconSet::default();
+		for (def, schema) in schema_defs.published() {
+			set.insert_value_schema(def, schema)?;
+		}
 		for decl in self.0.iter().filter(|decl| !decl.typed) {
 			decl.insert_lexicon(&mut set)?;
 		}
 		// a def a field refers to by its id is its own publisher's
-		set.retain(|id| self.0.iter().any(|decl| decl.name == *id))
-			.xok()
+		set.retain(|id| {
+			self.0.iter().any(|decl| decl.name == *id)
+				|| schema_defs.published().any(|(def, _)| def.lexicon() == *id)
+		})
+		.xok()
 	}
 }
 
