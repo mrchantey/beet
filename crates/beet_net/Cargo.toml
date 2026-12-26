@@ -98,7 +98,13 @@ dag_cbor = ["serde", "beet_core/dag_cbor", "beet_core/rand", "dep:blake3", "dep:
 atproto = ["std", "json", "dag_cbor", "dpop", "dep:k256", "beet_core/rand", "http_signature"]
 # Hosting atproto accounts: `HostedPds`, a signed repo over a `TableStore`
 # partition, and the host's own records of them. On every target.
-pds_host = ["atproto", "password", "dep:shrike", "dep:chacha20poly1305"]
+pds_host = ["atproto", "password", "host_secret", "dep:shrike"]
+# What a package's runtime does for an account while its devices are off
+# (`BackgroundGrant`): its own sign in at their PDS, the vendors it speaks to
+# and their callbacks, each secret sealed in the account's partition.
+background = ["atproto", "host_secret"]
+# `HostSecret`, what a host seals the secrets in its tables with.
+host_secret = ["std", "json", "dpop", "http_signature", "beet_core/rand", "dep:chacha20poly1305"]
 # `PasswordVerifier`: Argon2id, then keyed with a secret its rows never hold.
 # No thread and no system library, so every target.
 password = ["std", "serde", "http_signature", "dep:argon2", "beet_core/rand"]

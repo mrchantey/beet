@@ -32,6 +32,8 @@ pub struct AtprotoSignIn {
 	handles: HandleResolver,
 	pds: Option<SmolStr>,
 	fragment: bool,
+	/// What its answer hands back, a random one where none was given.
+	state: Option<OAuthState>,
 	/// Which addresses it may be sent to, `None` for any a person's own
 	/// device may.
 	outbound: Option<Outbound>,
@@ -69,6 +71,7 @@ impl AtprotoSignIn {
 			handles: default(),
 			pds: None,
 			fragment: false,
+			state: None,
 			outbound: None,
 			present: Arc::new(|url| Box::pin(Self::open(url, false))),
 			clock: Timestamp::now,
@@ -173,9 +176,15 @@ impl AtprotoSignIn {
 		self
 	}
 
+	/// Have the answer hand back `state` rather than one of its own.
+	pub fn with_state(mut self, state: OAuthState) -> Self {
+		self.state = Some(state);
+		self
+	}
+
 	/// Be sent only where `outbound` allows, for a server signing in whoever
 	/// asks.
-	#[cfg(feature = "pds_host")]
+	#[cfg(any(feature = "pds_host", feature = "background"))]
 	pub(crate) fn with_outbound(mut self, outbound: Outbound) -> Self {
 		self.outbound = Some(outbound);
 		self
@@ -289,7 +298,10 @@ impl AtprotoSignIn {
 		};
 		let dpop_key = DpopKey::generate().await?;
 		let pkce = Pkce::new()?;
-		let state = OAuthState::new()?;
+		let state = match &self.state {
+			Some(state) => state.clone(),
+			None => OAuthState::new()?,
+		};
 		let redirect_uri = redirect_uri.into();
 		let now = (self.clock)();
 		let mut params = vec![

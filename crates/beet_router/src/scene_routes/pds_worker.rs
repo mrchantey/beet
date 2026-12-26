@@ -127,6 +127,25 @@ async fn a_runtime_keeps_records_in_objects() {
 	.await;
 }
 
+/// A runtime in a Worker works for its users while their devices are off, each
+/// one's timers and messages in an object of their own.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the Worker `just test-pds-worker` starts"]
+async fn a_runtime_works_in_objects_while_devices_are_off() {
+	runtime_records_test::background_suite(
+		RUNTIME,
+		&RecordsClient::service("localhost:8788"),
+		WORKER,
+		// where `runtime_worker.bsx` looks for it
+		&crate::prelude::callback_test::MockVendor::spawn(2586),
+		[
+			&Pds::new(worker_account("answering").await),
+			&Pds::new(worker_account("orchard").await),
+		],
+	)
+	.await;
+}
+
 /// An account's records go from a native runtime to one in a Worker and back
 /// from their copy, and the other way about.
 #[beet_core::test(timeout_ms = 120_000)]

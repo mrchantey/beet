@@ -170,7 +170,7 @@ impl AuthorizationServer {
 
 	/// [`discover`](Self::discover) for a server signing in whoever asks,
 	/// which `outbound` keeps to addresses it may be sent to.
-	pub(super) async fn discover_by(
+	pub(crate) async fn discover_by(
 		pds: &str,
 		outbound: Option<Outbound>,
 	) -> Result<Self> {

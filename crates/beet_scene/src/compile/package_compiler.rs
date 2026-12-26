@@ -1147,6 +1147,7 @@ impl PackageCompiler {
 			)?;
 			Self::copy::<Collections>(&declarations, &mut branch_body, None)?;
 			Self::copy::<SchemaDefs>(&declarations, &mut branch_body, None)?;
+			Self::copy::<Background>(&declarations, &mut branch_body, None)?;
 			let branch_ref = writer
 				.write(previous_branch, branch_body, &source.files)
 				.await?;
@@ -1167,6 +1168,7 @@ impl PackageCompiler {
 			)?;
 			Self::copy::<Collections>(&declarations, &mut package_body, None)?;
 			Self::copy::<SchemaDefs>(&declarations, &mut package_body, None)?;
+			Self::copy::<Background>(&declarations, &mut package_body, None)?;
 			if !missing.0.is_empty() {
 				package_body.insert(&missing)?;
 			}

@@ -24,7 +24,8 @@ use std::collections::VecDeque;
 ///
 /// ## More than one world
 /// A host may stand several, ie a Worker's and the one its Durable Objects
-/// run their actions in, under these rules:
+/// run their actions in, or a role's own where one is held long
+/// ([`FetchSlot::with_worlds`]), under these rules:
 /// - **A world is a disposable copy of a release.** Anything two worlds must
 ///   agree on lives in a store both reach, never in a world: an
 ///   `<InMemoryTableStore/>` declared by the entry is a different store in
@@ -76,6 +77,12 @@ pub struct FetchWorld {
 /// Worker's, and its objects' apart from it) keeps two slots, so a request
 /// holding one never waits on the other.
 ///
+/// A request may be answered only once another has been, ie a PDS passing one
+/// on to a runtime that reads from that PDS to answer it, so a host that waits
+/// on what may call it back holds several worlds
+/// ([`with_worlds`](Self::with_worlds)): where every turn has lasted
+/// [`LONG`](Self::LONG) the next is given one of its own.
+///
 /// Turns are granted in arrival order to requests that prove they are
 /// alive by polling on their own timers, never by a drop: a host may
 /// abandon a request's future without dropping it, as a Worker does a
@@ -117,7 +124,9 @@ pub struct FetchSlot {
 	/// How long a waiter or a turn may go unheard before it is presumed
 	/// abandoned.
 	stale: Duration,
-	/// The world, the turn holding it and the requests waiting.
+	/// The most worlds held at once.
+	worlds: usize,
+	/// The worlds, the turns holding them and the requests waiting.
 	state: std::sync::Mutex<SlotState>,
 }
 
@@ -126,6 +135,11 @@ impl FetchSlot {
 	/// abandoned: longer than any stretch a busy single threaded host runs
 	/// one request without yielding, so a live request is never passed over.
 	pub const STALE: Duration = Duration::from_secs(10);
+
+	/// How long a turn lasts before the next is given a world of its own,
+	/// where the slot holds several: longer than an answer usually takes, so a
+	/// burst of requests builds none it did not need.
+	pub const LONG: Duration = Duration::from_millis(250);
 
 	/// How often [`lock`](Self::lock) polls for its turn.
 	pub const INTERVAL: Duration = Duration::from_millis(1);
@@ -137,14 +151,24 @@ impl FetchSlot {
 	pub const fn with_stale(stale: Duration) -> Self {
 		Self {
 			stale,
+			worlds: 1,
 			state: std::sync::Mutex::new(SlotState {
-				world: None,
-				held: None,
+				idle: Vec::new(),
+				held: Vec::new(),
 				generation: 0,
 				next_ticket: 0,
 				waiting: VecDeque::new(),
 			}),
 		}
+	}
+
+	/// Hold up to `worlds` at once, each past the first built where every one
+	/// before it has been held for [`LONG`](Self::LONG). For a host whose
+	/// worlds are copies of one release, never one whose world is told what no
+	/// other is ([`FetchWorld::land_account`]).
+	pub const fn with_worlds(mut self, worlds: usize) -> Self {
+		self.worlds = worlds;
+		self
 	}
 
 	/// Wait for a turn with the slot's world, polled every
@@ -171,7 +195,7 @@ impl FetchSlot {
 		}
 	}
 
-	/// The turn for `ticket` if it is next and the world is free, having
+	/// The turn for `ticket` if it is next and a world is free or due it, having
 	/// passed over whatever ahead of it went unheard.
 	fn try_turn(&self, ticket: u64) -> Option<FetchTurn<'_>> {
 		let now = Instant::now();
@@ -186,17 +210,23 @@ impl FetchSlot {
 				waiter.heard = now;
 			}
 		}
-		if state.held.is_some() || state.waiting.front()?.ticket != ticket {
+		if state.waiting.front()?.ticket != ticket
+			|| !state.has_turn(now, self.worlds)
+		{
 			return None;
 		}
 		state.waiting.pop_front();
 		state.generation += 1;
 		let generation = state.generation;
-		state.held = Some(now);
+		state.held.push(HeldTurn {
+			generation,
+			began: now,
+			beat: now,
+		});
 		Some(FetchTurn {
 			slot: self,
 			generation,
-			world: state.world.take(),
+			world: state.idle.pop(),
 		})
 	}
 
@@ -207,10 +237,10 @@ impl FetchSlot {
 
 /// What a [`FetchSlot`] holds between and during turns.
 struct SlotState {
-	/// The world, while no turn holds it.
-	world: Option<SendWrapper<FetchWorld>>,
-	/// When the turn holding the world last beat, `None` while none does.
-	held: Option<Instant>,
+	/// The worlds no turn holds.
+	idle: Vec<SendWrapper<FetchWorld>>,
+	/// The turns, each holding a world or building one.
+	held: Vec<HeldTurn>,
 	/// The turn granted last, so a turn taken over releases nothing.
 	generation: u64,
 	/// The ticket handed out next.
@@ -231,20 +261,42 @@ impl SlotState {
 		ticket
 	}
 
-	/// Pass over every waiter and the turn unheard for `stale`.
+	/// Whether a turn may begin: a world is free, none stands yet, or all have
+	/// been held long and fewer than `worlds` do.
+	fn has_turn(&self, now: Instant, worlds: usize) -> bool {
+		!self.idle.is_empty()
+			|| self.held.is_empty()
+			|| (self.held.len() < worlds
+				&& self.held.iter().all(|turn| {
+					now.saturating_duration_since(turn.began) >= FetchSlot::LONG
+				}))
+	}
+
+	/// The turn of `generation`, `None` once it was taken over.
+	fn turn_mut(&mut self, generation: u64) -> Option<&mut HeldTurn> {
+		self.held
+			.iter_mut()
+			.find(|turn| turn.generation == generation)
+	}
+
+	/// Pass over every waiter and turn unheard for `stale`, a turn's world lost
+	/// with it.
 	fn forget_stale(&mut self, now: Instant, stale: Duration) {
 		self.waiting.retain(|waiter| {
 			now.saturating_duration_since(waiter.heard) < stale
 		});
-		if self
-			.held
-			.is_some_and(|beat| now.saturating_duration_since(beat) >= stale)
-		{
-			// its world is lost with it: the next turn builds another
-			self.held = None;
-			self.generation += 1;
-		}
+		self.held
+			.retain(|turn| now.saturating_duration_since(turn.beat) < stale);
 	}
+}
+
+/// A [`FetchTurn`] not yet over.
+struct HeldTurn {
+	generation: u64,
+	/// When it was granted.
+	began: Instant,
+	/// When it last beat.
+	beat: Instant,
 }
 
 /// A place in a [`FetchSlot`]'s queue, left as it drops, on its turn or
@@ -323,10 +375,10 @@ impl<'a> FetchTurn<'a> {
 impl Drop for FetchTurn<'_> {
 	fn drop(&mut self) {
 		let mut state = self.slot.state();
-		// a turn taken over drops its world, the slot's being another's
-		if state.generation == self.generation {
-			state.held = None;
-			state.world = self.world.take();
+		// a turn taken over drops its world, the slot having given it up
+		if state.turn_mut(self.generation).is_some() {
+			state.held.retain(|turn| turn.generation != self.generation);
+			state.idle.extend(self.world.take());
 		}
 	}
 }
@@ -354,10 +406,8 @@ impl Heartbeat<'_> {
 	}
 
 	fn beat(&self) {
-		let mut state = self.slot.state();
-
-		if state.generation == self.generation && state.held.is_some() {
-			state.held = Some(Instant::now());
+		if let Some(turn) = self.slot.state().turn_mut(self.generation) {
+			turn.beat = Instant::now();
 		}
 	}
 }
@@ -746,6 +796,29 @@ mod test {
 		order.into_inner().xpect_eq(vec!["first", "second"]);
 	}
 
+	/// A request answered only once another has been is no deadlock where the
+	/// slot holds several worlds: a turn lasting long lets the next begin, no
+	/// more of them than the slot holds, and a short one lets none.
+	#[beet_core::test]
+	async fn a_long_turn_lets_another_begin() {
+		let next = async |slot: &FetchSlot, within: Duration| {
+			async_ext::timeout(within, slot.lock()).await.is_ok()
+		};
+		let slot = FetchSlot::new().with_worlds(2);
+		let first = slot.lock().await;
+		next(&slot, FetchSlot::LONG / 5).await.xpect_false();
+		let second = first.heartbeat().during(slot.lock()).await;
+		// both are held long, and no third is stood
+		next(&slot, FetchSlot::LONG * 2).await.xpect_false();
+		drop(first);
+		next(&slot, FetchSlot::LONG / 5).await.xpect_true();
+		drop(second);
+
+		let alone = FetchSlot::new();
+		let _held = alone.lock().await;
+		next(&alone, FetchSlot::LONG * 2).await.xpect_false();
+	}
+
 	/// A request cancelled while it waits leaves the queue, so the next
 	/// still has its turn.
 	#[beet_core::test]
@@ -812,7 +885,7 @@ mod test {
 	async fn a_beating_turn_keeps_its_world() {
 		let slot = FetchSlot::new();
 		let turn = slot.lock().await;
-		let heard = || slot.state().held.unwrap();
+		let heard = || slot.state().held[0].beat;
 		let granted = heard();
 		// work that ends only once the turn is heard again
 		let work = async {
@@ -827,7 +900,7 @@ mod test {
 		// a turn silent since it was granted would be forgotten here
 		let mut state = slot.state();
 		state.forget_stale(granted + FetchSlot::STALE, FetchSlot::STALE);
-		state.held.is_some().xpect_true();
+		state.held.is_empty().xpect_false();
 	}
 
 	/// A turn taken over returns nothing as it ends: the slot is the newer

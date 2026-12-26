@@ -301,6 +301,10 @@ pub struct OAuthConfidential {
 	site: SmolStr,
 	key_id: SmolStr,
 	key: SmolStr,
+	/// Where the site serves its metadata and takes its consent, the usual two
+	/// where not said.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pages: Option<(SmolStr, SmolStr)>,
 }
 
 impl core::fmt::Debug for OAuthConfidential {
@@ -336,18 +340,35 @@ impl OAuthConfidential {
 			site: site.as_ref().trim_end_matches('/').into(),
 			key_id: key_id.into(),
 			key: key.secret(),
+			pages: None,
 		}
+	}
+
+	/// This client with its metadata and its callback at `pages` rather than
+	/// the usual two, ie beside another of the same site.
+	pub fn with_pages(mut self, pages: (&str, &str)) -> Self {
+		self.pages = Some((pages.0.into(), pages.1.into()));
+		self
+	}
+
+	fn pages(&self) -> (&str, &str) {
+		self.pages.as_ref().map_or(
+			(Self::METADATA_PATH, Self::CALLBACK_PATH),
+			|(metadata, callback)| (metadata, callback),
+		)
 	}
 
 	/// The site serving the client, its https origin.
 	pub fn site(&self) -> &str { &self.site }
 
 	/// The client id, the metadata document's url.
-	pub fn client_id(&self) -> String { Self::client_id_of(&self.site) }
+	pub fn client_id(&self) -> String {
+		format!("{}{}", self.site, self.pages().0)
+	}
 
 	/// The redirect the consent lands on.
 	pub fn redirect_uri(&self) -> String {
-		format!("{}{}", self.site, Self::CALLBACK_PATH)
+		format!("{}{}", self.site, self.pages().1)
 	}
 
 	/// The client key.
@@ -367,14 +388,23 @@ impl OAuthConfidential {
 	/// named `name` asking for `scope`, naming the public key set `keys`
 	/// ([`public_keys`](Self::public_keys)).
 	pub fn metadata(site: &str, name: &str, scope: &str, keys: Value) -> Value {
+		let pages = (Self::METADATA_PATH, Self::CALLBACK_PATH);
+		Self::metadata_of_pages(site, pages, name, scope, keys)
+	}
+
+	/// [`metadata`](Self::metadata) of a client at `pages`, see
+	/// [`with_pages`](Self::with_pages).
+	pub fn metadata_of_pages(
+		site: &str,
+		pages: (&str, &str),
+		name: &str,
+		scope: &str,
+		keys: Value,
+	) -> Value {
 		AtprotoClient::metadata(
 			site,
-			Self::METADATA_PATH,
-			[format!(
-				"{}{}",
-				site.trim_end_matches('/'),
-				Self::CALLBACK_PATH
-			)],
+			pages.0,
+			[format!("{}{}", site.trim_end_matches('/'), pages.1)],
 			name,
 			scope,
 			[
@@ -383,10 +413,6 @@ impl OAuthConfidential {
 				("jwks", keys),
 			],
 		)
-	}
-
-	fn client_id_of(site: &str) -> String {
-		format!("{}{}", site.trim_end_matches('/'), Self::METADATA_PATH)
 	}
 
 	/// The client assertion for `server` at `now`: a JWT signed by the
