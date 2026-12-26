@@ -2535,7 +2535,11 @@ mod test {
 		SceneLayers::refresh(&mut world);
 		settle(&mut world).await;
 		world.entity(blue).contains::<RecordFailure>().xpect_false();
-		world.resource::<RecordFailures>().found().is_empty().xpect_true();
+		world
+			.resource::<RecordFailures>()
+			.found()
+			.is_empty()
+			.xpect_true();
 		world.entity(blue).contains::<OpenRow>().xpect_true();
 		edited(&mut world).xpect_eq(Value::str("navy"));
 

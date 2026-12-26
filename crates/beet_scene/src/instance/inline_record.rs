@@ -323,15 +323,15 @@ impl LayeredRecord {
 			.filter(|(_, _, _, layered)| layered.loaded)
 			.filter_map(|(entity, record, default, layered)| {
 				let id = record.id.clone()?;
-				(!layered.in_draft(&id) && filter(&id, &layered)).then(
-					|| ShownRecord {
+				(!layered.in_draft(&id) && filter(&id, &layered)).then(|| {
+					ShownRecord {
 						entity,
 						id,
 						default: default.0.clone(),
 						records: layered.records.clone(),
 						since: layered.last_changed(),
-					},
-				)
+					}
+				})
 			})
 			.collect()
 	}
