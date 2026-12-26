@@ -49,6 +49,7 @@ impl HostedPds {
 	///
 	/// [`missing_blobs`]: Self::missing_blobs
 	pub async fn import(&self, archive: &[u8]) -> Result {
+		self.check_bringer()?;
 		let archive = RepoCar::read(archive)?;
 		if archive.commit.did != self.did {
 			bevybail!(
@@ -147,6 +148,7 @@ impl HostedPds {
 	/// here: its policy, whom it lists and its writer set. Each repo in it
 	/// follows on its own ([`import_repo`](Self::import_repo)).
 	pub async fn import_space(&self, archive: &SpaceMetaArchive) -> Result {
+		self.check_bringer()?;
 		let space = self.scoped_space("import a space")?;
 		if &archive.space != space || space.authority != self.did {
 			return Err(PdsRefusal::new(
@@ -196,6 +198,21 @@ impl HostedPds {
 			.await
 	}
 
+	/// Refuse an archive a member brings acting as the group the account is:
+	/// it replaces whatever it names whole, past every check of what they may
+	/// give, and a group [moves](PdsHost::receive_group) by another way.
+	fn check_bringer(&self) -> Result {
+		match &self.approver {
+			Some(_) => Err(PdsRefusal::forbidden(
+				"NotAuthorized",
+				"nobody brings an archive as a group: it moves here whole, or \
+				 its records are written",
+			)
+			.into()),
+			None => OK,
+		}
+	}
+
 	/// Refuse `records`, the authority's own of a space the account created,
 	/// where they publish a policy the space is not under.
 	async fn check_published(&self, records: &[ArchiveRecord]) -> Result {
@@ -237,6 +254,7 @@ impl HostedPds {
 		commit: &SpaceCommit,
 		records: Vec<ArchiveRecord>,
 	) -> Result {
+		self.check_bringer()?;
 		let space = self.scoped_space("import a space's repo")?.clone();
 		commit.check(self.scope.repo(&self.did), &space)?;
 		RepoDuties::check_archive(self.describe(), commit, &records)?;

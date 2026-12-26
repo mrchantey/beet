@@ -60,6 +60,8 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	app.install(CargoFeature::<ControlsPlugin>::new("controls"));
 	#[cfg(feature = "editors")]
 	app.install(CargoFeature::<EditorsPlugin>::new("editors"));
+	#[cfg(feature = "groups")]
+	app.install(CargoFeature::<GroupsPlugin>::new("groups"));
 	#[cfg(all(
 		feature = "net",
 		feature = "syntax_highlighting",
@@ -207,13 +209,22 @@ impl Plugin for ControlsPlugin {
 		// a list of records' row labels and its delete's undo
 		#[cfg(feature = "scene")]
 		app.install_types::<super::record_list::RecordListPlugin>();
-		// a page's user joining, leaving and seeing who is in a group
-		#[cfg(feature = "scene")]
-		app.install_types::<super::group_controls::GroupControlsPlugin>();
-		// a page's user reporting what a group's members write, and its
-		// moderators answering
-		#[cfg(feature = "scene")]
-		app.install_types::<super::moderation_controls::ModerationControlsPlugin>();
+	}
+}
+
+/// Registers a page's user being in a group, and moderating it: the `groups`
+/// widgets.
+#[cfg(feature = "scene")]
+#[derive(Default)]
+pub struct GroupsPlugin;
+
+#[cfg(feature = "scene")]
+impl Plugin for GroupsPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<(
+			super::group_controls::GroupControlsPlugin,
+			super::moderation_controls::ModerationControlsPlugin,
+		)>();
 	}
 }
 
@@ -247,5 +258,34 @@ impl Plugin for EditorsPlugin {
 			.global_mut()
 			.get_or_init::<RuleSet>()
 			.extend_rules(super::designer::style::designer_rules());
+	}
+}
+
+#[cfg(all(test, feature = "widgets"))]
+mod test {
+	use beet_core::prelude::*;
+
+	/// A runtime derived from its documents holds a family of widgets by what
+	/// they name, so a page with a field carries no moderation.
+	#[beet_core::test]
+	fn a_widget_names_its_family() {
+		let mut app = App::new();
+		app.add_plugins(super::widget_plugin);
+		let registry = app.world().resource::<AppTypeRegistry>().read();
+		let feature = |name: &str| {
+			let registration = registry.get_with_short_type_path(name).unwrap();
+			ReflectCargoFeature::feature_of(&registry, registration.type_id())
+		};
+		for (widget, family) in [
+			("Sidebar", Some("chrome")),
+			("TextField", Some("controls")),
+			("SceneEditor", Some("editors")),
+			("GroupMembership", Some("groups")),
+			("ReportControl", Some("groups")),
+			("ModerationQueue", Some("groups")),
+			("IconButton", None),
+		] {
+			feature(widget).xpect_eq(family);
+		}
 	}
 }

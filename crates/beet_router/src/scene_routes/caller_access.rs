@@ -1,4 +1,4 @@
-//! [`CallerStanding`]: what the caller of a package's records is in the
+//! [`CallerAccessResolver`]: what the caller of a package's records is in the
 //! package's space.
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -11,22 +11,22 @@ use beet_scene::prelude::*;
 /// read, where the server has a homepage and serves `<SpaceSyncRoutes/>`, so
 /// a role given or taken holds at the next call; elsewhere, a Worker among
 /// them, within [`SpaceMembers::BOUND`].
-pub(crate) struct CallerStanding;
+pub(crate) struct CallerAccessResolver;
 
-impl CallerStanding {
+impl CallerAccessResolver {
 	/// What `caller` is in `space`, an anonymous one and the package's own
 	/// process nothing.
 	///
 	/// ## Errors
 	/// Errors where the package's tables fail; its space's host failing is
-	/// [`MemberStanding::Unread`].
+	/// [`CallerAccess::Unread`].
 	pub async fn resolve(
 		space: &SpaceMembers,
 		caller: &Caller,
-	) -> Result<MemberStanding> {
+	) -> Result<CallerAccess> {
 		match caller.did() {
-			Some(did) => space.standing(did).await,
-			None => MemberStanding::None.xok(),
+			Some(did) => space.access(did).await,
+			None => CallerAccess::None.xok(),
 		}
 	}
 
