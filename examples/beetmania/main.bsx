@@ -91,7 +91,7 @@ repo, declared by its homepage's frontmatter (`routes/index.mdx`,
 `[StandardSitePub]`) and named and described by it, each listed folder index
 inside it announced by its own description and `created`, the recipes and
 the sixteen varieties threading their announcements under their folder's, the
-varieties all dated one day so their posts fall a second apart, one document
+varieties all dated one day so their posts fall a second apart, the blog's dated the day they go out, one document
 per dated page, ie each post of the blog, the Beetmania Almanac, each document's `content`
 the post as a beet scene (`org.beet.scene#body`) and its `links` the scene
 record the post compiled into (`org.beet.scene#link`). `beetlover.beet.org` is a

@@ -14,7 +14,10 @@ document title binds to it).
 The `{FrontmatterBody{..}}` beside it opens the page with its title and
 description: a folder's index takes only its own declaration, never the blog
 route's article opening, its `created` dating the folder's own announcement.
+
+The `{FolderMeta{..}}` dates each post's announcement the day it goes out, so a
+post from the backfill is news to its readers, its page keeping its `created`.
 -->
-<Entity {DocMeta{title: "The Full Moon Harvest", description: "A space for beet updates and thoughts about person-centered software.", created: "2025-07-11"}} {RouteMeta{sidebar_label: "Blog", order: 1, expanded: true}} {FrontmatterBody{title: true, description: true}}>
+<Entity {DocMeta{title: "The Full Moon Harvest", description: "A space for beet updates and thoughts about person-centered software.", created: "2025-07-11"}} {RouteMeta{sidebar_label: "Blog", order: 1, expanded: true}} {FolderMeta{announce_date: AnnounceDate::Posted}} {FrontmatterBody{title: true, description: true}}>
 	<FolderIndex sort="order desc"/>
 </Entity>

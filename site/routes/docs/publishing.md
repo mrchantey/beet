@@ -58,9 +58,23 @@ A thread syndicates less than a top-level post: a reply reaches its thread's rea
 
 ## Announcements converge
 
-An announcement is what its page says. Its text is the page's description, its links, mentions and hashtags made live; its `createdAt` is the page's `created`; its link card carries the page's url, title, description and social card. Every run compares each announcement with what its page now implies and rewrites any that differ in place, `createdAt` and its thread included, since the author is in charge of when a thing was written. Naming it is only needed for its first announcement.
+An announcement is what its page says. Its text is the page's description, its links, mentions and hashtags made live; its `createdAt` is the page's `created`, or when it was posted where [its folder says so](#what-dates-an-announcement); its link card carries the page's url, title, description and social card. Every run compares each announcement with what its page now implies and rewrites any that differ in place, `createdAt` and its thread included, since the author is in charge of what a page says. Naming it is only needed for its first announcement.
 
 Bluesky's AppView ignores an edited post, so the app goes on showing the post as first indexed: the repo is accurate, the app is not. `--reannounce=<name>` deletes an announcement and posts it afresh at what its page now implies, its thread's replies with it, for a change the app must show. Its replies, reposts and likes go with the old post.
+
+## What dates an announcement
+
+An AppView places a post in a feed by its date, so the date decides whether an old page goes out as history or as news. A folder's index says which for each item in it:
+
+```toml
+[FolderMeta]
+announce_date = "posted"
+```
+
+- **`created`**, the default, dates an announcement when its page was written. A back catalog, ie talks or a career, fills in an account's past: an old item reaches no follower's timeline, is labeled archived, and is never reposted.
+- **`posted`** dates it when it went out, however old the page. A blog's posts are news the day they are announced, so they reach followers and are reposted. The page keeps its own `created`, and so does its document.
+
+The date a post went out is read from its record key, which is minted as it is posted, so nothing else stores it and every later run dates it the same. A folder that starts to declare `posted` has its earlier announcements corrected in the repo by the next run, and `--reannounce` posts afresh one the app shows at its old date. The folder's own announcement is an item of the folder above, and is dated as that one declares.
 
 ## Dates on the same day
 
@@ -80,13 +94,13 @@ A publication that moves to a folder above its own, ie a blog folded into its si
 
 ## The archived badge
 
-Bluesky's app labels a post archived when its `createdAt` is more than a day before the AppView indexed it ([social-app, `PostThreadItem.tsx`](https://github.com/bluesky-social/social-app/blob/6471e809aa28f0319bde4aa1f362679e3723d298/src/view/com/post-thread/PostThreadItem.tsx#L779-L781)). Since an announcement is dated its page's `created`, a post about a page written last year is honestly labeled archived, which suits a back catalog.
+Bluesky's app labels a post archived when its `createdAt` is more than a day before the AppView indexed it ([social-app, `PostThreadItem.tsx`](https://github.com/bluesky-social/social-app/blob/6471e809aa28f0319bde4aa1f362679e3723d298/src/view/com/post-thread/PostThreadItem.tsx#L779-L781)). An announcement dated its page's `created` about a page written last year is honestly labeled archived, which suits a back catalog. One dated as `posted` never is.
 
 The accident to avoid is the current post whose `created` is a stale UTC day, ie yesterday's date written in a timezone ahead of UTC. A first announcement dated more than 23 hours and less than 48 hours ago is refused, the message naming the UTC day to write instead. Pass `--allow-recent-archive` to mean it. Anything older is taken as an intended archive, and an edit is never refused, the AppView ignoring it.
 
 ## Reference
 
 - `site/main.bsx`, "The publication", lists the verbs and what each writes.
-- `FolderMeta` declares `threaded_announce`, beside `DocMeta` and `RouteMeta` in the [router crate](/docs/crates/beet_router)'s metadata.
+- `FolderMeta` declares `threaded_announce` and `announce_date`, beside `DocMeta` and `RouteMeta` in the [router crate](/docs/crates/beet_router)'s metadata.
 - An account with `auto_repost` reposts every announcement crediting it as an author, except those of a publication nested in one it publishes, so a folder published from its own account is never syndicated by the site around it. A backfill, an announcement dated more than 23 hours before the run, is never reposted, since a repost is dated when made and would surface it in followers' timelines as news; a repost it already has stays.
 - The [router crate](/docs/crates/beet_router) declares `<StandardSite/>` and the publish steps.
