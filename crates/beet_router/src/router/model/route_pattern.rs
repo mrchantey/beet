@@ -502,8 +502,8 @@ mod test {
 	fn build_error(bundle: impl Bundle) -> String {
 		let mut world = router_world();
 		RaisedErrors::record(&mut world);
-		let router = world.spawn((Router, bundle)).flush();
-		rebuild_error(&mut world, router)
+		world.spawn((Router, bundle)).flush();
+		RaisedErrors::take_one()
 	}
 
 	/// The error a build of `markup` under a router raises.
@@ -514,30 +514,15 @@ mod test {
 		let registry = world.resource::<AppTypeRegistry>().clone();
 		registry.write().register::<ReadName>();
 		registry.write().register::<SelfMounted>();
-		let router = world.spawn(Router).id();
 		ParseContext::new(
-			&mut world.entity_mut(router),
-			&MediaBytes::new_bsx(markup),
+			&mut world.spawn_empty(),
+			&MediaBytes::new_bsx(format!("<Router>\n{markup}</Router>")),
 		)
 		.with_path(FwdPath::new("main.bsx").unwrap())
 		.parse()
 		.unwrap();
 		world.flush();
-		rebuild_error(&mut world, router)
-	}
-
-	/// The error rebuilding the tree of `router` raises, those its own
-	/// observers raised as it was spawned taken as the same fault.
-	fn rebuild_error(world: &mut World, router: Entity) -> String {
-		RaisedErrors::take().is_empty().xpect_false();
-		world
-			.run_system_cached_with::<_, Result, _, _>(
-				RouteTree::rebuild,
-				router,
-			)
-			.unwrap()
-			.unwrap_err()
-			.to_string()
+		RaisedErrors::take_one()
 	}
 
 	/// Requires a path, and names its own.
@@ -830,16 +815,16 @@ mod test {
 		for (markup, whose) in [
 			(
 				r#"<Route path="get/:name" {ReadName}/>"#,
-				"the path `get/:name` of `<Route>` at main.bsx:1:1",
+				"the path `get/:name` of `<Route>` at main.bsx:2:1",
 			),
 			// the scene's path stands over the one the component requires
 			(
 				r#"<Route path="read/:name" {SelfMounted} {ReadName}/>"#,
-				"the path `read/:name` of `<Route>` at main.bsx:1:1",
+				"the path `read/:name` of `<Route>` at main.bsx:2:1",
 			),
 			(
 				"<SelfMounted {ReadName}/>",
-				"the path `get/:name` of `<SelfMounted>` at main.bsx:1:1",
+				"the path `get/:name` of `<SelfMounted>` at main.bsx:2:1",
 			),
 		] {
 			markup_error(markup).xpect_contains(whose);
@@ -868,7 +853,7 @@ mod test {
 			.with_capturable(["name".into()]),
 		);
 		world.flush();
-		rebuild_error(&mut world, router)
+		RaisedErrors::take_one()
 			.xpect_contains("captures `name`, which `RequestProps`")
 			.xpect_contains("takes as a flag");
 	}
@@ -891,7 +876,7 @@ mod test {
 		)])
 		.xpect_contains("NameStep")
 		.xpect_contains("captures as `*name`")
-		.xpect_contains("`PathPartial::new(\"run/*name\")`");
+		.xpect_contains("which the path `run/*name` of ");
 		let mut world = router_world();
 		let router = world
 			.spawn((Router, children![(

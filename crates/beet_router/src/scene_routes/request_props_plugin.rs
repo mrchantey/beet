@@ -610,22 +610,11 @@ mod test {
 	#[beet_core::test]
 	async fn a_capture_an_input_cannot_read_is_refused() {
 		serve_at("card/*count").await;
-		raised()
+		RaisedErrors::take_one()
 			.xpect_contains(
 				"`*count` from the path `card/*count` of `<Route>` at main.bsx:1:9",
 			)
 			.xpect_contains("supplies an input of `RequestProps`");
-	}
-
-	/// The one distinct error the last load raised.
-	fn raised() -> String {
-		let mut raised = RaisedErrors::take()
-			.into_iter()
-			.map(|fault| fault.to_string())
-			.collect::<Vec<_>>();
-		raised.dedup();
-		raised.len().xpect_eq(1);
-		raised.pop().unwrap()
 	}
 
 	#[beet_core::test]

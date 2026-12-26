@@ -1284,13 +1284,20 @@ mod test {
 <Route path="package" {ServePackage}/>
 <Route path="run" {ExchangeSequence}><Status/></Route>
 <Route path="hidden" {(ServePackage, RouteHidden)}/>
-<entity #audits {Group}><Status/></entity>
-<Route path="audit" {RunGroup{group: #audits}}/>
-<entity #orphans {Group}><Status/></entity>"#,
+<Entity {Group}><Status/></Entity>"#,
 			),
 		)
 		.parse()
 		.unwrap();
+		let audits = world
+			.spawn((ChildOf(router), Group, children![Status]))
+			.id();
+		world.spawn((
+			ChildOf(router),
+			PathPartial::new("audit"),
+			ExchangeGroup::default(),
+			RunGroup::<Request, Response>::new(audits),
+		));
 		world.flush();
 		let report = check(&mut world, router).await;
 		report
@@ -1307,10 +1314,12 @@ mod test {
 					.and_then(|position| position.line_col)
 					.unwrap()
 					.line;
-				(tag, line)
+				(line, tag)
 			})
+			.collect::<BTreeMap<_, _>>()
+			.into_iter()
 			.collect::<Vec<_>>()
-			.xpect_eq(vec![("<ServePackage>", 2), ("<Status>", 8)]);
+			.xpect_eq(vec![(2, "<ServePackage>"), (6, "<Status>")]);
 	}
 
 	/// A scene body naming a component this binary never registered spawns its

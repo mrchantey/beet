@@ -59,9 +59,10 @@ pub fn ExtensionAccount(
 	/// The path of the scene's [`EndSignIn`].
 	#[prop(required)]
 	sign_out_route: FwdPath,
-	accounts: Query<&UserAccount, With<IsGlobal>>,
+	entity: Entity,
+	accounts: AncestorQuery<&'static UserAccount>,
 ) -> impl Bundle {
-	let account = accounts.single().cloned().unwrap_or_default();
+	let account = accounts.get(entity).cloned().unwrap_or_default();
 	ExtensionAccount::view(sign_in_route, sign_out_route, account)
 }
 
@@ -79,7 +80,7 @@ impl ExtensionAccount {
 			.or(account.did.map(|did| did.as_str().into()));
 		let visitor = name.is_none().then(|| {
 			rsx! {
-				<form method="post" action={sign_in}>
+				<form method="post" action=sign_in>
 					<input
 						name="account"
 						placeholder="you.example.com"
@@ -93,7 +94,7 @@ impl ExtensionAccount {
 		let user = name.map(|name| {
 			let name = name.to_string();
 			rsx! {
-				<form method="post" action={sign_out}>
+				<form method="post" action=sign_out>
 					<span>"Signed in as "<strong>{name}</strong></span>
 					<button {Classes::new([classes::BTN, classes::BTN_OUTLINED])}>"Sign out"</button>
 				</form>

@@ -15,14 +15,15 @@ pub fn DebuggerSwitch(
 	#[prop(required)]
 	start_debugger_route: FwdPath,
 ) -> impl Bundle {
-	DebuggerSwitch::is_stopped().then(|| {
-		rsx! {
+	match DebuggerSwitch::is_stopped() {
+		true => rsx! {
 			<form method="post" action={start_debugger_route.with_leading_slash()}>
 				<p>"You stopped this extension's debugger. It carries on without what the debugger gave it."</p>
 				<button {Classes::new([classes::BTN, classes::BTN_OUTLINED])}>"Start it again"</button>
 			</form>
-		}
-	})
+		},
+		false => rsx! {},
+	}
 }
 
 impl DebuggerSwitch {
