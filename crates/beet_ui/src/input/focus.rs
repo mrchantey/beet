@@ -319,8 +319,7 @@ fn clear_focus_start(
 fn step_focus(
 	ev: On<crate::prelude::IntentEdge>,
 	focusables: Query<Entity, With<Focusable>>,
-	children: Query<&Children>,
-	parents: Query<&ChildOf>,
+	tree: RenderTreeQuery,
 	layouts: LayoutQuery,
 	surfaces: SurfaceQuery,
 	focused: Query<Entity, With<Focus>>,
@@ -335,11 +334,11 @@ fn step_focus(
 	let Some(surface) = surfaces.surface_of(ev.entity) else {
 		return;
 	};
-	// the focusables on this surface, in document order.
-	let order = focusables_in_order(&focusables, &children, &parents, &layouts)
-		.into_iter()
+	let shown = focusables
+		.iter()
 		.filter(|entity| surfaces.matches(*entity, surface))
-		.collect::<Vec<_>>();
+		.collect();
+	let order = focusables_in_order(shown, surface, &tree, &layouts);
 	if order.is_empty() {
 		return;
 	}
@@ -395,34 +394,35 @@ cfg_if! {
 	}
 }
 
-/// The focusables in document (tree pre-order) order, roots sorted by entity for
-/// stability. A focusable with no [`ChildOf`] is its own root. A subtree removed
-/// from layout is skipped whole: it has no rect, so focus there would be
+/// `focusables`, each of `surface`, in the order they are rendered: a page shown
+/// in another by a [`Portal`](crate::prelude::Portal) where it is shown. A subtree
+/// removed from layout is skipped whole: it has no rect, so focus there would be
 /// invisible and activating it would press an element nobody can see.
 #[cfg(feature = "serde")]
 fn focusables_in_order(
-	focusables: &Query<Entity, With<Focusable>>,
-	children: &Query<&Children>,
-	parents: &Query<&ChildOf>,
+	focusables: HashSet<Entity>,
+	surface: Entity,
+	tree: &RenderTreeQuery,
 	layouts: &LayoutQuery,
 ) -> Vec<Entity> {
-	let is_focusable: HashSet<Entity> = focusables.iter().collect();
-	// roots: ancestors-most entity of each focusable (walk up ChildOf).
-	let mut roots: Vec<Entity> = is_focusable
+	// the top of each focusable's tree, which is the surface where it is in it
+	let mut roots = focusables
 		.iter()
-		.map(|&entity| {
-			let mut root = entity;
-			while let Ok(child_of) = parents.get(root) {
-				root = child_of.parent();
+		.map(|entity| {
+			let mut root = *entity;
+			while root != surface
+				&& let Some(parent) = tree.visual_parent(root)
+			{
+				root = parent;
 			}
 			root
 		})
 		.collect::<HashSet<_>>()
 		.into_iter()
-		.collect();
+		.collect::<Vec<_>>();
+	// by entity, so the order of trees of their own is the same each step
 	roots.sort();
 
-	// pre-order each root, collecting focusables in document order.
 	let mut order = Vec::new();
 	for root in roots {
 		let mut stack = vec![root];
@@ -430,13 +430,11 @@ fn focusables_in_order(
 			if is_removed(layouts, entity) {
 				continue;
 			}
-			if is_focusable.contains(&entity) {
+			if focusables.contains(&entity) {
 				order.push(entity);
 			}
-			if !hides_children(layouts, entity)
-				&& let Ok(child_list) = children.get(entity)
-			{
-				stack.extend(child_list.iter().rev());
+			if !hides_children(layouts, entity) {
+				stack.extend(tree.children(entity).rev());
 			}
 		}
 	}
@@ -580,6 +578,36 @@ mod test {
 		};
 		click(text).xpect_eq([true, false]);
 		click(words).xpect_eq([false, true]);
+	}
+
+	/// A page shown in another is stepped through where it is shown, whichever
+	/// was built first.
+	#[cfg(feature = "serde")]
+	#[beet_core::test]
+	fn steps_through_a_page_where_it_is_shown() {
+		let mut app = app();
+		let surface = app.world_mut().spawn_empty().id();
+		let within = app.world_mut().spawn(Focusable).id();
+		let inner = app.world_mut().spawn_empty().add_child(within).id();
+		let slot = app.world_mut().spawn(Portal::new(inner)).id();
+		let [before, after] =
+			[(); 2].map(|_| app.world_mut().spawn(Focusable).id());
+		app.world_mut()
+			.spawn(SurfaceRef(surface))
+			.add_children(&[before, slot, after]);
+		app.update();
+		app.world_mut()
+			.with_state::<(RenderTreeQuery, LayoutQuery), _>(
+				|(tree, layouts)| {
+					focusables_in_order(
+						[after, within, before].into(),
+						surface,
+						&tree,
+						&layouts,
+					)
+				},
+			)
+			.xpect_eq(vec![before, within, after]);
 	}
 
 	/// `<input>`/`<button>`/`<a>` infer [`Focusable`]; a `<span>` does not.
