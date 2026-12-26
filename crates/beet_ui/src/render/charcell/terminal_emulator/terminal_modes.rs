@@ -100,36 +100,43 @@ impl TerminalModes {
 		self.encode_typed(event)
 	}
 
+	/// The bytes of `text` a key typed whole, after an escape where alt is
+	/// held.
+	pub fn encode_text(&self, text: &str, modifier: KeyModifier) -> Vec<u8> {
+		let mut bytes = Vec::new();
+		if modifier.contains(KeyModifier::ALT) {
+			bytes.push(0x1b);
+		}
+		bytes.extend(text.as_bytes());
+		bytes
+	}
+
 	/// A key that types: its character, or with ctrl its control byte, after
 	/// an escape where alt is held.
 	fn encode_typed(&self, key: &KeyPress) -> Option<Vec<u8>> {
-		let ctrl = key.modifier().contains(KeyModifier::CTRL);
-		let mut bytes = Vec::new();
-		if key.modifier().contains(KeyModifier::ALT) {
-			bytes.push(0x1b);
-		}
-		match key.key() {
+		let modifier = *key.modifier();
+		let ctrl = modifier.contains(KeyModifier::CTRL);
+		let char = match key.key() {
 			KeyCode::Enter | KeyCode::NumpadEnter => {
-				bytes.push(b'\r');
-				if self.contains(Self::NEW_LINE) {
-					bytes.push(b'\n');
-				}
+				let text = match self.contains(Self::NEW_LINE) {
+					true => "\r\n",
+					false => "\r",
+				};
+				return self.encode_text(text, modifier).xmap(Some);
 			}
-			KeyCode::Tab => bytes.push(b'\t'),
-			KeyCode::Escape => bytes.push(0x1b),
-			KeyCode::Backspace if ctrl => bytes.push(0x08),
-			KeyCode::Backspace => bytes.push(0x7f),
+			KeyCode::Tab => '\t',
+			KeyCode::Escape => '\x1b',
+			KeyCode::Backspace if ctrl => '\x08',
+			KeyCode::Backspace => '\x7f',
 			_ => {
 				let char = key.char.or_else(|| keycode_to_char(*key.key()))?;
-				match ctrl.then(|| control_byte(char)).flatten() {
-					Some(byte) => bytes.push(byte),
-					None => {
-						bytes.extend(char.encode_utf8(&mut [0; 4]).as_bytes())
-					}
-				}
+				ctrl.then(|| control_byte(char))
+					.flatten()
+					.map_or(char, char::from)
 			}
-		}
-		Some(bytes)
+		};
+		self.encode_text(char.encode_utf8(&mut [0; 4]), modifier)
+			.xmap(Some)
 	}
 
 	fn encode_mouse(&self, mouse: &MouseEvent) -> Option<Vec<u8>> {

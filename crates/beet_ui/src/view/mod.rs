@@ -97,10 +97,10 @@
 //!
 //! - A [`CellGrid`] on the view itself is painted in place of its subject's,
 //!   ie an earlier part of a program's output.
-//! - [`ViewHistory`] says how much there is to scroll to either side of it.
+//! - [`ViewScrollRoom`] says how far it may scroll either way.
 //! - `ViewPointer` is the pointer over a view that does not take it for its
 //!   subject, ie to select in one that watches. The page hears it too, but
-//!   for a wheel with history left its way.
+//!   for a wheel with room left its way.
 //! - [`ViewDrag`] marks a drag the view acted on, whose release then takes no
 //!   lease.
 //!
@@ -163,5 +163,13 @@ pub use view_plugin::*;
 	feature = "testing"
 ))]
 mod test;
+#[cfg(all(
+	test,
+	feature = "tui",
+	feature = "pixel",
+	feature = "scene",
+	feature = "testing"
+))]
+pub(crate) mod two_surfaces;
 #[cfg(feature = "views")]
 mod view_subject;

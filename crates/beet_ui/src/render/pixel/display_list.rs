@@ -260,7 +260,7 @@ impl Primitive {
 				multiple,
 				..
 			} => {
-				let cell = face.glyph_size() * *multiple;
+				let cell = face.cell_size() * *multiple;
 				let columns = text_ext::display_width(text) as i32;
 				IRect::from_corners(
 					*origin,

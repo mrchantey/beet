@@ -342,7 +342,7 @@ fn svg_text_paint(
 	);
 	// the uniform scale the matrix applies, an area's square root
 	let scale = ops::sqrt((a * d - b * c).abs());
-	let cell = face.glyph_size();
+	let cell = face.cell_size();
 	let multiple =
 		(ops::round(text.size * scale / cell.y as f32) as u32).max(1);
 	let width =
@@ -514,7 +514,7 @@ fn text_paints(
 	}
 	let color = style.foreground.map(Rgba8::from).unwrap_or(ink);
 	let multiple = setting.multiple as i32;
-	let cell = face.glyph_size().as_ivec2() * multiple;
+	let cell = face.cell_size().as_ivec2() * multiple;
 	let width = text_ext::display_width(&text) as i32 * cell.x;
 	let decoration = style.decoration_color.map(Rgba8::from).unwrap_or(color);
 	let line = |y: i32| Primitive::Rect {

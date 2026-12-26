@@ -48,7 +48,7 @@ impl GlyphAtlas {
 			image: AssetId::Uuid {
 				uuid: Uuid::new_v4(),
 			},
-			cell: face.glyph_size(),
+			cell: face.cell_size(),
 			lines: 0,
 			next: UVec2::ZERO,
 			places: default(),

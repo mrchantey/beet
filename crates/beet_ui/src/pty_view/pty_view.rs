@@ -1,5 +1,5 @@
 //! [`PtyView`], and what one view of a session shows that no other does.
-use super::pty_terminal::PtyWatched;
+use super::pty_terminal::PtyUnseen;
 use super::pty_terminal::cell_grid;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -28,6 +28,13 @@ pub struct PtyViewState {
 	pub(super) first_row: Option<u64>,
 	/// The first and last cell selected, both included.
 	pub(super) selection: Option<(TerminalPlace, TerminalPlace)>,
+	/// The first row nobody had seen as it began to show its session, until
+	/// it can say whether that is still kept.
+	#[get(skip)]
+	unseen: Option<u64>,
+	/// The rows, and columns, its wheel turned by without yet reaching one.
+	#[get(skip)]
+	pub(super) turned: Vec2,
 	/// What the button held on it is doing.
 	#[get(skip)]
 	pub(super) press: Option<PtyViewPress>,
@@ -50,12 +57,13 @@ pub(super) enum PtyViewPress {
 	Reported(MouseButton),
 }
 
-/// On a [`PtyView`] some rows never reached: they left the session's bounded
-/// history before any view showed them, or while this one was on them. It
-/// then showed the present. The last it missed, until it misses more.
+/// On a [`PtyView`] its session's bounded history left behind: rows it was to
+/// show next are no longer kept, either those nobody saw before it was opened
+/// or those it was scrolled back to. It then showed the present. The last such
+/// rows, until there are more.
 #[derive(Debug, Clone, PartialEq, Eq, Component, Get)]
 #[component(immutable)]
-pub struct PtyMissed {
+pub struct PtyRowsGone {
 	/// The numbers of the rows, see [`TerminalEmulator::kept_rows`].
 	rows: Range<u64>,
 }
@@ -81,26 +89,29 @@ impl PtyViewState {
 	}
 }
 
-/// System: keeps each view on rows its session holds, telling one what it
-/// missed, and says how far it may scroll.
+/// System: keeps each view on rows its session holds, telling one which are
+/// gone, and says how far it may scroll.
 pub(super) fn keep_places(
 	mut views: Query<
 		(
 			Entity,
 			Ref<SubjectRef>,
 			&mut PtyViewState,
-			Option<&ViewHistory>,
+			Option<&ViewScrollRoom>,
 		),
 		With<PtyView>,
 	>,
-	mut sessions: Query<(&TerminalEmulator, &TerminalScreen, &mut PtyWatched)>,
+	mut sessions: Query<(&TerminalEmulator, &TerminalScreen, &mut PtyUnseen)>,
 	mut commands: Commands,
 ) {
 	for (view, subject, mut state, history) in views.iter_mut() {
-		let Ok((emulator, screen, watched)) = sessions.get(subject.subject())
+		let Ok((emulator, screen, unseen)) = sessions.get(subject.subject())
 		else {
 			continue;
 		};
+		if subject.is_added() {
+			state.unseen = Some(**unseen);
+		}
 		let kept = emulator.kept_rows();
 		let present = emulator.screen_start();
 		let is_alternate =
@@ -119,25 +130,25 @@ pub(super) fn keep_places(
 		}
 
 		// the alternate screen covers the history and moves none of it
-		let mut room = ViewHistory::default();
+		let mut room = ViewScrollRoom::default();
 		if !is_alternate {
-			let reached = match subject.is_added() {
-				true => Some(watched.unseen),
-				false => state.first_row,
-			};
-			if let Some(reached) = reached
-				&& reached < kept.start
+			let next = state.unseen.into_iter().chain(state.first_row).min();
+			if state.unseen.is_some() {
+				state.unseen = None;
+			}
+			if let Some(next) = next
+				&& next < kept.start
 			{
 				state.follow();
-				commands.entity(view).insert(PtyMissed {
-					rows: reached..kept.start,
+				commands.entity(view).insert(PtyRowsGone {
+					rows: next..kept.start,
 				});
 			}
 			if state.first_row.is_some_and(|first| first >= present) {
 				state.first_row = None;
 			}
 			let first = state.first_row.unwrap_or(present);
-			room = ViewHistory {
+			room = ViewScrollRoom {
 				above: (first - kept.start) as u32,
 				below: (present - first) as u32,
 			};
@@ -147,13 +158,17 @@ pub(super) fn keep_places(
 		}
 	}
 
-	// what is on the screen now is seen, up to where the program prints next
-	for (_, subject, ..) in views.iter() {
-		if let Ok((emulator, screen, mut watched)) =
+	// what a view following the present shows is seen, up to where the program
+	// prints next
+	for (_, subject, ..) in views
+		.iter()
+		.filter(|(_, _, state, _)| state.first_row.is_none())
+	{
+		if let Ok((emulator, screen, mut unseen)) =
 			sessions.get_mut(subject.subject())
 			&& !screen.modes.contains(TerminalModes::ALTERNATE_SCREEN)
 		{
-			watched.unseen = emulator.cursor_row() + 1;
+			**unseen = emulator.cursor_row() + 1;
 		}
 	}
 }
@@ -225,10 +240,10 @@ pub(super) fn paint_own_grids(
 	}
 }
 
-/// Observer: whoever is at a view's surface is told what it missed.
-pub(super) fn tell_missed(
-	ev: On<Insert<PtyMissed>>,
-	views: Query<&PtyMissed>,
+/// Observer: whoever is at a view's surface is told which rows are gone.
+pub(super) fn tell_rows_gone(
+	ev: On<Insert<PtyRowsGone>>,
+	views: Query<&PtyRowsGone>,
 	surfaces: SurfaceQuery,
 	mut commands: Commands,
 ) -> Result {
@@ -236,14 +251,10 @@ pub(super) fn tell_missed(
 	if let Some(surface) = surfaces.surface_of(ev.entity) {
 		// numbered from one, as a person counts
 		let range = match rows.end - rows.start {
-			1 => format!("Line {} is", rows.end),
-			_ => format!("Lines {} to {} are", rows.start + 1, rows.end),
+			1 => format!("Row {} is", rows.end),
+			_ => format!("Rows {} to {} are", rows.start + 1, rows.end),
 		};
-		Toast::show(
-			&mut commands,
-			surface,
-			format!("{range} no longer kept, and went unseen"),
-		);
+		Toast::show(&mut commands, surface, format!("{range} no longer kept"));
 	}
 	OK
 }
