@@ -220,19 +220,12 @@ pub(crate) fn resolve_table_height(
 pub(crate) fn table_layout_rects(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
-	container_rect: IRect,
+	content: IRect,
 	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
 	managed: &mut HashSet<Entity>,
 	port_rows: u32,
 ) -> Result {
-	let box_model = BoxModel::from_node(node, surface);
-	let content = scrollport_of(
-		node,
-		query,
-		box_model.content_rect(container_rect),
-		surface,
-	);
 	let mut rows = Vec::new();
 	collect_rows(node.entity, query, &mut rows, managed);
 	let widths =

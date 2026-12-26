@@ -14,12 +14,10 @@ use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::MouseButton;
-use bevy::input::mouse::MouseButtonInput;
 use bevy::math::IRect;
 use bevy::math::URect;
 use bevy::math::UVec2;
 use bevy::math::Vec2;
-use bevy::window::CursorMoved;
 
 
 /// Two panes in a row, each clipping what it holds, then a button.
@@ -155,15 +153,12 @@ impl Desk {
 	/// Moves the pointer of `surface` to `position` and presses the left
 	/// button there, or releases it.
 	fn point(&mut self, surface: Entity, position: Vec2, state: ButtonState) {
-		self.world().write_message(CursorMoved {
-			window: surface,
-			position,
-			delta: None,
-		});
-		self.world().write_message(MouseButtonInput {
-			button: MouseButton::Left,
-			state,
-			window: surface,
+		self.world().with_state::<PointerWriter, _>(|mut writer| {
+			writer.moved(surface, position).button(
+				surface,
+				MouseButton::Left,
+				state,
+			);
 		});
 		self.settle();
 	}

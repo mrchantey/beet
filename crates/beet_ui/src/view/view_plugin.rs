@@ -81,7 +81,7 @@ impl Plugin for ViewInputPlugin {
 			);
 		view_input::install_view_bindings(app);
 		#[cfg(feature = "surface_input")]
-		app.add_message::<bevy_window::CursorMoved>()
+		app.add_message::<bevy_window::WindowEvent>()
 			.add_message::<bevy::input::mouse::MouseButtonInput>()
 			.add_message::<bevy::input::mouse::MouseWheel>()
 			.add_systems(

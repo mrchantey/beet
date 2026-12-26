@@ -50,6 +50,9 @@ pub(crate) fn layout_nodes(
 		// above the root, so its port is the whole screen.
 		let mut ports = HashMap::<Entity, IRect>::new();
 		ports.insert(root, viewport_rect);
+		// The rect each node's children flow in, inside its padding and beside
+		// its bars.
+		let mut flows = HashMap::<Entity, IRect>::new();
 		// each inline formatting context's spans, where they paint
 		let mut inline_rects = HashMap::<Entity, Vec<(Entity, IRect)>>::new();
 
@@ -99,6 +102,7 @@ pub(crate) fn layout_nodes(
 					&parents,
 					surface,
 					port,
+					&flows,
 					&mut layout_rects,
 				);
 
@@ -106,62 +110,86 @@ pub(crate) fn layout_nodes(
 					continue;
 				};
 
-				// this node's children are bounded by its own scrollport when it
-				// clips, else by whatever port bounds the node itself.
-				let child_port =
-					child_port(&node, &charcell, node_rect, surface, port);
-				for child in tree.children_of(entity) {
-					ports.insert(child, child_port);
-				}
-				let child_port_rows = child_port.height().max(0) as u32;
+				// an `auto` container's bars are needed by what overflows it, which
+				// only laying its children out says: where they do they are laid
+				// out again beside the bar, one once needed being kept
+				let content_rect =
+					BoxModel::from_node(&node, surface).content_rect(node_rect);
+				let mut gutters = ScrollGutters::always(&node);
+				loop {
+					let flow = inset_rect(
+						content_rect,
+						gutters.inset(surface.metrics.scrollbar),
+					);
+					flows.insert(entity, flow);
+					// this node's children are bounded by its own scrollport when
+					// it clips, else by whatever port bounds the node itself.
+					let child_port = child_port(&node, flow, port);
+					for child in tree.children_of(entity) {
+						ports.insert(child, child_port);
+					}
+					let child_port_rows = child_port.height().max(0) as u32;
 
-				match node.layout_style().display {
-					Display::Flex => flex_layout_rects(
-						&node,
-						&charcell,
-						node_rect,
-						surface,
-						&mut layout_rects,
-						child_port_rows,
-					)?,
-					Display::Grid => grid_layout_rects(
-						&node,
-						&charcell,
-						node_rect,
-						surface,
-						&mut layout_rects,
-					)?,
-					Display::Table => table_layout_rects(
-						&node,
-						&charcell,
-						node_rect,
-						surface,
-						&mut layout_rects,
-						&mut managed,
-						child_port_rows,
-					)?,
-					// a list item lays out as a block; its marker is drawn by the
-					// decorator, so charcell treats `list-item` identically to `block`.
-					// a table cell flows its own content as a block within its grid rect.
-					Display::Block | Display::ListItem | Display::TableCell => {
-						block_layout_rects(
+					match node.layout_style().display {
+						Display::Flex => flex_layout_rects(
 							&node,
 							&charcell,
-							node_rect,
+							flow,
 							surface,
 							&mut layout_rects,
 							child_port_rows,
-						)?
+						)?,
+						Display::Grid => grid_layout_rects(
+							&node,
+							&charcell,
+							flow,
+							surface,
+							&mut layout_rects,
+						)?,
+						Display::Table => table_layout_rects(
+							&node,
+							&charcell,
+							flow,
+							surface,
+							&mut layout_rects,
+							&mut managed,
+							child_port_rows,
+						)?,
+						// a list item lays out as a block; its marker is drawn by the
+						// decorator, so charcell treats `list-item` identically to
+						// `block`. A table cell flows its own content as a block
+						// within its grid rect.
+						Display::Block
+						| Display::ListItem
+						| Display::TableCell => block_layout_rects(
+							&node,
+							&charcell,
+							flow,
+							surface,
+							&mut layout_rects,
+							child_port_rows,
+						)?,
+						Display::Inline => inline_layout_rects(
+							&node,
+							&charcell,
+							flow,
+							surface,
+							&mut layout_rects,
+						)?,
+						// removed from layout, already skipped with its subtree above
+						Display::None => {}
 					}
-					Display::Inline => inline_layout_rects(
+					let needed = gutters.union(node_gutters(
 						&node,
 						&charcell,
-						node_rect,
+						content_rect,
 						surface,
-						&mut layout_rects,
-					)?,
-					// removed from layout, already skipped with its subtree above
-					Display::None => {}
+						Some(&layout_rects),
+					));
+					if needed == gutters {
+						break;
+					}
+					gutters = needed;
 				}
 				if establishes_inline_flow(&node, &charcell) {
 					// the content scrolls with its owner's own offset, as paint
@@ -203,54 +231,36 @@ pub(crate) fn layout_nodes(
 }
 
 /// The scroll port bounding a node's children, in their layout space: the
-/// window its own scrollport currently shows when it clips its overflow
-/// (nothing inside a scroll port can ever be shown outside the port), else the
-/// port it inherited.
+/// window its own scrollport currently shows inside its padding when it clips
+/// its overflow (nothing inside a scroll port can ever be shown outside the
+/// port), else the port it `inherited`. `flow` is the rect its children flow in.
 ///
 /// Layout is unscrolled and paint translates a scroll container's descendants
-/// by `-offset`, so the window is the scrollport shifted by the offset. Its
+/// by `-offset`, so the window is that rect shifted by the offset. Its
 /// rows bound the sizing of any raster laid out below, so a picture is
 /// contained by the port it scrolls in — a nested pane or sidebar just as much
 /// as the window — and its rect is what a flipping box ([`PositionTry`]) must
 /// fit in.
-fn child_port(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
-	node_rect: IRect,
-	surface: SurfaceContext,
-	inherited: IRect,
-) -> IRect {
-	if !(node.is_scroll_container() || node.layout_style().clips()) {
-		return inherited;
+fn child_port(node: &CharcellNodeData, flow: IRect, inherited: IRect) -> IRect {
+	match node.is_scroll_container() || node.layout_style().clips() {
+		true => translate_rect(flow, node.scroll_offset()),
+		false => inherited,
 	}
-	let box_model = BoxModel::from_node(node, surface);
-	translate_rect(
-		scrollport_of(node, query, box_model.content_rect(node_rect), surface),
-		node.scroll_offset(),
-	)
 }
 
-/// Block flow: stack children top-to-bottom, each taking full parent width.
+/// Block flow: stack children top-to-bottom in `content_rect`, each taking its
+/// full width.
 ///
 /// `port_rows` is the scroll port height bounding the children laid out here
 /// (see [`resolve_height`]).
 pub(crate) fn block_layout_rects(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
-	container_rect: IRect,
+	content_rect: IRect,
 	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
 	port_rows: u32,
 ) -> Result {
-	let box_model = BoxModel::from_node(node, surface);
-	// a scroll container reserves its scrollbar gutter, so children flow within
-	// the scrollport (content rect minus gutter), reflowing around the bar.
-	let content_rect = scrollport_of(
-		node,
-		query,
-		box_model.content_rect(container_rect),
-		surface,
-	);
 	let containing = UVec2::new(
 		content_rect.width().max(0) as u32,
 		content_rect.height().max(0) as u32,
@@ -327,17 +337,10 @@ pub(crate) fn block_layout_rects(
 pub(crate) fn inline_layout_rects(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
-	container_rect: IRect,
+	content_rect: IRect,
 	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
 ) -> Result {
-	let box_model = BoxModel::from_node(node, surface);
-	let content_rect = scrollport_of(
-		node,
-		query,
-		box_model.content_rect(container_rect),
-		surface,
-	);
 	let max_width = content_rect.width().max(0) as u32;
 
 	// Form rows: greedily pack children left-to-right, wrapping as needed
@@ -406,7 +409,8 @@ fn parent_map(
 /// left in its flow rect. Called in pre-order before the node's children lay out,
 /// so an absolute box (skipped by its in-flow parent) is positioned first and its
 /// subtree then flows within the new rect. `port` is the scroll port the node is
-/// shown in (see [`child_port`]), what a `position-try-fallbacks` box must fit.
+/// shown in (see [`child_port`]), what a `position-try-fallbacks` box must fit,
+/// and `flows` the rects its ancestors' children flow in.
 fn position_node(
 	entity: Entity,
 	node: &CharcellNodeData,
@@ -414,6 +418,7 @@ fn position_node(
 	parents: &HashMap<Entity, Entity>,
 	surface: SurfaceContext,
 	port: IRect,
+	flows: &HashMap<Entity, IRect>,
 	layout_rects: &mut HashMap<Entity, IRect>,
 ) {
 	let style = node.position_style();
@@ -470,7 +475,15 @@ fn position_node(
 			layout_rects.insert(entity, rect);
 		}
 		Position::Sticky => {
-			sticky_clamp(entity, node, query, parents, surface, layout_rects);
+			sticky_clamp(
+				entity,
+				node,
+				query,
+				parents,
+				surface,
+				flows,
+				layout_rects,
+			);
 		}
 	}
 }
@@ -682,11 +695,11 @@ fn axis_extent(
 	}
 }
 
-/// Clamp a sticky node within its nearest scroll container's scrollport using
+/// Clamp a sticky node within its nearest scroll container's padding using
 /// its insets and the container's scroll offset.
 ///
 /// Sticky lays out in flow, then once the container scrolls past the node's flow
-/// position the node pins to the scrollport edge (per the active inset), and
+/// position the node pins to the padding's edge (per the active inset), and
 /// un-pins again at the container's far edge.
 fn sticky_clamp(
 	entity: Entity,
@@ -694,6 +707,7 @@ fn sticky_clamp(
 	query: &CharcellQuery,
 	parents: &HashMap<Entity, Entity>,
 	surface: SurfaceContext,
+	flows: &HashMap<Entity, IRect>,
 	layout_rects: &mut HashMap<Entity, IRect>,
 ) {
 	let Some(&rect) = layout_rects.get(&entity) else {
@@ -713,25 +727,17 @@ fn sticky_clamp(
 		current = parent;
 	};
 	let style = node.position_style();
-	// the scroller's current rect from the map (its component is flushed only
-	// after layout), then its scrollport (content rect minus gutter).
-	let scroller_rect = layout_rects
-		.get(&scroller.entity)
-		.copied()
-		.unwrap_or_else(|| scroller.layout_rect());
-	let scrollport = scrollport_of(
-		&scroller,
-		query,
-		BoxModel::from_node(&scroller, surface).content_rect(scroller_rect),
-		surface,
-	);
+	// as a browser's, a sticky node pins inside its scroller's padding
+	let Some(&port) = flows.get(&scroller.entity) else {
+		return;
+	};
 	let offset = scroller.scroll_offset();
 	// the node's flow position is fixed in content space; as the container
 	// scrolls (offset), the painted position shifts by -offset. Sticky pins the
-	// painted top to `scrollport.min.y + top` once it would scroll above that.
+	// painted top to `port.min.y + top` once it would scroll above that.
 	let mut sticky = rect;
 	if let Some(top) = style.top() {
-		let pin = scrollport.min.y + inset_units(top, surface, 0, false);
+		let pin = port.min.y + inset_units(top, surface, 0, false);
 		// painted top after scroll = rect.min.y - offset.y; pin to `pin` if higher
 		let painted_top = rect.min.y - offset.y;
 		if painted_top < pin {
@@ -741,7 +747,7 @@ fn sticky_clamp(
 		}
 	}
 	if let Some(left) = style.left() {
-		let pin = scrollport.min.x + inset_units(left, surface, 0, true);
+		let pin = port.min.x + inset_units(left, surface, 0, true);
 		let painted_left = rect.min.x - offset.x;
 		if painted_left < pin {
 			let delta = pin - painted_left;

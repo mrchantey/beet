@@ -135,8 +135,9 @@ pixel = ["style", "dep:zeno"]
 terminal_emulator = ["std", "style", "keyboard", "dep:alacritty_terminal", "beet_core/bevy_mouse"]
 # A surface of pixels shown by the gpu, in a window or on an image
 # (`SurfacePresenter`), through no more of bevy's render stack than that takes
-# (`SurfaceRenderPlugins`). The event loop opening windows is the runtime's.
-window = ["std", "pixel", "images", "surface_input", "beet_core/bevy_window", "beet_core/bevy_asset", "beet_core/bevy_async", "bevy/bevy_core_pipeline", "bevy/bevy_ui_render", "dep:wgpu-types"]
+# (`SurfaceRenderPlugins`), a window copying and pasting through the desktop's
+# clipboard. The event loop opening windows is the runtime's.
+window = ["std", "pixel", "images", "surface_input", "beet_core/bevy_window", "beet_core/bevy_asset", "beet_core/bevy_async", "bevy/bevy_core_pipeline", "bevy/bevy_ui_render", "bevy/system_clipboard", "dep:wgpu-types"]
 tui = ["style", "images", "surface_input", "dep:vte", "dep:libc", "dep:base64", "beet_core/ctrlc", "beet_core/crossterm"]
 
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]

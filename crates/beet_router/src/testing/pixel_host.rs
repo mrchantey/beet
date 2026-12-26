@@ -3,13 +3,11 @@
 use super::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
-use beet_ui::exports::bevy_window::CursorMoved;
 use beet_ui::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::MouseButton;
-use bevy::input::mouse::MouseButtonInput;
 use bevy::math::IRect;
 use bevy::math::IVec2;
 
@@ -111,7 +109,7 @@ impl PixelHost {
 	/// The text of every element that painted some, in paint order.
 	fn blocks(&self) -> Vec<TextBlock> {
 		self.buffer()
-			.painted()
+			.display_list()
 			.into_iter()
 			.flat_map(DisplayList::items)
 			.filter_map(|(_, paints)| {
@@ -142,7 +140,7 @@ impl PixelHost {
 	fn controls(&mut self) -> Vec<IRect> {
 		let bordered = self
 			.buffer()
-			.painted()
+			.display_list()
 			.into_iter()
 			.flat_map(DisplayList::items)
 			.filter_map(|(entity, paints)| {
@@ -252,17 +250,17 @@ impl PaintedSurface for PixelSurface {
 
 	fn click(host: &mut PixelHost, point: IVec2) {
 		let window = host.host;
-		host.app.world_mut().write_message(CursorMoved {
-			window,
-			position: point.as_vec2() / Self::SCALE,
-			delta: None,
-		});
-		for state in [ButtonState::Pressed, ButtonState::Released] {
-			host.app.world_mut().write_message(MouseButtonInput {
-				button: MouseButton::Left,
-				state,
-				window,
+		host.app
+			.world_mut()
+			.with_state::<PointerWriter, _>(|mut writer| {
+				writer.moved(window, point.as_vec2() / Self::SCALE);
 			});
+		for state in [ButtonState::Pressed, ButtonState::Released] {
+			host.app.world_mut().with_state::<PointerWriter, _>(
+				|mut writer| {
+					writer.button(window, MouseButton::Left, state);
+				},
+			);
 			host.app.update();
 		}
 	}

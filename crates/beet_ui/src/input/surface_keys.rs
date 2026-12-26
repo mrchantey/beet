@@ -110,7 +110,7 @@ impl SurfaceModifiers {
 	}
 
 	/// The modifiers a chord on `surface` is pressed with.
-	fn chord(&self, surface: Entity) -> Modifiers {
+	pub fn chord(&self, surface: Entity) -> Modifiers {
 		let command = self.0.get(&surface).is_some_and(|held| held.command);
 		match command {
 			true => self.held(surface) | Modifiers::CTRL,
@@ -120,13 +120,12 @@ impl SurfaceModifiers {
 
 	/// System: forgets what was held on a surface that closed.
 	fn forget_closed(mut modifiers: ResMut<Self>, entities: Query<Entity>) {
-		if modifiers
-			.0
-			.keys()
-			.any(|surface| !entities.contains(*surface))
-		{
-			modifiers.0.retain(|surface, _| entities.contains(*surface));
-		}
+		modifiers.retain_open(&entities);
+	}
+
+	/// Forgets what was held on any surface not among `entities`.
+	pub fn retain_open(&mut self, entities: &Query<Entity>) {
+		self.0.retain(|surface, _| entities.contains(*surface));
 	}
 }
 
