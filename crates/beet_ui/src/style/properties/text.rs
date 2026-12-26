@@ -26,6 +26,7 @@ canonical_property!(OverflowWrapProp, OverflowWrap, "overflow-wrap");
 canonical_property!(ListStyleProp, ListStyle, "list-style-type");
 
 /// The css of each property this module declares.
+#[cfg(feature = "css")]
 pub(crate) fn token_map() -> CssTokenMap {
 	CssTokenMap::default()
 		.insert(TextAlignProp)

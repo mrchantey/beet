@@ -28,6 +28,12 @@ pub(crate) fn paint_pixels(
 	Ok(())
 }
 
+/// Run condition: a surface shows nothing yet, whether or not its tree moved,
+/// ie one given another paper.
+pub(crate) fn pixels_unpainted(buffers: Query<&PixelBuffer>) -> bool {
+	buffers.iter().any(PixelBuffer::is_unpainted)
+}
+
 /// What a pixel surface reads of its tree to list the primitives it paints.
 #[derive(SystemParam)]
 pub(crate) struct PixelNodes<'w, 's> {

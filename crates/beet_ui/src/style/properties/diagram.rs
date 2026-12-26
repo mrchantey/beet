@@ -114,6 +114,7 @@ impl AsCssRule for DiagramRampProp {
 }
 
 /// The css of each property this module declares.
+#[cfg(feature = "css")]
 pub(crate) fn token_map() -> CssTokenMap {
 	CssTokenMap::default()
 		.insert(DiagramRenderProp)

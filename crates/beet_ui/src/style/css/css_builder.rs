@@ -2,13 +2,17 @@ use crate::prelude::*;
 use crate::style::*;
 use beet_core::prelude::*;
 
+/// Installs the style system's markup and, under the `css` feature, the css
+/// every property writes. Without it the [`CssTokenMap`] stays empty.
 #[derive(Default)]
 pub struct CssPlugin;
 
 impl Plugin for CssPlugin {
 	fn build(&self, app: &mut App) {
+		app.init_resource::<CssTokenMap>();
+		#[cfg(feature = "css")]
 		app.world_mut()
-			.get_resource_or_init::<CssTokenMap>()
+			.resource_mut::<CssTokenMap>()
 			.extend(crate::style::properties::token_map());
 		// a one-off rule a reader computed, carried through a scene body
 		app.register_type::<InlineRule>();

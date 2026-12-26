@@ -21,7 +21,7 @@ use beet_net::prelude::RecordParamsStale;
 /// the stdout buffer wraps the run in an OSC-8 sequence. The live TUI does not
 /// emit it (it captures the mouse, so the terminal can't action links); there
 /// clicks route through the runtime instead.
-#[derive(Debug, Clone, Component)]
+#[derive(Debug, Clone, PartialEq, Component)]
 pub struct Hyperlink(pub SmolStr);
 
 /// Generated leading content for an element, the terminal equivalent of a CSS
@@ -35,7 +35,7 @@ pub struct Hyperlink(pub SmolStr);
 /// Markers are a general extension point: any system in the
 /// [`DecorateSet`](crate::prelude::DecorateSet) may insert a [`Marker`] to add
 /// generated content.
-#[derive(Debug, Clone, Component)]
+#[derive(Debug, Clone, PartialEq, Component)]
 pub struct Marker(pub SmolStr);
 
 /// Marks a [`Marker`] [`apply_markers`] led with a record's state, its
@@ -54,7 +54,11 @@ const HR_RULE: &str = "───────────────────
 /// link: its [`Marker`] (see [`iframe_marker`]) carries the title text and this
 /// hyperlink its destination, preferring the `alt-src` (a normal watch URL) over
 /// the embed-only `src`.
-pub(crate) fn apply_hyperlinks(mut commands: Commands, elements: ElementQuery) {
+pub(crate) fn apply_hyperlinks(
+	mut commands: Commands,
+	elements: ElementQuery,
+	hyperlinks: Query<&Hyperlink>,
+) {
 	for view in elements.iter() {
 		let url = match view.tag() {
 			"a" => view.attribute_string("href"),
@@ -63,8 +67,26 @@ pub(crate) fn apply_hyperlinks(mut commands: Commands, elements: ElementQuery) {
 			_ => continue,
 		};
 		if !url.is_empty() {
-			commands.entity(view.entity).insert(Hyperlink(url.into()));
+			write_changed(
+				&mut commands,
+				&hyperlinks,
+				view.entity,
+				Hyperlink(url.into()),
+			);
 		}
+	}
+}
+
+/// Insert `value` on `entity` unless it holds it already, so a decoration
+/// that says what it said last frame leaves the surface still.
+fn write_changed<T: Component + PartialEq>(
+	commands: &mut Commands,
+	current: &Query<&T>,
+	entity: Entity,
+	value: T,
+) {
+	if current.get(entity).ok() != Some(&value) {
+		commands.entity(entity).insert(value);
 	}
 }
 
@@ -101,6 +123,7 @@ pub(crate) fn apply_markers(
 		Option<&RecordParamsStale>,
 		Has<RecordMarker>,
 	)>,
+	markers: Query<&Marker>,
 ) {
 	for view in elements.iter() {
 		let marker = match view.tag() {
@@ -135,19 +158,29 @@ pub(crate) fn apply_markers(
 		let state = (!state.is_empty()).then(|| state.join(", "));
 		match (marker, state) {
 			(marker, Some(state)) => {
-				commands.entity(view.entity).insert((
+				write_changed(
+					&mut commands,
+					&markers,
+					view.entity,
 					Marker(
 						format!("{}[{state}] ", marker.unwrap_or_default())
 							.into(),
 					),
-					RecordMarker,
-				));
+				);
+				if !record_marked {
+					commands.entity(view.entity).insert(RecordMarker);
+				}
 			}
 			(Some(marker), None) => {
-				commands
-					.entity(view.entity)
-					.insert(Marker(marker))
-					.remove::<RecordMarker>();
+				write_changed(
+					&mut commands,
+					&markers,
+					view.entity,
+					Marker(marker),
+				);
+				if record_marked {
+					commands.entity(view.entity).remove::<RecordMarker>();
+				}
 			}
 			(None, None) if record_marked => {
 				commands
@@ -180,7 +213,10 @@ pub(crate) fn apply_table_vertical_borders(
 		collect_cell_rows(view.entity, &elements, &children, &mut rows);
 		for row in rows {
 			for &cell in row.iter().skip(1) {
-				if let Ok(mut box_style) = box_styles.get_mut(cell) {
+				if let Ok(mut box_style) = box_styles.get_mut(cell)
+					&& (box_style.border.left != box_style.border.bottom
+						|| box_style.border_left != box_style.border_bottom)
+				{
 					box_style.border.left = box_style.border.bottom;
 					box_style.border_left = box_style.border_bottom;
 				}
@@ -233,6 +269,7 @@ pub(crate) fn apply_disclosure(
 	attributes: ElementQuery,
 	children: Query<&Children>,
 	mut layouts: Query<&mut LayoutStyle>,
+	markers: Query<&Marker>,
 ) {
 	for (details, element) in &elements {
 		if element.tag() != "details" {
@@ -255,12 +292,19 @@ pub(crate) fn apply_disclosure(
 			if is_summary {
 				if !is_sidebar {
 					let caret = if open { "▾ " } else { "▸ " };
-					commands.entity(child).insert(Marker(caret.into()));
+					write_changed(
+						&mut commands,
+						&markers,
+						child,
+						Marker(caret.into()),
+					);
 				}
 			} else if !open {
 				// collapse the body out of layout; the cascade restores its display
 				// on reopen (see `toggle_details_on_click`).
-				if let Ok(mut layout) = layouts.get_mut(child) {
+				if let Ok(mut layout) = layouts.get_mut(child)
+					&& layout.display != Display::None
+				{
 					layout.display = Display::None;
 				}
 			}

@@ -1,4 +1,5 @@
 #![cfg_attr(rustfmt, rustfmt_skip)]
+#[cfg(feature = "css")]
 use crate::style::properties::*;
 use crate::prelude::*;
 use crate::style::*;
@@ -37,6 +38,7 @@ css_variable!(MotionEmphasizedDecelerate,Motion);
 
 
 
+#[cfg(feature = "css")]
 pub(crate) fn token_map() -> CssTokenMap {
 	CssTokenMap::default()
     .insert(MotionProps)

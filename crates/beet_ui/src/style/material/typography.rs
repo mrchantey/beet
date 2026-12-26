@@ -1,4 +1,5 @@
 #![cfg_attr(rustfmt, rustfmt_skip)]
+#[cfg(feature = "css")]
 use crate::style::properties::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -121,6 +122,7 @@ css_variable!(
 );
 
 
+#[cfg(feature = "css")]
 pub(crate) fn token_map() -> CssTokenMap {
 	CssTokenMap::default()
 		.insert(TypefaceBrand)

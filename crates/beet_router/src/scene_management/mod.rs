@@ -54,8 +54,8 @@ pub use scene_commands::*;
 use beet_core::prelude::*;
 
 /// Registers the scene-management types a scene (or a `main.bsx`) can name:
-/// the [`BeetSceneRoot`] marker, the [`SceneServer`] meta-routes with their
-/// [`SceneStore`] and the [`SpawnAction`] a pushed scene wires, [`ResetOnDisconnect`] with
+/// the scene server's own ([`SceneServerPlugin`]), the [`SpawnAction`] a pushed
+/// scene wires, [`ResetOnDisconnect`] with
 /// `sockets`, and on a native std host the push commands
 /// ([`SceneCommandsPlugin`]).
 ///
@@ -66,10 +66,8 @@ pub struct SceneManagementPlugin;
 #[cfg(feature = "scene")]
 impl Plugin for SceneManagementPlugin {
 	fn build(&self, app: &mut App) {
-		app.register_type::<BeetSceneRoot>()
-			.register_type::<SpawnAction>()
-			.register_type::<SceneStore>()
-			.install_types::<SceneServer>();
+		app.install_types::<SceneServerPlugin>()
+			.register_type::<SpawnAction>();
 		#[cfg(feature = "sockets")]
 		app.register_type::<ResetOnDisconnect>();
 		#[cfg(all(feature = "std", not(target_arch = "wasm32")))]

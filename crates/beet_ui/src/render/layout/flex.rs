@@ -769,6 +769,10 @@ pub(crate) fn flex_layout_rects(
 		UVec2::new(width, height)
 	});
 	let mut lines = form_lines(items, flexbox, container_main, surface);
+	// nothing in flow leaves nothing to place, and no lines to share space among
+	if lines.is_empty() {
+		return Ok(());
+	}
 
 	// Final per-line item sizes: flexed along the main axis, with each item's
 	// cross size (a row's heights) resolved at its assigned width so a
@@ -1416,6 +1420,22 @@ mod tests {
 			],
 		))
 		.xpect_snapshot();
+	}
+
+	/// A container with nothing in flow has no lines to share its cross
+	/// space among.
+	#[beet_core::test]
+	fn align_content_of_no_lines() {
+		for align_content in [
+			AlignContent::Start,
+			AlignContent::SpaceBetween,
+			AlignContent::SpaceAround,
+			AlignContent::Stretch,
+		] {
+			let mut style = LayoutStyle::flex_row();
+			style.flex_box.align_content = align_content;
+			render((style, bordered())).xpect_contains("┌");
+		}
 	}
 
 	#[beet_core::test]

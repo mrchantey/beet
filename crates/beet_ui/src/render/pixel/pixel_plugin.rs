@@ -57,7 +57,12 @@ impl Plugin for PixelPlugin {
 				PostParseTree,
 				PixelRenderSet.after(SurfaceLayoutSet),
 			)
-			.add_systems(PostParseTree, paint_pixels.in_set(PixelRenderSet));
+			.add_systems(
+				PostParseTree,
+				paint_pixels
+					.run_if(surfaces_changed.or_eager(pixels_unpainted))
+					.in_set(PixelRenderSet),
+			);
 		#[cfg(feature = "images")]
 		app.install_types::<crate::prelude::ImageElementPlugin>();
 	}
