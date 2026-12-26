@@ -1,6 +1,7 @@
 //! [`AtprotoOAuth`]: a session in a secret store, presented on every call.
 use crate::prelude::*;
 use beet_core::prelude::*;
+use std::sync::Arc;
 
 /// The [`RequestAuth`] an atproto account writes through: the
 /// [`AtprotoSession`] its secret holds, read on first use, its access token
@@ -34,8 +35,16 @@ pub struct AtprotoOAuth {
 	slot: SessionSlot<AtprotoSession>,
 	server_nonce: DpopNonce,
 	resource_nonce: DpopNonce,
+	/// Called with each session before it is refreshed.
+	before_refresh: Option<BeforeRefresh>,
+	/// How it asks the PDS itself, where who chose its address is not whoever
+	/// this process is.
+	outbound: Option<Outbound>,
 	clock: fn() -> Timestamp,
 }
+
+type BeforeRefresh =
+	Arc<dyn Fn(AtprotoSession) -> SendBoxedFuture<Result> + Send + Sync>;
 
 impl StoredSession for AtprotoSession {
 	fn tokens(&self) -> &OAuthTokens { self.tokens() }
@@ -239,8 +248,34 @@ impl AtprotoOAuth {
 			slot: SessionSlot::new(secret),
 			server_nonce: default(),
 			resource_nonce: default(),
+			before_refresh: None,
+			outbound: None,
 			clock: Timestamp::now,
 		}
+	}
+
+	/// Call `before` with each session about to be refreshed, no refresh asked
+	/// for where it fails: a refresh takes the session for good whether or not
+	/// its answer is heard, which whoever keeps it may want to know later.
+	#[cfg(feature = "background")]
+	pub(crate) fn with_before_refresh<Fut>(
+		mut self,
+		before: impl 'static + Send + Sync + Fn(AtprotoSession) -> Fut,
+	) -> Self
+	where
+		Fut: 'static + Send + Future<Output = Result>,
+	{
+		self.before_refresh =
+			Some(Arc::new(move |session| Box::pin(before(session))));
+		self
+	}
+
+	/// Send whatever this credential asks of the account's PDS itself by
+	/// `outbound`.
+	#[cfg(feature = "background")]
+	pub(crate) fn with_outbound(mut self, outbound: Outbound) -> Self {
+		self.outbound = Some(outbound);
+		self
 	}
 
 	/// Read time from `clock`, a test's stand-in.
@@ -291,6 +326,9 @@ impl AtprotoOAuth {
 		session: AtprotoSession,
 		now: Timestamp,
 	) -> Result<AtprotoSession> {
+		if let Some(before) = &self.before_refresh {
+			before(session.clone()).await?;
+		}
 		let over = match session.refresh(&self.server_nonce, now).await {
 			Err(err) if TokenRefusal::is_over(&err) => err,
 			result => return result,
@@ -367,12 +405,14 @@ impl AtprotoOAuth {
 		}
 		.sign(&session.dpop_key().await?, (self.clock)())
 		.await?;
-		if let Ok(response) = Request::get(probe.as_str())
+		let probe = Request::get(probe.as_str())
 			.with_header_raw("Authorization", &format!("DPoP {token}"))
-			.with_header_raw("DPoP", &proof)
-			.send()
-			.await
-		{
+			.with_header_raw("DPoP", &proof);
+		let answer = match &self.outbound {
+			Some(outbound) => outbound.send(probe).await,
+			None => probe.send().await,
+		};
+		if let Ok(response) = answer {
 			self.resource_nonce.update(response.headers());
 		}
 		Ok(())

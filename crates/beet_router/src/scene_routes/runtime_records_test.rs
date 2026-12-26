@@ -540,23 +540,23 @@ async fn nothing_is_public(pds: &str, account: &Pds) {
 
 /// Two people signed in to a PDS of beet's.
 pub(super) async fn people(served: &ServedPds) -> [Pds; 2] {
-	let mut people = Vec::new();
-	for name in ["ada", "ben"] {
-		let did = Did::parse(
-			&served
-				.verb(&format!("account/create/{name}.pds.example"))
-				.await,
-		)
-		.unwrap();
-		let code = served.verb(&format!("account/code/{did}")).await;
-		people.push(Pds::new(
-			PdsSession::sign_in(&served.url, did.as_str(), &code)
-				.await
-				.unwrap()
-				.with_resolver(served.plc.resolver()),
-		));
-	}
-	people.try_into().ok().unwrap()
+	[person(served, "ada").await, person(served, "ben").await]
+}
+
+/// A new account named `name` of a PDS of beet's, signed in.
+async fn person(served: &ServedPds, name: &str) -> Pds {
+	let did = Did::parse(
+		&served
+			.verb(&format!("account/create/{name}.pds.example"))
+			.await,
+	)
+	.unwrap();
+	let code = served.verb(&format!("account/code/{did}")).await;
+	PdsSession::sign_in(&served.url, did.as_str(), &code)
+		.await
+		.unwrap()
+		.with_resolver(served.plc.resolver())
+		.xmap(Pds::new)
 }
 
 /// A native runtime, its records in SQLite files.
@@ -1223,6 +1223,69 @@ async fn a_runtime_copies_what_no_device_has_seen() {
 		.xpect_empty();
 }
 
+/// A vendor is answered in time for whoever is quick, one whose answer takes
+/// longer being told of again and answered once all the same.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn one_slow_holds_up_nobody() {
+	let (served, _ada, _dir, runtime, _laptop, vendor) =
+		answered_while_off().await;
+	let cyd = person(&served, "cyd").await;
+	vendor.give(TOKENS[1], "200");
+	let other = Device::moving(&cyd, &runtime.service);
+	other.sync().await;
+	other.agree(&served.url, &cyd, "/").await;
+	other
+		.background(BackgroundAsk::Connect {
+			vendor: CallbackTestGate::VENDOR.into(),
+			token: VendorToken::new(TOKENS[1]),
+		})
+		.await;
+	let hook = format!("{}/{HOOK}", runtime.url);
+	let both = [("100", "m2", "take your time"), ("200", "m2", "in a hurry")];
+	vendor.hold(Some("100"));
+	MockVendor::tell(&hook, &both)
+		.await
+		.xpect_eq(StatusCode::SERVICE_UNAVAILABLE);
+	vendor.sent("200").len().xpect_eq(1);
+	vendor.hold(None);
+	MockVendor::tell(&hook, &both)
+		.await
+		.xpect_eq(StatusCode::OK);
+	vendor.sent("100").len().xpect_eq(2);
+	vendor.sent("200").len().xpect_eq(1);
+}
+
+/// A device that slept while the records went to another runtime and came back
+/// takes back nothing its person agreed to since.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn one_that_slept_through_a_move_stops_nothing() {
+	let (served, ada, _dir, runtime, laptop, vendor) =
+		answered_while_off().await;
+	let phone = Device::moving(&ada, &runtime.service);
+	phone.sync().await;
+	let (_elsewhere_dir, elsewhere) = runtime_of(&served).await;
+	for (service, term) in [(&elsewhere.service, 2), (&runtime.service, 3)] {
+		laptop
+			.runtime()
+			.move_to(service)
+			.await
+			.unwrap()
+			.term
+			.xpect_eq(term);
+		laptop.sync().await;
+	}
+	laptop.agree(&served.url, &ada, "/").await;
+	laptop
+		.background(BackgroundAsk::Connect {
+			vendor: CallbackTestGate::VENDOR.into(),
+			token: VendorToken::new(TOKENS[0]),
+		})
+		.await;
+	phone.sync().await;
+	runtime.hear("m2", "still there").await;
+	vendor.sent("100").len().xpect_eq(2);
+}
+
 /// Whoever `served`'s `did` let in is let in no more.
 async fn taken_off(served: &ServedPds, did: &Did) {
 	let entity = served
@@ -1252,17 +1315,27 @@ async fn an_answer_lost_is_no_refusal() {
 			.await
 			.table::<BackgroundGrant>()
 	};
-	let lose = async || {
-		let grants = grants().await;
-		let grant = grants.get_all().await.unwrap().remove(0);
-		grants
-			.put(BackgroundGrant {
-				is_refreshing: true,
-				..grant
-			})
+	let secrets = async || {
+		runtime
+			.partition(ada.did())
 			.await
-			.unwrap();
-		taken_off(&served, ada.did()).await;
+			.scan_all(PartitionSecretStore::TABLE, default())
+			.await
+			.unwrap()
+	};
+	// the session refreshed, and what it was before still held
+	let lose = async || {
+		let before = secrets().await;
+		runtime.an_hour_on(ada.did()).await;
+		runtime.hear("m1", "is the garden open").await;
+		secrets().await.xpect_not_eq(before.clone());
+		let partition = runtime.partition(ada.did()).await;
+		for row in before {
+			partition
+				.put(PartitionSecretStore::TABLE, row, Precondition::Any)
+				.await
+				.unwrap();
+		}
 		runtime.an_hour_on(ada.did()).await;
 	};
 	let hook = format!("{}/{HOOK}", runtime.url);
@@ -1287,13 +1360,7 @@ async fn an_answer_lost_is_no_refusal() {
 	runtime.hear("m3", "anyone there").await;
 	vendor.sent("100").len().xpect_eq(2);
 	grants().await.get_all().await.unwrap().xpect_empty();
-	runtime
-		.partition(ada.did())
-		.await
-		.scan_all(PartitionSecretStore::TABLE, default())
-		.await
-		.unwrap()
-		.xpect_empty();
+	secrets().await.xpect_empty();
 }
 
 /// Taken off the list their own server keeps, the runtime is stopped by the

@@ -302,11 +302,18 @@ impl FromRequest<Self> for PartitionScope {
 /// [`PartitionHandlerCell`], and a Worker's objects the one its entry
 /// registers; a host with none answers an action `501` naming it.
 #[derive(Clone)]
-pub struct PartitionHandler(
-	Arc<dyn Fn(Request) -> SendBoxedFuture<Result<Response>> + Send + Sync>,
-);
+pub struct PartitionHandler {
+	func:
+		Arc<dyn Fn(Request) -> SendBoxedFuture<Result<Response>> + Send + Sync>,
+	/// The longest it takes over one request.
+	deadline: Duration,
+}
 
 impl PartitionHandler {
+	/// The longest one action may take, its partition answering nobody else
+	/// meanwhile.
+	pub const DEADLINE: Duration = Duration::from_mins(5);
+
 	/// The handler answering each action request with `func`.
 	pub fn new<Fut>(
 		func: impl 'static + Send + Sync + Fn(Request) -> Fut,
@@ -314,12 +321,34 @@ impl PartitionHandler {
 	where
 		Fut: 'static + Send + Future<Output = Result<Response>>,
 	{
-		Self(Arc::new(move |request| Box::pin(func(request))))
+		Self {
+			func: Arc::new(move |request| Box::pin(func(request))),
+			deadline: Self::DEADLINE,
+		}
 	}
 
-	/// Answer `request`, which carries its scope.
+	/// This handler taking at most `deadline` over one request.
+	pub fn with_deadline(mut self, deadline: Duration) -> Self {
+		self.deadline = deadline;
+		self
+	}
+
+	/// Answer `request`, which carries its scope: a `504` and the work dropped
+	/// where that takes longer than it may.
 	pub async fn call(&self, request: Request) -> Result<Response> {
-		(self.0)(request).await
+		let path = request.path_string();
+		async_ext::timeout(self.deadline, (self.func)(request))
+			.await
+			.unwrap_or_else(|_| {
+				Response::status_text(
+					StatusCode::GATEWAY_TIMEOUT,
+					format!(
+						"the action `{path}` took longer than {:?}",
+						self.deadline
+					),
+				)
+				.xok()
+			})
 	}
 }
 

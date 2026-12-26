@@ -61,6 +61,8 @@ pub struct PartitionHost {
 	/// The earliest of [`times`](Self::times), in milliseconds: read before
 	/// the database is, and lower than it until the first look.
 	next: Arc<AtomicI64>,
+	/// The partitions being woken, each named as its [`WakeTime`] does.
+	waking: Arc<Mutex<HashSet<SmolStr>>>,
 	/// What keeps each partition in a bucket, over this host's own.
 	rollup: Option<TableRollup>,
 }
@@ -97,6 +99,42 @@ impl TableStoreRow for WakeTime {
 	fn key(&self) -> TableKey { self.partition.as_str().into() }
 	fn indexes() -> Vec<TableIndex> {
 		vec![TableIndex::new(Self::DUE, ["due"])]
+	}
+}
+
+/// One partition being woken, no other wake of it beginning until this is
+/// dropped.
+struct Waking {
+	held: Arc<Mutex<HashSet<SmolStr>>>,
+	partition: SmolStr,
+}
+
+impl Waking {
+	/// Begin to wake `partition`, `None` where it is being woken.
+	fn begin(
+		held: &Arc<Mutex<HashSet<SmolStr>>>,
+		partition: &SmolStr,
+	) -> Option<Self> {
+		held.lock()
+			.unwrap_or_else(|err| err.into_inner())
+			.insert(partition.clone())
+			.then(|| Self {
+				held: held.clone(),
+				partition: partition.clone(),
+			})
+	}
+
+	fn names(held: &Mutex<HashSet<SmolStr>>) -> HashSet<SmolStr> {
+		held.lock().unwrap_or_else(|err| err.into_inner()).clone()
+	}
+}
+
+impl Drop for Waking {
+	fn drop(&mut self) {
+		self.held
+			.lock()
+			.unwrap_or_else(|err| err.into_inner())
+			.remove(&self.partition);
 	}
 }
 
@@ -175,6 +213,7 @@ impl PartitionHost {
 			handler: default(),
 			times: TableStore::new(times),
 			next: default(),
+			waking: default(),
 			rollup: None,
 		}
 	}
@@ -331,56 +370,94 @@ impl PartitionHost {
 
 	/// [`run_wakes`](Self::run_wakes) as though it were `now`.
 	async fn run_wakes_by(&self, now: Timestamp) -> Result<Option<Timestamp>> {
-		let Some(handler) = self.handler.get() else {
-			return Ok(None);
-		};
-		if self.next.load(Ordering::SeqCst) > now.millis() {
-			return self.next_wake().xok();
-		}
-		// raised first, so a wake noted from here on lowers it again
-		self.next.store(i64::MAX, Ordering::SeqCst);
-		if let Err(err) = self.run_due(handler, now).await {
-			// when the next is due was not learned, so is asked again
-			self.next.store(0, Ordering::SeqCst);
-			return Err(err);
-		}
+		async_ext::join_all(self.begin_wakes(now).await?).await;
 		self.next_wake().xok()
 	}
 
-	/// Run every wake due by `now`, then learn when the next is.
-	async fn run_due(
+	/// Begin waking each partition due by `now` that is not being woken
+	/// already, as many as may be at once: one waiting on somebody slow keeps
+	/// no other from its time.
+	async fn begin_wakes(
 		&self,
-		handler: &PartitionHandler,
 		now: Timestamp,
-	) -> Result {
-		let times = self.times.table::<WakeTime>();
-		let due = times
+	) -> Result<Vec<SendBoxedFuture<()>>> {
+		let Some(handler) = self.handler.get() else {
+			return Ok(Vec::new());
+		};
+		if self.next.load(Ordering::SeqCst) > now.millis() {
+			return Ok(Vec::new());
+		}
+		// raised first, so a wake noted from here on lowers it again
+		self.next.store(i64::MAX, Ordering::SeqCst);
+		let due = match self.due_wakes(now).await {
+			Ok(due) => due,
+			Err(err) => {
+				// when the next is due was not learned, so is asked again
+				self.next.store(0, Ordering::SeqCst);
+				return Err(err);
+			}
+		};
+		due.into_iter()
+			.filter_map(|time| {
+				let waking = Waking::begin(&self.waking, &time.partition)?;
+				let (host, handler) = (self.clone(), handler.clone());
+				let woken: SendBoxedFuture<()> = Box::pin(async move {
+					if let Err(err) =
+						host.wake_partition(&time, &handler, now).await
+					{
+						error!(
+							"waking the partition `{}`: {err}",
+							time.partition
+						);
+					}
+					drop(waking);
+					// read once it may be woken again, a look before that having
+					// passed over whatever was noted
+					let next = host
+						.times
+						.table::<WakeTime>()
+						.get(time.partition.as_str())
+						.await;
+					let next = match next {
+						Ok(next) => next.map(|time| time.due.millis()),
+						Err(_) => Some(0),
+					};
+					if let Some(next) = next {
+						host.next.fetch_min(next, Ordering::SeqCst);
+					}
+				});
+				Some(woken)
+			})
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// The partitions due by `now` and not being woken, as many as may be
+	/// woken, the earliest of the others noted.
+	async fn due_wakes(&self, now: Timestamp) -> Result<Vec<WakeTime>> {
+		let waking = Waking::names(&self.waking);
+		let most = Self::WOKEN_AT_ONCE.saturating_sub(waking.len());
+		// those being woken are due still until they are done
+		let mut times = self
+			.times
+			.table::<WakeTime>()
 			.scan_index(
 				WakeTime::DUE,
-				IndexScan::default().through([Value::from_serde(&now)?]),
+				IndexScan::default().limit(waking.len() + most + 1),
 			)
 			.await?
 			.rows;
-		// one waiting on somebody slow keeps no other from its time
-		async_ext::join_all_bounded(
-			Self::WOKEN_AT_ONCE,
-			due.iter().map(async |time| {
-				let woken = self.wake_partition(time, handler, now).await;
-				if let Err(err) = woken {
-					error!("waking the partition `{}`: {err}", time.partition);
-				}
-			}),
-		)
-		.await;
-		if let Some(time) = times
-			.scan_index(WakeTime::DUE, IndexScan::default().limit(1))
-			.await?
-			.rows
-			.first()
-		{
-			self.next.fetch_min(time.due.millis(), Ordering::SeqCst);
+		times.retain(|time| !waking.contains(&time.partition));
+		let begun = times
+			.iter()
+			.take(most)
+			.take_while(|time| time.due <= now)
+			.count();
+		if let Some(next) = times.get(begun) {
+			self.next.fetch_min(next.due.millis(), Ordering::SeqCst);
 		}
-		OK
+		times.truncate(begun);
+		times.xok()
 	}
 
 	/// The earliest wake this host knows of.
@@ -426,8 +503,11 @@ impl PartitionHost {
 		PartitionClock::new(move || {
 			let host = host.clone();
 			async move {
-				host.run_wakes().await?;
-				Duration::from_secs(1).xok()
+				PartitionLook {
+					begun: host.begin_wakes(Timestamp::now()).await?,
+					again: Duration::from_secs(1),
+				}
+				.xok()
 			}
 		})
 	}
@@ -634,47 +714,100 @@ mod test {
 	}
 
 	/// A partition whose action waits on somebody who never answers keeps no
-	/// other from its time.
+	/// other from its time, one due once it is waiting among them, and is not
+	/// woken again beside itself.
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn one_waiting_holds_no_other() {
 		let host = PartitionHost::memory("one-waiting");
+		let woken = Arc::new(AtomicUsize::new(0));
+		let count_woken = woken.clone();
 		host.handler_cell()
-			.set(PartitionHandler::new(async |request: Request| {
-				let scope = PartitionScope::of(&request)?;
-				let is_waiting =
-					scope.id().is_some_and(|id| id.as_str() == "ada");
-				let is_woken = request.extensions.get::<Wake>().is_some();
-				if !is_woken {
-					scope.wake(Wake::new("tick", Timestamp::now()))?;
-				} else if is_waiting {
-					core::future::pending::<()>().await;
+			.set(PartitionHandler::new(move |request: Request| {
+				let woken = count_woken.clone();
+				async move {
+					let scope = PartitionScope::of(&request)?;
+					let is_waiting =
+						scope.id().is_some_and(|id| id.as_str() == "ada");
+					let is_woken = request.extensions.get::<Wake>().is_some();
+					if !is_woken {
+						scope.wake(Wake::new("tick", Timestamp::now()))?;
+					} else if is_waiting {
+						woken.fetch_add(1, Ordering::SeqCst);
+						core::future::pending::<()>().await;
+					}
+					scope
+						.store()
+						.table()
+						.put(table_test::NamedRow::new(
+							"count",
+							is_woken as i64,
+						))
+						.await?;
+					Response::ok().xok()
 				}
-				scope
-					.store()
-					.table()
-					.put(table_test::NamedRow::new("count", is_woken as i64))
-					.await?;
-				Response::ok().xok()
 			}))
 			.unwrap();
 		let store = TableStore::new(host.client().await.unwrap());
-		for id in ["ada", "bob"] {
+		let ask = async |id: &str| {
 			let store = store.partition(id).unwrap();
 			store.call(Request::post("/ask")).await.unwrap();
-		}
-		let bob = store.partition("bob").unwrap();
-		futures_lite::future::or(
+			store
+		};
+		ask("ada").await;
+		let waiting = host.begin_wakes(Timestamp::now()).await.unwrap();
+		waiting.len().xpect_eq(1);
+		future::or(
 			async {
-				host.run_wakes().await.unwrap();
+				async_ext::join_all(waiting).await;
 				unreachable!("ada's never answers");
 			},
 			async {
-				while count(&bob).await == 0 {
-					time_ext::sleep_millis(5).await;
+				while woken.load(Ordering::SeqCst) == 0 {
+					async_ext::yield_now().await;
 				}
+				let ben = ask("ben").await;
+				host.run_wakes().await.unwrap();
+				count(&ben).await.xpect_eq(1);
+				host.run_wakes().await.unwrap();
+				woken.load(Ordering::SeqCst).xpect_eq(1);
 			},
 		)
 		.await;
+	}
+
+	/// An action that never answers is given up, nothing it wrote kept and its
+	/// partition answering whoever is next.
+	#[beet_core::test]
+	async fn one_never_answering_is_given_up() {
+		let host = PartitionHost::memory("never-answering");
+		host.handler_cell()
+			.set(
+				PartitionHandler::new(async |request: Request| {
+					PartitionScope::of(&request)?
+						.store()
+						.table()
+						.put(table_test::NamedRow::new("count", 1))
+						.await?;
+					core::future::pending::<Result<Response>>().await
+				})
+				.with_deadline(Duration::from_millis(20)),
+			)
+			.unwrap();
+		let store = TableStore::new(host.client().await.unwrap())
+			.partition("ada")
+			.unwrap();
+		store
+			.call(Request::post("/ask"))
+			.await
+			.unwrap()
+			.status()
+			.xpect_eq(StatusCode::GATEWAY_TIMEOUT);
+		store
+			.table::<table_test::NamedRow>()
+			.get("count")
+			.await
+			.unwrap()
+			.xpect_none();
 	}
 
 	/// A wake that fails keeps none of its writes and is tried again, by

@@ -108,9 +108,6 @@ impl Wake {
 	/// How long after a first failure a wake is tried again, doubling each
 	/// time.
 	pub(crate) const RETRY: Duration = Duration::from_secs(1);
-	/// The longest one run may take, its partition answering nobody else
-	/// meanwhile.
-	const DEADLINE: Duration = Duration::from_mins(5);
 	/// The longest a failing wake waits.
 	const RETRY_MOST: Duration = Duration::from_secs(60 * 60);
 
@@ -167,21 +164,7 @@ impl Wake {
 			address(&mut request);
 			// what tells it from the same action called by a device
 			request.extensions.insert(wake.clone());
-			let answer = match async_ext::timeout(
-				Self::DEADLINE,
-				TableWire::run_action(&scope, handler, request),
-			)
-			.await
-			{
-				Ok(answer) => answer,
-				Err(err) => {
-					scope.discard();
-					Response::status_text(
-						StatusCode::GATEWAY_TIMEOUT,
-						err.to_string(),
-					)
-				}
-			};
+			let answer = TableWire::run_action(&scope, handler, request).await;
 			if answer.status().is_success() {
 				continue;
 			}
@@ -217,21 +200,30 @@ impl Wake {
 #[derive(Clone, Component)]
 #[cfg_attr(not(feature = "action"), expect(dead_code))]
 pub struct PartitionClock {
-	/// Do what is due, answering when to look again at the latest.
-	tick: Arc<dyn Fn() -> SendBoxedFuture<Result<Duration>> + Send + Sync>,
+	/// Begin what is due.
+	look: Arc<dyn Fn() -> SendBoxedFuture<Result<PartitionLook>> + Send + Sync>,
 	/// Whether it is running.
 	started: Arc<core::sync::atomic::AtomicBool>,
 }
 
+/// What came of one look of a [`PartitionClock`].
+#[cfg_attr(not(feature = "action"), expect(dead_code))]
+pub struct PartitionLook {
+	/// What is due, each run to its end beside the looks after this one.
+	pub begun: Vec<SendBoxedFuture<()>>,
+	/// How long until the next look.
+	pub again: Duration,
+}
+
 impl PartitionClock {
-	/// The clock running `tick` until its entity is gone, sleeping what each
-	/// answers.
-	pub fn new<Fut>(tick: impl 'static + Send + Sync + Fn() -> Fut) -> Self
+	/// The clock calling `look` until its entity is gone, which runs whatever
+	/// each begins.
+	pub fn new<Fut>(look: impl 'static + Send + Sync + Fn() -> Fut) -> Self
 	where
-		Fut: 'static + Send + Future<Output = Result<Duration>>,
+		Fut: 'static + Send + Future<Output = Result<PartitionLook>>,
 	{
 		Self {
-			tick: Arc::new(move || Box::pin(tick())),
+			look: Arc::new(move || Box::pin(look())),
 			started: default(),
 		}
 	}
@@ -254,11 +246,19 @@ impl PartitionClock {
 			commands.entity(entity).queue_async_local(
 				async move |declared: AsyncEntity| -> Result {
 					while declared.is_alive().await {
-						let wait = (clock.tick)().await.unwrap_or_else(|err| {
+						let look = (clock.look)().await.unwrap_or_else(|err| {
 							error!("a partition host's clock: {err}");
-							Duration::from_secs(1)
+							PartitionLook {
+								begun: Vec::new(),
+								again: Duration::from_secs(1),
+							}
 						});
-						time_ext::sleep(wait).await;
+						for begun in look.begun {
+							declared
+								.run_async_local(async move |_| begun.await)
+								.await?;
+						}
+						time_ext::sleep(look.again).await;
 					}
 					OK
 				},

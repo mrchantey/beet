@@ -76,6 +76,8 @@ impl CallbackTestGate {
 impl CallbackProvider for CallbackTestGate {
 	fn id(&self) -> SmolStr { Self::VENDOR.into() }
 
+	fn patience(&self) -> Duration { Duration::from_secs(4) }
+
 	fn read(
 		&self,
 		request: RequestParts,
@@ -247,6 +249,8 @@ struct MockVendorState {
 	numbers: Vec<(String, SmolStr)>,
 	/// The text of each message sent, by the number it is from.
 	sent: Vec<(SmolStr, String)>,
+	/// The number whose messages it sends and answers nobody of.
+	held: Option<SmolStr>,
 	/// What it answers the next message with, and whether it sends it still.
 	next: Option<(StatusCode, bool)>,
 }
@@ -298,6 +302,12 @@ impl MockVendor {
 	/// `is_sent`.
 	pub fn fail_next(&self, status: StatusCode, is_sent: bool) {
 		self.state().next = Some((status, is_sent));
+	}
+
+	/// Answer nobody sending from `number` until this is called with another,
+	/// though what they send is sent.
+	pub fn hold(&self, number: Option<&str>) {
+		self.state().held = number.map(SmolStr::from);
 	}
 
 	/// Tell the application at `callback` of `messages`, each the number it
@@ -395,15 +405,21 @@ impl MockVendor {
 		}
 		let body = request.into_parts().1.into_json::<Value>().await?;
 		let text = body["text"].as_str().unwrap_or_default().to_string();
-		let mut state = state();
-		let next = state.next.take();
-		if next.is_none_or(|(_, is_sent)| is_sent) {
-			state.sent.push((number, text));
+		let (next, count) = {
+			let mut state = state();
+			let next = state.next.take();
+			if next.is_none_or(|(_, is_sent)| is_sent) {
+				state.sent.push((number.clone(), text));
+			}
+			(next, state.sent.len() as u64)
+		};
+		while state().held.as_ref() == Some(&number) {
+			time_ext::sleep_millis(10).await;
 		}
 		match next {
 			Some((status, _)) => Response::from_status(status).xok(),
 			None => Response::with_json(&value!({
-				"messages": [{ "id": (state.sent.len() as u64) }]
+				"messages": [{ "id": count }]
 			})),
 		}
 	}

@@ -518,8 +518,13 @@ impl ServeRecords {
 					&& let Some(background) =
 						BackgroundRuntime::agreed(route, &tables, &id).await?
 				{
-					match reply.elsewhere.is_some() {
-						// kept elsewhere now, where they agree again
+					// kept elsewhere now, where they agree again, and not
+					// asked for by a device behind this runtime's own term
+					let is_left = reply
+						.elsewhere
+						.as_ref()
+						.is_some_and(|standing| !standing.is_keeping());
+					match is_left {
 						true => background.stop().await?,
 						false => background.ask_copy(&tables).await?,
 					}

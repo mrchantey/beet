@@ -81,6 +81,8 @@ impl PartitionActionMiddleware {
 	) -> Result<Response> {
 		let action = route.get_cloned::<PartitionAction>().await?;
 		if let Ok(scope) = PartitionScope::of(&request) {
+			#[cfg(feature = "background")]
+			let whole = scope.clone();
 			let request = match action {
 				// an account may have named any of its own to run there, whose
 				// wakes come along as its records move
@@ -99,7 +101,14 @@ impl PartitionActionMiddleware {
 					Err(answer) => return answer.xok(),
 				},
 			};
-			return next.call(request).await;
+			#[cfg(feature = "background")]
+			let background = BackgroundAccount::of(&request).ok();
+			let answer = next.call(request).await;
+			#[cfg(feature = "background")]
+			if let Some(background) = background {
+				background.finish(&whole).await?;
+			}
+			return answer;
 		}
 		// the action's own entity refuses its tables, so resolve them above it
 		let parent =

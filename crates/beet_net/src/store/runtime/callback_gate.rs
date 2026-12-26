@@ -24,6 +24,11 @@ pub trait CallbackProvider: 'static + Send + Sync {
 	/// account's token for it is kept under.
 	fn id(&self) -> SmolStr;
 
+	/// How long the vendor is kept waiting for what became of one post. It
+	/// posts for every customer to one address and gives up on one that is
+	/// slow, so whoever takes longer is told of the same again.
+	fn patience(&self) -> Duration { Duration::from_secs(10) }
+
 	/// Read what arrived at `arrived`, its `body` as it came.
 	///
 	/// ## Errors
@@ -185,8 +190,8 @@ impl CallbackClaim {
 	}
 }
 
-/// A delivery an account's action failed to answer, one row of its partition
-/// from the first time it did.
+/// A delivery an account's action failed to answer, one row of the package's
+/// own tables from the first time it did.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 pub struct CallbackFailure {
 	/// What the delivery is known by ([`CallbackGate::once_id`]), digested.
@@ -215,7 +220,8 @@ impl CallbackFailure {
 	const FORGOTTEN: usize = 32;
 
 	/// Note that the delivery known by `once_id` failed at `now` in `tables`,
-	/// its account's partition: whether it is to be asked for again.
+	/// the package's own, its account's partition being what may not answer:
+	/// whether it is to be asked for again.
 	pub async fn note(
 		tables: &TableStore,
 		once_id: &str,

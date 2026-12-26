@@ -1461,7 +1461,8 @@ impl AsyncEntity {
 	/// its result: work whose future is not `Send` (a `beet_av` device's, a
 	/// browser's), awaited from a future that must be wherever
 	/// `bevy_multithreaded` makes [`MaybeSend`] `Send`, so the local work
-	/// never crosses one of the caller's await points.
+	/// never crosses one of the caller's await points. It ends with its entity
+	/// or with this future, whichever is dropped first.
 	pub async fn run_async_local_then<Func, Fut, Out>(
 		&self,
 		func: Func,
@@ -1472,8 +1473,15 @@ impl AsyncEntity {
 		Out: 'static + Send,
 	{
 		let (send, recv) = OnceValue::oneshot();
-		self.run_async_local(move |entity: AsyncEntity| async move {
-			send.signal(func(entity).await);
+		// never signalled, its drop with this future ending the work
+		let (_waiting, dropped) = OnceValue::<()>::oneshot();
+		self.run_async_local(move |entity: AsyncEntity| {
+			futures_lite::future::or(
+				async move { send.signal(func(entity).await) },
+				async move {
+					dropped.answer().await;
+				},
+			)
 		})
 		.await?;
 		recv.answer().await.unwrap_or_else(|| {
@@ -2519,6 +2527,34 @@ mod test {
 		}
 		AsyncRunner::flush_async_tasks(app.world_mut()).await;
 		deepest.get().xpect_eq(1);
+	}
+
+	/// REGRESSION: a caller that gave up waiting left the work going on, beside
+	/// whatever it began in its place.
+	#[crate::test]
+	async fn a_dropped_wait_ends_its_work() {
+		AsyncPlugin
+			.into_world()
+			.run_async_local_then(async |world: AsyncWorld| {
+				let id = world
+					.with(|world: &mut World| world.spawn_empty().id())
+					.await;
+				let entity = world.entity(id);
+				let (send, ended) = OnceValue::<()>::oneshot();
+				async_ext::timeout(
+					Duration::from_millis(5),
+					entity.run_async_local_then::<_, _, ()>(async move |_| {
+						let _held = send;
+						core::future::pending().await
+					}),
+				)
+				.await
+				.is_err()
+				.xpect_true();
+				// what it held is let go of
+				ended.answer().await.xpect_none();
+			})
+			.await;
 	}
 
 	/// REGRESSION: a panic inside the task dropped its sender, and the caller

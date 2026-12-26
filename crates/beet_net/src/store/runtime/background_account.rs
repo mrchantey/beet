@@ -68,14 +68,18 @@ pub struct BackgroundGrant {
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
 	pub is_moved: bool,
 	/// Whether the PDS let the runtime in no more and why is not known: where
-	/// their account is could not be found out since, or an answer to the
-	/// refresh before was never heard. Nothing runs until it is.
+	/// their account is could not be found out since, or [an answer was never
+	/// heard](Self::is_unheard). Nothing runs until it is.
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
 	pub is_refused: bool,
-	/// Whether the session was being refreshed, what came of it not being
-	/// known yet.
+	/// The session last asked to be refreshed, digested.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub refreshing: Option<SmolStr>,
+	/// Whether that one was asked for before, what came of it then never
+	/// having been heard. A session is refreshed once, so a refusal after that
+	/// may be of this runtime's own making.
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
-	pub is_refreshing: bool,
+	pub is_unheard: bool,
 	/// The server that let the runtime in.
 	pub issuer: SmolStr,
 	/// The PDS the account was at then, which may be let in to by another
@@ -197,6 +201,9 @@ impl OnceMark {
 impl BackgroundAccount {
 	/// The one row of each of its tables.
 	const KEY: &'static str = "self";
+	/// Why one stops whose person took it back while its PDS was asked, which
+	/// may have left a session behind.
+	const TAKEN_BACK: &'static str = "they took it back meanwhile";
 	/// The secret its session at the account's PDS is.
 	const SESSION: &'static str = "atproto-session";
 	/// How long what the PDS said stands.
@@ -352,7 +359,8 @@ impl BackgroundAccount {
 			asked: now,
 			is_moved: false,
 			is_refused: false,
-			is_refreshing: false,
+			refreshing: None,
+			is_unheard: false,
 			issuer: session.server.issuer.clone(),
 			pds: self.resolver.resolve(&self.did).await?.pds_endpoint()?,
 		};
@@ -498,8 +506,15 @@ impl BackgroundAccount {
 		let secret = self.secret(Self::SESSION);
 		match secret.get().await {
 			Ok(Some(value)) => {
-				AtprotoSession::parse(&secret.describe(), value.expose())
-					.map(Some)
+				match AtprotoSession::parse(&secret.describe(), value.expose())
+				{
+					Ok(session) => session.xsome().xok(),
+					// one kept in another shape is as good as none
+					Err(err) => {
+						warn!("a session of {} is of no use: {err}", self.did);
+						Ok(None)
+					}
+				}
 			}
 			Ok(None) => Ok(None),
 			Err(err) if err.downcast_ref::<SecretUnopened>().is_some() => {
@@ -515,50 +530,96 @@ impl BackgroundAccount {
 	/// ## Errors
 	/// Errors where it is not.
 	pub async fn pds(&self) -> Result<Pds> {
-		let grant = self.grant().await?.ok_or(BackgroundUnasked)?;
-		let mut session = self.session().await?.ok_or(BackgroundUnasked)?;
-		if !session.tokens().is_fresh((self.clock)()) {
-			session = match self.refresh(&grant).await {
-				Err(err) if OAuthSessionError::is_signed_out(&err) => {
-					// what that means is asked before anything more is run
-					self.keep_as(BackgroundGrant {
-						is_refused: true,
-						..grant
-					})
-					.await?;
-					return Err(err);
+		let auth = self.auth();
+		let session = match self.session().await? {
+			Some(session) if session.tokens().is_fresh((self.clock)()) => {
+				session.xok()
+			}
+			Some(_) => auth.refresh().await,
+			None => Err(BackgroundUnasked.into()),
+		};
+		let session = match session {
+			Ok(session) => session,
+			Err(err) => {
+				// what that means is asked before anything more is run
+				if OAuthSessionError::is_signed_out(&err)
+					|| err.downcast_ref::<BackgroundUnasked>().is_some()
+				{
+					self.amend(|grant| grant.is_refused = true).await?;
 				}
-				refreshed => refreshed?,
-			};
-			self.keep(grant).await?;
-		}
+				return Err(err);
+			}
+		};
 		Pds::new(
 			XrpcPds::new(self.did.clone())
 				.with_resolver(self.resolver.clone())
 				// the person says where it is, and this host is not theirs
-				.with_outbound(Outbound::of(&self.resolver.plc_directory))
-				.with_auth(Some(self.auth()))
+				.with_outbound(self.outbound())
+				.with_auth(Some(auth))
 				.with_granted(session.scope),
 		)
 		.xok()
 	}
 
-	fn auth(&self) -> AtprotoOAuth {
-		AtprotoOAuth::new(self.did.clone(), self.secret(Self::SESSION))
-			.with_clock(self.clock)
+	/// How whatever the person says the address of is asked.
+	fn outbound(&self) -> Outbound {
+		Outbound::of(&self.resolver.plc_directory)
 	}
 
-	/// Refresh the session, `grant` saying until it is next
-	/// [kept](Self::keep) that what came of it is not known.
-	async fn refresh(&self, grant: &BackgroundGrant) -> Result<AtprotoSession> {
-		self.tables
-			.table()
-			.put(BackgroundGrant {
-				is_refreshing: true,
-				..grant.clone()
+	/// The session as a credential, which marks each refresh of it before it is
+	/// asked for.
+	fn auth(&self) -> AtprotoOAuth {
+		let this = self.clone();
+		AtprotoOAuth::new(self.did.clone(), self.secret(Self::SESSION))
+			.with_clock(self.clock)
+			.with_outbound(self.outbound())
+			.with_before_refresh(move |session| {
+				let this = this.clone();
+				async move { this.mark_refresh(&session).await }
+			})
+	}
+
+	/// Mark that `session` is about to be refreshed, kept before it is, since a
+	/// machine lost between the two would ask with it again.
+	///
+	/// ## Errors
+	/// Errors with a [`BackgroundUnasked`] where they took it back.
+	async fn mark_refresh(&self, session: &AtprotoSession) -> Result {
+		let token = session.tokens().refresh_token().unwrap_or_default();
+		let digest =
+			SmolStr::from(digest_ext::hex::<sha2::Sha256>(token.as_bytes()));
+		self.amend(|grant| {
+			grant.is_unheard = grant.refreshing.as_ref() == Some(&digest);
+			grant.refreshing = Some(digest.clone());
+		})
+		.await?
+		.map(|_| ())
+		.ok_or_else(|| BackgroundUnasked.into())
+	}
+
+	/// `change` what they agreed to, answering it as it then stands, `None`
+	/// where they took it back.
+	async fn amend(
+		&self,
+		change: impl Fn(&mut BackgroundGrant),
+	) -> Result<Option<BackgroundGrant>> {
+		let grants = self.tables.table::<BackgroundGrant>();
+		let grant = ConflictRetry::default()
+			.run(|| async {
+				let Some((mut grant, cid)) =
+					grants.get_with_cid(Self::KEY).await?
+				else {
+					return Ok(None);
+				};
+				change(&mut grant);
+				let write = grants
+					.put_write(grant.clone(), Precondition::Matches(cid))?;
+				self.tables.apply(vec![write]).await?;
+				grant.xsome().xok()
 			})
 			.await?;
-		self.auth().refresh().await
+		self.tables.kept().await?;
+		grant.xok()
 	}
 
 	/// What this runtime may do for the account by itself now, its PDS asked
@@ -581,14 +642,13 @@ impl BackgroundAccount {
 		if grant.is_moved {
 			return self.stopped("its account moved a week ago").await;
 		}
-		let asked = BackgroundGrant {
-			asked: now,
-			..grant.clone()
+		let Some(grant) = self.amend(|grant| grant.asked = now).await? else {
+			return BackgroundLeave::None.xok();
 		};
 		// one refused before has no session left to ask with
 		let is_let_in = match self.session().await? {
 			None => false,
-			Some(_) => match self.refresh(&asked).await {
+			Some(_) => match self.auth().refresh().await {
 				// one left may let in what it did before for as long as it likes
 				Ok(_) => match self.is_gone_from(&grant).await {
 					Ok(is_gone) => !is_gone,
@@ -603,64 +663,76 @@ impl BackgroundAccount {
 						.stopped("its PDS said nothing for a week")
 						.await;
 				}
+				Err(err)
+					if err.downcast_ref::<BackgroundUnasked>().is_some() =>
+				{
+					return self.stopped(Self::TAKEN_BACK).await;
+				}
 				Err(err) => {
 					debug!("{} is not asked for now: {err}", self.did);
 					return match grant.is_refused {
-						true => BackgroundLeave::Later(now + asked.wait()),
+						true => BackgroundLeave::Later(now + grant.wait()),
 						false => BackgroundLeave::Run,
 					}
 					.xok();
 				}
 			},
 		};
-		if is_let_in {
-			self.keep(BackgroundGrant {
-				confirmed: now,
-				is_refused: false,
-				..asked
-			})
-			.await?;
-			return BackgroundLeave::Run.xok();
-		}
-		match self.is_gone_from(&grant).await {
-			_ if is_past => {
-				self.stopped("its PDS has not let it in for a week").await
-			}
-			Ok(true) => {
-				self.keep(BackgroundGrant {
-					is_moved: true,
-					is_refused: false,
-					..asked
+		// as the refresh left it
+		let Some(grant) = self.grant().await? else {
+			return self.stopped(Self::TAKEN_BACK).await;
+		};
+		let (kept, leave) = match is_let_in {
+			true => (
+				self.amend(|grant| {
+					grant.confirmed = now;
+					grant.is_refused = false;
 				})
-				.await?;
-				BackgroundLeave::Run.xok()
-			}
-			Ok(false) if !grant.is_refreshing => {
-				self.stopped("its PDS lets this runtime in no more").await
-			}
-			// they may have taken it back, so nothing runs until it is known
-			told => {
-				match told {
-					Err(err) => debug!(
-						"where {} is could not be found out: {err}",
-						self.did
-					),
-					Ok(_) => warn!(
-						"{} is to let this runtime in again: an answer of its \
-						 PDS never came",
-						self.did
-					),
+				.await?,
+				BackgroundLeave::Run,
+			),
+			false => match self.is_gone_from(&grant).await {
+				_ if is_past => {
+					return self
+						.stopped("its PDS has not let it in for a week")
+						.await;
 				}
-				let refused = BackgroundGrant {
-					is_refused: true,
-					// kept as it was, the next refusal being no clearer
-					is_refreshing: grant.is_refreshing,
-					..asked
-				};
-				let again = now + refused.wait();
-				self.keep_as(refused).await?;
-				BackgroundLeave::Later(again).xok()
-			}
+				Ok(true) => (
+					self.amend(|grant| {
+						grant.is_moved = true;
+						grant.is_refused = false;
+					})
+					.await?,
+					BackgroundLeave::Run,
+				),
+				Ok(false) if !grant.is_unheard => {
+					return self
+						.stopped("its PDS lets this runtime in no more")
+						.await;
+				}
+				// they may have taken it back, so nothing runs until it is known
+				told => {
+					match told {
+						Err(err) => debug!(
+							"where {} is could not be found out: {err}",
+							self.did
+						),
+						Ok(_) => warn!(
+							"{} is to let this runtime in again: an answer of \
+							 its PDS never came",
+							self.did
+						),
+					}
+					(
+						self.amend(|grant| grant.is_refused = true).await?,
+						BackgroundLeave::Later(now + grant.wait()),
+					)
+				}
+			},
+		};
+		match kept {
+			Some(_) => leave.xok(),
+			None => self.stopped(Self::TAKEN_BACK).await,
 		}
 	}
 
@@ -678,27 +750,12 @@ impl BackgroundAccount {
 		if document.pds_endpoint()? == grant.pds {
 			return false.xok();
 		}
-		let outbound = Outbound::of(&self.resolver.plc_directory);
 		let server = AuthorizationServer::discover_by(
 			&document.pds_endpoint()?,
-			Some(outbound),
+			Some(self.outbound()),
 		)
 		.await?;
 		(server.issuer != grant.issuer).xok()
-	}
-
-	/// Keep `grant`, what came of any refresh before it being known.
-	async fn keep(&self, grant: BackgroundGrant) -> Result {
-		self.keep_as(BackgroundGrant {
-			is_refreshing: false,
-			..grant
-		})
-		.await
-	}
-
-	async fn keep_as(&self, grant: BackgroundGrant) -> Result {
-		self.tables.table().put(grant).await?;
-		self.tables.kept().await
 	}
 
 	/// Count one run for the account by itself, of at most `most` in an hour:
@@ -780,6 +837,20 @@ impl BackgroundAccount {
 				OnceAnswer::Unknown.xok()
 			}
 		}
+	}
+
+	/// Finish what was run for the account in `scope`: where they took back
+	/// what they agreed to amid it, no wake it asked for lands and whatever it
+	/// left behind since is dropped, its records kept.
+	pub async fn finish(&self, scope: &PartitionScope) -> Result {
+		if self.grant().await?.is_some() {
+			return OK;
+		}
+		let wakes = scope.store().table::<Wake>();
+		for wake in wakes.scan_all(default()).await? {
+			wakes.remove(wake.key()).await?;
+		}
+		self.stop().await
 	}
 
 	/// Whether `id` came before, marking that it did in the transaction of
