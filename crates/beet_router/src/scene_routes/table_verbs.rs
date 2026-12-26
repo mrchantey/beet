@@ -430,7 +430,7 @@ mod test {
 		let dir = TempDir::new_ws().unwrap();
 		let path = dir.path().clone();
 		let url = HttpServer::spawn_test_world(move |app, server| {
-			app.add_plugins((MinimalPlugins, ServerPlugin, RouterPlugin))
+			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin, RouterPlugin))
 				.spawn((PackageStore::root(BlobStore::temp()), children![
 					RuntimeKey::default().with_env(KEY_ENV),
 					(server, children![(

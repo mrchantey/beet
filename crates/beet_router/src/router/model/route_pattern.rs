@@ -1103,7 +1103,7 @@ mod test {
 				.await,
 		];
 		let url = HttpServer::spawn_test_world(move |app, server| {
-			app.add_plugins((MinimalPlugins, ServerPlugin, RouterPlugin))
+			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin, RouterPlugin))
 				.spawn((server, children![assets()]));
 		})
 		.await;

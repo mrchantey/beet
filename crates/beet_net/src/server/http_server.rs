@@ -360,7 +360,7 @@ mod std_impl {
 		/// provider. The server runs until the process exits.
 		pub async fn spawn_test(handler: Action<Request, Response>) -> String {
 			Self::spawn_test_world(|app, server| {
-				app.add_plugins((MinimalPlugins, ServerPlugin))
+				app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 					.spawn((server, children![handler]));
 			})
 			.await

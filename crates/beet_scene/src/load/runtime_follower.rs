@@ -541,7 +541,7 @@ mod test {
 	/// tables are its own, and of nobody signed in since.
 	#[beet_core::test]
 	async fn asks_no_other_account() {
-		let mut world = ScenePlugin::world();
+		let mut world = (AsyncPlugin, ScenePlugin).into_world();
 		let nudge = RuntimeNudge::default();
 		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
 		let tables = world
@@ -569,9 +569,10 @@ mod test {
 				failure: None,
 				of: records.clone(),
 			};
-			let entity = world.resource::<AsyncWorld>().entity(tables);
 			world
-				.run_async_local_then(async move |_| late.ask(&entity).await)
+				.run_async_local_then(async move |world| {
+					late.ask(&world.entity(tables)).await
+				})
 				.await
 				.unwrap();
 			world.entity(tables).contains::<LateRecords>()
