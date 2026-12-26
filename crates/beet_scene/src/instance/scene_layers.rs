@@ -448,8 +448,14 @@ impl SceneLayers {
 	) -> Option<(Arc<Vec<LayerPatch>>, HashMap<Nsid, Value>)> {
 		let key = Self::key(records);
 		let wanted = Self::home_collections(body, records);
+		// asking is no change of what is read, so nothing following the layers
+		// reads again for it
 		let mut layers = world.resource_mut::<Self>();
-		let read = layers.reads.entry(key.clone()).or_default();
+		let read = layers
+			.bypass_change_detection()
+			.reads
+			.entry(key.clone())
+			.or_default();
 		let ask_patches = read.patches.is_none() && !read.reading;
 		if ask_patches {
 			read.reading = true;
@@ -1072,7 +1078,8 @@ pub(super) mod test {
 	/// laid.
 	///
 	/// REGRESSION: a page's settle ended with its layers still being read,
-	/// so it rendered what its package shows.
+	/// so it rendered what its package shows. One still reading them told
+	/// every list to read again each frame.
 	#[beet_core::test]
 	async fn a_settle_waits_for_the_layers() {
 		let device = InMemoryTableStore::new();
@@ -1111,6 +1118,13 @@ pub(super) mod test {
 			.unwrap();
 		world.update_local();
 		world.entity(root).contains::<Loading>().xpect_true();
+		// waiting for them moves nothing a list follows
+		let moved = world.resource_ref::<SceneLayers>().last_changed();
+		world.update_local();
+		world
+			.resource_ref::<SceneLayers>()
+			.last_changed()
+			.xpect_eq(moved);
 		drop(held);
 		world
 			.run_async_local_then(async move |world| {

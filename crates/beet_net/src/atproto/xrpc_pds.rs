@@ -226,6 +226,16 @@ impl XrpcPds {
 		self
 	}
 
+	/// Whether this session may call the service `aud`, `method` of it where
+	/// it names one.
+	fn is_granted(&self, aud: &str, method: Option<&str>) -> bool {
+		self.auth.is_some()
+			&& self.foreign.is_none()
+			&& self.granted.as_deref().is_none_or(|granted| {
+				AtprotoOAuth::grants_rpc(granted, aud, method)
+			})
+	}
+
 	fn pinned(&self) -> Option<SmolStr> {
 		self.endpoint
 			.read()
@@ -1227,13 +1237,10 @@ impl PdsProvider for XrpcPds {
 
 	/// Only a signed-in account's own repo proxies, never a read-only one
 	/// or another member's.
-	fn proxies(&self, aud: &str) -> bool {
-		self.auth.is_some()
-			&& self.foreign.is_none()
-			&& self
-				.granted
-				.as_deref()
-				.is_none_or(|granted| AtprotoOAuth::grants_rpc(granted, aud))
+	fn proxies(&self, aud: &str) -> bool { self.is_granted(aud, None) }
+
+	fn proxies_call(&self, aud: &str, method: &str) -> bool {
+		self.is_granted(aud, Some(method))
 	}
 
 	fn proxy(

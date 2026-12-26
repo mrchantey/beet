@@ -2,7 +2,7 @@
 //! answered for, and one its upstream let past a precondition.
 use crate::prelude::*;
 use beet_core::prelude::*;
-use std::sync::OnceLock;
+use bevy::platform::sync::OnceLock;
 
 /// What a [`LayerSync`] keeps of each write it makes upstream until it knows
 /// what became of it: whether one it stopped after landed, and the races it

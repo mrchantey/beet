@@ -132,6 +132,10 @@ impl PdsProvider for GatedPds {
 
 	fn proxies(&self, aud: &str) -> bool { self.repo.proxies(aud) }
 
+	fn proxies_call(&self, aud: &str, method: &str) -> bool {
+		self.repo.proxies_call(aud, method)
+	}
+
 	fn proxy(
 		&self,
 		aud: SmolStr,

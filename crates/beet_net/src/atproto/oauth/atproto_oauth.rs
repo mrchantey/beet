@@ -149,15 +149,35 @@ impl AtprotoOAuth {
 		format!("rpc:{method}?aud={}", Self::scope_param(aud)).into()
 	}
 
-	/// Whether `scope` grants a call of the service `aud`.
-	pub(crate) fn grants_rpc(scope: &str, aud: &str) -> bool {
+	/// Whether `scope` grants a call of the service `aud`, of `method` where it
+	/// names one.
+	pub(crate) fn grants_rpc(
+		scope: &str,
+		aud: &str,
+		method: Option<&str>,
+	) -> bool {
 		let aud = Self::scope_param(aud);
 		PermissionSet::expand(scope)
 			.split(' ')
-			.filter_map(|scope| scope.strip_prefix("rpc:"))
-			.flat_map(|rpc| rpc.split(['?', '&']))
-			.filter_map(|param| param.strip_prefix("aud="))
-			.any(|granted| granted == "*" || granted == aud)
+			.filter_map(|scope| scope.strip_prefix("rpc"))
+			.any(|rpc| {
+				let (named, params) = rpc.split_once('?').unwrap_or((rpc, ""));
+				let param = |name: &str, wanted: &str| {
+					params
+						.split('&')
+						.filter_map(|param| param.split_once('='))
+						.any(|(held, value)| {
+							held == name && (value == "*" || value == wanted)
+						})
+				};
+				let is_named = |method: &str| {
+					named
+						.strip_prefix(':')
+						.is_some_and(|named| named == "*" || named == method)
+						|| param("lxm", method)
+				};
+				param("aud", &aud) && method.is_none_or(is_named)
+			})
 	}
 
 	/// `value` as a scope's parameter spells it, a url's query.
@@ -413,8 +433,32 @@ mod test {
 		scope.as_str().xpect_eq(
 			"atproto rpc:org.beet.records.getRecord?aud=did:web:beetmania.beet.org%23beet_records",
 		);
-		AtprotoOAuth::grants_rpc(&scope, &service).xpect_true();
-		AtprotoOAuth::grants_rpc(&scope, &other).xpect_false();
-		AtprotoOAuth::grants_rpc(AtprotoOAuth::SCOPE, &other).xpect_true();
+		AtprotoOAuth::grants_rpc(&scope, &service, None).xpect_true();
+		AtprotoOAuth::grants_rpc(&scope, &other, None).xpect_false();
+		AtprotoOAuth::grants_rpc(AtprotoOAuth::SCOPE, &other, None)
+			.xpect_true();
+		// a sign in from before the package asked for a method
+		for (scope, granted) in [
+			(
+				AtprotoOAuth::rpc_scope(&nsid!("com.example.one"), &service),
+				true,
+			),
+			(
+				AtprotoOAuth::rpc_scope(&nsid!("com.example.two"), &service),
+				false,
+			),
+			(
+				format!(
+					"rpc?lxm=com.example.two&lxm=com.example.one&aud={}",
+					AtprotoOAuth::scope_param(&service)
+				)
+				.into(),
+				true,
+			),
+		] {
+			AtprotoOAuth::grants_rpc(&scope, &service, Some("com.example.one"))
+				.xpect_eq(granted);
+			AtprotoOAuth::grants_rpc(&scope, &service, None).xpect_true();
+		}
 	}
 }
