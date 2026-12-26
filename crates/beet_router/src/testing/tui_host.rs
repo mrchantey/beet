@@ -100,6 +100,8 @@ impl TuiHost {
 				channel,
 				terminal,
 				PageHost::bundle(size),
+				// whoever is at the process's own terminal runs it
+				SurfaceCaller(Caller::Package),
 				// the session's own layer, as a served terminal's surface
 				// carries it
 				SessionTheme::layer(),

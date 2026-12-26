@@ -19,7 +19,7 @@ path = "src/main.rs"
 # The native tool build: every `just` recipe, a bare `cargo run -p beet-cli`
 # and the wasm runner share it, so none builds the graph again with a set of
 # its own. A deployed runtime names its features with `--no-default-features`.
-default = ["net", "scene", "tui", "ssh", "thread", "pdf", "webdriver", "vault", "client_io", "vector", "infra", "atproto", "sqlite", "extra"]
+default = ["net", "scene", "tui", "ssh", "thread", "pdf", "webdriver", "vault", "client_io", "vector", "infra", "atproto", "sqlite", "shell", "extra"]
 # `--watch`'s channel to the pages and runtimes a server serves
 # (`<ClientIoRoute/>`), so a page reloads, and a runtime in the tab follows,
 # an edit on the server. In the default native set; a binary serving no
@@ -165,6 +165,9 @@ ooxml = ["beet/ooxml"]
 # markup-declarable `TuiServer` (`beet/tui_server` pulls `beet_router/tui`,
 # which registers it).
 tui = ["beet/tui_server"]
+# The runtime's own shell (`<Shell/>`), opened by whom its entry says and shown on
+# a page (`<PtyView/>`).
+shell = ["beet/shell"]
 # The multi-tenant SSH-TUI server (`SshTuiServer`), so `beet --entry=<site> serve
 # --server=http,ssh` serves http and an ssh terminal from one process. Registers
 # the markup-declarable `SshTuiServer` via `SshTuiPlugin`.
