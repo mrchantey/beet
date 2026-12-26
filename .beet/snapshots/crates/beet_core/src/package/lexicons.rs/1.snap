@@ -84,6 +84,10 @@
           "org.beet.core#rootFolder": {
             "ref": "org.beet.core#rootFolder",
             "type": "ref"
+          },
+          "org.beet.core#schemaDefs": {
+            "ref": "org.beet.core#schemaDefs",
+            "type": "ref"
           }
         },
         "required": [
@@ -1702,6 +1706,68 @@
       ],
       "type": "object"
     },
+    "schemaDefDecl": {
+      "description": "One shape a package names by its def id, as its package record holds it.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "source",
+          "schema"
+        ],
+        "undeclared": {
+          "schema": {
+            "description": "The shape, an object named by its def id, `None` until a compile reads it.",
+            "org.beet.core#shape": {
+              "nullable": true
+            },
+            "type": "unknown"
+          }
+        }
+      },
+      "properties": {
+        "source": {
+          "description": "Where the compile read it.",
+          "org.beet.core#shape": {
+            "variants": [
+              {
+                "name": "Document",
+                "payload": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "Dependency",
+                "payload": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "Lexicon",
+                "payload": {
+                  "format": "cid",
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "type": "unknown"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "schemaDefs": {
+      "org.beet.core#shape": {
+        "values": {
+          "ref": "org.beet.core#schemaDefDecl",
+          "type": "ref"
+        }
+      },
+      "properties": {},
+      "type": "object"
+    },
     "secrets": {
       "description": "A secrets document an entry declares, `<Secrets path=\"secrets.toml\"/>`: the file at `path` in the nearest ancestor store (the package store, or a `StoreRef` target's beside it), named by `label` on every document verb's `--document`. A `path` may climb above the store with `..` (`<Secrets path=\"../secrets.toml\"/>` from an entry in a subdirectory of the source directory, whose document is the source directory's), which a filesystem store re-roots for and a bucket refuses (`BlobStore::rebase_at`).",
       "org.beet.core#shape": {
@@ -2109,6 +2175,10 @@
             "ref": "org.beet.core#rootFolder",
             "type": "ref"
           },
+          "org.beet.core#schemaDefs": {
+            "ref": "org.beet.core#schemaDefs",
+            "type": "ref"
+          },
           "org.beet.core#sourceBranch": {
             "ref": "org.beet.core#sourceBranch",
             "type": "ref"
@@ -2334,6 +2404,10 @@
             "ref": "org.beet.core#rootFolder",
             "type": "ref"
           },
+          "org.beet.core#schemaDefs": {
+            "ref": "org.beet.core#schemaDefs",
+            "type": "ref"
+          },
           "org.beet.core#sourceBranch": {
             "ref": "org.beet.core#sourceBranch",
             "type": "ref"
@@ -2457,6 +2531,10 @@
           },
           "org.beet.core#runtimeNeed": {
             "ref": "org.beet.core#runtimeNeed",
+            "type": "ref"
+          },
+          "org.beet.core#schemaDefs": {
+            "ref": "org.beet.core#schemaDefs",
             "type": "ref"
           },
           "org.beet.core#slots": {

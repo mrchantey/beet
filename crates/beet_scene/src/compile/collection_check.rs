@@ -50,7 +50,7 @@ impl PackageCompiler {
 
 	/// Fill each collection of the entry's `declarations` taking its fields
 	/// from a document with that document's [`DocumentSchema`], each document
-	/// a field takes its own from read into it, and each
+	/// and each shape a field takes its own from read into it, and each
 	/// labeling another with who reads that ([`Collections::fill_labels`]),
 	/// answering every collection the entry declares.
 	///
@@ -58,7 +58,7 @@ impl PackageCompiler {
 	/// Errors when the document is no document of the package or declares
 	/// no field, and where a collection labels none the package keeps.
 	pub(super) fn fill_collection_fields(
-		documents: &[Arc<CompiledDocument>],
+		scenes: &SceneSet,
 		entry: &FwdPath,
 		declarations: &mut EntityBodyRecord,
 	) -> Result<Collections> {
@@ -66,50 +66,46 @@ impl PackageCompiler {
 		else {
 			return Collections::default().xok();
 		};
-		let schema_of = |path: &FwdPath| {
-			documents
-				.iter()
-				.find(|document| document.path == *path)?
-				.record
-				.try_get::<DocumentSchema>()
-				.ok()?
-				.map(|schema| schema.schema)
-		};
+		let defs = &scenes.schema_defs;
+		let offered = defs.offered(entry)?;
 		for decl in collections.0.iter_mut() {
 			// where its fields are written, and what
 			let (path, fields) = match (&decl.fields_document, &decl.fields) {
 				(Some(document), _) => {
 					let path = document.resolve(entry)?;
-					if !documents.iter().any(|document| document.path == path) {
+					if !scenes.records.contains_key(&path) {
 						bevybail!(
 							"the collection `{}` takes its fields from \
 							 `{path}`, no document of its package",
 							decl.name
 						);
 					}
-					let fields = schema_of(&path).ok_or_else(|| {
-						bevyhow!(
-							"the collection `{}` takes its fields from \
-							 `{path}`, which declares no field",
-							decl.name
-						)
-					})?;
+					let fields = scenes.shape_of(&path, &offered);
 					(path, fields)
 				}
-				(None, Some(fields)) => (entry.clone(), fields.clone()),
+				(None, Some(fields)) => (
+					entry.clone(),
+					scenes.inlined(fields.clone(), entry, &offered).map(Some),
+				),
 				(None, None) => continue,
 			};
+			let fields = fields.map_err(|err| {
+				bevyhow!(
+					"the collection `{}` takes its fields from `{path}`: {err}",
+					decl.name
+				)
+			})?;
+			let Some(fields) = fields else {
+				bevybail!(
+					"the collection `{}` takes its fields from `{path}`, \
+					 which declares no field",
+					decl.name
+				);
+			};
 			// self-contained, so a store checks a record against them with
-			// no resolver, each document they name inlined
-			let fields = fields
-				.resolve_documents(&path)?
-				.inline_documents(&schema_of)
-				.map_err(|err| {
-					bevyhow!(
-						"the collection `{}` takes its fields from `{path}`: {err}",
-						decl.name
-					)
-				})?;
+			// no resolver, each document and each shape they name inlined
+			let fields =
+				fields.inline_defs(&|def: &DefId| defs.schema(def).cloned());
 			// a record is an atproto record, an object of named fields
 			if matches!(
 				fields,
@@ -139,9 +135,9 @@ impl PackageCompiler {
 		collections.xok()
 	}
 
-	/// Refuse a `<Collection>` declared outside the entry, a name of
-	/// `collections`, the entry's, outside the package's authority and a seed
-	/// its collection's fields refuse. A typed row table's name is its
+	/// Refuse a `<Collection>` or a `<SchemaDef>` declared outside the entry,
+	/// a name of `collections` or `schema_defs`, the entry's, outside the
+	/// package's authority and a seed its collection's fields refuse. A typed row table's name is its
 	/// type's, under the authority of the crate defining it.
 	///
 	/// A name is checked against each `<AtprotoAccount handle>` the entry
@@ -150,6 +146,7 @@ impl PackageCompiler {
 	pub(super) async fn check_collections(
 		documents: &[Arc<CompiledDocument>],
 		collections: &Collections,
+		schema_defs: &SchemaDefs,
 		entry: &FwdPath,
 		seeds: &BTreeMap<FwdPath, Bytes>,
 	) -> Result {
@@ -168,8 +165,17 @@ impl PackageCompiler {
 					authored.name
 				);
 			}
+			if let Some(declared) = document.record.try_get::<SchemaDefs>()?
+				&& let Some(def) = declared.0.keys().next()
+			{
+				bevybail!(
+					"`{}` declares the schema `{def}`: a `<SchemaDef>` is \
+					 declared in the entry, `{entry}`, alone",
+					document.path
+				);
+			}
 		}
-		if collections.0.is_empty() {
+		if collections.0.is_empty() && schema_defs.0.is_empty() {
 			return OK;
 		}
 		let entry_document = documents
@@ -177,12 +183,19 @@ impl PackageCompiler {
 			.find(|document| document.path == *entry)
 			.expect("the entry is a document");
 		let authorities = Self::authorities(entry_document)?;
+		for (def, _) in schema_defs.published() {
+			Self::check_authority("schema", def.as_str(), &authorities)?;
+		}
 		for decl in collections
 			.0
 			.iter()
 			.filter(|decl| decl.from.is_none() && !decl.typed)
 		{
-			Self::check_authority(decl, &authorities)?;
+			Self::check_authority(
+				"collection",
+				decl.name.as_str(),
+				&authorities,
+			)?;
 			let (Some(seed), Some(fields)) = (&decl.seed, &decl.fields) else {
 				continue;
 			};
@@ -214,16 +227,16 @@ impl PackageCompiler {
 			.xok()
 	}
 
-	/// Refuse `decl`'s name outside each of `authorities`, warning where
-	/// none is declared.
+	/// Refuse `name`, a `kind`'s, outside each of `authorities`, warning
+	/// where none is declared.
 	fn check_authority(
-		decl: &CollectionDecl,
+		kind: &str,
+		name: &str,
 		authorities: &[String],
 	) -> Result {
-		let name = decl.name.as_str();
 		if authorities.is_empty() {
 			warn!(
-				"the collection `{name}` is named under no declared account: \
+				"the {kind} `{name}` is named under no declared account: \
 				 publishing checks it is under the publisher's handle"
 			);
 			return OK;
@@ -234,7 +247,7 @@ impl PackageCompiler {
 		{
 			true => OK,
 			false => bevybail!(
-				"the collection `{name}` is outside the package's authority: \
+				"the {kind} `{name}` is outside the package's authority: \
 				 name it under {}",
 				authorities
 					.iter()

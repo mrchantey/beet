@@ -1,0 +1,2 @@
+<StringField name="title" label="What to do"/>
+<U8Field name="effort" label="Effort" min=1 max=5 default=1/>
