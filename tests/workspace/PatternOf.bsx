@@ -1,0 +1,2 @@
+<StringField name="key"/>
+<PatternView aria-label="a pattern" {View{subject:$prop:key}}/>

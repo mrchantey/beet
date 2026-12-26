@@ -56,6 +56,8 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	app.register_type::<crate::prelude::PageTable>();
 	#[cfg(feature = "chrome")]
 	app.install(CargoFeature::<ChromePlugin>::new("chrome"));
+	#[cfg(feature = "panes")]
+	app.install(CargoFeature::<super::panes::PanesPlugin>::new("panes"));
 	#[cfg(feature = "controls")]
 	app.install(CargoFeature::<ControlsPlugin>::new("controls"));
 	#[cfg(feature = "editors")]
