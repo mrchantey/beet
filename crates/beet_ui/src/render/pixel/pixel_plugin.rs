@@ -1,7 +1,34 @@
 use super::*;
+#[cfg(feature = "surface_input")]
+use crate::prelude::DocumentUiPlugin;
+#[cfg(feature = "surface_input")]
+use crate::prelude::RealtimeParsePlugin;
+#[cfg(feature = "surface_input")]
+use crate::prelude::SurfaceInputPlugin;
 use crate::style::ResolveStylesSet;
 use beet_core::prelude::*;
 use bevy::math::UVec2;
+
+/// The single plugin a live page of pixels adds, wherever its pixels go, the twin
+/// of a terminal's `CharcellTuiPlugin`: the pixel render pipeline
+/// ([`PixelPlugin`]) with per-frame repaint ([`RealtimeParsePlugin`]), the
+/// reactive document chain ([`DocumentUiPlugin`]) and what a page needs to be
+/// used ([`SurfaceInputPlugin`]), driven by bevy's input messages as they come.
+#[cfg(feature = "surface_input")]
+#[derive(Default)]
+pub struct PixelSurfacePlugin;
+
+#[cfg(feature = "surface_input")]
+impl Plugin for PixelSurfacePlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<(
+			PixelPlugin,
+			RealtimeParsePlugin,
+			DocumentUiPlugin,
+			SurfaceInputPlugin,
+		)>();
+	}
+}
 
 /// Pixel surfaces: the shared [`SurfaceLayoutPlugin`] with each
 /// [`PixelBuffer`] synced, its `<svg>`s read into drawings and under `images`

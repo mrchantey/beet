@@ -209,23 +209,21 @@ impl Plugin for FocusPlugin {
 				PreUpdate,
 				sync_focus_state.before(crate::prelude::ResolveClaimsSet),
 			);
-		// the message registration is idempotent, so the key systems validate
-		// even when no input plugin is composed in
 		#[cfg(feature = "keyboard")]
 		{
 			super::keyboard::install_key_bindings(app);
-			app.install_types::<crate::prelude::ViewInputPlugin>();
-			app.add_message::<bevy::input::keyboard::KeyboardInput>()
-				.init_resource::<super::keyboard::SurfaceModifiers>()
-				.add_systems(First, super::keyboard::forget_closed_surfaces)
-				.add_systems(
-					Update,
-					(
-						super::keyboard::write_key_controls,
-						super::keyboard::write_focus_input,
-						super::keyboard::emit_key_chords,
-					),
-				);
+			app.install_types::<(
+				crate::prelude::ViewInputPlugin,
+				crate::prelude::SurfaceKeyPlugin,
+			)>()
+			.add_systems(
+				Update,
+				(
+					super::keyboard::write_key_controls,
+					super::keyboard::write_focus_input,
+					super::keyboard::emit_key_chords,
+				),
+			);
 		}
 	}
 }

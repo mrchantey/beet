@@ -11,6 +11,8 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+#[cfg(feature = "surface_input")]
+use beet_ui::prelude::*;
 
 /// Marker opting a router into a stack of cards: its page routes, and the card
 /// articles within them, stepped through like a HyperCard stack. A render of a
@@ -243,60 +245,63 @@ impl CardDeck {
 /// [`NavigatorTransport::InWorld`] router carries [`CardDeck`] navigates, and
 /// Alt+arrows are left to [`nav_shortcuts`](crate::prelude::nav_shortcuts)
 /// (history), so a plain-arrow docs TUI keeps scrolling.
-#[cfg(feature = "tui")]
+#[cfg(feature = "surface_input")]
 pub(crate) fn card_nav(
-	mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
-	navigators: Query<(Entity, &Navigator)>,
+	mut keys: MessageReader<SurfaceKey>,
+	navigators: Query<&Navigator>,
 	decks: Query<(), With<CardDeck>>,
 	mut commands: Commands,
 ) {
-	use bevy::input::ButtonState;
 	use bevy::input::keyboard::KeyCode;
 
-	// classify this frame's keys into at most one card step, skipping the
-	// Alt-modified arrows that drive history in `nav_shortcuts`.
-	let (mut alt, mut nav) = (false, None);
-	for key in keys.read().filter(|key| key.state == ButtonState::Pressed) {
-		match key.key_code {
-			KeyCode::AltLeft | KeyCode::AltRight => alt = true,
+	// classify this frame's keys into at most one card step a surface, skipping
+	// the Alt-modified arrows that drive history in `nav_shortcuts`.
+	let mut steps = HashMap::<Entity, CardNav>::default();
+	for SurfaceKey { key, modifiers } in keys.read() {
+		if modifiers.contains(Modifiers::ALT) {
+			continue;
+		}
+		let step = match key.key_code {
 			KeyCode::ArrowLeft | KeyCode::ArrowUp | KeyCode::PageUp => {
-				nav = Some(CardNav::Prev)
+				CardNav::Prev
 			}
 			KeyCode::ArrowRight
 			| KeyCode::ArrowDown
 			| KeyCode::PageDown
 			| KeyCode::Space
-			| KeyCode::Enter => nav = Some(CardNav::Next),
-			KeyCode::Home => nav = Some(CardNav::First),
-			KeyCode::End => nav = Some(CardNav::Last),
-			_ => {}
-		}
+			| KeyCode::Enter => CardNav::Next,
+			KeyCode::Home => CardNav::First,
+			KeyCode::End => CardNav::Last,
+			_ => continue,
+		};
+		steps.insert(key.window, step);
 	}
 
-	// every guard below is a clean no-op: a non-card key or Alt-arrow, no or an
-	// HTTP navigator, or an unmarked router (eg the docs TUI)
-	let Some((nav, (entity, navigator))) =
-		nav.filter(|_| !alt).zip(navigators.single().ok())
-	else {
-		return;
-	};
-	let NavigatorTransport::InWorld { router } = navigator.transport() else {
-		return;
-	};
-	if !decks.contains(*router) {
-		return;
-	}
-	let (router, current) = (*router, navigator.current_url().clone());
-	commands.entity(entity).queue_async(async move |entity| {
-		// counting the cards may build a route never shown, so off the frame
-		let positions =
-			CardDeck::positions(&entity.world().entity(router)).await?;
-		let current = CardPosition::of_url(&positions, &current);
-		let Ok(target) = nav.resolve(&positions, &current) else {
-			return Ok(());
+	for (surface, step) in steps {
+		// every guard here is a clean no-op: a surface with no navigator, an
+		// HTTP one, or an unmarked router (eg the docs TUI)
+		let Ok(navigator) = navigators.get(surface) else {
+			continue;
 		};
-		Navigator::navigate_to(entity, target.url()).await
-	});
+		let NavigatorTransport::InWorld { router } = navigator.transport()
+		else {
+			continue;
+		};
+		if !decks.contains(*router) {
+			continue;
+		}
+		let (router, current) = (*router, navigator.current_url().clone());
+		commands.entity(surface).queue_async(async move |surface| {
+			// counting the cards may build a route never shown, so off the frame
+			let positions =
+				CardDeck::positions(&surface.world().entity(router)).await?;
+			let current = CardPosition::of_url(&positions, &current);
+			let Ok(target) = step.resolve(&positions, &current) else {
+				return Ok(());
+			};
+			Navigator::navigate_to(surface, target.url()).await
+		});
+	}
 }
 
 #[cfg(test)]
