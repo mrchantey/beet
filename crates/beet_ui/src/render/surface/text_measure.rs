@@ -53,7 +53,7 @@ impl TextMeasure {
 
 /// A monospace bitmap face compiled into the binary, one bit a pixel, drawn
 /// at whole multiples so it stays crisp on a panel.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
 pub enum BitmapFace {
 	/// X11's misc-fixed 10x20, public domain, its printable ASCII packed as
 	/// embedded-graphics 0.8 packs it: sixteen glyphs a row, each row of
@@ -63,6 +63,37 @@ pub enum BitmapFace {
 }
 
 impl BitmapFace {
+	/// Every character the face has a glyph of: its printable ASCII, then the
+	/// shapes a document's markers draw.
+	pub const GLYPHS: [char; 104] = {
+		let shapes = [
+			'\u{2022}', '\u{2500}', '\u{2502}', '\u{2588}', '\u{258C}',
+			'\u{2501}', '\u{25CF}', '\u{25B8}', '\u{25BE}',
+		];
+		let mut glyphs = [' '; 104];
+		let mut index = 0;
+		while index < glyphs.len() {
+			glyphs[index] = match index < 95 {
+				true => (b' ' + index as u8) as char,
+				false => shapes[index - 95],
+			};
+			index += 1;
+		}
+		glyphs
+	};
+
+	/// Where `ch`'s glyph is in [`Self::GLYPHS`], `?` for every character the
+	/// face lacks.
+	pub fn glyph_index(&self, ch: char) -> usize {
+		match ch {
+			' '..='~' => Self::index(ch) as usize,
+			_ => Self::GLYPHS
+				.iter()
+				.position(|glyph| *glyph == ch)
+				.unwrap_or(Self::index('?') as usize),
+		}
+	}
+
 	/// The packed glyphs, sixteen to a row.
 	fn atlas(&self) -> &'static [u8] {
 		match self {
@@ -185,6 +216,8 @@ mod test {
 	fn draws_marker_shapes() {
 		for ch in ['•', '─', '━', '●', '│', '█', '▌', '▸', '▾']
 		{
+			let index = BitmapFace::Fixed10x20.glyph_index(ch);
+			BitmapFace::GLYPHS[index].xpect_eq(ch);
 			glyph(ch).contains('#').xpect_true();
 			(glyph(ch) != glyph('?')).xpect_true();
 		}
