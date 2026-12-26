@@ -21,6 +21,8 @@
 //! - [`AccountRuntime`]: which runtime has them, and their move to another, a
 //!   [`RuntimePart`] at a time
 //! - [`RuntimeCopy`]: the copy its devices make at the account's own PDS
+//! - [`AccountHost`]: which accounts asked it to keep any, and how much is done
+//!   for each
 //! - [`RuntimeNudge`]: how a write asks to be sent
 //! - [`BackgroundAccount`]: what an account let the runtime do while its
 //!   devices are off, let in by its PDS as a client of its own
@@ -29,6 +31,7 @@
 //! - [`PartitionSecretStore`]: what the runtime acts for an account by, sealed
 //! - [`SpaceRuntimeTables`]: the partition read and written with no copy, by
 //!   somebody connected to the runtime itself
+mod account_host;
 mod account_runtime;
 #[cfg(feature = "background")]
 mod background_account;
@@ -48,6 +51,9 @@ mod runtime_records;
 mod runtime_sync;
 mod runtime_table_store;
 mod runtime_term;
+mod space_runtime_tables;
+mod surface_runtime;
+pub use account_host::*;
 pub use account_runtime::*;
 #[cfg(feature = "background")]
 pub use background_account::*;
@@ -58,7 +64,6 @@ pub use callback_gate::*;
 pub use feed_lines::*;
 #[cfg(feature = "host_secret")]
 pub use partition_secret_store::*;
-mod space_runtime_tables;
 pub use record_feed::*;
 #[cfg(feature = "atproto")]
 pub use runtime_copy::*;
@@ -68,6 +73,5 @@ pub use runtime_records::*;
 pub use runtime_sync::*;
 pub use runtime_table_store::*;
 pub use runtime_term::*;
-mod surface_runtime;
 pub(crate) use space_runtime_tables::*;
 pub use surface_runtime::*;

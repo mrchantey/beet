@@ -1171,6 +1171,83 @@ mod test {
 		garden.shows(ada, "note plant").await;
 	}
 
+	/// Where the runtime keeps records on terms, somebody connected has none
+	/// kept before they agreed to them, nor a place made by looking. From then
+	/// on each write counts as a call of theirs, refused past what their plan
+	/// has, while what is kept is shown still.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn a_write_keeps_to_the_terms() {
+		const SAYS: &str = "Free while this is tried out.";
+		let (path, document) = KEPT[0];
+		let document = document.replace(
+			"RuntimeTableStore)",
+			&format!(
+				"RuntimeTableStore, HostTerms{{says:\"{SAYS}\", \
+				 plans:[{{label:\"trial\", calls:2}}]}})"
+			),
+		);
+		let mut files = KEPT.to_vec();
+		files[0] = (path, &document);
+		let mut garden = Garden::serve_page(&["ada"], &files, "beds").await;
+		let ada = garden.connect(None).await;
+		garden.sign_in(ada, "ada").await;
+		garden.shows(ada, SAYS).await;
+		let refused = async |garden: &mut Garden, why: &str| {
+			RaisedErrors::take();
+			garden.click(ada, "Note").await;
+			garden
+				.until("the note to be refused", |_| {
+					RaisedErrors::take()
+						.iter()
+						.any(|err| err.to_string().contains(why))
+						.then_some(())
+				})
+				.await;
+		};
+		refused(&mut garden, "once you ask it to").await;
+		let partition = runtime_partition(&mut garden, "ada");
+		partition.tables().await.unwrap().xpect_empty();
+
+		let server = garden.server;
+		let host =
+			garden
+				.app
+				.world_mut()
+				.with_state::<(RuntimeTableStoreQuery, Query<&HostTerms>), _>(
+					|(tables, terms)| {
+						let terms = terms.get(tables.marked(server).unwrap());
+						AccountHost::new(
+							tables.get(server).unwrap(),
+							terms.unwrap().clone(),
+						)
+						.unwrap()
+					},
+				);
+		host.begin(&did_of("ada"), &partition, SAYS, None)
+			.await
+			.unwrap();
+		for held in 1..=2 {
+			garden.click(ada, "Note").await;
+			garden
+				.until("the note to be kept", |_| {
+					let notes = async_ext::block_on(notes_of(&partition));
+					(notes.len() == held).then_some(())
+				})
+				.await;
+		}
+		garden.shows(ada, "note plant").await;
+		refused(&mut garden, "in a month").await;
+		notes_of(&partition).await.len().xpect_eq(2);
+		garden.frame(ada).xpect_contains("note plant");
+		let used = host
+			.standing(&did_of("ada"), &partition)
+			.await
+			.unwrap()
+			.used;
+		used.calls.xpect_eq(3);
+		(used.received_bytes > 0).xpect_true();
+	}
+
 	/// A save landing in the session once its user has signed in goes with
 	/// them all the same, however late.
 	#[beet_core::test(timeout_ms = 120_000)]

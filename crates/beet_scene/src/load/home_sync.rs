@@ -147,7 +147,7 @@ pub(crate) enum DeviceHeld {
 impl DeviceOffer {
 	/// The table of an account's here saying it was asked, no collection's
 	/// and so never synced.
-	const ANSWERED: &'static str = "home-offer-answered";
+	const ANSWERED: &'static str = "home_offer_answered";
 
 	/// What `visitor`'s tables hold offered to `account`'s.
 	pub(crate) fn new(

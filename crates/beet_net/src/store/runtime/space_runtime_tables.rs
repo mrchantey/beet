@@ -9,7 +9,8 @@ use beet_core::prelude::*;
 /// device of theirs told of each write, and every other in their space. No
 /// copy lies between the two, so none is synced. Where their account keeps them
 /// with another runtime by now, each read and write of those is refused saying
-/// so ([`RuntimeKeeper`]), what was left here being out of date.
+/// so ([`RuntimeKeeper`]), what was left here being out of date, as it is where
+/// that runtime keeps records on terms ([`HostTerms`]) they never agreed to.
 #[derive(Clone)]
 pub(crate) struct SpaceRuntimeTables {
 	/// Their own space.
@@ -152,26 +153,17 @@ impl TableProvider for SpaceRuntimeTables {
 				)
 			})
 			.count();
-		let tables = match kept {
-			0 => self.space.clone(),
-			kept if kept == writes.len() => self.runtime.clone(),
-			_ => {
-				return Box::pin(async {
-					bevybail!(
-						"one apply writes one place, and some of these \
-						 records are kept by their package's runtime and the \
-						 rest in the user's own space"
-					)
-				});
-			}
-		};
-		let keeper = self.keeper.clone();
+		let (space, keeper) = (self.space.clone(), self.keeper.clone());
 		Box::pin(async move {
-			if kept > 0 {
-				keeper.assert_here().await?;
-				writes.iter().try_for_each(RuntimeRecords::check_size)?;
+			match kept {
+				0 => space.apply(writes).await,
+				kept if kept == writes.len() => keeper.apply(writes).await,
+				_ => bevybail!(
+					"one apply writes one place, and some of these records are \
+					 kept by their package's runtime and the rest in the \
+					 user's own space"
+				),
 			}
-			tables.apply(writes).await
 		})
 	}
 	fn kept(&self) -> SendBoxedFuture<Result> {

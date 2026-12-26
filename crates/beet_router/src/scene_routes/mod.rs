@@ -134,6 +134,11 @@ pub use keyed_page::*;
 mod shell;
 #[cfg(feature = "shell")]
 pub use shell::*;
+// the verbs of whoever runs a runtime keeping records for those that ask
+#[cfg(all(feature = "json", feature = "scene"))]
+mod host_verbs;
+#[cfg(all(feature = "json", feature = "scene"))]
+pub use host_verbs::*;
 // the verbs copying a partition between table stores, comparing two, and
 // exporting one to a file
 #[cfg(feature = "json")]
@@ -149,6 +154,7 @@ pub use pds_pages::*;
 #[cfg(all(
 	test,
 	feature = "testing",
+	feature = "http",
 	feature = "pds_host",
 	feature = "sqlite",
 	not(target_arch = "wasm32")
@@ -158,6 +164,7 @@ mod serve_pds;
 #[cfg(all(
 	test,
 	feature = "testing",
+	feature = "http",
 	feature = "pds_host",
 	feature = "sqlite",
 	feature = "compile",
@@ -169,6 +176,7 @@ mod runtime_records_test;
 #[cfg(all(
 	test,
 	feature = "testing",
+	feature = "http",
 	feature = "pds_host",
 	feature = "sqlite",
 	feature = "compile",
@@ -179,6 +187,7 @@ mod pds_peers;
 #[cfg(all(
 	test,
 	feature = "testing",
+	feature = "http",
 	feature = "pds_host",
 	feature = "sqlite",
 	feature = "compile",

@@ -82,6 +82,7 @@ pub fn PdsPages() -> impl Bundle {
 #[cfg(all(
 	test,
 	feature = "testing",
+	feature = "http",
 	feature = "sqlite",
 	not(target_arch = "wasm32")
 ))]

@@ -33,11 +33,19 @@ mod example_store;
 #[cfg(all(feature = "pixel", feature = "surface_input"))]
 mod pixel_host;
 #[cfg(all(
+	feature = "http",
 	feature = "pds_host",
 	feature = "sqlite",
 	not(target_arch = "wasm32")
 ))]
 mod served_pds;
+#[cfg(all(
+	feature = "atproto",
+	feature = "http",
+	feature = "sqlite",
+	not(target_arch = "wasm32")
+))]
+mod served_runtime;
 mod surface_host;
 #[cfg(feature = "workspace")]
 mod test_openers;
@@ -56,11 +64,19 @@ pub use example_store::*;
 #[cfg(all(feature = "pixel", feature = "surface_input"))]
 pub use pixel_host::*;
 #[cfg(all(
+	feature = "http",
 	feature = "pds_host",
 	feature = "sqlite",
 	not(target_arch = "wasm32")
 ))]
 pub use served_pds::*;
+#[cfg(all(
+	feature = "atproto",
+	feature = "http",
+	feature = "sqlite",
+	not(target_arch = "wasm32")
+))]
+pub use served_runtime::*;
 pub use surface_host::*;
 #[cfg(feature = "workspace")]
 pub use test_openers::*;
