@@ -83,6 +83,8 @@ pub(crate) struct GpuPaint {
 /// entity, which goes with its surface and would leave the textures behind.
 struct ExtractedList {
 	render_entity: Entity,
+	/// The nodes drawing it, in paint order.
+	nodes: Vec<Entity>,
 	/// The textures the list draws, in paint order.
 	textures: Vec<PaintTexture>,
 }
@@ -212,14 +214,17 @@ fn extract_lists(
 			continue;
 		}
 		buffer.take_damage();
-		remove_nodes(&mut nodes, entity, &mut commands);
 		// the textures drawn before, taken up again by what still draws them
-		let mut before =
-			before.map(|before| before.textures).unwrap_or_default();
+		let mut before = before
+			.map(|before| {
+				remove_nodes(&mut nodes, before.nodes, &mut commands);
+				before.textures
+			})
+			.unwrap_or_default();
 		let mut textures = Vec::new();
 		let surface =
 			IRect::from_corners(IVec2::ZERO, buffer.size().as_ivec2());
-		let extracted = core::iter::once(paper(surface, buffer.paper()))
+		let drawn = core::iter::once(paper(surface, buffer.paper()))
 			.chain(
 				buffer
 					.display_list()
@@ -237,21 +242,26 @@ fn extract_lists(
 			.enumerate()
 			.map(|(index, mut node)| {
 				node.z_order = index as f32;
-				(commands.spawn_empty().id(), node)
+				let entity = commands.spawn_empty().id();
+				let extracted = core::iter::once((entity, node)).collect();
+				nodes
+					.uinodes
+					.insert(node_key(entity), (render_entity, extracted));
+				entity
 			})
 			.collect();
 		builder.remove(before);
-		nodes.uinodes.insert(entity, (render_entity, extracted));
 		lists.insert(entity, ExtractedList {
 			render_entity,
+			nodes: drawn,
 			textures,
 		});
 		commands.entity(render_entity).insert(GpuPaint {
 			frames: presenter.frames().clone(),
 		});
 	}
-	for (entity, list) in gone {
-		remove_nodes(&mut nodes, entity, &mut commands);
+	for list in gone.into_values() {
+		remove_nodes(&mut nodes, list.nodes, &mut commands);
 		builder.remove(list.textures);
 		if let Ok(mut render_entity) = commands.get_entity(list.render_entity) {
 			render_entity.try_remove::<GpuPaint>();
@@ -259,16 +269,27 @@ fn extract_lists(
 	}
 }
 
-/// Forget the nodes of the surface `entity`.
+/// The key `node` is extracted under, where `bevy_ui` keeps a node by its
+/// entity in the main world: one no entity there has, its generation past any
+/// they reach.
+///
+/// Each node has its own rather than its surface's, since Bevy queues a node by
+/// a hash of this key alone, and those sharing one would all collide.
+fn node_key(node: Entity) -> MainEntity {
+	const UNREACHED: u32 = 1 << 31;
+	let generation = node.generation().after_versions(UNREACHED);
+	Entity::from_index_and_generation(node.index(), generation).into()
+}
+
+/// Forget the nodes `removed`.
 fn remove_nodes(
 	nodes: &mut ExtractedUiNodes,
-	entity: MainEntity,
+	removed: Vec<Entity>,
 	commands: &mut Commands,
 ) {
-	if let Some((_, removed)) = nodes.uinodes.remove(&entity) {
-		for node in removed.into_keys() {
-			commands.entity(node).despawn();
-		}
+	for node in removed {
+		nodes.uinodes.remove(&node_key(node));
+		commands.entity(node).despawn();
 	}
 }
 

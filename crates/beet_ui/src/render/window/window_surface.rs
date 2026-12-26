@@ -103,18 +103,22 @@ mod test {
 	use bevy::asset::AssetId;
 	use bevy::asset::RenderAssetUsages;
 	use bevy::camera::RenderTarget;
+	use bevy::ecs::entity::EntityHash;
 	use bevy::image::Image;
 	use bevy::math::IVec2;
 	use bevy::math::URect;
 	use bevy::math::UVec2;
 	use bevy::render::RenderApp;
 	use bevy::render::render_asset::RenderAssets;
+	use bevy::render::render_phase::ViewSortedRenderPhases;
 	use bevy::render::render_resource::TextureFormat;
 	use bevy::render::render_resource::TextureUsages;
 	use bevy::render::texture::GpuImage;
 	use bevy::render::view::screenshot::Screenshot;
 	use bevy::render::view::screenshot::ScreenshotCaptured;
 	use bevy::shader::Shader;
+	use bevy::ui_render::TransparentUi;
+	use core::hash::BuildHasher;
 
 	/// The size of the page.
 	const SIZE: UVec2 = UVec2::new(320, 200);
@@ -454,6 +458,28 @@ mod test {
 		app.update();
 		// the face alone, which every surface shares
 		paint_textures(&app).len().xpect_eq(1);
+	}
+
+	/// Bevy's hash tells apart every node of a surface it queues, where nodes
+	/// sharing one are queued in the square of their count.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn a_gpu_queues_each_node_by_a_hash_of_its_own() {
+		let (app, ..) = presented(page(), SurfacePainter::Gpu, SIZE, 1.);
+		let hashes = app
+			.sub_app(RenderApp)
+			.world()
+			.resource::<ViewSortedRenderPhases<TransparentUi>>()
+			.values()
+			.flat_map(|phase| phase.items.keys())
+			.map(|key| EntityHash.hash_one(key))
+			.collect::<Vec<_>>();
+		hashes.len().xpect_greater_than(3);
+		hashes
+			.iter()
+			.collect::<HashSet<_>>()
+			.len()
+			.xpect_eq(hashes.len());
 	}
 
 	/// A frame drawn while the pipeline's shader is not loaded shows nothing,
