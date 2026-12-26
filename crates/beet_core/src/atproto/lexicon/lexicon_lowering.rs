@@ -347,11 +347,11 @@ impl<'a> Lowering<'a> {
 					shape.max_chars = Some(*value);
 					shape.set_adjusts(LexiconBound::MaxChars, *behavior);
 				}
-				StringConstraint::Limit(limit) => {
-					let most =
-						|most: usize| (most != usize::MAX).then_some(most);
-					string.max_graphemes = most(limit.graphemes);
-					string.max_length = most(limit.bytes);
+				StringConstraint::MaxGraphemes(most) => {
+					string.max_graphemes = Some(*most);
+				}
+				StringConstraint::MaxBytes(most) => {
+					string.max_length = Some(*most);
 				}
 				StringConstraint::Email => shape.email = true,
 				StringConstraint::Format(_) => {}

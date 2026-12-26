@@ -83,13 +83,24 @@ impl ApplyConstraints for StringSchema {
 							}
 						}
 					}
-					StringConstraint::Limit(limit) => {
-						if let Some(length) = limit.exceeded_by(value) {
+					StringConstraint::MaxGraphemes(most) => {
+						let length = TextLength::of(value).graphemes;
+						if length > *most {
 							errors.push(ValidationError::new(
 								path.clone(),
 								format!(
-									"must be at most {limit}, got {}",
-									limit.describe(&length)
+									"must be at most {most} graphemes, got {length}"
+								),
+							));
+						}
+					}
+					StringConstraint::MaxBytes(most) => {
+						if value.len() > *most {
+							errors.push(ValidationError::new(
+								path.clone(),
+								format!(
+									"must be at most {most} bytes, got {}",
+									value.len()
 								),
 							));
 						}
