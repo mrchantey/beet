@@ -5,6 +5,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use beet_ui::prelude::*;
+use bevy::ecs::system::SystemParam;
 
 /// On a route that starts something and answers a redirect to the page showing
 /// it, whose last dynamic segment is the key of what it started: a
@@ -103,11 +104,15 @@ impl NeedsRuntime for OpenAnother {}
 
 /// Observer: asks the route for its page, then opens the pane showing it. One
 /// that opens nothing, ie refusing whoever is at the surface, says so there.
+///
+/// It may be a while, ie a program yet to open its window, and a user who has
+/// since moved on is left where they are, the pane opened and not focused.
 pub(super) fn open_pane(
 	ev: On<OpenPane>,
 	panes: PaneQuery,
 	surfaces: SurfaceQuery,
 	leases: LeaseQuery,
+	focus: SurfaceFocus,
 	mut commands: Commands,
 ) -> Result {
 	let OpenPane {
@@ -120,25 +125,28 @@ pub(super) fn open_pane(
 	})?;
 	let surface = surfaces.surface_of(container);
 	let caller = leases.caller(container);
+	let focused = focus.of(container);
 	commands.queue(move |world: &mut World| {
 		// a task of the world, since the pane it is asked from may close
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
+			let container_entity = world.entity(container);
+			let title =
+				OpenedPage::label(&container_entity, route.clone()).await;
 			let opened = OpenedPage::ask(
-				&world.entity(container),
+				&container_entity,
 				surface,
 				caller,
-				route.clone(),
+				route,
+				title.clone(),
 			)
 			.await;
 			if let (Err(_), Some(surface)) = (&opened, surface) {
-				let label =
-					OpenedPage::label(&world.entity(container), route).await;
 				world
 					.with(move |world: &mut World| {
 						Toast::show(
 							&mut world.commands(),
 							surface,
-							format!("{label} did not open"),
+							format!("{title} did not open"),
 						);
 						world.flush();
 					})
@@ -147,7 +155,7 @@ pub(super) fn open_pane(
 			let opened = opened?;
 			world
 				.with(move |world: &mut World| {
-					opened.land(world, container, replaces)
+					opened.land(world, container, replaces, focused)
 				})
 				.await
 		});
@@ -176,7 +184,8 @@ impl OpenedPage {
 	/// there.
 	async fn label(container: &AsyncEntity, route: SmolStr) -> SmolStr {
 		let path = Url::coerce(&route).with_rooted(true).path().to_vec();
-		let Ok(Some(node)) = LivePage::find_page(container, path).await else {
+		let Ok(Some(node)) = LivePage::find_served_route(container, path).await
+		else {
 			return route;
 		};
 		container
@@ -187,7 +196,7 @@ impl OpenedPage {
 			.unwrap_or(route)
 	}
 
-	/// Asks `route` for its page, as `caller` at `surface`.
+	/// Asks `route`, called `title`, for its page, as `caller` at `surface`.
 	///
 	/// # Errors
 	/// Errors where nothing is served there, with its own reason where it
@@ -197,24 +206,17 @@ impl OpenedPage {
 		surface: Option<Entity>,
 		caller: Caller,
 		route: SmolStr,
+		title: SmolStr,
 	) -> Result<Self> {
 		let mut url = Url::coerce(&route).with_rooted(true);
-		let mut title = None;
 		for hop in 0..=Self::REDIRECT_LIMIT {
 			let node =
 				LivePage::find_served_route(container, url.path().to_vec())
 					.await?
 					.ok_or_else(|| bevyhow!("no route is served at `{url}`"))?;
-			let serving = node.entity;
-			let label = container
-				.with_state::<PaneRouteQuery, _>(move |_, routes| {
-					routes.label(serving)
-				})
-				.await?;
-			let title = title.get_or_insert(label);
 			if node.is_scene() {
 				return Self {
-					title: title.clone(),
+					title,
 					page: url.to_string().into(),
 					opener: (hop > 0).then(|| route.clone()),
 					key: Self::key_of(&node, &url)?,
@@ -285,12 +287,14 @@ impl OpenedPage {
 	}
 
 	/// Opens its pane in `container`, in the place of the pane it `replaces`,
-	/// or shows the one already there.
+	/// or shows the one already there, `focused` what had the focus as it was
+	/// asked for.
 	fn land(
 		self,
 		world: &mut World,
 		container: Entity,
 		replaces: Option<Entity>,
+		focused: Option<Entity>,
 	) -> Result {
 		let collection = world
 			.get::<RecordRows>(container)
@@ -342,6 +346,7 @@ impl OpenedPage {
 			row: place.row,
 			tabbed: place.tabbed,
 			replaces,
+			focused,
 		});
 		world.entity_mut(container).insert(opening);
 		let pane = Pane {
@@ -382,6 +387,8 @@ struct OpeningPane {
 	tabbed: bool,
 	/// The pane whose place it takes, gone once this one is there.
 	replaces: Option<Entity>,
+	/// What had the focus as it was asked for.
+	focused: Option<Entity>,
 }
 
 impl OpeningPanes {
@@ -391,11 +398,38 @@ impl OpeningPanes {
 	}
 }
 
+/// What has the focus of a surface.
+#[derive(SystemParam)]
+pub(super) struct SurfaceFocus<'w, 's> {
+	focused: Query<'w, 's, Entity, With<Focus>>,
+	surfaces: SurfaceQuery<'w, 's>,
+	entities: Query<'w, 's, ()>,
+}
+
+impl SurfaceFocus<'_, '_> {
+	/// What has the focus of the surface `entity` is on.
+	fn of(&self, entity: Entity) -> Option<Entity> {
+		let surface = self.surfaces.surface_of(entity)?;
+		self.focused
+			.iter()
+			.find(|focused| self.surfaces.matches(*focused, surface))
+	}
+
+	/// Whether its user has left `focused`, what the surface of `entity` had
+	/// focused, for another, rather than it having gone.
+	fn has_left(&self, entity: Entity, focused: Option<Entity>) -> bool {
+		self.of(entity) != focused
+			&& focused.is_none_or(|focused| self.entities.contains(focused))
+	}
+}
+
 /// System: shows and focuses each pane just opened once its record is listed,
-/// letting go of the one it replaces.
+/// letting go of the one it replaces. A user who has moved on since it was
+/// asked for is left where they are.
 pub(super) fn show_opened_panes(
 	mut opening: Query<(Entity, &mut OpeningPanes)>,
 	panes: PaneQuery,
+	focus: SurfaceFocus,
 	mut commands: Commands,
 ) {
 	for (container, mut opening) in opening.iter_mut() {
@@ -415,10 +449,12 @@ pub(super) fn show_opened_panes(
 			{
 				commands.trigger(DeleteRecord { entity });
 			}
-			commands.trigger(ArrangePane {
-				entity: pane,
-				op: PaneOp::Show,
-			});
+			if !focus.has_left(container, opened.focused) {
+				commands.trigger(ArrangePane {
+					entity: pane,
+					op: PaneOp::Show,
+				});
+			}
 			false
 		});
 		if opening.0.is_empty() {
