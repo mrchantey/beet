@@ -290,10 +290,29 @@ pub(super) fn member_forms(
 		],
 		("Sign in", ButtonVariant::Filled),
 	);
+	let elsewhere = member_elsewhere(visitor, path);
+	rsx! {
+		<section>
+			<h2>"Your account is kept by "{host}</h2>
+			{here}
+		</section>
+		{elsewhere}
+	}
+}
+
+/// The form that has a member whose account is kept elsewhere show who they
+/// are there, and come back to the page at `path`.
+pub(super) fn member_elsewhere(
+	visitor: &PdsVisitor,
+	path: &str,
+) -> impl Bundle + use<> {
 	let elsewhere = form(
 		path,
 		PdsVisitor::ELSEWHERE,
-		&hidden,
+		&[
+			("request_uri", visitor.request_uri()),
+			("group", visitor.field("group")),
+		],
 		vec![
 			PdsField::new("Your handle", "person")
 				.with_autocomplete("username")
@@ -306,10 +325,6 @@ pub(super) fn member_forms(
 		("Continue at my host", ButtonVariant::Outlined),
 	);
 	rsx! {
-		<section>
-			<h2>"Your account is kept by "{host}</h2>
-			{here}
-		</section>
 		<section>
 			<h2>"Your account is kept by another host"</h2>
 			{elsewhere}

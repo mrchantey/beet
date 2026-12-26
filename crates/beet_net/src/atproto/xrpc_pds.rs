@@ -733,22 +733,56 @@ impl XrpcPds {
 		method: &str,
 		params: &[(&str, &str)],
 	) -> Result<Vec<P::Item>> {
-		let mut items = Vec::new();
-		let mut cursor: Option<SmolStr> = None;
-		loop {
+		Self::every_page(|cursor| async move {
 			let mut page = params.to_vec();
 			page.push(("limit", Self::PAGE));
 			if let Some(cursor) = &cursor {
 				page.push(("cursor", cursor.as_str()));
 			}
-			let (listed, next) =
-				self.query(method, &page).await?.json::<P>().await?.split();
-			let done = listed.is_empty() || next.is_none();
+			self.query(method, &page)
+				.await?
+				.json::<P>()
+				.await?
+				.split()
+				.xok()
+		})
+		.await
+	}
+
+	/// Every item of a listing, `page` answering those from a cursor on and
+	/// the next one.
+	pub(super) async fn every_page<T, Fut>(
+		page: impl Fn(Option<SmolStr>) -> Fut,
+	) -> Result<Vec<T>>
+	where
+		Fut: Future<Output = Result<(Vec<T>, Option<SmolStr>)>>,
+	{
+		let mut items = Vec::new();
+		let mut cursor = None;
+		loop {
+			let (listed, next) = page(cursor).await?;
+			let is_last = listed.is_empty() || next.is_none();
 			items.extend(listed);
 			cursor = next;
-			if done {
+			if is_last {
 				return items.xok();
 			}
+		}
+	}
+
+	/// The did the host at `url` says it is.
+	pub(super) async fn host_did(url: &str) -> Result<Did> {
+		#[derive(Deserialize)]
+		struct Described {
+			did: Did,
+		}
+		const METHOD: &str = "com.atproto.server.describeServer";
+		let url = url.trim_end_matches('/');
+		let response =
+			Request::get(format!("{url}/xrpc/{METHOD}")).send().await?;
+		match response.status().is_ok() {
+			true => response.json::<Described>().await?.did.xok(),
+			false => Err(XrpcError::read(METHOD, response).await.into()),
 		}
 	}
 
@@ -1670,17 +1704,11 @@ impl XrpcError {
 		Self::FORBIDDEN.contains(&self.error.as_str())
 	}
 
-	/// The errors a space's host refuses a reader it does not let in with.
-	/// The protocol lets it answer as if there were no such space, so nobody
-	/// learns of one they are kept out of, and the reference hosts do.
-	const UNREADABLE: [&'static str; 3] =
-		["SpaceNotFound", "AccountNotAuthorized", "NotAuthorized"];
-
-	/// Whether `err` refuses the account a space it may not read, or that is
-	/// not there, which a host need not tell apart.
-	pub fn is_unreadable(err: &BevyError) -> bool {
+	/// Whether `err` is a server refusing a call its session was never
+	/// granted.
+	pub fn is_ungranted(err: &BevyError) -> bool {
 		err.downcast_ref::<Self>()
-			.is_some_and(|err| Self::UNREADABLE.contains(&err.error.as_str()))
+			.is_some_and(|err| Self::UNGRANTED.contains(&err.error.as_str()))
 	}
 
 	/// Whether the server refuses the record written as it is, which says

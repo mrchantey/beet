@@ -42,27 +42,50 @@ pub(super) async fn listed<T: DeserializeOwned, Fut>(
 where
 	Fut: Future<Output = Result<Response>>,
 {
-	let mut items = Vec::new();
-	let mut cursor = None::<String>;
-	loop {
-		let mut request = Request::get(path(method));
-		for (param, value) in params {
-			request = request.with_param(param, value);
+	XrpcPds::every_page(|cursor| {
+		let request = params
+			.iter()
+			.map(|(param, value)| (*param, value.clone()))
+			.chain(cursor.map(|cursor| ("cursor", cursor.to_string())))
+			.fold(Request::get(path(method)), |request, (param, value)| {
+				request.with_param(param, &value)
+			});
+		let sent = send(request);
+		async move {
+			let answer =
+				answered(method, sent.await?).await?.json::<Value>().await?;
+			(
+				answer[name].clone().into_serde::<Vec<T>>()?,
+				answer["cursor"].as_str().ok().map(SmolStr::new),
+			)
+				.xok()
 		}
-		if let Some(cursor) = &cursor {
-			request = request.with_param("cursor", cursor);
+	})
+	.await
+}
+
+impl Pds {
+	/// A token this account's PDS signs for one call of `method` at the
+	/// service `aud` names, made without passing through it.
+	pub(super) async fn service_token(
+		&self,
+		aud: &str,
+		method: &Nsid,
+	) -> Result<String> {
+		#[derive(Deserialize)]
+		struct Signed {
+			token: String,
 		}
-		let answer = answered(method, send(request).await?)
+		let sign = nsid!("com.atproto.server.getServiceAuth");
+		let request = Request::get(path(&sign))
+			.with_param("aud", aud)
+			.with_param("lxm", method.as_str());
+		answered(&sign, self.xrpc(request).await?)
 			.await?
-			.json::<Value>()
-			.await?;
-		let page = answer[name].clone().into_serde::<Vec<T>>()?;
-		cursor = answer["cursor"].as_str().ok().map(String::from);
-		let is_last = page.is_empty() || cursor.is_none();
-		items.extend(page);
-		if is_last {
-			return items.xok();
-		}
+			.json::<Signed>()
+			.await?
+			.token
+			.xok()
 	}
 }
 
@@ -235,7 +258,7 @@ impl PersonGroups {
 				membership.map(|membership| membership.value.roles).xok()
 			}
 			// only who is in it may read who is
-			Err(err) if XrpcError::is_unreadable(&err) => None.xok(),
+			Err(err) if Pds::is_unreadable(&err) => None.xok(),
 			Err(err) => Err(err),
 		}
 	}
@@ -403,12 +426,18 @@ impl PersonGroups {
 	/// ## Errors
 	/// Errors where the group's host refuses, ie its only admin.
 	pub async fn leave(&self, group: &Did) -> Result {
-		self.call(
-			group,
-			GroupMethod::LEAVE_GROUP,
-			value!({ "group": (group.as_str()) }),
-		)
-		.await?;
+		let left = self
+			.call(
+				group,
+				GroupMethod::LEAVE_GROUP,
+				value!({ "group": (group.as_str()) }),
+			)
+			.await;
+		match left {
+			// one put out has nothing to leave but what they said of it
+			Err(err) if !XrpcError::is(&err, "NotAMember") => return Err(err),
+			_ => {}
+		}
 		self.members(group)?
 			.delete_record(&ConfirmationRecord::COLLECTION, &Rkey::SELF)
 			.await
@@ -435,31 +464,7 @@ impl PersonGroups {
 	/// The service `group`'s host takes a person's calls at.
 	pub(super) async fn host(&self, group: &Did) -> Result<SmolStr> {
 		let pds = self.resolver.resolve(group).await?.pds_endpoint()?;
-		Self::group_service(&Self::described(&pds).await?).xok()
-	}
-
-	/// The service of the host `did` groups are called at, the
-	/// specification's fragment of it.
-	pub(super) fn group_service(did: &Did) -> SmolStr {
-		format!("{did}#atgrp").into()
-	}
-
-	/// The did the host at `pds` says it is.
-	pub(super) async fn described(pds: &str) -> Result<Did> {
-		#[derive(Deserialize)]
-		struct Described {
-			did: Did,
-		}
-		let method = nsid!("com.atproto.server.describeServer");
-		let response = Request::get(format!("{pds}{}", path(&method)))
-			.send()
-			.await?;
-		answered(&method, response)
-			.await?
-			.json::<Described>()
-			.await?
-			.did
-			.xok()
+		GroupMethod::service(&XrpcPds::host_did(&pds).await?).xok()
 	}
 
 	/// Call `method` at `group`'s host as this person, through their PDS.
@@ -508,6 +513,32 @@ impl GroupRoster {
 	/// Who is in `group`, as its member `account` reads it, who changes
 	/// nothing there.
 	pub fn read_by(account: Pds, group: Did) -> Self { Self { account, group } }
+
+	/// How the group lets people in, `None` where it never said.
+	pub async fn join_policy(&self) -> Result<Option<JoinPolicy>> {
+		self.config()?
+			.get::<GroupConfigRecord>(&Rkey::SELF)
+			.await?
+			.map(|config| config.value.join_policy)
+			.xok()
+	}
+
+	/// Let people in by `join_policy` from here on. Who was invited or waits
+	/// is let in as before.
+	pub async fn set_join_policy(&self, join_policy: JoinPolicy) -> Result {
+		self.config()?
+			.put(&Rkeyed::new(Rkey::SELF, GroupConfigRecord { join_policy }))
+			.await?;
+		OK
+	}
+
+	/// The group's repo of its meta space.
+	fn config(&self) -> Result<Pds> {
+		self.account.scoped(RepoScope::space(
+			SpaceRef::meta(self.group.clone()),
+			self.group.clone(),
+		))
+	}
 
 	/// The group's repo of its members space.
 	pub fn repo(&self) -> Result<Pds> {

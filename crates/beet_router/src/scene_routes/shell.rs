@@ -1,5 +1,5 @@
 //! [`Shell`]: the PTY sessions a caller opens, reads and works over routes.
-use super::CallerStanding;
+use super::CallerAccessResolver;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -131,20 +131,20 @@ impl ShellDecl {
 					.await
 			}
 		};
-		let standing = match grants.iter().any(Grantee::needs_standing) {
+		let access = match grants.iter().any(Grantee::needs_access) {
 			true => {
-				CallerStanding::resolve(
-					&CallerStanding::space(route).await?,
+				CallerAccessResolver::resolve(
+					&CallerAccessResolver::space(route).await?,
 					&caller,
 				)
 				.await?
 			}
-			false => MemberStanding::None,
+			false => CallerAccess::None,
 		};
 		let cx = GrantContext {
 			caller: &caller,
 			author: None,
-			standing: &standing,
+			access: &access,
 		};
 		match caller == Caller::Package
 			|| grants.iter().any(|grantee| grantee.admits(&cx))
