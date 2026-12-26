@@ -253,6 +253,12 @@ impl Rgba8 {
 	}
 }
 
+impl From<Rgba8> for Color {
+	fn from(Rgba8([red, green, blue, alpha]): Rgba8) -> Self {
+		Color::srgba_u8(red, green, blue, alpha)
+	}
+}
+
 impl From<Color> for Rgba8 {
 	fn from(color: Color) -> Self {
 		let srgba = color.to_srgba();
