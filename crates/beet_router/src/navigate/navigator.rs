@@ -7,10 +7,6 @@ use beet_ui::prelude::ColorSchemeParams;
 /// Maximum number of history entries to retain.
 const HISTORY_LIMIT: usize = 100;
 
-/// Maximum number of redirects one in-world navigation follows, as many as a
-/// browser does.
-const REDIRECT_LIMIT: usize = 20;
-
 const DEFAULT_HOME: &str = "about:blank";
 
 /// How a [`Navigator`] request travels to reach a page.
@@ -588,7 +584,7 @@ impl Navigator {
 		load_id: LoadId,
 		router: Entity,
 		user_agent: SmolStr,
-		mut url: Url,
+		url: Url,
 		accepts: Vec<MediaType>,
 	) -> Result<Option<Url>> {
 		let navigator = entity.id();
@@ -599,7 +595,9 @@ impl Navigator {
 		let (arrived_by, mount) = entity
 			.get(|nav: &Navigator| (nav.arrived_by, nav.mount.clone()))
 			.await?;
-		for _ in 0..=REDIRECT_LIMIT {
+		let mut redirects = RedirectChain::new(url);
+		loop {
+			let url = redirects.url().clone();
 			let mut request = Request::get(&url)
 				.with_header::<header::UserAgent>(user_agent.clone())
 				.with_header::<header::Accept>(accepts.clone());
@@ -629,13 +627,8 @@ impl Navigator {
 				.and_then(|mount| mount.rebase(&location.to_string()))
 				.map(Url::from)
 				.unwrap_or(location);
-			let next = url.join(location);
-			// the router serves its own url space alone
-			if next.authority() != url.authority() {
-				bevybail!("{url} redirects off-site to {next}");
-			}
-			url = next;
-			let current = url.clone();
+			redirects.follow(location)?;
+			let current = redirects.url().clone();
 			// a stale load's redirect must not rewrite the newer load's history
 			let stale = entity
 				.get_mut(move |mut nav: Mut<Navigator>| {
@@ -650,7 +643,6 @@ impl Navigator {
 				return Ok(None);
 			}
 		}
-		bevybail!("{url} redirected more than {REDIRECT_LIMIT} times")
 	}
 
 	/// Build the page in-world and bind it to this navigator's surface, as a

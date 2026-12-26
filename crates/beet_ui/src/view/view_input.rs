@@ -133,7 +133,7 @@ impl InputViews<'_, '_> {
 /// System: takes each key of a surface, a paste among them, whose focused view holds the
 /// lease, leaving the page the rest.
 ///
-/// A press a claim on the view itself wins is the document's, ie
+/// A press whose claim the document keeps ([`KeepsClaims`]) is its own, ie
 /// [`LeaveView`]: it stays in the stream, and as it may move focus, what
 /// follows it on that surface waits for the next frame to be asked again.
 pub(super) fn take_view_keys(

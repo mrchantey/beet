@@ -10,6 +10,11 @@ mod error_page;
 #[cfg(feature = "std")]
 pub use error_page::*;
 mod navigate;
+// std-only: the redirects a url asked for within the runtime follows
+#[cfg(feature = "std")]
+mod redirect_chain;
+#[cfg(feature = "std")]
+pub(crate) use redirect_chain::*;
 pub use navigate::*;
 // the surface a request's page is built for, set only by the navigator
 mod live_surface;

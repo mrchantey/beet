@@ -199,20 +199,7 @@ pub(crate) async fn build_live_page(
 	islands: IslandScope,
 ) -> Result<LiveNavigation> {
 	let node =
-		match LivePage::find_route(router, request.path().clone()).await? {
-			// a draft is invisible in production however the site is served
-			Some(node)
-				if hides_draft(
-					router.world(),
-					node.entity,
-					BootstrapConfig::get().is_prod(),
-				)
-				.await =>
-			{
-				None
-			}
-			node => node,
-		};
+		LivePage::find_served_route(router, request.path().clone()).await?;
 	let page = match node {
 		Some(node) if node.is_scene() => {
 			LivePage::prepare_route_with(router, node, request, islands).await?
@@ -231,15 +218,8 @@ pub(crate) async fn build_live_page(
 		}
 		Some(_) => {
 			let response = router.exchange(request).await;
-			if response.status().is_redirect_location() {
-				let location = response
-					.parts
-					.headers
-					.get::<header::Location>()
-					.ok_or_else(|| {
-						bevyhow!("a {} with no `Location`", response.status())
-					})??;
-				return LiveNavigation::Redirect(Url::coerce(location)).xok();
+			if let Some(location) = response.redirect_location()? {
+				return LiveNavigation::Redirect(location).xok();
 			}
 			let bytes = response.into_media_bytes().await?;
 			return router

@@ -253,6 +253,14 @@ impl SidebarInfo {
 			hidden: !route.is_browsable(is_prod),
 		}
 	}
+
+	/// `label`, else the last segment of `path` in title case, so a page with
+	/// no title, `color_schemes`, reads `Color Schemes`.
+	pub(crate) fn label_or_path(label: Option<String>, path: &FwdPath) -> String {
+		label.unwrap_or_else(|| {
+			path.last_segment_title().unwrap_or_else(|| "Home".into())
+		})
+	}
 }
 
 /// Collector that turns a [`RouteTree`] into a [`SidebarNode`] render tree.
@@ -389,12 +397,12 @@ impl SidebarState {
 	}
 
 	/// The display label: the page's own (its `sidebar_label`, else its
-	/// title), else its last segment in title case, so a page with no title,
-	/// `color_schemes`, reads `Color Schemes`.
+	/// title), else its path's.
 	fn label(&self, path: &FwdPath, info: Option<&SidebarInfo>) -> String {
-		info.and_then(|info| info.label.clone()).unwrap_or_else(|| {
-			path.last_segment_title().unwrap_or_else(|| "Home".into())
-		})
+		SidebarInfo::label_or_path(
+			info.and_then(|info| info.label.clone()),
+			path,
+		)
 	}
 
 	/// Sort children by configured order, then natural order by path,

@@ -252,6 +252,7 @@ impl Plugin for IntentPlugin {
 			.register_type::<ControlState>()
 			.register_type::<ControlOf>()
 			.register_type::<Controls>()
+			.register_type::<KeepsClaims>()
 			.add_observer(super::control::route_control_input)
 			.add_observer(activate_on_edge)
 			.add_systems(

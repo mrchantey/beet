@@ -1,5 +1,6 @@
 //! [`RowMark`]: where a listed row's record lives, [`OpenRow`], the row
-//! its list has open, and [`CommittableRow`], a file its author may commit.
+//! its list has open, [`CommittableRow`], a file its author may commit, and
+//! [`ContentRows`], a list nothing is picked from.
 use crate::prelude::*;
 
 /// Where a listed row's record lives (design item 348), marking the row's
@@ -79,3 +80,10 @@ impl CommittableRow {
 
 	fn classes(&self) -> [ClassName; 1] { [Self::CLASS] }
 }
+
+/// On a list whose rows are what its page is made of, ie a workspace's panes,
+/// rather than records its user picks among: one it creates is not
+/// [opened](OpenRow), and one it deletes is not announced for an undo.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct ContentRows;

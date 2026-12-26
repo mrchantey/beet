@@ -67,7 +67,8 @@ fn takes_every_key_but_the_one_that_leaves() {
 		desk.focused(surface).xpect_none();
 		desk.holder_of(echo).xpect_eq(Some(view));
 		desk.tab(surface);
-		let next = desk.view(surface, desk.pattern);
+		let pattern = desk.pattern;
+		let next = desk.view(surface, pattern);
 		desk.focused(surface).xpect_eq(Some(next));
 		desk.typed().xpect_eq("a\\t\\n");
 		desk.world()
@@ -611,14 +612,17 @@ fn points_in_the_subjects_own_units() {
 
 	// what it hovers over is told as it goes, by an edge and with the focus
 	for leave in [
-		|desk: &mut Desk| desk.hover(Vec2::new(110., 6.)),
+		|desk: &mut Desk| {
+			let panel = desk.panel;
+			desk.hover(panel, Vec2::new(110., 6.))
+		},
 		|desk: &mut Desk| {
 			let panel = desk.panel;
 			desk.leave(panel)
 		},
 	] {
 		desk.take(panel, pattern);
-		desk.hover(Vec2::new(125., 6.));
+		desk.hover(panel, Vec2::new(125., 6.));
 		desk.world().resource_mut::<Heard>().0.clear();
 		leave(&mut desk);
 		desk.world()

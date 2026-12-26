@@ -11,7 +11,7 @@ pub struct PanesPlugin;
 
 impl Plugin for PanesPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(PaneIntentPlugin, ViewPlugin)>()
+		app.install_types::<(PaneIntentPlugin, PaneKeys, ViewPlugin)>()
 			.register_type::<Panes>()
 			.register_type::<Pane>()
 			.register_type::<PaneTabs>()
