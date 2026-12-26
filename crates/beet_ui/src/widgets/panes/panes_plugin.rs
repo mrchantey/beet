@@ -23,8 +23,14 @@ impl Plugin for PanesPlugin {
 			.add_observer(pane_op::arrange_pane)
 			.add_observer(pane::follow_focus)
 			.add_systems(
-				Update,
-				pane::focus_panes.run_if(any_with_component::<FocusPane>),
+				PostParseTree,
+				// in the frame that opened it, since a runtime at rest has no
+				// next one until its user types, and once a private subject is
+				// shown, else its view is focused without its lease
+				pane::focus_panes
+					.after(ShowSubjectsSet)
+					.before(crate::style::ResolveStylesSet)
+					.run_if(any_with_component::<FocusPane>),
 			)
 			.add_systems(
 				RecordSync,
