@@ -27,7 +27,7 @@ fn main() -> Result {
 		.add_systems(Startup, |mut commands: Commands| {
 			commands.spawn((
 				SocketServer::new(9000),
-				OnSpawn::observe(my_handler),
+				OnSpawn::observe(example_handler),
 				// just echo back the close if you dont need to
 				// modify the CloseFrame
 				OnSpawn::observe(common_handlers::echo_close),
@@ -42,7 +42,7 @@ fn main() -> Result {
 }
 
 // an example handler receiving and sending messages.
-fn my_handler(recv: On<MessageRecv>, mut commands: Commands) {
+fn example_handler(recv: On<MessageRecv>, mut commands: Commands) {
 	match recv.event().inner() {
 		Message::Text(txt) if txt == "the cat sat on the" => {
 			commands

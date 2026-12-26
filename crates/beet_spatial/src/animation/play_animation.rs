@@ -122,7 +122,7 @@ mod test {
 	use bevy::prelude::*;
 
 	#[derive(Clone, AnimationEvent)]
-	struct MyEvent(u32);
+	struct ExampleEvent(u32);
 
 	fn setup() -> (App, Store<Vec<u32>>, Entity, AnimationNodeIndex) {
 		let store = Store::default();
@@ -133,7 +133,7 @@ mod test {
 			ActionPlugin,
 		))
 		.init_resource::<Time>()
-		.add_observer(move |foo: On<MyEvent>| {
+		.add_observer(move |foo: On<ExampleEvent>| {
 			store.push(foo.0);
 		})
 		.run_once();
@@ -141,10 +141,10 @@ mod test {
 		let mut clip = AnimationClip::default();
 		// animation.set_duration(2.0);
 
-		clip.add_event(0.0, MyEvent(0));
-		clip.add_event(1.0, MyEvent(1));
-		clip.add_event(2.0, MyEvent(2));
-		clip.add_event(3.0, MyEvent(3));
+		clip.add_event(0.0, ExampleEvent(0));
+		clip.add_event(1.0, ExampleEvent(1));
+		clip.add_event(2.0, ExampleEvent(2));
+		clip.add_event(3.0, ExampleEvent(3));
 		let (entity, index) = app
 			.world_mut()
 			.run_system_cached_with(clip_to_player, clip)

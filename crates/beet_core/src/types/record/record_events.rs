@@ -198,11 +198,11 @@ pub struct DiscardDraft {
 	pub entity: Entity,
 }
 
-/// Answer the share link of the record `entity` is bound to under a url
-/// state, the nearest as [`DeleteRecord`] finds it: its changes from the
-/// defaults every recipient holds, the selection dropped, refused where it is
-/// longer than a `RecordParams` writes, so a link too long to share is never
-/// offered as current.
+/// Answer the share link of the record `entity` is bound to by a
+/// `RecordParams`, as [`DeleteRecord`] finds it: its changes from what every
+/// recipient holds, the fields' defaults or the file its list opens, the
+/// selection dropped, refused where it is longer than a `RecordParams`
+/// writes, so a link too long to share is never offered as current.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct ShareUrl {
 	/// The record's entity, or one under it.
@@ -286,7 +286,7 @@ impl ResetSpace {
 	}
 }
 
-/// Sync my space on this device for the package `entity` is under with the
+/// Sync the user's space on this device for the package `entity` is under with the
 /// tables the package designates for it, so what another device wrote
 /// reaches this one and this one's reaches the rest. Its refusal is answered
 /// to whatever asked, never raised.

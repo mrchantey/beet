@@ -1,0 +1,58 @@
+//! [`CompiledEntries`]: which package each entry of a source directory is.
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+
+/// Which package each entry of a source directory last compiled to, one file
+/// an entry holding the package's name, beside the compiled form
+/// ([`PDS_FOLDER`](crate::prelude::PackageLoader::PDS_FOLDER)) a runtime with
+/// no compiler opens it from.
+///
+/// The compiled form alone does not say: it holds the space of each path
+/// dependency, entered by a document of the same name most often, and of a
+/// package renamed since, whose user's edits outlive the rename.
+pub struct CompiledEntries;
+
+impl CompiledEntries {
+	/// Where a source directory keeps them, by the entry's path.
+	pub const FOLDER: FwdPath = fwd_path!(".beet/entries");
+
+	/// The package `entry` of the source directory `source` last compiled to,
+	/// `None` where it never compiled.
+	///
+	/// ## Errors
+	/// Errors when the store does not answer or the name does not parse.
+	pub async fn read(
+		source: &BlobStore,
+		entry: &FwdPath,
+	) -> Result<Option<PackageName>> {
+		let path = Self::FOLDER.join(entry);
+		if !source.exists(&path).await? {
+			return Ok(None);
+		}
+		let bytes = source.get(&path).await?;
+		PackageName::parse(core::str::from_utf8(&bytes)?)?
+			.xsome()
+			.xok()
+	}
+
+	/// Keep that `entry` of `source` compiled to `package`, writing only where
+	/// it moved.
+	///
+	/// ## Errors
+	/// Errors when the store refuses the write.
+	#[cfg(feature = "compile")]
+	pub(crate) async fn record(
+		source: &BlobStore,
+		entry: &FwdPath,
+		package: &PackageName,
+	) -> Result {
+		if Self::read(source, entry).await.ok().flatten().as_ref()
+			== Some(package)
+		{
+			return OK;
+		}
+		source
+			.insert(&Self::FOLDER.join(entry), package.as_str().to_string())
+			.await
+	}
+}

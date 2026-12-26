@@ -34,8 +34,8 @@ use beet_scene::prelude::*;
 ///   the published design `default.json` by default, so a plain url shows
 ///   what the package publishes.
 /// - **The editor** edits the open design in a [`Draft`]: a name for the
-///   next save as new, rename or commit ([`RecordName`]), the draft's
-///   verbs, its changes as text ([`RecordChanges`]) and a form generated from
+///   next new design, save as new, rename or commit ([`RecordName`]), the
+///   draft's verbs, a link showing the design as it stands to anyone, its changes as text ([`RecordChanges`]) and a form generated from
 ///   the fields ([`DynamicForm`]).
 /// - **The preview** instantiates the document with the open design as its
 ///   props ([`Instance::record_props`]), so it draws each edit as it is made.
@@ -103,8 +103,10 @@ pub fn Designer(
 					<div {Classes::new([DESIGNER_ACTIONS])}>
 						<Button variant=ButtonVariant::Tonal action=true {RecordAction::SaveDraft}>"Save"</Button>
 						<Button variant=ButtonVariant::Tonal action=true {RecordAction::SaveAs}>"Save as new"</Button>
+						<Button variant=ButtonVariant::Tonal action=true {RecordAction::Create}>"New"</Button>
 						<Button variant=ButtonVariant::Outlined action=true {RecordAction::DiscardDraft}>"Discard"</Button>
 						<Button variant=ButtonVariant::Outlined action=true {RecordAction::Reset}>"Reset"</Button>
+						<Button variant=ButtonVariant::Outlined action=true {RecordAction::Share}>"Copy link"</Button>
 						<slot name="actions"/>
 					</div>
 					<label {Classes::new([DESIGNER_CHANGES])}>"Design changes, paste to load"<RecordChanges/></label>
@@ -334,6 +336,25 @@ mod test {
 			})
 	}
 
+	/// New creates a design of the user's from the document's defaults and
+	/// opens it, whatever design was open.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_new_design_starts_from_the_defaults() {
+		let mut world = designer().await;
+		let new = action(&mut world, RecordAction::Create, None);
+		click_world(&mut world, new);
+		settle(&mut world).await;
+		rows(&mut world)
+			.into_iter()
+			.filter(|(_, mark)| *mark == RowMark::Created)
+			.count()
+			.xpect_eq(1);
+		painted(&mut world)
+			.xpect_contains("card untitled x3")
+			.xnot()
+			.xpect_contains("card first x5");
+	}
+
 	/// The open design drawn by the card's own body, its extra beside it, the
 	/// package's cards listed published and the editor generated from the
 	/// card's fields.
@@ -343,12 +364,12 @@ mod test {
 		painted(&mut world)
 			.xpect_contains("card first x5")
 			.xpect_contains("extra first")
-			.xpect_contains("Open default, published")
-			.xpect_contains("Open spare, published")
+			.xpect_contains("Open default, upstream")
+			.xpect_contains("Open spare, upstream")
 			.xpect_contains("Design name");
 		rows(&mut world).xpect_eq(vec![
-			("default".into(), RowMark::Published),
-			("spare".into(), RowMark::Published),
+			("default".into(), RowMark::Upstream),
+			("spare".into(), RowMark::Upstream),
 		]);
 		// the form's control for `title` edits the open design, and the
 		// preview draws the edit
@@ -367,7 +388,7 @@ mod test {
 		unsaved(&mut world).xpect_empty();
 		rows(&mut world).xpect_eq(vec![
 			("default".into(), RowMark::Changed),
-			("spare".into(), RowMark::Published),
+			("spare".into(), RowMark::Upstream),
 		]);
 	}
 
@@ -425,8 +446,8 @@ mod test {
 		settle(&mut world).await;
 		RaisedErrors::take().xpect_empty();
 		rows(&mut world).xpect_eq(vec![
-			("default".into(), RowMark::Published),
-			("spare".into(), RowMark::Published),
+			("default".into(), RowMark::Upstream),
+			("spare".into(), RowMark::Upstream),
 			("mine".into(), RowMark::Created),
 		]);
 		painted(&mut world).xpect_contains("Open mine, created");
@@ -458,7 +479,7 @@ mod test {
 		])
 		.await;
 		painted(&mut world).xpect_contains("badge hi");
-		rows(&mut world).xpect_eq(vec![("default".into(), RowMark::Published)]);
+		rows(&mut world).xpect_eq(vec![("default".into(), RowMark::Upstream)]);
 		let label = control(&mut world, "label");
 		*world.get_mut::<Value>(label).unwrap() = Value::str("yo");
 		settle(&mut world).await;

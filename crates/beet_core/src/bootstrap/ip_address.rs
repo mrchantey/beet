@@ -21,7 +21,8 @@ use core::str::FromStr;
 #[cfg_attr(
 	feature = "serde",
 	derive(serde::Serialize, serde::Deserialize),
-	serde(transparent)
+	serde(transparent),
+	reflect(Serialize, Deserialize)
 )]
 pub struct IpAddress(pub IpAddr);
 

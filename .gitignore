@@ -27,6 +27,8 @@ site/runtime/
 # packages and their spaces, wherever the source directory sits
 **/.beet/pds
 **/.beet/pds.lock
+# where each entry last launched compiled to
+**/.beet/entries
 # what each file last synced at, a source directory's own (`beet pull`)
 **/.beet/sync
 out.txt

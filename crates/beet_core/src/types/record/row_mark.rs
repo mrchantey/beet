@@ -1,4 +1,4 @@
-//! [`RowMark`]: where a listed row's record lives, [`OpenedRow`], the row
+//! [`RowMark`]: where a listed row's record lives, [`OpenRow`], the row
 //! its list has open, and [`CommittableRow`], a file its author may commit.
 use crate::prelude::*;
 
@@ -6,7 +6,7 @@ use crate::prelude::*;
 /// element, which carries its [`class`](Self::class) on the web and leads
 /// with its [word](Self::as_str), ie `[changed]`, on a terminal, so a rule
 /// reaches what sits in it by `within`.
-/// What a row offers follows from it: a `published` file opens and saves as,
+/// What a row offers follows from it: an `upstream` one opens and saves as,
 /// a `changed` one also reverts, and a record the user `created` also saves,
 /// renames and deletes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
@@ -15,9 +15,10 @@ use crate::prelude::*;
 	on_discard = Classes::unmark(RowMark::classes)
 )]
 pub enum RowMark {
-	/// A file only upstream holds, its package's own.
-	Published,
-	/// A file the user's patch lies over.
+	/// A file of its package, or a record its collection's seed gives, the
+	/// user has changed nothing of.
+	Upstream,
+	/// One of either the user has changed.
 	Changed,
 	/// A record the user created, in their layer.
 	Created,
@@ -27,7 +28,7 @@ impl RowMark {
 	/// Its word, ie `changed`.
 	pub fn as_str(&self) -> &'static str {
 		match self {
-			Self::Published => "published",
+			Self::Upstream => "upstream",
 			Self::Changed => "changed",
 			Self::Created => "created",
 		}
@@ -36,7 +37,7 @@ impl RowMark {
 	/// The class a row it marks carries, ie `record-changed`.
 	pub fn class(&self) -> ClassName {
 		ClassName::new_static(match self {
-			Self::Published => "record-published",
+			Self::Upstream => "record-upstream",
 			Self::Changed => "record-changed",
 			Self::Created => "record-created",
 		})
@@ -48,12 +49,12 @@ impl RowMark {
 /// Marks the row its list has open, its element carrying the class.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
 #[component(
-	on_insert = Classes::mark(OpenedRow::classes),
-	on_discard = Classes::unmark(OpenedRow::classes)
+	on_insert = Classes::mark(OpenRow::classes),
+	on_discard = Classes::unmark(OpenRow::classes)
 )]
-pub struct OpenedRow;
+pub struct OpenRow;
 
-impl OpenedRow {
+impl OpenRow {
 	/// The class the open row carries.
 	pub const CLASS: ClassName = ClassName::new_static("record-open");
 

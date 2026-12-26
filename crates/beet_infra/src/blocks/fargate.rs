@@ -586,9 +586,10 @@ impl FargateBlock {
 			stack.resource_ident(self.build_label("exec-role")),
 			AwsIamRoleDetails {
 				assume_role_policy: ecs_assume_role_policy(),
-				// every principal a credentialed deploy creates is capped by its app's
-				// boundary, which is what stops an `iam:*` on this app's names
-				// from being a route to an administrator
+				// every principal a credentialed deploy creates is capped by
+				// its stack name's boundary, which is what stops an `iam:*` on
+				// names under this stack name from being a route to an
+				// administrator
 				permissions_boundary: boundary.clone(),
 				..default()
 			},
@@ -617,9 +618,10 @@ impl FargateBlock {
 			stack.resource_ident(self.build_label("task-role")),
 			AwsIamRoleDetails {
 				assume_role_policy: ecs_assume_role_policy(),
-				// every principal a credentialed deploy creates is capped by its app's
-				// boundary, which is what stops an `iam:*` on this app's names
-				// from being a route to an administrator
+				// every principal a credentialed deploy creates is capped by
+				// its stack name's boundary, which is what stops an `iam:*` on
+				// names under this stack name from being a route to an
+				// administrator
 				permissions_boundary: boundary,
 				..default()
 			},

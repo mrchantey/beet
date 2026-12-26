@@ -1,5 +1,7 @@
+use crate::prelude::AsyncIoDialer;
 use crate::prelude::MaybeTls;
 use crate::prelude::PeerTrust;
+use crate::prelude::StreamDialer;
 use crate::prelude::sockets::Message;
 use crate::prelude::sockets::*;
 use crate::prelude::stream_sniff;
@@ -20,7 +22,6 @@ use futures_lite::AsyncRead;
 use futures_lite::AsyncWrite;
 use std::net::TcpListener;
 use std::net::TcpStream;
-use std::net::ToSocketAddrs;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -81,27 +82,7 @@ pub(crate) async fn connect_tungstenite(
 		.port_or_default()
 		.ok_or_else(|| bevyhow!("Cannot determine port: {url}"))?;
 	let url_string = url.to_string();
-
-	// Resolve DNS
-	let host_clone = host.clone();
-	let socket_addr = blocking::unblock(move || {
-		(host_clone.as_str(), port)
-			.to_socket_addrs()?
-			.next()
-			.ok_or_else(|| {
-				std::io::Error::new(
-					std::io::ErrorKind::NotFound,
-					"cannot resolve address",
-				)
-			})
-	})
-	.await
-	.map_err(|e| bevyhow!("DNS resolution failed: {}", e))?;
-
-	// Connect TCP stream with async-io
-	let tcp_stream = Async::<TcpStream>::connect(socket_addr)
-		.await
-		.map_err(|e| bevyhow!("TCP connect failed: {}", e))?;
+	let tcp_stream = AsyncIoDialer.dial(&host, port).await?;
 
 	// Perform WebSocket handshake (with TLS if wss://)
 	let (sink_boxed, stream_boxed): (
@@ -142,7 +123,7 @@ pub(crate) async fn connect_tungstenite(
 /// checks a [`PeerTrust::PinnedKey`].
 async fn wss_handshake(
 	url: &str,
-	stream: Async<TcpStream>,
+	stream: impl 'static + Send + Unpin + AsyncRead + AsyncWrite,
 	host: &str,
 	trust: &PeerTrust,
 ) -> Result<(Box<DynTungSink>, Pin<Box<DynTungStream>>)> {
@@ -182,7 +163,7 @@ async fn wss_handshake(
 #[cfg(feature = "rustls-tls")]
 pub(crate) async fn rustls_connect(
 	url: &str,
-	stream: Async<TcpStream>,
+	stream: impl 'static + Send + Unpin + AsyncRead + AsyncWrite,
 	host: &str,
 	config: rustls::ClientConfig,
 ) -> Result<(Box<DynTungSink>, Pin<Box<DynTungStream>>)> {
