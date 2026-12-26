@@ -171,9 +171,6 @@ impl MapSchema {
 	}
 
 	/// This map's variant name, ie its externally tagged serde key.
-	///
-	/// The match is exhaustive, so adding a variant fails to compile until the
-	/// meta-schema (which round trips through these names) describes it.
 	pub fn variant_name(&self) -> &'static str {
 		match self {
 			Self::Uniform { .. } => "Uniform",

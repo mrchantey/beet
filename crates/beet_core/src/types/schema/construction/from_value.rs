@@ -4,6 +4,12 @@
 //! beet's own [`Value`], so it needs no json feature: `Value::parse_json`
 //! reads the text.
 //!
+//! A `$ref` names a shape by its def id, or one of the document's own `$defs`,
+//! which is read where the reference stands, so no name of the document's
+//! outlives it. A shape within its own is referred to by def id, so one named
+//! by anything else is refused. A word naming neither a primitive nor a def id
+//! is refused too.
+//!
 //! Two surfaces are accepted, disambiguated by structure:
 //!
 //! - **Standard JSON Schema**: an object carrying a `type` keyword (`"object"`,
@@ -46,10 +52,11 @@ impl ValueSchema {
 	///
 	/// # Errors
 	///
-	/// A descriptor that is not a schema, or a constraint keyword that has no
-	/// equivalent or cannot apply where it is written.
+	/// A descriptor that is not a schema, a name nothing in it defines, or a
+	/// constraint keyword that has no equivalent or cannot apply where it is
+	/// written.
 	pub fn from_value(value: &Value) -> Result<ValueSchema> {
-		read(value, Position::Own)
+		read(&Definitions::of(value), value, Position::Own)
 	}
 
 	/// Build a [`ValueSchema`] from JSON Schema text.
@@ -67,6 +74,65 @@ enum Position {
 	/// A struct property or tuple element: they are the field's, and the
 	/// schema written in place takes neither.
 	Field,
+}
+
+/// The shapes a JSON Schema document defines for its own `$ref`s, and those
+/// already being read.
+#[derive(Clone, Default)]
+struct Definitions<'a> {
+	shapes: Vec<&'a Map>,
+	visiting: Vec<SmolStr>,
+}
+
+impl<'a> Definitions<'a> {
+	/// The `$defs` of `document`, spelled `definitions` in older drafts.
+	fn of(document: &'a Value) -> Self {
+		Self {
+			shapes: ["$defs", "definitions"]
+				.into_iter()
+				.filter_map(|key| document.get(key)?.as_map().ok())
+				.collect(),
+			visiting: default(),
+		}
+	}
+
+	/// The schema a `$ref` names: the shape this document defines, read in
+	/// place and named as it is defined, else the def id it spells.
+	fn read(&self, reference: &str) -> Result<ValueSchema> {
+		// a def id's `#` is no json pointer's, so the export escapes it
+		let name = match reference.strip_prefix("#/") {
+			Some(pointer) => pointer
+				.rsplit('/')
+				.next()
+				.unwrap_or(pointer)
+				.replace("%23", "#"),
+			None => reference.to_string(),
+		};
+		let shape =
+			self.shapes.iter().find_map(|shapes| shapes.get(&name).ok());
+		let is_within = self.visiting.iter().any(|visited| *visited == name);
+		match (shape, DefId::parse(&name)) {
+			(Some(shape), _) if !is_within => {
+				let mut within = self.clone();
+				within.visiting.push(name.as_str().into());
+				let schema = read(&within, shape, Position::Own)?;
+				match schema.name() {
+					Some(_) => schema,
+					None => schema.with_name(name),
+				}
+				.xok()
+			}
+			(_, Ok(def)) => ValueSchema::reference(def).xok(),
+			(Some(_), Err(_)) => bevybail!(
+				"`{name}` contains itself, which only a def id refers to, ie \
+				 `com.example.site#node`"
+			),
+			(None, Err(_)) => bevybail!(
+				"`{name}` names no schema: this document defines no shape of \
+				 that name, and it is neither a primitive nor a def id"
+			),
+		}
+	}
 }
 
 /// JSON Schema keywords constraining a value in a way no [`ValueSchema`]
@@ -107,10 +173,14 @@ const SCHEMA_KEYWORDS: &[&str] = &[
 ];
 
 /// Read one descriptor at `position`.
-fn read(value: &Value, position: Position) -> Result<ValueSchema> {
+fn read(
+	defs: &Definitions,
+	value: &Value,
+	position: Position,
+) -> Result<ValueSchema> {
 	match value {
-		// a bare string names a primitive or references another schema by name.
-		Value::Str(name) => Ok(primitive_or_reference(name)),
+		// a bare string names a primitive or another shape
+		Value::Str(name) => primitive_or_reference(defs, name),
 		// JSON Schema `true` accepts anything, `false` accepts nothing.
 		Value::Bool(true) => Ok(ValueSchema::Any),
 		Value::Bool(false) => Ok(ValueSchema::Null),
@@ -119,10 +189,10 @@ fn read(value: &Value, position: Position) -> Result<ValueSchema> {
 		Value::Map(map)
 			if SCHEMA_KEYWORDS.iter().any(|keyword| map.contains(keyword)) =>
 		{
-			schema_object(map, position)
+			schema_object(defs, map, position)
 		}
 		// the compact shorthand: this object is a map of prop -> descriptor.
-		Value::Map(map) => shorthand_schema(map),
+		Value::Map(map) => shorthand_schema(defs, map),
 		other => {
 			bevybail!("unsupported JSON schema descriptor: {other:?}")
 		}
@@ -132,7 +202,11 @@ fn read(value: &Value, position: Position) -> Result<ValueSchema> {
 /// A JSON Schema object: its kind by `type` or the structural keyword it
 /// carries, then the keywords constraining that kind, its own annotations and
 /// beet's `optional`/`nullable`.
-fn schema_object(map: &Map, position: Position) -> Result<ValueSchema> {
+fn schema_object(
+	defs: &Definitions,
+	map: &Map,
+	position: Position,
+) -> Result<ValueSchema> {
 	if let Some(keyword) =
 		UNSUPPORTED.iter().find(|keyword| map.contains(keyword))
 	{
@@ -142,19 +216,17 @@ fn schema_object(map: &Map, position: Position) -> Result<ValueSchema> {
 	}
 	let mut schema = match str_field(map, "type") {
 		_ if map.contains("enum") => enum_of_names(map)?,
-		Some("object") => object_schema(map)?,
-		Some("array") => array_schema(map)?,
-		Some(name) => primitive_or_reference(name),
-		None if map.contains("properties") => object_schema(map)?,
+		Some("object") => object_schema(defs, map)?,
+		Some("array") => array_schema(defs, map)?,
+		Some(name) => primitive_or_reference(defs, name)?,
+		None if map.contains("properties") => object_schema(defs, map)?,
 		None if map.contains("items") || map.contains("prefixItems") => {
-			array_schema(map)?
+			array_schema(defs, map)?
 		}
-		None if map.contains("oneOf") => union(map, "oneOf")?,
-		None if map.contains("anyOf") => union(map, "anyOf")?,
+		None if map.contains("oneOf") => union(defs, map, "oneOf")?,
+		None if map.contains("anyOf") => union(defs, map, "anyOf")?,
 		None => match str_field(map, "$ref") {
-			Some(reference) => ValueSchema::Ref(SchemaRef::Name(
-				SmolStr::from(strip_ref(reference)),
-			)),
+			Some(reference) => defs.read(reference)?,
 			None => bevybail!("a JSON Schema object with no kind: {map:?}"),
 		},
 	};
@@ -262,14 +334,14 @@ fn named(schema: &mut ValueSchema, map: &Map) {
 
 /// An `object`: a [`StructSchema`] when it declares `properties` or closes
 /// itself, else a [`MapSchema`] whose values `additionalProperties` types.
-fn object_schema(map: &Map) -> Result<ValueSchema> {
+fn object_schema(defs: &Definitions, map: &Map) -> Result<ValueSchema> {
 	let additional = map.get("additionalProperties").ok();
 	if !map.contains("properties")
 		&& !matches!(additional, Some(Value::Bool(false)))
 	{
 		let value = match additional {
 			Some(additional @ Value::Map(_)) => {
-				read(additional, Position::Own)?
+				read(defs, additional, Position::Own)?
 			}
 			_ => ValueSchema::Any,
 		};
@@ -299,7 +371,12 @@ fn object_schema(map: &Map) -> Result<ValueSchema> {
 			.as_map()?
 			.iter()
 			.map(|(key, descriptor)| {
-				named_field(key, descriptor, required.contains(key.as_str()))
+				named_field(
+					defs,
+					key,
+					descriptor,
+					required.contains(key.as_str()),
+				)
 			})
 			.collect::<Result<Vec<_>>>()?,
 		Err(_) => default(),
@@ -315,6 +392,7 @@ fn object_schema(map: &Map) -> Result<ValueSchema> {
 
 /// One property, its `title` its label and its `description` its own.
 fn named_field(
+	defs: &Definitions,
 	key: &SmolStr,
 	descriptor: &Value,
 	required: bool,
@@ -331,14 +409,14 @@ fn named_field(
 		description: annotation("description"),
 		on_missing: on_missing(descriptor)?,
 		write: write_policy(descriptor)?,
-		schema: read(descriptor, Position::Field)?,
+		schema: read(defs, descriptor, Position::Field)?,
 	}
 	.xok()
 }
 
 /// An `array`: a [`TupleSchema`] of its `prefixItems`, else a [`ListSchema`]
 /// of its `items` with the size and uniqueness constraints.
-fn array_schema(map: &Map) -> Result<ValueSchema> {
+fn array_schema(defs: &Definitions, map: &Map) -> Result<ValueSchema> {
 	if let Ok(prefix) = map.get("prefixItems") {
 		if !matches!(map.get("items"), Ok(Value::Bool(false))) {
 			bevybail!(
@@ -364,7 +442,7 @@ fn array_schema(map: &Map) -> Result<ValueSchema> {
 						.ok()
 						.and_then(|map| str_field(map, "description"))
 						.map(SmolStr::from),
-					schema: read(item, Position::Field)?,
+					schema: read(defs, item, Position::Field)?,
 				}
 				.xok()
 			})
@@ -377,7 +455,7 @@ fn array_schema(map: &Map) -> Result<ValueSchema> {
 		.xok();
 	}
 	let item = match map.get("items") {
-		Ok(items) => read(items, Position::Own)?,
+		Ok(items) => read(defs, items, Position::Own)?,
 		Err(_) => ValueSchema::Any,
 	};
 	ValueSchema::List(ListSchema {
@@ -428,10 +506,10 @@ fn enum_of_names(map: &Map) -> Result<ValueSchema> {
 /// a `const` name for a unit variant and a one-key object for one carrying a
 /// payload. Both keywords read alike since the arms of each shape exclude one
 /// another, and strict mode rewrites every `oneOf` as an `anyOf`.
-fn union(map: &Map, keyword: &str) -> Result<ValueSchema> {
+fn union(defs: &Definitions, map: &Map, keyword: &str) -> Result<ValueSchema> {
 	let arms = map.get(keyword)?.as_list()?;
 	if let ([arm], "anyOf") = (arms.as_slice(), keyword) {
-		return read(arm, Position::Own);
+		return read(defs, arm, Position::Own);
 	}
 	let is_null = |arm: &Value| {
 		arm.as_map().is_ok_and(|arm| {
@@ -442,12 +520,16 @@ fn union(map: &Map, keyword: &str) -> Result<ValueSchema> {
 		&& (is_null(first) || is_null(second))
 	{
 		let inner = if is_null(first) { second } else { first };
-		return ValueSchema::Optional(Box::new(read(inner, Position::Own)?))
-			.xok();
+		return ValueSchema::Optional(Box::new(read(
+			defs,
+			inner,
+			Position::Own,
+		)?))
+		.xok();
 	}
 	let variants = arms
 		.iter()
-		.map(|arm| variant_arm(keyword, arm))
+		.map(|arm| variant_arm(defs, keyword, arm))
 		.collect::<Result<Vec<_>>>()?;
 	ValueSchema::Enum(EnumSchema {
 		name: None,
@@ -458,7 +540,11 @@ fn union(map: &Map, keyword: &str) -> Result<ValueSchema> {
 }
 
 /// One arm of an externally tagged enum's `oneOf` or `anyOf`.
-fn variant_arm(keyword: &str, arm: &Value) -> Result<VariantSchema> {
+fn variant_arm(
+	defs: &Definitions,
+	keyword: &str,
+	arm: &Value,
+) -> Result<VariantSchema> {
 	let refusal = || {
 		bevyhow!(
 			"`{keyword}` reads as an optional value or an externally tagged enum, and {arm:?} is neither a `const` name nor a one-key object"
@@ -482,18 +568,19 @@ fn variant_arm(keyword: &str, arm: &Value) -> Result<VariantSchema> {
 	};
 	VariantSchema {
 		name: name.clone(),
-		payload: Some(read(payload, Position::Own)?),
+		payload: Some(read(defs, payload, Position::Own)?),
 	}
 	.xok()
 }
 
 /// The compact shorthand: an object mapping each prop name to a descriptor, with
 /// a per-field `required` flag read off each descriptor.
-fn shorthand_schema(map: &Map) -> Result<ValueSchema> {
+fn shorthand_schema(defs: &Definitions, map: &Map) -> Result<ValueSchema> {
 	let fields = map
 		.iter()
 		.map(|(key, descriptor)| {
 			named_field(
+				defs,
 				key,
 				descriptor,
 				descriptor
@@ -510,22 +597,18 @@ fn shorthand_schema(map: &Map) -> Result<ValueSchema> {
 	}))
 }
 
-/// The primitive a descriptor name declares, or a composable
-/// [`SchemaRef::Name`] to another schema when the word names no primitive.
-///
-/// The accepted primitive names are the shared vocabulary (see
-/// [`ValueSchema::primitive_by_name`]); only the fallback is local, since
-/// here an unknown word is a reference rather than an error.
-fn primitive_or_reference(name: &str) -> ValueSchema {
-	ValueSchema::primitive_by_name(name).unwrap_or_else(|| {
-		ValueSchema::Ref(SchemaRef::Name(SmolStr::from(name)))
-	})
+/// The primitive a descriptor name declares, else the shape it refers to.
+fn primitive_or_reference(
+	defs: &Definitions,
+	name: &str,
+) -> Result<ValueSchema> {
+	match ValueSchema::primitive_by_name(name) {
+		Some(schema) => schema.xok(),
+		None => defs.read(name),
+	}
 }
 
-/// Read a field descriptor's commit-time resolution policy: `"default"` names a
-/// literal to backfill. Absent means the field
-/// declares no resolution, so a commit that would leave it required-but-absent
-/// is rejected.
+/// Read a field descriptor's `"default"`, the value it has when absent.
 fn on_missing(descriptor: &Value) -> Result<Option<OnMissing>> {
 	let Ok(map) = descriptor.as_map() else {
 		return Ok(None);
@@ -556,12 +639,6 @@ fn write_policy(descriptor: &Value) -> Result<Option<WritePolicy>> {
 	}
 	.xmap(Some)
 	.xok()
-}
-
-/// Strip the `#/$defs/` (or `#/definitions/`) prefix off a `$ref`, leaving the
-/// referenced schema name.
-fn strip_ref(reference: &str) -> &str {
-	reference.rsplit('/').next().unwrap_or(reference)
 }
 
 /// Read a boolean keyword, defaulting to `false` when absent or non-boolean.
@@ -669,11 +746,74 @@ mod test {
 		matches!(tags.schema, ValueSchema::List(_)).xpect_true();
 	}
 
+	/// A `$ref` into the document's own `$defs` is read in place, named as it
+	/// is defined, and a def id nothing here defines is a reference.
 	#[crate::test]
-	fn reference_via_ref() {
-		parse(r##"{ "$ref": "#/$defs/TodoItem" }"##)
+	fn a_ref_is_read_in_place() {
+		let schema = parse(
+			r##"{
+				"type": "object",
+				"properties": {
+					"rows": { "items": { "$ref": "#/$defs/TodoItem" } },
+					"theme": { "$ref": "com.example.site#theme" }
+				},
+				"$defs": { "TodoItem": { "properties": { "done": "bool" } } }
+			}"##,
+		)
+		.unwrap();
+		schema
+			.get_field_schema(&[
+				FieldSegment::key("rows"),
+				FieldSegment::index(0),
+			])
 			.unwrap()
-			.xpect_eq(ValueSchema::reference("TodoItem"));
+			.into_owned()
+			.xpect_eq(ValueSchema::Struct(StructSchema {
+				name: Some("TodoItem".into()),
+				fields: vec![
+					NamedFieldSchema::new("done", ValueSchema::Bool(default()))
+						.optional(),
+				],
+				..default()
+			}));
+		field(&schema, "theme")
+			.schema
+			.xpect_eq(ValueSchema::reference(def_id!(
+				"com.example.site#theme"
+			)));
+	}
+
+	/// A shape within its own is referred to by def id, so one with no def id
+	/// is refused, as is a name nothing defines.
+	#[crate::test]
+	fn a_shape_containing_itself_is_named_by_def_id() {
+		let nested = |name: &str| {
+			format!(
+				r##"{{
+					"$ref": "#/$defs/{name}",
+					"$defs": {{ "{name}": {{ "properties": {{
+						"children": {{ "items": {{ "$ref": "#/$defs/{name}" }} }}
+					}} }} }}
+				}}"##
+			)
+		};
+		parse(&nested("com.example.site#node"))
+			.unwrap()
+			.get_field_schema(&[
+				FieldSegment::key("children"),
+				FieldSegment::index(0),
+			])
+			.unwrap()
+			.into_owned()
+			.xpect_eq(ValueSchema::reference(def_id!("com.example.site#node")));
+		parse(&nested("Node"))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`Node` contains itself");
+		parse(r#"{ "type": "TodoItem" }"#)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`TodoItem` names no schema");
 	}
 
 	/// The field schema at `key` of a struct schema.

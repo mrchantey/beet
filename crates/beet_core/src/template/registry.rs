@@ -181,8 +181,7 @@ pub struct TemplateMarker;
 
 /// A template installs by type, `app.install_types::<Route>()`: its type and
 /// [`ReflectTemplate`] type-data, which brings its [`ReflectTemplateSchema`]
-/// along, so it resolves by short type path, and its schema in the
-/// [`SchemaRegistry`].
+/// along, so it resolves by short type path.
 impl<T> TypeInstaller<TemplateMarker> for T
 where
 	T: FromReflect
@@ -202,12 +201,6 @@ where
 			.get_mut(TypeId::of::<T>())
 			.expect("registered above")
 			.register_type_data::<ReflectTemplate, T>();
-		drop(registry);
-		// index the schema by short type path so a `SchemaRef::Name` resolves.
-		let name = T::type_info().type_path_table().short_path();
-		world
-			.get_resource_or_init::<SchemaRegistry>()
-			.insert(SmolStr::from(name), T::template_schema());
 	}
 }
 

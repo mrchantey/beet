@@ -40,7 +40,9 @@ impl DocumentSchema {
 	/// A design of `document`, whose schema this is, `value` or its
 	/// defaults where `None`, completed as [`complete_in`](Self::complete_in)
 	/// completes props: the value a seed of it lands as and a derivation
-	/// draws. `design` names it in a refusal, ie `` `design/red.json` ``.
+	/// draws. `design` names it in a refusal, ie `` `design/red.json` ``. A
+	/// key the schema does not declare, ie of a field since removed, is kept
+	/// and warned of.
 	///
 	/// ## Errors
 	/// Errors naming `design`, `document` and every field the schema refuses.
@@ -51,17 +53,26 @@ impl DocumentSchema {
 		document: &impl core::fmt::Display,
 		value: Option<Value>,
 	) -> Result<Value> {
-		match self.complete_in(resolver, value).await {
-			Ok(completion) => completion.value.xok(),
-			Err(errors) => bevybail!(
+		let mut value = self.fill_in(resolver, value).value;
+		let found = self.schema.validate_stored_in(resolver, &mut value).await;
+		if !found.refused.is_empty() {
+			bevybail!(
 				"the design {design} is not one of `{document}`: {}",
-				errors
+				found
+					.refused
 					.iter()
 					.map(|error| error.to_string())
 					.collect::<Vec<_>>()
 					.join(", ")
-			),
+			);
 		}
+		for key in &found.undeclared {
+			warn!(
+				"the design {design} holds `{key}`, which `{document}` does \
+				 not declare: remove it, or declare the field again"
+			);
+		}
+		value.xok()
 	}
 
 	/// [`complete_in`](Self::complete_in) before it validates: the root and

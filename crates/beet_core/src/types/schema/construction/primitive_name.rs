@@ -7,7 +7,7 @@
 //! - a `schema="u64"` markup attribute (its [`LiteralParser`]), where an unknown word is
 //!   an authoring typo and the error lists what is accepted;
 //! - a JSON Schema descriptor ([`ValueSchema::from_value`]), where an
-//!   unknown word is a [`SchemaRef::Name`] to another schema.
+//!   unknown word names one of its `$defs`, or a shape by def id.
 use crate::prelude::*;
 
 impl ValueSchema {

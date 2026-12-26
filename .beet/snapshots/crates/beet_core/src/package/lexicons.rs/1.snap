@@ -358,6 +358,13 @@
               }
             },
             {
+              "name": "UndeclaredSeedKey",
+              "payload": {
+                "ref": "org.beet.core#compileWarningsItemUndeclaredSeedKey",
+                "type": "ref"
+              }
+            },
+            {
               "name": "FailedDocument",
               "payload": {
                 "ref": "org.beet.core#compileWarningsItemFailedDocument",
@@ -545,6 +552,36 @@
       "required": [
         "runtime",
         "missing"
+      ],
+      "type": "object"
+    },
+    "compileWarningsItemUndeclaredSeedKey": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "seed",
+          "record",
+          "key"
+        ]
+      },
+      "properties": {
+        "key": {
+          "description": "The key's path in the record.",
+          "type": "string"
+        },
+        "record": {
+          "description": "The seed's record, by its key.",
+          "type": "string"
+        },
+        "seed": {
+          "description": "The seed file.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "seed",
+        "record",
+        "key"
       ],
       "type": "object"
     },

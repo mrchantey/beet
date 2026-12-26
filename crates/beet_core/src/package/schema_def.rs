@@ -132,7 +132,7 @@ impl SchemaDefs {
 	pub fn register(&self, schemas: &mut SchemaRegistry) {
 		for (def, decl) in &self.0 {
 			if let Some(schema) = &decl.schema {
-				schemas.insert(def.as_str(), schema.clone());
+				schemas.insert(def.clone(), schema.clone());
 			}
 		}
 	}
