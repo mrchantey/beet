@@ -4,38 +4,82 @@ use super::*;
 use crate::prelude::*;
 use crate::render::*;
 use beet_core::prelude::*;
+use bevy::ecs::system::SystemParam;
 use bevy::math::IVec2;
 use bevy::math::UVec2;
 
-/// Observer: a view finds the subject its key names, forgetting the one it
-/// showed. A private one is [shown apart](show_private_subjects).
-pub(super) fn find_subject(
-	ev: On<Insert<View>>,
-	views: Query<&View>,
-	shown: Query<&SubjectRef>,
-	subjects: Query<(Entity, &Subject), Without<PrivateSubject>>,
-	mut commands: Commands,
-) -> Result {
-	let key = &views.get(ev.entity)?.subject;
-	let subject = subjects
-		.iter()
-		.find(|(_, subject)| Some(&subject.key) == key.as_ref())
-		.map(|(entity, _)| entity);
-	let mut view = commands.entity(ev.entity);
-	ElementStateMap::queue_set(&mut view, View::ANY, true);
-	ElementStateMap::queue_set(&mut view, View::NO_SUBJECT, subject.is_none());
-	match subject {
-		// inserted over itself it would take the lease with it
-		Some(subject)
-			if shown.get(ev.entity).ok() == Some(&SubjectRef(subject)) => {}
-		Some(subject) => {
-			view.try_insert(SubjectRef(subject));
-		}
-		None => {
-			view.try_remove::<SubjectRef>();
+/// Finds the subject each view shows, a [`PrivateSubject`] only for its owner.
+#[derive(SystemParam)]
+pub(super) struct ShownSubjects<'w, 's> {
+	views: Query<'w, 's, (Entity, &'static View, Option<&'static SubjectRef>)>,
+	subjects: Query<
+		'w,
+		's,
+		(
+			Entity,
+			&'static Subject,
+			&'static SubjectOwner,
+			Has<PrivateSubject>,
+		),
+	>,
+	leases: LeaseQuery<'w, 's>,
+	commands: Commands<'w, 's>,
+}
+
+impl ShownSubjects<'_, '_> {
+	/// The subject `key` names, where whoever is at the surface of `view` may
+	/// watch it.
+	fn named(&self, view: Entity, key: &Rkey) -> Option<Entity> {
+		self.subjects
+			.iter()
+			.find(|(_, subject, ..)| subject.key == *key)
+			.filter(|(_, _, owner, is_private)| {
+				!is_private || owner.admits(&self.leases.caller(view))
+			})
+			.map(|(entity, ..)| entity)
+	}
+
+	/// Shows in each view `select` picks the subject it names, forgetting any
+	/// other it showed.
+	fn show(&mut self, select: impl Fn(Entity, &View) -> bool) {
+		for (entity, view, shown) in self
+			.views
+			.iter()
+			.filter(|(entity, view, _)| select(*entity, view))
+		{
+			let subject = view
+				.subject
+				.as_ref()
+				.and_then(|key| self.named(entity, key));
+			// inserted over itself it would take the lease with it
+			if subject == shown.map(SubjectRef::subject) {
+				continue;
+			}
+			let mut view = self.commands.entity(entity);
+			ElementStateMap::queue_set(
+				&mut view,
+				View::NO_SUBJECT,
+				subject.is_none(),
+			);
+			match subject {
+				Some(subject) => view.try_insert(SubjectRef(subject)),
+				None => view.try_remove::<SubjectRef>(),
+			};
 		}
 	}
-	OK
+}
+
+/// Observer: a view finds the subject its key names, forgetting the one it
+/// showed.
+pub(super) fn find_subject(ev: On<Insert<View>>, mut subjects: ShownSubjects) {
+	let is_missing = !subjects
+		.views
+		.get(ev.entity)
+		.is_ok_and(|(_, _, shown)| shown.is_some());
+	let mut view = subjects.commands.entity(ev.entity);
+	ElementStateMap::queue_set(&mut view, View::ANY, true);
+	ElementStateMap::queue_set(&mut view, View::NO_SUBJECT, is_missing);
+	subjects.show(|entity, _| entity == ev.entity);
 }
 
 /// Observer: a subject is shown by every view already naming it.
@@ -44,62 +88,37 @@ pub(super) fn find_subject(
 /// Errors where another subject has its key, which its runtime reused.
 pub(super) fn find_views(
 	ev: On<Insert<Subject>>,
-	subjects: Query<(Entity, &Subject)>,
-	private: Query<(), With<PrivateSubject>>,
-	views: Query<(Entity, &View, Option<&SubjectRef>)>,
-	mut commands: Commands,
+	mut subjects: ShownSubjects,
 ) -> Result {
-	let (_, subject) = subjects.get(ev.entity)?;
+	let (_, subject, ..) = subjects.subjects.get(ev.entity)?;
 	if subjects
+		.subjects
 		.iter()
-		.any(|(entity, other)| entity != ev.entity && other == subject)
+		.any(|(entity, other, ..)| entity != ev.entity && other == subject)
 	{
 		bevybail!(
 			"the key `{}` names two subjects, and a runtime gives each its own",
 			subject.key
 		);
 	}
-	if private.contains(ev.entity) {
-		return OK;
-	}
-	for (view, ..) in views.iter().filter(|(_, view, shown)| {
-		view.subject.as_ref() == Some(&subject.key)
-			&& *shown != Some(&SubjectRef(ev.entity))
-	}) {
-		let mut view = commands.entity(view);
-		ElementStateMap::queue_set(&mut view, View::NO_SUBJECT, false);
-		view.try_insert(SubjectRef(ev.entity));
-	}
+	let key = subject.key.clone();
+	subjects.show(|_, view| view.subject.as_ref() == Some(&key));
 	OK
 }
 
-/// System: each view naming a [`PrivateSubject`] shows it while its owner is
-/// at the view's surface, which a page is only once it is there.
+/// System: a view shows a [`PrivateSubject`] while its owner is at the view's
+/// surface, which a page is only once it is there.
 pub(super) fn show_private_subjects(
-	private: Populated<(Entity, &Subject, &SubjectOwner), With<PrivateSubject>>,
-	views: Query<(Entity, &View, Option<&SubjectRef>)>,
-	leases: LeaseQuery,
-	mut commands: Commands,
+	private: Populated<&Subject, With<PrivateSubject>>,
+	mut subjects: ShownSubjects,
 ) {
-	for (view, named, shown) in views.iter() {
-		let Some((subject, _, owner)) =
-			private.iter().find(|(_, subject, _)| {
-				Some(&subject.key) == named.subject.as_ref()
-			})
-		else {
-			continue;
-		};
-		let is_admitted = owner.admits(&leases.caller(view));
-		if is_admitted == (shown == Some(&SubjectRef(subject))) {
-			continue;
-		}
-		let mut view = commands.entity(view);
-		ElementStateMap::queue_set(&mut view, View::NO_SUBJECT, !is_admitted);
-		match is_admitted {
-			true => view.try_insert(SubjectRef(subject)),
-			false => view.try_remove::<SubjectRef>(),
-		};
-	}
+	let keys = private
+		.iter()
+		.map(|subject| subject.key.clone())
+		.collect::<HashSet<_>>();
+	subjects.show(|_, view| {
+		view.subject.as_ref().is_some_and(|key| keys.contains(key))
+	});
 }
 
 /// Observer: a view whose subject went says so, in the frame it went.

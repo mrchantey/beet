@@ -1,18 +1,15 @@
 //! Views of the two test subjects on a terminal and a pixel surface: painted
 //! where their boxes are, typed into through the lease, watched from another
 //! surface and found again by a new page.
+use super::two_surfaces::TwoSurfaces;
 use super::*;
 use crate::prelude::*;
-use crate::render::test_host::TestHost;
-use crate::style::material::MaterialStylePlugin;
 use crate::style::properties::*;
 use crate::style::*;
 use beet_core::prelude::*;
-use beet_scene::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
-use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::MouseButton;
 use bevy::math::IRect;
 use bevy::math::URect;
@@ -29,12 +26,11 @@ const PANES: &str = r#"
 <button>after</button>
 "#;
 
-/// One world with a terminal, a panel of pixels and the two subjects, each
-/// surface a session of its own.
+/// The two subjects on a bench of two surfaces, their owner at both.
+#[derive(Deref, DerefMut)]
 struct Desk {
-	host: TestHost,
-	/// The panel.
-	panel: Entity,
+	#[deref]
+	surfaces: TwoSurfaces,
 	echo: Entity,
 	pattern: Entity,
 }
@@ -49,11 +45,9 @@ impl Desk {
 
 	/// Both surfaces, the package at each and the owner of both subjects.
 	fn new() -> Self {
-		let mut host = TestHost::sized(Self::TERMINAL);
-		host.app
-			.install_types::<(PixelPlugin, MaterialStylePlugin, TestSubjectPlugin)>(
-			);
-		let world = host.app.world_mut();
+		let mut surfaces = TwoSurfaces::new(Self::TERMINAL, Self::PANEL);
+		surfaces.host.app.install_types::<TestSubjectPlugin>();
+		let world = surfaces.world();
 		// a view is `100%` of its pane, a pane half its row and less tall
 		// than the pattern
 		world
@@ -67,16 +61,6 @@ impl Desk {
 					.with_value(OverflowXProp, Overflow::Hidden)
 					.with_value(OverflowYProp, Overflow::Hidden),
 			]);
-		world
-			.entity_mut(host.host)
-			.insert(SurfaceCaller(Caller::Package));
-		let panel = world
-			.spawn((
-				PixelBuffer::new(Self::PANEL, PixelFormat::Rgb888),
-				SurfaceRef::self_referential(),
-				SurfaceCaller(Caller::Package),
-			))
-			.id();
 		let subject = |key: &str| {
 			(
 				Subject::new(Rkey::parse(key).unwrap()),
@@ -86,8 +70,7 @@ impl Desk {
 		let echo = world.spawn((EchoSubject::default(), subject("echo"))).id();
 		let pattern = world.spawn((PatternSubject, subject("pattern"))).id();
 		Self {
-			host,
-			panel,
+			surfaces,
 			echo,
 			pattern,
 		}
@@ -100,10 +83,7 @@ impl Desk {
 
 	/// Opens `markup` as a page tied to its surface by `place`, settled.
 	fn open_in(&mut self, place: impl Bundle, markup: &str) -> Entity {
-		let world = self.host.app.world_mut();
-		let body = BsxParser::body(world, markup).unwrap();
-		let page = world.spawn(place).id();
-		world.entity_mut(page).insert_template(body).unwrap();
+		let page = self.spawn_page(place, markup);
 		self.settle();
 		page
 	}
@@ -114,23 +94,12 @@ impl Desk {
 	/// A frame for the input, one for what it moved and one to paint it.
 	fn settle(&mut self) { (0..3).for_each(|_| self.host.step()); }
 
-	fn world(&mut self) -> &mut World { self.host.app.world_mut() }
-
 	/// The view of `subject` on `surface`.
 	fn view(&mut self, surface: Entity, subject: Entity) -> Entity {
-		self.world()
-			.with_state::<(Query<(Entity, &SubjectRef)>, SurfaceQuery), _>(
-				|(views, surfaces)| {
-					views
-						.iter()
-						.find(|(view, shown)| {
-							shown.subject() == subject
-								&& surfaces.matches(*view, surface)
-						})
-						.map(|(view, _)| view)
-						.unwrap()
-				},
-			)
+		self.find_where::<SubjectRef>(surface, |shown| {
+			shown.subject() == subject
+		})
+		.unwrap()
 	}
 
 	/// Focuses the view of `subject` on `surface` and presses `Enter`, which
@@ -143,32 +112,18 @@ impl Desk {
 		view
 	}
 
-	/// The view holding the lease of `subject`.
-	fn holder(&mut self, subject: Entity) -> Option<Entity> {
-		self.world()
-			.get::<LeaseHolder>(subject)
-			.map(LeaseHolder::view)
-	}
-
 	/// Moves the pointer of `surface` to `position` and presses the left
 	/// button there, or releases it.
 	fn point(&mut self, surface: Entity, position: Vec2, state: ButtonState) {
-		self.world().with_state::<PointerWriter, _>(|mut writer| {
-			writer.moved(surface, position).button(
-				surface,
-				MouseButton::Left,
-				state,
-			);
-		});
+		self.move_to(surface, position);
+		self.button(surface, state);
 		self.settle();
 	}
 
 	/// Moves the pointer of the panel to `position`.
 	fn hover(&mut self, position: Vec2) {
-		let window = self.panel;
-		self.world().with_state::<PointerWriter, _>(|mut writer| {
-			writer.moved(window, position);
-		});
+		let panel = self.panel;
+		self.move_to(panel, position);
 		self.settle();
 	}
 
@@ -193,25 +148,6 @@ impl Desk {
 				_ => None,
 			})
 			.collect()
-	}
-
-	/// Writes the edge of a key of `surface`, `text` what it types.
-	fn key(
-		&mut self,
-		surface: Entity,
-		key_code: KeyCode,
-		logical_key: Key,
-		text: &str,
-		state: ButtonState,
-	) {
-		self.world().write_message(KeyboardInput {
-			key_code,
-			logical_key,
-			state,
-			text: (!text.is_empty()).then(|| text.into()),
-			repeat: false,
-			window: surface,
-		});
 	}
 
 	/// Presses and releases a key of `surface`, settled.
@@ -256,21 +192,7 @@ impl Desk {
 
 	/// The focused element of `surface`.
 	fn focused(&mut self, surface: Entity) -> Option<Entity> {
-		self.world()
-			.with_state::<(Query<Entity, With<Focus>>, SurfaceQuery), _>(
-				|(focused, surfaces)| {
-					focused
-						.iter()
-						.find(|entity| surfaces.matches(*entity, surface))
-				},
-			)
-	}
-
-	/// The panel as a picture.
-	fn picture(&mut self) -> Raster {
-		let panel = self.panel;
-		let buffer = self.world().get::<PixelBuffer>(panel).unwrap();
-		Raster::from_rgba(buffer.size(), &buffer.to_rgba()).unwrap()
+		self.find::<Focus>(surface)
 	}
 }
 
@@ -302,7 +224,7 @@ fn takes_every_key_but_the_one_that_leaves() {
 	for surface in desk.surfaces() {
 		let echo = desk.echo;
 		let view = desk.take(surface, echo);
-		desk.holder(echo).xpect_eq(Some(view));
+		desk.holder_of(echo).xpect_eq(Some(view));
 		// the press that took it was the page's
 		desk.typed().xpect_eq("");
 		desk.press(surface, KeyCode::KeyA, Key::Character("a".into()), "a");
@@ -313,7 +235,7 @@ fn takes_every_key_but_the_one_that_leaves() {
 
 		desk.leave(surface);
 		desk.focused(surface).xpect_none();
-		desk.holder(echo).xpect_eq(Some(view));
+		desk.holder_of(echo).xpect_eq(Some(view));
 		desk.tab(surface);
 		let next = desk.view(surface, desk.pattern);
 		desk.focused(surface).xpect_eq(Some(next));
@@ -422,7 +344,7 @@ fn watches(first: usize, second: usize) {
 	desk.point(second, Vec2::ONE, ButtonState::Pressed);
 	desk.point(second, Vec2::ONE, ButtonState::Released);
 	desk.world().resource::<Heard>().0.len().xpect_eq(0);
-	desk.holder(echo).xpect_eq(Some(held));
+	desk.holder_of(echo).xpect_eq(Some(held));
 	// refused where it is asked for, not where the control is drawn
 	desk.world()
 		.with_state::<LeaseQuery, _>(|mut leases| {
@@ -432,14 +354,14 @@ fn watches(first: usize, second: usize) {
 		.to_string()
 		.xpect_contains("is its owner's");
 	desk.settle();
-	desk.holder(echo).xpect_eq(Some(held));
+	desk.holder_of(echo).xpect_eq(Some(held));
 
 	// the owner there moves it, and both paint what it is typed
 	desk.world()
 		.entity_mut(second)
 		.insert(SurfaceCaller(Caller::Package));
 	desk.take(second, echo).xpect_eq(watching);
-	desk.holder(echo).xpect_eq(Some(watching));
+	desk.holder_of(echo).xpect_eq(Some(watching));
 	desk.press(second, KeyCode::KeyB, Key::Character("b".into()), "b");
 	desk.press(first, KeyCode::KeyC, Key::Character("c".into()), "c");
 	desk.typed().xpect_eq("b");
@@ -461,7 +383,7 @@ fn a_lease_leaves_with_its_owner() {
 	desk.world().entity_mut(first).remove::<SurfaceRef>();
 	let page = desk.open_in(SurfaceRef(first), PANES);
 	let view = desk.take(first, echo);
-	desk.holder(echo).xpect_eq(Some(view));
+	desk.holder_of(echo).xpect_eq(Some(view));
 	let size = desk.world().get::<OfferedSize>(echo).cloned();
 
 	let types_nothing = |desk: &mut Desk, surface| {
@@ -473,7 +395,7 @@ fn a_lease_leaves_with_its_owner() {
 			ButtonState::Pressed,
 		);
 		desk.settle();
-		desk.holder(echo).xpect_none();
+		desk.holder_of(echo).xpect_none();
 		desk.typed().xpect_eq("");
 		desk.world()
 			.get::<OfferedSize>(echo)
@@ -491,7 +413,7 @@ fn a_lease_leaves_with_its_owner() {
 		.entity_mut(first)
 		.insert(SurfaceCaller(Caller::Package));
 	desk.take(first, echo);
-	desk.holder(echo).xpect_eq(Some(view));
+	desk.holder_of(echo).xpect_eq(Some(view));
 	desk.world().entity_mut(second).remove::<SurfaceRef>();
 	desk.world().entity_mut(page).insert(SurfaceRef(second));
 	types_nothing(&mut desk, second);
@@ -500,26 +422,50 @@ fn a_lease_leaves_with_its_owner() {
 	desk.world().entity_mut(page).insert(SurfaceRef(first));
 	desk.settle();
 	desk.take(first, echo);
-	desk.holder(echo).xpect_eq(Some(view));
+	desk.holder_of(echo).xpect_eq(Some(view));
 	desk.world().entity_mut(first).despawn();
 	desk.settle();
 	desk.world().get_entity(view).unwrap();
-	desk.holder(echo).xpect_none();
+	desk.holder_of(echo).xpect_none();
 }
 
-/// A view named again, or a subject, keeps the lease it held.
+/// A view named again, or a subject, keeps the lease it held, one its owner
+/// alone may watch as any other.
 #[beet_core::test]
 fn naming_the_same_subject_keeps_the_lease() {
+	for is_private in [false, true] {
+		let mut desk = Desk::new();
+		let (surface, echo) = (desk.panel, desk.echo);
+		if is_private {
+			desk.world().entity_mut(echo).insert(PrivateSubject);
+		}
+		desk.open(surface, PANES);
+		let view = desk.take(surface, echo);
+		let named = desk.world().get::<View>(view).unwrap().clone();
+		desk.world().entity_mut(view).insert(named);
+		let subject = desk.world().get::<Subject>(echo).unwrap().clone();
+		desk.world().entity_mut(echo).insert(subject);
+		desk.settle();
+		desk.holder_of(echo).xpect_eq(Some(view));
+	}
+}
+
+/// A drag presses nothing it did not begin on: a view it ends on takes no
+/// lease.
+#[beet_core::test]
+fn a_drag_onto_a_view_takes_no_lease() {
 	let mut desk = Desk::new();
-	let (surface, echo) = (desk.panel, desk.echo);
-	desk.open(surface, PANES);
-	let view = desk.take(surface, echo);
-	let named = desk.world().get::<View>(view).unwrap().clone();
-	desk.world().entity_mut(view).insert(named);
-	let subject = desk.world().get::<Subject>(echo).unwrap().clone();
-	desk.world().entity_mut(echo).insert(subject);
-	desk.settle();
-	desk.holder(echo).xpect_eq(Some(view));
+	let (panel, echo, pattern) = (desk.panel, desk.echo, desk.pattern);
+	desk.world().get_mut::<EchoSubject>(echo).unwrap().typed = "beets".into();
+	desk.open(panel, PANES);
+	desk.point(panel, Vec2::new(125., 6.), ButtonState::Pressed);
+	desk.point(panel, Vec2::new(5., 6.), ButtonState::Released);
+	desk.holder_of(echo).xpect_none();
+	desk.holder_of(pattern).xpect_none();
+	// within one it is still a click
+	desk.point(panel, Vec2::new(125., 6.), ButtonState::Pressed);
+	desk.point(panel, Vec2::new(145., 6.), ButtonState::Released);
+	desk.holder_of(pattern).is_some().xpect_true();
 }
 
 /// Rules meant for every focused element, and the defaults of a page a view is
@@ -546,7 +492,7 @@ fn takes_keys_no_claim_of_its_own_keeps() {
 		.id();
 	desk.settle();
 	desk.press(surface, KeyCode::Space, Key::Space, " ");
-	desk.holder(echo).xpect_eq(Some(view));
+	desk.holder_of(echo).xpect_eq(Some(view));
 	desk.press(surface, KeyCode::Space, Key::Space, " ");
 	desk.tab(surface);
 	desk.typed().xpect_eq(" \\t");
@@ -654,7 +600,7 @@ fn finds_again(index: usize) {
 	desk.press(surface, KeyCode::KeyA, Key::Character("a".into()), "a");
 	desk.world().entity_mut(page).despawn();
 	desk.settle();
-	desk.holder(echo).xpect_none();
+	desk.holder_of(echo).xpect_none();
 	desk.world().get_entity(pattern).unwrap();
 	desk.typed().xpect_eq("a");
 
@@ -664,7 +610,7 @@ fn finds_again(index: usize) {
 	}
 	desk.view(surface, pattern);
 	let view = desk.take(surface, echo);
-	desk.holder(echo).xpect_eq(Some(view));
+	desk.holder_of(echo).xpect_eq(Some(view));
 }
 
 /// A view whose subject is gone says so, showing its own children, and finds
@@ -868,7 +814,7 @@ fn points_in_the_subjects_own_units() {
 		desk.settle();
 	}
 	let view = desk.view(terminal, pattern);
-	desk.holder(pattern).xpect_eq(Some(view));
+	desk.holder_of(pattern).xpect_eq(Some(view));
 	pixel(&mut desk, 15, 10).xpect_eq([255; 4]);
 }
 
@@ -1044,7 +990,7 @@ async fn the_actions_ask_who_is_there() {
 		.call::<(), ()>(())
 		.await
 		.unwrap();
-	desk.holder(echo).xpect_eq(Some(view));
+	desk.holder_of(echo).xpect_eq(Some(view));
 	// and one pressed on another surface is refused by who is there
 	let panel = desk.panel;
 	desk.world()
@@ -1068,12 +1014,12 @@ async fn the_actions_ask_who_is_there() {
 			.to_string()
 			.xpect_contains("is its owner's");
 	}
-	desk.holder(echo).xpect_eq(Some(view));
+	desk.holder_of(echo).xpect_eq(Some(view));
 	desk.world().entity_mut(view).insert(GiveUpLease);
 	desk.world()
 		.entity_mut(view)
 		.call::<(), ()>(())
 		.await
 		.unwrap();
-	desk.holder(echo).xpect_none();
+	desk.holder_of(echo).xpect_none();
 }

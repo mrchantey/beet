@@ -141,12 +141,14 @@ pub(crate) struct HeldPress {
 /// took the press, not to whatever is there now: the press itself can reflow the
 /// page under a still cursor (a focus ring growing a box above it, a disclosure
 /// opening), and a stationary click is one target. A release elsewhere (a drag)
-/// re-resolves under the cursor.
+/// goes to the nearest box holding both ends, as a browser's click does, so one
+/// ending on a button it did not begin on presses nothing.
 pub(crate) fn pointer_input(
 	mut events: MessageReader<WindowEvent>,
 	hit: SurfaceHit,
 	surfaces: SurfaceContexts,
 	entities: Query<Entity>,
+	render_tree: RenderTreeQuery,
 	mut pointers: Query<&mut Pointer>,
 	mut pressed: Local<HashMap<Entity, HeldPress>>,
 	mut commands: Commands,
@@ -216,20 +218,26 @@ pub(crate) fn pointer_input(
 					ButtonState::Released => {
 						let slop =
 							context.metrics.size.x.quantize(PRESS_SLOP_PX);
-						// the held press completes where it landed; a drag, or
-						// a pressed entity gone since, re-resolves under the
-						// cursor
 						let held = pressed
 							.remove(&surface)
-							.filter(|held| {
-								let strayed = (held.point - point).abs();
-								strayed.max_element() <= slop
-									&& entities.contains(held.target)
-							})
-							.map(|held| held.target);
-						let Some(target) =
-							held.or_else(|| hit.entity_at(surface, point))
-						else {
+							.filter(|held| entities.contains(held.target));
+						let end = || hit.entity_at(surface, point);
+						let target = match held {
+							// the held press completes where it landed
+							Some(held)
+								if (held.point - point).abs().max_element()
+									<= slop =>
+							{
+								Some(held.target)
+							}
+							Some(held) => end().and_then(|end| {
+								render_tree.shared(held.target, end)
+							}),
+							// the pressed entity is gone since, ie a page
+							// repainted
+							None => end(),
+						};
+						let Some(target) = target else {
 							continue;
 						};
 						commands

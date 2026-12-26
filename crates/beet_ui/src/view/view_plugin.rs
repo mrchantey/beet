@@ -18,7 +18,7 @@ impl Plugin for ViewPlugin {
 			.register_type::<View>()
 			.register_type::<SubjectRef>()
 			.register_type::<SubjectRefs>()
-			.register_type::<ViewHistory>()
+			.register_type::<ViewScrollRoom>()
 			.register_type::<ViewDrag>()
 			.add_observer(view_subject::find_subject)
 			.add_observer(view_subject::find_views)

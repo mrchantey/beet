@@ -817,7 +817,7 @@ mod test {
 				.await;
 			if has_desktop {
 				self.input(|world, window| {
-					Clipboard::copy_where_held(
+					Clipboard::copy_if_any(
 						&mut world.commands(),
 						window,
 						"copied",

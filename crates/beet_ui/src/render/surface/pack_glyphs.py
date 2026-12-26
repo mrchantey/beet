@@ -19,6 +19,10 @@ import sys
 import unicodedata
 from pathlib import Path
 
+# what a document draws beside its text, ie a list's bullet or a slider's track,
+# in the smallest set too
+MARKERS = "•─━│█▌▸▾●"
+
 METRICS, BITMAPS, ENCODINGS = 1 << 2, 1 << 3, 1 << 5
 
 
@@ -113,7 +117,11 @@ if __name__ == "__main__":
     double = {
         code: rows for code, rows in double.items() if drawn(code) and wide(code)
     }
-    ascii_only = {code: rows for code, rows in narrow.items() if code < 0x7F}
-    pack("fixed_10x20_ascii.glyphs", (10, 20), ascii_only)
+    least = {
+        code: rows
+        for code, rows in narrow.items()
+        if code < 0x7F or chr(code) in MARKERS
+    }
+    pack("fixed_10x20_ascii.glyphs", (10, 20), least)
     pack("fixed_10x20.glyphs", (10, 20), narrow)
     pack("fixed_18x18_wide.glyphs", (18, 18), double)
