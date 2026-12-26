@@ -4,13 +4,21 @@
       "description": "The permissions a user authorized one package for collections of theirs outside its own space, keyed by the digest of its address, written by the user and never by the package.",
       "key": "any",
       "record": {
+        "org.beet.core#shape": {
+          "closed": true
+        },
         "properties": {
           "package": {
+            "description": "The package authorized, by account and name, never a version.",
             "type": "string"
           },
           "permissions": {
+            "description": "The atproto permission strings authorized, each a `repo:` or `space:` permission naming one collection.",
             "items": {
               "type": "string"
+            },
+            "org.beet.core#shape": {
+              "unique": true
             },
             "type": "array"
           }
@@ -96,11 +104,21 @@
       "type": "blob"
     },
     "branch": {
+      "description": "`org.beet.core#branch`, the identity of a branch record and of the package record compiled from it, rkey `<package>:<branch>`, ie `todos:main`.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "package",
+          "name"
+        ]
+      },
       "properties": {
         "name": {
+          "description": "The branch.",
           "type": "string"
         },
         "package": {
+          "description": "The package.",
           "type": "string"
         }
       },
@@ -111,12 +129,22 @@
       "type": "object"
     },
     "childFile": {
+      "description": "A file within a `FolderRecord`.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "name",
+          "file"
+        ]
+      },
       "properties": {
         "file": {
+          "description": "What the package holds of it.",
           "ref": "org.beet.core#packageFile",
           "type": "ref"
         },
         "name": {
+          "description": "Its name, extension kept, so `Card.bsx` and `Card.md` are two files.",
           "type": "string"
         }
       },
@@ -127,12 +155,22 @@
       "type": "object"
     },
     "childFolder": {
+      "description": "A folder within a `FolderRecord`.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "name",
+          "folder"
+        ]
+      },
       "properties": {
         "folder": {
+          "description": "Its record's cid, which is its rkey.",
           "format": "cid",
           "type": "string"
         },
         "name": {
+          "description": "Its name.",
           "type": "string"
         }
       },
@@ -143,66 +181,114 @@
       "type": "object"
     },
     "collectionDecl": {
+      "description": "One declared collection, as its package record holds it.",
       "nullable": [
         "from",
-        "fields",
         "fields_document",
         "seed",
         "labels"
       ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "name",
+          "owner",
+          "from",
+          "kept",
+          "permissions",
+          "key",
+          "grants",
+          "fields",
+          "fields_document",
+          "seed",
+          "typed",
+          "labels"
+        ],
+        "undeclared": {
+          "fields": {
+            "description": "The record's schema, `None` where `from` names its lexicon.",
+            "org.beet.core#shape": {
+              "nullable": true
+            },
+            "type": "unknown"
+          }
+        }
+      },
       "properties": {
-        "fields": {
-          "type": "unknown"
-        },
         "fields_document": {
+          "description": "The document whose fields are the record's, which the compile reads into `fields`.",
           "type": "string"
         },
         "from": {
+          "description": "Where a collection another package or app defined lives.",
           "knownValues": [
             "home",
             "public"
           ],
+          "org.beet.core#shape": {
+            "closed": true
+          },
           "type": "string"
         },
         "grants": {
+          "description": "Who holds each verb, which the package's server checks each change of a record against.",
           "ref": "org.beet.core#grants",
           "type": "ref"
         },
         "kept": {
+          "default": "space",
+          "description": "Where each user's records of it have their one true copy.",
           "knownValues": [
             "space",
             "runtime"
           ],
+          "org.beet.core#shape": {
+            "closed": true
+          },
           "type": "string"
         },
         "key": {
+          "description": "The record key kind.",
           "type": "string"
         },
         "labels": {
+          "description": "The collection whose rows its records label, each a `RecordLabel`, `None` for any other.",
           "format": "nsid",
           "type": "string"
         },
         "name": {
+          "description": "The collection name, never a fragment.",
           "format": "nsid",
           "type": "string"
         },
         "owner": {
+          "description": "Whose its records are.",
           "knownValues": [
             "user",
             "package"
           ],
+          "org.beet.core#shape": {
+            "closed": true
+          },
           "type": "string"
         },
         "permissions": {
+          "description": "The permissions a `from` collection requests of its user, what their `AuthorizationRecord` must allow before the package reads or writes it: empty for the package's own, and for a public collection it only reads.",
           "items": {
             "type": "string"
+          },
+          "org.beet.core#shape": {
+            "missing": "zero"
           },
           "type": "array"
         },
         "seed": {
+          "description": "A file of the package holding the collection's first records, a map of record key to record, each checked against the fields at compile: read through while a layer holds no record of the collection and no mark that it was seeded, copied with the mark on the first write in one apply, and never read there again.",
           "type": "string"
         },
         "typed": {
+          "default": false,
+          "description": "Declared by a typed row table rather than the entry (`table`): its name and fields its row type's, defined by the crate declaring the type, so the package's authority bounds neither and its lexicon is that crate's to publish.",
           "type": "boolean"
         }
       },
@@ -223,82 +309,431 @@
     },
     "compileWarnings": {
       "items": {
-        "description": "One key naming the variant, one of `UnbuiltRuntime`, `UnwrittenPins`, `MovedPatch`, `PositionalPatch`, `OrphanedPatch`, `UnhoistedPatches`, `FailedDocument`, `FailingInstance`, holding its payload.",
+        "org.beet.core#shape": {
+          "variants": [
+            {
+              "name": "UnbuiltRuntime",
+              "payload": {
+                "ref": "org.beet.core#compileWarningsItemUnbuiltRuntime",
+                "type": "ref"
+              }
+            },
+            {
+              "name": "UnwrittenPins",
+              "payload": {
+                "ref": "org.beet.core#compileWarningsItemUnwrittenPins",
+                "type": "ref"
+              }
+            },
+            {
+              "name": "MovedPatch",
+              "payload": {
+                "ref": "org.beet.core#compileWarningsItemMovedPatch",
+                "type": "ref"
+              }
+            },
+            {
+              "name": "PositionalPatch",
+              "payload": {
+                "ref": "org.beet.core#compileWarningsItemPositionalPatch",
+                "type": "ref"
+              }
+            },
+            {
+              "name": "OrphanedPatch",
+              "payload": {
+                "ref": "org.beet.core#compileWarningsItemOrphanedPatch",
+                "type": "ref"
+              }
+            },
+            {
+              "name": "UnhoistedPatches",
+              "payload": {
+                "ref": "org.beet.core#compileWarningsItemUnhoistedPatches",
+                "type": "ref"
+              }
+            },
+            {
+              "name": "FailedDocument",
+              "payload": {
+                "ref": "org.beet.core#compileWarningsItemFailedDocument",
+                "type": "ref"
+              }
+            },
+            {
+              "name": "FailingInstance",
+              "payload": {
+                "ref": "org.beet.core#compileWarningsItemFailingInstance",
+                "type": "ref"
+              }
+            }
+          ]
+        },
         "type": "unknown"
       },
       "type": "array"
     },
+    "compileWarningsItemFailedDocument": {
+      "org.beet.core#shape": {
+        "closed": true
+      },
+      "properties": {
+        "document": {
+          "description": "The document.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it failed, placed where it was written.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "compileWarningsItemFailingInstance": {
+      "org.beet.core#shape": {
+        "closed": true
+      },
+      "properties": {
+        "document": {
+          "description": "The patched document.",
+          "type": "string"
+        },
+        "message": {
+          "description": "The refusal, naming the instance and its field.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document",
+        "message"
+      ],
+      "type": "object"
+    },
+    "compileWarningsItemMovedPatch": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "target",
+          "made_against",
+          "compiled"
+        ]
+      },
+      "properties": {
+        "compiled": {
+          "description": "The body cid of the scene its document compiles to now.",
+          "format": "cid",
+          "type": "string"
+        },
+        "made_against": {
+          "description": "The body cid of the scene it was made against.",
+          "format": "cid",
+          "type": "string"
+        },
+        "target": {
+          "description": "The patch's target, its scoped address.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "made_against",
+        "compiled"
+      ],
+      "type": "object"
+    },
+    "compileWarningsItemOrphanedPatch": {
+      "nullable": [
+        "compiled"
+      ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "target",
+          "orphan",
+          "compiled"
+        ]
+      },
+      "properties": {
+        "compiled": {
+          "description": "The body cid of the scene it is resolved against, `None` where its document is gone.",
+          "format": "cid",
+          "type": "string"
+        },
+        "orphan": {
+          "description": "What the scene no longer has.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The patch's target, its scoped address.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "orphan"
+      ],
+      "type": "object"
+    },
+    "compileWarningsItemPositionalPatch": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "target",
+          "step",
+          "made_against",
+          "compiled"
+        ]
+      },
+      "properties": {
+        "compiled": {
+          "description": "The body cid of the scene its document compiles to now.",
+          "format": "cid",
+          "type": "string"
+        },
+        "made_against": {
+          "description": "The body cid of the scene it was made against.",
+          "format": "cid",
+          "type": "string"
+        },
+        "step": {
+          "description": "The first counted step it reaches by (`PatchRecord::positional_step`), ie `Route.1`.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The patch's target, its scoped address.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "step",
+        "made_against",
+        "compiled"
+      ],
+      "type": "object"
+    },
+    "compileWarningsItemUnbuiltRuntime": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "runtime",
+          "missing"
+        ]
+      },
+      "properties": {
+        "missing": {
+          "description": "Its build's files the package does not hold.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "runtime": {
+          "description": "The runtime declared.",
+          "ref": "org.beet.core#runtime",
+          "type": "ref"
+        }
+      },
+      "required": [
+        "runtime",
+        "missing"
+      ],
+      "type": "object"
+    },
+    "compileWarningsItemUnhoistedPatches": {
+      "org.beet.core#shape": {
+        "closed": true
+      },
+      "properties": {
+        "document": {
+          "description": "The patched document.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the hoist refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "compileWarningsItemUnwrittenPins": {
+      "org.beet.core#shape": {
+        "closed": true
+      },
+      "properties": {
+        "path": {
+          "description": "The pins file, ie `derived/dependencies.json`.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the write failed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "reason"
+      ],
+      "type": "object"
+    },
     "dependencies": {
-      "description": "A map of string keys to `org.beet.core#dependency`.",
+      "org.beet.core#shape": {
+        "values": {
+          "ref": "org.beet.core#dependency",
+          "type": "ref"
+        }
+      },
       "properties": {},
       "type": "object"
     },
     "dependency": {
+      "description": "One dependency, a child of `Package`: by address, by path, or both, the path while developing and the address for everyone else, Cargo's `[patch]` in one line. Keyed in `Dependencies` by the prefix documents name it by (`key`), never by its location, and every name through that prefix is one the dependency exports (`Exports`).",
       "nullable": [
         "alias",
         "package",
         "path",
         "resolved"
       ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "alias",
+          "package",
+          "path",
+          "runtime_priority",
+          "resolved"
+        ]
+      },
       "properties": {
         "alias": {
+          "description": "The prefix documents name it by, where it is not the package's name.",
           "type": "string"
         },
         "package": {
+          "description": "Where it is published.",
           "type": "string"
         },
         "path": {
+          "description": "A local directory relative to this package, for development, ie `../widgets` beside it, or another checkout's (`../../beet_linux`), a source directory of its own.",
           "type": "string"
         },
         "resolved": {
+          "description": "What it resolved to, written by the compiler.",
           "ref": "org.beet.core#resolvedDependency",
           "type": "ref"
         },
         "runtime_priority": {
+          "default": false,
+          "description": "Its runtimes are matched before every other dependency's when the compile chooses the entry's (`EntryRuntimes`), the package's own still first.",
           "type": "boolean"
         }
       },
       "type": "object"
     },
+    "derivedFolder": {
+      "description": "A folder of its package a derivation writes into, and its manifest, the derived document listing what it made there (`DerivationOutputs`). Declaring one is no lock: several derivations may write into one folder, or one beneath another's, each with its own manifest.",
+      "org.beet.core#shape": {
+        "closed": true
+      },
+      "properties": {
+        "folder": {
+          "description": "The folder, every file the derivation writes beneath it.",
+          "type": "string"
+        },
+        "manifest": {
+          "description": "The manifest within it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder",
+        "manifest"
+      ],
+      "type": "object"
+    },
     "derivedFolders": {
       "items": {
-        "type": "unknown"
+        "ref": "org.beet.core#derivedFolder",
+        "type": "ref"
+      },
+      "org.beet.core#shape": {
+        "unique": true
       },
       "type": "array"
     },
     "documentSchema": {
+      "description": "`org.beet.core#documentSchema`: the shape of a `Record`, on the entity holding it and, for a document declaring fields, on its scene meta, hoisted at compile from its field components (`U8Field`, `GroupField`, ..).",
       "nullable": [
-        "default",
         "description"
       ],
-      "properties": {
-        "default": {
-          "type": "unknown"
-        },
-        "description": {
-          "type": "string"
-        },
-        "schema": {
-          "type": "unknown"
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "schema",
+          "default",
+          "description"
+        ],
+        "undeclared": {
+          "default": {
+            "description": "The value an omitted root takes, an unnamed root field's `default`, the root's zero where absent.",
+            "org.beet.core#shape": {
+              "nullable": true
+            },
+            "type": "unknown"
+          },
+          "schema": {
+            "description": "The root schema.",
+            "org.beet.core#shape": {
+              "required": true
+            },
+            "type": "unknown"
+          }
         }
       },
-      "required": [
-        "schema"
-      ],
+      "properties": {
+        "description": {
+          "description": "What the root is for, an unnamed root field's `description`.",
+          "type": "string"
+        }
+      },
       "type": "object"
     },
     "droppedFolders": {
+      "description": "`org.beet.core#droppedFolders`, on a branch record and a package record: the folders its edits stopped naming, waiting to be deleted once nothing else in the space is found naming them.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "folders",
+          "blobs"
+        ]
+      },
       "properties": {
         "blobs": {
+          "description": "The blobs only the folders last deleted named, held here until the next are, so a write that named one of those folders as it went can put it back whole: a repo drops a blob with the last record naming it.",
           "items": {
             "type": "blob"
+          },
+          "org.beet.core#shape": {
+            "missing": "zero"
           },
           "type": "array"
         },
         "folders": {
+          "description": "The folders, by content key.",
           "items": {
             "format": "cid",
             "type": "string"
+          },
+          "org.beet.core#shape": {
+            "missing": "zero"
           },
           "type": "array"
         }
@@ -306,13 +741,26 @@
       "type": "object"
     },
     "duration": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "secs",
+          "nanos"
+        ]
+      },
       "properties": {
         "nanos": {
           "minimum": 0,
+          "org.beet.core#shape": {
+            "unsigned": true
+          },
           "type": "integer"
         },
         "secs": {
           "minimum": 0,
+          "org.beet.core#shape": {
+            "unsigned": true
+          },
           "type": "integer"
         }
       },
@@ -326,7 +774,12 @@
       "type": "string"
     },
     "entryRuntimes": {
-      "description": "A map of string keys to `org.beet.core#runtimeRef`.",
+      "org.beet.core#shape": {
+        "values": {
+          "ref": "org.beet.core#runtimeRef",
+          "type": "ref"
+        }
+      },
       "properties": {},
       "type": "object"
     },
@@ -338,11 +791,18 @@
       "type": "array"
     },
     "entryUserStore": {
+      "description": "`org.beet.core#entryUserStore`, package meta: the browser store the entry keeps its users' records in, its one `UserTableStore` as a tab of the entry's browser runtime would build it.",
+      "org.beet.core#shape": {
+        "closed": true
+      },
       "properties": {
         "database": {
+          "description": "The IndexedDB database's name.",
           "type": "string"
         },
         "path": {
+          "default": "",
+          "description": "The folder of the database its tables' files are in, its root when empty.",
           "type": "string"
         }
       },
@@ -359,30 +819,46 @@
       "type": "array"
     },
     "exports": {
-      "description": "A map of string keys to strings.",
+      "org.beet.core#shape": {
+        "values": {
+          "type": "string"
+        }
+      },
       "properties": {},
       "type": "object"
     },
     "fieldGrants": {
+      "description": "One field's verbs.",
       "nullable": [
         "set",
         "increment",
         "decrement"
       ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "set",
+          "increment",
+          "decrement"
+        ]
+      },
       "properties": {
         "decrement": {
+          "description": "Who may take from a counter.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "increment": {
+          "description": "Who may add to a counter.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "set": {
+          "description": "Who may set it, `None` for a counter, which takes no `set`.",
           "items": {
             "type": "string"
           },
@@ -404,11 +880,17 @@
       "type": "object"
     },
     "folderPart": {
+      "description": "A run of a large folder's entries, held by a record of its own.",
+      "org.beet.core#shape": {
+        "closed": true
+      },
       "properties": {
         "first": {
+          "description": "The first name within.",
           "type": "string"
         },
         "part": {
+          "description": "The part's record, a `FolderRecord` by its cid.",
           "format": "cid",
           "type": "string"
         }
@@ -420,24 +902,43 @@
       "type": "object"
     },
     "grants": {
+      "description": "Each verb's grantees, stored and enforced by the package's server. A verb nobody granted is `Grantee::Nobody`'s, so a forgotten attribute is closed rather than open: the package's own process holds every verb, as the collection's single writer, and a grant extends that to others.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "read",
+          "create",
+          "delete",
+          "fields"
+        ]
+      },
       "properties": {
         "create": {
+          "description": "Who may create one.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "delete": {
+          "description": "Who may delete one.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "fields": {
-          "description": "A map of string keys to `org.beet.core#fieldGrants`.",
+          "description": "The field verbs by field path, a field inheriting the collection's `set` unless it says otherwise.",
+          "org.beet.core#shape": {
+            "values": {
+              "ref": "org.beet.core#fieldGrants",
+              "type": "ref"
+            }
+          },
           "type": "unknown"
         },
         "read": {
+          "description": "Who may read a record.",
           "items": {
             "type": "string"
           },
@@ -453,8 +954,13 @@
       "type": "object"
     },
     "home": {
+      "description": "`org.beet.core#home`, the identity of the home record (`org.beet.home`, rkey `self`, in the public repo): the account's home package, by name. A pointer by name and never by cid, so it cannot go stale: `@handle` alone resolves the handle, its did, this record, then the package's `latest` release.",
+      "org.beet.core#shape": {
+        "closed": true
+      },
       "properties": {
         "package": {
+          "description": "The home package.",
           "type": "string"
         }
       },
@@ -464,11 +970,21 @@
       "type": "object"
     },
     "import": {
+      "description": "A prelude, a child of `Package`: what a dependency exports appears unprefixed, every name for `.`, else the one name or prefix named. A name a prelude gives must be no file of this package and no other prelude's, an ambiguity refused when the package compiles, and a reference through one is stored through its prefix (`widgets/Card.bsx`).",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "name",
+          "from"
+        ]
+      },
       "properties": {
         "from": {
+          "description": "The dependency's key.",
           "type": "string"
         },
         "name": {
+          "description": "The exported name or prefix imported, `.` for every name.",
           "type": "string"
         }
       },
@@ -479,19 +995,35 @@
       "type": "object"
     },
     "importEdge": {
+      "description": "How a document reaches one of its `Imports`.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "kind",
+          "instance",
+          "rendered"
+        ]
+      },
       "properties": {
         "instance": {
+          "default": false,
+          "description": "Whether an `Instance` names it, the edges a cycle is found through: activation is eager once a set has loaded, so a cycle of instances would never finish building.",
           "type": "boolean"
         },
         "kind": {
+          "description": "The eagerest load edge reaching the path.",
           "knownValues": [
             "Eager",
             "Preload",
             "Lazy"
           ],
+          "org.beet.core#shape": {
+            "closed": true
+          },
           "type": "string"
         },
         "rendered": {
+          "description": "Whether an `Instance` outside every `<template>` names it, so it renders with this document rather than as a clone per instance: the edges what a document reads as it renders is found through.",
           "type": "boolean"
         }
       },
@@ -502,20 +1034,42 @@
       "type": "object"
     },
     "imports": {
-      "description": "A map of string keys to `org.beet.core#importEdge`.",
+      "org.beet.core#shape": {
+        "values": {
+          "ref": "org.beet.core#importEdge",
+          "type": "ref"
+        }
+      },
       "properties": {},
       "type": "object"
     },
     "keptPatch": {
+      "description": "One patch of `KeptPatches`.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "record",
+          "patch",
+          "status"
+        ]
+      },
       "properties": {
         "patch": {
+          "description": "The record as stored, ie `{ target, branch, madeAgainst, set }`.",
+          "org.beet.core#shape": {
+            "values": {
+              "type": "unknown"
+            }
+          },
           "type": "unknown"
         },
         "record": {
+          "description": "The patch record's address and its cid as read.",
           "ref": "com.atproto.repo.strongRef",
           "type": "ref"
         },
         "status": {
+          "description": "What resolve made of it.",
           "ref": "org.beet.core#keptStatus",
           "type": "ref"
         }
@@ -535,20 +1089,33 @@
       "type": "array"
     },
     "keptStatus": {
+      "description": "What resolve made of a `KeptPatch` over the scene its document compiles to (design item 151): its state, and for an orphaned or unresolved one, why.",
       "nullable": [
         "reason"
       ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "state",
+          "reason"
+        ]
+      },
       "properties": {
         "reason": {
+          "description": "What an orphaned patch's scene no longer has, or why an unresolved one never resolved.",
           "type": "string"
         },
         "state": {
+          "description": "What became of it.",
           "knownValues": [
             "applied",
             "shadowed",
             "orphaned",
             "unresolved"
           ],
+          "org.beet.core#shape": {
+            "closed": true
+          },
           "type": "string"
         }
       },
@@ -558,25 +1125,45 @@
       "type": "object"
     },
     "loadSet": {
+      "description": "One document's load set: everything one round trip fetches when the document is a load root, its closure through eager and preload `Imports` stopping at a lazy one, whose target fetches its own set when the instance activates.",
       "nullable": [
         "requires"
       ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "scenes",
+          "blobs",
+          "requires",
+          "need"
+        ]
+      },
       "properties": {
         "blobs": {
+          "description": "The plain files reached.",
           "items": {
             "format": "cid",
             "type": "string"
           },
+          "org.beet.core#shape": {
+            "missing": "zero"
+          },
           "type": "array"
         },
         "need": {
+          "description": "The eagerest `RuntimeNeed` of the members: whether a page rooted here needs a runtime in the tab, which one and how soon.",
+          "org.beet.core#shape": {
+            "missing": "zero"
+          },
           "ref": "org.beet.core#runtimeNeed",
           "type": "ref"
         },
         "requires": {
+          "description": "The union of the members' `RequireCfg`, checked against a runtime's registration before any body is fetched.",
           "type": "string"
         },
         "scenes": {
+          "description": "The scene body blobs, the document's own first.",
           "items": {
             "format": "cid",
             "type": "string"
@@ -590,23 +1177,49 @@
       "type": "object"
     },
     "missingDerivedFiles": {
-      "description": "A map of string keys to arrays of strings.",
+      "org.beet.core#shape": {
+        "values": {
+          "items": {
+            "type": "string"
+          },
+          "org.beet.core#shape": {
+            "unique": true
+          },
+          "type": "array"
+        }
+      },
       "properties": {},
       "type": "object"
     },
     "package": {
+      "description": "`org.beet.core#package`, authored on the entry document's root: a folder holding one is a package, named whatever this says. The identity of a release, and hoisted beside `Branch` on a branch record and a package record: one component, every level.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "name",
+          "version",
+          "imports"
+        ]
+      },
       "properties": {
         "imports": {
+          "description": "The dependencies whose exports appear unprefixed, hoisted from the `Import` children.",
           "items": {
             "ref": "org.beet.core#import",
             "type": "ref"
           },
+          "org.beet.core#shape": {
+            "missing": "zero"
+          },
           "type": "array"
         },
         "name": {
+          "description": "The package's name, its space's key and every record's rkey prefix.",
           "type": "string"
         },
         "version": {
+          "default": "",
+          "description": "The version of a release, and on a branch the least its next release may take, `Version::IMPLICIT` where the declaration names none. A release takes the version its changes require, or this one where it is higher, so an author writes it only to go higher, ie to declare 1.0.",
           "type": "string"
         }
       },
@@ -616,19 +1229,31 @@
       "type": "object"
     },
     "packageFile": {
+      "description": "A file of a package: its blob, and in a compiled package what its document compiled to. A file whose media type has a parser is a document and compiles into a scene; any other is loaded as its blob.",
       "nullable": [
         "scene",
         "load"
       ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "blob",
+          "scene",
+          "load"
+        ]
+      },
       "properties": {
         "blob": {
+          "description": "Its bytes.",
           "type": "blob"
         },
         "load": {
+          "description": "Everything one round trip fetches when it is a load root.",
           "ref": "org.beet.core#loadSet",
           "type": "ref"
         },
         "scene": {
+          "description": "The scene it compiled to, absent for a plain file and in a branch, which holds nothing compiled.",
           "ref": "org.beet.core#sceneRef",
           "type": "ref"
         }
@@ -639,22 +1264,63 @@
       "type": "object"
     },
     "provenance": {
+      "description": "`org.beet.core#provenance`, required on every beet record: when it was first written and, for a derived document, what it was computed from.",
       "nullable": [
         "ttl"
       ],
+      "org.beet.core#shape": {
+        "closed": true
+      },
       "properties": {
         "created": {
+          "description": "When this was first written; on a scene record the first compile that produced this content, on a derived file the derivation that wrote it.",
           "format": "datetime",
           "type": "string"
         },
         "sources": {
+          "description": "The inputs a derived document was computed from, each with the digest it had.",
           "items": {
-            "description": "One key naming the variant, one of `File`, `Record`, `Url`, `Value`, holding its payload.",
+            "org.beet.core#shape": {
+              "variants": [
+                {
+                  "name": "File",
+                  "payload": {
+                    "ref": "org.beet.core#provenanceSourcesItemFile",
+                    "type": "ref"
+                  }
+                },
+                {
+                  "name": "Record",
+                  "payload": {
+                    "ref": "com.atproto.repo.strongRef",
+                    "type": "ref"
+                  }
+                },
+                {
+                  "name": "Url",
+                  "payload": {
+                    "ref": "org.beet.core#provenanceSourcesItemUrl",
+                    "type": "ref"
+                  }
+                },
+                {
+                  "name": "Value",
+                  "payload": {
+                    "ref": "org.beet.core#provenanceValue",
+                    "type": "ref"
+                  }
+                }
+              ]
+            },
             "type": "unknown"
+          },
+          "org.beet.core#shape": {
+            "missing": "zero"
           },
           "type": "array"
         },
         "ttl": {
+          "description": "How long the derivation holds for an input nothing local can hash.",
           "ref": "org.beet.core#duration",
           "type": "ref"
         }
@@ -664,9 +1330,90 @@
       ],
       "type": "object"
     },
+    "provenanceSourcesItemFile": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "path",
+          "cid"
+        ]
+      },
+      "properties": {
+        "cid": {
+          "description": "Its content id when the derivation read it.",
+          "format": "cid",
+          "type": "string"
+        },
+        "path": {
+          "description": "The file's path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "cid"
+      ],
+      "type": "object"
+    },
+    "provenanceSourcesItemUrl": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "url",
+          "cid"
+        ]
+      },
+      "properties": {
+        "cid": {
+          "description": "The content id of what it answered.",
+          "format": "cid",
+          "type": "string"
+        },
+        "url": {
+          "description": "Where it was fetched from.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "cid"
+      ],
+      "type": "object"
+    },
+    "provenanceValue": {
+      "description": "A named value a derivation's declaration computes, and its digest: see `ProvenanceSource::Value`.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "name",
+          "cid"
+        ]
+      },
+      "properties": {
+        "cid": {
+          "description": "The content id of the value's bytes.",
+          "format": "cid",
+          "type": "string"
+        },
+        "name": {
+          "description": "What the value is, unique within its declaration, ie a route path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "cid"
+      ],
+      "type": "object"
+    },
     "requireCfg": {
+      "description": "Declares a cfg condition the running binary must satisfy for this document to work at all, failing the load when it does not.",
+      "org.beet.core#shape": {
+        "closed": true
+      },
       "properties": {
         "cfg": {
+          "description": "The condition source, ie `feature:infra && feature:extra`.",
           "type": "string"
         }
       },
@@ -676,16 +1423,28 @@
       "type": "object"
     },
     "resolvedDependency": {
+      "description": "What a `Dependency` resolved to, its pin: a release for a version requirement, a branch's package record for `#branch`, or for a path within one source directory that package's package record, which a release replaces with the path's own release.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "did",
+          "version",
+          "record"
+        ]
+      },
       "properties": {
         "did": {
+          "description": "The account it lives in.",
           "format": "did",
           "type": "string"
         },
         "record": {
+          "description": "The record as it was: its uri says by its form whether it names a space, and a cid that no longer matches refuses the resolve.",
           "ref": "com.atproto.repo.strongRef",
           "type": "ref"
         },
         "version": {
+          "description": "The version it was at.",
           "type": "string"
         }
       },
@@ -701,24 +1460,48 @@
       "type": "string"
     },
     "runtime": {
+      "description": "One binary the package ships, a child of `Package`, hoisted into `ExportRuntimes`, the manifest of what the package runs as.",
       "nullable": [
         "size_budget_kib"
       ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "name",
+          "platform",
+          "features",
+          "size_budget_kib",
+          "crates"
+        ]
+      },
       "properties": {
         "crates": {
-          "description": "A map of string keys to `org.beet.core#runtimeCrate`.",
+          "description": "The crates a document may verify against, the shape `CrateRegistration` carries, written by the compiler.",
+          "org.beet.core#shape": {
+            "missing": "zero",
+            "values": {
+              "ref": "org.beet.core#runtimeCrate",
+              "type": "ref"
+            }
+          },
           "type": "unknown"
         },
         "features": {
+          "description": "The binary crate's cargo features it is built with, derived from the package's documents by the compile where none are written.",
           "items": {
             "type": "string"
+          },
+          "org.beet.core#shape": {
+            "missing": "zero"
           },
           "type": "array"
         },
         "name": {
+          "description": "The runtime's name, unique with its platform.",
           "type": "string"
         },
         "platform": {
+          "description": "What it runs on, which fixes its files.",
           "knownValues": [
             "browser",
             "thin-web",
@@ -727,11 +1510,19 @@
             "macos-arm64",
             "esp32"
           ],
+          "org.beet.core#shape": {
+            "closed": true
+          },
           "type": "string"
         },
         "size_budget_kib": {
+          "description": "The most KiB its build may be, past which the build is refused: a browser's module as the wire carries it, brotli compressed, any other platform's binary as it is.",
           "maximum": 4294967295,
           "minimum": 0,
+          "org.beet.core#shape": {
+            "missing": "zero",
+            "unsigned": true
+          },
           "type": "integer"
         }
       },
@@ -742,17 +1533,33 @@
       "type": "object"
     },
     "runtimeCrate": {
+      "description": "One crate of a `Runtime`.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "version",
+          "features",
+          "primary"
+        ]
+      },
       "properties": {
         "features": {
+          "description": "Its enabled features.",
           "items": {
             "type": "string"
+          },
+          "org.beet.core#shape": {
+            "missing": "zero"
           },
           "type": "array"
         },
         "primary": {
+          "default": false,
+          "description": "Whether it is the binary crate, which an unprefixed requirement (`feature:web`) resolves to.",
           "type": "boolean"
         },
         "version": {
+          "description": "The crate's version.",
           "type": "string"
         }
       },
@@ -762,21 +1569,33 @@
       "type": "object"
     },
     "runtimeNeed": {
+      "description": "`org.beet.core#runtimeNeed`, scene meta: the eagerest runtime any type the scene holds needs (`NeedsRuntime`), absent for none, unioned over a load set into `LoadSet::need`.",
+      "org.beet.core#shape": {
+        "closed": true
+      },
       "properties": {
         "full": {
+          "description": "How soon a full runtime boots for what only it can serve.",
           "knownValues": [
             "Never",
             "Intent",
             "Immediate"
           ],
+          "org.beet.core#shape": {
+            "closed": true
+          },
           "type": "string"
         },
         "thin": {
+          "description": "How soon one boots for what a thin runtime can serve, where the package ships none.",
           "knownValues": [
             "Never",
             "Intent",
             "Immediate"
           ],
+          "org.beet.core#shape": {
+            "closed": true
+          },
           "type": "string"
         }
       },
@@ -787,14 +1606,20 @@
       "type": "object"
     },
     "runtimeRef": {
+      "description": "A runtime of `EntryRuntimes`: its name, in the package itself or in the dependency documents name by `dependency`, whose pin in `Dependencies` says which release ships it.",
       "nullable": [
         "dependency"
       ],
+      "org.beet.core#shape": {
+        "closed": true
+      },
       "properties": {
         "dependency": {
+          "description": "The dependency shipping it by its prefix, `None` for the package's own.",
           "type": "string"
         },
         "name": {
+          "description": "Its name there.",
           "type": "string"
         }
       },
@@ -804,12 +1629,18 @@
       "type": "object"
     },
     "sceneKey": {
+      "description": "A scene record by content alone: what names it in a `FolderRecord`, the same bytes in whichever repo the folder is copied to.",
+      "org.beet.core#shape": {
+        "closed": true
+      },
       "properties": {
         "body": {
+          "description": "The cid of the scene's body, the scene record's rkey and what a load set names it by.",
           "format": "cid",
           "type": "string"
         },
         "cid": {
+          "description": "The scene record's cid, what a loader verifies a fetch against.",
           "format": "cid",
           "type": "string"
         }
@@ -821,24 +1652,47 @@
       "type": "object"
     },
     "sceneRef": {
+      "description": "A document of a compiled package: its content-keyed scene record, its metadata, and the heads of the Automerge document it was compiled from, empty when it was not one. Where the document stands in a branch is said here, never on the scene record, which is content shared by any number of branches and releases.",
       "nullable": [
         "patched"
       ],
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "record",
+          "meta",
+          "heads",
+          "patched"
+        ]
+      },
       "properties": {
         "heads": {
+          "description": "The Automerge heads it was compiled at.",
           "items": {
             "type": "string"
+          },
+          "org.beet.core#shape": {
+            "missing": "zero"
           },
           "type": "array"
         },
         "meta": {
+          "description": "The document's metadata, each frontmatter component of its scene record (its title, dates, order) keyed by def id, copied here so anything listing a package's documents, a router's pages or a file explorer, reads them all with its folders and fetches no scene. Empty for a document declaring none.",
+          "org.beet.core#shape": {
+            "missing": "zero",
+            "values": {
+              "type": "unknown"
+            }
+          },
           "type": "unknown"
         },
         "patched": {
+          "description": "On a branch, the scene its patches resolve `record` to, its `Provenance` naming that scene and each patch: what a release holds in the document's place. Absent where nothing patches the document, and on a release, whose scenes are already resolved.",
           "ref": "org.beet.core#sceneKey",
           "type": "ref"
         },
         "record": {
+          "description": "The scene record.",
           "ref": "org.beet.core#sceneKey",
           "type": "ref"
         }
@@ -849,11 +1703,17 @@
       "type": "object"
     },
     "secrets": {
+      "description": "A secrets document an entry declares, `<Secrets path=\"secrets.toml\"/>`: the file at `path` in the nearest ancestor store (the package store, or a `StoreRef` target's beside it), named by `label` on every document verb's `--document`. A `path` may climb above the store with `..` (`<Secrets path=\"../secrets.toml\"/>` from an entry in a subdirectory of the source directory, whose document is the source directory's), which a filesystem store re-roots for and a bucket refuses (`BlobStore::rebase_at`).",
+      "org.beet.core#shape": {
+        "closed": true
+      },
       "properties": {
         "label": {
+          "description": "How a verb names this document, `secrets` by default.",
           "type": "string"
         },
         "path": {
+          "description": "The file within its store, its format named by its extension; a leading `..` climbs above the store.",
           "type": "string"
         }
       },
@@ -863,6 +1723,108 @@
       ],
       "type": "object"
     },
+    "shape": {
+      "description": "What the schema holding this key says of its shape beyond the lexicon language. `minimum`, `maximum` and `step` bound a number, and `missing` is what an absent field reads: `zero`, `error` or an object of one key, `default`.",
+      "properties": {
+        "adjusts": {
+          "description": "Each bound that adjusts a value rather than refusing it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "closed": {
+          "description": "Whether an object takes only the fields it declares, or a string only its known values.",
+          "type": "boolean"
+        },
+        "describedBy": {
+          "description": "The field beside this one whose value describes it.",
+          "type": "string"
+        },
+        "email": {
+          "description": "Whether a string is an email address.",
+          "type": "boolean"
+        },
+        "entity": {
+          "description": "Whether a string is the key of an entity.",
+          "type": "boolean"
+        },
+        "items": {
+          "description": "The schema of each item of a list of fixed length.",
+          "items": {
+            "type": "unknown"
+          },
+          "type": "array"
+        },
+        "keyed": {
+          "description": "Whether each value of a map is described by its key, a def id.",
+          "type": "boolean"
+        },
+        "label": {
+          "description": "The label a form shows for the field.",
+          "type": "string"
+        },
+        "maxChars": {
+          "description": "The most characters a string holds.",
+          "type": "integer"
+        },
+        "minChars": {
+          "description": "The fewest characters a string holds.",
+          "type": "integer"
+        },
+        "multiline": {
+          "description": "Whether a string is prose of several lines.",
+          "type": "boolean"
+        },
+        "nullable": {
+          "description": "Whether the value may be null, where no object can say so.",
+          "type": "boolean"
+        },
+        "order": {
+          "description": "The order of an object's fields.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "required": {
+          "description": "Whether a field the object's `required` leaves out is always written.",
+          "type": "boolean"
+        },
+        "sensitive": {
+          "description": "Whether a string is a secret.",
+          "type": "boolean"
+        },
+        "undeclared": {
+          "description": "Each field of an object whose value no lexicon type describes, by name, as a schema.",
+          "type": "unknown"
+        },
+        "unique": {
+          "description": "Whether a list holds no item twice.",
+          "type": "boolean"
+        },
+        "unsigned": {
+          "description": "Whether an integer is unsigned.",
+          "type": "boolean"
+        },
+        "values": {
+          "description": "The schema of the value under every key of a map.",
+          "type": "unknown"
+        },
+        "variants": {
+          "description": "The cases of a choice, each a `name` and the schema of its `payload`.",
+          "items": {
+            "type": "unknown"
+          },
+          "type": "array"
+        },
+        "write": {
+          "description": "When a control's edit of the field is written.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "slots": {
       "items": {
         "type": "string"
@@ -870,6 +1832,13 @@
       "type": "array"
     },
     "sourceBranch": {
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "uri",
+          "cid"
+        ]
+      },
       "properties": {
         "cid": {
           "format": "cid",
@@ -887,11 +1856,17 @@
       "type": "object"
     },
     "sourceCommit": {
+      "description": "`org.beet.core#sourceCommit`, on a package record and kept by its releases: the git commit its sources were compiled from, where git answered. Absent where it did not (a browser's compile, a directory in no repository), since a package works with no version control present. `dirty` says the working tree held changes the commit does not, so the commit alone does not reproduce the record.",
+      "org.beet.core#shape": {
+        "closed": true
+      },
       "properties": {
         "commit": {
+          "description": "The checked out commit, `git rev-parse HEAD`.",
           "type": "string"
         },
         "dirty": {
+          "description": "Whether the tree held uncommitted changes, tracked or untracked and not ignored.",
           "type": "boolean"
         }
       },
@@ -902,7 +1877,11 @@
       "type": "object"
     },
     "typeSchemas": {
-      "description": "A map of string keys to strings.",
+      "org.beet.core#shape": {
+        "values": {
+          "type": "string"
+        }
+      },
       "properties": {},
       "type": "object"
     }
@@ -935,28 +1914,48 @@
 {
   "defs": {
     "main": {
-      "description": "`org.beet.folder`: one folder of a package, or one part of a large one,\nrkey its own cid. Two branches or releases whose folder holds the same\nfiles name the same record, and a [`BlobRef`] here is what keeps a file's\nblob retained. Each list is in name order.",
+      "description": "`org.beet.folder`: one folder of a package, or one part of a large one, rkey its own cid. Two branches or releases whose folder holds the same files name the same record, and a `BlobRef` here is what keeps a file's blob retained. Each list is in name order.",
       "key": "any",
       "record": {
+        "org.beet.core#shape": {
+          "closed": true,
+          "order": [
+            "folders",
+            "files",
+            "parts"
+          ]
+        },
         "properties": {
           "files": {
+            "description": "The files directly within, by name.",
             "items": {
               "ref": "org.beet.core#childFile",
               "type": "ref"
             },
+            "org.beet.core#shape": {
+              "missing": "zero"
+            },
             "type": "array"
           },
           "folders": {
+            "description": "The folders directly within, by name.",
             "items": {
               "ref": "org.beet.core#childFolder",
               "type": "ref"
             },
+            "org.beet.core#shape": {
+              "missing": "zero"
+            },
             "type": "array"
           },
           "parts": {
+            "description": "The parts holding this folder's entries, for one too large to list them itself.",
             "items": {
               "ref": "org.beet.core#folderPart",
               "type": "ref"
+            },
+            "org.beet.core#shape": {
+              "missing": "zero"
             },
             "type": "array"
           }
@@ -1002,12 +2001,21 @@
       "description": "Where a package the account no longer has went, keyed by the name it had.",
       "key": "any",
       "record": {
+        "org.beet.core#shape": {
+          "closed": true,
+          "order": [
+            "package",
+            "createdAt"
+          ]
+        },
         "properties": {
           "createdAt": {
+            "description": "When it went.",
             "format": "datetime",
             "type": "string"
           },
           "package": {
+            "description": "Where the package is now, by did, in the address grammar a dependency uses.",
             "type": "string"
           }
         },
@@ -1133,33 +2141,56 @@
       "description": "One edit to a compiled scene, keyed by the digest of its target, making exactly one of set, remove, insert and move.",
       "key": "any",
       "record": {
+        "org.beet.core#shape": {
+          "closed": true,
+          "order": [
+            "target",
+            "madeAgainst",
+            "branch",
+            "written",
+            "set",
+            "remove",
+            "insert",
+            "move"
+          ],
+          "undeclared": {
+            "set": {
+              "description": "Fields merged into the component the target names.",
+              "type": "unknown"
+            }
+          }
+        },
         "properties": {
           "branch": {
+            "description": "The branch an author's patch belongs to.",
             "type": "string"
           },
           "insert": {
+            "description": "Add an entity.",
             "ref": "org.beet.patch#patchInsert",
             "type": "ref"
           },
           "madeAgainst": {
+            "description": "The scene record the patch was made against.",
             "ref": "com.atproto.repo.strongRef",
             "type": "ref"
           },
           "move": {
+            "description": "Move an entity.",
             "ref": "org.beet.patch#patchMove",
             "type": "ref"
           },
           "remove": {
+            "description": "Remove what the target names.",
             "ref": "org.beet.patch#patchRemove",
             "type": "ref"
           },
-          "set": {
-            "type": "unknown"
-          },
           "target": {
+            "description": "The scoped address the op is made at.",
             "type": "string"
           },
           "written": {
+            "description": "When it was written, deciding a field two devices both changed.",
             "format": "datetime",
             "type": "string"
           }
@@ -1172,11 +2203,22 @@
       "type": "record"
     },
     "patchInsert": {
+      "description": "Add an entity at the place the target names.",
+      "org.beet.core#shape": {
+        "closed": true
+      },
       "properties": {
         "after": {
+          "description": "The sibling it follows.",
           "type": "string"
         },
         "components": {
+          "description": "Its components by def id.",
+          "org.beet.core#shape": {
+            "values": {
+              "type": "unknown"
+            }
+          },
           "type": "unknown"
         }
       },
@@ -1186,17 +2228,31 @@
       "type": "object"
     },
     "patchMove": {
+      "description": "Give the place the target names a new parent and the sibling it follows.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "parent",
+          "after"
+        ]
+      },
       "properties": {
         "after": {
+          "description": "The sibling it follows.",
           "type": "string"
         },
         "parent": {
+          "description": "The new parent.",
           "type": "string"
         }
       },
       "type": "object"
     },
     "patchRemove": {
+      "description": "Remove the component or entity the target names.",
+      "org.beet.core#shape": {
+        "closed": true
+      },
       "properties": {},
       "type": "object"
     }
@@ -1321,12 +2377,22 @@
       "type": "object"
     },
     "link": {
+      "description": "`org.beet.scene#link`: one exact scene record, the member of a standard site document's open `links` union naming the scene its post compiled into, beside the post itself inline in its `content` (design item 101). A strong ref under beet's own `$type`, so a reader of the union knows what it points at.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "uri",
+          "cid"
+        ]
+      },
       "properties": {
         "cid": {
+          "description": "The scene record's cid, the version linked.",
           "format": "cid",
           "type": "string"
         },
         "uri": {
+          "description": "The scene record's address.",
           "format": "at-uri",
           "type": "string"
         }
@@ -1452,8 +2518,12 @@
       "description": "The package a space of the user's layers its patches and records over, key self.",
       "key": "literal:self",
       "record": {
+        "org.beet.core#shape": {
+          "closed": true
+        },
         "properties": {
           "package": {
+            "description": "The package followed, by did, in the address grammar a dependency uses.",
             "type": "string"
           }
         },
