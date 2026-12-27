@@ -3,6 +3,7 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use beet_ui::prelude::*;
 
 /// A live-TUI server adding a facet to its entity's

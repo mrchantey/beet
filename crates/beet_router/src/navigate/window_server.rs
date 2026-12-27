@@ -6,7 +6,6 @@ use crate::prelude::*;
 #[cfg(not(feature = "window"))]
 use beet_action::prelude::*;
 use beet_core::prelude::*;
-#[cfg(not(feature = "window"))]
 use beet_net::prelude::*;
 #[cfg(feature = "window")]
 use beet_ui::prelude::*;
