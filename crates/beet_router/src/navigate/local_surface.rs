@@ -24,7 +24,7 @@ use beet_ui::prelude::*;
 /// impl StatusServer {
 /// 	fn add_facet(&self) -> impl FnOnce(&mut EntityCommands) + use<> {
 /// 		|entity: &mut EntityCommands| {
-/// 			LocalSurface::add_server(entity, "status", true, |world, server| {
+/// 			LocalSurface::add_server(entity, "status", true, |world, server, _| {
 /// 				world
 /// 					.spawn((
 /// 						PageHost::bundle(DoubleBuffer::new(UVec2::new(40, 8))),
@@ -46,7 +46,8 @@ impl LocalSurface {
 	/// boots the surface `spawn` makes where `--server` names it, or with none
 	/// named where it is a `default_boot`. It serves the operator of the
 	/// process alone ([`SoleUser`]). `spawn` is given the server's entity, by
-	/// whose despawn the surface it answers must go too.
+	/// whose despawn the surface it answers must go too, and the request it
+	/// boots for, whose params are the surface's to read.
 	pub fn add_server(
 		entity: &mut EntityCommands,
 		label: &'static str,
@@ -55,7 +56,7 @@ impl LocalSurface {
 		+ Send
 		+ Sync
 		+ Clone
-		+ Fn(&mut World, Entity) -> Result<Entity>,
+		+ Fn(&mut World, Entity, &RequestParts) -> Result<Entity>,
 	) {
 		OperatorServers::declare(entity, label);
 		RunningSet::<Request, Response>::add(
@@ -86,7 +87,9 @@ impl LocalSurface {
 		server: AsyncEntity,
 		parts: RequestParts,
 		shutdown: OnceValueRx<()>,
-		spawn: impl 'static + Send + FnOnce(&mut World, Entity) -> Result<Entity>,
+		spawn: impl 'static
+		+ Send
+		+ FnOnce(&mut World, Entity, &RequestParts) -> Result<Entity>,
 	) -> Result {
 		// the opening route is recorded on the server (the shared mechanism the
 		// SSH server also reads), resolved against this server's own url space.
@@ -112,7 +115,9 @@ impl LocalSurface {
 	async fn start(
 		server: AsyncEntity,
 		parts: RequestParts,
-		spawn: impl 'static + Send + FnOnce(&mut World, Entity) -> Result<Entity>,
+		spawn: impl 'static
+		+ Send
+		+ FnOnce(&mut World, Entity, &RequestParts) -> Result<Entity>,
 	) -> Result<Option<Entity>> {
 		// a briefly-spawned server (eg during serialization) has no business booting
 		if !server.is_alive().await {
@@ -156,7 +161,7 @@ impl LocalSurface {
 					parts.params(),
 					world.resource::<AppTypeRegistry>(),
 				)?;
-				let host = spawn(world, server_entity)?;
+				let host = spawn(world, server_entity, &parts)?;
 				world.entity_mut(host).insert((
 					// whoever is at the process's own surface runs it
 					SurfaceCaller(Caller::Package),

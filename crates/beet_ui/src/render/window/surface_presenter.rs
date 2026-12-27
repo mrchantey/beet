@@ -54,6 +54,10 @@ impl SurfacePresenter {
 		self.frames.count.load(Ordering::Relaxed)
 	}
 
+	/// Whether a frame is owed and none has been shown since, which lasts only
+	/// while the swapchain has no texture to give or the window cannot be seen.
+	pub fn is_frame_owed(&self) -> bool { self.frames.is_owed() }
+
 	/// Shows at least its first `count` frames one after another, the page at
 	/// rest or not, for a swapchain that shows one frame only as it is asked
 	/// for others.
