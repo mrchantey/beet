@@ -1196,6 +1196,47 @@ pub(super) mod test {
 		layered.shown().clone().xpect_eq(layered.base().clone());
 	}
 
+	/// A page with a patch laid over it keeps both the scene it was built from
+	/// and the one it shows, though its package has moved on from them, and
+	/// loses them with the page.
+	#[beet_core::test]
+	async fn a_patched_page_keeps_its_scenes() {
+		let (mut world, root) = load(&[("main.bsx", MAIN)]).await;
+		world.entity_mut(root).insert((tables(), SessionTableStore));
+		with_entity(&mut world, root, async move |root| {
+			let target = "main.bsx#0/a.0/org.beet.scene#hue";
+			let set = PatchOp::Set(value!({ "hue": 300 }));
+			SceneLayers::put_patch(&root, hue_patch(target, set)).await
+		})
+		.await;
+		let layered = world.get::<LayeredScene>(root).unwrap().clone();
+		let package = world.get::<LinkedPackage>(root).unwrap().key();
+		let path = fwd_path!("main.bsx");
+		// a version nothing shows, beside the two the page does
+		let unshown = Cid::raw(b"unshown");
+		let prefab = world
+			.resource::<PrefabCache>()
+			.get(&package, &path, layered.base())
+			.unwrap()
+			.shown_as(unshown.clone());
+		world.resource_mut::<PrefabCache>().insert(prefab);
+		// the page alone names its scenes
+		world.entity_mut(root).remove::<LinkedPackage>();
+		let versions =
+			[layered.base().clone(), layered.shown().clone(), unshown];
+		let replaced = HashSet::from_iter([(package.clone(), path.clone())]);
+		let held = |world: &mut World| {
+			PrefabCache::drop_replaced(world, &replaced);
+			let cache = world.resource::<PrefabCache>();
+			versions
+				.each_ref()
+				.map(|cid| cache.get(&package, &path, cid).is_some())
+		};
+		held(&mut world).xpect_eq([true, true, false]);
+		world.entity_mut(root).despawn();
+		held(&mut world).xpect_eq([false, false, false]);
+	}
+
 	/// What was read of a store goes with it, so a server's sessions leave
 	/// nothing behind.
 	#[beet_core::test]

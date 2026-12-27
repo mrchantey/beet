@@ -397,6 +397,8 @@ struct PackageReload {
 	prefabs: HashMap<(PackageKey, FwdPath), Arc<InstancePrefab>>,
 	/// Every path that changed, a dependency's beneath its prefix.
 	changed: Vec<FwdPath>,
+	/// Every path that changed, by the package holding it.
+	replaced: HashSet<(PackageKey, FwdPath)>,
 }
 
 impl PackageReload {
@@ -546,6 +548,12 @@ impl PackageReload {
 			})
 			.chain(changed[&own].iter().cloned())
 			.collect::<Vec<_>>();
+		let replaced = changed
+			.into_iter()
+			.flat_map(|(key, paths)| {
+				paths.into_iter().map(move |path| (key.clone(), path))
+			})
+			.collect();
 		Self {
 			root,
 			writes,
@@ -553,6 +561,7 @@ impl PackageReload {
 			targets,
 			prefabs,
 			changed: named,
+			replaced,
 		}
 		.xsome()
 		.xok()
@@ -569,6 +578,7 @@ impl PackageReload {
 			targets,
 			prefabs,
 			changed,
+			replaced,
 		} = self;
 		// an editor wrote since the record was read, which may be behind
 		// what its scene shows: read again once the write has landed
@@ -600,6 +610,7 @@ impl PackageReload {
 			world.flush();
 			Ok(root)
 		})?;
+		PrefabCache::drop_replaced(world, &replaced);
 		world
 			.entity_mut(root)
 			.trigger_target(PackageReloaded { changed });
@@ -781,6 +792,116 @@ mod test {
 			.xpect_true();
 		settle(&mut world).await;
 		world.resource::<PackageReloading>().running.xpect_eq(0);
+	}
+
+	/// How many of `cids` are held as the scene of `Card.bsx`.
+	fn versions(world: &World, linked: &LinkedPackage, cids: &[Cid]) -> usize {
+		let cache = world.resource::<PrefabCache>();
+		cids.iter()
+			.filter(|cid| {
+				cache
+					.get(&linked.key(), &fwd_path!("Card.bsx"), cid)
+					.is_some()
+			})
+			.count()
+	}
+
+	/// The scene the package on `root` shows for `Card.bsx`.
+	fn card(world: &World, root: Entity) -> Cid {
+		let linked = world.get::<LinkedPackage>(root).unwrap();
+		let document = DocPath::from(fwd_path!("Card.bsx"));
+		linked.package().scene(&document).unwrap().1
+	}
+
+	/// A document changed over and over is held as it is now, never once a
+	/// change, and an unchanged one stays.
+	#[beet_core::test]
+	async fn a_replaced_scene_is_dropped() {
+		let (mut world, source, root) = load(
+			&[
+				("Card.bsx", "<i>0</i>"),
+				("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
+			],
+			Launched,
+		)
+		.await;
+		let held = world.resource::<PrefabCache>().len();
+		for edit_index in 1..=5 {
+			let text = format!("<i>{edit_index}</i>");
+			edit(&mut world, &source, "Card.bsx", &text).await;
+			outline(&world, root)
+				.xpect_eq(format!("<main><i>{edit_index}</i></main>"));
+			world.resource::<PrefabCache>().len().xpect_eq(held);
+		}
+	}
+
+	/// What still stands on a replaced scene keeps it: a page showing it,
+	/// though hidden, and a load holding it. It goes with the first change
+	/// after the last of them.
+	#[beet_core::test]
+	async fn a_replaced_scene_still_shown_is_kept() {
+		let (mut world, source, root) = load(
+			&[
+				("Card.bsx", "<i>one</i>"),
+				("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
+			],
+			Launched,
+		)
+		.await;
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let one = card(&world, root);
+		let page = world
+			.spawn((Held, TransientScene {
+				package: linked.key(),
+				path: fwd_path!("Card.bsx"),
+				cid: one.clone(),
+				keys: default(),
+			}))
+			.id();
+		edit(&mut world, &source, "Card.bsx", "<i>two</i>").await;
+		let two = card(&world, root);
+		let loading = world
+			.resource::<PrefabCache>()
+			.get(&linked.key(), &fwd_path!("Card.bsx"), &two)
+			.unwrap();
+		edit(&mut world, &source, "Card.bsx", "<i>three</i>").await;
+		let three = card(&world, root);
+		let cids = [one, two, three];
+		versions(&world, &linked, &cids).xpect_eq(3);
+
+		world.entity_mut(page).despawn();
+		drop(loading);
+		edit(&mut world, &source, "Card.bsx", "<i>four</i>").await;
+		versions(&world, &linked, &cids).xpect_eq(0);
+		outline(&world, root).xpect_eq("<main><i>four</i></main>");
+	}
+
+	/// A page linked before a change is answered from the package it was
+	/// linked to, its scene loaded again where it was dropped.
+	#[beet_core::test]
+	async fn a_dropped_scene_loads_again() {
+		let (mut world, source, root) = load(
+			&[
+				("Card.bsx", "<i>one</i>"),
+				("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
+			],
+			Launched,
+		)
+		.await;
+		let before = world.get::<LinkedPackage>(root).unwrap().clone();
+		let one = card(&world, root);
+		edit(&mut world, &source, "Card.bsx", "<i>two</i>").await;
+		versions(&world, &before, &[one.clone()]).xpect_eq(0);
+		world
+			.run_async_local_then(async move |world| {
+				let document = DocPath::from(fwd_path!("Card.bsx"));
+				before.prefab(&world, &document).await
+			})
+			.await
+			.unwrap()
+			.cid()
+			.clone()
+			.xpect_eq(one);
 	}
 
 	/// A package that fails to reload keeps serving what it last loaded, its
