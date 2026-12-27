@@ -3,7 +3,6 @@
 use crate::prelude::*;
 use bevy::ecs::change_detection::MaybeLocation;
 use bevy::ecs::component::ComponentInfo;
-use bevy::ecs::error::ErrorContext;
 use bevy::ecs::message::MessageCursor;
 use bevy::ecs::query::IterQueryData;
 use bevy::ecs::query::QueryData;
@@ -138,26 +137,7 @@ pub impl World {
 		err: BevyError,
 		location: &'static Location<'static>,
 	) {
-		let name = format!("{}\nat {:?}", TypeName::of::<F>(), location);
-		// under the test runner an error the default handler only logs fails
-		// the test that raised it; a panicking one the hook records, a caught
-		// task's panic its catch did, and a world with a handler of its own
-		// has handled it
-		#[cfg(feature = "testing")]
-		if matches!(err.severity(), bevy::ecs::error::Severity::Error)
-			&& !err.is::<PanicBody>()
-			&& !self
-				.contains_resource::<bevy::ecs::error::FallbackErrorHandler>()
-		{
-			PanicContext::record_escaped(FaultBody::new(
-				&err,
-				TypeName::of::<F>().to_string(),
-				Some(FileSpan::new_from_location(location)),
-			));
-		}
-		self.fallback_error_handler()(err.into(), ErrorContext::Command {
-			name: name.into(),
-		});
+		RaisedError::new::<F>(err, location).raise(self);
 	}
 
 	/// The world equivalent of [`App::update`].

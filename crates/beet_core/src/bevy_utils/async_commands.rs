@@ -655,6 +655,12 @@ impl AsyncSpawner {
 	where
 		Fut: 'static + MaybeSend + Future<Output = ()>,
 	{
+		self.spawn_boxed(Box::pin(fut))
+	}
+
+	/// Spawns a boxed task, compiled once whatever the future: what a task is
+	/// wrapped in is never copied for each.
+	fn spawn_boxed(&self, fut: SpawnFut) -> AsyncTask {
 		let task = AsyncTask::new();
 		// a test's fault on whatever thread polls this is still that test's
 		#[cfg(feature = "testing")]
@@ -686,6 +692,11 @@ impl AsyncSpawner {
 	where
 		Fut: 'static + Future<Output = ()>,
 	{
+		self.spawn_local_boxed(Box::pin(fut))
+	}
+
+	/// The local twin of [`spawn_boxed`](Self::spawn_boxed).
+	fn spawn_local_boxed(&self, fut: SpawnLocalFut) -> AsyncTask {
 		let task = AsyncTask::new();
 		#[cfg(feature = "testing")]
 		let fut = TestScope::propagate(fut);
@@ -908,26 +919,47 @@ async fn run_async_task_inner<Func, Fut, Out>(
 	}
 
 	if let Err(err) = result {
-		// suppress the error if this is an entity-scoped task whose entity has
-		// gone away — its lifecycle ending, not a fault (see the fn docs). A
-		// panic is a fault whatever became of the entity.
-		let despawned = match &guard {
-			Some(entity) if !err.is::<PanicBody>() => {
-				(!entity.is_alive().await).then(|| entity.id())
-			}
-			_ => None,
-		};
-		match despawned {
-			Some(entity) => {
-				debug!("async task for despawned entity {entity} ended: {err}")
-			}
-			None => {
-				world
-					.handle_command_error_with_location::<Func>(err, location)
-					.await
-			}
-		}
+		raise_task_error(world, guard, RaisedError::new::<Func>(err, location))
+			.await;
 	}
+}
+
+/// Raises the error a task ended with, suppressed where `guard`'s entity has
+/// gone away: its lifecycle ending, not a fault (see [`run_async_task_inner`]).
+/// A panic is a fault whatever became of the entity.
+async fn raise_task_error(
+	world: AsyncWorld,
+	guard: Option<AsyncEntity>,
+	raised: RaisedError,
+) {
+	if let Some(entity) = guard
+		&& !raised.err.is::<PanicBody>()
+		&& !entity.is_alive().await
+	{
+		debug!(
+			"async task for despawned entity {} ended: {}",
+			entity.id(),
+			raised.err
+		);
+	} else {
+		raise_error(&world, raised).await;
+	}
+}
+
+/// Raises `raised` wherever the world drains its queue, in the scope of the
+/// test that raised it.
+fn raise_error(
+	world: &AsyncWorld,
+	raised: RaisedError,
+) -> impl Future<Output = ()> + Send {
+	#[cfg(feature = "testing")]
+	let scope = TestScope::current();
+	world.with(move |world| {
+		#[cfg(feature = "testing")]
+		TestScope::enter(scope, || raised.raise(world));
+		#[cfg(not(feature = "testing"))]
+		raised.raise(world);
+	})
 }
 
 /// Extension methods on the bridged [`AsyncWorld`] handle.
@@ -1323,17 +1355,7 @@ pub impl AsyncWorld {
 		err: BevyError,
 		location: &'static Location<'static>,
 	) -> impl Future<Output = ()> + Send {
-		// raised here, handled wherever the world drains its queue
-		#[cfg(feature = "testing")]
-		let scope = TestScope::current();
-		self.with(move |world| {
-			#[cfg(feature = "testing")]
-			TestScope::enter(scope, || {
-				world.handle_command_error_with_location::<F>(err, location)
-			});
-			#[cfg(not(feature = "testing"))]
-			world.handle_command_error_with_location::<F>(err, location);
-		})
+		raise_error(self, RaisedError::new::<F>(err, location))
 	}
 }
 
