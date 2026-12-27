@@ -96,8 +96,25 @@ fn held_by(key: &web_sys::KeyboardEvent) -> Vec<&'static str> {
 		.collect()
 }
 
-/// The first element of the page claiming the key `ev` presses. A bare key
-/// pressed in a control typing it, or activated by it, is the control's.
+/// The control the key of `ev` is, as [`KeyShortcuts::letter_control`] names a
+/// letter, else by its code.
+fn control_of(key: &web_sys::KeyboardEvent) -> SmolStr {
+	KeyShortcuts::letter_control(&key.key())
+		.unwrap_or_else(|| key.code().into())
+}
+
+/// Whether a person types into `element`, so its editing keys are its own.
+fn is_typed_in(element: &web_sys::Element) -> bool {
+	element.matches("input,textarea").unwrap_or_default()
+		|| element
+			.dyn_ref::<web_sys::HtmlElement>()
+			.is_some_and(web_sys::HtmlElement::is_content_editable)
+}
+
+/// The nearest element around where `ev` was pressed claiming its key, else the
+/// first of the page. A bare key pressed in a control typing it, or activated
+/// by it, is the control's, as is one pressed with ctrl or meta in a text
+/// control, ie the browser's own undo, unless an element around it claims it.
 pub(super) fn key_claimant(ev: &web_sys::Event) -> Option<web_sys::Element> {
 	let key = ev.dyn_ref::<web_sys::KeyboardEvent>()?;
 	let target = ev.target()?.dyn_into::<web_sys::Element>().ok()?;
@@ -106,14 +123,24 @@ pub(super) fn key_claimant(ev: &web_sys::Event) -> Option<web_sys::Element> {
 	if is_bare && super::dom_input::owns_its_keys(&target) {
 		return None;
 	}
-	let keys = spell(|modifier| held.contains(&modifier), &key.code());
+	let keys = spell(|modifier| held.contains(&modifier), &control_of(key));
 	// a code is a name, so one that would end the selector is no key's
 	if keys.contains(['"', '\\']) {
 		return None;
 	}
+	let claims = format!("[{KEY_INTENTS}~=\"{keys}\"]");
+	if let Some(around) = target.closest(&claims).ok().flatten() {
+		return Some(around);
+	}
+	let is_edit = held
+		.iter()
+		.any(|modifier| matches!(*modifier, "Control" | "Super"));
+	if is_edit && is_typed_in(&target) {
+		return None;
+	}
 	target
 		.owner_document()?
-		.query_selector(&format!("[{KEY_INTENTS}~=\"{keys}\"]"))
+		.query_selector(&claims)
 		.ok()
 		.flatten()
 }
@@ -136,7 +163,7 @@ pub(super) fn press_key_intent(
 			held_by(key)
 				.into_iter()
 				.map(SmolStr::new_static)
-				.chain([key.code().into()])
+				.chain([control_of(key)])
 				.filter_map(|name| router.named(surface, &name))
 				.collect()
 		},

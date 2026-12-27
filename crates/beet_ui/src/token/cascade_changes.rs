@@ -26,9 +26,14 @@ pub struct CascadeChanges<'w, 's> {
 	// to its surface: the content inherits from there and takes its medium,
 	// whatever it was resolved for before
 	holders: Query<'w, 's, Entity, Or<(Changed<Portal>, Changed<Medium>)>>,
-	// a surface whose user laid other defaults or rules over its pages
-	// re-resolves its whole tree, what it shows being its user's
-	reviewed: Query<'w, 's, Entity, Changed<UserDefaults>>,
+	// a surface whose user laid other defaults or rules over its pages, or
+	// which ships them other rules, re-resolves its whole tree
+	reviewed: Query<
+		'w,
+		's,
+		Entity,
+		Or<(Changed<UserDefaults>, Changed<SurfaceRules>)>,
+	>,
 	// a rule declared, replaced or removed, or a scope's defaults rewritten
 	// (its theme's tones), re-resolves every tree the cascade owns, whatever
 	// scope each reads through

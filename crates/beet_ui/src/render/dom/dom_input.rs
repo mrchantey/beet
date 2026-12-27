@@ -112,7 +112,6 @@ impl DomListeners {
 					|| activates_without_native(ev)
 					|| shortcut_pressed(ev)
 					|| intent_pressed(ev)
-					|| chord_claimed(ev)
 			})
 			.listen_filtered("submit", target, |ev| {
 				// the world serves the form; the page never navigates
@@ -293,58 +292,6 @@ fn activates_without_native(ev: &web_sys::Event) -> bool {
 	true
 }
 
-/// Within the browser's dispatch: whether `ev` spells a [`KeyChord`], the
-/// browser's own action for it prevented where an element around its target
-/// claims it ([`KeyChord::CLAIMS`]), so ie a scene editor's ctrl+z never also
-/// undoes the text input it was pressed in.
-fn chord_claimed(ev: &web_sys::Event) -> bool {
-	let Some((key, modifiers)) = chord_of(ev) else {
-		return false;
-	};
-	let chord = KeyChord::new(key, modifiers)(Entity::PLACEHOLDER);
-	let claimed = ev
-		.target()
-		.and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-		.and_then(|element| {
-			element
-				.closest(&format!("[{}]", KeyChord::CLAIMS))
-				.ok()
-				.flatten()
-		})
-		.and_then(|claimant| claimant.get_attribute(KeyChord::CLAIMS))
-		.is_some_and(|claims| chord.claimed_by(&claims));
-	if claimed {
-		ev.prevent_default();
-	}
-	true
-}
-
-/// The [`KeyChord`] a key event spells, a letter or a digit pressed with
-/// ctrl, alt or meta held, meta read as ctrl. Its default is left alone
-/// unless claimed ([`chord_claimed`]), so the browser's own copy and paste
-/// still run.
-fn chord_of(ev: &web_sys::Event) -> Option<(SmolStr, Modifiers)> {
-	let key = ev.dyn_ref::<web_sys::KeyboardEvent>()?;
-	let mut modifiers = Modifiers::empty();
-	modifiers.set(Modifiers::CTRL, key.ctrl_key() || key.meta_key());
-	modifiers.set(Modifiers::SHIFT, key.shift_key());
-	modifiers.set(Modifiers::ALT, key.alt_key());
-	let name = key.key();
-	let mut chars = name.chars();
-	match (chars.next(), chars.next()) {
-		(Some(char), None)
-			if char.is_ascii_alphanumeric()
-				&& modifiers.intersects(Modifiers::CTRL | Modifiers::ALT) =>
-		{
-			Some((
-				SmolStr::new(char.to_ascii_lowercase().to_string()),
-				modifiers,
-			))
-		}
-		_ => None,
-	}
-}
-
 /// Observer: a mount root, bound to a document element it did not paint (a
 /// `<body>` entity paints as its own), listens for the page's input there,
 /// then takes what happened before it could: the document's focus, and the
@@ -478,15 +425,7 @@ fn dispatch(world: &mut World, root: Entity, ev: &web_sys::Event) {
 				cell.press(world, target, key);
 			}
 		}
-		"keydown" => match chord_of(ev) {
-			Some((key, modifiers)) => {
-				world
-					.entity_mut(target)
-					.trigger(KeyChord::new(key, modifiers));
-			}
-			None => activate(world, root, target),
-		},
-		"click" => activate(world, root, target),
+		"click" | "keydown" => activate(world, root, target),
 		"pointerover" => {
 			world.entity_mut(target).trigger(PointerOver::new(root));
 		}
@@ -978,56 +917,64 @@ mod test {
 		]);
 	}
 
-	/// A letter pressed with ctrl held raises a chord on its target, its
-	/// default left to the browser where nothing claims it, and activates
-	/// nothing.
-	#[beet_core::test(browser)]
-	fn a_modified_key_raises_a_chord() {
-		let mut app = dom_app();
-		let host = build(&mut app, rsx! { <div tabindex="0">"row"</div> });
-		paint(&mut app, host);
-		let row = element(app.world_mut(), "div");
-		record_hits(&mut app, row);
-		let chords = Store::new(Vec::<String>::new());
-		app.world_mut()
-			.entity_mut(row)
-			.observe(move |ev: On<KeyChord>| {
-				let chord = ev.event();
-				let name = ["ctrl+z", "ctrl+shift+z"]
-					.into_iter()
-					.find(|name| chord.is(name))
-					.unwrap_or("other");
-				chords.set(
-					chords
-						.get()
-						.into_iter()
-						.chain([name.to_string()])
-						.collect(),
-				);
-			});
-		let row_node = html_element(app.world(), row);
-		fire(&row_node, &ctrl_keydown("z", false)).xpect_true();
-		fire(&row_node, &ctrl_keydown("Z", true)).xpect_true();
-		app.update();
-		chords
-			.get()
-			.xpect_eq(vec!["ctrl+z".to_string(), "ctrl+shift+z".to_string()]);
-		hits(&app).xpect_empty();
-	}
+	crate::intent!(
+		/// Asked of the element claiming it.
+		Asked,
+		"test-asked-in-page"
+	);
 
-	/// A chord an element around its target claims has the browser's own
-	/// action prevented, and one it does not claim is left to the browser.
+	/// A key held with ctrl in a text control is its claimant's where one is
+	/// around the control, the browser's own action prevented, and the
+	/// browser's where the claimant is elsewhere on the page.
 	#[beet_core::test(browser)]
-	fn a_claimed_chord_prevents_the_native_action() {
+	fn a_claim_around_a_control_prevents_the_native_action() {
 		let mut app = dom_app();
-		let host = build(&mut app, rsx! {
-			<div data-key-chords="ctrl+z ctrl+y"><input type="text"/></div>
+		app.install_types::<(
+			crate::style::material::MaterialStylePlugin,
+			Asked,
+		)>()
+		.init_resource::<Pressed>()
+		.add_observer(|ev: On<IntentEdge>, mut pressed: ResMut<Pressed>| {
+			if ev.pressed && ev.is::<Asked>() {
+				pressed.0 = Value::Bool(true);
+			}
 		});
+		let mut claim = InlineTokens::default();
+		claim
+			.insert_value(Asked, Binding::parse("Control+KeyZ").unwrap())
+			.unwrap();
+		let host = build(&mut app, rsx! {
+			<div>
+				<textarea></textarea>
+				<div {claim}><input type="text"/></div>
+			</div>
+		});
+		let page = element(app.world_mut(), "div");
+		app.world_mut().entity_mut(page).insert(SurfaceRef(host));
 		paint(&mut app, host);
-		let input = element(app.world_mut(), "input");
-		let input_node = html_element(app.world(), input);
-		fire(&input_node, &ctrl_keydown("z", false)).xpect_false();
-		fire(&input_node, &ctrl_keydown("Z", true)).xpect_true();
+		app.update();
+		let node = |app: &mut App, tag: &str| {
+			let entity = element(app.world_mut(), tag);
+			html_element(app.world(), entity)
+		};
+		let outside = node(&mut app, "textarea");
+		fire(&outside, &ctrl_keydown("z", false)).xpect_true();
+		app.update();
+		app.world()
+			.resource::<Pressed>()
+			.0
+			.clone()
+			.xpect_eq(Value::Null);
+		let inside = node(&mut app, "input");
+		// more held than the claim names is another key
+		fire(&inside, &ctrl_keydown("Z", true)).xpect_true();
+		fire(&inside, &ctrl_keydown("z", false)).xpect_false();
+		app.update();
+		app.world()
+			.resource::<Pressed>()
+			.0
+			.clone()
+			.xpect_eq(Value::Bool(true));
 	}
 
 	/// A claimed key pressed outside any control activates its claimant, and

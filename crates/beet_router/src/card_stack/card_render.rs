@@ -645,6 +645,7 @@ mod test {
 			.world_mut()
 			.spawn((
 				PageHost::bundle(DoubleBuffer::new(UVec2::new(60, 12))),
+				Keyboard,
 				// the opening route a launch's `--slide=3` makes
 				Navigator::in_world(root, "/?slide=3"),
 			))

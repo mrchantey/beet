@@ -146,7 +146,7 @@ impl InputViews<'_, '_> {
 			}
 			return KeyTaken::Subject;
 		}
-		let control = controls.named(window, &key_control_name(key.key_code));
+		let control = controls.named(window, &key_control_name(key));
 		let is_key = |held: &KeyInput| held.key_code == key.key_code;
 		let view = match is_press && !key.repeat {
 			true => self.focused(window),

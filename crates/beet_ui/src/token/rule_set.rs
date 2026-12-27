@@ -479,7 +479,7 @@ impl RuleSet {
 ///   matches it. Resolving an element touches ~30 properties; without this
 ///   each would re-scan all rules, so this runs the selector scan once per
 ///   element instead of once per property.
-/// - `layers`: [`Entity`] -> the rule sets it resolves through, so the scope
+/// - `scopes`: [`Entity`] -> the rule sets it is under, so the scope
 ///   walk runs once per entity, each reusing its parent's.
 #[derive(Default)]
 pub struct CascadeMemo {
@@ -501,9 +501,9 @@ pub struct CascadeMemo {
 	/// element -> each matching rule as its layer's scope entity and its
 	/// index in that layer, outermost layer first, in source order.
 	matched_rules: HashMap<Entity, Vec<(Entity, usize)>>,
-	/// entity -> the scope entities of the rule sets it resolves through,
-	/// outermost (the global entity's) first.
-	layers: HashMap<Entity, Vec<Entity>>,
+	/// entity -> the scope entities whose rule sets it is under, outermost
+	/// (the global entity's) first.
+	scopes: HashMap<Entity, Vec<Entity>>,
 	/// element -> its surface and the index of each of that surface's
 	/// [`UserDefaults`] rules matching it, for an element whose surface's
 	/// user has rules.
@@ -556,6 +556,8 @@ pub struct RuleSetQuery<'w, 's> {
 	// the scopes the page resolves through
 	surface_refs: Query<'w, 's, &'static SurfaceRef>,
 	user_defaults: Query<'w, 's, &'static UserDefaults>,
+	// the rules a surface lays beneath its pages' own scopes
+	surface_rules: Query<'w, 's, &'static SurfaceRules>,
 }
 
 impl RuleSetQuery<'_, '_> {
@@ -726,28 +728,53 @@ impl RuleSetQuery<'_, '_> {
 	}
 
 	/// The scope entities of the rule sets `entity` resolves through,
-	/// outermost (the global entity's) first: its scope's
-	/// ([`AncestorQuery::next`]), with its own laid over them where it carries
-	/// one, memoized so a tree walks each scope once.
+	/// outermost (the global entity's) first, its surface's
+	/// ([`SurfaceRules`]) beneath its own scopes'.
 	fn layers(&self, entity: Entity, memo: &mut CascadeMemo) -> Vec<Entity> {
-		if let Some(layers) = memo.layers.get(&entity) {
-			return layers.clone();
+		let mut layers = self.scopes(entity, memo);
+		// no surface ships rules: walk to no surface
+		if self.surface_rules.is_empty() {
+			return layers;
+		}
+		let shipped = self
+			.surface(entity, memo)
+			.and_then(|surface| self.surface_rules.get(surface).ok())
+			.map(|rules| rules.0)
+			.filter(|rules| {
+				!layers.contains(rules)
+					&& self.rule_sets.query().contains(*rules)
+			});
+		if let Some(shipped) = shipped {
+			let global = self.rule_sets.global_entity();
+			let index = usize::from(layers.first() == Some(&global));
+			layers.insert(index, shipped);
+		}
+		layers
+	}
+
+	/// The scope entities whose rule sets `entity` is under, outermost (the
+	/// global entity's) first: its scope's ([`AncestorQuery::next`]), with its
+	/// own laid over them where it carries one, memoized so a tree walks each
+	/// scope once.
+	fn scopes(&self, entity: Entity, memo: &mut CascadeMemo) -> Vec<Entity> {
+		if let Some(scopes) = memo.scopes.get(&entity) {
+			return scopes.clone();
 		}
 		// a malformed anchor loop reads the scopes walked so far
-		memo.layers.insert(entity, Vec::new());
-		let mut layers = match self.rule_sets.next(entity) {
-			Some(next) => self.layers(next, memo),
+		memo.scopes.insert(entity, Vec::new());
+		let mut scopes = match self.rule_sets.next(entity) {
+			Some(next) => self.scopes(next, memo),
 			None => Some(self.rule_sets.global_entity())
 				.filter(|global| self.rule_sets.query().contains(*global))
 				.into_iter()
 				.collect(),
 		};
-		if self.rule_sets.query().contains(entity) && !layers.contains(&entity)
+		if self.rule_sets.query().contains(entity) && !scopes.contains(&entity)
 		{
-			layers.push(entity);
+			scopes.push(entity);
 		}
-		memo.layers.insert(entity, layers.clone());
-		layers
+		memo.scopes.insert(entity, scopes.clone());
+		scopes
 	}
 
 	/// Whether the rule set at `scope` is one `entity` resolves through, a

@@ -9,9 +9,6 @@ use beet_ui::prelude::*;
 // styling for the composer: an `inline_class!` per element keeps each rule
 // colocated with the widget.
 use beet_ui::prelude::material::colors;
-use bevy::input::ButtonState;
-use bevy::input::keyboard::Key;
-use bevy::input::keyboard::KeyboardInput;
 
 /// An agnostic message-entry form posting to its thread: submitting appends
 /// the typed post to the thread's records at once, whoever's turn it is, since
@@ -338,11 +335,11 @@ fn stop_on_click(
 	Ok(())
 }
 
-/// Escape in a composer's focused input, on the surface it was pressed on:
-/// leave the post it is editing, its input emptied, else ask that every
-/// actor of its thread stop.
-pub(super) fn stop_on_escape(
-	mut keys: MessageReader<KeyboardInput>,
+/// Observer: [`Dismiss`] on the surface of a composer's focused input leaves
+/// the post it is editing, its input emptied, else asks that every actor of its
+/// thread stop.
+pub(super) fn stop_on_dismiss(
+	ev: On<IntentEdge>,
 	focused: Query<Entity, With<Focus>>,
 	parents: Query<&ChildOf>,
 	composers: ViewComposer,
@@ -350,18 +347,13 @@ pub(super) fn stop_on_escape(
 	surfaces: SurfaceQuery,
 	mut commands: Commands,
 ) -> Result {
-	let escaped = keys
-		.read()
-		.filter(|key| {
-			key.state == ButtonState::Pressed && key.logical_key == Key::Escape
-		})
-		.map(|key| key.window)
-		.collect::<HashSet<_>>();
-	for target in focused.iter().filter(|target| {
-		escaped
-			.iter()
-			.any(|window| surfaces.matches(*target, *window))
-	}) {
+	if !ev.pressed || !ev.is::<Dismiss>() {
+		return Ok(());
+	}
+	for target in focused
+		.iter()
+		.filter(|target| surfaces.share_root(*target, ev.entity))
+	{
 		let Some(form) = parents
 			.iter_ancestors_inclusive(target)
 			.find(|entity| composers.forms.contains(*entity))

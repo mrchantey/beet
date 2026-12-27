@@ -67,14 +67,12 @@ impl Plugin for ThreadUiPlugin {
 			// the thread<->UI relationship binding views/forms to their thread
 			.register_type::<ThreadRef>()
 			.register_type::<ThreadRefs>()
-			// the composer posts on submit and stops on Escape, which reads
-			// the keyboard
-			.install_types::<bevy::input::InputPlugin>()
+			// the composer posts on submit and stops on a dismissal
 			.add_observer(input::post_on_submit)
 			.add_observer(input::show_answer)
 			.add_observer(thread_ask::answer_ask)
 			.add_observer(read_older_answered)
-			.add_systems(Update, input::stop_on_escape);
+			.add_observer(input::stop_on_dismiss);
 		// a tab's thread, over the channel to its server
 		app.install_types::<ClientIoPlugin>()
 			.register_type::<TabWindow>()

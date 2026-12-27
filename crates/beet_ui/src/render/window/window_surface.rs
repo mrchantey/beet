@@ -28,6 +28,7 @@ impl Plugin for WindowSurfacePlugin {
 			.add_message::<bevy::window::WindowOccluded>()
 			.add_message::<bevy::window::WindowFocused>()
 			.add_message::<bevy::window::WindowResized>()
+			.register_required_components::<Window, crate::prelude::Keyboard>()
 			.register_type::<SurfacePainter>()
 			.add_systems(
 				PreUpdate,

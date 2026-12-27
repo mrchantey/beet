@@ -373,18 +373,28 @@ fn takes_keys_no_claim_of_its_own_keeps() {
 /// A modifier held through the key that leaves a view is held on the page too.
 #[beet_core::test]
 fn a_modifier_held_as_a_view_is_left_is_the_pages() {
+	crate::intent!(
+		/// Asked of the page around the view.
+		Asked,
+		"test-asked-of-page"
+	);
 	#[derive(Default, Resource)]
-	struct Chords(Vec<String>);
+	struct Asks(usize);
 	let mut desk = Desk::new();
 	let (surface, echo) = (desk.panel, desk.echo);
+	desk.host.app.install_types::<Asked>();
+	KeyBindings::declare(
+		desk.world(),
+		Rule::new().with_value(Asked, Binding::parse("Control+KeyZ").unwrap()),
+	);
 	desk.open(surface, PANES);
 	desk.take(surface, echo);
-	desk.world().init_resource::<Chords>();
-	desk.host.app.add_observer(
-		|ev: On<KeyChord>, mut chords: ResMut<Chords>| {
-			chords.0.push(ev.key.to_string());
-		},
-	);
+	desk.world().init_resource::<Asks>();
+	desk.host
+		.app
+		.add_observer(|ev: On<IntentEdge>, mut asks: ResMut<Asks>| {
+			asks.0 += (ev.pressed && ev.is::<Asked>()) as usize;
+		});
 	for (code, key) in [
 		(KeyCode::ControlLeft, Key::Control),
 		(KeyCode::BracketRight, Key::Character("]".into())),
@@ -393,11 +403,7 @@ fn a_modifier_held_as_a_view_is_left_is_the_pages() {
 		desk.key(surface, code, key, "", ButtonState::Pressed);
 		desk.settle();
 	}
-	desk.world()
-		.resource::<Chords>()
-		.0
-		.contains(&"z".to_string())
-		.xpect_true();
+	desk.world().resource::<Asks>().0.xpect_eq(1);
 	desk.typed().xpect_eq("");
 }
 

@@ -4,9 +4,9 @@
 //! in reading order, each one card, or a card per `article data-card` its
 //! document holds. A [`CardPosition`] names one card, a route's path and the
 //! card's place within it, and [`CardNav`] is a single step through the
-//! stack. The [`card_nav`] system maps the arrow / space / page / home / end
-//! keys to these steps for a [`CardDeck`] router driven by an in-world
-//! [`Navigator`].
+//! stack. On a surface Beet paints each step is an intent ([`CardNext`] and its
+//! like), which a [`CardDeck`] binds to the arrow, space, page, home and end
+//! keys for its own pages, driven by an in-world [`Navigator`].
 
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -233,75 +233,121 @@ impl CardDeck {
 	}
 }
 
-/// System: arrow / space / page / home / end keys step the navigator between
-/// the cards of a stack, opt-in via a [`CardDeck`] marker on the in-world router.
-///
-/// Key map (no wrap, clamped at the ends):
-/// - prev: Left, Up, PageUp
-/// - next: Right, Down, PageDown, Space, Enter
-/// - first: Home  |  last: End
-///
-/// Gated so it never hijacks the docs-TUI: only a navigator whose
-/// [`NavigatorTransport::InWorld`] router carries [`CardDeck`] navigates, and
-/// Alt+arrows are left to [`nav_shortcuts`](crate::prelude::nav_shortcuts)
-/// (history), so a plain-arrow docs TUI keeps scrolling.
 #[cfg(feature = "surface_input")]
-pub(crate) fn card_nav(
-	mut keys: MessageReader<SurfaceKey>,
+beet_ui::intent!(
+	/// Shows the previous card of the claimant's deck.
+	CardPrevious,
+	"card-previous"
+);
+#[cfg(feature = "surface_input")]
+beet_ui::intent!(
+	/// Shows the next card of the claimant's deck.
+	CardNext,
+	"card-next"
+);
+#[cfg(feature = "surface_input")]
+beet_ui::intent!(
+	/// Shows the first card of the claimant's deck.
+	CardFirst,
+	"card-first"
+);
+#[cfg(feature = "surface_input")]
+beet_ui::intent!(
+	/// Shows the last card of the claimant's deck.
+	CardLast,
+	"card-last"
+);
+
+#[cfg(feature = "surface_input")]
+impl CardNav {
+	/// The step `edge` asks for, `None` where its intent is none.
+	fn of(edge: &IntentEdge) -> Option<Self> {
+		match edge {
+			edge if edge.is::<CardPrevious>() => Some(Self::Prev),
+			edge if edge.is::<CardNext>() => Some(Self::Next),
+			edge if edge.is::<CardFirst>() => Some(Self::First),
+			edge if edge.is::<CardLast>() => Some(Self::Last),
+			_ => None,
+		}
+	}
+
+	/// What a deck's keys mean on its pages: a step through its cards, in
+	/// place of the scroll they are everywhere else.
+	fn bindings() -> Rule {
+		let keys = |keys: &str| Binding::parse(keys).expect("a key's name");
+		Rule::new()
+			.with_value(CardPrevious, keys("ArrowLeft, ArrowUp, PageUp"))
+			.with_value(
+				CardNext,
+				keys("ArrowRight, ArrowDown, PageDown, Space, Enter"),
+			)
+			.with_value(CardFirst, keys("Home"))
+			.with_value(CardLast, keys("End"))
+			.with_value(ScrollUp, Binding::default())
+			.with_value(ScrollDown, Binding::default())
+			.with_value(ScrollLeft, Binding::default())
+			.with_value(ScrollRight, Binding::default())
+			.with_value(ScrollPageUp, Binding::default())
+			.with_value(ScrollPageDown, Binding::default())
+			.with_value(ScrollToTop, Binding::default())
+			.with_value(ScrollToBottom, Binding::default())
+	}
+}
+
+/// Observer: a [`CardDeck`] binds its keys in its own scope, so its pages
+/// alone read them and a plain router's keep scrolling.
+#[cfg(feature = "surface_input")]
+pub(crate) fn bind_deck(ev: On<Add<CardDeck>>, mut commands: Commands) {
+	commands
+		.entity(ev.entity)
+		.queue(|mut deck: EntityWorldMut| {
+			deck.get_mut_or_default::<RuleSet>()
+				.default_rule_mut()
+				.push_declarations(CardNav::bindings());
+		});
+}
+
+/// Observer: a card's intent steps the navigator of its claimant's surface
+/// through the deck it shows, clamped at the ends.
+#[cfg(feature = "surface_input")]
+pub(crate) fn step_card(
+	ev: On<IntentEdge>,
+	surfaces: SurfaceQuery,
 	navigators: Query<&Navigator>,
 	decks: Query<(), With<CardDeck>>,
 	mut commands: Commands,
 ) {
-	use bevy::input::keyboard::KeyCode;
-
-	// classify this frame's keys into at most one card step a surface, skipping
-	// the Alt-modified arrows that drive history in `nav_shortcuts`.
-	let mut steps = HashMap::<Entity, CardNav>::default();
-	for SurfaceKey { key, modifiers } in keys.read() {
-		if modifiers.contains(Modifiers::ALT) {
-			continue;
-		}
-		let step = match key.key_code {
-			KeyCode::ArrowLeft | KeyCode::ArrowUp | KeyCode::PageUp => {
-				CardNav::Prev
-			}
-			KeyCode::ArrowRight
-			| KeyCode::ArrowDown
-			| KeyCode::PageDown
-			| KeyCode::Space
-			| KeyCode::Enter => CardNav::Next,
-			KeyCode::Home => CardNav::First,
-			KeyCode::End => CardNav::Last,
-			_ => continue,
-		};
-		steps.insert(key.window, step);
+	if !ev.pressed {
+		return;
 	}
-
-	for (surface, step) in steps {
-		// every guard here is a clean no-op: a surface with no navigator, an
-		// HTTP one, or an unmarked router (eg the docs TUI)
-		let Ok(navigator) = navigators.get(surface) else {
-			continue;
-		};
-		let NavigatorTransport::InWorld { router } = navigator.transport()
-		else {
-			continue;
-		};
-		if !decks.contains(*router) {
-			continue;
-		}
-		let (router, current) = (*router, navigator.current_url().clone());
-		commands.entity(surface).queue_async(async move |surface| {
-			// counting the cards may build a route never shown, so off the frame
-			let positions =
-				CardDeck::positions(&surface.world().entity(router)).await?;
-			let current = CardPosition::of_url(&positions, &current);
-			let Ok(target) = step.resolve(&positions, &current) else {
-				return Ok(());
-			};
-			Navigator::navigate_to(surface, target.url()).await
-		});
+	// every guard here is a clean no-op: a surface with no navigator, an http
+	// one, or a page of no deck
+	let Some(step) = CardNav::of(&ev) else {
+		return;
+	};
+	let Some(surface) = surfaces.surface_of(ev.entity) else {
+		return;
+	};
+	let Ok(navigator) = navigators.get(surface) else {
+		return;
+	};
+	let NavigatorTransport::InWorld { router } = navigator.transport() else {
+		return;
+	};
+	if !decks.contains(*router) {
+		return;
 	}
+	let (router, current) = (*router, navigator.current_url().clone());
+	commands.entity(surface).queue_async(async move |surface| {
+		// counting the cards may build a route never shown, so off the frame
+		let positions =
+			CardDeck::positions(&surface.world().entity(router)).await?;
+		let current = CardPosition::of_url(&positions, &current);
+		let Ok(target) = step.resolve(&positions, &current) else {
+			return Ok(());
+		};
+		Navigator::navigate_to(surface, target.url()).await
+	});
 }
 
 #[cfg(test)]

@@ -336,7 +336,7 @@ impl Write for AsyncWriter {
 /// [`Pointer`]: input events carry their source `window`, routing pointer/scroll
 /// input to the right surface when many coexist (one per SSH session).
 #[derive(Component)]
-#[require(crate::prelude::Pointer)]
+#[require(crate::prelude::Pointer, crate::prelude::Keyboard)]
 pub struct Terminal {
 	/// Input reader.
 	pub reader: Box<dyn 'static + Send + Sync + Read>,

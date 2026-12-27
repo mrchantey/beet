@@ -26,6 +26,7 @@ impl TwoSurfaces {
 			.spawn((
 				PixelBuffer::new(panel, PixelFormat::Rgb888),
 				crate::prelude::Pointer::default(),
+				Keyboard,
 				SurfaceRef::self_referential(),
 				SurfaceCaller(Caller::Package),
 			))

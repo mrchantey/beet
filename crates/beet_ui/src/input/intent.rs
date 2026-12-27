@@ -72,6 +72,12 @@ intent!(
 	FocusPrevious,
 	"focus-previous"
 );
+intent!(
+	/// Leaves or puts back what is being done on the claimant's surface: an
+	/// open select closes, a table cell being typed in holds what it did.
+	Dismiss,
+	"dismiss"
+);
 
 token!(
 	/// The binding a document's primary action aliases,
@@ -246,6 +252,7 @@ impl Plugin for IntentTokensPlugin {
 			Activate,
 			FocusNext,
 			FocusPrevious,
+			Dismiss,
 			PrimaryInput,
 			SecondaryInput,
 		)>();

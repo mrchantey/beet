@@ -3,9 +3,8 @@
 //! table cell ([`CellEdit`]).
 //!
 //! Each key is a [`Control`] of its surface named for it ([`write_key_controls`]),
-//! so `Tab`, `Shift+Tab` and `Enter` mean what the cascade binds them to:
-//! by default focus next and previous on the page, and activate on the
-//! focused element ([`install_key_bindings`]). Typing edits the focused
+//! so it means what the cascade binds it to, by default what a surface's
+//! [`Keyboard`] ships ([`KeyBindings`]). Typing edits the focused
 //! [`Value`] ([`write_focus_input`]). All of it reads bevy's
 //! [`KeyboardInput`] stream, which is why it sits behind the `keyboard`
 //! feature: a browser's native controls own their text, caret and IME, so
@@ -27,28 +26,137 @@ use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
 use bevy::input::keyboard::KeyboardInput;
 
-/// A keyboard's default bindings, the rules a board ships at
-/// [`RuleOrigin::UserAgent`]: on the page root `Tab` and `Shift+Tab` step
-/// focus, and the focused element activates on [`PrimaryInput`], bound to
-/// `Enter` beside [`SecondaryInput`] on `Shift+Enter`.
+/// On a surface worked by a keyboard, whose pages then read its
+/// [`KeyBindings`], ie a terminal or a window.
+#[derive(Debug, Default, Clone, Copy, Component, Reflect)]
+#[reflect(Component, Default)]
+#[component(on_add = Self::ship_bindings)]
+pub struct Keyboard;
+
+impl Keyboard {
+	/// Has the pages of the surface read what a keyboard binds, unless it
+	/// ships rules of its own.
+	fn ship_bindings(mut world: DeferredWorld, cx: HookContext) {
+		let surface = cx.entity;
+		world.commands().queue(move |world: &mut World| {
+			let bindings = world.get_resource_or_init::<KeyBindings>().0;
+			if let Ok(mut surface) = world.get_entity_mut(surface) {
+				surface.insert_if_new(SurfaceRules(bindings));
+			}
+		});
+	}
+}
+
+/// What a [`Keyboard`]'s keys mean by default: the one [`RuleSet`] every
+/// surface with a keyboard reads ([`SurfaceRules`]), its rules in the
+/// [`UserAgent`](RuleOrigin::UserAgent) origin, so a document, and above it a
+/// user, binds any of them otherwise.
+///
+/// A plugin adding an intent worked by a key declares its keys here, or in a
+/// rule selecting the widget it belongs to where only that widget has it.
+///
+/// ```
+/// # use beet_ui::prelude::*;
+/// # use beet_core::prelude::*;
+/// beet_ui::intent!(
+/// 	/// Jumps the player.
+/// 	Jump,
+/// 	"jump"
+/// );
+/// let mut app = App::new();
+/// app.install_types::<Jump>();
+/// KeyBindings::declare(
+/// 	app.world_mut(),
+/// 	Rule::new().with_value(Jump, ControlBinding::new("Space")),
+/// );
+/// ```
+#[derive(Debug, Resource)]
+pub struct KeyBindings(Entity);
+
+impl FromWorld for KeyBindings {
+	fn from_world(world: &mut World) -> Self {
+		Self(world.spawn(RuleSet::default()).id())
+	}
+}
+
+impl KeyBindings {
+	/// Binds the intents `root` declares wherever a page is, with nothing
+	/// focused included.
+	pub fn declare(world: &mut World, root: Rule) {
+		Self::rule_set_mut(world)
+			.default_rule_mut()
+			.push_declarations(root);
+	}
+
+	/// Binds the intents `rule` declares on the elements it selects.
+	pub fn insert_rule(world: &mut World, rule: Rule) {
+		Self::rule_set_mut(world)
+			.insert_rule(rule.with_origin(RuleOrigin::UserAgent));
+	}
+
+	/// The rule set every keyboard ships.
+	pub fn rule_set_mut(world: &mut World) -> Mut<'_, RuleSet> {
+		let bindings = world.get_resource_or_init::<Self>().0;
+		world
+			.get_mut::<RuleSet>(bindings)
+			.expect("the bindings of a keyboard live as long as its world")
+	}
+}
+
+/// The bindings every page with focus has: on the page root `Tab` and
+/// `Shift+Tab` step focus and `Escape` dismisses, and the focused element
+/// activates on [`PrimaryInput`], bound to `Enter` beside [`SecondaryInput`]
+/// on `Shift+Enter`.
 pub(super) fn install_key_bindings(app: &mut App) {
-	let mut rule_set = app.world_mut().global_mut().get_or_init::<RuleSet>();
-	rule_set.default_rule_mut().push_declarations(
-		Rule::new()
+	let world = app.world_mut();
+	KeyBindings::declare(
+		world,
+		KeyShortcuts::bindings()
 			.with_value(FocusNext, ControlBinding::new("Tab"))
 			.with_value(
 				FocusPrevious,
 				ControlBinding::new("Tab").with_held(vec!["Shift".into()]),
-			),
+			)
+			.with_value(Dismiss, ControlBinding::new("Escape")),
 	);
-	rule_set
-		.default_rule_mut()
-		.push_declarations(KeyShortcuts::bindings());
-	rule_set.extend_rules([Rule::new()
-		.with_selector(Selector::state(ElementState::Focused))
-		.with_origin(RuleOrigin::UserAgent)
-		.with_token(Activate, PrimaryInput)
-		.expect("both tokens hold a binding")]);
+	KeyBindings::insert_rule(
+		world,
+		Rule::new()
+			.with_selector(Selector::state(ElementState::Focused))
+			.with_token(Activate, PrimaryInput)
+			.expect("both tokens hold a binding"),
+	);
+}
+
+/// The text controls focused on each surface, whose typing keys are their own.
+#[derive(SystemParam)]
+pub(crate) struct FocusedText<'w, 's> {
+	focused: Query<'w, 's, Entity, (With<Focus>, Without<NoTextEntry>)>,
+	elements: ElementQuery<'w, 's>,
+	surfaces: SurfaceQuery<'w, 's>,
+}
+
+impl FocusedText<'_, '_> {
+	/// Whether `key` pressed with `modifiers` types or moves the caret in the
+	/// text control focused on its surface, so means nothing else there.
+	fn takes(&self, key: &KeyboardInput, modifiers: Modifiers) -> bool {
+		let is_typing = modifiers.types_text()
+			&& matches!(
+				key.logical_key,
+				Key::Character(_)
+					| Key::Space | Key::Backspace
+					| Key::Delete | Key::ArrowLeft
+					| Key::ArrowRight
+			);
+		is_typing
+			&& self.focused.iter().any(|entity| {
+				self.surfaces.matches(entity, key.window)
+					&& self
+						.elements
+						.get(entity)
+						.is_ok_and(|view| super::is_text_control(&view))
+			})
+	}
 }
 
 /// System: gives each key to whoever's turn it is, leaving the page's in the
@@ -59,7 +167,8 @@ pub(super) fn install_key_bindings(app: &mut App) {
 /// follows waits behind it: an `Enter` typed close behind a `Tab` activates
 /// what the `Tab` reached. After a press a view's own document claims, ie
 /// [`LeaveView`], releases wait too, as the claim is of the keys held with it.
-/// A held key's repeat is never owed, so one that would wait is dropped.
+/// A key the focused text control types is no claimed press, and a held key's
+/// repeat is never owed, so one that would wait is dropped.
 pub(crate) fn take_turns(
 	mut keys: ResMut<Messages<KeyboardInput>>,
 	mut key_cursor: Local<MessageCursor<KeyboardInput>>,
@@ -69,6 +178,10 @@ pub(crate) fn take_turns(
 	#[cfg(feature = "views")] mut views: InputViews,
 	#[cfg_attr(not(feature = "views"), expect(unused_mut))]
 	mut controls: ControlRouter,
+	text: FocusedText,
+	entities: Query<Entity>,
+	// what is held on each surface, whoever's turn it was
+	mut held: Local<SurfaceModifiers>,
 ) {
 	// what waited goes ahead of what came since
 	let mut queue = core::mem::take(&mut *waiting);
@@ -78,6 +191,7 @@ pub(crate) fn take_turns(
 	let mut claimed = HashSet::<Entity>::default();
 	let mut stopped = HashSet::<Entity>::default();
 	let mut left = Vec::new();
+	held.retain_open(&entities);
 	for key in queue {
 		let window = key.window;
 		let is_press = key.state == ButtonState::Pressed;
@@ -89,6 +203,7 @@ pub(crate) fn take_turns(
 			}
 			continue;
 		}
+		held.track(&key);
 		#[cfg(feature = "views")]
 		match views.take_key(&key, &mut controls, &mut modifiers) {
 			KeyTaken::Subject => {
@@ -105,9 +220,8 @@ pub(crate) fn take_turns(
 		// a modifier changes only what is pressed with it
 		if is_press
 			&& !SurfaceModifiers::is_modifier(&key)
-			&& controls
-				.named(window, &key_control_name(key.key_code))
-				.is_some()
+			&& !text.takes(&key, held.held(window))
+			&& controls.named(window, &key_control_name(&key)).is_some()
 		{
 			claimed.insert(window);
 		}
@@ -125,22 +239,31 @@ pub(crate) fn take_turns(
 
 /// System: writes each key into the [`Control`] of its surface named for
 /// it, in the order the keys came, so a press and its release in one frame
-/// are both edges. A key no claim names has no control and is skipped.
+/// are both edges. A key no claim names has no control and is skipped, as is
+/// one the focused text control types.
 ///
 /// A press of a key already down, a held key's repeat, is a release and a
 /// press, so a held `Tab` walks focus as a browser's does.
 pub(super) fn write_key_controls(
 	mut keys: MessageReader<KeyboardInput>,
 	controls: ControlRouter,
+	text: FocusedText,
+	entities: Query<Entity>,
+	mut modifiers: Local<SurfaceModifiers>,
 	mut commands: Commands,
 ) {
+	modifiers.retain_open(&entities);
 	for key in keys.read() {
-		let name = key_control_name(key.key_code);
-		let Some(control) = controls.named(key.window, &name) else {
+		modifiers.track(key);
+		let Some(control) = controls.named(key.window, &key_control_name(key))
+		else {
 			continue;
 		};
 		match key.state {
 			ButtonState::Pressed => {
+				if text.takes(key, modifiers.held(key.window)) {
+					continue;
+				}
 				if key.repeat || controls.value(control) != 0. {
 					commands.trigger(ControlInput::new(control, 0.));
 				}
@@ -153,55 +276,22 @@ pub(super) fn write_key_controls(
 	}
 }
 
-/// The control a key is: a modifier's either side alike, ie `Shift`,
-/// `Control`, `Alt` and `Super`, else its code's name, ie `Enter`, `KeyZ`.
-pub(crate) fn key_control_name(code: KeyCode) -> SmolStr {
-	match code {
+/// The control `key` is: a modifier's either side alike, ie `Shift`,
+/// `Control`, `Alt` and `Super`, a letter the one it types, wherever a
+/// keyboard's layout puts it, ie `KeyZ`, else its code's name, ie `Enter`.
+pub(crate) fn key_control_name(key: &KeyboardInput) -> SmolStr {
+	if let Key::Character(text) = &key.logical_key
+		&& let Some(name) = KeyShortcuts::letter_control(text)
+	{
+		return name;
+	}
+	match key.key_code {
 		KeyCode::ShiftLeft | KeyCode::ShiftRight => "Shift".into(),
 		KeyCode::ControlLeft | KeyCode::ControlRight => "Control".into(),
 		KeyCode::AltLeft | KeyCode::AltRight => "Alt".into(),
 		KeyCode::SuperLeft | KeyCode::SuperRight => "Super".into(),
 		other => format!("{other:?}").into(),
 	}
-}
-
-/// System: a key pressed with ctrl, alt or meta held raises a [`KeyChord`]
-/// on the focused element of its surface, else on the page the surface shows.
-///
-pub(super) fn emit_key_chords(
-	mut keys: MessageReader<SurfaceKey>,
-	focused: Query<Entity, With<Focus>>,
-	pages: Query<&SurfaceRefs>,
-	surfaces: SurfaceQuery,
-	mut commands: Commands,
-) {
-	for SurfaceKey { key, modifiers } in keys.read() {
-		if !modifiers.intersects(Modifiers::CTRL | Modifiers::ALT) {
-			continue;
-		}
-		let Some(chord_key) = chord_key(key.key_code) else {
-			continue;
-		};
-		let target = focused
-			.iter()
-			.find(|entity| surfaces.matches(*entity, key.window))
-			.or_else(|| pages.get(key.window).ok().map(SurfaceRefs::page));
-		if let Some(target) = target {
-			commands
-				.entity(target)
-				.trigger(KeyChord::new(chord_key, *modifiers));
-		}
-	}
-}
-
-/// The key a chord names for a physical `code`, a letter or a digit, ie
-/// `z` for [`KeyCode::KeyZ`], `None` for any other.
-fn chord_key(code: KeyCode) -> Option<SmolStr> {
-	let name = format!("{code:?}");
-	name.strip_prefix("Key")
-		.or_else(|| name.strip_prefix("Digit"))
-		.filter(|key| key.len() == 1)
-		.map(|key| SmolStr::new(key.to_lowercase()))
 }
 
 /// The press and release of a paste of `text` into the surface `window`.
@@ -459,7 +549,7 @@ mod test {
 	/// tree, so they tag the focusable with its own [`SurfaceRef`] to receive
 	/// that window's scoped input.
 	fn on_surface(app: &mut App, bundle: impl Bundle) -> (Entity, Entity) {
-		let window = app.world_mut().spawn_empty().id();
+		let window = app.world_mut().spawn(Keyboard).id();
 		let entity = app.world_mut().spawn((bundle, SurfaceRef(window))).id();
 		(window, entity)
 	}
@@ -484,52 +574,121 @@ mod test {
 		app.world().entity(entity).contains::<Focus>()
 	}
 
-	/// A key pressed with ctrl held raises a chord on the focused element,
-	/// typing nothing, and shift held across frames joins it.
-	#[beet_core::test]
-	fn a_modified_key_raises_a_chord() {
-		#[derive(Resource, Default)]
-		struct Chords(Vec<String>);
+	crate::intent!(
+		/// Asked of the text being typed in.
+		Asked,
+		"test-asked"
+	);
+
+	/// Records the [`Asked`] edges pressed.
+	#[derive(Default, Resource)]
+	struct Asks(Vec<Entity>);
+
+	/// An app whose keyboard binds [`Asked`] to `keys`.
+	fn asked_by(keys: &str) -> App {
 		let mut app = app();
-		app.init_resource::<Chords>();
-		let (window, entity) = on_surface(&mut app, (Focus, Value::str("")));
-		app.world_mut().entity_mut(entity).observe(
-			|ev: On<KeyChord>, mut chords: ResMut<Chords>| {
-				let chord = ev.event();
-				chords
-					.0
-					.push(format!("{:?}+{}", chord.modifiers, chord.key));
-			},
+		app.install_types::<Asked>()
+			.init_resource::<Asks>()
+			.add_observer(|ev: On<IntentEdge>, mut asks: ResMut<Asks>| {
+				if ev.pressed && ev.is::<Asked>() {
+					asks.0.push(ev.entity);
+				}
+			});
+		KeyBindings::declare(
+			app.world_mut(),
+			Rule::new().with_value(Asked, Binding::parse(keys).unwrap()),
 		);
-		let key = |code: KeyCode, state: ButtonState| KeyboardInput {
+		app
+	}
+
+	/// An edge of the key `code`, a window naming the character whatever is
+	/// held with it.
+	fn edge(
+		window: Entity,
+		code: KeyCode,
+		state: ButtonState,
+	) -> KeyboardInput {
+		KeyboardInput {
 			key_code: code,
-			// a window names the character whatever is held with it
 			logical_key: match code {
 				KeyCode::KeyZ => char_key("z"),
+				KeyCode::ShiftLeft => Key::Shift,
 				_ => Key::Control,
 			},
 			state,
 			text: None,
 			repeat: false,
 			window,
-		};
-		for input in [
-			key(KeyCode::ControlLeft, ButtonState::Pressed),
-			key(KeyCode::KeyZ, ButtonState::Pressed),
-			key(KeyCode::KeyZ, ButtonState::Released),
-			key(KeyCode::ShiftLeft, ButtonState::Pressed),
+		}
+	}
+
+	/// A key pressed with ctrl held in a text control means what is bound to
+	/// it, typing nothing, and a shift held across frames joins it.
+	#[beet_core::test]
+	fn a_modified_key_means_its_binding() {
+		let mut app = asked_by("Control+Shift+KeyZ");
+		let (window, input) = on_surface(
+			&mut app,
+			(Element::new("input"), Focus, Value::str("")),
+		);
+		app.update();
+		use ButtonState::*;
+		for (code, state) in [
+			(KeyCode::ControlLeft, Pressed),
+			(KeyCode::KeyZ, Pressed),
+			(KeyCode::KeyZ, Released),
+			(KeyCode::ShiftLeft, Pressed),
 		] {
-			app.world_mut().write_message(input);
+			app.world_mut().write_message(edge(window, code, state));
 		}
 		app.update();
+		app.world().resource::<Asks>().0.len().xpect_eq(0);
 		app.world_mut()
-			.write_message(key(KeyCode::KeyZ, ButtonState::Pressed));
+			.write_message(edge(window, KeyCode::KeyZ, Pressed));
 		app.update();
-		app.world().resource::<Chords>().0.clone().xpect_eq(vec![
-			"Modifiers(CTRL)+z".to_string(),
-			"Modifiers(CTRL | SHIFT)+z".to_string(),
-		]);
-		value_of(&app, entity).xpect_eq(Value::str(""));
+		app.world().resource::<Asks>().0.len().xpect_eq(1);
+		value_of(&app, input).xpect_eq(Value::str(""));
+	}
+
+	/// A bare key bound on the page is typed in a focused text control, and
+	/// means its binding with a button focused instead.
+	#[beet_core::test]
+	fn a_text_control_types_a_bound_key() {
+		let mut app = asked_by("KeyZ");
+		let (window, input) = on_surface(
+			&mut app,
+			(Element::new("input"), Focus, Value::str("")),
+		);
+		app.update();
+		type_keys(&mut app, window, [char_key("z")]);
+		value_of(&app, input).xpect_eq(Value::str("z"));
+		app.world().resource::<Asks>().0.len().xpect_eq(0);
+
+		let (window, _) = on_surface(&mut app, (Element::new("button"), Focus));
+		app.update();
+		type_keys(&mut app, window, [char_key("z")]);
+		app.world().resource::<Asks>().0.len().xpect_eq(1);
+	}
+
+	/// A surface with no keyboard ships no keys, so nothing is bound on its
+	/// page though another surface's is.
+	#[beet_core::test]
+	fn binds_the_surfaces_with_a_keyboard_alone() {
+		let mut app = asked_by("KeyZ");
+		let [with, without] = [true, false].map(|has_keyboard| {
+			let window = app.world_mut().spawn_empty().id();
+			if has_keyboard {
+				app.world_mut().entity_mut(window).insert(Keyboard);
+			}
+			app.world_mut()
+				.spawn((Element::new("main"), SurfaceRef(window)));
+			window
+		});
+		app.update();
+		type_keys(&mut app, without, [char_key("z")]);
+		app.world().resource::<Asks>().0.len().xpect_eq(0);
+		type_keys(&mut app, with, [char_key("z")]);
+		app.world().resource::<Asks>().0.len().xpect_eq(1);
 	}
 
 	#[beet_core::test]
@@ -546,8 +705,8 @@ mod test {
 	fn typing_routes_to_its_own_surface() {
 		let mut app = app();
 		// two surfaces (windows), each a SurfaceRef page root with a field.
-		let window_a = app.world_mut().spawn_empty().id();
-		let window_b = app.world_mut().spawn_empty().id();
+		let window_a = app.world_mut().spawn(Keyboard).id();
+		let window_b = app.world_mut().spawn(Keyboard).id();
 		let field_a = app.world_mut().spawn((Focusable, Value::str(""))).id();
 		let field_b = app.world_mut().spawn((Focusable, Value::str(""))).id();
 		app.world_mut()
@@ -719,7 +878,7 @@ mod test {
 		// traversal scopes to this window.
 		let first = app.world_mut().spawn(Focusable).id();
 		let second = app.world_mut().spawn(Focusable).id();
-		let window = app.world_mut().spawn_empty().id();
+		let window = app.world_mut().spawn(Keyboard).id();
 		app.world_mut()
 			.spawn(SurfaceRef(window))
 			.add_children(&[first, second]);
@@ -762,7 +921,7 @@ mod test {
 		);
 		let first = app.world_mut().spawn(Element::new("button")).id();
 		let second = app.world_mut().spawn(Element::new("button")).id();
-		let window = app.world_mut().spawn_empty().id();
+		let window = app.world_mut().spawn(Keyboard).id();
 		app.world_mut()
 			.spawn(SurfaceRef(window))
 			.add_children(&[first, second]);
@@ -799,7 +958,7 @@ mod test {
 					.unwrap(),
 			))
 			.id();
-		let window = app.world_mut().spawn_empty().id();
+		let window = app.world_mut().spawn(Keyboard).id();
 		app.world_mut()
 			.spawn(SurfaceRef(window))
 			.add_children(&[add, subtract]);
@@ -838,7 +997,7 @@ mod test {
 			.with_child(Focusable)
 			.id();
 		let last = app.world_mut().spawn(Focusable).id();
-		let window = app.world_mut().spawn_empty().id();
+		let window = app.world_mut().spawn(Keyboard).id();
 		app.world_mut()
 			.spawn(SurfaceRef(window))
 			.add_children(&[first, removed, last]);

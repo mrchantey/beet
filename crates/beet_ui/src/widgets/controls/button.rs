@@ -160,7 +160,7 @@ mod test {
 		let button = spawn_button(&mut app);
 		// scope the button to a window surface so the per-surface keyboard-activation
 		// path delivers Enter to it.
-		let window = app.world_mut().spawn_empty().id();
+		let window = app.world_mut().spawn(Keyboard).id();
 		app.world_mut()
 			.entity_mut(button)
 			.insert((Focus, SurfaceRef(window)));

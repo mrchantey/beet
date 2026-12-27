@@ -156,7 +156,7 @@ pub fn click_world(world: &mut World, entity: Entity) {
 #[cfg(feature = "tui")]
 pub fn focus_element(app: &mut App, tag: &str) -> (Entity, Entity) {
 	let entity = element(app, tag);
-	let window = app.world_mut().spawn_empty().id();
+	let window = app.world_mut().spawn(Keyboard).id();
 	app.world_mut()
 		.entity_mut(entity)
 		.insert((Focus, SurfaceRef(window)));

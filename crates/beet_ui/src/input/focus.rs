@@ -230,10 +230,11 @@ impl Plugin for FocusPlugin {
 				.add_systems(
 					Update,
 					(
-						super::keyboard::write_key_controls,
 						super::keyboard::write_focus_input,
-						super::keyboard::emit_key_chords,
-					),
+						// what was typed before an `Enter` is in its field by then
+						super::keyboard::write_key_controls,
+					)
+						.chain(),
 				);
 		}
 	}

@@ -111,6 +111,7 @@ pub(crate) struct ControlRouter<'w, 's> {
 	surfaces: SurfaceQuery<'w, 's>,
 	pages: Query<'w, 's, &'static SurfaceRefs>,
 	tree: RenderTreeQuery<'w, 's>,
+	elements: ElementQuery<'w, 's>,
 }
 
 impl ControlRouter<'_, '_> {
@@ -181,7 +182,8 @@ impl ControlRouter<'_, '_> {
 
 	/// The claim a move of `control` from `previous` to `value` presses, of
 	/// those whose held controls are down: the one holding most, then the
-	/// strongest origin, then the nearest the focus, then the most specific.
+	/// text control being typed in, then the strongest origin, then the
+	/// nearest the focus, then the most specific.
 	fn winner(
 		&self,
 		control: Entity,
@@ -204,6 +206,11 @@ impl ControlRouter<'_, '_> {
 				.map(|refs| vec![refs.page()])
 				.unwrap_or_default(),
 		};
+		let typed_in = focus_path.first().copied().filter(|entity| {
+			self.elements
+				.get(*entity)
+				.is_ok_and(|view| super::is_text_control(&view))
+		});
 		let nearness = |entity: Entity| {
 			focus_path
 				.iter()
@@ -236,6 +243,7 @@ impl ControlRouter<'_, '_> {
 			.min_by_key(|(entity, claim)| {
 				(
 					core::cmp::Reverse(claim.held.len()),
+					Some(*entity) != typed_in,
 					core::cmp::Reverse(claim.rank.origin),
 					nearness(*entity),
 					core::cmp::Reverse(claim.rank.specificity),
@@ -255,7 +263,8 @@ impl ControlRouter<'_, '_> {
 ///
 /// Of the claims a press satisfies, with every control each holds pressed,
 /// the winner is the one holding the most controls, so `Shift+Tab` beats
-/// `Tab` while Shift is down, then the one of the highest
+/// `Tab` while Shift is down, then a focused text control's own, as `Enter` in
+/// one is never another's, then the one of the highest
 /// [`RuleOrigin`], then the nearest the surface's focus, along its visual
 /// ancestry (the page root where nothing is focused), then the most
 /// specific.

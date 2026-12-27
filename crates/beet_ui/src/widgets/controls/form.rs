@@ -272,21 +272,11 @@ impl Plugin for FormPlugin {
 			// a `Submit` handler doing real work is async by nature, so the
 			// plugin that fires the event declares the bridge that carries it.
 			.install_types::<AsyncPlugin>();
-		// Enter-to-submit and the slider's keys and drag need the keyboard/focus
-		// stack of a surface Beet paints.
-		// `InputPlugin` is a hard dependency of it, not an ambient assumption: the
-		// `MessageReader` fails validation every frame without the message type,
-		// so the plugin that reads it declares it.
-		// Order after `write_focus_input` so a batch of input delivered in one
-		// frame (a paste, fast typing, or a cooked-mode terminal sending the whole
-		// line at once) has its typed chars committed to the field `Value` before
-		// the Enter in that same batch gathers and submits them.
+		// a text control's submit and the slider's keys and drag are of a
+		// surface Beet paints
 		#[cfg(feature = "surface_input")]
 		app.install_types::<(bevy::input::InputPlugin, super::SliderPlugin)>()
-			.add_systems(
-				Update,
-				submit_form_on_enter.after(crate::prelude::write_focus_input),
-			);
+			.add_observer(submit_form_on_activate);
 	}
 }
 
@@ -295,7 +285,7 @@ impl Plugin for FormPlugin {
 /// value, so the terminal paints what the web shows.
 ///
 /// A control bound by `name` alone (not a [`FieldRef`]/[`Record`]) has no
-/// `Value` for [`write_focus_input`](crate::prelude::write_focus_input) to edit
+/// `Value` for `write_focus_input` to edit
 /// without this. A [`Checkbox`] never reaches here: it requires its own
 /// `Value::Bool(false)`, since its resting state is a boolean, not text.
 ///
@@ -363,54 +353,25 @@ fn fire_form_submit(
 	trigger_form_submit(form, Some(target), &elements, &values, &mut commands);
 }
 
-/// On Enter while a text control inside a form is focused, fire [`Submit`] on the
-/// form, the native analogue of a browser submitting a single-field form on
-/// Enter. The focused control is resolved per surface, so a multi-tenant terminal
-/// submits only the session that pressed Enter. A focused `<button>` is left to
-/// the click/activation path ([`fire_form_submit`]).
+/// Observer: activating a focused text control inside a form fires [`Submit`]
+/// on the form, as a browser submits one on `Enter`. Any other control is
+/// activated by it instead ([`fire_form_submit`]).
 #[cfg(feature = "surface_input")]
-fn submit_form_on_enter(
-	mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
-	focused: Query<Entity, With<Focus>>,
+fn submit_form_on_activate(
+	ev: On<IntentEdge>,
 	elements: ElementQuery,
 	parents: Query<&ChildOf>,
-	surfaces: SurfaceQuery,
 	values: Query<&Value>,
 	mut commands: Commands,
 ) {
-	use bevy::input::ButtonState;
-	use bevy::input::keyboard::Key;
-	// the surfaces (windows) Enter was pressed on this frame.
-	let enter_windows = keys
-		.read()
-		.filter(|key| {
-			key.state == ButtonState::Pressed && key.logical_key == Key::Enter
-		})
-		.map(|key| key.window)
-		.collect::<HashSet<_>>();
-	if enter_windows.is_empty() {
-		return;
-	}
-	for target in focused.iter() {
-		// only text controls submit on Enter; a select/button/checkbox does not
-		// (Enter activates those through the focused element's `Activate` claim)
-		if !elements
-			.get(target)
-			.map(|view| {
-				matches!(view.tag(), "input" | "textarea")
-					&& view.attribute_string("type") != "checkbox"
-			})
-			.unwrap_or(false)
-		{
-			continue;
-		}
-		if enter_windows
-			.iter()
-			.any(|window| surfaces.matches(target, *window))
-			&& let Some(form) = ancestor_form(&elements, &parents, target)
-		{
-			trigger_form_submit(form, None, &elements, &values, &mut commands);
-		}
+	if ev.pressed
+		&& ev.is::<Activate>()
+		&& elements.get(ev.entity).is_ok_and(|view| {
+			matches!(view.tag(), "input" | "textarea")
+				&& crate::input::is_text_control(&view)
+		}) && let Some(form) = ancestor_form(&elements, &parents, ev.entity)
+	{
+		trigger_form_submit(form, None, &elements, &values, &mut commands);
 	}
 }
 

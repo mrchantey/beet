@@ -91,7 +91,8 @@ pub(super) fn scene_editor_plugin(app: &mut App) {
 	.register_type::<DocumentPickerRow>()
 	.register_type_data::<bevy::color::Color, ReflectFieldView>()
 	.add_observer(select_in_preview)
-	.add_observer(step_on_key)
+	.install_types::<(crate::prelude::IntentTokensPlugin, Undo, Redo)>()
+	.add_observer(step_on_intent)
 	.add_observer(point_and_edit)
 	.add_observer(follow_package_reload)
 	// an inspector is aimed once what it inspects is built, then sends its
@@ -116,7 +117,8 @@ pub(super) fn scene_editor_plugin(app: &mut App) {
 	app.world_mut()
 		.global_mut()
 		.get_or_init::<crate::prelude::RuleSet>()
-		.extend_rules(scene_editor_rules());
+		.extend_rules(scene_editor_rules())
+		.insert_rule(history_bindings());
 }
 
 /// The editor's systems in order: each editor opened on its target, then the

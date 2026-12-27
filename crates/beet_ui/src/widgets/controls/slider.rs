@@ -77,7 +77,9 @@ impl Plugin for SliderPlugin {
 		app.install_types::<bevy::input::InputPlugin>()
 			.add_observer(press_slider)
 			.add_observer(drag_slider)
-			.add_systems(Update, step_focused_slider);
+			.add_observer(step_on_intent)
+			.install_types::<(StepUp, StepDown, StepToMin, StepToMax)>();
+		KeyBindings::insert_rule(app.world_mut(), SliderMove::bindings());
 	}
 }
 
@@ -144,8 +146,8 @@ impl SliderQuery<'_, '_> {
 		};
 	}
 
-	/// Move `entity` as `key` says: by steps, or to an end.
-	fn step(&mut self, entity: Entity, key: SliderKey) {
+	/// Move `entity` by steps, or to an end.
+	fn step(&mut self, entity: Entity, step: SliderMove) {
 		let Some(bounds) = self.bounds(entity) else {
 			return;
 		};
@@ -153,19 +155,19 @@ impl SliderQuery<'_, '_> {
 		let Ok(value) = values.get_mut(entity) else {
 			return;
 		};
-		let number = match key {
-			SliderKey::Step(steps) => bounds.stepped(Some(&value), steps),
-			SliderKey::Min => bounds.min,
-			SliderKey::Max => bounds.max,
+		let number = match step {
+			SliderMove::Step(steps) => bounds.stepped(Some(&value), steps),
+			SliderMove::Min => bounds.min,
+			SliderMove::Max => bounds.max,
 		};
 		bounds.write(value, number);
 	}
 }
 
-/// What a key does to a focused slider.
+/// How an intent moves a slider.
 #[cfg(feature = "surface_input")]
 #[derive(Debug, Clone, Copy)]
-enum SliderKey {
+enum SliderMove {
 	/// Move by this many steps.
 	Step(i32),
 	/// Jump to the track's start.
@@ -175,43 +177,66 @@ enum SliderKey {
 }
 
 #[cfg(feature = "surface_input")]
-impl SliderKey {
-	/// The slider key `key` is, as a browser's range input reads it: the
-	/// arrows step, Home and End jump to the ends.
-	fn of(key: &bevy::input::keyboard::Key) -> Option<Self> {
-		use bevy::input::keyboard::Key;
-		match key {
-			Key::ArrowRight | Key::ArrowUp => Some(Self::Step(1)),
-			Key::ArrowLeft | Key::ArrowDown => Some(Self::Step(-1)),
-			Key::Home => Some(Self::Min),
-			Key::End => Some(Self::Max),
+crate::intent!(
+	/// Steps a control's value up.
+	StepUp,
+	"step-up"
+);
+#[cfg(feature = "surface_input")]
+crate::intent!(
+	/// Steps a control's value down.
+	StepDown,
+	"step-down"
+);
+#[cfg(feature = "surface_input")]
+crate::intent!(
+	/// Sets a control to its least value.
+	StepToMin,
+	"step-to-min"
+);
+#[cfg(feature = "surface_input")]
+crate::intent!(
+	/// Sets a control to its greatest value.
+	StepToMax,
+	"step-to-max"
+);
+
+#[cfg(feature = "surface_input")]
+impl SliderMove {
+	/// The move `edge` asks for, `None` where its intent is none.
+	fn of(edge: &IntentEdge) -> Option<Self> {
+		match edge {
+			edge if edge.is::<StepUp>() => Some(Self::Step(1)),
+			edge if edge.is::<StepDown>() => Some(Self::Step(-1)),
+			edge if edge.is::<StepToMin>() => Some(Self::Min),
+			edge if edge.is::<StepToMax>() => Some(Self::Max),
 			_ => None,
 		}
 	}
+
+	/// What a browser's range input binds while it is focused: the arrows step
+	/// it and Home and End jump to its ends.
+	fn bindings() -> Rule {
+		let keys = |keys: &str| Binding::parse(keys).expect("a key's name");
+		Rule::new()
+			.with_selector(Selector::AllOf(vec![
+				Selector::state(ElementState::Focused),
+				Selector::attribute("type", Some(Value::str("range"))),
+			]))
+			.with_value(StepUp, keys("ArrowRight, ArrowUp"))
+			.with_value(StepDown, keys("ArrowLeft, ArrowDown"))
+			.with_value(StepToMin, keys("Home"))
+			.with_value(StepToMax, keys("End"))
+	}
 }
 
-/// System: a slider key pressed on a surface steps the slider focused there.
+/// Observer: a stepping intent moves the slider claiming it.
 #[cfg(feature = "surface_input")]
-fn step_focused_slider(
-	mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
-	focused: Query<Entity, (With<Focus>, With<SliderInput>)>,
-	surfaces: SurfaceQuery,
-	mut sliders: SliderQuery,
-) {
-	let pressed = keys
-		.read()
-		.filter(|key| key.state == bevy::input::ButtonState::Pressed)
-		.filter_map(|key| {
-			SliderKey::of(&key.logical_key).map(|step| (key.window, step))
-		})
-		.collect::<Vec<_>>();
-	for entity in focused.iter() {
-		for (_, key) in pressed
-			.iter()
-			.filter(|(window, _)| surfaces.matches(entity, *window))
-		{
-			sliders.step(entity, *key);
-		}
+fn step_on_intent(ev: On<IntentEdge>, mut sliders: SliderQuery) {
+	if ev.pressed
+		&& let Some(step) = SliderMove::of(&ev)
+	{
+		sliders.step(ev.entity, step);
 	}
 }
 

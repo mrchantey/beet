@@ -77,6 +77,12 @@ pub(super) fn resolve_claims(
 	elements: Query<(), With<Element>>,
 	pages: Query<Entity, With<SurfaceRef>>,
 	moved_pages: Query<Entity, Changed<SurfaceRef>>,
+	// a surface shipping other rules, or whose user has others, moves its page
+	// root's claims, which is no element the cascade seeds
+	reviewed: Query<
+		&SurfaceRefs,
+		Or<(Changed<SurfaceRules>, Changed<UserDefaults>)>,
+	>,
 	mut claims: Query<(Entity, &mut Claims)>,
 	mut unclaimed: RemovedComponents<Claims>,
 	controls: Query<(Entity, &Control, &ControlOf)>,
@@ -97,6 +103,7 @@ pub(super) fn resolve_claims(
 		.chain(changed.restyled.iter())
 		.copied()
 		.chain(moved_pages.iter())
+		.chain(reviewed.iter().map(SurfaceRefs::page))
 		.flat_map(|root| tree.iter_descendants_inclusive(root))
 		.collect::<Vec<_>>();
 	if changed.rules_moved {

@@ -1,6 +1,8 @@
 use super::disclosure::*;
 use super::pointer_input::place_pointer;
 use super::pointer_input::pointer_input;
+use super::scroll_input::install_scroll_intents;
+use super::scroll_input::scroll_by_intent;
 use super::scroll_input::scroll_input;
 use super::scrollbar_input::scrollbar_input;
 use crate::prelude::*;
@@ -48,9 +50,11 @@ impl Plugin for SurfaceInputPlugin {
 			),
 		)
 		.add_observer(place_pointer)
+		.add_observer(scroll_by_intent)
 		.add_observer(scrollbar_input)
 		.add_observer(toggle_details_on_click)
 		.add_observer(toggle_aria_controls_on_click);
+		install_scroll_intents(app);
 		#[cfg(feature = "controls")]
 		app.install_types::<FormPlugin>();
 		// a page's native twins of the scripts its served form carries, after

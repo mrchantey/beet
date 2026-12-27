@@ -227,6 +227,7 @@ impl PaintedSurface for PixelSurface {
 				PixelFormat::Bgra8888,
 			)),
 			PixelBuffer::metrics(Self::SCALE),
+			Keyboard,
 		)
 	}
 

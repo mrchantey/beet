@@ -8,11 +8,10 @@ use beet_core::prelude::*;
 use beet_scene::prelude::*;
 
 /// Undo and redo of the open scene's edits, its [`EditHistory`]: two
-/// buttons, each disabled at its end of the history, and the editor's keys,
-/// ctrl+z to undo and ctrl+shift+z or ctrl+y to redo, on either surface
-/// ([`KeyChord`]), the editor claiming them so a browser's own undo of a
-/// focused input never runs too. One undo reverts one edit whole, however many fields it
-/// wrote.
+/// buttons, each disabled at its end of the history, and the editor's
+/// [`Undo`] and [`Redo`], by default ctrl+z and ctrl+shift+z or ctrl+y. The
+/// editor claims them, so a browser's own undo of a focused input never runs
+/// too. One undo reverts one edit whole, however many fields it wrote.
 #[template]
 pub fn SceneHistory() -> impl Bundle {
 	rsx! {
@@ -31,6 +30,17 @@ pub fn SceneHistory() -> impl Bundle {
 	}
 }
 
+crate::intent!(
+	/// Reverts the last edit of the claimant.
+	Undo,
+	"undo"
+);
+crate::intent!(
+	/// Applies the edit after the one the claimant shows.
+	Redo,
+	"redo"
+);
+
 /// A step along the open scene's [`EditHistory`], what a [`SceneHistory`]
 /// button and the editor's keys ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
@@ -43,29 +53,13 @@ pub(super) enum HistoryAction {
 }
 
 impl HistoryAction {
-	/// The editor's keys and the step each asks for.
-	const KEYS: [(&'static str, Self); 3] = [
-		("ctrl+z", Self::Undo),
-		("ctrl+shift+z", Self::Redo),
-		("ctrl+y", Self::Redo),
-	];
-
-	/// The editor's keys as its root claims them ([`KeyChord::CLAIMS`]), so a
-	/// browser's own undo never runs beside the editor's.
-	pub(super) fn claims() -> String {
-		Self::KEYS
-			.into_iter()
-			.map(|(keys, _)| keys)
-			.collect::<Vec<_>>()
-			.join(" ")
-	}
-
-	/// The step a chord asks for, if any.
-	fn of(chord: &KeyChord) -> Option<Self> {
-		Self::KEYS
-			.into_iter()
-			.find(|(keys, _)| chord.is(keys))
-			.map(|(_, action)| action)
+	/// The step `edge` asks for, `None` where its intent is none.
+	fn of(edge: &IntentEdge) -> Option<Self> {
+		match edge {
+			edge if edge.is::<Undo>() => Some(Self::Undo),
+			edge if edge.is::<Redo>() => Some(Self::Redo),
+			_ => None,
+		}
 	}
 
 	/// Whether `history` has a step this way to take.
@@ -108,26 +102,38 @@ fn step_on_activate(
 	commands.queue(move |world: &mut World| action.step(world, host));
 }
 
-/// Observer: the editor's keys step the open scene of every editor on the
-/// surface the chord was pressed on, wherever within it the focus is.
-pub(super) fn step_on_key(
-	ev: On<KeyChord>,
-	editors: Query<(Entity, &RecordRef), With<SceneEditorRoot>>,
+/// The keys of [`Undo`] and [`Redo`] in an editor. A mac's command is
+/// `Super`, and a terminal sends ctrl+shift+z as ctrl+z, so `KeyY` redoes too.
+pub(super) fn history_bindings() -> Rule {
+	let keys = |keys: &str| Binding::parse(keys).expect("a key's name");
+	Rule::new()
+		.with_selector(Selector::class(SCENE_EDITOR))
+		.with_origin(RuleOrigin::UserAgent)
+		.with_value(Undo, keys("Control+KeyZ, Super+KeyZ"))
+		.with_value(
+			Redo,
+			keys(
+				"Control+Shift+KeyZ, Super+Shift+KeyZ, Control+KeyY, Super+KeyY",
+			),
+		)
+}
+
+/// Observer: [`Undo`] and [`Redo`] step the open scene of the editor claiming
+/// them, or of the one previewing it.
+pub(super) fn step_on_intent(
+	ev: On<IntentEdge>,
+	editors: Query<&RecordRef, With<SceneEditorRoot>>,
 	previewed: AncestorQuery<(), With<Previewed>>,
-	surfaces: SurfaceQuery,
+	tree: RenderTreeQuery,
 	mut commands: Commands,
 ) {
-	// once per chord, at its target, never at each ancestor it bubbles to
-	let pressed = ev.original_event_target();
-	if ev.event_target() != pressed {
-		return;
-	}
-	let Some(action) = HistoryAction::of(ev.event()) else {
-		return;
-	};
-	for (_, record) in editors.iter().filter(|(editor, _)| {
-		!previewed.contains(*editor) && surfaces.share_root(*editor, pressed)
-	}) {
+	if ev.pressed
+		&& let Some(action) = HistoryAction::of(&ev)
+		&& let Some(record) = tree
+			.iter_ancestors_inclusive(ev.entity)
+			.filter(|entity| !previewed.contains(*entity))
+			.find_map(|entity| editors.get(entity).ok())
+	{
 		let host = record.record();
 		commands.queue(move |world: &mut World| action.step(world, host));
 	}
@@ -264,10 +270,7 @@ mod test {
 		let (mut world, host) = test_ext::editor().await;
 		disabled(&mut world, HistoryAction::Undo).xpect_true();
 		disabled(&mut world, HistoryAction::Redo).xpect_true();
-		test_ext::render_html(&mut world)
-			.xpect_contains("disabled")
-			// the browser's own undo never runs beside the editor's
-			.xpect_contains(r#"data-key-chords="ctrl+z ctrl+shift+z ctrl+y""#);
+		test_ext::render_html(&mut world).xpect_contains("disabled");
 		let garden = test_ext::key(&world, host, "\"Garden\"");
 		let text = test_ext::live(&mut world, &garden);
 		rename(&mut world, host, &garden, "Orchard").await;
@@ -287,69 +290,93 @@ mod test {
 		test_ext::render_charcell(&mut world).xpect_contains("\"Orchard\"");
 	}
 
-	/// The browser raises a chord on the element pressed on, or the page:
-	/// ctrl+z undoes and ctrl+shift+z or ctrl+y redoes.
-	#[beet_core::test]
-	async fn keys_step_along_the_history_in_the_browser() {
-		let (mut world, _, _, text) = renamed_twice().await;
-		let chord = async |world: &mut World, key: &str, keys: Modifiers| {
-			let editor = test_ext::editor_root(world);
-			world.entity_mut(editor).trigger(KeyChord::new(key, keys));
-			test_ext::settle(world).await;
-		};
-		chord(&mut world, "z", Modifiers::CTRL).await;
-		heading(&world, text).xpect_eq("Orchard");
-		chord(&mut world, "z", Modifiers::CTRL).await;
-		heading(&world, text).xpect_eq("Garden");
-		chord(&mut world, "z", Modifiers::CTRL | Modifiers::SHIFT).await;
-		heading(&world, text).xpect_eq("Orchard");
-		chord(&mut world, "y", Modifiers::CTRL).await;
-		heading(&world, text).xpect_eq("Meadow");
-		// a chord the editor has no step for does nothing
-		chord(&mut world, "z", Modifiers::ALT).await;
-		heading(&world, text).xpect_eq("Meadow");
-	}
-
-	/// The terminal's keys reach the editor on the surface they were pressed
-	/// on, with nothing focused: ctrl+z undoes and ctrl+y redoes. The keys
-	/// are read only with the `keyboard` feature.
+	/// A press and release on `window` of a key named `code` with those of
+	/// `held` down, then a settle.
 	#[cfg(feature = "keyboard")]
-	#[beet_core::test]
-	async fn keys_step_along_the_history_in_the_terminal() {
+	async fn press_key(
+		world: &mut World,
+		window: Entity,
+		held: &[bevy::input::keyboard::KeyCode],
+		code: bevy::input::keyboard::KeyCode,
+	) {
 		use bevy::input::ButtonState;
 		use bevy::input::keyboard::Key;
-		use bevy::input::keyboard::KeyCode;
 		use bevy::input::keyboard::KeyboardInput;
+		use bevy::input::keyboard::NativeKey;
+		let mut key = |key_code, state| {
+			world.write_message(KeyboardInput {
+				key_code,
+				logical_key: Key::Unidentified(NativeKey::Unidentified),
+				state,
+				text: None,
+				repeat: false,
+				window,
+			});
+		};
+		held.iter()
+			.for_each(|held| key(*held, ButtonState::Pressed));
+		key(code, ButtonState::Pressed);
+		key(code, ButtonState::Released);
+		held.iter()
+			.for_each(|held| key(*held, ButtonState::Released));
+		test_ext::settle(world).await;
+	}
 
-		let (mut world, _, _, text) = renamed_twice().await;
-		let window = world.spawn_empty().id();
-		let editor = test_ext::editor_root(&mut world);
+	/// The editor's root shown on a surface of its own.
+	#[cfg(feature = "keyboard")]
+	async fn on_a_surface(world: &mut World) -> Entity {
+		let window = world.spawn(Keyboard).id();
+		let editor = test_ext::editor_root(world);
 		world.entity_mut(editor).insert(SurfaceRef(window));
-		let key = |code: KeyCode, state: ButtonState| KeyboardInput {
-			key_code: code,
-			logical_key: Key::Unidentified(
-				bevy::input::keyboard::NativeKey::Unidentified,
-			),
-			state,
-			text: None,
-			repeat: false,
-			window,
-		};
-		let press = async |world: &mut World, code: KeyCode| {
-			for input in [
-				key(KeyCode::ControlLeft, ButtonState::Pressed),
-				key(code, ButtonState::Pressed),
-				key(code, ButtonState::Released),
-				key(KeyCode::ControlLeft, ButtonState::Released),
-			] {
-				world.write_message(input);
-			}
-			test_ext::settle(world).await;
-		};
-		press(&mut world, KeyCode::KeyZ).await;
-		heading(&world, text).xpect_eq("Orchard");
-		press(&mut world, KeyCode::KeyY).await;
+		test_ext::settle(world).await;
+		window
+	}
+
+	/// The keys reach the editor on the surface they were pressed on, with
+	/// nothing focused: ctrl+z undoes, ctrl+y and ctrl+shift+z redo.
+	#[cfg(feature = "keyboard")]
+	#[beet_core::test]
+	async fn keys_step_along_the_history() {
+		use bevy::input::keyboard::KeyCode::AltLeft;
+		use bevy::input::keyboard::KeyCode::ControlLeft;
+		use bevy::input::keyboard::KeyCode::KeyY;
+		use bevy::input::keyboard::KeyCode::KeyZ;
+		use bevy::input::keyboard::KeyCode::ShiftLeft;
+		let (mut world, _, _, text) = renamed_twice().await;
+		let window = on_a_surface(&mut world).await;
+		for (held, code, shown) in [
+			([ControlLeft].as_slice(), KeyZ, "Orchard"),
+			(&[ControlLeft], KeyZ, "Garden"),
+			(&[ControlLeft, ShiftLeft], KeyZ, "Orchard"),
+			(&[ControlLeft], KeyY, "Meadow"),
+			// keys the editor binds nothing to
+			(&[AltLeft], KeyZ, "Meadow"),
+		] {
+			press_key(&mut world, window, held, code).await;
+			heading(&world, text).xpect_eq(shown);
+		}
+	}
+
+	/// A rule binds the editor's undo to another key, which its own no longer
+	/// means.
+	#[cfg(feature = "keyboard")]
+	#[beet_core::test]
+	async fn a_rule_rebinds_undo() {
+		use bevy::input::keyboard::KeyCode::AltLeft;
+		use bevy::input::keyboard::KeyCode::ControlLeft;
+		use bevy::input::keyboard::KeyCode::KeyU;
+		use bevy::input::keyboard::KeyCode::KeyZ;
+		let (mut world, _, _, text) = renamed_twice().await;
+		world.global_mut().get_or_init::<RuleSet>().insert_rule(
+			Rule::new()
+				.with_selector(Selector::class(SCENE_EDITOR))
+				.with_value(Undo, Binding::parse("Alt+KeyU").unwrap()),
+		);
+		let window = on_a_surface(&mut world).await;
+		press_key(&mut world, window, &[ControlLeft], KeyZ).await;
 		heading(&world, text).xpect_eq("Meadow");
+		press_key(&mut world, window, &[AltLeft], KeyU).await;
+		heading(&world, text).xpect_eq("Orchard");
 	}
 
 	/// The page recompiled from outside the editor reopens it, its history

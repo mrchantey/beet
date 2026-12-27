@@ -1,6 +1,5 @@
 //! [`SceneEditor`]: the tool editing one scene, outside what it edits,
 //! and how it is opened on a target.
-use super::HistoryAction;
 use super::style::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -35,10 +34,7 @@ use beet_scene::prelude::*;
 #[template]
 pub fn SceneEditor() -> impl Bundle {
 	rsx! {
-		<div
-			{(SceneEditorRoot, Classes::new([SCENE_EDITOR]))}
-			data-key-chords={HistoryAction::claims()}
-		>
+		<div {(SceneEditorRoot, Classes::new([SCENE_EDITOR]))}>
 			<div {Classes::new([SCENE_EDITOR_PICKER])}>
 				<DocumentPicker/>
 			</div>

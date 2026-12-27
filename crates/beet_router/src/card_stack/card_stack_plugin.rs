@@ -16,9 +16,9 @@ use beet_ui::prelude::*;
 ///   marker's own hook pushes its render and request middleware.
 /// - the [`card_rules`] layout: the per-card frame and its body layouts, added to
 ///   the shared [`RuleSet`] so they compose with the material set.
-/// - keyboard [`card_nav`]: arrow/space/page keys step the in-world
-///   [`Navigator`] through the stack (the docs-TUI keeps its plain-arrow page
-///   scroll).
+/// - the card intents ([`CardNext`] and its like), bound to the arrow, space
+///   and page keys on a deck's pages alone, which step the in-world
+///   [`Navigator`] through the stack.
 #[derive(Default)]
 pub struct CardStackPlugin;
 
@@ -33,9 +33,16 @@ impl Plugin for CardStackPlugin {
 			.global_mut()
 			.get_or_init::<RuleSet>()
 			.extend_rules(card_rules());
-		// keyboard card nav rides the surface input layer
+		// a deck is stepped through on a surface Beet paints
 		#[cfg(feature = "surface_input")]
-		app.install_types::<SurfaceKeyPlugin>()
-			.add_systems(Update, card_nav);
+		app.install_types::<(
+			FocusPlugin,
+			CardPrevious,
+			CardNext,
+			CardFirst,
+			CardLast,
+		)>()
+			.add_observer(bind_deck)
+			.add_observer(step_card);
 	}
 }

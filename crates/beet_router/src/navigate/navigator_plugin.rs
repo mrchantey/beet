@@ -14,51 +14,63 @@ impl Plugin for NavigatorPlugin {
 		// finalize a terminal session's last page-view dwell when its navigator is
 		// removed (the session closes); a no-op without an analytics observer.
 		app.add_observer(finalize_page_view_on_remove);
-		// keyboard history shortcuts (alt+left/right) ride the surface input
-		// layer, a terminal's and a window's. Stepping between sibling cards (`card_nav`)
-		// lives in `CardStackPlugin`, opt-in via a `CardDeck` router marker so
-		// the docs TUI keeps its plain-arrow scroll.
+		// a surface Beet paints has no history buttons of its own, as a browser
+		// does. Stepping between sibling cards lives in `CardStackPlugin`.
 		#[cfg(feature = "surface_input")]
-		app.install_types::<SurfaceKeyPlugin>()
-			.add_systems(Update, nav_shortcuts);
+		{
+			app.install_types::<(FocusPlugin, HistoryBack, HistoryForward)>()
+				.add_observer(step_history);
+			KeyBindings::declare(app.world_mut(), history_bindings());
+		}
 		// the `TuiServer` registers its own boot (`StartRunning<Request>`) and teardown
 		// observers in its `on_add` hook, so there is no central registry to
 		// populate here; `beet_net` stays ignorant of the TUI.
 	}
 }
 
-/// System: alt+left / alt+right drive the navigator back / forward, the browser's
-/// history shortcuts, scoped per surface so each session navigates its own history.
-///
-/// The scroll input ignores alt+arrows, so plain arrows still scroll.
 #[cfg(feature = "surface_input")]
-fn nav_shortcuts(
-	mut keys: MessageReader<SurfaceKey>,
+beet_ui::intent!(
+	/// Goes back a page in the history of the claimant's surface.
+	HistoryBack,
+	"history-back"
+);
+#[cfg(feature = "surface_input")]
+beet_ui::intent!(
+	/// Goes forward a page in the history of the claimant's surface.
+	HistoryForward,
+	"history-forward"
+);
+
+/// The browser's own history shortcuts, alt+left and alt+right.
+#[cfg(feature = "surface_input")]
+fn history_bindings() -> Rule {
+	let alt =
+		|key: &str| ControlBinding::new(key).with_held(vec!["Alt".into()]);
+	Rule::new()
+		.with_value(HistoryBack, alt("ArrowLeft"))
+		.with_value(HistoryForward, alt("ArrowRight"))
+}
+
+/// Observer: [`HistoryBack`] and [`HistoryForward`] drive the navigator of
+/// their claimant's surface, so each session navigates its own history.
+#[cfg(feature = "surface_input")]
+fn step_history(
+	ev: On<IntentEdge>,
+	surfaces: SurfaceQuery,
 	navigators: Query<(), With<Navigator>>,
 	mut commands: Commands,
 ) {
-	use bevy::input::keyboard::KeyCode;
-	// the last history step pressed on each surface this frame
-	let mut steps = HashMap::<Entity, KeyCode>::default();
-	for SurfaceKey { key, modifiers } in keys.read() {
-		if modifiers.contains(Modifiers::ALT)
-			&& matches!(key.key_code, KeyCode::ArrowLeft | KeyCode::ArrowRight)
-		{
-			steps.insert(key.window, key.key_code);
-		}
-	}
-	// the navigator is co-located on its surface, so the key's `window` (the
-	// surface entity) is the navigator; ignore a surface with none.
-	for (surface, step) in steps {
-		if !navigators.contains(surface) {
-			continue;
-		}
-		match step {
-			KeyCode::ArrowLeft => {
-				commands.entity(surface).queue_async(Navigator::back)
-			}
-			_ => commands.entity(surface).queue_async(Navigator::forward),
-		};
+	// the navigator is on the surface it navigates
+	let Some(surface) = surfaces
+		.surface_of(ev.entity)
+		.filter(|surface| ev.pressed && navigators.contains(*surface))
+	else {
+		return;
+	};
+	if ev.is::<HistoryBack>() {
+		commands.entity(surface).queue_async(Navigator::back);
+	} else if ev.is::<HistoryForward>() {
+		commands.entity(surface).queue_async(Navigator::forward);
 	}
 }
 
@@ -69,13 +81,19 @@ mod test {
 	use bevy::input::keyboard::Key;
 	use bevy::input::keyboard::KeyCode;
 	use bevy::input::keyboard::KeyboardInput;
+	use bevy::math::UVec2;
 
 	/// A window's alt is down frames before the arrow it makes history of, even
 	/// in a deck, whose plain arrows step a card of their own surface alone.
 	#[beet_core::test]
 	async fn alt_held_steps_history() {
 		let mut app = App::new();
-		app.add_plugins((MinimalPlugins, RouterPlugin, NavigatorPlugin));
+		app.add_plugins((
+			MinimalPlugins,
+			RouterPlugin,
+			PageHostPlugin,
+			NavigatorPlugin,
+		));
 		let card = |path: &'static str| {
 			(
 				render_action::fixed_func_route(path, move || {
@@ -94,7 +112,11 @@ mod test {
 			.flush();
 		let [surface, other] = [(); 2].map(|_| {
 			app.world_mut()
-				.spawn(Navigator::in_world(router, "/"))
+				.spawn((
+					PageHost::bundle(DoubleBuffer::new(UVec2::new(10, 4))),
+					Navigator::in_world(router, "/"),
+					Keyboard,
+				))
 				.flush()
 		});
 		AsyncRunner::settle_async_tasks(app.world_mut()).await;
@@ -142,6 +164,26 @@ mod test {
 		key(&mut app, surface, KeyCode::AltLeft, Released).await;
 		key(&mut app, surface, KeyCode::ArrowLeft, Pressed).await;
 		path(&app, surface).xpect_eq("/one");
+		path(&app, other).xpect_eq("/two");
+
+		// a rule binds both to other keys, which the arrow then leaves alone
+		app.world_mut()
+			.entity_mut(router)
+			.get_mut_or_default::<RuleSet>()
+			.default_rule_mut()
+			.push_declarations(
+				Rule::new()
+					.with_value(
+						HistoryBack,
+						Binding::parse("BrowserBack").unwrap(),
+					)
+					.with_value(CardPrevious, Binding::parse("KeyP").unwrap()),
+			);
+		key(&mut app, other, KeyCode::ArrowLeft, Pressed).await;
+		path(&app, other).xpect_eq("/two");
+		key(&mut app, other, KeyCode::KeyP, Pressed).await;
+		path(&app, other).xpect_eq("/one");
+		key(&mut app, other, KeyCode::BrowserBack, Pressed).await;
 		path(&app, other).xpect_eq("/two");
 	}
 }

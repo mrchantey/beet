@@ -35,8 +35,7 @@ impl Plugin for CellEditPlugin {
 		#[cfg(feature = "serde")]
 		app.add_observer(leave_downwards);
 		#[cfg(feature = "keyboard")]
-		app.add_message::<bevy::input::keyboard::KeyboardInput>()
-			.add_systems(Update, reset_on_escape);
+		app.add_observer(reset_on_dismiss);
 	}
 }
 
@@ -286,25 +285,23 @@ fn leave_downwards(
 	};
 }
 
-/// System: `Escape` puts back what the cell being typed in held, on the
-/// surface it was pressed on.
+/// Observer: [`Dismiss`] puts back what the cell being typed in held, on its
+/// claimant's surface.
 #[cfg(feature = "keyboard")]
-fn reset_on_escape(
-	mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
-	focused: Query<Entity, With<CellEdit>>,
+fn reset_on_dismiss(
+	ev: On<IntentEdge>,
+	edited: Query<Entity, With<CellEdit>>,
 	surfaces: SurfaceQuery,
 	mut drafts: CellDraftQuery,
 ) {
-	for key in keys.read().filter(|key| {
-		key.state == bevy::input::ButtonState::Pressed
-			&& key.logical_key == bevy::input::keyboard::Key::Escape
-	}) {
-		for cell in focused
-			.iter()
-			.filter(|cell| surfaces.matches(*cell, key.window))
-		{
-			drafts.reset(cell);
-		}
+	if !ev.pressed || !ev.is::<Dismiss>() {
+		return;
+	}
+	for cell in edited
+		.iter()
+		.filter(|cell| surfaces.share_root(*cell, ev.entity))
+	{
+		drafts.reset(cell);
 	}
 }
 

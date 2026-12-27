@@ -3,7 +3,6 @@
 //! says what its keys do and the browser's listener has one place to read it.
 #[cfg(feature = "style")]
 use crate::prelude::*;
-#[cfg(feature = "style")]
 use beet_core::prelude::*;
 
 /// A keyboard's own bindings and the keys its claims read as in a browser.
@@ -20,6 +19,19 @@ impl KeyShortcuts {
 	/// answered there.
 	pub const OWNS_KEYS: &'static str =
 		"a,button,details,input,option,select,summary,textarea";
+
+	/// The control of the key typing the letter `text`, ie `KeyZ` for `z` or
+	/// `Z`, `None` for any other text. A binding names a letter by what it
+	/// types, so `Control+KeyZ` is the key marked Z on every layout.
+	pub fn letter_control(text: &str) -> Option<SmolStr> {
+		let mut chars = text.chars();
+		match (chars.next(), chars.next()) {
+			(Some(letter), None) if letter.is_ascii_alphabetic() => {
+				Some(format!("Key{}", letter.to_ascii_uppercase()).into())
+			}
+			_ => None,
+		}
+	}
 }
 
 #[cfg(feature = "style")]

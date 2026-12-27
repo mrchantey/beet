@@ -25,9 +25,7 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
-use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
-use bevy::input::keyboard::KeyboardInput;
 
 /// Marks an open `<select>`, pointing at its spawned dropdown panel.
 #[derive(Debug, Clone, Copy, Component)]
@@ -59,7 +57,7 @@ pub struct SelectOptionRow {
 }
 
 /// Registers the dropdown interaction: toggle on select activation, choose on
-/// row activation, dismiss on Escape or a press outside the open select.
+/// row activation, dismiss on [`Dismiss`] or a press outside the open select.
 #[derive(Default)]
 pub struct SelectPlugin;
 
@@ -68,7 +66,8 @@ impl Plugin for SelectPlugin {
 		app.add_observer(toggle_select_on_click)
 			.add_observer(choose_option_on_click)
 			.add_observer(close_on_press_away)
-			.add_systems(Update, (close_on_escape, refine_on_type));
+			.add_observer(close_on_dismiss)
+			.add_systems(Update, refine_on_type);
 	}
 }
 
@@ -150,26 +149,21 @@ fn close_on_press_away(
 	}
 }
 
-/// ECS system: Escape dismisses the open selects of the surface it was pressed
-/// on, refocusing the control.
-fn close_on_escape(
-	mut keys: MessageReader<KeyboardInput>,
+/// Observer: [`Dismiss`] closes the open selects of its claimant's surface,
+/// refocusing the control.
+fn close_on_dismiss(
+	ev: On<IntentEdge>,
 	open: Query<(Entity, &SelectOpen)>,
 	surfaces: SurfaceQuery,
 	mut commands: Commands,
 ) {
-	let escaped = keys
-		.read()
-		.filter(|key| {
-			key.state == ButtonState::Pressed && key.logical_key == Key::Escape
-		})
-		.map(|key| key.window)
-		.collect::<HashSet<_>>();
-	for (select, select_open) in open.iter().filter(|(select, _)| {
-		escaped
-			.iter()
-			.any(|surface| surfaces.matches(*select, *surface))
-	}) {
+	if !ev.pressed || !ev.is::<Dismiss>() {
+		return;
+	}
+	for (select, select_open) in open
+		.iter()
+		.filter(|(select, _)| surfaces.share_root(*select, ev.entity))
+	{
 		close_select(&mut commands, select, select_open.dropdown, true);
 	}
 }
@@ -425,7 +419,9 @@ fn ancestors_inclusive<'a>(
 mod test {
 	use super::*;
 	use crate::render::charcell::test_host::TestHost;
+	use bevy::input::ButtonState;
 	use bevy::input::keyboard::KeyCode;
+	use bevy::input::keyboard::KeyboardInput;
 	use bevy::math::UVec2;
 
 	/// A host showing `content`, stepped once so it is painted. Material rules
