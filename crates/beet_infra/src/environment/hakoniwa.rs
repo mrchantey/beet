@@ -295,7 +295,11 @@ struct SandboxTerminal {
 }
 
 impl PtyControl for SandboxTerminal {
-	fn resize(&self, size: PtySize) -> Result { self.terminal.resize(size) }
+	fn resize(&self, size: PtySize, answer: PtyAnswer) -> Result {
+		self.terminal.resize(size)?;
+		answer.tell(Ok(()));
+		OK
+	}
 
 	fn end(&self) -> SendBoxedFuture<Result> {
 		let terminal = self.terminal.clone();

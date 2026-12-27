@@ -156,7 +156,10 @@ impl PtyLog {
 	/// Count every entry up to `seq` as taken by the session's own terminal,
 	/// which holds what they left it by other means. The next entry follows
 	/// `seq` where this had yet to reach it.
-	pub fn resume_after(&self, seq: u64) { self.0.entries().resume_after(seq); }
+	pub fn take_through(&self, seq: u64) {
+		self.0.entries().take_through(seq);
+		self.0.wake();
+	}
 
 	/// Resolves once the session's own terminal, where it has one, has read
 	/// enough for the program to print more.
@@ -211,7 +214,7 @@ impl PtyHistory {
 		held.after(last).cloned().collect()
 	}
 
-	fn resume_after(&self, seq: u64) {
+	fn take_through(&self, seq: u64) {
 		let mut held = self.held();
 		held.taken = Some(seq);
 		if held.latest < seq {

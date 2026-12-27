@@ -717,11 +717,8 @@ mod test {
 			for is_described in [false, true] {
 				let (process, environment) =
 					(process.clone(), environment.clone());
-				let mut world = (AsyncPlugin, PtySessionPlugin).into_world();
-				world
-					.resource_mut::<AppTypeRegistry>()
-					.write()
-					.register::<ResolvedEnvironment>();
+				let mut world =
+					(AsyncPlugin, PtySessionPlugin, InfraPlugin).into_world();
 				let mut parent = world.spawn(environment);
 				match engine {
 					#[cfg(feature = "env_sandbox")]

@@ -20,14 +20,19 @@
 //!   program nothing.
 //! - **One view types**, whichever runtime it is in: a lease taken is taken in
 //!   the holder too, by a view standing for the runtime, and lost wherever it
-//!   was held before.
+//!   was held before. A runtime whose view does not hold it is told that
+//!   another's does ([`LeaseElsewhere`]).
+//! - **A connection cut is taken up again** where it was: the entries since, or
+//!   the terminal as it stands where they are no longer kept, the lease where
+//!   nobody took it meanwhile and each size or end not answered yet. What was
+//!   being typed is told as not known, since typing it again may type it twice.
 //! - **A session is its owner's in the holder as well.** A runtime says who it
 //!   asks for, having proved them, and the socket admits the machine's person
 //!   alone.
 //!
 //! # What carries it
 //!
-//! The messages ([`HolderAsk`], [`AttachTold`], [`AttachedOp`]) are lines of JSON
+//! The messages ([`HolderAsk`], [`AttachedEvent`], [`AttachedOp`]) are lines of JSON
 //! over a [`HolderConnection`], which anything carrying text both ways carries:
 //! a unix socket between two runtimes of a machine ([`HolderDial::unix`]), or a
 //! pair of channels. A [`ReplicaFeed`] over any of them needs the `pty_replica`
@@ -38,13 +43,13 @@
 //!
 //! [`PtyHolderLink::open`] starts a holder where there is none, the same binary in
 //! a process session of its own with nothing of the runtime's left to it but its
-//! environment. That one stops with its last session. A holder a service keeps
+//! environment. That one stops once it holds none. A holder a service keeps
 //! stays instead, and [`PtyHolderLink::open_in_service`] never starts another.
 //!
 //! One holder serves every version of a runtime that speaks its messages
 //! ([`HolderGreeting::VERSION`]). A runtime speaking another leaves it be and says
 //! which sessions wait on it: each ends in its own time, or
-//! [`PtyHolderLink::stop`] ends them all, which every version understands.
+//! [`PtyHolderLink::end_all`] ends them all, which every version understands.
 mod holder_connection;
 mod holder_messages;
 #[cfg(all(feature = "pty_holder", unix))]

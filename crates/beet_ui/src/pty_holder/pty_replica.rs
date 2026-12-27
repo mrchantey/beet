@@ -7,7 +7,9 @@ use async_channel::Receiver;
 use async_channel::Sender;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::Mutex;
 
 /// On a [`PtySession`] another process holds: what this runtime last asked of
 /// it there, each told again only as it changes.
@@ -17,9 +19,11 @@ use std::sync::Arc;
 /// difference between them.
 #[derive(Component)]
 pub struct PtyReplica {
-	asks: Sender<AttachedOp>,
+	asks: Sender<ReplicaAsk>,
 	/// The lease as the holder was last asked for it.
 	is_leased: bool,
+	/// Whether it had the lease when its connection was cut.
+	resumes: bool,
 	/// How many times this runtime took the lease.
 	takes: u64,
 	offered: Option<PtySize>,
@@ -27,11 +31,20 @@ pub struct PtyReplica {
 	seen: u64,
 }
 
+/// What a replica passes on to the holder.
+enum ReplicaAsk {
+	/// Said, a connection cut meanwhile told how things then stand instead.
+	Say(AttachedOp),
+	/// Asked again until it is answered.
+	Await(AttachedAsk, PtyAnswer),
+}
+
 impl PtyReplica {
-	fn new(asks: Sender<AttachedOp>, seen: u64) -> Self {
+	fn new(asks: Sender<ReplicaAsk>, seen: u64) -> Self {
 		Self {
 			asks,
 			is_leased: false,
+			resumes: false,
 			takes: 0,
 			offered: None,
 			is_focused: false,
@@ -39,37 +52,62 @@ impl PtyReplica {
 		}
 	}
 
-	/// Asks the holder for `op`, in the order asked.
-	fn ask(&self, op: AttachedOp) {
-		// closed only as the replica leaves
-		self.asks.try_send(op).ok();
+	/// Whether its session is lost: the holder went without a word, and what
+	/// it last showed is all there is.
+	pub fn is_lost(&self) -> bool { self.asks.is_closed() }
+
+	/// Says `op` to the holder, in the order said.
+	fn say(&self, op: AttachedOp) {
+		// closed only once there is nobody to say it to
+		self.asks.try_send(ReplicaAsk::Say(op)).ok();
+	}
+
+	/// A holder knows nothing of this yet, over a connection just opened.
+	fn begin_again(&mut self) {
+		self.resumes = self.is_leased;
+		self.is_leased = false;
+		self.offered = None;
+		self.is_focused = false;
+		self.seen = 0;
+	}
+
+	/// System: lets go of each lost replica as long after as a session whose
+	/// program exited is kept ([`PtySession::KEPT`]).
+	pub(super) fn forget_lost(
+		replicas: Populated<(Entity, &PtyReplica, &PtySessionState)>,
+		mut commands: Commands,
+	) {
+		let before = Timestamp::now() - PtySession::KEPT;
+		for (entity, ..) in replicas.iter().filter(|(_, replica, state)| {
+			replica.is_lost()
+				&& matches!(state, PtySessionState::Ended { ended, .. } if *ended < before)
+		}) {
+			commands.entity(entity).try_despawn();
+		}
 	}
 }
 
 /// Passes on what a [`PtySession`] is asked of its size and its end.
 struct ReplicaControl {
-	asks: Sender<AttachedOp>,
-	/// Each a reason it could not be ended, closed once it is gone.
-	refusals: Receiver<String>,
+	asks: Sender<ReplicaAsk>,
 }
 
 impl PtyControl for ReplicaControl {
-	fn resize(&self, size: PtySize) -> Result {
+	fn resize(&self, size: PtySize, answer: PtyAnswer) -> Result {
 		self.asks
-			.try_send(AttachedOp::Resize(size))
+			.try_send(ReplicaAsk::Await(AttachedAsk::Resize(size), answer))
 			.map_err(|_| bevyhow!("the PTY session is gone"))
 	}
 
 	fn end(&self) -> SendBoxedFuture<Result> {
-		let asks = self.asks.clone();
-		let refusals = self.refusals.clone();
+		let (answer, answered) = PtyAnswer::awaited();
+		let asked = self
+			.asks
+			.try_send(ReplicaAsk::Await(AttachedAsk::End, answer));
 		Box::pin(async move {
-			if asks.send(AttachedOp::End).await.is_err() {
+			match asked {
+				Ok(()) => answered.await,
 				// gone already
-				return OK;
-			}
-			match refusals.recv().await {
-				Ok(reason) => bevybail!("{reason}"),
 				Err(_) => OK,
 			}
 		})
@@ -81,22 +119,30 @@ enum Detached {
 	/// The session is gone.
 	Gone,
 	/// The holder, or the way to it, is.
-	HungUp,
+	HungUp {
+		/// Whether the holder told anything of the session first.
+		was_told: bool,
+	},
 }
+
+/// What is asked of the holder and not answered yet, by number.
+type Unanswered = Arc<Mutex<BTreeMap<u64, (AttachedAsk, PtyAnswer)>>>;
 
 /// A replica being kept, by the task following its session.
 pub struct ReplicaFeed {
 	world: AsyncWorld,
 	dial: HolderDial,
-	held: HeldSession,
+	held: HeldPtySession,
+	/// Names it to the holder over each connection.
+	id: Tid,
 	/// The replica once the holder has told of its terminal.
 	replica: Option<Entity>,
 	/// Its log.
 	log: PtyLog,
 	/// Whether it is told what the holder's log keeps from before.
 	with_log: bool,
-	asks: (Sender<AttachedOp>, Receiver<AttachedOp>),
-	refusals: (Sender<String>, Receiver<String>),
+	asks: (Sender<ReplicaAsk>, Receiver<ReplicaAsk>),
+	unanswered: Unanswered,
 	/// Closed once the replica is here.
 	showing: Sender<()>,
 	/// Closed with it.
@@ -106,17 +152,22 @@ pub struct ReplicaFeed {
 impl ReplicaFeed {
 	/// What keeps a replica of `held` in `world`, told of it over what `dial`
 	/// opens.
-	pub fn new(world: AsyncWorld, dial: HolderDial, held: HeldSession) -> Self {
+	pub fn new(
+		world: AsyncWorld,
+		dial: HolderDial,
+		held: HeldPtySession,
+	) -> Self {
 		let (showing, shown) = async_channel::bounded(1);
 		Self {
 			world,
 			dial,
 			held,
+			id: Tid::now(),
 			replica: None,
 			log: PtyLog::new(PtyLog::DEFAULT_BOUND),
 			with_log: false,
 			asks: async_channel::unbounded(),
-			refusals: async_channel::unbounded(),
+			unanswered: default(),
 			showing,
 			shown,
 		}
@@ -132,120 +183,172 @@ impl ReplicaFeed {
 	/// Closed once the replica is here, or never will be.
 	pub fn shown(&self) -> Receiver<()> { self.shown.clone() }
 
-	/// Keeps the replica until the session is gone.
+	/// Keeps the replica until the session is gone, each connection cut
+	/// followed by the next from where it was.
 	///
 	/// Where the holder goes without a word the replica says its session is
-	/// lost, and stays for its owner to read what it last showed.
+	/// lost, and stays a while for its owner to read what it last showed.
 	///
 	/// ## Errors
 	/// Errors where the holder tells of no such session.
 	pub async fn follow(mut self) -> Result {
-		// one connection cut is taken up again where it was, a holder gone
-		// answers no second
-		let mut told = self.attach().await;
-		if matches!(told, Ok(Detached::HungUp)) {
-			told = self.attach().await;
+		let told = loop {
+			match self.attach().await {
+				Ok(Detached::HungUp { was_told: true }) => {}
+				told => break told,
+			}
+		};
+		// typed to and asked no more, whatever was asked over with it
+		self.asks.0.close();
+		while let Ok(ask) = self.asks.1.try_recv() {
+			if let ReplicaAsk::Await(what, answer) = ask {
+				Self::settle(what, answer);
+			}
 		}
-		self.refusals.0.close();
+		let unanswered = core::mem::take(&mut *self.unanswered());
+		for (what, answer) in unanswered.into_values() {
+			Self::settle(what, answer);
+		}
 		let Some(replica) = self.replica else {
 			return told.map(|_| ());
 		};
-		match told {
+		let failure = match told {
 			Ok(Detached::Gone) => {
 				self.world.entity(replica).despawn().await.ok();
-				OK
+				return OK;
 			}
-			_ => {
-				let failure = match told {
-					Err(err) => err.to_string().trim().into(),
-					Ok(_) => SmolStr::new_static("what held it is gone"),
-				};
-				// typed to and asked no more
-				self.asks.0.close();
-				if self.log.entries().is_over() {
-					// how its program ended stands
-					return OK;
-				}
-				let next = self.log.entries().last_seq() + 1;
-				self.log.mirror([PtyEntry {
-					seq: next,
-					event: PtyEvent::Ended(PtyExit {
-						code: None,
-						failure: Some(failure.clone()),
-					}),
-				}]);
-				self.world
-					.entity(replica)
-					.insert(PtySessionState::Ended {
-						exit: PtyExit {
-							code: None,
-							failure: Some(failure),
-						},
-						ended: Timestamp::now(),
-					})
-					.await
-					.ok();
-				OK
+			Ok(Detached::HungUp { .. }) => {
+				SmolStr::new_static("what held it is gone")
 			}
+			Err(err) => err.to_string().trim().into(),
+		};
+		if self.log.entries().is_over() {
+			// how its program ended stands
+			return OK;
 		}
+		let exit = PtyExit {
+			code: None,
+			failure: Some(failure),
+		};
+		self.log.mirror([PtyEntry {
+			seq: self.log.entries().last_seq() + 1,
+			event: PtyEvent::Ended(exit.clone()),
+		}]);
+		self.world
+			.entity(replica)
+			.insert(PtySessionState::Ended {
+				exit,
+				ended: Timestamp::now(),
+			})
+			.await
+			.ok();
+		OK
 	}
 
+	/// Tells whoever asked `what` how it stands with the session gone.
+	fn settle(what: AttachedAsk, answer: PtyAnswer) {
+		answer.tell(match what {
+			AttachedAsk::End => Ok(()),
+			AttachedAsk::Resize(_) => Err("the PTY session is gone".into()),
+		});
+	}
+
+	fn unanswered(
+		&self,
+	) -> std::sync::MutexGuard<'_, BTreeMap<u64, (AttachedAsk, PtyAnswer)>> {
+		self.unanswered
+			.lock()
+			.unwrap_or_else(|err| err.into_inner())
+	}
+
+	/// Follows the session over one connection.
 	async fn attach(&mut self) -> Result<Detached> {
-		let Ok(HolderConnection {
+		let ask = HolderAsk::Attach {
+			key: self.held.key,
+			caller: self.held.owner.clone(),
+			replica: self.id,
+			cursor: self.replica.map(|_| self.log.entries().last_seq()),
+			with_log: self.with_log && self.replica.is_none(),
+		};
+		let mut was_told = false;
+		let Some(HolderConnection {
 			mut read,
 			mut write,
-		}) = self.dial.dial(&self.world).await
+		}) = self.dial.ask(&self.world, &ask).await?
 		else {
-			return Detached::HungUp.xok();
+			return Detached::HungUp { was_told }.xok();
 		};
-		let Some(greeting) = read.next::<HolderGreeting>().await? else {
-			return Detached::HungUp.xok();
-		};
-		greeting.check()?;
-		let cursor = self.replica.map(|_| self.log.entries().last_seq());
-		write
-			.send(&HolderAsk::Attach {
-				key: self.held.key,
-				caller: self.held.owner.clone(),
-				cursor,
-				with_log: self.with_log,
-			})
-			.await?;
-
+		if let Some(replica) = self.replica {
+			self.world
+				.entity(replica)
+				.get_mut::<PtyReplica, _>(|mut replica| replica.begin_again())
+				.await?;
+		}
 		let asks = self.asks.1.clone();
+		let unanswered = self.unanswered.clone();
 		let asking = async move {
-			while let Ok(op) = asks.recv().await {
+			let lock =
+				|| unanswered.lock().unwrap_or_else(|err| err.into_inner());
+			let again = lock()
+				.iter()
+				.map(|(ask, (what, _))| (*ask, what.clone()))
+				.collect::<Vec<_>>();
+			for (ask, what) in again {
+				if write.send(&AttachedOp::Ask { ask, what }).await.is_err() {
+					break;
+				}
+			}
+			while let Ok(ask) = asks.recv().await {
+				let op = match ask {
+					ReplicaAsk::Say(op) => op,
+					ReplicaAsk::Await(what, answer) => {
+						let mut unanswered = lock();
+						let ask = unanswered
+							.last_key_value()
+							.map(|(ask, _)| ask + 1)
+							.unwrap_or_default();
+						unanswered.insert(ask, (what.clone(), answer));
+						AttachedOp::Ask { ask, what }
+					}
+				};
 				if write.send(&op).await.is_err() {
 					break;
 				}
 			}
 			// what reads the holder decides how it ended
-			core::future::pending::<Result<Detached>>().await
+			core::future::pending::<Result<bool>>().await
 		};
 		let telling = async {
 			while let Some(told) =
-				AsyncSpawner::idle(read.next::<AttachTold>()).await?
+				AsyncSpawner::idle(read.next::<AttachedEvent>()).await?
 			{
+				was_told = true;
 				if self.take(told).await? {
-					return Detached::Gone.xok();
+					return true.xok();
 				}
 			}
-			Detached::HungUp.xok()
+			false.xok()
 		};
-		futures_lite::future::or(telling, asking).await
+		match futures_lite::future::or(telling, asking).await? {
+			true => Detached::Gone,
+			false => Detached::HungUp { was_told },
+		}
+		.xok()
 	}
 }
 
 impl ReplicaFeed {
 	/// Takes up what the holder told, whether the session is gone.
-	async fn take(&mut self, told: AttachTold) -> Result<bool> {
+	async fn take(&mut self, told: AttachedEvent) -> Result<bool> {
 		match told {
-			AttachTold::Log { bound } => self.log = PtyLog::new(bound),
-			AttachTold::Terminal(terminal) => {
+			AttachedEvent::Log { bound } => self.log = PtyLog::new(bound),
+			AttachedEvent::Terminal(terminal) => {
 				self.take_terminal(terminal).await?
 			}
-			AttachTold::Entries(entries) => self.take_entries(entries).await?,
-			AttachTold::LeaseLost { take } => {
+			AttachedEvent::Entries(entries) => {
+				self.take_entries(entries).await?
+			}
+			AttachedEvent::LeaseLost { take } => {
 				if let Some(replica) = self.replica {
 					self.world
 						.entity(replica)
@@ -256,10 +359,24 @@ impl ReplicaFeed {
 						.ok();
 				}
 			}
-			AttachTold::NotEnded { reason } => {
-				self.refusals.0.try_send(reason).ok();
+			AttachedEvent::LeaseElsewhere(is_elsewhere) => {
+				if let Some(replica) = self.replica {
+					self.world
+						.entity(replica)
+						.with(move |mut replica| {
+							Self::show_lease(&mut replica, is_elsewhere)
+						})
+						.await
+						.ok();
+				}
 			}
-			AttachTold::Gone => return true.xok(),
+			AttachedEvent::Answered { ask, answer } => {
+				let asked = self.unanswered().remove(&ask);
+				if let Some((_, asker)) = asked {
+					asker.tell(answer);
+				}
+			}
+			AttachedEvent::Gone => return true.xok(),
 		}
 		false.xok()
 	}
@@ -277,7 +394,7 @@ impl ReplicaFeed {
 				})
 				.await?;
 		}
-		let held = HeldPtySession {
+		let held = PtyReplicaParts {
 			key: self.held.key,
 			owner: self.held.owner.clone(),
 			command: terminal.command.clone(),
@@ -286,7 +403,6 @@ impl ReplicaFeed {
 			log: log.clone(),
 			control: Arc::new(ReplicaControl {
 				asks: self.asks.0.clone(),
-				refusals: self.refusals.1.clone(),
 			}),
 		};
 		let replica = PtyReplica::new(self.asks.0.clone(), terminal.unseen);
@@ -299,7 +415,7 @@ impl ReplicaFeed {
 			.world
 			.with(move |world: &mut World| -> Result<Entity> {
 				// where its terminal stands before it is given one
-				log.resume_after(terminal.seq);
+				log.take_through(terminal.seq);
 				let entity = PtySession::replicate(world, held, typing);
 				world.flush();
 				world
@@ -322,7 +438,7 @@ impl ReplicaFeed {
 		log: &PtyLog,
 		terminal: HeldTerminal,
 	) -> Result {
-		log.resume_after(terminal.seq);
+		log.take_through(terminal.seq);
 		let mut replica = world.get_entity_mut(replica)?;
 		if replica.get::<PtySize>() != Some(&terminal.snapshot.size) {
 			replica.insert(terminal.snapshot.size);
@@ -333,6 +449,7 @@ impl ReplicaFeed {
 		if let Some(mut feed) = replica.get_mut::<TerminalFeed>() {
 			feed.clear();
 		}
+		Self::show_lease(&mut replica, terminal.is_leased_elsewhere);
 		replica
 			.get_mut::<TerminalEmulator>()
 			.ok_or_else(|| bevyhow!("a session here has no terminal"))?
@@ -378,13 +495,21 @@ impl ReplicaFeed {
 			.await
 	}
 
+	/// Whether another runtime's view holds the lease of `replica`.
+	fn show_lease(replica: &mut EntityWorldMut, is_elsewhere: bool) {
+		match is_elsewhere {
+			true => replica.insert(LeaseElsewhere),
+			false => replica.remove::<LeaseElsewhere>(),
+		};
+	}
+
 	/// The lease taken `take`th is another runtime's, unless it was taken here
 	/// again since.
 	fn lose_lease(world: &mut World, replica: Entity, take: u64) {
 		let Ok(mut entity) = world.get_entity_mut(replica) else {
 			return;
 		};
-		let holder = entity.get::<LeaseHolder>().map(LeaseHolder::view);
+		let lease_view = entity.get::<LeaseHolder>().map(LeaseHolder::view);
 		let Some(mut state) = entity.get_mut::<PtyReplica>() else {
 			return;
 		};
@@ -394,8 +519,8 @@ impl ReplicaFeed {
 		state.is_leased = false;
 		state.offered = None;
 		state.is_focused = false;
-		if let Some(holder) = holder {
-			world.entity_mut(holder).remove::<LeaseHolderOf>();
+		if let Some(view) = lease_view {
+			world.entity_mut(view).remove::<LeaseHolderOf>();
 		}
 	}
 
@@ -404,21 +529,28 @@ impl ReplicaFeed {
 	fn type_to(
 		world: AsyncWorld,
 		dial: HolderDial,
-		held: HeldSession,
-	) -> impl 'static + Send + FnOnce(PtyTyped) -> SendBoxedFuture<()> {
-		move |typed: PtyTyped| {
+		held: HeldPtySession,
+	) -> impl 'static + Send + FnOnce(PtyWriteReceiver) -> SendBoxedFuture<()>
+	{
+		let ask = HolderAsk::Write {
+			key: held.key,
+			caller: held.owner,
+		};
+		move |typed: PtyWriteReceiver| {
 			Box::pin(async move {
 				// opened by a write, most replicas being typed nothing, and
 				// again by the next one after a connection is lost
 				while let Some(first) = AsyncSpawner::idle(typed.next()).await {
-					match Self::typing(&world, &dial, &held).await {
-						Ok(lines) => {
+					match dial.ask(&world, &ask).await {
+						Ok(Some(lines)) => {
 							AsyncSpawner::idle(Self::pass_on(
 								lines, first, &typed,
 							))
 							.await
-							.ok();
 						}
+						Ok(None) => first.answer.tell(Err(
+							"what holds the PTY session is gone".into(),
+						)),
 						Err(err) => first
 							.answer
 							.tell(Err(err.to_string().trim().to_string())),
@@ -428,26 +560,25 @@ impl ReplicaFeed {
 		}
 	}
 
-	/// Passes `first` and all `typed` after it over `lines`, each answered as
-	/// the holder answers it, none waiting for the last one's answer.
-	///
-	/// ## Errors
-	/// Errors once the holder hangs up, what it had yet to answer told so.
+	/// Passes `first` and all `typed` after it over `lines` until either end is
+	/// gone, each answered as the holder answers it, none waiting for the last
+	/// one's answer.
 	async fn pass_on(
 		lines: HolderConnection,
 		first: PtyWrite,
-		typed: &PtyTyped,
-	) -> Result {
+		typed: &PtyWriteReceiver,
+	) {
 		let HolderConnection {
 			mut read,
 			mut write,
 		} = lines;
-		let (sent, unanswered) = async_channel::unbounded();
+		let (sent, unanswered) = async_channel::unbounded::<PtyAnswer>();
+		let cut_off = unanswered.clone();
 		let sending = async move {
 			let mut next = Some(first);
 			while let Some(PtyWrite { bytes, answer }) = next {
 				sent.try_send(answer).ok();
-				write.send(&TypedLine(bytes)).await?;
+				write.send(&WrittenBytes(bytes)).await?;
 				next = typed.next().await;
 			}
 			OK
@@ -458,39 +589,26 @@ impl ReplicaFeed {
 					write.tell(answer);
 				}
 			}
-			bevybail!("the sessions' holder hung up")
+			bevybail!("the PTY sessions' holder hung up")
 		};
-		futures_lite::future::try_zip(sending, answering)
-			.await
-			.map(|((), ())| ())
-	}
-
-	/// A connection typing to `held`'s program.
-	async fn typing(
-		world: &AsyncWorld,
-		dial: &HolderDial,
-		held: &HeldSession,
-	) -> Result<HolderConnection> {
-		let mut lines = dial.dial(world).await?;
-		lines
-			.read
-			.next::<HolderGreeting>()
-			.await?
-			.ok_or_else(|| bevyhow!("the sessions' holder hung up"))?
-			.check()?;
-		lines
-			.write
-			.send(&HolderAsk::Type {
-				key: held.key,
-				caller: held.owner.clone(),
-			})
-			.await?;
-		lines.xok()
+		let ended = futures_lite::future::try_zip(sending, answering).await;
+		let reason = match ended {
+			Ok(((), ())) => String::new(),
+			Err(err) => err.to_string(),
+		};
+		// typed over again they might be typed twice, so whoever typed them is
+		// told instead
+		while let Ok(answer) = cut_off.try_recv() {
+			answer.tell(Err(format!(
+				"{}, so whether it was typed is not known",
+				reason.trim()
+			)));
+		}
 	}
 }
 
-/// System: the holder is told as the lease of each replica, the size its
-/// holder has room for, its focus and what has been seen change here.
+/// System: the holder is told as the lease of each replica, the size the view
+/// with it has room for, that view's focus and what has been seen change here.
 pub(super) fn tell_holder(
 	mut replicas: Query<(
 		&mut PtyReplica,
@@ -500,8 +618,8 @@ pub(super) fn tell_holder(
 	)>,
 	focused: Query<(), With<Focus>>,
 ) -> Result {
-	for (mut replica, unseen, holder, offered) in replicas.iter_mut() {
-		let is_leased = holder.is_some();
+	for (mut replica, unseen, lease, offered) in replicas.iter_mut() {
+		let is_leased = lease.is_some();
 		if is_leased != replica.is_leased {
 			replica.is_leased = is_leased;
 			replica.offered = None;
@@ -509,31 +627,32 @@ pub(super) fn tell_holder(
 			match is_leased {
 				true => {
 					replica.takes += 1;
-					replica.ask(AttachedOp::TakeLease {
+					replica.say(AttachedOp::TakeLease {
 						take: replica.takes,
+						resumes: replica.resumes,
 					});
 				}
-				false => replica.ask(AttachedOp::GiveUpLease),
+				false => replica.say(AttachedOp::GiveUpLease),
 			}
 		}
-		if is_leased {
+		replica.resumes = false;
+		if let Some(lease) = lease {
 			let offered = offered.map(OfferedSize::pty_size).transpose()?;
 			if let Some(size) = offered
 				&& replica.offered != Some(size)
 			{
 				replica.offered = Some(size);
-				replica.ask(AttachedOp::Offer(size));
+				replica.say(AttachedOp::Offer(size));
 			}
-			let is_focused =
-				holder.is_some_and(|holder| focused.contains(holder.view()));
+			let is_focused = focused.contains(lease.view());
 			if is_focused != replica.is_focused {
 				replica.is_focused = is_focused;
-				replica.ask(AttachedOp::Focused(is_focused));
+				replica.say(AttachedOp::SetFocus(is_focused));
 			}
 		}
 		if **unseen > replica.seen {
 			replica.seen = **unseen;
-			replica.ask(AttachedOp::Seen { row: replica.seen });
+			replica.say(AttachedOp::MarkSeen { row: replica.seen });
 		}
 	}
 	OK

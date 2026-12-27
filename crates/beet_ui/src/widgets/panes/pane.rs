@@ -133,7 +133,10 @@ pub struct FocusPane;
 pub(super) fn focus_panes(
 	asked: Populated<Entity, With<FocusPane>>,
 	loading: Query<(), With<Loading>>,
-	subjects: Query<Has<LeaseHolder>, With<Subject>>,
+	free: Query<
+		(),
+		(With<Subject>, Without<LeaseHolder>, Without<LeaseElsewhere>),
+	>,
 	views: Query<Option<&SubjectRef>, With<View>>,
 	tree: RenderTreeQuery,
 	mut leases: LeaseQuery,
@@ -154,8 +157,7 @@ pub(super) fn focus_panes(
 		};
 		let is_free = views
 			.get(view)?
-			.and_then(|subject| subjects.get(subject.subject()).ok())
-			.is_some_and(|is_held| !is_held);
+			.is_some_and(|subject| free.contains(subject.subject()));
 		let caller = leases.caller(view);
 		if is_free && leases.admits(view, &caller) {
 			leases.take(view, &caller)?;
