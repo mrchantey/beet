@@ -793,6 +793,8 @@ test-browser *args:
 		step just _test-island-browser {{ args }}
 	fi
 	step just test-counter-browser {{ args }}
+	step just test-view-browser {{ args }}
+	step just test-shell-browser {{ args }}
 	step just test-thread-browser {{ args }}
 	step just build-wasm-records \
 		&& step just _test-records-browser {{ args }}
@@ -936,6 +938,26 @@ test-counter-browser *args:
 	just build-wasm-counter
 	cargo test --test counter_browser --features router,style,json,fs,http_server,scene,testing,webdriver,compile {{ args }} -- --include-ignored
 
+# What a page paints of a view and hears in it, under a browser's own layout and
+# events. Needs the test-browser PATH deps.
+test-view-browser *args:
+	just test-wasm-browser beet_ui $(just _core-features beet_ui "cloudflare|sqlite|rust") {{ args }} -- --include '*dom_view*'
+
+# A shell of this machine worked from two browsers: build the fixture's runtime,
+# then its case.
+test-shell-browser *args:
+	just build-wasm-shell
+	cargo test --test shell --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite {{ args }} -- --include-ignored
+
+# The account's case served on a private network's address, so nobody is the
+# machine's own person: a network of its own, which nothing outside reaches.
+# Needs `iproute2` and the fixture's runtime.
+test-shell-remote:
+	cargo test --test shell --no-run --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite
+	unshare --net --map-root-user sh -c 'ip link set lo up \
+		&& ip addr add 10.77.0.1/24 dev lo \
+		&& cargo test --offline --test shell --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite -- --include-ignored --include "*an_account*"'
+
 # The records fixture on every surface: build its `beet-ui.wasm`, then each case
 # in a terminal, on pixels and in a tab keeping its records in the browser's storage.
 test-records-browser *args:
@@ -1028,6 +1050,9 @@ build-wasm-thin: (build-runtimes "tests/thin")
 # The counter fixture's runtime, its features derived from its documents and its
 # size held to the budget it declares.
 build-wasm-counter: (build-runtimes "tests/counter")
+
+# The shell fixture's runtime.
+build-wasm-shell: (build-runtimes "tests/shell")
 
 # beet.org's runtimes: `beet-site`, the editor middle with the embedded
 # JavaScript engine, so the site's scripts run in the one engine its build

@@ -105,9 +105,10 @@ pub struct OnWebSocketUpgrade {
 /// ends with it.
 #[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
 #[derive(Clone)]
-pub struct SocketAdopter(
-	Arc<dyn Send + Sync + Fn(Socket) -> SocketAdopterFuture>,
-);
+pub struct SocketAdopter {
+	adopt: Arc<dyn Send + Sync + Fn(Socket) -> SocketAdopterFuture>,
+	max_message: Option<usize>,
+}
 
 /// What a [`SocketAdopter`] runs, on one thread.
 #[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
@@ -122,8 +123,23 @@ impl SocketAdopter {
 	where
 		Fut: 'static + Future<Output = Result>,
 	{
-		Self(Arc::new(move |socket| Box::pin(adopt(socket))))
+		Self {
+			adopt: Arc::new(move |socket| Box::pin(adopt(socket))),
+			max_message: None,
+		}
 	}
+
+	/// Take no message longer than `bytes`, one ending the connection before
+	/// it is held whole: what a route reading a stranger's messages declares.
+	/// The bound is the websocket implementation's own, 64 MiB, unless given.
+	pub fn with_max_message(mut self, bytes: usize) -> Self {
+		self.max_message = Some(bytes);
+		self
+	}
+
+	/// The most bytes a message to it may be, `None` for the implementation's
+	/// own bound.
+	pub(crate) fn max_message(&self) -> Option<usize> { self.max_message }
 }
 
 impl Socket {
@@ -136,7 +152,7 @@ impl Socket {
 		adopter: Option<SocketAdopter>,
 	) -> Result {
 		match adopter {
-			Some(SocketAdopter(adopt)) => adopt(self).await,
+			Some(adopter) => (adopter.adopt)(self).await,
 			None => {
 				world
 					.with(move |world: &mut World| {

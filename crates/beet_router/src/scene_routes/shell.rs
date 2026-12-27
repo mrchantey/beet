@@ -4,6 +4,23 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_ui::prelude::*;
 
+/// The runtime's own shell (`<Shell/>`), what its programs run in and are shown
+/// by (`<PtyView/>`), and in a browser's tab those of the runtime that served it.
+#[derive(Default)]
+pub struct ShellPlugin;
+
+impl Plugin for ShellPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<(PtyReplicaPlugin, Shell)>();
+		// a tab works those of the runtime that served it
+		#[cfg(target_arch = "wasm32")]
+		app.add_systems(Update, ShellAttach::follow_from_tab);
+		// held by a runtime of their own, which outlives those showing it
+		#[cfg(unix)]
+		app.install_types::<PtyHolderPlugin>();
+	}
+}
+
 /// A shell of the runtime's machine, or of the environment it is declared
 /// beneath, as routes: the one way a runtime has one, declared by its entry
 /// and never implied.
@@ -22,6 +39,7 @@ use beet_ui::prelude::*;
 /// | `shell/resize/<key>?cols=100&rows=30` | gives its terminal a size |
 /// | `shell/end/<key>` | ends its program and every job it started |
 /// | `shell/end-all` | ends every one whoever's it is, for the process's own person alone |
+/// | `shell/attach` | a browser's websocket to those the caller owns ([`ShellAttach`]) |
 ///
 /// Each opened is a [`PtySession`], which leaving a `read` never ends, nor
 /// does the runtime stopping: what holds it is a runtime of its own, one for
@@ -43,16 +61,32 @@ use beet_ui::prelude::*;
 ///
 /// One with a `page` is what a workspace opens in a pane ([`PaneOpener`]).
 ///
+/// In a browser's tab the same page and the same routes work the shells of the
+/// runtime that served it, each a replica there ([`PtyReplica`]) told over
+/// `shell/attach`: closing the tab ends none, and another browser takes it up
+/// where it stands. A tab whose network went says so and dials again.
+///
+/// ```bsx
+/// <Route path="shell"><Shell open="this-machine" page="/terminal"/></Route>
+/// ```
+///
 /// **Whoever holds a shell holds all its machine's user does**,
 /// so who may is refused by default:
 ///
 /// - `open` says who, in the words a collection grants a verb, ie
-///   `role:admin` or `members`. With none said it is the [`SoleUser`] of the
-///   process, and nobody where it serves anyone else.
+///   `role:admin` or `members`, an account proving itself by a token its PDS
+///   signs. With none said it is the [`SoleUser`] of the process, and nobody
+///   where it serves anyone else.
+/// - `this-machine` among them is a browser on the machine itself, at
+///   `localhost`, taken for the process's own person. It is for a machine of
+///   one person's with nothing forwarding to it, since another's program on it
+///   passes for them ([`OpenedTo::THIS_MACHINE`]).
 /// - A session answers its owner alone, whoever opened it. Another's key is
 ///   a `404`, the same as one that never was.
 /// - Every route asks who the caller is as `open` does, so one whose role was
-///   taken works a session of theirs no longer.
+///   taken works a session of theirs no longer. One attached is asked for
+///   again every ten seconds, and what is read of a group's members is kept
+///   for up to a few minutes where its host tells nothing of a change.
 ///
 /// A caller is who an in-world exchange carries in its extensions
 /// ([`Caller`]), else the sole user, else anonymous, who holds no session. A
@@ -60,7 +94,7 @@ use beet_ui::prelude::*;
 #[template]
 pub fn Shell(
 	/// Who may open one, comma separated: `signed-in`, `members`,
-	/// `role:<name>`, `action:<path>` or `nobody`.
+	/// `role:<name>`, `action:<path>`, `this-machine` or `nobody`.
 	#[prop(default)]
 	open: Option<SmolStr>,
 	/// The program, the user's own shell (`$SHELL`) unless given.
@@ -116,7 +150,8 @@ pub fn Shell(
 		(PathPartial::new("write"), ShellWrite, shell.clone()),
 		(PathPartial::new("resize"), ShellResize, shell.clone()),
 		(PathPartial::new("end"), ShellEnd, shell.clone()),
-		(PathPartial::new("end-all"), ShellEndAll, shell),
+		(PathPartial::new("end-all"), ShellEndAll, shell.clone()),
+		(PathPartial::new("attach"), ShellAttach, shell),
 	]
 	.xok()
 }
@@ -141,9 +176,9 @@ pub enum ShellHeld {
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_add = follow_holder)]
-struct ShellDecl {
+pub(super) struct ShellDecl {
 	/// Who may open one beside the process's own person.
-	opened_to: OpenedTo,
+	pub(super) opened_to: OpenedTo,
 	command: Option<SmolStr>,
 	args: Vec<SmolStr>,
 	cwd: Option<AbsPath>,
@@ -187,7 +222,10 @@ impl ShellDecl {
 	}
 
 	/// Whoever sends `request` to `route`, as [`OpenedTo::admit`] says.
-	async fn admit(route: &AsyncEntity, request: &Request) -> Result<Caller> {
+	pub(super) async fn admit(
+		route: &AsyncEntity,
+		request: &Request,
+	) -> Result<Caller> {
 		route
 			.get::<Self, _>(|shell| shell.opened_to.clone())
 			.await?
@@ -223,22 +261,42 @@ impl ShellDecl {
 	/// ## Errors
 	/// Errors with a `503` where what holds them does not answer, or is of
 	/// another version, naming those of `caller`'s it keeps.
-	async fn ready(route: &AsyncEntity, caller: &Caller) -> Result {
+	pub(super) async fn ready(route: &AsyncEntity, caller: &Caller) -> Result {
+		if let Some(link) = Self::link(route).await? {
+			return link.ready(caller).await.map_err(Self::unavailable);
+		}
 		#[cfg(unix)]
 		if route.get::<Self, _>(|shell| shell.held).await? != ShellHeld::Runtime
 		{
-			PtyHolderLink::ready(route.world(), caller).await.map_err(
-				|err| {
-					HttpError::new(
-						StatusCode::SERVICE_UNAVAILABLE,
-						err.to_string().trim(),
-					)
-				},
-			)?;
+			PtyHolderLink::ready(route.world(), caller)
+				.await
+				.map_err(Self::unavailable)?;
 		}
-		#[cfg(not(unix))]
-		let _ = (route, caller);
 		OK
+	}
+
+	/// The `503` of sessions whose holder cannot be asked.
+	fn unavailable(err: BevyError) -> BevyError {
+		HttpError::new(StatusCode::SERVICE_UNAVAILABLE, err.to_string().trim())
+			.into()
+	}
+
+	/// The way to the runtime that has the sessions of the shell `route` is of,
+	/// where this is a tab it served ([`ShellAttach`]).
+	async fn link(route: &AsyncEntity) -> Result<Option<PtySessionLink>> {
+		route
+			.with_state::<(Query<&ChildOf>, Query<&Children>, Query<&PtySessionLink>), _>(
+				|route, (parents, children, links)| {
+					let shell = parents.get(route).ok()?.parent();
+					children
+						.get(shell)
+						.ok()?
+						.iter()
+						.find_map(|route| links.get(route).ok())
+						.cloned()
+				},
+			)
+			.await
 	}
 
 	/// Starts a session of `caller`'s on a terminal of `size` where this keeps
@@ -246,12 +304,24 @@ impl ShellDecl {
 	///
 	/// ## Errors
 	/// Errors where its program does not start.
-	async fn spawn(
+	pub(super) async fn spawn(
 		self,
 		route: &AsyncEntity,
 		caller: Caller,
 		size: PtySize,
 	) -> Result<PtySessionKey> {
+		if let Some(link) = Self::link(route).await? {
+			return link.start(route.world(), size).await;
+		}
+		// a tab runs none of its own
+		#[cfg(target_arch = "wasm32")]
+		if js_runtime::environment().is_browser() {
+			return Err(HttpError::new(
+				StatusCode::UNAUTHORIZED,
+				"nobody who may use this shell is signed in here",
+			)
+			.into());
+		}
 		let process = self.process();
 		let command = process.command().clone();
 		match self.held {
@@ -479,6 +549,11 @@ pub async fn ShellEndAll(cx: ActionContext<Request>) -> Result<Response> {
 	OpenedTo::default().admit(&cx.caller, &cx.input).await?;
 	let held = cx.caller.get::<ShellDecl, _>(|shell| shell.held).await?;
 	let world = cx.caller.world();
+	if ShellDecl::link(&cx.caller).await?.is_some() {
+		// every one a tab has is its user's
+		PtySession::end_all(world).await?;
+		return Response::ok().xok();
+	}
 	match held {
 		ShellHeld::Runtime => PtySession::end_all(world).await?,
 		_ => {
@@ -529,6 +604,21 @@ mod test {
 				func(world.entity(router)).await
 			})
 			.await;
+	}
+
+	/// A runtime whose features are read off its documents is built with the
+	/// shell they declare and the view they show it by.
+	#[beet_core::test]
+	fn is_needed_by_what_names_it() {
+		let world = RouterPlugin::world();
+		let registry = world.resource::<AppTypeRegistry>().read();
+		for type_id in [
+			core::any::TypeId::of::<Shell>(),
+			core::any::TypeId::of::<beet_ui::prelude::PtyView>(),
+		] {
+			ReflectCargoFeature::feature_of(&registry, type_id)
+				.xpect_eq(Some("shell"));
+		}
 	}
 
 	/// The answer of `path` to `caller`, who sends `body`.

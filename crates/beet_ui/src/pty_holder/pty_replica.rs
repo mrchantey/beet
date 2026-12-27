@@ -31,6 +31,72 @@ pub struct PtyReplica {
 	seen: u64,
 }
 
+/// On a [`PtyReplica`] whose connection was cut, until another is told of it:
+/// what it shows is how things stood then, and what is typed waits.
+///
+/// Each view of it carries [`View::CUT_OFF`] meanwhile, whoever is at one being
+/// told as the connection goes.
+#[derive(Debug, Default, Clone, Component)]
+pub struct PtyReplicaCut;
+
+impl PtyReplicaCut {
+	/// Observer: the views of a replica cut off say so.
+	pub(super) fn tell_cut(
+		ev: On<Insert<PtyReplicaCut>>,
+		views: Query<&SubjectRefs>,
+		surfaces: SurfaceQuery,
+		mut commands: Commands,
+	) {
+		for view in views.get(ev.entity).into_iter().flat_map(SubjectRefs::iter)
+		{
+			ElementStateMap::queue_set(
+				&mut commands.entity(view),
+				View::CUT_OFF,
+				true,
+			);
+			if let Some(surface) = surfaces.surface_of(view) {
+				Toast::show(
+					&mut commands,
+					surface,
+					"Connection lost, trying again",
+				);
+			}
+		}
+	}
+
+	/// Observer: the views of a replica connected again say nothing of it.
+	pub(super) fn tell_connected(
+		ev: On<Remove<PtyReplicaCut>>,
+		views: Query<&SubjectRefs>,
+		mut commands: Commands,
+	) {
+		for view in views.get(ev.entity).into_iter().flat_map(SubjectRefs::iter)
+		{
+			ElementStateMap::queue_set(
+				&mut commands.entity(view),
+				View::CUT_OFF,
+				false,
+			);
+		}
+	}
+
+	/// Observer: a view shown a subject says whether it is cut off.
+	pub(super) fn tell_shown(
+		ev: On<Insert<SubjectRef>>,
+		views: Query<&SubjectRef>,
+		cut: Query<(), With<PtyReplicaCut>>,
+		mut commands: Commands,
+	) {
+		if let Ok(subject) = views.get(ev.entity) {
+			ElementStateMap::queue_set(
+				&mut commands.entity(ev.entity),
+				View::CUT_OFF,
+				cut.contains(subject.subject()),
+			);
+		}
+	}
+}
+
 /// What a replica passes on to the holder.
 enum ReplicaAsk {
 	/// Said, a connection cut meanwhile told how things then stand instead.
@@ -195,7 +261,17 @@ impl ReplicaFeed {
 		let told = loop {
 			match self.attach().await {
 				Ok(Detached::HungUp { was_told: true }) => {}
+				Ok(Detached::HungUp { was_told: false })
+					if self.dial.redials() =>
+				{
+					AsyncSpawner::idle(time_ext::sleep(HolderDial::REDIAL))
+						.await;
+				}
 				told => break told,
+			}
+			// said for as long as nobody answers
+			if let Some(replica) = self.replica {
+				self.world.entity(replica).insert(PtyReplicaCut).await.ok();
 			}
 		};
 		// typed to and asked no more, whatever was asked over with it
@@ -236,9 +312,13 @@ impl ReplicaFeed {
 		}]);
 		self.world
 			.entity(replica)
-			.insert(PtySessionState::Ended {
-				exit,
-				ended: Timestamp::now(),
+			.with(move |mut replica| {
+				replica.remove::<PtyReplicaCut>().insert(
+					PtySessionState::Ended {
+						exit,
+						ended: Timestamp::now(),
+					},
+				);
 			})
 			.await
 			.ok();
@@ -322,6 +402,15 @@ impl ReplicaFeed {
 			while let Some(told) =
 				AsyncSpawner::idle(read.next::<AttachedEvent>()).await?
 			{
+				if !was_told && let Some(replica) = self.replica {
+					self.world
+						.entity(replica)
+						.with(|mut replica| {
+							replica.remove::<PtyReplicaCut>();
+						})
+						.await
+						.ok();
+				}
 				was_told = true;
 				if self.take(told).await? {
 					return true.xok();
@@ -410,6 +499,7 @@ impl ReplicaFeed {
 			self.world.clone(),
 			self.dial.clone(),
 			self.held.clone(),
+			self.id,
 		);
 		let entity = self
 			.world
@@ -530,11 +620,13 @@ impl ReplicaFeed {
 		world: AsyncWorld,
 		dial: HolderDial,
 		held: HeldPtySession,
+		replica: Tid,
 	) -> impl 'static + Send + FnOnce(PtyWriteReceiver) -> SendBoxedFuture<()>
 	{
 		let ask = HolderAsk::Write {
 			key: held.key,
 			caller: held.owner,
+			replica: Some(replica),
 		};
 		move |typed: PtyWriteReceiver| {
 			Box::pin(async move {
@@ -572,21 +664,33 @@ impl ReplicaFeed {
 			mut read,
 			mut write,
 		} = lines;
-		let (sent, unanswered) = async_channel::unbounded::<PtyAnswer>();
+		// each line's, one typed in several answered by its last
+		let (sent, unanswered) =
+			async_channel::unbounded::<Option<PtyAnswer>>();
 		let cut_off = unanswered.clone();
 		let sending = async move {
 			let mut next = Some(first);
 			while let Some(PtyWrite { bytes, answer }) = next {
-				sent.try_send(answer).ok();
-				write.send(&WrittenBytes(bytes)).await?;
+				let mut rest = bytes;
+				while rest.len() > WrittenBytes::MOST {
+					sent.try_send(None).ok();
+					write
+						.send(&WrittenBytes(rest.split_to(WrittenBytes::MOST)))
+						.await?;
+				}
+				sent.try_send(Some(answer)).ok();
+				write.send(&WrittenBytes(rest)).await?;
 				next = typed.next().await;
 			}
 			OK
 		};
 		let answering = async move {
-			while let Some(answer) = read.next::<HolderAnswer<()>>().await? {
-				if let Ok(write) = unanswered.recv().await {
-					write.tell(answer);
+			// why part of the write being answered was not typed
+			let mut refused = None;
+			while let Some(typed) = read.next::<HolderAnswer<()>>().await? {
+				refused = refused.or(typed.err());
+				if let Ok(Some(write)) = unanswered.recv().await {
+					write.tell(refused.take().map(Err).unwrap_or(Ok(())));
 				}
 			}
 			bevybail!("the PTY sessions' holder hung up")
@@ -599,6 +703,7 @@ impl ReplicaFeed {
 		// typed over again they might be typed twice, so whoever typed them is
 		// told instead
 		while let Ok(answer) = cut_off.try_recv() {
+			let Some(answer) = answer else { continue };
 			answer.tell(Err(format!(
 				"{}, so whether it was typed is not known",
 				reason.trim()

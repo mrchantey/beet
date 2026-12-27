@@ -591,3 +591,17 @@ async fn draws_a_terminals_glyphs_in_pixels() {
 		bench.picture().xpect_file_snapshot_as(name);
 	}
 }
+
+/// A page showing a terminal boots a runtime, which it is static without.
+#[cfg(feature = "serde")]
+#[beet_core::test]
+fn needs_a_runtime_in_its_page() {
+	let world = PtyViewPlugin::world();
+	world
+		.resource::<AppTypeRegistry>()
+		.read()
+		.get_type_data::<ReflectNeedsRuntime>(core::any::TypeId::of::<View>())
+		.unwrap()
+		.need(&View::default())
+		.xpect_eq(RuntimeNeed::full(BootPolicy::Immediate));
+}

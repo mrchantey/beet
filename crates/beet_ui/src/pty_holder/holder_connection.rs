@@ -10,14 +10,14 @@ use std::sync::Arc;
 /// for one, a JSON value a line ([`json_lines_ext`]).
 ///
 /// It is two channels of lines, so whatever carries text both ways carries it:
-/// a unix socket, a websocket's messages, or [a pair](Self::pair) in one
+/// a unix socket, a [websocket](Self::carry_socket)'s messages, or [a pair](Self::pair) in one
 /// process. What carries it holds the other end, reads no line before the last
 /// is taken, and hangs up once this end's writer is gone and all it sent is
 /// written.
 ///
-/// It is no `Socket`, whose halves stay on one thread and whose writer is not
-/// told that the other end hung up, which is how either end here learns that
-/// the other is gone.
+/// It is no [`Socket`] itself, whose halves stay on one thread and whose writer
+/// is not told that the other end hung up, which is how either end here learns
+/// that the other is gone.
 pub struct HolderConnection {
 	/// What the other end says.
 	pub read: HolderReader,
@@ -95,7 +95,10 @@ impl HolderWriter {
 /// Opens a [`HolderConnection`] to one holder, as often as it is asked to: one
 /// connection asks one thing.
 #[derive(Clone)]
-pub struct HolderDial(Arc<DialFn>);
+pub struct HolderDial {
+	open: Arc<DialFn>,
+	redials: bool,
+}
 
 /// Dials a holder for the world asking.
 type DialFn = dyn 'static
@@ -106,6 +109,8 @@ type DialFn = dyn 'static
 impl HolderDial {
 	/// How long a holder reached is given to say what it is.
 	pub const ANSWER: Duration = Duration::from_secs(5);
+	/// How long after a connection that told nothing the next is opened.
+	pub(super) const REDIAL: Duration = Duration::from_millis(250);
 
 	/// Opens each by `dial`, handed the world asking, `None` where there is no
 	/// holder.
@@ -119,8 +124,23 @@ impl HolderDial {
 	where
 		Fut: 'static + Send + Future<Output = Result<Option<HolderConnection>>>,
 	{
-		Self(Arc::new(move |world| Box::pin(dial(world))))
+		Self {
+			open: Arc::new(move |world| Box::pin(dial(world))),
+			redials: false,
+		}
 	}
+
+	/// Whatever hangs up without a word is dialed again, and only what `dial`
+	/// errors with is the end of a replica: over a network, which goes without
+	/// anything having ended.
+	pub fn with_redials(mut self) -> Self {
+		self.redials = true;
+		self
+	}
+
+	/// Whether a connection cut is a network's doing, see
+	/// [`with_redials`](Self::with_redials).
+	pub(super) fn redials(&self) -> bool { self.redials }
 
 	/// Opens one, `None` where there is no holder.
 	///
@@ -130,7 +150,7 @@ impl HolderDial {
 		&self,
 		world: &AsyncWorld,
 	) -> Result<Option<HolderConnection>> {
-		(self.0)(world.clone()).await
+		(self.open)(world.clone()).await
 	}
 
 	/// Opens one whose holder has said what it is, whatever its version.
@@ -150,6 +170,9 @@ impl HolderDial {
 		)
 		.await
 		else {
+			if self.redials {
+				return None.xok();
+			}
 			bevybail!("the PTY sessions' holder does not answer");
 		};
 		// one hanging up without a word is stopping
