@@ -94,11 +94,19 @@ pub(crate) struct ControlRouter<'w, 's> {
 			&'static ControlOf,
 		),
 	>,
-	#[cfg(feature = "keyboard")]
+	#[cfg(any(
+		feature = "keyboard",
+		all(target_arch = "wasm32", feature = "style", feature = "serde")
+	))]
 	names: Query<'w, 's, &'static Control>,
-	#[cfg(feature = "keyboard")]
+	#[cfg(any(
+		feature = "keyboard",
+		all(target_arch = "wasm32", feature = "style", feature = "serde")
+	))]
 	boards: Query<'w, 's, &'static Controls>,
 	claims: Query<'w, 's, &'static Claims>,
+	#[cfg(all(feature = "views", feature = "keyboard"))]
+	keepers: Query<'w, 's, (), With<KeepsClaims>>,
 	focused: Query<'w, 's, Entity, With<Focus>>,
 	surfaces: SurfaceQuery<'w, 's>,
 	pages: Query<'w, 's, &'static SurfaceRefs>,
@@ -107,7 +115,10 @@ pub(crate) struct ControlRouter<'w, 's> {
 
 impl ControlRouter<'_, '_> {
 	/// The control of `surface` named `name`, `None` where no claim names it.
-	#[cfg(feature = "keyboard")]
+	#[cfg(any(
+		feature = "keyboard",
+		all(target_arch = "wasm32", feature = "style", feature = "serde")
+	))]
 	pub fn named(&self, surface: Entity, name: &str) -> Option<Entity> {
 		self.boards.get(surface).ok()?.iter().find(|control| {
 			self.names
@@ -135,9 +146,10 @@ impl ControlRouter<'_, '_> {
 	}
 
 	/// Whether a press of `control`, over its `previous` value, goes to a
-	/// claim declared on `view`, one its document keeps from its subject. A
-	/// page root's defaults are declared on no element, and activating a view
-	/// means nothing to one holding the lease, so neither is.
+	/// claim its document keeps from the subject of `view`: one declared on it,
+	/// or on an ancestor that [`KeepsClaims`]. A page root's defaults are
+	/// declared on no element, and activating a view means nothing to one
+	/// holding the lease, so neither is.
 	#[cfg(all(feature = "views", feature = "keyboard"))]
 	pub fn is_kept(
 		&self,
@@ -145,14 +157,20 @@ impl ControlRouter<'_, '_> {
 		control: Entity,
 		previous: f32,
 	) -> bool {
-		let Some(winner) = self
-			.winner(control, previous, 1.)
-			.filter(|winner| winner.entity == view)
+		let Some(winner) =
+			self.winner(control, previous, 1.).filter(|winner| {
+				winner.entity == view
+					|| self.keepers.contains(winner.entity)
+						&& self
+							.tree
+							.iter_ancestors_inclusive(view)
+							.any(|ancestor| ancestor == winner.entity)
+			})
 		else {
 			return false;
 		};
 		winner.intent != TokenKey::of::<Activate>()
-			&& self.claims.get(view).is_ok_and(|claims| {
+			&& self.claims.get(winner.entity).is_ok_and(|claims| {
 				claims.iter().any(|claim| {
 					claim.control == control
 						&& claim.intent == winner.intent

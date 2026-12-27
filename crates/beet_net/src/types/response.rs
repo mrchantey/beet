@@ -395,6 +395,25 @@ impl Response {
 		http::Response::from_parts(http_parts, bytes).xok()
 	}
 
+	/// Where a redirect leads, as authored, so a relative one resolves against
+	/// the url that redirected. `None` where this redirects nowhere.
+	///
+	/// # Errors
+	/// Errors where a redirect names no `Location`, or one that is no header
+	/// text.
+	pub fn redirect_location(&self) -> Result<Option<Url>> {
+		if !self.status().is_redirect_location() {
+			return Ok(None);
+		}
+		self.parts
+			.headers
+			.get::<header::Location>()
+			.ok_or_else(|| bevyhow!("a {} with no `Location`", self.status()))??
+			.xmap(Url::coerce)
+			.xsome()
+			.xok()
+	}
+
 	/// Convert a response that completed but may have returned a non-2xx status code into a result,
 	/// returning an error if the status code is not successful 2xx.
 	pub async fn into_result(self) -> Result<Self, HttpError> {

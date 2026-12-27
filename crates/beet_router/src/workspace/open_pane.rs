@@ -177,9 +177,6 @@ struct OpenedPage {
 }
 
 impl OpenedPage {
-	/// The most redirects followed.
-	const REDIRECT_LIMIT: usize = 8;
-
 	/// What a user pressed to open `route`, itself where nothing is served
 	/// there.
 	async fn label(container: &AsyncEntity, route: SmolStr) -> SmolStr {
@@ -190,7 +187,7 @@ impl OpenedPage {
 		};
 		container
 			.with_state::<PaneRouteQuery, _>(move |_, routes| {
-				routes.label(node.entity)
+				routes.label(&node)
 			})
 			.await
 			.unwrap_or(route)
@@ -208,8 +205,10 @@ impl OpenedPage {
 		route: SmolStr,
 		title: SmolStr,
 	) -> Result<Self> {
-		let mut url = Url::coerce(&route).with_rooted(true);
-		for hop in 0..=Self::REDIRECT_LIMIT {
+		let mut redirects =
+			RedirectChain::new(Url::coerce(&route).with_rooted(true));
+		loop {
+			let url = redirects.url().clone();
 			let node =
 				LivePage::find_served_route(container, url.path().to_vec())
 					.await?
@@ -218,13 +217,16 @@ impl OpenedPage {
 				return Self {
 					title,
 					page: url.to_string().into(),
-					opener: (hop > 0).then(|| route.clone()),
+					opener: redirects.has_followed().then(|| route.clone()),
 					key: Self::key_of(&node, &url)?,
 				}
 				.xok();
 			}
 			// a page redirected to is read, whatever asked for it
-			let method = node.method.filter(|_| hop == 0).unwrap_or_default();
+			let method = node
+				.method
+				.filter(|_| !redirects.has_followed())
+				.unwrap_or_default();
 			let mut request = Request::new(method, url.clone());
 			request.extensions.insert(caller.clone());
 			if let Some(surface) = surface {
@@ -237,29 +239,16 @@ impl OpenedPage {
 				.await??;
 			let response =
 				container.world().entity(router).exchange(request).await;
-			if !response.status().is_redirect_location() {
+			let Some(location) = response.redirect_location()? else {
 				let response = response.into_result().await?;
 				bevybail!(
 					"`{url}` answered {}, where opening a pane takes a page or a \
 					 redirect to one",
 					response.status()
 				);
-			}
-			let location =
-				response
-					.parts
-					.headers
-					.get::<header::Location>()
-					.ok_or_else(|| bevyhow!("`{url}` redirects nowhere"))??;
-			url = url.join(Url::coerce(location));
-			if url.authority().is_some() {
-				bevybail!("`{route}` leads out of this runtime, to `{url}`");
-			}
+			};
+			redirects.follow(location)?;
 		}
-		bevybail!(
-			"`{route}` redirected more than {} times",
-			Self::REDIRECT_LIMIT
-		)
 	}
 
 	/// The key `url` gives the last dynamic segment of `node`'s path, `None`

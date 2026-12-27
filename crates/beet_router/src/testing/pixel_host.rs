@@ -329,6 +329,8 @@ impl PixelSurface {
 			Key::ArrowDown => KeyCode::ArrowDown,
 			Key::ArrowLeft => KeyCode::ArrowLeft,
 			Key::ArrowRight => KeyCode::ArrowRight,
+			Key::PageUp => KeyCode::PageUp,
+			Key::PageDown => KeyCode::PageDown,
 			Key::Shift => KeyCode::ShiftLeft,
 			Key::Control => KeyCode::ControlLeft,
 			Key::Alt => KeyCode::AltLeft,

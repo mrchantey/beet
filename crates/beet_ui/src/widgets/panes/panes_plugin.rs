@@ -11,7 +11,7 @@ pub struct PanesPlugin;
 
 impl Plugin for PanesPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(PaneIntentPlugin, ViewPlugin)>()
+		app.install_types::<(PaneIntentPlugin, PaneKeys, ViewPlugin)>()
 			.register_type::<Panes>()
 			.register_type::<Pane>()
 			.register_type::<PaneTabs>()
@@ -50,6 +50,15 @@ impl Plugin for PanesPlugin {
 					.run_if(any_with_component::<ClosedPanes>)
 					.after(RecordSyncSet::Seed),
 			);
+		// a browser lays out its own page, so parses no tree each frame
+		#[cfg(target_arch = "wasm32")]
+		app.add_systems(
+			PostUpdate,
+			pane::focus_panes
+				.after(ShowSubjectsSet)
+				.before(DomRenderSet)
+				.run_if(any_with_component::<FocusPane>),
+		);
 		app.world_mut()
 			.global_mut()
 			.get_or_init::<RuleSet>()

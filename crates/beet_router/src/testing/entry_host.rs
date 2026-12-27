@@ -158,17 +158,7 @@ impl<S: PaintedSurface> EntryHost<S> {
 			)
 			.unwrap()
 			.unwrap();
-		let host = app
-			.world_mut()
-			.spawn((
-				S::bundle(size),
-				// whoever is at the process's own surface runs it
-				SurfaceCaller(Caller::Package),
-				// the session's own, as a served surface carries it
-				SessionTheme::surface(default()),
-				Navigator::in_world(router, "/"),
-			))
-			.id();
+		let host = Self::open_surface(app.world_mut(), router, size);
 		app.update();
 		Self {
 			app,
@@ -180,6 +170,31 @@ impl<S: PaintedSurface> EntryHost<S> {
 			plugin,
 			surface: PhantomData,
 		}
+	}
+
+	/// Another surface of whoever is at the first, on the home page: a second
+	/// terminal or window of one runtime. What the host does and reads is of
+	/// the surface [`host`](Self::host) names, so a case works this one by
+	/// naming it.
+	pub async fn open_another(&mut self) -> Entity {
+		let surface =
+			Self::open_surface(self.app.world_mut(), self.router, self.size);
+		self.settle_tasks().await;
+		surface
+	}
+
+	/// A surface at a viewport of `size` on the home page of `router`.
+	fn open_surface(world: &mut World, router: Entity, size: UVec2) -> Entity {
+		world
+			.spawn((
+				S::bundle(size),
+				// whoever is at the process's own surface runs it
+				SurfaceCaller(Caller::Package),
+				// the session's own, as a served surface carries it
+				SessionTheme::surface(default()),
+				Navigator::in_world(router, "/"),
+			))
+			.id()
 	}
 
 	/// What was painted, for a failure to print.

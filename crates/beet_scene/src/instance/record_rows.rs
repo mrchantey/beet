@@ -1267,7 +1267,8 @@ impl RecordRows {
 	}
 
 	/// Create the record a [`CreateRecord`] asks for, then list its
-	/// collection again, opening the record in a list the subject acts on.
+	/// collection again, opening the record in a list the subject acts on
+	/// unless that shows [`ContentRows`].
 	pub(crate) fn create(ev: On<CreateRecord>, mut commands: Commands) {
 		let CreateRecord {
 			entity,
@@ -1296,7 +1297,9 @@ impl RecordRows {
 						.world()
 						.with(move |world: &mut World| {
 							Self::empty_field(world, field);
-							if let Some(list) = list {
+							if let Some(list) = list.filter(|list| {
+								world.get::<ContentRows>(*list).is_none()
+							}) {
 								world
 									.entity_mut(list)
 									.insert(OpenEntry(RowEntry::Record(key)));
@@ -1405,7 +1408,8 @@ impl RecordRows {
 	/// Delete the named record a [`DeleteRecord`] reaches, then list its
 	/// collection again, which despawns its row: announced as
 	/// [`RecordDeleted`], with what a create undoing it needs, from the list
-	/// it was asked within, as a control in the row despawns with it.
+	/// it was asked within, as a control in the row despawns with it, unless
+	/// that shows [`ContentRows`].
 	pub(crate) fn delete(ev: On<DeleteRecord>, mut commands: Commands) {
 		let subject = ev.entity;
 		commands.queue(move |world: &mut World| -> Result {
@@ -1433,7 +1437,9 @@ impl RecordRows {
 						.world()
 						.with(move |world: &mut World| {
 							Self::list_all(world, &collection);
-							if let Some(value) = value {
+							if let Some(value) = value
+								&& world.get::<ContentRows>(announcer).is_none()
+							{
 								world.trigger(RecordDeleted {
 									entity: announcer,
 									collection,
@@ -2484,6 +2490,37 @@ mod test {
 			.trigger(|entity| DeleteRecord { entity });
 		settle(&mut world).await;
 		rows(&mut world).len().xpect_eq(3);
+	}
+
+	/// A list whose rows are its page's own content opens none it creates and
+	/// announces none it deletes.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn content_rows_are_neither_opened_nor_announced() {
+		let device = Device::default();
+		let mut world = boot_swatches(&device).await;
+		let deleted = Store::<Vec<RecordDeleted>>::default();
+		world.add_observer(move |ev: On<RecordDeleted>| {
+			deleted.push(ev.event().clone());
+		});
+		let list = list(&mut world);
+		world
+			.entity_mut(list)
+			.insert(ContentRows)
+			.trigger(|entity| CreateRecord {
+				entity,
+				collection: Nsid::parse(SWATCH).unwrap(),
+				value: value!({ "hue": "pink", "size": 3 }),
+				key: Some(Rkey::parse("coral").unwrap()),
+			});
+		settle(&mut world).await;
+		let coral = row(&mut world, "coral");
+		world.entity(coral).contains::<OpenRow>().xpect_false();
+		world
+			.entity_mut(coral)
+			.trigger(|entity| DeleteRecord { entity });
+		settle(&mut world).await;
+		rows(&mut world).len().xpect_eq(2);
+		deleted.get().len().xpect_eq(0);
 	}
 
 	/// REGRESSION: a delete ran on the row it deletes, so another listing

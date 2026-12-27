@@ -36,26 +36,23 @@
 //! about it, in place of its [`WithSubject`]. After its [`PaneBody`] that is a
 //! `Tab` from where its user was left.
 //!
-//! | Keys | Intent | Does |
-//! | --- | --- | --- |
-//! | `Alt` and an arrow | `focus-pane-left` and so on | focuses the pane beside it |
-//! | `Shift+Alt` and an arrow | `resize-pane-left` and so on | moves its right or lower edge |
-//! | `Control+Alt` and an arrow | `move-pane-left` and so on | moves it, joining the column beside it where it is alone in its own |
-//! | `Alt+PageDown`, `Alt+PageUp` | `next-pane-tab`, `previous-pane-tab` | shows another tab of its column |
-//! | `Alt+T` | `toggle-pane-tabs` | makes its column tabs, or a stack again |
-//! | `Alt+W` | `close-pane` | closes it, never ending a subject it shows |
-//! | `Shift+Alt+W` | `end-pane-subject` | ends the subject it shows, never closing it |
-//! | `Alt+O` | `focus-pane-menu` | focuses the page's [`PaneMenu`] |
+//! Every intent, what it does and the keys meaning it are declared in
+//! `pane_intents.rs`, and a page lists them with [`PaneKeys`]. Each is a claim
+//! like any other, declared on [`Panes`], which keeps it from a subject typed
+//! into beneath it ([`KeepsClaims`](crate::prelude::KeepsClaims)), and remapped
+//! by a rule:
 //!
-//! Each is a claim like any other, declared on [`Panes`] and on every
-//! [`View`](crate::prelude::View) in one, which keeps it from the subject
-//! typed into, and remapped by a rule.
+//! ```bsx
+//! <Rule class="panes" close-pane="Alt+KeyQ"/>
+//! ```
 mod arrange;
 pub use arrange::*;
 mod pane;
 pub use pane::*;
 mod pane_intents;
 pub use pane_intents::*;
+mod pane_keys;
+pub use pane_keys::*;
 mod pane_op;
 pub use pane_op::*;
 mod pane_subject;
