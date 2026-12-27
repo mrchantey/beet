@@ -2,7 +2,8 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// A single targeted text replacement.
-#[derive(Debug, Clone, Reflect, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Reflect)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TextEdit {
 	/// Exact text to find. Must match a unique region of the original file.
 	pub old_text: String,
@@ -11,7 +12,8 @@ pub struct TextEdit {
 }
 
 /// The props for editing text in a blob.
-#[derive(Debug, Clone, Reflect, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Reflect)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EditTextProps {
 	/// Path to the file to edit.
 	pub path: FwdPath,

@@ -2,7 +2,8 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// The props for removing a blob from a store.
-#[derive(Debug, Clone, Reflect, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Reflect)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct RemoveBlobProps {
 	/// Path to the blob to remove.
 	pub path: FwdPath,

@@ -5,7 +5,8 @@ const DEFAULT_MAX_LINES: usize = 2000;
 const DEFAULT_MAX_BYTES: usize = 50 * 1024; // 50KB
 
 /// The props for reading a blob from a store.
-#[derive(Debug, Clone, Reflect, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Reflect)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ReadBlobProps {
 	/// Path to the blob to read.
 	pub path: FwdPath,

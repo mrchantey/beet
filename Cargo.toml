@@ -492,10 +492,10 @@ background = ["atproto", "beet_net?/background", "beet_router?/background"]
 # QR rendering in the terminal, so `vault backup --qr` prints an identity's
 # backup for paper (`beet_net/qrcode`); the cli's png command adds `image`.
 qrcode = ["beet_net?/qrcode"]
-testing = ["beet_core/testing", "beet_net?/testing", "beet_ui?/testing", "beet_router?/testing", "beet_browser?/testing"]
+testing = ["std", "beet_core/testing", "beet_net?/testing", "beet_ui?/testing", "beet_router?/testing", "beet_browser?/testing"]
 # no_std test runner for bare-metal consumers (eg the esp32 firmware): the beet
 # harness registering via `linkme` instead of `inventory`. See `beet_core`.
-testing_embedded = ["beet_core/testing_embedded"]
+testing_embedded = ["beet_core/testing_embedded", "beet_net?/testing_embedded"]
 # The nightly `custom_test_frameworks` test-runner path (libtest harness). Stable
 # builds use the default `inventory` runner.
 custom_test_frameworks = ["beet_core/custom_test_frameworks"]
