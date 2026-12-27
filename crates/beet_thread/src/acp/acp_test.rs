@@ -184,7 +184,7 @@ impl Editor {
 		what: &str,
 		holds: impl Fn(&[AcpMessage]) -> bool,
 	) {
-		let start = Instant::now();
+		let start = OwnClock::start();
 		while start.elapsed() < Duration::from_secs(10) {
 			while let Ok(line) = self.from_agent.try_recv() {
 				self.received.push(AcpMessage::parse(&line).unwrap());

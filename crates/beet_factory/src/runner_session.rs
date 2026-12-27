@@ -117,7 +117,8 @@ pub enum SessionState {
 	/// or none has begun.
 	#[default]
 	Stopped,
-	/// The harness exited before its turn ended.
+	/// The turn ended on an error with no harness left running, ie it exited
+	/// or never opened its session.
 	Died,
 }
 
@@ -151,8 +152,6 @@ impl SessionState {
 const OPERATOR: ActorId = actor_id!("operator");
 /// The harness's actor in every session.
 const HARNESS: ActorId = actor_id!("harness");
-/// What the harness says when it exits mid-turn ([`AcpHarness`]).
-const LEFT: &str = "the harness left before ending its turn";
 
 impl RunnerSessions {
 	/// How often each session's state is read, and its reviews and the other
@@ -263,6 +262,7 @@ impl RunnerSessions {
 			false => self.slice.as_str(),
 		};
 		let mut harness = AcpHarness::new("systemd-run");
+		harness.adapter = Some(self.harness.clone());
 		// a scope of the runner's slice, so its cost is the runner's
 		harness.args = vec![
 			"--user".into(),
@@ -384,10 +384,15 @@ impl RunnerSession {
 			_ => {}
 		}
 		match Self::last_harness_post(world, session) {
-			Some(AgentPost::Error(error)) if error.text().contains(LEFT) => {
-				SessionState::Died
+			Some(AgentPost::Error(_)) => {
+				let is_there = Self::harness(world, window)
+					.and_then(|harness| world.get::<AcpHarnessLink>(harness))
+					.is_some_and(AcpHarnessLink::is_open);
+				match is_there {
+					true => SessionState::Stopped,
+					false => SessionState::Died,
+				}
 			}
-			Some(AgentPost::Error(_)) => SessionState::Stopped,
 			Some(_) if awaiting() => SessionState::Waiting,
 			_ => SessionState::Stopped,
 		}
@@ -528,7 +533,7 @@ pub(crate) fn tend_sessions(world: &mut World) {
 			}
 			continue;
 		}
-		RunnerSession::retry(world, entity, state);
+		RunnerSession::retry(world, entity);
 	}
 	for (factory, session, state) in changed {
 		write_state(world, factory, session, state);
@@ -602,9 +607,8 @@ impl SessionRetry {
 
 impl RunnerSession {
 	/// Prompt the session again once its [`SessionRetry`] is due, while its
-	/// last turn ended on an error, a harness that exited given a fresh link
-	/// loading its session; a turn ended cleanly clears the retry.
-	fn retry(world: &mut World, session: Entity, state: SessionState) {
+	/// last turn ended on an error; a turn ended cleanly clears the retry.
+	fn retry(world: &mut World, session: Entity) {
 		let now = world
 			.get_resource::<Time<Real>>()
 			.map(Time::elapsed)
@@ -624,12 +628,6 @@ impl RunnerSession {
 		};
 		if now < retry.at {
 			return;
-		}
-		if state == SessionState::Died
-			&& let Some(harness) = Self::window(world, session)
-				.and_then(|window| Self::harness(world, window))
-		{
-			world.entity_mut(harness).remove::<AcpHarnessLink>();
 		}
 		if let Err(err) = Self::post(world, session, SessionRetry::PROMPT) {
 			warn!("the session {session} was not prompted again: {err}");

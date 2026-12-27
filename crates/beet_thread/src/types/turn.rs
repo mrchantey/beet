@@ -304,7 +304,7 @@ impl ThreadRecords {
 
 	/// Close each post of `actor` in progress as interrupted, and give each
 	/// of its calls after `since` that is `unrun` and has no output one
-	/// saying it was interrupted.
+	/// saying it was interrupted, the permission it waited on refused.
 	pub(crate) fn close_unfinished(
 		&mut self,
 		actor: &ActorId,
@@ -346,6 +346,7 @@ impl ThreadRecords {
 			})
 			.collect::<Vec<_>>();
 		for (call, call_id, name) in unanswered {
+			self.refuse_unanswered(actor, thread, call);
 			self.upsert_post(AgentPost::new_function_call_output(
 				actor.clone(),
 				thread,

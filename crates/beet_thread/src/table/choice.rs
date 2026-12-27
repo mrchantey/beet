@@ -172,6 +172,22 @@ impl Choice {
 		self.options.iter().find(|option| option.id == id)
 	}
 
+	/// The answer refusing this permission where nobody chose, the option
+	/// rejecting this one call where it offers one.
+	pub fn refusal(&self) -> Chosen {
+		[Consent::RejectOnce, Consent::RejectAlways]
+			.into_iter()
+			.find_map(|consent| {
+				self.options
+					.iter()
+					.find(|option| option.consent == Some(consent))
+			})
+			.map(|option| Chosen {
+				option: option.id.clone(),
+			})
+			.unwrap_or_else(|| Consent::RejectOnce.into())
+	}
+
 	/// Whether every option carries a [`Consent`], ie a permission.
 	pub fn is_permission(&self) -> bool {
 		!self.options.is_empty()

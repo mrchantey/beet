@@ -54,6 +54,16 @@ pub enum AcpMessage {
 	},
 }
 
+/// The peer answered a request with an error.
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("the ACP peer refused `{method}`: {}", error.message)]
+pub struct AcpRefusal {
+	/// The method asked.
+	pub method: SmolStr,
+	/// The peer's error.
+	pub error: AcpError,
+}
+
 impl AcpMessage {
 	/// The message one line of JSON-RPC holds.
 	///
@@ -144,8 +154,8 @@ impl AcpConnection {
 	///
 	/// ## Errors
 	///
-	/// Errors where the peer answers an error, its answer is no `T`, or the
-	/// peer has gone before answering.
+	/// Errors where the peer answers an error ([`AcpRefusal`]), its answer is
+	/// no `T`, or the peer has gone before answering.
 	pub async fn request<T: DeserializeOwned>(
 		&self,
 		method: &str,
@@ -166,9 +176,11 @@ impl AcpConnection {
 		self.write(message)?;
 		match answered.wait().await {
 			Ok(result) => result.into_serde::<T>(),
-			Err(error) => {
-				bevybail!("the ACP peer refused `{method}`: {}", error.message)
+			Err(error) => Err(AcpRefusal {
+				method: method.into(),
+				error,
 			}
+			.into()),
 		}
 	}
 

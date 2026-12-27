@@ -73,7 +73,7 @@ impl ThreadRecords {
 
 	/// Refuse each permission about `call` nobody answered, as `actor`, so no
 	/// window still offers it.
-	fn refuse_unanswered(
+	pub(crate) fn refuse_unanswered(
 		&mut self,
 		actor: &ActorId,
 		thread: ThreadId,

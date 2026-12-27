@@ -9,11 +9,13 @@ use agent_client_protocol_schema::v1::CancelNotification;
 use agent_client_protocol_schema::v1::ContentBlock;
 use agent_client_protocol_schema::v1::ContentChunk;
 use agent_client_protocol_schema::v1::Error as AcpError;
+use agent_client_protocol_schema::v1::ErrorCode;
 use agent_client_protocol_schema::v1::InitializeRequest;
 use agent_client_protocol_schema::v1::InitializeResponse;
 use agent_client_protocol_schema::v1::LoadSessionRequest;
 use agent_client_protocol_schema::v1::NewSessionRequest;
 use agent_client_protocol_schema::v1::NewSessionResponse;
+use agent_client_protocol_schema::v1::PermissionOptionKind;
 use agent_client_protocol_schema::v1::PromptRequest;
 use agent_client_protocol_schema::v1::PromptResponse;
 use agent_client_protocol_schema::v1::RequestPermissionOutcome;
@@ -31,7 +33,6 @@ use beet_action::prelude::*;
 use beet_core::exports::async_channel;
 use beet_core::exports::futures_lite;
 use beet_core::prelude::*;
-use beet_net::prelude::json_lines_ext;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -59,16 +60,26 @@ use std::sync::Mutex;
 /// | `tool_call_update`, completed or failed | its output |
 ///
 /// A permission the harness asks is a [`Choice`] put to the thread, its
-/// options the harness's, answered from any window. An interrupted turn is
-/// cancelled with `session/cancel`. An adapter that exits ends the turn in
-/// flight with an error post, and the next turn starts another, which loads
-/// the session again.
+/// options the harness's, answered from any window, and refused as the turn
+/// asking it ends. An interrupted turn is cancelled with `session/cancel`,
+/// and the next waits for the harness to end it. An adapter that exits ends
+/// the turn in flight with an error post, and the next turn starts another,
+/// which loads the session again. A harness that has lost the session, or
+/// loads none, is given a new one, prompted with the whole thread.
+///
+/// A turn ended by a limit or a refusal is an error post saying which, after
+/// what the harness said. One ended with nothing said is an empty text, so
+/// the prompt it answered is not sent again.
 #[derive(Clone, Component, Reflect)]
 #[reflect(Default, Component)]
 #[require(Action<(), Outcome> = Self::default_action())]
 pub struct AcpHarness {
-	/// The adapter's command, ie `claude-agent-acp`.
+	/// The command starting the adapter, ie `claude-agent-acp`.
 	pub command: SmolStr,
+	/// The adapter its posts name as their model, a session never loaded by
+	/// another. The [`command`](Self::command) where unset, so set where that
+	/// starts the adapter through something else, ie `systemd-run`.
+	pub adapter: Option<SmolStr>,
 	/// The command's arguments.
 	pub args: Vec<SmolStr>,
 	/// The session's working directory, the process's own where unset.
@@ -89,6 +100,7 @@ impl Default for AcpHarness {
 	fn default() -> Self {
 		Self {
 			command: default(),
+			adapter: None,
 			args: default(),
 			cwd: None,
 			mode: None,
@@ -104,8 +116,11 @@ impl DefaultAction<(), Outcome> for AcpHarness {
 }
 
 /// The provider slug of every [`AcpHarness`]'s posts, its model slug the
-/// harness's command.
+/// harness's adapter.
 const PROVIDER_SLUG: &str = "acp";
+/// How long a harness has to end a turn it was told to cancel, before it is
+/// replaced.
+const CANCEL_WAIT: Duration = Duration::from_secs(30);
 
 impl AcpHarness {
 	/// A harness started as `command`.
@@ -137,104 +152,97 @@ impl AcpHarness {
 		self
 	}
 
-	/// The agent's link to its harness, started and its session opened
-	/// where it has none, `session` the one the thread last recorded.
+	/// The adapter's name.
+	fn adapter(&self) -> &SmolStr {
+		self.adapter.as_ref().unwrap_or(&self.command)
+	}
+
+	/// The agent's link to its harness, ready for a prompt, and whether its
+	/// session is one just made, which holds nothing of the thread. The link
+	/// held is kept while the harness answers, else another is started.
 	async fn link(
 		&self,
 		caller: &AsyncEntity,
-		session: Option<SessionId>,
-	) -> Result<AcpHarnessLink> {
-		if let Some(link) = caller.get_cloned::<AcpHarnessLink>().await.ok()
-			&& link.is_open()
-		{
-			return link.xok();
+	) -> Result<(AcpHarnessLink, bool)> {
+		if let Ok(link) = caller.get_cloned::<AcpHarnessLink>().await {
+			if link.settle().await && link.is_open() {
+				return (link, false).xok();
+			}
+			caller.take::<AcpHarnessLink>().await?;
 		}
-		let link = AcpHarnessLink::start(self, caller).await?;
+		let session = self.stored_session(caller).await?;
+		let (link, is_new) =
+			AcpHarnessLink::start(self, caller, session).await?;
+		// kept only now its session is open, so one refused is started afresh
 		caller.insert(link.clone()).await?;
-		link.connection
-			.request::<InitializeResponse>(
-				AGENT_METHOD_NAMES.initialize,
-				&InitializeRequest::new(ProtocolVersion::V1),
-			)
-			.await?;
-		let cwd = match &self.cwd {
-			Some(cwd) => std::path::PathBuf::from(cwd.as_str()),
-			None => fs_ext::current_dir()?,
-		};
-		let id = match session {
-			Some(id) => {
-				link.connection
-					.request::<Value>(
-						AGENT_METHOD_NAMES.session_load,
-						&LoadSessionRequest::new(id.clone(), cwd),
-					)
-					.await?;
-				id
-			}
-			None => {
-				link.connection
-					.request::<NewSessionResponse>(
-						AGENT_METHOD_NAMES.session_new,
-						&NewSessionRequest::new(cwd),
-					)
-					.await?
-					.session_id
-			}
-		};
-		// a loaded session replays its history, which the thread holds
-		while link.updates.try_recv().is_ok() {}
-		if let Some(mode) = &self.mode {
-			link.connection
-				.request::<Value>(
-					AGENT_METHOD_NAMES.session_set_mode,
-					&SetSessionModeRequest::new(id.clone(), mode.to_string()),
-				)
-				.await?;
-		}
-		*link.session.lock().unwrap() = Some(id);
-		link.xok()
+		(link, is_new).xok()
 	}
 
-	/// The session the thread last recorded for the agent at `caller`, the
-	/// prompt of what the thread holds since, and what the turn writes into.
-	async fn prompt(
+	/// The session the thread last recorded for the agent at `caller`.
+	async fn stored_session(
 		&self,
 		caller: &AsyncEntity,
-	) -> Result<(
-		Option<SessionId>,
-		Vec<ContentBlock>,
-		ActorId,
-		ThreadId,
-		Option<PostId>,
-	)> {
-		let model_slug = self.command.clone();
+	) -> Result<Option<SessionId>> {
+		let adapter = self.adapter().clone();
 		caller
 			.with_state::<ThreadQuery, _>(move |entity, query| -> Result<_> {
-				let (_, thread, records) = query.thread_and_records(entity)?;
+				let (_, _, records) = query.thread_and_records(entity)?;
 				let agent = query.actor_id(entity)?;
-				let stored =
-					records.stored_response(&agent, PROVIDER_SLUG, &model_slug);
-				let session = stored
-					.map(|(_, meta)| SessionId::new(meta.response_id.as_str()));
-				let shown = records.shown(..);
-				let prompt = records
-					.request_posts(&shown, &agent, stored.map(|(_, meta)| meta))
-					.into_iter()
-					.filter_map(|item| Self::prompt_text(&agent, item))
-					.map(ContentBlock::from)
-					.collect::<Vec<_>>();
-				(session, prompt, agent, thread.id(), records.read_through())
+				records
+					.stored_response(&agent, PROVIDER_SLUG, &adapter)
+					.map(|(_, meta)| SessionId::new(meta.response_id.as_str()))
 					.xok()
 			})
 			.await
 			.flatten()
 	}
 
+	/// What the thread holds since the agent at `caller` last answered in the
+	/// session, the whole of it, the agent's own words included, where the
+	/// session `is_new`, and what the turn writes into.
+	async fn prompt(
+		&self,
+		caller: &AsyncEntity,
+		is_new: bool,
+	) -> Result<(Vec<ContentBlock>, ActorId, ThreadId, Option<PostId>)> {
+		let adapter = self.adapter().clone();
+		caller
+			.with_state::<ThreadQuery, _>(move |entity, query| -> Result<_> {
+				let (_, thread, records) = query.thread_and_records(entity)?;
+				let agent = query.actor_id(entity)?;
+				let stored = match is_new {
+					true => None,
+					false => records
+						.stored_response(&agent, PROVIDER_SLUG, &adapter)
+						.map(|(_, meta)| meta),
+				};
+				let shown = records.shown(..);
+				let prompt = records
+					.request_posts(&shown, &agent, stored)
+					.into_iter()
+					.filter_map(|item| Self::prompt_text(&agent, item, is_new))
+					.map(ContentBlock::from)
+					.collect::<Vec<_>>();
+				(prompt, agent, thread.id(), records.read_through()).xok()
+			})
+			.await
+			.flatten()
+	}
+
 	/// The text `item` prompts the harness with, none for the agent's own
-	/// posts, which the harness holds already.
-	fn prompt_text(agent: &ActorId, item: ModelPost) -> Option<String> {
+	/// posts, which the harness holds already, but what it said where its
+	/// session `is_new`.
+	fn prompt_text(
+		agent: &ActorId,
+		item: ModelPost,
+		is_new: bool,
+	) -> Option<String> {
 		match item {
-			ModelPost::Post(post) if post.actor_id() == agent => None,
+			ModelPost::Post(post) if post.actor_id() == agent => {
+				(is_new && post.post.kind() == &PostKind::Text).then_some(())?;
+				let text = post.text().filter(|text| !text.is_empty())?;
+				post.wrap_user_text(text).xsome()
+			}
 			ModelPost::Post(post) => {
 				let text = post.text()?.to_string();
 				match post.actor.kind() {
@@ -255,7 +263,7 @@ impl AcpHarness {
 
 impl PostStreamer for AcpHarness {
 	fn provider_slug(&self) -> &str { PROVIDER_SLUG }
-	fn model_slug(&self) -> &str { &self.command }
+	fn model_slug(&self) -> &str { self.adapter() }
 	fn runs_own_tools(&self) -> bool { true }
 
 	fn stream_posts(
@@ -263,17 +271,24 @@ impl PostStreamer for AcpHarness {
 		caller: AsyncEntity,
 	) -> BoxedFuture<'_, Result<PostStream>> {
 		Box::pin(async move {
-			let (session, prompt, agent, thread, read) =
-				self.prompt(&caller).await?;
-			let link = self.link(&caller, session).await?;
-			let session = link.session().ok_or_else(|| {
-				bevyhow!("the harness `{}` opened no session", self.command)
-			})?;
+			let (link, is_new) = self.link(&caller).await?;
+			let (prompt, agent, thread, read) =
+				self.prompt(&caller, is_new).await?;
+			let session = link.session.clone();
 			// the prompt is answered once the turn ends, its updates sent
 			// before the answer, asked in a task of the agent's own
 			let connection = link.connection.clone();
 			let request = PromptRequest::new(session.clone(), prompt);
 			let (answer, answered) = async_channel::bounded(1);
+			let turn = HarnessTurn {
+				_asking: link.begin(),
+				link,
+				answered: Some(answered),
+				mapper: UpdateMapper::default(),
+				is_said: false,
+				failed: None,
+				ended: false,
+			};
 			caller
 				.run_async_local(async move |_| -> Result {
 					let response = connection
@@ -286,16 +301,9 @@ impl PostStreamer for AcpHarness {
 					Ok(())
 				})
 				.await?;
-			let turn = HarnessTurn {
-				link,
-				session: session.clone(),
-				answered: Some(answered),
-				mapper: UpdateMapper::default(),
-				ended: false,
-			};
 			PostStream::new(
 				PROVIDER_SLUG,
-				self.command.clone(),
+				self.adapter().clone(),
 				agent,
 				thread,
 				Box::pin(turn.into_stream()),
@@ -313,13 +321,18 @@ type HarnessProcess = ChildHandle;
 #[cfg(not(all(feature = "fs", not(target_arch = "wasm32"))))]
 type HarnessProcess = ();
 
-/// The agent's link to its harness, on the agent's entity: the connection,
-/// the session it holds, and the session's updates not yet recorded.
+/// The agent's link to its harness, on the agent's entity once the harness
+/// has opened a session: the connection, the session, and the session's
+/// updates not yet recorded.
 #[derive(Clone, Component)]
 pub struct AcpHarnessLink {
 	connection: AcpConnection,
-	session: Arc<Mutex<Option<SessionId>>>,
+	session: SessionId,
 	updates: async_channel::Receiver<SessionNotification>,
+	/// The turn in flight, closed as it ends, `None` before the first.
+	asking: AskingTurn,
+	/// The answer to a prompt cancelled and not yet ended.
+	cancelled: Arc<Mutex<Option<PromptAnswer>>>,
 	/// The adapter's process, `None` for a transport, killed once the last
 	/// link drops.
 	_process: Option<Arc<HarnessProcess>>,
@@ -328,18 +341,55 @@ pub struct AcpHarnessLink {
 	_alive: async_channel::Sender<()>,
 }
 
+/// A prompt's answer, once its turn ends.
+type PromptAnswer = async_channel::Receiver<Result<PromptResponse>>;
+/// The turn a harness's permissions are asked in, closed as it ends.
+type AskingTurn = Arc<Mutex<Option<async_channel::Receiver<()>>>>;
+
 impl AcpHarnessLink {
-	/// The session the harness holds, once opened.
-	pub fn session(&self) -> Option<SessionId> {
-		self.session.lock().unwrap().clone()
-	}
+	/// The session the harness holds.
+	pub fn session(&self) -> &SessionId { &self.session }
 
 	/// Whether the harness is still there to answer.
-	fn is_open(&self) -> bool { !self.updates.is_closed() }
+	pub fn is_open(&self) -> bool { !self.updates.is_closed() }
+
+	/// Begin a turn, in flight until the sender answered drops.
+	fn begin(&self) -> async_channel::Sender<()> {
+		let (turn, asking) = async_channel::bounded(1);
+		*self.asking.lock().unwrap() = Some(asking);
+		turn
+	}
+
+	/// Wait for the harness to end a turn it was told to cancel, dropping
+	/// what it said meanwhile, whose turn is closed. Answers whether it did,
+	/// within [`CANCEL_WAIT`].
+	async fn settle(&self) -> bool {
+		let cancelled = self.cancelled.lock().unwrap().take();
+		if let Some(answered) = cancelled {
+			if async_ext::timeout(CANCEL_WAIT, answered.recv())
+				.await
+				.is_err()
+			{
+				return false;
+			}
+			while self.updates.try_recv().is_ok() {}
+		}
+		true
+	}
 
 	/// Start `harness` as the agent at `caller`'s, its lines read in a task
-	/// of the agent's own.
-	async fn start(harness: &AcpHarness, caller: &AsyncEntity) -> Result<Self> {
+	/// of the agent's own, and open its session: `stored` where it can be
+	/// loaded, else a new one. Answers whether it is new.
+	///
+	/// ## Errors
+	///
+	/// Errors where the harness does not start, speaks another version of the
+	/// protocol or refuses what is asked, and is then stopped.
+	async fn start(
+		harness: &AcpHarness,
+		caller: &AsyncEntity,
+		stored: Option<SessionId>,
+	) -> Result<(Self, bool)> {
 		let (lines, outgoing, process) = match &harness.transport {
 			Some(transport) => {
 				let (lines, outgoing) = transport();
@@ -357,20 +407,116 @@ impl AcpHarnessLink {
 		};
 		let (updates_tx, updates) = async_channel::unbounded();
 		let (alive, linked) = async_channel::bounded::<()>(1);
+		let connection = AcpConnection::new(outgoing);
+		let asking = AskingTurn::default();
+		let (read_connection, read_asking) =
+			(connection.clone(), asking.clone());
+		caller
+			.run_async_local(async move |agent| {
+				Self::read(
+					agent,
+					lines,
+					linked,
+					read_connection,
+					updates_tx,
+					read_asking,
+				)
+				.await
+			})
+			.await?;
+		let (session, is_new) =
+			Self::open(harness, &connection, stored).await?;
+		// a loaded session replays its history, which the thread holds
+		while updates.try_recv().is_ok() {}
 		let link = Self {
-			connection: AcpConnection::new(outgoing),
-			session: default(),
+			connection,
+			session,
 			updates,
+			asking,
+			cancelled: default(),
 			_process: process.map(Arc::new),
 			_alive: alive,
 		};
-		let connection = link.connection.clone();
-		caller
-			.run_async_local(async move |agent| {
-				Self::read(agent, lines, linked, connection, updates_tx).await
-			})
+		(link, is_new).xok()
+	}
+
+	/// Open a session of `harness` over `connection`, answering whether it is
+	/// a new one: `stored` is loaded where the harness loads sessions and
+	/// still has it.
+	async fn open(
+		harness: &AcpHarness,
+		connection: &AcpConnection,
+		stored: Option<SessionId>,
+	) -> Result<(SessionId, bool)> {
+		let initialized = connection
+			.request::<InitializeResponse>(
+				AGENT_METHOD_NAMES.initialize,
+				&InitializeRequest::new(ProtocolVersion::V1),
+			)
 			.await?;
-		link.xok()
+		if initialized.protocol_version != ProtocolVersion::V1 {
+			bevybail!(
+				"the harness `{}` speaks version {} of ACP, beet version 1",
+				harness.adapter(),
+				initialized.protocol_version
+			);
+		}
+		let cwd = match &harness.cwd {
+			Some(cwd) => std::path::PathBuf::from(cwd.as_str()),
+			None => fs_ext::current_dir()?,
+		};
+		let loads = initialized.agent_capabilities.load_session;
+		let loaded = match stored.filter(|_| loads) {
+			Some(id) => {
+				let answer = connection
+					.request::<Value>(
+						AGENT_METHOD_NAMES.session_load,
+						&LoadSessionRequest::new(id.clone(), cwd.clone()),
+					)
+					.await;
+				match answer {
+					Ok(_) => Some(id),
+					Err(err) if Self::is_unknown_session(&err) => {
+						warn!(
+							"the harness `{}` has lost the session `{id}`, so a new one is given the thread",
+							harness.adapter()
+						);
+						None
+					}
+					Err(err) => return Err(err),
+				}
+			}
+			None => None,
+		};
+		let is_new = loaded.is_none();
+		let id = match loaded {
+			Some(id) => id,
+			None => {
+				connection
+					.request::<NewSessionResponse>(
+						AGENT_METHOD_NAMES.session_new,
+						&NewSessionRequest::new(cwd),
+					)
+					.await?
+					.session_id
+			}
+		};
+		if let Some(mode) = &harness.mode {
+			connection
+				.request::<Value>(
+					AGENT_METHOD_NAMES.session_set_mode,
+					&SetSessionModeRequest::new(id.clone(), mode.to_string()),
+				)
+				.await?;
+		}
+		(id, is_new).xok()
+	}
+
+	/// Whether `err` is a peer's word that it holds no such session.
+	fn is_unknown_session(err: &BevyError) -> bool {
+		err.downcast_ref::<AcpRefusal>().is_some_and(|refusal| {
+			refusal.error.code == ErrorCode::ResourceNotFound
+		})
 	}
 
 	/// Start the adapter, each line of its stdout sent to `lines` and each
@@ -383,6 +529,7 @@ impl AcpHarnessLink {
 		lines: async_channel::Sender<String>,
 		outgoing: async_channel::Receiver<String>,
 	) -> Result<HarnessProcess> {
+		use beet_net::prelude::json_lines_ext;
 		let mut process = ChildProcess::new(harness.command.clone())
 			.with_args(harness.args.iter().cloned());
 		if let Some(cwd) = &harness.cwd {
@@ -432,6 +579,7 @@ impl AcpHarnessLink {
 		linked: async_channel::Receiver<()>,
 		connection: AcpConnection,
 		updates: async_channel::Sender<SessionNotification>,
+		asking: AskingTurn,
 	) -> Result {
 		loop {
 			let line = futures_lite::future::or(
@@ -472,10 +620,12 @@ impl AcpHarnessLink {
 				}
 				Ok(AcpMessage::Request { id, method, params }) => {
 					let connection = connection.clone();
+					let turn = asking.lock().unwrap().clone();
 					agent
 						.run_async_local(async move |agent| {
 							let answer =
-								Self::answer(&agent, &method, params).await;
+								Self::answer(&agent, &method, params, turn)
+									.await;
 							connection.respond(id, answer)
 						})
 						.await?;
@@ -491,11 +641,13 @@ impl AcpHarnessLink {
 	}
 
 	/// Answer the harness's request `method`: a permission as a choice put
-	/// to the thread, anything else refused, the client advertising none.
+	/// to the thread, cancelled as the `turn` it is asked in ends, anything
+	/// else refused, the client advertising none.
 	async fn answer(
 		agent: &AsyncEntity,
 		method: &str,
 		params: Value,
+		turn: Option<async_channel::Receiver<()>>,
 	) -> Result<Value, AcpError> {
 		if method != CLIENT_METHOD_NAMES.session_request_permission {
 			return Err(AcpError::method_not_found());
@@ -506,19 +658,41 @@ impl AcpHarnessLink {
 			Some(title) => format!("Allow {title}?"),
 			None => "Allow this tool call?".to_string(),
 		};
-		let options = request.options.iter().map(|option| {
-			ChoiceOption::new(option.option_id.0.as_ref(), &option.name)
+		let options = request.options.iter().map(|option| ChoiceOption {
+			consent: Self::consent(option.kind),
+			..ChoiceOption::new(option.option_id.0.as_ref(), &option.name)
 		});
-		let chosen = Choice::new(question, options)
-			.put(agent, None)
+		let choice = Choice::new(question, options);
+		let refusal = choice.refusal();
+		let ended = async move {
+			if let Some(turn) = turn {
+				turn.recv().await.ok();
+			}
+		};
+		let chosen = choice
+			.put_until(agent, None, ended, refusal)
 			.await
 			.map_err(super::acp_agent::internal)?;
-		Value::from_serde(&RequestPermissionResponse::new(
-			RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
-				chosen.to_string(),
-			)),
-		))
-		.map_err(|err| super::acp_agent::internal(err.into()))
+		let outcome = match chosen {
+			Some(option) => RequestPermissionOutcome::Selected(
+				SelectedPermissionOutcome::new(option.to_string()),
+			),
+			None => RequestPermissionOutcome::Cancelled,
+		};
+		Value::from_serde(&RequestPermissionResponse::new(outcome))
+			.map_err(|err| super::acp_agent::internal(err.into()))
+	}
+
+	/// The consent an option of `kind` gives, `None` for a kind beet does not
+	/// know.
+	fn consent(kind: PermissionOptionKind) -> Option<Consent> {
+		match kind {
+			PermissionOptionKind::AllowOnce => Consent::AllowOnce.xsome(),
+			PermissionOptionKind::AllowAlways => Consent::AllowAlways.xsome(),
+			PermissionOptionKind::RejectOnce => Consent::RejectOnce.xsome(),
+			PermissionOptionKind::RejectAlways => Consent::RejectAlways.xsome(),
+			_ => None,
+		}
 	}
 }
 
@@ -526,11 +700,16 @@ impl AcpHarnessLink {
 /// answered, as the partial responses a [`PostStream`] records.
 struct HarnessTurn {
 	link: AcpHarnessLink,
-	session: SessionId,
 	/// The prompt's answer, until it comes.
-	answered: Option<async_channel::Receiver<Result<PromptResponse>>>,
+	answered: Option<PromptAnswer>,
 	mapper: UpdateMapper,
+	/// Whether the turn has made any post.
+	is_said: bool,
+	/// Why the turn ended short, said once its last posts are recorded.
+	failed: Option<&'static str>,
 	ended: bool,
+	/// Dropped with the turn, so what it asked is asked no more.
+	_asking: async_channel::Sender<()>,
 }
 
 impl HarnessTurn {
@@ -541,6 +720,9 @@ impl HarnessTurn {
 	) -> impl futures_lite::Stream<Item = Result<ResponsePartial>> + Send + Sync
 	{
 		futures_lite::stream::unfold(self, async |mut turn| {
+			if let Some(why) = turn.failed.take() {
+				return (Err(bevyhow!("{why}")), turn).xsome();
+			}
 			if turn.ended {
 				return None;
 			}
@@ -563,13 +745,14 @@ impl HarnessTurn {
 			.await;
 			match event {
 				Either::Left(Ok(update)) => {
-					if update.session_id != self.session {
+					if update.session_id != self.link.session {
 						continue;
 					}
 					let posts = self.mapper.map(update.update);
 					if posts.is_empty() {
 						continue;
 					}
+					self.is_said = true;
 					return self
 						.partial(ResponseStatus::InProgress, posts)
 						.xok();
@@ -588,18 +771,43 @@ impl HarnessTurn {
 					// updates sent before the answer are queued already
 					let mut posts = Vec::new();
 					while let Ok(update) = self.link.updates.try_recv() {
-						if update.session_id == self.session {
+						if update.session_id == self.link.session {
 							posts.extend(self.mapper.map(update.update));
 						}
 					}
 					let status = match answer?.stop_reason {
 						StopReason::Cancelled => ResponseStatus::Cancelled,
-						_ => ResponseStatus::Completed,
+						reason => {
+							self.failed = Self::cut_short(reason);
+							ResponseStatus::Completed
+						}
 					};
 					posts.extend(self.mapper.end());
+					// a turn saying nothing still answers its prompt
+					if !self.is_said
+						&& posts.is_empty()
+						&& self.failed.is_none()
+					{
+						posts.push(UpdateMapper::unsaid());
+					}
 					return self.partial(status, posts).xok();
 				}
 			}
+		}
+	}
+
+	/// What a turn ended by `reason` came short for, `None` where it ended
+	/// as the harness meant.
+	fn cut_short(reason: StopReason) -> Option<&'static str> {
+		match reason {
+			StopReason::Refusal => "the harness refused the prompt".xsome(),
+			StopReason::MaxTokens => {
+				"the harness reached its limit of tokens".xsome()
+			}
+			StopReason::MaxTurnRequests => {
+				"the harness reached its limit of requests in a turn".xsome()
+			}
+			_ => None,
 		}
 	}
 
@@ -610,7 +818,7 @@ impl HarnessTurn {
 		posts: Vec<PostPartial>,
 	) -> ResponsePartial {
 		ResponsePartial {
-			response_id: self.session.0.to_string(),
+			response_id: self.link.session.0.to_string(),
 			response_stored: true,
 			model_slug: None,
 			status,
@@ -622,14 +830,15 @@ impl HarnessTurn {
 
 impl Drop for HarnessTurn {
 	fn drop(&mut self) {
-		if self.answered.is_some() {
+		if let Some(answered) = self.answered.take() {
 			self.link
 				.connection
 				.notify(
 					AGENT_METHOD_NAMES.session_cancel,
-					&CancelNotification::new(self.session.clone()),
+					&CancelNotification::new(self.link.session.clone()),
 				)
 				.ok();
+			*self.link.cancelled.lock().unwrap() = Some(answered);
 		}
 	}
 }
@@ -797,6 +1006,21 @@ impl UpdateMapper {
 			status: PostStatus::Completed,
 			content,
 		}]
+	}
+
+	/// The empty text of a turn that ended having said nothing.
+	fn unsaid() -> PostPartial {
+		PostPartial {
+			key: PostPartialKey::Content {
+				responses_id: "unsaid".into(),
+				content_index: 0,
+			},
+			status: PostStatus::Completed,
+			content: PartialContent::TextDone {
+				text: String::new(),
+				logprobs: Vec::new(),
+			},
+		}
 	}
 
 	/// Everything the turn left open, completed as it ends.

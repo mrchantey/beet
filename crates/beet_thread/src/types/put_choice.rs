@@ -36,16 +36,35 @@ impl Choice {
 		wait: Duration,
 		otherwise: Chosen,
 	) -> Result<Option<SmolStr>> {
+		self.put_until(caller, subject, time_ext::sleep(wait), otherwise)
+			.await
+	}
+
+	/// As [`Self::put_within`], waiting until `ended` resolves, ie the turn
+	/// asking is cut short.
+	///
+	/// ## Errors
+	///
+	/// As [`Self::put`].
+	pub async fn put_until(
+		self,
+		caller: &AsyncEntity,
+		subject: Option<PostId>,
+		ended: impl Future<Output = ()>,
+		otherwise: Chosen,
+	) -> Result<Option<SmolStr>> {
 		let (choice, chosen, _guard) = self.ask(caller, subject).await?;
-		if let Ok(option) =
-			AsyncSpawner::idle(async_ext::timeout(wait, chosen.wait())).await
+		let chosen = core::pin::pin!(chosen.wait());
+		let ended = core::pin::pin!(ended);
+		if let Either::Left((option, _)) =
+			AsyncSpawner::idle(async_ext::select(chosen, ended)).await
 		{
 			return option.xsome().xok();
 		}
 		caller
 			.with_state::<ThreadRecordsQuery, _>(
 				move |entity, mut query| -> Result<Option<SmolStr>> {
-					// chosen as the time ran out
+					// chosen as the wait ended
 					if let Some(option) = query.records(entity)?.chosen(choice)
 					{
 						return option.xsome().xok();

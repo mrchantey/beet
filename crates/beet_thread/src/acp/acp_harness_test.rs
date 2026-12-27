@@ -1,8 +1,11 @@
 //! An [`AcpHarness`] speaking to an [`AcpServer`] in the same world, so
 //! each half is proven against the other: the harness's thread records what
-//! the server's held thread, its agent the mock, says.
+//! the server's held thread, its agent the mock, says. What a server of
+//! beet's never does is a [`Peer`]'s, answering by hand.
 use crate::prelude::*;
 use crate::types::hold_thread::held_test::*;
+use agent_client_protocol_schema::v1::Error as AcpError;
+use agent_client_protocol_schema::v1::RequestId;
 use beet_action::prelude::*;
 use beet_core::exports::async_channel;
 use beet_core::prelude::*;
@@ -104,53 +107,60 @@ async fn serve(template: &str, seed: &str) -> (App, Client) {
 		});
 	let harness = AcpHarness::new("mock-harness")
 		.with_transport(move || (from_server.clone(), to_server.clone()));
-	let seed = seed.to_string();
-	let root = app
-		.world_mut()
-		.spawn((Repeat::new(), children![(
-			Thread::default(),
-			Sequence::new(),
-			children![
-				(
-					Actor::new_with_id(
-						actor_id!("operator"),
-						"Operator",
-						ActorKind::User
-					),
-					UserInput,
-					OnSpawn::new(move |entity| {
-						entity.with_child(Post::spawn(seed));
-					}),
-				),
-				(
-					Actor::new_with_id(
-						actor_id!("harness"),
-						"Harness",
-						ActorKind::Agent
-					),
-					harness,
-				),
-			]
-		)]))
-		.id();
-	ThreadRecords::reduce_now(app.world_mut());
-	app.world_mut()
-		.run_async(async move |world: AsyncWorld| -> Result {
-			world.entity(root).call::<(), Outcome>(()).await?;
-			Ok(())
-		});
-	let window = app.world().entity(root).get::<Children>().unwrap()[0];
-	let agent = app
-		.world_mut()
-		.query::<(Entity, &ActorRef)>()
-		.iter(app.world())
-		.find(|(_, actor)| actor.0 == actor_id!("harness"))
-		.unwrap()
-		.0;
-	(app, Client { window, agent })
+	let client = Client::spawn(&mut app, harness, seed);
+	(app, client)
 }
 
 impl Client {
+	/// A thread whose person opens with `seed` and whose agent is `harness`,
+	/// running.
+	fn spawn(app: &mut App, harness: AcpHarness, seed: &str) -> Self {
+		let seed = seed.to_string();
+		let root = app
+			.world_mut()
+			.spawn((Repeat::new(), children![(
+				Thread::default(),
+				Sequence::new(),
+				children![
+					(
+						Actor::new_with_id(
+							actor_id!("operator"),
+							"Operator",
+							ActorKind::User
+						),
+						UserInput,
+						OnSpawn::new(move |entity| {
+							entity.with_child(Post::spawn(seed));
+						}),
+					),
+					(
+						Actor::new_with_id(
+							actor_id!("harness"),
+							"Harness",
+							ActorKind::Agent
+						),
+						harness,
+					),
+				]
+			)]))
+			.id();
+		ThreadRecords::reduce_now(app.world_mut());
+		app.world_mut()
+			.run_async(async move |world: AsyncWorld| -> Result {
+				world.entity(root).call::<(), Outcome>(()).await?;
+				Ok(())
+			});
+		let window = app.world().entity(root).get::<Children>().unwrap()[0];
+		let agent = app
+			.world_mut()
+			.query::<(Entity, &ActorRef)>()
+			.iter(app.world())
+			.find(|(_, actor)| actor.0 == actor_id!("harness"))
+			.unwrap()
+			.0;
+		Self { window, agent }
+	}
+
 	fn records<'a>(&self, world: &'a World) -> &'a ThreadRecords {
 		world.get::<ThreadRecords>(self.window).unwrap()
 	}
@@ -175,6 +185,27 @@ impl Client {
 			.filter_map(|post| records.meta(post.id()))
 			.map(|meta| meta.response_id.clone())
 			.collect()
+	}
+
+	/// What each error post of the harness says.
+	fn errors(&self, world: &World) -> Vec<String> {
+		self.records(world)
+			.posts()
+			.iter()
+			.filter_map(|post| match AgentPost::new(post)? {
+				AgentPost::Error(error) => error.text().to_string().xsome(),
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// The choice put to the thread, if any.
+	fn choice(&self, world: &World) -> Option<PostId> {
+		self.records(world)
+			.posts()
+			.iter()
+			.find(|post| post.log::<Choice>().is_some())
+			.map(|post| post.id())
 	}
 
 	/// Post `text` as the operator.
@@ -324,4 +355,299 @@ async fn an_interrupt_cancels_the_prompt() {
 				&& post.status() == PostStatus::Interrupted
 		})
 	});
+}
+
+/// A harness played by the test, reading what the client asks and answering
+/// it in the order the test says.
+struct Peer {
+	lines: async_channel::Receiver<String>,
+	connection: AcpConnection,
+	/// What the connection writes to, for a request answered by the test.
+	raw: async_channel::Sender<String>,
+}
+
+impl Peer {
+	/// An `App` whose client speaks to a peer, its person opening with
+	/// `seed`.
+	fn serve(seed: &str) -> (App, Client, Self) {
+		let mut app = App::new();
+		app.add_plugins(MinimalPlugins)
+			.install_types::<(ThreadPlugin, ServerPlugin)>();
+		app.init();
+		let (to_peer, lines) = async_channel::unbounded::<String>();
+		let (outgoing, from_peer) = async_channel::unbounded::<String>();
+		let harness = AcpHarness::new("peer")
+			.with_transport(move || (from_peer.clone(), to_peer.clone()));
+		let client = Client::spawn(&mut app, harness, seed);
+		(app, client, Self {
+			lines,
+			connection: AcpConnection::new(outgoing.clone()),
+			raw: outgoing,
+		})
+	}
+
+	/// The next message the client sends.
+	fn next(&self, app: &mut App) -> AcpMessage {
+		let started = OwnClock::start();
+		while started.elapsed() < Duration::from_secs(10) {
+			app.update();
+			if let Ok(line) = self.lines.try_recv() {
+				return AcpMessage::parse(&line).unwrap();
+			}
+		}
+		panic!("the client sent nothing");
+	}
+
+	/// The client's next message, a request of `method`: answers it with
+	/// `result`, and its params.
+	fn answer(&self, app: &mut App, method: &str, result: Value) -> Value {
+		self.reply(app, method, Ok(result))
+	}
+
+	/// As [`Self::answer`], `result` maybe an error.
+	fn reply(
+		&self,
+		app: &mut App,
+		method: &str,
+		result: Result<Value, AcpError>,
+	) -> Value {
+		let (id, params) = self.asked(app, method);
+		self.connection.respond(id, result).unwrap();
+		params
+	}
+
+	/// The client's next message, a request of `method`: its id and params.
+	fn asked(&self, app: &mut App, method: &str) -> (RequestId, Value) {
+		match self.next(app) {
+			AcpMessage::Request {
+				id,
+				method: asked,
+				params,
+			} => {
+				asked.as_str().xpect_eq(method);
+				(id, params)
+			}
+			other => panic!("asked `{method}`, got {other:?}"),
+		}
+	}
+
+	/// Open the session `s1`, loading none.
+	fn open(&self, app: &mut App) {
+		self.answer(app, "initialize", value!({ "protocolVersion": 1 }));
+		self.answer(app, "session/new", value!({ "sessionId": "s1" }));
+	}
+
+	/// Say `text` in the session `session`.
+	fn say(&self, session: &str, text: &str) {
+		self.connection
+			.notify(
+				"session/update",
+				&value!({
+					"sessionId": session,
+					"update": {
+						"sessionUpdate": "agent_message_chunk",
+						"content": { "type": "text", "text": text }
+					}
+				}),
+			)
+			.unwrap();
+	}
+
+	/// Ask permission in the session `s1`, answering the request's id.
+	fn ask_permission(&self) -> RequestId {
+		let id = RequestId::Number(77);
+		let request = value!({
+			"jsonrpc": "2.0",
+			"id": 77,
+			"method": "session/request_permission",
+			"params": {
+				"sessionId": "s1",
+				"toolCall": { "toolCallId": "c1", "title": "rm" },
+				"options": [
+					{ "optionId": "yes", "name": "Allow", "kind": "allow_once" },
+					{ "optionId": "no", "name": "Reject", "kind": "reject_once" }
+				]
+			}
+		});
+		self.raw.try_send(request.to_json_string()).unwrap();
+		id
+	}
+
+	/// Assert the client sends nothing over a while of updates.
+	fn hears_nothing(&self, app: &mut App) {
+		for _ in 0..50 {
+			app.update();
+			std::thread::sleep(Duration::from_millis(2));
+		}
+		self.lines.is_empty().xpect_true();
+	}
+}
+
+/// The end of a turn the harness meant.
+fn end_turn() -> Value { value!({ "stopReason": "end_turn" }) }
+
+/// The text of a prompt's blocks.
+fn prompted(params: &Value) -> String { params.to_json_string() }
+
+/// Restart the harness of `client`, as a service started again does.
+fn restart(app: &mut App, client: &Client) {
+	app.world_mut()
+		.entity_mut(client.agent)
+		.remove::<AcpHarnessLink>();
+	for _ in 0..5 {
+		app.update();
+	}
+}
+
+/// A harness that lost its session is given a new one, told the whole thread,
+/// its own words included.
+#[beet_core::test]
+fn a_lost_session_begins_again_with_the_thread() {
+	let (mut app, client, peer) = Peer::serve("hi");
+	peer.open(&mut app);
+	let (prompt, _) = peer.asked(&mut app, "session/prompt");
+	peer.say("s1", "hello there");
+	peer.connection.respond(prompt, Ok(end_turn())).unwrap();
+	pump_until(&mut app, "answered", |world| {
+		client.holds(world, "hello there")
+	});
+	restart(&mut app, &client);
+	client.post(&mut app, "again");
+	peer.answer(
+		&mut app,
+		"initialize",
+		value!({ "protocolVersion": 1, "agentCapabilities": { "loadSession": true } }),
+	);
+	peer.reply(
+		&mut app,
+		"session/load",
+		Err(AcpError::session_not_found("s1")),
+	);
+	peer.answer(&mut app, "session/new", value!({ "sessionId": "s2" }));
+	let (prompt, params) = peer.asked(&mut app, "session/prompt");
+	prompted(&params)
+		.xpect_contains("s2")
+		.xpect_contains("hi")
+		.xpect_contains("hello there")
+		.xpect_contains("again");
+	peer.say("s2", "back");
+	peer.connection.respond(prompt, Ok(end_turn())).unwrap();
+	pump_until(&mut app, "answered in the new session", |world| {
+		client.holds(world, "back")
+	});
+}
+
+/// A session refused for any other reason fails its turn, and the next turn
+/// asks a harness afresh rather than one with no session.
+#[beet_core::test]
+fn a_refused_session_is_asked_for_again() {
+	let (mut app, client, peer) = Peer::serve("hi");
+	peer.answer(&mut app, "initialize", value!({ "protocolVersion": 1 }));
+	peer.reply(&mut app, "session/new", Err(AcpError::auth_required()));
+	pump_until(&mut app, "said it was refused", |world| {
+		client.errors(world).len() == 1
+	});
+	app.world()
+		.entity(client.agent)
+		.contains::<AcpHarnessLink>()
+		.xpect_false();
+	client.post(&mut app, "again");
+	peer.open(&mut app);
+	peer.asked(&mut app, "session/prompt");
+}
+
+/// An interrupt answers the permission asked in its turn as cancelled and
+/// closes its choice, and the next prompt waits for the turn to end, holding
+/// nothing the old one said after.
+#[beet_core::test]
+fn an_interrupt_ends_all_its_turn_asked() {
+	let (mut app, client, peer) = Peer::serve("clean up");
+	peer.open(&mut app);
+	let (prompt, _) = peer.asked(&mut app, "session/prompt");
+	peer.say("s1", "I will");
+	let asked = peer.ask_permission();
+	pump_until(&mut app, "put the permission", |world| {
+		client.choice(world).is_some()
+	});
+	let choice = client.choice(app.world()).unwrap();
+	app.world_mut().trigger(InterruptTurn::new(client.agent));
+
+	// the cancel and the permission's answer, in either order
+	let mut is_cancelled = false;
+	let mut outcome = None;
+	while !is_cancelled || outcome.is_none() {
+		match peer.next(&mut app) {
+			AcpMessage::Notification { method, .. } => {
+				method.as_str().xpect_eq("session/cancel");
+				is_cancelled = true;
+			}
+			AcpMessage::Response { id, result } => {
+				id.xpect_eq(asked.clone());
+				outcome = Some(result.unwrap());
+			}
+			other => panic!("unexpected {other:?}"),
+		}
+	}
+	outcome
+		.unwrap()
+		.to_json_string()
+		.xpect_contains("cancelled");
+	// the option rejecting stands, so no window offers it still
+	client
+		.records(app.world())
+		.chosen(choice)
+		.xpect_eq(Some("no".into()));
+
+	client.post(&mut app, "stop there");
+	peer.hears_nothing(&mut app);
+	peer.say("s1", "the tail of it");
+	peer.connection
+		.respond(prompt, Ok(value!({ "stopReason": "cancelled" })))
+		.unwrap();
+	let (prompt, params) = peer.asked(&mut app, "session/prompt");
+	prompted(&params).xpect_contains("stop there");
+	peer.say("s1", "stopped");
+	peer.connection.respond(prompt, Ok(end_turn())).unwrap();
+	pump_until(&mut app, "answered", |world| client.holds(world, "stopped"));
+	client
+		.records(app.world())
+		.posts()
+		.iter()
+		.any(|post| post.text().is_some_and(|text| text.contains("the tail")))
+		.xpect_false();
+}
+
+/// A turn that ends having said nothing answers its prompt, which is not sent
+/// again.
+#[beet_core::test]
+fn a_silent_turn_is_not_prompted_again() {
+	let (mut app, client, peer) = Peer::serve("hush");
+	peer.open(&mut app);
+	peer.answer(&mut app, "session/prompt", end_turn());
+	pump_until(&mut app, "recorded the silence", |world| {
+		client.holds(world, "")
+	});
+	peer.hears_nothing(&mut app);
+}
+
+/// A turn a refusal or a limit ends is an error saying which, after what the
+/// harness said.
+#[beet_core::test]
+fn a_turn_cut_short_says_why() {
+	let (mut app, client, peer) = Peer::serve("go on");
+	peer.open(&mut app);
+	let (prompt, _) = peer.asked(&mut app, "session/prompt");
+	peer.say("s1", "so far");
+	peer.connection
+		.respond(prompt, Ok(value!({ "stopReason": "max_turn_requests" })))
+		.unwrap();
+	pump_until(&mut app, "said why", |world| {
+		client.errors(world).len() == 1
+	});
+	client.holds(app.world(), "so far").xpect_true();
+	client
+		.errors(app.world())
+		.remove(0)
+		.xpect_contains("limit of requests");
+	peer.hears_nothing(&mut app);
 }
