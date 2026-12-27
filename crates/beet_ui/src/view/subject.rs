@@ -58,6 +58,13 @@ pub struct PrivateSubject;
 #[reflect(Component)]
 pub struct OfferedSize(pub UVec2);
 
+/// How many of the units an [`OfferedSize`] counts one css pixel is worth
+/// there, ie `2.` in the pixels of a screen of scale 2. A subject drawing at
+/// a scale of its own draws at this one to be as large as the page around it.
+#[derive(Debug, Clone, Copy, PartialEq, Component, Reflect)]
+#[reflect(Component)]
+pub struct OfferedScale(pub f32);
+
 /// Asks a [`Subject`] to end, triggered on it for its owner by
 /// [`LeaseQuery::end`](crate::prelude::LeaseQuery::end) or
 /// [`end_subject`](crate::prelude::LeaseQuery::end_subject). Its runtime

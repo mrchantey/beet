@@ -23,6 +23,8 @@
 //! 	host.close().await;
 //! }
 //! ```
+#[cfg(feature = "workspace")]
+mod arranged_panes;
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 mod browser_host;
 #[cfg(any(feature = "tui", all(feature = "pixel", feature = "surface_input")))]
@@ -43,6 +45,8 @@ mod surface_host;
 mod test_openers;
 #[cfg(feature = "tui")]
 mod tui_host;
+#[cfg(feature = "workspace")]
+pub use arranged_panes::*;
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 pub use browser_host::*;
 #[cfg(any(

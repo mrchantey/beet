@@ -451,6 +451,32 @@ fn offers_a_size_before_there_is_content() {
 		.xpect_eq(UVec2::new(120, 30));
 }
 
+/// A subject is told how large a css pixel is where it is typed into, on a
+/// screen of any scale and in a terminal's cells.
+#[beet_core::test]
+fn offers_the_scale_of_its_surface() {
+	let mut desk = Desk::new();
+	let (terminal, panel) = (desk.host.host, desk.panel);
+	let pattern = desk.pattern;
+	desk.open(terminal, PANES);
+	desk.open(panel, PANES);
+	let mut scale_on = |surface| {
+		desk.take(surface, pattern);
+		desk.world().get::<OfferedScale>(pattern).unwrap().0
+	};
+	scale_on(panel).xpect_eq(1.);
+	// a nominal cell of 20 pixels holding text of 16
+	scale_on(terminal).xpect_eq(1.25);
+	let mut metrics = desk.world().get_mut::<SurfaceMetrics>(panel).unwrap();
+	*metrics = metrics.with_scale(2.);
+	desk.take(panel, pattern);
+	desk.world()
+		.get::<OfferedScale>(pattern)
+		.unwrap()
+		.0
+		.xpect_eq(2.);
+}
+
 /// Despawning a page leaves its subjects running and frees their leases, and
 /// a new page's views find them again, on either surface.
 #[beet_core::test]
@@ -520,49 +546,31 @@ fn a_view_outlives_its_subject() {
 	desk.host.frame_plain().xpect_contains("[pixels]");
 }
 
-/// The focus of a view whose subject goes passes to a live view of its own
-/// surface, one holding its lease ahead of an older one, and stays put once
-/// none is left.
+/// What is still typed at a subject as it goes reaches no other, the focus
+/// staying where it was and the neighbor keeping its lease and its size.
 #[beet_core::test]
-fn focus_passes_from_a_gone_subject() {
-	const THREE: &str = r#"
-<PatternView {View{subject:"pattern"}}/>
-<PatternView {View{subject:"other"}}/>
-<EchoView {View{subject:"echo"}}/>
-"#;
+fn focus_stays_where_a_subject_went() {
 	let mut desk = Desk::new();
 	let (surface, echo, pattern) = (desk.panel, desk.echo, desk.pattern);
-	let other = desk
-		.world()
-		.spawn((
-			PatternSubject,
-			Subject::new(Rkey::parse("other").unwrap()),
-			SubjectOwner(Caller::Package),
-		))
-		.id();
-	for surface in desk.surfaces() {
-		desk.open(surface, THREE);
-	}
-	let terminal = desk.host.host;
-	let elsewhere = desk.view(terminal, other);
-	desk.world().entity_mut(elsewhere).insert(Focus);
+	desk.open(surface, PANES);
 	let echo_view = desk.take(surface, echo);
-	let other_view = desk.view(surface, other);
 	let gone = desk.take(surface, pattern);
-	desk.focused(surface).xpect_eq(Some(gone));
-
 	desk.world().entity_mut(pattern).despawn();
 	desk.settle();
-	desk.focused(surface).xpect_eq(Some(echo_view));
-	desk.focused(terminal).xpect_eq(Some(elsewhere));
-
-	desk.world().entity_mut(echo).despawn();
-	desk.settle();
-	desk.focused(surface).xpect_eq(Some(other_view));
-
-	desk.world().entity_mut(other).despawn();
-	desk.settle();
-	desk.focused(surface).xpect_eq(Some(other_view));
+	desk.focused(surface).xpect_eq(Some(gone));
+	for (key_code, key, text) in [
+		(KeyCode::KeyA, Key::Character("a".into()), "a"),
+		(KeyCode::Enter, Key::Enter, "\n"),
+		(KeyCode::KeyB, Key::Character("b".into()), "b"),
+	] {
+		desk.press(surface, key_code, key, text);
+	}
+	desk.focused(surface).xpect_eq(Some(gone));
+	desk.world()
+		.entity(echo_view)
+		.contains::<LeaseHolderOf>()
+		.xpect_true();
+	desk.typed().xpect_eq("");
 }
 
 /// The box of the view holding the lease is offered in the subject's own

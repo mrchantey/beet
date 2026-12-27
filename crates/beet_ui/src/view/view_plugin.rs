@@ -15,6 +15,7 @@ impl Plugin for ViewPlugin {
 		app.register_type::<Subject>()
 			.register_type::<PrivateSubject>()
 			.register_type::<OfferedSize>()
+			.register_type::<OfferedScale>()
 			.register_type::<View>()
 			.register_type::<SubjectRef>()
 			.register_type::<SubjectRefs>()
@@ -23,7 +24,6 @@ impl Plugin for ViewPlugin {
 			.add_observer(view_subject::find_subject)
 			.add_observer(view_subject::find_views)
 			.add_observer(view_subject::lose_subject)
-			.add_observer(view_subject::pass_focus)
 			.add_observer(lease::show_lease)
 			.add_observer(lease::show_no_lease)
 			.add_observer(lease::drop_lease_with_subject)
@@ -41,7 +41,8 @@ impl Plugin for ViewPlugin {
 				PostParseTree,
 				(
 					view_subject::show_private_subjects
-						.before(SurfaceLayoutSet),
+						.in_set(ShowSubjectsSet)
+						.before(crate::style::ResolveStylesSet),
 					(lease::free_fallen_leases, view_subject::offer_sizes)
 						.chain()
 						.after(SurfaceLayoutSet),
@@ -58,6 +59,11 @@ impl Plugin for ViewPlugin {
 /// hiding each subject only they may watch.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub(super) struct FreeLeasesSet;
+
+/// [`PostParseTree`] set showing each private subject in the views of a page
+/// opened this frame, before they are styled.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+pub(crate) struct ShowSubjectsSet;
 
 /// Hands each subject the input of the focused view holding its lease, ahead
 /// of everything else reading it, in the `TakeInputSet`: its keys by

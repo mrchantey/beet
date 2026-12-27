@@ -25,6 +25,8 @@
 //! - [`OfferedSize`], written by the view holding its lease: the size its
 //!   box has room for, in cells or in pixels. A subject takes the offer by
 //!   writing content of that size, in its own time or never.
+//! - [`OfferedScale`], written beside it: how large a css pixel is there, for
+//!   a subject drawing at a scale of its own.
 //!
 //! It hears its input as [`SubjectInput`] and its owner ending it as
 //! [`EndSubject`], entity events on itself. A copy of a subject running
@@ -70,9 +72,8 @@
 //! 	.with_value(style::properties::BackgroundColor, Color::BLACK);
 //! ```
 //!
-//! The focus of a view losing its subject passes to another view of the same
-//! surface whose subject is here and which is laid out, one holding its lease
-//! first, and stays where there is none.
+//! Focus stays on a view losing its subject, so what is still typed at a
+//! program as it ends reaches no other, whatever `Enter` is in it.
 //!
 //! # The lease
 //!

@@ -3,12 +3,11 @@
 use super::*;
 use crate::prelude::*;
 use crate::render::*;
-use crate::style::Display;
-use crate::style::LayoutStyle;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
 use bevy::math::IVec2;
 use bevy::math::UVec2;
+use bevy::math::Vec2;
 
 /// Finds the subject each view shows, a [`PrivateSubject`] only for its owner.
 #[derive(SystemParam)]
@@ -132,56 +131,11 @@ pub(super) fn lose_subject(ev: On<Remove<SubjectRef>>, mut commands: Commands) {
 	);
 }
 
-/// Observer: the focus of a view whose subject went moves to another of its
-/// surface whose subject is here, one holding its lease first, so a program
-/// exiting leaves its user at what is still running. One removed from layout,
-/// ie in a tab not shown, takes none of it, and with no other it stays.
-///
-/// A view despawned, or shown another subject meanwhile, moves nothing.
-pub(super) fn pass_focus(
-	ev: On<Remove<SubjectRef>>,
-	focused: Query<(), With<Focus>>,
-	mut commands: Commands,
-) {
-	if !focused.contains(ev.entity) {
-		return;
-	}
-	let view = ev.entity;
-	commands.queue(move |world: &mut World| {
-		let next = world.with_state::<(
-			Query<(), (With<Focus>, Without<SubjectRef>)>,
-			Query<(Entity, Has<LeaseHolderOf>), With<SubjectRef>>,
-			Query<&LayoutStyle>,
-			RenderTreeQuery,
-			SurfaceQuery,
-		), _>(|(left, live, layouts, tree, surfaces)| {
-			let surface = left
-				.contains(view)
-				.then(|| surfaces.surface_of(view))
-				.flatten()?;
-			live.iter()
-				.filter(|(entity, _)| surfaces.matches(*entity, surface))
-				.filter(|(entity, _)| {
-					!tree.iter_ancestors_inclusive(*entity).any(|entity| {
-						layouts
-							.get(entity)
-							.is_ok_and(|layout| layout.display == Display::None)
-					})
-				})
-				.min_by_key(|(entity, holds)| (!holds, *entity))
-				.map(|(entity, _)| entity)
-		});
-		if let Some(next) = next {
-			world.trigger(RequestFocus { entity: next });
-		}
-	});
-}
-
 /// ECS system: offer each subject the size the box of the view holding its
-/// lease has room for, where it holds content to be sized by.
+/// lease has room for and its scale, where it holds content to be sized by.
 pub(super) fn offer_sizes(
 	holders: Populated<(Entity, &LeaseHolderOf)>,
-	mut offered: Query<Option<&mut OfferedSize>>,
+	mut offered: Query<(&mut OfferedSize, &mut OfferedScale)>,
 	charcell: CharcellQuery,
 	surfaces: SurfaceContexts,
 	surface_of: SurfaceQuery,
@@ -201,20 +155,24 @@ pub(super) fn offer_sizes(
 			continue;
 		};
 		let flow = flow_rect(&node, &charcell, surface);
-		let size = ContentUnit::new(content, &node, surface)
-			.to_subject(flow.size().max(IVec2::ZERO).as_uvec2());
+		let unit = ContentUnit::new(content, &node, surface);
+		let size = unit.to_subject(flow.size().max(IVec2::ZERO).as_uvec2());
+		// down it, a cell being as tall as the text it holds
+		let css_px = Vec2::splat(surface.metrics.size.y.per_px);
+		let scale = OfferedScale(unit.scale(css_px).y);
 		// a view with no room, ie one hidden, leaves its subject as it was
 		if size.cmpeq(UVec2::ZERO).any() {
 			continue;
 		}
 		match offered.get_mut(lease.subject()) {
-			Ok(Some(mut held)) => {
+			Ok((mut held, mut held_scale)) => {
 				held.set_if_neq(OfferedSize(size));
+				held_scale.set_if_neq(scale);
 			}
-			_ => {
+			Err(_) => {
 				commands
 					.entity(lease.subject())
-					.try_insert(OfferedSize(size));
+					.try_insert((OfferedSize(size), scale));
 			}
 		}
 	}

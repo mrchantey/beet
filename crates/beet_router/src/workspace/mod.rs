@@ -23,8 +23,8 @@
 //! 		column=$record:column row=$record:row width=$record:width height=$record:height
 //! 		tabbed=$record:tabbed shown=$record:shown closed=$record:closed>
 //! 		<PaneTabs/>
-//! 		<WithoutSubject><button {OpenAnother}>Open another</button></WithoutSubject>
 //! 		<PaneBody {PageInstance{route:$record:page}}/>
+//! 		<WithoutSubject><button {OpenAnother}>Open another</button></WithoutSubject>
 //! 	</Pane>
 //! </Panes>
 //! ```

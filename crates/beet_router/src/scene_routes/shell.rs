@@ -31,6 +31,8 @@ use beet_ui::prelude::*;
 /// <Route path="terminal/:key" {ScenePage{document:"Terminal.bsx"}}/>
 /// ```
 ///
+/// One with a `page` is what a workspace opens in a pane ([`PaneOpener`]).
+///
 /// **Whoever holds a shell holds all its machine's user does**,
 /// so who may is refused by default:
 ///
@@ -69,7 +71,12 @@ pub fn Shell(
 	/// it, in place of answering with it.
 	#[prop(default)]
 	page: Option<SmolStr>,
+	/// What a workspace calls it.
+	#[prop(default = SmolStr::new_static("Shell"))]
+	label: SmolStr,
 ) -> Result<impl Bundle> {
+	let page = page.map(KeyedPage::new);
+	let opener = page.as_ref().map(|page| page.opener(label));
 	let shell = ShellDecl {
 		opened_to: OpenedTo::parse(open.as_deref())?,
 		command,
@@ -79,7 +86,12 @@ pub fn Shell(
 		page,
 	};
 	children![
-		(PathPartial::new("open"), ShellOpen, shell.clone()),
+		(
+			PathPartial::new("open"),
+			ShellOpen,
+			shell.clone(),
+			OnSpawn::insert_option(opener)
+		),
 		(PathPartial::new("list"), ShellList, shell.clone()),
 		(PathPartial::new("read"), ShellRead, shell.clone()),
 		(PathPartial::new("write"), ShellWrite, shell.clone()),
@@ -99,7 +111,7 @@ struct ShellDecl {
 	args: Vec<SmolStr>,
 	cwd: Option<AbsPath>,
 	history: usize,
-	page: Option<SmolStr>,
+	page: Option<KeyedPage>,
 }
 
 impl ShellDecl {
@@ -214,11 +226,7 @@ pub async fn ShellOpen(
 		})
 		.await;
 	match (page, &info) {
-		(Some(page), Some(info)) => Response::see_other(format!(
-			"{}/{}",
-			page.trim_end_matches('/'),
-			info.key
-		)),
+		(Some(page), Some(info)) => page.see_other(&info.key),
 		_ => Response::with_json(&info)?,
 	}
 	.xmap(CacheHeaders::never)

@@ -3,6 +3,7 @@
 use super::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_scene::prelude::*;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
 
@@ -324,48 +325,37 @@ fn acts_from_the_page_around_its_panes() {
 		.xpect_eq(Some(focused));
 }
 
-/// The focus of a view whose subject goes passes to one its user can see,
-/// never into a tab not shown or a closed pane, and stays put with no other.
+/// A pane whose subject goes keeps its user, whose next `Tab` is at what the
+/// pane then offers.
 #[beet_core::test]
-fn focus_passes_to_a_pane_in_sight() {
+fn a_pane_keeps_its_user_as_its_subject_goes() {
 	let mut desk = Desk::new();
 	let host = desk.host.host;
-	let [hidden, other] = ["hidden", "other"].map(|key| {
-		desk.world()
-			.spawn((
-				PatternSubject,
-				Subject::new(Rkey::parse(key).unwrap()),
-				SubjectOwner(Caller::Package),
-			))
-			.id()
-	});
 	desk.open(
 		host,
 		r#"
 <Panes bx:token:height=ViewportHeight(100.0)>
-	<Pane title="notes" tabbed=true shown=true><PaneBody><p>words</p></PaneBody></Pane>
-	<Pane title="hidden" row=1 tabbed=true><PaneBody><PatternView {View{subject:"hidden"}}/></PaneBody></Pane>
-	<Pane title="closed" closed=true><PaneBody><PatternView {View{subject:"pattern"}}/></PaneBody></Pane>
-	<Pane title="echo" column=1><PaneBody><EchoView {View{subject:"echo"}}/></PaneBody></Pane>
-	<Pane title="other" column=2><PaneBody><PatternView {View{subject:"other"}}/></PaneBody></Pane>
+	<Pane title="pattern"><PaneBody><PatternView {View{subject:"pattern"}}/></PaneBody></Pane>
+	<Pane title="echo" column=1>
+		<PaneBody><EchoView {View{subject:"echo"}}/></PaneBody>
+		<WithoutSubject><button>another</button></WithoutSubject>
+	</Pane>
 </Panes>"#,
 	);
 	let echo = desk.echo;
-	let echo_view = desk.view(host, echo);
-	desk.world().entity_mut(echo_view).insert(Focus);
-	desk.settle();
-	arrangement(&mut desk, host).xpect_eq("[notes]|hidden *echo other");
-	let other_view = desk.view(host, other);
-
+	let echo_view = desk.take(host, echo);
 	desk.world().entity_mut(echo).despawn();
 	desk.settle();
-	desk.focused(host).xpect_eq(Some(other_view));
-	arrangement(&mut desk, host).xpect_eq("[notes]|hidden echo *other");
-
-	desk.world().entity_mut(other).despawn();
-	desk.settle();
-	desk.focused(host).xpect_eq(Some(other_view));
-	desk.world().get_entity(hidden).is_ok().xpect_true();
+	desk.focused(host).xpect_eq(Some(echo_view));
+	arrangement(&mut desk, host).xpect_eq("pattern *echo");
+	desk.tab(host);
+	let button = desk.focused(host).unwrap();
+	desk.world()
+		.get::<Element>(button)
+		.unwrap()
+		.tag()
+		.xpect_eq("button");
+	arrangement(&mut desk, host).xpect_eq("pattern *echo");
 }
 
 /// Two people at one server each have a page of their own, so what one asks of
@@ -438,4 +428,40 @@ fn keeps_what_closes_while_loading() {
 	panes
 		.map(|pane| desk.world().get::<Pane>(pane).map(|pane| pane.closed))
 		.xpect_eq([None, Some(true)]);
+}
+
+/// A pane opened on a private subject takes its lease in the frame it opens,
+/// which may be the last until its user types.
+#[beet_core::test]
+fn a_pane_opened_takes_a_private_subjects_lease() {
+	let mut desk = Desk::new();
+	let [surface, _] = desk.surfaces();
+	let echo = desk.echo;
+	desk.world().entity_mut(echo).insert(PrivateSubject);
+	desk.host.app.add_systems(
+		Update,
+		move |world: &mut World, mut has_opened: Local<bool>| -> Result {
+			if core::mem::replace(&mut *has_opened, true) {
+				return OK;
+			}
+			let body = BsxParser::body(world, DESK)?;
+			world.spawn(ChildOf(surface)).insert_template(body)?;
+			let pane = world
+				.query::<(Entity, &Pane)>()
+				.iter(world)
+				.find(|(_, pane)| pane.title == "echo")
+				.unwrap()
+				.0;
+			world.entity_mut(pane).insert(FocusPane);
+			OK
+		},
+	);
+	desk.host.step();
+	let view = desk.view(surface, echo);
+	desk.world()
+		.entity(view)
+		.xmap(|view| {
+			(view.contains::<Focus>(), view.contains::<LeaseHolderOf>())
+		})
+		.xpect_eq((true, true));
 }
