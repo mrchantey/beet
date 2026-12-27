@@ -170,8 +170,10 @@ impl FocusedText<'_, '_> {
 /// follows waits behind it: an `Enter` typed close behind a `Tab` activates
 /// what the `Tab` reached. After a press a view's own document claims, ie
 /// [`LeaveView`], releases wait too, as the claim is of the keys held with it.
-/// A key the focused text control types is no claimed press, and a held key's
-/// repeat is never owed, so one that would wait is dropped.
+/// So does a claimed key pressed again before the page heard it let go, which
+/// is no new press until then. A key the focused text control types is no
+/// claimed press, and a held key's repeat is never owed, so one that would wait
+/// is dropped.
 pub(crate) fn take_turns(
 	mut keys: ResMut<Messages<KeyboardInput>>,
 	mut key_cursor: Local<MessageCursor<KeyboardInput>>,
@@ -191,11 +193,16 @@ pub(crate) fn take_turns(
 	// the surfaces whose page claimed a press, and those whose keys now wait
 	let mut claimed = HashSet::<Entity>::default();
 	let mut stopped = HashSet::<Entity>::default();
+	// the claimed keys let go, which the page is yet to hear of
+	let mut let_go = HashSet::<(Entity, KeyCode)>::default();
 	let mut left = Vec::new();
 	for key in queue {
 		let window = key.window;
 		let is_press = key.state == ButtonState::Pressed;
-		if stopped.contains(&window) || is_press && claimed.contains(&window) {
+		let waits = claimed.contains(&window)
+			|| let_go.contains(&(window, key.key_code))
+				&& !text.takes(&key, modifiers.held(window));
+		if stopped.contains(&window) || is_press && waits {
 			changed = true;
 			if !key.repeat {
 				stopped.insert(window);
@@ -223,13 +230,15 @@ pub(crate) fn take_turns(
 			left.push(key);
 			continue;
 		}
-		// a modifier changes only what is pressed with it
-		if is_press
-			&& !SurfaceModifiers::is_modifier(&key)
-			&& !text.takes(&key, modifiers.held(window))
-			&& controls.named(window, &key_control_name(&key)).is_some()
-		{
-			claimed.insert(window);
+		if controls.named(window, &key_control_name(&key)).is_some() {
+			if !is_press {
+				let_go.insert((window, key.key_code));
+			} else if !SurfaceModifiers::is_modifier(&key)
+				&& !text.takes(&key, modifiers.held(window))
+			{
+				// a modifier changes only what is pressed with it
+				claimed.insert(window);
+			}
 		}
 		left.push(key);
 	}
@@ -666,8 +675,9 @@ mod test {
 			(Element::new("input"), Focus, Value::str("")),
 		);
 		app.update();
-		type_keys(&mut app, window, [char_key("z")]);
-		value_of(&app, input).xpect_eq(Value::str("z"));
+		// twice in the one frame, owing nothing to the page's bindings
+		type_keys(&mut app, window, [char_key("z"), char_key("z")]);
+		value_of(&app, input).xpect_eq(Value::str("zz"));
 		app.world().resource::<Asks>().0.len().xpect_eq(0);
 
 		let (window, _) = on_surface(&mut app, (Element::new("button"), Focus));
