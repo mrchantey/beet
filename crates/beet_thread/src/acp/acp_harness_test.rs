@@ -473,11 +473,13 @@ impl Peer {
 		id
 	}
 
-	/// Assert the client sends nothing over a while of updates.
-	fn hears_nothing(&self, app: &mut App) {
+	/// Assert the client sends nothing over a while of updates, yielding to
+	/// the host between them, as wasm can neither block nor run a timer in a
+	/// synchronous loop.
+	async fn hears_nothing(&self, app: &mut App) {
 		for _ in 0..50 {
 			app.update();
-			std::thread::sleep(Duration::from_millis(2));
+			time_ext::sleep_millis(2).await;
 		}
 		self.lines.is_empty().xpect_true();
 	}
@@ -560,7 +562,7 @@ fn a_refused_session_is_asked_for_again() {
 /// closes its choice, and the next prompt waits for the turn to end, holding
 /// nothing the old one said after.
 #[beet_core::test]
-fn an_interrupt_ends_all_its_turn_asked() {
+async fn an_interrupt_ends_all_its_turn_asked() {
 	let (mut app, client, peer) = Peer::serve("clean up");
 	peer.open(&mut app);
 	let (prompt, _) = peer.asked(&mut app, "session/prompt");
@@ -599,7 +601,7 @@ fn an_interrupt_ends_all_its_turn_asked() {
 		.xpect_eq(Some("no".into()));
 
 	client.post(&mut app, "stop there");
-	peer.hears_nothing(&mut app);
+	peer.hears_nothing(&mut app).await;
 	peer.say("s1", "the tail of it");
 	peer.connection
 		.respond(prompt, Ok(value!({ "stopReason": "cancelled" })))
@@ -620,20 +622,20 @@ fn an_interrupt_ends_all_its_turn_asked() {
 /// A turn that ends having said nothing answers its prompt, which is not sent
 /// again.
 #[beet_core::test]
-fn a_silent_turn_is_not_prompted_again() {
+async fn a_silent_turn_is_not_prompted_again() {
 	let (mut app, client, peer) = Peer::serve("hush");
 	peer.open(&mut app);
 	peer.answer(&mut app, "session/prompt", end_turn());
 	pump_until(&mut app, "recorded the silence", |world| {
 		client.holds(world, "")
 	});
-	peer.hears_nothing(&mut app);
+	peer.hears_nothing(&mut app).await;
 }
 
 /// A turn a refusal or a limit ends is an error saying which, after what the
 /// harness said.
 #[beet_core::test]
-fn a_turn_cut_short_says_why() {
+async fn a_turn_cut_short_says_why() {
 	let (mut app, client, peer) = Peer::serve("go on");
 	peer.open(&mut app);
 	let (prompt, _) = peer.asked(&mut app, "session/prompt");
@@ -649,5 +651,5 @@ fn a_turn_cut_short_says_why() {
 		.errors(app.world())
 		.remove(0)
 		.xpect_contains("limit of requests");
-	peer.hears_nothing(&mut app);
+	peer.hears_nothing(&mut app).await;
 }
