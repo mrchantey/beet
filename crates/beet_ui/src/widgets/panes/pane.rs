@@ -11,6 +11,8 @@ use beet_core::prelude::*;
 #[require(
 	Element = Element::new("div"),
 	Classes = Classes::new([PANES]),
+	ContentRows,
+	KeepsClaims,
 )]
 pub struct Panes;
 

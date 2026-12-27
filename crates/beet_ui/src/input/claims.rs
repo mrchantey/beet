@@ -25,6 +25,13 @@ pub struct Claim {
 	pub rank: CascadeRank,
 }
 
+/// Keeps what this element claims from a subject typed into beneath it, as a
+/// view keeps what it claims itself, so a key means the same wherever its
+/// user is within, ie a pane's keys in a terminal it shows.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct KeepsClaims;
+
 /// The elements claiming a [`Control`], the reverse index of their
 /// [`Claims`] its routing reads.
 #[derive(Debug, Default, Clone, PartialEq, Deref, Component)]

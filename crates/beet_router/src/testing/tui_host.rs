@@ -196,6 +196,8 @@ impl PaintedSurface for TerminalSurface {
 			Key::ArrowDown => format!("\x1b[1;{modifier}B"),
 			Key::ArrowRight => format!("\x1b[1;{modifier}C"),
 			Key::ArrowLeft => format!("\x1b[1;{modifier}D"),
+			Key::PageUp => format!("\x1b[5;{modifier}~"),
+			Key::PageDown => format!("\x1b[6;{modifier}~"),
 			Key::Character(text) if held.contains(&Key::Alt) => {
 				match held.contains(&Key::Shift) {
 					true => format!("\x1b{}", text.to_uppercase()),

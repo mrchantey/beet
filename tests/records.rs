@@ -474,6 +474,11 @@ async fn a_swatch_is_renamed_deleted_and_restored(mut host: impl SurfaceHost) {
 	host.wait_for("editing hue teal").await;
 	host.click_text("Delete").await;
 	host.wait_for_absence("row rose").await;
+	// in no color of the page's, which a toast inverts
+	host.wait_for("Undo").await;
+	let undo = host.color_of("Undo").await;
+	undo.xpect_some();
+	undo.xpect_not_eq(host.color_of("row blue is upstream").await);
 	host.click_text("Undo").await;
 	host.wait_for("row rose is created hue teal").await;
 	host.reload().await;

@@ -1,17 +1,17 @@
 //! [`ArrangedPanes`], where the panes of a workspace sit on any surface.
 use super::*;
 use beet_core::prelude::*;
-use beet_ui::prelude::*;
 use bevy::input::keyboard::Key;
 
 /// A pane as a surface lays it out.
 pub struct ShownPane {
 	/// Its shown tab.
 	pub title: String,
-	/// Where it starts and how wide it is, each of the box all share.
+	/// Where it starts and its size, each of the box all share.
 	pub left: f32,
 	pub top: f32,
 	pub width: f32,
+	pub height: f32,
 	/// Whether it is the one its user is in.
 	pub is_current: bool,
 }
@@ -75,13 +75,18 @@ pub trait ArrangedPanes: SurfaceHost {
 		})
 	}
 
-	/// The width of the pane titled `title`, in hundredths of what all share.
-	async fn share_of(&mut self, title: &str) -> u32 {
+	/// The width and height of the pane titled `title`, in hundredths of what
+	/// all share.
+	async fn share_of(&mut self, title: &str) -> UVec2 {
 		self.panes()
 			.await
 			.into_iter()
 			.find(|pane| pane.title == title)
-			.map(|pane| (pane.width * 100.).round() as u32)
+			.map(|pane| {
+				(Vec2::new(pane.width, pane.height) * 100.)
+					.round()
+					.as_uvec2()
+			})
 			.unwrap_or_default()
 	}
 
@@ -89,7 +94,7 @@ pub trait ArrangedPanes: SurfaceHost {
 	async fn wait_for_share(
 		&mut self,
 		title: &str,
-		is_met: impl Fn(u32) -> bool,
+		is_met: impl Fn(UVec2) -> bool,
 	) {
 		poll_ext::poll_async_with(
 			async || {
@@ -103,7 +108,7 @@ pub trait ArrangedPanes: SurfaceHost {
 		)
 		.await
 		.unwrap_or_else(|err| {
-			panic!("the pane {title:?} never took its width: {err}")
+			panic!("the pane {title:?} never took its size: {err}")
 		})
 	}
 }
@@ -117,41 +122,66 @@ impl<S: PaintedSurface> ArrangedPanes for EntryHost<S> {
 	}
 }
 
-/// The panes of `surface` as they are arranged.
+/// The panes painted on `surface`, read off their boxes and what heads them as
+/// a browser's are, so what is asserted is what was laid out rather than the
+/// records it was laid out from.
 #[cfg(any(feature = "tui", all(feature = "pixel", feature = "surface_input")))]
 fn shown_panes(world: &mut World, surface: Entity) -> Vec<ShownPane> {
+	use beet_ui::prelude::*;
+	use beet_ui::style::Display;
+	use beet_ui::style::LayoutStyle;
 	world.with_state::<(
-		Query<Entity, With<Panes>>,
-		Query<(), With<CurrentPane>>,
-		PaneQuery,
+		Query<(Entity, &Classes, &LayoutRect, &LayoutStyle)>,
+		Query<&Value>,
 		SurfaceQuery,
-	), _>(|(containers, current, panes, surfaces)| {
-		let Some(container) = containers
-			.iter()
-			.find(|container| surfaces.matches(*container, surface))
-		else {
-			return Vec::new();
+		RenderTreeQuery,
+	), _>(|(elements, values, surfaces, tree)| {
+		let is = |classes: &Classes, name: &str| {
+			classes.iter().any(|class| class.as_selector() == name)
 		};
-		let columns = panes.columns(container);
-		let whole = columns.iter().map(|column| column.width).sum::<f32>();
-		let mut left = 0.;
-		let mut shown = Vec::new();
-		for column in columns {
-			let width = column.width / whole;
-			for (row, (pane, _)) in column.panes.iter().enumerate() {
-				if !column.tabbed || row == column.shown {
-					shown.push(ShownPane {
-						title: panes.get(*pane).unwrap().title.to_string(),
-						left,
-						top: row as f32,
-						width,
-						is_current: current.contains(*pane),
-					});
+		elements
+			.iter()
+			.filter(|(entity, classes, _, style)| {
+				is(classes, "pane")
+					&& style.display != Display::None
+					&& surfaces.matches(*entity, surface)
+			})
+			.filter_map(|(pane, classes, rect, _)| {
+				// past the wrapper of the record it is listed from
+				let whole = tree
+					.iter_ancestors_inclusive(pane)
+					.filter_map(|entity| elements.get(entity).ok())
+					.find(|(_, classes, ..)| is(classes, "panes"))?
+					.2
+					.0;
+				let size = whole.size().as_vec2();
+				let title = tree
+					.iter_descendants_inclusive(pane)
+					.find(|entity| {
+						elements.get(*entity).is_ok_and(|(_, classes, ..)| {
+							is(classes, "shown-pane-tab")
+						})
+					})
+					.map(|tab| {
+						tree.iter_descendants_inclusive(tab)
+							.filter_map(|entity| values.get(entity).ok())
+							.map(Value::to_string)
+							.collect::<String>()
+					})
+					.unwrap_or_default();
+				let start = (rect.0.min - whole.min).as_vec2() / size;
+				let extent = rect.0.size().as_vec2() / size;
+				ShownPane {
+					title,
+					left: start.x,
+					top: start.y,
+					width: extent.x,
+					height: extent.y,
+					is_current: is(classes, "current-pane"),
 				}
-			}
-			left += width;
-		}
-		shown
+				.xsome()
+			})
+			.collect()
 	})
 }
 
@@ -170,6 +200,7 @@ impl ArrangedPanes for BrowserHost {
 							left: (box.left - whole.left) / whole.width,
 							top: (box.top - whole.top) / whole.height,
 							width: box.width / whole.width,
+							height: box.height / whole.height,
 							current: pane.classList.contains('current-pane'),
 						};
 					}))",
@@ -190,6 +221,7 @@ impl ArrangedPanes for BrowserHost {
 					left: number("left"),
 					top: number("top"),
 					width: number("width"),
+					height: number("height"),
 					is_current: pane.get("current").unwrap().as_bool().unwrap(),
 				}
 			})

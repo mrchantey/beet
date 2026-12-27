@@ -3,6 +3,7 @@
 use super::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
@@ -464,4 +465,49 @@ fn a_pane_opened_takes_a_private_subjects_lease() {
 			(view.contains::<Focus>(), view.contains::<LeaseHolderOf>())
 		})
 		.xpect_eq((true, true));
+}
+
+/// A rule on the panes alone remaps a key: a terminal in one is no longer kept
+/// from the old and never hears the new, and the page listing them says so.
+#[beet_core::test]
+fn remaps_a_key_once() {
+	let mut desk = Desk::new();
+	let host = desk.host.host;
+	desk.world()
+		.global_mut()
+		.get_or_init::<RuleSet>()
+		.insert_rule(Rule::class("panes").with_value(
+			ClosePane,
+			ControlBinding::new("KeyQ").with_held(vec!["Alt".into()]),
+		));
+	desk.open(host, DESK);
+	desk.chord(host, ALT, KeyCode::ArrowRight);
+	arrangement(&mut desk, host).xpect_eq("echo *pattern notes");
+	desk.listen();
+	desk.chord(host, ALT, KeyCode::KeyW);
+	desk.heard_keys()
+		.iter()
+		.any(|(key, ..)| *key == KeyCode::KeyW)
+		.xpect_true();
+	arrangement(&mut desk, host).xpect_eq("echo *pattern notes");
+	desk.chord(host, ALT, KeyCode::KeyQ);
+	arrangement(&mut desk, host).xpect_eq("*echo notes");
+	desk.heard_keys()
+		.iter()
+		.any(|(key, ..)| *key == KeyCode::KeyQ)
+		.xpect_false();
+
+	let page = desk.open(host, "<PaneKeys/>");
+	HtmlRenderer::new()
+		.render(&mut RenderContext::new(
+			desk.world(),
+			page,
+			&RequestParts::default(),
+		))
+		.unwrap()
+		.to_string()
+		.xpect_contains("<td>Alt+Q</td><td>Closes a pane")
+		.xpect_contains("<td>Alt+O</td><td>Goes to what may be opened.</td>")
+		.xnot()
+		.xpect_contains("<td>Alt+W</td>");
 }

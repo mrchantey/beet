@@ -536,12 +536,8 @@ impl BrowserHost {
 	pub async fn worker_ready(&mut self) {
 		poll_ext::poll_async_with(
 			async || {
-				let controlled = self
-					.evaluate("!!navigator.serviceWorker?.controller")
-					.await
-					.ok()
-					.and_then(|controlled| controlled.as_bool().ok())
-					.unwrap_or_default();
+				let controlled =
+					self.holds("!!navigator.serviceWorker?.controller").await;
 				Ok(match controlled {
 					true => ControlFlow::Break(()),
 					false => ControlFlow::Continue(()),
@@ -655,13 +651,7 @@ impl BrowserHost {
 		let deadline = Instant::now() + Self::TEXT_DEADLINE;
 		let mut last = None;
 		while Instant::now() < deadline {
-			let marked = self
-				.evaluate(&mark)
-				.await
-				.ok()
-				.and_then(|found| found.as_bool().ok())
-				.unwrap_or_default();
-			if marked {
+			if self.holds(&mark).await {
 				match self.page.try_find(&format!("[{target}]")).await {
 					Ok(element) => match act(element).await {
 						Ok(()) => return,
@@ -734,14 +724,31 @@ impl BrowserHost {
 	/// Whether anything in the page is marked busy, nothing where the page is
 	/// being replaced.
 	async fn is_busy(&self) -> bool {
-		self.evaluate(&format!(
+		self.holds(&format!(
 			"!!document.querySelector('[{}=true]')",
 			html_ext::BUSY_ATTRIBUTE
 		))
 		.await
-		.ok()
-		.and_then(|busy| busy.as_bool().ok())
-		.unwrap_or_default()
+	}
+
+	/// Whether `script` answers true, which it does not where the page is being
+	/// replaced under it, see [`Self::ask`].
+	async fn holds(&self, script: &str) -> bool {
+		self.ask(script)
+			.await
+			.map(|answer| answer.as_bool().unwrap())
+			.unwrap_or_default()
+	}
+
+	/// What `script` answers, `None` where the page was replaced under it and
+	/// so has none to give. A script that fails is the page's own fault or the
+	/// case's, and fails the case.
+	async fn ask(&self, script: &str) -> Option<Value> {
+		match self.evaluate(script).await {
+			Ok(answer) => Some(answer),
+			Err(err) if BrowserError::is_stale(&err) => None,
+			Err(err) => panic!("the page failed {script:?}: {err}"),
+		}
 	}
 
 	/// Wait until a page that boots a runtime has painted, its loader in the
@@ -757,11 +764,10 @@ impl BrowserHost {
 	/// presses, so the next is heard where this one moved the focus. A key that
 	/// left the page has no frame to wait for.
 	async fn frame(&mut self) {
-		self.evaluate(
+		self.ask(
 			"new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
 		)
-		.await
-		.ok();
+		.await;
 	}
 
 	/// The page's path and query, an error where the read raced a
@@ -789,19 +795,15 @@ impl SurfaceHost for BrowserHost {
 		self.drain();
 		self.log.clear();
 		// a mark the old page carries and the reloaded one does not
-		self.evaluate("globalThis.beetReloading = true; location.reload()")
-			.await
-			.ok();
+		self.ask("globalThis.beetReloading = true; location.reload()")
+			.await;
 		poll_ext::poll_async_with(
 			async || {
 				let loaded = self
-					.evaluate(
+					.holds(
 						"!globalThis.beetReloading && document.readyState === 'complete'",
 					)
-					.await
-					.ok()
-					.and_then(|loaded| loaded.as_bool().ok())
-					.unwrap_or_default();
+					.await;
 				Ok(match loaded {
 					true => ControlFlow::Break(()),
 					false => ControlFlow::Continue(()),
@@ -823,6 +825,7 @@ impl SurfaceHost for BrowserHost {
 			// the page still leaving
 			Ok(match self.try_location().await {
 				Ok(location) if location != before => ControlFlow::Break(()),
+				Err(err) if !BrowserError::is_stale(&err) => return Err(err),
 				_ => ControlFlow::Continue(()),
 			})
 		})

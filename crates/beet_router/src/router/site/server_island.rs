@@ -229,19 +229,10 @@ impl ServerIsland {
 				format!("no page at `/{}` to hold an island", page.join("/")),
 			)
 		};
-		let node = LivePage::find_route(router, page.clone())
+		let node = LivePage::find_served_route(router, page.clone())
 			.await?
 			.filter(ActionNode::is_scene)
 			.ok_or_else(not_found)?;
-		if hides_draft(
-			router.world(),
-			node.entity,
-			BootstrapConfig::get().is_prod(),
-		)
-		.await
-		{
-			return Err(not_found().into());
-		}
 		let media_type =
 			LivePage::negotiate(router.world(), request.parts()).await?;
 		let scope = IslandScope::Only(name.clone());
