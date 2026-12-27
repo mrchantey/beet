@@ -12,7 +12,8 @@
 //! - a window copies to the desktop's clipboard ([`Clipboard`]), and a paste in
 //!   it arrives as a terminal's does, one key holding the text
 //! - [`SurfaceRenderPlugins`] is the render stack that needs and no more: beside
-//!   an event loop its pages are shown in windows, and without one on images
+//!   an event loop its pages are shown in windows, and without one on images or
+//!   in a window the runtime gives a handle itself
 //!
 //! A surface at rest costs nothing: its camera is active only while it is owed
 //! a frame, so an update that changed no pixel draws nothing, and an event loop

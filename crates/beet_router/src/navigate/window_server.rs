@@ -6,7 +6,6 @@ use crate::prelude::*;
 #[cfg(not(feature = "window"))]
 use beet_action::prelude::*;
 use beet_core::prelude::*;
-#[cfg(not(feature = "window"))]
 use beet_net::prelude::*;
 #[cfg(feature = "window")]
 use beet_ui::prelude::*;
@@ -109,7 +108,11 @@ impl WindowServer {
 
 	/// The window a page is shown in, titled by the runtime's package.
 	#[cfg(feature = "window")]
-	fn spawn_window(world: &mut World, server: Entity) -> Result<Entity> {
+	fn spawn_window(
+		world: &mut World,
+		server: Entity,
+		_request: &RequestParts,
+	) -> Result<Entity> {
 		Self::assert_opens(world)?;
 		let window = Window {
 			title: world

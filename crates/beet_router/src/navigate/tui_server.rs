@@ -3,6 +3,7 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use beet_ui::prelude::*;
 
 /// A live-TUI server adding a facet to its entity's
@@ -60,7 +61,11 @@ impl TuiServer {
 	/// A stdio terminal paired with the buffer its page is painted in
 	/// (rendered together by `render_terminal`), a child of the server so it
 	/// goes with it, as an ssh session's surface goes with its connection.
-	fn spawn_terminal(world: &mut World, server: Entity) -> Result<Entity> {
+	fn spawn_terminal(
+		world: &mut World,
+		server: Entity,
+		_request: &RequestParts,
+	) -> Result<Entity> {
 		world
 			.spawn((
 				StdioTerminal::default(),
