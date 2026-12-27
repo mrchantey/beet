@@ -199,7 +199,7 @@ A workspace is one page showing others side by side, each in a pane its user arr
 <Route path="clock/:key" {ScenePage{document:"Clock.bsx"}}/>
 ```
 
-A pane is the route it shows, `{PageInstance{route:"clock/3l.."}}`, that page built within this one for the same surface and caller, so it answers a pane as it answers a navigator. Where each pane sits is a record of the `org.beet.ui.pane` collection, which the entry declares. The routes, the records and the document are the `workspace` module's docs.
+A pane is on a route, `{PanePage}` showing the page its history is on, that page built within this one for the same surface and caller, so it answers a pane as it answers a navigator. A link in the page is the pane's to follow, joining the history its record keeps. Where each pane sits is a record of the `org.beet.ui.pane` collection, which the entry declares. The routes, the records and the document are the `workspace` module's docs.
 
 ### Server islands
 

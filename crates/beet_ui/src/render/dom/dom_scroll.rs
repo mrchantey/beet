@@ -12,8 +12,9 @@ use wasm_bindgen::JsCast;
 pub(super) struct DomScrolled(ScrollPosition);
 
 /// System: read each element's scroll into its [`ScrollPosition`], in CSS
-/// pixels rather than cells. The browser's own anchoring is turned off, since
-/// what holds a reader's place is the world's and both would move it.
+/// pixels rather than cells, but for one the world has moved since, which is
+/// still to be written. The browser's own anchoring is turned off, since what
+/// holds a reader's place is the world's and both would move it.
 pub(super) fn read_dom_scroll(
 	mut scrolls: Query<(
 		Entity,
@@ -27,6 +28,12 @@ pub(super) fn read_dom_scroll(
 		let Some(element) = node.element() else {
 			continue;
 		};
+		if last
+			.as_ref()
+			.is_some_and(|last| last.0.offset != scroll.offset)
+		{
+			continue;
+		}
 		let read = position_of(element);
 		scroll.set_if_neq(read);
 		match last {
@@ -59,6 +66,20 @@ pub(super) fn write_dom_scroll(
 			element.set_scroll_left(scroll.offset.x);
 			element.set_scroll_top(scroll.offset.y);
 			last.0 = *scroll;
+		}
+	}
+}
+
+/// System: scrolls each [`ScrollToElement`] to the top of what scrolls it, once
+/// painted.
+pub(super) fn scroll_to_dom_element(
+	asked: Populated<(Entity, &DomNode), With<ScrollToElement>>,
+	mut commands: Commands,
+) {
+	for (entity, node) in asked.iter() {
+		if let Some(element) = node.element() {
+			element.scroll_into_view();
+			commands.entity(entity).try_remove::<ScrollToElement>();
 		}
 	}
 }

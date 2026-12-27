@@ -9,7 +9,6 @@ use beet_ui::prelude::*;
 ///
 /// ```bsx
 /// <PageInstance route="docs/about"/>
-/// <PaneBody {PageInstance{route:$record:page}}/>
 /// ```
 ///
 /// The page is built for the surface showing it, as navigating there builds it,
@@ -40,8 +39,15 @@ impl NeedsRuntime for PageInstance {}
 #[derive(Debug, Clone, PartialEq, Eq, Component)]
 #[component(clone_behavior = Ignore)]
 pub(super) struct AskedPage {
-	route: Option<SmolStr>,
-	surface: Option<Entity>,
+	pub route: Option<SmolStr>,
+	pub surface: Option<Entity>,
+}
+
+/// The page a [`PageInstance`] asked for is in it, or what says why none is.
+#[derive(Debug, Clone, EntityEvent)]
+pub(super) struct PageShown {
+	/// The element showing it.
+	pub entity: Entity,
 }
 
 /// What the page a [`PageInstance`] shows was built of, despawned with it.
@@ -153,11 +159,30 @@ impl PageInstance {
 			LivePage::despawn(world, built);
 			return;
 		};
+		let entity = instance.id();
+		// a user in what it showed is left at the top of what it shows now
+		let holds_focus = instance.world_scope(|world| {
+			world
+				.with_state::<(Query<Entity, With<Focus>>, RenderTreeQuery), _>(
+					|(focused, tree)| {
+						focused.iter().any(|focused| {
+							focused != entity
+								&& tree
+									.iter_ancestors_inclusive(focused)
+									.any(|ancestor| ancestor == entity)
+						})
+					},
+				)
+		});
 		instance.despawn_children();
 		instance.insert(ShownPage(built));
 		if let Some(content) = content {
 			instance.with_child(Portal::new(content));
 		}
+		if holds_focus {
+			instance.trigger(|entity| RequestFocus { entity });
+		}
+		instance.trigger(|entity| PageShown { entity });
 		Loading::release::<Self>(&mut instance);
 	}
 

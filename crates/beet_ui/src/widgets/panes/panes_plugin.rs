@@ -17,6 +17,9 @@ impl Plugin for PanesPlugin {
 			.register_type::<PaneTabs>()
 			.register_type::<PaneBody>()
 			.register_type::<PaneHeading>()
+			.register_type::<PaneEntry>()
+			.register_type::<WithBack>()
+			.register_type::<WithForward>()
 			.register_type::<WithSubject>()
 			.register_type::<WithoutSubject>()
 			.register_type::<PaneMenu>()
@@ -39,6 +42,7 @@ impl Plugin for PanesPlugin {
 				(
 					arrange::place_panes,
 					pane_tabs::draw_pane_tabs,
+					pane_entry::mark_pane_steps,
 					pane_subject::mark_pane_subjects,
 				)
 					.run_if(any_with_component::<Pane>)

@@ -6,6 +6,7 @@ use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use beet_ui::prelude::*;
 use bevy::ecs::component::Mutable;
+use bevy::ecs::system::SystemParam;
 
 /// Keeps each [`RecordParams`]'s record and the url of the page showing it
 /// together (design items 309 and 345), the record's half being
@@ -23,7 +24,9 @@ use bevy::ecs::component::Mutable;
 ///   address replaced in place ([`DomHost::replace_address`]) rather than pushed, and a
 ///   burst of edits written once per [`WRITE_INTERVAL`](Self::WRITE_INTERVAL).
 ///   Arriving writes nothing, so a url keeps its spelling until its user
-///   edits.
+///   edits. A page shown in an element of its own ([`FollowsLinks`]), ie a
+///   pane's, has a url of its own there ([`ReplaceUrl`]), its surface's left
+///   as it is.
 /// - **A url too long**, past [`RecordParams::MAX_URL_LENGTH`] counted whole, or
 ///   a history write the tab refuses, leaves the last url written and marks
 ///   the record [`RecordParamsStale`] until the state fits again.
@@ -58,16 +61,60 @@ struct RecordParamsWritten {
 	base: Value,
 }
 
-/// The url a surface is to show next, written once its interval has passed,
-/// and the records whose edits it carries.
+/// The url a page's holder ([`PageUrlQuery`]) is to show next, written once its
+/// interval has passed, and the records whose edits it carries.
 #[derive(Debug, Clone, Component)]
 #[require(UrlWrites)]
 struct PendingUrl {
+	/// The url it is written in place of.
+	replaces: Url,
 	url: Url,
 	records: Vec<Entity>,
 }
 
-/// A surface's url writes, one per [`RecordParamsPlugin::WRITE_INTERVAL`].
+/// What holds the url of the page an entity is on: the nearest that
+/// [`FollowsLinks`], else the [`Navigator`] of its surface.
+#[derive(SystemParam)]
+struct PageUrlQuery<'w, 's> {
+	links: LinkQuery<'w, 's>,
+	surfaces: SurfaceQuery<'w, 's>,
+	navigators: Query<'w, 's, &'static Navigator>,
+}
+
+impl PageUrlQuery<'_, '_> {
+	/// The holder of the url `entity`'s page is at and the url, `None` for a
+	/// page rendered once.
+	fn get(&self, entity: Entity) -> Option<(Entity, &Url)> {
+		self.links.follower_of(entity).or_else(|| {
+			let surface = self.surfaces.surface_of(entity)?;
+			let navigator = self.navigators.get(surface).ok()?;
+			Some((surface, navigator.current_url()))
+		})
+	}
+
+	/// `url` of the page `entity` is on as an address bar spells it: in a tab
+	/// with the page's origin and fragment, elsewhere as it stands.
+	#[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+	fn spell(&self, entity: Entity, url: &Url) -> String {
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				let origin = document_ext::origin().unwrap_or_default();
+				match self.links.follower_of(entity) {
+					Some(_) => format!("{origin}{url}"),
+					None => format!(
+						"{origin}{}{}",
+						url.path_and_query(),
+						document_ext::location_hash()
+					),
+				}
+			} else {
+				url.to_string()
+			}
+		}
+	}
+}
+
+/// A holder's url writes, one per [`RecordParamsPlugin::WRITE_INTERVAL`].
 #[derive(Debug, Clone, Deref, DerefMut, Component)]
 struct UrlWrites(Throttle);
 
@@ -115,7 +162,7 @@ fn capture_request<T: CaptureRequest>(
 }
 
 /// System: each params-bound record edited, or its base moved, since its url
-/// was last written writes its changes into the url its surface shows,
+/// was last written writes its changes into the url its page is at,
 /// pending until [`write_urls`] writes it.
 fn follow_records(
 	changed: Populated<
@@ -128,37 +175,35 @@ fn follow_records(
 		),
 		Or<(Changed<Record>, Changed<RecordParamsBinding>)>,
 	>,
-	surfaces: SurfaceQuery,
-	navigators: Query<(&Navigator, Option<&PendingUrl>)>,
+	urls: PageUrlQuery,
+	held_urls: Query<&PendingUrl>,
 	registry: Res<AppTypeRegistry>,
 	mut commands: Commands,
 ) {
 	let types = registry.read();
 	let resolver = SchemaResolver::default().with_types(&types);
-	// what each surface is to show, so two records edited at once compose
+	// what each holder is to show, so two records edited at once compose
 	let mut pending = HashMap::<Entity, PendingUrl>::default();
 	for (entity, record_params, record, binding, written) in changed.iter() {
 		let now = RecordParamsWritten {
 			value: record.value.clone(),
 			base: binding.base.clone(),
 		};
-		let Some((surface, navigator, held)) =
-			surfaces.surface_of(entity).and_then(|surface| {
-				navigators
-					.get(surface)
-					.ok()
-					.map(|(navigator, held)| (surface, navigator, held))
-			})
-		else {
+		let Some((holder, page_url)) = urls.get(entity) else {
 			// a page rendered once has no url to write
 			commands.entity(entity).insert(now);
 			continue;
 		};
+		// one for a page its holder has left goes unwritten
+		let held = held_urls
+			.get(holder)
+			.ok()
+			.filter(|held| held.replaces == *page_url);
 		let current = pending
-			.get(&surface)
+			.get(&holder)
 			.map(|next| &next.url)
 			.or(held.map(|held| &held.url))
-			.unwrap_or(navigator.current_url());
+			.unwrap_or(page_url);
 		// arriving writes nothing, nor does a record its url already says,
 		// selection and all, so opening a listed row writes its selection
 		if written.is_none_or(|written| *written == now)
@@ -170,10 +215,11 @@ fn follow_records(
 			continue;
 		}
 		commands.entity(entity).insert(now);
-		let next = pending.entry(surface).or_insert_with(|| match held {
+		let next = pending.entry(holder).or_insert_with(|| match held {
 			Some(held) => held.clone(),
 			None => PendingUrl {
-				url: navigator.current_url().clone(),
+				replaces: page_url.clone(),
+				url: page_url.clone(),
 				records: Vec::new(),
 			},
 		});
@@ -204,7 +250,7 @@ fn follow_records(
 				continue;
 			}
 		};
-		match RecordParams::assert_fits(&full_url(&url)) {
+		match RecordParams::assert_fits(&urls.spell(entity, &url)) {
 			Ok(()) => {
 				next.url = url;
 				next.records.push(entity);
@@ -223,39 +269,58 @@ fn follow_records(
 			}
 		}
 	}
-	for (surface, next) in pending {
-		commands.entity(surface).insert(next);
+	for (holder, next) in pending {
+		commands.entity(holder).insert(next);
 	}
 }
 
-/// System: write each surface's pending url once its interval has passed:
-/// its navigator's current entry replaced, and a tab's address with it.
+/// System: write each pending url, a surface's once its interval has passed,
+/// unless its holder has gone to another since: a navigator's current entry replaced, and a
+/// tab's address with it, or the page of what [`FollowsLinks`].
 fn write_urls(
 	mut pending: Populated<(
 		Entity,
 		&PendingUrl,
-		&mut Navigator,
+		Option<&FollowsLinks>,
+		Option<&mut Navigator>,
 		&mut UrlWrites,
 		Has<DomHost>,
 	)>,
 	mut commands: Commands,
 ) {
 	let now = Instant::now();
-	for (surface, next, mut navigator, mut writes, tab) in pending.iter_mut() {
-		if !writes.try_pass(now) {
+	for (holder, next, follows, navigator, mut writes, tab) in
+		pending.iter_mut()
+	{
+		// the interval is a surface's, whose history a browser throttles, where
+		// what follows its own links keeps its url in a record
+		if follows.is_none() && !writes.try_pass(now) {
 			continue;
 		}
-		commands.entity(surface).remove::<PendingUrl>();
+		commands.entity(holder).remove::<PendingUrl>();
+		let current = follows
+			.map(|follows| &follows.page)
+			.or(navigator.as_ref().map(|navigator| navigator.current_url()));
+		if current != Some(&next.replaces) {
+			continue;
+		}
 		let written = match tab {
 			true => DomHost::replace_address(&next.url),
 			false => Ok(()),
 		};
-		let stale = match written {
-			Ok(()) => {
+		let stale = match (written, navigator) {
+			(Ok(()), Some(mut navigator)) => {
 				navigator.replace_url(next.url.clone());
 				None
 			}
-			Err(err) => RecordParamsStale::new(
+			(Ok(()), None) => {
+				commands.trigger(ReplaceUrl {
+					entity: holder,
+					url: next.url.clone(),
+				});
+				None
+			}
+			(Err(err), _) => RecordParamsStale::new(
 				RecordParamsStaleKind::History,
 				err.to_string(),
 			)
@@ -281,8 +346,7 @@ fn share(
 		&Record,
 		&RecordParamsBinding,
 	)>,
-	surfaces: SurfaceQuery,
-	navigators: Query<&Navigator>,
+	urls: PageUrlQuery,
 	registry: Res<AppTypeRegistry>,
 ) {
 	let Some(reply) = ev.reply.claim() else {
@@ -301,10 +365,9 @@ fn share(
 					ev.entity
 				)
 			})?;
-		let current = surfaces
-			.surface_of(entity)
-			.and_then(|surface| navigators.get(surface).ok())
-			.map(|navigator| navigator.current_url().clone())
+		let current = urls
+			.get(entity)
+			.map(|(_, url)| url.clone())
 			.unwrap_or_else(|| Url::coerce("/"));
 		if !binding.is_shareable {
 			bevybail!(
@@ -321,28 +384,11 @@ fn share(
 			&record.value,
 			&binding.defaults,
 		)?;
-		let full = full_url(&url);
+		let full = urls.spell(entity, &url);
 		RecordParams::assert_fits(&full)?;
 		Value::Str(full.into()).xok()
 	})();
 	reply.signal(answer);
-}
-
-/// `url` as its user's address bar spells it: in a tab with the page's
-/// origin and fragment, elsewhere as it stands.
-fn full_url(url: &Url) -> String {
-	cfg_if! {
-		if #[cfg(target_arch = "wasm32")] {
-			format!(
-				"{}{}{}",
-				document_ext::origin().unwrap_or_default(),
-				url.path_and_query(),
-				document_ext::location_hash()
-			)
-		} else {
-			url.to_string()
-		}
-	}
 }
 
 /// Mark the params-bound record on `entity` and each element it holds

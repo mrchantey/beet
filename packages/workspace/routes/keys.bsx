@@ -2,4 +2,5 @@
 <main {DocMeta{title: "Keys", description: "What each key does in a workspace."}}>
 	<h1>Keys</h1>
 	<PaneKeys/>
+	<p>A link in a pane is followed there, and the pane goes back and forward through the pages it has shown.</p>
 </main>

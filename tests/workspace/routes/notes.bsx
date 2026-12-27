@@ -1,4 +1,5 @@
 <main {DocMeta{title: "Notes"}}>
 <p>beets need thinning</p>
 <label>Note <input name="note" type="text"/></label>
+<p><a href="almanac/spring">Spring</a> <a href="almanac/spring#sowing">When to sow</a> <a href="journal">Start a journal</a> <a href="nowhere">Nowhere</a></p>
 </main>

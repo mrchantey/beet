@@ -12,6 +12,8 @@ pub struct ShownPane {
 	pub top: f32,
 	pub width: f32,
 	pub height: f32,
+	/// How far down its page is scrolled, in the units of its surface.
+	pub scrolled: f32,
 	/// Whether it is the one its user is in.
 	pub is_current: bool,
 }
@@ -22,15 +24,57 @@ pub struct ShownPane {
 pub trait ArrangedPanes: SurfaceHost {
 	/// Activates the `nth` control of the page's menu, by the keyboard alone.
 	async fn open_from_menu(&mut self, nth: usize) {
-		self.chord(&[Key::Alt], Key::Character("o".into())).await;
+		self.focus_menu().await;
 		for _ in 0..nth {
 			self.press(Key::Tab).await;
 		}
 		self.press(Key::Enter).await;
 	}
 
+	/// Moves the focus to the first control of the page's menu, by its key.
+	async fn focus_menu(&mut self) {
+		self.chord(&[Key::Alt], Key::Character("o".into())).await;
+	}
+
+	/// Wait until a view of an [`EchoSubject`] shows it was sent `typed`.
+	async fn wait_for_echo(&mut self, typed: &str) {
+		self.wait_for(typed).await;
+	}
+
 	/// Every pane shown.
 	async fn panes(&mut self) -> Vec<ShownPane>;
+
+	/// Wait until the pane titled `title` is scrolled as `is_met` says, by how
+	/// far down it is.
+	async fn wait_for_scroll(
+		&mut self,
+		title: &str,
+		is_met: impl Fn(f32) -> bool,
+	) -> f32 {
+		let mut last = None;
+		poll_ext::poll_async_with(
+			async || {
+				last = self
+					.panes()
+					.await
+					.into_iter()
+					.find(|pane| pane.title == title)
+					.map(|pane| pane.scrolled);
+				Ok(match last {
+					Some(scrolled) if is_met(scrolled) => {
+						ControlFlow::Break(scrolled)
+					}
+					_ => ControlFlow::Continue(()),
+				})
+			},
+			Duration::from_secs(30),
+			Duration::from_millis(50),
+		)
+		.await
+		.unwrap_or_else(|err| {
+			panic!("the pane {title:?} never scrolled so, last {last:?}: {err}")
+		})
+	}
 
 	/// The panes shown, left to right, those of one column joined by `/` and
 	/// the one its user is in marked `*`.
@@ -133,9 +177,10 @@ fn shown_panes(world: &mut World, surface: Entity) -> Vec<ShownPane> {
 	world.with_state::<(
 		Query<(Entity, &Classes, &LayoutRect, &LayoutStyle)>,
 		Query<&Value>,
+		Query<&ScrollPosition>,
 		SurfaceQuery,
 		RenderTreeQuery,
-	), _>(|(elements, values, surfaces, tree)| {
+	), _>(|(elements, values, scrolls, surfaces, tree)| {
 		let is = |classes: &Classes, name: &str| {
 			classes.iter().any(|class| class.as_selector() == name)
 		};
@@ -169,6 +214,16 @@ fn shown_panes(world: &mut World, surface: Entity) -> Vec<ShownPane> {
 							.collect::<String>()
 					})
 					.unwrap_or_default();
+				let scrolled = tree
+					.iter_descendants_inclusive(pane)
+					.filter(|entity| {
+						elements.get(*entity).is_ok_and(|(_, classes, ..)| {
+							is(classes, "pane-body")
+						})
+					})
+					.find_map(|body| scrolls.get(body).ok())
+					.map(|scroll| scroll.offset.y as f32)
+					.unwrap_or_default();
 				let start = (rect.0.min - whole.min).as_vec2() / size;
 				let extent = rect.0.size().as_vec2() / size;
 				ShownPane {
@@ -177,6 +232,7 @@ fn shown_panes(world: &mut World, surface: Entity) -> Vec<ShownPane> {
 					top: start.y,
 					width: extent.x,
 					height: extent.y,
+					scrolled,
 					is_current: is(classes, "current-pane"),
 				}
 				.xsome()
@@ -187,6 +243,36 @@ fn shown_panes(world: &mut World, surface: Entity) -> Vec<ShownPane> {
 
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 impl ArrangedPanes for BrowserHost {
+	/// Once the focus is there, since a tab steps on a `Tab` by itself, before
+	/// the runtime has answered the key.
+	async fn focus_menu(&mut self) {
+		self.chord(&[Key::Alt], Key::Character("o".into())).await;
+		poll_ext::poll_async_with(
+			async || {
+				let is_there = self
+					.evaluate(
+						"document.activeElement.closest('.pane-menu') !== null",
+					)
+					.await?
+					.as_bool()?;
+				Ok(match is_there {
+					true => ControlFlow::Break(()),
+					false => ControlFlow::Continue(()),
+				})
+			},
+			Duration::from_secs(10),
+			Duration::from_millis(20),
+		)
+		.await
+		.unwrap_or_else(|err| panic!("the menu never took the focus: {err}"));
+	}
+
+	/// Until the subject is there to be ended, since a tab neither paints a view
+	/// nor sends it a key.
+	async fn wait_for_echo(&mut self, _typed: &str) {
+		self.wait_for("End").await;
+	}
+
 	async fn panes(&mut self) -> Vec<ShownPane> {
 		let shown = self
 			.evaluate(
@@ -201,6 +287,7 @@ impl ArrangedPanes for BrowserHost {
 							top: (box.top - whole.top) / whole.height,
 							width: box.width / whole.width,
 							height: box.height / whole.height,
+							scrolled: pane.querySelector('.pane-body')?.scrollTop ?? 0,
 							current: pane.classList.contains('current-pane'),
 						};
 					}))",
@@ -222,6 +309,7 @@ impl ArrangedPanes for BrowserHost {
 					top: number("top"),
 					width: number("width"),
 					height: number("height"),
+					scrolled: number("scrolled"),
 					is_current: pane.get("current").unwrap().as_bool().unwrap(),
 				}
 			})

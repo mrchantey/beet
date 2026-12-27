@@ -397,6 +397,85 @@ fn sessions_of_one_server_keep_their_own_panes() {
 	}
 }
 
+/// A pane steps through what it has shown by keys and by its controls, each
+/// there only while there is somewhere to go, and is called by the page it is
+/// on. At either end it stays where it is.
+#[beet_core::test]
+fn steps_through_its_history() {
+	let mut desk = Desk::new();
+	let host = desk.host.host;
+	desk.open(
+		host,
+		r#"
+<Panes>
+	<Pane history={entries:[
+		{page:"notes", title:"notes"},
+		{page:"plots", title:"plots"},
+	]}>
+		<PaneTabs/>
+		<WithBack><button {PaneOp::Back}>earlier</button></WithBack>
+		<WithForward><button {PaneOp::Forward}>later</button></WithForward>
+	</Pane>
+</Panes>
+"#,
+	);
+	let mut shown = |keys: Option<KeyCode>| {
+		if let Some(key) = keys {
+			desk.chord(host, SHIFT_ALT, key);
+		}
+		let frame = desk.host.frame_plain();
+		["notes", "plots", "earlier", "later"]
+			.into_iter()
+			.filter(|text| frame.contains(text))
+			.collect::<Vec<_>>()
+			.join(" ")
+	};
+	shown(None).xpect_eq("notes later");
+	shown(Some(KeyCode::PageUp)).xpect_eq("notes later");
+	shown(Some(KeyCode::PageDown)).xpect_eq("plots earlier");
+	shown(Some(KeyCode::PageDown)).xpect_eq("plots earlier");
+	shown(Some(KeyCode::PageUp)).xpect_eq("notes later");
+}
+
+/// A pane that has gone past a subject still here is kept as it is closed, and
+/// one whose subject is gone goes with it.
+#[beet_core::test]
+fn keeps_what_has_a_subject_behind() {
+	let mut desk = Desk::new();
+	let host = desk.host.host;
+	desk.open(host, DESK);
+	let notes = pane(&mut desk, host, "notes");
+	let container = desk.world().get::<ChildOf>(notes).unwrap().parent();
+	let panes = ["pages/echo", "pages/nobody"].map(|page| {
+		let mut history = History::new(PaneEntry {
+			page: page.into(),
+			..default()
+		});
+		history.push(PaneEntry {
+			page: "notes".into(),
+			..default()
+		});
+		desk.world()
+			.spawn((ChildOf(container), Pane {
+				column: 3,
+				history,
+				..default()
+			}))
+			.id()
+	});
+	desk.settle();
+	for entity in panes {
+		desk.world().trigger(ArrangePane {
+			entity,
+			op: PaneOp::Close,
+		});
+		desk.settle();
+	}
+	panes
+		.map(|pane| desk.world().get::<Pane>(pane).map(|pane| pane.closed))
+		.xpect_eq([Some(true), None]);
+}
+
 /// A pane closed while its page is still built is kept while something was
 /// started for it, whose view may yet come, and any other is gone.
 #[beet_core::test]
@@ -410,9 +489,12 @@ fn keeps_what_closes_while_loading() {
 		let container = desk.world().get::<ChildOf>(notes).unwrap().parent();
 		desk.world()
 			.spawn((ChildOf(container), Pane {
-				title: "opened".into(),
 				column: 3,
-				opener: opener.map(SmolStr::from),
+				history: History::new(PaneEntry {
+					page: "clock/3l".into(),
+					title: "opened".into(),
+					opener: opener.map(SmolStr::from),
+				}),
 				..default()
 			}))
 			.add_child(body)
