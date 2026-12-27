@@ -48,6 +48,14 @@ impl Plugin for ViewPlugin {
 						.after(SurfaceLayoutSet),
 				),
 			);
+		// a browser lays out its own page, so parses no tree each frame
+		#[cfg(target_arch = "wasm32")]
+		app.add_systems(
+			PostUpdate,
+			view_subject::show_private_subjects
+				.in_set(ShowSubjectsSet)
+				.before(DomRenderSet),
+		);
 		#[cfg(feature = "action")]
 		app.register_type::<TakeLease>()
 			.register_type::<GiveUpLease>()
@@ -61,7 +69,7 @@ impl Plugin for ViewPlugin {
 pub(super) struct FreeLeasesSet;
 
 /// [`PostParseTree`] set showing each private subject in the views of a page
-/// opened this frame, before they are styled.
+/// opened this frame, before they are styled, in [`PostUpdate`] in a browser.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub(crate) struct ShowSubjectsSet;
 

@@ -94,9 +94,15 @@ pub(crate) struct ControlRouter<'w, 's> {
 			&'static ControlOf,
 		),
 	>,
-	#[cfg(feature = "keyboard")]
+	#[cfg(any(
+		feature = "keyboard",
+		all(target_arch = "wasm32", feature = "style", feature = "serde")
+	))]
 	names: Query<'w, 's, &'static Control>,
-	#[cfg(feature = "keyboard")]
+	#[cfg(any(
+		feature = "keyboard",
+		all(target_arch = "wasm32", feature = "style", feature = "serde")
+	))]
 	boards: Query<'w, 's, &'static Controls>,
 	claims: Query<'w, 's, &'static Claims>,
 	#[cfg(all(feature = "views", feature = "keyboard"))]
@@ -109,7 +115,10 @@ pub(crate) struct ControlRouter<'w, 's> {
 
 impl ControlRouter<'_, '_> {
 	/// The control of `surface` named `name`, `None` where no claim names it.
-	#[cfg(feature = "keyboard")]
+	#[cfg(any(
+		feature = "keyboard",
+		all(target_arch = "wasm32", feature = "style", feature = "serde")
+	))]
 	pub fn named(&self, surface: Entity, name: &str) -> Option<Entity> {
 		self.boards.get(surface).ok()?.iter().find(|control| {
 			self.names
