@@ -23,6 +23,11 @@
 //! What the page queued before the world existed ([`PreBoot`]) is replayed
 //! through the same path once the mount has bound the nodes it targeted.
 //!
+//! A [`View`](crate::prelude::View) is the one element painting more than its
+//! own nodes: its subject's cells, in a shadow root that takes its keys and
+//! pointer too (`dom_view.rs`), where the runtime reads a surface's input
+//! (`surface_input`).
+//!
 //! [`NodeWalker`]: crate::prelude::NodeWalker
 //! [`PreBoot`]: crate::prelude::PreBoot
 //! [`Value`]: beet_core::prelude::Value
@@ -34,12 +39,20 @@ mod dom_node;
 mod dom_renderer;
 mod dom_scroll;
 mod dom_sync;
+#[cfg(all(feature = "views", feature = "style", feature = "surface_input"))]
+mod dom_view;
 mod live_value;
 use dom_cell::*;
 pub use dom_input::*;
 pub use dom_node::*;
 pub use dom_renderer::*;
 pub use dom_sync::*;
+#[cfg(all(
+	feature = "views",
+	feature = "style",
+	feature = "surface_input"
+))]
+use dom_view::*;
 use live_value::*;
 /// Harness for the DOM sink tests.
 #[cfg(test)]

@@ -59,7 +59,7 @@ impl PersistentSocket {
 	}
 
 	/// 250ms doubling to a 10s ceiling, forever.
-	fn default_backoff() -> Backoff {
+	pub fn default_backoff() -> Backoff {
 		Backoff::new(
 			u32::MAX,
 			Duration::from_millis(250),

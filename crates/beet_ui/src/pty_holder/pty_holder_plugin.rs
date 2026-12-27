@@ -1,22 +1,39 @@
 //! [`PtyReplicaPlugin`] and [`PtyHolderPlugin`].
+use super::pty_attachment::*;
 use super::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// Lets a runtime show PTY sessions held elsewhere, each by a [`ReplicaFeed`],
-/// on any target.
+/// and tell its own to others ([`PtySessionServer`]), on any target.
 #[derive(Default)]
 pub struct PtyReplicaPlugin;
 
 impl Plugin for PtyReplicaPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<PtyViewPlugin>().add_systems(
-			Update,
-			(
-				pty_replica::tell_holder.after(FeedEmulatorsSet),
-				PtyReplica::forget_lost,
-			),
-		);
+		app.install_types::<PtyViewPlugin>()
+			.init_resource::<pty_attachment::PtyWatchers>()
+			.init_resource::<session_link::FollowedSessions>()
+			.add_observer(PtyReplicaCut::tell_cut)
+			.add_observer(PtyReplicaCut::tell_connected)
+			.add_observer(PtyReplicaCut::tell_shown)
+			.add_observer(PtyAttachment::tell_lease_lost)
+			.add_observer(PtyAttachment::leave_with_session)
+			.add_systems(
+				Update,
+				(
+					pty_replica::tell_holder.after(FeedEmulatorsSet),
+					PtyReplica::forget_lost,
+					(
+						PtyAttachment::leave_with_connection,
+						PtyAttachment::tell_lease_elsewhere,
+						PtyAttachment::give_terminals,
+					)
+						.chain()
+						.after(FeedEmulatorsSet),
+					PtyWatchers::tell,
+				),
+			);
 	}
 }
 
@@ -31,20 +48,11 @@ impl Plugin for PtyHolderPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<PtyReplicaPlugin>()
 			.add_observer(PtyHolder::listen)
-			.add_observer(PtyHolder::tell_lease_lost)
-			.add_observer(PtyHolder::leave_with_session)
 			.add_systems(
 				Update,
-				(
-					(
-						PtyHolder::tell_lease_elsewhere,
-						PtyHolder::give_terminals,
-					)
-						.chain()
-						.after(FeedEmulatorsSet),
-					PtyHolder::keep_watch
-						.run_if(resource_exists::<pty_holder::HolderState>),
-				),
+				PtyHolder::stop_unused
+					.after(PtyWatchers::tell)
+					.run_if(resource_exists::<pty_holder::HolderState>),
 			)
 			.add_systems(
 				Last,

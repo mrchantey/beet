@@ -1719,6 +1719,7 @@ dependencies = [
 name = "beet_router"
 version = "0.0.9"
 dependencies = [
+ "async-channel",
  "async-lock",
  "base64 0.22.1",
  "beet_action",
@@ -1731,6 +1732,7 @@ dependencies = [
  "bevy",
  "bitflags 2.13.1",
  "extend",
+ "futures-lite",
  "image",
  "imagesize",
  "serde",

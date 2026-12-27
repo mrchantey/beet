@@ -35,13 +35,17 @@ impl Listening {
 		entity.insert(Self(addr)).await
 	}
 
-	/// The loopback url, `http://127.0.0.1:{port}`: a `0.0.0.0` bind answers
-	/// there too, and a `Tls` listener serves loopback plaintext as well.
+	/// The url this machine reaches it by: the address it is bound to, or
+	/// `http://127.0.0.1:{port}` for a `0.0.0.0` bind, which answers there too.
+	/// A `Tls` listener serves loopback plaintext as well.
 	/// `None` for a unix socket, which no url reaches.
 	pub fn local_url(&self) -> Option<String> {
 		self.0
 			.socket_addr()
-			.map(|addr| format!("http://127.0.0.1:{}", addr.port()))
+			.map(|addr| match addr.ip().is_unspecified() {
+				true => format!("http://127.0.0.1:{}", addr.port()),
+				false => format!("http://{addr}"),
+			})
 	}
 }
 
@@ -718,6 +722,22 @@ pub(crate) mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use std::future::Future;
+
+	/// A server is reached where it is bound, by loopback where that is
+	/// everywhere.
+	#[beet_core::test]
+	fn is_reached_where_it_is_bound() {
+		for (bound, url) in [
+			([0, 0, 0, 0], "http://127.0.0.1:8337"),
+			([127, 0, 0, 1], "http://127.0.0.1:8337"),
+			([10, 77, 0, 1], "http://10.77.0.1:8337"),
+		] {
+			Listening((bound, 8337).into())
+				.local_url()
+				.unwrap()
+				.xpect_eq(url);
+		}
+	}
 
 	/// A server on a unix socket answers there, each request naming the
 	/// socket it arrived on: shared by every backend listening through

@@ -1,0 +1,3 @@
+<StringField name="key"/>
+<h1>A shell</h1>
+<PtyView aria-label="a shell" bx:token:height=ViewportHeight(80) {View{subject:$prop:key}}>No such shell</PtyView>

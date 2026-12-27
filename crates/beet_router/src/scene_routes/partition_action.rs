@@ -205,13 +205,14 @@ impl PartitionActionMiddleware {
 				request.path_string()
 			)
 		})?;
-		let (did, mut request) =
-			match ServeRecords::calling_account(parent, &method, request)
-				.await?
-			{
-				Ok(proved) => proved,
-				Err(refusal) => return refusal.xok(),
-			};
+		let mut request = match ProveCaller::prove(parent, request).await? {
+			Ok(request) => request,
+			Err(refusal) => return refusal.xok(),
+		};
+		let did = match ProveCaller::account_of(&request, &method) {
+			Ok(did) => did,
+			Err(refusal) => return refusal.xok(),
+		};
 		request.headers_mut().remove::<header::Authorization>();
 		if let Some(host) = AccountHost::of(parent).await?
 			&& !host.line(&did).await?.is_some_and(|line| line.is_kept())

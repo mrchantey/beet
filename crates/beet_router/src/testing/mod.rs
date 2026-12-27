@@ -27,6 +27,8 @@
 mod arranged_panes;
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 mod browser_host;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+mod cuttable_network;
 #[cfg(any(feature = "tui", all(feature = "pixel", feature = "surface_input")))]
 mod entry_host;
 mod example_store;
@@ -55,6 +57,8 @@ mod tui_host;
 pub use arranged_panes::*;
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 pub use browser_host::*;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+pub use cuttable_network::*;
 #[cfg(any(
 	feature = "tui",
 	all(feature = "pixel", feature = "surface_input")

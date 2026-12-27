@@ -147,7 +147,24 @@ impl BrowserHost {
 			setup,
 		)
 		.await;
-		let store = BlobStore::new(store);
+		Self::watching(page, BlobStore::new(store), origin).await
+	}
+
+	/// Another browser with nothing of this one's, on nothing yet, whose pages
+	/// are the same server's: what a second person, or the same one on another
+	/// machine, sees of it. The server goes with the host that started it, so
+	/// this one is closed first.
+	pub async fn beside(&self) -> Self {
+		let page = self.page.beside(default()).await.unwrap();
+		Self::watching(page, self.store.clone(), self.origin).await
+	}
+
+	/// The tab of `page`, all it says and is answered kept from now on.
+	async fn watching(
+		page: PageHarness,
+		store: BlobStore,
+		origin: Store<Vec<String>>,
+	) -> Self {
 		let console = page.console().await.unwrap();
 		let responses = page.responses().await.unwrap();
 		Self {
@@ -316,6 +333,12 @@ impl BrowserHost {
 		self.drain();
 		self.log.clear();
 		self.page.goto(path).await.unwrap();
+	}
+
+	/// All the page has said on its console.
+	pub fn log(&mut self) -> &str {
+		self.drain();
+		&self.log
 	}
 
 	/// Drain the console into the log, streaming each entry for the person
@@ -587,11 +610,17 @@ impl BrowserHost {
 			.collect()
 	}
 
-	/// The tab's rendered text, no-break spaces as spaces, empty while a
-	/// page between documents has none to read ([`BrowserError::Stale`]).
-	async fn text(&self) -> String {
+	/// The tab's rendered text, then that of each element painting its own, ie
+	/// a terminal's rows less the blanks ending them, no-break spaces as
+	/// spaces. Empty while a page between documents has none to read
+	/// ([`BrowserError::Stale`]).
+	pub async fn text(&self) -> String {
 		match self
-			.evaluate("document.body ? document.body.innerText : ''")
+			.evaluate(
+				"(() => { if (!document.body) return ''; \
+				const painted = [...document.body.querySelectorAll('*')].filter((el) => el.shadowRoot).flatMap((el) => [...el.shadowRoot.children]).filter((el) => el.getClientRects().length); \
+				return [document.body.innerText, ...painted.map((el) => el.innerText.replace(/[^\\S\\n]+$/gm, ''))].join('\\n'); })()",
+			)
 			.await
 		{
 			Ok(text) => {
