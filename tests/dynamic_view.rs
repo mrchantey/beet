@@ -270,12 +270,13 @@ async fn removing_a_field_shrinks_the_table_and_the_rows_still_read<
 	host.wait_for(&first).await;
 	host.wait_for("Done").await;
 	host.click_text("Edit the row schema").await;
-	host.wait_for("BoolField").await;
+	// its row in the tree, since the component picker names every component
+	host.wait_for("/BoolField.").await;
 
-	host.click_text("BoolField").await;
+	host.click_text("/BoolField.").await;
 	host.wait_for("Add child").await;
 	host.click_text("Remove").await;
-	host.wait_for_absence("BoolField").await;
+	host.wait_for_absence("/BoolField.").await;
 
 	// back on the page the column is gone and every row reads
 	host.back().await;

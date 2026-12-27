@@ -133,6 +133,9 @@ impl RequestEvent {
 pub struct ResponseEvent {
 	/// The method of the request this answers.
 	pub method: HttpMethod,
+	/// What the request was for as the browser says it, ie `image`, and empty
+	/// where a script fetched it. `None` from a browser that does not say.
+	pub destination: Option<SmolStr>,
 	/// The http status code.
 	pub status: StatusCode,
 	/// The full request url.
@@ -143,26 +146,35 @@ impl ResponseEvent {
 	/// Whether this response failed (4xx/5xx). A failed subresource (eg a
 	/// 403 favicon) raises no console error, so a client check needs both.
 	///
-	/// A `HEAD` answered `404` is not a failure: it asked whether the
-	/// resource exists, and the answer is no, which is how a store reads a
-	/// file that may be absent (`BlobStore::exists`) without fetching it.
+	/// A script's read answered `404` is not a failure: absence is an answer
+	/// to it, which is how a store reads a file that may be absent
+	/// (`BlobStore::try_get`), and a script that needed the file reports that
+	/// itself. The page's own, eg an image, has nothing else to report it.
 	pub fn is_error(&self) -> bool {
 		self.status.as_u16() >= 400
-			&& !(self.method == HttpMethod::Head
-				&& self.status == StatusCode::NOT_FOUND)
+			&& !(self.status == StatusCode::NOT_FOUND && self.is_script_read())
+	}
+
+	/// Whether a script asked to read this, by `fetch` rather than an element
+	/// or a navigation. Only a script sends a `HEAD`.
+	fn is_script_read(&self) -> bool {
+		match self.method {
+			HttpMethod::Head => true,
+			HttpMethod::Get => self.destination.as_deref() == Some(""),
+			_ => false,
+		}
 	}
 
 	fn parse(event: &Value) -> Option<Self> {
 		let params = event.get("params")?;
+		let request = params.get("request")?;
 		let response = params.get("response")?;
 		Some(Self {
-			method: params
-				.get("request")?
-				.get("method")?
-				.as_str()
-				.ok()?
-				.parse()
-				.ok()?,
+			method: request.get("method")?.as_str().ok()?.parse().ok()?,
+			destination: request
+				.get("destination")
+				.and_then(|destination| destination.as_str().ok())
+				.map(SmolStr::from),
 			status: StatusCode::new(
 				response.get("status")?.as_u64().ok()? as u16
 			),
@@ -295,19 +307,33 @@ mod test {
 		page.kill().await.unwrap();
 	}
 
-	/// A failed `GET` is an error; a `HEAD` answered `404` is an answer.
+	/// A script's read of what is absent is answered, where the page's own,
+	/// any write and any other failure are failures.
 	#[beet_core::test]
-	fn an_absent_head_is_not_a_failure() {
-		let event = |method: &str, status: u64| {
+	fn an_absent_read_is_not_a_failure() {
+		let event = |method: &str, destination: Option<&str>, status: u64| {
+			let request = match destination {
+				Some(destination) => {
+					value!({"method": method, "destination": destination})
+				}
+				None => value!({"method": method}),
+			};
 			ResponseEvent::parse(&value!({"params": {
-				"request": {"method": method},
+				"request": request,
 				"response": {"status": status, "url": "http://localhost/a"},
 			}}))
 			.unwrap()
+			.is_error()
 		};
-		event("GET", 404).is_error().xpect_true();
-		event("HEAD", 404).is_error().xpect_false();
-		event("HEAD", 500).is_error().xpect_true();
-		event("GET", 200).is_error().xpect_false();
+		event("GET", Some(""), 404).xpect_false();
+		event("HEAD", Some(""), 404).xpect_false();
+		event("GET", Some(""), 500).xpect_true();
+		event("HEAD", Some(""), 500).xpect_true();
+		event("POST", Some(""), 404).xpect_true();
+		event("GET", Some("image"), 404).xpect_true();
+		event("GET", Some("image"), 200).xpect_false();
+		// a browser that does not say what a read was for
+		event("GET", None, 404).xpect_true();
+		event("HEAD", None, 404).xpect_false();
 	}
 }
