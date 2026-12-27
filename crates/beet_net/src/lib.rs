@@ -64,6 +64,8 @@ mod secrets;
 // programs kept running on a pseudoterminal with nothing showing them
 #[cfg(all(feature = "std", feature = "json"))]
 mod pty;
+#[cfg(all(feature = "std", feature = "json"))]
+pub mod json_lines_ext;
 #[cfg(feature = "std")]
 mod store_actions;
 #[cfg(feature = "vault")]
@@ -152,6 +154,8 @@ pub mod prelude {
 	pub use crate::http_signature::*;
 	#[cfg(feature = "std")]
 	pub use crate::mail::*;
+	#[cfg(all(feature = "std", feature = "json"))]
+	pub use crate::json_lines_ext;
 	#[cfg(feature = "mdns")]
 	pub use crate::mdns::*;
 	pub use crate::net_plugin::*;

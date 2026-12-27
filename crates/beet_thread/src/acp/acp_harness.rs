@@ -382,9 +382,6 @@ impl AcpHarnessLink {
 		lines: async_channel::Sender<String>,
 		outgoing: async_channel::Receiver<String>,
 	) -> Result<HarnessProcess> {
-		use futures_lite::AsyncBufReadExt;
-		use futures_lite::AsyncWriteExt;
-		use futures_lite::StreamExt;
 		let mut process = ChildProcess::new(harness.command.clone())
 			.with_args(harness.args.iter().cloned());
 		if let Some(cwd) = &harness.cwd {
@@ -394,28 +391,17 @@ impl AcpHarnessLink {
 		let stdout = handle.take_stdout().ok_or_else(|| {
 			bevyhow!("the harness `{}` has no stdout", harness.command)
 		})?;
-		let mut stdin = handle.take_stdin().ok_or_else(|| {
+		let stdin = handle.take_stdin().ok_or_else(|| {
 			bevyhow!("the harness `{}` has no stdin", harness.command)
 		})?;
 		caller
-			.run_async_local(async move |_| -> Result {
-				let mut read = futures_lite::io::BufReader::new(stdout).lines();
-				while let Some(Ok(line)) = read.next().await {
-					if lines.send(line).await.is_err() {
-						break;
-					}
-				}
-				Ok(())
+			.run_async_local(async move |_| {
+				json_lines_ext::read(stdout, lines).await
 			})
 			.await?;
 		caller
-			.run_async_local(async move |_| -> Result {
-				while let Ok(line) = outgoing.recv().await {
-					stdin.write_all(line.as_bytes()).await?;
-					stdin.write_all(b"\n").await?;
-					stdin.flush().await?;
-				}
-				Ok(())
+			.run_async_local(async move |_| {
+				json_lines_ext::write(stdin, outgoing).await
 			})
 			.await?;
 		handle.xok()

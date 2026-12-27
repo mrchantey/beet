@@ -143,19 +143,17 @@ impl Environment {
 		})
 		.described_by(move |entity| async move {
 			let (spec, engine) = resolve(entity.clone()).await?;
-			let place = ResolvedEnvironment {
-				spec: spec.with_inherited(&engine),
-				engine: engine.id().into(),
-			};
 			entity
 				.world()
 				.with(move |world: &mut World| {
 					let registry = world.resource::<AppTypeRegistry>().read();
-					PtyPlace::new(&place, &registry)
+					let place = ResolvedEnvironment {
+						spec: spec.with_inherited(&engine),
+						engine: engine.describe(&registry)?.xsome(),
+					};
+					DescribedComponent::new(&place, &registry)?.xsome().xok()
 				})
-				.await?
-				.xsome()
-				.xok()
+				.await
 		})
 	}
 
@@ -226,17 +224,35 @@ pub struct EnvironmentSpec {
 pub struct ResolvedEnvironment {
 	/// The environment, each variable it inherits already read.
 	pub spec: EnvironmentSpec,
-	/// The engine running it ([`EnvironmentEngine::id`]).
-	pub engine: SmolStr,
+	/// The component of the engine running it
+	/// ([`EnvironmentEngine::describe`]), `None` for one that runs nothing.
+	pub engine: Option<DescribedComponent>,
 }
 
 impl ResolvedEnvironment {
 	fn pty_launcher() -> PtyLauncher {
 		PtyLauncher::new(|entity, process, size| async move {
-			let Self { spec, engine } = entity.get_cloned::<Self>().await?;
-			EnvironmentEngine::from_id(&engine)?
-				.start_pty(&spec, &process, size)
-				.await
+			let (spec, engine) = entity
+				.with_world(|world, entity| -> Result<_> {
+					let mut entity = world.get_entity_mut(entity)?;
+					let Self { spec, engine } =
+						entity.get_or_else::<Self>()?.clone();
+					engine
+						.ok_or_else(|| {
+							bevyhow!(
+								"no engine runs environment {}",
+								spec.name()
+							)
+						})?
+						.insert(&mut entity)?;
+					// its hook lands the handle by command
+					entity.world_scope(World::flush);
+					let engine =
+						entity.get_or_else::<EnvironmentEngine>()?.clone();
+					(spec, engine).xok()
+				})
+				.await??;
+			engine.start_pty(&spec, &process, size).await
 		})
 	}
 }
@@ -248,12 +264,12 @@ impl EnvironmentSpec {
 		let mut inherited = core::mem::take(&mut self.environment.inherit);
 		if engine.limits().no_closed_variables {
 			// but this launch's own, which no process of its is given
-			let launch = ChildProcess::new("").without_launch_env();
 			inherited.extend(
-				env_ext::vars()
+				ChildProcess::new("")
+					.without_launch_env()
+					.inherited_envs()
 					.into_iter()
-					.map(|(key, _)| key)
-					.filter(|key| !launch.env_removals().contains(key)),
+					.map(|(key, _)| key),
 			);
 		}
 		for key in inherited {

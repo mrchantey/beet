@@ -28,7 +28,8 @@ impl LeaseHolderOf {
 	pub fn subject(&self) -> Entity { self.0 }
 }
 
-/// The view holding the lease of this [`Subject`], absent while nobody does.
+/// The view holding the lease of this [`Subject`], absent while none here does
+/// ([`LeaseElsewhere`]).
 #[derive(Debug, Clone, PartialEq, Eq, Component)]
 #[relationship_target(relationship = LeaseHolderOf)]
 pub struct LeaseHolder(Entity);
@@ -37,6 +38,14 @@ impl LeaseHolder {
 	/// The view.
 	pub fn view(&self) -> Entity { self.0 }
 }
+
+/// On a [`Subject`] whose lease a view of another runtime holds, so that none
+/// here takes it for finding it free. A view here told to take it does, as from
+/// any other.
+///
+/// Not reflected, so no document or script writes one.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+pub struct LeaseElsewhere;
 
 /// Takes, gives up and acts on the lease of the subject a view shows, the one
 /// place its owner is checked.

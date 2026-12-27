@@ -1,3 +1,4 @@
+use super::PtyAnswer;
 use super::PtyControl;
 use super::PtyProcess;
 use async_channel::Receiver;
@@ -100,8 +101,9 @@ struct ScriptControl {
 }
 
 impl PtyControl for ScriptControl {
-	fn resize(&self, size: PtySize) -> Result {
+	fn resize(&self, size: PtySize, answer: PtyAnswer) -> Result {
 		self.resized.try_send(size).ok();
+		answer.tell(Ok(()));
 		OK
 	}
 

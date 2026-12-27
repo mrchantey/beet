@@ -1,4 +1,5 @@
-use super::PtyPlace;
+use super::DescribedComponent;
+use super::PtyAnswer;
 use beet_core::prelude::*;
 use futures_lite::AsyncRead;
 use futures_lite::AsyncWrite;
@@ -27,8 +28,9 @@ pub struct PtyProcess {
 
 /// What a [`PtyProcess`] is told beside what is typed to it.
 pub trait PtyControl: 'static + Send + Sync {
-	/// Give the terminal `size`, telling the program.
-	fn resize(&self, size: PtySize) -> Result;
+	/// Give the terminal `size`, telling the program, and `answer` once it has
+	/// it.
+	fn resize(&self, size: PtySize, answer: PtyAnswer) -> Result;
 
 	/// End the program and every job it started, hung up and then killed,
 	/// resolving once none is left.
@@ -63,8 +65,10 @@ impl PtyProcess {
 cfg_if! {
 	if #[cfg(all(feature = "fs", unix))] {
 		impl PtyControl for Pseudoterminal {
-			fn resize(&self, size: PtySize) -> Result {
-				Pseudoterminal::resize(self, size)
+			fn resize(&self, size: PtySize, answer: PtyAnswer) -> Result {
+				Pseudoterminal::resize(self, size)?;
+				answer.tell(Ok(()));
+				OK
 			}
 
 			fn end(&self) -> SendBoxedFuture<Result> {
@@ -103,7 +107,7 @@ pub struct PtyLauncher {
 type DescribeFn = dyn 'static
 	+ Send
 	+ Sync
-	+ Fn(AsyncEntity) -> SendBoxedFuture<Result<Option<PtyPlace>>>;
+	+ Fn(AsyncEntity) -> SendBoxedFuture<Result<Option<DescribedComponent>>>;
 
 /// Starts a process on a terminal for the entity asking.
 type LaunchFn = dyn 'static
@@ -159,7 +163,7 @@ impl PtyLauncher {
 		describe: impl 'static + Send + Sync + Fn(AsyncEntity) -> Fut,
 	) -> Self
 	where
-		Fut: 'static + Send + Future<Output = Result<Option<PtyPlace>>>,
+		Fut: 'static + Send + Future<Output = Result<Option<DescribedComponent>>>,
 	{
 		self.describe = Arc::new(move |entity| Box::pin(describe(entity)));
 		self
@@ -168,7 +172,7 @@ impl PtyLauncher {
 	/// Where the launcher nearest above `entity` starts programs.
 	pub(super) async fn describe(
 		entity: &AsyncEntity,
-	) -> Result<Option<PtyPlace>> {
+	) -> Result<Option<DescribedComponent>> {
 		let launcher = Self::above(entity).await?;
 		(launcher.describe)(entity.clone()).await
 	}

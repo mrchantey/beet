@@ -21,12 +21,12 @@ use beet_ui::prelude::*;
 /// | `shell/write/<key>` | types the body to its program |
 /// | `shell/resize/<key>?cols=100&rows=30` | gives its terminal a size |
 /// | `shell/end/<key>` | ends its program and every job it started |
-/// | `shell/stop` | ends every one whoever's it is, for the process's own person alone |
+/// | `shell/end-all` | ends every one whoever's it is, for the process's own person alone |
 ///
 /// Each opened is a [`PtySession`], which leaving a `read` never ends, nor
 /// does the runtime stopping: what holds it is a runtime of its own, one for
-/// all of a person's ([`PtyHolder`]), started by the first `open` and gone with
-/// the last session. Every runtime of that person declaring a shell shows the
+/// all of a person's ([`PtyHolder`]), started by the first `open` and gone once
+/// it holds none. Every runtime of that person declaring a shell shows the
 /// same ones. `held="runtime"` keeps them in this one instead, ended as it
 /// stops, which is the way of a target with no unix sockets. A holder a system
 /// service started would be stopped with it, being of its unit, so a runtime
@@ -113,7 +113,7 @@ pub fn Shell(
 		(PathPartial::new("write"), ShellWrite, shell.clone()),
 		(PathPartial::new("resize"), ShellResize, shell.clone()),
 		(PathPartial::new("end"), ShellEnd, shell.clone()),
-		(PathPartial::new("stop"), ShellStop, shell),
+		(PathPartial::new("end-all"), ShellEndAll, shell),
 	]
 	.xok()
 }
@@ -195,15 +195,15 @@ impl ShellDecl {
 	/// The session at `key` where it is `request`'s caller's.
 	///
 	/// ## Errors
-	/// Errors as [`admit`](Self::admit) does, and with a `404` where the
-	/// caller holds none at `key`.
+	/// Errors as [`admit`](Self::admit) and [`ready`](Self::ready) do, and with
+	/// a `404` where the caller owns none at `key`.
 	async fn session(
 		route: &AsyncEntity,
 		request: &Request,
 		key: &str,
 	) -> Result<AsyncEntity> {
 		let caller = Self::admit(route, request).await?;
-		Self::ready(route).await;
+		Self::ready(route, &caller).await?;
 		let key = PtySessionKey::parse(key)
 			.map_err(|err| HttpError::bad_request(err.to_string()))?;
 		route
@@ -215,12 +215,27 @@ impl ShellDecl {
 			.xok()
 	}
 
-	/// Resolves once the sessions there are, are here.
-	async fn ready(route: &AsyncEntity) {
+	/// Resolves once the sessions there are, are here for `caller` to ask of.
+	///
+	/// ## Errors
+	/// Errors with a `503` where what holds them does not answer, or is of
+	/// another version, naming those of `caller`'s it keeps.
+	async fn ready(route: &AsyncEntity, caller: &Caller) -> Result {
 		#[cfg(unix)]
-		PtyHolderLink::ready(route.world()).await;
+		if route.get::<Self, _>(|shell| shell.held).await? != ShellHeld::Runtime
+		{
+			PtyHolderLink::ready(route.world(), caller)
+				.await
+				.map_err(|err| {
+					HttpError::new(
+						StatusCode::SERVICE_UNAVAILABLE,
+						err.to_string().trim(),
+					)
+				})?;
+		}
 		#[cfg(not(unix))]
-		let _ = route;
+		let _ = (route, caller);
+		OK
 	}
 
 	/// Starts a session of `caller`'s on a terminal of `size` where this keeps
@@ -346,10 +361,13 @@ pub async fn ShellOpen(
 				.into_iter()
 				.find(|session| session.key == *key)
 		})
-		.await?;
-	match (page, &info) {
-		(Some(page), Some(info)) => page.see_other(&info.key),
-		_ => Response::with_json(&info)?,
+		.await?
+		.ok_or_else(|| {
+			gone(bevyhow!("the shell was ended as it opened"))
+		})?;
+	match page {
+		Some(page) => page.see_other(&info.key),
+		None => Response::with_json(&info)?,
 	}
 	.xmap(ShellDecl::no_store)
 	.xok()
@@ -361,7 +379,7 @@ pub async fn ShellOpen(
 #[reflect(Component)]
 pub async fn ShellList(cx: ActionContext<Request>) -> Result<Response> {
 	let caller = ShellDecl::admit(&cx.caller, &cx.input).await?;
-	ShellDecl::ready(&cx.caller).await;
+	ShellDecl::ready(&cx.caller, &caller).await?;
 	let sessions = cx
 		.caller
 		.with_state::<PtySessionQuery, _>(move |_, sessions| {
@@ -460,20 +478,20 @@ pub async fn ShellEnd(
 }
 
 /// End every shell with every job it started, whoever opened it, and what
-/// holds them.
+/// holds them unless a service keeps it.
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-pub async fn ShellStop(cx: ActionContext<Request>) -> Result<Response> {
+pub async fn ShellEndAll(cx: ActionContext<Request>) -> Result<Response> {
 	// whose process it is, whoever else may open one
 	OpenedTo::default().admit(&cx.caller, &cx.input).await?;
 	let held = cx.caller.get::<ShellDecl, _>(|shell| shell.held).await?;
 	let world = cx.caller.world();
 	match held {
-		ShellHeld::Runtime => PtySession::end_every(world).await?,
+		ShellHeld::Runtime => PtySession::end_all(world).await?,
 		_ => {
 			#[cfg(unix)]
-			PtyHolderLink::stop(world).await?;
+			PtyHolderLink::end_all(world).await?;
 		}
 	}
 	Response::ok().xok()

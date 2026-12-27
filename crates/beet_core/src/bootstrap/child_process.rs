@@ -222,6 +222,31 @@ impl ChildProcess {
 		self
 	}
 
+	/// Starts it with `envs` and none of this process's own variables.
+	pub fn with_only_envs(
+		self,
+		envs: impl IntoIterator<Item = (impl Into<SmolStr>, impl Into<SmolStr>)>,
+	) -> Self {
+		let mut process = self.with_envs(envs);
+		let removals = process
+			.inherited_envs()
+			.into_iter()
+			.map(|(key, _)| key)
+			.filter(|key| !process.envs.iter().any(|(kept, _)| kept == key))
+			.collect::<Vec<_>>();
+		process.env_removals.extend(removals);
+		process
+	}
+
+	/// The variables of this process's own that it is started with, beside
+	/// those [set](Self::with_envs) on it.
+	pub fn inherited_envs(&self) -> Vec<(SmolStr, SmolStr)> {
+		env_ext::vars()
+			.into_iter()
+			.filter(|(key, _)| !self.env_removals.contains(key))
+			.collect()
+	}
+
 	/// Adds one environment variable for the child process.
 	pub fn with_env(
 		mut self,
@@ -323,17 +348,25 @@ impl ChildProcess {
 	pub fn this_launch(
 		args: impl IntoIterator<Item = impl Into<SmolStr>>,
 	) -> Result<Self> {
-		let binary = std::env::current_exe().map_err(|err| {
-			bevyhow!("cannot find this binary to run a route with: {err}")
-		})?;
 		let args = BootstrapConfig::get()
 			.to_argv()?
 			.into_iter()
 			.chain(args.into_iter().map(Into::into))
 			.collect::<Vec<SmolStr>>();
-		Self::new(binary.to_string_lossy().to_string())
-			.with_args(args)
-			.xok()
+		Self::new(Self::running_binary()?).with_args(args).xok()
+	}
+
+	/// The binary this process runs, though its file was since replaced, ie by
+	/// a build or an update.
+	fn running_binary() -> Result<String> {
+		let binary = std::env::current_exe().map_err(|err| {
+			bevyhow!("cannot find this binary to run it again: {err}")
+		})?;
+		match binary.exists() || !cfg!(target_os = "linux") {
+			true => binary.to_string_lossy().to_string(),
+			false => format!("/proc/{}/exe", std::process::id()),
+		}
+		.xok()
 	}
 
 	/// The configured command: program, args, cwd, env additions and removals,
@@ -392,7 +425,8 @@ impl ChildProcess {
 				let mut leader = super::session_leader::SessionLeader::spawn_apart(
 					&command,
 					output.into(),
-				)?;
+				)
+				.map_err(|err| self.map_spawn_error(err))?;
 				async move { leader.status().await }.xok()
 			} else {
 				use std::os::unix::process::CommandExt;
@@ -401,36 +435,57 @@ impl ChildProcess {
 					.stdin(std::process::Stdio::null())
 					.stdout(output.try_clone()?)
 					.stderr(output);
-				// SAFETY: `setsid` is safe between fork and exec
+				// SAFETY: runs between fork and exec, making only the system
+				// calls `lead_session` names, each safe there
 				unsafe {
-					command.pre_exec(|| match libc::setsid() {
-						-1 => Err(std::io::Error::last_os_error()),
-						_ => Ok(()),
-					});
+					command.pre_exec(Self::lead_session);
 				}
-				let mut child = async_process::Command::from(command).spawn()?;
+				let mut child = async_process::Command::from(command)
+					.spawn()
+					.map_err(|err| self.map_spawn_error(err))?;
 				async move { child.status().await?.xok() }.xok()
 			}
 		}
 	}
 
+	/// Between fork and exec, makes the child lead a session of its own, with
+	/// no terminal until it is given one, and lets every signal a terminal
+	/// sends do what it does by default, which a process started in a script's
+	/// background would have inherited ignored.
+	#[cfg(all(unix, not(target_os = "linux")))]
+	pub(super) fn lead_session() -> std::io::Result<()> {
+		// SAFETY: `signal` and `setsid` are safe between fork and exec, and
+		// take no pointer
+		unsafe {
+			for signal in [
+				libc::SIGHUP,
+				libc::SIGINT,
+				libc::SIGQUIT,
+				libc::SIGTERM,
+				libc::SIGCHLD,
+				libc::SIGCONT,
+				libc::SIGTSTP,
+				libc::SIGTTIN,
+				libc::SIGTTOU,
+			] {
+				libc::signal(signal, libc::SIG_DFL);
+			}
+			match libc::setsid() {
+				-1 => Err(std::io::Error::last_os_error()),
+				_ => Ok(()),
+			}
+		}
+	}
+
 	/// This same binary with `args` alone, none of this launch's own knobs, ie
-	/// a runtime of its own beside this one. The binary is the one this process
-	/// runs, though its file was since replaced.
+	/// a runtime of its own beside this one.
 	///
 	/// ## Errors
 	/// Errors where this process's binary is not known.
 	pub fn this_binary(
 		args: impl IntoIterator<Item = impl Into<SmolStr>>,
 	) -> Result<Self> {
-		let binary = std::env::current_exe().map_err(|err| {
-			bevyhow!("cannot find this binary to run it again: {err}")
-		})?;
-		let binary = match binary.exists() || !cfg!(target_os = "linux") {
-			true => binary.to_string_lossy().to_string(),
-			false => format!("/proc/{}/exe", std::process::id()),
-		};
-		Self::new(binary)
+		Self::new(Self::running_binary()?)
 			.with_args(args.into_iter().map(Into::into))
 			.without_launch_env()
 			.xok()

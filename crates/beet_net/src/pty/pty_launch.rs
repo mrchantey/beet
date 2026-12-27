@@ -23,24 +23,24 @@ pub struct PtyLaunch {
 	pub envs: Vec<(SmolStr, SmolStr)>,
 	/// Its terminal's size.
 	pub size: PtySize,
-	/// Where it runs, `None` for the machine as it is.
+	/// Where it runs, a component making the entity it is on one whose
+	/// [`PtyLauncher`] starts programs there, `None` for the machine as it is.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub place: Option<PtyPlace>,
+	pub place: Option<DescribedComponent>,
 }
 
-/// Where a [`PtyLauncher`] starts programs, as a reflected component whose
-/// insertion on an entity of another process of the same machine makes that
-/// entity one they start in the same way.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PtyPlace {
-	/// The component's type path.
-	pub type_path: SmolStr,
+/// A reflected component of one process, as another of the same machine may put
+/// it on an entity of its own.
+#[derive(Debug, Clone, PartialEq, Reflect, Serialize, Deserialize)]
+pub struct DescribedComponent {
+	/// Its type.
+	pub name: ReflectName,
 	/// Its value.
 	pub value: Value,
 }
 
-impl PtyPlace {
-	/// The place `component` makes the entity it is on.
+impl DescribedComponent {
+	/// `component`, described.
 	///
 	/// ## Errors
 	/// Errors where it has no serialized form.
@@ -48,41 +48,37 @@ impl PtyPlace {
 		component: &T,
 		registry: &TypeRegistry,
 	) -> Result<Self> {
-		Self {
-			type_path: T::type_path().into(),
-			value: reflect_value_ext::reflect_to_value(
-				component.as_partial_reflect(),
-				registry,
-			)
-			.ok_or_else(|| {
-				bevyhow!("`{}` cannot be described", T::type_path())
-			})?,
-		}
-		.xok()
+		let name = ReflectName::of::<T>();
+		let value = reflect_value_ext::reflect_to_value(
+			component.as_partial_reflect(),
+			registry,
+		)
+		.ok_or_else(|| bevyhow!("`{}` cannot be described", name.as_str()))?;
+		Self { name, value }.xok()
 	}
 
-	/// Make `entity` this place.
+	/// Puts it on `entity`.
 	///
 	/// ## Errors
 	/// Errors where this runtime has no such component, ie one of a build
 	/// without the feature the other has.
 	pub fn insert(&self, entity: &mut EntityWorldMut) -> Result {
+		let name = self.name.as_str();
 		let registry = entity.world().resource::<AppTypeRegistry>().clone();
 		let registry = registry.read();
-		let registration = registry
-			.get_with_type_path(&self.type_path)
-			.ok_or_else(|| bevyhow!("no `{}` is known here", self.type_path))?;
+		let registration = self
+			.name
+			.registration(&registry)
+			.ok_or_else(|| bevyhow!("no `{name}` is known here"))?;
 		let component = registration
 			.data::<ReflectComponent>()
-			.ok_or_else(|| bevyhow!("`{}` is no component", self.type_path))?;
+			.ok_or_else(|| bevyhow!("`{name}` is no component"))?;
 		let value = reflect_value_ext::value_to_reflect(
 			&self.value,
 			Some(registration.type_id()),
 			&registry,
 		)?
-		.ok_or_else(|| {
-			bevyhow!("`{}` is of another version here", self.type_path)
-		})?;
+		.ok_or_else(|| bevyhow!("`{name}` is of another version here"))?;
 		component.insert(entity, value.as_ref(), &registry);
 		OK
 	}
@@ -104,9 +100,9 @@ impl PtyLaunch {
 		// a place says itself what it lets in of this process's own
 		let mut envs = match place {
 			Some(_) => default(),
-			None => env_ext::vars()
+			None => process
+				.inherited_envs()
 				.into_iter()
-				.filter(|(key, _)| !process.env_removals().contains(key))
 				.collect::<HashMap<_, _>>(),
 		};
 		envs.extend(process.envs().iter().cloned());
@@ -131,16 +127,12 @@ impl PtyLaunch {
 	pub async fn start(&self, world: &AsyncWorld) -> Result<PtyProcess> {
 		let process = ChildProcess::new(self.command.clone())
 			.with_args(self.args.iter().cloned())
-			.with_envs(self.envs.iter().cloned());
+			// what this process holds of its own is no part of what was asked
+			.with_only_envs(self.envs.iter().cloned());
 		let process = match &self.cwd {
 			Some(cwd) => process.with_cwd(cwd.clone()),
 			None => process,
 		};
-		// what this process holds of its own is no part of what was asked
-		let process = env_ext::vars()
-			.into_iter()
-			.filter(|(key, _)| !self.envs.iter().any(|(kept, _)| kept == key))
-			.fold(process, |process, (key, _)| process.without_env(key));
 		let place = self.place.clone();
 		let entity = world
 			.with(move |world: &mut World| -> Result<Entity> {
