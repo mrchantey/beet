@@ -34,10 +34,20 @@
 //!
 //! The messages ([`HolderAsk`], [`AttachedEvent`], [`AttachedOp`]) are lines of JSON
 //! over a [`HolderConnection`], which anything carrying text both ways carries:
-//! a unix socket between two runtimes of a machine ([`HolderDial::unix`]), or a
-//! pair of channels. A [`ReplicaFeed`] over any of them needs the `pty_replica`
-//! feature alone, on every target. The holder and its socket are
-//! `pty_holder`'s, on unix.
+//! a unix socket between two runtimes of a machine ([`HolderDial::unix`]), a
+//! websocket to a browser's tab ([`HolderDial::web_socket`]), or a pair of
+//! channels. A [`ReplicaFeed`] over any of them needs the `pty_replica` feature
+//! alone, on every target. The holder and its socket are `pty_holder`'s, on
+//! unix.
+//!
+//! # Beyond the machine
+//!
+//! A tab reaches the runtime that served it, never a holder: a
+//! [`PtySessionServer`] answers the one caller its connection proved
+//! ([`SocketProof`]) about their sessions in that runtime's world, its own or
+//! replicas of a holder's alike, and believes nothing it is told of who asks.
+//! A network goes without a word, so the tab dials again until it is refused,
+//! its replica saying so meanwhile ([`PtyReplicaCut`]).
 //!
 //! # Starting and stopping one
 //!
@@ -54,19 +64,26 @@ mod holder_connection;
 mod holder_messages;
 #[cfg(all(feature = "pty_holder", unix))]
 mod holder_socket;
+mod holder_web_socket;
+mod pty_attachment;
 #[cfg(all(feature = "pty_holder", unix))]
 mod pty_holder;
 #[cfg(all(feature = "pty_holder", unix))]
 mod pty_holder_link;
 mod pty_holder_plugin;
 mod pty_replica;
+mod pty_session_server;
+mod session_link;
 #[cfg(all(test, feature = "pty_holder", unix))]
 mod test;
 pub use holder_connection::*;
 pub use holder_messages::*;
+pub use holder_web_socket::*;
 #[cfg(all(feature = "pty_holder", unix))]
 pub use pty_holder::*;
 #[cfg(all(feature = "pty_holder", unix))]
 pub use pty_holder_link::*;
 pub use pty_holder_plugin::*;
 pub use pty_replica::*;
+pub use pty_session_server::*;
+pub use session_link::*;

@@ -1,0 +1,596 @@
+//! [`PtyAttachment`], a session of this world's told to a runtime that shows a
+//! replica of it.
+use super::holder_connection::*;
+use super::holder_messages::*;
+use crate::prelude::*;
+use crate::pty_view::pty_terminal::PtyUnseen;
+use async_channel::Receiver;
+use async_channel::Sender;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+
+/// A session told over one [`HolderConnection`] to the replica another runtime
+/// has of it, and what that runtime asks of it done here: what a
+/// [`PtyHolder`] and a [`PtySessionServer`] each answer
+/// [`HolderAsk::Attach`] with.
+pub(super) struct PtyAttachment;
+
+/// Whoever is being told of the sessions here, each sent to where they may
+/// have changed.
+#[derive(Default, Resource)]
+pub(super) struct PtyWatchers(Vec<Sender<()>>);
+
+impl PtyWatchers {
+	/// Tells each that no more will change.
+	#[cfg(all(feature = "pty_holder", unix))]
+	pub(super) fn hang_up(&mut self) { self.0.clear(); }
+
+	/// System: whoever watches is told as a session comes and goes.
+	pub(super) fn tell(
+		mut watchers: ResMut<PtyWatchers>,
+		came: Query<(), Added<PtySession>>,
+		mut gone: RemovedComponents<PtySession>,
+	) {
+		if !came.is_empty() || gone.read().count() > 0 {
+			// a full channel has a change waiting already
+			watchers.0.retain(|changed| {
+				!matches!(
+					changed.try_send(()),
+					Err(async_channel::TrySendError::Closed(_))
+				)
+			});
+		}
+	}
+}
+
+/// On a view of a session standing for one runtime's attachment to it: the
+/// lease and focus of that runtime's own view are this one's here.
+#[derive(Component)]
+pub(super) struct AttachedView {
+	told: Sender<AttachedEvent>,
+	/// What names the replica it stands for.
+	replica: Tid,
+	/// Whether it was told that another's view holds the lease, `None` for not
+	/// told yet.
+	is_lease_elsewhere: Option<bool>,
+	/// The number of its last take of the lease, `None` while it has given it
+	/// up or lost it.
+	take: Option<u64>,
+	/// Whether it is to be told the terminal as it next stands.
+	wants_terminal: Option<Sender<HeldTerminal>>,
+}
+
+impl PtyAttachment {
+	/// What the sessions here are, those of `caller` alone where there is one.
+	pub(super) fn greeting(
+		world: &mut World,
+		caller: Option<&Caller>,
+	) -> HolderGreeting {
+		let mut sessions = world
+			.query_filtered::<(
+				&PtySessionKey,
+				&PtySessionOwner,
+				&PtySessionProcess,
+			), With<PtySession>>()
+			.iter(world)
+			.filter(|(_, owner, _)| caller.is_none_or(|caller| ***owner == *caller))
+			.map(|(key, owner, process)| {
+				(**key, GreetedPtySession {
+					key: key.to_string().into(),
+					owner: owner.to_string().into(),
+					command: process.command().clone(),
+				})
+			})
+			.collect::<Vec<_>>();
+		sessions.sort_by_key(|(key, _)| *key);
+		HolderGreeting {
+			version: HolderGreeting::VERSION,
+			sessions: sessions
+				.into_iter()
+				.map(|(_, session)| session)
+				.collect(),
+		}
+	}
+
+	/// Tells of the sessions here now and at each change, those of `caller`
+	/// alone where there is one, until the other end hangs up.
+	pub(super) async fn watch(
+		world: AsyncWorld,
+		lines: HolderConnection,
+		caller: Option<Caller>,
+	) -> Result {
+		let HolderConnection {
+			mut read,
+			mut write,
+		} = lines;
+		// one waiting tells of every change until it is taken
+		let (changed, changes) = async_channel::bounded(1);
+		world
+			.with(move |world: &mut World| {
+				world.resource_mut::<PtyWatchers>().0.push(changed);
+			})
+			.await;
+		let telling = async {
+			let mut last = None;
+			loop {
+				let caller = caller.clone();
+				let held = world
+					.with(move |world: &mut World| {
+						let mut held = world
+							.query_filtered::<(&PtySessionKey, &PtySessionOwner), With<PtySession>>(
+							)
+							.iter(world)
+							.map(|(key, owner)| HeldPtySession {
+								key: *key,
+								owner: (**owner).clone(),
+							})
+							.filter(|held| {
+								caller
+									.as_ref()
+									.is_none_or(|caller| held.owner == *caller)
+							})
+							.collect::<Vec<_>>();
+						held.sort_by_key(|session| *session.key);
+						held
+					})
+					.await;
+				if last.as_ref() != Some(&held) {
+					write.send(&held).await?;
+					last = Some(held);
+				}
+				if changes.recv().await.is_err() {
+					return OK;
+				}
+			}
+		};
+		let hung_up = async {
+			// it says nothing more, so this is its end
+			while read.next::<Value>().await?.is_some() {}
+			OK
+		};
+		futures_lite::future::or(telling, hung_up).await
+	}
+
+	/// Types what `lines` says to the program of `session` where `may_type`
+	/// says so at each, answering each in order.
+	pub(super) async fn write(
+		world: &AsyncWorld,
+		mut lines: HolderConnection,
+		session: Entity,
+		may_type: impl AsyncFn() -> bool,
+	) -> Result {
+		let session = world.entity(session);
+		while let Some(WrittenBytes(bytes)) = lines.read.next().await? {
+			// what carries this fills behind a program reading nothing, and
+			// whoever types waits
+			let typed: HolderAnswer<()> = match may_type().await {
+				true => PtySession::write(&session, bytes)
+					.await
+					.map_err(|err| err.to_string().trim().to_string()),
+				false => Err("another view holds the lease of this PTY \
+					 session, so nothing was typed"
+					.into()),
+			};
+			lines.write.send(&typed).await?;
+		}
+		OK
+	}
+
+	/// Whether nobody holds the lease of `session` but the view standing for
+	/// `replica`.
+	pub(super) fn is_free_for(
+		world: &World,
+		session: Entity,
+		replica: Option<Tid>,
+	) -> bool {
+		match world.get::<LeaseHolder>(session) {
+			Some(holder) => replica.is_some_and(|replica| {
+				world
+					.get::<AttachedView>(holder.view())
+					.is_some_and(|view| view.replica == replica)
+			}),
+			None => !world.entity(session).contains::<LeaseElsewhere>(),
+		}
+	}
+
+	/// The session at `key` where it is `caller`'s.
+	pub(super) async fn owned(
+		world: &AsyncWorld,
+		key: PtySessionKey,
+		caller: Caller,
+	) -> Result<Entity> {
+		world
+			.with(move |world: &mut World| {
+				world.with_state::<PtySessionQuery, _>(|sessions| {
+					sessions.owned(&caller, key)
+				})
+			})
+			.await
+	}
+
+	/// Tells `lines` of the session at `key` from `cursor` on, and does what
+	/// it asks of it, until either is gone.
+	pub(super) async fn attach(
+		world: AsyncWorld,
+		lines: HolderConnection,
+		key: PtySessionKey,
+		caller: Caller,
+		replica: Tid,
+		cursor: Option<u64>,
+		with_log: bool,
+	) -> Result {
+		let HolderConnection {
+			mut read,
+			mut write,
+		} = lines;
+		let Ok(session) = Self::owned(&world, key, caller.clone()).await else {
+			// one of another's is one that never was
+			write.send(&AttachedEvent::Gone).await?;
+			return OK;
+		};
+		let (told, telling) = async_channel::unbounded();
+		// a surface of its own, with whoever the runtime vouches for at it
+		let (surface, view) = world
+			.with(move |world: &mut World| {
+				Self::detach(world, session, replica);
+				let surface = world
+					.spawn((
+						SurfaceCaller(caller),
+						SurfaceRef::self_referential(),
+					))
+					.id();
+				let view = world
+					.spawn((
+						ChildOf(surface),
+						View::new(Rkey::from(*key)),
+						AttachedView {
+							told,
+							replica,
+							is_lease_elsewhere: None,
+							take: None,
+							wants_terminal: None,
+						},
+					))
+					.id();
+				(surface, view)
+			})
+			.await;
+
+		let asked = async {
+			while let Some(op) = read.next::<AttachedOp>().await? {
+				Self::act(&world, session, view, op).await?;
+			}
+			OK
+		};
+		let telling = Self::tell(
+			&world, session, view, cursor, with_log, telling, &mut write,
+		);
+		let ended = futures_lite::future::or(telling, asked).await;
+		// its lease goes with it
+		world.entity(surface).despawn().await.ok();
+		ended
+	}
+
+	/// Lets go of the attachment `replica` has to `session` over a connection
+	/// since cut, whose end may not have been read here yet.
+	fn detach(world: &mut World, session: Entity, replica: Tid) {
+		let surfaces = world
+			.query::<(&AttachedView, &SubjectRef, &ChildOf)>()
+			.iter(world)
+			.filter(|(view, subject, _)| {
+				view.replica == replica && subject.subject() == session
+			})
+			.map(|(.., surface)| surface.parent())
+			.collect::<Vec<_>>();
+		for surface in surfaces {
+			world.entity_mut(surface).despawn();
+		}
+	}
+
+	/// Sends what follows `cursor`, a terminal first where there is none or
+	/// the entries after it are no longer kept.
+	async fn tell(
+		world: &AsyncWorld,
+		session: Entity,
+		view: Entity,
+		mut cursor: Option<u64>,
+		mut with_log: bool,
+		telling: Receiver<AttachedEvent>,
+		write: &mut HolderWriter,
+	) -> Result {
+		let Ok(log) = world.entity(session).get_cloned::<PtyLog>().await else {
+			return write.send(&AttachedEvent::Gone).await;
+		};
+		'terminal: loop {
+			let seq = match cursor.take() {
+				Some(seq) => seq,
+				None => {
+					let (wants, terminal) = async_channel::bounded(1);
+					world
+						.entity(view)
+						.with(move |mut view| {
+							if let Some(mut view) =
+								view.get_mut::<AttachedView>()
+							{
+								view.wants_terminal = Some(wants);
+							}
+						})
+						.await?;
+					// closed unanswered where the session went meanwhile
+					let Ok(terminal) = terminal.recv().await else {
+						return write.send(&AttachedEvent::Gone).await;
+					};
+					let seq = terminal.seq;
+					if core::mem::take(&mut with_log) {
+						Self::tell_log(&log, seq, write).await?;
+					}
+					write.send(&AttachedEvent::Terminal(terminal)).await?;
+					seq
+				}
+			};
+			let mut reader = log.subscribe(Some(seq));
+			let mut is_over = false;
+			loop {
+				enum Next {
+					Read(Option<LogRead<PtyEntry>>),
+					Told(Option<AttachedEvent>),
+				}
+				let told = async {
+					Next::Told(telling.recv().await.ok()).xok::<BevyError>()
+				};
+				let next = match is_over {
+					true => told.await?,
+					false => {
+						let read =
+							async { Next::Read(reader.next().await?).xok() };
+						futures_lite::future::or(told, read).await?
+					}
+				};
+				match next {
+					Next::Read(Some(LogRead::Entries(entries))) => {
+						write.send(&AttachedEvent::Entries(entries)).await?
+					}
+					// its cursor is no longer kept, or is of no log of this
+					// holder's: given where the terminal stands instead
+					Next::Read(Some(_)) => continue 'terminal,
+					Next::Read(None) => is_over = true,
+					Next::Told(Some(told)) => write.send(&told).await?,
+					// its view left with the session
+					Next::Told(None) => {
+						return write.send(&AttachedEvent::Gone).await;
+					}
+				}
+			}
+		}
+	}
+
+	/// Sends every entry `log` keeps up to `last`.
+	async fn tell_log(
+		log: &PtyLog,
+		last: u64,
+		write: &mut HolderWriter,
+	) -> Result {
+		let history = log.entries();
+		write
+			.send(&AttachedEvent::Log {
+				bound: history.bound(),
+			})
+			.await?;
+		let mut told = 0;
+		while told < last {
+			let mut entries = history.after(told).await?;
+			entries.retain(|entry| entry.seq <= last);
+			let Some(newest) = entries.last() else { break };
+			told = newest.seq;
+			write.send(&AttachedEvent::Entries(entries)).await?;
+		}
+		OK
+	}
+
+	async fn act(
+		world: &AsyncWorld,
+		session: Entity,
+		view: Entity,
+		op: AttachedOp,
+	) -> Result {
+		if let AttachedOp::Ask {
+			ask,
+			what: AttachedAsk::End,
+		} = op
+		{
+			let session = world.entity(session);
+			let view = world.entity(view);
+			// what else it asks is not held up by a program slow to end
+			world
+				.run_async(async move |_| {
+					let answer: HolderAnswer<()> = PtySession::end(&session)
+						.await
+						.map_err(|err| err.to_string().trim().to_string());
+					view.get::<AttachedView, _>(move |view| {
+						view.told
+							.try_send(AttachedEvent::Answered { ask, answer })
+							.ok()
+					})
+					.await
+					// gone with the session, which it is told
+					.ok();
+				})
+				.await;
+			return OK;
+		}
+		world
+			.with(move |world: &mut World| {
+				Self::apply(world, session, view, op)
+			})
+			.await
+	}
+
+	fn apply(
+		world: &mut World,
+		session: Entity,
+		view: Entity,
+		op: AttachedOp,
+	) -> Result {
+		let Ok(mut entity) = world.get_entity_mut(view) else {
+			// its session is gone, which it is told
+			return OK;
+		};
+		let is_leased = entity.contains::<LeaseHolderOf>();
+		match op {
+			AttachedOp::TakeLease { take, resumes } => {
+				if let Some(mut attached) = entity.get_mut::<AttachedView>() {
+					attached.take = Some(take);
+				}
+				let is_anothers = world
+					.get::<LeaseHolder>(session)
+					.is_some_and(|holder| holder.view() != view);
+				if resumes && is_anothers {
+					// taken while it was cut off
+					world.with_state::<Query<&mut AttachedView>, _>(
+						|mut views| Self::lose_take(&mut views, view),
+					);
+					return OK;
+				}
+				world.with_state::<LeaseQuery, _>(|mut leases| {
+					let caller = leases.caller(view);
+					leases.take(view, &caller)
+				})?;
+				world.flush();
+			}
+			AttachedOp::GiveUpLease => {
+				if let Some(mut attached) = entity.get_mut::<AttachedView>() {
+					attached.take = None;
+				}
+				entity.remove::<(LeaseHolderOf, Focus)>();
+			}
+			// of a lease lost meanwhile, which it is being told
+			AttachedOp::Offer(size) if is_leased => {
+				let size = UVec2::new(size.cols().into(), size.rows().into());
+				world.get_entity_mut(session)?.insert(OfferedSize(size));
+			}
+			AttachedOp::SetFocus(true) if is_leased => {
+				entity.insert(Focus::default());
+			}
+			AttachedOp::SetFocus(false) => {
+				entity.remove::<Focus>();
+			}
+			AttachedOp::Offer(_) | AttachedOp::SetFocus(_) => {}
+			AttachedOp::Ask { ask, what } => {
+				let answer = match what {
+					AttachedAsk::Resize(size) => PtySession::apply_size(
+						&mut world.get_entity_mut(session)?,
+						size,
+					),
+					// ended by whoever may wait for it
+					AttachedAsk::End => return OK,
+				}
+				.map_err(|err| err.to_string().trim().to_string());
+				if let Some(attached) = world.get::<AttachedView>(view) {
+					attached
+						.told
+						.try_send(AttachedEvent::Answered { ask, answer })
+						.ok();
+				}
+			}
+			AttachedOp::MarkSeen { row } => {
+				if let Some(mut unseen) =
+					world.get_entity_mut(session)?.get_mut::<PtyUnseen>()
+				{
+					**unseen = unseen.max(row);
+				}
+			}
+		}
+		OK
+	}
+
+	/// Observer: a runtime whose view lost the lease to another is told so.
+	pub(super) fn tell_lease_lost(
+		ev: On<Remove<LeaseHolderOf>>,
+		mut views: Query<&mut AttachedView>,
+	) {
+		Self::lose_take(&mut views, ev.entity);
+	}
+
+	/// Tells the runtime `view` stands for that its last take is over.
+	fn lose_take(views: &mut Query<&mut AttachedView>, view: Entity) {
+		if let Ok(mut view) = views.get_mut(view)
+			&& let Some(take) = view.take.take()
+		{
+			view.told.try_send(AttachedEvent::LeaseLost { take }).ok();
+		}
+	}
+
+	/// System: each attachment is told whether another's view holds the lease of
+	/// its session, as that changes.
+	pub(super) fn tell_lease_elsewhere(
+		mut views: Query<(Entity, &mut AttachedView, &SubjectRef)>,
+		leases: Query<&LeaseHolder>,
+	) {
+		for (entity, mut view, subject) in views.iter_mut() {
+			let is_elsewhere = leases
+				.get(subject.subject())
+				.is_ok_and(|lease| lease.view() != entity);
+			if view.is_lease_elsewhere != Some(is_elsewhere) {
+				view.is_lease_elsewhere = Some(is_elsewhere);
+				view.told
+					.try_send(AttachedEvent::LeaseElsewhere(is_elsewhere))
+					.ok();
+			}
+		}
+	}
+
+	/// System: each attachment asking for its session's terminal is given it,
+	/// once what the log was told so far is read into it.
+	pub(super) fn give_terminals(
+		mut views: Query<(&mut AttachedView, &SubjectRef)>,
+		sessions: Query<(
+			&TerminalEmulator,
+			&TerminalFeed,
+			&PtyLog,
+			&PtyUnseen,
+			&PtySessionProcess,
+			&PtySessionState,
+		)>,
+	) {
+		for (mut view, subject) in views.iter_mut() {
+			if view.wants_terminal.is_none() {
+				continue;
+			}
+			let Ok((emulator, feed, log, unseen, process, state)) =
+				sessions.get(subject.subject())
+			else {
+				continue;
+			};
+			if !feed.is_empty() {
+				continue;
+			}
+			if let Some(wants) = view.wants_terminal.take() {
+				wants
+					.try_send(HeldTerminal {
+						seq: log.taken(),
+						unseen: **unseen,
+						command: process.command().clone(),
+						pid: process.pid(),
+						state: state.clone(),
+						is_leased_elsewhere: view
+							.is_lease_elsewhere
+							.unwrap_or_default(),
+						snapshot: emulator.snapshot(),
+					})
+					.ok();
+			}
+		}
+	}
+
+	/// Observer: an attachment whose session is gone goes too, which its
+	/// runtime is told.
+	pub(super) fn leave_with_session(
+		ev: On<Remove<SubjectRef>>,
+		views: Query<(), With<AttachedView>>,
+		mut commands: Commands,
+	) {
+		if views.contains(ev.entity) {
+			commands.entity(ev.entity).try_despawn();
+		}
+	}
+}

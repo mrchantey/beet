@@ -310,7 +310,11 @@ pub(crate) fn key_control_name(key: &KeyboardInput) -> SmolStr {
 }
 
 /// The press and release of a paste of `text` into the surface `window`.
-#[cfg(any(feature = "tui", feature = "window"))]
+#[cfg(any(
+	feature = "tui",
+	feature = "window",
+	all(target_arch = "wasm32", feature = "surface_input")
+))]
 pub(crate) fn paste_inputs(text: &str, window: Entity) -> [KeyboardInput; 2] {
 	[ButtonState::Pressed, ButtonState::Released].map(|state| KeyboardInput {
 		key_code: KeyCode::Paste,

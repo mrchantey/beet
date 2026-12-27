@@ -577,7 +577,11 @@ async fn refuses_another_caller() {
 	let dial = bench.dial();
 	let (told, answer) = async_channel::bounded(1);
 	bench.runtimes[1].world_mut().run_async(async move |world| {
-		let ask = HolderAsk::Write { key, caller: bob() };
+		let ask = HolderAsk::Write {
+			key,
+			caller: bob(),
+			replica: None,
+		};
 		let mut lines = dial.ask(&world, &ask).await.unwrap().unwrap();
 		lines.write.send(&WrittenBytes("rm".into())).await.ok();
 		told.try_send(lines.read.next::<HolderAnswer<()>>().await.unwrap())

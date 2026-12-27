@@ -1,0 +1,3 @@
+<!-- the page of one shell, read by the key its url gives, and whose it is -->
+<UserAccountControl provider="pds.example"/>
+<Instance document="terminalOf.bsx" {RequestProps}/>

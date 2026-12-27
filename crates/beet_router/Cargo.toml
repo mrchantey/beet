@@ -120,7 +120,7 @@ ooxml = ["std", "beet_ui/ooxml"]
 style = ["beet_ui?/style"]
 # A shell of the runtime's machine over routes (`<Shell/>`), each program run in a
 # terminal of its own and shown on a page (`<PtyView/>`).
-shell = ["site", "json", "beet_ui/pty_view", "beet_ui/pty_holder"]
+shell = ["site", "json", "beet_ui/pty_view", "beet_ui/pty_holder", "beet_net/tungstenite", "dep:futures-lite"]
 # The live, interactive terminal target: the charcell TUI host + stdio terminal,
 # behind which the in-world `Navigator` browses the runtime's own routes (`TuiServer`).
 tui = ["surface_input", "beet_ui/tui"]
@@ -201,6 +201,7 @@ beet_action = { workspace = true, default-features = false }
 beet_net = { workspace = true, default-features = false, features = ["action", "serde"] }
 # std-only: the template/render pipeline backing template routes, media, help, sidebar.
 beet_ui = { workspace = true, optional = true, features = ["std", "rsx", "style", "template", "scene", "action"] }
+futures-lite = { workspace = true, optional = true }
 beet_vector = { workspace = true, optional = true }
 # the clips a spoken line and a tone are derived as, and the synthesizer
 # speaking a line
@@ -240,6 +241,8 @@ beet_core = { workspace = true, features = ["testing", "fs", "rand"] }
 beet_net = { workspace = true, features = ["testing"] }
 # `graph`: a network whose links are its page's own params
 beet_vector = { workspace = true, features = ["graph"] }
+# each program and each connection a case holds, told as it comes
+async-channel.workspace = true
 # the widgets the pages under test name, and the font their cards are set in
 beet_ui = { workspace = true, features = ["testing", "widgets"] }
 # the vendored fixi's digest, checked against its pinned integrity

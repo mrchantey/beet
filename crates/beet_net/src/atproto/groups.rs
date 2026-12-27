@@ -65,7 +65,11 @@ where
 impl Pds {
 	/// A token this account's PDS signs for one call of `method` at the
 	/// service `aud` names, made without passing through it.
-	pub(super) async fn service_token(
+	///
+	/// ## Errors
+	/// Errors where it signs none, ie to a session not granted the method
+	/// ([`AtprotoOAuth::rpc_scope`]).
+	pub async fn service_token(
 		&self,
 		aud: &str,
 		method: &Nsid,

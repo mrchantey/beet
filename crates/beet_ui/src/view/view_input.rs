@@ -194,6 +194,103 @@ impl InputViews<'_, '_> {
 				.try_trigger_target(SubjectInput::new(view, input));
 		}
 	}
+
+	/// Hands the subject of `view` what the pointer did.
+	#[cfg(feature = "surface_input")]
+	fn send_pointer(&mut self, view: Entity, input: PointerInput) {
+		self.send(view, |held| {
+			held.position = input.position;
+			held.is_pointed_at = input.kind != PointerInputKind::Left;
+			match input.kind {
+				PointerInputKind::Pressed(button) => held.buttons.push(button),
+				PointerInputKind::Released(button) => {
+					held.buttons.retain(|held| *held != button)
+				}
+				_ => {}
+			}
+			SubjectInputKind::Pointer(input)
+		});
+	}
+
+	/// Tells `view`, taking none of it for its subject, what the pointer did.
+	#[cfg(feature = "surface_input")]
+	fn tell_pointer(&mut self, view: Entity, input: PointerInput) {
+		self.commands
+			.entity(view)
+			.try_trigger_target(move |view| ViewPointer { view, input });
+	}
+}
+
+/// The view each surface's button went down on with no lease to take it by,
+/// and that button.
+#[cfg(feature = "surface_input")]
+#[derive(Debug, Default, Deref, DerefMut, Resource)]
+pub(super) struct WatchedPresses(HashMap<Entity, (Entity, MouseButton)>);
+
+/// The pointer of a surface that says itself which view it is over, ie a
+/// browser's, given to its subject or the view as [`take_subject_pointer`]
+/// gives any other's.
+#[cfg(all(target_arch = "wasm32", feature = "surface_input"))]
+#[derive(SystemParam)]
+pub(crate) struct PlacedPointer<'w, 's> {
+	views: InputViews<'w, 's>,
+	presses: ResMut<'w, WatchedPresses>,
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "surface_input"))]
+impl PlacedPointer<'_, '_> {
+	/// Gives `input`, over `view` or on a drag that began there, to whoever's
+	/// it is on `surface`.
+	pub fn input(
+		&mut self,
+		surface: Entity,
+		view: Entity,
+		input: PointerInput,
+	) {
+		let is_subjects = self.views.focused(surface) == Some(view);
+		let is_held = |views: &InputViews,
+		               predicate: &dyn Fn(&HeldInput) -> bool| {
+			views
+				.views
+				.get(view)
+				.is_ok_and(|(_, _, held, _)| predicate(held))
+		};
+		let is_watched = self
+			.presses
+			.get(&surface)
+			.is_some_and(|(pressed, _)| *pressed == view);
+		match input.kind {
+			PointerInputKind::Pressed(button) if !is_subjects => {
+				self.presses.insert(surface, (view, button));
+				self.views.tell_pointer(view, input);
+			}
+			PointerInputKind::Moved if is_watched => {
+				self.views.tell_pointer(view, input)
+			}
+			PointerInputKind::Released(button)
+				if !is_held(&self.views, &|held| {
+					held.buttons.contains(&button)
+				}) =>
+			{
+				if self.presses.get(&surface) == Some(&(view, button)) {
+					self.presses.remove(&surface);
+					self.views.tell_pointer(view, input);
+				}
+			}
+			PointerInputKind::Scrolled { .. } if !is_subjects => {
+				self.views.tell_pointer(view, input)
+			}
+			PointerInputKind::Left => {
+				if is_held(&self.views, &|held| {
+					held.is_pointed_at && held.buttons.is_empty()
+				}) {
+					self.views.send_pointer(view, input);
+				}
+			}
+			PointerInputKind::Moved if !is_subjects => {}
+			_ => self.views.send_pointer(view, input),
+		}
+	}
 }
 
 /// The views the pointer finds with no lease to take it by.
@@ -210,8 +307,7 @@ pub(super) struct PointedViews<'w, 's> {
 		With<SubjectRef>,
 	>,
 	hit: SurfaceHit<'w, 's>,
-	/// The view each surface's button went down on, and that button.
-	pressed: Local<'s, HashMap<Entity, (Entity, MouseButton)>>,
+	pressed: ResMut<'w, WatchedPresses>,
 	drags: Query<'w, 's, Entity, With<ViewDrag>>,
 }
 
@@ -285,40 +381,12 @@ pub(super) fn take_subject_pointer(
 		let point = pointed.hit.subject_point(window, view, position)?;
 		Some((view, point))
 	};
-	let send = |views: &mut InputViews,
-	            (window, view): (Entity, Entity),
-	            position: Vec2,
-	            kind: PointerInputKind| {
-		let modifiers = modifiers.held(window);
-		views.send(view, |held| {
-			held.position = position;
-			held.is_pointed_at = kind != PointerInputKind::Left;
-			match kind {
-				PointerInputKind::Pressed(button) => held.buttons.push(button),
-				PointerInputKind::Released(button) => {
-					held.buttons.retain(|held| *held != button)
-				}
-				_ => {}
-			}
-			SubjectInputKind::Pointer(PointerInput {
-				position,
-				modifiers,
-				kind,
-			})
-		});
-	};
-	let mut tell = |(window, view): (Entity, Entity),
-	                position: Vec2,
-	                kind: PointerInputKind| {
-		let input = PointerInput {
+	let told =
+		|window: Entity, position: Vec2, kind: PointerInputKind| PointerInput {
 			position,
 			modifiers: modifiers.held(window),
 			kind,
 		};
-		commands
-			.entity(view)
-			.try_trigger_target(move |view| ViewPointer { view, input });
-	};
 
 	// the pointer of `window` is off what it was last on, a drag aside
 	let leave = |views: &mut InputViews, window: Entity| {
@@ -326,7 +394,10 @@ pub(super) fn take_subject_pointer(
 			held.is_pointed_at && held.buttons.is_empty()
 		}) {
 			let position = views.pointed_at(view);
-			send(views, (window, view), position, PointerInputKind::Left);
+			views.send_pointer(
+				view,
+				told(window, position, PointerInputKind::Left),
+			);
 		}
 	};
 
@@ -354,7 +425,8 @@ pub(super) fn take_subject_pointer(
 						pointed.hit.subject_point(window, view, position)
 				{
 					let kind = PointerInputKind::Moved;
-					tell((window, view), point.position, kind);
+					views
+						.tell_pointer(view, told(window, point.position, kind));
 				} else if let Some((view, point)) =
 					over(&pointed, &views, window, position)
 					&& (point.shown
@@ -363,7 +435,8 @@ pub(super) fn take_subject_pointer(
 							.is_some())
 				{
 					let kind = PointerInputKind::Moved;
-					send(&mut views, (window, view), point.position, kind);
+					views
+						.send_pointer(view, told(window, point.position, kind));
 				} else {
 					leave(&mut views, window);
 				}
@@ -392,11 +465,15 @@ pub(super) fn take_subject_pointer(
 							pointed
 								.pressed
 								.insert(window, (view, input.button));
-							tell((window, view), point.position, kind);
+							views.tell_pointer(
+								view,
+								told(window, point.position, kind),
+							);
 						}
 						return Some(event);
 					};
-					send(&mut views, (window, view), point.position, kind);
+					views
+						.send_pointer(view, told(window, point.position, kind));
 				}
 				ButtonState::Released => {
 					let kind = PointerInputKind::Released(input.button);
@@ -417,14 +494,17 @@ pub(super) fn take_subject_pointer(
 							let position = point_of(&pointed, view)
 								.map(|point| point.position)
 								.unwrap_or_default();
-							tell((window, view), position, kind);
+							views.tell_pointer(
+								view,
+								told(window, position, kind),
+							);
 						}
 						return Some(event);
 					};
 					let point = point_of(&pointed, view);
 					let position =
 						point.map(|point| point.position).unwrap_or_default();
-					send(&mut views, (window, view), position, kind);
+					views.send_pointer(view, told(window, position, kind));
 					// a drag may end anywhere
 					if !point.is_some_and(|point| point.shown) {
 						leave(&mut views, window);
@@ -449,12 +529,18 @@ pub(super) fn take_subject_pointer(
 				.and_then(|position| over(&pointed, &views, window, position))
 				.filter(|(_, point)| point.shown)
 			{
-				send(&mut views, (window, view), point.position, kind(point));
+				views.send_pointer(
+					view,
+					told(window, point.position, kind(point)),
+				);
 			} else if let Some((view, point)) = position
 				.and_then(|position| pointed.at(window, position))
 				.filter(|(view, _)| pointed.scrolls(*view, delta))
 			{
-				tell((window, view), point.position, kind(point));
+				views.tell_pointer(
+					view,
+					told(window, point.position, kind(point)),
+				);
 			} else {
 				return Some(event);
 			}

@@ -434,7 +434,7 @@ where
 			let mut stream = stream;
 			stream.write_all(&handshake).await?;
 			stream.flush().await?;
-			crate::sockets::socket_from_upgraded(stream)
+			crate::sockets::socket_from_upgraded(stream, adopter.as_ref())
 				.await
 				.land_upgraded(entity.world(), adopter)
 				.await

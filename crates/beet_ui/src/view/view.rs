@@ -9,6 +9,7 @@ use beet_core::prelude::*;
 /// children while it is gone.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
+#[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 #[component(immutable)]
 #[require(
 	Element = Element::new("div"),
@@ -21,6 +22,10 @@ pub struct View {
 	/// yet to say, which shows as a subject that is gone.
 	pub subject: Option<Rkey>,
 }
+
+/// What it shows is live, so a page of one is static without a runtime.
+#[cfg(feature = "serde")]
+impl NeedsRuntime for View {}
 
 impl View {
 	/// The attributes a kind's tag gives its element beside `class` and `id`,
@@ -38,6 +43,17 @@ impl View {
 	/// The state of the view holding its subject's lease.
 	pub const HOLDS_LEASE: ElementState =
 		ElementState::Custom(SmolStr::new_static("holds-lease"));
+	/// The state of a view whose subject is another runtime's, its connection
+	/// there cut: what it shows is how things stood, until it is told again.
+	pub const CUT_OFF: ElementState =
+		ElementState::Custom(SmolStr::new_static("cut-off"));
+	/// Every state of a view alone.
+	pub const STATES: [ElementState; 4] = [
+		Self::ANY,
+		Self::NO_SUBJECT,
+		Self::HOLDS_LEASE,
+		Self::CUT_OFF,
+	];
 
 	/// A view of the subject named `subject`.
 	pub fn new(subject: Rkey) -> Self {
