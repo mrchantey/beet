@@ -192,7 +192,7 @@ No route is implicit, the runtime's own included: a router serves what its entry
 
 ### A workspace
 
-A workspace is one page showing others side by side, each in a pane its user arranges by keys and finds again on the next launch (`packages/workspace`, depended on by path or release). A runtime decides what it opens by what it mounts: every page a user browses to, and every route marked `PaneOpener`, one that starts something and answers a redirect to the page showing it. A kind of thing joins it with two routes and nothing registered:
+A workspace is one page showing others side by side, each in a pane its user arranges by keys and finds again on the next launch (`packages/workspace`, depended on by path or release). A runtime decides what it opens by what it mounts: every page a user browses to, and every route marked `PaneOpener`, one that starts something and answers a redirect to the page showing it. An opener that is `visibility:Unlisted` is left off the menu, for a page listing many to offer with an `OpenPaneControl` of its own, `in_place` opening it where that page was. A kind of thing joins it with two routes and nothing registered:
 
 ```bsx
 <Route path="clock" {(StartClock, HttpMethod::Post, PaneOpener, RouteMeta{sidebar_label:"Clock"})}/>

@@ -213,6 +213,8 @@ async fn opens_two_at_once() {
 		world.trigger(OpenPane {
 			entity,
 			route: route.into(),
+			title: None,
+			opener: None,
 			replaces: None,
 		});
 	}
@@ -240,6 +242,41 @@ async fn opens_two_at_once() {
 	host.close().await;
 }
 
+/// An opener left off the menu is offered by a page of its own, in whose place
+/// it opens.
+#[beet::test]
+async fn opens_in_the_place_of_the_page_offering_it() {
+	const ROUTES: &str = "<RoutesFolder src=\"routes\"/>";
+	const OPENER: &str = r#"
+		<Route path="more/echo" {(EchoOpen, HttpMethod::Post, PaneOpener, RouteMeta{sidebar_label:"Unlisted", visibility:Unlisted})}/>
+		<Route path="more/echo/:key" {ScenePage{document:"Echo.bsx"}}/>"#;
+	const DOCUMENT: &str = r#"<main {DocMeta{title:"More"}}>
+		<button {OpenPaneControl{route:"more/echo", in_place:true}}>Open it</button>
+	</main>"#;
+	let store = BlobStore::new(seeded(SEEDED).await);
+	let entry = FwdPath::new(ENTRY).unwrap();
+	let text = store.get(&entry).await.unwrap().to_vec();
+	let text = String::from_utf8(text).unwrap();
+	text.matches(ROUTES).count().xpect_eq(1);
+	store
+		.insert(&entry, text.replace(ROUTES, &format!("{ROUTES}{OPENER}")))
+		.await
+		.unwrap();
+	store
+		.insert(&FwdPath::new("routes/more.bsx").unwrap(), DOCUMENT)
+		.await
+		.unwrap();
+	let mut host = PixelHost::boot(store, ENTRY, PIXELS).await;
+	open(&mut host, 0).await;
+	host.wait_for_arrangement("Echo*").await;
+	host.shows("Unlisted").await.xpect_false();
+	host.click_text("More").await;
+	host.wait_for_arrangement("Echo More*").await;
+	host.click_text("Open it").await;
+	host.wait_for_arrangement("Echo Unlisted*").await;
+	host.close().await;
+}
+
 /// A route that opens nothing says so where it was asked, and raises why.
 #[beet::test]
 async fn says_what_did_not_open() {
@@ -254,6 +291,8 @@ async fn says_what_did_not_open() {
 	world.trigger(OpenPane {
 		entity,
 		route: "nowhere".into(),
+		title: None,
+		opener: None,
 		replaces: None,
 	});
 	host.wait_for("nowhere did not open").await;
@@ -276,6 +315,8 @@ async fn opens_beside_a_user_who_moved_on() {
 	world.trigger(OpenPane {
 		entity,
 		route: "pattern".into(),
+		title: None,
+		opener: None,
 		replaces: None,
 	});
 	// as its route is still being asked

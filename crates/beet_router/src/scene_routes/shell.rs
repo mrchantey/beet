@@ -84,6 +84,9 @@ pub fn Shell(
 	/// What a workspace calls it.
 	#[prop(default = SmolStr::new_static("Shell"))]
 	label: SmolStr,
+	/// Whether a workspace's menu offers it, rather than a page listing many.
+	#[prop(default = true)]
+	listed: bool,
 	/// What keeps each running: `holder`, beyond this runtime, `service`, the
 	/// same but one this machine keeps, or `runtime`, only as long as this one
 	/// runs.
@@ -91,7 +94,7 @@ pub fn Shell(
 	held: ShellHeld,
 ) -> Result<impl Bundle> {
 	let page = page.map(KeyedPage::new);
-	let opener = page.as_ref().map(|page| page.opener(label));
+	let opener = page.as_ref().map(|page| page.opener(label, listed));
 	let shell = ShellDecl {
 		opened_to: OpenedTo::parse(open.as_deref())?,
 		command,

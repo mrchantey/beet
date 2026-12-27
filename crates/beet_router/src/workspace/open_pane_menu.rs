@@ -31,13 +31,13 @@ impl PaneRouteQuery<'_, '_> {
 			.into()
 	}
 
-	/// Whether a workspace offers `node`: an opener, or a page a user browses
-	/// to that takes no param.
+	/// Whether a workspace offers `node`: an opener that is listed, or a page a
+	/// user browses to that takes no param.
 	fn offers(&self, node: &ActionNode, is_prod: bool) -> bool {
 		let Ok((meta, _, is_opener)) = self.routes.get(node.entity) else {
 			return false;
 		};
-		is_opener
+		(is_opener && meta.is_none_or(RouteMeta::is_listed))
 			|| (node.is_scene()
 				&& node.is_public_page(meta, is_prod)
 				&& meta.is_none_or(|meta| meta.is_browsable(is_prod)))
@@ -56,7 +56,9 @@ impl PaneRouteQuery<'_, '_> {
 
 /// The menu of what a workspace may open, a control for each: every
 /// [`PaneOpener`] the runtime mounts, then every page a user browses to, less
-/// the one this is on. `Alt+O` focuses the first ([`PaneMenu`]).
+/// the one this is on. An opener that is
+/// [`Unlisted`](RouteVisibility::Unlisted) is left to a page of its own to
+/// offer, as each of many is. `Alt+O` focuses the first ([`PaneMenu`]).
 ///
 /// Builds in a page, reading its [`RequestContext`].
 #[template(system)]
@@ -86,7 +88,7 @@ pub fn OpenPaneMenu(
 			let label = routes.label(&node);
 			let route = SmolStr::from(node.path.annotated_path().as_str());
 			rsx! {
-				<Button variant={ButtonVariant::Text} {OpenPaneControl { route }}>
+				<Button variant={ButtonVariant::Text} {OpenPaneControl { route, in_place: false }}>
 					{label}
 				</Button>
 			}
