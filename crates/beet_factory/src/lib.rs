@@ -3,6 +3,7 @@
 
 beet_core::test_main!();
 
+mod call;
 mod decision;
 mod factory_plugin;
 mod goal;
@@ -10,6 +11,7 @@ mod goal_board;
 mod plan_goals;
 mod plan_next;
 mod review;
+mod review_feed;
 mod review_form;
 mod runner;
 mod runner_session;
@@ -19,6 +21,7 @@ mod session_test;
 
 /// The beet_factory prelude.
 pub mod prelude {
+	pub use crate::call::*;
 	pub use crate::decision::*;
 	pub use crate::factory_plugin::*;
 	pub use crate::goal::*;
@@ -26,6 +29,7 @@ pub mod prelude {
 	pub use crate::plan_goals::*;
 	pub use crate::plan_next::*;
 	pub use crate::review::*;
+	pub use crate::review_feed::*;
 	pub use crate::review_form::*;
 	pub use crate::runner::*;
 	pub use crate::runner_session::*;

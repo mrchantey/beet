@@ -23,7 +23,7 @@ pub fn GoalBoard(
 	let cx = stack.current();
 	let linked = linked.get(cx.route())?;
 	let goals =
-		Goals::read(linked.package().files().scenes(), &registry.read())?;
+		Goals::read(linked.package().files().scenes(), &registry.read());
 	let served = pages.pages(cx.router());
 	let columns = PlanState::ALL
 		.into_iter()
@@ -91,9 +91,12 @@ impl Card {
 				.unwrap_or_default();
 			lines.push(format!("{runner}{machine}"));
 		}
-		// a wait that does not read is shown on its own card, the rest of
-		// the board standing
+		// a goal or a wait that does not read is shown on its own card, the
+		// rest of the board standing
 		match goals.unmet(entry) {
+			_ if let Some(err) = goals.unread(plan) => {
+				lines.push(format!("goal not read: {err}"));
+			}
 			Ok(unmet) if !unmet.is_empty() => {
 				let unmet = unmet
 					.iter()

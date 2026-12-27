@@ -3,7 +3,7 @@ use crate::prelude::*;
 use beet_ui::prelude::*;
 use bevy::time::common_conditions::on_real_timer;
 
-/// Registers the factory's widgets, the inbox's [`OpenReviews`],
+/// Registers the factory's widgets, the inbox's [`ReviewFeed`],
 /// [`PlanNexts`] and [`Runners`] and a plan page's [`PlanGoals`], and the
 /// rules laying out what they show, and the sessions its service holds
 /// ([`RunnerSessions`]), the command starting one ([`StartPlan`]) and the
@@ -38,6 +38,9 @@ pub const REVIEW_FORM: ClassName = ClassName::new_static("review-form");
 /// One option of a decision, its button beside what it means.
 pub const DECISION_OPTION: ClassName = ClassName::new_static("decision-option");
 
+/// What awaits the operator and what merged ([`ReviewFeed`]).
+pub const REVIEW_FEED: ClassName = ClassName::new_static("review-feed");
+
 /// The board of every goal ([`GoalBoard`]).
 pub const GOAL_BOARD: ClassName = ClassName::new_static("goal-board");
 
@@ -47,7 +50,7 @@ pub const GOAL_COLUMN: ClassName = ClassName::new_static("goal-column");
 impl Plugin for FactoryPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<(
-			OpenReviews,
+			ReviewFeed,
 			PlanNexts,
 			PlanGoals,
 			GoalBoard,
@@ -56,6 +59,9 @@ impl Plugin for FactoryPlugin {
 			ReviewForm,
 		)>()
 		.register_type::<Goal>()
+		.register_type::<FeedSeen>()
+		.register_type::<Night>()
+		.register_type::<SeenFeed>()
 		.register_type::<RunnerSessions>()
 		.register_type::<RunnerSession>()
 		.register_type::<SessionState>()
@@ -226,11 +232,11 @@ mod test {
 			"templates/Layout.bsx",
 			"<html><body><PlanGoals/><main><slot/></main></body></html>",
 		),
-		("index.bsx", "<h1>Inbox</h1><OpenReviews/><PlanNexts/>"),
+		("index.bsx", "<h1>Inbox</h1><ReviewFeed/><PlanNexts/>"),
 		("board.bsx", "<GoalBoard/>"),
 		(
 			"plans/running/factory/index.md",
-			"+++\n[Goal]\nmerged = [\"2\"]\n+++\n\n# Factory\n\n## Next\n\nPhase: 3\n",
+			"+++\n[Goal]\nmerged = { \"2\" = 2026-12-21T21:23:21Z }\n+++\n\n# Factory\n\n## Next\n\nPhase: 3\n",
 		),
 		("plans/running/factory/reviews/3-old/1-stop.md", "the stop"),
 		(
@@ -282,29 +288,15 @@ mod test {
 			.xpect_eq(env!("CARGO_PKG_NAME"));
 	}
 
-	/// A summary synced in appears in the inbox, and leaves it once its
-	/// reply is written, a review in the old words read as one in the new.
+	/// The inbox holds every started plan's Next, and no other's.
 	#[beet_core::test]
-	async fn the_inbox_lists_what_awaits_a_reply() {
-		let mut get = serve(FACTORY).await;
-		get("/")
+	async fn the_inbox_lists_what_is_in_hand() {
+		serve(FACTORY).await("/")
 			.await
-			.xpect_contains("chat 2-words")
-			.xpect_contains("factory 3-old")
 			.xpect_contains("Phase: 2")
 			.xpect_contains("Phase: 3")
-			// an approved plan's Next is no started plan's
 			.xnot()
 			.xpect_contains("Phase: 1");
-		let mut replied = FACTORY.to_vec();
-		replied
-			.push(("plans/started/chat/reviews/2-words/2-reply.md", "merge"));
-		let mut get = serve(&replied).await;
-		get("/")
-			.await
-			.xpect_contains("factory 3-old")
-			.xnot()
-			.xpect_contains("chat 2-words");
 	}
 
 	/// A plan's page links its parent goal and lists its child goals, and
@@ -345,8 +337,33 @@ mod test {
 		page.matches("part of factory").count().xpect_eq(1);
 	}
 
+	/// A goal that does not read is named with why, every other page of the
+	/// factory standing.
+	#[beet_core::test]
+	async fn a_goal_unread_takes_down_no_page() {
+		let mut files = FACTORY.to_vec();
+		files.push((
+			"plans/started/astray/index.md",
+			"+++\n[Goal]\nmerged = [\"1\"]\n+++\n\n# Astray\n",
+		));
+		let mut get = serve(&files).await;
+		get("/board")
+			.await
+			.xpect_contains("started (3)")
+			.xpect_contains("goal not read")
+			.xpect_contains("r6 on cat");
+		get("/")
+			.await
+			.xpect_contains("astray, goal not read")
+			.xpect_contains("Phase: 2");
+		get("/plans/running/factory")
+			.await
+			.xpect_contains("Child goals");
+	}
+
 	/// A parent the factory does not hold is named with no link, and goals
-	/// each the other's parent are both on the board.
+	/// each the other's parent are both on the board. An approved plan says
+	/// whether its waits are met, unsaid or its goal not read.
 	#[beet_core::test]
 	async fn shows_a_goal_whose_parent_is_astray() {
 		let mut files = FACTORY.to_vec();
@@ -367,7 +384,11 @@ mod test {
 				"plans/approved/voice/index.md",
 				"+++\n[Goal]\nwaits = []\n+++\n\n# Voice\n",
 			),
-			("plans/approved/unsaid/index.md", "# Unsaid\n"),
+			(
+				"plans/approved/unsaid/index.md",
+				"+++\n[Goal]\nphase = \"1\"\n+++\n\n# Unsaid\n",
+			),
+			("plans/approved/bare/index.md", "# Bare\n"),
 		]);
 		let mut get = serve(&files).await;
 		get("/plans/started/kiosk")
@@ -379,6 +400,7 @@ mod test {
 			.xpect_contains("part of left")
 			.xpect_contains("part of right")
 			.xpect_contains("ready")
-			.xpect_contains("waits not said");
+			.xpect_contains("waits not said")
+			.xpect_contains("goal not read");
 	}
 }

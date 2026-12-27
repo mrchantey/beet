@@ -17,7 +17,7 @@ use bevy::reflect::TypeRegistry;
 /// machine = "rainbow-cat"
 /// repositories = ["beet"]
 /// waits = ["software-factory 3.15"]
-/// merged = ["1", "1.1"]
+/// merged = { "1" = 2026-12-21T21:23:21Z, "1.1" = 2026-12-22T17:59:00Z }
 /// ```
 ///
 /// Its [`PlanState`] is its folder's and never a field, so the two cannot
@@ -58,14 +58,46 @@ pub struct Goal {
 	pub decisions: Vec<SmolStr>,
 	/// The chores only the operator can do.
 	pub chores: Vec<SmolStr>,
-	/// Every phase merged, in the order they merged.
-	pub merged: Vec<SmolStr>,
+	/// When each phase merged, by its name.
+	pub merged: BTreeMap<SmolStr, PrecisionDate>,
+	/// The merged calls most worth the operator's eye, each a phase and its
+	/// call's number, ie `3 2`, which a [`ReviewFeed`] lists first.
+	pub marked: Vec<SmolStr>,
 }
 
 impl Goal {
 	/// The wait on the operator's own hands, ie at a device, which no merge
 	/// meets.
 	pub const OPERATOR: &'static str = "operator";
+
+	/// The merged phase the review folder `review` is of, ie `2` for
+	/// `2-the-rows`, the longest where several lead its name.
+	pub fn phase_of(&self, review: &str) -> Option<&SmolStr> {
+		self.merged
+			.keys()
+			.filter(|phase| Self::is_of(review, phase))
+			.max_by_key(|phase| phase.len())
+	}
+
+	/// Whether the review folder `review` is of the phase in hand.
+	pub fn is_in_hand(&self, review: &str) -> bool {
+		self.phase
+			.as_ref()
+			.is_some_and(|phase| Self::is_of(review, phase))
+	}
+
+	/// Whether the review folder `review` is of `phase`, ie `2-the-rows` of `2`.
+	fn is_of(review: &str, phase: &str) -> bool {
+		review
+			.strip_prefix(phase)
+			.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+	}
+
+	/// Whether the call `number` of `phase` is [marked](Self::marked).
+	pub fn marks(&self, phase: &str, number: u32) -> bool {
+		let call = format!("{phase} {number}");
+		self.marked.iter().any(|marked| *marked == call)
+	}
 }
 
 /// Reads the [`Goal`] a document's text declares, for a goal on disk that no
@@ -130,46 +162,75 @@ impl core::fmt::Display for GoalWait<'_> {
 
 /// Every goal a package's documents declare, by its document's path.
 #[derive(Debug, Default, Clone)]
-pub struct Goals(Vec<(PlanIndex, Goal)>);
+pub struct Goals {
+	goals: Vec<(PlanIndex, Goal)>,
+	/// Why each goal that does not read does not, by its document. It is held
+	/// as one with nothing known of it, so is never ready and meets no wait.
+	unread: BTreeMap<FwdPath, String>,
+}
 
 impl Goals {
 	/// The goals among `scenes`, read off the package record with no
 	/// document fetched. A plan declaring no `[Goal]` is one with nothing
-	/// known of it.
-	///
-	/// ## Errors
-	/// Errors where a goal's frontmatter does not read.
+	/// known of it, as is one that does not read, said by
+	/// [`unread`](Self::unread).
 	pub fn read<'a>(
 		scenes: impl IntoIterator<Item = (&'a FwdPath, &'a SceneRef)>,
 		registry: &TypeRegistry,
-	) -> Result<Self> {
+	) -> Self {
 		let mut goals = Vec::new();
+		let mut unread = BTreeMap::new();
 		for (document, scene) in scenes {
 			let Some(plan) = PlanIndex::parse(document) else {
 				continue;
 			};
-			let goal = FrontmatterMirror::new(
-				document.clone(),
-				&scene.meta,
-				registry,
-			)?
-			.get::<Goal>()
-			.cloned()
-			.unwrap_or_default();
+			let goal =
+				FrontmatterMirror::new(document.clone(), &scene.meta, registry)
+					.map(|mirror| mirror.get::<Goal>().cloned());
+			let why = match &goal {
+				Err(err) => Some(err.to_string()),
+				// one whose fields do not fit is compiled to a page saying
+				// why, its record declaring nothing, and a plan in either
+				// state says what it waits on or its runner
+				Ok(None)
+					if matches!(
+						plan.state,
+						PlanState::Approved | PlanState::Started
+					) =>
+				{
+					Some("its page says why, or it declares none".into())
+				}
+				Ok(_) => None,
+			};
+			if let Some(why) = why {
+				unread.insert(document.clone(), why);
+			}
+			let goal = goal.ok().flatten().unwrap_or_default();
 			goals.push((plan, goal));
 		}
-		Self::new(goals).xok()
+		Self {
+			unread,
+			..Self::new(goals)
+		}
 	}
 
 	/// The goals given, in path order.
 	pub fn new(mut goals: Vec<(PlanIndex, Goal)>) -> Self {
 		goals.sort_by(|left, right| left.0.document.cmp(&right.0.document));
-		Self(goals)
+		Self {
+			goals,
+			unread: default(),
+		}
+	}
+
+	/// Why `plan`'s goal does not read, `None` where it does.
+	pub fn unread(&self, plan: &PlanIndex) -> Option<&str> {
+		self.unread.get(&plan.document).map(String::as_str)
 	}
 
 	/// Each goal with its plan, in path order.
 	pub fn iter(&self) -> impl Iterator<Item = &(PlanIndex, Goal)> {
-		self.0.iter()
+		self.goals.iter()
 	}
 
 	/// The goal named `name`.
@@ -258,9 +319,9 @@ impl Goals {
 				)
 			})?;
 			let met = other.state == PlanState::Completed
-				|| wait.phase.is_some_and(|phase| {
-					held.merged.iter().any(|merged| merged == phase)
-				});
+				|| wait
+					.phase
+					.is_some_and(|phase| held.merged.contains_key(phase));
 			if !met {
 				unmet.push(wait);
 			}
@@ -278,6 +339,17 @@ mod test {
 		(PlanIndex::parse(&path).unwrap(), goal)
 	}
 
+	fn merged(phases: &[&str]) -> BTreeMap<SmolStr, PrecisionDate> {
+		phases
+			.iter()
+			.map(|phase| {
+				let date =
+					PrecisionDate::parse("2026-12-21T21:23:21Z").unwrap();
+				((*phase).into(), date)
+			})
+			.collect()
+	}
+
 	fn waiting(on: &str) -> Goal {
 		Goal {
 			waits: Some(vec![on.into()]),
@@ -289,7 +361,7 @@ mod test {
 		Goals::new(vec![
 			goal("plans/started/factory/index.md", Goal {
 				waits: Some(default()),
-				merged: vec!["3.16".into(), "3.15".into()],
+				merged: merged(&["3.16", "3.15"]),
 				..default()
 			}),
 			// met by a phase that is not the last merged
@@ -344,13 +416,14 @@ mod test {
 
 	#[beet_core::test]
 	fn reads_the_frontmatter() {
-		read("+++\n[Goal]\nphase = \"3.10\"\nverb = \"build\"\nrunner = \"r7\"\nrepositories = [\"beet\", \"beet_linux\"]\nwaits = [\"factory 3.15\"]\n+++\n\n# A\n")
+		read("+++\n[Goal]\nphase = \"3.10\"\nverb = \"build\"\nrunner = \"r7\"\nrepositories = [\"beet\", \"beet_linux\"]\nwaits = [\"factory 3.15\"]\nmerged = { \"3.9\" = 2026-12-21T21:23:21Z }\n+++\n\n# A\n")
 			.unwrap()
 			.xpect_eq(Goal {
 				phase: Some("3.10".into()),
 				verb: Some("build".into()),
 				runner: Some("r7".into()),
 				repositories: vec!["beet".into(), "beet_linux".into()],
+				merged: merged(&["3.9"]),
 				..waiting("factory 3.15")
 			});
 		read("# A\n").unwrap().xpect_eq(Goal::default());

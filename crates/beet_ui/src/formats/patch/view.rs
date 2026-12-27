@@ -375,7 +375,7 @@ impl<'a> FileTree<'a> {
 /// Where a link into a file a [`Patch`] holds lands: an editor link to a
 /// line of one of its files, `zed://file/<root>/<path>:<line>`, rewritten to
 /// the hunk holding that line, else to the file's section.
-struct PatchLinks {
+pub(super) struct PatchLinks {
 	/// Each file's path on disk with its section's id and its hunks.
 	files: HashMap<String, (String, Vec<(Hunk, String)>)>,
 }
@@ -405,7 +405,10 @@ impl PatchLinks {
 	}
 
 	/// The id of `file`'s section, its path under its repository's name.
-	fn file_id(repository: &PatchRepository, file: &FilePatch) -> String {
+	pub(super) fn file_id(
+		repository: &PatchRepository,
+		file: &FilePatch,
+	) -> String {
 		match &repository.name {
 			Some(name) => format!("{name}/{}", file.path),
 			None => file.path.clone(),
@@ -413,7 +416,7 @@ impl PatchLinks {
 	}
 
 	/// The id of `hunk`'s block, its file's and the line it opens at.
-	fn hunk_id(
+	pub(super) fn hunk_id(
 		repository: &PatchRepository,
 		file: &FilePatch,
 		hunk: &Hunk,
