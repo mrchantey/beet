@@ -118,6 +118,48 @@ fn keeps_what_the_document_claims() {
 	desk.focused(surface).xpect_eq(Some(next));
 }
 
+/// A key the document claims is claimed each time it is pressed, though it was
+/// let go and pressed again before the next frame.
+#[beet_core::test]
+fn keeps_each_press_of_what_is_claimed() {
+	crate::intent!(
+		/// Counts.
+		CountPress,
+		"count-press"
+	);
+	#[derive(Default, Resource)]
+	struct Counted(usize);
+	let mut desk = Desk::new();
+	desk.host
+		.app
+		.init_resource::<Counted>()
+		.install_types::<CountPress>()
+		.add_observer(|ev: On<IntentEdge>, mut counted: ResMut<Counted>| {
+			if ev.pressed && ev.is::<CountPress>() {
+				counted.0 += 1;
+			}
+		});
+	desk.world()
+		.global_mut()
+		.get_or_init::<RuleSet>()
+		.extend_rules([Rule::new()
+			.with_selector(Selector::state(View::HOLDS_LEASE))
+			.with_value(CountPress, ControlBinding::new("F6"))]);
+	let (surface, echo) = (desk.panel, desk.echo);
+	desk.open(surface, PANES);
+	desk.take(surface, echo);
+	desk.listen();
+	for _ in 0..3 {
+		for state in [ButtonState::Pressed, ButtonState::Released] {
+			desk.key(surface, KeyCode::F6, Key::F6, "", state);
+		}
+	}
+	desk.settle();
+	desk.settle();
+	desk.world().resource::<Counted>().0.xpect_eq(3);
+	desk.heard_keys().xpect_eq(vec![]);
+}
+
 /// Keys typed through a terminal's own bytes, `Ctrl+]` among them, and a
 /// paste, which arrives whole.
 #[beet_core::test]
