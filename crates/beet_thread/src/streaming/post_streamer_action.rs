@@ -97,6 +97,8 @@ where
 	let mut stream = streamer.stream_posts(cx.caller.clone()).await?;
 	let mut function_calls = HashMap::new();
 	let mut last_created = None;
+	// a harness's turn is many posts, a model's response one answer
+	let mid_turn = streamer.runs_own_tools();
 
 	while let Some(changes) = stream.next().await {
 		let changes = changes?;
@@ -122,7 +124,10 @@ where
 			let meta_builder = stream.meta_builder()?;
 			created
 				.iter()
-				.map(|post| meta_builder.build(post.id()))
+				.map(|post| ResponseMeta {
+					mid_turn,
+					..meta_builder.build(post.id())
+				})
 				.collect::<Vec<_>>()
 		};
 

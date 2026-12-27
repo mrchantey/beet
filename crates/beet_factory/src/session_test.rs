@@ -31,17 +31,29 @@ pub fn factory() -> (TempDir, PathBuf, PathBuf) {
 /// operator's post following the thread's notes, over the lines it is
 /// given.
 pub fn fake_harness(world: &mut World) -> AcpHarness {
-	fake_harness_failing(world, 0)
+	fake_harness_playing(world, [])
 }
 
-/// [`fake_harness`], answering its first `failures` prompts with an
-/// error, as a usage limit does.
-pub fn fake_harness_failing(world: &mut World, failures: usize) -> AcpHarness {
+/// How a fake harness takes a prompt, those after its script answered.
+#[derive(Clone, Copy)]
+pub enum FakeTurn {
+	/// Ends on an error, as a usage limit does.
+	Fails,
+	/// Says `working` and begins a tool call it never ends, as one whose
+	/// service stops.
+	Hangs,
+}
+
+/// [`fake_harness`], taking its first prompts by `script`.
+pub fn fake_harness_playing(
+	world: &mut World,
+	script: impl IntoIterator<Item = FakeTurn>,
+) -> AcpHarness {
+	let mut script = script.into_iter().collect::<Vec<_>>().into_iter();
 	let (to_harness, lines) = async_channel::unbounded::<String>();
 	let (outgoing, from_harness) = async_channel::unbounded::<String>();
 	world.run_async(async move |_| -> Result {
 		let raw = outgoing.clone();
-		let mut failures = failures;
 		let connection = AcpConnection::new(outgoing);
 		while let Ok(line) = lines.recv().await {
 			let AcpMessage::Request { id, method, params } =
@@ -50,41 +62,65 @@ pub fn fake_harness_failing(world: &mut World, failures: usize) -> AcpHarness {
 				continue;
 			};
 			let answer = match method.as_str() {
-				"initialize" => value!({ "protocolVersion": 1 }),
+				"initialize" => value!({
+					"protocolVersion": 1,
+					"agentCapabilities": { "loadSession": true }
+				}),
 				"session/new" => value!({ "sessionId": "held" }),
-				"session/prompt" if failures > 0 => {
-					failures -= 1;
-					raw.try_send(
-						value!({
-							"jsonrpc": "2.0",
-							"id": Value::from_serde(&id)?,
-							"error": { "code": -32603, "message": "usage limit reached" }
-						})
-						.to_json_string(),
-					)?;
-					continue;
-				}
-				"session/prompt" => {
-					let text = params
-						.get("prompt")
-						.and_then(|prompt| prompt.as_list().ok())
-						.and_then(|prompt| prompt.last())
-						.and_then(|block| block.get("text"))
-						.and_then(|text| text.as_str().ok())
-						.unwrap_or_default()
-						.to_string();
-					connection.notify(
-						"session/update",
-						&value!({
-							"sessionId": "held",
-							"update": {
+				"session/prompt" => match script.next() {
+					Some(FakeTurn::Fails) => {
+						raw.try_send(
+							value!({
+								"jsonrpc": "2.0",
+								"id": Value::from_serde(&id)?,
+								"error": { "code": -32603, "message": "usage limit reached" }
+							})
+							.to_json_string(),
+						)?;
+						continue;
+					}
+					Some(FakeTurn::Hangs) => {
+						for update in [
+							value!({
 								"sessionUpdate": "agent_message_chunk",
-								"content": { "type": "text", "text": format!("done: {text}") }
-							}
-						}),
-					)?;
-					value!({ "stopReason": "end_turn" })
-				}
+								"content": { "type": "text", "text": "working" }
+							}),
+							value!({
+								"sessionUpdate": "tool_call",
+								"toolCallId": "c1",
+								"title": "build",
+								"status": "in_progress"
+							}),
+						] {
+							connection.notify(
+								"session/update",
+								&value!({ "sessionId": "held", "update": update }),
+							)?;
+						}
+						continue;
+					}
+					None => {
+						let text = params
+							.get("prompt")
+							.and_then(|prompt| prompt.as_list().ok())
+							.and_then(|prompt| prompt.last())
+							.and_then(|block| block.get("text"))
+							.and_then(|text| text.as_str().ok())
+							.unwrap_or_default()
+							.to_string();
+						connection.notify(
+							"session/update",
+							&value!({
+								"sessionId": "held",
+								"update": {
+									"sessionUpdate": "agent_message_chunk",
+									"content": { "type": "text", "text": format!("done: {text}") }
+								}
+							}),
+						)?;
+						value!({ "stopReason": "end_turn" })
+					}
+				},
 				_ => Value::Null,
 			};
 			connection.respond(id, Ok(answer))?;

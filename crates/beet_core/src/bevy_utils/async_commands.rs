@@ -141,7 +141,11 @@ impl Plugin for AsyncPlugin {
 					move || waker.wake_for_requests()
 				});
 			app.insert_resource(waker)
-				.add_systems(Last, FrameWaker::wake_on_request);
+				.add_message::<RequestFrameAt>()
+				.add_systems(
+					Last,
+					(FrameWaker::wake_on_request, FrameWaker::wake_at_request),
+				);
 			// beside bevy's pools, so a task spawned this frame polls before
 			// the next
 			app.add_systems(Last, tick_world_executor);

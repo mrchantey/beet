@@ -929,6 +929,7 @@ mod test {
 				response_stored: true,
 				usage: None,
 				read,
+				mid_turn: false,
 			});
 			records.upsert_post(post);
 		};

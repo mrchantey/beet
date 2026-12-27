@@ -1395,6 +1395,7 @@ pub(crate) mod thread_store_test {
 			response_stored: true,
 			usage: None,
 			read: Some(posts[1].id()),
+			mid_turn: false,
 		};
 		let mut records = store.open(&thread, Reach::Whole).await.unwrap();
 		let mut synced = SyncedRecords::of(&records);

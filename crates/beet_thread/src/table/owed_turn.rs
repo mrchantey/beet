@@ -4,8 +4,8 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// The actor whose turn was cut short with its runtime, a tool's answer its
-/// last word, on the window until any turn begins. A [`UserInput`] passes and
+/// The actor whose turn was cut short with its runtime, a tool's answer or a
+/// harness's words mid-turn the last, on the window until any turn begins. A [`UserInput`] passes and
 /// a [`LastWord`] naming the actor fails, so the behavior comes round to the
 /// turn again rather than waiting on a person who was never answered.
 #[derive(Debug, Clone, PartialEq, Eq, Component, Deref)]
@@ -16,8 +16,9 @@ impl ThreadRecords {
 	/// output, as no turn is open on a thread nothing runs: each is given one
 	/// saying it may or may not have run, and the permission it waited on is
 	/// refused. Answers who is owed their turn again: whoever has the last
-	/// word, where it is such a call or a tool's answer they never read. A
-	/// turn cut short on purpose had its calls answered, so it is not owed.
+	/// word, where it is such a call, a tool's answer they never read or
+	/// anything a harness wrote mid-turn ([`ResponseMeta::mid_turn`]). A turn
+	/// cut short on purpose was closed, so it is not owed.
 	pub(crate) fn close_dangling(
 		&mut self,
 		thread: ThreadId,
@@ -31,9 +32,15 @@ impl ThreadRecords {
 		let owed = self
 			.last_word()
 			.filter(|post| {
-				let is_unanswered = post.kind() == &PostKind::ToolCall
-					&& !answered.contains(&post.id());
-				is_unanswered || post.kind() == &PostKind::ToolOutput
+				let mid_turn = self.meta(post.id()).map(|meta| meta.mid_turn);
+				match post.kind() {
+					PostKind::ToolCall if !answered.contains(&post.id()) => {
+						true
+					}
+					// one with no metadata is beet's answer to a model
+					PostKind::ToolOutput => mid_turn.unwrap_or(true),
+					_ => mid_turn.unwrap_or(false),
+				}
 			})
 			.map(|post| OwedTurn(post.author().clone()));
 		let dangling = self
@@ -69,6 +76,28 @@ impl ThreadRecords {
 			));
 		}
 		owed
+	}
+
+	/// Whether the last word is `actor`'s, written in a turn yet to end.
+	pub(crate) fn is_mid_turn(&self, actor: &ActorId) -> bool {
+		self.last_word().is_some_and(|post| {
+			post.author() == actor
+				&& self.meta(post.id()).is_some_and(|meta| meta.mid_turn)
+		})
+	}
+
+	/// Record that the turn of the last word has ended.
+	pub(crate) fn end_turn(&mut self) {
+		let meta = self
+			.last_word()
+			.and_then(|post| self.meta(post.id()))
+			.cloned();
+		if let Some(meta) = meta {
+			self.set_meta(ResponseMeta {
+				mid_turn: false,
+				..meta
+			});
+		}
 	}
 
 	/// Refuse each permission about `call` nobody answered, as `actor`, so no

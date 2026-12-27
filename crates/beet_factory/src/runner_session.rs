@@ -148,6 +148,29 @@ impl SessionState {
 	}
 }
 
+/// The log of a review's reply delivered to its session, authored by the
+/// operator, the prompt to read it following.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct ReplyDelivered {
+	/// The reply's path under the factory.
+	reply: SmolStr,
+}
+
+impl LogKind for ReplyDelivered {
+	const KIND: &'static str = "beet_factory/reply_delivered";
+}
+
+/// Why a session's run failed, ie its thread did not open.
+#[derive(Debug, Clone, Component)]
+pub(crate) struct SessionFailed {
+	/// The run's error.
+	error: String,
+}
+
+/// A session whose plan was set down, ending once its posts are stored.
+#[derive(Component)]
+pub(crate) struct SessionEnding;
+
 /// The operator's actor in every session.
 const OPERATOR: ActorId = actor_id!("operator");
 /// The harness's actor in every session.
@@ -189,24 +212,38 @@ impl RunnerSessions {
 			.factory()
 	}
 
+	/// This machine's name, `machine` beside the runners else its host's, as
+	/// the factory's scripts read it.
+	fn machine(&self) -> SmolStr {
+		fs_ext::read_to_string(self.root().join("machine"))
+			.map(|name| name.trim().into())
+			.ok()
+			.or_else(env_ext::host_name)
+			.unwrap_or_default()
+	}
+
+	/// Whether the runner of `session` still names its plan, which
+	/// `plan.sh` ends as the plan is set down.
+	pub(crate) fn holds(&self, session: &RunnerSession) -> bool {
+		fs_ext::read_to_string(self.held_file(&session.runner))
+			.is_ok_and(|plan| plan.trim() == session.plan)
+	}
+
 	/// Where the runner `runner` names the plan its session holds.
 	fn held_file(&self, runner: &str) -> PathBuf {
 		self.root().join(runner).join("cache/factory/held")
+	}
+
+	/// System: asks for the frame that next tends the sessions, a server at
+	/// rest updating only once a heartbeat.
+	pub(crate) fn keep_pace(mut frames: MessageWriter<RequestFrameAt>) {
+		frames.write(RequestFrameAt::after(Self::TEND));
 	}
 
 	/// Take up each session a runner holds as the run starts, each a child
 	/// whose thread is entered and run in a task of its own.
 	fn take_up() -> Action<(), Outcome> {
 		Action::new_async(async |cx: ActionContext| -> Result<Outcome> {
-			// a server at rest updates once a heartbeat, and each of these
-			// wakes it, so what is tended keeps its pace
-			cx.caller
-				.run_async(async |_| -> () {
-					loop {
-						time_ext::sleep(Self::TEND).await;
-					}
-				})
-				.await?;
 			let held = cx
 				.caller
 				.with_world(|world, entity| -> Result<Vec<Entity>> {
@@ -301,18 +338,45 @@ impl RunnerSessions {
 
 impl RunnerSession {
 	/// Enter the session's thread with `request` and run its turns, in a
-	/// task of the session's own, so the run outlives the caller.
+	/// task of the session's own, so the run outlives the caller. One that
+	/// fails leaves its [`SessionFailed`].
 	pub async fn run(session: &AsyncEntity, request: Request) -> Result {
 		session
 			.with_world(move |world, entity| {
 				world.entity_mut(entity).run_async_local(
-					async move |session| {
-						session.call::<Request, Outcome>(request).await?;
-						Ok(())
+					async move |session| match session
+						.call::<Request, Outcome>(request)
+						.await
+					{
+						Ok(_) => Ok(()),
+						Err(err) => {
+							let error = err.to_string();
+							error!("a runner's session failed: {error}");
+							session.insert(SessionFailed { error }).await
+						}
 					},
 				);
 			})
 			.await
+	}
+
+	/// End the session, its posts stored first, its harness going with it.
+	fn end(world: &mut World, session: Entity) {
+		let window = Self::window(world, session);
+		world.entity_mut(session).insert(SessionEnding);
+		world.run_async(async move |world: AsyncWorld| -> Result {
+			let session = world.entity(session);
+			if let Some(window) = window
+				&& let Err(err) =
+					ThreadStore::flush(&world.entity(window)).await
+			{
+				// tended again, so tried again
+				session.take::<SessionEnding>().await?;
+				return Err(err);
+			}
+			session.despawn().await.ok();
+			Ok(())
+		});
 	}
 
 	/// The session's thread window, the first [`Thread`] beneath it, once its
@@ -358,6 +422,33 @@ impl RunnerSession {
 		Ok(())
 	}
 
+	/// Prompt the session with the submitted `reply`, a path under the
+	/// factory, its [`ReplyDelivered`] posted before it.
+	///
+	/// ## Errors
+	///
+	/// Errors when the session holds no thread yet.
+	fn deliver(world: &mut World, session: Entity, reply: &str) -> Result {
+		let window = Self::window(world, session)
+			.ok_or_else(|| bevyhow!("the session {session} holds no thread"))?;
+		let thread = world
+			.get::<Thread>(window)
+			.ok_or_else(|| bevyhow!("the session {session} holds no thread"))?
+			.id();
+		let delivered = Post::new_log(OPERATOR, thread, &ReplyDelivered {
+			reply: reply.into(),
+		})?;
+		world
+			.get_mut::<ThreadRecords>(window)
+			.ok_or_else(|| bevyhow!("the session {session} holds no thread"))?
+			.upsert_post(delivered);
+		Self::post(
+			world,
+			session,
+			&format!("The reply `{reply}` is submitted: read it and continue."),
+		)
+	}
+
 	/// The state of the session, its turn read from its thread and a turn
 	/// ended read against `awaiting`, whether its plan has a review awaiting
 	/// the operator's reply.
@@ -367,7 +458,10 @@ impl RunnerSession {
 		awaiting: impl FnOnce() -> bool,
 	) -> SessionState {
 		let Some(window) = Self::window(world, session) else {
-			return SessionState::Stopped;
+			return match world.get::<SessionFailed>(session) {
+				Some(_) => SessionState::Died,
+				None => SessionState::Stopped,
+			};
 		};
 		let records = world.get::<ThreadRecords>(window);
 		let asking = records.is_some_and(|records| {
@@ -491,52 +585,62 @@ fn newest_reply(factory: &Path, plan: &str) -> Option<String> {
 /// submitted since the session's turn ended is delivered as a prompt, and
 /// a turn that ended on an error is prompted again after a backoff, ie a
 /// usage limit's reset. A change of state is written beside the plan
-/// ([`SESSION_FILE`]) and synced, so another machine reads it.
+/// ([`SESSION_FILE`]) and synced, so another machine reads it. A session
+/// whose plan was set down ends with its turn.
 pub(crate) fn tend_sessions(world: &mut World) {
 	let mut changed = Vec::new();
 	let sessions = world
-		.query::<(Entity, &RunnerSession, &SessionState, &ChildOf)>()
+		.query_filtered::<(Entity, &RunnerSession, &SessionState, &ChildOf), Without<SessionEnding>>()
 		.iter(world)
 		.map(|(entity, session, state, parent)| {
 			(entity, session.clone(), *state, parent.parent())
 		})
 		.collect::<Vec<_>>();
 	for (entity, session, before, parent) in sessions {
-		let Some(factory) = world
-			.get::<RunnerSessions>(parent)
-			.and_then(|sessions| sessions.factory().ok())
-		else {
+		let Some(service) = world.get::<RunnerSessions>(parent).cloned() else {
+			continue;
+		};
+		let Ok(factory) = service.factory() else {
 			continue;
 		};
 		let state = RunnerSession::read_state(world, entity, || {
 			awaits_reply(&factory, &session.plan)
 		});
+		let is_over =
+			!matches!(state, SessionState::Running | SessionState::Asking);
+		// before its state is kept, a plan set down having none to show
+		if is_over && !service.holds(&session) {
+			RunnerSession::end(world, entity);
+			continue;
+		}
 		if state != before {
 			world.entity_mut(entity).insert(state);
 			// an end or death is synced, a state within a turn never
-			if !matches!(state, SessionState::Running | SessionState::Asking) {
-				changed.push((factory.clone(), session.clone(), state));
+			if is_over {
+				changed.push((
+					factory.clone(),
+					service.machine(),
+					session.clone(),
+					state,
+				));
 			}
 		}
-		if matches!(state, SessionState::Running | SessionState::Asking) {
+		if !is_over {
 			continue;
 		}
 		// a reply submitted and not yet delivered is the next prompt
 		if let Some(reply) = newest_reply(&factory, &session.plan)
 			&& !RunnerSession::delivered(world, entity, &reply)
 		{
-			let prompt = format!(
-				"The reply `{reply}` is submitted: read it and continue."
-			);
-			if let Err(err) = RunnerSession::post(world, entity, &prompt) {
+			if let Err(err) = RunnerSession::deliver(world, entity, &reply) {
 				warn!("the reply `{reply}` was not delivered: {err}");
 			}
 			continue;
 		}
 		RunnerSession::retry(world, entity);
 	}
-	for (factory, session, state) in changed {
-		write_state(world, factory, session, state);
+	for (factory, machine, session, state) in changed {
+		write_state(world, factory, &machine, session, state);
 	}
 }
 
@@ -654,14 +758,14 @@ impl RunnerSession {
 			.and_then(|post| post.as_agent_post())
 	}
 
-	/// Whether the operator has posted `reply` into the session already.
+	/// Whether `reply` has been delivered to the session already.
 	fn delivered(world: &World, session: Entity, reply: &str) -> bool {
 		Self::window(world, session)
 			.and_then(|window| world.get::<ThreadRecords>(window))
 			.is_some_and(|records| {
 				records.posts().iter().any(|post| {
-					post.author() == &OPERATOR
-						&& post.text().is_some_and(|text| text.contains(reply))
+					post.log::<ReplyDelivered>()
+						.is_some_and(|delivered| delivered.reply == reply)
 				})
 			})
 	}
@@ -672,10 +776,10 @@ impl RunnerSession {
 fn write_state(
 	world: &mut World,
 	factory: PathBuf,
+	machine: &str,
 	session: RunnerSession,
 	state: SessionState,
 ) {
-	let machine = env_ext::host_name().unwrap_or_default();
 	let relative = format!("plans/started/{}/{SESSION_FILE}", session.plan);
 	let text = format!(
 		"State: {}, {} on {machine}\n",
@@ -751,111 +855,178 @@ pub async fn StartPlan(
 	urgent: bool,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let world = cx.caller.world();
-	let (sessions_entity, sessions) = world
-		.with(|world: &mut World| {
-			world
-				.query::<(Entity, &RunnerSessions)>()
-				.iter(world)
-				.next()
-				.map(|(entity, sessions)| (entity, sessions.clone()))
-		})
-		.await
-		.ok_or_else(|| {
-			bevyhow!("no `RunnerSessions` holds this machine's sessions")
-		})?;
-	let factory = sessions.factory()?;
-	let scripts = factory.join(".agents/scripts");
-	let pool = match urgent {
-		true => sessions
+	let runner =
+		RunnerSessions::start(cx.caller.world(), plan.clone(), urgent).await?;
+	format!("started {plan} in {runner}").xok()
+}
+
+impl RunnerSessions {
+	/// How long a started session has to open its thread.
+	const OPEN: Duration = Duration::from_secs(60);
+
+	/// Start `plan` in a free runner of the runtime's one service, answering
+	/// which. One that cannot start is handed back, its runner free.
+	///
+	/// ## Errors
+	///
+	/// Errors where no runner is free, the plan names no phase, its
+	/// repositories are not provisioned or its session opens no thread,
+	/// saying where the plan was not handed back.
+	pub(crate) async fn start(
+		world: &AsyncWorld,
+		plan: SmolStr,
+		urgent: bool,
+	) -> Result<SmolStr> {
+		let (service, sessions) = world
+			.with(|world: &mut World| {
+				world
+					.query::<(Entity, &Self)>()
+					.iter(world)
+					.next()
+					.map(|(entity, sessions)| (entity, sessions.clone()))
+			})
+			.await
+			.ok_or_else(|| {
+				bevyhow!("no `RunnerSessions` holds this machine's sessions")
+			})?;
+		let pool = sessions
 			.urgent
 			.iter()
+			.filter(|_| urgent)
 			.chain(&sessions.order)
-			.cloned()
-			.collect::<Vec<_>>(),
-		false => sessions.order.clone(),
-	};
-	// the claim is plan.sh's, so the goal stays the one record of assignment
-	let runner_path = ChildProcess::new(
-		scripts.join("plan.sh").to_string_lossy().to_string(),
-	)
-	.with_cwd(AbsPath::new(&factory)?)
-	.with_args(
-		["start".to_string(), plan.to_string()]
-			.into_iter()
-			.chain(pool.iter().map(ToString::to_string)),
-	)
-	.run_async_stdout()
-	.await?;
-	let runner_path = PathBuf::from(runner_path.trim());
-	let runner: SmolStr = runner_path
-		.file_name()
-		.map(|name| name.to_string_lossy().to_string())
-		.ok_or_else(|| bevyhow!("`plan.sh start` named no runner"))?
-		.into();
-	let index = fs_ext::read_to_string(
-		factory
-			.join("plans/started")
-			.join(plan.as_str())
-			.join("index.md"),
-	)?;
-	let goal = world
-		.with(move |world: &mut World| {
-			GoalReader::from_world(world).read(&index)
-		})
-		.await?;
-	if goal.phase.is_none() {
-		bevybail!("the goal {plan} names no phase to start");
+			.map(ToString::to_string);
+		// the claim is plan.sh's, so the goal stays the one record of assignment
+		let runner = sessions
+			.plan_script(
+				["start".to_string(), plan.to_string()]
+					.into_iter()
+					.chain(pool),
+			)
+			.await?;
+		let runner: SmolStr = Path::new(runner.trim())
+			.file_name()
+			.map(|name| name.to_string_lossy().to_string())
+			.ok_or_else(|| bevyhow!("`plan.sh start` named no runner"))?
+			.into();
+		let session = RunnerSession {
+			runner: runner.clone(),
+			plan: plan.clone(),
+		};
+		let Err(err) = sessions.open(world, service, session).await else {
+			return runner.xok();
+		};
+		// nothing drives the runner, so the plan is another's to start
+		fs_ext::remove(sessions.held_file(&runner)).ok();
+		match sessions
+			.plan_script(["handoff".to_string(), plan.to_string()])
+			.await
+		{
+			Ok(_) => Err(err),
+			Err(kept) => {
+				bevybail!("{err}\n{plan} is still assigned {runner}: {kept}")
+			}
+		}
 	}
-	ChildProcess::new(
-		factory
-			.join(".agents/skills/runner-provision/provision.sh")
-			.to_string_lossy()
-			.to_string(),
-	)
-	.with_args(
-		std::iter::once(runner_path.to_string_lossy().to_string())
-			.chain(goal.repositories.iter().map(ToString::to_string)),
-	)
-	.run_async()
-	.await?;
-	let held = sessions.held_file(&runner);
-	fs_ext::write(&held, format!("{plan}\n"))?;
-	let session = RunnerSession {
-		runner: runner.clone(),
-		plan: plan.clone(),
-	};
-	let entity = world
-		.with(move |world: &mut World| {
-			world
-				.spawn((
-					ChildOf(sessions_entity),
-					sessions.session_bundle(session),
-				))
-				.id()
-		})
-		.await;
-	// a fresh thread, entered before the prompt is posted
-	RunnerSession::run(&world.entity(entity), Request::from_cli_str("--new"))
-		.await?;
-	let prompt = format!("/plan-execute {plan}");
-	let mut posted = false;
-	for _ in 0..100 {
-		let prompt = prompt.clone();
-		posted = world
+
+	/// Run the factory's `plan.sh` with `args`, answering what it prints.
+	async fn plan_script(
+		&self,
+		args: impl IntoIterator<Item = String>,
+	) -> Result<String> {
+		let factory = self.factory()?;
+		ChildProcess::new(
+			factory
+				.join(".agents/scripts/plan.sh")
+				.to_string_lossy()
+				.to_string(),
+		)
+		.with_cwd(AbsPath::new(&factory)?)
+		.with_args(args)
+		.run_async_stdout()
+		.await
+	}
+
+	/// Provision the runner of `session`, whose plan it is assigned, and open
+	/// its thread with the prompt to execute the plan, a child of `service`.
+	///
+	/// ## Errors
+	///
+	/// As [`Self::start`], no session left behind.
+	async fn open(
+		&self,
+		world: &AsyncWorld,
+		service: Entity,
+		session: RunnerSession,
+	) -> Result {
+		let factory = self.factory()?;
+		let plan = session.plan.clone();
+		let index = fs_ext::read_to_string(
+			factory
+				.join("plans/started")
+				.join(plan.as_str())
+				.join("index.md"),
+		)?;
+		let goal = world
 			.with(move |world: &mut World| {
-				RunnerSession::post(world, entity, &prompt).is_ok()
+				GoalReader::from_world(world).read(&index)
+			})
+			.await?;
+		if goal.phase.is_none() {
+			bevybail!("the goal {plan} names no phase to start");
+		}
+		let runner_path = self.root().join(session.runner.as_str());
+		ChildProcess::new(
+			factory
+				.join(".agents/skills/runner-provision/provision.sh")
+				.to_string_lossy()
+				.to_string(),
+		)
+		.with_args(
+			std::iter::once(runner_path.to_string_lossy().to_string())
+				.chain(goal.repositories.iter().map(ToString::to_string)),
+		)
+		.run_async()
+		.await?;
+		fs_ext::write(self.held_file(&session.runner), format!("{plan}\n"))?;
+		let bundle = self.session_bundle(session);
+		let entity = world
+			.with(move |world: &mut World| {
+				world.spawn((ChildOf(service), bundle)).id()
 			})
 			.await;
-		if posted {
-			break;
+		let session = world.entity(entity);
+		let opened =
+			Self::prompt_first(&session, format!("/plan-execute {plan}")).await;
+		if opened.is_err() {
+			session.despawn().await.ok();
 		}
-		time_ext::sleep_millis(50).await;
+		opened
 	}
-	if !posted {
-		bevybail!("the session of {plan} in {runner} never opened its thread");
+
+	/// Run `session` in a fresh thread and post `prompt` once it is open.
+	async fn prompt_first(session: &AsyncEntity, prompt: String) -> Result {
+		RunnerSession::run(session, Request::from_cli_str("--new")).await?;
+		let started = Instant::now();
+		while started.elapsed() < Self::OPEN {
+			let prompt = prompt.clone();
+			let posted = session
+				.with_world(move |world, entity| -> Result<bool> {
+					if let Some(failed) = world.get::<SessionFailed>(entity) {
+						bevybail!(
+							"the session did not start: {}",
+							failed.error
+						);
+					}
+					RunnerSession::post(world, entity, &prompt).is_ok().xok()
+				})
+				.await??;
+			if posted {
+				return Ok(());
+			}
+			time_ext::sleep_millis(50).await;
+		}
+		bevybail!("the session opened no thread in {:?}", Self::OPEN)
 	}
-	format!("started {plan} in {runner}").xok()
 }
 
 #[cfg(test)]
@@ -884,7 +1055,7 @@ mod test {
 				.posts()
 				.iter()
 				.filter(|post| post.kind() == &PostKind::SessionOpened)
-				.count() == 2
+				.count() >= 2
 		})
 	}
 
@@ -941,17 +1112,19 @@ mod test {
 		started.elapsed().xpect_less_than(REST / 2);
 	}
 
-	/// A held runner's session is taken up as the service starts, its
-	/// prompt answered and its state waiting on the open review, then a
-	/// reply submitted is delivered as its next prompt.
-	#[beet_core::test]
-	fn takes_up_a_session_and_delivers_its_reply() {
-		let (_temp, factory, runners) = factory();
+	/// A service over `store` holding the factory's session, its harness
+	/// taking its first prompts by `script`, and the session once its thread
+	/// is open.
+	fn service(
+		factory: &Path,
+		runners: &Path,
+		store: &BlobStore,
+		script: impl IntoIterator<Item = FakeTurn>,
+	) -> (App, Entity) {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<(beet_thread::prelude::ThreadPlugin, FactoryPlugin)>(
 			);
-		let store = BlobStore::temp();
 		let root = app
 			.world_mut()
 			.spawn((
@@ -983,7 +1156,7 @@ mod test {
 			.query_filtered::<Entity, With<AcpHarness>>()
 			.single(app.world())
 			.unwrap();
-		let fake = fake_harness(app.world_mut());
+		let fake = fake_harness_playing(app.world_mut(), script);
 		app.world_mut().entity_mut(harness).insert(fake);
 		pump_until(&mut app, "opened its thread", joined);
 		let session = app
@@ -991,6 +1164,17 @@ mod test {
 			.query_filtered::<Entity, With<RunnerSession>>()
 			.single(app.world())
 			.unwrap();
+		(app, session)
+	}
+
+	/// A held runner's session is taken up as the service starts, its
+	/// prompt answered and its state waiting on the open review, then a
+	/// reply submitted is delivered as its next prompt.
+	#[beet_core::test]
+	fn takes_up_a_session_and_delivers_its_reply() {
+		let (_temp, factory, runners) = factory();
+		let (mut app, session) =
+			service(&factory, &runners, &BlobStore::temp(), []);
 		RunnerSession::post(app.world_mut(), session, "/plan-execute chat")
 			.unwrap();
 		pump_until(&mut app, "answered and waited", |world| {
@@ -1013,6 +1197,13 @@ mod test {
 			.unwrap()
 			.xpect_contains("State: waiting, r3 on");
 		let review = factory.join("plans/started/chat/reviews/1-words");
+		// a prompt that only names the reply is not its delivery
+		RunnerSession::post(
+			app.world_mut(),
+			session,
+			"I will write `plans/started/chat/reviews/1-words/2-reply.md` soon",
+		)
+		.unwrap();
 		fs_ext::rename(review.join("2-draft.md"), review.join("2-reply.md"))
 			.unwrap();
 		let prompt = "The reply `plans/started/chat/reviews/1-words/2-reply.md` is submitted: read it and continue.";
@@ -1026,48 +1217,8 @@ mod test {
 	#[beet_core::test]
 	fn prompts_again_after_an_error() {
 		let (_temp, factory, runners) = factory();
-		let mut app = App::new();
-		app.add_plugins(MinimalPlugins)
-			.install_types::<(beet_thread::prelude::ThreadPlugin, FactoryPlugin)>(
-			);
-		let store = BlobStore::temp();
-		let root = app
-			.world_mut()
-			.spawn((
-				SweepDescendants::<StartRunning<Request>>::default(),
-				store.clone(),
-				JsonTableStore::over(store.clone()).unwrap(),
-				children![RunnerSessions {
-					order: vec!["r3".into()],
-					root: runners.to_string_lossy().into(),
-					factory: factory.to_string_lossy().into(),
-					..default()
-				}],
-			))
-			.id();
-		app.world_mut()
-			.entity_mut(root)
-			.trigger(|entity| StartRunning::new(entity, Request::default()));
-		pump_until(&mut app, "took up the session", |world| {
-			world
-				.query_filtered::<(), With<AcpHarness>>()
-				.iter(world)
-				.next()
-				.is_some()
-		});
-		let harness = app
-			.world_mut()
-			.query_filtered::<Entity, With<AcpHarness>>()
-			.single(app.world())
-			.unwrap();
-		let fake = fake_harness_failing(app.world_mut(), 1);
-		app.world_mut().entity_mut(harness).insert(fake);
-		pump_until(&mut app, "opened its thread", joined);
-		let session = app
-			.world_mut()
-			.query_filtered::<Entity, With<RunnerSession>>()
-			.single(app.world())
-			.unwrap();
+		let (mut app, session) =
+			service(&factory, &runners, &BlobStore::temp(), [FakeTurn::Fails]);
 		RunnerSession::post(app.world_mut(), session, "/plan-execute chat")
 			.unwrap();
 		pump_until(&mut app, "set a retry", |world| {
@@ -1083,5 +1234,138 @@ mod test {
 			holds(world, &prompt)
 				&& world.get::<SessionRetry>(session).is_none()
 		});
+	}
+
+	/// A service stopped mid-turn, the harness's own words the last thing
+	/// stored, takes the turn again as it starts, once, in the same session.
+	#[beet_core::test]
+	fn takes_a_stopped_turn_again() {
+		let (_temp, factory, runners) = factory();
+		let store = BlobStore::temp();
+		let (mut app, session) =
+			service(&factory, &runners, &store, [FakeTurn::Hangs]);
+		RunnerSession::post(app.world_mut(), session, "/plan-execute chat")
+			.unwrap();
+		pump_until(&mut app, "said it was working", |world| {
+			holds(world, "working")
+		});
+		// stored, as the window's flush is due soon after
+		for _ in 0..100 {
+			app.update();
+			std::thread::sleep(Duration::from_millis(10));
+		}
+		state(app.world_mut()).xpect_eq(Some(SessionState::Running));
+		drop(app);
+
+		let carried_on = |world: &mut World| {
+			world
+				.query::<&ThreadRecords>()
+				.iter(world)
+				.flat_map(|records| records.posts())
+				.filter(|post| {
+					post.text().is_some_and(|text| {
+						text.starts_with("done: ") && text.contains("Carry on")
+					})
+				})
+				.count()
+		};
+		let (mut app, _) = service(&factory, &runners, &store, []);
+		pump_until(&mut app, "carried on and waited", |world| {
+			carried_on(world) == 1
+				&& state(world) == Some(SessionState::Waiting)
+		});
+		for _ in 0..30 {
+			app.update();
+		}
+		carried_on(app.world_mut()).xpect_eq(1);
+		drop(app);
+
+		// ended, so a service started again owes it nothing
+		let (mut app, _) = service(&factory, &runners, &store, []);
+		pump_until(&mut app, "opened its thread again", |world| {
+			carried_on(world) == 1
+		});
+		for _ in 0..60 {
+			app.update();
+			std::thread::sleep(Duration::from_millis(10));
+		}
+		carried_on(app.world_mut()).xpect_eq(1);
+	}
+
+	/// A session whose plan is set down ends with its turn, its harness with
+	/// it, and its runner's machine is named as the scripts name it.
+	#[beet_core::test]
+	fn ends_a_session_whose_plan_is_set_down() {
+		let (_temp, factory, runners) = factory();
+		fs_ext::write(runners.join("machine"), "garden\n").unwrap();
+		let (mut app, session) =
+			service(&factory, &runners, &BlobStore::temp(), []);
+		RunnerSession::post(app.world_mut(), session, "/plan-execute chat")
+			.unwrap();
+		let state_file = factory.join("plans/started/chat").join(SESSION_FILE);
+		pump_until(&mut app, "wrote its state", |_| {
+			fs_ext::read_to_string(&state_file)
+				.is_ok_and(|text| text.contains("r3 on garden"))
+		});
+		fs_ext::remove(runners.join("r3/cache/factory/held")).unwrap();
+		pump_until(&mut app, "ended the session", |world| {
+			world
+				.query_filtered::<(), With<RunnerSession>>()
+				.iter(world)
+				.next()
+				.is_none()
+		});
+	}
+
+	/// A plan whose session opens no thread is handed back with the thread's
+	/// own error, its runner holding nothing.
+	#[beet_core::test]
+	async fn hands_back_a_plan_that_does_not_start() {
+		let (_temp, factory, runners) = factory();
+		let held = runners.join("r3/cache/factory/held");
+		fs_ext::remove(&held).unwrap();
+		let script = |path: &str, text: &str| {
+			use std::os::unix::fs::PermissionsExt;
+			let path = factory.join(path);
+			fs_ext::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
+			std::fs::set_permissions(
+				path,
+				std::fs::Permissions::from_mode(0o755),
+			)
+			.unwrap();
+		};
+		script(
+			".agents/scripts/plan.sh",
+			"echo \"$@\" >>calls\n[ \"$1\" != start ] || echo /runners/r3",
+		);
+		script(".agents/skills/runner-provision/provision.sh", "");
+		let mut app = App::new();
+		app.add_plugins(MinimalPlugins)
+			.install_types::<(beet_thread::prelude::ThreadPlugin, FactoryPlugin)>(
+			);
+		// no store above it, so its thread has nowhere to open
+		app.world_mut().spawn(RunnerSessions {
+			order: vec!["r3".into()],
+			root: runners.to_string_lossy().into(),
+			factory: factory.to_string_lossy().into(),
+			..default()
+		});
+		app.world_mut()
+			.run_async_then(async |world: AsyncWorld| {
+				RunnerSessions::start(&world, "chat".into(), false).await
+			})
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("the session did not start: ");
+		fs_ext::read_to_string(factory.join("calls"))
+			.unwrap()
+			.xpect_eq("start chat r3\nhandoff chat\n");
+		fs_ext::exists(&held).unwrap().xpect_false();
+		app.world_mut()
+			.query_filtered::<(), With<RunnerSession>>()
+			.iter(app.world())
+			.count()
+			.xpect_eq(0);
 	}
 }
