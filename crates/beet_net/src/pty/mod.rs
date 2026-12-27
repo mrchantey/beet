@@ -18,19 +18,24 @@
 //!   applied numbered in one order, so a reader leaves and comes back with
 //!   nothing read twice or missed ([`CursorLog`]).
 //! - **It ends with its program**, with its owner's say or with the runtime
-//!   holding it, every job the program started ended with it.
+//!   holding it, every job the program started ended with it. One to outlive
+//!   the runtimes showing it is held by a runtime of its own, and each of them
+//!   has a replica ([`PtySession::replicate`]): the ui crate's `pty_holder`.
 //! - **What starts one is told apart from what holds it**: [`PtyLauncher`]
 //!   on an entity starts every session opened beneath it, an environment's
 //!   in that environment, a test's a [`ScriptedPty`] with no program at all.
+//!   A [`PtyLaunch`] is what one would start, for another process to.
 //!
 //! The router crate's `<Shell/>` routes are how a caller opens, reads and works
 //! one, and the ui crate's `pty_view` is the terminal its program runs in and
 //! the element showing it.
+mod pty_launch;
 mod pty_log;
 mod pty_process;
 mod pty_read;
 mod pty_session;
 mod scripted_pty;
+pub use pty_launch::*;
 pub use pty_log::*;
 pub use pty_process::*;
 pub use pty_read::*;

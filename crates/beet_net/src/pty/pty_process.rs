@@ -1,3 +1,4 @@
+use super::PtyPlace;
 use beet_core::prelude::*;
 use futures_lite::AsyncRead;
 use futures_lite::AsyncWrite;
@@ -95,7 +96,14 @@ cfg_if! {
 #[derive(Clone, Component)]
 pub struct PtyLauncher {
 	launch: Arc<LaunchFn>,
+	describe: Arc<DescribeFn>,
 }
+
+/// Describes where a launcher starts programs for the entity asking.
+type DescribeFn = dyn 'static
+	+ Send
+	+ Sync
+	+ Fn(AsyncEntity) -> SendBoxedFuture<Result<Option<PtyPlace>>>;
 
 /// Starts a process on a terminal for the entity asking.
 type LaunchFn = dyn 'static
@@ -113,6 +121,7 @@ impl Default for PtyLauncher {
 		Self::new(
 			|_, process, size| async move { PtyProcess::spawn(process, size) },
 		)
+		.described_by(|_| async { None.xok() })
 	}
 }
 
@@ -131,7 +140,48 @@ impl PtyLauncher {
 			launch: Arc::new(move |entity, process, size| {
 				Box::pin(launch(entity, process, size))
 			}),
+			describe: Arc::new(|_| {
+				Box::pin(async {
+					bevybail!(
+						"what runs a program here is this process's alone, so no \
+						 other can start one the same way"
+					)
+				})
+			}),
 		}
+	}
+
+	/// Tells by `describe` where it starts programs, `None` for the machine as
+	/// it is, for another process to start one there ([`PtyLaunch`]). One that
+	/// does not refuses to be asked.
+	pub fn described_by<Fut>(
+		mut self,
+		describe: impl 'static + Send + Sync + Fn(AsyncEntity) -> Fut,
+	) -> Self
+	where
+		Fut: 'static + Send + Future<Output = Result<Option<PtyPlace>>>,
+	{
+		self.describe = Arc::new(move |entity| Box::pin(describe(entity)));
+		self
+	}
+
+	/// Where the launcher nearest above `entity` starts programs.
+	pub(super) async fn describe(
+		entity: &AsyncEntity,
+	) -> Result<Option<PtyPlace>> {
+		let launcher = Self::above(entity).await?;
+		(launcher.describe)(entity.clone()).await
+	}
+
+	/// The launcher nearest above `entity`.
+	async fn above(entity: &AsyncEntity) -> Result<Self> {
+		entity
+			.with_state::<AncestorQuery<&PtyLauncher>, _>(|entity, query| {
+				query.get(entity).ok().cloned()
+			})
+			.await?
+			.unwrap_or_default()
+			.xok()
 	}
 
 	/// Starts `process` for `entity`, by the launcher nearest above it.
@@ -140,12 +190,7 @@ impl PtyLauncher {
 		process: ChildProcess,
 		size: PtySize,
 	) -> Result<PtyProcess> {
-		let launcher = entity
-			.with_state::<AncestorQuery<&PtyLauncher>, _>(|entity, query| {
-				query.get(entity).ok().cloned()
-			})
-			.await?
-			.unwrap_or_default();
+		let launcher = Self::above(entity).await?;
 		(launcher.launch)(entity.clone(), process, size).await
 	}
 }
