@@ -568,10 +568,8 @@ mod test {
 		let reply = "# Reply\n\n```md\n## Approval\n## Decisions\n```\n";
 		Decision::write_section(reply, OpenReview::APPROVAL, "merge")
 			.xpect_eq(format!("{reply}\n## Approval\n\nmerge\n"));
-		Decision::write_answer(reply, 1, 'a', None).xpect_eq(format!(
-			"{reply}\n## {}\n\n1. a)\n",
-			Decision::SECTION
-		));
+		Decision::write_answer(reply, 1, 'a', None)
+			.xpect_eq(format!("{reply}\n## {}\n\n1. a)\n", Decision::SECTION));
 	}
 
 	#[beet_core::test]
