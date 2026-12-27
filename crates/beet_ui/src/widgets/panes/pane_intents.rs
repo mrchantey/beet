@@ -4,10 +4,11 @@ use super::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// Declares each intent, the [`PaneOp`] it asks for and the keys meaning it.
+/// Declares each intent by what it does, the [`PaneOp`] it asks for and the keys
+/// meaning it.
 macro_rules! pane_intents {
-	($($(#[$meta:meta])* $intent:ident, $name:literal, $op:expr, $keys:literal;)*) => {
-		$(crate::intent!($(#[$meta])* $intent, $name);)*
+	($($(#[doc = $does:literal])+ $intent:ident, $name:literal, $op:expr, $keys:literal;)*) => {
+		$(crate::intent!($(#[doc = $does])+ $intent, $name);)*
 
 		/// The operation `edge` asks for, `None` where its intent is no pane's.
 		fn op_of(edge: &IntentEdge) -> Option<PaneOp> {
@@ -28,6 +29,13 @@ macro_rules! pane_intents {
 		#[derive(Default)]
 		pub struct PaneIntentPlugin;
 
+		impl PaneIntentPlugin {
+			/// Every intent of panes and what it does, in reading order.
+			pub(super) fn described() -> Vec<(Token, &'static str)> {
+				vec![$(($intent.into(), concat!($($does),+).trim())),*]
+			}
+		}
+
 		impl Plugin for PaneIntentPlugin {
 			fn build(&self, app: &mut App) {
 				app.install_types::<IntentTokensPlugin>();
@@ -36,32 +44,28 @@ macro_rules! pane_intents {
 				app.world_mut()
 					.global_mut()
 					.get_or_init::<RuleSet>()
-					.extend_rules([
-						Selector::class(PANES),
-						// a view keeps from its subject what it declares itself
-						Selector::descendant(
-							Selector::class(PANES),
-							Selector::state(View::ANY),
-						),
-					]
-					.map(|selector| bind(Rule::new().with_selector(selector))));
+					.extend_rules([bind(
+						Rule::new().with_selector(Selector::class(PANES)),
+					)]);
 			}
 		}
 	};
 }
 
 pane_intents! {
-	/// Focuses the pane to the left.
+	/// Goes to the pane to the left.
 	FocusPaneLeft, "focus-pane-left", PaneOp::Focus(PaneSide::Left), "Alt+ArrowLeft";
-	/// Focuses the pane to the right.
+	/// Goes to the pane to the right.
 	FocusPaneRight, "focus-pane-right", PaneOp::Focus(PaneSide::Right), "Alt+ArrowRight";
-	/// Focuses the pane above.
+	/// Goes to the pane above.
 	FocusPaneUp, "focus-pane-up", PaneOp::Focus(PaneSide::Up), "Alt+ArrowUp";
-	/// Focuses the pane below.
+	/// Goes to the pane below.
 	FocusPaneDown, "focus-pane-down", PaneOp::Focus(PaneSide::Down), "Alt+ArrowDown";
-	/// Moves a pane left.
+	/// Moves a pane left, joining the column there where it is
+	/// alone in its own.
 	MovePaneLeft, "move-pane-left", PaneOp::Move(PaneSide::Left), "Control+Alt+ArrowLeft";
-	/// Moves a pane right.
+	/// Moves a pane right, joining the column there where it is
+	/// alone in its own.
 	MovePaneRight, "move-pane-right", PaneOp::Move(PaneSide::Right), "Control+Alt+ArrowRight";
 	/// Moves a pane up its column.
 	MovePaneUp, "move-pane-up", PaneOp::Move(PaneSide::Up), "Control+Alt+ArrowUp";
@@ -81,16 +85,15 @@ pane_intents! {
 	PreviousPaneTab, "previous-pane-tab", PaneOp::ShowPreviousTab, "Alt+PageUp";
 	/// Makes a pane's column tabs, or a stack again.
 	TogglePaneTabs, "toggle-pane-tabs", PaneOp::ToggleTabs, "Alt+KeyT";
-	/// Closes a pane.
+	/// Closes a pane, never ending a subject it shows.
 	ClosePane, "close-pane", PaneOp::Close, "Alt+KeyW";
-	/// Ends the subject a pane shows.
+	/// Ends the subject a pane shows, never closing it.
 	EndPaneSubject, "end-pane-subject", PaneOp::EndSubject, "Shift+Alt+KeyW";
-	/// Focuses what a user opens panes from.
+	/// Goes to what may be opened.
 	FocusPaneMenu, "focus-pane-menu", PaneOp::FocusMenu, "Alt+KeyO";
 }
 
-/// Observer: a pane's intent pressed asks for its operation, of the current pane
-/// whichever view's claim won it, since any does while nothing is focused.
+/// Observer: a pane's intent pressed asks for its operation, of the current pane.
 fn ask_by_intent(ev: On<IntentEdge>, panes: PaneQuery, mut commands: Commands) {
 	if ev.pressed
 		&& let Some(op) = op_of(&ev)

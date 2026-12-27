@@ -111,7 +111,7 @@
 //! for its subject before the page hears it, `Tab` and `Ctrl+C` included.
 //! The exception is an intent the document keeps for itself: a claim declared
 //! on the view element, ie [`LeaveView`], bound to `Ctrl+]` as a rule any
-//! document rebinds.
+//! document rebinds, or on an ancestor that [`KeepsClaims`].
 //!
 //! ```
 //! # use beet_core::prelude::*;
@@ -135,6 +135,20 @@ mod pixel_frame;
 pub use pixel_frame::*;
 mod subject;
 pub use subject::*;
+#[cfg(all(
+	feature = "views",
+	feature = "scene",
+	feature = "surface_input",
+	feature = "testing"
+))]
+mod surface_bench;
+#[cfg(all(
+	feature = "views",
+	feature = "scene",
+	feature = "surface_input",
+	feature = "testing"
+))]
+pub use surface_bench::*;
 #[cfg(all(feature = "views", feature = "keyboard"))]
 mod subject_input;
 #[cfg(all(feature = "views", feature = "keyboard"))]

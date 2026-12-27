@@ -8,9 +8,7 @@ use beet_core::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
-use bevy::input::keyboard::NativeKey;
 use bevy::math::UVec2;
-use bevy::math::Vec2;
 use bevy::time::TimeUpdateStrategy;
 
 /// The two subjects on a bench of two surfaces, their owner at both.
@@ -75,61 +73,9 @@ impl Desk {
 		self.open_in(ChildOf(surface), markup)
 	}
 
-	/// Opens `markup` as a page tied to its surface by `place`, settled.
-	pub(crate) fn open_in(
-		&mut self,
-		place: impl Bundle,
-		markup: &str,
-	) -> Entity {
-		let page = self.spawn_page(place, markup);
-		self.settle();
-		page
-	}
-
 	/// The two surfaces.
 	pub(crate) fn surfaces(&self) -> [Entity; 2] {
 		[self.host.host, self.panel]
-	}
-
-	/// A frame for the input, one for what it moved and one to paint it.
-	pub(crate) fn settle(&mut self) { (0..3).for_each(|_| self.host.step()); }
-
-	/// The view of `subject` on `surface`.
-	pub(crate) fn view(&mut self, surface: Entity, subject: Entity) -> Entity {
-		self.find_where::<SubjectRef>(surface, |shown| {
-			shown.subject() == subject
-		})
-		.unwrap()
-	}
-
-	/// Focuses the view of `subject` on `surface` and presses `Enter`, which
-	/// takes its lease for the owner.
-	pub(crate) fn take(&mut self, surface: Entity, subject: Entity) -> Entity {
-		let view = self.view(surface, subject);
-		self.world().entity_mut(view).insert(Focus);
-		self.settle();
-		self.press(surface, KeyCode::Enter, Key::Enter, "\n");
-		view
-	}
-
-	/// Moves the pointer of `surface` to `position` and presses the left
-	/// button there, or releases it.
-	pub(crate) fn point(
-		&mut self,
-		surface: Entity,
-		position: Vec2,
-		state: ButtonState,
-	) {
-		self.move_to(surface, position);
-		self.button(surface, state);
-		self.settle();
-	}
-
-	/// Moves the pointer of the panel to `position`.
-	pub(crate) fn hover(&mut self, position: Vec2) {
-		let panel = self.panel;
-		self.move_to(panel, position);
-		self.settle();
 	}
 
 	/// The input the echo and the pattern are sent from here on.
@@ -157,20 +103,6 @@ impl Desk {
 			.collect()
 	}
 
-	/// Presses and releases a key of `surface`, settled.
-	pub(crate) fn press(
-		&mut self,
-		surface: Entity,
-		key_code: KeyCode,
-		logical_key: Key,
-		text: &str,
-	) {
-		for state in [ButtonState::Pressed, ButtonState::Released] {
-			self.key(surface, key_code, logical_key.clone(), text, state);
-		}
-		self.settle();
-	}
-
 	pub(crate) fn tab(&mut self, surface: Entity) {
 		self.press(surface, KeyCode::Tab, Key::Tab, "\t");
 	}
@@ -180,40 +112,9 @@ impl Desk {
 		self.chord(surface, &[KeyCode::ControlLeft], KeyCode::BracketRight);
 	}
 
-	/// Presses `key` of `surface` with each of `held` down, each an edge of its
-	/// own, settled.
-	pub(crate) fn chord(
-		&mut self,
-		surface: Entity,
-		held: &[KeyCode],
-		key: KeyCode,
-	) {
-		let codes = held.iter().chain([&key]);
-		let edges = codes
-			.clone()
-			.map(|code| (*code, ButtonState::Pressed))
-			.chain(codes.rev().map(|code| (*code, ButtonState::Released)))
-			.collect::<Vec<_>>();
-		for (code, state) in edges {
-			let logical_key = match code {
-				KeyCode::ControlLeft => Key::Control,
-				KeyCode::AltLeft => Key::Alt,
-				KeyCode::ShiftLeft => Key::Shift,
-				_ => Key::Unidentified(NativeKey::Unidentified),
-			};
-			self.key(surface, code, logical_key, "", state);
-		}
-		self.settle();
-	}
-
 	/// What the echo was typed.
 	pub(crate) fn typed(&mut self) -> String {
 		let echo = self.echo;
 		self.world().get::<EchoSubject>(echo).unwrap().typed.clone()
-	}
-
-	/// The focused element of `surface`.
-	pub(crate) fn focused(&mut self, surface: Entity) -> Option<Entity> {
-		self.find::<Focus>(surface)
 	}
 }

@@ -162,13 +162,8 @@ impl LivePage {
 			}
 		};
 		let (content, router) = (cx.content(), cx.router());
-		let islands = match islands.resolve(&world, rendered, cx).await {
-			Ok(islands) => islands,
-			Err(err) => {
-				Self::discard(&world, wrapped).await;
-				return Err(err);
-			}
-		};
+		let islands =
+			Self::resolve_islands(&world, rendered, islands, cx).await?;
 		to_despawn.extend(islands.spawned);
 		let island_root = islands.root;
 		let live_world = world.clone();
@@ -604,22 +599,15 @@ impl LivePage {
 				RequestContext::of_route(world, parts, content, route)
 			})
 			.await;
-		let islands = match cx {
-			Ok(cx) => {
-				IslandScope::Inline
-					.for_extensions(&extensions)
-					.resolve(&world, content, cx.with_extensions(extensions))
-					.await
-			}
-			Err(err) => Err(err),
-		};
-		let islands = match islands {
-			Ok(islands) => islands,
+		let cx = match cx {
+			Ok(cx) => cx.with_extensions(extensions.clone()),
 			Err(err) => {
 				Self::discard(&world, content).await;
 				return Err(err);
 			}
 		};
+		let scope = IslandScope::Inline.for_extensions(&extensions);
+		let islands = Self::resolve_islands(&world, content, scope, cx).await?;
 		world
 			.with(move |world: &mut World| {
 				if let Some(mount) = mount {
@@ -634,6 +622,21 @@ impl LivePage {
 			})
 			.await
 			.xok()
+	}
+
+	/// Resolves the islands of `page` as `scope` asks, one failing taking the
+	/// page with it.
+	async fn resolve_islands(
+		world: &AsyncWorld,
+		page: Entity,
+		scope: IslandScope,
+		cx: RequestContext,
+	) -> Result<ResolvedIslands> {
+		let resolved = scope.resolve(world, page, cx).await;
+		if resolved.is_err() {
+			Self::discard(world, page).await;
+		}
+		resolved
 	}
 
 	/// Releases content [`build_content`](Self::build_content) built: its

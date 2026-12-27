@@ -12,8 +12,6 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
 use bevy::input::mouse::MouseScrollUnit;
-use bevy::input::mouse::MouseWheel;
-use bevy::input::touch::TouchPhase;
 
 /// A session on a bench of two surfaces, its owner at both.
 #[derive(Deref, DerefMut)]
@@ -156,15 +154,8 @@ impl Bench {
 	async fn wheel(&mut self, surface: Entity, notches: i32) {
 		self.move_to(surface, (1., 1.));
 		for _ in 0..notches.abs() {
-			self.world().with_state::<PointerWriter, _>(|mut writer| {
-				writer.wheel(MouseWheel {
-					unit: MouseScrollUnit::Line,
-					x: 0.,
-					y: notches.signum() as f32,
-					phase: TouchPhase::Moved,
-					window: surface,
-				});
-			});
+			let notch = notches.signum() as f32;
+			self.surfaces.wheel(surface, MouseScrollUnit::Line, notch);
 		}
 		self.settle().await;
 	}
@@ -177,28 +168,11 @@ impl Bench {
 	async fn chord(
 		&mut self,
 		surface: Entity,
-		held: &[(Key, KeyCode)],
+		held: &[KeyCode],
 		key: Key,
 		code: KeyCode,
 	) {
-		let keys = held.iter().cloned().chain([(key, code)]);
-		let edges = keys
-			.clone()
-			.map(|key| (key, ButtonState::Pressed))
-			.chain(
-				keys.collect::<Vec<_>>()
-					.into_iter()
-					.rev()
-					.map(|key| (key, ButtonState::Released)),
-			)
-			.collect::<Vec<_>>();
-		for ((logical_key, key_code), state) in edges {
-			let text = match &logical_key {
-				Key::Character(text) => text.clone(),
-				_ => default(),
-			};
-			self.key(surface, key_code, logical_key, &text, state);
-		}
+		self.write_chord(surface, held, code, key);
 		self.settle().await;
 	}
 
@@ -393,15 +367,7 @@ async fn a_trackpad_scrolls_by_its_pixels() {
 	bench.print(&numbered(0..40)).await;
 	let turn = |bench: &mut Bench, y: f32| {
 		bench.move_to(panel, (1., 1.));
-		bench.world().with_state::<PointerWriter, _>(|mut writer| {
-			writer.wheel(MouseWheel {
-				unit: MouseScrollUnit::Pixel,
-				x: 0.,
-				y,
-				phase: TouchPhase::Moved,
-				window: panel,
-			});
-		});
+		bench.surfaces.wheel(panel, MouseScrollUnit::Pixel, y);
 	};
 	// a row of the panel's face is twenty pixels
 	for (pixels, first) in [(15., "row 37"), (15., "row 36"), (-30., "row 37")]
@@ -455,7 +421,7 @@ async fn keeps_its_place_in_history() {
 
 	// a page at a time by the keys, and back by typing
 	bench.click(terminal).await;
-	let shift = [(Key::Shift, KeyCode::ShiftLeft)];
+	let shift = [KeyCode::ShiftLeft];
 	let present = bench.rows(following);
 	bench
 		.chord(terminal, &shift, Key::PageUp, KeyCode::PageUp)
@@ -563,7 +529,7 @@ async fn tells_a_program_its_user_is_there() {
 	bench.click(surface).await;
 	bench.typed().await.xpect_eq("");
 	bench.print("\x1b[?1004h").await;
-	let ctrl = [(Key::Control, KeyCode::ControlLeft)];
+	let ctrl = [KeyCode::ControlLeft];
 	bench
 		.chord(
 			surface,

@@ -128,29 +128,19 @@ pub(super) fn press_key_intent(
 	let Some(key) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
 		return;
 	};
-	let names = held_by(key)
-		.into_iter()
-		.map(SmolStr::new_static)
-		.chain([key.code().into()])
-		.collect::<Vec<SmolStr>>();
-	let controls = world
-		.with_state::<(SurfaceQuery, Query<(Entity, &Control, &ControlOf)>), _>(
-			|(surfaces, controls)| {
-				let surface = surfaces.surface_of(claimant);
-				names
-					.iter()
-					.filter_map(|name| {
-						controls
-							.iter()
-							.find(|(_, control, of)| {
-								Some(of.0) == surface
-									&& control.name().as_str() == name.as_str()
-							})
-							.map(|(entity, ..)| entity)
-					})
-					.collect::<Vec<_>>()
-			},
-		);
+	let controls = world.with_state::<(SurfaceQuery, ControlRouter), _>(
+		|(surfaces, router)| {
+			let Some(surface) = surfaces.surface_of(claimant) else {
+				return Vec::new();
+			};
+			held_by(key)
+				.into_iter()
+				.map(SmolStr::new_static)
+				.chain([key.code().into()])
+				.filter_map(|name| router.named(surface, &name))
+				.collect()
+		},
+	);
 	for control in controls.iter() {
 		world.trigger(ControlInput::new(*control, 1.));
 	}

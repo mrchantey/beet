@@ -111,7 +111,7 @@ impl KeyShortcuts {
 
 	/// `binding` as aria spells it, ie `Shift+Enter`, `None` where any of its
 	/// controls is no key.
-	fn spell(binding: &ControlBinding) -> Option<String> {
+	pub(crate) fn spell(binding: &ControlBinding) -> Option<String> {
 		let mut parts = binding
 			.held()
 			.iter()
