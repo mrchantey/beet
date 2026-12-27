@@ -1104,6 +1104,7 @@ impl RealtimeCall {
 				response_stored: false,
 				usage: None,
 				read: records.read_through(),
+				mid_turn: false,
 			});
 		}
 		self.own.insert(id);

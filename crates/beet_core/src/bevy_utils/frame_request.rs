@@ -23,6 +23,29 @@ use core::task::Waker;
 #[derive(Debug, Default, Clone, Copy, Message)]
 pub struct RequestFrame;
 
+/// Asks the runner for a frame once [`at`](Self::at) comes, written by a
+/// system whose work is due by the wall clock, ie one polling files, so a
+/// resting runner keeps its pace.
+///
+/// As a [`RequestFrame`] it is written each update the system has work left.
+/// Only the earliest is kept, its frame being an update that asks again.
+#[cfg(feature = "std")]
+#[derive(Debug, Clone, Copy, Message)]
+pub struct RequestFrameAt {
+	/// When the frame is wanted.
+	pub at: Instant,
+}
+
+#[cfg(feature = "std")]
+impl RequestFrameAt {
+	/// A frame once `wait` has passed.
+	pub fn after(wait: Duration) -> Self {
+		Self {
+			at: Instant::now() + wait,
+		}
+	}
+}
+
 /// Wakes a resting runner, from any thread: for an update, ie a producer
 /// sending into a channel a system drains (a directory watcher), or to serve
 /// the world requests a task queued from a worker thread. A world task wakes
@@ -128,6 +151,33 @@ impl FrameWaker {
 			requests.clear();
 			waker.wake();
 		}
+	}
+
+	/// System: sleeps until the earliest [`RequestFrameAt`] in a task of the
+	/// world's, whose waking brings the frame.
+	pub fn wake_at_request(
+		mut commands: Commands,
+		mut requests: MessageReader<RequestFrameAt>,
+		mut next: Local<Option<Instant>>,
+	) {
+		let now = Instant::now();
+		next.take_if(|next| *next <= now);
+		let Some(at) = requests.read().map(|request| request.at).min() else {
+			return;
+		};
+		if next.is_some_and(|next| next <= at) {
+			return;
+		}
+		*next = Some(at);
+		commands.queue(move |world: &mut World| {
+			world.run_async(async move |_| {
+				// no work of its own, so nothing settling waits it out
+				AsyncSpawner::idle(time_ext::sleep(
+					at.saturating_duration_since(now),
+				))
+				.await;
+			});
+		});
 	}
 }
 
@@ -272,5 +322,21 @@ mod test {
 		)
 		.await;
 		waker.frame.is_pending().xpect_true();
+	}
+
+	/// A frame asked for later is no work in flight, so what settles the
+	/// world, ie a request answered, never waits for it.
+	#[crate::test]
+	async fn a_later_frame_holds_no_settle() {
+		const LATER: Duration = Duration::from_secs(60);
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin));
+		app.world_mut()
+			.write_message(RequestFrameAt::after(LATER))
+			.unwrap();
+		app.update();
+		let clock = OwnClock::start();
+		AsyncRunner::settle_async_tasks(app.world_mut()).await;
+		clock.elapsed().xpect_less_than(LATER / 60);
 	}
 }

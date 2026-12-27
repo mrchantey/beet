@@ -263,6 +263,7 @@ impl MetaBuilder {
 			response_stored: self.response_stored,
 			usage: None,
 			read: self.read,
+			mid_turn: false,
 		}
 	}
 }

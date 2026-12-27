@@ -38,6 +38,11 @@ pub struct ResponseMeta {
 	/// chained to it sends only what follows.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub read: Option<PostId>,
+	/// Whether a harness wrote the post in a turn it has yet to end, cleared
+	/// on the turn's last word as it ends, so a thread whose runtime stopped
+	/// between two posts owes the turn ([`OwedTurn`]).
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	pub mid_turn: bool,
 }
 
 impl TableStoreRow for ResponseMeta {

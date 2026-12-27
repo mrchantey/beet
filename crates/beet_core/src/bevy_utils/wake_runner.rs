@@ -367,6 +367,35 @@ mod test {
 		start.elapsed().xpect_less_than(WakeRunnerPlugin::REST / 2);
 	}
 
+	/// A system asking for a frame at a time has one then, rather than at the
+	/// heartbeat, and none before.
+	#[crate::test]
+	fn runs_a_frame_at_its_time() {
+		const WAIT: Duration = Duration::from_millis(200);
+		let start = Instant::now();
+		let mut app = App::new();
+		app.add_plugins((
+			MinimalPlugins
+				.build()
+				.disable::<ScheduleRunnerPlugin>()
+				.add(WakeRunnerPlugin::new(FRAME)),
+			AsyncPlugin::default(),
+		))
+		.add_systems(
+			Update,
+			move |mut frames: MessageWriter<RequestFrameAt>,
+			      mut exit: MessageWriter<AppExit>| {
+				if start.elapsed() >= WAIT {
+					exit.write(AppExit::Success);
+				}
+				frames.write(RequestFrameAt { at: start + WAIT });
+			},
+		);
+		app.run();
+		start.elapsed().xpect_greater_than(WAIT);
+		start.elapsed().xpect_less_than(WakeRunnerPlugin::REST / 2);
+	}
+
 	/// A system requesting frames keeps them coming while nothing else
 	/// happens.
 	#[crate::test]

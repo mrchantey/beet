@@ -107,9 +107,13 @@ pub(crate) struct ReportedState {
 	/// Whether its report is on its way, a session having one at a time so
 	/// none arrives after a later one.
 	sending: bool,
+	/// Whether its last report failed, so it is sent again.
+	failed: bool,
 }
 
 impl ReportedState {
+	/// How long after a report that failed the next is sent.
+	const RETRY: Duration = Duration::from_secs(60);
 	/// How often a running session is reported again. The script sends one
 	/// that says nothing new only as often as the list needs.
 	const EVERY: Duration = Duration::from_secs(10 * 60);
@@ -121,8 +125,10 @@ fn script(factory: &Path) -> Option<PathBuf> {
 	script.exists().then_some(script)
 }
 
-/// Report each held session's state as it changes, and a running one's
-/// again each [`ReportedState::EVERY`], so every machine's list shows it.
+/// Report each held session's state as it changes, one that failed to send
+/// again after [`ReportedState::RETRY`] and a running one each
+/// [`ReportedState::EVERY`], so every machine's list shows it. One whose plan
+/// was set down is reported no more, `plan.sh` having cleared it.
 pub(crate) fn report_live_states(
 	mut commands: Commands,
 	time: Res<Time<Real>>,
@@ -137,11 +143,16 @@ pub(crate) fn report_live_states(
 ) -> Result {
 	for (entity, session, state, parent, reported) in &sessions {
 		let due = reported.is_none_or(|reported| {
+			let again = match (reported.failed, state) {
+				(true, _) => Some(ReportedState::RETRY),
+				(false, SessionState::Running) => Some(ReportedState::EVERY),
+				(false, _) => None,
+			};
 			!reported.sending
 				&& (reported.state != *state
-					|| (*state == SessionState::Running
-						&& time.elapsed() - reported.at
-							>= ReportedState::EVERY))
+					|| again.is_some_and(|again| {
+						time.elapsed() - reported.at >= again
+					}))
 		});
 		if !due {
 			continue;
@@ -149,6 +160,9 @@ pub(crate) fn report_live_states(
 		let Ok(service) = services.get(parent.parent()) else {
 			continue;
 		};
+		if !service.holds(session) {
+			continue;
+		}
 		let Some(script) = script(&service.factory()?) else {
 			continue;
 		};
@@ -169,18 +183,22 @@ pub(crate) fn report_live_states(
 				state: *state,
 				at: time.elapsed(),
 				sending: true,
+				failed: false,
 			})
 			.queue(move |mut entity: EntityWorldMut| {
 				entity.run_async(async move |session| -> Result {
-					if let Err(err) = report.run_async().await {
+					let sent = report.run_async().await;
+					if let Err(err) = &sent {
 						warn!("a session's state was not reported: {err}");
 					}
+					let failed = sent.is_err();
 					session
-						.with_world(|world, entity| {
+						.with_world(move |world, entity| {
 							if let Some(mut reported) =
 								world.get_mut::<ReportedState>(entity)
 							{
 								reported.sending = false;
+								reported.failed = failed;
 							}
 						})
 						.await
