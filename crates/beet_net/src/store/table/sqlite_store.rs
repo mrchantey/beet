@@ -28,8 +28,9 @@ pub struct SqliteStore {
 	path: AbsPath,
 }
 
-/// The pooled connection, a [`Mutex`] since a [`Connection`] is not [`Sync`].
-type SharedConnection = Arc<Mutex<Connection>>;
+/// The pooled connection, a [`Mutex`] since a [`Connection`] is not [`Sync`],
+/// opened under it by the first operation to need it.
+type SharedConnection = Arc<Mutex<Option<Connection>>>;
 
 cfg_if! {
 	if #[cfg(target_arch = "wasm32")] {
@@ -47,13 +48,11 @@ cfg_if! {
 }
 
 /// One connection per database file, shared by every store on that path.
-static POOL: LazyPool<AbsPath, SharedConnection, Result<SharedConnection>> =
-	LazyPool::new(|path| {
-		let path = path.clone();
-		Box::pin(async move {
-			SqliteStore::offload(move || SqliteStore::open(&path)).await
-		})
-	});
+///
+/// Each is pooled unopened, so nothing awaits while others wait for it: a task
+/// opening one may be of a world nobody is updating.
+static POOL: LazyPool<AbsPath, SharedConnection, SharedConnection> =
+	LazyPool::new(|_| Box::pin(core::future::ready(default())));
 
 /// The workspace's own `data.db`, so `<SqliteStore/>` names that index
 /// and `<SqliteStore path="other.db"/>` any other database. A default is what
@@ -97,10 +96,10 @@ impl SqliteStore {
 				true,
 			)?;
 			conn.pragma_update(None, "query_only", true)?;
-			Arc::new(Mutex::new(conn)).xok()
+			Arc::new(Mutex::new(Some(conn))).xok()
 		})
 		.await?;
-		POOL.insert(store.path.clone(), conn).await;
+		POOL.insert(store.path.clone(), conn);
 		store.xok()
 	}
 
@@ -219,28 +218,11 @@ impl SqliteStore {
 	/// number is up to whoever calls it.
 	const MOST_OPEN: usize = 128;
 
-	/// Get or open the pooled connection for this store's path, closing those
-	/// longest unused where too many are open.
-	async fn connection(&self) -> Result<SharedConnection> {
-		let conn = POOL.try_get(&self.path).await?;
-		let idle = POOL
-			.trim(Self::MOST_OPEN, |path, conn| {
-				// one held in memory lives in its connection
-				!Self::new(path.clone()).in_memory()
-					&& Arc::strong_count(conn) == 1
-			})
-			.await;
-		if !idle.is_empty() {
-			Self::offload(move || Ok(drop(idle))).await?;
-		}
-		conn.xok()
-	}
-
 	/// Evict this path's pooled connection, closing it, so the next operation
 	/// opens afresh: what [`store_remove`](StoreBackend::store_remove)
 	/// does before deleting the file the connection was open on.
 	async fn close(&self) {
-		let conn = POOL.remove(&self.path).await;
+		let conn = POOL.remove(&self.path);
 		// closing checkpoints the WAL, filesystem work to offload
 		let _ = Self::offload(move || Ok(drop(conn))).await;
 	}
@@ -258,9 +240,9 @@ impl SqliteStore {
 	/// last connection closes, so a removed store would open with its rows
 	/// still in it. Registering a durable browser VFS (OPFS) is the seam to
 	/// widen this at.
-	fn open(path: &AbsPath) -> Result<SharedConnection> {
-		let conn = match Self::new(path.clone()).in_memory() {
-			true => Connection::open_in_memory()?,
+	fn open(path: &AbsPath) -> Result<Connection> {
+		match Self::new(path.clone()).in_memory() {
+			true => Connection::open_in_memory()?.xok(),
 			false => {
 				if let Some(parent) = path.parent() {
 					fs_ext::create_dir_all(&parent)?;
@@ -269,25 +251,37 @@ impl SqliteStore {
 				conn.pragma_update(None, "journal_mode", "WAL")?;
 				conn.pragma_update(None, "synchronous", "FULL")?;
 				conn.pragma_update(None, "secure_delete", "ON")?;
-				conn
+				conn.xok()
 			}
-		};
-		Arc::new(Mutex::new(conn)).xok()
+		}
 	}
 
-	/// Run `func` against the pooled connection, off the async executor.
+	/// Run `func` against the pooled connection, off the async executor,
+	/// opening it where nothing has and closing those longest unused where too
+	/// many are open.
 	pub(crate) fn run<T: 'static + Send>(
 		&self,
 		func: impl 'static + Send + FnOnce(&Connection) -> Result<T>,
 	) -> SendBoxedFuture<Result<T>> {
 		let this = self.clone();
 		Self::erase(async move {
-			let conn = this.connection().await?;
+			let conn = POOL.get(&this.path).await;
+			let idle = POOL.trim(Self::MOST_OPEN, |path, conn| {
+				// one held in memory lives in its connection
+				!Self::new(path.clone()).in_memory()
+					&& Arc::strong_count(conn) == 1
+			});
 			Self::offload(move || {
+				drop(idle);
 				// a poisoned lock only means a panic mid-operation; the
 				// connection itself is still consistent
-				let conn = conn.lock().unwrap_or_else(|err| err.into_inner());
-				func(&conn)
+				let mut conn =
+					conn.lock().unwrap_or_else(|err| err.into_inner());
+				let conn = match &mut *conn {
+					Some(conn) => conn,
+					none => none.insert(Self::open(&this.path)?),
+				};
+				func(conn)
 			})
 			.await
 		})
@@ -357,9 +351,7 @@ impl StoreBackend for SqliteStore {
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
 		let path = self.path.clone();
 		match self.in_memory() {
-			true => {
-				Self::erase(async move { POOL.contains(&path).await.xok() })
-			}
+			true => Self::erase(async move { POOL.contains(&path).xok() }),
 			false => {
 				Box::pin(async move { fs_ext::exists_async(path).await?.xok() })
 			}
@@ -376,7 +368,7 @@ impl StoreBackend for SqliteStore {
 			if this.store_exists().await? {
 				bevybail!("sqlite store `{}` already exists", this.path);
 			}
-			this.connection().await.map(drop)
+			this.run(|_| Ok(())).await
 		})
 	}
 
@@ -397,11 +389,9 @@ impl StoreBackend for SqliteStore {
 			this.close().await;
 			// this database's partitions go with it
 			let partitions = this.partitions_dir();
-			let closed = POOL
-				.remove_where(|path| {
-					path.as_str().starts_with(&format!("{partitions}/"))
-				})
-				.await;
+			let closed = POOL.remove_where(|path| {
+				path.as_str().starts_with(&format!("{partitions}/"))
+			});
 			let _ = Self::offload(move || Ok(drop(closed))).await;
 			if !this.in_memory() {
 				if fs_ext::exists_async(&partitions).await? {
@@ -650,6 +640,34 @@ mod test {
 	async fn table() {
 		let (_dir, store) = temp_store();
 		table_test::run(TableStore::new(store)).await;
+	}
+
+	/// An operation begun and never polled again, ie by a task of a world
+	/// nobody is updating, holds up no other, of its own database nor of
+	/// another.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn one_parked_holds_up_nobody() {
+		use beet_core::exports::futures_lite::future::poll_once;
+		use table_test::NamedRow;
+		let dir = TempDir::new_ws().unwrap();
+		let store = |name: &str| {
+			TableStore::new(SqliteStore::new(dir.join(name)))
+				.table::<NamedRow>()
+		};
+		let mut parked = core::pin::pin!(async {
+			store("parked.db").put(NamedRow::new("parked", 1)).await
+		});
+		poll_once(&mut parked).await;
+		for name in ["parked.db", "other.db"] {
+			async_ext::timeout(
+				Duration::from_secs(5),
+				store(name).put(NamedRow::new("stays", 1)),
+			)
+			.await
+			.unwrap()
+			.unwrap();
+		}
 	}
 
 	/// What a removed row said is in no file of the store's once it is folded.
