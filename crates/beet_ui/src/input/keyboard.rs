@@ -62,7 +62,9 @@ pub(super) fn install_key_bindings(app: &mut App) {
 /// follows waits behind it: an `Enter` typed close behind a `Tab` activates
 /// what the `Tab` reached. After a press a view's own document claims, ie
 /// [`LeaveView`], releases wait too, as the claim is of the keys held with it.
-/// A held key's repeat is never owed, so one that would wait is dropped.
+/// So does a claimed key pressed again before the page heard it let go, which
+/// is no new press until then. A held key's repeat is never owed, so one that
+/// would wait is dropped.
 pub(crate) fn take_turns(
 	mut keys: ResMut<Messages<KeyboardInput>>,
 	mut key_cursor: Local<MessageCursor<KeyboardInput>>,
@@ -81,11 +83,15 @@ pub(crate) fn take_turns(
 	// the surfaces whose page claimed a press, and those whose keys now wait
 	let mut claimed = HashSet::<Entity>::default();
 	let mut stopped = HashSet::<Entity>::default();
+	// the claimed keys let go, which the page is yet to hear of
+	let mut let_go = HashSet::<(Entity, KeyCode)>::default();
 	let mut left = Vec::new();
 	for key in queue {
 		let window = key.window;
 		let is_press = key.state == ButtonState::Pressed;
-		if stopped.contains(&window) || is_press && claimed.contains(&window) {
+		let waits = claimed.contains(&window)
+			|| let_go.contains(&(window, key.key_code));
+		if stopped.contains(&window) || is_press && waits {
 			changed = true;
 			if !key.repeat {
 				stopped.insert(window);
@@ -113,14 +119,16 @@ pub(crate) fn take_turns(
 			left.push(key);
 			continue;
 		}
-		// a modifier changes only what is pressed with it
-		if is_press
-			&& !SurfaceModifiers::is_modifier(&key)
-			&& controls
-				.named(window, &key_control_name(key.key_code))
-				.is_some()
+		if controls
+			.named(window, &key_control_name(key.key_code))
+			.is_some()
 		{
-			claimed.insert(window);
+			if !is_press {
+				let_go.insert((window, key.key_code));
+			} else if !SurfaceModifiers::is_modifier(&key) {
+				// a modifier changes only what is pressed with it
+				claimed.insert(window);
+			}
 		}
 		left.push(key);
 	}
