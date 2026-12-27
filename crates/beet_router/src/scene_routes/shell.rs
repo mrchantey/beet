@@ -21,9 +21,19 @@ use beet_ui::prelude::*;
 /// | `shell/write/<key>` | types the body to its program |
 /// | `shell/resize/<key>?cols=100&rows=30` | gives its terminal a size |
 /// | `shell/end/<key>` | ends its program and every job it started |
+/// | `shell/stop` | ends every one whoever's it is, for the process's own person alone |
 ///
-/// Each opened is a [`PtySession`] of the runtime, which leaving a `read`
-/// never ends. A page shows one with [`PtyView`], and with `page` naming that
+/// Each opened is a [`PtySession`], which leaving a `read` never ends, nor
+/// does the runtime stopping: what holds it is a runtime of its own, one for
+/// all of a person's ([`PtyHolder`]), started by the first `open` and gone with
+/// the last session. Every runtime of that person declaring a shell shows the
+/// same ones. `held="runtime"` keeps them in this one instead, ended as it
+/// stops, which is the way of a target with no unix sockets. A holder a system
+/// service started would be stopped with it, being of its unit, so a runtime
+/// that is one says `held="service"` and leaves the holder to a unit of its
+/// own.
+///
+/// A page shows one with [`PtyView`], and with `page` naming that
 /// page's route `open` sends its caller there, the key at its end:
 ///
 /// ```bsx
@@ -74,6 +84,11 @@ pub fn Shell(
 	/// What a workspace calls it.
 	#[prop(default = SmolStr::new_static("Shell"))]
 	label: SmolStr,
+	/// What keeps each running: `holder`, beyond this runtime, `service`, the
+	/// same but one this machine keeps, or `runtime`, only as long as this one
+	/// runs.
+	#[prop(default)]
+	held: ShellHeld,
 ) -> Result<impl Bundle> {
 	let page = page.map(KeyedPage::new);
 	let opener = page.as_ref().map(|page| page.opener(label));
@@ -84,6 +99,7 @@ pub fn Shell(
 		cwd: cwd.as_deref().map(AbsPath::new).transpose()?,
 		history: ShellDecl::history(history)?,
 		page,
+		held,
 	};
 	children![
 		(
@@ -96,14 +112,32 @@ pub fn Shell(
 		(PathPartial::new("read"), ShellRead, shell.clone()),
 		(PathPartial::new("write"), ShellWrite, shell.clone()),
 		(PathPartial::new("resize"), ShellResize, shell.clone()),
-		(PathPartial::new("end"), ShellEnd, shell),
+		(PathPartial::new("end"), ShellEnd, shell.clone()),
+		(PathPartial::new("stop"), ShellStop, shell),
 	]
 	.xok()
+}
+
+/// What keeps the sessions of a [`Shell`] running.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
+pub enum ShellHeld {
+	/// A runtime of their own, so each outlives the one that opened it
+	/// ([`PtyHolder`]), started by the first opened where there is none.
+	#[cfg_attr(unix, default)]
+	Holder,
+	/// As [`Holder`](Self::Holder), one kept by a service of the machine's:
+	/// waited for as it starts, and never started by the runtime opening one.
+	Service,
+	/// The runtime declaring the shell, each ended as it stops.
+	#[cfg_attr(not(unix), default)]
+	Runtime,
 }
 
 /// On each route of a [`Shell`]: what it was declared with.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
+#[component(on_add = follow_holder)]
 struct ShellDecl {
 	/// Who may open one beside the process's own person.
 	opened_to: OpenedTo,
@@ -112,6 +146,24 @@ struct ShellDecl {
 	cwd: Option<AbsPath>,
 	history: usize,
 	page: Option<KeyedPage>,
+	held: ShellHeld,
+}
+
+/// Shows what the holder has from the moment a shell held there is declared,
+/// so a page of one opened before this runtime started finds it.
+fn follow_holder(mut world: DeferredWorld, cx: HookContext) {
+	#[cfg(unix)]
+	if world
+		.get::<ShellDecl>(cx.entity)
+		.is_some_and(|shell| shell.held != ShellHeld::Runtime)
+	{
+		world.commands().queue(|world: &mut World| {
+			// one that can have no holder says so where it opens a shell
+			PtyHolderLink::connect(world).ok();
+		});
+	}
+	#[cfg(not(unix))]
+	let _ = (&mut world, cx);
 }
 
 impl ShellDecl {
@@ -151,6 +203,7 @@ impl ShellDecl {
 		key: &str,
 	) -> Result<AsyncEntity> {
 		let caller = Self::admit(route, request).await?;
+		Self::ready(route).await;
 		let key = PtySessionKey::parse(key)
 			.map_err(|err| HttpError::bad_request(err.to_string()))?;
 		route
@@ -160,6 +213,79 @@ impl ShellDecl {
 			.await??
 			.xmap(|session| route.world().entity(session))
 			.xok()
+	}
+
+	/// Resolves once the sessions there are, are here.
+	async fn ready(route: &AsyncEntity) {
+		#[cfg(unix)]
+		PtyHolderLink::ready(route.world()).await;
+		#[cfg(not(unix))]
+		let _ = route;
+	}
+
+	/// Starts a session of `caller`'s on a terminal of `size` where this keeps
+	/// them, in what `route` is declared beneath.
+	///
+	/// ## Errors
+	/// Errors where its program does not start.
+	async fn spawn(
+		self,
+		route: &AsyncEntity,
+		caller: Caller,
+		size: PtySize,
+	) -> Result<PtySessionKey> {
+		let process = self.process();
+		let command = process.command().clone();
+		match self.held {
+			ShellHeld::Holder | ShellHeld::Service => {
+				cfg_if! {
+					if #[cfg(unix)] {
+						route
+							.world()
+							.with(PtyHolderLink::connect)
+							.await?;
+						let launch = HeldLaunch {
+							owner: caller,
+							command,
+							history: self.history,
+							launch: PtyLaunch::describe(route, &process, size)
+								.await?,
+						};
+						let world = route.world();
+						match self.held {
+							ShellHeld::Service => {
+								PtyHolderLink::open_in_service(world, launch)
+									.await
+							}
+							_ => PtyHolderLink::open(world, launch).await,
+						}
+					} else {
+						bevybail!(
+							"nothing on this target holds a shell beyond its \
+							 runtime: declare it `held=\"runtime\"`"
+						)
+					}
+				}
+			}
+			ShellHeld::Runtime => {
+				let process = PtyLauncher::launch(route, process, size).await?;
+				route
+					.world()
+					.with(move |world: &mut World| {
+						PtySession::spawn(
+							world,
+							caller,
+							command,
+							size,
+							self.history,
+							process,
+						)
+						.1
+					})
+					.await
+					.xok()
+			}
+		}
 	}
 
 	/// The program this declares, sharing nothing of the runtime's own
@@ -201,30 +327,17 @@ pub async fn ShellOpen(
 		PtySize::new(cols.unwrap_or(size.cols()), rows.unwrap_or(size.rows()))
 			.map_err(|err| HttpError::bad_request(err.to_string()))?;
 	let shell = cx.caller.get_cloned::<ShellDecl>().await?;
-	let process = shell.process();
-	let command = process.command().clone();
-	let process = PtyLauncher::launch(&cx.caller, process, size).await?;
 	let page = shell.page.clone();
+	let key = shell.spawn(&cx.caller, caller.clone(), size).await?;
 	let info = cx
 		.caller
-		.world()
-		.with(move |world: &mut World| {
-			let (_, key) = PtySession::spawn(
-				world,
-				caller.clone(),
-				command,
-				size,
-				shell.history,
-				process,
-			);
-			world.with_state::<PtySessionQuery, _>(|sessions| {
-				sessions
-					.list(&caller)
-					.into_iter()
-					.find(|session| session.key == *key)
-			})
+		.with_state::<PtySessionQuery, _>(move |_, sessions| {
+			sessions
+				.list(&caller)
+				.into_iter()
+				.find(|session| session.key == *key)
 		})
-		.await;
+		.await?;
 	match (page, &info) {
 		(Some(page), Some(info)) => page.see_other(&info.key),
 		_ => Response::with_json(&info)?,
@@ -239,6 +352,7 @@ pub async fn ShellOpen(
 #[reflect(Component)]
 pub async fn ShellList(cx: ActionContext<Request>) -> Result<Response> {
 	let caller = ShellDecl::admit(&cx.caller, &cx.input).await?;
+	ShellDecl::ready(&cx.caller).await;
 	let sessions = cx
 		.caller
 		.with_state::<PtySessionQuery, _>(move |_, sessions| {
@@ -336,6 +450,26 @@ pub async fn ShellEnd(
 	Response::ok().xok()
 }
 
+/// End every shell with every job it started, whoever opened it, and what
+/// holds them.
+#[action]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn ShellStop(cx: ActionContext<Request>) -> Result<Response> {
+	// whose process it is, whoever else may open one
+	OpenedTo::default().admit(&cx.caller, &cx.input).await?;
+	let held = cx.caller.get::<ShellDecl, _>(|shell| shell.held).await?;
+	let world = cx.caller.world();
+	match held {
+		ShellHeld::Runtime => PtySession::end_every(world).await?,
+		_ => {
+			#[cfg(unix)]
+			PtyHolderLink::stop(world).await?;
+		}
+	}
+	Response::ok().xok()
+}
+
 /// The `410` of a session whose program has ended.
 fn gone(err: BevyError) -> HttpError {
 	HttpError::new(StatusCode::GONE, err.to_string().trim())
@@ -366,7 +500,7 @@ mod test {
 	) {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let main = format!(
-			r#"<Router><Route path="shell"><Shell {attributes}/></Route></Router>"#
+			r#"<Router><Route path="shell"><Shell held="runtime" {attributes}/></Route></Router>"#
 		);
 		let router =
 			test_package::load_own_files(&mut world, &[("main.bsx", &main)])
@@ -829,7 +963,7 @@ mod test {
 				"main.bsx",
 				&format!(
 					r#"<Router>
-	<Route path="shell"><Shell {BASH} page="/terminal"/></Route>
+	<Route path="shell"><Shell held="runtime" {BASH} page="/terminal"/></Route>
 	<Route path="terminal/:key" {{ScenePage{{document:"Terminal.bsx"}}}}/>
 	<Route path="/" {{ScenePage{{document:"Home.bsx"}}}}/>
 </Router>"#

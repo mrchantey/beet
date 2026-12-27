@@ -1313,6 +1313,7 @@ dependencies = [
  "beet_core",
  "beet_extra",
  "console_error_panic_hook",
+ "futures-lite",
  "image",
  "lopdf",
  "qrcode",
@@ -1799,6 +1800,7 @@ dependencies = [
 name = "beet_ui"
 version = "0.0.9"
 dependencies = [
+ "async-channel",
  "base64 0.22.1",
  "beet_action",
  "beet_core",
@@ -1814,6 +1816,7 @@ dependencies = [
  "bytes",
  "extend",
  "flate2",
+ "futures-lite",
  "heck",
  "image",
  "js-sys",

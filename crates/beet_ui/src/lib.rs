@@ -13,6 +13,8 @@ mod formats;
 mod formula;
 mod input;
 mod lexicon;
+#[cfg(feature = "pty_replica")]
+mod pty_holder;
 #[cfg(feature = "pty_view")]
 mod pty_view;
 mod render;
@@ -43,6 +45,8 @@ pub mod prelude {
 	pub use crate::inline_class;
 	pub use crate::input::*;
 	pub use crate::lexicon::*;
+	#[cfg(feature = "pty_replica")]
+	pub use crate::pty_holder::*;
 	#[cfg(feature = "pty_view")]
 	pub use crate::pty_view::*;
 	pub use crate::render::*;

@@ -53,6 +53,12 @@
 //! saw left it, or scrolled back to rows as they do, is told which
 //! ([`PtyRowsGone`]) and shows the present.
 //!
+//! # Where it is held
+//!
+//! The session may be this runtime's or a replica of one another process holds
+//! ([`PtyReplica`](crate::prelude::PtyReplica)), and a view shows both alike.
+//! A replica's terminal answers nothing, the holder's having answered already.
+//!
 //! # When its program ends
 //!
 //! The PTY session stays for a while with its last screen and how it ended, and
@@ -66,7 +72,7 @@
 //! [`Subject`]: crate::prelude::Subject
 //! [`PrivateSubject`]: crate::prelude::PrivateSubject
 //! [`View`]: crate::prelude::View
-mod pty_terminal;
+pub(crate) mod pty_terminal;
 mod pty_view;
 mod pty_view_input;
 mod pty_view_plugin;

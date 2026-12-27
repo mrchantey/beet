@@ -73,6 +73,16 @@ pub fn data_dir() -> Result<PathBuf> {
 	}
 }
 
+/// The user's state directory: `XDG_STATE_HOME` when set, else
+/// `~/.local/state` under [`home_dir`]. What lives here is this machine's
+/// alone and outlasts a login, ie the socket of what a person left running.
+pub fn state_dir() -> Result<PathBuf> {
+	match env_ext::var("XDG_STATE_HOME") {
+		Ok(dir) if !dir.is_empty() => PathBuf::from(dir.as_str()).xok(),
+		_ => home_dir().map(|home| home.join(".local/state")),
+	}
+}
+
 /// The user's cache directory: `XDG_CACHE_HOME` when set, else `~/.cache`
 /// under [`home_dir`]. What lives here is derived and may be deleted.
 pub fn cache_dir() -> Result<PathBuf> {
@@ -780,6 +790,22 @@ pub fn create_dir_private(path: impl AsRef<Path>) -> FsResult {
 				.map_err(|err| FsError::io(path, err))?;
 		}
 	}
+	Ok(())
+}
+
+/// Let only the owner read and write the file at `path`, ie a unix socket,
+/// whose file decides who connects. On unix it is `0600`; elsewhere this does
+/// nothing.
+pub fn set_private(path: impl AsRef<Path>) -> FsResult {
+	let path = path.as_ref();
+	cfg_if! {
+		if #[cfg(unix)] {
+			use std::os::unix::fs::PermissionsExt;
+			fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+				.map_err(|err| FsError::io(path, err))?;
+		}
+	}
+	let _ = path;
 	Ok(())
 }
 

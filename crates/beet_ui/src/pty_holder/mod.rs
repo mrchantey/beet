@@ -1,0 +1,67 @@
+//! PTY sessions kept by a runtime of their own, so each outlives the runtimes
+//! showing it.
+//!
+//! ```mermaid
+//! flowchart TD
+//!     holder["PtyHolder, --server=holder: each PtySession, its program, log and terminal"]
+//!     holder -->|"a terminal, then each entry of its log"| first["a runtime: a PtyReplica of each"]
+//!     holder --> second["another of the same person's, or a browser's tab"]
+//!     first -->|"typed bytes, the lease, a size, an end"| holder
+//!     first --> view["PtyView, and the routes of a Shell"]
+//! ```
+//!
+//! - **The holder has the session**, a [`PtySession`] like any other: its
+//!   program, its log and the one terminal answering the program. A runtime's
+//!   crash, restart or upgrade is a hung up connection to it.
+//! - **A runtime has a replica**, a [`PtySession`] to all that reads one: a
+//!   view, a route and a lease know no difference. It is made of the
+//!   terminal as it stood at one entry of the log ([`HeldTerminal`]) and each
+//!   entry after, so its terminal shows what the holder's does and answers the
+//!   program nothing.
+//! - **One view types**, whichever runtime it is in: a lease taken is taken in
+//!   the holder too, by a view standing for the runtime, and lost wherever it
+//!   was held before.
+//! - **A session is its owner's in the holder as well.** A runtime says who it
+//!   asks for, having proved them, and the socket admits the machine's person
+//!   alone.
+//!
+//! # What carries it
+//!
+//! The messages ([`HolderAsk`], [`AttachTold`], [`AttachedOp`]) are lines of JSON
+//! over a [`HolderConnection`], which anything carrying text both ways carries:
+//! a unix socket between two runtimes of a machine ([`HolderDial::unix`]), or a
+//! pair of channels. A [`ReplicaFeed`] over any of them needs the `pty_replica`
+//! feature alone, on every target. The holder and its socket are
+//! `pty_holder`'s, on unix.
+//!
+//! # Starting and stopping one
+//!
+//! [`PtyHolderLink::open`] starts a holder where there is none, the same binary in
+//! a process session of its own with nothing of the runtime's left to it but its
+//! environment. That one stops with its last session. A holder a service keeps
+//! stays instead, and [`PtyHolderLink::open_in_service`] never starts another.
+//!
+//! One holder serves every version of a runtime that speaks its messages
+//! ([`HolderGreeting::VERSION`]). A runtime speaking another leaves it be and says
+//! which sessions wait on it: each ends in its own time, or
+//! [`PtyHolderLink::stop`] ends them all, which every version understands.
+mod holder_connection;
+mod holder_messages;
+#[cfg(all(feature = "pty_holder", unix))]
+mod holder_socket;
+#[cfg(all(feature = "pty_holder", unix))]
+mod pty_holder;
+#[cfg(all(feature = "pty_holder", unix))]
+mod pty_holder_link;
+mod pty_holder_plugin;
+mod pty_replica;
+#[cfg(all(test, feature = "pty_holder", unix))]
+mod test;
+pub use holder_connection::*;
+pub use holder_messages::*;
+#[cfg(all(feature = "pty_holder", unix))]
+pub use pty_holder::*;
+#[cfg(all(feature = "pty_holder", unix))]
+pub use pty_holder_link::*;
+pub use pty_holder_plugin::*;
+pub use pty_replica::*;

@@ -668,7 +668,8 @@ mod test {
 
 	/// A shell opened beneath an environment runs in it on a terminal of its
 	/// own: sized and sized again, a job interrupted, and every job ended
-	/// with it. An engine that carries no terminal refuses by name.
+	/// with it. Described to another process it is the same shell there. An
+	/// engine that carries no terminal refuses by name.
 	#[cfg(target_os = "linux")]
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn opens_a_shell() {
@@ -711,24 +712,46 @@ mod test {
 					.xpect_contains("cannot carry: a terminal");
 				continue;
 			}
-			let mut world = (AsyncPlugin, PtySessionPlugin).into_world();
-			let mut parent = world.spawn(environment);
-			match engine {
-				#[cfg(feature = "env_sandbox")]
-				Engine::Sandbox => parent.insert(HakoniwaEngine),
-				_ => parent.insert(DirectEngine),
-			};
-			let parent = parent.id();
-			let route = world.spawn(ChildOf(parent)).id();
-			let home = dir.path().clone();
-			world
+			// the variables each kind of start gives the program
+			let mut given = Vec::new();
+			for is_described in [false, true] {
+				let (process, environment) =
+					(process.clone(), environment.clone());
+				let mut world = (AsyncPlugin, PtySessionPlugin).into_world();
+				world
+					.resource_mut::<AppTypeRegistry>()
+					.write()
+					.register::<ResolvedEnvironment>();
+				let mut parent = world.spawn(environment);
+				match engine {
+					#[cfg(feature = "env_sandbox")]
+					Engine::Sandbox => parent.insert(HakoniwaEngine),
+					_ => parent.insert(DirectEngine),
+				};
+				let parent = parent.id();
+				let route = world.spawn(ChildOf(parent)).id();
+				let home = dir.path().clone();
+				world
 				.run_async_local_then(async move |world| {
-					let process = PtyLauncher::launch(
-						&world.entity(route),
-						process,
-						size,
-					)
-					.await
+					let route = world.entity(route);
+					let process = match is_described {
+						false => PtyLauncher::launch(&route, process, size).await,
+						true => {
+							let launch =
+								PtyLaunch::describe(&route, &process, size)
+									.await
+									.unwrap();
+							let sent = AtprotoValue::from_serde(&launch)
+								.unwrap()
+								.to_json_string();
+							AtprotoValue::parse_json(&sent)
+								.unwrap()
+								.into_serde::<PtyLaunch>()
+								.unwrap()
+								.start(&world)
+								.await
+						}
+					}
 					.unwrap();
 					let (session, log) = world
 						.with(move |world: &mut World| {
@@ -753,6 +776,8 @@ mod test {
 					};
 					write("stty -echo; PS1=; echo rea''dy\n").await;
 					until(&mut reader, "ready\r\n").await;
+					write("env | cut -d= -f1 | sort; echo do''ne\n").await;
+					let given = until(&mut reader, "done\r\n").await;
 					write("stty size; pwd; echo do''ne\n").await;
 					until(&mut reader, "done\r\n")
 						.await
@@ -785,8 +810,12 @@ mod test {
 					let before = ticked().await;
 					time_ext::sleep_millis(300).await;
 					ticked().await.xpect_eq(before);
+					given
 				})
-				.await;
+				.await
+				.xmap(|shell| given.push(shell));
+			}
+			given[1].xpect_eq(given[0].clone());
 		}
 	}
 
