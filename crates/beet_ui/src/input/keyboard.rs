@@ -52,7 +52,10 @@ pub(super) fn install_key_bindings(app: &mut App) {
 }
 
 /// System: gives each key to whoever's turn it is, leaving the page's in the
-/// stream: the subject of a focused view holding the lease takes its own.
+/// stream and each press of those a [`SurfaceKey`]: the subject of a focused
+/// view holding the lease takes its own. What is held on a surface is tracked
+/// in the same turn, so a key read with the release of a modifier is not held
+/// with it, whoever took either.
 ///
 /// A claimed press may move focus, ie `Tab`, and what is claimed resolves once
 /// a frame, so the next press on its surface waits for the next frame and what
@@ -65,7 +68,8 @@ pub(crate) fn take_turns(
 	mut key_cursor: Local<MessageCursor<KeyboardInput>>,
 	mut waiting: Local<Vec<KeyboardInput>>,
 	mut frames: MessageWriter<RequestFrame>,
-	#[cfg(feature = "views")] mut modifiers: ResMut<SurfaceModifiers>,
+	mut modifiers: ResMut<SurfaceModifiers>,
+	mut pressed: MessageWriter<SurfaceKey>,
 	#[cfg(feature = "views")] mut views: InputViews,
 	#[cfg_attr(not(feature = "views"), expect(unused_mut))]
 	mut controls: ControlRouter,
@@ -89,18 +93,25 @@ pub(crate) fn take_turns(
 			}
 			continue;
 		}
+		modifiers.track(&key);
 		#[cfg(feature = "views")]
-		match views.take_key(&key, &mut controls, &mut modifiers) {
-			KeyTaken::Subject => {
-				changed = true;
-				continue;
-			}
-			KeyTaken::Document => {
-				stopped.insert(window);
-				left.push(key);
-				continue;
-			}
-			KeyTaken::Page => {}
+		let taken = views.take_key(&key, &mut controls, modifiers.held(window));
+		#[cfg(feature = "views")]
+		if taken == KeyTaken::Subject {
+			changed = true;
+			continue;
+		}
+		if is_press {
+			pressed.write(SurfaceKey {
+				key: key.clone(),
+				modifiers: modifiers.chord(window),
+			});
+		}
+		#[cfg(feature = "views")]
+		if taken == KeyTaken::Document {
+			stopped.insert(window);
+			left.push(key);
+			continue;
 		}
 		// a modifier changes only what is pressed with it
 		if is_press

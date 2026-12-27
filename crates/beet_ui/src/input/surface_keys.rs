@@ -34,8 +34,8 @@ pub struct SurfaceKey {
 	pub modifiers: Modifiers,
 }
 
-/// Writes each [`SurfaceKey`] from bevy's [`KeyboardInput`], installed by
-/// whatever reads them.
+/// Writes each [`SurfaceKey`] from bevy's [`KeyboardInput`], giving each to a
+/// view's subject or the page in turn, installed by whatever reads them.
 #[derive(Default)]
 pub struct SurfaceKeyPlugin;
 
@@ -51,10 +51,6 @@ pub struct DriverInputSet;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub(crate) struct TakeInputSet;
 
-/// [`PreUpdate`] set writing each [`SurfaceKey`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
-struct WriteKeysSet;
-
 impl Plugin for SurfaceKeyPlugin {
 	fn build(&self, app: &mut App) {
 		app.add_message::<KeyboardInput>()
@@ -69,43 +65,19 @@ impl Plugin for SurfaceKeyPlugin {
 					TakeInputSet
 						.after(ResolveClaimsSet)
 						.before(bevy::input::InputSystems),
-					WriteKeysSet,
 				)
 					.chain(),
 			)
 			.add_systems(
 				PreUpdate,
-				(
-					super::keyboard::take_turns.in_set(TakeInputSet),
-					SurfaceKey::write.in_set(WriteKeysSet),
-				),
+				super::keyboard::take_turns.in_set(TakeInputSet),
 			);
 	}
 }
 
-impl SurfaceKey {
-	/// System: pairs each press with what is held on its surface.
-	fn write(
-		mut inputs: MessageReader<KeyboardInput>,
-		mut modifiers: ResMut<SurfaceModifiers>,
-		mut keys: MessageWriter<Self>,
-	) {
-		for key in inputs.read() {
-			modifiers.track(key);
-			if key.state == ButtonState::Pressed {
-				keys.write(Self {
-					key: key.clone(),
-					modifiers: modifiers.chord(key.window),
-				});
-			}
-		}
-	}
-}
-
 /// The modifiers held on each surface, kept across frames since a window's
-/// ctrl is pressed frames before its `z`. Whatever takes a key out of its
-/// surface's stream tracks it here, so what reads the next one still knows
-/// what is held.
+/// ctrl is pressed frames before its `z`, each key tracked in its turn by
+/// [`take_turns`](super::keyboard::take_turns), whoever takes it.
 #[derive(Debug, Default, Resource)]
 pub(crate) struct SurfaceModifiers(HashMap<Entity, HeldModifiers>);
 
