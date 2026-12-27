@@ -21,25 +21,37 @@ pub struct PaneOpener;
 /// else its page's own: the page it serves, or for any other route the page it
 /// redirects to.
 ///
-/// A pane already showing that subject is shown rather than opened twice, and a
-/// page of the runtime's own opens another pane each time.
+/// A pane already showing that subject is shown rather than opened twice, what it
+/// was to replace gone all the same, and a page of the runtime's own opens
+/// another pane each time.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct OpenPane {
 	/// Any entity of the page.
 	pub entity: Entity,
 	/// The route, its path below the router's root.
 	pub route: SmolStr,
+	/// What the pane is called, as a menu calls the route unless given.
+	pub title: Option<SmolStr>,
+	/// What opens another, `route` itself where unset and it led to the page.
+	pub opener: Option<SmolStr>,
 	/// The pane whose place it takes, gone once this one is there.
 	pub replaces: Option<Entity>,
 }
 
 /// Opens a pane as it is activated ([`OpenPane`]).
+///
+/// ```bsx
+/// <button {OpenPaneControl{route:"games/chess", in_place:true}}>Chess</button>
+/// ```
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default, NeedsRuntime)]
 #[component(on_add = hook_ext::observe(OpenPaneControl::on_activate))]
 pub struct OpenPaneControl {
 	/// The route opened.
 	pub route: SmolStr,
+	/// Whether it opens in the place of the pane the control is in, ie one of
+	/// a page listing what may be opened.
+	pub in_place: bool,
 }
 
 impl OpenPaneControl {
@@ -47,6 +59,7 @@ impl OpenPaneControl {
 	fn on_activate(
 		ev: On<PointerUp>,
 		controls: Query<&Self>,
+		panes: PaneQuery,
 		mut commands: Commands,
 	) {
 		let entity = ev.event_target();
@@ -54,7 +67,12 @@ impl OpenPaneControl {
 			commands.trigger(OpenPane {
 				entity,
 				route: control.route.clone(),
-				replaces: None,
+				title: None,
+				opener: None,
+				replaces: match control.in_place {
+					true => panes.pane_of(entity),
+					false => None,
+				},
 			});
 		}
 	}
@@ -93,6 +111,8 @@ impl OpenAnother {
 		commands.trigger(OpenPane {
 			entity,
 			route,
+			title: None,
+			opener: None,
 			replaces: Some(pane),
 		});
 		OK
@@ -118,6 +138,8 @@ pub(super) fn open_pane(
 	let OpenPane {
 		entity,
 		route,
+		title,
+		opener,
 		replaces,
 	} = ev.event().clone();
 	let container = panes.container_of(entity).ok_or_else(|| {
@@ -130,8 +152,12 @@ pub(super) fn open_pane(
 		// a task of the world, since the pane it is asked from may close
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
 			let container_entity = world.entity(container);
-			let title =
-				OpenedPage::label(&container_entity, route.clone()).await;
+			let title = match title {
+				Some(title) => title,
+				None => {
+					OpenedPage::label(&container_entity, route.clone()).await
+				}
+			};
 			let opened = OpenedPage::ask(
 				&container_entity,
 				surface,
@@ -152,7 +178,8 @@ pub(super) fn open_pane(
 					})
 					.await;
 			}
-			let opened = opened?;
+			let mut opened = opened?;
+			opened.opener = opener.or(opened.opener);
 			world
 				.with(move |world: &mut World| {
 					opened.land(world, container, replaces, focused)
@@ -298,6 +325,14 @@ impl OpenedPage {
 		if let Some(pane) = world.with_state::<PaneQuery, _>(|panes| {
 			pane_named(&panes, container, &key)
 		}) {
+			if let Some(replaces) =
+				replaces.filter(|replaces| *replaces != pane)
+			{
+				world.trigger(ArrangePane {
+					entity: replaces,
+					op: PaneOp::Close,
+				});
+			}
 			world.trigger(ArrangePane {
 				entity: pane,
 				op: PaneOp::Show,
@@ -314,7 +349,8 @@ impl OpenedPage {
 			.entity_mut(container)
 			.take::<OpeningPanes>()
 			.unwrap_or_default();
-		if opening.0.iter().any(|pane| pane.key == key) {
+		if let Some(pane) = opening.0.iter_mut().find(|pane| pane.key == key) {
+			pane.replaces = pane.replaces.or(replaces);
 			world.entity_mut(container).insert(opening);
 			return OK;
 		}
