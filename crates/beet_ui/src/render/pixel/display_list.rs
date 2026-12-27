@@ -67,6 +67,8 @@ pub enum Primitive {
 	/// A picture filling `rect`, a pixel each where their sizes agree and
 	/// scaled where they do not.
 	Image { rect: IRect, frame: PixelFrame },
+	/// A grid of character cells, ie a terminal's screen.
+	Cells(CellSheet),
 }
 
 /// How a [`Primitive::Path`] covers its pixels.
@@ -96,10 +98,11 @@ impl DisplayList {
 
 	/// The regions within `surface` that differ between this list and
 	/// `previous`: the bounds of each primitive an entity painted then or
-	/// paints now and not both, and of an [`Image`](Primitive::Image) in its
-	/// place, only what its frame changed. A change in paint order, which may
-	/// restack any overlap, damages the whole surface. None overlap, and those
-	/// close together along a line are one ([`join_line`]).
+	/// paints now and not both, and of an [`Image`](Primitive::Image) or
+	/// [`Cells`](Primitive::Cells) in its place, only what changed of it. A
+	/// change in paint order, which may restack any overlap, damages the whole
+	/// surface. None overlap, and those close together along a line are one
+	/// ([`join_line`]).
 	pub fn damage(&self, previous: &DisplayList, surface: IRect) -> Vec<IRect> {
 		let order = |list: &DisplayList| {
 			list.items
@@ -238,8 +241,8 @@ impl Paint {
 	}
 
 	/// The regions that differ where this replaces `before`: the bounds of
-	/// both, or for a frame written since in the same place, what was
-	/// written.
+	/// both, or for a frame or cells written since in the same place, what
+	/// was written.
 	fn damage(&self, before: &Self) -> Vec<IRect> {
 		match (&self.primitive, &before.primitive) {
 			(
@@ -260,6 +263,15 @@ impl Paint {
 						scale_damage(written, frame.size(), *rect)
 							.intersect(self.bounds)
 					})
+					.collect()
+			}
+			(Primitive::Cells(sheet), Primitive::Cells(sheet_before))
+				if self.clip == before.clip
+					&& let Some(changed) = sheet.damage_since(sheet_before) =>
+			{
+				changed
+					.into_iter()
+					.map(|cells| sheet.rect(cells).intersect(self.bounds))
 					.collect()
 			}
 			_ => vec![self.bounds, before.bounds],
@@ -285,6 +297,7 @@ impl Primitive {
 		match self {
 			Self::Rect { rect, .. } | Self::Image { rect, .. } => *rect,
 			Self::Ring { outer, .. } => *outer,
+			Self::Cells(sheet) => sheet.bounds(),
 			Self::Glyphs {
 				origin,
 				text,
@@ -350,6 +363,7 @@ pub(crate) fn from_transform(transform: &Transform) -> [f32; 6] {
 #[cfg(test)]
 mod test {
 	use super::*;
+	use crate::style::DecorationLine;
 
 	/// A `size` surface showing `frame` over `rect`, and its pixels where
 	/// only `regions` of what `bytes` holds are painted again.
@@ -492,6 +506,62 @@ mod test {
 		]] {
 			join_line(apart.clone()).xpect_eq(apart);
 		}
+	}
+
+	/// Only the cells of a sheet that changed are repainted, a line at a time,
+	/// each half of a wide glyph alone, and all of one that moved.
+	#[beet_core::test]
+	fn repaints_the_cells_that_changed() {
+		let size = UVec2::new(200, 100);
+		let surface = IRect::new(0, 0, 200, 100);
+		let sheet = |origin: IVec2, change: &dyn Fn(usize, &mut SheetCell)| {
+			let cells = (0..24)
+				.map(|index| {
+					let mut cell = SheetCell {
+						symbol: '中',
+						columns: 2,
+						column: index as u8 % 2,
+						lines: DecorationLine {
+							underline: true,
+							line_through: index % 3 == 0,
+							overline: index % 4 == 0,
+						},
+						ink: Rgba8([200, 30, 40, 255 - index as u8 * 5]),
+						background: Rgba8([20, 90, 40, index as u8 * 10]),
+						line_color: Rgba8([20, 30, 240, 180]),
+					};
+					change(index, &mut cell);
+					cell
+				})
+				.collect();
+			let sheet = CellSheet::new(
+				origin,
+				UVec2::new(8, 3),
+				BitmapFace::Fixed10x20,
+				2,
+				cells,
+			);
+			let mut list = DisplayList::default();
+			// its first cell and its last line partly clipped away
+			let clip = IRect::new(5, 3, 190, 97);
+			let paint = Paint::new(Primitive::Cells(sheet), clip);
+			list.push(Entity::PLACEHOLDER, vec![paint]);
+			list
+		};
+		let still = sheet(IVec2::ZERO, &|_, _| {});
+		repainted(size, &still, &still).xpect_empty();
+		let changed = sheet(IVec2::ZERO, &|index, cell| {
+			if [2, 5, 17].contains(&index) {
+				cell.ink = Rgba8::BLACK;
+			}
+		});
+		repainted(size, &still, &changed).xpect_eq(vec![
+			IRect::new(40, 3, 120, 40),
+			IRect::new(20, 80, 40, 97),
+		]);
+		repainted(size, &still, &sheet(IVec2::new(7, 0), &|_, _| {}))
+			.xpect_eq(vec![IRect::new(5, 3, 167, 97)]);
+		still.damage(&default(), surface).len().xpect_eq(1);
 	}
 
 	/// A picture moved, or replaced by another, is repainted whole, where it
