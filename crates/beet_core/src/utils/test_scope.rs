@@ -190,6 +190,47 @@ impl Drop for OpenHold {
 	}
 }
 
+/// What every guard here had open on this thread, for a catch that runs none
+/// of their drops: a wasm trap unwinds nothing, so a panic beneath it would
+/// leave its test's hold open, which stops every other test's [`OwnClock`],
+/// and its scope current.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct OpenGuards {
+	scope: Option<TestScope>,
+	holds: usize,
+	expecting: usize,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl OpenGuards {
+	/// Those open now.
+	pub fn note() -> Self {
+		Self {
+			scope: TestScope::current(),
+			holds: Holds::lock().open.len(),
+			expecting: EXPECTING.load(Ordering::SeqCst),
+		}
+	}
+
+	/// End each opened since, innermost first as an unwind would, a hold's
+	/// time until now counted as its test's.
+	pub fn close_later(self) {
+		loop {
+			let last = Holds::lock()
+				.open
+				.get(self.holds..)
+				.and_then(|later| later.last())
+				.map(|(scope, _)| *scope);
+			match last {
+				Some(scope) => drop(OpenHold(scope)),
+				None => break,
+			}
+		}
+		EXPECTING.store(self.expecting, Ordering::SeqCst);
+		CURRENT.with(|cell| cell.set(self.scope));
+	}
+}
+
 /// Restores the scope a [`TestScope::enter`] replaced.
 struct Restore(Option<TestScope>);
 
@@ -231,6 +272,42 @@ mod test {
 				TestScope::current().xpect_eq(Some(inner));
 			});
 			TestScope::current().xpect_eq(Some(outer));
+		});
+	}
+
+	/// REGRESSION: a panic caught outside its test's hold, as the runner
+	/// catches a test that is not async, left the hold open for good, so no
+	/// deadline of any test beside it ever passed.
+	#[cfg(target_arch = "wasm32")]
+	#[crate::test]
+	fn a_trap_ends_what_it_was_within() {
+		const HOLD: Duration = Duration::from_millis(20);
+		let (test, neighbour) =
+			TestScope::enter(Some(TestScope::new()), || {
+				(TestScope::new(), TestScope::new())
+			});
+		TestScope::enter(Some(test), || {
+			let wall = Instant::now();
+			let clock = OwnClock::start();
+			js_runtime::catch_no_abort(|| {
+				TestScope::expect_escapes(|| {
+					neighbour.hold(|| {
+						let held = Instant::now();
+						while held.elapsed() < HOLD {}
+						panic!("a trap")
+					})
+				})
+			})
+			.xpect_err();
+			// the hold was the neighbour's, and what follows is this test's
+			clock
+				.elapsed()
+				.xpect_less_or_equal_to(wall.elapsed() - HOLD);
+			let resumed = clock.elapsed();
+			test.hold_for(HOLD);
+			(clock.elapsed() - resumed).xpect_greater_or_equal_to(HOLD);
+			TestScope::current().xpect_eq(Some(test));
+			TestScope::expecting().xpect_false();
 		});
 	}
 
