@@ -84,6 +84,7 @@ mod despawn_after;
 mod entity_target_event;
 mod error_report;
 mod frame_request;
+mod raised_error;
 #[cfg(feature = "std")]
 mod relayed_wakes;
 // the gap between updates where the host is the JS event loop
@@ -149,6 +150,7 @@ pub use on_spawn::*;
 pub use perf_log::*;
 #[cfg(feature = "std")]
 pub use pretty_tracing::*;
+pub(crate) use raised_error::*;
 pub use reflect_field_view::*;
 pub use reflect_relationship::*;
 pub use required_field::*;
