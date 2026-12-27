@@ -67,6 +67,13 @@ impl PackageLoader {
 	/// Where a source directory keeps its compiled form.
 	pub const PDS_FOLDER: FwdPath = fwd_path!(".beet/pds");
 
+	/// Whether a process running from `source` owns it, ie a directory,
+	/// memory or a local replica, so a compile keeps its form there. A bucket
+	/// or an http store is only read.
+	pub fn is_owned(source: &BlobStore) -> bool {
+		matches!(source.id(), "fs" | "memory" | "replica")
+	}
+
 	/// The PDS of the source directory `source`: an [`EmulatorPds`] under its
 	/// [`PDS_FOLDER`](Self::PDS_FOLDER), the public repo at the top and each
 	/// package's space beneath. A runtime with no compiler reads a compiled

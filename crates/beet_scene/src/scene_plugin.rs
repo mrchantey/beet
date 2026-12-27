@@ -44,6 +44,8 @@ impl ScenePlugin {
 		if parsers.get::<BsxParser>().is_none() {
 			parsers.register_base(BsxParser::default());
 		}
+		#[cfg(feature = "rust")]
+		parsers.register_base(RustParser);
 		parsers
 			.register_base(StructuredParser)
 			.register_base(ScriptParser)
@@ -83,6 +85,8 @@ impl Plugin for ScenePlugin {
 				RecordSync,
 				crate::body::sync_scene_documents.in_set(RecordSyncSet::Apply),
 			);
+		#[cfg(feature = "rust")]
+		app.register_type::<Symbol>();
 		Self::register_formats(
 			&mut app.world_mut().get_resource_or_init::<DocParsers>(),
 		);
@@ -160,11 +164,7 @@ impl Plugin for SceneStorePlugin {
 			)
 			.add_systems(
 				Update,
-				(
-					RecordRows::list_added,
-					RecordRows::list_on_refresh,
-					AccountTables::tell_refusal,
-				),
+				(RecordRows::list_added, RecordRows::list_on_refresh),
 			)
 			.add_systems(
 				PostUpdate,
@@ -176,6 +176,7 @@ impl Plugin for SceneStorePlugin {
 			);
 		#[cfg(feature = "json")]
 		app.register_type::<PackageSpaceStore>()
+			.add_systems(Update, AccountTables::tell_refusal)
 			.add_observer(PackageSpaceStore::user_account_changed)
 			.add_observer(
 				AccountTables::landed::<beet_net::prelude::UserTableStore>,

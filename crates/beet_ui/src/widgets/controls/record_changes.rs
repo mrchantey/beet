@@ -399,6 +399,7 @@ mod test {
 			RecordParamsBinding {
 				schema: ValueSchema::shaped_by(&defaults),
 				defaults: defaults.clone(),
+				is_shareable: true,
 				base: defaults,
 				selected: None,
 			},
@@ -444,6 +445,7 @@ mod test {
 					{RecordParamsBinding {
 						schema: ValueSchema::shaped_by(&defaults),
 						defaults: defaults.clone(),
+						is_shareable: true,
 						base: defaults,
 						selected: None,
 					}}
@@ -467,6 +469,7 @@ mod test {
 				RecordParamsBinding {
 					schema: ValueSchema::shaped_by(&defaults),
 					defaults: defaults.clone(),
+					is_shareable: true,
 					base: defaults.clone(),
 					selected: None,
 				},
@@ -511,6 +514,7 @@ mod test {
 			RecordParamsBinding {
 				schema: ValueSchema::shaped_by(&defaults),
 				defaults: defaults.clone(),
+				is_shareable: true,
 				base: defaults,
 				selected: None,
 			},

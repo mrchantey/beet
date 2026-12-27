@@ -665,15 +665,10 @@ mod test {
 			let mut shell = Working::open(&router).await;
 			// far past what is kept, told or not as it is printed
 			shell.write("seq 1 20000; exit\n").await;
-			poll_ext::poll_async(async || {
-				match list(&router, None).await[0].ended.is_some() {
-					true => ControlFlow::Break(()),
-					false => ControlFlow::Continue(()),
-				}
-				.xok()
-			})
-			.await
-			.unwrap();
+			// by its end and never a deadline, whose clock runs on while another
+			// test holds the thread they share
+			while shell.reading.next().await.is_some() {}
+			list(&router, None).await[0].ended.is_some().xpect_true();
 			shell.reading = Reading::open(&router, shell.info.key, 2).await;
 			let Some(PtyRead::Outdated { oldest }) = shell.reading.next().await
 			else {

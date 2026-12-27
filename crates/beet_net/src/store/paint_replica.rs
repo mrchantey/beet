@@ -18,8 +18,9 @@ impl PaintReplica {
 	pub const PREFIX: &'static str = "beet:paint:";
 
 	/// What the key of the item naming the partition of a database its user's
-	/// records are in starts with, the database's name after it. There while
-	/// an account is signed in, a visitor's records being in none.
+	/// records, or their settings, are in starts with, the database's name
+	/// after it. There while an account is signed in, a visitor's being in
+	/// none.
 	pub const PARTITION: &'static str = "beet:partition:";
 
 	/// The longest row copied, `localStorage` being read whole and before the
@@ -399,19 +400,26 @@ impl PaintedTableStore {
 		self.inner.provider().browser_database()
 	}
 
-	/// Whether `store`, designated a user's in `world`, is yet to be landed as
-	/// one of these, which lands it again. Never in a world holding no
-	/// [`PaintClaims`], which lands none.
-	pub fn is_due(world: &World, store: &TableStore) -> bool {
+	/// Whether the tables on `entity`, designated its user's or their home, are
+	/// yet to be landed as one of these, which lands them again. Never any
+	/// other tables, ie a package's [`DeviceTables`], which no page shows, nor
+	/// in a world holding no [`PaintClaims`], which lands none.
+	pub fn is_due(world: &World, entity: Entity) -> bool {
 		cfg_if! {
 			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
 				// a worker writes none of them, and has no page's storage to
 				// tell what one copied
 				web_sys::window().is_some()
 					&& world.contains_resource::<PaintClaims>()
-					&& store.provider().painted().is_none()
+					&& world.get_entity(entity).is_ok_and(|entity| {
+						(entity.contains::<UserTableStore>()
+							|| entity.contains::<HomeTableStore>())
+							&& entity.get::<TableStore>().is_some_and(|store| {
+								store.provider().painted().is_none()
+							})
+					})
 			} else {
-				let _ = (world, store);
+				let _ = (world, entity);
 				false
 			}
 		}
@@ -429,7 +437,7 @@ impl PaintedTableStore {
 		let Some(store) = entity.get::<TableStore>().cloned() else {
 			return;
 		};
-		if Self::is_due(entity.world(), &store) {
+		if Self::is_due(entity.world(), entity.id()) {
 			entity.insert(Self::over(store, claims));
 			return;
 		}
@@ -444,9 +452,7 @@ impl PaintedTableStore {
 		let Some(database) = painted.browser_database() else {
 			return;
 		};
-		if entity.contains::<UserTableStore>() {
-			PaintReplica::open(&database, painted.partition.as_ref());
-		}
+		PaintReplica::open(&database, painted.partition.as_ref());
 		entity
 			.run_async(async move |_| -> Result { painted.reconcile().await });
 	}
@@ -1005,5 +1011,41 @@ mod browser_test {
 		copies(&within).await.xpect_eq((keys(&[&row]), default()));
 		tables.store_remove().await.unwrap();
 		copies(&within).await.xpect_eq(default());
+	}
+
+	/// Whoever is signed in, a page is told whose records and whose settings
+	/// a browser's databases hold as each is opened for them, and that they
+	/// are a visitor's again once nobody is.
+	///
+	/// REGRESSION: the settings' was never told, so a page with no runtime
+	/// yet showed a visitor's settings to whoever was signed in.
+	#[beet_core::test(browser)]
+	async fn a_page_is_told_whose_each_database_is() {
+		fn named(name: &str) -> Option<String> {
+			let item = PaintReplica::partition_item(name);
+			PaintReplica::storage().unwrap().get_item(&item).unwrap()
+		}
+		fn open(world: &mut World, entity: Entity, tables: &TableStore) {
+			world.entity_mut(entity).insert(tables.clone());
+			world.flush();
+		}
+		let account = "did:plc:xfhml5eyathkdgloyiresv4d";
+		let mut world = (AsyncPlugin, StorePlugin).into_world();
+		let user = world.spawn(UserTableStore).id();
+		let home = world.spawn(HomeTableStore).id();
+		for (entity, name) in [
+			(user, "beet-test-painted-user"),
+			(home, "beet-test-painted-home"),
+		] {
+			let visitor =
+				TableStore::new(LayeredTables(painted(name, &[COUNTER])));
+			open(&mut world, entity, &visitor);
+			named(name).xpect_none();
+			let tables = visitor.partition(account).unwrap();
+			open(&mut world, entity, &tables);
+			named(name).unwrap().xpect_eq(account);
+			open(&mut world, entity, &visitor);
+			named(name).xpect_none();
+		}
 	}
 }

@@ -40,7 +40,7 @@ pub enum RecordAction {
 	Reset,
 	/// [`RenameRecord`]: rename the user's record.
 	Rename,
-	/// [`RevertRecord`]: remove the user's patch over a file.
+	/// [`RevertRecord`]: put the row back as upstream holds it.
 	Revert,
 	/// [`CommitRecord`]: write the row into the package as its author's.
 	Commit,

@@ -896,10 +896,7 @@ mod test {
 			.push(vec![0; PtySessionProcess::TYPED].into())
 			.unwrap();
 		let mut waiting = Box::pin(typed.send("after".into()));
-		future::poll_once(&mut waiting)
-			.await
-			.is_none()
-			.xpect_true();
+		future::poll_once(&mut waiting).await.is_none().xpect_true();
 		program
 			.next()
 			.await

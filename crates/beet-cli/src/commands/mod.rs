@@ -7,6 +7,7 @@ mod build_extension;
 mod build_runtimes;
 mod check;
 pub(crate) mod compile;
+mod concept_diff;
 mod diff;
 #[cfg(feature = "webdriver")]
 mod diff_png;
@@ -53,6 +54,7 @@ pub use build_extension::*;
 pub use build_runtimes::*;
 pub use check::*;
 pub use compile::*;
+pub use concept_diff::*;
 pub use diff::*;
 pub use edits::*;
 pub use export_pdf::*;
@@ -99,6 +101,7 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<RedirectPackage>()
 			.register_type::<Verify>()
 			.register_type::<Diff>()
+			.register_type::<ConceptDiff>()
 			.register_type::<EditsList>()
 			.register_type::<EditsSet>()
 			.register_type::<EditsDiscard>()

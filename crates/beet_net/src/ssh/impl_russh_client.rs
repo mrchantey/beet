@@ -86,7 +86,11 @@ pub(crate) async fn test_connect(
 	.await
 }
 
-/// Connects and authenticates, returning the session and an open channel.
+/// How long a server has to let a client in.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Connects and authenticates, returning the session and an open channel, or
+/// an error where the server has not answered within [`CONNECT_TIMEOUT`].
 async fn connect_inner(
 	addr: &str,
 	user: Option<&str>,
@@ -96,14 +100,41 @@ async fn connect_inner(
 	russh::client::Handle<BeetClientHandler>,
 	russh::Channel<russh::client::Msg>,
 )> {
+	tokio::time::timeout(
+		CONNECT_TIMEOUT,
+		open_session(addr, user, password, key),
+	)
+	.await
+	.map_err(|_| {
+		bevyhow!("SSH connect failed: {addr} did not answer in time")
+	})?
+}
+
+/// Connects and authenticates, waiting on the server for as long as it takes.
+async fn open_session(
+	addr: &str,
+	user: Option<&str>,
+	password: Option<&str>,
+	key: Option<SshHostKey>,
+) -> Result<(
+	russh::client::Handle<BeetClientHandler>,
+	russh::Channel<russh::client::Msg>,
+)> {
+	// how long a session may sit unread is the server's to say
+	// ([`SshServer::idle_timeout`]), and an ssh keepalive would count as its
+	// user being there
 	let config = Arc::new(russh::client::Config {
-		inactivity_timeout: Some(Duration::from_secs(30)),
+		inactivity_timeout: None,
 		..Default::default()
 	});
 
-	let mut session = russh::client::connect(config, addr, BeetClientHandler)
-		.await
-		.map_err(|e| bevyhow!("SSH connect failed: {}", e))?;
+	let mut session = russh::client::connect_stream(
+		config,
+		connect_tcp(addr).await?,
+		BeetClientHandler,
+	)
+	.await
+	.map_err(|e| bevyhow!("SSH connect failed: {}", e))?;
 
 	// Offer the key as `ssh` does, once refused with nothing, then attempt
 	// password auth if credentials supplied, otherwise try anonymous.
@@ -153,6 +184,20 @@ async fn connect_inner(
 		.map_err(|e| bevyhow!("Failed to open SSH channel: {}", e))?;
 
 	Ok((session, channel))
+}
+
+/// Connects to `addr`, its tcp keepalive finding within minutes a server that
+/// has gone without a word, which the server's idle timeout never sees.
+async fn connect_tcp(addr: &str) -> Result<tokio::net::TcpStream> {
+	let stream = tokio::net::TcpStream::connect(addr)
+		.await
+		.map_err(|err| bevyhow!("SSH connect failed: {err}"))?;
+	socket2::SockRef::from(&stream).set_tcp_keepalive(
+		&socket2::TcpKeepalive::new()
+			.with_time(Duration::from_secs(30))
+			.with_interval(Duration::from_secs(10)),
+	)?;
+	stream.xok()
 }
 
 /// Bidirectional data loop — runs until disconnect.
@@ -259,5 +304,24 @@ impl russh::client::Handler for BeetClientHandler {
 		_server_public_key: &russh::keys::ssh_key::PublicKey,
 	) -> std::result::Result<bool, Self::Error> {
 		Ok(true)
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A connection asks after its server while nothing is said.
+	#[beet_core::test]
+	async fn notices_a_server_gone() {
+		let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		let addr = listener.local_addr().unwrap().to_string();
+		async_ext::on_tokio(async move {
+			let stream = connect_tcp(&addr).await?;
+			socket2::SockRef::from(&stream).keepalive()?.xok()
+		})
+		.await
+		.unwrap()
+		.xpect_true();
 	}
 }

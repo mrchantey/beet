@@ -218,6 +218,8 @@ async-lock = { version = "3", default-features = false }
 async-process = "2"
 async-task = "4"
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
+# the socket options std sets none of, ie a tcp keepalive's times: tokio's own
+socket2 = { version = "0.6", default-features = false }
 # the `sandbox` environment's engine, linked: namespaces as bubblewrap makes them
 # forked in beet_fork, which names what it changes and when it returns upstream
 hakoniwa = { package = "beet_fork_hakoniwa", version = "1.8.1-beet.1", path = "../beet_fork/hakoniwa", default-features = false }
@@ -725,6 +727,8 @@ pty_view = ["terminal_emulator", "net", "beet_ui?/pty_view"]
 # The runtime's own shell (`<Shell/>`), which none has unless its entry says so.
 shell = ["router", "json", "pty_view", "beet_router?/shell"]
 markdown = ["beet_router?/markdown", "beet_scene?/markdown", "beet_ui?/markdown"]
+# Rust sources read as documents, each declaration a `Symbol`
+rust = ["beet_scene?/rust"]
 syntax_highlighting = ["ui", "style", "beet_ui?/syntax_highlighting"]
 # ```mermaid fences render as box-drawing text on every sink.
 mermaid = ["ui", "style", "beet_ui?/mermaid", "beet_router?/mermaid"]

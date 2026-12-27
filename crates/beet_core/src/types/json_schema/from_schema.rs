@@ -400,7 +400,8 @@ fn string_schema(schema: &StringSchema) -> Map {
 				bound_keyword(&mut map, "maxLength", *value as u64, *behavior)
 			}
 			// neither unit is JSON Schema's, which counts characters
-			StringConstraint::Limit(_) => {}
+			StringConstraint::MaxGraphemes(_)
+			| StringConstraint::MaxBytes(_) => {}
 			StringConstraint::Email => {
 				map.insert("format", "email");
 			}

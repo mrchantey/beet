@@ -1314,13 +1314,12 @@ pub(super) async fn leaving_suite(
 	go().await;
 	let laptop = laptop.through(to, service);
 	laptop.sync().await;
+	// what they agreed to stands until this runtime next asks the one they left
 	laptop
 		.background(BackgroundOp::Describe)
 		.await
 		.agreed
-		.unwrap()
-		.is_unconfirmed
-		.xpect_true();
+		.xpect_some();
 	laptop.agree(to_url, to, "/").await;
 	laptop
 		.background(BackgroundOp::Describe)

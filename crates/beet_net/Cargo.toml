@@ -284,6 +284,8 @@ russh_client = [
 	"russh?/ring",
 	"beet_core/tokio",
 	"dep:tokio",
+	# notice a server that has gone without a word
+	"dep:socket2",
 	# base64-decode the `SshHostKey` a session connects with
 	"dep:base64",
 ]
@@ -421,6 +423,7 @@ rustls-pki-types = { version = "1", optional = true, features = ["std"] }
 async-io = { workspace = true, optional = true }
 #💡 ssh
 russh = { workspace = true, optional = true }
+socket2 = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["net", "sync", "io-util", "time", "macros"] }
 #💡 hyper server
 hyper = { version = "1.7", features = ["server","http1"], optional = true }

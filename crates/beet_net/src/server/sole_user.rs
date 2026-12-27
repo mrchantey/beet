@@ -26,9 +26,9 @@ pub struct SoleUser<'w, 's> {
 impl SoleUser<'_, '_> {
 	/// Whether every server running is the operator's own, as where none is.
 	pub fn is_served(&self) -> bool {
-		self.servers.iter().all(|(servers, operators)| {
+		self.servers.iter().all(|(servers, operator_servers)| {
 			servers.running().all(|label| {
-				operators.is_some_and(|operators| operators.0.contains(label))
+				operator_servers.is_some_and(|own| own.0.contains(label))
 			})
 		})
 	}

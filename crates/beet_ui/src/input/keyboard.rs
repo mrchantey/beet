@@ -51,25 +51,24 @@ pub(super) fn install_key_bindings(app: &mut App) {
 		.expect("both tokens hold a binding")]);
 }
 
-/// System: holds a surface's next press until the frame after one its page
-/// claims, and what follows it behind it.
+/// System: gives each key to whoever's turn it is, leaving the page's in the
+/// stream: the subject of a focused view holding the lease takes its own.
 ///
 /// A claimed press may move focus, ie `Tab`, and what is claimed resolves once
-/// a frame, so an `Enter` typed close behind a `Tab` would otherwise activate
-/// nothing. A held key's repeat is never owed, so one that would wait is
-/// dropped, and a view holding the lease takes its keys as they come, itself
-/// waiting after one its document keeps.
-pub(super) fn take_turns(
+/// a frame, so the next press on its surface waits for the next frame and what
+/// follows waits behind it: an `Enter` typed close behind a `Tab` activates
+/// what the `Tab` reached. After a press a view's own document claims, ie
+/// [`LeaveView`], releases wait too, as the claim is of the keys held with it.
+/// A held key's repeat is never owed, so one that would wait is dropped.
+pub(crate) fn take_turns(
 	mut keys: ResMut<Messages<KeyboardInput>>,
 	mut key_cursor: Local<MessageCursor<KeyboardInput>>,
 	mut waiting: Local<Vec<KeyboardInput>>,
 	mut frames: MessageWriter<RequestFrame>,
-	controls: ControlRouter,
-	#[cfg(feature = "views")] leased: Query<
-		Entity,
-		(With<Focus>, With<LeaseHolderOf>),
-	>,
-	#[cfg(feature = "views")] surfaces: SurfaceQuery,
+	#[cfg(feature = "views")] mut modifiers: ResMut<SurfaceModifiers>,
+	#[cfg(feature = "views")] mut views: InputViews,
+	#[cfg_attr(not(feature = "views"), expect(unused_mut))]
+	mut controls: ControlRouter,
 ) {
 	// what waited goes ahead of what came since
 	let mut queue = core::mem::take(&mut *waiting);
@@ -78,7 +77,7 @@ pub(super) fn take_turns(
 	// the surfaces whose page claimed a press, and those whose keys now wait
 	let mut claimed = HashSet::<Entity>::default();
 	let mut stopped = HashSet::<Entity>::default();
-	let mut turn = Vec::new();
+	let mut left = Vec::new();
 	for key in queue {
 		let window = key.window;
 		let is_press = key.state == ButtonState::Pressed;
@@ -91,12 +90,20 @@ pub(super) fn take_turns(
 			continue;
 		}
 		#[cfg(feature = "views")]
-		let is_leased = leased.iter().any(|view| surfaces.matches(view, window));
-		#[cfg(not(feature = "views"))]
-		let is_leased = false;
+		match views.take_key(&key, &mut controls, &mut modifiers) {
+			KeyTaken::Subject => {
+				changed = true;
+				continue;
+			}
+			KeyTaken::Document => {
+				stopped.insert(window);
+				left.push(key);
+				continue;
+			}
+			KeyTaken::Page => {}
+		}
 		// a modifier changes only what is pressed with it
 		if is_press
-			&& !is_leased
 			&& !SurfaceModifiers::is_modifier(&key)
 			&& controls
 				.named(window, &key_control_name(key.key_code))
@@ -104,11 +111,11 @@ pub(super) fn take_turns(
 		{
 			claimed.insert(window);
 		}
-		turn.push(key);
+		left.push(key);
 	}
 	if changed {
 		keys.clear();
-		keys.write_batch(turn);
+		keys.write_batch(left);
 	}
 	if !waiting.is_empty() {
 		frames.write(RequestFrame);

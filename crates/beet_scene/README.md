@@ -2,7 +2,7 @@
 
 Parses documents into scenes, loads and saves scene bodies in a Bevy world, and instantiates scenes within one another.
 
-- [`formats`](https://docs.rs/beet_scene/latest/beet_scene/formats/) contains the format registry and parsers for BSX, HTML, XML, Markdown, MDX, structured formats, plain text, and JavaScript.
+- [`formats`](https://docs.rs/beet_scene/latest/beet_scene/formats/) contains the format registry and parsers for BSX, HTML, XML, Markdown, MDX, structured formats, plain text, and JavaScript. With the `rust` feature it reads Rust as its symbols (`RustParser`), and tells what a change did to them (`OutlineDiff`).
 - The literal parser converts authored values into the data shared by those formats.
 - [`body`](https://docs.rs/beet_scene/latest/beet_scene/body/) handles the conversion between a `SceneBody` and entities in a world.
 - `ResolvedScene::resolve` lays a scene's patches (set, remove, insert, move) over its body as data before anything spawns, keeping every patch it cannot apply as shadowed or orphaned. `ResolveCache` holds each result under the content ids of its inputs.

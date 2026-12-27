@@ -92,11 +92,10 @@ impl AccountTables {
 	/// where none is.
 	pub(crate) fn open(mut entity: EntityWorldMut) {
 		// tables a page copies from land again as the ones it does
-		let Some(store) = entity
-			.get::<TableStore>()
-			.filter(|store| !PaintedTableStore::is_due(entity.world(), store))
-			.cloned()
-		else {
+		if PaintedTableStore::is_due(entity.world(), entity.id()) {
+			return;
+		}
+		let Some(store) = entity.get::<TableStore>().cloned() else {
 			return;
 		};
 		let visitor = match entity.take::<AccountTables>() {

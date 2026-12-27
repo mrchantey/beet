@@ -220,7 +220,7 @@ web = ["scene", "beet/web"]
 widgets = ["chrome", "controls", "editors", "groups", "patches"]
 chrome = ["beet/chrome"]
 # A box divided between terminals, windows and pages (`<Panes>`), and the
-# workspace opening them from its runtime's routes (`<PaneOpeners>`).
+# workspace opening them from its runtime's routes (`<OpenPaneMenu>`).
 panes = ["beet/panes"]
 workspace = ["panes", "beet/workspace"]
 controls = ["beet/controls"]
@@ -408,6 +408,8 @@ beet = { workspace = true, features = [
 	# records.
 	"cloudflare_dns",
 	"webdriver",
+	# the Rust sources `beet concept-diff` reads
+	"rust",
 	# the `serve` command spawns and serves a no-code BSX site
 	"http_server",
 	# fenced code blocks in served/presented decks render highlighted

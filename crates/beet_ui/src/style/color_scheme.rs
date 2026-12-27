@@ -1,6 +1,7 @@
 //! [`sync_color_scheme`], mirroring a [`ColorScheme`] onto its element's
 //! [`Classes`] so the cascade re-themes, and the scheme as a CSS
-//! `color-scheme` value, the scheme a browser draws its own controls in.
+//! `color-scheme` value, the scheme a browser draws its own controls in, and
+//! the one a user set of their [`Theme`].
 use crate::prelude::*;
 use crate::style::*;
 use beet_core::prelude::*;
@@ -11,6 +12,64 @@ impl ColorScheme {
 		match self {
 			Self::Light => Self::DARK_CLASS,
 			Self::Dark => Self::LIGHT_CLASS,
+		}
+	}
+
+	/// A binding to the scheme the user set of the nearest [`Theme`], shown as
+	/// `shown` says of it, `None` where they set none.
+	pub fn user_ref<Shown: Into<Value>>(
+		shown: impl Fn(Option<Self>) -> Shown,
+	) -> UserFieldRef {
+		Self::user_field().with_shown(
+			ShownAs::new(
+				[Self::Light, Self::Dark]
+					.map(|scheme| (scheme.variant_name(), shown(Some(scheme)))),
+			)
+			.unset(shown(None)),
+		)
+	}
+
+	/// The class a document's root wears for the scheme its user set, none
+	/// where they follow the OS, whose the stylesheet then is
+	/// ([`CssBuilder`]).
+	pub fn user_class() -> UserFieldRef {
+		Self::user_field().with_shown(ShownAs::new(
+			[Self::Light, Self::Dark].map(|scheme| {
+				(scheme.variant_name(), scheme.class().as_selector())
+			}),
+		))
+	}
+
+	/// The `media` of a tag for this scheme alone, ie a head's tint: the OS
+	/// decides until the user sets a scheme.
+	pub fn user_media(self) -> UserFieldRef {
+		Self::user_ref(|set| match set {
+			None => {
+				format!("(prefers-color-scheme: {})", self.keyword())
+			}
+			Some(scheme) if scheme == self => "all".into(),
+			Some(_) => "not all".into(),
+		})
+	}
+
+	/// This scheme as a page's address pins it, `?color-scheme=light`.
+	pub fn into_pin(self) -> UserFieldPin {
+		UserFieldPin {
+			param: ColorSchemeParams::KEY.into(),
+			value: Value::str(self.variant_name()),
+		}
+	}
+
+	/// The binding to a [`Theme`]'s scheme as its user set it.
+	fn user_field() -> UserFieldRef {
+		UserFieldRef::new(DefId::of::<Theme>(), "scheme")
+	}
+
+	/// The scheme's name in a record.
+	fn variant_name(self) -> &'static str {
+		match self {
+			Self::Light => "Light",
+			Self::Dark => "Dark",
 		}
 	}
 }

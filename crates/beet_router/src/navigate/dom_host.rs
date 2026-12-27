@@ -216,6 +216,26 @@ pub(crate) fn mark_page_load(
 	}
 }
 
+/// Observer: a tab wears the theme of the url it shows, ie none once it
+/// navigates in the world to one setting no key.
+pub(crate) fn wear_url_theme(
+	ev: On<PageLoaded>,
+	hosts: Query<(), With<DomHost>>,
+	registry: Res<AppTypeRegistry>,
+	mut commands: Commands,
+) -> Result {
+	if !hosts.contains(ev.navigator) {
+		return OK;
+	}
+	let theme = SessionTheme::of_url(ev.url.params(), &registry)?;
+	let mut host = commands.entity(ev.navigator);
+	match theme {
+		Some(theme) => host.try_insert(theme),
+		None => host.try_remove::<UserTheme>(),
+	};
+	OK
+}
+
 /// System: announce each pending page load once its page is painted and
 /// settled, so the controls it triggers are in the document
 /// ([`IslandScript::dispatch_page_load`]).

@@ -68,7 +68,7 @@ mod local_device;
 	not(target_arch = "wasm32")
 ))]
 pub(crate) use local_device::*;
-// the account of whoever is at this process's own terminal or window
+// the account of whoever is at this process's own terminal, window or screen
 #[cfg(all(
 	feature = "surface_input",
 	feature = "atproto",

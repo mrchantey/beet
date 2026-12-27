@@ -221,6 +221,12 @@ impl ActiveRuntimeRecord {
 					"Each runtime left without being asked, until what it \
 					 changed since is taken or declined.",
 				)),
+				NamedFieldSchema::new("uncopied", ValueSchema::Bool(default()))
+					.optional()
+					.with_description(SmolStr::from(
+						"Whether the user wants no copy of the records in \
+						 this space.",
+					)),
 				NamedFieldSchema::new(
 					"createdAt",
 					ValueSchema::string_format(StringFormat::Datetime),
@@ -366,6 +372,46 @@ impl RuntimeCopyRecord {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+
+	/// The published schema, written by hand, names each field written.
+	#[crate::test]
+	fn its_schema_names_each_field() {
+		let ValueSchema::Struct(schema) = ActiveRuntimeRecord::value_schema()
+		else {
+			panic!("a record is a struct");
+		};
+		let service = SmolStr::new_static("did:web:todos.example#beet_records");
+		let written = Value::from_serde(&ActiveRuntimeRecord {
+			next: Some(service.clone()),
+			former: Some(service.clone()),
+			source: Some(service.clone()),
+			chain: Some(Tid::from_parts(1_700_000_000_000_000, 7)),
+			begun_from: Some(1),
+			opened: true,
+			left: vec![LeftRuntime {
+				service: service.clone(),
+				term: 1,
+				place: 1,
+			}],
+			uncopied: true,
+			..ActiveRuntimeRecord::new(service)
+		})
+		.unwrap();
+		let mut written = written
+			.as_map()
+			.unwrap()
+			.keys()
+			.map(ToString::to_string)
+			.collect::<Vec<_>>();
+		let mut named = schema
+			.fields
+			.iter()
+			.map(|field| field.key.to_string())
+			.collect::<Vec<_>>();
+		written.sort();
+		named.sort();
+		written.xpect_eq(named);
+	}
 
 	#[crate::test]
 	fn keys_sort_as_parts_follow() {

@@ -30,6 +30,8 @@ pub(crate) use keyboard::key_control_name;
 pub(crate) use keyboard::paste_inputs;
 #[cfg(all(feature = "views", feature = "keyboard"))]
 pub(crate) use keyboard::pasted_text;
+#[cfg(all(feature = "views", feature = "surface_input"))]
+pub(crate) use keyboard::take_turns;
 // a form submits on the Enter its field did not take
 #[cfg(all(feature = "surface_input", feature = "template"))]
 pub(crate) use keyboard::write_focus_input;
@@ -44,9 +46,9 @@ mod pointer_input;
 #[cfg(feature = "surface_input")]
 pub use pointer_input::PointerWriter;
 // a slider follows the pointer pressing it
-#[cfg(all(feature = "surface_input", feature = "controls"))]
+#[cfg(all(feature = "surface_input", feature = "template"))]
 pub(crate) use pointer_input::PointerChange;
-#[cfg(all(feature = "surface_input", feature = "controls"))]
+#[cfg(all(feature = "surface_input", feature = "template"))]
 pub(crate) use pointer_input::PointerChanged;
 mod scroll;
 pub use scroll::*;

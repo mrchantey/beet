@@ -532,16 +532,24 @@ impl RecordsClient {
 			let err = response.into_error().await;
 			return match Self::refusal_of(&err.message) {
 				Some(refusal) => Err(refusal.into()),
-				None => Err(err.into()),
+				None => Err(err.from_xrpc().into()),
 			};
 		}
-		response.into_result().await.map_err(|err| {
-			bevyhow!(
-				"the records at {} refused the request: {err}, so the \
-				 package serves no records there (`<ServeRecords/>`)",
-				self.describe
-			)
-		})
+		if response.status().is_ok() {
+			return response.xok();
+		}
+		let err = response.into_error().await.from_xrpc();
+		let why = match err.status_code == StatusCode::NOT_FOUND {
+			true => {
+				", so the package serves no such records there \
+				 (`<ServeRecords/>`)"
+			}
+			false => "",
+		};
+		bevybail!(
+			"the records at {} refused the request: {err}{why}",
+			self.describe
+		)
 	}
 
 	/// The record at `key` of `collection`, `None` where none is held.

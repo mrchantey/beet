@@ -3709,7 +3709,11 @@ mod test {
 			..default()
 		}] {
 			let surface = world
-				.spawn((ConnectedUser, SurfaceUserTables::default(), account))
+				.spawn((
+					ConnectedUser,
+					SurfaceUserTables::new(tables()),
+					account,
+				))
 				.id();
 			let page = world.spawn(UserSurfaceRef(surface)).id();
 			world
@@ -4452,7 +4456,7 @@ mod test {
 	/// the user's space keeps until it is changed, refuses to remove what only the user's
 	/// space holds, and an explicit save moves its value down.
 	#[beet_core::test]
-	async fn a_session_lays_over_my_space() {
+	async fn a_session_lays_over_the_users_space() {
 		let (user, session) = (tables(), tables());
 		Records::user(user.clone())
 			.put(&counter(), value!({ "count": 1, "step": 2 }))
@@ -4567,7 +4571,7 @@ mod test {
 	/// The user's space is created by its first write, the upstream it follows
 	/// written beside it, and never by a read.
 	#[beet_core::test]
-	async fn creates_my_space_on_the_first_write() {
+	async fn creates_the_users_space_on_the_first_write() {
 		let user = tables();
 		let records = Records::user(user.clone()).with_upstream(upstream());
 		let held = async |store: &TableStore| {
@@ -4804,7 +4808,7 @@ mod test {
 	/// reset discards everything the user's space holds while the session and the
 	/// package's tables are left alone.
 	#[beet_core::test]
-	async fn resets_my_space() {
+	async fn resets_the_users_space() {
 		let (user, package) = (tables(), tables());
 		let visits = Nsid::parse("org.beet.beetmania.visits").unwrap();
 		let records = Records::user(user.clone())
@@ -4852,7 +4856,7 @@ mod test {
 	/// and the seed's mark reach the other, and a reset of one device reads
 	/// upstream's again by the next sync, writing nothing upstream.
 	#[beet_core::test]
-	async fn syncs_my_space_between_devices() {
+	async fn syncs_the_users_space_between_devices() {
 		let upstream = tables();
 		let device = |store: &TableStore| {
 			seeded(store, "plant").with_sync(upstream.clone())

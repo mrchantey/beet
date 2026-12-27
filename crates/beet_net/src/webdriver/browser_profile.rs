@@ -47,9 +47,23 @@ impl BrowserProfile {
 		};
 		for dir in entries.flatten().map(|entry| entry.path()) {
 			if Self::is_abandoned(&dir, opening).unwrap_or(false) {
-				fs_ext::remove(&dir).ok();
+				Self::remove(&dir).ok();
 			}
 		}
+	}
+
+	/// Remove the abandoned profile `dir`, its lock last, so one that fails
+	/// part way, ie as a browser outliving its process writes to it, is still
+	/// known as a profile.
+	fn remove(dir: &Path) -> Result {
+		for entry in std::fs::read_dir(dir)? {
+			let entry = entry?;
+			if entry.file_name() != Self::LOCK {
+				fs_ext::remove(entry.path())?;
+			}
+		}
+		fs_ext::remove(dir)?;
+		OK
 	}
 
 	/// Whether `dir` is a profile whose process is gone. A directory with no
@@ -89,6 +103,41 @@ mod test {
 		fs_ext::is_dir(&held).xpect_true();
 		fs_ext::is_dir(&abandoned).xpect_false();
 		fs_ext::is_dir(&other).xpect_true();
+	}
+
+	/// A profile that will not go yet is swept again, a browser's dangling
+	/// lock link among what goes.
+	#[cfg(unix)]
+	#[beet_core::test]
+	fn a_failed_removal_is_tried_again() {
+		use std::os::unix::fs::PermissionsExt;
+		let parent = TempDir::new().unwrap();
+		let profile = parent.path().join("profile");
+		let busy = profile.join("busy");
+		std::fs::create_dir_all(&busy).unwrap();
+		File::create(busy.join("file")).unwrap();
+		File::create(profile.join(BrowserProfile::LOCK)).unwrap();
+		std::os::unix::fs::symlink("gone", profile.join("SingletonLock"))
+			.unwrap();
+		let set_mode = |mode: u32| {
+			std::fs::set_permissions(
+				&busy,
+				std::fs::Permissions::from_mode(mode),
+			)
+			.unwrap();
+		};
+		set_mode(0o555);
+		// a process running as root removes it whatever its mode
+		let refused = std::fs::remove_file(busy.join("file")).is_err();
+		BrowserProfile::sweep(parent.as_ref(), Duration::ZERO);
+		fs_ext::exists(profile.join(BrowserProfile::LOCK))
+			.unwrap()
+			.xpect_eq(refused);
+		if refused {
+			set_mode(0o755);
+		}
+		BrowserProfile::sweep(parent.as_ref(), Duration::ZERO);
+		fs_ext::is_dir(&profile).xpect_false();
 	}
 
 	#[beet_core::test]
