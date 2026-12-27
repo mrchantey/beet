@@ -409,20 +409,18 @@ mod test {
 				8 => " ",
 				_ => "g",
 			};
-			buffer.set(
-				position,
-				Cell::new(symbol, VisualStyle {
-					foreground: (index % 3 > 0).then(|| color(index)),
-					background: (index % 4 > 0).then(|| color(index + 7)),
-					decoration_color: (index % 2 > 0).then(|| color(index + 3)),
-					decoration_line: line(index),
-					visibility: match index % 17 {
-						16 => Visibility::Hidden,
-						_ => Visibility::Visible,
-					},
-					..default()
-				}),
-			);
+			let style = VisualStyle {
+				foreground: (index % 3 > 0).then(|| color(index)),
+				background: (index % 4 > 0).then(|| color(index + 7)),
+				decoration_color: (index % 2 > 0).then(|| color(index + 3)),
+				decoration_line: line(index),
+				visibility: match index % 17 {
+					16 => Visibility::Hidden,
+					_ => Visibility::Visible,
+				},
+				..default()
+			};
+			buffer.set(position, Cell::new(symbol, style, Entity::PLACEHOLDER));
 		}
 		CellGrid::from_buffer(buffer)
 			.with_selection(Some((UVec2::new(5, 1), UVec2::new(3, 2))))
@@ -481,8 +479,10 @@ mod test {
 				for (column, ch) in ('一'..).take(14).enumerate() {
 					let position = UVec2::new(column as u32 * 2, 2);
 					let style = VisualStyle::default();
-					grid.buffer_mut()
-						.set(position, Cell::new(ch.to_string(), style));
+					grid.buffer_mut().set(
+						position,
+						Cell::new(ch.to_string(), style, Entity::PLACEHOLDER),
+					);
 				}
 				grid
 			};

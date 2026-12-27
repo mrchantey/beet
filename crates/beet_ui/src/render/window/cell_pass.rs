@@ -154,16 +154,16 @@ impl SheetNode {
 		for rows in
 			changed.chunk_by(|(before, _), (next, _)| before + 1 == *next)
 		{
-			let texels = rows
-				.iter()
-				.flat_map(|(_, cells)| *cells)
-				.flat_map(|cell| {
-					let place =
-						place(cell).map(|place| place.min / face.cell_size());
-					cell_texel(cell, place)
-				})
-				.flat_map(u32::to_le_bytes)
-				.collect::<Vec<_>>();
+			let mut texels = Vec::with_capacity(
+				rows.len() * width as usize * size_of::<[u32; 4]>(),
+			);
+			for cell in rows.iter().flat_map(|(_, cells)| *cells) {
+				let place =
+					place(cell).map(|place| place.min / face.cell_size());
+				for channel in cell_texel(cell, place) {
+					texels.extend_from_slice(&channel.to_le_bytes());
+				}
+			}
 			let first = rows[0].0 as u32;
 			let last = first + rows.len() as u32;
 			PixelTexture::write(
