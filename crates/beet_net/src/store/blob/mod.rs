@@ -30,6 +30,9 @@ pub use blob_sync::*;
 pub use blob_verify::*;
 #[cfg(any(test, feature = "testing"))]
 pub use counting_blob_store::*;
+// the suite every provider passes, a board's among them
+#[cfg(any(test, feature = "testing", feature = "testing_embedded"))]
+pub mod store_test;
 pub use in_memory_blob_store::*;
 pub use store_path::*;
 pub use store_replica::*;

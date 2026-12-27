@@ -235,7 +235,10 @@ page = ["std", "json", "bevy/keyboard"]
 webdriver = ["page", "tungstenite", "ureq", "dep:async-process"]
 # the async page matchers (`page.find(..)`, `xpect_text` etc), for consumer
 # test builds: pulls the beet_core matcher/panic machinery
-testing = ["beet_core/testing", "dep:async-lock", "async-lock?/std"]
+testing = ["std", "beet_core/testing", "dep:async-lock", "async-lock?/std"]
+# `store_test`, the suite every store provider passes, for a board's own provider:
+# the no_std counterpart of `testing`, see `beet_core`.
+testing_embedded = ["beet_core/testing_embedded"]
 # `PublicKeyPin::of_spki`: a public key hashed and written as a pin, all no_std,
 # for a TLS stack beside rustls (the esp's) to check the pin with.
 key_pin = ["dep:sha2", "dep:base64"]

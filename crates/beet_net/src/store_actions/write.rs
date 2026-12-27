@@ -2,7 +2,8 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// The props for writing bytes to a store.
-#[derive(Debug, Clone, Reflect, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Reflect)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct WriteBlobProps {
 	/// Path to write the blob to.
 	pub path: FwdPath,
@@ -23,7 +24,8 @@ pub async fn WriteBlob(cx: ActionContext<WriteBlobProps>) -> Result<()> {
 }
 
 /// The props for writing text to a store.
-#[derive(Debug, Clone, Reflect, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Reflect)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct WriteTextProps {
 	/// Path to write the text to.
 	pub path: FwdPath,

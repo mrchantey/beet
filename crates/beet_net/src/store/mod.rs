@@ -8,6 +8,7 @@
 //! - [`FsStore`]: Local filesystem storage, cross-platform via `fs_ext` (the deno
 //!   runner's fs globals back it on wasm)
 //! - [`LocalStorageStore`]: Browser localStorage (WASM only)
+//! - `FlashStore`: a microcontroller's own flash, in `beet_esp`
 //! - [`S3Store`]: AWS S3 storage, and any S3-compatible service ie R2
 //!   (requires `aws`)
 //! - [`DynamoStore`]: tables in AWS DynamoDB (requires `aws`)

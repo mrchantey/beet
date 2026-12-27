@@ -66,7 +66,8 @@ mod secrets;
 // programs kept running on a pseudoterminal with nothing showing them
 #[cfg(all(feature = "std", feature = "json"))]
 mod pty;
-#[cfg(feature = "std")]
+// reads and writes of the nearest store as actions, on any target
+#[cfg(feature = "action")]
 mod store_actions;
 #[cfg(feature = "vault")]
 mod vault;
@@ -181,7 +182,7 @@ pub mod prelude {
 	#[cfg(any(feature = "russh_server", feature = "russh_client"))]
 	pub use crate::ssh::*;
 	pub use crate::store::*;
-	#[cfg(feature = "std")]
+	#[cfg(feature = "action")]
 	pub use crate::store_actions::*;
 	#[cfg(feature = "std")]
 	pub use crate::tls::*;

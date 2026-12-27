@@ -2,7 +2,8 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// The props for listing blobs in a store subfolder.
-#[derive(Debug, Clone, Reflect, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Reflect)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ListBlobsProps {
 	/// Subfolder path to list relative to the store root.
 	pub path: FwdPath,
