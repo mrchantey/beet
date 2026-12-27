@@ -637,7 +637,7 @@ mod test {
 			rsx! { <main><a href="next">"next"</a><a href="https://example.org/">"away"</a></main> },
 		);
 		let main = element(app.world_mut(), "main");
-		let mut show = |app: &mut App, page: &str| {
+		let show = |app: &mut App, page: &str| {
 			app.world_mut().entity_mut(main).insert(FollowsLinks {
 				page: Url::coerce(page),
 			});
