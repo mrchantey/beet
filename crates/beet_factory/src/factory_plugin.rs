@@ -64,12 +64,15 @@ impl Plugin for FactoryPlugin {
 		.register_type::<SessionList>()
 		.register_type::<SessionDecisions>()
 		.register_type::<AnswerReview>()
+		.add_message::<RequestFrameAt>()
 		.add_observer(crate::decision::DecisionForm::on_submit)
 		.add_systems(
 			Update,
 			(
 				crate::runner_session::tend_sessions
 					.run_if(Self::every(RunnerSessions::TEND)),
+				RunnerSessions::keep_pace
+					.run_if(any_with_component::<RunnerSessions>),
 				(
 					crate::session_list::refresh_session_lists,
 					crate::decision::refresh_decisions,

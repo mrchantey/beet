@@ -121,6 +121,9 @@ const PROVIDER_SLUG: &str = "acp";
 /// How long a harness has to end a turn it was told to cancel, before it is
 /// replaced.
 const CANCEL_WAIT: Duration = Duration::from_secs(30);
+/// What a harness taking its turn again is prompted with, nobody having said
+/// anything since its own last word.
+const CARRY_ON: &str = "<system>Your turn was cut short, as what ran it stopped. A command you were running may or may not have finished. Carry on from where you were.</system>";
 
 impl AcpHarness {
 	/// A harness started as `command`.
@@ -199,7 +202,8 @@ impl AcpHarness {
 
 	/// What the thread holds since the agent at `caller` last answered in the
 	/// session, the whole of it, the agent's own words included, where the
-	/// session `is_new`, and what the turn writes into.
+	/// session `is_new`, then [`CARRY_ON`] where nobody has spoken since, and
+	/// what the turn writes into.
 	async fn prompt(
 		&self,
 		caller: &AsyncEntity,
@@ -217,10 +221,23 @@ impl AcpHarness {
 						.map(|(_, meta)| meta),
 				};
 				let shown = records.shown(..);
-				let prompt = records
-					.request_posts(&shown, &agent, stored)
+				let items = records.request_posts(&shown, &agent, stored);
+				// a join's note is nobody's word
+				let is_answered = items
+					.iter()
+					.rev()
+					.find_map(|item| match item {
+						ModelPost::Post(post) => {
+							(post.actor_id() != &agent).xsome()
+						}
+						ModelPost::Call { .. } => true.xsome(),
+						ModelPost::Note(_) => None,
+					})
+					.unwrap_or(false);
+				let prompt = items
 					.into_iter()
 					.filter_map(|item| Self::prompt_text(&agent, item, is_new))
+					.chain((!is_answered).then(|| CARRY_ON.to_string()))
 					.map(ContentBlock::from)
 					.collect::<Vec<_>>();
 				(prompt, agent, thread.id(), records.read_through()).xok()

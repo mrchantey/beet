@@ -227,9 +227,10 @@ impl TurnGuard {
 			.await?
 	}
 
-	/// Remove the [`AgentTurn`] of `entity` and, when `interrupted`, close
-	/// each of its actor's posts in progress as interrupted and answer each
-	/// call of the turn left without an output.
+	/// Remove the [`AgentTurn`] of `entity`, its last word no longer
+	/// mid-turn, and, when `interrupted`, close each of its actor's posts in
+	/// progress as interrupted and answer each call of the turn left without
+	/// an output.
 	fn close_turn(
 		world: &mut World,
 		entity: Entity,
@@ -238,15 +239,21 @@ impl TurnGuard {
 		let Some(turn) = world.entity_mut(entity).take::<AgentTurn>() else {
 			return Ok(());
 		};
-		if !interrupted {
-			return Ok(());
-		}
 		world.with_state::<ThreadRecordsQuery, _>(|mut query| -> Result {
 			let actor = query.actor_id(entity)?;
 			let thread = query.thread_id(entity)?;
-			query
-				.records_mut(entity)?
-				.close_interrupted(&actor, thread, turn.since);
+			// read first, so a turn leaving nothing to close changes nothing
+			let is_mid_turn = query.records(entity)?.is_mid_turn(&actor);
+			if !interrupted && !is_mid_turn {
+				return Ok(());
+			}
+			let mut records = query.records_mut(entity)?;
+			if is_mid_turn {
+				records.end_turn();
+			}
+			if interrupted {
+				records.close_interrupted(&actor, thread, turn.since);
+			}
 			Ok(())
 		})
 	}
