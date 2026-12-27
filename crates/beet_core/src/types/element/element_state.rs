@@ -20,7 +20,7 @@ pub enum ElementState {
 	/// It is a link whose target is the one in view, a scroll marker of a
 	/// box declaring `scroll-target-group`, ie the table of contents entry of
 	/// the section being read.
-	InView,
+	TargetCurrent,
 	/// A state named by its user.
 	Custom(SmolStr),
 }

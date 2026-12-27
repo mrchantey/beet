@@ -3,12 +3,12 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 /// A folder of sources on disk, each file by its path within it.
-pub(super) struct SourceFolder {
+pub(super) struct SourceTree {
 	/// Where it is, absolute.
 	pub root: PathBuf,
 }
 
-impl SourceFolder {
+impl SourceTree {
 	/// ## Errors
 	/// Errors with a `400` where `path` is no folder.
 	pub fn open(path: &SmolPath) -> Result<Self> {
@@ -70,7 +70,6 @@ impl SourceFolder {
 			let names = |paths: Vec<PathBuf>| {
 				paths
 					.into_iter()
-					.filter(|path| !fs_ext::is_symlink(path))
 					.filter_map(|path| {
 						path.file_name()?
 							.to_string_lossy()
@@ -80,15 +79,24 @@ impl SourceFolder {
 					.collect::<Vec<_>>()
 			};
 			let path = self.root.join(&folder);
+			let read = |files: bool| {
+				ReadDir {
+					files,
+					dirs: !files,
+					follow_symlinks: false,
+					..default()
+				}
+				.read(&path)
+			};
 			files.extend(
-				names(ReadDir::files(&path)?)
+				names(read(true)?)
 					.into_iter()
 					.filter(|file| *file != ".git" && !is_ignored(file, false)),
 			);
-			let beneath = names(ReadDir::dirs(&path)?)
+			let beneath = names(read(false)?)
 				.into_iter()
 				.filter(|inner| {
-					inner.rsplit('/').next() != Some(".git")
+					SmolPath::new(inner).file_name() != Some(".git")
 						&& !is_ignored(inner, true)
 				})
 				.collect::<Vec<_>>();
@@ -103,14 +111,14 @@ impl SourceFolder {
 /// The crate and module each file belongs to, by the manifests of both sides,
 /// a file gone from one still in the crate it was in.
 pub(super) struct SourceCrates<'a> {
-	before: &'a SourceFolder,
-	after: &'a SourceFolder,
+	before: &'a SourceTree,
+	after: &'a SourceTree,
 	/// The crate at or above each folder asked: its own folder and its name.
 	crates: HashMap<String, Option<(String, SmolStr)>>,
 }
 
 impl<'a> SourceCrates<'a> {
-	pub fn new(before: &'a SourceFolder, after: &'a SourceFolder) -> Self {
+	pub fn new(before: &'a SourceTree, after: &'a SourceTree) -> Self {
 		Self {
 			before,
 			after,
@@ -121,7 +129,7 @@ impl<'a> SourceCrates<'a> {
 	/// The module the file at `path` is, ie `beet_core::utils::diff_ext`, a
 	/// file outside its crate's `src` the crate's name and its own path.
 	pub fn module(&mut self, path: &str) -> SmolStr {
-		let Some((folder, name)) = self.crate_of(parent(path)) else {
+		let Some((folder, name)) = self.crate_of(parent(path).as_str()) else {
 			return path.into();
 		};
 		let inner = beneath(path, &folder);
@@ -158,53 +166,68 @@ impl<'a> SourceCrates<'a> {
 		.xsome()
 	}
 
-	/// Whether the file at `path` of `side` is built for tests alone: a target
-	/// of its crate's `tests` or `benches`, or a module declared for them, at
-	/// any depth.
-	pub fn is_among_tests(&mut self, side: &SourceFolder, path: &str) -> bool {
+	/// The conditions the file at `path` of `side` is built under, outermost
+	/// first, by what declares it a module and each module above it, and
+	/// whether it is built for tests alone, as a target of its crate's `tests`
+	/// or `benches` is too.
+	pub fn conditions(
+		&mut self,
+		side: &SourceTree,
+		path: &str,
+	) -> (Vec<SmolStr>, bool) {
 		let folder = self
-			.crate_of(parent(path))
+			.crate_of(parent(path).as_str())
 			.map(|(folder, _)| folder)
 			.unwrap_or_default();
 		let inner = beneath(path, &folder);
-		if matches!(inner.split('/').next(), Some("tests" | "benches")) {
-			return true;
-		}
+		let mut among_tests =
+			matches!(inner.split('/').next(), Some("tests" | "benches"));
+		let mut conditions = Vec::new();
 		let mut module = path.trim_end_matches(".rs").to_string();
-		loop {
+		while module != folder {
 			let above = parent(&module).to_string();
 			if above.is_empty() {
-				return false;
+				break;
 			}
-			let name = module.rsplit('/').next().unwrap_or(&module);
+			let name = SmolPath::new(&module);
+			let name = name.file_name().unwrap_or_default();
 			if name != "mod" {
-				let is_declared = [
-					format!("{above}.rs"),
-					format!("{above}/mod.rs"),
-					format!("{above}/lib.rs"),
-					format!("{above}/main.rs"),
-				]
-				.iter()
-				.filter_map(|holder| side.read_text(holder))
-				// parsed only where it could declare it
-				.filter(|text| text.contains("test"))
-				.any(|text| {
-					RustParser::outline(&text).root.members.iter().any(|item| {
-						item.symbol.kind == SymbolKind::Module
-							&& item.symbol.name == name
-							&& item.symbol.among_tests
-							&& item.body.is_none()
-					})
-				});
-				if is_declared {
-					return true;
+				let declared = Self::declarations(side, &above, name);
+				among_tests |= !declared.is_empty()
+					&& declared.iter().all(|symbol| symbol.among_tests);
+				// declared twice, it is under neither's condition alone
+				if let [symbol] = declared.as_slice() {
+					conditions.splice(0..0, symbol.cfg.iter().cloned());
 				}
-			}
-			if above == folder {
-				return false;
 			}
 			module = above;
 		}
+		(conditions, among_tests)
+	}
+
+	/// Each `mod <name>;` in the files that may declare a module of the folder
+	/// `above`.
+	fn declarations(side: &SourceTree, above: &str, name: &str) -> Vec<Symbol> {
+		[
+			format!("{above}.rs"),
+			format!("{above}/mod.rs"),
+			format!("{above}/lib.rs"),
+			format!("{above}/main.rs"),
+		]
+		.iter()
+		.filter_map(|holder| side.read_text(holder))
+		// parsed only where it declares it under some condition
+		.filter(|text| {
+			text.contains("cfg") && text.contains(&format!("mod {name};"))
+		})
+		.flat_map(|text| RustParser::outline(&text).root.members)
+		.filter(|item| {
+			item.symbol.kind == SymbolKind::Module
+				&& item.symbol.name == name
+				&& item.body.is_none()
+		})
+		.map(|item| item.symbol)
+		.collect()
 	}
 
 	/// The nearest crate at or above `folder`: its own folder and its name.
@@ -223,7 +246,7 @@ impl<'a> SourceCrates<'a> {
 		let found = match name {
 			Some(name) => Some((folder.to_string(), name)),
 			None if folder.is_empty() => None,
-			None => self.crate_of(parent(folder)),
+			None => self.crate_of(parent(folder).as_str()),
 		};
 		self.crates.insert(folder.to_string(), found.clone());
 		found
@@ -232,26 +255,21 @@ impl<'a> SourceCrates<'a> {
 
 /// The name in the `[package]` table of a `Cargo.toml`, as source writes it.
 fn package_name(manifest: &str) -> Option<SmolStr> {
-	manifest
-		.lines()
-		.map(str::trim)
-		.skip_while(|line| *line != "[package]")
-		.skip(1)
-		.take_while(|line| !line.starts_with('['))
-		.find_map(|line| {
-			line.strip_prefix("name")?
-				.trim_start()
-				.strip_prefix('=')?
-				.trim()
-				.split('"')
-				.nth(1)
-		})
-		.map(|name| name.replace('-', "_").into())
+	MediaType::Toml
+		.deserialize::<Value>(manifest.as_bytes())
+		.ok()?
+		.get("package")?
+		.get("name")?
+		.as_str()
+		.ok()?
+		.replace('-', "_")
+		.xmap(SmolStr::from)
+		.xsome()
 }
 
 /// The folder holding `path`, empty for the root.
-fn parent(path: &str) -> &str {
-	path.rsplit_once('/').map_or("", |(folder, _)| folder)
+fn parent(path: &str) -> SmolPath {
+	SmolPath::new(path).parent().unwrap_or_default()
 }
 
 /// `path` from within `folder`, which holds it.

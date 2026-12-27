@@ -64,7 +64,7 @@ impl Plugin for FactoryPlugin {
 		.register_type::<SessionList>()
 		.register_type::<SessionDecisions>()
 		.register_type::<AnswerReview>()
-		.add_observer(crate::decision::DecisionForm::on_submit)
+		.add_observer(crate::decision::ReviewDecisions::on_submit)
 		.add_systems(
 			Update,
 			(

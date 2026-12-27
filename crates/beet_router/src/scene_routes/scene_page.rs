@@ -100,6 +100,16 @@ impl ScenePage {
 		// each page's load set is held before it builds, so its instances
 		// build with it, under the request's context
 		let mut prefabs = Vec::with_capacity(documents.len());
+		// what says nothing of itself is headed by its file's name
+		let headings = documents
+			.iter()
+			.map(|document| {
+				document
+					.file_name()
+					.filter(|_| super::routes_folder::is_attachment(document))
+					.map(SmolStr::from)
+			})
+			.collect::<Vec<_>>();
 		for document in documents {
 			prefabs.push(
 				linked
@@ -135,7 +145,15 @@ impl ScenePage {
 							)?;
 						}
 						Err(prefabs) => {
-							for prefab in prefabs {
+							for (prefab, heading) in
+								prefabs.into_iter().zip(headings)
+							{
+								if let Some(heading) = heading {
+									world.spawn((
+										ChildOf(content),
+										rsx! { <h2>{heading}</h2> },
+									));
+								}
 								world
 									.spawn((
 										ChildOf(content),

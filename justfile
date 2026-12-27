@@ -410,14 +410,13 @@ _wasm-test := "CARGO_PROFILE_TEST_STRIP=debuginfo cargo test --target wasm32-unk
 # Cloudflare Workers runtime and hangs under the Deno wasm test runner. Excludes
 # `sqlite`, which gets `test-wasm-sqlite` below instead: it cannot share a wasm
 # binary with `quickjs` while `rusqlite` pins `sqlite-wasm-rs` 0.5 (see there).
-# Excludes `rust`, which needs a rustflag of its own (`test-wasm-rust`).
 # Every other feature is enabled, `testing_embedded` included — its `linkme`
 # slice is cfg'd out on wasm, so the feature is inert there rather than
 # unbuildable.
 _test-pkgs-wasm pkgs *args:
 	#!/usr/bin/env bash
 	set -euo pipefail
-	feats=$(just _core-features "{{ pkgs }}" "cloudflare|sqlite|rust")
+	feats=$(just _core-features "{{ pkgs }}" "cloudflare|sqlite")
 	crates=$(printf -- "-p %s " {{ pkgs }})
 	{{ _wasm-test }} $crates --lib $feats {{ args }} $(just _binary-args {{ args }})
 
@@ -434,14 +433,6 @@ _test-pkgs-wasm pkgs *args:
 test-wasm-sqlite *args:
 	{{ _wasm-test }} -p beet_net --lib \
 		--features beet_net/std,beet_net/json,beet_net/sqlite {{ args }} -- {{ test-threads }}
-
-# `RustParser` on wasm, which nothing ships. `ra_ap_syntax` drops a parsed file on
-# a thread unless `no_salsa_async_drops` is set, and set for the workspace it would
-# build every wasm crate again, so only this run holds it, joined to the declared
-# `rustflags` as a `RUSTFLAGS` env would not be.
-test-wasm-rust *args:
-	{{ _wasm-test }} --config "target.wasm32-unknown-unknown.rustflags=['--cfg', 'no_salsa_async_drops']" \
-		-p beet_scene --lib --features rust {{ args }} -- --include '*formats/rust*'
 
 # The atproto suites that talk to the network: unauthenticated reads of real
 # accounts, and writes to the test org `beet_net`'s `atproto` module docs set

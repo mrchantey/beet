@@ -120,6 +120,51 @@ pub fn natural_cmp(a: &str, b: &str) -> core::cmp::Ordering {
 	}
 }
 
+/// `text` with each link to a symbol or to no web page as its text, its
+/// target meaning nothing outside the docs it was written in.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// str_ext::unlinked("A [`Beet`](super::Beet) of [the web](https://beet.org)")
+/// 	.xpect_eq("A `Beet` of [the web](https://beet.org)");
+/// ```
+pub fn unlinked(text: &str) -> alloc::string::String {
+	let mut out = alloc::string::String::new();
+	let mut rest = text;
+	while let Some(open) = rest.find('[') {
+		out.push_str(&rest[..open]);
+		rest = &rest[open..];
+		let Some(close) = rest.find(']') else { break };
+		let (label, after) = (&rest[1..close], &rest[close + 1..]);
+		// what the label names, in brackets of either kind
+		let target = match after.chars().next() {
+			Some('(') => after.find(')'),
+			Some('[') => after.find(']'),
+			_ => None,
+		}
+		.map(|end| &after[..=end]);
+		let is_code =
+			label.len() > 2 && label.starts_with('`') && label.ends_with('`');
+		let is_local = target.is_some_and(|target| {
+			target.starts_with('(')
+				&& !target.starts_with("(http:")
+				&& !target.starts_with("(https:")
+		});
+		match is_code || is_local {
+			true => {
+				out.push_str(label);
+				rest = &after[target.map_or(0, str::len)..];
+			}
+			false => {
+				out.push('[');
+				rest = &rest[1..];
+			}
+		}
+	}
+	out.push_str(rest);
+	out
+}
+
 /// A doc comment as reflection holds it, ie `" One line.\n Two."`, as its
 /// author wrote it: the one space each `///` line keeps after the slashes
 /// removed, and the whole trimmed, so a markdown render reads it as prose.

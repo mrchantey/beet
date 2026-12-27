@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use beet_router::prelude::*;
 use beet_ui::prelude::*;
+use core::ops::Range;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -167,29 +168,28 @@ impl Decision {
 	/// section added at its end where it has none, every other line kept, ie
 	/// an approval's `merge` under `## Approval`.
 	pub fn write_section(reply: &str, heading: &str, text: &str) -> String {
-		let mut lines = reply.lines().map(str::to_string).collect::<Vec<_>>();
-		let heading = format!("## {heading}");
-		let start = match lines.iter().position(|line| line.trim() == heading) {
-			Some(heading) => heading + 1,
-			None => {
-				if lines.last().is_some_and(|line| !line.is_empty()) {
-					lines.push(String::new());
-				}
-				lines.push(heading);
-				lines.len()
-			}
-		};
-		let end = lines[start..]
-			.iter()
-			.position(|line| line.starts_with("## "))
-			.map_or(lines.len(), |end| start + end);
-		let mut body = vec![String::new()];
-		body.extend(text.trim().lines().map(str::to_string));
-		if end < lines.len() {
-			body.push(String::new());
+		let (reply, section) = Self::open_section(reply, heading);
+		let (before, after) = (&reply[..section.start], &reply[section.end..]);
+		let gap = if after.is_empty() { "" } else { "\n" };
+		format!("{before}\n{}\n{gap}{after}", text.trim())
+	}
+
+	/// `reply` with a section `heading`, added at its end where it has none,
+	/// and where that section's body is.
+	fn open_section(reply: &str, heading: &str) -> (String, Range<usize>) {
+		let mut reply = reply.to_string();
+		if !reply.is_empty() && !reply.ends_with('\n') {
+			reply.push('\n');
 		}
-		lines.splice(start..end, body);
-		lines.join("\n") + "\n"
+		let section =
+			PlanIndex::section_range(&reply, heading).unwrap_or_else(|| {
+				if !reply.is_empty() && !reply.ends_with("\n\n") {
+					reply.push('\n');
+				}
+				reply.push_str(&format!("## {heading}\n"));
+				reply.len()..reply.len()
+			});
+		(reply, section)
 	}
 
 	/// `reply` answering the decision `number` with the option `letter`, a
@@ -210,50 +210,34 @@ impl Decision {
 			}
 			None => format!("{number}. {letter})"),
 		};
-		let mut lines = reply.lines().map(str::to_string).collect::<Vec<_>>();
-		let heading = format!("## {}", Self::SECTION);
-		let start = match lines.iter().position(|line| line.trim() == heading) {
-			Some(heading) => heading + 1,
-			None => {
-				if lines.last().is_some_and(|line| !line.is_empty()) {
-					lines.push(String::new());
-				}
-				lines.push(heading);
-				lines.len()
-			}
-		};
-		let end = lines[start..]
-			.iter()
-			.position(|line| line.starts_with("## "))
-			.map_or(lines.len(), |end| start + end);
-		let held = (start..end).find_map(|index| {
-			numbered(&lines[index])
+		let (reply, section) = Self::open_section(reply, Self::SECTION);
+		let (before, after) = (&reply[..section.start], &reply[section.end..]);
+		let mut lines = reply[section]
+			.lines()
+			.map(str::to_string)
+			.collect::<Vec<_>>();
+		let held = lines.iter().enumerate().find_map(|(index, line)| {
+			numbered(line)
 				.map(|(held, _)| (index, held))
 				.filter(|(_, held)| *held >= number)
 		});
 		match held {
 			Some((index, held)) if held == number => lines[index] = answer,
 			Some((index, _)) => lines.insert(index, answer),
+			// after the last answer, a blank line under the heading
 			None => {
-				// after the last answer, a blank line under the heading
-				let last = (start..end)
-					.rev()
-					.find(|index| !lines[*index].trim().is_empty());
-				match last {
+				match lines.iter().rposition(|line| !line.trim().is_empty()) {
 					Some(last) => lines.insert(last + 1, answer),
 					None => {
-						let rest = lines.split_off(end);
-						lines.truncate(start);
-						lines.extend([String::new(), answer]);
-						if !rest.is_empty() {
+						lines = vec![String::new(), answer];
+						if !after.is_empty() {
 							lines.push(String::new());
 						}
-						lines.extend(rest);
 					}
 				}
 			}
 		}
-		lines.join("\n") + "\n"
+		format!("{before}{}\n{after}", lines.join("\n"))
 	}
 }
 
@@ -290,6 +274,8 @@ pub struct OpenReview {
 impl OpenReview {
 	/// The heading of a reply's approval, under which `merge` approves.
 	pub const APPROVAL: &'static str = "Approval";
+	/// The section holding what the operator says of the whole review.
+	pub const NOTE: &'static str = "Note";
 
 	/// The open review of `plan` under `factory`, `None` where its newest
 	/// turn is a reply or it has no review.
@@ -338,13 +324,6 @@ impl OpenReview {
 		self.folder.join(format!("{}-reply.md", self.number + 1))
 	}
 
-	/// Whether any decision is answered in the reply so far.
-	pub fn is_answered(&self) -> bool {
-		self.decisions
-			.iter()
-			.any(|decision| decision.answer(&self.reply).is_some())
-	}
-
 	/// Answer the decision `number` with the option `letter` in the draft,
 	/// a `note` following it, everything else the draft holds kept.
 	///
@@ -380,19 +359,19 @@ impl OpenReview {
 		Ok(())
 	}
 
-	/// Write `text` as the whole of the draft's approval, ie `merge`,
-	/// everything else the draft holds kept.
+	/// Write `text` as the whole of the draft's section `heading`, ie `merge`
+	/// under [`Self::APPROVAL`], everything else the draft holds kept.
 	///
 	/// ## Errors
 	///
 	/// Errors when its reply is already submitted, and when the draft is not
 	/// written.
-	pub fn approve(&self, text: &str) -> Result {
+	pub fn write_section(&self, heading: &str, text: &str) -> Result {
 		self.refuse_submitted()?;
 		let reply = self.read_draft()?;
 		fs_ext::write(
 			self.draft(),
-			Decision::write_section(&reply, Self::APPROVAL, text),
+			Decision::write_section(&reply, heading, text),
 		)?;
 		Ok(())
 	}
@@ -461,7 +440,7 @@ impl SessionDecisions {
 		let plan = cx.parts().captures().joined("plan").ok_or_else(|| {
 			bevyhow!("`<SessionDecisions/>` sits on a route naming a `:plan`")
 		})?;
-		let form = DecisionForm {
+		let form = ReviewDecisions {
 			factory: world.with_state::<Query<&RunnerSessions>, _>(
 				|sessions| RunnerSessions::factory_of(&sessions),
 			)?,
@@ -470,13 +449,13 @@ impl SessionDecisions {
 			drawn: None,
 		};
 		world.entity_mut(entity).insert(form);
-		DecisionForm::refresh(world, entity)
+		ReviewDecisions::refresh(world, entity)
 	}
 }
 
 /// What a [`SessionDecisions`] shows, drawn again as the review changes.
 #[derive(Debug, Clone, Component)]
-pub(crate) struct DecisionForm {
+pub(crate) struct ReviewDecisions {
 	factory: PathBuf,
 	plan: SmolStr,
 	/// Whether a surface holds it, so its options are buttons.
@@ -485,7 +464,7 @@ pub(crate) struct DecisionForm {
 	drawn: Option<OpenReview>,
 }
 
-impl DecisionForm {
+impl ReviewDecisions {
 	/// Read the review of the form `entity` and draw it where it changed.
 	fn refresh(world: &mut World, entity: Entity) -> Result {
 		let Some(form) = world.get::<Self>(entity).cloned() else {
@@ -514,7 +493,7 @@ impl DecisionForm {
 		Ok(())
 	}
 
-	/// Observer: a form of a live [`DecisionForm`] submitted, answered as the
+	/// Observer: a form of a live [`ReviewDecisions`] submitted, answered as the
 	/// same form posted to [`AnswerReview`] is, then drawn again.
 	pub(crate) fn on_submit(ev: On<Submit>, mut commands: Commands) {
 		let form = ev.form;
@@ -529,7 +508,7 @@ impl DecisionForm {
 			}
 			let held =
 				world.get::<Self>(entity).cloned().unwrap_or_else(|| {
-					unreachable!("the ancestor found holds a `DecisionForm`")
+					unreachable!("the ancestor found holds a `ReviewDecisions`")
 				});
 			if !held.live {
 				return Ok(());
@@ -540,17 +519,17 @@ impl DecisionForm {
 	}
 }
 
-/// Draw each live [`DecisionForm`] whose review changed, ie in an editor or
+/// Draw each live [`ReviewDecisions`] whose review changed, ie in an editor or
 /// by a sync.
 pub(crate) fn refresh_decisions(world: &mut World) {
 	let forms = world
-		.query::<(Entity, &DecisionForm)>()
+		.query::<(Entity, &ReviewDecisions)>()
 		.iter(world)
 		.filter(|(_, form)| form.live)
 		.map(|(entity, _)| entity)
 		.collect::<Vec<_>>();
 	for form in forms {
-		if let Err(err) = DecisionForm::refresh(world, form) {
+		if let Err(err) = ReviewDecisions::refresh(world, form) {
 			warn!("a review's decisions were not read: {err}");
 		}
 	}
@@ -581,6 +560,19 @@ mod test {
 4. Not a decision.
 	- a) not an option
 "#;
+
+	/// REGRESSION: a heading within a fence was read as the section, so an
+	/// answer was written into the sample.
+	#[beet_core::test]
+	fn a_fenced_heading_is_no_section() {
+		let reply = "# Reply\n\n```md\n## Approval\n## Decisions\n```\n";
+		Decision::write_section(reply, OpenReview::APPROVAL, "merge")
+			.xpect_eq(format!("{reply}\n## Approval\n\nmerge\n"));
+		Decision::write_answer(reply, 1, 'a', None).xpect_eq(format!(
+			"{reply}\n## {}\n\n1. a)\n",
+			Decision::SECTION
+		));
+	}
 
 	#[beet_core::test]
 	fn parses_the_decisions() {
@@ -655,7 +647,6 @@ mod test {
 		review.answer(4, 'a', None).xpect_err();
 		review.answer(1, 'b', None).unwrap();
 		let review = OpenReview::find(&factory, "chat").unwrap().unwrap();
-		review.is_answered().xpect_true();
 		review.decisions[0]
 			.answer(&review.reply)
 			.xpect_eq(Some('b'));

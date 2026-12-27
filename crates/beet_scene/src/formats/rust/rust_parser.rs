@@ -6,14 +6,17 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use core::ops::Range;
+use ra_ap_parser::Edition;
+use ra_ap_parser::LexedStr;
+use ra_ap_parser::StrStep;
+use ra_ap_parser::TopEntryPoint;
 use ra_ap_syntax::AstNode;
-use ra_ap_syntax::Edition;
-use ra_ap_syntax::SourceFile;
 use ra_ap_syntax::SyntaxKind;
 use ra_ap_syntax::SyntaxNode;
 use ra_ap_syntax::TextRange;
 use ra_ap_syntax::TextSize;
 use ra_ap_syntax::ast;
+use rowan::GreenNodeBuilder;
 
 /// Reads Rust as a scene of its [`Symbol`]s, or as the [`SymbolOutline`]
 /// alone ([`Self::outline`]).
@@ -39,8 +42,7 @@ impl Installer for RustParser {
 impl RustParser {
 	/// The symbols of `source`.
 	pub fn outline(source: &str) -> SymbolOutline {
-		let parsed = SourceFile::parse(source, Edition::Edition2024);
-		let file = parsed.syntax_node();
+		let (file, has_errors) = Self::tree(source);
 		SymbolOutline {
 			root: OutlinedSymbol {
 				symbol: Symbol {
@@ -53,8 +55,30 @@ impl RustParser {
 				body: None,
 				members: Holder::default().items(&file),
 			},
-			has_errors: !parsed.errors().is_empty(),
+			has_errors,
 		}
+	}
+
+	/// The syntax tree of `source`, and whether the lexer or the parser met an
+	/// error in it.
+	///
+	/// The steps of `SourceFile::parse`, whose `Parse` is dropped on a thread
+	/// it spawns, which wasm cannot. It also validates what it parsed, which
+	/// finds more errors, ie a malformed literal, in the same tree.
+	fn tree(source: &str) -> (SyntaxNode, bool) {
+		let edition = Edition::Edition2024;
+		let lexed = LexedStr::new(edition, source);
+		let output = TopEntryPoint::SourceFile.parse(&lexed.to_input(edition));
+		let mut has_errors = lexed.errors().next().is_some();
+		let raw = |kind: SyntaxKind| rowan::SyntaxKind(kind.into());
+		let mut builder = GreenNodeBuilder::new();
+		lexed.intersperse_trivia(&output, &mut |step| match step {
+			StrStep::Token { kind, text } => builder.token(raw(kind), text),
+			StrStep::Enter { kind } => builder.start_node(raw(kind)),
+			StrStep::Exit => builder.finish_node(),
+			StrStep::Error { .. } => has_errors = true,
+		});
+		(SyntaxNode::new_root(builder.finish()), has_errors)
 	}
 }
 
@@ -237,7 +261,7 @@ impl Holder {
 			doc: docs(node, SyntaxKind::OUTER_DOC_COMMENT),
 			among_tests: self.among_tests
 				|| runs_as_test
-				|| conditions.iter().any(|cfg| needs_test(cfg)),
+				|| conditions.iter().any(|cfg| !may_be(cfg, true)),
 			runs_as_test,
 			cfg: self.cfg.iter().cloned().chain(conditions).collect(),
 			attributes,
@@ -372,16 +396,98 @@ fn is_test_attribute(attribute: &str) -> bool {
 		.is_some_and(|name| matches!(name.trim(), "test" | "bench"))
 }
 
-/// Whether the condition `cfg` names a test build.
-fn needs_test(cfg: &str) -> bool {
-	cfg.split(|letter: char| !letter.is_alphanumeric() && letter != '_')
-		.any(|word| word == "test")
+/// Whether the condition `cfg` may come out as `wanted` in a build that is no
+/// test's, any other option it names being on or off.
+fn may_be(cfg: &str, wanted: bool) -> bool {
+	let cfg = cfg.trim();
+	let list = |name: &str| {
+		cfg.strip_prefix(name)?
+			.trim_start()
+			.strip_prefix('(')?
+			.strip_suffix(')')
+			.map(conditions)
+	};
+	if let Some(parts) = list("not") {
+		parts.into_iter().all(|part| may_be(part, !wanted))
+	} else if let Some(parts) = list("all") {
+		match wanted {
+			true => parts.into_iter().all(|part| may_be(part, true)),
+			false => parts.into_iter().any(|part| may_be(part, false)),
+		}
+	} else if let Some(parts) = list("any") {
+		match wanted {
+			true => parts.into_iter().any(|part| may_be(part, true)),
+			false => parts.into_iter().all(|part| may_be(part, false)),
+		}
+	} else {
+		cfg != "test" || !wanted
+	}
+}
+
+/// The conditions `list` holds, split at each comma outside any bracket or
+/// string.
+fn conditions(list: &str) -> Vec<&str> {
+	let (mut depth, mut quoted) = (0, false);
+	list.split(move |letter: char| {
+		match letter {
+			'"' => quoted = !quoted,
+			'(' if !quoted => depth += 1,
+			')' if !quoted => depth -= 1,
+			_ => {}
+		}
+		letter == ',' && depth == 0 && !quoted
+	})
+	.filter(|part| !part.trim().is_empty())
+	.collect()
 }
 
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+
+	/// The tree is the one the library builds, natively, where it can.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	fn builds_the_librarys_tree() {
+		for source in [
+			include_str!("rust_parser.rs"),
+			"#!/usr/bin/env run\n//! docs\nfn main() { 1.max(2) }\n",
+			"struct Till { coins: \nfn ring( {",
+			"fn main() { \"unended }",
+			"",
+		] {
+			let parsed =
+				ra_ap_syntax::SourceFile::parse(source, Edition::Edition2024);
+			let (tree, has_errors) = RustParser::tree(source);
+			(*tree.green() == *parsed.syntax_node().green()).xpect_true();
+			has_errors.xpect_eq(!parsed.errors().is_empty());
+		}
+	}
+
+	/// REGRESSION: a condition naming tests was read as needing them, so what
+	/// is built for anything but a test was told as a test's.
+	#[beet_core::test]
+	fn tells_what_only_a_test_builds() {
+		for (cfg, among_tests) in [
+			("test", true),
+			("all(test, unix)", true),
+			("all(unix, any(test))", true),
+			("not(not(test))", true),
+			("not(any(not(test), unix))", true),
+			("not(test)", false),
+			("any(test, feature = \"std\")", false),
+			("not(all(test, unix))", false),
+			("feature = \"test\"", false),
+			("any(feature = \"a,(b\", test)", false),
+			("unix", false),
+		] {
+			symbols(&format!("#[cfg({cfg})] fn ring() {{}}"))[0]
+				.symbol
+				.among_tests
+				.xpect_eq(among_tests);
+		}
+	}
 
 	/// The symbols `source` holds at its top.
 	fn symbols(source: &str) -> Vec<OutlinedSymbol> {

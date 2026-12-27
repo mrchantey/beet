@@ -34,9 +34,9 @@ pub use mermaid::*;
 #[cfg(feature = "ooxml")]
 pub use ooxml::*;
 #[cfg(feature = "scene")]
-mod patch;
+mod unified_diff;
 #[cfg(feature = "scene")]
-pub use patch::*;
+pub use unified_diff::*;
 mod parse_plugin;
 pub use parse_plugin::*;
 #[cfg(all(feature = "syntax_highlighting", not(target_arch = "wasm32")))]
