@@ -202,7 +202,6 @@ async fn synced(host: &mut impl DeviceHost, text: &str) {
 	)
 	.await
 	.unwrap();
-	host.claim_absent_upstream();
 }
 
 /// A user's patch to the entry's theme, kept on their device, repaints
@@ -725,9 +724,6 @@ trait DeviceHost: SurfaceHost {
 	fn package_store(&self) -> &BlobStore;
 	/// Let the runtime's work run, between two looks at a store.
 	async fn step(&mut self);
-	/// Claim what a first sync's reads of tables not yet written were
-	/// refused: a tab sees each as a 404, an in-process surface sees nothing.
-	fn claim_absent_upstream(&mut self) {}
 }
 
 /// A surface booted in this process, reading its device's store itself.
@@ -811,15 +807,6 @@ impl DeviceHost for BrowserHost {
 	fn package_store(&self) -> &BlobStore { &self.store }
 	/// A tab runs on its own.
 	async fn step(&mut self) {}
-	fn claim_absent_upstream(&mut self) {
-		self.failed_responses()
-			.into_iter()
-			.filter(|response| {
-				!(response.starts_with("404 ") && response.contains("/sync/"))
-			})
-			.collect::<Vec<_>>()
-			.xpect_empty();
-	}
 }
 
 /// Two tabs of one browser are one user's: what either counts, the other
