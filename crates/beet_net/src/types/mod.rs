@@ -76,6 +76,10 @@ pub use route_params::*;
 mod mounted_routes;
 #[cfg(feature = "serde")]
 pub use mounted_routes::*;
+#[cfg(feature = "serde")]
+mod page_hosts;
+#[cfg(feature = "serde")]
+pub use page_hosts::*;
 mod request_inputs;
 pub use request_inputs::*;
 mod props_projection;

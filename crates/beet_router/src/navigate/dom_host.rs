@@ -86,6 +86,25 @@ pub(crate) struct TabHistory(
 );
 
 impl DomHost {
+	/// Load `url` in the tab, the page it shows and the runtime in it given up:
+	/// a navigation the tab's own policy cannot show ([`PagePolicy`]).
+	///
+	/// ## Errors
+	/// Errors outside a tab.
+	pub(crate) fn load(url: &Url) -> Result {
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				beet_core::exports::web_sys::window()
+					.ok_or_else(|| bevyhow!("no window"))?
+					.location()
+					.assign(&url.path_and_query())
+					.map_jserr()
+			} else {
+				bevybail!("no tab to load `{url}` in")
+			}
+		}
+	}
+
 	/// Replace the tab's address with `url`, its history entry with it,
 	/// loading nothing: a [`RecordParams`]'s edit, where a navigation pushes.
 	///

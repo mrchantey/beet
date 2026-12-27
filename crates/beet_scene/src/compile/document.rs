@@ -661,6 +661,7 @@ impl CompiledDocument {
 			};
 			let is_instance =
 				registration.type_id() == TypeId::of::<Instance>();
+			let holds = registration.data::<ReflectHoldChildren>().is_some();
 			let edge = SceneMetaHoist::edge_kind(registration, kind);
 			let reflected = keys.deserialize(registration, registry, value)?;
 			let field = reflected
@@ -691,6 +692,7 @@ impl CompiledDocument {
 					kind: edge,
 					instance: is_instance,
 					rendered: is_instance && !held,
+					held: holds,
 				});
 				Ok(())
 			};

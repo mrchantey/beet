@@ -115,7 +115,8 @@ impl Plugin for SitePlugin {
 		// the records so a build without `atproto` fails the comments
 		// island over to its fallback rather than swapping in nothing
 		#[cfg(feature = "dag_cbor")]
-		app.install_types::<(StandardSiteComments, StandardSiteReplyLink)>();
+		app.install_types::<(StandardSiteComments, StandardSiteReplyLink)>()
+			.register_type_data::<StandardSiteComments, ReflectReachesHosts>();
 		// the publish sequence's steps, which write to a public repo and fetch
 		// the live site; the route declaring them is gated on the same
 		// feature, so no build loads them inert

@@ -20,7 +20,7 @@ use beet_ui::prelude::*;
 /// ```
 #[action(exchange)]
 #[derive(Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ServesDocuments)]
 pub async fn ScenePage(
 	/// The document, a path in the package.
 	#[field]
@@ -42,7 +42,7 @@ pub async fn ScenePage(
 /// ```
 #[action(exchange)]
 #[derive(Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ServesDocuments)]
 pub async fn FolderPage(
 	/// The documents, paths in the package, in the order they read.
 	#[field]
@@ -51,6 +51,20 @@ pub async fn FolderPage(
 ) -> Result<PageRequest> {
 	let caller = cx.caller.clone();
 	ScenePage::serve(&caller, cx.take(), documents).await
+}
+
+impl ServesDocuments for ScenePage {
+	fn served(&self) -> ServedDocuments {
+		ServedDocuments::documents([self.document.clone().into()])
+	}
+}
+
+impl ServesDocuments for FolderPage {
+	fn served(&self) -> ServedDocuments {
+		ServedDocuments::documents(
+			self.documents.iter().cloned().map(DocPath::from),
+		)
+	}
 }
 
 impl FolderPage {

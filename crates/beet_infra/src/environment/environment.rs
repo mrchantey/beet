@@ -289,12 +289,11 @@ impl EnvironmentSpec {
 	/// reaches what the gateway enforces, which is this declaration.
 	pub fn refuse_unreachable_hosts(&self) -> Result {
 		match (&self.environment.network, &self.hosts) {
-			(Network::Closed, Some(hosts)) => AllowedHosts::default()
-				.with_ports(AllowedPorts(Vec::new()))
-				.refuse_beyond(hosts)
-				.map_err(|err| {
+			(Network::Closed, Some(hosts)) => {
+				AllowedHosts::default().refuse_beyond(hosts).map_err(|err| {
 					bevyhow!("environment {} is closed, yet {err}", self.name())
-				}),
+				})
+			}
 			_ => Ok(()),
 		}
 	}

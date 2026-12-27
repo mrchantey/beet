@@ -22,8 +22,6 @@
 use crate::prelude::*;
 #[cfg(feature = "serde")]
 use alloc::collections::BTreeMap;
-#[cfg(feature = "serde")]
-use alloc::collections::BTreeSet;
 use beet_core::prelude::*;
 
 /// What a document reads of the request: one param per input and each pinned
@@ -427,8 +425,29 @@ impl SceneMeta for RecordParams {
 #[cfg(feature = "serde")]
 impl PackageMeta for RequestInputs {
 	fn apply(cx: &mut PackageMetaContext) -> Result {
-		let types = cx.world.resource::<AppTypeRegistry>().clone();
-		let types = types.read();
+		let mut inputs = InputsFold::new(cx)?.fold_documents(cx)?;
+		inputs.retain(|_, read| !read.is_empty());
+		if !inputs.is_empty() {
+			cx.meta_mut::<Self>().0 = inputs;
+		}
+		Ok(())
+	}
+}
+
+/// The [`RenderFold`] of [`RequestInputs`], and what a document's own part is
+/// read with.
+#[cfg(feature = "serde")]
+struct InputsFold {
+	types: AppTypeRegistry,
+	/// The shape of every document and def id in reach.
+	schemas: SchemaRegistry,
+	/// The collections the package declares and the entry declaring them.
+	collections: Option<(FwdPath, Collections)>,
+}
+
+#[cfg(feature = "serde")]
+impl InputsFold {
+	fn new(cx: &PackageMetaContext) -> Result<Self> {
 		let mut schemas = SchemaRegistry::default();
 		cx.schema_defs.register(&mut schemas);
 		for (path, scene) in cx.scenes {
@@ -436,117 +455,91 @@ impl PackageMeta for RequestInputs {
 				schemas.insert_located(path.clone(), schema.schema);
 			}
 		}
-		let collections = cx
-			.carrying::<Collections>()?
-			.into_iter()
-			.next()
-			.map(|(entry, collections)| (entry.clone(), collections));
-		let mut fold = InputsFold {
+		Self {
+			types: cx.world.resource::<AppTypeRegistry>().clone(),
+			schemas,
+			collections: cx
+				.carrying::<Collections>()?
+				.into_iter()
+				.next()
+				.map(|(entry, collections)| (entry.clone(), collections)),
+		}
+		.xok()
+	}
+}
+
+#[cfg(feature = "serde")]
+impl RenderFold for InputsFold {
+	type Part = DocumentInputs;
+
+	/// The document's own request instances' and record params' inputs.
+	fn own_part(
+		&self,
+		cx: &PackageMetaContext,
+		path: &FwdPath,
+		scene: &EntityBodyRecord,
+	) -> Result<DocumentInputs> {
+		let types = self.types.read();
+		let part = OwnInputs {
 			cx,
-			resolver: SchemaResolver::new(&schemas, &types),
-			collections,
-			folded: default(),
-			visiting: default(),
+			resolver: SchemaResolver::new(&self.schemas, &types),
+			collections: self.collections.as_ref(),
 		};
-		let mut inputs = BTreeMap::new();
-		for document in fold.cx.documents {
-			let read = fold.of(document)?;
-			if !read.is_empty() {
-				inputs.insert(document.clone(), read);
-			}
-		}
-		if !inputs.is_empty() {
-			fold.cx.meta_mut::<Self>().0 = inputs;
-		}
-		Ok(())
-	}
-}
-
-/// Each document's inputs, folded once through what it renders.
-#[cfg(feature = "serde")]
-struct InputsFold<'a, 'w> {
-	cx: &'a mut PackageMetaContext<'w>,
-	resolver: SchemaResolver<'a>,
-	/// The collections the package declares and the entry declaring them.
-	collections: Option<(FwdPath, Collections)>,
-	/// Each document folded so far.
-	folded: BTreeMap<FwdPath, DocumentInputs>,
-	/// The documents being folded, so a cycle ends.
-	visiting: BTreeSet<FwdPath>,
-}
-
-#[cfg(feature = "serde")]
-impl InputsFold<'_, '_> {
-	/// What the document at `path` reads as it renders: a dependency's as its
-	/// own record says, any other's its own request instances' and each
-	/// rendered document's.
-	fn of(&mut self, path: &FwdPath) -> Result<DocumentInputs> {
-		if let Some(folded) = self.folded.get(path) {
-			return folded.clone().xok();
-		}
-		if !self.visiting.insert(path.clone()) {
-			return DocumentInputs::default().xok();
-		}
-		let folded = match self.cx.dependency(path) {
-			Some(dependency) => dependency
-				.meta::<RequestInputs>()?
-				.and_then(|inputs| inputs.get(&dependency.file).cloned())
-				.unwrap_or_default(),
-			None => self.own(path)?,
-		};
-		self.visiting.remove(path);
-		self.folded.insert(path.clone(), folded.clone());
-		folded.xok()
-	}
-
-	/// The inputs of this package's document at `path`: its own request
-	/// instances', then each document it renders.
-	fn own(&mut self, path: &FwdPath) -> Result<DocumentInputs> {
-		let Some(scene) = self.cx.scenes.get(path) else {
-			return DocumentInputs::default().xok();
-		};
+		let mut inputs = DocumentInputs::default();
 		let instances =
 			scene.try_get::<RequestInstances>()?.unwrap_or_default();
-		let rendered = scene
-			.try_get::<Imports>()?
-			.unwrap_or_default()
-			.0
-			.into_iter()
-			.filter(|(_, edge)| edge.instance && edge.rendered)
-			.map(|(target, _)| target)
-			.collect::<Vec<_>>();
-		let mut inputs = DocumentInputs::default();
 		for instance in instances.0 {
 			let label = format!(
 				"{path} at `{}`: <Instance document=\"{}\" {{RequestProps}}>",
 				instance.key, instance.document
 			);
-			let read = self
+			inputs = part
 				.instance_inputs(&instance)
-				.map_err(|err| bevyhow!("{label}: {err}"))?;
-			inputs = inputs
-				.with(read)
+				.and_then(|read| inputs.with(read))
 				.map_err(|err| bevyhow!("{label}: {err}"))?;
 		}
 		let sites = scene.try_get::<RecordParamsSites>()?.unwrap_or_default();
 		for site in sites.0 {
 			let label = format!("{path} at `{}`: {{RecordParams}}", site.key);
-			let read = self
+			inputs = part
 				.site_inputs(&site)
+				.and_then(|read| inputs.with(read))
 				.map_err(|err| bevyhow!("{label}: {err}"))?;
-			inputs = inputs
-				.with(read)
-				.map_err(|err| bevyhow!("{label}: {err}"))?;
-		}
-		for target in rendered {
-			let read = self.of(&target)?;
-			inputs = inputs.with(read).map_err(|err| {
-				bevyhow!("{path}, rendering `{target}`: {err}")
-			})?;
 		}
 		inputs.xok()
 	}
 
+	fn dependency_part(
+		&self,
+		dependency: &DependencyDocument,
+		_path: &FwdPath,
+	) -> Result<DocumentInputs> {
+		dependency
+			.meta::<RequestInputs>()?
+			.and_then(|inputs| inputs.get(&dependency.file).cloned())
+			.unwrap_or_default()
+			.xok()
+	}
+
+	fn merge(
+		&self,
+		part: DocumentInputs,
+		rendered: DocumentInputs,
+	) -> Result<DocumentInputs> {
+		part.with(rendered)
+	}
+}
+
+/// What one document reads of the request itself.
+#[cfg(feature = "serde")]
+struct OwnInputs<'a, 'w> {
+	cx: &'a PackageMetaContext<'w>,
+	resolver: SchemaResolver<'a>,
+	collections: Option<&'a (FwdPath, Collections)>,
+}
+
+#[cfg(feature = "serde")]
+impl OwnInputs<'_, '_> {
 	/// What one instance reads: its adapter's projection of the schema of the
 	/// document it instances.
 	fn instance_inputs(
@@ -585,7 +578,6 @@ impl InputsFold<'_, '_> {
 			RecordParamsShape::Collection(name) => {
 				let (entry, decl) = self
 					.collections
-					.as_ref()
 					.and_then(|(entry, collections)| {
 						collections.get(name).map(|decl| (entry, decl))
 					})

@@ -5,8 +5,8 @@
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
 
-/// The hosts an environment reaches, each matched by a [`HostPattern`], on
-/// the ports of its [`AllowedPorts`], `443` alone by default.
+/// The hosts an environment reaches, each an [`AllowedHost`] rule naming the
+/// one port it opens, `443` where it names none.
 ///
 /// A component, so any environment's entity declares it: a device behind a
 /// proxy, the runtime on it, a page it shows. What an environment reaches is
@@ -17,52 +17,54 @@ use bevy::ecs::system::SystemParam;
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
-/// let hosts = AllowedHosts::new([HostPattern::new("*.example.org")]);
-/// hosts.allows_host("www.example.org").xpect_true();
-/// hosts.allows_host("example.org").xpect_false();
+/// let hosts = AllowedHosts::new([
+/// 	AllowedHost::new("*.example.org"),
+/// 	AllowedHost::new("example.com:8443"),
+/// ]);
+/// hosts.allows("www.example.org", 443).xpect_true();
+/// hosts.allows("example.org", 443).xpect_false();
+/// hosts.allows("example.com", 8443).xpect_true();
+/// hosts.allows("example.com", 443).xpect_false();
 /// ```
-#[derive(
-	Debug, Default, Clone, PartialEq, Eq, Component, Reflect, Get, SetWith,
-)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect, Get)]
 #[reflect(Component, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct AllowedHosts {
 	/// The hosts it reaches.
-	#[set_with(skip)]
-	hosts: Vec<HostPattern>,
-	/// The ports it reaches on any of them.
-	ports: AllowedPorts,
+	hosts: Vec<AllowedHost>,
 }
 
 impl AllowedHosts {
-	/// Allow `hosts` on port `443` alone.
-	pub fn new(hosts: impl IntoIterator<Item = HostPattern>) -> Self {
+	/// Allow `hosts`.
+	pub fn new(hosts: impl IntoIterator<Item = AllowedHost>) -> Self {
 		Self {
 			hosts: hosts.into_iter().collect(),
-			ports: AllowedPorts::default(),
 		}
 	}
 
-	/// Allow the comma separated `list` on port `443` alone, the form a
-	/// setting carries, ie a board's `ALLOWED_HOSTS` ([`host_list`](Self::host_list)).
+	/// Allow the comma separated `list`, the form a setting carries, ie a
+	/// board's `ALLOWED_HOSTS` ([`host_list`](Self::host_list)).
 	///
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// let hosts = AllowedHosts::parse_list("example.org, *.example.com").unwrap();
-	/// hosts.allows_host("www.example.com").xpect_true();
-	/// hosts.host_list().xpect_eq("example.org,*.example.com");
+	/// let hosts =
+	/// 	AllowedHosts::parse_list("example.org, *.example.com:8443").unwrap();
+	/// hosts.allows("www.example.com", 8443).xpect_true();
+	/// hosts.host_list().xpect_eq("example.org,*.example.com:8443");
 	/// ```
 	///
 	/// ## Errors
 	///
-	/// Errors on a malformed pattern, and where `list` names no host, so a
+	/// Errors on a malformed rule, and where `list` names no host, so a
 	/// gateway never serves a list it misread.
 	pub fn parse_list(list: &str) -> Result<Self> {
 		let hosts = list
 			.split(',')
 			.map(str::trim)
 			.filter(|host| !host.is_empty())
-			.map(HostPattern::parse)
+			.map(AllowedHost::parse)
 			.collect::<Result<Vec<_>>>()?;
 		if hosts.is_empty() {
 			bevybail!("the host list `{list}` names no host");
@@ -71,87 +73,167 @@ impl AllowedHosts {
 	}
 
 	/// The hosts as a comma separated list, the form
-	/// [`parse_list`](Self::parse_list) reads, ports aside.
+	/// [`parse_list`](Self::parse_list) reads.
 	pub fn host_list(&self) -> String {
 		self.hosts
 			.iter()
-			.map(HostPattern::as_str)
+			.map(AllowedHost::as_str)
 			.collect::<Vec<_>>()
 			.join(",")
 	}
 
-	/// Whether a rule matches `host`.
-	pub fn allows_host(&self, host: &str) -> bool {
-		self.hosts.iter().any(|pattern| pattern.matches(host))
+	/// Whether a rule allows `host` on `port`.
+	pub fn allows(&self, host: &str, port: u16) -> bool {
+		self.hosts
+			.iter()
+			.any(|rule| rule.port() == port && rule.host().matches(host))
 	}
 
-	/// Adds every host and port `other` reaches that this lacks.
+	/// Whether all that `inner` allows, a rule here allows too.
+	pub fn covers(&self, inner: &AllowedHost) -> bool {
+		self.hosts.iter().any(|rule| rule.covers(inner))
+	}
+
+	/// Adds every rule of `other` that this lacks.
 	pub fn extend(&mut self, other: &AllowedHosts) {
-		for pattern in other.hosts.iter() {
-			if !self.hosts.contains(pattern) {
-				self.hosts.push(pattern.clone());
-			}
-		}
-		for port in other.ports.iter() {
-			if !self.ports.contains(port) {
-				self.ports.0.push(*port);
+		for rule in &other.hosts {
+			if !self.hosts.contains(rule) {
+				self.hosts.push(rule.clone());
 			}
 		}
 	}
 
 	/// Refuses `inner` where it reaches beyond these rules, naming each
-	/// host and port they lack, as an outer gateway refuses a declaration
-	/// written after it was provisioned.
+	/// rule they lack, as an outer gateway refuses a declaration written
+	/// after it was provisioned.
 	///
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// let outer = AllowedHosts::new([HostPattern::new("*.example.org")]);
+	/// let outer = AllowedHosts::new([AllowedHost::new("*.example.org")]);
 	/// outer
-	/// 	.refuse_beyond(&AllowedHosts::new([HostPattern::new("cdn.example.org")]))
+	/// 	.refuse_beyond(&AllowedHosts::new([AllowedHost::new("cdn.example.org")]))
 	/// 	.xpect_ok();
 	/// outer
-	/// 	.refuse_beyond(&AllowedHosts::new([HostPattern::new("example.org")]))
+	/// 	.refuse_beyond(&AllowedHosts::new([AllowedHost::new("example.org")]))
 	/// 	.unwrap_err()
 	/// 	.to_string()
 	/// 	.xpect_contains("example.org");
 	/// ```
 	pub fn refuse_beyond(&self, inner: &AllowedHosts) -> Result {
-		let hosts = inner
+		let beyond = inner
 			.hosts
 			.iter()
-			.filter(|pattern| {
-				!self.hosts.iter().any(|outer| outer.covers(pattern))
-			})
-			.map(HostPattern::as_str)
+			.filter(|rule| !self.covers(rule))
+			.map(AllowedHost::as_str)
 			.collect::<Vec<_>>();
-		let ports = inner
-			.ports
-			.iter()
-			.filter(|port| !self.ports.contains(port))
-			.map(|port| port.to_string())
-			.collect::<Vec<_>>();
-		match (hosts.is_empty(), ports.is_empty()) {
-			(true, true) => Ok(()),
-			(false, true) => bevybail!(
+		if !beyond.is_empty() {
+			bevybail!(
 				"reaches hosts its gateway refuses: {}",
-				hosts.join(", ")
-			),
-			(true, false) => bevybail!(
-				"reaches ports its gateway refuses: {}",
-				ports.join(", ")
-			),
-			(false, false) => bevybail!(
-				"reaches hosts its gateway refuses: {}, and ports: {}",
-				hosts.join(", "),
-				ports.join(", ")
-			),
+				beyond.join(", ")
+			);
 		}
+		OK
 	}
 }
 
-/// The ports an environment reaches on any of its hosts, `443` alone by
-/// default, so a credential read off a client reaches TLS endpoints alone.
+/// One rule of [`AllowedHosts`], the hosts a [`HostPattern`] matches on one
+/// port: `example.org` for `443`, `example.org:8443` for another, an IPv6
+/// literal bracketed where it names a port, `[::1]:8443`. Held in one form,
+/// lowercase and `:443` left off, so equal rules compare equal.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// # use beet_net::prelude::*;
+/// let rule = AllowedHost::new("*.Example.org:8443");
+/// rule.host().xpect_eq(HostPattern::new("*.example.org"));
+/// rule.port().xpect_eq(8443);
+/// AllowedHost::new("example.org:443").as_str().xpect_eq("example.org");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Reflect, StringPrimitive)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
+pub struct AllowedHost(SmolStr);
+
+impl AllowedHost {
+	/// The port of a rule naming none, so a credential read off a client
+	/// reaches TLS endpoints alone unless another is written.
+	const DEFAULT_PORT: u16 = 443;
+
+	/// Parse a rule, a [`HostPattern`] and the port it may name.
+	///
+	/// ## Errors
+	///
+	/// Errors on a malformed host, and on a port that is empty, zero or no
+	/// number.
+	pub fn parse(rule: &str) -> Result<Self> {
+		let (host, port) = Self::split(rule);
+		let host = HostPattern::parse(host)?;
+		let port = match port {
+			None => Self::DEFAULT_PORT,
+			Some(port) => port
+				.parse::<u16>()
+				.ok()
+				.filter(|number| {
+					*number != 0 && port.bytes().all(|ch| ch.is_ascii_digit())
+				})
+				.ok_or_else(|| bevyhow!("not a port in host rule {rule:?}"))?,
+		};
+		match port {
+			Self::DEFAULT_PORT => Self(host.as_str().into()),
+			port => Self(format!("{}:{port}", host.url_host()).into()),
+		}
+		.xok()
+	}
+
+	/// A rule written in code, ie `AllowedHost::new("example.org:8443")`;
+	/// authored input goes through [`parse`](Self::parse).
+	///
+	/// # Panics
+	///
+	/// Panics if the rule is invalid.
+	pub fn new(rule: &str) -> Self { Self::parse(rule).unwrap() }
+
+	/// The host of `rule` and the text of its port, the brackets of an IPv6
+	/// literal left off and a bare one, of several colons, read whole.
+	fn split(rule: &str) -> (&str, Option<&str>) {
+		if let Some((host, rest)) =
+			rule.strip_prefix('[').and_then(|rest| rest.split_once(']'))
+		{
+			// anything but a port after the bracket is no port either
+			return match rest {
+				"" => (host, None),
+				rest => (host, Some(rest.strip_prefix(':').unwrap_or(rest))),
+			};
+		}
+		match rule.split_once(':') {
+			Some((host, port)) if !port.contains(':') => (host, Some(port)),
+			_ => (rule, None),
+		}
+	}
+
+	/// The hosts it matches.
+	pub fn host(&self) -> HostPattern {
+		HostPattern(Self::split(&self.0).0.into())
+	}
+
+	/// The port it opens.
+	pub fn port(&self) -> u16 {
+		Self::split(&self.0)
+			.1
+			.and_then(|port| port.parse().ok())
+			.unwrap_or(Self::DEFAULT_PORT)
+	}
+
+	/// Whether all that `inner` allows, this allows too.
+	pub fn covers(&self, inner: &AllowedHost) -> bool {
+		self.port() == inner.port() && self.host().covers(&inner.host())
+	}
+}
+
+/// The ports a [`TunnelDecider`](crate::prelude::TunnelDecider) opens a
+/// tunnel to on any host, `443` alone by default, so a credential read off a
+/// client reaches TLS endpoints alone.
 #[derive(Debug, Clone, PartialEq, Eq, Deref, Reflect)]
 #[reflect(Default)]
 pub struct AllowedPorts(pub Vec<u16>);
@@ -281,10 +363,7 @@ impl AllowedHostsQuery<'_, '_> {
 			.chain(self.children.iter_descendants(entity))
 			.filter_map(|entity| self.declared.get(entity).ok())
 			.fold(None, |reached: Option<AllowedHosts>, declared| {
-				let mut reached = reached.unwrap_or_else(|| AllowedHosts {
-					hosts: Vec::new(),
-					ports: AllowedPorts(Vec::new()),
-				});
+				let mut reached = reached.unwrap_or_default();
 				reached.extend(declared);
 				Some(reached)
 			})
@@ -357,57 +436,95 @@ mod test {
 	}
 
 	#[beet_core::test]
+	fn a_rule_holds_one_form() {
+		for (rule, text, host, port) in [
+			("Example.org", "example.org", "example.org", 443),
+			("example.org:443", "example.org", "example.org", 443),
+			(
+				"*.example.org:8443",
+				"*.example.org:8443",
+				"*.example.org",
+				8443,
+			),
+			("::1", "::1", "::1", 443),
+			("[::1]", "::1", "::1", 443),
+			("[::1]:443", "::1", "::1", 443),
+			("[::1]:8443", "[::1]:8443", "::1", 8443),
+		] {
+			let rule = AllowedHost::new(rule);
+			rule.as_str().xpect_eq(text);
+			rule.host().xpect_eq(HostPattern::new(host));
+			rule.port().xpect_eq(port);
+		}
+	}
+
+	#[beet_core::test]
+	fn refuses_malformed_rules() {
+		for rule in [
+			"",
+			":443",
+			"example.org:",
+			"example.org:0",
+			"example.org:+443",
+			"example.org:65536",
+			"example.org:https",
+			"[::1]:",
+			"[::1]8443x",
+			"[::1",
+		] {
+			AllowedHost::parse(rule).xpect_err();
+		}
+	}
+
+	#[beet_core::test]
 	fn refuses_what_reaches_beyond() {
-		let outer = AllowedHosts::new([HostPattern::new("example.org")]);
-		outer
-			.refuse_beyond(
-				&AllowedHosts::new([
-					HostPattern::new("example.org"),
-					HostPattern::new("example.net"),
-				])
-				.with_ports(AllowedPorts(vec![443, 8443])),
-			)
+		AllowedHosts::new([AllowedHost::new("example.org")])
+			.refuse_beyond(&AllowedHosts::new([
+				AllowedHost::new("example.org"),
+				AllowedHost::new("example.org:8443"),
+				AllowedHost::new("example.net"),
+			]))
 			.unwrap_err()
 			.to_string()
-			.xpect_contains(
-				"reaches hosts its gateway refuses: example.net, and ports: 8443",
+			.xpect_eq(
+				"reaches hosts its gateway refuses: example.org:8443, example.net",
 			);
 	}
 
+	/// Each declaration's port stays with its own host, through the text a
+	/// setting carries too.
 	#[beet_core::test]
 	fn reaches_what_is_declared_beneath() {
 		let mut world = World::new();
 		let frame = world
 			.spawn((
-				AllowedHosts::new([HostPattern::new("settings.example.net")]),
+				AllowedHosts::new([AllowedHost::new("settings.example.net")]),
 				children![
-					(Name::new("runtime"), children![
-						AllowedHosts::new([
-							HostPattern::new("example.org"),
-							HostPattern::new("*.cdn.example.org"),
-						])
-						.with_ports(AllowedPorts(vec![443, 8443]))
-					]),
-					AllowedHosts::new([HostPattern::new("example.org")]),
+					(Name::new("runtime"), children![AllowedHosts::new([
+						AllowedHost::new("example.org:8443"),
+						AllowedHost::new("*.cdn.example.org"),
+					])]),
+					AllowedHosts::new([AllowedHost::new("example.org:8443")]),
 				],
 			))
 			.id();
 		let empty = world.spawn(children![Name::new("nothing")]).id();
-		world
+		let (reached, nothing) = world
 			.run_system_once(move |query: AllowedHostsQuery| {
 				(query.reached_by(frame), query.reached_by(empty))
 			})
+			.unwrap();
+		nothing.xpect_none();
+		let reached = reached.unwrap();
+		reached.host_list().xpect_eq(
+			"settings.example.net,example.org:8443,*.cdn.example.org",
+		);
+		AllowedHosts::parse_list(&reached.host_list())
 			.unwrap()
-			.xpect_eq((
-				Some(
-					AllowedHosts::new([
-						HostPattern::new("settings.example.net"),
-						HostPattern::new("example.org"),
-						HostPattern::new("*.cdn.example.org"),
-					])
-					.with_ports(AllowedPorts(vec![443, 8443])),
-				),
-				None,
-			));
+			.xpect_eq(reached.clone());
+		reached.allows("settings.example.net", 443).xpect_true();
+		reached.allows("example.org", 8443).xpect_true();
+		reached.allows("settings.example.net", 8443).xpect_false();
+		reached.allows("example.org", 443).xpect_false();
 	}
 }

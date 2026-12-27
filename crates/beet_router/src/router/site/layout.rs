@@ -45,6 +45,8 @@
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
+#[cfg(feature = "serde")]
+use beet_net::prelude::*;
 
 /// Render middleware wrapping every descendant render route in a layout, with
 /// the route's content transcluded into its default `<slot/>` by reference.
@@ -77,8 +79,22 @@ use beet_core::prelude::*;
 /// ```
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]
+#[cfg_attr(feature = "serde", reflect(ServesDocuments))]
 #[component(on_add = push_layout_middleware)]
 pub struct Layout(pub TemplateSource);
+
+/// A layout's document wraps the pages beneath it.
+#[cfg(feature = "serde")]
+impl ServesDocuments for Layout {
+	fn served(&self) -> ServedDocuments {
+		match &self.0 {
+			TemplateSource::Document(document) => {
+				ServedDocuments::documents([document.clone()])
+			}
+			TemplateSource::Template(_) => ServedDocuments::default(),
+		}
+	}
+}
 
 impl Layout {
 	/// Wrap descendant routes in the rust template `T` ([`TemplateSource::of`]).

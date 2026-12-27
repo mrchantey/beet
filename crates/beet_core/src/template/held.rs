@@ -99,6 +99,15 @@ impl HeldTemplate {
 			.collect()
 	}
 
+	/// The held body, `None` where this holds nothing or code.
+	#[cfg(feature = "serde")]
+	pub fn body(&self) -> Option<&SceneBody> {
+		match &self.0 {
+			HeldKind::Body(body, _) => Some(body),
+			_ => None,
+		}
+	}
+
 	/// Whether this holds nothing, so building it builds nothing.
 	pub fn is_empty(&self) -> bool { matches!(self.0, HeldKind::Empty) }
 
@@ -208,6 +217,17 @@ impl ReflectHoldChildren {
 			.iter()
 			.find(|(name, _)| *name == slot)
 			.map(|(_, field)| *field)
+	}
+
+	/// Each template `value`, one of the type, holds.
+	pub fn held<'a>(
+		&self,
+		value: &'a dyn PartialReflect,
+	) -> impl Iterator<Item = &'a HeldTemplate> {
+		let fields = value.reflect_ref().as_struct().ok();
+		self.slots.iter().filter_map(move |(_, field)| {
+			fields?.field(field)?.try_downcast_ref::<HeldTemplate>()
+		})
 	}
 
 	/// The slots it takes, for the error naming a slot it does not.

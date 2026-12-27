@@ -492,10 +492,11 @@ mod test {
 		let port = target.local_addr().unwrap().socket_addr().unwrap().port();
 		let credential = DigestCredential::new("kiosk", "proxy", "hunter2");
 		let (mut app, entity) = proxy_app(port, Some(&credential));
-		app.world_mut().entity_mut(entity).insert(
-			AllowedHosts::new([HostPattern::new("example.org")])
-				.with_ports(AllowedPorts(vec![port])),
-		);
+		app.world_mut()
+			.entity_mut(entity)
+			.insert(AllowedHosts::new([AllowedHost::new(&format!(
+				"example.org:{port}"
+			))]));
 		boot(&mut app, entity);
 		app_ext::update_until(&mut app, |world| {
 			world.entity(entity).contains::<Listening>()

@@ -1072,10 +1072,16 @@
         "order": [
           "kind",
           "instance",
-          "rendered"
+          "rendered",
+          "held"
         ]
       },
       "properties": {
+        "held": {
+          "default": false,
+          "description": "Whether what a component holds unbuilt (`HoldChildren`) instances it, ie a server island's content, so it renders later than this document and apart from it.",
+          "type": "boolean"
+        },
         "instance": {
           "default": false,
           "description": "Whether an `Instance` names it, the edges a cycle is found through: activation is eager once a set has loaded, so a cycle of instances would never finish building.",

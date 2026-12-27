@@ -3,13 +3,17 @@ use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Middleware writing a page's `Content-Security-Policy` from the hosts its
-/// router reaches, the router's own [`AllowedHosts`] with every one declared
-/// beneath it ([`AllowedHostsQuery`]), so the browser refuses every fetch to
-/// a host the site did not declare: the hosts a gateway in front of the
-/// page's device enforces, compiled into a policy. A declaration beneath may
-/// be a document both the site and a device's declaration include, so one
-/// file names the site's hosts.
+/// Middleware writing a page's `Content-Security-Policy` from the hosts it
+/// needs ([`PagePolicy`]), so the browser refuses every fetch to any other: the
+/// widgets, documents and layouts it shows each say what they fetch from
+/// ([`PageHosts`]).
+///
+/// The router's own [`AllowedHosts`], with every one declared beneath it
+/// ([`AllowedHostsQuery`]), are the limit: a page served needing a host they
+/// lack refuses the compile, naming what needs it, so the site's author sees
+/// every host its pages reach. They are the hosts a gateway in front of the
+/// page's device enforces too, and may be a document both the site and a
+/// device's declaration include, so one file names them.
 ///
 /// The policy bounds where a page fetches, never which script it runs: its
 /// one `default-src` names the page's own origin and each declared host over
@@ -28,6 +32,7 @@ use beet_net::prelude::*;
 #[action]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
+#[cfg_attr(feature = "serde", reflect(ServesDocuments))]
 #[component(on_add = MiddlewareList::<Request, Response>::on_add::<Self>)]
 pub async fn AllowedHostsPolicy(
 	cx: ActionContext<(Request, Next<Request, Response>)>,
@@ -43,38 +48,22 @@ pub async fn AllowedHostsPolicy(
 	if !is_html || headers.get::<header::ContentSecurityPolicy>().is_some() {
 		return Ok(response);
 	}
-	let Some(hosts) = caller
-		.with_state::<(
-			AncestorQuery<(), With<AllowedHostsPolicy>>,
-			AllowedHostsQuery,
-		), Option<AllowedHosts>>(|entity, (policies, hosts)| {
-			let router = policies.get_entity(entity).ok()?;
-			hosts.reached_by(router)
-		})
-		.await?
-	else {
-		return Ok(response);
-	};
-	headers.set::<header::ContentSecurityPolicy>(policy_of(&hosts));
+	let route = caller.id();
+	let reach = caller
+		.world()
+		.with(move |world: &mut World| PagePolicy::of(world, route))
+		.await?;
+	if let Some(reach) = reach {
+		headers.set::<header::ContentSecurityPolicy>(reach.policy());
+	}
 	Ok(response)
 }
 
-/// The `Content-Security-Policy` admitting the page's origin and `hosts`.
-fn policy_of(hosts: &AllowedHosts) -> String {
-	let sources = hosts
-		.hosts()
-		.iter()
-		.flat_map(|pattern| {
-			let host = pattern.url_host();
-			hosts.ports().iter().map(move |port| match port {
-				443 => format!(" https://{host}"),
-				port => format!(" https://{host}:{port}"),
-			})
-		})
-		.collect::<String>();
-	format!(
-		"default-src 'self'{sources} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:"
-	)
+/// The hosts declared beside the policy are the most a page it answers may
+/// reach.
+#[cfg(feature = "serde")]
+impl ServesDocuments for AllowedHostsPolicy {
+	fn served(&self) -> ServedDocuments { ServedDocuments::bounded() }
 }
 
 #[cfg(test)]
@@ -117,11 +106,10 @@ mod test {
 				Router::with_defaults(),
 				AllowedHostsPolicy::default(),
 				AllowedHosts::new([
-					HostPattern::new("example.org"),
-					HostPattern::new("*.cdn.example.org"),
-					HostPattern::new("::1"),
-				])
-				.with_ports(AllowedPorts(vec![443, 8443])),
+					AllowedHost::new("example.org"),
+					AllowedHost::new("*.cdn.example.org"),
+					AllowedHost::new("[::1]:8443"),
+				]),
 				children![
 					route::exchange("page", HelloHtml),
 					route::exchange("page.md", HelloMarkdown),
@@ -129,7 +117,7 @@ mod test {
 			))
 			.flush();
 		policy(&mut world, root, "page").await.unwrap().xpect_eq(
-			"default-src 'self' https://example.org https://example.org:8443 https://*.cdn.example.org https://*.cdn.example.org:8443 https://[::1] https://[::1]:8443 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:",
+			"default-src 'self' https://example.org https://*.cdn.example.org https://[::1]:8443 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:",
 		);
 		policy(&mut world, root, "page.md").await.xpect_none();
 	}
@@ -143,15 +131,17 @@ mod test {
 			.spawn((
 				Router::with_defaults(),
 				AllowedHostsPolicy::default(),
-				AllowedHosts::new([HostPattern::new("example.org")]),
+				AllowedHosts::new([AllowedHost::new("example.org")]),
 				children![
-					AllowedHosts::new([HostPattern::new("cdn.example.com")]),
+					AllowedHosts::new([AllowedHost::new(
+						"cdn.example.com:8443"
+					)]),
 					route::exchange("page", HelloHtml),
 				],
 			))
 			.flush();
 		policy(&mut world, root, "page").await.unwrap().xpect_eq(
-			"default-src 'self' https://example.org https://cdn.example.com 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:",
+			"default-src 'self' https://example.org https://cdn.example.com:8443 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:",
 		);
 	}
 

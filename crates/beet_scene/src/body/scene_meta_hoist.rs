@@ -2,6 +2,7 @@
 //! type registry, run by the compiler and by an edit alike.
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
 use bevy::ecs::reflect::ReflectComponent;
 use bevy_reflect::TypeRegistration;
@@ -268,6 +269,11 @@ impl<'a> SceneMetaHoist<'a> {
 		if !derived.0.is_empty() {
 			world.entity_mut(meta).insert(derived);
 		}
+		let mut hosts = SceneHosts::default();
+		Self::hoist_hosts(&mut hosts, &registry, def_ids, body, path)?;
+		if !hosts.is_empty() {
+			world.entity_mut(meta).insert(hosts);
+		}
 		let mut record =
 			Self::record_of(&world, &registry, meta, SceneRecord::COLLECTION)?;
 		// a declared type reflects nothing, so its value is copied as it is
@@ -287,6 +293,117 @@ impl<'a> SceneMetaHoist<'a> {
 			record.insert_value(def, AtprotoValue::from_serde(value)?);
 		}
 		record.xok()
+	}
+
+	/// Add to `hosts` what `body`, in the document at `path`, says of them:
+	/// each type's own, what its elements load, and all of it again for a body
+	/// a component of it holds unbuilt, ie a server island's content.
+	fn hoist_hosts(
+		hosts: &mut SceneHosts,
+		registry: &TypeRegistry,
+		def_ids: &DefIds,
+		body: &SceneBody,
+		path: &FwdPath,
+	) -> Result {
+		let keys = EntityKeys::new(body.entities.keys().cloned());
+		for (key, entity) in &body.entities {
+			for (name, value) in entity.iter() {
+				let Some(registration) = def_ids.resolve_key(registry, name)?
+				else {
+					continue;
+				};
+				let read = || keys.deserialize(registration, registry, value);
+				Self::hoist_type_hosts(hosts, registration, read, path)
+					.map_err(|err| SceneMetaError::new(key.clone(), err))?;
+				let Some(holds) = registration.data::<ReflectHoldChildren>()
+				else {
+					continue;
+				};
+				let holder = read()
+					.map_err(|err| SceneMetaError::new(key.clone(), err))?;
+				for held in
+					holds.held(holder.as_ref()).filter_map(HeldTemplate::body)
+				{
+					Self::hoist_hosts(hosts, registry, def_ids, held, path)
+						.map_err(|err| SceneMetaError::new(key.clone(), err))?;
+				}
+			}
+		}
+		Self::hoist_loads(hosts, registry, def_ids, body, path)
+	}
+
+	/// Add to `hosts` what a component of `registration`, read by `read`,
+	/// says of them in the document at `path`: the hosts it declares or
+	/// fetches from, and the documents it serves.
+	fn hoist_type_hosts(
+		hosts: &mut SceneHosts,
+		registration: &TypeRegistration,
+		read: impl FnOnce() -> Result<Box<dyn PartialReflect>>,
+		path: &FwdPath,
+	) -> Result {
+		let reaches = registration.data::<ReflectReachesHosts>();
+		let serves = registration.data::<ReflectServesDocuments>();
+		let is_declaration =
+			registration.type_id() == TypeId::of::<AllowedHosts>();
+		if reaches.is_none() && serves.is_none() && !is_declaration {
+			return OK;
+		}
+		let reflected = read()?;
+		let name = registration.type_info().type_path_table().short_path();
+		if is_declaration {
+			let declared = AllowedHosts::from_reflect(reflected.as_ref())
+				.ok_or_else(|| bevyhow!("`{name}` does not read as one"))?;
+			hosts.declare(&declared, path);
+		}
+		if let Some(reaches) = reaches {
+			let reached = reaches
+				.hosts(reflected.as_ref())
+				.ok_or_else(|| bevyhow!("`{name}` does not read as one"))?;
+			hosts
+				.needed
+				.insert(&reached, &format!("<{name}> in {path}"));
+		}
+		if let Some(serves) = serves {
+			let served = serves
+				.served(reflected.as_ref())
+				.ok_or_else(|| bevyhow!("`{name}` does not read as one"))?;
+			hosts.serve(served, path)?;
+		}
+		OK
+	}
+
+	/// Add to `hosts` what each element of `body` loads by an attribute, one
+	/// whose value is no literal text being bound.
+	fn hoist_loads(
+		hosts: &mut SceneHosts,
+		registry: &TypeRegistry,
+		def_ids: &DefIds,
+		body: &SceneBody,
+		path: &FwdPath,
+	) -> Result {
+		let elements = Self::components::<Element>(registry, def_ids, body)?
+			.into_iter()
+			.collect::<HashMap<_, _>>();
+		let values = Self::components::<Value>(registry, def_ids, body)?
+			.into_iter()
+			.collect::<HashMap<_, _>>();
+		let parents = Self::parents(body);
+		for (key, attribute) in
+			Self::components::<Attribute>(registry, def_ids, body)?
+		{
+			let Some(element) =
+				parents.get(&key).and_then(|owner| elements.get(owner))
+			else {
+				continue;
+			};
+			hosts.needed.insert_attribute(
+				element.tag(),
+				&attribute,
+				values.get(&key).and_then(|value| value.as_str().ok()),
+				path,
+			);
+		}
+		OK
 	}
 
 	/// The [`ReflectComponent`] a frontmatter component is hoisted by,
@@ -335,12 +452,15 @@ impl<'a> SceneMetaHoist<'a> {
 				let reflected = keys
 					.deserialize(registration, &registry, value)
 					.map_err(|err| SceneMetaError::new(key.clone(), err))?;
+				let holds =
+					registration.data::<ReflectHoldChildren>().is_some();
 				let edge = Self::edge_kind(registration, kind);
 				let mut found = |reference: &DocPath, _: Option<&mut Value>| {
 					imports.insert(reference.resolve(path)?, ImportEdge {
 						kind: edge,
 						instance,
 						rendered: instance && !held.contains(key),
+						held: holds,
 					});
 					Ok(())
 				};

@@ -28,8 +28,13 @@ impl Plugin for NetPlugin {
 			.register_type::<MdnsAdvertiser>();
 		// the hosts an environment reaches, ie
 		// `<Router {AllowedHosts{hosts:["example.org"]}}>`
+		// the hosts each document needs, held to its site's own
+		#[cfg(feature = "serde")]
+		app.register_type::<SceneHosts>()
+			.register_type::<PageHosts>();
 		app.register_type::<AllowedHosts>()
 			.register_type::<AllowedPorts>()
+			.register_type::<AllowedHost>()
 			.register_type::<HostPattern>();
 		// the external-process leaf, its relative `cwd` resolved against a
 		// local store; native std only, since it spawns a child process

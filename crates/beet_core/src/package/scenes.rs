@@ -35,6 +35,7 @@ impl Imports {
 		entry.kind = entry.kind.min(edge.kind);
 		entry.instance |= edge.instance;
 		entry.rendered |= edge.rendered;
+		entry.held |= edge.held;
 	}
 }
 
@@ -57,6 +58,12 @@ pub struct ImportEdge {
 	/// what a document reads as it renders is found through.
 	#[serde(default)]
 	pub rendered: bool,
+	/// Whether what a component holds unbuilt ([`HoldChildren`]) instances it,
+	/// ie a server island's content, so it renders later than this document
+	/// and apart from it.
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	#[reflect(@OnMissing::Zero)]
+	pub held: bool,
 }
 
 /// How an instance reaches its target, set by the components beside the

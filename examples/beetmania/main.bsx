@@ -64,11 +64,12 @@ deploy machinery sits behind `bx:cfg`, absent from a lean binary that only
 serves.
 
 The site declares the hosts its pages reach in `hosts.bsx`, its own and
-Bluesky's image CDN for a post's author avatar (`AllowedHosts`), and
-`AllowedHostsPolicy` answers each page with a `Content-Security-Policy` naming
-them, so the browser refuses a fetch to any other. The package exports the
-file, so a device showing the site behind a gateway includes the same
-declaration for its own rules.
+Bluesky's image CDN, which the comments under a post say they show avatars from
+(`AllowedHosts`). `AllowedHostsPolicy` answers each page with a
+`Content-Security-Policy` naming only the hosts that page needs, so the browser
+refuses a fetch to any other, and a page needing one the file lacks refuses the
+compile. The package exports the file, so a device showing the site behind a
+gateway includes the same declaration for its own rules.
 
 The Worker's cache holds what its `Cache-Control` allows:
 `CacheHeadersMiddleware` + `CacheHeaders` mark html cacheable for a week, and

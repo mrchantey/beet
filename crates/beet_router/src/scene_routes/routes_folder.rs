@@ -60,7 +60,7 @@ use bevy::reflect::serde::TypedReflectDeserializer;
 /// </Route>
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ServesDocuments)]
 pub struct RoutesFolder {
 	/// The pages' folder, a path in the package.
 	pub src: FwdPath,
@@ -93,6 +93,12 @@ const PAGE_EXTENSIONS: &[&str] = &[
 /// The extensions of a page written as markup, which a gathered folder reads
 /// before its other pages, as a letter's attachments follow it.
 const MARKUP_EXTENSIONS: &[&str] = &["md", "mdx", "markdown", "html", "bsx"];
+
+impl ServesDocuments for RoutesFolder {
+	fn served(&self) -> ServedDocuments {
+		ServedDocuments::folder(self.src.clone(), self.filter.clone())
+	}
+}
 
 impl RoutesFolder {
 	/// Serve the pages under `src`, a folder of the package.

@@ -184,7 +184,7 @@ mod test {
 					Environment::new("frame", AbsPath::new_unchecked("/tmp"))
 						.with_network(network),
 					children![(Fragment::rust(), children![
-						AllowedHosts::new([HostPattern::new("example.org")])
+						AllowedHosts::new([AllowedHost::new("example.org")])
 					])],
 				))
 				.id()

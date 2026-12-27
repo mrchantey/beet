@@ -45,6 +45,14 @@ pub fn StandardSiteComments(
 	}
 }
 
+/// Each reply shows its author's avatar, which the AppView serves from
+/// Bluesky's image host.
+impl ReachesHosts for StandardSiteComments {
+	fn hosts(&self) -> AllowedHosts {
+		AllowedHosts::new([AllowedHost::new("cdn.bsky.app")])
+	}
+}
+
 /// The link to reply to the page's announcement on Bluesky, nothing for a
 /// page with no announcement: the fallback of a [`StandardSiteComments`]
 /// island, and its last line once it swaps in.

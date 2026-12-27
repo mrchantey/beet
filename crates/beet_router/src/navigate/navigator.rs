@@ -613,6 +613,24 @@ impl Navigator {
 			if let Some(host) = host {
 				LiveSurface::insert(&mut request, host);
 			}
+			// a tab keeps the policy of the page it loaded, so one reaching
+			// further than that is the browser's to load
+			let path = request.path().clone();
+			let is_shown_in_place = entity
+				.world()
+				.with(move |world: &mut World| -> Result<bool> {
+					match world.entity(navigator).contains::<DomHost>() {
+						true => LoadedPolicy::admits(
+							world, navigator, router, &path,
+						),
+						false => true.xok(),
+					}
+				})
+				.await?;
+			if !is_shown_in_place {
+				DomHost::load(&url)?;
+				return Ok(None);
+			}
 			let location =
 				match Self::build_and_bind(entity, load_id, router, request)
 					.await?

@@ -2963,6 +2963,7 @@ pub(super) mod test {
 			kind: ImportKind::Eager,
 			instance: true,
 			rendered: true,
+			held: false,
 		});
 		imports.0[&fwd_path!("pages/About.bsx")]
 			.kind

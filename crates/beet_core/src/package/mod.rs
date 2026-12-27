@@ -30,6 +30,8 @@
 //!   site's [`LoadRoot`] and [`Preload`]
 //! - the package meta, [`Branch`], [`SourceBranch`], [`SourceCommit`], [`EntryDocument`],
 //!   [`RootFolder`], [`EntryRuntimes`], [`EntryUserStore`] and [`TypeSchemas`], what a binary must reflect alike to read the scenes
+//! - a fact depending on everything a document renders, [`RenderFold`], ie
+//!   the params a page reads
 //! - the shapes a package names by def id, [`SchemaDefs`]: each it offers
 //!   others, a [`SchemaDef`], and each it reads of a published lexicon
 //! - the tree of a package's files, [`FolderRecord`], one folder or a part
@@ -117,6 +119,8 @@ mod record_verb;
 #[cfg(feature = "serde")]
 mod records;
 #[cfg(feature = "serde")]
+mod render_fold;
+#[cfg(feature = "serde")]
 mod runtime;
 #[cfg(feature = "serde")]
 mod scene_meta;
@@ -172,6 +176,8 @@ pub use permission::*;
 pub use record_verb::*;
 #[cfg(feature = "serde")]
 pub use records::*;
+#[cfg(feature = "serde")]
+pub use render_fold::*;
 #[cfg(feature = "serde")]
 pub use runtime::*;
 #[cfg(feature = "serde")]

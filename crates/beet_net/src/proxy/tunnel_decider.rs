@@ -100,8 +100,8 @@ impl TunnelDecider for AllowedPorts {
 	}
 }
 
-/// [`AllowedHosts`] as a decider, refusing a port before its host and every
-/// host no rule names, its [`TunnelReport`] naming the host, so a proxy's log
+/// [`AllowedHosts`] as a decider, refusing every host no rule names and a
+/// named one on a port its rule does not open, its [`TunnelReport`] naming the host, so a proxy's log
 /// shows what was kept out as well as what passed. A host it allows is still
 /// refused where it resolves to a private network, that being the
 /// [`ForwardProxy`]'s own check.
@@ -110,7 +110,7 @@ impl TunnelDecider for AllowedPorts {
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
 /// # async_ext::block_on(async {
-/// let hosts = AllowedHosts::new([HostPattern::new("*.example.org")]);
+/// let hosts = AllowedHosts::new([AllowedHost::new("*.example.org")]);
 /// let ask = |host: &str, port| {
 /// 	TunnelAsk::new(TunnelClient::User("kiosk".into()), host, port)
 /// };
@@ -127,15 +127,20 @@ impl TunnelDecider for AllowedPorts {
 /// ```
 impl TunnelDecider for AllowedHosts {
 	async fn decide(&self, ask: &TunnelAsk) -> TunnelDecision {
-		match self.ports().decide(ask).await {
-			TunnelDecision::Allow if self.allows_host(ask.host()) => {
-				TunnelDecision::Allow
-			}
-			TunnelDecision::Allow => TunnelDecision::Refuse(
-				format!("host {} is not allowed", ask.host()).into(),
-			),
-			refused => refused,
+		if self.allows(ask.host(), ask.port()) {
+			return TunnelDecision::Allow;
 		}
+		let is_named = self
+			.hosts()
+			.iter()
+			.any(|rule| rule.host().matches(ask.host()));
+		TunnelDecision::Refuse(
+			match is_named {
+				true => format!("port {} is not allowed", ask.port()),
+				false => format!("host {} is not allowed", ask.host()),
+			}
+			.into(),
+		)
 	}
 }
 
@@ -195,8 +200,8 @@ mod test {
 	#[beet_core::test]
 	async fn refuses_an_undeclared_host() {
 		let hosts = AllowedHosts::new([
-			HostPattern::new("example.org"),
-			HostPattern::new("*.example.com"),
+			AllowedHost::new("example.org"),
+			AllowedHost::new("*.example.com"),
 		]);
 		hosts
 			.decide(&ask("example.org", 443))
@@ -215,11 +220,21 @@ mod test {
 	}
 
 	#[beet_core::test]
-	async fn refuses_a_port_before_its_host() {
-		AllowedHosts::new([HostPattern::new("example.org")])
-			.with_ports(AllowedPorts(vec![8443]))
+	async fn refuses_a_port_its_host_does_not_name() {
+		let hosts = AllowedHosts::new([
+			AllowedHost::new("example.org:8443"),
+			AllowedHost::new("example.net"),
+		]);
+		hosts
+			.decide(&ask("example.org", 8443))
+			.await
+			.xpect_eq(TunnelDecision::Allow);
+		hosts
 			.decide(&ask("example.org", 443))
 			.await
 			.xpect_eq(TunnelDecision::Refuse("port 443 is not allowed".into()));
+		hosts.decide(&ask("example.net", 8443)).await.xpect_eq(
+			TunnelDecision::Refuse("port 8443 is not allowed".into()),
+		);
 	}
 }

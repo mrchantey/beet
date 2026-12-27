@@ -15,6 +15,7 @@ mod cors;
 mod interrupt;
 mod middleware;
 mod no_cache;
+mod page_policy;
 // `OperatorLogin`: a browser known as the person running the process
 #[cfg(all(feature = "std", feature = "json", not(target_arch = "wasm32")))]
 mod operator_login;
@@ -45,6 +46,7 @@ pub use no_cache::*;
 	not(target_arch = "wasm32")
 ))]
 pub use operator_login::*;
+pub use page_policy::*;
 #[cfg(all(feature = "std", feature = "json"))]
 pub use purge_cache::*;
 pub use redirect::*;

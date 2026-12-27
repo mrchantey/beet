@@ -233,11 +233,11 @@ mod tests {
 	async fn hosts_env_reads_the_reach_of_what_it_acts_on() {
 		let mut world = AsyncPlugin::world();
 		let frame = world
-			.spawn(AllowedHosts::new([HostPattern::new("example.org")]))
+			.spawn(AllowedHosts::new([AllowedHost::new("example.org")]))
 			.id();
 		world.spawn((
 			ChildOf(frame),
-			AllowedHosts::new([HostPattern::new("*.example.com")]),
+			AllowedHosts::new([AllowedHost::new("*.example.com:8443")]),
 		));
 		world
 			.spawn((
@@ -245,7 +245,7 @@ mod tests {
 				Command::new("sh")
 					.with_args([
 						"-c",
-						r#"test "$ALLOWED_HOSTS" = "example.org,*.example.com""#,
+						r#"test "$ALLOWED_HOSTS" = "example.org,*.example.com:8443""#,
 					])
 					.with_hosts_env("ALLOWED_HOSTS"),
 			))
