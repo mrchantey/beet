@@ -665,10 +665,11 @@ impl AsyncSpawner {
 			SpawnBackend::World(executor) => {
 				cfg_if! {
 					// a `Send` future takes a worker thread, leaving the world
-					// thread to the world
+					// thread to the world, which its wakes still reach
 					if #[cfg(all(feature = "bevy_multithreaded", not(target_arch = "wasm32")))] {
-						let _ = executor;
-						bevy::tasks::IoTaskPool::get().spawn(fut).detach();
+						bevy::tasks::IoTaskPool::get()
+							.spawn(WakesFrame::new(fut, executor.frame.clone()))
+							.detach();
 					} else {
 						executor.spawn_local(fut);
 					}
