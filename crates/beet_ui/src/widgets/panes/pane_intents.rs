@@ -85,6 +85,10 @@ pane_intents! {
 	PreviousPaneTab, "previous-pane-tab", PaneOp::ShowPreviousTab, "Alt+PageUp";
 	/// Makes a pane's column tabs, or a stack again.
 	TogglePaneTabs, "toggle-pane-tabs", PaneOp::ToggleTabs, "Alt+KeyT";
+	/// Goes back to the page a pane showed before.
+	PaneBack, "pane-back", PaneOp::Back, "Shift+Alt+PageUp";
+	/// Goes forward to the page a pane was taken back from.
+	PaneForward, "pane-forward", PaneOp::Forward, "Shift+Alt+PageDown";
 	/// Closes a pane, never ending a subject it shows.
 	ClosePane, "close-pane", PaneOp::Close, "Alt+KeyW";
 	/// Ends the subject a pane shows, never closing it.

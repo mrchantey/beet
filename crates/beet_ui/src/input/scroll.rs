@@ -73,6 +73,12 @@ impl ScrollPosition {
 	}
 }
 
+/// Scrolls the element it is on to the top of what scrolls it once that is laid
+/// out, as a browser goes to a fragment, then is gone.
+#[derive(Debug, Default, Clone, Copy, Component)]
+#[component(storage = "SparseSet")]
+pub struct ScrollToElement;
+
 /// A snapshot of one container's scroll geometry: the agnostic scroll-state math
 /// (clamp / overflow / thumb), per axis.
 ///

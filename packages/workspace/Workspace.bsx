@@ -7,18 +7,24 @@
 	<OpenPaneMenu/>
 	<ClosedPanes aria-label="Closed"/>
 	<Panes bx:for="$collection:org.beet.ui.pane">
-		<Pane title=$record:title page=$record:page opener=$record:opener
+		<Pane title=$record:title history=$record:history
 			column=$record:column row=$record:row
 			width=$record:width height=$record:height
 			tabbed=$record:tabbed shown=$record:shown closed=$record:closed>
 			<PaneHeading>
 				<PaneTabs/>
+				<WithBack>
+					<Button variant=ButtonVariant::Text {PaneOp::Back}>Back</Button>
+				</WithBack>
+				<WithForward>
+					<Button variant=ButtonVariant::Text {PaneOp::Forward}>Forward</Button>
+				</WithForward>
 				<WithSubject>
 					<Button variant=ButtonVariant::Text {PaneOp::EndSubject}>End</Button>
 				</WithSubject>
 				<Button variant=ButtonVariant::Text {PaneOp::Close}>Close</Button>
 			</PaneHeading>
-			<PaneBody {PageInstance{route:$record:page}}/>
+			<PaneBody {PanePage}/>
 			<WithoutSubject>
 				<p>This has ended.</p>
 				<Button variant=ButtonVariant::Text {OpenAnother}>Open another</Button>

@@ -186,25 +186,25 @@ impl PixelNodes<'_, '_> {
 			}
 		}
 
-		// 3. the outline, a ring outside the border box by its offset, its
-		// corners rounded about the same centers
+		// 3. the outline, a ring outside the border box by its offset, or within
+		// it by a negative one, its corners rounded about the same centers
 		if let Some(outline) = node.box_style().map(|style| style.outline) {
 			let extent = |length| {
 				surface
-					.resolve_extent(
+					.resolve(
 						length,
 						LengthRole::Size,
 						LayoutAxis::Horizontal,
 						None,
 					)
-					.unwrap_or_default() as i32
+					.unwrap_or_default()
 			};
 			let width = extent(outline.width);
 			if width > 0 {
 				let gap = extent(outline.offset);
 				let grown = |by: i32| {
 					let radii = radii.map(|radius| match radius > 0. {
-						true => radius + by as f32,
+						true => (radius + by as f32).max(0.),
 						false => 0.,
 					});
 					(border_rect.inflate(by), radii)

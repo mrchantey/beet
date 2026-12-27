@@ -1,0 +1,14 @@
+<!-- longer than any pane, with links a page of the workspace would lead astray -->
+<StringField name="season"/>
+<main>
+	<h1>The {$prop:season} almanac</h1>
+	<p><a href="autumn">Autumn</a> <a href="#sowing">To sowing</a> <a href="../notes">To the notes</a></p>
+	<div {Record{value:{rows:0}}} {RecordParams}>
+		<button bx:event:click="target.with_field('rows', rows => rows + 1)">Plant a row</button>
+		<p>planted {$record:rows}</p>
+	</div>
+	<div bx:token:height=ViewportHeight(100.0)>rows to weed</div>
+	<h2 id="sowing">Sowing</h2>
+	<p>sow in a warm bed</p>
+	<div bx:token:height=ViewportHeight(100.0)>rows to thin</div>
+</main>

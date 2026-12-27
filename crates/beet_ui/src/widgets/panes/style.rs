@@ -38,6 +38,15 @@ pub(super) const SUBJECT_HERE: ClassName = ClassName::new_static("subject-here")
 /// A pane whose subject is not here.
 pub(super) const SUBJECT_MISSING: ClassName = ClassName::new_static("subject-missing");
 
+/// What a pane shows while its history has a page behind.
+pub(super) const WITH_BACK: ClassName = ClassName::new_static("with-back");
+/// What a pane shows while its history has a page ahead.
+pub(super) const WITH_FORWARD: ClassName = ClassName::new_static("with-forward");
+/// A pane whose history has a page behind.
+pub(super) const CAN_GO_BACK: ClassName = ClassName::new_static("can-go-back");
+/// A pane whose history has a page ahead.
+pub(super) const CAN_GO_FORWARD: ClassName = ClassName::new_static("can-go-forward");
+
 /// Every rule panes need, in cascade order. A pane's insets are its own
 /// declarations, written as it is arranged.
 pub(super) fn pane_rules() -> Vec<Rule> {
@@ -118,6 +127,20 @@ pub(super) fn pane_rules() -> Vec<Rule> {
 			))
 			.with_value(BorderWidth, Length::Px(0.))
 			.with_value(Padding, Spacing { left: Length::Rem(0.5), right: Length::Rem(0.5), ..Default::default() }),
+		// each cuts off what is past it, so a focused control's ring is within it
+		Rule::new()
+			.with_selector(Selector::AnyOf(
+				[PANE_HEADING, PANE_TABS, PANE_MENU]
+					.map(|holder| Selector::descendant(
+						Selector::class(holder),
+						Selector::AllOf(vec![
+							Selector::tag("button"),
+							Selector::state(ElementState::Focused),
+						]),
+					))
+					.to_vec(),
+			))
+			.with_value(OutlineOffset, Length::Px(-2.)),
 		// the tabs give way to the controls
 		Rule::new()
 			.with_selector(Selector::child(
@@ -131,6 +154,8 @@ pub(super) fn pane_rules() -> Vec<Rule> {
 			.with_selector(Selector::AnyOf(vec![
 				Selector::class(WITH_SUBJECT),
 				Selector::class(WITHOUT_SUBJECT),
+				Selector::class(WITH_BACK),
+				Selector::class(WITH_FORWARD),
 			]))
 			.with_value(DisplayProp, Display::None),
 		Rule::new()
@@ -142,6 +167,14 @@ pub(super) fn pane_rules() -> Vec<Rule> {
 				Selector::descendant(
 					Selector::class(SUBJECT_MISSING),
 					Selector::class(WITHOUT_SUBJECT),
+				),
+				Selector::descendant(
+					Selector::class(CAN_GO_BACK),
+					Selector::class(WITH_BACK),
+				),
+				Selector::descendant(
+					Selector::class(CAN_GO_FORWARD),
+					Selector::class(WITH_FORWARD),
 				),
 			]))
 			.with_value(DisplayProp, Display::Block)

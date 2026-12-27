@@ -26,6 +26,9 @@ const SEEDED: &[&str] = &[
 	"tests/workspace/EchoOf.bsx",
 	"tests/workspace/Pattern.bsx",
 	"tests/workspace/PatternOf.bsx",
+	"tests/workspace/Almanac.bsx",
+	"tests/workspace/AlmanacOf.bsx",
+	"tests/workspace/Journal.bsx",
 	"tests/workspace/routes/notes.bsx",
 	"packages/workspace/main.bsx",
 	"packages/workspace/Workspace.bsx",
@@ -191,12 +194,208 @@ async fn finds_its_tabs_again(mut host: impl ArrangedPanes) {
 	host.close().await;
 }
 
+/// Goes back in the pane its user is in.
+async fn go_back(host: &mut impl ArrangedPanes) {
+	host.chord(&[Key::Shift, Key::Alt], Key::PageUp).await;
+}
+
+/// Goes forward in the pane its user is in.
+async fn go_forward(host: &mut impl ArrangedPanes) {
+	host.chord(&[Key::Shift, Key::Alt], Key::PageDown).await;
+}
+
+/// A link goes where its own page says, in its own pane, whose user stays in
+/// it, the subject beside it hearing what is typed before and after, and the
+/// pane goes back and forward through where it has been across a launch.
+async fn goes_from_page_to_page_in_its_pane(mut host: impl ArrangedPanes) {
+	open(&mut host, 0).await;
+	host.wait_for_arrangement("Echo*").await;
+	host.type_text("abc").await;
+	host.wait_for_echo("abc").await;
+	open(&mut host, 2).await;
+	host.wait_for_arrangement("Echo Notes*").await;
+	// nowhere to go yet
+	host.shows("Back").await.xpect_false();
+	host.click_link("Spring").await;
+	host.wait_for_arrangement("Echo Almanac*").await;
+	host.wait_for("The spring almanac").await;
+	// beside the page it is on, which the workspace's url says nothing of
+	host.click_link("Autumn").await;
+	host.wait_for("The autumn almanac").await;
+	host.location().await.xpect_ends_with("/");
+	// its user is on the page's first line
+	host.wait_for_arrangement("Echo Almanac*").await;
+	host.chord(&[Key::Alt], Key::ArrowLeft).await;
+	host.wait_for_arrangement("Echo* Almanac").await;
+	host.type_text("def").await;
+	host.wait_for_echo("abcdef").await;
+	host.chord(&[Key::Alt], Key::ArrowRight).await;
+	host.wait_for_arrangement("Echo Almanac*").await;
+	go_back(&mut host).await;
+	host.wait_for("The spring almanac").await;
+	host.click_text("Back").await;
+	host.wait_for_arrangement("Echo Notes*").await;
+	host.wait_for("beets need thinning").await;
+	host.click_text("Forward").await;
+	host.wait_for("The spring almanac").await;
+	host.reload().await;
+	host.wait_for_arrangement("Echo Almanac").await;
+	host.wait_for("The spring almanac").await;
+	host.click_text("Forward").await;
+	host.wait_for("The autumn almanac").await;
+	go_back(&mut host).await;
+	host.wait_for("The spring almanac").await;
+	go_back(&mut host).await;
+	host.wait_for_arrangement("Echo Notes*").await;
+	// what was ahead is gone as a link is followed
+	host.click_link("When to sow").await;
+	host.wait_for("sow in a warm bed").await;
+	host.shows("Forward").await.xpect_false();
+	host.close().await;
+}
+
+/// A link to a place in the page shown scrolls to it and is nowhere to go back
+/// from, one to a place in another arrives there, and each page is as it was
+/// left as its pane goes back to it.
+async fn scrolls_to_what_a_link_names(mut host: impl ArrangedPanes) {
+	open(&mut host, 2).await;
+	host.wait_for_arrangement("Notes*").await;
+	host.click_link("When to sow").await;
+	host.wait_for_arrangement("Almanac*").await;
+	let sowing = host.wait_for_scroll("Almanac", |down| down > 5.).await;
+	go_back(&mut host).await;
+	host.wait_for_arrangement("Notes*").await;
+	host.click_link("Spring").await;
+	host.wait_for_arrangement("Almanac*").await;
+	host.wait_for("The spring almanac").await;
+	host.wait_for_scroll("Almanac", |down| down == 0.).await;
+	host.click_link("To sowing").await;
+	host.wait_for_scroll("Almanac", |down| down == sowing).await;
+	// left by a key, as a link is scrolled to before a driver clicks it
+	go_back(&mut host).await;
+	host.wait_for_arrangement("Notes*").await;
+	host.wait_for_scroll("Notes", |down| down == 0.).await;
+	go_forward(&mut host).await;
+	host.wait_for_scroll("Almanac", |down| down == sowing).await;
+	host.wait_for("sow in a warm bed").await;
+	host.click_link("Autumn").await;
+	host.wait_for("The autumn almanac").await;
+	host.wait_for_scroll("Almanac", |down| down == 0.).await;
+	host.close().await;
+}
+
+/// A subject its pane goes past runs on, there as the pane goes back to it, and
+/// a pane that has one behind it is kept as it is closed.
+async fn keeps_a_subject_it_goes_past(mut host: impl ArrangedPanes) {
+	open(&mut host, 2).await;
+	host.wait_for_arrangement("Notes*").await;
+	host.click_link("Start a journal").await;
+	host.wait_for_arrangement("Journal*").await;
+	host.type_text("abc").await;
+	host.wait_for_echo("abc").await;
+	host.click_link("Leave it").await;
+	host.wait_for_arrangement("Notes*").await;
+	host.wait_for_absence("abc").await;
+	// what is typed is the page's now
+	host.type_text("xyz").await;
+	go_back(&mut host).await;
+	host.wait_for_arrangement("Journal*").await;
+	host.wait_for_echo("abc").await;
+	host.shows("xyz").await.xpect_false();
+	host.type_text("def").await;
+	host.wait_for_echo("abcdef").await;
+	go_forward(&mut host).await;
+	host.wait_for_arrangement("Notes*").await;
+	host.chord(&[Key::Alt], character("w")).await;
+	host.wait_for_arrangement("").await;
+	open(&mut host, 3).await;
+	host.wait_for_arrangement("Notes*").await;
+	go_back(&mut host).await;
+	host.wait_for_arrangement("Journal*").await;
+	host.wait_for_echo("abcdef").await;
+	host.close().await;
+}
+
+/// What a page keeps in its url it keeps in its pane's, the workspace's own
+/// address left alone, and is found there on the next launch.
+async fn keeps_a_pages_params_in_its_pane(mut host: impl ArrangedPanes) {
+	open(&mut host, 2).await;
+	host.wait_for_arrangement("Notes*").await;
+	host.click_link("Spring").await;
+	host.wait_for("planted 0").await;
+	host.click_text("Plant a row").await;
+	host.wait_for("planted 1").await;
+	host.click_text("Plant a row").await;
+	host.wait_for("planted 2").await;
+	host.click_link("Autumn").await;
+	host.wait_for("The autumn almanac").await;
+	host.wait_for("planted 0").await;
+	go_back(&mut host).await;
+	host.wait_for("The spring almanac").await;
+	host.wait_for("planted 2").await;
+	host.location().await.xpect_ends_with("/");
+	host.reload().await;
+	host.wait_for_arrangement("Almanac").await;
+	host.wait_for("planted 2").await;
+	host.close().await;
+}
+
 on_every_surface!(
+	goes_from_page_to_page_in_its_pane,
+	scrolls_to_what_a_link_names,
+	keeps_a_subject_it_goes_past,
+	keeps_a_pages_params_in_its_pane,
 	arranges_by_keys_and_is_found_again,
 	finds_its_tabs_again,
 	ends_one_and_only_its_view_changes,
 	shows_a_closed_view_again,
 );
+
+/// The ring of a focused control of a pane's heading and of the menu is whole in
+/// a tab, within everything that cuts off what is past it.
+#[beet::test(timeout_ms = 120_000)]
+#[ignore = "requires webdriver and the workspace runtime"]
+async fn rings_a_focused_control_whole_in_a_tab() {
+	/// Whether the focused button has a ring as it settles, 2px wide, and no
+	/// element around it that scrolls or hides what is past it starts within.
+	const IS_WHOLE: &str = "(() => {
+		const button = document.activeElement;
+		const style = getComputedStyle(button);
+		if (button.tagName !== 'BUTTON' || style.outlineWidth !== '2px') return false;
+		const past = 2 + parseFloat(style.outlineOffset);
+		const box = button.getBoundingClientRect();
+		for (let holder = button.parentElement; holder; holder = holder.parentElement) {
+			if (getComputedStyle(holder).overflowX === 'visible') continue;
+			const port = holder.getBoundingClientRect();
+			if (box.top - past < port.top || box.left - past < port.left
+				|| box.bottom + past > port.bottom || box.right + past > port.right) return false;
+		}
+		return true;
+	})()";
+	let mut host = browser().await;
+	open(&mut host, 2).await;
+	host.wait_for_arrangement("Notes*").await;
+	for (held, key) in [
+		(&[Key::Shift][..], Key::Tab),
+		(&[Key::Alt][..], character("o")),
+	] {
+		host.chord(held, key.clone()).await;
+		// once it has faded in
+		poll_ext::poll_async_with(
+			async || {
+				Ok(match host.evaluate(IS_WHOLE).await?.as_bool()? {
+					true => ControlFlow::Break(()),
+					false => ControlFlow::Continue(()),
+				})
+			},
+			Duration::from_secs(10),
+			Duration::from_millis(50),
+		)
+		.await
+		.unwrap_or_else(|err| panic!("{key:?} left a ring cut off: {err}"));
+	}
+	host.close().await;
+}
 
 /// Panes asked for at once, before the first is there, each take a place of
 /// their own.
@@ -359,6 +558,91 @@ async fn shows_one_desk_on_two_surfaces() {
 	host.close().await;
 }
 
+/// A pane is on one page wherever it is shown: a second surface goes where a
+/// link followed on the first leads, its own user left where they were.
+#[beet::test(timeout_ms = 120_000)]
+async fn goes_from_page_to_page_on_two_surfaces() {
+	let mut host = pixels().await;
+	open(&mut host, 0).await;
+	host.wait_for_arrangement("Echo*").await;
+	open(&mut host, 2).await;
+	host.wait_for_arrangement("Echo Notes*").await;
+	let first = host.host;
+	let second = host.open_another().await;
+	host.host = second;
+	host.wait_for_arrangement("Echo Notes").await;
+	// the first is where a user in none starts from
+	host.chord(&[Key::Alt], Key::ArrowRight).await;
+	host.wait_for_arrangement("Echo Notes*").await;
+	host.chord(&[Key::Alt], Key::ArrowLeft).await;
+	host.wait_for_arrangement("Echo* Notes").await;
+	host.host = first;
+	host.click_link("Spring").await;
+	host.wait_for_arrangement("Echo Almanac*").await;
+	host.wait_for("The spring almanac").await;
+	host.host = second;
+	host.wait_for_arrangement("Echo* Almanac").await;
+	host.wait_for("The spring almanac").await;
+	// and what the page keeps in its url
+	host.host = first;
+	host.click_text("Plant a row").await;
+	host.wait_for("planted 1").await;
+	host.host = second;
+	host.wait_for("planted 1").await;
+	host.close().await;
+}
+
+/// A subject is opened once, the pane showing it shown again, while one its
+/// pane has gone past opens a pane of its own.
+#[beet::test(timeout_ms = 120_000)]
+async fn opens_a_subject_its_pane_has_left() {
+	let mut host = pixels().await;
+	open(&mut host, 2).await;
+	host.wait_for_arrangement("Notes*").await;
+	host.click_link("Start a journal").await;
+	host.wait_for_arrangement("Journal*").await;
+	let world = host.app.world_mut();
+	let journal = world
+		.query::<&Pane>()
+		.single(world)
+		.unwrap()
+		.page()
+		.unwrap()
+		.clone();
+	let container = world
+		.query_filtered::<Entity, With<Panes>>()
+		.single(world)
+		.unwrap();
+	let open_journal = OpenPane {
+		entity: container,
+		route: journal,
+		replaces: None,
+	};
+	world.trigger(open_journal.clone());
+	host.settle_tasks().await;
+	host.wait_for_arrangement("Journal*").await;
+	host.click_link("Leave it").await;
+	host.wait_for_arrangement("Notes*").await;
+	host.app.world_mut().trigger(open_journal);
+	host.wait_for_arrangement("Notes Journal*").await;
+	host.close().await;
+}
+
+/// A link the runtime serves no page for says so and goes nowhere.
+#[beet::test(timeout_ms = 120_000)]
+async fn says_what_a_link_did_not_open() {
+	let mut host = pixels().await;
+	open(&mut host, 2).await;
+	host.wait_for_arrangement("Notes*").await;
+	RaisedErrors::record(host.app.world_mut());
+	host.click_link("Nowhere").await;
+	host.wait_for("did not open").await;
+	RaisedErrors::take().len().xpect_eq(1);
+	host.wait_for_arrangement("Notes*").await;
+	host.shows("Back").await.xpect_false();
+	host.close().await;
+}
+
 /// The package booted by its own entry opens the one page beside it, which
 /// says what each key does.
 #[beet::test(timeout_ms = 120_000)]
@@ -402,4 +686,13 @@ async fn is_drawn_in_pixels() {
 	host.chord(&[Key::Alt], character("t")).await;
 	host.wait_for_arrangement("Echo Notes*").await;
 	host.picture().await.xpect_file_snapshot_as("tabbed_desk");
+	// the ring of a focused control is whole, in the heading and in the menu
+	host.click_link("Spring").await;
+	host.wait_for_arrangement("Echo Almanac*").await;
+	host.chord(&[Key::Shift], Key::Tab).await;
+	host.picture()
+		.await
+		.xpect_file_snapshot_as("focused_heading");
+	host.chord(&[Key::Alt], character("o")).await;
+	host.picture().await.xpect_file_snapshot_as("focused_menu");
 }

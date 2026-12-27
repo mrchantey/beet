@@ -42,10 +42,16 @@ pub enum PaneOp {
 	/// Show and focus it, opening it again where it was closed.
 	Show,
 	/// Close it, focusing the one beside it. What it shows goes on without it:
-	/// one showing a [`Subject`] that is here, or still loading one it was opened
-	/// on, is kept closed, to be shown again, and any other is gone, its record
-	/// deleted.
+	/// one whose [`Pane::history`] shows a [`Subject`] that is here, or still
+	/// loading one it was opened on, is kept closed, to be shown again, and any
+	/// other is gone, its record deleted.
 	Close,
+	/// Show the page of its [`Pane::history`] behind the one it shows, nothing
+	/// where there is none.
+	Back,
+	/// Show the page of its [`Pane::history`] ahead of the one it shows, nothing
+	/// where there is none.
+	Forward,
 	/// End the [`Subject`] it shows, as its owner alone may, its view taking the
 	/// lease. The pane stays, showing that it is gone.
 	EndSubject,
@@ -87,6 +93,7 @@ pub(super) fn arrange_pane(
 	panes: PaneQuery,
 	tabs: Query<&PaneTab>,
 	showing: Query<(), With<SubjectRef>>,
+	subjects: Query<&Subject>,
 	loading: Query<(), With<Loading>>,
 	leased: Query<(), With<LeaseHolderOf>>,
 	tree: RenderTreeQuery,
@@ -140,6 +147,22 @@ pub(super) fn arrange_pane(
 		}
 		PaneOp::Show => Some(pane),
 		PaneOp::FocusMenu => None,
+		PaneOp::Back | PaneOp::Forward => {
+			let is_back = ev.op == PaneOp::Back;
+			let goes = panes.get(pane).is_some_and(|pane| match is_back {
+				true => pane.history.can_go_back(),
+				false => pane.history.can_go_forward(),
+			});
+			if goes {
+				write(&mut commands, pane, move |pane| {
+					match is_back {
+						true => pane.history.back(),
+						false => pane.history.forward(),
+					};
+				});
+			}
+			goes.then_some(pane)
+		}
 		PaneOp::EndSubject => {
 			if let Some(view) = tree
 				.iter_descendants_inclusive(pane)
@@ -160,10 +183,14 @@ pub(super) fn arrange_pane(
 			}
 			// what is still loading may be the page of one that runs
 			let is_opened =
-				panes.get(pane).is_some_and(|pane| pane.opener.is_some());
+				panes.get(pane).is_some_and(|pane| pane.opener().is_some());
 			let is_kept = content.iter().any(|entity| {
 				showing.contains(*entity)
 					|| (is_opened && loading.contains(*entity))
+			}) || panes.get(pane).is_some_and(|pane| {
+				pane.history.entries.iter().any(|entry| {
+					subjects.iter().any(|subject| entry.shows(&subject.key))
+				})
 			});
 			match (is_kept, panes.record_of(pane)) {
 				(true, _) => {

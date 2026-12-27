@@ -8,6 +8,11 @@
 //! `Internal` points the `Navigator` at the external URL (the in-terminal
 //! mini-browser).
 //!
+//! A link in an element showing a page of its own ([`FollowsLinks`]), ie a
+//! pane's, is relative to that page, and an internal one is that element's to
+//! follow ([`FollowLink`]), its surface staying where it is. One with a `target`
+//! names where it opens, so is the surface's.
+//!
 //! How an external hand-off happens depends on the surface's terminal, not a
 //! config flag: a remote (SSH) surface (a
 //! [`ChannelTerminal`](beet_ui::prelude::ChannelTerminal)) can't reach the user's
@@ -92,6 +97,7 @@ fn on_link_click(
 	mut commands: Commands,
 	elements: ElementQuery,
 	surfaces: SurfaceQuery,
+	links: LinkQuery,
 	navigators: Query<Option<&OnOpenLink>, With<Navigator>>,
 	dom_hosts: Query<(), With<DomHost>>,
 	in_world: Query<(), With<InWorldLink>>,
@@ -140,11 +146,31 @@ fn on_link_click(
 		return Ok(());
 	};
 	let on_open = on_open.copied().unwrap_or_default();
+	let follower = links.follower_of(link_entity);
+	let url = match follower {
+		Some((_, page)) => page.join(url),
+		None => url,
+	};
 
 	// a link to a static file (a path with a file extension, eg an image's src)
 	// is not an in-world route: hand it off like an external link rather than
 	// navigating the router to a path that has no page.
 	let is_file = url.file_extension().is_some();
+	let opens_elsewhere = elements.get(link_entity).is_ok_and(|element| {
+		!matches!(element.attribute_string("target").as_str(), "" | "_self")
+	});
+	if let Some((follower, _)) = follower
+		&& !is_file
+		&& !opens_elsewhere
+		&& !url.is_external()
+		&& url.scheme() == &Scheme::None
+	{
+		commands.trigger(FollowLink {
+			entity: follower,
+			url,
+		});
+		return Ok(());
+	}
 	// internal, or external rendered in-world, both navigate the Navigator; a
 	// static file is never navigated in-world.
 	if !is_file && (!url.is_external() || on_open == OnOpenLink::Internal) {
@@ -505,6 +531,49 @@ mod test {
 			.0
 			.is_empty()
 			.xpect_true();
+	}
+
+	/// Where the link `href`, opening in `target`, asks what follows it to go,
+	/// `None` where its surface is asked instead.
+	#[cfg(feature = "tui")]
+	fn followed(href: &str, target: Option<&str>) -> Option<String> {
+		let mut app = link_app();
+		let link = spawn_link(&mut app, None, true, href);
+		app.world_mut().entity_mut(link).insert(FollowsLinks {
+			page: Url::coerce("/docs/intro"),
+		});
+		if let Some(target) = target {
+			app.world_mut().spawn((
+				AttributeOf::new(link),
+				Attribute::new("target"),
+				Value::str(target),
+			));
+		}
+		let followed = Store::<Option<String>>::default();
+		let asked = followed.clone();
+		app.add_observer(move |ev: On<FollowLink>| {
+			asked.set(Some(ev.url.to_string()));
+		});
+		click(&mut app, link);
+		followed.get()
+	}
+
+	/// A link in what follows its own goes there resolved against its page, the
+	/// surface asked nothing, but for one naming where it opens, one to a file
+	/// and one to another site.
+	#[cfg(feature = "tui")]
+	#[beet_core::test]
+	fn a_link_belongs_to_what_follows_it() {
+		for (href, target, expected) in [
+			("next", None, Some("/docs/next")),
+			("next", Some("_self"), Some("/docs/next")),
+			("next", Some("_blank"), None),
+			("#top", None, Some("/docs/intro#top")),
+			("/assets/x.jpg", None, None),
+			("https://example.com", None, None),
+		] {
+			followed(href, target).as_deref().xpect_eq(expected);
+		}
 	}
 
 	/// An `<img>` whose collapsed hyperlink is a static file (`/assets/…`) is not
