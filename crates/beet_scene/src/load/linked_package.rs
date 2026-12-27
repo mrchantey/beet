@@ -639,17 +639,17 @@ impl LinkedPackage {
 		if let Some(prefab) = held {
 			return prefab.xok();
 		}
-		owner.load(world, &path).await?;
-		world
-			.with(move |world: &mut World| {
-				world
-					.get_resource::<PrefabCache>()
-					.and_then(|cache| cache.get(&key, &path, &cid))
-					.ok_or_else(|| {
-						bevyhow!("`{path}` is not in its own load set")
-					})
+		// taken from what the load holds, since a reload landing after it may
+		// drop a scene its package no longer shows
+		let (_, loaded) = owner.load_held(world, &path).await?;
+		loaded
+			.into_iter()
+			.find(|prefab| {
+				prefab.package() == &key
+					&& prefab.path() == &path
+					&& prefab.cid() == &cid
 			})
-			.await
+			.ok_or_else(|| bevyhow!("`{path}` is not in its own load set"))
 	}
 
 	/// Load the set of the document at `path` of this package in one round
@@ -667,6 +667,16 @@ impl LinkedPackage {
 		world: &AsyncWorld,
 		path: &FwdPath,
 	) -> Result<LoadReport> {
+		self.load_held(world, path).await.map(|(report, _)| report)
+	}
+
+	/// [`load`](Self::load), answering every prefab of the set too, each held
+	/// from when it is found or made.
+	async fn load_held(
+		&self,
+		world: &AsyncWorld,
+		path: &FwdPath,
+	) -> Result<(LoadReport, Vec<Arc<InstancePrefab>>)> {
 		let set = self.package.load_set(path)?.clone();
 		// the requirement first, so a refused set fetches nothing
 		if let Some(requires) = set.requires.clone() {
@@ -693,24 +703,26 @@ impl LinkedPackage {
 				(cid.clone(), holders)
 			})
 			.collect::<Vec<_>>();
-		let held = {
+		let (held, mut prefabs) = {
 			let scenes = scenes.clone();
 			world
 				.with(move |world: &mut World| {
 					let cache = world.get_resource_or_init::<PrefabCache>();
 					scenes
 						.iter()
-						.filter(|(_, holders)| {
-							holders.iter().all(|(key, shown)| {
-								shown.iter().all(|shown| {
-									cache
-										.get(key, &shown.path, &shown.cid)
-										.is_some()
+						.filter_map(|(cid, holders)| {
+							holders
+								.iter()
+								.flat_map(|(key, shown)| {
+									shown.iter().map(move |shown| (key, shown))
 								})
-							})
+								.map(|(key, shown)| {
+									cache.get(key, &shown.path, &shown.cid)
+								})
+								.collect::<Option<Vec<_>>>()
+								.map(|prefabs| (cid.clone(), prefabs))
 						})
-						.map(|(cid, _)| cid.clone())
-						.collect::<Vec<_>>()
+						.unzip::<_, _, Vec<_>, Vec<_>>()
 				})
 				.await
 		};
@@ -802,8 +814,9 @@ impl LinkedPackage {
 			.rev()
 			.map(|linked| linked.package.body().try_get::<SchemaDefs>())
 			.collect::<Result<Vec<_>>>()?;
-		world
-			.with(move |world: &mut World| -> Result {
+		let made = world
+			.with(move |world: &mut World| -> Result<Vec<_>> {
+				let mut made = Vec::new();
 				let mut schemas =
 					world.get_resource_or_init::<SchemaRegistry>();
 				for defs in schema_defs.iter().flatten() {
@@ -868,16 +881,19 @@ impl LinkedPackage {
 								&mut world
 									.get_resource_or_init::<SchemaRegistry>(),
 							);
-							world
-								.get_resource_or_init::<PrefabCache>()
-								.insert(prefab);
+							made.push(
+								world
+									.get_resource_or_init::<PrefabCache>()
+									.insert(prefab),
+							);
 						}
 					}
 				}
-				Ok(())
+				Ok(made)
 			})
 			.await?;
-		report.xok()
+		prefabs.push(made);
+		(report, prefabs.into_iter().flatten().collect()).xok()
 	}
 
 	/// Every document of this package whose scene is the body `cid`, one in

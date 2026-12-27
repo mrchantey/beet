@@ -2,6 +2,8 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
+use bevy::ecs::entity_disabling::Disabled;
+use bevy::ecs::query::Allow;
 use bevy::ecs::reflect::AppTypeRegistry;
 
 /// A scene held to be instantiated: its body, which every instance builds from.
@@ -225,9 +227,10 @@ impl InstancePrefab {
 	}
 }
 
-/// Every scene held so far, by its package, its document's path and its
-/// body's cid, so a recompiled document is a new entry, none is ever
-/// invalidated, and one path in two packages is two entries.
+/// Every scene held, by its package, its document's path and its body's cid,
+/// so a recompiled document is a new entry, none is ever stale, and one path
+/// in two packages is two entries. A reload drops the versions it replaced
+/// once nothing stands on them ([`Self::drop_replaced`]).
 #[derive(Default, Clone, Resource)]
 pub struct PrefabCache(
 	HashMap<(PackageKey, FwdPath, Cid), Arc<InstancePrefab>>,
@@ -265,5 +268,92 @@ impl PrefabCache {
 			prefab.clone(),
 		);
 		prefab
+	}
+
+	/// Drop each version held of `documents` that nothing stands on, so a
+	/// document changed all day is held as it is now rather than once a
+	/// change. A version stays while:
+	///
+	/// - a [`LinkedPackage`] shows it, a live page's of before the change
+	///   among them
+	/// - an instance, a live page, its layers or an editor names it
+	/// - its [`Arc`] is held, as a load holds what it loaded until it answers
+	///
+	/// One dropped is loaded again should its package be asked for it.
+	pub(crate) fn drop_replaced(
+		world: &mut World,
+		documents: &HashSet<(PackageKey, FwdPath)>,
+	) {
+		let replaceable = |(package, path, _): &(PackageKey, FwdPath, Cid)| {
+			documents.contains(&(package.clone(), path.clone()))
+		};
+		if !world
+			.get_resource::<Self>()
+			.is_some_and(|cache| cache.0.keys().any(replaceable))
+		{
+			return;
+		}
+		let mut named = HashSet::<(PackageKey, FwdPath, Cid)>::default();
+		// what is built, an entity a query passes over by default among it
+		let mut built = world.query_filtered::<(
+			Option<&Activation>,
+			Option<&TransientScene>,
+			Option<&LayeredScene>,
+			Option<&SceneDocument>,
+		), (
+			Or<(With<Activation>, With<TransientScene>, With<SceneDocument>)>,
+			Allow<Held>,
+			Allow<Disabled>,
+		)>();
+		for (activation, transient, layered, editor) in built.iter(world) {
+			let activation = activation
+				.map(|scene| (&scene.package, &scene.path, &scene.cid));
+			let transient = transient
+				.map(|scene| (&scene.package, &scene.path, &scene.cid));
+			for (package, path, cid) in activation.into_iter().chain(transient)
+			{
+				// one laid over an earlier scene is laid again, its own unread
+				let shown = layered
+					.filter(|layered| layered.base() == cid)
+					.map(LayeredScene::shown);
+				named.extend(
+					core::iter::once(cid).chain(shown).map(|cid| {
+						(package.clone(), path.clone(), cid.clone())
+					}),
+				);
+			}
+			if let Some(editor) = editor {
+				named.insert((
+					editor.package().clone(),
+					editor.path().clone(),
+					editor.cid().clone(),
+				));
+			}
+		}
+		// what each package shows
+		let mut packages = world
+			.query_filtered::<&LinkedPackage, (Allow<Held>, Allow<Disabled>)>();
+		for linked in packages.iter(world) {
+			for member in linked.graph() {
+				let key = member.key();
+				named.extend(
+					documents
+						.iter()
+						.filter(|(package, _)| package == &key)
+						.filter_map(|(package, path)| {
+							let (path, cid) = member
+								.package()
+								.scene(&DocPath::from(path.clone()))
+								.ok()?;
+							Some((package.clone(), path, cid))
+						}),
+				);
+			}
+		}
+		world.resource_mut::<Self>().0.retain(|key, prefab| {
+			!replaceable(key)
+				|| named.contains(key)
+				|| Arc::strong_count(prefab) > 1
+		});
 	}
 }
