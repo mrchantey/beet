@@ -38,6 +38,10 @@ enum SocketStream {
 
 impl AsyncIoStream {
 	/// Connect to `addr`.
+	///
+	/// ## Errors
+	/// Errors with an [`io::Error`](std::io::Error) of the kind the refusal
+	/// was, ie one saying nothing listens there.
 	pub async fn connect(addr: impl Into<StreamAddr>) -> Result<Self> {
 		let addr = addr.into();
 		let socket = match &addr {
@@ -53,7 +57,12 @@ impl AsyncIoStream {
 				bevybail!("{addr}: unix sockets need a unix host")
 			}
 		}
-		.map_err(|err| bevyhow!("connecting to {addr} failed: {err}"))?;
+		.map_err(|err| {
+			std::io::Error::new(
+				err.kind(),
+				format!("connecting to {addr} failed: {err}"),
+			)
+		})?;
 		Self { socket }.xok()
 	}
 

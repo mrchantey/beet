@@ -6,54 +6,62 @@ use bytes::Bytes;
 
 /// The first line of every connection, a holder's of itself.
 ///
-/// Its fields, and [`HolderAsk::Stop`], are read by every version there will
-/// be: they are how a runtime names the sessions of a holder it cannot
-/// otherwise speak with, and ends them.
+/// Its fields, and [`HolderAsk::EndAll`] with its answer, are read by every
+/// version there will be: they are how a runtime names the sessions of a holder
+/// it cannot otherwise speak with, and ends them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HolderGreeting {
 	/// The version of every other message here.
 	pub version: u32,
 	/// The sessions it holds, oldest first.
-	pub sessions: Vec<GreetedSession>,
+	pub sessions: Vec<GreetedPtySession>,
 }
 
 /// A session as a [`HolderGreeting`] names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GreetedSession {
+pub struct GreetedPtySession {
 	/// What names it.
 	pub key: SmolStr,
+	/// Whose it is, as a [`Caller`] is written.
+	pub owner: SmolStr,
 	/// The command its program was started as.
 	pub command: SmolStr,
 }
 
 impl HolderGreeting {
 	/// The version of the messages this runtime speaks, raised by any change
-	/// to one of them but this greeting and [`HolderAsk::Stop`].
+	/// to one of them but this greeting and [`HolderAsk::EndAll`].
 	pub const VERSION: u32 = 1;
 
-	/// Errors where the holder speaks another version, naming the sessions
-	/// that wait on it.
-	pub fn check(&self) -> Result {
+	/// Errors where the holder speaks another version, naming to `caller` the
+	/// sessions of theirs that wait on it, and to nobody in particular
+	/// everyone's.
+	pub fn check(&self, caller: Option<&Caller>) -> Result {
 		if self.version == Self::VERSION {
 			return OK;
 		}
-		let sessions = match self.sessions.is_empty() {
-			true => "none".to_string(),
-			false => self
-				.sessions
-				.iter()
-				.map(|session| {
-					format!("{} (`{}`)", session.key, session.command)
-				})
-				.collect::<Vec<_>>()
-				.join(", "),
-		};
+		let owner = caller.map(Caller::to_string);
+		let (named, others): (Vec<_>, Vec<_>) =
+			self.sessions.iter().partition(|session| {
+				owner.as_ref().is_none_or(|owner| session.owner == *owner)
+			});
+		let mut named = named
+			.into_iter()
+			.map(|session| format!("{} (`{}`)", session.key, session.command))
+			.collect::<Vec<_>>();
+		if !others.is_empty() {
+			named.push(format!("{} of others'", others.len()));
+		}
+		if named.is_empty() {
+			named.push("none".into());
+		}
 		bevybail!(
-			"the sessions' holder is of another version of this runtime, {} \
-			 where this speaks {}. It keeps its sessions until each has ended, \
-			 or `stop` ends them all: {sessions}",
+			"the PTY sessions' holder is of another version of this runtime, \
+			 {} where this speaks {}. It keeps its sessions until each has \
+			 ended, or `end-all` ends every one: {}",
 			self.version,
-			Self::VERSION
+			Self::VERSION,
+			named.join(", ")
 		)
 	}
 }
@@ -62,36 +70,60 @@ impl HolderGreeting {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HolderAsk {
-	/// End every session and the holder, answered by the connection's end.
-	Stop,
-	/// Be told the sessions held, a list of [`HeldSession`] now and at each
+	/// End every session, and the holder with them unless a service keeps it,
+	/// answered by a [`HolderAnswer`] with an [`EndedAll`].
+	EndAll,
+	/// Be told the sessions held, a list of [`HeldPtySession`] now and at each
 	/// change.
 	Watch,
 	/// Start a session, answered by a [`HolderAnswer`] with its key.
 	Open(HeldLaunch),
-	/// Hold a replica of a session, told of it by [`AttachTold`] and asking of
+	/// Hold a replica of a session, told of it by [`AttachedEvent`] and asking of
 	/// it by [`AttachedOp`].
 	Attach {
 		/// What names it.
 		key: PtySessionKey,
 		/// Who it is for, checked against the session's owner.
 		caller: Caller,
+		/// Names the replica over each connection it has, the one before gone
+		/// as the next is opened.
+		replica: Tid,
 		/// The last entry of its log the replica was told, `None` for one
 		/// that has yet to be told any.
 		cursor: Option<u64>,
 		/// Whether one yet to be told any is told first what the log keeps
-		/// ([`AttachTold::Log`]), ie to answer a reader over routes.
+		/// ([`AttachedEvent::Log`]), ie to answer a reader over routes.
 		with_log: bool,
 	},
-	/// Type to a session's program, each line after a `{"$bytes": ..}`, read
+	/// Write to a session's program, each line after a `{"$bytes": ..}`, read
 	/// no faster than the program does and answered in order by a
 	/// [`HolderAnswer`].
-	Type {
+	Write {
 		/// What names it.
 		key: PtySessionKey,
 		/// Who types, checked against the session's owner.
 		caller: Caller,
 	},
+}
+
+impl HolderAsk {
+	/// Who it is asked for, `None` for whoever runs the runtime.
+	pub fn caller(&self) -> Option<&Caller> {
+		match self {
+			Self::EndAll | Self::Watch => None,
+			Self::Open(launch) => Some(&launch.owner),
+			Self::Attach { caller, .. } | Self::Write { caller, .. } => {
+				Some(caller)
+			}
+		}
+	}
+}
+
+/// What ending every session of a holder left ([`HolderAsk::EndAll`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndedAll {
+	/// Whether the holder stops too, being kept by no service.
+	pub stops: bool,
 }
 
 /// A session to start.
@@ -136,7 +168,7 @@ pub type HolderAnswer<T> = core::result::Result<T, String>;
 
 /// A session as a holder lists it to a runtime watching.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HeldSession {
+pub struct HeldPtySession {
 	/// What names it.
 	pub key: PtySessionKey,
 	/// Whose it is.
@@ -146,7 +178,7 @@ pub struct HeldSession {
 /// What a holder tells the runtime attached to a session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AttachTold {
+pub enum AttachedEvent {
 	/// The entries told until its terminal are all its log keeps.
 	Log {
 		/// The most bytes it keeps ([`PtyLog::new`]).
@@ -157,17 +189,22 @@ pub enum AttachTold {
 	Terminal(HeldTerminal),
 	/// The entries of its log that follow.
 	Entries(Vec<PtyEntry>),
-	/// The lease is no longer this runtime's, as of its take numbered this.
+	/// The lease is not this attachment's, as of its take numbered this.
 	LeaseLost {
 		/// [`AttachedOp::TakeLease`]'s number.
 		take: u64,
 	},
-	/// It could not be ended.
-	NotEnded {
-		/// Why.
-		reason: String,
+	/// Whether a view of another attachment holds the lease, told as it
+	/// changes.
+	LeaseElsewhere(bool),
+	/// An [`AttachedOp::Ask`] was done, or why it was not.
+	Answered {
+		/// Its number.
+		ask: u64,
+		/// How it went.
+		answer: HolderAnswer<()>,
 	},
-	/// The caller holds no such session, or it is one no longer. The last
+	/// The caller owns no such session, or it is one no longer. The last
 	/// line.
 	Gone,
 }
@@ -186,6 +223,8 @@ pub struct HeldTerminal {
 	pub pid: Option<u32>,
 	/// Whether its program runs.
 	pub state: PtySessionState,
+	/// Whether a view of another attachment holds its lease.
+	pub is_leased_elsewhere: bool,
 	/// What it shows and keeps.
 	pub snapshot: TerminalSnapshot,
 }
@@ -196,29 +235,46 @@ pub struct HeldTerminal {
 pub enum AttachedOp {
 	/// Hold its lease, a view here having taken it.
 	TakeLease {
-		/// The number of this take, one more than the last of this
-		/// attachment's.
+		/// The number of this take, one more than the last of this replica's.
 		take: u64,
+		/// Whether it held it when its last connection was cut, so that one
+		/// another took meanwhile is left to them.
+		resumes: bool,
 	},
 	/// Give its lease up.
 	GiveUpLease,
 	/// The size the view holding the lease has room for.
 	Offer(PtySize),
-	/// Give its terminal a size, whoever holds the lease.
-	Resize(PtySize),
 	/// Whether the view holding the lease has focus.
-	Focused(bool),
-	/// Every row before this one has been seen.
-	Seen {
+	SetFocus(bool),
+	/// Count every row before this one as seen.
+	MarkSeen {
 		/// The row's number.
 		row: u64,
 	},
-	/// End its program and every job it started, answered by
-	/// [`AttachTold::Gone`] or [`AttachTold::NotEnded`].
+	/// Do what is answered by [`AttachedEvent::Answered`], or by
+	/// [`AttachedEvent::Gone`] where the session went meanwhile.
+	Ask {
+		/// Numbers it among those of this replica, the same where a connection
+		/// cut before its answer has it asked again.
+		ask: u64,
+		/// What is asked.
+		what: AttachedAsk,
+	},
+}
+
+/// What an attachment asks and waits for the answer of ([`AttachedOp::Ask`]),
+/// each the same done twice as once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachedAsk {
+	/// Give its terminal a size, whoever holds the lease.
+	Resize(PtySize),
+	/// End its program and every job it started, and the session with them.
 	End,
 }
 
-/// What is typed, a line each after [`HolderAsk::Type`].
+/// One write to a session's program, a line each after [`HolderAsk::Write`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct TypedLine(pub Bytes);
+pub struct WrittenBytes(pub Bytes);

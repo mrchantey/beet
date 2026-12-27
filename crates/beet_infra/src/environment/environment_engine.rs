@@ -5,6 +5,7 @@ use beet_core::exports::futures_lite::AsyncWrite;
 use beet_core::exports::futures_lite::future;
 use beet_core::exports::futures_lite::io;
 use beet_core::prelude::bevy_ecs::error::ErrorContext;
+use beet_core::prelude::bevy_reflect::TypeRegistry;
 use beet_core::prelude::*;
 use beet_net::exports::bytes::Bytes;
 use beet_net::prelude::*;
@@ -23,7 +24,12 @@ use std::sync::Arc;
 #[derive(Clone, Component)]
 pub struct EnvironmentEngine {
 	provider: Arc<dyn EnvironmentEngineProvider>,
+	describe: Arc<DescribeEngineFn>,
 }
+
+/// Describes the component an engine is.
+type DescribeEngineFn =
+	dyn 'static + Send + Sync + Fn(&TypeRegistry) -> Result<DescribedComponent>;
 
 /// What an engine implements, the linked and the driven alike (design item
 /// 58). Its futures own what they read, so a provider clones the
@@ -67,15 +73,25 @@ impl core::fmt::Debug for EnvironmentEngine {
 
 impl EnvironmentEngine {
 	/// The erased handle over `provider`.
-	pub fn new(provider: impl EnvironmentEngineProvider) -> Self {
+	pub fn new<
+		T: Clone + Reflect + TypePath + Component + EnvironmentEngineProvider,
+	>(
+		provider: T,
+	) -> Self {
+		let component = provider.clone();
 		Self {
 			provider: Arc::new(provider),
+			describe: Arc::new(move |registry| {
+				DescribedComponent::new(&component, registry)
+			}),
 		}
 	}
 
 	/// Component hook landing the handle over an engine component on its
 	/// entity: `#[component(on_insert = EnvironmentEngine::on_insert::<Self>)]`.
-	pub fn on_insert<T: Component + Clone + EnvironmentEngineProvider>(
+	pub fn on_insert<
+		T: Clone + Reflect + TypePath + Component + EnvironmentEngineProvider,
+	>(
 		mut world: DeferredWorld,
 		cx: HookContext,
 	) {
@@ -97,19 +113,13 @@ impl EnvironmentEngine {
 		}
 	}
 
-	/// The engine named `id` ([`id`](Self::id)) of those this build has.
-	///
-	/// ## Errors
-	/// Errors where it has none, or none a runner starts here.
-	pub fn from_id(id: &str) -> Result<Self> {
-		match id {
-			"direct" => Self::new(DirectEngine),
-			#[cfg(all(feature = "env_sandbox", target_os = "linux"))]
-			"sandbox" => Self::new(HakoniwaEngine),
-			"container" => Self::new(PodmanEngine),
-			_ => bevybail!("no `{id}` engine runs an environment here"),
-		}
-		.xok()
+	/// The engine's component, for another process of this machine to land the
+	/// same one on an entity of its own.
+	pub fn describe(
+		&self,
+		registry: &TypeRegistry,
+	) -> Result<DescribedComponent> {
+		(self.describe)(registry)
 	}
 
 	/// The engine's name.

@@ -7,16 +7,20 @@ use async_channel::Receiver;
 use async_channel::Sender;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use std::sync::Arc;
+use std::sync::Mutex;
 
 /// A holder with one scripted session of [`ada`]'s, and two runtimes.
 struct Bench {
 	holder: App,
 	runtimes: [App; 2],
 	script: ScriptedPty,
-	held: HeldSession,
+	held: HeldPtySession,
 	/// Closed once the holder's process is gone, which cuts each connection
 	/// and answers no dial.
 	alive: (Sender<()>, Receiver<()>),
+	/// Each connection there is, cut as it is dropped.
+	connections: Arc<Mutex<Vec<Sender<()>>>>,
 }
 
 fn ada() -> Caller {
@@ -52,8 +56,9 @@ impl Bench {
 			holder,
 			runtimes: [app(), app()],
 			script,
-			held: HeldSession { key, owner: ada() },
+			held: HeldPtySession { key, owner: ada() },
 			alive: async_channel::bounded(1),
+			connections: default(),
 		}
 	}
 
@@ -61,13 +66,17 @@ impl Bench {
 	fn dial(&self) -> HolderDial {
 		let holder = self.holder.world().resource::<AsyncWorld>().clone();
 		let alive = self.alive.1.clone();
+		let connections = self.connections.clone();
 		HolderDial::new(move |_| {
 			let holder = holder.clone();
 			let alive = alive.clone();
+			let connections = connections.clone();
 			async move {
 				if alive.is_closed() {
-					bevybail!("no holder answers");
+					return None.xok();
 				}
+				let (connection, cut) = async_channel::bounded::<()>(1);
+				connections.lock().unwrap().push(connection);
 				let (here, there) = HolderConnection::pair();
 				holder
 					.run_async(async move |world| {
@@ -75,20 +84,25 @@ impl Bench {
 							async {
 								PtyHolder::answer(world, there).await.ok();
 							},
-							async {
-								alive.recv().await.ok();
-							},
+							futures_lite::future::or(
+								async {
+									alive.recv().await.ok();
+								},
+								async {
+									cut.recv().await.ok();
+								},
+							),
 						)
 						.await;
 					})
 					.await;
-				here.xok()
+				Some(here).xok()
 			}
 		})
 	}
 
 	/// Shows `held` in the runtime at `index`.
-	async fn follow(&mut self, index: usize, held: HeldSession) {
+	async fn follow(&mut self, index: usize, held: HeldPtySession) {
 		let dial = self.dial();
 		self.runtimes[index]
 			.world_mut()
@@ -98,6 +112,24 @@ impl Bench {
 					.follow()
 					.await
 			});
+	}
+
+	/// Cuts every connection there is, the holder still there to dial.
+	fn cut(&self) { self.connections.lock().unwrap().clear(); }
+
+	/// Steps the holder alone, as if every runtime were cut off for a while.
+	async fn step_holder(&mut self, times: usize) {
+		for _ in 0..times {
+			AsyncRunner::step(&mut self.holder).await;
+		}
+	}
+
+	/// The runtime at `index` has the replica, and knows whether another's
+	/// view holds its lease.
+	fn is_leased_elsewhere(&mut self, index: usize) -> bool {
+		let app = &mut self.runtimes[index];
+		let replica = session(app).unwrap();
+		app.world().entity(replica).contains::<LeaseElsewhere>()
 	}
 
 	/// Steps every world until `is_met`.
@@ -296,6 +328,11 @@ async fn one_runtime_types_at_a_time() {
 		})
 		.await;
 	bench.holds(0, first).xpect_true();
+	// so nobody else takes it for finding it free
+	bench
+		.until("told", |bench| bench.is_leased_elsewhere(1))
+		.await;
+	bench.is_leased_elsewhere(0).xpect_false();
 
 	let replica = session(&mut bench.runtimes[0]).unwrap();
 	bench.runtimes[0]
@@ -349,15 +386,167 @@ async fn one_runtime_types_at_a_time() {
 	bench.take(1, second);
 	bench.until("lost", |bench| !bench.holds(0, first)).await;
 	bench.holds(1, second).xpect_true();
+	bench
+		.until("told", |bench| {
+			bench.is_leased_elsewhere(0) && !bench.is_leased_elsewhere(1)
+		})
+		.await;
 }
 
-/// Whoever is not its owner is told of no session, and a view of theirs in a
-/// runtime showing it takes no lease of it.
+/// Connections cut, however often, are each taken up where they were: what was
+/// printed, the lease with its size and focus, and an ask not answered yet.
+#[beet_core::test]
+async fn takes_up_a_cut_connection() {
+	let mut bench = Bench::new();
+	bench.script.print("ready");
+	for index in 0..2 {
+		bench.follow(index, bench.held.clone()).await;
+	}
+	bench
+		.until("here", |bench| {
+			bench.runtimes.iter_mut().all(|app| session(app).is_some())
+		})
+		.await;
+	let view = bench.view(0, ada());
+	bench.take(0, view);
+	bench
+		.until("leased", |bench| bench.is_leased_elsewhere(1))
+		.await;
+
+	for round in 1..=3u16 {
+		bench.cut();
+		// asked of a connection that is no more
+		let size = PtySize::new(20 + round, 4 + round).unwrap();
+		let answered = bench.ask(0, async move |session| {
+			PtySession::resize(&session, size).await
+		});
+		bench.script.print(format!("\r\nround {round}"));
+		bench.until_shown(&format!("round {round}")).await;
+		bench.until("answered", |_| !answered.is_empty()).await;
+		answered.try_recv().unwrap().unwrap();
+		bench.holds(0, view).xpect_true();
+
+		// a size its view then has room for is still its to give
+		let replica = session(&mut bench.runtimes[0]).unwrap();
+		let offered = PtySize::new(40 + round, 6).unwrap();
+		bench.runtimes[0]
+			.world_mut()
+			.entity_mut(replica)
+			.insert(OfferedSize(UVec2::new(40 + u32::from(round), 6)));
+		bench
+			.until("resized", |bench| {
+				let session = session(&mut bench.holder).unwrap();
+				bench.holder.world().get::<PtySize>(session) == Some(&offered)
+			})
+			.await;
+		bench
+			.until("told", |bench| bench.is_leased_elsewhere(1))
+			.await;
+	}
+	// an end asked as it is cut off is an end all the same
+	bench.cut();
+	let replica = session(&mut bench.runtimes[0]).unwrap();
+	let (told, ended) = async_channel::bounded(1);
+	// asked by no task of the session's own, which goes with it
+	bench.runtimes[0].world_mut().run_async(async move |world| {
+		told.try_send(PtySession::end(&world.entity(replica)).await)
+			.ok();
+	});
+	bench.until("ended", |_| !ended.is_empty()).await;
+	ended.try_recv().unwrap().unwrap();
+	session(&mut bench.holder).xpect_none();
+}
+
+/// The lease taken while the runtime that had it was cut off stays where it
+/// was taken.
+#[beet_core::test]
+async fn leaves_a_lease_taken_meanwhile() {
+	let mut bench = Bench::new();
+	for index in 0..2 {
+		bench.follow(index, bench.held.clone()).await;
+	}
+	bench
+		.until("here", |bench| {
+			bench.runtimes.iter_mut().all(|app| session(app).is_some())
+		})
+		.await;
+	let first = bench.view(0, ada());
+	let second = bench.view(1, ada());
+	bench.take(0, first);
+	bench
+		.until("leased", |bench| bench.is_leased_elsewhere(1))
+		.await;
+	bench.cut();
+	bench.step_holder(8).await;
+	// the holder has let go of the lease, and is asked for it by another
+	let replica = session(&mut bench.runtimes[1]).unwrap();
+	bench.take(1, second);
+	for _ in 0..64 {
+		AsyncRunner::step(&mut bench.holder).await;
+		AsyncRunner::step(&mut bench.runtimes[1]).await;
+	}
+	bench.runtimes[1]
+		.world()
+		.entity(replica)
+		.contains::<LeaseHolder>()
+		.xpect_true();
+	bench.until("lost", |bench| !bench.holds(0, first)).await;
+	bench.holds(1, second).xpect_true();
+}
+
+/// A replica cut off for longer than the holder's log keeps goes on from its
+/// terminal as it stands, its log telling a reader of the gap.
+#[beet_core::test]
+async fn goes_on_past_what_is_kept() {
+	let mut bench = Bench::new();
+	bench.script.print("before\r\n");
+	bench.follow(0, bench.held.clone()).await;
+	bench
+		.until("here", |bench| session(&mut bench.runtimes[0]).is_some())
+		.await;
+	bench.until_shown("before").await;
+	let replica = session(&mut bench.runtimes[0]).unwrap();
+	let log = bench.runtimes[0]
+		.world()
+		.get::<PtyLog>(replica)
+		.unwrap()
+		.clone();
+	bench.cut();
+	let line = format!("{}\r\n", "x".repeat(18));
+	let mut printed = 0;
+	while printed < PtyLog::MIN_BOUND * 3 {
+		let chunk = line.repeat(100);
+		printed += chunk.len();
+		bench.script.print(chunk);
+		bench.step_holder(2).await;
+	}
+	bench.script.print("after");
+	bench.step_holder(8).await;
+	bench.until_shown("after").await;
+	// far more than waits for a terminal nobody reads
+	for _ in 0..PtyLog::MIN_BOUND / 1000 {
+		bench.script.print(line.repeat(50));
+	}
+	bench.script.print("later");
+	bench.until_shown("later").await;
+	let held = session(&mut bench.holder).unwrap();
+	let last = bench
+		.holder
+		.world()
+		.get::<PtyLog>(held)
+		.unwrap()
+		.entries()
+		.last_seq();
+	log.entries().last_seq().xpect_eq(last);
+}
+
+/// Whoever is not its owner is told of no session, types nothing to it, finds
+/// none in a runtime showing it and takes no lease of it there.
 #[beet_core::test]
 async fn refuses_another_caller() {
 	let mut bench = Bench::new();
 	bench
-		.follow(0, HeldSession {
+		.follow(0, HeldPtySession {
 			owner: bob(),
 			..bench.held.clone()
 		})
@@ -375,6 +564,28 @@ async fn refuses_another_caller() {
 			leases.take(view, &caller)
 		})
 		.xpect_err();
+	// what every route asks before it does anything
+	let key = bench.held.key;
+	bench.runtimes[1]
+		.world_mut()
+		.with_state::<PtySessionQuery, _>(|sessions| {
+			sessions.owned(&bob(), key).xpect_err();
+			sessions.list(&bob()).xpect_empty();
+			sessions.list(&ada()).len().xpect_eq(1);
+		});
+	// and past a runtime's own checks
+	let dial = bench.dial();
+	let (told, answer) = async_channel::bounded(1);
+	bench.runtimes[1].world_mut().run_async(async move |world| {
+		let ask = HolderAsk::Write { key, caller: bob() };
+		let mut lines = dial.ask(&world, &ask).await.unwrap().unwrap();
+		lines.write.send(&WrittenBytes("rm".into())).await.ok();
+		told.try_send(lines.read.next::<HolderAnswer<()>>().await.unwrap())
+			.ok();
+	});
+	bench.until("answered", |_| !answer.is_empty()).await;
+	answer.try_recv().unwrap().xpect_none();
+	bench.typed().await.xpect_eq("");
 }
 
 /// Ended through a replica the session goes from every world, and a program

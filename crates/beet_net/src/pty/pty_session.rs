@@ -101,7 +101,7 @@ pub struct PtySessionProcess {
 	/// Its command, as it may be shown.
 	command: SmolStr,
 	control: Arc<dyn PtyControl>,
-	typed: TypedSender,
+	typed: PtyWriteSender,
 	/// Closed once the program has ended and the session says so, `None` where
 	/// another process holds the program, which alone knows.
 	ended: Option<Receiver<()>>,
@@ -112,7 +112,7 @@ pub struct PtySessionProcess {
 
 /// A [`PtySession`] another process holds, for this one to show it by
 /// ([`PtySession::replicate`]).
-pub struct HeldPtySession {
+pub struct PtyReplicaParts {
 	/// What names it, there and here.
 	pub key: PtySessionKey,
 	/// Whose it is.
@@ -126,14 +126,14 @@ pub struct HeldPtySession {
 	/// Its log as far as it is here, told the rest as it comes
 	/// ([`PtyLog::mirror`]).
 	pub log: PtyLog,
-	/// Asks whoever holds it for a size, which its log then tells, and for its
-	/// end.
+	/// Asks whoever holds it for a size, which its log then tells too, and for
+	/// its end.
 	pub control: Arc<dyn PtyControl>,
 }
 
 /// Types to a [`PtySession`]'s program, each write whole and in order.
 #[derive(Clone)]
-struct TypedSender {
+struct PtyWriteSender {
 	/// The writes, bounded by what they hold, never by their count.
 	writes: Sender<PtyWrite>,
 	/// The bytes of those the program has yet to read.
@@ -144,7 +144,7 @@ struct TypedSender {
 
 /// What is typed to a [`PtySession`]'s program, read by whatever passes it on
 /// to it. Dropped, the program is typed nothing more.
-pub struct PtyTyped {
+pub struct PtyWriteReceiver {
 	writes: Receiver<PtyWrite>,
 	waiting: Arc<AtomicUsize>,
 	room: Sender<()>,
@@ -154,28 +154,55 @@ pub struct PtyTyped {
 pub struct PtyWrite {
 	/// What is typed.
 	pub bytes: Bytes,
-	/// Tells whoever typed it how it went.
-	pub answer: PtyWriteAnswer,
+	/// Told how it went.
+	pub answer: PtyAnswer,
 }
 
-/// Tells whoever waits on a [`PtyWrite`] whether the program was typed it.
-/// Dropped with nothing told, it was not.
-pub struct PtyWriteAnswer(Option<Sender<Result<(), String>>>);
+/// Tells whoever asked something of a [`PtySession`]'s program whether it was
+/// done. Dropped with nothing told, that is not known.
+pub struct PtyAnswer(Option<Sender<Result<(), String>>>);
 
-impl PtyWriteAnswer {
-	/// The write reached the program's session, or the reason it did not.
+impl PtyAnswer {
+	/// It was done, or the reason it was not, logged where nobody waits to be
+	/// told.
 	pub fn tell(self, answer: Result<(), String>) {
-		// whoever typed it may have stopped waiting
-		self.0.map(|sender| sender.try_send(answer).ok());
+		match (self.0, answer) {
+			// whoever asked may have stopped waiting
+			(Some(sender), answer) => {
+				sender.try_send(answer).ok();
+			}
+			(None, Err(reason)) => {
+				warn!("a PTY session was not told what it was: {reason}")
+			}
+			(None, Ok(())) => {}
+		}
+	}
+
+	/// One waited for, and what resolves to it.
+	///
+	/// ## Errors
+	/// What it resolves to errors with the reason told, and where nothing was.
+	pub fn awaited() -> (Self, impl Future<Output = Result>) {
+		let (answer, answered) = async_channel::bounded(1);
+		(Self(Some(answer)), async move {
+			match answered.recv().await {
+				Ok(Ok(())) => OK,
+				Ok(Err(reason)) => bevybail!("{reason}"),
+				Err(_) => bevybail!(
+					"what holds the PTY session went without an answer, so \
+					 whether it was done is not known"
+				),
+			}
+		})
 	}
 }
 
-impl TypedSender {
-	fn new() -> (Self, PtyTyped) {
+impl PtyWriteSender {
+	fn new() -> (Self, PtyWriteReceiver) {
 		let (sender, writes) = async_channel::unbounded();
 		let room = async_channel::bounded(1);
 		let waiting = Arc::<AtomicUsize>::default();
-		let receiver = PtyTyped {
+		let receiver = PtyWriteReceiver {
 			writes,
 			waiting: waiting.clone(),
 			room: room.0.clone(),
@@ -197,7 +224,7 @@ impl TypedSender {
 	}
 
 	/// Types `bytes`, however much waits already, `answer` told how it went.
-	fn push(&self, bytes: Bytes, answer: PtyWriteAnswer) -> Result {
+	fn push(&self, bytes: Bytes, answer: PtyAnswer) -> Result {
 		let len = bytes.len();
 		self.waiting.fetch_add(len, Ordering::AcqRel);
 		self.writes
@@ -209,7 +236,7 @@ impl TypedSender {
 	}
 
 	/// Types `bytes` once there is room, `answer` told how it went.
-	async fn send(&self, bytes: Bytes, answer: PtyWriteAnswer) -> Result {
+	async fn send(&self, bytes: Bytes, answer: PtyAnswer) -> Result {
 		while !self.has_room() {
 			self.room
 				.1
@@ -226,7 +253,7 @@ impl TypedSender {
 	}
 }
 
-impl PtyTyped {
+impl PtyWriteReceiver {
 	/// The next write, `None` once nothing can type.
 	pub async fn next(&self) -> Option<PtyWrite> {
 		let write = self.writes.recv().await.ok()?;
@@ -237,7 +264,7 @@ impl PtyTyped {
 	}
 }
 
-impl Drop for PtyTyped {
+impl Drop for PtyWriteReceiver {
 	fn drop(&mut self) { self.room.close(); }
 }
 
@@ -276,7 +303,7 @@ impl PtySessionProcess {
 		command: SmolStr,
 		process: PtyProcess,
 	) -> Self {
-		let (typed, receiver) = TypedSender::new();
+		let (typed, receiver) = PtyWriteSender::new();
 		let (ending, ended) = async_channel::bounded(1);
 		// made here, since a task may be cancelled before it first runs
 		let tell_end = TellEnd {
@@ -318,7 +345,7 @@ impl PtySessionProcess {
 				.with_severity(Severity::Warning)
 				.xmap(Err);
 		}
-		self.typed.push(bytes, PtyWriteAnswer(None)).ok();
+		self.typed.push(bytes, PtyAnswer(None)).ok();
 		OK
 	}
 
@@ -334,7 +361,7 @@ impl PtySessionProcess {
 		entity: AsyncEntity,
 		mut tell_end: TellEnd,
 		process: PtyProcess,
-		typed: PtyTyped,
+		typed: PtyWriteReceiver,
 		ending: Sender<()>,
 	) {
 		let log = tell_end.log.clone();
@@ -429,13 +456,13 @@ impl PtySession {
 	/// ends nothing.
 	pub fn replicate<Fut>(
 		world: &mut World,
-		held: HeldPtySession,
-		pass_on: impl 'static + Send + FnOnce(PtyTyped) -> Fut,
+		held: PtyReplicaParts,
+		pass_on: impl 'static + Send + FnOnce(PtyWriteReceiver) -> Fut,
 	) -> Entity
 	where
 		Fut: 'static + MaybeSend + Future<Output = ()>,
 	{
-		let (typed, receiver) = TypedSender::new();
+		let (typed, receiver) = PtyWriteSender::new();
 		let mut entity = world.spawn_empty();
 		let process = PtySessionProcess {
 			pid: held.pid,
@@ -470,15 +497,11 @@ impl PtySession {
 			})
 			.await?;
 		if !is_replica {
-			return typed.send(bytes, PtyWriteAnswer(None)).await;
+			return typed.send(bytes, PtyAnswer(None)).await;
 		}
-		let (answer, answered) = async_channel::bounded(1);
-		typed.send(bytes, PtyWriteAnswer(Some(answer))).await?;
-		match answered.recv().await {
-			Ok(Ok(())) => OK,
-			Ok(Err(reason)) => bevybail!("{reason}"),
-			Err(_) => bevybail!("what holds the PTY session is gone"),
-		}
+		let (answer, answered) = PtyAnswer::awaited();
+		typed.send(bytes, answer).await?;
+		answered.await
 	}
 
 	fn program_ended() -> BevyError {
@@ -486,36 +509,17 @@ impl PtySession {
 	}
 
 	/// Give `session`'s terminal `size`, told to its program and numbered in
-	/// its log, which has it once this returns.
+	/// its log. Where another process holds the program, it has the size once
+	/// this returns.
 	///
 	/// ## Errors
-	/// Errors where the terminal is gone.
+	/// Errors where the terminal is gone, or whoever holds it is.
 	pub async fn resize(session: &AsyncEntity, size: PtySize) -> Result {
-		let told = session
-			.with(move |mut session| -> Result<Option<PtyLogReader>> {
-				let log = session.get_or_else::<PtyLog>()?;
-				// from before it is asked, so the answer is not missed
-				let told = log.subscribe(Some(log.entries().last_seq()));
-				let is_replica =
-					session.get_or_else::<PtySessionProcess>()?.is_replica();
-				Self::apply_size(&mut session, size)?;
-				is_replica.then_some(told).xok()
-			})
+		let (answer, answered) = PtyAnswer::awaited();
+		session
+			.with(move |mut session| Self::ask_size(&mut session, size, answer))
 			.await??;
-		let Some(mut told) = told else { return OK };
-		while let Some(read) = told.next().await? {
-			let LogRead::Entries(entries) = read else {
-				continue;
-			};
-			for entry in entries {
-				match entry.event {
-					PtyEvent::Resized(applied) if applied == size => return OK,
-					PtyEvent::Ended(_) => return Err(Self::program_ended()),
-					_ => {}
-				}
-			}
-		}
-		Err(Self::program_ended())
+		answered.await
 	}
 
 	/// [`resize`](Self::resize), for whoever holds the world. Where another
@@ -525,13 +529,21 @@ impl PtySession {
 	/// ## Errors
 	/// Errors as [`resize`](Self::resize) does.
 	pub fn apply_size(session: &mut EntityWorldMut, size: PtySize) -> Result {
+		Self::ask_size(session, size, PtyAnswer(None))
+	}
+
+	fn ask_size(
+		session: &mut EntityWorldMut,
+		size: PtySize,
+		answer: PtyAnswer,
+	) -> Result {
 		if let PtySessionState::Ended { .. } =
 			session.get_or_else::<PtySessionState>()?
 		{
 			return Err(Self::program_ended());
 		}
 		let process = session.get_or_else::<PtySessionProcess>()?;
-		process.control.resize(size)?;
+		process.control.resize(size, answer)?;
 		if process.is_replica() {
 			// its log tells of it once it is
 			return OK;
@@ -569,11 +581,11 @@ impl PtySession {
 		OK
 	}
 
-	/// Ends every session held here, whoever's it is, one held elsewhere left.
+	/// Ends every session held here, whoever's it is, a replica left.
 	///
 	/// ## Errors
 	/// Errors where one does not end, the rest ended all the same.
-	pub async fn end_every(world: &AsyncWorld) -> Result {
+	pub async fn end_all(world: &AsyncWorld) -> Result {
 		let sessions = world
 			.with(|world: &mut World| {
 				world
@@ -600,7 +612,7 @@ impl PtySession {
 		mut commands: Commands,
 	) {
 		let before = Timestamp::now() - Self::KEPT;
-		// a replica goes with the session it is of
+		// a replica is let go by what feeds it
 		for (entity, ..) in sessions.iter().filter(|(_, state, process)| {
 			!process.is_some_and(PtySessionProcess::is_replica)
 				&& matches!(state, PtySessionState::Ended { ended, .. } if *ended < before)
@@ -611,7 +623,7 @@ impl PtySession {
 
 	/// System: end every session held here as the runtime stops, before its process
 	/// exits, since an exit runs no destructor.
-	fn end_all(sessions: Populated<&PtySessionProcess>) {
+	fn end_on_exit(sessions: Populated<&PtySessionProcess>) {
 		let ends = sessions
 			.iter()
 			.filter(|process| {
@@ -726,7 +738,7 @@ impl Plugin for PtySessionPlugin {
 			.add_systems(Update, PtySession::forget_ended)
 			.add_systems(
 				Last,
-				PtySession::end_all
+				PtySession::end_on_exit
 					.before(AppExitSet)
 					.run_if(common_conditions::on_message::<AppExit>),
 			);

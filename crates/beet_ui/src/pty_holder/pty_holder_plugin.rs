@@ -12,7 +12,10 @@ impl Plugin for PtyReplicaPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<PtyViewPlugin>().add_systems(
 			Update,
-			pty_replica::tell_holder.after(FeedEmulatorsSet),
+			(
+				pty_replica::tell_holder.after(FeedEmulatorsSet),
+				PtyReplica::forget_lost,
+			),
 		);
 	}
 }
@@ -33,7 +36,12 @@ impl Plugin for PtyHolderPlugin {
 			.add_systems(
 				Update,
 				(
-					PtyHolder::give_terminals.after(FeedEmulatorsSet),
+					(
+						PtyHolder::tell_lease_elsewhere,
+						PtyHolder::give_terminals,
+					)
+						.chain()
+						.after(FeedEmulatorsSet),
 					PtyHolder::keep_watch
 						.run_if(resource_exists::<pty_holder::HolderState>),
 				),

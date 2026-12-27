@@ -47,15 +47,11 @@ pub enum PtyRead {
 
 impl PtyRead {
 	/// The line this is, its newline included.
-	pub fn to_line(&self) -> Result<String> {
-		let mut line = AtprotoValue::from_serde(self)?.to_json_string();
-		line.push('\n');
-		line.xok()
-	}
+	pub fn to_line(&self) -> Result<String> { json_lines_ext::to_line(self) }
 
 	/// The value `line` holds.
 	pub fn parse_line(line: &str) -> Result<Self> {
-		AtprotoValue::parse_json(line)?.into_serde()
+		json_lines_ext::parse_line(line)
 	}
 
 	/// Everything `reader` is given, a chunk of lines at a time, ended once

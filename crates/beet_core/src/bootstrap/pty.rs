@@ -326,34 +326,19 @@ mod unix {
 			}
 		}
 
-		/// Between fork and exec: starts a session led by this process, its
-		/// stdin the session's controlling terminal, and lets every signal a
-		/// terminal sends do what it does by default, which a process
-		/// started in a script's background would have inherited ignored.
+		/// Between fork and exec: starts a session led by this process
+		/// ([`ChildProcess::lead_session`]), its stdin the session's
+		/// controlling terminal.
 		#[cfg(not(target_os = "linux"))]
 		fn lead_session() -> io::Result<()> {
-			let check = |answer: libc::c_int| match answer {
+			ChildProcess::lead_session()?;
+			// SAFETY: `ioctl` is safe between fork and exec, and takes no
+			// pointer here
+			match unsafe {
+				libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as _, 0)
+			} {
 				-1 => Err(io::Error::last_os_error()),
 				_ => Ok(()),
-			};
-			// SAFETY: `signal`, `setsid` and `ioctl` are safe between fork
-			// and exec, and take no pointer
-			unsafe {
-				for signal in [
-					libc::SIGHUP,
-					libc::SIGINT,
-					libc::SIGQUIT,
-					libc::SIGTERM,
-					libc::SIGCHLD,
-					libc::SIGCONT,
-					libc::SIGTSTP,
-					libc::SIGTTIN,
-					libc::SIGTTOU,
-				] {
-					libc::signal(signal, libc::SIG_DFL);
-				}
-				check(libc::setsid())?;
-				check(libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as _, 0))
 			}
 		}
 

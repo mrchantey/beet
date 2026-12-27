@@ -167,7 +167,7 @@ impl Person {
 impl Drop for Person {
 	fn drop(&mut self) {
 		if self.socket().exists() {
-			self.ask(&["shell/stop"]).ok();
+			self.ask(&["shell/end-all"]).ok();
 		}
 	}
 }
@@ -263,9 +263,9 @@ fn until(what: &str, mut is_met: impl FnMut() -> bool) {
 	}
 }
 
-/// A shell runs on with the runtime showing it killed, and one started after
-/// reads on from where that one was, every line once and in order. The last
-/// shell's end leaves no holder and no socket.
+/// A shell and its jobs run on with the runtimes reading and showing it
+/// killed, and those started after go on from where they were, every line once
+/// and in order. The last shell's end leaves no job, no holder and no socket.
 #[beet::test(timeout_ms = 60_000)]
 fn outlives_its_runtime() {
 	let person = Person::new();
@@ -282,13 +282,23 @@ fn outlives_its_runtime() {
 
 	person.write(
 		shell.key,
-		"PS1=; stty -echo; for i in {1..120}; do echo line$i; sleep 0.01; \
-		 done; echo finis''hed\n",
+		"PS1=; stty -echo; sleep 1021 & echo background $!; for i in \
+		 {1..400}; do echo line$i; sleep 0.01; done; echo finis''hed\n",
 	);
 	let mut reading = person.read(shell.key, 0);
 	reading.until("line20\r\n");
 	let mut entries = reading.kill();
+	let background = printed(&entries)
+		.lines()
+		.find_map(|line| line.strip_prefix("background "))
+		.unwrap()
+		.trim()
+		.parse::<u32>()
+		.unwrap();
+	// killed as it shows what the foreground job is printing
+	person.shows(shell.key, "line");
 	is_running(pid).xpect_true();
+	is_running(background).xpect_true();
 
 	let cursor = entries.last().unwrap().seq;
 	let mut reading = person.read(shell.key, cursor);
@@ -305,7 +315,7 @@ fn outlives_its_runtime() {
 		.map(|line| line.trim_end().to_string())
 		.collect::<Vec<_>>()
 		.xpect_eq(
-			(1..=120)
+			(1..=400)
 				.map(|num| format!("line{num}"))
 				.collect::<Vec<_>>(),
 		);
@@ -321,6 +331,7 @@ fn outlives_its_runtime() {
 	person.ask(&[&format!("shell/end/{}", shell.key)]).unwrap();
 	until("left", || !is_running(holder) && !person.socket().exists());
 	is_running(pid).xpect_false();
+	is_running(background).xpect_false();
 }
 
 /// A holder killed ends what it held, tells whoever was reading, and the next
@@ -348,17 +359,18 @@ fn tells_of_a_killed_holder() {
 		.unwrap()
 		.as_str()
 		.xpect_contains("gone");
+	until("hung up", || !is_running(shell.pid.unwrap()));
 	person.list().xpect_empty();
 
 	let next = person.open();
 	parent(next.pid.unwrap()).xpect_not_eq(holder);
-	person.ask(&["shell/stop"]).unwrap();
+	person.ask(&["shell/end-all"]).unwrap();
 	is_running(next.pid.unwrap()).xpect_false();
 	person.socket().exists().xpect_false();
 }
 
 /// A holder a service keeps is waited for and never started, stays with
-/// nothing in it, and ends its shells alone when told to stop.
+/// nothing in it, and ends its shells alone when told to end them all.
 #[beet::test(timeout_ms = 60_000)]
 fn keeps_to_a_services_holder() {
 	let person = Person::new();
@@ -380,7 +392,7 @@ fn keeps_to_a_services_holder() {
 	person.ask(&[&format!("shell/end/{}", shell.key)]).unwrap();
 	let shell = person.open();
 	parent(shell.pid.unwrap()).xpect_eq(service.id());
-	person.ask(&["shell/stop"]).unwrap();
+	person.ask(&["shell/end-all"]).unwrap();
 	is_running(shell.pid.unwrap()).xpect_false();
 	person.list().xpect_empty();
 	service.try_wait().unwrap().xpect_none();
@@ -389,7 +401,7 @@ fn keeps_to_a_services_holder() {
 }
 
 /// A holder of another version is named with what it holds, never spoken to
-/// but to be stopped.
+/// but to end them.
 #[beet::test(timeout_ms = 60_000)]
 fn names_another_versions_shells() {
 	let person = Person::new();
@@ -401,22 +413,25 @@ fn names_another_versions_shells() {
 			let mut stream = stream.unwrap();
 			stream
 				.write_all(
-					br#"{"version":0,"sessions":[{"key":"3kzzzzzzzzz22","command":"vim"}],"since":"then"}"#,
+					br#"{"version":0,"sessions":[{"key":"3kzzzzzzzzz22","owner":"the package's own process","command":"vim"},{"key":"3kzzzzzzzzy22","owner":"`did:web:ada.example`","command":"top"}],"since":"then"}"#,
 				)
 				.unwrap();
 			stream.write_all(b"\n").unwrap();
 			let mut ask = String::new();
-			std::io::BufReader::new(stream).read_line(&mut ask).ok();
+			std::io::BufReader::new(&stream).read_line(&mut ask).ok();
 			if !ask.is_empty() {
+				stream.write_all(b"{\"Ok\":{\"stops\":false}}\n").unwrap();
 				asked.send(ask).ok();
 			}
 		}
 	});
-	let refused = person.ask(&["shell/open"]).unwrap_err();
-	refused.as_str().xpect_contains("another version");
-	refused.as_str().xpect_contains("3kzzzzzzzzz22 (`vim`)");
+	for ask in ["shell/open", "shell/list", "shell/read/3kzzzzzzzzz22"] {
+		let refused = person.ask(&[ask]).unwrap_err();
+		refused.as_str().xpect_contains("another version");
+		refused.as_str().xpect_contains("3kzzzzzzzzz22 (`vim`)");
+	}
 	asks.try_recv().xpect_err();
-	person.ask(&["shell/stop"]).unwrap();
-	asks.try_recv().unwrap().xpect_eq("\"stop\"\n");
+	person.ask(&["shell/end-all"]).unwrap();
+	asks.try_recv().unwrap().xpect_eq("\"end_all\"\n");
 	std::fs::remove_file(person.socket()).unwrap();
 }

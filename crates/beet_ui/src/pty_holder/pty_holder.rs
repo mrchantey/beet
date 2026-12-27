@@ -18,9 +18,10 @@ use beet_net::prelude::*;
 /// A beet binary started with `--server=holder` is one, loading no entry
 /// ([`from_launch`](Self::from_launch)), and runs until it is stopped, as a
 /// service of the machine's does. One a [`PtyHolderLink`] starts, where a session
-/// is opened and there is none, is told `--until-unused`: it stops once its last
-/// session has ended, or where none was opened within [`UNUSED`](Self::UNUSED),
-/// its socket's file going with it.
+/// is opened and there is none, is told `--until-unused`: it stops once it holds
+/// no session, one whose program exited held a while yet ([`PtySession::KEPT`])
+/// unless its owner ends it, or where none was opened within
+/// [`UNUSED`](Self::UNUSED), its socket's file going with it.
 ///
 /// ```ini
 /// # a user unit keeping one, `~/.config/systemd/user/beet-holder.service`
@@ -46,19 +47,27 @@ pub(super) struct HolderState {
 	until_unused: bool,
 	/// Whether the socket is its own.
 	is_listening: bool,
-	/// How many sessions are starting.
-	opening: usize,
-	/// When it last held one, or began.
-	used: Option<Instant>,
-	/// Whether it ever held one.
-	has_held: bool,
+	/// How many runtimes are connected, each with something it may have yet to
+	/// be told.
+	connections: usize,
+	/// How many asks it may not stop before answering, ie a session starting.
+	busy: usize,
+	/// Whether it may yet be asked for its first session.
+	awaits_first: bool,
+	/// Since when it has held nothing and not been busy.
+	idle: Option<Instant>,
 }
 
 /// On a view of a session standing for one runtime's attachment to it: the
 /// lease and focus of that runtime's own view are this one's here.
 #[derive(Component)]
 pub(super) struct AttachedView {
-	told: Sender<AttachTold>,
+	told: Sender<AttachedEvent>,
+	/// What names the replica it stands for.
+	replica: Tid,
+	/// Whether it was told that another's view holds the lease, `None` for not
+	/// told yet.
+	is_lease_elsewhere: Option<bool>,
 	/// The number of its last take of the lease, `None` while it has given it
 	/// up or lost it.
 	take: Option<u64>,
@@ -71,8 +80,14 @@ impl PtyHolder {
 	pub const SERVER: &'static str = "holder";
 	/// The flag of one that stops once it holds nothing.
 	pub const UNTIL_UNUSED: &'static str = "until-unused";
+	/// The param naming where one listens, its person's own place
+	/// ([`PtyHolderLink::socket`]) unless given.
+	pub const SOCKET: &'static str = "socket";
 	/// How long one that has yet to be asked for a session waits to be.
 	pub const UNUSED: Duration = Duration::from_secs(30);
+	/// How long one with nothing left to hold waits for the runtimes connected
+	/// to be told so.
+	const LAST_WORDS: Duration = Duration::from_secs(1);
 	/// How long one starting waits for another that is stopping.
 	const HANDOVER: Duration = Duration::from_secs(5);
 	/// How long after failing to let a runtime in it lets in the next.
@@ -92,11 +107,13 @@ impl PtyHolder {
 		if !is_one {
 			return None.xok();
 		}
+		let params = CliArgs::parse_env().params;
 		Self {
-			socket: PtyHolderLink::socket()?,
-			until_unused: CliArgs::parse_env()
-				.params
-				.contains(Self::UNTIL_UNUSED),
+			socket: match params.get(Self::SOCKET) {
+				Some(socket) => AbsPath::new(socket)?,
+				None => PtyHolderLink::socket()?,
+			},
+			until_unused: params.contains(Self::UNTIL_UNUSED),
 		}
 		.xsome()
 		.xok()
@@ -114,7 +131,7 @@ impl PtyHolder {
 		};
 		commands.insert_resource(HolderState {
 			until_unused: holder.until_unused,
-			used: Some(Instant::now()),
+			awaits_first: true,
 			..default()
 		});
 		commands.entity(ev.entity).queue_async(async move |entity| {
@@ -130,7 +147,11 @@ impl PtyHolder {
 		if let Some(folder) = self.socket.parent() {
 			fs_ext::create_dir_private(folder)?;
 		}
-		let _lock = self.lock().await?;
+		let Some(_lock) = self.lock().await? else {
+			// whoever started this one is served by the other
+			world.write_message(AppExit::Success).await;
+			return OK;
+		};
 		let listener =
 			AsyncIoListener::bind(StreamAddr::unix(self.socket.as_str()))?;
 		fs_ext::set_private(&self.socket)?;
@@ -151,8 +172,17 @@ impl PtyHolder {
 			};
 			world
 				.run_async(async move |world| {
-					let lines = HolderConnection::over(&world, stream).await;
-					if let Err(err) = Self::answer(world, lines).await {
+					Self::with_state(&world, |state| state.connections += 1)
+						.await;
+					let (lines, carrier) = HolderConnection::pair();
+					let (answered, ()) = futures_lite::future::zip(
+						Self::answer(world.clone(), lines),
+						carrier.carry(stream),
+					)
+					.await;
+					Self::with_state(&world, |state| state.connections -= 1)
+						.await;
+					if let Err(err) = answered {
 						// ie a runtime killed as it was being told something
 						debug!(
 							"a runtime left the PTY sessions' holder: {err}"
@@ -164,19 +194,41 @@ impl PtyHolder {
 	}
 
 	/// The one hold there is of its socket, taken before the file is looked at
-	/// so two starting at once never take it from each other.
-	async fn lock(&self) -> Result<fs_ext::FileLock> {
+	/// so two starting at once never take it from each other. `None` where one
+	/// started to be used is not needed, another answering there.
+	async fn lock(&self) -> Result<Option<fs_ext::FileLock>> {
 		let path = format!("{}.lock", self.socket);
 		let deadline = Instant::now() + Self::HANDOVER;
 		loop {
 			if let Some(lock) = fs_ext::try_lock_file(&path)? {
-				return lock.xok();
+				return Some(lock).xok();
+			}
+			if self.until_unused
+				&& AsyncIoStream::connect(StreamAddr::unix(
+					self.socket.as_str(),
+				))
+				.await
+				.is_ok()
+			{
+				return None.xok();
 			}
 			if Instant::now() > deadline {
 				bevybail!("another holds the PTY sessions at {}", self.socket);
 			}
 			time_ext::sleep(Duration::from_millis(50)).await;
 		}
+	}
+
+	/// Does `func` to what keeps it from stopping.
+	async fn with_state(
+		world: &AsyncWorld,
+		func: impl 'static + Send + FnOnce(&mut HolderState),
+	) {
+		world
+			.with(move |world: &mut World| {
+				func(&mut world.resource_mut::<HolderState>())
+			})
+			.await
 	}
 
 	/// Does what the runtime at the other end of `lines` asks.
@@ -188,16 +240,14 @@ impl PtyHolder {
 		lines.write.send(&greeting).await?;
 		match lines.read.next::<HolderAsk>().await? {
 			None => OK,
-			Some(HolderAsk::Stop) => Self::stop(world).await,
+			Some(HolderAsk::EndAll) => {
+				lines.write.send(&Self::end_all(&world).await).await
+			}
 			Some(HolderAsk::Watch) => Self::watch(world, lines).await,
 			Some(HolderAsk::Open(launch)) => {
-				world
-					.with(|world: &mut World| Self::opening(world, 1))
-					.await;
+				Self::with_state(&world, |state| state.busy += 1).await;
 				let opened = launch.open(&world).await;
-				world
-					.with(|world: &mut World| Self::opening(world, -1))
-					.await;
+				Self::with_state(&world, |state| state.busy -= 1).await;
 				let answer: HolderAnswer<PtySessionKey> =
 					opened.map_err(|err| err.to_string().trim().to_string());
 				lines.write.send(&answer).await?;
@@ -206,13 +256,19 @@ impl PtyHolder {
 			Some(HolderAsk::Attach {
 				key,
 				caller,
+				replica,
 				cursor,
 				with_log,
-			}) => Self::attach(world, lines, key, caller, cursor, with_log).await,
-			Some(HolderAsk::Type { key, caller }) => {
+			}) => {
+				Self::attach(
+					world, lines, key, caller, replica, cursor, with_log,
+				)
+				.await
+			}
+			Some(HolderAsk::Write { key, caller }) => {
 				let session = Self::owned(&world, key, caller).await?;
 				let session = world.entity(session);
-				while let Some(TypedLine(bytes)) = lines.read.next().await? {
+				while let Some(WrittenBytes(bytes)) = lines.read.next().await? {
 					// the socket fills behind a program reading nothing, and
 					// whoever types waits
 					let typed: HolderAnswer<()> =
@@ -227,49 +283,47 @@ impl PtyHolder {
 	}
 
 	/// Ends every session held, and the holder with them where it was started
-	/// for them alone. The connection's end is the answer.
-	async fn stop(world: AsyncWorld) -> Result {
-		let until_unused = world
+	/// for them alone.
+	async fn end_all(world: &AsyncWorld) -> HolderAnswer<EndedAll> {
+		Self::with_state(world, |state| state.busy += 1).await;
+		let ended = PtySession::end_all(world).await;
+		let stops = world
 			.with(|world: &mut World| {
-				let until_unused = world.resource::<HolderState>().until_unused;
-				if until_unused {
-					// each session is ended as the runtime stops
-					world.write_message(AppExit::Success);
-				}
-				until_unused
+				let mut state = world.resource_mut::<HolderState>();
+				state.busy -= 1;
+				state.awaits_first = false;
+				state.until_unused
 			})
 			.await;
-		if until_unused {
-			// hung up by the process's own end
-			return core::future::pending().await;
-		}
-		PtySession::end_every(&world).await
+		ended
+			.map(|()| EndedAll { stops })
+			.map_err(|err| err.to_string().trim().to_string())
 	}
 
 	fn greeting(world: &mut World) -> HolderGreeting {
 		let mut sessions = world
-			.query_filtered::<(&PtySessionKey, &PtySessionProcess), With<PtySession>>(
-			)
+			.query_filtered::<(
+				&PtySessionKey,
+				&PtySessionOwner,
+				&PtySessionProcess,
+			), With<PtySession>>()
 			.iter(world)
-			.map(|(key, process)| (**key, process.command().clone()))
+			.map(|(key, owner, process)| {
+				(**key, GreetedPtySession {
+					key: key.to_string().into(),
+					owner: owner.to_string().into(),
+					command: process.command().clone(),
+				})
+			})
 			.collect::<Vec<_>>();
 		sessions.sort_by_key(|(key, _)| *key);
 		HolderGreeting {
 			version: HolderGreeting::VERSION,
 			sessions: sessions
 				.into_iter()
-				.map(|(key, command)| GreetedSession {
-					key: key.to_string().into(),
-					command,
-				})
+				.map(|(_, session)| session)
 				.collect(),
 		}
-	}
-
-	fn opening(world: &mut World, change: isize) {
-		let mut state = world.resource_mut::<HolderState>();
-		state.opening = state.opening.saturating_add_signed(change);
-		state.used = Some(Instant::now());
 	}
 
 	async fn owned(
@@ -309,7 +363,7 @@ impl PtyHolder {
 							.query_filtered::<(&PtySessionKey, &PtySessionOwner), With<PtySession>>(
 							)
 							.iter(world)
-							.map(|(key, owner)| HeldSession {
+							.map(|(key, owner)| HeldPtySession {
 								key: *key,
 								owner: (**owner).clone(),
 							})
@@ -344,6 +398,7 @@ impl PtyHolder {
 		lines: HolderConnection,
 		key: PtySessionKey,
 		caller: Caller,
+		replica: Tid,
 		cursor: Option<u64>,
 		with_log: bool,
 	) -> Result {
@@ -353,13 +408,14 @@ impl PtyHolder {
 		} = lines;
 		let Ok(session) = Self::owned(&world, key, caller.clone()).await else {
 			// one of another's is one that never was
-			write.send(&AttachTold::Gone).await?;
+			write.send(&AttachedEvent::Gone).await?;
 			return OK;
 		};
 		let (told, telling) = async_channel::unbounded();
 		// a surface of its own, with whoever the runtime vouches for at it
 		let (surface, view) = world
 			.with(move |world: &mut World| {
+				Self::detach(world, session, replica);
 				let surface = world
 					.spawn((
 						SurfaceCaller(caller),
@@ -372,6 +428,8 @@ impl PtyHolder {
 						View::new(Rkey::from(*key)),
 						AttachedView {
 							told,
+							replica,
+							is_lease_elsewhere: None,
 							take: None,
 							wants_terminal: None,
 						},
@@ -396,6 +454,22 @@ impl PtyHolder {
 		ended
 	}
 
+	/// Lets go of the attachment `replica` has to `session` over a connection
+	/// since cut, whose end may not have been read here yet.
+	fn detach(world: &mut World, session: Entity, replica: Tid) {
+		let surfaces = world
+			.query::<(&AttachedView, &SubjectRef, &ChildOf)>()
+			.iter(world)
+			.filter(|(view, subject, _)| {
+				view.replica == replica && subject.subject() == session
+			})
+			.map(|(.., surface)| surface.parent())
+			.collect::<Vec<_>>();
+		for surface in surfaces {
+			world.entity_mut(surface).despawn();
+		}
+	}
+
 	/// Sends what follows `cursor`, a terminal first where there is none or
 	/// the entries after it are no longer kept.
 	async fn tell(
@@ -404,11 +478,11 @@ impl PtyHolder {
 		view: Entity,
 		mut cursor: Option<u64>,
 		mut with_log: bool,
-		telling: Receiver<AttachTold>,
+		telling: Receiver<AttachedEvent>,
 		write: &mut HolderWriter,
 	) -> Result {
 		let Ok(log) = world.entity(session).get_cloned::<PtyLog>().await else {
-			return write.send(&AttachTold::Gone).await;
+			return write.send(&AttachedEvent::Gone).await;
 		};
 		'terminal: loop {
 			let seq = match cursor.take() {
@@ -427,13 +501,13 @@ impl PtyHolder {
 						.await?;
 					// closed unanswered where the session went meanwhile
 					let Ok(terminal) = terminal.recv().await else {
-						return write.send(&AttachTold::Gone).await;
+						return write.send(&AttachedEvent::Gone).await;
 					};
 					let seq = terminal.seq;
 					if core::mem::take(&mut with_log) {
 						Self::tell_log(&log, seq, write).await?;
 					}
-					write.send(&AttachTold::Terminal(terminal)).await?;
+					write.send(&AttachedEvent::Terminal(terminal)).await?;
 					seq
 				}
 			};
@@ -442,7 +516,7 @@ impl PtyHolder {
 			loop {
 				enum Next {
 					Read(Option<LogRead<PtyEntry>>),
-					Told(Option<AttachTold>),
+					Told(Option<AttachedEvent>),
 				}
 				let told = async {
 					Next::Told(telling.recv().await.ok()).xok::<BevyError>()
@@ -457,7 +531,7 @@ impl PtyHolder {
 				};
 				match next {
 					Next::Read(Some(LogRead::Entries(entries))) => {
-						write.send(&AttachTold::Entries(entries)).await?
+						write.send(&AttachedEvent::Entries(entries)).await?
 					}
 					// its cursor is no longer kept, or is of no log of this
 					// holder's: given where the terminal stands instead
@@ -466,7 +540,7 @@ impl PtyHolder {
 					Next::Told(Some(told)) => write.send(&told).await?,
 					// its view left with the session
 					Next::Told(None) => {
-						return write.send(&AttachTold::Gone).await;
+						return write.send(&AttachedEvent::Gone).await;
 					}
 				}
 			}
@@ -481,7 +555,7 @@ impl PtyHolder {
 	) -> Result {
 		let history = log.entries();
 		write
-			.send(&AttachTold::Log {
+			.send(&AttachedEvent::Log {
 				bound: history.bound(),
 			})
 			.await?;
@@ -491,7 +565,7 @@ impl PtyHolder {
 			entries.retain(|entry| entry.seq <= last);
 			let Some(newest) = entries.last() else { break };
 			told = newest.seq;
-			write.send(&AttachTold::Entries(entries)).await?;
+			write.send(&AttachedEvent::Entries(entries)).await?;
 		}
 		OK
 	}
@@ -502,22 +576,27 @@ impl PtyHolder {
 		view: Entity,
 		op: AttachedOp,
 	) -> Result {
-		if op == AttachedOp::End {
+		if let AttachedOp::Ask {
+			ask,
+			what: AttachedAsk::End,
+		} = op
+		{
 			let session = world.entity(session);
 			let view = world.entity(view);
 			// what else it asks is not held up by a program slow to end
 			world
 				.run_async(async move |_| {
-					if let Err(err) = PtySession::end(&session).await {
-						let reason = err.to_string().trim().to_string();
-						view.get::<AttachedView, _>(move |view| {
-							view.told
-								.try_send(AttachTold::NotEnded { reason })
-								.ok()
-						})
+					let answer: HolderAnswer<()> = PtySession::end(&session)
 						.await
-						.ok();
-					}
+						.map_err(|err| err.to_string().trim().to_string());
+					view.get::<AttachedView, _>(move |view| {
+						view.told
+							.try_send(AttachedEvent::Answered { ask, answer })
+							.ok()
+					})
+					.await
+					// gone with the session, which it is told
+					.ok();
 				})
 				.await;
 			return OK;
@@ -541,9 +620,19 @@ impl PtyHolder {
 		};
 		let is_leased = entity.contains::<LeaseHolderOf>();
 		match op {
-			AttachedOp::TakeLease { take } => {
+			AttachedOp::TakeLease { take, resumes } => {
 				if let Some(mut attached) = entity.get_mut::<AttachedView>() {
 					attached.take = Some(take);
+				}
+				let is_anothers = world
+					.get::<LeaseHolder>(session)
+					.is_some_and(|holder| holder.view() != view);
+				if resumes && is_anothers {
+					// taken while it was cut off
+					world.with_state::<Query<&mut AttachedView>, _>(
+						|mut views| Self::lose_take(&mut views, view),
+					);
+					return OK;
 				}
 				world.with_state::<LeaseQuery, _>(|mut leases| {
 					let caller = leases.caller(view);
@@ -562,28 +651,37 @@ impl PtyHolder {
 				let size = UVec2::new(size.cols().into(), size.rows().into());
 				world.get_entity_mut(session)?.insert(OfferedSize(size));
 			}
-			AttachedOp::Focused(true) if is_leased => {
+			AttachedOp::SetFocus(true) if is_leased => {
 				entity.insert(Focus::default());
 			}
-			AttachedOp::Focused(false) => {
+			AttachedOp::SetFocus(false) => {
 				entity.remove::<Focus>();
 			}
-			AttachedOp::Offer(_) | AttachedOp::Focused(_) => {}
-			AttachedOp::Resize(size) => {
-				PtySession::apply_size(
-					&mut world.get_entity_mut(session)?,
-					size,
-				)
-				.unwrap_or_else(|err| warn!("{err}"));
+			AttachedOp::Offer(_) | AttachedOp::SetFocus(_) => {}
+			AttachedOp::Ask { ask, what } => {
+				let answer = match what {
+					AttachedAsk::Resize(size) => PtySession::apply_size(
+						&mut world.get_entity_mut(session)?,
+						size,
+					),
+					// ended by whoever may wait for it
+					AttachedAsk::End => return OK,
+				}
+				.map_err(|err| err.to_string().trim().to_string());
+				if let Some(attached) = world.get::<AttachedView>(view) {
+					attached
+						.told
+						.try_send(AttachedEvent::Answered { ask, answer })
+						.ok();
+				}
 			}
-			AttachedOp::Seen { row } => {
+			AttachedOp::MarkSeen { row } => {
 				if let Some(mut unseen) =
 					world.get_entity_mut(session)?.get_mut::<PtyUnseen>()
 				{
 					**unseen = unseen.max(row);
 				}
 			}
-			AttachedOp::End => {}
 		}
 		OK
 	}
@@ -593,10 +691,34 @@ impl PtyHolder {
 		ev: On<Remove<LeaseHolderOf>>,
 		mut views: Query<&mut AttachedView>,
 	) {
-		if let Ok(mut view) = views.get_mut(ev.entity)
+		Self::lose_take(&mut views, ev.entity);
+	}
+
+	/// Tells the runtime `view` stands for that its last take is over.
+	fn lose_take(views: &mut Query<&mut AttachedView>, view: Entity) {
+		if let Ok(mut view) = views.get_mut(view)
 			&& let Some(take) = view.take.take()
 		{
-			view.told.try_send(AttachTold::LeaseLost { take }).ok();
+			view.told.try_send(AttachedEvent::LeaseLost { take }).ok();
+		}
+	}
+
+	/// System: each attachment is told whether another's view holds the lease of
+	/// its session, as that changes.
+	pub(super) fn tell_lease_elsewhere(
+		mut views: Query<(Entity, &mut AttachedView, &SubjectRef)>,
+		leases: Query<&LeaseHolder>,
+	) {
+		for (entity, mut view, subject) in views.iter_mut() {
+			let is_elsewhere = leases
+				.get(subject.subject())
+				.is_ok_and(|lease| lease.view() != entity);
+			if view.is_lease_elsewhere != Some(is_elsewhere) {
+				view.is_lease_elsewhere = Some(is_elsewhere);
+				view.told
+					.try_send(AttachedEvent::LeaseElsewhere(is_elsewhere))
+					.ok();
+			}
 		}
 	}
 
@@ -633,6 +755,9 @@ impl PtyHolder {
 						command: process.command().clone(),
 						pid: process.pid(),
 						state: state.clone(),
+						is_leased_elsewhere: view
+							.is_lease_elsewhere
+							.unwrap_or_default(),
 						snapshot: emulator.snapshot(),
 					})
 					.ok();
@@ -668,7 +793,7 @@ impl PtyHolder {
 	}
 
 	/// System: whoever watches is told as a session comes and goes, and a holder
-	/// kept until unused stops once it holds none.
+	/// kept until unused stops once it holds none, each runtime told so first.
 	pub(super) fn keep_watch(
 		mut state: ResMut<HolderState>,
 		came: Query<(), Added<PtySession>>,
@@ -677,7 +802,7 @@ impl PtyHolder {
 		mut exit: MessageWriter<AppExit>,
 	) {
 		if !came.is_empty() || gone.read().count() > 0 {
-			state.has_held = true;
+			state.awaits_first = false;
 			// a full channel has a change waiting already
 			state.watching.retain(|changed| {
 				!matches!(
@@ -686,13 +811,23 @@ impl PtyHolder {
 				)
 			});
 		}
+		if !sessions.is_empty() || state.busy > 0 {
+			state.idle = None;
+			return;
+		}
+		let idle = state.idle.get_or_insert_with(Instant::now).elapsed();
 		if !state.until_unused {
 			return;
 		}
-		let is_used = !sessions.is_empty() || state.opening > 0;
-		let is_unused =
-			state.used.is_some_and(|used| used.elapsed() > Self::UNUSED);
-		if !is_used && (state.has_held || is_unused) {
+		let is_over = match state.awaits_first {
+			true => idle > Self::UNUSED,
+			false => {
+				// each hung up on once told of the last change
+				state.watching.clear();
+				state.connections == 0 || idle > Self::LAST_WORDS
+			}
+		};
+		if is_over {
 			exit.write(AppExit::Success);
 		}
 	}
