@@ -11,6 +11,8 @@
 //!   pipeline.
 //! - A [`Primitive::Image`] is a texture of its frame, scaled by the rasterizer
 //!   where it is shown at another size, and written only where the frame was.
+//! - [`Primitive::Cells`] are a [`SheetNode`] among the others, drawn by a
+//!   pipeline of its own.
 //!
 //! Colors are blended as the rasterizer blends them, in srgb: the surface's
 //! camera composites there, into a texture that holds encoded colors, so every
@@ -87,6 +89,8 @@ struct ExtractedList {
 	nodes: Vec<Entity>,
 	/// The textures the list draws, in paint order.
 	textures: Vec<PaintTexture>,
+	/// The [`SheetNode`]s drawing its cells, in paint order.
+	sheets: Vec<Entity>,
 }
 
 /// A texture one primitive draws.
@@ -116,7 +120,7 @@ enum TextureSource {
 
 /// The glyphs a gpu has a texture of, by their face.
 #[derive(Default, Resource)]
-struct FaceAtlases(HashMap<BitmapFace, GlyphAtlas>);
+pub(super) struct FaceAtlases(pub HashMap<BitmapFace, GlyphAtlas>);
 
 /// The surfaces [`extract_lists`] reads of the main world.
 type ListedSurfaces = QueryState<(
@@ -156,6 +160,7 @@ impl GpuPaint {
 					.before(RenderSystems::Render)
 					.ambiguous_with_all(),
 			);
+		SheetNode::install(app);
 	}
 
 	/// The frames it owes.
@@ -197,6 +202,7 @@ fn extract_lists(
 	mut surfaces: Local<Option<ListedSurfaces>>,
 	mut nodes: ResMut<ExtractedUiNodes>,
 	mut builder: NodeBuilder,
+	mut sheet_nodes: Query<&mut SheetNode>,
 	mut lists: Local<HashMap<MainEntity, ExtractedList>>,
 	mut commands: Commands,
 ) {
@@ -216,48 +222,84 @@ fn extract_lists(
 		}
 		let start = Instant::now();
 		buffer.take_damage();
-		// the textures drawn before, taken up again by what still draws them
-		let mut before = before
+		// the textures and sheets drawn before, taken up again by what still
+		// draws them
+		let (mut textures_before, mut sheets_before) = before
 			.map(|before| {
 				remove_nodes(&mut nodes, before.nodes, &mut commands);
-				before.textures
+				(before.textures, before.sheets)
 			})
 			.unwrap_or_default();
-		let mut textures = Vec::new();
+		let mut list = ExtractedList {
+			render_entity,
+			nodes: Vec::new(),
+			textures: Vec::new(),
+			sheets: Vec::new(),
+		};
+		let mut add_node = |z_order: f32, node: ExtractedUiNode| {
+			let entity = commands.spawn_empty().id();
+			let node = ExtractedUiNode { z_order, ..node };
+			let extracted = core::iter::once((entity, node)).collect();
+			nodes
+				.uinodes
+				.insert(node_key(entity), (render_entity, extracted));
+			list.nodes.push(entity);
+		};
 		let surface =
 			IRect::from_corners(IVec2::ZERO, buffer.size().as_ivec2());
-		let drawn = core::iter::once(paper(surface, buffer.paper()))
-			.chain(
-				buffer
-					.display_list()
-					.into_iter()
-					.flat_map(DisplayList::paints)
-					.filter_map(|paint| {
-						builder.node(
-							paint,
-							buffer.size(),
-							&mut before,
-							&mut textures,
-						)
-					}),
-			)
+		add_node(0., paper(surface, buffer.paper()));
+		let mut sheets = Vec::new();
+		for (index, paint) in buffer
+			.display_list()
+			.into_iter()
+			.flat_map(DisplayList::paints)
 			.enumerate()
-			.map(|(index, mut node)| {
-				node.z_order = index as f32;
-				let entity = commands.spawn_empty().id();
-				let extracted = core::iter::once((entity, node)).collect();
-				nodes
-					.uinodes
-					.insert(node_key(entity), (render_entity, extracted));
-				entity
-			})
-			.collect();
-		builder.remove(before);
-		lists.insert(entity, ExtractedList {
-			render_entity,
-			nodes: drawn,
-			textures,
-		});
+		{
+			let z_order = index as f32 + 1.;
+			match &paint.primitive {
+				Primitive::Cells(sheet) => {
+					sheets.push((z_order, paint.bounds, sheet.clone()));
+				}
+				_ => {
+					if let Some(node) = builder.node(
+						paint,
+						buffer.size(),
+						&mut textures_before,
+						&mut list.textures,
+					) {
+						add_node(z_order, node);
+					}
+				}
+			}
+		}
+		for (z_order, bounds, sheet) in sheets {
+			let kept = sheets_before.iter().position(|entity| {
+				sheet_nodes
+					.get(*entity)
+					.is_ok_and(|node| node.can_hold(&sheet))
+			});
+			let entity = match kept {
+				Some(index) => {
+					let entity = sheets_before.remove(index);
+					if let Ok(mut node) = sheet_nodes.get_mut(entity) {
+						builder.write_sheet(&mut node, sheet, bounds, z_order);
+					}
+					entity
+				}
+				None => {
+					let mut node =
+						SheetNode::new(&builder.device, render_entity, &sheet);
+					builder.write_sheet(&mut node, sheet, bounds, z_order);
+					commands.spawn(node).id()
+				}
+			};
+			list.sheets.push(entity);
+		}
+		builder.remove(textures_before);
+		for sheet in sheets_before {
+			commands.entity(sheet).despawn();
+		}
+		lists.insert(entity, list);
 		commands.entity(render_entity).insert(GpuPaint {
 			frames: presenter.frames().clone(),
 		});
@@ -268,6 +310,9 @@ fn extract_lists(
 	for list in gone.into_values() {
 		remove_nodes(&mut nodes, list.nodes, &mut commands);
 		builder.remove(list.textures);
+		for sheet in list.sheets {
+			commands.entity(sheet).despawn();
+		}
 		if let Ok(mut render_entity) = commands.get_entity(list.render_entity) {
 			render_entity.try_remove::<GpuPaint>();
 		}
@@ -280,7 +325,7 @@ fn extract_lists(
 ///
 /// Each node has its own rather than its surface's, since Bevy queues a node by
 /// a hash of this key alone, and those sharing one would all collide.
-fn node_key(node: Entity) -> MainEntity {
+pub(super) fn node_key(node: Entity) -> MainEntity {
 	const UNREACHED: u32 = 1 << 31;
 	let generation = node.generation().after_versions(UNREACHED);
 	Entity::from_index_and_generation(node.index(), generation).into()
@@ -429,6 +474,8 @@ impl NodeBuilder<'_, '_> {
 				let image = self.texture(source, before, textures);
 				(picture_node(image, part, Rgba8::WHITE), part)
 			}
+			// drawn by a node of its own kind, see `write_sheet`
+			Primitive::Cells(_) => return None,
 		};
 		ExtractedUiNode {
 			clip: (paint.bounds != drawn).then(|| clip_to(paint.clip)),
@@ -505,7 +552,7 @@ impl NodeBuilder<'_, '_> {
 		let color = LinearRgba::from_u8_array(color.0);
 		let glyphs = text_ext::place_chars(text)
 			.filter_map(|(ch, column, columns)| {
-				let place = self.place_glyph(face, face.glyph(ch, columns)?);
+				let place = self.place_char(face, ch, columns)?;
 				let rect = place.as_rect();
 				let start = Vec2::new(column as f32 * advance, 0.);
 				ExtractedGlyph {
@@ -534,13 +581,40 @@ impl NodeBuilder<'_, '_> {
 		.xsome()
 	}
 
-	/// Where `glyph` is in the texture of `face`, added to it if it is not.
-	fn place_glyph(&mut self, face: BitmapFace, glyph: BitmapGlyph) -> URect {
-		let atlas = self
-			.faces
-			.0
-			.entry(face)
-			.or_insert_with(|| GlyphAtlas::new(face));
+	/// Hold `sheet` in `node`, its cells written where they changed, shown
+	/// within `bounds` of the surface at `z_order`.
+	fn write_sheet(
+		&mut self,
+		node: &mut SheetNode,
+		sheet: CellSheet,
+		bounds: IRect,
+		z_order: f32,
+	) {
+		let (device, queue) = (self.device.clone(), self.queue.clone());
+		let face = sheet.face();
+		node.write(&device, &queue, sheet, bounds, z_order, |cell| {
+			self.place_char(face, cell.symbol, cell.columns as u32)
+		});
+	}
+
+	/// Where `ch` drawn over `columns` columns is in the texture of `face`,
+	/// added to it if it is not, or `None` for a blank.
+	fn place_char(
+		&mut self,
+		face: BitmapFace,
+		ch: char,
+		columns: u32,
+	) -> Option<URect> {
+		if !self.faces.0.contains_key(&face) {
+			let atlas = GlyphAtlas::new(face);
+			self.create_as(atlas.image, atlas.size());
+			self.faces.0.insert(face, atlas);
+		}
+		let atlas = self.faces.0.get_mut(&face)?;
+		let glyph = match atlas.find(ch, columns) {
+			Ok(place) => return place,
+			Err(glyph) => glyph,
+		};
 		let image = atlas.image;
 		let (place, op) = atlas.place(glyph);
 		match op {
@@ -558,7 +632,7 @@ impl NodeBuilder<'_, '_> {
 				}
 			}
 		}
-		place
+		Some(place)
 	}
 
 	/// Write `glyph` at its `place` in the texture `image`, inked in white.

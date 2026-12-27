@@ -193,11 +193,13 @@ impl Run {
 		if run.printed == 0 {
 			// a screen already full, a prompt beneath it
 			let screen = (0..size.y as usize * 2)
-				.map(|index| match program {
-					Program::Typing | Program::Idle => Program::Log,
-					program => program,
-				}
-				.line(index, columns))
+				.map(|index| {
+					match program {
+						Program::Typing | Program::Idle => Program::Log,
+						program => program,
+					}
+					.line(index, columns)
+				})
 				.collect::<String>();
 			run.script.print(format!("{screen}$ "));
 			run.printed = size.y as usize * 2;
@@ -325,11 +327,11 @@ fn terminal_costs() {
 	match shown {
 		"window" => {
 			app.add_plugins(
-				page_window_runner()
-					.disable::<WinitPacingPlugin>()
-					.set(bevy::winit::WinitPlugin {
+				page_window_runner().disable::<WinitPacingPlugin>().set(
+					bevy::winit::WinitPlugin {
 						run_on_any_thread: true,
-					}),
+					},
+				),
 			)
 			.insert_resource(WinitSettings::continuous());
 		}
@@ -367,10 +369,7 @@ fn terminal_costs() {
 			.after(SurfaceLayoutSet)
 			.before(PixelRenderSet),
 	)
-	.add_systems(
-		PostUpdate,
-		since_start(|frame, took| frame.main = took),
-	);
+	.add_systems(PostUpdate, since_start(|frame, took| frame.main = took));
 	app.init_schedule(MainEnded).add_systems(
 		MainEnded,
 		since_start(|frame, took| {
@@ -397,8 +396,7 @@ fn terminal_costs() {
 		if let Some(adapter) = world.get_resource::<RenderAdapterInfo>() {
 			cross_log!("{} on {}", adapter.name, adapter.driver_info);
 		}
-		open(world, cells, size, scale, on_image, painter, program)
-			.unwrap();
+		open(world, cells, size, scale, on_image, painter, program).unwrap();
 	})
 	.run();
 }
@@ -450,9 +448,11 @@ fn open(
 		};
 		window.resolution.set_scale_factor_override(Some(scale));
 		window.resolution.set_physical_resolution(size.x, size.y);
-		world
-			.entity_mut(surface)
-			.insert((window, painter, SurfacePresenter::default()));
+		world.entity_mut(surface).insert((
+			window,
+			painter,
+			SurfacePresenter::default(),
+		));
 	}
 	let (process, script) = ScriptedPty::new();
 	let (session, _) = PtySession::spawn(

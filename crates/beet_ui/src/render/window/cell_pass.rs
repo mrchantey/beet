@@ -1,0 +1,386 @@
+//! What a gpu draws a [`CellSheet`] with: one rectangle whose every pixel finds
+//! its cell in a texture of them, and that cell's glyph in the face's atlas.
+//!
+//! It is an item of the phase Bevy's ui pipeline draws, at its place among the
+//! page's other nodes, so what is over or under the cells is painted so.
+use super::gpu_paint::FaceAtlases;
+use super::gpu_paint::node_key;
+use super::*;
+use crate::style::DecorationLine;
+use beet_core::prelude::*;
+use bevy::asset::AssetServer;
+use bevy::asset::Handle;
+use bevy::asset::embedded_asset;
+use bevy::asset::load_embedded_asset;
+use bevy::ecs::system::SystemParamItem;
+use bevy::ecs::system::lifetimeless::Read;
+use bevy::math::FloatOrd;
+use bevy::math::IRect;
+use bevy::math::URect;
+use bevy::math::UVec2;
+use bevy::math::UVec3;
+use bevy::math::Vec2;
+use bevy::math::Vec4;
+use bevy::render::Render;
+use bevy::render::RenderApp;
+use bevy::render::RenderStartup;
+use bevy::render::RenderSystems;
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::render_phase::*;
+use bevy::render::render_resource::binding_types::texture_2d;
+use bevy::render::render_resource::binding_types::uniform_buffer;
+use bevy::render::render_resource::*;
+use bevy::render::renderer::RenderDevice;
+use bevy::render::renderer::RenderQueue;
+use bevy::render::texture::GpuImage;
+use bevy::render::view::ExtractedView;
+use bevy::shader::Shader;
+use bevy::ui_render::SetUiViewBindGroup;
+use bevy::ui_render::TransparentUi;
+use bevy::ui_render::UiCameraView;
+use bevy::ui_render::UiPipeline;
+use bevy::ui_render::init_ui_pipeline;
+
+/// A [`CellSheet`] as the gpu holds it, on an entity of its own in the render
+/// world, kept for as long as the surface shows one of its size.
+#[derive(Component)]
+pub(super) struct SheetNode {
+	/// The render entity of the surface showing it.
+	surface: Entity,
+	/// Its place in the surface's paint order.
+	z_order: f32,
+	/// The cells the texture holds, `None` before the first are written.
+	sheet: Option<CellSheet>,
+	/// A texel a cell, see [`cell_texel`].
+	texture: Texture,
+	uniform: UniformBuffer<SheetUniform>,
+	/// What it is drawn with, beside the glyphs' texture that binds.
+	bind_group: Option<(TextureId, BindGroup)>,
+}
+
+/// The part of a sheet shown, as `cell_sheet.wesl` reads it.
+#[derive(Default, Clone, ShaderType)]
+struct SheetUniform {
+	shown: Vec4,
+	origin: Vec2,
+	cell: UVec2,
+	line_rows: UVec3,
+	multiple: u32,
+}
+
+/// The pipeline drawing a [`SheetNode`].
+#[derive(Resource)]
+struct SheetPipeline {
+	view_layout: BindGroupLayoutDescriptor,
+	sheet_layout: BindGroupLayoutDescriptor,
+	shader: Handle<Shader>,
+}
+
+impl SheetNode {
+	/// Adds what draws a sheet to the render world.
+	pub fn install(app: &mut App) {
+		embedded_asset!(app, "cell_sheet.wesl");
+		let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+			return;
+		};
+		render_app
+			.add_render_command::<TransparentUi, DrawSheet>()
+			.init_resource::<SpecializedRenderPipelines<SheetPipeline>>()
+			.add_systems(
+				RenderStartup,
+				init_sheet_pipeline.after(init_ui_pipeline),
+			)
+			.add_systems(
+				Render,
+				(
+					queue_sheets.in_set(RenderSystems::Queue),
+					bind_sheets.in_set(RenderSystems::PrepareBindGroups),
+				)
+					.ambiguous_with_all(),
+			);
+	}
+
+	/// A node on `surface` to [hold](Self::write) a sheet as large as `sheet`.
+	pub fn new(
+		device: &RenderDevice,
+		surface: Entity,
+		sheet: &CellSheet,
+	) -> Self {
+		Self {
+			surface,
+			z_order: 0.,
+			sheet: None,
+			texture: device.create_texture(&PixelTexture::descriptor(
+				"cell_sheet",
+				sheet.size().max(UVec2::ONE),
+				TextureFormat::Rgba32Uint,
+			)),
+			uniform: default(),
+			bind_group: None,
+		}
+	}
+
+	/// Whether its texture is one for `sheet`.
+	pub fn can_hold(&self, sheet: &CellSheet) -> bool {
+		self.sheet.as_ref().is_some_and(|held| held.is_alike(sheet))
+	}
+
+	/// Hold `sheet`, shown within `bounds` of the surface at `z_order`: the
+	/// rows that changed written, `place` finding the glyph of a cell in the
+	/// texture of its face.
+	pub fn write(
+		&mut self,
+		device: &RenderDevice,
+		queue: &RenderQueue,
+		sheet: CellSheet,
+		bounds: IRect,
+		z_order: f32,
+		mut place: impl FnMut(&SheetCell) -> Option<URect>,
+	) {
+		let face = sheet.face();
+		let width = sheet.size().x;
+		let is_changed = |row: usize, cells: &[SheetCell]| {
+			self.sheet
+				.as_ref()
+				.and_then(|held| held.rows().nth(row))
+				.is_none_or(|held| held != cells)
+		};
+		let changed = sheet
+			.rows()
+			.enumerate()
+			.filter(|(row, cells)| is_changed(*row, cells))
+			.collect::<Vec<_>>();
+		// rows one after another are written at once
+		for rows in
+			changed.chunk_by(|(before, _), (next, _)| before + 1 == *next)
+		{
+			let texels = rows
+				.iter()
+				.flat_map(|(_, cells)| *cells)
+				.flat_map(|cell| {
+					let place =
+						place(cell).map(|place| place.min / face.cell_size());
+					cell_texel(cell, place)
+				})
+				.flat_map(u32::to_le_bytes)
+				.collect::<Vec<_>>();
+			let first = rows[0].0 as u32;
+			let last = first + rows.len() as u32;
+			PixelTexture::write(
+				queue,
+				&self.texture,
+				URect::new(0, first, width, last),
+				&texels,
+				width,
+			);
+		}
+		self.uniform.set(SheetUniform {
+			shown: Vec4::from((bounds.min.as_vec2(), bounds.max.as_vec2())),
+			origin: sheet.origin().as_vec2(),
+			cell: face.cell_size(),
+			line_rows: UVec3::from_array(SheetCell::line_rows(face)),
+			multiple: sheet.multiple(),
+		});
+		self.uniform.write_buffer(device, queue);
+		self.z_order = z_order;
+		self.sheet = Some(sheet);
+	}
+}
+
+/// A cell as the shader reads it: its background, its ink and its lines' color,
+/// each packed, then what it draws, its glyph's place in the texture of its
+/// face by cells across and down, and a bit for the glyph and each line.
+///
+/// `place` is that of the first column of its glyph.
+fn cell_texel(cell: &SheetCell, place: Option<UVec2>) -> [u32; 4] {
+	// must align with those of `cell_sheet.wesl`
+	const GLYPH: u32 = 1 << 28;
+	const OVERLINE: u32 = 1 << 29;
+	const LINE_THROUGH: u32 = 1 << 30;
+	const UNDERLINE: u32 = 1 << 31;
+	let DecorationLine {
+		underline,
+		overline,
+		line_through,
+	} = cell.lines;
+	let glyph = place.map_or(0, |place| {
+		GLYPH | place.x + cell.column as u32 | place.y << 8
+	});
+	let lines = [
+		(overline, OVERLINE),
+		(line_through, LINE_THROUGH),
+		(underline, UNDERLINE),
+	]
+	.into_iter()
+	.filter_map(|(is_drawn, bit)| is_drawn.then_some(bit))
+	.sum::<u32>();
+	let pack = |color: Rgba8| u32::from_le_bytes(color.0);
+	[
+		pack(cell.background),
+		pack(cell.ink),
+		pack(cell.line_color),
+		glyph | lines,
+	]
+}
+
+/// Startup system: the pipeline, sharing the view Bevy's ui pipeline binds.
+fn init_sheet_pipeline(
+	mut commands: Commands,
+	ui_pipeline: Res<UiPipeline>,
+	asset_server: Res<AssetServer>,
+) {
+	commands.insert_resource(SheetPipeline {
+		view_layout: ui_pipeline.view_layout.clone(),
+		sheet_layout: BindGroupLayoutDescriptor::new(
+			"cell_sheet_layout",
+			&BindGroupLayoutEntries::sequential(
+				ShaderStages::VERTEX_FRAGMENT,
+				(
+					uniform_buffer::<SheetUniform>(false),
+					texture_2d(TextureSampleType::Uint),
+					texture_2d(TextureSampleType::Float { filterable: true }),
+				),
+			),
+		),
+		shader: load_embedded_asset!(asset_server.as_ref(), "cell_sheet.wesl"),
+	});
+}
+
+impl SpecializedRenderPipeline for SheetPipeline {
+	/// The format of the target drawn to.
+	type Key = TextureFormat;
+
+	fn specialize(&self, format: Self::Key) -> RenderPipelineDescriptor {
+		RenderPipelineDescriptor {
+			label: Some("cell_sheet_pipeline".into()),
+			layout: vec![self.view_layout.clone(), self.sheet_layout.clone()],
+			vertex: VertexState {
+				shader: self.shader.clone(),
+				..default()
+			},
+			fragment: Some(FragmentState {
+				shader: self.shader.clone(),
+				targets: vec![Some(ColorTargetState {
+					format,
+					blend: Some(BlendState::ALPHA_BLENDING),
+					write_mask: ColorWrites::ALL,
+				})],
+				..default()
+			}),
+			primitive: PrimitiveState {
+				topology: PrimitiveTopology::TriangleStrip,
+				..default()
+			},
+			..default()
+		}
+	}
+}
+
+/// System: each sheet an item of the phase its surface's nodes are drawn in.
+fn queue_sheets(
+	sheets: Populated<(Entity, &SheetNode)>,
+	surfaces: Query<&UiCameraView>,
+	views: Query<&ExtractedView>,
+	pipeline: Res<SheetPipeline>,
+	pipeline_cache: Res<PipelineCache>,
+	mut pipelines: ResMut<SpecializedRenderPipelines<SheetPipeline>>,
+	mut phases: ResMut<ViewSortedRenderPhases<TransparentUi>>,
+	draw_functions: Res<DrawFunctions<TransparentUi>>,
+) {
+	let draw_function = draw_functions.read().id::<DrawSheet>();
+	for (entity, sheet) in sheets.iter() {
+		let Some((view, phase)) = surfaces
+			.get(sheet.surface)
+			.and_then(|surface| views.get(surface.0))
+			.ok()
+			.and_then(|view| {
+				Some((view, phases.get_mut(&view.retained_view_entity)?))
+			})
+		else {
+			continue;
+		};
+		phase.add_transient(TransparentUi {
+			sort_key: FloatOrd(sheet.z_order),
+			entity: (entity, node_key(entity)),
+			pipeline: pipelines.specialize(
+				&pipeline_cache,
+				&pipeline,
+				view.target_format,
+			),
+			draw_function,
+			batch_range: 0..1,
+			extra_index: PhaseItemExtraIndex::None,
+			indexed: false,
+		});
+	}
+}
+
+/// System: what each sheet is drawn with, made again where the texture of its
+/// face was.
+fn bind_sheets(
+	mut sheets: Populated<&mut SheetNode>,
+	faces: Res<FaceAtlases>,
+	images: Res<RenderAssets<GpuImage>>,
+	pipeline: Res<SheetPipeline>,
+	pipeline_cache: Res<PipelineCache>,
+	device: Res<RenderDevice>,
+) {
+	for mut node in sheets.iter_mut() {
+		let glyphs = node
+			.sheet
+			.as_ref()
+			.and_then(|sheet| faces.0.get(&sheet.face()))
+			.and_then(|atlas| images.get(atlas.image));
+		let (Some(glyphs), Some(uniform)) = (glyphs, node.uniform.binding())
+		else {
+			continue;
+		};
+		let glyphs_id = glyphs.texture.id();
+		if node
+			.bind_group
+			.as_ref()
+			.is_some_and(|(bound, _)| *bound == glyphs_id)
+		{
+			continue;
+		}
+		let bind_group = device.create_bind_group(
+			"cell_sheet",
+			&pipeline_cache.get_bind_group_layout(&pipeline.sheet_layout),
+			&BindGroupEntries::sequential((
+				uniform,
+				&node.texture.create_view(&default()),
+				&glyphs.texture_view,
+			)),
+		);
+		node.bind_group = Some((glyphs_id, bind_group));
+	}
+}
+
+/// Draws a [`SheetNode`].
+type DrawSheet = (SetItemPipeline, SetUiViewBindGroup<0>, DrawSheetCells);
+
+/// Binds a sheet's cells and draws the rectangle showing them.
+struct DrawSheetCells;
+
+impl RenderCommand<TransparentUi> for DrawSheetCells {
+	type Param = ();
+	type ViewQuery = ();
+	type ItemQuery = Read<SheetNode>;
+
+	fn render<'w>(
+		_item: &TransparentUi,
+		_view: (),
+		node: Option<&'w SheetNode>,
+		_param: SystemParamItem<'w, '_, Self::Param>,
+		pass: &mut TrackedRenderPass<'w>,
+	) -> RenderCommandResult {
+		let Some((_, bind_group)) =
+			node.and_then(|node| node.bind_group.as_ref())
+		else {
+			return RenderCommandResult::Skip;
+		};
+		pass.set_bind_group(1, bind_group, &[]);
+		pass.draw(0..4, 0..1);
+		RenderCommandResult::Success
+	}
+}

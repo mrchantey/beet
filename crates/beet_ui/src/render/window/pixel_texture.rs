@@ -106,8 +106,8 @@ impl PixelTexture {
 		}
 	}
 
-	/// Write the `region` of `texture` with `pixels`, four bytes each, the
-	/// first that of its corner and a row of them `width` long.
+	/// Write the `region` of `texture` with `pixels`, each as its format holds
+	/// one, the first that of its corner and a row of them `width` long.
 	pub(super) fn write(
 		queue: &RenderQueue,
 		texture: &Texture,
@@ -115,6 +115,10 @@ impl PixelTexture {
 		pixels: &[u8],
 		width: u32,
 	) {
+		let pixel_bytes = texture
+			.format()
+			.block_copy_size(None)
+			.expect("a color format's pixels are all of one size");
 		queue.write_texture(
 			TexelCopyTextureInfo {
 				origin: Origin3d {
@@ -127,7 +131,7 @@ impl PixelTexture {
 			pixels,
 			TexelCopyBufferLayout {
 				offset: 0,
-				bytes_per_row: Some(width * 4),
+				bytes_per_row: Some(width * pixel_bytes),
 				rows_per_image: None,
 			},
 			region.size().to_extents(),

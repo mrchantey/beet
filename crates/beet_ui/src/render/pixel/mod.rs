@@ -10,6 +10,8 @@
 // the metrics and layout every surface shares
 use super::layout::*;
 use super::surface::*;
+mod cell_sheet;
+pub use cell_sheet::*;
 mod display_list;
 pub use display_list::*;
 mod pixel_buffer;

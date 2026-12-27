@@ -67,6 +67,8 @@ pub enum Primitive {
 	/// A picture filling `rect`, a pixel each where their sizes agree and
 	/// scaled where they do not.
 	Image { rect: IRect, frame: PixelFrame },
+	/// A grid of character cells, ie a terminal's screen.
+	Cells(CellSheet),
 }
 
 /// How a [`Primitive::Path`] covers its pixels.
@@ -96,8 +98,8 @@ impl DisplayList {
 
 	/// The regions within `surface` that differ between this list and
 	/// `previous`: the bounds of each primitive an entity painted then or
-	/// paints now and not both, and of an [`Image`](Primitive::Image) in its
-	/// place, only what its frame changed. A change in paint order, which may
+	/// paints now and not both, and of an [`Image`](Primitive::Image) or
+	/// [`Cells`](Primitive::Cells) in its place, only what changed of it. A change in paint order, which may
 	/// restack any overlap, damages the whole surface. In reading order, a line
 	/// of text one region however many of its runs changed.
 	pub fn damage(&self, previous: &DisplayList, surface: IRect) -> Vec<IRect> {
@@ -233,8 +235,8 @@ impl Paint {
 	}
 
 	/// The regions that differ where this replaces `before`: the bounds of
-	/// both, or for a frame written since in the same place, what was
-	/// written.
+	/// both, or for a frame or cells written since in the same place, what
+	/// was written.
 	fn damage(&self, before: &Self) -> Vec<IRect> {
 		match (&self.primitive, &before.primitive) {
 			(
@@ -255,6 +257,15 @@ impl Paint {
 						scale_damage(written, frame.size(), *rect)
 							.intersect(self.bounds)
 					})
+					.collect()
+			}
+			(Primitive::Cells(sheet), Primitive::Cells(sheet_before))
+				if self.clip == before.clip
+					&& let Some(changed) = sheet.damage_since(sheet_before) =>
+			{
+				changed
+					.into_iter()
+					.map(|cells| sheet.rect(cells).intersect(self.bounds))
 					.collect()
 			}
 			_ => vec![self.bounds, before.bounds],
@@ -280,6 +291,7 @@ impl Primitive {
 		match self {
 			Self::Rect { rect, .. } | Self::Image { rect, .. } => *rect,
 			Self::Ring { outer, .. } => *outer,
+			Self::Cells(sheet) => sheet.bounds(),
 			Self::Glyphs {
 				origin,
 				text,

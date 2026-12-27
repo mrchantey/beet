@@ -66,6 +66,23 @@ impl CellGrid {
 		self.cursor = cursor;
 	}
 
+	/// Each cell with something to show, by its index in reading order, and
+	/// whether it is drawn with its colors swapped, as the cursor's and those
+	/// selected are.
+	pub(crate) fn shown(&self) -> impl Iterator<Item = (usize, &Cell, bool)> {
+		let width = self.size().x;
+		self.buffer.cells().iter().enumerate().filter_map(
+			move |(index, cell)| {
+				let position =
+					UVec2::new(index as u32 % width, index as u32 / width);
+				let is_swapped =
+					self.cursor == Some(position) || self.is_selected(position);
+				(is_swapped || *cell != Cell::BLANK)
+					.then_some((index, cell, is_swapped))
+			},
+		)
+	}
+
 	/// The cells `view` paints, each with its place: what is blank left out
 	/// for the view's own background to show, and the cursor's and those
 	/// selected drawn in the opposite of their colors, `base` those of a cell
@@ -76,35 +93,28 @@ impl CellGrid {
 		base: VisualStyle,
 	) -> impl Iterator<Item = (UVec2, Cell)> + '_ {
 		let width = self.size().x;
-		self.buffer.cells().iter().enumerate().filter_map(
-			move |(index, cell)| {
-				let position =
-					UVec2::new(index as u32 % width, index as u32 / width);
-				let is_swapped =
-					self.cursor == Some(position) || self.is_selected(position);
-				if !is_swapped && *cell == Cell::BLANK {
-					return None;
-				}
-				let mut painted = Cell {
-					// the half of a wide glyph after its first keeps no
-					// symbol, where a blank one is a space of its color
-					symbol: match cell.is_wide_continuation() {
-						true => None,
-						false => Some(cell.symbol_str().into()),
-					},
-					entity: Some(view),
-					..cell.clone()
-				};
-				if is_swapped {
-					let style = &mut painted.style;
-					let foreground = style.foreground.or(base.foreground);
-					let background = style.background.or(base.background);
-					style.foreground = background.or(Some(Color::BLACK));
-					style.background = foreground.or(Some(Color::WHITE));
-					style.visibility = Visibility::Visible;
-				}
-				Some((position, painted))
-			},
-		)
+		self.shown().map(move |(index, cell, is_swapped)| {
+			let mut painted = Cell {
+				// the half of a wide glyph after its first keeps no
+				// symbol, where a blank one is a space of its color
+				symbol: match cell.is_wide_continuation() {
+					true => None,
+					false => Some(cell.symbol_str().into()),
+				},
+				entity: Some(view),
+				..cell.clone()
+			};
+			if is_swapped {
+				let style = &mut painted.style;
+				let foreground = style.foreground.or(base.foreground);
+				let background = style.background.or(base.background);
+				style.foreground = background.or(Some(Color::BLACK));
+				style.background = foreground.or(Some(Color::WHITE));
+				style.visibility = Visibility::Visible;
+			}
+			let position =
+				UVec2::new(index as u32 % width, index as u32 / width);
+			(position, painted)
+		})
 	}
 }
