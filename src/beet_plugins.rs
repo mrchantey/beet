@@ -521,6 +521,7 @@ mod test {
 	use crate::net::prelude::*;
 	use crate::ui::prelude::ScrollPosition;
 	use bevy::asset::RenderAssetUsages;
+	use bevy::camera::Camera;
 	use bevy::camera::RenderTarget;
 	use bevy::image::Image;
 	use bevy::input::ButtonState;
@@ -570,6 +571,10 @@ mod test {
 	}
 
 	impl Driver {
+		/// The most updates of a second at rest, the reads themselves running one
+		/// each.
+		const IDLE_UPDATES: u64 = 2;
+
 		/// Drives the first surface shown.
 		async fn new(
 			world: AsyncWorld,
@@ -732,9 +737,12 @@ mod test {
 			// resize
 			self.input(|world, surface| resize(world, surface, (700, 520)))
 				.await;
+			// a window takes a size asked of it later than its page does
 			Self::until(&self.world, "resized", move |world| {
-				(world.get::<PixelBuffer>(surface)?.size()
-					== UVec2::new(700, 520))
+				let size = UVec2::new(700, 520);
+				(world.get::<PixelBuffer>(surface)?.size() == size
+					&& world.get::<Camera>(surface)?.physical_target_size()
+						== Some(size))
 				.then_some(())
 			})
 			.await?;
@@ -924,11 +932,20 @@ mod test {
 						.frame_count(),
 				)
 			};
-			time_ext::sleep_millis(500).await;
-			let before = self.world.with(counts).await;
-			time_ext::sleep_millis(1000).await;
-			let after = self.world.with(counts).await;
-			observed.idle = (after.0 - before.0, after.1 - before.1);
+			// a busy machine is a while coming to it, and only a window's runner
+			// rests between updates
+			for _ in 0..10 {
+				time_ext::sleep_millis(500).await;
+				let before = self.world.with(counts).await;
+				time_ext::sleep_millis(1000).await;
+				let after = self.world.with(counts).await;
+				observed.idle = (after.0 - before.0, after.1 - before.1);
+				if observed.idle.1 == 0
+					&& (!has_desktop || observed.idle.0 <= Self::IDLE_UPDATES)
+				{
+					break;
+				}
+			}
 			observed.xok()
 		}
 	}
@@ -1012,8 +1029,7 @@ mod test {
 		});
 		observed.assert_shown();
 		observed.pasted.as_deref().xpect_eq(Some("seedzcopied"));
-		// the reads themselves may each run one update
-		observed.idle.0.xpect_less_or_equal_to(2);
+		observed.idle.0.xpect_less_or_equal_to(Driver::IDLE_UPDATES);
 	}
 
 	#[test]

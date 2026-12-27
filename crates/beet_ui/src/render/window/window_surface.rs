@@ -27,6 +27,7 @@ impl Plugin for WindowSurfacePlugin {
 		)>()
 			.add_message::<bevy::window::WindowOccluded>()
 			.add_message::<bevy::window::WindowFocused>()
+			.add_message::<bevy::window::WindowResized>()
 			.register_type::<SurfacePainter>()
 			.add_systems(
 				PreUpdate,
@@ -120,6 +121,7 @@ mod test {
 	use bevy::render::view::screenshot::ScreenshotCaptured;
 	use bevy::shader::Shader;
 	use bevy::ui_render::TransparentUi;
+	use bevy::window::WindowResized;
 	use core::hash::BuildHasher;
 
 	/// The size of the page.
@@ -460,6 +462,29 @@ mod test {
 		app.update();
 		// the face alone, which every surface shares
 		paint_textures(&app).len().xpect_eq(1);
+	}
+
+	/// A window taking its size after the page was painted at it is shown the
+	/// page again, its camera having only then the size to draw it at.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn a_window_is_shown_a_frame_as_it_takes_its_size() {
+		for painter in [SurfacePainter::Cpu, SurfacePainter::Gpu] {
+			let (mut app, surface, _) = presented(page(), painter, SIZE, 1.);
+			for _ in 0..10 {
+				app.update();
+			}
+			let before = frame_count(&app, surface);
+			app.world_mut().write_message(WindowResized {
+				window: surface,
+				width: SIZE.x as f32,
+				height: SIZE.y as f32,
+			});
+			for _ in 0..10 {
+				app.update();
+			}
+			frame_count(&app, surface).xpect_eq(before + 1);
+		}
 	}
 
 	/// Bevy's hash tells apart every node of a surface it queues, where nodes

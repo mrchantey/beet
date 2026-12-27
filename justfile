@@ -222,6 +222,19 @@ fmt *args:
 
 #💡 Test
 
+# The steps of a suite: `step` runs a command and carries on past its failure,
+# `end_steps` lists the failed and fails if any did.
+_steps := '''
+	set -uo pipefail
+	failed=()
+	step() { echo "==> $*"; "$@" || { failed+=("$*"); return 1; }; }
+	end_steps() {
+		(( ${#failed[@]} )) || return 0
+		printf 'failed step: %s\n' "${failed[@]}" >&2
+		return 1
+	}
+'''
+
 # Every suite, browsers included, the full run each night on main. Every step
 # runs and every test binary within it (`--no-fail-fast`), so one failure hides
 # none after it: the failed steps are listed at the end.
@@ -236,12 +249,12 @@ test-all *args:
 		echo "please download the site assets: just site-shared pull"
 		exit 1
 	fi
-	failed=()
-	step() { echo "==> just $*"; just "$@" || failed+=("just $*"); }
-	step check-embedded
-	step check-runtimes
-	step test-core --no-fail-fast {{ args }}
-	step test-scripting-fallback --no-fail-fast {{ args }}
+	{{ _steps }}
+	step just check-embedded
+	step just check-runtimes
+	step just test-core-native --no-fail-fast {{ args }}
+	step just test-core-wasm --no-fail-fast {{ args }}
+	step just test-scripting-fallback --no-fail-fast {{ args }}
 	# `bevy_default`-enabling crates each run in their own cargo invocation:
 	# unifying `bevy/default` across the whole graph has tripped a mold linker bug.
 	# A second reason since: `bevy/default` turns on `bevy/reflect_auto_register`,
@@ -252,17 +265,15 @@ test-all *args:
 	# expansion opens with `use beet_core::prelude::*`, which shadows the call
 	# site), so `-p beet_ui` co-built with any `bevy/default` crate fails three
 	# widget tests. Per-crate, through `_core-features`, is the reliable form.
-	for pkg in {{ _extra-pkgs }}; do step test-crate "$pkg" --no-fail-fast {{ args }}; done
-	for pkg in {{ _extra-pkgs-wasm }}; do step test-crate-wasm "$pkg" --no-fail-fast {{ args }}; done
-	step test-crate beet-cli --no-fail-fast {{ args }}
-	step test-crate beet --no-fail-fast {{ args }}
-	step test-browser --no-fail-fast {{ args }}
-	step test-video --no-fail-fast {{ args }}
-	step test-window --no-fail-fast {{ args }}
-	if (( ${#failed[@]} )); then
-		printf 'test-all: failed %s\n' "${failed[@]}" >&2
-		exit 1
-	fi
+	for pkg in {{ _extra-pkgs }}; do step just test-crate "$pkg" --no-fail-fast {{ args }}; done
+	for pkg in {{ _extra-pkgs-wasm }}; do step just test-crate-wasm "$pkg" --no-fail-fast {{ args }}; done
+	step just test-crate beet-cli --no-fail-fast {{ args }}
+	step just test-facade-doc --no-fail-fast {{ args }}
+	step just test-acceptance --no-fail-fast {{ args }}
+	step just test-browser --no-fail-fast {{ args }}
+	step just test-video --no-fail-fast {{ args }}
+	step just test-window --no-fail-fast {{ args }}
+	end_steps
 
 # One crate's tests at its canonical feature set, the set every run of the crate
 # shares: hand-picked `--features` build a new variant of the crate and of
@@ -401,9 +412,11 @@ _test-pkgs pkgs *args:
 # Every wasm test build, debuginfo stripped as each module links: `wasm-bindgen`
 # reads the whole module into memory, and `beet_extra`'s is 600MB unstripped
 # (400MB stripped) for a peak of 13GB either way, so the strip saves disk more
-# than memory. Function names stay, so a panic still reads. Every wasm test
-# recipe runs this, since a strip on some would split the wasm graph between them.
-_wasm-test := "CARGO_PROFILE_TEST_STRIP=debuginfo cargo test --target wasm32-unknown-unknown"
+# than memory. Function names stay, so a panic still reads. Optimized once over,
+# since `wasm-bindgen` takes no module of over a million functions: `beet_router`'s
+# and `beet_thread`'s had more, and inlining halves them. Every wasm test recipe
+# runs this, since a setting on some would split the wasm graph between them.
+_wasm-test := "CARGO_PROFILE_TEST_STRIP=debuginfo CARGO_PROFILE_TEST_OPT_LEVEL=1 cargo test --target wasm32-unknown-unknown"
 
 # Shared wasm cargo test runner over a space-separated list of crates.
 # Excludes `cloudflare`: it pulls the `worker` SDK, whose module init expects the
@@ -545,14 +558,23 @@ test-group-host *args:
 	cd ../../..
 	cargo test -p beet_net --lib --features atproto,fs,pds_host,server,ureq,rustls-tls {{ args }} -- --include-ignored --include '*group_host_test*'
 
+# The core crates' suites, native then wasm, a failure in one hiding none after it.
 test-core *args:
+	#!/usr/bin/env bash
+	{{ _steps }}
+	step just test-core-native {{ args }}
+	step just test-core-wasm {{ args }}
+	end_steps
+
+test-core-native *args:
 	just _test-pkgs "{{ _core-pkgs }}" {{ args }}
-	just _test-pkgs-wasm "{{ _core-pkgs-wasm }}" {{ args }}
-	just test-wasm-sqlite {{ args }}
 
 test-core-wasm *args:
-	just _test-pkgs-wasm "{{ _core-pkgs-wasm }}" {{ args }}
-	just test-wasm-sqlite {{ args }}
+	#!/usr/bin/env bash
+	{{ _steps }}
+	step just _test-pkgs-wasm "{{ _core-pkgs-wasm }}" {{ args }}
+	step just test-wasm-sqlite {{ args }}
+	end_steps
 
 # The facade feature set `beet_esp` builds for the ESP32-S3 must keep every beet
 # crate std-free. A host build links std regardless, so a feature that drags in a
@@ -727,45 +749,55 @@ test-voice-rig *args:
 # it where none is: an mp4's streams, sound, words and frames, two exports the
 # same bytes, a `<VideoDerivation/>` and `beet export-video`.
 test-video *args:
-	cargo test -p beet_vector $(just _core-features beet_vector) --lib {{ args }} -- --include-ignored video
-	cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored video_derivation
-	cargo test -p beet-cli --all-features {{ args }} -- --include-ignored export_video
+	#!/usr/bin/env bash
+	{{ _steps }}
+	step cargo test -p beet_vector $(just _core-features beet_vector) --lib {{ args }} -- --include-ignored video
+	step cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored video_derivation
+	step cargo test -p beet-cli --all-features {{ args }} -- --include-ignored export_video
+	end_steps
 
 # A page in a window: the gpu's picture of a page against the painted one, then
 # a window of winit's own event loop opened, clicked, typed into, scrolled,
 # resized, reloaded and left at rest. Needs a gpu adapter, `lavapipe` doing
 # (`mesa-vulkan-drivers`), and `xvfb-run`, whose display it opens on.
 test-window *args:
-	cargo test -p beet_ui --features window,template,raster,testing --lib {{ args }} -- --include-ignored --include '*window_surface*'
-	env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1600x1000x24' cargo test -p beet --features window,testing --lib {{ args }} -- --include-ignored
+	#!/usr/bin/env bash
+	{{ _steps }}
+	step cargo test -p beet_ui --features window,template,raster,testing --lib {{ args }} -- --include-ignored --include '*window_surface*'
+	step env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1600x1000x24' cargo test -p beet --features window,testing --lib {{ args }} -- --include-ignored
+	end_steps
 
 # The browser-driving smoketests: the beet_net webdriver suite against local
 # fixtures, in Firefox too where it and geckodriver are installed, the same page
 # suite from inside a tab, and the example pages booting the wasm binary in the tab (which
 # build it first). Same PATH deps.
 test-browser *args:
-	cargo test -p beet_net --features webdriver,testing --lib {{ args }} -- --include-ignored --include '*webdriver*'
-	just test-wasm-browser beet_net --features page {{ args }}
-	just test-sandbox-browser {{ args }}
-	just _test-animated-svg-browser {{ args }}
-	just _test-player-browser {{ args }}
-	just test-narrow-browser {{ args }}
-	just build-wasm-ui build-wasm-sw
-	just _test-beetmania-browser {{ args }}
-	just _test-scene-editor-browser {{ args }}
-	just _test-dynamic-view-browser {{ args }}
-	just _test-live-reload-browser {{ args }}
-	just _test-island-browser {{ args }}
-	just test-counter-browser {{ args }}
-	just test-thread-browser {{ args }}
-	just build-wasm-records
-	just _test-records-browser {{ args }}
-	just build-wasm-workspace
-	just _test-workspace-browser {{ args }}
-	just test-thin-browser {{ args }}
-	just test-sign-in-browser {{ args }}
-	just build-wasm-site
-	just _test-site-browser {{ args }}
+	#!/usr/bin/env bash
+	{{ _steps }}
+	step cargo test -p beet_net --features webdriver,testing --lib {{ args }} -- --include-ignored --include '*webdriver*'
+	step just test-wasm-browser beet_net --features page {{ args }}
+	step just test-sandbox-browser {{ args }}
+	step just _test-animated-svg-browser {{ args }}
+	step just _test-player-browser {{ args }}
+	step just test-narrow-browser {{ args }}
+	if step just build-wasm-ui build-wasm-sw; then
+		step just _test-beetmania-browser {{ args }}
+		step just _test-scene-editor-browser {{ args }}
+		step just _test-dynamic-view-browser {{ args }}
+		step just _test-live-reload-browser {{ args }}
+		step just _test-island-browser {{ args }}
+	fi
+	step just test-counter-browser {{ args }}
+	step just test-thread-browser {{ args }}
+	step just build-wasm-records \
+		&& step just _test-records-browser {{ args }}
+	step just build-wasm-workspace \
+		&& step just _test-workspace-browser {{ args }}
+	step just test-thin-browser {{ args }}
+	step just test-sign-in-browser {{ args }}
+	step just build-wasm-site \
+		&& step just _test-site-browser {{ args }}
+	end_steps
 
 # The sandbox a page's script runs in, each of its walls tried in a real browser:
 # the frame a script is run in, then the document a site serves it from.

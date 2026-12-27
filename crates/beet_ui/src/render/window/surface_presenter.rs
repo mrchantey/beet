@@ -20,6 +20,7 @@ use bevy::window::Window;
 use bevy::window::WindowFocused;
 use bevy::window::WindowOccluded;
 use bevy::window::WindowRef;
+use bevy::window::WindowResized;
 use core::sync::atomic::AtomicBool;
 use core::sync::atomic::AtomicU64;
 use core::sync::atomic::Ordering;
@@ -114,11 +115,14 @@ impl SurfacePresenter {
 	/// captures what is drawn while it is taken, so it owes every surface one.
 	///
 	/// A window uncovered or focused is owed one too, a screen with no
-	/// compositor keeping nothing of what was covered.
+	/// compositor keeping nothing of what was covered. So is one resized: a
+	/// size asked for in code is laid out and painted at once, where a window
+	/// may take it, and its camera with it, only updates later.
 	fn activate(
 		captures: Query<(), Added<Screenshot>>,
 		mut focuses: MessageReader<WindowFocused>,
 		mut occlusions: MessageReader<WindowOccluded>,
+		mut resizes: MessageReader<WindowResized>,
 		mut surfaces: Query<(&PixelBuffer, &mut Self, &mut Camera)>,
 	) {
 		for change in occlusions.read() {
@@ -128,6 +132,11 @@ impl SurfacePresenter {
 			}
 		}
 		for change in focuses.read().filter(|change| change.focused) {
+			if let Ok((_, presenter, _)) = surfaces.get_mut(change.window) {
+				presenter.frames.owe();
+			}
+		}
+		for change in resizes.read() {
 			if let Ok((_, presenter, _)) = surfaces.get_mut(change.window) {
 				presenter.frames.owe();
 			}
