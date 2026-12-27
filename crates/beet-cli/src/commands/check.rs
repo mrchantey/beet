@@ -304,12 +304,7 @@ mod test {
 	fn every_reflected_relationship_is_marked() {
 		use beet::exports::bevy::ecs::relationship::RelationshipAccessor;
 		let mut app = App::new();
-		app.add_plugins((
-			AsyncPlugin,
-			BsxDefaultsPlugin,
-			RouterPlugin,
-			IntentPlugin,
-		));
+		app.add_plugins((AsyncPlugin, BsxDefaultsPlugin, RouterPlugin));
 		#[cfg(feature = "thread")]
 		app.add_plugins(ThreadUiPlugin);
 		#[cfg(feature = "infra")]
