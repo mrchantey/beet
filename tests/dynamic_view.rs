@@ -287,8 +287,9 @@ async fn removing_a_field_shrinks_the_table_and_the_rows_still_read<
 	host.wait_for(&first).await;
 	host.wait_for(&second).await;
 	host.wait_for_absence("Done").await;
-	// the seed is the author's, its rows holding the key still
+	// the seed is the author's, its rows holding the key still, as a tab warns
 	host.stored(TODOS).await.value.xpect_eq(rows);
+	host.allow_faults(".done`, which its schema does not declare");
 	host.close().await;
 }
 
