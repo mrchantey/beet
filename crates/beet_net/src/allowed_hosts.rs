@@ -478,17 +478,16 @@ mod test {
 
 	#[beet_core::test]
 	fn refuses_what_reaches_beyond() {
-		AllowedHosts::new([AllowedHost::new("example.org")])
+		let err = AllowedHosts::new([AllowedHost::new("example.org")])
 			.refuse_beyond(&AllowedHosts::new([
 				AllowedHost::new("example.org"),
 				AllowedHost::new("example.org:8443"),
 				AllowedHost::new("example.net"),
 			]))
-			.unwrap_err()
-			.to_string()
-			.xpect_eq(
-				"reaches hosts its gateway refuses: example.org:8443, example.net",
-			);
+			.unwrap_err();
+		BevyhowError::unlocated(&err.to_string()).xpect_eq(
+			"reaches hosts its gateway refuses: example.org:8443, example.net",
+		);
 	}
 
 	/// Each declaration's port stays with its own host, through the text a

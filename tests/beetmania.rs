@@ -200,20 +200,27 @@ async fn terminal_renders_full_layout() {
 		.xpect_contains("box-sizing");
 }
 
-/// Each page carries a policy naming the hosts the site declares, so a
-/// browser refuses any other.
+/// Each page carries a policy naming the hosts it needs of those the site
+/// declares, so a browser refuses any other: the home page only its own
+/// origin, and a post the host of the avatars its layout's comments show,
+/// though a server island holds them.
 #[beet::test]
-async fn a_page_reaches_the_declared_hosts() {
+async fn a_page_reaches_the_hosts_it_needs() {
 	let (mut world, _root, router) = site_world().await;
-	world
-		.entity_mut(router)
-		.exchange(html_get("/"))
-		.await
-		.headers
-		.get::<header::ContentSecurityPolicy>()
-		.unwrap()
-		.unwrap()
-		.xpect_eq(
-			"default-src 'self' https://beetmania.beet.org https://cdn.bsky.app 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:",
-		);
+	for (path, hosts) in [
+		("/", ""),
+		("/blog/welcome-to-beetmania", " https://cdn.bsky.app"),
+	] {
+		world
+			.entity_mut(router)
+			.exchange(html_get(path))
+			.await
+			.headers
+			.get::<header::ContentSecurityPolicy>()
+			.unwrap()
+			.unwrap()
+			.xpect_eq(format!(
+				"default-src 'self'{hosts} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:"
+			));
+	}
 }

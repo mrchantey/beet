@@ -274,3 +274,75 @@ async fn every_route_adopts_untouched() {
 	rail.xpect_attr("aria-hidden", flipped).await;
 	host.close().await;
 }
+
+/// A tab keeps the policy of the page it loaded, so a booted tab follows a
+/// link in place while that policy covers the next page, and has the browser
+/// load one reaching further: a post shows avatars from a host the counter
+/// never needs.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
+async fn a_link_reaching_further_loads_its_page() {
+	const AVATARS: &str = "https://cdn.bsky.app";
+	// a mark on the tab's document, gone once another is loaded
+	const MARKED: &str = "globalThis.followedInPlace === true";
+	let mut host = serve_site().await;
+	host.load("/counter").await;
+	host.boot().await.xpect_true();
+	host.painted("/counter").await;
+	host.evaluate("globalThis.followedInPlace = true")
+		.await
+		.unwrap();
+
+	follow(&host, "/recipes").await;
+	host.console_until("dom host landed /recipes").await;
+	until(&host, "location.pathname === '/recipes'").await;
+	until(&host, MARKED).await;
+	policy(&host).await.xnot().xpect_contains(AVATARS);
+
+	follow(&host, "/blog").await;
+	until(
+		&host,
+		&format!("location.pathname === '/blog' && !({MARKED})"),
+	)
+	.await;
+	host.find_text("The Beetmania Almanac").await;
+	policy(&host).await.xpect_contains(AVATARS);
+	host.close().await;
+}
+
+/// Click the page's link to `path`.
+async fn follow(host: &BrowserHost, path: &str) {
+	host.evaluate(&format!(
+		"(() => {{ const link = document.querySelector('a[href=\"{path}\"]'); \
+		 link?.click(); return !!link; }})()"
+	))
+	.await
+	.unwrap()
+	.xpect_eq(Value::Bool(true));
+}
+
+/// Wait until the script `expr` holds, one asked between two documents asked
+/// again.
+async fn until(host: &BrowserHost, expr: &str) {
+	BrowserHost::poll_work(async || {
+		Ok(match host.evaluate(expr).await {
+			Ok(Value::Bool(true)) => core::ops::ControlFlow::Break(()),
+			_ => core::ops::ControlFlow::Continue(()),
+		})
+	})
+	.await
+	.unwrap_or_else(|err| panic!("never held: {expr}: {err}"));
+}
+
+/// The policy the site answers the tab's page with.
+async fn policy(host: &BrowserHost) -> String {
+	host.evaluate(
+		"fetch(location.pathname, { headers: { accept: 'text/html' } })\
+		 .then((page) => page.headers.get('content-security-policy') ?? '')",
+	)
+	.await
+	.unwrap()
+	.as_str()
+	.unwrap()
+	.to_string()
+}

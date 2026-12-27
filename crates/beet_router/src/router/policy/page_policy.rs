@@ -381,6 +381,9 @@ mod test {
 
 	/// A link to a page the tab's policy covers changes page in place, and one
 	/// reaching further asks the browser to load it, which no native host has.
+	// native alone: on wasm a host drives its tab's history, which deno lacks,
+	// and `tests/beetmania_browser.rs` follows the same links in a real one
+	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	async fn a_link_changes_page_in_place_unless_it_reaches_further() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
