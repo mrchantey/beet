@@ -905,16 +905,18 @@ mod test {
 	}
 
 	/// A server at rest updates as often as its sessions are tended, rather
-	/// than once a heartbeat, here longer than a test may take.
+	/// than once a heartbeat.
 	#[beet_core::test]
 	fn tends_a_server_at_rest() {
+		const REST: Duration = Duration::from_secs(60);
+		let started = Instant::now();
 		let mut app = App::new();
 		app.add_plugins(
 			MinimalPlugins
 				.build()
 				.disable::<bevy::app::ScheduleRunnerPlugin>()
 				.add(WakeRunnerPlugin {
-					rest: Duration::from_secs(600),
+					rest: REST,
 					..WakeRunnerPlugin::new(Duration::from_millis(1))
 				}),
 		)
@@ -938,6 +940,7 @@ mod test {
 			.entity_mut(root)
 			.trigger(|entity| StartRunning::new(entity, Request::default()));
 		app.run().xpect_eq(AppExit::Success);
+		started.elapsed().xpect_less_than(REST / 2);
 	}
 
 	/// A held runner's session is taken up as the service starts, its
