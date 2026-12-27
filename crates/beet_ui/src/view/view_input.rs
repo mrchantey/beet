@@ -126,15 +126,16 @@ impl InputViews<'_, '_> {
 			.unwrap_or_default()
 	}
 
-	/// Hands `key`, a paste among them, to the subject of its surface's
-	/// focused view where that holds the lease, answering whose it was.
+	/// Hands `key`, pressed with `modifiers` and a paste among them, to the
+	/// subject of its surface's focused view where that holds the lease,
+	/// answering whose it was.
 	///
 	/// A key is released, and goes on repeating, where it went down.
 	pub fn take_key(
 		&mut self,
 		key: &KeyboardInput,
 		controls: &mut ControlRouter,
-		modifiers: &mut SurfaceModifiers,
+		modifiers: Modifiers,
 	) -> KeyTaken {
 		let window = key.window;
 		let is_press = key.state == ButtonState::Pressed;
@@ -169,8 +170,7 @@ impl InputViews<'_, '_> {
 				self.commands.trigger(ControlInput::new(control, 0.));
 			}
 		}
-		modifiers.track(key);
-		let input = KeyInput::new(key, modifiers.held(window));
+		let input = KeyInput::new(key, modifiers);
 		self.send(view, |held| {
 			held.keys.retain(|held| !is_key(held));
 			if is_press {

@@ -400,6 +400,40 @@ fn a_modifier_held_as_a_view_is_left_is_the_pages() {
 	desk.typed().xpect_eq("");
 }
 
+/// A modifier the page heard let go is held by no key read with it, ie the alt
+/// of the shortcut that went to this view.
+#[beet_core::test]
+fn a_modifier_let_go_on_the_page_is_no_views() {
+	let mut desk = Desk::new();
+	let (surface, echo) = (desk.panel, desk.echo);
+	desk.open(surface, PANES);
+	let view = desk.take(surface, echo);
+	desk.world().entity_mut(view).remove::<Focus>();
+	desk.settle();
+	desk.key(
+		surface,
+		KeyCode::AltLeft,
+		Key::Alt,
+		"",
+		ButtonState::Pressed,
+	);
+	desk.settle();
+	desk.world().entity_mut(view).insert(Focus);
+	desk.listen();
+	desk.key(
+		surface,
+		KeyCode::AltLeft,
+		Key::Alt,
+		"",
+		ButtonState::Released,
+	);
+	desk.press(surface, KeyCode::KeyA, Key::Character("a".into()), "a");
+	desk.heard_keys().xpect_eq(vec![
+		(KeyCode::KeyA, ButtonState::Pressed, Modifiers::empty()),
+		(KeyCode::KeyA, ButtonState::Released, Modifiers::empty()),
+	]);
+}
+
 /// Ending is the lease's right: the view holding it ends its subject and no
 /// other does, and only its owner asks.
 #[beet_core::test]
