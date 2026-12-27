@@ -4,7 +4,7 @@ The software factory's own model: a phase's review and its turns, each goal's st
 
 ```html
 <GoalBoard/>
-<OpenReviews/>
+<ReviewFeed/>
 <PlanNexts/>
 <Runners/>
 <PlanGoals/>

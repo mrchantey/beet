@@ -31,7 +31,7 @@ pub fn PlanGoals(
 	};
 	let linked = linked.get(cx.route())?;
 	let goals =
-		Goals::read(linked.package().files().scenes(), &registry.read())?;
+		Goals::read(linked.package().files().scenes(), &registry.read());
 	let served = pages.pages(cx.router());
 	let link = |plan: &PlanIndex| {
 		GoalLink::new(plan, served.get(&plan.document).map(DocumentPage::url))

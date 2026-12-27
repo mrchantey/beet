@@ -1,63 +1,10 @@
 //! A phase's review: a folder of turns in its plan, the agent's summaries and
 //! questions and the operator's replies numbered in order beside its concept
-//! diff, ie `plans/started/folders/reviews/4-the-folder-index/1-summary.md`,
-//! and [`OpenReviews`], the inbox's list of those awaiting a reply.
+//! diff, ie `plans/started/folders/reviews/4-the-folder-index/1-summary.md`.
 use crate::prelude::*;
-use beet_router::prelude::*;
-use beet_scene::prelude::*;
-
-/// The reviews whose last turn is the agent's, a summary or a question, each
-/// linked to its page: the gathered review folder's where a
-/// [`RoutesFolder`] serves one, else the turn's own.
-///
-/// ```bsx
-/// <OpenReviews/>
-/// ```
-///
-/// Builds inside a route render, reading [`RequestContext`] for the page it
-/// is placed on.
-#[template(system)]
-pub fn OpenReviews(
-	stack: Res<RequestContextStack>,
-	linked: LinkedPackageQuery,
-	pages: DocumentPages,
-	routes: RouteQuery,
-) -> Result<impl Bundle> {
-	let cx = stack.current()?;
-	let linked = linked.get(cx.route())?;
-	let awaiting = ReviewTurn::awaiting(
-		linked.package().files().scenes().map(|(path, _)| path),
-	);
-	if awaiting.is_empty() {
-		return rsx! { <p>"No summary awaits a reply."</p> }.xok();
-	}
-	let served = pages.pages(cx.router());
-	let (_, tree) = routes.resolve_tree(cx.router())?;
-	let items = awaiting
-		.iter()
-		.map(|turn| {
-			let page = served.get(&turn.document).map(|page| page.path.clone());
-			// the folder's own page, one page of its turns, where it is served
-			let href = page
-				.as_ref()
-				.and_then(FwdPath::parent)
-				.filter(|folder| tree.find(&folder.segments()).is_some())
-				.or(page)
-				.map(|path| path.with_leading_slash());
-			let label = turn.label();
-			let kind = turn.kind.as_str();
-			let link = match href {
-				Some(href) => rsx! { <a href=href>{label}</a> },
-				None => rsx! { <span>{label}</span> },
-			};
-			rsx! { <li>{link}" "{kind}</li> }
-		})
-		.collect::<Vec<_>>();
-	rsx! { <ul>{items}</ul> }.xok()
-}
 
 /// One turn of a review, read off its path, ie `<plan>/reviews/<review>/3-summary.md`
-/// under a started plan's state folder ([`PlanState::Started`]).
+/// under a plan's state folder ([`PlanState`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewTurn {
 	/// The turn's document, a path in the package.
@@ -112,7 +59,7 @@ impl TurnKind {
 
 impl ReviewTurn {
 	/// The turn `document` is, `None` for a document that is no turn of a
-	/// started plan's review.
+	/// plan's review.
 	pub fn parse(document: &FwdPath) -> Option<Self> {
 		let segments = document.segments();
 		let [.., plans, state, _plan, reviews, _review, _file] =
@@ -121,7 +68,7 @@ impl ReviewTurn {
 			return None;
 		};
 		(*plans == "plans"
-			&& PlanState::parse(state) == Some(PlanState::Started)
+			&& PlanState::parse(state).is_some()
 			&& *reviews == "reviews")
 			.then_some(())?;
 		(document.extension()? == "md").then_some(())?;
@@ -134,30 +81,16 @@ impl ReviewTurn {
 		.xsome()
 	}
 
-	/// The last turn of each review among `documents` that awaits a reply,
-	/// in path order.
-	pub fn awaiting<'a>(
-		documents: impl IntoIterator<Item = &'a FwdPath>,
-	) -> Vec<Self> {
-		let mut last = BTreeMap::<FwdPath, Self>::new();
-		for turn in documents.into_iter().filter_map(Self::parse) {
-			let folder = turn.folder();
-			if last
-				.get(&folder)
-				.is_none_or(|held| held.number < turn.number)
-			{
-				last.insert(folder, turn);
-			}
-		}
-		last.into_values()
-			.filter(|turn| turn.kind.awaits_reply())
-			.collect()
-	}
-
 	/// The review's folder, ie
 	/// `plans/started/folders/reviews/4-the-folder-index`.
 	pub fn folder(&self) -> FwdPath {
 		self.document.parent().unwrap_or_default()
+	}
+
+	/// The review's name, its folder's, ie `4-the-folder-index`.
+	pub fn review(&self) -> &str {
+		let segments = self.document.segments();
+		segments[segments.len() - 2]
 	}
 
 	/// The review as a reader names it, its plan and review, ie
@@ -178,13 +111,6 @@ impl ReviewTurn {
 mod test {
 	use super::*;
 
-	fn paths(paths: &[&str]) -> Vec<FwdPath> {
-		paths
-			.iter()
-			.map(|path| FwdPath::new(path).unwrap())
-			.collect()
-	}
-
 	#[beet_core::test]
 	fn parses_a_turn() {
 		let turn = ReviewTurn::parse(&fwd_path!(
@@ -199,7 +125,6 @@ mod test {
 		for path in [
 			"plans/started/folders/reviews/4-index/concept-diff.md",
 			"plans/started/folders/index.md",
-			"plans/completed/folders/reviews/4-index/1-summary.md",
 			"plans/started/folders/reviews/4-index/1-summary.txt",
 		] {
 			ReviewTurn::parse(&FwdPath::new(path).unwrap()).xpect_none();
@@ -216,36 +141,5 @@ mod test {
 		.unwrap();
 		old.kind.xpect_eq(TurnKind::Stop);
 		old.label().xpect_eq("folders 4-index");
-		ReviewTurn::awaiting(&paths(&[
-			"plans/running/folders/reviews/4-index/1-stop.md",
-			"plans/started/tools/reviews/2-verbs/1-summary.md",
-		]))
-		.iter()
-		.map(ReviewTurn::label)
-		.collect::<Vec<_>>()
-		.xpect_eq(vec!["folders 4-index".to_string(), "tools 2-verbs".into()]);
-	}
-
-	#[beet_core::test]
-	fn awaits_the_agents_last_turn() {
-		let documents = paths(&[
-			// answered
-			"plans/started/folders/reviews/4-index/1-summary.md",
-			"plans/started/folders/reviews/4-index/2-reply.md",
-			// a question after a reply, the tenth turn after the second
-			"plans/started/tools/reviews/2-verbs/2-reply.md",
-			"plans/started/tools/reviews/2-verbs/10-question.md",
-			"plans/started/tools/reviews/2-verbs/concept-diff.md",
-			// led by the folder holding the factory
-			"factory/plans/started/kiosk/reviews/1-proxy/1-summary.md",
-		]);
-		ReviewTurn::awaiting(&documents)
-			.iter()
-			.map(ReviewTurn::label)
-			.collect::<Vec<_>>()
-			.xpect_eq(vec![
-				"factory kiosk 1-proxy".to_string(),
-				"tools 2-verbs".into(),
-			]);
 	}
 }

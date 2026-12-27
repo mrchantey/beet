@@ -95,8 +95,16 @@ impl Decision {
 	pub const SECTION: &'static str = "Decisions";
 
 	/// The decisions `summary` asks, none where it has no section of them.
-	/// An item offering no lettered option is prose, not a decision.
+	/// An item offering no lettered option is prose, with nothing to press.
 	pub fn parse_all(summary: &str) -> Vec<Self> {
+		let mut decisions = Self::parse_items(summary);
+		decisions.retain(|decision| !decision.options.is_empty());
+		decisions
+	}
+
+	/// Every numbered item of `summary`'s decisions, one offering no option
+	/// among them, which is read and answered in words.
+	pub fn parse_items(summary: &str) -> Vec<Self> {
 		let mut decisions = Vec::<Self>::new();
 		let mut fenced = false;
 		for line in PlanIndex::section(summary, Self::SECTION)
@@ -137,7 +145,6 @@ impl Decision {
 			text.push('\n');
 			text.push_str(trimmed);
 		}
-		decisions.retain(|decision| !decision.options.is_empty());
 		for decision in &mut decisions {
 			decision.size = DecisionSize::of(&decision.question);
 		}
@@ -258,7 +265,7 @@ impl Decision {
 }
 
 /// A line opening a numbered item at the margin, its number and the rest.
-fn numbered(line: &str) -> Option<(u32, &str)> {
+pub(crate) fn numbered(line: &str) -> Option<(u32, &str)> {
 	let (number, text) = line.split_once('.')?;
 	(text.is_empty() || text.starts_with([' ', '\t'])).then_some(())?;
 	(number.parse().ok()?, text.trim()).xsome()
