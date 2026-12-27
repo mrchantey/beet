@@ -67,7 +67,8 @@ impl ServedRuntime {
 			.insert(&fwd_path!("main.bsx"), document)
 			.await
 			.unwrap();
-		let (send, recv) = std::sync::mpsc::channel();
+		// awaited, since every test of the suite shares this thread
+		let (loaded, load) = OnceValue::oneshot();
 		let (store, tables) = (store.clone(), dir.path().clone());
 		std::thread::spawn(move || {
 			let mut app = App::new();
@@ -134,10 +135,11 @@ impl ServedRuntime {
 				.insert(SecretStore::new(MemorySecretStore::default()));
 			world.flush();
 			let async_world = world.resource::<AsyncWorld>().clone();
-			send.send((async_world, router, verbs)).ok();
+			loaded.signal((async_world, router, verbs));
 			app.run();
 		});
-		let (world, router, entry) = recv.recv().unwrap();
+		let (world, router, entry) =
+			load.answer().await.expect("the document did not load");
 		let served = world.entity(router);
 		let down = Arc::new(AtomicBool::new(false));
 		let is_down = down.clone();
