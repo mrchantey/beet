@@ -1,0 +1,5 @@
+<!-- where a user signs in to their own account -->
+<main>
+	<h1>Shells</h1>
+	<UserAccountControl provider="pds.example"/>
+</main>

@@ -389,15 +389,26 @@ where
 /// Build a [`Socket`] from a raw stream whose `101 Switching Protocols`
 /// handshake the HTTP backend already wrote (see `mini_http_server`/the hyper
 /// backend). Wraps the stream with [`Role::Server`] without re-running the
-/// handshake, the same-port counterpart to the side-port [`accept_async`].
-pub(crate) async fn socket_from_upgraded<S>(stream: S) -> Socket
+/// handshake, the same-port counterpart to the side-port [`accept_async`],
+/// taking no message longer than its `adopter` does.
+pub(crate) async fn socket_from_upgraded<S>(
+	stream: S,
+	adopter: Option<&SocketAdopter>,
+) -> Socket
 where
 	S: 'static + Send + Unpin + AsyncRead + AsyncWrite,
 {
 	use async_tungstenite::WebSocketStream;
 	use async_tungstenite::tungstenite::protocol::Role;
+	use async_tungstenite::tungstenite::protocol::WebSocketConfig;
+	let config = adopter.and_then(SocketAdopter::max_message).map(|bytes| {
+		// a frame of it no longer either, which is refused by its header
+		WebSocketConfig::default()
+			.max_message_size(Some(bytes))
+			.max_frame_size(Some(bytes))
+	});
 	let ws_stream =
-		WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
+		WebSocketStream::from_raw_socket(stream, Role::Server, config).await;
 	socket_from_ws_stream(ws_stream)
 }
 

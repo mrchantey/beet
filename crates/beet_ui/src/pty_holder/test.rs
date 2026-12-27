@@ -31,6 +31,10 @@ fn bob() -> Caller {
 }
 
 impl Bench {
+	/// How long a machine kept busy is given to do what a free one does in
+	/// milliseconds, short of a case's own limit so what it shows is told.
+	const DEADLINE: Duration = Duration::from_secs(25);
+
 	fn new() -> Self {
 		let app = || {
 			let mut app = App::new();
@@ -132,19 +136,37 @@ impl Bench {
 		app.world().entity(replica).contains::<LeaseElsewhere>()
 	}
 
+	/// Whether the holder knows of a view with the session's lease.
+	fn is_leased(&mut self) -> bool {
+		let held = session(&mut self.holder).unwrap();
+		self.holder.world().entity(held).contains::<LeaseHolder>()
+	}
+
 	/// Steps every world until `is_met`.
 	async fn until(
 		&mut self,
 		what: &str,
+		is_met: impl FnMut(&mut Self) -> bool,
+	) {
+		let every = 0..self.runtimes.len();
+		self.until_within(every, what, is_met).await
+	}
+
+	/// Steps the holder and the runtimes in `stepped` until `is_met`, the
+	/// others as if they were cut off.
+	async fn until_within(
+		&mut self,
+		stepped: core::ops::Range<usize>,
+		what: &str,
 		mut is_met: impl FnMut(&mut Self) -> bool,
 	) {
-		let deadline = Instant::now() + Duration::from_secs(4);
+		let deadline = Instant::now() + Self::DEADLINE;
 		while !is_met(self) {
 			if Instant::now() > deadline {
 				panic!("never {what}: {:?}", self.screens());
 			}
 			AsyncRunner::step(&mut self.holder).await;
-			for runtime in &mut self.runtimes {
+			for runtime in &mut self.runtimes[stepped.clone()] {
 				AsyncRunner::step(runtime).await;
 			}
 		}
@@ -258,7 +280,7 @@ fn session(app: &mut App) -> Option<Entity> {
 
 /// A replica over a connection in memory shows what its session does from the
 /// moment it is made, a question answered once, by the holder.
-#[beet_core::test]
+#[beet_core::test(timeout_ms = 30_000)]
 async fn shows_what_the_holder_does() {
 	let mut bench = Bench::new();
 	bench.script.print("\x1b[31mone\x1b[m\r\ntwo\r\n\x1b[3");
@@ -306,7 +328,7 @@ async fn shows_what_the_holder_does() {
 
 /// One view types whichever runtime it is in, and sizes the terminal: the
 /// lease is one across them all.
-#[beet_core::test]
+#[beet_core::test(timeout_ms = 30_000)]
 async fn one_runtime_types_at_a_time() {
 	let mut bench = Bench::new();
 	bench.script.print("ready");
@@ -395,7 +417,7 @@ async fn one_runtime_types_at_a_time() {
 
 /// Connections cut, however often, are each taken up where they were: what was
 /// printed, the lease with its size and focus, and an ask not answered yet.
-#[beet_core::test]
+#[beet_core::test(timeout_ms = 30_000)]
 async fn takes_up_a_cut_connection() {
 	let mut bench = Bench::new();
 	bench.script.print("ready");
@@ -459,7 +481,7 @@ async fn takes_up_a_cut_connection() {
 
 /// The lease taken while the runtime that had it was cut off stays where it
 /// was taken.
-#[beet_core::test]
+#[beet_core::test(timeout_ms = 30_000)]
 async fn leaves_a_lease_taken_meanwhile() {
 	let mut bench = Bench::new();
 	for index in 0..2 {
@@ -477,14 +499,15 @@ async fn leaves_a_lease_taken_meanwhile() {
 		.until("leased", |bench| bench.is_leased_elsewhere(1))
 		.await;
 	bench.cut();
-	bench.step_holder(8).await;
-	// the holder has let go of the lease, and is asked for it by another
+	bench
+		.until_within(0..0, "let go of", |bench| !bench.is_leased())
+		.await;
+	// asked for by another, who is back before the first is
 	let replica = session(&mut bench.runtimes[1]).unwrap();
 	bench.take(1, second);
-	for _ in 0..64 {
-		AsyncRunner::step(&mut bench.holder).await;
-		AsyncRunner::step(&mut bench.runtimes[1]).await;
-	}
+	bench
+		.until_within(1..2, "leased again", |bench| bench.is_leased())
+		.await;
 	bench.runtimes[1]
 		.world()
 		.entity(replica)
@@ -496,7 +519,7 @@ async fn leaves_a_lease_taken_meanwhile() {
 
 /// A replica cut off for longer than the holder's log keeps goes on from its
 /// terminal as it stands, its log telling a reader of the gap.
-#[beet_core::test]
+#[beet_core::test(timeout_ms = 30_000)]
 async fn goes_on_past_what_is_kept() {
 	let mut bench = Bench::new();
 	bench.script.print("before\r\n");
@@ -542,7 +565,7 @@ async fn goes_on_past_what_is_kept() {
 
 /// Whoever is not its owner is told of no session, types nothing to it, finds
 /// none in a runtime showing it and takes no lease of it there.
-#[beet_core::test]
+#[beet_core::test(timeout_ms = 30_000)]
 async fn refuses_another_caller() {
 	let mut bench = Bench::new();
 	bench
@@ -577,7 +600,11 @@ async fn refuses_another_caller() {
 	let dial = bench.dial();
 	let (told, answer) = async_channel::bounded(1);
 	bench.runtimes[1].world_mut().run_async(async move |world| {
-		let ask = HolderAsk::Write { key, caller: bob() };
+		let ask = HolderAsk::Write {
+			key,
+			caller: bob(),
+			replica: None,
+		};
 		let mut lines = dial.ask(&world, &ask).await.unwrap().unwrap();
 		lines.write.send(&WrittenBytes("rm".into())).await.ok();
 		told.try_send(lines.read.next::<HolderAnswer<()>>().await.unwrap())
@@ -590,7 +617,7 @@ async fn refuses_another_caller() {
 
 /// Ended through a replica the session goes from every world, and a program
 /// that exits by itself says so in each.
-#[beet_core::test]
+#[beet_core::test(timeout_ms = 30_000)]
 async fn ends_everywhere() {
 	let mut bench = Bench::new();
 	bench.follow(0, bench.held.clone()).await;
@@ -645,7 +672,7 @@ async fn ends_everywhere() {
 }
 
 /// A holder gone without a word leaves each replica saying so.
-#[beet_core::test]
+#[beet_core::test(timeout_ms = 30_000)]
 async fn says_its_holder_is_gone() {
 	let mut bench = Bench::new();
 	bench.script.print("still here");

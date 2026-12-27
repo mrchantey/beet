@@ -78,6 +78,13 @@ pub enum HolderAsk {
 	Watch,
 	/// Start a session, answered by a [`HolderAnswer`] with its key.
 	Open(HeldLaunch),
+	/// Start the program the other end declares, answered as
+	/// [`Open`](Self::Open) is: all a caller beyond the machine may ask for
+	/// ([`PtySessionServer`]).
+	Start {
+		/// The size of its terminal.
+		size: PtySize,
+	},
 	/// Hold a replica of a session, told of it by [`AttachedEvent`] and asking of
 	/// it by [`AttachedOp`].
 	Attach {
@@ -103,6 +110,10 @@ pub enum HolderAsk {
 		key: PtySessionKey,
 		/// Who types, checked against the session's owner.
 		caller: Caller,
+		/// The replica typed at, for whoever checks that a view of it holds
+		/// the lease ([`PtySessionServer`]).
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		replica: Option<Tid>,
 	},
 }
 
@@ -110,7 +121,7 @@ impl HolderAsk {
 	/// Who it is asked for, `None` for whoever runs the runtime.
 	pub fn caller(&self) -> Option<&Caller> {
 		match self {
-			Self::EndAll | Self::Watch => None,
+			Self::EndAll | Self::Watch | Self::Start { .. } => None,
 			Self::Open(launch) => Some(&launch.owner),
 			Self::Attach { caller, .. } | Self::Write { caller, .. } => {
 				Some(caller)
@@ -141,6 +152,7 @@ pub struct HeldLaunch {
 
 impl HeldLaunch {
 	/// Starts it in `world`, answering what names it.
+	#[cfg(all(feature = "pty_holder", unix))]
 	pub(super) async fn open(
 		self,
 		world: &AsyncWorld,
@@ -278,3 +290,9 @@ pub enum AttachedAsk {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WrittenBytes(pub Bytes);
+
+impl WrittenBytes {
+	/// The most typed in one line, more being typed in several, so whoever
+	/// reads them can bound a line.
+	pub const MOST: usize = 16 * 1024;
+}

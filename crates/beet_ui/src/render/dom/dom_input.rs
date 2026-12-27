@@ -79,6 +79,12 @@ impl Plugin for DomInputPlugin {
 		);
 		#[cfg(feature = "controls")]
 		app.install_types::<FormPlugin>();
+		#[cfg(all(
+			feature = "views",
+			feature = "style",
+			feature = "surface_input"
+		))]
+		app.install_types::<DomViewPlugin>();
 	}
 }
 
@@ -366,7 +372,7 @@ fn focus_painted(
 /// in order. Exclusive, so each lands before the next is read: the activation
 /// a checkbox's `change` follows has toggled the world by the time the change
 /// writes what the document holds.
-fn drain_dom_input(world: &mut World) {
+pub(super) fn drain_dom_input(world: &mut World) {
 	let roots: Vec<Entity> = world
 		.query_filtered::<Entity, With<DomListeners>>()
 		.iter(world)

@@ -3,8 +3,6 @@ use beet_action::prelude::*;
 use beet_core::prelude::*;
 #[cfg(feature = "json")]
 use beet_net::prelude::*;
-#[cfg(feature = "shell")]
-use beet_ui::prelude::*;
 
 /// What a site answers and derives beyond its pages: its feeds, search index
 /// and social cards, its tables, records and analytics, and the files written
@@ -28,16 +26,13 @@ impl Plugin for SitePlugin {
 		// the table conformance suite through a deployed stage's mount
 		#[cfg(all(feature = "json", feature = "testing"))]
 		app.register_type::<TableConformance>();
-		// the runtime's own shell, opened by whom its entry says (`<Shell/>`),
-		// and what it runs in and is shown by (`<PtyView/>`)
+		// the runtime's own shell, opened by whom its entry says (`<Shell/>`)
 		#[cfg(feature = "shell")]
-		app.install_types::<(PtyViewPlugin, Shell)>();
-		// held by a runtime of their own, which outlives those showing it
-		#[cfg(all(feature = "shell", unix))]
-		app.install_types::<PtyHolderPlugin>();
+		app.install(CargoFeature::<ShellPlugin>::new("shell"));
 		// a package's own records served to its visitors (`<ServeRecords/>`)
 		#[cfg(all(feature = "json", feature = "scene"))]
 		app.install_types::<ServeRecords>()
+			.register_type::<ProveCaller>()
 			.register_type::<ListAccounts>()
 			.register_type::<ExportAccount>()
 			.register_type::<SuspendAccount>()

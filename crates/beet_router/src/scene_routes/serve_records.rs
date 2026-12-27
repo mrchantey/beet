@@ -25,8 +25,8 @@ use beet_scene::prelude::*;
 /// answers that island rendered with the record it made
 /// ([`CommittedRecord`]), as a page-load counter does ([`VisitRecorder`]).
 ///
-/// The caller is who the request proves it is: one of the package's own
-/// runtimes by its runtime key signature, an account by the service auth
+/// The caller is who the request proves it is ([`ProveCaller`], on each
+/// method): one of the package's own runtimes by its runtime key signature, an account by the service auth
 /// token its PDS signed for the call ([`ServiceAuth`]), proxying it to the
 /// package's records service, the caller an in-world exchange carries in
 /// its extensions, anyone else anonymous. The service is
@@ -142,6 +142,7 @@ impl ServeRecords {
 				),
 			),
 			RecordsRoute,
+			ProveCaller,
 		)
 	}
 
@@ -324,11 +325,7 @@ impl ServeRecords {
 				.xmap(CacheHeaders::never)
 				.xok();
 		}
-		let (caller, request) =
-			match Self::caller(route, &method, request).await? {
-				Ok(proved) => proved,
-				Err(refusal) => return refusal.xok(),
-			};
+		let caller = ProveCaller::of(&request);
 		let package = PackageCollections::of(route).await?;
 		let decl = package
 			.collections
@@ -424,11 +421,10 @@ impl ServeRecords {
 			)
 			.into());
 		}
-		let (did, request) =
-			match Self::calling_account(route, method, request).await? {
-				Ok(proved) => proved,
-				Err(refusal) => return refusal.xok(),
-			};
+		let did = match ProveCaller::account_of(&request, method) {
+			Ok(did) => did,
+			Err(refusal) => return refusal.xok(),
+		};
 		let is_sync = *method == RecordsClient::SYNC_RECORDS;
 		let asked = request
 			.params()
@@ -755,26 +751,6 @@ impl ServeRecords {
 			.await
 	}
 
-	/// The account `request` proves it is, and the request with its body
-	/// buffered where a signature covered it, or the refusal: a `401` where it
-	/// proves none.
-	pub(crate) async fn calling_account(
-		route: &AsyncEntity,
-		method: &Nsid,
-		request: Request,
-	) -> Result<Result<(Did, Request), Response>> {
-		match Self::caller(route, method, request).await? {
-			Ok((Caller::Account(did), request)) => Ok((did, request)),
-			Ok(_) => Err(Self::unauthorized(&format!(
-				"`{method}` answers an account about its own records, and \
-				 this call proves none"
-			))),
-			Err(refusal) => Err(refusal),
-		}
-		.xok()
-	}
-
-
 	/// The package's own patches, the layer every visitor's runtime lays
 	/// over its scenes: the one at `key`, else a page after the request's
 	/// cursor, read from the package's tables and never changed here, none
@@ -934,106 +910,6 @@ impl ServeRecords {
 				member,
 			}),
 		}
-	}
-
-	/// Who `request` proves it is, and the request with its body buffered
-	/// where a signature covered it, or the refusal of a signature that
-	/// does not verify.
-	async fn caller(
-		route: &AsyncEntity,
-		method: &Nsid,
-		request: Request,
-	) -> Result<Result<(Caller, Request), Response>> {
-		if let Some(caller) = request.extensions.get::<Caller>() {
-			return Ok(Ok((caller.clone(), request)));
-		}
-		if let Some(token) = request
-			.headers()
-			.first_raw("authorization")
-			.and_then(|value| value.strip_prefix("Bearer "))
-			.map(|token| token.trim().to_string())
-		{
-			return Self::account(route, method, &token)
-				.await
-				.map(|did| (Caller::Account(did), request))
-				.xok();
-		}
-		let signed = request
-			.headers()
-			.first_raw(HttpSignature::INPUT)
-			.is_some_and(|input| input.contains(RuntimeKeySignature::TAG));
-		if !signed {
-			return Ok(Ok((Caller::Anonymous, request)));
-		}
-		let keyring = match RuntimeKey::resolve(route).await {
-			Ok(keyring) => keyring,
-			Err(err) => {
-				return Ok(Err(RuntimeKeyRefusal::NoKey {
-					why: err.to_string().into(),
-				}
-				.into_response()));
-			}
-		};
-		match keyring.verify(request).await {
-			Ok(request) => Ok(Ok((Caller::Package, request))),
-			Err(refusal) => Ok(Err(refusal.into_response())),
-		}
-	}
-
-	/// The account a service auth token proves for a call of `method`, its
-	/// `aud` the package's records service, else the `401` refusing it.
-	async fn account(
-		route: &AsyncEntity,
-		method: &Nsid,
-		token: &str,
-	) -> Result<Did, Response> {
-		cfg_if! {
-			if #[cfg(feature = "atproto")] {
-				let host = match Self::host(route).await {
-					Ok(Some(host)) => host,
-					Ok(None) => {
-						return Err(Self::unauthorized(
-							"the package declares no homepage (`<RuntimeConfig \
-							 homepage>`), so names no records service an \
-							 account calls",
-						));
-					}
-					Err(err) => return Err(Self::unauthorized(&err.to_string())),
-				};
-				let resolver = route
-					.world()
-					.with(|world: &mut World| {
-						world.get_resource::<DidResolver>().cloned().unwrap_or_default()
-					})
-					.await;
-				ServiceAuth::verify(
-					token,
-					&RecordsClient::service(&host),
-					method,
-					&resolver,
-					Timestamp::now(),
-				)
-				.await
-				.map(|auth| auth.iss)
-				.map_err(|err| Self::unauthorized(&err.to_string()))
-			} else {
-				let _ = (route, method, token);
-				Err(Self::unauthorized(
-					"this build identifies no account, linking no `atproto` \
-					 feature",
-				))
-			}
-		}
-	}
-
-	/// The `401` refusing a caller's proof, as an xrpc error.
-	fn unauthorized(message: &str) -> Response {
-		Response::with_json(&value!({
-			"error": "InvalidToken",
-			"message": message,
-		}))
-		.unwrap_or_else(|_| Response::from_status(StatusCode::UNAUTHORIZED))
-		.with_status(StatusCode::UNAUTHORIZED)
 	}
 }
 

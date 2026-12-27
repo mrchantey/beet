@@ -1,0 +1,29 @@
+<!--
+A package of two shells and the pages showing them: the machine's own, for
+whoever browses from it, and one of each account that signs in. Its workspace
+opens either from the page.
+-->
+<Package name="shells" version="0.1.0">
+	<Dependency path="../../packages/workspace"/>
+	<Runtime name="shells" platform="browser" features=["web", "controls", "workspace", "shell", "atproto"]/>
+</Package>
+<!-- what an account's token names, so no other site's proves it here -->
+<RuntimeConfig homepage="https://beetmania.beet.org"/>
+<Collection name="org.beet.ui.pane"/>
+<CallOnReady {(HttpServer, DomServer, SweepDescendants)}>
+	<IndexedDbStore db_name="shells" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<Router {Layout(Document("workspace/Shell.bsx"))}>
+		<Route path="package" {ServePackage}/>
+		<ServeRuntimes/>
+		<AtprotoSignInRoutes/>
+		<Route path="/" {ScenePage{document:"account.bsx"}}/>
+		<Route path="desk" {ScenePage{document:"workspace/Workspace.bsx"}}/>
+		<Route path="shell">
+			<Shell open="this-machine" page="/terminal" held="runtime" command="bash" args=["--norc", "--noprofile", "-i"]/>
+		</Route>
+		<Route path="account-shell">
+			<Shell open="signed-in" page="/terminal" held="runtime" command="bash" args=["--norc", "--noprofile", "-i"]/>
+		</Route>
+		<Route path="terminal/:key" {ScenePage{document:"terminal.bsx"}}/>
+	</Router>
+</CallOnReady>
