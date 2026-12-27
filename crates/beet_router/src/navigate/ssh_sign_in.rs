@@ -480,20 +480,24 @@ mod test {
 			garden
 		}
 
-		/// Run both ends until `found` answers.
+		/// Run both ends until `found` answers, for at most 20 s of its own
+		/// turns: the tests beside it take theirs on the same thread, which is
+		/// no time either end was given.
 		async fn until<Out>(
 			&mut self,
 			what: &str,
 			mut found: impl FnMut(&mut Self) -> Option<Out>,
 		) -> Out {
-			let began = Instant::now();
+			let mut waited = Duration::ZERO;
 			loop {
+				let turn = Instant::now();
 				self.app.update();
 				self.people.update();
 				if let Some(out) = found(self) {
 					return out;
 				}
-				if began.elapsed() > Duration::from_secs(20) {
+				waited += turn.elapsed() + Duration::from_millis(1);
+				if waited > Duration::from_secs(20) {
 					let world = self.app.world_mut();
 					let frames = world
 						.query_once::<(&DoubleBuffer, &SshPeerInfo)>()

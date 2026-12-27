@@ -110,6 +110,17 @@ async fn Audit(
 }
 ```
 
+A param's type, an argument's or a group field's alike, says how it is read. A name is snake case, its flag the same in kebab case (`out_dir` is `--out-dir`), and a value parses through its type's `LiteralParser`, the table markup attributes use, so a param is typed as what it is (`StoreUri`, `Duration`, `Timestamp`, a unit enum by its variant):
+
+| type | absent | present |
+| --- | --- | --- |
+| `bool` | `false` | `--fix`, or `=true`/`=false` |
+| `Option<T>` | `None` | `--key=value`, the last one winning |
+| `Vec<T>` | empty | repeated, `--tag=a --tag=b`, or whole, `--tag=["a","b"]` |
+| any other `T` | the caller's `400` | `--key=value`, the last one winning |
+
+A default that is not "absent" is the body's: take `width: Option<u32>` and read `width.unwrap_or(1280)`. A group needs no `Default`, the read supplying every field. A preset markup authors and flags override field by field is declared by hook, `#[component(on_add = RouteParams::declare::<Self, BuildWasm>)]`, and read with `cx.input.apply_params(&mut preset)?`, which touches only the flags present.
+
 A `#[param(path)]` argument is a **path param**, positional rather than a flag: it reads a capture of the route's path, named by its ident in kebab case, and its type alone says which segment captures it. `rest` hands the body every trailing segment joined by `/` as one value, ie a file or a url:
 
 | argument | segment | the body binds |

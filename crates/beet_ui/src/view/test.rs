@@ -142,6 +142,46 @@ fn a_terminal_types_and_pastes() {
 	desk.focused(surface).xpect_none();
 }
 
+/// Each key read at once acts on what the one before it did, past the view the
+/// first of them leaves: `Tab` steps to the next, whose lease `Enter` takes.
+#[beet_core::test]
+fn keys_past_the_one_that_leaves_act_in_turn() {
+	let mut desk = Desk::new();
+	let surface = desk.host.host;
+	desk.open(surface, PANES);
+	let (echo, pattern) = (desk.echo, desk.pattern);
+	desk.take(surface, echo);
+	desk.host.send_input(b"\x1d\t\r");
+	desk.settle();
+	desk.settle();
+	let next = desk.view(surface, pattern);
+	desk.focused(surface).xpect_eq(Some(next));
+	desk.holder_of(pattern).xpect_eq(Some(next));
+	desk.typed().xpect_eq("");
+}
+
+/// A key pressed on one surface as a view on the other takes one acts once.
+#[beet_core::test]
+fn a_key_beside_a_views_acts_once() {
+	let mut desk = Desk::new();
+	let [first, second] = desk.surfaces();
+	for surface in [first, second] {
+		desk.open(surface, PANES);
+	}
+	let echo = desk.echo;
+	desk.take(first, echo);
+	let press = ButtonState::Pressed;
+	desk.key(first, KeyCode::KeyX, Key::Character("x".into()), "x", press);
+	desk.key(second, KeyCode::Tab, Key::Tab, "\t", press);
+	desk.host.step();
+	desk.key(second, KeyCode::Tab, Key::Tab, "\t", ButtonState::Released);
+	desk.press(second, KeyCode::Enter, Key::Enter, "\n");
+	desk.typed().xpect_eq("x");
+	let view = desk.view(second, echo);
+	desk.focused(second).xpect_eq(Some(view));
+	desk.holder_of(echo).xpect_eq(Some(view));
+}
+
 /// A view on a second surface watches, whichever of the two surfaces it is:
 /// it sends nothing, and only the owner takes the lease there, which moves it.
 #[beet_core::test]

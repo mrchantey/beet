@@ -363,7 +363,8 @@ pub async fn create_dir_all_async(path: impl AsRef<Path>) -> FsResult<()> {
 	}
 }
 
-/// recursively remove a file or directory
+/// Remove a file or a directory and all it holds. A symlink is removed
+/// itself, never what it points to, which may be gone.
 pub fn remove(path: impl AsRef<Path>) -> FsResult {
 	let path = path.as_ref();
 	cfg_if! {
@@ -372,7 +373,7 @@ pub fn remove(path: impl AsRef<Path>) -> FsResult {
 			// matching the native `fs::metadata` probe below.
 			js_runtime::remove(&path.to_string_lossy())
 		} else {
-			match fs::metadata(path) {
+			match fs::symlink_metadata(path) {
 				Ok(meta) => {
 					if meta.is_dir() {
 						fs::remove_dir_all(path)
@@ -397,7 +398,7 @@ pub async fn remove_async(path: impl AsRef<Path>) -> FsResult {
 	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 	{
 		let path = path.as_ref();
-		match async_fs::metadata(path).await {
+		match async_fs::symlink_metadata(path).await {
 			Ok(meta) => {
 				if meta.is_dir() {
 					async_fs::remove_dir_all(path)
@@ -1336,6 +1337,25 @@ mod test {
 		let mb = fs_ext::read_media(fs_ext::test_dir().join("mod.rs")).unwrap();
 		mb.media_type().xpect_eq(MediaType::Rust);
 		mb.bytes().len().xpect_greater_than(10);
+	}
+
+	/// A symlink is removed itself, whether what it points to is a directory
+	/// or gone.
+	#[cfg(unix)]
+	#[crate::test]
+	fn removes_a_symlink_alone() {
+		let dir = TempDir::new().unwrap();
+		let target = dir.path().join("target");
+		fs_ext::write(target.join("kept"), "kept").unwrap();
+		for to in [target.clone(), dir.path().join("gone")] {
+			let link = dir.path().join("link");
+			std::os::unix::fs::symlink(&to, &link).unwrap();
+			fs_ext::remove(&link).unwrap();
+			std::fs::symlink_metadata(&link).is_err().xpect_true();
+		}
+		fs_ext::read_to_string(target.join("kept"))
+			.unwrap()
+			.xpect_eq("kept");
 	}
 
 	/// A private file is replaced whole by an owner only one, leaving nothing

@@ -99,6 +99,23 @@ impl TypeInstaller for SecondaryInput {
 	}
 }
 
+/// A style shows with no runtime at all. An [`Activate`] is a click made by a
+/// key, which a page makes itself ([`PreBoot`]), and any other [`Intent`] a full
+/// runtime's.
+impl NeedsRuntime for InlineTokens {
+	fn need(&self) -> RuntimeNeed {
+		let activate: Token = Activate.into();
+		self.declarations
+			.iter()
+			.filter(|(_, value)| value.schema() == activate.schema())
+			.map(|(key, _)| match key == activate.key() {
+				true => RuntimeNeed::thin(BootPolicy::Immediate),
+				false => RuntimeNeed::full(BootPolicy::Immediate),
+			})
+			.fold(RuntimeNeed::NEVER, RuntimeNeed::union)
+	}
+}
+
 /// Fired on the element whose claim won a control's edge, `pressed` on the
 /// press and not on its release, which follows the press to the same
 /// element however the claims move between.
@@ -488,5 +505,29 @@ mod test {
 		app.world_mut().trigger(ControlInput::new(control, 0.));
 		app.update();
 		activated(&mut app).xpect_eq(vec![first]);
+	}
+
+	/// An element claiming an intent needs what answers its key, where one
+	/// that is styled alone needs nothing.
+	#[beet_core::test]
+	fn an_intent_needs_a_full_runtime() {
+		InlineTokens::default()
+			.with(
+				style::properties::BackgroundColor,
+				style::material::colors::Primary,
+			)
+			.unwrap()
+			.need()
+			.xpect_eq(RuntimeNeed::NEVER);
+		InlineTokens::default()
+			.with(Activate, PrimaryInput)
+			.unwrap()
+			.need()
+			.xpect_eq(RuntimeNeed::thin(BootPolicy::Immediate));
+		InlineTokens::default()
+			.with(FocusNext, PrimaryInput)
+			.unwrap()
+			.need()
+			.xpect_eq(RuntimeNeed::full(BootPolicy::Immediate));
 	}
 }

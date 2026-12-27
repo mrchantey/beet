@@ -6,7 +6,7 @@ use bevy::math::IRect;
 use bevy::math::IVec2;
 use bevy::math::UVec2;
 
-/// A surface of pixels, a panel's frame or a picture rendered to a file: its
+/// A surface of pixels, a screen's frame or a picture rendered to a file: its
 /// tree is laid out in pixels ([`SurfaceMetrics::pixel`]), its text set in a
 /// bitmap face, and each frame listed as the primitives it paints
 /// ([`Self::display_list`]), the rectangles it changed left as [`Self::damage`].
@@ -129,7 +129,7 @@ impl PixelBuffer {
 		}
 	}
 
-	/// The frame, row by row in [`Self::format`], ready for a panel, and empty
+	/// The frame, row by row in [`Self::format`], ready for a screen, and empty
 	/// where it is not [rastered](Self::is_rastered).
 	pub fn bytes(&self) -> &[u8] { &self.bytes }
 
@@ -190,7 +190,7 @@ impl PixelBuffer {
 	pub fn damage(&self) -> &[IRect] { &self.damage }
 
 	/// Takes the rectangles that changed since the damage was last taken, the
-	/// regions a panel sends.
+	/// regions a screen is sent.
 	pub fn take_damage(&mut self) -> Vec<IRect> {
 		core::mem::take(&mut self.damage)
 	}
@@ -234,7 +234,7 @@ impl PixelBuffer {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
 pub enum PixelFormat {
 	/// Five bits of red, six of green and five of blue in two bytes, most
-	/// significant first, as a panel's controller takes them over its bus.
+	/// significant first, as a screen's controller takes them over its bus.
 	#[default]
 	Rgb565,
 	/// A byte each of red, green and blue.

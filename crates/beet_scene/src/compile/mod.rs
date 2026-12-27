@@ -162,7 +162,7 @@ mod space_writer;
 mod surface_diff;
 use derived_files::*;
 use document::*;
-use git_ignore::*;
+pub use git_ignore::*;
 pub use package_compiler::*;
 pub use package_content::*;
 pub use package_releaser::*;

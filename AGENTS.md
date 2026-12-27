@@ -107,14 +107,14 @@ Situational cheatsheets, read before touching the subsystem:
 
 ## Bevy Cheatsheet
 
-- Observers can accept closures capturing their environment, systems cannot: use input parameters, `fn my_system(foo: In<Foo>, ..)`.
+- Observers can accept closures capturing their environment, systems cannot: use input parameters, `fn example_system(foo: In<Foo>, ..)`.
 - prefer `world.spawn((Parent, children![(Child, ..)]))` over a second spawn with `ChildOf`, unless the child entity needs tracking.
 - A relation is named `<Role>Of`/`<Role>s` where the source is a part of its target, `<Target>Ref`/`<Target>Refs` where it uses it: `beet_core`'s `bevy_utils` module docs, "Relations".
-- Formalize any remotely complex traversal as a `SystemParam` (see `card_query.rs`) or use the existing helpers (`AncestorQuery` for what applies to an entity and any inherited relation, through each `ScopeOf` up to `World::global`, `RenderTreeQuery` for a rendered tree, stepping through each `Portal`, ..); never traverse with world directly: `world.with_state::<MyQuery>(|my_query| ..)` or `world.run_system_once(..)`.
+- Formalize any remotely complex traversal as a `SystemParam` (see `card_query.rs`) or use the existing helpers (`AncestorQuery` for what applies to an entity and any inherited relation, through each `ScopeOf` up to `World::global`, `RenderTreeQuery` for a rendered tree, stepping through each `Portal`, ..); never traverse with world directly: `world.with_state::<ExampleQuery>(|example_query| ..)` or `world.run_system_once(..)`.
 - A runtime or example builds in one chain, `App::new().add_plugins((.., |app: &mut App| { .. })).run()`, never `let mut app = App::new()` then loose world edits: setup is a plugin like any other. A test stepping with `app.update()` keeps the handle.
 - Prefer `Populated` over `Query`, which skips the system when the query is empty; for an 'any of these queries' pattern use `.run_if(|a, b| !a.is_empty() || !b.is_empty())`.
-- A `#[template]` is a constructor returning `impl Bundle` (or `()` for effects, or `Result<impl Bundle>`), not a UI-only thing; `#[template(system)]` takes `SystemParam`s and does arbitrary ECS work at build time. Prefer a `<MyThing/>` template over a reflect-marker + `On<Insert<Marker>>` observer: it expands away at build, leaving no component to re-fire on scene reload.
-- Component hooks: `#[component(on_add = ...)]` accepts a call yielding a closure: use the constructors in `beet_core::bevy_utils::hook_ext`, `observe(my_observer)` for observers watching the entity, `entity_hook(|entity| ..)` for `EntityCommands` work.
+- A `#[template]` is a constructor returning `impl Bundle` (or `()` for effects, or `Result<impl Bundle>`), not a UI-only thing; `#[template(system)]` takes `SystemParam`s and does arbitrary ECS work at build time. Prefer a `<ExampleThing/>` template over a reflect-marker + `On<Insert<Marker>>` observer: it expands away at build, leaving no component to re-fire on scene reload.
+- Component hooks: `#[component(on_add = ...)]` accepts a call yielding a closure: use the constructors in `beet_core::bevy_utils::hook_ext`, `observe(example_observer)` for observers watching the entity, `entity_hook(|entity| ..)` for `EntityCommands` work.
 - A command aimed at an entity another task may despawn (a server's connections) must tolerate its absence: `try_insert`, `try_remove`, `try_trigger_target`. Since `EntityWorldMut::despawn` flushes the queue after removing the entity, an observer's deferred command often lands on a gone target and panics.
 
 ## BSX Cheatsheet

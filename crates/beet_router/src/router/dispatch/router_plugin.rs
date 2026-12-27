@@ -337,7 +337,7 @@ impl Plugin for RouterPlugin {
 				not(target_arch = "wasm32")
 			))]
 			app.add_systems(Update, LocalDevice::close);
-			// whoever is at the terminal let go once anybody else is served
+			// whoever is at its own surface let go once anybody else is served
 			#[cfg(all(
 				feature = "surface_input",
 				feature = "atproto",

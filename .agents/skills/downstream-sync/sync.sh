@@ -3,20 +3,19 @@
 # rather than read in place, its `rustfmt.toml`, licenses and `CLAUDE.md` link. An
 # `AGENTS.md` is only checked, never written. Idempotent, and commits nothing.
 #
-# A downstream is a repository whose root Cargo manifest names the beet beside it,
-# `../beet`, whatever it imports it as. LAYOUT is the folder holding them, this
-# checkout's own parent by default.
+# Which repositories are downstreams is `downstreams.sh`'s to say. LAYOUT is the folder
+# holding them, this checkout's own parent by default.
 set -euo pipefail
 
-beet=$(git -C "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" rev-parse --show-toplevel)
+here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+beet=$(git -C "$here" rev-parse --show-toplevel)
 layout=$(realpath "${1:-$beet/..}")
 # not open source: beet's conventions, never its licenses
 unlicensed=(beetmash)
 
 status=0
-for manifest in "$layout"/*/Cargo.toml; do
-	grep -qE '^[^#]*path *= *"\.\./beet"' "$manifest" || continue
-	downstream=$(dirname "$manifest")
+downstreams=$("$here/downstreams.sh" "$layout")
+for downstream in $downstreams; do
 	name=${downstream##*/}
 	files=(rustfmt.toml)
 	[[ " ${unlicensed[*]} " == *" $name "* ]] || files+=(LICENSE-MIT.txt LICENSE-APACHE.txt)
