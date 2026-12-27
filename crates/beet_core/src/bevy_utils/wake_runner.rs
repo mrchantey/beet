@@ -274,6 +274,35 @@ mod test {
 		.xpect_less_than(5);
 	}
 
+	/// REGRESSION: with `bevy_multithreaded` a world task runs on a worker
+	/// thread, whose wakes never reached the runner, so what a timer there was
+	/// to bring waited for the heartbeat.
+	#[crate::test]
+	fn a_task_on_any_thread_wakes_the_runner() {
+		let start = Instant::now();
+		let mut app = App::new();
+		app.add_plugins((
+			MinimalPlugins
+				.build()
+				.disable::<ScheduleRunnerPlugin>()
+				.add(WakeRunnerPlugin::new(FRAME)),
+			AsyncPlugin::default(),
+		))
+		.add_systems(Update, move |mut exit: MessageWriter<AppExit>| {
+			if start.elapsed() > FRAME * 4 {
+				exit.write(AppExit::Success);
+			}
+		});
+		// asks nothing of the world, whose request would wake it by itself
+		app.world_mut().run_async(async move |_| -> () {
+			loop {
+				time_ext::sleep(FRAME).await;
+			}
+		});
+		app.run();
+		start.elapsed().xpect_less_than(WakeRunnerPlugin::REST / 2);
+	}
+
 	/// Fifty world requests a worker thread awaits in turn are served as
 	/// they are queued, not one a frame.
 	#[crate::test]
