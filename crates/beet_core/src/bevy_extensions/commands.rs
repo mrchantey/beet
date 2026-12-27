@@ -58,9 +58,7 @@ pub impl Commands<'_, '_> {
 		err: BevyError,
 		location: &'static Location<'static>,
 	) {
-		self.queue(move |world: &mut World| {
-			world.handle_command_error_with_location::<F>(err, location);
-		});
+		self.queue(RaisedError::new::<F>(err, location));
 	}
 
 	/// Runs a system once with the given input.
