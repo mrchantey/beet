@@ -67,7 +67,7 @@ impl ControlTable<'_, '_, '_> {
 /// moved surface, and every page root when its rules or defaults moved, then the
 /// [`Claimants`] of each control from them. Skipped whole where no intent is
 /// installed.
-pub(super) fn resolve_claims(
+pub(crate) fn resolve_claims(
 	mut commands: Commands,
 	intents: Option<Res<Intents>>,
 	rules: RuleSetQuery,
