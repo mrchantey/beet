@@ -23,11 +23,16 @@ pub trait ArrangedPanes: SurfaceHost {
 	/// Activates the `nth` control of the page's menu, by the keyboard alone.
 	async fn open_from_menu(&mut self, nth: usize) {
 		self.chord(&[Key::Alt], Key::Character("o".into())).await;
+		self.wait_for_menu().await;
 		for _ in 0..nth {
 			self.press(Key::Tab).await;
 		}
 		self.press(Key::Enter).await;
 	}
+
+	/// Wait until the page's menu has the focus it was asked to take, at once
+	/// on a surface whose keys are answered as they are pressed.
+	async fn wait_for_menu(&mut self) {}
 
 	/// Every pane shown.
 	async fn panes(&mut self) -> Vec<ShownPane>;
@@ -187,6 +192,22 @@ fn shown_panes(world: &mut World, surface: Entity) -> Vec<ShownPane> {
 
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 impl ArrangedPanes for BrowserHost {
+	/// The page answers a key in its own frames, a few on after it is pressed.
+	async fn wait_for_menu(&mut self) {
+		Self::poll_work(async || {
+			let is_focused = self
+				.evaluate("!!document.activeElement?.closest('.pane-menu')")
+				.await?
+				.as_bool()?;
+			Ok(match is_focused {
+				true => ControlFlow::Break(()),
+				false => ControlFlow::Continue(()),
+			})
+		})
+		.await
+		.unwrap()
+	}
+
 	async fn panes(&mut self) -> Vec<ShownPane> {
 		let shown = self
 			.evaluate(

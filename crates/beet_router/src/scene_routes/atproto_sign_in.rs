@@ -501,7 +501,8 @@ if (answer) {
 ///   the package serves collections of its own at its homepage, so a change
 ///   there is made as the user, the one its runtime keeps their own records
 ///   by, where it keeps any, and each action run as the user
-///   ([`PartitionAction::Account`]).
+///   ([`PartitionAction::Account`]), and a shell of its machine's where one is
+///   opened to accounts ([`ShellAttach`]).
 ///
 /// Someone connected to a server ([`ConnectedUser`]) is on nobody's own device,
 /// so they are asked for their space, the public collections and the methods of
@@ -518,6 +519,8 @@ pub struct SignInScope<'w, 's> {
 	moves: Query<'w, 's, &'static PackageMoves>,
 	asks: Query<'w, 's, &'static SignInAsks>,
 	actions: Query<'w, 's, (&'static PathPattern, &'static PartitionAction)>,
+	#[cfg(feature = "shell")]
+	shells: Query<'w, 's, &'static super::shell::ShellDecl>,
 	config: Option<Res<'w, RuntimeConfig>>,
 	connected: AncestorQuery<'w, 's, (), With<ConnectedUser>>,
 }
@@ -685,6 +688,15 @@ impl SignInScope<'_, '_> {
 					PartitionActionMiddleware::method_of(path)
 				}),
 		);
+		#[cfg(feature = "shell")]
+		if !is_connected
+			&& self
+				.shells
+				.iter()
+				.any(|shell| shell.opened_to.is_to_accounts())
+		{
+			methods.push(ShellAttach::METHOD);
+		}
 		let host = self
 			.config
 			.as_ref()

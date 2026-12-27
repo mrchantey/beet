@@ -260,10 +260,13 @@ async fn spawn_hyper_upgrade(
 			let upgraded = on_upgrade
 				.await
 				.map_err(|err| bevyhow!("hyper upgrade failed: {err}"))?;
-			crate::sockets::socket_from_upgraded(HyperIo::new(upgraded))
-				.await
-				.land_upgraded(&world, adopter)
-				.await
+			crate::sockets::socket_from_upgraded(
+				HyperIo::new(upgraded),
+				adopter.as_ref(),
+			)
+			.await
+			.land_upgraded(&world, adopter)
+			.await
 		})
 		.await;
 }

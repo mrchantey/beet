@@ -95,6 +95,7 @@ impl Plugin for ViewInputPlugin {
 		app.add_message::<bevy_window::WindowEvent>()
 			.add_message::<bevy::input::mouse::MouseButtonInput>()
 			.add_message::<bevy::input::mouse::MouseWheel>()
+			.init_resource::<view_input::WatchedPresses>()
 			.add_systems(
 				PreUpdate,
 				view_input::take_subject_pointer

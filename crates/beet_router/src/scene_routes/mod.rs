@@ -109,6 +109,11 @@ pub mod partition_test;
 mod serve_tables;
 #[cfg(feature = "json")]
 pub use serve_tables::*;
+// `ProveCaller`: who calls a route, for the route to answer by
+#[cfg(all(feature = "json", feature = "scene"))]
+mod prove_caller;
+#[cfg(all(feature = "json", feature = "scene"))]
+pub use prove_caller::*;
 // a package's own records served to its visitors, each change checked
 // against its collection's grants
 #[cfg(all(feature = "json", feature = "scene"))]
@@ -134,6 +139,11 @@ pub use keyed_page::*;
 mod shell;
 #[cfg(feature = "shell")]
 pub use shell::*;
+// and the same shells reached from a browser
+#[cfg(feature = "shell")]
+mod shell_attach;
+#[cfg(feature = "shell")]
+pub use shell_attach::*;
 // the verbs of whoever runs a runtime keeping records for those that ask
 #[cfg(all(feature = "json", feature = "scene"))]
 mod host_verbs;

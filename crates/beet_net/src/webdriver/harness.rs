@@ -183,6 +183,21 @@ impl PageHarness {
 		.xok()
 	}
 
+	/// Another browser launched with `opts` for the same served `App`, which
+	/// goes on being this harness's to stop.
+	///
+	/// ## Errors
+	/// Errors where the browser does not start.
+	pub async fn beside(&self, opts: NewSessionOptions) -> Result<Self> {
+		Self {
+			browser: DrivenPage::new_with_opts(Client::unique()?, opts).await?,
+			url: self.url.clone(),
+			exit: self.exit,
+			thread: None,
+		}
+		.xok()
+	}
+
 	/// Wait for the served `App` to record its first [`Listening`]: a pre-bound
 	/// listener answers at once, a tree booting its own server on its `Ready` a
 	/// little later (its whole entry build first).

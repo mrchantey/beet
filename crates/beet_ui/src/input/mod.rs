@@ -28,7 +28,11 @@ pub use keyboard::KeyBindings;
 pub use keyboard::Keyboard;
 #[cfg(all(feature = "views", feature = "keyboard"))]
 pub(crate) use keyboard::key_control_name;
-#[cfg(any(feature = "tui", feature = "window"))]
+#[cfg(any(
+	feature = "tui",
+	feature = "window",
+	all(target_arch = "wasm32", feature = "surface_input")
+))]
 pub(crate) use keyboard::paste_inputs;
 #[cfg(all(feature = "views", feature = "keyboard"))]
 pub(crate) use keyboard::pasted_text;
