@@ -1,11 +1,13 @@
 use super::*;
 use crate::prelude::BitmapFace;
+use crate::prelude::BitmapGlyph;
 use crate::prelude::PixelFrame;
 use crate::render::text_ext;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::IVec2;
 use bevy::math::Rect;
+use bevy::math::URect;
 use bevy::math::UVec2;
 use bevy::math::Vec2;
 use zeno::Command;
@@ -122,6 +124,7 @@ impl<'a> Canvas<'a> {
 			Primitive::Image { rect, frame } => {
 				self.image(region, *rect, frame);
 			}
+			Primitive::Cells(sheet) => self.cells(region, sheet),
 		}
 	}
 
@@ -230,42 +233,103 @@ impl<'a> Canvas<'a> {
 		color: Rgba8,
 	) {
 		let multiple = multiple.max(1) as i32;
-		let cell = face.cell_size().as_ivec2() * multiple;
+		let advance = face.cell_size().x as i32 * multiple;
 		for (ch, column, columns) in text_ext::place_chars(text) {
 			let Some(glyph) = face.glyph(ch, columns) else {
 				continue;
 			};
-			let corner = origin + IVec2::new(column as i32 * cell.x, 0);
-			let size = IVec2::new(columns.max(1) as i32, 1) * cell;
-			let cells =
-				IRect::from_corners(corner, corner + size).intersect(region);
-			if cells.is_empty() {
-				continue;
+			let corner = origin + IVec2::new(column as i32 * advance, 0);
+			self.glyph(region, corner, &glyph, multiple, color);
+		}
+	}
+
+	/// Draw `glyph` from `corner` at `multiple`, within `region`.
+	fn glyph(
+		&mut self,
+		region: IRect,
+		corner: IVec2,
+		glyph: &BitmapGlyph,
+		multiple: i32,
+		color: Rgba8,
+	) {
+		let size = glyph.size().as_ivec2() * multiple;
+		let shown =
+			IRect::from_corners(corner, corner + size).intersect(region);
+		if shown.is_empty() {
+			return;
+		}
+		// each run of ink along a line of the glyph is one rectangle
+		let first = (shown.min - corner) / multiple;
+		let last = (shown.max - corner - IVec2::ONE) / multiple;
+		for y in first.y..=last.y {
+			let inks = |x: i32| glyph.inks(x as u32, y as u32);
+			let mut x = first.x;
+			while x <= last.x {
+				if !inks(x) {
+					x += 1;
+					continue;
+				}
+				let start = x;
+				while x <= last.x && inks(x) {
+					x += 1;
+				}
+				let run = IRect::new(start, y, x, y + 1);
+				self.fill(
+					IRect::from_corners(
+						corner + run.min * multiple,
+						corner + run.max * multiple,
+					)
+					.intersect(shown),
+					color,
+				);
 			}
-			// each run of ink along a line of the glyph is one rectangle
-			let first = (cells.min - corner) / multiple;
-			let last = (cells.max - corner - IVec2::ONE) / multiple;
-			for y in first.y..=last.y {
-				let inks = |x: i32| glyph.inks(x as u32, y as u32);
-				let mut x = first.x;
-				while x <= last.x {
-					if !inks(x) {
-						x += 1;
-						continue;
-					}
-					let start = x;
-					while x <= last.x && inks(x) {
-						x += 1;
-					}
-					let run = IRect::new(start, y, x, y + 1);
+		}
+	}
+
+	/// Draw what of `sheet` lies within `region`.
+	fn cells(&mut self, region: IRect, sheet: &CellSheet) {
+		let shown = sheet.covering(region);
+		let (face, multiple) = (sheet.face(), sheet.multiple() as i32);
+		for (y, row) in (shown.min.y..shown.max.y)
+			.zip(sheet.rows().skip(shown.min.y as usize))
+		{
+			let row = &row[shown.min.x as usize..shown.max.x as usize];
+			let rect = |start: u32, end: u32| {
+				sheet.rect(URect::new(start, y, end, y + 1))
+			};
+			// 1. each run of one background a rectangle
+			let mut start = shown.min.x;
+			for run in row
+				.chunk_by(|before, next| before.background == next.background)
+			{
+				let end = start + run.len() as u32;
+				if run[0].background.alpha() > 0 {
 					self.fill(
-						IRect::from_corners(
-							corner + run.min * multiple,
-							corner + run.max * multiple,
-						)
-						.intersect(cells),
-						color,
+						rect(start, end).intersect(region),
+						run[0].background,
 					);
+				}
+				start = end;
+			}
+			// 2. each cell's lines, then its part of its glyph
+			for (x, cell) in (shown.min.x..).zip(row) {
+				let place = rect(x, x + 1);
+				let region = place.intersect(region);
+				for line in cell.drawn_rows(face) {
+					let top = place.min.y + line as i32 * multiple;
+					self.fill(
+						IRect {
+							min: IVec2::new(place.min.x, top),
+							max: IVec2::new(place.max.x, top + multiple),
+						}
+						.intersect(region),
+						cell.line_color,
+					);
+				}
+				if let Some(glyph) = cell.glyph(face) {
+					let before = cell.column as i32 * place.width();
+					let corner = place.min - IVec2::new(before, 0);
+					self.glyph(region, corner, &glyph, multiple, cell.ink);
 				}
 			}
 		}

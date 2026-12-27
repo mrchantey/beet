@@ -388,6 +388,166 @@ mod test {
 		}
 	}
 
+	/// A grid `size` large of what a terminal's cells hold: each kind of line,
+	/// a background and an ink seen through, a wide glyph, one with a mark over
+	/// it, one hidden, a selection and a cursor.
+	fn cells(size: UVec2) -> CellGrid {
+		let color = |index: u32| {
+			let shade = |step: u32| (index * step % 256) as u8;
+			Color::srgba_u8(shade(37), shade(91), shade(53), 255 - shade(29))
+		};
+		let line = |index: u32| DecorationLine {
+			underline: index % 5 == 0,
+			overline: index % 7 == 0,
+			line_through: index % 11 == 0,
+		};
+		let mut buffer = Buffer::new(size);
+		for index in 0..size.element_product() {
+			let position = UVec2::new(index % size.x, index / size.x);
+			let symbol = match index % 13 {
+				// each half of a wide glyph, the second left to the first
+				3 if position.x + 1 < size.x => "中",
+				4 if position.x > 0 => continue,
+				6 => "e\u{301}",
+				8 => " ",
+				_ => "g",
+			};
+			let style = VisualStyle {
+				foreground: (index % 3 > 0).then(|| color(index)),
+				background: (index % 4 > 0).then(|| color(index + 7)),
+				decoration_color: (index % 2 > 0).then(|| color(index + 3)),
+				decoration_line: line(index),
+				visibility: match index % 17 {
+					16 => Visibility::Hidden,
+					_ => Visibility::Visible,
+				},
+				..default()
+			};
+			buffer.set(position, Cell::new(symbol, style, Entity::PLACEHOLDER));
+		}
+		CellGrid::from_buffer(buffer)
+			.with_selection(Some((UVec2::new(5, 1), UVec2::new(3, 2))))
+			.with_cursor(Some(UVec2::new(1, 3)))
+	}
+
+	/// Shows `grid` in the box marked [`Scroller`], answering its subject.
+	fn show_cells(app: &mut App, grid: CellGrid) -> Entity {
+		let subject = app.world_mut().spawn(grid).id();
+		let view = app
+			.world_mut()
+			.query_filtered::<Entity, With<Scroller>>()
+			.single(app.world())
+			.unwrap();
+		app.world_mut()
+			.entity_mut(view)
+			.insert(<SubjectRef as Relationship>::from(subject));
+		subject
+	}
+
+	/// A page with `grid` shown in the box marked [`Scroller`], clipped by the
+	/// box around it and overlapped by another, as [`presented`] by a gpu.
+	fn presented_cells(
+		grid: CellGrid,
+		scale: f32,
+	) -> (App, Entity, Handle<Image>, Entity) {
+		let page = rsx! {
+			<main>
+				<p>"Above"</p>
+				<div {inline_class![
+					(MaxHeight, Length::Px(130.)),
+					(OverflowYProp, Overflow::Auto),
+				]}><div {Scroller}/></div>
+				<div {inline_class![
+					(PositionProp, Position::Absolute),
+					(InsetTop, Length::Px(60.)),
+					(InsetLeft, Length::Px(40.)),
+					(ZIndexProp, 1),
+					(BackgroundColor, Color::srgba(0.1, 0.7, 0.3, 0.6)),
+				]}>"Over the cells"</div>
+			</main>
+		};
+		let size = (SIZE.as_vec2() * scale).as_uvec2();
+		let (mut app, surface, image) =
+			presented(page, SurfacePainter::Gpu, size, scale);
+		let subject = show_cells(&mut app, grid);
+		(app, surface, image, subject)
+	}
+
+	/// A gpu draws a grid's cells as the rasterizer does, at their place among
+	/// the page's boxes, and again as each changes: its cursor, a row of glyphs
+	/// not drawn before, its size, and nothing left on it.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn a_gpu_paints_cells_as_the_rasterizer() {
+		for scale in [1., 2.] {
+			let size = UVec2::new(29, 9);
+			let (mut app, surface, image, subject) =
+				presented_cells(cells(size), scale);
+			let written = {
+				let mut grid = cells(size);
+				for (column, ch) in ('一'..).take(14).enumerate() {
+					let position = UVec2::new(column as u32 * 2, 2);
+					let style = VisualStyle::default();
+					grid.buffer_mut().set(
+						position,
+						Cell::new(ch.to_string(), style, Entity::PLACEHOLDER),
+					);
+				}
+				grid
+			};
+			for grid in [
+				None,
+				Some(cells(size).with_cursor(Some(UVec2::new(4, 0)))),
+				Some(written),
+				Some(cells(UVec2::new(12, 4))),
+				Some(cells(UVec2::new(31, 6))),
+				Some(CellGrid::new(size)),
+			] {
+				let count = frame_count(&app, surface);
+				if let Some(grid) = grid {
+					app.world_mut().entity_mut(subject).insert(grid);
+				}
+				step_until(&mut app, |app| frame_count(app, surface) > count);
+				let shown = read_back(&mut app, &image);
+				differences(&app, surface, &shown).xpect_empty();
+			}
+		}
+	}
+
+	/// A terminal's grid scrolled a line at a time, its cursor shown and
+	/// hidden, is drawn by a gpu as the rasterizer paints it.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn a_gpu_scrolls_cells_as_the_rasterizer() {
+		for size in [UVec2::new(80, 24), UVec2::new(160, 50)] {
+			let whole = cells(size + UVec2::new(0, 4));
+			let scrolled = |line: u32| {
+				let mut grid = CellGrid::new(size);
+				let from =
+					whole.buffer().cells()[(line * size.x) as usize..].iter();
+				for (index, cell) in (0..size.element_product()).zip(from) {
+					let position = UVec2::new(index % size.x, index / size.x);
+					grid.buffer_mut().set(position, cell.clone());
+				}
+				grid.with_cursor((line % 2 > 0).then_some(size - UVec2::ONE))
+			};
+			let (mut app, surface, image) = presented(
+				rsx! { <div {Scroller}/> },
+				SurfacePainter::Gpu,
+				size * BitmapFace::Fixed10x20.cell_size(),
+				1.,
+			);
+			let subject = show_cells(&mut app, scrolled(0));
+			for line in 1..5 {
+				let count = frame_count(&app, surface);
+				step_until(&mut app, |app| frame_count(app, surface) > count);
+				let shown = read_back(&mut app, &image);
+				differences(&app, surface, &shown).xpect_empty();
+				app.world_mut().entity_mut(subject).insert(scrolled(line));
+			}
+		}
+	}
+
 	/// The texture of a face grows for glyphs not drawn before, wide, accented
 	/// and lacking, without losing the ones it held or becoming another.
 	#[beet_core::test]

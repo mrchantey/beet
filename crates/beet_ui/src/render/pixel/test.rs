@@ -72,6 +72,16 @@ fn text_node(world: &mut World, text: &str) -> Entity {
 		.unwrap()
 }
 
+/// The first element of `tag`.
+fn tagged(world: &mut World, tag: &str) -> Entity {
+	world
+		.query::<(Entity, &Element)>()
+		.iter(world)
+		.find(|(_, element)| element.tag() == tag)
+		.map(|(entity, _)| entity)
+		.unwrap()
+}
+
 /// Text sets in the face's 10 by 20 cells, so a run is ten pixels a
 /// character and a line twenty tall.
 #[beet_core::test]
@@ -303,14 +313,6 @@ fn a_still_page_settles() {
 /// for a layout and paint run regardless to find.
 #[beet_core::test]
 fn every_change_reaches_a_still_page() {
-	fn tagged(world: &mut World, tag: &str) -> Entity {
-		world
-			.query::<(Entity, &Element)>()
-			.iter(world)
-			.find(|(_, element)| element.tag() == tag)
-			.map(|(entity, _)| entity)
-			.unwrap()
-	}
 	/// The field holding the number.
 	#[cfg(feature = "keyboard")]
 	fn number(world: &mut World) -> Entity {
@@ -917,4 +919,64 @@ fn a_root_made_a_surface_late_is_styled_for_it() {
 		raster(&world, root)
 	});
 	(early == late).xpect_true();
+}
+
+/// A grid is one sheet: a wide glyph drawn in its own color over both its
+/// cells, though only the second is selected, a line drawn across a blank, and
+/// a character with a mark over it drawn over the sheet.
+#[beet_core::test]
+fn paints_a_grid_as_one_sheet() {
+	let ink = Color::srgb(1., 0., 0.);
+	let paper = Color::srgb(0., 0., 1.);
+	let mut world = world(vec![]);
+	let root =
+		paint(&mut world, UVec2::new(80, 60), rsx! { <main><p/></main> });
+	let view = tagged(&mut world, "p");
+	let mut grid = CellGrid::new(UVec2::new(4, 1))
+		.with_selection(Some((UVec2::X, UVec2::X)));
+	for (column, symbol) in [(0, "中"), (2, " "), (3, "e\u{301}")] {
+		let style = VisualStyle {
+			foreground: Some(ink),
+			background: Some(paper),
+			decoration_line: DecorationLine {
+				underline: true,
+				..default()
+			},
+			..default()
+		};
+		let cell = Cell::new(symbol, style, view);
+		grid.buffer_mut().set(UVec2::new(column, 0), cell);
+	}
+	let subject = world.spawn(grid).id();
+	world
+		.entity_mut(view)
+		.insert(<SubjectRef as Relationship>::from(subject));
+	world.run_schedule(PostParseTree);
+	painted_texts(&world, root).xpect_eq(vec!["e\u{301}".to_string()]);
+	let sheet = world
+		.get::<PixelBuffer>(root)
+		.unwrap()
+		.display_list()
+		.unwrap()
+		.paints()
+		.find_map(|paint| match &paint.primitive {
+			Primitive::Cells(sheet) => Some(sheet),
+			_ => None,
+		})
+		.unwrap();
+	let cells = sheet.rows().next().unwrap();
+	cells
+		.iter()
+		.map(|cell| (cell.symbol, cell.column, cell.lines.underline))
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![
+			('中', 0, true),
+			('中', 1, true),
+			(' ', 0, true),
+			(' ', 0, true),
+		]);
+	cells.iter().all(|cell| cell.ink == ink.into()).xpect_true();
+	// the selected half alone has the others' background swapped away
+	cells[0].background.xpect_eq(paper.into());
+	cells[1].background.xpect_not_eq(paper.into());
 }
