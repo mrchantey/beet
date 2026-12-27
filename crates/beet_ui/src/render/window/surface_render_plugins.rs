@@ -9,7 +9,8 @@ use bevy::app::PluginGroupBuilder;
 ///
 /// Added beside a runner and the time and task pool plugins every app has, ie
 /// [`MinimalPlugins`], and before any plugin reading what it adds. Without an
-/// event loop there is no window, and a surface is presented on an image.
+/// event loop a window is one the runtime gives a handle itself, ie one on a
+/// machine's own screen, and any other surface is presented on an image.
 pub struct SurfaceRenderPlugins;
 
 impl PluginGroup for SurfaceRenderPlugins {
