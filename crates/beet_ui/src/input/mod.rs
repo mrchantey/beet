@@ -3,7 +3,7 @@ mod binding;
 #[cfg(feature = "serde")]
 pub use binding::*;
 #[cfg(feature = "serde")]
-mod claims;
+pub(crate) mod claims;
 #[cfg(feature = "serde")]
 pub use claims::*;
 #[cfg(feature = "serde")]
