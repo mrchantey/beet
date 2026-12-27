@@ -10,6 +10,7 @@ use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::MouseButton;
 use bevy::math::IRect;
 use bevy::math::IVec2;
+use bevy::math::URect;
 use bevy::reflect::enums::DynamicEnum;
 
 /// A booted page of pixels: an entry on a [`PixelBuffer`] ([`EntryHost`]), so
@@ -54,29 +55,47 @@ impl TextBlock {
 			lines: Vec::new(),
 		};
 		for (primitive, clip) in paints {
-			let Primitive::Glyphs { text, color, .. } = primitive else {
-				continue;
-			};
-			let bounds = primitive.bounds();
-			let cell = bounds.width() / (text.chars().count().max(1) as i32);
-			for (column, glyph) in text.chars().enumerate() {
-				let min = bounds.min + IVec2::new(column as i32 * cell, 0);
-				let rect = IRect::from_corners(
-					min,
-					min + IVec2::new(cell, bounds.height()),
-				);
-				if glyph.is_whitespace() || clip.intersect(rect).is_empty() {
-					continue;
+			match primitive {
+				Primitive::Glyphs { text, color, .. } => {
+					let bounds = primitive.bounds();
+					let count = text.chars().count().max(1) as i32;
+					let size =
+						IVec2::new(bounds.width() / count, bounds.height());
+					for (column, ch) in text.chars().enumerate() {
+						let min =
+							bounds.min + IVec2::new(column as i32 * size.x, 0);
+						let rect = IRect::from_corners(min, min + size);
+						block.push(ch, rect, *color, clip);
+					}
+					block.lines.push(text.clone());
 				}
-				block.text.push(glyph);
-				block.glyphs.push(PaintedGlyph {
-					rect,
-					color: *color,
-				});
+				Primitive::Cells(sheet) => {
+					for (y, row) in (0..).zip(sheet.rows()) {
+						// a wide character once, over every column it takes
+						let cells =
+							(0..).zip(row).filter(|(_, cell)| cell.column == 0);
+						for (x, cell) in cells.clone() {
+							let end = x + cell.columns as u32;
+							let rect = sheet.rect(URect::new(x, y, end, y + 1));
+							block.push(cell.symbol, rect, cell.ink, clip);
+						}
+						block
+							.lines
+							.push(cells.map(|(_, cell)| cell.symbol).collect());
+					}
+				}
+				_ => {}
 			}
-			block.lines.push(text.clone());
 		}
 		(!block.glyphs.is_empty()).then_some(block)
+	}
+
+	/// Add `ch`, painted over `rect` in `color`, where `clip` shows it.
+	fn push(&mut self, ch: char, rect: IRect, color: Rgba8, clip: IRect) {
+		if !ch.is_whitespace() && !clip.intersect(rect).is_empty() {
+			self.text.push(ch);
+			self.glyphs.push(PaintedGlyph { rect, color });
+		}
 	}
 
 	/// `text` with its spaces dropped, as a block holds it.

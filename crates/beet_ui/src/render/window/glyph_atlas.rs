@@ -16,6 +16,7 @@ use bevy::math::UVec2;
 pub(super) struct GlyphAtlas {
 	/// The texture's id, the same through every size it grows to.
 	pub image: AssetId<Image>,
+	face: BitmapFace,
 	/// A column of the face, by its line.
 	cell: UVec2,
 	/// How many lines of cells the texture holds.
@@ -23,6 +24,9 @@ pub(super) struct GlyphAtlas {
 	/// The first cell no glyph has.
 	next: UVec2,
 	places: HashMap<BitmapGlyph, URect>,
+	/// The place of each character drawn over so many columns, `None` for a
+	/// blank, so one drawn again is found without its glyph.
+	chars: HashMap<(char, u32), Option<URect>>,
 }
 
 /// What a texture needs to hold a glyph just placed in it.
@@ -42,16 +46,18 @@ impl GlyphAtlas {
 	/// fits below them in the 8192 a desktop's can.
 	const COLUMNS: u32 = 204;
 
-	/// An empty atlas of `face`, its texture not yet made.
+	/// An empty atlas of `face`, one line high, its texture not yet made.
 	pub fn new(face: BitmapFace) -> Self {
 		Self {
 			image: AssetId::Uuid {
 				uuid: Uuid::new_v4(),
 			},
+			face,
 			cell: face.cell_size(),
-			lines: 0,
+			lines: 1,
 			next: UVec2::ZERO,
 			places: default(),
+			chars: default(),
 		}
 	}
 
@@ -63,6 +69,27 @@ impl GlyphAtlas {
 	/// Every glyph it holds, with its place in the texture.
 	pub fn glyphs(&self) -> impl Iterator<Item = (&BitmapGlyph, URect)> {
 		self.places.iter().map(|(glyph, place)| (glyph, *place))
+	}
+
+	/// The place of `ch` over `columns` columns, `None` for a blank, or an
+	/// error of its glyph where that is still to be [placed](Self::place).
+	pub fn find(
+		&mut self,
+		ch: char,
+		columns: u32,
+	) -> Result<Option<URect>, BitmapGlyph> {
+		if let Some(place) = self.chars.get(&(ch, columns)) {
+			return Ok(*place);
+		}
+		let place = match self.face.glyph(ch, columns) {
+			Some(glyph) => match self.places.get(&glyph) {
+				Some(place) => Some(*place),
+				None => return Err(glyph),
+			},
+			None => None,
+		};
+		self.chars.insert((ch, columns), place);
+		Ok(place)
 	}
 
 	/// The place of `glyph` in the texture, given one if it has none, and what
@@ -82,7 +109,7 @@ impl GlyphAtlas {
 		if self.next.y < self.lines {
 			return (place, AtlasOp::Write);
 		}
-		self.lines = (self.lines * 2).max(1);
+		self.lines *= 2;
 		(place, AtlasOp::Grow)
 	}
 }
@@ -105,7 +132,7 @@ mod test {
 	fn places_a_glyph_once() {
 		let mut atlas = GlyphAtlas::new(FACE);
 		let (first, op) = place(&mut atlas, '!');
-		op.xpect_eq(AtlasOp::Grow);
+		op.xpect_eq(AtlasOp::Write);
 		for ch in '"'..='~' {
 			place(&mut atlas, ch).1.xpect_eq(AtlasOp::Write);
 		}

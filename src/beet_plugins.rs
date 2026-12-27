@@ -625,8 +625,8 @@ mod test {
 				.await;
 		}
 
-		/// Whether the page's list comes to rasterize as the png renderer's
-		/// picture at this size, scale and title.
+		/// Whether the page's list, its grid of cells among it, comes to rasterize
+		/// as the png renderer's picture at this size, scale and title.
 		async fn lists_png(&self) -> bool {
 			let (surface, scale) = (self.surface, self.scale);
 			let title = self.title.get();
@@ -638,8 +638,11 @@ mod test {
 				.await
 				.xmap(|size| png(size, scale, title));
 			Self::until(&self.world, "listed the png", move |world| {
-				(world.get::<PixelBuffer>(surface)?.to_rgba() == expected)
-					.then_some(())
+				let buffer = world.get::<PixelBuffer>(surface)?;
+				buffer.display_list()?.paints().find(|paint| {
+					matches!(paint.primitive, Primitive::Cells(_))
+				})?;
+				(buffer.to_rgba() == expected).then_some(())
 			})
 			.await
 			.is_ok()
@@ -1086,8 +1089,29 @@ mod test {
 			.to_rgba()
 	}
 
-	/// Nested flex, a text field and a list scrolled in its own box, all of it
-	/// within the smallest window here at the largest scale.
+	/// Shows a few cells of a terminal's in `entity`, their subject its child.
+	fn show_cells(entity: &mut EntityWorldMut) {
+		let view = entity.id();
+		let mut grid =
+			CellGrid::new(UVec2::new(12, 2)).with_cursor(Some(UVec2::ONE));
+		for (index, ch) in (0..).zip("$ beet ├中".chars()) {
+			let style = VisualStyle {
+				foreground: Some(Color::srgb_u8(200, index as u8 * 25, 90)),
+				background: Some(Color::srgb_u8(20, 40, index as u8 * 20)),
+				..default()
+			};
+			let cell = Cell::new(ch.to_string(), style, view);
+			grid.buffer_mut().set(UVec2::new(index, 0), cell);
+		}
+		entity.world_scope(|world| {
+			let subject = world.spawn((grid, ChildOf(view))).id();
+			let shown = <SubjectRef as Relationship>::from(subject);
+			world.entity_mut(view).insert(shown);
+		});
+	}
+
+	/// Nested flex, a text field, a list scrolled in its own box and a grid of
+	/// cells, all of it within the smallest window here at the largest scale.
 	fn page(title: &'static str) -> impl Bundle {
 		let row =
 			|| inline_class![(style::properties::DisplayProp, Display::Flex)];
@@ -1105,6 +1129,7 @@ mod test {
 					(style::properties::MaxHeight, Length::Rem(5.)),
 					(style::properties::OverflowYProp, Overflow::Auto),
 				]}>{rows}</ul>
+				<div {OnSpawn::new(show_cells)}/>
 			</main>
 		}
 	}

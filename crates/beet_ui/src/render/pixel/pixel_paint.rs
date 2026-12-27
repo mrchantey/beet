@@ -1,5 +1,4 @@
 use super::*;
-use crate::prelude::Cell;
 use crate::style::DecorationLine;
 use crate::style::ScrollbarStyle;
 use crate::style::ScrollbarWidth;
@@ -366,8 +365,7 @@ fn svg_text_paint(
 }
 
 /// The primitives of what a view's subject gives, from its top left at
-/// `origin`: a frame whole, or a grid's cells as rows of runs, each run of one
-/// background a rect and each run of one style its glyphs.
+/// `origin`: a frame whole, or a grid's cells as one sheet.
 fn view_paints(
 	node: &CharcellNodeData,
 	content: ViewContent,
@@ -375,9 +373,6 @@ fn view_paints(
 	surface: SurfaceContext,
 	(paper, ink): (Rgba8, Rgba8),
 ) -> Vec<Primitive> {
-	let style = node.visual_style();
-	let setting = TextSetting::of(style, surface);
-	let unit = setting.extent(UVec2::ONE).as_ivec2();
 	let grid = match content {
 		ViewContent::Cells(grid) => grid,
 		ViewContent::Pixels(frame) => {
@@ -387,52 +382,86 @@ fn view_paints(
 			}];
 		}
 	};
+	let style = node.visual_style();
+	let setting = TextSetting::of(style, surface);
+	let TextMeasure::Bitmap(face) = setting.measure else {
+		return default();
+	};
 	// what a cell of no color is drawn over and in, to swap
-	let mut base = style.clone();
-	base.foreground.get_or_insert(ink.into());
-	base.background.get_or_insert(paper.into());
-	let cells = grid.painted(node.entity, base).collect::<Vec<_>>();
-	let mut paints = Vec::new();
-
-	// 1. the backgrounds, beneath every glyph
-	for run in cells.chunk_by(|(before, cell), (position, next)| {
-		*position == *before + UVec2::X
-			&& cell.style.background == next.style.background
-	}) {
-		let (start, cell) = &run[0];
-		if let Some(background) = cell.style.background {
-			let min = origin + start.as_ivec2() * unit;
-			let extent = IVec2::new(run.len() as i32, 1) * unit;
-			paints.push(Primitive::Rect {
-				rect: IRect::from_corners(min, min + extent),
-				radii: [0.; 4],
-				color: Rgba8::from(background),
+	let base_ink = style.foreground.map(Rgba8::from).unwrap_or(ink);
+	let base_background = style.background.map(Rgba8::from).unwrap_or(paper);
+	let size = grid.size();
+	let mut cells = vec![SheetCell::BLANK; size.element_product() as usize];
+	let mut marked = Vec::new();
+	for (index, cell, is_swapped) in grid.shown() {
+		// 1. its colors
+		let style = &cell.style;
+		let mut color = style.foreground.map(Rgba8::from);
+		let mut background = style.background.map(Rgba8::from);
+		if is_swapped {
+			(color, background) = (
+				Some(background.unwrap_or(base_background)),
+				Some(color.unwrap_or(base_ink)),
+			);
+		}
+		let color = color.unwrap_or(ink);
+		cells[index].background = background.unwrap_or_default();
+		// the second half of a wide glyph is drawn with its first
+		let is_covered = cell.is_wide_continuation()
+			|| cell.symbol.is_none() && cells[index].column > 0;
+		let is_hidden = style.visibility == Visibility::Hidden && !is_swapped;
+		if is_covered || is_hidden {
+			continue;
+		}
+		// 2. its lines and its character
+		let mut chars = cell.symbol_str().chars();
+		let symbol = chars.next().unwrap_or(' ');
+		let columns = text_ext::unicode_width(symbol).max(1) as usize;
+		// a character with marks over it is drawn over the sheet
+		let is_marked = chars.next().is_some();
+		if is_marked {
+			let place =
+				UVec2::new(index as u32 % size.x, index as u32 / size.x);
+			marked.push(Primitive::Glyphs {
+				origin: origin
+					+ (place * setting.extent(UVec2::ONE)).as_ivec2(),
+				text: cell.symbol_str().to_string(),
+				face,
+				multiple: setting.multiple,
+				color,
 			});
 		}
+		// a wide one is drawn over the cell after it, which any symbol of its
+		// own then takes back
+		let row = index / size.x as usize;
+		let end = (index + columns).min((row + 1) * size.x as usize);
+		for (column, sheet_cell) in cells[index..end].iter_mut().enumerate() {
+			*sheet_cell = SheetCell {
+				symbol: match is_marked {
+					true => ' ',
+					false => symbol,
+				},
+				columns: columns as u8,
+				column: column as u8,
+				lines: style.decoration_line,
+				ink: color,
+				line_color: style
+					.decoration_color
+					.map(Rgba8::from)
+					.unwrap_or(color),
+				background: sheet_cell.background,
+			};
+		}
 	}
-
-	// 2. the glyphs, a symbol of more or less than one character to a cell a
-	// run of its own, so what follows it keeps its column
-	let is_single = |cell: &Cell| {
-		cell.symbol.as_ref().is_some_and(|symbol| {
-			symbol.chars().count() == 1 && text_ext::display_width(symbol) == 1
-		})
-	};
-	for run in cells.chunk_by(|(before, cell), (position, next)| {
-		*position == *before + UVec2::X
-			&& cell.style == next.style
-			&& is_single(cell)
-			&& is_single(next)
-	}) {
-		let (start, cell) = &run[0];
-		let text = run
-			.iter()
-			.filter_map(|(_, cell)| cell.symbol.as_deref())
-			.collect::<String>();
-		let start = origin + start.as_ivec2() * unit;
-		text_paints(&mut paints, start, text, &cell.style, setting, ink);
-	}
-	paints
+	core::iter::once(Primitive::Cells(CellSheet::new(
+		origin,
+		size,
+		face,
+		setting.multiple,
+		cells,
+	)))
+	.chain(marked)
+	.collect()
 }
 
 /// Paint a scroll container's bars from the geometry the hit test reads: a
