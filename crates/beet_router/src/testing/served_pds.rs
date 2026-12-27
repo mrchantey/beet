@@ -208,11 +208,11 @@ impl ServedPds {
 		+ Sync
 		+ Fn(String) -> BoxedFuture<'static, Result<String>>,
 	) -> Result<Pds> {
-		let (send, recv) = std::sync::mpsc::channel();
+		let (started, start) = OnceValue::oneshot();
 		std::thread::spawn(move || {
 			let mut app = App::new();
 			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin));
-			send.send(app.world().resource::<AsyncWorld>().clone()).ok();
+			started.signal(app.world().resource::<AsyncWorld>().clone());
 			app.run();
 		});
 		let visit = Arc::new(visit);
@@ -227,7 +227,7 @@ impl ServedPds {
 					Ok(None)
 				})
 			})
-			.login(&recv.recv().unwrap())
+			.login(&start.wait().await)
 			.await?;
 		let store = SecretStore::new(MemorySecretStore::default());
 		let secret = SecretRef::new_static("ATPROTO");
