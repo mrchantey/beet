@@ -1027,24 +1027,17 @@ impl PackageCompiler {
 				warnings.extend(patched.warnings.clone());
 			}
 			let mut load_sets = scenes.load_sets(&document_paths)?;
-			let package_meta = {
-				let registry = types.read();
-				let mut world = World::new();
-				world.insert_resource(types.clone());
-				let meta = world.spawn_empty().id();
-				scenes.apply_package_meta(
-					&mut world,
-					&registry,
-					&document_paths,
-					meta,
-				)?;
-				SceneMetaHoist::record_of(
-					&world,
-					&registry,
-					meta,
-					PackageRecord::COLLECTION,
-				)?
-			};
+			let sources = documents
+				.iter()
+				.filter(|document| patched.records.contains_key(&document.path))
+				.map(|document| {
+					(document.path.clone(), document.record.clone())
+				})
+				.collect();
+			let (package_meta, refused) =
+				scenes.package_meta(&types, &document_paths, sources)?;
+			PatchedScenes::log(&refused);
+			warnings.extend(refused);
 			let entry_record = documents
 				.iter()
 				.find(|document| document.path == entry_path)

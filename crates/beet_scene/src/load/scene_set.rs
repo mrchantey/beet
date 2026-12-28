@@ -4,6 +4,7 @@ use crate::prelude::*;
 use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
 use beet_core::prelude::*;
+use bevy::ecs::reflect::AppTypeRegistry;
 
 /// Every scene in reach of one package, by its document's path: this
 /// package's own, and each dependency's its documents name, with the files
@@ -498,9 +499,78 @@ impl SceneSet {
 		sets.xok()
 	}
 
+	/// Every [`PackageMeta`] derived over the scenes, `documents` this
+	/// package's, with a warning of each patched document it leaves out, whose
+	/// source's record `compiled` holds.
+	///
+	/// Patches refused together are laid over the sources a document at a
+	/// time, one refused keeping what its source compiles to, so an edit costs
+	/// the package neither its compile nor what another edit moves.
+	///
+	/// ## Errors
+	/// Errors where the sources alone are refused.
+	pub fn package_meta(
+		&mut self,
+		types: &AppTypeRegistry,
+		documents: &[FwdPath],
+		compiled: BTreeMap<FwdPath, EntityBodyRecord>,
+	) -> Result<(EntityBodyRecord, Vec<CompileWarning>)> {
+		let refused = match self.derive_package_meta(types, documents) {
+			Ok(meta) => return (meta, Vec::new()).xok(),
+			Err(err) => err,
+		};
+		if compiled.is_empty() {
+			return Err(refused);
+		}
+		let patched = self.records.clone();
+		let edited = compiled.keys().cloned().collect::<Vec<_>>();
+		self.records.extend(compiled);
+		let mut meta = self.derive_package_meta(types, documents)?;
+		let mut warnings = Vec::new();
+		for document in edited {
+			let Some(record) = patched.get(&document) else {
+				continue;
+			};
+			let source = self.records.insert(document.clone(), record.clone());
+			match self.derive_package_meta(types, documents) {
+				Ok(next) => meta = next,
+				Err(err) => {
+					warnings.push(CompileWarning::UnhoistedPatches {
+						document: document.clone(),
+						reason: err.to_string().into(),
+					});
+					self.records
+						.extend(source.map(|source| (document, source)));
+				}
+			}
+		}
+		self.records = patched;
+		(meta, warnings).xok()
+	}
+
+	/// Every [`PackageMeta`] derived over the scenes as they stand, as the
+	/// components of a package record.
+	fn derive_package_meta(
+		&self,
+		types: &AppTypeRegistry,
+		documents: &[FwdPath],
+	) -> Result<EntityBodyRecord> {
+		let registry = types.read();
+		let mut world = World::new();
+		world.insert_resource(types.clone());
+		let meta = world.spawn_empty().id();
+		self.apply_package_meta(&mut world, &registry, documents, meta)?;
+		SceneMetaHoist::record_of(
+			&world,
+			&registry,
+			meta,
+			PackageRecord::COLLECTION,
+		)
+	}
+
 	/// Run every registered [`PackageMeta`] once onto the package's meta
 	/// entity in `world`, in type path order, `documents` this package's.
-	pub fn apply_package_meta(
+	fn apply_package_meta(
 		&self,
 		world: &mut World,
 		registry: &bevy_reflect::TypeRegistry,

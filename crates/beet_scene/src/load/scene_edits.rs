@@ -714,8 +714,17 @@ impl BranchRecordEdit {
 			}
 		}
 		self.relink_load_sets(&set, touched)?;
-		let derived =
-			self.derive_package_meta(parsers.types(), &mut set, linked);
+		let sources = compiled
+			.into_iter()
+			.filter(|(path, _)| patched.records.contains_key(path))
+			.map(|(path, (record, _))| (path, record))
+			.collect();
+		let derived = self.derive_package_meta(
+			parsers.types(),
+			&mut set,
+			linked,
+			sources,
+		);
 
 		// what the patches raise, each failing instance among them
 		let read = readers
@@ -735,11 +744,12 @@ impl BranchRecordEdit {
 			&patched_paths,
 			&read,
 		)?);
-		if let Err(err) = derived {
-			warnings.push(CompileWarning::UnhoistedPatches {
+		match derived {
+			Ok(refused) => warnings.extend(refused),
+			Err(err) => warnings.push(CompileWarning::UnhoistedPatches {
 				document: touched.clone(),
 				reason: err.to_string().into(),
-			});
+			}),
 		}
 		PatchedScenes::log(&warnings);
 		let mut kept = self
@@ -832,14 +842,19 @@ impl BranchRecordEdit {
 	/// Derive every [`PackageMeta`] again over `set`, the scenes as the
 	/// patches leave them, each dependency's document in reach read through
 	/// `linked`, replacing what the record held: what a compile derives, so
-	/// an edit moves it as a compile would. The record is untouched where a
-	/// derivation refuses.
+	/// an edit moves it as a compile would. Answers a warning of each patched
+	/// document it leaves out, whose source's record `sources` holds
+	/// ([`SceneSet::package_meta`]).
+	///
+	/// ## Errors
+	/// Errors where the sources alone are refused, the record untouched.
 	fn derive_package_meta(
 		&mut self,
 		types: &AppTypeRegistry,
 		set: &mut SceneSet,
 		linked: &LinkedPackage,
-	) -> Result {
+		sources: BTreeMap<FwdPath, EntityBodyRecord>,
+	) -> Result<Vec<CompileWarning>> {
 		let documents = self
 			.files
 			.scenes()
@@ -848,6 +863,7 @@ impl BranchRecordEdit {
 		let targets = set
 			.records
 			.values()
+			.chain(sources.values())
 			.filter_map(|record| record.try_get::<Imports>().ok().flatten())
 			.flat_map(|imports| imports.0.into_keys())
 			.filter(|target| !set.records.contains_key(target))
@@ -867,17 +883,9 @@ impl BranchRecordEdit {
 				package: alloc::sync::Arc::new(owner.package().body().clone()),
 			});
 		}
+		let (derived, refused) =
+			set.package_meta(types, &documents, sources)?;
 		let registry = types.read();
-		let mut world = World::new();
-		world.insert_resource(types.clone());
-		let meta = world.spawn_empty().id();
-		set.apply_package_meta(&mut world, &registry, &documents, meta)?;
-		let derived = SceneMetaHoist::record_of(
-			&world,
-			&registry,
-			meta,
-			PackageRecord::COLLECTION,
-		)?;
 		for (registration, _) in registry.iter_with_data::<ReflectPackageMeta>()
 		{
 			if let Some(lexicon) = registration.data::<ReflectLexiconDef>() {
@@ -887,7 +895,7 @@ impl BranchRecordEdit {
 		for (nsid, value) in derived.components() {
 			self.body.insert_value(nsid.clone(), value.clone());
 		}
-		Ok(())
+		refused.xok()
 	}
 
 	/// Write the record and the folders above each file it moved, if nothing

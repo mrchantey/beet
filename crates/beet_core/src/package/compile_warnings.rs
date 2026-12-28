@@ -80,9 +80,9 @@ pub enum CompileWarning {
 		/// its document is gone.
 		compiled: Option<Cid>,
 	},
-	/// A patched document whose meta the hoist refuses as its patches leave
-	/// it, ie a field read before it is declared: the package keeps the meta
-	/// its source compiles to.
+	/// A patched document whose meta is refused as its patches leave it, ie a
+	/// field read before it is declared or a host its site does not allow: the
+	/// package keeps the meta its source compiles to.
 	UnhoistedPatches {
 		/// The patched document.
 		document: FwdPath,

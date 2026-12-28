@@ -200,12 +200,18 @@ mod test {
 			"Picture.bsx",
 			r#"<StringField name="src" default="/a.png"/><img src=$prop:src/>"#,
 		),
-		("routes/card.bsx", r#"<Instance document="Card.bsx"/>"#),
+		(
+			"routes/card.bsx",
+			r#"<main><Instance document="Card.bsx"/><img src="/own.png"/></main>"#,
+		),
 		(
 			"routes/island.bsx",
 			r#"<ServerIsland name="card"><Instance document="Card.bsx"/></ServerIsland>"#,
 		),
-		("routes/plain.bsx", "<p>plain</p>"),
+		(
+			"routes/plain.bsx",
+			r#"<main><p>plain</p><img src="/own.png"/></main>"#,
+		),
 		("routes/bound.bsx", r#"<Instance document="Picture.bsx"/>"#),
 		("blog/post.bsx", "<p>a post</p>"),
 	];
@@ -377,6 +383,112 @@ mod test {
 		admits(wide, "bound").xpect_true();
 		admits(wide, "card").xpect_true();
 		admits(wide, "blog/post").xpect_true();
+	}
+
+	/// `text` kept as the user's edit of the document at `path`, the package of
+	/// `root` compiled again over it.
+	async fn edit(world: &mut World, root: Entity, path: &str, text: &str) {
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let parsers = DocParsers::of(world);
+		let body = parsers.body(&MediaBytes::new_bsx(text)).unwrap();
+		let path = FwdPath::new(path).unwrap();
+		world
+			.run_async_local_then(async move |world| {
+				linked.write_patches(&parsers, &path, &body).await?;
+				LinkedPackage::reload(&world, root, false).await?;
+				LinkedPackage::reload(&world, root, true).await
+			})
+			.await
+			.unwrap();
+	}
+
+	/// An edit moves its page's hosts as a compile would, so a tab repaints in
+	/// place while its policy covers them and loads the page once it does not.
+	#[beet_core::test]
+	async fn an_edit_moves_a_pages_hosts() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load_files(&mut world, FILES).await;
+		let router = world
+			.query_filtered::<Entity, With<Router>>()
+			.single(&world)
+			.unwrap();
+		let tab = world.spawn_empty().id();
+		let admits = |world: &mut World| {
+			LoadedPolicy::admits(world, tab, router, &["plain".into()]).unwrap()
+		};
+		admits(&mut world).xpect_true();
+		edit(
+			&mut world,
+			root,
+			"routes/plain.bsx",
+			r#"<main><p>edited</p><img src="/own.png"/></main>"#,
+		)
+		.await;
+		admits(&mut world).xpect_true();
+		edit(
+			&mut world,
+			root,
+			"routes/plain.bsx",
+			r#"<main><p>edited</p><img src="https://a.example/new.png"/></main>"#,
+		)
+		.await;
+		policy(&mut world, root, "plain")
+			.await
+			.xpect_eq(Some("https://a.example".to_string()));
+		admits(&mut world).xpect_false();
+	}
+
+	/// An edit needing a host the site lacks is kept and said, its page allowed
+	/// what its source needs alone: the package still compiles, and the edits
+	/// beside it still count.
+	#[beet_core::test]
+	async fn an_edit_never_widens_a_site() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load_files(&mut world, FILES).await;
+		edit(
+			&mut world,
+			root,
+			"routes/card.bsx",
+			r#"<main><Instance document="Card.bsx"/><img src="https://c.example/new.png"/></main>"#,
+		)
+		.await;
+		edit(
+			&mut world,
+			root,
+			"routes/plain.bsx",
+			r#"<main><p>plain</p><img src="https://b.example/new.png"/></main>"#,
+		)
+		.await;
+		for (path, expected) in [
+			("card", "https://a.example"),
+			("plain", "https://b.example"),
+		] {
+			policy(&mut world, root, path)
+				.await
+				.xpect_eq(Some(expected.to_string()));
+		}
+		let refused = world
+			.get::<LinkedPackage>(root)
+			.unwrap()
+			.package()
+			.body()
+			.try_get::<CompileWarnings>()
+			.unwrap()
+			.unwrap_or_default()
+			.0
+			.into_iter()
+			.filter_map(|warning| match warning {
+				CompileWarning::UnhoistedPatches { document, reason } => {
+					Some((document, reason))
+				}
+				_ => None,
+			})
+			.collect::<Vec<_>>();
+		refused.len().xpect_eq(1);
+		refused[0].0.as_str().xpect_eq("routes/card.bsx");
+		refused[0].1.as_str().xpect_contains(
+			"`c.example`, needed by <img src> in routes/card.bsx",
+		);
 	}
 
 	/// A link to a page the tab's policy covers changes page in place, and one
