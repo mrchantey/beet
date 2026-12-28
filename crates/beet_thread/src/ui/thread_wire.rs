@@ -27,7 +27,7 @@ pub struct TabAsk {
 	/// The tab's own number for it, which its [`TabAnswer`] carries.
 	pub number: u32,
 	/// What is asked.
-	pub intent: ThreadIntent,
+	pub request: ThreadRequest,
 }
 
 /// What became of a [`TabAsk`].

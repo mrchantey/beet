@@ -127,7 +127,7 @@ impl AgentIdentity {
 
 /// What [`AdminSession::read`] found on tmpfs.
 #[derive(Debug, Clone)]
-pub enum SessionState {
+pub enum AdminSessionState {
 	/// A session with time left on it.
 	Live(AdminSession),
 	/// One that has lapsed, and whose file has just been removed. Worth
@@ -207,14 +207,14 @@ impl AdminSession {
 	/// removed either way. "Your session ran out" and "you never had one" have
 	/// the same remedy but very different causes, and a caller that cannot tell
 	/// them apart cannot explain why a command that worked a minute ago stopped.
-	pub fn read() -> Result<SessionState> { Self::read_at(Self::path()?) }
+	pub fn read() -> Result<AdminSessionState> { Self::read_at(Self::path()?) }
 
 	/// [`read`](Self::read) the session at `path`, the seam a test points at
 	/// a scratch directory: the real one may hold the operator's live grant.
-	fn read_at(path: impl AsRef<Path>) -> Result<SessionState> {
+	fn read_at(path: impl AsRef<Path>) -> Result<AdminSessionState> {
 		let path = path.as_ref();
 		if !fs_ext::exists(&path)? {
-			return SessionState::None.xok();
+			return AdminSessionState::None.xok();
 		}
 		let body = fs_ext::read_to_string(&path)?;
 		let field = |key: &str| {
@@ -231,7 +231,7 @@ impl AdminSession {
 			// a truncated file is not a session, and keeping it would make
 			// every later read fail the same way
 			fs_ext::remove(&path)?;
-			return SessionState::None.xok();
+			return AdminSessionState::None.xok();
 		};
 		let expires = expires.parse::<i64>().unwrap_or_default();
 		let session = Self {
@@ -264,10 +264,10 @@ impl AdminSession {
 			);
 		}
 		match session.remaining_secs() > 0 {
-			true => SessionState::Live(session).xok(),
+			true => AdminSessionState::Live(session).xok(),
 			false => {
 				fs_ext::remove(&path)?;
-				SessionState::Expired.xok()
+				AdminSessionState::Expired.xok()
 			}
 		}
 	}
@@ -374,7 +374,7 @@ mod test {
 		// owner-only, with no window in which it was not
 		fs_ext::is_private(&path).unwrap().xpect_true();
 		match AdminSession::read_at(&path).unwrap() {
-			SessionState::Live(read) => {
+			AdminSessionState::Live(read) => {
 				read.credentials().access_key_id().xpect_eq("ASIAEXAMPLE");
 				read.credentials()
 					.session_token()
@@ -386,12 +386,18 @@ mod test {
 		// a lapsed one is Expired, and its file is GONE rather than left for
 		// the next reader
 		session(-1).write_to(&path).unwrap();
-		matches!(AdminSession::read_at(&path).unwrap(), SessionState::Expired)
-			.xpect_true();
+		matches!(
+			AdminSession::read_at(&path).unwrap(),
+			AdminSessionState::Expired
+		)
+		.xpect_true();
 		fs_ext::exists(&path).unwrap().xpect_false();
 		// and absence is None rather than an error
-		matches!(AdminSession::read_at(&path).unwrap(), SessionState::None)
-			.xpect_true();
+		matches!(
+			AdminSession::read_at(&path).unwrap(),
+			AdminSessionState::None
+		)
+		.xpect_true();
 		// a file claiming more than the role can grant is a moved clock
 		session(43200 * 3).write_to(&path).unwrap();
 		AdminSession::read_at(&path)
@@ -401,8 +407,11 @@ mod test {
 		fs_ext::exists(&path).unwrap().xpect_false();
 		// a truncated file is no session, not a panic
 		fs_ext::write_private(&path, "AWS_ACCESS_KEY_ID=only\n").unwrap();
-		matches!(AdminSession::read_at(&path).unwrap(), SessionState::None)
-			.xpect_true();
+		matches!(
+			AdminSession::read_at(&path).unwrap(),
+			AdminSessionState::None
+		)
+		.xpect_true();
 	}
 
 	/// The three a child needs, token included: a role's credentials without it

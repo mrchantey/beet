@@ -54,6 +54,17 @@ pub enum AcpMessage {
 	},
 }
 
+/// Something the peer asks of this end ([`AcpConnection::next`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AcpCall {
+	/// What its answer names, `None` for a notification, answered by nothing.
+	pub id: Option<RequestId>,
+	/// The method, ie `session/prompt`.
+	pub method: SmolStr,
+	/// Its params, an empty map where the peer sent none.
+	pub params: Value,
+}
+
 /// The peer answered a request with an error.
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("the ACP peer refused `{method}`: {}", error.message)]
@@ -182,6 +193,48 @@ impl AcpConnection {
 			}
 			.into()),
 		}
+	}
+
+	/// The next call of the peer read from its `lines`, each response before
+	/// it handed to the request awaiting it and an unreadable line passed
+	/// over. `None` once the lines end, whatever still awaits an answer then
+	/// closed ([`Self::close`]).
+	pub async fn next(
+		&self,
+		lines: &async_channel::Receiver<String>,
+	) -> Option<AcpCall> {
+		while let Ok(line) = lines.recv().await {
+			let line = line.trim();
+			if line.is_empty() {
+				continue;
+			}
+			match AcpMessage::parse(line) {
+				Ok(AcpMessage::Request { id, method, params }) => {
+					return AcpCall {
+						id: Some(id),
+						method,
+						params,
+					}
+					.xsome();
+				}
+				Ok(AcpMessage::Notification { method, params }) => {
+					return AcpCall {
+						id: None,
+						method,
+						params,
+					}
+					.xsome();
+				}
+				Ok(AcpMessage::Response { id, result }) => {
+					if let Err(err) = self.receive(id, result) {
+						warn!("{err}");
+					}
+				}
+				Err(err) => warn!("an unreadable ACP message: {err}"),
+			}
+		}
+		self.close();
+		None
 	}
 
 	/// Hand the answer to the request `id` to whoever awaits it, refusing

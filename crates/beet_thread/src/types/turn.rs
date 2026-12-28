@@ -130,6 +130,15 @@ pub(crate) struct PersonTurn {
 	passed: Option<OnceValue<()>>,
 }
 
+impl PersonTurn {
+	/// Whether the turn has read `records` as they stand and still waits, so
+	/// nobody's words are about to pass it.
+	#[cfg(feature = "acp")]
+	pub(crate) fn has_read(&self, records: &ThreadRecords) -> bool {
+		self.passed.is_some() && self.since == Some(records.revision())
+	}
+}
+
 /// An interruptible turn in progress on an agent's behavior entity, its
 /// interrupt fired by the first [`InterruptTurn`].
 #[derive(Component)]

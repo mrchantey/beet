@@ -935,7 +935,7 @@ _test-live-reload-browser *args:
 # running `beet-thread.wasm`.
 test-thread-browser *args:
 	just build-wasm-thread
-	cargo test --test thread_browser --features "thread router json fs http_server tui_server ssh_tui client_io scene compile testing webdriver" {{ args }} -- --include-ignored
+	cargo test --test thread_browser --features "thread factory router json fs http_server tui_server ssh_tui client_io scene compile testing webdriver" {{ args }} -- --include-ignored
 
 # beet.org's suite in an in-process terminal and on pixels: the counter counting through
 # its scripts, and each kind of page rendering. One case at a time, since

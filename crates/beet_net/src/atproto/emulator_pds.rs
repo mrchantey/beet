@@ -98,6 +98,23 @@ pub struct EmulatorPds {
 	writer: Option<fs_ext::FileLock>,
 }
 
+/// Another process holds the root of an [`EmulatorPds`] as its one writer
+/// ([`EmulatorPds::locked`]).
+#[cfg(feature = "std")]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+	"`{root}` is written by another process{holder}: one process writes a \
+	 package's compiled form at a time, since each write retires the blobs it \
+	 no longer names. Stop it, or run this through it"
+)]
+pub struct PdsHeld {
+	/// The folder held.
+	pub root: SmolStr,
+	/// The holder as the message says it, ie ` (pid 4021)`, empty where it is
+	/// not known.
+	pub holder: SmolStr,
+}
+
 impl EmulatorPds {
 	/// The provider id.
 	pub const ID: &'static str = "emulator";
@@ -142,7 +159,7 @@ impl EmulatorPds {
 	/// directory has none to hold.
 	///
 	/// ## Errors
-	/// Errors naming the holder's pid when another process holds the root.
+	/// Errors with a [`PdsHeld`] when another process holds the root.
 	#[cfg(feature = "std")]
 	pub fn locked(mut self) -> Result<Self> {
 		let Some(root) = self.root.write_dir() else {
@@ -151,18 +168,19 @@ impl EmulatorPds {
 		let path = AbsPath::new(format!("{root}.lock"))?;
 		match fs_ext::try_lock_file(&path)? {
 			Some(lock) => self.writer = Some(lock),
-			None => bevybail!(
-				"`{root}` is written by another process{}: one process writes \
-				 a package's compiled form at a time, since each write retires \
-				 the blobs it no longer names. Stop it, or run this through it",
-				// a holder taking the lock this instant has not written its pid
-				fs_ext::read_to_string(&path)
-					.ok()
-					.map(|pid| pid.trim().to_string())
-					.filter(|pid| !pid.is_empty())
-					.map(|pid| format!(" (pid {pid})"))
-					.unwrap_or_default()
-			),
+			None => {
+				return Err(PdsHeld {
+					root: root.to_string().into(),
+					// a holder taking the lock this instant has not written it
+					holder: fs_ext::read_to_string(&path)
+						.ok()
+						.map(|pid| pid.trim().to_string())
+						.filter(|pid| !pid.is_empty())
+						.map(|pid| format!(" (pid {pid})").into())
+						.unwrap_or_default(),
+				}
+				.into());
+			}
 		}
 		self.xok()
 	}

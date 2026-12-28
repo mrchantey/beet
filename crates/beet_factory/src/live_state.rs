@@ -213,7 +213,7 @@ pub(crate) fn report_live_states(
 pub(crate) fn fetch_live_states(
 	mut commands: Commands,
 	time: Res<Time<Real>>,
-	lists: Query<(), With<LiveSessions>>,
+	lists: Query<(), With<DrawnSessions>>,
 	mut services: Query<(Entity, &RunnerSessions, &mut LiveStates)>,
 ) -> Result {
 	if lists.is_empty() {

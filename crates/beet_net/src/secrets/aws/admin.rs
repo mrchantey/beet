@@ -171,7 +171,7 @@ impl AdminSession {
 	/// of `seconds` bought with a code from the phone, asked for on the
 	/// terminal and kept nowhere. Without a terminal the ask is the error.
 	pub async fn acquire(seconds: i64) -> Result<Self> {
-		if let Ok(SessionState::Live(session)) = Self::read()
+		if let Ok(AdminSessionState::Live(session)) = Self::read()
 			&& session.remaining_secs() >= Self::REUSE_FLOOR
 		{
 			return session.xok();

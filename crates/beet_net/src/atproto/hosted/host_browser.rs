@@ -27,13 +27,10 @@ impl PdsHost {
 	/// How long one stays known.
 	const KNOWN_AGE: Duration = Duration::from_hours(365 * 24);
 
-	/// The name of `cookie`, which over https no page of a name beneath the
-	/// host's, each of them an account's, may set.
-	fn cookie(&self, cookie: &str) -> SmolStr {
-		match self.url().starts_with("https://") {
-			true => format!("__Host-{cookie}").into(),
-			false => cookie.into(),
-		}
+	/// The host's own `cookie`, which over https no page of a name beneath
+	/// it, each of them an account's, may set.
+	fn cookie(&self, cookie: &str) -> OwnCookie {
+		OwnCookie::new(cookie, self.url())
 	}
 
 	/// The text of `cookie` in `parts`.
@@ -42,15 +39,9 @@ impl PdsHost {
 		parts: &'a RequestParts,
 		cookie: &str,
 	) -> Option<&'a str> {
-		let name = self.cookie(cookie);
-		parts
-			.headers
-			.first_raw("cookie")
-			.into_iter()
-			.flat_map(|cookies| cookies.split(';'))
-			.filter_map(|cookie| cookie.trim().split_once('='))
-			.find(|(held, _)| *held == name)
-			.map(|(_, text)| text)
+		let cookie = self.cookie(cookie);
+		let text = cookie.read(&parts.headers).next();
+		text
 	}
 
 	/// The account the browser sending `parts` was signed in to before, and
@@ -115,15 +106,7 @@ impl PdsHost {
 		text: &str,
 		age: Duration,
 	) -> String {
-		let secure = match self.url().starts_with("https://") {
-			true => "; Secure",
-			false => "",
-		};
-		format!(
-			"{}={text}; Path=/; Max-Age={}; HttpOnly; SameSite=Lax{secure}",
-			self.cookie(cookie),
-			age.as_secs()
-		)
+		self.cookie(cookie).set(text, age)
 	}
 
 	/// Sign a browser in as whoever `proven` is, answering each `set-cookie`

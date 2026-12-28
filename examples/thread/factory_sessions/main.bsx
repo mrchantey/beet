@@ -1,0 +1,36 @@
+<!--
+What a browser runs of `factory_sessions.bsx`: a session's window, its thread taken from the
+server that holds it. The list and the decisions are the server's islands, here by name
+alone, and nothing here names a store, an agent or a factory.
+-->
+<Package name="factory-sessions-tab" version="0.1.0"/>
+<CallOnReady {DomServer}>
+	<!-- the window as the server lays it out, the list beside the session -->
+	<Rule class="sessions" display=Flex align-items=Stretch flex-grow=1.0 min-height=Px(0.0)/>
+	<Rule class="session-list" width=Rem(18.0) flex-shrink=0.0 overflow-y=Auto/>
+	<Rule class="session-pane" display=Flex flex-direction=Vertical align-items=Stretch flex-grow=1.0 min-width=Px(0.0) min-height=Px(0.0)/>
+	<Router {Layout(Template("PageShell"))}>
+		<ServerIslands/>
+		<Route path="sessions" {PrefabPage}>
+			<template>
+				<div class="sessions">
+					<nav class="session-list"><ServerIsland name="sessions"/></nav>
+					<div class="session-pane"/>
+				</div>
+			</template>
+		</Route>
+		<Route path="sessions/:runner/:plan" {PrefabPage}>
+			<template>
+				<div class="sessions">
+					<nav class="session-list"><ServerIsland name="sessions"/></nav>
+					<div class="session-pane">
+						<Thread bx:ref="session" {TabWindow}/>
+						<ThreadView {ThreadRef($entity:session)}/>
+						<ServerIsland name="decisions"/>
+						<CreatePostForm {ThreadRef($entity:session)}/>
+					</div>
+				</div>
+			</template>
+		</Route>
+	</Router>
+</CallOnReady>

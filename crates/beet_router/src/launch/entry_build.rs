@@ -416,7 +416,8 @@ pub fn resolve_package_store(
 /// `cache`:
 ///
 /// - a source store the process owns (a directory, memory) compiles into the
-///   PDS it keeps its compiled form in ([`compile_pds`]), through a
+///   PDS it keeps its compiled form in ([`compile_pds`]), or beside another
+///   process writing there one in memory ([`held_pds`]), through a
 ///   [`SourceCompile`] that compiles it again as a source changes;
 /// - a source store it only reads (a bucket, an http mount, a browser's replica
 ///   of one) holds the compiled form its publisher wrote beside the sources,
@@ -467,7 +468,14 @@ impl EntryLink {
 					|| matches!(store.id(), "fs" | "memory" | "replica");
 				let compile = match compiles {
 					true => {
-						let pds = compile_pds(store)?;
+						let pds = match compile_pds(store) {
+							Err(err)
+								if err.downcast_ref::<PdsHeld>().is_some() =>
+							{
+								held_pds(store, entry, err).await?
+							}
+							pds => pds?,
+						};
 						SourceCompile::new(
 							world
 								.with(|world: &mut World| {
@@ -624,6 +632,39 @@ pub fn compile_pds(store: &BlobStore) -> Result<Pds> {
 			.or_else(|refusal| read_only_pds(store, refusal)),
 		false => PackageLoader::local_pds(&BlobStore::temp()).xok(),
 	}
+}
+
+/// The PDS in memory the package of `entry` compiles to in a second process
+/// launching it, `refusal` naming the first, which writes the `.beet/pds/` of
+/// `store`: two editor windows each running an agent of one package. What is
+/// edited in the second's pages is its own, and gone as it ends.
+///
+/// ## Errors
+/// Errors with the `refusal` where the package holds edits saved from a page:
+/// compiled past them, it would show the package without them.
+#[cfg(feature = "compile")]
+async fn held_pds(
+	store: &BlobStore,
+	entry: &FwdPath,
+	refusal: BevyError,
+) -> Result<Pds> {
+	let entry = FwdPath::new(entry.file_name().unwrap_or_default())?;
+	// a package that never compiled has no edits to lose
+	if let Some(name) = CompiledEntries::read(store, &entry).await?
+		&& !PackageLoader::local_pds(store)
+			.package_space(name.as_str())?
+			.list_records(&PatchRecord::COLLECTION)
+			.await?
+			.is_empty()
+	{
+		return Err(refusal);
+	}
+	warn!(
+		"compiling `{}` in memory, so no edit made in this process's pages is \
+		 kept: {refusal}",
+		store.describe()
+	);
+	PackageLoader::local_pds(&BlobStore::temp()).xok()
 }
 
 /// The PDS in memory a `store` this process may only read compiles to, where
@@ -1170,6 +1211,58 @@ mod test {
 		fs_ext::create_dir_all(dir.join(".beet/pds")).unwrap();
 		compiles_in_memory(ErrorKind::ReadOnlyFilesystem).xpect_false();
 		compiles_in_memory(ErrorKind::PermissionDenied).xpect_false();
+	}
+
+	/// A second process launching a package compiles it in memory, unless
+	/// edits saved from a page would then go unseen.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn launches_beside_another_process() {
+		let store = test_package::store(&[("main.bsx", "<Router/>")]).await;
+		let entry = fwd_path!("main.bsx");
+		let held = || {
+			held_pds(
+				&store,
+				&entry,
+				PdsHeld {
+					root: ".beet/pds".into(),
+					holder: " (pid 7)".into(),
+				}
+				.into(),
+			)
+		};
+		// never compiled, then compiled by the first process
+		held().await.xpect_ok();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		load(
+			&mut world,
+			ResolvedEntry::source(store.clone(), entry.clone()),
+		)
+		.await
+		.unwrap();
+		held().await.xpect_ok();
+
+		let name = CompiledEntries::read(&store, &entry)
+			.await
+			.unwrap()
+			.unwrap();
+		PackageLoader::local_pds(&store)
+			.package_space(name.as_str())
+			.unwrap()
+			.put_record(
+				&PatchRecord::COLLECTION,
+				Rkeyed::new(
+					Rkey::parse("saved").unwrap(),
+					AtprotoValue::try_from(value!({ "saved": true })).unwrap(),
+				),
+			)
+			.await
+			.unwrap();
+		held()
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("another process (pid 7)");
 	}
 
 	/// A compile keeps its form in a store this process owns, never in one it

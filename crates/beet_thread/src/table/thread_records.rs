@@ -133,6 +133,62 @@ impl ThreadRecords {
 		self.upsert_quiet(Arc::new(post));
 	}
 
+	/// Post `text` in `thread` as `author`, else its first User actor,
+	/// answering the post.
+	///
+	/// ## Errors
+	///
+	/// Errors where the text says nothing, and as [`Self::author`] does.
+	pub fn post_text(
+		&mut self,
+		thread: ThreadId,
+		author: Option<&ActorId>,
+		text: String,
+	) -> Result<PostId> {
+		if text.trim().is_empty() {
+			bevybail!("a post says something");
+		}
+		let post = AgentPost::new_text(
+			self.author(author)?,
+			thread,
+			text,
+			PostStatus::Completed,
+		);
+		let id = post.id();
+		self.upsert_post(post);
+		id.xok()
+	}
+
+	/// Answer the choice at the post `choice` of `thread` with `option`, as
+	/// `author`, else its first User actor. The first answer stands, a later
+	/// one changing nothing.
+	///
+	/// ## Errors
+	///
+	/// Errors where the post is no choice or does not offer the option, and
+	/// as [`Self::author`] does.
+	pub fn choose(
+		&mut self,
+		thread: ThreadId,
+		author: Option<&ActorId>,
+		choice: PostId,
+		option: SmolStr,
+	) -> Result {
+		if self.chosen(choice).is_some() {
+			return Ok(());
+		}
+		let offered = self
+			.post(choice)
+			.and_then(|post| post.log::<Choice>())
+			.ok_or_else(|| bevyhow!("{choice} is no choice here"))?;
+		if offered.option(&option).is_none() {
+			bevybail!("`{option}` is no option of `{}`", offered.question);
+		}
+		let author = self.author(author)?;
+		self.upsert_post(Chosen { option }.into_post(author, thread, choice)?);
+		Ok(())
+	}
+
 	/// Upsert `post`, a change this window wrote to the store itself, ie an
 	/// edit: window sync carries it and the flush never writes it again.
 	pub(crate) fn upsert_stored(&mut self, post: Post) {

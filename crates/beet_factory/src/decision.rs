@@ -301,7 +301,7 @@ impl OpenReview {
 		let Some(turn) = newest_turn(factory, plan) else {
 			return Ok(None);
 		};
-		if !turn.kind.awaits_reply() {
+		if !turn.kind.is_agents() {
 			return Ok(None);
 		}
 		let review = Self {
@@ -330,12 +330,14 @@ impl OpenReview {
 
 	/// Where its reply is written before it is submitted.
 	pub fn draft(&self) -> PathBuf {
-		self.folder.join(format!("{}-draft.md", self.number + 1))
+		self.folder
+			.join(TurnKind::file(self.number + 1, TurnKind::DRAFT))
 	}
 
 	/// Where its reply is once submitted.
 	pub fn submitted(&self) -> PathBuf {
-		self.folder.join(format!("{}-reply.md", self.number + 1))
+		self.folder
+			.join(TurnKind::file(self.number + 1, TurnKind::Reply.as_str()))
 	}
 
 	/// Whether any decision is answered in the reply so far.
@@ -439,8 +441,10 @@ impl OpenReview {
 /// <SessionDecisions/>
 /// ```
 ///
-/// On a page rendered once, ie an http `GET`, the decisions are read and not
-/// answered.
+/// On a page rendered once, ie an http `GET`, each button posts to the url
+/// space's [`AnswerReview`], which takes the operator alone and answers the
+/// window again. With no such route, or none naming a `:runner`, the
+/// decisions are read and not answered.
 ///
 /// Its page fails on a route with no `:plan`.
 #[derive(Debug, Default, Clone, Copy, Component, Reflect)]
@@ -461,16 +465,38 @@ impl SessionDecisions {
 		let plan = cx.parts().captures().joined("plan").ok_or_else(|| {
 			bevyhow!("`<SessionDecisions/>` sits on a route naming a `:plan`")
 		})?;
+		let answering = Self::answering(world, cx)?;
 		let form = DecisionForm {
 			factory: world.with_state::<Query<&RunnerSessions>, _>(
 				|sessions| RunnerSessions::factory_of(&sessions),
 			)?,
 			plan: plan.into(),
-			live: cx.surface().is_some(),
+			answering,
 			drawn: None,
 		};
 		world.entity_mut(entity).insert(form);
 		DecisionForm::refresh(world, entity)
+	}
+
+	/// How the buttons of the window `cx` asked for answer.
+	fn answering(world: &mut World, cx: &RequestContext) -> Result<Answering> {
+		if cx.surface().is_some() {
+			return Answering::Live.xok();
+		}
+		let action = world
+			.with_state::<(RouteQuery, Query<&AnswerReview>), _>(
+				|(routes, answers)| {
+					AnswerReview::url(&routes, &answers, cx.router())
+				},
+			)?;
+		match (action, cx.parts().captures().joined("runner")) {
+			(Some(action), Some(runner)) => Answering::Post {
+				action,
+				runner: Some(runner.into()),
+			},
+			_ => Answering::ReadOnly,
+		}
+		.xok()
 	}
 }
 
@@ -479,8 +505,8 @@ impl SessionDecisions {
 pub(crate) struct DecisionForm {
 	factory: PathBuf,
 	plan: SmolStr,
-	/// Whether a surface holds it, so its options are buttons.
-	live: bool,
+	/// How its options are answered.
+	answering: Answering,
 	/// The review last drawn.
 	drawn: Option<OpenReview>,
 }
@@ -498,13 +524,11 @@ impl DecisionForm {
 		let mut entity = world.entity_mut(entity);
 		entity.despawn_related::<Children>();
 		if let Some(review) = &review {
-			// a page rendered once has no route to post to, so it reads alone
-			let answering = match form.live {
-				true => Answering::Live,
-				false => Answering::ReadOnly,
-			};
-			let view =
-				ReviewFormView::new(&form.plan, review.clone(), answering);
+			let view = ReviewFormView::new(
+				&form.plan,
+				review.clone(),
+				form.answering.clone(),
+			);
 			entity.with_child(OnSpawn::insert(view.view()));
 		}
 		entity.insert(Self {
@@ -531,7 +555,7 @@ impl DecisionForm {
 				world.get::<Self>(entity).cloned().unwrap_or_else(|| {
 					unreachable!("the ancestor found holds a `DecisionForm`")
 				});
-			if !held.live {
+			if held.answering != Answering::Live {
 				return Ok(());
 			}
 			Answer::from_values(&values)?.write(world, &held.factory)?;
@@ -546,7 +570,7 @@ pub(crate) fn refresh_decisions(world: &mut World) {
 	let forms = world
 		.query::<(Entity, &DecisionForm)>()
 		.iter(world)
-		.filter(|(_, form)| form.live)
+		.filter(|(_, form)| form.answering == Answering::Live)
 		.map(|(entity, _)| entity)
 		.collect::<Vec<_>>();
 	for form in forms {

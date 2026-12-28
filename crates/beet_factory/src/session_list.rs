@@ -10,6 +10,8 @@ use std::path::Path;
 /// one entry serves it to a terminal, over ssh and as a page:
 ///
 /// ```bsx
+/// <ServerIslands/>
+/// <Route path="answer" {AnswerReview}/>
 /// <Route path="sessions" {PrefabPage}>
 ///     <template><SessionWindow/></template>
 /// </Route>
@@ -18,7 +20,7 @@ use std::path::Path;
 ///         <SessionWindow>
 ///             <Thread bx:ref="session" {PageWindow}/>
 ///             <ThreadView {ThreadRef($entity:session)}/>
-///             <SessionDecisions/>
+///             <ServerIsland name="decisions"><SessionDecisions/></ServerIsland>
 ///             <CreatePostForm {ThreadRef($entity:session)}/>
 ///         </SessionWindow>
 ///     </template>
@@ -27,16 +29,24 @@ use std::path::Path;
 ///
 /// Its routes sit in the runtime holding the sessions ([`RunnerSessions`]),
 /// under the store it keeps their threads in, so the thread beside the list
-/// is the one the harness is speaking in. A browser reads the page, and its
-/// tab takes part in the thread ([`ThreadTabs`]) for the operator alone,
-/// signed in by the [`OperatorLogin`] on the router above, since a session
-/// acts as them.
+/// is the one the harness is speaking in. A browser's tab takes part in the
+/// thread ([`ThreadTabs`]) and answers its decisions ([`AnswerReview`]) for
+/// the operator alone, signed in by the [`OperatorLogin`] on the router
+/// above, since a session acts as them.
+///
+/// The list, and the decisions as authored above, are each a
+/// [`ServerIsland`], since a tab runs neither: its own entry places an empty
+/// one of the same name, which the server fills as the page loads, and again
+/// on the next load. `examples/thread/factory_sessions.bsx` is the whole of
+/// both entries.
 #[template]
 pub fn SessionWindow() -> impl Bundle {
 	rsx! {
 		<div {Classes::new([SESSIONS])}>
-			<nav {SessionList}/>
-			<div {Classes::new([SESSION_WINDOW])}><slot/></div>
+			<nav {Classes::new([SESSION_LIST])}>
+				<ServerIsland name="sessions" content={|| rsx! { <SessionList/> }}/>
+			</nav>
+			<div {Classes::new([SESSION_PANE])}><slot/></div>
 		</div>
 	}
 }
@@ -65,7 +75,7 @@ pub struct SessionList;
 
 impl SessionList {
 	fn on_add(entity: &mut EntityCommands) {
-		entity.insert(rsx! { <nav {Classes::new([SESSION_LIST])}/> });
+		entity.insert(rsx! { <div/> });
 		entity.queue(|entity: EntityWorldMut| {
 			Self::draw_requested(entity, Self::draw)
 		});
@@ -73,7 +83,7 @@ impl SessionList {
 
 	/// Draw the list on a page `cx` asked for.
 	fn draw(world: &mut World, entity: Entity, cx: &RequestContext) -> Result {
-		let list = LiveSessions {
+		let list = DrawnSessions {
 			current: cx.current_path().with_leading_slash().into(),
 			drawn: world
 				.with_state::<SessionListing, _>(|listing| listing.read())?,
@@ -118,8 +128,9 @@ pub struct ListedSession {
 	pub plan: SmolStr,
 	/// The runner it works in, ie `r3`.
 	pub runner: SmolStr,
-	/// Where it stands, `None` where no service has said, ie a session
-	/// started in an editor.
+	/// Where it stands, `None` where nothing has said, neither the service
+	/// holding it nor the hooks of an editor's or a cloud session
+	/// ([`LiveStates`]).
 	pub state: Option<SessionState>,
 	/// The machine holding it, `None` for this runtime.
 	pub machine: Option<SmolStr>,
@@ -128,11 +139,16 @@ pub struct ListedSession {
 }
 
 impl ListedSession {
+	/// The site-rooted url of the window of the session of `plan` in `runner`.
+	pub(crate) fn window_url(runner: &str, plan: &str) -> String {
+		format!("/sessions/{runner}/{plan}")
+	}
+
 	/// The window of the session, or a cloud session's own page, `None` where
 	/// another machine holds it.
 	pub fn href(&self) -> Option<String> {
 		match &self.machine {
-			None => format!("/sessions/{}/{}", self.runner, self.plan).xsome(),
+			None => Self::window_url(&self.runner, &self.plan).xsome(),
 			Some(_) => self.live.as_ref()?.page()?.to_string().xsome(),
 		}
 	}
@@ -236,16 +252,17 @@ impl SessionListing<'_, '_> {
 	}
 }
 
-/// A [`SessionList`] on a surface, drawn again as a session's state changes.
+/// What a [`SessionList`] on a surface last drew, drawn again as a session's
+/// state changes.
 #[derive(Debug, Clone, Component)]
-pub(crate) struct LiveSessions {
+pub(crate) struct DrawnSessions {
 	/// The path of the page it is on.
 	current: SmolStr,
 	/// The sessions last drawn.
 	drawn: Vec<ListedSession>,
 }
 
-impl LiveSessions {
+impl DrawnSessions {
 	/// The list as rows, the page's own session marked current.
 	fn view(&self) -> OnSpawn {
 		if self.drawn.is_empty() {
@@ -289,7 +306,7 @@ pub(crate) struct SessionRow(SmolStr);
 pub(crate) fn refresh_session_lists(
 	mut commands: Commands,
 	listing: SessionListing,
-	mut lists: Populated<(Entity, &mut LiveSessions)>,
+	mut lists: Populated<(Entity, &mut DrawnSessions)>,
 	children: Query<&Children>,
 	mut rows: Query<(&SessionRow, &mut Value)>,
 ) -> Result {
@@ -338,6 +355,8 @@ mod test {
 	/// factory's entry declares them.
 	const ENTRY: &str = r#"
 <Router {(Layout(Template("PageShell")), SweepDescendants)}>
+	<ServerIslands/>
+	<Route path="answer" {AnswerReview}/>
 	<Route path="sessions" {PrefabPage}>
 		<template><SessionWindow/></template>
 	</Route>
@@ -346,7 +365,7 @@ mod test {
 			<SessionWindow>
 				<Thread bx:ref="session" {PageWindow}/>
 				<ThreadView {ThreadRef($entity:session)}/>
-				<SessionDecisions/>
+				<ServerIsland name="decisions"><SessionDecisions/></ServerIsland>
 				<CreatePostForm {ThreadRef($entity:session)}/>
 			</SessionWindow>
 		</template>
@@ -428,8 +447,8 @@ mod test {
 
 	/// Two sessions in two runners are listed with their states beside
 	/// another machine's, the one opened shows its thread, and a decision of
-	/// its review answered and submitted by clicks reaches its harness. The
-	/// page rendered once shows the same and offers nothing to press.
+	/// its review answered and submitted by clicks reaches its harness. A
+	/// browser's page shows the same, its answer posted and back at the window.
 	#[beet_core::test]
 	async fn a_session_is_read_and_answered_from_its_window() {
 		let (_temp, factory, runners) = factory();
@@ -625,24 +644,65 @@ mod test {
 			.xnot()
 			.xpect_contains("Send without approving");
 
-		// the same window as a page, with nothing to press
-		app.world_mut()
-			.entity_mut(router)
-			.exchange(
-				Request::get("sessions/r3/chat").with_accept(MediaType::Html),
-			)
+		// the same window as a page, the list and the decisions the server's
+		let mut get = async |path: &str| {
+			app.world_mut()
+				.entity_mut(router)
+				.exchange(Request::get(path).with_accept(MediaType::Html))
+				.await
+				.unwrap_str()
+				.await
+		};
+		get("sessions/r3/chat")
 			.await
-			.unwrap_str()
+			.xpect_contains("done: /plan-execute chat")
+			.xpect_contains("/_server-islands/sessions/r3/chat/sessions")
+			.xpect_contains("/_server-islands/sessions/r3/chat/decisions")
+			.xnot()
+			.xpect_contains("Which word?");
+		get("_server-islands/sessions/r3/chat/sessions")
 			.await
 			.xpect_contains(r#"href="/sessions/r4/tools""#)
 			.xpect_contains("c4 on cloud, stopped, rate limit")
 			.xpect_contains("r3, waiting")
-			.xpect_contains("done: /plan-execute chat")
-			.xpect_contains("Which word?")
-			.xnot()
-			.xpect_contains("<button")
 			.xnot()
 			.xpect_contains("/kiosk");
+		get("_server-islands/sessions/r3/chat/decisions")
+			.await
+			.xpect_contains("Which word?")
+			.xpect_contains(r#"<form method="post" action="/answer""#)
+			.xpect_contains(r#"name="runner" value="r3""#)
+			.xnot()
+			.xpect_contains("?size=");
+		// pressed there, it is answered at the window it was pressed in, a
+		// runner that is no folder's name leading nowhere else
+		for (runner, location) in [
+			("r3", "/sessions/r3/chat"),
+			("..%2F%2Fevil", "/plans/started/chat/reviews/1-words"),
+		] {
+			let response = app
+				.world_mut()
+				.entity_mut(router)
+				.exchange(Operator::stamp(
+					Request::post("/answer")
+						.with_header_raw("sec-fetch-site", "same-origin")
+						.with_content_type(MediaType::FormUrlEncoded)
+						.with_body(format!(
+							"plan=chat&review=1-words&decision=1&option=a&runner={runner}"
+						)),
+				))
+				.await;
+			response.status().xpect_eq(StatusCode::SEE_OTHER);
+			response
+				.headers()
+				.get::<header::Location>()
+				.unwrap()
+				.unwrap()
+				.to_string()
+				.xpect_eq(location);
+		}
+		// the terminal follows the page's answer
+		frame_with(&mut app, surface, "● a)");
 
 		click(&mut app, |world, button| labeled(world, button, "○ b)"));
 		frame_with(&mut app, surface, "● b)").xpect_contains("○ a)");

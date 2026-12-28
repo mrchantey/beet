@@ -794,7 +794,7 @@ pub(crate) fn read_older_on_scroll(
 				window,
 				asker: view,
 				actor: None,
-				intent: ThreadIntent::ReadOlder,
+				request: ThreadRequest::ReadOlder,
 			});
 		}
 	}
@@ -805,7 +805,7 @@ pub(crate) fn read_older_answered(
 	ev: On<ThreadAnswer>,
 	mut commands: Commands,
 ) -> Result {
-	if ev.intent != ThreadIntent::ReadOlder {
+	if ev.request != ThreadRequest::ReadOlder {
 		return Ok(());
 	}
 	commands.entity(ev.window).try_remove::<ReadingOlder>();

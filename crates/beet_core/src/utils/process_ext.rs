@@ -129,3 +129,22 @@ mod test {
 			.xpect_contains("ATEXIT");
 	}
 }
+
+/// The lines of this process's stdin, without their newlines, read on a
+/// thread of its own so the executor is never blocked.
+///
+/// The thread ends as stdin closes, or at the next line once the receiver is
+/// gone. One parked reading cannot be interrupted, and dies with the process.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn stdin_lines() -> async_channel::Receiver<String> {
+	let (sender, lines) = async_channel::unbounded::<String>();
+	std::thread::spawn(move || {
+		for line in std::io::stdin().lines() {
+			let Ok(line) = line else { break };
+			if sender.send_blocking(line).is_err() {
+				break;
+			}
+		}
+	});
+	lines
+}

@@ -46,17 +46,12 @@ pub fn client_ip(headers: &HeaderMap) -> Option<std::net::IpAddr> {
 	}
 }
 
-/// The [`SESSION_COOKIE`] value parsed as a session id, searching every `Cookie`
-/// header line's `key=value` pairs.
+/// The [`SESSION_COOKIE`] value parsed as a session id.
 pub fn session_from_cookies(headers: &HeaderMap) -> Option<Uuid> {
-	headers
-		.get::<header::Cookie>()
-		.and_then(|res| res.ok())?
-		.iter()
-		.flat_map(|line| line.split(';'))
-		.filter_map(|pair| pair.trim().split_once('='))
-		.find(|(key, _)| *key == SESSION_COOKIE)
-		.and_then(|(_, value)| value.parse().ok())
+	OwnCookie::read_named(headers, SESSION_COOKIE)
+		.next()?
+		.parse()
+		.ok()
 }
 
 #[cfg(test)]

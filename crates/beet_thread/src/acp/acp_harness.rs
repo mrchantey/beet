@@ -8,11 +8,13 @@ use agent_client_protocol_schema::v1::CLIENT_METHOD_NAMES;
 use agent_client_protocol_schema::v1::CancelNotification;
 use agent_client_protocol_schema::v1::ContentBlock;
 use agent_client_protocol_schema::v1::ContentChunk;
+use agent_client_protocol_schema::v1::Diff;
 use agent_client_protocol_schema::v1::Error as AcpError;
 use agent_client_protocol_schema::v1::ErrorCode;
 use agent_client_protocol_schema::v1::InitializeRequest;
 use agent_client_protocol_schema::v1::InitializeResponse;
 use agent_client_protocol_schema::v1::LoadSessionRequest;
+use agent_client_protocol_schema::v1::MessageId;
 use agent_client_protocol_schema::v1::NewSessionRequest;
 use agent_client_protocol_schema::v1::NewSessionResponse;
 use agent_client_protocol_schema::v1::PermissionOptionKind;
@@ -29,6 +31,7 @@ use agent_client_protocol_schema::v1::SetSessionModeRequest;
 use agent_client_protocol_schema::v1::StopReason;
 use agent_client_protocol_schema::v1::ToolCallContent;
 use agent_client_protocol_schema::v1::ToolCallStatus;
+use agent_client_protocol_schema::v1::ToolCallUpdateFields;
 use beet_action::prelude::*;
 use beet_core::exports::async_channel;
 use beet_core::exports::futures_lite;
@@ -57,7 +60,10 @@ use std::sync::Mutex;
 /// | `agent_message_chunk` | the agent's text |
 /// | `agent_thought_chunk` | the agent's reasoning |
 /// | `tool_call` | a tool call, never run by beet |
-/// | `tool_call_update`, completed or failed | its output |
+/// | `tool_call_update` | the call's title and arguments as they change, and once completed or failed its output: its text and each diff, else what the tool returned |
+///
+/// A chunk naming another message than the last starts a post of its own,
+/// and a call's update changes only what it names.
 ///
 /// A permission the harness asks is a [`Choice`] put to the thread, its
 /// options the harness's, answered from any window, and refused as the turn
@@ -478,8 +484,9 @@ impl AcpHarnessLink {
 				initialized.protocol_version
 			);
 		}
+		// ACP takes an absolute path alone
 		let cwd = match &harness.cwd {
-			Some(cwd) => std::path::PathBuf::from(cwd.as_str()),
+			Some(cwd) => std::path::absolute(cwd.as_str())?,
 			None => fs_ext::current_dir()?,
 		};
 		let loads = initialized.agent_capabilities.load_session;
@@ -587,9 +594,8 @@ impl AcpHarnessLink {
 	}
 
 	/// Read the harness's lines until it goes or the link drops (`linked`
-	/// closing): hand each answer to the request awaiting it, queue each
-	/// session update for the turn recording it, and answer each request, a
-	/// permission put to the thread as a choice.
+	/// closing): queue each session update for the turn recording it, and
+	/// answer each request, a permission put to the thread as a choice.
 	async fn read(
 		agent: AsyncEntity,
 		lines: async_channel::Receiver<String>,
@@ -599,43 +605,18 @@ impl AcpHarnessLink {
 		asking: AskingTurn,
 	) -> Result {
 		loop {
-			let line = futures_lite::future::or(
-				async { lines.recv().await.ok() },
-				async {
+			let call =
+				futures_lite::future::or(connection.next(&lines), async {
 					linked.recv().await.ok();
 					None
-				},
-			)
-			.await;
-			let Some(line) = line else { break };
-			let line = line.trim();
-			if line.is_empty() {
-				continue;
-			}
-			match AcpMessage::parse(line) {
-				Ok(AcpMessage::Response { id, result }) => {
-					if let Err(err) = connection.receive(id, result) {
-						warn!("{err}");
-					}
-				}
-				Ok(AcpMessage::Notification { method, params })
-					if method == CLIENT_METHOD_NAMES.session_update =>
-				{
-					match params.into_serde::<SessionNotification>() {
-						Ok(update) => {
-							updates.send(update).await.ok();
-						}
-						Err(err) => {
-							warn!("an unreadable session update: {err}")
-						}
-					}
-				}
-				Ok(AcpMessage::Notification { method, .. }) => {
-					debug!(
-						"the harness notified `{method}`, which beet ignores"
-					);
-				}
-				Ok(AcpMessage::Request { id, method, params }) => {
+				})
+				.await;
+			match call {
+				Some(AcpCall {
+					id: Some(id),
+					method,
+					params,
+				}) => {
 					let connection = connection.clone();
 					let turn = asking.lock().unwrap().clone();
 					agent
@@ -647,7 +628,24 @@ impl AcpHarnessLink {
 						})
 						.await?;
 				}
-				Err(err) => warn!("an unreadable ACP message: {err}"),
+				Some(AcpCall { method, params, .. })
+					if method == CLIENT_METHOD_NAMES.session_update =>
+				{
+					match params.into_serde::<SessionNotification>() {
+						Ok(update) => {
+							updates.send(update).await.ok();
+						}
+						Err(err) => {
+							warn!("an unreadable session update: {err}")
+						}
+					}
+				}
+				Some(AcpCall { method, .. }) => {
+					debug!(
+						"the harness notified `{method}`, which beet ignores"
+					);
+				}
+				None => break,
 			}
 		}
 		// the harness or the link has gone: what awaits it never will be
@@ -868,33 +866,134 @@ struct UpdateMapper {
 	open: Option<OpenChunk>,
 	/// How many posts of chunks the turn has made.
 	made: u32,
-	/// The calls not yet answered, whose arguments may still change.
-	calls: Vec<OpenCall>,
+	/// The turn's calls as they now stand, each update a patch of one.
+	calls: Vec<HarnessCall>,
 }
 
-/// A call the harness is still running.
-struct OpenCall {
+/// A call the harness made, as its updates leave it.
+#[derive(Default)]
+struct HarnessCall {
 	id: String,
+	title: String,
 	arguments: String,
+	status: ToolCallStatus,
+	content: Vec<ToolCallContent>,
+	/// What the tool returned, said where its content says nothing.
+	returned: Option<Value>,
 }
 
 /// The post a run of chunks grows.
 struct OpenChunk {
 	key: PostPartialKey,
+	/// The message the harness says it is of, if it says.
+	message: Option<MessageId>,
 	reasoning: bool,
 	text: String,
 }
 
-impl OpenCall {
-	/// The call's post, its arguments as they now stand.
-	fn partial(&self, status: PostStatus) -> PostPartial {
+impl HarnessCall {
+	/// The call's post, its title and arguments as they now stand.
+	fn call(&self, status: PostStatus) -> PostPartial {
 		PostPartial {
-			key: UpdateMapper::call_key(&self.id),
+			key: PostPartialKey::Single {
+				responses_id: format!("call-{}", self.id),
+			},
 			status,
-			content: PartialContent::FunctionCallArgumentsDone(
-				self.arguments.clone(),
-			),
+			content: PartialContent::FunctionCall {
+				name: self.title.clone(),
+				call_id: self.id.clone(),
+				arguments: self.arguments.clone(),
+			},
 		}
+	}
+
+	/// The call's posts: itself, and its output once it has one.
+	fn posts(&self) -> Vec<PostPartial> {
+		let status = match self.is_answered() {
+			true => PostStatus::Completed,
+			false => PostStatus::InProgress,
+		};
+		core::iter::once(self.call(status))
+			.chain(self.answer())
+			.collect()
+	}
+
+	/// The post of the call's output, once it has completed or failed.
+	fn answer(&self) -> Option<PostPartial> {
+		self.is_answered().then(|| PostPartial {
+			key: PostPartialKey::Single {
+				responses_id: format!("output-{}", self.id),
+			},
+			status: match self.status {
+				ToolCallStatus::Failed => PostStatus::Interrupted,
+				_ => PostStatus::Completed,
+			},
+			content: PartialContent::FunctionCallOutput {
+				call_id: self.id.clone(),
+				output: self.output(),
+			},
+		})
+	}
+
+	/// Change what `fields` names, leaving the rest as it stands.
+	fn patch(&mut self, fields: ToolCallUpdateFields) {
+		if let Some(title) = fields.title {
+			self.title = title;
+		}
+		if let Some(raw_input) = &fields.raw_input {
+			self.arguments = UpdateMapper::json(Some(raw_input));
+		}
+		if let Some(status) = fields.status {
+			self.status = status;
+		}
+		if let Some(content) = fields.content {
+			self.content = content;
+		}
+		if let Some(returned) = UpdateMapper::value(fields.raw_output.as_ref())
+		{
+			self.returned = Some(returned);
+		}
+	}
+
+	/// Whether the call has its output.
+	fn is_answered(&self) -> bool {
+		matches!(
+			self.status,
+			ToolCallStatus::Completed | ToolCallStatus::Failed
+		)
+	}
+
+	/// What the call's content says, a text as it is and a diff as the file
+	/// and its lines, else what the tool returned.
+	fn output(&self) -> String {
+		let said = self
+			.content
+			.iter()
+			.filter_map(|content| match content {
+				ToolCallContent::Content(content) => match &content.content {
+					ContentBlock::Text(text) => text.text.clone().xsome(),
+					_ => None,
+				},
+				ToolCallContent::Diff(diff) => Self::diff(diff).xsome(),
+				_ => None,
+			})
+			.collect::<Vec<_>>()
+			.join("\n");
+		match (&self.returned, said.is_empty()) {
+			(Some(Value::Str(returned)), true) => returned.to_string(),
+			(Some(returned), true) => returned.to_json_string(),
+			_ => said,
+		}
+	}
+
+	/// `diff` as its file, then each line taken out and each put in.
+	fn diff(diff: &Diff) -> String {
+		let old = diff.old_text.as_deref().unwrap_or_default().lines();
+		core::iter::once(diff.path.display().to_string())
+			.chain(old.map(|line| format!("- {line}")))
+			.chain(diff.new_text.lines().map(|line| format!("+ {line}")))
+			.collect::<Vec<_>>()
+			.join("\n")
 	}
 }
 
@@ -906,54 +1005,42 @@ impl UpdateMapper {
 			SessionUpdate::AgentThoughtChunk(chunk) => self.chunk(chunk, true),
 			SessionUpdate::ToolCall(call) => {
 				let mut posts = self.finish();
-				let id = call.tool_call_id.0.to_string();
-				let arguments = Self::json(call.raw_input.as_ref());
-				self.calls.retain(|open| open.id != id);
-				self.calls.push(OpenCall {
-					id: id.clone(),
-					arguments: arguments.clone(),
-				});
-				posts.push(PostPartial {
-					key: Self::call_key(&id),
-					status: PostStatus::InProgress,
-					content: PartialContent::FunctionCall {
-						name: call.title,
-						call_id: id,
-						arguments,
-					},
-				});
-				posts.extend(self.answer(
-					&call.tool_call_id.0,
-					call.status,
-					&call.content,
-				));
+				let call = HarnessCall {
+					id: call.tool_call_id.0.to_string(),
+					title: call.title,
+					arguments: Self::json(call.raw_input.as_ref()),
+					status: call.status,
+					content: call.content,
+					returned: Self::value(call.raw_output.as_ref()),
+				};
+				posts.extend(call.posts());
+				self.calls.retain(|made| made.id != call.id);
+				self.calls.push(call);
 				posts
 			}
 			SessionUpdate::ToolCallUpdate(update) => {
-				let mut posts = Vec::new();
-				let id = &update.tool_call_id.0;
-				if let Some(raw_input) = update.fields.raw_input.as_ref()
-					&& let Some(open) =
-						self.calls.iter_mut().find(|open| open.id == **id)
+				let id = &*update.tool_call_id.0;
+				if let Some(call) =
+					self.calls.iter_mut().find(|call| call.id == *id)
 				{
-					open.arguments = Self::json(Some(raw_input));
-					posts.push(open.partial(PostStatus::InProgress));
+					call.patch(update.fields);
+					return call.posts();
 				}
-				if let Some(status) = update.fields.status {
-					posts.extend(self.answer(
-						id,
-						status,
-						update.fields.content.as_deref().unwrap_or_default(),
-					));
-				}
-				posts
+				// a call an earlier turn made, its post that turn's, so its
+				// output alone is recorded here
+				let mut call = HarnessCall {
+					id: id.to_string(),
+					..default()
+				};
+				call.patch(update.fields);
+				call.answer().into_iter().collect()
 			}
 			_ => Vec::new(),
 		}
 	}
 
-	/// The posts `chunk` makes or grows, a chunk of another kind than the
-	/// last starting a post of its own.
+	/// The posts `chunk` makes or grows, a chunk of another kind or message
+	/// than the last starting a post of its own.
 	fn chunk(
 		&mut self,
 		chunk: ContentChunk,
@@ -962,12 +1049,11 @@ impl UpdateMapper {
 		let ContentBlock::Text(text) = chunk.content else {
 			return Vec::new();
 		};
+		let message = chunk.message_id;
 		let mut posts = Vec::new();
-		if self
-			.open
-			.as_ref()
-			.is_some_and(|open| open.reasoning != reasoning)
-		{
+		if self.open.as_ref().is_some_and(|open| {
+			open.reasoning != reasoning || open.message != message
+		}) {
 			posts.extend(self.finish());
 		}
 		let open = match &mut self.open {
@@ -992,6 +1078,7 @@ impl UpdateMapper {
 				}
 				self.open.insert(OpenChunk {
 					key,
+					message,
 					reasoning,
 					text: String::new(),
 				})
@@ -1046,76 +1133,22 @@ impl UpdateMapper {
 		posts.extend(
 			self.calls
 				.drain(..)
-				.map(|call| call.partial(PostStatus::Completed)),
+				.filter(|call| !call.is_answered())
+				.map(|call| call.call(PostStatus::Completed)),
 		);
 		posts
 	}
 
-	/// The call `id` completed and its output, once it has completed or
-	/// failed.
-	fn answer(
-		&mut self,
-		id: &str,
-		status: ToolCallStatus,
-		content: &[ToolCallContent],
-	) -> Vec<PostPartial> {
-		let Some(output) = Self::output(id, status, content) else {
-			return Vec::new();
-		};
-		self.calls
-			.extract_if(.., |call| call.id == id)
-			.map(|call| call.partial(PostStatus::Completed))
-			.chain([output])
-			.collect()
-	}
-
-	/// The output of the call `id`, once it has completed or failed.
-	fn output(
-		id: &str,
-		status: ToolCallStatus,
-		content: &[ToolCallContent],
-	) -> Option<PostPartial> {
-		let status = match status {
-			ToolCallStatus::Completed => PostStatus::Completed,
-			ToolCallStatus::Failed => PostStatus::Interrupted,
-			_ => return None,
-		};
-		let output = content
-			.iter()
-			.filter_map(|content| match content {
-				ToolCallContent::Content(content) => match &content.content {
-					ContentBlock::Text(text) => text.text.clone().xsome(),
-					_ => None,
-				},
-				_ => None,
-			})
-			.collect::<Vec<_>>()
-			.join("\n");
-		PostPartial {
-			key: PostPartialKey::Single {
-				responses_id: format!("output-{id}"),
-			},
-			status,
-			content: PartialContent::FunctionCallOutput {
-				call_id: id.to_string(),
-				output,
-			},
-		}
-		.xsome()
-	}
-
-	/// The key of the call `id`'s post.
-	fn call_key(id: &str) -> PostPartialKey {
-		PostPartialKey::Single {
-			responses_id: format!("call-{id}"),
-		}
-	}
-
 	/// `raw` as a JSON string, an empty object where absent.
 	fn json<T: Serialize>(raw: Option<&T>) -> String {
-		raw.and_then(|raw| Value::from_serde(raw).ok())
+		Self::value(raw)
 			.map(|value| value.to_json_string())
 			.unwrap_or_else(|| "{}".to_string())
+	}
+
+	/// `raw` as a value, where present and readable.
+	fn value<T: Serialize>(raw: Option<&T>) -> Option<Value> {
+		raw.and_then(|raw| Value::from_serde(raw).ok())
 	}
 }
 
@@ -1165,5 +1198,77 @@ mod test {
 			(PostStatus::InProgress, sent.clone()),
 			(PostStatus::Completed, sent),
 		]);
+	}
+
+	/// The output `updates` leave the call `one` with.
+	fn output(updates: &[&str]) -> String {
+		map(updates)
+			.into_iter()
+			.last()
+			.map(|(_, output)| output)
+			.unwrap()
+	}
+
+	/// REGRESSION: an update names only what changed, and an output sent
+	/// before the bare status completing its call was recorded as empty.
+	#[beet_core::test]
+	fn an_output_sent_before_its_call_completes_is_kept() {
+		let call = r#"{"sessionUpdate": "tool_call", "toolCallId": "one", "title": "read"}"#;
+		let content = r#"{"sessionUpdate": "tool_call_update", "toolCallId": "one", "content": [{"type": "content", "content": {"type": "text", "text": "the notes"}}]}"#;
+		let completed = r#"{"sessionUpdate": "tool_call_update", "toolCallId": "one", "status": "completed"}"#;
+		output(&[call, content, completed]).xpect_eq("the notes");
+		// and one sent after it
+		output(&[call, completed, content]).xpect_eq("the notes");
+	}
+
+	/// An edit is said as its lines, and a call with no content as what its
+	/// tool returned.
+	#[beet_core::test]
+	fn an_output_is_a_diff_or_what_was_returned() {
+		let diff = r#"{"sessionUpdate": "tool_call", "toolCallId": "one", "title": "edit", "status": "completed", "content": [{"type": "diff", "path": "notes.md", "oldText": "beets", "newText": "beets\nand leeks"}]}"#;
+		output(&[diff]).xpect_eq("notes.md\n- beets\n+ beets\n+ and leeks");
+		let returned = r#"{"sessionUpdate": "tool_call", "toolCallId": "one", "title": "count", "status": "completed", "rawOutput": {"beets": 3}}"#;
+		output(&[returned]).xpect_eq(r#"{"beets":3}"#);
+	}
+
+	/// A call is named by the last title it was given.
+	#[beet_core::test]
+	fn a_call_takes_a_later_title() {
+		let mut mapper = UpdateMapper::default();
+		mapper.map(
+			json_ext::from_str(
+				r#"{"sessionUpdate": "tool_call", "toolCallId": "one", "title": "read"}"#,
+			)
+			.unwrap(),
+		);
+		let posts = mapper.map(json_ext::from_str(r#"{"sessionUpdate": "tool_call_update", "toolCallId": "one", "title": "read notes.md"}"#).unwrap());
+		posts
+			.into_iter()
+			.any(|post| {
+				matches!(post.content, PartialContent::FunctionCall { name, .. } if name == "read notes.md")
+			})
+			.xpect_true();
+	}
+
+	/// Two messages back to back are two posts, and chunks of one message
+	/// are one.
+	#[beet_core::test]
+	fn each_message_is_a_post() {
+		let mut mapper = UpdateMapper::default();
+		let mut said = Vec::new();
+		for (message, text) in [("a", "one "), ("a", "beet"), ("b", "leeks")] {
+			let update = format!(
+				r#"{{"sessionUpdate": "agent_message_chunk", "messageId": "{message}", "content": {{"type": "text", "text": "{text}"}}}}"#
+			);
+			said.extend(mapper.map(json_ext::from_str(&update).unwrap()));
+		}
+		said.extend(mapper.end());
+		said.into_iter()
+			.filter_map(|post| match post.content {
+				PartialContent::TextDone { text, .. } => text.xsome(),
+				_ => None,
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["one beet".to_string(), "leeks".to_string()]);
 	}
 }

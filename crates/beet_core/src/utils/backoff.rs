@@ -111,6 +111,27 @@ impl Backoff {
 		}
 	}
 
+	/// The wait after the 0-based `attempt`, without jitter, for a caller that
+	/// keeps its own time, ie one retrying across a restart.
+	///
+	/// ```rust
+	/// # use beet_core::prelude::*;
+	/// # use std::time::Duration;
+	///
+	/// let backoff = Backoff::new(5, Duration::from_secs(60), Duration::from_secs(300));
+	/// assert_eq!(backoff.wait(0), Duration::from_secs(60));
+	/// assert_eq!(backoff.wait(1), Duration::from_secs(120));
+	/// assert_eq!(backoff.wait(9), Duration::from_secs(300));
+	/// ```
+	pub fn wait(&self, attempt: u32) -> Duration {
+		self.exponential(attempt).clamp(self.min, self.max)
+	}
+
+	/// The wait after the 0-based `attempt`, before its bounds.
+	fn exponential(&self, attempt: u32) -> Duration {
+		self.min.saturating_mul(self.factor.saturating_pow(attempt))
+	}
+
 	/// Get the min duration
 	pub fn min(&self) -> &Duration { &self.min }
 
@@ -472,9 +493,7 @@ impl iter::Iterator for BackoffIter {
 			});
 		}
 
-		// Create exponential duration.
-		let exponent = self.inner.factor.saturating_pow(attempt_index);
-		let mut duration = self.inner.min.saturating_mul(exponent);
+		let mut duration = self.inner.exponential(attempt_index);
 
 		// Increment the attempts counter.
 		self.attempts = self.attempts.saturating_add(1);

@@ -17,7 +17,7 @@ use beet_net::sockets::Message;
 /// ([`PageHost::open_unpainted`]), for as long as the tab is connected, so the
 /// page's window decides the thread and its composer the actor. The tab is
 /// sent the window's posts as shown, a reply as it grows, the next once it has
-/// drawn the last, and asks what a person there asks ([`ThreadIntent`]).
+/// drawn the last, and asks what a person there asks ([`ThreadRequest`]).
 ///
 /// ```bsx
 /// <Route path="chat" {(PrefabPage, MountThreadStore{path:"chat"}, ThreadTabs)}>
@@ -35,26 +35,34 @@ pub struct ThreadTabs {
 #[reflect(Default)]
 pub enum TabAdmits {
 	/// The person running the process, by the [`OperatorLogin`] above the
-	/// route, asked again at each thing they ask, so signing out ends an open
-	/// tab.
+	/// route, asked again at each thing they ask or are sent, so signing out
+	/// ends an open tab.
 	#[default]
 	Operator,
-	/// Anyone on this machine, by its own name ([`SameOrigin::is_loopback`]).
+	/// Anyone on this machine, by where they connect from
+	/// ([`PeerAddr::is_local`]) and its own name ([`SameOrigin::is_loopback`]),
+	/// so neither a tunnel to it nor another site's name for it.
 	Local,
 }
 
 impl TabAdmits {
-	/// Refuse a `client` of a route declaring this.
-	async fn check(
+	/// Refuse a `client` of a route declaring this, `logins` finding the
+	/// login above it.
+	fn check(
 		self,
-		world: &AsyncWorld,
+		logins: &AncestorQuery<&OperatorLogin>,
 		client: &ClientIoClient,
 	) -> Result {
 		let admitted = match self {
-			Self::Operator => OperatorLogin::of(&world.entity(client.route))
-				.await?
+			Self::Operator => logins
+				.get(client.route)
+				.map_err(|_| {
+					bevyhow!("no `OperatorLogin` is declared above this route")
+				})?
 				.knows(&client.request)?,
-			Self::Local => SameOrigin::is_loopback(&client.request),
+			Self::Local => {
+				client.is_local && SameOrigin::is_loopback(&client.request)
+			}
 		};
 		match (admitted, self) {
 			(true, _) => Ok(()),
@@ -140,8 +148,14 @@ impl ServedTab {
 			.await
 			.map_err(|_| bevyhow!("the page at `{path}` takes no tabs"))?
 			.admits;
-		admits.check(world, &client).await?;
 		let (parent, route) = (socket.id(), client.route);
+		world
+			.with(move |world: &mut World| {
+				world.with_state::<AncestorQuery<&OperatorLogin>, _>(|logins| {
+					admits.check(&logins, &client)
+				})
+			})
+			.await?;
 		let surface = world
 			.with(move |world: &mut World| -> Result<Entity> {
 				let router = world
@@ -215,23 +229,33 @@ impl ServedTab {
 
 /// System: send each tab what changed in its window since it was last sent
 /// some, once it has drawn that, so a slow one is owed one message however
-/// long the reply.
+/// long the reply. Whoever the tab is is judged again first, so one signed
+/// out is sent nothing and closed.
 pub(super) fn send_tab_posts(
-	mut tabs: Query<(Entity, &mut ServedTab)>,
+	mut tabs: Query<(Entity, &mut ServedTab, &ClientIoClient)>,
 	windows: Query<(&Thread, &ThreadRecords)>,
+	logins: AncestorQuery<&OperatorLogin>,
 	mut commands: Commands,
 ) -> Result {
-	for (socket, mut tab) in tabs.iter_mut() {
-		let Ok((thread, records)) = windows.get(tab.window) else {
-			// its page went, ie the entry reloaded: closed, it joins afresh
+	for (socket, mut tab, client) in tabs.iter_mut() {
+		let mut close = || {
 			commands
 				.entity(socket)
 				.remove::<ServedTab>()
 				.trigger_target(MessageSend(Message::Close(None)));
+		};
+		let Ok((thread, records)) = windows.get(tab.window) else {
+			// its page went, ie the entry reloaded: closed, it joins afresh
+			close();
 			continue;
 		};
 		let revision = records.revision();
 		if tab.drawing || tab.sent == Some(revision) {
+			continue;
+		}
+		if let Err(err) = tab.admits.check(&logins, client) {
+			debug!("a tab is closed: {err}");
+			close();
 			continue;
 		}
 		let posts = ThreadPosts::since(thread.id(), records, tab.sent);
@@ -257,65 +281,53 @@ pub(super) fn tab_asked(
 	ev: On<TabAsk>,
 	tabs: Query<(&ServedTab, &ClientIoClient)>,
 	composers: Query<&CreatePostForm>,
-	mut commands: AsyncCommands,
+	logins: AncestorQuery<&OperatorLogin>,
+	mut commands: Commands,
 ) -> Result {
 	let socket = ev.target();
-	let TabAsk { number, intent } = ev.event().clone();
+	let TabAsk { number, request } = ev.event().clone();
 	let Ok((tab, client)) = tabs.get(socket) else {
+		commands.entity(socket).trigger_target(ClientIoSend::new(
+			&TabAnswer {
+				number,
+				refused: Some("this tab has joined no thread".into()),
+			},
+		)?);
+		return Ok(());
+	};
+	if let Err(err) = tab.admits.check(&logins, client) {
 		commands
-			.commands
 			.entity(socket)
 			.trigger_target(ClientIoSend::new(&TabAnswer {
 				number,
-				refused: Some("this tab has joined no thread".into()),
-			})?);
+				refused: Some(err.to_string()),
+			})?)
+			.remove::<ServedTab>()
+			.trigger_target(MessageSend(Message::Close(None)));
 		return Ok(());
-	};
-	let (admits, window, client) = (tab.admits, tab.window, client.clone());
+	}
+	let window = tab.window;
 	let actor = tab
 		.composer
 		.and_then(|composer| composers.get(composer).ok())
 		.map(|composer| composer.actor.clone());
-	commands.run(async move |world: AsyncWorld| -> Result {
-		let entity = world.entity(socket);
-		if let Err(err) = admits.check(&world, &client).await {
-			let refused = Some(err.to_string());
-			entity
-				.trigger_target(ClientIoSend::new(&TabAnswer {
-					number,
-					refused,
-				})?)
-				.await
-				.ok();
-			entity
-				.trigger_target(MessageSend(Message::Close(None)))
-				.await
-				.ok();
-			return Ok(());
+	commands.queue(move |world: &mut World| {
+		if world.get_entity(socket).is_err() {
+			return;
 		}
-		world
-			.with(move |world: &mut World| -> Result {
-				if world.get_entity(socket).is_err() {
-					return Ok(());
-				}
-				let asker =
-					world.spawn((ChildOf(socket), AskedByTab(number))).id();
-				let ask = AskThread {
-					window,
-					asker,
-					actor: actor.clone().flatten(),
-					intent,
-				};
-				// a page that draws no composer offers nothing to write
-				match actor.is_some() || ask.intent == ThreadIntent::ReadOlder {
-					true => world.trigger(ask),
-					false => world.trigger(
-						ask.answer(Err(bevyhow!("this page takes no posts"))),
-					),
-				}
-				Ok(())
-			})
-			.await
+		let asker = world.spawn((ChildOf(socket), AskedByTab(number))).id();
+		let ask = AskThread {
+			window,
+			asker,
+			actor: actor.clone().flatten(),
+			request,
+		};
+		// a page that draws no composer offers nothing to write
+		match actor.is_some() || ask.request == ThreadRequest::ReadOlder {
+			true => world.trigger(ask),
+			false => world
+				.trigger(ask.answer(Err(bevyhow!("this page takes no posts")))),
+		}
 	});
 	Ok(())
 }
@@ -479,7 +491,11 @@ mod test {
 			let world = self.app.world_mut();
 			let channel = world.spawn(ClientIo).id();
 			let client = world
-				.spawn((ChildOf(channel), ClientIoClient { request, route }))
+				.spawn((ChildOf(channel), ClientIoClient {
+					request,
+					is_local: true,
+					route,
+				}))
 				.id();
 			let frames = Store::<Vec<String>>::default();
 			let heard = Store::new(true);
@@ -539,16 +555,16 @@ mod test {
 			form
 		}
 
-		/// What the server answers `intent`, sent by `tab` with no composer.
+		/// What the server answers `request`, sent by `tab` with no composer.
 		async fn asked(
 			&mut self,
 			tab: &Tab,
-			intent: ThreadIntent,
+			request: ThreadRequest,
 		) -> Option<String> {
 			let before = tab.frames.get().len();
 			let ask = ClientIoSend::new(&TabAsk {
 				number: 7_000,
-				intent,
+				request,
 			})
 			.unwrap();
 			self.app
@@ -671,10 +687,10 @@ mod test {
 				.id()
 		};
 		let (secret, mistake) = (id(&tabs, "a secret"), id(&tabs, "a mistake"));
-		tabs.asked(&first, ThreadIntent::Delete { post: secret })
+		tabs.asked(&first, ThreadRequest::Delete { post: secret })
 			.await
 			.xpect_none();
-		tabs.asked(&first, ThreadIntent::Edit {
+		tabs.asked(&first, ThreadRequest::Edit {
 			post: mistake,
 			text: "corrected".into(),
 		})
@@ -711,36 +727,36 @@ mod test {
 			.find(|post| post.text() == Some("mine"))
 			.unwrap()
 			.id();
-		for (intent, why) in [
+		for (request, why) in [
 			(
-				ThreadIntent::Edit {
+				ThreadRequest::Edit {
 					post,
 					text: "yours".into(),
 				},
 				"only its author",
 			),
-			(ThreadIntent::Delete { post }, "only its author"),
+			(ThreadRequest::Delete { post }, "only its author"),
 			(
-				ThreadIntent::Choose {
+				ThreadRequest::Choose {
 					choice: post,
 					option: "allow_once".into(),
 				},
 				"is no choice",
 			),
-			(ThreadIntent::Post { text: " ".into() }, "says something"),
+			(ThreadRequest::Post { text: " ".into() }, "says something"),
 			(
-				ThreadIntent::Post {
-					text: "long".repeat(ThreadIntent::MAX_TEXT),
+				ThreadRequest::Post {
+					text: "long".repeat(ThreadRequest::MAX_TEXT),
 				},
 				"at most 64 KB",
 			),
 		] {
-			tabs.asked(&bob, intent).await.unwrap().xpect_contains(why);
+			tabs.asked(&bob, request).await.unwrap().xpect_contains(why);
 		}
 		records(&tabs).xpect_eq(before);
 		// a refusal is shown beneath the composer, which keeps the text
 		let form =
-			tabs.submit(bob.window, &"long".repeat(ThreadIntent::MAX_TEXT));
+			tabs.submit(bob.window, &"long".repeat(ThreadRequest::MAX_TEXT));
 		pump_until_yielding(&mut tabs.app, "refused", |world| {
 			world
 				.query_filtered::<&ChildOf, With<ComposerRefusal>>()
@@ -811,12 +827,57 @@ mod test {
 			.await
 			.status()
 			.xpect_eq(StatusCode::OK);
-		tabs.asked(&known, ThreadIntent::Post {
+		tabs.asked(&known, ThreadRequest::Post {
 			text: "signed out".into(),
 		})
 		.await
 		.unwrap()
 		.xpect_contains("not signed in");
+	}
+
+	/// REGRESSION: a tab signed out went on receiving its thread until it next
+	/// asked something, and one tunneled from elsewhere to a page for this
+	/// machine alone was admitted by the `Host` it sent.
+	#[beet_core::test]
+	async fn a_tab_no_longer_admitted_hears_nothing() {
+		let mut tabs = Tabs::new().await;
+		let tab = tabs.open("ann").await;
+		let bob = tabs.open("bob").await;
+		tabs.submit(bob.window, "before");
+		tabs.shows(&tab, "before").await;
+		let client = tab.client;
+		tabs.app
+			.world_mut()
+			.get_mut::<ClientIoClient>(client)
+			.unwrap()
+			.is_local = false;
+		tabs.submit(bob.window, "after");
+		tabs.shows(&bob, "after").await;
+		pump_until_yielding(&mut tabs.app, "closed", |world| {
+			world.get::<ServedTab>(client).is_none()
+		})
+		.await;
+		tab.frames.get().join("\n").contains("after").xpect_false();
+	}
+
+	/// REGRESSION: a composer submitted again before the server answered
+	/// posted its text twice.
+	#[beet_core::test]
+	async fn a_repeated_submit_posts_once() {
+		let mut tabs = Tabs::new().await;
+		let tab = tabs.open("ann").await;
+		tabs.submit(tab.window, "once");
+		tabs.submit(tab.window, "once");
+		tabs.submit(tab.window, "another");
+		tabs.shows(&tab, "another").await;
+		window_texts(tabs.app.world(), tab.window)
+			.xpect_eq(["once", "another"].map(String::from).to_vec());
+		// answered, the same words are said again
+		tabs.submit(tab.window, "once");
+		pump_until_yielding(&mut tabs.app, "said again", |world| {
+			window_texts(world, tab.window).len() == 3
+		})
+		.await;
 	}
 
 	impl Tabs {
@@ -827,7 +888,7 @@ mod test {
 				world.get::<ServedTab>(client).is_some()
 			})
 			.await;
-			self.asked(tab, ThreadIntent::Post { text: text.into() })
+			self.asked(tab, ThreadRequest::Post { text: text.into() })
 				.await
 				.xpect_none();
 			self.shows(tab, text).await;

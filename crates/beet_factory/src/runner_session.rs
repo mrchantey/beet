@@ -493,14 +493,6 @@ impl RunnerSession {
 	}
 }
 
-/// Whether the plan `plan` under `factory` has a review whose latest turn
-/// is a summary or question with its draft open, so its reply is the
-/// operator's.
-fn awaits_reply(factory: &Path, plan: &str) -> bool {
-	newest_turn(factory, plan)
-		.is_some_and(|turn| turn.kind.awaits_reply() && turn.draft)
-}
-
 /// A turn of a plan's review, as its files stand.
 pub(crate) struct TurnFile {
 	/// The turn's file.
@@ -516,6 +508,10 @@ pub(crate) struct TurnFile {
 impl TurnFile {
 	/// The review's folder.
 	pub fn folder(&self) -> &Path { self.path.parent().unwrap_or(&self.path) }
+
+	/// Whether it is the agent's with the draft of its reply open, so the
+	/// session waits on the operator ([`SessionState::Waiting`]).
+	fn is_waiting(&self) -> bool { self.kind.is_agents() && self.draft }
 }
 
 /// The last turn of the plan's newest review, the one a turn was written in
@@ -534,15 +530,12 @@ pub(crate) fn newest_turn(factory: &Path, plan: &str) -> Option<TurnFile> {
 				let Some((number, word)) = path
 					.file_name()
 					.and_then(|name| name.to_str())
-					.and_then(|name| name.strip_suffix(".md"))
-					.and_then(|name| name.split_once('-'))
-					.and_then(|(number, word)| {
-						(number.parse::<u32>().ok()?, word.to_string()).xsome()
-					})
+					.and_then(TurnKind::split_file)
+					.map(|(number, word)| (number, word.to_string()))
 				else {
 					continue;
 				};
-				if word == "draft" {
+				if word == TurnKind::DRAFT {
 					drafts.push(number);
 					continue;
 				}
@@ -604,7 +597,8 @@ pub(crate) fn tend_sessions(world: &mut World) {
 			continue;
 		};
 		let state = RunnerSession::read_state(world, entity, || {
-			awaits_reply(&factory, &session.plan)
+			newest_turn(&factory, &session.plan)
+				.is_some_and(|turn| turn.is_waiting())
 		});
 		let is_over =
 			!matches!(state, SessionState::Running | SessionState::Asking);
@@ -660,20 +654,7 @@ pub(crate) fn refresh_factories(world: &mut World) {
 		})
 		.collect::<std::collections::BTreeSet<_>>();
 	for factory in factories {
-		let sync = factory.join(".agents/scripts/factory-sync.sh");
-		if !sync.exists() {
-			continue;
-		}
-		world.run_async(async move |_| -> Result {
-			ChildProcess::new(sync.to_string_lossy().to_string())
-				.with_args([
-					"-C".to_string(),
-					factory.to_string_lossy().to_string(),
-				])
-				.run_async()
-				.await?;
-			Ok(())
-		});
+		run_sync(world, &factory, Vec::new());
 	}
 }
 
@@ -703,9 +684,7 @@ impl SessionRetry {
 
 	/// The wait after `attempts` prompts.
 	pub fn wait(attempts: u32) -> Duration {
-		Self::FIRST
-			.saturating_mul(2u32.saturating_pow(attempts))
-			.min(Self::LONGEST)
+		Backoff::new(u32::MAX, Self::FIRST, Self::LONGEST).wait(attempts)
 	}
 }
 
@@ -809,20 +788,25 @@ pub(crate) fn sync_factory(
 	message: String,
 	path: PathBuf,
 ) {
+	run_sync(world, &factory, vec![
+		"-m".into(),
+		message,
+		"--".into(),
+		path.to_string_lossy().to_string(),
+	]);
+}
+
+/// Run the sync of `factory` with `args`, in a task, one with none refreshing
+/// it alone. A factory without the script syncs nothing.
+fn run_sync(world: &mut World, factory: &Path, args: Vec<String>) {
 	let sync = factory.join(".agents/scripts/factory-sync.sh");
 	if !sync.exists() {
 		return;
 	}
+	let folder = ["-C".to_string(), factory.to_string_lossy().to_string()];
 	world.run_async(async move |_| -> Result {
 		ChildProcess::new(sync.to_string_lossy().to_string())
-			.with_args([
-				"-C".to_string(),
-				factory.to_string_lossy().to_string(),
-				"-m".to_string(),
-				message,
-				"--".to_string(),
-				path.to_string_lossy().to_string(),
-			])
+			.with_args(folder.into_iter().chain(args))
 			.run_async()
 			.await?;
 		Ok(())

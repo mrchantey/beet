@@ -122,6 +122,9 @@ pub struct ThreadEntryParams {
 	/// `<thread id>/<post id>`, which the mount's store must hold
 	/// ([`Thread::branch_of`]).
 	pub branch_of: Option<PostRef>,
+	/// The directory the work is in, which a thread the entry creates records
+	/// as [`Thread::directory`].
+	pub directory: Option<SmolStr>,
 }
 
 /// One request entering a thread: the request's parts, which fill the
@@ -398,6 +401,7 @@ impl ThreadEntry {
 	#[cfg(feature = "action")]
 	fn create(&self, mut fresh: Thread) -> Thread {
 		fresh.set_spawned_by(self.params.spawned_by.clone());
+		fresh.set_directory(self.params.directory.clone());
 		fresh.set_branch_of(self.params.branch_of.clone());
 		fresh
 	}

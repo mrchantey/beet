@@ -50,6 +50,9 @@ pub struct Thread {
 	/// The last post of the seed this thread opened with.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	seed: Option<PostId>,
+	/// The directory its work is in, as whoever opened it named it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	directory: Option<SmolStr>,
 }
 
 impl Default for Thread {
@@ -74,6 +77,7 @@ impl Thread {
 			spawned_by: None,
 			branch_of: None,
 			seed: None,
+			directory: None,
 		}
 	}
 
@@ -113,6 +117,13 @@ impl Thread {
 	/// root's.
 	pub fn seed(&self) -> Option<PostId> { self.seed }
 	pub fn set_seed(&mut self, seed: Option<PostId>) { self.seed = seed; }
+
+	/// The directory the thread's work is in, ie an editor's project, `None`
+	/// where whoever opened it named none.
+	pub fn directory(&self) -> Option<&SmolStr> { self.directory.as_ref() }
+	pub fn set_directory(&mut self, directory: Option<SmolStr>) {
+		self.directory = directory;
+	}
 }
 
 #[cfg(test)]

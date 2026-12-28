@@ -27,15 +27,16 @@ impl PresentActors {
 }
 
 /// Marks a thread another runtime holds, shown here from what that sends
-/// (`TabWindow`): like an [`OpenedThread`] it is no window, so window sync
-/// passes it by and nothing here is written for it.
+/// (`TabWindow`): a window onto a store in that runtime, not onto one here, so
+/// as with an [`OpenedThread`] window sync passes it by and nothing here is
+/// written for it.
 #[derive(Debug, Default, Clone, Copy, Component)]
 pub struct RemoteThread;
 
 /// The windows of the world, found by the id of the stored thread they are
 /// open onto, never by walking from one window to another. An opened thread
-/// ([`OpenedThread`]) is no window, nor is a [`RemoteThread`], so neither is
-/// found here.
+/// ([`OpenedThread`]) is no window, and a [`RemoteThread`] is one onto another
+/// runtime's store, so neither is found here.
 #[derive(SystemParam)]
 pub struct ThreadWindows<'w, 's> {
 	windows: Query<

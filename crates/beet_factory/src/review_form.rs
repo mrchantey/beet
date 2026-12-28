@@ -8,6 +8,7 @@
 //! flowchart TD
 //!     page["a review's page, ReviewForm"] -->|POST| route["AnswerReview, the operator only"]
 //!     window["a session's window, SessionDecisions"] -->|Submit| answer
+//!     tab["a session's window in a browser, SessionDecisions"] -->|POST| route
 //!     route --> answer["Answer::write"]
 //!     answer --> check{"a started plan, its open review, an option it offers"}
 //!     check -->|no| refused["404, 409 or 400"]
@@ -49,14 +50,7 @@ pub fn ReviewForm(
 	let Some(page) = ReviewPage::parse(&cx.current_path().to_string()) else {
 		return rsx! {}.xok();
 	};
-	let (_, tree) = routes.resolve_tree(cx.router())?;
-	let Some(action) = tree
-		.flatten_nodes()
-		.into_iter()
-		.find(|node| answers.contains(node.entity))
-		.map(|node| {
-			format!("/{}", node.path.to_string().trim_start_matches('/'))
-		})
+	let Some(action) = AnswerReview::url(&routes, &answers, cx.router())?
 	else {
 		return rsx! {}.xok();
 	};
@@ -69,15 +63,19 @@ pub fn ReviewForm(
 		.params()
 		.get("size")
 		.and_then(DecisionSize::parse);
-	ReviewFormView::new(&page.plan, review, Answering::Post(action))
+	let answering = Answering::Post {
+		action,
+		runner: None,
+	};
+	ReviewFormView::new(&page.plan, review, answering)
 		.with_size(size)
 		.view()
 		.xok()
 }
 
 /// The route a [`ReviewForm`] posts to, writing the reply of a started
-/// plan's open review ([`Answer`]), then answering `303` to the review's
-/// page. Takes a `POST` alone.
+/// plan's open review ([`Answer`]), then answering `303` to the page it was
+/// pressed on, the review's or a session's window. Takes a `POST` alone.
 ///
 /// ```bsx
 /// <Route path="answer" {AnswerReview}/>
@@ -116,6 +114,9 @@ pub async fn AnswerReview(
 	/// Submit the reply as it is.
 	#[param]
 	send: bool,
+	/// The runner whose session's window it is pressed in, answered there.
+	#[param]
+	runner: Option<SmolStr>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let answer = Answer {
@@ -134,12 +135,36 @@ pub async fn AnswerReview(
 					AnswerReview::factory(&sessions)
 				})?;
 			let page = answer.write(world, &factory)?;
-			Response::see_other(page.url()).xok()
+			match runner {
+				Some(runner) if is_folder_name(&runner) => {
+					ListedSession::window_url(&runner, &page.plan)
+				}
+				_ => page.url(),
+			}
+			.xmap(Response::see_other)
+			.xok()
 		})
 		.await
 }
 
 impl AnswerReview {
+	/// The site-rooted url of the route declaring this among those of
+	/// `router`, `None` where none does.
+	pub(crate) fn url(
+		routes: &RouteQuery,
+		answers: &Query<&Self>,
+		router: Entity,
+	) -> Result<Option<String>> {
+		let (_, tree) = routes.resolve_tree(router)?;
+		tree.flatten_nodes()
+			.into_iter()
+			.find(|node| answers.contains(node.entity))
+			.map(|node| {
+				format!("/{}", node.path.to_string().trim_start_matches('/'))
+			})
+			.xok()
+	}
+
 	/// The factory a runtime answers in: its [`RunnerSessions`]' folder, else
 	/// the process's own.
 	fn factory(sessions: &Query<&RunnerSessions>) -> Result<PathBuf> {
@@ -322,12 +347,7 @@ impl ReviewPage {
 	/// Errors with a `404` [`HttpError`] where `plan` names no started plan's
 	/// folder, ie a path of its own, and where a turn does not read.
 	fn open_review(&self, factory: &Path) -> Result<Option<OpenReview>> {
-		let is_name = !self.plan.starts_with('.')
-			&& !self.plan.is_empty()
-			&& self.plan.chars().all(|char| {
-				char.is_ascii_alphanumeric() || matches!(char, '-' | '_' | '.')
-			});
-		if !is_name
+		if !is_folder_name(&self.plan)
 			|| !factory
 				.join("plans/started")
 				.join(self.plan.as_str())
@@ -345,11 +365,26 @@ impl ReviewPage {
 	}
 }
 
+/// Whether `name` is one folder's, so a path holding it leads nowhere else.
+fn is_folder_name(name: &str) -> bool {
+	!name.starts_with('.')
+		&& !name.is_empty()
+		&& name.chars().all(|char| {
+			char.is_ascii_alphanumeric() || matches!(char, '-' | '_' | '.')
+		})
+}
+
 /// How a [`ReviewFormView`]'s buttons answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Answering {
-	/// Its forms post to this url, a page's.
-	Post(String),
+	/// Its forms post, a page's.
+	Post {
+		/// The url of the [`AnswerReview`] they post to.
+		action: String,
+		/// The runner whose session's window they are in, `None` on the
+		/// review's own page.
+		runner: Option<SmolStr>,
+	},
 	/// Its forms submit where they are drawn, a surface's.
 	Live,
 	/// It has nothing to press, a page with no route to post to.
@@ -404,7 +439,8 @@ impl ReviewFormView {
 			.collect::<Vec<_>>();
 		// a window has no url to filter by
 		let filter =
-			matches!(self.answering, Answering::Post(_)).then(|| self.filter());
+			matches!(self.answering, Answering::Post { runner: None, .. })
+				.then(|| self.filter());
 		let approval =
 			(self.answering != Answering::ReadOnly).then(|| self.approval());
 		let title = format!("{} asks", self.review.name());
@@ -454,10 +490,14 @@ impl ReviewFormView {
 		};
 		let fields = OnSpawn::insert(fields);
 		match &self.answering {
-			Answering::Post(action) => {
+			Answering::Post { action, runner } => {
 				let action = action.clone();
+				let runner = runner.as_ref().map(|runner| {
+					let runner = runner.to_string();
+					rsx! { <input type="hidden" name="runner" value=runner/> }
+				});
 				OnSpawn::insert(rsx! {
-					<form method="post" action=action>{named}<div {fields}/></form>
+					<form method="post" action=action>{named}{runner}<div {fields}/></form>
 				})
 			}
 			_ => OnSpawn::insert(rsx! { <form>{named}<div {fields}/></form> }),

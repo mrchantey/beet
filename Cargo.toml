@@ -1162,7 +1162,7 @@ required-features = ["router", "json", "testing", "webdriver"]
 name = "thread_browser"
 path = "tests/thread_browser.rs"
 harness = false
-required-features = ["thread", "router", "json", "fs", "http_server", "tui_server", "ssh_tui", "client_io", "scene", "compile", "testing", "webdriver"]
+required-features = ["thread", "factory", "router", "json", "fs", "http_server", "tui_server", "ssh_tui", "client_io", "scene", "compile", "testing", "webdriver"]
 
 # live reload round-tripped through a real browser: a `PageHarness`-served
 # watched site, edited on disk, reloads the open page into the new content.

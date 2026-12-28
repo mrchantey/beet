@@ -254,16 +254,16 @@ impl BrowserHost {
 	}
 
 	/// Serve the entry at `entry` within `store`, rooted at the entry's
-	/// directory as a launch roots it, as `beet --entry --watch` would: the package compiled and its entry loaded through the launch
-	/// path, its directory watched where it has one, so a write to `store`
-	/// (a new runtime build among them) compiles the package again and the
-	/// served package follows it, its declared `<HttpServer>` booting on an
-	/// OS port rather than
-	/// the default, so a suite never fights a running dev server. The load's
-	/// own call is held [`Inert`], since the process argv is the test
-	/// runner's, and the harness dispatches `<command> --server=http
-	/// --port=0` itself: request params rather than the process environment,
-	/// which every case in the process shares.
+	/// directory as a launch roots it, as `beet --entry --watch` would: the
+	/// package compiled and its entry loaded through the launch path, its
+	/// directory watched where it has one, so a write to `store` (a new
+	/// runtime build among them) compiles the package again and the served
+	/// package follows it, its declared `<HttpServer>` booting on an OS port
+	/// rather than the default, so a suite never fights a running dev server.
+	/// The load's own call is held [`Inert`], since the process argv is the
+	/// test runner's, and the harness, the load once released, dispatches
+	/// `<command> --server=http --port=0` itself: request params rather than
+	/// the process environment, which every case in the process shares.
 	async fn serve_entry(
 		provider: impl BlobProvider + Component + Clone,
 		entry: &str,
@@ -304,6 +304,23 @@ impl BrowserHost {
 						BlobCache::new(BlobStore::temp()),
 						(PackageStore, Inert, OnSpawn::insert_option(watch)),
 					)
+					.await?;
+					// only the load is held: released once its `Ready` sweep has
+					// passed, so what the run starts starts as in a launch
+					poll_ext::poll_result_async(async || {
+						world
+							.with(move |world: &mut World| -> Result {
+								if world
+									.get::<TemplatePending>(root)
+									.is_some_and(|pending| !pending.is_empty())
+								{
+									bevybail!("the entry is still loading");
+								}
+								world.entity_mut(root).remove::<Inert>();
+								Ok(())
+							})
+							.await
+					})
 					.await?;
 					// the dispatcher, the root or, beside a package declaration,
 					// the first entity beneath it carrying the call

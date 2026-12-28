@@ -15,7 +15,8 @@ use wasm_bindgen::JsValue;
 ///
 /// - it installs one capture listener queueing every `click`, and every
 ///   `submit` of a page a full runtime is coming to (prevented, so a form
-///   never navigates away from the page about to serve it), under
+///   never navigates away from the page about to serve it, but for a server
+///   island's, which the browser sends), under
 ///   `globalThis.beetPreBoot`, replayed against the
 ///   bound nodes once the world has adopted the page
 ///   ([`take_queue`](Self::take_queue)); a typed value needs no replay,

@@ -113,7 +113,7 @@ impl LoginDigest {
 }
 
 impl OperatorLogin {
-	/// The cookie a signed in browser holds.
+	/// The cookie a signed in browser holds, named as [`OwnCookie`] says.
 	pub const COOKIE: &'static str = "beet_operator";
 
 	/// The login declared at or above `route`.
@@ -198,17 +198,8 @@ impl OperatorLogin {
 
 	/// Whether `request` holds the cookie of a login that stands.
 	pub fn knows(&self, request: &RequestParts) -> Result<bool> {
-		let Some(Ok(cookies)) = request.headers().get::<header::Cookie>()
-		else {
-			return Ok(false);
-		};
-		let secrets = cookies
-			.iter()
-			.flat_map(|cookies| cookies.split(';'))
-			.filter_map(|cookie| cookie.trim().split_once('='))
-			.filter(|(name, _)| *name == Self::COOKIE)
-			.map(|(_, secret)| secret)
-			.collect::<Vec<_>>();
+		let cookie = self.cookie();
+		let secrets = cookie.read(request.headers()).collect::<Vec<_>>();
 		if secrets.is_empty() {
 			return Ok(false);
 		}
@@ -219,18 +210,10 @@ impl OperatorLogin {
 			.xok()
 	}
 
-	/// The `Set-Cookie` of a login's `secret`, kept from scripts and from
-	/// every other site.
-	fn cookie(&self, secret: &str) -> String {
-		let secure = match self.origin.starts_with("https:") {
-			true => "; Secure",
-			false => "",
-		};
-		format!(
-			"{}={secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{secure}",
-			Self::COOKIE,
-			self.login_lasts.as_secs()
-		)
+	/// The cookie holding a login's secret, sent with nothing another site
+	/// begins.
+	fn cookie(&self) -> OwnCookie {
+		OwnCookie::new(Self::COOKIE, &self.origin).strict()
 	}
 }
 
@@ -330,10 +313,9 @@ pub async fn OperatorSignIn(cx: ActionContext<Request>) -> Result<Response> {
 		.parts
 		.headers
 		.set::<header::Location>("/".to_string());
-	response
-		.parts
-		.headers
-		.set::<header::SetCookie>(vec![login.cookie(&secret)]);
+	response.parts.headers.set::<header::SetCookie>(vec![
+		login.cookie().set(&secret, login.login_lasts),
+	]);
 	response.xok()
 }
 

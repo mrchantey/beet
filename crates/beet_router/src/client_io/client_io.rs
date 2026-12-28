@@ -61,6 +61,9 @@ pub struct ClientIoConnection;
 pub struct ClientIoClient {
 	/// The upgrade request, as the server read it.
 	pub request: RequestParts,
+	/// Whether it came straight from this machine ([`PeerAddr::is_local`]),
+	/// which its headers cannot prove.
+	pub is_local: bool,
 	/// The route joined through.
 	pub route: Entity,
 }

@@ -51,7 +51,8 @@ use wasm_bindgen::JsCast;
 ///   world values, however the document submitted it: a button's click, Enter
 ///   in a field, a page script's `requestSubmit(button)`. The mount root is
 ///   the pointer of a document submitting its own forms ([`NativeSubmit`]), so
-///   a submit button's activation fires nothing of its own.
+///   a submit button's activation fires nothing of its own. A form no entity
+///   painted, ie one a server island holds, is the browser's to send.
 ///
 /// A mount root also takes what the page did before the world existed: the
 /// element the document had focused takes [`Focus`], and the `click`s and
@@ -134,9 +135,15 @@ impl DomListeners {
 					|| intent_pressed(ev)
 			})
 			.listen_filtered("submit", target, |ev| {
-				// the world serves the form; the page never navigates
-				ev.prevent_default();
-				true
+				// the world serves its own forms, the page never navigating
+				let is_worlds = ev
+					.target()
+					.and_then(|form| form.dyn_into::<web_sys::Node>().ok())
+					.is_some_and(|form| DomNode::painted_by(&form).is_some());
+				if is_worlds {
+					ev.prevent_default();
+				}
+				is_worlds
 			})
 			.xmap(SendWrapper::new)
 			.xmap(Self)
@@ -1193,6 +1200,39 @@ mod test {
 		button.click();
 		app.update();
 		app.world().resource::<Submits>().0.len().xpect_eq(3);
+	}
+
+	/// A form a server island holds, which no entity painted, is the
+	/// browser's to send, before the world exists and once it does.
+	#[beet_core::test(browser)]
+	fn an_islands_form_is_the_browsers() {
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! {
+			<main>
+				<beet-island name="ask" {ForeignChildren}/>
+			</main>
+		});
+		let target = serve(&mut app, host);
+		target
+			.query_selector("beet-island")
+			.unwrap()
+			.unwrap()
+			.set_inner_html(
+				"<form method=\"post\" action=\"/answer\"><button>b)</button></form>",
+			);
+		install_pre_boot();
+		app.init_resource::<Submits>();
+		app.world_mut().add_observer(
+			|ev: On<Submit>, mut submits: ResMut<Submits>| {
+				submits.0.push(ev.values.clone());
+			},
+		);
+		let form = target.query_selector("form").unwrap().unwrap();
+		fire(&form, &submit(None)).xpect_true();
+		adopt(&mut app, host, &target);
+		fire(&form, &submit(None)).xpect_true();
+		app.update();
+		app.world().resource::<Submits>().0.len().xpect_eq(0);
 	}
 
 	/// A submit before the world existed is prevented by the pre-boot script

@@ -11,7 +11,7 @@ use bevy::ecs::world::DeferredWorld;
 /// A `<Thread>` in a page a browser runs, shown from its server's
 /// ([`ThreadTabs`]) over a connection of its own: the thread of the page at the
 /// same path there, its posts as they come and what a person asks sent back
-/// ([`ThreadIntent`]).
+/// ([`ThreadRequest`]).
 ///
 /// The page stays as served until the first posts land, so a reader sees them
 /// throughout, and stays so where the server refuses the tab. A connection
@@ -209,7 +209,7 @@ pub(super) fn send_ask(
 	connection.next = number.wrapping_add(1);
 	let send = ClientIoSend::new(&TabAsk {
 		number,
-		intent: ask.intent.clone(),
+		request: ask.request.clone(),
 	})?;
 	connection.asked.insert(number, ask);
 	commands.entity(socket).trigger_target(send);

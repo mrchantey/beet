@@ -93,9 +93,25 @@ impl TurnKind {
 		}
 	}
 
-	/// Whether the agent wrote it, so the review waits on the operator.
-	pub fn awaits_reply(&self) -> bool {
+	/// The word of a reply being written, no turn until it is submitted.
+	pub(crate) const DRAFT: &'static str = "draft";
+
+	/// Whether the agent wrote it, so the next turn is the operator's.
+	pub fn is_agents(&self) -> bool {
 		matches!(self, Self::Summary | Self::Stop | Self::Question)
+	}
+
+	/// The name of a review's file, the turn `number` and its `word`, ie
+	/// `3-summary.md`.
+	pub(crate) fn file(number: u32, word: &str) -> String {
+		format!("{number}-{word}.md")
+	}
+
+	/// The number and word of a review's file named `name`, `None` for a file
+	/// that is neither a turn nor a draft of one.
+	pub(crate) fn split_file(name: &str) -> Option<(u32, &str)> {
+		let (number, word) = name.strip_suffix(".md")?.split_once('-')?;
+		(number.parse().ok()?, word).xsome()
 	}
 
 	/// The kind its file name's `word` names.
@@ -115,7 +131,7 @@ impl ReviewTurn {
 	/// started plan's review.
 	pub fn parse(document: &FwdPath) -> Option<Self> {
 		let segments = document.segments();
-		let [.., plans, state, _plan, reviews, _review, _file] =
+		let [.., plans, state, _plan, reviews, _review, file] =
 			segments.as_slice()
 		else {
 			return None;
@@ -124,11 +140,10 @@ impl ReviewTurn {
 			&& PlanState::parse(state) == Some(PlanState::Started)
 			&& *reviews == "reviews")
 			.then_some(())?;
-		(document.extension()? == "md").then_some(())?;
-		let (number, word) = document.file_stem()?.split_once('-')?;
+		let (number, word) = TurnKind::split_file(file)?;
 		Self {
 			document: document.clone(),
-			number: number.parse().ok()?,
+			number,
 			kind: TurnKind::parse(word)?,
 		}
 		.xsome()
@@ -150,7 +165,7 @@ impl ReviewTurn {
 			}
 		}
 		last.into_values()
-			.filter(|turn| turn.kind.awaits_reply())
+			.filter(|turn| turn.kind.is_agents())
 			.collect()
 	}
 

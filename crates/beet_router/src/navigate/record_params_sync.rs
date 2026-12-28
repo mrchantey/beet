@@ -61,6 +61,11 @@ struct RecordParamsWritten {
 	base: Value,
 }
 
+/// Marks a record edited before its page was shown on any surface, its url
+/// written once it is.
+#[derive(Debug, Default, Clone, Copy, Component)]
+struct RecordParamsUnshown;
+
 /// The url a page's holder ([`PageUrlQuery`]) is to show next, written once its
 /// interval has passed, and the records whose edits it carries.
 #[derive(Debug, Clone, Component)]
@@ -173,7 +178,11 @@ fn follow_records(
 			&RecordParamsBinding,
 			Option<&RecordParamsWritten>,
 		),
-		Or<(Changed<Record>, Changed<RecordParamsBinding>)>,
+		Or<(
+			Changed<Record>,
+			Changed<RecordParamsBinding>,
+			With<RecordParamsUnshown>,
+		)>,
 	>,
 	urls: PageUrlQuery,
 	held_urls: Query<&PendingUrl>,
@@ -190,10 +199,19 @@ fn follow_records(
 			base: binding.base.clone(),
 		};
 		let Some((holder, page_url)) = urls.get(entity) else {
-			// a page rendered once has no url to write
-			commands.entity(entity).insert(now);
+			// a page not yet shown, or rendered once and never to be: what it
+			// arrived with is its url's, and an edit since waits on a surface
+			let mut entity = commands.entity(entity);
+			match written {
+				None => entity.insert(now),
+				Some(written) if *written != now => {
+					entity.insert(RecordParamsUnshown)
+				}
+				Some(_) => entity.remove::<RecordParamsUnshown>(),
+			};
 			continue;
 		};
+		commands.entity(entity).remove::<RecordParamsUnshown>();
 		// one for a page its holder has left goes unwritten
 		let held = held_urls
 			.get(holder)
@@ -559,6 +577,24 @@ mod test {
 			.xpect_contains("counter?utm_source=x")
 			.xnot()
 			.xpect_contains("count=");
+	}
+
+	/// An edit made while the page is on no surface is written once it is
+	/// shown on one.
+	#[beet_core::test]
+	async fn an_edit_before_a_surface_is_written_on_it() {
+		let (mut app, host) = counter_at("counter?count=3").await;
+		drive_past_interval(&mut app).await;
+		let page = app.world().get::<SurfaceRefs>(host).unwrap().page();
+		app.world_mut().entity_mut(page).remove::<SurfaceRef>();
+		set_count(&mut app, 5);
+		for _ in 0..3 {
+			app.update();
+		}
+		url(&app, host).xpect_contains("counter?count=3");
+		app.world_mut().entity_mut(page).insert(SurfaceRef(host));
+		drive_past_interval(&mut app).await;
+		url(&app, host).xpect_contains("counter?count=5");
 	}
 
 	/// A burst of edits writes the last of them.

@@ -104,7 +104,7 @@ impl ReplServer {
 					let parts = request.request_parts().clone();
 					let lines = match &lines {
 						Some(source) => source(),
-						None => stdin_lines(),
+						None => process_ext::stdin_lines(),
 					};
 					Box::pin(serve_repl(entity, parts, lines, shutdown))
 				},
@@ -190,31 +190,6 @@ async fn render(entity: &AsyncEntity, request: Request) -> Result {
 		error!("command failed\nStatus: {}", parts.status());
 	}
 	Ok(())
-}
-
-/// Read stdin on a background thread, so the async executor is never blocked.
-///
-/// The thread ends when stdin closes or the receiver is dropped (the facet's
-/// teardown). A thread already parked in `read_line` cannot be interrupted, so it
-/// dies with the process: the standard stdin caveat, not a leaked task.
-fn stdin_lines() -> async_channel::Receiver<String> {
-	let (tx, rx) = async_channel::unbounded::<String>();
-	std::thread::spawn(move || {
-		let stdin = std::io::stdin();
-		loop {
-			let mut line = String::new();
-			match stdin.read_line(&mut line) {
-				Ok(0) => break, // EOF
-				Ok(_) => {
-					if tx.send_blocking(line).is_err() {
-						break;
-					}
-				}
-				Err(_) => break,
-			}
-		}
-	});
-	rx
 }
 
 #[cfg(test)]

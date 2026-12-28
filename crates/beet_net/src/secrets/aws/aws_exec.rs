@@ -81,7 +81,7 @@ pub async fn AwsExec(
 	// running as the weaker identity would waste that and confuse the failure
 	let state = AdminSession::read()?;
 	let (credentials, who) = match &state {
-		SessionState::Live(session) => (
+		AdminSessionState::Live(session) => (
 			session.credentials().clone(),
 			format!(
 				"the `{}` role, {} left on the session",
@@ -91,7 +91,7 @@ pub async fn AwsExec(
 		),
 		// a lapsed session says so rather than quietly demoting: the command
 		// that worked a minute ago is about to fail, and this is why
-		SessionState::Expired => {
+		AdminSessionState::Expired => {
 			warn!(
 				"the administrator session has expired, so this falls back to \
 				`{}`: `beet admin` mints another with one code",
@@ -102,7 +102,7 @@ pub async fn AwsExec(
 				format!("`{}`, the session having lapsed", AgentIdentity::USER),
 			)
 		}
-		SessionState::None => (
+		AdminSessionState::None => (
 			AgentIdentity::credentials().await?,
 			format!("`{}`, which can read and not write", AgentIdentity::USER),
 		),
@@ -111,7 +111,7 @@ pub async fn AwsExec(
 	let (credentials, who) = match account.as_deref() {
 		Some(name) => {
 			let role = match &state {
-				SessionState::Live(_) => MemberAccount::ADMIN_ROLE,
+				AdminSessionState::Live(_) => MemberAccount::ADMIN_ROLE,
 				_ => MemberAccount::READ_ROLE,
 			};
 			let member = MemberAccount::find(credentials.clone(), name).await?;
@@ -130,7 +130,7 @@ pub async fn AwsExec(
 	AwsExec::run(
 		&credentials,
 		&nested_args,
-		matches!(state, SessionState::Live(_)),
+		matches!(state, AdminSessionState::Live(_)),
 	)
 	.await
 }

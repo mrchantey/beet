@@ -40,6 +40,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_router::prelude::*;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// A person and an agent answering each prompt in two chunks, the second
 /// held until the test releases it.
@@ -68,6 +69,17 @@ const HOLD: &str = r#"
 	<Repeat><Sequence>
 		<CreateActor name="Person" kind="User" {UserInput}/>
 		<CreateActor name="Agent" kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
+	</Sequence></Repeat>
+</Thread>
+"#;
+
+/// Two agents, one after the other, each writing until it is interrupted.
+const RELAY: &str = r#"
+<Thread {Sequence}>
+	<Repeat><Sequence>
+		<CreateActor name="Person" kind="User" {UserInput}/>
+		<CreateActor name="First" kind="Agent" {MockPostStreamer{script:[Hold("thinking")]}}/>
+		<CreateActor name="Second" kind="Agent" {MockPostStreamer{script:[Hold("also thinking")]}}/>
 	</Sequence></Repeat>
 </Thread>
 "#;
@@ -476,6 +488,88 @@ async fn a_cancel_ends_the_turn() {
 	editor
 		.stop_reason(&mut app, prompt)
 		.xpect_eq(StopReason::Cancelled);
+}
+
+/// REGRESSION: a cancel interrupted the turn being taken alone, so the next
+/// agent of the sequence began, and the prompt ended between the two with it
+/// still writing.
+#[beet_core::test]
+async fn a_cancel_stops_each_turn_the_prompt_begins() {
+	let (mut app, mut editor) = serve(RELAY).await;
+	editor.initialize(&mut app, false);
+	let session = editor.new_session(&mut app);
+	let prompt = editor.prompt(&session, "think");
+	editor.pump_until(&mut app, "started thinking", |received| {
+		!updates(received).is_empty()
+	});
+	editor.notify(
+		AGENT_METHOD_NAMES.session_cancel,
+		CancelNotification::new(session.clone()),
+	);
+	editor
+		.stop_reason(&mut app, prompt)
+		.xpect_eq(StopReason::Cancelled);
+	app.world_mut()
+		.query::<&AgentTurn>()
+		.iter(app.world())
+		.count()
+		.xpect_eq(0);
+	// nor does one begin after it: both agents took the turn that ended
+	app.world_mut()
+		.query::<&MockPostStreamer>()
+		.iter(app.world())
+		.map(MockPostStreamer::turns_begun)
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![1, 1]);
+}
+
+/// REGRESSION: a session loaded while it was open had two windows, and the
+/// client was sent each update by both.
+#[beet_core::test]
+async fn a_session_loaded_twice_says_each_update_once() {
+	let (mut app, mut editor) = serve(ECHO).await;
+	editor
+		.initialize(&mut app, false)
+		.agent_capabilities
+		.session_capabilities
+		.close
+		.is_some()
+		.xpect_true();
+	let session = editor.new_session(&mut app);
+	editor.call::<Value>(
+		&mut app,
+		AGENT_METHOD_NAMES.session_load,
+		LoadSessionRequest::new(session.clone(), "/workspace"),
+	);
+	editor.received.clear();
+	let prompt = editor.prompt(&session, "hi");
+	editor
+		.stop_reason(&mut app, prompt)
+		.xpect_eq(StopReason::EndTurn);
+	describe(&editor.updates())
+		.xpect_eq(vec!["agent: you said: hi".to_string()]);
+}
+
+/// A session is listed in the directory it was made in, and no other.
+#[beet_core::test]
+async fn lists_the_sessions_of_a_directory() {
+	let (mut app, mut editor) = serve(ECHO).await;
+	editor.initialize(&mut app, false);
+	let session = editor.new_session(&mut app);
+	for (cwd, listed) in [("/workspace", vec![session]), ("/elsewhere", vec![])]
+	{
+		editor
+			.call::<ListSessionsResponse>(
+				&mut app,
+				AGENT_METHOD_NAMES.session_list,
+				ListSessionsRequest::new().cwd(PathBuf::from(cwd)),
+			)
+			.sessions
+			.into_iter()
+			.map(|info| info.session_id)
+			.collect::<Vec<_>>()
+			.xpect_eq(listed);
+	}
 }
 
 /// A turn cancelled before the agent says anything waits for the next

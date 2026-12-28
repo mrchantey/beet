@@ -25,8 +25,9 @@ pub const SESSIONS: ClassName = ClassName::new_static("sessions");
 /// The list of sessions ([`SessionList`]).
 pub const SESSION_LIST: ClassName = ClassName::new_static("session-list");
 
-/// The session chosen, its transcript scrolling above its composer.
-pub const SESSION_WINDOW: ClassName = ClassName::new_static("session-window");
+/// The session chosen, within a [`SessionWindow`]: its transcript scrolling
+/// above its composer.
+pub const SESSION_PANE: ClassName = ClassName::new_static("session-pane");
 
 /// A review's decisions in a session's window ([`SessionDecisions`]).
 pub const SESSION_DECISIONS: ClassName =
@@ -159,7 +160,7 @@ impl Plugin for FactoryPlugin {
 						style::Overflow::Auto,
 					),
 				Rule::new()
-					.with_selector(Selector::class(SESSION_WINDOW))
+					.with_selector(Selector::class(SESSION_PANE))
 					.with_value(
 						style::properties::DisplayProp,
 						style::Display::Flex,

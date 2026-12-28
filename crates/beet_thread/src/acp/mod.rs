@@ -14,17 +14,17 @@
 //!
 //! | Method | What it does |
 //! | --- | --- |
-//! | `initialize` | keeps the client's capabilities ([`AcpClient`]) and says the agent loads and lists sessions |
-//! | `session/new` | a window joins a new thread |
-//! | `session/load` | a window joins the session's thread and sends every post of it before answering |
-//! | `session/list` | every thread in the folder the server's mount names |
+//! | `initialize` | keeps the client's capabilities ([`AcpClient`]) and says the agent loads, lists and closes sessions |
+//! | `session/new` | a window joins a new thread, which records the client's directory ([`Thread::directory`]) |
+//! | `session/load` | a window joins the session's thread and sends every post of it before answering, taking over from a window already there |
+//! | `session/list` | the threads in the folder the server's mount names, of the directory asked about |
 //! | `session/prompt` | posts the prompt as the thread's first User actor, and answers once its turn ends |
-//! | `session/cancel` | interrupts each turn the held thread is taking |
+//! | `session/cancel` | interrupts each turn the held thread takes until it waits on the person |
 //! | `session/close` | ends a prompt in flight as cancelled, and the window leaves |
 //!
 //! A turn ends with [`StopReason::EndTurn`] once the person is waiting
 //! again and has an answer after the prompt, or the behavior has finished,
-//! and with [`StopReason::Cancelled`] once a cancelled turn has closed. A
+//! and with [`StopReason::Cancelled`] once a cancelled one waits again. A
 //! behavior ending in an error answers the prompt with it.
 //!
 //! # Updates
@@ -70,8 +70,8 @@
 //!
 //! # Limits
 //!
-//! - A session keeps no working directory: every session lists in the
-//!   directory asked about.
+//! - The MCP servers a client offers a session are not used, and named in a
+//!   warning: an agent's tools are those its scene gives it.
 //! - An image or audio in a prompt is left out, the agent advertising
 //!   neither.
 //!

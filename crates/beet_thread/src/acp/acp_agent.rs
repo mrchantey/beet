@@ -18,12 +18,14 @@ use agent_client_protocol_schema::v1::ListSessionsRequest;
 use agent_client_protocol_schema::v1::ListSessionsResponse;
 use agent_client_protocol_schema::v1::LoadSessionRequest;
 use agent_client_protocol_schema::v1::LoadSessionResponse;
+use agent_client_protocol_schema::v1::McpServer;
 use agent_client_protocol_schema::v1::NewSessionRequest;
 use agent_client_protocol_schema::v1::NewSessionResponse;
 use agent_client_protocol_schema::v1::PromptCapabilities;
 use agent_client_protocol_schema::v1::PromptRequest;
 use agent_client_protocol_schema::v1::PromptResponse;
 use agent_client_protocol_schema::v1::SessionCapabilities;
+use agent_client_protocol_schema::v1::SessionCloseCapabilities;
 use agent_client_protocol_schema::v1::SessionId;
 use agent_client_protocol_schema::v1::SessionInfo;
 use agent_client_protocol_schema::v1::SessionListCapabilities;
@@ -99,7 +101,9 @@ impl AcpServer {
 				PromptCapabilities::new().embedded_context(true),
 			)
 			.session_capabilities(
-				SessionCapabilities::new().list(SessionListCapabilities::new()),
+				SessionCapabilities::new()
+					.list(SessionListCapabilities::new())
+					.close(SessionCloseCapabilities::new()),
 			);
 		Value::from_serde(
 			&InitializeResponse::new(ProtocolVersion::V1)
@@ -111,12 +115,14 @@ impl AcpServer {
 		)
 	}
 
-	/// `session/new`: a window joining a new thread.
+	/// `session/new`: a window joining a new thread, which records the
+	/// directory the client works in.
 	async fn new_session(
 		server: &AsyncEntity,
-		_request: NewSessionRequest,
+		request: NewSessionRequest,
 	) -> Result<Value> {
-		let id = AcpSession::open(server, None).await?;
+		warn_unused(&request.mcp_servers);
+		let id = AcpSession::create(server, &request.cwd).await?;
 		Value::from_serde(&NewSessionResponse::new(id))
 	}
 
@@ -126,27 +132,32 @@ impl AcpServer {
 		server: &AsyncEntity,
 		request: LoadSessionRequest,
 	) -> Result<Value> {
-		AcpSession::open(server, Some(request.session_id)).await?;
+		warn_unused(&request.mcp_servers);
+		AcpSession::load(server, request.session_id).await?;
 		Value::from_serde(&LoadSessionResponse::new())
 	}
 
-	/// `session/list`: every thread in the folder the server's mount names,
-	/// newest first, each in the directory the client asked about, else the
-	/// process's own.
+	/// `session/list`: the threads in the folder the server's mount names,
+	/// newest first, those of the directory the client asks about where it
+	/// names one. A thread recording none is in the process's own.
 	async fn list_sessions(
 		server: &AsyncEntity,
 		request: ListSessionsRequest,
 	) -> Result<Value> {
-		let cwd = match request.cwd {
-			Some(cwd) => cwd,
-			None => current_dir(),
-		};
+		let own = current_dir();
 		let mut threads = AcpSession::threads(server).await?;
 		threads.sort_by_key(|thread| core::cmp::Reverse(thread.id()));
 		let sessions = threads
 			.into_iter()
 			.map(|thread| {
-				SessionInfo::new(SessionId::new(thread.id().to_string()), &cwd)
+				let cwd = match thread.directory() {
+					Some(directory) => PathBuf::from(directory.as_str()),
+					None => own.clone(),
+				};
+				SessionInfo::new(SessionId::new(thread.id().to_string()), cwd)
+			})
+			.filter(|info| {
+				request.cwd.as_ref().is_none_or(|asked| *asked == info.cwd)
 			})
 			.collect();
 		Value::from_serde(&ListSessionsResponse::new(sessions))
@@ -223,6 +234,28 @@ fn prompt_text(prompt: &[ContentBlock]) -> String {
 		})
 		.collect::<Vec<_>>()
 		.join("\n\n")
+}
+
+/// Say which of the tool servers a client offers a session go unused: an
+/// agent's tools are those its scene gives it.
+fn warn_unused(servers: &[McpServer]) {
+	if servers.is_empty() {
+		return;
+	}
+	let names = servers
+		.iter()
+		.map(|server| match server {
+			McpServer::Stdio(server) => server.name.as_str(),
+			McpServer::Http(server) => server.name.as_str(),
+			McpServer::Sse(server) => server.name.as_str(),
+			_ => "one of a kind beet does not know",
+		})
+		.collect::<Vec<_>>()
+		.join(", ");
+	warn!(
+		"the client's MCP servers are not used, an agent's tools being its \
+		 scene's: {names}"
+	);
 }
 
 /// The process's working directory, the root on a runtime without one.

@@ -54,6 +54,21 @@ pub fn home_dir() -> Result<PathBuf> {
 		})
 }
 
+/// `path` with a leading `~`, alone or before a `/`, read as [`home_dir`], so
+/// what is authored never spells a user's home. Any other `~foo` is a name.
+///
+/// ## Errors
+/// Errors when the path is under `~` and there is no home directory.
+pub fn expand_home(path: &str) -> Result<SmolStr> {
+	match path.strip_prefix('~') {
+		Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+			SmolStr::from(format!("{}{rest}", home_dir()?.to_string_lossy()))
+		}
+		_ => path.into(),
+	}
+	.xok()
+}
+
 /// The user's config directory: `XDG_CONFIG_HOME` when set, else
 /// `~/.config` under [`home_dir`].
 pub fn config_dir() -> Result<PathBuf> {

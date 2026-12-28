@@ -48,6 +48,7 @@ use beet_ui::prelude::material::colors;
 /// resolves to it through [`SurfaceQuery`] with no per-widget wiring.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
+#[require(SubmittedTexts)]
 #[component(on_add = create_post_form_on_add)]
 pub struct CreatePostForm {
 	/// The author of its posts, else the first User actor the scene authors.
@@ -87,7 +88,7 @@ fn create_post_form_on_add(mut world: DeferredWorld, cx: HookContext) {
 		}
 		let mut entity = world.entity_mut(form);
 		if one_shot {
-			entity.remove::<(CreatePostForm, ThreadRef)>();
+			entity.remove::<(CreatePostForm, SubmittedTexts, ThreadRef)>();
 			return;
 		}
 		entity.insert(rsx! {
@@ -105,6 +106,12 @@ fn create_post_form_on_add(mut world: DeferredWorld, cx: HookContext) {
 /// and Escape leaves the edit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
 pub struct EditingPost(pub PostId);
+
+/// The texts a [`CreatePostForm`] has asked to post or edit and not heard
+/// back of, so one submitted again meanwhile, its input not yet emptied, is
+/// asked once.
+#[derive(Debug, Default, Clone, Component)]
+pub(super) struct SubmittedTexts(Vec<ThreadRequest>);
 
 /// The composer a [`ThreadView`] is bound to: a [`CreatePostForm`] beside it
 /// on its page, bound to the same window.
@@ -157,14 +164,14 @@ impl ViewComposer<'_, '_> {
 		(post, window, self.form_of(view, window)?).xsome()
 	}
 
-	/// `intent` asked through the composer `form`, of its window as its actor.
-	fn ask(&self, form: Entity, intent: ThreadIntent) -> Result<AskThread> {
+	/// `request` asked through the composer `form`, of its window as its actor.
+	fn ask(&self, form: Entity, request: ThreadRequest) -> Result<AskThread> {
 		let (composer, window) = self.forms.get(form)?;
 		AskThread {
 			window: window.thread(),
 			asker: form,
 			actor: composer.actor.clone(),
-			intent,
+			request,
 		}
 		.xok()
 	}
@@ -211,7 +218,7 @@ pub(crate) fn delete_on_click(
 	mut commands: Commands,
 ) -> Result {
 	if let Some((post, _, form)) = composers.control(ev.event_target()) {
-		commands.trigger(composers.ask(form, ThreadIntent::Delete { post })?);
+		commands.trigger(composers.ask(form, ThreadRequest::Delete { post })?);
 	}
 	Ok(())
 }
@@ -227,7 +234,7 @@ pub(crate) fn choose_on_click(
 	if let Some((choice, _, form)) = composers.control(button) {
 		let OfferedOption(option) = options.get(button)?.clone();
 		commands.trigger(
-			composers.ask(form, ThreadIntent::Choose { choice, option })?,
+			composers.ask(form, ThreadRequest::Choose { choice, option })?,
 		);
 	}
 	Ok(())
@@ -240,6 +247,7 @@ pub(super) fn post_on_submit(
 	parents: Query<&ChildOf>,
 	composers: ViewComposer,
 	editing: Query<&EditingPost>,
+	mut submitted: Query<&mut SubmittedTexts>,
 	mut commands: Commands,
 ) -> Result {
 	let Some(form) = parents
@@ -257,11 +265,18 @@ pub(super) fn post_on_submit(
 	if text.trim().is_empty() {
 		return Ok(());
 	}
-	let intent = match editing.get(form) {
-		Ok(EditingPost(post)) => ThreadIntent::Edit { post: *post, text },
-		Err(_) => ThreadIntent::Post { text },
+	let request = match editing.get(form) {
+		Ok(EditingPost(post)) => ThreadRequest::Edit { post: *post, text },
+		Err(_) => ThreadRequest::Post { text },
 	};
-	commands.trigger(composers.ask(form, intent)?);
+	let ask = composers.ask(form, request)?;
+	if let Ok(mut submitted) = submitted.get_mut(form) {
+		if submitted.0.contains(&ask.request) {
+			return Ok(());
+		}
+		submitted.0.push(ask.request.clone());
+	}
+	commands.trigger(ask);
 	Ok(())
 }
 
@@ -279,11 +294,15 @@ pub(super) fn show_answer(
 	editing: Query<&EditingPost>,
 	refusals: Query<(), With<ComposerRefusal>>,
 	values: Query<&Value>,
+	mut submitted: Query<&mut SubmittedTexts>,
 	mut commands: Commands,
 ) {
 	let form = ev.asker;
 	if !composers.forms.contains(form) {
 		return;
+	}
+	if let Ok(mut submitted) = submitted.get_mut(form) {
+		submitted.0.retain(|request| *request != ev.request);
 	}
 	for shown in composers
 		.children
@@ -300,14 +319,14 @@ pub(super) fn show_answer(
 		));
 		return;
 	}
-	let text = match &ev.intent {
-		ThreadIntent::Edit { post, text } => {
+	let text = match &ev.request {
+		ThreadRequest::Edit { post, text } => {
 			if editing.get(form) == Ok(&EditingPost(*post)) {
 				commands.entity(form).remove::<EditingPost>();
 			}
 			text
 		}
-		ThreadIntent::Post { text } => text,
+		ThreadRequest::Post { text } => text,
 		_ => return,
 	};
 	if let Some(input) = composers.input(form)
@@ -330,7 +349,7 @@ fn stop_on_click(
 		.iter_ancestors_inclusive(ev.event_target())
 		.find(|entity| composers.forms.contains(*entity))
 	{
-		commands.trigger(composers.ask(form, ThreadIntent::Stop)?);
+		commands.trigger(composers.ask(form, ThreadRequest::Stop)?);
 	}
 	Ok(())
 }
@@ -366,7 +385,7 @@ pub(super) fn stop_on_dismiss(
 				commands.entity(input).insert(Value::str(""));
 			}
 		} else {
-			commands.trigger(composers.ask(form, ThreadIntent::Stop)?);
+			commands.trigger(composers.ask(form, ThreadRequest::Stop)?);
 		}
 	}
 	Ok(())

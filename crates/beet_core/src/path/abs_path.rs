@@ -192,7 +192,7 @@ mod std_ext {
 		}
 
 		/// A path as it is authored, ie a markup attribute or a request
-		/// param: `~` or `~/..` under [`fs_ext::home_dir`], else as
+		/// param: `~` as [`fs_ext::expand_home`] reads it, else as
 		/// [`from_workspace`](Self::from_workspace) names it, so
 		/// `"assets"`, `"../cache"`, `"/etc/hosts"` and `"~/.rustup"` each
 		/// name what a shell would from the workspace root.
@@ -200,12 +200,8 @@ mod std_ext {
 		/// ## Errors
 		/// Errors when the path is under `~` and there is no home directory.
 		pub fn parse(path: &str) -> Result<Self> {
-			match path.strip_prefix('~') {
-				Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-					Self::new(fs_ext::home_dir()?)?.join(rest).xok()
-				}
-				_ => Self::from_workspace(&SmolPath::new(path)).xok(),
-			}
+			Self::from_workspace(&SmolPath::new(fs_ext::expand_home(path)?))
+				.xok()
 		}
 
 		/// The workspace root as an [`AbsPath`], see [`fs_ext::workspace_root`].

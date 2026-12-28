@@ -35,6 +35,7 @@ use agent_client_protocol_schema::v1::ToolCallUpdateFields;
 use agent_client_protocol_schema::v1::ToolKind;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use std::path::Path;
 
 /// The window of one ACP session, a child of its [`AcpServer`] attending
 /// the server's held thread: what of the thread it has sent the client, and
@@ -86,16 +87,49 @@ impl AcpSession {
 		}
 	}
 
-	/// Open a session of `server`: a window joining the thread `session` is,
-	/// else a new thread, through the server's [`HoldThread`]. A session
-	/// loaded sends the client every post of its thread before answering.
+	/// Open a session of `server` on a new thread, whose work is in the
+	/// directory `cwd`.
 	///
 	/// ## Errors
 	///
-	/// Errors when the server holds no thread, `session` names no thread
-	/// in its folder, and when the join is refused.
-	pub(super) async fn open(
+	/// Errors when the server holds no thread, and when the join is refused.
+	pub(super) async fn create(
 		server: &AsyncEntity,
+		cwd: &Path,
+	) -> Result<SessionId> {
+		let request = Request::get("acp")
+			.with_param("new", "true")
+			.with_param("directory", &cwd.to_string_lossy());
+		Self::open(server, request, None).await
+	}
+
+	/// Open the session `id` of `server`, sending the client every post of
+	/// its thread before answering. One already open is taken over, a prompt
+	/// it is answering cancelled, so the client is sent each update once.
+	///
+	/// ## Errors
+	///
+	/// Errors as [`create`](Self::create), and when `id` names no thread in
+	/// the server's folder.
+	pub(super) async fn load(
+		server: &AsyncEntity,
+		id: SessionId,
+	) -> Result<SessionId> {
+		let request = Request::get("acp").with_param("thread", &id.to_string());
+		let before = Self::find(server, id.clone()).await.ok();
+		let loaded = Self::open(server, request, Some(id)).await?;
+		// left only once the thread has its new window, so it is held on
+		if let Some(before) = before {
+			Self::leave(&before).await?;
+		}
+		loaded.xok()
+	}
+
+	/// A window of `server` joining the thread `request` enters, through the
+	/// server's [`HoldThread`], replaying it where it is `session`'s.
+	async fn open(
+		server: &AsyncEntity,
+		request: Request,
 		session: Option<SessionId>,
 	) -> Result<SessionId> {
 		let world = server.world();
@@ -113,12 +147,6 @@ impl AcpSession {
 				"the `AcpServer` on {anchor} serves the thread its `HoldThread` \
 				 holds, and declares none"
 			);
-		};
-		let request = match &session {
-			Some(id) => {
-				Request::get("acp").with_param("thread", &id.to_string())
-			}
-			None => Request::get("acp").with_param("new", "true"),
 		};
 		let resolved = async {
 			let entry = ThreadEntry::parse(request.parts().clone())?;
@@ -251,19 +279,12 @@ impl AcpSession {
 						session.id
 					);
 				}
-				let mut records =
-					world.get_mut::<ThreadRecords>(entity).ok_or_else(
-						|| bevyhow!("the session window {entity} left"),
-					)?;
-				let author = records.author(None)?;
-				let post = AgentPost::new_text(
-					author,
-					thread,
-					text,
-					PostStatus::Completed,
-				);
-				let post_id = post.id();
-				records.upsert_post(post);
+				let post_id = world
+					.get_mut::<ThreadRecords>(entity)
+					.ok_or_else(|| {
+						bevyhow!("the session window {entity} left")
+					})?
+					.post_text(thread, None, text)?;
 				let mut session =
 					world.get_mut::<AcpSession>(entity).ok_or_else(|| {
 						bevyhow!("the session window {entity} left")
@@ -285,8 +306,9 @@ impl AcpSession {
 	}
 
 	/// Cancel the prompt the session `id` is answering, if any: each turn
-	/// its held thread is taking is interrupted, and the prompt ends once
-	/// none is left open ([`settle_prompts`]).
+	/// its held thread is taking is interrupted, as is each it begins until
+	/// it waits on the person again, and the prompt then ends
+	/// ([`settle_prompts`]).
 	///
 	/// ## Errors
 	///
@@ -315,8 +337,12 @@ impl AcpSession {
 	///
 	/// Errors when the session is unknown.
 	pub(super) async fn close(server: &AsyncEntity, id: SessionId) -> Result {
-		Self::find(server, id)
-			.await?
+		Self::leave(&Self::find(server, id).await?).await
+	}
+
+	/// End the session window `window`, a prompt it is answering cancelled.
+	async fn leave(window: &AsyncEntity) -> Result {
+		window
 			.with_world(|world, entity| {
 				if let Some(prompt) = world
 					.get_mut::<AcpSession>(entity)
@@ -638,31 +664,12 @@ impl AcpSession {
 						bevyhow!("the session window {entity} left")
 					})?
 					.id();
-				let mut records =
-					world.get_mut::<ThreadRecords>(entity).ok_or_else(
-						|| bevyhow!("the session window {entity} left"),
-					)?;
-				// the first answer stands
-				if records.chosen(choice).is_some() {
-					return Ok(());
-				}
-				let offered = records
-					.post(choice)
-					.and_then(|post| post.log::<Choice>())
-					.is_some_and(|put| put.option(&option).is_some());
-				if !offered {
-					bevybail!(
-						"the client chose `{option}`, which was not offered"
-					);
-				}
-				let author = records.author(None)?;
-				records.upsert_post(
-					Chosen {
-						option: option.into(),
-					}
-					.into_post(author, thread, choice)?,
-				);
-				Ok(())
+				world
+					.get_mut::<ThreadRecords>(entity)
+					.ok_or_else(|| {
+						bevyhow!("the session window {entity} left")
+					})?
+					.choose(thread, None, choice, option.into())
 			})
 			.await?
 	}
@@ -729,6 +736,17 @@ impl Ask {
 				fields.title(choice.question.clone()),
 			),
 		};
+		// the protocol has no neutral kind: beside options that give a consent,
+		// one giving none is no leave to run anything, and in a plain question
+		// every option is simply an answer
+		let unsaid = match choice
+			.options
+			.iter()
+			.any(|option| option.consent.is_some())
+		{
+			true => PermissionOptionKind::RejectOnce,
+			false => PermissionOptionKind::AllowOnce,
+		};
 		let options = choice
 			.options
 			.iter()
@@ -743,9 +761,8 @@ impl Ask {
 					Some(Consent::RejectAlways) => {
 						PermissionOptionKind::RejectAlways
 					}
-					Some(Consent::AllowOnce) | None => {
-						PermissionOptionKind::AllowOnce
-					}
+					Some(Consent::AllowOnce) => PermissionOptionKind::AllowOnce,
+					None => unsaid,
 				};
 				PermissionOption::new(
 					option.id.to_string(),
@@ -790,8 +807,9 @@ pub(crate) fn send_session_updates(
 }
 
 /// End each prompt whose turn has ended, with why: the behavior finished,
-/// the person is waiting again with an answer after the prompt that the
-/// session has, or, cancelled, no turn is left open. Runs after
+/// or the person is waiting again, with an answer after the prompt that the
+/// session has unless it was cancelled. A turn begun after its prompt was
+/// cancelled, ie the next agent's in a sequence, is interrupted. Runs after
 /// [`send_session_updates`], so the client has every update of the turn
 /// before its end.
 pub(crate) fn settle_prompts(
@@ -799,8 +817,9 @@ pub(crate) fn settle_prompts(
 	held: Query<&HeldThread>,
 	records: Query<&ThreadRecords>,
 	children: Query<&Children>,
-	person_turns: Query<(), With<PersonTurn>>,
-	agent_turns: Query<(), With<AgentTurn>>,
+	person_turns: Query<&PersonTurn>,
+	agent_turns: Query<Ref<AgentTurn>>,
+	mut commands: Commands,
 ) {
 	for (mut session, session_records, attendee) in sessions.iter_mut() {
 		let Some(prompt) = &session.prompt else {
@@ -819,10 +838,30 @@ pub(crate) fn settle_prompts(
 						|| children.iter_descendants_inclusive(canonical);
 					let quiet = session_records.in_progress().next().is_none();
 					match prompt.cancelled {
-						true => (quiet
-							&& !under()
-								.any(|entity| agent_turns.contains(entity)))
-						.then_some(Ok(StopReason::Cancelled)),
+						true => {
+							let mut taking = false;
+							for (turn, begun) in under().filter_map(|entity| {
+								(entity, agent_turns.get(entity).ok()?).xsome()
+							}) {
+								taking = true;
+								if begun.is_added() {
+									commands.trigger(InterruptTurn::new(turn));
+								}
+							}
+							// one that has not read the prompt is about to
+							// pass, and an agent to begin
+							let waits =
+								records.get(canonical).is_ok_and(|records| {
+									records.post(prompt.post).is_some()
+										&& under().any(|entity| {
+											person_turns.get(entity).is_ok_and(
+												|turn| turn.has_read(records),
+											)
+										})
+								});
+							(quiet && !taking && waits)
+								.then_some(Ok(StopReason::Cancelled))
+						}
 						false => {
 							let last =
 								session_records.last_word().map(Post::id);
@@ -848,5 +887,47 @@ pub(crate) fn settle_prompts(
 		{
 			prompt.ended.signal(reason);
 		}
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// The kind each of `options` is put to an editor as.
+	fn kinds(options: Vec<ChoiceOption>) -> Vec<PermissionOptionKind> {
+		let choice = Choice::new("Water them?", options);
+		match Ask::new(
+			SessionId::new("one"),
+			PostId::now(),
+			choice,
+			None,
+			false,
+		) {
+			Ask::Permission(request) => {
+				request.options.iter().map(|option| option.kind).collect()
+			}
+			Ask::Form(_) => panic!("the client draws no forms"),
+		}
+	}
+
+	/// REGRESSION: an option giving no consent was `allow_once` even among
+	/// ones that do, so an editor allowing by itself could pick it.
+	#[beet_core::test]
+	fn an_option_without_consent_allows_nothing() {
+		let allow = ChoiceOption {
+			consent: Some(Consent::AllowOnce),
+			..ChoiceOption::new("yes", "Yes")
+		};
+		kinds(vec![allow, ChoiceOption::new("other", "Something else")])
+			.xpect_eq(vec![
+				PermissionOptionKind::AllowOnce,
+				PermissionOptionKind::RejectOnce,
+			]);
+		kinds(vec![
+			ChoiceOption::new("red", "Red"),
+			ChoiceOption::new("gold", "Gold"),
+		])
+		.xpect_eq(vec![PermissionOptionKind::AllowOnce; 2]);
 	}
 }

@@ -123,9 +123,8 @@ impl AcpServer {
 	}
 
 	/// Serve the connection: answer each request in a task of its own, so a
-	/// prompt in flight never holds up its cancel, hand each response to the
-	/// request awaiting it, and once the client has gone close what still
-	/// awaits it and end the run.
+	/// prompt in flight never holds up its cancel, and end the run once the
+	/// client has gone.
 	async fn serve(
 		entity: AsyncEntity,
 		lines: async_channel::Receiver<String>,
@@ -133,62 +132,37 @@ impl AcpServer {
 	) -> Result {
 		let connection = AcpConnection::new(outgoing);
 		entity.insert(connection.clone()).await?;
-		while let Ok(line) = lines.recv().await {
-			let line = line.trim();
-			if line.is_empty() {
+		while let Some(AcpCall { id, method, params }) =
+			connection.next(&lines).await
+		{
+			let Some(id) = id else {
+				if let Err(err) = Self::notified(&entity, &method, params).await
+				{
+					warn!("the ACP notification `{method}` failed: {err}");
+				}
 				continue;
-			}
-			match AcpMessage::parse(line) {
-				Ok(AcpMessage::Request { id, method, params }) => {
-					let connection = connection.clone();
-					entity
-						.run_async_local(async move |entity| {
-							let answer =
-								Self::answer(&entity, &method, params).await;
-							connection.respond(id, answer)
-						})
-						.await?;
-				}
-				Ok(AcpMessage::Notification { method, params }) => {
-					if let Err(err) =
-						Self::notified(&entity, &method, params).await
-					{
-						warn!("the ACP notification `{method}` failed: {err}");
-					}
-				}
-				Ok(AcpMessage::Response { id, result }) => {
-					if let Err(err) = connection.receive(id, result) {
-						warn!("{err}");
-					}
-				}
-				Err(err) => warn!("an unreadable ACP message: {err}"),
-			}
+			};
+			let connection = connection.clone();
+			entity
+				.run_async_local(async move |entity| {
+					let answer = Self::answer(&entity, &method, params).await;
+					connection.respond(id, answer)
+				})
+				.await?;
 		}
-		// the client closed its end: what awaits it never will be answered
-		connection.close();
 		entity.queue(EndRun(Response::ok())).await?
 	}
 }
 
 /// Read stdin and write stdout on threads of their own, so the executor is
 /// never blocked: each line written is flushed at once, as a client reads a
-/// message per line. A thread parked reading stdin dies with the process.
+/// message per line.
 #[cfg(not(target_arch = "wasm32"))]
 fn stdio() -> Result<(
 	async_channel::Receiver<String>,
 	async_channel::Sender<String>,
 )> {
-	use std::io::BufRead;
 	use std::io::Write;
-	let (lines_tx, lines_rx) = async_channel::unbounded::<String>();
-	std::thread::spawn(move || {
-		for line in std::io::stdin().lock().lines() {
-			let Ok(line) = line else { break };
-			if lines_tx.send_blocking(line).is_err() {
-				break;
-			}
-		}
-	});
 	let (out_tx, out_rx) = async_channel::unbounded::<String>();
 	std::thread::spawn(move || {
 		while let Ok(line) = out_rx.recv_blocking() {
@@ -203,7 +177,7 @@ fn stdio() -> Result<(
 			}
 		}
 	});
-	(lines_rx, out_tx).xok()
+	(process_ext::stdin_lines(), out_tx).xok()
 }
 
 /// A wasm runtime has no stdio, so an [`AcpServer`] there is given its

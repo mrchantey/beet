@@ -410,8 +410,9 @@ pub(crate) fn trigger_form_submit(
 	});
 }
 
-/// The current value of a form field: its edited [`Value`], or for an untouched
-/// `<select>` its first `<option>`'s value (the browser's default selection).
+/// The current value of a form field: its edited [`Value`], else its authored
+/// `value` attribute, or for an untouched `<select>` its first `<option>`'s
+/// value (the browser's default selection).
 ///
 /// The control's own [`Value`] passes through untouched rather than being
 /// stringified, so a [`Checkbox`] submits a `Bool` and a [`NumberField`] an
@@ -422,7 +423,12 @@ fn field_value(
 	values: &Query<&Value>,
 	view: &ElementView,
 ) -> Value {
-	let edited = values.get(view.entity).cloned().unwrap_or_default();
+	// one drawn this frame has no value of its own yet, only its authored one
+	let edited = values.get(view.entity).cloned().unwrap_or_else(|_| {
+		view.attribute("value")
+			.map(|_| Value::str(view.attribute_string("value")))
+			.unwrap_or_default()
+	});
 	// a bound select whose field is absent holds a null rather than an empty
 	// string, and is untouched in exactly the same sense
 	let untouched_select = view.tag() == "select"
@@ -606,6 +612,29 @@ mod test {
 			.as_str()
 			.unwrap()
 			.xpect_eq("engineer");
+	}
+
+	/// A form submitted in the frame that drew it carries what it was authored
+	/// with, its controls holding no value of their own yet.
+	#[cfg(feature = "tui")]
+	#[beet_core::test]
+	fn submits_as_soon_as_it_is_drawn() {
+		let mut app = test_ext::form_app();
+		let captured = Store::new(None::<Value>);
+		app.world_mut().add_observer(move |ev: On<Submit>| {
+			captured.set(Some(ev.values.clone()));
+		});
+		app.world_mut()
+			.spawn_template(rsx! {
+				<form>
+					<input type="hidden" name="plan" value="chat"/>
+					<button type="submit">"send"</button>
+				</form>
+			})
+			.unwrap();
+		let button = test_ext::element(&mut app, "button");
+		test_ext::click(&mut app, button);
+		captured.get().unwrap().xpect_eq(value!({ "plan": "chat" }));
 	}
 
 	/// The button pressed is carried by its name, as a browser's form data

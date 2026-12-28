@@ -1,15 +1,15 @@
-//! What a person asks of a thread ([`ThreadIntent`]): the one path from the
+//! What a person requests of a thread ([`ThreadRequest`]): the one path from the
 //! composer and the rows to the thread, whichever runtime they are in.
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// Something a person asks of the thread they look at. It names no actor, no
+/// Something a person requests of the thread they look at. It names no actor, no
 /// thread and no id of its own to write, which are the window's to say, so
 /// one from another runtime ([`ThreadTabs`]) asks for no more than its page
 /// offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ThreadIntent {
+pub enum ThreadRequest {
 	/// Post a text.
 	Post {
 		/// What it says.
@@ -40,19 +40,16 @@ pub enum ThreadIntent {
 	ReadOlder,
 }
 
-impl ThreadIntent {
+impl ThreadRequest {
 	/// The longest text a person may post, in bytes.
 	pub const MAX_TEXT: usize = 64 * 1024;
 
-	/// Refuse a text saying nothing or too much.
+	/// Refuse a text too long to post.
 	///
 	/// ## Errors
 	///
 	/// Errors with what is wrong with the text, for the person to read.
 	fn check_text(text: &str) -> Result {
-		if text.trim().is_empty() {
-			bevybail!("a post says something");
-		}
 		if text.len() > Self::MAX_TEXT {
 			bevybail!(
 				"this is {} KB, and a post holds at most {} KB",
@@ -81,6 +78,9 @@ impl ThreadIntent {
 		};
 		match self {
 			Self::Edit { post, text } => {
+				if text.trim().is_empty() {
+					bevybail!("a post says something");
+				}
 				Self::check_text(&text)?;
 				EditPost::new(author().await?, post, text)
 					.apply(window)
@@ -114,31 +114,17 @@ impl ThreadIntent {
 			.get::<Thread>(window)
 			.ok_or_else(|| bevyhow!("the entity {window} is no window"))?
 			.id();
-		let post = match self {
+		match self {
 			Self::Post { text } => {
 				Self::check_text(&text)?;
-				let author =
-					Self::records(world, window)?.author(actor.as_ref())?;
-				AgentPost::new_text(author, thread, text, PostStatus::Completed)
+				Self::records_mut(world, window)?
+					.post_text(thread, actor.as_ref(), text)
+					.map(|_| ())
 			}
-			Self::Choose { choice, option } => {
-				let records = Self::records(world, window)?;
-				if records.chosen(choice).is_some() {
-					return Ok(());
-				}
-				let offered = records
-					.post(choice)
-					.and_then(|post| post.log::<Choice>())
-					.ok_or_else(|| bevyhow!("{choice} is no choice here"))?;
-				if offered.option(&option).is_none() {
-					bevybail!(
-						"`{option}` is no option of `{}`",
-						offered.question
-					);
-				}
-				let author = records.author(actor.as_ref())?;
-				Chosen { option }.into_post(author, thread, choice)?
-			}
+			Self::Choose { choice, option } => Self::records_mut(
+				world, window,
+			)?
+			.choose(thread, actor.as_ref(), choice, option),
 			Self::Stop => {
 				let actors = world.with_state::<ThreadWindows, _>(|windows| {
 					windows.actors(thread).collect::<Vec<_>>()
@@ -146,15 +132,10 @@ impl ThreadIntent {
 				for actor in actors {
 					world.trigger(InterruptTurn::new(actor));
 				}
-				return Ok(());
+				Ok(())
 			}
 			asked => bevybail!("{asked:?} takes more than one step"),
-		};
-		world
-			.get_mut::<ThreadRecords>(window)
-			.ok_or_else(|| bevyhow!("the window {window} closed"))?
-			.upsert_post(post);
-		Ok(())
+		}
 	}
 
 	/// Whether this is done in one step ([`Self::apply_now`]).
@@ -162,16 +143,30 @@ impl ThreadIntent {
 		matches!(self, Self::Post { .. } | Self::Choose { .. } | Self::Stop)
 	}
 
+	fn records_mut(
+		world: &mut World,
+		window: Entity,
+	) -> Result<Mut<'_, ThreadRecords>> {
+		world
+			.get_mut::<ThreadRecords>(window)
+			.ok_or_else(|| Self::unentered(window))
+	}
+
 	fn records(world: &World, window: Entity) -> Result<&ThreadRecords> {
-		world.get::<ThreadRecords>(window).ok_or_else(|| {
-			bevyhow!(
-				"the window {window} has no records to post to, has it been entered?"
-			)
-		})
+		world
+			.get::<ThreadRecords>(window)
+			.ok_or_else(|| Self::unentered(window))
+	}
+
+	/// Why a window with no records takes nothing.
+	fn unentered(window: Entity) -> BevyError {
+		bevyhow!(
+			"the window {window} has no records to post to, has it been entered?"
+		)
 	}
 }
 
-/// Ask a [`ThreadIntent`] of the window [`Self::window`], answered on
+/// Ask a [`ThreadRequest`] of the window [`Self::window`], answered on
 /// [`Self::asker`] by a [`ThreadAnswer`]. A window beside its store does it,
 /// and a tab's ([`TabWindow`]) sends it to the server whose thread it shows.
 #[derive(Debug, Clone, EntityEvent)]
@@ -184,7 +179,7 @@ pub struct AskThread {
 	/// The actor asking, else the thread's first User actor.
 	pub actor: Option<ActorId>,
 	/// What is asked.
-	pub intent: ThreadIntent,
+	pub request: ThreadRequest,
 }
 
 /// What became of an [`AskThread`], heard by who asked.
@@ -196,7 +191,7 @@ pub struct ThreadAnswer {
 	/// The window asked.
 	pub window: Entity,
 	/// What was asked.
-	pub intent: ThreadIntent,
+	pub request: ThreadRequest,
 	/// Why it was refused, `None` where it was done.
 	pub refused: Option<String>,
 }
@@ -207,7 +202,7 @@ impl AskThread {
 		ThreadAnswer {
 			asker: self.asker,
 			window: self.window,
-			intent: self.intent,
+			request: self.request,
 			refused: result.err().map(|err| err.to_string()),
 		}
 	}
@@ -224,9 +219,9 @@ pub(super) fn answer_ask(
 		return;
 	}
 	let ask = ev.event().clone();
-	if ask.intent.is_immediate() {
+	if ask.request.is_immediate() {
 		commands.commands.queue(move |world: &mut World| {
-			let result = ask.intent.clone().apply_now(
+			let result = ask.request.clone().apply_now(
 				world,
 				ask.window,
 				ask.actor.clone(),
@@ -237,7 +232,8 @@ pub(super) fn answer_ask(
 	}
 	commands.run(async move |world: AsyncWorld| {
 		let window = world.entity(ask.window);
-		let result = ask.intent.clone().apply(&window, ask.actor.clone()).await;
+		let result =
+			ask.request.clone().apply(&window, ask.actor.clone()).await;
 		world
 			.with(move |world: &mut World| answer(world, ask, result))
 			.await;

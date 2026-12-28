@@ -34,9 +34,10 @@ const listeners = {
 		wake(event);
 	},
 	toggle: wake,
-	// a page no runtime is coming to sends its forms as any page does
+	// a page no runtime is coming to sends its forms as any page does, as does
+	// a server island, whose content no runtime paints
 	submit(event) {
-		if (!isBooting) return;
+		if (!isBooting || event.target.closest("beet-island")) return;
 		event.preventDefault();
 		queue.push(event);
 	},

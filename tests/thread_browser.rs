@@ -1,7 +1,9 @@
 //! A thread posted to from real tabs: the on-disk
 //! `examples/thread/group_chat.bsx` served over http, each page booting the
 //! example's tab entry in a runtime of its own, whose window takes the thread
-//! from the server and sends back what is posted.
+//! from the server and sends back what is posted. And a factory's session in
+//! one, `examples/thread/factory_sessions.bsx`, its list and its review's
+//! decisions the server's.
 //!
 //! Run: chromedriver + chromium on PATH, then
 //! ```sh
@@ -151,9 +153,10 @@ impl Chat {
 	}
 }
 
-/// Poll until `script` answers true, a tab booting included.
+/// Poll until `script` answers true, a tab booting included, a timeout naming
+/// what the page shows instead.
 async fn until(page: &Page, script: &str) {
-	poll_ext::poll_async_with(
+	let answered = poll_ext::poll_async_with(
 		async || {
 			let held = match page.evaluate(script).await {
 				Ok(value) => value.as_bool().unwrap_or_default(),
@@ -167,8 +170,11 @@ async fn until(page: &Page, script: &str) {
 		Duration::from_secs(40),
 		poll_ext::DEFAULT_INTERVAL,
 	)
-	.await
-	.unwrap_or_else(|err| panic!("never `{script}`: {err}"));
+	.await;
+	if let Err(err) = answered {
+		let shown = page.evaluate("document.body.innerText").await;
+		panic!("never `{script}`: {err}\nthe page shows: {shown:?}");
+	}
 }
 
 /// Until `page` shows `text`.
@@ -307,7 +313,98 @@ async fn a_tab_outlives_its_server() {
 	.await
 	.unwrap();
 	shows(&page, "before the restart").await;
+	shows(&page, "while away").await;
+	// however often it was clicked
+	until(
+		&page,
+		"document.body.innerText.split('while away').length === 2",
+	)
+	.await;
 	until(&page, "window.kept === true").await;
 	again.kill().await.unwrap();
 	page.kill().await.unwrap();
+}
+
+/// A browser that never signed in reads a session's window, and one that did
+/// answers its review there: the list and the decisions are the server's
+/// islands in the tab's own page, each press posted and back at the window,
+/// which holds the answer.
+#[beet::test(timeout_ms = 120_000)]
+#[ignore = "smoketest: needs `just build-wasm-thread`"]
+async fn a_review_is_answered_in_its_sessions_tab() {
+	let dir = TempDir::new().unwrap();
+	let example = fs_ext::workspace_root().join("examples/thread");
+	for folder in ["factory", "factory_sessions", "runtime"] {
+		fs_ext::copy_recursive(example.join(folder), dir.join(folder)).unwrap();
+	}
+	fs_ext::copy(
+		example.join("templates/TabShell.bsx"),
+		dir.join("templates/TabShell.bsx"),
+	)
+	.unwrap();
+	// each edit is asserted, so the example moving on fails here
+	let entry = [
+		("feature:factory", "feature:tui".to_string()),
+		("examples/thread", dir.to_string()),
+		("target/factory_sessions", dir.join("kept").to_string()),
+	]
+	.into_iter()
+	.fold(
+		fs_ext::read_to_string(example.join("factory_sessions.bsx")).unwrap(),
+		|entry, (from, to)| {
+			entry.contains(from).xpect_true();
+			entry.replace(from, &to)
+		},
+	);
+	fs_ext::write(dir.join("main.bsx"), entry).unwrap();
+	let mut host = BrowserHost::serve_with_plugins(
+		FsStore::new(dir.path().clone()),
+		"main.bsx",
+		"serve",
+		|app: &mut App| {
+			app.install_types::<(ThreadPlugin, ThreadUiPlugin)>()
+				.add_plugins(FactoryPlugin);
+		},
+	)
+	.await;
+
+	// read by anyone, answered and posted to by nobody yet
+	host.load("/sessions/r1/roof").await;
+	shows(&host, "What covers it?").await;
+	shows(&host, "r1, stopped").await;
+	until(
+		&host,
+		"document.querySelector('form:not([action]) input') === null",
+	)
+	.await;
+
+	let login = OperatorLogin {
+		path: dir.join("kept/operator.json").to_string().into(),
+		..default()
+	};
+	let link = login.link().unwrap().path_and_query();
+	host.load(&link).await;
+	host.find("form button").await.click().await.unwrap();
+	until(&host, "location.pathname === '/sessions'").await;
+	shows(&host, "r1, stopped").await;
+
+	host.load("/sessions/r1/roof").await;
+	let composer =
+		"document.querySelector('form:not([action]) input') !== null";
+	until(&host, composer).await;
+	shows(&host, "What covers it?").await;
+	host.find("button[name=option][value=b]")
+		.await
+		.click()
+		.await
+		.unwrap();
+	shows(&host, "● b)").await;
+	until(&host, "location.pathname === '/sessions/r1/roof'").await;
+	until(&host, composer).await;
+	fs_ext::read_to_string(
+		dir.join("factory/plans/started/roof/reviews/1-tiles/2-draft.md"),
+	)
+	.unwrap()
+	.xpect_contains("1. b)");
+	host.close().await;
 }

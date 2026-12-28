@@ -1,0 +1,65 @@
+<!--
+The software factory's sessions, each an agent working a plan in a runner of its own, in
+one window: the list of them beside the one chosen, its thread, what its open review asks
+and a composer. Run it through the one binary:
+
+    beet --entry=examples/thread/factory_sessions.bsx serve --server=tui
+    # then open /sessions/r1/roof
+
+The factory shown is the small one in `examples/thread/factory`: a plan, `roof`, whose
+review asks one thing, held by the runner `r1`. Its harness starts at the first post, so
+the window can be read, and its review answered, with none installed. An answer is written
+beside the review as its `2-draft.md` until it is sent.
+
+A browser reads the same window over http, and takes part once it is signed in as whoever
+runs the server, since a session acts as them. Its runtime is built once:
+
+    just build-wasm-thread
+    beet --entry=examples/thread/factory_sessions.bsx serve --server=http
+    beet --entry=examples/thread/factory_sessions.bsx operator/link   # from another terminal
+
+The link opens once, signs that browser in and shows it the list. The tab runs `factory_sessions/main.bsx`,
+whose window takes the thread from this one (`<TabWindow>`). The list and the decisions stay
+the server's, each a `<ServerIsland>` it fills as the page loads, and an answer is posted to
+`{AnswerReview}`, which takes the operator alone.
+-->
+<Package name="factory-sessions" version="0.1.0">
+	<Runtime name="beet-thread" platform="browser" features=["web_thread"]/>
+</Package>
+<CliServer always=true {CallOnReady}>
+	<!-- the server's binary, or the runtime a tab boots -->
+	<RequireCfg cfg="feature:web_thread || (feature:factory && feature:tui)"/>
+	<Router {(HelpHandler, OperatorLogin{path:"target/factory_sessions/operator.json", origin:"http://localhost:8337"})}>
+		<Route path="operator/link" {OperatorLink}/>
+		<Route path="serve" {(TuiServer, HttpServer{default_boot:false}, SweepDescendants)}>
+			<Router {Layout(Document("templates/TabShell.bsx"))}>
+				<OperatorSignIn/>
+				<!-- what a tab boots: its runtime, its entry and the channel to its thread -->
+				<ServeRuntimes/>
+				<Route path="tab" {ServeBlobs} {FsStore{path:"examples/thread/factory_sessions"}}/>
+				<ClientIoRoute/>
+				<!-- the list and the decisions a tab shows, and where it answers them -->
+				<ServerIslands/>
+				<Route path="answer" {AnswerReview}/>
+				<!-- where a sign-in lands -->
+				<Redirect path="" redirect="sessions"/>
+				<FsStore path="target/factory_sessions" {JsonTableStore}>
+					<Route path="sessions" {PrefabPage}>
+						<template><SessionWindow/></template>
+					</Route>
+					<Route path="sessions/:runner/:plan" {(PrefabPage, MountThreadStore{path:"sessions/{runner}/{plan}"}, ThreadTabs)}>
+						<template>
+							<SessionWindow>
+								<Thread bx:ref="session" {PageWindow}/>
+								<ThreadView {ThreadRef($entity:session)}/>
+								<ServerIsland name="decisions"><SessionDecisions/></ServerIsland>
+								<CreatePostForm {ThreadRef($entity:session)}/>
+							</SessionWindow>
+						</template>
+					</Route>
+					<RunnerSessions order=["r1"] root="examples/thread/factory/runners" factory="examples/thread/factory"/>
+				</FsStore>
+			</Router>
+		</Route>
+	</Router>
+</CliServer>

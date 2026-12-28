@@ -498,19 +498,13 @@ impl SshAuthorizedKeys {
 		else {
 			return Ok(None);
 		};
-		let file = match path.strip_prefix("~/") {
-			Some(rest) => fs_ext::home_dir()?.join(rest),
-			None => path.as_str().into(),
-		};
-		let text =
-			fs_ext::read_to_string_async(&file).await.map_err(|err| {
-				bevyhow!("ssh authorized keys from {}: {err}", file.display())
-			})?;
+		let file = fs_ext::expand_home(&path)?;
+		let text = fs_ext::read_to_string_async(file.as_str()).await.map_err(
+			|err| bevyhow!("ssh authorized keys from {file}: {err}"),
+		)?;
 		#[cfg(all(feature = "russh_server", not(target_arch = "wasm32")))]
 		super::impl_russh_server::parse_authorized_keys(&text).map_err(
-			|err| {
-				bevyhow!("ssh authorized keys from {}: {err}", file.display())
-			},
+			|err| bevyhow!("ssh authorized keys from {file}: {err}"),
 		)?;
 		Some(text).xok()
 	}
