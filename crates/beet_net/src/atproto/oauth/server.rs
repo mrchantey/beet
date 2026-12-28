@@ -107,6 +107,10 @@ impl TokenRefusal {
 	/// The error of a grant that is over: a refresh token spent, revoked or
 	/// older than the server keeps one.
 	pub const INVALID_GRANT: &'static str = "invalid_grant";
+	/// The error of a client whose metadata the server could not read, which
+	/// it asks the client's own site for before anything else, so nothing of
+	/// the form was spent.
+	pub const INVALID_CLIENT_METADATA: &'static str = "invalid_client_metadata";
 
 	/// Whether `err` is a refusal of the scope asked for.
 	pub fn is_of_scope(err: &BevyError) -> bool {
@@ -156,6 +160,14 @@ impl DpopNonce {
 }
 
 impl AuthorizationServer {
+	/// What the server answers a form with, a minute to do it in: a refresh
+	/// token or a code is spent once redeemed whether or not its answer is
+	/// heard, so giving up early costs the session.
+	const FORM_BOUNDS: AnswerBounds = AnswerBounds {
+		timeout: Duration::from_secs(60),
+		..Outbound::BOUNDS
+	};
+
 	/// The authorization server of the PDS at `pds`: its protected resource
 	/// metadata names the server, whose metadata names the endpoints, and
 	/// whose `issuer` must be the url it was fetched from. The two are often
@@ -367,6 +379,35 @@ impl AuthorizationServer {
 		OK
 	}
 
+	/// What asking for the client metadata at `client` gives, and how soon,
+	/// for whoever is to mend it.
+	async fn reads(client: &str) -> String {
+		let start = Instant::now();
+		let answer = Request::get(client)
+			.with_bounds(Self::FORM_BOUNDS)
+			.xmap(Outbound::bounded)
+			.send()
+			.await;
+		let took = time_ext::pretty_print_duration(start.elapsed());
+		match answer {
+			Ok(response) => {
+				format!("`{client}` answers {} in {took}", response.status())
+			}
+			Err(err) => format!("`{client}` does not answer: {err}"),
+		}
+	}
+
+	/// The form `body` posted to `url` under the DPoP `proof`, its answer
+	/// bounded by [`FORM_BOUNDS`](Self::FORM_BOUNDS).
+	fn form_request(url: &str, body: &str, proof: &str) -> Request {
+		Request::post(url)
+			.with_body(body.to_string())
+			.with_content_type(MediaType::FormUrlEncoded)
+			.with_header_raw("DPoP", proof)
+			.with_bounds(Self::FORM_BOUNDS)
+			.xmap(Outbound::bounded)
+	}
+
 	/// The server's answer to the form `params` posted to `url`, see
 	/// [`send_form`](Self::send_form).
 	async fn post_form(
@@ -379,6 +420,7 @@ impl AuthorizationServer {
 	) -> Result<Response> {
 		let body = serde_urlencoded::to_string(params)?;
 		let mut retried = false;
+		let mut reread = false;
 		loop {
 			let proof = DpopProof {
 				method: "POST",
@@ -388,12 +430,9 @@ impl AuthorizationServer {
 			}
 			.sign(key, now)
 			.await?;
-			let request = Request::post(url)
-				.with_body(body.clone())
-				.with_content_type(MediaType::FormUrlEncoded)
-				.with_header_raw("DPoP", &proof);
 			let response =
-				ProviderLack::send(Outbound::bounded(request)).await?;
+				ProviderLack::send(Self::form_request(url, &body, &proof))
+					.await?;
 			let fresh = nonce.update(response.headers());
 			if response.status().is_ok() {
 				return Ok(response);
@@ -413,13 +452,35 @@ impl AuthorizationServer {
 				)
 				.into());
 			}
+			let mut message = error["error_description"]
+				.as_str()
+				.unwrap_or(&text)
+				.to_string();
+			if code == TokenRefusal::INVALID_CLIENT_METADATA {
+				let client = params
+					.iter()
+					.find(|(name, _)| *name == "client_id")
+					.map(|(_, client)| client.as_str())
+					.unwrap_or_default();
+				// a site asleep is woken by being asked, too late for the
+				// request that woke it
+				if !reread {
+					reread = true;
+					warn!(
+						"`{url}` could not read this client's metadata at \
+						 `{client}` ({message}), so it is asked again"
+					);
+					continue;
+				}
+				message = format!(
+					"{message}, twice; from here {}",
+					Self::reads(client).await
+				);
+			}
 			return Err(TokenRefusal {
 				url: url.into(),
 				status,
-				message: error["error_description"]
-					.as_str()
-					.unwrap_or(&text)
-					.into(),
+				message: message.into(),
 				code: code.into(),
 			}
 			.into());
@@ -550,6 +611,77 @@ mod test {
 				.to_string()
 				.xpect_starts_with("pds.example cannot sign you in here");
 		}
+	}
+
+	/// A server that could not read the client's metadata is asked once more,
+	/// by when the site it asked is awake; refused again, the error says what
+	/// the metadata answers from here.
+	#[cfg(all(feature = "ureq", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn asks_again_where_metadata_went_unread() {
+		use std::io::Read;
+		use std::io::Write;
+
+		const UNREAD: (&str, &str) = (
+			"400 Bad Request",
+			r#"{"error":"invalid_client_metadata","error_description":"Unable to obtain client metadata"}"#,
+		);
+		let ask = async |answers: Vec<(&'static str, &'static str)>| {
+			let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+			let url = format!("http://{}", listener.local_addr().unwrap());
+			std::thread::spawn(move || {
+				for (status, body) in answers {
+					let mut stream = listener.accept().unwrap().0;
+					stream.read(&mut [0; 4096]).unwrap();
+					write!(
+						stream,
+						"HTTP/1.1 {status}\r\nConnection: close\r\n\
+						 Content-Length: {}\r\n\r\n{body}",
+						body.len()
+					)
+					.unwrap();
+				}
+			});
+			metadata()
+				.into_serde::<AuthorizationServer>()
+				.unwrap()
+				.send_form::<Value>(
+					&url,
+					&[("client_id", format!("{url}/client.json"))],
+					&DpopKey::generate().await.unwrap(),
+					&default(),
+					Timestamp::now(),
+				)
+				.await
+		};
+		ask(vec![UNREAD, ("200 OK", r#"{"request_uri":"urn:1"}"#)])
+			.await
+			.unwrap()["request_uri"]
+			.as_str()
+			.unwrap()
+			.xpect_eq("urn:1");
+		ask(vec![UNREAD, UNREAD, ("404 Not Found", "")])
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("Unable to obtain client metadata, twice")
+			.xpect_contains("/client.json` answers 404");
+	}
+
+	/// A slow answer to a form is waited out past what any other request to a
+	/// server is given, since what the form redeems is spent once sent.
+	#[beet_core::test]
+	fn a_form_outwaits_a_document() {
+		let request = AuthorizationServer::form_request(
+			"https://pds.example/oauth/token",
+			"grant_type=refresh_token",
+			"proof",
+		);
+		request.redirects.is_none().xpect_true();
+		let bounds = request.bounds.unwrap();
+		bounds.timeout.xpect_eq(Duration::from_secs(60));
+		bounds.timeout.xpect_greater_than(Outbound::BOUNDS.timeout);
+		bounds.max_bytes.xpect_eq(Outbound::BOUNDS.max_bytes);
 	}
 
 	/// A server signing in whoever asks is sent to no address of its own

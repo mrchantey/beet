@@ -23,6 +23,7 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use bytes::Bytes;
 
 /// Where a Worker build publishes the deployable wasm artifacts (`index.js`,
 /// `index_bg.wasm`, `package.json`), workspace-relative: a build output, so
@@ -805,6 +806,10 @@ pub(crate) struct WorkerProject {
 	crons: CronInvokes,
 	/// The secret bindings, uploaded with the version and rendered nowhere.
 	secrets: WorkerSecrets,
+	/// The answer of every [`ReleaseRoute`] by its path, uploaded with the
+	/// version as its static assets, which Cloudflare serves without running
+	/// the Worker.
+	files: BTreeMap<FwdPath, Bytes>,
 }
 
 impl WorkerNames {
@@ -1003,8 +1008,54 @@ impl WorkerProject {
 			objects,
 			crons,
 			secrets,
+			files: Self::release_files(&cx.caller).await?,
 		}
 		.xok()
+	}
+
+	/// Answer each [`ReleaseRoute`] of the entry, by its path.
+	///
+	/// ## Errors
+	/// Errors where one has no single path, or does not answer `200`, since
+	/// the version would then serve no answer or a wrong one until the next.
+	async fn release_files(
+		caller: &AsyncEntity,
+	) -> Result<BTreeMap<FwdPath, Bytes>> {
+		let routes = caller
+			.world()
+			.with_state::<Query<(Entity, &PathPattern), With<ReleaseRoute>>, _>(
+				|routes| {
+					routes
+						.iter()
+						.map(|(entity, pattern)| (entity, pattern.clone()))
+						.collect::<Vec<_>>()
+				},
+			)
+			.await;
+		let mut files = BTreeMap::new();
+		for (entity, pattern) in routes {
+			let path = pattern.annotated_path().clone();
+			if !pattern.is_static() {
+				bevybail!(
+					"the route `/{path}` is a `ReleaseRoute`, whose answer is \
+					 one file, and its path takes captures"
+				);
+			}
+			let response = caller
+				.world()
+				.entity(entity)
+				.call::<Request, Response>(Request::get(format!("/{path}")))
+				.await?;
+			if response.status() != StatusCode::OK {
+				bevybail!(
+					"the route `/{path}` is a `ReleaseRoute`, which the deploy \
+					 uploads as a file, and it answered {}",
+					response.status()
+				);
+			}
+			files.insert(path, response.body.into_bytes().await?);
+		}
+		files.xok()
 	}
 
 	/// The Worker's name at the account, for a step that needs no more of the
@@ -1108,8 +1159,11 @@ impl WorkerProject {
 		bootstrap
 	}
 
-	/// Write `wrangler.jsonc` into the Worker's project directory, answering
-	/// the directory.
+	/// Where the project directory holds its [`files`](Self::files).
+	const FILES_DIR: &'static str = "files";
+
+	/// Write `wrangler.jsonc` and the files beside it into the Worker's
+	/// project directory, answering the directory.
 	pub(crate) fn write(&self) -> Result<AbsPath> {
 		// `main` is the built `index.js` (the wasm-bindgen entry; its
 		// `index_bg.wasm` sibling resolves by relative import). An absolute path
@@ -1122,6 +1176,14 @@ impl WorkerProject {
 			dir.join("wrangler.jsonc"),
 			self.to_json(&main_js.to_string())?,
 		)?;
+		// a file of an earlier release would be served as this one's
+		let files = dir.join(Self::FILES_DIR);
+		if fs_ext::exists(&files)? {
+			fs_ext::remove(&files)?;
+		}
+		for (path, bytes) in &self.files {
+			fs_ext::write(files.join(path.as_str()), bytes)?;
+		}
 		dir.xok()
 	}
 
@@ -1131,7 +1193,7 @@ impl WorkerProject {
 	/// Cache,
 	/// a custom domain per host it publishes, each table object namespace
 	/// bound to [`DurableObjectStore::CLASS`] with the migration that makes it
-	/// a SQLite class, and the cron triggers.
+	/// a SQLite class, the cron triggers, and the directory of its files.
 	fn to_json(&self, main_js: &str) -> Result<String> {
 		// `custom_domain` rather than a route pattern: wrangler then provisions
 		// the zone record and the certificate, so a declared host is reachable
@@ -1199,6 +1261,18 @@ impl WorkerProject {
 				"triggers",
 				value!({
 					"crons": self.crons.keys().map(|cron| value!(cron)).collect::<Vec<_>>(),
+				}),
+			)?;
+		}
+		// a request for one of them never reaches the Worker, and any other
+		// always does: no path is guessed at, nor a miss answered
+		if !self.files.is_empty() {
+			config.insert(
+				"assets",
+				value!({
+					"directory": Self::FILES_DIR,
+					"html_handling": "none",
+					"not_found_handling": "none",
 				}),
 			)?;
 		}
@@ -1723,6 +1797,7 @@ mod test {
 				objects: default(),
 				crons: default(),
 				secrets: default(),
+				files: default(),
 			}
 		}
 
@@ -1800,6 +1875,63 @@ mod test {
 			.entity_mut(probe)
 			.exchange_str(Request::get("/"))
 			.await
+	}
+
+	/// A [`ReleaseRoute`]'s answer is uploaded as a file at its path, and one
+	/// that does not answer stops the deploy.
+	#[beet_core::test]
+	async fn uploads_a_release_route_as_a_file() {
+		let resolve = async |response: fn() -> Response| {
+			probe_worker(
+				StageName::PROD,
+				CloudflareWorkerBlock::new("site"),
+				None,
+				move |world, _, _| {
+					world.spawn((
+						PathPartial::new("oauth/client.json"),
+						Action::<Request, Response>::new_pure(
+							move |_: ActionContext<Request>| response().xok(),
+						),
+						ReleaseRoute,
+					));
+					world.spawn((
+						PathPartial::new("live"),
+						Action::<Request, Response>::new_pure(
+							|_: ActionContext<Request>| {
+								Response::ok_text("live").xok()
+							},
+						),
+					));
+				},
+				async |cx| {
+					match WorkerProject::resolve(&cx).await {
+						Ok(project) => format!(
+							"{:?} {}",
+							project.files,
+							project.to_json("index.js")?
+						),
+						Err(err) => err.to_string(),
+					}
+					.xmap(Response::ok_text)
+					.xok()
+				},
+			)
+			.await
+		};
+		resolve(|| Response::ok_text("{\"a\":1}"))
+			.await
+			.xpect_contains("oauth/client.json")
+			.xpect_contains("\"directory\": \"files\"")
+			.xnot()
+			.xpect_contains("live");
+		resolve(|| Response::from_status(StatusCode::NOT_FOUND))
+			.await
+			.xpect_contains("/oauth/client.json")
+			.xpect_contains("404");
+		WorkerProject::test(CloudflareWorkerBlock::new("site"))
+			.test_json()
+			.xnot()
+			.xpect_contains("assets");
 	}
 
 	/// Workers Cache is on and keyed per version, so a publish starts cold.

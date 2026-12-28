@@ -65,6 +65,16 @@ impl PathPartial {
 #[reflect(Component, Default)]
 pub struct SharedRoute;
 
+/// Marks a route with one answer for as long as a release is served: a `GET`
+/// of its path answered `200`, reading nothing of the request and nothing that
+/// changes, ie the metadata of an OAuth client. A deploy may then answer it
+/// once and hand its host the file, so it is served with no runtime booted for
+/// it, where a cold one takes seconds. Its path is static, and its extension
+/// says its media type.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct ReleaseRoute;
+
 /// A completed sequence of [`PathPatternSegment`] for some point in the route tree.
 ///
 /// Marks its entity a route, so it requires the [`RouteInFlight`] count a

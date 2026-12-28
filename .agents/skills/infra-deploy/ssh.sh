@@ -66,12 +66,17 @@ esac
 # being the one control whose position no content can move.
 recipe() {
 	local script key
-	script="w:$BOOT;m:3,1;w:$TICK;t:ECS Router;w:$NAV;m:3,1;w:$TICK;t:Folk Technology;w:$NAV"
+	# a first paint takes as long as the link and a cold box do
+	script="u:60:Blog;w:$TICK;m:3,1;w:$TICK;t:ECS Router;w:$NAV;m:3,1;w:$TICK;t:Folk Technology;w:$NAV"
 	for key in "$@"; do
 		script+=";k:$key;w:$NAV"
 	done
 	echo "$script"
 }
+
+# Tall enough that the sidebar shows every entry the recipe clicks, however many
+# docs and posts are listed above it.
+TALL=100
 
 # A body word on each post's first screen, single words so no wrap can split
 # them (the titles render fullwidth, so an ASCII title never matches).
@@ -109,13 +114,13 @@ FAILED=0
 echo "== ssh $HOST:$PORT =="
 
 echo "-- single session --"
-python3 "$PTY" "$HOST" "$PORT" "$(recipe aleft)" >"$OUT/single.txt" 2>&1
+PTY_ROWS=$TALL python3 "$PTY" "$HOST" "$PORT" "$(recipe aleft)" >"$OUT/single.txt" 2>&1
 expect_page "single (back to ECS Router)" "$OUT/single.txt" "$ECS" "$FOLK"
 
 echo "-- two concurrent sessions --"
-python3 "$PTY" "$HOST" "$PORT" "$(recipe aleft)" >"$OUT/a.txt" 2>&1 &
+PTY_ROWS=$TALL python3 "$PTY" "$HOST" "$PORT" "$(recipe aleft)" >"$OUT/a.txt" 2>&1 &
 PID_A=$!
-python3 "$PTY" "$HOST" "$PORT" "$(recipe aleft aright)" >"$OUT/b.txt" 2>&1 &
+PTY_ROWS=$TALL python3 "$PTY" "$HOST" "$PORT" "$(recipe aleft aright)" >"$OUT/b.txt" 2>&1 &
 PID_B=$!
 wait $PID_A $PID_B
 # different pages through one shared prefix prove per-session navigators, not
@@ -180,9 +185,9 @@ echo "-- images (kitty graphics) --"
 # placement arrives rather than for a fixed time.
 DOWNS="$(printf 'k:down;%.0s' {1..31})"
 CROPPED='\x1b_Ga=p[^\x1b]*,w='
-PTY_TERM=xterm-kitty PTY_RAW="$OUT/img.raw" \
+PTY_TERM=xterm-kitty PTY_RAW="$OUT/img.raw" PTY_PATH=/blog/folk-technology \
 	python3 "$PTY" "$HOST" "$PORT" \
-	"w:$BOOT;m:3,1;w:$TICK;t:Folk Technology;w:$((NAV * 2));${DOWNS}u:300:$CROPPED;w:$TICK" \
+	"w:$BOOT;w:$((NAV * 2));${DOWNS}u:300:$CROPPED;w:$TICK" \
 	>"$OUT/img.txt" 2>&1
 # `a=t` is the transmit; the emulator drops APC, so grep the raw stream
 if grep -qa $'\x1b_Ga=t' "$OUT/img.raw"; then

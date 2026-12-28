@@ -53,7 +53,9 @@ pub fn AtprotoClientRoutes() -> impl Bundle {
 	children![
 		(
 			PathPartial::new(OAuthConfidential::METADATA_PATH),
-			AtprotoClientMetadata
+			AtprotoClientMetadata,
+			// the person's server gives up on it in seconds
+			ReleaseRoute
 		),
 		(
 			PathPartial::new(OAuthConfidential::CALLBACK_PATH),
@@ -417,6 +419,11 @@ mod test {
 			.unwrap()
 			.len()
 			.xpect_eq(2);
+		world
+			.with_state::<Query<&PathPartial, With<ReleaseRoute>>, _>(
+				|routes| routes.iter().cloned().collect::<Vec<_>>(),
+			)
+			.xpect_eq(vec![PathPartial::new(OAuthConfidential::METADATA_PATH)]);
 	}
 
 	/// `client-key` mints the key into the account's store and writes its
