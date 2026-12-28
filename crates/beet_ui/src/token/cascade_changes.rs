@@ -1,22 +1,34 @@
 //! [`CascadeChanges`], what moved since a system last resolved the cascade.
 use crate::prelude::*;
 use beet_core::prelude::*;
+use bevy::ecs::entity_disabling::Disabled;
 
 /// What moved since the system holding it last ran that may change what the
-/// cascade resolves, as the trees and elements to resolve again: the one
-/// change detection every system resolving the cascade into components
-/// shares, ie the computed styles and an element's claims on its controls.
+/// cascade resolves, as the nodes to resolve again: the one change detection
+/// every system resolving the cascade into components shares, ie the computed
+/// styles and an element's claims on its controls.
+///
+/// A [`Selector`] reads an element and what it is under, and a token is
+/// inherited from above, so what moves an element moves nothing beside or
+/// above it: a focused button resolves again, never its page.
 #[derive(SystemParam)]
 pub struct CascadeChanges<'w, 's> {
 	// classes drive the cascade (eg `.dark-scheme`), so a runtime class change
-	// must re-resolve even when the [`Element`] itself is untouched. Interactive
-	// state (eg `:focus`) does too, so a focus change re-resolves the cascade.
-	changed: Query<
+	// must re-resolve even when the [`Element`] itself is untouched
+	changed: Query<'w, 's, Entity, Or<(Changed<Element>, Changed<Classes>)>>,
+	// interactive state (eg `:focus`) does too, where a rule reads it of the
+	// element: a pointer hovers all it is within, most of which no rule minds
+	stated: Query<
 		'w,
 		's,
-		Entity,
-		Or<(Changed<Element>, Changed<Classes>, Changed<ElementStateMap>)>,
+		(Entity, &'static ElementStateMap),
+		Changed<ElementStateMap>,
 	>,
+	unstated: RemovedComponents<'w, 's, ElementStateMap>,
+	/// The states each element was in when last read, which tell the ones it
+	/// took or lost.
+	last_states: Local<'s, HashMap<Entity, HashSet<ElementState>>>,
+	elements: ElementQuery<'w, 's>,
 	// a resized surface re-evaluates width-gated media rules for its whole
 	// tree. `MediaViewport` is `set_if_neq`-maintained (`sync_surface`),
 	// so this fires on a real resize or first sight, not on paint's per-frame
@@ -38,8 +50,18 @@ pub struct CascadeChanges<'w, 's> {
 	// (its theme's tones), re-resolves every tree the cascade owns, whatever
 	// scope each reads through
 	rule_sets: Query<'w, 's, Ref<'static, RuleSet>>,
-	// an element's own declarations re-resolve it and what inherits from it,
-	// never its whole tree, so a tween restyles one element each frame
+	// a node put somewhere else inherits from there, and a text node, which the
+	// cascade does not own, is first seen by this alone
+	placed: Query<'w, 's, Entity, Changed<ChildOf>>,
+	// and one no longer held, disabled or unrendered, whose changes until then
+	// were seen by nothing
+	revealed: (
+		RemovedComponents<'w, 's, NotRendered>,
+		RemovedComponents<'w, 's, Disabled>,
+		RemovedComponents<'w, 's, Prefab>,
+	),
+	// an element's own declarations re-resolve it and what inherits from it
+	// alone, so a tween restyles one element each frame
 	restyled: Query<'w, 's, Entity, Changed<InlineTokens>>,
 	unstyled: RemovedComponents<'w, 's, InlineTokens>,
 	// an attribute selector (`[hidden]`) reads an element's attributes, so an
@@ -67,7 +89,6 @@ pub struct CascadeChanges<'w, 's> {
 	// attributes changed, or removes them with the last
 	removed: Query<'w, 's, Entity, (With<Element>, Changed<Attributes>)>,
 	emptied: RemovedComponents<'w, 's, Attributes>,
-	ancestors: Query<'w, 's, &'static ChildOf>,
 	// content transcluded by reference has no `ChildOf` edge to the layout, so the
 	// traversal follows holders to re-resolve referenced content under the layout's
 	// cascade (eg the color scheme), even when the content itself is unchanged.
@@ -84,23 +105,13 @@ pub struct CascadeChanges<'w, 's> {
 /// What [`CascadeChanges::read`] found moved.
 #[derive(Debug, Default, Clone)]
 pub struct CascadeChanged {
-	/// The root of each tree to resolve whole, by its `ChildOf` root or the
-	/// nearest node the cascade owns under a moved surface.
-	pub roots: HashSet<Entity>,
-	/// Each element whose own declarations changed under no root above,
-	/// resolved with what inherits from it alone.
-	pub restyled: Vec<Entity>,
-	/// Whether a rule set moved, which every tree the cascade owns is
-	/// seeded by in [`Self::roots`], and a resolver of nodes it does not
-	/// own, ie a page root, reads directly.
+	/// Each node to resolve again with what is under it, one possibly under
+	/// another.
+	pub nodes: HashSet<Entity>,
+	/// Whether a rule set moved, which every node the cascade owns is in
+	/// [`Self::nodes`] for, and a resolver of nodes it does not own, ie a page
+	/// root, reads directly.
 	pub rules_moved: bool,
-}
-
-impl CascadeChanged {
-	/// Whether nothing moved.
-	pub fn is_empty(&self) -> bool {
-		self.roots.is_empty() && self.restyled.is_empty() && !self.rules_moved
-	}
 }
 
 impl CascadeChanges<'_, '_> {
@@ -131,15 +142,66 @@ impl CascadeChanges<'_, '_> {
 			true => self.owned.iter().collect(),
 			false => Vec::new(),
 		};
-		let mut roots = self
+		let stated = self
+			.unstated
+			.read()
+			.filter(|entity| !self.stated.contains(*entity))
+			.map(|entity| (entity, HashSet::default()))
+			.chain(
+				self.stated
+					.iter()
+					.map(|(entity, states)| (entity, (**states).clone())),
+			)
+			.collect::<Vec<_>>()
+			.into_iter()
+			.filter_map(|(entity, states)| {
+				let last = match states.is_empty() {
+					true => self.last_states.remove(&entity),
+					false => self.last_states.insert(entity, states.clone()),
+				}
+				.unwrap_or_default();
+				let moved = last
+					.symmetric_difference(&states)
+					.cloned()
+					.collect::<HashSet<_>>();
+				self.elements
+					.get(entity)
+					.map_or(true, |el| {
+						self.rule_sets.iter().any(|rule_set| {
+							rule_set.reads_state_of(&el, &moved)
+						})
+					})
+					.then_some(entity)
+			})
+			.collect::<Vec<_>>();
+		// nothing resolves the nodes of a tree holding none the cascade owns
+		let placed = self
+			.placed
+			.iter()
+			.chain(self.revealed.0.read())
+			.chain(self.revealed.1.read())
+			.chain(self.revealed.2.read())
+			.filter(|entity| {
+				self.tree
+					.iter_ancestors_inclusive(*entity)
+					.any(|ancestor| self.owned.contains(ancestor))
+			})
+			.collect::<Vec<_>>();
+		let mut nodes = self
 			.changed
 			.iter()
+			.chain(stated)
+			.chain(placed)
+			.chain(self.restyled.iter())
+			.chain(self.unstyled.read())
 			.chain(self.attributes.iter().map(|attribute| attribute.get()))
 			.chain(written)
 			.chain(self.removed.iter())
 			.chain(self.emptied.read())
 			.chain(moved_owned)
-			.map(|entity| self.ancestors.root_ancestor(entity))
+			.map(|entity| self.tree.resolve(entity))
+			// a node under one held or never rendered is resolved when shown
+			.filter(|entity| self.tree.is_shown(*entity))
 			.collect::<HashSet<_>>();
 		// a resized surface seeds the traversal (its whole tree, portals
 		// included, re-resolves below), only worth it when a width-gated rule
@@ -166,26 +228,11 @@ impl CascadeChanges<'_, '_> {
 			.collect::<Vec<_>>();
 		while let Some(entity) = pending.pop() {
 			if self.owned.contains(entity) {
-				roots.insert(entity);
+				nodes.insert(entity);
 				continue;
 			}
 			pending.extend(self.tree.children(entity));
 		}
-		// a restyled element under no tree already seeded is its own seed
-		let restyled = self
-			.restyled
-			.iter()
-			.chain(self.unstyled.read())
-			.filter(|entity| {
-				!roots.contains(&self.ancestors.root_ancestor(*entity))
-			})
-			.collect::<HashSet<_>>()
-			.into_iter()
-			.collect();
-		CascadeChanged {
-			roots,
-			restyled,
-			rules_moved,
-		}
+		CascadeChanged { nodes, rules_moved }
 	}
 }

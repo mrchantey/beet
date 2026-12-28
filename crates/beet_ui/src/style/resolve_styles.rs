@@ -111,20 +111,33 @@ pub(crate) fn resolve_styles(
 	// value leaks across frames.
 	let mut memo = CascadeMemo::default();
 
-	// inheritance cache friendly parallelism, top down queue,
-	// as described in stylo https://youtu.be/Y6SSTRr2mFU?t=310
-	// a root walked up from a node under a held prefab is the held entity
-	// itself, which Bevy's default filters leave out of every style query,
-	// as they do an authored `Disabled` one, and nothing renders
+	// a node first seen is reached from the outermost above it never resolved,
+	// ie the fragment or buffer host a page is spawned under
+	let is_unresolved = |entity: &Entity| {
+		styles
+			.get(*entity)
+			.is_ok_and(|(visual, ..)| visual.is_none())
+	};
 	let mut queue = changed
-		.roots
+		.nodes
 		.iter()
-		.map(|root| tree.resolve(*root))
-		.chain(changed.restyled.iter().copied())
+		.map(|node| {
+			tree.iter_ancestors_inclusive(*node)
+				.skip(1)
+				.take_while(is_unresolved)
+				.last()
+				.map(|entity| tree.resolve(entity))
+				.unwrap_or(*node)
+		})
 		.filter(|entity| styles.contains(*entity))
 		.collect::<Vec<_>>();
+	// each node resolves once, whichever of those it is under
+	let mut resolved = HashSet::<Entity>::default();
 	while !queue.is_empty() {
 		for entity in queue.drain(..).collect::<Vec<_>>() {
+			if !resolved.insert(entity) {
+				continue;
+			}
 			let computed = cascade.resolve(entity, &mut memo)?;
 			let (visual, layout, box_style, position, scrollbar) =
 				styles.get_mut(entity)?;
@@ -557,6 +570,59 @@ mod test {
 			})
 			.xpect_eq(light_live.foreground);
 		live(&world, dark).xpect_eq(dark_live);
+	}
+
+	/// An element's state moving resolves it and what is under it, and nothing
+	/// beside or above it, which a mark left on each tells.
+	#[beet_core::test]
+	fn a_focused_button_restyles_no_page() {
+		let mut world =
+			(MaterialStylePlugin::default(), StylePlugin).into_world();
+		let page = page(&mut world, ColorScheme::Light);
+		let spawn = |world: &mut World, parent: Entity| {
+			world.spawn((rsx! { <button/> }, ChildOf(parent))).id()
+		};
+		let button = spawn(&mut world, page);
+		let within = spawn(&mut world, button);
+		let beside = spawn(&mut world, page);
+		world.run_schedule(PostParseTree);
+		let all = [page, button, within, beside];
+		for entity in all {
+			let mut layout = world.get_mut::<LayoutStyle>(entity).unwrap();
+			layout.flex_grow = 7.0;
+		}
+		world
+			.entity_mut(button)
+			.insert(ElementStateMap::with(ElementState::Focused));
+		// a pointer over the button is over its page, which no rule reads
+		world
+			.entity_mut(page)
+			.insert(ElementStateMap::with(ElementState::Hovered));
+		world.run_schedule(PostParseTree);
+		all.map(|entity| {
+			world.get::<LayoutStyle>(entity).unwrap().flex_grow == 7.0
+		})
+		.xpect_eq([true, false, false, true]);
+	}
+
+	/// A node first seen under a tree already resolved is resolved with no
+	/// other change, a text node too, as is one moved to another parent.
+	#[beet_core::test]
+	fn a_placed_node_resolves() {
+		let mut world =
+			(MaterialStylePlugin::default(), StylePlugin).into_world();
+		let light = page(&mut world, ColorScheme::Light);
+		let dark = page(&mut world, ColorScheme::Dark);
+		world.run_schedule(PostParseTree);
+		let text = world.spawn((Value::from("hi"), ChildOf(light))).id();
+		world.run_schedule(PostParseTree);
+		let foreground = |world: &World, entity: Entity| {
+			world.get::<VisualStyle>(entity).unwrap().foreground
+		};
+		foreground(&world, text).xpect_eq(foreground(&world, light));
+		world.entity_mut(text).insert(ChildOf(dark));
+		world.run_schedule(PostParseTree);
+		foreground(&world, text).xpect_eq(foreground(&world, dark));
 	}
 
 	/// A scope's theme changed after its page resolved recolors the page,

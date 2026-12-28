@@ -701,10 +701,93 @@ impl Selector {
 		}
 	}
 
-	/// Whether this selector, or any nested part, is a combinator
-	/// ([`Child`](Self::Child)/[`Descendant`](Self::Descendant)) and so needs
-	/// ancestor context to match. Lets the cascade skip building the ancestor
-	/// chain for the common combinator-free rule set.
+	/// Whether `el` taking or losing one of `states` may change what this
+	/// matches, `el` itself or anything under it: it reads one, and no other
+	/// part of it rules `el` out. Errs towards `true`, ie for a compound
+	/// holding a combinator.
+	pub fn reads_state_of(
+		&self,
+		el: &ElementView,
+		states: &HashSet<ElementState>,
+	) -> bool {
+		match self {
+			Selector::State(state) => states.contains(state),
+			Selector::Root
+			| Selector::Any
+			| Selector::Entity(_)
+			| Selector::Tag(_)
+			| Selector::Class(_)
+			| Selector::Attribute { .. } => false,
+			Selector::Not(inner) => inner.reads_state_of(el, states),
+			Selector::AnyOf(parts) => {
+				parts.iter().any(|part| part.reads_state_of(el, states))
+			}
+			Selector::AllOf(parts) => {
+				parts.iter().any(|part| part.reads_state_of(el, states))
+					&& self.matches_whatever(el, states) != Some(false)
+			}
+			Selector::Descendant {
+				ancestor: above,
+				descendant: below,
+			}
+			| Selector::Child {
+				parent: above,
+				child: below,
+			} => {
+				above.reads_state_of(el, states)
+					|| below.reads_state_of(el, states)
+			}
+		}
+	}
+
+	/// Whether this matches `el` whichever of `states` it is in, `None` where
+	/// that hangs on one of them or on what is above it.
+	fn matches_whatever(
+		&self,
+		el: &ElementView,
+		states: &HashSet<ElementState>,
+	) -> Option<bool> {
+		match self {
+			Selector::State(state) if states.contains(state) => None,
+			Selector::Descendant { .. } | Selector::Child { .. } => None,
+			Selector::State(_)
+			| Selector::Root
+			| Selector::Any
+			| Selector::Entity(_)
+			| Selector::Tag(_)
+			| Selector::Class(_)
+			| Selector::Attribute { .. } => Some(self.matches(el, &[])),
+			Selector::Not(inner) => {
+				inner.matches_whatever(el, states).map(|matches| !matches)
+			}
+			Selector::AnyOf(parts) => {
+				Self::fold_whatever(parts, el, states, true)
+			}
+			Selector::AllOf(parts) => {
+				Self::fold_whatever(parts, el, states, false)
+			}
+		}
+	}
+
+	/// `decisive` where any of `parts` is it, else its opposite where all are
+	/// known.
+	fn fold_whatever(
+		parts: &[Selector],
+		el: &ElementView,
+		states: &HashSet<ElementState>,
+		decisive: bool,
+	) -> Option<bool> {
+		let mut found = Some(!decisive);
+		for part in parts {
+			match part.matches_whatever(el, states) {
+				Some(matches) if matches == decisive => return Some(decisive),
+				Some(_) => {}
+				None => found = None,
+			}
+		}
+		found
+	}
+
 	/// Add each attribute matching reads to `keys`, so a change to its value
 	/// may change the match: an attribute selector's own key, and `class` for
 	/// a class selector.
@@ -737,6 +820,10 @@ impl Selector {
 		}
 	}
 
+	/// Whether this selector, or any nested part, is a combinator
+	/// ([`Child`](Self::Child)/[`Descendant`](Self::Descendant)) and so needs
+	/// ancestor context to match. Lets the cascade skip building the ancestor
+	/// chain for the common combinator-free rule set.
 	pub fn is_combinator_deep(&self) -> bool {
 		match self {
 			Selector::Child { .. } | Selector::Descendant { .. } => true,

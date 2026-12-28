@@ -94,13 +94,12 @@ pub(crate) fn resolve_claims(
 		return;
 	};
 	let changed = changes.read();
-	// the entities to resolve: every node of each moved tree, a page shown on
+	// the entities to resolve: every node under each moved one, a page shown on
 	// another surface one, its controls being that surface's, and every page
 	// root where a rule moved
 	let mut pending = changed
-		.roots
+		.nodes
 		.iter()
-		.chain(changed.restyled.iter())
 		.copied()
 		.chain(moved_pages.iter())
 		.chain(reviewed.iter().map(SurfaceRefs::page))

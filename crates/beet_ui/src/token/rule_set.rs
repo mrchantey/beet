@@ -444,6 +444,17 @@ impl RuleSet {
 			.any(|rule| matches!(rule.media(), Some(MediaQuery::MaxWidth(_))))
 	}
 
+	/// Whether a rule reads one of `states` of `el`, see
+	/// [`Selector::reads_state_of`].
+	pub fn reads_state_of(
+		&self,
+		el: &ElementView,
+		states: &HashSet<ElementState>,
+	) -> bool {
+		self.rules()
+			.any(|rule| rule.selector().reads_state_of(el, states))
+	}
+
 	/// Add each attribute a registered rule's selector reads to `keys`, see
 	/// [`Selector::read_attributes`].
 	pub fn read_attributes(&self, keys: &mut HashSet<SmolStr>) {

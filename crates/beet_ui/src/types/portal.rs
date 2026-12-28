@@ -204,6 +204,13 @@ impl RenderTreeQuery<'_, '_> {
 			.find(|entity| holders.contains(entity))
 	}
 
+	/// Whether the downward walk from the root `entity` is under reaches it,
+	/// ie neither it nor anything above it is one the walk leaves out.
+	pub fn is_shown(&self, entity: Entity) -> bool {
+		self.iter_ancestors_inclusive(entity)
+			.all(|ancestor| self.shown.contains(ancestor))
+	}
+
 	/// `entity` and its visual ancestors, innermost first, each hop through
 	/// [`visual_parent`](Self::visual_parent).
 	pub fn iter_ancestors_inclusive(
