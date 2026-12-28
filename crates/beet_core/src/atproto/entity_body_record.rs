@@ -94,13 +94,18 @@ impl EntityBodyRecord {
 		self.components
 			.get(&T::DEF)
 			.map(|value| {
-				value.clone().into_serde::<T>().map_err(|err| {
-					bevyhow!(
-						"`{}` in `{}` does not read: {err}",
-						T::DEF,
-						self.collection
-					)
-				})
+				// a def component is registered, so this shares its reader
+				value
+					.clone()
+					.decode()
+					.into_registered::<T>()
+					.map_err(|err| {
+						bevyhow!(
+							"`{}` in `{}` does not read: {err}",
+							T::DEF,
+							self.collection
+						)
+					})
 			})
 			.transpose()
 	}
