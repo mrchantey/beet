@@ -46,8 +46,7 @@ pub struct ForwardProxy {
 	/// shows its user when asked for it.
 	#[set_with(into)]
 	realm: SmolStr,
-	/// Whether a tunnel may be opened, asked once per tunnel, [`AllowedPorts`]
-	/// by default.
+	/// Whether a tunnel may be opened, asked once per tunnel.
 	#[get(skip)]
 	#[set_with(skip)]
 	decider: SharedDecider,
@@ -95,13 +94,17 @@ impl From<DigestCredential> for ProxyAdmission {
 
 impl ForwardProxy {
 	/// A proxy admitting clients by `admission`, a [`DigestCredential`]
-	/// hashed in [`realm`](Self::realm) or the listener they arrived on, with
-	/// every other setting its default.
-	pub fn new(admission: impl Into<ProxyAdmission>) -> Result<Self> {
+	/// hashed in [`realm`](Self::realm) or the listener they arrived on, and
+	/// tunneling where `decider` allows, with every other setting its default.
+	/// What it reaches is always told.
+	pub fn new(
+		admission: impl Into<ProxyAdmission>,
+		decider: impl TunnelDecider,
+	) -> Result<Self> {
 		Self {
 			admission: admission.into(),
 			realm: "proxy".into(),
-			decider: SharedDecider::new(AllowedPorts::default()),
+			decider: SharedDecider::new(decider),
 			allow_private_targets: false,
 			max_tunnels: 16,
 			head_timeout: Duration::from_secs(10),
@@ -114,16 +117,9 @@ impl ForwardProxy {
 		.xok()
 	}
 
-	/// Ask `decider` whether each tunnel may open, in place of
-	/// [`AllowedPorts`]'s `443`.
+	/// Ask `decider` whether each tunnel may open, in place of the one given.
 	pub fn with_decider(mut self, decider: impl TunnelDecider) -> Self {
 		self.decider = SharedDecider::new(decider);
-		self
-	}
-
-	/// Ask a decider already shared, ie a [`ProxyServer`]'s.
-	pub fn with_shared_decider(mut self, decider: SharedDecider) -> Self {
-		self.decider = decider;
 		self
 	}
 
@@ -528,9 +524,8 @@ pub(super) mod test {
 			listener: AsyncIoListener,
 		) -> Self {
 			let echo = AsyncIoListener::bind_loopback().unwrap();
-			let proxy = ForwardProxy::new(admission)
+			let proxy = ForwardProxy::new(admission, loopback(port_of(&echo)))
 				.unwrap()
-				.with_decider(AllowedPorts(vec![port_of(&echo)]))
 				// the echo target is on loopback
 				.with_allow_private_targets(true)
 				.with_head_timeout(Duration::from_secs(2));
@@ -615,6 +610,15 @@ pub(super) mod test {
 	/// The port `listener` was assigned.
 	fn port_of(listener: &AsyncIoListener) -> u16 {
 		listener.local_addr().unwrap().socket_addr().unwrap().port()
+	}
+
+	/// This machine by name and address on `port`, where a test's target
+	/// listens.
+	pub(crate) fn loopback(port: u16) -> AllowedHosts {
+		AllowedHosts::new(
+			["127.0.0.1", "localhost"]
+				.map(|host| AllowedHost::new(&format!("{host}:{port}"))),
+		)
 	}
 
 	/// A decider answering every ask alike, keeping each.
@@ -865,7 +869,7 @@ pub(super) mod test {
 	#[beet_core::test]
 	async fn port_off_the_allowlist_answers_403() {
 		let mut fixture = Fixture::new();
-		fixture.proxy = fixture.proxy.with_decider(AllowedPorts::default());
+		fixture.proxy = fixture.proxy.with_decider(loopback(443));
 		fixture
 			.run(
 				fixture
@@ -940,7 +944,7 @@ pub(super) mod test {
 	async fn unreachable_target_answers_502() {
 		let mut fixture = Fixture::new();
 		let closed = port_of(&AsyncIoListener::bind_loopback().unwrap());
-		fixture.proxy = fixture.proxy.with_decider(AllowedPorts(vec![closed]));
+		fixture.proxy = fixture.proxy.with_decider(loopback(closed));
 		fixture
 			.run(fixture.dialer(PASSWORD).dial("127.0.0.1", closed))
 			.await

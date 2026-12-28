@@ -33,7 +33,6 @@ impl Plugin for NetPlugin {
 		app.register_type::<SceneHosts>()
 			.register_type::<PageHosts>();
 		app.register_type::<AllowedHosts>()
-			.register_type::<AllowedPorts>()
 			.register_type::<AllowedHost>()
 			.register_type::<HostPattern>();
 		// the external-process leaf, its relative `cwd` resolved against a

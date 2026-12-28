@@ -6,8 +6,8 @@
 //! Digest answer ([`DigestResponse`]) against a [`DigestCredential`] over
 //! nonces it issued ([`NonceTable`]) or by the listener it arrived on. It
 //! asks a [`TunnelDecider`] whether the client may reach the target
-//! ([`AllowedPorts`] unless given another, [`AllowedHosts`] by host, each a
-//! declaration of the crate's that this module makes a decider), refuses a
+//! ([`AllowedHosts`], the crate's declaration that this module makes a decider,
+//! or another it is given), refuses a
 //! target on a private network whatever the decider said, holds a tunnel
 //! limit, dials the target and pumps both ways ([`StreamPump`]).
 //! Each connection ends in one logged [`TunnelReport`], the proxy's audit.

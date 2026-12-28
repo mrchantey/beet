@@ -15,8 +15,7 @@ use core::future::Future;
 /// the address its name resolved to, unless it is told
 /// [`allow_private_targets`](ForwardProxy::allow_private_targets).
 ///
-/// [`AllowedPorts`] is the decider a proxy has unless given another,
-/// [`AllowedHosts`] one admitting the hosts its rules name.
+/// [`AllowedHosts`] is one, allowing the hosts its rules name.
 pub trait TunnelDecider: 'static + Send + Sync + fmt::Debug {
 	/// Answer whether `ask`'s client may reach its target.
 	fn decide(&self, ask: &TunnelAsk) -> impl Future<Output = TunnelDecision>;
@@ -76,35 +75,11 @@ pub enum TunnelDecision {
 	Refuse(SmolStr),
 }
 
-/// [`AllowedPorts`] as a decider: a proxy's unless it is given another.
-///
-/// ```
-/// # use beet_core::prelude::*;
-/// # use beet_net::prelude::*;
-/// # async_ext::block_on(async {
-/// let ask = TunnelAsk::new(TunnelClient::User("kiosk".into()), "example.org", 22);
-/// AllowedPorts::default()
-/// 	.decide(&ask)
-/// 	.await
-/// 	.xpect_eq(TunnelDecision::Refuse("port 22 is not allowed".into()));
-/// # });
-/// ```
-impl TunnelDecider for AllowedPorts {
-	async fn decide(&self, ask: &TunnelAsk) -> TunnelDecision {
-		match self.0.contains(&ask.port) {
-			true => TunnelDecision::Allow,
-			false => TunnelDecision::Refuse(
-				format!("port {} is not allowed", ask.port).into(),
-			),
-		}
-	}
-}
-
 /// [`AllowedHosts`] as a decider, refusing every host no rule names and a
-/// named one on a port its rule does not open, its [`TunnelReport`] naming the host, so a proxy's log
-/// shows what was kept out as well as what passed. A host it allows is still
-/// refused where it resolves to a private network, that being the
-/// [`ForwardProxy`]'s own check.
+/// named one on a port its rule does not open, its [`TunnelReport`] naming the
+/// host, so a proxy's log shows what was kept out as well as what passed. A
+/// host it allows is still refused where it resolves to a private network,
+/// that being the [`ForwardProxy`]'s own check.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -152,9 +127,10 @@ pub struct SharedDecider(Arc<dyn ErasedDecider>);
 impl SharedDecider {
 	/// Share `decider`.
 	pub fn new(decider: impl TunnelDecider) -> Self { Self(Arc::new(decider)) }
+}
 
-	/// Answer whether `ask`'s client may reach its target.
-	pub async fn decide(&self, ask: &TunnelAsk) -> TunnelDecision {
+impl TunnelDecider for SharedDecider {
+	async fn decide(&self, ask: &TunnelAsk) -> TunnelDecision {
 		self.0.decide_boxed(ask).await
 	}
 }

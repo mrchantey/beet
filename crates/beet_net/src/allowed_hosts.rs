@@ -231,17 +231,6 @@ impl AllowedHost {
 	}
 }
 
-/// The ports a [`TunnelDecider`](crate::prelude::TunnelDecider) opens a
-/// tunnel to on any host, `443` alone by default, so a credential read off a
-/// client reaches TLS endpoints alone.
-#[derive(Debug, Clone, PartialEq, Eq, Deref, Reflect)]
-#[reflect(Default)]
-pub struct AllowedPorts(pub Vec<u16>);
-
-impl Default for AllowedPorts {
-	fn default() -> Self { Self(vec![443]) }
-}
-
 /// A rule matching a host: a name or IP literal exactly, or with a leading
 /// `*.` every name below the rest, at any depth, but never the rest itself,
 /// so `*.example.org` admits `cdn.example.org` and refuses `example.org`, as

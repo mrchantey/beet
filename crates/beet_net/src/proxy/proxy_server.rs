@@ -31,9 +31,9 @@ impl Plugin for ProxyServerPlugin {
 /// once at start through the entity's [`ProxyCredentialRef`], or its listener,
 /// which must then be a unix socket. A proxy without what its admission
 /// needs fails to start rather than serving open. Each tunnel is put to its
-/// [`decider`](Self::decider), else to the [`AllowedHosts`] the entity
-/// declares, else to [`AllowedPorts`] of its
-/// [`allowed_ports`](Self::allowed_ports). The backend is the entity's own
+/// [`decider`](Self::decider), else to the [`AllowedHosts`] declared on the
+/// entity and beneath it ([`AllowedHostsQuery`]), and a proxy with neither
+/// fails to start too. The backend is the entity's own
 /// ([`ProxyServer::backend`]), else the one installed with
 /// [`ProxyServer::set_backend`] (a bare target's, which listens on one
 /// network stack and dials on another), else the `tcp` feature's, `async-io`
@@ -56,17 +56,13 @@ pub struct ProxyServer {
 	pub default_boot: bool,
 	/// The protection space the credential was hashed in.
 	pub realm: SmolStr,
-	/// The only ports a CONNECT may name, where the proxy has no
-	/// [`decider`](Self::decider) and its entity no [`AllowedHosts`].
-	pub allowed_ports: Vec<u16>,
 	/// Whether a target may be on a private network, which the proxy
 	/// refuses by default.
 	pub allow_private_targets: bool,
 	/// The most tunnels open at once.
 	pub max_tunnels: usize,
-	/// Whether a tunnel may open, in place of
-	/// [`allowed_ports`](Self::allowed_ports). Not markup-declarable, since it
-	/// is code.
+	/// Whether a tunnel may open, in place of the declared [`AllowedHosts`].
+	/// Not markup-declarable, since it is code.
 	#[reflect(ignore)]
 	pub decider: Option<SharedDecider>,
 	/// This proxy's own backend, outranking the process-global
@@ -87,7 +83,6 @@ impl core::fmt::Debug for ProxyServer {
 			.field("admit_by", &self.admit_by)
 			.field("default_boot", &self.default_boot)
 			.field("realm", &self.realm)
-			.field("allowed_ports", &self.allowed_ports)
 			.field("allow_private_targets", &self.allow_private_targets)
 			.field("max_tunnels", &self.max_tunnels)
 			.field("decider", &self.decider)
@@ -106,7 +101,6 @@ impl Default for ProxyServer {
 			admit_by: AdmitBy::Credential,
 			default_boot: true,
 			realm: "proxy".into(),
-			allowed_ports: vec![443],
 			allow_private_targets: false,
 			max_tunnels: 16,
 			decider: None,
@@ -193,8 +187,8 @@ impl ProxyServer {
 		self
 	}
 
-	/// Ask `decider` whether each tunnel may open, in place of
-	/// [`allowed_ports`](Self::allowed_ports).
+	/// Ask `decider` whether each tunnel may open, in place of the declared
+	/// [`AllowedHosts`].
 	pub fn with_decider(mut self, decider: impl TunnelDecider) -> Self {
 		self.decider = Some(SharedDecider::new(decider));
 		self
@@ -232,7 +226,8 @@ impl ProxyServer {
 	/// Errors when the entity has no [`ProxyServer`], or it admits by a
 	/// credential and has no [`ProxyCredentialRef`] or its secret is absent or
 	/// not a [`DigestCredential`], or it admits by its listener and listens on
-	/// a port, which any local process reaches.
+	/// a port, which any local process reaches, or it has no decider and no
+	/// [`AllowedHosts`] is declared on it or beneath it.
 	pub async fn forward_proxy(entity: &AsyncEntity) -> Result<ForwardProxy> {
 		let server = entity.get::<ProxyServer, _>(Clone::clone).await?;
 		let admission = match server.admit_by {
@@ -248,17 +243,24 @@ impl ProxyServer {
 				entity.id()
 			),
 		};
-		let declared = entity.get::<AllowedHosts, _>(Clone::clone).await.ok();
-		let decider = match (server.decider.clone(), declared) {
-			(Some(decider), _) => decider,
-			(None, Some(hosts)) => SharedDecider::new(hosts),
-			(None, None) => {
-				SharedDecider::new(AllowedPorts(server.allowed_ports.clone()))
-			}
+		let decider = match server.decider {
+			Some(decider) => decider,
+			None => entity
+				.with_state::<AllowedHostsQuery, _>(|entity, hosts| {
+					hosts.reached_by(entity)
+				})
+				.await?
+				.map(SharedDecider::new)
+				.ok_or_else(|| {
+					bevyhow!(
+						"proxy {} declares no `AllowedHosts`: a proxy never \
+						 serves without being told what it reaches",
+						entity.id()
+					)
+				})?,
 		};
-		ForwardProxy::new(admission)?
+		ForwardProxy::new(admission, decider)?
 			.with_realm(server.realm)
-			.with_shared_decider(decider)
 			.with_allow_private_targets(server.allow_private_targets)
 			.with_max_tunnels(server.max_tunnels)
 			.xok()
@@ -382,6 +384,7 @@ pub struct ProxyCredentialRefs(Vec<Entity>);
 #[cfg(all(test, feature = "byte_stream", not(target_arch = "wasm32")))]
 mod test {
 	use super::super::forward_proxy::test::echo;
+	use super::super::forward_proxy::test::loopback;
 	use super::*;
 	use futures_lite::future;
 
@@ -395,7 +398,7 @@ mod test {
 		app.add_plugins((MinimalPlugins, ProxyServerPlugin));
 		let mut proxy = app.world_mut().spawn(ProxyServer {
 			port: Some(0),
-			allowed_ports: vec![port],
+			decider: Some(SharedDecider::new(loopback(port))),
 			// the test's target is on loopback
 			allow_private_targets: true,
 			..default()
@@ -413,6 +416,13 @@ mod test {
 		}
 		let entity = proxy.id();
 		(app, entity)
+	}
+
+	/// The proxy without its decider, so what is declared decides.
+	fn undecided(app: &mut App, entity: Entity) -> EntityWorldMut<'_> {
+		let mut proxy = app.world_mut().entity_mut(entity);
+		proxy.get_mut::<ProxyServer>().unwrap().decider = None;
+		proxy
 	}
 
 	/// Start the proxy's facet, recording how its call ends.
@@ -484,19 +494,17 @@ mod test {
 		echoed.get().xpect_eq(Some(b"hello".to_vec()));
 	}
 
-	/// The hosts the proxy's entity declares decide each tunnel in place of
-	/// its ports, so a target on an allowed port is still refused.
+	/// The hosts declared beneath the proxy decide each tunnel, so a target
+	/// they do not name is refused.
 	#[beet_core::test]
 	async fn refuses_a_host_its_entity_does_not_declare() {
 		let target = AsyncIoListener::bind_loopback().unwrap();
 		let port = target.local_addr().unwrap().socket_addr().unwrap().port();
 		let credential = DigestCredential::new("kiosk", "proxy", "hunter2");
 		let (mut app, entity) = proxy_app(port, Some(&credential));
-		app.world_mut()
-			.entity_mut(entity)
-			.insert(AllowedHosts::new([AllowedHost::new(&format!(
-				"example.org:{port}"
-			))]));
+		undecided(&mut app, entity).with_child(AllowedHosts::new([
+			AllowedHost::new(&format!("example.org:{port}")),
+		]));
 		boot(&mut app, entity);
 		app_ext::update_until(&mut app, |world| {
 			world.entity(entity).contains::<Listening>()
@@ -544,6 +552,24 @@ mod test {
 			.unwrap()
 			.unwrap_err()
 			.xpect_contains("never serves without a credential");
+	}
+
+	/// A proxy told neither a decider nor any host refuses to start, never
+	/// reaching every host.
+	#[beet_core::test]
+	async fn never_serves_undeclared_hosts() {
+		let credential = DigestCredential::new("kiosk", "proxy", "hunter2");
+		let (mut app, entity) = proxy_app(443, Some(&credential));
+		undecided(&mut app, entity);
+		let outcome = boot(&mut app, entity);
+		app_ext::update_until(&mut app, |_| outcome.get().is_some())
+			.await
+			.xpect_true();
+		outcome
+			.get()
+			.unwrap()
+			.unwrap_err()
+			.xpect_contains("declares no `AllowedHosts`");
 	}
 
 	/// A proxy admitting by its listener refuses to start on a port, which
