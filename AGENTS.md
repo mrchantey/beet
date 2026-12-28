@@ -50,6 +50,7 @@ Situational cheatsheets, read before touching the subsystem:
 - when you think you're done, reread the instructions for any you missed.
 - `pgrep -f`/`pkill -f` match their own shell when the pattern is in the same command line: `pkill` kills it (exit 144) and an `until ! pgrep ..` loop never ends. Kill or wait in a command whose text lacks the pattern, or wait on the background task itself.
 - A script editing "only inside tests" finds test code by the brace range of `#[cfg(..test..)] mod x { .. }`, never by the first `#[cfg(test)]`, which may mark an item long before the module.
+- Beet builds against `beet_fork`, cloned beside it at its newest main: `Cargo.toml` takes its crates by path and patches two of the released ones with it, so a clone missing it or behind stops the build. `git pull` both.
 
 ## Conventions
 

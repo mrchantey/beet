@@ -250,6 +250,8 @@ test-all *args:
 		exit 1
 	fi
 	{{ _steps }}
+	step just check-patches
+	step just check-released
 	step just check-embedded
 	step just check-runtimes
 	step just test-core-native --no-fail-fast {{ args }}
@@ -611,6 +613,47 @@ check-runtimes:
 	cargo check -p beet-cli --lib --target wasm32-unknown-unknown --no-default-features --features cloudflare
 	cargo check -p beet-cli --lib --target wasm32-unknown-unknown --no-default-features --features cloudflare,atproto
 	cargo check -p beet-cli --lib --target wasm32-unknown-unknown --no-default-features --features cloudflare,sqlite,atproto,static_player
+
+# No crate patched in from beet_fork (`Cargo.toml`'s `[patch.crates-io]`) is set
+# aside for the released one, as Cargo does with a warning alone wherever the
+# lock moves past the patch's version.
+check-patches:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	cargo metadata --format-version 1 > /dev/null
+	if unused=$(grep -A2 -F '[[patch.unused]]' Cargo.lock); then
+		printf 'patches no build uses, move each to the version the lock holds:\n%s\n' "$unused" >&2
+		exit 1
+	fi
+	echo "PASS check-patches"
+
+# Beet builds against the released crates, as one taken from crates.io does: a
+# patch may change a crate's speed or size, never what beet calls. Checked in a
+# view of this tree, links to it beside a manifest with no patches.
+check-released:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	view=target/released/beet
+	rm -rf "$view" && mkdir -p "$view"
+	ln -sfn "$(realpath ../beet_fork)" target/released/beet_fork
+	for entry in $(git ls-files | cut -d/ -f1 | sort -u); do
+		ln -s "$PWD/$entry" "$view/$entry"
+	done
+	rm "$view/Cargo.toml" "$view/Cargo.lock"
+	awk '/^\[/ { patch = /^\[patch\./ } !patch' Cargo.toml > "$view/Cargo.toml"
+	cp Cargo.lock "$view/Cargo.lock"
+	patched=$(awk '/^\[/ { patch = /^\[patch\./ } patch && / = \{ path/ { print $1 }' Cargo.toml)
+	feats=$(just _core-features "{{ _core-pkgs }}")
+	cd "$view"
+	# the released crates, at the versions the patches stand in for rather than
+	# whatever is newest
+	cargo metadata --format-version 1 > /dev/null
+	for crate in $patched; do
+		version=$(grep -A1 "^name = \"$crate\"$" "$OLDPWD/Cargo.lock" | sed -n 's/^version = "\(.*\)"/\1/p')
+		cargo update --quiet "$crate" --precise "$version"
+	done
+	cargo check $(printf -- '-p %s ' {{ _core-pkgs }}) $feats
+	echo "PASS check-released"
 
 check-embedded:
 	#!/usr/bin/env bash

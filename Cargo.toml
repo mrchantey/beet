@@ -363,6 +363,13 @@ raw-window-handle = "0.6"
 # wasm target table behind the `cloudflare` feature.
 worker = "0.8"
 
+# Crates changed in beet_fork under their own names, for speed or size alone, so
+# whoever builds beet from crates.io, where no patch is read, gets the released
+# one (its `AGENTS.md`, Patches). `just check-patches` holds that each is used,
+# and `just check-released` that beet builds without them.
+[patch.crates-io]
+erased-serde = { path = "../beet_fork/erased-serde" }
+
 [package]
 name = "beet"
 version.workspace = true
