@@ -277,4 +277,43 @@ mod test {
 		app.update();
 		app.world().resource::<Peeled>().0.xpect_eq(1);
 	}
+
+	/// REGRESSION: a tab hears every key since its last frame in one, where the
+	/// second was asked of the pane the first was leaving.
+	#[beet_core::test(browser)]
+	fn a_key_acts_on_the_pane_the_last_went_to() {
+		let mut app = dom_app();
+		app.add_plugins((
+			crate::style::material::MaterialStylePlugin,
+			crate::style::StylePlugin,
+		))
+		.install_types::<PanesPlugin>();
+		let pane = |column| Pane {
+			column,
+			..default()
+		};
+		let host = build(&mut app, rsx! {
+			<div {Panes}>
+				<div {pane(0)}><p>"echo"</p></div>
+				<div {pane(1)}><p>"pattern"</p></div>
+				<div {pane(2)}><p>"notes"</p></div>
+			</div>
+		});
+		let page = element(app.world_mut(), "div");
+		app.world_mut().entity_mut(page).insert(SurfaceRef(host));
+		let target = paint(&mut app, host);
+		app.update();
+		press(&target, "ArrowRight").xpect_true();
+		press(&target, "ArrowRight").xpect_true();
+		// the document's focus is the world's a frame later
+		app.update();
+		app.update();
+		target
+			.query_selector(".current-pane")
+			.unwrap()
+			.unwrap()
+			.text_content()
+			.unwrap()
+			.xpect_eq("notes");
+	}
 }

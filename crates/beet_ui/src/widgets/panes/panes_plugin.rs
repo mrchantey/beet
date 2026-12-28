@@ -26,6 +26,7 @@ impl Plugin for PanesPlugin {
 			.register_type::<ClosedPanes>()
 			.register_type::<PaneOp>()
 			.add_observer(pane_op::arrange_pane)
+			.add_observer(pane::ask_once)
 			.add_observer(pane::follow_focus)
 			.add_systems(
 				PostParseTree,

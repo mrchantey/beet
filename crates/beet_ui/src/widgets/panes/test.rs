@@ -549,6 +549,46 @@ fn a_pane_opened_takes_a_private_subjects_lease() {
 		.xpect_eq((true, true));
 }
 
+/// REGRESSION: a key pressed as the pane the one before went to still loads was
+/// asked of the pane being left.
+#[beet_core::test]
+fn a_key_acts_on_the_pane_the_last_went_to() {
+	let mut desk = Desk::new();
+	for surface in desk.surfaces() {
+		desk.open(surface, DESK);
+		let pattern = pane(&mut desk, surface, "pattern");
+		desk.world().entity_mut(pattern).insert(Loading::InFlight);
+		desk.chord(surface, ALT, KeyCode::ArrowRight);
+		arrangement(&mut desk, surface).xpect_eq("echo pattern notes");
+		desk.chord(surface, ALT, KeyCode::ArrowRight);
+		arrangement(&mut desk, surface).xpect_eq("echo pattern *notes");
+	}
+}
+
+/// A pane still loading as its user goes elsewhere never takes them back.
+#[beet_core::test]
+fn a_pane_that_loads_late_leaves_its_user_be() {
+	let mut desk = Desk::new();
+	for surface in desk.surfaces() {
+		desk.open(surface, DESK);
+		let [echo, notes] =
+			["echo", "notes"].map(|title| pane(&mut desk, surface, title));
+		desk.world()
+			.entity_mut(notes)
+			.insert((Loading::InFlight, FocusPane));
+		desk.settle();
+		arrangement(&mut desk, surface).xpect_eq("echo pattern notes");
+		desk.world().trigger(ArrangePane {
+			entity: echo,
+			op: PaneOp::Show,
+		});
+		desk.settle();
+		desk.world().entity_mut(notes).remove::<Loading>();
+		desk.settle();
+		arrangement(&mut desk, surface).xpect_eq("*echo pattern notes");
+	}
+}
+
 /// A rule on the panes alone remaps a key: a terminal in one is no longer kept
 /// from the old and never hears the new, and the page listing them says so.
 #[beet_core::test]

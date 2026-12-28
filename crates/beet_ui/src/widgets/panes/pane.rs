@@ -144,6 +144,9 @@ pub struct CurrentPane;
 /// Focuses the pane it is on once what it shows has arrived, then is gone: a
 /// view in it, taking its subject's lease where nobody holds it, else the first
 /// line of the page it shows, else the pane.
+///
+/// Its user may go elsewhere first: of the panes of one [`Panes`] only the last
+/// asked for has it, and none once something else of the page is focused.
 #[derive(Debug, Default, Clone, Copy, Component)]
 #[component(storage = "SparseSet")]
 pub struct FocusPane;
@@ -198,13 +201,28 @@ pub(super) fn focus_panes(
 	OK
 }
 
-/// Observer: the pane around what is focused is its [`Panes`]' current one.
+/// Observer: a pane asked to be focused is the only one.
+pub(super) fn ask_once(
+	ev: On<Insert<FocusPane>>,
+	panes: PaneQuery,
+	mut commands: Commands,
+) {
+	for pane in panes.asked_beside(ev.entity) {
+		commands.entity(pane).try_remove::<FocusPane>();
+	}
+}
+
+/// Observer: the pane around what is focused is its [`Panes`]' current one, and
+/// one still to be focused is no longer.
 pub(super) fn follow_focus(
 	ev: On<Insert<Focus>>,
 	panes: PaneQuery,
 	current: Query<(), With<CurrentPane>>,
 	mut commands: Commands,
 ) {
+	for pane in panes.asked_beside(ev.entity) {
+		commands.entity(pane).try_remove::<FocusPane>();
+	}
 	let Some(pane) = panes.pane_of(ev.entity) else {
 		return;
 	};
