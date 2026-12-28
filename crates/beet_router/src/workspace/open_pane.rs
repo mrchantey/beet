@@ -21,9 +21,9 @@ pub struct PaneOpener;
 /// else its page's own: the page it serves, or for any other route the page it
 /// redirects to.
 ///
-/// A pane already showing that subject is shown rather than opened twice, what it
-/// was to replace gone all the same, and a page of the runtime's own opens
-/// another pane each time.
+/// A pane already on that subject's page is shown rather than opened twice, what
+/// it was to replace gone all the same, one that has gone on from it is left
+/// where it is, and a page of the runtime's own opens another pane each time.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct OpenPane {
 	/// Any entity of the page.
@@ -104,7 +104,7 @@ impl OpenAnother {
 		};
 		let route = panes
 			.get(pane)
-			.and_then(|pane| pane.opener.clone())
+			.and_then(|pane| pane.opener().cloned())
 			.ok_or_else(|| {
 				bevyhow!("no route opened this pane, so none opens another")
 			})?;
@@ -152,34 +152,16 @@ pub(super) fn open_pane(
 		// a task of the world, since the pane it is asked from may close
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
 			let container_entity = world.entity(container);
-			let title = match title {
-				Some(title) => title,
-				None => {
-					OpenedPage::label(&container_entity, route.clone()).await
-				}
-			};
-			let opened = OpenedPage::ask(
+			let mut opened = OpenedPage::ask(
 				&container_entity,
 				surface,
 				caller,
 				route,
-				title.clone(),
+				OpenedBy::Control,
+				title,
 			)
-			.await;
-			if let (Err(_), Some(surface)) = (&opened, surface) {
-				world
-					.with(move |world: &mut World| {
-						Toast::show(
-							&mut world.commands(),
-							surface,
-							format!("{title} did not open"),
-						);
-						world.flush();
-					})
-					.await;
-			}
-			let mut opened = opened?;
-			opened.opener = opener.or(opened.opener);
+			.await?;
+			opened.entry.opener = opener.or(opened.entry.opener);
 			world
 				.with(move |world: &mut World| {
 					opened.land(world, container, replaces, focused)
@@ -190,17 +172,23 @@ pub(super) fn open_pane(
 	OK
 }
 
+/// What a user pressed to ask a route for its page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OpenedBy {
+	/// A control naming the route, which is asked as its own method and called
+	/// by it whatever page it leads to.
+	Control,
+	/// A link, which reads what is there and is called by the page it leads to.
+	Link,
+}
+
 /// What a route led to.
-struct OpenedPage {
-	/// What its pane is called.
-	title: SmolStr,
-	/// The path of the page showing it.
-	page: SmolStr,
-	/// The route asked, where it was not the page itself.
-	opener: Option<SmolStr>,
-	/// The last param of the page's path, the key of the subject it shows,
-	/// `None` for a page taking none.
-	key: Option<Rkey>,
+pub(super) struct OpenedPage {
+	/// What a pane goes to.
+	pub entry: PaneEntry,
+	/// Whether the page's path names what it shows, which is then the one
+	/// subject however it was come by.
+	pub is_keyed: bool,
 }
 
 impl OpenedPage {
@@ -220,20 +208,55 @@ impl OpenedPage {
 			.unwrap_or(route)
 	}
 
-	/// Asks `route`, called `title`, for its page, as `caller` at `surface`.
+	/// Asks `route` for its page, as `caller` at `surface`, a toast there saying
+	/// where it opens none. It is called `title` where given.
 	///
 	/// # Errors
 	/// Errors where nothing is served there, with its own reason where it
 	/// refuses, and where it answers neither a page nor a redirect to one.
-	async fn ask(
+	pub async fn ask(
 		container: &AsyncEntity,
 		surface: Option<Entity>,
 		caller: Caller,
 		route: SmolStr,
-		title: SmolStr,
+		opened_by: OpenedBy,
+		title: Option<SmolStr>,
+	) -> Result<Self> {
+		let mut opened =
+			Self::follow(container, surface, caller, &route, opened_by).await;
+		if let (Ok(opened), Some(title)) = (&mut opened, &title) {
+			opened.entry.title = title.clone();
+		}
+		if let (Err(_), Some(surface)) = (&opened, surface) {
+			let title = match title {
+				Some(title) => title,
+				None => Self::label(container, route).await,
+			};
+			container
+				.world()
+				.with(move |world: &mut World| {
+					Toast::show(
+						&mut world.commands(),
+						surface,
+						format!("{title} did not open"),
+					);
+					world.flush();
+				})
+				.await;
+		}
+		opened
+	}
+
+	/// Follows `route` to its page.
+	async fn follow(
+		container: &AsyncEntity,
+		surface: Option<Entity>,
+		caller: Caller,
+		route: &SmolStr,
+		opened_by: OpenedBy,
 	) -> Result<Self> {
 		let mut redirects =
-			RedirectChain::new(Url::coerce(&route).with_rooted(true));
+			RedirectChain::new(Url::coerce(route).with_rooted(true));
 		loop {
 			let url = redirects.url().clone();
 			let node =
@@ -241,18 +264,30 @@ impl OpenedPage {
 					.await?
 					.ok_or_else(|| bevyhow!("no route is served at `{url}`"))?;
 			if node.is_scene() {
+				let page = SmolStr::from(url.to_string());
+				let named = match opened_by {
+					OpenedBy::Control => route.clone(),
+					OpenedBy::Link => page.clone(),
+				};
 				return Self {
-					title,
-					page: url.to_string().into(),
-					opener: redirects.has_followed().then(|| route.clone()),
-					key: Self::key_of(&node, &url)?,
+					is_keyed: node
+						.path
+						.iter()
+						.any(|segment| !segment.is_static()),
+					entry: PaneEntry {
+						title: Self::label(container, named).await,
+						page,
+						opener: redirects.has_followed().then(|| route.clone()),
+					},
 				}
 				.xok();
 			}
 			// a page redirected to is read, whatever asked for it
 			let method = node
 				.method
-				.filter(|_| !redirects.has_followed())
+				.filter(|_| {
+					opened_by == OpenedBy::Control && !redirects.has_followed()
+				})
 				.unwrap_or_default();
 			let mut request = Request::new(method, url.clone());
 			request.extensions.insert(caller.clone());
@@ -278,30 +313,6 @@ impl OpenedPage {
 		}
 	}
 
-	/// The key `url` gives the last dynamic segment of `node`'s path, `None`
-	/// where it has none.
-	///
-	/// # Errors
-	/// Errors where it is no record key.
-	fn key_of(node: &ActionNode, url: &Url) -> Result<Option<Rkey>> {
-		let Some(name) = node
-			.path
-			.iter()
-			.rev()
-			.find(|segment| !segment.is_static())
-			.map(|segment| segment.name().to_string())
-		else {
-			return Ok(None);
-		};
-		node.path
-			.parse_path(url.path())?
-			.captures
-			.get(&name)
-			.and_then(|captured| captured.first())
-			.map(|key| Rkey::parse(key))
-			.transpose()
-	}
-
 	/// Opens its pane in `container`, in the place of the pane it `replaces`,
 	/// or shows the one already there, `focused` what had the focus as it was
 	/// asked for.
@@ -321,10 +332,12 @@ impl OpenedPage {
 					 collection"
 				)
 			})?;
-		let key = self.key.unwrap_or_else(|| Tid::now().into());
-		if let Some(pane) = world.with_state::<PaneQuery, _>(|panes| {
-			pane_named(&panes, container, &key)
-		}) {
+		let key = Rkey::from(Tid::now());
+		let page = self.is_keyed.then(|| self.entry.url());
+		if let Some(page) = &page
+			&& let Some(pane) = world.with_state::<PaneQuery, _>(|panes| {
+				pane_showing(&panes, container, page)
+			}) {
 			if let Some(replaces) =
 				replaces.filter(|replaces| *replaces != pane)
 			{
@@ -332,6 +345,8 @@ impl OpenedPage {
 					entity: replaces,
 					op: PaneOp::Close,
 				});
+				// showing the other lays out what is left
+				world.flush();
 			}
 			world.trigger(ArrangePane {
 				entity: pane,
@@ -349,7 +364,12 @@ impl OpenedPage {
 			.entity_mut(container)
 			.take::<OpeningPanes>()
 			.unwrap_or_default();
-		if let Some(pane) = opening.0.iter_mut().find(|pane| pane.key == key) {
+		if let Some(page) = &page
+			&& let Some(pane) = opening
+				.0
+				.iter_mut()
+				.find(|pane| pane.page.as_ref() == Some(page))
+		{
 			pane.replaces = pane.replaces.or(replaces);
 			world.entity_mut(container).insert(opening);
 			return OK;
@@ -367,6 +387,7 @@ impl OpenedPage {
 		};
 		opening.0.push(OpeningPane {
 			key: key.clone(),
+			page,
 			column: place.column,
 			row: place.row,
 			tabbed: place.tabbed,
@@ -375,9 +396,8 @@ impl OpenedPage {
 		});
 		world.entity_mut(container).insert(opening);
 		let pane = Pane {
-			title: self.title,
-			page: Some(self.page),
-			opener: self.opener,
+			title: default(),
+			history: History::new(self.entry),
 			closed: false,
 			..place
 		};
@@ -406,6 +426,8 @@ pub(super) struct OpeningPanes(Vec<OpeningPane>);
 struct OpeningPane {
 	/// Its record's key.
 	key: Rkey,
+	/// The page of the subject it shows, `None` for one that may open twice.
+	page: Option<Url>,
 	/// Where it opens, a [`Pane`]'s own fields.
 	column: u32,
 	row: u32,
@@ -433,7 +455,7 @@ pub(super) struct SurfaceFocus<'w, 's> {
 
 impl SurfaceFocus<'_, '_> {
 	/// What has the focus of the surface `entity` is on.
-	fn of(&self, entity: Entity) -> Option<Entity> {
+	pub fn of(&self, entity: Entity) -> Option<Entity> {
 		let surface = self.surfaces.surface_of(entity)?;
 		self.focused
 			.iter()
@@ -442,7 +464,7 @@ impl SurfaceFocus<'_, '_> {
 
 	/// Whether its user has left `focused`, what the surface of `entity` had
 	/// focused, for another, rather than it having gone.
-	fn has_left(&self, entity: Entity, focused: Option<Entity>) -> bool {
+	pub fn has_left(&self, entity: Entity, focused: Option<Entity>) -> bool {
 		self.of(entity) != focused
 			&& focused.is_none_or(|focused| self.entities.contains(focused))
 	}
@@ -486,6 +508,23 @@ pub(super) fn show_opened_panes(
 			commands.entity(container).try_remove::<OpeningPanes>();
 		}
 	}
+}
+
+/// The pane of `container` on `page`, whatever the page itself keeps in its url,
+/// one that has gone on from it not among them.
+fn pane_showing(
+	panes: &PaneQuery,
+	container: Entity,
+	page: &Url,
+) -> Option<Entity> {
+	panes
+		.panes(container)
+		.find(|(_, pane)| {
+			pane.history
+				.current()
+				.is_some_and(|entry| entry.url().path() == page.path())
+		})
+		.map(|(pane, _)| pane)
 }
 
 /// The pane of `container` whose record is `key`.

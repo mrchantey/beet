@@ -1,11 +1,7 @@
 use crate::prelude::*;
-use alloc::collections::VecDeque;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_ui::prelude::ColorSchemeParams;
-
-/// Maximum number of history entries to retain.
-const HISTORY_LIMIT: usize = 100;
 
 const DEFAULT_HOME: &str = "about:blank";
 
@@ -85,10 +81,8 @@ pub struct Navigator {
 	home_url: Url,
 	/// The path its in-world router's url space is served below.
 	mount: Option<UrlMount>,
-	/// Visited URLs, oldest first.
-	history: VecDeque<Url>,
-	/// Index into `history` for the currently displayed page.
-	history_cursor: usize,
+	/// The urls visited and which is displayed.
+	history: History<Url>,
 	/// The analytics session id: one session per surface (a terminal
 	/// connection), stamped on every page view this navigator records.
 	session: Uuid,
@@ -208,8 +202,6 @@ fn bind_or_reclaim(
 impl Default for Navigator {
 	fn default() -> Self {
 		let home = Url::coerce(DEFAULT_HOME);
-		// let mut history = VecDeque::new();
-		// history.push_back(home.clone());
 		Self {
 			user_agent: SmolStr::new_static("Mozilla/5.0 Beet/0.1"),
 			home_url: home.clone(),
@@ -227,7 +219,6 @@ impl Default for Navigator {
 			newest_load: LoadId::default(),
 			// home navigated to by on_add
 			history: default(),
-			history_cursor: 0,
 			session: uuid_ext::now_v7(),
 			country: None,
 			arrived_by: default(),
@@ -306,36 +297,19 @@ impl Navigator {
 	/// The URL currently being displayed (or loading).
 	pub fn current_url(&self) -> &Url {
 		// if history is empty (eg before on_add runs), fall back to home_url
-		self.history
-			.get(self.history_cursor)
-			.unwrap_or(&self.home_url)
+		self.history.current().unwrap_or(&self.home_url)
 	}
 
 	pub fn is_loading(&self) -> bool { self.loading }
 
-	/// `true` when there is at least one entry behind the cursor.
-	pub fn can_go_back(&self) -> bool { self.history_cursor > 0 }
+	/// Whether a page is behind the one displayed.
+	pub fn can_go_back(&self) -> bool { self.history.can_go_back() }
 
-	/// `true` when there is at least one entry ahead of the cursor.
-	pub fn can_go_forward(&self) -> bool {
-		self.history_cursor + 1 < self.history.len()
-	}
+	/// Whether a page is ahead of the one displayed.
+	pub fn can_go_forward(&self) -> bool { self.history.can_go_forward() }
 
 	/// Resolve `url` against the current page, handling relative paths.
 	fn resolve(&self, url: Url) -> Url { self.current_url().join(url) }
-
-	/// Push a resolved URL onto the history stack, truncating any forward
-	/// entries and enforcing [`HISTORY_LIMIT`].
-	fn push_history(&mut self, url: Url) {
-		// drop forward entries
-		self.history.truncate(self.history_cursor + 1);
-		self.history.push_back(url);
-		// evict oldest entries when the limit is exceeded
-		while self.history.len() > HISTORY_LIMIT {
-			self.history.pop_front();
-		}
-		self.history_cursor = self.history.len() - 1;
-	}
 
 	/// Begin loading `url`, making it the newest load so any still in flight
 	/// will throw its page away.
@@ -356,7 +330,7 @@ impl Navigator {
 	fn begin_navigation(&mut self, url: Option<Url>) -> PageLoad {
 		let url = url.unwrap_or_else(|| self.home_url.clone());
 		let resolved = self.resolve(url);
-		self.push_history(resolved.clone());
+		self.history.push(resolved.clone());
 		self.begin_load(resolved)
 	}
 
@@ -369,7 +343,7 @@ impl Navigator {
 	/// Replace the current history entry with `url`, so a followed redirect
 	/// records where it led rather than the url that redirected.
 	fn replace_current(&mut self, url: Url) {
-		if let Some(current) = self.history.get_mut(self.history_cursor) {
+		if let Some(current) = self.history.current_mut() {
 			*current = url;
 		}
 	}
@@ -420,10 +394,7 @@ impl Navigator {
 	pub async fn back(entity: AsyncEntity) -> Result {
 		let load = entity
 			.get_mut(|mut nav: Mut<Navigator>| {
-				if !nav.can_go_back() {
-					return None;
-				}
-				nav.history_cursor -= 1;
+				nav.history.back()?;
 				Some(nav.begin_current())
 			})
 			.await?;
@@ -437,10 +408,7 @@ impl Navigator {
 	pub async fn forward(entity: AsyncEntity) -> Result {
 		let load = entity
 			.get_mut(|mut nav: Mut<Navigator>| {
-				if !nav.can_go_forward() {
-					return None;
-				}
-				nav.history_cursor += 1;
+				nav.history.forward()?;
 				Some(nav.begin_current())
 			})
 			.await?;

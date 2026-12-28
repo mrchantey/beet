@@ -21,7 +21,12 @@ impl Plugin for DomRenderPlugin {
 			.add_systems(PreUpdate, super::dom_scroll::read_dom_scroll)
 			.add_systems(
 				PostUpdate,
-				super::dom_scroll::write_dom_scroll.after(DomRenderSet),
+				(
+					super::dom_scroll::write_dom_scroll,
+					super::dom_scroll::scroll_to_dom_element,
+				)
+					.chain()
+					.after(DomRenderSet),
 			);
 		// before any of its user's tables land, which copy what it claims
 		#[cfg(feature = "json")]
@@ -70,6 +75,8 @@ struct DomChanges<'w, 's> {
 	classes: Query<'w, 's, Entity, (Changed<Classes>, With<DomNode>)>,
 	/// A parent's child list, or a holder's transclusion.
 	children: Query<'w, 's, Entity, Or<(Changed<Children>, Changed<Portal>)>>,
+	/// What shows a page of its own whose url changed, its links relative to it.
+	followers: Query<'w, 's, Entity, Changed<FollowsLinks>>,
 	/// Whether anything is painted at all.
 	painted: Query<'w, 's, (), With<DomNode>>,
 }
@@ -89,6 +96,7 @@ fn sync_dom(world: &mut World, state: &mut SystemState<DomChanges>) {
 	let attributes: Vec<Entity> = changes.attributes.iter().collect();
 	let classes: Vec<Entity> = changes.classes.iter().collect();
 	let children: Vec<Entity> = changes.children.iter().collect();
+	let followers: Vec<Entity> = changes.followers.iter().collect();
 	for entity in tags {
 		sync_tag(world, entity);
 	}
@@ -100,6 +108,9 @@ fn sync_dom(world: &mut World, state: &mut SystemState<DomChanges>) {
 	}
 	for entity in classes {
 		sync_classes(world, entity);
+	}
+	for entity in followers {
+		sync_links(world, entity);
 	}
 	// every changed list under one painted element reconciles that element
 	// once
@@ -203,6 +214,14 @@ fn sync_attribute(world: &mut World, entity: Entity) {
 	let name = attribute.to_string();
 	let text = DomRenderer::text_of(value);
 	let bound = entity_ref.contains::<DomNode>();
+	let text = match name.as_str() {
+		"href" => world
+			.with_state::<LinkQuery, _>(|links| {
+				links.resolved_href(element_entity)
+			})
+			.unwrap_or(text),
+		_ => text,
+	};
 	match name.as_str() {
 		"class" => sync_classes(world, element_entity),
 		_ => {
@@ -211,6 +230,21 @@ fn sync_attribute(world: &mut World, entity: Entity) {
 	}
 	if !bound {
 		world.entity_mut(entity).insert(DomNode::attribute(element));
+	}
+}
+
+/// The links of what follows its own, each told as the page it shows now
+/// resolves it.
+fn sync_links(world: &mut World, follower: Entity) {
+	let links = world
+		.with_state::<LinkQuery, _>(|links| links.resolved_hrefs(follower));
+	for (link, href) in links {
+		if let Some(element) =
+			world.get::<DomNode>(link).and_then(DomNode::element)
+			&& element.get_attribute("href").as_ref() != Some(&href)
+		{
+			element.set_attribute("href", &href).ok();
+		}
 	}
 }
 
@@ -564,6 +598,70 @@ mod test {
 		app.update();
 		style.get_property_value("fill").unwrap().xpect_eq("");
 		element.class_name().xpect_eq("");
+	}
+
+	/// An element styled in a frame before the one that paints it, ie of a page
+	/// built off its surface, has its properties as it is painted.
+	#[cfg(feature = "style")]
+	#[beet_core::test(browser)]
+	fn an_element_painted_late_keeps_its_style() {
+		let mut app = dom_app();
+		app.add_plugins((material::MaterialStylePlugin, StylePlugin));
+		let host = build(&mut app, rsx! { <main/> });
+		paint(&mut app, host);
+		let main = element(app.world_mut(), "main");
+		let para = app
+			.world_mut()
+			.spawn_template(rsx! {
+				<p {InlineTokens::parse("{opacity:0.5}").unwrap()}>"beets"</p>
+			})
+			.unwrap()
+			.id();
+		app.update();
+		app.world_mut().spawn((ChildOf(main), Portal::new(para)));
+		app.update();
+		html_element(app.world(), para)
+			.style()
+			.get_property_value("opacity")
+			.unwrap()
+			.xpect_eq("0.5");
+	}
+
+	/// A link in what follows its own is told resolved against the page that
+	/// shows, and told again as its url changes, one to another site as written.
+	#[beet_core::test(browser)]
+	fn links_follow_the_page_they_are_on() {
+		let mut app = dom_app();
+		let host = build(
+			&mut app,
+			rsx! { <main><a href="next">"next"</a><a href="https://example.org/">"away"</a></main> },
+		);
+		let main = element(app.world_mut(), "main");
+		let show = |app: &mut App, page: &str| {
+			app.world_mut().entity_mut(main).insert(FollowsLinks {
+				page: Url::coerce(page),
+			});
+		};
+		let hrefs = |container: &web_sys::Element| {
+			let links = container.query_selector_all("a").unwrap();
+			(0..links.length())
+				.filter_map(|i| links.item(i))
+				.map(|link| {
+					link.unchecked_into::<web_sys::Element>()
+						.get_attribute("href")
+						.unwrap()
+				})
+				.collect::<Vec<_>>()
+		};
+		show(&mut app, "/docs/intro");
+		let container = paint(&mut app, host);
+		hrefs(&container).xpect_eq(vec![
+			"/docs/next".to_string(),
+			"https://example.org/".into(),
+		]);
+		show(&mut app, "/blog/intro");
+		app.update();
+		hrefs(&container)[0].as_str().xpect_eq("/blog/next");
 	}
 
 	/// A shape filled by a token aliasing a tone follows that tone's

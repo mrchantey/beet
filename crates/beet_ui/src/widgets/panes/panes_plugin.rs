@@ -17,12 +17,16 @@ impl Plugin for PanesPlugin {
 			.register_type::<PaneTabs>()
 			.register_type::<PaneBody>()
 			.register_type::<PaneHeading>()
+			.register_type::<PaneEntry>()
+			.register_type::<WithBack>()
+			.register_type::<WithForward>()
 			.register_type::<WithSubject>()
 			.register_type::<WithoutSubject>()
 			.register_type::<PaneMenu>()
 			.register_type::<ClosedPanes>()
 			.register_type::<PaneOp>()
 			.add_observer(pane_op::arrange_pane)
+			.add_observer(pane::ask_once)
 			.add_observer(pane::follow_focus)
 			.add_systems(
 				PostParseTree,
@@ -39,6 +43,7 @@ impl Plugin for PanesPlugin {
 				(
 					arrange::place_panes,
 					pane_tabs::draw_pane_tabs,
+					pane_entry::mark_pane_steps,
 					pane_subject::mark_pane_subjects,
 				)
 					.run_if(any_with_component::<Pane>)

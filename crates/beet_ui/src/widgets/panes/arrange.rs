@@ -15,6 +15,7 @@ pub struct PaneQuery<'w, 's> {
 	tree: RenderTreeQuery<'w, 's>,
 	surfaces: SurfaceQuery<'w, 's>,
 	current: Query<'w, 's, (), With<CurrentPane>>,
+	asked: Query<'w, 's, (), With<FocusPane>>,
 	menus: Query<'w, 's, (), With<PaneMenu>>,
 	elements: Query<'w, 's, (), With<Element>>,
 	records: Query<'w, 's, &'static Record>,
@@ -161,7 +162,8 @@ impl PaneQuery<'_, '_> {
 	}
 
 	/// The pane an operation asked from `entity` acts on: the one around it,
-	/// else the [`CurrentPane`] of the [`Panes`] it is, else its first.
+	/// else of the [`Panes`] it is the one yet to be focused ([`FocusPane`]), ie
+	/// by the key before in one frame, else the [`CurrentPane`], else the first.
 	pub fn acted_on(&self, entity: Entity) -> Option<Entity> {
 		self.pane_of(entity).or_else(|| {
 			let panes = self
@@ -173,9 +175,31 @@ impl PaneQuery<'_, '_> {
 			panes
 				.iter()
 				.copied()
-				.find(|pane| self.current.contains(*pane))
+				.find(|pane| self.asked.contains(*pane))
+				.or_else(|| {
+					panes
+						.iter()
+						.copied()
+						.find(|pane| self.current.contains(*pane))
+				})
 				.or_else(|| panes.first().copied())
 		})
+	}
+
+	/// The panes of the [`Panes`] `entity` is in, else of its page's, yet to be
+	/// focused, but for the one around it.
+	pub(super) fn asked_beside(&self, entity: Entity) -> Vec<Entity> {
+		// a page is walked only where one is
+		if self.asked.is_empty() {
+			return Vec::new();
+		}
+		let around = self.pane_of(entity);
+		self.container_of(entity)
+			.into_iter()
+			.flat_map(|container| self.panes(container))
+			.map(|(pane, _)| pane)
+			.filter(|pane| Some(*pane) != around && self.asked.contains(*pane))
+			.collect()
 	}
 
 	/// The panes of `container`, closed ones among them, in document order: its

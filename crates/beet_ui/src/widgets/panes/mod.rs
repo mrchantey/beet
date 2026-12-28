@@ -31,6 +31,15 @@
 //!
 //! A closed pane is shown again from a [`ClosedPanes`].
 //!
+//! # Going from page to page
+//!
+//! A pane showing a page of its runtime keeps every page it has shown, its
+//! [`Pane::history`], and is called by the one it is on. A link in the page is
+//! the pane's to follow where what shows it [`FollowsLinks`], and
+//! [`PaneOp::Back`] and [`PaneOp::Forward`] step through what it has shown. A
+//! document offers each where there is somewhere to go, in a [`WithBack`] and a
+//! [`WithForward`].
+//!
 //! A pane whose subject is gone stays where it is and shows its
 //! [`WithoutSubject`], where a document says so and offers what may be done
 //! about it, in place of its [`WithSubject`]. After its [`PaneBody`] that is a
@@ -49,6 +58,8 @@ mod arrange;
 pub use arrange::*;
 mod pane;
 pub use pane::*;
+mod pane_entry;
+pub use pane_entry::*;
 mod pane_intents;
 pub use pane_intents::*;
 mod pane_keys;

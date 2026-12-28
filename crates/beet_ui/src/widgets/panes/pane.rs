@@ -38,17 +38,14 @@ impl NeedsRuntime for Panes {}
 	NoTextEntry,
 )]
 pub struct Pane {
-	/// What it is called.
+	/// What it is called while it has shown no page, ie one showing the children
+	/// its document wrote. A page it shows gives it its own.
 	#[reflect(default)]
 	pub title: SmolStr,
-	/// The route whose page it shows, `None` for one showing the children its
-	/// document wrote.
+	/// The pages it has shown and which it is on, each [`PaneOp::Back`] and
+	/// [`PaneOp::Forward`] stepping through them.
 	#[reflect(default)]
-	pub page: Option<SmolStr>,
-	/// The route that opened what it shows, which opens another once that is
-	/// gone.
-	#[reflect(default)]
-	pub opener: Option<SmolStr>,
+	pub history: History<PaneEntry>,
 	/// The column it is in.
 	#[reflect(default)]
 	pub column: u32,
@@ -80,8 +77,7 @@ impl Default for Pane {
 	fn default() -> Self {
 		Self {
 			title: default(),
-			page: None,
-			opener: None,
+			history: default(),
 			column: 0,
 			row: 0,
 			width: Self::share(),
@@ -96,6 +92,26 @@ impl Default for Pane {
 impl Pane {
 	/// The least of its row or its column a pane is resized to.
 	pub const MIN_FRACTION: f32 = 0.1;
+
+	/// What it is called: the page it shows, else its own
+	/// [`title`](Self::title).
+	pub fn label(&self) -> &SmolStr {
+		self.history
+			.current()
+			.map(|entry| &entry.title)
+			.unwrap_or(&self.title)
+	}
+
+	/// The url of the page it shows, `None` for one showing the children its
+	/// document wrote.
+	pub fn page(&self) -> Option<&SmolStr> {
+		self.history.current().map(|entry| &entry.page)
+	}
+
+	/// The route that led to the page it shows, see [`PaneEntry::opener`].
+	pub fn opener(&self) -> Option<&SmolStr> {
+		self.history.current()?.opener.as_ref()
+	}
 
 	/// The share a pane takes until it is resized.
 	fn share() -> f32 { 1. }
@@ -126,7 +142,11 @@ impl ElementAttributes for PaneBody {
 pub struct CurrentPane;
 
 /// Focuses the pane it is on once what it shows has arrived, then is gone: a
-/// view in it, taking its subject's lease where nobody holds it, else the pane.
+/// view in it, taking its subject's lease where nobody holds it, else the first
+/// line of the page it shows, else the pane.
+///
+/// Its user may go elsewhere first: of the panes of one [`Panes`] only the last
+/// asked for has it, and none once something else of the page is focused.
 #[derive(Debug, Default, Clone, Copy, Component)]
 #[component(storage = "SparseSet")]
 pub struct FocusPane;
@@ -140,19 +160,32 @@ pub(super) fn focus_panes(
 		(With<Subject>, Without<LeaseHolder>, Without<LeaseElsewhere>),
 	>,
 	views: Query<Option<&SubjectRef>, With<View>>,
+	panes: Query<&Pane>,
+	pages: Query<&FollowsLinks>,
 	tree: RenderTreeQuery,
 	mut leases: LeaseQuery,
 	mut commands: Commands,
 ) -> Result {
 	for pane in asked.iter() {
 		let content = tree.iter_descendants_inclusive(pane).collect::<Vec<_>>();
-		if content.iter().any(|entity| loading.contains(*entity)) {
+		let page = content
+			.iter()
+			.find_map(|entity| Some((*entity, &pages.get(*entity).ok()?.page)));
+		// it may still show the page its history has left
+		let entry =
+			panes.get(pane).ok().and_then(|pane| pane.history.current());
+		let is_left = match (page, entry) {
+			(Some((_, shown)), Some(entry)) => *shown != entry.url(),
+			_ => false,
+		};
+		if is_left || content.iter().any(|entity| loading.contains(*entity)) {
 			continue;
 		}
+		let page = page.map(|(page, _)| page);
 		commands.entity(pane).try_remove::<FocusPane>();
 		let view = content.into_iter().find(|entity| views.contains(*entity));
 		commands.trigger(RequestFocus {
-			entity: view.unwrap_or(pane),
+			entity: view.or(page).unwrap_or(pane),
 		});
 		let Some(view) = view else {
 			continue;
@@ -168,13 +201,28 @@ pub(super) fn focus_panes(
 	OK
 }
 
-/// Observer: the pane around what is focused is its [`Panes`]' current one.
+/// Observer: a pane asked to be focused is the only one.
+pub(super) fn ask_once(
+	ev: On<Insert<FocusPane>>,
+	panes: PaneQuery,
+	mut commands: Commands,
+) {
+	for pane in panes.asked_beside(ev.entity) {
+		commands.entity(pane).try_remove::<FocusPane>();
+	}
+}
+
+/// Observer: the pane around what is focused is its [`Panes`]' current one, and
+/// one still to be focused is no longer.
 pub(super) fn follow_focus(
 	ev: On<Insert<Focus>>,
 	panes: PaneQuery,
 	current: Query<(), With<CurrentPane>>,
 	mut commands: Commands,
 ) {
+	for pane in panes.asked_beside(ev.entity) {
+		commands.entity(pane).try_remove::<FocusPane>();
+	}
 	let Some(pane) = panes.pane_of(ev.entity) else {
 		return;
 	};

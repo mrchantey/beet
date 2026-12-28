@@ -1,0 +1,3 @@
+<!-- the page of one journal, an echo with somewhere to go from it -->
+<Instance document="EchoOf.bsx" {RequestProps}/>
+<p><a href="../notes">Leave it</a></p>

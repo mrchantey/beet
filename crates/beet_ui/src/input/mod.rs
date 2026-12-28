@@ -3,7 +3,7 @@ mod binding;
 #[cfg(feature = "serde")]
 pub use binding::*;
 #[cfg(feature = "serde")]
-mod claims;
+pub(crate) mod claims;
 #[cfg(feature = "serde")]
 pub use claims::*;
 #[cfg(feature = "serde")]
@@ -14,6 +14,8 @@ pub use control::*;
 mod disclosure;
 mod focus;
 pub use focus::*;
+mod follows_links;
+pub use follows_links::*;
 #[cfg(feature = "serde")]
 mod intent;
 #[cfg(feature = "serde")]

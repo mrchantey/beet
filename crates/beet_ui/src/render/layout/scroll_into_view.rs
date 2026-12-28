@@ -136,6 +136,51 @@ pub(crate) fn scroll_into_view(
 	}
 }
 
+/// ECS system: scrolls what scrolls each [`ScrollToElement`] until the element is
+/// at its top, once it is laid out.
+pub(crate) fn scroll_to_element(
+	asked: Populated<Entity, With<ScrollToElement>>,
+	surfaces: SurfaceQuery,
+	contexts: SurfaceContexts,
+	tree: RenderTreeQuery,
+	mut params: ParamSet<(CharcellQuery, Query<&mut ScrollPosition>)>,
+	mut commands: Commands,
+) {
+	for entity in asked.iter() {
+		let Some(surface) = surfaces
+			.surface_of(entity)
+			.and_then(|root| contexts.get(root))
+		else {
+			continue;
+		};
+		let charcell = params.p0();
+		let Ok(node) = charcell.unresolved_node(entity) else {
+			continue;
+		};
+		let top = node.layout_rect().min.y;
+		commands.entity(entity).try_remove::<ScrollToElement>();
+		// what fits scrolls nowhere, whatever is asked of it
+		let Some((container, start)) = tree
+			.iter_ancestors_inclusive(entity)
+			.skip(1)
+			.filter(|ancestor| {
+				scrollable_extent(*ancestor, &charcell, surface)
+					.is_some_and(|max| max.y > 0)
+			})
+			.find_map(|container| {
+				let node = charcell.unresolved_node(container).ok()?;
+				let port = scrollport_rect(&node, &charcell, surface);
+				Some((container, port.min.y))
+			})
+		else {
+			continue;
+		};
+		if let Ok(mut scroll) = params.p1().get_mut(container) {
+			scroll.offset.y = top - start;
+		}
+	}
+}
+
 /// The minimum scroll delta on one axis that reveals `[min, max)`, plus a
 /// [`FOCUS_SCROLL_MARGIN`] of context; zero when it is already visible.
 ///
@@ -221,6 +266,34 @@ mod test {
 		// the view moved the minimum needed, so the field sits at the bottom of
 		// the scrollport rather than centered or pinned to the top.
 		host.frame_plain().xnot().xpect_contains("field0");
+	}
+
+	/// What is scrolled to is at the top of its scrollport, and at its end where
+	/// too little follows it.
+	#[beet_core::test]
+	fn scrolls_an_element_to_the_top() {
+		let mut host = field_column(20);
+		let mut fields = host
+			.app
+			.world_mut()
+			.query_filtered::<(Entity, &Value), With<Focusable>>()
+			.iter(host.app.world())
+			.map(|(entity, value)| (value.to_string(), entity))
+			.collect::<HashMap<_, _>>();
+		for (field, offset) in [("field5", 5), ("field18", 12), ("field0", 0)] {
+			let field = fields.remove(field).unwrap();
+			host.app
+				.world_mut()
+				.entity_mut(field)
+				.insert(ScrollToElement);
+			host.step();
+			offset_y(&mut host).xpect_eq(offset);
+			host.app
+				.world()
+				.entity(field)
+				.contains::<ScrollToElement>()
+				.xpect_false();
+		}
 	}
 
 	/// A field focused while its page is built, bound to no surface until a

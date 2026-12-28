@@ -162,7 +162,8 @@ fn layout_plugin(app: &mut App) {
 	#[cfg(feature = "serde")]
 	app.add_systems(
 		PostParseTree,
-		scroll_into_view
+		(scroll_into_view, scroll_to_element)
+			.chain()
 			.after(layout_nodes)
 			.before(clamp_scroll_positions)
 			.in_set(SurfaceLayoutSet),

@@ -179,7 +179,9 @@ pub(super) fn press_key_intent(
 #[cfg(test)]
 mod test {
 	use super::super::test_ext::*;
+	use super::super::*;
 	use super::*;
+	use beet_core::exports::SendWrapper;
 
 	crate::intent!(
 		/// The intent the page claims.
@@ -190,11 +192,9 @@ mod test {
 	#[derive(Default, Resource)]
 	struct Peeled(usize);
 
-	/// A key a page claims is its intent wherever it is pressed, its default
-	/// prevented, and any other is the browser's. The mount root is the page's
-	/// surface and on none itself.
-	#[beet_core::test(browser)]
-	fn a_claimed_key_is_its_intent() {
+	/// A page whose `<div>` claims `Alt+P`, counting each press of it, and its
+	/// host, the page on no surface yet.
+	fn peeling_page() -> (App, Entity, Entity) {
 		let mut app = dom_app();
 		app.install_types::<Peel>().init_resource::<Peeled>();
 		app.add_observer(|ev: On<IntentEdge>, mut peeled: ResMut<Peeled>| {
@@ -209,34 +209,111 @@ mod test {
 			<div class="beet"><p>"beet"</p></div>
 		});
 		let page = element(app.world_mut(), "div");
+		(app, host, page)
+	}
+
+	/// Presses `code` with alt on the `<p>` in `target`, answering whether the
+	/// page took it from the browser.
+	fn press(target: &web_sys::Element, code: &str) -> bool {
+		let init = web_sys::KeyboardEventInit::new();
+		init.set_bubbles(true);
+		init.set_cancelable(true);
+		init.set_code(code);
+		init.set_alt_key(true);
+		let ev = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict(
+			"keydown", &init,
+		)
+		.unwrap();
+		target
+			.query_selector("p")
+			.unwrap()
+			.unwrap()
+			.dispatch_event(&ev)
+			.unwrap();
+		ev.default_prevented()
+	}
+
+	/// A key a page claims is its intent wherever it is pressed, its default
+	/// prevented, and any other is the browser's. The mount root is the page's
+	/// surface and on none itself.
+	#[beet_core::test(browser)]
+	fn a_claimed_key_is_its_intent() {
+		let (mut app, host, page) = peeling_page();
 		app.world_mut().entity_mut(page).insert(SurfaceRef(host));
 		let target = paint(&mut app, host);
 		app.update();
-		let press = |code: &str| {
-			let init = web_sys::KeyboardEventInit::new();
-			init.set_bubbles(true);
-			init.set_cancelable(true);
-			init.set_code(code);
-			init.set_alt_key(true);
-			let ev = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict(
-				"keydown", &init,
-			)
-			.unwrap();
-			target
-				.query_selector("p")
-				.unwrap()
-				.unwrap()
-				.dispatch_event(&ev)
-				.unwrap();
-			ev.default_prevented()
-		};
-		press("KeyP").xpect_true();
-		press("KeyQ").xpect_false();
+		press(&target, "KeyP").xpect_true();
+		press(&target, "KeyQ").xpect_false();
 		app.update();
 		app.world().resource::<Peeled>().0.xpect_eq(1);
 		// released with it, so it is pressed again
-		press("KeyP").xpect_true();
+		press(&target, "KeyP").xpect_true();
 		app.update();
 		app.world().resource::<Peeled>().0.xpect_eq(2);
+	}
+
+	/// A page that lands on its surface and is painted within one frame hears
+	/// a key the browser delivers as that frame ends.
+	#[beet_core::test(browser)]
+	fn a_key_is_heard_from_the_first_paint() {
+		let (mut app, host, page) = peeling_page();
+		app.update();
+		let target = container();
+		let body = SendWrapper::new(target.clone());
+		app.add_systems(Update, move |mut commands: Commands| {
+			commands.entity(page).insert_if_new(SurfaceRef(host));
+		})
+		.add_systems(
+			PostUpdate,
+			(move |world: &mut World| {
+				DomRenderer::mount(world, host, (*body).clone());
+			})
+			.run_if(run_once)
+			.after(DomRenderSet)
+			.before(DomInputSet),
+		);
+		app.update();
+		press(&target, "KeyP").xpect_true();
+		app.update();
+		app.world().resource::<Peeled>().0.xpect_eq(1);
+	}
+
+	/// REGRESSION: a tab hears every key since its last frame in one, where the
+	/// second was asked of the pane the first was leaving.
+	#[beet_core::test(browser)]
+	fn a_key_acts_on_the_pane_the_last_went_to() {
+		let mut app = dom_app();
+		app.add_plugins((
+			crate::style::material::MaterialStylePlugin,
+			crate::style::StylePlugin,
+		))
+		.install_types::<PanesPlugin>();
+		let pane = |column| Pane {
+			column,
+			..default()
+		};
+		let host = build(&mut app, rsx! {
+			<div {Panes}>
+				<div {pane(0)}><p>"echo"</p></div>
+				<div {pane(1)}><p>"pattern"</p></div>
+				<div {pane(2)}><p>"notes"</p></div>
+			</div>
+		});
+		let page = element(app.world_mut(), "div");
+		app.world_mut().entity_mut(page).insert(SurfaceRef(host));
+		let target = paint(&mut app, host);
+		app.update();
+		press(&target, "ArrowRight").xpect_true();
+		press(&target, "ArrowRight").xpect_true();
+		// the document's focus is the world's a frame later
+		app.update();
+		app.update();
+		target
+			.query_selector(".current-pane")
+			.unwrap()
+			.unwrap()
+			.text_content()
+			.unwrap()
+			.xpect_eq("notes");
 	}
 }

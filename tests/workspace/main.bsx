@@ -1,6 +1,7 @@
 <!--
 A package holding a workspace it depends on, mounting two kinds of subject and
-a page for it to open.
+a page for it to open, and what that page's links lead to: an almanac for each
+season and a journal, which `journal` starts.
 -->
 <Package name="desk" version="0.1.0">
 	<Dependency path="../../packages/workspace"/>
@@ -18,6 +19,9 @@ a page for it to open.
 		<Route path="echo/:key" {ScenePage{document:"Echo.bsx"}}/>
 		<Route path="pattern" {(PatternOpen, HttpMethod::Post, PaneOpener, RouteMeta{sidebar_label:"Pattern"})}/>
 		<Route path="pattern/:key" {ScenePage{document:"Pattern.bsx"}}/>
+		<Route path="almanac/:season" {(ScenePage{document:"Almanac.bsx"}, RouteMeta{sidebar_label:"Almanac"})}/>
+		<Route path="journal" {EchoOpen}/>
+		<Route path="journal/:key" {(ScenePage{document:"Journal.bsx"}, RouteMeta{sidebar_label:"Journal"})}/>
 		<RoutesFolder src="routes"/>
 	</Router>
 </CallOnReady>

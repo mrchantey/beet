@@ -335,18 +335,21 @@ fn step_focus(
 	let Some(surface) = surfaces.surface_of(ev.entity) else {
 		return;
 	};
+	let current = focused
+		.iter()
+		.chain(starts.iter())
+		.find(|entity| surfaces.matches(*entity, surface));
+	// what has the focus is stepped from whether or not a step reaches it
 	let shown = focusables
 		.iter()
 		.filter(|entity| surfaces.matches(*entity, surface))
+		.chain(current)
 		.collect();
 	let order = focusables_in_order(shown, surface, &tree, &layouts);
 	if order.is_empty() {
 		return;
 	}
-	let current = focused
-		.iter()
-		.chain(starts.iter())
-		.find(|entity| surfaces.matches(*entity, surface))
+	let current = current
 		.and_then(|current| order.iter().position(|entity| *entity == current));
 	let next = match current {
 		// wrap forward/back around the focusable ring

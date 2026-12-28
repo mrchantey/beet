@@ -71,16 +71,30 @@ impl Plugin for DomInputPlugin {
 			// the frame's first thing, so a control's write reaches its document
 			// in this frame's sync pass rather than the next
 			.add_systems(First, drain_dom_input)
-			.add_systems(PostUpdate, focus_painted.after(DomRenderSet));
+			.configure_sets(PostUpdate, DomInputSet.after(DomRenderSet))
+			.add_systems(PostUpdate, focus_painted.in_set(DomInputSet));
+		// a key is heard between frames, by what the last one painted, so its
+		// claims are resolved again with the paint rather than the frame after
 		#[cfg(all(feature = "style", feature = "serde"))]
 		app.add_systems(
 			PostUpdate,
-			dom_intents::sync_key_intents.after(DomRenderSet),
+			(
+				crate::input::claims::resolve_claims,
+				dom_intents::sync_key_intents,
+			)
+				.chain()
+				.in_set(DomInputSet),
 		);
 		#[cfg(feature = "controls")]
 		app.install_types::<FormPlugin>();
 	}
 }
+
+/// The [`PostUpdate`] set giving what a frame painted the document's focus and
+/// the keys it claims, for a first paint to order before: the browser delivers
+/// input as the frame ends, and a key nothing painted claims yet is lost.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+pub struct DomInputSet;
 
 /// The delegated listeners a mount root installs on its document element: one
 /// queue for every event kind, so a frame drains them in the order they fired

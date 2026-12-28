@@ -95,7 +95,9 @@ impl DomRenderer {
 
 	/// Paint `entity`'s subtree as fresh nodes, each bound to its entity,
 	/// returning the top-level ones for the caller to place. A subtree
-	/// already bound is reused, node and all, rather than painted again.
+	/// already bound is reused, node and all, rather than painted again. The
+	/// page's sheet was written without it, so its [`InlineTokens`] are marked
+	/// changed for the incremental pass to set on its elements.
 	pub fn render(
 		&mut self,
 		world: &mut World,
@@ -113,13 +115,17 @@ impl DomRenderer {
 		entity: Entity,
 		frame: Frame,
 	) -> (Vec<web_sys::Node>, Adoption) {
+		let is_mount = frame.adopting;
 		let bound = world.query::<&DomNode>();
 		let inline_classes = InlineTokens::classes(world);
 		#[cfg(feature = "style")]
 		let key_shortcuts = KeyShortcuts::of_world(world);
+		let links = world
+			.with_state::<LinkQuery, _>(|links| links.resolved_hrefs(entity));
 		let mut walker = SystemState::<NodeWalker>::new(world);
 		let mut painter = DomPainter::new(&self.target, world, &bound, frame);
 		painter.inline_classes = inline_classes;
+		painter.links = links;
 		#[cfg(feature = "style")]
 		{
 			painter.key_shortcuts = key_shortcuts;
@@ -135,7 +141,13 @@ impl DomRenderer {
 			adoption,
 		} = painter.finish();
 		for (entity, binding) in bindings {
-			world.entity_mut(entity).insert(binding);
+			let mut entity = world.entity_mut(entity);
+			entity.insert(binding);
+			if !is_mount
+				&& let Some(mut style) = entity.get_mut::<InlineTokens>()
+			{
+				style.set_changed();
+			}
 		}
 		// a control the user edited before the world existed: the world takes
 		// its value, as it takes every later `input`
@@ -286,6 +298,9 @@ struct DomPainter<'w> {
 	/// The class each element carrying an [`InlineTokens`] wears, as the
 	/// string sink writes it.
 	inline_classes: HashMap<Entity, ClassName>,
+	/// The `href` of each link whose page is not the document's, as
+	/// [`FollowsLinks`] resolves it.
+	links: HashMap<Entity, String>,
 	/// The keys each element's claim means, as the string sink writes them.
 	#[cfg(feature = "style")]
 	key_shortcuts: HashMap<Entity, String>,
@@ -313,6 +328,7 @@ impl<'w> DomPainter<'w> {
 			select_value: None,
 			in_head: false,
 			inline_classes: default(),
+			links: default(),
 			#[cfg(feature = "style")]
 			key_shortcuts: default(),
 		}
@@ -494,6 +510,7 @@ impl<'w> DomPainter<'w> {
 	/// merged `class` follows the control's value, see [`Self::apply_class`].
 	fn apply_attributes(
 		&mut self,
+		entity: Entity,
 		element: &web_sys::Element,
 		view: &ElementView,
 	) {
@@ -505,10 +522,23 @@ impl<'w> DomPainter<'w> {
 				continue;
 			}
 			element
-				.set_attribute(attr.key(), &DomRenderer::text_of(attr.value))
+				.set_attribute(attr.key(), &self.attribute_text(entity, attr))
 				.ok();
 		}
 		self.bind_attributes(element, view);
+	}
+
+	/// What `entity`'s `attribute` says in the document.
+	fn attribute_text(
+		&self,
+		entity: Entity,
+		attribute: &AttributeView,
+	) -> String {
+		self.links
+			.get(&entity)
+			.filter(|_| attribute.key() == "href")
+			.cloned()
+			.unwrap_or_else(|| DomRenderer::text_of(attribute.value))
 	}
 
 	/// Bind each attribute entity to the element it sets.
@@ -605,7 +635,7 @@ impl<'w> DomPainter<'w> {
 			if attr.key() == "class" {
 				continue;
 			}
-			let text = DomRenderer::text_of(attr.value);
+			let text = self.attribute_text(entity, attr);
 			let served = element.get_attribute(attr.key());
 			if served.as_deref() != Some(&text) {
 				self.patched(view.tag(), attr.key(), served.as_deref(), &text);
@@ -942,7 +972,7 @@ impl NodeVisitor for DomPainter<'_> {
 			None => {
 				let element =
 					self.create_element(view.tag(), namespace.as_deref());
-				self.apply_attributes(&element, &view);
+				self.apply_attributes(cx.entity, &element, &view);
 				self.apply_value(&element, &view);
 				self.apply_class(cx.entity, &element, &view);
 				#[cfg(feature = "style")]
