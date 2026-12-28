@@ -82,7 +82,8 @@ struct WirePost {
 
 impl ThreadPosts {
 	/// What `records` of `thread` changed after `since`, all they hold for
-	/// `None`.
+	/// `None`, which its server alone reads.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn since(
 		thread: ThreadId,
 		records: &ThreadRecords,

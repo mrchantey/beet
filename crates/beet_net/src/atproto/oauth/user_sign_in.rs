@@ -73,7 +73,10 @@ pub struct UserSignIn {
 	/// Moved each time what is kept changes, so every connection it is kept
 	/// for lands it again.
 	#[set_with(skip)]
-	#[cfg_attr(target_arch = "wasm32", expect(dead_code))]
+	#[cfg_attr(
+		target_arch = "wasm32",
+		allow(dead_code, reason = "a tab hears of a change by its channel")
+	)]
 	changes: Arc<AtomicU64>,
 }
 

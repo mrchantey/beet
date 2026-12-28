@@ -10,6 +10,7 @@
 use beet_core::prelude::*;
 use beet_net::exports::bytes::Bytes;
 use beet_net::prelude::*;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
 const NOTES: &str = "org.beet.beetmania.note";

@@ -88,7 +88,7 @@ pub(crate) const SCRIPT_GLOBALS: &str = r#"{
 }"#;
 
 /// The sandbox's worker with every host global left in place.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(feature = "std", not(feature = "quickjs"), target_arch = "wasm32"))]
 pub(crate) fn open_worker() -> String {
 	let open = SandboxDocument::worker().replace("!KEEP.has(name)", "false");
 	open.as_str().xpect_not_eq(SandboxDocument::worker());

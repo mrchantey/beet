@@ -98,8 +98,7 @@ impl WakeRunnerPlugin {
 	/// Rests between the update that began at `start` and the next, serving
 	/// the world's requests as they arrive. The next is due a frame after
 	/// `start` once anything wakes the runner, else at rest's end. A loop
-	/// another runner owns rests here too, at the end of each update, ie the
-	/// windowless winit loop.
+	/// another runner owns rests by [`rest_in_update`](Self::rest_in_update).
 	///
 	/// A world with no [`AsyncSpawner`] or [`FrameWaker`] rests on an empty
 	/// executor, woken by nothing but the heartbeat.
@@ -118,6 +117,22 @@ impl WakeRunnerPlugin {
 				beet_async::async_world_sync_point::<BeetAsyncSyncPoint>(world);
 			}
 			due = due.min(start + self.frame);
+		}
+	}
+
+	/// As [`rest`](Self::rest), at the end of an update whose loop another
+	/// runner owns, ie the windowless winit loop.
+	///
+	/// Such a loop ends with the update an [`AppExit`] was written in, so one
+	/// a request writes as this rests has no later update to be seen by.
+	/// [`Last`] runs again for it: what is ordered before [`AppExitSet`] is
+	/// done and the process leaves by [`process_ext::exit`], never by
+	/// returning from `main` with a thread still in the gpu's driver.
+	pub fn rest_in_update(&self, world: &mut World, start: Instant) {
+		let was_exiting = world.should_exit().is_some();
+		self.rest(world, start);
+		if !was_exiting && world.should_exit().is_some() {
+			world.run_schedule(Last);
 		}
 	}
 
@@ -193,7 +208,10 @@ impl Plugin for WakeRunnerPlugin {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+	use bevy::app::MainScheduleOrder;
 	use bevy::app::ScheduleRunnerPlugin;
+	use bevy::ecs::schedule::ScheduleLabel;
+	use bevy::ecs::schedule::common_conditions;
 	use core::sync::atomic::AtomicU32;
 	use core::sync::atomic::Ordering;
 	use core::time::Duration;
@@ -394,6 +412,39 @@ mod test {
 		app.run();
 		start.elapsed().xpect_greater_than(WAIT);
 		start.elapsed().xpect_less_than(WakeRunnerPlugin::REST / 2);
+	}
+
+	/// REGRESSION: an exit written by a request served at rest, within the
+	/// update of a loop another runner owns, was seen by nothing in [`Last`]:
+	/// that loop ended first, and a shell's holder kept its socket.
+	#[crate::test]
+	fn an_exit_at_rest_is_seen_in_the_same_update() {
+		#[derive(Debug, Clone, PartialEq, Eq, Hash, ScheduleLabel)]
+		struct RestSchedule;
+
+		let seen = Store::new(0);
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin::default()))
+			.init_schedule(RestSchedule)
+			.add_systems(
+				Last,
+				(move || seen.set(seen.get() + 1))
+					.run_if(common_conditions::on_message::<AppExit>),
+			)
+			.add_systems(RestSchedule, |world: &mut World| {
+				// asked past the update's own systems, so served as it rests
+				world.run_async(async |world| {
+					world.write_message(AppExit::Success).await;
+				});
+				WakeRunnerPlugin::new(FRAME)
+					.rest_in_update(world, Instant::now());
+			})
+			.world_mut()
+			.resource_mut::<MainScheduleOrder>()
+			.insert_after(Last, RestSchedule);
+		app.update();
+		app.should_exit().xpect_some();
+		seen.get().xpect_eq(1);
 	}
 
 	/// A system requesting frames keeps them coming while nothing else

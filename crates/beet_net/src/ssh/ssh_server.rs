@@ -340,7 +340,13 @@ impl SshServer {
 /// declared key that does not parse fails the server rather than serving under
 /// a stranger's fingerprint.
 #[derive(Clone)]
-pub struct SshHostKey(String);
+pub struct SshHostKey(
+	#[cfg_attr(
+		target_arch = "wasm32",
+		allow(dead_code, reason = "a browser serves no ssh")
+	)]
+	String,
+);
 
 impl std::fmt::Debug for SshHostKey {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

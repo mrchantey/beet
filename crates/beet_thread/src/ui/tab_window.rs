@@ -50,7 +50,7 @@ pub(super) struct TabConnection {
 	next: u32,
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl TabConnection {
 	/// Whether the server has joined it to its thread.
 	pub fn joined(&self) -> bool { self.joined }

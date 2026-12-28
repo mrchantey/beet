@@ -139,6 +139,7 @@ pub struct HeldLaunch {
 	pub launch: PtyLaunch,
 }
 
+#[cfg(all(feature = "pty_holder", unix))]
 impl HeldLaunch {
 	/// Starts it in `world`, answering what names it.
 	pub(super) async fn open(

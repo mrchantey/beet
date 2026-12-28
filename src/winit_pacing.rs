@@ -18,7 +18,7 @@ use bevy::winit::WinitUserEvent;
 ///   ([`FrameWaker::relay`]). Work still pending at an update's end, ie an
 ///   animation, gives the next one a [`page_frame`](Self::page_frame) later.
 /// - **No window** rests as the headless runner does
-///   ([`WakeRunnerPlugin::rest`]), until a [`frame`](Self::frame) after a wake.
+///   ([`WakeRunnerPlugin::rest_in_update`]), until a [`frame`](Self::frame) after a wake.
 ///
 /// Neither of the last two updates otherwise but for the [`rest`](Self::rest)
 /// heartbeat, and in both the wait until the next frame is spent polling the
@@ -162,7 +162,7 @@ impl Plugin for WinitPacingPlugin {
 				.resource::<Time<Real>>()
 				.last_update()
 				.unwrap_or_else(Instant::now);
-			runner.rest(world, start);
+			runner.rest_in_update(world, start);
 			// refused only once the loop has ended
 			world
 				.resource::<EventLoopProxyWrapper>()
