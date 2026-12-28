@@ -368,6 +368,7 @@ worker = "0.8"
 # one (its `AGENTS.md`, Patches). `just check-patches` holds that each is used,
 # and `just check-released` that beet builds without them.
 [patch.crates-io]
+bevy_ecs = { path = "../beet_fork/bevy_ecs" }
 erased-serde = { path = "../beet_fork/erased-serde" }
 
 [package]

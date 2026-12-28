@@ -323,7 +323,8 @@ fn extract_lists(
 ///
 /// Each node has its own rather than its surface's, since Bevy queues a node by
 /// a hash of this key alone, and those sharing one would all collide. It goes
-/// once `EntityHasher` mixes in every entity it is given.
+/// once a released `EntityHasher` mixes in every entity it is given, as the
+/// patched `bevy_ecs` does.
 pub(super) fn node_key(node: Entity) -> MainEntity {
 	const UNREACHED: u32 = 1 << 31;
 	let generation = node.generation().after_versions(UNREACHED);
