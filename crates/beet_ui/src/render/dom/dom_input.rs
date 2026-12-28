@@ -347,10 +347,12 @@ fn listen_on_mount(
 /// a control that toggles on click is not replayed: its `checked` already
 /// changed, and adoption read it.
 fn replay_pre_boot(world: &mut World, root: Entity) {
-	if let Some(focused) = document_ext::document()
-		.active_element()
-		.and_then(|element| DomNode::entity_of(&element))
-		&& world.get_entity(focused).is_ok()
+	// an element another world of the page painted names an entity of that one
+	if let Some(element) = document_ext::document().active_element()
+		&& let Some(focused) = DomNode::entity_of(&element)
+		&& world
+			.get::<DomNode>(focused)
+			.is_some_and(|node| node.get().contains(Some(&element)))
 	{
 		world.entity_mut(focused).insert(Focus);
 	}
@@ -1200,6 +1202,24 @@ mod test {
 		button.click();
 		app.update();
 		app.world().resource::<Submits>().0.len().xpect_eq(3);
+	}
+
+	/// An element focused in another world's page gives nothing [`Focus`]
+	/// here, though an entity of this world has its number.
+	#[beet_core::test(browser)]
+	fn another_worlds_focus_is_not_taken() {
+		let page = || rsx! { <div tabindex="0">"row"</div> };
+		let mut other = dom_app();
+		let host = build(&mut other, page());
+		paint(&mut other, host);
+		let row = element(other.world_mut(), "div");
+		html_element(other.world(), row).focus().unwrap();
+
+		let mut app = dom_app();
+		let host = build(&mut app, page());
+		paint(&mut app, host);
+		element(app.world_mut(), "div").xpect_eq(row);
+		app.world().entity(row).contains::<Focus>().xpect_false();
 	}
 
 	/// A form a server island holds, which no entity painted, is the
