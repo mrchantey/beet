@@ -5,6 +5,7 @@
 //! that do, `cost_dynamic` components held as values by [`DynamicComponents`].
 //! Each holds 50, and 200 with `cost_200`. `cost_harness` alone holds none, the
 //! base the others are read against, their fixed cost in it.
+use beet::exports::bevy::reflect::TypeRegistry;
 use beet::prelude::*;
 
 /// Registers the names, then writes and reads each once by its name.
