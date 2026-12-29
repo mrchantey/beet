@@ -13,7 +13,7 @@
 //!     answer --> check{"a started plan, its open review, an option it offers"}
 //!     check -->|no| refused["404, 409 or 400"]
 //!     check -->|an option| draft["N-draft.md, the line N. b) note"]
-//!     check -->|approve or send| reply["N-reply.md, synced"]
+//!     check -->|approve or submit| reply["N-reply.md, synced"]
 //! ```
 use crate::prelude::*;
 use beet_net::prelude::*;
@@ -105,15 +105,15 @@ pub async fn AnswerReview(
 	/// The option chosen, its letter.
 	#[param]
 	option: Option<SmolStr>,
-	/// A note following the answer, or the approval's.
+	/// A note following the answer, or the reply's own.
 	#[param]
 	note: Option<String>,
 	/// Approve, writing `merge` under the reply's approval, and submit it.
 	#[param]
 	approve: bool,
-	/// Submit the reply as it is.
+	/// Submit the reply without approving, a `note` its own section.
 	#[param]
-	send: bool,
+	submit_reply: bool,
 	/// The runner whose session's window it is pressed in, answered there.
 	#[param]
 	runner: Option<SmolStr>,
@@ -126,7 +126,7 @@ pub async fn AnswerReview(
 		option,
 		note,
 		approve,
-		send,
+		submit_reply,
 	};
 	cx.world()
 		.with(move |world: &mut World| -> Result<Response> {
@@ -178,7 +178,7 @@ impl AnswerReview {
 /// What one press of a review's form asks, posted to [`AnswerReview`] or
 /// submitted in a session's window: an option's line where it names a
 /// `decision` and its `option`, then the approval and submission where it
-/// names `approve`, the submission alone where it names `send`.
+/// names `approve`, the submission alone where it names `submit_reply`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Answer {
 	plan: SmolStr,
@@ -187,7 +187,7 @@ pub(crate) struct Answer {
 	option: Option<SmolStr>,
 	note: Option<String>,
 	approve: bool,
-	send: bool,
+	submit_reply: bool,
 }
 
 impl Answer {
@@ -219,7 +219,7 @@ impl Answer {
 			option: text("option").map(SmolStr::from),
 			note: text("note"),
 			approve: text("approve").is_some(),
-			send: text("send").is_some(),
+			submit_reply: text("submit_reply").is_some(),
 		}
 		.xok()
 	}
@@ -256,7 +256,11 @@ impl Answer {
 				),
 			)
 		})?;
-		let note = self.note.as_deref();
+		let note = self
+			.note
+			.as_deref()
+			.map(str::trim)
+			.filter(|note| !note.is_empty());
 		match (self.decision, self.option.as_deref()) {
 			(Some(number), Some(letter)) => {
 				let letter = OptionLetter::parse(letter)?;
@@ -273,14 +277,27 @@ impl Answer {
 			}
 		}
 		if self.approve {
-			let approval =
-				match note.map(str::trim).filter(|note| !note.is_empty()) {
-					Some(note) => format!("merge\n\n{note}"),
-					None => "merge".to_string(),
-				};
-			review.approve(&approval)?;
+			let approval = match note {
+				Some(note) => format!("merge\n\n{note}"),
+				None => "merge".to_string(),
+			};
+			review.write_section(OpenReview::APPROVAL, &approval)?;
+		} else if self.submit_reply {
+			match (self.decision, note) {
+				// apart from the approval, which it withholds
+				(None, Some(note)) => {
+					review.write_section(OpenReview::NOTE, note)?;
+				}
+				_ if !review.draft().exists() => {
+					return Err(HttpError::bad_request(
+						"nothing is answered and no note is written, so there is no reply to submit",
+					)
+					.into());
+				}
+				_ => {}
+			}
 		}
-		if self.approve || self.send {
+		if self.approve || self.submit_reply {
 			let reply = review.submit()?;
 			crate::runner_session::sync_factory(
 				world,
@@ -318,20 +335,16 @@ pub(crate) struct ReviewPage {
 }
 
 impl ReviewPage {
-	/// The review a page's site-rooted `path` is, `None` for any other page.
+	/// The review a page's site-rooted `path` is, `None` for any other page,
+	/// a plan served from beneath another folder among them, since a form
+	/// answers the factory's own.
 	fn parse(path: &str) -> Option<Self> {
 		let segments = path.trim_matches('/').split('/').collect::<Vec<_>>();
-		let [.., plans, state, plan, reviews, review] = segments.as_slice()
-		else {
-			return None;
-		};
-		(*plans == "plans"
-			&& PlanState::parse(state) == Some(PlanState::Started)
-			&& *reviews == "reviews")
-			.then(|| Self {
-				plan: (*plan).into(),
-				review: (*review).into(),
-			})
+		let (plan, review) = ReviewTurn::review_of(&segments)?;
+		(segments.len() == 5).then(|| Self {
+			plan: plan.into(),
+			review: review.into(),
+		})
 	}
 
 	/// The page's site-rooted url.
@@ -561,15 +574,12 @@ impl ReviewFormView {
 	}
 
 	/// The approval: a note and the buttons approving and submitting the
-	/// reply, or submitting it alone once anything is answered.
+	/// reply, or submitting it alone.
 	fn approval(&self) -> impl Bundle + use<> {
-		let send = self.review.is_answered().then(|| {
-			rsx! { <button type="submit" name="send" value="true">"Send without approving"</button> }
-		});
 		self.form(rsx! {
 			<label>"Note "<textarea name="note"/></label>
-			<button type="submit" name="approve" value="true">"Approve and send"</button>
-			{send}
+			<button type="submit" name="approve" value="true">"Approve and submit"</button>
+			<button type="submit" name="submit_reply" value="true">"Submit without approving"</button>
 		})
 	}
 }
@@ -688,6 +698,21 @@ mod test {
 		)
 	}
 
+	/// REGRESSION: a plan beneath another folder was read as the factory's own
+	/// of that name, which its form would have answered.
+	#[beet_core::test]
+	fn a_page_is_the_factorys_own_review() {
+		let url = "/plans/started/chat/reviews/1-words";
+		ReviewPage::parse(url).unwrap().url().xpect_eq(url);
+		for path in [
+			"/beet/plans/started/chat/reviews/1-words",
+			"/plans/approved/chat/reviews/1-words",
+			"/plans/started/chat/reviews",
+		] {
+			ReviewPage::parse(path).xpect_none();
+		}
+	}
+
 	/// A decision answered by a click writes the reply's line, which the
 	/// review then reads back as the agent does, and the approval submits it.
 	#[beet_core::test]
@@ -700,9 +725,8 @@ mod test {
 			.xpect_contains(r#"name="option" value="b""#)
 			.xpect_contains("Size: mechanical")
 			.xpect_contains("Size: design")
-			.xpect_contains("Approve and send")
-			.xnot()
-			.xpect_contains("Send without approving");
+			.xpect_contains("Approve and submit")
+			.xpect_contains("Submit without approving");
 		// the filter shows a size alone, the summary above it whole
 		let filtered =
 			get(&mut world, root, &format!("{PAGE}?size=design")).await;
@@ -716,7 +740,7 @@ mod test {
 		get(&mut world, root, "/plans/started/chat")
 			.await
 			.xnot()
-			.xpect_contains("Approve and send");
+			.xpect_contains("Approve and submit");
 
 		let response = post(
 			&mut world,
@@ -739,7 +763,7 @@ mod test {
 			.await
 			.xpect_contains("● b)")
 			.xpect_contains("and keep it")
-			.xpect_contains("Send without approving");
+			.xpect_contains("Submit without approving");
 
 		post(
 			&mut world,
@@ -764,8 +788,42 @@ mod test {
 		get(&mut world, root, PAGE)
 			.await
 			.xnot()
-			.xpect_contains("Approve and send");
+			.xpect_contains("Approve and submit");
 		OpenReview::find(&factory, "chat").unwrap().xpect_none();
+	}
+
+	/// REGRESSION: a note submitted without approving was dropped from the
+	/// reply. It is kept whole, the approval left unwritten, with no decision
+	/// answered either.
+	#[beet_core::test]
+	async fn a_note_is_kept_without_approval() {
+		let (_temp, factory) = factory();
+		let (mut world, root) = serve(&factory).await;
+		// nothing said is no reply
+		post(
+			&mut world,
+			root,
+			"plan=chat&review=1-words&note=+&submit_reply=true",
+		)
+		.await
+		.status()
+		.xpect_eq(StatusCode::BAD_REQUEST);
+		post(
+			&mut world,
+			root,
+			"plan=chat&review=1-words&note=not+yet,%0Athe+word+is+wrong&submit_reply=true",
+		)
+		.await
+		.status()
+		.xpect_eq(StatusCode::SEE_OTHER);
+		let (draft, reply) = turns(&factory);
+		draft.xpect_none();
+		reply
+			.unwrap()
+			.as_str()
+			.xpect_contains("## Note\n\nnot yet,\nthe word is wrong\n")
+			.xnot()
+			.xpect_contains("## Approval");
 	}
 
 	/// The page writes the reply of the open review alone: another plan, a
@@ -788,19 +846,25 @@ mod test {
 		let (mut world, root) = serve(&factory).await;
 		for (body, status) in [
 			(
-				"plan=..%2F..&review=1-words&send=true",
-				StatusCode::NOT_FOUND,
-			),
-			("plan=..&review=1-words&send=true", StatusCode::NOT_FOUND),
-			(
-				"plan=approved&review=1-words&send=true",
+				"plan=..%2F..&review=1-words&submit_reply=true",
 				StatusCode::NOT_FOUND,
 			),
 			(
-				"plan=chat&review=..%2F..%2Findex&send=true",
+				"plan=..&review=1-words&submit_reply=true",
+				StatusCode::NOT_FOUND,
+			),
+			(
+				"plan=approved&review=1-words&submit_reply=true",
+				StatusCode::NOT_FOUND,
+			),
+			(
+				"plan=chat&review=..%2F..%2Findex&submit_reply=true",
 				StatusCode::CONFLICT,
 			),
-			("plan=chat&review=2-other&send=true", StatusCode::CONFLICT),
+			(
+				"plan=chat&review=2-other&submit_reply=true",
+				StatusCode::CONFLICT,
+			),
 			(
 				"plan=tools&review=1-verbs&decision=1&option=a",
 				StatusCode::CONFLICT,
@@ -893,17 +957,9 @@ mod test {
 		.status()
 		.xpect_eq(StatusCode::SEE_OTHER);
 		// the sync runs in a task of the phone's server
+		AsyncRunner::settle_async_tasks(&mut world).await;
 		let reply =
 			session.join("plans/started/chat/reviews/1-words/2-reply.md");
-		let clock = OwnClock::start();
-		while !reply.exists() {
-			if clock.elapsed() > Duration::from_secs(10) {
-				panic!("the sync never carried {}", reply.display());
-			}
-			// each request drives the world, and with it the sync's task
-			get(&mut world, root, PAGE).await;
-			time_ext::sleep(Duration::from_millis(20)).await;
-		}
 		let text = fs_ext::read_to_string(&reply).unwrap();
 		text.as_str()
 			.xpect_contains("2. a)")

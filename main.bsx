@@ -26,7 +26,7 @@ answers `did you mean --release?` rather than building a debug module.
     beet compile examples/beetmania         # compile it into ./.beet/pds
     beet verify examples/beetmania --release=0.1.0   # does this commit reproduce that release?
     beet diff examples/beetmania --before=0.1.0 --bodies   # what changed since that release, by line
-    beet concept-diff . --before=../main   # what changed in a folder of sources, by symbol and document
+    beet concept-diff . --before=../main   # what changed in a folder of sources, by symbol and page
     beet build-runtimes examples/beetmania  # build the runtimes it declares into its runtime/
     beet build-extension garden --out=target/garden   # the browser extension a package declares, as a folder a browser loads
     beet edits/list examples/ui            # the patches an editor laid over its sources

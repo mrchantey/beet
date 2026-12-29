@@ -1,4 +1,4 @@
-//! A [`Patch`] drawn as a page: its files in one scroll beside a tree of
+//! A [`UnifiedDiff`] drawn as a page: its files in one scroll beside a tree of
 //! them, and the editor links of the machine it was made on.
 use crate::prelude::*;
 use crate::style::material::*;
@@ -7,21 +7,25 @@ use crate::style::*;
 use beet_core::prelude::*;
 
 /// A patch article's files, a section a repository and a file.
-pub const PATCH_FILES: ClassName = ClassName::new_static("patch-files");
+pub const UNIFIED_DIFF_FILES: ClassName =
+	ClassName::new_static("unified-diff-files");
 /// A patch article's tree of files, each linking to its section.
-pub const PATCH_TREE: ClassName = ClassName::new_static("patch-tree");
+pub const UNIFIED_DIFF_TREE: ClassName =
+	ClassName::new_static("unified-diff-tree");
 /// The lines a patch does not show, between its hunks.
-pub const PATCH_FOLD: ClassName = ClassName::new_static("patch-fold");
+pub const UNIFIED_DIFF_FOLD: ClassName =
+	ClassName::new_static("unified-diff-fold");
 /// A hunk's header, its ranges and section.
-pub const PATCH_HUNK_HEADER: ClassName =
-	ClassName::new_static("patch-hunk-header");
+pub const UNIFIED_DIFF_HUNK_HEADER: ClassName =
+	ClassName::new_static("unified-diff-hunk-header");
 /// A file's lines added and removed.
-pub const PATCH_COUNTS: ClassName = ClassName::new_static("patch-counts");
+pub const UNIFIED_DIFF_COUNTS: ClassName =
+	ClassName::new_static("unified-diff-counts");
 /// The class of the article a patch is drawn in.
-pub const PATCH: ClassName = ClassName::new_static("patch");
+pub const UNIFIED_DIFF: ClassName = ClassName::new_static("unified-diff");
 
 /// The machine this runtime runs on, its host name, where an editor link a
-/// [`Patch`] names opens: on any other the link shows its path alone.
+/// [`UnifiedDiff`] names opens: on any other the link shows its path alone.
 #[derive(Debug, Clone, PartialEq, Eq, Resource)]
 pub struct LocalMachine(pub Option<SmolStr>);
 
@@ -29,18 +33,18 @@ impl Default for LocalMachine {
 	fn default() -> Self { Self(env_ext::host_name()) }
 }
 
-/// Marks a [`Patch`] article whose view is drawn.
+/// Marks a [`UnifiedDiff`] article whose view is drawn.
 #[derive(Debug, Default, Clone, Copy, Component)]
-struct PatchDrawn;
+struct DiffDrawn;
 
-/// Draw each [`Patch`] article not yet drawn: a section a repository, a
+/// Draw each [`UnifiedDiff`] article not yet drawn: a section a repository, a
 /// section a file with its hunks as `diff` fences draw them and the lines
 /// between them folded, and the tree of its files beside them, each linking
 /// to its section. A link elsewhere on the page into a file the patch holds,
 /// ie a concept diff's symbol, then opens its hunk.
-pub(crate) fn draw_patches(world: &mut World) {
+pub(crate) fn draw_unified_diffs(world: &mut World) {
 	let patches = world
-		.query_filtered::<(Entity, &Patch), Without<PatchDrawn>>()
+		.query_filtered::<(Entity, &UnifiedDiff), Without<DiffDrawn>>()
 		.iter(world)
 		.map(|(entity, patch)| (entity, patch.clone()))
 		.collect::<Vec<_>>();
@@ -49,28 +53,28 @@ pub(crate) fn draw_patches(world: &mut World) {
 	}
 	let machine = world.get_resource_or_init::<LocalMachine>().0.clone();
 	for (article, patch) in patches {
-		world.entity_mut(article).insert(PatchDrawn);
-		let mut draw = PatchDraw {
+		world.entity_mut(article).insert(DiffDrawn);
+		let mut draw = DiffDraw {
 			world,
 			machine: machine.as_deref(),
 		};
 		draw.article(article, &patch);
-		PatchLinks::new(&patch).rewrite(world, article);
+		DiffLinks::new(&patch).rewrite(world, article);
 	}
 }
 
-/// Draws one [`Patch`] into the world.
-struct PatchDraw<'a> {
+/// Draws one [`UnifiedDiff`] into the world.
+struct DiffDraw<'a> {
 	world: &'a mut World,
 	/// This machine's name, where editor links open.
 	machine: Option<&'a str>,
 }
 
-impl PatchDraw<'_> {
+impl DiffDraw<'_> {
 	/// Draw `patch` beneath `article`: its files, then its tree.
-	fn article(&mut self, article: Entity, patch: &Patch) {
-		self.class(article, PATCH);
-		let files = self.element(article, "div", Some(PATCH_FILES));
+	fn article(&mut self, article: Entity, patch: &UnifiedDiff) {
+		self.class(article, UNIFIED_DIFF);
+		let files = self.element(article, "div", Some(UNIFIED_DIFF_FILES));
 		for repository in &patch.repositories {
 			let section = self.element(files, "section", None);
 			if let Some(name) = &repository.name {
@@ -86,7 +90,7 @@ impl PatchDraw<'_> {
 				self.file(section, repository, file);
 			}
 		}
-		let tree = self.element(article, "nav", Some(PATCH_TREE));
+		let tree = self.element(article, "nav", Some(UNIFIED_DIFF_TREE));
 		self.attribute(tree, "aria-label", "Files");
 		let list = self.element(tree, "ul", None);
 		for repository in &patch.repositories {
@@ -110,11 +114,11 @@ impl PatchDraw<'_> {
 	fn file(
 		&mut self,
 		parent: Entity,
-		repository: &PatchRepository,
-		file: &FilePatch,
+		repository: &DiffRepository,
+		file: &DiffFile,
 	) {
 		let section = self.element(parent, "section", None);
-		self.attribute(section, "id", PatchLinks::file_id(repository, file));
+		self.attribute(section, "id", DiffLinks::file_id(repository, file));
 		let heading = self.element(section, "h3", None);
 		self.marker(heading, file);
 		self.text(heading, " ");
@@ -131,7 +135,7 @@ impl PatchDraw<'_> {
 		self.text(heading, " ");
 		self.counts(heading, file);
 		if file.binary {
-			let note = self.element(section, "p", Some(PATCH_FOLD));
+			let note = self.element(section, "p", Some(UNIFIED_DIFF_FOLD));
 			self.text(note, "Binary, not shown");
 		}
 		let mut shown_to = 1;
@@ -142,9 +146,10 @@ impl PatchDraw<'_> {
 			self.attribute(
 				block,
 				"id",
-				PatchLinks::hunk_id(repository, file, hunk),
+				DiffLinks::hunk_id(repository, file, hunk),
 			);
-			let header = self.element(block, "p", Some(PATCH_HUNK_HEADER));
+			let header =
+				self.element(block, "p", Some(UNIFIED_DIFF_HUNK_HEADER));
 			self.editor_link(
 				header,
 				repository,
@@ -164,7 +169,7 @@ impl PatchDraw<'_> {
 	fn folder(
 		&mut self,
 		parent: Entity,
-		repository: &PatchRepository,
+		repository: &DiffRepository,
 		folder: &FileTree,
 	) {
 		for (name, child) in &folder.folders {
@@ -184,7 +189,7 @@ impl PatchDraw<'_> {
 			self.attribute(
 				link,
 				"href",
-				format!("#{}", PatchLinks::file_id(repository, file)),
+				format!("#{}", DiffLinks::file_id(repository, file)),
 			);
 			self.attribute(link, "title", file.path.as_str());
 			self.text(link, file.name());
@@ -198,14 +203,14 @@ impl PatchDraw<'_> {
 		if lines == 0 {
 			return;
 		}
-		let fold = self.element(parent, "p", Some(PATCH_FOLD));
+		let fold = self.element(parent, "p", Some(UNIFIED_DIFF_FOLD));
 		let noun = if lines == 1 { "line" } else { "lines" };
 		self.text(fold, format!("⋯ {lines} unchanged {noun}"));
 	}
 
 	/// What happened to `file`, as a concept diff marks it: `+` added, `-`
 	/// removed, `>` renamed or copied, `~` changed.
-	fn marker(&mut self, parent: Entity, file: &FilePatch) {
+	fn marker(&mut self, parent: Entity, file: &DiffFile) {
 		let (sign, title) = match &file.change {
 			FileChange::Added => ("+", "added".to_string()),
 			FileChange::Removed => ("-", "removed".to_string()),
@@ -221,8 +226,8 @@ impl PatchDraw<'_> {
 	}
 
 	/// `file`'s lines added and removed, each in the diff's own color.
-	fn counts(&mut self, parent: Entity, file: &FilePatch) {
-		let counts = self.element(parent, "span", Some(PATCH_COUNTS));
+	fn counts(&mut self, parent: Entity, file: &DiffFile) {
+		let counts = self.element(parent, "span", Some(UNIFIED_DIFF_COUNTS));
 		if file.binary {
 			self.text(counts, "binary");
 			return;
@@ -242,7 +247,7 @@ impl PatchDraw<'_> {
 	fn editor_link(
 		&mut self,
 		parent: Entity,
-		repository: &PatchRepository,
+		repository: &DiffRepository,
 		path: &str,
 		line: u32,
 		label: &str,
@@ -256,13 +261,7 @@ impl PatchDraw<'_> {
 			})
 			.map(|root| {
 				let file = format!("{}/{path}", root.trim_end_matches('/'));
-				format!(
-					"zed://file{}:{line}",
-					percent_ext::encode(
-						&file,
-						&format!("{}/", percent_ext::PATH_SAFE)
-					)
-				)
+				EditorLink::new(file, line).to_string()
 			});
 		let element = match href {
 			Some(href) => {
@@ -325,12 +324,12 @@ struct FileTree<'a> {
 	/// Its folders by name, in the order first written.
 	folders: Vec<(String, FileTree<'a>)>,
 	/// Its files, in the order written.
-	files: Vec<&'a FilePatch>,
+	files: Vec<&'a DiffFile>,
 }
 
 impl<'a> FileTree<'a> {
 	/// The tree of `files`.
-	fn of(files: &'a [FilePatch]) -> Self {
+	fn of(files: &'a [DiffFile]) -> Self {
 		let mut root = Self::default();
 		for file in files {
 			let mut folder = &mut root;
@@ -372,17 +371,17 @@ impl<'a> FileTree<'a> {
 	}
 }
 
-/// Where a link into a file a [`Patch`] holds lands: an editor link to a
-/// line of one of its files, `zed://file/<root>/<path>:<line>`, rewritten to
-/// the hunk holding that line, else to the file's section.
-struct PatchLinks {
+/// Where a link into a file a [`UnifiedDiff`] holds lands: an [`EditorLink`] to a
+/// line of one of its files, under its repository's root, rewritten to the
+/// hunk holding that line, else to the file's section.
+struct DiffLinks {
 	/// Each file's path on disk with its section's id and its hunks.
 	files: HashMap<String, (String, Vec<(Hunk, String)>)>,
 }
 
-impl PatchLinks {
+impl DiffLinks {
 	/// The targets of `patch`'s files whose repository names its root.
-	fn new(patch: &Patch) -> Self {
+	fn new(patch: &UnifiedDiff) -> Self {
 		let files = patch
 			.files()
 			.filter_map(|(repository, file)| {
@@ -405,7 +404,7 @@ impl PatchLinks {
 	}
 
 	/// The id of `file`'s section, its path under its repository's name.
-	fn file_id(repository: &PatchRepository, file: &FilePatch) -> String {
+	fn file_id(repository: &DiffRepository, file: &DiffFile) -> String {
 		match &repository.name {
 			Some(name) => format!("{name}/{}", file.path),
 			None => file.path.clone(),
@@ -414,8 +413,8 @@ impl PatchLinks {
 
 	/// The id of `hunk`'s block, its file's and the line it opens at.
 	fn hunk_id(
-		repository: &PatchRepository,
-		file: &FilePatch,
+		repository: &DiffRepository,
+		file: &DiffFile,
 		hunk: &Hunk,
 	) -> String {
 		format!("{}:{}", Self::file_id(repository, file), hunk.line())
@@ -423,21 +422,17 @@ impl PatchLinks {
 
 	/// The id `href` lands on, `None` for a link into no file of the patch.
 	fn target(&self, href: &str) -> Option<&str> {
-		let location = href.strip_prefix("zed://file")?;
-		let location = percent_ext::decode(location, false);
-		let (path, line) = match location.rsplit_once(':') {
-			Some((path, line)) => (path, line.parse::<u32>().ok()),
-			None => (location.as_str(), None),
-		};
-		let (section, hunks) = self.files.get(path)?;
-		line.and_then(|line| {
-			hunks
-				.iter()
-				.find(|(hunk, _)| hunk.holds(line))
-				.map(|(_, id)| id.as_str())
-		})
-		.unwrap_or(section)
-		.xsome()
+		let link = EditorLink::parse(href)?;
+		let (section, hunks) = self.files.get(&link.path)?;
+		link.line
+			.and_then(|line| {
+				hunks
+					.iter()
+					.find(|(hunk, _)| hunk.holds(line))
+					.map(|(_, id)| id.as_str())
+			})
+			.unwrap_or(section)
+			.xsome()
 	}
 
 	/// Rewrite each editor link on `article`'s page, outside the article,
@@ -446,10 +441,7 @@ impl PatchLinks {
 		if self.files.is_empty() {
 			return;
 		}
-		let mut page = article;
-		while let Some(parent) = world.get::<ChildOf>(page) {
-			page = parent.parent();
-		}
+		let page = world.root_ancestor(article);
 		let links = world
 			.query::<(Entity, &Element)>()
 			.iter(world)
@@ -457,8 +449,8 @@ impl PatchLinks {
 			.map(|(entity, _)| entity)
 			.collect::<Vec<_>>();
 		for link in links {
-			if Self::within(world, link, article)
-				|| !Self::within(world, link, page)
+			if hierarchy_ext::is_within(world, link, article)
+				|| !hierarchy_ext::is_within(world, link, page)
 			{
 				continue;
 			}
@@ -474,40 +466,28 @@ impl PatchLinks {
 			element.set_attribute("href", target);
 		}
 	}
-
-	/// Whether `entity` is `ancestor` or beneath it.
-	fn within(world: &World, entity: Entity, ancestor: Entity) -> bool {
-		let mut next = Some(entity);
-		while let Some(current) = next {
-			if current == ancestor {
-				return true;
-			}
-			next = world.get::<ChildOf>(current).map(ChildOf::parent);
-		}
-		false
-	}
 }
 
 /// The rules laying out a drawn patch: its files beside its tree, which
 /// stays in view as the page scrolls and marks the file being read, the tree
 /// above the files on a narrow screen and in the terminal.
-pub(crate) fn patch_rules() -> Vec<Rule> {
+pub(crate) fn unified_diff_rules() -> Vec<Rule> {
 	let class = |class: ClassName| Selector::class(class);
 	let within = |ancestor: ClassName, descendant: Selector| {
 		Selector::descendant(Selector::class(ancestor), descendant)
 	};
 	vec![
 		Rule::new()
-			.with_selector(class(PATCH))
+			.with_selector(class(UNIFIED_DIFF))
 			.with_canonical(Display::Flex)
 			.with_value(ColumnGapProp, Length::Rem(2.))
 			.with_canonical(AlignItems::Start),
 		Rule::new()
-			.with_selector(class(PATCH_FILES))
+			.with_selector(class(UNIFIED_DIFF_FILES))
 			.with_value(FlexGrowProp, 1_f32)
 			.with_value(MinWidth, Length::Px(0.)),
 		Rule::new()
-			.with_selector(class(PATCH_TREE))
+			.with_selector(class(UNIFIED_DIFF_TREE))
 			.with_value(Width, Length::Rem(18.))
 			.with_value(FlexShrinkProp, 0_f32)
 			.with_canonical(ScrollTargetGroup::Auto)
@@ -515,7 +495,7 @@ pub(crate) fn patch_rules() -> Vec<Rule> {
 			.expect("the typography schema matches"),
 		// the tree stays beside the files as they scroll, on a screen alone
 		Rule::new()
-			.with_selector(class(PATCH_TREE))
+			.with_selector(class(UNIFIED_DIFF_TREE))
 			.with_media(MediaQuery::Screen)
 			.with_canonical(Position::Sticky)
 			.with_value(InsetTop, Length::Px(0.))
@@ -523,10 +503,10 @@ pub(crate) fn patch_rules() -> Vec<Rule> {
 			.with_value(OverflowYProp, Overflow::Auto),
 		// a file's long path wraps where a narrow screen needs it to
 		Rule::new()
-			.with_selector(within(PATCH_FILES, Selector::tag("h3")))
+			.with_selector(within(UNIFIED_DIFF_FILES, Selector::tag("h3")))
 			.with_canonical(OverflowWrap::Anywhere),
 		Rule::new()
-			.with_selector(within(PATCH_TREE, Selector::tag("ul")))
+			.with_selector(within(UNIFIED_DIFF_TREE, Selector::tag("ul")))
 			.with_canonical(ListStyle::None)
 			.with_value(Padding, Spacing {
 				left: Length::Rem(1.),
@@ -535,38 +515,38 @@ pub(crate) fn patch_rules() -> Vec<Rule> {
 		// the file being read
 		Rule::new()
 			.with_selector(within(
-				PATCH_TREE,
+				UNIFIED_DIFF_TREE,
 				Selector::AllOf(vec![
 					Selector::tag("a"),
-					Selector::state(ElementState::InView),
+					Selector::state(ElementState::TargetCurrent),
 				]),
 			))
 			.with_canonical(FontWeight::Bold),
 		Rule::new()
 			.with_selector(Selector::AnyOf(vec![
-				class(PATCH_FOLD),
-				class(PATCH_HUNK_HEADER),
-				class(PATCH_COUNTS),
+				class(UNIFIED_DIFF_FOLD),
+				class(UNIFIED_DIFF_HUNK_HEADER),
+				class(UNIFIED_DIFF_COUNTS),
 			]))
 			.with_token(ForegroundColor, colors::OnSurfaceVariant)
 			.expect("the color schema matches"),
 		// the tree above the files, where there is no room beside them
 		Rule::new()
-			.with_selector(class(PATCH))
+			.with_selector(class(UNIFIED_DIFF))
 			.with_media(MediaQuery::MaxWidth(840))
 			.with_canonical(Direction::Vertical),
 		Rule::new()
-			.with_selector(class(PATCH))
+			.with_selector(class(UNIFIED_DIFF))
 			.with_media(MediaQuery::Terminal)
 			.with_canonical(Direction::Vertical),
 		Rule::new()
-			.with_selector(class(PATCH_TREE))
+			.with_selector(class(UNIFIED_DIFF_TREE))
 			.with_media(MediaQuery::MaxWidth(840))
 			.with_value(FlexOrderProp, -1)
 			.with_value(Width, Length::Percent(100.))
 			.with_value(MaxHeight, Length::ViewportHeight(40.)),
 		Rule::new()
-			.with_selector(class(PATCH_TREE))
+			.with_selector(class(UNIFIED_DIFF_TREE))
 			.with_media(MediaQuery::Terminal)
 			.with_value(FlexOrderProp, -1)
 			.with_value(Width, Length::Percent(100.)),
@@ -578,7 +558,7 @@ mod test {
 	use super::*;
 	use beet_scene::prelude::*;
 
-	const PATCH_TEXT: &str = "\
+	const DIFF_TEXT: &str = "\
 Repository: beet
 Root: /runners/r1/repos/beet
 Machine: rainbow-cat
@@ -619,7 +599,7 @@ new file mode 100644
 		let article = world.spawn(ChildOf(page)).id();
 		ParseContext::new(
 			&mut world.entity_mut(article),
-			&MediaBytes::new_str(MediaType::Diff, PATCH_TEXT),
+			&MediaBytes::new_str(MediaType::Diff, DIFF_TEXT),
 		)
 		.parse()
 		.unwrap();
@@ -712,7 +692,7 @@ new file mode 100644
 
 	#[beet_core::test]
 	fn joins_lone_folders() {
-		let patch = Patch::parse(PATCH_TEXT).unwrap();
+		let patch = UnifiedDiff::parse(DIFF_TEXT).unwrap();
 		let tree = FileTree::of(&patch.repositories[0].files);
 		tree.folders.len().xpect_eq(1);
 		tree.folders[0].0.as_str().xpect_eq("crates/a/src");

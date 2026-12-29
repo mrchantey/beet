@@ -92,6 +92,7 @@ mod relayed_wakes;
 mod frame_gap;
 mod global_entity;
 mod group;
+pub mod hierarchy_ext;
 pub mod hook_ext;
 mod install;
 mod required_field;

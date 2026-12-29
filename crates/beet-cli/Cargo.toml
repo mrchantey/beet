@@ -220,7 +220,7 @@ web = ["scene", "beet/web"]
 # documents hold (`CargoFeature`): the widgets framing a page, its fields and
 # forms, the editors, a group's controls, and the scripts behind `bx:event:<event>`.
 # The editors bring the compiler, since what they write compiles in the tab.
-widgets = ["chrome", "controls", "editors", "groups", "patches"]
+widgets = ["chrome", "controls", "editors", "groups", "unified_diffs"]
 chrome = ["beet/chrome"]
 # A box divided between terminals, windows and pages (`<Panes>`), and the
 # workspace opening them from its runtime's routes (`<OpenPaneMenu>`).
@@ -238,7 +238,7 @@ charts = ["shapes", "beet/vector_chart"]
 # (`data-formula`, `EditableCells`).
 formulas = ["beet/formulas"]
 # A patch document drawn as a page of its changes (`changes.patch`).
-patches = ["beet/patches"]
+unified_diffs = ["beet/unified_diffs"]
 # What a site answers and derives beyond its pages: feeds, tables, analytics.
 site = ["beet/site"]
 # Automerge documents read and written.
@@ -268,7 +268,7 @@ web_min = ["web", "beet/compile"]
 # and rendering a package someone compiled and never compiling or writing, so
 # it carries no compiler. Exports `respond`, which its script calls. Build with:
 # `just build-wasm-sw`.
-web_sw = ["web", "chrome", "controls", "beet/editors", "groups", "patches", "charts", "site", "automerge"]
+web_sw = ["web", "chrome", "controls", "beet/editors", "groups", "unified_diffs", "charts", "site", "automerge"]
 # A browser extension's background: the `web_page` surface linking a package its build
 # compiled, so no compiler, and the providers over the browser's extension apis.
 # Exports `run_extension`, which its script calls. Built by a package's

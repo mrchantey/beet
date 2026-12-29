@@ -13,6 +13,7 @@
 
 mod abs_path;
 mod doc_path;
+mod editor_link;
 mod fwd_path;
 pub mod path_ext;
 mod path_segment;
@@ -23,6 +24,7 @@ mod ws_path;
 
 pub use abs_path::*;
 pub use doc_path::*;
+pub use editor_link::*;
 pub use fwd_path::*;
 pub use path_segment::*;
 pub use smol_path::*;
