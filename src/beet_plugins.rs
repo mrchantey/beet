@@ -688,7 +688,7 @@ mod test {
 			})
 			.await;
 			let surface = self.surface;
-			Self::until(&self.world, "listed its terminal", move |world| {
+			self.until("listed its terminal", move |world| {
 				let first = terminal(size, line).buffer().cells()[0].clone();
 				world
 					.get::<PixelBuffer>(surface)?
@@ -999,9 +999,9 @@ mod test {
 			.to_rgba()
 	}
 
-	/// A terminal `size` large, scrolled to `line`, its cursor on the first of
-	/// them: words, a line drawn, a wide character and one with a mark, each in
-	/// colors of its own.
+	/// A terminal `size` large, scrolled to `line`, its cursor shown until it
+	/// is scrolled: words, a line drawn, a wide character and one with a mark,
+	/// each in colors of its own.
 	fn terminal(size: UVec2, line: u32) -> CellGrid {
 		const SYMBOLS: [&str; 11] =
 			["$", " ", "b", "e", "e", "t", " ", "├", "中", "", "e\u{301}"];
