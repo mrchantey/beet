@@ -241,6 +241,15 @@ impl Lowering<'_> {
 		};
 		if let Value::Map(map) = &mut props {
 			map.0.retain(|name, _| widget.has_prop(name));
+			// `ButtonVariant::Text` names the variant `Text`: with no type to
+			// read it by, its path is dropped here
+			for value in map.0.values_mut() {
+				if let Value::Str(text) = value
+					&& let Some((_, variant)) = text.rsplit_once("::")
+				{
+					*value = Value::str(variant);
+				}
+			}
 		}
 		validate_props(&el.tag, &widget.schema(), props.clone(), &default())?;
 		self.entity(key).insert(def, props);

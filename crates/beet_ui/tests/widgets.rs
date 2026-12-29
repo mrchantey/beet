@@ -43,10 +43,11 @@ fn widgets_resolve_by_name() {
 	let world = world_ext::ui_world();
 	let registry = world.resource::<AppTypeRegistry>().read();
 	for tag in ["Error", "ErrorText", "Button", "Toast"] {
-		ReflectTemplate::registration_named(&registry, tag)
+		let typed = ReflectTemplate::registration_named(&registry, tag)
 			.or_else(|| registry.get_with_short_type_path(tag))
-			.is_some()
-			.xpect_true();
+			.is_some();
+		let held = world.resource::<DefIds>().widget_named(tag).is_some();
+		(typed || held).xpect_true();
 	}
 }
 

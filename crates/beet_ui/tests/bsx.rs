@@ -1804,7 +1804,7 @@ fn scene_widgets_build_as_their_types() {
 	};
 	html(r#"<div><Button variant=ButtonVariant::Error action title="x">Save</Button></div>"#)
 		.xpect_eq(typed(|world| world.spawn_template(rsx! {
-			<div><Button variant=ButtonVariant::Error action=true title="x">"Save"</Button></div>
+			<div><Button variant=ButtonVariant::Error action=true {Attribute::bundle("title", "x")}>"Save"</Button></div>
 		}).unwrap().id()));
 	html("<div><IconButton>+</IconButton></div>").xpect_eq(typed(|world| {
 		world
