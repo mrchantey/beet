@@ -37,7 +37,9 @@ use bevy::shape::Rectangle;
 /// the plane's while their pointer is on it, or while it was the last thing
 /// they pressed for a key ([`SurfacePlanePlugin`]).
 ///
-/// Its picture is unlit, opaque and seen from the front alone.
+/// Its picture is unlit, opaque and seen from the front alone. The scene's
+/// camera tonemaps it as all it draws, so `Tonemapping::None` there keeps the
+/// page's own colors.
 #[derive(Debug, Clone, Copy, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(
