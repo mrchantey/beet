@@ -13,6 +13,7 @@
 //!     feed -->|feed_emulators| emulator[TerminalEmulator]
 //!     emulator --> screen[TerminalScreen: cells, cursor, modes]
 //!     emulator -->|a query in output| reply[TerminalReply]
+//!     emulator -->|a new width| rewrapped[TerminalRewrapped]
 //!     keys[TerminalEvent: keys, pointer, paste, focus] -->|TerminalModes::encode| bytes[bytes for the program]
 //!     screen --> bytes
 //! ```
@@ -55,6 +56,7 @@ mod recording;
 mod terminal_feed;
 mod terminal_modes;
 mod terminal_palette;
+mod terminal_rewrap;
 mod terminal_snapshot;
 
 pub use emulator::*;
@@ -63,4 +65,5 @@ pub(crate) use recording::*;
 pub use terminal_feed::*;
 pub use terminal_modes::*;
 pub use terminal_palette::*;
+pub use terminal_rewrap::TerminalRewrap;
 pub use terminal_snapshot::*;

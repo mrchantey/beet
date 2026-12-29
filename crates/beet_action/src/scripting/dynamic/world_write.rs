@@ -6,7 +6,6 @@
 //! despawned entity is an error naming it, never a panic.
 use crate::prelude::*;
 use beet_core::prelude::*;
-use bevy::reflect::serde::TypedReflectDeserializer;
 
 /// The world mutations a script can express, and the schema lookup that
 /// precedes one.
@@ -461,20 +460,7 @@ impl WorldWrite {
 						registry.get(type_id).ok_or_else(|| {
 							bevyhow!("`{}` left the registry", ident.name)
 						})?;
-					// straight off the `Value`, no JSON hop: `ValueDeserializer`
-					// is a real serde data format, so the reflect boundary reads
-					// the same currency the rest of the bridge speaks.
-					ValueDeserializer::new(value.clone())
-						.read_seed(TypedReflectDeserializer::new(
-							registration,
-							&registry,
-						))
-						.map_err(|err| {
-							bevyhow!(
-								"failed to read `{}` from {value}: {err}",
-								ident.name
-							)
-						})?
+					reflect_value_ext::read(&value, registration, &registry)?
 				};
 				let registry = registry.read();
 				let reflect_component = registry

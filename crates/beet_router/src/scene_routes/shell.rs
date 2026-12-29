@@ -46,10 +46,10 @@ impl Plugin for ShellPlugin {
 /// all of a person's ([`PtyHolder`]), started by the first `open` and gone once
 /// it holds none. Every runtime of that person declaring a shell shows the
 /// same ones. `held="runtime"` keeps them in this one instead, ended as it
-/// stops, which is the way of a target with no unix sockets. A holder a system
-/// service started would be stopped with it, being of its unit, so a runtime
-/// that is one says `held="service"` and leaves the holder to a unit of its
-/// own.
+/// stops, which is the way of a target with no unix sockets. A holder a systemd
+/// service starts is stopped with it, being of its unit, which it warns of: a
+/// runtime that is one says `held="service"` and leaves the holder to a unit of
+/// its own.
 ///
 /// A page shows one with [`PtyView`], and with `page` naming that
 /// page's route `open` sends its caller there, the key at its end:
@@ -70,7 +70,7 @@ impl Plugin for ShellPlugin {
 /// <Route path="shell"><Shell open="this-machine" page="/terminal"/></Route>
 /// ```
 ///
-/// **Whoever holds a shell holds all its machine's user does**,
+/// **Whoever has a shell has all its machine's user does**,
 /// so who may is refused by default:
 ///
 /// - `open` says who, in the words a collection grants a verb, ie
@@ -89,7 +89,7 @@ impl Plugin for ShellPlugin {
 ///   for up to a few minutes where its host tells nothing of a change.
 ///
 /// A caller is who an in-world exchange carries in its extensions
-/// ([`Caller`]), else the sole user, else anonymous, who holds no session. A
+/// ([`Caller`]), else the sole user, else anonymous, who owns no session. A
 /// request of another site's page is a `403` ([`SameOrigin`]).
 #[template]
 pub fn Shell(
@@ -110,7 +110,7 @@ pub fn Shell(
 	/// least 64 KiB. The rows a view scrolls back through are its terminal's,
 	/// apart.
 	#[prop(default = PtyLog::DEFAULT_BOUND)]
-	history: usize,
+	log_bytes: usize,
 	/// The url `open` sends its caller to, the key of what it opened after
 	/// it, in place of answering with it.
 	#[prop(default)]
@@ -134,7 +134,7 @@ pub fn Shell(
 		command,
 		args,
 		cwd: cwd.as_deref().map(AbsPath::new).transpose()?,
-		history: ShellDecl::history(history)?,
+		log_bytes: ShellDecl::log_bytes(log_bytes)?,
 		page,
 		held,
 	};
@@ -182,7 +182,7 @@ pub(super) struct ShellDecl {
 	command: Option<SmolStr>,
 	args: Vec<SmolStr>,
 	cwd: Option<AbsPath>,
-	history: usize,
+	log_bytes: usize,
 	page: Option<KeyedPage>,
 	held: ShellHeld,
 }
@@ -208,17 +208,17 @@ impl ShellDecl {
 	/// The most bytes typed at once.
 	const MAX_WRITE: usize = 64 * 1024;
 
-	/// `history` as a bound on what is kept, refusing one so small that it may
-	/// keep only the newest of what is printed.
-	fn history(history: usize) -> Result<usize> {
-		if history < PtyLog::MIN_BOUND {
+	/// `log_bytes` as a bound on what is kept, refusing one so small that it
+	/// may keep only the newest of what is printed.
+	fn log_bytes(log_bytes: usize) -> Result<usize> {
+		if log_bytes < PtyLog::MIN_BOUND {
 			bevybail!(
-				"a shell's `history` is at least {} bytes, and {history} may \
+				"a shell's `log_bytes` is at least {} bytes, and {log_bytes} may \
 				 keep only the last it printed",
 				PtyLog::MIN_BOUND
 			);
 		}
-		history.xok()
+		log_bytes.xok()
 	}
 
 	/// Whoever sends `request` to `route`, as [`OpenedTo::admit`] says.
@@ -263,7 +263,10 @@ impl ShellDecl {
 	/// another version, naming those of `caller`'s it keeps.
 	pub(super) async fn ready(route: &AsyncEntity, caller: &Caller) -> Result {
 		if let Some(link) = Self::link(route).await? {
-			return link.ready(caller).await.map_err(Self::unavailable);
+			return link
+				.ready(route.world(), caller)
+				.await
+				.map_err(Self::unavailable);
 		}
 		#[cfg(unix)]
 		if route.get::<Self, _>(|shell| shell.held).await? != ShellHeld::Runtime
@@ -335,7 +338,7 @@ impl ShellDecl {
 						let launch = HeldLaunch {
 							owner: caller,
 							command,
-							history: self.history,
+							log_bytes: self.log_bytes,
 							launch: PtyLaunch::describe(route, &process, size)
 								.await?,
 						};
@@ -365,7 +368,7 @@ impl ShellDecl {
 							caller,
 							command,
 							size,
-							self.history,
+							self.log_bytes,
 							process,
 						)
 						.1
@@ -435,7 +438,7 @@ pub async fn ShellOpen(
 	.xok()
 }
 
-/// Every shell you hold, oldest first.
+/// Every shell you own, oldest first.
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -581,10 +584,6 @@ mod test {
 	#[cfg(all(feature = "testing", feature = "tui", feature = "window"))]
 	use bevy::math::UVec2;
 	use std::collections::VecDeque;
-
-	/// An interactive bash reading nothing of a person's own.
-	const BASH: &str =
-		r#"command="bash" args=["--norc", "--noprofile", "--noediting", "-i"]"#;
 
 	/// Drives `func` over the router serving a `<Shell/>` declared with
 	/// `attributes` at `/shell`.
@@ -735,9 +734,8 @@ mod test {
 				info,
 				reading,
 			};
-			// the quotes keep what is echoed from reading as what is printed
-			shell.write("stty -echo; PS1=; echo rea''dy\n").await;
-			shell.reading.until("ready\r\n").await;
+			shell.write(TestShell::QUIET).await;
+			shell.reading.until(TestShell::READY).await;
 			shell
 		}
 
@@ -764,26 +762,19 @@ mod test {
 
 		/// Runs `command`, answering what it prints.
 		async fn run(&mut self, command: &str) -> String {
-			self.write(format!("{command}; echo do''ne\n")).await;
+			self.write(TestShell::run(command)).await;
 			self.reading
-				.until("done\r\n")
+				.until(TestShell::DONE)
 				.await
-				.trim_end_matches("done\r\n")
-				.trim()
-				.to_string()
+				.xmap(|printed| TestShell::answer(&printed))
 		}
-	}
-
-	fn is_running(pid: &str) -> bool {
-		fs_ext::read_to_string(format!("/proc/{pid}/stat"))
-			.is_ok_and(|stat| !stat.contains(") Z"))
 	}
 
 	/// A shell works as at any terminal: its size and a new one, a job
 	/// interrupted, every byte typed as it is, and its last words read.
 	#[beet_core::test]
 	async fn works_a_shell() {
-		with_shell(BASH, async |router| {
+		with_shell(&TestShell::attributes(), async |router| {
 			let mut shell = Working::open(&router).await;
 			shell
 				.run(
@@ -842,7 +833,7 @@ mod test {
 	/// a size given between them in its place.
 	#[beet_core::test]
 	async fn returns_to_a_running_shell() {
-		with_shell(BASH, async |router| {
+		with_shell(&TestShell::attributes(), async |router| {
 			let mut shell = Working::open(&router).await;
 			shell.run("cd /tmp").await;
 			let start = shell.reading.cursor();
@@ -912,12 +903,11 @@ mod test {
 	async fn tells_an_overflowed_cursor() {
 		// what is let go of goes a whole read at a time, up to 16 KiB, so this
 		// holds the last of them and never all 128 KB printed
-		with_shell(&format!("{BASH} history=65536"), async |router| {
+		let attributes = TestShell::attributes() + " log_bytes=65536";
+		with_shell(&attributes, async |router| {
 			let mut shell = Working::open(&router).await;
 			// far past what is kept, told or not as it is printed
 			shell.write("seq 1 20000; exit\n").await;
-			// by its end and never a deadline, whose clock runs on while another
-			// test holds the thread they share
 			while shell.reading.next().await.is_some() {}
 			list(&router, None).await[0].ended.is_some().xpect_true();
 			shell.reading = Reading::open(&router, shell.info.key, 2).await;
@@ -936,17 +926,17 @@ mod test {
 	/// its key naming nothing; one that never started leaves no session.
 	#[beet_core::test]
 	async fn ends_with_its_jobs() {
-		with_shell(BASH, async |router| {
+		with_shell(&TestShell::attributes(), async |router| {
 			let mut shell = Working::open(&router).await;
 			let job = shell.run("(trap '' HUP; sleep 1012) & echo $!").await;
-			let job = job.lines().last().unwrap().to_string();
-			is_running(&job).xpect_true();
+			let job = job.lines().last().unwrap().parse::<u32>().unwrap();
+			process_ext::is_running(job).xpect_true();
 			let end = format!("end/{}", shell.info.key);
 			call(&router, None, &end, "")
 				.await
 				.status()
 				.xpect_eq(StatusCode::OK);
-			is_running(&job).xpect_false();
+			process_ext::is_running(job).xpect_false();
 			while shell.reading.next().await.is_some() {}
 			let last = shell.reading.entries.last().unwrap();
 			matches!(last.event, PtyEvent::Ended(_)).xpect_true();
@@ -973,7 +963,8 @@ mod test {
 	/// to whoever may open none, a page of another site among them.
 	#[beet_core::test]
 	async fn answers_its_owner_alone() {
-		with_shell(&format!(r#"{BASH} open="signed-in""#), async |router| {
+		let attributes = TestShell::attributes() + r#" open="signed-in""#;
+		with_shell(&attributes, async |router| {
 			let account = |name: &str| {
 				Did::parse(&format!("did:web:{name}.example"))
 					.unwrap()
@@ -994,7 +985,7 @@ mod test {
 				format!("end/{key}"),
 			];
 			for verb in &verbs {
-				// the process's own person holds no shell of another's
+				// the process's own person owns no shell of another's
 				for caller in [Some(&bob), None] {
 					call(&router, caller, verb, "x")
 						.await
@@ -1029,7 +1020,7 @@ mod test {
 	/// once the process serves anyone else.
 	#[beet_core::test]
 	async fn is_nobodys_where_others_are_served() {
-		with_shell(BASH, async |router| {
+		with_shell(&TestShell::attributes(), async |router| {
 			let opened = open(&router, "open").await;
 			let account =
 				Caller::Account(Did::parse("did:web:ada.example").unwrap());
@@ -1067,12 +1058,13 @@ mod test {
 	/// left, and is found again as it is then.
 	#[cfg(all(feature = "testing", feature = "tui", feature = "window"))]
 	async fn is_shown_on_a_page<Surface: PaintedSurface>(size: UVec2) {
+		let bash = TestShell::attributes();
 		let store = test_package::store(&[
 			(
 				"main.bsx",
 				&format!(
 					r#"<Router>
-	<Route path="shell"><Shell held="runtime" {BASH} page="/terminal"/></Route>
+	<Route path="shell"><Shell held="runtime" {bash} page="/terminal"/></Route>
 	<Route path="terminal/:key" {{ScenePage{{document:"Terminal.bsx"}}}}/>
 	<Route path="/" {{ScenePage{{document:"Home.bsx"}}}}/>
 </Router>"#
@@ -1136,9 +1128,9 @@ mod test {
 	}
 
 	#[beet_core::test]
-	fn refuses_a_history_of_too_little() {
-		super::ShellDecl::history(PtyLog::MIN_BOUND).unwrap();
-		super::ShellDecl::history(1024)
+	fn refuses_a_log_of_too_little() {
+		super::ShellDecl::log_bytes(PtyLog::MIN_BOUND).unwrap();
+		super::ShellDecl::log_bytes(1024)
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("at least 65536 bytes");

@@ -22,8 +22,9 @@ pub struct HolderGreeting {
 pub struct GreetedPtySession {
 	/// What names it.
 	pub key: SmolStr,
-	/// Whose it is, as a [`Caller`] is written.
-	pub owner: SmolStr,
+	/// Whose it is, a [`Caller`], one of another version's perhaps no caller
+	/// here.
+	pub owner: Value,
 	/// The command its program was started as.
 	pub command: SmolStr,
 }
@@ -31,7 +32,7 @@ pub struct GreetedPtySession {
 impl HolderGreeting {
 	/// The version of the messages this runtime speaks, raised by any change
 	/// to one of them but this greeting and [`HolderAsk::EndAll`].
-	pub const VERSION: u32 = 1;
+	pub const VERSION: u32 = 2;
 
 	/// Errors where the holder speaks another version, naming to `caller` the
 	/// sessions of theirs that wait on it, and to nobody in particular
@@ -40,7 +41,7 @@ impl HolderGreeting {
 		if self.version == Self::VERSION {
 			return OK;
 		}
-		let owner = caller.map(Caller::to_string);
+		let owner = caller.map(Value::from_serde).transpose()?;
 		let (named, others): (Vec<_>, Vec<_>) =
 			self.sessions.iter().partition(|session| {
 				owner.as_ref().is_none_or(|owner| session.owner == *owner)
@@ -145,7 +146,7 @@ pub struct HeldLaunch {
 	/// What its program was asked for as, which its owner is told.
 	pub command: SmolStr,
 	/// The most bytes kept of what it prints ([`PtyLog::new`]).
-	pub history: usize,
+	pub log_bytes: usize,
 	/// Its program.
 	pub launch: PtyLaunch,
 }
@@ -166,7 +167,7 @@ impl HeldLaunch {
 					self.owner,
 					self.command,
 					self.launch.size,
-					self.history,
+					self.log_bytes,
 					process,
 				);
 				key
