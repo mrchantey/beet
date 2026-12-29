@@ -12,7 +12,9 @@ use bevy::math::UVec2;
 /// drawn, so a face of thousands takes a texture of what a page says.
 ///
 /// One texture holds them all, so a line of text is one node, and it grows only
-/// downward, so a glyph stays where nodes already read it.
+/// downward, so a glyph stays where nodes already read it. Once it has no room
+/// left another atlas takes its place, there being no end to the marks a
+/// program can put over a character.
 pub(super) struct GlyphAtlas {
 	/// The texture's id, the same through every size it grows to.
 	pub image: AssetId<Image>,
@@ -21,12 +23,14 @@ pub(super) struct GlyphAtlas {
 	cell: UVec2,
 	/// How many lines of cells the texture holds.
 	lines: u32,
+	/// The most it can.
+	max_lines: u32,
 	/// The first cell no glyph has.
 	next: UVec2,
 	places: HashMap<BitmapGlyph, URect>,
-	/// The place of each character drawn over so many columns, `None` for a
+	/// The place of each symbol drawn over so many columns, `None` for a
 	/// blank, so one drawn again is found without its glyph.
-	chars: HashMap<(char, u32), Option<URect>>,
+	symbols: HashMap<(SmolStr, u32), Option<URect>>,
 }
 
 /// What a texture needs to hold a glyph just placed in it.
@@ -42,22 +46,32 @@ pub(super) enum AtlasOp {
 
 impl GlyphAtlas {
 	/// The cells across the texture, one line of them holding all of ASCII in
-	/// the 2048 pixels the least gpu can make. Every glyph of the largest face
-	/// fits below them in the 8192 a desktop's can.
-	const COLUMNS: u32 = 204;
+	/// the 2048 pixels the least gpu can make.
+	pub const COLUMNS: u32 = 204;
 
-	/// An empty atlas of `face`, one line high, its texture not yet made.
-	pub fn new(face: BitmapFace) -> Self {
+	/// The most pixels high a texture grows, which a desktop's gpu can make and
+	/// every character of the largest face fits in.
+	pub const MAX_HEIGHT: u32 = 8192;
+
+	/// The most symbols whose place is remembered, there being no end to those
+	/// sharing a glyph, ie the ones the face lacks.
+	const MAX_SYMBOLS: usize = 1 << 16;
+
+	/// An empty atlas of `face`, one line high, its texture not yet made and
+	/// never more than `max_height` pixels high.
+	pub fn new(face: BitmapFace, max_height: u32) -> Self {
+		let cell = face.cell_size();
 		Self {
 			image: AssetId::Uuid {
 				uuid: Uuid::new_v4(),
 			},
 			face,
-			cell: face.cell_size(),
+			cell,
 			lines: 1,
+			max_lines: (max_height / cell.y).max(1),
 			next: UVec2::ZERO,
 			places: default(),
-			chars: default(),
+			symbols: default(),
 		}
 	}
 
@@ -71,46 +85,54 @@ impl GlyphAtlas {
 		self.places.iter().map(|(glyph, place)| (glyph, *place))
 	}
 
-	/// The place of `ch` over `columns` columns, `None` for a blank, or an
+	/// The place of `symbol` over `columns` columns, `None` for a blank, or an
 	/// error of its glyph where that is still to be [placed](Self::place).
 	pub fn find(
 		&mut self,
-		ch: char,
+		symbol: &SmolStr,
 		columns: u32,
 	) -> Result<Option<URect>, BitmapGlyph> {
-		if let Some(place) = self.chars.get(&(ch, columns)) {
+		let key = (symbol.clone(), columns);
+		if let Some(place) = self.symbols.get(&key) {
 			return Ok(*place);
 		}
-		let place = match self.face.glyph(ch, columns) {
+		let place = match self.face.glyph(symbol, columns) {
 			Some(glyph) => match self.places.get(&glyph) {
 				Some(place) => Some(*place),
 				None => return Err(glyph),
 			},
 			None => None,
 		};
-		self.chars.insert((ch, columns), place);
+		if self.symbols.len() >= Self::MAX_SYMBOLS {
+			self.symbols.clear();
+		}
+		self.symbols.insert(key, place);
 		Ok(place)
 	}
 
 	/// The place of `glyph` in the texture, given one if it has none, and what
-	/// the texture needs for it to be there.
-	pub fn place(&mut self, glyph: BitmapGlyph) -> (URect, AtlasOp) {
+	/// the texture needs for it to be there, or `None` where it has no room.
+	pub fn place(&mut self, glyph: BitmapGlyph) -> Option<(URect, AtlasOp)> {
 		if let Some(place) = self.places.get(&glyph) {
-			return (*place, AtlasOp::Keep);
+			return Some((*place, AtlasOp::Keep));
 		}
 		let columns = glyph.size().x / self.cell.x;
-		if self.next.x + columns > Self::COLUMNS {
-			self.next = UVec2::new(0, self.next.y + 1);
+		let start = match self.next.x + columns > Self::COLUMNS {
+			true => UVec2::new(0, self.next.y + 1),
+			false => self.next,
+		};
+		if start.y >= self.max_lines {
+			return None;
 		}
-		let corner = self.next * self.cell;
+		let corner = start * self.cell;
 		let place = URect::from_corners(corner, corner + glyph.size());
-		self.next.x += columns;
+		self.next = start + UVec2::new(columns, 0);
 		self.places.insert(glyph, place);
-		if self.next.y < self.lines {
-			return (place, AtlasOp::Write);
+		if start.y < self.lines {
+			return Some((place, AtlasOp::Write));
 		}
-		self.lines *= 2;
-		(place, AtlasOp::Grow)
+		self.lines = (self.lines * 2).min(self.max_lines);
+		Some((place, AtlasOp::Grow))
 	}
 }
 
@@ -123,14 +145,15 @@ mod test {
 
 	fn place(atlas: &mut GlyphAtlas, ch: char) -> (URect, AtlasOp) {
 		let columns = text_ext::unicode_width(ch).max(1) as u32;
-		atlas.place(FACE.glyph(ch, columns).unwrap())
+		let glyph = FACE.glyph(ch.encode_utf8(&mut [0; 4]), columns);
+		atlas.place(glyph.unwrap()).unwrap()
 	}
 
 	/// ASCII is one line, a glyph keeps its place as the texture grows, and
 	/// each character the face lacks is the one box.
 	#[beet_core::test]
 	fn places_a_glyph_once() {
-		let mut atlas = GlyphAtlas::new(FACE);
+		let mut atlas = GlyphAtlas::new(FACE, GlyphAtlas::MAX_HEIGHT);
 		let (first, op) = place(&mut atlas, '!');
 		op.xpect_eq(AtlasOp::Write);
 		for ch in '"'..='~' {
@@ -146,16 +169,37 @@ mod test {
 		place(&mut atlas, '!').xpect_eq((first, AtlasOp::Keep));
 	}
 
+	/// One as high as it may be has no room for another glyph, and still finds
+	/// those it holds.
+	#[beet_core::test]
+	fn is_never_higher_than_a_gpu_can_make() {
+		let mut atlas = GlyphAtlas::new(FACE, 70);
+		let glyphs = || {
+			('一'..='龥')
+				.map(|ch| FACE.glyph(ch.encode_utf8(&mut [0; 4]), 2).unwrap())
+				.collect::<HashSet<_>>()
+		};
+		let placed = glyphs()
+			.into_iter()
+			.filter(|glyph| atlas.place(glyph.clone()).is_some())
+			.collect::<Vec<_>>();
+		placed.len().xpect_eq(3 * GlyphAtlas::COLUMNS as usize / 2);
+		atlas.size().y.xpect_eq(60);
+		for glyph in placed {
+			atlas.place(glyph).unwrap().1.xpect_eq(AtlasOp::Keep);
+		}
+	}
+
 	/// Every glyph of a face has a place of its own inside a texture a desktop
 	/// can make.
 	#[beet_core::test]
 	fn holds_a_whole_face() {
-		let mut atlas = GlyphAtlas::new(FACE);
+		let mut atlas = GlyphAtlas::new(FACE, GlyphAtlas::MAX_HEIGHT);
 		for ch in ('\0'..='\u{FFFF}').filter(|ch| !text_ext::is_blank(*ch)) {
 			place(&mut atlas, ch);
 		}
 		let size = atlas.size();
-		(size.max_element() <= 8192).xpect_true();
+		(size.max_element() <= GlyphAtlas::MAX_HEIGHT).xpect_true();
 		let mut cells = HashSet::<UVec2>::default();
 		for (_, place) in atlas.glyphs() {
 			place.max.cmple(size).all().xpect_true();

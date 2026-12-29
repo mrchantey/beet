@@ -153,6 +153,12 @@ impl DecorationLine {
 		line_through: false,
 	};
 
+	/// Whether a line is drawn over, through and under the text, from the top
+	/// down.
+	pub const fn across(&self) -> [bool; 3] {
+		[self.overline, self.line_through, self.underline]
+	}
+
 	/// Underline only.
 	pub fn underline() -> Self {
 		Self {

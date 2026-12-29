@@ -922,8 +922,8 @@ fn a_root_made_a_surface_late_is_styled_for_it() {
 }
 
 /// A grid is one sheet: a wide glyph drawn in its own color over both its
-/// cells, though only the second is selected, a line drawn across a blank, and
-/// a character with a mark over it drawn over the sheet.
+/// cells, though only the second is selected, a line drawn across a blank, a
+/// character with a mark over it one symbol, and one of no color the view's.
 #[beet_core::test]
 fn paints_a_grid_as_one_sheet() {
 	let ink = Color::srgb(1., 0., 0.);
@@ -932,7 +932,7 @@ fn paints_a_grid_as_one_sheet() {
 	let root =
 		paint(&mut world, UVec2::new(80, 60), rsx! { <main><p/></main> });
 	let view = tagged(&mut world, "p");
-	let mut grid = CellGrid::new(UVec2::new(4, 1))
+	let mut grid = CellGrid::new(UVec2::new(5, 1))
 		.with_selection(Some((UVec2::X, UVec2::X)));
 	for (column, symbol) in [(0, "中"), (2, " "), (3, "e\u{301}")] {
 		let style = VisualStyle {
@@ -947,12 +947,17 @@ fn paints_a_grid_as_one_sheet() {
 		let cell = Cell::new(symbol, style, view);
 		grid.buffer_mut().set(UVec2::new(column, 0), cell);
 	}
+	let plain = Cell::new("p", VisualStyle::default(), view);
+	grid.buffer_mut().set(UVec2::new(4, 0), plain);
 	let subject = world.spawn(grid).id();
+	let view_ink = Color::srgb(0., 1., 0.);
 	world
 		.entity_mut(view)
-		.insert(<SubjectRef as Relationship>::from(subject));
+		.insert((<SubjectRef as Relationship>::from(subject), inline_class![
+			(ForegroundColor, view_ink)
+		]));
 	world.run_schedule(PostParseTree);
-	painted_texts(&world, root).xpect_eq(vec!["e\u{301}".to_string()]);
+	painted_texts(&world, root).xpect_empty();
 	let sheet = world
 		.get::<PixelBuffer>(root)
 		.unwrap()
@@ -967,15 +972,20 @@ fn paints_a_grid_as_one_sheet() {
 	let cells = sheet.rows().next().unwrap();
 	cells
 		.iter()
-		.map(|cell| (cell.symbol, cell.column, cell.lines.underline))
+		.map(|cell| (cell.symbol.as_deref(), cell.column, cell.lines.underline))
 		.collect::<Vec<_>>()
 		.xpect_eq(vec![
-			('中', 0, true),
-			('中', 1, true),
-			(' ', 0, true),
-			(' ', 0, true),
+			(Some("中"), 0, true),
+			(Some("中"), 1, true),
+			(None, 0, true),
+			(Some("e\u{301}"), 0, true),
+			(Some("p"), 0, false),
 		]);
-	cells.iter().all(|cell| cell.ink == ink.into()).xpect_true();
+	cells[..4]
+		.iter()
+		.all(|cell| cell.ink == ink.into())
+		.xpect_true();
+	cells[4].ink.xpect_eq(view_ink.into());
 	// the selected half alone has the others' background swapped away
 	cells[0].background.xpect_eq(paper.into());
 	cells[1].background.xpect_not_eq(paper.into());

@@ -23,7 +23,7 @@ pub enum SurfacePainter {
 	/// The rasterizer, into the surface's bytes, of which the gpu shows what
 	/// changed.
 	Cpu,
-	/// The gpu, from the list, through Bevy's ui pipeline.
+	/// The gpu, from the list, in the phase Bevy's ui pipeline draws.
 	Gpu,
 }
 

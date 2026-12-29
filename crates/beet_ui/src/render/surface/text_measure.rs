@@ -1,5 +1,6 @@
 use super::SurfaceMetrics;
 use crate::render::text_ext;
+use crate::style::DecorationLine;
 use crate::style::Length;
 use beet_core::prelude::*;
 use bevy::math::UVec2;
@@ -108,18 +109,45 @@ impl BitmapFace {
 		}
 	}
 
-	/// The glyph drawing `ch` over `columns` columns, or `None` for a
-	/// character that draws nothing, ie a space or a joiner.
+	/// The pixel rows of a line of text its decorations are drawn on: over,
+	/// through and under its glyphs, as [`DecorationLine::across`] has them.
+	pub fn line_rows(&self) -> [u32; 3] {
+		[0, self.cell_size().y / 2, self.baseline() + 1]
+	}
+
+	/// The [`line_rows`](Self::line_rows) `lines` are drawn on.
+	pub(crate) fn drawn_rows(
+		&self,
+		lines: DecorationLine,
+	) -> impl Iterator<Item = u32> {
+		self.line_rows()
+			.into_iter()
+			.zip(lines.across())
+			.filter_map(|(row, is_drawn)| is_drawn.then_some(row))
+	}
+
+	/// The glyph drawing `symbol`, a character with any marks over it, across
+	/// `columns` columns, or `None` where it draws nothing, ie a space or a
+	/// joiner.
 	///
 	/// A character the face lacks is a box as wide as it is, so text is never
 	/// silently short of one.
-	pub fn glyph(&self, ch: char, columns: u32) -> Option<BitmapGlyph> {
-		if text_ext::is_blank(ch) {
-			return None;
-		}
-		let size = self.cell_size() * UVec2::new(columns.max(1), 1);
-		let shape = self
-			.sets()
+	pub fn glyph(&self, symbol: &str, columns: u32) -> Option<BitmapGlyph> {
+		let mut shapes = symbol
+			.chars()
+			.filter(|ch| !text_ext::is_blank(*ch))
+			.map(|ch| self.shape(ch));
+		Some(BitmapGlyph {
+			face: *self,
+			size: self.cell_size() * UVec2::new(columns.max(1), 1),
+			shape: shapes.next()?,
+			marks: shapes.collect(),
+		})
+	}
+
+	/// What draws `ch`.
+	fn shape(&self, ch: char) -> GlyphShape {
+		self.sets()
 			.iter()
 			.find_map(|set| {
 				set.bits(ch).map(|bits| GlyphShape::Packed {
@@ -127,26 +155,24 @@ impl BitmapFace {
 					size: set.size,
 				})
 			})
-			.unwrap_or(GlyphShape::Missing);
-		Some(BitmapGlyph {
-			face: *self,
-			size,
-			shape,
-		})
+			.unwrap_or(GlyphShape::Missing)
 	}
 }
 
-/// A character of a [`BitmapFace`], read a pixel at a time, equal to another
-/// that draws the same pixels, as every character the face lacks does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// A symbol of a [`BitmapFace`], a character with any marks over it, read a
+/// pixel at a time, equal to another drawn alike, as every character the face
+/// lacks is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BitmapGlyph {
 	face: BitmapFace,
 	/// The pixels of every column it is drawn over.
 	size: UVec2,
 	shape: GlyphShape,
+	/// What is drawn over `shape`.
+	marks: Vec<GlyphShape>,
 }
 
-/// What a [`BitmapGlyph`] draws.
+/// What a [`BitmapGlyph`] draws of one character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum GlyphShape {
 	/// A packed glyph, centered across its columns.
@@ -164,7 +190,13 @@ impl BitmapGlyph {
 		if x >= self.size.x || y >= self.size.y {
 			return false;
 		}
-		match self.shape {
+		self.inks_shape(self.shape, x, y)
+			|| self.marks.iter().any(|mark| self.inks_shape(*mark, x, y))
+	}
+
+	/// Whether `shape` inks the pixel at `x`, `y` of its columns.
+	fn inks_shape(&self, shape: GlyphShape, x: u32, y: u32) -> bool {
+		match shape {
 			GlyphShape::Packed { bits, size } => {
 				let inset = self.size.x.saturating_sub(size.x) / 2;
 				let Some(x) = x.checked_sub(inset) else {
@@ -232,12 +264,15 @@ mod test {
 	fn glyph(ch: char) -> String {
 		let face = BitmapFace::Fixed10x20;
 		let columns = text_ext::unicode_width(ch).max(1) as u32;
-		let glyph = face.glyph(ch, columns);
+		let glyph = face.glyph(ch.encode_utf8(&mut [0; 4]), columns);
 		(0..20)
 			.map(|y| {
 				(0..columns * 10)
 					.map(|x| {
-						match glyph.is_some_and(|glyph| glyph.inks(x, y)) {
+						match glyph
+							.as_ref()
+							.is_some_and(|glyph| glyph.inks(x, y))
+						{
 							true => '#',
 							false => '.',
 						}
@@ -271,6 +306,20 @@ mod test {
 		for ch in ['\u{a0}', '\u{200D}', '\u{FE0F}', '\u{3000}', '\t'] {
 			glyph(ch).contains('#').xpect_false();
 		}
+	}
+
+	/// A character with marks over it is one glyph, inked where any of them is.
+	#[beet_core::test]
+	fn marks_are_one_glyph() {
+		let face = BitmapFace::Fixed10x20;
+		let [letter, mark, both] = ["e", "\u{301}", "e\u{301}"]
+			.map(|symbol| face.glyph(symbol, 1).unwrap());
+		for (x, y) in (0..20).flat_map(|y| (0..10).map(move |x| (x, y))) {
+			both.inks(x, y)
+				.xpect_eq(letter.inks(x, y) || mark.inks(x, y));
+		}
+		// what draws nothing over a letter leaves it the letter
+		face.glyph("e\u{FE0F}", 1).xpect_eq(Some(letter));
 	}
 
 	/// The markers a document draws are drawn by every face, never as a box.

@@ -66,10 +66,10 @@ impl CellGrid {
 		self.cursor = cursor;
 	}
 
-	/// Each cell with something to show, by its index in reading order, and
-	/// whether it is drawn with its colors swapped, as the cursor's and those
-	/// selected are.
-	pub(crate) fn shown(&self) -> impl Iterator<Item = (usize, &Cell, bool)> {
+	/// Each cell with something to show, by its position, and whether it is
+	/// drawn with its colors [swapped](Self::drawn_colors), as the cursor's
+	/// and those selected are.
+	pub(crate) fn shown(&self) -> impl Iterator<Item = (UVec2, &Cell, bool)> {
 		let width = self.size().x;
 		self.buffer.cells().iter().enumerate().filter_map(
 			move |(index, cell)| {
@@ -78,12 +78,35 @@ impl CellGrid {
 				let is_swapped =
 					self.cursor == Some(position) || self.is_selected(position);
 				(is_swapped || *cell != Cell::BLANK)
-					.then_some((index, cell, is_swapped))
+					.then_some((position, cell, is_swapped))
 			},
 		)
 	}
 
-	/// The cells `view` paints, each with its place: what is blank left out
+	/// The foreground and background a cell of its own `foreground` and
+	/// `background` is drawn in: the opposite of them where it `is_swapped`,
+	/// one it sets none of being that of `base`.
+	pub(crate) fn drawn_colors<T>(
+		is_swapped: bool,
+		(foreground, background): (Option<T>, Option<T>),
+		base: (T, T),
+	) -> (Option<T>, Option<T>) {
+		match is_swapped {
+			true => (
+				Some(background.unwrap_or(base.1)),
+				Some(foreground.unwrap_or(base.0)),
+			),
+			false => (foreground, background),
+		}
+	}
+
+	/// Whether the text of `cell` is drawn, as one hidden is where the cursor
+	/// or a selection shows it.
+	pub(crate) fn is_text_drawn(cell: &Cell, is_swapped: bool) -> bool {
+		is_swapped || cell.style.visibility == Visibility::Visible
+	}
+
+	/// The cells `view` paints, each with its position: what is blank left out
 	/// for the view's own background to show, and the cursor's and those
 	/// selected drawn in the opposite of their colors, `base` those of a cell
 	/// setting none.
@@ -92,8 +115,11 @@ impl CellGrid {
 		view: Entity,
 		base: VisualStyle,
 	) -> impl Iterator<Item = (UVec2, Cell)> + '_ {
-		let width = self.size().x;
-		self.shown().map(move |(index, cell, is_swapped)| {
+		let base_colors = (
+			base.foreground.unwrap_or(Color::WHITE),
+			base.background.unwrap_or(Color::BLACK),
+		);
+		self.shown().map(move |(position, cell, is_swapped)| {
 			let mut painted = Cell {
 				// the half of a wide glyph after its first keeps no
 				// symbol, where a blank one is a space of its color
@@ -104,16 +130,15 @@ impl CellGrid {
 				entity: Some(view),
 				..cell.clone()
 			};
-			if is_swapped {
-				let style = &mut painted.style;
-				let foreground = style.foreground.or(base.foreground);
-				let background = style.background.or(base.background);
-				style.foreground = background.or(Some(Color::BLACK));
-				style.background = foreground.or(Some(Color::WHITE));
+			let style = &mut painted.style;
+			(style.foreground, style.background) = Self::drawn_colors(
+				is_swapped,
+				(style.foreground.or(base.foreground), style.background),
+				base_colors,
+			);
+			if Self::is_text_drawn(cell, is_swapped) {
 				style.visibility = Visibility::Visible;
 			}
-			let position =
-				UVec2::new(index as u32 % width, index as u32 / width);
 			(position, painted)
 		})
 	}

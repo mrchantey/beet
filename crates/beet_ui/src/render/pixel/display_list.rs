@@ -67,7 +67,7 @@ pub enum Primitive {
 	/// A picture filling `rect`, a pixel each where their sizes agree and
 	/// scaled where they do not.
 	Image { rect: IRect, frame: PixelFrame },
-	/// A grid of character cells, ie a terminal's screen.
+	/// What is drawn of a grid of character cells, ie a terminal's screen.
 	Cells(CellSheet),
 }
 
@@ -271,7 +271,7 @@ impl Paint {
 			{
 				changed
 					.into_iter()
-					.map(|cells| sheet.rect(cells).intersect(self.bounds))
+					.map(|rect| rect.intersect(self.bounds))
 					.collect()
 			}
 			_ => vec![self.bounds, before.bounds],
@@ -292,6 +292,49 @@ pub(crate) fn scale_damage(written: URect, size: UVec2, rect: IRect) -> IRect {
 }
 
 impl Primitive {
+	/// Each symbol of the text it draws, a character with any marks over it,
+	/// with the pixels it covers and its color: none of a box or a picture, nor
+	/// of a cell showing none.
+	pub fn symbols(&self) -> Vec<(SmolStr, IRect, Rgba8)> {
+		match self {
+			Self::Glyphs {
+				origin,
+				text,
+				face,
+				multiple,
+				color,
+			} => {
+				let cell = (face.cell_size() * *multiple).as_ivec2();
+				text_ext::place_symbols(text)
+					.map(|(symbol, column, columns)| {
+						let start =
+							*origin + IVec2::new(column as i32, 0) * cell;
+						let size = IVec2::new(columns as i32, 1) * cell;
+						let rect = IRect::from_corners(start, start + size);
+						(symbol, rect, *color)
+					})
+					.collect()
+			}
+			Self::Cells(sheet) => (0..)
+				.zip(sheet.rows())
+				.flat_map(|(y, row)| {
+					(0..)
+						.zip(row)
+						.map(move |(x, cell)| (UVec2::new(x, y), cell))
+				})
+				// a wide one once, over every column it takes
+				.filter(|(_, cell)| cell.column == 0)
+				.filter_map(|(start, cell)| {
+					let size = UVec2::new(cell.columns.into(), 1);
+					let rect =
+						sheet.rect(URect::from_corners(start, start + size));
+					Some((cell.symbol.clone()?, rect, cell.ink))
+				})
+				.collect(),
+			_ => default(),
+		}
+	}
+
 	/// The pixels this primitive can touch.
 	pub fn bounds(&self) -> IRect {
 		match self {
@@ -365,8 +408,7 @@ mod test {
 	use super::*;
 	use crate::style::DecorationLine;
 
-	/// A `size` surface showing `frame` over `rect`, and its pixels where
-	/// only `regions` of what `bytes` holds are painted again.
+	/// Paint only `regions` of `list` onto the `size` surface `bytes` holds.
 	fn paint(
 		bytes: &mut [u8],
 		size: UVec2,
@@ -518,7 +560,7 @@ mod test {
 			let cells = (0..24)
 				.map(|index| {
 					let mut cell = SheetCell {
-						symbol: '中',
+						symbol: Some("中".into()),
 						columns: 2,
 						column: index as u8 % 2,
 						lines: DecorationLine {

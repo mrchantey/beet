@@ -14,9 +14,9 @@ struct Sheet {
     multiple: u32,
 };
 
-// must align with those of `cell_pass.rs`
-const GLYPH: u32 = 1u << 28u;
-const LINES: vec3<u32> = vec3<u32>(1u << 29u, 1u << 30u, 1u << 31u);
+// the `constants` are those of `CellTexel`
+const LINES: vec3<u32> =
+    vec3<u32>(constants::OVERLINE, constants::LINE_THROUGH, constants::UNDERLINE);
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var<uniform> sheet: Sheet;
@@ -61,8 +61,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if any(((texel.www & LINES) != vec3(0u)) & (sheet.line_rows == pixel.yyy)) {
         color = over(unpack4x8unorm(texel.z), color);
     }
-    if (texel.w & GLYPH) != 0u {
-        let glyph = vec2(texel.w & 0xffu, (texel.w >> 8u) & 0xffffu);
+    if (texel.w & constants::GLYPH) != 0u {
+        let glyph = vec2<u32>(
+            texel.w & constants::GLYPH_COLUMN_MASK,
+            (texel.w >> constants::GLYPH_COLUMN_BITS) & constants::GLYPH_ROW_MASK,
+        );
         let coverage = textureLoad(glyphs, glyph * sheet.cell + pixel, 0).a;
         let ink = unpack4x8unorm(texel.y);
         color = over(vec4(ink.rgb, ink.a * coverage), color);
