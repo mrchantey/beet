@@ -96,7 +96,7 @@ impl ServiceAuth {
 	/// Errors where the token is malformed, lapsed, good for longer than
 	/// [`MOST_LEFT`](Self::MOST_LEFT), addressed to another service or
 	/// method, issued by a service rather than an account, or signed by any key
-	/// but its issuer's.
+	/// but its issuer's, and with a `503` where that key cannot be read now.
 	pub async fn verify(
 		token: &str,
 		aud: &str,
@@ -108,7 +108,18 @@ impl ServiceAuth {
 			token,
 			aud,
 			lxm,
-			|iss| async move { resolver.resolve(&iss).await?.signing_key() },
+			|iss| async move {
+				match resolver.resolve(&iss).await {
+					Ok(document) => document.signing_key(),
+					Err(err) => Err(HttpError::new(
+						StatusCode::SERVICE_UNAVAILABLE,
+						format!(
+							"the did document of {iss} did not read: {err}"
+						),
+					)
+					.into()),
+				}
+			},
 			now,
 		)
 		.await?;

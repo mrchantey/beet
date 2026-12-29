@@ -25,6 +25,17 @@ pub enum ElementState {
 	Custom(SmolStr),
 }
 
+impl ElementState {
+	/// The attribute an element in this state carries in a document, ie
+	/// `data-state-open`, `None` for one a document has its own way of saying.
+	pub fn data_attribute(&self) -> Option<SmolStr> {
+		match self {
+			Self::Custom(name) => Some(format!("data-state-{name}").into()),
+			_ => None,
+		}
+	}
+}
+
 /// The active interactive states ([`ElementState`]) on an element, the set
 /// `:hover`/`:focus`/`:disabled`/... selectors match against.
 #[derive(Default, Component, Deref, DerefMut)]

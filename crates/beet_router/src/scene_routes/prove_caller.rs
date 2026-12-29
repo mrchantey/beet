@@ -17,7 +17,8 @@ use beet_net::prelude::*;
 ///   ([`RuntimeKey::resolve`]), the body it covers then buffered,
 /// - anyone else as [`Caller::Anonymous`], for the route to refuse.
 ///
-/// A proof that does not hold is a `401`, the route never asked.
+/// A proof that does not hold is a `401`, and one that cannot be checked now a
+/// `503`, the route never asked.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component)]
@@ -90,7 +91,10 @@ impl ProveCaller {
 					request.extensions.insert(Caller::Account(did));
 					Ok(request)
 				}
-				Err(err) => Err(Self::unauthorized(&err.to_string())),
+				Err(err) if HttpError::is_refusal(&err) => Err(
+					Self::unauthorized(&HttpError::from_opaque(err).message),
+				),
+				Err(err) => return Err(err),
 			}
 			.xok();
 		}
@@ -125,8 +129,9 @@ impl ProveCaller {
 	/// `aud` the package's records service.
 	///
 	/// ## Errors
-	/// Errors where it proves none here, and where the package declares no
-	/// homepage or the build links no `atproto`.
+	/// Errors with a `401` where it proves none here, as where the package
+	/// declares no homepage or the build links no `atproto`, and with a `503`
+	/// where whose it is cannot be read now.
 	pub(crate) async fn account(
 		route: &AsyncEntity,
 		method: &Nsid,
@@ -135,10 +140,11 @@ impl ProveCaller {
 		cfg_if! {
 			if #[cfg(feature = "atproto")] {
 				let host = ServeRecords::host(route).await?.ok_or_else(|| {
-					bevyhow!(
+					HttpError::new(
+						StatusCode::UNAUTHORIZED,
 						"the package declares no homepage (`<RuntimeConfig \
 						 homepage>`), so names no records service an account \
-						 calls"
+						 calls",
 					)
 				})?;
 				let resolver = route
@@ -157,15 +163,24 @@ impl ProveCaller {
 					&resolver,
 					Timestamp::now(),
 				)
-				.await?
-				.iss
-				.xok()
+				.await
+				.map(|auth| auth.iss)
+				.map_err(|err| match HttpError::find(&err) {
+					Some(_) => err,
+					None => HttpError::new(
+						StatusCode::UNAUTHORIZED,
+						err.to_string().trim(),
+					)
+					.into(),
+				})
 			} else {
 				let _ = (route, method, token);
-				bevybail!(
+				Err(HttpError::new(
+					StatusCode::UNAUTHORIZED,
 					"this build identifies no account, linking no `atproto` \
-					 feature"
+					 feature",
 				)
+				.into())
 			}
 		}
 	}

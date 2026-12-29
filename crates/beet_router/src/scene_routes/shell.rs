@@ -38,8 +38,8 @@ impl Plugin for ShellPlugin {
 /// | `shell/write/<key>` | types the body to its program |
 /// | `shell/resize/<key>?cols=100&rows=30` | gives its terminal a size |
 /// | `shell/end/<key>` | ends its program and every job it started |
-/// | `shell/end-all` | ends every one whoever's it is, for the process's own person alone |
-/// | `shell/attach` | a browser's websocket to those the caller owns ([`ShellAttach`]) |
+/// | `shell/end-all` | ends every one whoever's it is, for the process's own person alone, and in a browser's tab each of its user's |
+/// | `shell/attach` | a browser's websockets to those the caller owns, one for each thing it asks ([`ShellAttach`]) |
 ///
 /// Each opened is a [`PtySession`], which leaving a `read` never ends, nor
 /// does the runtime stopping: what holds it is a runtime of its own, one for
@@ -76,7 +76,7 @@ impl Plugin for ShellPlugin {
 /// - `open` says who, in the words a collection grants a verb, ie
 ///   `role:admin` or `members`, an account proving itself by a token its PDS
 ///   signs. With none said it is the [`SoleUser`] of the process, and nobody
-///   where it serves anyone else.
+///   where it serves anyone else ([`OpenedTo::admit`]).
 /// - `this-machine` among them is a browser on the machine itself, at
 ///   `localhost`, taken for the process's own person. It is for a machine of
 ///   one person's with nothing forwarding to it, since another's program on it
@@ -86,7 +86,10 @@ impl Plugin for ShellPlugin {
 /// - Every route asks who the caller is as `open` does, so one whose role was
 ///   taken works a session of theirs no longer. One attached is asked for
 ///   again every ten seconds, and what is read of a group's members is kept
-///   for up to a few minutes where its host tells nothing of a change.
+///   for up to five minutes where its host tells nothing of a change
+///   ([`SpaceMembers::BOUND`]). An account attached proves itself again as
+///   often, so one signed out everywhere is cut off that long after the last
+///   token its PDS signed it runs out, itself good for five minutes at most.
 ///
 /// A caller is who an in-world exchange carries in its extensions
 /// ([`Caller`]), else the sole user, else anonymous, who owns no session. A
@@ -151,7 +154,7 @@ pub fn Shell(
 		(PathPartial::new("resize"), ShellResize, shell.clone()),
 		(PathPartial::new("end"), ShellEnd, shell.clone()),
 		(PathPartial::new("end-all"), ShellEndAll, shell.clone()),
-		(PathPartial::new("attach"), ShellAttach, shell),
+		(PathPartial::new("attach"), ShellAttach::default(), shell),
 	]
 	.xok()
 }
@@ -543,7 +546,8 @@ pub async fn ShellEnd(
 }
 
 /// End every shell with every job it started, whoever opened it, and what
-/// holds them unless a service keeps it.
+/// holds them unless a service keeps it. In a browser's tab, every one of its
+/// user's.
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -553,8 +557,8 @@ pub async fn ShellEndAll(cx: ActionContext<Request>) -> Result<Response> {
 	let held = cx.caller.get::<ShellDecl, _>(|shell| shell.held).await?;
 	let world = cx.caller.world();
 	if ShellDecl::link(&cx.caller).await?.is_some() {
-		// every one a tab has is its user's
-		PtySession::end_all(world).await?;
+		// every one a tab has is a replica, and its user's
+		PtyReplica::end_all(world).await?;
 		return Response::ok().xok();
 	}
 	match held {

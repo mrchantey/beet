@@ -1,8 +1,8 @@
 //! [`PtyHolderLink`], a runtime's way to its person's holder.
-use super::holder_connection::*;
-use super::holder_messages::*;
 use super::pty_holder::PtyHolder;
+use super::session_connection::*;
 use super::session_link::*;
+use super::session_messages::*;
 use async_channel::Receiver;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -33,7 +33,7 @@ impl PtyHolderLink {
 	/// is in a world.
 	pub fn new(socket: AbsPath) -> Self {
 		Self {
-			link: PtySessionLink::new(HolderDial::unix(socket.clone())),
+			link: PtySessionLink::new(PtySessionDial::unix(socket.clone())),
 			socket,
 		}
 	}
@@ -122,7 +122,7 @@ impl PtyHolderLink {
 	) -> Result<PtySessionKey> {
 		let Self { socket, link } = Self::of(world).await?;
 		let owner = held.owner.clone();
-		let ask = HolderAsk::Open(held);
+		let ask = PtySessionAsk::Open(held);
 		let deadline = Instant::now() + wait;
 		let mut started: Option<Receiver<Result<ExitStatus>>> = None;
 		let key = loop {
@@ -185,15 +185,16 @@ impl PtyHolderLink {
 		let Some((_, mut lines)) = dial.greet(world).await? else {
 			return OK;
 		};
-		lines.write.send(&HolderAsk::EndAll).await?;
-		let stops = match lines.read.next::<HolderAnswer<EndedAll>>().await? {
-			Some(Ok(EndedAll { stops })) => stops,
-			Some(Err(reason)) => bevybail!("{reason}"),
-			None => bevybail!(
-				"the PTY sessions' holder went without saying whether \
+		lines.write.send(&PtySessionAsk::EndAll).await?;
+		let stops =
+			match lines.read.next::<PtySessionAnswer<EndedAll>>().await? {
+				Some(Ok(EndedAll { stops })) => stops,
+				Some(Err(reason)) => bevybail!("{reason}"),
+				None => bevybail!(
+					"the PTY sessions' holder went without saying whether \
 					 they ended"
-			),
-		};
+				),
+			};
 		drop(lines);
 		if stops {
 			// nothing is left to end, so one slow to go is no failure

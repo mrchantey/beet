@@ -64,7 +64,6 @@ pub(super) fn paste_into_windows(
 		}
 		match clipboard.fetch_text().poll_result() {
 			Some(Ok(text)) => {
-				let text = text.replace("\r\n", "\n").replace('\r', "\n");
 				stream.extend(paste_inputs(&text, window));
 			}
 			// it holds nothing, or a picture

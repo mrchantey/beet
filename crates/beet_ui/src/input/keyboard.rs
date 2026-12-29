@@ -300,18 +300,20 @@ pub(crate) fn key_control_name(key: &KeyboardInput) -> SmolStr {
 	}
 }
 
-/// The press and release of a paste of `text` into the surface `window`.
+/// The press and release of a paste of `text` into the surface `window`, each
+/// line ending in a `\n` however whatever it was copied from ends its own.
 #[cfg(any(
 	feature = "tui",
 	feature = "window",
 	all(target_arch = "wasm32", feature = "surface_input")
 ))]
 pub(crate) fn paste_inputs(text: &str, window: Entity) -> [KeyboardInput; 2] {
+	let text = text.replace("\r\n", "\n").replace('\r', "\n");
 	[ButtonState::Pressed, ButtonState::Released].map(|state| KeyboardInput {
 		key_code: KeyCode::Paste,
 		logical_key: Key::Paste,
 		state,
-		text: Some(text.into()),
+		text: Some(text.as_str().into()),
 		repeat: false,
 		window,
 	})
@@ -840,6 +842,17 @@ mod test {
 		};
 		paste("12\n").xpect_eq(Value::Int(512));
 		paste("beets").xpect_eq(Value::Int(512));
+	}
+
+	/// A paste's lines end one way, however what it was copied from ends its
+	/// own.
+	#[cfg(feature = "tui")]
+	#[beet_core::test]
+	fn pasted_lines_end_one_way() {
+		paste_inputs("fn peel()\r\n\tgrate\rboil\n", Entity::PLACEHOLDER)[0]
+			.xref()
+			.xmap(pasted_text)
+			.xpect_eq(Some("fn peel()\n\tgrate\nboil\n"));
 	}
 
 	#[beet_core::test]

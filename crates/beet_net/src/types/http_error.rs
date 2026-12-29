@@ -97,6 +97,17 @@ impl HttpError {
 			.or_else(|| Self::unasked(error))
 	}
 
+	/// Whether `error` refuses its requester, who would be refused again asking
+	/// the same: any answer of the `400`s but one saying to ask later. What is
+	/// no answer to a requester is a failure, and may pass.
+	pub fn is_refusal(error: &BevyError) -> bool {
+		Self::find(error).is_some_and(|error| {
+			error.status_code.is_client_error()
+				&& ![StatusCode::REQUEST_TIMEOUT, StatusCode::TOO_MANY_REQUESTS]
+					.contains(&error.status_code)
+		})
+	}
+
 	/// What an account has yet to let its package do or its host refuses it,
 	/// told to whoever asked that.
 	fn unasked(error: &BevyError) -> Option<Self> {
