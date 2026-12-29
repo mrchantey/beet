@@ -432,6 +432,7 @@ impl Activation {
 		root: Entity,
 		prefab: &InstancePrefab,
 	) -> Result {
+		Self::scope(world, root, root, prefab);
 		let keys = Self::build_scoped(world, root, root, prefab, true)?;
 		world.entity_mut(root).insert(TransientScene {
 			package: prefab.package().clone(),
@@ -453,7 +454,7 @@ impl Activation {
 		author: Option<Entity>,
 		recorded: Recorded,
 	) -> Result {
-		Self::scope(world, site, root, &instance.document, prefab);
+		Self::scope(world, site, root, prefab);
 		// recorded before it builds, so an instance within answers its author
 		world.entity_mut(site).insert(Activation {
 			package: prefab.package().clone(),
@@ -475,16 +476,15 @@ impl Activation {
 		Ok(())
 	}
 
-	/// Where `prefab`, the scene `document` names, is a dependency's rather
-	/// than one of the package linked above `site`, scope what it builds on
-	/// `root` to the dependency, so its references bind and its paths
-	/// resolve there and its processes run there ([`SourceDirectory`]). What
-	/// its slots take is scoped back to its author ([`scope_slotted`]).
+	/// Where `prefab` is a dependency's scene rather than one of the package
+	/// linked above `site`, scope what it builds on `root` to the dependency,
+	/// so its references bind and its paths resolve there and its processes
+	/// run there ([`SourceDirectory`]). What its slots take is scoped back to
+	/// its author ([`scope_slotted`]).
 	fn scope(
 		world: &mut World,
 		site: Entity,
 		root: Entity,
-		document: &DocPath,
 		prefab: &InstancePrefab,
 	) {
 		let Ok(above) = world
@@ -495,12 +495,7 @@ impl Activation {
 		if &above.key() == prefab.package() {
 			return;
 		}
-		let Some(owner) = above
-			.locate(document)
-			.ok()
-			.map(|(owner, _)| owner)
-			.filter(|owner| &owner.key() == prefab.package())
-		else {
+		let Some(owner) = above.dependency(prefab.package()).cloned() else {
 			return;
 		};
 		let files = world
@@ -998,6 +993,63 @@ pub(crate) mod test {
 		let entry = package("b");
 		package("i").xpect_eq(entry.clone());
 		(package("h2") == entry).xpect_false();
+	}
+
+	/// REGRESSION: a dependency's document served as a page looked for the
+	/// documents it names in the package serving it.
+	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_page_of_a_dependency_names_its_own_documents() {
+		let dir = TempDir::new_ws().unwrap();
+		for (path, text) in [
+			(
+				"todos/main.bsx",
+				r#"<Package name="todos" version="0.1.0"><Dependency path="../widgets"/></Package>"#,
+			),
+			(
+				"widgets/main.bsx",
+				r#"<Package name="widgets" version="0.1.0"><Export path="Card.bsx"/></Package>"#,
+			),
+			("widgets/Card.bsx", r#"<Instance document="Title.bsx"/>"#),
+			("widgets/Title.bsx", "<h2>card</h2>"),
+		] {
+			fs_ext::write(dir.join(path), text).unwrap();
+		}
+		let source = BlobStore::new(FsStore::new(dir.join("todos")));
+		let mut world = world();
+		let page = world.spawn(source.clone()).id();
+		world
+			.run_async_local_then(async move |world| {
+				let linked = LinkedPackage::compile(
+					&world,
+					&source,
+					&fwd_path!("main.bsx"),
+					BlobCache::new(BlobStore::temp()),
+				)
+				.await?;
+				let card = linked
+					.prefab(
+						&world,
+						&DocPath::from(fwd_path!("widgets/Card.bsx")),
+					)
+					.await?;
+				world
+					.with(move |world: &mut World| -> Result {
+						world.entity_mut(page).insert(linked).insert_template(
+							InstanceTemplate::transient(card),
+						)?;
+						OK
+					})
+					.await
+			})
+			.await
+			.unwrap();
+		settle(&mut world).await;
+		world
+			.query_once::<&Element>()
+			.into_iter()
+			.any(|element| element.tag() == "h2")
+			.xpect_true();
 	}
 
 	const CARD: &str = "<!-- a card --><StringField name=\"title\" nullable default=null/><section><h2>{$prop:title}</h2><slot/><footer><slot name=\"foot\">none</slot></footer></section>";

@@ -194,7 +194,7 @@ impl HakoniwaEngine {
 			.find(|(key, _)| key == "PATH")
 			.map(|(_, path)| path.as_str())
 			.unwrap_or_default();
-		process_ext::find_program(program.as_ref(), path.as_ref(), "/".as_ref())
+		process_ext::find_program(program, Some(path.as_ref()), "/".as_ref())
 			.map(|found| found.to_string_lossy().to_string())
 			.unwrap_or(program.to_string())
 	}

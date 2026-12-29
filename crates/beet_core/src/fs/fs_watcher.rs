@@ -9,10 +9,8 @@
 //! Add the [`FsWatcher`] component to an entity to start watching a directory.
 //! File system events will be delivered as [`DirEvent`] triggers on that entity.
 //!
-//! # Common Pitfalls
-//!
-//! - If the directory does not exist when the watcher starts, it will error
-//! - If the watched path is removed while watching, the watcher will silently stop
+//! A directory not there yet is waited for, and one removed is followed as it
+//! is made again.
 
 use crate::prelude::*;
 pub use async_channel::Receiver;
@@ -23,6 +21,7 @@ use notify::Watcher;
 use notify::event::CreateKind;
 use notify::event::ModifyKind;
 use notify::event::RemoveKind;
+use std::path::Path;
 use std::time::Duration;
 
 /// A file watcher with glob patterns.
@@ -33,14 +32,12 @@ use std::time::Duration;
 /// Removing the component (or despawning the entity) stops the watcher,
 /// releasing the os watches.
 ///
-/// # Common Pitfalls
-///
-/// - If the directory does not exist when the watcher starts, it will error
-/// - If the [`Self::path`] is removed while watching, the watcher will silently stop listening
+/// A [`path`](Self::path) that is not there, or is removed or moved away, is
+/// waited for: made, the event says so and names each file already in it.
 #[derive(Debug, Clone, Component)]
 #[component(on_add = start_fs_watcher, on_remove = stop_fs_watcher)]
 pub struct FsWatcher {
-	/// The path to watch.
+	/// The path to watch, there or not.
 	pub path: AbsPath,
 	/// Glob filter for paths to include/exclude, matched against each path
 	/// relative to [`path`](Self::path), so an exclude like `*target*` skips a
@@ -102,20 +99,133 @@ impl FsWatcher {
 		self
 	}
 
-	/// Asserts that the watched path exists.
-	///
-	/// It is not valid to watch a non-existent path; it will never be triggered.
-	pub fn assert_path_exists(&self) -> Result {
-		if !fs_ext::exists(&self.path)? {
-			bevybail!(
-				"Path does not exist: {}\nOnly existing paths can be watched",
-				self.path
-			)
-		} else {
-			Ok(())
-		}
+	/// Whether `ev` is of the watched path itself being made, moved or removed.
+	fn is_whole(&self, ev: &PathEvent) -> bool {
+		ev.path == self.path
+			&& (ev.kind.is_create()
+				|| ev.kind.is_remove()
+				|| matches!(ev.kind, EventKind::Modify(ModifyKind::Name(_))))
+	}
+
+	/// The part of `burst` to tell of, `None` where there is none.
+	fn told(&self, burst: DirEvent) -> Result<Option<DirEvent>> {
+		burst
+			.with_new_folder_files()?
+			.apply_filter(|ev| {
+				// the path itself made or gone is told of whatever the filter,
+				// the files moved with it being named by nobody
+				self.is_whole(ev)
+					|| ev
+						.path
+						.strip_prefix(&self.path)
+						.map(|rel| self.filter.passes(rel))
+						.unwrap_or_else(|| self.filter.passes(&ev.path))
+			})
+			.filter(|ev| !self.mutated_only || ev.has_mutate())
+			.map(|ev| match self.mutated_only {
+				true => ev.mutated(),
+				false => ev,
+			})
+			.xok()
 	}
 }
+
+/// The os's own events of a [`FsWatcher`]'s path, so nothing wakes while
+/// nothing changes.
+struct OsWatch {
+	path: AbsPath,
+	watcher: notify::RecommendedWatcher,
+	events: Receiver<notify::Result<notify::Event>>,
+}
+
+impl OsWatch {
+	fn new(path: AbsPath) -> Result<Self> {
+		let (tx, events) = async_channel::unbounded();
+		let watcher = notify::recommended_watcher(move |ev| {
+			tx.try_send(ev).ok(/* ignore dropped rx, thats allowed */);
+		})?;
+		Self {
+			path,
+			watcher,
+			events,
+		}
+		.xok()
+	}
+
+	/// Watches the path, waiting for it where it is not there, and answers
+	/// whether it did.
+	async fn attach(&mut self) -> Result<bool> {
+		let mut waited = false;
+		loop {
+			// what was said of the one before, or of what is above
+			while self.events.try_recv().is_ok() {}
+			// one gone again since it was seen is waited for too
+			if fs_ext::exists(&self.path)?
+				&& self
+					.watcher
+					.watch(self.path.as_ref(), RecursiveMode::Recursive)
+					.is_ok()
+			{
+				return waited.xok();
+			}
+			waited = true;
+			self.wait_beneath_ancestor().await?;
+		}
+	}
+
+	/// Waits for a change in the nearest directory above the path that is
+	/// there, unless what is wanted in it is by now.
+	async fn wait_beneath_ancestor(&mut self) -> Result {
+		let path: &Path = self.path.as_ref();
+		let Some((wanted, above)) = path
+			.ancestors()
+			.zip(path.ancestors().skip(1))
+			.find(|(_, above)| fs_ext::is_dir(above))
+		else {
+			bevybail!("no directory is above the watched `{}`", self.path);
+		};
+		let (wanted, above) = (wanted.to_path_buf(), above.to_path_buf());
+		if self
+			.watcher
+			.watch(&above, RecursiveMode::NonRecursive)
+			.is_err()
+		{
+			// gone since, so the one above it is next
+			return OK;
+		}
+		while !fs_ext::exists(&wanted)? && fs_ext::is_dir(&above) {
+			AsyncSpawner::idle(self.events.recv()).await??;
+		}
+		self.watcher.unwatch(&above).ok();
+		OK
+	}
+
+	/// The next burst, collected for `debounce` from its first event.
+	async fn burst(&self, debounce: Duration) -> Result<DirEvent> {
+		// parked on the os, idle: only handling an event is work
+		let first = AsyncSpawner::idle(self.events.recv()).await?;
+		time_ext::sleep(debounce).await;
+		core::iter::once(first)
+			.chain(core::iter::from_fn(|| self.events.try_recv().ok()))
+			.collect::<Result<Vec<_>, _>>()
+			.map_err(|err| bevyhow!("Watch event contains errors: {err:?}"))?
+			.xmap(DirEvent::new)
+	}
+
+	/// Whether `burst` says that the path itself went, whatever is there now
+	/// being another.
+	fn lost(&self, burst: &DirEvent) -> bool {
+		burst.any(|ev| {
+			ev.path == self.path
+				&& (ev.kind.is_remove()
+					|| matches!(
+						ev.kind,
+						EventKind::Modify(ModifyKind::Name(_))
+					))
+		})
+	}
+}
+
 /// Handle to the watcher task, inserted alongside [`FsWatcher`] by its `on_add`
 /// hook. Closing the kill channel ([`FsWatcher`] removal) or dropping it
 /// (despawn) ends the watcher task, which releases the os watches.
@@ -141,14 +251,7 @@ fn start_fs_watcher(mut world: DeferredWorld, cx: HookContext) {
 		.entity(entity)
 		.try_insert(FsWatcherTask { kill_tx });
 	world.commands().queue_async(async move |world| {
-		watcher.assert_path_exists()?;
-		let (tx, rx) = async_channel::unbounded();
-		// the os's own events, so nothing wakes while nothing changes
-		let mut os_watcher = notify::recommended_watcher(move |ev| {
-			tx.try_send(ev).ok(/* ignore dropped rx, thats allowed */);
-		})?;
-		os_watcher.watch(watcher.path.as_ref(), RecursiveMode::Recursive)?;
-
+		let mut os = OsWatch::new(watcher.path.clone())?;
 		// never sent to: resolves when the `FsWatcherTask` closes or drops the
 		// channel, winning the race below and dropping the os watcher.
 		let kill = async {
@@ -156,45 +259,26 @@ fn start_fs_watcher(mut world: DeferredWorld, cx: HookContext) {
 			Ok(())
 		};
 		let watch = async {
-			// parked on the os, idle: only handling an event is work
-			while let Ok(first) = AsyncSpawner::idle(rx.recv()).await {
-				// the burst the first event opens, one debounce long
-				time_ext::sleep(watcher.debounce).await;
-				let burst = core::iter::once(first)
-					.chain(core::iter::from_fn(|| rx.try_recv().ok()))
-					.collect::<Result<Vec<_>, _>>()
-					.map_err(|err| {
-						bevyhow!("Watch event contains errors: {err:?}")
-					})?;
-				let Some(ev) = DirEvent::new(burst)?
-					.with_new_folder_files()?
-					.apply_filter(|ev| {
-						ev.path
-							.strip_prefix(&watcher.path)
-							.map(|rel| watcher.filter.passes(rel))
-							.unwrap_or_else(|| watcher.filter.passes(&ev.path))
-					})
-				else {
-					// empty after filter
-					continue;
+			let mut made = os.attach().await?;
+			loop {
+				let burst = match core::mem::take(&mut made) {
+					true => DirEvent::made(&watcher.path),
+					false => os.burst(watcher.debounce).await?,
 				};
-
-				let ev = match (watcher.mutated_only, ev.has_mutate()) {
-					(true, false) => {
-						// mutated only but contains no mutated
-						continue;
-					}
-					(true, true) => {
-						// only send mutated events
-						ev.mutated()
-					}
-					(false, _) => ev,
-				};
-				// the watcher entity may be despawned while this task runs (a live-reload
-				// teardown drops its `WatchDir`): stop watching cleanly rather than
-				// erroring, so the drop is not reported as a fault.
-				if world.entity(entity).trigger_target(ev).await.is_err() {
+				let lost = os.lost(&burst);
+				// the watcher entity may be despawned while this task runs (a
+				// live-reload teardown drops its `WatchDir`): stop watching
+				// cleanly rather than erroring, so the drop is not reported as
+				// a fault.
+				if let Some(ev) = watcher.told(burst)?
+					&& world.entity(entity).trigger_target(ev).await.is_err()
+				{
 					break;
+				}
+				if lost {
+					os.watcher.unwatch(watcher.path.as_ref()).ok();
+					os.attach().await?;
+					made = true;
 				}
 			}
 			Ok(())
@@ -272,6 +356,16 @@ impl DirEvent {
 			events: path_events,
 		}
 		.xok()
+	}
+
+	/// The event of `path` having been made.
+	fn made(path: &AbsPath) -> Self {
+		Self {
+			events: vec![PathEvent::new(
+				EventKind::Create(CreateKind::Any),
+				path.clone(),
+			)],
+		}
 	}
 
 	/// The event, with each file of a folder created or moved into place that
@@ -571,5 +665,61 @@ mod test {
 		kill_tx.is_closed().xpect_false();
 		app.world_mut().entity_mut(entity).remove::<FsWatcher>();
 		kill_tx.is_closed().xpect_true();
+	}
+
+	/// A directory is waited for from the nearest above it that is there, and
+	/// followed as it is removed, made again and replaced by another moved into
+	/// its place.
+	#[crate::test(timeout_ms = 30_000)]
+	async fn follows_a_directory_not_there() {
+		let tempdir = TempDir::new().unwrap();
+		let above = tempdir.path().join("data");
+		let dir = above.join("applications");
+		let mut app = App::new();
+		let named = Store::<Vec<AbsPath>>::default();
+		let captor = named.clone();
+		app.add_plugins(AsyncPlugin)
+			.spawn(
+				FsWatcher::new(dir.clone())
+					.with_filter(GlobFilter::default().with_include("*.txt")),
+			)
+			.add_observer(move |ev: On<DirEvent>| {
+				for ev in ev.iter() {
+					captor.push(ev.path.clone());
+				}
+			});
+		// parks until the watch waits, which nothing else says
+		for _ in 0..5 {
+			AsyncRunner::step(&mut app).await;
+		}
+		let until_named = async |app: &mut App, path: AbsPath| {
+			let told = named.clone();
+			app_ext::update_until_timeout(
+				app,
+				move |_| told.get().contains(&path),
+				Duration::from_secs(5),
+			)
+			.await
+			.xpect_true();
+			named.set(default());
+		};
+		// 1. made with a file in it, then written to
+		fs_ext::write(dir.join("first.txt"), "beets").unwrap();
+		until_named(&mut app, dir.join("first.txt")).await;
+		fs_ext::write(dir.join("second.txt"), "leeks").unwrap();
+		until_named(&mut app, dir.join("second.txt")).await;
+		// 2. gone with what was above it, then back
+		fs_ext::remove(&above).unwrap();
+		until_named(&mut app, dir.clone()).await;
+		fs_ext::write(dir.join("third.txt"), "kale").unwrap();
+		until_named(&mut app, dir.join("third.txt")).await;
+		// 3. another moved into its place at once
+		let other = tempdir.path().join("other");
+		fs_ext::write(other.join("fourth.txt"), "chard").unwrap();
+		std::fs::rename(&dir, tempdir.path().join("old")).unwrap();
+		std::fs::rename(&other, &dir).unwrap();
+		until_named(&mut app, dir.join("fourth.txt")).await;
+		fs_ext::write(dir.join("fifth.txt"), "beans").unwrap();
+		until_named(&mut app, dir.join("fifth.txt")).await;
 	}
 }

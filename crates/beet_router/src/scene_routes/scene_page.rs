@@ -255,6 +255,30 @@ mod test {
 			.xpect_contains("a record is too large");
 	}
 
+	/// REGRESSION: a document marking its route a [`PageRoute`] was held to
+	/// have named nothing, so no menu offered the page.
+	#[beet_core::test]
+	async fn a_document_marks_its_page() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load_files(&mut world, &[
+			("page.md", "# as written"),
+			(
+				"main.bsx",
+				r#"<Router>
+	<Route path="marked" {(ScenePage{document:"page.md"}, PageRoute)}/>
+	<Route path="unmarked" {ScenePage{document:"page.md"}}/>
+</Router>"#,
+			),
+		])
+		.await;
+		let tree = world.get::<RouteTree>(root).unwrap();
+		tree.find(&["marked"]).unwrap().is_page_route.xpect_true();
+		tree.find(&["unmarked"])
+			.unwrap()
+			.is_page_route
+			.xpect_false();
+	}
+
 	/// A page there is nothing at, ie one a route captures the name of.
 	#[template]
 	fn NothingHere() -> Result<()> {

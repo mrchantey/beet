@@ -55,11 +55,11 @@ impl TempDir {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn new() -> FsResult<Self> { Self::new_in(std::env::temp_dir()) }
 
-	/// Creates a new temporary directory in `folder`, which is made where it is
+	/// Creates a new temporary directory in `parent`, which is made where it is
 	/// missing, ie one of the user's own that others cannot enter.
-	pub fn new_in(folder: impl AsRef<Path>) -> FsResult<Self> {
+	pub fn new_in(parent: impl AsRef<Path>) -> FsResult<Self> {
 		let dir_name = format!("beet_tmp_{}", uuid_ext::now_v7());
-		Self::new_with_path(folder.as_ref().join(dir_name))
+		Self::new_with_path(parent.as_ref().join(dir_name))
 	}
 
 	/// Creates a new temporary directory relative to the workspace root, at

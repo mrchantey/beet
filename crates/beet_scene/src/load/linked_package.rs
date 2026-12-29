@@ -449,6 +449,15 @@ impl LinkedPackage {
 		(dependency.linked.clone(), DocPath::from(file)).xok()
 	}
 
+	/// The direct dependency `key` names, `None` for a package this one names
+	/// no document of, itself among them.
+	pub(crate) fn dependency(&self, key: &PackageKey) -> Option<&Self> {
+		self.dependencies
+			.values()
+			.map(|dependency| &dependency.linked)
+			.find(|linked| &linked.key() == key)
+	}
+
 	/// `files` with each direct dependency's mounted beneath its prefix, read
 	/// from its records: what a [`DocPath`] at or under this package's root
 	/// resolves in.

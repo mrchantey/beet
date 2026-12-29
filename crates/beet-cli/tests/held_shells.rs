@@ -430,3 +430,27 @@ fn names_another_versions_shells() {
 	asks.try_recv().unwrap().xpect_eq("\"end_all\"\n");
 	std::fs::remove_file(person.socket()).unwrap();
 }
+
+/// REGRESSION: a runtime sent `SIGTERM` died there and then, so a service
+/// stopped left its socket behind. It exits as it does when asked to, and
+/// whoever started it is told of the signal.
+#[beet::test(timeout_ms = 60_000)]
+fn ends_as_asked_by_a_signal() {
+	use std::os::unix::process::ExitStatusExt;
+	let person = Person::new();
+	let mut holder = person
+		.beet("serving", &["--server=holder"])
+		.stdout(Stdio::null())
+		.stderr(Stdio::null())
+		.spawn()
+		.unwrap();
+	until("listened", || person.socket().exists());
+	Command::new("kill")
+		.arg(holder.id().to_string())
+		.status()
+		.unwrap()
+		.success()
+		.xpect_true();
+	holder.wait().unwrap().signal().xpect_eq(Some(15));
+	person.socket().exists().xpect_false();
+}

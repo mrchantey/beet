@@ -136,6 +136,40 @@ impl WakeRunnerPlugin {
 		}
 	}
 
+	/// Runs the world's tasks and serves their requests, with no update
+	/// between, until `done` answers true or `within` passes, answering
+	/// whether it did. `done` is asked first and after each wake.
+	///
+	/// What a runtime finishes as it ends, from a system ordered before
+	/// [`AppExitSet`]: no update follows the one an [`AppExit`] is seen in, so
+	/// a task still on its way then is dropped with the process.
+	pub fn serve_until(
+		world: &mut World,
+		within: Duration,
+		mut done: impl FnMut(&mut World) -> bool,
+	) -> bool {
+		let due = Instant::now() + within;
+		let spawner = world
+			.get_resource::<AsyncSpawner>()
+			.cloned()
+			.unwrap_or_default();
+		let waker = world
+			.get_resource::<FrameWaker>()
+			.cloned()
+			.unwrap_or_default();
+		while !done(world) {
+			// what was asked before this began is served without a wake
+			beet_async::async_world_sync_point::<BeetAsyncSyncPoint>(world);
+			if done(world) {
+				break;
+			}
+			if Self::run_tasks_until(&spawner, &waker, due).is_none() {
+				return false;
+			}
+		}
+		true
+	}
+
 	/// Runs the world's executor and every main-thread executor, parked on
 	/// their wakers, until `waker` wakes or `due` passes, `None` for the
 	/// latter. The deadline wins a tie, so a stream of wakes never starves
@@ -197,6 +231,9 @@ impl Plugin for WakeRunnerPlugin {
 				waker.clear();
 				app.update();
 				if let Some(exit) = app.should_exit() {
+					drop(app);
+					#[cfg(unix)]
+					ExitSignalPlugin::end_as_asked();
 					return exit;
 				}
 				runner.rest(app.world_mut(), start);
@@ -445,6 +482,31 @@ mod test {
 		app.update();
 		app.should_exit().xpect_some();
 		seen.get().xpect_eq(1);
+	}
+
+	/// A task on its way as a system serves until it is done ends within that
+	/// system, its request of the world served, and one that never ends is
+	/// waited for no longer than was said.
+	#[crate::test]
+	fn serves_a_task_until_it_is_done() {
+		#[derive(Default, Resource)]
+		struct Landed(bool);
+
+		let mut world = AsyncPlugin.into_world();
+		world.init_resource::<Landed>();
+		world.run_async_local(async |world: AsyncWorld| {
+			time_ext::sleep(FRAME).await;
+			world
+				.with(|world: &mut World| {
+					world.resource_mut::<Landed>().0 = true;
+				})
+				.await;
+		});
+		let landed = |world: &mut World| world.resource::<Landed>().0;
+		WakeRunnerPlugin::serve_until(&mut world, FRAME * 100, landed)
+			.xpect_true();
+		WakeRunnerPlugin::serve_until(&mut world, FRAME, |_| false)
+			.xpect_false();
 	}
 
 	/// A system requesting frames keeps them coming while nothing else

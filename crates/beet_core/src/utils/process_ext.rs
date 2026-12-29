@@ -48,40 +48,47 @@ pub fn exit_code(status: std::process::ExitStatus) -> i32 {
 	status.code().or(signal).unwrap_or(-1)
 }
 
-/// Where the program `name` is, as a shell finds it: itself where it holds a
-/// `/`, else the first file of its name on `path` that may be run, an entry
-/// naming no directory from the root being one of `dir`, where the program is
-/// to start.
+/// Where `program` is: itself where it is a path, else the first in the
+/// directories of `path`, a `PATH`, that this user may run, those with no
+/// `PATH` being `/bin` and `/usr/bin`. A relative one is found from `cwd` and
+/// answered as it was given.
 ///
 /// ## Errors
-/// Errors with what `exec` would, ie permission denied for one found that may
-/// not be run.
+/// Errors as an exec would, where none is found, or none may be run.
 #[cfg(all(unix, feature = "std"))]
 pub fn find_program(
-	name: &std::ffi::OsStr,
-	path: &std::ffi::OsStr,
-	dir: &std::path::Path,
+	program: impl AsRef<std::ffi::OsStr>,
+	path: Option<&std::ffi::OsStr>,
+	cwd: &std::path::Path,
 ) -> std::io::Result<std::path::PathBuf> {
-	use std::os::unix::ffi::OsStrExt;
-	if name.as_bytes().contains(&b'/') {
-		return Ok(name.into());
-	}
+	let program = std::path::Path::new(program.as_ref());
+	let candidates =
+		match program.as_os_str().as_encoded_bytes().contains(&b'/') {
+			true => vec![program.to_path_buf()],
+			false => {
+				std::env::split_paths(
+					path.unwrap_or(std::ffi::OsStr::new("/bin:/usr/bin")),
+				)
+				// an empty entry is the directory it starts in
+				.map(|entry| match entry.as_os_str().is_empty() {
+					true => std::path::PathBuf::from("."),
+					false => entry,
+				})
+				.map(|entry| entry.join(program))
+				.collect()
+			}
+		};
 	let mut refused = libc::ENOENT;
-	for found in std::env::split_paths(path)
-		// an empty entry is the directory it starts in
-		.map(|entry| match entry.as_os_str().is_empty() {
-			true => ".".into(),
-			false => entry,
-		})
-		.map(|entry| entry.join(name))
-		.filter(|found| dir.join(found).is_file())
+	for found in candidates
+		.into_iter()
+		.filter(|found| cwd.join(found).is_file())
 	{
 		let place = std::ffi::CString::new(
-			dir.join(&found).into_os_string().as_bytes(),
+			cwd.join(&found).as_os_str().as_encoded_bytes(),
 		)?;
 		// SAFETY: reads one C string, alive for the call
 		match unsafe { libc::access(place.as_ptr(), libc::X_OK) } {
-			0 => return Ok(found),
+			0 => return found.xok(),
 			_ => refused = libc::EACCES,
 		}
 	}
@@ -170,6 +177,44 @@ mod test {
 			.get_envs()
 			.any(|(key, value)| key == KEY && value.is_none())
 			.xpect_true();
+	}
+
+	/// The first on the `PATH` this user may run, one that may not be passed
+	/// over and a directory never one.
+	#[cfg(all(unix, feature = "std"))]
+	#[crate::test]
+	fn finds_a_program_as_an_exec_does() {
+		use std::os::unix::fs::PermissionsExt;
+		let parent = TempDir::new().unwrap();
+		for (place, mode) in [
+			("refused/radio", 0o644),
+			("runs/radio", 0o755),
+			("refused/tuner", 0o644),
+		] {
+			fs_ext::write(parent.join(place), "").unwrap();
+			std::fs::set_permissions(
+				parent.join(place),
+				std::fs::Permissions::from_mode(mode),
+			)
+			.unwrap();
+		}
+		fs_ext::create_dir_all(parent.join("refused/dial")).unwrap();
+		let find = |program: &str| {
+			process_ext::find_program(
+				program,
+				Some(std::ffi::OsStr::new("refused:runs")),
+				parent.path().as_ref(),
+			)
+			.map_err(|err| err.kind())
+		};
+		find("radio").xpect_eq(Ok("runs/radio".into()));
+		find("./runs/radio").xpect_eq(Ok("./runs/radio".into()));
+		find("tuner").xpect_eq(Err(std::io::ErrorKind::PermissionDenied));
+		find("dial").xpect_eq(Err(std::io::ErrorKind::NotFound));
+		// with no `PATH` the system's own
+		process_ext::find_program("sh", None, std::path::Path::new("/"))
+			.unwrap()
+			.xpect_eq(std::path::PathBuf::from("/bin/sh"));
 	}
 
 	/// A service is found however deep beneath it the process is held, and a

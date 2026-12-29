@@ -704,6 +704,15 @@ struct RecordWriting {
 }
 
 impl RecordWrites {
+	/// Send every edit made so far, answering whether each write has landed,
+	/// or failed.
+	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+	pub(crate) fn have_landed(world: &mut World) -> bool {
+		// skipped where nothing changed, so there is nothing to send
+		world.run_system_cached(LayeredRecord::store_changed).ok();
+		world.resource::<Self>().writing.is_empty()
+	}
+
 	fn find(
 		&mut self,
 		id: &RecordId,
@@ -1994,6 +2003,39 @@ pub(super) mod test {
 			.await
 			.xpect_eq(Some(value!({ "count": 5 })));
 		slow.calls(TableOp::Apply).xpect_eq(2);
+	}
+
+	/// REGRESSION: an edit made as its runtime ended was dropped on its way to
+	/// the store: one typed into a page, then `Ctrl+C`.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn an_edit_is_stored_before_an_exit() {
+		let device = Device::default();
+		let slow = FaultyTableStore::new(device.0.clone());
+		let mut world = try_boot(
+			&[("main.bsx", COUNTER)],
+			(UserTableStore, TableStore::new(slow.clone())),
+		)
+		.await
+		.unwrap();
+		let root = layered(&mut world, ROOT);
+		let held = slow.hold();
+		world.run_async_local(async move |_: AsyncWorld| {
+			time_ext::sleep(Duration::from_millis(50)).await;
+			drop(held);
+		});
+		world
+			.get_mut::<Record>(root)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key("count")], 5)
+			.unwrap();
+		world.write_message(AppExit::Success);
+		// the update the exit is seen in, and none after it
+		world.update_local();
+		stored_value(&device, ROOT)
+			.await
+			.xpect_eq(Some(value!({ "count": 5 })));
 	}
 
 	/// A named record read back while its write is in flight hides what its

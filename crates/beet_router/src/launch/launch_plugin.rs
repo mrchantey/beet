@@ -22,11 +22,18 @@ use beet_ui::prelude::*;
 /// requirement naming an unprefixed feature resolves against it, and only the
 /// binary knows which cargo features it was compiled with. A binary that
 /// spawns none fails any unprefixed check with a message saying so.
+///
+/// A signal asking the binary to end is an exit like any other
+/// (`ExitSignalPlugin`), on unix.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LaunchPlugin;
 
 impl Plugin for LaunchPlugin {
-	fn build(&self, app: &mut App) { app.add_systems(Startup, load_entry); }
+	fn build(&self, app: &mut App) {
+		#[cfg(unix)]
+		app.add_plugins(ExitSignalPlugin);
+		app.add_systems(Startup, load_entry);
+	}
 }
 
 /// `Startup`: resolve the package store and load the entry, all on the async

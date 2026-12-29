@@ -437,6 +437,17 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 	}
 }
 
+/// Write every scene document holding an edit, answering whether each write
+/// has ended.
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+pub(crate) fn scene_documents_written(world: &mut World) -> bool {
+	write_scene_documents(world);
+	world
+		.query::<&SceneDocument>()
+		.iter(world)
+		.all(|scene| !scene.unwritten && !scene.writing)
+}
+
 /// Every change one edit asks of an instance, validated and deserialized before
 /// anything is touched, so a refused edit leaves every instance exactly as it was.
 pub(crate) struct ScenePlan {
@@ -1602,6 +1613,58 @@ mod test {
 		SceneDocument::undo(&mut world, host).unwrap();
 		settle(&mut world).await;
 		compiled(&world).xpect_eq(found);
+	}
+
+	/// An edit made as its runtime ends is written before it has.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn an_edit_is_written_before_an_exit() {
+		let (mut world, store, root) = two_cards().await;
+		let host = open(&mut world, root, "Card.bsx");
+		edit(&mut world, host, |scene| {
+			entities(scene)
+				.insert_component(key(B), &HEALTH, 9u64)
+				.unwrap();
+		})
+		.unwrap();
+		world.write_message(AppExit::Success);
+		// the update the exit is seen in, and none after it
+		world.update_local();
+		let mut other =
+			(AsyncPlugin, RecordPlugin, SceneStorePlugin).into_world();
+		other
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Health>();
+		let other_root = other.spawn_empty().id();
+		let pds = PackageLoader::local_pds(&store);
+		let name = world
+			.get::<LinkedPackage>(root)
+			.unwrap()
+			.package()
+			.package()
+			.name
+			.clone();
+		other
+			.run_async_local_then(async move |world| {
+				LinkedPackage::open(
+					PackageLoader::new(pds.package_space(name.as_str())?),
+					&name,
+					&PackageVariant::Branch(BranchName::MAIN),
+				)
+				.await?
+				.build_entry(&world, other_root)
+				.await
+			})
+			.await
+			.unwrap();
+		AsyncRunner::settle_async_tasks(&mut other).await;
+		other
+			.query_once::<&Health>()
+			.into_iter()
+			.filter(|health| **health == Health(9))
+			.count()
+			.xpect_eq(2);
 	}
 
 	/// An applied edit is written as patches over the scene at its path

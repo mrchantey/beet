@@ -179,9 +179,7 @@ impl AdminSession {
 	/// When the grant lapses, as a unix second.
 	pub fn expires(&self) -> i64 { self.expires }
 
-	/// Where the session is written. `$XDG_RUNTIME_DIR` when set, else a
-	/// per-uid path under `/run/user`, which is what the variable would have
-	/// named anyway.
+	/// Where the session is written, in its [`dir`](Self::dir).
 	pub fn path() -> Result<PathBuf> {
 		Self::dir()?.join("admin-session").xok()
 	}
@@ -189,14 +187,13 @@ impl AdminSession {
 	/// The private tmpfs directory the session, and the request that buys
 	/// one, are written to: `$XDG_RUNTIME_DIR/beet`.
 	pub fn dir() -> Result<PathBuf> {
-		let dir = match env_ext::var("XDG_RUNTIME_DIR") {
-			Ok(dir) if !dir.is_empty() => PathBuf::from(dir.as_str()),
-			_ => bevybail!(
+		let Some(dir) = fs_ext::runtime_dir() else {
+			bevybail!(
 				"no `XDG_RUNTIME_DIR`, so there is no tmpfs to keep an \
 				administrator session on, and it will not be written \
 				anywhere that survives a reboot: run the command under `-- \
 				<command>` instead, which keeps nothing"
-			),
+			);
 		};
 		dir.join("beet").xok()
 	}

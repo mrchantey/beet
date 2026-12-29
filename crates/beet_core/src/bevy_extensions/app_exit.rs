@@ -35,6 +35,8 @@ impl Plugin for AppExitPlugin {
 #[cfg(feature = "std")]
 fn cross_exit(_: NonSendMarker, mut app_ext: MessageReader<AppExit>) {
 	if let Some(exit) = app_ext.read().next() {
+		#[cfg(all(unix, feature = "bevy_async"))]
+		ExitSignalPlugin::end_as_asked();
 		process_ext::exit(exit.exit_code());
 	}
 }

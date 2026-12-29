@@ -39,8 +39,6 @@ pub(super) struct SessionLeader {
 impl SessionLeader {
 	/// How often a kernel with no pidfd is asked whether it has exited.
 	const POLL: Duration = Duration::from_millis(10);
-	/// Where a program is looked for with no `PATH` to say.
-	const DEFAULT_PATH: &'static str = "/bin:/usr/bin";
 
 	/// Starts `command` with `terminal` as its stdin, stdout and stderr, the
 	/// program, arguments, environment and directory those the command names.
@@ -80,7 +78,12 @@ impl SessionLeader {
 		stdio: impl FnOnce(&mut FileActions) -> io::Result<()>,
 	) -> io::Result<Self> {
 		let envs = Self::environment(command);
-		let program = c_string(Self::find(command, &envs)?)?;
+		// looked for on the `PATH` it is given
+		let program = c_string(process_ext::find_program(
+			command.get_program(),
+			envs.get(OsStr::new("PATH")).map(OsString::as_os_str),
+			command.get_current_dir().unwrap_or(Path::new("")),
+		)?)?;
 		let args = core::iter::once(command.get_program())
 			.chain(command.get_args())
 			.map(c_string)
@@ -183,22 +186,6 @@ impl SessionLeader {
 			};
 		}
 		envs
-	}
-
-	/// Where `command`'s program is, a bare name looked for on the `PATH` it
-	/// is given in `envs`.
-	fn find(
-		command: &Command,
-		envs: &BTreeMap<OsString, OsString>,
-	) -> io::Result<OsString> {
-		process_ext::find_program(
-			command.get_program(),
-			envs.get(OsStr::new("PATH"))
-				.map(OsString::as_os_str)
-				.unwrap_or(OsStr::new(Self::DEFAULT_PATH)),
-			command.get_current_dir().unwrap_or(Path::new("")),
-		)
-		.map(Into::into)
 	}
 }
 

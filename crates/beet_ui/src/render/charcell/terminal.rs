@@ -124,7 +124,7 @@ impl StdioTerminal {
 		}
 
 		let terminal = Terminal::new(
-			AsyncReader::stdin(waker),
+			AsyncReader::tty(waker),
 			BufWriter::with_capacity(TERMINAL_BUFFER_CAPACITY, writer),
 			stdio.config.clone(),
 		);
@@ -260,7 +260,7 @@ impl AsyncReader {
 
 	/// The controlling terminal, read directly so the keyboard is heard even
 	/// where stdin is redirected. One that cannot be opened is never ready.
-	pub fn stdin(waker: FrameWaker) -> Self {
+	pub fn tty(waker: FrameWaker) -> Self {
 		match std::fs::File::open("/dev/tty") {
 			Ok(tty) => Self::spawn(tty, waker),
 			Err(_) => Self::new().1,

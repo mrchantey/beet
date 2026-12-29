@@ -101,8 +101,40 @@ impl Plugin for ScenePlugin {
 /// list of records and files listed with its verbs ([`RecordRows`]), and
 /// every layer above what a package shows laid over each scene built
 /// ([`SceneLayers`]).
+///
+/// An edit is stored behind the update it was made in, so a native runtime that
+/// exits waits for those on their way, no longer than
+/// [`WRITES_WITHIN`](Self::WRITES_WITHIN). A page a browser closes waits for
+/// nothing.
 #[derive(Default)]
 pub struct SceneStorePlugin;
+
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+impl SceneStorePlugin {
+	/// How long an exit waits for edits to be stored, ie by a space over a
+	/// network that answers nothing.
+	pub const WRITES_WITHIN: Duration = Duration::from_secs(5);
+
+	/// System: stores every edit before the runtime ends, one made in this
+	/// very update among them.
+	fn finish_writes(world: &mut World) {
+		RecordSync::settle(world);
+		let finished = WakeRunnerPlugin::serve_until(
+			world,
+			Self::WRITES_WITHIN,
+			|world| {
+				let records = RecordWrites::have_landed(world);
+				crate::body::scene_documents_written(world) && records
+			},
+		);
+		if !finished {
+			error!(
+				"an edit is lost: it was not stored within {:?} of the exit",
+				Self::WRITES_WITHIN
+			);
+		}
+	}
+}
 
 impl Plugin for SceneStorePlugin {
 	fn build(&self, app: &mut App) {
@@ -174,6 +206,13 @@ impl Plugin for SceneStorePlugin {
 					RecordOrphans::check.run_if(RecordOrphans::is_waiting),
 				),
 			);
+		#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+		app.add_systems(
+			Last,
+			Self::finish_writes.before(AppExitSet).run_if(
+				bevy::ecs::schedule::common_conditions::on_message::<AppExit>,
+			),
+		);
 		#[cfg(feature = "json")]
 		app.register_type::<PackageSpaceStore>()
 			.add_systems(Update, AccountTables::tell_refusal)

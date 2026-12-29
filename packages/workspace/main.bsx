@@ -22,6 +22,7 @@ key of what it started.
 -->
 <Package name="workspace" version="0.1.0">
 	<Export path="Workspace.bsx"/>
+	<Export path="routes/keys.bsx"/>
 	<Export path="templates/Shell.bsx"/>
 	<Runtime name="beet-workspace" platform="browser" features=["web_ui", "workspace"]/>
 </Package>

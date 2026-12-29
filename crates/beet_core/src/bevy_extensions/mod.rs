@@ -32,6 +32,8 @@ mod color;
 mod commands;
 mod core_plugin;
 mod entity;
+#[cfg(all(unix, feature = "bevy_async", feature = "std"))]
+mod exit_signal;
 mod hierarchy;
 #[cfg(feature = "bevy_keyboard")]
 mod key;
@@ -51,6 +53,8 @@ pub use color::*;
 pub use commands::*;
 pub use core_plugin::*;
 pub use entity::*;
+#[cfg(all(unix, feature = "bevy_async", feature = "std"))]
+pub use exit_signal::*;
 pub use hierarchy::*;
 #[cfg(feature = "bevy_keyboard")]
 pub use key::*;

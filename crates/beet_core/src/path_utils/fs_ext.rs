@@ -107,6 +107,16 @@ pub fn cache_dir() -> Result<PathBuf> {
 	}
 }
 
+/// The directory of the user's login session, `XDG_RUNTIME_DIR`: theirs alone,
+/// in memory, and gone with their last login, ie where a socket or a session's
+/// credential is kept. `None` where no login gave them one.
+pub fn runtime_dir() -> Option<PathBuf> {
+	env_ext::var("XDG_RUNTIME_DIR")
+		.ok()
+		.filter(|dir| fs_ext::is_dir(dir.as_str()))
+		.map(|dir| PathBuf::from(dir.as_str()))
+}
+
 /// Copy a directory recursively, creating it if it doesnt exist
 /// This also provides consistent behavior with the `cp` command:
 /// -

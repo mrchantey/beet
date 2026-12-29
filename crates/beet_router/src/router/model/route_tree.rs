@@ -18,7 +18,9 @@ pub struct RouteHidden;
 /// navigation [`RouteSidebar`](crate::prelude::RouteSidebar).
 ///
 /// Attached by a [`RoutesFolder`](crate::prelude::RoutesFolder) to each page it
-/// serves, and by hand to a page route declared in Rust.
+/// serves, and by hand to a page route declared any other way, ie another
+/// package's page mounted in this one:
+/// `<Route path="keys" {(ScenePage{document:"workspace/keys.bsx"}, PageRoute)}/>`.
 /// Infrastructure routes (`Status`, `AnalyticsBeacon`, `ClientIoRoute`) never
 /// carry it and stay out of the nav.
 ///

@@ -176,10 +176,6 @@ mod native {
 		/// excludes target/.git/.beet/rustc-ice churn), forwarding its
 		/// [`DirEvent`]s to the bus through [`forward_dir_events`].
 		fn spawn_watcher(commands: &mut Commands, dir: &AbsPath) -> Entity {
-			// the dir may not exist yet (eg an `assets/` an entry declares but has
-			// not created), but an `FsWatcher` cannot watch a path that does not
-			// exist.
-			fs_ext::create_dir_all(dir).ok();
 			commands
 				.spawn(FsWatcher::default_cargo().with_path(dir.clone()))
 				.observe_any(forward_dir_events)
@@ -210,7 +206,12 @@ mod native {
 				_ => BlobEventKind::Changed,
 			};
 			for (base_dir, base) in watchers.bases_covering(&path_event.path) {
-				let Some(rel) = path_event.path.strip_prefix(&base_dir) else {
+				// the base itself, made or gone, is no object of it
+				let Some(rel) = path_event
+					.path
+					.strip_prefix(&base_dir)
+					.filter(|rel| !rel.as_str().is_empty())
+				else {
 					continue;
 				};
 				bus.send(BlobEvent::new(base, rel, kind));
