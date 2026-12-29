@@ -140,7 +140,7 @@ impl InputStreams<'_, '_> {
 		);
 		self.moves.write_batch(moves);
 		self.exits.write_batch(exits);
-		message_ext::rewrite(
+		message_ext::edit(
 			&mut self.buttons,
 			&mut self.button_cursor,
 			|button| {
@@ -151,17 +151,13 @@ impl InputStreams<'_, '_> {
 				}]
 			},
 		);
-		message_ext::rewrite(
-			&mut self.wheels,
-			&mut self.wheel_cursor,
-			|wheel| {
-				let plane = take_handed(&mut wheels, &wheel);
-				[MouseWheel {
-					window: plane.unwrap_or(wheel.window),
-					..wheel
-				}]
-			},
-		);
+		message_ext::edit(&mut self.wheels, &mut self.wheel_cursor, |wheel| {
+			let plane = take_handed(&mut wheels, &wheel);
+			[MouseWheel {
+				window: plane.unwrap_or(wheel.window),
+				..wheel
+			}]
+		});
 
 		// what is let go of and held on as the keys change hands comes between
 		// the keys around it

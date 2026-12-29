@@ -1,11 +1,11 @@
-//! Rewriting a stream of messages in place, for what takes its own out of one
+//! Editing a stream of messages in place, for what takes its own out of one
 //! or hands it on as another surface's before anything else reads it.
 use beet_core::prelude::*;
 use bevy::ecs::message::MessageCursor;
 
 /// Puts what `func` makes of each of `messages` since `cursor` in its place,
 /// for every reader yet to see them.
-pub fn rewrite<T: Message + Clone + PartialEq, Left: IntoIterator<Item = T>>(
+pub fn edit<T: Message + Clone + PartialEq, Left: IntoIterator<Item = T>>(
 	messages: &mut Messages<T>,
 	cursor: &mut MessageCursor<T>,
 	func: impl FnMut(T) -> Left,
