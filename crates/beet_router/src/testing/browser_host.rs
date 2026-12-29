@@ -153,9 +153,9 @@ impl BrowserHost {
 	/// Another browser with nothing of this one's, on nothing yet, whose pages
 	/// are the same server's: what a second person, or the same one on another
 	/// machine, sees of it. The server goes with the host that started it, so
-	/// this one is closed first.
-	pub async fn beside(&self) -> Self {
-		let page = self.page.beside(default()).await.unwrap();
+	/// close the other first.
+	pub async fn another_browser(&self) -> Self {
+		let page = self.page.another_browser(default()).await.unwrap();
 		Self::watching(page, self.store.clone(), self.origin).await
 	}
 

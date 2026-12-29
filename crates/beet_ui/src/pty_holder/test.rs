@@ -67,11 +67,11 @@ impl Bench {
 	}
 
 	/// Dials the holder with no socket between.
-	fn dial(&self) -> HolderDial {
+	fn dial(&self) -> PtySessionDial {
 		let holder = self.holder.world().resource::<AsyncWorld>().clone();
 		let alive = self.alive.1.clone();
 		let connections = self.connections.clone();
-		HolderDial::new(move |_| {
+		PtySessionDial::new(move |_| {
 			let holder = holder.clone();
 			let alive = alive.clone();
 			let connections = connections.clone();
@@ -81,7 +81,7 @@ impl Bench {
 				}
 				let (connection, cut) = async_channel::bounded::<()>(1);
 				connections.lock().unwrap().push(connection);
-				let (here, there) = HolderConnection::pair();
+				let (here, there) = PtySessionConnection::pair();
 				holder
 					.run_async(async move |world| {
 						futures_lite::future::or(
@@ -415,6 +415,75 @@ async fn one_runtime_types_at_a_time() {
 		.await;
 }
 
+/// What a view typed says the lease it was typed by: passed on only once
+/// another runtime's view has it, it is refused, and what its view types as it
+/// takes the lease back is not.
+#[beet_core::test(timeout_ms = 30_000)]
+async fn types_by_the_lease_it_was_typed_by() {
+	let mut bench = Bench::new();
+	for index in 0..2 {
+		bench.follow(index, bench.held.clone()).await;
+	}
+	bench
+		.until("here", |bench| {
+			bench.runtimes.iter_mut().all(|app| session(app).is_some())
+		})
+		.await;
+	let first = bench.view(0, ada());
+	let second = bench.view(1, ada());
+	let type_at = |bench: &Bench, session: Entity, text: &str| {
+		bench.runtimes[0]
+			.world()
+			.get::<PtySessionProcess>(session)
+			.unwrap()
+			.try_write(text.to_string().into())
+			.unwrap();
+	};
+	let replica = session(&mut bench.runtimes[0]).unwrap();
+	// typed the moment it is taken, the holder yet to be told of that
+	bench.take(0, first);
+	type_at(&bench, replica, "a");
+	let mut typed = String::new();
+	bench
+		.until("leased", |bench| bench.is_leased_elsewhere(1))
+		.await;
+	while typed.is_empty() {
+		bench.until_shown("").await;
+		typed.push_str(&bench.typed().await);
+	}
+	typed.xpect_eq("a");
+
+	// typed as another takes it, which its runtime has yet to be told
+	bench.take(1, second);
+	bench
+		.until_within(1..2, "taken", |bench| {
+			let held = session(&mut bench.holder).unwrap();
+			let world = bench.holder.world();
+			let holder = world.get::<LeaseHolder>(held).map(LeaseHolder::view);
+			holder.is_some() && !bench.is_leased_elsewhere(1)
+		})
+		.await;
+	bench.holds(0, first).xpect_true();
+	let late = bench.ask(0, async |session| {
+		PtySession::write(&session, "late".into()).await
+	});
+	bench.until("answered", |_| !late.is_empty()).await;
+	late.try_recv()
+		.unwrap()
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("another view holds the lease");
+	bench.until("lost", |bench| !bench.holds(0, first)).await;
+
+	bench.take(0, first);
+	let again = bench.ask(0, async |session| {
+		PtySession::write(&session, "b".into()).await
+	});
+	bench.until("answered", |_| !again.is_empty()).await;
+	again.try_recv().unwrap().unwrap();
+	bench.typed().await.xpect_eq("b");
+}
+
 /// Connections cut, however often, are each taken up where they were: what was
 /// printed, the lease with its size and focus, and an ask not answered yet.
 #[beet_core::test(timeout_ms = 30_000)]
@@ -600,14 +669,15 @@ async fn refuses_another_caller() {
 	let dial = bench.dial();
 	let (told, answer) = async_channel::bounded(1);
 	bench.runtimes[1].world_mut().run_async(async move |world| {
-		let ask = HolderAsk::Write {
+		let ask = PtySessionAsk::Write {
 			key,
 			caller: bob(),
 			replica: None,
+			take: None,
 		};
 		let mut lines = dial.ask(&world, &ask).await.unwrap().unwrap();
 		lines.write.send(&WrittenBytes("rm".into())).await.ok();
-		told.try_send(lines.read.next::<HolderAnswer<()>>().await.unwrap())
+		told.try_send(lines.read.next::<PtySessionAnswer<()>>().await.unwrap())
 			.ok();
 	});
 	bench.until("answered", |_| !answer.is_empty()).await;

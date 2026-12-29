@@ -299,7 +299,10 @@ impl CssRule {
 			ElementState::InView => ":target-current".to_string(),
 			ElementState::Dragged => "[data-dragging=\"true\"]".to_string(),
 			ElementState::Disabled => ":disabled".to_string(),
-			ElementState::Custom(val) => format!("[data-state-{}]", val),
+			ElementState::Custom(_) => state
+				.data_attribute()
+				.map(|attribute| format!("[{attribute}]"))
+				.unwrap_or_default(),
 		}
 	}
 }

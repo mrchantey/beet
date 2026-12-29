@@ -48,6 +48,13 @@ mod served_pds;
 	not(target_arch = "wasm32")
 ))]
 mod served_runtime;
+#[cfg(all(
+	feature = "webdriver",
+	feature = "http",
+	feature = "pds_host",
+	not(target_arch = "wasm32")
+))]
+mod sign_in_network;
 mod surface_host;
 #[cfg(feature = "workspace")]
 mod test_openers;
@@ -81,6 +88,13 @@ pub use served_pds::*;
 	not(target_arch = "wasm32")
 ))]
 pub use served_runtime::*;
+#[cfg(all(
+	feature = "webdriver",
+	feature = "http",
+	feature = "pds_host",
+	not(target_arch = "wasm32")
+))]
+pub use sign_in_network::*;
 pub use surface_host::*;
 #[cfg(feature = "workspace")]
 pub use test_openers::*;

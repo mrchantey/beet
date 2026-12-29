@@ -139,7 +139,7 @@ const VIEW_CSS: &str = "
 .row { height: var(--row); line-height: var(--row); }
 .row span { display: inline-block; height: var(--row); vertical-align: top; }
 .row a { color: inherit; }
-.wide { overflow: hidden; }
+.fixed { overflow: hidden; }
 .blink { animation: blink 1s steps(2, jump-none) infinite; }
 @keyframes blink { to { color: transparent; } }
 @media (prefers-reduced-motion: reduce) { .blink { animation: none; } }
@@ -304,7 +304,7 @@ impl CellRun {
 		});
 		let content: web_sys::Node = match link {
 			Some(link) => {
-				let anchor = create("a")?;
+				let anchor = document_ext::create_element("a");
 				for (name, value) in [
 					("href", link),
 					("target", "_blank"),
@@ -323,10 +323,10 @@ impl CellRun {
 		if css.is_empty() && !is_blinking {
 			return content.xok();
 		}
-		let span = create("span")?;
+		let span = document_ext::create_element("span");
 		// by the object model, which no content policy refuses
 		span.style().set_css_text(&css);
-		let classes = [(self.is_fixed, "wide"), (is_blinking, "blink")]
+		let classes = [(self.is_fixed, "fixed"), (is_blinking, "blink")]
 			.into_iter()
 			.filter_map(|(is_one, class)| is_one.then_some(class))
 			.collect::<Vec<_>>();
@@ -336,15 +336,6 @@ impl CellRun {
 		span.append_child(&content).map_jserr()?;
 		span.unchecked_into::<web_sys::Node>().xok()
 	}
-}
-
-/// A new element of `tag`.
-fn create(tag: &str) -> Result<web_sys::HtmlElement> {
-	document_ext::document()
-		.create_element(tag)
-		.map_jserr()?
-		.unchecked_into::<web_sys::HtmlElement>()
-		.xok()
 }
 
 impl ViewNodes {
@@ -374,16 +365,16 @@ impl ViewNodes {
 		if !host.has_attribute("tabindex") {
 			host.set_attribute("tabindex", "0").map_jserr()?;
 		}
-		let style = create("style")?;
+		let style = document_ext::create_element("style");
 		style.set_text_content(Some(VIEW_CSS));
-		let screen = create("div")?;
+		let screen = document_ext::create_element("div");
 		screen.set_class_name("screen");
 		screen.set_hidden(true);
-		let probe = create("span")?;
+		let probe = document_ext::create_element("span");
 		probe.set_class_name("probe");
 		probe.set_attribute("aria-hidden", "true").map_jserr()?;
 		probe.set_text_content(Some(&"0".repeat(PROBED)));
-		let input = create("textarea")?
+		let input = document_ext::create_element("textarea")
 			.unchecked_into::<web_sys::HtmlTextAreaElement>();
 		input.set_class_name("input");
 		let label = host
@@ -399,9 +390,9 @@ impl ViewNodes {
 		] {
 			input.set_attribute(name, value).map_jserr()?;
 		}
-		let slot = create("slot")?;
+		let slot = document_ext::create_element("slot");
 		// the input shows beside the screen, so focus stays as a subject goes
-		let frame = create("div")?;
+		let frame = document_ext::create_element("div");
 		frame.set_class_name("frame");
 		for node in [screen.as_ref(), input.as_ref()] {
 			frame.append_child(node).map_jserr()?;
@@ -475,7 +466,7 @@ impl ViewNodes {
 		}
 		for (index, runs) in rows.into_iter().enumerate() {
 			if index == self.rows.len() {
-				let row = create("div")?;
+				let row = document_ext::create_element("div");
 				row.set_class_name("row");
 				self.screen.append_child(&row).map_jserr()?;
 				self.rows.push((row, default()));
@@ -795,9 +786,7 @@ impl ViewTold {
 		else {
 			return false;
 		};
-		self.pastes
-			.borrow_mut()
-			.push_back(text.replace("\r\n", "\n").replace('\r', "\n"));
+		self.pastes.borrow_mut().push_back(text);
 		true
 	}
 
@@ -805,9 +794,9 @@ impl ViewTold {
 	/// from scrolling by it.
 	fn takes_wheel(&self, ev: &web_sys::WheelEvent) -> bool {
 		let room = self.scroll_room.get();
-		let is_taken = self.is_typed_in.get()
-			|| (ev.delta_y() < 0. && room.above > 0)
-			|| (ev.delta_y() > 0. && room.below > 0);
+		// the document's counts down the page
+		let is_taken =
+			self.is_typed_in.get() || room.has_room(-ev.delta_y() as f32);
 		// a pinch, which is the browser's to zoom by
 		if !is_taken || ev.ctrl_key() {
 			return false;
@@ -959,10 +948,9 @@ fn write_view_states(
 			continue;
 		};
 		for state in View::STATES {
-			let ElementState::Custom(name) = &state else {
+			let Some(attribute) = state.data_attribute() else {
 				continue;
 			};
-			let attribute = format!("data-state-{name}");
 			match states.contains(&state) {
 				true => element.set_attribute(&attribute, "").map_jserr()?,
 				false => element.remove_attribute(&attribute).map_jserr()?,
@@ -992,33 +980,20 @@ fn tell_views(
 /// its lease has room for, none while the view is hidden.
 fn offer_dom_sizes(
 	holders: Query<(&DomView, &LeaseHolderOf)>,
-	subjects: Query<
-		(Option<&OfferedSize>, Option<&OfferedScale>),
-		With<CellGrid>,
-	>,
-	mut commands: Commands,
+	subjects: Query<(), With<CellGrid>>,
+	mut offers: SizeOffers,
 ) {
 	/// What of a cell a box may lack and still fit it, by rounding alone.
 	const ROUNDED: f32 = 0.02;
 	for (painted, lease) in holders.iter() {
 		let nodes = &painted.0;
-		let subject = lease.subject();
-		let Ok((held, held_scale)) = subjects.get(subject) else {
-			continue;
-		};
-		if !nodes.cell.cmpgt(Vec2::ZERO).all() {
-			continue;
-		}
-		let size = (nodes.told.content.get() / nodes.cell + ROUNDED)
-			.floor()
-			.as_uvec2();
-		if size.cmpeq(UVec2::ZERO).any() {
-			continue;
-		}
-		let (size, scale) =
-			(OfferedSize(size), OfferedScale(nodes.cell.y.recip()));
-		if held != Some(&size) || held_scale != Some(&scale) {
-			commands.entity(subject).try_insert((size, scale));
+		if subjects.contains(lease.subject())
+			&& nodes.cell.cmpgt(Vec2::ZERO).all()
+		{
+			let size = (nodes.told.content.get() / nodes.cell + ROUNDED)
+				.floor()
+				.as_uvec2();
+			offers.offer(lease.subject(), size, nodes.cell.y.recip());
 		}
 	}
 }

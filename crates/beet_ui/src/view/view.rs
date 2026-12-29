@@ -90,6 +90,15 @@ pub struct ViewScrollRoom {
 	pub below: u32,
 }
 
+impl ViewScrollRoom {
+	/// Whether there is any the way a wheel turned by `delta` goes, up being
+	/// positive.
+	#[cfg(feature = "surface_input")]
+	pub(crate) fn has_room(&self, delta: f32) -> bool {
+		(delta > 0. && self.above > 0) || (delta < 0. && self.below > 0)
+	}
+}
+
 /// On a [`View`] whose last press became a drag its kind acted on, ie text
 /// selected, so letting go is no click on it and takes no lease. Its kind
 /// inserts it as the drag begins, and it goes once the button is up.

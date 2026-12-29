@@ -29,8 +29,9 @@ const SEEDED: &[&str] = &[
 	"packages/workspace/templates/Shell.bsx",
 ];
 
-/// The address `just test-shell-remote` gives its network, where nobody is the
-/// machine's own person.
+/// This machine's own address, where whoever asks is its own person.
+const LOCAL: &str = "127.0.0.1";
+/// The address `just test-shell-remote` gives its network, where nobody is.
 const REMOTE: &str = "10.77.0.1";
 
 /// The fixture served at `host`, whose callers' dids `resolver` resolves.
@@ -59,7 +60,7 @@ impl Tab {
 	/// The tab of a browser of its own, a network between it and the server of
 	/// `served`.
 	async fn new(served: &BrowserHost) -> Self {
-		let mut host = served.beside().await;
+		let mut host = served.another_browser().await;
 		let server = host.url().trim_start_matches("http://");
 		let network = CuttableNetwork::new(server.parse().unwrap()).unwrap();
 		host.set_url(format!("http://127.0.0.1:{}", network.port()));
@@ -101,13 +102,17 @@ impl Tab {
 	}
 
 	async fn wait_for_view(&mut self, selector: &str) {
-		let clock = Instant::now();
-		while !self.is_view(selector).await {
-			if clock.elapsed() > BrowserHost::WORK_DEADLINE {
-				panic!("the view never matched {selector}");
+		BrowserHost::poll_work(async || {
+			match self.is_view(selector).await {
+				true => ControlFlow::Break(()),
+				false => ControlFlow::Continue(()),
 			}
-			time_ext::sleep_millis(50).await;
-		}
+			.xok()
+		})
+		.await
+		.unwrap_or_else(|err| {
+			panic!("the view never matched {selector}: {err}")
+		});
 	}
 
 	/// How many cells the view shows in the opposite of their colors, the
@@ -149,8 +154,7 @@ async fn terminal_size(tab: &mut Tab, when: &str) -> (u32, u32) {
 	.await;
 	let label = format!(" cells {when}");
 	// what was typed says it too, but no number before it
-	let clock = Instant::now();
-	loop {
+	BrowserHost::poll_work(async || {
 		let text = tab.host.text().await;
 		let size = text.lines().find_map(|line| {
 			let (rows, columns) = line
@@ -159,20 +163,20 @@ async fn terminal_size(tab: &mut Tab, when: &str) -> (u32, u32) {
 				.split_once('x')?;
 			(rows.parse().ok()?, columns.parse().ok()?).xsome()
 		});
-		if let Some(size) = size {
-			return size;
+		match size {
+			Some(size) => ControlFlow::Break(size),
+			None => ControlFlow::Continue(()),
 		}
-		if clock.elapsed() > BrowserHost::WORK_DEADLINE {
-			panic!("the shell never said its size:\n{text}");
-		}
-		time_ext::sleep_millis(50).await;
-	}
+		.xok()
+	})
+	.await
+	.unwrap_or_else(|err| panic!("the shell never said its size: {err}"))
 }
 
 #[beet::test(timeout_ms = 240_000)]
 #[ignore = "smoketest: needs `just build-wasm-shell` + chromedriver"]
 async fn a_shell_is_worked_and_taken_up_elsewhere() {
-	let served = serve("127.0.0.1", default()).await;
+	let served = serve(LOCAL, default()).await;
 	let mut first = Tab::new(&served).await;
 	first.host.goto("/desk").await;
 	first.host.painted("/desk").await;
@@ -249,20 +253,30 @@ async fn a_shell_is_worked_and_taken_up_elsewhere() {
 	served.close().await;
 }
 
-/// An account's shell, opened by it on another of its devices, is shown by a
-/// browser it signs in from and worked there, and by no browser nobody signed in
-/// from, nor by its own once it signs out. Served to a remote where the network
-/// has the address for it.
 #[beet::test(timeout_ms = 240_000)]
 #[ignore = "smoketest: needs `just build-wasm-shell` + chromedriver"]
 async fn an_account_takes_its_shell_up_where_it_signs_in() {
+	takes_an_accounts_shell_up(LOCAL).await;
+}
+
+/// The same where the shell is served to other machines, a page's coming by
+/// loopback making nobody the machine's own person.
+#[beet::test(timeout_ms = 240_000)]
+#[ignore = "smoketest: needs the address `just test-shell-remote` gives it"]
+async fn a_remote_account_takes_its_shell_up() {
+	takes_an_accounts_shell_up(REMOTE).await;
+}
+
+/// An account's shell, opened by it on another of its devices, is shown by a
+/// browser it signs in from and worked there, and by no browser nobody signed in
+/// from, nor by its own once it signs out: all served at `address`.
+async fn takes_an_accounts_shell_up(address: &str) {
 	const HANDLE: &str = "beetlover.pds.example";
 	let did = Did::parse(EmulatorPds::TEST_DID).unwrap();
 	let pds = TestPds::spawn(did.clone()).await;
 	pds.set_handle(&did, HANDLE).await;
-	let is_remote = std::net::TcpListener::bind((REMOTE, 0)).is_ok();
-	let host = if is_remote { REMOTE } else { "127.0.0.1" };
-	let served = serve(host, pds.resolver()).await;
+	let served = serve(address, pds.resolver()).await;
+	let is_remote = address != LOCAL;
 
 	// opened by another of its devices, proved as a tab is
 	let homepage = Url::parse("https://beetmania.beet.org").unwrap();
@@ -272,7 +286,7 @@ async fn an_account_takes_its_shell_up_where_it_signs_in() {
 		"{}/account-shell/attach",
 		served.url().replacen("http", "ws", 1)
 	);
-	let link = PtySessionLink::new(HolderDial::web_socket(
+	let link = PtySessionLink::new(PtySessionDial::web_socket(
 		Url::parse(url).unwrap(),
 		move |_| {
 			let token = token.clone().xsome();
@@ -291,7 +305,7 @@ async fn an_account_takes_its_shell_up_where_it_signs_in() {
 	let page = format!("/terminal/{key}");
 
 	let mut tab = Tab::new(&served).await;
-	tab.host.add_preload_script(&stand_in(&pds)).await.unwrap();
+	tab.host.stand_in(&SignInNetwork::new(&pds)).await;
 	tab.host.goto(&page).await;
 	tab.host.wait_for("No such shell").await;
 	if is_remote {
@@ -306,12 +320,7 @@ async fn an_account_takes_its_shell_up_where_it_signs_in() {
 		.unwrap();
 	}
 	tab.host.goto("/").await;
-	tab.host.click_control("you.example.com").await;
-	tab.host.type_text(HANDLE).await;
-	tab.host.press(Key::Enter).await;
-	tab.host.wait_for(&format!("Sign in as {did}")).await;
-	tab.host.click_link("Approve").await;
-	tab.host.wait_for(&format!("Signed in as {HANDLE}")).await;
+	tab.host.sign_in_as(HANDLE).await;
 	tab.host.goto(&page).await;
 	tab.host.wait_for("bash-").await;
 	tab.host.click("[data-state-view]").await.unwrap();
@@ -342,27 +351,4 @@ async fn an_account_takes_its_shell_up_where_it_signs_in() {
 	}
 	tab.host.close().await;
 	served.close().await;
-}
-
-/// A script standing in for the network past this machine: the directory of
-/// accounts and the provider of `pds`, no other host answering.
-fn stand_in(pds: &TestPds) -> String {
-	format!(
-		"() => {{
-			const real = globalThis.fetch;
-			globalThis.fetch = (input, init) => {{
-				const url = new URL(input.url ?? input, location.href);
-				for (const [service, local] of [['https://pds.example', '{provider}'], ['{plc}', '{directory}']]) {{
-					if (url.href.startsWith(service)) {{
-						return real(local + url.href.slice(service.length), init);
-					}}
-				}}
-				if (url.hostname !== '127.0.0.1') return Promise.reject(new TypeError('Failed to fetch'));
-				return real(input, init);
-			}};
-		}}",
-		provider = pds.url,
-		plc = DidResolver::PLC_DIRECTORY,
-		directory = pds.plc.url,
-	)
 }

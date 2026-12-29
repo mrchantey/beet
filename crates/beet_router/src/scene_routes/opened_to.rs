@@ -84,7 +84,8 @@ impl OpenedTo {
 	///
 	/// ## Errors
 	/// Errors with a `403` for anyone it is not opened to and for a request
-	/// of another site's page ([`SameOrigin`]).
+	/// of another site's page ([`SameOrigin`]), and with a `503` where they may
+	/// be a member it is opened to and who is one cannot be read now.
 	pub async fn admit(
 		&self,
 		route: &AsyncEntity,
@@ -94,8 +95,7 @@ impl OpenedTo {
 		let caller = match request.extensions.get::<Caller>() {
 			Some(caller) => caller.clone(),
 			None if self.this_machine
-				&& PeerAddr::is_local(request)
-				&& SameOrigin::is_loopback(request.parts()) =>
+				&& SameOrigin::is_from_this_machine(request) =>
 			{
 				Caller::Package
 			}
@@ -126,11 +126,18 @@ impl OpenedTo {
 			author: None,
 			access: &access,
 		};
-		match caller == Caller::Package
-			|| self.grants.iter().any(|grantee| grantee.admits(&cx))
-		{
-			true => caller.xok(),
-			false => Err(HttpError::new(
+		match (
+			caller == Caller::Package
+				|| self.grants.iter().any(|grantee| grantee.admits(&cx)),
+			&access,
+		) {
+			(true, _) => caller.xok(),
+			(false, CallerAccess::Unread { why }) => Err(HttpError::new(
+				StatusCode::SERVICE_UNAVAILABLE,
+				format!("whether {caller} may use this cannot be read: {why}"),
+			)
+			.into()),
+			(false, _) => Err(HttpError::new(
 				StatusCode::FORBIDDEN,
 				format!("{caller} may not use this"),
 			)

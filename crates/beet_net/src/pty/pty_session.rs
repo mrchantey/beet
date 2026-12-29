@@ -129,6 +129,29 @@ pub struct PtyReplicaParts {
 	/// Asks whoever holds it for a size, which its log then tells too, and for
 	/// its end.
 	pub control: Arc<dyn PtyControl>,
+	/// Says which take of its lease it is typed by.
+	pub typed_by: PtyTypedBy,
+}
+
+/// Which take of its lease a [`PtySession`] held elsewhere is typed by, told
+/// with each write as it is typed: one passed on later says it still.
+#[derive(Default, Clone)]
+pub struct PtyTypedBy(Arc<AtomicUsize>);
+
+impl PtyTypedBy {
+	/// What is typed from here on is typed by the `take`th, counted from one,
+	/// or by none.
+	pub fn set(&self, take: Option<u64>) {
+		self.0
+			.store(take.unwrap_or_default() as usize, Ordering::Release);
+	}
+
+	fn get(&self) -> Option<u64> {
+		match self.0.load(Ordering::Acquire) {
+			0 => None,
+			take => Some(take as u64),
+		}
+	}
 }
 
 /// Types to a [`PtySession`]'s program, each write whole and in order.
@@ -140,6 +163,7 @@ struct PtyWriteSender {
 	waiting: Arc<AtomicUsize>,
 	/// Wakes a write waiting for room.
 	room: (Sender<()>, Receiver<()>),
+	typed_by: PtyTypedBy,
 }
 
 /// What is typed to a [`PtySession`]'s program, read by whatever passes it on
@@ -156,6 +180,8 @@ pub struct PtyWrite {
 	pub bytes: Bytes,
 	/// Told how it went.
 	pub answer: PtyAnswer,
+	/// The take of the lease it was typed by ([`PtyTypedBy`]).
+	pub typed_by: Option<u64>,
 }
 
 /// Tells whoever asked something of a [`PtySession`]'s program whether it was
@@ -198,7 +224,7 @@ impl PtyAnswer {
 }
 
 impl PtyWriteSender {
-	fn new() -> (Self, PtyWriteReceiver) {
+	fn new(typed_by: PtyTypedBy) -> (Self, PtyWriteReceiver) {
 		let (sender, writes) = async_channel::unbounded();
 		let room = async_channel::bounded(1);
 		let waiting = Arc::<AtomicUsize>::default();
@@ -212,6 +238,7 @@ impl PtyWriteSender {
 				writes: sender,
 				waiting,
 				room,
+				typed_by,
 			},
 			receiver,
 		)
@@ -227,12 +254,15 @@ impl PtyWriteSender {
 	fn push(&self, bytes: Bytes, answer: PtyAnswer) -> Result {
 		let len = bytes.len();
 		self.waiting.fetch_add(len, Ordering::AcqRel);
-		self.writes
-			.try_send(PtyWrite { bytes, answer })
-			.map_err(|_| {
-				self.waiting.fetch_sub(len, Ordering::AcqRel);
-				PtySession::program_ended()
-			})
+		let write = PtyWrite {
+			bytes,
+			answer,
+			typed_by: self.typed_by.get(),
+		};
+		self.writes.try_send(write).map_err(|_| {
+			self.waiting.fetch_sub(len, Ordering::AcqRel);
+			PtySession::program_ended()
+		})
 	}
 
 	/// Types `bytes` once there is room, `answer` told how it went.
@@ -303,7 +333,7 @@ impl PtySessionProcess {
 		command: SmolStr,
 		process: PtyProcess,
 	) -> Self {
-		let (typed, receiver) = PtyWriteSender::new();
+		let (typed, receiver) = PtyWriteSender::new(default());
 		let (ending, ended) = async_channel::bounded(1);
 		// made here, since a task may be cancelled before it first runs
 		let tell_end = TellEnd {
@@ -462,7 +492,7 @@ impl PtySession {
 	where
 		Fut: 'static + MaybeSend + Future<Output = ()>,
 	{
-		let (typed, receiver) = PtyWriteSender::new();
+		let (typed, receiver) = PtyWriteSender::new(held.typed_by);
 		let mut entity = world.spawn_empty();
 		let process = PtySessionProcess {
 			pid: held.pid,
