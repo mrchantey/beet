@@ -992,7 +992,7 @@ test-view-browser *args:
 # fixture's runtime, then each case.
 test-shell-browser *args:
 	just build-wasm-shell
-	cargo test --test shell --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite {{ args }} -- --include-ignored --exclude "*a_remote_*"
+	cargo test --test shell --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite {{ args }} -- --include-ignored --exclude="*a_remote_*"
 
 # The account's case served on a private network's address, so nobody is the
 # machine's own person: a network of its own, which nothing outside reaches.
