@@ -108,7 +108,7 @@ groups = ["controls", "scene"]
 # the text its document holds.
 formulas = []
 # A patch document (`changes.patch`) read and drawn as a page of its changes
-# (`PatchPlugin`).
+# (`UnifiedDiffPlugin`).
 unified_diffs = ["scene"]
 # Pages a script serves with no world (`ThinWebRuntime`): their table and that
 # script, written by what serves pages. A tab reads a table and writes none.

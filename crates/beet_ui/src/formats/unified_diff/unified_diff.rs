@@ -634,6 +634,28 @@ Binary files a/beet_linux/logo.png and /dev/null differ
 		readme.counts().xpect_eq((2, 0));
 	}
 
+	/// A line gone from a file is found in the hunk that removed it, by where
+	/// it was in the file as it is.
+	#[beet_core::test]
+	fn a_removed_line_is_in_its_own_hunk() {
+		let kept = (0..20).map(|line| format!("{line}\n")).collect::<String>();
+		let before = format!("{kept}gone\n{kept}");
+		let after = format!("{}{kept}{kept}", "new\n".repeat(21));
+		let patch = UnifiedDiff::parse(&format!(
+			"diff --git a/till.rs b/till.rs\n--- a/till.rs\n+++ b/till.rs\n{}",
+			diff_ext::unified(&before, &after, 3)
+		))
+		.unwrap();
+		let hunks = &patch.repositories[0].files[0].hunks;
+		hunks.len().xpect_eq(2);
+		let line = diff_ext::line_after(&before, &after, 21) as u32;
+		// where it was before is the other hunk's
+		hunks[0].holds(21).xpect_true();
+		hunks[0].holds(line).xpect_false();
+		hunks[1].holds(line).xpect_true();
+		hunks[1].lines.as_str().xpect_contains("-gone\n");
+	}
+
 	/// A patch naming no repository is one unnamed group, its paths as
 	/// written.
 	#[beet_core::test]

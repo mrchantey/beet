@@ -89,7 +89,10 @@ mod test {
 		let after = folder(&[
 			("Cargo.toml", MANIFEST),
 			(".gitignore", "/target\n"),
-			("src/lib.rs", "pub mod till;\n#[cfg(test)]\nmod checks;\n"),
+			(
+				"src/lib.rs",
+				"pub mod till;\n#[cfg(test)]\nmod checks;\n#[cfg(not(test))]\npub fn wake() {}\n#[cfg(any(test, unix))]\npub fn doze() {}\n",
+			),
 			(
 				"src/till.rs",
 				"/// Rings.\npub fn ring(count: u64) { beep() }\n/// Holds coins.\npub struct Drawer { pub coins: u32, key: u8 }\nstruct Tray;\nimpl Tray { pub fn lift() {} }\n",
@@ -119,6 +122,11 @@ mod test {
 				"- [corner_shop::till]({}): Drawer {{coins}}\n",
 				link("src/till.rs", 1)
 			))
+			// built outside a test too
+			.xpect_contains(&format!(
+				"- [corner_shop]({}): wake, doze\n",
+				link("src/lib.rs", 1)
+			))
 			.xpect_contains(&format!(
 				"- `>` [guide/till.md]({}) The till, renamed from `docs/till.md`",
 				link("guide/till.md", 1)
@@ -132,7 +140,7 @@ mod test {
 			// gone, so its file opens in the folder as it is
 			.xpect_contains(&format!(
 				"`-` [`shut`]({}) fn",
-				link("src/till.rs", 3)
+				link("src/till.rs", 2)
 			))
 			.xpect_contains("tests 1 added (`holds`)")
 			.xpect_contains("Snapshots 1 added")
