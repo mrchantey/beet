@@ -99,6 +99,7 @@ fn fit_window_surfaces(
 #[cfg(all(test, feature = "template", feature = "raster"))]
 mod test {
 	use crate::prelude::*;
+	use crate::render::window::gpu_paint::FaceAtlases;
 	use crate::style::properties::*;
 	use crate::style::*;
 	use beet_core::prelude::*;
@@ -113,6 +114,7 @@ mod test {
 	use bevy::render::RenderApp;
 	use bevy::render::render_asset::RenderAssets;
 	use bevy::render::render_phase::ViewSortedRenderPhases;
+	use bevy::render::renderer::RenderDevice;
 	use bevy::render::texture::GpuImage;
 	use bevy::render::view::screenshot::Screenshot;
 	use bevy::shader::Shader;
@@ -531,6 +533,138 @@ mod test {
 				app.world_mut().entity_mut(subject).insert(scrolled(line));
 			}
 		}
+	}
+
+	/// `count` characters the face draws, from the `first`th, each two columns
+	/// wide, in a grid 29 columns wide.
+	fn wide_cells(first: usize, count: usize) -> CellGrid {
+		const ACROSS: usize = 14;
+		let rows = count.div_ceil(ACROSS) as u32;
+		let mut grid = CellGrid::new(UVec2::new(29, rows));
+		let glyph = |symbol: &str| BitmapFace::Fixed10x20.glyph(symbol);
+		let drawn = ('一'..)
+			.map(String::from)
+			.filter(|symbol| glyph(symbol) != glyph("🦀"));
+		for (index, symbol) in drawn.skip(first).take(count).enumerate() {
+			let position = UVec2::new(
+				(index % ACROSS) as u32 * 2,
+				(index / ACROSS) as u32,
+			);
+			let style = VisualStyle::default();
+			let cell = Cell::new(symbol, style, Entity::PLACEHOLDER);
+			grid.buffer_mut().set(position, cell);
+		}
+		grid
+	}
+
+	/// The pixels high the texture of the page's one face is.
+	fn face_height(app: &App) -> u32 {
+		app.sub_app(RenderApp)
+			.world()
+			.resource::<RenderAssets<GpuImage>>()
+			.iter()
+			.map(|(_, image)| image.texture_descriptor.clone())
+			.filter(|texture| texture.label == Some("surface_paint"))
+			.map(|texture| texture.size.height)
+			.max()
+			.unwrap()
+	}
+
+	/// A grid whose glyphs grow the texture of its face is drawn from the new
+	/// one, the cells that did not change with the rest.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn a_gpu_grows_the_texture_beneath_cells() {
+		let grid = wide_cells(0, 56);
+		let (mut app, surface, image, subject) = presented_cells(grid, 1.);
+		let count = frame_count(&app, surface);
+		step_until(&mut app, |app| frame_count(app, surface) > count);
+		let before = face_height(&app);
+		// the first row as it was
+		let count = frame_count(&app, surface);
+		app.world_mut()
+			.entity_mut(subject)
+			.insert(wide_cells(0, 224));
+		step_until(&mut app, |app| frame_count(app, surface) > count);
+		face_height(&app).xpect_greater_than(before);
+		let shown = read_back(&mut app, &image);
+		differences(&app, surface, &shown).xpect_empty();
+	}
+
+	/// Once the texture of a face has no room left another is begun, which a
+	/// line or a grid is drawn wholly from, and the one before is dropped.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn a_gpu_replaces_a_full_texture() {
+		let (mut app, surface, image, subject) =
+			presented_cells(wide_cells(0, 14), 1.);
+		// two lines of glyphs, 204 wide ones
+		app.sub_app_mut(RenderApp)
+			.insert_resource(FaceAtlases::new(40));
+		let mut textures = HashSet::new();
+		for step in 0..4 {
+			let count = frame_count(&app, surface);
+			// half of them those of the grid before
+			app.world_mut()
+				.entity_mut(subject)
+				.insert(wide_cells(step * 70, 140));
+			step_until(&mut app, |app| frame_count(app, surface) > count);
+			let shown = read_back(&mut app, &image);
+			differences(&app, surface, &shown).xpect_empty();
+			textures.extend(paint_textures(&app));
+		}
+		textures.len().xpect_greater_than(3);
+		// that from before the resource was replaced, the current one and the
+		// one the page's text was read from as it was begun
+		paint_textures(&app).len().xpect_less_or_equal_to(3);
+
+		// more than any texture has room for is drawn short of some, and what
+		// follows whole
+		for count in [420, 14] {
+			let frames = frame_count(&app, surface);
+			app.world_mut()
+				.entity_mut(subject)
+				.insert(wide_cells(0, count));
+			step_until(&mut app, |app| frame_count(app, surface) > frames);
+		}
+		let shown = read_back(&mut app, &image);
+		differences(&app, surface, &shown).xpect_empty();
+	}
+
+	/// A grid with more rows than a texture is drawn from those of it shown,
+	/// wherever it is scrolled to.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn a_gpu_paints_part_of_a_larger_grid() {
+		let (mut app, surface, image, subject) =
+			presented_cells(CellGrid::new(UVec2::ONE), 1.);
+		let rows = 1 + app
+			.world()
+			.resource::<RenderDevice>()
+			.limits()
+			.max_texture_dimension_2d;
+		app.world_mut()
+			.entity_mut(subject)
+			.insert(cells(UVec2::new(8, rows)));
+		let count = frame_count(&app, surface);
+		step_until(&mut app, |app| frame_count(app, surface) > count);
+		let shown = read_back(&mut app, &image);
+		differences(&app, surface, &shown).xpect_empty();
+
+		let scroller = app
+			.world_mut()
+			.query_filtered::<&ChildOf, With<Scroller>>()
+			.single(app.world())
+			.unwrap()
+			.parent();
+		let count = frame_count(&app, surface);
+		app.world_mut().entity_mut(scroller).insert(ScrollPosition {
+			offset: IVec2::new(0, 2009),
+			..default()
+		});
+		step_until(&mut app, |app| frame_count(app, surface) > count);
+		let shown = read_back(&mut app, &image);
+		differences(&app, surface, &shown).xpect_empty();
 	}
 
 	/// The texture of a face grows for glyphs not drawn before, wide, accented

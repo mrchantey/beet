@@ -1,6 +1,6 @@
-//! The render world's half of a surface a gpu paints: its [`DisplayList`]
-//! handed to Bevy's ui pipeline as extracted nodes, with no `bevy_ui` node
-//! behind any of them.
+//! The render world's half of a surface a gpu paints: its [`DisplayList`] as
+//! items of the phase Bevy's ui pipeline draws, all but its cells handed to
+//! that pipeline as extracted nodes, with no `bevy_ui` node behind any of them.
 //!
 //! - A [`Primitive::Rect`] and a [`Primitive::Ring`] are the pipeline's own
 //!   rounded box and border.
@@ -85,12 +85,14 @@ pub(crate) struct GpuPaint {
 /// entity, which goes with its surface and would leave the textures behind.
 struct ExtractedList {
 	render_entity: Entity,
-	/// The nodes drawing it, in paint order.
-	nodes: Vec<Entity>,
-	/// The textures the list draws, in paint order.
+	/// The [`ExtractedUiNode`]s drawing all but its cells, in paint order.
+	ui_nodes: Vec<Entity>,
+	/// The textures of its paths and pictures, in paint order.
 	textures: Vec<PaintTexture>,
 	/// The [`SheetNode`]s drawing its cells, in paint order.
-	sheets: Vec<Entity>,
+	sheet_nodes: Vec<Entity>,
+	/// The textures its glyphs are read from.
+	glyphs: HashSet<AssetId<Image>>,
 }
 
 /// A texture one primitive draws.
@@ -118,9 +120,34 @@ enum TextureSource {
 	},
 }
 
-/// The glyphs a gpu has a texture of, by their face.
-#[derive(Default, Resource)]
-pub(super) struct FaceAtlases(pub HashMap<BitmapFace, GlyphAtlas>);
+/// The glyphs a gpu has a texture of.
+#[derive(Resource)]
+pub(super) struct FaceAtlases {
+	/// The atlas each face's glyphs are added to.
+	current: HashMap<BitmapFace, GlyphAtlas>,
+	/// The textures of those that filled, each kept while a list reads it.
+	filled: Vec<AssetId<Image>>,
+	/// The most pixels high one is let grow.
+	max_height: u32,
+}
+
+impl Default for FaceAtlases {
+	fn default() -> Self { Self::new(GlyphAtlas::MAX_HEIGHT) }
+}
+
+impl FaceAtlases {
+	/// No glyphs, each atlas let grow `max_height` pixels high.
+	pub fn new(max_height: u32) -> Self {
+		Self {
+			current: default(),
+			filled: default(),
+			max_height,
+		}
+	}
+}
+
+/// An atlas with no room for a glyph.
+struct AtlasFull;
 
 /// The surfaces [`extract_lists`] reads of the main world.
 type ListedSurfaces = QueryState<(
@@ -200,7 +227,7 @@ impl GpuPaint {
 fn extract_lists(
 	mut main_world: ResMut<MainWorld>,
 	mut surfaces: Local<Option<ListedSurfaces>>,
-	mut nodes: ResMut<ExtractedUiNodes>,
+	mut ui_nodes: ResMut<ExtractedUiNodes>,
 	mut builder: NodeBuilder,
 	mut sheet_nodes: Query<&mut SheetNode>,
 	mut lists: Local<HashMap<MainEntity, ExtractedList>>,
@@ -224,28 +251,32 @@ fn extract_lists(
 		// draws them
 		let (mut textures_before, mut sheets_before) = before
 			.map(|before| {
-				remove_nodes(&mut nodes, before.nodes, &mut commands);
-				(before.textures, before.sheets)
+				remove_ui_nodes(&mut ui_nodes, before.ui_nodes, &mut commands);
+				(before.textures, before.sheet_nodes)
 			})
 			.unwrap_or_default();
 		let mut list = ExtractedList {
 			render_entity,
-			nodes: Vec::new(),
+			ui_nodes: Vec::new(),
 			textures: Vec::new(),
-			sheets: Vec::new(),
+			sheet_nodes: Vec::new(),
+			glyphs: default(),
 		};
-		let mut add_node = |z_order: f32, node: ExtractedUiNode| {
-			let entity = commands.spawn_empty().id();
+		let mut add_ui_node = |z_order: f32, node: ExtractedUiNode| {
+			if matches!(node.item, ExtractedUiItem::Glyphs { .. }) {
+				list.glyphs.insert(node.image);
+			}
+			let node_entity = commands.spawn_empty().id();
 			let node = ExtractedUiNode { z_order, ..node };
-			let extracted = core::iter::once((entity, node)).collect();
-			nodes
+			let extracted = core::iter::once((node_entity, node)).collect();
+			ui_nodes
 				.uinodes
-				.insert(node_key(entity), (render_entity, extracted));
-			list.nodes.push(entity);
+				.insert(node_key(node_entity), (render_entity, extracted));
+			list.ui_nodes.push(node_entity);
 		};
 		let surface =
 			IRect::from_corners(IVec2::ZERO, buffer.size().as_ivec2());
-		add_node(0., paper(surface, buffer.paper()));
+		add_ui_node(0., paper(surface, buffer.paper()));
 		let mut sheets = Vec::new();
 		for (index, paint) in buffer
 			.display_list()
@@ -261,7 +292,7 @@ fn extract_lists(
 						z_order,
 						bounds: paint.bounds,
 					};
-					sheets.push((place, sheet.clone()));
+					sheets.push((place, builder.fit_sheet(sheet, place)));
 				}
 				_ => {
 					if let Some(node) = builder.node(
@@ -270,7 +301,7 @@ fn extract_lists(
 						&mut textures_before,
 						&mut list.textures,
 					) {
-						add_node(z_order, node);
+						add_ui_node(z_order, node);
 					}
 				}
 			}
@@ -281,20 +312,26 @@ fn extract_lists(
 					.get(*entity)
 					.is_ok_and(|node| node.can_hold(&sheet))
 			});
-			let entity = match kept {
+			let node_entity = match kept {
 				Some(index) => sheets_before.remove(index),
 				None => commands.spawn_empty().id(),
 			};
-			match sheet_nodes.get_mut(entity) {
-				Ok(mut node) => builder.write_sheet(&mut node, sheet, place),
+			let glyphs = match sheet_nodes.get_mut(node_entity) {
+				Ok(mut node) => {
+					builder.write_sheet(&mut node, sheet, place);
+					node.glyphs()
+				}
 				Err(_) => {
 					let mut node =
 						SheetNode::new(&builder.device, &sheet, place);
 					builder.write_sheet(&mut node, sheet, place);
-					commands.entity(entity).insert(node);
+					let glyphs = node.glyphs();
+					commands.entity(node_entity).insert(node);
+					glyphs
 				}
-			}
-			list.sheets.push(entity);
+			};
+			list.sheet_nodes.push(node_entity);
+			list.glyphs.insert(glyphs);
 		}
 		builder.remove(textures_before);
 		for sheet in sheets_before {
@@ -306,15 +343,18 @@ fn extract_lists(
 		});
 	}
 	for list in gone.into_values() {
-		remove_nodes(&mut nodes, list.nodes, &mut commands);
+		remove_ui_nodes(&mut ui_nodes, list.ui_nodes, &mut commands);
 		builder.remove(list.textures);
-		for sheet in list.sheets {
-			commands.entity(sheet).despawn();
+		for sheet_node in list.sheet_nodes {
+			commands.entity(sheet_node).despawn();
 		}
 		if let Ok(mut render_entity) = commands.get_entity(list.render_entity) {
 			render_entity.try_remove::<GpuPaint>();
 		}
 	}
+	builder.remove_filled(|image| {
+		lists.values().any(|list| list.glyphs.contains(&image))
+	});
 }
 
 /// The key `node` is extracted under, where `bevy_ui` keeps a node by its
@@ -332,13 +372,13 @@ pub(super) fn node_key(node: Entity) -> MainEntity {
 }
 
 /// Forget the nodes `removed`.
-fn remove_nodes(
-	nodes: &mut ExtractedUiNodes,
+fn remove_ui_nodes(
+	ui_nodes: &mut ExtractedUiNodes,
 	removed: Vec<Entity>,
 	commands: &mut Commands,
 ) {
 	for node in removed {
-		nodes.uinodes.remove(&node_key(node));
+		ui_nodes.uinodes.remove(&node_key(node));
 		commands.entity(node).despawn();
 	}
 }
@@ -374,8 +414,8 @@ struct NodeBuilder<'w, 's> {
 
 impl NodeBuilder<'_, '_> {
 	/// The node drawing `paint` on a `surface` that large, or `None` for a
-	/// frame of no pixels or a line of blanks, its texture taken from those of `before` or made,
-	/// and added to `textures`.
+	/// frame of no pixels or a line of blanks, its texture taken from those of
+	/// `before` or made, and added to `textures`.
 	fn node(
 		&mut self,
 		paint: &Paint,
@@ -459,11 +499,7 @@ impl NodeBuilder<'_, '_> {
 			Primitive::Image { rect, frame } => {
 				// a frame at its own size is uploaded as it is
 				let part = part(match frame.size() == rect.size().as_uvec2() {
-					true => self
-						.device
-						.limits()
-						.max_texture_dimension_2d
-						.xmap(UVec2::splat),
+					true => UVec2::splat(self.max_texture_size()),
 					false => surface,
 				});
 				let source = TextureSource::Picture {
@@ -550,11 +586,17 @@ impl NodeBuilder<'_, '_> {
 	) -> Option<ExtractedUiNode> {
 		let advance = face.cell_size().x as f32;
 		let color = LinearRgba::from_u8_array(color.0);
-		let glyphs = text_ext::place_chars(text)
-			.filter_map(|(ch, column, columns)| {
-				let place = self.place_char(face, ch, columns)?;
-				let rect = place.as_rect();
-				let start = Vec2::new(column as f32 * advance, 0.);
+		let symbols = text_ext::place_symbols(text).collect::<Vec<_>>();
+		let (image, places) = self.place_symbols(
+			face,
+			symbols.iter().map(|(symbol, ..)| Some(symbol)),
+		);
+		let glyphs = symbols
+			.iter()
+			.zip(places)
+			.filter_map(|((_, column, _), place)| {
+				let rect = place?.as_rect();
+				let start = Vec2::new(*column as f32 * advance, 0.);
 				ExtractedGlyph {
 					color,
 					translation: start + rect.size() / 2.,
@@ -563,7 +605,6 @@ impl NodeBuilder<'_, '_> {
 				.xsome()
 			})
 			.collect::<Vec<_>>();
-		let image = self.faces.0.get(&face)?.image;
 		if glyphs.is_empty() {
 			return None;
 		}
@@ -581,6 +622,21 @@ impl NodeBuilder<'_, '_> {
 		.xsome()
 	}
 
+	/// The largest side of a texture the gpu can make.
+	fn max_texture_size(&self) -> u32 {
+		self.device.limits().max_texture_dimension_2d
+	}
+
+	/// `sheet`, or where it has more cells than a texture can, those of it
+	/// shown at `place`.
+	fn fit_sheet(&self, sheet: &CellSheet, place: SheetPlace) -> CellSheet {
+		let max_size = self.max_texture_size();
+		match sheet.size().max_element() <= max_size {
+			true => sheet.clone(),
+			false => sheet.part(sheet.covering(place.bounds)),
+		}
+	}
+
 	/// Hold `sheet` in `node`, its cells written where they changed, shown at
 	/// `place`.
 	fn write_sheet(
@@ -589,33 +645,74 @@ impl NodeBuilder<'_, '_> {
 		sheet: CellSheet,
 		place: SheetPlace,
 	) {
-		let (device, queue) = (self.device.clone(), self.queue.clone());
 		let face = sheet.face();
-		node.write(&device, &queue, sheet, place, |cell| {
-			self.place_char(face, cell.symbol, cell.columns as u32)
-		});
+		let current = self.atlas(face).image;
+		let mut changed = node.changed(&sheet, current);
+		let (mut glyphs, mut places) =
+			self.place_symbols(face, sheet_symbols(&sheet, &changed));
+		if glyphs != current {
+			// the cells that did not change are read from the new texture too
+			changed = vec![sheet.whole()];
+			(glyphs, places) =
+				self.place_symbols(face, sheet_symbols(&sheet, &changed));
+		}
+		node.write(
+			&self.device,
+			&self.queue,
+			sheet,
+			place,
+			changed,
+			places,
+			glyphs,
+		);
 	}
 
-	/// Where `ch` drawn over `columns` columns is in the texture of `face`,
-	/// added to it if it is not, or `None` for a blank.
-	fn place_char(
+	/// The texture of `face` holding each of `symbols`, and where each is,
+	/// `None` for a blank.
+	///
+	/// They are in one texture whatever it held: where they do not all fit
+	/// beside the others another is begun, and a symbol that one has no room
+	/// for either is not drawn.
+	fn place_symbols<'a>(
 		&mut self,
 		face: BitmapFace,
-		ch: char,
-		columns: u32,
-	) -> Option<URect> {
-		if !self.faces.0.contains_key(&face) {
-			let atlas = GlyphAtlas::new(face);
-			self.create_as(atlas.image, atlas.size());
-			self.faces.0.insert(face, atlas);
-		}
-		let atlas = self.faces.0.get_mut(&face)?;
-		let glyph = match atlas.find(ch, columns) {
-			Ok(place) => return place,
+		symbols: impl Clone + Iterator<Item = Option<&'a SmolStr>>,
+	) -> (AssetId<Image>, Vec<Option<URect>>) {
+		let places = symbols
+			.clone()
+			.map(|symbol| {
+				symbol
+					.map(|symbol| self.place_symbol(face, symbol))
+					.transpose()
+					.map(Option::flatten)
+			})
+			.collect::<Result<_, _>>();
+		let places = places.unwrap_or_else(|AtlasFull| {
+			let filled = self.faces.current.remove(&face);
+			self.faces.filled.extend(filled.map(|atlas| atlas.image));
+			symbols
+				.map(|symbol| {
+					self.place_symbol(face, symbol?).unwrap_or_default()
+				})
+				.collect()
+		});
+		(self.atlas(face).image, places)
+	}
+
+	/// Where `symbol` is in the texture of `face`, added to it if it is not, or
+	/// `None` for a blank.
+	fn place_symbol(
+		&mut self,
+		face: BitmapFace,
+		symbol: &SmolStr,
+	) -> Result<Option<URect>, AtlasFull> {
+		let atlas = self.atlas(face);
+		let glyph = match atlas.find(symbol) {
+			Ok(place) => return Ok(place),
 			Err(glyph) => glyph,
 		};
 		let image = atlas.image;
-		let (place, op) = atlas.place(glyph);
+		let (place, op) = atlas.place(glyph.clone()).ok_or(AtlasFull)?;
 		match op {
 			AtlasOp::Keep => {}
 			AtlasOp::Write => self.write_glyph(image, &glyph, place),
@@ -623,7 +720,7 @@ impl NodeBuilder<'_, '_> {
 				let size = atlas.size();
 				let glyphs = atlas
 					.glyphs()
-					.map(|(glyph, place)| (*glyph, place))
+					.map(|(glyph, place)| (glyph.clone(), place))
 					.collect::<Vec<_>>();
 				self.create_as(image, size);
 				for (glyph, place) in glyphs {
@@ -631,7 +728,29 @@ impl NodeBuilder<'_, '_> {
 				}
 			}
 		}
-		Some(place)
+		Ok(Some(place))
+	}
+
+	/// The atlas the glyphs of `face` are added to, begun if there is none.
+	fn atlas(&mut self, face: BitmapFace) -> &mut GlyphAtlas {
+		if !self.faces.current.contains_key(&face) {
+			let max_height = self.faces.max_height.min(self.max_texture_size());
+			let atlas = GlyphAtlas::new(face, max_height);
+			self.create_as(atlas.image, atlas.size());
+			self.faces.current.insert(face, atlas);
+		}
+		self.faces.current.get_mut(&face).unwrap()
+	}
+
+	/// Drop the textures of filled atlases no list reads any more.
+	fn remove_filled(&mut self, is_read: impl Fn(AssetId<Image>) -> bool) {
+		let filled = core::mem::take(&mut self.faces.filled);
+		let (read, unread) =
+			filled.into_iter().partition::<Vec<_>, _>(|id| is_read(*id));
+		self.faces.filled = read;
+		for image in unread {
+			self.remove_image(image);
+		}
 	}
 
 	/// Write `glyph` at its `place` in the texture `image`, inked in white.
@@ -706,9 +825,14 @@ impl NodeBuilder<'_, '_> {
 	/// Drop `textures`, which nothing draws any more.
 	fn remove(&mut self, textures: Vec<PaintTexture>) {
 		for texture in textures {
-			self.images.remove(texture.image);
-			self.bind_groups.values.remove(&texture.image);
+			self.remove_image(texture.image);
 		}
+	}
+
+	/// Drop the texture `image`.
+	fn remove_image(&mut self, image: AssetId<Image>) {
+		self.images.remove(image);
+		self.bind_groups.values.remove(&image);
 	}
 }
 
@@ -815,6 +939,17 @@ impl TextureSource {
 			}
 		}
 	}
+}
+
+/// The symbol of each cell of `regions` of `sheet`.
+fn sheet_symbols<'a>(
+	sheet: &'a CellSheet,
+	regions: &'a [URect],
+) -> impl Clone + Iterator<Item = Option<&'a SmolStr>> {
+	regions
+		.iter()
+		.flat_map(|region| sheet.rows_of(*region).flatten())
+		.map(|cell| cell.symbol.as_ref())
 }
 
 /// What lies beneath every box.

@@ -234,8 +234,8 @@ impl<'a> Canvas<'a> {
 	) {
 		let multiple = multiple.max(1) as i32;
 		let advance = face.cell_size().x as i32 * multiple;
-		for (ch, column, columns) in text_ext::place_chars(text) {
-			let Some(glyph) = face.glyph(ch, columns) else {
+		for (symbol, column, _) in text_ext::place_symbols(text) {
+			let Some(glyph) = face.glyph(&symbol) else {
 				continue;
 			};
 			let corner = origin + IVec2::new(column as i32 * advance, 0);
@@ -259,29 +259,17 @@ impl<'a> Canvas<'a> {
 			return;
 		}
 		// each run of ink along a line of the glyph is one rectangle
-		let first = (shown.min - corner) / multiple;
-		let last = (shown.max - corner - IVec2::ONE) / multiple;
-		for y in first.y..=last.y {
-			let inks = |x: i32| glyph.inks(x as u32, y as u32);
-			let mut x = first.x;
-			while x <= last.x {
-				if !inks(x) {
-					x += 1;
-					continue;
-				}
-				let start = x;
-				while x <= last.x && inks(x) {
-					x += 1;
-				}
-				let run = IRect::new(start, y, x, y + 1);
-				self.fill(
-					IRect::from_corners(
-						corner + run.min * multiple,
-						corner + run.max * multiple,
-					)
-					.intersect(shown),
-					color,
+		let first = (shown.min.y - corner.y) / multiple;
+		let last = (shown.max.y - corner.y - 1) / multiple;
+		for y in first..=last {
+			for run in glyph.runs(y as u32) {
+				let run =
+					IRect::new(run.start as i32, y, run.end as i32, y + 1);
+				let rect = IRect::from_corners(
+					corner + run.min * multiple,
+					corner + run.max * multiple,
 				);
+				self.fill(rect.intersect(shown), color);
 			}
 		}
 	}
@@ -290,10 +278,7 @@ impl<'a> Canvas<'a> {
 	fn cells(&mut self, region: IRect, sheet: &CellSheet) {
 		let shown = sheet.covering(region);
 		let (face, multiple) = (sheet.face(), sheet.multiple() as i32);
-		for (y, row) in (shown.min.y..shown.max.y)
-			.zip(sheet.rows().skip(shown.min.y as usize))
-		{
-			let row = &row[shown.min.x as usize..shown.max.x as usize];
+		for (y, row) in (shown.min.y..).zip(sheet.rows_of(shown)) {
 			let rect = |start: u32, end: u32| {
 				sheet.rect(URect::new(start, y, end, y + 1))
 			};
@@ -315,8 +300,8 @@ impl<'a> Canvas<'a> {
 			for (x, cell) in (shown.min.x..).zip(row) {
 				let place = rect(x, x + 1);
 				let region = place.intersect(region);
-				for line in cell.drawn_rows(face) {
-					let top = place.min.y + line as i32 * multiple;
+				for row in face.drawn_rows(cell.lines) {
+					let top = place.min.y + row as i32 * multiple;
 					self.fill(
 						IRect {
 							min: IVec2::new(place.min.x, top),
@@ -326,7 +311,11 @@ impl<'a> Canvas<'a> {
 						cell.line_color,
 					);
 				}
-				if let Some(glyph) = cell.glyph(face) {
+				let glyph = cell
+					.symbol
+					.as_deref()
+					.and_then(|symbol| face.glyph(symbol));
+				if let Some(glyph) = glyph {
 					let before = cell.column as i32 * place.width();
 					let corner = place.min - IVec2::new(before, 0);
 					self.glyph(region, corner, &glyph, multiple, cell.ink);

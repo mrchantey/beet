@@ -677,6 +677,35 @@ mod test {
 			OK
 		}
 
+		/// Show the [`terminal`] of `size` at `line` where the page's grid was.
+		async fn show_terminal(&self, size: UVec2, line: u32) -> Result {
+			self.input(move |world, _| {
+				let grid = world
+					.query_filtered::<Entity, With<CellGrid>>()
+					.single(world)
+					.unwrap();
+				world.entity_mut(grid).insert(terminal(size, line));
+			})
+			.await;
+			let surface = self.surface;
+			self.until("listed its terminal", move |world| {
+				let first = terminal(size, line).buffer().cells()[0].clone();
+				world
+					.get::<PixelBuffer>(surface)?
+					.display_list()?
+					.paints()
+					.find_map(|paint| match &paint.primitive {
+						Primitive::Cells(sheet) if sheet.size() == size => {
+							sheet.rows().next()?.first()
+						}
+						_ => None,
+					})
+					.filter(|cell| cell.symbol == first.symbol)
+					.map(|_| ())
+			})
+			.await
+		}
+
 		async fn drive(mut self) -> Result<Observed> {
 			let mut observed = Observed::default();
 			let surface = self.surface;
@@ -801,6 +830,17 @@ mod test {
 			.await?;
 			observed.shown.push(self.shows_painted().await?);
 
+			// a terminal of either size, then scrolled a line, its cursor gone
+			for (size, line) in [
+				(UVec2::new(80, 24), 0),
+				(UVec2::new(80, 24), 1),
+				(UVec2::new(160, 50), 0),
+				(UVec2::new(160, 50), 1),
+			] {
+				self.show_terminal(size, line).await?;
+				observed.shown.push(self.shows_painted().await?);
+			}
+
 			// rest
 			let counts = move |world: &mut World| {
 				(
@@ -834,7 +874,7 @@ mod test {
 		/// what it listed throughout, and drew nothing at rest.
 		fn assert_shown(&self) {
 			self.listed_as_png.clone().xpect_eq(vec![true; 4]);
-			self.shown.clone().xpect_eq(vec![true; 7]);
+			self.shown.clone().xpect_eq(vec![true; 11]);
 			self.typed.xpect_eq("seedz");
 			self.scrolled.xpect_greater_than(0);
 			self.idle.1.xpect_eq(0);
@@ -959,20 +999,39 @@ mod test {
 			.to_rgba()
 	}
 
-	/// Shows a few cells of a terminal's in `entity`, their subject its child.
-	fn show_cells(entity: &mut EntityWorldMut) {
-		let view = entity.id();
+	/// A terminal `size` large, scrolled to `line`, its cursor shown until it
+	/// is scrolled: words, a line drawn, a wide character and one with a mark,
+	/// each in colors of its own.
+	fn terminal(size: UVec2, line: u32) -> CellGrid {
+		const SYMBOLS: [&str; 11] =
+			["$", " ", "b", "e", "e", "t", " ", "├", "中", "", "e\u{301}"];
 		let mut grid =
-			CellGrid::new(UVec2::new(12, 2)).with_cursor(Some(UVec2::ONE));
-		for (index, ch) in (0..).zip("$ beet ├中".chars()) {
+			CellGrid::new(size).with_cursor((line == 0).then_some(UVec2::ONE));
+		for index in 0..size.element_product() {
+			let position = UVec2::new(index % size.x, index / size.x);
+			let row = position.y + line;
+			let symbol =
+				SYMBOLS[(position.x + row * 3) as usize % SYMBOLS.len()];
+			// the second half of the wide one before it
+			if symbol.is_empty() && position.x > 0 {
+				continue;
+			}
+			let shade = |step: u32| ((position.x + row) * step % 256) as u8;
 			let style = VisualStyle {
-				foreground: Some(Color::srgb_u8(200, index as u8 * 25, 90)),
-				background: Some(Color::srgb_u8(20, 40, index as u8 * 20)),
+				foreground: Some(Color::srgb_u8(200, shade(25), 90)),
+				background: Some(Color::srgb_u8(20, 40, shade(20))),
 				..default()
 			};
-			let cell = Cell::new(ch.to_string(), style, view);
-			grid.buffer_mut().set(UVec2::new(index, 0), cell);
+			let cell = Cell::new(symbol, style, Entity::PLACEHOLDER);
+			grid.buffer_mut().set(position, cell);
 		}
+		grid
+	}
+
+	/// Shows a small terminal in `entity`, its subject its child.
+	fn show_cells(entity: &mut EntityWorldMut) {
+		let view = entity.id();
+		let grid = terminal(UVec2::new(12, 2), 0);
 		entity.world_scope(|world| {
 			let subject = world.spawn((grid, ChildOf(view))).id();
 			let shown = <SubjectRef as Relationship>::from(subject);
