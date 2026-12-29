@@ -326,6 +326,37 @@ fn acts_from_the_page_around_its_panes() {
 		.xpect_eq(Some(focused));
 }
 
+/// The one pane of a page is focused by an arrow, any of them, as the page
+/// opens and from its menu.
+///
+/// REGRESSION: an arrow only ever went to the pane beside, so one found again
+/// on the next launch was out of the keyboard's reach.
+#[beet_core::test]
+fn a_pane_alone_is_reached_by_an_arrow() {
+	let mut desk = Desk::new();
+	let host = desk.host.host;
+	desk.open(
+		host,
+		r#"
+<div>
+	<nav {PaneMenu}><button>open</button></nav>
+	<Panes bx:token:height=ViewportHeight(50.0)>
+		<Pane title="echo"><PaneBody><EchoView {View{subject:"echo"}}/></PaneBody></Pane>
+	</Panes>
+</div>"#,
+	);
+	let echo = desk.echo;
+	let view = desk.view(host, echo);
+	arrangement(&mut desk, host).xpect_eq("echo");
+	desk.chord(host, ALT, KeyCode::ArrowRight);
+	desk.focused(host).xpect_eq(Some(view));
+	desk.holder_of(echo).xpect_eq(Some(view));
+	desk.chord(host, ALT, KeyCode::KeyO);
+	(desk.focused(host) == Some(view)).xpect_false();
+	desk.chord(host, ALT, KeyCode::ArrowUp);
+	desk.focused(host).xpect_eq(Some(view));
+}
+
 /// A pane whose subject goes keeps its user, whose next `Tab` is at what the
 /// pane then offers.
 #[beet_core::test]
