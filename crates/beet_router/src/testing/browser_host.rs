@@ -419,19 +419,45 @@ impl BrowserHost {
 		.await
 	}
 
-	/// Wait for the script expression `expr` to hold in the tab.
+	/// Wait until the script `expr` answers true, one asked between two
+	/// documents asked again.
 	pub async fn wait_until(&self, expr: &str) {
 		let held = Self::poll_work(async || {
-			Ok(match self.evaluate(expr).await?.as_bool()? {
+			match self.holds(expr).await {
 				true => ControlFlow::Break(()),
 				false => ControlFlow::Continue(()),
-			})
+			}
+			.xok()
 		})
 		.await;
 		if let Err(err) = held {
-			let shown = self.text().await;
-			panic!("`{expr}` never held: {err}\nthe page: {shown}");
+			panic!("`{expr}` never held: {err}\n{}", self.text().await);
 		}
+	}
+
+	/// Click the page's link to `path`, as its own script would.
+	pub async fn follow(&self, path: &str) {
+		self.evaluate(&format!(
+			"(() => {{ const link = document.querySelector('a[href=\"{path}\"]'); \
+			 link?.click(); return !!link; }})()"
+		))
+		.await
+		.unwrap()
+		.xpect_eq(Value::Bool(true));
+	}
+
+	/// The `Content-Security-Policy` the tab's page is answered with, empty
+	/// where it carries none.
+	pub async fn page_policy(&self) -> String {
+		self.evaluate(
+			"fetch(location.pathname, { headers: { accept: 'text/html' } })\
+			 .then((page) => page.headers.get('content-security-policy') ?? '')",
+		)
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.to_string()
 	}
 
 	/// Wait for the DOM host to paint `path`, returning the line it logged

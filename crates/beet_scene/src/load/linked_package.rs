@@ -405,6 +405,20 @@ impl LinkedPackage {
 		PackageAddress::parse(&format!("@{did}/{name}"))
 	}
 
+	/// The package meta `T` of the package `document` is of, `None` where it
+	/// holds none, with the document's path there.
+	///
+	/// ## Errors
+	/// Errors as [`locate`](Self::locate) does, and when its `T` does not read.
+	pub fn package_meta_of<T: LexiconDef + serde::de::DeserializeOwned>(
+		&self,
+		document: &DocPath,
+	) -> Result<(FwdPath, Option<T>)> {
+		let (owner, local) = self.locate(document)?;
+		let (path, _) = owner.package().scene(&local)?;
+		(path, owner.package().body().try_get::<T>()?).xok()
+	}
+
 	/// The package `document` is of and its path there: this package's
 	/// own, else, through a dependency's prefix, the file the name after it
 	/// is exported from, in that dependency, an extension left off

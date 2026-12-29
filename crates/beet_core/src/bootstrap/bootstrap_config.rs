@@ -108,6 +108,11 @@ pub struct BootstrapConfig {
 	/// the tab a page of it boots routes its own urls and roots its links
 	/// there, as its server did.
 	pub url_mount: Option<SmolStr>,
+	/// The hosts the page this launch boots in may fetch from, comma
+	/// separated, as the `Content-Security-Policy` it was served under names
+	/// them, empty for its own origin alone: a tab keeps that policy whatever
+	/// its own copy of the package says. Unset where no policy bounds the page.
+	pub page_policy: Option<SmolStr>,
 	/// Which declared servers boot.
 	pub server: Option<ServerFilter>,
 	/// The opening route a freshly-opened tui/ssh surface navigates to.
@@ -152,6 +157,7 @@ impl Default for BootstrapConfig {
 			watch: false,
 			source_origin: false,
 			url_mount: None,
+			page_policy: None,
 			server: None,
 			path: None,
 			host: None,
@@ -574,6 +580,7 @@ impl BootstrapConfig {
 		push("package_cid", shown(self.package_cid.as_ref()));
 		push("replica", shown(self.replica.as_ref()));
 		push("url_mount", shown(self.url_mount.as_ref()));
+		push("page_policy", shown(self.page_policy.as_ref()));
 		push("server", shown(self.server.as_ref()));
 		push("path", shown(self.path.as_ref()));
 		push("host", shown(self.host.as_ref()));
@@ -632,8 +639,8 @@ impl BootstrapConfig {
 	/// selection, the opening path) is visible on argv, ambient service config
 	/// (the bind address, the ports, the stage) rides env.
 	///
-	/// The dev-harness fields (`entry`, `watch`, `source_origin`, `url_mount`, `tls_dir`,
-	/// `headless`, `screenshot*`) belong to neither deploy channel and
+	/// The dev-harness fields (`entry`, `watch`, `source_origin`, `url_mount`,
+	/// `page_policy`, `tls_dir`, `headless`, `screenshot*`) belong to neither deploy channel and
 	/// are dropped: a deploy has no use for them, and a deployed process probes
 	/// its package store for the entry rather than being told.
 	pub fn split_channels(self) -> (Self, Self) {
@@ -833,6 +840,7 @@ mod test {
 			watch: true,
 			source_origin: true,
 			url_mount: Some("/@beetmania.beet.org".into()),
+			page_policy: Some("example.org,*.example.com:8443".into()),
 			server: Some(ServerFilter::new("http,ssh")),
 			path: Some("/docs".into()),
 			host: Some("0.0.0.0".parse().unwrap()),
@@ -869,6 +877,21 @@ mod test {
 				.map(|(_, value)| value.clone())
 		};
 		BootstrapConfig::parse(&default(), &lookup)
+			.unwrap()
+			.xpect_eq(config);
+	}
+
+	/// A page allowed its own origin alone says so, where one no policy bounds
+	/// says nothing.
+	#[crate::test]
+	fn an_empty_page_policy_is_said() {
+		let config = BootstrapConfig {
+			page_policy: Some("".into()),
+			..default()
+		};
+		let argv = BootstrapConfig::script_argv(&config.to_script("").unwrap());
+		argv.clone().xpect_eq(vec![SmolStr::from("--page-policy=")]);
+		BootstrapConfig::parse(&CliArgs::parse_tokens(argv).params, &|_| None)
 			.unwrap()
 			.xpect_eq(config);
 	}

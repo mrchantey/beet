@@ -154,6 +154,7 @@ async fn start_dom(entity: AsyncEntity) -> Result<Option<Entity>> {
 			world
 				.spawn((
 					DomHost::bundle(),
+					LoadedPolicy::of_launch(BootstrapConfig::get())?,
 					OnSpawn::insert_option(url_theme),
 					// whoever is at the tab runs the runtime in it
 					SurfaceCaller(Caller::Package),

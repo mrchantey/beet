@@ -97,7 +97,9 @@ pub enum TunnelDecision {
 /// hosts
 /// 	.decide(&ask("www.example.org", 80))
 /// 	.await
-/// 	.xpect_eq(TunnelDecision::Refuse("port 80 is not allowed".into()));
+/// 	.xpect_eq(TunnelDecision::Refuse(
+/// 		"port 80 of host www.example.org is not allowed".into(),
+/// 	));
 /// # });
 /// ```
 impl TunnelDecider for AllowedHosts {
@@ -111,7 +113,11 @@ impl TunnelDecider for AllowedHosts {
 			.any(|rule| rule.host().matches(ask.host()));
 		TunnelDecision::Refuse(
 			match is_named {
-				true => format!("port {} is not allowed", ask.port()),
+				true => format!(
+					"port {} of host {} is not allowed",
+					ask.port(),
+					ask.host()
+				),
 				false => format!("host {} is not allowed", ask.host()),
 			}
 			.into(),
@@ -205,12 +211,15 @@ mod test {
 			.decide(&ask("example.org", 8443))
 			.await
 			.xpect_eq(TunnelDecision::Allow);
-		hosts
-			.decide(&ask("example.org", 443))
-			.await
-			.xpect_eq(TunnelDecision::Refuse("port 443 is not allowed".into()));
+		hosts.decide(&ask("example.org", 443)).await.xpect_eq(
+			TunnelDecision::Refuse(
+				"port 443 of host example.org is not allowed".into(),
+			),
+		);
 		hosts.decide(&ask("example.net", 8443)).await.xpect_eq(
-			TunnelDecision::Refuse("port 8443 is not allowed".into()),
+			TunnelDecision::Refuse(
+				"port 8443 of host example.net is not allowed".into(),
+			),
 		);
 	}
 }

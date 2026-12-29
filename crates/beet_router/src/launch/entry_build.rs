@@ -960,6 +960,24 @@ pub(crate) mod test_package {
 		(store, linked)
 	}
 
+	/// `text` kept as an edit of the document at `path` in the package linked at
+	/// `root`: the patches an edit made as text needs over its compiled scene,
+	/// then the package reloaded, off its records and compiled again.
+	pub async fn edit(world: &mut World, root: Entity, path: &str, text: &str) {
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let parsers = DocParsers::of(world);
+		let body = parsers.body(&MediaBytes::new_bsx(text)).unwrap();
+		let path = FwdPath::new(path).unwrap();
+		world
+			.run_async_local_then(async move |world| {
+				linked.write_patches(&parsers, &path, &body).await?;
+				LinkedPackage::reload(&world, root, false).await?;
+				LinkedPackage::reload(&world, root, true).await
+			})
+			.await
+			.unwrap();
+	}
+
 	/// The `main.bsx` entry of `store` compiled, loaded inert and settled,
 	/// as a launch loads it, answering its root.
 	pub async fn load(world: &mut World, store: &BlobStore) -> Entity {

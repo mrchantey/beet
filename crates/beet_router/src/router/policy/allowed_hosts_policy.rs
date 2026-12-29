@@ -11,12 +11,13 @@ use beet_net::prelude::*;
 /// The router's own [`AllowedHosts`], with every one declared beneath it
 /// ([`AllowedHostsQuery`]), are the limit: a page served needing a host they
 /// lack refuses the compile, naming what needs it, so the site's author sees
-/// every host its pages reach. They are the hosts a gateway in front of the
+/// every host its pages reach, and one no compile saw is never answered with
+/// it. They are the hosts a gateway in front of the
 /// page's device enforces too, and may be a document both the site and a
 /// device's declaration include, so one file names them.
 ///
 /// The policy bounds where a page fetches, never which script it runs: its
-/// one `default-src` names the page's own origin and each declared host over
+/// one `default-src` names the page's own origin and each host it reaches over
 /// `https:`, a port other than `443` written out, and keeps inline script,
 /// `eval`, wasm and `data:` or `blob:` urls allowed. A top-level navigation
 /// is governed by no policy, so the policy is trusted only inside a gateway
@@ -51,7 +52,11 @@ pub async fn AllowedHostsPolicy(
 	let route = caller.id();
 	let reach = caller
 		.world()
-		.with(move |world: &mut World| PagePolicy::of(world, route))
+		.with(move |world: &mut World| {
+			world.with_state::<PagePolicyQuery, _>(|policies| {
+				policies.get(route)
+			})
+		})
 		.await?;
 	if let Some(reach) = reach {
 		headers.set::<header::ContentSecurityPolicy>(reach.policy());

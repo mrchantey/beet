@@ -338,7 +338,7 @@ impl CompiledDocument {
 		let mut instances = Vec::new();
 		let mut references = Vec::new();
 		let keys = EntityKeys::new(body.entities.keys().cloned());
-		let held = SceneMetaHoist::held(&body);
+		let in_templates = SceneMetaHoist::in_templates(&body);
 		for (key, entity) in body.entities.iter_mut() {
 			Self::resolve_entity(
 				&registry,
@@ -348,7 +348,7 @@ impl CompiledDocument {
 				path,
 				key,
 				entity,
-				held.contains(key),
+				in_templates.contains(key),
 				&mut imports,
 				&mut instances,
 				&mut references,
@@ -504,7 +504,7 @@ impl CompiledDocument {
 		body: &SceneBody,
 	) -> core::result::Result<(), (EntityKey, BevyError)> {
 		let at_root = |err: BevyError| (EntityKey::ROOT, err);
-		let held = SceneMetaHoist::held(body);
+		let in_templates = SceneMetaHoist::in_templates(body);
 		let parents = SceneMetaHoist::parents(body);
 		let records =
 			SceneMetaHoist::components::<Record>(registry, def_ids, body)
@@ -541,14 +541,15 @@ impl CompiledDocument {
 			.iter()
 			.filter(|(key, record)| {
 				record.is_inline()
-					&& held.contains(*key)
+					&& in_templates.contains(*key)
 					&& above(key).any(|key| lists.contains_key(key))
 			})
 			.map(|(key, _)| key);
 		let bound = fields
 			.iter()
 			.filter(|(key, field)| {
-				field.record == RecordPath::Ancestor && held.contains(key)
+				field.record == RecordPath::Ancestor
+					&& in_templates.contains(key)
 			})
 			// a list's binding reads as its generator does, never itself
 			.filter_map(|(key, _)| match binds_items(key) {
@@ -587,7 +588,7 @@ impl CompiledDocument {
 		def_ids: &DefIds,
 		body: &SceneBody,
 	) -> Result<Vec<(EntityKey, FieldPath)>> {
-		let held = SceneMetaHoist::held(body);
+		let in_templates = SceneMetaHoist::in_templates(body);
 		let fields =
 			SceneMetaHoist::components::<FieldRef>(registry, def_ids, body)?
 				.into_iter()
@@ -601,7 +602,7 @@ impl CompiledDocument {
 		.map(|(key, source)| (key, source.field_path));
 		fields
 			.chain(sources)
-			.filter(|(key, _)| !held.contains(key))
+			.filter(|(key, _)| !in_templates.contains(key))
 			.collect::<Vec<_>>()
 			.xok()
 	}
@@ -641,7 +642,7 @@ impl CompiledDocument {
 		path: &FwdPath,
 		key: &EntityKey,
 		entity: &mut EntityBody,
-		held: bool,
+		in_template: bool,
 		imports: &mut Imports,
 		instances: &mut Vec<BodyInstance>,
 		references: &mut Vec<(DocPath, FwdPath)>,
@@ -691,7 +692,7 @@ impl CompiledDocument {
 				imports.insert(resolved, ImportEdge {
 					kind: edge,
 					instance: is_instance,
-					rendered: is_instance && !held,
+					rendered: is_instance && !in_template,
 					held: holds,
 				});
 				Ok(())

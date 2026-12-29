@@ -225,7 +225,12 @@ impl Plugin for RouterPlugin {
 					// the island route, declared once at a router's root, and the
 					// live region of a page it answers
 					ServerIslands,
-				)>();
+				)>()
+				// what each loads from elsewhere, so a page holding it is
+				// allowed it
+				.register_type_data::<FolderIndex, ReflectReachesHosts>()
+				.register_type_data::<FrontmatterHeader, ReflectReachesHosts>()
+				.register_type_data::<YouTubeEmbed, ReflectReachesHosts>();
 			// `<RoutesFolder src=".."/>`: its pages read off the package record's
 			// metadata as it lands, and again as its package is linked again
 			app.register_type::<RoutesFolder>()

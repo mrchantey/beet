@@ -846,3 +846,94 @@ async fn other_links_keep_the_browser_behavior() {
 	host.location().await.xpect_eq("/about");
 	host.close().await;
 }
+
+/// Where a site has an editor and no service worker, its server answers a page
+/// without the edits its reader's browser holds, so the page's policy lacks a
+/// host an edit added: the tab says so and holds to the policy it was served
+/// with, having the browser load another page needing that host, which the
+/// server allows it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
+async fn an_edited_page_keeps_the_policy_it_was_served_with() {
+	const PLAIN: &str = "scene_editor/pages/plain.bsx";
+	const EDITED: &str = "https://a.example.org";
+	const MARKED: &str = "globalThis.followedInPlace === true";
+	let memory =
+		ExampleStore::seeded(ENTRY_DIR, &[SEEDED, RUNTIME].concat()).await;
+	let store = BlobStore::new(memory.clone());
+	let edit = async |path: &str, old: &str, new: &str| {
+		let path = FwdPath::new(path).unwrap();
+		let text = store.get(&path).await.unwrap();
+		let text = std::str::from_utf8(&text).unwrap();
+		text.matches(old).count().xpect_eq(1);
+		store.insert(&path, text.replace(old, new)).await.unwrap();
+	};
+	edit(
+		ENTRY,
+		"BootPolicy::Intent)",
+		r#"BootPolicy::Intent, AllowedHostsPolicy, AllowedHosts{hosts:["a.example", "a.example.org"]})"#,
+	)
+	.await;
+	edit(
+		ENTRY,
+		r#"<ServiceWorker runtime="beet-sw" package="/package" entry="scene_editor.bsx" offline=true/>"#,
+		"",
+	)
+	.await;
+	edit(
+		"templates/EditorShell.bsx",
+		r#"<ServiceWorkerScript slot="head"/>"#,
+		"",
+	)
+	.await;
+	for (path, page) in [
+		(
+			PLAIN,
+			r#"<main><h1>Plain</h1><img src="https://a.example"/></main>"#,
+		),
+		(
+			"scene_editor/pages/other.bsx",
+			r#"<main><h1>Other</h1><img src="https://a.example.org/other.png"/></main>"#,
+		),
+	] {
+		store
+			.insert(&FwdPath::new(path).unwrap(), page)
+			.await
+			.unwrap();
+	}
+	let mut host = BrowserHost::serve(memory, ENTRY, "").await;
+	host.set_viewport(1600, 1000).await.unwrap();
+
+	// the picture moved to another host the site allows
+	let editor = Url::from("/edit")
+		.with_param("document", PLAIN)
+		.path_and_query();
+	host.goto(&editor).await;
+	host.painted(&editor).await;
+	select(&mut host, "#0/img.0/@src @src").await;
+	host.click_control("https://a.example").await;
+	host.type_text(".org").await;
+	marked(&host).await;
+	written(&mut host).await;
+
+	// the server knows nothing of it
+	host.load("/plain").await;
+	host.page_policy().await.xnot().xpect_contains(EDITED);
+	host.evaluate("globalThis.followedInPlace = true")
+		.await
+		.unwrap();
+	host.boot().await.xpect_true();
+	host.painted("/plain").await;
+	host.wait_until(&format!(
+		"!!document.querySelector('img[src=\"{EDITED}\"]')"
+	))
+	.await;
+	host.claim_faults("needs hosts it was not served with");
+	host.wait_until(MARKED).await;
+
+	host.follow("/other").await;
+	host.wait_until(&format!("location.pathname === '/other' && !({MARKED})"))
+		.await;
+	host.page_policy().await.xpect_contains(EDITED);
+	host.close().await;
+}

@@ -26,12 +26,12 @@ impl Plugin for NetPlugin {
 		app.install_types::<MdnsBrowserPlugin>()
 			.register_type::<MdnsBrowser>()
 			.register_type::<MdnsAdvertiser>();
-		// the hosts an environment reaches, ie
-		// `<Router {AllowedHosts{hosts:["example.org"]}}>`
 		// the hosts each document needs, held to its site's own
 		#[cfg(feature = "serde")]
 		app.register_type::<SceneHosts>()
 			.register_type::<PageHosts>();
+		// the hosts an environment reaches, ie
+		// `<Router {AllowedHosts{hosts:["example.org"]}}>`
 		app.register_type::<AllowedHosts>()
 			.register_type::<AllowedHost>()
 			.register_type::<HostPattern>();

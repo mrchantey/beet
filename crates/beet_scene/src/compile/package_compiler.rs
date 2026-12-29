@@ -1594,7 +1594,7 @@ impl PackageCompiler {
 	/// Read what this package's `documents` name of each dependency in
 	/// `resolved` into `scenes`: the load set of each file, the dependency's
 	/// own for a document, and each document's scene record for the props
-	/// check, read from the dependency's repo and verified, never its body.
+	/// check and the package meta, read from the dependency's repo and verified, never its body.
 	/// A record is entered under the name this package gives it, its schema
 	/// naming another of the dependency's documents under a name no file of
 	/// this package can take (`.<prefix>/<path>`), one of the dependency's
@@ -1608,13 +1608,7 @@ impl PackageCompiler {
 	) -> Result {
 		let mut named = BTreeSet::new();
 		for document in documents {
-			for path in document
-				.record
-				.try_get::<Imports>()?
-				.unwrap_or_default()
-				.0
-				.into_keys()
-			{
+			for path in SceneSet::named_documents(&document.record)? {
 				if let Some((key, name)) = namespace.dependency_of(&path) {
 					named.insert((path, key, name));
 				}
@@ -1624,7 +1618,15 @@ impl PackageCompiler {
 		let mut queue = Vec::new();
 		for (path, key, name) in named {
 			let dependency = &resolved[&key];
-			let Some(file) = dependency.names.get(&name) else {
+			// a served document is named as it was written, its extension maybe
+			// left off
+			let completed = dependency.names.completions(&name);
+			let Some(file) = dependency.names.get(&name).or_else(|| {
+				match completed.as_slice() {
+					[found] => dependency.names.get(found),
+					_ => None,
+				}
+			}) else {
 				continue;
 			};
 			match dependency.package.is_document(file) {

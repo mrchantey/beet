@@ -3,6 +3,7 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use beet_ui::prelude::*;
 
 /// A page's opening: its `<h1>`, an `AUTHOR · DATE` byline, its description,
@@ -120,6 +121,20 @@ pub fn YouTubeEmbed(
 				allowfullscreen></iframe>
 		})}
 	}
+}
+
+/// The player is YouTube's own page.
+impl ReachesHosts for YouTubeEmbed {
+	fn hosts(&self) -> ReachedHosts {
+		ReachedHosts::Named(AllowedHosts::new([AllowedHost::new(
+			"www.youtube.com",
+		)]))
+	}
+}
+
+/// The picture and video are the ones its page's frontmatter names.
+impl ReachesHosts for FrontmatterHeader {
+	fn hosts(&self) -> ReachedHosts { ReachedHosts::Any }
 }
 
 #[cfg(all(test, feature = "compile", feature = "markdown"))]

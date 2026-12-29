@@ -4,108 +4,145 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 #[cfg(feature = "std")]
 use beet_scene::prelude::*;
+use bevy::ecs::system::SystemParam;
 
 /// The hosts one page of a site that bounds its pages ([`AllowedHostsPolicy`])
 /// may fetch from.
 ///
 /// A page made of documents, the one it serves and each layout wrapping it,
 /// reaches the hosts those need, folded at compile into the package record's
-/// [`PageHosts`] and held there to the site's own [`AllowedHosts`]. Any other
+/// [`PageHosts`], of those the site's own [`AllowedHosts`] allow. Any other
 /// page, ie one a rust handler or template builds, one loading a url only known
 /// as it renders, one showing other pages of the site in panes and one of a
-/// package compiled without them, may need any host the site declares, so it
+/// site compiled without them, may need any host the site declares, so it
 /// reaches them all.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PagePolicy(AllowedHosts);
 
-impl PagePolicy {
+/// Reads the [`PagePolicy`] of the page a route answers with.
+#[derive(SystemParam)]
+pub struct PagePolicyQuery<'w, 's> {
+	policies: AncestorQuery<'w, 's, (), With<AllowedHostsPolicy>>,
+	hosts: AllowedHostsQuery<'w, 's>,
+	#[cfg(feature = "std")]
+	pages: Query<
+		'w,
+		's,
+		(Option<&'static ScenePage>, Option<&'static FolderPage>),
+	>,
+	#[cfg(feature = "std")]
+	layouts: AncestorQuery<'w, 's, &'static Layout>,
+	#[cfg(feature = "std")]
+	linked: LinkedPackageQuery<'w, 's>,
+}
+
+impl PagePolicyQuery<'_, '_> {
 	/// What the page `route` answers with reaches, `None` where no policy
 	/// bounds it or its site declares no host.
 	///
 	/// ## Errors
 	/// Errors when the package record's hosts do not read.
-	pub fn of(world: &mut World, route: Entity) -> Result<Option<Self>> {
-		let site = world.with_state::<(
-			AncestorQuery<(), With<AllowedHostsPolicy>>,
-			AllowedHostsQuery,
-		), _>(|(policies, hosts)| {
-			let site = policies.get_entity(route).ok()?;
-			hosts.reached_by(site)
-		});
-		let Some(site) = site else {
+	pub fn get(&self, route: Entity) -> Result<Option<PagePolicy>> {
+		let Ok(site) = self.policies.get_entity(route) else {
+			return None.xok();
+		};
+		let Some(limit) = self.hosts.reached_by(site) else {
 			return None.xok();
 		};
 		#[cfg(feature = "std")]
-		if let Some(needed) = Self::needed(world, route)? {
-			let hosts = needed.needs.into_iter().map(|need| need.host);
-			return Some(Self(AllowedHosts::new(hosts))).xok();
+		if let Some(needed) = self.needed(site, route)? {
+			let hosts = needed
+				.needs
+				.into_iter()
+				.map(|need| need.host)
+				.filter(|host| limit.covers(host));
+			return Some(PagePolicy(AllowedHosts::new(hosts))).xok();
 		}
-		Some(Self(site)).xok()
+		Some(PagePolicy(limit)).xok()
 	}
 
-	/// What every document the page of `route` is made of needs, `None` where
-	/// the page is not known by its documents alone.
+	/// What every document the page of `route`, of the site at `site`, is made
+	/// of needs, `None` where the page is not known by its documents alone.
 	#[cfg(feature = "std")]
 	fn needed(
-		world: &mut World,
+		&self,
+		site: Entity,
 		route: Entity,
 	) -> Result<Option<DocumentHosts>> {
 		// each document beside the entity whose package it is named in
-		let entity = world.entity(route);
-		let mut documents = if let Some(page) = entity.get::<ScenePage>() {
-			vec![(route, DocPath::from(page.document.clone()))]
-		} else if let Some(page) = entity.get::<FolderPage>() {
-			page.documents
+		let mut documents = match self.pages.get(route) {
+			Ok((Some(page), _)) => {
+				vec![(route, DocPath::from(page.document.clone()))]
+			}
+			Ok((None, Some(page))) => page
+				.documents
 				.iter()
 				.map(|document| (route, DocPath::from(document.clone())))
-				.collect()
-		} else {
-			return None.xok();
+				.collect(),
+			_ => return None.xok(),
 		};
-		let layouts =
-			world.with_state::<AncestorQuery<&Layout>, _>(|layouts| {
-				layouts
-					.get_entities(route)
-					.into_iter()
-					.filter_map(|declarer| {
-						layouts
-							.query()
-							.get(declarer)
-							.ok()
-							.map(|layout| (declarer, layout.0.clone()))
-					})
-					.collect::<Vec<_>>()
-			});
-		for (declarer, source) in layouts {
-			match source {
+		for declarer in self.layouts.get_entities(route) {
+			match &self.layouts.query().get(declarer)?.0 {
 				TemplateSource::Document(document) => {
-					documents.push((declarer, document));
+					documents.push((declarer, document.clone()));
 				}
 				TemplateSource::Template(_) => return None.xok(),
 			}
 		}
 
+		// a dependency's record without them needs none, the site's own was
+		// compiled without them
+		let site = self.linked.get(site)?;
+		if !site.package().body().contains(&PageHosts::DEF) {
+			return None.xok();
+		}
 		let mut needed = DocumentHosts::default();
 		for (declarer, document) in documents {
-			let linked =
-				world.with_state::<LinkedPackageQuery, _>(|linked| {
-					linked.get(declarer)
-				})?;
-			let (owner, local) = linked.locate(&document)?;
-			let (path, _) = owner.package().scene(&local)?;
-			let Some(hosts) = owner.package().body().try_get::<PageHosts>()?
-			else {
-				return None.xok();
-			};
-			needed.extend(hosts.get(&path).cloned().unwrap_or_default());
+			let (path, hosts) = self
+				.linked
+				.get(declarer)?
+				.package_meta_of::<PageHosts>(&document)?;
+			needed.extend(
+				hosts
+					.and_then(|mut hosts| hosts.0.remove(&path))
+					.unwrap_or_default(),
+			);
 		}
 		(!needed.is_open).then_some(needed).xok()
 	}
+}
+
+impl PagePolicy {
+	/// The policy a page's launch says it was served under
+	/// ([`BootstrapConfig::page_policy`]).
+	///
+	/// ## Errors
+	/// Errors on a malformed host.
+	#[cfg(feature = "std")]
+	pub(crate) fn from_launch(hosts: &str) -> Result<Self> {
+		match hosts.is_empty() {
+			true => AllowedHosts::default(),
+			false => AllowedHosts::parse_list(hosts)?,
+		}
+		.xmap(Self)
+		.xok()
+	}
+
+	/// What a page's launch says of it, read back by
+	/// [`from_launch`](Self::from_launch).
+	#[cfg(feature = "std")]
+	pub(crate) fn to_launch(&self) -> SmolStr { self.0.host_list().into() }
 
 	/// Whether a page of `other` may be shown under this one's policy, every
 	/// host it reaches being reached already.
 	pub fn covers(&self, other: &Self) -> bool {
-		other.0.hosts().iter().all(|rule| self.0.covers(rule))
+		self.0.beyond(&other.0).hosts().is_empty()
+	}
+
+	/// The hosts `other` reaches past this one's, comma separated.
+	#[cfg(feature = "std")]
+	fn beyond(&self, other: &Self) -> String {
+		self.0.beyond(&other.0).host_list()
 	}
 
 	/// The `Content-Security-Policy` admitting the page's origin and these
@@ -129,21 +166,57 @@ impl PagePolicy {
 	}
 }
 
-/// What the page a browser tab loaded reaches, on its [`DomHost`]: the tab
-/// keeps that page's policy until it loads another, so a page navigated to in
-/// world shows under it. `None` where no policy bounds the tab.
+/// The policy a browser tab shows its pages under, on its [`DomHost`]: the one
+/// the page it loaded was served with, kept until it loads another, so a page
+/// navigated to in world shows under it.
 #[cfg(feature = "std")]
-#[derive(Debug, Clone, Component)]
-pub(crate) struct LoadedPolicy(Option<PagePolicy>);
+#[derive(Debug, Default, Clone, Component)]
+pub(crate) struct LoadedPolicy {
+	/// What the page's launch says it was served under, `None` where it says
+	/// nothing.
+	served: Option<PagePolicy>,
+	/// The page the tab loaded, `None` until it shows one.
+	page: Option<LoadedPage>,
+}
+
+/// The page a tab loaded, and what it reached as the tab first showed it.
+#[cfg(feature = "std")]
+#[derive(Debug, Clone)]
+struct LoadedPage {
+	path: Vec<SmolStr>,
+	reach: Option<PagePolicy>,
+}
 
 #[cfg(feature = "std")]
 impl LoadedPolicy {
+	/// The policy of a tab whose page `launch` boots in.
+	///
+	/// ## Errors
+	/// Errors where the launch names a malformed host.
+	pub fn of_launch(launch: &BootstrapConfig) -> Result<Self> {
+		Self {
+			served: launch
+				.page_policy
+				.as_deref()
+				.map(PagePolicy::from_launch)
+				.transpose()?,
+			page: None,
+		}
+		.xok()
+	}
+
 	/// Whether the page at `path` of `router` may be shown in the tab of
 	/// `host` without loading it, the first page asked of being the one the tab
 	/// loaded.
 	///
+	/// A launch saying no policy leaves the tab what the loaded page reaches.
+	/// Where the tab's own package has its page reach further than it was
+	/// served with, ie an edit no server holds, loading it again would answer
+	/// the same: it shows with the rest blocked, and only reaching further
+	/// still loads it.
+	///
 	/// ## Errors
-	/// Errors as [`PagePolicy::of`] does.
+	/// Errors as [`PagePolicyQuery::get`] does.
 	pub fn admits(
 		world: &mut World,
 		host: Entity,
@@ -155,17 +228,37 @@ impl LoadedPolicy {
 			.and_then(|tree| tree.find(path))
 			.map(|node| node.entity)
 			.unwrap_or(router);
-		let reach = PagePolicy::of(world, route)?;
-		let Some(Self(loaded)) = world.get::<Self>(host) else {
-			world.entity_mut(host).insert(Self(reach));
+		let reach = world
+			.with_state::<PagePolicyQuery, _>(|policies| policies.get(route))?;
+		let mut loaded = world.get::<Self>(host).cloned().unwrap_or_default();
+		let Some(page) = &loaded.page else {
+			if let (Some(served), Some(reach)) = (&loaded.served, &reach)
+				&& !served.covers(reach)
+			{
+				warn!(
+					"this page needs hosts it was not served with, and the \
+					 browser blocks them until its server holds the edit that \
+					 does: {}",
+					served.beyond(reach)
+				);
+			}
+			loaded.page = Some(LoadedPage {
+				path: path.to_vec(),
+				reach,
+			});
+			world.entity_mut(host).insert(loaded);
 			return true.xok();
 		};
-		match (loaded, reach) {
-			(Some(loaded), Some(reach)) => loaded.covers(&reach),
+		let within = |outer: &Option<PagePolicy>| match (outer, &reach) {
+			(Some(outer), Some(reach)) => outer.covers(reach),
 			(Some(_), None) => false,
 			(None, _) => true,
-		}
-		.xok()
+		};
+		let served = match &loaded.served {
+			Some(_) => within(&loaded.served),
+			None => within(&page.reach),
+		};
+		(served || (page.path == path && within(&page.reach))).xok()
 	}
 }
 
@@ -214,7 +307,10 @@ mod test {
 			r#"<main><p>plain</p><img src="/own.png"/></main>"#,
 		),
 		("routes/bound.bsx", r#"<Instance document="Picture.bsx"/>"#),
-		("blog/post.bsx", "<p>a post</p>"),
+		(
+			"blog/post.bsx",
+			r#"<main><p>a post</p><img src="/own.png"/></main>"#,
+		),
 		#[cfg(feature = "workspace")]
 		("routes/desk.bsx", "<main><div {PanePage}/></main>"),
 	];
@@ -232,7 +328,11 @@ mod test {
 			)
 			.await;
 		if response.status() != StatusCode::OK {
-			panic!("{path}: {}", response.text().await.unwrap());
+			panic!(
+				"{path}: {} {}",
+				response.status(),
+				response.text().await.unwrap()
+			);
 		}
 		response
 			.headers
@@ -300,7 +400,12 @@ mod test {
 			.copied()
 			.collect::<Vec<_>>();
 		files.push(file);
-		let store = test_package::store(&files).await;
+		compile(&files).await
+	}
+
+	/// The compile of `files`.
+	async fn compile(files: &[(&str, &str)]) -> Result {
+		let store = test_package::store(files).await;
 		(AsyncPlugin, RouterPlugin)
 			.into_world()
 			.run_async_local_then(async move |world| {
@@ -352,6 +457,219 @@ mod test {
 			);
 	}
 
+	/// A widget rendering a player from elsewhere says so, its tag being all its
+	/// page writes.
+	#[beet_core::test]
+	async fn refuses_a_videos_host() {
+		compiled((
+			"routes/post.bsx",
+			r#"<YouTubeEmbed url="https://youtu.be/7koepBSRoUI"/>"#,
+		))
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains(
+			"`www.youtube.com`, needed by <YouTubeEmbed> in routes/post.bsx",
+		);
+	}
+
+	/// A stylesheet is fetched and a canonical address is not.
+	#[beet_core::test]
+	async fn refuses_a_stylesheets_host() {
+		let link = |rel: &str| {
+			format!(r#"<link rel="{rel}" href="https://c.example/a"/>"#)
+		};
+		compiled(("routes/post.bsx", &link("canonical")))
+			.await
+			.unwrap();
+		compiled(("routes/post.bsx", &link("stylesheet")))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"`c.example`, needed by <link href> in routes/post.bsx",
+			);
+	}
+
+	/// A site keeping its hosts and its layout in a dependency's documents, the
+	/// `hosts` there the site's limit.
+	fn with_dependency(
+		hosts: &'static str,
+	) -> Vec<(&'static str, &'static str)> {
+		vec![
+			(
+				"main.bsx",
+				r#"<Package name="site" version="0.1.0"><Dependency path="kit"/></Package>
+<Router {(AllowedHostsPolicy, Layout(Document("kit/Shell.bsx")))}>
+	<Instance document="kit/hosts.bsx"/>
+	<Route path="about" {ScenePage{document:"kit/About"}}/>
+	<RoutesFolder src="routes"/>
+</Router>"#,
+			),
+			(
+				"kit/main.bsx",
+				r#"<Package name="widgets" version="0.1.0"><Export path="hosts.bsx"/><Export path="Shell.bsx"/><Export path="About.bsx"/><Export path="Card.bsx"/></Package>"#,
+			),
+			("kit/hosts.bsx", hosts),
+			("kit/Shell.bsx", "<main><slot/></main>"),
+			(
+				"kit/About.bsx",
+				r#"<img src="https://b.example/about.png"/>"#,
+			),
+			("kit/Card.bsx", r#"<img src="https://a.example/card.png"/>"#),
+			("routes/card.bsx", r#"<Instance document="kit/Card.bsx"/>"#),
+			("routes/plain.bsx", "<p>plain</p>"),
+		]
+	}
+
+	/// A dependency's document is a page's like the site's own: its hosts are
+	/// the page's, one needing none leaves the page its own, and the hosts it
+	/// declares are the site's limit.
+	#[beet_core::test]
+	async fn a_dependencys_documents_count() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		test_package::load_files(
+			&mut world,
+			&with_dependency(
+				r#"<AllowedHosts hosts=["a.example", "b.example"]/>"#,
+			),
+		)
+		.await;
+		// beneath the entity its `<Package>` tag spawns
+		let root = world
+			.query_filtered::<Entity, With<Router>>()
+			.single(&world)
+			.unwrap();
+		for (path, expected) in [
+			("plain", ""),
+			("card", "https://a.example"),
+			("about", "https://b.example"),
+		] {
+			policy(&mut world, root, path)
+				.await
+				.xpect_eq(Some(expected.to_string()));
+		}
+	}
+
+	/// A dependency adds a host to a site no more than its own documents do,
+	/// whether a page renders its document or is it.
+	#[beet_core::test]
+	async fn refuses_a_dependencys_host() {
+		compile(&with_dependency(r#"<AllowedHosts hosts=["c.example"]/>"#))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"`a.example`, needed by <img src> in Card.bsx of the package `kit/Card.bsx` comes from",
+			)
+			.xpect_contains(
+				"`b.example`, needed by <img src> in About.bsx of the package `kit/About` comes from",
+			);
+	}
+
+	/// A page no compile saw is never answered with a host its site lacks.
+	#[beet_core::test]
+	async fn a_page_is_held_to_its_site_as_it_is_answered() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let files = [FILES, &[(
+			"notes.bsx",
+			r#"<img src="https://c.example/a.png"/><img src="https://a.example/a.png"/>"#,
+		)]]
+		.concat();
+		let root = test_package::load_files(&mut world, &files).await;
+		let router = world
+			.query_filtered::<Entity, With<Router>>()
+			.single(&world)
+			.unwrap();
+		world.spawn((
+			ChildOf(router),
+			route::new("notes", ScenePage::new(fwd_path!("notes.bsx"))),
+			HttpMethod::Get,
+		));
+		policy(&mut world, root, "notes")
+			.await
+			.xpect_eq(Some("https://a.example".to_string()));
+	}
+
+	/// A page or layout whose document is not found refuses the compile rather
+	/// than pass as one needing no host.
+	#[beet_core::test]
+	async fn refuses_a_document_it_cannot_find() {
+		let files = |document: &str| {
+			with_dependency(
+				r#"<AllowedHosts hosts=["a.example", "b.example"]/>"#,
+			)
+			.into_iter()
+			.map(|(path, text)| (path, text.replace("kit/About", document)))
+			.collect::<Vec<_>>()
+		};
+		for document in ["missing.bsx", "kit/Missing.bsx"] {
+			let files = files(document);
+			let files = files
+				.iter()
+				.map(|(path, text)| (*path, text.as_str()))
+				.collect::<Vec<_>>();
+			compile(&files)
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(&format!("hosts are unknown: `{document}`"));
+		}
+	}
+
+	/// Another package's page and layout are held to the site's own list, each
+	/// alone enough to refuse the compile.
+	#[beet_core::test]
+	async fn refuses_another_packages_page_and_layout() {
+		for (router, file) in [
+			(
+				r#"<Router {AllowedHostsPolicy}><Instance document="hosts.bsx"/><Route path="about" {ScenePage{document:"kit/About.bsx"}}/></Router>"#,
+				"About.bsx",
+			),
+			(
+				r#"<Router {(AllowedHostsPolicy, Layout(Document("kit/Shell.bsx")))}><Instance document="hosts.bsx"/><RoutesFolder src="routes"/></Router>"#,
+				"Shell.bsx",
+			),
+		] {
+			let main = format!(
+				r#"<Package name="site" version="0.1.0"><Dependency path="kit"/></Package>{router}"#
+			);
+			let files: &[(&str, &str)] = &[
+				("main.bsx", &main),
+				("hosts.bsx", r#"<AllowedHosts hosts=["a.example"]/>"#),
+				("routes/plain.bsx", "<p>plain</p>"),
+				(
+					"kit/main.bsx",
+					r#"<Package name="widgets" version="0.1.0"><Export path="About.bsx"/><Export path="Shell.bsx"/></Package>"#,
+				),
+				(
+					"kit/About.bsx",
+					r#"<main><img src="https://c.example/a.png"/></main>"#,
+				),
+				(
+					"kit/Shell.bsx",
+					r#"<main><img src="https://c.example/a.png"/><slot/></main>"#,
+				),
+			];
+			let store = test_package::store(files).await;
+			(AsyncPlugin, RouterPlugin)
+				.into_world()
+				.run_async_local_then(async move |world| {
+					let linked =
+						LinkedPackage::compile_documents(&world, &store)
+							.await?;
+					assert_compiled(&linked);
+					OK
+				})
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(&format!(
+					"`c.example`, needed by <img src> in {file}"
+				));
+		}
+	}
+
 	/// What an island swaps in later counts for the page holding it.
 	#[beet_core::test]
 	async fn refuses_an_islands_host() {
@@ -390,21 +708,42 @@ mod test {
 		admits(wide, "blog/post").xpect_true();
 	}
 
-	/// `text` kept as the user's edit of the document at `path`, the package of
-	/// `root` compiled again over it.
-	async fn edit(world: &mut World, root: Entity, path: &str, text: &str) {
-		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
-		let parsers = DocParsers::of(world);
-		let body = parsers.body(&MediaBytes::new_bsx(text)).unwrap();
-		let path = FwdPath::new(path).unwrap();
-		world
-			.run_async_local_then(async move |world| {
-				linked.write_patches(&parsers, &path, &body).await?;
-				LinkedPackage::reload(&world, root, false).await?;
-				LinkedPackage::reload(&world, root, true).await
-			})
-			.await
+	/// A tab holds to the policy its page was served with, whatever its own
+	/// package says that page needs: another page needing the same is the
+	/// browser's to load, and the page itself is not loaded again for what its
+	/// server would answer the same.
+	#[beet_core::test]
+	async fn a_tab_keeps_the_policy_it_was_served_with() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		test_package::load_files(&mut world, FILES).await;
+		let router = world
+			.query_filtered::<Entity, With<Router>>()
+			.single(&world)
 			.unwrap();
+		let mut tab = |page_policy: Option<&str>| {
+			let launch = BootstrapConfig {
+				page_policy: page_policy.map(SmolStr::from),
+				..default()
+			};
+			world.spawn(LoadedPolicy::of_launch(&launch).unwrap()).id()
+		};
+		let (narrow, wide, unsaid) =
+			(tab(Some("")), tab(Some("a.example,b.example")), tab(None));
+		let mut admits = |host: Entity, path: &str| {
+			let path = path.split('/').map(SmolStr::from).collect::<Vec<_>>();
+			LoadedPolicy::admits(&mut world, host, router, &path).unwrap()
+		};
+		// the card's page, served by a server whose card needs no host
+		admits(narrow, "card").xpect_true();
+		admits(narrow, "card").xpect_true();
+		admits(narrow, "plain").xpect_true();
+		admits(narrow, "island").xpect_false();
+		// served wider than its own page needs
+		admits(wide, "plain").xpect_true();
+		admits(wide, "card").xpect_true();
+		admits(unsaid, "card").xpect_true();
+		admits(unsaid, "island").xpect_true();
+		admits(unsaid, "blog/post").xpect_false();
 	}
 
 	/// An edit moves its page's hosts as a compile would, so a tab repaints in
@@ -422,7 +761,7 @@ mod test {
 			LoadedPolicy::admits(world, tab, router, &["plain".into()]).unwrap()
 		};
 		admits(&mut world).xpect_true();
-		edit(
+		test_package::edit(
 			&mut world,
 			root,
 			"routes/plain.bsx",
@@ -430,7 +769,7 @@ mod test {
 		)
 		.await;
 		admits(&mut world).xpect_true();
-		edit(
+		test_package::edit(
 			&mut world,
 			root,
 			"routes/plain.bsx",
@@ -450,14 +789,14 @@ mod test {
 	async fn an_edit_never_widens_a_site() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = test_package::load_files(&mut world, FILES).await;
-		edit(
+		test_package::edit(
 			&mut world,
 			root,
 			"routes/card.bsx",
 			r#"<main><Instance document="Card.bsx"/><img src="https://c.example/new.png"/></main>"#,
 		)
 		.await;
-		edit(
+		test_package::edit(
 			&mut world,
 			root,
 			"routes/plain.bsx",
@@ -494,6 +833,38 @@ mod test {
 		refused[0].1.as_str().xpect_contains(
 			"`c.example`, needed by <img src> in routes/card.bsx",
 		);
+	}
+
+	/// An edit is refused for what it needs alone: one needing a host another
+	/// edit adds is taken with it, whatever a third is refused for.
+	#[beet_core::test]
+	async fn an_edit_may_need_anothers() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load_files(&mut world, FILES).await;
+		for (path, text) in [
+			(
+				"hosts.bsx",
+				r#"<AllowedHosts hosts=["a.example", "b.example", "c.example"]/>"#,
+			),
+			(
+				"blog/post.bsx",
+				r#"<main><p>a post</p><img src="https://c.example/new.png"/></main>"#,
+			),
+			(
+				"routes/plain.bsx",
+				r#"<main><p>plain</p><img src="https://d.example/new.png"/></main>"#,
+			),
+		] {
+			test_package::edit(&mut world, root, path, text).await;
+		}
+		for (path, expected) in [
+			("blog/post", "https://c.example https://b.example"),
+			("plain", ""),
+		] {
+			policy(&mut world, root, path)
+				.await
+				.xpect_eq(Some(expected.to_string()));
+		}
 	}
 
 	/// A link to a page the tab's policy covers changes page in place, and one

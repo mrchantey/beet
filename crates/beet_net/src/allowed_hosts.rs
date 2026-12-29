@@ -103,6 +103,17 @@ impl AllowedHosts {
 		}
 	}
 
+	/// Each rule of `inner` these do not cover.
+	pub fn beyond(&self, inner: &AllowedHosts) -> AllowedHosts {
+		Self::new(
+			inner
+				.hosts
+				.iter()
+				.filter(|rule| !self.covers(rule))
+				.cloned(),
+		)
+	}
+
 	/// Refuses `inner` where it reaches beyond these rules, naming each
 	/// rule they lack, as an outer gateway refuses a declaration written
 	/// after it was provisioned.
@@ -121,16 +132,11 @@ impl AllowedHosts {
 	/// 	.xpect_contains("example.org");
 	/// ```
 	pub fn refuse_beyond(&self, inner: &AllowedHosts) -> Result {
-		let beyond = inner
-			.hosts
-			.iter()
-			.filter(|rule| !self.covers(rule))
-			.map(AllowedHost::as_str)
-			.collect::<Vec<_>>();
-		if !beyond.is_empty() {
+		let beyond = self.beyond(inner);
+		if !beyond.hosts.is_empty() {
 			bevybail!(
 				"reaches hosts its gateway refuses: {}",
-				beyond.join(", ")
+				beyond.host_list().replace(',', ", ")
 			);
 		}
 		OK

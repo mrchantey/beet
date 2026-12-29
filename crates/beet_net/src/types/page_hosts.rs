@@ -30,8 +30,10 @@ use bevy::reflect::CreateTypeData;
 /// A type that fetches from hosts of its own as it renders, ie a widget
 /// showing another service's pictures: registered as type data
 /// (`#[reflect(ReachesHosts)]`), so a page holding it is allowed them and a
-/// site lacking one is told at compile. Asked of the value, so one type may
-/// need a host in one instance and none in another.
+/// site lacking one is told at compile. A type rendering an element that loads
+/// from elsewhere registers it, since a compile reads what a document writes
+/// and never what a type renders. Asked of the value, so one type may need a
+/// host in one instance and none in another.
 pub trait ReachesHosts: FromReflect {
 	/// The hosts this value fetches from.
 	fn hosts(&self) -> ReachedHosts;
@@ -42,7 +44,8 @@ pub trait ReachesHosts: FromReflect {
 pub enum ReachedHosts {
 	/// These alone.
 	Named(AllowedHosts),
-	/// Whichever its site allows, ie what shows other pages of the site.
+	/// Whichever its site allows, ie what shows other pages of the site, or a
+	/// picture its page's frontmatter names.
 	Any,
 }
 
@@ -68,11 +71,12 @@ impl<T: ReachesHosts> CreateTypeData<T> for ReflectReachesHosts {
 	}
 }
 
-/// A type serving documents of its package as pages, or as what wraps them, ie
-/// a layout: registered as type data (`#[reflect(ServesDocuments)]`), so a
-/// compile knows which documents a site's pages are.
+/// A type that says which documents a site's pages are: one serving them, as
+/// pages or as the layout wrapping them, or one holding whatever is served
+/// beside it to the hosts declared there, ie `AllowedHostsPolicy`. Registered
+/// as type data (`#[reflect(ServesDocuments)]`), so a compile knows it.
 pub trait ServesDocuments: FromReflect {
-	/// What this value serves.
+	/// What this value serves, and whether it bounds what is.
 	fn served(&self) -> ServedDocuments;
 }
 
@@ -132,10 +136,10 @@ impl ServedDocuments {
 		}
 	}
 
-	/// The documents of `folder` passing `filter`.
-	pub fn folder(folder: FwdPath, filter: GlobFilter) -> Self {
+	/// The documents of `folder`.
+	pub fn folder(folder: ServedFolder) -> Self {
 		Self {
-			folders: vec![ServedFolder { folder, filter }],
+			folders: vec![folder],
 			..default()
 		}
 	}
@@ -156,15 +160,25 @@ impl ServedDocuments {
 		self.is_bounded |= other.is_bounded;
 	}
 
-	/// Whether the document at `path` is among them.
+	/// Whether the package's document at `path` is among them.
 	fn serves(&self, path: &FwdPath) -> bool {
+		self.names(path)
+			|| self.folders.iter().any(|folder| folder.serves(path))
+	}
+
+	/// Whether the document at `path`, this package's or a dependency's, is
+	/// served by name, an extension left off completing.
+	fn names(&self, path: &FwdPath) -> bool {
 		self.documents
 			.iter()
-			.any(|document| document.as_str() == path.as_str())
-			|| self.folders.iter().any(|served| {
-				path.strip_prefix(&served.folder)
-					.is_some_and(|within| served.filter.passes(&within))
-			})
+			.any(|document| Self::is_named(document, path))
+	}
+
+	/// Whether `document`, an extension left off completing, names `path`.
+	fn is_named(document: &DocPath, path: &FwdPath) -> bool {
+		document.fwd_path().is_ok_and(|document| {
+			!FileIndex::completions_among([path], &document).is_empty()
+		})
 	}
 }
 
@@ -183,6 +197,20 @@ pub struct ServedFolder {
 	pub folder: FwdPath,
 	/// Which of its documents, each matched by its path within the folder.
 	pub filter: GlobFilter,
+	/// The extensions its pages are of, a document of any other being none.
+	pub extensions: Vec<SmolStr>,
+}
+
+impl ServedFolder {
+	/// Whether the package's document at `path` is one of its pages.
+	fn serves(&self, path: &FwdPath) -> bool {
+		path.strip_prefix(&self.folder).is_some_and(|within| {
+			self.filter.passes(&within)
+				&& within.extension().is_some_and(|extension| {
+					self.extensions.iter().any(|page| page == extension)
+				})
+		})
+	}
 }
 
 /// One host a document needs, and what needs it.
@@ -216,11 +244,16 @@ pub struct DocumentHosts {
 	/// reaches [any](ReachedHosts::Any).
 	#[serde(default)]
 	pub is_open: bool,
+	/// The [`AllowedHosts`] it holds, joined, `None` where it holds none: the
+	/// limit of a site rendering it, so a site may keep its hosts in a document
+	/// of their own, another package's too.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub declared: Option<AllowedHosts>,
 }
 
 impl DocumentHosts {
-	/// Whether it needs nothing.
-	pub fn is_empty(&self) -> bool { self.needs.is_empty() && !self.is_open }
+	/// Whether it needs nothing and declares nothing.
+	pub fn is_empty(&self) -> bool { *self == Self::default() }
 
 	/// Add every host of `hosts`, fetched from by `needed_by`.
 	pub fn insert(&mut self, hosts: &AllowedHosts, needed_by: &str) {
@@ -246,17 +279,21 @@ impl DocumentHosts {
 		}
 	}
 
-	/// Add what `other` needs.
+	/// Add what `other` needs and declares.
 	pub fn extend(&mut self, other: Self) {
 		for need in other.needs {
 			self.push(need);
 		}
 		self.is_open |= other.is_open;
+		if let Some(declared) = &other.declared {
+			self.declared.get_or_insert_default().extend(declared);
+		}
 	}
 
 	/// Add what the element `tag` loads by its attribute `key`, `value` its
 	/// literal text and `None` where it is bound. An attribute that loads
-	/// nothing, and a url of the page's own origin, add nothing.
+	/// nothing, and a url naming no host, ie a relative one, add nothing; a
+	/// host that does not read, ie one not written in punycode, may be any.
 	pub fn insert_attribute(
 		&mut self,
 		tag: &str,
@@ -276,6 +313,7 @@ impl DocumentHosts {
 			) | ("img" | "source", "srcset")
 				| ("video", "poster")
 				| ("object", "data")
+				| ("link", "href")
 		);
 		if !loads {
 			return;
@@ -293,16 +331,23 @@ impl DocumentHosts {
 			_ => vec![value.trim()],
 		};
 		for host in urls.into_iter().filter_map(Self::url_host) {
-			self.push(HostNeed {
-				host,
-				needed_by: format!("<{tag} {key}> in {document}").into(),
-			});
+			match host {
+				Ok(host) => self.push(HostNeed {
+					host,
+					needed_by: format!("<{tag} {key}> in {document}").into(),
+				}),
+				Err(_) => self.is_open = true,
+			}
 		}
 	}
 
 	/// The host an absolute web url names, one with no scheme of its own, or
-	/// `http:`, which a browser upgrades, read as `https:`.
-	fn url_host(url: &str) -> Option<AllowedHost> {
+	/// `http:`, which a browser upgrades, read as `https:`, `None` where it
+	/// names none.
+	///
+	/// ## Errors
+	/// Errors on a host that does not read.
+	fn url_host(url: &str) -> Option<Result<AllowedHost>> {
 		let rest = ["https://", "http://", "//"].iter().find_map(|scheme| {
 			url.get(..scheme.len())
 				.filter(|start| start.eq_ignore_ascii_case(scheme))
@@ -312,7 +357,7 @@ impl DocumentHosts {
 		let authority = authority.rsplit('@').next()?;
 		// a url may leave the port after its colon empty
 		let authority = authority.strip_suffix(':').unwrap_or(authority);
-		AllowedHost::parse(authority).ok()
+		Some(AllowedHost::parse(authority))
 	}
 }
 
@@ -334,9 +379,6 @@ pub struct SceneHosts {
 	/// What it needs, its declared hosts among them.
 	#[serde(default, skip_serializing_if = "DocumentHosts::is_empty")]
 	pub needed: DocumentHosts,
-	/// The [`AllowedHosts`] it holds, joined, `None` where it holds none.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub declared: Option<AllowedHosts>,
 	/// What it serves.
 	#[serde(default, skip_serializing_if = "ServedDocuments::is_empty")]
 	pub served: ServedDocuments,
@@ -350,7 +392,7 @@ impl SceneHosts {
 	pub fn declare(&mut self, hosts: &AllowedHosts, path: &FwdPath) {
 		self.needed
 			.insert(hosts, &format!("<AllowedHosts> in {path}"));
-		self.declared.get_or_insert_default().extend(hosts);
+		self.needed.declared.get_or_insert_default().extend(hosts);
 	}
 
 	/// Add what a type the document at `path` holds serves, each document
@@ -373,9 +415,10 @@ impl SceneHosts {
 
 /// `org.beet.net#pageHosts`, on a package record: the hosts each document
 /// needs with everything it renders, by its path, one needing none left out
-/// (see the [module](self) docs). Read by a route serving a document, whose
-/// page is so allowed what it uses and no more. Held, empty or not, by every
-/// package with a site that bounds its pages.
+/// (see the [module](self) docs). A layout is a document of its own, so a page
+/// needs what its document and each layout wrapping it do, joined by whatever
+/// answers the page. Held, empty or not, by every package with a site that
+/// bounds its pages; a dependency without one needs no host.
 #[derive(
 	Debug,
 	Default,
@@ -396,19 +439,42 @@ impl PageHosts {
 		self.0.get(path)
 	}
 
-	/// Refuse a document the site at `site` serves needing a host its `limit`
-	/// lacks.
-	fn refuse_beyond(
-		&self,
+	/// Refuse a document `served` by name that none of `documents`, all in
+	/// reach of the site in `site`, is: one not found was never held to the
+	/// site's hosts, and no page renders of it.
+	fn refuse_unfound<'a>(
+		site: &FwdPath,
+		served: &ServedDocuments,
+		documents: impl Iterator<Item = &'a FwdPath> + Clone,
+	) -> Result {
+		let unfound = served
+			.documents
+			.iter()
+			.filter(|served| {
+				!documents
+					.clone()
+					.any(|path| ServedDocuments::is_named(served, path))
+			})
+			.map(|served| format!("`{served}`"))
+			.collect::<Vec<_>>();
+		if !unfound.is_empty() {
+			bevybail!(
+				"the site in `{site}` serves what names no document of its package nor one a dependency exports, so its hosts are unknown: {}",
+				unfound.join(", ")
+			);
+		}
+		OK
+	}
+
+	/// Refuse what the documents a site serves need, `served`, where its
+	/// `limit` lacks a host, `site` the document holding both.
+	fn refuse_beyond<'a>(
 		site: &FwdPath,
 		limit: &AllowedHosts,
-		served: &ServedDocuments,
+		served: impl IntoIterator<Item = &'a DocumentHosts>,
 	) -> Result {
 		let mut missing = BTreeMap::<String, Vec<String>>::new();
-		for (path, hosts) in &self.0 {
-			if path != site && !served.serves(path) {
-				continue;
-			}
+		for hosts in served {
 			for need in &hosts.needs {
 				if !limit.covers(&need.host) {
 					let needed_by = need.needed_by.to_string();
@@ -423,7 +489,7 @@ impl PageHosts {
 			return OK;
 		}
 		bevybail!(
-			"the site `{site}` serves needs hosts its `AllowedHosts` lack, so a browser would block them:\n{}\nAdd each to the site's `AllowedHosts`, or remove what needs it.",
+			"the pages of the site in `{site}` need hosts its `AllowedHosts` lack, which a browser would block:\n{}\nAdd each to the site's `AllowedHosts`, or remove what needs it.",
 			missing
 				.into_iter()
 				.map(|(host, by)| format!(
@@ -441,7 +507,7 @@ impl PackageMeta for PageHosts {
 		let mut hosts = Self(HostsFold.fold_documents(cx)?);
 		hosts.0.retain(|_, needed| !needed.is_empty());
 		let mut is_bounded = false;
-		for (site, scope) in SiteFold.fold_documents(cx)? {
+		for (site, served) in ServedFold.fold_documents(cx)? {
 			// the document holding the bound itself, never one rendering it
 			let bounds = cx
 				.scenes
@@ -454,9 +520,30 @@ impl PackageMeta for PageHosts {
 				continue;
 			}
 			is_bounded = true;
-			if let Some(limit) = &scope.declared {
-				hosts.refuse_beyond(&site, limit, &scope.served)?;
-			}
+			let Some(limit) =
+				hosts.get(&site).and_then(|hosts| hosts.declared.clone())
+			else {
+				continue;
+			};
+			Self::refuse_unfound(
+				&site,
+				&served,
+				cx.documents.iter().chain(cx.dependencies.keys()),
+			)?;
+			let own = hosts
+				.0
+				.iter()
+				.filter(|(path, _)| **path == site || served.serves(path))
+				.map(|(_, hosts)| hosts);
+			let of_dependencies = cx
+				.dependencies
+				.iter()
+				.filter(|(path, _)| served.names(path))
+				.map(|(path, document)| {
+					HostsFold.dependency_part(document, path)
+				})
+				.collect::<Result<Vec<_>>>()?;
+			Self::refuse_beyond(&site, &limit, own.chain(&of_dependencies))?;
 		}
 		if is_bounded || !hosts.0.is_empty() {
 			*cx.meta_mut::<Self>() = hosts;
@@ -470,7 +557,7 @@ struct HostsFold;
 
 impl RenderFold for HostsFold {
 	type Part = DocumentHosts;
-	const HELD: bool = true;
+	const APART: bool = true;
 
 	fn own_part(
 		&self,
@@ -497,8 +584,11 @@ impl RenderFold for HostsFold {
 			.and_then(|hosts| hosts.get(&dependency.file).cloned())
 			.unwrap_or_default();
 		for need in &mut hosts.needs {
-			need.needed_by =
-				format!("{}, which `{path}` renders", need.needed_by).into();
+			need.needed_by = format!(
+				"{} of the package `{path}` comes from",
+				need.needed_by
+			)
+			.into();
 		}
 		hosts.xok()
 	}
@@ -513,42 +603,44 @@ impl RenderFold for HostsFold {
 	}
 }
 
-/// What each document declares and serves with everything it renders, so a site
-/// may keep its hosts or its routes in documents of their own.
-struct SiteFold;
+/// What each document serves with everything it renders, so a site may keep its
+/// routes in documents of their own.
+struct ServedFold;
 
-impl RenderFold for SiteFold {
-	type Part = SceneHosts;
-	const HELD: bool = true;
+impl RenderFold for ServedFold {
+	type Part = ServedDocuments;
+	const APART: bool = true;
 
 	fn own_part(
 		&self,
 		_cx: &PackageMetaContext,
 		_path: &FwdPath,
 		scene: &EntityBodyRecord,
-	) -> Result<SceneHosts> {
-		scene.try_get::<SceneHosts>()?.unwrap_or_default().xok()
+	) -> Result<ServedDocuments> {
+		scene
+			.try_get::<SceneHosts>()?
+			.unwrap_or_default()
+			.served
+			.xok()
 	}
 
-	/// The hosts a dependency's document declares, what it serves being its
-	/// own package's to bound.
+	/// None, a dependency's record saying what its documents need and never
+	/// which its routes serve: such a page is held to the site's hosts as it is
+	/// answered, not by the compile.
 	fn dependency_part(
 		&self,
 		_dependency: &DependencyDocument,
 		_path: &FwdPath,
-	) -> Result<SceneHosts> {
-		SceneHosts::default().xok()
+	) -> Result<ServedDocuments> {
+		ServedDocuments::default().xok()
 	}
 
 	fn merge(
 		&self,
-		mut part: SceneHosts,
-		rendered: SceneHosts,
-	) -> Result<SceneHosts> {
-		if let Some(declared) = &rendered.declared {
-			part.declared.get_or_insert_default().extend(declared);
-		}
-		part.served.extend(rendered.served);
+		mut part: ServedDocuments,
+		rendered: ServedDocuments,
+	) -> Result<ServedDocuments> {
+		part.extend(rendered);
 		part.xok()
 	}
 }
@@ -600,12 +692,20 @@ mod test {
 			("img", "src", "/assets/b.png", vec![]),
 			("img", "src", "data:image/png;base64,//a", vec![]),
 			("a", "href", "https://a.example", vec![]),
+			("link", "href", "https://a.example/b.css", vec!["a.example"]),
 		] {
 			attribute(tag, key, Some(value)).xpect_eq((
 				expected.into_iter().map(String::from).collect(),
 				false,
 			));
 		}
+	}
+
+	/// A host that does not read is never taken for none.
+	#[beet_core::test]
+	fn an_unread_host_is_open() {
+		attribute("img", "src", Some("https://bücher.example/a.png"))
+			.xpect_eq((vec![], true));
 	}
 
 	/// A url only known as the page renders may be any the site allows.

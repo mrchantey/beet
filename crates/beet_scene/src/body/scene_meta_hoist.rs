@@ -111,7 +111,7 @@ impl<'a> SceneMetaHoist<'a> {
 		// runs, the eagerest runtime any type needs, the folders its
 		// derivations write into, and the first of each frontmatter
 		// component outside a `<template>`, read off the values alone
-		let held = Self::held(body);
+		let in_templates = Self::in_templates(body);
 		let mut applies = Vec::new();
 		let mut frontmatter =
 			Vec::<(TypeId, ReflectComponent, Box<dyn PartialReflect>)>::new();
@@ -150,7 +150,7 @@ impl<'a> SceneMetaHoist<'a> {
 				let Some(apply) = registration.data::<ReflectSceneMeta>()
 				else {
 					if registration.data::<ReflectFrontmatter>().is_some()
-						&& !held.contains(key)
+						&& !in_templates.contains(key)
 						&& !frontmatter.iter().any(|(type_id, ..)| {
 							*type_id == registration.type_id()
 						}) {
@@ -255,7 +255,7 @@ impl<'a> SceneMetaHoist<'a> {
 					key: &key,
 					meta,
 					keys: &skeleton_keys,
-					held: &held,
+					held: &in_templates,
 					read: &read,
 				})
 				.map_err(|err| match err.downcast_ref::<SceneMetaError>() {
@@ -372,8 +372,13 @@ impl<'a> SceneMetaHoist<'a> {
 		OK
 	}
 
+	/// The `rel` of a `<link>` whose address the browser fetches.
+	const LOADING_RELS: &'static [&'static str] =
+		&["stylesheet", "icon", "preload", "modulepreload", "manifest"];
+
 	/// Add to `hosts` what each element of `body` loads by an attribute, one
-	/// whose value is no literal text being bound.
+	/// whose value is no literal text being bound. A `<link>` loads its `href`
+	/// by its `rel`, ie a stylesheet and never a canonical address.
 	fn hoist_loads(
 		hosts: &mut SceneHosts,
 		registry: &TypeRegistry,
@@ -388,18 +393,39 @@ impl<'a> SceneMetaHoist<'a> {
 			.into_iter()
 			.collect::<HashMap<_, _>>();
 		let parents = Self::parents(body);
-		for (key, attribute) in
+		let attributes =
 			Self::components::<Attribute>(registry, def_ids, body)?
-		{
-			let Some(element) =
-				parents.get(&key).and_then(|owner| elements.get(owner))
+				.into_iter()
+				.collect::<Vec<_>>();
+		let text = |key| values.get(key).and_then(|value| value.as_str().ok());
+		let loading_links = attributes
+			.iter()
+			.filter(|(key, attribute)| {
+				attribute.as_str() == "rel"
+					&& text(key).is_some_and(|rel| {
+						rel.split_whitespace().any(|rel| {
+							Self::LOADING_RELS
+								.iter()
+								.any(|loads| rel.eq_ignore_ascii_case(loads))
+						})
+					})
+			})
+			.filter_map(|(key, _)| parents.get(key))
+			.collect::<HashSet<_>>();
+		for (key, attribute) in &attributes {
+			let Some((owner, element)) = parents
+				.get(key)
+				.and_then(|owner| elements.get(owner).map(|el| (owner, el)))
 			else {
 				continue;
 			};
+			if element.tag() == "link" && !loading_links.contains(owner) {
+				continue;
+			}
 			hosts.needed.insert_attribute(
 				element.tag(),
-				&attribute,
-				values.get(&key).and_then(|value| value.as_str().ok()),
+				attribute,
+				text(key),
 				path,
 			);
 		}
@@ -430,7 +456,7 @@ impl<'a> SceneMetaHoist<'a> {
 	fn imports(&self, body: &SceneBody, path: &FwdPath) -> Result<Imports> {
 		let registry = self.types.read();
 		let keys = EntityKeys::new(body.entities.keys().cloned());
-		let held = Self::held(body);
+		let in_templates = Self::in_templates(body);
 		let mut imports = Imports::default();
 		for (key, entity) in body.entities.iter() {
 			let kind = match (
@@ -459,7 +485,7 @@ impl<'a> SceneMetaHoist<'a> {
 					imports.insert(reference.resolve(path)?, ImportEdge {
 						kind: edge,
 						instance,
-						rendered: instance && !held.contains(key),
+						rendered: instance && !in_templates.contains(key),
 						held: holds,
 					});
 					Ok(())
@@ -510,7 +536,7 @@ impl<'a> SceneMetaHoist<'a> {
 	/// The key of every entity under a [`Prefab`], a `<template>`, whose
 	/// content renders apart from the document, as a clone per instance, and whose
 	/// rows scope their own reads.
-	pub(crate) fn held(body: &SceneBody) -> HashSet<EntityKey> {
+	pub(crate) fn in_templates(body: &SceneBody) -> HashSet<EntityKey> {
 		let parents = Self::parents(body);
 		let prefabs = body
 			.entities

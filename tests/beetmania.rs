@@ -145,7 +145,7 @@ async fn counter_page_renders_its_bindings() {
 /// No page boots the browser runtime on load, each from the one layout: it
 /// carries the table its thin runtime shows and answers it by, the home page's
 /// for its scheme toggle alone, and holds the loader until its user asks for
-/// more.
+/// more, its launch saying the page may reach its own origin alone.
 #[beet::test]
 async fn a_page_holds_its_loader() {
 	let (mut world, _root, router) = site_world().await;
@@ -156,7 +156,7 @@ async fn a_page_holds_its_loader() {
 		.xpect_contains(PreBoot::GLOBAL)
 		.xpect_contains("import(\\\"/runtime/beet-ui/browser/main.js")
 		.xpect_contains(
-			">serve --entry=main.bsx --package=http:package --server=dom<",
+			">serve --entry=main.bsx --package=http:package --page-policy= --server=dom<",
 		)
 		.xnot()
 		.xpect_contains("await import(\"/runtime/beet-ui");
@@ -202,14 +202,17 @@ async fn terminal_renders_full_layout() {
 
 /// Each page carries a policy naming the hosts it needs of those the site
 /// declares, so a browser refuses any other: the home page only its own
-/// origin, and a post the host of the avatars its layout's comments show,
-/// though a server island holds them.
+/// origin, and a post, whose picture is only known as it renders, any of them.
 #[beet::test]
 async fn a_page_reaches_the_hosts_it_needs() {
 	let (mut world, _root, router) = site_world().await;
 	for (path, hosts) in [
 		("/", ""),
-		("/blog/welcome-to-beetmania", " https://cdn.bsky.app"),
+		// its layout's header shows whatever picture its frontmatter names
+		(
+			"/blog/welcome-to-beetmania",
+			" https://beetmania.beet.org https://cdn.bsky.app",
+		),
 	] {
 		world
 			.entity_mut(router)

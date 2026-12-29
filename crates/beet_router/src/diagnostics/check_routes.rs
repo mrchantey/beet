@@ -1515,29 +1515,6 @@ mod test {
 			]);
 	}
 
-	/// The package linked at `root` with `text` written as the scene of
-	/// `path`: the patches an edit made as text needs over its compiled
-	/// scene, then the package reloaded.
-	#[cfg(feature = "compile")]
-	async fn edit_scene(
-		world: &mut World,
-		root: Entity,
-		path: &str,
-		text: &str,
-	) {
-		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
-		let parsers = DocParsers::of(world);
-		let body = parsers.body(&MediaBytes::new_bsx(text)).unwrap();
-		let path = FwdPath::new(path).unwrap();
-		world
-			.run_async_local_then(async move |world| {
-				linked.write_patches(&parsers, &path, &body).await?;
-				LinkedPackage::reload(&world, root, true).await
-			})
-			.await
-			.unwrap();
-	}
-
 	/// Write `text` at `path` in `store`, then reload the package linked at
 	/// `root`.
 	#[cfg(feature = "compile")]
@@ -1609,7 +1586,7 @@ mod test {
 			r#"<Instance document="./Card"/>"#,
 		)
 		.await;
-		edit_scene(&mut world, root, "Card.bsx", "<i>two</i>").await;
+		test_package::edit(&mut world, root, "Card.bsx", "<i>two</i>").await;
 		of_kind(&check(&mut world, root).await, DiagnosticKind::MovedPatch)
 			.xpect_empty();
 
@@ -1647,7 +1624,8 @@ mod test {
 		.await;
 		of_kind(&check(&mut world, root).await, DiagnosticKind::KeptPatches)
 			.xpect_empty();
-		edit_scene(&mut world, root, "Card.bsx", "<i>two</i><b>y</b>").await;
+		test_package::edit(&mut world, root, "Card.bsx", "<i>two</i><b>y</b>")
+			.await;
 		let kept = of_kind(
 			&check(&mut world, root).await,
 			DiagnosticKind::KeptPatches,
@@ -1673,7 +1651,7 @@ mod test {
 			r#"<Instance document="./Card"/>"#,
 		)
 		.await;
-		edit_scene(&mut world, root, "Card.bsx", "<i>two</i>").await;
+		test_package::edit(&mut world, root, "Card.bsx", "<i>two</i>").await;
 		edit_source(&mut world, &store, root, "Card.bsx", "<i/>").await;
 		let orphaned = of_kind(
 			&check(&mut world, root).await,
@@ -1875,7 +1853,7 @@ mod test {
 			r#"<Instance document="./Card" props={title:"one"}/>"#,
 		)
 		.await;
-		edit_scene(
+		test_package::edit(
 			&mut world,
 			root,
 			"Card.bsx",

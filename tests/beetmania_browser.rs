@@ -293,56 +293,16 @@ async fn a_link_reaching_further_loads_its_page() {
 		.await
 		.unwrap();
 
-	follow(&host, "/recipes").await;
+	host.follow("/recipes").await;
 	host.console_until("dom host landed /recipes").await;
-	until(&host, "location.pathname === '/recipes'").await;
-	until(&host, MARKED).await;
-	policy(&host).await.xnot().xpect_contains(AVATARS);
+	host.wait_until("location.pathname === '/recipes'").await;
+	host.wait_until(MARKED).await;
+	host.page_policy().await.xnot().xpect_contains(AVATARS);
 
-	follow(&host, "/blog").await;
-	until(
-		&host,
-		&format!("location.pathname === '/blog' && !({MARKED})"),
-	)
-	.await;
+	host.follow("/blog").await;
+	host.wait_until(&format!("location.pathname === '/blog' && !({MARKED})"))
+		.await;
 	host.find_text("The Beetmania Almanac").await;
-	policy(&host).await.xpect_contains(AVATARS);
+	host.page_policy().await.xpect_contains(AVATARS);
 	host.close().await;
-}
-
-/// Click the page's link to `path`.
-async fn follow(host: &BrowserHost, path: &str) {
-	host.evaluate(&format!(
-		"(() => {{ const link = document.querySelector('a[href=\"{path}\"]'); \
-		 link?.click(); return !!link; }})()"
-	))
-	.await
-	.unwrap()
-	.xpect_eq(Value::Bool(true));
-}
-
-/// Wait until the script `expr` holds, one asked between two documents asked
-/// again.
-async fn until(host: &BrowserHost, expr: &str) {
-	BrowserHost::poll_work(async || {
-		Ok(match host.evaluate(expr).await {
-			Ok(Value::Bool(true)) => core::ops::ControlFlow::Break(()),
-			_ => core::ops::ControlFlow::Continue(()),
-		})
-	})
-	.await
-	.unwrap_or_else(|err| panic!("never held: {expr}: {err}"));
-}
-
-/// The policy the site answers the tab's page with.
-async fn policy(host: &BrowserHost) -> String {
-	host.evaluate(
-		"fetch(location.pathname, { headers: { accept: 'text/html' } })\
-		 .then((page) => page.headers.get('content-security-policy') ?? '')",
-	)
-	.await
-	.unwrap()
-	.as_str()
-	.unwrap()
-	.to_string()
 }

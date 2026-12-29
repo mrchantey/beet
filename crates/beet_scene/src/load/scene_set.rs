@@ -4,6 +4,7 @@ use crate::prelude::*;
 use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
 
 /// Every scene in reach of one package, by its document's path: this
@@ -64,6 +65,30 @@ impl LoadMember {
 }
 
 impl SceneSet {
+	/// Every document and file the scene of `record` names: what it imports,
+	/// and what a route or layout of it serves ([`SceneHosts`]), which a page
+	/// is made of though no document renders it.
+	///
+	/// ## Errors
+	/// Errors when either does not read.
+	pub fn named_documents(
+		record: &EntityBodyRecord,
+	) -> Result<BTreeSet<FwdPath>> {
+		let imports = record.try_get::<Imports>()?.unwrap_or_default();
+		let served = record.try_get::<SceneHosts>()?.unwrap_or_default().served;
+		imports
+			.0
+			.into_keys()
+			.map(Ok)
+			.chain(
+				served
+					.documents
+					.into_iter()
+					.map(|document| document.fwd_path()),
+			)
+			.collect()
+	}
+
 	/// Check one instance against its target's [`DocumentSchema`], the refusal in the
 	/// author's words: a target declaring no field takes nothing, and any
 	/// other completes the props, a part a binding fills present. A target
@@ -504,7 +529,8 @@ impl SceneSet {
 	/// source's record `compiled` holds.
 	///
 	/// Patches refused together are laid over the sources a document at a
-	/// time, one refused keeping what its source compiles to, so an edit costs
+	/// time, until no more are taken, one refused keeping what its source
+	/// compiles to, so an edit costs
 	/// the package neither its compile nor what another edit moves.
 	///
 	/// ## Errors
@@ -526,24 +552,35 @@ impl SceneSet {
 		let edited = compiled.keys().cloned().collect::<Vec<_>>();
 		self.records.extend(compiled);
 		let mut meta = self.derive_package_meta(types, documents)?;
-		let mut warnings = Vec::new();
-		for document in edited {
-			let Some(record) = patched.get(&document) else {
-				continue;
-			};
-			let source = self.records.insert(document.clone(), record.clone());
-			match self.derive_package_meta(types, documents) {
-				Ok(next) => meta = next,
-				Err(err) => {
-					warnings.push(CompileWarning::UnhoistedPatches {
-						document: document.clone(),
-						reason: err.to_string().into(),
-					});
-					self.records
-						.extend(source.map(|source| (document, source)));
+		let mut waiting = edited;
+		let warnings = loop {
+			let mut refused = Vec::new();
+			let tried = waiting.len();
+			for document in core::mem::take(&mut waiting) {
+				let Some(record) = patched.get(&document) else {
+					continue;
+				};
+				let source =
+					self.records.insert(document.clone(), record.clone());
+				match self.derive_package_meta(types, documents) {
+					Ok(next) => meta = next,
+					Err(err) => {
+						refused.push(CompileWarning::UnhoistedPatches {
+							document: document.clone(),
+							reason: err.to_string().into(),
+						});
+						self.records.extend(
+							source.map(|source| (document.clone(), source)),
+						);
+						waiting.push(document);
+					}
 				}
 			}
-		}
+			// one laid since may be what another was refused for
+			if waiting.is_empty() || waiting.len() == tried {
+				break refused;
+			}
+		};
 		self.records = patched;
 		(meta, warnings).xok()
 	}

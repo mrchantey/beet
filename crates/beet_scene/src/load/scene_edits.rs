@@ -864,8 +864,8 @@ impl BranchRecordEdit {
 			.records
 			.values()
 			.chain(sources.values())
-			.filter_map(|record| record.try_get::<Imports>().ok().flatten())
-			.flat_map(|imports| imports.0.into_keys())
+			.filter_map(|record| SceneSet::named_documents(record).ok())
+			.flatten()
 			.filter(|target| !set.records.contains_key(target))
 			.collect::<alloc::collections::BTreeSet<_>>();
 		for target in targets {

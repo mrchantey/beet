@@ -96,7 +96,15 @@ const MARKUP_EXTENSIONS: &[&str] = &["md", "mdx", "markdown", "html", "bsx"];
 
 impl ServesDocuments for RoutesFolder {
 	fn served(&self) -> ServedDocuments {
-		ServedDocuments::folder(self.src.clone(), self.filter.clone())
+		ServedDocuments::folder(ServedFolder {
+			folder: self.src.clone(),
+			filter: self.filter.clone(),
+			extensions: PAGE_EXTENSIONS
+				.iter()
+				.copied()
+				.map(SmolStr::from)
+				.collect(),
+		})
 	}
 }
 

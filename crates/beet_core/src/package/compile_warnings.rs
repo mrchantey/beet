@@ -86,7 +86,7 @@ pub enum CompileWarning {
 	UnhoistedPatches {
 		/// The patched document.
 		document: FwdPath,
-		/// Why the hoist refused.
+		/// Why its meta was refused.
 		reason: SmolStr,
 	},
 	/// A key a seed's record holds that its collection's fields do not

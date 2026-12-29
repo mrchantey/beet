@@ -625,7 +625,7 @@
           "type": "string"
         },
         "reason": {
-          "description": "Why the hoist refused.",
+          "description": "Why its meta was refused.",
           "type": "string"
         }
       },
@@ -1079,7 +1079,7 @@
       "properties": {
         "held": {
           "default": false,
-          "description": "Whether what a component holds unbuilt (`HoldChildren`) instances it, ie a server island's content, so it renders later than this document and apart from it.",
+          "description": "Whether what a component holds unbuilt (`HoldChildren`) instances it, ie a server island's content, so it renders later than this document and apart from it. An instance in a `<template>` is not held: it is one that is not `rendered`.",
           "type": "boolean"
         },
         "instance": {

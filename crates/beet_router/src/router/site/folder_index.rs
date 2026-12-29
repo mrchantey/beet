@@ -51,6 +51,7 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use beet_ui::prelude::*;
 use bevy::reflect::TypeRegistry;
@@ -595,6 +596,11 @@ impl FolderListing<'_> {
 		}
 		numbers.xok()
 	}
+}
+
+/// Each entry's thumbnail is the one its own page's frontmatter names.
+impl ReachesHosts for FolderIndex {
+	fn hosts(&self) -> ReachedHosts { ReachedHosts::Any }
 }
 
 /// One index entry: the `<hr/>` separating it from the entry above (every

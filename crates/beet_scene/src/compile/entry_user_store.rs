@@ -28,7 +28,7 @@ impl UserStoreHoist<'_> {
 		types: &AppTypeRegistry,
 		def_ids: &DefIds,
 	) -> Result<Option<EntryUserStore>> {
-		let held = SceneMetaHoist::held(self.body);
+		let in_templates = SceneMetaHoist::in_templates(self.body);
 		let mut declared = Vec::new();
 		for key in self
 			.body
@@ -36,7 +36,7 @@ impl UserStoreHoist<'_> {
 			.iter()
 			.filter(|(key, entity)| {
 				entity.key_of::<UserTableStore>().is_some()
-					&& !held.contains(*key)
+					&& !in_templates.contains(*key)
 					&& (self.runtime.is_some()
 						|| entity.key_of::<IndexedDbStore>().is_some())
 			})

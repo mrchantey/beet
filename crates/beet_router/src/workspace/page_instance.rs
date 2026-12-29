@@ -19,7 +19,7 @@ use beet_ui::prelude::*;
 ///
 /// Its children are its own to write.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, Default, ElementAttributes, NeedsRuntime)]
+#[reflect(Component, Default, ElementAttributes, NeedsRuntime, ReachesHosts)]
 #[require(Element = Element::new("div"))]
 pub struct PageInstance {
 	/// The url of the page from the router's root, ie a route with the params
@@ -34,6 +34,12 @@ impl ElementAttributes for PageInstance {
 
 /// A page holding one boots its runtime at once, which builds the page shown.
 impl NeedsRuntime for PageInstance {}
+
+/// The page shown is its route's to say, and shows under the policy of the page
+/// holding it.
+impl ReachesHosts for PageInstance {
+	fn hosts(&self) -> ReachedHosts { ReachedHosts::Any }
+}
 
 /// The page a [`PageInstance`] last asked for: its route, and the surface it is
 /// for, `None` for a page rendered once.

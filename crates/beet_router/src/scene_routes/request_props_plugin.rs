@@ -372,16 +372,9 @@ impl RequestPropsPlugin {
 		linked: &LinkedPackage,
 		document: &DocPath,
 	) -> Result<Option<DocumentInputs>> {
-		let (owner, local) = linked.locate(document)?;
-		let (path, _) = owner.package().scene(&local)?;
-		let record = owner.package().body();
-		if !record.contains(&RequestInputs::DEF) {
-			return None.xok();
-		}
-		record
-			.try_get::<RequestInputs>()?
-			.and_then(|mut inputs| inputs.0.remove(&path))
-			.xok()
+		let (path, inputs) =
+			linked.package_meta_of::<RequestInputs>(document)?;
+		inputs.and_then(|mut inputs| inputs.0.remove(&path)).xok()
 	}
 
 	/// Whether `entity` is held, content of a [`Prefab`], beside the nearest

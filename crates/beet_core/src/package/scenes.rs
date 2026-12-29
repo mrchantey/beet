@@ -60,7 +60,8 @@ pub struct ImportEdge {
 	pub rendered: bool,
 	/// Whether what a component holds unbuilt ([`HoldChildren`]) instances it,
 	/// ie a server island's content, so it renders later than this document
-	/// and apart from it.
+	/// and apart from it. An instance in a `<template>` is not held: it is one
+	/// that is not [`rendered`](Self::rendered).
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
 	#[reflect(@OnMissing::Zero)]
 	pub held: bool,

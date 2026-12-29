@@ -27,9 +27,11 @@ pub trait RenderFold {
 	/// default is the part of a document contributing nothing.
 	type Part: Default + Clone;
 
-	/// Whether a document instanced inside a `<template>` counts, its content
-	/// rendering later as a clone per row. Not by default.
-	const HELD: bool = false;
+	/// Whether what renders apart from the document counts: a document instanced
+	/// inside a `<template>`, rendering later as a clone per row, and one a
+	/// component holds unbuilt ([`ImportEdge::held`]), ie in a server island.
+	/// Not by default.
+	const APART: bool = false;
 
 	/// The part of this package's document at `path` alone, whose scene
 	/// record is `scene`.
@@ -133,7 +135,7 @@ impl<Fold: RenderFold + ?Sized> RenderWalk<'_, '_, Fold> {
 		let mut part = self.fold.own_part(self.cx, path, scene)?;
 		let imports = scene.try_get::<Imports>()?.unwrap_or_default();
 		for (target, _) in imports.0.into_iter().filter(|(_, edge)| {
-			edge.rendered || (Fold::HELD && (edge.instance || edge.held))
+			edge.rendered || (Fold::APART && (edge.instance || edge.held))
 		}) {
 			let rendered = self.of(&target)?;
 			part = self.fold.merge(part, rendered).map_err(|err| {
@@ -150,11 +152,11 @@ mod test {
 	use alloc::collections::BTreeMap;
 
 	/// Lists the documents a document renders, itself first.
-	struct Rendered<const HELD: bool>;
+	struct Rendered<const APART: bool>;
 
-	impl<const HELD: bool> RenderFold for Rendered<HELD> {
+	impl<const APART: bool> RenderFold for Rendered<APART> {
 		type Part = Vec<FwdPath>;
-		const HELD: bool = HELD;
+		const APART: bool = APART;
 		fn own_part(
 			&self,
 			_cx: &PackageMetaContext,

@@ -222,6 +222,32 @@ async fn until_changed(
 	.unwrap()
 }
 
+/// Wait until the tab's runtime follows the site's edits, which it marks the
+/// page with once its channel is open.
+async fn follows_edits(page: &PageHarness) {
+	poll_ext::poll_async_with(
+		async || {
+			Ok(
+				match page
+					.evaluate(&format!(
+						"document.documentElement.hasAttribute('{}')",
+						ClientIoWatch::RUNTIME_ATTRIBUTE
+					))
+					.await?
+					.as_bool()?
+				{
+					true => ControlFlow::Break(()),
+					false => ControlFlow::Continue(()),
+				},
+			)
+		},
+		Duration::from_secs(60),
+		poll_ext::DEFAULT_INTERVAL,
+	)
+	.await
+	.unwrap();
+}
+
 /// A markdown route edit: the fs watcher's `BlobEvent` compiles the package
 /// again, the store change reaches the browser over `/__client_io`, and the
 /// page reloads itself into the edited body.
@@ -327,28 +353,7 @@ async fn a_runtime_follows_an_edit_in_place() {
 	let site = SiteFixture::runtime();
 	let page = site.serve().await;
 	page.find_text("first paint").await;
-	// the runtime marks the page it follows once its channel is open
-	poll_ext::poll_async_with(
-		async || {
-			Ok(
-				match page
-					.evaluate(&format!(
-						"document.documentElement.hasAttribute('{}')",
-						ClientIoWatch::RUNTIME_ATTRIBUTE
-					))
-					.await?
-					.as_bool()?
-				{
-					true => ControlFlow::Break(()),
-					false => ControlFlow::Continue(()),
-				},
-			)
-		},
-		Duration::from_secs(60),
-		poll_ext::DEFAULT_INTERVAL,
-	)
-	.await
-	.unwrap();
+	follows_edits(&page).await;
 	page.evaluate("window.kept = true").await.unwrap();
 	BrowserHost::poll_work(async || {
 		Ok(match records_sent(&page).await {
@@ -386,4 +391,89 @@ async fn a_runtime_follows_an_edit_in_place() {
 	records_sent(&page).await.xpect_eq(1);
 
 	page.kill().await.unwrap();
+}
+
+/// An edit reaching past the policy its page was loaded with has the browser
+/// load the page again, a policy being the document's for as long as it shows:
+/// the new one names the host and blocks nothing the page asks of it. An edit
+/// that policy covers repaints in place.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui`"]
+async fn an_edit_reaching_further_loads_its_page() {
+	const HOST: &str = "https://a.example";
+	let page_bsx = |body: &str, src: &str| {
+		format!(r#"<main><p>{body}</p><img src="{src}"/></main>"#)
+	};
+	let site = SiteFixture::runtime();
+	site.write(
+		"main.bsx",
+		runtime_bsx(site.port).replace(
+			"BootPolicy::Immediate)",
+			r#"BootPolicy::Immediate, AllowedHostsPolicy, AllowedHosts{hosts:["a.example"]})"#,
+		),
+	);
+	fs_ext::remove(site.dir.join("routes/index.md")).unwrap();
+	site.write("routes/index.bsx", page_bsx("first paint", "/own.png"));
+	let page = site.serve().await;
+	let policy = async || {
+		Request::get(page.route_url("/"))
+			.with_header::<header::Accept>(vec![MediaType::Html])
+			.send()
+			.await
+			.unwrap()
+			.headers
+			.get::<header::ContentSecurityPolicy>()
+			.unwrap()
+			.unwrap()
+			.to_string()
+	};
+	// what the document is refused, and a mark gone once another is loaded
+	let watch = "globalThis.kept = true; globalThis.refused = []; \
+	 document.addEventListener('securitypolicyviolation', (ev) => refused.push(ev.blockedURI)); true";
+	page.find_text("first paint").await;
+	follows_edits(&page).await;
+	page.evaluate(watch).await.unwrap();
+	policy().await.xnot().xpect_contains(HOST);
+
+	site.write("routes/index.bsx", page_bsx("second paint", "/own.png"));
+	until(&page, "document.body.innerText.includes('second paint')").await;
+	until(&page, "globalThis.kept === true").await;
+
+	site.write(
+		"routes/index.bsx",
+		page_bsx("third paint", &format!("{HOST}/new.png")),
+	);
+	until(
+		&page,
+		"globalThis.kept === undefined && document.body.innerText.includes('third paint')",
+	)
+	.await;
+	policy().await.xpect_contains(HOST);
+	// the policy the tab holds, asked of the tab itself
+	page.evaluate(watch).await.unwrap();
+	page.evaluate(&format!(
+		"new Promise((done) => {{ const img = new Image(); \
+		 img.onload = img.onerror = () => done(refused.length); \
+		 img.src = '{HOST}/again.png'; document.body.append(img); }})"
+	))
+	.await
+	.unwrap()
+	.as_i64()
+	.unwrap()
+	.xpect_eq(0);
+
+	page.kill().await.unwrap();
+}
+
+/// Wait until the script `expr` holds, one asked between two documents asked
+/// again.
+async fn until(page: &Page, expr: &str) {
+	BrowserHost::poll_work(async || {
+		Ok(match page.evaluate(expr).await {
+			Ok(Value::Bool(true)) => ControlFlow::Break(()),
+			_ => ControlFlow::Continue(()),
+		})
+	})
+	.await
+	.unwrap_or_else(|err| panic!("never held: {expr}: {err}"));
 }

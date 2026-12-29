@@ -94,11 +94,7 @@ impl DomHost {
 	pub(crate) fn load(url: &Url) -> Result {
 		cfg_if! {
 			if #[cfg(target_arch = "wasm32")] {
-				beet_core::exports::web_sys::window()
-					.ok_or_else(|| bevyhow!("no window"))?
-					.location()
-					.assign(&url.path_and_query())
-					.map_jserr()
+				document_ext::assign_location(&url.path_and_query())
 			} else {
 				bevybail!("no tab to load `{url}` in")
 			}
