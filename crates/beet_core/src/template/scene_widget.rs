@@ -88,7 +88,9 @@ pub fn SceneWidgetHost(
 	let (_, widget) = def_ids
 		.widget_named(&widget)
 		.ok_or_else(|| bevyhow!("no widget is declared `{widget}`"))?;
-	let passed = |name: &str| props.as_map().ok()?.get(name).cloned();
+	let passed = |name: &str| -> Option<Value> {
+		props.as_map().ok()?.get(name).cloned()
+	};
 	let mut classes = widget.classes.to_vec();
 	let mut attributes = Vec::<(&'static str, Value)>::new();
 	for prop in widget.props {
