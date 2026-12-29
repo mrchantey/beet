@@ -170,6 +170,20 @@ pub trait SurfaceBench {
 		self.settle();
 	}
 
+	/// Moves the pointer of `surface` to `position` and clicks `button` there,
+	/// both of its edges in one frame.
+	fn click(
+		&mut self,
+		surface: Entity,
+		position: impl Into<Vec2>,
+		button: MouseButton,
+	) {
+		self.hover(surface, position);
+		self.button_of(surface, button, ButtonState::Pressed);
+		self.button_of(surface, button, ButtonState::Released);
+		self.settle();
+	}
+
 	/// Writes an edge of a key of `surface`, `text` what it types.
 	fn key(
 		&mut self,

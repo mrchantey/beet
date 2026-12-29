@@ -1229,6 +1229,19 @@ mod plane_test {
 		Some((window, camera.world_to_viewport(transform, point).ok()?))
 	}
 
+	/// The middle of the page's field, once it is laid out.
+	fn field_of(world: &mut World) -> Option<(Entity, Vec2)> {
+		let rect = world
+			.query::<(&Element, &LayoutRect)>()
+			.iter(world)
+			.find(|(element, rect)| {
+				element.tag() == "input" && rect.0.width() > 0
+			})
+			.map(|(_, rect)| rect.0)?;
+		let size = world.query::<&SurfacePlane>().single(world).ok()?.size;
+		place_of(world, rect.center().as_vec2() / size.as_vec2())
+	}
+
 	/// The value of the field typed into.
 	fn typed(world: &mut World) -> Option<String> {
 		world
@@ -1263,13 +1276,7 @@ mod plane_test {
 	async fn drive(
 		world: AsyncWorld,
 	) -> Result<(String, String, [[u8; 4]; 2])> {
-		// the field is the page's first line
-		let field = Vec2::new(0.05, 0.06);
-		let (window, _) = until(&world, "was shown", move |world| {
-			world.query::<&LayoutRect>().iter(world).next()?;
-			place_of(world, field)
-		})
-		.await?;
+		let (window, _) = until(&world, "was shown", field_of).await?;
 		let captured = Store::<Option<Vec<[u8; 4]>>>::default();
 		let shown = captured.clone();
 		world
@@ -1306,7 +1313,7 @@ mod plane_test {
 
 		world
 			.with(move |world: &mut World| {
-				let (window, place) = place_of(world, field).unwrap();
+				let (window, place) = field_of(world).unwrap();
 				world.with_state::<PointerWriter, _>(|mut writer| {
 					writer
 						.moved(window, place)
@@ -1319,7 +1326,10 @@ mod plane_test {
 				});
 			})
 			.await;
-		until(&world, "focused its field", typed).await?;
+		until(&world, "focused its field", |world| {
+			world.query_filtered::<(), With<Focus>>().iter(world).next()
+		})
+		.await?;
 		world
 			.with(move |world: &mut World| {
 				write_key(

@@ -778,9 +778,7 @@ mod test {
 		fn click_plane(&mut self, plane: Entity, position: Vec2) {
 			let (window, position) =
 				(self.window, self.in_window(plane, position));
-			self.point(window, position, ButtonState::Pressed);
-			self.button(window, ButtonState::Released);
-			self.settle();
+			self.click(window, position, MouseButton::Left);
 		}
 
 		/// Where the pointer of `plane` is, in its device pixels.

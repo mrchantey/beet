@@ -195,6 +195,20 @@ fn fit_planes(
 		}
 		let pixels = pixels.as_uvec2();
 		let mut entity = commands.entity(entity);
+		// the picture it has is kept for a page at rest, which never paints it
+		// again, and the buffer itself for whoever paints it
+		let is_new_size = match buffer {
+			Some(mut buffer) => {
+				let is_new_size = buffer.size() != pixels;
+				buffer.resize(pixels);
+				is_new_size
+			}
+			None => {
+				// ahead of the metrics, which would have its text in cells
+				entity.insert(PixelBuffer::new(pixels, PixelFormat::Bgra8888));
+				true
+			}
+		};
 		entity.insert((
 			PixelBuffer::metrics(scale),
 			Mesh3d(meshes.add(Rectangle::from_size(extent))),
@@ -203,13 +217,8 @@ fn fit_planes(
 				(extent / 2.).extend(0.),
 			),
 		));
-		match buffer {
-			// the picture it has, which a page at rest never paints again
-			Some(buffer) if buffer.size() == pixels => continue,
-			Some(mut buffer) => buffer.resize(pixels),
-			None => {
-				entity.insert(PixelBuffer::new(pixels, PixelFormat::Bgra8888));
-			}
+		if !is_new_size {
+			continue;
 		}
 		let image = images.add(Image::new_target_texture(
 			pixels.x,

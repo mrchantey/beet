@@ -815,7 +815,7 @@ test-window *args:
 	{{ _steps }}
 	step cargo test -p beet_ui --features plane,template,raster,testing --lib {{ args }} -- --include-ignored --include '*render/window*'
 	step env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1600x1000x24' cargo test -p beet --features window,testing --lib {{ args }} -- --include-ignored
-	step env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1600x1000x24' cargo test -p beet --features plane,spatial,testing --lib {{ args }} -- --include-ignored --include '*plane_test*'
+	step env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1600x1000x24' cargo test -p beet --features plane,spatial,testing --lib {{ args }} -- --include-ignored plane_test
 	end_steps
 
 # The browser-driving smoketests: the beet_net webdriver suite against local
