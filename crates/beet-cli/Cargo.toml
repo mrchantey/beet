@@ -139,6 +139,9 @@ winit = ["extra", "beet/winit", "beet/spatial"]
 # launch naming it. Opt-in, as `winit` is, since either links wgpu.
 # Run one with: `cargo run -p beet-cli --features window -- --entry=<entry.bsx> --server=window`.
 window = ["beet/window"]
+# A page on a plane in a windowed scene (`<SurfacePlane>`), pointed at and typed
+# on through the scene's window.
+plane = ["winit", "window", "beet/plane"]
 # The burn ML backend + the ml example types/scenes, sharing bevy's wgpu device via
 # `SharedBurnWgpuPlugin` rather than a second wgpu instance. Requires `winit` (the
 # windowed stack the ml scenes draw into); `beet/ml` forwards `beet_extra/ml`, whose

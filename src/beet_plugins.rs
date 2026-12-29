@@ -258,12 +258,15 @@ fn page_window_runner() -> PluginGroupBuilder {
 		.add(WinitExitPlugin)
 }
 
-/// The window the `WindowServer` boots a page into, plus live-page repaint.
+/// The window the `WindowServer` boots a page into, plus live-page repaint, and
+/// the planes of a scene in another.
 #[cfg(all(not(target_arch = "wasm32"), feature = "window"))]
 fn page_window_plugin(app: &mut App) {
 	app.install_types::<(WindowSurfacePlugin, NavigatorPlugin, PageHostPlugin)>(
 	)
 	.init_resource::<OpensWindows>();
+	#[cfg(feature = "plane")]
+	app.install_types::<SurfacePlanePlugin>();
 }
 
 /// The winit-compiled fallback when no display server is reachable (headless WSL,
@@ -1148,5 +1151,254 @@ mod test {
 				<div {OnSpawn::new(show_cells)}/>
 			</main>
 		}
+	}
+}
+
+/// A page on a plane of a scene, authored in markup and worked through the real
+/// window the scene is shown in, on whatever display the environment names.
+#[cfg(all(
+	test,
+	not(target_arch = "wasm32"),
+	feature = "plane",
+	feature = "spatial",
+	feature = "testing"
+))]
+mod plane_test {
+	use super::*;
+	use crate::scene::prelude::*;
+	use bevy::camera::Camera;
+	use bevy::camera::Camera3d;
+	use bevy::input::ButtonState;
+	use bevy::input::keyboard::Key;
+	use bevy::input::keyboard::KeyboardInput;
+	use bevy::input::mouse::MouseButton;
+	use bevy::render::view::screenshot::Screenshot;
+	use bevy::render::view::screenshot::ScreenshotCaptured;
+	use bevy::window::Window;
+
+	const SCENE: &str = r#"
+<Scene3d>
+	<MainWindow/>
+	<Camera3dLookAt z=4.0/>
+	<SurfacePlane
+		size={x:400, y:200}
+		{Transform{translation:{x:0.4, y:0.2, z:0.}, scale:{x:1.2, y:1.2, z:1.}}}
+	>
+		<main><input value="seed"/></main>
+	</SurfacePlane>
+</Scene3d>
+"#;
+
+	/// Reads the world until `func` answers.
+	async fn until<Out: 'static + Send + Sync>(
+		world: &AsyncWorld,
+		waiting: &str,
+		func: impl 'static + Send + Clone + Fn(&mut World) -> Option<Out>,
+	) -> Result<Out> {
+		async_ext::timeout(Duration::from_secs(20), async {
+			loop {
+				if let Some(out) = world.with(func.clone()).await {
+					return out;
+				}
+				time_ext::sleep_millis(10).await;
+			}
+		})
+		.await
+		.map_err(|_| bevyhow!("the plane never {waiting}"))
+	}
+
+	/// The window, and where in it `along` the page is, from its top left at
+	/// zero to its bottom right at one.
+	fn place_of(world: &mut World, along: Vec2) -> Option<(Entity, Vec2)> {
+		let window = world
+			.query_filtered::<Entity, With<Window>>()
+			.single(world)
+			.ok()?;
+		let (plane, presenter, transform) = world
+			.query::<(&SurfacePlane, &SurfacePresenter, &GlobalTransform)>()
+			.single(world)
+			.ok()?;
+		let point = (presenter.frame_count() > 0).then(|| {
+			transform
+				.transform_point(plane.point_at(plane.size.as_vec2() * along))
+		})?;
+		let (camera, transform) = world
+			.query_filtered::<(&Camera, &GlobalTransform), With<Camera3d>>()
+			.single(world)
+			.ok()?;
+		Some((window, camera.world_to_viewport(transform, point).ok()?))
+	}
+
+	/// The value of the field typed into.
+	fn typed(world: &mut World) -> Option<String> {
+		world
+			.query_filtered::<&Value, With<Focus>>()
+			.iter(world)
+			.map(|value| value.to_string())
+			.next()
+	}
+
+	fn write_key(
+		world: &mut World,
+		window: Entity,
+		key_code: KeyCode,
+		logical_key: Key,
+		text: Option<&str>,
+		state: ButtonState,
+	) {
+		let key = KeyboardInput {
+			key_code,
+			logical_key,
+			state,
+			text: text.map(Into::into),
+			repeat: false,
+			window,
+		};
+		world.write_message(bevy::window::WindowEvent::from(key.clone()));
+		world.write_message(key);
+	}
+
+	/// What the field held once typed into and once pasted into, and the window
+	/// as it was shown at a blank place of the page and beside the plane.
+	async fn drive(
+		world: AsyncWorld,
+	) -> Result<(String, String, [[u8; 4]; 2])> {
+		// the field is the page's first line
+		let field = Vec2::new(0.05, 0.06);
+		let (window, _) = until(&world, "was shown", move |world| {
+			world.query::<&LayoutRect>().iter(world).next()?;
+			place_of(world, field)
+		})
+		.await?;
+		let captured = Store::<Option<Vec<[u8; 4]>>>::default();
+		let shown = captured.clone();
+		world
+			.with(move |world: &mut World| {
+				let places = [Vec2::splat(0.8), Vec2::splat(-0.1)]
+					.map(|along| place_of(world, along).unwrap().1);
+				world.spawn(Screenshot::window(window)).observe(
+					move |ev: On<ScreenshotCaptured>| {
+						let image = ev
+							.image
+							.clone()
+							.try_into_dynamic()
+							.unwrap()
+							.to_rgba8();
+						shown.set(Some(
+							places
+								.iter()
+								.map(|place| {
+									image
+										.get_pixel(
+											place.x as u32,
+											place.y as u32,
+										)
+										.0
+								})
+								.collect(),
+						));
+					},
+				);
+			})
+			.await;
+		let shown =
+			until(&world, "had a screenshot", move |_| captured.get()).await?;
+
+		world
+			.with(move |world: &mut World| {
+				let (window, place) = place_of(world, field).unwrap();
+				world.with_state::<PointerWriter, _>(|mut writer| {
+					writer
+						.moved(window, place)
+						.button(window, MouseButton::Left, ButtonState::Pressed)
+						.button(
+							window,
+							MouseButton::Left,
+							ButtonState::Released,
+						);
+				});
+			})
+			.await;
+		until(&world, "focused its field", typed).await?;
+		world
+			.with(move |world: &mut World| {
+				write_key(
+					world,
+					window,
+					KeyCode::KeyZ,
+					Key::Character("z".into()),
+					Some("z"),
+					ButtonState::Pressed,
+				);
+			})
+			.await;
+		let first = until(&world, "took a key", |world| {
+			typed(world).filter(|text| text.contains('z'))
+		})
+		.await?;
+
+		world
+			.with(move |world: &mut World| {
+				let plane = world
+					.query_filtered::<Entity, With<SurfacePlane>>()
+					.single(world)
+					.unwrap();
+				Clipboard::copy_if_any(&mut world.commands(), plane, "copied");
+				world.flush();
+				for (key_code, key, state) in [
+					(KeyCode::ControlLeft, Key::Control, ButtonState::Pressed),
+					(
+						KeyCode::KeyV,
+						Key::Character("v".into()),
+						ButtonState::Pressed,
+					),
+					(KeyCode::ControlLeft, Key::Control, ButtonState::Released),
+				] {
+					write_key(world, window, key_code, key, None, state);
+				}
+			})
+			.await;
+		let pasted = until(&world, "pasted", |world| {
+			typed(world).filter(|text| text.contains("copied"))
+		})
+		.await?;
+		Ok((first, pasted, [shown[0], shown[1]]))
+	}
+
+	#[test]
+	#[ignore = "needs a display and a gpu adapter: `just test-window`"]
+	fn a_plane_is_typed_on_through_its_window() {
+		let outcome = Store::<Option<Result<_, String>>>::default();
+		App::new()
+			.add_plugins((
+				winit_default_plugins()
+					.set(bevy::winit::WinitPlugin {
+						run_on_any_thread: true,
+					})
+					.add(WinitPacingPlugin::new(FRAME)),
+				BsxDefaultsPlugin,
+				material::MaterialStylePlugin::default(),
+				RouterPlugin,
+				page_window_plugin,
+				crate::spatial::prelude::BeetSpatialPlugins,
+			))
+			.add_systems(Startup, move |world: &mut World| -> Result {
+				let scene = BsxParser::body(world, SCENE)?;
+				world.spawn_empty().insert_template(scene)?;
+				world.run_async(async move |world: AsyncWorld| {
+					outcome.set(Some(
+						drive(world.clone())
+							.await
+							.map_err(|err: BevyError| err.to_string()),
+					));
+					world.write_message(AppExit::Success).await;
+				});
+				OK
+			})
+			.run();
+		let (typed, pasted, [page, beside]) = outcome.get().unwrap().unwrap();
+		typed.xpect_eq("seedz");
+		pasted.xpect_eq("seedzcopied");
+		(page == beside).xpect_false();
 	}
 }

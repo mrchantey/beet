@@ -164,7 +164,12 @@ impl SurfacePlane {
 fn fit_planes(
 	mut commands: Commands,
 	mut planes: Populated<
-		(Entity, &SurfacePlane, &mut Projection),
+		(
+			Entity,
+			&SurfacePlane,
+			Option<&mut PixelBuffer>,
+			&mut Projection,
+		),
 		Changed<SurfacePlane>,
 	>,
 	mut meshes: ResMut<Assets<Mesh>>,
@@ -172,7 +177,7 @@ fn fit_planes(
 	// a world with no renderer has none
 	mut materials: Option<ResMut<Assets<StandardMaterial>>>,
 ) -> Result {
-	for (entity, plane, mut projection) in planes.iter_mut() {
+	for (entity, plane, buffer, mut projection) in planes.iter_mut() {
 		let SurfacePlane {
 			size,
 			scale,
@@ -189,23 +194,30 @@ fn fit_planes(
 			);
 		}
 		let pixels = pixels.as_uvec2();
-		let image = images.add(Image::new_target_texture(
-			pixels.x,
-			pixels.y,
-			TextureFormat::Bgra8UnormSrgb,
-			None,
-		));
 		let mut entity = commands.entity(entity);
 		entity.insert((
-			PixelBuffer::new(pixels, PixelFormat::Bgra8888),
 			PixelBuffer::metrics(scale),
 			Mesh3d(meshes.add(Rectangle::from_size(extent))),
 			Aabb::from_min_max(
 				(-extent / 2.).extend(0.),
 				(extent / 2.).extend(0.),
 			),
-			RenderTarget::Image(image.clone().into()),
 		));
+		match buffer {
+			// the picture it has, which a page at rest never paints again
+			Some(buffer) if buffer.size() == pixels => continue,
+			Some(mut buffer) => buffer.resize(pixels),
+			None => {
+				entity.insert(PixelBuffer::new(pixels, PixelFormat::Bgra8888));
+			}
+		}
+		let image = images.add(Image::new_target_texture(
+			pixels.x,
+			pixels.y,
+			TextureFormat::Bgra8UnormSrgb,
+			None,
+		));
+		entity.insert(RenderTarget::Image(image.clone().into()));
 		// bevy measures a camera's new target as its projection changes
 		projection.set_changed();
 		if let Some(materials) = &mut materials {
@@ -217,4 +229,234 @@ fn fit_planes(
 		}
 	}
 	OK
+}
+
+/// A plane drawn in a scene on an image, so no display is needed but a gpu
+/// adapter is, a software one doing. What is done on one is `plane_input`'s to
+/// test, with neither.
+#[cfg(all(
+	test,
+	feature = "template",
+	feature = "scene",
+	feature = "testing",
+	feature = "raster"
+))]
+mod test {
+	use super::*;
+	use crate::style::Display;
+	use crate::style::Length;
+	use bevy::camera::Camera3d;
+	use bevy::core_pipeline::tonemapping::Tonemapping;
+	use bevy::math::Quat;
+	use bevy::render::render_resource::TextureUsages;
+	use bevy::render::view::Msaa;
+	use bevy::render::view::screenshot::Screenshot;
+	use bevy::render::view::screenshot::ScreenshotCaptured;
+
+	const SIZE: UVec2 = UVec2::new(400, 300);
+
+	struct Scene {
+		app: App,
+		camera: Entity,
+		image: Handle<Image>,
+	}
+
+	impl SurfaceBench for Scene {
+		fn app(&mut self) -> &mut App { &mut self.app }
+	}
+
+	impl Scene {
+		fn new() -> Self {
+			let mut app = App::new();
+			app.add_plugins((
+				MinimalPlugins,
+				SurfaceRenderPlugins,
+				bevy::light::LightPlugin,
+				bevy::pbr::PbrPlugin::default(),
+				SurfacePlanePlugin,
+				BsxDefaultsPlugin,
+			));
+			app.finish();
+			app.cleanup();
+			let mut image = Image::new_target_texture(
+				SIZE.x,
+				SIZE.y,
+				TextureFormat::Bgra8UnormSrgb,
+				None,
+			);
+			image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+			let image =
+				app.world_mut().resource_mut::<Assets<Image>>().add(image);
+			let camera = app
+				.world_mut()
+				.spawn((
+					Camera3d::default(),
+					Msaa::Off,
+					Tonemapping::None,
+					RenderTarget::Image(image.clone().into()),
+					Transform::from_xyz(0., 0., 3.),
+				))
+				.id();
+			Self { app, camera, image }
+		}
+
+		/// The scene as it is drawn, in rgba.
+		#[track_caller]
+		fn picture(&mut self) -> Raster {
+			let captured = Store::<Option<Vec<u8>>>::default();
+			let image = self.image.clone();
+			self.world().spawn(Screenshot::image(image)).observe(
+				move |ev: On<ScreenshotCaptured>| {
+					captured.set(Some(
+						ev.image
+							.clone()
+							.try_into_dynamic()
+							.unwrap()
+							.to_rgba8()
+							.into_raw(),
+					));
+				},
+			);
+			for _ in 0..200 {
+				self.app.update();
+				if let Some(pixels) = captured.get() {
+					return Raster::from_rgba(SIZE, &pixels).unwrap();
+				}
+			}
+			panic!("never captured");
+		}
+
+		/// The pixel of the scene where `position` of the page on `plane` is.
+		fn place_of(&mut self, plane: Entity, position: Vec2) -> UVec2 {
+			let camera = self.camera;
+			let world = self.world();
+			let point = world
+				.get::<GlobalTransform>(plane)
+				.unwrap()
+				.transform_point(
+					world
+						.get::<SurfacePlane>(plane)
+						.unwrap()
+						.point_at(position),
+				);
+			let camera = world.entity(camera);
+			camera
+				.get::<Camera>()
+				.unwrap()
+				.world_to_viewport(
+					camera.get::<GlobalTransform>().unwrap(),
+					point,
+				)
+				.unwrap()
+				.as_uvec2()
+		}
+
+		/// Asserts the scene shows each corner of the page as the plane
+		/// painted it, no two of them alike.
+		#[track_caller]
+		fn shows(&mut self, plane: Entity) {
+			self.settle();
+			let SurfacePlane { size, scale, .. } =
+				*self.world().get::<SurfacePlane>(plane).unwrap();
+			let painted = self.picture_of(plane);
+			let shown = self.picture();
+			let size = size.as_vec2();
+			let mut seen = HashSet::<[u8; 4]>::default();
+			for along in [(0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)] {
+				let position = size * Vec2::from(along);
+				let pixel = (position * scale).as_uvec2();
+				let place = self.place_of(plane, position);
+				let painted = painted.pixel(pixel.x, pixel.y);
+				let shown = shown.pixel(place.x, place.y);
+				let agrees = painted
+					.iter()
+					.zip(shown)
+					.all(|(painted, shown)| painted.abs_diff(shown) <= 2);
+				assert!(agrees, "{along:?}: {shown:?} is not {painted:?}");
+				seen.insert(painted);
+			}
+			seen.len().xpect_eq(4);
+		}
+	}
+
+	/// Four boxes of a color each, the first `first`.
+	fn quarters(first: Color) -> impl Bundle {
+		let quarter = |color: Color| {
+			rsx! {
+				<div {inline_class![
+					(style::properties::Width, Length::Percent(50.)),
+					(style::properties::Height, Length::ViewportHeight(50.)),
+					(style::properties::BackgroundColor, color),
+				]}/>
+			}
+		};
+		let row =
+			|| inline_class![(style::properties::DisplayProp, Display::Flex)];
+		rsx! {
+			<main>
+				<div {row()}>
+					{quarter(first)}
+					{quarter(Color::srgb(0.1, 0.6, 0.2))}
+				</div>
+				<div {row()}>
+					{quarter(Color::srgb(0.2, 0.3, 0.9))}
+					{quarter(Color::srgb(0.9, 0.9, 0.1))}
+				</div>
+			</main>
+		}
+	}
+
+	/// A plane shows its page's own colors where its transform puts them,
+	/// whoever paints it, and still does once turned, resized, rescaled and made
+	/// larger in the scene.
+	#[beet_core::test]
+	#[ignore = "needs a gpu adapter: `just test-window`"]
+	fn a_plane_shows_its_page() {
+		for painter in [SurfacePainter::Cpu, SurfacePainter::Gpu] {
+			let mut scene = Scene::new();
+			let plane = scene
+				.world()
+				.spawn((
+					SurfacePlane {
+						size: UVec2::new(200, 100),
+						scale: 1.,
+						px_per_unit: 100.,
+					},
+					painter,
+					Transform::from_rotation(Quat::from_rotation_y(0.6)),
+				))
+				.id();
+			let page = scene
+				.world()
+				.spawn((ChildOf(plane), quarters(Color::srgb(0.8, 0.1, 0.1))))
+				.id();
+			scene.shows(plane);
+
+			// the page alone, the plane where it was
+			scene.world().entity_mut(page).despawn();
+			scene
+				.world()
+				.spawn((ChildOf(plane), quarters(Color::srgb(0.8, 0.1, 0.7))));
+			scene.shows(plane);
+
+			scene.world().entity_mut(plane).insert((
+				SurfacePlane {
+					size: UVec2::new(160, 120),
+					scale: 2.,
+					px_per_unit: 80.,
+				},
+				Transform::from_rotation(Quat::from_rotation_x(-0.5))
+					.with_scale(Vec3::new(1.2, 0.8, 1.)),
+			));
+			scene.shows(plane);
+
+			// larger in the scene alone, its page at rest
+			scene
+				.world()
+				.get_mut::<SurfacePlane>(plane)
+				.unwrap()
+				.px_per_unit = 100.;
+			scene.shows(plane);
+		}
+	}
 }
