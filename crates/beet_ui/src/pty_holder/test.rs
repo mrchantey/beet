@@ -9,6 +9,8 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 /// A holder with one scripted session of [`ada`]'s, and two runtimes.
 struct Bench {
@@ -21,6 +23,8 @@ struct Bench {
 	alive: (Sender<()>, Receiver<()>),
 	/// Each connection there is, cut as it is dropped.
 	connections: Arc<Mutex<Vec<Sender<()>>>>,
+	/// Whether a dial finds a network to dial over.
+	is_reached: Arc<AtomicBool>,
 }
 
 fn ada() -> Caller {
@@ -63,25 +67,31 @@ impl Bench {
 			held: HeldPtySession { key, owner: ada() },
 			alive: async_channel::bounded(1),
 			connections: default(),
+			is_reached: Arc::new(AtomicBool::new(true)),
 		}
 	}
 
 	/// Dials the holder with no socket between.
-	fn dial(&self) -> HolderDial {
+	fn dial(&self) -> PtySessionDial {
 		let holder = self.holder.world().resource::<AsyncWorld>().clone();
 		let alive = self.alive.1.clone();
 		let connections = self.connections.clone();
-		HolderDial::new(move |_| {
+		let is_reached = self.is_reached.clone();
+		PtySessionDial::new(move |_| {
 			let holder = holder.clone();
 			let alive = alive.clone();
 			let connections = connections.clone();
+			let is_reached = is_reached.clone();
 			async move {
+				while !is_reached.load(Ordering::Relaxed) {
+					time_ext::sleep_millis(1).await;
+				}
 				if alive.is_closed() {
 					return None.xok();
 				}
 				let (connection, cut) = async_channel::bounded::<()>(1);
 				connections.lock().unwrap().push(connection);
-				let (here, there) = HolderConnection::pair();
+				let (here, there) = PtySessionConnection::pair();
 				holder
 					.run_async(async move |world| {
 						futures_lite::future::or(
@@ -259,6 +269,25 @@ impl Bench {
 			.contains::<LeaseHolderOf>()
 	}
 
+	/// Steps every world until the program is typed `text`, and nothing else.
+	async fn until_typed(&mut self, text: &str) {
+		let mut typed = self.typed().await;
+		let deadline = Instant::now() + Self::DEADLINE;
+		while typed.len() < text.len() && Instant::now() < deadline {
+			self.step().await;
+			typed.push_str(&self.typed().await);
+		}
+		typed.xpect_eq(text);
+	}
+
+	/// Steps every world once.
+	async fn step(&mut self) {
+		AsyncRunner::step(&mut self.holder).await;
+		for runtime in &mut self.runtimes {
+			AsyncRunner::step(runtime).await;
+		}
+	}
+
 	/// All the program was typed since this was last asked.
 	async fn typed(&mut self) -> String {
 		let mut typed = String::new();
@@ -382,12 +411,7 @@ async fn one_runtime_types_at_a_time() {
 			.try_write(text.into())
 			.unwrap();
 	}
-	let mut typed = String::new();
-	while typed != "abc" {
-		AsyncRunner::step(&mut bench.holder).await;
-		AsyncRunner::step(&mut bench.runtimes[0]).await;
-		typed.push_str(&bench.typed().await);
-	}
+	bench.until_typed("abc").await;
 
 	// a write and a size are answered once the holder has them
 	let size = PtySize::new(31, 7).unwrap();
@@ -413,6 +437,66 @@ async fn one_runtime_types_at_a_time() {
 			bench.is_leased_elsewhere(0) && !bench.is_leased_elsewhere(1)
 		})
 		.await;
+}
+
+/// What a view typed says the lease it was typed by: passed on only once
+/// another runtime's view has it, it is refused, and what its view types as it
+/// takes the lease back is not.
+#[beet_core::test(timeout_ms = 30_000)]
+async fn types_by_the_lease_it_was_typed_by() {
+	let mut bench = Bench::new();
+	for index in 0..2 {
+		bench.follow(index, bench.held.clone()).await;
+	}
+	bench
+		.until("here", |bench| {
+			bench.runtimes.iter_mut().all(|app| session(app).is_some())
+		})
+		.await;
+	let first = bench.view(0, ada());
+	let second = bench.view(1, ada());
+	let type_at = |bench: &Bench, session: Entity, text: &str| {
+		bench.runtimes[0]
+			.world()
+			.get::<PtySessionProcess>(session)
+			.unwrap()
+			.try_write(text.to_string().into())
+			.unwrap();
+	};
+	let replica = session(&mut bench.runtimes[0]).unwrap();
+	// typed the moment it is taken, the holder yet to be told of that
+	bench.take(0, first);
+	type_at(&bench, replica, "a");
+	bench.until_typed("a").await;
+	bench
+		.until("told", |bench| bench.is_leased_elsewhere(1))
+		.await;
+
+	// typed as another takes it, which its runtime has yet to be told
+	let lease = |bench: &mut Bench| {
+		let held = session(&mut bench.holder).unwrap();
+		let world = bench.holder.world();
+		world.get::<LeaseHolder>(held).map(LeaseHolder::view)
+	};
+	let before = lease(&mut bench);
+	bench.take(1, second);
+	bench
+		.until_within(1..2, "taken", |bench| {
+			lease(bench).is_some_and(|view| Some(view) != before)
+		})
+		.await;
+	bench.holds(0, first).xpect_true();
+	type_at(&bench, replica, "late");
+	bench.until("lost", |bench| !bench.holds(0, first)).await;
+
+	bench.take(0, first);
+	let again = bench.ask(0, async |session| {
+		PtySession::write(&session, "b".into()).await
+	});
+	bench.until("answered", |_| !again.is_empty()).await;
+	again.try_recv().unwrap().unwrap();
+	// and not what was typed late, which went before it
+	bench.typed().await.xpect_eq("b");
 }
 
 /// Connections cut, however often, are each taken up where they were: what was
@@ -517,6 +601,122 @@ async fn leaves_a_lease_taken_meanwhile() {
 	bench.holds(1, second).xpect_true();
 }
 
+/// So does one taken after the runtime cut off had its own view take it, which
+/// the holder was never told of: how things then stood is not said late.
+#[beet_core::test(timeout_ms = 30_000)]
+async fn takes_no_lease_back_from_whoever_took_it_later() {
+	let mut bench = Bench::new();
+	for index in 0..2 {
+		bench.follow(index, bench.held.clone()).await;
+	}
+	bench
+		.until("here", |bench| {
+			bench.runtimes.iter_mut().all(|app| session(app).is_some())
+		})
+		.await;
+	let first = bench.view(0, ada());
+	let second = bench.view(1, ada());
+	// taken while nobody is there to be told
+	bench.is_reached.store(false, Ordering::Relaxed);
+	bench.cut();
+	let replica = session(&mut bench.runtimes[0]).unwrap();
+	bench
+		.until("cut off", |bench| {
+			let replica = bench.runtimes[0].world().entity(replica);
+			replica.contains::<PtyReplicaCut>()
+		})
+		.await;
+	bench.take(0, first);
+	let late = bench.ask(0, async |session| {
+		PtySession::write(&session, "late".into()).await
+	});
+	for _ in 0..8 {
+		bench.step().await;
+	}
+	bench.is_reached.store(true, Ordering::Relaxed);
+	bench.take(1, second);
+	bench
+		.until_within(1..2, "leased", |bench| bench.is_leased())
+		.await;
+	bench.until("lost", |bench| !bench.holds(0, first)).await;
+	bench.holds(1, second).xpect_true();
+	bench.until("answered", |_| !late.is_empty()).await;
+	late.try_recv()
+		.unwrap()
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("another view holds the lease");
+	bench.typed().await.xpect_eq("");
+}
+
+/// What is typed by a take the holder has yet to hear of waits for it.
+#[beet_core::test(timeout_ms = 30_000)]
+async fn waits_for_the_take_it_was_typed_by() {
+	let mut bench = Bench::new();
+	let dial = bench.dial();
+	let key = bench.held.key;
+	let replica = Tid::now();
+	let (answered, answer) = async_channel::bounded(1);
+	let (take, taking) = async_channel::bounded::<()>(1);
+	bench.runtimes[0].world_mut().run_async(async move |world| {
+		let mut attached = dial
+			.ask(&world, &PtySessionAsk::Attach {
+				key,
+				caller: ada(),
+				replica,
+				cursor: None,
+				with_log: false,
+			})
+			.await
+			.unwrap()
+			.unwrap();
+		attached.read.next::<AttachedEvent>().await.unwrap();
+		let mut typing = dial
+			.ask(&world, &PtySessionAsk::Write {
+				key,
+				caller: ada(),
+				replica: Some(replica),
+				take: Some(1),
+			})
+			.await
+			.unwrap()
+			.unwrap();
+		typing.write.send(&WrittenBytes("a".into())).await.unwrap();
+		taking.recv().await.ok();
+		attached
+			.write
+			.send(&AttachedOp::TakeLease {
+				take: 1,
+				resumes: false,
+			})
+			.await
+			.unwrap();
+		answered
+			.try_send(typing.read.next::<PtySessionAnswer<()>>().await.unwrap())
+			.ok();
+		// both stay open until the case is over
+		core::future::pending::<()>().await;
+	});
+	bench
+		.until("waited for", |bench| {
+			let held = session(&mut bench.holder).unwrap();
+			bench
+				.holder
+				.world()
+				.entity(held)
+				.contains::<pty_attachment::AwaitedTakes>()
+		})
+		.await;
+	for _ in 0..8 {
+		bench.step().await;
+	}
+	bench.typed().await.xpect_eq("");
+	take.close();
+	bench.until("answered", |_| !answer.is_empty()).await;
+	answer.try_recv().unwrap().xpect_eq(Some(Ok(())));
+	bench.typed().await.xpect_eq("a");
+}
+
 /// A replica cut off for longer than the holder's log keeps goes on from its
 /// terminal as it stands, its log telling a reader of the gap.
 #[beet_core::test(timeout_ms = 30_000)]
@@ -600,14 +800,15 @@ async fn refuses_another_caller() {
 	let dial = bench.dial();
 	let (told, answer) = async_channel::bounded(1);
 	bench.runtimes[1].world_mut().run_async(async move |world| {
-		let ask = HolderAsk::Write {
+		let ask = PtySessionAsk::Write {
 			key,
 			caller: bob(),
 			replica: None,
+			take: None,
 		};
 		let mut lines = dial.ask(&world, &ask).await.unwrap().unwrap();
 		lines.write.send(&WrittenBytes("rm".into())).await.ok();
-		told.try_send(lines.read.next::<HolderAnswer<()>>().await.unwrap())
+		told.try_send(lines.read.next::<PtySessionAnswer<()>>().await.unwrap())
 			.ok();
 	});
 	bench.until("answered", |_| !answer.is_empty()).await;

@@ -188,7 +188,10 @@ impl PageHarness {
 	///
 	/// ## Errors
 	/// Errors where the browser does not start.
-	pub async fn beside(&self, opts: NewSessionOptions) -> Result<Self> {
+	pub async fn another_browser(
+		&self,
+		opts: NewSessionOptions,
+	) -> Result<Self> {
 		Self {
 			browser: DrivenPage::new_with_opts(Client::unique()?, opts).await?,
 			url: self.url.clone(),

@@ -82,14 +82,16 @@ mod tests {
 		passes_filter("--quiet --skip=foobar").xpect_true();
 	}
 
-	/// A bare `--skip` is refused rather than read as a flag then a filter,
-	/// which would run only the test it meant to skip.
+	/// A bare `--skip` or `--exclude` is refused rather than read as a flag then
+	/// a filter, which would run only what it is to leave out.
 	#[crate::test]
-	fn refuses_a_bare_skip() {
-		TestRunnerConfig::from_cli_str("--skip test_ext")
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("`--skip=NAME`");
+	fn refuses_a_bare_exclusion() {
+		for name in ["skip", "exclude"] {
+			TestRunnerConfig::from_cli_str(&format!("--{name} test_ext"))
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(format!("`--{name}=NAME`"));
+		}
 	}
 
 	#[crate::test]

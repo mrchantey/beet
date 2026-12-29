@@ -57,11 +57,19 @@ impl SameOrigin {
 		}
 	}
 
+	/// Whether `request` is of whoever is at this machine: it came straight from
+	/// it ([`PeerAddr::is_local`]) and addresses it by a name of its own, so
+	/// neither a tunnel to it nor a page of another site's name rebound to it
+	/// passes. Any account of the machine's does, which none can be told from.
+	pub fn is_from_this_machine(request: &Request) -> bool {
+		PeerAddr::is_local(request) && Self::is_loopback(request.parts())
+	}
+
 	/// Whether `parts` addresses this machine by its own name, `localhost`, a
 	/// name beneath it or a loopback address, with any port: another site's
 	/// name rebound to this machine is none, though its page is of the
 	/// origin it asks.
-	pub fn is_loopback(parts: &RequestParts) -> bool {
+	fn is_loopback(parts: &RequestParts) -> bool {
 		let host = parts
 			.headers()
 			.get::<header::Host>()

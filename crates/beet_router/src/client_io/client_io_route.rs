@@ -30,7 +30,7 @@ pub fn ClientIoRoute(cx: ActionContext<Request>) -> Result<Response> {
 	let world = cx.caller.world().clone();
 	let client = ClientIoClient {
 		request: cx.parts().clone(),
-		is_local: PeerAddr::is_local(&cx),
+		is_from_this_machine: SameOrigin::is_from_this_machine(&cx),
 		route: cx.caller.id(),
 	};
 	let mut response = WebSocketUpgrade::from_request(&cx).into_response();

@@ -1,8 +1,8 @@
 //! [`PtySessionLink`], a runtime's way to the sessions another holds.
-use super::holder_connection::*;
-use super::holder_messages::*;
 use super::pty_replica::PtyReplica;
 use super::pty_replica::ReplicaFeed;
+use super::session_connection::*;
+use super::session_messages::*;
 use async_channel::Receiver;
 use async_channel::Sender;
 use beet_core::prelude::*;
@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 /// A runtime's way to whatever holds PTY sessions for it, over what its
-/// [`HolderDial`] opens: every session it is told of is followed as a replica
+/// [`PtySessionDial`] opens: every session it is told of is followed as a replica
 /// here ([`PtyReplica`]) for as long as it lasts.
 ///
 /// A [`PtyHolderLink`] has one to its person's holder. As a component it is a
@@ -20,7 +20,7 @@ use std::sync::Mutex;
 #[derive(Clone, Component)]
 #[component(on_add = follow_link, on_remove = leave_link)]
 pub struct PtySessionLink {
-	dial: HolderDial,
+	dial: PtySessionDial,
 	/// Whose each replica is here, `None` for whoever the other end says.
 	owner: Option<Caller>,
 	/// Whether a replica is told all the other end's log keeps.
@@ -35,7 +35,7 @@ pub struct PtySessionLink {
 	left: (Sender<()>, Receiver<()>),
 	/// Why what holds them cannot be followed, `None` where it is or there is
 	/// none.
-	refusal: Arc<Mutex<Option<HolderRefusal>>>,
+	refusal: Arc<Mutex<Option<LinkRefusal>>>,
 }
 
 /// Each session followed in a world, its channel closed once it is here or
@@ -43,16 +43,16 @@ pub struct PtySessionLink {
 #[derive(Default, Resource)]
 pub(super) struct FollowedSessions(HashMap<PtySessionKey, Receiver<()>>);
 
-/// Why a holder is not followed.
+/// Why what holds the sessions is not followed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum HolderRefusal {
+enum LinkRefusal {
 	/// It is of another version.
-	Version(HolderGreeting),
+	Version(PtySessionGreeting),
 	/// It does not answer, for this reason.
 	Unreachable(String),
 }
 
-impl HolderRefusal {
+impl LinkRefusal {
 	/// Errors with it, as told to `caller`, or to nobody in particular.
 	fn refuse(&self, caller: Option<&Caller>) -> Result {
 		match self {
@@ -62,7 +62,7 @@ impl HolderRefusal {
 	}
 }
 
-impl From<BevyError> for HolderRefusal {
+impl From<BevyError> for LinkRefusal {
 	fn from(err: BevyError) -> Self {
 		Self::Unreachable(err.to_string().trim().to_string())
 	}
@@ -94,7 +94,7 @@ impl PtySessionLink {
 
 	/// A link over what `dial` opens, each replica told all that is kept of
 	/// what its program printed.
-	pub fn new(dial: HolderDial) -> Self {
+	pub fn new(dial: PtySessionDial) -> Self {
 		Self {
 			look: match dial.redials() {
 				true => Self::REFUSED,
@@ -125,12 +125,12 @@ impl PtySessionLink {
 	}
 
 	/// What opens a connection.
-	pub fn dial(&self) -> &HolderDial { &self.dial }
+	pub fn dial(&self) -> &PtySessionDial { &self.dial }
 
 	/// Looks again now, one refused or finding nobody.
 	pub fn wake(&self) { self.wake.0.try_send(()).ok(); }
 
-	fn refusal(&self) -> std::sync::MutexGuard<'_, Option<HolderRefusal>> {
+	fn refusal(&self) -> std::sync::MutexGuard<'_, Option<LinkRefusal>> {
 		self.refusal.lock().unwrap_or_else(|err| err.into_inner())
 	}
 
@@ -145,7 +145,17 @@ impl PtySessionLink {
 			.await
 			.is_err()
 		{
-			bevybail!("what holds the PTY sessions has yet to show them");
+			match self.dial.delay() {
+				Some(reason) => bevybail!(
+					"what holds the PTY sessions has yet to show them: {}",
+					reason.trim()
+				),
+				None => {
+					bevybail!(
+						"what holds the PTY sessions has yet to show them"
+					)
+				}
+			}
 		}
 		let refusal = self.refusal().clone();
 		refusal.map_or(OK, |refusal| refusal.refuse(Some(caller)))
@@ -163,7 +173,7 @@ impl PtySessionLink {
 		size: PtySize,
 	) -> Result<PtySessionKey> {
 		let Some(key) =
-			Self::ask_key(&self.dial, world, &HolderAsk::Start { size })
+			Self::ask_key(&self.dial, world, &PtySessionAsk::Start { size })
 				.await?
 		else {
 			bevybail!("what holds the PTY sessions is not there");
@@ -176,14 +186,14 @@ impl PtySessionLink {
 
 	/// Asks for a session, `None` where nobody answers.
 	pub(super) async fn ask_key(
-		dial: &HolderDial,
+		dial: &PtySessionDial,
 		world: &AsyncWorld,
-		ask: &HolderAsk,
+		ask: &PtySessionAsk,
 	) -> Result<Option<PtySessionKey>> {
 		let Some(mut lines) = dial.ask(world, ask).await? else {
 			return None.xok();
 		};
-		match lines.read.next::<HolderAnswer<PtySessionKey>>().await? {
+		match lines.read.next::<PtySessionAnswer<PtySessionKey>>().await? {
 			None => None.xok(),
 			Some(Ok(key)) => Some(key).xok(),
 			Some(Err(reason)) => bevybail!("{reason}"),
@@ -301,10 +311,13 @@ impl PtySessionLink {
 				let refusal = self.watch_once(&world).await.err();
 				let wait = match (&refusal, self.dial.redials()) {
 					// hung up on, and dialed again as soon as may be
-					(None, true) => HolderDial::REDIAL,
+					(None, true) => PtySessionDial::REDIAL,
 					_ => self.look,
 				};
-				self.settle(refusal);
+				// one cut before it told of any has not told that there are none
+				if refusal.is_some() || !self.dial.redials() {
+					self.settle(refusal);
+				}
 				AsyncSpawner::idle(futures_lite::future::or(
 					async {
 						self.wake.1.recv().await.ok();
@@ -321,7 +334,7 @@ impl PtySessionLink {
 	}
 
 	/// The sessions there are here, or are not for `refusal`.
-	fn settle(&self, refusal: Option<HolderRefusal>) {
+	fn settle(&self, refusal: Option<LinkRefusal>) {
 		let mut last = self.refusal();
 		if let Some(refusal) = &refusal
 			&& last.as_ref() != Some(refusal)
@@ -334,17 +347,17 @@ impl PtySessionLink {
 		self.settled.0.close();
 	}
 
-	async fn watch_once(
-		&self,
-		world: &AsyncWorld,
-	) -> Result<(), HolderRefusal> {
+	async fn watch_once(&self, world: &AsyncWorld) -> Result<(), LinkRefusal> {
 		let Some((greeting, mut lines)) = self.dial.greet(world).await? else {
 			return Ok(());
 		};
 		if greeting.check(None).is_err() {
-			return Err(HolderRefusal::Version(greeting));
+			return Err(LinkRefusal::Version(greeting));
 		}
-		lines.write.send(&HolderAsk::Watch).await?;
+		if lines.write.send(&PtySessionAsk::Watch).await.is_err() {
+			// hung up on
+			return Ok(());
+		}
 		while let Some(held) =
 			AsyncSpawner::idle(lines.read.next::<Vec<HeldPtySession>>()).await?
 		{

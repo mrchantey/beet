@@ -231,10 +231,7 @@ impl Perform for Performer {
 			}
 			(b"", '~') if p.first() == Some(&201) => {
 				self.in_paste = false;
-				// however the terminal ended its lines
-				let text = core::mem::take(&mut self.paste_buf)
-					.replace("\r\n", "\n")
-					.replace('\r', "\n");
+				let text = core::mem::take(&mut self.paste_buf);
 				self.events.push(TerminalEvent::Paste(text));
 			}
 
@@ -380,7 +377,7 @@ mod tests {
 			.parse(b"\x1b[200~fn peel()\r\n\tgrate\rboil\x1b[A\x1bx\x1b[201~")
 			.unwrap()
 			.xpect_eq(vec![TerminalEvent::Paste(
-				"fn peel()\n\tgrate\nboil".into(),
+				"fn peel()\r\n\tgrate\rboil".into(),
 			)]);
 	}
 

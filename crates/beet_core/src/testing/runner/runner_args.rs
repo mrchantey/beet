@@ -91,19 +91,21 @@ impl TestRunnerConfig {
 	///
 	/// ## Errors
 	///
-	/// Errors on a bare `--skip`: libtest's `--skip NAME` would read here as
-	/// a flag then a filter, running only `NAME`, so its pattern is written
-	/// `--skip=NAME`, which libtest reads alike.
+	/// Errors on a bare `--skip` or `--exclude`: libtest's `--skip NAME` would
+	/// read here as a flag then a filter, running only `NAME`, so its pattern
+	/// is written `--skip=NAME`, which libtest reads alike.
 	#[cfg(feature = "std")]
 	pub fn from_cli_args(args: CliArgs) -> Result<Self> {
 		let params = args.params;
-		if params
-			.inputs("skip")
-			.any(|input| matches!(input, ParamInput::Bare))
-		{
-			bevybail!(
-				"`--skip` takes its pattern as `--skip=NAME`: `--skip NAME` runs only `NAME`"
-			);
+		for name in ["skip", "exclude"] {
+			if params
+				.inputs(name)
+				.any(|input| matches!(input, ParamInput::Bare))
+			{
+				bevybail!(
+					"`--{name}` takes its pattern as `--{name}=NAME`: `--{name} NAME` runs only `NAME`"
+				);
+			}
 		}
 
 		// read raw rather than through a contract: the runner merges
