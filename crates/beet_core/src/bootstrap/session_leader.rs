@@ -12,7 +12,6 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::path::PathBuf;
 use std::process::Command;
 use std::process::ExitStatus;
 
@@ -192,33 +191,14 @@ impl SessionLeader {
 		command: &Command,
 		envs: &BTreeMap<OsString, OsString>,
 	) -> io::Result<OsString> {
-		let program = command.get_program();
-		if program.as_bytes().contains(&b'/') {
-			return program.to_owned().xok();
-		}
-		let path = envs
-			.get(OsStr::new("PATH"))
-			.map(OsString::as_os_str)
-			.unwrap_or(OsStr::new(Self::DEFAULT_PATH));
-		let dir = command.get_current_dir().unwrap_or(Path::new(""));
-		let mut refused = libc::ENOENT;
-		for found in std::env::split_paths(path)
-			// an empty entry is the directory it starts in
-			.map(|entry| match entry.as_os_str().is_empty() {
-				true => PathBuf::from("."),
-				false => entry,
-			})
-			.map(|entry| entry.join(program))
-			.filter(|found| dir.join(found).is_file())
-		{
-			let place = c_string(dir.join(&found))?;
-			// SAFETY: reads one C string, alive for the call
-			match unsafe { libc::access(place.as_ptr(), libc::X_OK) } {
-				0 => return found.into_os_string().xok(),
-				_ => refused = libc::EACCES,
-			}
-		}
-		Err(io::Error::from_raw_os_error(refused))
+		process_ext::find_program(
+			command.get_program(),
+			envs.get(OsStr::new("PATH"))
+				.map(OsString::as_os_str)
+				.unwrap_or(OsStr::new(Self::DEFAULT_PATH)),
+			command.get_current_dir().unwrap_or(Path::new("")),
+		)
+		.map(Into::into)
 	}
 }
 
@@ -304,8 +284,7 @@ struct SpawnAttributes(MaybeUninit<libc::posix_spawnattr_t>);
 
 impl SpawnAttributes {
 	/// At the head of a session of its own, blocking no signal, and with the
-	/// default action for each a terminal sends and for a broken pipe, which
-	/// this process or a script's background it was started in may ignore.
+	/// default action for each of [`ChildProcess::LEADER_SIGNALS`].
 	fn leading_a_session() -> io::Result<Self> {
 		let mut attributes = MaybeUninit::uninit();
 		// SAFETY: initializes what it is given
@@ -318,18 +297,7 @@ impl SpawnAttributes {
 		unsafe {
 			libc::sigemptyset(signals.as_mut_ptr());
 			check(libc::posix_spawnattr_setsigmask(place, signals.as_ptr()))?;
-			for signal in [
-				libc::SIGHUP,
-				libc::SIGINT,
-				libc::SIGQUIT,
-				libc::SIGTERM,
-				libc::SIGCHLD,
-				libc::SIGCONT,
-				libc::SIGTSTP,
-				libc::SIGTTIN,
-				libc::SIGTTOU,
-				libc::SIGPIPE,
-			] {
+			for signal in ChildProcess::LEADER_SIGNALS {
 				libc::sigaddset(signals.as_mut_ptr(), signal);
 			}
 			check(libc::posix_spawnattr_setsigdefault(

@@ -224,7 +224,9 @@ impl EnvironmentEngine {
 }
 
 /// What an engine cannot carry. Named, never papered over: an environment
-/// asking for one is refused before anything starts, naming each.
+/// asking for one is refused before anything starts, naming each. Only
+/// [`no_closed_variables`](Self::no_closed_variables) is told and never
+/// refused, being so of every environment there.
 #[derive(Debug, Clone, Default)]
 pub struct EngineLimits {
 	/// The network cannot be closed, so neither `Closed` nor `Gateway` holds.
@@ -241,7 +243,8 @@ pub struct EngineLimits {
 	/// ([`EnvironmentEngine::start_pty`]).
 	pub no_terminal: bool,
 	/// The runtime's own variables cannot be kept from a process, which starts
-	/// with each its environment does not set.
+	/// with each its environment does not set, whatever its
+	/// [`inherit`](Environment::inherit) names.
 	pub no_closed_variables: bool,
 }
 

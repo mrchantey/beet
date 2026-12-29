@@ -563,6 +563,161 @@ async fn goes_on_past_what_is_kept() {
 	log.entries().last_seq().xpect_eq(last);
 }
 
+/// REGRESSION: a runtime asked for a session another had opened a moment ago
+/// answered that there was none, having looked once before.
+#[beet_core::test(timeout_ms = 30_000)]
+async fn finds_what_was_just_opened() {
+	let mut bench = Bench::new();
+	let link = PtySessionLink::new(bench.dial());
+	for count in 1..3 {
+		let (told, ready) = async_channel::bounded(1);
+		let link = link.clone();
+		bench.runtimes[0].world_mut().run_async(async move |world| {
+			told.try_send(link.ready(&world, &ada()).await).ok();
+		});
+		bench.until("ready", |_| !ready.is_empty()).await;
+		ready.try_recv().unwrap().unwrap();
+		bench.runtimes[0]
+			.world_mut()
+			.with_state::<PtySessionQuery, _>(|sessions| {
+				sessions.list(&ada()).len()
+			})
+			.xpect_eq(count);
+		let (process, _) = ScriptedPty::new();
+		PtySession::spawn(
+			bench.holder.world_mut(),
+			ada(),
+			"another",
+			PtySize::new(20, 4).unwrap(),
+			PtyLog::MIN_BOUND,
+			process,
+		);
+	}
+}
+
+/// What two runtimes say to each other, one of each message as it is written:
+/// where this no longer passes [`HolderGreeting::VERSION`] is raised with it.
+#[beet_core::test]
+fn a_changed_message_is_another_version() {
+	let key = PtySessionKey::parse("3mw72aaeuj22n").unwrap();
+	let replica = Tid::parse("3mw72aaeuj22n").unwrap();
+	let size = PtySize::new(20, 4).unwrap();
+	let held = HeldPtySession { key, owner: ada() };
+	let mut messages = vec![format!("version {}\n", HolderGreeting::VERSION)];
+	let mut say = |message: Result<String>| messages.push(message.unwrap());
+	say(json_lines_ext::to_line(&HolderGreeting {
+		version: HolderGreeting::VERSION,
+		sessions: vec![GreetedPtySession {
+			key: key.to_string().into(),
+			owner: Value::from_serde(ada()).unwrap(),
+			command: "bash".into(),
+		}],
+	}));
+	for ask in [
+		HolderAsk::EndAll,
+		HolderAsk::Watch,
+		HolderAsk::Open(HeldLaunch {
+			owner: Caller::Package,
+			command: "bash".into(),
+			log_bytes: PtyLog::MIN_BOUND,
+			launch: PtyLaunch {
+				command: "bash".into(),
+				args: vec!["-i".into()],
+				cwd: None,
+				envs: vec![("TERM".into(), TerminalEmulator::TERM.into())],
+				size,
+				place: Some(DescribedComponent {
+					name: ReflectName::of::<PtySize>(),
+					value: Value::from_serde(size).unwrap(),
+				}),
+			},
+		}),
+		HolderAsk::Start { size },
+		HolderAsk::Attach {
+			key,
+			caller: bob(),
+			replica,
+			cursor: Some(7),
+			with_log: true,
+		},
+		HolderAsk::Write {
+			key,
+			caller: Caller::Anonymous,
+			replica: Some(replica),
+		},
+	] {
+		say(json_lines_ext::to_line(&ask));
+	}
+	say(json_lines_ext::to_line(&vec![held]));
+	say(json_lines_ext::to_line(&HolderAnswer::Ok(EndedAll {
+		stops: true,
+	})));
+	say(json_lines_ext::to_line(&HolderAnswer::<()>::Err(
+		"no".into(),
+	)));
+	say(json_lines_ext::to_line(&WrittenBytes("ls".into())));
+	let entries = [
+		PtyEvent::Output("beets".into()),
+		PtyEvent::Resized(size),
+		PtyEvent::Ended(PtyExit {
+			code: Some(1),
+			failure: Some("out of memory".into()),
+		}),
+	]
+	.into_iter()
+	.zip(1..)
+	.map(|(event, seq)| PtyEntry { seq, event })
+	.collect();
+	for event in [
+		AttachedEvent::Log { bound: 1 },
+		AttachedEvent::Terminal(HeldTerminal {
+			seq: 1,
+			unseen: 2,
+			command: "bash".into(),
+			pid: Some(3),
+			state: PtySessionState::Running,
+			is_leased_elsewhere: false,
+			snapshot: TerminalSnapshot {
+				size,
+				first_row: 5,
+				output: "beets".into(),
+				last_drawn: Some('s'),
+			},
+		}),
+		AttachedEvent::Entries(entries),
+		AttachedEvent::LeaseLost { take: 1 },
+		AttachedEvent::LeaseElsewhere(true),
+		AttachedEvent::Answered {
+			ask: 1,
+			answer: Ok(()),
+		},
+		AttachedEvent::Gone,
+	] {
+		say(json_lines_ext::to_line(&event));
+	}
+	for op in [
+		AttachedOp::TakeLease {
+			take: 1,
+			resumes: false,
+		},
+		AttachedOp::GiveUpLease,
+		AttachedOp::Offer(size),
+		AttachedOp::SetFocus(true),
+		AttachedOp::MarkSeen { row: 9 },
+		AttachedOp::Ask {
+			ask: 1,
+			what: AttachedAsk::Resize(size),
+		},
+		AttachedOp::Ask {
+			ask: 2,
+			what: AttachedAsk::End,
+		},
+	] {
+		say(json_lines_ext::to_line(&op));
+	}
+	messages.concat().trim().xpect_snapshot();
+}
+
 /// Whoever is not its owner is told of no session, types nothing to it, finds
 /// none in a runtime showing it and takes no lease of it there.
 #[beet_core::test(timeout_ms = 30_000)]

@@ -530,7 +530,15 @@ impl ReplicaFeed {
 	) -> Result {
 		log.take_through(terminal.seq);
 		let mut replica = world.get_entity_mut(replica)?;
-		if replica.get::<PtySize>() != Some(&terminal.snapshot.size) {
+		let size = replica.get::<PtySize>().copied();
+		if size.map(|size| size.cols()) != Some(terminal.snapshot.size.cols()) {
+			// what was seen of it is numbered as another width had it
+			if let Some(mut replica) = replica.get_mut::<PtyReplica>() {
+				replica.seen = terminal.unseen;
+			}
+			replica.insert(PtyUnseen(terminal.unseen));
+		}
+		if size != Some(terminal.snapshot.size) {
 			replica.insert(terminal.snapshot.size);
 		}
 		if replica.get::<PtySessionState>() != Some(&terminal.state) {
@@ -709,6 +717,17 @@ impl ReplicaFeed {
 				reason.trim()
 			)));
 		}
+	}
+}
+
+/// Observer: a new width numbers what the holder was told was seen anew, there
+/// as here.
+pub(super) fn follow_rewrapped_rows(
+	ev: On<TerminalRewrapped>,
+	mut replicas: Query<&mut PtyReplica>,
+) {
+	if let Ok(mut replica) = replicas.get_mut(ev.entity) {
+		replica.seen = ev.rows.row(replica.seen);
 	}
 }
 

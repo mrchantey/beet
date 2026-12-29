@@ -77,7 +77,8 @@ impl PtyAttachment {
 			.map(|(key, owner, process)| {
 				(**key, GreetedPtySession {
 					key: key.to_string().into(),
-					owner: owner.to_string().into(),
+					// a caller is written as itself, whatever it is
+					owner: Value::from_serde(&**owner).unwrap_or_default(),
 					command: process.command().clone(),
 				})
 			})

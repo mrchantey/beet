@@ -7,8 +7,10 @@ mod test_desc_ext;
 /// Helpers for creating and manipulating test descriptors.
 pub mod test_ext;
 mod test_fut;
+mod test_shell;
 pub use test_desc_ext::*;
 pub use test_fut::*;
+pub use test_shell::*;
 /// Errors a test expects raised through a world's error handler.
 #[cfg(all(feature = "std", feature = "testing"))]
 mod raised_errors;

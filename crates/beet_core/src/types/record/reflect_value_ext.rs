@@ -413,13 +413,30 @@ pub fn value_to_reflect(
 	let Some(registration) = registry.get(type_id) else {
 		return Ok(None);
 	};
+	read(value, registration, registry).ok().xok()
+}
+
+/// Reads `value` as the type of `registration`, by its reflect serde alone and
+/// straight off the [`Value`], with no text between them.
+///
+/// ## Errors
+/// Errors naming the type and what of `value` it could not read.
+pub fn read(
+	value: &Value,
+	registration: &TypeRegistration,
+	registry: &TypeRegistry,
+) -> Result<Box<dyn bevy::reflect::PartialReflect>> {
 	ValueDeserializer::new(value.clone())
 		.read_seed(bevy::reflect::serde::TypedReflectDeserializer::new(
 			registration,
 			registry,
 		))
-		.ok()
-		.xok()
+		.map_err(|err| {
+			bevyhow!(
+				"failed to read `{}` from {value}: {err}",
+				registration.type_info().type_path_table().short_path()
+			)
+		})
 }
 
 #[cfg(test)]

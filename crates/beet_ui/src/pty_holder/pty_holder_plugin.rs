@@ -14,6 +14,7 @@ impl Plugin for PtyReplicaPlugin {
 		app.install_types::<PtyViewPlugin>()
 			.init_resource::<pty_attachment::PtyWatchers>()
 			.init_resource::<session_link::FollowedSessions>()
+			.add_observer(pty_replica::follow_rewrapped_rows)
 			.add_observer(PtyReplicaCut::tell_cut)
 			.add_observer(PtyReplicaCut::tell_connected)
 			.add_observer(PtyReplicaCut::tell_shown)

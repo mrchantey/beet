@@ -1,0 +1,26 @@
+version 2
+{"version":2,"sessions":[{"key":"3mw72aaeuj22n","owner":{"account":"did:web:ada.example"},"command":"bash"}]}
+"end_all"
+"watch"
+{"open":{"owner":"package","command":"bash","log_bytes":65536,"launch":{"command":"bash","args":["-i"],"envs":[["TERM","xterm-256color"]],"size":{"cols":20,"rows":4},"place":{"name":"beet_core::bootstrap::pty::PtySize","value":{"cols":20,"rows":4}}}}}
+{"start":{"size":{"cols":20,"rows":4}}}
+{"attach":{"key":"3mw72aaeuj22n","caller":{"account":"did:web:bob.example"},"replica":"3mw72aaeuj22n","cursor":7,"with_log":true}}
+{"write":{"key":"3mw72aaeuj22n","caller":"anonymous","replica":"3mw72aaeuj22n"}}
+[{"key":"3mw72aaeuj22n","owner":{"account":"did:web:ada.example"}}]
+{"Ok":{"stops":true}}
+{"Err":"no"}
+[108,115]
+{"log":{"bound":1}}
+{"terminal":{"seq":1,"unseen":2,"command":"bash","pid":3,"state":"running","is_leased_elsewhere":false,"snapshot":{"size":{"cols":20,"rows":4},"first_row":0,"output":[98,101,101,116,115,13,10,13,10,13,10,27,91,49,59,49,72,27,40,66,27,41,66,27,42,66,27,43,66,27,55,27,91,49,59,54,72,27,40,66,27,41,66,27,42,66,27,43,66,27,91,63,49,108,27,91,63,49,48,48,48,108,27,91,63,49,48,48,50,108,27,91,63,49,48,48,51,108,27,91,63,49,48,48,52,108,27,91,63,49,48,48,53,108,27,91,63,49,48,48,54,108,27,91,63,50,48,48,52,108,27,91,63,55,104,27,91,63,50,53,104,27,91,63,49,48,48,55,104,27,91,63,49,48,52,50,104,27,91,50,32,113],"last_drawn":"s"}}}
+{"entries":[{"seq":1,"event":{"output":[98,101,101,116,115]}},{"seq":2,"event":{"resized":{"cols":20,"rows":4}}},{"seq":3,"event":{"ended":{"code":1,"failure":"out of memory"}}}]}
+{"lease_lost":{"take":1}}
+{"lease_elsewhere":true}
+{"answered":{"ask":1,"answer":{"Ok":null}}}
+"gone"
+{"take_lease":{"take":1,"resumes":false}}
+"give_up_lease"
+{"offer":{"cols":20,"rows":4}}
+{"set_focus":true}
+{"mark_seen":{"row":9}}
+{"ask":{"ask":1,"what":{"resize":{"cols":20,"rows":4}}}}
+{"ask":{"ask":2,"what":"end"}}

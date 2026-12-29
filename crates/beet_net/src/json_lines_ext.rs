@@ -2,7 +2,8 @@
 //! [`AtprotoValue`]'s are, and what carries such lines over a byte stream.
 //!
 //! A program's stdio, a socket and a response's body carry the same lines:
-//! what reads one reads any.
+//! what reads one reads any, each as it comes. A file of them, read whole and
+//! perhaps compressed, is `beet_core`'s `jsonl_ext`.
 use async_channel::Receiver;
 use async_channel::Sender;
 use beet_core::prelude::*;

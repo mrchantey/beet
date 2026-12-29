@@ -83,15 +83,12 @@ impl ChildHandle {
 	pub fn kill(&mut self) -> Result<()> {
 		#[cfg(unix)]
 		if self.group {
-			// `process_group(0)` at spawn made the child the group leader, so its
-			// pid is the pgid; `kill -9 -- -PGID` signals the whole group. Run via
-			// bash's *builtin* kill: the standalone /usr/bin/kill (util-linux)
-			// rejects the negative-pgid form that the builtin accepts. Shelling out
-			// keeps this libc-free (this is process-spawning code anyway).
-			std::process::Command::new("bash")
-				.args(["-c", &format!("kill -9 -- -{}", self.inner.id())])
-				.output()
-				.ok();
+			// a group outlives its leader, and one with nobody left is no error
+			// SAFETY: takes a process group, the child's own id as its leader,
+			// and a signal
+			unsafe {
+				libc::killpg(self.inner.id() as libc::pid_t, libc::SIGKILL)
+			};
 		}
 		self.inner
 			.kill()
@@ -448,26 +445,32 @@ impl ChildProcess {
 		}
 	}
 
+	/// What does what it does by default in a program leading a session: every
+	/// signal a terminal sends and a broken pipe, any of which this process, or
+	/// the script's background it was started in, may ignore.
+	#[cfg(unix)]
+	pub(super) const LEADER_SIGNALS: [libc::c_int; 10] = [
+		libc::SIGHUP,
+		libc::SIGINT,
+		libc::SIGQUIT,
+		libc::SIGTERM,
+		libc::SIGCHLD,
+		libc::SIGCONT,
+		libc::SIGTSTP,
+		libc::SIGTTIN,
+		libc::SIGTTOU,
+		libc::SIGPIPE,
+	];
+
 	/// Between fork and exec, makes the child lead a session of its own, with
-	/// no terminal until it is given one, and lets every signal a terminal
-	/// sends do what it does by default, which a process started in a script's
-	/// background would have inherited ignored.
+	/// no terminal until it is given one and the default action for each of
+	/// [`LEADER_SIGNALS`](Self::LEADER_SIGNALS).
 	#[cfg(all(unix, not(target_os = "linux")))]
 	pub(super) fn lead_session() -> std::io::Result<()> {
 		// SAFETY: `signal` and `setsid` are safe between fork and exec, and
 		// take no pointer
 		unsafe {
-			for signal in [
-				libc::SIGHUP,
-				libc::SIGINT,
-				libc::SIGQUIT,
-				libc::SIGTERM,
-				libc::SIGCHLD,
-				libc::SIGCONT,
-				libc::SIGTSTP,
-				libc::SIGTTIN,
-				libc::SIGTTOU,
-			] {
+			for signal in Self::LEADER_SIGNALS {
 				libc::signal(signal, libc::SIG_DFL);
 			}
 			match libc::setsid() {
@@ -688,6 +691,46 @@ mod test {
 		let (binary, args) = rendered.split_once(' ').unwrap();
 		std::path::Path::new(binary).is_file().xpect_true();
 		args.xpect_ends_with("mail/deploy --stage=prod");
+	}
+
+	/// A child leading a group takes what it started with it, and one that has
+	/// gone already leaves nothing to end.
+	#[cfg(target_os = "linux")]
+	#[crate::test]
+	async fn kills_all_its_group() {
+		let dir = TempDir::new().unwrap();
+		let told = dir.path().join("pid");
+		let mut child = ChildProcess::new("sh")
+			.with_args(["-c", &format!("sleep 1031 & echo $! > {told}; wait")])
+			.with_group(true)
+			.spawn()
+			.unwrap();
+		let job = poll_ext::poll_async(async || {
+			match fs_ext::read_to_string(&told)
+				.unwrap_or_default()
+				.trim()
+				.parse::<u32>()
+			{
+				Ok(job) => ControlFlow::Break(job),
+				Err(_) => ControlFlow::Continue(()),
+			}
+			.xok()
+		})
+		.await
+		.unwrap();
+		process_ext::is_running(job).xpect_true();
+		for _ in 0..2 {
+			child.kill().unwrap();
+			poll_ext::poll_async(async || {
+				match process_ext::is_running(job) {
+					true => ControlFlow::Continue(()),
+					false => ControlFlow::Break(()),
+				}
+				.xok()
+			})
+			.await
+			.unwrap();
+		}
 	}
 
 	/// A failed process reports its own argv, which is how a reader knows what

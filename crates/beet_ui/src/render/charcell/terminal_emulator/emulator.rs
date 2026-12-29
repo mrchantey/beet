@@ -1,4 +1,5 @@
 use super::super::*;
+use super::terminal_rewrap::WrappedLines;
 use super::*;
 use crate::style::*;
 use alacritty_terminal::Term;
@@ -183,9 +184,10 @@ impl TerminalEmulator {
 	/// What a program about to end would write to leave its terminal as it
 	/// found it: the primary screen, its characters read as they are, wrapping
 	/// at its edge and scrolling whole, the pointer the user's and the cursor
-	/// where it was. The engine reads no `DECSTR`, the sequence for most of it.
-	pub const SOFT_RESET: &'static str = "\x1b[?1049l\x1b[?1000;1002;1003l\
-		\x1b7\x1b[?6l\x1b[r\x1b8\x1b[4l\x1b[?6l\x1b[?7h\x1b(B\x0f\x1b[m";
+	/// where it was. `DECSTR` ends it, which is all of that but the screen and
+	/// the pointer.
+	pub const SOFT_RESET: &'static str =
+		"\x1b[?1049l\x1b[?1000;1002;1003l\x1b[!p";
 
 	/// The size of its cell grid.
 	pub fn size(&self) -> UVec2 {
@@ -198,7 +200,8 @@ impl TerminalEmulator {
 	/// The numbers of the rows it holds, history and screen. A row is numbered
 	/// once, from zero, and keeps its number until history lets it go, so one
 	/// remembered is found again or known to be gone. Only a new width, which
-	/// rewraps every line, moves what a number names.
+	/// rewraps every line, numbers them anew, telling where each went
+	/// ([`TerminalRewrapped`]).
 	///
 	/// The alternate screen's rows are numbered as those of the screen it
 	/// covers.
@@ -254,6 +257,13 @@ impl TerminalEmulator {
 		}
 	}
 
+	/// The numbers of the primary screen's rows, whichever screen is shown.
+	fn primary_rows(&self) -> Range<u64> {
+		let grid = self.primary_grid();
+		self.screen_start - grid.history_size() as u64
+			..self.screen_start + grid.screen_lines() as u64
+	}
+
 	/// Reads `bytes` a program is writing now, however they are split, and
 	/// answers with what they ask for.
 	pub fn read(&mut self, bytes: &[u8]) -> TerminalEffects {
@@ -273,8 +283,9 @@ impl TerminalEmulator {
 	}
 
 	/// The longest unfinished sequence kept whole. The engine lets go of a
-	/// command longer than 1 MiB, and does as much with one cut short here.
-	const UNFINISHED: usize = 1024 * 1024 + 64;
+	/// command longer than it holds, and does as much with one cut short here,
+	/// which is longer by more than what begins it.
+	const UNFINISHED: usize = alacritty_terminal::vte::MAX_OSC_STD + 64;
 
 	/// Keeps what of `part`, just read, is a sequence yet to end. A part ends
 	/// at an escape, which begins one whatever it interrupts.
@@ -303,6 +314,7 @@ impl TerminalEmulator {
 			first_row: self.first_row
 				+ (primary.scrolled_lines() - primary.history_size()) as u64,
 			output: output.into(),
+			last_drawn: self.parser.preceding_char(),
 		}
 	}
 
@@ -321,6 +333,7 @@ impl TerminalEmulator {
 		self.screen_start = snapshot.first_row;
 		self.stale = true;
 		self.replay(&snapshot.output);
+		self.parser.set_preceding_char(snapshot.last_drawn);
 	}
 
 	#[cfg(test)]
@@ -355,10 +368,21 @@ impl TerminalEmulator {
 	}
 
 	/// Applies a size, at least two columns, rewrapping the lines it holds as
-	/// wide.
-	pub fn resize(&mut self, size: PtySize) {
-		self.term.resize(EngineSize(size));
+	/// wide, and answers where each of its rows went where another width moved
+	/// them.
+	pub fn resize(&mut self, size: PtySize) -> Option<TerminalRewrap> {
+		let size = EngineSize(size);
+		let lines = (size.columns() != self.term.columns()).then(|| {
+			WrappedLines::new(self.primary_grid(), self.primary_rows())
+		});
+		self.term.resize(size);
 		self.number_rows();
+		lines.map(|lines| {
+			lines.rewrapped(WrappedLines::new(
+				self.primary_grid(),
+				self.primary_rows(),
+			))
+		})
 	}
 
 	/// Its cells at `rows`, the screen's first row zero and the row of
@@ -401,7 +425,8 @@ impl TerminalEmulator {
 		}
 
 		// and what is beside them
-		let shown = (self.cursor(), self.modes(), self.events.title());
+		let title = self.term.title().map(SmolStr::from);
+		let shown = (self.cursor(), self.modes(), title);
 		if shown != (screen.cursor, screen.modes, screen.title.clone()) {
 			(screen.cursor, screen.modes, screen.title) = shown;
 			changed = true;
@@ -650,34 +675,24 @@ impl Dimensions for EngineSize {
 
 /// What the engine asks for while it reads, kept until it has.
 #[derive(Default, Clone)]
-struct EngineEvents(Arc<Mutex<EngineLog>>);
-
-#[derive(Default)]
-struct EngineLog {
-	events: Vec<EngineEvent>,
-	title: Option<SmolStr>,
-}
+struct EngineEvents(Arc<Mutex<Vec<EngineEvent>>>);
 
 impl EngineEvents {
 	/// Every event since it was last asked.
 	fn take(&self) -> Vec<EngineEvent> {
-		core::mem::take(&mut self.0.lock().unwrap().events)
+		core::mem::take(&mut self.0.lock().unwrap())
 	}
-
-	/// The title the program last set.
-	fn title(&self) -> Option<SmolStr> { self.0.lock().unwrap().title.clone() }
 }
 
 impl EventListener for EngineEvents {
 	fn send_event(&self, event: EngineEvent) {
-		let mut log = self.0.lock().unwrap();
-		match event {
-			EngineEvent::Title(title) => log.title = Some(title.into()),
-			EngineEvent::ResetTitle => log.title = None,
+		if matches!(
+			event,
 			EngineEvent::PtyWrite(_)
-			| EngineEvent::ColorRequest(..)
-			| EngineEvent::ClipboardStore(..) => log.events.push(event),
-			_ => {}
+				| EngineEvent::ColorRequest(..)
+				| EngineEvent::ClipboardStore(..)
+		) {
+			self.0.lock().unwrap().push(event);
 		}
 	}
 }
@@ -997,7 +1012,7 @@ mod tests {
 		}
 		text(&emulator, 0..1).xpect_eq("beets");
 		emulator.history().xpect_eq(0);
-		emulator.events.title().xpect_none();
+		emulator.term.title().xpect_none();
 	}
 
 	/// However many cells a link runs through, it is held once.
