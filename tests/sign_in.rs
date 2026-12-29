@@ -404,7 +404,7 @@ async fn a_person_begins_an_account_and_gets_back_in(driver: Driver) {
 		.xpect_eq(vec!["kick".to_string()]);
 
 	let site = host.route_url("/").to_string();
-	visit(&host, &format!("{}/account/reset", provider.url)).await;
+	visit(&mut host, &format!("{}/account/reset", provider.url)).await;
 	fill(&mut host, "Email address", EMAIL).await;
 	let sent = provider.mail.sent().len();
 	host.click_text("Send me a code").await;
@@ -446,7 +446,7 @@ async fn a_person_begins_an_account_and_gets_back_in(driver: Driver) {
 
 	// the page's own sign in was ended by the new password, which it learns
 	// as it syncs its user's home
-	visit(&host, &site).await;
+	visit(&mut host, &site).await;
 	host.wait_for("your sign in has ended").await;
 	host.wait_for_absence("Signed in as").await;
 	host.close(&["the sign in has ended", "holds no session that works"])
@@ -460,8 +460,10 @@ async fn fill(host: &mut SignInHost, label: &str, text: &str) {
 	host.type_text(text).await;
 }
 
-/// Open `url`, of any site, in the tab.
-async fn visit(host: &SignInHost, url: &str) {
+/// Open `url`, of any site, in the tab, once what the page left has in flight
+/// has landed: Firefox fails a read its page leaves behind.
+async fn visit(host: &mut SignInHost, url: &str) {
+	host.quiesce().await;
 	host.evaluate(&format!("location.href = {url:?}"))
 		.await
 		.ok();

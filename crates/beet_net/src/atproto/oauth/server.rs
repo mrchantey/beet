@@ -619,29 +619,19 @@ mod test {
 	#[cfg(all(feature = "ureq", not(target_arch = "wasm32")))]
 	#[beet_core::test]
 	async fn asks_again_where_metadata_went_unread() {
-		use std::io::Read;
-		use std::io::Write;
-
-		const UNREAD: (&str, &str) = (
-			"400 Bad Request",
+		const UNREAD: (StatusCode, &str) = (
+			StatusCode::BAD_REQUEST,
 			r#"{"error":"invalid_client_metadata","error_description":"Unable to obtain client metadata"}"#,
 		);
-		let ask = async |answers: Vec<(&'static str, &'static str)>| {
-			let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-			let url = format!("http://{}", listener.local_addr().unwrap());
-			std::thread::spawn(move || {
-				for (status, body) in answers {
-					let mut stream = listener.accept().unwrap().0;
-					stream.read(&mut [0; 4096]).unwrap();
-					write!(
-						stream,
-						"HTTP/1.1 {status}\r\nConnection: close\r\n\
-						 Content-Length: {}\r\n\r\n{body}",
-						body.len()
-					)
-					.unwrap();
-				}
-			});
+		let ask = async |answers: Vec<(StatusCode, &'static str)>| {
+			let answers =
+				Store::new(answers.into_iter().rev().collect::<Vec<_>>());
+			let url =
+				HttpServer::spawn_test(exchange_ext::handler(move |_| {
+					let (status, body) = answers.pop().unwrap();
+					Response::from_status(status).with_body(body)
+				}))
+				.await;
 			metadata()
 				.into_serde::<AuthorizationServer>()
 				.unwrap()
@@ -654,13 +644,13 @@ mod test {
 				)
 				.await
 		};
-		ask(vec![UNREAD, ("200 OK", r#"{"request_uri":"urn:1"}"#)])
+		ask(vec![UNREAD, (StatusCode::OK, r#"{"request_uri":"urn:1"}"#)])
 			.await
 			.unwrap()["request_uri"]
 			.as_str()
 			.unwrap()
 			.xpect_eq("urn:1");
-		ask(vec![UNREAD, UNREAD, ("404 Not Found", "")])
+		ask(vec![UNREAD, UNREAD, (StatusCode::NOT_FOUND, "")])
 			.await
 			.unwrap_err()
 			.to_string()
