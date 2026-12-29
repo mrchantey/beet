@@ -48,6 +48,83 @@ pub fn exit_code(status: std::process::ExitStatus) -> i32 {
 	status.code().or(signal).unwrap_or(-1)
 }
 
+/// Where the program `name` is, as a shell finds it: itself where it holds a
+/// `/`, else the first file of its name on `path` that may be run, an entry
+/// naming no directory from the root being one of `dir`, where the program is
+/// to start.
+///
+/// ## Errors
+/// Errors with what `exec` would, ie permission denied for one found that may
+/// not be run.
+#[cfg(all(unix, feature = "std"))]
+pub fn find_program(
+	name: &std::ffi::OsStr,
+	path: &std::ffi::OsStr,
+	dir: &std::path::Path,
+) -> std::io::Result<std::path::PathBuf> {
+	use std::os::unix::ffi::OsStrExt;
+	if name.as_bytes().contains(&b'/') {
+		return Ok(name.into());
+	}
+	let mut refused = libc::ENOENT;
+	for found in std::env::split_paths(path)
+		// an empty entry is the directory it starts in
+		.map(|entry| match entry.as_os_str().is_empty() {
+			true => ".".into(),
+			false => entry,
+		})
+		.map(|entry| entry.join(name))
+		.filter(|found| dir.join(found).is_file())
+	{
+		let place = std::ffi::CString::new(
+			dir.join(&found).into_os_string().as_bytes(),
+		)?;
+		// SAFETY: reads one C string, alive for the call
+		match unsafe { libc::access(place.as_ptr(), libc::X_OK) } {
+			0 => return Ok(found),
+			_ => refused = libc::EACCES,
+		}
+	}
+	Err(std::io::Error::from_raw_os_error(refused))
+}
+
+/// Whether the process `pid` runs, one that has exited and is yet to be
+/// reaped having ended.
+#[cfg(all(target_os = "linux", feature = "std"))]
+pub fn is_running(pid: u32) -> bool {
+	fs_ext::read_to_string(format!("/proc/{pid}/stat"))
+		// `pid (name) state ..`, a name holding any byte
+		.is_ok_and(|stat| {
+			stat.rsplit_once(") ")
+				.is_some_and(|(_, stat)| !stat.starts_with(['Z', 'X']))
+		})
+}
+
+/// The cgroup this process is in, by its path in the hierarchy, ie
+/// `/system.slice/beet.service`. `None` where the machine has no unified one.
+#[cfg(feature = "std")]
+pub fn cgroup() -> Option<SmolStr> {
+	fs_ext::read_to_string("/proc/self/cgroup")
+		.ok()?
+		.lines()
+		.find_map(|line| line.strip_prefix("0::"))
+		.map(SmolStr::from)
+}
+
+/// The systemd service a process in the cgroup at `path` is of, by its name:
+/// what stops as the service does, whoever started it. `None` in a login or a
+/// scope, a user's own systemd being the service of neither.
+#[cfg(feature = "std")]
+pub fn service_of(path: &str) -> Option<&str> {
+	path.rsplit('/')
+		.find(|unit| {
+			[".service", ".scope", ".slice"]
+				.iter()
+				.any(|kind| unit.ends_with(kind))
+		})
+		.filter(|unit| unit.ends_with(".service") && !unit.starts_with("user@"))
+}
+
 /// This test binary run again as a child with `args`, ie a test name and a
 /// marker flag, for a test that needs a second process.
 ///
@@ -93,6 +170,27 @@ mod test {
 			.get_envs()
 			.any(|(key, value)| key == KEY && value.is_none())
 			.xpect_true();
+	}
+
+	/// A service is found however deep beneath it the process is held, and a
+	/// login's or a terminal's own scope is none.
+	#[crate::test]
+	fn finds_the_service_it_is_of() {
+		let user = "/user.slice/user-1000.slice/user@1000.service";
+		for (path, service) in [
+			("/system.slice/beet.service", Some("beet.service")),
+			("/system.slice/beet.service/runtime", Some("beet.service")),
+			(
+				&format!("{user}/app.slice/beet.service"),
+				Some("beet.service"),
+			),
+			(&format!("{user}/app.slice/foot-12.scope"), None),
+			(user, None),
+			("/user.slice/user-1000.slice/session-2.scope", None),
+			("/", None),
+		] {
+			process_ext::service_of(path).xpect_eq(service);
+		}
 	}
 
 	/// Marks the child run of [`exit_skips_library_teardown`].

@@ -15,9 +15,8 @@ use std::process::Child;
 use std::process::Command;
 use std::process::Stdio;
 
-/// A person logged in to a machine, with three packages declaring a shell: one
-/// asks of it, one reads and one shows it in a terminal, since a package
-/// compiles in one process at a time.
+/// A person logged in to a machine, with two packages declaring a shell: one
+/// answers its routes and one shows it in a terminal.
 struct Person {
 	/// Holds the packages, and what they left running.
 	home: TempDir,
@@ -28,7 +27,7 @@ impl Person {
 		let person = Self {
 			home: TempDir::new().unwrap(),
 		};
-		for folder in ["state", "asking", "reading", "showing"] {
+		for folder in ["state", "serving", "showing"] {
 			std::fs::create_dir(person.path(folder)).unwrap();
 		}
 		person.declare("");
@@ -37,21 +36,20 @@ impl Person {
 
 	/// Declares the shell of each package with `attributes`.
 	fn declare(&self, attributes: &str) {
-		for (package, server) in [
-			("asking", "CliServer"),
-			("reading", "CliServer"),
-			("showing", "TuiServer"),
-		] {
+		let bash = TestShell::attributes();
+		for (package, server) in
+			[("serving", "CliServer"), ("showing", "TuiServer")]
+		{
 			std::fs::write(
 				self.path(package).join("main.bsx"),
 				format!(
-				r#"<CallOnReady {{{server}}}>
+					r#"<CallOnReady {{{server}}}>
 <Router>
-	<Route path="shell"><Shell {attributes} command="bash" args=["--norc", "--noprofile", "--noediting", "-i"]/></Route>
+	<Route path="shell"><Shell {attributes} {bash}/></Route>
 	<Route path="terminal/:key" {{ScenePage{{document:"Terminal.bsx"}}}}/>
 </Router>
 </CallOnReady>"#
-			),
+				),
 			)
 			.unwrap();
 			for (name, document) in [
@@ -93,7 +91,7 @@ impl Person {
 	/// What a runtime started for the route at `args` alone answers, or what
 	/// it says is wrong.
 	fn ask(&self, args: &[&str]) -> Result<String, String> {
-		let output = self.beet("asking", args).output().unwrap();
+		let output = self.beet("serving", args).output().unwrap();
 		match output.status.success() {
 			true => Ok(String::from_utf8(output.stdout).unwrap()),
 			false => Err(String::from_utf8_lossy(&output.stderr).to_string()),
@@ -116,7 +114,7 @@ impl Person {
 	/// A runtime started to read the shell at `key` from `cursor` on.
 	fn read(&self, key: Tid, cursor: u64) -> Reading {
 		let mut runtime = self
-			.beet("reading", &[
+			.beet("serving", &[
 				&format!("shell/read/{key}"),
 				&format!("--cursor={cursor}"),
 			])
@@ -247,11 +245,6 @@ fn parent(pid: u32) -> u32 {
 		.unwrap()
 }
 
-fn is_running(pid: u32) -> bool {
-	fs_ext::read_to_string(format!("/proc/{pid}/stat"))
-		.is_ok_and(|stat| !stat.contains(") Z"))
-}
-
 /// Waits for `is_met`.
 fn until(what: &str, mut is_met: impl FnMut() -> bool) {
 	let deadline = Instant::now() + Duration::from_secs(10);
@@ -297,8 +290,8 @@ fn outlives_its_runtime() {
 		.unwrap();
 	// killed as it shows what the foreground job is printing
 	person.shows(shell.key, "line");
-	is_running(pid).xpect_true();
-	is_running(background).xpect_true();
+	process_ext::is_running(pid).xpect_true();
+	process_ext::is_running(background).xpect_true();
 
 	let cursor = entries.last().unwrap().seq;
 	let mut reading = person.read(shell.key, cursor);
@@ -329,9 +322,11 @@ fn outlives_its_runtime() {
 	listed.len().xpect_eq(1);
 	listed[0].pid.xpect_eq(Some(pid));
 	person.ask(&[&format!("shell/end/{}", shell.key)]).unwrap();
-	until("left", || !is_running(holder) && !person.socket().exists());
-	is_running(pid).xpect_false();
-	is_running(background).xpect_false();
+	until("left", || {
+		!process_ext::is_running(holder) && !person.socket().exists()
+	});
+	process_ext::is_running(pid).xpect_false();
+	process_ext::is_running(background).xpect_false();
 }
 
 /// A holder killed ends what it held, tells whoever was reading, and the next
@@ -359,13 +354,13 @@ fn tells_of_a_killed_holder() {
 		.unwrap()
 		.as_str()
 		.xpect_contains("gone");
-	until("hung up", || !is_running(shell.pid.unwrap()));
+	until("hung up", || !process_ext::is_running(shell.pid.unwrap()));
 	person.list().xpect_empty();
 
 	let next = person.open();
 	parent(next.pid.unwrap()).xpect_not_eq(holder);
 	person.ask(&["shell/end-all"]).unwrap();
-	is_running(next.pid.unwrap()).xpect_false();
+	process_ext::is_running(next.pid.unwrap()).xpect_false();
 	person.socket().exists().xpect_false();
 }
 
@@ -382,7 +377,7 @@ fn keeps_to_a_services_holder() {
 	person.socket().exists().xpect_false();
 
 	let mut service = person
-		.beet("reading", &["--server=holder"])
+		.beet("serving", &["--server=holder"])
 		.stdout(Stdio::null())
 		.stderr(Stdio::null())
 		.spawn()
@@ -393,7 +388,7 @@ fn keeps_to_a_services_holder() {
 	let shell = person.open();
 	parent(shell.pid.unwrap()).xpect_eq(service.id());
 	person.ask(&["shell/end-all"]).unwrap();
-	is_running(shell.pid.unwrap()).xpect_false();
+	process_ext::is_running(shell.pid.unwrap()).xpect_false();
 	person.list().xpect_empty();
 	service.try_wait().unwrap().xpect_none();
 	service.kill().unwrap();
@@ -413,7 +408,7 @@ fn names_another_versions_shells() {
 			let mut stream = stream.unwrap();
 			stream
 				.write_all(
-					br#"{"version":0,"sessions":[{"key":"3kzzzzzzzzz22","owner":"the package's own process","command":"vim"},{"key":"3kzzzzzzzzy22","owner":"`did:web:ada.example`","command":"top"}],"since":"then"}"#,
+					br#"{"version":0,"sessions":[{"key":"3kzzzzzzzzz22","owner":"\"package\"","command":"vim"},{"key":"3kzzzzzzzzy22","owner":"{\"account\":\"did:web:ada.example\"}","command":"top"}],"since":"then"}"#,
 				)
 				.unwrap();
 			stream.write_all(b"\n").unwrap();

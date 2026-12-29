@@ -3,6 +3,7 @@
 use super::pty_holder::HolderState;
 use super::*;
 use crate::prelude::*;
+use crate::pty_view::pty_terminal::PtyUnseen;
 use async_channel::Receiver;
 use async_channel::Sender;
 use beet_core::prelude::*;
@@ -561,6 +562,266 @@ async fn goes_on_past_what_is_kept() {
 		.entries()
 		.last_seq();
 	log.entries().last_seq().xpect_eq(last);
+}
+
+/// REGRESSION: a runtime asked for a session another had opened a moment ago
+/// answered that there was none, having looked once before.
+#[beet_core::test(timeout_ms = 30_000)]
+async fn finds_what_was_just_opened() {
+	let mut bench = Bench::new();
+	let link = PtySessionLink::new(bench.dial());
+	for count in 1..3 {
+		let (told, ready) = async_channel::bounded(1);
+		let link = link.clone();
+		bench.runtimes[0].world_mut().run_async(async move |world| {
+			told.try_send(link.ready(&world, &ada()).await).ok();
+		});
+		bench.until("ready", |_| !ready.is_empty()).await;
+		ready.try_recv().unwrap().unwrap();
+		bench.runtimes[0]
+			.world_mut()
+			.with_state::<PtySessionQuery, _>(|sessions| {
+				sessions.list(&ada()).len()
+			})
+			.xpect_eq(count);
+		let (process, _) = ScriptedPty::new();
+		PtySession::spawn(
+			bench.holder.world_mut(),
+			ada(),
+			"another",
+			PtySize::new(20, 4).unwrap(),
+			PtyLog::MIN_BOUND,
+			process,
+		);
+	}
+}
+
+/// A holder of another version is refused naming whoever asks their own
+/// sessions there, and how many are others'.
+#[beet_core::test]
+fn greets_whoever_asks_with_their_own() {
+	let session = |owner: &Caller, command: &str| GreetedPtySession {
+		key: "3mw72aaeuj22n".into(),
+		owner: GreetedPtySession::owner_of(owner).unwrap(),
+		command: command.into(),
+	};
+	let greeting = HolderGreeting {
+		version: HolderGreeting::VERSION + 1,
+		sessions: vec![
+			session(&ada(), "vim"),
+			session(&bob(), "top"),
+			session(&Caller::Package, "make"),
+		],
+	};
+	let refused = |caller: Option<&Caller>| {
+		greeting.check(caller).unwrap_err().to_string()
+	};
+	refused(Some(&ada()))
+		.xpect_contains("(`vim`), 2 of others'")
+		.xnot()
+		.xpect_contains("top");
+	refused(None)
+		.xpect_contains("(`top`)")
+		.xpect_contains("(`make`)");
+}
+
+/// REGRESSION: a row marked as seen by a runtime yet to hear of a new width
+/// counted rows nobody had seen, each mark after it being lower.
+#[beet_core::test(timeout_ms = 30_000)]
+async fn a_mark_of_another_width_is_passed_over() {
+	let mut bench = Bench::new();
+	let ask = HolderAsk::Attach {
+		key: bench.held.key,
+		caller: ada(),
+		replica: Tid::parse("3mw72aaeuj22n").unwrap(),
+		cursor: None,
+		with_log: false,
+	};
+	let dial = bench.dial();
+	let (hang_up, hung_up) = async_channel::bounded::<()>(1);
+	bench.runtimes[0].world_mut().run_async(async move |world| {
+		let mut lines = dial.ask(&world, &ask).await.unwrap().unwrap();
+		for (row, cols) in [(9000, 40), (3, 20)] {
+			let mark = AttachedOp::MarkSeen { row, cols };
+			lines.write.send(&mark).await.unwrap();
+		}
+		hung_up.recv().await.ok();
+	});
+	let unseen = |bench: &mut Bench| {
+		let held = session(&mut bench.holder).unwrap();
+		**bench.holder.world().get::<PtyUnseen>(held).unwrap()
+	};
+	bench.until("marked", |bench| unseen(bench) > 0).await;
+	unseen(&mut bench).xpect_eq(3);
+	hang_up.close();
+}
+
+/// What was seen of a session is as much of it at every width, in its holder
+/// and in the runtime showing it.
+#[beet_core::test(timeout_ms = 30_000)]
+async fn a_new_width_leaves_what_was_seen() {
+	let mut bench = Bench::new();
+	let rows = (0..60)
+		.map(|number| format!("{number:02} is wider than ten\r\n"))
+		.collect::<String>();
+	bench.script.print(rows);
+	bench.until_shown("59 is").await;
+	bench.follow(0, bench.held.clone()).await;
+	bench
+		.until("here", |bench| session(&mut bench.runtimes[0]).is_some())
+		.await;
+	bench.view(0, ada());
+	let unseen = |app: &mut App| {
+		let session = session(app).unwrap();
+		**app.world().get::<PtyUnseen>(session).unwrap()
+	};
+	bench
+		.until("seen", |bench| unseen(&mut bench.holder) > 60)
+		.await;
+	// narrower, wider and narrower again, each told late to the other end
+	for cols in [10, 40, 20, 40] {
+		let held = session(&mut bench.holder).unwrap();
+		PtySession::apply_size(
+			&mut bench.holder.world_mut().entity_mut(held),
+			PtySize::new(cols, 4).unwrap(),
+		)
+		.unwrap();
+		bench.step_holder(3).await;
+		bench
+			.until("seen as wide", |bench| {
+				let seen = unseen(&mut bench.holder);
+				let held = session(&mut bench.holder).unwrap();
+				let emulator =
+					bench.holder.world().get::<TerminalEmulator>(held).unwrap();
+				emulator.size().x == u32::from(cols)
+					&& seen == emulator.cursor_row() + 1
+					&& unseen(&mut bench.runtimes[0]) == seen
+			})
+			.await;
+	}
+}
+
+/// What two runtimes say to each other, one of each message as it is written:
+/// where this no longer passes [`HolderGreeting::VERSION`] is raised with it.
+#[beet_core::test]
+fn a_changed_message_is_another_version() {
+	let key = PtySessionKey::parse("3mw72aaeuj22n").unwrap();
+	let replica = Tid::parse("3mw72aaeuj22n").unwrap();
+	let size = PtySize::new(20, 4).unwrap();
+	let held = HeldPtySession { key, owner: ada() };
+	let mut messages = vec![format!("version {}\n", HolderGreeting::VERSION)];
+	let mut say = |message: Result<String>| messages.push(message.unwrap());
+	say(json_lines_ext::to_line(&HolderGreeting {
+		version: HolderGreeting::VERSION,
+		sessions: vec![GreetedPtySession {
+			key: key.to_string().into(),
+			owner: GreetedPtySession::owner_of(&ada()).unwrap(),
+			command: "bash".into(),
+		}],
+	}));
+	for ask in [
+		HolderAsk::EndAll,
+		HolderAsk::Watch,
+		HolderAsk::Open(HeldLaunch {
+			owner: Caller::Package,
+			command: "bash".into(),
+			log_bytes: PtyLog::MIN_BOUND,
+			launch: PtyLaunch {
+				command: "bash".into(),
+				args: vec!["-i".into()],
+				cwd: None,
+				envs: vec![("TERM".into(), TerminalEmulator::TERM.into())],
+				size,
+				place: Some(DescribedComponent {
+					name: ReflectName::of::<PtySize>(),
+					value: Value::from_serde(size).unwrap(),
+				}),
+			},
+		}),
+		HolderAsk::Start { size },
+		HolderAsk::Attach {
+			key,
+			caller: bob(),
+			replica,
+			cursor: Some(7),
+			with_log: true,
+		},
+		HolderAsk::Write {
+			key,
+			caller: Caller::Anonymous,
+			replica: Some(replica),
+		},
+	] {
+		say(json_lines_ext::to_line(&ask));
+	}
+	say(json_lines_ext::to_line(&vec![held]));
+	say(json_lines_ext::to_line(&HolderAnswer::Ok(EndedAll {
+		stops: true,
+	})));
+	say(json_lines_ext::to_line(&HolderAnswer::<()>::Err(
+		"no".into(),
+	)));
+	say(json_lines_ext::to_line(&WrittenBytes("ls".into())));
+	let entries = [
+		PtyEvent::Output("beets".into()),
+		PtyEvent::Resized(size),
+		PtyEvent::Ended(PtyExit {
+			code: Some(1),
+			failure: Some("out of memory".into()),
+		}),
+	]
+	.into_iter()
+	.zip(1..)
+	.map(|(event, seq)| PtyEntry { seq, event })
+	.collect();
+	for event in [
+		AttachedEvent::Log { bound: 1 },
+		AttachedEvent::Terminal(HeldTerminal {
+			seq: 1,
+			unseen: 2,
+			command: "bash".into(),
+			pid: Some(3),
+			state: PtySessionState::Running,
+			is_leased_elsewhere: false,
+			snapshot: TerminalSnapshot {
+				size,
+				first_row: 5,
+				output: "beets".into(),
+				last_drawn: Some('s'),
+			},
+		}),
+		AttachedEvent::Entries(entries),
+		AttachedEvent::LeaseLost { take: 1 },
+		AttachedEvent::LeaseElsewhere(true),
+		AttachedEvent::Answered {
+			ask: 1,
+			answer: Ok(()),
+		},
+		AttachedEvent::Gone,
+	] {
+		say(json_lines_ext::to_line(&event));
+	}
+	for op in [
+		AttachedOp::TakeLease {
+			take: 1,
+			resumes: false,
+		},
+		AttachedOp::GiveUpLease,
+		AttachedOp::Offer(size),
+		AttachedOp::SetFocus(true),
+		AttachedOp::MarkSeen { row: 9, cols: 20 },
+		AttachedOp::Ask {
+			ask: 1,
+			what: AttachedAsk::Resize(size),
+		},
+		AttachedOp::Ask {
+			ask: 2,
+			what: AttachedAsk::End,
+		},
+	] {
+		say(json_lines_ext::to_line(&op));
+	}
+	messages.concat().trim().xpect_snapshot();
 }
 
 /// Whoever is not its owner is told of no session, types nothing to it, finds

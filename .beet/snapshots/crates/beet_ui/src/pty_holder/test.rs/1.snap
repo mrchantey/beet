@@ -1,0 +1,26 @@
+version 2
+{"version":2,"sessions":[{"key":"3mw72aaeuj22n","owner":"{\"account\":\"did:web:ada.example\"}","command":"bash"}]}
+"end_all"
+"watch"
+{"open":{"owner":"package","command":"bash","log_bytes":65536,"launch":{"command":"bash","args":["-i"],"envs":[["TERM","xterm-256color"]],"size":{"cols":20,"rows":4},"place":{"name":"beet_core::bootstrap::pty::PtySize","value":{"cols":20,"rows":4}}}}}
+{"start":{"size":{"cols":20,"rows":4}}}
+{"attach":{"key":"3mw72aaeuj22n","caller":{"account":"did:web:bob.example"},"replica":"3mw72aaeuj22n","cursor":7,"with_log":true}}
+{"write":{"key":"3mw72aaeuj22n","caller":"anonymous","replica":"3mw72aaeuj22n"}}
+[{"key":"3mw72aaeuj22n","owner":{"account":"did:web:ada.example"}}]
+{"Ok":{"stops":true}}
+{"Err":"no"}
+{"$bytes":"bHM"}
+{"log":{"bound":1}}
+{"terminal":{"seq":1,"unseen":2,"command":"bash","pid":3,"state":"running","is_leased_elsewhere":false,"snapshot":{"size":{"cols":20,"rows":4},"first_row":5,"output":{"$bytes":"YmVldHM"},"last_drawn":"s"}}}
+{"entries":[{"seq":1,"event":{"output":{"$bytes":"YmVldHM"}}},{"seq":2,"event":{"resized":{"cols":20,"rows":4}}},{"seq":3,"event":{"ended":{"code":1,"failure":"out of memory"}}}]}
+{"lease_lost":{"take":1}}
+{"lease_elsewhere":true}
+{"answered":{"ask":1,"answer":{"Ok":null}}}
+"gone"
+{"take_lease":{"take":1,"resumes":false}}
+"give_up_lease"
+{"offer":{"cols":20,"rows":4}}
+{"set_focus":true}
+{"mark_seen":{"row":9,"cols":20}}
+{"ask":{"ask":1,"what":{"resize":{"cols":20,"rows":4}}}}
+{"ask":{"ask":2,"what":"end"}}

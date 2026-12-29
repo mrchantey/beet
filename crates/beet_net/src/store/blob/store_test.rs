@@ -22,8 +22,7 @@ async fn conditional(store: &BlobStore) {
 		.insert_if(&path, "one".into(), BlobCondition::Absent)
 		.await
 		.unwrap();
-	let (bytes, version) =
-		store.get_versioned(&path).await.unwrap().unwrap();
+	let (bytes, version) = store.get_versioned(&path).await.unwrap().unwrap();
 	bytes.xpect_eq(Bytes::from("one"));
 	version.clone().xpect_eq(first.clone());
 	store
@@ -32,19 +31,11 @@ async fn conditional(store: &BlobStore) {
 		.unwrap_err()
 		.xmap(is_conflict);
 	let second = store
-		.insert_if(
-			&path,
-			"two".into(),
-			BlobCondition::Matches(first.clone()),
-		)
+		.insert_if(&path, "two".into(), BlobCondition::Matches(first.clone()))
 		.await
 		.unwrap();
 	store
-		.insert_if(
-			&path,
-			"three".into(),
-			BlobCondition::Matches(first.clone()),
-		)
+		.insert_if(&path, "three".into(), BlobCondition::Matches(first.clone()))
 		.await
 		.unwrap_err()
 		.xmap(is_conflict);
@@ -159,10 +150,7 @@ pub async fn run_objects(store: &BlobStore) {
 		.await
 		.unwrap();
 	listed.sort();
-	listed.xpect_eq(vec![
-		fwd_path!("file.txt"),
-		fwd_path!("nested/leaf.txt"),
-	]);
+	listed.xpect_eq(vec![fwd_path!("file.txt"), fwd_path!("nested/leaf.txt")]);
 	store.remove(&sibling).await.unwrap();
 	store.remove(&leaf).await.unwrap();
 	store.remove(&file).await.unwrap();
