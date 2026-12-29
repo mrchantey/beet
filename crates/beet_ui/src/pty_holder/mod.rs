@@ -21,7 +21,8 @@
 //! - **One view types**, whichever runtime it is in: a lease taken is taken in
 //!   the holder too, by a view standing for the runtime, and lost wherever it
 //!   was held before. A runtime whose view does not hold it is told that
-//!   another's does ([`LeaseElsewhere`]).
+//!   another's does ([`LeaseElsewhere`]). What a view types says which take of
+//!   the lease it was typed by, and is refused once another has it.
 //! - **A connection cut is taken up again** where it was: the entries since, or
 //!   the terminal as it stands where they are no longer kept, the lease where
 //!   nobody took it meanwhile and each size or end not answered yet. What was
@@ -32,10 +33,10 @@
 //!
 //! # What carries it
 //!
-//! The messages ([`HolderAsk`], [`AttachedEvent`], [`AttachedOp`]) are lines of JSON
-//! over a [`HolderConnection`], which anything carrying text both ways carries:
-//! a unix socket between two runtimes of a machine ([`HolderDial::unix`]), a
-//! websocket to a browser's tab ([`HolderDial::web_socket`]), or a pair of
+//! The messages ([`PtySessionAsk`], [`AttachedEvent`], [`AttachedOp`]) are lines of JSON
+//! over a [`PtySessionConnection`], which anything carrying text both ways carries:
+//! a unix socket between two runtimes of a machine ([`PtySessionDial::unix`]), a
+//! websocket to a browser's tab ([`PtySessionDial::web_socket`]), or a pair of
 //! channels. A [`ReplicaFeed`] over any of them needs the `pty_replica` feature
 //! alone, on every target. The holder and its socket are `pty_holder`'s, on
 //! unix.
@@ -46,8 +47,16 @@
 //! [`PtySessionServer`] answers the one caller its connection proved
 //! ([`SocketProof`]) about their sessions in that runtime's world, its own or
 //! replicas of a holder's alike, and believes nothing it is told of who asks.
-//! A network goes without a word, so the tab dials again until it is refused,
-//! its replica saying so meanwhile ([`PtyReplicaCut`]).
+//!
+//! - **A proof holds for a while.** The runtime asks for another over the same
+//!   connection before the bound it was given
+//!   ([`ProvedSocket::with_renewal`]), and hangs up where none comes that
+//!   holds.
+//! - **A network goes without a word**, so each end says that it is here, and
+//!   the tab dials again until it is refused, its replica saying so meanwhile
+//!   ([`PtyReplicaCut`]). A refusal is one that would be told again, ie a proof
+//!   that does not hold. What may pass, ie the caller's PDS out of reach, is
+//!   not one, and is what [`PtySessionLink::ready`] says it waits on.
 //!
 //! # Starting and stopping one
 //!
@@ -57,14 +66,9 @@
 //! stays instead, and [`PtyHolderLink::open_in_service`] never starts another.
 //!
 //! One holder serves every version of a runtime that speaks its messages
-//! ([`HolderGreeting::VERSION`]). A runtime speaking another leaves it be and says
+//! ([`PtySessionGreeting::VERSION`]). A runtime speaking another leaves it be and says
 //! which sessions wait on it: each ends in its own time, or
 //! [`PtyHolderLink::end_all`] ends them all, which every version understands.
-mod holder_connection;
-mod holder_messages;
-#[cfg(all(feature = "pty_holder", unix))]
-mod holder_socket;
-mod holder_web_socket;
 mod pty_attachment;
 #[cfg(all(feature = "pty_holder", unix))]
 mod pty_holder;
@@ -73,12 +77,14 @@ mod pty_holder_link;
 mod pty_holder_plugin;
 mod pty_replica;
 mod pty_session_server;
+mod session_connection;
 mod session_link;
+mod session_messages;
+#[cfg(all(feature = "pty_holder", unix))]
+mod session_unix_socket;
+mod session_web_socket;
 #[cfg(all(test, feature = "pty_holder", unix))]
 mod test;
-pub use holder_connection::*;
-pub use holder_messages::*;
-pub use holder_web_socket::*;
 #[cfg(all(feature = "pty_holder", unix))]
 pub use pty_holder::*;
 #[cfg(all(feature = "pty_holder", unix))]
@@ -86,4 +92,7 @@ pub use pty_holder_link::*;
 pub use pty_holder_plugin::*;
 pub use pty_replica::*;
 pub use pty_session_server::*;
+pub use session_connection::*;
 pub use session_link::*;
+pub use session_messages::*;
+pub use session_web_socket::*;

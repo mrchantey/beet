@@ -39,9 +39,7 @@ pub enum TabAdmits {
 	/// ends an open tab.
 	#[default]
 	Operator,
-	/// Anyone on this machine, by where they connect from
-	/// ([`PeerAddr::is_local`]) and its own name ([`SameOrigin::is_loopback`]),
-	/// so neither a tunnel to it nor another site's name for it.
+	/// Anyone on this machine ([`SameOrigin::is_from_this_machine`]).
 	Local,
 }
 
@@ -60,9 +58,7 @@ impl TabAdmits {
 					bevyhow!("no `OperatorLogin` is declared above this route")
 				})?
 				.knows(&client.request)?,
-			Self::Local => {
-				client.is_local && SameOrigin::is_loopback(&client.request)
-			}
+			Self::Local => client.is_from_this_machine,
 		};
 		match (admitted, self) {
 			(true, _) => Ok(()),
@@ -493,7 +489,7 @@ mod test {
 			let client = world
 				.spawn((ChildOf(channel), ClientIoClient {
 					request,
-					is_local: true,
+					is_from_this_machine: true,
 					route,
 				}))
 				.id();
@@ -850,7 +846,7 @@ mod test {
 			.world_mut()
 			.get_mut::<ClientIoClient>(client)
 			.unwrap()
-			.is_local = false;
+			.is_from_this_machine = false;
 		tabs.submit(bob.window, "after");
 		tabs.shows(&bob, "after").await;
 		pump_until_yielding(&mut tabs.app, "closed", |world| {

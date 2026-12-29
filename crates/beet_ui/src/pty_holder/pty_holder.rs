@@ -1,8 +1,8 @@
 //! [`PtyHolder`], the runtime holding a person's PTY sessions for their
 //! others.
-use super::holder_connection::*;
-use super::holder_messages::*;
 use super::pty_attachment::*;
+use super::session_connection::*;
+use super::session_messages::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -152,7 +152,7 @@ impl PtyHolder {
 				.run_async(async move |world| {
 					Self::with_state(&world, |state| state.connections += 1)
 						.await;
-					let (lines, carrier) = HolderConnection::pair();
+					let (lines, carrier) = PtySessionConnection::pair();
 					let (answered, ()) = futures_lite::future::zip(
 						Self::answer(world.clone(), lines),
 						carrier.carry(stream),
@@ -163,7 +163,7 @@ impl PtyHolder {
 					if let Err(err) = answered {
 						// ie a runtime killed as it was being told something
 						debug!(
-							"a runtime left the PTY sessions' holder: {err}"
+							"a runtime went as it was told something: {err}"
 						);
 					}
 				})
@@ -212,30 +212,30 @@ impl PtyHolder {
 	/// Does what the runtime at the other end of `lines` asks.
 	pub(super) async fn answer(
 		world: AsyncWorld,
-		mut lines: HolderConnection,
+		mut lines: PtySessionConnection,
 	) -> Result {
 		let greeting = world
 			.with(|world: &mut World| PtyAttachment::greeting(world, None))
 			.await;
 		lines.write.send(&greeting).await?;
-		match lines.read.next::<HolderAsk>().await? {
+		match lines.read.next::<PtySessionAsk>().await? {
 			None => OK,
-			Some(HolderAsk::EndAll) => {
+			Some(PtySessionAsk::EndAll) => {
 				lines.write.send(&Self::end_all(&world).await).await
 			}
-			Some(HolderAsk::Watch) => {
+			Some(PtySessionAsk::Watch) => {
 				PtyAttachment::watch(world, lines, None).await
 			}
-			Some(HolderAsk::Open(launch)) => {
+			Some(PtySessionAsk::Open(launch)) => {
 				Self::with_state(&world, |state| state.busy += 1).await;
 				let opened = launch.open(&world).await;
 				Self::with_state(&world, |state| state.busy -= 1).await;
-				let answer: HolderAnswer<PtySessionKey> =
+				let answer: PtySessionAnswer<PtySessionKey> =
 					opened.map_err(|err| err.to_string().trim().to_string());
 				lines.write.send(&answer).await?;
 				OK
 			}
-			Some(HolderAsk::Attach {
+			Some(PtySessionAsk::Attach {
 				key,
 				caller,
 				replica,
@@ -247,13 +247,22 @@ impl PtyHolder {
 				)
 				.await
 			}
-			Some(HolderAsk::Write { key, caller, .. }) => {
+			Some(PtySessionAsk::Write {
+				key,
+				caller,
+				replica,
+				take,
+			}) => {
 				let session = PtyAttachment::owned(&world, key, caller).await?;
-				PtyAttachment::write(&world, lines, session, async || true)
-					.await
+				// what no view types is as a runtime's route says, which asks
+				// for the owner alone
+				PtyAttachment::write(
+					&world, lines, session, replica, take, false,
+				)
+				.await
 			}
-			Some(HolderAsk::Start { .. }) => {
-				let refused: HolderAnswer<PtySessionKey> = Err(
+			Some(PtySessionAsk::Start { .. }) => {
+				let refused: PtySessionAnswer<PtySessionKey> = Err(
 					"a holder declares no shell, and starts what it is told"
 						.into(),
 				);
@@ -264,7 +273,7 @@ impl PtyHolder {
 
 	/// Ends every session held, and the holder with them where it was started
 	/// for them alone.
-	async fn end_all(world: &AsyncWorld) -> HolderAnswer<EndedAll> {
+	async fn end_all(world: &AsyncWorld) -> PtySessionAnswer<EndedAll> {
 		Self::with_state(world, |state| state.busy += 1).await;
 		let ended = PtySession::end_all(world).await;
 		let stops = world

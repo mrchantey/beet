@@ -129,6 +129,29 @@ pub struct PtyReplicaParts {
 	/// Asks whoever holds it for a size, which its log then tells too, and for
 	/// its end.
 	pub control: Arc<dyn PtyControl>,
+	/// Says which take of its lease it is typed by.
+	pub typed_by: PtyTypedBy,
+}
+
+/// Which take of its lease a [`PtySession`] held elsewhere is typed by, told
+/// with each write as it is typed: one passed on later says it still.
+#[derive(Default, Clone)]
+pub struct PtyTypedBy(Arc<AtomicUsize>);
+
+impl PtyTypedBy {
+	/// What is typed from here on is typed by the `take`th, counted from one,
+	/// or by none.
+	pub fn set(&self, take: Option<u64>) {
+		self.0
+			.store(take.unwrap_or_default() as usize, Ordering::Release);
+	}
+
+	fn get(&self) -> Option<u64> {
+		match self.0.load(Ordering::Acquire) {
+			0 => None,
+			take => Some(take as u64),
+		}
+	}
 }
 
 /// Types to a [`PtySession`]'s program, each write whole and in order.
@@ -140,6 +163,37 @@ struct PtyWriteSender {
 	waiting: Arc<AtomicUsize>,
 	/// Wakes a write waiting for room.
 	room: (Sender<()>, Receiver<()>),
+	typed_by: PtyTypedBy,
+}
+
+/// Types to a [`PtySession`]'s program for whoever was let to, by the take of
+/// its lease they had as this was made ([`PtySessionProcess::typist`]).
+pub struct PtyTypist {
+	typed: PtyWriteSender,
+	typed_by: Option<u64>,
+	is_replica: bool,
+}
+
+impl PtyTypist {
+	/// Typed for a view, which is refused where another's has the lease,
+	/// whether or not it has one itself.
+	pub fn for_view(mut self) -> Self {
+		self.typed_by.get_or_insert(0);
+		self
+	}
+
+	/// Types `bytes` as [`PtySession::write`] does.
+	///
+	/// ## Errors
+	/// Errors as [`PtySession::write`] does.
+	pub async fn write(self, bytes: Bytes) -> Result {
+		if !self.is_replica {
+			return self.typed.send(bytes, PtyAnswer(None), None).await;
+		}
+		let (answer, answered) = PtyAnswer::awaited();
+		self.typed.send(bytes, answer, self.typed_by).await?;
+		answered.await
+	}
 }
 
 /// What is typed to a [`PtySession`]'s program, read by whatever passes it on
@@ -156,6 +210,9 @@ pub struct PtyWrite {
 	pub bytes: Bytes,
 	/// Told how it went.
 	pub answer: PtyAnswer,
+	/// The take of the lease it was typed by ([`PtyTypedBy`]), `0` for a view
+	/// with none ([`PtyTypist::for_view`]) and `None` for no view.
+	pub typed_by: Option<u64>,
 }
 
 /// Tells whoever asked something of a [`PtySession`]'s program whether it was
@@ -198,7 +255,7 @@ impl PtyAnswer {
 }
 
 impl PtyWriteSender {
-	fn new() -> (Self, PtyWriteReceiver) {
+	fn new(typed_by: PtyTypedBy) -> (Self, PtyWriteReceiver) {
 		let (sender, writes) = async_channel::unbounded();
 		let room = async_channel::bounded(1);
 		let waiting = Arc::<AtomicUsize>::default();
@@ -212,6 +269,7 @@ impl PtyWriteSender {
 				writes: sender,
 				waiting,
 				room,
+				typed_by,
 			},
 			receiver,
 		)
@@ -224,19 +282,32 @@ impl PtyWriteSender {
 	}
 
 	/// Types `bytes`, however much waits already, `answer` told how it went.
-	fn push(&self, bytes: Bytes, answer: PtyAnswer) -> Result {
+	fn push(
+		&self,
+		bytes: Bytes,
+		answer: PtyAnswer,
+		typed_by: Option<u64>,
+	) -> Result {
 		let len = bytes.len();
 		self.waiting.fetch_add(len, Ordering::AcqRel);
-		self.writes
-			.try_send(PtyWrite { bytes, answer })
-			.map_err(|_| {
-				self.waiting.fetch_sub(len, Ordering::AcqRel);
-				PtySession::program_ended()
-			})
+		let write = PtyWrite {
+			bytes,
+			answer,
+			typed_by,
+		};
+		self.writes.try_send(write).map_err(|_| {
+			self.waiting.fetch_sub(len, Ordering::AcqRel);
+			PtySession::program_ended()
+		})
 	}
 
 	/// Types `bytes` once there is room, `answer` told how it went.
-	async fn send(&self, bytes: Bytes, answer: PtyAnswer) -> Result {
+	async fn send(
+		&self,
+		bytes: Bytes,
+		answer: PtyAnswer,
+		typed_by: Option<u64>,
+	) -> Result {
 		while !self.has_room() {
 			self.room
 				.1
@@ -244,7 +315,7 @@ impl PtyWriteSender {
 				.await
 				.map_err(|_| PtySession::program_ended())?;
 		}
-		self.push(bytes, answer)?;
+		self.push(bytes, answer, typed_by)?;
 		// one wake may be room for several
 		if self.has_room() {
 			self.room.0.try_send(()).ok();
@@ -303,7 +374,7 @@ impl PtySessionProcess {
 		command: SmolStr,
 		process: PtyProcess,
 	) -> Self {
-		let (typed, receiver) = PtyWriteSender::new();
+		let (typed, receiver) = PtyWriteSender::new(default());
 		let (ending, ended) = async_channel::bounded(1);
 		// made here, since a task may be cancelled before it first runs
 		let tell_end = TellEnd {
@@ -345,8 +416,19 @@ impl PtySessionProcess {
 				.with_severity(Severity::Warning)
 				.xmap(Err);
 		}
-		self.typed.push(bytes, PtyAnswer(None)).ok();
+		let typed_by = self.typed.typed_by.get();
+		self.typed.push(bytes, PtyAnswer(None), typed_by).ok();
 		OK
+	}
+
+	/// What types to the program by the lease as it now stands, however long
+	/// that then waits.
+	pub fn typist(&self) -> PtyTypist {
+		PtyTypist {
+			typed: self.typed.clone(),
+			typed_by: self.typed.typed_by.get(),
+			is_replica: self.is_replica(),
+		}
 	}
 
 	/// The most bytes that wait for a program not reading them, 1 MiB: far
@@ -462,7 +544,7 @@ impl PtySession {
 	where
 		Fut: 'static + MaybeSend + Future<Output = ()>,
 	{
-		let (typed, receiver) = PtyWriteSender::new();
+		let (typed, receiver) = PtyWriteSender::new(held.typed_by);
 		let mut entity = world.spawn_empty();
 		let process = PtySessionProcess {
 			pid: held.pid,
@@ -491,17 +573,11 @@ impl PtySession {
 	/// ## Errors
 	/// Errors where the program has ended, or whoever holds it is gone.
 	pub async fn write(session: &AsyncEntity, bytes: Bytes) -> Result {
-		let (typed, is_replica) = session
-			.get::<PtySessionProcess, _>(|process| {
-				(process.typed.clone(), process.is_replica())
-			})
-			.await?;
-		if !is_replica {
-			return typed.send(bytes, PtyAnswer(None)).await;
-		}
-		let (answer, answered) = PtyAnswer::awaited();
-		typed.send(bytes, answer).await?;
-		answered.await
+		session
+			.get::<PtySessionProcess, _>(PtySessionProcess::typist)
+			.await?
+			.write(bytes)
+			.await
 	}
 
 	fn program_ended() -> BevyError {
@@ -1090,11 +1166,16 @@ mod test {
 	/// A write that may wait does until there is room, and is typed next.
 	#[beet_core::test]
 	async fn a_write_waits_for_room() {
-		let (typed, program) = PtyWriteSender::new();
+		let (typed, program) = PtyWriteSender::new(default());
 		typed
-			.push(vec![0; PtySessionProcess::TYPED].into(), PtyAnswer(None))
+			.push(
+				vec![0; PtySessionProcess::TYPED].into(),
+				PtyAnswer(None),
+				None,
+			)
 			.unwrap();
-		let mut waiting = Box::pin(typed.send("after".into(), PtyAnswer(None)));
+		let mut waiting =
+			Box::pin(typed.send("after".into(), PtyAnswer(None), None));
 		future::poll_once(&mut waiting).await.is_none().xpect_true();
 		program
 			.next()
