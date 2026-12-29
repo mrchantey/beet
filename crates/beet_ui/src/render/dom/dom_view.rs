@@ -20,7 +20,6 @@ use bevy::input::keyboard::NativeKey;
 use bevy::input::keyboard::NativeKeyCode;
 use bevy::input::mouse::MouseButton;
 use bevy::input::mouse::MouseScrollUnit;
-use bevy::math::UVec2;
 use bevy::math::Vec2;
 use bevy::reflect::enums::DynamicEnum;
 use bevy::reflect::enums::DynamicVariant;

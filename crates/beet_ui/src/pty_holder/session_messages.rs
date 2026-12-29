@@ -123,7 +123,9 @@ pub enum PtySessionAsk {
 		replica: Option<Tid>,
 		/// The take of the lease a view of it types by
 		/// ([`AttachedOp::TakeLease`]), told over another connection and so
-		/// waited for, `None` for what no view types.
+		/// waited for. What is typed by one is refused while another view has
+		/// the lease, as it is by `0`, a view with none, and `None` is of no
+		/// view, ie a route's, which its owner types whoever has it.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		take: Option<u64>,
 	},

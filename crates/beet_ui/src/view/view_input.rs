@@ -396,9 +396,9 @@ pub(super) fn take_subject_pointer(
 
 	// the pointer of `window` is off what it was last on, a drag aside
 	let leave = |placed: &mut PlacedPointer, window: Entity| {
-		if let Some(view) =
-			placed.views.holding(window, |held| held.is_pointed_at)
-		{
+		if let Some(view) = placed.views.holding(window, |held| {
+			held.is_pointed_at && held.buttons.is_empty()
+		}) {
 			let position = placed.views.pointed_at(view);
 			let left = told(window, position, PointerInputKind::Left);
 			placed.input(window, view, left);

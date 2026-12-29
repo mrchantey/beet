@@ -183,34 +183,54 @@ impl PtyAttachment {
 		take: Option<u64>,
 		is_view_needed: bool,
 	) -> Result {
-		if let (Some(replica), Some(take)) = (replica, take) {
+		if let (Some(replica), Some(take @ 1..)) = (replica, take) {
 			Self::hear_take(world, session, replica, take).await;
 		}
-		let may_type = async || match is_view_needed || take.is_some() {
-			true => {
-				world
-					.with(move |world: &mut World| {
-						Self::is_free_for(world, session, replica)
-					})
-					.await
-			}
-			false => true,
-		};
-		let session = world.entity(session);
+		let is_view = is_view_needed || take.is_some();
 		while let Some(WrittenBytes(bytes)) = lines.read.next().await? {
-			// what carries this fills behind a program reading nothing, and
-			// whoever types waits
-			let typed: PtySessionAnswer<()> = match may_type().await {
-				true => PtySession::write(&session, bytes)
+			// by the lease as it is looked at, whenever the bytes then go on
+			let typist = world
+				.with(move |world: &mut World| {
+					Self::typist(world, session, replica, is_view)
+				})
+				.await;
+			let typed: PtySessionAnswer<()> = match typist {
+				// what carries this fills behind a program reading nothing,
+				// and whoever types waits
+				Ok(typist) => typist
+					.write(bytes)
 					.await
 					.map_err(|err| err.to_string().trim().to_string()),
-				false => Err("another view holds the lease of this PTY \
-					 session, so nothing was typed"
-					.into()),
+				Err(refusal) => Err(refusal),
 			};
 			lines.write.send(&typed).await?;
 		}
 		OK
+	}
+
+	/// What types to `session`, for a view of `replica` where it `is_view`:
+	/// refused then while another view holds the lease.
+	fn typist(
+		world: &World,
+		session: Entity,
+		replica: Option<Tid>,
+		is_view: bool,
+	) -> PtySessionAnswer<PtyTypist> {
+		let typist = world
+			.get::<PtySessionProcess>(session)
+			.ok_or("the PTY session is gone")?
+			.typist();
+		match is_view {
+			false => Ok(typist),
+			true if Self::is_free_for(world, session, replica) => {
+				Ok(typist.for_view())
+			}
+			true => {
+				Err("another view holds the lease of this PTY session, so \
+				 nothing was typed"
+					.into())
+			}
+		}
 	}
 
 	/// Resolves once the lease `replica` took as its `take`th is heard of here,
@@ -236,16 +256,16 @@ impl PtyAttachment {
 				if !is_heard
 					&& let Ok(mut session) = world.get_entity_mut(session)
 				{
-					session
-						.entry::<AwaitedTakes>()
-						.or_default()
-						.get_mut()
-						.0
-						.push(AwaitedTake {
-							replica,
-							take,
-							heard,
-						});
+					let mut awaited =
+						session.entry::<AwaitedTakes>().or_default();
+					let mut awaited = awaited.get_mut();
+					// each that stopped waiting
+					awaited.0.retain(|awaited| !awaited.heard.is_closed());
+					awaited.0.push(AwaitedTake {
+						replica,
+						take,
+						heard,
+					});
 				}
 			})
 			.await;
@@ -262,8 +282,7 @@ impl PtyAttachment {
 		replica: Option<Tid>,
 	) -> bool {
 		let Ok(session) = world.get_entity(session) else {
-			// what types to it says that it is gone
-			return true;
+			return false;
 		};
 		match session.get::<LeaseHolder>() {
 			Some(holder) => replica.is_some_and(|replica| {

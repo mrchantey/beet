@@ -314,7 +314,10 @@ impl PtySessionLink {
 					(None, true) => PtySessionDial::REDIAL,
 					_ => self.look,
 				};
-				self.settle(refusal);
+				// one cut before it told of any has not told that there are none
+				if refusal.is_some() || !self.dial.redials() {
+					self.settle(refusal);
+				}
 				AsyncSpawner::idle(futures_lite::future::or(
 					async {
 						self.wake.1.recv().await.ok();
@@ -351,7 +354,10 @@ impl PtySessionLink {
 		if greeting.check(None).is_err() {
 			return Err(LinkRefusal::Version(greeting));
 		}
-		lines.write.send(&PtySessionAsk::Watch).await?;
+		if lines.write.send(&PtySessionAsk::Watch).await.is_err() {
+			// hung up on
+			return Ok(());
+		}
 		while let Some(held) =
 			AsyncSpawner::idle(lines.read.next::<Vec<HeldPtySession>>()).await?
 		{

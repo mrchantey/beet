@@ -400,6 +400,23 @@ impl ReplicaFeed {
 			.unwrap_or_else(|err| err.into_inner())
 	}
 
+	/// Counts `what` among the `unanswered`, `answer` told once it is no
+	/// longer, answering its number.
+	fn await_answer(
+		unanswered: &Unanswered,
+		what: AttachedAsk,
+		answer: PtyAnswer,
+	) -> u64 {
+		let mut unanswered =
+			unanswered.lock().unwrap_or_else(|err| err.into_inner());
+		let ask = unanswered
+			.last_key_value()
+			.map(|(ask, _)| ask + 1)
+			.unwrap_or_default();
+		unanswered.insert(ask, (what, answer));
+		ask
+	}
+
 	/// Follows the session over one connection.
 	async fn attach(&mut self) -> Result<Detached> {
 		let ask = PtySessionAsk::Attach {
@@ -418,9 +435,18 @@ impl ReplicaFeed {
 			return Detached::HungUp { was_told }.xok();
 		};
 		if let Some(replica) = self.replica {
+			let asks = self.asks.1.clone();
+			let unanswered = self.unanswered.clone();
 			self.world
 				.entity(replica)
-				.with(|mut replica| {
+				.with(move |mut replica| {
+					// what was said to nobody is how things stood then, and
+					// `begin_again` has how they stand now said
+					while let Ok(ask) = asks.try_recv() {
+						if let ReplicaAsk::Await(what, answer) = ask {
+							Self::await_answer(&unanswered, what, answer);
+						}
+					}
 					let is_leased = replica.contains::<LeaseHolder>();
 					if let Some(mut replica) = replica.get_mut::<PtyReplica>() {
 						replica.begin_again(is_leased);
@@ -431,9 +457,9 @@ impl ReplicaFeed {
 		let asks = self.asks.1.clone();
 		let unanswered = self.unanswered.clone();
 		let asking = async move {
-			let lock =
-				|| unanswered.lock().unwrap_or_else(|err| err.into_inner());
-			let again = lock()
+			let again = unanswered
+				.lock()
+				.unwrap_or_else(|err| err.into_inner())
 				.iter()
 				.map(|(ask, (what, _))| (*ask, what.clone()))
 				.collect::<Vec<_>>();
@@ -445,15 +471,14 @@ impl ReplicaFeed {
 			while let Ok(ask) = asks.recv().await {
 				let op = match ask {
 					ReplicaAsk::Say(op) => op,
-					ReplicaAsk::Await(what, answer) => {
-						let mut unanswered = lock();
-						let ask = unanswered
-							.last_key_value()
-							.map(|(ask, _)| ask + 1)
-							.unwrap_or_default();
-						unanswered.insert(ask, (what.clone(), answer));
-						AttachedOp::Ask { ask, what }
-					}
+					ReplicaAsk::Await(what, answer) => AttachedOp::Ask {
+						ask: Self::await_answer(
+							&unanswered,
+							what.clone(),
+							answer,
+						),
+						what,
+					},
 				};
 				if write.send(&op).await.is_err() {
 					break;
@@ -717,6 +742,14 @@ impl ReplicaFeed {
 							))
 							.await
 						}
+						// a network's doing, so it waits as what is shown does
+						Ok(None) if dial.redials() => {
+							next = Some(write);
+							AsyncSpawner::idle(time_ext::sleep(
+								PtySessionDial::REDIAL,
+							))
+							.await;
+						}
 						Ok(None) => write.answer.tell(Err(
 							"what holds the PTY session is gone".into(),
 						)),
@@ -730,27 +763,26 @@ impl ReplicaFeed {
 	}
 
 	/// Passes `first` and all `typed` after it over `lines` until either end is
-	/// gone or one was typed by another take of the lease, answering that one.
-	/// Each is answered as the other end answers it, none
-	/// waiting for the last one's answer.
+	/// gone or one was typed by another take of the lease, answering any it
+	/// took up and did not pass on. Whoever typed each is told as the other end
+	/// answers it, none waiting for the last one's answer.
 	async fn pass_on(
 		lines: PtySessionConnection,
 		first: PtyWrite,
 		typed: &PtyWriteReceiver,
 	) -> Option<PtyWrite> {
-		let PtySessionConnection {
-			mut read,
-			mut write,
-		} = lines;
+		let PtySessionConnection { mut read, write } = lines;
 		// each line's, one typed in several answered by its last
 		let (sent, unanswered) =
 			async_channel::unbounded::<Option<PtyAnswer>>();
 		let cut_off = unanswered.clone();
 		let waiting = unanswered.clone();
 		let (told, telling) = async_channel::bounded::<()>(1);
-		let sending = async move {
-			let take = first.typed_by;
-			let mut next = Some(first);
+		let take = first.typed_by;
+		let mut next = Some(first);
+		let sending = async {
+			// dropped with this, so whoever answers sees the end of it
+			let (sent, mut write) = (sent, write);
 			while let Some(PtyWrite { bytes, answer, .. }) =
 				next.take_if(|write| write.typed_by == take)
 			{
@@ -767,7 +799,7 @@ impl ReplicaFeed {
 			}
 			// hung up on only once all of it is answered
 			while !waiting.is_empty() && telling.recv().await.is_ok() {}
-			next.xok::<BevyError>()
+			String::new().xok::<BevyError>()
 		};
 		let answering = async move {
 			// why part of the write being answered was not typed
@@ -781,11 +813,9 @@ impl ReplicaFeed {
 			}
 			bevybail!("what holds the PTY session hung up")
 		};
-		let ended = futures_lite::future::or(answering, sending).await;
-		let (next, reason) = match ended {
-			Ok(next) => (next, String::new()),
-			Err(err) => (None, err.to_string()),
-		};
+		let reason = futures_lite::future::or(answering, sending)
+			.await
+			.unwrap_or_else(|err| err.to_string());
 		// typed over again they might be typed twice, so whoever typed them is
 		// told instead
 		while let Ok(answer) = cut_off.try_recv() {

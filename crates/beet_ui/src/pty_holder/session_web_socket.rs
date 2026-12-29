@@ -1,7 +1,6 @@
 //! A [`PtySessionConnection`] over a websocket, its caller proved first, and
 //! again for as long as it is open.
 use super::session_connection::*;
-use super::session_messages::*;
 use async_channel::Receiver;
 use async_channel::Sender;
 use beet_core::prelude::*;
@@ -11,8 +10,6 @@ use beet_net::sockets::*;
 use futures_lite::StreamExt;
 use futures_lite::future::or;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 /// The first message of a websocket carrying a [`PtySessionConnection`], who
 /// opens it, answered before anything of a session is said. It is no part of
@@ -47,8 +44,8 @@ impl SocketProof {
 	/// How long either end waits for the other's part of it.
 	const WAIT: Duration = Duration::from_secs(15);
 	/// The most bytes a message of a websocket carrying a session may be, on
-	/// whoever's side takes it from a stranger: a [`WrittenBytes`] of
-	/// [`MOST`](WrittenBytes::MOST) as JSON, and room to spare.
+	/// whoever's side takes it from a stranger: a [`WrittenBytes`](super::WrittenBytes)
+	/// of [`MOST`](super::WrittenBytes::MOST) as JSON, and room to spare.
 	pub const MAX_MESSAGE: usize = 64 * 1024;
 
 	/// Takes the proof `socket` opens with, answering it with what `admit`
@@ -259,6 +256,9 @@ impl Outgoing {
 }
 
 impl PtySessionConnection {
+	/// How long the other end is given to be told that this one hangs up.
+	const CLOSE: Duration = Duration::from_secs(5);
+
 	/// Passes lines between this and `socket` until either end is gone, says
 	/// nothing for three and a half pulses, a network often going without a
 	/// word, or is no longer who it was admitted as.
@@ -278,11 +278,11 @@ impl PtySessionConnection {
 		// one each, what comes meanwhile being the same again
 		let (prove, asked) = async_channel::bounded::<()>(1);
 		let (proof, proofs) = async_channel::bounded::<SocketProof>(1);
-		let heard = Arc::new(AtomicUsize::new(0));
+		let heard = core::cell::Cell::new(Instant::now());
 
 		let reading = async {
 			while let Some(Ok(message)) = stream.next().await {
-				heard.fetch_add(1, Ordering::Relaxed);
+				heard.set(Instant::now());
 				let word = match message {
 					Message::Text(line) => {
 						if incoming.try_send(line).is_err() {
@@ -377,12 +377,10 @@ impl PtySessionConnection {
 			}
 		};
 		let silence = async {
-			loop {
-				let before = heard.load(Ordering::Relaxed);
-				time_ext::sleep(pulse * 7 / 2).await;
-				if heard.load(Ordering::Relaxed) == before {
-					return;
-				}
+			while let Some(left) =
+				(pulse * 7 / 2).checked_sub(heard.get().elapsed())
+			{
+				time_ext::sleep(left).await;
 			}
 		};
 		AsyncSpawner::idle(or(
@@ -390,7 +388,9 @@ impl PtySessionConnection {
 			or(or(taking, writing), or(standing, silence)),
 		))
 		.await;
-		sink.close(None).await.ok();
+		// whoever reads it here is told at once, the other end when it can be
+		drop((read, write));
+		async_ext::timeout(Self::CLOSE, sink.close(None)).await.ok();
 	}
 
 	/// Queues each line said here to be sent, once the other end has taken

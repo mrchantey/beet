@@ -88,7 +88,8 @@ impl Plugin for ShellPlugin {
 ///   again every ten seconds, and what is read of a group's members is kept
 ///   for up to five minutes where its host tells nothing of a change
 ///   ([`SpaceMembers::BOUND`]). An account attached proves itself again as
-///   often, so one signed out everywhere is cut off within that too.
+///   often, so one signed out everywhere is cut off that long after the last
+///   token its PDS signed it runs out, itself good for five minutes at most.
 #[template]
 pub fn Shell(
 	/// Who may open one, comma separated: `signed-in`, `members`,

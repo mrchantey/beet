@@ -166,6 +166,36 @@ struct PtyWriteSender {
 	typed_by: PtyTypedBy,
 }
 
+/// Types to a [`PtySession`]'s program for whoever was let to, by the take of
+/// its lease they had as this was made ([`PtySessionProcess::typist`]).
+pub struct PtyTypist {
+	typed: PtyWriteSender,
+	typed_by: Option<u64>,
+	is_replica: bool,
+}
+
+impl PtyTypist {
+	/// Typed for a view, which is refused where another's has the lease,
+	/// whether or not it has one itself.
+	pub fn for_view(mut self) -> Self {
+		self.typed_by.get_or_insert(0);
+		self
+	}
+
+	/// Types `bytes` as [`PtySession::write`] does.
+	///
+	/// ## Errors
+	/// Errors as [`PtySession::write`] does.
+	pub async fn write(self, bytes: Bytes) -> Result {
+		if !self.is_replica {
+			return self.typed.send(bytes, PtyAnswer(None), None).await;
+		}
+		let (answer, answered) = PtyAnswer::awaited();
+		self.typed.send(bytes, answer, self.typed_by).await?;
+		answered.await
+	}
+}
+
 /// What is typed to a [`PtySession`]'s program, read by whatever passes it on
 /// to it. Dropped, the program is typed nothing more.
 pub struct PtyWriteReceiver {
@@ -180,7 +210,8 @@ pub struct PtyWrite {
 	pub bytes: Bytes,
 	/// Told how it went.
 	pub answer: PtyAnswer,
-	/// The take of the lease it was typed by ([`PtyTypedBy`]).
+	/// The take of the lease it was typed by ([`PtyTypedBy`]), `0` for a view
+	/// with none ([`PtyTypist::for_view`]) and `None` for no view.
 	pub typed_by: Option<u64>,
 }
 
@@ -251,13 +282,18 @@ impl PtyWriteSender {
 	}
 
 	/// Types `bytes`, however much waits already, `answer` told how it went.
-	fn push(&self, bytes: Bytes, answer: PtyAnswer) -> Result {
+	fn push(
+		&self,
+		bytes: Bytes,
+		answer: PtyAnswer,
+		typed_by: Option<u64>,
+	) -> Result {
 		let len = bytes.len();
 		self.waiting.fetch_add(len, Ordering::AcqRel);
 		let write = PtyWrite {
 			bytes,
 			answer,
-			typed_by: self.typed_by.get(),
+			typed_by,
 		};
 		self.writes.try_send(write).map_err(|_| {
 			self.waiting.fetch_sub(len, Ordering::AcqRel);
@@ -266,7 +302,12 @@ impl PtyWriteSender {
 	}
 
 	/// Types `bytes` once there is room, `answer` told how it went.
-	async fn send(&self, bytes: Bytes, answer: PtyAnswer) -> Result {
+	async fn send(
+		&self,
+		bytes: Bytes,
+		answer: PtyAnswer,
+		typed_by: Option<u64>,
+	) -> Result {
 		while !self.has_room() {
 			self.room
 				.1
@@ -274,7 +315,7 @@ impl PtyWriteSender {
 				.await
 				.map_err(|_| PtySession::program_ended())?;
 		}
-		self.push(bytes, answer)?;
+		self.push(bytes, answer, typed_by)?;
 		// one wake may be room for several
 		if self.has_room() {
 			self.room.0.try_send(()).ok();
@@ -375,8 +416,19 @@ impl PtySessionProcess {
 				.with_severity(Severity::Warning)
 				.xmap(Err);
 		}
-		self.typed.push(bytes, PtyAnswer(None)).ok();
+		let typed_by = self.typed.typed_by.get();
+		self.typed.push(bytes, PtyAnswer(None), typed_by).ok();
 		OK
+	}
+
+	/// What types to the program by the lease as it now stands, however long
+	/// that then waits.
+	pub fn typist(&self) -> PtyTypist {
+		PtyTypist {
+			typed: self.typed.clone(),
+			typed_by: self.typed.typed_by.get(),
+			is_replica: self.is_replica(),
+		}
 	}
 
 	/// The most bytes that wait for a program not reading them, 1 MiB: far
@@ -521,17 +573,11 @@ impl PtySession {
 	/// ## Errors
 	/// Errors where the program has ended, or whoever holds it is gone.
 	pub async fn write(session: &AsyncEntity, bytes: Bytes) -> Result {
-		let (typed, is_replica) = session
-			.get::<PtySessionProcess, _>(|process| {
-				(process.typed.clone(), process.is_replica())
-			})
-			.await?;
-		if !is_replica {
-			return typed.send(bytes, PtyAnswer(None)).await;
-		}
-		let (answer, answered) = PtyAnswer::awaited();
-		typed.send(bytes, answer).await?;
-		answered.await
+		session
+			.get::<PtySessionProcess, _>(PtySessionProcess::typist)
+			.await?
+			.write(bytes)
+			.await
 	}
 
 	fn program_ended() -> BevyError {

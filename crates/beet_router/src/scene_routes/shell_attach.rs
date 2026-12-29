@@ -26,7 +26,7 @@ use beet_ui::prelude::*;
 /// `recheck`, so an account that lost its standing is cut off that long after
 /// the runtime knows ([`SpaceMembers`]), and the second within every
 /// `proof_bound`, so one signed out everywhere, whose PDS signs for it no
-/// longer, is cut off by then.
+/// longer, is cut off that long after the last token it was signed runs out.
 ///
 /// Where one cannot be made, ie the account's PDS or the group's host out of
 /// reach, the connection is cut as well, but its tab is told to dial again and
@@ -820,6 +820,15 @@ mod test {
 	/// once it is heard again.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn a_silent_network_is_one_cut() {
+		// whether the server still has the tab's hold on the session
+		fn is_leased(bench: &mut Bench) -> bool {
+			let session = Bench::session(&mut bench.server).unwrap();
+			bench
+				.server
+				.world()
+				.entity(session)
+				.contains::<LeaseHolder>()
+		}
 		let mut bench = Bench::new("this-machine").await;
 		bench.set_attach(|attach| attach.pulse = Duration::from_millis(500));
 		let link = bench.open(0);
@@ -828,9 +837,12 @@ mod test {
 		bench
 			.until("shown", |bench| bench.shown(0).contains("before"))
 			.await;
+		bench.take_lease(0);
+		bench.until("leased", is_leased).await;
 
 		bench.network.silence();
 		bench.until("cut off", |bench| bench.is_cut(0)).await;
+		bench.until("let go of", |bench| !is_leased(bench)).await;
 		script.print("while silent\r\n");
 		bench.network.mend();
 		bench
@@ -893,7 +905,7 @@ mod test {
 		let ada = Did::parse("did:plc:adaadaadaadaadaadaadaada").unwrap();
 		let host = TestPds::spawn(ada.clone()).await;
 		let mut bench = Bench::for_accounts_of(&host).await;
-		bench.set_attach(|attach| attach.proof_bound = Duration::from_secs(4));
+		bench.set_attach(|attach| attach.proof_bound = Duration::from_secs(8));
 		let proofs = Arc::new(AtomicUsize::new(0));
 		let is_signed_in = Arc::new(AtomicBool::new(true));
 		let dial = bench.dial_proving({
@@ -917,8 +929,8 @@ mod test {
 			.until("shown", |bench| bench.shown(0).contains("before"))
 			.await;
 
-		// asked twice more of each of its two connections, none of them cut
-		let proved = proofs.load(Ordering::Relaxed) + 4;
+		// asked once more of each of its two connections, neither of them cut
+		let proved = proofs.load(Ordering::Relaxed) + 2;
 		bench
 			.until("proved again", |bench| {
 				bench.is_cut(0).xpect_false();
