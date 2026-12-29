@@ -589,9 +589,7 @@ impl NodeBuilder<'_, '_> {
 		let symbols = text_ext::place_symbols(text).collect::<Vec<_>>();
 		let (image, places) = self.place_symbols(
 			face,
-			symbols
-				.iter()
-				.map(|(symbol, _, columns)| (Some(symbol), *columns)),
+			symbols.iter().map(|(symbol, ..)| Some(symbol)),
 		);
 		let glyphs = symbols
 			.iter()
@@ -669,8 +667,8 @@ impl NodeBuilder<'_, '_> {
 		);
 	}
 
-	/// The texture of `face` holding each of `symbols`, drawn over so many
-	/// columns, and where each is, `None` for a blank.
+	/// The texture of `face` holding each of `symbols`, and where each is,
+	/// `None` for a blank.
 	///
 	/// They are in one texture whatever it held: where they do not all fit
 	/// beside the others another is begun, and a symbol that one has no room
@@ -678,38 +676,38 @@ impl NodeBuilder<'_, '_> {
 	fn place_symbols<'a>(
 		&mut self,
 		face: BitmapFace,
-		symbols: impl Clone + Iterator<Item = (Option<&'a SmolStr>, u32)>,
+		symbols: impl Clone + Iterator<Item = Option<&'a SmolStr>>,
 	) -> (AssetId<Image>, Vec<Option<URect>>) {
-		let mut place = |(symbol, columns): (Option<&SmolStr>, u32)| {
-			symbol
-				.map(|symbol| self.place_symbol(face, symbol, columns))
-				.transpose()
-				.map(Option::flatten)
-		};
-		let places = symbols.clone().map(&mut place).collect::<Result<_, _>>();
+		let places = symbols
+			.clone()
+			.map(|symbol| {
+				symbol
+					.map(|symbol| self.place_symbol(face, symbol))
+					.transpose()
+					.map(Option::flatten)
+			})
+			.collect::<Result<_, _>>();
 		let places = places.unwrap_or_else(|AtlasFull| {
 			let filled = self.faces.current.remove(&face);
 			self.faces.filled.extend(filled.map(|atlas| atlas.image));
 			symbols
-				.map(|(symbol, columns)| {
-					self.place_symbol(face, symbol?, columns)
-						.unwrap_or_default()
+				.map(|symbol| {
+					self.place_symbol(face, symbol?).unwrap_or_default()
 				})
 				.collect()
 		});
 		(self.atlas(face).image, places)
 	}
 
-	/// Where `symbol` drawn over `columns` columns is in the texture of `face`,
-	/// added to it if it is not, or `None` for a blank.
+	/// Where `symbol` is in the texture of `face`, added to it if it is not, or
+	/// `None` for a blank.
 	fn place_symbol(
 		&mut self,
 		face: BitmapFace,
 		symbol: &SmolStr,
-		columns: u32,
 	) -> Result<Option<URect>, AtlasFull> {
 		let atlas = self.atlas(face);
-		let glyph = match atlas.find(symbol, columns) {
+		let glyph = match atlas.find(symbol) {
 			Ok(place) => return Ok(place),
 			Err(glyph) => glyph,
 		};
@@ -943,16 +941,15 @@ impl TextureSource {
 	}
 }
 
-/// The symbols of the cells of `regions` of `sheet`, each with the columns it
-/// takes.
+/// The symbol of each cell of `regions` of `sheet`.
 fn sheet_symbols<'a>(
 	sheet: &'a CellSheet,
 	regions: &'a [URect],
-) -> impl Clone + Iterator<Item = (Option<&'a SmolStr>, u32)> {
+) -> impl Clone + Iterator<Item = Option<&'a SmolStr>> {
 	regions
 		.iter()
 		.flat_map(|region| sheet.rows_of(*region).flatten())
-		.map(|cell| (cell.symbol.as_ref(), cell.columns.into()))
+		.map(|cell| cell.symbol.as_ref())
 }
 
 /// What lies beneath every box.

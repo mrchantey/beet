@@ -179,16 +179,17 @@ impl SheetNode {
 		let face = sheet.face();
 		let mut places = places.into_iter();
 		for region in changed {
-			let texels = sheet
-				.rows_of(region)
-				.flatten()
-				.zip(places.by_ref())
-				.flat_map(|(cell, place)| {
-					let place = place.map(|place| place.min / face.cell_size());
-					CellTexel::new(cell, place).0
-				})
-				.flat_map(u32::to_le_bytes)
-				.collect::<Vec<_>>();
+			let mut texels = Vec::with_capacity(
+				region.size().element_product() as usize
+					* size_of::<CellTexel>(),
+			);
+			for cell in sheet.rows_of(region).flatten() {
+				let place = places.next().flatten();
+				let place = place.map(|place| place.min / face.cell_size());
+				for channel in CellTexel::new(cell, place).0 {
+					texels.extend_from_slice(&channel.to_le_bytes());
+				}
+			}
 			PixelTexture::write(
 				queue,
 				&self.texture,

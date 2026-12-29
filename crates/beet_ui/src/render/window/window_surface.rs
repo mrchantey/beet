@@ -541,7 +541,7 @@ mod test {
 		const ACROSS: usize = 14;
 		let rows = count.div_ceil(ACROSS) as u32;
 		let mut grid = CellGrid::new(UVec2::new(29, rows));
-		let glyph = |symbol: &str| BitmapFace::Fixed10x20.glyph(symbol, 2);
+		let glyph = |symbol: &str| BitmapFace::Fixed10x20.glyph(symbol);
 		let drawn = ('一'..)
 			.map(String::from)
 			.filter(|symbol| glyph(symbol) != glyph("🦀"));

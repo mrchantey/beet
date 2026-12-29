@@ -28,9 +28,9 @@ pub(super) struct GlyphAtlas {
 	/// The first cell no glyph has.
 	next: UVec2,
 	places: HashMap<BitmapGlyph, URect>,
-	/// The place of each symbol drawn over so many columns, `None` for a
-	/// blank, so one drawn again is found without its glyph.
-	symbols: HashMap<(SmolStr, u32), Option<URect>>,
+	/// The place of each symbol drawn, `None` for a blank, so one drawn again
+	/// is found without its glyph.
+	symbols: HashMap<SmolStr, Option<URect>>,
 }
 
 /// What a texture needs to hold a glyph just placed in it.
@@ -85,18 +85,16 @@ impl GlyphAtlas {
 		self.places.iter().map(|(glyph, place)| (glyph, *place))
 	}
 
-	/// The place of `symbol` over `columns` columns, `None` for a blank, or an
-	/// error of its glyph where that is still to be [placed](Self::place).
+	/// The place of `symbol`, `None` for a blank, or an error of its glyph
+	/// where that is still to be [placed](Self::place).
 	pub fn find(
 		&mut self,
 		symbol: &SmolStr,
-		columns: u32,
 	) -> Result<Option<URect>, BitmapGlyph> {
-		let key = (symbol.clone(), columns);
-		if let Some(place) = self.symbols.get(&key) {
+		if let Some(place) = self.symbols.get(symbol) {
 			return Ok(*place);
 		}
-		let place = match self.face.glyph(symbol, columns) {
+		let place = match self.face.glyph(symbol) {
 			Some(glyph) => match self.places.get(&glyph) {
 				Some(place) => Some(*place),
 				None => return Err(glyph),
@@ -106,7 +104,7 @@ impl GlyphAtlas {
 		if self.symbols.len() >= Self::MAX_SYMBOLS {
 			self.symbols.clear();
 		}
-		self.symbols.insert(key, place);
+		self.symbols.insert(symbol.clone(), place);
 		Ok(place)
 	}
 
@@ -144,8 +142,7 @@ mod test {
 	const FACE: BitmapFace = BitmapFace::Fixed10x20;
 
 	fn place(atlas: &mut GlyphAtlas, ch: char) -> (URect, AtlasOp) {
-		let columns = text_ext::unicode_width(ch).max(1) as u32;
-		let glyph = FACE.glyph(ch.encode_utf8(&mut [0; 4]), columns);
+		let glyph = FACE.glyph(ch.encode_utf8(&mut [0; 4]));
 		atlas.place(glyph.unwrap()).unwrap()
 	}
 
@@ -176,7 +173,7 @@ mod test {
 		let mut atlas = GlyphAtlas::new(FACE, 70);
 		let glyphs = || {
 			('一'..='龥')
-				.map(|ch| FACE.glyph(ch.encode_utf8(&mut [0; 4]), 2).unwrap())
+				.map(|ch| FACE.glyph(ch.encode_utf8(&mut [0; 4])).unwrap())
 				.collect::<HashSet<_>>()
 		};
 		let placed = glyphs()
