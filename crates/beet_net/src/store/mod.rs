@@ -260,7 +260,8 @@ impl Plugin for StorePlugin {
 
 		// the wakes of the partitions this process hosts, run while it serves
 		#[cfg(all(feature = "action", feature = "json"))]
-		app.add_observer(PartitionClock::start_while_listening);
+		app.add_observer(PartitionClock::start_as_listening)
+			.add_observer(PartitionClock::start_as_landed);
 
 		// the consumer -> declared-store relationship, so markup binds a
 		// consumer to a declaration (`{StoreRef($entity:index)}`), the fs store,

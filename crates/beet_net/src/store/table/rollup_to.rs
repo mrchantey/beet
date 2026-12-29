@@ -40,12 +40,12 @@ impl TableLanding {
 impl RollupTo {
 	/// Land the store again where its declaration came first, as a document
 	/// writes an entity's components one at a time: nothing is left holding
-	/// tables kept nowhere.
+	/// tables kept nowhere, nor waking what is in them.
 	fn on_insert(mut world: DeferredWorld, cx: HookContext) {
 		world.commands().entity(cx.entity).queue_silenced(
 			|mut entity: EntityWorldMut| {
 				if let Some(landing) = entity.get::<TableLanding>().copied() {
-					entity.remove::<TableStore>();
+					entity.remove::<(TableStore, PartitionClock)>();
 					landing.0(&mut entity);
 				}
 			},
