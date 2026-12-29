@@ -22,6 +22,8 @@ mod pixel_plugin;
 pub use pixel_plugin::*;
 mod rasterize;
 pub(crate) use rasterize::*;
+mod surface_costs;
+pub use surface_costs::*;
 mod svg_drawing;
 pub use svg_drawing::*;
 #[cfg(all(test, feature = "raster", feature = "testing"))]

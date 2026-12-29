@@ -16,13 +16,21 @@ pub(crate) fn paint_pixels(
 	mut roots: Populated<(Entity, &mut PixelBuffer)>,
 	nodes: PixelNodes,
 	mut scratch: Local<PaintScratch>,
+	costs: Option<Res<SurfaceCosts>>,
 ) -> Result {
 	for (root, mut buffer) in roots.iter_mut() {
+		let start = Instant::now();
 		let Some(list) = nodes.display_list(root, buffer.paper(), buffer.ink())
 		else {
 			continue;
 		};
-		buffer.paint(list, &mut scratch);
+		if let Some(costs) = &costs {
+			costs.add(|costs| {
+				costs.list += start.elapsed();
+				costs.primitives += list.paints().count();
+			});
+		}
+		buffer.paint(list, &mut scratch, costs.as_deref());
 	}
 	Ok(())
 }
