@@ -1,6 +1,7 @@
 //! A widget held as data: the element it builds, its classes and its props,
 //! every one built by the one [`SceneWidgetHost`] and checked by the schema its
 //! props declare, so another widget is a row and compiles nothing.
+#![allow(missing_docs)]
 use crate::prelude::*;
 
 /// A widget with no rust type of its own, named by its def id
@@ -89,7 +90,7 @@ pub fn SceneWidgetHost(
 		.widget_named(&widget)
 		.ok_or_else(|| bevyhow!("no widget is declared `{widget}`"))?;
 	let passed = |name: &str| -> Option<Value> {
-		props.as_map().ok()?.get(name).cloned()
+		props.as_map().ok()?.get(name).ok().cloned()
 	};
 	let mut classes = widget.classes.to_vec();
 	let mut attributes = Vec::<(&'static str, Value)>::new();
