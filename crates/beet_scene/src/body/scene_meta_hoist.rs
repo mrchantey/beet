@@ -434,8 +434,8 @@ impl<'a> SceneMetaHoist<'a> {
 		let mut imports = Imports::default();
 		for (key, entity) in body.entities.iter() {
 			let kind = match (
-				entity.key_of::<LoadRoot>().is_some(),
-				entity.key_of::<Preload>().is_some(),
+				entity.contains_key(LoadRoot::NAME),
+				entity.contains_key(Preload::NAME),
 			) {
 				(true, true) => ImportKind::Preload,
 				(true, false) => ImportKind::Lazy,

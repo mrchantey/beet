@@ -54,6 +54,8 @@ pub struct DefIds {
 	declared: BTreeMap<DefId, ValueSchema>,
 	/// Each widget held as data, by def id.
 	widgets: BTreeMap<DefId, &'static SceneWidget>,
+	/// Those beet itself declares, which no package's replace.
+	builtin: BTreeMap<DefId, ValueSchema>,
 	index: Arc<RwLock<DefIdIndex>>,
 }
 
@@ -121,6 +123,16 @@ impl DefIds {
 			.map(|(def, widget)| (def, *widget))
 	}
 
+	/// [`declare`](Self::declare) a type of beet's own, in every package.
+	pub fn declare_builtin(
+		&mut self,
+		def: DefId,
+		schema: ValueSchema,
+	) -> &mut Self {
+		self.builtin.insert(def, schema);
+		self
+	}
+
 	/// This index with `declared` its only declared types, ie a package's own
 	/// where the world has declared another's.
 	pub fn with_declared(
@@ -139,11 +151,19 @@ impl DefIds {
 	/// declared type is named so, or several are.
 	pub fn declared_named(&self, name: &str) -> Option<(&DefId, &ValueSchema)> {
 		if let Ok(def) = DefId::parse(name) {
-			return self.declared.get_key_value(&def);
+			return self
+				.declared
+				.get_key_value(&def)
+				.or_else(|| self.builtin.get_key_value(&def));
 		}
 		let mut named = self
-			.declared
+			.builtin
 			.iter()
+			.chain(
+				self.declared
+					.iter()
+					.filter(|(def, _)| !self.builtin.contains_key(*def)),
+			)
 			.filter(|(def, _)| def.type_name() == name);
 		named.next().filter(|_| named.next().is_none())
 	}

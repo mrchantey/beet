@@ -97,14 +97,20 @@ pub enum ImportKind {
 /// On an instance beside its [`Instance`]: this instance is lazy, its target fetched
 /// with its own load set when the instance activates. An edge, never the target's
 /// meta, so one document can be a route in one place and inline in another.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, Default)]
 pub struct LoadRoot;
 
+impl LoadRoot {
+	/// The name it is held by, a value of no fields ([`DynamicComponents`]).
+	pub const NAME: &'static str = "org.beet.core#loadRoot";
+}
+
 /// Beside [`LoadRoot`]: fetch the target's set in the parent's round trip.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, Default)]
 pub struct Preload;
+
+impl Preload {
+	/// The name it is held by, a value of no fields ([`DynamicComponents`]).
+	pub const NAME: &'static str = "org.beet.core#preload";
+}
 
 /// Type data marking a type whose references load on their own schedule and
 /// never as its document loads, ie a player building its document only where

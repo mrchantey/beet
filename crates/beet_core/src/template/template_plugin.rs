@@ -73,9 +73,7 @@ impl Plugin for PackageTypesPlugin {
 	#[allow(unused_variables)]
 	fn build(&self, app: &mut App) {
 		#[cfg(feature = "serde")]
-		app.register_type::<LoadRoot>()
-			.register_type::<Preload>()
-			.register_type::<Provenance>()
+		app.register_type::<Provenance>()
 			.register_type::<BlobRef>()
 			.register_type::<Package>()
 			.register_type::<Export>()
@@ -114,6 +112,20 @@ impl Plugin for PackageTypesPlugin {
 			.register_type::<DocumentSchema>()
 			.register_type::<Slots>()
 			.register_type::<TypeSchemas>();
+		#[cfg(feature = "serde")]
+		{
+			app.init_resource::<DefIds>();
+			let world = app.world_mut();
+			for name in [LoadRoot::NAME, Preload::NAME] {
+				let schema = ValueSchema::Struct(default());
+				DynamicComponents::register(world, name, schema.clone())
+					.expect("beet declares each of its names once");
+				world.resource_mut::<DefIds>().declare_builtin(
+					DefId::parse(name).expect("a def id"),
+					schema,
+				);
+			}
+		}
 	}
 }
 
