@@ -21,9 +21,6 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// widget rather than the bevy_ui `Button` that leaks through
 	// `beet_core::prelude` when `bevy_default` is co-enabled.
 	app.install_types::<(
-		super::controls::button::Button,
-		IconButton,
-		Link,
 		// `Error` is qualified for the same reason as `Button`: the name is common
 		// enough that a prelude glob may also define one.
 		super::controls::error::Error,
