@@ -8,6 +8,7 @@ use beet_core::prelude::*;
 // events arrive through `beet_core::prelude` under `bevy_default`.
 use crate::prelude::PointerOut;
 use crate::prelude::PointerOver;
+use std::rc::Rc;
 use wasm_bindgen::JsCast;
 
 /// Delivers the browser's input to the world through the events the widgets
@@ -72,8 +73,14 @@ impl Plugin for DomInputPlugin {
 			// the frame's first thing, so a control's write reaches its document
 			// in this frame's sync pass rather than the next
 			.add_systems(First, drain_dom_input)
-			.configure_sets(PostUpdate, DomInputSet.after(DomRenderSet))
-			.add_systems(PostUpdate, focus_painted.in_set(DomInputSet));
+			.configure_sets(PostUpdate, DomInputReadySet.after(DomRenderSet))
+			.add_systems(
+				PostUpdate,
+				(
+					focus_painted.in_set(DomInputReadySet),
+					press_waiting_keys.after(DomInputReadySet),
+				),
+			);
 		// a key is heard between frames, by what the last one painted, so its
 		// claims are resolved again with the paint rather than the frame after
 		#[cfg(all(feature = "style", feature = "serde"))]
@@ -84,7 +91,7 @@ impl Plugin for DomInputPlugin {
 				dom_intents::sync_key_intents,
 			)
 				.chain()
-				.in_set(DomInputSet),
+				.in_set(DomInputReadySet),
 		);
 		#[cfg(feature = "controls")]
 		app.install_types::<FormPlugin>();
@@ -101,7 +108,7 @@ impl Plugin for DomInputPlugin {
 /// the keys it claims, for a first paint to order before: the browser delivers
 /// input as the frame ends, and a key nothing painted claims yet is lost.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
-pub struct DomInputSet;
+pub struct DomInputReadySet;
 
 /// The delegated listeners a mount root installs on its document element: one
 /// queue for every event kind, so a frame drains them in the order they fired
@@ -110,8 +117,9 @@ pub struct DomInputSet;
 pub(crate) struct DomListeners(SendWrapper<HtmlEventListener>);
 
 impl DomListeners {
-	/// Listen on `target` for everything the world maps.
-	fn listen(target: web_sys::Element) -> Self {
+	/// Listen on `target` for everything the world maps, a key it takes having
+	/// those behind it wait their turn.
+	fn listen(target: web_sys::Element, turns: Rc<KeyTurns>) -> Self {
 		HtmlEventListener::queue()
 			.listen_filtered("click", target.clone(), |ev| {
 				follow_in_world(ev);
@@ -125,14 +133,19 @@ impl DomListeners {
 				if let Some(cell) = DomCell::of_event(ev) {
 					cell.show_source();
 				}
-				true
+				// heard a frame on, it would undo where the world has gone since
+				!DomNode::is_own_focus(ev)
 			})
 			.listen("focusout", target.clone())
-			.listen_filtered("keydown", target.clone(), |ev| {
-				ends_a_line(ev)
+			.listen_filtered("keydown", target.clone(), move |ev| {
+				let is_taken = ends_a_line(ev)
 					|| activates_without_native(ev)
 					|| shortcut_pressed(ev)
-					|| intent_pressed(ev)
+					|| intent_pressed(ev);
+				if is_taken {
+					turns.take();
+				}
+				is_taken
 			})
 			.listen_filtered("submit", target, |ev| {
 				// the world serves its own forms, the page never navigating
@@ -332,9 +345,11 @@ fn listen_on_mount(
 		return;
 	};
 	let root = ev.entity;
-	commands
-		.entity(root)
-		.insert(DomListeners::listen((**element).clone()));
+	let turns = DomKeyTurns::listen(element);
+	commands.entity(root).insert((
+		DomListeners::listen((**element).clone(), turns.turns().clone()),
+		turns,
+	));
 	#[cfg(feature = "template")]
 	commands.entity(root).insert(NativeSubmit);
 	commands.queue(move |world: &mut World| replay_pre_boot(world, root));
@@ -345,7 +360,8 @@ fn listen_on_mount(
 /// `focusin` fired with nobody listening, and every queued `click` and
 /// `submit` ([`PreBoot`]) is dispatched as if it had just fired. A click on
 /// a control that toggles on click is not replayed: its `checked` already
-/// changed, and adoption read it.
+/// changed, and adoption read it. A queued key waits its turn, pressed again at
+/// what the frame paints.
 fn replay_pre_boot(world: &mut World, root: Entity) {
 	// an element another world of the page painted names an entity of that one
 	if let Some(element) = document_ext::document().active_element()
@@ -357,6 +373,12 @@ fn replay_pre_boot(world: &mut World, root: Entity) {
 		world.entity_mut(focused).insert(Focus);
 	}
 	for ev in PreBoot::take_queue() {
+		if let Some(key) = ev.dyn_ref::<web_sys::KeyboardEvent>() {
+			if let Some(turns) = world.get::<DomKeyTurns>(root) {
+				turns.turns().wait(key.clone());
+			}
+			continue;
+		}
 		let toggled = ev.type_() == "click"
 			&& ev
 				.target()
@@ -465,7 +487,12 @@ fn dispatch(world: &mut World, root: Entity, ev: &web_sys::Event) {
 		"focusin" => {
 			world.entity_mut(target).insert(Focus);
 		}
-		"focusout" => {
+		// one with the document's focus again left it only on the way back
+		"focusout"
+			if !world
+				.get::<DomNode>(target)
+				.is_some_and(DomNode::is_active) =>
+		{
 			world.entity_mut(target).remove::<Focus>();
 		}
 		#[cfg(feature = "template")]
@@ -834,16 +861,22 @@ mod test {
 	/// What is focused in the frame it is shown again has the document's focus
 	/// once that is painted, though a hidden element takes none.
 	///
-	/// REGRESSION: a closed pane shown again left its page's focus on nothing.
+	/// REGRESSION: a closed pane shown again left its page's focus on nothing,
+	/// and a page a link led to took it back from the view within it, the
+	/// document telling of the page's focus a frame after the view was asked.
 	#[beet_core::test(browser)]
 	fn focus_ahead_of_its_showing_is_the_documents() {
 		let mut app = dom_app();
 		let host = build(&mut app, rsx! {
+			<button>"page"</button>
 			<section hidden=true>"pane"</section>
 		});
 		paint(&mut app, host);
 		let section = element(app.world_mut(), "section");
 		let node = html_element(app.world(), section);
+		let page = element(app.world_mut(), "button");
+		app.world_mut().trigger(RequestFocus { entity: page });
+		app.world_mut().flush();
 		app.world_mut().trigger(RequestFocus { entity: section });
 		app.world_mut().flush();
 		app.world().entity(section).contains::<Focus>().xpect_true();
@@ -855,6 +888,7 @@ mod test {
 		};
 		app.update();
 		is_active().xpect_false();
+		app.world().entity(section).contains::<Focus>().xpect_true();
 		node.set_hidden(false);
 		app.update();
 		is_active().xpect_true();
@@ -931,12 +965,15 @@ mod test {
 		record_hits(&mut app, row);
 		record_hits(&mut app, button);
 		let row_node = html_element(app.world(), row);
-		fire(&row_node, &keydown("Enter")).xpect_false();
-		fire(&row_node, &keydown(" ")).xpect_false();
 		// the browser clicks a button on Enter itself
 		fire(&html_element(app.world(), button), &keydown("Enter"))
 			.xpect_true();
 		fire(&row_node, &keydown("a")).xpect_true();
+		row_node.focus().unwrap();
+		fire(&row_node, &keydown("Enter")).xpect_false();
+		fire(&row_node, &keydown(" ")).xpect_false();
+		// the second in its turn, then what it pressed
+		app.update();
 		app.update();
 		hits(&app).xpect_eq(vec![
 			("down", row, host),
@@ -944,6 +981,7 @@ mod test {
 			("down", row, host),
 			("up", row, host),
 		]);
+		row_node.blur().unwrap();
 	}
 
 	crate::intent!(

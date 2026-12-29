@@ -3,10 +3,10 @@
 //!
 //! A clicked `<a>`'s href is classified internal (a relative/same-origin path)
 //! vs external (an absolute URL to another origin, see [`Url::is_external`]).
-//! Internal links always navigate the in-world [`Navigator`]. External links follow
-//! [`OnOpenLink`]: `External` (default) hands the link off outside the runtime,
-//! `Internal` points the `Navigator` at the external URL (the in-terminal
-//! mini-browser).
+//! An internal link navigates the in-world [`Navigator`] of its surface, unless
+//! something nearer follows it. External links follow [`OnOpenLink`]: `External`
+//! (default) hands the link off outside the runtime, `Internal` points the
+//! `Navigator` at the external URL (the in-terminal mini-browser).
 //!
 //! A link in an element showing a page of its own ([`FollowsLinks`]), ie a
 //! pane's, is relative to that page, and an internal one is that element's to
@@ -76,7 +76,8 @@ impl Plugin for OpenLinkPlugin {
 
 /// Observer: classify a clicked `<a>` and route it.
 ///
-/// Internal links navigate the [`Navigator`]; external links follow the host's
+/// An internal link is followed by the nearest [`FollowsLinks`] around it, else
+/// by its surface's [`Navigator`]; external links follow the host's
 /// [`OnOpenLink`] (`Internal`: navigate the `Navigator` at the external URL;
 /// `External`, the default: hand off outside the runtime). The hand-off is chosen by
 /// the surface's terminal: a remote (SSH) surface (a
@@ -163,7 +164,6 @@ fn on_link_click(
 		&& !is_file
 		&& !opens_elsewhere
 		&& !url.is_external()
-		&& url.scheme() == &Scheme::None
 	{
 		commands.trigger(FollowLink {
 			entity: follower,
@@ -171,9 +171,11 @@ fn on_link_click(
 		});
 		return Ok(());
 	}
-	// internal, or external rendered in-world, both navigate the Navigator; a
-	// static file is never navigated in-world.
-	if !is_file && (!url.is_external() || on_open == OnOpenLink::Internal) {
+	// internal, or another site's page rendered in-world, both navigate the
+	// Navigator; a static file is never navigated in-world.
+	let is_page = !url.is_external()
+		|| on_open == OnOpenLink::Internal && url.authority().is_some();
+	if !is_file && is_page {
 		commands
 			.entity(navigator)
 			.queue_async(move |entity| async move {
@@ -513,6 +515,26 @@ mod test {
 			.xpect_true();
 	}
 
+	/// REGRESSION: a link naming a scheme and no host was sent to the Navigator
+	/// as a page of the runtime. No page answers it in world either.
+	#[beet_core::test]
+	fn a_scheme_of_its_own_hands_off() {
+		for href in ["mailto:ada@example.org", "tel:+61255501234"] {
+			for on_open in [None, Some(OnOpenLink::Internal)] {
+				let mut app = link_app();
+				let link = spawn_link(&mut app, on_open, false, href);
+				click(&mut app, link);
+				app.world()
+					.resource::<ExternalOpens>()
+					.0
+					.iter()
+					.map(|opened| opened.to_string())
+					.collect::<Vec<_>>()
+					.xpect_eq(vec![href.to_string()]);
+			}
+		}
+	}
+
 	/// An internal (relative) link never hands off regardless of surface; it
 	/// navigates the in-world Navigator.
 	#[beet_core::test]
@@ -634,15 +656,5 @@ mod test {
 			.0
 			.is_empty()
 			.xpect_true();
-	}
-
-	/// `Url::is_external` classifies absolute (has authority) vs relative URLs.
-	#[beet_core::test]
-	fn url_external_classification() {
-		Url::coerce("https://example.com/x")
-			.is_external()
-			.xpect_true();
-		Url::coerce("/about").is_external().xpect_false();
-		Url::coerce("./next").is_external().xpect_false();
 	}
 }

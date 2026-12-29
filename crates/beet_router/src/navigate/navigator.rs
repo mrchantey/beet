@@ -66,6 +66,7 @@ pub struct PageLoaded {
 /// spawned.
 #[derive(Debug, Clone, Component)]
 #[component(on_add = on_add)]
+#[require(super::record_params_sync::SurfaceUrlWrites)]
 pub struct Navigator {
 	user_agent: SmolStr,
 	/// Media types accepted by this navigator, in preference order.
@@ -274,6 +275,9 @@ impl Navigator {
 		self.mount = mount;
 		self
 	}
+
+	/// The path its router's url space is served below, `None` for the root.
+	pub fn mount(&self) -> Option<&UrlMount> { self.mount.as_ref() }
 
 	/// The country of the client this navigator's surface serves, stamped on
 	/// every page view it records, ie an ssh peer's.

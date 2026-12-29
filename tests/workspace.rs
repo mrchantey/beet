@@ -33,6 +33,7 @@ const SEEDED: &[&str] = &[
 	"packages/workspace/main.bsx",
 	"packages/workspace/Workspace.bsx",
 	"packages/workspace/routes/keys.bsx",
+	"packages/workspace/routes/panes.bsx",
 	"packages/workspace/templates/Shell.bsx",
 ];
 /// The runtime a browser's page boots, as `just build-wasm-workspace` builds
@@ -65,11 +66,15 @@ async fn pixels() -> PixelHost {
 	PixelHost::boot(BlobStore::new(store), ENTRY, PIXELS).await
 }
 
+/// The fixture served to a tab, no page of it opened.
+async fn served() -> BrowserHost {
+	let paths = [SEEDED, RUNTIME].concat();
+	BrowserHost::serve(seeded(&paths).await, ENTRY, "").await
+}
+
 /// The fixture served and its page opened, the runtime booting at once.
 async fn browser() -> BrowserHost {
-	let paths = [SEEDED, RUNTIME].concat();
-	let store = seeded(&paths).await;
-	let mut host = BrowserHost::serve(store, ENTRY, "").await;
+	let mut host = served().await;
 	host.load("/").await;
 	host.painted("/").await;
 	host
@@ -211,7 +216,7 @@ async fn goes_from_page_to_page_in_its_pane(mut host: impl ArrangedPanes) {
 	open(&mut host, 0).await;
 	host.wait_for_arrangement("Echo*").await;
 	host.type_text("abc").await;
-	host.wait_for_echo("abc").await;
+	host.wait_for("abc").await;
 	open(&mut host, 2).await;
 	host.wait_for_arrangement("Echo Notes*").await;
 	// nowhere to go yet
@@ -228,7 +233,7 @@ async fn goes_from_page_to_page_in_its_pane(mut host: impl ArrangedPanes) {
 	host.chord(&[Key::Alt], Key::ArrowLeft).await;
 	host.wait_for_arrangement("Echo* Almanac").await;
 	host.type_text("def").await;
-	host.wait_for_echo("abcdef").await;
+	host.wait_for("abcdef").await;
 	host.chord(&[Key::Alt], Key::ArrowRight).await;
 	host.wait_for_arrangement("Echo Almanac*").await;
 	go_back(&mut host).await;
@@ -291,8 +296,9 @@ async fn keeps_a_subject_it_goes_past(mut host: impl ArrangedPanes) {
 	host.wait_for_arrangement("Notes*").await;
 	host.click_link("Start a journal").await;
 	host.wait_for_arrangement("Journal*").await;
+	host.wait_for_view().await;
 	host.type_text("abc").await;
-	host.wait_for_echo("abc").await;
+	host.wait_for("abc").await;
 	host.click_link("Leave it").await;
 	host.wait_for_arrangement("Notes*").await;
 	host.wait_for_absence("abc").await;
@@ -300,10 +306,11 @@ async fn keeps_a_subject_it_goes_past(mut host: impl ArrangedPanes) {
 	host.type_text("xyz").await;
 	go_back(&mut host).await;
 	host.wait_for_arrangement("Journal*").await;
-	host.wait_for_echo("abc").await;
+	host.wait_for("abc").await;
 	host.shows("xyz").await.xpect_false();
+	host.wait_for_view().await;
 	host.type_text("def").await;
-	host.wait_for_echo("abcdef").await;
+	host.wait_for("abcdef").await;
 	go_forward(&mut host).await;
 	host.wait_for_arrangement("Notes*").await;
 	host.chord(&[Key::Alt], character("w")).await;
@@ -312,7 +319,7 @@ async fn keeps_a_subject_it_goes_past(mut host: impl ArrangedPanes) {
 	host.wait_for_arrangement("Notes*").await;
 	go_back(&mut host).await;
 	host.wait_for_arrangement("Journal*").await;
-	host.wait_for_echo("abcdef").await;
+	host.wait_for("abcdef").await;
 	host.close().await;
 }
 
@@ -379,21 +386,29 @@ async fn rings_a_focused_control_whole_in_a_tab() {
 		(&[Key::Shift][..], Key::Tab),
 		(&[Key::Alt][..], character("o")),
 	] {
-		host.chord(held, key.clone()).await;
+		host.chord(held, key).await;
 		// once it has faded in
-		poll_ext::poll_async_with(
-			async || {
-				Ok(match host.evaluate(IS_WHOLE).await?.as_bool()? {
-					true => ControlFlow::Break(()),
-					false => ControlFlow::Continue(()),
-				})
-			},
-			Duration::from_secs(10),
-			Duration::from_millis(50),
-		)
-		.await
-		.unwrap_or_else(|err| panic!("{key:?} left a ring cut off: {err}"));
+		host.wait_until(IS_WHOLE).await;
 	}
+	host.close().await;
+}
+
+/// Keys pressed on the served page, its runtime still on its way, are answered
+/// once it has painted: the menu focused, a step along it, and that opened.
+#[beet::test(timeout_ms = 120_000)]
+#[ignore = "requires webdriver and the workspace runtime"]
+async fn keys_before_a_tab_paints_wait_for_it() {
+	let mut host = served().await;
+	host.load("/").await;
+	host.evaluate(&format!("!!globalThis.{}", PreBoot::GLOBAL))
+		.await
+		.unwrap()
+		.as_bool()
+		.unwrap()
+		.xpect_true();
+	host.open_from_menu(1).await;
+	host.painted("/").await;
+	host.wait_for_arrangement("Pattern*").await;
 	host.close().await;
 }
 
@@ -414,7 +429,7 @@ async fn opens_two_at_once() {
 			route: route.into(),
 			title: None,
 			opener: None,
-			replaces: None,
+			place: OpenPlace::NewPane,
 		});
 	}
 	// which of them its user is in is up to which came first
@@ -441,8 +456,8 @@ async fn opens_two_at_once() {
 	host.close().await;
 }
 
-/// An opener left off the menu is offered by a page of its own, in whose place
-/// it opens.
+/// An opener left off the menu is offered by a page of its own, whose pane goes
+/// to it and back.
 #[beet::test]
 async fn opens_in_the_place_of_the_page_offering_it() {
 	const ROUTES: &str = "<RoutesFolder src=\"routes\"/>";
@@ -473,6 +488,9 @@ async fn opens_in_the_place_of_the_page_offering_it() {
 	host.wait_for_arrangement("Echo More*").await;
 	host.click_text("Open it").await;
 	host.wait_for_arrangement("Echo Unlisted*").await;
+	go_back(&mut host).await;
+	host.wait_for_arrangement("Echo More*").await;
+	host.wait_for("Open it").await;
 	host.close().await;
 }
 
@@ -503,7 +521,7 @@ async fn closes_what_the_one_shown_replaces() {
 		route: echo.1,
 		title: None,
 		opener: None,
-		replaces: Some(pattern.0),
+		place: OpenPlace::Instead(pattern.0),
 	});
 	host.wait_for_arrangement("Echo*").await;
 	host.app
@@ -531,7 +549,7 @@ async fn says_what_did_not_open() {
 		route: "nowhere".into(),
 		title: None,
 		opener: None,
-		replaces: None,
+		place: OpenPlace::NewPane,
 	});
 	host.wait_for("nowhere did not open").await;
 	RaisedErrors::take().len().xpect_eq(1);
@@ -555,7 +573,7 @@ async fn opens_beside_a_user_who_moved_on() {
 		route: "pattern".into(),
 		title: None,
 		opener: None,
-		replaces: None,
+		place: OpenPlace::NewPane,
 	});
 	// as its route is still being asked
 	let elsewhere = world
@@ -663,12 +681,30 @@ async fn goes_from_page_to_page_on_two_surfaces() {
 	host.host = second;
 	host.wait_for_arrangement("Echo* Almanac").await;
 	host.wait_for("The spring almanac").await;
-	// and what the page keeps in its url
+	// and what the page keeps in its url, read by the page as it stands
+	let records = |host: &mut PixelHost| {
+		let world = host.app.world_mut();
+		let mut records = world
+			.query_filtered::<Entity, With<RecordParams>>()
+			.iter(world)
+			.collect::<Vec<_>>();
+		records.sort();
+		records
+	};
+	host.settle_tasks().await;
+	let shown = records(&mut host);
+	shown.len().xpect_eq(2);
 	host.host = first;
 	host.click_text("Plant a row").await;
 	host.wait_for("planted 1").await;
 	host.host = second;
 	host.wait_for("planted 1").await;
+	host.click_text("Plant a row").await;
+	host.wait_for("planted 2").await;
+	host.host = first;
+	host.wait_for("planted 2").await;
+	host.settle_tasks().await;
+	records(&mut host).xpect_eq(shown);
 	host.close().await;
 }
 
@@ -698,7 +734,7 @@ async fn opens_a_subject_its_pane_has_left() {
 		route: journal,
 		title: None,
 		opener: None,
-		replaces: None,
+		place: OpenPlace::NewPane,
 	};
 	world.trigger(open_journal.clone());
 	host.settle_tasks().await;
@@ -707,6 +743,145 @@ async fn opens_a_subject_its_pane_has_left() {
 	host.wait_for_arrangement("Notes*").await;
 	host.app.world_mut().trigger(open_journal);
 	host.wait_for_arrangement("Notes Journal*").await;
+	host.close().await;
+}
+
+/// A subject that has ended is opened again where it was, the pane's way back
+/// as it was, a subject still running along it.
+#[beet::test(timeout_ms = 120_000)]
+async fn opens_another_along_its_way() {
+	let mut host = pixels().await;
+	open(&mut host, 2).await;
+	host.wait_for_arrangement("Notes*").await;
+	host.click_link("Start a journal").await;
+	host.wait_for_arrangement("Journal*").await;
+	host.wait_for_view().await;
+	host.type_text("abc").await;
+	host.wait_for("abc").await;
+	host.click_link("Leave it").await;
+	host.wait_for_arrangement("Notes*").await;
+	host.click_link("Start a journal").await;
+	host.wait_for_arrangement("Journal*").await;
+	host.wait_for_absence("abc").await;
+	host.chord(&[Key::Shift, Key::Alt], character("w")).await;
+	host.wait_for("This has ended.").await;
+	host.click_text("Open another").await;
+	host.wait_for_absence("This has ended.").await;
+	host.wait_for_arrangement("Journal*").await;
+	host.shows("Forward").await.xpect_false();
+	// the one that ended is nowhere along it
+	go_back(&mut host).await;
+	host.wait_for_arrangement("Notes*").await;
+	go_back(&mut host).await;
+	host.wait_for_arrangement("Journal*").await;
+	host.wait_for("abc").await;
+	host.close().await;
+}
+
+/// The element showing the page of the one pane there is.
+fn pane_page(host: &mut PixelHost) -> Entity {
+	let world = host.app.world_mut();
+	world
+		.query_filtered::<Entity, With<PanePage>>()
+		.single(world)
+		.unwrap()
+}
+
+/// What a link starts once its user has followed another is in a pane of its
+/// own, its user left where they are, and one pressed twice starts one.
+#[beet::test(timeout_ms = 120_000)]
+async fn keeps_what_a_link_given_up_on_started() {
+	let mut host = pixels().await;
+	open(&mut host, 2).await;
+	host.wait_for_arrangement("Notes*").await;
+	let entity = pane_page(&mut host);
+	let world = host.app.world_mut();
+	for route in ["/journal", "/journal", "/almanac/spring"] {
+		world.trigger(FollowLink {
+			entity,
+			url: Url::from(route),
+		});
+		world.flush();
+	}
+	host.wait_for_arrangement("Almanac* Journal").await;
+	host.settle_tasks().await;
+	host.wait_for_arrangement("Almanac* Journal").await;
+	go_back(&mut host).await;
+	host.wait_for_arrangement("Notes* Journal").await;
+	host.close().await;
+}
+
+/// A link is read in its own pane, whatever other pane is on its page.
+#[beet::test(timeout_ms = 120_000)]
+async fn reads_a_page_another_pane_is_on() {
+	let mut host = pixels().await;
+	open(&mut host, 2).await;
+	host.wait_for_arrangement("Notes*").await;
+	host.click_link("Spring").await;
+	host.wait_for_arrangement("Almanac*").await;
+	open(&mut host, 2).await;
+	host.wait_for_arrangement("Almanac Notes*").await;
+	host.click_link("Spring").await;
+	host.wait_for_arrangement("Almanac Almanac*").await;
+	host.close().await;
+}
+
+/// A link in a pane of a site served below a path is told, and followed, below
+/// it.
+#[beet::test(timeout_ms = 120_000)]
+async fn follows_a_link_below_a_mount() {
+	const MOUNT: &str = "/@beetmania.beet.org";
+	let mut host = pixels().await;
+	host.wait_for("Notes").await;
+	let surface = host.host;
+	let world = host.app.world_mut();
+	let navigator = world.get::<Navigator>(surface).unwrap().clone();
+	world
+		.entity_mut(surface)
+		.insert(navigator.with_mount(UrlMount::new(MOUNT)));
+	open(&mut host, 2).await;
+	host.wait_for_arrangement("Notes*").await;
+	let hrefs = |host: &mut PixelHost| {
+		let page = pane_page(host);
+		let mut hrefs = host
+			.app
+			.world_mut()
+			.with_state::<LinkQuery, _>(|links| links.resolved_hrefs(page))
+			.into_values()
+			.collect::<Vec<_>>();
+		hrefs.sort();
+		hrefs
+	};
+	hrefs(&mut host).xpect_eq(
+		[
+			"/almanac/spring",
+			"/almanac/spring#sowing",
+			"/journal",
+			"/nowhere",
+		]
+		.map(|href| format!("{MOUNT}{href}"))
+		.to_vec(),
+	);
+	host.click_link("Spring").await;
+	host.wait_for_arrangement("Almanac*").await;
+	hrefs(&mut host)
+		.contains(&format!("{MOUNT}/almanac/autumn"))
+		.xpect_true();
+	// what its page keeps in its url is its pane's, below no mount
+	host.click_text("Plant a row").await;
+	host.wait_for("planted 1").await;
+	host.settle_tasks().await;
+	let world = host.app.world_mut();
+	world
+		.query::<&Pane>()
+		.single(world)
+		.unwrap()
+		.page()
+		.unwrap()
+		.as_str()
+		.xpect_eq("/almanac/spring?rows=1");
+	host.click_link("To the notes").await;
+	host.wait_for_arrangement("Notes*").await;
 	host.close().await;
 }
 
@@ -725,8 +900,8 @@ async fn says_what_a_link_did_not_open() {
 	host.close().await;
 }
 
-/// The package booted by its own entry opens the one page beside it, which
-/// says what each key does.
+/// The package booted by its own entry opens the pages beside it, one saying what
+/// a pane is, read on from there by its link and by the keys that says.
 #[beet::test(timeout_ms = 120_000)]
 async fn boots_by_its_own_entry() {
 	let paths = SEEDED
@@ -739,9 +914,16 @@ async fn boots_by_its_own_entry() {
 		.with_subfolder(fwd_path!("packages/workspace"));
 	let mut host = PixelHost::boot(BlobStore::new(store), ENTRY, PIXELS).await;
 	host.wait_for("Keys").await;
-	host.open_from_menu(0).await;
+	host.open_from_menu(1).await;
+	host.wait_for_arrangement("Panes*").await;
+	host.wait_for("goes on without its pane").await;
+	host.click_link("What each key does").await;
 	host.wait_for_arrangement("Keys*").await;
 	host.wait_for("Goes to the pane to the left.").await;
+	go_back(&mut host).await;
+	host.wait_for_arrangement("Panes*").await;
+	go_forward(&mut host).await;
+	host.wait_for_arrangement("Keys*").await;
 	host.close().await;
 }
 

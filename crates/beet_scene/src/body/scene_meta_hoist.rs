@@ -361,7 +361,7 @@ impl<'a> SceneMetaHoist<'a> {
 				.ok_or_else(|| bevyhow!("`{name}` does not read as one"))?;
 			hosts
 				.needed
-				.insert(&reached, &format!("<{name}> in {path}"));
+				.insert_reached(&reached, &format!("<{name}> in {path}"));
 		}
 		if let Some(serves) = serves {
 			let served = serves

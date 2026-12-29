@@ -39,6 +39,10 @@ pub struct HtmlRenderer {
 	/// The keys each element's claim means, its `aria-keyshortcuts`, none with
 	/// no style system.
 	key_shortcuts: HashMap<Entity, String>,
+	/// The keys each element claims an intent by, its
+	/// [`KeyIntents::ATTRIBUTE`](crate::prelude::KeyIntents::ATTRIBUTE), on a
+	/// page awaiting a runtime.
+	key_intents: HashMap<Entity, String>,
 	/// Where each node was written, kept only for a page a thin runtime may
 	/// serve ([`ThinPage`]).
 	nodes: Option<PageNodes>,
@@ -84,6 +88,7 @@ impl HtmlRenderer {
 			in_raw_text_element: false,
 			inline_classes: default(),
 			key_shortcuts: default(),
+			key_intents: default(),
 			select_value: None,
 			nodes: None,
 		}
@@ -324,6 +329,10 @@ impl NodeVisitor for HtmlRenderer {
 		{
 			self.write_attribute(KeyShortcuts::ATTRIBUTE, Some(&keys));
 		}
+		#[cfg(all(feature = "style", feature = "serde"))]
+		if let Some(keys) = self.key_intents.get(&cx.entity).cloned() {
+			self.write_attribute(KeyIntents::ATTRIBUTE, Some(&keys));
+		}
 
 		let is_raw = self.is_raw_text_element(view.tag());
 
@@ -409,6 +418,10 @@ impl DocRenderer for HtmlRenderer {
 		#[cfg(feature = "style")]
 		{
 			self.key_shortcuts = KeyShortcuts::of_world(cx.world);
+		}
+		#[cfg(all(feature = "style", feature = "serde"))]
+		{
+			self.key_intents = KeyIntents::of_world(cx.world);
 		}
 		self.nodes = cx
 			.world

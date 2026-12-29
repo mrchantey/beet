@@ -18,7 +18,7 @@
 //! ```bsx
 //! <OpenPaneMenu/>
 //! <Panes bx:for="$collection:org.beet.ui.pane">
-//! 	<Pane title=$record:title history=$record:history
+//! 	<Pane history=$record:history
 //! 		column=$record:column row=$record:row width=$record:width height=$record:height
 //! 		tabbed=$record:tabbed shown=$record:shown closed=$record:closed>
 //! 		<PaneTabs/>

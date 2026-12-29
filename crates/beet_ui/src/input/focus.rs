@@ -275,8 +275,7 @@ fn focus_on_click(
 	}
 }
 
-/// Observer: moves the focus as asked, a browser's document taking it first and
-/// [`Focus`] following it, else [`Focus`] itself, the document's following once
+/// Observer: moves [`Focus`] as asked and a browser's document's with it, or once
 /// the element is there to take it.
 fn focus_on_request(
 	ev: On<RequestFocus>,
@@ -284,10 +283,9 @@ fn focus_on_request(
 	mut commands: Commands,
 ) {
 	#[cfg(target_arch = "wasm32")]
-	if let Ok(node) = nodes.get(ev.entity) {
-		if node.focus() {
-			return;
-		}
+	if let Ok(node) = nodes.get(ev.entity)
+		&& !node.focus()
+	{
 		commands
 			.entity(ev.entity)
 			.try_insert(crate::prelude::AwaitsFocus);

@@ -8,9 +8,9 @@
 //!
 //! ```bsx
 //! <Panes>
-//! 	<Pane title="notes"><PaneTabs/><PaneBody>..</PaneBody></Pane>
-//! 	<Pane title="shell" column=1><PaneTabs/><PaneBody>..</PaneBody></Pane>
-//! 	<Pane title="log" column=1 row=1 height=0.5><PaneTabs/><PaneBody>..</PaneBody></Pane>
+//! 	<Pane own_title="notes"><PaneTabs/><PaneBody>..</PaneBody></Pane>
+//! 	<Pane own_title="shell" column=1><PaneTabs/><PaneBody>..</PaneBody></Pane>
+//! 	<Pane own_title="log" column=1 row=1 height=0.5><PaneTabs/><PaneBody>..</PaneBody></Pane>
 //! </Panes>
 //! ```
 //!

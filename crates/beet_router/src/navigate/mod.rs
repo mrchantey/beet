@@ -55,6 +55,11 @@ pub use dom_host::*;
 mod session_theme;
 #[cfg(feature = "std")]
 pub use session_theme::*;
+// std: where the site each surface shows is served
+#[cfg(feature = "std")]
+mod mount_query;
+#[cfg(feature = "std")]
+pub(crate) use mount_query::*;
 // std: a params-bound record and the url of the page showing it
 #[cfg(feature = "std")]
 mod record_params_sync;

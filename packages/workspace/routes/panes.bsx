@@ -1,0 +1,7 @@
+<!-- what a pane is, reading on to its keys -->
+<main {DocMeta{title: "Panes", description: "What a pane of a workspace is and does."}}>
+	<h1>Panes</h1>
+	<p>Each pane shows a page of its own, and a workspace is found again as it was left.</p>
+	<p>Something running, ie a terminal, goes on without its pane. It is there again as the pane goes back to it, or is chosen from what is closed.</p>
+	<p><a href="keys">What each key does</a></p>
+</main>

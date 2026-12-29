@@ -36,19 +36,32 @@ impl UrlMount {
 	/// space below this mount, as the route serving it does: `false`, and
 	/// `parts` as they were, where the url is not below it.
 	pub fn enter(&self, parts: &mut RequestParts) -> bool {
-		let mount = self.0.trim_start_matches('/');
-		let segments = mount.split('/').collect::<Vec<_>>();
-		let path = parts.url().path().to_vec();
-		let is_below = path.len() >= segments.len()
-			&& path
+		let Some(below) = self.below(parts.url()) else {
+			return false;
+		};
+		*parts.url_mut() = below;
+		self.mark(parts);
+		true
+	}
+
+	/// Mark `parts`, already in the url space below this mount, as forwarded
+	/// under it, so what it is answered roots its own urls here.
+	pub fn mark(&self, parts: &mut RequestParts) {
+		parts.push_mount(self.0.trim_start_matches('/'));
+	}
+
+	/// `url`, one a reader sees, as the url space below this mount names it,
+	/// `None` for one not below it.
+	pub fn below(&self, url: &Url) -> Option<Url> {
+		let segments = self.0.trim_start_matches('/').split('/');
+		let count = segments.clone().count();
+		let is_below = url.path().len() >= count
+			&& url
+				.path()
 				.iter()
-				.zip(&segments)
-				.all(|(segment, mounted)| segment.as_str() == *mounted);
-		if is_below {
-			parts.url_mut().set_path(path[segments.len()..].to_vec());
-			parts.push_mount(mount);
-		}
-		is_below
+				.zip(segments)
+				.all(|(segment, mounted)| segment.as_str() == mounted);
+		is_below.then(|| url.clone().with_path(url.path()[count..].to_vec()))
 	}
 
 	/// The mount's path, ie `/@beetmania.beet.org`.

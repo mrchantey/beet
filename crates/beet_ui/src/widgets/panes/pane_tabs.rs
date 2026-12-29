@@ -102,7 +102,7 @@ pub(super) fn draw_pane_tabs(
 			.unwrap_or_else(|| vec![(pane, true)])
 			.into_iter()
 			.filter_map(|(tab, is_shown)| {
-				Some((tab, panes.get(tab)?.label().clone(), is_shown))
+				Some((tab, panes.get(tab)?.title().clone(), is_shown))
 			})
 			.collect::<Vec<_>>();
 		DrawnTabs::draw(drawn, heading, tabs, &mut commands);
@@ -122,7 +122,7 @@ pub(super) fn draw_closed_panes(
 			.unwrap_or_default()
 			.into_iter()
 			.filter_map(|tab| {
-				Some((tab, panes.get(tab)?.label().clone(), false))
+				Some((tab, panes.get(tab)?.title().clone(), false))
 			})
 			.collect();
 		DrawnTabs::draw(drawn, list, tabs, &mut commands);

@@ -96,8 +96,8 @@ impl DomRenderer {
 	/// Paint `entity`'s subtree as fresh nodes, each bound to its entity,
 	/// returning the top-level ones for the caller to place. A subtree
 	/// already bound is reused, node and all, rather than painted again. The
-	/// page's sheet was written without it, so its [`InlineTokens`] are marked
-	/// changed for the incremental pass to set on its elements.
+	/// page's sheet was written without it, so the incremental pass sets its
+	/// [`InlineTokens`] on its elements ([`UnstyledNode`]).
 	pub fn render(
 		&mut self,
 		world: &mut World,
@@ -115,6 +115,7 @@ impl DomRenderer {
 		entity: Entity,
 		frame: Frame,
 	) -> (Vec<web_sys::Node>, Adoption) {
+		#[cfg(feature = "style")]
 		let is_mount = frame.adopting;
 		let bound = world.query::<&DomNode>();
 		let inline_classes = InlineTokens::classes(world);
@@ -143,10 +144,9 @@ impl DomRenderer {
 		for (entity, binding) in bindings {
 			let mut entity = world.entity_mut(entity);
 			entity.insert(binding);
-			if !is_mount
-				&& let Some(mut style) = entity.get_mut::<InlineTokens>()
-			{
-				style.set_changed();
+			#[cfg(feature = "style")]
+			if !is_mount && entity.contains::<InlineTokens>() {
+				entity.insert(UnstyledNode);
 			}
 		}
 		// a control the user edited before the world existed: the world takes

@@ -69,6 +69,20 @@ impl DomNode {
 		}
 	}
 
+	/// The property of an element the world is moving the document's focus to.
+	const FOCUSED_BY_WORLD: &str = "beetFocusedByWorld";
+
+	/// Whether `ev`, a `focusin` within the browser's own dispatch, tells the
+	/// world of a move of its own ([`Self::focus`]), which it knows already.
+	pub fn is_own_focus(ev: &web_sys::Event) -> bool {
+		ev.target()
+			.and_then(|target| {
+				js_sys::Reflect::get(&target, &Self::FOCUSED_BY_WORLD.into())
+					.ok()
+			})
+			.is_some_and(|mark| mark.is_truthy())
+	}
+
 	/// Moves the document's focus to the element, one no step of it reaches
 	/// made to take it, answering whether it did: one not shown yet takes none.
 	pub fn focus(&self) -> bool {
@@ -82,7 +96,17 @@ impl DomNode {
 		if element.tab_index() < 0 && !element.has_attribute("tabindex") {
 			element.set_attribute("tabindex", "-1").ok();
 		}
+		let mark = |is_moving: bool| {
+			js_sys::Reflect::set(
+				element,
+				&Self::FOCUSED_BY_WORLD.into(),
+				&is_moving.into(),
+			)
+			.ok()
+		};
+		mark(true);
 		element.focus().ok();
+		mark(false);
 		self.is_active()
 	}
 

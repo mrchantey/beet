@@ -48,8 +48,10 @@ pub fn StandardSiteComments(
 /// Each reply shows its author's avatar, which the AppView serves from
 /// Bluesky's image host.
 impl ReachesHosts for StandardSiteComments {
-	fn hosts(&self) -> AllowedHosts {
-		AllowedHosts::new([AllowedHost::new("cdn.bsky.app")])
+	fn hosts(&self) -> ReachedHosts {
+		ReachedHosts::Named(AllowedHosts::new([AllowedHost::new(
+			"cdn.bsky.app",
+		)]))
 	}
 }
 

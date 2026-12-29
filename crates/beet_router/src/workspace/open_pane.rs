@@ -21,21 +21,47 @@ pub struct PaneOpener;
 /// else its page's own: the page it serves, or for any other route the page it
 /// redirects to.
 ///
-/// A pane already on that subject's page is shown rather than opened twice, what
-/// it was to replace gone all the same, one that has gone on from it is left
-/// where it is, and a page of the runtime's own opens another pane each time.
+/// A pane already on that subject's page is shown rather than opened twice, the
+/// one it was to open in closed all the same, one that has gone on from it is
+/// left where it is, and a page of the runtime's own opens another pane each
+/// time.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct OpenPane {
 	/// Any entity of the page.
 	pub entity: Entity,
 	/// The route, its path below the router's root.
 	pub route: SmolStr,
-	/// What the pane is called, as a menu calls the route unless given.
+	/// What the page it opens on is called, as a menu calls the route unless
+	/// given.
 	pub title: Option<SmolStr>,
 	/// What opens another, `route` itself where unset and it led to the page.
 	pub opener: Option<SmolStr>,
-	/// The pane whose place it takes, gone once this one is there.
-	pub replaces: Option<Entity>,
+	/// Which pane it opens in.
+	pub place: OpenPlace,
+}
+
+/// Which pane an [`OpenPane`] opens in. A pane its user has taken elsewhere, or
+/// closed, before the page is there is left as it is, and one of its own opened.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum OpenPlace {
+	/// One of its own, past every other.
+	#[default]
+	NewPane,
+	/// The pane there goes on to it, what it shows behind it.
+	Onward(Entity),
+	/// The pane there shows it in place of the page it is on, which is nothing
+	/// to go back to, ie one whose subject has ended.
+	Instead(Entity),
+}
+
+impl OpenPlace {
+	/// The pane there already.
+	fn pane(self) -> Option<Entity> {
+		match self {
+			Self::NewPane => None,
+			Self::Onward(pane) | Self::Instead(pane) => Some(pane),
+		}
+	}
 }
 
 /// Opens a pane as it is activated ([`OpenPane`]).
@@ -49,8 +75,8 @@ pub struct OpenPane {
 pub struct OpenPaneControl {
 	/// The route opened.
 	pub route: SmolStr,
-	/// Whether it opens in the place of the pane the control is in, ie one of
-	/// a page listing what may be opened.
+	/// Whether the pane the control is in goes to it, ie one of a page listing
+	/// what may be opened, there again as the pane goes back.
 	pub in_place: bool,
 }
 
@@ -69,10 +95,12 @@ impl OpenPaneControl {
 				route: control.route.clone(),
 				title: None,
 				opener: None,
-				replaces: match control.in_place {
-					true => panes.pane_of(entity),
-					false => None,
-				},
+				place: control
+					.in_place
+					.then(|| panes.pane_of(entity))
+					.flatten()
+					.map(OpenPlace::Onward)
+					.unwrap_or_default(),
 			});
 		}
 	}
@@ -92,7 +120,7 @@ impl OpenAnother {
 	/// Observer: an activated control asks the opener of its pane again.
 	///
 	/// # Errors
-	/// Errors where nothing opened the pane.
+	/// Errors where no route led to the page the pane shows.
 	fn on_activate(
 		ev: On<PointerUp>,
 		panes: PaneQuery,
@@ -106,14 +134,17 @@ impl OpenAnother {
 			.get(pane)
 			.and_then(|pane| pane.opener().cloned())
 			.ok_or_else(|| {
-				bevyhow!("no route opened this pane, so none opens another")
+				bevyhow!(
+					"no route led to the page this pane shows, so none opens \
+					 another"
+				)
 			})?;
 		commands.trigger(OpenPane {
 			entity,
 			route,
 			title: None,
 			opener: None,
-			replaces: Some(pane),
+			place: OpenPlace::Instead(pane),
 		});
 		OK
 	}
@@ -140,14 +171,15 @@ pub(super) fn open_pane(
 		route,
 		title,
 		opener,
-		replaces,
+		place,
 	} = ev.event().clone();
 	let container = panes.container_of(entity).ok_or_else(|| {
 		bevyhow!("`{route}` is opened from a page holding no `<Panes>`")
 	})?;
 	let surface = surfaces.surface_of(container);
 	let caller = leases.caller(container);
-	let focused = focus.of(container);
+	let asked =
+		AskedFrom::new(OpenedBy::Control, place, &panes, focus.of(container));
 	commands.queue(move |world: &mut World| {
 		// a task of the world, since the pane it is asked from may close
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
@@ -164,7 +196,7 @@ pub(super) fn open_pane(
 			opened.entry.opener = opener.or(opened.entry.opener);
 			world
 				.with(move |world: &mut World| {
-					opened.land(world, container, replaces, focused)
+					opened.land(world, container, asked)
 				})
 				.await
 		});
@@ -192,10 +224,10 @@ pub(super) struct OpenedPage {
 }
 
 impl OpenedPage {
-	/// What a user pressed to open `route`, itself where nothing is served
-	/// there.
+	/// What `route` is called, as a sidebar calls it, itself where nothing is
+	/// served there.
 	async fn label(container: &AsyncEntity, route: SmolStr) -> SmolStr {
-		let path = Url::coerce(&route).with_rooted(true).path().to_vec();
+		let path = Url::from_root(&route).path().to_vec();
 		let Ok(Some(node)) = LivePage::find_served_route(container, path).await
 		else {
 			return route;
@@ -255,8 +287,7 @@ impl OpenedPage {
 		route: &SmolStr,
 		opened_by: OpenedBy,
 	) -> Result<Self> {
-		let mut redirects =
-			RedirectChain::new(Url::coerce(route).with_rooted(true));
+		let mut redirects = RedirectChain::new(Url::from_root(route));
 		loop {
 			let url = redirects.url().clone();
 			let node =
@@ -275,9 +306,11 @@ impl OpenedPage {
 						.iter()
 						.any(|segment| !segment.is_static()),
 					entry: PaneEntry {
-						title: Self::label(container, named).await,
-						page,
 						opener: redirects.has_followed().then(|| route.clone()),
+						..PaneEntry::new(
+							page,
+							Self::label(container, named).await,
+						)
 					},
 				}
 				.xok();
@@ -313,15 +346,87 @@ impl OpenedPage {
 		}
 	}
 
-	/// Opens its pane in `container`, in the place of the pane it `replaces`,
-	/// or shows the one already there, `focused` what had the focus as it was
-	/// asked for.
-	fn land(
+	/// Whether it is what asking for it started, which runs on whether or not
+	/// anything shows it.
+	pub fn is_started(&self) -> bool {
+		self.is_keyed && self.entry.opener.is_some()
+	}
+
+	/// Shows it in `container` where it was `asked` for, or shows the pane
+	/// already on it. A link is read where it is, whatever else is on its page.
+	pub fn land(
 		self,
 		world: &mut World,
 		container: Entity,
-		replaces: Option<Entity>,
-		focused: Option<Entity>,
+		asked: AskedFrom,
+	) -> Result {
+		let place = asked.place(world);
+		let is_read = asked.opened_by == OpenedBy::Link && !asked.is_superseded;
+		let page = (self.is_keyed && !is_read).then(|| self.entry.clone());
+		// one already there, else about to be, is not opened twice
+		let there = page.as_ref().and_then(|page| {
+			let url = page.url();
+			world
+				.with_state::<PaneQuery, _>(|panes| {
+					pane_showing(&panes, container, &url)
+				})
+				.map(Some)
+				.or_else(|| {
+					world
+						.get::<OpeningPanes>(container)?
+						.0
+						.iter()
+						.any(|pane| pane.is_on(&url))
+						.then_some(None)
+				})
+		});
+		if let Some(there) = there {
+			if let Some(left) = place.pane().filter(|left| Some(*left) != there)
+			{
+				world.trigger(ArrangePane {
+					entity: left,
+					op: PaneOp::Close,
+				});
+				// showing the other lays out what is left
+				world.flush();
+			}
+			if let Some(pane) = there.filter(|_| !asked.is_superseded) {
+				world.trigger(ArrangePane {
+					entity: pane,
+					op: PaneOp::Show,
+				});
+			}
+			return OK;
+		}
+		match place {
+			OpenPlace::NewPane => {
+				self.open(world, container, asked.focused(world))
+			}
+			OpenPlace::Onward(pane) | OpenPlace::Instead(pane) => {
+				let mut pane_mut = world.get_mut::<Pane>(pane).unwrap();
+				let history = &mut pane_mut.history;
+				match (place, history.current_mut()) {
+					(OpenPlace::Instead(_), Some(shown)) => *shown = self.entry,
+					_ => history.push(self.entry),
+				}
+				if !asked.has_left(world, pane) {
+					world.trigger(ArrangePane {
+						entity: pane,
+						op: PaneOp::Show,
+					});
+				}
+				OK
+			}
+		}
+	}
+
+	/// Opens a pane of its own in `container`, `focused` what had the focus as
+	/// it was asked for, `None` where its user has gone on since.
+	fn open(
+		self,
+		world: &mut World,
+		container: Entity,
+		focused: Option<Option<Entity>>,
 	) -> Result {
 		let collection = world
 			.get::<RecordRows>(container)
@@ -333,48 +438,14 @@ impl OpenedPage {
 				)
 			})?;
 		let key = Rkey::from(Tid::now());
-		let page = self.is_keyed.then(|| self.entry.url());
-		if let Some(page) = &page
-			&& let Some(pane) = world.with_state::<PaneQuery, _>(|panes| {
-				pane_showing(&panes, container, page)
-			}) {
-			if let Some(replaces) =
-				replaces.filter(|replaces| *replaces != pane)
-			{
-				world.trigger(ArrangePane {
-					entity: replaces,
-					op: PaneOp::Close,
-				});
-				// showing the other lays out what is left
-				world.flush();
-			}
-			world.trigger(ArrangePane {
-				entity: pane,
-				op: PaneOp::Show,
-			});
-			return OK;
-		}
-		let place = world.with_state::<PaneQuery, _>(|panes| {
-			replaces
-				.and_then(|pane| panes.get(pane).cloned())
-				.unwrap_or_else(|| panes.next_place(container))
-		});
+		let place = world
+			.with_state::<PaneQuery, _>(|panes| panes.next_place(container));
 		// past any asked for as this was, whose rows are still to come
 		let mut opening = world
 			.entity_mut(container)
 			.take::<OpeningPanes>()
 			.unwrap_or_default();
-		if let Some(page) = &page
-			&& let Some(pane) = opening
-				.0
-				.iter_mut()
-				.find(|pane| pane.page.as_ref() == Some(page))
-		{
-			pane.replaces = pane.replaces.or(replaces);
-			world.entity_mut(container).insert(opening);
-			return OK;
-		}
-		let place = match opening.last_place().filter(|_| replaces.is_none()) {
+		let place = match opening.0.last() {
 			Some(last) if last.tabbed => Pane {
 				row: place.row.max(last.row + 1),
 				..place
@@ -387,16 +458,14 @@ impl OpenedPage {
 		};
 		opening.0.push(OpeningPane {
 			key: key.clone(),
-			page,
+			page: self.is_keyed.then(|| self.entry.clone()),
 			column: place.column,
 			row: place.row,
 			tabbed: place.tabbed,
-			replaces,
 			focused,
 		});
 		world.entity_mut(container).insert(opening);
 		let pane = Pane {
-			title: default(),
 			history: History::new(self.entry),
 			closed: false,
 			..place
@@ -416,6 +485,71 @@ impl OpenedPage {
 	}
 }
 
+/// Where a page was asked for, and what its user was at.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct AskedFrom {
+	opened_by: OpenedBy,
+	place: OpenPlace,
+	/// The entry the pane it is to open in was on.
+	entry: Option<Tid>,
+	/// What had the focus of the surface.
+	focused: Option<Entity>,
+	/// Whether its user has asked for another since.
+	pub is_superseded: bool,
+}
+
+impl AskedFrom {
+	/// Asked for now, `focused` what has the focus.
+	pub fn new(
+		opened_by: OpenedBy,
+		place: OpenPlace,
+		panes: &PaneQuery,
+		focused: Option<Entity>,
+	) -> Self {
+		Self {
+			opened_by,
+			place,
+			entry: place.pane().and_then(|pane| Self::shown(panes.get(pane)?)),
+			focused,
+			is_superseded: false,
+		}
+	}
+
+	/// The entry `pane` is on.
+	fn shown(pane: &Pane) -> Option<Tid> {
+		pane.history.current().map(|entry| entry.id)
+	}
+
+	/// Where it opens now: the pane it was asked for in while that is where it
+	/// was, else one of its own.
+	fn place(&self, world: &World) -> OpenPlace {
+		self.place
+			.pane()
+			.and_then(|pane| world.get::<Pane>(pane))
+			.filter(|pane| {
+				!self.is_superseded
+					&& !pane.closed && Self::shown(pane) == self.entry
+			})
+			.map(|_| self.place)
+			.unwrap_or_default()
+	}
+
+	/// What had the focus, `None` where its user has gone on since.
+	fn focused(&self, world: &World) -> Option<Option<Entity>> {
+		let is_elsewhere = self.is_superseded
+			|| self.place.pane().is_some() && self.place(world) != self.place;
+		(!is_elsewhere).then_some(self.focused)
+	}
+
+	/// Whether its user, at the surface of `entity`, has left what had the
+	/// focus.
+	fn has_left(&self, world: &mut World, entity: Entity) -> bool {
+		world.with_state::<SurfaceFocus, _>(|focus| {
+			focus.has_left(entity, self.focused)
+		})
+	}
+}
+
 /// On a [`Panes`] whose user just opened some: each until its row arrives.
 #[derive(Debug, Default, Clone, Component)]
 #[component(clone_behavior = Ignore)]
@@ -426,22 +560,21 @@ pub(super) struct OpeningPanes(Vec<OpeningPane>);
 struct OpeningPane {
 	/// Its record's key.
 	key: Rkey,
-	/// The page of the subject it shows, `None` for one that may open twice.
-	page: Option<Url>,
+	/// The entry of the subject it shows, `None` for one that may open twice.
+	page: Option<PaneEntry>,
 	/// Where it opens, a [`Pane`]'s own fields.
 	column: u32,
 	row: u32,
 	tabbed: bool,
-	/// The pane whose place it takes, gone once this one is there.
-	replaces: Option<Entity>,
-	/// What had the focus as it was asked for.
-	focused: Option<Entity>,
+	/// What had the focus as it was asked for, `None` where its user had gone
+	/// on by the time it opened.
+	focused: Option<Option<Entity>>,
 }
 
-impl OpeningPanes {
-	/// The last opened past every other, in no pane's place.
-	fn last_place(&self) -> Option<&OpeningPane> {
-		self.0.iter().rev().find(|pane| pane.replaces.is_none())
+impl OpeningPane {
+	/// Whether it opens on the subject whose page is at `url`.
+	fn is_on(&self, url: &Url) -> bool {
+		self.page.as_ref().is_some_and(|page| page.is_on(url))
 	}
 }
 
@@ -470,9 +603,8 @@ impl SurfaceFocus<'_, '_> {
 	}
 }
 
-/// System: shows and focuses each pane just opened once its record is listed,
-/// letting go of the one it replaces. A user who has moved on since it was
-/// asked for is left where they are.
+/// System: shows and focuses each pane just opened once its record is listed. A
+/// user who has moved on since it was asked for is left where they are.
 pub(super) fn show_opened_panes(
 	mut opening: Query<(Entity, &mut OpeningPanes)>,
 	panes: PaneQuery,
@@ -491,12 +623,10 @@ pub(super) fn show_opened_panes(
 			let Some(pane) = pane_named(&panes, container, &opened.key) else {
 				return true;
 			};
-			if let Some((entity, _)) =
-				opened.replaces.and_then(|pane| panes.record_of(pane))
+			if opened
+				.focused
+				.is_some_and(|focused| !focus.has_left(container, focused))
 			{
-				commands.trigger(DeleteRecord { entity });
-			}
-			if !focus.has_left(container, opened.focused) {
 				commands.trigger(ArrangePane {
 					entity: pane,
 					op: PaneOp::Show,
@@ -522,7 +652,7 @@ fn pane_showing(
 		.find(|(_, pane)| {
 			pane.history
 				.current()
-				.is_some_and(|entry| entry.url().path() == page.path())
+				.is_some_and(|entry| entry.is_on(page))
 		})
 		.map(|(pane, _)| pane)
 }
