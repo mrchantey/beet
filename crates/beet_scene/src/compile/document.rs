@@ -647,8 +647,8 @@ impl CompiledDocument {
 		references: &mut Vec<(DocPath, FwdPath)>,
 	) -> Result {
 		let kind = match (
-			entity.key_of::<LoadRoot>().is_some(),
-			entity.key_of::<Preload>().is_some(),
+			entity.contains_key(LoadRoot::NAME),
+			entity.contains_key(Preload::NAME),
 		) {
 			(true, true) => ImportKind::Preload,
 			(true, false) => ImportKind::Lazy,
