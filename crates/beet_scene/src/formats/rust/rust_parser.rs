@@ -457,8 +457,10 @@ mod test {
 			"fn main() { \"unended }",
 			"",
 		] {
-			let parsed =
-				ra_ap_syntax::SourceFile::parse(source, Edition::Edition2024);
+			let parsed = ra_ap_syntax::SourceFile::parse(
+				source,
+				ra_ap_syntax::Edition::Edition2024,
+			);
 			let (tree, has_errors) = RustParser::tree(source);
 			(*tree.green() == *parsed.syntax_node().green()).xpect_true();
 			has_errors.xpect_eq(!parsed.errors().is_empty());

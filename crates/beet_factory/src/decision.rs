@@ -174,6 +174,16 @@ impl Decision {
 		format!("{before}\n{}\n{gap}{after}", text.trim())
 	}
 
+	/// Whether `reply` says nothing yet: headings alone, and numbers left
+	/// blank to answer.
+	pub(crate) fn is_blank(reply: &str) -> bool {
+		reply.lines().all(|line| {
+			line.trim().is_empty()
+				|| line.starts_with('#')
+				|| numbered(line).is_some_and(|(_, text)| text.is_empty())
+		})
+	}
+
 	/// `reply` with a section `heading`, added at its end where it has none,
 	/// and where that section's body is.
 	fn open_section(reply: &str, heading: &str) -> (String, Range<usize>) {
@@ -380,7 +390,7 @@ impl OpenReview {
 
 	/// The draft as it is now, since an editor may hold it open too, a bare
 	/// reply where none is written.
-	fn read_draft(&self) -> Result<String> {
+	pub(crate) fn read_draft(&self) -> Result<String> {
 		let draft = self.draft();
 		match draft.exists() {
 			true => fs_ext::read_to_string(&draft)?.xok(),
@@ -594,6 +604,10 @@ mod test {
 			.xpect_eq(format!("{reply}\n## Approval\n\nmerge\n"));
 		Decision::write_answer(reply, 1, 'a', None)
 			.xpect_eq(format!("{reply}\n## {}\n\n1. a)\n", Decision::SECTION));
+		// nor does one end the section it is in
+		let reply = "# Reply\n\n## Approval\n\nmerge\n\n```md\n## Note\n```\n";
+		Decision::write_section(reply, OpenReview::APPROVAL, "merge")
+			.xpect_eq("# Reply\n\n## Approval\n\nmerge\n".to_string());
 	}
 
 	#[beet_core::test]
