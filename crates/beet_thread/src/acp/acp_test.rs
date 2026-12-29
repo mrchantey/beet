@@ -490,18 +490,49 @@ async fn a_cancel_ends_the_turn() {
 		.xpect_eq(StopReason::Cancelled);
 }
 
+/// An agent whose model is never reached: its turn begins and ends only by
+/// an interrupt.
+#[derive(Clone, Component)]
+#[require(Action<(), Outcome> = Action::new_async(Self::action))]
+struct Unreached;
+
+impl PostStreamer for Unreached {
+	fn provider_slug(&self) -> &str { "mock" }
+	fn model_slug(&self) -> &str { "unreached" }
+	fn stream_posts(
+		&self,
+		_caller: AsyncEntity,
+	) -> BoxedFuture<'_, Result<PostStream>> {
+		Box::pin(core::future::pending())
+	}
+}
+
 /// REGRESSION: a cancel interrupted the turn being taken alone, so the next
 /// agent of the sequence began, and the prompt ended between the two with it
-/// still writing.
+/// still writing. That turn may be interrupted before its model is reached, so
+/// it is the turns that are counted, never what the models were asked.
 #[beet_core::test]
 async fn a_cancel_stops_each_turn_the_prompt_begins() {
 	let (mut app, mut editor) = serve(RELAY).await;
+	let begun = Store::new(Vec::<Entity>::new());
+	app.world_mut()
+		.add_observer(move |ev: On<Add<AgentTurn>>| begun.push(ev.entity));
 	editor.initialize(&mut app, false);
 	let session = editor.new_session(&mut app);
 	let prompt = editor.prompt(&session, "think");
 	editor.pump_until(&mut app, "started thinking", |received| {
 		!updates(received).is_empty()
 	});
+	let second = app
+		.world_mut()
+		.query_filtered::<Entity, (With<MockPostStreamer>, Without<AgentTurn>)>(
+		)
+		.single(app.world())
+		.unwrap();
+	app.world_mut()
+		.entity_mut(second)
+		.remove::<(MockPostStreamer, Action<(), Outcome>)>()
+		.insert(Unreached);
 	editor.notify(
 		AGENT_METHOD_NAMES.session_cancel,
 		CancelNotification::new(session.clone()),
@@ -509,18 +540,18 @@ async fn a_cancel_stops_each_turn_the_prompt_begins() {
 	editor
 		.stop_reason(&mut app, prompt)
 		.xpect_eq(StopReason::Cancelled);
-	app.world_mut()
-		.query::<&AgentTurn>()
-		.iter(app.world())
-		.count()
-		.xpect_eq(0);
-	// nor does one begin after it: both agents took the turn that ended
-	app.world_mut()
-		.query::<&MockPostStreamer>()
-		.iter(app.world())
-		.map(MockPostStreamer::turns_begun)
-		.collect::<Vec<_>>()
-		.xpect_eq(vec![1, 1]);
+	// neither agent still writes, nor does a turn begin after the prompt's end
+	for _ in 0..10 {
+		app.world_mut()
+			.query::<&AgentTurn>()
+			.iter(app.world())
+			.count()
+			.xpect_eq(0);
+		app.update();
+	}
+	let begun = begun.get();
+	begun.len().xpect_eq(2);
+	begun[1].xpect_eq(second);
 }
 
 /// REGRESSION: a session loaded while it was open had two windows, and the
