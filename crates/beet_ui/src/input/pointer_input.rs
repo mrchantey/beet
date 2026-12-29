@@ -25,6 +25,7 @@ use bevy::input::mouse::MouseButtonInput;
 use bevy::input::mouse::MouseWheel;
 use bevy::math::IVec2;
 use bevy::math::Vec2;
+use bevy_window::CursorLeft;
 use bevy_window::CursorMoved;
 use bevy_window::WindowEvent;
 
@@ -71,6 +72,13 @@ impl PointerWriter<'_> {
 		};
 		self.events.write(button.into());
 		self.buttons.write(button);
+		self
+	}
+
+	/// The pointer left `surface`, a finger lifted off its glass, so it is
+	/// over nothing there.
+	pub fn left(&mut self, surface: Entity) -> &mut Self {
+		self.events.write(CursorLeft { window: surface }.into());
 		self
 	}
 

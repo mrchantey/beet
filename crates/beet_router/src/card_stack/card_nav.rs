@@ -11,7 +11,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-#[cfg(feature = "surface_input")]
+#[cfg(all(feature = "std", feature = "surface_input"))]
 use beet_ui::prelude::*;
 
 /// Marker opting a router into a stack of cards: its page routes, and the card
@@ -233,32 +233,32 @@ impl CardDeck {
 	}
 }
 
-#[cfg(feature = "surface_input")]
+#[cfg(all(feature = "std", feature = "surface_input"))]
 beet_ui::intent!(
 	/// Shows the previous card of the claimant's deck.
 	CardPrevious,
 	"card-previous"
 );
-#[cfg(feature = "surface_input")]
+#[cfg(all(feature = "std", feature = "surface_input"))]
 beet_ui::intent!(
 	/// Shows the next card of the claimant's deck.
 	CardNext,
 	"card-next"
 );
-#[cfg(feature = "surface_input")]
+#[cfg(all(feature = "std", feature = "surface_input"))]
 beet_ui::intent!(
 	/// Shows the first card of the claimant's deck.
 	CardFirst,
 	"card-first"
 );
-#[cfg(feature = "surface_input")]
+#[cfg(all(feature = "std", feature = "surface_input"))]
 beet_ui::intent!(
 	/// Shows the last card of the claimant's deck.
 	CardLast,
 	"card-last"
 );
 
-#[cfg(feature = "surface_input")]
+#[cfg(all(feature = "std", feature = "surface_input"))]
 impl CardNav {
 	/// The step `edge` asks for, `None` where its intent is none.
 	fn of(edge: &IntentEdge) -> Option<Self> {
@@ -296,7 +296,7 @@ impl CardNav {
 
 /// Observer: a [`CardDeck`] binds its keys in its own scope, so its pages
 /// alone read them and a plain router's keep scrolling.
-#[cfg(feature = "surface_input")]
+#[cfg(all(feature = "std", feature = "surface_input"))]
 pub(crate) fn bind_deck(ev: On<Add<CardDeck>>, mut commands: Commands) {
 	commands
 		.entity(ev.entity)
@@ -309,7 +309,7 @@ pub(crate) fn bind_deck(ev: On<Add<CardDeck>>, mut commands: Commands) {
 
 /// Observer: a card's intent steps the navigator of its claimant's surface
 /// through the deck it shows, clamped at the ends.
-#[cfg(feature = "surface_input")]
+#[cfg(all(feature = "std", feature = "surface_input"))]
 pub(crate) fn step_card(
 	ev: On<IntentEdge>,
 	surfaces: SurfaceQuery,

@@ -376,8 +376,8 @@ mod test {
 			.xpect_some();
 	}
 
-	/// A scene naming what the device does not hold is refused by name, the
-	/// scene it would replace still answering.
+	/// A scene naming or requiring what the device does not hold is refused by
+	/// name, the scene it would replace still answering.
 	#[beet_core::test(timeout_ms = 10000)]
 	async fn refuses_a_scene_outside_its_vocabulary() {
 		let mut world = server_world();
@@ -388,6 +388,10 @@ mod test {
 		for (scene, reason) in [
 			("<div><NoSuchWidget/></div>", "NoSuchWidget"),
 			("<div {NoSuchComponent}/>", "NoSuchComponent"),
+			(
+				r#"<div><RequireCfg cfg="feature:no_such_feature"/></div>"#,
+				"no_such_feature",
+			),
 			("<div", "invalid scene"),
 		] {
 			let response = world

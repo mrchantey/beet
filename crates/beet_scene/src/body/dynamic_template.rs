@@ -180,6 +180,21 @@ impl DynamicTemplate {
 		Unregistered::refuse(names)
 	}
 
+	/// An error naming what this binary lacks of every [`RequireCfg`] here,
+	/// `Ok` when each holds: asked before anything builds, as
+	/// [`refuse_unregistered`](Self::refuse_unregistered) is.
+	pub fn refuse_unmet(&self, world: &mut World) -> Result {
+		RequireCfg::assert_all(
+			world,
+			self.slots().filter_map(|slot| match slot {
+				ComponentSlot::Value(value) => {
+					value.try_downcast_ref::<RequireCfg>()
+				}
+				_ => None,
+			}),
+		)
+	}
+
 	/// The in-template [`Entity`] naming the entity at `position`, what a slot
 	/// holds to reference it. A position past the last names an entity outside
 	/// the template, which the build spawns empty.

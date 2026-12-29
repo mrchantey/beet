@@ -37,8 +37,8 @@ impl BeetSceneRoot {
 	///
 	/// ## Errors
 	/// Errors with the active scene left running when `media` does not read, or
-	/// names a tag or component this binary does not hold, naming each. A scene
-	/// that reads and then fails to build leaves none.
+	/// names a tag or component this binary does not hold, or has a
+	/// [`RequireCfg`] it does not satisfy, naming each. A scene that reads and then fails to build leaves none.
 	pub fn load(
 		world: &mut World,
 		media: &MediaBytes,
@@ -48,6 +48,7 @@ impl BeetSceneRoot {
 		// scene it replaces, which a device has no memory for
 		let template = TemplateLoader::new(world).read(media)?;
 		template.refuse_unregistered()?;
+		template.refuse_unmet(world)?;
 		BeetSceneRoot::despawn_all(world);
 
 		let mut loader = TemplateLoader::new(world);

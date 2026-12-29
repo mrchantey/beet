@@ -68,6 +68,14 @@ pub(crate) use protocol::*;
 mod quickjs_backend;
 #[cfg(feature = "quickjs")]
 pub(crate) use quickjs_backend::run_quickjs;
+#[cfg(feature = "quickjs")]
+mod quickjs_engine;
+#[cfg(feature = "quickjs")]
+pub(crate) use quickjs_engine::EngineGlobals;
+#[cfg(feature = "quickjs")]
+pub use quickjs_engine::SpareEngine;
+#[cfg(feature = "quickjs")]
+pub use quickjs_engine::SpareEnginePlugin;
 
 // The browser fallback, compiled only when the embedded engine is absent: a
 // worker in a sandboxed iframe borrows its isolation from the browser, so a

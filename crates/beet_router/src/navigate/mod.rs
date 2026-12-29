@@ -96,9 +96,9 @@ mod local_user;
 ))]
 pub(crate) use local_user::*;
 // what a terminal's server, a window's and a screen's boot alike
-#[cfg(feature = "surface_input")]
+#[cfg(all(feature = "std", feature = "surface_input"))]
 mod local_surface;
-#[cfg(feature = "surface_input")]
+#[cfg(all(feature = "std", feature = "surface_input"))]
 pub use local_surface::*;
 // std: a page in a window of its own, registered on every target so an entry
 // keeps its shape, booting only in a runtime that opens windows.

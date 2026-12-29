@@ -678,6 +678,8 @@ check-embedded:
 	check cargo check -p beet $bare_metal --features embedded,router_embedded,sockets,json
 	check cargo check -p beet $bare_metal --features embedded,bevy_color,scene,json,bsx,net,pixel
 	check cargo check -p beet $bare_metal --features embedded,bevy_color,scene,json,bsx,net,action,rand,router_embedded,scripting,ui,style,template,pixel
+	# the same under a finger
+	check cargo check -p beet $bare_metal --features embedded,bevy_color,scene,json,bsx,net,action,rand,router_embedded,scripting,ui,style,template,pixel,surface_input
 	check cargo check -p beet_net $bare_metal --features action
 	check cargo check -p beet_vector $bare_metal
 	check cargo check -p beet_vector $bare_metal --features ui

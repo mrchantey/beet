@@ -240,17 +240,29 @@ where
 				let config = config.clone();
 				let (send, recv) = OnceValue::oneshot();
 				world
-					.run_async_local(move |_| async move {
-						send.signal(
-							crate::scripting::run_quickjs(
-								&source,
-								&input,
-								&config,
-								bridge.as_ref(),
-								sink,
-							)
-							.await,
+					.with(move |world: &mut World| {
+						// taken where the task starts, so it never leaves
+						// this thread
+						let engine = SpareEngine::take(
+							world,
+							EngineGlobals::new(&config),
 						);
+						world.run_async_local(move |_| async move {
+							send.signal(match engine {
+								Ok(engine) => {
+									crate::scripting::run_quickjs(
+										engine,
+										&source,
+										&input,
+										&config,
+										bridge.as_ref(),
+										sink,
+									)
+									.await
+								}
+								Err(err) => Err(err),
+							});
+						});
 					})
 					.await;
 				recv.wait().await

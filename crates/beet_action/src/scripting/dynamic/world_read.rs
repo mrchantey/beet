@@ -33,12 +33,18 @@ impl WorldRead {
 		// `error_on_missing` so an absent field answers `undefined` rather than
 		// the seed a default policy would hand back, matching `get`.
 		let field = FieldRef::new(path).error_on_missing();
+		// cached, as every call of every script looks a record up
 		world
-			.with_state::<RecordQuery, _>(|mut docs| {
-				docs.field_value(subject, &field)
-			})
-			.ok()
+			.run_system_cached_with(Self::field_value, (subject, field))
+			.map_err(|err| bevyhow!("{err}"))?
 			.xok()
+	}
+
+	fn field_value(
+		In((subject, field)): In<(Entity, FieldRef)>,
+		mut docs: RecordQuery,
+	) -> Option<Value> {
+		docs.field_value(subject, &field).ok()
 	}
 
 	/// Serialize `ident` off `entity`, absent when the entity does not carry it.

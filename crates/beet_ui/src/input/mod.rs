@@ -12,6 +12,10 @@ mod control;
 pub use control::*;
 #[cfg(feature = "surface_input")]
 mod disclosure;
+#[cfg(feature = "surface_input")]
+mod finger;
+#[cfg(feature = "surface_input")]
+pub use finger::*;
 mod focus;
 pub use focus::*;
 mod follows_links;
