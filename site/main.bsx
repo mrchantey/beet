@@ -443,7 +443,7 @@ binary serves the records and the comments (`atproto`).
      `<CloudflareWorkerBlock>` names. Each binary rendering pages carries
      `static_player`, so the splash's players render wherever they are
      served -->
-<Package name="beet-site" version="0.0.9">
+<Package name="beet-site" version="0.0.20">
 	<Runtime name="beet-site" platform="browser" features=["web_ui", "quickjs", "player"]/>
 	<Runtime name="beet-sw" platform="browser" features=["web_sw", "static_player"]/>
 	<Runtime name="beet-thin" platform="thin-web"/>
