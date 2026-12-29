@@ -316,7 +316,7 @@ fn parse_state(state: &str) -> Result<ElementState> {
 		"dragged" => Ok(ElementState::Dragged),
 		"disabled" => Ok(ElementState::Disabled),
 		"selected" => Ok(ElementState::Selected),
-		"target-current" | "in-view" => Ok(ElementState::InView),
+		"target-current" => Ok(ElementState::TargetCurrent),
 		other => Ok(ElementState::Custom(other.into())),
 	}
 }

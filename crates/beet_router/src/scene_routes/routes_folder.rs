@@ -100,6 +100,14 @@ impl ServesDocuments for RoutesFolder {
 	}
 }
 
+/// Whether `document` is a page of its folder by its content alone, ie a
+/// patch, rather than one written as markup.
+pub(super) fn is_attachment(document: &FwdPath) -> bool {
+	!document
+		.extension()
+		.is_some_and(|ext| MARKUP_EXTENSIONS.contains(&ext))
+}
+
 impl RoutesFolder {
 	/// Serve the pages under `src`, a folder of the package.
 	pub fn new(src: impl Into<FwdPath>) -> Self {
@@ -192,10 +200,7 @@ impl RoutesFolder {
 						let order = world
 							.get::<RouteMeta>(route)
 							.and_then(|meta| meta.order);
-						let attachment =
-							!document.extension().is_some_and(|ext| {
-								MARKUP_EXTENSIONS.contains(&ext)
-							});
+						let attachment = is_attachment(&document);
 						gathered.entry(parent).or_default().push((
 							order,
 							attachment,
@@ -673,6 +678,14 @@ mod test {
 		// served away from the machine the patch was made on
 		world.insert_resource(LocalMachine(Some("elsewhere".into())));
 		let review = "plans/folders/reviews/1-review";
+		// a patch beside the change, told apart by its name
+		const HELD: &str = "\
+--- a/entry.bsx
++++ b/entry.bsx
+@@ -1 +1 @@
+-<the_old_entry/>
++<the_held_entry/>
+";
 		let patch = "\
 Repository: alpha
 Root: /runners/r1/repos/alpha
@@ -711,6 +724,7 @@ new file mode 100644
 					.into(),
 			),
 			(format!("{review}/changes.patch"), patch.into()),
+			(format!("{review}/held.patch"), HELD.into()),
 		];
 		let files = files
 			.iter()
@@ -735,6 +749,9 @@ new file mode 100644
 		(at("the stop") < at("the reply")).xpect_true();
 		(at("the reply") < at("the diff")).xpect_true();
 		(at("the diff") < at("the_new_module")).xpect_true();
+		(at("changes.patch</h2>") < at("the_new_module")).xpect_true();
+		(at("the_new_module") < at("held.patch</h2>")).xpect_true();
+		(at("held.patch</h2>") < at("the_held_entry")).xpect_true();
 		// both repositories, each file's section, the renamed one once
 		page.as_str()
 			.xpect_contains(">alpha<")

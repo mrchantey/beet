@@ -1716,23 +1716,6 @@ pub(super) mod test {
 		})
 	}
 
-	/// Whether `entity` is `target` or a `ChildOf`-descendant of it.
-	fn is_within(world: &World, mut entity: Entity, target: Entity) -> bool {
-		loop {
-			if entity == target {
-				return true;
-			}
-			match world
-				.get_entity(entity)
-				.ok()
-				.and_then(|e| e.get::<ChildOf>())
-			{
-				Some(child_of) => entity = child_of.parent(),
-				None => return false,
-			}
-		}
-	}
-
 	/// The first painted cell in `surface`'s front buffer owned by `target`'s
 	/// subtree, for aiming an SGR click at a rendered element.
 	pub(in crate::navigate) fn cell_of(
@@ -1755,7 +1738,9 @@ pub(super) mod test {
 		};
 		painted
 			.into_iter()
-			.find(|(_, entity)| is_within(app.world(), *entity, target))
+			.find(|(_, entity)| {
+				hierarchy_ext::is_within(app.world(), *entity, target)
+			})
 			.map(|(pos, _)| pos)
 	}
 

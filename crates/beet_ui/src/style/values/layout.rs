@@ -160,7 +160,7 @@ impl AsCssValue for Overflow {
 
 /// CSS `scroll-target-group`: whether the links inside a box are its scroll
 /// markers, so the one whose target is in view matches
-/// [`ElementState::InView`] (`:target-current`), as a table of contents marks
+/// [`ElementState::TargetCurrent`] (`:target-current`), as a table of contents marks
 /// the section being read.
 ///
 /// The browser tracks the target as the page scrolls; the terminal has no

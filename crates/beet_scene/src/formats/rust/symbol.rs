@@ -104,7 +104,7 @@ pub struct Symbol {
 pub struct SymbolOutline {
 	/// The document itself, a [`SymbolKind::Module`] holding every other.
 	pub root: OutlinedSymbol,
-	/// Whether part of the document could not be read.
+	/// Whether its parser met an error in it, what it could read still told.
 	pub has_errors: bool,
 }
 
@@ -136,7 +136,7 @@ impl Symbol {
 			.take_while(|line| !line.is_empty())
 			.collect::<Vec<_>>()
 			.join(" ")
-			.xmap(|text| unlinked(&text));
+			.xmap(|text| str_ext::unlinked(&text));
 		let sentence = paragraph
 			.char_indices()
 			.zip(paragraph.chars().skip(1))
@@ -177,45 +177,6 @@ impl Symbol {
 					&& !after.starts_with(is_word)
 			})
 	}
-}
-
-/// `text` with each link to a symbol or to no web page as its text, its
-/// target meaning nothing outside the docs it was written in.
-fn unlinked(text: &str) -> String {
-	let mut out = String::new();
-	let mut rest = text;
-	while let Some(open) = rest.find('[') {
-		out.push_str(&rest[..open]);
-		rest = &rest[open..];
-		let Some(close) = rest.find(']') else { break };
-		let (label, after) = (&rest[1..close], &rest[close + 1..]);
-		// what the label names, in brackets of either kind
-		let target = match after.chars().next() {
-			Some('(') => after.find(')'),
-			Some('[') => after.find(']'),
-			_ => None,
-		}
-		.map(|end| &after[..=end]);
-		let is_code =
-			label.len() > 2 && label.starts_with('`') && label.ends_with('`');
-		let is_local = target.is_some_and(|target| {
-			target.starts_with('(')
-				&& !target.starts_with("(http:")
-				&& !target.starts_with("(https:")
-		});
-		match is_code || is_local {
-			true => {
-				out.push_str(label);
-				rest = &after[target.map_or(0, str::len)..];
-			}
-			false => {
-				out.push('[');
-				rest = &rest[1..];
-			}
-		}
-	}
-	out.push_str(rest);
-	out
 }
 
 impl SymbolOutline {
