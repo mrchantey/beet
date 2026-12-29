@@ -9,14 +9,6 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use wasm_bindgen::JsCast;
 
-/// The attribute an element's keys are written as, each its modifiers then its
-/// key's code joined by `+`, separated by spaces, ie
-/// `data-key-intents="Alt+ArrowLeft Alt+KeyW"`.
-const KEY_INTENTS: &str = "data-key-intents";
-
-/// Each modifier a key event holds and the [`Control`] it is.
-const MODIFIERS: [&str; 4] = ["Control", "Alt", "Shift", "Super"];
-
 /// System: writes the keys of each element whose [`Claims`] moved, or which a
 /// claimant was just painted as.
 pub(super) fn sync_key_intents(
@@ -28,18 +20,13 @@ pub(super) fn sync_key_intents(
 	nodes: Query<&DomNode, Without<Claims>>,
 	controls: Query<&Control>,
 ) {
-	let own = [
-		TokenKey::of::<Activate>(),
-		TokenKey::of::<FocusNext>(),
-		TokenKey::of::<FocusPrevious>(),
-	];
 	let name = |control: Entity| {
 		controls.get(control).ok().map(|control| control.name())
 	};
 	for (node, claims) in claimed.iter() {
 		let keys = claims
 			.iter()
-			.filter(|claim| !own.contains(&claim.intent))
+			.filter(|claim| !KeyIntents::is_browsers(&claim.intent))
 			.filter_map(|claim| {
 				let held = claim
 					.held
@@ -49,7 +36,8 @@ pub(super) fn sync_key_intents(
 				let is_held = |modifier: &str| {
 					held.iter().any(|name| name.as_str() == modifier)
 				};
-				spell(is_held, name(claim.control)?.as_str()).xsome()
+				KeyIntents::spell(is_held, name(claim.control)?.as_str())
+					.xsome()
 			})
 			.collect::<Vec<_>>()
 			.join(" ");
@@ -66,30 +54,20 @@ fn write_keys(node: &DomNode, keys: &str) {
 		return;
 	};
 	match keys.is_empty() {
-		true => element.remove_attribute(KEY_INTENTS).ok(),
-		false => element.set_attribute(KEY_INTENTS, keys).ok(),
+		true => element.remove_attribute(KeyIntents::ATTRIBUTE).ok(),
+		false => element.set_attribute(KeyIntents::ATTRIBUTE, keys).ok(),
 	};
 }
 
-/// A key's code and the modifiers held with it, in one order.
-fn spell(is_held: impl Fn(&str) -> bool, code: &str) -> String {
-	MODIFIERS
-		.into_iter()
-		.filter(|modifier| is_held(modifier))
-		.chain([code])
-		.collect::<Vec<_>>()
-		.join("+")
-}
-
 /// The modifiers `key` holds.
-fn held_by(key: &web_sys::KeyboardEvent) -> Vec<&'static str> {
+pub(super) fn held_by(key: &web_sys::KeyboardEvent) -> Vec<&'static str> {
 	let held = [
 		key.ctrl_key(),
 		key.alt_key(),
 		key.shift_key(),
 		key.meta_key(),
 	];
-	MODIFIERS
+	KeyIntents::MODIFIERS
 		.into_iter()
 		.zip(held)
 		.filter_map(|(modifier, is_held)| is_held.then_some(modifier))
@@ -123,12 +101,15 @@ pub(super) fn key_claimant(ev: &web_sys::Event) -> Option<web_sys::Element> {
 	if is_bare && super::dom_input::owns_its_keys(&target) {
 		return None;
 	}
-	let keys = spell(|modifier| held.contains(&modifier), &control_of(key));
+	let keys = KeyIntents::spell(
+		|modifier| held.contains(&modifier),
+		&control_of(key),
+	);
 	// a code is a name, so one that would end the selector is no key's
 	if keys.contains(['"', '\\']) {
 		return None;
 	}
-	let claims = format!("[{KEY_INTENTS}~=\"{keys}\"]");
+	let claims = format!("[{}~=\"{keys}\"]", KeyIntents::ATTRIBUTE);
 	if let Some(around) = target.closest(&claims).ok().flatten() {
 		return Some(around);
 	}
@@ -195,6 +176,7 @@ mod test {
 	/// A page whose `<div>` claims `Alt+P`, counting each press of it, and its
 	/// host, the page on no surface yet.
 	fn peeling_page() -> (App, Entity, Entity) {
+		release_focus();
 		let mut app = dom_app();
 		app.install_types::<Peel>().init_resource::<Peeled>();
 		app.add_observer(|ev: On<IntentEdge>, mut peeled: ResMut<Peeled>| {
@@ -215,22 +197,8 @@ mod test {
 	/// Presses `code` with alt on the `<p>` in `target`, answering whether the
 	/// page took it from the browser.
 	fn press(target: &web_sys::Element, code: &str) -> bool {
-		let init = web_sys::KeyboardEventInit::new();
-		init.set_bubbles(true);
-		init.set_cancelable(true);
-		init.set_code(code);
-		init.set_alt_key(true);
-		let ev = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict(
-			"keydown", &init,
-		)
-		.unwrap();
-		target
-			.query_selector("p")
-			.unwrap()
-			.unwrap()
-			.dispatch_event(&ev)
-			.unwrap();
-		ev.default_prevented()
+		let line = target.query_selector("p").unwrap().unwrap();
+		!fire(&line, &alt_keydown(code))
 	}
 
 	/// A key a page claims is its intent wherever it is pressed, its default
@@ -242,12 +210,14 @@ mod test {
 		app.world_mut().entity_mut(page).insert(SurfaceRef(host));
 		let target = paint(&mut app, host);
 		app.update();
-		press(&target, "KeyP").xpect_true();
 		press(&target, "KeyQ").xpect_false();
+		press(&target, "KeyP").xpect_true();
 		app.update();
 		app.world().resource::<Peeled>().0.xpect_eq(1);
-		// released with it, so it is pressed again
+		// released with it, so it is pressed again, its turn come once the
+		// first is answered
 		press(&target, "KeyP").xpect_true();
+		app.update();
 		app.update();
 		app.world().resource::<Peeled>().0.xpect_eq(2);
 	}
@@ -270,7 +240,7 @@ mod test {
 			})
 			.run_if(run_once)
 			.after(DomRenderSet)
-			.before(DomInputSet),
+			.before(DomInputReadySet),
 		);
 		app.update();
 		press(&target, "KeyP").xpect_true();
@@ -305,7 +275,7 @@ mod test {
 		app.update();
 		press(&target, "ArrowRight").xpect_true();
 		press(&target, "ArrowRight").xpect_true();
-		// the document's focus is the world's a frame later
+		// the second waits for the first, and is answered as it was
 		app.update();
 		app.update();
 		target
@@ -315,5 +285,7 @@ mod test {
 			.text_content()
 			.unwrap()
 			.xpect_eq("notes");
+		// a key pressed at nothing is the first claimant's of the document
+		target.remove();
 	}
 }

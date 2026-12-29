@@ -12,8 +12,9 @@ use beet_scene::prelude::*;
 /// reaches the hosts those need, folded at compile into the package record's
 /// [`PageHosts`] and held there to the site's own [`AllowedHosts`]. Any other
 /// page, ie one a rust handler or template builds, one loading a url only known
-/// as it renders and one of a package compiled without them, may need any host
-/// the site declares, so it reaches them all.
+/// as it renders, one showing other pages of the site in panes and one of a
+/// package compiled without them, may need any host the site declares, so it
+/// reaches them all.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PagePolicy(AllowedHosts);
 
@@ -214,6 +215,8 @@ mod test {
 		),
 		("routes/bound.bsx", r#"<Instance document="Picture.bsx"/>"#),
 		("blog/post.bsx", "<p>a post</p>"),
+		#[cfg(feature = "workspace")]
+		("routes/desk.bsx", "<main><div {PanePage}/></main>"),
 	];
 
 	async fn policy(
@@ -246,7 +249,7 @@ mod test {
 
 	/// Each page is allowed what it shows alone, through what it instances, its
 	/// layout and its layout's rows, and every host of the site where a url is
-	/// only known as it renders.
+	/// only known as it renders or it shows the site's other pages.
 	#[beet_core::test]
 	async fn a_page_reaches_what_it_shows() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -261,6 +264,8 @@ mod test {
 			("plain", ""),
 			("bound", "https://a.example https://b.example"),
 			("blog/post", "https://b.example"),
+			#[cfg(feature = "workspace")]
+			("desk", "https://a.example https://b.example"),
 		] {
 			policy(&mut world, root, path)
 				.await

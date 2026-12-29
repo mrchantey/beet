@@ -6,7 +6,7 @@ found again on the next launch.
     beet --entry=packages/workspace --server=http  # in a browser
 
 It opens what its runtime mounts, so this entry, mounting no subject, opens the
-one page beside it. Another package names it and mounts its own:
+pages beside it. Another package names it and mounts its own:
 
     <Package name="desk">
     	<Dependency package="@beetmania.beet.org/workspace@0.1"/>

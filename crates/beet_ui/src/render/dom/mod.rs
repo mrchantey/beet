@@ -22,6 +22,8 @@
 //! terminal bridge emits, so the widgets never know which surface they are on.
 //! What the page queued before the world existed ([`PreBoot`]) is replayed
 //! through the same path once the mount has bound the nodes it targeted.
+//! A key pressed behind one the page took waits until that is answered, as a
+//! terminal's does (`key_turns.rs`).
 //!
 //! A [`View`](crate::prelude::View) is the one element painting more than its
 //! own nodes: its subject's cells, in a shadow root that takes its keys and
@@ -41,6 +43,7 @@ mod dom_scroll;
 mod dom_sync;
 #[cfg(all(feature = "views", feature = "style", feature = "surface_input"))]
 mod dom_view;
+mod key_turns;
 mod live_value;
 use dom_cell::*;
 pub use dom_input::*;
@@ -53,6 +56,7 @@ pub use dom_sync::*;
 	feature = "surface_input"
 ))]
 use dom_view::*;
+use key_turns::*;
 use live_value::*;
 /// Harness for the DOM sink tests.
 #[cfg(test)]

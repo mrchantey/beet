@@ -281,11 +281,26 @@ fn sync_classes(world: &mut World, entity: Entity) {
 	}
 }
 
+/// On an element painted past the page's sheet: its [`InlineTokens`], which no
+/// rule there says, are still to be set on it.
+#[cfg(feature = "style")]
+#[derive(Debug, Default, Clone, Copy, Component)]
+#[component(storage = "SparseSet", clone_behavior = Ignore)]
+pub(super) struct UnstyledNode;
+
 /// The [`InlineTokens`] changes since the last pass.
 #[cfg(feature = "style")]
 #[derive(SystemParam)]
 struct InlineTokenChanges<'w, 's> {
-	restyled: Query<'w, 's, Entity, (Changed<InlineTokens>, With<DomNode>)>,
+	restyled: Query<
+		'w,
+		's,
+		Entity,
+		(
+			With<DomNode>,
+			Or<(Changed<InlineTokens>, With<UnstyledNode>)>,
+		),
+	>,
 	unstyled: RemovedComponents<'w, 's, InlineTokens>,
 	rule_sets: Query<'w, 's, (), Changed<RuleSet>>,
 	css_map: Res<'w, CssTokenMap>,
@@ -333,6 +348,7 @@ fn sync_inline_tokens(
 		sync_classes(world, entity);
 	}
 	for entity in restyled {
+		world.entity_mut(entity).remove::<UnstyledNode>();
 		let Some(style) = css_style_of(world, entity) else {
 			continue;
 		};

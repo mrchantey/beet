@@ -141,7 +141,10 @@ impl Plugin for PageHostPlugin {
 		app.install_types::<(DomRenderPlugin, DomInputPlugin)>()
 			.add_systems(
 				PostUpdate,
-				(mount_dom_hosts.before(DomInputSet), dispatch_page_loads)
+				(
+					mount_dom_hosts.before(DomInputReadySet),
+					dispatch_page_loads,
+				)
 					.chain()
 					.after(DomRenderSet),
 			)

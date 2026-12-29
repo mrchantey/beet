@@ -38,6 +38,17 @@ pub struct ReplaceUrl {
 	pub url: Url,
 }
 
+/// The page something shows is at `url` now, changed elsewhere, ie on another
+/// surface showing it: nothing is loaded, and what the page reads of its url it
+/// reads again.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct UrlReplaced {
+	/// What shows the page.
+	pub entity: Entity,
+	/// The page's url now.
+	pub url: Url,
+}
+
 /// The links of a rendered tree and what follows each.
 #[derive(SystemParam)]
 pub struct LinkQuery<'w, 's> {
@@ -68,8 +79,7 @@ impl LinkQuery<'_, '_> {
 		let link = self.elements.get_as::<LinkView>(entity).ok()?;
 		link.element.attribute("href")?;
 		let url = Url::coerce(link.href);
-		(!url.is_external() && url.scheme() == &Scheme::None)
-			.then(|| page.join(url).to_string())
+		(!url.is_external()).then(|| page.join(url).to_string())
 	}
 
 	/// The [`resolved_href`](Self::resolved_href) of each link under `root`,

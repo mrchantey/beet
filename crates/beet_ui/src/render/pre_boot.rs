@@ -26,6 +26,9 @@ use wasm_bindgen::JsValue;
 ///   [`SERVED`](Self::SERVED), so adoption reads that too;
 /// - a key an element claims clicks it ([`KeyShortcuts`]), whatever answers
 ///   the click;
+/// - on a page booting at once, a key it claims an intent by
+///   ([`KeyIntents`](crate::prelude::KeyIntents)) is queued, with each pressed
+///   after it, since the first may move the focus the rest are typed at;
 /// - it decides when the wasm loads, the page's [`BootPolicy`]: at once, or
 ///   on the first click or toggle of an element marked
 ///   [`INTENT`](Self::INTENT), or focus of a cell a person may type in.
@@ -35,6 +38,12 @@ use wasm_bindgen::JsValue;
 /// All store logic stays in the world: the script queues events, nothing
 /// more.
 pub struct PreBoot;
+
+/// Marks a page booting its full runtime at once, beside the script that holds
+/// its events for it ([`PreBoot`]): the renderer writes the keys its elements
+/// claim for that script to judge by.
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub(crate) struct AwaitsRuntime;
 
 impl PreBoot {
 	/// The global the queue lives under until the world takes it.
@@ -93,6 +102,22 @@ impl PreBoot {
 		let keys = match shortcuts {
 			true => KEYS.as_str(),
 			false => "",
+		};
+		#[cfg(all(feature = "style", feature = "serde"))]
+		let keys = match boot {
+			BootPolicy::Immediate => {
+				static INTENTS: LazyLock<String> = LazyLock::new(|| {
+					format!(
+						"const KEY_INTENTS={:?},MODIFIERS={:?},OWNS={:?};\n{}\n",
+						KeyIntents::ATTRIBUTE,
+						KeyIntents::MODIFIERS,
+						KeyShortcuts::OWNS_KEYS,
+						js_ext::compact(include_str!("pre_boot_intents.js"))
+					)
+				});
+				format!("{keys}{}", *INTENTS)
+			}
+			_ => keys.to_string(),
 		};
 		let intent = match is_thin {
 			true => format!("[{}='']", Self::INTENT),

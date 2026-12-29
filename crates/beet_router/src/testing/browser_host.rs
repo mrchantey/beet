@@ -419,6 +419,21 @@ impl BrowserHost {
 		.await
 	}
 
+	/// Wait for the script expression `expr` to hold in the tab.
+	pub async fn wait_until(&self, expr: &str) {
+		let held = Self::poll_work(async || {
+			Ok(match self.evaluate(expr).await?.as_bool()? {
+				true => ControlFlow::Break(()),
+				false => ControlFlow::Continue(()),
+			})
+		})
+		.await;
+		if let Err(err) = held {
+			let shown = self.text().await;
+			panic!("`{expr}` never held: {err}\nthe page: {shown}");
+		}
+	}
+
 	/// Wait for the DOM host to paint `path`, returning the line it logged
 	/// with what it adopted (see `DomHost`); `each` samples the page while it
 	/// boots.

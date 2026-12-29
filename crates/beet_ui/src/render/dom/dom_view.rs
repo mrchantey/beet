@@ -50,14 +50,25 @@ pub(super) struct DomViewPlugin;
 
 impl Plugin for DomViewPlugin {
 	fn build(&self, app: &mut App) {
-		app.add_observer(blur_left_view)
+		app
 			// what a drag did to the view is there before the click ending it
 			.add_systems(First, drain_views.before(drain_dom_input))
 			.add_systems(
 				PostUpdate,
-				(paint_views, write_view_states, tell_views, offer_dom_sizes)
-					.chain()
-					.after(DomRenderSet),
+				(
+					(
+						paint_views,
+						write_view_states,
+						tell_views,
+						offer_dom_sizes,
+					)
+						.chain()
+						.after(DomRenderSet)
+						// a browser takes the focus from an element that gains
+						// a shadow tree to pass it on to
+						.before(DomInputReadySet),
+					blur_left_views.in_set(DomInputReadySet),
+				),
 			);
 	}
 }
@@ -886,6 +897,11 @@ fn drain_views(
 				}
 			}
 		}
+		// one no longer typed in, ie whose subject a key has ended, hears no
+		// key let go
+		if !nodes.told.is_typed_in.get() {
+			keys.write_batch(nodes.pressed.drain(..).map(released));
+		}
 	}
 }
 
@@ -1023,10 +1039,15 @@ fn offer_dom_sizes(
 	}
 }
 
-/// Observer: a view the world takes focus from, ie by [`LeaveView`], gives up
-/// the document's, the next step of it going on from there.
-fn blur_left_view(ev: On<Remove<Focus>>, views: Query<&DomView>) -> Result {
-	if let Ok(painted) = views.get(ev.entity) {
+/// System: a view the world took focus from, ie by [`LeaveView`], gives up the
+/// document's, the next step of it going on from there. Judged by where the frame
+/// leaves the focus: the document tells of each step it took since the last, and
+/// one that ends at the view has passed others on the way.
+fn blur_left_views(
+	mut left: RemovedComponents<Focus>,
+	views: Query<&DomView, Without<Focus>>,
+) -> Result {
+	for painted in left.read().filter_map(|view| views.get(view).ok()) {
 		painted.0.input.blur().map_jserr()?;
 	}
 	OK
@@ -1197,6 +1218,55 @@ mod test {
 			.xpect_true();
 	}
 
+	/// A view focused before it is painted is typed in once it is, and is one a
+	/// step of focus reaches.
+	#[beet_core::test(browser)]
+	async fn is_focused_ahead_of_its_paint() {
+		let mut page = Page::new("").await;
+		let surface = page.surface;
+		let key = Rkey::parse("echo").unwrap();
+		let view = page
+			.world()
+			.spawn((EchoView, View::new(key), ChildOf(surface)))
+			.id();
+		page.world().trigger(RequestFocus { entity: view });
+		// no waiting, which would have another test take the document's focus
+		page.app.update();
+		let host = html_element(page.world(), view);
+		host.tab_index().xpect_eq(0);
+		document_ext::document()
+			.active_element()
+			.unwrap()
+			.is_same_node(Some(&host))
+			.xpect_true();
+		host.shadow_root()
+			.unwrap()
+			.active_element()
+			.unwrap()
+			.matches(".input")
+			.unwrap()
+			.xpect_true();
+	}
+
+	/// A view the focus comes back to within one frame, having been elsewhere,
+	/// keeps it.
+	#[beet_core::test(browser)]
+	async fn keeps_the_focus_that_passed_another() {
+		let mut page = Page::new("").await;
+		let surface = page.surface;
+		let button = page
+			.world()
+			.spawn((Element::new("button"), ChildOf(surface)))
+			.id();
+		page.app.update();
+		page.take();
+		html_element(page.world(), button).focus().unwrap();
+		page.painted(".input").focus().unwrap();
+		page.app.update();
+		page.press("keydown", "a", "KeyA", false).xpect_false();
+		page.typed().xpect_eq("a");
+	}
+
 	/// Keys are the subject's while its view has the lease and the focus, the
 	/// browser acting on none, and the page's again as it is left, no modifier
 	/// held on.
@@ -1222,6 +1292,28 @@ mod test {
 		page.press("keydown", "c", "KeyC", false).xpect_false();
 		page.typed().xpect_eq("ac");
 		let surface = page.surface;
+		page.world()
+			.resource::<SurfaceModifiers>()
+			.held(surface)
+			.xpect_eq(Modifiers::empty());
+	}
+
+	/// The keys that end a subject are held no more once it is gone, though the
+	/// view hears none of them let go.
+	#[beet_core::test(browser)]
+	async fn holds_no_key_of_a_subject_that_ended() {
+		let mut page = Page::new("").await;
+		page.take();
+		page.press("keydown", "Control", "ControlLeft", true);
+		let surface = page.surface;
+		page.world()
+			.resource::<SurfaceModifiers>()
+			.held(surface)
+			.xpect_eq(Modifiers::CTRL);
+		let echo = page.echo;
+		page.world().entity_mut(echo).despawn();
+		page.app.update();
+		page.press("keyup", "Control", "ControlLeft", false);
 		page.world()
 			.resource::<SurfaceModifiers>()
 			.held(surface)

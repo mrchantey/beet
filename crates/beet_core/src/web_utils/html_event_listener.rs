@@ -68,29 +68,35 @@ struct HtmlEventListenerInner<T> {
 	pub name: &'static str,
 	pub target: EventTarget,
 	pub closure: Closure<dyn FnMut(T)>,
+	/// Whether it hears an event on its way down to the event's target.
+	pub capture: bool,
 }
 
 impl<T> HtmlEventListenerInner<T>
 where
 	T: 'static + FromWasmAbi,
 {
-	/// Subscribe `func` to `name` events on `target`.
+	/// Subscribe `func` to `name` events on `target`, on their way down to
+	/// what they are of where `capture`.
 	fn subscribe(
 		name: &'static str,
 		target: EventTarget,
+		capture: bool,
 		func: impl 'static + FnMut(T),
 	) -> Self {
 		let closure = Closure::wrap(Box::new(func) as Box<dyn FnMut(T)>);
 		target
-			.add_event_listener_with_callback(
+			.add_event_listener_with_callback_and_bool(
 				name,
 				closure.as_ref().unchecked_ref(),
+				capture,
 			)
 			.unwrap();
 		Self {
 			name,
 			target,
 			closure,
+			capture,
 		}
 	}
 }
@@ -118,6 +124,24 @@ where
 			_subscription: HtmlEventListenerInner::subscribe(
 				name,
 				target.into(),
+				false,
+				func,
+			),
+		}
+	}
+
+	/// Run `func` on each `name` event in `target` before what the event is of
+	/// hears it, so stopping one keeps it from everything within.
+	pub fn new_capture(
+		name: &'static str,
+		target: impl Into<EventTarget>,
+		func: impl 'static + FnMut(T),
+	) -> Self {
+		Self {
+			_subscription: HtmlEventListenerInner::subscribe(
+				name,
+				target.into(),
+				true,
 				func,
 			),
 		}
@@ -129,7 +153,11 @@ impl<T> Drop for HtmlEventListenerInner<T> {
 		let closure: &Function = self.closure.as_ref().unchecked_ref();
 		let _ = self
 			.target
-			.remove_event_listener_with_callback(self.name, closure);
+			.remove_event_listener_with_callback_and_bool(
+				self.name,
+				closure,
+				self.capture,
+			);
 	}
 }
 
@@ -198,6 +226,7 @@ where
 		self.listeners.push(HtmlEventListenerInner::subscribe(
 			name,
 			target.into(),
+			false,
 			move |value: T| {
 				// Ignore send errors if receiver was dropped.
 				if filter(&value) {

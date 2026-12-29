@@ -300,7 +300,7 @@ web_extension_test = ["web_extension", "beet/testing"]
 web_ui = ["web_page", "scripting", "beet/compile"]
 # `web_ui` holding a workspace's test subjects, what `just
 # test-workspace-browser` boots.
-web_workspace_test = ["web_ui", "workspace", "beet/testing"]
+web_workspace_test = ["web_ui", "workspace", "beet/surface_input", "beet/testing"]
 # `beet-thread.wasm`, the smallest runtime showing a thread its server holds
 # (`<TabWindow>`): `web_min` with a thread's records, its view and its composer,
 # and no model provider, agent protocol or store of threads.

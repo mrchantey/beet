@@ -34,19 +34,28 @@ use bevy::reflect::CreateTypeData;
 /// need a host in one instance and none in another.
 pub trait ReachesHosts: FromReflect {
 	/// The hosts this value fetches from.
-	fn hosts(&self) -> AllowedHosts;
+	fn hosts(&self) -> ReachedHosts;
+}
+
+/// The hosts a [`ReachesHosts`] fetches from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReachedHosts {
+	/// These alone.
+	Named(AllowedHosts),
+	/// Whichever its site allows, ie what shows other pages of the site.
+	Any,
 }
 
 /// The type data of [`ReachesHosts`], read by the compiler's hoist.
 #[derive(Debug, Clone, Copy)]
 pub struct ReflectReachesHosts {
-	hosts: fn(&dyn PartialReflect) -> Option<AllowedHosts>,
+	hosts: fn(&dyn PartialReflect) -> Option<ReachedHosts>,
 }
 
 impl ReflectReachesHosts {
 	/// The hosts `value`, one of the type, fetches from, `None` where it does
 	/// not read as one.
-	pub fn hosts(&self, value: &dyn PartialReflect) -> Option<AllowedHosts> {
+	pub fn hosts(&self, value: &dyn PartialReflect) -> Option<ReachedHosts> {
 		(self.hosts)(value)
 	}
 }
@@ -202,8 +211,9 @@ pub struct DocumentHosts {
 	/// Each host once, by the first that needs it.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub needs: Vec<HostNeed>,
-	/// Whether an element loads a url only known as the page renders, ie a
-	/// bound `<img src>`, so the page may need any host its site allows.
+	/// Whether the page may need any host its site allows: an element loads a
+	/// url only known as the page renders, ie a bound `<img src>`, or a type
+	/// reaches [any](ReachedHosts::Any).
 	#[serde(default)]
 	pub is_open: bool,
 }
@@ -219,6 +229,14 @@ impl DocumentHosts {
 				host: host.clone(),
 				needed_by: needed_by.into(),
 			});
+		}
+	}
+
+	/// Add what a type reaches, `needed_by` naming it.
+	pub fn insert_reached(&mut self, reached: &ReachedHosts, needed_by: &str) {
+		match reached {
+			ReachedHosts::Named(hosts) => self.insert(hosts, needed_by),
+			ReachedHosts::Any => self.is_open = true,
 		}
 	}
 

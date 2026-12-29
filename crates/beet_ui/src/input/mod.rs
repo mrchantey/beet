@@ -26,6 +26,10 @@ mod input_route;
 pub use input_route::DriverInputSet;
 #[cfg(feature = "keyboard")]
 pub(crate) use input_route::*;
+#[cfg(all(feature = "style", feature = "serde"))]
+mod key_intents;
+#[cfg(all(feature = "style", feature = "serde"))]
+pub use key_intents::*;
 mod key_shortcuts;
 pub use key_shortcuts::*;
 #[cfg(feature = "keyboard")]

@@ -47,6 +47,15 @@ pub(super) fn container() -> web_sys::Element {
 	div.into()
 }
 
+/// Leaves nothing focused: the tests share one document, and a key waiting its
+/// turn is pressed at whatever another left focused in it.
+pub(super) fn release_focus() {
+	document_ext::document()
+		.active_element()
+		.and_then(|focused| focused.dyn_into::<web_sys::HtmlElement>().ok())
+		.map(|focused| focused.blur().unwrap());
+}
+
 /// Paint `host` into a fresh container and run a frame, returning the
 /// container.
 pub(super) fn paint(app: &mut App, host: Entity) -> web_sys::Element {
@@ -136,6 +145,18 @@ pub(super) fn ctrl_keydown(key: &str, shift: bool) -> web_sys::Event {
 	init.set_key(key);
 	init.set_ctrl_key(true);
 	init.set_shift_key(shift);
+	init.set_bubbles(true);
+	init.set_cancelable(true);
+	web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)
+		.unwrap()
+		.into()
+}
+
+/// A bubbling, cancellable `keydown` of the key at `code` with alt held.
+pub(super) fn alt_keydown(code: &str) -> web_sys::Event {
+	let init = web_sys::KeyboardEventInit::new();
+	init.set_code(code);
+	init.set_alt_key(true);
 	init.set_bubbles(true);
 	init.set_cancelable(true);
 	web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)

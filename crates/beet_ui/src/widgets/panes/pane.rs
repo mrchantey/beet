@@ -38,10 +38,10 @@ impl NeedsRuntime for Panes {}
 	NoTextEntry,
 )]
 pub struct Pane {
-	/// What it is called while it has shown no page, ie one showing the children
-	/// its document wrote. A page it shows gives it its own.
+	/// What one showing the children its document wrote is called. A page it
+	/// shows is called by its own entry, see [`Pane::title`].
 	#[reflect(default)]
-	pub title: SmolStr,
+	pub own_title: SmolStr,
 	/// The pages it has shown and which it is on, each [`PaneOp::Back`] and
 	/// [`PaneOp::Forward`] stepping through them.
 	#[reflect(default)]
@@ -76,7 +76,7 @@ impl ElementAttributes for Pane {
 impl Default for Pane {
 	fn default() -> Self {
 		Self {
-			title: default(),
+			own_title: default(),
 			history: default(),
 			column: 0,
 			row: 0,
@@ -93,13 +93,13 @@ impl Pane {
 	/// The least of its row or its column a pane is resized to.
 	pub const MIN_FRACTION: f32 = 0.1;
 
-	/// What it is called: the page it shows, else its own
-	/// [`title`](Self::title).
-	pub fn label(&self) -> &SmolStr {
+	/// What it is called: the page it shows, else its
+	/// [`own_title`](Self::own_title).
+	pub fn title(&self) -> &SmolStr {
 		self.history
 			.current()
 			.map(|entry| &entry.title)
-			.unwrap_or(&self.title)
+			.unwrap_or(&self.own_title)
 	}
 
 	/// The url of the page it shows, `None` for one showing the children its
@@ -161,7 +161,7 @@ pub(super) fn focus_panes(
 	>,
 	views: Query<Option<&SubjectRef>, With<View>>,
 	panes: Query<&Pane>,
-	pages: Query<&FollowsLinks>,
+	pages: Query<&ShownEntry>,
 	tree: RenderTreeQuery,
 	mut leases: LeaseQuery,
 	mut commands: Commands,
@@ -170,12 +170,12 @@ pub(super) fn focus_panes(
 		let content = tree.iter_descendants_inclusive(pane).collect::<Vec<_>>();
 		let page = content
 			.iter()
-			.find_map(|entity| Some((*entity, &pages.get(*entity).ok()?.page)));
+			.find_map(|entity| Some((*entity, pages.get(*entity).ok()?.0)));
 		// it may still show the page its history has left
 		let entry =
 			panes.get(pane).ok().and_then(|pane| pane.history.current());
 		let is_left = match (page, entry) {
-			(Some((_, shown)), Some(entry)) => *shown != entry.url(),
+			(Some((_, shown)), Some(entry)) => shown != entry.id,
 			_ => false,
 		};
 		if is_left || content.iter().any(|entity| loading.contains(*entity)) {

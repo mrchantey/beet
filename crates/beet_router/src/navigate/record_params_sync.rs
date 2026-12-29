@@ -26,7 +26,8 @@ use bevy::ecs::system::SystemParam;
 ///   Arriving writes nothing, so a url keeps its spelling until its user
 ///   edits. A page shown in an element of its own ([`FollowsLinks`]), ie a
 ///   pane's, has a url of its own there ([`ReplaceUrl`]), its surface's left
-///   as it is.
+///   as it is. That url changed elsewhere ([`UrlReplaced`]) is laid over the
+///   record again.
 /// - **A url too long**, past [`RecordParams::MAX_URL_LENGTH`] counted whole, or
 ///   a history write the tab refuses, leaves the last url written and marks
 ///   the record [`RecordParamsStale`] until the state fits again.
@@ -41,6 +42,7 @@ impl Plugin for RecordParamsPlugin {
 		app.add_observer(capture_request::<RecordParams>)
 			.add_observer(capture_request::<RecordRows>)
 			.add_observer(share)
+			.add_observer(read_replaced)
 			.add_systems(PostUpdate, (follow_records, write_urls).chain());
 	}
 }
@@ -66,10 +68,10 @@ struct RecordParamsWritten {
 #[derive(Debug, Default, Clone, Copy, Component)]
 struct RecordParamsUnshown;
 
-/// The url a page's holder ([`PageUrlQuery`]) is to show next, written once its
-/// interval has passed, and the records whose edits it carries.
+/// The url a page's holder ([`PageUrlQuery`]) is to show next, written once a
+/// surface's interval has passed and at once by what [`FollowsLinks`], and the
+/// records whose edits it carries.
 #[derive(Debug, Clone, Component)]
-#[require(UrlWrites)]
 struct PendingUrl {
 	/// The url it is written in place of.
 	replaces: Url,
@@ -119,11 +121,11 @@ impl PageUrlQuery<'_, '_> {
 	}
 }
 
-/// A holder's url writes, one per [`RecordParamsPlugin::WRITE_INTERVAL`].
+/// A surface's url writes, one per [`RecordParamsPlugin::WRITE_INTERVAL`].
 #[derive(Debug, Clone, Deref, DerefMut, Component)]
-struct UrlWrites(Throttle);
+pub(super) struct SurfaceUrlWrites(Throttle);
 
-impl Default for UrlWrites {
+impl Default for SurfaceUrlWrites {
 	fn default() -> Self {
 		Self(Throttle::new(RecordParamsPlugin::WRITE_INTERVAL))
 	}
@@ -301,18 +303,16 @@ fn write_urls(
 		&PendingUrl,
 		Option<&FollowsLinks>,
 		Option<&mut Navigator>,
-		&mut UrlWrites,
+		Option<&mut SurfaceUrlWrites>,
 		Has<DomHost>,
 	)>,
 	mut commands: Commands,
 ) {
 	let now = Instant::now();
-	for (holder, next, follows, navigator, mut writes, tab) in
-		pending.iter_mut()
-	{
+	for (holder, next, follows, navigator, writes, tab) in pending.iter_mut() {
 		// the interval is a surface's, whose history a browser throttles, where
 		// what follows its own links keeps its url in a record
-		if follows.is_none() && !writes.try_pass(now) {
+		if writes.is_some_and(|mut writes| !writes.try_pass(now)) {
 			continue;
 		}
 		commands.entity(holder).remove::<PendingUrl>();
@@ -351,6 +351,66 @@ fn write_urls(
 			});
 		}
 	}
+}
+
+/// Observer: lay the url of a page changed elsewhere over each record it carries,
+/// as arriving at it does, and open the row it selects.
+fn read_replaced(
+	ev: On<UrlReplaced>,
+	mut records: Query<(
+		Entity,
+		&mut RecordParams,
+		&mut Record,
+		&RecordParamsBinding,
+		Option<&ChildOf>,
+	)>,
+	rows: Query<&RecordRow>,
+	children: Query<&Children>,
+	urls: PageUrlQuery,
+	registry: Res<AppTypeRegistry>,
+	mut commands: Commands,
+) -> Result {
+	let types = registry.read();
+	let resolver = SchemaResolver::default().with_types(&types);
+	for (entity, mut record_params, mut record, binding, parent) in
+		records.iter_mut()
+	{
+		if urls.get(entity).map(|(holder, _)| holder) != Some(ev.entity) {
+			continue;
+		}
+		record_params.set_request(Some(ev.url.params().clone()));
+		// another row was opened, whose own record this one is not
+		if let Some(selected) = record_params
+			.selection()?
+			.filter(|key| binding.selected.as_deref() != Some(key.as_str()))
+		{
+			let row = parent
+				.and_then(|parent| children.get(parent.parent()).ok())
+				.into_iter()
+				.flat_map(|children| children.iter())
+				.find(|row| {
+					rows.get(*row)
+						.is_ok_and(|row| row.name.as_str() == selected.as_str())
+				});
+			if let Some(entity) = row {
+				commands.trigger(OpenRecord { entity });
+				continue;
+			}
+		}
+		let value = record_params.resolve(
+			resolver,
+			&binding.schema,
+			binding.base.clone(),
+		)?;
+		commands.entity(entity).insert(RecordParamsWritten {
+			value: value.clone(),
+			base: binding.base.clone(),
+		});
+		if record.value != value {
+			record.value = value;
+		}
+	}
+	OK
 }
 
 /// Observer: answer a [`ShareUrl`] with the share link of the `RecordParams`

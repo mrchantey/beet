@@ -333,12 +333,26 @@ impl Url {
 	/// being silently rooted.
 	pub fn is_rooted(&self) -> bool { self.root }
 
-	/// Whether this url points to another origin, ie it carries an authority.
+	/// The url `text` names from the root, rooted however it is written, ie a
+	/// route of a runtime.
 	///
-	/// A bare path (`/about`, `next`) is internal; `https://other.example/x` is
-	/// external. The classification a link handler uses to decide whether to
-	/// navigate in-world or leave it.
-	pub fn is_external(&self) -> bool { self.authority.is_some() }
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// Url::from_root("docs/intro?tab=2").to_string().xpect_eq("/docs/intro?tab=2");
+	/// ```
+	pub fn from_root(text: impl AsRef<str>) -> Self {
+		Self::coerce(text).with_rooted(true)
+	}
+
+	/// Whether this url leads out of the runtime it is written in, ie it
+	/// carries an authority or a scheme.
+	///
+	/// A bare path (`/about`, `next`) is internal; `https://other.example/x`
+	/// and `mailto:ada@example.org` are external. The classification a link
+	/// handler uses to decide whether to navigate in-world or leave it.
+	pub fn is_external(&self) -> bool {
+		self.authority.is_some() || self.scheme != Scheme::None
+	}
 
 	/// Set whether the path is rooted.
 	pub fn with_rooted(mut self, root: bool) -> Self {
@@ -1407,6 +1421,22 @@ mod test {
 			.authority()
 			.unwrap()
 			.xpect_eq("settings");
+	}
+
+	/// A url leads out of its runtime by naming a host or a scheme.
+	#[crate::test]
+	fn classifies_what_leads_out() {
+		for (url, is_external) in [
+			("https://example.org/a", true),
+			("mailto:ada@example.org", true),
+			("tel:+61255501234", true),
+			("/about", false),
+			("./next", false),
+			("?page=2", false),
+			("#sowing", false),
+		] {
+			(url, Url::coerce(url).is_external()).xpect_eq((url, is_external));
+		}
 	}
 
 	/// The three entry points, by what each promises.

@@ -11,9 +11,9 @@ use bevy::input::keyboard::KeyCode;
 /// Two views and a page's own words, a column each, filling the surface.
 const DESK: &str = r#"
 <Panes id="desk" bx:token:height=ViewportHeight(100.0)>
-	<Pane title="echo"><PaneTabs/><PaneBody><EchoView {View{subject:"echo"}}/></PaneBody></Pane>
-	<Pane title="pattern" column=1><PaneTabs/><PaneBody><PatternView aria-label="pattern" {View{subject:"pattern"}}>gone</PatternView></PaneBody></Pane>
-	<Pane title="notes" column=2><PaneTabs/><PaneBody><p>words</p></PaneBody></Pane>
+	<Pane own_title="echo"><PaneTabs/><PaneBody><EchoView {View{subject:"echo"}}/></PaneBody></Pane>
+	<Pane own_title="pattern" column=1><PaneTabs/><PaneBody><PatternView aria-label="pattern" {View{subject:"pattern"}}>gone</PatternView></PaneBody></Pane>
+	<Pane own_title="notes" column=2><PaneTabs/><PaneBody><p>words</p></PaneBody></Pane>
 </Panes>
 "#;
 
@@ -29,7 +29,7 @@ fn pane(desk: &mut Desk, surface: Entity, title: &str) -> Entity {
 				panes
 					.iter()
 					.find(|(entity, pane)| {
-						pane.title == title
+						pane.title() == title
 							&& surfaces.matches(*entity, surface)
 					})
 					.map(|(entity, _)| entity)
@@ -48,7 +48,7 @@ fn arrangement(desk: &mut Desk, surface: Entity) -> String {
 			|(panes, current)| {
 				let container = panes.container_of(any).unwrap();
 				let title = |pane: Entity| {
-					let title = &panes.get(pane).unwrap().title;
+					let title = panes.get(pane).unwrap().title();
 					match current.contains(pane) {
 						true => format!("*{title}"),
 						false => title.to_string(),
@@ -240,8 +240,8 @@ fn shows_the_tab_pressed() {
 		host,
 		r#"
 <Panes bx:token:height=ViewportHeight(100.0)>
-	<Pane title="first" tabbed=true shown=true><PaneTabs/><PaneBody><p>one</p></PaneBody></Pane>
-	<Pane title="second" row=1 tabbed=true><PaneTabs/><PaneBody><p>two</p></PaneBody></Pane>
+	<Pane own_title="first" tabbed=true shown=true><PaneTabs/><PaneBody><p>one</p></PaneBody></Pane>
+	<Pane own_title="second" row=1 tabbed=true><PaneTabs/><PaneBody><p>two</p></PaneBody></Pane>
 </Panes>"#,
 	);
 	desk.host
@@ -282,13 +282,13 @@ fn acts_from_the_page_around_its_panes() {
 	<ClosedPanes/>
 	<Panes bx:token:height=ViewportHeight(50.0)>
 		<Entity>
-			<Pane title="echo">
+			<Pane own_title="echo">
 				<PaneTabs/><WithoutSubject>ended</WithoutSubject>
 				<PaneBody><EchoView {View{subject:"echo"}}/></PaneBody>
 			</Pane>
 		</Entity>
 		<Entity>
-			<Pane title="pattern" column=1>
+			<Pane own_title="pattern" column=1>
 				<PaneTabs/><WithoutSubject>ended</WithoutSubject>
 				<PaneBody><PatternView {View{subject:"pattern"}}/></PaneBody>
 			</Pane>
@@ -341,7 +341,7 @@ fn a_pane_alone_is_reached_by_an_arrow() {
 <div>
 	<nav {PaneMenu}><button>open</button></nav>
 	<Panes bx:token:height=ViewportHeight(50.0)>
-		<Pane title="echo"><PaneBody><EchoView {View{subject:"echo"}}/></PaneBody></Pane>
+		<Pane own_title="echo"><PaneBody><EchoView {View{subject:"echo"}}/></PaneBody></Pane>
 	</Panes>
 </div>"#,
 	);
@@ -367,8 +367,8 @@ fn a_pane_keeps_its_user_as_its_subject_goes() {
 		host,
 		r#"
 <Panes bx:token:height=ViewportHeight(100.0)>
-	<Pane title="pattern"><PaneBody><PatternView {View{subject:"pattern"}}/></PaneBody></Pane>
-	<Pane title="echo" column=1>
+	<Pane own_title="pattern"><PaneBody><PatternView {View{subject:"pattern"}}/></PaneBody></Pane>
+	<Pane own_title="echo" column=1>
 		<PaneBody><EchoView {View{subject:"echo"}}/></PaneBody>
 		<WithoutSubject><button>another</button></WithoutSubject>
 	</Pane>
@@ -400,7 +400,7 @@ fn sessions_of_one_server_keep_their_own_panes() {
 	const MENU: &str = r#"
 <div>
 	<nav {PaneMenu}><button>open</button></nav>
-	<Panes><Pane title="notes"><PaneBody><p>words</p></PaneBody></Pane></Panes>
+	<Panes><Pane own_title="notes"><PaneBody><p>words</p></PaneBody></Pane></Panes>
 </div>"#;
 	let mut desk = Desk::new();
 	let server = desk.world().spawn_empty().id();
@@ -478,14 +478,8 @@ fn keeps_what_has_a_subject_behind() {
 	let notes = pane(&mut desk, host, "notes");
 	let container = desk.world().get::<ChildOf>(notes).unwrap().parent();
 	let panes = ["pages/echo", "pages/nobody"].map(|page| {
-		let mut history = History::new(PaneEntry {
-			page: page.into(),
-			..default()
-		});
-		history.push(PaneEntry {
-			page: "notes".into(),
-			..default()
-		});
+		let mut history = History::new(PaneEntry::new(page, ""));
+		history.push(PaneEntry::new("notes", ""));
 		desk.world()
 			.spawn((ChildOf(container), Pane {
 				column: 3,
@@ -522,9 +516,8 @@ fn keeps_what_closes_while_loading() {
 			.spawn((ChildOf(container), Pane {
 				column: 3,
 				history: History::new(PaneEntry {
-					page: "clock/3l".into(),
-					title: "opened".into(),
 					opener: opener.map(SmolStr::from),
+					..PaneEntry::new("clock/3l", "opened")
 				}),
 				..default()
 			}))
@@ -563,7 +556,7 @@ fn a_pane_opened_takes_a_private_subjects_lease() {
 			let pane = world
 				.query::<(Entity, &Pane)>()
 				.iter(world)
-				.find(|(_, pane)| pane.title == "echo")
+				.find(|(_, pane)| pane.title() == "echo")
 				.unwrap()
 				.0;
 			world.entity_mut(pane).insert(FocusPane);

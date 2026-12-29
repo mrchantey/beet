@@ -22,7 +22,8 @@ use beet_ui::prelude::*;
 #[reflect(Component, Default, ElementAttributes, NeedsRuntime)]
 #[require(Element = Element::new("div"))]
 pub struct PageInstance {
-	/// The route, its path below the router's root, `None` for nothing.
+	/// The url of the page from the router's root, ie a route with the params
+	/// the page reads there, `None` for nothing.
 	#[reflect(default)]
 	pub route: Option<SmolStr>,
 }
@@ -99,7 +100,7 @@ impl PageInstance {
 			(None, _) => Self::land(world, entity, &ask, Vec::new(), None),
 			// a page rendered once links to it
 			(Some(route), None) => {
-				let href = Url::coerce(&route).with_rooted(true).to_string();
+				let href = Url::from_root(&route).to_string();
 				let link = world
 					.spawn_template(rsx! { <a href=href>{route}</a> })?
 					.id();
@@ -196,8 +197,17 @@ impl PageInstance {
 		surface: Entity,
 		route: &str,
 	) -> Result<(Vec<Entity>, Entity)> {
-		let mut request = Request::get(Url::coerce(route).with_rooted(true));
+		let mut request = Request::get(Url::from_root(route));
 		LiveSurface::insert(&mut request, surface);
+		// its urls are the surface's own site's, as a page gone to there says
+		if let Some(mount) = instance
+			.with_state::<MountQuery, _>(|entity, mounts| {
+				mounts.of(entity).cloned()
+			})
+			.await?
+		{
+			mount.mark(request.request_parts_mut());
+		}
 		let node =
 			LivePage::find_served_route(instance, request.path().clone())
 				.await?

@@ -168,14 +168,15 @@ impl PageLoader {
 	#[cfg(feature = "template")]
 	pub fn into_snippet(self, boot: BootPolicy) -> Snippet {
 		use crate::prelude::*;
+		let awaits = (boot == BootPolicy::Immediate).then_some(AwaitsRuntime);
 		let scripts = self
 			.scripts(boot, false, false)
 			.into_iter()
 			.map(|script| match script.r#type {
-				Some(r#type) => {
-					rsx! { <script type=r#type>{script.text}</script> }
-				}
-				None => rsx! { <script>{script.text}</script> },
+				Some(r#type) => rsx! {
+					<script {awaits} type=r#type>{script.text}</script>
+				},
+				None => rsx! { <script {awaits}>{script.text}</script> },
 			})
 			.collect::<Vec<_>>();
 		rsx! { {scripts} }
