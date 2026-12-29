@@ -641,7 +641,6 @@ mod test {
 			.xpect_contains("Which word?")
 			.xpect_contains("○ b)")
 			.xpect_contains("Approve and submit")
-			.xnot()
 			.xpect_contains("Submit without approving");
 
 		// the same window as a page, the list and the decisions the server's

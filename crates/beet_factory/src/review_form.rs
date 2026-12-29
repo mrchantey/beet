@@ -288,7 +288,7 @@ impl Answer {
 				(None, Some(note)) => {
 					review.write_section(OpenReview::NOTE, note)?;
 				}
-				_ if !review.draft().exists() => {
+				_ if Decision::is_blank(&review.read_draft()?) => {
 					return Err(HttpError::bad_request(
 						"nothing is answered and no note is written, so there is no reply to submit",
 					)
@@ -794,20 +794,33 @@ mod test {
 
 	/// REGRESSION: a note submitted without approving was dropped from the
 	/// reply. It is kept whole, the approval left unwritten, with no decision
-	/// answered either.
+	/// answered either, and a reply saying nothing is refused.
 	#[beet_core::test]
 	async fn a_note_is_kept_without_approval() {
 		let (_temp, factory) = factory();
 		let (mut world, root) = serve(&factory).await;
-		// nothing said is no reply
-		post(
-			&mut world,
-			root,
-			"plan=chat&review=1-words&note=+&submit_reply=true",
-		)
-		.await
-		.status()
-		.xpect_eq(StatusCode::BAD_REQUEST);
+		// nothing said is no reply, nor is a draft left blank
+		for template in [
+			None,
+			Some("# Reply\n\n## Decisions\n\n1.\n2. \n\n## Approval\n"),
+		] {
+			if let Some(template) = template {
+				fs_ext::write(
+					factory
+						.join("plans/started/chat/reviews/1-words/2-draft.md"),
+					template,
+				)
+				.unwrap();
+			}
+			post(
+				&mut world,
+				root,
+				"plan=chat&review=1-words&note=+&submit_reply=true",
+			)
+			.await
+			.status()
+			.xpect_eq(StatusCode::BAD_REQUEST);
+		}
 		post(
 			&mut world,
 			root,
@@ -823,7 +836,7 @@ mod test {
 			.as_str()
 			.xpect_contains("## Note\n\nnot yet,\nthe word is wrong\n")
 			.xnot()
-			.xpect_contains("## Approval");
+			.xpect_contains("merge");
 	}
 
 	/// The page writes the reply of the open review alone: another plan, a

@@ -206,9 +206,9 @@ impl<'a> SourceCrates<'a> {
 	}
 
 	/// Each `mod <name>;` in the files that may declare a module of the folder
-	/// `above`.
+	/// `above`, none where no one of them holds a condition.
 	fn declarations(side: &SourceTree, above: &str, name: &str) -> Vec<Symbol> {
-		[
+		let holders = [
 			format!("{above}.rs"),
 			format!("{above}/mod.rs"),
 			format!("{above}/lib.rs"),
@@ -216,18 +216,22 @@ impl<'a> SourceCrates<'a> {
 		]
 		.iter()
 		.filter_map(|holder| side.read_text(holder))
-		// parsed only where it declares it under some condition
-		.filter(|text| {
-			text.contains("cfg") && text.contains(&format!("mod {name};"))
-		})
-		.flat_map(|text| RustParser::outline(&text).root.members)
-		.filter(|item| {
-			item.symbol.kind == SymbolKind::Module
-				&& item.symbol.name == name
-				&& item.body.is_none()
-		})
-		.map(|item| item.symbol)
-		.collect()
+		.filter(|text| text.contains(&format!("mod {name};")))
+		.collect::<Vec<_>>();
+		// parsed only where one may hold a condition
+		if !holders.iter().any(|text| text.contains("cfg")) {
+			return default();
+		}
+		holders
+			.iter()
+			.flat_map(|text| RustParser::outline(text).root.members)
+			.filter(|item| {
+				item.symbol.kind == SymbolKind::Module
+					&& item.symbol.name == name
+					&& item.body.is_none()
+			})
+			.map(|item| item.symbol)
+			.collect()
 	}
 
 	/// The nearest crate at or above `folder`: its own folder and its name.
@@ -277,4 +281,44 @@ fn beneath<'a>(path: &'a str, folder: &str) -> &'a str {
 	path.strip_prefix(folder)
 		.unwrap_or(path)
 		.trim_start_matches('/')
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A file is built under what declares it and each module above it, and
+	/// one declared twice under neither's condition.
+	#[beet::test]
+	fn a_file_is_built_under_what_declares_it() {
+		let temp = TempDir::new().unwrap();
+		for (path, text) in [
+			("Cargo.toml", "[package]\nname = \"shop\"\n"),
+			(
+				"src/lib.rs",
+				"#[cfg(unix)]\npub mod till;\n#[cfg(test)]\nmod fixtures;\nmod cart;",
+			),
+			// says nothing of a condition
+			("src/main.rs", "mod fixtures;"),
+			("src/till/mod.rs", "#[cfg(feature = \"bell\")]\nmod bell;"),
+			("src/till/bell.rs", ""),
+			("src/fixtures.rs", ""),
+			("src/cart.rs", ""),
+			("tests/shop.rs", ""),
+		] {
+			fs_ext::write(format!("{}/{path}", temp.path()), text).unwrap();
+		}
+		let side =
+			SourceTree::open(&SmolPath::new(temp.path().to_string())).unwrap();
+		let mut crates = SourceCrates::new(&side, &side);
+		let mut conditions = |path: &str| {
+			let (conditions, among_tests) = crates.conditions(&side, path);
+			(conditions.join(" "), among_tests)
+		};
+		conditions("src/till/bell.rs")
+			.xpect_eq(("unix feature = \"bell\"".to_string(), false));
+		conditions("src/fixtures.rs").xpect_eq((String::new(), false));
+		conditions("src/cart.rs").xpect_eq((String::new(), false));
+		conditions("tests/shop.rs").xpect_eq((String::new(), true));
+	}
 }

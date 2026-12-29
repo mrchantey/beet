@@ -274,6 +274,13 @@ impl PlacedSymbol {
 				})
 	}
 
+	/// Whether it has the attributes of `other` and no more, in any order.
+	fn has_attributes_of(&self, other: &Self) -> bool {
+		let (own, others) = (&self.symbol.attributes, &other.symbol.attributes);
+		own.len() == others.len()
+			&& own.iter().all(|attribute| others.contains(attribute))
+	}
+
 	/// The words of what it holds, its own name masked.
 	fn masked_words(&self) -> Vec<&str> {
 		words(&self.symbol.body)
@@ -654,7 +661,14 @@ impl Differ {
 				continue;
 			}
 			let is_implementation = symbol.symbol.implements().is_some();
-			let module = self.module(&symbol.module.clone());
+			// what a renamed document lost is told under its new name
+			let module = self
+				.modules
+				.values()
+				.find(|module| module.path.as_ref() == Some(&symbol.path))
+				.map(|module| module.name.clone())
+				.unwrap_or_else(|| symbol.module.clone());
+			let module = self.module(&module);
 			let diff = SymbolDiff::new(status, symbol);
 			match is_implementation {
 				true => module.implementations.push(diff),
@@ -739,7 +753,7 @@ impl ModuleDiff {
 			Pairing::Kept | Pairing::Moved => {
 				old.symbol.signature != new.symbol.signature
 			}
-		} || old.symbol.attributes != new.symbol.attributes;
+		} || !old.has_attributes_of(&new);
 		// a body that only calls itself by its new name is unchanged
 		let unnamed = |symbol: &PlacedSymbol| {
 			words(&symbol.symbol.body)
@@ -811,7 +825,7 @@ impl SymbolDiff {
 				Some(before) => {
 					let reshaped = before.symbol.signature
 						!= member.symbol.signature
-						|| before.symbol.attributes != member.symbol.attributes;
+						|| !before.has_attributes_of(member);
 					let doc =
 						DocChange::between(&before.symbol, &member.symbol)
 							.filter(|change| *change != DocChange::Edited);
@@ -1201,9 +1215,11 @@ mod test {
 		let diff = diff(&[(
 			"till",
 			"#[derive(Component)] #[require(Coins)] pub struct Till { #[param] open: bool }
-			pub struct Drawer { #[param] coins: u32 }",
+			pub struct Drawer { #[param] coins: u32 }
+			#[inline] #[must_use] fn ring() {}",
 			"#[derive(Component)] #[require(Coins, Bell)] pub struct Till { #[param] open: bool }
-			pub struct Drawer { #[param(short)] coins: u32 }",
+			pub struct Drawer { #[param(short)] coins: u32 }
+			#[must_use] #[inline] fn ring() {}",
 		)]);
 		told(&diff).xpect_eq(vec![
 			"Changed till::Till from till::Till".to_string(),
@@ -1230,6 +1246,7 @@ mod test {
 			)),
 			after: Some(after),
 		}]);
+		diff.modules.len().xpect_eq(1);
 		let ring = &diff.modules[0].symbols[0];
 		ring.status.xpect_eq(DiffStatus::Removed);
 		(ring.symbol.path.as_str(), ring.symbol.line)

@@ -632,8 +632,20 @@ impl<'a> ConceptDiffMarkdown<'a> {
 							attribute_changes(before, &member.symbol);
 						out.extend(prefixed("-", indented(lost)));
 						out.extend(prefixed("+", indented(gained)));
-						out.extend(prefixed("-", Self::member(before, false)));
-						out.extend(prefixed("+", now));
+						let itself = now.split_off(now.len() - 1);
+						let was = Self::member(before, false);
+						match was == itself {
+							// its attributes alone
+							true => {
+								out.extend(prefixed("+", now));
+								out.extend(prefixed(" ", itself));
+							}
+							false => {
+								out.extend(prefixed("-", was));
+								out.extend(prefixed("+", now));
+								out.extend(prefixed("+", itself));
+							}
+						}
 					}
 					// its docs alone
 					(DiffStatus::Changed, _) => {
