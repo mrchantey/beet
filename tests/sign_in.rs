@@ -14,7 +14,6 @@
 //! ```
 beet::test_main!();
 
-use beet::exports::bevy::input::keyboard::Key;
 use beet::prelude::webdriver::*;
 use beet::prelude::*;
 use std::sync::Arc;
