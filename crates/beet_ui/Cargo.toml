@@ -87,7 +87,7 @@ template = ["rsx", "style"]
 # function whatever is on: a family is what its tags, its systems and its rules
 # cost a binary, so a runtime holds only what its documents name. Without any, a
 # document has its elements, buttons, prose and event scripts.
-widgets = ["chrome", "controls", "editors", "groups", "panes", "patches"]
+widgets = ["chrome", "controls", "editors", "groups", "panes", "unified_diffs"]
 # What frames a page: `<Head>`, `<Header>`, `<Footer>`, `<Sidebar>`, `<Table>`,
 # the page layouts and the stylesheet they are served with.
 chrome = ["template", "css"]
@@ -109,7 +109,7 @@ groups = ["controls", "scene"]
 formulas = []
 # A patch document (`changes.patch`) read and drawn as a page of its changes
 # (`PatchPlugin`).
-patches = ["scene"]
+unified_diffs = ["scene"]
 # Pages a script serves with no world (`ThinWebRuntime`): their table and that
 # script, written by what serves pages. A tab reads a table and writes none.
 thin = ["std", "json", "action"]

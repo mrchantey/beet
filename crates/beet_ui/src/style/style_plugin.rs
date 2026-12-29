@@ -70,8 +70,8 @@ impl Plugin for StylePlugin {
 		.add_systems(PostParseTree, resolve_styles.in_set(ResolveStylesSet));
 
 		// a patch's view, its hunks highlighted like any `diff` fence
-		#[cfg(feature = "patches")]
-		app.install(CargoFeature::<PatchPlugin>::new("patches"));
+		#[cfg(feature = "unified_diffs")]
+		app.install(CargoFeature::<UnifiedDiffPlugin>::new("unified_diffs"));
 
 		#[cfg(feature = "mermaid")]
 		{

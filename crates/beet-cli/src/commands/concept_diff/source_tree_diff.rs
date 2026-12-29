@@ -1,13 +1,13 @@
 use super::*;
 use beet::prelude::*;
 
-/// What a change did to a [`SourceFolder`]: its symbols by module, and each
+/// What a change did to a [`SourceTree`]: its symbols by module, and each
 /// file that is no source.
 #[derive(Default)]
-pub(super) struct FolderDiff {
+pub(super) struct SourceTreeDiff {
 	pub outline: OutlineDiff,
 	/// Prose and pages, each by title.
-	pub documents: Vec<FileDiff>,
+	pub pages: Vec<FileDiff>,
 	/// What a program wrote, no snapshot among it.
 	pub generated: Vec<FileDiff>,
 	/// How many snapshots changed, by the module each is of and `None` for one
@@ -42,15 +42,16 @@ enum FileKind {
 	Snapshot,
 	Generated,
 	Source,
-	Document,
+	Page,
 	Other,
 }
 
 impl FileKind {
 	/// By the path of the file, then what `text` opens with.
 	fn of(path: &str, text: &str) -> Self {
-		let name = path.rsplit('/').next().unwrap_or(path);
-		let extension = name.rsplit_once('.').map_or("", |(_, last)| last);
+		let file = SmolPath::new(path);
+		let name = file.file_name().unwrap_or_default();
+		let extension = file.extension().unwrap_or_default();
 		let opening = text
 			.char_indices()
 			.nth(400)
@@ -60,30 +61,30 @@ impl FileKind {
 			|| ["@generated", "DO NOT EDIT", "automatically generated"]
 				.iter()
 				.any(|mark| opening.contains(mark));
-		if extension == "snap" || format!("/{path}").contains("/snapshots/") {
+		if extension == "snap" || file.segments().contains(&"snapshots") {
 			Self::Snapshot
 		} else if is_generated {
 			Self::Generated
 		} else {
 			match extension {
 				"rs" => Self::Source,
-				"md" | "mdx" | "bsx" => Self::Document,
+				"md" | "mdx" | "bsx" => Self::Page,
 				_ => Self::Other,
 			}
 		}
 	}
 }
 
-impl FolderDiff {
+impl SourceTreeDiff {
 	/// The least the lines of two files share to be one renamed.
 	const RENAMED: f32 = 0.5;
 
-	pub fn new(before: &SourceFolder, after: &SourceFolder) -> Result<Self> {
+	pub fn new(before: &SourceTree, after: &SourceTree) -> Result<Self> {
 		let mut diff = Self::default();
 		let mut crates = SourceCrates::new(before, after);
 		let mut sources = Vec::new();
 		for (old, new) in Self::changed_paths(before, after)? {
-			let text = |side: &SourceFolder, path: &Option<String>| {
+			let text = |side: &SourceTree, path: &Option<String>| {
 				path.as_ref()
 					.and_then(|path| side.read_text(path))
 					.unwrap_or_default()
@@ -116,7 +117,7 @@ impl FolderDiff {
 				lost,
 			};
 			match kind {
-				FileKind::Document => diff.documents.push(file(title(current))),
+				FileKind::Page => diff.pages.push(file(title(current))),
 				FileKind::Generated => diff.generated.push(file(default())),
 				FileKind::Other => diff.others.push(file(default())),
 				FileKind::Snapshot => diff.count_snapshot(
@@ -127,15 +128,20 @@ impl FolderDiff {
 					},
 				),
 				FileKind::Source => {
-					let mut read = |side: &SourceFolder,
+					let mut read = |side: &SourceTree,
 					                path: Option<String>,
 					                source: &str| {
-						path.map(|path| OutlinedDocument {
-							module: crates.module(&path),
-							among_tests: crates.is_among_tests(side, &path),
-							path: path.into(),
-							outline: RustParser::outline(source),
-							source: source.to_string(),
+						path.map(|path| {
+							let (cfg, among_tests) =
+								crates.conditions(side, &path);
+							OutlinedDocument {
+								module: crates.module(&path),
+								cfg,
+								among_tests,
+								path: path.into(),
+								outline: RustParser::outline(source),
+								source: source.to_string(),
+							}
 						})
 					};
 					sources.push(DocumentChange {
@@ -163,8 +169,8 @@ impl FolderDiff {
 	/// The path either side of every file that is not the same on both, by
 	/// path, one renamed paired with what it was.
 	fn changed_paths(
-		before: &SourceFolder,
-		after: &SourceFolder,
+		before: &SourceTree,
+		after: &SourceTree,
 	) -> Result<Vec<(Option<String>, Option<String>)>> {
 		let (old, new) = (before.files()?, after.files()?);
 		let mut changes = old
@@ -172,7 +178,7 @@ impl FolderDiff {
 			.filter(|path| before.read(path) != after.read(path))
 			.map(|path| (Some(path.clone()), Some(path.clone())))
 			.collect::<Vec<_>>();
-		let read = |side: &SourceFolder, path: &String| {
+		let read = |side: &SourceTree, path: &String| {
 			(path.clone(), side.read_text(path).unwrap_or_default())
 		};
 		let mut removed = old
@@ -185,9 +191,9 @@ impl FolderDiff {
 			.collect::<Vec<_>>();
 		// each file gone against each new one of its extension
 		let parts = |path: &str| -> (String, String) {
-			let name = path.rsplit('/').next().unwrap_or(path);
-			let extension = name.rsplit_once('.').map_or("", |(_, last)| last);
-			(name.to_string(), extension.to_string())
+			let path = SmolPath::new(path);
+			let part = |part: Option<&str>| part.unwrap_or_default().into();
+			(part(path.file_name()), part(path.extension()))
 		};
 		let mut candidates = Vec::new();
 		for (old, old_text) in &removed {
@@ -235,26 +241,14 @@ impl FolderDiff {
 	}
 }
 
-/// What a document calls itself: the `title` of its front matter, else its
+/// What a page calls itself: the `title` of its front matter, else its
 /// first heading, markdown's or markup's.
 fn title(text: &str) -> String {
-	let front = ["+++", "---"].into_iter().find_map(|fence| {
-		text.strip_prefix(fence)?
-			.strip_prefix('\n')?
-			.split_once(&format!("\n{fence}\n"))
-			.map(|(front, _)| front)
-	});
-	front
+	Frontmatter::extract(text)
+		.ok()
+		.flatten()
 		.and_then(|front| {
-			front.lines().find_map(|line| {
-				line.strip_prefix("title")?
-					.trim_start()
-					.strip_prefix(['=', ':'])?
-					.trim()
-					.trim_matches('"')
-					.to_string()
-					.xsome()
-			})
+			front.value("title")?.as_str().ok().map(str::to_string)
 		})
 		.or_else(|| {
 			text.lines()

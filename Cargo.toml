@@ -717,7 +717,7 @@ groups = ["ui", "beet_ui?/groups"]
 # `formulas`), which `editors` brings.
 formulas = ["ui", "beet_ui?/formulas"]
 # A patch document drawn as a page of its changes (`beet_ui`'s `patches`).
-patches = ["ui", "beet_ui?/patches"]
+unified_diffs = ["ui", "beet_ui?/unified_diffs"]
 # The pixel surface and the input model without std, a device's panel and
 # controls: `beet_ui`'s `pixel`, never `ui`'s renderers and widgets.
 pixel = ["dep:beet_ui", "beet_ui?/pixel", "beet_router?/pixel"]
