@@ -187,9 +187,7 @@ impl CellRun {
 		let size = grid.size();
 		let mut rows = vec![Vec::<Self>::new(); size.y as usize];
 		let mut end = vec![0; size.y as usize];
-		for (index, cell, is_swapped) in grid.shown() {
-			let row = index as u32 / size.x.max(1);
-			let column = index as u32 % size.x.max(1);
+		for (UVec2 { x: column, y: row }, cell, is_swapped) in grid.shown() {
 			let (runs, end) = (&mut rows[row as usize], &mut end[row as usize]);
 			// what was left out before it is a space of no color
 			if *end < column {
@@ -253,14 +251,11 @@ impl CellRun {
 				})
 				.transpose()
 		};
-		let (mut foreground, mut background) =
-			(color(style.foreground)?, color(style.background)?);
-		if self.is_swapped {
-			(foreground, background) = (
-				Some(background.unwrap_or("Canvas".into())),
-				Some(foreground.unwrap_or("CanvasText".into())),
-			);
-		}
+		let (foreground, background) = CellGrid::drawn_colors(
+			self.is_swapped,
+			(color(style.foreground)?, color(style.background)?),
+			("CanvasText".into(), "Canvas".into()),
+		);
 		let mut css = String::new();
 		if let Some(foreground) = foreground {
 			write!(css, "color:{foreground};")?;
@@ -290,11 +285,9 @@ impl CellRun {
 
 	/// The node showing it: its text alone where it has no look of its own.
 	fn node(&self) -> Result<web_sys::Node> {
-		let is_hidden = self.look.style.visibility != Visibility::Visible
-			&& !self.is_swapped;
-		let text = match is_hidden {
-			true => " ".repeat(self.columns as usize),
-			false => self.text.clone(),
+		let text = match CellGrid::is_text_drawn(&self.look, self.is_swapped) {
+			true => self.text.clone(),
+			false => " ".repeat(self.columns as usize),
 		};
 		let text = document_ext::document().create_text_node(&text);
 		let css = self.css()?;

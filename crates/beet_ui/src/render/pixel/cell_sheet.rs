@@ -1,6 +1,5 @@
 //! [`CellSheet`], a grid of character cells as one thing a surface paints.
 use crate::prelude::BitmapFace;
-use crate::prelude::BitmapGlyph;
 use crate::prelude::Rgba8;
 use crate::style::DecorationLine;
 use beet_core::prelude::*;
@@ -10,8 +9,13 @@ use bevy::math::URect;
 use bevy::math::UVec2;
 use bevy::platform::sync::Arc;
 
-/// A grid of character cells set in a bitmap face, ie a terminal's screen:
-/// each cell's background, then the lines across it, then its glyph.
+/// The cells a view of a [`CellGrid`](crate::prelude::CellGrid) paints on a
+/// pixel surface, set in a bitmap face at a place of its own: each cell's
+/// background, then the lines across it, then its glyph.
+///
+/// Where the grid holds what a program wrote, its style and its links, this
+/// holds what is drawn of it: every color settled, the cursor and the selection
+/// among them.
 ///
 /// It is one primitive however many colors it holds, so what a grid costs to
 /// list, compare and paint is its cells' and never its runs'. Cheap to clone,
@@ -30,10 +34,10 @@ pub struct CellSheet {
 }
 
 /// A cell of a [`CellSheet`], what it shows and nothing of where it is from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SheetCell {
-	/// The character drawn here, a space for none.
-	pub symbol: char,
+	/// The character drawn here with any marks over it, `None` for a blank.
+	pub symbol: Option<SmolStr>,
 	/// The columns `symbol` takes.
 	pub columns: u8,
 	/// Which of those columns this cell is.
@@ -55,7 +59,7 @@ impl Default for SheetCell {
 impl SheetCell {
 	/// A cell showing what is beneath the sheet.
 	pub const BLANK: Self = Self {
-		symbol: ' ',
+		symbol: None,
 		columns: 1,
 		column: 0,
 		lines: DecorationLine::DEFAULT,
@@ -63,37 +67,6 @@ impl SheetCell {
 		background: Rgba8([0; 4]),
 		line_color: Rgba8([0; 4]),
 	};
-
-	/// The rows of a cell of `face` its lines are drawn on, over, through and
-	/// under its glyph.
-	pub fn line_rows(face: BitmapFace) -> [u32; 3] {
-		[0, face.cell_size().y / 2, face.baseline() + 1]
-	}
-
-	/// Those of [`Self::line_rows`] this cell draws.
-	pub(crate) fn drawn_rows(
-		&self,
-		face: BitmapFace,
-	) -> impl Iterator<Item = u32> {
-		let DecorationLine {
-			underline,
-			overline,
-			line_through,
-		} = self.lines;
-		Self::line_rows(face)
-			.into_iter()
-			.zip([overline, line_through, underline])
-			.filter_map(|(row, is_drawn)| is_drawn.then_some(row))
-	}
-
-	/// The glyph drawing its symbol over every column it takes, `None` for a
-	/// blank.
-	pub(crate) fn glyph(&self, face: BitmapFace) -> Option<BitmapGlyph> {
-		match self.symbol {
-			' ' => None,
-			symbol => face.glyph(symbol, self.columns as u32),
-		}
-	}
 }
 
 impl CellSheet {
@@ -133,10 +106,13 @@ impl CellSheet {
 		(self.face.cell_size() * self.multiple).as_ivec2()
 	}
 
-	/// The pixels it covers.
-	pub fn bounds(&self) -> IRect {
-		self.rect(URect::from_corners(UVec2::ZERO, self.size))
+	/// All of its cells.
+	pub(crate) fn whole(&self) -> URect {
+		URect::from_corners(UVec2::ZERO, self.size)
 	}
+
+	/// The pixels it covers.
+	pub fn bounds(&self) -> IRect { self.rect(self.whole()) }
 
 	/// The pixels the cells of `region` cover.
 	pub fn rect(&self, region: URect) -> IRect {
@@ -148,7 +124,7 @@ impl CellSheet {
 	}
 
 	/// Its rows from the top.
-	pub fn rows(&self) -> impl Iterator<Item = &[SheetCell]> {
+	pub fn rows(&self) -> impl Clone + Iterator<Item = &[SheetCell]> {
 		self.cells.chunks(self.size.x.max(1) as usize)
 	}
 
@@ -166,11 +142,50 @@ impl CellSheet {
 		)
 	}
 
+	/// The cells of `region` as a sheet of their own, each where it was.
+	pub(crate) fn part(&self, region: URect) -> Self {
+		let cells = self
+			.rows_of(region)
+			.flat_map(|row| row.iter().cloned())
+			.collect();
+		Self {
+			origin: self.rect(region).min,
+			size: region.size(),
+			cells: Arc::new(cells),
+			..*self
+		}
+	}
+
+	/// The cells of each row of `region` from the top.
+	pub(crate) fn rows_of(
+		&self,
+		region: URect,
+	) -> impl Clone + Iterator<Item = &[SheetCell]> {
+		let URect { min, max } = region;
+		self.rows()
+			.skip(min.y as usize)
+			.take(region.height() as usize)
+			.map(move |row| &row[min.x as usize..max.x as usize])
+	}
+
+	/// The pixels that differ where this is painted in the place of `before`,
+	/// `None` where the two are not set alike in one place.
+	pub(crate) fn damage_since(&self, before: &Self) -> Option<Vec<IRect>> {
+		if self.origin != before.origin || self.multiple != before.multiple {
+			return None;
+		}
+		self.changed_since(before)?
+			.into_iter()
+			.map(|cells| self.rect(cells))
+			.collect::<Vec<_>>()
+			.xsome()
+	}
+
 	/// The cells of each row that differ from those of `before`, from the
-	/// first to the last, `None` where the two are not alike in size, face and
-	/// place.
-	pub(crate) fn damage_since(&self, before: &Self) -> Option<Vec<URect>> {
-		if self.origin != before.origin || !self.is_alike(before) {
+	/// first to the last, wherever each is, `None` where the two are not of one
+	/// size and face.
+	pub(crate) fn changed_since(&self, before: &Self) -> Option<Vec<URect>> {
+		if self.size != before.size || self.face != before.face {
 			return None;
 		}
 		if Arc::ptr_eq(&self.cells, &before.cells) {
@@ -188,12 +203,5 @@ impl CellSheet {
 			})
 			.collect::<Vec<_>>()
 			.xsome()
-	}
-
-	/// Whether it has the size and face of `other`, wherever each is.
-	pub(crate) fn is_alike(&self, other: &Self) -> bool {
-		self.size == other.size
-			&& self.face == other.face
-			&& self.multiple == other.multiple
 	}
 }

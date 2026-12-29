@@ -2,18 +2,21 @@
 //! its cell in a texture of them, and that cell's glyph in the face's atlas.
 //!
 //! It is an item of the phase Bevy's ui pipeline draws, at its place among the
-//! page's other nodes, so what is over or under the cells is painted so.
-use super::gpu_paint::FaceAtlases;
+//! page's other nodes, so what is over or under the cells is painted so. It is
+//! no `UiMaterial`, which would take an asset for each sheet and make its
+//! vertices again every frame.
+use super::glyph_atlas::GlyphAtlas;
 use super::gpu_paint::node_key;
 use super::*;
-use crate::style::DecorationLine;
 use beet_core::prelude::*;
+use bevy::asset::AssetId;
 use bevy::asset::AssetServer;
 use bevy::asset::Handle;
 use bevy::asset::embedded_asset;
 use bevy::asset::load_embedded_asset;
 use bevy::ecs::system::SystemParamItem;
 use bevy::ecs::system::lifetimeless::Read;
+use bevy::image::Image;
 use bevy::math::FloatOrd;
 use bevy::math::IRect;
 use bevy::math::URect;
@@ -35,6 +38,7 @@ use bevy::render::renderer::RenderQueue;
 use bevy::render::texture::GpuImage;
 use bevy::render::view::ExtractedView;
 use bevy::shader::Shader;
+use bevy::shader::ShaderDefVal;
 use bevy::ui_render::SetUiViewBindGroup;
 use bevy::ui_render::TransparentUi;
 use bevy::ui_render::UiCameraView;
@@ -42,14 +46,16 @@ use bevy::ui_render::UiPipeline;
 use bevy::ui_render::init_ui_pipeline;
 
 /// A [`CellSheet`] as the gpu holds it, on an entity of its own in the render
-/// world, kept for as long as the surface shows one of its size.
+/// world, kept for as long as the surface shows one of as many cells.
 #[derive(Component)]
 pub(super) struct SheetNode {
 	place: SheetPlace,
 	/// The cells the texture holds, `None` before the first are written.
 	sheet: Option<CellSheet>,
-	/// A texel a cell, see [`cell_texel`].
+	/// A texel a cell, see [`CellTexel`].
 	texture: Texture,
+	/// The texture the glyphs of its cells are in.
+	glyphs: AssetId<Image>,
 	uniform: UniformBuffer<SheetUniform>,
 	/// What it is drawn with, beside the glyphs' texture that binds.
 	bind_group: Option<(TextureId, BindGroup)>,
@@ -66,7 +72,7 @@ pub(super) struct SheetPlace {
 	pub bounds: IRect,
 }
 
-/// The part of a sheet shown, as `cell_sheet.wesl` reads it.
+/// The part of a sheet shown, as `sheet_node.wesl` reads it.
 #[derive(Default, Clone, ShaderType)]
 struct SheetUniform {
 	shown: Vec4,
@@ -87,7 +93,7 @@ struct SheetPipeline {
 impl SheetNode {
 	/// Adds what draws a sheet to the render world.
 	pub fn install(app: &mut App) {
-		embedded_asset!(app, "cell_sheet.wesl");
+		embedded_asset!(app, "sheet_node.wesl");
 		let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
 			return;
 		};
@@ -108,7 +114,8 @@ impl SheetNode {
 			);
 	}
 
-	/// A node at `place` to [hold](Self::write) a sheet as large as `sheet`.
+	/// A node at `place` to [hold](Self::write) a sheet of as many cells as
+	/// `sheet`.
 	pub fn new(
 		device: &RenderDevice,
 		sheet: &CellSheet,
@@ -122,61 +129,72 @@ impl SheetNode {
 				sheet.size().max(UVec2::ONE),
 				TextureFormat::Rgba32Uint,
 			)),
+			glyphs: default(),
 			uniform: default(),
 			bind_group: None,
 		}
 	}
 
-	/// Whether its texture is one for `sheet`.
+	/// Whether its texture is as large as `sheet`.
 	pub fn can_hold(&self, sheet: &CellSheet) -> bool {
-		self.sheet.as_ref().is_some_and(|held| held.is_alike(sheet))
+		UVec2::new(self.texture.width(), self.texture.height()) == sheet.size()
 	}
 
-	/// Hold `sheet`, shown at `place`: the rows that changed written,
-	/// `find_glyph` finding that of a cell in the texture of its face.
+	/// The texture the glyphs of its cells are in.
+	pub fn glyphs(&self) -> AssetId<Image> { self.glyphs }
+
+	/// The cells to write for it to hold `sheet`, its glyphs in the texture
+	/// `glyphs`: a region for each run of rows that changed.
+	pub fn changed(
+		&self,
+		sheet: &CellSheet,
+		glyphs: AssetId<Image>,
+	) -> Vec<URect> {
+		self.sheet
+			.as_ref()
+			.filter(|_| self.glyphs == glyphs)
+			.and_then(|held| sheet.changed_since(held))
+			.map(|rows| {
+				rows.chunk_by(|above, below| above.max.y == below.min.y)
+					.filter_map(|run| {
+						run.iter().copied().reduce(|all, row| all.union(row))
+					})
+					.collect()
+			})
+			.unwrap_or_else(|| sheet.whole().xvec())
+	}
+
+	/// Hold `sheet`, shown at `place`: its cells of each `changed` region
+	/// written, `places` those of their glyphs in turn, in the texture `glyphs`.
 	pub fn write(
 		&mut self,
 		device: &RenderDevice,
 		queue: &RenderQueue,
 		sheet: CellSheet,
 		place: SheetPlace,
-		mut find_glyph: impl FnMut(&SheetCell) -> Option<URect>,
+		changed: Vec<URect>,
+		places: Vec<Option<URect>>,
+		glyphs: AssetId<Image>,
 	) {
 		let face = sheet.face();
-		let width = sheet.size().x;
-		let is_changed = |row: usize, cells: &[SheetCell]| {
-			self.sheet
-				.as_ref()
-				.and_then(|held| held.rows().nth(row))
-				.is_none_or(|held| held != cells)
-		};
-		let changed = sheet
-			.rows()
-			.enumerate()
-			.filter(|(row, cells)| is_changed(*row, cells))
-			.collect::<Vec<_>>();
-		// rows one after another are written at once
-		for rows in
-			changed.chunk_by(|(before, _), (next, _)| before + 1 == *next)
-		{
-			let mut texels = Vec::with_capacity(
-				rows.len() * width as usize * size_of::<[u32; 4]>(),
-			);
-			for cell in rows.iter().flat_map(|(_, cells)| *cells) {
-				let glyph =
-					find_glyph(cell).map(|glyph| glyph.min / face.cell_size());
-				for channel in cell_texel(cell, glyph) {
-					texels.extend_from_slice(&channel.to_le_bytes());
-				}
-			}
-			let first = rows[0].0 as u32;
-			let last = first + rows.len() as u32;
+		let mut places = places.into_iter();
+		for region in changed {
+			let texels = sheet
+				.rows_of(region)
+				.flatten()
+				.zip(places.by_ref())
+				.flat_map(|(cell, place)| {
+					let place = place.map(|place| place.min / face.cell_size());
+					CellTexel::new(cell, place).0
+				})
+				.flat_map(u32::to_le_bytes)
+				.collect::<Vec<_>>();
 			PixelTexture::write(
 				queue,
 				&self.texture,
-				URect::new(0, first, width, last),
+				region,
 				&texels,
-				width,
+				region.width(),
 			);
 		}
 		self.uniform.set(SheetUniform {
@@ -186,11 +204,12 @@ impl SheetNode {
 			)),
 			origin: sheet.origin().as_vec2(),
 			cell: face.cell_size(),
-			line_rows: UVec3::from_array(SheetCell::line_rows(face)),
+			line_rows: UVec3::from_array(face.line_rows()),
 			multiple: sheet.multiple(),
 		});
 		self.uniform.write_buffer(device, queue);
 		self.place = place;
+		self.glyphs = glyphs;
 		self.sheet = Some(sheet);
 	}
 }
@@ -198,37 +217,58 @@ impl SheetNode {
 /// A cell as the shader reads it: its background, its ink and its lines' color,
 /// each packed, then what it draws, its glyph's place in the texture of its
 /// face by cells across and down, and a bit for the glyph and each line.
-///
-/// `glyph` is the place of the first column of its glyph.
-fn cell_texel(cell: &SheetCell, glyph: Option<UVec2>) -> [u32; 4] {
-	// must align with those of `cell_sheet.wesl`
+struct CellTexel([u32; 4]);
+
+impl CellTexel {
+	/// The bits of its last channel that say how far across a glyph is, those
+	/// over them how far down.
+	const GLYPH_COLUMN_BITS: u32 = 8;
+	/// How far down, once shifted.
+	const GLYPH_ROW_MASK: u32 = u16::MAX as u32;
 	const GLYPH: u32 = 1 << 28;
-	const OVERLINE: u32 = 1 << 29;
-	const LINE_THROUGH: u32 = 1 << 30;
-	const UNDERLINE: u32 = 1 << 31;
-	let DecorationLine {
-		underline,
-		overline,
-		line_through,
-	} = cell.lines;
-	let glyph = glyph.map_or(0, |glyph| {
-		GLYPH | glyph.x + cell.column as u32 | glyph.y << 8
-	});
-	let lines = [
-		(overline, OVERLINE),
-		(line_through, LINE_THROUGH),
-		(underline, UNDERLINE),
-	]
-	.into_iter()
-	.filter_map(|(is_drawn, bit)| is_drawn.then_some(bit))
-	.sum::<u32>();
-	let pack = |color: Rgba8| u32::from_le_bytes(color.0);
-	[
-		pack(cell.background),
-		pack(cell.ink),
-		pack(cell.line_color),
-		glyph | lines,
-	]
+	/// Over, through and under its glyph, as [`DecorationLine::across`] has
+	/// them.
+	///
+	/// [`DecorationLine::across`]: crate::style::DecorationLine::across
+	const LINES: [u32; 3] = [1 << 29, 1 << 30, 1 << 31];
+
+	/// `cell`, the first column of its glyph at `glyph`.
+	fn new(cell: &SheetCell, glyph: Option<UVec2>) -> Self {
+		const { assert!(GlyphAtlas::COLUMNS <= 1 << CellTexel::GLYPH_COLUMN_BITS) };
+		let glyph = glyph.map_or(0, |glyph| {
+			Self::GLYPH
+				| (glyph.x + cell.column as u32)
+				| (glyph.y << Self::GLYPH_COLUMN_BITS)
+		});
+		let lines = Self::LINES
+			.into_iter()
+			.zip(cell.lines.across())
+			.filter_map(|(bit, is_drawn)| is_drawn.then_some(bit))
+			.sum::<u32>();
+		let pack = |color: Rgba8| u32::from_le_bytes(color.0);
+		Self([
+			pack(cell.background),
+			pack(cell.ink),
+			pack(cell.line_color),
+			glyph | lines,
+		])
+	}
+
+	/// What the shader reads one by, as its `constants`.
+	fn shader_defs() -> Vec<ShaderDefVal> {
+		let [overline, line_through, underline] = Self::LINES;
+		[
+			("GLYPH_COLUMN_BITS", Self::GLYPH_COLUMN_BITS),
+			("GLYPH_COLUMN_MASK", (1 << Self::GLYPH_COLUMN_BITS) - 1),
+			("GLYPH_ROW_MASK", Self::GLYPH_ROW_MASK),
+			("GLYPH", Self::GLYPH),
+			("OVERLINE", overline),
+			("LINE_THROUGH", line_through),
+			("UNDERLINE", underline),
+		]
+		.map(|(name, value)| ShaderDefVal::UInt(name.into(), value))
+		.into()
+	}
 }
 
 /// Startup system: the pipeline, sharing the view Bevy's ui pipeline binds.
@@ -250,7 +290,7 @@ fn init_sheet_pipeline(
 				),
 			),
 		),
-		shader: load_embedded_asset!(asset_server.as_ref(), "cell_sheet.wesl"),
+		shader: load_embedded_asset!(asset_server.as_ref(), "sheet_node.wesl"),
 	});
 }
 
@@ -264,10 +304,12 @@ impl SpecializedRenderPipeline for SheetPipeline {
 			layout: vec![self.view_layout.clone(), self.sheet_layout.clone()],
 			vertex: VertexState {
 				shader: self.shader.clone(),
+				shader_defs: CellTexel::shader_defs(),
 				..default()
 			},
 			fragment: Some(FragmentState {
 				shader: self.shader.clone(),
+				shader_defs: CellTexel::shader_defs(),
 				targets: vec![Some(ColorTargetState {
 					format,
 					blend: Some(BlendState::ALPHA_BLENDING),
@@ -327,19 +369,14 @@ fn queue_sheets(
 /// face was.
 fn bind_sheets(
 	mut sheets: Populated<&mut SheetNode>,
-	faces: Res<FaceAtlases>,
 	images: Res<RenderAssets<GpuImage>>,
 	pipeline: Res<SheetPipeline>,
 	pipeline_cache: Res<PipelineCache>,
 	device: Res<RenderDevice>,
 ) {
 	for mut node in sheets.iter_mut() {
-		let glyphs = node
-			.sheet
-			.as_ref()
-			.and_then(|sheet| faces.0.get(&sheet.face()))
-			.and_then(|atlas| images.get(atlas.image));
-		let (Some(glyphs), Some(uniform)) = (glyphs, node.uniform.binding())
+		let (Some(glyphs), Some(uniform)) =
+			(images.get(node.glyphs), node.uniform.binding())
 		else {
 			continue;
 		};

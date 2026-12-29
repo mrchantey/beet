@@ -2,8 +2,8 @@
 //! on a [`Window`] entity, or on one whose [`RenderTarget`] is an image.
 //!
 //! Beet lays out and lists the page as it does for any pixel surface, and Bevy
-//! shows it. A [`SurfacePainter`] says who paints the list: the gpu, through
-//! Bevy's ui pipeline, or the rasterizer, whose frame Bevy holds in a texture,
+//! shows it. A [`SurfacePainter`] says who paints the list: the gpu, in the
+//! phase Bevy's ui pipeline draws, or the rasterizer, whose frame Bevy holds in a texture,
 //! takes only the changed rectangles of ([`PixelBuffer::damage`]) and draws one
 //! to one. No `bevy_ui` node, focus, picking or widget takes part in either.
 //!
@@ -38,13 +38,13 @@ mod surface_presenter;
 pub use surface_presenter::*;
 mod surface_render_plugins;
 pub use surface_render_plugins::*;
-mod cell_pass;
 mod glyph_atlas;
-use cell_pass::*;
 mod gpu_paint;
 pub(crate) use gpu_paint::*;
 mod pixel_texture;
 pub(crate) use pixel_texture::*;
+mod sheet_node;
+use sheet_node::*;
 mod window_clipboard;
 use window_clipboard::*;
 mod window_surface;

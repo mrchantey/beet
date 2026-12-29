@@ -29,9 +29,7 @@ pub(crate) fn unicode_width(ch: char) -> u16 {
 
 /// Each character of `text` with the column it starts at and the columns it
 /// takes, one of no width given those of the character it is drawn over.
-pub(crate) fn place_chars(
-	text: &str,
-) -> impl Iterator<Item = (char, u32, u32)> {
+fn place_chars(text: &str) -> impl Iterator<Item = (char, u32, u32)> {
 	text.chars().scan((0, 0), |(end, last), ch| {
 		match unicode_width(ch) as u32 {
 			0 => {}

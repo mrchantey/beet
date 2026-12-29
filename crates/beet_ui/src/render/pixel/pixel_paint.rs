@@ -1,5 +1,4 @@
 use super::*;
-use crate::style::DecorationLine;
 use crate::style::ScrollbarStyle;
 use crate::style::ScrollbarWidth;
 use crate::style::Visibility;
@@ -387,60 +386,38 @@ fn view_paints(
 	let TextMeasure::Bitmap(face) = setting.measure else {
 		return default();
 	};
-	// what a cell of no color is drawn over and in, to swap
+	// what a cell of no color is drawn in and over
 	let base_ink = style.foreground.map(Rgba8::from).unwrap_or(ink);
 	let base_background = style.background.map(Rgba8::from).unwrap_or(paper);
 	let size = grid.size();
 	let mut cells = vec![SheetCell::BLANK; size.element_product() as usize];
-	let mut marked = Vec::new();
-	for (index, cell, is_swapped) in grid.shown() {
-		// 1. its colors
+	for (position, cell, is_swapped) in grid.shown() {
+		// 1. its colors, one it sets none of being the view's
+		let index = (position.y * size.x + position.x) as usize;
 		let style = &cell.style;
-		let mut color = style.foreground.map(Rgba8::from);
-		let mut background = style.background.map(Rgba8::from);
-		if is_swapped {
-			(color, background) = (
-				Some(background.unwrap_or(base_background)),
-				Some(color.unwrap_or(base_ink)),
-			);
-		}
-		let color = color.unwrap_or(ink);
+		let (color, background) = CellGrid::drawn_colors(
+			is_swapped,
+			(
+				style.foreground.map(Rgba8::from),
+				style.background.map(Rgba8::from),
+			),
+			(base_ink, base_background),
+		);
+		let color = color.unwrap_or(base_ink);
 		cells[index].background = background.unwrap_or_default();
 		// the second half of a wide glyph is drawn with its first
 		let is_covered = cell.is_wide_continuation()
 			|| cell.symbol.is_none() && cells[index].column > 0;
-		let is_hidden = style.visibility == Visibility::Hidden && !is_swapped;
-		if is_covered || is_hidden {
+		if is_covered || !CellGrid::is_text_drawn(cell, is_swapped) {
 			continue;
 		}
-		// 2. its lines and its character
-		let mut chars = cell.symbol_str().chars();
-		let symbol = chars.next().unwrap_or(' ');
-		let columns = text_ext::unicode_width(symbol).max(1) as usize;
-		// a character with marks over it is drawn over the sheet
-		let is_marked = chars.next().is_some();
-		if is_marked {
-			let place =
-				UVec2::new(index as u32 % size.x, index as u32 / size.x);
-			marked.push(Primitive::Glyphs {
-				origin: origin
-					+ (place * setting.extent(UVec2::ONE)).as_ivec2(),
-				text: cell.symbol_str().to_string(),
-				face,
-				multiple: setting.multiple,
-				color,
-			});
-		}
-		// a wide one is drawn over the cell after it, which any symbol of its
-		// own then takes back
-		let row = index / size.x as usize;
-		let end = (index + columns).min((row + 1) * size.x as usize);
+		// 2. its lines and its symbol, a wide one drawn over the cell after it,
+		//    which any symbol of its own then takes back
+		let columns = cell.cell_width().max(1) as usize;
+		let end = (index + columns).min(((position.y + 1) * size.x) as usize);
 		for (column, sheet_cell) in cells[index..end].iter_mut().enumerate() {
 			*sheet_cell = SheetCell {
-				symbol: match is_marked {
-					true => ' ',
-					false => symbol,
-				},
+				symbol: cell.symbol.clone().filter(|symbol| symbol != " "),
 				columns: columns as u8,
 				column: column as u8,
 				lines: style.decoration_line,
@@ -453,15 +430,13 @@ fn view_paints(
 			};
 		}
 	}
-	core::iter::once(Primitive::Cells(CellSheet::new(
+	vec![Primitive::Cells(CellSheet::new(
 		origin,
 		size,
 		face,
 		setting.multiple,
 		cells,
-	)))
-	.chain(marked)
-	.collect()
+	))]
 }
 
 /// Paint a scroll container's bars from the geometry the hit test reads: a
@@ -543,28 +518,17 @@ fn text_paints(
 	}
 	let color = style.foreground.map(Rgba8::from).unwrap_or(ink);
 	let multiple = setting.multiple as i32;
-	let cell = face.cell_size().as_ivec2() * multiple;
-	let width = text_ext::display_width(&text) as i32 * cell.x;
+	let width = text_ext::display_width(&text) as i32
+		* face.cell_size().x as i32
+		* multiple;
 	let decoration = style.decoration_color.map(Rgba8::from).unwrap_or(color);
-	let line = |y: i32| Primitive::Rect {
-		rect: IRect::new(origin.x, y, origin.x + width, y + multiple),
-		radii: [0.; 4],
-		color: decoration,
-	};
-	let baseline = origin.y + (face.baseline() as i32 + 1) * multiple;
-	let DecorationLine {
-		underline,
-		overline,
-		line_through,
-	} = style.decoration_line;
-	if underline {
-		paints.push(line(baseline));
-	}
-	if overline {
-		paints.push(line(origin.y));
-	}
-	if line_through {
-		paints.push(line(origin.y + cell.y / 2));
+	for row in face.drawn_rows(style.decoration_line) {
+		let top = origin.y + row as i32 * multiple;
+		paints.push(Primitive::Rect {
+			rect: IRect::new(origin.x, top, origin.x + width, top + multiple),
+			radii: [0.; 4],
+			color: decoration,
+		});
 	}
 	paints.push(Primitive::Glyphs {
 		origin,
