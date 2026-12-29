@@ -421,7 +421,7 @@ pub struct EnvironmentProcess {
 	/// signal's number for a process killed by one. Holds the engine's
 	/// [`KillOnDrop`], so dropping it unresolved kills the process.
 	exit: SendBoxedFuture<Result<i32>>,
-	/// The systemd scope it runs in, its [`EnvironmentUnit`]'s, where it has
+	/// The scope it runs in, its [`EnvironmentUnit`]'s, where it has
 	/// one.
 	scope: Option<SmolStr>,
 }

@@ -9,11 +9,11 @@
 //! the erased [`EnvironmentEngine`] on its entity, which verifies or builds
 //! the environment and starts a process in it with a live two-way stream,
 //! killed with all it started when its handle drops or this process ends,
-//! however it ends. On Linux each process runs in a systemd unit of its own
-//! beneath the slice this process runs in, ie its runner's, holding the
-//! environment's memory ceiling ([`EnvironmentUnit`]), a machine with no user
-//! logged in, ie an image's, giving it one beneath the service this process is
-//! ([`ScopeParent`]). What an engine cannot carry it refuses by name
+//! however it ends. On Linux each process runs in a scope of its own
+//! ([`EnvironmentUnit`]), holding the environment's memory ceiling: a systemd
+//! unit beneath the slice this process runs in, ie its runner's, or where no
+//! user is logged in, ie an image's machine, a cgroup beneath the service this
+//! process is ([`ScopeParent`]). What an engine cannot carry it refuses by name
 //! ([`EngineLimits`]):
 //!
 //! | Engine | Kind | Provisioned by | Refuses |

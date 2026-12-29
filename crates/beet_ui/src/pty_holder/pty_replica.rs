@@ -347,24 +347,20 @@ impl ReplicaFeed {
 		let Some(replica) = self.replica else {
 			return told.map(|_| ());
 		};
-		let failure = match told {
+		let exit = match told {
 			Ok(Detached::Gone) => {
 				self.world.entity(replica).despawn().await.ok();
 				return OK;
 			}
 			Ok(Detached::HungUp { .. }) => {
-				SmolStr::new_static("what held it is gone")
+				PtyExit::failed(&bevyhow!("what held it is gone"))
 			}
-			Err(err) => err.to_string().trim().into(),
+			Err(err) => PtyExit::failed(&err),
 		};
 		if self.log.entries().is_over() {
 			// how its program ended stands
 			return OK;
 		}
-		let exit = PtyExit {
-			code: None,
-			failure: Some(failure),
-		};
 		self.log.mirror([PtyEntry {
 			seq: self.log.entries().last_seq() + 1,
 			event: PtyEvent::Ended(exit.clone()),

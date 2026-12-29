@@ -1,14 +1,18 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// The unit each process an environment starts runs in, named here for every
-/// engine: a scope of its own beneath the [`ScopeParent`] this process runs in,
+/// The scope each process an environment starts runs in, named here for every
+/// engine: one of its own beneath the [`ScopeParent`] this process runs in,
 /// ie its runner's `agents-<runner>.slice`, holding the environment's memory
 /// ceiling, so what the process starts is capped, accounted and killed with it,
 /// and a kill at the ceiling is answered as one rather than as a bare exit 137.
-/// When the machine itself runs out, the unit is killed before the harness that
+/// When the machine itself runs out, the scope is killed before the harness that
 /// started it and the least urgent runner's first
 /// ([`oom_score_adj`](Self::oom_score_adj)), always whole.
+///
+/// Beneath a slice it is a unit of the user's systemd, which `systemctl --user`
+/// answers for. Beneath a service it is a cgroup alone, which no systemd knows
+/// of, gone with its last process.
 ///
 /// `direct` and `container` start their process through `systemd-run --scope`
 /// ([`wrap`](Self::wrap)), `sandbox` has hakoniwa make the scope with the
@@ -43,16 +47,23 @@ pub enum ScopeParent {
 	/// DelegateSubgroup=runtime
 	/// ```
 	///
-	/// Only the `sandbox` engine runs here, the others being started by the
-	/// user's systemd.
-	Service(SmolStr),
+	/// Only the [`HakoniwaEngine`] runs here, the others' processes being
+	/// started by the user's systemd.
+	Service {
+		/// The service's cgroup.
+		path: SmolStr,
+		/// The cgroup beneath it holding the scope, named by the
+		/// [`slice`](Environment::slice) an environment declares, though no
+		/// systemd made one. `None` where it declares none.
+		slice: Option<SmolStr>,
+	},
 }
 
 impl core::fmt::Display for ScopeParent {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
 			Self::Slice(slice) => f.write_str(slice),
-			Self::Service(path) => {
+			Self::Service { path, .. } => {
 				f.write_str(path.rsplit('/').next().unwrap_or(path))
 			}
 		}
@@ -65,6 +76,14 @@ impl ScopeParent {
 	/// The slice a user's transient scope lands in when none is named.
 	const APP: &str = "app.slice";
 
+	/// A service with its cgroup at `path`, its scopes made straight beneath.
+	fn service(path: impl Into<SmolStr>) -> Self {
+		Self::Service {
+			path: path.into(),
+			slice: None,
+		}
+	}
+
 	/// What this process runs in: the deepest slice beneath the user's
 	/// systemd, else the service delegated to it, else the slice a scope lands
 	/// in by default.
@@ -75,21 +94,47 @@ impl ScopeParent {
 			.or_else(|| {
 				Self::service_of(&path)
 					.filter(|path| Self::is_delegated(path))
-					.map(Self::Service)
+					.map(Self::service)
 			})
 			.unwrap_or(Self::Slice(Self::APP.into()))
 	}
 
 	/// The one an environment declaring `slice` has where it would otherwise
-	/// have this: that slice of the user's systemd, or a cgroup of its name in
-	/// the service.
+	/// have this.
 	fn with_slice(self, slice: Option<SmolStr>) -> Self {
 		match (self, slice) {
 			(parent, None) => parent,
 			(Self::Slice(_), Some(slice)) => Self::Slice(slice),
-			(Self::Service(path), Some(slice)) => {
-				Self::Service(format!("{path}/{slice}").into())
+			(Self::Service { path, .. }, slice) => {
+				Self::Service { path, slice }
 			}
+		}
+	}
+
+	/// The slice a scope is made in, `None` straight beneath a service.
+	fn slice(&self) -> Option<&str> {
+		match self {
+			Self::Slice(slice) => Some(slice),
+			Self::Service { slice, .. } => slice.as_deref(),
+		}
+	}
+
+	/// What the scope is made beneath as hakoniwa takes it: a slice by name,
+	/// else a cgroup by its path in the hierarchy.
+	#[cfg(all(feature = "env_sandbox", target_os = "linux"))]
+	pub(super) fn cgroups_slice(&self) -> SmolStr {
+		match self {
+			Self::Slice(slice) => slice.clone(),
+			Self::Service { path, slice } => Self::beneath(path, slice),
+		}
+	}
+
+	/// The path of `slice` in the service at `path`, the service's own where
+	/// there is none.
+	fn beneath(path: &SmolStr, slice: &Option<SmolStr>) -> SmolStr {
+		match slice {
+			Some(slice) => format!("{path}/{slice}").into(),
+			None => path.clone(),
 		}
 	}
 
@@ -132,7 +177,9 @@ impl ScopeParent {
 	/// for a slice where no user's systemd is above it.
 	fn dir(&self, path: &str) -> Option<std::path::PathBuf> {
 		let parent = match self {
-			Self::Service(service) => service.to_string(),
+			Self::Service { path, slice } => {
+				Self::beneath(path, slice).to_string()
+			}
 			Self::Slice(slice) => {
 				// one nests beneath each dash's prefix, `a-b.slice` in `a.slice`
 				let stem = slice.trim_end_matches(".slice");
@@ -156,13 +203,13 @@ impl EnvironmentUnit {
 	/// `oomtest.slice`), whose units a watcher stays quiet about: each is
 	/// named `oomtest-<id>`.
 	pub const OOMTEST: &str = "oomtest.slice";
-	/// How far beneath its ceiling a unit is squeezed, a share of it: room
+	/// How far beneath its ceiling a scope is squeezed, a share of it: room
 	/// for reclaim to work in before the kill.
 	const SQUEEZE_SHARE: u32 = 10;
 	/// The weight of a parent that sets none.
 	const DEFAULT_WEIGHT: u32 = 100;
 
-	/// The unit `spec`'s processes run in.
+	/// The scope `spec`'s processes run in.
 	pub fn new(spec: &EnvironmentSpec) -> Self {
 		let slice = spec.environment.slice.clone();
 		let group = match slice.as_deref() == Some(Self::OOMTEST) {
@@ -201,11 +248,11 @@ impl EnvironmentUnit {
 	/// is the point and keeps no swap, so it comes at once.
 	pub fn squeeze_mib(&self) -> Option<u32> {
 		self.memory_mib
-			.filter(|_| self.parent.to_string() != Self::OOMTEST)
+			.filter(|_| self.parent.slice() != Some(Self::OOMTEST))
 			.map(|memory_mib| memory_mib - memory_mib / Self::SQUEEZE_SHARE)
 	}
 
-	/// How readily the kernel kills this unit when the machine runs out of
+	/// How readily the kernel kills this scope when the machine runs out of
 	/// memory, its processes' `oom_score_adj`: always above this process's
 	/// own, and further the less its parent weighs, ie the less urgent its
 	/// runner.
@@ -217,7 +264,7 @@ impl EnvironmentUnit {
 		(own + Self::oom_raise(self.weight())).min(1000)
 	}
 
-	/// How far a unit is raised in a slice of `weight`: 350 at the default
+	/// How far a scope is raised in a slice of `weight`: 350 at the default
 	/// weight, between 100 for the heaviest slice and 600 for the lightest. A
 	/// point is a thousandth of the machine's memory, so the least of them
 	/// still outweighs a harness holding a tenth of it.
@@ -266,14 +313,19 @@ impl EnvironmentUnit {
 	/// The failure of a process systemd or the kernel killed in `scope` for
 	/// want of memory.
 	pub fn killed(&self, scope: &str) -> BevyError {
+		// said by what can still be looked up
+		let kind = match self.parent {
+			ScopeParent::Slice(_) => "unit",
+			ScopeParent::Service { .. } => "cgroup",
+		};
 		match self.memory_mib {
 			Some(memory_mib) => bevyhow!(
-				"killed at its memory ceiling of {memory_mib}MiB, the unit {scope} \
-				 in {} having held it all",
+				"killed at its memory ceiling of {memory_mib}MiB, the {kind} \
+				 {scope} in {} having held it all",
 				self.parent
 			),
 			None => bevyhow!(
-				"killed by the kernel out of memory, the unit {scope} in {}",
+				"killed by the kernel out of memory, the {kind} {scope} in {}",
 				self.parent
 			),
 		}
@@ -295,7 +347,8 @@ impl EnvironmentUnit {
 		let ScopeParent::Slice(slice) = &self.parent else {
 			bevybail!(
 				"`{}` runs in {}, a service of the machine's, where no user's \
-				 systemd starts it: declare its environment `sandbox`",
+				 systemd starts it: give its environment `{{HakoniwaEngine}}`, \
+				 which needs none",
 				process.command(),
 				self.parent
 			);
@@ -484,7 +537,7 @@ mod test {
 			}
 			.squeeze_mib()
 		};
-		let service = ScopeParent::Service("/system.slice/beet.service".into());
+		let service = ScopeParent::service("/system.slice/beet.service");
 		squeezed(service.clone()).xpect_eq(Some(900));
 		squeezed(ScopeParent::Slice("agents-r4.slice".into()))
 			.xpect_eq(Some(900));
@@ -530,31 +583,60 @@ mod test {
 		let runtime = format!("{service}/runtime");
 		ScopeParent::slice_of(&runtime).xpect_none();
 		ScopeParent::service_of(&runtime).unwrap().xpect_eq(service);
-		cgroup(ScopeParent::Service(service.into()), &runtime)
+		cgroup(ScopeParent::service(service), &runtime)
 			.unwrap()
 			.xpect_eq(format!("/sys/fs/cgroup{service}/beet-env-test-7.scope"));
 		// a slice declared is a cgroup of its own in the service
-		ScopeParent::Service(service.into())
-			.with_slice(Some("oomtest.slice".into()))
-			.xpect_eq(ScopeParent::Service(
-				format!("{service}/oomtest.slice").into(),
-			));
+		cgroup(
+			ScopeParent::service(service)
+				.with_slice(Some("oomtest.slice".into())),
+			&runtime,
+		)
+		.unwrap()
+		.xpect_eq(format!(
+			"/sys/fs/cgroup{service}/oomtest.slice/beet-env-test-7.scope"
+		));
 		// one holding it directly, and a slice with no user's systemd
 		ScopeParent::service_of(service).xpect_none();
 		cgroup(ScopeParent::Slice("app.slice".into()), service).xpect_none();
 	}
 
-	/// What the user's systemd starts is refused in a service, by name.
+	/// What the user's systemd starts is refused in a service, by the service's
+	/// name and with what to declare, whichever slice the environment asks for.
 	#[beet_core::test]
 	fn refuses_a_service_with_no_systemd_of_a_users() {
-		EnvironmentUnit {
-			parent: ScopeParent::Service("/system.slice/beet.service".into()),
-			prefix: "beet-env-test".into(),
-			memory_mib: None,
+		for slice in [None, Some("oomtest.slice".into())] {
+			EnvironmentUnit {
+				parent: ScopeParent::service("/system.slice/beet.service")
+					.with_slice(slice),
+				prefix: "beet-env-test".into(),
+				memory_mib: None,
+			}
+			.wrap("beet-env-test-7.scope", &ChildProcess::new("bash"))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`bash` runs in beet.service")
+			.xpect_contains("`{HakoniwaEngine}`");
 		}
-		.wrap("beet-env-test-7.scope", &ChildProcess::new("bash"))
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("`bash` runs in beet.service");
+	}
+
+	/// A kill names what its scope is, a unit to look up only where a systemd
+	/// has one.
+	#[beet_core::test]
+	fn names_what_was_killed() {
+		let killed = |parent: ScopeParent| {
+			EnvironmentUnit {
+				parent,
+				prefix: "beet-env-test".into(),
+				memory_mib: Some(64),
+			}
+			.killed("beet-env-test-7.scope")
+			.to_string()
+		};
+		killed(ScopeParent::Slice("agents-r4.slice".into())).xpect_contains(
+			"the unit beet-env-test-7.scope in agents-r4.slice",
+		);
+		killed(ScopeParent::service("/system.slice/beet.service"))
+			.xpect_contains("the cgroup beet-env-test-7.scope in beet.service");
 	}
 }

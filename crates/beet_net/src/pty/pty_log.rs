@@ -107,10 +107,18 @@ impl PtyExit {
 				code: Some(code),
 				failure: None,
 			},
-			Err(err) => Self {
-				code: None,
-				failure: Some(err.to_string().trim().into()),
-			},
+			Err(err) => Self::failed(&err),
+		}
+	}
+
+	/// The end of a program whose exit `error` kept from being known, told
+	/// without where it was raised, as whoever is at its terminal reads it.
+	pub fn failed(error: &BevyError) -> Self {
+		Self {
+			code: None,
+			failure: Some(
+				BevyhowError::unlocated(&error.to_string()).trim().into(),
+			),
 		}
 	}
 }
@@ -308,4 +316,20 @@ impl LogEntries for PtyHistory {
 	fn seq(entry: &PtyEntry) -> u64 { entry.seq }
 
 	fn is_over(&self) -> bool { self.held().ended }
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	#[beet_core::test]
+	fn tells_a_failure_without_its_source() {
+		PtyExit::of(Err(bevyhow!("killed at its memory ceiling"))).xpect_eq(
+			PtyExit {
+				code: None,
+				failure: Some("killed at its memory ceiling".into()),
+			},
+		);
+	}
 }

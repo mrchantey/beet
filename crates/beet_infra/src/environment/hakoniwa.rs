@@ -91,11 +91,7 @@ impl HakoniwaEngine {
 			.oom_group(true);
 		container
 			.cgroups_resources(resources)
-			.cgroups_slice(match unit.parent() {
-				ScopeParent::Slice(slice) => slice,
-				// a path, where hakoniwa makes the scope itself
-				ScopeParent::Service(path) => path,
-			})
+			.cgroups_slice(&unit.parent().cgroups_slice())
 			.cgroups_scope_prefix(unit.prefix());
 		// a podman inside reads which cgroup version the machine runs
 		if environment.ids == UserIds::Subordinate {
