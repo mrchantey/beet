@@ -8,23 +8,18 @@
 //! all. Its one import is a clock, which beet satisfies in-module (see
 //! [`__rquickjs_host_now_us`]), so the final artifact imports nothing custom.
 
+use super::quickjs_engine::Pumped;
+use super::quickjs_engine::ScriptEngine;
 use crate::prelude::ConsoleStream;
 use crate::prelude::ScriptConfig;
-use crate::prelude::ScriptLimits;
-use crate::prelude::ScriptSandbox;
 use crate::prelude::WorldBridge;
-use crate::prelude::WorldReply;
-use crate::scripting::dynamic::WORLD_SHIM;
-use alloc::rc::Rc;
 use beet_core::prelude::*;
-use core::cell::RefCell;
 use rquickjs::CatchResultExt;
-use rquickjs::Context;
-use rquickjs::Ctx;
 use rquickjs::Function;
-use rquickjs::Runtime;
 use rquickjs::Value as JsValue;
-use rquickjs::function::MutFn;
+
+/// Where a script's `console` writes.
+pub(super) type ConsoleSink = Box<dyn FnMut(ConsoleStream, &str)>;
 
 /// The engine's single host import on wasm: microseconds since the unix epoch.
 ///
@@ -41,194 +36,6 @@ pub extern "C" fn __rquickjs_host_now_us() -> f64 {
 	js_sys::Date::now() * 1000.0
 }
 
-/// A QuickJS runtime bounded by a [`ScriptLimits`].
-///
-/// Memory and stack are caps the engine enforces itself; time is a wall-clock
-/// deadline the interrupt handler polls, which is the only one the engine cannot
-/// express, so it is carried here to name a timeout in the error rather than
-/// surfacing QuickJS's opaque "interrupted".
-struct BoundedRuntime {
-	/// Held only to own the runtime for as long as its context: the job queue is
-	/// driven through `Ctx`, which is reentrant-safe inside `Context::with`,
-	/// unlike `Runtime::execute_pending_job`.
-	_runtime: Runtime,
-	context: Context,
-	deadline: Instant,
-}
-
-impl BoundedRuntime {
-	/// Build a runtime and its context under `limits`.
-	fn new(limits: &ScriptLimits) -> Result<Self> {
-		let runtime =
-			Runtime::new().map_err(|err| bevyhow!("quickjs: {err}"))?;
-		// saturating rather than truncating: a `u64` ceiling above `usize::MAX`
-		// means "no practical cap", not a wrapped-around tiny one.
-		runtime
-			.set_memory_limit(limits.memory.try_into().unwrap_or(usize::MAX));
-		// always set explicitly, never left to the engine default: see
-		// `ScriptLimits::stack`.
-		runtime.set_max_stack_size(limits.stack as usize);
-		let deadline = Instant::now() + limits.timeout;
-		runtime.set_interrupt_handler(Some(Box::new(move || {
-			Instant::now() >= deadline
-		})));
-		let context = Context::full(&runtime)
-			.map_err(|err| bevyhow!("quickjs: {err}"))?;
-		// the engine's wasm build has no `Atomics`, so no backend holds one: a
-		// script runs on one thread and shares no memory to use it on
-		context
-			.with(|cx| cx.globals().remove("Atomics"))
-			.map_err(|err| bevyhow!("quickjs: {err}"))?;
-		Self {
-			_runtime: runtime,
-			context,
-			deadline,
-		}
-		.xok()
-	}
-
-	/// Whether the wall-clock budget is spent, ie an error from the engine is the
-	/// interrupt handler firing rather than a fault in the script.
-	fn expired(&self) -> bool { Instant::now() >= self.deadline }
-
-	/// Flatten an engine error into a message, naming a spent deadline as the
-	/// timeout it is.
-	fn error(&self, err: impl core::fmt::Display) -> BevyError {
-		if self.expired() {
-			bevyhow!("quickjs: script timed out")
-		} else {
-			bevyhow!("quickjs: {err}")
-		}
-	}
-
-	/// Drive the job queue until `value` settles, if it is a promise at all.
-	///
-	/// The embedded counterpart of the runner's `await`: a script whose last
-	/// expression is a promise yields the value it resolves to, not the promise
-	/// object, which is what the deno backends do and what a script author
-	/// expects.
-	fn settle<'js>(
-		&self,
-		cx: &Ctx<'js>,
-		value: JsValue<'js>,
-	) -> Result<JsValue<'js>> {
-		let Some(promise) = value.as_promise() else {
-			return Ok(value);
-		};
-		loop {
-			if let Some(result) = promise.result::<JsValue>() {
-				return result.catch(cx).map_err(|err| self.error(err));
-			}
-			if self.expired() {
-				return Err(self.error("awaiting the returned promise"));
-			}
-			if !cx.execute_pending_job() {
-				return Err(bevyhow!(
-					"quickjs: the returned promise can never settle: the job queue \
-ran dry while it was still pending"
-				));
-			}
-		}
-	}
-
-	/// One pump step: drain the job queue, then take whatever the script asked
-	/// for while it drained, or the completion it recorded instead.
-	///
-	/// One re-entry into the context and no more, so nothing engine-shaped
-	/// survives the return and the caller is free to await.
-	///
-	/// # Errors
-	/// Errors when the deadline passes, or when the script is waiting on a
-	/// promise nothing will ever settle.
-	fn pump(
-		&self,
-		queue: &alloc::rc::Rc<core::cell::RefCell<Vec<String>>>,
-	) -> Result<Pumped> {
-		self.context.with(|cx| {
-			self.drain_jobs(&cx)?;
-			if self.expired() {
-				return Err(self.error("serving the world bridge"));
-			}
-			let calls = core::mem::take(&mut *queue.borrow_mut());
-			if !calls.is_empty() {
-				return Pumped::Calls(calls).xok();
-			}
-			cx.globals()
-				.get::<_, Option<String>>("__world_done")
-				.map_err(|err| bevyhow!("quickjs: world pump: {err}"))?
-				.map(Pumped::Done)
-				// nothing pending and nothing asked for: the script is waiting
-				// on a promise nothing will ever settle.
-				.ok_or_else(|| {
-					bevyhow!(
-						"quickjs: the returned promise can never settle: the job \
-queue ran dry while it was still pending"
-					)
-				})
-		})
-	}
-
-	/// Hand one reply to the shim, settling the promise its id names.
-	fn answer(&self, reply: &WorldReply) -> Result<()> {
-		let reply = json_ext::to_string(reply).map_err(|err| {
-			bevyhow!("quickjs: failed to encode world reply: {err}")
-		})?;
-		self.context.with(|cx| {
-			cx.globals()
-				.get::<_, Function>("__world_reply")
-				.map_err(|err| bevyhow!("quickjs: world shim: {err}"))?
-				.call::<_, ()>((cx.json_parse(reply)?,))
-				.catch(&cx)
-				.map_err(|err| self.error(err))
-		})
-	}
-
-	/// Drain the scheduled microtask queue so a promise-based script runs to
-	/// completion, stopping if the deadline passes (a script that endlessly
-	/// re-queues would otherwise spin here forever, each individual job finishing
-	/// too quickly for the interrupt handler to see).
-	fn drain_jobs(&self, cx: &Ctx) -> Result<()> {
-		while cx.execute_pending_job() {
-			if self.expired() {
-				return Err(self.error("job queue"));
-			}
-		}
-		Ok(())
-	}
-}
-
-/// The `console` shim installed before every embedded eval: each call formats its
-/// args and forwards them straight to the `__console_write` FFI sink, so output
-/// reaches the host the moment the call runs (not buffered until `eval` returns).
-/// The IIFE returns `undefined`, leaving no stray value.
-///
-/// Each argument reads as it does in the sandbox's worker
-/// ([`ScriptSandbox::SHOW`]).
-fn console_prelude() -> String {
-	format!(
-		r#"
-(() => {{
-	{}
-	const write = (stream) => (...args) =>
-		globalThis.__console_write(stream, args.map(show).join(' '));
-	globalThis.console = {{
-		log: write(0), info: write(0), debug: write(0),
-		warn: write(1), error: write(1),
-	}};
-}})();
-"#,
-		ScriptSandbox::SHOW
-	)
-}
-
-/// The rust half of the bridge the embedded engine cannot get from a host
-/// realm: the `__world_send` encoder and the `__world_begin` completion
-/// recorder the pump loop reads.
-fn world_pump() -> String {
-	include_str!("quickjs_pump.js")
-		.replace("__DESCRIBE__", ScriptSandbox::DESCRIBE)
-}
-
 /// How the script's own promise settled, as [`world_pump`] recorded it.
 #[derive(serde::Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -243,17 +50,8 @@ enum Completion {
 	Err { message: String },
 }
 
-/// What one pump step found: either the script is still asking for things, or
-/// it has settled.
-enum Pumped {
-	/// Calls the script made while the job queue drained, in the order it made
-	/// them.
-	Calls(Vec<String>),
-	/// The script's own promise settled, as [`world_pump`] recorded it.
-	Done(String),
-}
-
-/// The one embedded evaluation path: evaluate `source` under `config`, serving
+/// The one embedded evaluation path: evaluate `source` in `engine`, which it
+/// consumes, under `config`, serving
 /// every world call it makes through `bridge` as it makes it.
 ///
 /// `source` is an async function body wrapped by [`ScriptBody::wrap`], so the
@@ -271,6 +69,7 @@ enum Pumped {
 ///
 /// [`ScriptBody::wrap`]: crate::prelude::ScriptBody::wrap
 pub(crate) async fn run_quickjs<Sink>(
+	engine: ScriptEngine,
 	source: &str,
 	input: &Value,
 	config: &ScriptConfig,
@@ -281,22 +80,17 @@ where
 	Sink: 'static + FnMut(ConsoleStream, &str),
 {
 	let input = input.to_json_string();
-	let bounded = BoundedRuntime::new(&config.limits)?;
-	// a bridged script's calls queue here rather than crossing a transport: the
-	// engine runs on this thread, so `__world_send_json` is a host function that
-	// hands one over and returns, leaving the promise it minted pending until
-	// the pump below answers it.
-	let queue = Rc::new(RefCell::new(Vec::<String>::new()));
+	engine.start(&config.limits, Box::new(sink));
+	let bounded = &engine.bounded;
 
-	// one context entry installs everything and evaluates. An unbridged run
-	// settles its promise here and yields the value; a bridged one hands the
-	// promise to the pump and yields `None`, since the pump is what records how
-	// it settled.
-	let settled = bounded.context.with(|cx| -> Result<Option<String>> {
-		install_prelude(&cx, &input, config, sink)?;
-		if bridge.is_some() {
-			install_bridge(&cx, &queue)?;
-		}
+	// one context entry evaluates. An unbridged run settles its promise here and
+	// yields the value; a bridged one hands the promise to the pump and yields
+	// `None`, since the pump is what records how it settled.
+	let settled = bounded.with(|cx| -> Result<Option<String>> {
+		// bind `input` by parsing the JSON encoding into a live value.
+		cx.globals()
+			.set("input", cx.json_parse(input)?)
+			.map_err(|err| bevyhow!("quickjs: failed to bind input: {err}"))?;
 		let output = cx
 			.eval::<JsValue, _>(source)
 			.catch(&cx)
@@ -324,7 +118,7 @@ where
 	})?;
 
 	match bridge {
-		Some(bridge) => drive_bridge(&bounded, &queue, bridge).await,
+		Some(bridge) => drive_bridge(&engine, bridge).await,
 		None => settled
 			.map(|output| {
 				json_ext::from_str(&output).map_err(|err| {
@@ -335,42 +129,18 @@ where
 	}
 }
 
-/// Bind the host half of the world bridge: the sink the shim sends calls
-/// through, then the pump and the shim that use it.
-fn install_bridge(
-	cx: &Ctx<'_>,
-	queue: &Rc<RefCell<Vec<String>>>,
-) -> Result<()> {
-	let sender = queue.clone();
-	let send = Function::new(
-		cx.clone(),
-		MutFn::new(move |json: String| sender.borrow_mut().push(json)),
-	)
-	.map_err(|err| bevyhow!("quickjs: bind world sink: {err}"))?;
-	cx.globals()
-		.set("__world_send_json", send)
-		.map_err(|err| bevyhow!("quickjs: bind world send: {err}"))?;
-	cx.eval::<JsValue, _>(world_pump())
-		.catch(cx)
-		.map_err(|err| bevyhow!("quickjs: world pump: {err}"))?;
-	cx.eval::<JsValue, _>(WORLD_SHIM)
-		.catch(cx)
-		.map_err(|err| bevyhow!("quickjs: world shim: {err}"))
-		.map(|_| ())
-}
-
 /// Serve the script's world calls until its own promise settles, and answer
 /// with the value it settled with (absent when it produced none).
 ///
 /// A call answered here resolves a promise, which queues more work, which may
 /// ask again. The engine is only entered between awaits, never across one.
 async fn drive_bridge(
-	bounded: &BoundedRuntime,
-	queue: &Rc<RefCell<Vec<String>>>,
+	engine: &ScriptEngine,
 	bridge: &WorldBridge,
 ) -> Result<Option<Value>> {
+	let bounded = &engine.bounded;
 	loop {
-		match bounded.pump(queue)? {
+		match bounded.pump(&engine.calls)? {
 			Pumped::Done(done) => {
 				return match json_ext::from_str::<Completion>(&done)
 					.map_err(|err| bevyhow!("quickjs: world pump: {err}"))?
@@ -397,59 +167,11 @@ async fn drive_bridge(
 	}
 }
 
-/// Bind the `input` global, then install the streaming `console` if the config
-/// grants one.
-///
-/// The engine has no ambient `console` of its own, so withholding it is simply
-/// not installing it: the script reaches for a global that is not there.
-fn install_prelude<Sink>(
-	cx: &Ctx<'_>,
-	input: &str,
-	config: &ScriptConfig,
-	sink: Sink,
-) -> Result<()>
-where
-	Sink: 'static + FnMut(ConsoleStream, &str),
-{
-	let globals = cx.globals();
-	// bind `input` by parsing the JSON encoding into a live value.
-	globals
-		.set("input", cx.json_parse(input)?)
-		.map_err(|err| bevyhow!("quickjs: failed to bind input: {err}"))?;
-	if !config.console {
-		return Ok(());
-	}
-
-	// the single FFI sink the `console` prelude forwards every call to. `MutFn`
-	// wraps the `FnMut` for QuickJS's reentrant calls; the closure writes through
-	// immediately, so output streams as the script runs.
-	let mut sink = sink;
-	let write = Function::new(
-		cx.clone(),
-		MutFn::new(move |stream: i32, msg: String| {
-			let stream = match stream {
-				1 => ConsoleStream::Stderr,
-				_ => ConsoleStream::Stdout,
-			};
-			sink(stream, &msg);
-		}),
-	)
-	.map_err(|err| bevyhow!("quickjs: bind console sink: {err}"))?;
-	globals
-		.set("__console_write", write)
-		.map_err(|err| bevyhow!("quickjs: bind console: {err}"))?;
-
-	// install the streaming `console`. It evals to a discarded `Value`, so a
-	// no-value statement never errors.
-	cx.eval::<JsValue, _>(console_prelude())
-		.catch(cx)
-		.map_err(|err| bevyhow!("quickjs: console prelude: {err}"))
-		.map(|_| ())
-}
-
 #[cfg(test)]
 mod test {
+	use super::ScriptEngine;
 	use crate::prelude::*;
+	use crate::scripting::quickjs_engine::EngineGlobals;
 	use crate::scripting::test_ext::*;
 	use beet_core::prelude::*;
 
@@ -735,7 +457,9 @@ mod test {
 		use std::rc::Rc;
 		let output = Rc::new(RefCell::new(ConsoleOutput::default()));
 		let sink = output.clone();
+		let config = ScriptConfig::default();
 		super::run_quickjs(
+			ScriptEngine::new(EngineGlobals::new(&config)).unwrap(),
 			&ScriptBody::wrap(script),
 			&input,
 			&ScriptConfig::default(),

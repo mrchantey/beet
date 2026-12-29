@@ -263,6 +263,85 @@ mod test {
 		gap(&app).xpect_eq(Value::Int(50));
 	}
 
+	/// The finger on `surface` through `points`, in device pixels, then
+	/// lifted, all within one frame.
+	fn finger(app: &mut App, surface: Entity, points: &[IVec2]) {
+		let mut finger = Finger::default();
+		let metrics = PixelBuffer::metrics(SCALE);
+		app.world_mut()
+			.with_state::<PointerWriter, _>(|mut writer| {
+				for point in points {
+					let position = point.as_vec2() / SCALE;
+					finger.touch(
+						surface,
+						&metrics,
+						Some(position),
+						&mut writer,
+					);
+				}
+				finger.touch(surface, &metrics, None, &mut writer);
+			});
+		app.update();
+		app.update();
+	}
+
+	/// Each of a finger's taps clicks what it landed on, however many fall in
+	/// a frame, and lifted it hovers nothing.
+	#[beet_core::test]
+	fn a_finger_taps() {
+		let (mut app, surface) = pixel_app(rsx! {
+			<main><button>"Go"</button></main>
+		});
+		let clicks = Store::<Vec<Entity>>::default();
+		let seen = clicks.clone();
+		app.add_observer(move |ev: On<PointerUp>| {
+			if ev.event_target() == ev.original_event_target() {
+				seen.push(ev.event_target());
+			}
+		});
+		let (button, point) = middle(&mut app, "button");
+		// a tap strays a little
+		finger(&mut app, surface, &[point, point + IVec2::splat(6)]);
+		clicks.get().xpect_eq(vec![button]);
+		app.world_mut()
+			.with_state::<PointerWriter, _>(|mut writer| {
+				let mut finger = Finger::default();
+				let metrics = PixelBuffer::metrics(SCALE);
+				for _ in 0..3 {
+					let position = Some(point.as_vec2() / SCALE);
+					finger.touch(surface, &metrics, position, &mut writer);
+					finger.touch(surface, &metrics, None, &mut writer);
+				}
+			});
+		app.update();
+		app.update();
+		clicks.len().xpect_eq(4);
+		app.world()
+			.get::<ElementStateMap>(button)
+			.is_some_and(|states| states.contains(&ElementState::Hovered))
+			.xpect_false();
+	}
+
+	/// A finger that travels scrolls what it landed on, which follows it, and
+	/// presses nothing.
+	#[beet_core::test]
+	fn a_finger_scrolls() {
+		let (mut app, surface) = scroller();
+		let clicks = Store::<Vec<Entity>>::default();
+		let seen = clicks.clone();
+		app.add_observer(move |ev: On<PointerUp>| {
+			seen.push(ev.event_target());
+		});
+		let (_, point) = middle(&mut app, "div");
+		let up = |by: i32| point - IVec2::new(0, by);
+		finger(&mut app, surface, &[point, up(16), up(30), up(50)]);
+		// not the sixteen it travelled before it was scrolling
+		offset(&mut app).xpect_eq(34);
+		finger(&mut app, surface, &[up(50), up(20), up(0)]);
+		offset(&mut app).xpect_eq(0);
+		clicks.len().xpect_eq(0);
+	}
+
 	/// A hand that strays a few pixels between the press and the release has
 	/// still clicked what it pressed, and only the primary button clicks.
 	#[beet_core::test]

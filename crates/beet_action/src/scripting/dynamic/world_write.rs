@@ -31,9 +31,19 @@ impl WorldWrite {
 		config: &ScriptConfig,
 	) -> Result {
 		config.assert_writable(&ComponentIdent::record(world)?)?;
-		world.with_state::<RecordQuery, _>(|mut docs| {
-			docs.write_field(subject, &FieldRef::new(path), value)
-		})
+		world
+			.run_system_cached_with(
+				Self::write_field,
+				(subject, FieldRef::new(path), value),
+			)
+			.map_err(|err| bevyhow!("{err}"))
+	}
+
+	fn write_field(
+		In((subject, field, value)): In<(Entity, FieldRef, Value)>,
+		mut docs: RecordQuery,
+	) -> Result {
+		docs.write_field(subject, &field, value)
 	}
 
 	/// Put back what the default of the record nearest `subject` holds at
@@ -49,9 +59,19 @@ impl WorldWrite {
 		config: &ScriptConfig,
 	) -> Result {
 		config.assert_writable(&ComponentIdent::record(world)?)?;
-		world.with_state::<RecordQuery, _>(|mut docs| {
-			docs.unset_field(subject, &FieldRef::new(path))
-		})
+		world
+			.run_system_cached_with(
+				Self::unset_record_field,
+				(subject, FieldRef::new(path)),
+			)
+			.map_err(|err| bevyhow!("{err}"))
+	}
+
+	fn unset_record_field(
+		In((subject, field)): In<(Entity, FieldRef)>,
+		mut docs: RecordQuery,
+	) -> Result {
+		docs.unset_field(subject, &field)
 	}
 
 	/// Do `op` to what the user set of `path` of the nearest component `ident`
