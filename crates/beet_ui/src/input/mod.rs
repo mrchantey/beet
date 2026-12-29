@@ -20,6 +20,12 @@ pub use follows_links::*;
 mod intent;
 #[cfg(feature = "serde")]
 pub use intent::*;
+#[cfg(feature = "keyboard")]
+mod input_route;
+#[cfg(feature = "keyboard")]
+pub use input_route::DriverInputSet;
+#[cfg(feature = "keyboard")]
+pub(crate) use input_route::*;
 mod key_shortcuts;
 pub use key_shortcuts::*;
 #[cfg(feature = "keyboard")]

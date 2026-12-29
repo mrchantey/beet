@@ -37,8 +37,7 @@ impl Plugin for SurfaceInputPlugin {
 			PointerStatePlugin,
 			SelectPlugin,
 		)>()
-		// window messages, which no `WindowPlugin` need be there to register
-		.add_message::<bevy_window::WindowEvent>()
+		// a window message, which no `WindowPlugin` need be there to register
 		.add_message::<bevy_window::CursorMoved>()
 		// the pointer first, so a wheel scrolls what this frame's own move
 		// hovered

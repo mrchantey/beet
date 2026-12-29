@@ -32,16 +32,16 @@ pub fn render_window_plugin(app: &mut App) {
 
 /// Escape in a scene's window ends the runtime, the conventional close
 /// affordance for a windowed example. A page takes the key itself, ie to close
-/// a dialog.
+/// a dialog, in a window of its own or on a plane of a scene.
 fn exit_on_esc(
 	mut keys: MessageReader<KeyboardInput>,
-	pages: Query<(), With<PageHost>>,
+	scenes: Query<(), (With<Window>, Without<PageHost>)>,
 	mut exit: MessageWriter<AppExit>,
 ) {
 	if keys.read().any(|key| {
 		key.key_code == KeyCode::Escape
 			&& key.state == ButtonState::Pressed
-			&& !pages.contains(key.window)
+			&& scenes.contains(key.window)
 	}) {
 		exit.write(AppExit::Success);
 	}

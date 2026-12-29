@@ -53,14 +53,7 @@ impl Desk {
 					.with_value(OverflowXProp, Overflow::Hidden)
 					.with_value(OverflowYProp, Overflow::Hidden),
 			]);
-		let subject = |key: &str| {
-			(
-				Subject::new(Rkey::parse(key).unwrap()),
-				SubjectOwner(Caller::Package),
-			)
-		};
-		let echo = world.spawn((EchoSubject::default(), subject("echo"))).id();
-		let pattern = world.spawn((PatternSubject, subject("pattern"))).id();
+		let [echo, pattern] = TestSubjectPlugin::spawn(world);
 		Self {
 			surfaces,
 			echo,

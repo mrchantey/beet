@@ -85,17 +85,14 @@ pub struct ViewInputPlugin;
 #[cfg(feature = "keyboard")]
 impl Plugin for ViewInputPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<LeaveView>()
+		app.install_types::<(InputRoutePlugin, LeaveView)>()
 			.add_observer(view_input::leave_view)
 			.add_observer(view_input::release_held::<LeaseHolderOf>)
 			.add_observer(view_input::release_held::<Focus>)
 			.configure_sets(PreUpdate, TakeInputSet.after(FreeLeasesSet));
 		view_input::install_view_bindings(app);
 		#[cfg(feature = "surface_input")]
-		app.add_message::<bevy_window::WindowEvent>()
-			.add_message::<bevy::input::mouse::MouseButtonInput>()
-			.add_message::<bevy::input::mouse::MouseWheel>()
-			.init_resource::<view_input::WatchedPresses>()
+		app.init_resource::<view_input::WatchedPresses>()
 			.add_systems(
 				PreUpdate,
 				view_input::take_subject_pointer

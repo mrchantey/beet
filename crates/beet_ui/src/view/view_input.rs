@@ -3,7 +3,6 @@
 //! it: neither a default binding nor a shortcut nor a scroll.
 use crate::prelude::*;
 use beet_core::prelude::*;
-use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
@@ -347,12 +346,9 @@ impl PointedViews<'_, '_> {
 /// ([`ViewPointer`]) and left to the page.
 #[cfg(feature = "surface_input")]
 pub(super) fn take_subject_pointer(
-	mut events: ResMut<Messages<WindowEvent>>,
-	mut buttons: ResMut<Messages<MouseButtonInput>>,
-	mut wheels: ResMut<Messages<MouseWheel>>,
-	mut event_cursor: Local<MessageCursor<WindowEvent>>,
-	mut button_cursor: Local<MessageCursor<MouseButtonInput>>,
-	mut wheel_cursor: Local<MessageCursor<MouseWheel>>,
+	mut events: ResMut<SurfaceEvents>,
+	mut buttons: UnroutedInput<MouseButtonInput>,
+	mut wheels: UnroutedInput<MouseWheel>,
 	modifiers: Res<SurfaceModifiers>,
 	surfaces: SurfaceContexts,
 	pointers: Query<&Pointer>,
@@ -414,7 +410,7 @@ pub(super) fn take_subject_pointer(
 	let mut taken_buttons = Vec::new();
 	let mut taken_wheels = Vec::new();
 
-	take_messages(&mut events, &mut event_cursor, |event| match &event {
+	events.retain(|event| match event {
 		WindowEvent::CursorMoved(moved) => {
 			let window = moved.window;
 			if let Some(surface) = surfaces.get(window) {
@@ -441,11 +437,11 @@ pub(super) fn take_subject_pointer(
 					leave(&mut views, window);
 				}
 			}
-			Some(event)
+			true
 		}
 		WindowEvent::CursorLeft(left) => {
 			leave(&mut views, left.window);
-			Some(event)
+			true
 		}
 		WindowEvent::MouseButtonInput(input) => {
 			let window = input.window;
@@ -470,7 +466,7 @@ pub(super) fn take_subject_pointer(
 								told(window, point.position, kind),
 							);
 						}
-						return Some(event);
+						return true;
 					};
 					views
 						.send_pointer(view, told(window, point.position, kind));
@@ -499,7 +495,7 @@ pub(super) fn take_subject_pointer(
 								told(window, position, kind),
 							);
 						}
-						return Some(event);
+						return true;
 					};
 					let point = point_of(&pointed, view);
 					let position =
@@ -511,8 +507,8 @@ pub(super) fn take_subject_pointer(
 					}
 				}
 			}
-			taken_buttons.push(*input);
-			None
+			taken_buttons.push((*input, None));
+			false
 		}
 		WindowEvent::MouseWheel(wheel) => {
 			let window = wheel.window;
@@ -542,48 +538,16 @@ pub(super) fn take_subject_pointer(
 					told(window, point.position, kind(point)),
 				);
 			} else {
-				return Some(event);
+				return true;
 			}
-			taken_wheels.push(*wheel);
-			None
+			taken_wheels.push((*wheel, None));
+			false
 		}
-		_ => Some(event),
+		_ => true,
 	});
 
-	take_messages(&mut buttons, &mut button_cursor, |button| {
-		(!take_equal(&mut taken_buttons, &button)).then_some(button)
-	});
-	take_messages(&mut wheels, &mut wheel_cursor, |wheel| {
-		(!take_equal(&mut taken_wheels, &wheel)).then_some(wheel)
-	});
-}
-
-/// Takes the first of `items` equal to `item`, whether there was one.
-#[cfg(feature = "surface_input")]
-fn take_equal<T: PartialEq>(items: &mut Vec<T>, item: &T) -> bool {
-	items
-		.iter()
-		.position(|taken| taken == item)
-		.map(|index| items.remove(index))
-		.is_some()
-}
-
-/// Takes from `messages` each one since `cursor` that `keep` does not hand
-/// back, the rest left for every reader yet to see them.
-#[cfg(feature = "surface_input")]
-fn take_messages<T: Message + Clone>(
-	messages: &mut Messages<T>,
-	cursor: &mut MessageCursor<T>,
-	keep: impl FnMut(T) -> Option<T>,
-) {
-	let unread = cursor.read(messages).cloned().collect::<Vec<_>>();
-	let count = unread.len();
-	let kept = unread.into_iter().filter_map(keep).collect::<Vec<_>>();
-	if kept.len() != count {
-		messages.clear();
-		messages.write_batch(kept);
-	}
-	*cursor = messages.get_cursor_current();
+	buttons.replace_each(taken_buttons);
+	wheels.replace_each(taken_wheels);
 }
 
 /// Observer: a view losing its focus or its lease, `Lost`, lets go of what

@@ -9,8 +9,11 @@
 //!
 //! - [`WindowSurfacePlugin`] keeps a window's surface the size and scale of its
 //!   window and presents each surface owed a frame
-//! - a window copies to the desktop's clipboard ([`Clipboard`]), and a paste in
-//!   it arrives as a terminal's does, one key holding the text
+//! - a window, and a plane in its scene, copies to the desktop's clipboard
+//!   ([`Clipboard`]), and a paste in it arrives as a terminal's does, one key
+//!   holding the text
+//! - [`SurfacePlane`](crate::prelude::SurfacePlane), with the `plane` feature,
+//!   is a surface on a plane in a 3D scene, worked through the scene's window
 //! - [`SurfaceRenderPlugins`] is the render stack that needs and no more: beside
 //!   an event loop its pages are shown in windows, and without one on images or
 //!   in a window the runtime gives a handle itself
@@ -32,8 +35,18 @@
 //! [`RenderTarget`]: bevy::camera::RenderTarget
 use super::pixel::*;
 use super::surface::*;
+#[cfg(any(test, feature = "testing"))]
+mod image_screen;
+#[cfg(any(test, feature = "testing"))]
+pub use image_screen::*;
+#[cfg(feature = "plane")]
+mod plane_input;
 mod surface_painter;
 pub use surface_painter::*;
+#[cfg(feature = "plane")]
+mod surface_plane;
+#[cfg(feature = "plane")]
+pub use surface_plane::*;
 mod surface_presenter;
 pub use surface_presenter::*;
 mod surface_render_plugins;

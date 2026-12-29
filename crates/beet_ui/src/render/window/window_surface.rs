@@ -36,8 +36,7 @@ impl Plugin for WindowSurfacePlugin {
 					fit_window_surfaces,
 					SurfacePainter::choose,
 					// a paste is a view's to take as any key is
-					paste_into_windows
-						.in_set(crate::prelude::DriverInputSet),
+					paste_into_windows.in_set(crate::prelude::HandOnInputSet),
 				),
 			);
 		if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
@@ -104,7 +103,6 @@ mod test {
 	use crate::style::*;
 	use beet_core::prelude::*;
 	use bevy::asset::AssetId;
-	use bevy::asset::RenderAssetUsages;
 	use bevy::camera::Camera;
 	use bevy::camera::RenderTarget;
 	use bevy::ecs::entity::EntityHash;
@@ -115,11 +113,8 @@ mod test {
 	use bevy::render::RenderApp;
 	use bevy::render::render_asset::RenderAssets;
 	use bevy::render::render_phase::ViewSortedRenderPhases;
-	use bevy::render::render_resource::TextureFormat;
-	use bevy::render::render_resource::TextureUsages;
 	use bevy::render::texture::GpuImage;
 	use bevy::render::view::screenshot::Screenshot;
-	use bevy::render::view::screenshot::ScreenshotCaptured;
 	use bevy::shader::Shader;
 	use bevy::ui_render::TransparentUi;
 	use bevy::window::WindowResized;
@@ -218,15 +213,10 @@ mod test {
 		));
 		app.finish();
 		app.cleanup();
-		let mut image = Image::new_target_texture(
-			size.x,
-			size.y,
-			TextureFormat::Bgra8UnormSrgb,
-			None,
-		);
-		image.asset_usage = RenderAssetUsages::RENDER_WORLD;
-		image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
-		let image = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+		let image = app
+			.world_mut()
+			.resource_mut::<Assets<Image>>()
+			.add(ImageScreen::image(size));
 		let surface = app
 			.world_mut()
 			.spawn((
@@ -264,25 +254,19 @@ mod test {
 	/// The image as the gpu holds it, in straight rgba, asked for as late in
 	/// an update as a task may, when every page of it is painted.
 	fn read_back(app: &mut App, image: &Handle<Image>) -> Vec<u8> {
-		let captured = Store::<Option<Vec<u8>>>::default();
+		let captured = Store::<Option<Store<Option<Vec<u8>>>>>::default();
 		let mut asked = Some(image.clone());
 		app.add_systems(Last, move |mut commands: Commands| {
-			let Some(image) = asked.take() else { return };
-			commands.spawn(Screenshot::image(image)).observe(
-				move |ev: On<ScreenshotCaptured>| {
-					captured.set(Some(
-						ev.image
-							.clone()
-							.try_into_dynamic()
-							.unwrap()
-							.to_rgba8()
-							.into_raw(),
-					));
-				},
-			);
+			if let Some(image) = asked.take() {
+				captured.set(Some(ImageScreen::capture(
+					&mut commands,
+					Screenshot::image(image),
+				)));
+			}
 		});
-		step_until(app, |_| captured.get().is_some());
-		captured.get().unwrap()
+		let pixels = || captured.get()?.get();
+		step_until(app, |_| pixels().is_some());
+		pixels().unwrap()
 	}
 
 	/// Where a surface showed other than what the rasterizer paints.

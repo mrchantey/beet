@@ -130,7 +130,7 @@ pub(crate) struct HeldPress {
 
 /// ECS system: dispatch [`PointerChanged`] and the
 /// [`Pointer*`](PointerDown) events from each surface's cursor and buttons,
-/// maintaining its [`Pointer`].
+/// maintaining its [`Pointer`], from what [`SurfaceEvents`] left the page.
 ///
 /// A move updates the hover (firing [`PointerOver`] and [`PointerOut`] on enter
 /// and leave) and the primary button fires [`PointerDown`] and [`PointerUp`] on
@@ -144,7 +144,7 @@ pub(crate) struct HeldPress {
 /// goes to the nearest box holding both ends, as a browser's click does, so one
 /// ending on a button it did not begin on presses nothing.
 pub(crate) fn pointer_input(
-	mut events: MessageReader<WindowEvent>,
+	events: Res<SurfaceEvents>,
 	hit: SurfaceHit,
 	surfaces: SurfaceContexts,
 	entities: Query<Entity>,
@@ -159,7 +159,7 @@ pub(crate) fn pointer_input(
 	// where each pointer went in these events, its `Pointer` told as they apply
 	let mut moved_to = HashMap::<Entity, IVec2>::default();
 
-	for event in events.read() {
+	for event in events.iter() {
 		match event {
 			WindowEvent::CursorMoved(moved) => {
 				let surface = moved.window;

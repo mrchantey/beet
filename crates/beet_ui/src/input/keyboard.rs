@@ -20,7 +20,6 @@
 //! change into the document.
 use crate::prelude::*;
 use beet_core::prelude::*;
-use bevy::ecs::message::MessageCursor;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
@@ -175,8 +174,7 @@ impl FocusedText<'_, '_> {
 /// claimed press, and a held key's repeat is never owed, so one that would wait
 /// is dropped.
 pub(crate) fn take_turns(
-	mut keys: ResMut<Messages<KeyboardInput>>,
-	mut key_cursor: Local<MessageCursor<KeyboardInput>>,
+	mut keys: UnroutedInput<KeyboardInput>,
 	mut waiting: Local<Vec<KeyboardInput>>,
 	mut frames: MessageWriter<RequestFrame>,
 	mut modifiers: ResMut<SurfaceModifiers>,
@@ -188,8 +186,7 @@ pub(crate) fn take_turns(
 ) {
 	// what waited goes ahead of what came since
 	let mut queue = core::mem::take(&mut *waiting);
-	let mut changed = !queue.is_empty();
-	queue.extend(key_cursor.read(&keys).cloned());
+	queue.extend(keys.read());
 	// the surfaces whose page claimed a press, and those whose keys now wait
 	let mut claimed = HashSet::<Entity>::default();
 	let mut stopped = HashSet::<Entity>::default();
@@ -203,7 +200,6 @@ pub(crate) fn take_turns(
 			|| let_go.contains(&(window, key.key_code))
 				&& !text.takes(&key, modifiers.held(window));
 		if stopped.contains(&window) || is_press && waits {
-			changed = true;
 			if !key.repeat {
 				stopped.insert(window);
 				waiting.push(key);
@@ -215,7 +211,6 @@ pub(crate) fn take_turns(
 		let taken = views.take_key(&key, &mut controls, modifiers.held(window));
 		#[cfg(feature = "views")]
 		if taken == KeyTaken::Subject {
-			changed = true;
 			continue;
 		}
 		if is_press {
@@ -242,14 +237,10 @@ pub(crate) fn take_turns(
 		}
 		left.push(key);
 	}
-	if changed {
-		keys.clear();
-		keys.write_batch(left);
-	}
+	keys.replace(left);
 	if !waiting.is_empty() {
 		frames.write(RequestFrame);
 	}
-	*key_cursor = keys.get_cursor_current();
 }
 
 /// System: writes each key into the [`Control`] of its surface named for

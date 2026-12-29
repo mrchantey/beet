@@ -807,13 +807,15 @@ test-video *args:
 
 # A page in a window: the gpu's picture of a page against the painted one, then
 # a window of winit's own event loop opened, clicked, typed into, scrolled,
-# resized, reloaded and left at rest. Needs a gpu adapter, `lavapipe` doing
+# resized, reloaded and left at rest, then one on a plane of a scene in such a
+# window. Needs a gpu adapter, `lavapipe` doing
 # (`mesa-vulkan-drivers`), and `xvfb-run`, whose display it opens on.
 test-window *args:
 	#!/usr/bin/env bash
 	{{ _steps }}
-	step cargo test -p beet_ui --features window,template,raster,testing --lib {{ args }} -- --include-ignored --include '*window_surface*'
+	step cargo test -p beet_ui --features plane,template,raster,testing --lib {{ args }} -- --include-ignored --include '*render/window*'
 	step env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1600x1000x24' cargo test -p beet --features window,testing --lib {{ args }} -- --include-ignored
+	step env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1600x1000x24' cargo test -p beet --features plane,spatial,testing --lib {{ args }} -- --include-ignored plane_test
 	end_steps
 
 # The browser-driving smoketests: the beet_net webdriver suite against local
