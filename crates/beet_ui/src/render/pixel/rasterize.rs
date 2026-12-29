@@ -290,10 +290,7 @@ impl<'a> Canvas<'a> {
 	fn cells(&mut self, region: IRect, sheet: &CellSheet) {
 		let shown = sheet.covering(region);
 		let (face, multiple) = (sheet.face(), sheet.multiple() as i32);
-		for (y, row) in (shown.min.y..shown.max.y)
-			.zip(sheet.rows().skip(shown.min.y as usize))
-		{
-			let row = &row[shown.min.x as usize..shown.max.x as usize];
+		for (y, row) in (shown.min.y..).zip(sheet.rows_of(shown)) {
 			let rect = |start: u32, end: u32| {
 				sheet.rect(URect::new(start, y, end, y + 1))
 			};

@@ -673,8 +673,8 @@ impl NodeBuilder<'_, '_> {
 	/// columns, and where each is, `None` for a blank.
 	///
 	/// They are in one texture whatever it held: where they do not all fit
-	/// beside the others another is begun, and a symbol that one has
-	/// no room for either is not drawn.
+	/// beside the others another is begun, and a symbol that one has no room
+	/// for either is not drawn.
 	fn place_symbols<'a>(
 		&mut self,
 		face: BitmapFace,

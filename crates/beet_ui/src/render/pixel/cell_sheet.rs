@@ -143,7 +143,7 @@ impl CellSheet {
 	}
 
 	/// The cells of `region` as a sheet of their own, each where it was.
-	pub(crate) fn part(&self, region: URect) -> Self {
+	pub fn part(&self, region: URect) -> Self {
 		let cells = self
 			.rows_of(region)
 			.flat_map(|row| row.iter().cloned())
