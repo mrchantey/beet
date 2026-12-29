@@ -287,8 +287,7 @@ impl PageHarness {
 
 	/// Close the browser (driver process included), stop the served `App` and
 	/// join its thread. A dropped harness instead leaks the `App`'s thread
-	/// until process exit (the browser still dies with its `kill_on_drop`
-	/// child).
+	/// until process exit (the browser still ends with its driver).
 	pub async fn kill(mut self) -> Result<()> {
 		let served = self.stop_server();
 		self.browser.kill().await?;

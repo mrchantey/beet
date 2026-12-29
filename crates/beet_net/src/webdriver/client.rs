@@ -5,9 +5,6 @@
 
 use super::*;
 use crate::prelude::*;
-use async_process::Child;
-use async_process::Command;
-use async_process::Stdio;
 use beet_core::prelude::*;
 use std::time::Duration;
 
@@ -270,15 +267,17 @@ impl Client {
 
 /// A WebDriver client with an owned driver process.
 ///
-/// This struct manages the lifecycle of the WebDriver process,
-/// killing it when dropped.
+/// This struct manages the lifecycle of the WebDriver process, killing it when
+/// dropped with all it started: the driver itself, where the one on the `PATH`
+/// is a wrapper, ie npm's, and its browser. On unix they end with this process
+/// too, however it ends.
 #[derive(Get)]
 pub struct ClientProcess {
 	/// The underlying webdriver client
 	client: Client,
 	/// The chromedriver or geckodriver process
 	/// driving the webdriver interaction
-	process: Child,
+	process: ChildHandle,
 }
 
 impl std::ops::Deref for ClientProcess {
@@ -345,14 +344,11 @@ impl ClientProcess {
 
 	/// Check whether `binary` can be invoked with `--version`.
 	async fn binary_available(binary: &str) -> bool {
-		Command::new(binary)
-			.arg("--version")
-			.stdout(Stdio::null())
-			.stderr(Stdio::null())
-			.status()
+		ChildProcess::new(binary)
+			.with_arg("--version")
+			.run_async()
 			.await
-			.map(|status| status.success())
-			.unwrap_or(false)
+			.is_ok()
 	}
 
 	/// Per-platform install hints for the given driver.
@@ -379,61 +375,57 @@ impl ClientProcess {
 		)
 	}
 
-	/// Start `driver` by `command`, one that is not installed named with how
-	/// to install it.
-	fn spawn(driver: Driver, mut command: Command) -> Result<Child> {
-		match command.spawn() {
-			Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-				bevybail!(
-					"{driver:?} is not on the PATH\n{}",
-					Self::install_instructions(driver)
-				)
-			}
-			result => result?.xok(),
-		}
+	/// Start `process`, `driver` by some name, one that is not installed named
+	/// with how to install it.
+	fn spawn(driver: Driver, process: ChildProcess) -> Result<ChildHandle> {
+		process
+			.with_not_found(format!(
+				"{driver:?} is not on the PATH\n{}",
+				Self::install_instructions(driver)
+			))
+			.with_group(true)
+			.spawn_logged()
 	}
 
 	/// start the chromedriver and return the child process
-	fn spawn_chromedriver(opts: &Client) -> Result<Child> {
-		let mut command = Command::new("chromedriver");
-		command
-			.arg(format!("--port={}", opts.driver_port))
-			.arg(format!("--log-level={}", match opts.log_level {
-				LogLevel::Info => "INFO",
-				LogLevel::Debug => "DEBUG",
-				LogLevel::Warn => "WARNING",
-				LogLevel::Error => "SEVERE",
-				LogLevel::Off => "OFF",
-			}))
-			// the driver's banner and log are a log, never the answer
-			.stdout(std::io::stderr())
-			.kill_on_drop(true);
-		Self::spawn(Driver::Chromedriver, command)
+	fn spawn_chromedriver(opts: &Client) -> Result<ChildHandle> {
+		ChildProcess::new("chromedriver")
+			.with_args([
+				format!("--port={}", opts.driver_port),
+				format!("--log-level={}", match opts.log_level {
+					LogLevel::Info => "INFO",
+					LogLevel::Debug => "DEBUG",
+					LogLevel::Warn => "WARNING",
+					LogLevel::Error => "SEVERE",
+					LogLevel::Off => "OFF",
+				}),
+			])
+			.xmap(|process| Self::spawn(Driver::Chromedriver, process))
 	}
 	/// start geckodriver and return the child process
-	fn spawn_geckodriver(opts: &Client) -> Result<Child> {
-		let mut command = Command::new("geckodriver");
-		command
-			.arg(format!("--port={}", opts.driver_port))
+	fn spawn_geckodriver(opts: &Client) -> Result<ChildHandle> {
+		let args = [
+			format!("--port={}", opts.driver_port),
 			// Firefox binds a port of its own for bidi, which the session it
 			// opens names: one picked here would be free for any server to
 			// take until the browser is up
-			.arg("--websocket-port=0")
-			.arg(format!("--log={}", match opts.log_level {
+			"--websocket-port=0".into(),
+			format!("--log={}", match opts.log_level {
 				LogLevel::Info => "info",
 				LogLevel::Debug => "debug",
 				LogLevel::Warn => "warn",
 				LogLevel::Error => "error",
 				LogLevel::Off => "fatal",
-			}))
-			.args(opts.system_access.then_some("--allow-system-access"))
-			// the driver's banner and log are a log, never the answer
-			.stdout(std::io::stderr())
-			.kill_on_drop(true);
-		Self::spawn(Driver::Geckodriver, command)
+			}),
+		];
+		ChildProcess::new("geckodriver")
+			.with_args(args.into_iter().chain(
+				opts.system_access.then(|| "--allow-system-access".into()),
+			))
+			.xmap(|process| Self::spawn(Driver::Geckodriver, process))
 	}
 
-	/// Kills the WebDriver process.
+	/// Kills the WebDriver process and all it started.
 	pub fn kill(mut self) -> Result<()> {
 		self.process.kill()?;
 		Ok(())
@@ -449,12 +441,59 @@ mod test {
 	fn a_missing_driver_names_its_install() {
 		ClientProcess::spawn(
 			Driver::Geckodriver,
-			Command::new("no-such-geckodriver"),
+			ChildProcess::new("no-such-geckodriver"),
 		)
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("Geckodriver is not on the PATH")
 		.xpect_contains("pacman -S firefox geckodriver");
+	}
+
+	/// A driver started by a wrapper, as npm's is, ends with it.
+	#[cfg(target_os = "linux")]
+	#[beet_core::test]
+	async fn leaves_no_driver_of_a_wrapper() {
+		let dir = TempDir::new().unwrap();
+		let told = dir.path().join("pid");
+		let process = ClientProcess {
+			client: default(),
+			process: ClientProcess::spawn(
+				Driver::Chromedriver,
+				ChildProcess::new("sh").with_args([
+					"-c",
+					&format!("sleep 1033 & echo $! > {told}; wait"),
+				]),
+			)
+			.unwrap(),
+		};
+		let wrapper = process.process().id();
+		let driver = poll_ext::poll_async(async || {
+			match fs_ext::read_to_string(&told)
+				.unwrap_or_default()
+				.trim()
+				.parse::<u32>()
+			{
+				Ok(driver) => ControlFlow::Break(driver),
+				Err(_) => ControlFlow::Continue(()),
+			}
+			.xok()
+		})
+		.await
+		.unwrap();
+		process_ext::is_running(wrapper).xpect_true();
+		process_ext::is_running(driver).xpect_true();
+		drop(process);
+		for ended in [wrapper, driver] {
+			poll_ext::poll_async(async || {
+				match process_ext::is_running(ended) {
+					true => ControlFlow::Continue(()),
+					false => ControlFlow::Break(()),
+				}
+				.xok()
+			})
+			.await
+			.unwrap();
+		}
 	}
 
 	#[beet_core::test(timeout_ms = 30_000)]
