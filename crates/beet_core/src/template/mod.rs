@@ -32,6 +32,7 @@ mod prefab;
 mod registry;
 #[cfg(feature = "serde")]
 mod scene_body_builder;
+mod scene_widget;
 mod slot;
 mod spawn_template;
 mod template_plugin;
@@ -50,6 +51,7 @@ pub use prefab::*;
 pub use registry::*;
 #[cfg(feature = "serde")]
 pub use scene_body_builder::*;
+pub use scene_widget::*;
 pub use slot::*;
 pub use spawn_template::*;
 pub use template_plugin::*;

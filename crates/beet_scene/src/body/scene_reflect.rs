@@ -185,6 +185,21 @@ impl DynamicTemplate {
 				.resolve_key(registry, name)?
 				.filter(|registration| NameKind::of(registration).is_some())
 			else {
+				if def_ids.widget_named(name).is_some() {
+					let host = SceneWidgetHost {
+						widget: name.clone(),
+						props: value.clone(),
+						..default()
+					};
+					components.push((
+						1,
+						ComponentSlot::Template(DeferredTemplate {
+							name: SceneWidgetHost::type_path().into(),
+							patch: Box::new(host),
+						}),
+					));
+					continue;
+				}
 				debug!(
 					"entity `{key}`: no type registered for `{name}`, left off and held unregistered"
 				);

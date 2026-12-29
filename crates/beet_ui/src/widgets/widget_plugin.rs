@@ -16,7 +16,12 @@ use beet_core::prelude::*;
 /// widget: the ones every document may use, then each family with its feature.
 /// Added by [`BsxDefaultsPlugin`](crate::prelude::BsxDefaultsPlugin).
 pub(crate) fn widget_plugin(app: &mut App) {
-	app.install_types::<CorePlugin>();
+	app.install_types::<(CorePlugin, SceneWidgetHost)>();
+	app.init_resource::<DefIds>();
+	app.world_mut()
+		.resource_mut::<DefIds>()
+		.declare_widgets(super::controls::button::SCENE_WIDGETS)
+		.expect("each widget's def id is its own");
 	// `controls::button::Button` is qualified so it resolves to this crate's
 	// widget rather than the bevy_ui `Button` that leaks through
 	// `beet_core::prelude` when `bevy_default` is co-enabled.

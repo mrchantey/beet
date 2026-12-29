@@ -45,6 +45,52 @@ impl ButtonVariant {
 	}
 }
 
+/// `variant` as each widget here takes it.
+const VARIANT: WidgetProp = WidgetProp {
+	name: "variant",
+	kind: WidgetPropKind::Class(&[
+		("Filled", "btn-filled"),
+		("Outlined", "btn-outlined"),
+		("Text", "btn-text"),
+		("Tonal", "btn-tonal"),
+		("Elevated", "btn-elevated"),
+		("Secondary", "btn-secondary"),
+		("Tertiary", "btn-tertiary"),
+		("Error", "btn-error"),
+	]),
+};
+
+/// The widgets here held as data, for a runtime that names them in documents.
+pub(crate) const SCENE_WIDGETS: &[SceneWidget] = &[
+	SceneWidget {
+		def: "org.beet.ui#button",
+		element: "button",
+		classes: &["btn"],
+		props: &[VARIANT, WidgetProp {
+			name: "action",
+			kind: WidgetPropKind::Flag {
+				attribute: "type",
+				value: "button",
+			},
+		}],
+	},
+	SceneWidget {
+		def: "org.beet.ui#iconButton",
+		element: "button",
+		classes: &["btn", "btn-icon"],
+		props: &[VARIANT],
+	},
+	SceneWidget {
+		def: "org.beet.ui#link",
+		element: "a",
+		classes: &["btn"],
+		props: &[VARIANT, WidgetProp {
+			name: "href",
+			kind: WidgetPropKind::Attribute,
+		}],
+	},
+];
+
 /// A styled `<button>`; its content is the default slot's children.
 ///
 /// `action` renders `type="button"`, the browser's own rule for a button that

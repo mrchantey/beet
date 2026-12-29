@@ -52,6 +52,8 @@ pub struct DefIds {
 	authorities: HashMap<SmolStr, SmolStr>,
 	/// The schema of each type declared by data, by def id.
 	declared: BTreeMap<DefId, ValueSchema>,
+	/// Each widget held as data, by def id.
+	widgets: BTreeMap<DefId, &'static SceneWidget>,
 	index: Arc<RwLock<DefIdIndex>>,
 }
 
@@ -95,6 +97,28 @@ impl DefIds {
 	pub fn declare(&mut self, def: DefId, schema: ValueSchema) -> &mut Self {
 		self.declared.insert(def, schema);
 		self
+	}
+
+	/// Declare each of `widgets`, a tag with no rust type of its own.
+	pub fn declare_widgets(
+		&mut self,
+		widgets: &'static [SceneWidget],
+	) -> Result<&mut Self> {
+		for widget in widgets {
+			self.widgets.insert(DefId::parse(widget.def)?, widget);
+		}
+		self.xok()
+	}
+
+	/// The widget `name` names, its def id or its tag.
+	pub fn widget_named(
+		&self,
+		name: &str,
+	) -> Option<(&DefId, &'static SceneWidget)> {
+		self.widgets
+			.iter()
+			.find(|(def, _)| def.as_str() == name || def.type_name() == name)
+			.map(|(def, widget)| (def, *widget))
 	}
 
 	/// This index with `declared` its only declared types, ie a package's own

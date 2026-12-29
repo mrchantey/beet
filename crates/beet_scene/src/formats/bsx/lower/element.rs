@@ -160,7 +160,12 @@ impl Lowering<'_> {
 					.map(|kind| (registration.clone(), kind))
 			})
 		else {
-			return self.unregistered(el, key);
+			return match self.parsers.def_ids().widget_named(&el.tag) {
+				Some((def, widget)) => {
+					self.scene_widget(el, def.as_str().into(), widget, key)
+				}
+				None => self.unregistered(el, key),
+			};
 		};
 		match kind {
 			NameKind::Template => self.template(el, &registration, key),
@@ -205,6 +210,44 @@ impl Lowering<'_> {
 		let name = self.key(registration)?;
 		self.entity(key).insert(name, value);
 		for attr in el.plain_attributes().filter(|attr| !is_prop(attr)) {
+			self.html_attribute(attr, key)?;
+		}
+		self.spreads(el, key)?;
+		self.children(&el.children, key, Some(&el.tag))
+	}
+
+	/// Lower the tag of a [`SceneWidget`] as a `#[template]`'s is.
+	fn scene_widget(
+		&mut self,
+		el: &BsxElement,
+		def: SmolStr,
+		widget: &SceneWidget,
+		key: &EntityKey,
+	) -> Result {
+		if let Some(bound) = el
+			.plain_attributes()
+			.find(|attr| widget.has_prop(&attr.key) && attr.is_binding())
+		{
+			bevybail!(
+				"`<{} {}=$..>`: a template prop takes a literal, a binding \
+				has nothing to sync with",
+				el.tag,
+				bound.key
+			);
+		}
+		let mut props = match &el.tag_literal {
+			Some(named) => self.values().named_to_held(named),
+			None => self.attributes_to_held(el),
+		};
+		if let Value::Map(map) = &mut props {
+			map.0.retain(|name, _| widget.has_prop(name));
+		}
+		validate_props(&el.tag, &widget.schema(), props.clone(), &default())?;
+		self.entity(key).insert(def, props);
+		for attr in el
+			.plain_attributes()
+			.filter(|attr| !widget.has_prop(&attr.key))
+		{
 			self.html_attribute(attr, key)?;
 		}
 		self.spreads(el, key)?;

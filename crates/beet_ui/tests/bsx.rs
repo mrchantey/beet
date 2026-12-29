@@ -1787,3 +1787,49 @@ fn no_default_missing_field_errors() {
 		.to_string()
 		.xpect_contains("absent: `did`");
 }
+
+/// A widget held as data builds what its rust type does, and refuses what its
+/// schema does.
+#[beet_core::test]
+fn scene_widgets_build_as_their_types() {
+	let html = |source: &str| {
+		let mut world = world();
+		let root = spawn_bsx(&mut world, source);
+		render_html(&mut world, root)
+	};
+	let typed = |build: fn(&mut World) -> Entity| {
+		let mut world = world();
+		let root = build(&mut world);
+		render_html(&mut world, root)
+	};
+	html(r#"<div><Button variant=ButtonVariant::Error action title="x">Save</Button></div>"#)
+		.xpect_eq(typed(|world| world.spawn_template(rsx! {
+			<div><Button variant=ButtonVariant::Error action=true title="x">"Save"</Button></div>
+		}).unwrap().id()));
+	html("<div><IconButton>+</IconButton></div>").xpect_eq(typed(|world| {
+		world
+			.spawn_template(rsx! { <div><IconButton>"+"</IconButton></div> })
+			.unwrap()
+			.id()
+	}));
+	html(
+		r#"<div><Link href="/" variant=ButtonVariant::Text>Home</Link></div>"#,
+	)
+	.xpect_eq(typed(|world| {
+		world
+			.spawn_template(rsx! {
+				<div><Link href="/" variant=ButtonVariant::Text>"Home"</Link></div>
+			})
+			.unwrap()
+			.id()
+	}));
+	let world = world();
+	for wrong in [
+		"<Button variant=ButtonVariant::Nope/>",
+		"<Button action=3/>",
+		"<Link href=$record:url/>",
+	] {
+		BsxParser::body(&world, wrong).xpect_err();
+	}
+	BsxParser::body(&world, "<Button/>").unwrap();
+}

@@ -38,7 +38,7 @@ pub(super) fn verify_props(
 /// Validate `props` against `schema`, skipping the keys that are already
 /// settled: one a [`LiteralParser`] accepted, and one that resolves by other
 /// means (see [`props_resolved_elsewhere`]).
-fn validate_props(
+pub(super) fn validate_props(
 	tag: &str,
 	schema: &ValueSchema,
 	mut props: Value,
