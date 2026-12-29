@@ -194,8 +194,12 @@ impl StoredRecord {
 }
 
 impl RecordWriter {
-	/// The most receipts older than yesterday one change expires.
-	pub const EXPIRE_PER_CHANGE: usize = 16;
+	/// One change in this many expires receipts older than yesterday, so the
+	/// rest wait on no scan.
+	pub const EXPIRE_ONE_IN: u8 = 16;
+	/// The most receipts such a change expires, several times what the changes
+	/// between two of them leave on average.
+	pub const EXPIRE_PER_CHANGE: usize = 64;
 
 	/// The records of `decl`, kept in `store` and changed by `caller`.
 	pub fn new(
@@ -477,60 +481,36 @@ impl RecordWriter {
 	) -> Result<Option<StoredRecord>> {
 		self.decl.check_key(key)?;
 		let today = Date::today();
-		let receipts = self.store.table::<VerbReceipt>();
+		let mut has_tried = false;
 		let answer = self
 			.retry
-			.run(|| async {
-				if let Some(token) = token {
-					for day in [today, today.add_days(-1)] {
-						if let Some(receipt) = receipts
-							.get(VerbReceipt::key_of(day, token))
-							.await?
-						{
-							return receipt.record.xok();
+			.run(|| {
+				let is_again = core::mem::replace(&mut has_tried, true);
+				let attempt = self.attempt(key, &ops, token, today, &also);
+				async move {
+					// a conflict may be this change's own receipt
+					if is_again
+						&& let Some(record) = self.receipt(today, token).await?
+					{
+						return record.xok();
+					}
+					match attempt.await {
+						// a change already made may be refused made again, ie
+						// a create finding the record it created
+						Err(err) if !TableError::is_conflict(&err) => {
+							match self.receipt(today, token).await {
+								Ok(Some(record)) => record.xok(),
+								_ => Err(err),
+							}
 						}
+						answer => answer,
 					}
 				}
-				let (held, precondition) = self.held(key).await?;
-				let made = self.make(key, &ops, held.as_ref())?;
-				if made.is_some()
-					&& let Some(held) = &held
-				{
-					self.refuse_hidden(held).await?;
-				}
-				if let Some(made) = &made {
-					self.validate(made, held.as_ref()).await?;
-				}
-				let mut writes = also().await?;
-				writes.push(match made.clone() {
-					Some(made) => TableWrite::Put {
-						table: self.collection().as_str().into(),
-						row: made.into_row(self.collection())?,
-						precondition,
-					},
-					None => TableWrite::Remove {
-						table: self.collection().as_str().into(),
-						key: key.as_str().into(),
-						precondition,
-					},
-				});
-				if let Some(token) = token {
-					writes.push(receipts.put_write(
-						VerbReceipt {
-							day: today,
-							token,
-							record: made.clone(),
-						},
-						Precondition::Absent,
-					)?);
-				}
-				self.store.apply(writes).await?;
-				made.xok()
 			})
 			.await?;
 		// the change landed whatever the cleanup does, and a later one
 		// expires what this could not
-		if token.is_some()
+		if token.is_some_and(Self::expires)
 			&& let Err(err) = self.expire_receipts(today).await
 		{
 			warn!("verb receipts were not expired: {err}");
@@ -542,6 +522,88 @@ impl RecordWriter {
 			None => None,
 		}
 		.xok()
+	}
+
+	/// Make the change once: the record read, changed and landed with its
+	/// receipt, which the apply refuses where today or yesterday holds one,
+	/// so the receipts are read only once a change is refused.
+	async fn attempt<Fut: Future<Output = Result<Vec<TableWrite>>>>(
+		&self,
+		key: &Rkey,
+		ops: &[RecordOp],
+		token: Option<Uuid>,
+		today: Date,
+		also: &impl Fn() -> Fut,
+	) -> Result<Option<StoredRecord>> {
+		let (held, precondition) = self.held(key).await?;
+		let made = self.make(key, ops, held.as_ref())?;
+		if made.is_some()
+			&& let Some(held) = &held
+		{
+			self.refuse_hidden(held).await?;
+		}
+		if let Some(made) = &made {
+			self.validate(made, held.as_ref()).await?;
+		}
+		let mut writes = also().await?;
+		writes.push(match made.clone() {
+			Some(made) => TableWrite::Put {
+				table: self.collection().as_str().into(),
+				row: made.into_row(self.collection())?,
+				precondition,
+			},
+			None => TableWrite::Remove {
+				table: self.collection().as_str().into(),
+				key: key.as_str().into(),
+				precondition,
+			},
+		});
+		if let Some(token) = token {
+			let receipts = self.store.table::<VerbReceipt>();
+			// removes nothing, the apply conflicting where there is one
+			writes.push(TableWrite::Remove {
+				table: receipts.spec().clone(),
+				key: VerbReceipt::key_of(today.add_days(-1), token),
+				precondition: Precondition::Absent,
+			});
+			writes.push(receipts.put_write(
+				VerbReceipt {
+					day: today,
+					token,
+					record: made.clone(),
+				},
+				Precondition::Absent,
+			)?);
+		}
+		self.store.apply(writes).await?;
+		made.xok()
+	}
+
+	/// What the change `token` names made, today or yesterday, `None` where
+	/// it left no receipt.
+	async fn receipt(
+		&self,
+		today: Date,
+		token: Option<Uuid>,
+	) -> Result<Option<Option<StoredRecord>>> {
+		let Some(token) = token else {
+			return Ok(None);
+		};
+		let receipts = self.store.table::<VerbReceipt>();
+		for day in [today, today.add_days(-1)] {
+			if let Some(receipt) =
+				receipts.get(VerbReceipt::key_of(day, token)).await?
+			{
+				return receipt.record.xsome().xok();
+			}
+		}
+		Ok(None)
+	}
+
+	/// Whether the change `token` names expires old receipts, one in
+	/// [`Self::EXPIRE_ONE_IN`] by the token's random end.
+	fn expires(token: Uuid) -> bool {
+		token.as_bytes()[15].is_multiple_of(Self::EXPIRE_ONE_IN)
 	}
 
 	/// The record `ops` make of `held`, each checked against the grants,
@@ -782,6 +844,7 @@ impl TableStoreRow for VerbReceipt {
 
 #[cfg(test)]
 mod test {
+	use super::VerbReceipt;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
@@ -977,6 +1040,132 @@ mod test {
 			.await
 			.unwrap();
 		count(&writer).await.xpect_eq(Value::Int(2));
+	}
+
+	/// A token ending in `end`, which decides whether its change expires.
+	fn token_ending(end: u8) -> Uuid {
+		let mut bytes = *Uuid::new_v4().as_bytes();
+		bytes[15] = end;
+		Uuid::from_bytes(bytes)
+	}
+
+	/// Each trip may cross a network, so a change makes two: the record's
+	/// read and the apply.
+	#[beet_core::test]
+	async fn a_change_is_one_read_and_one_apply() {
+		let faulty = FaultyTableStore::new(InMemoryTableStore::new());
+		let writer = RecordWriter::new(
+			TableStore::new(faulty.clone()),
+			RecordWriter::counter_decl(),
+			Caller::Anonymous,
+		);
+		for _ in 0..2 {
+			writer
+				.apply(
+					&Rkey::SELF,
+					vec![RecordOp::increment("count")],
+					Some(token_ending(1)),
+				)
+				.await
+				.unwrap();
+		}
+		[TableOp::Get, TableOp::Apply, TableOp::Scan]
+			.map(|op| faulty.calls(op))
+			.xpect_eq([2, 2, 0]);
+	}
+
+	/// A change sent again the day after finds the receipt it left.
+	#[beet_core::test]
+	async fn a_token_applies_once_across_midnight() {
+		let store = store();
+		let writer = RecordWriter::new(
+			store.clone(),
+			RecordWriter::counter_decl(),
+			Caller::Anonymous,
+		);
+		let token = token_ending(1);
+		let yesterday = Date::today().add_days(-1);
+		store
+			.table::<VerbReceipt>()
+			.put(VerbReceipt {
+				day: yesterday,
+				token,
+				record: None,
+			})
+			.await
+			.unwrap();
+		writer
+			.apply(&Rkey::SELF, vec![RecordOp::increment("count")], Some(token))
+			.await
+			.unwrap()
+			.xpect_none();
+		writer.read(&Rkey::SELF).await.unwrap().xpect_none();
+		store
+			.table::<VerbReceipt>()
+			.get(VerbReceipt::key_of(yesterday, token))
+			.await
+			.unwrap()
+			.xpect_some();
+	}
+
+	/// A create sent again answers what it created, never that it is there.
+	#[beet_core::test]
+	async fn a_create_sent_again_answers_its_record() {
+		let notes = decl(
+			"org.beet.beetmania.note",
+			["anyone", "anyone", "author"],
+			&[("text", "author")],
+		);
+		let writer = RecordWriter::new(store(), notes, ada());
+		let token = Some(token_ending(1));
+		let first = writer
+			.apply(&key(), vec![create("text", "hi")], token)
+			.await
+			.unwrap();
+		first.is_some().xpect_true();
+		writer
+			.apply(&key(), vec![create("text", "hi")], token)
+			.await
+			.unwrap()
+			.xpect_eq(first);
+	}
+
+	/// Old receipts go with the changes whose tokens say so, and no others.
+	#[beet_core::test]
+	async fn one_change_in_a_few_expires_receipts() {
+		let store = store();
+		let writer = RecordWriter::new(
+			store.clone(),
+			RecordWriter::counter_decl(),
+			Caller::Anonymous,
+		);
+		let (day, token) = (Date::today().add_days(-2), token_ending(1));
+		let old = VerbReceipt::key_of(day, token);
+		let receipts = store.table::<VerbReceipt>();
+		receipts
+			.put(VerbReceipt {
+				day,
+				token,
+				record: None,
+			})
+			.await
+			.unwrap();
+		for (end, is_held) in [(1, true), (0, false)] {
+			writer
+				.apply(
+					&Rkey::SELF,
+					vec![RecordOp::increment("count")],
+					Some(token_ending(end)),
+				)
+				.await
+				.unwrap();
+			receipts
+				.get(old.clone())
+				.await
+				.unwrap()
+				.is_some()
+				.xpect_eq(is_held);
+		}
 	}
 
 	#[beet_core::test]

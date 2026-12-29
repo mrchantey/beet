@@ -1491,6 +1491,66 @@ pub(super) mod test {
 			.xpect_eq(1);
 	}
 
+	/// Each read of the package's tables may cross a network, so a session's
+	/// theme and its first page wait on one read of its patches.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	async fn an_opening_session_reads_the_patches_once() {
+		let mut app = ssh_tui_app();
+		test_package::load_own_files_as(
+			app.world_mut(),
+			&[
+				(
+					"main.bsx",
+					r#"<Package name="garden" version="0.1.0"/>
+<InMemoryTableStore {PackageTableStore}/>
+<Route path="serve" {(SshTuiServer, Theme{scheme:"dark"})}>
+	<Router {Layout(Document("Layout.bsx"))}>
+		<Route path="step" {ScenePage{document:"step.bsx"}}/>
+	</Router>
+</Route>"#,
+				),
+				(
+					"Layout.bsx",
+					"<html><body><main><slot/></main></body></html>",
+				),
+				("step.bsx", "<div><h3>Mind your step</h3></div>"),
+			],
+			PackageStore,
+		)
+		.await;
+		let tables = FaultyTableStore::new(InMemoryTableStore::new());
+		let designated = app
+			.world_mut()
+			.query_filtered::<Entity, With<PackageTableStore>>()
+			.single(app.world())
+			.unwrap();
+		app.world_mut()
+			.entity_mut(designated)
+			.insert(TableStore::new(tables.clone()));
+		let server =
+			app.world_mut().query_once::<(Entity, &SshTuiServer)>()[0].0;
+		app.world_mut()
+			.entity_mut(server)
+			.insert(OpeningRoute(Url::coerce("step")));
+		// the site's own scenes read the tables put in place of theirs
+		beet_scene::prelude::SceneLayers::refresh(app.world_mut());
+		AsyncRunner::settle_async_tasks(app.world_mut()).await;
+		for _ in 0..2 {
+			let before = tables.calls(TableOp::Scan);
+			// slow to answer, so whoever asks does so before it lands
+			let held = tables.hold();
+			let session = open_connection(&mut app, server, UVec2::new(40, 8));
+			for _ in 0..20 {
+				app.update();
+				time_ext::sleep_millis(0).await;
+			}
+			drop(held);
+			drive_until(&mut app, session, "Mind your step").await;
+			(tables.calls(TableOp::Scan) - before).xpect_eq(1);
+		}
+	}
+
 	/// Regression: on ctrl+c the session restores the client terminal (disable mouse
 	/// tracking, show the cursor, leave the alternate screen) *before* it closes, so
 	/// the client is not left spewing escape sequences on mouse movement. The local

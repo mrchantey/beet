@@ -1747,6 +1747,7 @@ dependencies = [
 name = "beet_scene"
 version = "0.0.9"
 dependencies = [
+ "async-channel",
  "beet_action",
  "beet_core",
  "beet_net",

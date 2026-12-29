@@ -57,6 +57,7 @@ harness = false
 # `bevy_curve` brings the eases a timeline's segments sample
 beet_core = { workspace = true, features = ["serde", "bevy_async", "bevy_curve", "postcard", "rand"] }
 beet_net = { workspace = true, features = ["dag_cbor", "json", "postcard"] }
+async-channel.workspace = true
 bevy.workspace = true
 indexmap.workspace = true
 serde.workspace = true

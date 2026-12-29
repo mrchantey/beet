@@ -52,8 +52,8 @@ type LayersKey = Vec<(Layer, usize)>;
 /// What one set of stores holds above a package's own.
 #[derive(Debug, Clone, Default)]
 struct LayerRead {
-	/// Whether a read is in flight.
-	reading: bool,
+	/// The read in flight, closed once it lands.
+	reading: Option<async_channel::Receiver<()>>,
 	/// Each layer's patches once read, an inline record's rows among them.
 	patches: Option<Arc<Vec<LayerPatch>>>,
 	/// The user's home's record of each collection asked, `None` where it holds
@@ -69,6 +69,13 @@ impl LayerRead {
 	/// Whether every store read is still held, so something may ask again.
 	fn is_held(&self) -> bool {
 		self.stores.iter().all(TableStoreLiveness::is_held)
+	}
+
+	/// Whether a read of the patches is in flight.
+	fn is_reading(&self) -> bool {
+		self.reading
+			.as_ref()
+			.is_some_and(|reading| !reading.is_closed())
 	}
 }
 
@@ -298,7 +305,8 @@ impl SceneLayers {
 		};
 		let (world, collection) = (subject.world(), component.collection());
 		let asked = (records.clone(), collection.clone());
-		let (has_patches, has_home) = world
+		Self::wait_patches(world, &records).await;
+		let has_home = world
 			.with(move |world: &mut World| {
 				let (records, collection) = asked;
 				let read = world
@@ -307,16 +315,9 @@ impl SceneLayers {
 					.get(&Self::key(&records))
 					.cloned()
 					.unwrap_or_default();
-				(
-					read.patches.is_some(),
-					!Self::has_home(&records)
-						|| read.home.contains_key(&collection),
-				)
+				!Self::has_home(&records) || read.home.contains_key(&collection)
 			})
 			.await;
-		if !has_patches {
-			Self::read_again(world, records.clone()).await?;
-		}
 		if !has_home {
 			let value = records.home(&collection).await?;
 			world
@@ -394,7 +395,7 @@ impl SceneLayers {
 				let mut layers = world.get_resource_or_init::<Self>();
 				let read = layers.read_mut(&records);
 				read.patches = Some(Arc::new(patches));
-				read.reading = false;
+				read.reading = None;
 				layers.epoch += 1;
 			})
 			.await;
@@ -650,14 +651,43 @@ impl SceneLayers {
 		let mut layers = world.get_resource_or_init::<Self>();
 		// no change of what is read, as in `read_for`
 		let read = layers.bypass_change_detection().read_mut(records);
-		if read.patches.is_some() || read.reading {
+		if read.patches.is_some() || read.is_reading() {
 			return;
 		}
-		read.reading = true;
+		let (landed, reading) = async_channel::bounded(1);
+		read.reading = Some(reading);
 		let records = records.clone();
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
+			// dropped once the read lands, telling whoever waits
+			let _landed = landed;
 			Self::read_again(&world, records).await
 		});
+	}
+
+	/// Wait until the patches `records` holds are read, by the read already in
+	/// flight where there is one.
+	async fn wait_patches(world: &AsyncWorld, records: &Records) {
+		loop {
+			let records = records.clone();
+			let reading = world
+				.with(move |world: &mut World| {
+					Self::ask_patches(world, &records);
+					let mut layers = world.resource_mut::<Self>();
+					let read =
+						layers.bypass_change_detection().read_mut(&records);
+					match read.patches {
+						Some(_) => None,
+						None => read.reading.clone(),
+					}
+				})
+				.await;
+			let Some(reading) = reading else {
+				return;
+			};
+			// closed as the read lands, then looked at again, what is held
+			// having been dropped meanwhile by a refresh
+			reading.recv().await.ok();
+		}
 	}
 
 	/// Whether `records` reads its user's home.
@@ -1243,13 +1273,15 @@ pub(super) mod test {
 	fn forgets_a_store_that_is_gone() {
 		let mut layers = SceneLayers::default();
 		let kept = Records::user(tables());
-		layers.read_mut(&kept).reading = true;
+		let (_landed, reading) = async_channel::bounded(1);
+		layers.read_mut(&kept).reading = Some(reading.clone());
 		for _ in 0..3 {
-			layers.read_mut(&Records::user(tables())).reading = true;
+			layers.read_mut(&Records::user(tables())).reading =
+				Some(reading.clone());
 		}
 		// the last session's is there until another is read
 		layers.reads.len().xpect_eq(2);
-		layers.read_mut(&kept).reading.xpect_true();
+		layers.read_mut(&kept).is_reading().xpect_true();
 	}
 
 	/// An inline record's row, which a binding's record keeps among the
