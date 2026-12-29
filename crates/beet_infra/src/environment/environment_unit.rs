@@ -69,7 +69,7 @@ impl ScopeParent {
 	/// systemd, else the service delegated to it, else the slice a scope lands
 	/// in by default.
 	pub fn current() -> Self {
-		let path = Self::own_cgroup().unwrap_or_default();
+		let path = process_ext::cgroup().unwrap_or_default();
 		Self::slice_of(&path)
 			.map(Self::Slice)
 			.or_else(|| {
@@ -93,16 +93,6 @@ impl ScopeParent {
 		}
 	}
 
-	/// This process's cgroup in the unified hierarchy, ie
-	/// `/user.slice/user-1000.slice/..`.
-	fn own_cgroup() -> Option<SmolStr> {
-		fs_ext::read_to_string("/proc/self/cgroup")
-			.ok()?
-			.lines()
-			.find_map(|line| line.strip_prefix("0::"))
-			.map(SmolStr::from)
-	}
-
 	/// The user's systemd that the process in the cgroup at `path` runs under,
 	/// by its own cgroup's path, `None` outside one.
 	fn manager_of(path: &str) -> Option<&str> {
@@ -121,7 +111,9 @@ impl ScopeParent {
 			.map(SmolStr::from)
 	}
 
-	/// The service whose cgroup holds the one at `path`, by its path.
+	/// The service whose cgroup holds the one at `path`, by its path: the only
+	/// one a scope may be made beneath, unlike whichever a process is of
+	/// ([`process_ext::service_of`]).
 	fn service_of(path: &str) -> Option<SmolStr> {
 		let (service, _) = path.rsplit_once('/')?;
 		service.ends_with(".service").then(|| service.into())
@@ -237,7 +229,7 @@ impl EnvironmentUnit {
 	/// The parent's share of the cpu, its `CPUWeight`, which for a runner's
 	/// slice is its rank.
 	fn weight(&self) -> u32 {
-		ScopeParent::own_cgroup()
+		process_ext::cgroup()
 			.and_then(|path| self.parent.dir(&path))
 			.and_then(|dir| fs_ext::read_to_string(dir.join("cpu.weight")).ok())
 			.and_then(|weight| weight.trim().parse().ok())
@@ -266,7 +258,7 @@ impl EnvironmentUnit {
 	/// this process runs outside it.
 	pub fn cgroup(&self, scope: &str) -> Option<std::path::PathBuf> {
 		self.parent
-			.dir(&ScopeParent::own_cgroup()?)?
+			.dir(&process_ext::cgroup()?)?
 			.join(scope)
 			.xsome()
 	}

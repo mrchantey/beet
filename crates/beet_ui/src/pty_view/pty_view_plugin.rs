@@ -16,6 +16,7 @@ impl Plugin for PtyViewPlugin {
 			.add_observer(pty_terminal::give_terminal)
 			.add_observer(pty_terminal::answer_program)
 			.add_observer(pty_terminal::end_session)
+			.add_observer(pty_view::follow_rewrapped_rows)
 			.add_observer(pty_view::tell_rows_gone)
 			.add_observer(pty_view_input::take_input)
 			.add_observer(pty_view_input::take_pointer)

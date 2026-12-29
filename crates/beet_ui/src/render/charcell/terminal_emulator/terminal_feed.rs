@@ -73,6 +73,16 @@ pub struct TerminalReply {
 	pub bytes: Bytes,
 }
 
+/// A new width rewrapped a terminal's lines, for whoever remembers its rows by
+/// their numbers to find them again.
+#[derive(Debug, Clone, PartialEq, Eq, EntityEvent)]
+pub struct TerminalRewrapped {
+	/// The [`TerminalEmulator`] rewrapped.
+	pub entity: Entity,
+	/// Where each row went.
+	pub rows: TerminalRewrap,
+}
+
 /// Text a program asked its terminal to write to the user's clipboard, for
 /// whoever shows the terminal to copy there. Triggered only for an emulator
 /// that [allows it](TerminalEmulator::with_clipboard_writes).
@@ -109,7 +119,9 @@ fn feed_emulators(
 					continue;
 				}
 				TerminalChange::Resized(size) => {
-					emulator.resize(size);
+					if let Some(rows) = emulator.resize(size) {
+						commands.trigger(TerminalRewrapped { entity, rows });
+					}
 					continue;
 				}
 			};

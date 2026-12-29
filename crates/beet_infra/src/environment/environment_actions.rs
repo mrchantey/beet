@@ -858,8 +858,8 @@ mod test {
 		for engine in Engine::all() {
 			let dir = TempDir::new().unwrap();
 			let environment = Engine::environment(&dir);
-			let process = ChildProcess::new("bash")
-				.with_args(["--norc", "--noprofile", "--noediting", "-i"])
+			let process = ChildProcess::new(TestShell::COMMAND)
+				.with_args(TestShell::ARGS)
 				.without_launch_env();
 			let size = PtySize::new(91, 21).unwrap();
 			if engine == Engine::Container {
@@ -894,88 +894,96 @@ mod test {
 				let route = world.spawn(ChildOf(parent)).id();
 				let home = dir.path().clone();
 				world
-				.run_async_local_then(async move |world| {
-					let route = world.entity(route);
-					let process = match is_described {
-						false => PtyLauncher::launch(&route, process, size).await,
-						true => {
-							let launch =
-								PtyLaunch::describe(&route, &process, size)
+					.run_async_local_then(async move |world| {
+						let route = world.entity(route);
+						let process = match is_described {
+							false => {
+								PtyLauncher::launch(&route, process, size).await
+							}
+							true => {
+								let launch =
+									PtyLaunch::describe(&route, &process, size)
+										.await
+										.unwrap();
+								let sent = AtprotoValue::from_serde(&launch)
+									.unwrap()
+									.to_json_string();
+								AtprotoValue::parse_json(&sent)
+									.unwrap()
+									.into_serde::<PtyLaunch>()
+									.unwrap()
+									.start(&world)
 									.await
-									.unwrap();
-							let sent = AtprotoValue::from_serde(&launch)
-								.unwrap()
-								.to_json_string();
-							AtprotoValue::parse_json(&sent)
-								.unwrap()
-								.into_serde::<PtyLaunch>()
-								.unwrap()
-								.start(&world)
-								.await
+							}
 						}
-					}
-					.unwrap();
-					let (session, log) = world
-						.with(move |world: &mut World| {
-							let (session, _) = PtySession::spawn(
-								world,
-								Caller::Package,
-								"bash",
-								size,
-								PtyLog::DEFAULT_BOUND,
-								process,
-							);
-							let log = world.entity(session).get::<PtyLog>();
-							(session, log.unwrap().clone())
-						})
-						.await;
-					let session = world.entity(session);
-					let mut reader = log.subscribe(Some(0));
-					let write = async |text: &'static str| {
-						PtySession::write(&session, Bytes::from(text))
+						.unwrap();
+						let (session, log) = world
+							.with(move |world: &mut World| {
+								let (session, _) = PtySession::spawn(
+									world,
+									Caller::Package,
+									"bash",
+									size,
+									PtyLog::DEFAULT_BOUND,
+									process,
+								);
+								let log = world.entity(session).get::<PtyLog>();
+								(session, log.unwrap().clone())
+							})
+							.await;
+						let session = world.entity(session);
+						let mut reader = log.subscribe(Some(0));
+						let write = async |text: String| {
+							PtySession::write(&session, Bytes::from(text))
+								.await
+								.unwrap()
+						};
+						write(TestShell::QUIET.into()).await;
+						until(&mut reader, TestShell::READY).await;
+						write(TestShell::run("env | cut -d= -f1 | sort")).await;
+						let given = until(&mut reader, TestShell::DONE).await;
+						write(TestShell::run("stty size; pwd")).await;
+						until(&mut reader, TestShell::DONE)
 							.await
-							.unwrap()
-					};
-					write("stty -echo; PS1=; echo rea''dy\n").await;
-					until(&mut reader, "ready\r\n").await;
-					write("env | cut -d= -f1 | sort; echo do''ne\n").await;
-					let given = until(&mut reader, "done\r\n").await;
-					write("stty size; pwd; echo do''ne\n").await;
-					until(&mut reader, "done\r\n")
-						.await
-						.xpect_contains("21 91")
-						.xpect_contains(home.as_str());
-					PtySession::resize(&session, PtySize::new(70, 9).unwrap())
+							.xpect_contains("21 91")
+							.xpect_contains(home.as_str());
+						PtySession::resize(
+							&session,
+							PtySize::new(70, 9).unwrap(),
+						)
 						.await
 						.unwrap();
-					write("stty size; sh -c 'echo star''ted; exec sleep 1021'\n")
-						.await;
-					until(&mut reader, "started\r\n")
-						.await
-						.xpect_contains("9 70");
-					write("\u{3}").await;
-					write("echo code $?\n").await;
-					until(&mut reader, "code 130").await;
-					write(
-						"(trap '' HUP; while :; do date +%s%N > tick; sleep 0.05; done) & echo do''ne\n",
+						write(
+						"stty size; sh -c 'echo star''ted; exec sleep 1021'\n"
+							.into(),
 					)
 					.await;
-					until(&mut reader, "done\r\n").await;
-					let tick = home.join("tick");
-					let ticked = async || {
-						fs_ext::read_to_string(&tick).unwrap_or_default()
-					};
-					within(10, async || !ticked().await.is_empty())
-						.await
-						.xpect_true();
-					PtySession::end(&session).await.unwrap();
-					let before = ticked().await;
-					time_ext::sleep_millis(300).await;
-					ticked().await.xpect_eq(before);
-					given
-				})
-				.await
-				.xmap(|shell| given.push(shell));
+						until(&mut reader, "started\r\n")
+							.await
+							.xpect_contains("9 70");
+						write("\u{3}".into()).await;
+						write("echo code $?\n".into()).await;
+						until(&mut reader, "code 130").await;
+						write(TestShell::run(
+							"(trap '' HUP; while :; do date +%s%N > tick; sleep 0.05; done) & true",
+						))
+						.await;
+						until(&mut reader, TestShell::DONE).await;
+						let tick = home.join("tick");
+						let ticked = async || {
+							fs_ext::read_to_string(&tick).unwrap_or_default()
+						};
+						within(10, async || !ticked().await.is_empty())
+							.await
+							.xpect_true();
+						PtySession::end(&session).await.unwrap();
+						let before = ticked().await;
+						time_ext::sleep_millis(300).await;
+						ticked().await.xpect_eq(before);
+						given
+					})
+					.await
+					.xmap(|shell| given.push(shell));
 			}
 			given[1].xpect_eq(given[0].clone());
 		}

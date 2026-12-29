@@ -530,6 +530,17 @@ impl ReplicaFeed {
 	) -> Result {
 		log.take_through(terminal.seq);
 		let mut replica = world.get_entity_mut(replica)?;
+		if replica
+			.get::<TerminalEmulator>()
+			.map(|emulator| emulator.size().x)
+			!= Some(terminal.snapshot.size.cols().into())
+		{
+			// what was seen of it is numbered as another width had it
+			if let Some(mut replica) = replica.get_mut::<PtyReplica>() {
+				replica.seen = terminal.unseen;
+			}
+			replica.insert(PtyUnseen(terminal.unseen));
+		}
 		if replica.get::<PtySize>() != Some(&terminal.snapshot.size) {
 			replica.insert(terminal.snapshot.size);
 		}
@@ -712,18 +723,30 @@ impl ReplicaFeed {
 	}
 }
 
+/// Observer: what the holder was told was seen is told again as a new width
+/// numbers it, the holder passing over what another width numbered.
+pub(super) fn tell_rewrapped_rows(
+	ev: On<TerminalRewrapped>,
+	mut replicas: Query<&mut PtyReplica>,
+) {
+	if let Ok(mut replica) = replicas.get_mut(ev.entity) {
+		replica.seen = 0;
+	}
+}
+
 /// System: the holder is told as the lease of each replica, the size the view
 /// with it has room for, that view's focus and what has been seen change here.
 pub(super) fn tell_holder(
 	mut replicas: Query<(
 		&mut PtyReplica,
 		&PtyUnseen,
+		&TerminalEmulator,
 		Option<&LeaseHolder>,
 		Option<&OfferedSize>,
 	)>,
 	focused: Query<(), With<Focus>>,
 ) -> Result {
-	for (mut replica, unseen, lease, offered) in replicas.iter_mut() {
+	for (mut replica, unseen, emulator, lease, offered) in replicas.iter_mut() {
 		let is_leased = lease.is_some();
 		if is_leased != replica.is_leased {
 			replica.is_leased = is_leased;
@@ -757,7 +780,10 @@ pub(super) fn tell_holder(
 		}
 		if **unseen > replica.seen {
 			replica.seen = **unseen;
-			replica.say(AttachedOp::MarkSeen { row: replica.seen });
+			replica.say(AttachedOp::MarkSeen {
+				row: replica.seen,
+				cols: emulator.size().x,
+			});
 		}
 	}
 	OK

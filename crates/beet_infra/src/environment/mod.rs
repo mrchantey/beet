@@ -18,7 +18,7 @@
 //!
 //! | Engine | Kind | Provisioned by | Refuses |
 //! | --- | --- | --- | --- |
-//! | [`DirectEngine`] | `direct`, the machine as it is | verifying its tools | a closed network, a read only share, a mask |
+//! | [`DirectEngine`] | `direct`, the machine as it is | verifying its tools | a closed network, a read only share, a mask. Each process has the runtime's variables, which is no refusal |
 //! | [`HakoniwaEngine`] | `sandbox`, linked | verifying its tools | nothing |
 //! | [`PodmanEngine`] | `container`, driven as a binary | building its image | subordinate ids, a terminal |
 //!

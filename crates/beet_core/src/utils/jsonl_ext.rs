@@ -4,7 +4,8 @@
 //! [`MediaType::Jsonl`]'s serde writes and reads a sequence through these
 //! helpers. A writer whose lines are already text, ie canonical lines it
 //! diffs by before writing, frames them with [`join`] and reads them back with
-//! [`split`].
+//! [`split`]. Lines read as they come over a stream, needing none of the
+//! compression, are `beet_net`'s `json_lines_ext`.
 //!
 //! ```
 //! # use beet_core::prelude::*;

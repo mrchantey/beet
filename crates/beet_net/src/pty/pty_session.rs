@@ -426,18 +426,18 @@ impl PtySession {
 	pub const KEPT: Duration = Duration::from_mins(10);
 
 	/// Hold `process`, started as `command` on a terminal of `size`, as a
-	/// session of `owner`'s keeping at most `history` bytes of what it
+	/// session of `owner`'s keeping at most `log_bytes` bytes of what it
 	/// prints.
 	pub fn spawn(
 		world: &mut World,
 		owner: Caller,
 		command: impl Into<SmolStr>,
 		size: PtySize,
-		history: usize,
+		log_bytes: usize,
 		process: PtyProcess,
 	) -> (Entity, PtySessionKey) {
 		let key = PtySessionKey(Tid::now());
-		let log = PtyLog::new(history);
+		let log = PtyLog::new(log_bytes);
 		log.push(PtyEvent::Resized(size));
 		let mut entity =
 			world.spawn((Self, key, PtySessionOwner(owner), size, log.clone()));
@@ -695,7 +695,7 @@ impl PtySessionQuery<'_, '_> {
 			.ok_or_else(|| {
 				HttpError::new(
 					StatusCode::NOT_FOUND,
-					format!("{caller} holds no PTY session {key}"),
+					format!("{caller} owns no PTY session {key}"),
 				)
 				.into()
 			})
@@ -762,7 +762,7 @@ mod test {
 	/// Drives `func` over a world of sessions, with one of `ada`'s whose
 	/// program is scripted.
 	async fn with_script<Out: 'static>(
-		history: usize,
+		log_bytes: usize,
 		func: impl 'static + AsyncFnOnce(AsyncEntity, ScriptedPty, PtyLog) -> Out,
 	) -> Out {
 		let mut world = (AsyncPlugin, PtySessionPlugin).into_world();
@@ -776,7 +776,7 @@ mod test {
 							account("ada"),
 							"script",
 							default(),
-							history,
+							log_bytes,
 							process,
 						);
 						let log = world.entity(entity).get::<PtyLog>();
