@@ -1,6 +1,8 @@
 //! A focused view holding the lease takes its surface's input for its
 //! subject, out of the streams the page reads, so nothing on the page acts on
 //! it: neither a default binding nor a shortcut nor a scroll.
+#[cfg(feature = "surface_input")]
+use crate::input::message_ext;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::ecs::message::MessageCursor;
@@ -414,176 +416,169 @@ pub(super) fn take_subject_pointer(
 	let mut taken_buttons = Vec::new();
 	let mut taken_wheels = Vec::new();
 
-	take_messages(&mut events, &mut event_cursor, |event| match &event {
-		WindowEvent::CursorMoved(moved) => {
-			let window = moved.window;
-			if let Some(surface) = surfaces.get(window) {
-				let position = surface.metrics.units_at(moved.position);
-				moved_to.insert(window, position);
-				if let Some((view, _)) = pointed.pressed.get(&window).copied()
-					&& let Some(point) =
-						pointed.hit.subject_point(window, view, position)
-				{
-					let kind = PointerInputKind::Moved;
-					views
-						.tell_pointer(view, told(window, point.position, kind));
-				} else if let Some((view, point)) =
-					over(&pointed, &views, window, position)
-					&& (point.shown
-						|| views
-							.holding(window, |held| !held.buttons.is_empty())
-							.is_some())
-				{
-					let kind = PointerInputKind::Moved;
-					views
-						.send_pointer(view, told(window, point.position, kind));
-				} else {
-					leave(&mut views, window);
-				}
-			}
-			Some(event)
-		}
-		WindowEvent::CursorLeft(left) => {
-			leave(&mut views, left.window);
-			Some(event)
-		}
-		WindowEvent::MouseButtonInput(input) => {
-			let window = input.window;
-			let position = position_on(&moved_to, window);
-			match input.state {
-				ButtonState::Pressed => {
-					let kind = PointerInputKind::Pressed(input.button);
-					let Some((view, point)) = position
-						.and_then(|position| {
-							over(&pointed, &views, window, position)
-						})
-						.filter(|(_, point)| point.shown)
-					else {
-						if let Some((view, point)) = position
-							.and_then(|position| pointed.at(window, position))
-						{
-							pointed
-								.pressed
-								.insert(window, (view, input.button));
-							views.tell_pointer(
-								view,
-								told(window, point.position, kind),
-							);
-						}
-						return Some(event);
-					};
-					views
-						.send_pointer(view, told(window, point.position, kind));
-				}
-				ButtonState::Released => {
-					let kind = PointerInputKind::Released(input.button);
-					let point_of = |pointed: &PointedViews, view: Entity| {
-						position.and_then(|position| {
+	message_ext::rewrite(
+		&mut events,
+		&mut event_cursor,
+		|event| match &event {
+			WindowEvent::CursorMoved(moved) => {
+				let window = moved.window;
+				if let Some(surface) = surfaces.get(window) {
+					let position = surface.metrics.units_at(moved.position);
+					moved_to.insert(window, position);
+					if let Some((view, _)) =
+						pointed.pressed.get(&window).copied()
+						&& let Some(point) =
 							pointed.hit.subject_point(window, view, position)
-						})
-					};
-					// a button goes up where it went down
-					let Some(view) = views.holding(window, |held| {
-						held.buttons.contains(&input.button)
-					}) else {
-						if let Some((view, button)) =
-							pointed.pressed.get(&window).copied()
-							&& button == input.button
-						{
-							pointed.pressed.remove(&window);
-							let position = point_of(&pointed, view)
-								.map(|point| point.position)
-								.unwrap_or_default();
-							views.tell_pointer(
-								view,
-								told(window, position, kind),
-							);
-						}
-						return Some(event);
-					};
-					let point = point_of(&pointed, view);
-					let position =
-						point.map(|point| point.position).unwrap_or_default();
-					views.send_pointer(view, told(window, position, kind));
-					// a drag may end anywhere
-					if !point.is_some_and(|point| point.shown) {
+					{
+						let kind = PointerInputKind::Moved;
+						views.tell_pointer(
+							view,
+							told(window, point.position, kind),
+						);
+					} else if let Some((view, point)) =
+						over(&pointed, &views, window, position)
+						&& (point.shown
+							|| views
+								.holding(window, |held| {
+									!held.buttons.is_empty()
+								})
+								.is_some())
+					{
+						let kind = PointerInputKind::Moved;
+						views.send_pointer(
+							view,
+							told(window, point.position, kind),
+						);
+					} else {
 						leave(&mut views, window);
 					}
 				}
+				Some(event)
 			}
-			taken_buttons.push(*input);
-			None
-		}
-		WindowEvent::MouseWheel(wheel) => {
-			let window = wheel.window;
-			let position = position_on(&moved_to, window);
-			let delta = Vec2::new(wheel.x, wheel.y);
-			let kind = |point: SubjectPoint| PointerInputKind::Scrolled {
-				unit: wheel.unit,
-				delta: match wheel.unit {
-					MouseScrollUnit::Line => delta,
-					MouseScrollUnit::Pixel => delta * point.per_screen_px,
-				},
-			};
-			if let Some((view, point)) = position
-				.and_then(|position| over(&pointed, &views, window, position))
-				.filter(|(_, point)| point.shown)
-			{
-				views.send_pointer(
-					view,
-					told(window, point.position, kind(point)),
-				);
-			} else if let Some((view, point)) = position
-				.and_then(|position| pointed.at(window, position))
-				.filter(|(view, _)| pointed.scrolls(*view, delta))
-			{
-				views.tell_pointer(
-					view,
-					told(window, point.position, kind(point)),
-				);
-			} else {
-				return Some(event);
+			WindowEvent::CursorLeft(left) => {
+				leave(&mut views, left.window);
+				Some(event)
 			}
-			taken_wheels.push(*wheel);
-			None
-		}
-		_ => Some(event),
-	});
+			WindowEvent::MouseButtonInput(input) => {
+				let window = input.window;
+				let position = position_on(&moved_to, window);
+				match input.state {
+					ButtonState::Pressed => {
+						let kind = PointerInputKind::Pressed(input.button);
+						let Some((view, point)) = position
+							.and_then(|position| {
+								over(&pointed, &views, window, position)
+							})
+							.filter(|(_, point)| point.shown)
+						else {
+							if let Some((view, point)) =
+								position.and_then(|position| {
+									pointed.at(window, position)
+								}) {
+								pointed
+									.pressed
+									.insert(window, (view, input.button));
+								views.tell_pointer(
+									view,
+									told(window, point.position, kind),
+								);
+							}
+							return Some(event);
+						};
+						views.send_pointer(
+							view,
+							told(window, point.position, kind),
+						);
+					}
+					ButtonState::Released => {
+						let kind = PointerInputKind::Released(input.button);
+						let point_of = |pointed: &PointedViews,
+						                view: Entity| {
+							position.and_then(|position| {
+								pointed
+									.hit
+									.subject_point(window, view, position)
+							})
+						};
+						// a button goes up where it went down
+						let Some(view) = views.holding(window, |held| {
+							held.buttons.contains(&input.button)
+						}) else {
+							if let Some((view, button)) =
+								pointed.pressed.get(&window).copied()
+								&& button == input.button
+							{
+								pointed.pressed.remove(&window);
+								let position = point_of(&pointed, view)
+									.map(|point| point.position)
+									.unwrap_or_default();
+								views.tell_pointer(
+									view,
+									told(window, position, kind),
+								);
+							}
+							return Some(event);
+						};
+						let point = point_of(&pointed, view);
+						let position = point
+							.map(|point| point.position)
+							.unwrap_or_default();
+						views.send_pointer(view, told(window, position, kind));
+						// a drag may end anywhere
+						if !point.is_some_and(|point| point.shown) {
+							leave(&mut views, window);
+						}
+					}
+				}
+				taken_buttons.push(*input);
+				None
+			}
+			WindowEvent::MouseWheel(wheel) => {
+				let window = wheel.window;
+				let position = position_on(&moved_to, window);
+				let delta = Vec2::new(wheel.x, wheel.y);
+				let kind = |point: SubjectPoint| PointerInputKind::Scrolled {
+					unit: wheel.unit,
+					delta: match wheel.unit {
+						MouseScrollUnit::Line => delta,
+						MouseScrollUnit::Pixel => delta * point.per_screen_px,
+					},
+				};
+				if let Some((view, point)) = position
+					.and_then(|position| {
+						over(&pointed, &views, window, position)
+					})
+					.filter(|(_, point)| point.shown)
+				{
+					views.send_pointer(
+						view,
+						told(window, point.position, kind(point)),
+					);
+				} else if let Some((view, point)) = position
+					.and_then(|position| pointed.at(window, position))
+					.filter(|(view, _)| pointed.scrolls(*view, delta))
+				{
+					views.tell_pointer(
+						view,
+						told(window, point.position, kind(point)),
+					);
+				} else {
+					return Some(event);
+				}
+				taken_wheels.push(*wheel);
+				None
+			}
+			_ => Some(event),
+		},
+	);
 
-	take_messages(&mut buttons, &mut button_cursor, |button| {
-		(!take_equal(&mut taken_buttons, &button)).then_some(button)
+	message_ext::rewrite(&mut buttons, &mut button_cursor, |button| {
+		(!message_ext::take_equal(&mut taken_buttons, &button))
+			.then_some(button)
 	});
-	take_messages(&mut wheels, &mut wheel_cursor, |wheel| {
-		(!take_equal(&mut taken_wheels, &wheel)).then_some(wheel)
+	message_ext::rewrite(&mut wheels, &mut wheel_cursor, |wheel| {
+		(!message_ext::take_equal(&mut taken_wheels, &wheel)).then_some(wheel)
 	});
-}
-
-/// Takes the first of `items` equal to `item`, whether there was one.
-#[cfg(feature = "surface_input")]
-fn take_equal<T: PartialEq>(items: &mut Vec<T>, item: &T) -> bool {
-	items
-		.iter()
-		.position(|taken| taken == item)
-		.map(|index| items.remove(index))
-		.is_some()
-}
-
-/// Takes from `messages` each one since `cursor` that `keep` does not hand
-/// back, the rest left for every reader yet to see them.
-#[cfg(feature = "surface_input")]
-fn take_messages<T: Message + Clone>(
-	messages: &mut Messages<T>,
-	cursor: &mut MessageCursor<T>,
-	keep: impl FnMut(T) -> Option<T>,
-) {
-	let unread = cursor.read(messages).cloned().collect::<Vec<_>>();
-	let count = unread.len();
-	let kept = unread.into_iter().filter_map(keep).collect::<Vec<_>>();
-	if kept.len() != count {
-		messages.clear();
-		messages.write_batch(kept);
-	}
-	*cursor = messages.get_cursor_current();
 }
 
 /// Observer: a view losing its focus or its lease, `Lost`, lets go of what

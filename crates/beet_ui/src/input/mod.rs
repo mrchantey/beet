@@ -44,6 +44,11 @@ pub(crate) use keyboard::take_turns;
 mod number_draft;
 #[cfg(feature = "keyboard")]
 pub use number_draft::*;
+#[cfg(all(
+	feature = "surface_input",
+	any(feature = "views", feature = "window")
+))]
+pub(crate) mod message_ext;
 mod modifiers;
 pub use modifiers::*;
 mod pointer;
