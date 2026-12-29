@@ -260,6 +260,14 @@ web_head = ["web_page", "beet/compile", "beet/perceive_act_web"]
 # (`<Sequence>`, `<Log>`, `CallOnReady`) mounts this. Anything an entry names beyond
 # that needs a larger set, a widget among them. Build with: `just build-wasm-min`.
 web_min = ["web", "beet/compile"]
+# Measurement only (`src/cost.rs`): names a runtime is given to find what one costs.
+cost_harness = []
+cost_names = ["cost_harness"]
+cost_reflect = ["cost_harness"]
+cost_component = ["cost_harness"]
+cost_dynamic = ["cost_harness"]
+cost_200 = ["cost_harness"]
+cost_bench = ["cost_harness"]
 # `beet-sw.wasm`, the service worker: the `web` base answering its origin's
 # navigations from the fork its tabs write (`<ServiceWorkerRoute>`), linking
 # and rendering a package someone compiled and never compiling or writing, so

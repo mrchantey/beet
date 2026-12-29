@@ -20,6 +20,9 @@ mod render;
 // the one `App` every launch of the binary runs
 mod cli_app;
 
+#[cfg(feature = "cost_harness")]
+mod cost;
+
 // the Cloudflare Worker entry: a wasm `#[event(fetch)]` that loads the entry from
 // R2 and serves it through the render router. See [`worker_entry`].
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
@@ -37,6 +40,8 @@ mod extension_entry;
 
 pub mod prelude {
 	pub use crate::cli_app::*;
+	#[cfg(feature = "cost_harness")]
+	pub use crate::cost::*;
 	#[cfg(not(target_arch = "wasm32"))]
 	pub use crate::commands::*;
 	#[cfg(all(target_arch = "wasm32", feature = "web_extension"))]

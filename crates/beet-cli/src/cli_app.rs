@@ -40,6 +40,8 @@ impl CliApp {
 fn cli_plugins(app: &mut App) {
 	#[cfg(not(target_arch = "wasm32"))]
 	app.add_plugins(crate::prelude::CliCommandsPlugin);
+	#[cfg(feature = "cost_harness")]
+	app.add_plugins(crate::prelude::CostPlugin);
 	#[cfg(target_arch = "wasm32")]
 	let _ = app;
 }
