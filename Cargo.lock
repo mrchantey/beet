@@ -1655,7 +1655,6 @@ dependencies = [
  "async-io",
  "async-lock",
  "async-native-tls",
- "async-process",
  "async-trait",
  "async-tungstenite",
  "base64 0.22.1",

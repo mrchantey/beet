@@ -178,7 +178,7 @@ hyper = [
 # crate and no tokio. `json` reads the invocation events, a function url's
 # request and a schedule's `ScheduledInvoke` alike.
 lambda = ["std", "json", "http"]
-fs = ["std", "beet_core/fs","dep:async-process"]
+fs = ["std", "beet_core/fs"]
 # The Cloudflare R2 store backend (`R2WorkersStore`), reading the site through the
 # Worker's R2 binding instead of the S3 API. wasm32-only: the `worker` crate is
 # referenced under the wasm target table, so `dep:worker` activates only there.
@@ -232,7 +232,7 @@ tungstenite = ["std", "server", "byte_stream", "dep:async-tungstenite","dep:asyn
 # and on wasm the provider for the window a runtime runs in. Every target.
 page = ["std", "json", "bevy/keyboard"]
 # The native provider of `page`, a browser driven through WebDriver BiDi.
-webdriver = ["page", "tungstenite", "ureq", "dep:async-process"]
+webdriver = ["page", "tungstenite", "ureq", "beet_core/fs"]
 # the async page matchers (`page.find(..)`, `xpect_text` etc), for consumer
 # test builds: pulls the beet_core matcher/panic machinery
 testing = ["std", "beet_core/testing", "dep:async-lock", "async-lock?/std"]
@@ -378,7 +378,6 @@ argon2 = { workspace = true, optional = true }
 blake3 = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-async-process = { workspace = true, optional = true }
 # webrtc-rs on its sans-io core. Default features off drop its tokio runtime;
 # the `webrtc` feature turns on `runtime-smol` instead.
 webrtc = { version = "0.20", default-features = false, optional = true }

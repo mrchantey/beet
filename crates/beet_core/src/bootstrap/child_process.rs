@@ -40,12 +40,14 @@ pub struct ChildProcess {
 	#[set_with(unwrap_option)]
 	not_found: Option<SmolStr>,
 	/// Spawn the child into its own process group (unix only), so
-	/// [`ChildHandle::kill`] takes down the whole tree — a cli that is really a
-	/// wrapper script (eg `wrangler`) otherwise leaves its real process running
-	/// after the wrapper dies, holding inherited stdio open. Opt-in because a
-	/// grouped child no longer receives the terminal's Ctrl+C with the parent;
-	/// right for a child the caller kills itself (eg a bounded log tail), wrong
-	/// for an interactive child the user stops (eg a monitor).
+	/// [`ChildHandle::kill`] takes down the whole tree: a cli that is really a
+	/// wrapper script (ie `wrangler`, npm's `chromedriver`) otherwise leaves its
+	/// real process running after the wrapper dies, holding inherited stdio
+	/// open. A group held by a [`ChildHandle`] ends with this process too,
+	/// however that ends. Opt-in because a grouped child no longer receives the
+	/// terminal's Ctrl+C with the parent, only its end: right for a child the
+	/// caller kills itself (ie a bounded log tail), wrong for an interactive
+	/// child the user stops (ie a monitor).
 	group: bool,
 	/// Values that must never be printed, see [`with_secret`](Self::with_secret).
 	#[set_with(skip)]
@@ -66,11 +68,16 @@ impl core::fmt::Display for ChildProcess {
 /// Kills the process on drop unless [`detach`](ChildHandle::detach)ed, and
 /// also supports explicit [`kill`](ChildHandle::kill).
 #[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+#[derive(Debug)]
 pub struct ChildHandle {
 	inner: async_process::Child,
 	/// The child leads its own process group (see [`ChildProcess::with_group`]),
 	/// so kill targets the group, not just the immediate child.
 	group: bool,
+	/// Ends the group once this process is gone, `None` for a child leading
+	/// none, or one let go of.
+	#[cfg(unix)]
+	guard: Option<async_process::Child>,
 	/// Let go by [`detach`](Self::detach), so dropping kills nothing.
 	detached: bool,
 }
@@ -89,10 +96,36 @@ impl ChildHandle {
 			unsafe {
 				libc::killpg(self.inner.id() as libc::pid_t, libc::SIGKILL)
 			};
+			self.guard = None;
 		}
 		self.inner
 			.kill()
 			.map_err(|err| bevyhow!("failed to kill child process: {err}"))
+	}
+
+	/// Starts what ends this child's group as this process does, even killed
+	/// outright, where nothing is dropped: a shell waiting on a pipe only this
+	/// process holds the other end of, in a group of its own so that no
+	/// Ctrl+C ends it first.
+	///
+	/// ## Errors
+	/// Errors where the shell does not start.
+	#[cfg(unix)]
+	fn guard_group(&mut self) -> Result {
+		use std::os::unix::process::CommandExt;
+		let mut command = std::process::Command::new("/bin/sh");
+		command
+			.args(["-c", "read -r _; kill -s KILL -- \"-$1\"", "sh"])
+			.arg(self.inner.id().to_string())
+			.process_group(0);
+		self.guard = async_process::Command::from(command)
+			.stdin(std::process::Stdio::piped())
+			.stdout(std::process::Stdio::null())
+			.stderr(std::process::Stdio::null())
+			.kill_on_drop(true)
+			.spawn()?
+			.xmap(Some);
+		OK
 	}
 
 	/// The child's process id.
@@ -585,6 +618,14 @@ impl ChildProcess {
 		self.spawn_with(async_process::Command::from(self.into_command_std()))
 	}
 
+	/// Spawn the command as [`spawn`](Self::spawn) does, what it prints going
+	/// to stderr: a child whose banner and log are a log, never the answer.
+	pub fn spawn_logged(self) -> Result<ChildHandle> {
+		let mut cmd = async_process::Command::from(self.into_command_std());
+		cmd.stdout(std::io::stderr());
+		self.spawn_with(cmd)
+	}
+
 	/// Spawn the command with stdin, stdout and stderr piped, so the caller
 	/// writes the child's input and reads its output instead of the child
 	/// sharing the terminal.
@@ -631,11 +672,19 @@ impl ChildProcess {
 		mut cmd: async_process::Command,
 	) -> Result<ChildHandle> {
 		let child = cmd.spawn().map_err(|err| self.map_spawn_error(err))?;
-		Ok(ChildHandle {
+		#[cfg_attr(not(unix), allow(unused_mut))]
+		let mut handle = ChildHandle {
 			inner: child,
 			group: self.group,
+			#[cfg(unix)]
+			guard: None,
 			detached: false,
-		})
+		};
+		#[cfg(unix)]
+		if self.group {
+			handle.guard_group()?;
+		}
+		handle.xok()
 	}
 
 	fn map_result(
@@ -693,20 +742,25 @@ mod test {
 		args.xpect_ends_with("mail/deploy --stage=prod");
 	}
 
-	/// A child leading a group takes what it started with it, and one that has
-	/// gone already leaves nothing to end.
+	/// A child leading a group and starting a job, whose pid it writes to
+	/// `told`.
 	#[cfg(target_os = "linux")]
-	#[crate::test]
-	async fn kills_all_its_group() {
-		let dir = TempDir::new().unwrap();
-		let told = dir.path().join("pid");
-		let mut child = ChildProcess::new("sh")
-			.with_args(["-c", &format!("sleep 1031 & echo $! > {told}; wait")])
+	fn starting_a_job(told: impl core::fmt::Display) -> ChildProcess {
+		ChildProcess::new("sh")
+			.with_args([
+				"-c",
+				"sleep 1031 & echo $! > \"$1\"; wait",
+				"sh",
+				&told.to_string(),
+			])
 			.with_group(true)
-			.spawn()
-			.unwrap();
-		let job = poll_ext::poll_async(async || {
-			match fs_ext::read_to_string(&told)
+	}
+
+	/// The pid of the job, once it is written to `told`.
+	#[cfg(target_os = "linux")]
+	async fn job_started(told: &AbsPath) -> u32 {
+		poll_ext::poll_async(async || {
+			match fs_ext::read_to_string(told)
 				.unwrap_or_default()
 				.trim()
 				.parse::<u32>()
@@ -717,20 +771,90 @@ mod test {
 			.xok()
 		})
 		.await
+		.unwrap()
+	}
+
+	#[cfg(target_os = "linux")]
+	async fn until_ended(pid: u32) {
+		poll_ext::poll_async(async || {
+			match process_ext::is_running(pid) {
+				true => ControlFlow::Continue(()),
+				false => ControlFlow::Break(()),
+			}
+			.xok()
+		})
+		.await
 		.unwrap();
+	}
+
+	/// A child leading a group takes what it started with it, and one that has
+	/// gone already leaves nothing to end.
+	#[cfg(target_os = "linux")]
+	#[crate::test]
+	async fn kills_all_its_group() {
+		let dir = TempDir::new().unwrap();
+		let told = dir.path().join("pid");
+		let mut child = starting_a_job(&told).spawn().unwrap();
+		let guard = child.guard.as_ref().unwrap().id();
+		let job = job_started(&told).await;
 		process_ext::is_running(job).xpect_true();
 		for _ in 0..2 {
 			child.kill().unwrap();
-			poll_ext::poll_async(async || {
-				match process_ext::is_running(job) {
-					true => ControlFlow::Continue(()),
-					false => ControlFlow::Break(()),
-				}
-				.xok()
-			})
-			.await
-			.unwrap();
+			until_ended(job).await;
+			until_ended(guard).await;
 		}
+	}
+
+	/// A group let go of outlives its handle, nothing left to end it.
+	#[cfg(target_os = "linux")]
+	#[crate::test]
+	async fn a_detached_group_has_no_guard() {
+		let dir = TempDir::new().unwrap();
+		let told = dir.path().join("pid");
+		let child = starting_a_job(&told).spawn().unwrap();
+		let (group, guard) = (child.id(), child.guard.as_ref().unwrap().id());
+		let job = job_started(&told).await;
+		child.detach();
+		until_ended(guard).await;
+		process_ext::is_running(job).xpect_true();
+		// SAFETY: takes the group started above, whose leader still runs, and
+		// a signal
+		unsafe { libc::killpg(group as libc::pid_t, libc::SIGKILL) };
+		until_ended(job).await;
+	}
+
+	/// Marks the child run of [`a_group_ends_with_its_holder`], followed by
+	/// where the job's pid is written.
+	#[cfg(target_os = "linux")]
+	const HOLDER_FLAG: &str = "--group-told=";
+
+	/// A group ends with the process holding it, though that is killed outright
+	/// and drops nothing.
+	#[cfg(target_os = "linux")]
+	#[crate::test]
+	async fn a_group_ends_with_its_holder() {
+		if let Some(told) = env_ext::args()
+			.iter()
+			.find_map(|arg| arg.strip_prefix(HOLDER_FLAG))
+		{
+			let _held = starting_a_job(told).spawn().unwrap();
+			return core::future::pending().await;
+		}
+		let dir = TempDir::new().unwrap();
+		let told = dir.path().join("pid");
+		let mut holder = process_ext::this_test([
+			"a_group_ends_with_its_holder",
+			"--quiet",
+			&format!("{HOLDER_FLAG}{told}"),
+		])
+		.unwrap()
+		.spawn()
+		.unwrap();
+		let job = job_started(&told).await;
+		process_ext::is_running(job).xpect_true();
+		holder.kill().unwrap();
+		holder.wait().unwrap();
+		until_ended(job).await;
 	}
 
 	/// A failed process reports its own argv, which is how a reader knows what
