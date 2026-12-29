@@ -131,15 +131,42 @@ pub(super) fn lose_subject(ev: On<Remove<SubjectRef>>, mut commands: Commands) {
 	);
 }
 
+/// Offers a subject what the view holding its lease has room for.
+#[derive(SystemParam)]
+pub(crate) struct SizeOffers<'w, 's> {
+	offered:
+		Query<'w, 's, (&'static mut OfferedSize, &'static mut OfferedScale)>,
+	commands: Commands<'w, 's>,
+}
+
+impl SizeOffers<'_, '_> {
+	/// Offers `subject` the `size` and `scale`, telling only of what changed. A
+	/// view with no room, ie one hidden, leaves its subject as it was.
+	pub fn offer(&mut self, subject: Entity, size: UVec2, scale: f32) {
+		if size.cmpeq(UVec2::ZERO).any() {
+			return;
+		}
+		let (size, scale) = (OfferedSize(size), OfferedScale(scale));
+		match self.offered.get_mut(subject) {
+			Ok((mut held, mut held_scale)) => {
+				held.set_if_neq(size);
+				held_scale.set_if_neq(scale);
+			}
+			Err(_) => {
+				self.commands.entity(subject).try_insert((size, scale));
+			}
+		}
+	}
+}
+
 /// ECS system: offer each subject the size the box of the view holding its
 /// lease has room for and its scale, where it holds content to be sized by.
 pub(super) fn offer_sizes(
 	holders: Populated<(Entity, &LeaseHolderOf)>,
-	mut offered: Query<(&mut OfferedSize, &mut OfferedScale)>,
+	mut offers: SizeOffers,
 	charcell: CharcellQuery,
 	surfaces: SurfaceContexts,
 	surface_of: SurfaceQuery,
-	mut commands: Commands,
 ) {
 	for (view, lease) in holders.iter() {
 		let Some(surface) = surface_of
@@ -159,21 +186,6 @@ pub(super) fn offer_sizes(
 		let size = unit.to_subject(flow.size().max(IVec2::ZERO).as_uvec2());
 		// down it, a cell being as tall as the text it holds
 		let css_px = Vec2::splat(surface.metrics.size.y.per_px);
-		let scale = OfferedScale(unit.scale(css_px).y);
-		// a view with no room, ie one hidden, leaves its subject as it was
-		if size.cmpeq(UVec2::ZERO).any() {
-			continue;
-		}
-		match offered.get_mut(lease.subject()) {
-			Ok((mut held, mut held_scale)) => {
-				held.set_if_neq(OfferedSize(size));
-				held_scale.set_if_neq(scale);
-			}
-			Err(_) => {
-				commands
-					.entity(lease.subject())
-					.try_insert((OfferedSize(size), scale));
-			}
-		}
+		offers.offer(lease.subject(), size, unit.scale(css_px).y);
 	}
 }

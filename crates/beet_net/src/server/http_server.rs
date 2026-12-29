@@ -37,7 +37,8 @@ impl Listening {
 
 	/// The url this machine reaches it by: the address it is bound to, or
 	/// `http://127.0.0.1:{port}` for a `0.0.0.0` bind, which answers there too.
-	/// A `Tls` listener serves loopback plaintext as well.
+	/// A `Tls` listener serves plaintext to a loopback address alone, so one
+	/// bound to another only redirects from this to its `https` url.
 	/// `None` for a unix socket, which no url reaches.
 	pub fn local_url(&self) -> Option<String> {
 		self.0

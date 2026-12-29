@@ -1,10 +1,10 @@
-//! A [`HolderConnection`] over a unix socket.
-use super::holder_connection::*;
+//! A [`PtySessionConnection`] over a unix socket.
+use super::session_connection::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use std::io;
 
-impl HolderConnection {
+impl PtySessionConnection {
 	/// Passes lines between this and `stream`, until this end's writer is gone
 	/// and all it sent is written.
 	pub(super) async fn carry(self, stream: AsyncIoStream) {
@@ -23,7 +23,7 @@ impl HolderConnection {
 	}
 }
 
-impl HolderDial {
+impl PtySessionDial {
 	/// Dials the holder listening at `socket`.
 	pub fn unix(socket: AbsPath) -> Self {
 		Self::new(move |world| {
@@ -34,7 +34,7 @@ impl HolderDial {
 					Err(err) if Self::is_absence(&err) => return None.xok(),
 					Err(err) => return Err(err),
 				};
-				let (connection, carrier) = HolderConnection::pair();
+				let (connection, carrier) = PtySessionConnection::pair();
 				world
 					.run_async(async move |_| carrier.carry(stream).await)
 					.await;

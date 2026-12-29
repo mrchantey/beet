@@ -35,7 +35,7 @@ const SEEDED: &[&str] = &[
 	"runtime/beet-ui/browser/main.js",
 ];
 /// The user's provider, which lends the names beneath its own.
-const PROVIDER: &str = "pds.example";
+const PROVIDER: &str = SignInNetwork::PROVIDER;
 /// The user's handle, lent by their provider.
 const HANDLE: &str = "beetlover.pds.example";
 /// The collection the page writes, another account's.
@@ -103,9 +103,10 @@ impl SignInHost {
 
 		let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
 		let mut host = BrowserHost::serve_in(driver, store, ENTRY, "").await;
-		host.add_preload_script(&Self::stand_in(&pds, &provider, &collections))
-			.await
-			.unwrap();
+		let network = SignInNetwork::new(&pds)
+			.with_provider(provider.clone())
+			.with_lexicons(collections);
+		host.stand_in(&network).await;
 		// a first visit asks for every file the site is
 		host.goto("/").await;
 		host.wait_for("Sign in").await;
@@ -152,55 +153,10 @@ impl SignInHost {
 		set.get(collection.as_str()).unwrap().clone()
 	}
 
-	/// A script standing in for the network past this machine: the resolver
-	/// of names' TXT records, holding only the lexicons', the PLC directory
-	/// and the user's provider. No other host
-	/// answers, so a sign in needs none.
-	fn stand_in(pds: &TestPds, provider: &str, collections: &[Nsid]) -> String {
-		let lexicons = collections
-			.iter()
-			.map(|collection| collection.lexicon_record())
-			.collect::<Vec<_>>();
-		format!(
-			"() => {{
-				const real = globalThis.fetch;
-				const answer = (name) => {lexicons:?}.includes(name)
-					? [{{ name, type: 16, TTL: 60, data: '\"did={did}\"' }}] : [];
-				globalThis.fetch = (input, init) => {{
-					const url = new URL(input.url ?? input, location.href);
-					if (url.href.startsWith('{doh}')) {{
-						const body = {{ Status: 0, Answer: answer(url.searchParams.get('name')) }};
-						return Promise.resolve(new Response(JSON.stringify(body), {{
-							headers: {{ 'content-type': 'application/dns-json' }},
-						}}));
-					}}
-					for (const [service, local] of [['https://{PROVIDER}', '{provider}'], ['{plc}', '{directory}']]) {{
-						if (url.href.startsWith(service)) {{
-							return real(local + url.href.slice(service.length), init);
-						}}
-					}}
-					if (url.hostname !== '127.0.0.1') return Promise.reject(new TypeError('Failed to fetch'));
-					return real(input, init);
-				}};
-			}}",
-			did = pds.did,
-			doh = DohResolver::CLOUDFLARE,
-			plc = DidResolver::PLC_DIRECTORY,
-			directory = pds.plc.url,
-		)
-	}
-
-	/// Type the user's handle and submit it.
-	async fn submit(&mut self, handle: &str) {
-		self.click_control("you.example.com").await;
-		self.type_text(handle).await;
-		self.press(Key::Enter).await;
-	}
-
 	/// Submit the user's handle, leave for their server and answer it, back
 	/// on the page.
 	async fn sign_in(&mut self, answer: &str) {
-		self.submit(HANDLE).await;
+		self.submit_handle(HANDLE).await;
 		let consent = format!("Sign in as {}", self.pds.did);
 		self.wait_for(&consent).await;
 		self.click_link(answer).await;
@@ -216,10 +172,7 @@ impl SignInHost {
 	async fn sign_in_at(&mut self, path: &str, heading: &str, handle: &str) {
 		self.goto(path).await;
 		self.wait_for(heading).await;
-		self.submit(handle).await;
-		self.wait_for("Sign in as").await;
-		self.click_link("Approve").await;
-		self.wait_for(&format!("Signed in as {handle}")).await;
+		self.sign_in_as(handle).await;
 	}
 
 	/// `did`'s home as their own server keeps it.
@@ -343,7 +296,7 @@ async fn a_provider_lacking_something_is_named(driver: Driver) {
 	let mut host =
 		SignInHost::open(driver, TestPds::spawn_apart(did()).await).await;
 	host.pds.refuse_cross_origin("/oauth/par");
-	host.submit(HANDLE).await;
+	host.submit_handle(HANDLE).await;
 	let issuer = host.pds.issuer().replace("http://", "");
 	host.wait_for(&format!("{issuer} cannot sign you in here"))
 		.await;

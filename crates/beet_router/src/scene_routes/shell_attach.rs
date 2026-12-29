@@ -21,21 +21,47 @@ use beet_ui::prelude::*;
 /// 3. that caller is one the shell is opened to ([`OpenedTo`]),
 /// 4. what they ask is of their own sessions ([`PtySessionServer`]).
 ///
-/// No message is taken longer than [`SocketProof::MAX_MESSAGE`]. The third is
-/// asked again every [`RECHECK`](Self::RECHECK) while the connection is open, so
-/// an account that lost its standing is cut off that long after the runtime
-/// knows ([`SpaceMembers`]).
+/// No message is taken longer than [`SocketProof::MAX_MESSAGE`], and each check
+/// of who asks is made again while the connection is open: the third every
+/// `recheck`, so an account that lost its standing is cut off that long after
+/// the runtime knows ([`SpaceMembers`]), and the second within every
+/// `proof_bound`, so one signed out everywhere, whose PDS signs for it no
+/// longer, is cut off that long after the last token it was signed runs out.
+///
+/// Where one cannot be made, ie the account's PDS or the group's host out of
+/// reach, the connection is cut as well, but its tab is told to dial again and
+/// what it shows is no more than cut off.
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 // the handshake must never be cached
 #[require(CacheHeaders = CacheHeaders::no_store())]
-pub async fn ShellAttach(cx: ActionContext<Request>) -> Result<Response> {
+pub async fn ShellAttach(
+	/// How often it is asked again whether a caller connected may use the
+	/// shell.
+	#[field(default = Duration::from_secs(10))]
+	recheck: Duration,
+	/// The longest a connection is an account's by one proof, the same as what
+	/// is read of a group's members holds for.
+	#[field(default = SpaceMembers::BOUND)]
+	proof_bound: Duration,
+	/// How often a connection is told that this end is here, one saying nothing
+	/// back for three and a half times that taken for gone.
+	#[field(default = Duration::from_secs(10))]
+	pulse: Duration,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
 	SameOrigin::check(cx.input.parts())?;
 	cfg_if! {
 		if #[cfg(not(target_arch = "wasm32"))] {
-			ShellAttach::upgrade(&cx.caller, &cx.input)
+			ShellAttach {
+				recheck,
+				proof_bound,
+				pulse,
+			}
+			.upgrade(&cx.caller, &cx.input)
 		} else {
+			let _ = (recheck, proof_bound, pulse);
 			Err(HttpError::new(
 				StatusCode::NOT_IMPLEMENTED,
 				"this runtime takes no websocket",
@@ -49,16 +75,15 @@ impl ShellAttach {
 	/// The method an account's token is signed for to reach a [`Shell`]'s
 	/// sessions, so one signed for anything else opens none.
 	pub const METHOD: Nsid = nsid!("org.beet.shell.attach");
-	/// How often a caller connected is asked for again.
-	pub const RECHECK: Duration = match cfg!(test) {
-		true => Duration::from_millis(100),
-		false => Duration::from_secs(10),
-	};
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl ShellAttach {
-	fn upgrade(route: &AsyncEntity, request: &Request) -> Result<Response> {
+	fn upgrade(
+		self,
+		route: &AsyncEntity,
+		request: &Request,
+	) -> Result<Response> {
 		let upgrade = WebSocketUpgrade::from_request(request);
 		if !upgrade.is_valid() {
 			return Err(HttpError::new(
@@ -77,35 +102,65 @@ impl ShellAttach {
 				let mut request =
 					Request::from_parts(parts.clone(), Body::default());
 				request.extensions = extensions.clone();
-				Self::serve(route.clone(), request, socket)
+				self.clone().serve(route.clone(), request, socket)
 			})
 			.with_max_message(SocketProof::MAX_MESSAGE),
 		);
 		response.xok()
 	}
 
+	/// The account `proof` proves, `None` where it says nothing.
+	///
+	/// ## Errors
+	/// Errors as [`ProveCaller::account`] does.
+	async fn proved(
+		route: &AsyncEntity,
+		proof: SocketProof,
+	) -> Result<Option<Caller>> {
+		match proof.token {
+			Some(token) => ProveCaller::account(route, &Self::METHOD, &token)
+				.await
+				.map(|did| Caller::Account(did).xsome()),
+			None => None.xok(),
+		}
+	}
+
 	async fn serve(
+		self,
 		route: AsyncEntity,
 		mut request: Request,
-		mut socket: Socket,
+		socket: Socket,
 	) -> Result {
-		let Some(caller) =
-			SocketProof::accept(&mut socket, async |proof: SocketProof| {
-				if let Some(token) = proof.token {
-					let did =
-						ProveCaller::account(&route, &Self::METHOD, &token)
-							.await?;
-					request.extensions.insert(Caller::Account(did));
+		let admitting =
+			SocketProof::accept(socket, self.pulse, async |proof| {
+				let proved = Self::proved(&route, proof).await?;
+				if let Some(caller) = proved.clone() {
+					request.extensions.insert(caller);
 				}
 				let caller = ShellDecl::admit(&route, &request).await?;
 				ShellDecl::ready(&route, &caller).await?;
-				caller.xok()
-			})
-			.await?
-		else {
+				(caller, proved).xok()
+			});
+		let Some((mut socket, (caller, proved))) = admitting.await? else {
 			return OK;
 		};
-		let (lines, carrier) = HolderConnection::pair();
+		if proved.is_some() {
+			let route = route.clone();
+			socket = socket.with_renewal(self.proof_bound, move |proof| {
+				let (route, proved) = (route.clone(), proved.clone());
+				async move {
+					match Self::proved(&route, proof).await? == proved {
+						true => OK,
+						false => Err(HttpError::new(
+							StatusCode::UNAUTHORIZED,
+							"this is no longer the account that asked",
+						)
+						.into()),
+					}
+				}
+			});
+		}
+		let (lines, carrier) = PtySessionConnection::pair();
 		let server = PtySessionServer::new(caller.clone(), {
 			let (route, caller) = (route.clone(), caller.clone());
 			move |size| {
@@ -122,7 +177,7 @@ impl ShellAttach {
 		let answering = async {
 			let (answered, ()) = futures_lite::future::zip(
 				server.answer(route.world().clone(), lines),
-				carrier.carry_socket(socket, SocketEnd::Accepted),
+				carrier.carry_socket(socket),
 			)
 			.await;
 			if let Err(err) = answered {
@@ -132,12 +187,13 @@ impl ShellAttach {
 		};
 		let standing = async {
 			loop {
-				AsyncSpawner::idle(time_ext::sleep(Self::RECHECK)).await;
+				AsyncSpawner::idle(time_ext::sleep(self.recheck)).await;
 				match ShellDecl::admit(&route, &request).await {
 					Ok(admitted) if admitted == caller => {}
-					_ => {
-						// told why as it dials again
-						debug!("a tab's caller may use its shell no longer");
+					// told which as it dials again
+					Ok(_) => return,
+					Err(err) => {
+						debug!("a tab may use its shell no longer: {err}");
 						return;
 					}
 				}
@@ -161,12 +217,12 @@ pub(super) enum AttachedAs {
 }
 
 /// The tab's end of it.
+#[cfg(target_arch = "wasm32")]
 impl ShellAttach {
 	/// System: a browser's tab follows its user's sessions through each route
 	/// of the origin that served it, taken for its own user's here, whoever the
 	/// origin proves them to be. One nobody here may use is never dialed, and
 	/// whoever signs out leaves none of theirs behind.
-	#[cfg(target_arch = "wasm32")]
 	pub(super) fn follow_from_tab(
 		routes: Populated<
 			(Entity, &PathPattern, &ShellDecl, Option<&AttachedAs>),
@@ -201,28 +257,21 @@ impl ShellAttach {
 			let mut route = commands.entity(entity);
 			route.remove::<PtySessionLink>();
 			if next != AttachedAs::Nobody {
-				route.insert(Self::link(url, entity));
+				route.insert(Self::link(url, entity, &next));
 			}
 			route.insert(next);
 		}
 		OK
 	}
 
-	/// The way to the sessions reached at `url`, proved as the shell `route` is
-	/// of asks: by where the tab is where it is open to its machine, else as the
-	/// user signed in.
-	pub fn link(url: Url, route: Entity) -> PtySessionLink {
-		let is_loopback = url.host().is_some_and(Url::is_loopback_host);
-		HolderDial::web_socket(url, move |world| async move {
-			let route = world.entity(route);
-			let is_open = route
-				.get::<ShellDecl, _>(|shell| {
-					shell.opened_to.is_to_this_machine()
-				})
-				.await?;
-			let token = match is_open && is_loopback {
-				true => None,
-				false => Self::token(&route).await?,
+	/// The way to the sessions reached at `url` of the shell `route` is of,
+	/// proved as `attached`: by where the tab is, or as the account signed in.
+	fn link(url: Url, route: Entity, attached: &AttachedAs) -> PtySessionLink {
+		let is_account = matches!(attached, AttachedAs::Account(_));
+		PtySessionDial::web_socket(url, move |world| async move {
+			let token = match is_account {
+				true => Self::token(&world.entity(route)).await?,
+				false => None,
 			};
 			SocketProof { token }.xok()
 		})
@@ -231,7 +280,11 @@ impl ShellAttach {
 		.without_log()
 	}
 
-	/// A token proving the user signed in here, `None` where nobody is.
+	/// A token proving the user signed in here, `None` where the package names
+	/// no service to sign one for.
+	///
+	/// ## Errors
+	/// Errors where their PDS signs none, ie one out of reach.
 	async fn token(route: &AsyncEntity) -> Result<Option<String>> {
 		cfg_if! {
 			if #[cfg(feature = "atproto")] {
@@ -239,12 +292,12 @@ impl ShellAttach {
 				let user = route
 					.with_world(|world, route| PdsQuery::resolve(world, route))
 					.await?;
-				match (host, user) {
-					(Some(host), Ok(user)) => user
+				match host {
+					Some(host) => user?
 						.service_token(&RecordsClient::service(&host), &Self::METHOD)
 						.await?
 						.xsome(),
-					_ => None,
+					None => None,
 				}
 				.xok()
 			} else {
@@ -272,6 +325,10 @@ mod test {
 	use beet_net::sockets::Socket;
 	use beet_ui::prelude::*;
 	use futures_lite::StreamExt;
+	use std::sync::Arc;
+	use std::sync::atomic::AtomicBool;
+	use std::sync::atomic::AtomicUsize;
+	use std::sync::atomic::Ordering;
 
 	const HOMEPAGE: &str = "https://beetmania.beet.org";
 
@@ -340,21 +397,80 @@ mod test {
 			}
 		}
 
+		/// One whose shell is opened to every account, those of `host` proved as
+		/// they are to a runtime at [`HOMEPAGE`].
+		async fn for_accounts_of(host: &TestPds) -> Self {
+			let mut bench = Self::new("signed-in").await;
+			let world = bench.server.world_mut();
+			world.insert_resource(host.resolver());
+			world.insert_resource(RuntimeConfig {
+				homepage: Url::parse(HOMEPAGE).unwrap().xsome(),
+				..default()
+			});
+			bench
+		}
+
+		/// The service a token is signed for to reach it.
+		fn service() -> SmolStr {
+			RecordsClient::service(
+				Url::parse(HOMEPAGE).unwrap().authority().unwrap(),
+			)
+		}
+
+		/// What proves `did`, an account of `host`, now.
+		async fn proof(host: TestPds, did: Did) -> Result<SocketProof> {
+			let method = ShellAttach::METHOD;
+			let token =
+				host.service_auth(&did, &Self::service(), &method).await;
+			SocketProof { token: Some(token) }.xok()
+		}
+
+		/// Changes how the shell is attached.
+		fn set_attach(&mut self, func: impl Fn(&mut ShellAttach)) {
+			let world = self.server.world_mut();
+			for mut attach in world.query::<&mut ShellAttach>().iter_mut(world)
+			{
+				func(&mut attach);
+			}
+		}
+
 		fn url(port: u16) -> Url {
 			Url::parse(format!("ws://127.0.0.1:{port}/shell/attach")).unwrap()
 		}
 
 		/// The way to the server over the network, proved by `token`.
-		fn dial(&self, token: Option<String>) -> HolderDial {
-			HolderDial::web_socket(Self::url(self.network.port()), move |_| {
+		fn dial(&self, token: Option<String>) -> PtySessionDial {
+			self.dial_proving(move || {
 				let token = token.clone();
 				async move { SocketProof { token }.xok() }
 			})
 		}
 
+		/// The way to the server over the network, proved by what `prove`
+		/// answers each time it is asked.
+		fn dial_proving<Fut>(
+			&self,
+			prove: impl 'static + Send + Sync + Fn() -> Fut,
+		) -> PtySessionDial
+		where
+			Fut: 'static + Send + Future<Output = Result<SocketProof>>,
+		{
+			let url = Self::url(self.network.port());
+			PtySessionDial::web_socket(url, move |_| prove())
+		}
+
 		/// Opens the tab at `index`, answering its way to the server.
 		fn open(&mut self, index: usize) -> PtySessionLink {
-			let link = PtySessionLink::new(self.dial(None))
+			self.open_by(index, self.dial(None))
+		}
+
+		/// Opens the tab at `index` by `dial`.
+		fn open_by(
+			&mut self,
+			index: usize,
+			dial: PtySessionDial,
+		) -> PtySessionLink {
+			let link = PtySessionLink::new(dial)
 				.with_owner(Caller::Package)
 				.without_log();
 			self.tabs[index].world_mut().spawn(link.clone());
@@ -408,6 +524,21 @@ mod test {
 			})
 			.await;
 			out.unwrap()
+		}
+
+		/// Starts a session over `link`, the way of the tab at `index`,
+		/// answering its program.
+		async fn start(
+			&mut self,
+			index: usize,
+			link: PtySessionLink,
+		) -> ScriptedPty {
+			self.run(index, move |world| async move {
+				link.start(&world, PtySize::new(30, 5).unwrap()).await
+			})
+			.await
+			.unwrap();
+			self.scripts.try_recv().unwrap()
 		}
 
 		fn session(app: &mut App) -> Option<Entity> {
@@ -478,13 +609,7 @@ mod test {
 	async fn is_taken_up_where_it_stands() {
 		let mut bench = Bench::new("this-machine").await;
 		let link = bench.open(0);
-		bench
-			.run(0, move |world| async move {
-				link.start(&world, PtySize::new(30, 5).unwrap()).await
-			})
-			.await
-			.unwrap();
-		let script = bench.scripts.try_recv().unwrap();
+		let script = bench.start(0, link).await;
 		script.print("one\r\n");
 		bench
 			.until("shown", |bench| bench.shown(0).contains("one"))
@@ -524,13 +649,7 @@ mod test {
 	async fn types_by_the_lease() {
 		let mut bench = Bench::new("this-machine").await;
 		let link = bench.open(0);
-		bench
-			.run(0, move |world| async move {
-				link.start(&world, default()).await
-			})
-			.await
-			.unwrap();
-		let script = bench.scripts.try_recv().unwrap();
+		let script = bench.start(0, link).await;
 		bench.open(1);
 		bench
 			.until("shown", |bench| {
@@ -565,16 +684,9 @@ mod test {
 		let bob = Did::parse("did:plc:bobbobbobbobbobbobbobbob").unwrap();
 		let host = TestPds::spawn(ada.clone()).await;
 		host.add_account(&bob).await;
-		let service = RecordsClient::service(
-			Url::parse(HOMEPAGE).unwrap().authority().unwrap(),
-		);
-		let mut bench = Bench::new("signed-in").await;
-		let world = bench.server.world_mut();
-		world.insert_resource(host.resolver());
-		world.insert_resource(RuntimeConfig {
-			homepage: Url::parse(HOMEPAGE).unwrap().xsome(),
-			..default()
-		});
+		let service = Bench::service();
+		let mut bench = Bench::for_accounts_of(&host).await;
+		bench.set_attach(|attach| attach.recheck = Duration::from_millis(200));
 		let method = ShellAttach::METHOD;
 		let token =
 			async |did: &Did| host.service_auth(did, &service, &method).await;
@@ -616,7 +728,7 @@ mod test {
 		bench
 			.run(0, move |world| async move {
 				let mut lines = dial
-					.ask(&world, &HolderAsk::Attach {
+					.ask(&world, &PtySessionAsk::Attach {
 						key,
 						caller,
 						replica: Tid::now(),
@@ -673,8 +785,11 @@ mod test {
 		let watch = dial.clone();
 		let (told, telling) = async_channel::unbounded();
 		bench.tabs[1].world_mut().run_async(async move |world| {
-			let mut lines =
-				watch.ask(&world, &HolderAsk::Watch).await.unwrap().unwrap();
+			let mut lines = watch
+				.ask(&world, &PtySessionAsk::Watch)
+				.await
+				.unwrap()
+				.unwrap();
 			while let Some(held) =
 				lines.read.next::<Vec<HeldPtySession>>().await.unwrap()
 			{
@@ -698,6 +813,163 @@ mod test {
 			})
 			.await
 			.xpect_contains("may not use this");
+	}
+
+	/// A network that falls silent hangs up on nobody, so each end tells by
+	/// what it no longer hears: the tab says that it is cut off, and catches up
+	/// once it is heard again.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_silent_network_is_one_cut() {
+		// whether the server still has the tab's hold on the session
+		fn is_leased(bench: &mut Bench) -> bool {
+			let session = Bench::session(&mut bench.server).unwrap();
+			bench
+				.server
+				.world()
+				.entity(session)
+				.contains::<LeaseHolder>()
+		}
+		let mut bench = Bench::new("this-machine").await;
+		bench.set_attach(|attach| attach.pulse = Duration::from_millis(500));
+		let link = bench.open(0);
+		let script = bench.start(0, link).await;
+		script.print("before\r\n");
+		bench
+			.until("shown", |bench| bench.shown(0).contains("before"))
+			.await;
+		bench.take_lease(0);
+		bench.until("leased", is_leased).await;
+
+		bench.network.silence();
+		bench.until("cut off", |bench| bench.is_cut(0)).await;
+		bench.until("let go of", |bench| !is_leased(bench)).await;
+		script.print("while silent\r\n");
+		bench.network.mend();
+		bench
+			.until("caught up", |bench| {
+				bench.shown(0).contains("while silent") && !bench.is_cut(0)
+			})
+			.await;
+	}
+
+	/// An account which cannot be told for a while, its directory out of reach,
+	/// is refused nothing: its tab is cut off, dials on and is taken up again.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn who_cannot_be_told_is_not_refused() {
+		let ada = Did::parse("did:plc:adaadaadaadaadaadaadaada").unwrap();
+		let host = TestPds::spawn(ada.clone()).await;
+		let mut bench = Bench::for_accounts_of(&host).await;
+		let proofs = Arc::new(AtomicUsize::new(0));
+		let dial = bench.dial_proving({
+			let (host, proofs) = (host.clone(), proofs.clone());
+			move || {
+				proofs.fetch_add(1, Ordering::Relaxed);
+				Bench::proof(host.clone(), ada.clone())
+			}
+		});
+		let link = bench.open_by(0, dial);
+		let script = bench.start(0, link).await;
+		script.print("before\r\n");
+		bench
+			.until("shown", |bench| bench.shown(0).contains("before"))
+			.await;
+
+		bench.server.world_mut().insert_resource(DidResolver {
+			plc_directory: "http://127.0.0.1:1".into(),
+		});
+		bench.network.cut();
+		bench.until("cut off", |bench| bench.is_cut(0)).await;
+		script.print("while away\r\n");
+		bench.network.mend();
+		// both its connections, each tried and tried again
+		let tried = proofs.load(Ordering::Relaxed) + 4;
+		bench
+			.until("tried", |_| proofs.load(Ordering::Relaxed) >= tried)
+			.await;
+		bench.is_cut(0).xpect_true();
+		bench.shown(0).xpect_contains("before");
+
+		bench.server.world_mut().insert_resource(host.resolver());
+		bench
+			.until("caught up", |bench| {
+				bench.shown(0).contains("while away") && !bench.is_cut(0)
+			})
+			.await;
+	}
+
+	/// A connection is an account's for no longer than its proof holds: one
+	/// proved again over it goes on, and one its PDS signs for no more is cut
+	/// off.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn is_an_accounts_while_it_proves_it() {
+		let ada = Did::parse("did:plc:adaadaadaadaadaadaadaada").unwrap();
+		let host = TestPds::spawn(ada.clone()).await;
+		let mut bench = Bench::for_accounts_of(&host).await;
+		bench.set_attach(|attach| attach.proof_bound = Duration::from_secs(8));
+		let proofs = Arc::new(AtomicUsize::new(0));
+		let is_signed_in = Arc::new(AtomicBool::new(true));
+		let dial = bench.dial_proving({
+			let (proofs, is_signed_in) = (proofs.clone(), is_signed_in.clone());
+			move || {
+				proofs.fetch_add(1, Ordering::Relaxed);
+				let proof = Bench::proof(host.clone(), ada.clone());
+				let is_signed_in = is_signed_in.load(Ordering::Relaxed);
+				async move {
+					match is_signed_in {
+						true => proof.await,
+						false => bevybail!("the sign in has ended"),
+					}
+				}
+			}
+		});
+		let link = bench.open_by(0, dial);
+		let script = bench.start(0, link).await;
+		script.print("before\r\n");
+		bench
+			.until("shown", |bench| bench.shown(0).contains("before"))
+			.await;
+
+		// asked once more of each of its two connections, neither of them cut
+		let proved = proofs.load(Ordering::Relaxed) + 2;
+		bench
+			.until("proved again", |bench| {
+				bench.is_cut(0).xpect_false();
+				proofs.load(Ordering::Relaxed) >= proved
+			})
+			.await;
+		is_signed_in.store(false, Ordering::Relaxed);
+		bench.until("cut off", |bench| bench.is_cut(0)).await;
+		script.print("after\r\n");
+		for _ in 0..200 {
+			bench.step().await;
+		}
+		bench.shown(0).xnot().xpect_contains("after");
+	}
+
+	/// Ending every session from a tab ends each it shows, where it is held.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_tab_ends_all_it_shows() {
+		let mut bench = Bench::new("this-machine").await;
+		let link = bench.open(0);
+		let _scripts = [
+			bench.start(0, link.clone()).await,
+			bench.start(0, link).await,
+		];
+		let sessions = |app: &mut App| {
+			app.world_mut()
+				.query_filtered::<(), With<PtySession>>()
+				.iter(app.world())
+				.count()
+		};
+		sessions(&mut bench.tabs[0]).xpect_eq(2);
+		bench
+			.run(0, |world| async move { PtyReplica::end_all(&world).await })
+			.await
+			.unwrap();
+		sessions(&mut bench.server).xpect_eq(0);
+		bench
+			.until("gone", |bench| sessions(&mut bench.tabs[0]) == 0)
+			.await;
 	}
 
 	/// A request to upgrade to a websocket.
@@ -731,7 +1003,8 @@ mod test {
 	}
 
 	/// A page of another site's is refused the upgrade, as is no websocket at
-	/// all, and a message longer than any there is ends the connection.
+	/// all, and a message longer than any there is
+	/// ends the connection unread.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn refuses_a_foreign_page_and_a_flood() {
 		let mut bench = Bench::new("this-machine").await;
@@ -756,18 +1029,25 @@ mod test {
 				.await
 				.xpect_eq(status);
 		}
-		let url = Bench::url(bench.port);
-		let (told, telling) = async_channel::bounded(1);
-		bench.tabs[0].world_mut().run_async_local(async move |_| {
-			let mut socket = Socket::connect(url).await.unwrap();
-			let flood = "x".repeat(SocketProof::MAX_MESSAGE + 1);
-			socket.send(Message::Text(flood)).await.ok();
-			// nothing is said to it but the end
-			let answer = StreamExt::next(&mut socket).await;
-			told.try_send(matches!(answer, Some(Ok(Message::Text(_)))))
-				.ok();
-		});
-		bench.until("ended", |_| !telling.is_empty()).await;
-		telling.try_recv().unwrap().xpect_false();
+		// the same proof, answered but for its length
+		for (len, is_answered) in [
+			(SocketProof::MAX_MESSAGE, true),
+			(SocketProof::MAX_MESSAGE + 1, false),
+		] {
+			let url = Bench::url(bench.port);
+			let (told, telling) = async_channel::bounded(1);
+			bench.tabs[0].world_mut().run_async_local(async move |_| {
+				let mut socket = Socket::connect(url).await.unwrap();
+				let padding = "x".repeat(len - r#"{"padding":""}"#.len());
+				let proof = format!(r#"{{"padding":"{padding}"}}"#);
+				proof.len().xpect_eq(len);
+				socket.send(Message::Text(proof)).await.ok();
+				let answer = StreamExt::next(&mut socket).await;
+				told.try_send(matches!(answer, Some(Ok(Message::Text(_)))))
+					.ok();
+			});
+			bench.until("answered", |_| !telling.is_empty()).await;
+			telling.try_recv().unwrap().xpect_eq(is_answered);
+		}
 	}
 }

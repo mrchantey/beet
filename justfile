@@ -841,6 +841,7 @@ test-browser *args:
 	step just test-counter-browser {{ args }}
 	step just test-view-browser {{ args }}
 	step just test-shell-browser {{ args }}
+	step just test-shell-remote
 	step just test-thread-browser {{ args }}
 	step just build-wasm-records \
 		&& step just _test-records-browser {{ args }}
@@ -989,11 +990,11 @@ test-counter-browser *args:
 test-view-browser *args:
 	just test-wasm-browser beet_ui $(just _core-features beet_ui "cloudflare|sqlite|rust") {{ args }} -- --include '*dom_view*'
 
-# A shell of this machine worked from two browsers: build the fixture's runtime,
-# then its case.
+# A shell of this machine worked from two browsers, and an account's: build the
+# fixture's runtime, then each case.
 test-shell-browser *args:
 	just build-wasm-shell
-	cargo test --test shell --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite {{ args }} -- --include-ignored
+	cargo test --test shell --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite {{ args }} -- --include-ignored --exclude="*a_remote_*"
 
 # The account's case served on a private network's address, so nobody is the
 # machine's own person: a network of its own, which nothing outside reaches.
@@ -1002,7 +1003,7 @@ test-shell-remote:
 	cargo test --test shell --no-run --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite
 	unshare --net --map-root-user sh -c 'ip link set lo up \
 		&& ip addr add 10.77.0.1/24 dev lo \
-		&& cargo test --offline --test shell --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite -- --include-ignored --include "*an_account*"'
+		&& cargo test --offline --test shell --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite -- --include-ignored --include "*a_remote_*"'
 
 # The records fixture on every surface: build its `beet-ui.wasm`, then each case
 # in a terminal, on pixels and in a tab keeping its records in the browser's storage.

@@ -249,30 +249,21 @@ impl ServeRecords {
 	}
 
 	/// Refuse `request` unless its caller is the package's author on this
-	/// machine: accepted from it, forwarded by no proxy ([`PeerAddr::is_local`]),
-	/// and addressing it by a loopback host, so neither a tunnel to the
-	/// launch nor a page of another site's name rebound to this machine
-	/// passes, the page's own origin checked beside ([`SameOrigin`]).
+	/// machine ([`SameOrigin::is_from_this_machine`]), the page's own origin
+	/// checked beside.
 	///
 	/// ## Errors
-	/// Errors with a `403` naming what the caller lacks.
+	/// Errors with a `403` where they are not.
 	pub fn assert_author(request: &Request) -> Result {
-		let refuse = |reason: &str| -> Result {
-			Err(HttpError::new(
-				StatusCode::FORBIDDEN,
-				format!(
-					"a file is committed by its author on the machine running \
-					 its package from source, and {reason}"
-				),
-			)
-			.into())
-		};
-		if !PeerAddr::is_local(request) {
-			return refuse("this request came from elsewhere");
-		}
-		match SameOrigin::is_loopback(request.parts()) {
+		match SameOrigin::is_from_this_machine(request) {
 			true => OK,
-			false => refuse("its `Host` is no name of this machine"),
+			false => Err(HttpError::new(
+				StatusCode::FORBIDDEN,
+				"a file is committed by its author on the machine running its \
+				 package from source, and this request came from elsewhere or \
+				 its `Host` is no name of this machine",
+			)
+			.into()),
 		}
 	}
 
