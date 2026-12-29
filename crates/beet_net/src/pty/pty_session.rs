@@ -1166,11 +1166,16 @@ mod test {
 	/// A write that may wait does until there is room, and is typed next.
 	#[beet_core::test]
 	async fn a_write_waits_for_room() {
-		let (typed, program) = PtyWriteSender::new();
+		let (typed, program) = PtyWriteSender::new(default());
 		typed
-			.push(vec![0; PtySessionProcess::TYPED].into(), PtyAnswer(None))
+			.push(
+				vec![0; PtySessionProcess::TYPED].into(),
+				PtyAnswer(None),
+				None,
+			)
 			.unwrap();
-		let mut waiting = Box::pin(typed.send("after".into(), PtyAnswer(None)));
+		let mut waiting =
+			Box::pin(typed.send("after".into(), PtyAnswer(None), None));
 		future::poll_once(&mut waiting).await.is_none().xpect_true();
 		program
 			.next()

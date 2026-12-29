@@ -93,7 +93,7 @@ pub struct ViewScrollRoom {
 impl ViewScrollRoom {
 	/// Whether there is any the way a wheel turned by `delta` goes, up being
 	/// positive.
-	#[cfg(feature = "surface_input")]
+	#[cfg(all(feature = "views", feature = "surface_input"))]
 	pub(crate) fn has_room(&self, delta: f32) -> bool {
 		(delta > 0. && self.above > 0) || (delta < 0. && self.below > 0)
 	}

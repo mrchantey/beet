@@ -204,5 +204,10 @@ pub(crate) use test_desk::Desk;
 pub(crate) mod two_surfaces;
 #[cfg(feature = "views")]
 mod view_subject;
-#[cfg(all(feature = "views", target_arch = "wasm32"))]
+#[cfg(all(
+	feature = "views",
+	feature = "style",
+	feature = "surface_input",
+	target_arch = "wasm32"
+))]
 pub(crate) use view_subject::SizeOffers;

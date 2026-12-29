@@ -1154,7 +1154,7 @@ mod test {
 		page.app.update();
 		page.app.update();
 		page.text().xpect_eq("a <b>\n é \n");
-		page.painted(".row:nth-child(2) .wide")
+		page.painted(".row:nth-child(2) .fixed")
 			.text_content()
 			.xpect_eq(Some("é".into()));
 		page.painted(".row:nth-child(2) span:last-child")
