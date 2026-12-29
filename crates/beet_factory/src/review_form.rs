@@ -167,7 +167,9 @@ impl AnswerReview {
 
 	/// The factory a runtime answers in: its [`RunnerSessions`]' folder, else
 	/// the process's own.
-	fn factory(sessions: &Query<&RunnerSessions>) -> Result<PathBuf> {
+	pub(crate) fn factory(
+		sessions: &Query<&RunnerSessions>,
+	) -> Result<PathBuf> {
 		match sessions.iter().next() {
 			Some(sessions) => sessions.factory(),
 			None => std::env::current_dir()?.xok(),

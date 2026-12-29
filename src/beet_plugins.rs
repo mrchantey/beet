@@ -191,7 +191,7 @@ impl PluginGroup for BeetPlugins {
 		{
 			builder = builder.add(beet_extra::prelude::BeetExtraPlugin);
 		}
-		// the factory's inbox widgets, ie `<OpenReviews/>`
+		// the factory's inbox widgets, ie `<ReviewFeed/>`
 		#[cfg(feature = "factory")]
 		{
 			builder = builder.add(beet_factory::prelude::FactoryPlugin);

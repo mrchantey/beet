@@ -1,5 +1,6 @@
 //! [`Patch`], a unified diff or git patch read into its repositories, files
 //! and hunks.
+use super::view::PatchLinks;
 use beet_core::prelude::*;
 use core::iter::Peekable;
 
@@ -145,6 +146,32 @@ impl Patch {
 	) -> impl Iterator<Item = (&PatchRepository, &FilePatch)> {
 		self.repositories.iter().flat_map(|repository| {
 			repository.files.iter().map(move |file| (repository, file))
+		})
+	}
+
+	/// The id on a drawn patch's page that `name` lands on: a file's section
+	/// where `name` ends its path, ie `src/goal.rs`, else the first hunk
+	/// adding a line that declares it, ie `Goal::merged` or `PatchParser`.
+	/// `None` where the patch holds neither.
+	pub fn anchor(&self, name: &str) -> Option<String> {
+		let name = name.trim_end_matches("()");
+		if name.is_empty() {
+			return None;
+		}
+		let file = self.files().find(|(repository, file)| {
+			let path = PatchLinks::file_id(repository, file);
+			path.strip_suffix(name)
+				.is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+		});
+		if let Some((repository, file)) = file {
+			return PatchLinks::file_id(repository, file).xsome();
+		}
+		let ident = name.rsplit("::").next().unwrap_or(name);
+		self.files().find_map(|(repository, file)| {
+			file.hunks
+				.iter()
+				.find(|hunk| hunk.declares(ident))
+				.map(|hunk| PatchLinks::hunk_id(repository, file, hunk))
 		})
 	}
 
@@ -434,6 +461,46 @@ impl FilePatch {
 }
 
 impl Hunk {
+	/// Whether it adds a line declaring `ident`: a keyword before it, ie
+	/// `fn ident`, or a type after it, ie a field `ident: u32`.
+	fn declares(&self, ident: &str) -> bool {
+		const KEYWORDS: [&str; 11] = [
+			"fn",
+			"struct",
+			"enum",
+			"trait",
+			"type",
+			"const",
+			"static",
+			"mod",
+			"def",
+			"class",
+			"macro_rules!",
+		];
+		self.lines
+			.lines()
+			.filter_map(|line| line.strip_prefix('+'))
+			.any(|line| {
+				let words = line
+					.split(|char: char| {
+						!(char.is_alphanumeric()
+							|| matches!(char, '_' | ':' | '!'))
+					})
+					.filter(|word| !word.is_empty())
+					.collect::<Vec<_>>();
+				let field = line
+					.trim_start()
+					.trim_start_matches("pub ")
+					.strip_prefix(ident)
+					.is_some_and(|rest| rest.starts_with(": "));
+				field
+					|| words.windows(2).any(|pair| {
+						KEYWORDS.contains(&pair[0])
+							&& pair[1].trim_end_matches(':') == ident
+					})
+			})
+	}
+
 	/// The lines it adds and removes.
 	pub fn counts(&self) -> (usize, usize) {
 		self.lines.lines().fold((0, 0), |(added, removed), line| {
@@ -665,5 +732,20 @@ Binary files a/beet_linux/logo.png and /dev/null differ
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("does not read");
+	}
+
+	/// A name lands on the file whose path it ends, else on the hunk
+	/// declaring it, a mention alone landing nowhere.
+	#[beet_core::test]
+	fn anchors_a_name() {
+		let patch = Patch::parse("Repository: beet\n\ndiff --git a/src/rows.rs b/src/rows.rs\n--- a/src/rows.rs\n+++ b/src/rows.rs\n@@ -1,1 +1,2 @@\n one\n+use Other;\n@@ -9,1 +10,3 @@\n two\n+\tpub fn read() {}\n+\tpub kept: u32,\n").unwrap();
+		let anchor = |name: &str| patch.anchor(name);
+		anchor("rows.rs").unwrap().xpect_eq("beet/src/rows.rs");
+		let hunk = anchor("Rows::read").unwrap();
+		hunk.as_str().xpect_starts_with("beet/src/rows.rs:");
+		anchor("Rows::kept").unwrap().xpect_eq(hunk);
+		for name in ["ows.rs", "Other", "", "one"] {
+			anchor(name).xpect_none();
+		}
 	}
 }
