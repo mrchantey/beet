@@ -1,11 +1,8 @@
 //! A focused view holding the lease takes its surface's input for its
 //! subject, out of the streams the page reads, so nothing on the page acts on
 //! it: neither a default binding nor a shortcut nor a scroll.
-#[cfg(feature = "surface_input")]
-use crate::input::message_ext;
 use crate::prelude::*;
 use beet_core::prelude::*;
-use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
@@ -349,12 +346,9 @@ impl PointedViews<'_, '_> {
 /// ([`ViewPointer`]) and left to the page.
 #[cfg(feature = "surface_input")]
 pub(super) fn take_subject_pointer(
-	mut events: ResMut<Messages<WindowEvent>>,
-	mut buttons: ResMut<Messages<MouseButtonInput>>,
-	mut wheels: ResMut<Messages<MouseWheel>>,
-	mut event_cursor: Local<MessageCursor<WindowEvent>>,
-	mut button_cursor: Local<MessageCursor<MouseButtonInput>>,
-	mut wheel_cursor: Local<MessageCursor<MouseWheel>>,
+	mut events: ResMut<SurfaceEvents>,
+	mut buttons: UnroutedInput<MouseButtonInput>,
+	mut wheels: UnroutedInput<MouseWheel>,
 	modifiers: Res<SurfaceModifiers>,
 	surfaces: SurfaceContexts,
 	pointers: Query<&Pointer>,
@@ -416,7 +410,7 @@ pub(super) fn take_subject_pointer(
 	let mut taken_buttons = Vec::new();
 	let mut taken_wheels = Vec::new();
 
-	message_ext::edit(&mut events, &mut event_cursor, |event| match &event {
+	events.retain(|event| match event {
 		WindowEvent::CursorMoved(moved) => {
 			let window = moved.window;
 			if let Some(surface) = surfaces.get(window) {
@@ -443,11 +437,11 @@ pub(super) fn take_subject_pointer(
 					leave(&mut views, window);
 				}
 			}
-			Some(event)
+			true
 		}
 		WindowEvent::CursorLeft(left) => {
 			leave(&mut views, left.window);
-			Some(event)
+			true
 		}
 		WindowEvent::MouseButtonInput(input) => {
 			let window = input.window;
@@ -472,7 +466,7 @@ pub(super) fn take_subject_pointer(
 								told(window, point.position, kind),
 							);
 						}
-						return Some(event);
+						return true;
 					};
 					views
 						.send_pointer(view, told(window, point.position, kind));
@@ -501,7 +495,7 @@ pub(super) fn take_subject_pointer(
 								told(window, position, kind),
 							);
 						}
-						return Some(event);
+						return true;
 					};
 					let point = point_of(&pointed, view);
 					let position =
@@ -513,8 +507,8 @@ pub(super) fn take_subject_pointer(
 					}
 				}
 			}
-			taken_buttons.push(*input);
-			None
+			taken_buttons.push((*input, None));
+			false
 		}
 		WindowEvent::MouseWheel(wheel) => {
 			let window = wheel.window;
@@ -544,21 +538,16 @@ pub(super) fn take_subject_pointer(
 					told(window, point.position, kind(point)),
 				);
 			} else {
-				return Some(event);
+				return true;
 			}
-			taken_wheels.push(*wheel);
-			None
+			taken_wheels.push((*wheel, None));
+			false
 		}
-		_ => Some(event),
+		_ => true,
 	});
 
-	message_ext::edit(&mut buttons, &mut button_cursor, |button| {
-		(!message_ext::take_equal(&mut taken_buttons, &button))
-			.then_some(button)
-	});
-	message_ext::edit(&mut wheels, &mut wheel_cursor, |wheel| {
-		(!message_ext::take_equal(&mut taken_wheels, &wheel)).then_some(wheel)
-	});
+	buttons.replace_each(taken_buttons);
+	wheels.replace_each(taken_wheels);
 }
 
 /// Observer: a view losing its focus or its lease, `Lost`, lets go of what

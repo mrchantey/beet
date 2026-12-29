@@ -1,14 +1,13 @@
 //! The driver of each [`SurfacePlane`]: what a window of its scene heard,
 //! handed to the plane it was done on.
 use super::SurfacePlane;
-use crate::input::SurfaceModifiers;
-use crate::input::message_ext;
+use crate::input::*;
 use beet_core::prelude::*;
 use bevy::camera::Camera;
 use bevy::camera::Camera3d;
+use bevy::camera::NormalizedRenderTarget;
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
-use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyCode;
@@ -25,7 +24,6 @@ use bevy::window::CursorLeft;
 use bevy::window::CursorMoved;
 use bevy::window::PrimaryWindow;
 use bevy::window::WindowEvent;
-use bevy::window::WindowRef;
 
 /// System: hands each plane what was done on it, in the order it was. A
 /// button, a wheel and a key are written again as the plane's in the place of
@@ -40,12 +38,6 @@ pub(super) fn drive_planes(
 	mut inputs: Local<HashMap<Entity, WindowInput>>,
 	entities: Query<Entity>,
 ) {
-	let unread =
-		message_ext::unread(&streams.events, &mut streams.event_cursor);
-	if caster.planes.is_empty() {
-		inputs.clear();
-		return streams.skip();
-	}
 	let mut handed = Handed::default();
 	inputs.retain(|window, _| entities.contains(*window));
 	for (window, input) in inputs.iter_mut() {
@@ -53,7 +45,7 @@ pub(super) fn drive_planes(
 		input.point(*window, &mut caster, &mut handed);
 	}
 
-	for event in unread.iter().cloned() {
+	for event in core::mem::take(&mut **streams.events) {
 		match event {
 			WindowEvent::CursorMoved(moved) => {
 				let window = moved.window;
@@ -70,7 +62,7 @@ pub(super) fn drive_planes(
 				input.point(window, &mut caster, &mut handed);
 			}
 			WindowEvent::MouseButtonInput(button) => {
-				inputs.entry(button.window).or_default().turn_button(
+				inputs.entry(button.window).or_default().redirect_button(
 					button,
 					&mut caster,
 					&mut handed,
@@ -81,46 +73,35 @@ pub(super) fn drive_planes(
 				handed.wheel(wheel, plane);
 			}
 			WindowEvent::KeyboardInput(key) => {
-				let left =
-					inputs.entry(key.window).or_default().turn_key(key.clone());
-				handed.key(HandedKey::Heard { key, left });
+				let remaining = inputs
+					.entry(key.window)
+					.or_default()
+					.redirect_key(key.clone());
+				handed.key(HandedKey::Heard { key, remaining });
 			}
 			event => handed.events.push(event),
 		}
 	}
-	streams.hand(&unread, handed, &mut inputs);
+	streams.hand(handed, &mut inputs);
 }
 
 /// The streams a window's input comes in: each message in the one keeping
 /// their order, and in that of its own kind.
 #[derive(SystemParam)]
-pub(super) struct InputStreams<'w, 's> {
-	events: ResMut<'w, Messages<WindowEvent>>,
-	event_cursor: Local<'s, MessageCursor<WindowEvent>>,
-	buttons: ResMut<'w, Messages<MouseButtonInput>>,
-	button_cursor: Local<'s, MessageCursor<MouseButtonInput>>,
-	wheels: ResMut<'w, Messages<MouseWheel>>,
-	wheel_cursor: Local<'s, MessageCursor<MouseWheel>>,
-	keys: ResMut<'w, Messages<KeyboardInput>>,
-	key_cursor: Local<'s, MessageCursor<KeyboardInput>>,
-	moves: ResMut<'w, Messages<CursorMoved>>,
-	exits: ResMut<'w, Messages<CursorLeft>>,
+pub(super) struct InputStreams<'w> {
+	events: ResMut<'w, SurfaceEvents>,
+	buttons: UnroutedInput<'w, MouseButtonInput>,
+	wheels: UnroutedInput<'w, MouseWheel>,
+	keys: UnroutedInput<'w, KeyboardInput>,
+	moves: MessageWriter<'w, CursorMoved>,
+	exits: MessageWriter<'w, CursorLeft>,
 }
 
-impl InputStreams<'_, '_> {
-	/// Leaves every message so far to whoever else reads it.
-	fn skip(&mut self) {
-		*self.event_cursor = self.events.get_cursor_current();
-		*self.button_cursor = self.buttons.get_cursor_current();
-		*self.wheel_cursor = self.wheels.get_cursor_current();
-		*self.key_cursor = self.keys.get_cursor_current();
-	}
-
-	/// Puts what was `handed` on in the place of the `unread` events, and the
+impl InputStreams<'_> {
+	/// Puts what was `handed` on in the place of the frame's events, and the
 	/// same in the stream of each kind.
 	fn hand(
 		&mut self,
-		unread: &[WindowEvent],
 		handed: Handed,
 		inputs: &mut HashMap<Entity, WindowInput>,
 	) {
@@ -128,77 +109,42 @@ impl InputStreams<'_, '_> {
 			events,
 			moves,
 			exits,
-			mut buttons,
-			mut wheels,
+			buttons,
+			wheels,
 			mut keys,
 		} = handed;
-		message_ext::replace(
-			&mut self.events,
-			&mut self.event_cursor,
-			unread,
-			events,
-		);
+		**self.events = events;
 		self.moves.write_batch(moves);
 		self.exits.write_batch(exits);
-		message_ext::edit(
-			&mut self.buttons,
-			&mut self.button_cursor,
-			|button| {
-				let plane = take_handed(&mut buttons, &button);
-				[MouseButtonInput {
-					window: plane.unwrap_or(button.window),
-					..button
-				}]
-			},
-		);
-		message_ext::edit(&mut self.wheels, &mut self.wheel_cursor, |wheel| {
-			let plane = take_handed(&mut wheels, &wheel);
-			[MouseWheel {
-				window: plane.unwrap_or(wheel.window),
-				..wheel
-			}]
-		});
+		self.buttons.replace_each(buttons);
+		self.wheels.replace_each(wheels);
 
 		// what is let go of and held on as the keys change hands comes between
-		// the keys around it
-		let unread = message_ext::unread(&self.keys, &mut self.key_cursor);
-		let mut left = Vec::with_capacity(unread.len());
-		for heard in unread.iter() {
+		// the keys around it, and a key this stream has not is not added to it:
+		// what writes amid a frame's routing is heard here a frame ahead
+		let mut remaining = Vec::new();
+		for heard in self.keys.read() {
 			let place = keys.iter().position(
-				|step| matches!(step, HandedKey::Heard { key, .. } if key == heard),
+				|step| matches!(step, HandedKey::Heard { key, .. } if *key == heard),
 			);
 			match place {
-				Some(place) => left.extend(
-					keys.drain(..=place).filter_map(HandedKey::into_left),
-				),
+				Some(place) => {
+					let step = keys.remove(place);
+					remaining.extend(
+						keys.drain(..place)
+							.filter_map(HandedKey::into_written)
+							.chain(step.into_remaining()),
+					);
+				}
 				// written to this stream alone, ie by a driver of keys only
-				None => left.extend(
-					inputs
-						.entry(heard.window)
-						.or_default()
-						.turn_key(heard.clone()),
+				None => remaining.extend(
+					inputs.entry(heard.window).or_default().redirect_key(heard),
 				),
 			}
 		}
-		left.extend(keys.into_iter().filter_map(HandedKey::into_left));
-		message_ext::replace(
-			&mut self.keys,
-			&mut self.key_cursor,
-			&unread,
-			left,
-		);
+		remaining.extend(keys.into_iter().filter_map(HandedKey::into_written));
+		self.keys.replace(remaining);
 	}
-}
-
-/// Takes the plane the first of `handed` equal to `input` went to.
-fn take_handed<T: PartialEq>(
-	handed: &mut Vec<(T, Entity)>,
-	input: &T,
-) -> Option<Entity> {
-	handed
-		.iter()
-		.position(|(taken, _)| taken == input)
-		.map(|index| handed.remove(index).1)
 }
 
 /// What a frame's input became, to be put in the place of what it was.
@@ -208,9 +154,9 @@ struct Handed {
 	/// The planes' own, which no window's are taken for.
 	moves: Vec<CursorMoved>,
 	exits: Vec<CursorLeft>,
-	/// Each button handed on as it was heard, and the plane it went to.
-	buttons: Vec<(MouseButtonInput, Entity)>,
-	wheels: Vec<(MouseWheel, Entity)>,
+	/// Each button as it was heard, and what it became.
+	buttons: Vec<(MouseButtonInput, Option<MouseButtonInput>)>,
+	wheels: Vec<(MouseWheel, Option<MouseWheel>)>,
 	keys: Vec<HandedKey>,
 }
 
@@ -219,16 +165,23 @@ enum HandedKey {
 	/// One a window heard, and what is left of it.
 	Heard {
 		key: KeyboardInput,
-		left: Option<KeyboardInput>,
+		remaining: Option<KeyboardInput>,
 	},
 	/// One written as the keys changed hands.
 	Written(KeyboardInput),
 }
 
 impl HandedKey {
-	fn into_left(self) -> Option<KeyboardInput> {
+	fn into_remaining(self) -> Option<KeyboardInput> {
 		match self {
-			Self::Heard { left, .. } => left,
+			Self::Heard { remaining, .. } => remaining,
+			Self::Written(key) => Some(key),
+		}
+	}
+
+	fn into_written(self) -> Option<KeyboardInput> {
+		match self {
+			Self::Heard { .. } => None,
 			Self::Written(key) => Some(key),
 		}
 	}
@@ -261,25 +214,26 @@ impl Handed {
 		}
 	}
 
-	fn button(&mut self, button: MouseButtonInput, plane: Option<Entity>) {
-		let window = plane.unwrap_or(button.window);
-		self.events
-			.push(MouseButtonInput { window, ..button }.into());
-		self.buttons.extend(plane.map(|plane| (button, plane)));
+	fn button(&mut self, heard: MouseButtonInput, plane: Option<Entity>) {
+		let window = plane.unwrap_or(heard.window);
+		let button = MouseButtonInput { window, ..heard };
+		self.events.push(button.into());
+		self.buttons.push((heard, Some(button)));
 	}
 
-	fn wheel(&mut self, wheel: MouseWheel, plane: Option<Entity>) {
-		let window = plane.unwrap_or(wheel.window);
-		self.events.push(MouseWheel { window, ..wheel }.into());
-		self.wheels.extend(plane.map(|plane| (wheel, plane)));
+	fn wheel(&mut self, heard: MouseWheel, plane: Option<Entity>) {
+		let window = plane.unwrap_or(heard.window);
+		let wheel = MouseWheel { window, ..heard };
+		self.events.push(wheel.into());
+		self.wheels.push((heard, Some(wheel)));
 	}
 
 	fn key(&mut self, key: HandedKey) {
-		let left = match &key {
-			HandedKey::Heard { left, .. } => left.clone(),
+		let remaining = match &key {
+			HandedKey::Heard { remaining, .. } => remaining.clone(),
 			HandedKey::Written(key) => Some(key.clone()),
 		};
-		self.events.extend(left.map(WindowEvent::from));
+		self.events.extend(remaining.map(WindowEvent::from));
 		self.keys.push(key);
 	}
 }
@@ -362,7 +316,7 @@ impl WindowInput {
 		self.over = over;
 	}
 
-	fn turn_button(
+	fn redirect_button(
 		&mut self,
 		button: MouseButtonInput,
 		caster: &mut PlaneCaster,
@@ -383,7 +337,7 @@ impl WindowInput {
 				.insert(button.button);
 			return handed.button(button, self.pointed());
 		}
-		// one held since before there was a plane is the window's
+		// one whose press was never heard is the window's
 		let plane = self.drag.as_ref().and(self.pointed());
 		handed.button(button, plane);
 		if let Some(drag) = &mut self.drag {
@@ -397,7 +351,7 @@ impl WindowInput {
 
 	/// What `key` is once handed to the plane last pressed, nothing for one
 	/// let go of already.
-	fn turn_key(&mut self, key: KeyboardInput) -> Option<KeyboardInput> {
+	fn redirect_key(&mut self, key: KeyboardInput) -> Option<KeyboardInput> {
 		let is_pressed = key.state == ButtonState::Pressed;
 		// pressed anew, so its release was heard by nobody
 		if is_pressed && !key.repeat {
@@ -491,29 +445,26 @@ pub(super) struct PlaneCaster<'w, 's> {
 
 impl PlaneCaster<'_, '_> {
 	/// The point of a plane under `cursor` of `window`, `None` where there is
-	/// no plane or something is before it. Of several cameras the one shown
+	/// no plane or another mesh is before it. Of several cameras the one shown
 	/// over the others is asked first.
 	fn point_under(
 		&mut self,
 		window: Entity,
 		cursor: Vec2,
 	) -> Option<PlanePoint> {
+		if self.planes.is_empty() {
+			return None;
+		}
 		let primary = self.primary_window.single().ok();
 		let mut cameras = self
 			.cameras
 			.iter()
 			.filter(|(_, camera, target, ..)| {
-				let is_shown_there = match target {
-					RenderTarget::Window(WindowRef::Primary) => {
-						primary == Some(window)
-					}
-					RenderTarget::Window(WindowRef::Entity(shown)) => {
-						*shown == window
-					}
-					_ => false,
-				};
-				is_shown_there
-					&& camera.is_active
+				matches!(
+					target.normalize(primary),
+					Some(NormalizedRenderTarget::Window(shown))
+						if shown.entity() == window
+				) && camera.is_active
 					&& camera
 						.logical_viewport_rect()
 						.is_some_and(|rect| rect.contains(cursor))
@@ -532,11 +483,11 @@ impl PlaneCaster<'_, '_> {
 			})
 			.and_then(|(camera, ray, mesh)| {
 				let (plane, transform) = self.planes.get(mesh).ok()?;
-				let position = plane.position_on(transform, ray)?;
+				let position = plane.page_position(transform, ray)?;
 				Some(PlanePoint {
 					camera,
 					plane: mesh,
-					position: plane.hold_on_page(position),
+					position: plane.clamp_to_page(position),
 				})
 			})
 	}
@@ -575,7 +526,7 @@ impl PlaneCaster<'_, '_> {
 		let ray = camera.viewport_to_world(camera_transform, cursor).ok()?;
 		let (plane, transform) = self.planes.get(from.plane).ok()?;
 		Some(PlanePoint {
-			position: plane.position_on(transform, ray)?,
+			position: plane.page_position(transform, ray)?,
 			..*from
 		})
 	}
@@ -599,11 +550,14 @@ mod test {
 	use bevy::math::Vec3;
 	use bevy::mesh::Mesh;
 	use bevy::mesh::Mesh3d;
+	use bevy::picking::pointer::PointerAction;
+	use bevy::picking::pointer::PointerInput as PickingInput;
 	use bevy::render::RenderPlugin;
 	use bevy::render::settings::RenderCreation;
 	use bevy::render::settings::WgpuSettings;
 	use bevy::shape::Cuboid;
 	use bevy::window::Window;
+	use bevy::window::WindowRef;
 	use bevy::window::WindowResolution;
 
 	const WINDOW: UVec2 = UVec2::new(800, 600);
@@ -620,12 +574,36 @@ mod test {
 	}
 
 	/// Every message of the streams a window's input comes in, in order, but
-	/// for the moves.
+	/// for the moves, what each subject was sent of them, and what bevy's own
+	/// picking heard.
 	#[derive(Default, Resource)]
 	struct Written {
 		buttons: Vec<(Entity, ButtonState)>,
 		wheels: Vec<Entity>,
 		keys: Vec<(Entity, KeyCode, ButtonState)>,
+		subjects: Vec<(Entity, SubjectInputKind)>,
+		picking: Vec<String>,
+	}
+
+	impl Written {
+		/// What the pointer did on `subject`, where it went aside.
+		fn pointer_on(&self, subject: Entity) -> Vec<PointerInputKind> {
+			self.subjects
+				.iter()
+				.filter(|(sent, _)| *sent == subject)
+				.filter_map(|(_, input)| match input {
+					SubjectInputKind::Pointer(pointer)
+						if !matches!(
+							pointer.kind,
+							PointerInputKind::Moved | PointerInputKind::Left
+						) =>
+					{
+						Some(pointer.kind)
+					}
+					_ => None,
+				})
+				.collect()
+		}
 	}
 
 	impl SurfaceBench for SceneWindow {
@@ -647,13 +625,22 @@ mod test {
 					)),
 					..default()
 				}),
+				(
+					bevy::picking::PickingPlugin,
+					bevy::picking::input::PointerInputPlugin,
+				),
 				SurfacePlanePlugin,
 				BsxDefaultsPlugin,
 				crate::style::material::MaterialStylePlugin::default(),
 				TestSubjectPlugin,
 			))
 			.init_resource::<Written>()
-			.add_systems(Update, Self::note_written);
+			.add_systems(Update, Self::note_written)
+			.add_observer(
+				|ev: On<SubjectInput>, mut written: ResMut<Written>| {
+					written.subjects.push((ev.subject, ev.input.clone()));
+				},
+			);
 			app.finish();
 			app.cleanup();
 			let world = app.world_mut();
@@ -685,8 +672,17 @@ mod test {
 			mut buttons: MessageReader<MouseButtonInput>,
 			mut wheels: MessageReader<MouseWheel>,
 			mut keys: MessageReader<KeyboardInput>,
+			mut picking: MessageReader<PickingInput>,
 			mut written: ResMut<Written>,
 		) {
+			written.picking.extend(
+				picking
+					.read()
+					.filter(|input| {
+						!matches!(input.action, PointerAction::Move { .. })
+					})
+					.map(|input| format!("{:?}", input.action)),
+			);
 			written.buttons.extend(
 				buttons.read().map(|button| (button.window, button.state)),
 			);
@@ -714,7 +710,7 @@ mod test {
 				.spawn((
 					SurfacePlane {
 						size: UVec2::new(200, 100),
-						scale,
+						scale_factor: scale,
 						px_per_unit: 200.,
 					},
 					transform,
@@ -724,44 +720,17 @@ mod test {
 			plane
 		}
 
-		/// The two subjects, their owner whoever runs the package.
-		fn subjects(&mut self) -> [Entity; 2] {
-			let subject = |key: &str| {
-				(
-					Subject::new(Rkey::parse(key).unwrap()),
-					SubjectOwner(Caller::Package),
-				)
-			};
-			let world = self.world();
-			[
-				world.spawn((EchoSubject::default(), subject("echo"))).id(),
-				world.spawn((PatternSubject, subject("pattern"))).id(),
-			]
-		}
-
 		/// Where `position` of the page on `plane` is in the window, as it was
 		/// last shown.
 		fn in_window(&mut self, plane: Entity, position: Vec2) -> Vec2 {
 			let camera = self.camera;
-			let world = self.world();
-			let point = world
-				.get::<GlobalTransform>(plane)
-				.unwrap()
-				.transform_point(
-					world
-						.get::<SurfacePlane>(plane)
-						.unwrap()
-						.point_at(position),
-				);
-			let camera = world.entity(camera);
-			camera
-				.get::<Camera>()
-				.unwrap()
-				.world_to_viewport(
-					camera.get::<GlobalTransform>().unwrap(),
-					point,
-				)
-				.unwrap()
+			SurfacePlane::viewport_position(
+				self.world(),
+				camera,
+				plane,
+				position,
+			)
+			.unwrap()
 		}
 
 		/// Points the window's pointer at `position` of the page on `plane`.
@@ -802,6 +771,43 @@ mod test {
 			self.press(window, key_code, Key::Character(text.into()), text);
 		}
 
+		/// Writes an edge of a key of the window as an event loop does, in both
+		/// of the streams it comes in.
+		fn write_key(&mut self, key_code: KeyCode, state: ButtonState) {
+			let logical_key = match key_code {
+				KeyCode::ShiftLeft => Key::Shift,
+				_ => Key::Character("a".into()),
+			};
+			let text = (key_code != KeyCode::ShiftLeft
+				&& state == ButtonState::Pressed)
+				.then(|| "a".into());
+			let key = KeyboardInput {
+				key_code,
+				logical_key,
+				state,
+				text,
+				repeat: false,
+				window: self.window,
+			};
+			self.world().write_message(WindowEvent::from(key.clone()));
+			self.world().write_message(key);
+		}
+
+		/// Presses the view of `subject` on `plane` at `position`, which takes
+		/// its lease.
+		fn take_view(
+			&mut self,
+			plane: Entity,
+			subject: Entity,
+			position: Vec2,
+		) -> Entity {
+			self.click_plane(plane, position);
+			let view = self.view(plane, subject);
+			self.focused(plane).xpect_eq(Some(view));
+			self.holder_of(subject).xpect_eq(Some(view));
+			view
+		}
+
 		/// The middle of `entity` on its page, in css px.
 		fn middle(&mut self, entity: Entity, scale: f32) -> Vec2 {
 			self.world()
@@ -825,18 +831,18 @@ mod test {
 			.with_scale(Vec3::new(1.5, 1.2, 1.))
 	}
 
-	/// A client on a plane that moves every frame is pressed where it is shown,
-	/// then a terminal on another is returned to and typed in, each input
-	/// written once and to one of them.
+	/// Pixels in a window's place on a plane that moves every frame are pressed
+	/// where they are shown, then cells in a terminal's on another are returned
+	/// to and typed in, each input sent once and to one of them.
 	#[beet_core::test]
-	fn a_moving_client_is_pressed_and_the_terminal_returned_to() {
+	fn a_moving_view_is_pressed_and_the_other_returned_to() {
 		for (window_scale, plane_scale) in [(1., 1.), (2., 1.), (1.5, 2.)] {
 			let mut scene = SceneWindow::new(window_scale);
 			let window = scene.window;
-			let [echo, pattern] = scene.subjects();
-			let terminal =
+			let [echo, pattern] = TestSubjectPlugin::spawn(scene.world());
+			let cells =
 				scene.plane(1., Transform::from_xyz(-0.8, 0.8, 0.), ECHO);
-			let client = scene.plane(
+			let pixels = scene.plane(
 				plane_scale,
 				turned(Vec3::new(0.3, -0.4, 0.5)),
 				PATTERN,
@@ -844,39 +850,50 @@ mod test {
 			scene.app.add_systems(
 				Update,
 				move |mut planes: Query<&mut Transform>| {
-					let mut transform = planes.get_mut(client).unwrap();
+					let mut transform = planes.get_mut(pixels).unwrap();
 					transform.translation.x += 0.01;
 					transform.rotate_y(0.01);
 				},
 			);
 
-			// the terminal's first, its lease taken by the press
-			scene.click_plane(terminal, Vec2::new(20., 10.));
-			scene.holder_of(echo).xpect_some();
+			// the cells' first, their lease taken by the press
+			let cells_place = Vec2::new(20., 10.);
+			let cells_view = scene.take_view(cells, echo, cells_place);
 			scene.type_letter(KeyCode::KeyA, "a");
 			scene.typed(echo).xpect_eq("a");
 			scene.written();
 
-			// a client's pixel is one of the plane's own, from its view's corner
-			let view = scene.view(client, pattern);
+			// a subject's pixel is one of the plane's own, from its view's corner
+			let view = scene.view(pixels, pattern);
 			let rect = scene.world().get::<LayoutRect>(view).unwrap().0;
 			// further in than the plane moves while the button is down
 			let pixel = Vec2::new(27., 22.);
 			let place = (rect.min.as_vec2() + pixel + 0.5) / plane_scale;
-			scene.click_plane(client, place);
+			scene.take_view(pixels, pattern, place);
 			// the press that takes a lease is the page's
-			scene.holder_of(pattern).xpect_eq(Some(view));
-			let Written { buttons, .. } = scene.written();
-			buttons.xpect_eq(vec![
-				(client, ButtonState::Pressed),
-				(client, ButtonState::Released),
+			let written = scene.written();
+			written.buttons.xref().xpect_eq(vec![
+				(pixels, ButtonState::Pressed),
+				(pixels, ButtonState::Released),
 			]);
+			written.pointer_on(pattern).xpect_eq(vec![]);
 			// one frame, so the plane is where the press found it
-			let place = scene.in_window(client, place);
+			let place = scene.in_window(pixels, place);
 			scene.move_to(window, place);
 			scene.button(window, ButtonState::Pressed);
 			scene.button(window, ButtonState::Released);
 			scene.settle();
+			let written = scene.written();
+			written.pointer_on(pattern).xpect_eq(vec![
+				PointerInputKind::Pressed(MouseButton::Left),
+				PointerInputKind::Released(MouseButton::Left),
+			]);
+			// the subject's alone, the scene's own picking told of it once
+			written.buttons.xref().xpect_eq(vec![]);
+			written
+				.picking
+				.xref()
+				.xpect_eq(vec!["Press(Primary)", "Release(Primary)"]);
 			let frame = scene.world().get::<PixelFrame>(pattern).unwrap();
 			(0..frame.size().element_product())
 				.map(|index| {
@@ -885,15 +902,96 @@ mod test {
 				.filter(|pixel| frame.pixel(*pixel) == [255; 4])
 				.collect::<Vec<_>>()
 				.xpect_eq(vec![pixel.as_uvec2()]);
-			// the client's keys are its own
+			// its keys are its own
 			scene.type_letter(KeyCode::KeyB, "b");
 			scene.typed(echo).xpect_eq("a");
+			let is_key_of = |subject: Entity| {
+				move |(sent, input): &&(Entity, SubjectInputKind)| {
+					*sent == subject
+						&& matches!(input, SubjectInputKind::Key(_))
+				}
+			};
+			let written = scene.written();
+			written
+				.subjects
+				.iter()
+				.filter(is_key_of(pattern))
+				.count()
+				.xpect_eq(2);
 
-			scene.click_plane(terminal, Vec2::new(20., 10.));
+			scene
+				.take_view(cells, echo, cells_place)
+				.xpect_eq(cells_view);
 			scene.written();
 			scene.type_letter(KeyCode::KeyC, "c");
 			scene.typed(echo).xpect_eq("ac");
+			let written = scene.written();
+			written
+				.subjects
+				.iter()
+				.filter(is_key_of(pattern))
+				.count()
+				.xpect_eq(0);
 		}
+	}
+
+	/// What a subject takes from a frame leaves the rest of that frame heard
+	/// once: a key typed as its wheel turns, moves made before its press, and a
+	/// button on the scene beside another's press, whichever surface each is on.
+	#[beet_core::test]
+	fn a_taken_input_repeats_none_of_its_frame() {
+		let mut scene = SceneWindow::new(1.);
+		let window = scene.window;
+		let [echo, pattern] = TestSubjectPlugin::spawn(scene.world());
+		let cells = scene.plane(1., Transform::from_xyz(-0.6, 0., 0.), ECHO);
+		let pixels = scene.plane(1., Transform::from_xyz(0.6, 0., 0.), PATTERN);
+		let line = bevy::input::mouse::MouseScrollUnit::Line;
+
+		// a wheel every frame, and one key
+		scene.take_view(cells, echo, Vec2::new(20., 10.));
+		scene.written();
+		scene.wheel(window, line, 1.);
+		scene.write_key(KeyCode::KeyA, ButtonState::Pressed);
+		scene.app.update();
+		for _ in 0..3 {
+			scene.wheel(window, line, 1.);
+			scene.app.update();
+		}
+		scene.settle();
+		scene.typed(echo).xpect_eq("a");
+		let written = scene.written();
+		written.pointer_on(echo).len().xpect_eq(4);
+		written.picking.len().xpect_eq(4);
+		scene.write_key(KeyCode::KeyA, ButtonState::Released);
+
+		// a fast pointer
+		let view = scene.view(pixels, pattern);
+		let corner = scene.world().get::<LayoutRect>(view).unwrap().0.min;
+		let on_pattern = |x: f32| corner.as_vec2() + Vec2::new(x, 20.5);
+		scene.take_view(pixels, pattern, on_pattern(10.5));
+		scene.written();
+		for x in [15.5, 25.5] {
+			let place = scene.in_window(pixels, on_pattern(x));
+			scene.move_to(window, place);
+		}
+		scene.button(window, ButtonState::Pressed);
+		scene.settle();
+		scene
+			.written()
+			.subjects
+			.into_iter()
+			.filter_map(|(_, input)| match input {
+				SubjectInputKind::Pointer(pointer) => {
+					Some((pointer.kind, pointer.position.x as u32))
+				}
+				_ => None,
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				(PointerInputKind::Moved, 15),
+				(PointerInputKind::Moved, 25),
+				(PointerInputKind::Pressed(MouseButton::Left), 25),
+			]);
 	}
 
 	/// The first and last pixel of a page are pointed at just inside the plane's
@@ -938,7 +1036,8 @@ mod test {
 	}
 
 	/// The options a select opens over its page are pressed where they are
-	/// shown, on a plane scaled and resized since they were last laid out.
+	/// shown, up to their edges and on a plane moved, scaled and resized while
+	/// they are open, and what they cover is not.
 	#[beet_core::test]
 	fn a_popup_is_pressed_where_it_is_shown() {
 		let mut scene = SceneWindow::new(1.5);
@@ -950,29 +1049,72 @@ mod test {
 				<option value="designer">Designer</option>
 			</Select><button>below</button></div>"#,
 		);
+		let is_tag =
+			|tag: &'static str| move |element: &Element| element.tag() == tag;
+		let select = scene.find_where(plane, is_tag("select")).unwrap();
+		let below = scene.find_where(plane, is_tag("button")).unwrap();
+		let presses = Store::<Vec<Entity>>::default();
+		let pressed = presses.clone();
+		scene
+			.app
+			.add_observer(move |ev: On<crate::prelude::PointerUp>| {
+				pressed.push(ev.original_event_target());
+			});
+
+		let middle = scene.middle(select, 1.);
+		scene.click_plane(plane, middle);
+		let row_of = |scene: &mut SceneWindow, value: &'static str| {
+			scene.find_where::<SelectOptionRow>(plane, move |row| {
+				row.value == value
+			})
+		};
+		row_of(&mut scene, "designer").xpect_some();
+
+		// open while the plane becomes another
 		let scale = 2.;
-		scene.world().entity_mut(plane).insert(SurfacePlane {
-			size: UVec2::new(300, 240),
-			scale,
-			px_per_unit: 300.,
-		});
+		scene.world().entity_mut(plane).insert((
+			SurfacePlane {
+				size: UVec2::new(300, 240),
+				scale_factor: scale,
+				px_per_unit: 300.,
+			},
+			turned(Vec3::new(0.2, 0.1, -0.4)),
+		));
 		scene.settle();
-		let select = scene
-			.find_where::<Element>(plane, |element| element.tag() == "select")
-			.unwrap();
-		let middle = scene.middle(select, scale);
-		scene.click_plane(plane, middle);
-		let row = scene
-			.find_where::<SelectOptionRow>(plane, |row| row.value == "designer")
-			.unwrap();
-		let middle = scene.middle(row, scale);
-		scene.click_plane(plane, middle);
+		let row = row_of(&mut scene, "designer").unwrap();
+		let rect = scene.world().get::<LayoutRect>(row).unwrap().0;
+		let covered = scene.world().get::<LayoutRect>(below).unwrap().0;
+		let row_ancestry = |scene: &mut SceneWindow, entity: Entity| {
+			scene.world().with_state::<RenderTreeQuery, _>(|tree| {
+				tree.shared(row, entity) == Some(row)
+			})
+		};
+		for (corner, inward) in
+			[(rect.min, Vec2::ONE), (rect.max, Vec2::NEG_ONE)]
+		{
+			let corner = corner.as_vec2() / scale;
+			scene.hover_plane(plane, corner + inward);
+			let over = scene.hovered(plane).unwrap();
+			row_ancestry(&mut scene, over).xpect_true();
+			scene.hover_plane(plane, corner - inward);
+			let over = scene.hovered(plane);
+			over.is_some_and(|over| row_ancestry(&mut scene, over))
+				.xpect_false();
+		}
+
+		// pressed where the row covers the button, if it does, else its middle
+		let shared = rect.intersect(covered);
+		shared.is_empty().xpect_false();
+		presses.clear();
+		scene.click_plane(plane, shared.center().as_vec2() / scale);
+		presses.get().contains(&below).xpect_false();
 		scene
 			.world()
 			.get::<Value>(select)
 			.unwrap()
 			.clone()
 			.xpect_eq(Value::str("designer"));
+		row_of(&mut scene, "designer").xpect_none();
 	}
 
 	/// What a plane is behind takes its pointer, though it came there with the
@@ -1009,6 +1151,22 @@ mod test {
 			)));
 		scene.settle();
 		scene.hovered(plane).xpect_none();
+	}
+
+	/// A plane of no size is an error of its own, and the one beside it is
+	/// shown.
+	#[beet_core::test]
+	fn a_plane_of_no_size_is_refused_alone() {
+		let mut scene = SceneWindow::new(1.);
+		RaisedErrors::record(scene.world());
+		let planes = [UVec2::ZERO, UVec2::splat(100)].map(|size| {
+			scene.world().spawn(SurfacePlane { size, ..default() }).id()
+		});
+		scene.settle();
+		planes
+			.map(|plane| scene.world().get::<Mesh3d>(plane).is_some())
+			.xpect_eq([false, true]);
+		RaisedErrors::take_one().xpect_contains("above zero");
 	}
 
 	/// A drag stays the plane's past its edge, where its points go on, and over
@@ -1100,6 +1258,64 @@ mod test {
 			.xpect_true();
 	}
 
+	/// A modifier held since before the first plane goes with the keys to it, and
+	/// back to the window as the only plane closes.
+	#[beet_core::test]
+	fn held_keys_outlive_the_only_plane() {
+		let mut scene = SceneWindow::new(1.);
+		let window = scene.window;
+		let shift = KeyCode::ShiftLeft;
+		scene.write_key(shift, ButtonState::Pressed);
+		scene.settle();
+		let plane = scene.plane(1., Transform::default(), "page");
+		scene.click_plane(plane, Vec2::new(100., 50.));
+		scene.world().entity_mut(plane).despawn();
+		scene.settle();
+		scene.write_key(shift, ButtonState::Released);
+		scene.settle();
+		scene.written().keys.xpect_eq(vec![
+			(window, shift, ButtonState::Pressed),
+			(window, shift, ButtonState::Released),
+			(plane, shift, ButtonState::Pressed),
+			(plane, shift, ButtonState::Released),
+			(window, shift, ButtonState::Pressed),
+			(window, shift, ButtonState::Released),
+		]);
+	}
+
+	/// A key written amid a frame's routing, as a task may, is heard by the
+	/// streams a frame apart and typed once.
+	#[beet_core::test]
+	fn a_key_written_amid_the_routing_is_typed_once() {
+		let mut scene = SceneWindow::new(1.);
+		let [echo, _] = TestSubjectPlugin::spawn(scene.world());
+		let plane = scene.plane(1., Transform::default(), ECHO);
+		scene.take_view(plane, echo, Vec2::new(20., 10.));
+		let window = scene.window;
+		let mut key = Some(KeyboardInput {
+			key_code: KeyCode::KeyA,
+			logical_key: Key::Character("a".into()),
+			state: ButtonState::Pressed,
+			text: Some("a".into()),
+			repeat: false,
+			window,
+		});
+		scene.app.add_systems(
+			PreUpdate,
+			(move |mut events: MessageWriter<WindowEvent>,
+			       mut keys: MessageWriter<KeyboardInput>| {
+				if let Some(key) = key.take() {
+					events.write(key.clone().into());
+					keys.write(key);
+				}
+			})
+			.after(SurfaceEvents::collect)
+			.before(HandOnInputSet),
+		);
+		scene.settle();
+		scene.typed(echo).xpect_eq("a");
+	}
+
 	/// A press and the keys around it in one frame each go where they were
 	/// done, in the order they were, as an event loop writes them.
 	#[beet_core::test]
@@ -1108,23 +1324,11 @@ mod test {
 		let window = scene.window;
 		let plane = scene.plane(1., Transform::default(), "page");
 		let place = scene.in_window(plane, Vec2::new(100., 50.));
-		let write_key = |scene: &mut SceneWindow, key_code, state| {
-			let key = KeyboardInput {
-				key_code,
-				logical_key: Key::Character("a".into()),
-				state,
-				text: None,
-				repeat: false,
-				window,
-			};
-			scene.world().write_message(WindowEvent::from(key.clone()));
-			scene.world().write_message(key);
-		};
 		scene.move_to(window, place);
-		write_key(&mut scene, KeyCode::KeyA, ButtonState::Pressed);
+		scene.write_key(KeyCode::KeyA, ButtonState::Pressed);
 		scene.button(window, ButtonState::Pressed);
-		write_key(&mut scene, KeyCode::KeyA, ButtonState::Released);
-		write_key(&mut scene, KeyCode::KeyB, ButtonState::Pressed);
+		scene.write_key(KeyCode::KeyA, ButtonState::Released);
+		scene.write_key(KeyCode::KeyB, ButtonState::Pressed);
 		scene.button(window, ButtonState::Released);
 		scene.wheel(window, bevy::input::mouse::MouseScrollUnit::Line, 1.);
 		scene.settle();
@@ -1132,7 +1336,10 @@ mod test {
 			buttons,
 			wheels,
 			keys,
+			picking,
+			..
 		} = scene.written();
+		picking.len().xpect_eq(3);
 		keys.xpect_eq(vec![
 			(window, KeyCode::KeyA, ButtonState::Pressed),
 			(window, KeyCode::KeyA, ButtonState::Released),

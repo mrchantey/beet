@@ -39,35 +39,13 @@ pub struct SurfaceKey {
 #[derive(Default)]
 pub struct SurfaceKeyPlugin;
 
-/// [`PreUpdate`] set of each surface's driver, ie a terminal's bridge or a
-/// machine's own keyboard and pointer, writing what they did as bevy's
-/// messages. Everything reading those runs after it. A window's are there
-/// before it, its paste alone read here.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
-pub struct DriverInputSet;
-
-/// [`PreUpdate`] set giving each surface's input to whoever's it is, a view's
-/// subject taking its own out of the streams, before anything else reads them.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
-pub(crate) struct TakeInputSet;
-
 impl Plugin for SurfaceKeyPlugin {
 	fn build(&self, app: &mut App) {
-		app.add_message::<KeyboardInput>()
+		app.install_types::<InputRoutePlugin>()
 			.add_message::<SurfaceKey>()
 			.init_resource::<SurfaceModifiers>()
 			.add_message::<RequestFrame>()
 			.add_systems(First, SurfaceModifiers::forget_closed)
-			.configure_sets(
-				PreUpdate,
-				(
-					DriverInputSet,
-					TakeInputSet
-						.after(ResolveClaimsSet)
-						.before(bevy::input::InputSystems),
-				)
-					.chain(),
-			)
 			.add_systems(
 				PreUpdate,
 				super::keyboard::take_turns.in_set(TakeInputSet),

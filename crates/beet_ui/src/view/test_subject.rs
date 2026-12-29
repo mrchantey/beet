@@ -79,6 +79,23 @@ impl PatternSubject {
 #[derive(Default)]
 pub struct TestSubjectPlugin;
 
+impl TestSubjectPlugin {
+	/// Spawns an [`EchoSubject`] keyed `echo` and a [`PatternSubject`] keyed
+	/// `pattern`, both owned by whoever runs the package.
+	pub fn spawn(world: &mut World) -> [Entity; 2] {
+		let subject = |key: &str| {
+			(
+				Subject::new(Rkey::parse(key).expect("a valid key")),
+				SubjectOwner(Caller::Package),
+			)
+		};
+		[
+			world.spawn((EchoSubject::default(), subject("echo"))).id(),
+			world.spawn((PatternSubject, subject("pattern"))).id(),
+		]
+	}
+}
+
 impl Plugin for TestSubjectPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<ViewPlugin>()

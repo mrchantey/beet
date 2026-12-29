@@ -6,7 +6,7 @@ use beet_core::prelude::*;
 
 /// The clipboard of whoever a surface is shown to: a terminal's client, over
 /// ssh too, by an OSC-52 escape ([`CopyToClipboard`](crate::prelude::CopyToClipboard)),
-/// the desktop's for a window or a surface shown in one, and a browser tab's
+/// the desktop's for a window or a plane in a window's scene, and a browser tab's
 /// own. A panel has none. Each copy is confirmed by a toast on the surface.
 pub struct Clipboard;
 
@@ -79,13 +79,18 @@ impl Clipboard {
 		}
 	}
 
-	/// Whether `surface` is a window or shown in one, whose clipboard is the
-	/// desktop's.
+	/// Whether `surface` is a window or a plane in a window's scene, whose
+	/// clipboard is the desktop's.
 	#[cfg(feature = "window")]
 	fn is_on_desktop(world: &World, surface: Entity) -> bool {
-		let surface = world.entity(surface);
-		surface.contains::<bevy::window::Window>()
-			|| surface.contains::<SurfacePresenter>()
+		// one closed since is on none
+		world.get_entity(surface).is_ok_and(|surface| {
+			#[cfg(feature = "plane")]
+			if surface.contains::<SurfacePlane>() {
+				return true;
+			}
+			surface.contains::<bevy::window::Window>()
+		})
 	}
 
 	/// Write `text` to the browser's clipboard, then confirm it on

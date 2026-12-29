@@ -522,22 +522,15 @@ fn tui_server_plugin(app: &mut App) {
 mod test {
 	use super::*;
 	use crate::net::prelude::*;
+	use crate::surface_driver::SurfaceDriver;
 	use crate::ui::prelude::ScrollPosition;
-	use bevy::asset::RenderAssetUsages;
 	use bevy::camera::Camera;
 	use bevy::camera::RenderTarget;
 	use bevy::image::Image;
-	use bevy::input::ButtonState;
-	use bevy::input::keyboard::Key;
-	use bevy::input::keyboard::KeyboardInput;
-	use bevy::input::mouse::MouseButton;
 	use bevy::input::mouse::MouseScrollUnit;
 	use bevy::input::mouse::MouseWheel;
 	use bevy::math::UVec2;
-	use bevy::render::render_resource::TextureFormat;
-	use bevy::render::render_resource::TextureUsages;
 	use bevy::render::view::screenshot::Screenshot;
-	use bevy::render::view::screenshot::ScreenshotCaptured;
 	use bevy::window::Window;
 
 	/// How many updates the loop has run.
@@ -562,11 +555,11 @@ mod test {
 		idle: (u64, u64),
 	}
 
-	/// Drives the page of `surface` as a person would, by the messages a window
-	/// writes.
+	/// Works the page through all it does.
+	#[derive(Deref)]
 	struct Driver {
-		world: AsyncWorld,
-		surface: Entity,
+		#[deref]
+		driver: SurfaceDriver,
 		/// The title the page is built with.
 		title: Store<&'static str>,
 		/// The device pixels to a css px.
@@ -584,7 +577,7 @@ mod test {
 			title: Store<&'static str>,
 			scale: f32,
 		) -> Result<Self> {
-			let surface = Self::until(&world, "showed a page", |world| {
+			let driver = SurfaceDriver::new(world, |world| {
 				world
 					.query::<(Entity, &SurfacePresenter, &SurfaceRefs)>()
 					.iter(world)
@@ -593,44 +586,11 @@ mod test {
 			})
 			.await?;
 			Self {
-				world,
-				surface,
+				driver,
 				title,
 				scale,
 			}
 			.xok()
-		}
-
-		/// Read the world until `func` answers.
-		async fn until<Out: 'static + Send + Sync>(
-			world: &AsyncWorld,
-			waiting: &str,
-			func: impl 'static + Send + Clone + Fn(&mut World) -> Option<Out>,
-		) -> Result<Out> {
-			async_ext::timeout(Duration::from_secs(20), async {
-				loop {
-					if let Some(out) = world.with(func.clone()).await {
-						return out;
-					}
-					time_ext::sleep_millis(10).await;
-				}
-			})
-			.await
-			.map_err(|_| bevyhow!("the page never {waiting}"))
-		}
-
-		/// Write what a window's own events would, waking its loop as they do.
-		async fn input(
-			&self,
-			func: impl 'static + Send + FnOnce(&mut World, Entity),
-		) {
-			let surface = self.surface;
-			self.world
-				.with(move |world: &mut World| {
-					func(world, surface);
-					world.resource::<FrameWaker>().wake();
-				})
-				.await;
 		}
 
 		/// Whether the page's list, its grid of cells among it, comes to rasterize
@@ -645,7 +605,7 @@ mod test {
 				})
 				.await
 				.xmap(|size| png(size, scale, title));
-			Self::until(&self.world, "listed the png", move |world| {
+			self.until("listed the png", move |world| {
 				let buffer = world.get::<PixelBuffer>(surface)?;
 				buffer.display_list()?.paints().find(|paint| {
 					matches!(paint.primitive, Primitive::Cells(_))
@@ -661,30 +621,19 @@ mod test {
 		/// painted it.
 		async fn shows_painted(&self) -> Result<bool> {
 			let surface = self.surface;
-			let captured = Store::<Option<Vec<u8>>>::default();
-			self.input(move |world, surface| {
-				let screenshot = match world.get::<RenderTarget>(surface) {
-					Some(RenderTarget::Image(target)) => {
-						Screenshot::image(target.handle.clone())
+			let screenshot = self
+				.world
+				.with(move |world: &mut World| {
+					match world.get::<RenderTarget>(surface) {
+						Some(RenderTarget::Image(target)) => {
+							Screenshot::image(target.handle.clone())
+						}
+						_ => Screenshot::window(surface),
 					}
-					_ => Screenshot::window(surface),
-				};
-				world.spawn(screenshot).observe(
-					move |ev: On<ScreenshotCaptured>| {
-						captured.set(Some(
-							ev.image
-								.clone()
-								.try_into_dynamic()
-								.unwrap()
-								.to_rgba8()
-								.into_raw(),
-						));
-					},
-				);
-			})
-			.await;
-			Self::until(&self.world, "took a screenshot", move |world| {
-				let shown = captured.get()?;
+				})
+				.await;
+			let shown = self.capture(screenshot).await?;
+			self.until("was painted", move |world| {
 				let buffer = world.get::<PixelBuffer>(surface)?;
 				let painted = buffer.to_rgba();
 				let agrees = shown == painted
@@ -707,9 +656,9 @@ mod test {
 		}
 
 		/// Move the pointer onto the first element of `tag`.
-		async fn point(&self, tag: &'static str) -> Result {
-			let position =
-				Self::until(&self.world, "laid out an element", move |world| {
+		async fn point_at(&self, tag: &'static str) -> Result {
+			let position = self
+				.until("laid out an element", move |world| {
 					world.with_state::<Query<(&Element, &LayoutRect)>, _>(
 						|rects| {
 							rects
@@ -724,14 +673,8 @@ mod test {
 					)
 				})
 				.await?;
-			let scale = self.scale;
-			self.input(move |world, window| {
-				world.with_state::<PointerWriter, _>(|mut writer| {
-					writer.moved(window, position / scale);
-				});
-			})
-			.await;
-			Ok(())
+			self.point(position / self.scale).await;
+			OK
 		}
 
 		async fn drive(mut self) -> Result<Observed> {
@@ -744,7 +687,7 @@ mod test {
 			self.input(|world, surface| resize(world, surface, (700, 520)))
 				.await;
 			// a window takes a size asked of it later than its page does
-			Self::until(&self.world, "resized", move |world| {
+			self.until("resized", move |world| {
 				let size = UVec2::new(700, 520);
 				(world.get::<PixelBuffer>(surface)?.size() == size
 					&& world.get::<Camera>(surface)?.physical_target_size()
@@ -771,7 +714,7 @@ mod test {
 				}
 			})
 			.await;
-			Self::until(&self.world, "rescaled", move |world| {
+			self.until("rescaled", move |world| {
 				(world.get::<SurfaceMetrics>(surface)?
 					== &PixelBuffer::metrics(scale))
 					.then_some(())
@@ -787,38 +730,9 @@ mod test {
 			observed.shown.push(self.shows_painted().await?);
 
 			// click the text field and type
-			self.point("input").await?;
-			self.input(|world, window| {
-				world.with_state::<PointerWriter, _>(|mut writer| {
-					for state in [ButtonState::Pressed, ButtonState::Released] {
-						writer.button(window, MouseButton::Left, state);
-					}
-				});
-			})
-			.await;
-			Self::until(&self.world, "focused its field", |world| {
-				world.query_filtered::<(), With<Focus>>().iter(world).next()
-			})
-			.await?;
-			self.input(|world, window| {
-				world.write_message(KeyboardInput {
-					key_code: KeyCode::KeyZ,
-					logical_key: Key::Character("z".into()),
-					state: ButtonState::Pressed,
-					text: Some("z".into()),
-					repeat: false,
-					window,
-				});
-			})
-			.await;
-			observed.typed = Self::until(&self.world, "took a key", |world| {
-				world
-					.query_filtered::<&Value, With<Focus>>()
-					.iter(world)
-					.map(|value| value.to_string())
-					.find(|value| value.contains('z'))
-			})
-			.await?;
+			self.point_at("input").await?;
+			self.click_to_focus().await?;
+			observed.typed = self.type_letter(KeyCode::KeyZ, "z").await?;
 			observed.shown.push(self.shows_painted().await?);
 
 			// copy from the page and paste into the field, where the surface
@@ -830,52 +744,10 @@ mod test {
 				})
 				.await;
 			if has_desktop {
-				self.input(|world, window| {
-					Clipboard::copy_if_any(
-						&mut world.commands(),
-						window,
-						"copied",
-					);
-					world.flush();
-					for (key_code, key, state) in [
-						(
-							KeyCode::ControlLeft,
-							Key::Control,
-							ButtonState::Pressed,
-						),
-						(
-							KeyCode::KeyV,
-							Key::Character("v".into()),
-							ButtonState::Pressed,
-						),
-						(
-							KeyCode::ControlLeft,
-							Key::Control,
-							ButtonState::Released,
-						),
-					] {
-						world.write_message(KeyboardInput {
-							key_code,
-							logical_key: key,
-							state,
-							text: None,
-							repeat: false,
-							window,
-						});
-					}
-				})
-				.await;
-				Self::until(&self.world, "pasted", |world| {
-					world
-						.query_filtered::<&Value, With<Focus>>()
-						.iter(world)
-						.map(|value| value.to_string())
-						.find(|value| value.contains("copied"))
-				})
-				.await?
-				.xmap(|text| observed.pasted = Some(text));
+				observed.pasted =
+					Some(self.copy_and_paste(surface, "copied").await?);
 				// the toast saying so, which would draw as it leaves
-				Self::until(&self.world, "put its toast away", |world| {
+				self.until("put its toast away", |world| {
 					world
 						.query_filtered::<(), With<Toast>>()
 						.iter(world)
@@ -887,7 +759,7 @@ mod test {
 			}
 
 			// scroll the list
-			self.point("li").await?;
+			self.point_at("li").await?;
 			self.input(|world, window| {
 				world.with_state::<PointerWriter, _>(|mut writer| {
 					writer.wheel(MouseWheel {
@@ -900,14 +772,15 @@ mod test {
 				});
 			})
 			.await;
-			observed.scrolled = Self::until(&self.world, "scrolled", |world| {
-				world
-					.query::<&ScrollPosition>()
-					.iter(world)
-					.map(|scroll| scroll.offset.y)
-					.find(|offset| *offset > 0)
-			})
-			.await?;
+			observed.scrolled = self
+				.until("scrolled", |world| {
+					world
+						.query::<&ScrollPosition>()
+						.iter(world)
+						.map(|scroll| scroll.offset.y)
+						.find(|offset| *offset > 0)
+				})
+				.await?;
 			observed.shown.push(self.shows_painted().await?);
 
 			// painted by the other painter
@@ -922,7 +795,7 @@ mod test {
 				});
 			})
 			.await;
-			Self::until(&self.world, "changed its painter", move |world| {
+			self.until("changed its painter", move |world| {
 				(is_rastered(world) != before).then_some(())
 			})
 			.await?;
@@ -970,15 +843,12 @@ mod test {
 
 	/// Run `app` over a server of [`page`], its surface at `scale` opened by
 	/// `open` on a server and its router, until the page was driven.
-	///
-	/// The app is without `beet_runtime_plugin`, whose `AppExitPlugin` would end
-	/// the process before anything is asserted.
 	fn observe(
 		mut app: App,
 		scale: f32,
 		open: impl 'static + Send + Sync + Fn(&mut World, Entity, Entity),
 	) -> Observed {
-		let outcome = Store::<Option<Result<Observed, String>>>::default();
+		let title = Store::new("Seeded");
 		app.add_plugins((
 			BsxDefaultsPlugin,
 			material::MaterialStylePlugin::default(),
@@ -988,7 +858,6 @@ mod test {
 		.init_resource::<Updates>()
 		.add_systems(First, |mut updates: ResMut<Updates>| updates.0 += 1)
 		.add_systems(Startup, move |world: &mut World| {
-			let title = Store::new("Seeded");
 			let router = world
 				.spawn((Router::with_defaults(), children![
 					render_action::fixed_func_route("", move || page(
@@ -998,22 +867,10 @@ mod test {
 				.id();
 			let server = world.spawn_empty().add_child(router).id();
 			open(world, server, router);
-			world.run_async(async move |world: AsyncWorld| {
-				let observed = async {
-					Driver::new(world.clone(), title, scale)
-						.await?
-						.drive()
-						.await
-				}
-				.await;
-				outcome.set(Some(
-					observed.map_err(|err: BevyError| err.to_string()),
-				));
-				world.write_message(AppExit::Success).await;
-			});
+		});
+		SurfaceDriver::run(app, async move |world| {
+			Driver::new(world, title, scale).await?.drive().await
 		})
-		.run();
-		outcome.get().unwrap().unwrap()
 	}
 
 	#[test]
@@ -1073,15 +930,9 @@ mod test {
 			window.resolution.set_physical_resolution(size.x, size.y);
 			return;
 		}
-		let mut image = Image::new_target_texture(
-			size.x,
-			size.y,
-			TextureFormat::Bgra8UnormSrgb,
-			None,
-		);
-		image.asset_usage = RenderAssetUsages::RENDER_WORLD;
-		image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
-		let image = world.resource_mut::<Assets<Image>>().add(image);
+		let image = world
+			.resource_mut::<Assets<Image>>()
+			.add(ImageScreen::image(size));
 		let mut surface = world.entity_mut(surface);
 		surface.insert(RenderTarget::Image(image.into()));
 		surface.get_mut::<PixelBuffer>().unwrap().resize(size);
@@ -1166,14 +1017,9 @@ mod test {
 mod plane_test {
 	use super::*;
 	use crate::scene::prelude::*;
-	use bevy::camera::Camera;
+	use crate::surface_driver::SurfaceDriver;
 	use bevy::camera::Camera3d;
-	use bevy::input::ButtonState;
-	use bevy::input::keyboard::Key;
-	use bevy::input::keyboard::KeyboardInput;
-	use bevy::input::mouse::MouseButton;
 	use bevy::render::view::screenshot::Screenshot;
-	use bevy::render::view::screenshot::ScreenshotCaptured;
 	use bevy::window::Window;
 
 	const SCENE: &str = r#"
@@ -1189,48 +1035,29 @@ mod plane_test {
 </Scene3d>
 "#;
 
-	/// Reads the world until `func` answers.
-	async fn until<Out: 'static + Send + Sync>(
-		world: &AsyncWorld,
-		waiting: &str,
-		func: impl 'static + Send + Clone + Fn(&mut World) -> Option<Out>,
-	) -> Result<Out> {
-		async_ext::timeout(Duration::from_secs(20), async {
-			loop {
-				if let Some(out) = world.with(func.clone()).await {
-					return out;
-				}
-				time_ext::sleep_millis(10).await;
-			}
-		})
-		.await
-		.map_err(|_| bevyhow!("the plane never {waiting}"))
+	/// The camera, the plane and its size, once it is shown.
+	fn plane_of(world: &mut World) -> Option<(Entity, Entity, Vec2)> {
+		let camera = world
+			.query_filtered::<Entity, With<Camera3d>>()
+			.single(world)
+			.ok()?;
+		world
+			.query::<(Entity, &SurfacePlane, &SurfacePresenter)>()
+			.single(world)
+			.ok()
+			.filter(|(.., presenter)| presenter.frame_count() > 0)
+			.map(|(plane, surface, _)| (camera, plane, surface.size.as_vec2()))
 	}
 
-	/// The window, and where in it `along` the page is, from its top left at
-	/// zero to its bottom right at one.
-	fn place_of(world: &mut World, along: Vec2) -> Option<(Entity, Vec2)> {
-		let window = world
-			.query_filtered::<Entity, With<Window>>()
-			.single(world)
-			.ok()?;
-		let (plane, presenter, transform) = world
-			.query::<(&SurfacePlane, &SurfacePresenter, &GlobalTransform)>()
-			.single(world)
-			.ok()?;
-		let point = (presenter.frame_count() > 0).then(|| {
-			transform
-				.transform_point(plane.point_at(plane.size.as_vec2() * along))
-		})?;
-		let (camera, transform) = world
-			.query_filtered::<(&Camera, &GlobalTransform), With<Camera3d>>()
-			.single(world)
-			.ok()?;
-		Some((window, camera.world_to_viewport(transform, point).ok()?))
+	/// Where in the window `along` the page is, from its top left at zero to its
+	/// bottom right at one.
+	fn place_of(world: &mut World, along: Vec2) -> Option<Vec2> {
+		let (camera, plane, size) = plane_of(world)?;
+		SurfacePlane::viewport_position(world, camera, plane, size * along)
 	}
 
-	/// The middle of the page's field, once it is laid out.
-	fn field_of(world: &mut World) -> Option<(Entity, Vec2)> {
+	/// The middle of the page's field in the window, once it is laid out.
+	fn field_of(world: &mut World) -> Option<Vec2> {
 		let rect = world
 			.query::<(&Element, &LayoutRect)>()
 			.iter(world)
@@ -1238,37 +1065,13 @@ mod plane_test {
 				element.tag() == "input" && rect.0.width() > 0
 			})
 			.map(|(_, rect)| rect.0)?;
-		let size = world.query::<&SurfacePlane>().single(world).ok()?.size;
-		place_of(world, rect.center().as_vec2() / size.as_vec2())
-	}
-
-	/// The value of the field typed into.
-	fn typed(world: &mut World) -> Option<String> {
-		world
-			.query_filtered::<&Value, With<Focus>>()
-			.iter(world)
-			.map(|value| value.to_string())
-			.next()
-	}
-
-	fn write_key(
-		world: &mut World,
-		window: Entity,
-		key_code: KeyCode,
-		logical_key: Key,
-		text: Option<&str>,
-		state: ButtonState,
-	) {
-		let key = KeyboardInput {
-			key_code,
-			logical_key,
-			state,
-			text: text.map(Into::into),
-			repeat: false,
-			window,
-		};
-		world.write_message(bevy::window::WindowEvent::from(key.clone()));
-		world.write_message(key);
+		let (camera, plane, _) = plane_of(world)?;
+		SurfacePlane::viewport_position(
+			world,
+			camera,
+			plane,
+			rect.center().as_vec2(),
+		)
 	}
 
 	/// What the field held once typed into and once pasted into, and the window
@@ -1276,137 +1079,60 @@ mod plane_test {
 	async fn drive(
 		world: AsyncWorld,
 	) -> Result<(String, String, [[u8; 4]; 2])> {
-		let (window, _) = until(&world, "was shown", field_of).await?;
-		let captured = Store::<Option<Vec<[u8; 4]>>>::default();
-		let shown = captured.clone();
-		world
-			.with(move |world: &mut World| {
-				let places = [Vec2::splat(0.8), Vec2::splat(-0.1)]
-					.map(|along| place_of(world, along).unwrap().1);
-				world.spawn(Screenshot::window(window)).observe(
-					move |ev: On<ScreenshotCaptured>| {
-						let image = ev
-							.image
-							.clone()
-							.try_into_dynamic()
-							.unwrap()
-							.to_rgba8();
-						shown.set(Some(
-							places
-								.iter()
-								.map(|place| {
-									image
-										.get_pixel(
-											place.x as u32,
-											place.y as u32,
-										)
-										.0
-								})
-								.collect(),
-						));
-					},
-				);
-			})
-			.await;
-		let shown =
-			until(&world, "had a screenshot", move |_| captured.get()).await?;
-
-		world
-			.with(move |world: &mut World| {
-				let (window, place) = field_of(world).unwrap();
-				world.with_state::<PointerWriter, _>(|mut writer| {
-					writer
-						.moved(window, place)
-						.button(window, MouseButton::Left, ButtonState::Pressed)
-						.button(
-							window,
-							MouseButton::Left,
-							ButtonState::Released,
-						);
-				});
-			})
-			.await;
-		until(&world, "focused its field", |world| {
-			world.query_filtered::<(), With<Focus>>().iter(world).next()
+		let window = SurfaceDriver::new(world, |world| {
+			field_of(world)?;
+			world
+				.query_filtered::<Entity, With<Window>>()
+				.single(world)
+				.ok()
 		})
 		.await?;
-		world
-			.with(move |world: &mut World| {
-				write_key(
-					world,
-					window,
-					KeyCode::KeyZ,
-					Key::Character("z".into()),
-					Some("z"),
-					ButtonState::Pressed,
-				);
+		let surface = window.surface;
+		let shown = window.capture(Screenshot::window(surface)).await?;
+		let (field, plane, pixels) = window
+			.until("was shown", move |world| {
+				let width =
+					world.get::<Window>(surface)?.physical_width() as usize;
+				let pixel_at = |place: Vec2| {
+					let start =
+						(place.y as usize * width + place.x as usize) * 4;
+					<[u8; 4]>::try_from(&shown[start..start + 4]).unwrap()
+				};
+				Some((field_of(world)?, plane_of(world)?.1, [
+					pixel_at(place_of(world, Vec2::splat(0.8))?),
+					pixel_at(place_of(world, Vec2::splat(-0.1))?),
+				]))
 			})
-			.await;
-		let first = until(&world, "took a key", |world| {
-			typed(world).filter(|text| text.contains('z'))
-		})
-		.await?;
-
-		world
-			.with(move |world: &mut World| {
-				let plane = world
-					.query_filtered::<Entity, With<SurfacePlane>>()
-					.single(world)
-					.unwrap();
-				Clipboard::copy_if_any(&mut world.commands(), plane, "copied");
-				world.flush();
-				for (key_code, key, state) in [
-					(KeyCode::ControlLeft, Key::Control, ButtonState::Pressed),
-					(
-						KeyCode::KeyV,
-						Key::Character("v".into()),
-						ButtonState::Pressed,
-					),
-					(KeyCode::ControlLeft, Key::Control, ButtonState::Released),
-				] {
-					write_key(world, window, key_code, key, None, state);
-				}
-			})
-			.await;
-		let pasted = until(&world, "pasted", |world| {
-			typed(world).filter(|text| text.contains("copied"))
-		})
-		.await?;
-		Ok((first, pasted, [shown[0], shown[1]]))
+			.await?;
+		window.point(field).await;
+		window.click_to_focus().await?;
+		let typed = window.type_letter(KeyCode::KeyZ, "z").await?;
+		let pasted = window.copy_and_paste(plane, "copied").await?;
+		Ok((typed, pasted, pixels))
 	}
 
 	#[test]
 	#[ignore = "needs a display and a gpu adapter: `just test-window`"]
 	fn a_plane_is_typed_on_through_its_window() {
-		let outcome = Store::<Option<Result<_, String>>>::default();
-		App::new()
-			.add_plugins((
-				winit_default_plugins()
-					.set(bevy::winit::WinitPlugin {
-						run_on_any_thread: true,
-					})
-					.add(WinitPacingPlugin::new(FRAME)),
-				BsxDefaultsPlugin,
-				material::MaterialStylePlugin::default(),
-				RouterPlugin,
-				page_window_plugin,
-				crate::spatial::prelude::BeetSpatialPlugins,
-			))
-			.add_systems(Startup, move |world: &mut World| -> Result {
-				let scene = BsxParser::body(world, SCENE)?;
-				world.spawn_empty().insert_template(scene)?;
-				world.run_async(async move |world: AsyncWorld| {
-					outcome.set(Some(
-						drive(world.clone())
-							.await
-							.map_err(|err: BevyError| err.to_string()),
-					));
-					world.write_message(AppExit::Success).await;
-				});
-				OK
-			})
-			.run();
-		let (typed, pasted, [page, beside]) = outcome.get().unwrap().unwrap();
+		let mut app = App::new();
+		app.add_plugins((
+			winit_default_plugins()
+				.set(bevy::winit::WinitPlugin {
+					run_on_any_thread: true,
+				})
+				.add(WinitPacingPlugin::new(FRAME)),
+			BsxDefaultsPlugin,
+			material::MaterialStylePlugin::default(),
+			RouterPlugin,
+			page_window_plugin,
+			crate::spatial::prelude::BeetSpatialPlugins,
+		))
+		.add_systems(Startup, |world: &mut World| -> Result {
+			let scene = BsxParser::body(world, SCENE)?;
+			world.spawn_empty().insert_template(scene)?;
+			OK
+		});
+		let (typed, pasted, [page, beside]) = SurfaceDriver::run(app, drive);
 		typed.xpect_eq("seedz");
 		pasted.xpect_eq("seedzcopied");
 		(page == beside).xpect_false();

@@ -1,19 +1,21 @@
-use super::*;
 use crate::input::SurfaceModifiers;
-use crate::input::message_ext;
 use crate::input::paste_inputs;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::clipboard::Clipboard as DesktopClipboard;
 use bevy::clipboard::ClipboardError;
-use bevy::ecs::message::MessageCursor;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyCode;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::window::Window;
 
-/// System: a paste asked for in a window, or on a surface presented in one,
-/// arrives as the paste a terminal writes, one key holding the desktop
+/// A surface whose clipboard is the desktop's.
+#[cfg(feature = "plane")]
+type OnDesktop = Or<(With<Window>, With<SurfacePlane>)>;
+#[cfg(not(feature = "plane"))]
+type OnDesktop = With<Window>;
+
+/// System: a paste asked for in a window, or on a plane in its scene, arrives as the paste a terminal writes, one key holding the desktop
 /// clipboard's text, in its place among the keys around it.
 ///
 /// `Ctrl+V`, a mac's `Cmd+V`, pastes into the page, and is still the page's
@@ -21,19 +23,18 @@ use bevy::window::Window;
 /// so there `Ctrl+Shift+V` pastes, as in any terminal, or a keyboard's own paste
 /// key. A clipboard holding no text pastes nothing.
 pub(super) fn paste_into_windows(
-	mut keys: ResMut<Messages<KeyboardInput>>,
-	mut cursor: Local<MessageCursor<KeyboardInput>>,
+	mut keys: UnroutedInput<KeyboardInput>,
 	mut modifiers: Local<SurfaceModifiers>,
 	mut clipboard: ResMut<DesktopClipboard>,
-	desktop: Query<(), Or<(With<Window>, With<SurfacePresenter>)>>,
+	desktop: Query<(), OnDesktop>,
 	views: Query<Entity, (With<LeaseHolderOf>, With<Focus>)>,
 	surfaces: SurfaceQuery,
 	entities: Query<Entity>,
 ) -> Result {
 	modifiers.retain_open(&entities);
-	let unread = message_ext::unread(&keys, &mut cursor);
+	let unread = keys.read();
 	let mut stream = Vec::with_capacity(unread.len());
-	for key in unread.iter().cloned() {
+	for key in unread {
 		modifiers.track(&key);
 		let window = key.window;
 		let held = modifiers.chord(window);
@@ -74,6 +75,6 @@ pub(super) fn paste_into_windows(
 			Some(Err(err)) => return Err(err.into()),
 		}
 	}
-	message_ext::replace(&mut keys, &mut cursor, &unread, stream);
+	keys.replace(stream);
 	OK
 }

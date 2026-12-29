@@ -12,6 +12,7 @@ use bevy::ecs::world::DeferredWorld;
 use bevy::image::Image;
 use bevy::math::UVec2;
 use bevy::math::Vec2;
+#[cfg(any(test, feature = "testing"))]
 use bevy::math::Vec3;
 use bevy::mesh::Mesh;
 use bevy::mesh::Mesh3d;
@@ -31,8 +32,8 @@ use bevy::shape::Rectangle;
 /// ```
 ///
 /// It is a surface as a [`Window`](bevy::window::Window) is one: laid out and
-/// painted when its page changes, whatever the scene does, and its focus, its
-/// leases and its scrolling its own. Its user is whoever is at a window the
+/// painted when its page changes, whatever the scene does, its focus and its
+/// scrolling its own. Its user is whoever is at a window the
 /// scene is shown in, and so whoever runs the package. What they do there is
 /// the plane's while their pointer is on it, or while it was the last thing
 /// they pressed for a key ([`SurfacePlanePlugin`]).
@@ -52,12 +53,12 @@ use bevy::shape::Rectangle;
 	// a plane's picture is drawn before any scene showing it
 	Camera = Camera { is_active: false, order: isize::MIN, ..default() },
 )]
-#[component(on_add = Self::hold_own_page)]
+#[component(on_add = Self::refer_to_itself)]
 pub struct SurfacePlane {
 	/// The size of the page, in css px.
 	pub size: UVec2,
 	/// Device pixels to the css px, raised for a plane seen from close by.
-	pub scale: f32,
+	pub scale_factor: f32,
 	/// Css px to a unit of the scene, before the plane's own transform.
 	pub px_per_unit: f32,
 }
@@ -66,7 +67,7 @@ impl Default for SurfacePlane {
 	fn default() -> Self {
 		Self {
 			size: UVec2::new(800, 600),
-			scale: 1.,
+			scale_factor: 1.,
 			px_per_unit: 200.,
 		}
 	}
@@ -82,15 +83,18 @@ impl Default for SurfacePlane {
 /// Everything past that is what any surface's input goes through.
 ///
 /// - **A nearer mesh covers it**, unless its `Pickable` lets a pointer through.
+///   Only a mesh does: a `bevy_ui` node drawn over a plane leaves it pointed at.
 /// - **A drag** is the plane's until its last button is up, its point past an
 ///   edge found on the plane's endless extent. One begun off every plane stays
 ///   the scene's.
 /// - **A key** is the last pressed plane's, and the window's again once what is
 ///   pressed is no plane. What was held down as that changed is let go where it
 ///   was, its modifiers alone held on.
+/// - **Bevy's own pointer events** are what they are without a plane: the
+///   window's, fired once on the plane's entity as on any mesh.
 ///
-/// Added after the render stack of a scene, ie bevy's `DefaultPlugins`. Without
-/// one, planes take input and nothing shows them.
+/// Added after bevy's asset, mesh and image plugins, and its `PbrPlugin` where
+/// the planes are shown, ie after its `DefaultPlugins`.
 #[derive(Default)]
 pub struct SurfacePlanePlugin;
 
@@ -104,7 +108,7 @@ impl Plugin for SurfacePlanePlugin {
 				(
 					fit_planes.before(SurfacePainter::choose),
 					drive_planes
-						.in_set(DriverInputSet)
+						.in_set(HandOnInputSet)
 						// a paste on a plane is asked for by the key it is handed
 						.before(paste_into_windows),
 				)
@@ -115,25 +119,38 @@ impl Plugin for SurfacePlanePlugin {
 
 impl SurfacePlane {
 	/// Hook: the plane's children are its page.
-	fn hold_own_page(mut world: DeferredWorld, cx: HookContext) {
+	fn refer_to_itself(mut world: DeferredWorld, cx: HookContext) {
 		world
 			.commands()
 			.entity(cx.entity)
 			.insert_if_new(SurfaceRef(cx.entity));
 	}
 
-	/// Where a point of the page, in css px from its top left, is on the plane,
-	/// before its transform.
-	pub fn point_at(&self, position: Vec2) -> Vec3 {
+	/// Where `position` of the page on `plane`, in css px from its top left, is
+	/// in the viewport of `camera` as it was last shown, for a test to point at.
+	#[cfg(any(test, feature = "testing"))]
+	pub fn viewport_position(
+		world: &World,
+		camera: Entity,
+		plane: Entity,
+		position: Vec2,
+	) -> Option<Vec2> {
+		let surface = world.get::<Self>(plane)?;
 		let from_center =
-			(position - self.size.as_vec2() / 2.) / self.px_per_unit;
-		Vec3::new(from_center.x, -from_center.y, 0.)
+			(position - surface.size.as_vec2() / 2.) / surface.px_per_unit;
+		let point = world
+			.get::<GlobalTransform>(plane)?
+			.transform_point(Vec3::new(from_center.x, -from_center.y, 0.));
+		world
+			.get::<Camera>(camera)?
+			.world_to_viewport(world.get::<GlobalTransform>(camera)?, point)
+			.ok()
 	}
 
 	/// The point of the page `ray` meets, in css px from its top left, on the
 	/// plane's endless extent and so past an edge as well. `None` where it
 	/// meets none, ie behind who looks along it.
-	pub fn position_on(
+	pub fn page_position(
 		&self,
 		transform: &GlobalTransform,
 		ray: Ray3d,
@@ -150,12 +167,12 @@ impl SurfacePlane {
 		})
 	}
 
-	/// `position` held to the pixels the page has, for a point found on the
+	/// `position` clamped to the pixels the page has, for a point found on the
 	/// plane's mesh, whose far edges are a hair past the last of them.
-	pub(super) fn hold_on_page(&self, position: Vec2) -> Vec2 {
+	pub(super) fn clamp_to_page(&self, position: Vec2) -> Vec2 {
 		position.clamp(
 			Vec2::ZERO,
-			self.size.as_vec2() - Vec2::splat(0.5 / self.scale),
+			self.size.as_vec2() - Vec2::splat(0.5 / self.scale_factor),
 		)
 	}
 }
@@ -176,27 +193,30 @@ fn fit_planes(
 	>,
 	mut meshes: ResMut<Assets<Mesh>>,
 	mut images: ResMut<Assets<Image>>,
-	// a world with no renderer has none
+	// a world with no `PbrPlugin` has none
 	mut materials: Option<ResMut<Assets<StandardMaterial>>>,
-) -> Result {
+) {
 	for (entity, plane, buffer, mut projection) in planes.iter_mut() {
 		let SurfacePlane {
 			size,
-			scale,
+			scale_factor,
 			px_per_unit,
 		} = *plane;
-		let pixels = (size.as_vec2() * scale).round();
+		let mut entity = commands.entity(entity);
+		let pixels = (size.as_vec2() * scale_factor).round();
 		let extent = size.as_vec2() / px_per_unit;
 		if !(pixels.min_element() >= 1. && extent.min_element() > 0.)
 			|| !extent.is_finite()
 			|| !pixels.is_finite()
 		{
-			bevybail!(
-				"a SurfacePlane has a size, a scale and px per unit above zero, not {plane:?}"
+			entity.commands_mut().handle_command_error::<SurfacePlane>(
+				bevyhow!(
+					"a SurfacePlane has a size, a scale and px per unit above zero, not {plane:?}"
+				),
 			);
+			continue;
 		}
 		let pixels = pixels.as_uvec2();
-		let mut entity = commands.entity(entity);
 		// the picture it has is kept for a page at rest, which never paints it
 		// again, and the buffer itself for whoever paints it
 		let is_new_size = match buffer {
@@ -212,7 +232,7 @@ fn fit_planes(
 			}
 		};
 		entity.insert((
-			PixelBuffer::metrics(scale),
+			PixelBuffer::metrics(scale_factor),
 			Mesh3d(meshes.add(Rectangle::from_size(extent))),
 			Aabb::from_min_max(
 				(-extent / 2.).extend(0.),
@@ -229,7 +249,8 @@ fn fit_planes(
 			None,
 		));
 		entity.insert(RenderTarget::Image(image.clone().into()));
-		// bevy measures a camera's new target as its projection changes
+		// bevy's `camera_system` misses a camera given another target, and
+		// measures it anew as its projection changes
 		projection.set_changed();
 		if let Some(materials) = &mut materials {
 			entity.insert(MeshMaterial3d(materials.add(StandardMaterial {
@@ -239,7 +260,6 @@ fn fit_planes(
 			})));
 		}
 	}
-	OK
 }
 
 /// A plane drawn in a scene on an image, so no display is needed but a gpu
@@ -259,10 +279,8 @@ mod test {
 	use bevy::camera::Camera3d;
 	use bevy::core_pipeline::tonemapping::Tonemapping;
 	use bevy::math::Quat;
-	use bevy::render::render_resource::TextureUsages;
 	use bevy::render::view::Msaa;
 	use bevy::render::view::screenshot::Screenshot;
-	use bevy::render::view::screenshot::ScreenshotCaptured;
 
 	const SIZE: UVec2 = UVec2::new(400, 300);
 
@@ -289,15 +307,10 @@ mod test {
 			));
 			app.finish();
 			app.cleanup();
-			let mut image = Image::new_target_texture(
-				SIZE.x,
-				SIZE.y,
-				TextureFormat::Bgra8UnormSrgb,
-				None,
-			);
-			image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
-			let image =
-				app.world_mut().resource_mut::<Assets<Image>>().add(image);
+			let image = app
+				.world_mut()
+				.resource_mut::<Assets<Image>>()
+				.add(ImageScreen::image(SIZE));
 			let camera = app
 				.world_mut()
 				.spawn((
@@ -314,20 +327,9 @@ mod test {
 		/// The scene as it is drawn, in rgba.
 		#[track_caller]
 		fn picture(&mut self) -> Raster {
-			let captured = Store::<Option<Vec<u8>>>::default();
-			let image = self.image.clone();
-			self.world().spawn(Screenshot::image(image)).observe(
-				move |ev: On<ScreenshotCaptured>| {
-					captured.set(Some(
-						ev.image
-							.clone()
-							.try_into_dynamic()
-							.unwrap()
-							.to_rgba8()
-							.into_raw(),
-					));
-				},
-			);
+			let screenshot = Screenshot::image(self.image.clone());
+			let captured =
+				ImageScreen::capture(&mut self.world().commands(), screenshot);
 			for _ in 0..200 {
 				self.app.update();
 				if let Some(pixels) = captured.get() {
@@ -340,26 +342,14 @@ mod test {
 		/// The pixel of the scene where `position` of the page on `plane` is.
 		fn place_of(&mut self, plane: Entity, position: Vec2) -> UVec2 {
 			let camera = self.camera;
-			let world = self.world();
-			let point = world
-				.get::<GlobalTransform>(plane)
-				.unwrap()
-				.transform_point(
-					world
-						.get::<SurfacePlane>(plane)
-						.unwrap()
-						.point_at(position),
-				);
-			let camera = world.entity(camera);
-			camera
-				.get::<Camera>()
-				.unwrap()
-				.world_to_viewport(
-					camera.get::<GlobalTransform>().unwrap(),
-					point,
-				)
-				.unwrap()
-				.as_uvec2()
+			SurfacePlane::viewport_position(
+				self.world(),
+				camera,
+				plane,
+				position,
+			)
+			.unwrap()
+			.as_uvec2()
 		}
 
 		/// Asserts the scene shows each corner of the page as the plane
@@ -367,15 +357,16 @@ mod test {
 		#[track_caller]
 		fn shows(&mut self, plane: Entity) {
 			self.settle();
-			let SurfacePlane { size, scale, .. } =
-				*self.world().get::<SurfacePlane>(plane).unwrap();
+			let SurfacePlane {
+				size, scale_factor, ..
+			} = *self.world().get::<SurfacePlane>(plane).unwrap();
 			let painted = self.picture_of(plane);
 			let shown = self.picture();
 			let size = size.as_vec2();
 			let mut seen = HashSet::<[u8; 4]>::default();
 			for along in [(0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)] {
 				let position = size * Vec2::from(along);
-				let pixel = (position * scale).as_uvec2();
+				let pixel = (position * scale_factor).as_uvec2();
 				let place = self.place_of(plane, position);
 				let painted = painted.pixel(pixel.x, pixel.y);
 				let shown = shown.pixel(place.x, place.y);
@@ -430,7 +421,7 @@ mod test {
 				.spawn((
 					SurfacePlane {
 						size: UVec2::new(200, 100),
-						scale: 1.,
+						scale_factor: 1.,
 						px_per_unit: 100.,
 					},
 					painter,
@@ -453,7 +444,7 @@ mod test {
 			scene.world().entity_mut(plane).insert((
 				SurfacePlane {
 					size: UVec2::new(160, 120),
-					scale: 2.,
+					scale_factor: 2.,
 					px_per_unit: 80.,
 				},
 				Transform::from_rotation(Quat::from_rotation_x(-0.5))
