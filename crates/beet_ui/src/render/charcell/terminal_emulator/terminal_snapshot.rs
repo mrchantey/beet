@@ -19,8 +19,7 @@ use core::fmt::Write;
 ///
 /// It is output a program could have written, history, both screens, the
 /// cursor and the modes drawn again, so an engine of another version reads it
-/// too. What it leaves out is which character a program last drew, for one
-/// asking to have it repeated.
+/// too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TerminalSnapshot {
@@ -32,6 +31,9 @@ pub struct TerminalSnapshot {
 	/// What draws it on an empty terminal, a sequence the program had not
 	/// ended among it.
 	pub output: Bytes,
+	/// The character the program last drew, which it may ask to have repeated,
+	/// the output ending in others than it drew.
+	pub last_drawn: Option<char>,
 }
 
 /// Writes the output drawing a terminal again.
@@ -523,7 +525,9 @@ mod tests {
 				for emulator in [&mut emulator, &mut following] {
 					match kind {
 						'o' => emulator.replay(data.as_bytes()),
-						'r' => emulator.resize(Recording::size(data)),
+						'r' => {
+							emulator.resize(Recording::size(data));
+						}
 						_ => {}
 					}
 				}
@@ -554,6 +558,8 @@ mod tests {
 			"\x1b[22;0t\x1b]2;soup\x07\x1b[22;0t\x1b]2;beets\x07\x1b]4;1;#010203\x07\x1b]11;#0a0b0c\x07\x1b]10;?\x07\x1b[23;0t\x1b[23;0t",
 			// a full row with its last character to wrap after
 			"\x1b[4;1H012345678\x1b[35m9\x1b[mab\x1b[1;9H界\x1b[1;1Hq",
+			// a character repeated, after what draws none
+			"\x1b[2;8Hx\x1b[31m\x1b[3b甜\r\n\x1b[2b",
 			// a device control string, and a question answered once
 			"\x1bP1$rq\x1b\\ab\x1b[6nc\x1b[?25$p",
 		] {

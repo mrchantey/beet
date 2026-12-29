@@ -22,16 +22,24 @@ pub struct HolderGreeting {
 pub struct GreetedPtySession {
 	/// What names it.
 	pub key: SmolStr,
-	/// Whose it is, as a [`Caller`] is written.
+	/// Whose it is, the text of a [`Caller`]'s JSON: text, so that a version
+	/// with other callers still reads the greeting.
 	pub owner: SmolStr,
 	/// The command its program was started as.
 	pub command: SmolStr,
 }
 
+impl GreetedPtySession {
+	/// `caller` as an [`owner`](Self::owner).
+	pub(super) fn owner_of(caller: &Caller) -> Result<SmolStr> {
+		json_ext::to_string(caller)?.xmap(SmolStr::from).xok()
+	}
+}
+
 impl HolderGreeting {
 	/// The version of the messages this runtime speaks, raised by any change
 	/// to one of them but this greeting and [`HolderAsk::EndAll`].
-	pub const VERSION: u32 = 1;
+	pub const VERSION: u32 = 2;
 
 	/// Errors where the holder speaks another version, naming to `caller` the
 	/// sessions of theirs that wait on it, and to nobody in particular
@@ -40,7 +48,7 @@ impl HolderGreeting {
 		if self.version == Self::VERSION {
 			return OK;
 		}
-		let owner = caller.map(Caller::to_string);
+		let owner = caller.map(GreetedPtySession::owner_of).transpose()?;
 		let (named, others): (Vec<_>, Vec<_>) =
 			self.sessions.iter().partition(|session| {
 				owner.as_ref().is_none_or(|owner| session.owner == *owner)
@@ -145,7 +153,7 @@ pub struct HeldLaunch {
 	/// What its program was asked for as, which its owner is told.
 	pub command: SmolStr,
 	/// The most bytes kept of what it prints ([`PtyLog::new`]).
-	pub history: usize,
+	pub log_bytes: usize,
 	/// Its program.
 	pub launch: PtyLaunch,
 }
@@ -166,7 +174,7 @@ impl HeldLaunch {
 					self.owner,
 					self.command,
 					self.launch.size,
-					self.history,
+					self.log_bytes,
 					process,
 				);
 				key
@@ -260,10 +268,14 @@ pub enum AttachedOp {
 	Offer(PtySize),
 	/// Whether the view holding the lease has focus.
 	SetFocus(bool),
-	/// Count every row before this one as seen.
+	/// Count every row before this one as seen, unless the terminal has
+	/// another width by now, which numbers its rows anew: this is said again
+	/// once that is heard of.
 	MarkSeen {
 		/// The row's number.
 		row: u64,
+		/// How wide the terminal it numbers is.
+		cols: u32,
 	},
 	/// Do what is answered by [`AttachedEvent::Answered`], or by
 	/// [`AttachedEvent::Gone`] where the session went meanwhile.

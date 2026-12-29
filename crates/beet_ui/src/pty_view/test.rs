@@ -341,20 +341,37 @@ async fn names_them_once_uncovered() {
 }
 
 /// REGRESSION: a view scrolled back was told rows were gone as its terminal
-/// grew wide, though history only took fewer to hold the same lines.
+/// grew wide, though history only took fewer to hold the same lines, and was
+/// left on another line than the one it showed.
 #[beet_core::test]
-async fn a_wider_terminal_loses_no_rows() {
+async fn a_new_width_leaves_a_view_on_its_line() {
 	let mut bench = Bench::new(size(20, 4), 100);
 	let (terminal, session) = (bench.host.host, bench.session);
 	let (_, view) = bench.open(terminal).await;
-	let line = "a line of thirty characters 30";
-	bench.print(&format!("{line}\r\n").repeat(20)).await;
+	// each line two rows of twenty
+	let line = |number: u32| format!("line {number:02}, thirty characters 30");
+	let lines = (0..20)
+		.map(|number| line(number) + "\r\n")
+		.collect::<String>();
+	bench.print(&lines).await;
 	bench.wheel(terminal, 9).await;
-	PtySession::apply_size(&mut bench.world().entity_mut(session), size(40, 4))
+	let first = bench.rows(view)[0].clone();
+	first.clone().xpect_starts_with("line ");
+	let number = first[5..7].parse::<u32>().unwrap();
+	for columns in [40, 15, 30, 20] {
+		PtySession::apply_size(
+			&mut bench.world().entity_mut(session),
+			size(columns, 4),
+		)
 		.unwrap();
-	bench.settle().await;
-	bench.world().get::<PtyRowsGone>(view).xpect_none();
-	bench.rows(view)[0].clone().xpect_eq(line);
+		bench.settle().await;
+		bench.world().get::<PtyRowsGone>(view).xpect_none();
+		bench
+			.rows(view)
+			.join("")
+			.xpect_starts_with(line(number).split_once(',').unwrap().0);
+	}
+	bench.rows(view)[0].clone().xpect_eq(first);
 }
 
 /// A trackpad scrolls by the pixels it says, a part of a row kept for its

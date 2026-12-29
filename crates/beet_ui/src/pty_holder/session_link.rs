@@ -7,8 +7,6 @@ use async_channel::Receiver;
 use async_channel::Sender;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use std::sync::Arc;
-use std::sync::Mutex;
 
 /// A runtime's way to whatever holds PTY sessions for it, over what its
 /// [`HolderDial`] opens: every session it is told of is followed as a replica
@@ -27,15 +25,10 @@ pub struct PtySessionLink {
 	with_log: bool,
 	/// How long after it is refused, or finds nobody, it looks again.
 	look: Duration,
-	/// Closed once every session there was is here, or why none is.
-	settled: (Sender<()>, Receiver<()>),
 	/// Wakes the task watching.
 	wake: (Sender<()>, Receiver<()>),
 	/// Closed once it is to watch no more.
 	left: (Sender<()>, Receiver<()>),
-	/// Why what holds them cannot be followed, `None` where it is or there is
-	/// none.
-	refusal: Arc<Mutex<Option<HolderRefusal>>>,
 }
 
 /// Each session followed in a world, its channel closed once it is here or
@@ -103,10 +96,8 @@ impl PtySessionLink {
 			dial,
 			owner: None,
 			with_log: true,
-			settled: async_channel::bounded(1),
 			wake: async_channel::bounded(1),
 			left: async_channel::bounded(1),
-			refusal: default(),
 		}
 	}
 
@@ -130,25 +121,28 @@ impl PtySessionLink {
 	/// Looks again now, one refused or finding nobody.
 	pub fn wake(&self) { self.wake.0.try_send(()).ok(); }
 
-	fn refusal(&self) -> std::sync::MutexGuard<'_, Option<HolderRefusal>> {
-		self.refusal.lock().unwrap_or_else(|err| err.into_inner())
-	}
-
-	/// Resolves once every session there was as this began is here, for
-	/// `caller` to ask of theirs.
+	/// Resolves once every session there is as this begins is here, for
+	/// `caller` to ask of theirs: asked of whatever holds them each time, which
+	/// another runtime may have opened one in a moment ago.
 	///
 	/// ## Errors
 	/// Errors where what holds them does not answer or is of another version,
 	/// naming the sessions of `caller`'s it keeps.
-	pub async fn ready(&self, caller: &Caller) -> Result {
-		if async_ext::timeout(Self::READY, self.settled.1.recv())
-			.await
-			.is_err()
-		{
-			bevybail!("what holds the PTY sessions has yet to show them");
+	pub async fn ready(&self, world: &AsyncWorld, caller: &Caller) -> Result {
+		let shown = async {
+			if let Some((_, held)) = self.list(world).await? {
+				for shown in self.follow_all(world, held).await {
+					shown.recv().await.ok();
+				}
+			}
+			Ok::<_, HolderRefusal>(())
+		};
+		match async_ext::timeout(Self::READY, shown).await {
+			Ok(shown) => shown.or_else(|refusal| refusal.refuse(Some(caller))),
+			Err(_) => {
+				bevybail!("what holds the PTY sessions has yet to show them")
+			}
 		}
-		let refusal = self.refusal().clone();
-		refusal.map_or(OK, |refusal| refusal.refuse(Some(caller)))
 	}
 
 	/// Asks the other end to start the program it declares on a terminal of
@@ -297,14 +291,23 @@ impl PtySessionLink {
 	/// until it is left.
 	pub(super) async fn watch(self, world: AsyncWorld) {
 		let watching = async {
+			// why there was none to follow, said once and not each time it is
+			// looked for again
+			let mut said: Option<HolderRefusal> = None;
 			loop {
-				let refusal = self.watch_once(&world).await.err();
+				let refusal = self.watch_once(&world, &mut said).await.err();
+				if let Some(refusal) = &refusal
+					&& said.as_ref() != Some(refusal)
+					&& let Err(err) = refusal.refuse(None)
+				{
+					warn!("{err}");
+				}
 				let wait = match (&refusal, self.dial.redials()) {
 					// hung up on, and dialed again as soon as may be
 					(None, true) => HolderDial::REDIAL,
 					_ => self.look,
 				};
-				self.settle(refusal);
+				said = refusal;
 				AsyncSpawner::idle(futures_lite::future::or(
 					async {
 						self.wake.1.recv().await.ok();
@@ -320,49 +323,62 @@ impl PtySessionLink {
 		.await
 	}
 
-	/// The sessions there are here, or are not for `refusal`.
-	fn settle(&self, refusal: Option<HolderRefusal>) {
-		let mut last = self.refusal();
-		if let Some(refusal) = &refusal
-			&& last.as_ref() != Some(refusal)
-			&& let Err(err) = refusal.refuse(None)
-		{
-			// said once, not each time it is looked for again
-			warn!("{err}");
-		}
-		*last = refusal;
-		self.settled.0.close();
-	}
-
+	/// Follows what whatever holds them lists, for as long as it does, what
+	/// was `said` of it before no longer so.
 	async fn watch_once(
 		&self,
 		world: &AsyncWorld,
+		said: &mut Option<HolderRefusal>,
 	) -> Result<(), HolderRefusal> {
-		let Some((greeting, mut lines)) = self.dial.greet(world).await? else {
+		let listed = self.list(world).await?;
+		*said = None;
+		let Some((mut lines, held)) = listed else {
 			return Ok(());
+		};
+		self.follow_all(world, held).await;
+		while let Some(held) =
+			AsyncSpawner::idle(lines.read.next::<Vec<HeldPtySession>>()).await?
+		{
+			self.follow_all(world, held).await;
+		}
+		Ok(())
+	}
+
+	/// What whatever holds them lists now, and the connection it goes on to
+	/// list each change over. `None` where nobody answers.
+	async fn list(
+		&self,
+		world: &AsyncWorld,
+	) -> Result<Option<(HolderConnection, Vec<HeldPtySession>)>, HolderRefusal>
+	{
+		let Some((greeting, mut lines)) = self.dial.greet(world).await? else {
+			return Ok(None);
 		};
 		if greeting.check(None).is_err() {
 			return Err(HolderRefusal::Version(greeting));
 		}
-		lines.write.send(&HolderAsk::Watch).await?;
-		while let Some(held) =
-			AsyncSpawner::idle(lines.read.next::<Vec<HeldPtySession>>()).await?
-		{
-			let link = self.clone();
-			let shown = world
-				.with(move |world: &mut World| {
-					held.into_iter()
-						.map(|held| link.follow(world, held))
-						.collect::<Vec<_>>()
-				})
-				.await;
-			if !self.settled.0.is_closed() {
-				for shown in shown {
-					shown.recv().await.ok();
-				}
-			}
-			self.settle(None);
+		if lines.write.send(&HolderAsk::Watch).await.is_err() {
+			// it stops, having let go of the last it held
+			return Ok(None);
 		}
-		Ok(())
+		let held = lines.read.next().await?;
+		Ok(held.map(|held| (lines, held)))
+	}
+
+	/// Follows each of `held`, answering for each a channel closed once it is
+	/// here.
+	async fn follow_all(
+		&self,
+		world: &AsyncWorld,
+		held: Vec<HeldPtySession>,
+	) -> Vec<Receiver<()>> {
+		let link = self.clone();
+		world
+			.with(move |world: &mut World| {
+				held.into_iter()
+					.map(|held| link.follow(world, held))
+					.collect()
+			})
+			.await
 	}
 }

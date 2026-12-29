@@ -61,7 +61,7 @@ impl DescribedComponent {
 	///
 	/// ## Errors
 	/// Errors where this runtime has no such component, ie one of a build
-	/// without the feature the other has.
+	/// without the feature the other has, or reads another form of it.
 	pub fn insert(&self, entity: &mut EntityWorldMut) -> Result {
 		let name = self.name.as_str();
 		let registry = entity.world().resource::<AppTypeRegistry>().clone();
@@ -73,12 +73,8 @@ impl DescribedComponent {
 		let component = registration
 			.data::<ReflectComponent>()
 			.ok_or_else(|| bevyhow!("`{name}` is no component"))?;
-		let value = reflect_value_ext::value_to_reflect(
-			&self.value,
-			Some(registration.type_id()),
-			&registry,
-		)?
-		.ok_or_else(|| bevyhow!("`{name}` is of another version here"))?;
+		let value =
+			reflect_value_ext::read(&self.value, registration, &registry)?;
 		component.insert(entity, value.as_ref(), &registry);
 		OK
 	}

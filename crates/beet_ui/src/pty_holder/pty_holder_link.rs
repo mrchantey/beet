@@ -83,7 +83,7 @@ impl PtyHolderLink {
 	/// the sessions of `caller`'s it keeps.
 	pub async fn ready(world: &AsyncWorld, caller: &Caller) -> Result {
 		match Self::of(world).await {
-			Ok(Self { link, .. }) => link.ready(caller).await,
+			Ok(Self { link, .. }) => link.ready(world, caller).await,
 			Err(_) => OK,
 		}
 	}
@@ -226,6 +226,17 @@ impl PtyHolderLink {
 		world: &AsyncWorld,
 		socket: &AbsPath,
 	) -> Result<Receiver<Result<ExitStatus>>> {
+		#[cfg(target_os = "linux")]
+		if let Some(cgroup) = process_ext::cgroup()
+			&& let Some(service) = process_ext::service_of(&cgroup)
+		{
+			warn!(
+				"the PTY sessions' holder starts within {service}, which this \
+				 runtime is of, so every shell ends as that stops. A shell \
+				 declared `held=\"service\"` leaves them to a service of \
+				 their own"
+			);
+		}
 		if let Some(folder) = socket.parent() {
 			fs_ext::create_dir_private(folder)?;
 		}

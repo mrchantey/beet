@@ -645,8 +645,8 @@ mod test {
 		/// An interactive bash with job control, reading nothing of a
 		/// person's own, its prompt and its echo turned off.
 		async fn spawn() -> Self {
-			let handle = ChildProcess::new("bash")
-				.with_args(["--norc", "--noprofile", "--noediting", "-i"])
+			let handle = ChildProcess::new(TestShell::COMMAND)
+				.with_args(TestShell::ARGS)
 				.with_env("HISTFILE", "")
 				.spawn_pty(default())
 				.unwrap();
@@ -656,9 +656,8 @@ mod test {
 				handle,
 				printed: Vec::new(),
 			};
-			// the quotes keep what is echoed from reading as what is printed
-			shell.write("stty -echo; PS1=; echo rea''dy\n").await;
-			shell.until("ready\r\n").await;
+			shell.write(TestShell::QUIET).await;
+			shell.until(TestShell::READY).await;
 			shell
 		}
 
@@ -688,20 +687,11 @@ mod test {
 
 		/// Runs `command`, answering what it prints.
 		async fn run(&mut self, command: &str) -> String {
-			self.write(format!("{command}; echo done\n")).await;
-			self.until("done\r\n")
+			self.write(TestShell::run(command)).await;
+			self.until(TestShell::DONE)
 				.await
-				.trim_end_matches("done\r\n")
-				.trim()
-				.to_string()
+				.xmap(|printed| TestShell::answer(&printed))
 		}
-	}
-
-	/// Whether a process runs, a reaped or unreaped one having ended.
-	#[cfg(target_os = "linux")]
-	fn is_running(pid: u32) -> bool {
-		fs_ext::read_to_string(format!("/proc/{pid}/stat"))
-			.is_ok_and(|stat| !stat.contains(") Z"))
 	}
 
 	/// How many descriptors of a pseudoterminal this process holds.
@@ -753,7 +743,7 @@ mod test {
 			.run("echo $$")
 			.await
 			.xpect_eq(shell.handle.pid().to_string());
-		is_running(background).xpect_true();
+		process_ext::is_running(background).xpect_true();
 	}
 
 	/// Every byte written reaches a program reading a raw terminal as it was
@@ -814,13 +804,17 @@ mod test {
 			.chain([shell.handle.pid()])
 			.collect::<Vec<_>>();
 		pids.len().xpect_eq(3);
-		pids.iter().all(|pid| is_running(*pid)).xpect_true();
+		pids.iter()
+			.all(|pid| process_ext::is_running(*pid))
+			.xpect_true();
 		let terminal = shell.handle.terminal().clone();
 		let (ended, status) =
 			future::zip(terminal.end(), shell.handle.status()).await;
 		ended.unwrap();
 		status.unwrap().success().xpect_false();
-		pids.iter().any(|pid| is_running(*pid)).xpect_false();
+		pids.iter()
+			.any(|pid| process_ext::is_running(*pid))
+			.xpect_false();
 	}
 
 	/// Marks the child run of [`leaves_nothing_behind`].
@@ -875,7 +869,7 @@ mod test {
 					fs_ext::read_to_string(entry.path().join("cmdline")).ok()
 				})
 				.any(|line| line.contains("sleep\u{0}1006"));
-			match left || pids.iter().any(|pid| is_running(*pid)) {
+			match left || pids.iter().any(|pid| process_ext::is_running(*pid)) {
 				true => ControlFlow::Continue(()),
 				false => ControlFlow::Break(()),
 			}

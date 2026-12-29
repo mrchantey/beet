@@ -77,7 +77,9 @@ impl PtyAttachment {
 			.map(|(key, owner, process)| {
 				(**key, GreetedPtySession {
 					key: key.to_string().into(),
-					owner: owner.to_string().into(),
+					// none is left out, whatever its owner is
+					owner: GreetedPtySession::owner_of(owner)
+						.unwrap_or_default(),
 					command: process.command().clone(),
 				})
 			})
@@ -107,7 +109,11 @@ impl PtyAttachment {
 		let (changed, changes) = async_channel::bounded(1);
 		world
 			.with(move |world: &mut World| {
-				world.resource_mut::<PtyWatchers>().0.push(changed);
+				let mut watchers = world.resource_mut::<PtyWatchers>();
+				// one hung up on is let go of by the next, a session coming or
+				// going being no more often
+				watchers.0.retain(|changed| !changed.is_closed());
+				watchers.0.push(changed);
 			})
 			.await;
 		let telling = async {
@@ -488,9 +494,12 @@ impl PtyAttachment {
 						.ok();
 				}
 			}
-			AttachedOp::MarkSeen { row } => {
-				if let Some(mut unseen) =
-					world.get_entity_mut(session)?.get_mut::<PtyUnseen>()
+			AttachedOp::MarkSeen { row, cols } => {
+				let mut session = world.get_entity_mut(session)?;
+				if session
+					.get::<TerminalEmulator>()
+					.is_some_and(|emulator| emulator.size().x == cols)
+					&& let Some(mut unseen) = session.get_mut::<PtyUnseen>()
 				{
 					**unseen = unseen.max(row);
 				}

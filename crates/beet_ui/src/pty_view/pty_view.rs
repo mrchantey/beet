@@ -89,6 +89,25 @@ impl PtyViewState {
 	}
 }
 
+/// Observer: a place kept by a row's number is found again at another width.
+/// A selection is let go of instead, being of cells ([`keep_places`]).
+pub(super) fn follow_rewrapped_rows(
+	ev: On<TerminalRewrapped>,
+	mut views: Query<(&SubjectRef, &mut PtyViewState), With<PtyView>>,
+	mut sessions: Query<&mut PtyUnseen>,
+) {
+	if let Ok(mut unseen) = sessions.get_mut(ev.entity) {
+		**unseen = ev.rows.row(**unseen);
+	}
+	for (_, mut state) in views
+		.iter_mut()
+		.filter(|(subject, _)| subject.subject() == ev.entity)
+	{
+		state.first_row = state.first_row.map(|row| ev.rows.row(row));
+		state.unseen = state.unseen.map(|row| ev.rows.row(row));
+	}
+}
+
 /// System: keeps each view on rows its session holds, telling one which are
 /// gone, and says how far it may scroll.
 pub(super) fn keep_places(

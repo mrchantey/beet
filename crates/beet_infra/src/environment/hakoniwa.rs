@@ -185,19 +185,17 @@ impl HakoniwaEngine {
 	}
 
 	/// `program` as a path: hakoniwa calls `execve`, which searches no
-	/// `PATH`, and the sandbox's `/usr` is the machine's, so the machine resolves it.
+	/// `PATH`, and the sandbox's `/usr` is the machine's, so the machine
+	/// resolves it, one it does not find left for the sandbox to refuse.
 	fn resolve(program: &str, envs: &[(SmolStr, SmolStr)]) -> String {
-		if program.contains('/') {
-			return program.to_string();
-		}
-		envs.iter()
+		let path = envs
+			.iter()
 			.rev()
 			.find(|(key, _)| key == "PATH")
-			.map(|(_, path)| path.to_string())
-			.unwrap_or_default()
-			.split(':')
-			.map(|dir| format!("{dir}/{program}"))
-			.find(|candidate| fs_ext::exists(candidate).unwrap_or(false))
+			.map(|(_, path)| path.as_str())
+			.unwrap_or_default();
+		process_ext::find_program(program.as_ref(), path.as_ref(), "/".as_ref())
+			.map(|found| found.to_string_lossy().to_string())
 			.unwrap_or(program.to_string())
 	}
 }
