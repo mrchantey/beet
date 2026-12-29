@@ -24,7 +24,7 @@ pub enum PaneSide {
 #[reflect(Component, NeedsRuntime)]
 #[component(on_add = hook_ext::observe(PaneOp::on_activate))]
 pub enum PaneOp {
-	/// Focus the pane on that side of it.
+	/// Focus the pane on that side of it, or it where there is none.
 	Focus(PaneSide),
 	/// Move it: up and down past the pane there, and left and right out of its
 	/// column to one of its own, or where it is alone into the column there.
@@ -128,7 +128,11 @@ pub(super) fn arrange_pane(
 		return;
 	};
 	let focus = match ev.op {
-		PaneOp::Focus(side) => layout.beside(column, row, side),
+		// with none on that side it is the pane itself, so one alone is
+		// reached from the menu, or as a page opens with nothing focused
+		PaneOp::Focus(side) => layout.beside(column, row, side).or_else(|| {
+			(panes.pane_of(ev.entity) != Some(pane)).then_some(pane)
+		}),
 		PaneOp::Move(side) => {
 			layout.shift(column, row, side);
 			Some(pane)
