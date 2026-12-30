@@ -287,10 +287,7 @@ impl PdsStore {
 	/// sends them.
 	async fn open(&self, blob: &BlobRef) -> Result<BlobContent> {
 		match &self.cache {
-			Some(cache) => cache
-				.open(&self.pds, &blob.cid)
-				.await
-				.map(BlobContent::File),
+			Some(cache) => cache.open(&self.pds, blob).await,
 			None => self.pds.open_blob(&blob.cid).await?.ok_or_else(|| {
 				BlobMissing {
 					repo: self.pds.describe(),
@@ -672,6 +669,7 @@ impl BlobProvider for PdsStore {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	use bytes::Bytes;
 
 	const BRANCH: PackageVariant = PackageVariant::Branch(BranchName::MAIN);
 
@@ -892,6 +890,67 @@ mod test {
 			store.get(&path).await.unwrap().xpect_eq("a long film");
 		}
 		cache.store().list().await.unwrap().len().xpect_eq(1);
+	}
+
+	/// A cache out of room costs a reader nothing: every file is handed over as
+	/// it came, read whole or in part, short or longer than a part, and a short
+	/// one is still fetched once.
+	///
+	/// REGRESSION: a file was kept before it was handed over, so where a
+	/// browser had no room left a page went without one it had been sent.
+	#[cfg(feature = "std")]
+	#[beet_core::test]
+	async fn reads_past_a_full_cache() {
+		let root = BlobStore::temp();
+		let did = Did::parse(EmulatorPds::TEST_DID).unwrap();
+		let writer = Pds::new(EmulatorPds::new(did.clone(), root.clone()))
+			.package_space("todos")
+			.unwrap();
+		writer.create_space().await.unwrap();
+		let short = Bytes::from_static(b"const draw = () => 1");
+		let long = Bytes::from(vec![7; BlobSource::PART_SIZE as usize + 9]);
+		let files = [
+			(fwd_path!("draw.js"), short.clone()),
+			(fwd_path!("film.mp4"), long.clone()),
+		];
+		let mut listing = Vec::new();
+		for (path, bytes) in &files {
+			let blob = writer
+				.upload_blob(bytes.to_vec(), MediaType::Bytes)
+				.await
+				.unwrap();
+			listing.push((path.clone(), blob));
+		}
+		branch(&writer, FileIndex::from_iter(listing)).await;
+		let counting = CountingBlobStore::new(root);
+		let space =
+			Pds::new(EmulatorPds::new(did, BlobStore::new(counting.clone())))
+				.package_space("todos")
+				.unwrap();
+		let full = CountingBlobStore::new(InMemoryBlobStore::new())
+			.with_refused_writes();
+		let store = BlobStore::new(
+			PdsStore::new(space, name(), BRANCH)
+				.with_cache(BlobCache::new(BlobStore::new(full))),
+		);
+		for (path, bytes) in &files {
+			let end = bytes.len() as u64;
+			store
+				.get_range(path, end - 9..end)
+				.await
+				.unwrap()
+				.xpect_eq(bytes.slice(bytes.len() - 9..));
+			(store.get(path).await.unwrap() == bytes).xpect_true();
+			store.stat(path).await.unwrap().unwrap().size.xpect_eq(end);
+		}
+		counting
+			.repeated_reads()
+			.into_iter()
+			.filter(|(path, _)| {
+				path.as_str().contains(Cid::raw(&short).as_str())
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![]);
 	}
 
 	/// Readers of one store asking together, ie the pictures of a page each

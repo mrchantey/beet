@@ -15,6 +15,11 @@ use bytes::Bytes;
 /// a store only this type writes. Readers wanting one blob at once share the
 /// one fetch of it.
 ///
+/// A fetched blob is answered whether or not it could be kept: where the store
+/// has no room, or cannot be read, one no longer than a
+/// [part](BlobSource::PART_SIZE) is held in memory instead, for as long as the
+/// runtime runs, and a longer one is fetched at each read.
+///
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
@@ -31,6 +36,8 @@ use bytes::Bytes;
 #[derive(Debug, Clone)]
 pub struct BlobCache {
 	store: BlobStore,
+	/// The blobs `store` would not take, in memory.
+	overflow: BlobStore,
 	/// The blobs being fetched, one reader fetching each as the rest wait
 	/// for it to be kept.
 	fetching: KeyedLocks<Cid>,
@@ -50,6 +57,7 @@ impl BlobCache {
 	pub fn new(store: BlobStore) -> Self {
 		Self {
 			store,
+			overflow: BlobStore::temp(),
 			fetching: default(),
 		}
 	}
@@ -89,26 +97,66 @@ impl BlobCache {
 
 	fn path(cid: &Cid) -> FwdPath { FwdPath::from(cid) }
 
-	/// The blob `cid` as a file of the cache, fetched from `pds` and kept
-	/// first where the cache lacks it, so none of it is held.
+	/// The blob `blob` names, opened as a file of the cache, or as it arrived
+	/// where the cache kept none. One longer than a
+	/// [part](BlobSource::PART_SIZE) is kept first where the cache lacks it,
+	/// so none of it is held.
 	///
 	/// ## Errors
-	/// Errors when `pds` holds no such blob or answers another, and when the
-	/// cache cannot be read or written.
-	pub async fn open(&self, pds: &Pds, cid: &Cid) -> Result<BlobSource> {
+	/// Errors when `pds` holds no such blob or answers another.
+	pub async fn open(&self, pds: &Pds, blob: &BlobRef) -> Result<BlobContent> {
+		let cid = &blob.cid;
+		if let Some(file) = self.file(cid).await {
+			return BlobContent::File(file).xok();
+		}
+		if blob.size <= BlobSource::PART_SIZE {
+			return BlobContent::Body(self.get(pds, cid).await?.bytes.into())
+				.xok();
+		}
+		let _fetching = self.fetching.lock(cid.clone()).await;
+		if let Some(file) = self.file(cid).await {
+			return BlobContent::File(file).xok();
+		}
+		match pds.fetch_blob(cid, &self.store, &Self::path(cid)).await {
+			Ok(true) => {
+				if let Some(file) = self.file(cid).await {
+					return BlobContent::File(file).xok();
+				}
+			}
+			Ok(false) => return Err(Self::missing(pds, cid)),
+			// the store's failure or the repo's own, which asking again tells
+			Err(err) => self.warn_unkept(cid, &err),
+		}
+		pds.open_blob(cid)
+			.await?
+			.ok_or_else(|| Self::missing(pds, cid))
+	}
+
+	/// The blob `cid` as a file of whichever store holds it.
+	async fn file(&self, cid: &Cid) -> Option<BlobSource> {
 		let path = Self::path(cid);
-		if self.store.size(&path).await?.is_none() {
-			let _fetching = self.fetching.lock(cid.clone()).await;
-			if self.store.size(&path).await?.is_none()
-				&& !pds.fetch_blob(cid, &self.store, &path).await?
-			{
-				return Err(Self::missing(pds, cid));
+		for store in [&self.store, &self.overflow] {
+			match BlobSource::open_sized(store, &path).await {
+				Ok(file) => return file.with_cid(cid.clone()).xsome(),
+				Err(err) if BlobStore::is_not_found(&err) => {}
+				Err(err) => Self::warn_unread(store, cid, &err),
 			}
 		}
-		BlobSource::open_sized(&self.store, &path)
-			.await?
-			.with_cid(cid.clone())
-			.xok()
+		None
+	}
+
+	fn warn_unkept(&self, cid: &Cid, err: &BevyError) {
+		warn!(
+			"the blob {cid} was not kept in {}: {err}",
+			self.store.describe()
+		);
+	}
+
+	fn warn_unread(store: &BlobStore, cid: &Cid, err: &BevyError) {
+		warn!(
+			"{} was not read for the blob {cid}: {err}",
+			store.describe()
+		);
 	}
 
 	fn missing(pds: &Pds, cid: &Cid) -> BevyError {
@@ -123,8 +171,8 @@ impl BlobCache {
 	/// kept.
 	///
 	/// ## Errors
-	/// Errors when `pds` holds no such blob, when either answers bytes
-	/// hashing to another cid, and when the cache cannot be read or written.
+	/// Errors when `pds` holds no such blob, and when either answers bytes
+	/// hashing to another cid.
 	pub async fn get(&self, pds: &Pds, cid: &Cid) -> Result<CachedBlob> {
 		if let Some(cached) = self.cached(cid).await? {
 			return cached.xok();
@@ -137,7 +185,11 @@ impl BlobCache {
 			.get_blob(cid)
 			.await?
 			.ok_or_else(|| Self::missing(pds, cid))?;
-		self.store.insert(&Self::path(cid), bytes.clone()).await?;
+		let path = Self::path(cid);
+		if let Err(err) = self.store.insert(&path, bytes.clone()).await {
+			self.warn_unkept(cid, &err);
+			self.overflow.insert(&path, bytes.clone()).await?;
+		}
 		CachedBlob {
 			bytes,
 			fetched: true,
@@ -148,21 +200,30 @@ impl BlobCache {
 	/// The blob `cid` as the cache holds it, checked, `None` where it does
 	/// not.
 	async fn cached(&self, cid: &Cid) -> Result<Option<CachedBlob>> {
-		let Some(bytes) = self.store.try_get(&Self::path(cid)).await? else {
-			return Ok(None);
-		};
-		let found = Cid::new(cid.codec(), &bytes);
-		if &found != cid {
-			bevybail!(
-				"the cached blob {cid} in {} hashes to {found}",
-				self.store.describe()
-			);
+		let path = Self::path(cid);
+		for store in [&self.store, &self.overflow] {
+			let bytes = match store.try_get(&path).await {
+				Ok(Some(bytes)) => bytes,
+				Ok(None) => continue,
+				Err(err) => {
+					Self::warn_unread(store, cid, &err);
+					continue;
+				}
+			};
+			let found = Cid::new(cid.codec(), &bytes);
+			if &found != cid {
+				bevybail!(
+					"the cached blob {cid} in {} hashes to {found}",
+					store.describe()
+				);
+			}
+			return CachedBlob {
+				bytes,
+				fetched: false,
+			}
+			.xsome()
+			.xok();
 		}
-		CachedBlob {
-			bytes,
-			fetched: false,
-		}
-		.xsome()
-		.xok()
+		Ok(None)
 	}
 }

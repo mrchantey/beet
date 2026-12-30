@@ -261,6 +261,41 @@ impl IndexedDbStore {
 		}
 	}
 
+	/// Hear the end of the transaction `store` writes in from now on, for
+	/// [`committed`](Self::committed).
+	fn listen_commit(
+		store: &IdbObjectStore,
+	) -> HtmlEventListener<web_sys::Event> {
+		let transaction = store.transaction();
+		HtmlEventListener::<web_sys::Event>::queue()
+			.listen("complete", transaction.clone())
+			.listen("abort", transaction)
+	}
+
+	/// Await the end of the transaction `store` wrote in, heard by `events`:
+	/// a browser with no room left accepts the write and refuses it only as
+	/// it commits.
+	async fn committed(
+		db_name: &str,
+		store: &IdbObjectStore,
+		mut events: HtmlEventListener<web_sys::Event>,
+	) -> Result {
+		let ev = events.next_event().await.ok_or_else(|| {
+			bevyhow!("idb: `{db_name}`'s transaction was cancelled")
+		})?;
+		if ev.type_() == "complete" {
+			return OK;
+		}
+		bevybail!(
+			"idb: `{db_name}` kept no write: {}",
+			store
+				.transaction()
+				.error()
+				.map(|err| format!("{}: {}", err.name(), err.message()))
+				.unwrap_or_else(|| "its transaction was aborted".into())
+		)
+	}
+
 	/// The object store of a fresh `mode` transaction on `db_name`, a
 	/// connection the browser closed before its `close` arrived opened again.
 	async fn object_store(
@@ -350,7 +385,7 @@ impl IndexedDbStore {
 	}
 
 	/// Write `value` at `key` in `db_name` as the database clones it, or
-	/// delete it for `None`.
+	/// delete it for `None`, answering once it is committed.
 	pub(crate) async fn write_js(
 		db_name: &str,
 		key: &str,
@@ -358,6 +393,7 @@ impl IndexedDbStore {
 	) -> Result {
 		let store =
 			Self::object_store(db_name, IdbTransactionMode::Readwrite).await?;
+		let commit = Self::listen_commit(&store);
 		let req = match value {
 			Some(value) => store
 				.put_with_key(value, &JsValue::from_str(key))
@@ -365,7 +401,7 @@ impl IndexedDbStore {
 			None => store.delete(&JsValue::from_str(key)).map_jserr()?,
 		};
 		Self::settle(db_name, &req).await?;
-		Ok(())
+		Self::committed(db_name, &store, commit).await
 	}
 
 	/// Write `body` at `path`, held at `key` in `db_name`, or delete it for
@@ -383,12 +419,14 @@ impl IndexedDbStore {
 	) -> Result {
 		let store =
 			Self::object_store(db_name, IdbTransactionMode::Readwrite).await?;
+		let commit = Self::listen_commit(&store);
 		let key = JsValue::from_str(key);
 		let body = body.map(Uint8Array::from);
 		let path = path.clone();
 		let read = store.get(&key).map_jserr()?;
 		let checked = read.clone();
 		// `Ok(None)` for a delete of nothing
+		let writing = store.clone();
 		let write = move || -> Result<Option<IdbRequest>> {
 			let found = checked.result().map_jserr()?;
 			let found = (!found.is_undefined() && !found.is_null())
@@ -400,9 +438,9 @@ impl IndexedDbStore {
 			)?;
 			match (&body, found) {
 				(Some(body), _) => {
-					store.put_with_key(body, &key).map_jserr()?.xsome()
+					writing.put_with_key(body, &key).map_jserr()?.xsome()
 				}
-				(None, Some(_)) => store.delete(&key).map_jserr()?.xsome(),
+				(None, Some(_)) => writing.delete(&key).map_jserr()?.xsome(),
 				(None, None) => None,
 			}
 			.xok()
@@ -430,7 +468,7 @@ impl IndexedDbStore {
 		if let Some((req, events)) = written {
 			Self::settled(db_name, &req, events).await?;
 		}
-		Ok(())
+		Self::committed(db_name, &store, commit).await
 	}
 }
 
@@ -673,6 +711,38 @@ mod test {
 		.filter(|written| written.is_ok())
 		.count()
 		.xpect_eq(1);
+	}
+
+	/// A write the browser accepts and then refuses as it commits, which is how
+	/// one out of room answers, is an error and keeps nothing.
+	///
+	/// REGRESSION: a write was called landed once its request succeeded, so
+	/// what a full browser dropped was reported kept.
+	#[beet_core::test(browser)]
+	async fn a_write_refused_as_it_commits_errors() {
+		let store = IndexedDbStore::new("test-refused");
+		let path = FwdPath::new("a").unwrap();
+		store.store_create().await.unwrap();
+		// a tab's tests share its prototypes, so only this database's writes
+		// are refused
+		js_sys::eval(
+			"(() => { const store = IDBObjectStore.prototype; \
+			 const put = store.put; \
+			 store.put = function (...args) { \
+			 const request = put.apply(this, args); \
+			 if (this.transaction.db.name === 'test-refused') \
+			 request.addEventListener('success', \
+			 () => this.transaction.abort()); \
+			 return request; }; })()",
+		)
+		.unwrap();
+		let body = Bytes::from_static(b"1");
+		store.insert(&path, body.clone()).await.unwrap_err();
+		store
+			.insert_if(&path, body, BlobCondition::Absent)
+			.await
+			.unwrap_err();
+		store.exists(&path).await.unwrap().xpect_false();
 	}
 
 	/// A bare delete of `db_name`, as another opener's: `blocked` an error.

@@ -1328,7 +1328,7 @@ mod test {
 			.xpect_contains("hashing to");
 		store.exists(&path).await.unwrap().xpect_false();
 		let cache = BlobCache::new(store);
-		cache.open(&pds, &blob.cid).await.unwrap_err();
+		cache.open(&pds, &blob).await.unwrap_err();
 		cache.store().list().await.unwrap().xpect_empty();
 		pds.upload_blob_from(source, &blob)
 			.await

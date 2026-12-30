@@ -43,6 +43,8 @@ pub struct CountingBlobStore {
 	yield_writes: bool,
 	/// How long each write waits to answer once it has landed.
 	late_answers: Option<Duration>,
+	/// Whether each write is refused, as a store out of room refuses one.
+	refuse_writes: bool,
 	/// Where calls are held, see [`hold_from`](Self::hold_from).
 	hold: Arc<CallHold>,
 }
@@ -122,6 +124,7 @@ impl CountingBlobStore {
 			reads: default(),
 			yield_writes: false,
 			late_answers: None,
+			refuse_writes: false,
 			hold: default(),
 		}
 	}
@@ -137,6 +140,13 @@ impl CountingBlobStore {
 	/// network would, so what a write announces is seen before its answer.
 	pub fn with_late_answers(mut self, delay: Duration) -> Self {
 		self.late_answers = Some(delay);
+		self
+	}
+
+	/// Refuse each write, as a store out of room does, what it holds still
+	/// read.
+	pub fn with_refused_writes(mut self) -> Self {
+		self.refuse_writes = true;
 		self
 	}
 
@@ -183,6 +193,7 @@ impl CountingBlobStore {
 			reads: self.reads.clone(),
 			yield_writes: self.yield_writes,
 			late_answers: self.late_answers,
+			refuse_writes: self.refuse_writes,
 			hold: self.hold.clone(),
 		}
 	}
@@ -221,13 +232,17 @@ impl CountingBlobStore {
 		})
 	}
 
-	/// Count a write of `op`, yielding first where writes yield and waiting
-	/// after where they answer late.
+	/// Count a write of `op`, refused where writes are, else yielding first
+	/// where writes yield and waiting after where they answer late.
 	fn write<T: 'static + Send>(
 		&self,
 		op: BlobOp,
 		write: SendBoxedFuture<Result<T>>,
 	) -> SendBoxedFuture<Result<T>> {
+		let write = match self.refuse_writes {
+			true => Box::pin(async { bevybail!("the store is full") }),
+			false => write,
+		};
 		let write = self.call(op, write);
 		let (yields, late) = (self.yield_writes, self.late_answers);
 		if !yields && late.is_none() {
