@@ -528,7 +528,7 @@ impl WorkerArtifacts {
 				 (`size_budget_mib`): cut what it ships, or raise the budget \
 				 up to Cloudflare's {} MiB limit",
 				block.label(),
-				fmt_bytes(self.upload_size()),
+				ByteSize(self.upload_size()),
 				block.size_budget_mib(),
 				CloudflareWorkerBlock::SIZE_LIMIT_MIB
 			);
@@ -588,22 +588,10 @@ impl core::fmt::Display for WorkerArtifacts {
 		write!(
 			f,
 			"{} uncompressed ({} wasm)",
-			fmt_bytes(self.upload_size()),
-			fmt_bytes(self.wasm_size)
+			ByteSize(self.upload_size()),
+			ByteSize(self.wasm_size)
 		)
 	}
-}
-
-/// Format a byte count as a human-readable size, eg `17.4 MB`.
-fn fmt_bytes(bytes: u64) -> String {
-	const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
-	let mut size = bytes as f64;
-	let mut unit = 0;
-	while size >= 1024.0 && unit < UNITS.len() - 1 {
-		size /= 1024.0;
-		unit += 1;
-	}
-	format!("{size:.1} {}", UNITS[unit])
 }
 
 // ───────────────────────────── worker deploy ───────────────────────────────
@@ -2517,13 +2505,5 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("runs before a `<TofuApply/>`");
-	}
-
-	#[beet_core::test]
-	fn fmt_bytes_scales_units() {
-		fmt_bytes(512).as_str().xpect_eq("512.0 B");
-		fmt_bytes(1024).as_str().xpect_eq("1.0 KB");
-		fmt_bytes(1536).as_str().xpect_eq("1.5 KB");
-		fmt_bytes(17_500_000).as_str().xpect_eq("16.7 MB");
 	}
 }

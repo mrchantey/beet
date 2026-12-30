@@ -18,6 +18,7 @@ mod as_any;
 pub mod async_ext;
 mod backend_slot;
 mod backoff;
+mod byte_size;
 mod cfg_if;
 mod cli_args;
 /// Coalescing trigger for async write deduplication.
@@ -127,6 +128,7 @@ pub use async_ext::SendBoxedStream;
 pub use async_ext::SendSyncBoxedFuture;
 pub use backoff::*;
 pub use bevy::tasks::BoxedFuture;
+pub use byte_size::*;
 pub use cli_args::*;
 pub use coalescing_trigger::*;
 pub use debounce::*;
