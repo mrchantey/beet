@@ -117,7 +117,9 @@ fn column_widths(
 			continue;
 		};
 		let cell_max = node.intrinsic_size().x.max(1);
-		let cell_min = min_content_width(&node, query, surface).min(cell_max);
+		let cell_min =
+			min_content_width(&node, query, surface, LongWord::Whole)
+				.min(cell_max);
 		let columns = cell.columns.start..cell.columns.end.min(cols);
 		let count = columns.len() as u32;
 		for (widths, wanted) in [(&mut max, cell_max), (&mut min, cell_min)] {
