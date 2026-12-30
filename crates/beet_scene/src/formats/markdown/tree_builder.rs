@@ -107,20 +107,6 @@ fn opens_with_bsx_tag(source: &str) -> bool {
 	false
 }
 
-/// Whether following `url` would run what it holds in the page following it,
-/// its scheme read as a browser reads it: in any case, control characters and
-/// whitespace dropped.
-fn runs_script(url: &str) -> bool {
-	let url = url
-		.chars()
-		.filter(|ch| !ch.is_ascii_control() && !ch.is_whitespace())
-		.collect::<String>()
-		.to_ascii_lowercase();
-	["javascript:", "vbscript:", "data:"]
-		.iter()
-		.any(|scheme| url.starts_with(scheme))
-}
-
 /// Whether `tag` names an HTML void element. A capitalized component tag (the
 /// `<Link>` widget) never matches the lowercase void it shares letters with, so
 /// it keeps its children.
@@ -685,7 +671,7 @@ impl<'a> MdTreeBuilder<'a> {
 			Event::Start(
 				Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. },
 			) => {
-				let attributes = match runs_script(&dest_url) {
+				let attributes = match html_ext::runs_script(&dest_url) {
 					true => vec![],
 					false => vec![str_attr("href", &dest_url)],
 				};

@@ -35,6 +35,9 @@ const shown = (value) =>
 		? `{${Object.keys(value).sort(byPoint).map((key) => `${key}: ${shown(value[key])}`).join(", ")}}`
 		: String(isFloat(value) ? value.value : value ?? null);
 
+/** Whether an address is a script, as `html_ext::is_script` says. */
+const isScript = (text) => /^(java|vb)script:/i.test(text.replace(/[\0- ]/g, ""));
+
 /** A dotted path's segments, `[n]` an index and anything else a key. */
 const steps = (path) =>
 	path.split(".").filter(Boolean).map((step) =>

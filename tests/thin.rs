@@ -79,6 +79,41 @@ async fn a_returning_user_is_shown_their_values() {
 	host.close().await;
 }
 
+/// A link whose user's address would run a script goes nowhere, on the page a
+/// full runtime paints and on the one a script shows it in.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_link_that_runs_a_script_goes_nowhere() {
+	const LINK: &str = "[...document.querySelectorAll('main a')] \
+		.find((link) => link.textContent === 'their site')";
+	let mut host = serve(default()).await;
+	for path in ["/full", "/"] {
+		host.load(path).await;
+		if path == "/full" {
+			host.painted(path).await;
+			host.click_text("Name a script").await;
+		}
+		host.wait_until(&format!("!{LINK}.hasAttribute('href')"))
+			.await;
+		host.evaluate(&format!("({LINK}.click(), document.title === '1')"))
+			.await
+			.unwrap()
+			.xpect_eq(Value::Bool(false));
+		host.quiesce().await;
+		host.evaluate("document.title === '1'")
+			.await
+			.unwrap()
+			.xpect_eq(Value::Bool(false));
+		// the full runtime says what it left out
+		if path == "/full" {
+			host.claim_faults("would run a script");
+			host.requested();
+		}
+	}
+	fetched_wasm(&mut host).xpect_false();
+	host.close().await;
+}
+
 /// No frame of a page arriving slowly shows another value than the user's, on
 /// the root or below it.
 #[beet_core::test(timeout_ms = 300_000)]

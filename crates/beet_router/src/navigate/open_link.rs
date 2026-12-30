@@ -13,6 +13,8 @@
 //! follow ([`FollowLink`]), its surface staying where it is. One with a `target`
 //! names where it opens, so is the surface's.
 //!
+//! One that is a script ([`html_ext::is_script`]) is followed nowhere.
+//!
 //! How an external hand-off happens depends on the surface's terminal, not a
 //! config flag: a remote (SSH) surface (a
 //! [`ChannelTerminal`](beet_ui::prelude::ChannelTerminal)) can't reach the user's
@@ -133,6 +135,10 @@ fn on_link_click(
 	else {
 		return Ok(());
 	};
+	if html_ext::is_script(&href) {
+		warn!("a link that would run a script is not followed");
+		return Ok(());
+	}
 	let url = Url::coerce(&href);
 	// the navigator is co-located on the link's surface; resolve it from the link
 	// rather than assuming a single global navigator, so each session acts
@@ -446,6 +452,23 @@ mod test {
 		let opens = &app.world().resource::<ExternalOpens>().0;
 		opens.len().xpect_eq(1);
 		opens[0].authority().xpect_eq(Some("example.com"));
+	}
+
+	/// A link that would run a script is followed nowhere: neither handed off,
+	/// where a new tab would run it as the page, nor navigated.
+	#[beet_core::test]
+	fn a_link_that_runs_a_script_goes_nowhere() {
+		for on_open in [OnOpenLink::External, OnOpenLink::Internal] {
+			let mut app = link_app();
+			let link =
+				spawn_link(&mut app, Some(on_open), false, "JavaScript:run()");
+			click(&mut app, link);
+			app.world()
+				.resource::<ExternalOpens>()
+				.0
+				.is_empty()
+				.xpect_true();
+		}
 	}
 
 	/// A browser surface owns its links: a click on a [`DomHost`]'s page hands

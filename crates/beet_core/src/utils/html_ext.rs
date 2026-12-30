@@ -312,9 +312,163 @@ fn decode_reference(reference: &str) -> Option<char> {
 		.and_then(|(_, char)| char.chars().next())
 }
 
+/// Whether a link to `url` would run what it holds: a `javascript:` or
+/// `vbscript:` address, and a `data:` one, which may hold a document. For the
+/// links of prose, whose address may yet be read as markup, so one its
+/// character references spell is told too.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// html_ext::runs_script("Java&#x53;cript:run()").xpect_true();
+/// html_ext::runs_script("https://example.com/javascript:run").xpect_false();
+/// ```
+pub fn runs_script(url: &str) -> bool {
+	// the references of what is dropped or ends a scheme are no typography,
+	// so none [`escape_text`] writes
+	let url = decode_references(scheme_of(url))
+		.replace("&colon;", ":")
+		.replace("&Tab;", "")
+		.replace("&NewLine;", "");
+	is_script(&url) || has_scheme(&url, "data")
+}
+
+/// Whether `url` is a script, which runs as the page following or framing it:
+/// a `javascript:` address, or the older `vbscript:`. A `data:` one is none,
+/// what it holds being a file or a document of its own. A thin runtime holds
+/// the same rule in script, `isScript`.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// html_ext::is_script(" Java\tScript:run()").xpect_true();
+/// html_ext::is_script("data:image/png;base64,iVBORw0=").xpect_false();
+/// ```
+pub fn is_script(url: &str) -> bool {
+	has_scheme(url, "javascript") || has_scheme(url, "vbscript")
+}
+
+/// Whether the attribute `name` of a `tag` holds an address its element or a
+/// person goes to, so one that must be no script ([`is_script`]).
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// html_ext::holds_address("a", "href").xpect_true();
+/// html_ext::holds_address("a", "title").xpect_false();
+/// ```
+pub fn holds_address(tag: &str, name: &str) -> bool {
+	let is = |name: &str, names: &[&str]| {
+		names.iter().any(|item| name.eq_ignore_ascii_case(item))
+	};
+	is(name, &[
+		"href",
+		"xlink:href",
+		"src",
+		"data",
+		"poster",
+		"action",
+		"formaction",
+	]) || is(name, ANIMATED_ADDRESS) && is(tag, &["animate", "set"])
+}
+
+/// What an svg animation writes into the attribute it animates, a link's
+/// `href` among them.
+const ANIMATED_ADDRESS: &[&str] = &["to", "from", "by", "values"];
+
+/// Whether the attribute `name` of a `tag` would run a script for saying
+/// `text`, so a renderer leaves it out.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// html_ext::attribute_runs_script("a", "href", "javascript:run()").xpect_true();
+/// html_ext::attribute_runs_script("a", "title", "javascript: a history").xpect_false();
+/// ```
+pub fn attribute_runs_script(tag: &str, name: &str, text: &str) -> bool {
+	holds_address(tag, name)
+		&& match name.eq_ignore_ascii_case("values") {
+			// an animation's values are a list
+			true => text.split(';').any(is_script),
+			false => is_script(text),
+		}
+}
+
+/// Whether `url` has `scheme`, read as a browser reads it: in any case, with
+/// control characters and spaces dropped.
+fn has_scheme(url: &str, scheme: &str) -> bool {
+	scheme_of(url)
+		.replace(|char| char <= ' ', "")
+		.strip_suffix(':')
+		.is_some_and(|name| name.eq_ignore_ascii_case(scheme))
+}
+
+/// `url` up to the end of its scheme, whole where it has none: a `data:`
+/// address may hold a file.
+fn scheme_of(url: &str) -> &str {
+	url.find(':').map_or(url, |end| &url[..=end])
+}
+
 #[cfg(test)]
 mod test {
 	use super::*;
+
+	/// A scheme is read as a browser reads it, however markup spells it, and
+	/// no other address is taken for one.
+	#[crate::test]
+	fn an_address_that_runs_a_script_is_told() {
+		for url in [
+			"javascript:run",
+			"JavaScript:run",
+			"java\tscript:run",
+			" \u{1}javascript\n:run",
+			"javascript&#58;run",
+			"&#x6A;avascript:run",
+			"java&Tab;script&colon;run",
+			"vbscript:run",
+			"data:text/html,run",
+		] {
+			(url, runs_script(url)).xpect_eq((url, true));
+		}
+		for url in [
+			"",
+			"#javascript:run",
+			"/javascript:run",
+			"javascript",
+			"https://example.com/?next=javascript:run",
+			"mailto:javascript@example.com",
+			"at://did:plc:data/org.example.data/self",
+		] {
+			(url, runs_script(url)).xpect_eq((url, false));
+		}
+	}
+
+	/// An attribute runs a script only where it holds an address:
+	/// a file held in its own is shown or saved, and words are no address.
+	#[crate::test]
+	fn an_attribute_runs_a_script_where_it_holds_an_address() {
+		for (tag, name, text) in [
+			("a", "href", "javascript:run"),
+			("a", "xlink:href", "javascript:run"),
+			("iframe", "src", "javascript:run"),
+			("img", "src", "javascript:run"),
+			("form", "action", "javascript:run"),
+			("button", "formaction", "vbscript:run"),
+			("object", "data", "javascript:run"),
+			("set", "to", "javascript:run"),
+			("animate", "values", "#beets; javascript:run"),
+		] {
+			(tag, name, attribute_runs_script(tag, name, text))
+				.xpect_eq((tag, name, true));
+		}
+		for (tag, name, text) in [
+			("a", "href", "https://example.com/beets"),
+			("a", "title", "javascript: a history"),
+			("a", "href", "data:image/svg+xml;base64,PHN2Zz4="),
+			("img", "src", "data:image/png;base64,iVBORw0="),
+			("animate", "values", "0;1;0"),
+			("beet-letter", "to", "data: the farm"),
+		] {
+			(tag, name, attribute_runs_script(tag, name, text))
+				.xpect_eq((tag, name, false));
+		}
+	}
 
 	#[crate::test]
 	fn escape_structural_chars() {

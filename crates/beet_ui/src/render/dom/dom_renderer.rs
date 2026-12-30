@@ -506,7 +506,8 @@ impl<'w> DomPainter<'w> {
 	}
 
 	/// Set the element's attributes as the string sink writes them, in
-	/// order, binding each attribute entity to the element it sets; the
+	/// order and without what it leaves out, binding each attribute entity to
+	/// the element it sets; the
 	/// merged `class` follows the control's value, see [`Self::apply_class`].
 	fn apply_attributes(
 		&mut self,
@@ -521,24 +522,30 @@ impl<'w> DomPainter<'w> {
 			{
 				continue;
 			}
-			element
-				.set_attribute(attr.key(), &self.attribute_text(entity, attr))
-				.ok();
+			if let Some(text) = self.attribute_text(entity, view.tag(), attr) {
+				element.set_attribute(attr.key(), &text).ok();
+			}
 		}
 		self.bind_attributes(element, view);
 	}
 
-	/// What `entity`'s `attribute` says in the document.
+	/// What `attribute` of `entity`, a `tag`, says in the document, `None`
+	/// where it is left out ([`HtmlRenderer::leaves_out`]).
 	fn attribute_text(
 		&self,
 		entity: Entity,
+		tag: &str,
 		attribute: &AttributeView,
-	) -> String {
+	) -> Option<String> {
 		self.links
 			.get(&entity)
 			.filter(|_| attribute.key() == "href")
 			.cloned()
 			.unwrap_or_else(|| DomRenderer::text_of(attribute.value))
+			.xsome()
+			.filter(|text| {
+				!HtmlRenderer::leaves_out(tag, attribute.key(), text)
+			})
 	}
 
 	/// Bind each attribute entity to the element it sets.
@@ -635,11 +642,19 @@ impl<'w> DomPainter<'w> {
 			if attr.key() == "class" {
 				continue;
 			}
-			let text = self.attribute_text(entity, attr);
+			let text = self.attribute_text(entity, view.tag(), attr);
 			let served = element.get_attribute(attr.key());
-			if served.as_deref() != Some(&text) {
-				self.patched(view.tag(), attr.key(), served.as_deref(), &text);
-				element.set_attribute(attr.key(), &text).ok();
+			if served != text {
+				self.patched(
+					view.tag(),
+					attr.key(),
+					served.as_deref(),
+					text.as_deref().unwrap_or_default(),
+				);
+				match text {
+					Some(text) => element.set_attribute(attr.key(), &text).ok(),
+					None => element.remove_attribute(attr.key()).ok(),
+				};
 			}
 		}
 		if view.attribute("hidden").is_none()

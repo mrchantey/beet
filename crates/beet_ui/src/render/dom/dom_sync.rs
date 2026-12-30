@@ -191,7 +191,8 @@ fn sync_value(world: &mut World, entity: Entity) {
 	}
 }
 
-/// An attribute entity added or edited: set on its element, and bound to it.
+/// An attribute entity added or edited: set on its element, or taken off where
+/// it is left out ([`HtmlRenderer::leaves_out`]), and bound to it.
 fn sync_attribute(world: &mut World, entity: Entity) {
 	let Ok(entity_ref) = world.get_entity(entity) else {
 		return;
@@ -222,8 +223,15 @@ fn sync_attribute(world: &mut World, entity: Entity) {
 			.unwrap_or(text),
 		_ => text,
 	};
+	let is_left_out =
+		world.get::<Element>(element_entity).is_some_and(|element| {
+			HtmlRenderer::leaves_out(element.tag(), &name, &text)
+		});
 	match name.as_str() {
 		"class" => sync_classes(world, element_entity),
+		_ if is_left_out => {
+			element.remove_attribute(&name).ok();
+		}
 		_ => {
 			element.set_attribute(&name, &text).ok();
 		}
@@ -641,6 +649,85 @@ mod test {
 			.get_property_value("opacity")
 			.unwrap()
 			.xpect_eq("0.5");
+	}
+
+	/// A record's value that would run a script goes nowhere: a link and a
+	/// frame bound to one are painted, adopted and edited without it, a click
+	/// on the link runs nothing, and the address of a page is told as ever.
+	#[beet_core::test(browser)]
+	async fn a_records_script_never_runs() {
+		// what ran by a click on the link of `page`, and by the frame loading
+		let ran = async |page: &web_sys::Element| {
+			page.query_selector("a")
+				.unwrap()
+				.unwrap()
+				.unchecked_into::<web_sys::HtmlElement>()
+				.click();
+			time_ext::sleep_millis(300).await;
+			js_sys::eval("window.beetRan ?? ''")
+				.unwrap()
+				.as_string()
+				.unwrap()
+		};
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! {
+			<main><a href="">"their site"</a><iframe src=""></iframe></main>
+		});
+		let (link, frame) = (
+			element(app.world_mut(), "a"),
+			element(app.world_mut(), "iframe"),
+		);
+		for (element, name) in [(link, "site"), (frame, "clip")] {
+			let attribute = app.world().get::<Attributes>(element).unwrap()[0];
+			app.world_mut()
+				.entity_mut(attribute)
+				.insert(FieldRef::new(name));
+		}
+		let script =
+			|from: &str| format!(" Java\tScript:void(top.beetRan='{from}')");
+		set_document(
+			&mut app,
+			host,
+			value!({ "site": (script("link")), "clip": (script("frame")) }),
+		);
+		app.update();
+		// served, and adopted with nothing to mend
+		let served = serve(&mut app, host);
+		let markup = served.inner_html();
+		adopt(&mut app, host, &served).is_clean().xpect_true();
+		ran(&served).await.xpect_eq("");
+		markup.xnot().xpect_contains("beetRan");
+		// painted from nothing, then edited to another
+		let painted = paint(&mut app, host);
+		set_document(
+			&mut app,
+			host,
+			value!({ "site": (script("edit")), "clip": (script("edit")) }),
+		);
+		app.update();
+		ran(&painted).await.xpect_eq("");
+		painted.inner_html().xnot().xpect_contains("beetRan");
+		// a page is an address like any other
+		set_document(
+			&mut app,
+			host,
+			value!({ "site": "https://example.com/beets", "clip": "about:blank" }),
+		);
+		app.update();
+		painted
+			.inner_html()
+			.xpect_contains("href=\"https://example.com/beets\"")
+			.xpect_contains("src=\"about:blank\"");
+		// and is taken off again by what runs
+		set_document(
+			&mut app,
+			host,
+			value!({ "site": (script("last")), "clip": "about:blank" }),
+		);
+		app.update();
+		html_element(app.world(), link)
+			.has_attribute("href")
+			.xpect_false();
 	}
 
 	/// A link in what follows its own is told resolved against the page that

@@ -158,6 +158,20 @@ impl HtmlRenderer {
 		}
 	}
 
+	/// Whether the attribute `name` of a `tag` is left out for the script its
+	/// `text` would run ([`html_ext::attribute_runs_script`]), saying so. What
+	/// a record holds is written into a page like any other value, so its
+	/// address is no more than an address.
+	pub(crate) fn leaves_out(tag: &str, name: &str, text: &str) -> bool {
+		html_ext::attribute_runs_script(tag, name, text).xtap(|runs| {
+			if *runs {
+				warn!(
+					"left out the `{name}` of a `<{tag}>`: its address would run a script"
+				);
+			}
+		})
+	}
+
 	/// Write ` key="value"`, or the bare ` key` of a boolean attribute.
 	fn write_attribute(&mut self, key: &str, value: Option<&str>) {
 		self.buffer.push(' ');
@@ -283,6 +297,11 @@ impl NodeVisitor for HtmlRenderer {
 			}
 			// a null is a boolean attribute, present with no value
 			let value = (!attr.value.is_null()).then(|| attr.value.to_string());
+			if value.as_deref().is_some_and(|value| {
+				Self::leaves_out(view.tag(), attr.key(), value)
+			}) {
+				continue;
+			}
 			self.write_attribute(attr.key(), value.as_deref());
 		}
 
@@ -683,5 +702,88 @@ mod test {
 
 		render_with(&mut world, root, HtmlRenderer::new().with_escape_html())
 			.xpect_contains("href=\"a&amp;b\"");
+	}
+
+	/// Each spelling of an address that runs a script.
+	const SCRIPTS: &[&str] = &[
+		"javascript:run()",
+		"JavaScript:run()",
+		" java\tscript:run()",
+	];
+
+	/// An address that would run a script is left out of whatever follows or
+	/// frames it, however it is spelled, and one to a page is written.
+	#[beet_core::test]
+	fn an_address_that_runs_a_script_is_left_out() {
+		let render = |tag: &str, name: &str, value: &str| {
+			let mut world = World::new();
+			let root = world.spawn(Element::new(tag)).id();
+			ElementWorldMut::new(world.entity_mut(root))
+				.set_attribute(name.to_string(), value);
+			render_with(&mut world, root, HtmlRenderer::new())
+		};
+		for (tag, name) in [
+			("a", "href"),
+			("a", "HREF"),
+			("a", "xlink:href"),
+			("iframe", "src"),
+			("form", "action"),
+			("button", "formaction"),
+			("object", "data"),
+		] {
+			for script in SCRIPTS {
+				render(tag, name, script).xpect_eq(format!("<{tag}></{tag}>"));
+			}
+			render(tag, name, "https://example.com/beets")
+				.xpect_contains("=\"https://example.com/beets\"");
+		}
+		// a character reference is written as it stands, so spells no scheme
+		render("a", "href", "javascript&#58;run()")
+			.xpect_eq("<a href=\"javascript&amp;#58;run()\"></a>");
+		// words are no address
+		render("a", "title", "javascript: the good parts")
+			.xpect_contains("the good parts");
+	}
+
+	/// A record's value is an address only where it goes somewhere: a link and
+	/// a frame bound to one that runs a script show without it.
+	#[beet_core::test]
+	fn a_record_names_no_script() {
+		for script in SCRIPTS {
+			let mut world =
+				(TemplatePlugin, RecordPlugin, BsxDefaultsPlugin).into_world();
+			let root = world
+				.spawn_template(rsx! {
+					<main><a href="">"their site"</a><iframe src=""></iframe><a rel="">"a page"</a></main>
+				})
+				.unwrap()
+				.id();
+			world.entity_mut(root).insert(Record::inline(value!({
+				"site": (*script),
+				"clip": (*script),
+				"page": "https://example.com/beets"
+			})));
+			let attributes = world
+				.query::<(Entity, &Attribute)>()
+				.iter(&world)
+				.map(|(entity, name)| (entity, name.to_string()))
+				.collect::<Vec<_>>();
+			for (entity, name) in attributes {
+				let field = match name.as_str() {
+					"href" => "site",
+					"src" => "clip",
+					_ => "page",
+				};
+				world.entity_mut(entity).insert(FieldRef::new(field));
+				if field == "page" {
+					world.entity_mut(entity).insert(Attribute::new("href"));
+				}
+			}
+			world.update_local();
+			render_with(&mut world, root, HtmlRenderer::new()).xpect_eq(
+				"<main><a>their site</a><iframe></iframe>\
+				 <a href=\"https://example.com/beets\">a page</a></main>",
+			);
+		}
 	}
 }

@@ -276,23 +276,32 @@ mod test {
 		)
 	}
 
-	/// An AppView answering `getPostThread` with the recorded thread when
-	/// `recorded`, else answering nothing. One server for every case, on its
-	/// own thread and port, its loop paced so it never spins a core.
+	/// An AppView answering `getPostThread` with the thread named `thread`:
+	/// `recorded` as the fixture holds it, `linked` with the links of
+	/// [`linked_thread`] in one reply's text, any other nothing. One server for
+	/// every case, on its own thread and port, its loop paced so it never spins
+	/// a core.
 	#[cfg(all(
 		feature = "atproto",
 		feature = "http",
 		not(target_arch = "wasm32")
 	))]
-	fn app_view(recorded: bool) -> AppView {
+	fn app_view(thread: &str) -> AppView {
 		static ORIGIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 		let origin = ORIGIN.get_or_init(|| {
 			let store = BlobStore::temp();
-			async_ext::block_on(store.insert(
-				&fwd_path!("recorded/xrpc/app.bsky.feed.getPostThread"),
-				include_str!("fixtures/post_thread.json"),
-			))
-			.unwrap();
+			for (path, thread) in [
+				(
+					fwd_path!("recorded/xrpc/app.bsky.feed.getPostThread"),
+					include_str!("fixtures/post_thread.json").to_string(),
+				),
+				(
+					fwd_path!("linked/xrpc/app.bsky.feed.getPostThread"),
+					linked_thread(),
+				),
+			] {
+				async_ext::block_on(store.insert(&path, thread)).unwrap();
+			}
 			let (mut server, on_spawn) =
 				HttpServer::bind_loopback(HttpServer::start_mini_on);
 			// leave the process-global loopback port to whoever owns it
@@ -312,10 +321,45 @@ mod test {
 			});
 			origin
 		});
-		match recorded {
-			true => AppView::new(format!("{origin}/appview/recorded")),
-			false => AppView::new(format!("{origin}/appview/missing")),
+		AppView::new(format!("{origin}/appview/{thread}"))
+	}
+
+	/// The recorded thread, its first reply's text holding links that would run
+	/// a script and one that goes to a page.
+	#[cfg(all(
+		feature = "atproto",
+		feature = "http",
+		not(target_arch = "wasm32")
+	))]
+	fn linked_thread() -> String {
+		let mut text = String::new();
+		let mut facets = Vec::new();
+		for (words, uri) in [
+			("plain", "javascript:run()"),
+			("capitals", "JavaScript:run()"),
+			("a tab", "java\tscript:run()"),
+			("a reference", "javascript&#58;run()"),
+			("a page", "https://example.com/beets"),
+		] {
+			let start = text.len() as u64;
+			text.push_str(words);
+			facets.push(value!({
+				"index": { "byteStart": start, "byteEnd": (text.len() as u64) },
+				"features": [
+					{ "$type": "app.bsky.richtext.facet#link", "uri": uri }
+				]
+			}));
+			text.push_str(", ");
 		}
+		let written = |value: Value| json_ext::to_string(&value).unwrap();
+		include_str!("fixtures/post_thread.json").replace(
+			"\"text\": \"the first reply\"",
+			&format!(
+				"\"text\": {}, \"facets\": {}",
+				written(text.into()),
+				written(Value::List(facets.into()))
+			),
+		)
 	}
 
 	/// The fixture site under an article layout holding the comments island,
@@ -424,7 +468,7 @@ mod test {
 	))]
 	#[beet_core::test]
 	async fn island_renders_the_replies() {
-		let (mut world, root) = site(app_view(true)).await;
+		let (mut world, root) = site(app_view("recorded")).await;
 		let html = get(
 			&mut world,
 			root,
@@ -459,6 +503,33 @@ mod test {
 			.xpect_some();
 	}
 
+	/// A link in a reply's text that would run a script is its words alone,
+	/// however it is spelled, and one beside it to a page still goes there.
+	#[cfg(all(
+		feature = "atproto",
+		feature = "http",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn a_link_that_runs_a_script_is_its_words() {
+		let (mut world, root) = site(app_view("linked")).await;
+		get(
+			&mut world,
+			root,
+			"_server-islands/blog/full-stack-bevy/comments",
+			MediaType::Html,
+		)
+		.await
+		.unwrap_str()
+		.await
+		.xpect_contains(
+			r#">plain, capitals, a tab, a reference, <a href="https://example.com/beets">a page</a>, </p>"#,
+		)
+		.to_ascii_lowercase()
+		.xnot()
+		.xpect_contains("run()");
+	}
+
 	/// A text render resolves the island inline, the replies in the page.
 	#[cfg(all(
 		feature = "atproto",
@@ -467,7 +538,7 @@ mod test {
 	))]
 	#[beet_core::test]
 	async fn text_renders_inline() {
-		let (mut world, root) = site(app_view(true)).await;
+		let (mut world, root) = site(app_view("recorded")).await;
 		get(&mut world, root, "blog/full-stack-bevy", MediaType::Text)
 			.await
 			.unwrap_str()
@@ -486,7 +557,7 @@ mod test {
 	))]
 	#[beet_core::test]
 	async fn a_failed_read_fails_the_island() {
-		let (mut world, root) = site(app_view(false)).await;
+		let (mut world, root) = site(app_view("missing")).await;
 		get(
 			&mut world,
 			root,

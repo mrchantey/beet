@@ -96,7 +96,7 @@ const textOf = ({ name, classes = [], parts, served }, held) => {
 const project = () =>
 	places.map((place) => {
 		if (!settle(place)) return false;
-		const { node, name, parts } = place;
+		const { node, name, address, parts } = place;
 		const text = textOf(
 			place,
 			parts.map(({ subject, field, shown: names }) => {
@@ -107,8 +107,9 @@ const project = () =>
 		if (text === place.text) return true;
 		place.text = text;
 		if (!name) node.data = text;
-		else if (text || name !== "class") node.setAttribute(name, text);
-		else node.removeAttribute(name);
+		else if (name === "class" ? !text : address && isScript(text))
+			node.removeAttribute(name);
+		else node.setAttribute(name, text);
 		return true;
 	}).every(Boolean);
 

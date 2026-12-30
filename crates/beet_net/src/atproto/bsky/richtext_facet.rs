@@ -53,10 +53,13 @@ pub enum FacetFeature {
 
 impl FacetFeature {
 	/// Where the range links to: a link's own uri, a mention's profile and a
-	/// hashtag's search in the Bluesky web app, `None` for an unknown feature.
+	/// hashtag's search in the Bluesky web app, `None` for an unknown feature
+	/// and for a link that would run a script ([`html_ext::runs_script`]).
 	pub fn href(&self) -> Option<String> {
 		match self {
-			Self::Link { uri } => Some(uri.to_string()),
+			Self::Link { uri } => {
+				(!html_ext::runs_script(uri)).then(|| uri.to_string())
+			}
 			Self::Mention { did } => {
 				Some(format!("{}/profile/{did}", FeedPost::WEB_APP))
 			}
@@ -64,6 +67,29 @@ impl FacetFeature {
 				Some(format!("{}/hashtag/{tag}", FeedPost::WEB_APP))
 			}
 			Self::Other => None,
+		}
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// A link goes to its uri, but for one that would run a script, however it
+	/// is spelled.
+	#[beet_core::test]
+	fn a_link_that_runs_a_script_goes_nowhere() {
+		let href = |uri: &str| FacetFeature::Link { uri: uri.into() }.href();
+		href("https://example.com/beets")
+			.xpect_eq(Some("https://example.com/beets".to_string()));
+		for uri in [
+			"javascript:run",
+			"JavaScript:run",
+			"java\tscript:run",
+			"javascript&#58;run",
+		] {
+			href(uri).xpect_none();
 		}
 	}
 }

@@ -84,7 +84,7 @@ pub struct PageBinding {
 	#[serde(default, skip_serializing_if = "ShownAs::is_empty")]
 	pub shown: ShownAs,
 	/// The text as served: the field's own for a text node, the whole value
-	/// for an attribute.
+	/// for an attribute, empty for one left out of the page.
 	pub served: SmolStr,
 }
 
@@ -105,6 +105,10 @@ pub enum BoundSlot {
 		/// For a `class`, the element's other class names.
 		#[serde(default, skip_serializing_if = "Vec::is_empty")]
 		classes: Vec<SmolStr>,
+		/// Whether it holds an address, so is left out where that is a script
+		/// ([`html_ext::holds_address`]).
+		#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+		address: bool,
 	},
 }
 
@@ -161,7 +165,7 @@ pub struct PageReach {
 
 impl PageTable {
 	/// The version this build writes.
-	pub const CONTRACT: u32 = 1;
+	pub const CONTRACT: u32 = 2;
 	/// The type of the `<script>` holding one, which a browser never runs.
 	pub const SCRIPT_TYPE: &'static str = "application/vnd.beet.page+json";
 

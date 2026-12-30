@@ -1,0 +1,62 @@
+[
+	{
+		"name": "a script",
+		"given": "javascript:run()",
+		"expect": true
+	},
+	{
+		"name": "in capitals",
+		"given": "JavaScript:run()",
+		"expect": true
+	},
+	{
+		"name": "around a tab",
+		"given": "java\tscript:run()",
+		"expect": true
+	},
+	{
+		"name": "after a space and around a line break",
+		"given": " java\nscript :run()",
+		"expect": true
+	},
+	{
+		"name": "an older script",
+		"given": "vbscript:run",
+		"expect": true
+	},
+	{
+		"name": "a file held in its address",
+		"given": "data:image/png;base64,iVBORw0=",
+		"expect": false
+	},
+	{
+		"name": "its colon a character reference, which an attribute set holds as it stands",
+		"given": "javascript&#58;run()",
+		"expect": false
+	},
+	{
+		"name": "a page",
+		"given": "https://example.com/beets",
+		"expect": false
+	},
+	{
+		"name": "a page asked for by a script",
+		"given": "https://example.com/?next=javascript:run",
+		"expect": false
+	},
+	{
+		"name": "a page named after one",
+		"given": "javascript",
+		"expect": false
+	},
+	{
+		"name": "a place in the page",
+		"given": "#javascript:run",
+		"expect": false
+	},
+	{
+		"name": "nothing",
+		"given": "",
+		"expect": false
+	}
+]

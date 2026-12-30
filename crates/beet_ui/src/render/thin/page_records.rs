@@ -303,7 +303,7 @@ impl PageRecords<'_, '_> {
 	}
 
 	/// Where the attribute `bound` of `element` is shown, `None` where it is
-	/// no attribute or a control's state decides it.
+	/// no attribute, a control's state decides it or it is a list.
 	fn attribute_slot(
 		&self,
 		builder: &TableBuilder,
@@ -323,7 +323,8 @@ impl PageRecords<'_, '_> {
 			.iter()
 			.filter(|attribute| attribute.key() == name)
 			.count() > 1;
-		if is_state || is_repeated {
+		// what an animation goes through is several addresses in one
+		if is_state || is_repeated || name.eq_ignore_ascii_case("values") {
 			return None;
 		}
 		let node = builder.nodes.place(element)?.path.clone()?;
@@ -348,7 +349,13 @@ impl PageRecords<'_, '_> {
 			// a null is an attribute with no value
 			_ => (Vec::new(), match attribute.value {
 				Value::Null => String::new(),
-				value => value.to_string(),
+				value => value
+					.to_string()
+					.xsome()
+					.filter(|text| {
+						!html_ext::attribute_runs_script(view.tag(), name, text)
+					})
+					.unwrap_or_default(),
 			}),
 		};
 		(
@@ -356,6 +363,7 @@ impl PageRecords<'_, '_> {
 			BoundSlot::Attribute {
 				name: name.into(),
 				classes,
+				address: html_ext::holds_address(view.tag(), name),
 			},
 			served.into(),
 		)

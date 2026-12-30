@@ -73,13 +73,14 @@ impl LinkQuery<'_, '_> {
 
 	/// The `href` of the link `entity` as its surface is told it, `None` for
 	/// one told as written: what is no link, what no [`FollowsLinks`] is
-	/// around and what names another site.
+	/// around, what names another site and what is a script.
 	pub fn resolved_href(&self, entity: Entity) -> Option<String> {
 		let (_, page) = self.follower_of(entity)?;
 		let link = self.elements.get_as::<LinkView>(entity).ok()?;
 		link.element.attribute("href")?;
 		let url = Url::coerce(link.href);
-		(!url.is_external()).then(|| page.join(url).to_string())
+		(!url.is_external() && !html_ext::is_script(link.href))
+			.then(|| page.join(url).to_string())
 	}
 
 	/// The [`resolved_href`](Self::resolved_href) of each link under `root`,

@@ -131,7 +131,8 @@ mod test {
 	}
 
 	/// A page of prose is no heavier than it was with a script of its own for
-	/// its color scheme, and the runtime no heavier than what it does is worth.
+	/// its color scheme and the few bytes that keep a script out of its links,
+	/// and the runtime no heavier than what it does is worth.
 	#[beet_core::test]
 	fn keeps_its_budget() {
 		// a loader as a page carries it, its runtime's files named by content
@@ -148,14 +149,14 @@ mod test {
 		};
 		let (raw, sent) = weigh_head(false);
 		raw.xpect_less_than(6073);
-		sent.xpect_less_than(2056);
+		sent.xpect_less_than(2077);
 		// what a page claiming a key carries besides
 		let (keyed_raw, keyed_sent) = weigh_head(true);
 		(keyed_raw - raw).xpect_less_than(1025);
 		(keyed_sent - sent).xpect_less_than(513);
 		let (raw, sent) = weigh(ThinWebRuntime::body());
 		raw.xpect_less_than(12289);
-		sent.xpect_less_than(4097);
+		sent.xpect_less_than(4098);
 	}
 
 	/// What each case of `text` is answered with, by its name: `func` over what
@@ -441,6 +442,22 @@ mod test {
 					.unwrap()
 					.decode()
 					.xmap(|value| PaintReplica::is_portable(&value))
+					.xmap(Value::Bool)
+					.xsome()
+			},
+		)
+		.await;
+	}
+
+	/// An address is a script where a full runtime says it is, so neither
+	/// writes one into a page.
+	#[beet_core::test]
+	async fn tells_a_script_a_full_runtime_does() {
+		conform(
+			include_str!("conformance/script.json"),
+			"isScript",
+			|text| {
+				html_ext::is_script(text.as_str().unwrap())
 					.xmap(Value::Bool)
 					.xsome()
 			},

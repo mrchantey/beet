@@ -7,7 +7,7 @@ visibility = "unlisted"
 
 # Runtime tiers
 
-A runtime tier is a named subset of what a page can ask of its runtime: the calls its scripts make, the records it reads and writes, and the bindings it keeps current. A runtime of a tier serves its subset as a full runtime does, a script that throws the one exception ([Events](#events)), and hands the page to a full runtime for anything else. This page states the two tiers, as contract `1`.
+A runtime tier is a named subset of what a page can ask of its runtime: the calls its scripts make, the records it reads and writes, and the bindings it keeps current. A runtime of a tier serves its subset as a full runtime does, a script that throws the one exception ([Events](#events)), and hands the page to a full runtime for anything else. This page states the two tiers, as contract `2`.
 
 | | full | thin |
 |---|---|---|
@@ -64,7 +64,7 @@ A page with anything thin carries one `<script type="application/vnd.beet.page+j
 
 A **subject** has the address its patch is made at, `target`, the patch's `key`, and the `default` its document declares. What a user sets of a component is a subject too, its `default` empty and its `home` the collection of the record setting it in every package. `full` lists the fields something other than a binding follows.
 
-A **binding** has a `node`, the index of its `subject`, a `field`, the text it was `served` with, the text each value is `shown` as in place of its own, and a `slot`: `text`, with the `offset` it starts at in UTF-16 units, or `attribute`, with its `name` and, for a `class`, the element's other `classes`.
+A **binding** has a `node`, the index of its `subject`, a `field`, the text it was `served` with, the text each value is `shown` as in place of its own, and a `slot`: `text`, with the `offset` it starts at in UTF-16 units, or `attribute`, with its `name` and, for a `class`, the element's other `classes`, and `address` where it holds one, ie a link's `href`.
 
 A **script** has a `node`, an `event`, its `source`, a `timeout` in milliseconds, whether it has a `console`, the `record` it reaches with the `scope` its fields are under, and the `user` fields it reaches by component. A reach names its subject and the refusal a `read` or a `write` is answered with, absent where it is allowed. One of a component also lists the `fields` the page shows everything of, and a write to any other hands over.
 
@@ -86,6 +86,7 @@ A value is held in the wire form of the [AT Protocol](https://atproto.com/specs/
 
 - An attribute's text is its value's, and a null is the attribute present and empty.
 - A `class` is the words of each text the field holds beside the element's other classes, sorted, each once. With none the attribute is removed.
+- An `address` that is a script is removed: its text begins `javascript:` or `vbscript:`, in any case and with control characters and spaces dropped. One left out of the served page was `served` with an empty text.
 - A path is keys joined by dots, `[n]` the index of a list. A read of a path that is not there is nothing. A write makes the maps missing on its way.
 - A number a script writes is an integer where it has no fraction, and a float otherwise. One past 2^53 - 1, or whose text has an exponent, hands over.
 
@@ -195,4 +196,5 @@ The event is answered again from its start by the full runtime, with none of the
 | `difference.json` | what a patch sets over a default |
 | `write.json` | a user's store after a run's writes |
 | `portable.json` | whether JavaScript holds a value |
+| `script.json` | whether an address is a script |
 | `keys.json` | whether a key pressed is one an element claims |
