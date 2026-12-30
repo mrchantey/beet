@@ -40,7 +40,7 @@ pub struct BlobCache {
 	overflow: BlobStore,
 	/// The blobs being fetched, one reader fetching each as the rest wait
 	/// for it to be kept.
-	fetching: KeyedLocks<Cid>,
+	fetching: KeyedLocks,
 }
 
 /// A blob [`BlobCache::get`] answered, and whether it went to the PDS for it.
@@ -113,7 +113,7 @@ impl BlobCache {
 			return BlobContent::Body(self.get(pds, cid).await?.bytes.into())
 				.xok();
 		}
-		let _fetching = self.fetching.lock(cid.clone()).await;
+		let _fetching = self.fetching.lock(cid.as_str()).await;
 		if let Some(file) = self.file(cid).await {
 			return BlobContent::File(file).xok();
 		}
@@ -177,7 +177,7 @@ impl BlobCache {
 		if let Some(cached) = self.cached(cid).await? {
 			return cached.xok();
 		}
-		let _fetching = self.fetching.lock(cid.clone()).await;
+		let _fetching = self.fetching.lock(cid.as_str()).await;
 		if let Some(cached) = self.cached(cid).await? {
 			return cached.xok();
 		}

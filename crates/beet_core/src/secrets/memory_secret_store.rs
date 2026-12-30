@@ -27,7 +27,7 @@ pub struct MemorySecretStore {
 	values: Arc<RwLock<BTreeMap<SmolStr, (SmolStr, SecretMeta)>>>,
 	/// Each secret's [`lock`](SecretStore::lock), this process being the
 	/// only one that could contend.
-	locks: KeyedLocks<SmolStr>,
+	locks: KeyedLocks,
 }
 
 impl fmt::Debug for MemorySecretStore {
@@ -177,7 +177,7 @@ impl SecretStoreProvider for MemorySecretStore {
 	fn lock(&self, secret: SecretRef) -> SendBoxedFuture<Result<SecretLock>> {
 		let locks = self.locks.clone();
 		Box::pin(async move {
-			SecretLock::new(locks.lock(secret.label().clone()).await).xok()
+			SecretLock::new(locks.lock(secret.label()).await).xok()
 		})
 	}
 }

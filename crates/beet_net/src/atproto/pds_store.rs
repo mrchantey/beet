@@ -81,7 +81,7 @@ pub struct PdsStore {
 	/// holding no file, shared by every view of one store.
 	root: Arc<RwLock<Option<Option<Cid>>>>,
 	/// Held as the record is first read, so readers at once share the read.
-	reading: KeyedLocks<()>,
+	reading: KeyedLocks,
 	/// Where fetched blobs are kept, `None` to fetch every read.
 	cache: Option<BlobCache>,
 }
@@ -216,7 +216,7 @@ impl PdsStore {
 		if let Some(root) = self.held_root() {
 			return root.xok();
 		}
-		let _reading = self.reading.lock(()).await;
+		let _reading = self.reading.lock("root").await;
 		if let Some(root) = self.held_root() {
 			return root.xok();
 		}

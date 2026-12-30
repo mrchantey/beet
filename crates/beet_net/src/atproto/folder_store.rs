@@ -44,7 +44,7 @@ pub struct FolderStore {
 	records: Arc<RwLock<HashMap<Cid, Arc<FolderRecord>>>>,
 	/// The records being fetched, one reader fetching each as the rest wait
 	/// for it to be kept.
-	fetching: KeyedLocks<Cid>,
+	fetching: KeyedLocks,
 }
 
 /// A tree read whole.
@@ -131,7 +131,7 @@ impl FolderStore {
 		if let Some(record) = self.kept(cid) {
 			return record.xok();
 		}
-		let _fetching = self.fetching.lock(cid.clone()).await;
+		let _fetching = self.fetching.lock(cid.as_str()).await;
 		if let Some(record) = self.kept(cid) {
 			return record.xok();
 		}
@@ -310,7 +310,7 @@ impl FolderStore {
 		};
 		// a reader keeping some of an earlier version fetches what changed
 		if self.is_empty() {
-			let _fetching = self.fetching.lock(root.clone()).await;
+			let _fetching = self.fetching.lock(root.as_str()).await;
 			if self.is_empty() {
 				self.fetch_together(root).await?;
 			}
