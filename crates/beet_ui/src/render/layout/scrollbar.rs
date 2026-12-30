@@ -698,6 +698,55 @@ mod test {
 			.xpect_eq(0);
 	}
 
+	/// A table that scrolls itself does so by a line that never wraps, and not
+	/// by the cells that wrapped to fit its columns.
+	#[beet_core::test]
+	fn a_table_scrolls_across_by_what_does_not_fit() {
+		let across = |cell: Box<dyn Fn(&mut World) -> Entity>| {
+			let mut world = CharcellPlugin::world();
+			world
+				.global_mut()
+				.get_or_init::<RuleSet>()
+				.extend_rules(vec![
+					Rule::tag("table")
+						.with_value(
+							style::properties::DisplayProp,
+							Display::Table,
+						)
+						.with_value(style::properties::Width, Length::Rem(12.))
+						.with_value(
+							style::properties::OverflowXProp,
+							Overflow::Auto,
+						),
+					Rule::tag("td").with_value(
+						style::properties::DisplayProp,
+						Display::TableCell,
+					),
+				]);
+			let table = cell(&mut world);
+			world
+				.spawn(Buffer::new(UVec2::new(40, 8)).into_double_buffer())
+				.add_child(table);
+			world.run_schedule(PostParseTree);
+			world.get::<ScrollPosition>(table).unwrap().max.x
+		};
+		macro_rules! across {
+			($($cells:tt)*) => {
+				across(Box::new(|world| {
+					world
+						.spawn_template(rsx! {
+							<table><tr>$($cells)*</tr></table>
+						})
+						.unwrap()
+						.id()
+				}))
+			};
+		}
+		across!(<td>"one two three"</td><td>"four five six"</td>).xpect_eq(0);
+		across!(<td>"antidisestablish"</td><td>"mentarianism"</td>).xpect_eq(0);
+		across!(<td><pre>"ABCDEFGHIJKLMNOP"</pre></td>).xpect_eq(4);
+	}
+
 	/// Scrolling to the maximum offset reveals the last rows and pins the thumb
 	/// to the bottom of the track.
 	#[beet_core::test]
