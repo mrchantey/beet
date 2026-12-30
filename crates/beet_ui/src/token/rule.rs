@@ -285,11 +285,17 @@ impl Rule {
 	}
 
 	fn with(
-		mut self,
+		self,
 		key: impl Into<Token>,
 		value: impl Into<TokenValue>,
 	) -> Result<Self> {
-		self.declare(key.into(), value.into())?;
+		self.with_declared(key.into(), value.into())
+	}
+
+	/// [`with`](Self::with) for any token and value, one body as
+	/// [`declare`](Self::declare) is, since each copy moves the whole rule.
+	fn with_declared(mut self, key: Token, value: TokenValue) -> Result<Self> {
+		self.declare(key, value)?;
 		self.xok()
 	}
 
@@ -307,15 +313,19 @@ impl Rule {
 		T: TypedToken + Into<Token>,
 		T::Value: Typed + Serialize,
 	{
-		self.with(
-			key,
-			TypedValue::new(value.into())
-				.expect("failed to serialize typed value"),
-		)
-		.expect(
-			"Schema assertion failed for a typed value, this shouldnt be possible",
-		)
+		self.with_typed(key.into(), TypedValue::new(value.into()))
 	}
+
+	/// [`with_value`](Self::with_value) for any token and value, one body as
+	/// [`declare`](Self::declare) is.
+	#[cfg(feature = "serde")]
+	fn with_typed(self, key: Token, value: Result<TypedValue>) -> Self {
+		self.with(key, value.expect("failed to serialize typed value"))
+			.expect(
+				"Schema assertion failed for a typed value, this shouldnt be possible",
+			)
+	}
+
 	/// Set a value whose property token is inferred from the value's type via
 	/// its [`CanonicalToken`], eg `Rule::new().with_canonical(Display::None)`.
 	/// For multi-property values (eg [`Color`]) name the token with
