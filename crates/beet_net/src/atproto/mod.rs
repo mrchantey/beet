@@ -103,6 +103,9 @@
 mod atproto_account;
 mod atproto_plugin;
 mod blob_cache;
+// a board keeps its blobs in memory, where none need go
+#[cfg(feature = "std")]
+mod blob_reads;
 mod bsky;
 mod converge;
 mod dry_run_pds;

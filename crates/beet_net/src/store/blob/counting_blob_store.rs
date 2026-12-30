@@ -45,6 +45,8 @@ pub struct CountingBlobStore {
 	late_answers: Option<Duration>,
 	/// Whether each write is refused, as a store out of room refuses one.
 	refuse_writes: bool,
+	/// How many bytes the store takes in all, see [`with_room`](Self::with_room).
+	room: Option<u64>,
 	/// Where calls are held, see [`hold_from`](Self::hold_from).
 	hold: Arc<CallHold>,
 }
@@ -125,6 +127,7 @@ impl CountingBlobStore {
 			yield_writes: false,
 			late_answers: None,
 			refuse_writes: false,
+			room: None,
 			hold: default(),
 		}
 	}
@@ -148,6 +151,51 @@ impl CountingBlobStore {
 	pub fn with_refused_writes(mut self) -> Self {
 		self.refuse_writes = true;
 		self
+	}
+
+	/// Refuse an [`insert`](BlobProvider::insert) or an
+	/// [`insert_from`](BlobProvider::insert_from) that would have the store hold
+	/// more than `room` bytes, as a browser out of room does.
+	pub fn with_room(mut self, room: u64) -> Self {
+		self.room = Some(room);
+		self
+	}
+
+	/// `write`, of `size` bytes at `path`, refused where the store has no room
+	/// for them.
+	fn within_room(
+		&self,
+		path: &FwdPath,
+		size: u64,
+		write: SendBoxedFuture<Result>,
+	) -> SendBoxedFuture<Result> {
+		let Some(room) = self.room else {
+			return write;
+		};
+		let (inner, full, path) =
+			(self.inner.box_clone(), self.full(), path.clone());
+		Box::pin(async move {
+			let held = inner
+				.list_stats()
+				.await?
+				.into_iter()
+				.filter(|(held, _)| *held != path)
+				.map(|(_, stat)| stat.size)
+				.sum::<u64>();
+			match held + size > room {
+				true => Err(full),
+				false => write.await,
+			}
+		})
+	}
+
+	/// The error of a write there is no room for.
+	fn full(&self) -> BevyError {
+		BlobStoreFull {
+			store: self.describe().into(),
+			reason: "a test's".into(),
+		}
+		.into()
 	}
 
 	/// How many times `op` was called, failed or not.
@@ -194,6 +242,7 @@ impl CountingBlobStore {
 			yield_writes: self.yield_writes,
 			late_answers: self.late_answers,
 			refuse_writes: self.refuse_writes,
+			room: self.room,
 			hold: self.hold.clone(),
 		}
 	}
@@ -240,7 +289,10 @@ impl CountingBlobStore {
 		write: SendBoxedFuture<Result<T>>,
 	) -> SendBoxedFuture<Result<T>> {
 		let write = match self.refuse_writes {
-			true => Box::pin(async { bevybail!("the store is full") }),
+			true => {
+				let full = self.full();
+				Box::pin(async move { Err(full) })
+			}
 			false => write,
 		};
 		let write = self.call(op, write);
@@ -318,14 +370,18 @@ impl BlobProvider for CountingBlobStore {
 		self.call(BlobOp::IsEmpty, self.inner.store_is_empty())
 	}
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
-		self.write(BlobOp::Insert, self.inner.insert(path, body))
+		let size = body.len() as u64;
+		let write = self.inner.insert(path, body);
+		self.write(BlobOp::Insert, self.within_room(path, size, write))
 	}
 	fn insert_from(
 		&self,
 		path: &FwdPath,
 		source: BlobSource,
 	) -> SendBoxedFuture<Result> {
-		self.write(BlobOp::InsertFrom, self.inner.insert_from(path, source))
+		let size = source.size();
+		let write = self.inner.insert_from(path, source);
+		self.write(BlobOp::InsertFrom, self.within_room(path, size, write))
 	}
 	fn insert_body(
 		&self,
