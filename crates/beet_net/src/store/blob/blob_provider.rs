@@ -161,6 +161,21 @@ impl BlobConflict {
 	}
 }
 
+/// A write a store has no room for, the error a caller matches to make some.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("`{store}` has no room left: {reason}")]
+pub struct BlobStoreFull {
+	/// The store, as it describes itself.
+	pub store: SmolStr,
+	/// Why, in the backend's own words.
+	pub reason: SmolStr,
+}
+
+impl BlobStoreFull {
+	/// Whether `err` is a store out of room.
+	pub fn is(err: &BevyError) -> bool { err.downcast_ref::<Self>().is_some() }
+}
+
 /// Trait for store storage backends (S3, filesystem, memory, etc.).
 ///
 /// Implementations provide the actual storage operations for [`BlobStore`].
