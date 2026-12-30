@@ -302,6 +302,42 @@ pub(crate) fn min_content_contribution(
 	box_model.clamp_width(content) + overhead
 }
 
+/// The narrowest `node`'s box is laid out, outer, before its content spills
+/// from it: its `width` when set, a preformatted line, a row of items side by
+/// side, else its widest child's.
+///
+/// Unlike its [`min_content_width`] text is none of it, since a word too long
+/// for its line is broken, nor is what the box clips or scrolls itself.
+pub(crate) fn unshrinkable_width(
+	node: &CharcellNodeData,
+	query: &CharcellQuery,
+	surface: SurfaceContext,
+) -> u32 {
+	let layout = node.layout_style();
+	// its lines never wrap, so its measure stands however many runs make one
+	if is_preformatted(node) && !layout.clips() {
+		return node.intrinsic_size().x;
+	}
+	let is_row = layout.display == Display::Flex
+		&& resolve_direction(layout.flex_box.direction, surface)
+			== Direction::Horizontal;
+	let box_model = BoxModel::from_node(node, surface);
+	let overhead = box_model.overhead().x;
+	let content = match box_model.width {
+		Some(width) => width,
+		None if layout.clips() || node.is_scroll_container() => 0,
+		None if is_row => {
+			min_content_width(node, query, surface).saturating_sub(overhead)
+		}
+		None => node
+			.flow_child_nodes(query)
+			.map(|child| unshrinkable_width(&child, query, surface))
+			.max()
+			.unwrap_or(0),
+	};
+	box_model.clamp_width(content) + overhead
+}
+
 #[cfg(test)]
 mod tests {
 	use crate::prelude::*;

@@ -115,7 +115,7 @@ pub(crate) fn scroll_state(
 
 /// The natural size of a scroll container's content, in cells: the union of its
 /// children's extents measured from `origin`'s top-left, each child's extent its
-/// laid-out rect grown to its unconstrained [`IntrinsicSize`]. A raster layout
+/// laid-out rect grown by what [spills](overflow_width) from it. A raster layout
 /// contains within the port on both axes is never overflow, and is skipped.
 ///
 /// While they are being laid out, `placed` holds the children's rects.
@@ -146,15 +146,32 @@ pub(crate) fn scroll_content_size(
 			.and_then(|placed| placed.get(&child.entity).copied())
 			.unwrap_or_else(|| child.layout_rect());
 		let offset = rect.min - origin.min;
-		let intrinsic = child.overflow_size();
+		let width = rect.width().max(0) as u32;
 		let extent = IVec2::new(
-			offset.x + (rect.width().max(intrinsic.x as i32)),
-			offset.y + (rect.height().max(intrinsic.y as i32)),
+			offset.x + overflow_width(&child, query, width, surface) as i32,
+			offset.y + rect.height().max(child.overflow_size().y as i32),
 		);
 		content.x = content.x.max(extent.x.max(0) as u32);
 		content.y = content.y.max(extent.y.max(0) as u32);
 	}
 	content
+}
+
+/// The width `child` takes of a scroll container that gave it `width`: that, or
+/// what it asks past it and cannot be laid out within. Its measure alone is of
+/// the whole surface, whose lines wrap again in a narrower box.
+fn overflow_width(
+	child: &CharcellNodeData,
+	query: &CharcellQuery,
+	width: u32,
+	surface: SurfaceContext,
+) -> u32 {
+	match child.overflow_size().x {
+		asked if asked > width => asked
+			.min(unshrinkable_width(child, query, surface))
+			.max(width),
+		_ => width,
+	}
 }
 
 /// The scrollport of a node from its laid-out [`LayoutRect`]: its padding box
@@ -293,7 +310,7 @@ pub(crate) fn horizontal_gutter_rows(
 		None => node
 			.child_nodes(query)
 			.filter(|child| !child.is_auto_width_raster())
-			.map(|child| child.overflow_size().x)
+			.map(|child| overflow_width(&child, query, content_width, surface))
 			.max()
 			.unwrap_or(0),
 	};
@@ -601,6 +618,66 @@ mod test {
 			.entity_mut(root)
 			.insert(Buffer::new(UVec2::new(12, 9)).into_double_buffer());
 		widths(&mut world).xpect_eq(first);
+	}
+
+	/// A scroller scrolls across by what cannot be laid out within it, and not
+	/// by what wrapped to fit it, however wide that was on the whole screen.
+	#[beet_core::test]
+	fn scrolls_across_by_what_does_not_fit() {
+		let across = |content: Box<dyn Fn(&mut World) -> Entity>| {
+			let mut world = CharcellPlugin::world();
+			world
+				.global_mut()
+				.get_or_init::<RuleSet>()
+				.extend_rules(vec![
+					Rule::class("scroller")
+						.with_value(style::properties::Width, Length::Rem(8.))
+						.with_value(style::properties::Height, Length::Rem(3.))
+						.with_value(
+							style::properties::OverflowXProp,
+							Overflow::Auto,
+						)
+						.with_value(
+							style::properties::OverflowYProp,
+							Overflow::Auto,
+						),
+					Rule::class("wide")
+						.with_value(style::properties::Width, Length::Rem(12.)),
+					Rule::class("row").with_value(
+						style::properties::DisplayProp,
+						Display::Flex,
+					),
+				]);
+			let content = content(&mut world);
+			let scroller = world
+				.spawn((Element::new("div"), Classes::new(["scroller"])))
+				.add_child(content)
+				.id();
+			world
+				.spawn(Buffer::new(UVec2::new(40, 8)).into_double_buffer())
+				.add_child(scroller);
+			world.run_schedule(PostParseTree);
+			world.get::<ScrollPosition>(scroller).unwrap().max.x
+		};
+		macro_rules! across {
+			($($content:tt)*) => {
+				across(Box::new(|world| {
+					world.spawn_template(rsx! { $($content)* }).unwrap().id()
+				}))
+			};
+		}
+		// wrapped beside the bar it needs, a word too long for a line broken
+		across!(<p>"one two three four five six seven"</p>).xpect_eq(0);
+		across!(<p>"antidisestablishmentarianism"</p>).xpect_eq(0);
+		across!(<div><p>"one two three four five"</p></div>).xpect_eq(0);
+		// a width of its own, a line that never wraps, a row that never does
+		across!(<div class="wide">"a"</div>).xpect_eq(4);
+		across!(<pre>"ABCDEFGHIJKL"</pre>).xpect_eq(4);
+		across!(<div><pre>"ABCDEFGHIJKL"</pre></div>).xpect_eq(4);
+		across!(<pre><code><span>"ABCDEF"</span><span>"GHIJKL"</span></code></pre>)
+			.xpect_eq(4);
+		across!(<div class="row"><p>"abcdef"</p><p>"ghijkl"</p></div>)
+			.xpect_eq(4);
 	}
 
 	/// Scrolling to the maximum offset reveals the last rows and pins the thumb

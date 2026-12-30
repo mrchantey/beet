@@ -990,3 +990,40 @@ fn paints_a_grid_as_one_sheet() {
 	cells[0].background.xpect_eq(paper.into());
 	cells[1].background.xpect_not_eq(paper.into());
 }
+
+/// A page longer than its screen scrolls down and never across, a line as wide
+/// as the screen wrapped beside the bar it did not know of.
+#[beet_core::test]
+fn a_long_page_never_scrolls_across() {
+	let mut world = world(vec![
+		Rule::new()
+			.with_selector(Selector::class(classes::PAGE))
+			.with_value(OverflowYProp, Overflow::Auto),
+		Rule::class("capped").with_value(MaxWidth, Length::Rem(20.)),
+	]);
+	// a small landscape screen and a smaller portrait one
+	for size in [UVec2::new(320, 120), UVec2::new(135, 240)] {
+		let root = world
+			.spawn((
+				PixelBuffer::new(size, PixelFormat::Rgb888),
+				// what the page's rules reach
+				Element::new("body"),
+				Classes::new([classes::PAGE]),
+			))
+			.with_child(rsx! {
+				<article>
+					// its first line is the landscape screen's 32 characters
+					<p>"thirty two characters fill a row and the rest is wrapped under"</p>
+					<div class="capped">
+						<p>"You have clicked 0 times."</p>
+						<div><button>"More"</button><button>"Less"</button></div>
+					</div>
+				</article>
+			})
+			.id();
+		world.run_schedule(PostParseTree);
+		let max = world.get::<ScrollPosition>(root).unwrap().max;
+		(max.y > 0).xpect_true();
+		max.x.xpect_eq(0);
+	}
+}
