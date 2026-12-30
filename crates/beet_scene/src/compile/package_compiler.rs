@@ -2423,6 +2423,7 @@ pub(super) mod test {
 			registry.register::<RecordRows>();
 			// the stores an entry keeps its users' records in, which
 			// `StorePlugin` registers
+			registry.register::<IndexedDbStore>();
 			registry.register::<JsonTableStore>();
 			registry.register::<UserTableStore>();
 			// the account every name an entry declares is under

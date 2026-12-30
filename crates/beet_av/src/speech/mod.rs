@@ -14,8 +14,13 @@ mod speech_capability;
 mod speech_query;
 mod speech_recognizer;
 mod speech_synth;
-#[cfg(all(feature = "media_devices", target_arch = "wasm32"))]
+#[cfg(any(
+	all(feature = "media_devices", target_arch = "wasm32"),
+	all(feature = "std", not(target_arch = "wasm32"))
+))]
 mod web_speech;
+#[cfg(all(feature = "media_devices", target_arch = "wasm32"))]
+mod web_speech_backend;
 pub use audio_clip::*;
 #[cfg(feature = "std")]
 pub use mock_speech::*;
@@ -25,5 +30,8 @@ pub use speech_capability::*;
 pub use speech_query::*;
 pub use speech_recognizer::*;
 pub use speech_synth::*;
-#[cfg(all(feature = "media_devices", target_arch = "wasm32"))]
+#[cfg(any(
+	all(feature = "media_devices", target_arch = "wasm32"),
+	all(feature = "std", not(target_arch = "wasm32"))
+))]
 pub use web_speech::*;

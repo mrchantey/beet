@@ -7,7 +7,8 @@
 //!   whose bytes need not outlive it
 //! - [`FsStore`]: Local filesystem storage, cross-platform via `fs_ext` (the deno
 //!   runner's fs globals back it on wasm)
-//! - [`LocalStorageStore`]: Browser localStorage (WASM only)
+//! - [`LocalStorageStore`] and [`IndexedDbStore`]: a browser's own storage,
+//!   declared on every target and a store in a browser alone
 //! - `FlashStore`: a microcontroller's own flash, in `beet_esp`
 //! - [`S3Store`]: AWS S3 storage, and any S3-compatible service ie R2
 //!   (requires `aws`)
@@ -295,11 +296,15 @@ impl Plugin for StorePlugin {
 			.register_type::<SeedFile>()
 			.add_systems(PreUpdate, read_seed_files);
 
+		// the browser's stores, on every target so a declaration loads and is
+		// checked anywhere, its store in a browser alone
+		#[cfg(feature = "std")]
+		app.register_type::<LocalStorageStore>()
+			.register_type::<IndexedDbStore>();
+
 		// wasm localStorage watcher lifecycle (NonSend, owns the JS closure)
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
-		app.register_type::<LocalStorageStore>()
-			.register_type::<IndexedDbStore>()
-			.init_non_send::<LocalStorageBlobWatcher>()
+		app.init_non_send::<LocalStorageBlobWatcher>()
 			.add_observer(add_local_storage_store_watcher)
 			.add_observer(remove_local_storage_store_watcher);
 
@@ -308,8 +313,12 @@ impl Plugin for StorePlugin {
 		app.register_type::<R2Binding>();
 
 		// the Cloudflare R2 binding store, registered so a deployed Worker can
-		// resolve `<.. R2WorkersStore>` from markup and serialize it.
-		#[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
+		// resolve `<.. R2WorkersStore>` from markup and serialize it, and a
+		// native check read its declaration.
+		#[cfg(any(
+			all(target_arch = "wasm32", feature = "cloudflare"),
+			all(not(target_arch = "wasm32"), feature = "std")
+		))]
 		app.register_type::<R2WorkersStore>();
 
 		#[cfg(feature = "aws")]

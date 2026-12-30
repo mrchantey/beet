@@ -77,22 +77,40 @@ pub use fs_store::*;
 mod indexed_db_protocol;
 #[cfg(feature = "std")]
 pub use indexed_db_protocol::*;
-// the browser stores ride the `std` store surface (`BlobEventBus`, the
-// send_wrapper/async-channel bridge, and the base64 blob encoding).
+// the browser stores: each declared on every target so an entry naming one
+// loads anywhere, its backend in a browser alone, over the `std` store surface
+// (`BlobEventBus`, the send_wrapper/async-channel bridge, and the base64 blob
+// encoding).
 #[cfg(all(target_arch = "wasm32", feature = "std"))]
+mod indexed_db_backend;
+#[cfg(feature = "std")]
 mod indexed_db_store;
 #[cfg(all(target_arch = "wasm32", feature = "std"))]
+mod local_storage_backend;
+#[cfg(feature = "std")]
 mod local_storage_store;
-#[cfg(all(target_arch = "wasm32", feature = "std"))]
+#[cfg(feature = "std")]
 pub use indexed_db_store::*;
 #[cfg(all(target_arch = "wasm32", feature = "std"))]
+pub(crate) use local_storage_backend::*;
+#[cfg(feature = "std")]
 pub use local_storage_store::*;
 // the Worker binding an R2 bucket is read through, inert but in a Worker
 mod r2_binding;
 pub use r2_binding::*;
+// a Worker's store over that binding, declared natively too, its backend in a
+// Worker alone
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
+mod r2_workers_backend;
+#[cfg(any(
+	all(target_arch = "wasm32", feature = "cloudflare"),
+	all(not(target_arch = "wasm32"), feature = "std")
+))]
 mod r2_workers_store;
-#[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
+#[cfg(any(
+	all(target_arch = "wasm32", feature = "cloudflare"),
+	all(not(target_arch = "wasm32"), feature = "std")
+))]
 pub use r2_workers_store::*;
 // a bucket answering S3's protocol, for tests of the store below
 #[cfg(all(feature = "aws", any(test, feature = "testing")))]

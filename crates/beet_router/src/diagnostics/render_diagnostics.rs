@@ -316,7 +316,9 @@ impl Diagnostic {
 	///
 	/// The loader warns and builds on, so the whole document loads in every
 	/// binary; this is the other half of that bargain, raised by a pass whose
-	/// binary registers everything, where a held component means a typo.
+	/// binary registers everything, where a held component means a typo. A type
+	/// only a browser or a Worker acts on is registered natively too, a
+	/// declaration that lands nothing there, ie [`IndexedDbStore`].
 	pub fn unregistered(name: &str, severity: DiagnosticSeverity) -> Self {
 		Self::new(
 			DiagnosticKind::Unregistered,

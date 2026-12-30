@@ -1269,6 +1269,44 @@ mod test {
 		}
 	}
 
+	/// A tag only a browser or a Worker acts on is known to the native binary
+	/// checking the package that names it, where the same tag misspelled is
+	/// not.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn knows_another_runtimes_tag() {
+		let errors = async |markup: &str| {
+			let mut world = check_world();
+			let router = world.spawn(Router).id();
+			ParseContext::new(
+				&mut world.entity_mut(router),
+				&MediaBytes::new_bsx(markup),
+			)
+			.parse()
+			.unwrap();
+			world.flush();
+			check(&mut world, router)
+				.await
+				.diagnostics
+				.into_iter()
+				.map(|diagnostic| diagnostic.message)
+				.collect::<Vec<_>>()
+		};
+		errors(
+			r#"<IndexedDbStore db_name="todos" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+<LocalStorageStore store_name="todos"/>
+<R2WorkersStore binding="FILES"/>"#,
+		)
+		.await
+		.xpect_empty();
+		errors(r#"<IndexedDbStor db_name="todos"/>"#)
+			.await
+			.xpect_eq(vec![
+				"unregistered `IndexedDbStor`: no component, resource or template registered"
+					.to_string(),
+			]);
+	}
+
 	/// An action written as a bare tag answers nowhere, which this pass says
 	/// of it and of one in a group nothing runs, by the tag written: a mounted
 	/// one, a step, a member a route runs and a hidden route are as meant.

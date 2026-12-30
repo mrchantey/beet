@@ -4,6 +4,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
+use bevy::reflect::TypeRegistry;
 
 /// The `UserTableStore` declarations of an entry's body, for the runtime a tab
 /// runs it on.
@@ -17,10 +18,6 @@ pub(super) struct UserStoreHoist<'a> {
 }
 
 impl UserStoreHoist<'_> {
-	/// The browser store's name in markup: a type of a browser's binary, so a
-	/// native compile reads its declaration by name.
-	const STORE: &'static str = "IndexedDbStore";
-
 	/// The store the tab keeps its user's records in, `None` where the entry
 	/// declares none a thin runtime reads ([`EntryUserStore`]).
 	///
@@ -33,56 +30,60 @@ impl UserStoreHoist<'_> {
 	) -> Result<Option<EntryUserStore>> {
 		let held = SceneMetaHoist::held(self.body);
 		let mut declared = Vec::new();
-		for (key, entity) in
-			self.body.entities.iter().filter(|(key, entity)| {
+		for key in self
+			.body
+			.entities
+			.iter()
+			.filter(|(key, entity)| {
 				entity.key_of::<UserTableStore>().is_some()
 					&& !held.contains(*key)
 					&& (self.runtime.is_some()
-						|| Self::store_of(entity).is_some())
-			}) {
+						|| entity.key_of::<IndexedDbStore>().is_some())
+			})
+			.map(|(key, _)| key)
+		{
 			match self.is_built(key)? {
-				Some(true) => declared.push((key, entity)),
+				Some(true) => declared.push(key),
 				Some(false) => {}
 				None => return Ok(None),
 			}
 		}
-		let [(key, entity)] = declared.as_slice() else {
+		let [key] = declared.as_slice() else {
 			return Ok(None);
 		};
-		let Some(tables) = SceneMetaHoist::components::<JsonTableStore>(
-			&types.read(),
-			def_ids,
-			self.body,
-		)?
-		.into_iter()
-		.find_map(|(holder, tables)| (&holder == *key).then_some(tables)) else {
+		let types = types.read();
+		let Some(tables) =
+			self.declared_at::<JsonTableStore>(&types, def_ids, key)?
+		else {
 			return Ok(None);
 		};
-		let Some(store) = Self::store_of(entity) else {
+		let Some(store) =
+			self.declared_at::<IndexedDbStore>(&types, def_ids, key)?
+		else {
 			return Ok(None);
 		};
-		let field = |name: &str| {
-			store
-				.get(name)
-				.and_then(|value| value.as_str().ok())
-				.map(SmolStr::from)
-		};
-		let Some(database) = field("db_name") else {
-			return Ok(None);
-		};
-		let path = field("subfolder")
-			.map(FwdPath::new)
-			.transpose()?
-			.unwrap_or_default()
-			.join(&tables.path().clone().unwrap_or_default());
-		EntryUserStore { database, path }.xsome().xok()
+		EntryUserStore {
+			database: store.db_name,
+			path: store
+				.subfolder
+				.unwrap_or_default()
+				.join(&tables.path().clone().unwrap_or_default()),
+		}
+		.xsome()
+		.xok()
 	}
 
-	/// The browser store `entity` declares.
-	fn store_of(entity: &EntityBody) -> Option<&Value> {
-		entity.iter().find_map(|(name, value)| {
-			(EntityBody::type_label(name) == Self::STORE).then_some(value)
-		})
+	/// The `T` the entity at `key` declares.
+	fn declared_at<T: 'static + Clone>(
+		&self,
+		types: &TypeRegistry,
+		def_ids: &DefIds,
+		key: &EntityKey,
+	) -> Result<Option<T>> {
+		SceneMetaHoist::components::<T>(types, def_ids, self.body)?
+			.into_iter()
+			.find_map(|(holder, value)| (holder == *key).then_some(value))
+			.xok()
 	}
 
 	/// Whether a tab builds the entity at `key`, every condition on it and

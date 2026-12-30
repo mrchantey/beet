@@ -17,7 +17,11 @@ impl Plugin for AvPlugin {
 		app.register_type::<Speaker>()
 			.register_type::<MockSpeechSynth>()
 			.register_type::<MockSpeechRecognizer>();
-		#[cfg(all(feature = "media_devices", target_arch = "wasm32"))]
+		// the browser's speech, natively a declaration alone
+		#[cfg(any(
+			all(feature = "media_devices", target_arch = "wasm32"),
+			all(feature = "std", not(target_arch = "wasm32"))
+		))]
 		app.register_type::<WebSpeechSynth>()
 			.register_type::<WebSpeechRecognizer>();
 		#[cfg(all(

@@ -985,6 +985,14 @@ mod test {
 			world.entity(dynamo).contains::<TableStore>().xpect_true();
 			world.entity(dynamo).contains::<BlobStore>().xpect_false();
 		}
+		// a browser's store is a declaration alone anywhere else
+		#[cfg(not(target_arch = "wasm32"))]
+		for entity in [
+			world.spawn(LocalStorageStore::new("one-kind")).flush(),
+			world.spawn(IndexedDbStore::new("one-kind")).flush(),
+		] {
+			world.entity(entity).contains::<BlobStore>().xpect_false();
+		}
 		// no plugin, whose watchers need a window
 		#[cfg(target_arch = "wasm32")]
 		{
