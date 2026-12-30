@@ -57,7 +57,7 @@ pub struct PackageLoader {
 	scenes: Arc<RwLock<HashMap<Cid, Arc<SceneRecord>>>>,
 	/// The scene records being fetched, one reader fetching each as the rest
 	/// wait for it to be kept.
-	fetching: KeyedLocks<Cid>,
+	fetching: KeyedLocks,
 	cache: BlobCache,
 	/// The package store this was made of ([`of_store`](Self::of_store)),
 	/// told what each read finds the package's files at.
@@ -367,7 +367,7 @@ impl PackageLoader {
 		if let Some(record) = kept() {
 			return record.xok();
 		}
-		let _fetching = self.fetching.lock(scene.cid.clone()).await;
+		let _fetching = self.fetching.lock(scene.cid.as_str()).await;
 		if let Some(record) = kept() {
 			return record.xok();
 		}

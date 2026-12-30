@@ -51,8 +51,8 @@ pub struct PartitionHost {
 	/// The declaration's own partition, whose partition files the others
 	/// are.
 	root: SqliteStore,
-	/// One lock per activated partition, `None` the declaration's own.
-	locks: KeyedLocks<Option<PartitionId>>,
+	/// One lock per activated partition, see [`lock`](Self::lock).
+	locks: KeyedLocks,
 	/// What runs a partition action, set once.
 	handler: PartitionHandlerCell,
 	/// When each partition is next due a [`Wake`].
@@ -227,7 +227,7 @@ impl PartitionHost {
 					);
 				}
 			};
-		let _held = self.locks.lock(id.clone()).await;
+		let _held = self.lock(id.as_ref()).await;
 		match self.tables(id.as_ref()) {
 			Ok(tables) => {
 				let scope = PartitionScope::over(tables, id);
@@ -235,6 +235,12 @@ impl PartitionHost {
 			}
 			Err(err) => TableWire::error_response(err),
 		}
+	}
+
+	/// Hold the partition `id`, `None` the declaration's own, whose key is the
+	/// empty text no [`PartitionId`] is.
+	fn lock(&self, id: Option<&PartitionId>) -> KeyedLockWait {
+		self.locks.lock(id.map_or("", PartitionId::as_str))
 	}
 
 	/// The partition `id` as its actions and its wire see it.
@@ -420,7 +426,7 @@ impl PartitionHost {
 		now: Timestamp,
 	) -> Result {
 		let id = time.id()?;
-		let _held = self.locks.lock(id.clone()).await;
+		let _held = self.lock(id.as_ref()).await;
 		let next =
 			Wake::run_due(self.tables(id.as_ref())?, id, handler, now, |_| {})
 				.await?;
