@@ -31,6 +31,9 @@ pub mod wrangler_ext;
 // a Worker served under a local `wrangler dev`, as its deploy would be
 #[cfg(feature = "cloudflare_block")]
 mod wrangler_dev_serve;
+// what a rollback puts a Worker back to
+#[cfg(feature = "cloudflare_block")]
+mod worker_versions;
 pub use aws_watch::*;
 #[cfg(feature = "fargate_block")]
 pub use build_docker_image::*;
@@ -57,5 +60,7 @@ pub use store_sync::*;
 pub use tofu_apply_action::*;
 pub use tofu_destroy_action::*;
 pub use web_runtime::*;
+#[cfg(feature = "cloudflare_block")]
+pub(crate) use worker_versions::*;
 #[cfg(feature = "cloudflare_block")]
 pub use wrangler_dev_serve::*;

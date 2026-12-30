@@ -170,7 +170,7 @@ async fn serve_release(
 	let result = terra::Project::resolve(caller).await?.apply().await?;
 	info!("{result}");
 	#[cfg(feature = "cloudflare_block")]
-	CloudflareWorkerDeployAction::redeploy(cx).await?;
+	CloudflareWorkerDeployAction::restore(cx, &target).await?;
 	#[cfg(feature = "lightsail_block")]
 	if caller
 		.with_state::<(StackQuery, Query<&LightsailBlock>), _>(
@@ -186,6 +186,10 @@ async fn serve_release(
 	}
 	target.xok()
 }
+
+/// What moving a stage between releases leaves, the last line of its report.
+const NOT_MOVED: &str = "Left as they are: a box's configuration, cron \
+	triggers, custom domains and published records, lexicons among them.\n";
 
 /// Validate the stack configuration.
 #[action(exchange)]
@@ -300,8 +304,14 @@ pub async fn RollState(
 /// Roll the stage back to an older release: `latest` in its package store
 /// moved to the release `count` plain versions before the one it serves,
 /// then the stack re-applied so every compute boots it, and a box rolled
-/// onto it ([`LightsailRelease`]). Nothing is deleted, so a rollforward
-/// returns.
+/// onto it ([`LightsailRelease`]). A Worker goes back to the version that
+/// served the release, not to a build of this checkout. Nothing is deleted, so
+/// a rollforward returns.
+///
+/// It moves what runs, never what a deploy left elsewhere: the stack is
+/// applied as this checkout declares it, so a box keeps its present
+/// configuration, a Worker its present cron triggers and custom domains, and
+/// every record already published, ie a lexicon, stays as it is.
 #[action(exchange)]
 #[derive(Component)]
 pub async fn Rollback(
@@ -319,7 +329,7 @@ pub async fn Rollback(
 		})
 	})
 	.await?;
-	format!("Rolled back to {}\n", target.describe()).xok()
+	format!("Rolled back to {}\n{NOT_MOVED}", target.describe()).xok()
 }
 
 /// Roll the stage forward to the newest release its package store holds,
@@ -329,7 +339,7 @@ pub async fn Rollback(
 pub async fn Rollforward(cx: ActionContext<Request>) -> Result<String> {
 	let target =
 		serve_release(&cx, |releases, _| (releases.len() - 1).xok()).await?;
-	format!("Rolled forward to {}\n", target.describe()).xok()
+	format!("Rolled forward to {}\n{NOT_MOVED}", target.describe()).xok()
 }
 
 #[cfg(test)]

@@ -44,9 +44,11 @@ impl R2LocalStore {
 	/// The explorer api's path on a dev server.
 	pub const API: &'static str = "/cdn-cgi/local/explorer/api";
 
-	/// A file is taken whole up to 100 MiB, the largest body a Worker's own
-	/// request takes.
-	const FILES: WholeFiles = WholeFiles::up_to(100 * 1024 * 1024);
+	/// The longest file the explorer api takes, 100 MiB, the largest body a
+	/// Worker's own request takes.
+	pub const MAX_FILE: u64 = 100 * 1024 * 1024;
+
+	const FILES: WholeFiles = WholeFiles::up_to(Self::MAX_FILE);
 
 	/// The bucket `bucket` of the dev server at `origin`.
 	pub fn new(origin: Url, bucket: impl Into<SmolStr>) -> Self {

@@ -250,15 +250,16 @@ impl CloudflareDeployCredential {
 			return CredentialStatus::not_needed().xok();
 		};
 		let now = Timestamp::now();
-		let grants =
-			self.grants(&lowered, &Self::bucket_names(caller).await?)?;
+		let buckets = Self::bucket_tokens(caller).await?;
+		let grants = self.grants(&lowered, &buckets)?;
 		let held = DeployCredential::sealed(caller, Self::RECORD).await;
+		let rendered = |line: &str| !buckets.keeps(line);
 		let mut status = CredentialStatus::compare(
 			self.id(),
 			Self::RECORD,
 			&grants,
 			held.as_ref(),
-			None,
+			Some(&rendered),
 		);
 		match held.map(|held| held.record.expiry(now)) {
 			Some(SecretExpiry::Expired { expiry }) => {
@@ -288,7 +289,7 @@ impl CloudflareDeployCredential {
 	fn grants(
 		&self,
 		lowered: &CloudflareDeployToken,
-		buckets: &[String],
+		buckets: &BucketTokens,
 	) -> Result<Vec<String>> {
 		let terms = self.terms(Timestamp::now())?;
 		let mut grants = lowered.grant_lines();
@@ -302,8 +303,9 @@ impl CloudflareDeployCredential {
 		});
 		grants.extend(
 			buckets
+				.names
 				.iter()
-				.map(|bucket| format!("bucket token: {bucket}")),
+				.map(|bucket| format!("{}{bucket}", BucketTokens::LINE)),
 		);
 		grants.sort();
 		grants.xok()
@@ -341,8 +343,12 @@ impl CloudflareDeployCredential {
 		let steps =
 			MintSteps::new(&account, &self.mint_token, ask.relay.clone());
 		let entry = DeployCredential::entry(caller).await?;
-		let grants =
-			self.grants(&lowered, &Self::bucket_names(caller).await?)?;
+		let buckets = Self::bucket_tokens(caller).await?;
+		let held = DeployCredential::sealed(caller, Self::RECORD).await;
+		let grants = buckets.with_kept(
+			DeployCredential::held_grants(held.as_ref()),
+			self.grants(&lowered, &buckets)?,
+		);
 		let (line, mint) = Self::converge(
 			caller, &entry, &lowered, &terms, &steps, ask.roll, &grants,
 		)
@@ -950,23 +956,28 @@ impl CloudflareDeployCredential {
 		Vec::new().xok()
 	}
 
-	/// The name of each declared bucket's own token, which the grants list so
-	/// a bucket declared since the last converge makes the credential stale.
+	/// The name of each declared bucket's own token at the stage launched,
+	/// which the grants list so a bucket declared since the last converge makes
+	/// the credential stale.
 	#[cfg(feature = "cloudflare_dns")]
-	async fn bucket_names(caller: &AsyncEntity) -> Result<Vec<String>> {
-		caller
+	async fn bucket_tokens(caller: &AsyncEntity) -> Result<BucketTokens> {
+		let mut tokens = BucketTokens::default();
+		for (block, stack, _) in caller
 			.with_world(|world, _| Self::declared_buckets(world))
 			.await??
-			.into_iter()
-			.map(|(block, stack, _)| block.token_name(&stack))
-			.collect::<Vec<_>>()
-			.xok()
+		{
+			tokens.names.push(block.token_name(&stack));
+			tokens
+				.stacks
+				.insert((stack.name().clone(), stack.stage().clone()));
+		}
+		tokens.xok()
 	}
 
 	/// A launch built without the Cloudflare bindings declares no bucket.
 	#[cfg(not(feature = "cloudflare_dns"))]
-	async fn bucket_names(_caller: &AsyncEntity) -> Result<Vec<String>> {
-		Vec::new().xok()
+	async fn bucket_tokens(_caller: &AsyncEntity) -> Result<BucketTokens> {
+		BucketTokens::default().xok()
 	}
 
 	/// How a bucket's parked pair rolls: an elevated deploy with `--roll`,
@@ -974,6 +985,57 @@ impl CloudflareDeployCredential {
 	/// SHA-256 of the token value, so neither half survives the other.
 	#[cfg(feature = "cloudflare_dns")]
 	fn bucket_roll() -> SecretRoll { SecretRoll::Elevated }
+}
+
+/// The tokens of the buckets a launch declares, at the one stage it runs.
+#[derive(Debug, Default)]
+struct BucketTokens {
+	/// Each token's name at the account.
+	names: Vec<String>,
+	/// The stack names declaring them, each at the stage it was resolved at.
+	stacks: HashSet<(StackName, StageName)>,
+}
+
+impl BucketTokens {
+	/// What a grant line of a bucket's token opens with, its name following.
+	const LINE: &'static str = "bucket token: ";
+
+	/// Whether a held grant `line` is one a converge keeps without declaring
+	/// it: the token of a bucket of one of these stacks at a stage this launch
+	/// does not run, which it neither mints nor deletes.
+	fn keeps(&self, line: &str) -> bool {
+		let Some(token) = line.strip_prefix(Self::LINE) else {
+			return false;
+		};
+		self.stacks.iter().any(|(name, _)| {
+			token
+				.strip_prefix(name.as_str())
+				.and_then(|rest| rest.strip_prefix("--"))
+				.and_then(|rest| rest.split_once("--"))
+				.and_then(|(stage, _)| StageName::parse(stage).ok())
+				.is_some_and(|stage| {
+					!self.stacks.contains(&(name.clone(), stage))
+				})
+		})
+	}
+
+	/// The grants a converge seals: this launch's `grants`, beside every `held`
+	/// line it [keeps](Self::keeps), as that line was sealed.
+	fn with_kept(
+		&self,
+		held: Vec<SmolStr>,
+		grants: Vec<String>,
+	) -> Vec<String> {
+		let mut sealed = held
+			.into_iter()
+			.filter(|line| self.keeps(line))
+			.map(String::from)
+			.chain(grants)
+			.collect::<Vec<_>>();
+		sealed.sort();
+		sealed.dedup();
+		sealed
+	}
 }
 
 /// How a freshly minted token proves itself before anything relies on it.
@@ -1675,6 +1737,48 @@ mod test {
 			.address(&block.secret_key_secret())
 			.as_str()
 			.xpect_contains("/mail/prod/cold-backups-secret-access-key");
+	}
+
+	/// An elevated dev deploy keeps prod's bucket tokens in the record, so the
+	/// plain prod deploy after it has nothing to elevate for, while a bucket
+	/// no longer declared at the stage it runs is dropped.
+	#[beet_core::test]
+	fn keeps_the_bucket_tokens_of_another_stage() {
+		let tokens = |stage: StageName, labels: &[&str]| super::BucketTokens {
+			names: labels
+				.iter()
+				.map(|label| format!("beet-site--{stage}--{label}-token"))
+				.collect(),
+			stacks: [(stack_name!("beet-site"), stage)].into_iter().collect(),
+		};
+		let line = |name: &str| format!("bucket token: {name}");
+		let held = [
+			"DNS Write".to_string(),
+			line("beet-site--prod--package-token"),
+			line("beet-site--dev--gone-token"),
+			line("beetmania--prod--package-token"),
+		];
+		let sealed = tokens(StageName::DEV, &["package"]).with_kept(
+			held.iter().map(SmolStr::from).collect(),
+			vec!["DNS Write".into(), line("beet-site--dev--package-token")],
+		);
+		sealed.clone().xpect_eq(vec![
+			"DNS Write".to_string(),
+			line("beet-site--dev--package-token"),
+			line("beet-site--prod--package-token"),
+		]);
+		// a plain prod launch after it holds all it needs, and dev's is no line
+		// to drop
+		let prod = tokens(StageName::PROD, &["package"]);
+		sealed
+			.iter()
+			.filter(|line| !prod.keeps(line))
+			.cloned()
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				"DNS Write".to_string(),
+				line("beet-site--prod--package-token"),
+			]);
 	}
 
 	/// A pair R2 has not learned yet is waited for, and one it knows is proven

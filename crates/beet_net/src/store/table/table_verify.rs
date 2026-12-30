@@ -197,6 +197,15 @@ impl TableVerifyReport {
 			.all(|table| table.disagreements.is_empty())
 	}
 
+	/// Every disagreement, beside the table it is in.
+	pub fn disagreements(
+		&self,
+	) -> impl Iterator<Item = (&SmolStr, &RowDisagreement)> {
+		self.tables.iter().flat_map(|table| {
+			table.disagreements.iter().map(|row| (&table.table, row))
+		})
+	}
+
 	/// The rows each side holds across every table, source then
 	/// destination.
 	pub fn rows(&self) -> (usize, usize) {

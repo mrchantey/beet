@@ -128,6 +128,32 @@ impl ChildHandle {
 		OK
 	}
 
+	/// Ask the child to stop (`SIGTERM`), so a wrapper-script cli passes it on
+	/// to its real process, and [`kill`](Self::kill) it where it has not exited
+	/// within `grace`: for a child left in this process's group, where a
+	/// terminal's Ctrl+C reaches it too.
+	///
+	/// ## Errors
+	/// Errors where its status is not known, or it cannot be killed.
+	#[cfg(unix)]
+	pub async fn terminate(&mut self, grace: Duration) -> Result {
+		if self.try_status()?.is_some() {
+			return OK;
+		}
+		// one gone since is reaped below
+		// SAFETY: takes a process id, held by the child until it is reaped, and
+		// a signal
+		unsafe { libc::kill(self.id() as libc::pid_t, libc::SIGTERM) };
+		let start = Instant::now();
+		while self.try_status()?.is_none() {
+			if start.elapsed() > grace {
+				return self.kill();
+			}
+			time_ext::sleep_millis(50).await;
+		}
+		OK
+	}
+
 	/// The child's process id.
 	pub fn id(&self) -> u32 { self.inner.id() }
 
@@ -855,6 +881,42 @@ mod test {
 		holder.kill().unwrap();
 		holder.wait().unwrap();
 		until_ended(job).await;
+	}
+
+	/// A child asked to stop ends in its own way, and one that will not is
+	/// killed.
+	#[cfg(target_os = "linux")]
+	#[crate::test]
+	async fn terminates_or_kills() {
+		for (on_term, grace, code) in [
+			("exit 3", Duration::from_secs(60), 3),
+			("", Duration::from_millis(100), 128 + libc::SIGKILL),
+		] {
+			let dir = TempDir::new().unwrap();
+			let ready = dir.path().join("ready");
+			let mut child = ChildProcess::new("sh")
+				.with_args([
+					"-c",
+					&format!(
+						"trap '{on_term}' TERM; echo > {ready}; \
+						 while :; do sleep 0.05; done"
+					),
+				])
+				.spawn()
+				.unwrap();
+			poll_ext::poll_async(async || {
+				match fs_ext::exists(&ready)? {
+					true => ControlFlow::Break(()),
+					false => ControlFlow::Continue(()),
+				}
+				.xok()
+			})
+			.await
+			.unwrap();
+			child.terminate(grace).await.unwrap();
+			process_ext::exit_code(child.status().await.unwrap())
+				.xpect_eq(code);
+		}
 	}
 
 	/// A failed process reports its own argv, which is how a reader knows what

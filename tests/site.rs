@@ -516,14 +516,10 @@ mod browser_only {
 		let mut host = browser().await;
 		host.load(COLOR_SCHEMES).await;
 		host.wait_for("Applies to").await;
-		// the page loads no color library, though its runtime reads the
-		// package's copy as a file
+		// the page loads no color library
 		host.requested()
 			.iter()
-			.any(|url| {
-				url.contains("material-color-utilities")
-					&& !url.contains("/package/")
-			})
+			.any(|url| url.contains("material-color-utilities"))
 			.xpect_false();
 		let (published, published_stem) =
 			(root_tone(&host, &variable).await, logo_stem(&host).await);

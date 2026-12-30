@@ -384,7 +384,9 @@ async fn write_r2_secrets_file(
 /// Compile the wasm Worker and publish its artifacts to [`WORKER_BUILD_DIR`]
 /// without deploying, making the artifacts (and the wasm size) visible before
 /// an upload. `deploy` and `bench` run the same build themselves rather than
-/// reuse this one's output, so an upload never ships a stale Worker.
+/// reuse this one's output, so an upload never ships a stale Worker, and one
+/// after this finds it all built. Declare it before an apply that may replace
+/// a box, whose new one is dark until the release after the upload.
 #[action]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -438,7 +440,9 @@ impl WorkerArtifacts {
 	/// [`WORKER_BUILD_DIR`]. worker-build emits `index.js` + `index_bg.wasm`
 	/// under `<crate>/build/`; its own optimizer is skipped, since whatever
 	/// flags its package metadata sets it adds `--debuginfo`, which keeps
-	/// every function name.
+	/// every function name. A build that compiled to what was optimized last,
+	/// ie a deploy's after a [`CloudflareWorkerBuildAction`], is not optimized
+	/// again.
 	pub(crate) async fn build(block: &CloudflareWorkerBlock) -> Result<Self> {
 		let checkout = block.checkout();
 		let cli_dir = checkout.join("crates/beet-cli");
@@ -468,14 +472,34 @@ impl WorkerArtifacts {
 		let build_dir = cli_dir.join("build");
 		let wasm = build_dir.join("index_bg.wasm");
 		let optimized = build_dir.join("index_bg.opt.wasm");
-		Self::optimize(&Self::wasm_opt()?, &wasm, &optimized)
-			.run_async()
-			.await?;
-		fs_ext::rename(&optimized, &wasm)?;
+		let out_dir = AbsPath::new_workspace_rel(WORKER_BUILD_DIR)?;
+		// what the published wasm was optimized from, and how
+		let source_file = out_dir.join("index_bg.source");
+		let source = format!(
+			"{} {}",
+			Cid::raw(&fs_ext::read(&wasm)?),
+			Self::WASM_OPT_ARGS.join(" ")
+		);
+		let published = out_dir.join("index_bg.wasm");
+		let is_optimized = fs_ext::exists(&published)?
+			&& fs_ext::read_to_string(&source_file)
+				.is_ok_and(|held| held == source);
+		match is_optimized {
+			true => {
+				fs_ext::copy(&published, &wasm)?;
+			}
+			false => {
+				// gone until the wasm it names is published whole
+				fs_ext::remove(&source_file).ok();
+				Self::optimize(&Self::wasm_opt()?, &wasm, &optimized)
+					.run_async()
+					.await?;
+				fs_ext::rename(&optimized, &wasm)?;
+			}
+		}
 		// the `worker/shim.mjs` worker-build also writes is a backwards-compat
 		// re-export of `index.js`, so these three files are the whole
 		// deployable set
-		let out_dir = AbsPath::new_workspace_rel(WORKER_BUILD_DIR)?;
 		let mut artifacts = Self {
 			js_size: 0,
 			wasm_size: 0,
@@ -488,6 +512,7 @@ impl WorkerArtifacts {
 				_ => {}
 			}
 		}
+		fs_ext::write(source_file, source)?;
 		artifacts.xok()
 	}
 
@@ -616,28 +641,62 @@ pub async fn CloudflareWorkerDeployAction(
 }
 
 impl CloudflareWorkerDeployAction {
-	/// Moves the Worker of the stack `cx` runs in onto the release its
-	/// package store serves now, ie after a `rollback`, through the stack's
-	/// own `<CloudflareWorkerDeployAction/>`, so the move needs nothing of
-	/// the deploy token a deploy does not. `false` for a stack declaring no
-	/// Worker.
+	/// Moves the Worker of the stack `cx` runs in onto `release`, the one its
+	/// package store serves now, ie after a `rollback`: the version that
+	/// served it put back whole, code and vars and secrets
+	/// ([`WorkerVersions::restore`]), so an older release is not run by newer
+	/// code. Where Cloudflare holds none or refuses it, ie for a secret
+	/// changed since, the stack's own `<CloudflareWorkerDeployAction/>` builds
+	/// one from the checkout instead, and says so. Both go through that step's
+	/// access, so the move needs nothing of the deploy token a deploy does
+	/// not. Nothing for a stack declaring no Worker.
 	///
 	/// ## Errors
 	/// Errors for a stack declaring a Worker but no deploy step for it, and
 	/// as the deploy does.
-	pub(crate) async fn redeploy(cx: &ActionContext<Request>) -> Result<bool> {
+	pub(crate) async fn restore(
+		cx: &ActionContext<Request>,
+		release: &ServedRelease,
+	) -> Result {
 		let Some(deploy) = Self::declared_step(&cx.caller).await? else {
-			return false.xok();
+			return OK;
 		};
-		cx.caller
-			.world()
-			.entity(deploy)
+		let deploy = cx.caller.world().entity(deploy);
+		let access = CloudflareAccess::resolve(&deploy).await?;
+		let name = WorkerProject::worker_name(cx).await?;
+		let versions = WorkerVersions::new(
+			&cloudflare_account(cx).await?,
+			&name,
+			access.token()?,
+		);
+		let why = match versions.restore(&release.record().cid).await {
+			Ok(Some(version)) => {
+				info!(
+					"the worker `{name}` is back on version {version}, which \
+					 served {}",
+					release.describe()
+				);
+				return OK;
+			}
+			Ok(None) => "Cloudflare holds no version that served it".into(),
+			Err(err) => match err
+				.downcast_ref::<cloudflare_api_ext::CloudflareApiError>()
+			{
+				Some(refused) => refused.to_string(),
+				None => return Err(err),
+			},
+		};
+		warn!(
+			"building the worker `{name}` from this checkout to serve {}: {why}",
+			release.describe()
+		);
+		deploy
 			.call::<Request, Outcome<Request, Response>>(Request::from_parts(
 				cx.input.parts().clone(),
 				default(),
 			))
 			.await?;
-		true.xok()
+		OK
 	}
 
 	/// The deploy step of the Worker the stack `caller` runs in declares,

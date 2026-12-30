@@ -48,6 +48,8 @@ BEET_STAGE=<stage> BEET_BASE_URL=<BASE_URL> cargo test --test site_browser \
   --features router,json,testing,webdriver -- --include-ignored
 ```
 
+On a deployed stage, load `/docs/design/logo` until its pictures are drawn, then run the test: it measures a warm site. A new release's files are not at the edge yet, and the first load of a page whose pictures the browser draws can outlast the 30 s the test allows (about 35 s with nothing cached on 2026-12-30, two releases alike). Time that first load by itself and record it as the cold one. A load begun as the Worker switches may still be answered by the release before, so match the `build=` of the page's `main.js` to the new release's before calling a time its own. A case that fails on a cold page is run once more warm before the release is blamed.
+
 Use `cargo-queue` for the test when available. Confirm the case actually ran: it skips when `BEET_BASE_URL` is unset. On local, rebuild with `just build-wasm-site` before testing. [`tests/site_browser.rs`](../../../tests/site_browser.rs) is the source of truth for live counter clicks, link navigation, asset responses, stage-specific docs visibility, desktop layout, and mobile overflow. Do not ignore client errors or failed subresources. Extend the test rather than adding an ad hoc duplicate.
 
 ## c. Screenshots

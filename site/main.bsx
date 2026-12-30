@@ -267,8 +267,8 @@ a reason. `--fix` deletes the strays rather than reporting them. The audit is
 run from the `atproto` build too, so the handle records count as declared.
 
 `beetmania.beet.org` is delegated whole to `examples/beetmania`, whose own entry
-declares and deploys every record under it (its hostname, its certificate's
-validation records, its `_atproto` handle), and with it the handle record of
+declares and deploys every record under it (its hostname, its `_atproto`
+handle), and with it the handle record of
 its contributor, `beetlover.beet.org`. The allowlist names the subdomain rather
 than its records, so the example adds a record without this entry restating
 it, and the audit never loads another entry's tree to learn what it holds. The
@@ -785,6 +785,10 @@ binary serves the records and the comments (`atproto`).
 				<!-- compiled into `site/.beet/pds/`, released, and published
 				     into the package store as the release the stage serves -->
 				<PackagePush package="site"/>
+				<!-- the Worker compiled before the apply, which may replace the
+				     box: a new box is dark until its release, minutes the
+				     build would otherwise be part of -->
+				<CloudflareWorkerBuildAction/>
 				<!-- the apply removes any record a custom domain now takes,
 				     then the Worker uploads with the release in its `vars`,
 				     ahead of the box, which reads its tables through it -->
@@ -814,6 +818,7 @@ binary serves the records and the comments (`atproto`).
 				<StoreSync src="fs:assets" dest="fs:site/assets" filter={include:["extra/robot-eyes/**", "databases/country.mmdb"]}/>
 				<Derive/>
 				<PackagePush package="site"/>
+				<CloudflareWorkerBuildAction/>
 				<TofuApply/>
 				<CloudflareWorkerDeployAction/>
 				<LightsailRelease/>
@@ -954,7 +959,7 @@ binary serves the records and the comments (`atproto`).
 			{name:"beetmania.beet.org", record_type:"",
 				reason:"beetmania's hostname, declared and audited by examples/beetmania"},
 			{name:"*.beetmania.beet.org", record_type:"",
-				reason:"beetmania's handle record, its rehearsal lexicon records and certificate validation records, declared and audited by examples/beetmania"},
+				reason:"beetmania's handle record and its rehearsal lexicon records, declared and audited by examples/beetmania"},
 			{name:"_atproto.beetlover.beet.org", record_type:"TXT",
 				reason:"the handle of beetmania's contributor account, declared and audited by examples/beetmania"},
 		]/>

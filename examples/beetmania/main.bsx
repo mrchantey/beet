@@ -348,8 +348,8 @@ judge or delete.
 		</Stack>
 	</Route>
 	<!-- the audit of the names this entry owns in the `beet.org` zone: its
-	     hostname, everything beneath it (the handle record, the certificate's
-	     validation records) and its contributor's handle record -->
+	     hostname, everything beneath it (its handle record) and its
+	     contributor's handle record -->
 	<Route path="audit" {ExchangeSequence}>
 		<ZoneAudit scope="Zone" names=["beetmania.beet.org", "*.beetmania.beet.org", "_atproto.beetlover.beet.org"]/>
 	</Route>
