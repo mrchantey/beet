@@ -163,8 +163,9 @@ pub async fn Publish(
 /// Deletes a package's releases older than its newest `--keep`, and the
 /// scene records nothing names any more, so the blobs only they held are
 /// freed ([`PackageReleaser::prune`]). `latest` always stays, and a version
-/// deleted is gone for whoever pinned it, so it lists what would go and
-/// deletes nothing until told `--yes`:
+/// deleted is gone for whoever pinned it, and for a browser that visited while
+/// it was served and may ask for its runtime again ([`ServeRuntimes`]). So it
+/// lists what would go and deletes nothing until told `--yes`:
 ///
 /// ```sh
 /// beet prune site --keep=5

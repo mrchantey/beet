@@ -504,6 +504,77 @@ impl PackageLoader {
 		(named, body).xok()
 	}
 
+	/// Every release of `package` in `repo` with no prerelease, oldest first,
+	/// `latest` left out, each by the version its rkey names, so one whose
+	/// body no longer reads is still listed.
+	///
+	/// ## Errors
+	/// Errors when the repo cannot be listed or an rkey names no version.
+	pub async fn releases(
+		repo: &Pds,
+		package: &PackageName,
+	) -> Result<Vec<RecordEntry>> {
+		let prefix = format!("{package}:");
+		let mut releases =
+			repo.list_records(&ReleaseRecord::COLLECTION)
+				.await?
+				.into_iter()
+				.filter(|entry| {
+					entry.uri.rkey().as_str().strip_prefix(&prefix).is_some_and(
+						|version| version != PackageVariant::LATEST,
+					)
+				})
+				.map(|entry| (Self::version_of(&entry)?, entry).xok())
+				.collect::<Result<Vec<_>>>()?
+				.into_iter()
+				.filter(|(version, _)| !version.is_prerelease())
+				.collect::<Vec<_>>();
+		releases.sort_by(|(a, _), (b, _)| a.cmp(b));
+		releases
+			.into_iter()
+			.map(|(_, entry)| entry)
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// The version the rkey of a release names, `<package>:<version>`.
+	///
+	/// ## Errors
+	/// Errors when it names none.
+	pub fn version_of(entry: &RecordEntry) -> Result<Version> {
+		let rkey = entry.uri.rkey().as_str();
+		let version = rkey.split_once(':').map_or(rkey, |(_, version)| version);
+		Version::parse(version).map_err(|err| bevyhow!("{}: {err}", entry.uri))
+	}
+
+	/// Whether a release of `package` this repo still holds shipped the content
+	/// `cid` at `path`, the newest asked first.
+	///
+	/// ## Errors
+	/// Errors when the repo cannot be listed or a release does not read.
+	pub async fn released_file(
+		&self,
+		package: &PackageName,
+		path: &FwdPath,
+		cid: &Cid,
+	) -> Result<bool> {
+		for entry in Self::releases(&self.pds, package).await?.into_iter().rev()
+		{
+			let root = EntityBodyRecord::try_from(entry.value)?
+				.try_get::<RootFolder>()?
+				.map(|root| root.0);
+			if self
+				.folders
+				.file(root.as_ref(), path)
+				.await?
+				.is_some_and(|file| file.blob.cid == *cid)
+			{
+				return true.xok();
+			}
+		}
+		false.xok()
+	}
+
 	/// The blob `cid`, `path` the file it is of for an error, from the cache
 	/// or else fetched and kept.
 	pub(crate) async fn blob(

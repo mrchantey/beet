@@ -98,6 +98,30 @@ impl BlobRead {
 			.xsome()
 			.xok()
 	}
+
+	/// This read of a blob a repo holds, answered as `media_type`: a range of
+	/// one kept in a store, the whole of one that only passes through.
+	pub fn respond_blob(
+		self,
+		content: BlobContent,
+		media_type: MediaType,
+	) -> Response {
+		let response = Response::ok().with_content_type(media_type);
+		match content {
+			BlobContent::File(source) if self.head => response
+				.with_range(None)
+				.with_header("content-length", &source.size().to_string()),
+			_ if self.head => response,
+			BlobContent::File(source) => {
+				let source = source.with_part_size(Self::PART_SIZE);
+				let size = source.size();
+				response.with_range_of(self.range, size, |part| {
+					source.into_range_body(part)
+				})
+			}
+			BlobContent::Body(body) => response.with_body(body),
+		}
+	}
 }
 
 /// Serves a single path from a [`BlobStore`] using static-host conventions:

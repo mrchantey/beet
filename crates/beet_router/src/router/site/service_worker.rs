@@ -29,7 +29,7 @@ use beet_net::prelude::*;
 /// `Service-Worker-Allowed: /` so its scope is every page. The script is
 /// the launch the worker runs, its build and the marks of the rows only a world
 /// shows, its replica's and its user's records', around the script that routes each navigation
-/// (`service_worker.js`). It names its build's glue and wasm by the cid its
+/// (`service_worker.js`). It names its build's glue and wasm each by the cid its
 /// package record holds, so the script changes with every build and the browser, which
 /// checks the script on each navigation, installs the new worker, which
 /// claims its pages once active.
@@ -91,8 +91,8 @@ impl ServiceWorker {
 			.join(&FwdPath::from_canonical(file))
 	}
 
-	/// Answer the script, naming its build by the cid `files`, its package's,
-	/// hold for its wasm, the worker booting the release `repo` holds where
+	/// Answer the script, naming its build's glue and wasm by the cids `files`,
+	/// its package's, hold for them, the worker booting the release `repo` holds where
 	/// the server booted from records. Never cached, since the browser checks
 	/// it on every navigation. A package holding no build answers a `404`
 	/// naming the verb that builds one.
@@ -101,21 +101,24 @@ impl ServiceWorker {
 		files: &FileIndex,
 		repo: Option<&PackageRepo>,
 	) -> Result<Response> {
-		let wasm = self.file(Platform::WASM);
-		let digest = files
-			.blob(&wasm)
-			.map(|blob| blob.cid.clone())
-			.ok_or_else(|| {
-				HttpError::new(
-					StatusCode::NOT_FOUND,
-					format!(
-						"no service worker build at `{wasm}`: `beet \
-						 build-runtimes` builds it, then compile again"
-					),
-				)
-			})?;
+		let build = |file: &'static str| {
+			let path = self.file(file);
+			files
+				.blob(&path)
+				.map(|blob| format!("/{path}?build={}", blob.cid))
+				.ok_or_else(|| {
+					HttpError::new(
+						StatusCode::NOT_FOUND,
+						format!(
+							"no service worker build at `{path}`: `beet \
+							 build-runtimes` builds it, then compile again"
+						),
+					)
+				})
+		};
+		let (glue, wasm) = (build(Platform::JS)?, build(Platform::WASM)?);
 		Response::ok_body(
-			self.script(BootstrapConfig::get(), repo, digest.as_str())?,
+			self.script(BootstrapConfig::get(), repo, &glue, &wasm)?,
 			MediaType::Javascript,
 		)
 		// the browser checks the script itself on every navigation
@@ -142,8 +145,8 @@ impl ServiceWorker {
 			.xok()
 	}
 
-	/// The worker's script: its build's glue imported and its launch, in
-	/// `server`'s stage, its wasm and its marks set, and
+	/// The worker's script: its build's `glue` imported and its launch, in
+	/// `server`'s stage, its `wasm` and its marks set, each a url, and
 	/// [`IndexedDbProtocol::script`], before `service_worker.js`. A `server`
 	/// booted from records launches the worker on the release `repo` holds,
 	/// by record through `package`, as a page's `<Wasm>` boots its tab, since
@@ -152,7 +155,8 @@ impl ServiceWorker {
 		&self,
 		server: &BootstrapConfig,
 		repo: Option<&PackageRepo>,
-		digest: &str,
+		glue: &str,
+		wasm: &str,
 	) -> Result<String> {
 		let launch = match (repo, &self.package) {
 			(Some(repo), Some(url)) => repo.launch_at(url, server)?,
@@ -167,8 +171,6 @@ impl ServiceWorker {
 			},
 		}
 		.to_script("")?;
-		let glue = format!("/{}?build={digest}", self.file(Platform::JS));
-		let wasm = format!("/{}?build={digest}", self.file(Platform::WASM));
 		let marks = self
 			.marks()?
 			.iter()
@@ -257,7 +259,7 @@ mod test {
 	}
 
 	/// The script imports its build's glue and boots its wasm, each named by
-	/// the cid its package record holds for the wasm, with the launch and the marks of the edited state the
+	/// the cid its package record holds for it, with the launch and the marks of the edited state the
 	/// worker reads, never cached and scoped to every page; the files it
 	/// names are cached for good.
 	#[beet_core::test]
@@ -267,6 +269,7 @@ mod test {
 			("runtime/beet-sw/browser/main.js", "export default 1"),
 		])
 		.await;
+		let glue = Cid::raw(b"export default 1");
 		let digest = Cid::raw(b"wasm bytes");
 		let response = world
 			.entity_mut(router)
@@ -282,7 +285,7 @@ mod test {
 			.unwrap_str()
 			.await
 			.xpect_contains(&format!(
-				"import init, {{ respond }} from \"/runtime/beet-sw/browser/main.js?build={digest}\""
+				"import init, {{ respond }} from \"/runtime/beet-sw/browser/main.js?build={glue}\""
 			))
 			.xpect_contains(&format!(
 				"const WASM = \"/runtime/beet-sw/browser/main.wasm?build={digest}\""
@@ -326,7 +329,8 @@ mod test {
 				..default()
 			},
 			None,
-			"digest",
+			"/main.js",
+			"/main.wasm",
 		)
 		.unwrap()
 		.xpect_contains(
@@ -362,7 +366,8 @@ mod test {
 				..default()
 			},
 			Some(&repo),
-			"digest",
+			"/main.js",
+			"/main.wasm",
 		)
 		.unwrap()
 		.xpect_contains(&format!(

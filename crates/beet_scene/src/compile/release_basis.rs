@@ -62,7 +62,7 @@ impl ReleaseBasis {
 		let Some((newest_repo, entry)) = newest else {
 			return Self::First.xok();
 		};
-		let newest = PackageReleaser::version_of(entry)?;
+		let newest = PackageLoader::version_of(entry)?;
 		let before = match EntityBodyRecord::try_from(entry.value.clone()) {
 			Ok(before) => Self::released(newest_repo, before).await?,
 			Err(why) => Err(why),

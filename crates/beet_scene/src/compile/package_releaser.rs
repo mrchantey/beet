@@ -217,60 +217,16 @@ impl PackageReleaser {
 	) -> Result<Option<(Pds, RecordEntry)>> {
 		let mut newest = None::<(Version, Pds, RecordEntry)>;
 		for repo in [space.clone(), self.public()?] {
-			if let Some(entry) = Self::releases(&repo, package).await?.pop() {
-				let version = Self::version_of(&entry)?;
+			if let Some(entry) =
+				PackageLoader::releases(&repo, package).await?.pop()
+			{
+				let version = PackageLoader::version_of(&entry)?;
 				if newest.as_ref().is_none_or(|(found, ..)| version > *found) {
 					newest = Some((version, repo, entry));
 				}
 			}
 		}
 		newest.map(|(_, repo, entry)| (repo, entry)).xok()
-	}
-
-	/// Every release of `package` in `repo` with no prerelease, oldest first,
-	/// `latest` left out, each by the version its rkey names, so one whose
-	/// body no longer reads is still listed.
-	///
-	/// ## Errors
-	/// Errors when the repo cannot be listed or an rkey names no version.
-	pub async fn releases(
-		repo: &Pds,
-		package: &PackageName,
-	) -> Result<Vec<RecordEntry>> {
-		let prefix = format!("{package}:");
-		let mut releases = repo
-			.list_records(&ReleaseRecord::COLLECTION)
-			.await?
-			.into_iter()
-			.filter(|entry| {
-				entry
-					.uri
-					.rkey()
-					.as_str()
-					.strip_prefix(&prefix)
-					.is_some_and(|version| version != Self::LATEST)
-			})
-			.map(|entry| (Self::version_of(&entry)?, entry).xok())
-			.collect::<Result<Vec<_>>>()?
-			.into_iter()
-			.filter(|(version, _)| !version.is_prerelease())
-			.collect::<Vec<_>>();
-		releases.sort_by(|(a, _), (b, _)| a.cmp(b));
-		releases
-			.into_iter()
-			.map(|(_, entry)| entry)
-			.collect::<Vec<_>>()
-			.xok()
-	}
-
-	/// The version the rkey of a release names, `<package>:<version>`.
-	///
-	/// ## Errors
-	/// Errors when it names none.
-	pub fn version_of(entry: &RecordEntry) -> Result<Version> {
-		let rkey = entry.uri.rkey().as_str();
-		let version = rkey.split_once(':').map_or(rkey, |(_, version)| version);
-		Version::parse(version).map_err(|err| bevyhow!("{}: {err}", entry.uri))
 	}
 
 	/// The package record `package_record` in the account's own repo of the
@@ -565,7 +521,8 @@ impl PackageReleaser {
 					.await?;
 			let body = EntityBodyRecord::try_from(entry.value.clone())?;
 			let package = body.get::<Package>()?;
-			let newest = Self::releases(&public, &package.name).await?.pop();
+			let newest =
+				PackageLoader::releases(&public, &package.name).await?.pop();
 			self.assert_evolves(&body, newest.as_ref()).await?;
 
 			// path dependencies first, so nothing published depends on a
@@ -728,7 +685,7 @@ impl PackageReleaser {
 				)
 				.await?
 				.map(|entry| entry.cid);
-			let mut releases = Self::releases(repo, package).await?;
+			let mut releases = PackageLoader::releases(repo, package).await?;
 			releases.truncate(releases.len().saturating_sub(keep));
 			releases.retain(|entry| Some(&entry.cid) != latest.as_ref());
 			let removed = releases
@@ -1494,7 +1451,7 @@ mod test {
 					.unwrap();
 			}
 			let releases = async || {
-				PackageReleaser::releases(
+				PackageLoader::releases(
 					&space(&source, "todos"),
 					&PackageName::parse("todos").unwrap(),
 				)
@@ -2102,7 +2059,7 @@ mod test {
 		}
 		let name = PackageName::parse("todos").unwrap();
 		let versions = async |repo: Pds| {
-			PackageReleaser::releases(&repo, &name)
+			PackageLoader::releases(&repo, &name)
 				.await
 				.unwrap()
 				.iter()

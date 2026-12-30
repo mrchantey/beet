@@ -145,7 +145,7 @@ impl ServedRelease {
 	/// Errors when the store cannot be listed.
 	pub async fn releases(&self) -> Result<Vec<Self>> {
 		let entries =
-			PackageReleaser::releases(&self.reach.repo(), &self.package.name)
+			PackageLoader::releases(&self.reach.repo(), &self.package.name)
 				.await?;
 		async_ext::try_join_all_bounded(
 			BlobStore::GET_ALL_CONCURRENCY,

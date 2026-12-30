@@ -10,8 +10,12 @@
 // one bit and routes.
 
 let booted;
-/** Instantiate the build once per worker. */
-const boot = () => (booted ??= init({ module_or_path: WASM }));
+/** Instantiate the build once per worker, one that failed tried again. */
+const boot = () =>
+	(booted ??= init({ module_or_path: WASM }).catch((err) => {
+		booted = undefined;
+		throw err;
+	}));
 
 let marked;
 /**
@@ -90,7 +94,8 @@ self.addEventListener("fetch", (ev) => {
  * A navigation: a first visitor's from the network, the world warming behind
  * it where a page visited is to serve offline; a returning editor's, or any the
  * network cannot answer, from the world, which passes what it does not serve
- * back to the network.
+ * back to the network, as a world that cannot boot or answer does: a page
+ * without this browser's rows over none at all.
  */
 async function answer(ev) {
 	const request = ev.request;
@@ -112,6 +117,12 @@ async function answer(ev) {
 			// unreachable: the world answers from what this browser holds
 		}
 	}
-	await boot();
-	return (await respond(request, false)) ?? (await ev.preloadResponse) ?? fetch(request);
+	try {
+		await boot();
+		const response = await respond(request, false);
+		if (response) return response;
+	} catch (err) {
+		console.warn("beet service worker:", err);
+	}
+	return (await ev.preloadResponse) ?? fetch(request);
 }
