@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_scene::prelude::*;
 
 /// The hidden control recording each page load, mounted once in a site's
 /// layout so it is on every content page: a `<beet-visit>` that sends one
@@ -27,9 +28,9 @@ use beet_net::prelude::*;
 /// Browser only, the element rendering nothing elsewhere: a live terminal
 /// surface exchanges the same change in world for each page it opens or
 /// navigates to, never for a move through history or a reload, where its
-/// router serves its records. A render that is not a page load (an export,
-/// `beet check`, a scoped render, a preview) records nothing, nor does
-/// reading the count.
+/// router serves its records and its package declares the visit count. A
+/// render that is not a page load (an export, `beet check`, a scoped render,
+/// a preview) records nothing, nor does reading the count.
 ///
 /// This counts loads, deliberately replayable by loading again: it is a
 /// public hit counter, not a count of people, and fingerprints nobody.
@@ -83,27 +84,34 @@ impl VisitRecorder {
 
 	/// Record the page load of `url` on a live terminal surface, by
 	/// exchanging in world the change a browser sends, where `router`
-	/// serves its records.
+	/// serves its records and its package keeps a visit count among them.
 	async fn record_in_world(router: AsyncEntity, url: Url) -> Result {
-		let serves = match LivePage::find_route(
+		let Some(node) = LivePage::find_route(
 			&router,
 			Url::coerce(Self::action().as_str()).path().clone(),
 		)
 		.await?
-		{
-			Some(node) => {
-				router
-					.world()
-					.with(move |world: &mut World| {
-						world.get_entity(node.entity).is_ok_and(|entity| {
-							entity.contains::<RecordsRoute>()
-						})
-					})
-					.await
-			}
-			None => false,
+		else {
+			return Ok(());
 		};
+		let serves = router
+			.world()
+			.with(move |world: &mut World| {
+				world
+					.get_entity(node.entity)
+					.is_ok_and(|entity| entity.contains::<RecordsRoute>())
+			})
+			.await;
 		if !serves {
+			return Ok(());
+		}
+		let route = router.world().entity(node.entity);
+		let keeps = PackageCollections::of(&route)
+			.await?
+			.collections
+			.get(&VisitCount::COLLECTION)
+			.is_some_and(CollectionDecl::is_package_kept);
+		if !keeps {
 			return Ok(());
 		}
 		let change = RecordChange {
@@ -152,6 +160,7 @@ pub(crate) fn record_terminal_load(
 #[cfg(all(test, feature = "compile"))]
 mod test {
 	use super::super::visit_count::test::*;
+	use crate::launch::test_package;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
@@ -450,6 +459,40 @@ mod test {
 			.count()
 			.xpect_eq(1);
 		}
+	}
+
+	/// A page opened on a live terminal records nothing, and fails nothing,
+	/// where its package serves its records and declares no visit count.
+	#[beet_core::test]
+	async fn a_terminal_without_a_visit_count_records_nothing() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let router = test_package::load_own_files(&mut world, &[
+			("index.md", "hello\n"),
+			(
+				"main.bsx",
+				r#"<Router>
+					<Collection name="com.example.presses" owner="package" key="literal:self" read="anyone">
+						<CounterField name="count" increment="anyone"/>
+					</Collection>
+					<ServeRecords/>
+					<Route path="/" {ScenePage{document:"index.md"}}/>
+				</Router>"#,
+			),
+		])
+		.await;
+		let store = TableStore::new(InMemoryTableStore::new());
+		world.spawn((ChildOf(router), store.clone(), PackageTableStore));
+		world
+			.run_async_local_then(async move |world| {
+				VisitRecorder::record_in_world(
+					world.entity(router),
+					Url::coerce("/"),
+				)
+				.await
+			})
+			.await
+			.unwrap();
+		count(&store).await.xpect_eq(0);
 	}
 
 	/// A live terminal records the page it opens and each it navigates to,
