@@ -220,11 +220,6 @@ impl BlobSyncReport {
 		self.removed.sort();
 		self.kept.sort();
 	}
-
-	/// A byte total as MiB with one decimal, ie `34.5 MiB`.
-	fn mib(bytes: u64) -> String {
-		format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
-	}
 }
 
 impl core::fmt::Display for BlobSyncReport {
@@ -237,9 +232,9 @@ impl core::fmt::Display for BlobSyncReport {
 			f,
 			"{would}copied {} ({}), unchanged {} ({}), removed {}",
 			self.copied.len(),
-			Self::mib(self.copied_bytes),
+			ByteSize(self.copied_bytes),
 			self.unchanged.len(),
-			Self::mib(self.unchanged_bytes),
+			ByteSize(self.unchanged_bytes),
 			self.removed.len()
 		)?;
 		match self.kept.len() {
