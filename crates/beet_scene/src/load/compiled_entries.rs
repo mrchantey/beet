@@ -34,6 +34,16 @@ impl CompiledEntries {
 			.xok()
 	}
 
+	/// Whether `source` keeps that `entry` compiled to `package`.
+	#[cfg(feature = "compile")]
+	pub(crate) async fn holds(
+		source: &BlobStore,
+		entry: &FwdPath,
+		package: &PackageName,
+	) -> bool {
+		Self::read(source, entry).await.ok().flatten().as_ref() == Some(package)
+	}
+
 	/// Keep that `entry` of `source` compiled to `package`, writing only where
 	/// it moved.
 	///
@@ -45,9 +55,7 @@ impl CompiledEntries {
 		entry: &FwdPath,
 		package: &PackageName,
 	) -> Result {
-		if Self::read(source, entry).await.ok().flatten().as_ref()
-			== Some(package)
-		{
+		if Self::holds(source, entry, package).await {
 			return OK;
 		}
 		source

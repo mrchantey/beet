@@ -164,19 +164,34 @@ impl SourceSync {
 		}
 	}
 
+	/// The file [`record`](Self::record) would write `synced` to, `None` where
+	/// it already holds it.
+	///
+	/// ## Errors
+	/// Errors when the state does not read.
+	pub(super) async fn unkept(
+		&self,
+		synced: &SyncedFiles,
+	) -> Result<Option<FwdPath>> {
+		match &self.synced().await? == synced {
+			true => Ok(None),
+			false => self.state_path()?.xsome().xok(),
+		}
+	}
+
 	/// Keep `synced` as what last synced, writing only where it moved.
 	///
 	/// ## Errors
 	/// Errors when the directory refuses the write.
 	pub async fn record(&self, synced: &SyncedFiles) -> Result {
-		if &self.synced().await? == synced {
+		let Some(path) = self.unkept(synced).await? else {
 			return Ok(());
-		}
+		};
 		let bytes = MediaType::Json
 			.serialize_with_options(synced, SerializeOptions {
 				pretty: true,
 			})?;
-		self.directory.insert(&self.state_path()?, bytes).await
+		self.directory.insert(&path, bytes).await
 	}
 
 	/// Write each of the branch's files in `space` into the source

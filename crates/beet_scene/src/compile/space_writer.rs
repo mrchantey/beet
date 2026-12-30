@@ -30,16 +30,21 @@ pub struct CompileReport {
 	/// a declared runtime's build and what a derivation made: what a
 	/// checkout of the commit does not hold.
 	pub ignored: Vec<FwdPath>,
+	/// The files beside the compiled form a dry run ([`Pds::dry`]) would have
+	/// written, ie what the directory last synced: none of a compile that
+	/// wrote them.
+	pub unkept: Vec<FwdPath>,
 	/// Each path dependency's own compile.
 	pub dependencies: Vec<CompileReport>,
 }
 
 impl CompileReport {
 	/// Whether this compile and its dependencies' wrote nothing, every
-	/// record and blob already as compiled.
+	/// record and blob already as compiled, and a dry run's would have.
 	pub fn wrote_nothing(&self) -> bool {
 		self.written.is_empty()
 			&& self.uploaded.is_empty()
+			&& self.unkept.is_empty()
 			&& self.dependencies.iter().all(Self::wrote_nothing)
 	}
 }
@@ -372,6 +377,7 @@ impl SpaceWriter {
 		package_record: StrongRef,
 		source_commit: Option<SourceCommit>,
 		ignored: Vec<FwdPath>,
+		unkept: Vec<FwdPath>,
 		dependencies: Vec<CompileReport>,
 	) -> CompileReport {
 		CompileReport {
@@ -384,6 +390,7 @@ impl SpaceWriter {
 			unchanged: self.unchanged,
 			uploaded: self.uploaded,
 			ignored,
+			unkept,
 			dependencies,
 		}
 	}

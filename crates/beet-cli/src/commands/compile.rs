@@ -343,9 +343,11 @@ impl CompileRun {
 		};
 		let account = dry(account);
 		let Some(member) = member.map(dry) else {
-			return Self::with_pds(cx, path, branch, |_| account.xok()).await;
+			return Self::with_pds(cx, path, branch, async |_| account.xok())
+				.await;
 		};
-		let run = Self::with_pds(cx, path, branch, |_| member.xok()).await?;
+		let run =
+			Self::with_pds(cx, path, branch, async |_| member.xok()).await?;
 		Self {
 			compiler: run.compiler.with_authority(account.did().clone()),
 			pds: account,
@@ -366,13 +368,10 @@ impl CompileRun {
 		branch: Option<BranchName>,
 		dry_run: bool,
 	) -> Result<Self> {
-		Self::with_pds(cx, path, branch, |root| {
-			let pds = PackageLoader::writable_pds(root)?;
-			match dry_run {
-				true => pds.dry(),
-				false => pds,
-			}
-			.xok()
+		Self::with_pds(cx, path, branch, async |root| match dry_run {
+			// read beside whatever writes or serves it
+			true => PackageLoader::shared_pds(root).await?.0.dry().xok(),
+			false => PackageLoader::writable_pds(root).await,
 		})
 		.await
 	}
@@ -383,7 +382,7 @@ impl CompileRun {
 		cx: &ActionContext<RequestParts>,
 		path: &FwdPath,
 		branch: Option<BranchName>,
-		pds: impl FnOnce(&BlobStore) -> Result<Pds>,
+		pds: impl AsyncFnOnce(&BlobStore) -> Result<Pds>,
 	) -> Result<Self> {
 		let source = cx.world().with(PackageStore::get).await?;
 		Self::with_source(cx, source, path, branch, pds).await
@@ -397,7 +396,7 @@ impl CompileRun {
 		source: BlobStore,
 		path: &FwdPath,
 		branch: Option<BranchName>,
-		pds: impl FnOnce(&BlobStore) -> Result<Pds>,
+		pds: impl AsyncFnOnce(&BlobStore) -> Result<Pds>,
 	) -> Result<Self> {
 		let parsers = cx
 			.world()
@@ -405,7 +404,7 @@ impl CompileRun {
 			.await;
 		let entry = PackageCompiler::entry_in(&parsers, &source, path).await?;
 		let (root, entry) = PackageCompiler::package_root(&source, &entry);
-		let pds = pds(&root)?;
+		let pds = pds(&root).await?;
 		let compiler = cx
 			.world()
 			.with({
@@ -435,7 +434,7 @@ impl CompileRun {
 		path: &FwdPath,
 		branch: Option<BranchName>,
 	) -> Result<Self> {
-		Self::with_source(cx, source, path, branch, |_| {
+		Self::with_source(cx, source, path, branch, async |_| {
 			EmulatorPds::new(
 				Did::parse(PackageLoader::LOCAL_DID)?,
 				BlobStore::temp(),

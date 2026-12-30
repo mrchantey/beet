@@ -93,6 +93,8 @@ impl Plugin for PackageWatchPlugin {
 				reload_changed_packages
 					.run_if(any_with_component::<PackageChanged>),
 			);
+		#[cfg(all(feature = "compile", feature = "std"))]
+		app.add_observer(ServedPackages::hold_as_served);
 	}
 }
 
@@ -356,10 +358,7 @@ async fn reload_package(
 				.await;
 			match linked {
 				Some(_) => {
-					source
-						.compiler
-						.compile_current(&source.source, &source.entry)
-						.await?;
+					source.compile().await?;
 				}
 				// the first compile failed: this one links and builds
 				None => {

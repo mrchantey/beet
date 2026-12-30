@@ -19,7 +19,8 @@
 //! - [`EmulatorPds`], a repo laid out in any [`BlobStore`] that performs a
 //!   PDS's duties on write, for tests and for a PDS that never leaves the
 //!   machine, its records stored in canonical DAG-CBOR by default. Compiled
-//!   under `dag_cbor` alone: the data model needs no network.
+//!   under `dag_cbor` alone: the data model needs no network. Several
+//!   processes use one directory through its [`PdsLock`].
 //! - `XrpcPds`, a real PDS over xrpc, the public repo through
 //!   `com.atproto.repo.*` and the account's own repo in a space through
 //!   `com.atproto.space.*`, writing through atproto OAuth (`AtprotoOAuth`,
@@ -113,6 +114,7 @@ mod gated_pds;
 mod pds;
 mod pds_blob;
 mod pds_directory;
+mod pds_lock;
 mod pds_query;
 mod pds_refusal;
 mod pds_store;
@@ -140,6 +142,7 @@ pub use gated_pds::*;
 pub use pds::*;
 pub use pds_blob::*;
 pub use pds_directory::*;
+pub use pds_lock::*;
 pub use pds_query::*;
 pub use pds_refusal::*;
 pub use pds_store::*;

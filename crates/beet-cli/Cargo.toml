@@ -474,6 +474,12 @@ path = "tests/held_shells.rs"
 harness = false
 required-features = ["shell"]
 
+# two commands of one package run at once
+[[test]]
+name = "launches"
+path = "tests/launches.rs"
+harness = false
+
 # heard and seen on the audio rig, ignored by default: `just test-cli-rig`
 [[test]]
 name = "rig"

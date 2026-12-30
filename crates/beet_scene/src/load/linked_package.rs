@@ -83,6 +83,22 @@ pub struct SourceCompile {
 	pub entry: FwdPath,
 	/// The cache the package's blobs are fetched through.
 	pub cache: BlobCache,
+	/// This process's place among those using the directory the compiler
+	/// writes, `None` where no other can.
+	pub lock: Option<PdsLock>,
+}
+
+/// What a compile of a package found before writing any of it
+/// ([`SourceCompile::prepare`]).
+#[cfg(feature = "compile")]
+#[derive(Debug)]
+pub enum PreparedCompile {
+	/// The compiled form is what its sources compile to, so there is nothing
+	/// to write.
+	Current(CompileReport),
+	/// It is not, or does not compile, and this process may write it: held
+	/// until dropped where another process could.
+	Stale(Option<PdsWriter>),
 }
 
 #[cfg(feature = "compile")]
@@ -100,19 +116,110 @@ impl SourceCompile {
 			source,
 			entry,
 			cache,
+			lock: None,
 		}
 	}
 
-	/// Compile, then link the package record of the branch compiled, its
-	/// sources at hand.
+	/// Write under `lock`, the place among the directory's processes of the
+	/// PDS its compiler writes ([`PackageLoader::shared_pds`]).
+	pub fn with_lock(mut self, lock: Option<PdsLock>) -> Self {
+		self.lock = lock;
+		self
+	}
+
+	/// How many times a compile beside a process serving the package looks
+	/// for that process to have written it, and how long apart.
+	const FOLLOWS: usize = 20;
+	const FOLLOW_WAIT: Duration = Duration::from_millis(250);
+
+	/// Whether the compiled form is what the sources compile to, read without
+	/// holding the package, and where it is not, the hold to write it, waiting
+	/// for another process's write to end.
 	///
 	/// ## Errors
-	/// Errors when the package does not compile or its record does not read.
-	pub async fn link(&self) -> Result<LinkedPackage> {
-		let report = self
+	/// Errors with a [`PdsHeld`] where it is not and another process serves
+	/// the package.
+	pub async fn prepare(&self) -> Result<PreparedCompile> {
+		let Some(lock) = &self.lock else {
+			return PreparedCompile::Stale(None).xok();
+		};
+		match self
 			.compiler
+			.dry()
 			.compile_current(&self.source, &self.entry)
-			.await?;
+			.await
+		{
+			Ok(report) if report.wrote_nothing() => {
+				return PreparedCompile::Current(report).xok();
+			}
+			Ok(_) => {}
+			// reported by the compile that writes
+			Err(err) => debug!("`{}` does not compile: {err}", self.entry),
+		}
+		PreparedCompile::Stale(lock.write().await?.xsome()).xok()
+	}
+
+	/// Compile, holding the package only where there is something to write
+	/// ([`prepare`](Self::prepare)). Beside a process serving the package,
+	/// which compiles the same sources as they change, its write is waited for.
+	///
+	/// ## Errors
+	/// Errors when the package does not compile, and with a [`PdsHeld`] where
+	/// the process serving it does not write it.
+	pub async fn compile(&self) -> Result<CompileReport> {
+		let mut follows = 0;
+		loop {
+			match self.prepare().await {
+				Err(err)
+					if PdsHeld::of(&err).is_some()
+						&& follows < Self::FOLLOWS =>
+				{
+					follows += 1;
+					time_ext::sleep(Self::FOLLOW_WAIT).await;
+				}
+				prepared => return self.compile_prepared(prepared?).await,
+			}
+		}
+	}
+
+	/// Compile what [`prepare`](Self::prepare) found stale, under its hold.
+	async fn compile_prepared(
+		&self,
+		prepared: PreparedCompile,
+	) -> Result<CompileReport> {
+		match prepared {
+			PreparedCompile::Current(report) => report.xok(),
+			PreparedCompile::Stale(_writer) => {
+				self.compiler
+					.compile_current(&self.source, &self.entry)
+					.await
+			}
+		}
+	}
+
+	/// [`compile`](Self::compile), then link the package record of the branch
+	/// compiled, its sources at hand.
+	///
+	/// ## Errors
+	/// Errors as [`compile`](Self::compile) does, and when the record does not
+	/// read.
+	pub async fn link(&self) -> Result<LinkedPackage> {
+		self.open(self.compile().await?).await
+	}
+
+	/// [`link`](Self::link) from what [`prepare`](Self::prepare) found.
+	///
+	/// ## Errors
+	/// Errors as [`link`](Self::link) does.
+	pub async fn link_prepared(
+		&self,
+		prepared: PreparedCompile,
+	) -> Result<LinkedPackage> {
+		self.open(self.compile_prepared(prepared).await?).await
+	}
+
+	/// Link the package record `report` is of.
+	async fn open(&self, report: CompileReport) -> Result<LinkedPackage> {
 		let name = report.package.name.clone();
 		LinkedPackage::open(
 			self.compiler.loader(name.as_str(), self.cache.clone())?,
@@ -313,7 +420,7 @@ impl LinkedPackage {
 		entry: &FwdPath,
 		cache: BlobCache,
 	) -> Result<Self> {
-		let pds = PackageLoader::writable_pds(source)?;
+		let pds = PackageLoader::writable_pds(source).await?;
 		let compiler = world
 			.with(|world: &mut World| PackageCompiler::of_world(world, pds))
 			.await;

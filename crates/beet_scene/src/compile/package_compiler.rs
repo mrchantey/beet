@@ -269,6 +269,16 @@ impl PackageCompiler {
 	/// The PDS it compiles into.
 	pub fn pds(&self) -> &Pds { &self.pds }
 
+	/// This compiler over [`Pds::dry`], so a compile says what it would write
+	/// and writes nothing, neither into the repo nor beside it
+	/// ([`CompileReport::unkept`]). It shares every document compiled so far.
+	pub fn dry(&self) -> Self {
+		Self {
+			pds: self.pds.dry(),
+			..self.clone()
+		}
+	}
+
 	/// Compile `branch` rather than `main`.
 	pub fn with_branch(mut self, branch: BranchName) -> Self {
 		self.branch = branch;
@@ -284,11 +294,21 @@ impl PackageCompiler {
 		source: &BlobStore,
 		entry: &FwdPath,
 	) -> Result<CompileReport> {
-		let report = self
+		let mut report = self
 			.compile_package(source.clone(), entry.clone(), Vec::new())
 			.await?;
 		let (root, root_entry) = Self::package_root(source, entry);
 		if !PackageLoader::is_owned(&root) {
+			return report.xok();
+		}
+		if self.pds.is_dry_run() {
+			if !CompiledEntries::holds(&root, &root_entry, &report.package.name)
+				.await
+			{
+				report
+					.unkept
+					.push(CompiledEntries::FOLDER.join(&root_entry));
+			}
 			return report.xok();
 		}
 		match CompiledEntries::record(&root, &root_entry, &report.package.name)
@@ -854,13 +874,14 @@ impl PackageCompiler {
 			// each release a requirement resolved to, committed beside the
 			// entry where it moved, a source that will not take the write
 			// warned of
-			if let Err(err) = Self::write_pins(
-				&source.store,
-				&pins_path,
-				committed.as_ref(),
-				&dependencies,
-			)
-			.await
+			let mut unkept = Vec::new();
+			let pins = Self::release_pins(&dependencies);
+			let pins_moved = pins != committed.clone().unwrap_or_default();
+			if pins_moved && space.is_dry_run() {
+				unkept.push(pins_path.clone());
+			} else if pins_moved
+				&& let Err(err) =
+					Self::write_pins(&source.store, &pins_path, &pins).await
 			{
 				warnings.push(CompileWarning::UnwrittenPins {
 					path: pins_path.clone(),
@@ -1226,13 +1247,17 @@ impl PackageCompiler {
 				.await?;
 			// what this directory now syncs as, kept where the source takes
 			// the write, a read only one compiling without it
-			let recorded =
-				match sync.record(&SourceSync::synced_of(&source)?).await {
+			let synced = SourceSync::synced_of(&source)?;
+			if space.is_dry_run() {
+				unkept.extend(sync.unkept(&synced).await?);
+			} else {
+				let recorded = match sync.record(&synced).await {
 					Ok(()) => sync.clear_merged().await,
 					err => err,
 				};
-			if let Err(err) = recorded {
-				debug!("the sync state of `{entry}` was not kept: {err}");
+				if let Err(err) = recorded {
+					debug!("the sync state of `{entry}` was not kept: {err}");
+				}
 			}
 
 			writer
@@ -1243,6 +1268,7 @@ impl PackageCompiler {
 					package_ref,
 					source_commit,
 					source.ignored,
+					unkept,
 					dependency_reports,
 				)
 				.xok()
@@ -1265,17 +1291,10 @@ impl PackageCompiler {
 			.xok()
 	}
 
-	/// Write the pins of `dependencies` at `path` where they moved from
-	/// `committed`: each dependency resolved to a release, so a branch's
-	/// pin, which moves with every compile of it, and a path's never churn
-	/// the file. None left removes it.
-	async fn write_pins(
-		store: &BlobStore,
-		path: &FwdPath,
-		committed: Option<&Dependencies>,
-		dependencies: &Dependencies,
-	) -> Result {
-		let pins = Dependencies(
+	/// The pins of `dependencies` its package commits: each release a version
+	/// requirement resolved to, never a path dependency's.
+	fn release_pins(dependencies: &Dependencies) -> Dependencies {
+		Dependencies(
 			dependencies
 				.0
 				.iter()
@@ -1288,32 +1307,34 @@ impl PackageCompiler {
 				})
 				.map(|(key, dependency)| (key.clone(), dependency.clone()))
 				.collect(),
-		);
-		match (committed, pins.0.is_empty()) {
-			(Some(committed), _) if committed == &pins => Ok(()),
-			(None, true) => Ok(()),
-			(Some(_), true) => store.remove(path).await,
-			(_, false) => {
-				// each pin's address as the source it was resolved from
-				let sources = pins.0.iter().filter_map(|(key, dependency)| {
-					dependency.package.as_ref().map(|address| {
-						ProvenanceSource::Value(ProvenanceValue::new(
-							key.as_str(),
-							address.to_string().as_bytes(),
-						))
-					})
-				});
-				let body = EntityBody::default()
-					.with_typed(&Provenance::new(sources))?
-					.with_typed(&pins)?;
-				let mut json = MediaType::Json
-					.serialize_with_options(&body, SerializeOptions {
-						pretty: true,
-					})?;
-				json.push(b'\n');
-				store.insert(path, json).await
-			}
+		)
+	}
+
+	/// Commit `pins` at `path`, leaving no file where there are none.
+	async fn write_pins(
+		store: &BlobStore,
+		path: &FwdPath,
+		pins: &Dependencies,
+	) -> Result {
+		if pins.0.is_empty() {
+			return store.remove(path).await;
 		}
+		// each pin's address as the source it was resolved from
+		let sources = pins.0.iter().filter_map(|(key, dependency)| {
+			dependency.package.as_ref().map(|address| {
+				ProvenanceSource::Value(ProvenanceValue::new(
+					key.as_str(),
+					address.to_string().as_bytes(),
+				))
+			})
+		});
+		let body = EntityBody::default()
+			.with_typed(&Provenance::new(sources))?
+			.with_typed(pins)?;
+		let mut json = MediaType::Json
+			.serialize_with_options(&body, SerializeOptions { pretty: true })?;
+		json.push(b'\n');
+		store.insert(path, json).await
 	}
 
 	/// The commit the package's directory is checked out at, where it is

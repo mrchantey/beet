@@ -44,6 +44,8 @@ mod patched_scenes;
 mod runtime_follower;
 mod scene_edits;
 mod scene_set;
+#[cfg(all(feature = "compile", feature = "std"))]
+mod served_packages;
 mod user_request;
 #[cfg(feature = "json")]
 pub use account_tables::*;
@@ -65,4 +67,6 @@ pub(crate) use patched_scenes::*;
 pub use runtime_follower::*;
 pub use scene_edits::*;
 pub(crate) use scene_set::*;
+#[cfg(all(feature = "compile", feature = "std"))]
+pub use served_packages::*;
 pub use user_request::*;

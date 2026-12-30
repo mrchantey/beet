@@ -449,9 +449,11 @@ pub fn resolve_package_store(
 /// `cache`:
 ///
 /// - a source store the process owns (a directory, memory) compiles into the
-///   PDS it keeps its compiled form in ([`compile_pds`]), or beside another
-///   process writing there one in memory ([`held_pds`]), through a
-///   [`SourceCompile`] that compiles it again as a source changes;
+///   PDS it keeps its compiled form in ([`compile_pds`]), through a
+///   [`SourceCompile`] that compiles it again as a source changes. A form its
+///   sources still compile to is opened as it is, beside any other process,
+///   and one they do not is written once another's write has ended, or beside
+///   a process serving the package compiled in memory ([`held_pds`]);
 /// - a source store it only reads (a bucket, an http mount, a browser's replica
 ///   of one) holds the compiled form its publisher wrote beside the sources,
 ///   read without fetching a source ([`open_compiled`]), and compiles only
@@ -466,6 +468,10 @@ pub struct EntryLink {
 	/// whose sources do not compile yet builds once they do.
 	#[cfg(feature = "compile")]
 	pub compile: Option<SourceCompile>,
+	/// What the first compile found, `None` where the package is read from a
+	/// compiled form.
+	#[cfg(feature = "compile")]
+	prepared: Option<PreparedCompile>,
 	/// The package read from a compiled form, `None` where it compiles first.
 	linked: Option<LinkedPackage>,
 }
@@ -499,29 +505,46 @@ impl EntryLink {
 				// compiles there as its sources change
 				let compiles = linked.is_none()
 					|| matches!(store.id(), "fs" | "memory" | "replica");
-				let compile = match compiles {
+				let (compile, prepared) = match compiles {
 					true => {
-						let pds = match compile_pds(store) {
-							Err(err)
-								if err.downcast_ref::<PdsHeld>().is_some() =>
-							{
-								held_pds(store, entry, err).await?
-							}
-							pds => pds?,
+						let compile = async |pds: Pds, lock| {
+							SourceCompile::new(
+								world
+									.with(|world: &mut World| {
+										PackageCompiler::of_world(world, pds)
+									})
+									.await,
+								store.clone(),
+								entry.clone(),
+								cache.clone(),
+							)
+							.with_lock(lock)
 						};
-						SourceCompile::new(
-							world
-								.with(|world: &mut World| {
-									PackageCompiler::of_world(world, pds)
-								})
-								.await,
-							store.clone(),
-							entry.clone(),
-							cache,
-						)
-						.xsome()
+						let (pds, lock) = compile_pds(store).await?;
+						let shared = compile(pds, lock).await;
+						// one read compiled has nothing to prepare
+						let prepared = match linked {
+							Some(_) => None,
+							None => Some(shared.prepare().await),
+						};
+						match prepared {
+							None => (Some(shared), None),
+							Some(Ok(prepared)) => {
+								(Some(shared), Some(prepared))
+							}
+							Some(Err(err)) => {
+								let pds = match PdsHeld::of(&err).is_some() {
+									true => held_pds(store, entry, err).await?,
+									false => read_only_pds(store, err)?,
+								};
+								(
+									Some(compile(pds, None).await),
+									Some(PreparedCompile::Stale(None)),
+								)
+							}
+						}
 					}
-					false => None,
+					false => (None, None),
 				};
 				debug!(
 					"`{entry}` links {} {}",
@@ -534,7 +557,12 @@ impl EntryLink {
 						false => "alone",
 					}
 				);
-				Self { compile, linked }.xok()
+				Self {
+					compile,
+					prepared,
+					linked,
+				}
+				.xok()
 			}
 			// no compiler: the compiled form its publisher wrote beside the
 			// sources is the only way in, a service worker's
@@ -579,6 +607,8 @@ impl EntryLink {
 				Self {
 					#[cfg(feature = "compile")]
 					compile: None,
+					#[cfg(feature = "compile")]
+					prepared: None,
 					linked: Some(linked),
 				}
 				.xok()
@@ -597,8 +627,14 @@ impl EntryLink {
 			#[cfg(feature = "compile")]
 			None => match self.compile {
 				Some(compile) => {
+					let mut prepared = self.prepared;
 					for _ in 1..Self::COMPILES {
-						let linked = compile.link().await;
+						let linked = match prepared.take() {
+							Some(prepared) => {
+								compile.link_prepared(prepared).await
+							}
+							None => compile.link().await,
+						};
 						let Some(path) = SourceMoved::of(&linked) else {
 							return linked;
 						};
@@ -650,29 +686,29 @@ pub async fn open_compiled(
 	LinkedPackage::link(loader, package).await?.xsome().xok()
 }
 
-/// Where a source directory's package compiles to: the store's own
-/// `.beet/pds/` when the process owns the store (a directory, memory, a
-/// local replica), else an emulated PDS in memory, since a store this process
-/// only reads, ie a bucket, an http store or a directory on a read-only root,
-/// is never written.
+/// Where a source directory's package compiles to, and this process's place
+/// among those using it: the store's own `.beet/pds/` when the process owns
+/// the store (a directory, memory, a local replica), else an emulated PDS in
+/// memory, since a store this process only reads, ie a bucket, an http store
+/// or a directory on a read-only root, is never written.
 ///
 /// ## Errors
-/// Errors when another process writes the store's `.beet/pds/`
-/// ([`PackageLoader::writable_pds`]), or it holds one this process may not
-/// write.
+/// Errors when the store holds a `.beet/pds/` this process may not write.
 #[cfg(feature = "compile")]
-pub fn compile_pds(store: &BlobStore) -> Result<Pds> {
+pub async fn compile_pds(store: &BlobStore) -> Result<(Pds, Option<PdsLock>)> {
 	match PackageLoader::is_owned(store) {
-		true => PackageLoader::writable_pds(store)
-			.or_else(|refusal| read_only_pds(store, refusal)),
-		false => PackageLoader::local_pds(&BlobStore::temp()).xok(),
+		true => match PackageLoader::shared_pds(store).await {
+			Err(refusal) => (read_only_pds(store, refusal)?, None).xok(),
+			shared => shared,
+		},
+		false => (PackageLoader::local_pds(&BlobStore::temp()), None).xok(),
 	}
 }
 
-/// The PDS in memory the package of `entry` compiles to in a second process
-/// launching it, `refusal` naming the first, which writes the `.beet/pds/` of
-/// `store`: two editor windows each running an agent of one package. What is
-/// edited in the second's pages is its own, and gone as it ends.
+/// The PDS in memory the package of `entry` compiles to where its sources
+/// moved from the `.beet/pds/` of `store`, which the process `refusal` names
+/// serves from. What is edited in this one's pages is its own, and gone as it
+/// ends.
 ///
 /// ## Errors
 /// Errors with the `refusal` where the package holds edits saved from a page:
@@ -1268,8 +1304,194 @@ mod test {
 		compiles_in_memory(ErrorKind::PermissionDenied).xpect_false();
 	}
 
-	/// A second process launching a package compiles it in memory, unless
-	/// edits saved from a page would then go unseen.
+	/// A directory holding `main.bsx`, and another process's hold on one of
+	/// the lock files of its compiled form: another open file, which is what
+	/// the kernel tells apart.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	struct SharedPackage {
+		dir: TempDir,
+	}
+
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	impl SharedPackage {
+		fn new() -> Self {
+			let this = Self {
+				dir: TempDir::new().unwrap(),
+			};
+			this.author("first");
+			this
+		}
+
+		/// Writes the entry, its one route named `route`.
+		fn author(&self, route: &str) {
+			fs_ext::write(
+				self.dir.join("main.bsx"),
+				format!(
+					r#"<Router><Route path="{route}" {{Status}}/></Router>"#
+				),
+			)
+			.unwrap();
+		}
+
+		fn store(&self) -> BlobStore {
+			BlobStore::new(FsStore::new(self.dir.path().clone()))
+		}
+
+		/// Another process's hold on the package, `note`d as it notes it.
+		fn held(&self, note: &str) -> std::fs::File {
+			let path = self.dir.join(".beet/pds.lock");
+			fs_ext::write(&path, note).unwrap();
+			let file = std::fs::File::open(&path).unwrap();
+			file.try_lock().unwrap();
+			file
+		}
+
+		/// A launch of the entry: its world and its root.
+		async fn launch(&self) -> Result<(World, Entity)> {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			let root = load(
+				&mut world,
+				ResolvedEntry::source(self.store(), fwd_path!("main.bsx")),
+			)
+			.await?;
+			(world, root).xok()
+		}
+	}
+
+	/// The PDS the package at `root` was linked from, and whether it has a
+	/// route at `path`.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	fn linked_from(world: &World, root: Entity, path: &str) -> (String, bool) {
+		(
+			world
+				.get::<LinkedPackage>(root)
+				.unwrap()
+				.loader()
+				.pds()
+				.describe(),
+			world
+				.get::<RouteTree>(root)
+				.unwrap()
+				.find(&[path])
+				.is_some(),
+		)
+	}
+
+	/// An entry its sources still compile to opens beside whatever holds it,
+	/// from the form it keeps, and holds nothing itself.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn an_unchanged_entry_opens_beside_any_other() {
+		let package = SharedPackage::new();
+		drop(package.launch().await.unwrap());
+		for note in ["7", "7 serving"] {
+			let held = package.held(note);
+			let (world, root) = package.launch().await.unwrap();
+			let (pds, has_route) = linked_from(&world, root, "first");
+			pds.xpect_contains(package.dir.as_str());
+			has_route.xpect_true();
+			held.unlock().unwrap();
+			// the launch lives, and another process may still write
+			held.try_lock().unwrap();
+		}
+	}
+
+	/// An entry whose sources moved waits for another process's compile, then
+	/// writes its own.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_changed_entry_waits_for_a_compile() {
+		use std::sync::Arc;
+		use std::sync::atomic::AtomicBool;
+		use std::sync::atomic::Ordering;
+		let package = SharedPackage::new();
+		drop(package.launch().await.unwrap());
+		package.author("second");
+		let held = package.held("7");
+		let released = Arc::new(AtomicBool::new(false));
+		let compiling = std::thread::spawn({
+			let released = released.clone();
+			move || {
+				std::thread::sleep(Duration::from_millis(300));
+				released.store(true, Ordering::SeqCst);
+				held.unlock().unwrap();
+			}
+		});
+		let (world, root) = package.launch().await.unwrap();
+		released.load(Ordering::SeqCst).xpect_true();
+		compiling.join().unwrap();
+		let (pds, has_route) = linked_from(&world, root, "second");
+		pds.xpect_contains(package.dir.as_str());
+		has_route.xpect_true();
+	}
+
+	/// What a launch opened stays whole while another process compiles the
+	/// package again and prunes what that replaced: every blob its form names
+	/// is still there, until no process reads.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_reader_keeps_the_form_it_opened() {
+		let package = SharedPackage::new();
+		drop(package.launch().await.unwrap());
+		let name =
+			CompiledEntries::read(&package.store(), &fwd_path!("main.bsx"))
+				.await
+				.unwrap()
+				.unwrap();
+		let space = PackageLoader::local_pds(&package.store())
+			.package_space(name.as_str())
+			.unwrap();
+		// launches the entry named `route`, then prunes every version before it
+		let replace = async |route: &str| {
+			package.author(route);
+			let (world, _root) = package.launch().await.unwrap();
+			let (pds, _lock) =
+				PackageLoader::shared_pds(&package.store()).await.unwrap();
+			PackageReleaser::new(DocParsers::of(&world), pds)
+				.prune(&name, 0)
+				.await
+				.unwrap()
+				.folders
+				.is_empty()
+				.xpect_false();
+			space.list_blobs().await.unwrap()
+		};
+		let opened = space.list_blobs().await.unwrap();
+		// another process that opened the first form
+		let reader =
+			std::fs::File::open(package.dir.join(".beet/pds.readers")).unwrap();
+		reader.try_lock_shared().unwrap();
+		let kept = replace("second").await;
+		opened.iter().all(|blob| kept.contains(blob)).xpect_true();
+
+		reader.unlock().unwrap();
+		let left = replace("third").await;
+		opened.iter().all(|blob| left.contains(blob)).xpect_false();
+	}
+
+	/// A process whose server listens keeps the package, so another is refused
+	/// as a second writer.
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_served_package_refuses_a_second_writer() {
+		let package = SharedPackage::new();
+		let (mut world, _root) = package.launch().await.unwrap();
+		let path = package.dir.join(".beet/pds.lock");
+		let other = std::fs::File::open(&path).unwrap();
+		other.try_lock().unwrap();
+		other.unlock().unwrap();
+
+		world.spawn(Listening(
+			core::net::SocketAddr::from(([127, 0, 0, 1], 0)).into(),
+		));
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world.resource::<ServedPackages>().is_empty().xpect_false();
+		other.try_lock().is_err().xpect_true();
+		fs_ext::LockHolder::read(&path).note.xpect_eq("serving");
+	}
+
+	/// A package another process serves compiles in memory where its sources
+	/// moved, unless edits saved from a page would then go unseen.
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn launches_beside_another_process() {

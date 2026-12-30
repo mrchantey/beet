@@ -65,7 +65,7 @@ pub async fn PackagePush(
 	let source = BlobStore::new(FsStore::new(package.into_abs()));
 	let entry = FwdPath::new(entry.as_deref().unwrap_or_default())?;
 	let entry = PackageCompiler::entry_in(&parsers, &source, &entry).await?;
-	let pds = PackageLoader::writable_pds(&source)?;
+	let pds = PackageLoader::writable_pds(&source).await?;
 	let pds_store = source.with_subfolder(PackageLoader::PDS_FOLDER);
 	let compiler = cx
 		.world()
@@ -241,7 +241,7 @@ mod test {
 		)
 		.await
 		.unwrap();
-		let pds = PackageLoader::writable_pds(&source).unwrap();
+		let pds = PackageLoader::writable_pds(&source).await.unwrap();
 		let (gated, gate) = pds.gated(BranchRecord::COLLECTION);
 		let compiler = PackageCompiler::of_world(&mut world, gated);
 		let other = async {

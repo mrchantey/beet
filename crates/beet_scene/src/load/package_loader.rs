@@ -88,18 +88,28 @@ impl PackageLoader {
 		Pds::new(Self::local_emulator(source))
 	}
 
-	/// [`local_pds`](Self::local_pds) for a process that compiles into it,
-	/// holding it as the one writer while the answer lives
-	/// ([`EmulatorPds::locked`]).
+	/// [`local_pds`](Self::local_pds) for a process running from it beside
+	/// others ([`EmulatorPds::shared`]), and its place among them, which a
+	/// compile is written under.
 	///
 	/// ## Errors
-	/// Errors when another process writes there.
-	pub fn writable_pds(source: &BlobStore) -> Result<Pds> {
-		let emulator = Self::local_emulator(source);
-		// a process lock is a std filesystem's, so a bare metal build has none
-		#[cfg(feature = "std")]
-		let emulator = emulator.locked()?;
-		Pds::new(emulator).xok()
+	/// Errors where the directory refuses this process a file.
+	pub async fn shared_pds(
+		source: &BlobStore,
+	) -> Result<(Pds, Option<PdsLock>)> {
+		let emulator = Self::local_emulator(source).shared().await?;
+		let lock = emulator.lock().cloned();
+		(Pds::new(emulator), lock).xok()
+	}
+
+	/// [`local_pds`](Self::local_pds) for a process that compiles into it,
+	/// holding it as the one writer while the answer lives
+	/// ([`EmulatorPds::locked`]), once another process's write has ended.
+	///
+	/// ## Errors
+	/// Errors with a [`PdsHeld`] when another process serves the package.
+	pub async fn writable_pds(source: &BlobStore) -> Result<Pds> {
+		Pds::new(Self::local_emulator(source).locked().await?).xok()
 	}
 
 	/// The emulator a source directory's compiled form is laid out by.

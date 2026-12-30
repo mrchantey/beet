@@ -90,29 +90,16 @@ pub struct EmulatorPds {
 	#[get(skip)]
 	#[set_with(unwrap_option)]
 	blob_limit: Option<u64>,
-	/// This process's hold on the root as its one writer, see
-	/// [`locked`](Self::locked).
-	#[cfg(feature = "std")]
+	/// This process's place among those using the root, which each write is
+	/// made under, see [`shared`](Self::shared).
 	#[get(skip)]
 	#[set_with(skip)]
-	writer: Option<fs_ext::FileLock>,
-}
-
-/// Another process holds the root of an [`EmulatorPds`] as its one writer
-/// ([`EmulatorPds::locked`]).
-#[cfg(feature = "std")]
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error(
-	"`{root}` is written by another process{holder}: one process writes a \
-	 package's compiled form at a time, since each write retires the blobs it \
-	 no longer names. Stop it, or run this through it"
-)]
-pub struct PdsHeld {
-	/// The folder held.
-	pub root: SmolStr,
-	/// The holder as the message says it, ie ` (pid 4021)`, empty where it is
-	/// not known.
-	pub holder: SmolStr,
+	lock: Option<PdsLock>,
+	/// This process's hold on the root as its one writer for as long as this
+	/// lives, see [`locked`](Self::locked).
+	#[get(skip)]
+	#[set_with(skip)]
+	writer: Option<PdsWriter>,
 }
 
 impl EmulatorPds {
@@ -136,6 +123,10 @@ impl EmulatorPds {
 	const COMMIT: &'static str = "commit";
 	/// The folder a space repo's operation log is kept in.
 	const LOG: FwdPath = fwd_path!("log");
+	/// The file naming the blobs a release kept for another process still
+	/// reading, one cid a line.
+	#[cfg(feature = "std")]
+	const UNRELEASED: FwdPath = fwd_path!("unreleased");
 
 	/// The public repo of `did` laid out in `store`, its records in DAG-CBOR.
 	pub fn new(did: Did, store: BlobStore) -> Self {
@@ -146,43 +137,44 @@ impl EmulatorPds {
 			store,
 			storage_format: MediaType::DagCbor,
 			blob_limit: None,
-			#[cfg(feature = "std")]
+			lock: None,
 			writer: None,
 		}
 	}
 
-	/// Hold the root as this process's one writer for as long as any clone
-	/// of this repo lives, refusing one another process holds: a write that
-	/// drops a record's last reference deletes its blob, so a second writer
-	/// deletes what the first one's world still reads. The hold is a lock
-	/// file beside the root (`.beet/pds.lock`), and a root that is no local
-	/// directory has none to hold.
+	/// Use the root beside other processes, through a [`PdsLock`]: each write
+	/// holds it for the write alone, waiting for another process's to end, and
+	/// what a write drops is deleted once no other process reads. A root that
+	/// is no local directory is used as it is.
 	///
 	/// ## Errors
-	/// Errors with a [`PdsHeld`] when another process holds the root.
-	#[cfg(feature = "std")]
-	pub fn locked(mut self) -> Result<Self> {
-		let Some(root) = self.root.write_dir() else {
-			return self.xok();
-		};
-		let path = AbsPath::new(format!("{root}.lock"))?;
-		match fs_ext::try_lock_file(&path)? {
-			Some(lock) => self.writer = Some(lock),
-			None => {
-				return Err(PdsHeld {
-					root: root.to_string().into(),
-					// a holder taking the lock this instant has not written it
-					holder: fs_ext::read_to_string(&path)
-						.ok()
-						.map(|pid| pid.trim().to_string())
-						.filter(|pid| !pid.is_empty())
-						.map(|pid| format!(" (pid {pid})").into())
-						.unwrap_or_default(),
-				}
-				.into());
-			}
-		}
+	/// Errors where the directory refuses the lock's files.
+	pub async fn shared(mut self) -> Result<Self> {
+		self.lock = PdsLock::read(&self.root).await?;
 		self.xok()
+	}
+
+	/// [`shared`](Self::shared), holding the root as its one writer for as
+	/// long as any clone of this repo lives.
+	///
+	/// ## Errors
+	/// Errors with a [`PdsHeld`] when another process serves from the root.
+	pub async fn locked(self) -> Result<Self> {
+		let mut this = self.shared().await?;
+		this.writer = this.writing().await?;
+		this.xok()
+	}
+
+	/// This process's place among those using the root, `None` where it is
+	/// used alone.
+	pub fn lock(&self) -> Option<&PdsLock> { self.lock.as_ref() }
+
+	/// Hold the root for one write, nothing where it is used alone.
+	async fn writing(&self) -> Result<Option<PdsWriter>> {
+		match &self.lock {
+			Some(lock) => lock.write().await?.xsome().xok(),
+			None => Ok(None),
+		}
 	}
 
 	/// This account's repo `scope`, laid out beneath the same root.
@@ -359,6 +351,7 @@ impl EmulatorPds {
 	/// Delete every blob no current record references, answering their cids:
 	/// what a PDS does to an upload no record took up.
 	pub async fn sweep(&self) -> Result<Vec<Cid>> {
+		let _writing = self.writing().await?;
 		let blobs = self
 			.store
 			.list_folder(&Self::BLOBS)
@@ -1293,12 +1286,58 @@ impl EmulatorPds {
 			.collect()
 	}
 
-	/// Delete each of `candidates` no current record references. Scans every
-	/// record, so it runs only when a write actually dropped a reference.
+	/// The blobs a release kept for another process still reading.
+	#[cfg(feature = "std")]
+	async fn unreleased(&self) -> Result<HashSet<Cid>> {
+		let Some(bytes) = self.store.try_get(&Self::UNRELEASED).await? else {
+			return HashSet::default().xok();
+		};
+		core::str::from_utf8(&bytes)?
+			.lines()
+			.map(Cid::parse)
+			.collect::<Result<HashSet<_>, _>>()?
+			.xok()
+	}
+
+	/// Keep `blobs` for a later release.
+	#[cfg(feature = "std")]
+	async fn keep_unreleased(&self, blobs: HashSet<Cid>) -> Result {
+		let mut lines = blobs
+			.into_iter()
+			.map(|cid| cid.to_string())
+			.collect::<Vec<_>>();
+		lines.sort();
+		self.store.insert(&Self::UNRELEASED, lines.join("\n")).await
+	}
+
+	/// Delete each of `candidates` no current record references, or keep them
+	/// where another process reads the root, for the next release that finds
+	/// none to delete ([`UNRELEASED`](Self::UNRELEASED)): what that process
+	/// opened may name them. Scans every record, so it runs only when a write
+	/// actually dropped a reference.
 	async fn release(&self, mut candidates: HashSet<Cid>) -> Result<Vec<Cid>> {
 		if candidates.is_empty() {
 			return Ok(Vec::new());
 		}
+		#[cfg(feature = "std")]
+		let _alone = match &self.lock {
+			Some(lock) => {
+				let kept = self.unreleased().await?;
+				let Some(alone) = lock.try_alone()? else {
+					if !candidates.is_subset(&kept) {
+						candidates.extend(kept);
+						self.keep_unreleased(candidates).await?;
+					}
+					return Ok(Vec::new());
+				};
+				if !kept.is_empty() {
+					candidates.extend(kept);
+					self.store.remove(&Self::UNRELEASED).await?;
+				}
+				Some(alone)
+			}
+			None => None,
+		};
 		// this scope's records alone: a space beneath the public root is
 		// another partition
 		let records = self
@@ -1392,9 +1431,10 @@ impl PdsProvider for EmulatorPds {
 		precondition: Precondition,
 	) -> SendBoxedFuture<Result<StrongRef>> {
 		let this = self.clone();
-		Box::pin(
-			async move { this.put(collection, record, precondition).await },
-		)
+		Box::pin(async move {
+			let _writing = this.writing().await?;
+			this.put(collection, record, precondition).await
+		})
 	}
 
 	fn delete_record(
@@ -1404,9 +1444,10 @@ impl PdsProvider for EmulatorPds {
 		precondition: Precondition,
 	) -> SendBoxedFuture<Result> {
 		let this = self.clone();
-		Box::pin(
-			async move { this.delete(collection, rkey, precondition).await },
-		)
+		Box::pin(async move {
+			let _writing = this.writing().await?;
+			this.delete(collection, rkey, precondition).await
+		})
 	}
 
 	fn list_records(
@@ -1423,7 +1464,10 @@ impl PdsProvider for EmulatorPds {
 		blob: BlobRef,
 	) -> SendBoxedFuture<Result<BlobRef>> {
 		let this = self.clone();
-		Box::pin(async move { this.upload(origin, blob).await })
+		Box::pin(async move {
+			let _writing = this.writing().await?;
+			this.upload(origin, blob).await
+		})
 	}
 
 	/// The blob's own file, its size alone asked, its cid being what checks it.
@@ -1470,12 +1514,18 @@ impl PdsProvider for EmulatorPds {
 		writes: Vec<RecordWrite>,
 	) -> SendBoxedFuture<Result<Vec<Option<StrongRef>>>> {
 		let this = self.clone();
-		Box::pin(async move { this.apply(writes).await })
+		Box::pin(async move {
+			let _writing = this.writing().await?;
+			this.apply(writes).await
+		})
 	}
 
 	fn clear_records(&self) -> SendBoxedFuture<Result> {
 		let this = self.clone();
-		Box::pin(async move { this.clear().await })
+		Box::pin(async move {
+			let _writing = this.writing().await?;
+			this.clear().await
+		})
 	}
 
 	fn get_space(&self) -> SendBoxedFuture<Result<Option<SpacePolicy>>> {
@@ -1488,17 +1538,26 @@ impl PdsProvider for EmulatorPds {
 		policy: SpacePolicy,
 	) -> SendBoxedFuture<Result<bool>> {
 		let this = self.clone();
-		Box::pin(async move { this.create(policy).await })
+		Box::pin(async move {
+			let _writing = this.writing().await?;
+			this.create(policy).await
+		})
 	}
 
 	fn update_space(&self, policy: SpacePolicy) -> SendBoxedFuture<Result> {
 		let this = self.clone();
-		Box::pin(async move { this.set_policy(policy).await })
+		Box::pin(async move {
+			let _writing = this.writing().await?;
+			this.set_policy(policy).await
+		})
 	}
 
 	fn delete_space(&self) -> SendBoxedFuture<Result> {
 		let this = self.clone();
-		Box::pin(async move { this.remove_space().await })
+		Box::pin(async move {
+			let _writing = this.writing().await?;
+			this.remove_space().await
+		})
 	}
 
 	fn put_members(
@@ -1507,6 +1566,7 @@ impl PdsProvider for EmulatorPds {
 	) -> SendBoxedFuture<Result> {
 		let this = self.clone();
 		Box::pin(async move {
+			let _writing = this.writing().await?;
 			let mut listed = this.members().await?;
 			listed.retain(|member| {
 				!members.iter().any(|put| put.did == member.did)
@@ -1519,6 +1579,7 @@ impl PdsProvider for EmulatorPds {
 	fn remove_members(&self, members: Vec<Did>) -> SendBoxedFuture<Result> {
 		let this = self.clone();
 		Box::pin(async move {
+			let _writing = this.writing().await?;
 			let mut listed = this.members().await?;
 			listed.retain(|member| !members.contains(&member.did));
 			this.set_members(listed).await
@@ -1548,7 +1609,10 @@ impl PdsProvider for EmulatorPds {
 
 	fn remove_writer(&self, repo: Did) -> SendBoxedFuture<Result> {
 		let this = self.clone();
-		Box::pin(async move { this.drop_writer(&repo).await })
+		Box::pin(async move {
+			let _writing = this.writing().await?;
+			this.drop_writer(&repo).await
+		})
 	}
 
 	fn latest_commit(&self) -> SendBoxedFuture<Result<Option<SpaceCommit>>> {
@@ -1675,7 +1739,7 @@ mod test {
 	/// was refused before it opened.
 	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 	#[beet_core::test]
-	fn a_replica_locks_its_local_half() {
+	async fn a_replica_locks_its_local_half() {
 		let (local, upstream) =
 			(TempDir::new().unwrap(), TempDir::new().unwrap());
 		let store =
@@ -1687,11 +1751,60 @@ mod test {
 			replica.with_subfolder(fwd_path!(".beet/pds")),
 		)
 		.locked()
+		.await
 		.unwrap();
 		fs_ext::exists(local.join(".beet/pds.lock"))
 			.unwrap()
 			.xpect_true();
 		fs_ext::exists(upstream.join(".beet"))
+			.unwrap()
+			.xpect_false();
+	}
+
+	/// A blob a write drops stays while another process reads the repo, and
+	/// goes with the next one dropped once none does.
+	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_blob_another_process_may_read_is_kept() {
+		let dir = TempDir::new().unwrap();
+		let emulator = EmulatorPds::new(
+			Did::parse(EmulatorPds::TEST_DID).unwrap(),
+			BlobStore::new(FsStore::new(dir.path().join("pds"))),
+		)
+		.shared()
+		.await
+		.unwrap();
+		let pds = Pds::new(emulator.clone());
+		let rewrite = async |text: &str| {
+			let blob = pds
+				.upload_blob(text.to_string(), MediaType::Png)
+				.await
+				.unwrap();
+			pds.put_record(&collection(), card("a", &blob))
+				.await
+				.unwrap();
+			blob
+		};
+		let first = rewrite("first").await;
+		// another process is another open file, which the kernel tells apart
+		let reader =
+			std::fs::File::open(dir.path().join("pds.readers")).unwrap();
+		reader.try_lock_shared().unwrap();
+		let second = rewrite("second").await;
+		let third = rewrite("third").await;
+		for blob in [&first, &second, &third] {
+			pds.has_blob(blob).await.unwrap().xpect_true();
+		}
+		reader.unlock().unwrap();
+		let fourth = rewrite("fourth").await;
+		for blob in [&first, &second, &third] {
+			pds.has_blob(blob).await.unwrap().xpect_false();
+		}
+		pds.has_blob(&fourth).await.unwrap().xpect_true();
+		emulator
+			.store()
+			.exists(&EmulatorPds::UNRELEASED)
+			.await
 			.unwrap()
 			.xpect_false();
 	}

@@ -676,7 +676,10 @@ mod test {
 	async fn leaves_nothing_of_a_removed_row() {
 		use table_test::NamedRow;
 		let dir = TempDir::new_ws().unwrap();
-		let store = TableStore::new(SqliteStore::new(dir.join("store.db")));
+		let sqlite = SqliteStore::new(dir.join("store.db"));
+		// in use, so no other test's store has the pool close it, which folds it
+		let _open = super::POOL.get(&sqlite.path).await;
+		let store = TableStore::new(sqlite);
 		let rows = store.table::<NamedRow>();
 		let long = "ask the miller ".repeat(1_000);
 		for name in [long.as_str(), "ask the miller once", "stays"] {

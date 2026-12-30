@@ -132,7 +132,7 @@ mod test {
 		// has neither the file nor a sync to say it had
 		let world = (AsyncPlugin, BsxDefaultsPlugin, RouterPlugin).into_world();
 		let parsers = DocParsers::of(&world);
-		let pds = PackageLoader::writable_pds(&root)?;
+		let pds = PackageLoader::writable_pds(&root).await?;
 		let compiler = PackageCompiler::new(parsers, pds.clone());
 		let entry = fwd_path!("main.bsx");
 		let (compiled, peak) =
