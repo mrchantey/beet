@@ -20,8 +20,9 @@
 //! [`ChannelTerminal`](beet_ui::prelude::ChannelTerminal)) can't reach the user's
 //! browser, so the URL is copied to the *client's* clipboard via
 //! [`CopyToClipboard`](beet_ui::prelude::CopyToClipboard) (which works over SSH);
-//! a local surface launches the system browser through the [`OpenExternalLink`]
-//! event, which a test (or embedder) can intercept without spawning a process.
+//! a local surface asks with an [`OpenExternalLink`], which
+//! [`SystemBrowserPlugin`] answers by launching the system browser. Without that
+//! plugin, ie in a test, nothing is launched.
 
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -50,10 +51,8 @@ pub enum OnOpenLink {
 /// Request to open `url` in the system browser, fired when an external link is
 /// followed under [`OnOpenLink::External`] on a *local* surface.
 ///
-/// The default handler [`open_external_link`] launches the system browser via the
-/// `webbrowser` crate (native) or opens a new tab via `window.open` (wasm); a test
-/// or embedder can observe this instead to intercept the open without spawning a
-/// process. Not fired on a remote (SSH) surface, which copies the URL to the
+/// Answered by [`SystemBrowserPlugin`]; an embedder reads it to open the URL its
+/// own way. Not fired on a remote (SSH) surface, which copies the URL to the
 /// client clipboard via [`CopyToClipboard`](beet_ui::prelude::CopyToClipboard)
 /// instead.
 #[derive(Debug, Clone, Message)]
@@ -62,8 +61,8 @@ pub struct OpenExternalLink {
 	pub url: Url,
 }
 
-/// Registers the link-open observers: the `<a>` click classifier and the default
-/// system-browser opener.
+/// Registers the `<a>` click classifier, which opens nothing itself: see
+/// [`SystemBrowserPlugin`].
 #[derive(Default)]
 pub struct OpenLinkPlugin;
 
@@ -71,8 +70,21 @@ impl Plugin for OpenLinkPlugin {
 	fn build(&self, app: &mut App) {
 		app.add_message::<OpenExternalLink>()
 			.register_type::<OnOpenLink>()
-			.add_systems(Update, open_external_link)
 			.add_observer(on_link_click);
+	}
+}
+
+/// Opens each [`OpenExternalLink`] in the system browser, or a new tab on wasm.
+///
+/// Apart from [`OpenLinkPlugin`] so only a runtime a person is using launches
+/// anything: `BeetPlugins` installs it, a test does not.
+#[derive(Default)]
+pub struct SystemBrowserPlugin;
+
+impl Plugin for SystemBrowserPlugin {
+	fn build(&self, app: &mut App) {
+		app.add_message::<OpenExternalLink>()
+			.add_systems(Update, open_external_link);
 	}
 }
 
@@ -239,15 +251,11 @@ fn on_link_click(
 
 /// System: open each [`OpenExternalLink`] in the system browser (native) or a
 /// new browser tab (wasm).
-///
-/// The default external-open behavior. A test that wants to assert intent
-/// without launching a browser observes [`OpenExternalLink`] instead (this
-/// system still runs but `webbrowser::open` failing in a headless CI is ignored).
 fn open_external_link(mut events: MessageReader<OpenExternalLink>) {
 	for ev in events.read() {
 		let url = ev.url.to_string();
-		// native: a failed launch (eg headless CI) is non-fatal; the intent was
-		// recorded. `webbrowser` is native-only.
+		// native: a failed launch, ie on a headless machine, is non-fatal.
+		// `webbrowser` is native-only.
 		#[cfg(not(target_arch = "wasm32"))]
 		let _ = webbrowser::open(&url);
 		// wasm: the browser opens the link in a new tab. A failure (no window, or a
@@ -441,11 +449,9 @@ mod test {
 		app.update();
 	}
 
-	/// A local surface opens an external link in the system browser via
-	/// [`OpenExternalLink`].
+	/// A local surface hands an external link off as an [`OpenExternalLink`].
 	#[beet_core::test]
-	#[ignore = "the open_external_link system launches the real system browser; behavior verified, but it pops a browser tab on every run"]
-	fn local_external_link_opens_browser() {
+	fn local_external_link_hands_off() {
 		let mut app = link_app();
 		let link = spawn_link(&mut app, None, false, "https://example.com");
 		click(&mut app, link);
@@ -625,7 +631,6 @@ mod test {
 	/// an in-world route: clicking it hands off (here, the local browser-open intent)
 	/// rather than navigating the router to a path with no page.
 	#[beet_core::test]
-	#[ignore = "the open_external_link system launches the real system browser; behavior verified, but with no running server the file link opens x.jpg on every run"]
 	fn img_file_link_hands_off_not_navigated() {
 		let mut app = link_app();
 		let img =

@@ -487,7 +487,8 @@ fn release_error_handler(
 ///
 /// The page lifecycle (`PageHostPlugin`) rides here rather than the terminal
 /// stack alone: the browser's `DomServer` binds pages to its host through the
-/// same navigator on every target the router builds for.
+/// same navigator on every target the router builds for. A link leaving the
+/// runtime opens in the system browser (`SystemBrowserPlugin`).
 #[cfg(any(feature = "router", feature = "router_render"))]
 fn router_plugin(app: &mut App) {
 	app.install_types::<(
@@ -496,6 +497,7 @@ fn router_plugin(app: &mut App) {
 		ServerPlugin,
 		NavigatorPlugin,
 		PageHostPlugin,
+		SystemBrowserPlugin,
 	)>();
 	// the scene-server meta-routes and the host push commands load and save
 	// scenes through world serde, so they are only available with `scene`.

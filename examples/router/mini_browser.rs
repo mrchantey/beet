@@ -6,7 +6,7 @@
 //! [`DoubleBuffer`], with an editable URL bar and back/forward keys.
 //!
 //! ```sh
-//! cargo run --example mini_browser --features _mini_browser -- https://wikipedia.org
+//! cargo run --example mini_browser --features net,ui,ureq,rustls-tls,tui,router,action -- https://wikipedia.org
 //! ```
 //!
 //! Note: wiring the [`Navigator`]'s async HTTP fetch to render its response into
@@ -26,6 +26,8 @@ fn main() {
 			CharcellTuiPlugin,
 			// link-click navigation + the single-active-page invariant.
 			NavigatorPlugin,
+			// a link leaving the terminal opens in the system browser.
+			SystemBrowserPlugin,
 			// paint the navigator's bound page into the host DoubleBuffer.
 			PageHostPlugin,
 			AsyncPlugin::default(),
