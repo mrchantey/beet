@@ -16,6 +16,10 @@ use beet_ui::prelude::*;
 /// target's scene is loaded before its editors open it, so the page is
 /// answered with it open, and a page load of a shared link is served whole.
 ///
+/// In a browser the editor is its runtime's, every row and control of it, so
+/// its page boots one at once ([`BootPolicy::Immediate`]) whatever its router
+/// places, unless the route places its own.
+///
 /// ```bsx
 /// <Route path="edit" {SceneEditorPage}><SceneEditor/></Route>
 /// ```
@@ -23,6 +27,7 @@ use beet_ui::prelude::*;
 #[action(exchange)]
 #[derive(Debug, Component, Reflect)]
 #[reflect(Component, Default)]
+#[require(BootPolicy = BootPolicy::Immediate)]
 #[component(on_add = hook_ext::entity_hook(FixedPage::insert_page_root))]
 pub async fn SceneEditorPage(
 	/// The document whose scene the editor opens, none showing the picker

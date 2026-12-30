@@ -253,6 +253,24 @@ mod test {
 			.xpect_eq(SceneSelection(Some(heading)));
 	}
 
+	/// A row picked asks for the frame that shows it, so a runner at rest does
+	/// not hold the inspector back until the next key.
+	#[beet_core::test]
+	async fn a_picked_row_asks_for_a_frame() {
+		let (mut world, host) = test_ext::editor().await;
+		test_ext::settle(&mut world).await;
+		let asked = |world: &mut World| {
+			world.resource_mut::<Messages<RequestFrame>>().clear();
+			world.run_schedule(PostUpdate);
+			!world.resource::<Messages<RequestFrame>>().is_empty()
+		};
+		asked(&mut world).xpect_false();
+		let paragraph = test_ext::key(&world, host, " p");
+		let row = test_ext::row(&mut world, &paragraph);
+		world.entity_mut(row).trigger(PointerUp::new(row));
+		asked(&mut world).xpect_true();
+	}
+
 	/// A child of the last sibling indents under it: its guides open with
 	/// no-break spaces where an ancestor's rail is closed, and the terminal
 	/// keeps them rather than collapsing them away.

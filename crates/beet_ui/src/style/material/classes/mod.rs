@@ -145,6 +145,8 @@ pub fn all_rules() -> Vec<Rule> {
 	rules.extend(record_rules());
 	#[cfg(feature = "chrome")]
 	rules.extend(sidebar_rules());
+	// after the sidebar's own link rules, whose current page it marks over
+	rules.extend(link_focus());
 	rules.extend([
 		// utilities
 		hidden(),

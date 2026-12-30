@@ -43,11 +43,13 @@ pub fn SceneEditor() -> impl Bundle {
 				<SceneHistory/>
 				<SceneTree/>
 			</div>
-			<div {Classes::new([SCENE_EDITOR_PREVIEW])}>
-				<ScenePreview/>
-			</div>
-			<div {Classes::new([SCENE_EDITOR_INSPECTOR])}>
-				<EntityInspector/>
+			<div {Classes::new([SCENE_EDITOR_WORK])}>
+				<div {Classes::new([SCENE_EDITOR_PREVIEW])}>
+					<ScenePreview/>
+				</div>
+				<div {Classes::new([SCENE_EDITOR_INSPECTOR])}>
+					<EntityInspector/>
+				</div>
 			</div>
 		</div>
 	}
@@ -276,15 +278,15 @@ impl SceneEditorRoot {
 }
 
 /// A live instance of the document `prefab` holds apart from the editor: neither
-/// one built within it nor one holding it, which a preview would show inside
-/// itself.
+/// one built within it nor one holding it, ie the layout its route is shown in,
+/// which a preview would show inside itself.
 fn live_instance(
 	world: &mut World,
 	editor: Entity,
 	prefab: &InstancePrefab,
 ) -> Option<Entity> {
-	world.with_state::<(Query<(Entity, &Activation)>, Query<&ChildOf>), _>(
-		|(activations, parents)| {
+	world.with_state::<(Query<(Entity, &Activation)>, RenderTreeQuery), _>(
+		|(activations, tree)| {
 			activations
 				.iter()
 				.filter(|(_, activation)| {
@@ -292,12 +294,8 @@ fn live_instance(
 				})
 				.map(|(site, _)| site)
 				.find(|site| {
-					!parents
-						.iter_ancestors_inclusive(*site)
-						.any(|ancestor| ancestor == editor)
-						&& !parents
-							.iter_ancestors_inclusive(editor)
-							.any(|ancestor| ancestor == *site)
+					!tree.is_within(*site, editor)
+						&& !tree.is_within(editor, *site)
 				})
 		},
 	)

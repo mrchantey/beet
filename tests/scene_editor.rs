@@ -143,7 +143,8 @@ async fn the_edit_button_opens_the_editor<H: SurfaceHost>(mut host: H) {
 
 /// The editor opens what its url names, the scene and the entity selected in
 /// it, so a reload reopens the same target and Back leaves it; a url naming
-/// no document shows the picker alone.
+/// no document shows the picker alone. Reached with no edit button, it is live:
+/// a row selects.
 async fn the_editor_opens_by_its_url(mut host: impl SurfaceHost) {
 	let url = editor_url(Some("0/h1.0"));
 	host.goto(&url).await;
@@ -152,6 +153,7 @@ async fn the_editor_opens_by_its_url(mut host: impl SurfaceHost) {
 	host.reload().await;
 	host.wait_for_count("#0/h1.0 h1", 2).await;
 	host.location().await.xpect_eq(url);
+	select(&mut host, "#0/ul.0/li.2/#text.0 \"kale\"").await;
 	host.back().await;
 	host.location().await.xpect_eq("/");
 	host.wait_for_absence("#0 main").await;
@@ -160,6 +162,23 @@ async fn the_editor_opens_by_its_url(mut host: impl SurfaceHost) {
 	host.goto("/edit").await;
 	host.wait_for(SCENE).await;
 	host.shows("#0 main").await.xpect_false();
+	host.close().await;
+}
+
+/// The layout every page is shown in, the editor's own among them, opens as any
+/// document does: previewed by an instance of its own, never the live one, which
+/// holds the editor and would show it inside itself.
+async fn the_editors_own_layout_opens(mut host: impl SurfaceHost) {
+	open_editor(&mut host).await;
+	host.click_text("templates/EditorShell.bsx").await;
+	host.wait_for("#0 PageShell").await;
+	host.wait_for("#0/RouteSidebar.0 RouteSidebar").await;
+	// its instance has no request to lay a sidebar out for
+	host.allow_faults("no request is being rendered");
+	// and leaves the page as it was
+	host.back().await;
+	host.wait_for("#0 main").await;
+	host.wait_for("carrots").await;
 	host.close().await;
 }
 
@@ -261,6 +280,7 @@ async fn a_created_document_serves_as_a_route(mut host: impl SurfaceHost) {
 on_every_surface!(
 	the_edit_button_opens_the_editor,
 	the_editor_opens_by_its_url,
+	the_editors_own_layout_opens,
 	point_and_edit_opens_what_it_points_at,
 	the_edit_loop_survives_a_reload,
 	a_discarded_edit_restores_the_source,

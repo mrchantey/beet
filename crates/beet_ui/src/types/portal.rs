@@ -64,8 +64,9 @@ impl PortalRefs {
 /// stepped through in one place. A holder renders as its target, so every
 /// method reads `entity` as the entity it renders as: a holder's children are
 /// its target's, and an iterator yields the target where a holder sits.
-/// Neither [`ChildOf`] nor [`Portal`] admits a self-referential edge, so the
-/// upward walk always terminates.
+/// A portal showing what holds it is a tree without end, which every walk would
+/// follow forever, so whoever makes a [`Portal`] of an entity it did not build
+/// asks [`is_within`](Self::is_within) first.
 ///
 /// The downward walk yields only what is shown: never a [`NotRendered`] entity
 /// (a script beet runs, ie a `bx:event:click` handler under a button) nor one
@@ -211,6 +212,35 @@ impl RenderTreeQuery<'_, '_> {
 			.all(|ancestor| self.shown.contains(ancestor))
 	}
 
+	/// Whether `entity` is `holder` or renders anywhere within it: under it by
+	/// [`ChildOf`], or through any of the [`Portal`]s showing what is above it,
+	/// where [`iter_ancestors_inclusive`](Self::iter_ancestors_inclusive)
+	/// follows the first of each alone.
+	pub fn is_within(&self, entity: Entity, holder: Entity) -> bool {
+		let mut seen = HashSet::from([entity]);
+		let mut stack = vec![entity];
+		while let Some(entity) = stack.pop() {
+			if entity == holder {
+				return true;
+			}
+			let holders = self
+				.holders
+				.get(entity)
+				.map(PortalRefs::holders)
+				.unwrap_or_default();
+			let parent = ElementTraverseQuery::element_parent(
+				self.parents.get(entity).ok(),
+				self.attributes.get(entity).ok(),
+			);
+			for above in holders.iter().copied().chain(parent) {
+				if seen.insert(above) {
+					stack.push(above);
+				}
+			}
+		}
+		false
+	}
+
 	/// `entity` and its visual ancestors, innermost first, each hop through
 	/// [`visual_parent`](Self::visual_parent).
 	pub fn iter_ancestors_inclusive(
@@ -328,6 +358,25 @@ mod test {
 				tree.iter_ancestors_inclusive(first).collect::<Vec<_>>()
 			})
 			.xpect_eq(vec![first, content, holder, root]);
+	}
+
+	/// What a second portal shows is within both holders, and its own parent.
+	#[beet_core::test]
+	fn content_is_within_every_holder() {
+		let mut world = World::new();
+		let [root, before, holder, content, first, ..] =
+			transcluded(&mut world);
+		let other = world.spawn(Portal::new(content)).id();
+		let owner = world.spawn_empty().add_children(&[content]).id();
+		let within = |world: &mut World, above: Entity| {
+			world.with_state::<RenderTreeQuery, _>(|tree| {
+				tree.is_within(first, above)
+			})
+		};
+		for above in [first, content, holder, root, other, owner] {
+			within(&mut world, above).xpect_true();
+		}
+		within(&mut world, before).xpect_false();
 	}
 
 	#[beet_core::test]

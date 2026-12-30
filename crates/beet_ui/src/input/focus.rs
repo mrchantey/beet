@@ -205,8 +205,19 @@ impl Plugin for FocusPlugin {
 			.add_observer(infer_focusable)
 			.add_observer(clear_focus_start)
 			.add_observer(focus_on_click)
-			.add_observer(focus_on_request)
-			.add_systems(PostUpdate, sync_focus_state);
+			.add_observer(focus_on_request);
+		// ahead of the cascade, so the frame a key moves focus in paints it
+		// there: a resting runner has no next one until the next key
+		cfg_if! {
+			if #[cfg(feature = "style")] {
+				app.add_systems(
+					PostParseTree,
+					sync_focus_state.before(crate::style::ResolveStylesSet),
+				);
+			} else {
+				app.add_systems(PostUpdate, sync_focus_state);
+			}
+		}
 		// `clear_on_submit` reads the `Submit` event, which lives in the
 		// `template`-gated form widgets.
 		#[cfg(feature = "template")]
@@ -724,6 +735,44 @@ mod test {
 		let focused = border_top(&app);
 		focused.xpect_eq(Some(ring));
 		(focused != unfocused).xpect_true();
+	}
+
+	/// The frame a key moves focus in is the frame showing it there, on a
+	/// button by its ring and on a link by its fill: a resting runner has no
+	/// next frame until the next key, which would act on what was never marked.
+	#[cfg(feature = "tui")]
+	#[beet_core::test]
+	fn a_step_is_painted_in_its_own_frame() {
+		use crate::prelude::*;
+		use crate::render::charcell::test_host::TestHost;
+		let mut host = TestHost::new();
+		host.app
+			.install_types::<crate::style::material::MaterialStylePlugin>();
+		host.spawn_content(rsx! {
+			<div>
+				<button class="btn">"one"</button>
+				<a href="/two">"two"</a>
+			</div>
+		});
+		host.step();
+		host.step();
+		host.frame_plain()
+			.xpect_contains("one")
+			.xnot()
+			.xpect_contains("[");
+		host.send_input(b"\t");
+		host.step();
+		host.frame_plain().xpect_contains("[");
+		host.send_input(b"\t");
+		host.step();
+		host.frame_plain().xnot().xpect_contains("[");
+		host.app
+			.world_mut()
+			.query_filtered::<&VisualStyle, With<Focus>>()
+			.single(host.app.world())
+			.unwrap()
+			.background
+			.xpect_some();
 	}
 
 	/// [`FocusOnAdd`] focuses its element the moment it is added.

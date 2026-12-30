@@ -62,6 +62,7 @@ pub use scene_tree::*;
 use style::*;
 
 use beet_core::prelude::*;
+use beet_scene::prelude::SceneTarget;
 
 /// Installs the scene editor into the widget set: its widgets by short type
 /// path, the systems opening an editor on its target, previewing and
@@ -113,12 +114,27 @@ pub(super) fn scene_editor_plugin(app: &mut App) {
 	// in a schedule of their own a route runs once it opened an editor
 	// ([`SceneEditorSync`])
 	.add_systems(RecordSync, editor_systems().in_set(RecordSyncSet::Rebuild))
-	.add_systems(SceneEditorSync, editor_systems());
+	.add_systems(SceneEditorSync, editor_systems())
+	.add_message::<RequestFrame>()
+	.add_systems(PostUpdate, request_moved_frame);
 	app.world_mut()
 		.global_mut()
 		.get_or_init::<crate::prelude::RuleSet>()
 		.extend_rules(scene_editor_rules())
 		.insert_rule(history_bindings());
+}
+
+/// Requests the next frame while this one moved an editor's selection or its
+/// target, which the widgets following it read in the next frame's record sync:
+/// a row picked by a key or a click would else show in the inspector only once
+/// something more was pressed.
+fn request_moved_frame(
+	moved: Query<(), Or<(Changed<SceneSelection>, Changed<SceneTarget>)>>,
+	mut frames: MessageWriter<RequestFrame>,
+) {
+	if !moved.is_empty() {
+		frames.write(RequestFrame);
+	}
 }
 
 /// The editor's systems in order: each editor opened on its target, then the

@@ -9,8 +9,10 @@ use beet_core::prelude::*;
 
 // ── Class names ─────────────────────────────────────────────────────────────────
 
-/// The editor's frame: the picker, the tree, the preview and the inspector.
+/// The editor's frame: the picker, the tree, and beside them the work.
 pub(crate) const SCENE_EDITOR: ClassName = ClassName::new_static("scene-editor");
+/// The work's column, the preview and the inspector.
+pub(crate) const SCENE_EDITOR_WORK: ClassName = ClassName::new_static("scene-editor-work");
 /// The picker's column.
 pub(crate) const SCENE_EDITOR_PICKER: ClassName = ClassName::new_static("scene-editor-picker");
 /// The tree's column.
@@ -46,23 +48,22 @@ pub(crate) const SCENE_INSPECTOR_TITLE: ClassName = ClassName::new_static("scene
 /// The header's row of structural edits.
 pub(crate) const SCENE_INSPECTOR_ACTIONS: ClassName = ClassName::new_static("scene-inspector-actions");
 
-/// Viewport width (px) at or below which the tree stacks above the inspector
-/// rather than sitting beside it, the sidebar's breakpoint so the two agree.
-const STACK_BREAKPOINT_PX: u32 = classes::SIDEBAR_BREAKPOINT_PX;
-
 // ── Rules ─────────────────────────────────────────────────────────────────────
 
 /// Every rule the scene editor's classes need, in cascade order.
 pub(super) fn scene_editor_rules() -> Vec<Rule> {
-	vec![
+	let mut rules = vec![
 		scene_editor(),
-		scene_editor_stacked(),
+		scene_editor_work(),
+		scene_editor_work_terminal(),
 		scene_editor_picker(),
 		scene_editor_picker_terminal(),
 		scene_editor_tree(),
 		scene_editor_tree_terminal(),
 		scene_editor_preview(),
+		scene_editor_preview_terminal(),
 		scene_editor_inspector(),
+		scene_editor_inspector_terminal(),
 		document_picker(),
 		document_picker_new(),
 		document_picker_row(),
@@ -76,28 +77,48 @@ pub(super) fn scene_editor_rules() -> Vec<Rule> {
 		scene_inspector_title(),
 		scene_edit_status(),
 		scene_history(),
-	]
+	];
+	rules.extend(classes::focus_mark(Selector::class(DOCUMENT_PICKER_ROW)));
+	rules
 }
 
-/// The editor frame: a row of the two columns, each stretched to the frame's
-/// height, with a gap between them.
+/// The editor frame: the rails beside the preview and the inspector, a column
+/// with no room left on its row moving beneath, so a narrower surface keeps as
+/// much of it side by side as fits.
 fn scene_editor() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_EDITOR))
 		.with_value(style::properties::DisplayProp, Display::Flex)
 		.with_value(style::properties::FlexDirectionProp, Direction::Horizontal)
+		.with_value(style::properties::FlexWrapProp, FlexWrap::Wrap)
 		.with_value(style::properties::AlignItemsProp, AlignItems::Stretch)
 		.with_value(style::properties::ColumnGapProp, Length::Rem(1.))
 		.with_value(style::properties::RowGapProp, Length::Rem(1.))
 }
 
-/// Below the breakpoint the columns stack: a narrow terminal or phone has no
-/// room for a tree beside a form.
-fn scene_editor_stacked() -> Rule {
+/// The preview and the inspector, side by side in what the rails leave where
+/// both fit, else the inspector beneath the preview.
+fn scene_editor_work() -> Rule {
 	Rule::new()
-		.with_media(MediaQuery::MaxWidth(STACK_BREAKPOINT_PX))
-		.with_selector(Selector::class(SCENE_EDITOR))
-		.with_value(style::properties::FlexDirectionProp, Direction::Vertical)
+		.with_selector(Selector::class(SCENE_EDITOR_WORK))
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Horizontal)
+		.with_value(style::properties::FlexWrapProp, FlexWrap::Wrap)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Stretch)
+		.with_value(style::properties::ColumnGapProp, Length::Rem(1.))
+		.with_value(style::properties::RowGapProp, Length::Rem(1.))
+		.with_value(style::properties::FlexGrowProp, 1_f32)
+		.with_value(style::properties::FlexBasisProp, Length::Rem(20.))
+		.with_value(style::properties::MinWidth, Length::Px(0.))
+}
+
+/// The terminal's work column, in cells: beside the rails with room for the
+/// preview's prose.
+fn scene_editor_work_terminal() -> Rule {
+	Rule::new()
+		.with_media(MediaQuery::Terminal)
+		.with_selector(Selector::class(SCENE_EDITOR_WORK))
+		.with_value(style::properties::FlexBasisProp, Length::Rem(40.))
 }
 
 /// The tree's column: a fixed rail on the web, on a low surface so the
@@ -136,22 +157,32 @@ fn scene_editor_picker_terminal() -> Rule {
 		.with_value(style::properties::MinWidth, Length::Rem(20.))
 }
 
-/// The picker's column: a narrow rail of the package's documents.
+/// The picker's column: a narrow rail of the package's documents, never
+/// narrower than its new document field.
 fn scene_editor_picker() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_EDITOR_PICKER))
 		.with_value(style::properties::Width, Length::Rem(16.))
-		.with_value(style::properties::MinWidth, Length::Rem(12.))
+		.with_value(style::properties::MinWidth, Length::Rem(15.))
 }
 
-/// The preview's column: as wide as the inspector, the running tree shown
-/// where it stands.
+/// The preview's column, the wider of the two: the running tree shown where it
+/// stands.
 fn scene_editor_preview() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_EDITOR_PREVIEW))
-		.with_value(style::properties::FlexGrowProp, 1_f32)
+		.with_value(style::properties::FlexGrowProp, 2_f32)
+		.with_value(style::properties::FlexBasisProp, Length::Rem(20.))
 		.with_value(style::properties::MinWidth, Length::Px(0.))
 		.with_token(style::properties::BackgroundColor, colors::SurfaceContainerLowest).unwrap()
+}
+
+/// The terminal's preview, in cells: a readable line of prose.
+fn scene_editor_preview_terminal() -> Rule {
+	Rule::new()
+		.with_media(MediaQuery::Terminal)
+		.with_selector(Selector::class(SCENE_EDITOR_PREVIEW))
+		.with_value(style::properties::FlexBasisProp, Length::Rem(40.))
 }
 
 /// The picker: its rows, then a line apart, the new document control.
@@ -193,12 +224,22 @@ fn document_picker_row() -> Rule {
 		.with_token(style::properties::ForegroundColor, colors::OnSurfaceVariant).unwrap()
 }
 
-/// The inspector's column takes the rest of the frame.
+/// The inspector's column, never beside the preview with less room than a
+/// component's card takes around a field.
 fn scene_editor_inspector() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_EDITOR_INSPECTOR))
 		.with_value(style::properties::FlexGrowProp, 1_f32)
+		.with_value(style::properties::FlexBasisProp, Length::Rem(18.))
 		.with_value(style::properties::MinWidth, Length::Px(0.))
+}
+
+/// The terminal's inspector, in cells: a component's card around a field.
+fn scene_editor_inspector_terminal() -> Rule {
+	Rule::new()
+		.with_media(MediaQuery::Terminal)
+		.with_selector(Selector::class(SCENE_EDITOR_INSPECTOR))
+		.with_value(style::properties::FlexBasisProp, Length::Rem(28.))
 }
 
 /// A tree row: a full-width block so the whole row is the click target, the

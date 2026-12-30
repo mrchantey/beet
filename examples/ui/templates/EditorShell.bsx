@@ -5,7 +5,8 @@ browser runtime the package declares (read through the `/package` store the
 entry publishes), under `--server=dom`, on intent, the policy the entry's
 router places: the wasm loads the first time someone reaches for an edit
 button, which carries the `data-beet-boot` mark, so a visitor who only reads
-the page loads nothing. <ServiceWorkerScript/> registers the
+the page loads nothing, and at once on the editor's own page, which is nothing
+without it. <ServiceWorkerScript/> registers the
 entry's service worker, so a returning editor is served the page their own
 store shows, their edits already in it.
 -->
@@ -14,4 +15,12 @@ store shows, their edits already in it.
 	<ServiceWorkerScript slot="head"/>
 	<RouteSidebar/>
 	<slot/>
+	<!-- what the keys do on each surface, one line per surface forked by the
+	     `terminal-only`/`terminal-hidden` utilities: the terminal's bindings are
+	     the page's own and the browser's are the browser's, and every page says
+	     so because nothing else can. -->
+	<footer class="text-body-small" bx:token:color=$token:OnSurfaceVariant>
+		<span class="terminal-only">Tab moves · Enter activates · ↑↓ scrolls · Ctrl+C quits</span>
+		<span class="terminal-hidden">Tab moves · Enter activates · ↑↓ scrolls · edits stay on this device</span>
+	</footer>
 </PageShell>

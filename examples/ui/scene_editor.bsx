@@ -71,14 +71,6 @@ reload, Back and a shared link reopen it.
 				<EditButton document="scene_editor/scene.bsx">Edit this page</EditButton>
 				<EditButton>Point and edit</EditButton>
 			</nav>
-			<!-- what the keys do on each surface, one line per surface forked by
-			     the `terminal-only`/`terminal-hidden` utilities: the terminal's
-			     bindings are the page's own and the browser's are the browser's,
-			     and the page says so because nothing else can. -->
-			<footer class="text-body-small" bx:token:color=$token:OnSurfaceVariant>
-				<span class="terminal-only">Tab moves · Enter activates · ↑↓ scrolls · Ctrl+C quits</span>
-				<span class="terminal-hidden">Tab moves · Enter activates · ↑↓ scrolls · edits stay on this device</span>
-			</footer>
 		</Route>
 		<Route path="edit" {SceneEditorPage}>
 			<SceneEditor/>

@@ -185,6 +185,37 @@ pub fn interactive_fallback_transition() -> Rule {
 		.with_token(style::properties::TransitionDurationProp,motion::Short4).unwrap()
 }
 
+/// The focus of a link and a disclosure's summary ([`focus_mark`]). A `.btn`
+/// link rings as a button does.
+pub fn link_focus() -> [Rule; 2] {
+	focus_mark(Selector::AllOf(vec![
+		Selector::tag("a").merge_any(Selector::tag("summary")),
+		Selector::not(Selector::class(super::BTN)),
+	]))
+}
+
+/// Marks what the keyboard is on where nothing else does: a ring on pixels,
+/// and in a terminal, where text has no room for one, the primary color
+/// filled behind it. A browser rings what it focuses itself.
+pub(crate) fn focus_mark(selector: Selector) -> [Rule; 2] {
+	let focused = || {
+		Rule::new().with_selector(Selector::AllOf(vec![
+			selector.clone(),
+			Selector::state(ElementState::Focused),
+		]))
+	};
+	[
+		focused()
+			.with_media(MediaQuery::Painted)
+			.with_token(style::properties::OutlineColorProp,colors::Primary).unwrap()
+			.with_token(style::properties::OutlineWidth,geometry::OutlineWidthMedium).unwrap(),
+		focused()
+			.with_media(MediaQuery::Terminal)
+			.with_token(style::properties::ForegroundColor,colors::OnPrimary).unwrap()
+			.with_token(style::properties::BackgroundColor,colors::Primary).unwrap(),
+	]
+}
+
 /// Hover affordance - a slight whole-element dim on `button:hover`/`a:hover`,
 /// animated by [`interactive_transition`]. On a filled element (or any dark
 /// scheme) this reads as a subtle darkening; on a container-less element in a
