@@ -12,7 +12,8 @@ use bytes::Bytes;
 /// whole ([`get`](Self::get)). One of any length is kept a part at a time and
 /// read by range ([`open`](Self::open)). A cached blob that no longer hashes to
 /// its cid is an error naming both, never a refetch, since something wrote to
-/// a store only this type writes.
+/// a store only this type writes. Readers wanting one blob at once share the
+/// one fetch of it.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -30,6 +31,9 @@ use bytes::Bytes;
 #[derive(Debug, Clone)]
 pub struct BlobCache {
 	store: BlobStore,
+	/// The blobs being fetched, one reader fetching each as the rest wait
+	/// for it to be kept.
+	fetching: KeyedLocks<Cid>,
 }
 
 /// A blob [`BlobCache::get`] answered, and whether it went to the PDS for it.
@@ -43,7 +47,12 @@ pub struct CachedBlob {
 
 impl BlobCache {
 	/// A cache kept in `store`.
-	pub fn new(store: BlobStore) -> Self { Self { store } }
+	pub fn new(store: BlobStore) -> Self {
+		Self {
+			store,
+			fetching: default(),
+		}
+	}
 
 	/// The cache a runtime keeps by default: the user's cache directory
 	/// natively (`~/.cache/beet/blobs`), IndexedDB in a browser tab or its
@@ -88,10 +97,13 @@ impl BlobCache {
 	/// cache cannot be read or written.
 	pub async fn open(&self, pds: &Pds, cid: &Cid) -> Result<BlobSource> {
 		let path = Self::path(cid);
-		if self.store.size(&path).await?.is_none()
-			&& !pds.fetch_blob(cid, &self.store, &path).await?
-		{
-			return Err(Self::missing(pds, cid));
+		if self.store.size(&path).await?.is_none() {
+			let _fetching = self.fetching.lock(cid.clone()).await;
+			if self.store.size(&path).await?.is_none()
+				&& !pds.fetch_blob(cid, &self.store, &path).await?
+			{
+				return Err(Self::missing(pds, cid));
+			}
 		}
 		BlobSource::open_sized(&self.store, &path)
 			.await?
@@ -114,30 +126,43 @@ impl BlobCache {
 	/// Errors when `pds` holds no such blob, when either answers bytes
 	/// hashing to another cid, and when the cache cannot be read or written.
 	pub async fn get(&self, pds: &Pds, cid: &Cid) -> Result<CachedBlob> {
-		let path = Self::path(cid);
-		if let Some(bytes) = self.store.try_get(&path).await? {
-			let found = Cid::new(cid.codec(), &bytes);
-			if &found != cid {
-				bevybail!(
-					"the cached blob {cid} in {} hashes to {found}",
-					self.store.describe()
-				);
-			}
-			return CachedBlob {
-				bytes,
-				fetched: false,
-			}
-			.xok();
+		if let Some(cached) = self.cached(cid).await? {
+			return cached.xok();
+		}
+		let _fetching = self.fetching.lock(cid.clone()).await;
+		if let Some(cached) = self.cached(cid).await? {
+			return cached.xok();
 		}
 		let bytes = pds
 			.get_blob(cid)
 			.await?
 			.ok_or_else(|| Self::missing(pds, cid))?;
-		self.store.insert(&path, bytes.clone()).await?;
+		self.store.insert(&Self::path(cid), bytes.clone()).await?;
 		CachedBlob {
 			bytes,
 			fetched: true,
 		}
+		.xok()
+	}
+
+	/// The blob `cid` as the cache holds it, checked, `None` where it does
+	/// not.
+	async fn cached(&self, cid: &Cid) -> Result<Option<CachedBlob>> {
+		let Some(bytes) = self.store.try_get(&Self::path(cid)).await? else {
+			return Ok(None);
+		};
+		let found = Cid::new(cid.codec(), &bytes);
+		if &found != cid {
+			bevybail!(
+				"the cached blob {cid} in {} hashes to {found}",
+				self.store.describe()
+			);
+		}
+		CachedBlob {
+			bytes,
+			fetched: false,
+		}
+		.xsome()
 		.xok()
 	}
 }

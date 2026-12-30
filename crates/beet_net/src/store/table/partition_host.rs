@@ -5,7 +5,6 @@ use core::sync::atomic::Ordering;
 use serde::Deserialize;
 use serde::Serialize;
 use std::sync::Arc;
-use std::sync::Mutex;
 
 /// Many partitions served by name in one process, each its own SQLite
 /// database and each one's requests answered one at a time, the way a
@@ -53,7 +52,7 @@ pub struct PartitionHost {
 	/// are.
 	root: SqliteStore,
 	/// One lock per activated partition, `None` the declaration's own.
-	locks: Arc<Mutex<HashMap<Option<PartitionId>, Arc<async_lock::Mutex<()>>>>>,
+	locks: KeyedLocks<Option<PartitionId>>,
 	/// What runs a partition action, set once.
 	handler: PartitionHandlerCell,
 	/// When each partition is next due a [`Wake`].
@@ -228,7 +227,7 @@ impl PartitionHost {
 					);
 				}
 			};
-		let _held = self.hold(&id).await;
+		let _held = self.locks.lock(id.clone()).await;
 		match self.tables(id.as_ref()) {
 			Ok(tables) => {
 				let scope = PartitionScope::over(tables, id);
@@ -236,26 +235,6 @@ impl PartitionHost {
 			}
 			Err(err) => TableWire::error_response(err),
 		}
-	}
-
-	/// How many partitions' locks are kept before those unused are let go.
-	const MOST_LOCKS: usize = 1024;
-
-	/// The partition `id` to one caller at a time.
-	async fn hold(
-		&self,
-		id: &Option<PartitionId>,
-	) -> async_lock::MutexGuardArc<()> {
-		let lock = {
-			let mut locks =
-				self.locks.lock().unwrap_or_else(|err| err.into_inner());
-			// one nobody holds or waits for is made again when next asked for
-			if locks.len() >= Self::MOST_LOCKS {
-				locks.retain(|_, lock| Arc::strong_count(lock) > 1);
-			}
-			locks.entry(id.clone()).or_default().clone()
-		};
-		lock.lock_arc().await
 	}
 
 	/// The partition `id` as its actions and its wire see it.
@@ -441,7 +420,7 @@ impl PartitionHost {
 		now: Timestamp,
 	) -> Result {
 		let id = time.id()?;
-		let _held = self.hold(&id).await;
+		let _held = self.locks.lock(id.clone()).await;
 		let next =
 			Wake::run_due(self.tables(id.as_ref())?, id, handler, now, |_| {})
 				.await?;

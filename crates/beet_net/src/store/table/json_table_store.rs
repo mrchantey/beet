@@ -113,8 +113,7 @@ pub struct JsonTableProvider {
 	/// One writer at a time per file in this process, so its writers take
 	/// turns rather than churning on a whole file's conflicts; the
 	/// conditional write still settles a writer in another process.
-	#[cfg(feature = "std")]
-	writing: Arc<Mutex<HashMap<FwdPath, Arc<async_lock::Mutex<()>>>>>,
+	writing: KeyedLocks<FwdPath>,
 }
 
 impl JsonTableProvider {
@@ -136,7 +135,6 @@ impl JsonTableProvider {
 			blobs,
 			partition: None,
 			opened: default(),
-			#[cfg(feature = "std")]
 			writing: default(),
 		}
 		.xok()
@@ -192,16 +190,7 @@ impl JsonTableProvider {
 		func: impl Fn(&mut PartitionRows) -> Result<bool>,
 	) -> Result {
 		let file = self.file()?;
-		#[cfg(feature = "std")]
-		let turn = self
-			.writing
-			.lock()
-			.unwrap_or_else(|err| err.into_inner())
-			.entry(file.clone())
-			.or_default()
-			.clone();
-		#[cfg(feature = "std")]
-		let _turn = turn.lock().await;
+		let _turn = self.writing.lock(file.clone()).await;
 		loop {
 			let (mut partition, version) = self.read().await?;
 			if !func(&mut partition)? {
@@ -301,7 +290,6 @@ impl TableProvider for JsonTableProvider {
 		Ok(Box::new(Self {
 			blobs: self.blobs.clone(),
 			opened: self.opened.clone(),
-			#[cfg(feature = "std")]
 			writing: self.writing.clone(),
 			partition: Some(match &self.partition {
 				Some(parent) => parent.join(id),

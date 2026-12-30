@@ -1,7 +1,9 @@
 //! [`CountingBlobStore`]: a store counting the operations made on it.
 use crate::prelude::*;
+use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
+use bevy::platform::sync::Mutex;
 use bytes::Bytes;
 use core::ops::Range;
 use core::sync::atomic::AtomicUsize;
@@ -34,6 +36,8 @@ pub struct CountingBlobStore {
 	inner: Box<dyn BlobProvider>,
 	/// How many times each operation was called, failed or not.
 	calls: Arc<[AtomicUsize; BlobOp::COUNT]>,
+	/// Each object read whole, see [`repeated_reads`](Self::repeated_reads).
+	reads: Arc<Mutex<Vec<FwdPath>>>,
 	/// Whether each write yields once before it lands, as a write to a file
 	/// would, so concurrent writers interleave.
 	yield_writes: bool,
@@ -115,6 +119,7 @@ impl CountingBlobStore {
 		Self {
 			inner: Box::new(inner),
 			calls: default(),
+			reads: default(),
 			yield_writes: false,
 			late_answers: None,
 			hold: default(),
@@ -148,11 +153,34 @@ impl CountingBlobStore {
 			.sum()
 	}
 
+	/// Each object read whole more than once, by its path from the store's
+	/// root and how many times, in path order: for a test that nothing is
+	/// asked for again once it has been answered or while it is on its way.
+	pub fn repeated_reads(&self) -> Vec<(FwdPath, usize)> {
+		let mut counts = BTreeMap::<FwdPath, usize>::new();
+		for path in self.reads.lock().unwrap().iter() {
+			*counts.entry(path.clone()).or_default() += 1;
+		}
+		counts.into_iter().filter(|(_, count)| *count > 1).collect()
+	}
+
+	/// Count a whole read of the object at `path`.
+	fn read_whole<T: 'static + Send>(
+		&self,
+		path: &FwdPath,
+		serve: SendBoxedFuture<Result<T>>,
+	) -> SendBoxedFuture<Result<T>> {
+		let path = self.inner.subfolder().join(path);
+		self.reads.lock().unwrap().push(path);
+		self.call(BlobOp::Get, serve)
+	}
+
 	/// This store's counts over another provider, ie a scope of its own.
 	fn scoped(&self, inner: Box<dyn BlobProvider>) -> Self {
 		Self {
 			inner,
 			calls: self.calls.clone(),
+			reads: self.reads.clone(),
 			yield_writes: self.yield_writes,
 			late_answers: self.late_answers,
 			hold: self.hold.clone(),
@@ -301,13 +329,13 @@ impl BlobProvider for CountingBlobStore {
 		self.call(BlobOp::ListFolder, self.inner.list_folder(path))
 	}
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
-		self.call(BlobOp::Get, self.inner.get(path))
+		self.read_whole(path, self.inner.get(path))
 	}
 	fn try_get(
 		&self,
 		path: &FwdPath,
 	) -> SendBoxedFuture<Result<Option<Bytes>>> {
-		self.call(BlobOp::Get, self.inner.try_get(path))
+		self.read_whole(path, self.inner.try_get(path))
 	}
 	fn get_range(
 		&self,
@@ -389,7 +417,8 @@ impl BlobProvider for CountingBlobStore {
 mod tests {
 	use super::*;
 
-	/// A scope's calls count toward the store it was scoped from.
+	/// A scope's calls count toward the store it was scoped from, a path read
+	/// twice told apart from one read once.
 	#[beet_core::test]
 	async fn scopes_share_counts() {
 		let counting = CountingBlobStore::new(InMemoryBlobStore::new());
@@ -400,5 +429,15 @@ mod tests {
 		counting.calls(BlobOp::Insert).xpect_eq(1);
 		counting.calls(BlobOp::List).xpect_eq(1);
 		counting.calls(BlobOp::Get).xpect_eq(0);
+		docs.insert(&fwd_path!("b.md"), "b").await.unwrap();
+		docs.get(&fwd_path!("b.md")).await.unwrap();
+		docs.get(&fwd_path!("a.md")).await.unwrap();
+		BlobStore::new(counting.clone())
+			.get(&fwd_path!("docs/a.md"))
+			.await
+			.unwrap();
+		counting
+			.repeated_reads()
+			.xpect_eq(vec![(fwd_path!("docs/a.md"), 2)]);
 	}
 }

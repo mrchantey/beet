@@ -106,6 +106,28 @@ impl ResolvedEntry {
 		.xok()
 	}
 
+	/// Keep every file a compiled package's store reads in `cache`, where its
+	/// scenes are kept too, so one read twice, or by a later launch, is fetched
+	/// once. A source directory's files are read where they are.
+	pub fn kept_in(mut self, cache: &BlobCache) -> Self {
+		if let EntrySource::Records(store) = &mut self.source {
+			*store = store.clone().with_cache(cache.clone());
+			self.package_store = BlobStore::new(store.clone());
+		}
+		self
+	}
+
+	/// [`kept_in`](Self::kept_in) `cache` in a browser, whose every file comes
+	/// over the network. Anywhere else a file is read from its PDS each time:
+	/// a server passes a long one on as it arrives, and a Cloudflare Worker's
+	/// cache would hold every one in its memory.
+	pub(crate) fn kept_in_browser(self, cache: &BlobCache) -> Self {
+		match is_browser() {
+			true => self.kept_in(cache),
+			false => self,
+		}
+	}
+
 	/// Pin a compiled package's record to `cid`, the `--package-cid` a
 	/// deploy hands its process.
 	///
@@ -155,6 +177,10 @@ impl ResolvedEntry {
 				store.variant().clone(),
 			);
 			moved.refresh().await?;
+			let moved = match store.cache() {
+				Some(cache) => moved.with_cache(cache.clone()),
+				None => moved,
+			};
 			Ok(Some((found, moved)))
 		}
 		.await;
@@ -270,21 +296,28 @@ pub async fn resolve_entry(
 /// native process names its replica dir with `--replica=fs:<dir>` when it
 /// wants one.
 pub fn default_replica(package_uri: &StoreUri) -> Option<StoreUri> {
-	#[cfg(target_arch = "wasm32")]
-	if package_uri.is_remote()
-		&& !matches!(package_uri, StoreUri::Atproto(_))
-		&& matches!(
-			js_runtime::environment(),
-			js_runtime::JsEnvironment::Browser
-				| js_runtime::JsEnvironment::ServiceWorker
-		) {
-		return Some(StoreUri::IndexedDb {
-			name: "beet".into(),
-			path_prefix: package_uri.key_prefix().cloned(),
-		});
+	(is_browser()
+		&& package_uri.is_remote()
+		&& !matches!(package_uri, StoreUri::Atproto(_)))
+	.then(|| StoreUri::IndexedDb {
+		name: "beet".into(),
+		path_prefix: package_uri.key_prefix().cloned(),
+	})
+}
+
+/// Whether this runtime is a browser's, its tab or its service worker.
+fn is_browser() -> bool {
+	cfg_if! {
+		if #[cfg(target_arch = "wasm32")] {
+			matches!(
+				js_runtime::environment(),
+				js_runtime::JsEnvironment::Browser
+					| js_runtime::JsEnvironment::ServiceWorker
+			)
+		} else {
+			false
+		}
 	}
-	let _ = package_uri;
-	None
 }
 
 /// The package store `uri` names replicated into `replica` (else
@@ -524,7 +557,9 @@ impl EntryLink {
 			}
 			EntrySource::Records(store) => {
 				let _ = world;
-				let loader = PackageLoader::new(store.pds().clone())
+				// one reader with the package store, so neither fetches what
+				// the other has
+				let loader = PackageLoader::of_store(store)
 					.with_cache(cache)
 					.with_directory(PdsDirectory::network_or_offline());
 				let package =
@@ -916,12 +951,14 @@ pub async fn load_entry_owned(
 	world: &mut World,
 	resolved: ResolvedEntry,
 ) -> Result<Entity> {
+	let cache = BlobCache::local();
+	let resolved = resolved.kept_in_browser(&cache);
 	let root = world
 		.run_async_local_then(async move |world| {
 			load_entry(
 				&world,
 				&resolved,
-				BlobCache::local(),
+				cache,
 				(Inert, RequestHost, PackageStore),
 			)
 			.await
@@ -1636,6 +1673,111 @@ mod test {
 			.package_store
 			.id()
 			.xpect_eq("memory");
+	}
+
+	/// A launch from records asks its PDS for each record and each blob once:
+	/// the package store reads what the loader read, and a file every part of a
+	/// page wants, ie the script each of its pictures draws with, is fetched
+	/// for the first alone.
+	///
+	/// REGRESSION: a page of pictures drawn in its visitor's tab asked for
+	/// about 110 files, 64 of them for one it had already been given, most of
+	/// them one after another.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn fetches_nothing_twice() {
+		let script = fwd_path!("scripts/art/draw.js");
+		let source = BlobStore::temp();
+		test_package::publish(&source, "todos", &[
+			(
+				"main.bsx",
+				r#"<Package name="todos" version="1.0.0"/><Router><Instance document="./hello"/></Router>"#,
+			),
+			("hello.bsx", r#"<Route path="hello"/>"#),
+			(script.as_str(), "const draw = () => 1"),
+		])
+		.await;
+		let counting = CountingBlobStore::new(source);
+		let pds = PackageLoader::local_pds(&BlobStore::new(counting.clone()));
+		let resolved = ResolvedEntry::records(PdsStore::new(
+			pds,
+			PackageName::parse("todos").unwrap(),
+			PackageVariant::Version(Version::parse("1.0.0").unwrap()),
+		))
+		.kept_in(&BlobCache::new(BlobStore::temp()));
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = load(&mut world, resolved).await.unwrap();
+		TemplatePending::settle_owned(&mut world).await;
+		world.get::<TemplateError>(root).xpect_none();
+		let files = world.get::<PackageFiles>(root).unwrap().clone();
+		for _ in 0..4 {
+			files
+				.resolve(&DocPath::from(script.clone()))
+				.unwrap()
+				.get()
+				.await
+				.unwrap()
+				.xpect_eq("const draw = () => 1");
+		}
+		counting.repeated_reads().xpect_eq(vec![]);
+	}
+
+	/// A runtime following a package reads each changed file as the release it
+	/// moved to holds it, though every file is kept and the package store asks
+	/// for no record itself, and fetches again only the record that moved.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn follows_a_changed_file() {
+		let script = fwd_path!("scripts/art/draw.js");
+		let source = BlobStore::temp();
+		let publish = async |text: &str| {
+			test_package::publish(&source, "todos", &[
+				(
+					"main.bsx",
+					r#"<Package name="todos" version="1.0.0"/><Router/>"#,
+				),
+				(script.as_str(), text),
+				("notes.txt", "kept"),
+			])
+			.await;
+		};
+		publish("first").await;
+		let counting = CountingBlobStore::new(source.clone());
+		let pds = PackageLoader::local_pds(&BlobStore::new(counting.clone()));
+		let resolved = ResolvedEntry::records(PdsStore::new(
+			pds,
+			PackageName::parse("todos").unwrap(),
+			PackageVariant::Latest,
+		))
+		.kept_in(&BlobCache::new(BlobStore::temp()));
+		let store = resolved.package_store.clone();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = load(&mut world, resolved).await.unwrap();
+		store.get(&script).await.unwrap().xpect_eq("first");
+		store
+			.get(&fwd_path!("notes.txt"))
+			.await
+			.unwrap()
+			.xpect_eq("kept");
+		publish("second").await;
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::reload(&world, root, false).await
+			})
+			.await
+			.unwrap();
+		store.get(&script).await.unwrap().xpect_eq("second");
+		store
+			.get(&fwd_path!("notes.txt"))
+			.await
+			.unwrap()
+			.xpect_eq("kept");
+		counting
+			.repeated_reads()
+			.into_iter()
+			.map(|(path, _)| path.file_name().unwrap().to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["todos@latest.cbor".to_string()]);
 	}
 
 	/// A package someone compiled boots from its records alone through

@@ -117,6 +117,8 @@ async fn launch(
 	config: &BootstrapConfig,
 	resolved: ResolvedEntry,
 ) -> Result {
+	let cache = BlobCache::local();
+	let resolved = resolved.kept_in_browser(&cache);
 	#[cfg(all(target_arch = "wasm32", feature = "client_io"))]
 	if config.watch {
 		let watch = ClientIoWatch::page(resolved.package_store.clone())?;
@@ -130,12 +132,6 @@ async fn launch(
 	if !entry_build::open_user(world).await? {
 		return OK;
 	}
-	entry_build::load_launch(
-		world,
-		&resolved,
-		BlobCache::local(),
-		config.watch,
-	)
-	.await?;
+	entry_build::load_launch(world, &resolved, cache, config.watch).await?;
 	Ok(())
 }

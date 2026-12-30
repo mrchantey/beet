@@ -83,8 +83,7 @@ std = [
 	"bevy_async",
 	"beet_async?/std",
 	"dep:send_wrapper",
-	"dep:async-lock",
-	"async-lock?/std",
+	"async-lock/std",
 	"dep:pathdiff",
 	"dep:async-channel",
 	"async-channel?/std",
@@ -323,7 +322,7 @@ ipld-core = { version = "0.4", default-features = false, features = ["serde"], o
 #💡 async
 futures-lite = { workspace = true }
 async-channel = { workspace = true, optional = true }
-async-lock = { workspace = true, optional = true }
+async-lock = { workspace = true }
 
 #💡 vault
 # age file encryption (`beet_core/vault`): pure rust, the same format the

@@ -80,6 +80,8 @@ pub struct PdsStore {
 	/// The root the record names once read, `None` within for a package
 	/// holding no file, shared by every view of one store.
 	root: Arc<RwLock<Option<Option<Cid>>>>,
+	/// Held as the record is first read, so readers at once share the read.
+	reading: KeyedLocks<()>,
 	/// Where fetched blobs are kept, `None` to fetch every read.
 	cache: Option<BlobCache>,
 }
@@ -107,6 +109,7 @@ impl PdsStore {
 			variant,
 			subfolder: default(),
 			root: default(),
+			reading: default(),
 			cache: None,
 		}
 	}
@@ -124,6 +127,23 @@ impl PdsStore {
 		self.cache = Some(cache);
 		self
 	}
+
+	/// Read from `root` on, in every view of this store: the one the record
+	/// names as another reader of the package just read it, `None` for a
+	/// package holding no file.
+	pub fn hold_root(&self, root: Option<Cid>) {
+		*self.root.write().unwrap() = Some(root);
+	}
+
+	/// Read the record again on the next read, in every view of this store:
+	/// it may have moved.
+	pub fn forget_root(&self) { *self.root.write().unwrap() = None; }
+
+	/// The folders this keeps, for another reader of the package to share.
+	pub fn folders(&self) -> &FolderStore { &self.folders }
+
+	/// Where fetched blobs are kept, `None` where every read fetches.
+	pub fn cache(&self) -> Option<&BlobCache> { self.cache.as_ref() }
 
 	/// The store a package uri names: its PDS (the did's own over xrpc, or
 	/// one emulated in the store `?pds=` names), scoped to the repo it names.
@@ -187,18 +207,26 @@ impl PdsStore {
 	/// Read the record again, so a change since it was first read is seen.
 	pub async fn refresh(&self) -> Result {
 		let (_, root) = self.read_root().await?;
-		*self.root.write().unwrap() = Some(root);
+		self.hold_root(root);
 		Ok(())
 	}
 
 	/// The root as read, reading the record on first use.
 	async fn root(&self) -> Result<Option<Cid>> {
-		if let Some(root) = self.root.read().unwrap().clone() {
+		if let Some(root) = self.held_root() {
+			return root.xok();
+		}
+		let _reading = self.reading.lock(()).await;
+		if let Some(root) = self.held_root() {
 			return root.xok();
 		}
 		let (_, root) = self.read_root().await?;
-		*self.root.write().unwrap() = Some(root.clone());
+		self.hold_root(root.clone());
 		root.xok()
+	}
+
+	fn held_root(&self) -> Option<Option<Cid>> {
+		self.root.read().unwrap().clone()
 	}
 
 	/// The record as it stands and the root it names.
@@ -334,7 +362,7 @@ impl PdsStore {
 					edit => edit?,
 				};
 			if edit.root == root {
-				*self.root.write().unwrap() = Some(root);
+				self.hold_root(root);
 				return OK;
 			}
 			let swapped = self
@@ -347,7 +375,7 @@ impl PdsStore {
 				.await;
 			match swapped {
 				Ok(_) => {
-					*self.root.write().unwrap() = Some(edit.root);
+					self.hold_root(edit.root);
 					return OK;
 				}
 				Err(err)
@@ -864,6 +892,70 @@ mod test {
 			store.get(&path).await.unwrap().xpect_eq("a long film");
 		}
 		cache.store().list().await.unwrap().len().xpect_eq(1);
+	}
+
+	/// Readers of one store asking together, ie the pictures of a page each
+	/// reading its script, ask the PDS for each thing once: the record, each
+	/// folder above the files and each blob, whichever they wait on.
+	#[cfg(feature = "std")]
+	#[beet_core::test]
+	async fn readers_at_once_share_each_fetch() {
+		let root = BlobStore::temp();
+		let did = Did::parse(EmulatorPds::TEST_DID).unwrap();
+		let writer = Pds::new(EmulatorPds::new(did.clone(), root.clone()))
+			.package_space("todos")
+			.unwrap();
+		writer.create_space().await.unwrap();
+		let mut files = Vec::new();
+		for path in ["scripts/art/one.js", "scripts/art/two.js"] {
+			let blob = writer
+				.upload_blob(path.as_bytes().to_vec(), MediaType::Text)
+				.await
+				.unwrap();
+			files.push((FwdPath::new(path).unwrap(), blob));
+		}
+		branch(&writer, FileIndex::from_iter(files)).await;
+		// held from each call in turn, so every reader reaches it before the
+		// first is answered
+		for calls in 0.. {
+			let counting = CountingBlobStore::new(root.clone());
+			let space = Pds::new(EmulatorPds::new(
+				did.clone(),
+				BlobStore::new(counting.clone()),
+			))
+			.package_space("todos")
+			.unwrap();
+			let store = BlobStore::new(
+				PdsStore::new(space, name(), BRANCH)
+					.with_cache(BlobCache::new(BlobStore::temp())),
+			);
+			let paths = ["scripts/art/one.js", "scripts/art/two.js"];
+			let mut readers = Box::pin(async_ext::try_join_all(
+				paths.iter().cycle().take(12).map(|path| {
+					let store = store.clone();
+					async move {
+						let bytes = store.get(&FwdPath::new(*path)?).await?;
+						(bytes == path.as_bytes()).xok::<BevyError>()
+					}
+				}),
+			));
+			let held = counting.hold_from(calls);
+			let answered = futures_lite::future::poll_once(&mut readers).await;
+			drop(held);
+			let was_over = answered.is_some();
+			match answered {
+				Some(answered) => answered,
+				None => readers.await,
+			}
+			.unwrap()
+			.iter()
+			.all(|right| *right)
+			.xpect_true();
+			counting.repeated_reads().xpect_eq(vec![]);
+			if was_over {
+				break;
+			}
+		}
 	}
 
 	/// Bytes altered under their cid are refused naming the path and both

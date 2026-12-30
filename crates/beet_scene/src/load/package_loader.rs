@@ -55,7 +55,13 @@ pub struct PackageLoader {
 	folders: FolderStore,
 	/// The scene records read for what they say of their document, by cid.
 	scenes: Arc<RwLock<HashMap<Cid, Arc<SceneRecord>>>>,
+	/// The scene records being fetched, one reader fetching each as the rest
+	/// wait for it to be kept.
+	fetching: KeyedLocks<Cid>,
 	cache: BlobCache,
+	/// The package store this was made of ([`of_store`](Self::of_store)),
+	/// told what each read finds the package's files at.
+	store: Option<PdsStore>,
 	/// Where another account's repos are read, a dependency's.
 	directory: PdsDirectory,
 }
@@ -109,9 +115,23 @@ impl PackageLoader {
 		Self {
 			folders: FolderStore::new(pds.clone()),
 			scenes: default(),
+			fetching: default(),
 			pds,
 			cache: BlobCache::new(BlobStore::temp()),
+			store: None,
 			directory: default(),
+		}
+	}
+
+	/// A loader of the package `store` reads, as one reader with it: a folder
+	/// either fetched is the other's too, and a read of the package's record
+	/// here is what `store` finds its files by. It caches in memory, as
+	/// [`new`](Self::new) does.
+	pub fn of_store(store: &PdsStore) -> Self {
+		Self {
+			folders: store.folders().clone(),
+			store: store.clone().xsome(),
+			..Self::new(store.pds().clone())
 		}
 	}
 
@@ -141,17 +161,22 @@ impl PackageLoader {
 	pub fn cache(&self) -> &BlobCache { &self.cache }
 
 	/// The package store this loader's package reads its plain files through:
-	/// a [`PdsStore`] of the same scope and record, through the same cache.
+	/// a [`PdsStore`] of the same scope and record, through the same cache,
+	/// a release's starting at the folders `package` was read with.
 	pub fn package_store(&self, package: &LoadedPackage) -> BlobStore {
-		BlobStore::new(
-			PdsStore::new(
-				self.pds.clone(),
-				package.package().name.clone(),
-				package.variant().clone(),
-			)
-			.with_folders(self.folders.clone())
-			.with_cache(self.cache.clone()),
+		let store = PdsStore::new(
+			self.pds.clone(),
+			package.package().name.clone(),
+			package.variant().clone(),
 		)
+		.with_folders(self.folders.clone())
+		.with_cache(self.cache.clone());
+		if package.variant().is_release()
+			&& let Ok(root) = package.body().try_get::<RootFolder>()
+		{
+			store.hold_root(root.map(|root| root.0));
+		}
+		BlobStore::new(store)
 	}
 
 	/// Read the package `name` at its `variant`: the package record of a
@@ -186,6 +211,15 @@ impl PackageLoader {
 				Err(err) => return Err(err),
 			}
 		};
+		if let Some(store) = &self.store
+			&& (store.name(), store.variant()) == (name, variant)
+		{
+			match variant.is_release() {
+				true => store.hold_root(tree.root.clone()),
+				// a branch's working files are another record's
+				false => store.forget_root(),
+			}
+		}
 		let patches = match variant {
 			PackageVariant::Branch(branch) => {
 				BranchPatches::read(&self.pds, branch).await?
@@ -288,6 +322,7 @@ impl PackageLoader {
 		let loader = Self {
 			folders: FolderStore::new(pds.clone()),
 			pds,
+			store: None,
 			..self.clone()
 		};
 		let package =
@@ -328,8 +363,13 @@ impl PackageLoader {
 		&self,
 		scene: &SceneKey,
 	) -> Result<Arc<SceneRecord>> {
-		if let Some(record) = self.scenes.read().unwrap().get(&scene.cid) {
-			return record.clone().xok();
+		let kept = || self.scenes.read().unwrap().get(&scene.cid).cloned();
+		if let Some(record) = kept() {
+			return record.xok();
+		}
+		let _fetching = self.fetching.lock(scene.cid.clone()).await;
+		if let Some(record) = kept() {
+			return record.xok();
 		}
 		let named = self.pds.scene_ref(scene);
 		let found = self

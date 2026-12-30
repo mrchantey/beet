@@ -62,6 +62,8 @@ mod type_filter;
 // LazyPool is built on async_lock (std-only).
 #[cfg(feature = "rand")]
 mod fast_random;
+/// A lock for each key.
+mod keyed_locks;
 #[cfg(feature = "std")]
 mod lazy_pool;
 mod line_col;
@@ -134,6 +136,7 @@ pub use exclusive_keys::*;
 pub use fast_random::*;
 pub use file_span::*;
 pub use glob_filter::*;
+pub use keyed_locks::*;
 pub use line_col::*;
 pub use once_value::*;
 #[cfg(feature = "std")]

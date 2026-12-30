@@ -27,8 +27,7 @@ pub struct MemorySecretStore {
 	values: Arc<RwLock<BTreeMap<SmolStr, (SmolStr, SecretMeta)>>>,
 	/// Each secret's [`lock`](SecretStore::lock), this process being the
 	/// only one that could contend.
-	#[cfg(feature = "std")]
-	locks: Arc<RwLock<BTreeMap<SmolStr, Arc<async_lock::Mutex<()>>>>>,
+	locks: KeyedLocks<SmolStr>,
 }
 
 impl fmt::Debug for MemorySecretStore {
@@ -175,16 +174,11 @@ impl SecretStoreProvider for MemorySecretStore {
 		Box::pin(async move { deleted.xok() })
 	}
 
-	#[cfg(feature = "std")]
 	fn lock(&self, secret: SecretRef) -> SendBoxedFuture<Result<SecretLock>> {
-		let lock = self
-			.locks
-			.write()
-			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
-			.entry(secret.label().clone())
-			.or_default()
-			.clone();
-		Box::pin(async move { SecretLock::new(lock.lock_arc().await).xok() })
+		let locks = self.locks.clone();
+		Box::pin(async move {
+			SecretLock::new(locks.lock(secret.label().clone()).await).xok()
+		})
 	}
 }
 

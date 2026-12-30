@@ -12,7 +12,8 @@ use bevy::platform::sync::RwLock;
 ///
 /// A folder record is named by its cid and checked against it as it is read,
 /// so one read once is kept: a change read after it fetches the folders that
-/// changed and no other. Clones share what they keep.
+/// changed and no other. Clones share what they keep, and readers wanting a
+/// record at once share the one read of it.
 ///
 /// # Writes
 ///
@@ -41,6 +42,9 @@ use bevy::platform::sync::RwLock;
 pub struct FolderStore {
 	pds: Pds,
 	records: Arc<RwLock<HashMap<Cid, Arc<FolderRecord>>>>,
+	/// The records being fetched, one reader fetching each as the rest wait
+	/// for it to be kept.
+	fetching: KeyedLocks<Cid>,
 }
 
 /// A tree read whole.
@@ -107,18 +111,27 @@ impl FolderStore {
 		Self {
 			pds,
 			records: default(),
+			fetching: default(),
 		}
 	}
 
 	/// The repo read.
 	pub fn pds(&self) -> &Pds { &self.pds }
 
+	/// Whether nothing is kept yet.
+	fn is_empty(&self) -> bool { self.records.read().unwrap().is_empty() }
+
 	fn kept(&self, cid: &Cid) -> Option<Arc<FolderRecord>> {
 		self.records.read().unwrap().get(cid).cloned()
 	}
 
-	/// The record `cid` names, kept or else fetched.
+	/// The record `cid` names, kept or else fetched, by one reader alone
+	/// however many ask at once.
 	async fn record(&self, cid: &Cid) -> Result<Arc<FolderRecord>> {
+		if let Some(record) = self.kept(cid) {
+			return record.xok();
+		}
+		let _fetching = self.fetching.lock(cid.clone()).await;
 		if let Some(record) = self.kept(cid) {
 			return record.xok();
 		}
@@ -229,19 +242,28 @@ impl FolderStore {
 		.xok()
 	}
 
-	/// The files at `paths` of the tree at `root`, those there are.
+	/// The files at `paths` of the tree at `root`, those there are, found
+	/// together.
 	pub async fn files_at(
 		&self,
 		root: Option<&Cid>,
 		paths: impl IntoIterator<Item = FwdPath>,
 	) -> Result<FileIndex> {
-		let mut files = FileIndex::default();
-		for path in paths {
-			if let Some(file) = self.file(root, &path).await? {
-				files.0.insert(path, file);
-			}
-		}
-		files.xok()
+		async_ext::try_join_all_bounded(
+			Self::IN_FLIGHT,
+			paths.into_iter().map(|path| async move {
+				self.file(root, &path)
+					.await?
+					.map(|file| (path, file))
+					.xok::<BevyError>()
+			}),
+		)
+		.await?
+		.into_iter()
+		.flatten()
+		.collect::<BTreeMap<_, _>>()
+		.xmap(FileIndex)
+		.xok()
 	}
 
 	/// The immediate children of the folder at `path` of the tree at `root`,
@@ -287,8 +309,11 @@ impl FolderStore {
 			return FolderTree::default().xok();
 		};
 		// a reader keeping some of an earlier version fetches what changed
-		if self.records.read().unwrap().is_empty() {
-			self.fetch_together(root).await?;
+		if self.is_empty() {
+			let _fetching = self.fetching.lock(root.clone()).await;
+			if self.is_empty() {
+				self.fetch_together(root).await?;
+			}
 		}
 		let mut files = BTreeMap::new();
 		let mut read = HashSet::<Cid>::default();
@@ -432,6 +457,7 @@ impl FolderStore {
 			records: Arc::new(RwLock::new(
 				self.records.read().unwrap().clone(),
 			)),
+			fetching: default(),
 		};
 		let mut reached = HashSet::default();
 		let mut blobs = HashSet::default();
