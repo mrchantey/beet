@@ -362,23 +362,7 @@ impl LexiconSchema {
 			.next()
 			.unwrap_or_default()
 			.replace('\n', " ");
-		let mut summary = String::new();
-		let mut rest = paragraph.as_str();
-		while let Some((before, link)) = rest.split_once("[`") {
-			summary.push_str(before);
-			let Some((text, after)) = link.split_once("`]") else {
-				summary.push_str("[`");
-				rest = link;
-				continue;
-			};
-			summary.push_str(&format!("`{text}`"));
-			rest = after
-				.strip_prefix('(')
-				.and_then(|target| target.split_once(')'))
-				.map_or(after, |(_, after)| after);
-		}
-		summary.push_str(rest);
-		summary.trim().into()
+		str_ext::unlinked(&paragraph).trim().into()
 	}
 
 	/// The shape to add to, an empty one where it has none.

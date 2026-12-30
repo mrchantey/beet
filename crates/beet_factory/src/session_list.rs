@@ -640,9 +640,8 @@ mod test {
 		frame_with(&mut app, surface, "done: /plan-execute chat")
 			.xpect_contains("Which word?")
 			.xpect_contains("○ b)")
-			.xpect_contains("Approve and send")
-			.xnot()
-			.xpect_contains("Send without approving");
+			.xpect_contains("Approve and submit")
+			.xpect_contains("Submit without approving");
 
 		// the same window as a page, the list and the decisions the server's
 		let mut get = async |path: &str| {
@@ -710,9 +709,9 @@ mod test {
 		fs_ext::read_to_string(review.join("2-draft.md"))
 			.unwrap()
 			.xpect_contains("1. b)");
-		frame_with(&mut app, surface, "Send without approving");
+		frame_with(&mut app, surface, "Submit without approving");
 		click(&mut app, |world, button| {
-			labeled(world, button, "Send without approving")
+			labeled(world, button, "Submit without approving")
 		});
 		review.join("2-reply.md").exists().xpect_true();
 		frame_with(&mut app, surface, "done: The reply")

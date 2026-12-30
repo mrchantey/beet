@@ -130,23 +130,26 @@ impl ReviewTurn {
 	/// The turn `document` is, `None` for a document that is no turn of a
 	/// started plan's review.
 	pub fn parse(document: &FwdPath) -> Option<Self> {
-		let segments = document.segments();
-		let [.., plans, state, _plan, reviews, _review, file] =
-			segments.as_slice()
-		else {
-			return None;
-		};
-		(*plans == "plans"
-			&& PlanState::parse(state) == Some(PlanState::Started)
-			&& *reviews == "reviews")
-			.then_some(())?;
-		let (number, word) = TurnKind::split_file(file)?;
+		Self::review_of(document.parent()?.segments().as_slice())?;
+		let (number, word) = TurnKind::split_file(document.file_name()?)?;
 		Self {
 			document: document.clone(),
 			number,
 			kind: TurnKind::parse(word)?,
 		}
 		.xsome()
+	}
+
+	/// The plan and the review of a review's folder, by its path's segments,
+	/// `None` for any folder but one of a started plan's.
+	pub(crate) fn review_of<'a>(
+		segments: &[&'a str],
+	) -> Option<(&'a str, &'a str)> {
+		let [.., "plans", state, plan, "reviews", review] = segments else {
+			return None;
+		};
+		(PlanState::parse(state) == Some(PlanState::Started))
+			.then_some((*plan, *review))
 	}
 
 	/// The last turn of each review among `documents` that awaits a reply,

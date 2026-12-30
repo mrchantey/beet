@@ -1,4 +1,4 @@
-//! [`Patch`], a unified diff or git patch read into its repositories, files
+//! [`UnifiedDiff`], a unified diff or git patch read into its repositories, files
 //! and hunks.
 use beet_core::prelude::*;
 use core::iter::Peekable;
@@ -31,16 +31,16 @@ use core::iter::Peekable;
 	Debug, Default, Clone, PartialEq, Reflect, Component, Serialize, Deserialize,
 )]
 #[reflect(Component, Default, Serialize, Deserialize)]
-pub struct Patch {
+pub struct UnifiedDiff {
 	/// The repositories, in the order written.
-	pub repositories: Vec<PatchRepository>,
+	pub repositories: Vec<DiffRepository>,
 }
 
-/// The files of one repository a [`Patch`] holds, and where they came from.
+/// The files of one repository a [`UnifiedDiff`] holds, and where they came from.
 #[derive(
 	Debug, Default, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize,
 )]
-pub struct PatchRepository {
+pub struct DiffRepository {
 	/// Its name, `None` for a patch naming none.
 	pub name: Option<SmolStr>,
 	/// Where it is checked out, an absolute path.
@@ -50,14 +50,14 @@ pub struct PatchRepository {
 	/// The revision the diff is taken from.
 	pub base: Option<SmolStr>,
 	/// Its files, in the order written.
-	pub files: Vec<FilePatch>,
+	pub files: Vec<DiffFile>,
 }
 
-/// One file's change in a [`Patch`].
+/// One file's change in a [`UnifiedDiff`].
 #[derive(
 	Debug, Default, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize,
 )]
-pub struct FilePatch {
+pub struct DiffFile {
 	/// Its path in its repository, after the change, or before it for a
 	/// removed file.
 	pub path: String,
@@ -93,7 +93,7 @@ pub enum FileChange {
 	},
 }
 
-/// One hunk of a [`FilePatch`]: a run of lines changed, with the lines around
+/// One hunk of a [`DiffFile`]: a run of lines changed, with the lines around
 /// them kept as context.
 #[derive(
 	Debug, Default, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize,
@@ -114,7 +114,7 @@ pub struct Hunk {
 	pub lines: String,
 }
 
-impl Patch {
+impl UnifiedDiff {
 	/// Read `text`, a unified diff or git patch (see the type docs).
 	///
 	/// ## Errors
@@ -124,13 +124,13 @@ impl Patch {
 		let mut lines = text.lines().peekable();
 		while let Some(line) = lines.next() {
 			if let Some(paths) = line.strip_prefix("diff --git ") {
-				let file = FilePatch::read_git(paths, &mut lines)?;
+				let file = DiffFile::read_git(paths, &mut lines)?;
 				patch.push(file);
 			} else if line.starts_with("--- ")
 				&& lines.peek().is_some_and(|next| next.starts_with("+++ "))
 			{
 				// a plain unified diff, no git header above it
-				let file = FilePatch::read_unified(line, &mut lines)?;
+				let file = DiffFile::read_unified(line, &mut lines)?;
 				patch.push(file);
 			} else if let Some((key, value)) = Self::header(line) {
 				patch.describe(key, value);
@@ -140,9 +140,7 @@ impl Patch {
 	}
 
 	/// Every file, with the repository holding it.
-	pub fn files(
-		&self,
-	) -> impl Iterator<Item = (&PatchRepository, &FilePatch)> {
+	pub fn files(&self) -> impl Iterator<Item = (&DiffRepository, &DiffFile)> {
 		self.repositories.iter().flat_map(|repository| {
 			repository.files.iter().map(move |file| (repository, file))
 		})
@@ -159,7 +157,7 @@ impl Patch {
 	/// Apply the header `key`, a `Repository` starting a group.
 	fn describe(&mut self, key: &str, value: &str) {
 		if key == "Repository" {
-			self.repositories.push(PatchRepository {
+			self.repositories.push(DiffRepository {
 				name: Some(value.into()),
 				..default()
 			});
@@ -175,7 +173,7 @@ impl Patch {
 	}
 
 	/// The group being written, an unnamed one where none is.
-	fn current(&mut self) -> &mut PatchRepository {
+	fn current(&mut self) -> &mut DiffRepository {
 		if self.repositories.is_empty() {
 			self.repositories.push(default());
 		}
@@ -184,7 +182,7 @@ impl Patch {
 
 	/// Add `file` to the current group, its path read without the group's
 	/// leading folder.
-	fn push(&mut self, mut file: FilePatch) {
+	fn push(&mut self, mut file: DiffFile) {
 		let repository = self.current();
 		if let Some(name) = &repository.name {
 			let prefix = format!("{name}/");
@@ -205,7 +203,7 @@ impl Patch {
 	}
 }
 
-impl FilePatch {
+impl DiffFile {
 	/// The lines added and removed across its hunks.
 	pub fn counts(&self) -> (usize, usize) {
 		self.hunks.iter().fold((0, 0), |(added, removed), hunk| {
@@ -232,7 +230,8 @@ impl FilePatch {
 		let mut binary = false;
 		let mut hunks = Vec::new();
 		while let Some(line) = lines.peek().copied() {
-			if line.starts_with("diff --git ") || Patch::header(line).is_some()
+			if line.starts_with("diff --git ")
+				|| UnifiedDiff::header(line).is_some()
 			{
 				break;
 			}
@@ -590,7 +589,7 @@ Binary files a/beet_linux/logo.png and /dev/null differ
 
 	#[beet_core::test]
 	fn reads_repositories() {
-		let patch = Patch::parse(TWO_REPOSITORIES).unwrap();
+		let patch = UnifiedDiff::parse(TWO_REPOSITORIES).unwrap();
 		patch.repositories.len().xpect_eq(2);
 		let beet = &patch.repositories[0];
 		beet.name.as_deref().xpect_eq(Some("beet"));
@@ -618,7 +617,7 @@ Binary files a/beet_linux/logo.png and /dev/null differ
 
 	#[beet_core::test]
 	fn reads_hunks() {
-		let patch = Patch::parse(TWO_REPOSITORIES).unwrap();
+		let patch = UnifiedDiff::parse(TWO_REPOSITORIES).unwrap();
 		let lib = &patch.repositories[0].files[0];
 		lib.hunks.len().xpect_eq(2);
 		lib.counts().xpect_eq((2, 1));
@@ -635,11 +634,33 @@ Binary files a/beet_linux/logo.png and /dev/null differ
 		readme.counts().xpect_eq((2, 0));
 	}
 
+	/// A line gone from a file is found in the hunk that removed it, by where
+	/// it was in the file as it is.
+	#[beet_core::test]
+	fn a_removed_line_is_in_its_own_hunk() {
+		let kept = (0..20).map(|line| format!("{line}\n")).collect::<String>();
+		let before = format!("{kept}gone\n{kept}");
+		let after = format!("{}{kept}{kept}", "new\n".repeat(21));
+		let patch = UnifiedDiff::parse(&format!(
+			"diff --git a/till.rs b/till.rs\n--- a/till.rs\n+++ b/till.rs\n{}",
+			diff_ext::unified(&before, &after, 3)
+		))
+		.unwrap();
+		let hunks = &patch.repositories[0].files[0].hunks;
+		hunks.len().xpect_eq(2);
+		let line = diff_ext::line_after(&before, &after, 21) as u32;
+		// where it was before is the other hunk's
+		hunks[0].holds(21).xpect_true();
+		hunks[0].holds(line).xpect_false();
+		hunks[1].holds(line).xpect_true();
+		hunks[1].lines.as_str().xpect_contains("-gone\n");
+	}
+
 	/// A patch naming no repository is one unnamed group, its paths as
 	/// written.
 	#[beet_core::test]
 	fn reads_a_plain_diff() {
-		let patch = Patch::parse(
+		let patch = UnifiedDiff::parse(
 			"--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-beets\n+red beets\n\\ No newline at end of file\n",
 		)
 		.unwrap();
@@ -653,15 +674,15 @@ Binary files a/beet_linux/logo.png and /dev/null differ
 
 	#[beet_core::test]
 	fn reads_quoted_paths() {
-		FilePatch::git_paths(r#""a/caf\303\251.md" "b/caf\303\251.md""#)
+		DiffFile::git_paths(r#""a/caf\303\251.md" "b/caf\303\251.md""#)
 			.xpect_eq((Some("café.md".into()), Some("café.md".into())));
-		FilePatch::git_paths("a/x y.md b/x y.md")
+		DiffFile::git_paths("a/x y.md b/x y.md")
 			.xpect_eq((Some("x y.md".into()), Some("x y.md".into())));
 	}
 
 	#[beet_core::test]
 	fn refuses_a_broken_hunk_header() {
-		Patch::parse("--- a/x\n+++ b/x\n@@ -1 @@\n")
+		UnifiedDiff::parse("--- a/x\n+++ b/x\n@@ -1 @@\n")
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("does not read");

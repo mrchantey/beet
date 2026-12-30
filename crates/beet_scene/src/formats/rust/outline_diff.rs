@@ -24,7 +24,10 @@ pub struct OutlinedDocument {
 	pub path: SmolStr,
 	/// Its text, which its outline's positions are of.
 	pub source: String,
-	/// Whether it is built for tests alone, which only what declares it says.
+	/// The conditions it is built under, outermost first, which only what
+	/// declares it says.
+	pub cfg: Vec<SmolStr>,
+	/// Whether it is built for tests alone, as [`Self::cfg`].
 	pub among_tests: bool,
 	/// Its symbols.
 	pub outline: SymbolOutline,
@@ -75,8 +78,9 @@ pub struct ModuleDiff {
 	pub implementations: Vec<SymbolDiff>,
 	/// Its tests by name, added, removed or changed.
 	pub tests: Vec<(DiffStatus, SmolStr)>,
-	/// How many symbols its tests share changed.
-	pub test_helpers: usize,
+	/// How many symbols built for tests alone changed that are no test, ie a
+	/// fixture or the `mod test` itself.
+	pub test_symbols: usize,
 }
 
 /// What happened to a module's document.
@@ -124,7 +128,7 @@ pub struct SymbolDiff {
 	pub symbol: PlacedSymbol,
 	/// It as it was, `None` where it is new or gone.
 	pub before: Option<Box<PlacedSymbol>>,
-	/// Whether its signature or what it derives changed, a new name aside.
+	/// Whether its signature or its attributes changed, a new name aside.
 	pub reshaped: bool,
 	/// What happened to its docs.
 	pub doc: Option<DocChange>,
@@ -161,9 +165,11 @@ pub struct PlacedSymbol {
 	pub symbol: Symbol,
 	/// The module its document is.
 	pub module: SmolStr,
-	/// The document holding it.
+	/// The document holding it, by its path after the change where it is still
+	/// there.
 	pub path: SmolStr,
-	/// The line it is on, from one.
+	/// The line it is on, from one. Where it is gone from a document still
+	/// there, the line now where it was.
 	pub line: u32,
 	/// The modules holding it inside its document, outermost first.
 	pub scope: Vec<SmolStr>,
@@ -177,6 +183,14 @@ pub struct PlacedSymbol {
 }
 
 impl PlacedSymbol {
+	/// Whether it is of the kind and name of `other`, and where `by_condition`
+	/// built under the same conditions.
+	fn is_named_as(&self, other: &Self, by_condition: bool) -> bool {
+		self.symbol.kind == other.symbol.kind
+			&& self.symbol.name == other.symbol.name
+			&& (!by_condition || self.symbol.cfg == other.symbol.cfg)
+	}
+
 	/// Its name after those of what holds it in its document, ie
 	/// `Till::open`.
 	pub fn name(&self) -> String {
@@ -206,14 +220,6 @@ impl PlacedSymbol {
 	/// Whether it is given out, a trait's implementation wherever both are.
 	pub fn is_public(&self) -> bool {
 		self.symbol.public || self.symbol.implements().is_some()
-	}
-
-	/// What it derives, the attributes that say what a type is.
-	pub fn derives(&self) -> impl Iterator<Item = &SmolStr> {
-		self.symbol
-			.attributes
-			.iter()
-			.filter(|attribute| attribute.starts_with("#[derive("))
 	}
 
 	/// Its signature with its own name masked, which a rename leaves alone.
@@ -255,7 +261,7 @@ impl PlacedSymbol {
 	fn is_same(&self, other: &Self) -> bool {
 		self.shape() == other.shape()
 			&& self.symbol.doc == other.symbol.doc
-			&& self.derives().eq(other.derives())
+			&& self.symbol.attributes == other.symbol.attributes
 			&& one_line(&self.symbol.body) == one_line(&other.symbol.body)
 			&& self.members.len() == other.members.len()
 			&& self
@@ -266,6 +272,13 @@ impl PlacedSymbol {
 					member.symbol.name == other.symbol.name
 						&& member.is_same(other)
 				})
+	}
+
+	/// Whether it has the attributes of `other` and no more, in any order.
+	fn has_attributes_of(&self, other: &Self) -> bool {
+		let (own, others) = (&self.symbol.attributes, &other.symbol.attributes);
+		own.len() == others.len()
+			&& own.iter().all(|attribute| others.contains(attribute))
 	}
 
 	/// The words of what it holds, its own name masked.
@@ -386,6 +399,15 @@ impl Differ {
 			module.summary = document.outline.root.symbol.summary();
 		}
 		module.status = status;
+		// what is gone is found where it was in the document as it is
+		let sources =
+			before.as_ref().zip(after.as_ref()).map(|(before, after)| {
+				(
+					before.source.clone(),
+					after.source.clone(),
+					after.path.clone(),
+				)
+			});
 		// its symbols either side, its tests told apart
 		let [before, after] = [before, after].map(|document| {
 			document
@@ -406,11 +428,9 @@ impl Differ {
 				let old = &self.before[*before];
 				let Some(found) = added.iter().position(|after| {
 					let new = &self.after[*after];
-					new.symbol.kind == old.symbol.kind
-						&& new.symbol.name == old.symbol.name
+					new.is_named_as(old, by_condition)
 						&& new.container == old.container
 						&& new.scope == old.scope
-						&& (!by_condition || new.symbol.cfg == old.symbol.cfg)
 				}) else {
 					return true;
 				};
@@ -421,6 +441,15 @@ impl Differ {
 				});
 				false
 			});
+		}
+		if let Some((before, after, path)) = sources {
+			for index in &removed {
+				let symbol = &mut self.before[*index];
+				symbol.path = path.clone();
+				symbol.line =
+					diff_ext::line_after(&before, &after, symbol.line as usize)
+						as u32;
+			}
 		}
 		self.removed.extend(removed);
 		self.added.extend(added);
@@ -571,10 +600,8 @@ impl Differ {
 			let found = [true, false].into_iter().find_map(|by_condition| {
 				self.added.iter().copied().find(|after| {
 					let new = &self.after[*after];
-					new.symbol.kind == old.symbol.kind
-						&& new.symbol.name == old.symbol.name
+					new.is_named_as(old, by_condition)
 						&& place(new, &new.container) == *target
-						&& (!by_condition || new.symbol.cfg == old.symbol.cfg)
 				})
 			});
 			if let Some(after) = found {
@@ -634,7 +661,14 @@ impl Differ {
 				continue;
 			}
 			let is_implementation = symbol.symbol.implements().is_some();
-			let module = self.module(&symbol.module.clone());
+			// what a renamed document lost is told under its new name
+			let module = self
+				.modules
+				.values()
+				.find(|module| module.path.as_ref() == Some(&symbol.path))
+				.map(|module| module.name.clone())
+				.unwrap_or_else(|| symbol.module.clone());
+			let module = self.module(&module);
 			let diff = SymbolDiff::new(status, symbol);
 			match is_implementation {
 				true => module.implementations.push(diff),
@@ -706,7 +740,7 @@ impl ModuleDiff {
 		for (status, symbol) in changes {
 			match symbol.symbol.runs_as_test {
 				true => self.tests.push((status, symbol.symbol.name.clone())),
-				false => self.test_helpers += 1,
+				false => self.test_symbols += 1,
 			}
 		}
 	}
@@ -719,7 +753,7 @@ impl ModuleDiff {
 			Pairing::Kept | Pairing::Moved => {
 				old.symbol.signature != new.symbol.signature
 			}
-		} || !old.derives().eq(new.derives());
+		} || !old.has_attributes_of(&new);
 		// a body that only calls itself by its new name is unchanged
 		let unnamed = |symbol: &PlacedSymbol| {
 			words(&symbol.symbol.body)
@@ -789,8 +823,9 @@ impl SymbolDiff {
 			.filter_map(|member| match find(old, &member.symbol.name) {
 				None => Self::new(DiffStatus::Added, member.clone()).xsome(),
 				Some(before) => {
-					let reshaped =
-						before.symbol.signature != member.symbol.signature;
+					let reshaped = before.symbol.signature
+						!= member.symbol.signature
+						|| !before.has_attributes_of(member);
 					let doc =
 						DocChange::between(&before.symbol, &member.symbol)
 							.filter(|change| *change != DocChange::Edited);
@@ -836,6 +871,8 @@ struct Placing {
 	module: SmolStr,
 	path: SmolStr,
 	source: String,
+	/// What every symbol is built under.
+	cfg: Vec<SmolStr>,
 	/// Whether every symbol is a test's.
 	among_tests: bool,
 	/// Where each line starts.
@@ -854,6 +891,7 @@ impl Placing {
 			module: document.module,
 			path: document.path,
 			source: document.source,
+			cfg: document.cfg,
 			among_tests: document.among_tests,
 			lines,
 			symbols: default(),
@@ -952,6 +990,7 @@ impl Placing {
 		mut item: OutlinedSymbol,
 	) -> PlacedSymbol {
 		item.symbol.among_tests |= self.among_tests;
+		item.symbol.cfg.splice(0..0, self.cfg.iter().cloned());
 		PlacedSymbol {
 			symbol: item.symbol,
 			module: self.module.clone(),
@@ -995,6 +1034,7 @@ mod test {
 			module: module.into(),
 			path: format!("src/{module}.rs").into(),
 			source: source.into(),
+			cfg: default(),
 			among_tests: false,
 			outline: RustParser::outline(source),
 		}
@@ -1142,7 +1182,7 @@ mod test {
 			(DiffStatus::Added, SmolStr::from("shuts")),
 			(DiffStatus::Removed, "rings".into()),
 		]);
-		till.test_helpers.xpect_eq(1);
+		till.test_symbols.xpect_eq(1);
 	}
 
 	#[beet_core::test]
@@ -1166,6 +1206,70 @@ mod test {
 				(DiffStatus::Removed, "Shut".into()),
 			]);
 		diff.modules[0].docs[0].name().xpect_eq("Doc");
+	}
+
+	/// REGRESSION: only what a type derives was compared, so a component
+	/// requiring another was told as unchanged.
+	#[beet_core::test]
+	fn attributes_are_compared() {
+		let diff = diff(&[(
+			"till",
+			"#[derive(Component)] #[require(Coins)] pub struct Till { #[param] open: bool }
+			pub struct Drawer { #[param] coins: u32 }
+			#[inline] #[must_use] fn ring() {}",
+			"#[derive(Component)] #[require(Coins, Bell)] pub struct Till { #[param] open: bool }
+			pub struct Drawer { #[param(short)] coins: u32 }
+			#[must_use] #[inline] fn ring() {}",
+		)]);
+		told(&diff).xpect_eq(vec![
+			"Changed till::Till from till::Till".to_string(),
+			"Changed till::Drawer from till::Drawer".into(),
+		]);
+		let symbols = &diff.modules[0].symbols;
+		symbols[0].reshaped.xpect_true();
+		symbols[0].members.is_empty().xpect_true();
+		symbols[1].reshaped.xpect_false();
+		symbols[1].members[0].reshaped.xpect_true();
+	}
+
+	/// REGRESSION: a removed symbol was placed at its line in the document as
+	/// it was, which in the document as it is holds something else.
+	#[beet_core::test]
+	fn a_removed_symbol_is_where_it_was() {
+		let mut after =
+			document("drawer", "// one\n// two\nfn open() {}\nfn shut() {}");
+		after.path = "src/drawer.rs".into();
+		let diff = OutlineDiff::new(vec![DocumentChange {
+			before: Some(document(
+				"till",
+				"fn open() {}\nfn ring() {}\nfn shut() {}",
+			)),
+			after: Some(after),
+		}]);
+		diff.modules.len().xpect_eq(1);
+		let ring = &diff.modules[0].symbols[0];
+		ring.status.xpect_eq(DiffStatus::Removed);
+		(ring.symbol.path.as_str(), ring.symbol.line)
+			.xpect_eq(("src/drawer.rs", 4));
+	}
+
+	/// A document's symbols are built under what declares it.
+	#[beet_core::test]
+	fn a_document_hands_down_its_conditions() {
+		let after = OutlinedDocument {
+			cfg: vec!["unix".into()],
+			..document("till", "#[cfg(feature = \"bell\")] pub fn ring() {}")
+		};
+		OutlineDiff::new(vec![DocumentChange {
+			before: None,
+			after: Some(after),
+		}])
+		.modules[0]
+			.symbols[0]
+			.symbol
+			.symbol
+			.cfg
+			.xpect_eq(vec![SmolStr::from("unix"), "feature = \"bell\"".into()]);
 	}
 
 	#[beet_core::test]

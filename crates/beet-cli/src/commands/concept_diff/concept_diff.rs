@@ -1,11 +1,11 @@
 use super::*;
 use beet::prelude::*;
 
-/// What a change did to a source folder, by symbol and document in place of
+/// What a change did to a source folder, by symbol and page in place of
 /// line: each symbol added, removed, moved, renamed or changed with its
 /// signature and the first sentence of its docs, by module, public before
 /// private, after the list of every public name it adds. A symbol whose body
-/// alone changed is named with its line counts, a document by its title, and
+/// alone changed is named with its line counts, a page by its title, and
 /// tests, snapshots and generated files are counted.
 ///
 /// Compares two folders of sources as they stand, never git's: a revision is
@@ -32,8 +32,8 @@ pub async fn ConceptDiff(
 	before: SmolPath,
 ) -> Result<Response> {
 	let (before, after) =
-		(SourceFolder::open(&before)?, SourceFolder::open(&after)?);
-	let diff = FolderDiff::new(&before, &after)?;
+		(SourceTree::open(&before)?, SourceTree::open(&after)?);
+	let diff = SourceTreeDiff::new(&before, &after)?;
 	Response::ok_body(
 		ConceptDiffMarkdown::new(&before, &after, &diff).to_string(),
 		MediaType::Markdown,
@@ -70,10 +70,10 @@ mod test {
 
 	const MANIFEST: &str = "[package]\nname = \"corner-shop\"\n";
 
-	/// Every part of a change is told: a symbol, a document renamed, a test, a
+	/// Every part of a change is told: a symbol, a page renamed, a test, a
 	/// snapshot and a file of no kind, and nothing an ignore file leaves out.
 	#[beet::test]
-	async fn tells_a_change_by_symbol_and_document() {
+	async fn tells_a_change_by_symbol_and_page() {
 		let before = folder(&[
 			("Cargo.toml", MANIFEST),
 			(".gitignore", "/target\n"),
@@ -89,7 +89,10 @@ mod test {
 		let after = folder(&[
 			("Cargo.toml", MANIFEST),
 			(".gitignore", "/target\n"),
-			("src/lib.rs", "pub mod till;\n#[cfg(test)]\nmod checks;\n"),
+			(
+				"src/lib.rs",
+				"pub mod till;\n#[cfg(test)]\nmod checks;\n#[cfg(not(test))]\npub fn wake() {}\n#[cfg(any(test, unix))]\npub fn doze() {}\n",
+			),
 			(
 				"src/till.rs",
 				"/// Rings.\npub fn ring(count: u64) { beep() }\n/// Holds coins.\npub struct Drawer { pub coins: u32, key: u8 }\nstruct Tray;\nimpl Tray { pub fn lift() {} }\n",
@@ -111,15 +114,22 @@ mod test {
 		.await;
 		response.status().is_success().xpect_true();
 		let text = response.unwrap_str().await;
-		let link = |path: &str| format!("zed://file{}/{path}", after.path());
+		let link = |file: &str, line: u32| {
+			EditorLink::new(format!("{}/{file}", after.path()), line)
+		};
 		text.as_str()
 			.xpect_contains(&format!(
 				"- [corner_shop::till]({}): Drawer {{coins}}\n",
-				link("src/till.rs:1")
+				link("src/till.rs", 1)
+			))
+			// built outside a test too
+			.xpect_contains(&format!(
+				"- [corner_shop]({}): wake, doze\n",
+				link("src/lib.rs", 1)
 			))
 			.xpect_contains(&format!(
 				"- `>` [guide/till.md]({}) The till, renamed from `docs/till.md`",
-				link("guide/till.md:1")
+				link("guide/till.md", 1)
 			))
 			.xpect_contains(
 				"```diff\n- pub fn ring(count: u32)\n+ pub fn ring(count: u64)\n```\nRings.",
@@ -130,7 +140,7 @@ mod test {
 			// gone, so its file opens in the folder as it is
 			.xpect_contains(&format!(
 				"`-` [`shut`]({}) fn",
-				link("src/till.rs:3")
+				link("src/till.rs", 2)
 			))
 			.xpect_contains("tests 1 added (`holds`)")
 			.xpect_contains("Snapshots 1 added")

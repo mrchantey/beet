@@ -285,21 +285,11 @@ mod test {
 			.collect::<Vec<_>>()
 			.into_iter()
 			.find(|control| {
-				row.is_none_or(|row| is_within(world, *control, row))
+				row.is_none_or(|row| {
+					hierarchy_ext::is_within(world, *control, row)
+				})
 			})
 			.unwrap_or_else(|| panic!("no {action:?}"))
-	}
-
-	/// Whether `entity` is `ancestor` or beneath it.
-	fn is_within(world: &World, entity: Entity, ancestor: Entity) -> bool {
-		let mut next = Some(entity);
-		while let Some(current) = next {
-			if current == ancestor {
-				return true;
-			}
-			next = world.get::<ChildOf>(current).map(ChildOf::parent);
-		}
-		false
 	}
 
 	/// The editor, whose form's controls an edit goes through.
@@ -322,7 +312,9 @@ mod test {
 		let controls = world
 			.query_once::<(Entity, &ResolvedFieldPath)>()
 			.into_iter()
-			.filter(|(entity, _)| is_within(world, *entity, editor))
+			.filter(|(entity, _)| {
+				hierarchy_ext::is_within(world, *entity, editor)
+			})
 			.map(|(entity, resolved)| (entity, resolved.field_path.to_string()))
 			.collect::<Vec<_>>();
 		controls

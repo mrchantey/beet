@@ -345,6 +345,16 @@ impl Frontmatter {
 		)
 	}
 
+	/// The value written under the unsectioned `key`, whatever component it
+	/// goes to, for a reader with no registry.
+	pub fn value(&self, key: &str) -> Option<&Value> {
+		self.sections
+			.iter()
+			.filter(|section| section.component.is_none())
+			.flat_map(|section| &section.pairs)
+			.find_map(|(name, value)| (name == key).then_some(value))
+	}
+
 	/// The block declaring every frontmatter component `entity` carries, in
 	/// `media_type` between its fences, the inverse of
 	/// [`extract`](Self::extract) and [`components`](Self::components):
@@ -742,6 +752,9 @@ mod test {
 		.unwrap()
 		.unwrap();
 		fm.media_type.xpect_eq(MediaType::Toml);
+		fm.value("title")
+			.xpect_eq(Some(&Value::Str("Hello".into())));
+		fm.value("author").xpect_none();
 		components(&fm).xpect_eq(
 			Map::new([(
 				"DocMeta",

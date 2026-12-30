@@ -1755,7 +1755,9 @@ dependencies = [
  "bytes",
  "indexmap 2.14.0",
  "pulldown-cmark",
+ "ra_ap_parser",
  "ra_ap_syntax",
+ "rowan",
  "serde",
  "thiserror 2.0.21",
 ]

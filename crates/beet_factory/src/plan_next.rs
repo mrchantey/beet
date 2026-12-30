@@ -189,6 +189,15 @@ impl PlanIndex {
 	/// between it and the next heading of its level or above, a fenced
 	/// block's lines never read as one. `None` where it has none.
 	pub fn section<'a>(text: &'a str, heading: &str) -> Option<&'a str> {
+		Self::section_range(text, heading).map(|range| text[range].trim())
+	}
+
+	/// Where in `text` the body of a [`section`](Self::section) is, from the
+	/// line after its heading.
+	pub(crate) fn section_range(
+		text: &str,
+		heading: &str,
+	) -> Option<core::ops::Range<usize>> {
 		let mut fenced = false;
 		let mut start = None;
 		let mut offset = 0;
@@ -200,7 +209,7 @@ impl PlanIndex {
 				&& (trimmed.starts_with("# ") || trimmed.starts_with("## "))
 			{
 				match start {
-					Some(start) => return Some(text[start..offset].trim()),
+					Some(start) => return Some(start..offset),
 					None if trimmed.trim_start_matches('#').trim()
 						== heading && trimmed.starts_with("## ") =>
 					{
@@ -211,7 +220,7 @@ impl PlanIndex {
 			}
 			offset += line.len();
 		}
-		start.map(|start| text[start..].trim())
+		start.map(|start| start..text.len())
 	}
 
 	/// Read the plan's Next section from the package of `entity` and load it

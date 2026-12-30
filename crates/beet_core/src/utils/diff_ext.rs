@@ -232,6 +232,33 @@ pub fn line_counts(before: &str, after: &str) -> (usize, usize) {
 	(second.len() - kept, first.len() - kept)
 }
 
+/// Where in `after` the line `line` of `before` stands, both from one: the
+/// line itself where it was kept, else the one now where it was.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// let (before, after) = ("beets\nare\nred", "fresh\nbeets\nred");
+/// diff_ext::line_after(before, after, 1).xpect_eq(2);
+/// // gone, what follows it is there now
+/// diff_ext::line_after(before, after, 2).xpect_eq(3);
+/// ```
+pub fn line_after(before: &str, after: &str, line: usize) -> usize {
+	let (first, second) = (
+		before.lines().collect::<Vec<_>>(),
+		after.lines().collect::<Vec<_>>(),
+	);
+	let index = line.saturating_sub(1);
+	let above = common(&first, &second)
+		.into_iter()
+		.take_while(|(old, _)| *old <= index)
+		.last();
+	match above {
+		Some((old, new)) if old == index => new + 1,
+		Some((_, new)) => (new + 2).min(second.len()),
+		None => 1,
+	}
+}
+
 /// `before` and `after` as a unified diff of their lines, `context` lines
 /// of each hunk's surroundings kept, empty where they hold the same lines.
 ///

@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 
-/// A [`FolderDiff`] as markdown: the public names it adds, one line a module,
-/// each document, then a section a module, folded, its public symbols open and
+/// A [`SourceTreeDiff`] as markdown: the public names it adds, one line a module,
+/// each page, then a section a module, folded, its public symbols open and
 /// its private ones folded beneath them.
 pub(super) struct ConceptDiffMarkdown<'a> {
 	before: &'a Path,
 	after: &'a Path,
-	diff: &'a FolderDiff,
+	diff: &'a SourceTreeDiff,
 }
 
 impl fmt::Display for ConceptDiffMarkdown<'_> {
@@ -35,9 +35,9 @@ impl<'a> ConceptDiffMarkdown<'a> {
 	const WIDTH: usize = 96;
 
 	pub fn new(
-		before: &'a SourceFolder,
-		after: &'a SourceFolder,
-		diff: &'a FolderDiff,
+		before: &'a SourceTree,
+		after: &'a SourceTree,
+		diff: &'a SourceTreeDiff,
 	) -> Self {
 		Self {
 			before: &before.root,
@@ -48,7 +48,8 @@ impl<'a> ConceptDiffMarkdown<'a> {
 
 	/// The url opening `path` in the editor, from a browser too.
 	fn url(&self, path: &str, line: u32) -> String {
-		format!("zed://file{}:{line}", self.after.join(path).display())
+		EditorLink::new(self.after.join(path).to_string_lossy(), line)
+			.to_string()
 	}
 
 	fn symbol_url(&self, symbol: &PlacedSymbol) -> String {
@@ -105,7 +106,7 @@ impl<'a> ConceptDiffMarkdown<'a> {
 				modules.iter().map(|it| it.tests.len()).sum::<usize>(),
 				"test",
 			),
-			(self.diff.documents.len(), "document"),
+			(self.diff.pages.len(), "page"),
 		] {
 			if count > 0 {
 				counts.push(counted(count, noun));
@@ -135,28 +136,17 @@ impl<'a> ConceptDiffMarkdown<'a> {
 	fn body(&self) -> Vec<String> {
 		let modules = &self.diff.outline.modules;
 		let mut out = Vec::new();
-		let mut list = |heading: &str, lines: Vec<String>| {
-			if !lines.is_empty() {
-				out.extend([heading.to_string(), String::new()]);
-				out.extend(lines);
-				out.push(String::new());
-			}
-		};
-		list(
+		out.extend(section(
 			"## New public names",
 			modules
 				.iter()
 				.filter_map(|module| self.new_names(module))
 				.collect(),
-		);
-		list(
-			"## Documents",
-			self.diff
-				.documents
-				.iter()
-				.map(|file| self.file(file))
-				.collect(),
-		);
+		));
+		out.extend(section(
+			"## Pages",
+			self.diff.pages.iter().map(|file| self.file(file)).collect(),
+		));
 		// a module with a symbol to show, or whose document came or went
 		let is_told = |module: &&ModuleDiff| {
 			!module.symbols.is_empty() || module.status != ModuleStatus::Kept
@@ -193,22 +183,15 @@ impl<'a> ConceptDiffMarkdown<'a> {
 			)
 		}));
 		minor.sort_by(|first, second| first.0.cmp(&second.0));
-		let mut list = |heading: &str, lines: Vec<String>| {
-			if !lines.is_empty() {
-				out.extend([heading.to_string(), String::new()]);
-				out.extend(lines);
-				out.push(String::new());
-			}
-		};
-		list(
-			"## No symbol added, removed or changed",
+		out.extend(section(
+			"## Bodies, docs, tests and snapshots alone",
 			minor
 				.into_iter()
 				.map(|(_, heading, notes)| {
 					format!("- {heading}: {}", notes.join("; "))
 				})
 				.collect(),
-		);
+		));
 		// one whose symbols are all as they were
 		let quiet = modules
 			.iter()
@@ -220,7 +203,7 @@ impl<'a> ConceptDiffMarkdown<'a> {
 			.collect::<Vec<_>>();
 		if !quiet.is_empty() {
 			out.push(format!(
-				"Imports, comments or macro calls only: {}",
+				"Changed in no symbol, ie an import, a comment or a macro called: {}",
 				quiet.join(", ")
 			));
 			out.push(String::new());
@@ -397,7 +380,7 @@ impl<'a> ConceptDiffMarkdown<'a> {
 		let status = match &module.status {
 			ModuleStatus::Kept => None,
 			ModuleStatus::Added => Some("new".to_string()),
-			ModuleStatus::Removed => Some("deleted".to_string()),
+			ModuleStatus::Removed => Some("removed".to_string()),
 			ModuleStatus::Renamed {
 				path,
 				module: before,
@@ -493,10 +476,10 @@ impl<'a> ConceptDiffMarkdown<'a> {
 					})
 				})
 				.collect::<Vec<_>>();
-		if module.test_helpers > 0 {
+		if module.test_symbols > 0 {
 			tests.push(format!(
 				"{} changed",
-				counted(module.test_helpers, "helper")
+				counted(module.test_symbols, "other symbol")
 			));
 		}
 		if !tests.is_empty() {
@@ -592,6 +575,7 @@ impl<'a> ConceptDiffMarkdown<'a> {
 			.filter(|_| diff.reshaped || !diff.members.is_empty());
 		let Some(before) = before else {
 			let mut out = vec!["```rust".to_string()];
+			out.extend(derives(symbol));
 			out.extend(declared);
 			if is_new && !symbol.members.is_empty() {
 				open_brace(&mut out);
@@ -615,10 +599,21 @@ impl<'a> ConceptDiffMarkdown<'a> {
 		let mut out = vec!["```diff".to_string()];
 		match diff.reshaped {
 			true => {
-				out.extend(prefixed("-", Self::declared(before)));
-				out.extend(prefixed("+", declared));
+				let (lost, gained) = attribute_changes(before, symbol);
+				out.extend(prefixed("-", lost));
+				out.extend(prefixed("+", gained));
+				match Self::declared(before) == declared {
+					true => out.extend(prefixed(" ", declared)),
+					false => {
+						out.extend(prefixed("-", Self::declared(before)));
+						out.extend(prefixed("+", declared));
+					}
+				}
 			}
-			false => out.extend(prefixed(" ", declared)),
+			false => {
+				out.extend(prefixed(" ", derives(symbol)));
+				out.extend(prefixed(" ", declared));
+			}
 		}
 		if !diff.members.is_empty() {
 			open_brace(&mut out);
@@ -627,8 +622,30 @@ impl<'a> ConceptDiffMarkdown<'a> {
 				match (member.status, &member.before) {
 					(DiffStatus::Added, _) => out.extend(prefixed("+", now)),
 					(DiffStatus::Changed, Some(before)) if member.reshaped => {
-						out.extend(prefixed("-", Self::member(before, false)));
-						out.extend(prefixed("+", now));
+						let indented = |lines: Vec<String>| {
+							lines
+								.into_iter()
+								.map(|line| format!("    {line}"))
+								.collect::<Vec<_>>()
+						};
+						let (lost, gained) =
+							attribute_changes(before, &member.symbol);
+						out.extend(prefixed("-", indented(lost)));
+						out.extend(prefixed("+", indented(gained)));
+						let itself = now.split_off(now.len() - 1);
+						let was = Self::member(before, false);
+						match was == itself {
+							// its attributes alone
+							true => {
+								out.extend(prefixed("+", now));
+								out.extend(prefixed(" ", itself));
+							}
+							false => {
+								out.extend(prefixed("-", was));
+								out.extend(prefixed("+", now));
+								out.extend(prefixed("+", itself));
+							}
+						}
 					}
 					// its docs alone
 					(DiffStatus::Changed, _) => {
@@ -648,13 +665,9 @@ impl<'a> ConceptDiffMarkdown<'a> {
 		out
 	}
 
-	/// What a symbol derives, then its signature.
+	/// The signature of a symbol, a line a param where it is long.
 	fn declared(symbol: &PlacedSymbol) -> Vec<String> {
-		symbol
-			.derives()
-			.map(SmolStr::to_string)
-			.chain(Self::layout(&symbol.signature()))
-			.collect()
+		Self::layout(&symbol.signature())
 	}
 
 	/// A field or variant as its type holds it, after the first sentence of
@@ -737,6 +750,46 @@ impl<'a> ConceptDiffMarkdown<'a> {
 		}
 		whole()
 	}
+}
+
+/// `lines` under `heading`, nothing where there are none.
+fn section(heading: &str, lines: Vec<String>) -> Vec<String> {
+	if lines.is_empty() {
+		return lines;
+	}
+	[heading.to_string(), String::new()]
+		.into_iter()
+		.chain(lines)
+		.chain([String::new()])
+		.collect()
+}
+
+/// What `symbol` derives, the attributes that say what a type is.
+fn derives(symbol: &PlacedSymbol) -> Vec<String> {
+	symbol
+		.symbol
+		.attributes
+		.iter()
+		.filter(|attribute| attribute.starts_with("#[derive("))
+		.map(SmolStr::to_string)
+		.collect()
+}
+
+/// The attributes `before` has and `after` does not, then those `after` alone
+/// has.
+fn attribute_changes(
+	before: &PlacedSymbol,
+	after: &PlacedSymbol,
+) -> (Vec<String>, Vec<String>) {
+	let only = |of: &PlacedSymbol, other: &PlacedSymbol| {
+		of.symbol
+			.attributes
+			.iter()
+			.filter(|attribute| !other.symbol.attributes.contains(attribute))
+			.map(SmolStr::to_string)
+			.collect::<Vec<_>>()
+	};
+	(only(before, after), only(after, before))
 }
 
 /// Whether `symbol` only names what is elsewhere, so its signature is all
