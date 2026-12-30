@@ -221,8 +221,19 @@ fn measure_block(
 	UVec2::new((gutter + max_w).min(available.x), total_h)
 }
 
-/// The narrowest `node`'s box lays out without breaking a word, in units with
-/// its own margin, border and padding (the CSS min-content size, outer).
+/// What a [`min_content_width`] makes of a word too long for its line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LongWord {
+	/// It is as wide as it is, the CSS min-content size.
+	Whole,
+	/// It is broken to fit, as laying it out does, leaving the width past which
+	/// a box spills: that of what never breaks and is not clipped or scrolled.
+	Broken,
+}
+
+/// The narrowest `node`'s box lays out, in units with its own margin, border
+/// and padding: without breaking a word (the CSS min-content size, outer) or
+/// breaking each `long_word`.
 ///
 /// A text run is its longest word at its glyph scale, or its longest line when
 /// preformatted; a control is its caret cell, since its value is what the user
@@ -234,6 +245,7 @@ pub(crate) fn min_content_width(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	surface: SurfaceContext,
+	long_word: LongWord,
 ) -> u32 {
 	let text = node
 		.value()
@@ -242,7 +254,20 @@ pub(crate) fn min_content_width(
 	let style = node.visual_style();
 	let layout = node.layout_style();
 	let setting = TextSetting::of(style, surface);
+	let breaks = long_word == LongWord::Broken;
+	let is_row = layout.display == Display::Flex
+		&& resolve_direction(layout.flex_box.direction, surface)
+			== Direction::Horizontal;
+	// a row's item never shrinks into breaking a word
+	let long_word = match is_row {
+		true => LongWord::Whole,
+		false => long_word,
+	};
+	let asks = |child: CharcellNodeData| {
+		min_content_contribution(&child, query, surface, long_word)
+	};
 	let content = match text {
+		_ if breaks && layout.clips() => 0,
 		_ if node.is_control() && node.marker().is_none() => {
 			setting.extent(UVec2::ONE).x
 		}
@@ -257,31 +282,26 @@ pub(crate) fn min_content_width(
 				.unwrap_or(0);
 			setting.extent(UVec2::new(columns, 0)).x
 		}
+		// its lines never wrap, so its measure stands however many runs make one
+		None if breaks && is_preformatted(node) => {
+			return node.intrinsic_size().x;
+		}
+		Some(_) if breaks => 0,
 		Some(text) => text
 			.split(collapsible)
 			.map(|word| measure_scaled(style, word, u32::MAX, surface).x)
 			.max()
 			.unwrap_or(0),
 		// a nowrap row cannot break between its items, so they sum
-		None if layout.display == Display::Flex
-			&& layout.flex_box.wrap == FlexWrap::NoWrap
-			&& resolve_direction(layout.flex_box.direction, surface)
-				== Direction::Horizontal =>
-		{
-			let items = node
-				.flow_child_nodes(query)
-				.map(|child| min_content_contribution(&child, query, surface))
-				.collect::<Vec<_>>();
+		None if is_row && layout.flex_box.wrap == FlexWrap::NoWrap => {
+			let items =
+				node.flow_child_nodes(query).map(asks).collect::<Vec<_>>();
 			let gaps = surface
 				.gap(layout.flex_box.column_gap, LayoutAxis::Horizontal)
 				* (items.len() as u32).saturating_sub(1);
 			items.iter().sum::<u32>() + gaps
 		}
-		None => node
-			.flow_child_nodes(query)
-			.map(|child| min_content_contribution(&child, query, surface))
-			.max()
-			.unwrap_or(0),
+		None => node.flow_child_nodes(query).map(asks).max().unwrap_or(0),
 	};
 	content + BoxModel::from_node(node, surface).overhead().x
 }
@@ -293,48 +313,14 @@ pub(crate) fn min_content_contribution(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	surface: SurfaceContext,
+	long_word: LongWord,
 ) -> u32 {
 	let box_model = BoxModel::from_node(node, surface);
 	let overhead = box_model.overhead().x;
 	let content = box_model.width.unwrap_or_else(|| {
-		min_content_width(node, query, surface).saturating_sub(overhead)
+		min_content_width(node, query, surface, long_word)
+			.saturating_sub(overhead)
 	});
-	box_model.clamp_width(content) + overhead
-}
-
-/// The narrowest `node`'s box is laid out, outer, before its content spills
-/// from it: its `width` when set, a preformatted line, a row of items side by
-/// side, else its widest child's.
-///
-/// Unlike its [`min_content_width`] text is none of it, since a word too long
-/// for its line is broken, nor is what the box clips or scrolls itself.
-pub(crate) fn unshrinkable_width(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
-	surface: SurfaceContext,
-) -> u32 {
-	let layout = node.layout_style();
-	// its lines never wrap, so its measure stands however many runs make one
-	if is_preformatted(node) && !layout.clips() {
-		return node.intrinsic_size().x;
-	}
-	let is_row = layout.display == Display::Flex
-		&& resolve_direction(layout.flex_box.direction, surface)
-			== Direction::Horizontal;
-	let box_model = BoxModel::from_node(node, surface);
-	let overhead = box_model.overhead().x;
-	let content = match box_model.width {
-		Some(width) => width,
-		None if layout.clips() || node.is_scroll_container() => 0,
-		None if is_row => {
-			min_content_width(node, query, surface).saturating_sub(overhead)
-		}
-		None => node
-			.flow_child_nodes(query)
-			.map(|child| unshrinkable_width(&child, query, surface))
-			.max()
-			.unwrap_or(0),
-	};
 	box_model.clamp_width(content) + overhead
 }
 

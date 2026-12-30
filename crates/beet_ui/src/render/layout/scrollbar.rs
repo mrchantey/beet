@@ -168,7 +168,12 @@ fn overflow_width(
 ) -> u32 {
 	match child.overflow_size().x {
 		asked if asked > width => asked
-			.min(unshrinkable_width(child, query, surface))
+			.min(min_content_contribution(
+				child,
+				query,
+				surface,
+				LongWord::Broken,
+			))
 			.max(width),
 		_ => width,
 	}
@@ -647,6 +652,14 @@ mod test {
 						style::properties::DisplayProp,
 						Display::Flex,
 					),
+					Rule::class("wraps").with_value(
+						style::properties::FlexWrapProp,
+						FlexWrap::Wrap,
+					),
+					Rule::class("scrolls").with_value(
+						style::properties::OverflowXProp,
+						Overflow::Auto,
+					),
 				]);
 			let content = content(&mut world);
 			let scroller = world
@@ -678,6 +691,11 @@ mod test {
 			.xpect_eq(4);
 		across!(<div class="row"><p>"abcdef"</p><p>"ghijkl"</p></div>)
 			.xpect_eq(4);
+		// a row's item keeps its word whole, even in one that wraps
+		across!(<div class="row wraps"><p>"abcdefghijkl"</p></div>).xpect_eq(4);
+		// what a box scrolls itself is no width of its container's
+		across!(<div class="scrolls"><pre>"ABCDEFGHIJKL"</pre></div>)
+			.xpect_eq(0);
 	}
 
 	/// Scrolling to the maximum offset reveals the last rows and pins the thumb

@@ -1,5 +1,6 @@
 use super::BoxModel;
 use super::CellBounds;
+use super::LongWord;
 use crate::style::AlignContent;
 use crate::style::AlignItems;
 use crate::style::AlignSelf;
@@ -265,7 +266,12 @@ impl FlexItem {
 			return self.main.overhead;
 		}
 		let content = match (frame.vertical, self.specified) {
-			(false, _) => min_content_width(child, frame.query, frame.surface),
+			(false, _) => min_content_width(
+				child,
+				frame.query,
+				frame.surface,
+				LongWord::Whole,
+			),
 			// a column item's content height is its size before flexing, unless
 			// a `height` stood in for it
 			(true, None) => self.size.y,
