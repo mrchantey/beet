@@ -54,6 +54,45 @@ pub struct FolderTree {
 	pub root: Option<Cid>,
 	/// Every file by its path.
 	pub files: FileIndex,
+	/// Every folder with a store of its own, by its path.
+	pub backings: BTreeMap<FwdPath, FolderBacking>,
+}
+
+impl FolderTree {
+	/// The edits making its backings `next`.
+	pub fn backings_to(
+		&self,
+		next: &BTreeMap<FwdPath, FolderBacking>,
+	) -> Vec<(FwdPath, Option<FolderBacking>)> {
+		self.backings
+			.keys()
+			.filter(|path| !next.contains_key(*path))
+			.map(|path| (path.clone(), None))
+			.chain(
+				next.iter()
+					.filter(|(path, backing)| {
+						self.backings.get(*path) != Some(*backing)
+					})
+					.map(|(path, backing)| {
+						(path.clone(), Some(backing.clone()))
+					}),
+			)
+			.collect()
+	}
+}
+
+/// What one edit of a tree puts at its path, or takes from it where it is
+/// none.
+enum FolderOp {
+	File(Option<PackageFile>),
+	Backing(Option<FolderBacking>),
+}
+
+impl FolderOp {
+	/// Whether this only takes something away.
+	fn is_removal(&self) -> bool {
+		matches!(self, Self::File(None) | Self::Backing(None))
+	}
 }
 
 /// A record naming a tree, a branch's, a package's, a release's or a backup's,
@@ -199,7 +238,11 @@ impl FolderStore {
 			.binary_search_by(|child| child.name.cmp(name))
 			.ok()
 			.map(|index| {
-				FolderChild::Folder(record.folders[index].folder.clone())
+				let child = &record.folders[index];
+				FolderChild::Folder(HeldFolder {
+					folder: child.folder.clone(),
+					backing: child.backing.clone(),
+				})
 			});
 		let file = || {
 			record
@@ -219,9 +262,15 @@ impl FolderStore {
 		root: Option<&Cid>,
 		path: &FwdPath,
 	) -> Result<Option<FolderChild>> {
-		let mut found = root.cloned().map(FolderChild::Folder);
+		let mut found = root
+			.cloned()
+			.map(|root| FolderChild::Folder(HeldFolder::new(root)));
 		for name in path.segments() {
-			let Some(FolderChild::Folder(folder)) = found else {
+			let Some(FolderChild::Folder(HeldFolder {
+				folder: Some(folder),
+				..
+			})) = found
+			else {
 				return Ok(None);
 			};
 			found = self.entry(&folder, &PathSegment::parse(name)?).await?;
@@ -275,10 +324,18 @@ impl FolderStore {
 		path: &FwdPath,
 	) -> Result<BlobFolder> {
 		let mut listing = BlobFolder::default();
-		if let Some(FolderChild::Folder(folder)) = self.at(root, path).await? {
+		if let Some(FolderChild::Folder(HeldFolder {
+			folder: Some(folder),
+			..
+		})) = self.at(root, path).await?
+		{
 			for (name, entry) in self.folder(&folder).await?.0.0 {
 				match entry {
 					FolderChild::File(_) => &mut listing.files,
+					// one holding no file is no folder of files
+					FolderChild::Folder(HeldFolder {
+						folder: None, ..
+					}) => continue,
 					FolderChild::Folder(_) => &mut listing.folders,
 				}
 				.push(name.as_str().into());
@@ -295,9 +352,10 @@ impl FolderStore {
 		path: &FwdPath,
 	) -> Result<FileIndex> {
 		match self.at(root, path).await? {
-			Some(FolderChild::Folder(folder)) => {
-				self.tree(Some(&folder)).await?.files
-			}
+			Some(FolderChild::Folder(HeldFolder {
+				folder: Some(folder),
+				..
+			})) => self.tree(Some(&folder)).await?.files,
 			_ => default(),
 		}
 		.xok()
@@ -317,6 +375,7 @@ impl FolderStore {
 			}
 		}
 		let mut files = BTreeMap::new();
+		let mut backings = BTreeMap::new();
 		let mut read = HashSet::<Cid>::default();
 		let mut level = vec![(FwdPath::default(), root.clone())];
 		while !level.is_empty() {
@@ -330,10 +389,11 @@ impl FolderStore {
 					next.push((path.clone(), part.part.clone()));
 				}
 				for child in &record.folders {
-					next.push((
-						path.join_segment(&child.name),
-						child.folder.clone(),
-					));
+					let path = path.join_segment(&child.name);
+					if let Some(backing) = &child.backing {
+						backings.insert(path.clone(), backing.clone());
+					}
+					next.extend(child.folder.clone().map(|cid| (path, cid)));
 				}
 				for child in &record.files {
 					files.insert(
@@ -348,6 +408,7 @@ impl FolderStore {
 		FolderTree {
 			root: Some(root.clone()),
 			files: FileIndex(files),
+			backings,
 		}
 		.xok()
 	}
@@ -491,9 +552,30 @@ impl FolderStore {
 		root: Option<&Cid>,
 		edits: impl IntoIterator<Item = (FwdPath, Option<PackageFile>)>,
 	) -> Result<FolderEdit> {
+		self.edit_backed(root, edits, []).await
+	}
+
+	/// [`edit`](Self::edit), and each folder of `backings` given the store
+	/// beside it, or none of its own.
+	///
+	/// ## Errors
+	/// Errors as [`edit`](Self::edit) does, a path given a store being a
+	/// folder.
+	pub async fn edit_backed(
+		&self,
+		root: Option<&Cid>,
+		edits: impl IntoIterator<Item = (FwdPath, Option<PackageFile>)>,
+		backings: impl IntoIterator<Item = (FwdPath, Option<FolderBacking>)>,
+	) -> Result<FolderEdit> {
 		let edits = edits
 			.into_iter()
-			.map(|(path, file)| {
+			.map(|(path, file)| (path, FolderOp::File(file)))
+			.chain(
+				backings
+					.into_iter()
+					.map(|(path, backing)| (path, FolderOp::Backing(backing))),
+			)
+			.map(|(path, op)| {
 				let names = path
 					.segments()
 					.into_iter()
@@ -502,7 +584,7 @@ impl FolderStore {
 				if names.is_empty() {
 					bevybail!("a package holds no file at its own root");
 				}
-				(names, file).xok()
+				(names, op).xok()
 			})
 			.collect::<Result<Vec<_>>>()?;
 		let mut edit = self
@@ -522,7 +604,7 @@ impl FolderStore {
 		&self,
 		path: FwdPath,
 		base: Option<Cid>,
-		edits: Vec<(Vec<PathSegment>, Option<PackageFile>)>,
+		edits: Vec<(Vec<PathSegment>, FolderOp)>,
 	) -> SendBoxedFuture<Result<FolderEdit>> {
 		let this = self.clone();
 		Box::pin(async move {
@@ -532,14 +614,20 @@ impl FolderStore {
 			};
 			let mut beneath = BTreeMap::<PathSegment, Vec<_>>::new();
 			let mut files = Vec::new();
-			for (mut names, file) in edits {
+			let mut backings = Vec::new();
+			for (mut names, op) in edits {
 				let name = names.remove(0);
-				match (names.is_empty(), file) {
-					(false, file) => {
-						beneath.entry(name).or_default().push((names, file))
+				match (names.is_empty(), op) {
+					(false, op) => {
+						beneath.entry(name).or_default().push((names, op))
 					}
-					(true, Some(file)) => files.push((name, file)),
-					(true, None) => {
+					(true, FolderOp::Backing(backing)) => {
+						backings.push((name, backing))
+					}
+					(true, FolderOp::File(Some(file))) => {
+						files.push((name, file))
+					}
+					(true, FolderOp::File(None)) => {
 						if let Some(FolderChild::File(_)) = folder.0.get(&name)
 						{
 							folder.0.remove(&name);
@@ -551,10 +639,10 @@ impl FolderStore {
 			let mut children = Vec::with_capacity(beneath.len());
 			for (name, edits) in beneath {
 				let base = match folder.0.get(&name) {
-					Some(FolderChild::Folder(base)) => Some(base.clone()),
+					Some(FolderChild::Folder(entry)) => entry.folder.clone(),
 					// nothing is beneath a file to remove
 					Some(FolderChild::File(_))
-						if edits.iter().all(|(_, file)| file.is_none()) =>
+						if edits.iter().all(|(_, op)| op.is_removal()) =>
 					{
 						continue;
 					}
@@ -575,14 +663,18 @@ impl FolderStore {
 				async_ext::try_join_all_bounded(Self::IN_FLIGHT, children)
 					.await?
 			{
-				match child.root {
-					Some(root) => {
-						folder.0.insert(name, FolderChild::Folder(root));
-					}
-					// a folder is its files, so one emptied is gone
-					None => {
-						folder.0.remove(&name);
-					}
+				let backing = match folder.0.remove(&name) {
+					Some(FolderChild::Folder(entry)) => entry.backing,
+					_ => None,
+				};
+				let entry = HeldFolder {
+					folder: child.root,
+					backing,
+				};
+				// a folder is its files and its store, so one with neither is
+				// gone
+				if !entry.is_empty() {
+					folder.0.insert(name, FolderChild::Folder(entry));
 				}
 				edit.written.extend(child.written);
 				edit.dropped.extend(child.dropped);
@@ -595,6 +687,23 @@ impl FolderStore {
 					);
 				}
 				folder.0.insert(name, FolderChild::File(file));
+			}
+			for (name, backing) in backings {
+				let folder_at = match folder.0.remove(&name) {
+					Some(FolderChild::File(_)) => bevybail!(
+						"`{}` is a file, so it has no store of its own",
+						path.join_segment(&name)
+					),
+					Some(FolderChild::Folder(entry)) => entry.folder,
+					None => None,
+				};
+				let entry = HeldFolder {
+					folder: folder_at,
+					backing,
+				};
+				if !entry.is_empty() {
+					folder.0.insert(name, FolderChild::Folder(entry));
+				}
 			}
 			if folder.0.is_empty() {
 				edit.dropped.extend(held);
@@ -767,14 +876,26 @@ impl FolderStore {
 			BackupRecord::COLLECTION,
 		] {
 			for entry in self.pds.list_records(&collection).await? {
-				if let Some(RootFolder(root)) =
-					EntityBodyRecord::try_from(entry.value)?.try_get()?
-				{
-					roots.insert(root);
-				}
+				roots.extend(Self::roots_of(&entry.value.try_into()?)?);
 			}
 		}
 		roots.xok()
+	}
+
+	/// The root of every tree the branch, package, release or backup record
+	/// `body` keeps: its own, and each a release froze.
+	pub fn roots_of(body: &EntityBodyRecord) -> Result<Vec<Cid>> {
+		body.try_get::<RootFolder>()?
+			.map(|root| root.0)
+			.into_iter()
+			.chain(
+				body.try_get::<FrozenFolders>()?
+					.unwrap_or_default()
+					.0
+					.into_values(),
+			)
+			.collect::<Vec<_>>()
+			.xok()
 	}
 
 	/// Which folders a swap to `root` may delete, those of `listed` nothing
@@ -979,6 +1100,81 @@ mod test {
 			.filter(|found| found.uri.collection() == &FolderRecord::COLLECTION)
 			.map(|found| found.cid)
 			.collect()
+	}
+
+	/// A folder given a store of its own is listed with it, whatever is
+	/// edited around and beneath it, and one without files or a store is
+	/// gone.
+	#[beet_core::test]
+	async fn a_folder_names_its_store() {
+		let space = space().await;
+		upload(&space, &["seed", "main"]).await;
+		let folders = FolderStore::new(space);
+		let threads = fwd_path!("home/threads");
+		let backing = FolderBacking {
+			store: "threads".into(),
+			backup: Rkey::digest("threads"),
+		};
+		let edit =
+			async |root: Option<&Cid>, files: Vec<_>, backings: Vec<_>| {
+				let edit = folders.edit_backed(root, files, backings).await?;
+				folders.write(&edit.written).await?;
+				edit.root.xok::<BevyError>()
+			};
+		let backed = [(threads.clone(), Some(backing.clone()))];
+		// with no file of its own, then a seed beneath it, then without
+		let bare = edit(None, vec![file("main.bsx", "main")], backed.to_vec())
+			.await
+			.unwrap();
+		let tree = folders.tree(bare.as_ref()).await.unwrap();
+		tree.backings.get(&threads).xpect_eq(Some(&backing));
+		tree.files.paths().count().xpect_eq(1);
+		folders
+			.list_folder(bare.as_ref(), &fwd_path!("home"))
+			.await
+			.unwrap()
+			.folders
+			.xpect_empty();
+		let seed = file("home/threads/a.md", "seed");
+		let seeded = edit(bare.as_ref(), vec![seed.clone()], vec![])
+			.await
+			.unwrap();
+		let tree = folders.tree(seeded.as_ref()).await.unwrap();
+		tree.backings.get(&threads).xpect_eq(Some(&backing));
+		tree.files.paths().count().xpect_eq(2);
+		edit(seeded.as_ref(), vec![(seed.0.clone(), None)], vec![])
+			.await
+			.unwrap()
+			.xpect_eq(bare.clone());
+
+		// the store taken from it leaves its files, and nothing where it has
+		// none
+		let plain =
+			edit(seeded.as_ref(), vec![], vec![(threads.clone(), None)])
+				.await
+				.unwrap();
+		plain.xpect_eq(
+			edit(None, vec![file("main.bsx", "main"), seed], vec![])
+				.await
+				.unwrap(),
+		);
+		edit(bare.as_ref(), vec![], vec![(threads, None)])
+			.await
+			.unwrap()
+			.xpect_eq(
+				edit(None, vec![file("main.bsx", "main")], vec![])
+					.await
+					.unwrap(),
+			);
+		// a file has none
+		edit(bare.as_ref(), vec![], vec![(
+			fwd_path!("main.bsx"),
+			Some(backing),
+		)])
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("is a file");
 	}
 
 	/// One set of files is one root, however and in whatever order it was

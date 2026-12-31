@@ -246,16 +246,26 @@
     },
     "childFolder": {
       "description": "A folder within a `FolderRecord`.",
+      "nullable": [
+        "folder",
+        "backing"
+      ],
       "org.beet.core#shape": {
         "closed": true,
         "order": [
           "name",
-          "folder"
+          "folder",
+          "backing"
         ]
       },
       "properties": {
+        "backing": {
+          "description": "What holds its documents, for a folder with a store of its own, the files beneath it then its seed.",
+          "ref": "org.beet.core#folderBacking",
+          "type": "ref"
+        },
         "folder": {
-          "description": "Its record's cid, which is its rkey.",
+          "description": "Its record's cid, which is its rkey, absent where the package holds no file beneath it.",
           "format": "cid",
           "type": "string"
         },
@@ -265,8 +275,7 @@
         }
       },
       "required": [
-        "name",
-        "folder"
+        "name"
       ],
       "type": "object"
     },
@@ -1006,6 +1015,32 @@
       ],
       "type": "object"
     },
+    "folderBacking": {
+      "description": "The store of a folder with one of its own, as its package's tree names it.",
+      "org.beet.core#shape": {
+        "closed": true,
+        "order": [
+          "store",
+          "backup"
+        ]
+      },
+      "properties": {
+        "backup": {
+          "description": "Its latest `BackupRecord`, by the rkey no backup changes, there once it is first backed up.",
+          "format": "record-key",
+          "type": "string"
+        },
+        "store": {
+          "description": "The store, by the name the package's entry gives it, so one package runs on a file at home and in a cloud deployed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "store",
+        "backup"
+      ],
+      "type": "object"
+    },
     "folderPart": {
       "description": "A run of a large folder's entries, held by a record of its own.",
       "org.beet.core#shape": {
@@ -1026,6 +1061,16 @@
         "first",
         "part"
       ],
+      "type": "object"
+    },
+    "frozenFolders": {
+      "org.beet.core#shape": {
+        "values": {
+          "format": "cid",
+          "type": "string"
+        }
+      },
+      "properties": {},
       "type": "object"
     },
     "grants": {
@@ -2100,6 +2145,15 @@
       "properties": {},
       "type": "object"
     },
+    "storedFolders": {
+      "org.beet.core#shape": {
+        "values": {
+          "type": "string"
+        }
+      },
+      "properties": {},
+      "type": "object"
+    },
     "typeSchemas": {
       "org.beet.core#shape": {
         "values": {
@@ -2565,6 +2619,10 @@
             "ref": "org.beet.core#exports",
             "type": "ref"
           },
+          "org.beet.core#frozenFolders": {
+            "ref": "org.beet.core#frozenFolders",
+            "type": "ref"
+          },
           "org.beet.core#keptPatches": {
             "ref": "org.beet.core#keptPatches",
             "type": "ref"
@@ -2957,6 +3015,10 @@
           },
           "org.beet.core#slots": {
             "ref": "org.beet.core#slots",
+            "type": "ref"
+          },
+          "org.beet.core#storedFolders": {
+            "ref": "org.beet.core#storedFolders",
             "type": "ref"
           }
         },

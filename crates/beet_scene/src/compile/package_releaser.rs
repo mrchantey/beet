@@ -77,6 +77,8 @@ pub struct PackageReleaser {
 	public: Option<Pds>,
 	/// Where another account's repos are read, a dependency's.
 	directory: PdsDirectory,
+	/// The folders whose backup a release keeps.
+	frozen_folders: Vec<FwdPath>,
 }
 
 impl PackageReleaser {
@@ -93,7 +95,20 @@ impl PackageReleaser {
 			member: None,
 			public: None,
 			directory: default(),
+			frozen_folders: default(),
 		}
+	}
+
+	/// Keep in each release a copy of these folders of the package, each with
+	/// a store of its own: its latest backup ([`FrozenFolders`]), which a
+	/// publish then makes public. A release leaves out any other, and a path
+	/// dependency's own release every one.
+	pub fn with_frozen_folders(
+		mut self,
+		folders: impl IntoIterator<Item = FwdPath>,
+	) -> Self {
+		self.frozen_folders = folders.into_iter().collect();
+		self
 	}
 
 	/// Read what `member` compiled into their own repo of the account's
@@ -305,8 +320,8 @@ impl PackageReleaser {
 			)
 			.await?;
 		}
-		if let Some(root) = &root {
-			for folder in folders.records_of(root).await? {
+		for root in FolderStore::roots_of(body)? {
+			for folder in folders.records_of(&root).await? {
 				to.converge_copy(
 					from,
 					&FolderRecord::COLLECTION,
@@ -339,20 +354,36 @@ impl PackageReleaser {
 		space.create_package_space().await?;
 
 		// each document as its branch's patches resolve it, the patches
-		// staying on the branch, as does what its edits left behind
+		// staying on the branch, as does what its edits left behind, and a
+		// folder with a store of its own left out but for its seed
 		let folders = FolderStore::new(space.clone());
 		let compiled = folders
 			.tree(body.try_get::<RootFolder>()?.map(|root| root.0).as_ref())
 			.await?;
 		let files = compiled.files.clone().resolved();
 		let mut edit = folders
-			.edit(compiled.root.as_ref(), compiled.files.edits_to(&files))
+			.edit_backed(
+				compiled.root.as_ref(),
+				compiled.files.edits_to(&files),
+				compiled.backings_to(&default()),
+			)
 			.await?;
 		edit.dropped.clear();
-		if let Some(root) = &edit.root {
-			body.insert(&RootFolder(root.clone()))?;
+		match &edit.root {
+			Some(root) => {
+				body.insert(&RootFolder(root.clone()))?;
+			}
+			None => {
+				body.remove(&RootFolder::DEF);
+			}
 		}
 		body.remove(&DroppedFolders::DEF);
+		let copies = self
+			.frozen_backups(&package.name, &folders, &compiled.backings)
+			.await?;
+		if !copies.0.is_empty() {
+			body.insert(&copies)?;
+		}
 
 		// path dependencies first, each pinned to its release, and every
 		// dependency a release
@@ -378,6 +409,43 @@ impl PackageReleaser {
 			newest,
 		}
 		.xok()
+	}
+
+	/// The latest backup of each folder this keeps in a release of `package`,
+	/// one never written to left out.
+	///
+	/// ## Errors
+	/// Errors where one has no store of its own among `backings`, and where
+	/// it was never backed up.
+	async fn frozen_backups(
+		&self,
+		package: &PackageName,
+		folders: &FolderStore,
+		backings: &BTreeMap<FwdPath, FolderBacking>,
+	) -> Result<FrozenFolders> {
+		let mut frozen = FrozenFolders::default();
+		for path in &self.frozen_folders {
+			let backing = backings.get(path).ok_or_else(|| {
+				bevyhow!(
+					"`{path}` of `{package}` has no store of its own, so a \
+					 release holds it already: only a `<DocFolder/>` is \
+					 frozen by name"
+				)
+			})?;
+			let backup = folders
+				.read(&BackupRecord::COLLECTION, &backing.backup)
+				.await?
+				.ok_or_else(|| {
+					bevyhow!(
+						"`{path}` of `{package}` was never backed up, so \
+						 there is no copy of it to release"
+					)
+				})?;
+			if let Some(root) = backup.tree.root {
+				frozen.0.insert(path.clone(), root);
+			}
+		}
+		frozen.xok()
 	}
 
 	/// Create `frozen` as a release in its space, at the version `basis`
@@ -1042,7 +1110,12 @@ impl PackageReleaser {
 			(Some(_), None) => {
 				let resolved =
 					self.path_dependency(package, key, dependency)?.clone();
-				let released = self.release(&resolved.record).await?;
+				let released = Self {
+					frozen_folders: default(),
+					..self.clone()
+				}
+				.release(&resolved.record)
+				.await?;
 				dependency.resolved = Some(ResolvedDependency {
 					did: resolved.did.clone(),
 					version: released.package.version.clone(),

@@ -374,7 +374,8 @@ impl Plugin for StorePlugin {
 
 		// a folder of the package's documents and the store backing it
 		#[cfg(all(feature = "std", feature = "json", feature = "postcard"))]
-		app.register_type::<DocFolder>();
+		app.register_type::<DocFolder>()
+			.add_observer(on_insert_doc_folder);
 		#[cfg(all(
 			feature = "std",
 			feature = "sqlite",

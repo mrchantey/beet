@@ -5,6 +5,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
 use bevy::ecs::reflect::ReflectComponent;
+use bevy::ecs::relationship::RelationshipHookMode;
 use bevy_reflect::TypeRegistration;
 use bevy_reflect::TypeRegistry;
 use bevy_reflect::serde::TypedReflectSerializer;
@@ -179,10 +180,15 @@ impl<'a> SceneMetaHoist<'a> {
 					let reflected = keys
 						.deserialize(registration, &registry, value)
 						.map_err(|err| SceneMetaError::new(key.clone(), err))?;
-					component.insert(
+					component.apply_or_insert_mapped(
 						&mut world.entity_mut(entities[key]),
 						reflected.as_ref(),
 						&registry,
+						&mut SkeletonMapper {
+							keys: &keys,
+							entities: &entities,
+						},
+						RelationshipHookMode::Run,
 					);
 				}
 				applies.push((key.clone(), entities[key], apply.clone()));
@@ -726,4 +732,23 @@ pub struct BodyInstance {
 	/// Each path of the props a binding fills, present whatever it holds
 	/// until it resolves, the empty path for a whole binding.
 	pub bound: Vec<FieldPath>,
+}
+
+/// Maps the in-template entity of each reference a component holds to the
+/// skeleton entity at its key, one outside the body to
+/// [`Entity::PLACEHOLDER`].
+struct SkeletonMapper<'a> {
+	keys: &'a EntityKeys,
+	entities: &'a HashMap<EntityKey, Entity>,
+}
+
+impl EntityMapper for SkeletonMapper<'_> {
+	fn get_mapped(&mut self, source: Entity) -> Entity {
+		self.keys
+			.key(source)
+			.and_then(|key| self.entities.get(&key).copied())
+			.unwrap_or(Entity::PLACEHOLDER)
+	}
+
+	fn set_mapped(&mut self, _source: Entity, _target: Entity) {}
 }

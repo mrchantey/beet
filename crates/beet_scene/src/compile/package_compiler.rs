@@ -1193,7 +1193,7 @@ impl PackageCompiler {
 			Self::copy::<SchemaDefs>(&declarations, &mut branch_body, None)?;
 			Self::copy::<Background>(&declarations, &mut branch_body, None)?;
 			let branch_ref = writer
-				.write(previous_branch, branch_body, &source.files)
+				.write(previous_branch, branch_body, &source.files, &default())
 				.await?;
 
 			let mut package_body = package_meta
@@ -1246,7 +1246,15 @@ impl PackageCompiler {
 				package_body.insert(commit)?;
 			}
 			let package_ref = writer
-				.write(previous_package, package_body, &package_files)
+				.write(
+					previous_package,
+					package_body,
+					&package_files,
+					&declarations
+						.try_get::<StoredFolders>()?
+						.unwrap_or_default()
+						.backings(&package.name),
+				)
 				.await?;
 			// what this directory now syncs as, kept where the source takes
 			// the write, a read only one compiling without it

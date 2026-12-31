@@ -2,6 +2,7 @@
 //! content moved, and the [`CompileReport`] of what was written.
 use super::*;
 use crate::prelude::PatchedScenes;
+use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -311,7 +312,8 @@ impl SpaceWriter {
 			.xok()
 	}
 
-	/// Write `body` holding `files` as a `T` over `previous`, its
+	/// Write `body` holding `files` as a `T` over `previous`, each folder of
+	/// `backings` listed with the store it names, its
 	/// [`Provenance`] the one already there where a record is, so a body
 	/// whose content did not move is the same record, and left alone: the
 	/// package record's `created` is its first compile's. Only the folders
@@ -324,6 +326,7 @@ impl SpaceWriter {
 		previous: PreviousRecord<T>,
 		mut body: EntityBodyRecord,
 		files: &FileIndex,
+		backings: &BTreeMap<FwdPath, FolderBacking>,
 	) -> Result<StrongRef> {
 		let created = previous
 			.try_get::<Provenance>()?
@@ -342,15 +345,23 @@ impl SpaceWriter {
 			}
 		}
 		let edits = previous.files.edits_to(files);
+		let backed = match &previous.found {
+			Some(found) => found.tree.backings_to(backings),
+			None => FolderTree::default().backings_to(backings),
+		};
 		if let Some(found) = &previous.found
 			&& edits.is_empty()
+			&& backed.is_empty()
 			&& AtprotoValue::from(T::accept(body.clone())?.body().clone()).cid()
 				== found.record.cid
 		{
 			self.unchanged.push(found.record.clone());
 			return found.record.clone().xok();
 		}
-		let edit = self.folders.edit(root.as_ref(), edits).await?;
+		let edit = self
+			.folders
+			.edit_backed(root.as_ref(), edits, backed)
+			.await?;
 		// conditional on what was read, so a concurrent compile is refused
 		// rather than overwritten
 		let precondition = match previous.found {
