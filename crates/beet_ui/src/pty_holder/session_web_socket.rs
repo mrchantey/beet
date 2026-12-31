@@ -49,7 +49,8 @@ impl SocketProof {
 	pub const MAX_MESSAGE: usize = 64 * 1024;
 
 	/// Takes the proof `socket` opens with, answering it with what `admit`
-	/// says of it, `None` where it is not admitted or never comes. One admitted
+	/// says of it, `None` where it is not admitted or never comes, ie from a tab
+	/// that closed or had nothing to prove itself by. One admitted
 	/// is told every `pulse` that this end is here.
 	///
 	/// What `admit` errors with is a refusal where it
@@ -79,9 +80,13 @@ impl SocketProof {
 				(ProofAnswer::Unavailable(told.trim().into()), None)
 			}
 		};
-		socket
-			.send(Message::Text(json_lines_ext::to_line(&answer)?))
-			.await?;
+		let answer = Message::Text(json_lines_ext::to_line(&answer)?);
+		if let Err(err) = socket.send(answer).await {
+			debug!(
+				"whoever asks for a PTY session left before its answer: {err}"
+			);
+			return None.xok();
+		}
 		match admitted {
 			Some(admitted) => {
 				let end = SocketEnd::Accepted(None);
@@ -103,13 +108,21 @@ impl SocketProof {
 		Self::next(socket).await
 	}
 
-	/// The next message as a `T`, `None` where none comes in time.
+	/// The next message as a `T`, `None` where none comes in time or the other
+	/// end is gone, whether or not it said so.
 	async fn next<T: serde::de::DeserializeOwned>(
 		socket: &mut Socket,
 	) -> Result<Option<T>> {
 		let next = async {
 			while let Some(message) = socket.next().await {
-				match message? {
+				let message = match message {
+					Ok(message) => message,
+					Err(err) => {
+						debug!("a websocket ended before its proof: {err}");
+						break;
+					}
+				};
+				match message {
 					Message::Text(line) => {
 						return json_lines_ext::parse_line(&line).map(Some);
 					}
@@ -550,5 +563,60 @@ impl PtySessionDial {
 			// cut before it was answered
 			Ok(None) | Err(_) => Attempt::Delayed(None),
 		}
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+	use futures_lite::stream;
+
+	/// The writing half of a websocket, whose other end is gone or not.
+	struct TestWriter {
+		is_gone: bool,
+	}
+
+	impl SocketWriter for TestWriter {
+		fn send_boxed(&mut self, _: Message) -> SendBoxedFuture<Result<()>> {
+			let is_gone = self.is_gone;
+			Box::pin(async move {
+				match is_gone {
+					true => bevybail!("connection reset"),
+					false => OK,
+				}
+			})
+		}
+		fn close_boxed(
+			&mut self,
+			_: Option<CloseFrame>,
+		) -> SendBoxedFuture<Result<()>> {
+			Box::pin(async { OK })
+		}
+	}
+
+	/// Whether whoever sends `messages` is admitted.
+	async fn is_admitted(
+		messages: Vec<Result<Message>>,
+		is_gone: bool,
+	) -> bool {
+		let socket =
+			Socket::new(stream::iter(messages), TestWriter { is_gone });
+		SocketProof::accept(socket, Duration::from_secs(1), async |_| OK)
+			.await
+			.unwrap()
+			.is_some()
+	}
+
+	/// Whoever hangs up without a word, before its proof or its answer, is one
+	/// not admitted and no fault of the runtime's.
+	#[beet_core::test]
+	async fn who_hangs_up_is_no_fault() {
+		let proof = || Message::Text("{}".into()).xok();
+		is_admitted(vec![proof()], false).await.xpect_true();
+		is_admitted(vec![proof()], true).await.xpect_false();
+		is_admitted(vec![bevyhow!("connection reset").xerr()], false)
+			.await
+			.xpect_false();
+		is_admitted(vec![], false).await.xpect_false();
 	}
 }

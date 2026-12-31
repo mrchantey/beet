@@ -1135,11 +1135,40 @@ mod plane_test {
 		)
 	}
 
-	/// What the field held once typed into and once pasted into, and the window
-	/// as it was shown at a blank place of the page and beside the plane.
-	async fn drive(
-		world: AsyncWorld,
-	) -> Result<(String, String, [[u8; 4]; 2])> {
+	/// Waits for the plane to be drawn, ie for a blank place of its page to look
+	/// otherwise than beside it. Its page is painted before that, since bevy
+	/// leaves a mesh out of its frames until its pipeline is compiled.
+	async fn wait_for_plane(window: &SurfaceDriver) -> Result {
+		let surface = window.surface;
+		async_ext::timeout(Duration::from_secs(20), async {
+			loop {
+				let shown = window.capture(Screenshot::window(surface)).await?;
+				let is_drawn = window
+					.until("was shown", move |world| {
+						let width = world
+							.get::<Window>(surface)?
+							.physical_width() as usize;
+						let pixel_at = |place: Vec2| {
+							let start = (place.y as usize * width
+								+ place.x as usize) * 4;
+							shown[start..start + 4].to_vec()
+						};
+						let page = place_of(world, Vec2::splat(0.8))?;
+						let beside = place_of(world, Vec2::splat(-0.1))?;
+						Some(pixel_at(page) != pixel_at(beside))
+					})
+					.await?;
+				if is_drawn {
+					return OK;
+				}
+			}
+		})
+		.await
+		.map_err(|_| bevyhow!("the plane was never drawn"))?
+	}
+
+	/// What the field held once typed into and once pasted into.
+	async fn drive(world: AsyncWorld) -> Result<(String, String)> {
 		let window = SurfaceDriver::new(world, |world| {
 			field_of(world)?;
 			world
@@ -1148,28 +1177,17 @@ mod plane_test {
 				.ok()
 		})
 		.await?;
-		let surface = window.surface;
-		let shown = window.capture(Screenshot::window(surface)).await?;
-		let (field, plane, pixels) = window
-			.until("was shown", move |world| {
-				let width =
-					world.get::<Window>(surface)?.physical_width() as usize;
-				let pixel_at = |place: Vec2| {
-					let start =
-						(place.y as usize * width + place.x as usize) * 4;
-					<[u8; 4]>::try_from(&shown[start..start + 4]).unwrap()
-				};
-				Some((field_of(world)?, plane_of(world)?.1, [
-					pixel_at(place_of(world, Vec2::splat(0.8))?),
-					pixel_at(place_of(world, Vec2::splat(-0.1))?),
-				]))
+		wait_for_plane(&window).await?;
+		let (field, plane) = window
+			.until("was laid out", |world| {
+				Some((field_of(world)?, plane_of(world)?.1))
 			})
 			.await?;
 		window.point(field).await;
 		window.click_to_focus().await?;
 		let typed = window.type_letter(KeyCode::KeyZ, "z").await?;
 		let pasted = window.copy_and_paste(plane, "copied").await?;
-		Ok((typed, pasted, pixels))
+		(typed, pasted).xok()
 	}
 
 	#[test]
@@ -1193,9 +1211,8 @@ mod plane_test {
 			world.spawn_empty().insert_template(scene)?;
 			OK
 		});
-		let (typed, pasted, [page, beside]) = SurfaceDriver::run(app, drive);
+		let (typed, pasted) = SurfaceDriver::run(app, drive);
 		typed.xpect_eq("seedz");
 		pasted.xpect_eq("seedzcopied");
-		(page == beside).xpect_false();
 	}
 }

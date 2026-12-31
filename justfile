@@ -991,10 +991,11 @@ test-shell-browser *args:
 
 # The account's case served on a private network's address, so nobody is the
 # machine's own person: a network of its own, which nothing outside reaches.
-# Needs `iproute2` and the fixture's runtime.
+# Its user is whoever runs it, since Chromium refuses to start as root. Needs
+# `iproute2` and the fixture's runtime.
 test-shell-remote:
 	cargo test --test shell --no-run --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite
-	unshare --net --map-root-user sh -c 'ip link set lo up \
+	unshare --net --map-current-user --keep-caps sh -c 'ip link set lo up \
 		&& ip addr add 10.77.0.1/24 dev lo \
 		&& cargo test --offline --test shell --features router,style,json,fs,http_server,scene,testing,webdriver,compile,shell,workspace,atproto,pds_host,sqlite -- --include-ignored --include "*a_remote_*"'
 

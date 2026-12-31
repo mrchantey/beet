@@ -241,8 +241,8 @@ where
 				let (send, recv) = OnceValue::oneshot();
 				world
 					.with(move |world: &mut World| {
-						// taken where the task starts, so it never leaves
-						// this thread
+						// taken on the thread its task starts on, a worker's
+						// where one runs this, so it never leaves it
 						let engine = SpareEngine::take(
 							world,
 							EngineGlobals::new(&config),

@@ -107,14 +107,15 @@ impl Default for SpareEngine {
 }
 
 impl SpareEngine {
-	/// The engine for a script granted `globals`: the spare where it has them,
-	/// else a new one.
+	/// The engine for a script granted `globals`: the spare where it has them
+	/// and is held on this thread, else a new one.
 	pub(crate) fn take(
 		world: &mut World,
 		globals: EngineGlobals,
 	) -> Result<ScriptEngine> {
-		world
-			.get_non_send_mut::<Self>()
+		Self::is_held_here(world)
+			.then(|| world.get_non_send_mut::<Self>())
+			.flatten()
 			.and_then(|mut spare| {
 				spare.globals = globals;
 				spare.engine.take()
@@ -122,6 +123,22 @@ impl SpareEngine {
 			.filter(|engine| engine.globals == globals)
 			.map(Ok)
 			.unwrap_or_else(|| ScriptEngine::new(globals))
+	}
+
+	/// Whether this is the thread `world` holds its spare on, the only one that
+	/// may touch it: a task on a worker borrows the world from there.
+	fn is_held_here(world: &World) -> bool {
+		cfg_if! {
+			if #[cfg(feature = "std")] {
+				world.get_resource::<SpareEngineThread>().is_some_and(
+					|thread| thread.0 == std::thread::current().id(),
+				)
+			} else {
+				// there is one thread, whatever the world holds
+				let _ = world;
+				true
+			}
+		}
 	}
 
 	/// Builds the spare the last script took.
@@ -133,6 +150,12 @@ impl SpareEngine {
 	}
 }
 
+/// The thread a world's [`SpareEngine`] is held on, asked for first since bevy
+/// panics where another reaches for it.
+#[cfg(feature = "std")]
+#[derive(Resource)]
+struct SpareEngineThread(std::thread::ThreadId);
+
 /// Keeps a [`SpareEngine`] ready, for a device where building one is a delay
 /// its user sees.
 #[derive(Default)]
@@ -142,6 +165,8 @@ impl Plugin for SpareEnginePlugin {
 	fn build(&self, app: &mut App) {
 		app.insert_non_send(SpareEngine::default())
 			.add_systems(Last, SpareEngine::make_ready);
+		#[cfg(feature = "std")]
+		app.insert_resource(SpareEngineThread(std::thread::current().id()));
 	}
 }
 
@@ -436,10 +461,10 @@ mod test {
 	use super::*;
 	use crate::prelude::*;
 
-	/// Runs `script` in `world`.
+	/// Runs `script` in `world`, on the thread holding it.
 	async fn run(world: &mut World, script: &'static str) -> Result<Value> {
 		world
-			.run_async_then(move |world| async move {
+			.run_async_local_then(move |world| async move {
 				Script::<(), Value>::new(script)
 					.run((), world, &ScriptConfig::default())
 					.await
@@ -489,6 +514,42 @@ mod test {
 					"undefined,undefined,undefined,undefined",
 				));
 		}
+	}
+
+	/// A script on another thread than the spare's has an engine of its own, and
+	/// leaves the spare where it is.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn a_spare_is_left_to_its_own_thread() {
+		let mut app = App::new();
+		app.add_plugins((AsyncPlugin, SpareEnginePlugin));
+		app.update();
+		mark(&mut app);
+		let world = app.world_mut();
+		std::thread::scope(|scope| {
+			scope
+				.spawn(|| {
+					let globals = EngineGlobals::new(&ScriptConfig::default());
+					SpareEngine::take(world, globals)
+						.unwrap()
+						.bounded
+						.with(|cx| cx.eval::<String, _>("typeof mark").unwrap())
+				})
+				.join()
+				.unwrap()
+		})
+		.xpect_eq("undefined");
+		is_ready(&app).xpect_true();
+		// on a worker where the build has them
+		app.world_mut()
+			.run_async_then(|world| async move {
+				Script::<(), Value>::new("1 + 1")
+					.run((), world, &ScriptConfig::default())
+					.await
+			})
+			.await
+			.unwrap()
+			.xpect_eq(Value::from(2));
 	}
 
 	/// A script recurses as far in an engine made ready elsewhere on the host's

@@ -940,6 +940,12 @@ mod test {
 		is_signed_in.store(false, Ordering::Relaxed);
 		bench.until("cut off", |bench| bench.is_cut(0)).await;
 		script.print("after\r\n");
+		// it dials on, hanging up each time with nothing to prove itself by,
+		// which is no fault of the server's
+		let dialed = proofs.load(Ordering::Relaxed) + 4;
+		bench
+			.until("dialed again", |_| proofs.load(Ordering::Relaxed) >= dialed)
+			.await;
 		for _ in 0..200 {
 			bench.step().await;
 		}
