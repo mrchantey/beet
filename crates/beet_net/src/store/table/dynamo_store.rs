@@ -20,6 +20,8 @@ use core::ops::Bound;
 ///   provisions infrastructure; a row type declaring more than
 ///   [`INDEX_SLOTS`](Self::INDEX_SLOTS) is refused with
 ///   [`TableError::Limit`].
+/// - `<partition>#indexes`, a `pk` of its own: an item a table, naming the
+///   index each slot of its rows holds.
 /// - `ttl`, the expiry an archived row is stamped with.
 ///
 /// A precondition is a `ConditionExpression` (`attribute_not_exists(pk)`,
@@ -28,6 +30,20 @@ use core::ops::Bound;
 /// [`MAX_BATCH`](Self::MAX_BATCH) writes. An item is at most 400KB. Index scans read a global secondary index, so they are
 /// eventually consistent: a row just written may briefly be missing from
 /// one, or found at its previous position.
+///
+/// # An index added to a table that has rows
+///
+/// A row holds the slots its writer declared, so the first scan of an index
+/// its table's slots don't name reads every row of the partition's table and
+/// writes the slots of each that lacks them. That one scan is as slow as the
+/// table is large, and one cut short is taken up by the next.
+///
+/// A runtime of the older declaration may go on writing rows without the new
+/// index, ie while a deploy replaces it. The first scan an hour
+/// ([`SETTLES_AFTER`](Self::SETTLES_AFTER)) later reads the table once more to
+/// find those, and no scan finds a row written so after that. An index
+/// declared after the others keeps their slots, so both runtimes' scans agree
+/// meanwhile, where one declared before them has each rewrite the other's.
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component)]
 #[component(on_insert = TableStore::on_insert::<Self>)]
@@ -139,6 +155,11 @@ impl DynamoStore {
 	pub const MAX_BATCH: usize = TableCopy::BATCH;
 	/// The global secondary index slots every table is created with.
 	pub const INDEX_SLOTS: usize = 4;
+	/// How long after a table's slots are written they are read over once more,
+	/// for the rows a runtime of an older declaration wrote meanwhile.
+	pub const SETTLES_AFTER: Duration = Duration::from_secs(60 * 60);
+	/// The rows one page of a table is read in while its slots are written.
+	const SLOT_PAGE: usize = 200;
 	/// The attribute an expiring item carries its expiry in, epoch seconds.
 	pub const TTL_ATTRIBUTE: &'static str = "ttl";
 
@@ -219,20 +240,195 @@ impl DynamoStore {
 			"row": {"S": row.row().to_json_string()},
 			"cid": {"S": row.cid().as_str()},
 		});
-		for (slot, index) in table.indexes.iter().enumerate() {
-			let slot = slot + 1;
-			item.insert(
-				format!("gsi{slot}pk"),
-				value!({
-					"S": format!("{}#{}#{}", self.pk(), table.name, index.name)
-				}),
-			)?;
-			item.insert(
-				format!("gsi{slot}sk"),
-				value!({"S": index.entry(row.key(), row.row())?.to_sortable_text()}),
-			)?;
+		for (attribute, text) in self.slots(table, row)? {
+			if let Some(text) = text {
+				item.insert(attribute, value!({"S": text}))?;
+			}
 		}
 		item.xok()
+	}
+
+	/// Every slot attribute, with the text `row` holds there: none in a slot
+	/// past the indexes `table` declares.
+	fn slots(
+		&self,
+		table: &TableSpec,
+		row: &StoredRow,
+	) -> Result<Vec<(String, Option<String>)>> {
+		let mut slots = Vec::new();
+		for idx in 0..Self::INDEX_SLOTS {
+			let (group, entry) = match table.indexes.get(idx) {
+				Some(index) => (
+					Some(self.slot_pk(table, index)),
+					Some(index.entry(row.key(), row.row())?.to_sortable_text()),
+				),
+				None => (None, None),
+			};
+			slots.push((format!("gsi{}pk", idx + 1), group));
+			slots.push((format!("gsi{}sk", idx + 1), entry));
+		}
+		slots.xok()
+	}
+
+	/// What every row of `table` holds as the partition key of `index`'s slot.
+	fn slot_pk(&self, table: &TableSpec, index: &TableIndex) -> String {
+		format!("{}#{}#{}", self.pk(), table.name, index.name)
+	}
+
+	/// The key of the item naming the index each slot of `table`'s rows holds.
+	fn slots_key(&self, table: &TableSpec) -> Value {
+		value!({
+			"pk": {"S": format!("{}#indexes", self.pk())},
+			"sk": {"S": table.name.as_str()}
+		})
+	}
+
+	/// Have every row of `table` hold its entry of the index in the slot at
+	/// `idx`, reading the table where its slots name another there or have yet
+	/// to settle.
+	///
+	/// ## Errors
+	/// Errors where a row lacks its entry and this runtime may not write it.
+	async fn fill_slots(&self, table: &TableSpec, idx: usize) -> Result {
+		let found = self
+			.call(
+				"GetItem",
+				value!({"Key": self.slots_key(table), "ConsistentRead": true}),
+			)
+			.await?;
+		let held = Self::string_attr(&found["Item"], "indexes")
+			.map(json_ext::from_str::<Vec<TableIndex>>)
+			.transpose()?
+			.filter(|held| held.get(idx) == table.indexes.get(idx));
+		let settles = found["Item"]["settles"]["N"]
+			.as_str()
+			.ok()
+			.and_then(|settles| settles.parse::<i64>().ok());
+		if held.is_some()
+			&& settles.is_none_or(|settles| Timestamp::now().secs() < settles)
+		{
+			return OK;
+		}
+		// the slots already named are kept: their declaration may be the newer
+		let is_settling = held.is_some();
+		let table = match held {
+			Some(indexes) => table.clone().with_indexes(indexes),
+			None => table.clone(),
+		};
+		self.write_slots(&table).await?;
+		let mut item = self.slots_key(&table);
+		item.insert(
+			"indexes",
+			value!({"S": json_ext::to_string(&table.indexes)?}),
+		)?;
+		if !is_settling {
+			let settles =
+				Timestamp::now().secs() + Self::SETTLES_AFTER.as_secs() as i64;
+			item.insert("settles", value!({"N": settles.to_string()}))?;
+		}
+		match self.call("PutItem", value!({"Item": item})).await {
+			// every row holds its entries, which the next scan reads again
+			Err(err) if AwsError::is(&err, &["AccessDeniedException"]) => OK,
+			other => other.map(|_| ()),
+		}
+	}
+
+	/// Write the slots of each row of `table` that holds others than it
+	/// declares. A row changed meanwhile is its writer's.
+	async fn write_slots(&self, table: &TableSpec) -> Result {
+		let mut body = value!({
+			"KeyConditionExpression": "pk = :pk AND sk BETWEEN :low AND :high",
+			"ExpressionAttributeValues": {
+				":pk": {"S": self.pk()},
+				":low": {"S": format!("{}#", table.name)},
+				":high": {"S": format!("{}$", table.name)}
+			},
+			"ConsistentRead": true,
+			"Limit": Self::SLOT_PAGE
+		});
+		loop {
+			let page = self.call("Query", body.clone()).await?;
+			let updates = page["Items"]
+				.as_list()
+				.into_iter()
+				.flatten()
+				.filter(|item| !Self::is_expired(item))
+				.map(|item| self.slots_update(table, item))
+				.collect::<Result<Vec<_>>>()?;
+			updates
+				.into_iter()
+				.flatten()
+				.map(|update| self.call("UpdateItem", update))
+				.xmap(|updates| {
+					async_ext::join_all_bounded(
+						BlobStore::GET_ALL_CONCURRENCY,
+						updates,
+					)
+				})
+				.await
+				.into_iter()
+				.filter(|result| {
+					!matches!(result, Err(err) if AwsError::is(err, &["ConditionalCheckFailedException"]))
+				})
+				.collect::<Result<Vec<_>>>()
+				.map_err(|err| {
+					match AwsError::is(&err, &["AccessDeniedException"]) {
+						true => bevyhow!(
+							"`{}` has rows from before one of its indexes was \
+							 declared, which this runtime may not write: scan \
+							 the index once from one that may",
+							table.name
+						),
+						false => err,
+					}
+				})?;
+			match &page["LastEvaluatedKey"] {
+				Value::Map(key) if !key.is_empty() => {
+					body.insert("ExclusiveStartKey", Value::Map(key.clone()))?
+				}
+				_ => return OK,
+			};
+		}
+	}
+
+	/// The `UpdateItem` giving a wire item of `table` the slots it declares,
+	/// `None` where it holds them.
+	fn slots_update(
+		&self,
+		table: &TableSpec,
+		item: &Value,
+	) -> Result<Option<Value>> {
+		let row = Self::stored_row(table, item)?;
+		let (mut set, mut remove) = (Vec::new(), Vec::new());
+		let mut values = value!({":cid": {"S": row.cid().as_str()}});
+		for (attribute, text) in self.slots(table, &row)? {
+			match text {
+				text if text.as_deref()
+					== Self::string_attr(item, &attribute) => {}
+				Some(text) => {
+					values
+						.insert(format!(":{attribute}"), value!({"S": text}))?;
+					set.push(format!("{attribute} = :{attribute}"));
+				}
+				None => remove.push(attribute),
+			}
+		}
+		if set.is_empty() && remove.is_empty() {
+			return Ok(None);
+		}
+		let expression = [("SET", set), ("REMOVE", remove)]
+			.into_iter()
+			.filter(|(_, parts)| !parts.is_empty())
+			.map(|(verb, parts)| format!("{verb} {}", parts.join(", ")))
+			.collect::<Vec<_>>()
+			.join(" ");
+		Some(value!({
+			"Key": self.item_key(&Self::row_sk(table, row.key())),
+			"UpdateExpression": expression,
+			"ConditionExpression": "cid = :cid",
+			"ExpressionAttributeValues": values
+		}))
+		.xok()
 	}
 
 	/// Set `precondition`'s condition on a request body or transaction item:
@@ -801,7 +997,8 @@ impl TableProvider for DynamoStore {
 	}
 
 	/// A `Query` of the index's slot: its `<partition>#<table>#<index>`
-	/// partition and a range over the entries' sortable text.
+	/// partition and a range over the entries' sortable text, each row given
+	/// its entry first where the table has yet to hold this index.
 	fn scan_index(
 		&self,
 		table: &TableSpec,
@@ -822,9 +1019,11 @@ impl TableProvider for DynamoStore {
 					index.name
 				);
 			};
+			this.fill_slots(&table, slot).await?;
 			let slot = slot + 1;
 			let range = scan.entry_range()?;
-			let mut values = value!({":pk": {"S": format!("{}#{}#{}", this.pk(), table.name, index.name)}});
+			let mut values =
+				value!({":pk": {"S": this.slot_pk(&table, &index)}});
 			let mut condition = format!("gsi{slot}pk = :pk");
 			if let Some(sort) = Self::sort_condition(
 				&format!("gsi{slot}sk"),
@@ -981,6 +1180,116 @@ mod test {
 			(0..5).map(|idx| TableIndex::new(format!("i{idx}"), ["f"])),
 		);
 		TableError::of(&store.row_item(&spec, &row).unwrap_err()).xpect_some();
+	}
+
+	/// Only a row whose slots are not those declared is written again, on the
+	/// condition that it is the row read.
+	#[beet_core::test]
+	fn a_row_is_given_the_slots_it_lacks() {
+		let store = DynamoStore::new("t", "us-west-2");
+		let grown = TableSpec::of::<table_test::IndexedRow>();
+		let [by_group, by_rank] = grown.indexes.clone().try_into().unwrap();
+		let spec = |indexes: Vec<TableIndex>| {
+			TableSpec::new("indexed_rows").with_indexes(indexes)
+		};
+		let row = StoredRow::new(
+			"k",
+			Row::from_value(value!({ "group": "g", "rank": 1 })).unwrap(),
+		)
+		.unwrap();
+		let update = |before: Vec<TableIndex>, declared: &TableSpec| {
+			let item = store.row_item(&spec(before), &row).unwrap();
+			store.slots_update(declared, &item).unwrap()
+		};
+		update(grown.indexes.clone(), &grown).xpect_none();
+		let added = update(vec![by_group.clone()], &grown).unwrap();
+		added["UpdateExpression"]
+			.as_str()
+			.unwrap()
+			.xpect_eq("SET gsi2pk = :gsi2pk, gsi2sk = :gsi2sk");
+		added["ConditionExpression"]
+			.as_str()
+			.unwrap()
+			.xpect_eq("cid = :cid");
+		// one dropped leaves its slot
+		update(vec![by_group, by_rank.clone()], &spec(vec![by_rank])).unwrap()
+			["UpdateExpression"]
+			.as_str()
+			.unwrap()
+			.xpect_eq(
+				"SET gsi1pk = :gsi1pk, gsi1sk = :gsi1sk REMOVE gsi2pk, gsi2sk",
+			);
+	}
+
+	/// Rows a runtime of the older declaration writes once the slots were
+	/// filled are found when they settle, and its own scans rewrite nothing.
+	#[beet_core::test(timeout_ms = 120_000)]
+	#[ignore = "needs DynamoDB Local on 127.0.0.1:8000"]
+	async fn local_index_settles() {
+		let store = DynamoStore::new("beet-local-settles", "us-west-2")
+			.with_endpoint("http://127.0.0.1:8000");
+		let tables = TableStore::new(store.clone());
+		tables.store_remove().await.ok();
+		tables.store_try_create().await.unwrap();
+		let grown = TableSpec::of::<table_test::IndexedRow>();
+		let older = TableSpec::new("indexed_rows")
+			.with_indexes([grown.indexes[0].clone()]);
+		let write = async |spec: &TableSpec, key: &str| {
+			let row = Row::from_value(
+				value!({ "key": key, "group": "g", "rank": 1 }),
+			)
+			.unwrap();
+			store
+				.put_row(
+					spec,
+					StoredRow::new(key, row).unwrap(),
+					Precondition::Any,
+				)
+				.await
+				.unwrap();
+		};
+		let found = async |spec: &TableSpec, idx: usize| {
+			store
+				.scan_index(spec, &spec.indexes[idx], IndexScan::default())
+				.await
+				.unwrap()
+				.rows
+				.len()
+		};
+		let slots = async || {
+			store
+				.call("GetItem", value!({"Key": store.slots_key(&grown)}))
+				.await
+				.unwrap()["Item"]
+				.clone()
+		};
+		// more rows than one page of them
+		for idx in 0..DynamoStore::SLOT_PAGE + 5 {
+			write(&older, &format!("k{idx}")).await;
+		}
+		let kept = DynamoStore::SLOT_PAGE + 5;
+		found(&older, 0).await.xpect_eq(kept);
+		found(&grown, 1).await.xpect_eq(kept);
+		let filled = slots().await;
+		// the older runtime's scan leaves the slots as they are
+		write(&older, "late").await;
+		found(&older, 0).await.xpect_eq(kept + 1);
+		slots().await.xpect_eq(filled.clone());
+		found(&grown, 1).await.xpect_eq(kept);
+		// the hour passes, and its scan is the one that reads them over
+		let mut due = filled;
+		due.insert("settles", value!({"N": "1"})).unwrap();
+		store.call("PutItem", value!({"Item": due})).await.unwrap();
+		found(&older, 0).await.xpect_eq(kept + 1);
+		found(&grown, 1).await.xpect_eq(kept + 1);
+		slots().await["settles"].is_null().xpect_true();
+		// what the slots are is no table of the partition's
+		tables
+			.tables()
+			.await
+			.unwrap()
+			.xpect_eq(vec![SmolStr::from("indexed_rows")]);
+		tables.store_remove().await.unwrap();
 	}
 
 	/// Markup naming only the table and bucket builds each AWS store, every

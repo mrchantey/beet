@@ -97,7 +97,7 @@ Every swappable backend is one erased-provider pattern: `BlobStore` over `BlobPr
 | `RowFileTableStore` over any of those blob stores | no, one row's file replaced at a time | no | no | no | its own folder, `<id>/` | the blob store's object size; a scan lists its table's folder, or the one folder its bounds lie in |
 | `InMemoryTableStore` | yes, a copy swapped in | yes, a sort | no | no | its own map | process memory |
 | `SqliteStore` | yes, one transaction | yes, `json_extract` expression indexes | yes, `execute`/`query`/`SqlSelect` | no, opened directly | its own file, `<dir>/<stem>/<id>.db` | none of its own |
-| `DynamoStore` | yes, `TransactWriteItems` | yes, four generic slots, eventually consistent | no | no | its `pk` | 100 writes a batch, 4 indexes a row type, 400KB an item |
+| `DynamoStore` | yes, `TransactWriteItems` | yes, four generic slots, eventually consistent, an index added since filled by its first scan | no | no | its `pk` | 100 writes a batch, 4 indexes a row type, 400KB an item |
 | `DurableObjectStore` (natively a `PartitionHost`) | yes, `storage.transactionSync` (a transaction natively) | yes, as SQLite | no | yes, in its object (natively its host) | its own Durable Object, natively its own file | 8MB a row; an integer past 2^53 binds as a float |
 | `TableWireClient` | the server's | the server's | no | the server's | the `@<id>` path prefix | the server's |
 | a PDS (`PdsTableStore`, `beet_scene`'s `<PackageSpaceStore/>`) | yes, one `applyWrites`, each precondition checked before it | no | no | no | an atproto repo | record tables only, 200 writes a batch |

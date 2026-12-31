@@ -21,9 +21,10 @@ use beet_core::prelude::*;
 /// not stays, and [`TableVerify`] names it.
 ///
 /// A table named only by its name carries no secondary index. Every backend
-/// derives its indexes from the row type when that type is next used but
-/// `DynamoStore`, which keeps an index entry on each row, so copy into one
-/// with the row type's [`TableSpec::of`].
+/// derives its indexes from the row type when that type is next used.
+/// `DynamoStore` keeps an index entry on each row, which it gives the rows
+/// that lack one at an index's first scan alone, so copy into a table already
+/// scanned by one with the row type's [`TableSpec::of`].
 ///
 /// ```
 /// # use beet_core::prelude::*;

@@ -244,6 +244,7 @@ pub async fn run_rows(store: &TableStore) {
 	records(&store).await;
 	atomic_apply(&store).await;
 	indexes(&store).await;
+	an_index_added_finds_every_row(&store).await;
 	index_paths(&store).await;
 	expiry(&store).await;
 	row_blobs(&store).await;
@@ -1012,6 +1013,80 @@ async fn indexes(store: &TableStore) {
 	})
 	.await
 	.unwrap_err();
+}
+
+/// A row type that declares an index more, or its indexes in another order,
+/// finds the rows written before it did, and one that declares fewer the rows
+/// written after.
+async fn an_index_added_finds_every_row(store: &TableStore) {
+	if !store.supports(Capability::Indexes) {
+		return;
+	}
+	let index = |field: &str| TableIndex::new(format!("by_{field}"), [field]);
+	let declared = |fields: &[&str]| {
+		TableSpec::new("grown_rows")
+			.with_indexes(fields.iter().map(|field| index(field)))
+	};
+	let write = async |spec: &TableSpec, key: &str, rank: i64| {
+		let row =
+			Row::from_value(value!({ "color": "red", "rank": rank })).unwrap();
+		store
+			.apply(vec![TableWrite::Put {
+				table: spec.clone(),
+				row: StoredRow::new(key, row).unwrap(),
+				precondition: Precondition::Any,
+			}])
+			.await
+			.unwrap();
+	};
+	let found = async |spec: &TableSpec, field: &str| {
+		store
+			.scan_index(
+				spec.clone(),
+				&format!("by_{field}"),
+				IndexScan::default(),
+			)
+			.await
+			.unwrap()
+			.rows
+			.iter()
+			.map(|row| row.key().to_string())
+			.collect::<Vec<_>>()
+	};
+	let none = declared(&[]);
+	write(&none, "a", 3).await;
+	let color = declared(&["color"]);
+	write(&color, "b", 2).await;
+	found(&color, "color").await.xpect_eq(vec!["a", "b"]);
+	// beside one already there, then before it
+	let both = declared(&["color", "rank"]);
+	found(&both, "rank").await.xpect_eq(vec!["b", "a"]);
+	let turned = declared(&["rank", "color"]);
+	write(&turned, "c", 1).await;
+	found(&turned, "rank").await.xpect_eq(vec!["c", "b", "a"]);
+	found(&turned, "color").await.xpect_eq(vec!["a", "b", "c"]);
+	// one of the name over another field
+	let renamed = TableSpec::new("grown_rows")
+		.with_indexes([TableIndex::new("by_color", ["rank"])]);
+	store
+		.scan_index(renamed, "by_color", IndexScan::default())
+		.await
+		.unwrap()
+		.rows
+		.iter()
+		.map(|row| row.key().to_string())
+		.collect::<Vec<_>>()
+		.xpect_eq(vec!["c", "b", "a"]);
+	for key in ["a", "b", "c"] {
+		store
+			.apply(vec![TableWrite::Remove {
+				table: none.clone(),
+				key: key.into(),
+				precondition: Precondition::Any,
+			}])
+			.await
+			.unwrap();
+	}
 }
 
 /// An index over a table of documents, each component of a row one segment of

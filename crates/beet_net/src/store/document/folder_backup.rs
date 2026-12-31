@@ -302,9 +302,10 @@ impl FolderBackup {
 				let (mut found, mut shut) = (Vec::new(), Vec::new());
 				for (entity, declared, state, backup) in &folders {
 					if packages.package_root(entity).ok() != package
-						|| folder.as_ref().is_some_and(|folder| {
-							folder != &declared.path
-						}) {
+						|| folder
+							.as_ref()
+							.is_some_and(|folder| folder != &declared.path)
+					{
 						continue;
 					}
 					match state {
