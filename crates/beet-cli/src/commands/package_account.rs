@@ -243,10 +243,13 @@ mod test {
 		)
 		.await;
 		let secrets = SecretStore::new(MemorySecretStore::default());
-		let (mut world, _dir) =
+		let (mut world, dir) =
 			beetmania(&provider, "beetmania.beet.org", secrets.clone())
 				.await
 				.unwrap();
+		// what the `assets` verb derives, which a fresh checkout has not
+		fs_ext::write(dir.path().join("assets/logo/icon-512.png"), "an icon")
+			.unwrap();
 		world.insert_resource(LoginBrowser(|url| {
 			Box::pin(TestPds::approve(url))
 		}));
